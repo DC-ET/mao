@@ -203,7 +203,7 @@ describe('DocxPreview 解析与消毒', () => {
     mammothState.result = {
       value:
         '<h1 onclick="alert(1)">标题</h1><p>ok</p><script>alert(2)</script>' +
-        '<a href="javascript:alert(3)">坏链</a><a href="https://mao.etarch.cn">好链</a>',
+        '<a href="javascript:alert(3)">坏链</a><a href="https://mao.example.com">好链</a>',
       messages: [],
     }
     const root = await mountDocx(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
@@ -213,7 +213,7 @@ describe('DocxPreview 解析与消毒', () => {
     expect(html).not.toContain('onclick')
     expect(html).not.toContain('<script')
     expect(html).not.toContain('javascript:')
-    expect(html).toContain('href="https://mao.etarch.cn"')
+    expect(html).toContain('href="https://mao.example.com"')
   })
 
   it('toArrayBuffer 视图边界：bytes 是底层 buffer 的一段时，mammoth 收到按视图裁出的完整内容', async () => {

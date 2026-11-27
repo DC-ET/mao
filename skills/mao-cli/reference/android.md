@@ -17,7 +17,8 @@
 
 一个通用 APK 可以连接多套私有部署，切换后立即重启加载新站点，不需要按域名单独打包。
 
-- **默认地址**：优先级为「已保存地址 → 构建期 `--server-url` / `MAO_DEFAULT_SERVER_URL` → `capacitor.config.json` 的 `server.url` → 官方站点」。构建期写入的 HTTP 默认地址视为可信，不受「默认只允许 HTTPS」限制。
+- **默认地址**：App 不内置默认站点。优先级为「已保存地址 → 构建期 `--server-url` / `MAO_DEFAULT_SERVER_URL` → 无（首启强制填写）」。构建期写入的 HTTP 默认地址视为可信，不受「默认只允许 HTTPS」限制。
+- **首次启动**：未保存过地址且无编译期默认时，直接进入原生服务器设置页强制填写（无遮罩加载），保存后重启加载目标站点；不填写就返回（返回键 / 取消）则直接退出 App。
 - **入口**：启动加载超过 8 秒时遮罩上出现「服务器设置」；登录页底部「服务器设置」；设置 →「服务器」；长按桌面图标的「服务器设置」快捷方式。前三个入口都按原生 `ServerConfig` 插件是否存在显示，旧壳自动隐藏。
 - **选择器**：卡片式布局：顶部「当前站点」，中间填写站点根 + 检测连通性，底部固定「取消 / 保存并切换」。最多保留 10 条最近连接记录，每条显示相对连接时间与 HTTP 标签，点「切换」直接生效并重启（当前站点置灰为「当前」）；点卡片可回填编辑。删除有二次确认。探测失败仍可二次确认强制保存（跨 origin 重定向除外，只能保存最终地址）。
 - **仅支持站点根**：`https://mao.example.com`、`https://mao.example.com:8443`；带 `/api`、`/api/v1` 会自动去掉，`443`/`80` 默认端口会省略。`https://host/mao` 这类子路径会被拒绝——桌面端 `vite base: '/'` 与 history 路由要求部署在站点根，请改用独立域名。
@@ -37,7 +38,7 @@ bash build-apk.sh --server-url https://mao.example.com --version-code 12
 
 - `--server-url`（或 `MAO_DEFAULT_SERVER_URL`）：写入编译期默认站点，未保存过地址的首次启动直接加载它。
 - `--version-code`：显式指定 versionCode；构建前若本机 `uploads/releases/android-latest.json` 的 versionCode 不小于该值会直接报错。用于私有站 OTA 必须严格递增的场景。
-- `MAO_PUBLIC_BASE_URL`：生成清单里 `downloadUrl` 的基址，默认官方站点；私有站发版时改成该站域名。
+- `MAO_PUBLIC_BASE_URL`：生成清单里 `downloadUrl` 的基址，发布时必填（不设置则报错，`--dry-run` 可省）；私有站发版时设为该站域名。
 
 签名：`MAO_KEYSTORE_*` 环境变量或本地 keystore 凭据文件（**勿入 git**）。
 

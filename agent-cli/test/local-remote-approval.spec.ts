@@ -54,7 +54,7 @@ describe('remote approval', () => {
     return new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(over),
     });
@@ -115,7 +115,7 @@ describe('remote approval', () => {
     const runner = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: stored,
     });
@@ -195,7 +195,7 @@ describe('remote approval', () => {
     const runner = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy({ yolo: true }),
     });

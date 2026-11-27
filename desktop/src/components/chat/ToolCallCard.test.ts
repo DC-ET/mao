@@ -583,7 +583,7 @@ describe('ToolCallCard web_search 富视图', () => {
   const searchCall = (result: string): ToolCall => ({
     id: 'tc-search',
     name: 'web_search',
-    input: { query: 'mao etarch' },
+    input: { query: 'mao example' },
     result,
     status: 'success',
     isExpanded: true,
@@ -592,9 +592,9 @@ describe('ToolCallCard web_search 富视图', () => {
 
   it('结果列表：标题链接 + host + 摘要', async () => {
     mounted = mountCard(searchCall(JSON.stringify({
-      query: 'mao etarch',
+      query: 'mao example',
       results: [
-        { title: 'Mao 主页', url: 'https://mao.etarch.cn/', content: '多端 AI 编程助手' },
+        { title: 'Mao 主页', url: 'https://mao.example.com/', content: '多端 AI 编程助手' },
         { title: 'GitHub', url: 'https://github.com/yangjiayi/mao', content: '' },
       ],
       total_results: 2,
@@ -604,10 +604,10 @@ describe('ToolCallCard web_search 富视图', () => {
     const rows = Array.from(document.querySelectorAll('.result-row'))
     expect(rows).toHaveLength(2)
     const first = rows[0] as HTMLAnchorElement
-    expect(first.getAttribute('href')).toBe('https://mao.etarch.cn/')
+    expect(first.getAttribute('href')).toBe('https://mao.example.com/')
     expect(first.getAttribute('target')).toBe('_blank')
     expect(first.querySelector('.result-title')?.textContent).toBe('Mao 主页')
-    expect(first.querySelector('.result-host')?.textContent).toBe('mao.etarch.cn')
+    expect(first.querySelector('.result-host')?.textContent).toBe('mao.example.com')
     expect(first.querySelector('.result-snippet')?.textContent).toBe('多端 AI 编程助手')
     // 无摘要的结果不渲染摘要行
     expect(rows[1].querySelector('.result-snippet')).toBeNull()
@@ -641,7 +641,7 @@ describe('ToolCallCard open_web_page 富视图', () => {
   const pageCall = (result: string): ToolCall => ({
     id: 'tc-page',
     name: 'open_web_page',
-    input: { url: 'https://mao.etarch.cn/' },
+    input: { url: 'https://mao.example.com/' },
     result,
     status: 'success',
     isExpanded: true,
@@ -650,7 +650,7 @@ describe('ToolCallCard open_web_page 富视图', () => {
 
   it('标题 + url + Markdown 正文渲染，底栏给字符数', async () => {
     mounted = mountCard(pageCall(JSON.stringify({
-      url: 'https://mao.etarch.cn/',
+      url: 'https://mao.example.com/',
       title: 'Mao 主页',
       content: '## 标题\n\n正文一段',
       content_length: 12340,
@@ -660,7 +660,7 @@ describe('ToolCallCard open_web_page 富视图', () => {
 
     expect(document.querySelector('.page-title')?.textContent).toBe('Mao 主页')
     const url = document.querySelector('.page-url') as HTMLAnchorElement | null
-    expect(url?.getAttribute('href')).toBe('https://mao.etarch.cn/')
+    expect(url?.getAttribute('href')).toBe('https://mao.example.com/')
     // MarkdownContent 产物：h2 + p
     expect(document.querySelector('.page-body h2')?.textContent).toBe('标题')
     expect(document.querySelector('.page-body p')?.textContent).toBe('正文一段')
@@ -669,7 +669,7 @@ describe('ToolCallCard open_web_page 富视图', () => {
 
   it('截断：提示 + 完整内容文件链接（点击不抛错）', async () => {
     mounted = mountCard(pageCall(JSON.stringify({
-      url: 'https://mao.etarch.cn/',
+      url: 'https://mao.example.com/',
       title: 'Mao 主页',
       content: '正文前段',
       content_length: 5000,

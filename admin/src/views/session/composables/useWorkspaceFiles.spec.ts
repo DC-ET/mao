@@ -107,13 +107,13 @@ describe('useWorkspaceFiles URL 拼接', () => {
   })
 
   it('自定义 API_BASE 时两条路都只拼一次', async () => {
-    const custom = 'https://mao.etarch.cn/api/v1'
+    const custom = 'https://mao.example.com/api/v1'
     const files = await loadComposable(custom)
     await files.open(42)
     await files.downloadZip()
     expect(combineWithBaseURL(custom, apiGet.mock.calls[0]?.[0] as string))
-      .toBe('https://mao.etarch.cn/api/v1/admin/sessions/42/files/directory')
-    expect(fetchCalls[0]).toBe('https://mao.etarch.cn/api/v1/admin/sessions/42/files/download-zip')
+      .toBe('https://mao.example.com/api/v1/admin/sessions/42/files/directory')
+    expect(fetchCalls[0]).toBe('https://mao.example.com/api/v1/admin/sessions/42/files/download-zip')
   })
 
   it('子目录导航带上 dir 参数，且不含 base', async () => {

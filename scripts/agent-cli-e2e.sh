@@ -11,11 +11,11 @@ if [[ ! -d node_modules ]]; then npm ci; fi
 npm run build
 npm test
 
-BASE="${MAO_BASE_URL:-https://mao.etarch.cn}"
+BASE="${MAO_BASE_URL:-}"
 USER="${MAO_AGENT_E2E_USER:-}"
 PASS="${MAO_AGENT_E2E_PASS:-}"
-if [[ -z "$USER" || -z "$PASS" ]]; then
-  echo "跳过在线验收：未设置 MAO_AGENT_E2E_USER / MAO_AGENT_E2E_PASS"
+if [[ -z "$BASE" || -z "$USER" || -z "$PASS" ]]; then
+  echo "跳过在线验收：未设置 MAO_BASE_URL / MAO_AGENT_E2E_USER / MAO_AGENT_E2E_PASS"
   exit 0
 fi
 

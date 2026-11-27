@@ -110,7 +110,7 @@ describe('LocalExecutor 执行 write_local_text_file（无审批落盘）', () =
         },
       } as unknown as WsClient,
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace,
       policy: {
         yolo: false,

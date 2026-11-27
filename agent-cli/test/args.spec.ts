@@ -101,8 +101,8 @@ describe('parseCliConfig', () => {
   });
 
   it('accepts base-url as given (normalize happens later)', () => {
-    const cfg = parseCliConfig(['status', '--base-url', 'https://mao.etarch.cn/api/v1'], tty);
-    expect(cfg.baseUrl).toBe('https://mao.etarch.cn/api/v1');
+    const cfg = parseCliConfig(['status', '--base-url', 'https://mao.example.com/api/v1'], tty);
+    expect(cfg.baseUrl).toBe('https://mao.example.com/api/v1');
   });
 
   it('rejects LOCAL approval flags without --local', () => {

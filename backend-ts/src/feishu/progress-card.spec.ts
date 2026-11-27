@@ -211,16 +211,16 @@ describe('feishuSessionDetailUrl', () => {
 describe('createSessionDetailUrlResolver', () => {
   it('优先用 site.baseUrl 推导深链', async () => {
     const resolve = createSessionDetailUrlResolver({
-      getSiteBaseUrl: async () => 'https://mao.etarch.cn',
+      getSiteBaseUrl: async () => 'https://mao.example.com',
     });
-    await expect(resolve(2245)).resolves.toBe('https://mao.etarch.cn/tasks/2245');
+    await expect(resolve(2245)).resolves.toBe('https://mao.example.com/tasks/2245');
   });
 
   it('site.baseUrl 带路径时只取 origin', async () => {
     const resolve = createSessionDetailUrlResolver({
-      getSiteBaseUrl: async () => 'https://mao.etarch.cn/api',
+      getSiteBaseUrl: async () => 'https://mao.example.com/api',
     });
-    await expect(resolve(7)).resolves.toBe('https://mao.etarch.cn/tasks/7');
+    await expect(resolve(7)).resolves.toBe('https://mao.example.com/tasks/7');
   });
 
   it('未配置 site.baseUrl 时由调用方回落 upload.baseUrl', async () => {

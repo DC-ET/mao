@@ -36,4 +36,5 @@
     <string name="server_use_final">使用该地址</string>
     <string name="server_save_failed">保存失败，请重试</string>
     <string name="server_same_address">当前已连接该站点，无需切换</string>
+    <string name="server_first_run_hint">首次使用：请填写你的 Mao 服务器地址并保存</string>
 </resources>

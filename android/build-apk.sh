@@ -2,7 +2,8 @@
 # =============================================================================
 # build-apk.sh — 一键构建安卓 APK 并发布到 releases 目录
 #
-# 安卓壳远程加载 https://mao.etarch.cn（与 Electron 一致），不再打包 desktop 前端。
+# 安卓壳远程加载用户配置的服务器（App 不内置默认站点，新用户首启强制填写；
+# --server-url 可为渠道包注入编译期默认站点），不再打包 desktop 前端。
 # 前端改动部署 Web 即可；仅原生壳变更时需本脚本发 APK OTA。
 #
 # 用法：
@@ -14,7 +15,7 @@
 #
 # 环境变量：
 #   MAO_DEFAULT_SERVER_URL   编译期默认站点（与 --server-url 等价）
-#   MAO_PUBLIC_BASE_URL      android-latest.json 的 downloadUrl 基址（默认官方）
+#   MAO_PUBLIC_BASE_URL      android-latest.json 的 downloadUrl 基址（发布时必填，源码不内置）
 #
 # 环境要求：
 #   - Node.js 可用（npm/npx 不必需：脚本用 node 直调 Capacitor CLI，android/ 需已 npm ci）
@@ -65,13 +66,16 @@ if [[ -n "$SERVER_URL" && "$SERVER_URL" =~ ^https?://[^/]+/.+ ]]; then
   echo "错误：--server-url 只支持站点根，不支持子路径"; exit 1
 fi
 
-PUBLIC_BASE_URL="${MAO_PUBLIC_BASE_URL:-https://mao.etarch.cn}"
+PUBLIC_BASE_URL="${MAO_PUBLIC_BASE_URL:-}"
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL%/}"
-if [[ ! "$PUBLIC_BASE_URL" =~ ^https?:// ]]; then
+if [[ -n "$PUBLIC_BASE_URL" && ! "$PUBLIC_BASE_URL" =~ ^https?:// ]]; then
   echo "错误：MAO_PUBLIC_BASE_URL 必须是 http:// 或 https:// 开头的站点根"; exit 1
 fi
-if [[ "$PUBLIC_BASE_URL" =~ ^https?://[^/]+/.+ ]]; then
+if [[ -n "$PUBLIC_BASE_URL" && "$PUBLIC_BASE_URL" =~ ^https?://[^/]+/.+ ]]; then
   echo "错误：MAO_PUBLIC_BASE_URL 只支持站点根，不支持子路径"; exit 1
+fi
+if [[ -z "$PUBLIC_BASE_URL" && ! $DRY_RUN ]]; then
+  echo "错误：发布需设置 MAO_PUBLIC_BASE_URL（android-latest.json 的 downloadUrl 基址）；仅构建请用 --dry-run"; exit 1
 fi
 
 # ---- 加载签名凭据 ----
@@ -141,14 +145,14 @@ echo "=========================================="
 echo "  Mao Android APK 构建"
 echo "=========================================="
 echo "  版本: $VERSION_NAME (code: $VERSION_CODE)"
-echo "  默认服务器: ${SERVER_URL:-assets/capacitor.config.json}"
-echo "  发布基址: $PUBLIC_BASE_URL"
+echo "  默认服务器: ${SERVER_URL:-无（首启由用户填写）}"
+echo "  发布基址: ${PUBLIC_BASE_URL:-(dry-run 未设置)}"
 echo "  签名: $MAO_KEY_ALIAS @ $(basename "$MAO_KEYSTORE_PATH")"
 echo "  发布: $RELEASES_DIR"
 echo "=========================================="
 echo ""
 
-# ---- Step 1: Capacitor sync（web-stub + 远程 server.url）----
+# ---- Step 1: Capacitor sync（web-stub；server.url 由壳按用户配置动态注入）----
 echo "[1/3] Capacitor sync..."
 cd "$ANDROID_DIR"
 # 构建机可能只装了 node 而没有 npm/npx（服务器即如此），用 node 直调 Capacitor CLI。

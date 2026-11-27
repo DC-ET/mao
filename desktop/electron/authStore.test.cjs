@@ -32,7 +32,7 @@ test('旧版单槽 auth.json 按 serverHost 迁入，其他 host 读不到', (t)
     token: 'access-a',
     refreshToken: 'refresh-a',
   })
-  assert.deepEqual(readAuthTokens(dir, 'mao.etarch.cn'), {
+  assert.deepEqual(readAuthTokens(dir, 'mao.example.com'), {
     token: null,
     refreshToken: null,
   })
@@ -46,11 +46,11 @@ test('没有 serverHost 的旧票不归到任何站', (t) => {
   }))
 
   assert.equal(readAuthTokens(dir, 'mao.acg.team').token, null)
-  writeAuthTokens(dir, 'mao.etarch.cn', { token: 'b', refreshToken: 'rb' })
+  writeAuthTokens(dir, 'mao.example.com', { token: 'b', refreshToken: 'rb' })
   const disk = JSON.parse(fs.readFileSync(getAuthStorePath(dir), 'utf8'))
   assert.equal(disk.version, 2)
   assert.equal(disk.sessions['mao.acg.team'], undefined)
-  assert.equal(disk.sessions['mao.etarch.cn'].token, 'b')
+  assert.equal(disk.sessions['mao.example.com'].token, 'b')
   assert.equal(disk.token, undefined)
 })
 
@@ -62,14 +62,14 @@ test('写入一台服务器不覆盖另一台，清空只删当前槽', (t) => {
     serverHost: 'mao.acg.team',
   }))
 
-  assert.equal(writeAuthTokens(dir, 'mao.etarch.cn', { token: 'access-b', refreshToken: 'refresh-b' }), true)
+  assert.equal(writeAuthTokens(dir, 'mao.example.com', { token: 'access-b', refreshToken: 'refresh-b' }), true)
   assert.equal(readAuthTokens(dir, 'mao.acg.team').token, 'access-a')
-  assert.equal(readAuthTokens(dir, 'mao.etarch.cn').refreshToken, 'refresh-b')
+  assert.equal(readAuthTokens(dir, 'mao.example.com').refreshToken, 'refresh-b')
 
   assert.equal(clearAuthTokens(dir, 'mao.acg.team'), true)
   assert.equal(clearAuthTokens(dir, 'mao.acg.team'), false)
   assert.equal(readAuthTokens(dir, 'mao.acg.team').token, null)
-  assert.equal(readAuthTokens(dir, 'mao.etarch.cn').token, 'access-b')
+  assert.equal(readAuthTokens(dir, 'mao.example.com').token, 'access-b')
 
   const disk = JSON.parse(fs.readFileSync(getAuthStorePath(dir), 'utf8'))
   assert.equal(disk.sessions['mao.acg.team'], undefined)
@@ -86,8 +86,8 @@ test('坏文件与非法 host 不写入', (t) => {
 })
 
 test('删除历史时，当前站或仍被其他地址占用的 host 保留登录', () => {
-  assert.equal(shouldForgetAuthHost('mao.etarch.cn', 'mao.acg.team', []), true)
+  assert.equal(shouldForgetAuthHost('mao.example.com', 'mao.acg.team', []), true)
   assert.equal(shouldForgetAuthHost('mao.acg.team', 'mao.acg.team', []), false)
-  assert.equal(shouldForgetAuthHost('mao.etarch.cn', 'mao.acg.team', ['mao.etarch.cn']), false)
+  assert.equal(shouldForgetAuthHost('mao.example.com', 'mao.acg.team', ['mao.example.com']), false)
   assert.equal(shouldForgetAuthHost('constructor', 'mao.acg.team', []), false)
 })

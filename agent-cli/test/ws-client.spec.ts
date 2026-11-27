@@ -22,8 +22,8 @@ describe('WS constants (aligned with desktop useStreamWS)', () => {
 
 describe('buildStreamUrl', () => {
   it('carries only client type; LOCAL capability is decided by client type server-side', () => {
-    expect(buildStreamUrl('https://mao.etarch.cn/api', 'cli')).toBe(
-      'wss://mao.etarch.cn/api/ws/stream?client=cli',
+    expect(buildStreamUrl('https://mao.example.com/api', 'cli')).toBe(
+      'wss://mao.example.com/api/ws/stream?client=cli',
     );
     expect(buildStreamUrl('http://127.0.0.1:9080/api/', 'cli')).toBe(
       'ws://127.0.0.1:9080/api/ws/stream?client=cli',

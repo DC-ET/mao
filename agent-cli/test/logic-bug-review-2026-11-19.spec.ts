@@ -167,7 +167,7 @@ describe('BUG-5 LocalExecutor：投票回声等待在断线后必须立刻失败
     const executor = new LocalExecutor({
       ws: stubWs(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: approvalPolicy({ onApproval: 'ask' }),
       // 本地模态按 Y：返回本地选择的同时走 submitApprovalVote 上行投票（真实宿主同款时序）

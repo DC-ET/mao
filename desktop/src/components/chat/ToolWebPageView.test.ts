@@ -43,12 +43,12 @@ function mount(props: Record<string, unknown>) {
 
 describe('ToolWebPageView', () => {
   it('标题缺省回落 url，url 渲染为外链', async () => {
-    const m = mount({ url: 'https://mao.etarch.cn/docs', title: '' })
+    const m = mount({ url: 'https://mao.example.com/docs', title: '' })
     await nextTick()
 
-    expect(document.querySelector('.page-title')?.textContent).toBe('https://mao.etarch.cn/docs')
+    expect(document.querySelector('.page-title')?.textContent).toBe('https://mao.example.com/docs')
     const link = document.querySelector('a.page-url') as HTMLAnchorElement
-    expect(link.getAttribute('href')).toBe('https://mao.etarch.cn/docs')
+    expect(link.getAttribute('href')).toBe('https://mao.example.com/docs')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
     m.destroy()
@@ -56,7 +56,7 @@ describe('ToolWebPageView', () => {
 
   it('正文走 MarkdownContent 渲染', async () => {
     const m = mount({
-      url: 'https://mao.etarch.cn',
+      url: 'https://mao.example.com',
       title: '标题',
       content: '# 一级标题\n\n正文段落',
     })
@@ -70,7 +70,7 @@ describe('ToolWebPageView', () => {
   })
 
   it('无正文且无错误时展示空提示', async () => {
-    const m = mount({ url: 'https://mao.etarch.cn', title: '标题', content: '' })
+    const m = mount({ url: 'https://mao.example.com', title: '标题', content: '' })
     await nextTick()
 
     expect(document.querySelector('.page-body')).toBeNull()
@@ -80,7 +80,7 @@ describe('ToolWebPageView', () => {
 
   it('截断提示点击后派发 open-file（完整内容文件）', async () => {
     const m = mount({
-      url: 'https://mao.etarch.cn',
+      url: 'https://mao.example.com',
       title: '标题',
       content: '正文',
       truncated: true,

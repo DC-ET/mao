@@ -88,7 +88,7 @@ test('sanitizeAttachmentName 全角点等异常字符不逃逸', () => {
 // ─── hostKey / sessionId 校验 ───
 
 test('isValidHostKey 拒绝注入形态', () => {
-  assert.equal(isValidHostKey('mao.etarch.cn'), true)
+  assert.equal(isValidHostKey('mao.example.com'), true)
   assert.equal(isValidHostKey('10.0.0.8_9080'), true)
   assert.equal(isValidHostKey(''), false)
   assert.equal(isValidHostKey('a/b'), false)
@@ -118,10 +118,10 @@ test('isValidSessionId 只接受正整数', () => {
 test('resolveAttachmentTarget 正常路径位于 home/.mao/attachments/<host>/<sid>/', (t) => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mao-attach-home-')))
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))
-  const target = resolveAttachmentTarget(home, 'mao.etarch.cn', 7, 'x.txt')
+  const target = resolveAttachmentTarget(home, 'mao.example.com', 7, 'x.txt')
   assert.equal(
     target,
-    path.join(home, '.mao', 'attachments', 'mao.etarch.cn', '7', 'x.txt')
+    path.join(home, '.mao', 'attachments', 'mao.example.com', '7', 'x.txt')
   )
 })
 
@@ -205,10 +205,10 @@ test('copyLocalAttachment 成功：落盘 <home>/.mao/attachments/<host>/<sid>/ 
     sessionId: 12,
     maxSizeMb: 10,
     homeDir: home,
-    hostKey: 'mao.etarch.cn',
+    hostKey: 'mao.example.com',
   })
   assert.equal(result.ok, true, JSON.stringify(result))
-  const expectedDir = path.join(home, '.mao', 'attachments', 'mao.etarch.cn', '12')
+  const expectedDir = path.join(home, '.mao', 'attachments', 'mao.example.com', '12')
   assert.equal(result.absolutePath, path.join(expectedDir, 'src.txt'))
   assert.equal(fs.readFileSync(result.absolutePath, 'utf8'), 'hello attachment')
 })
@@ -321,10 +321,10 @@ test('copyLocalAttachmentAsync 成功：内容一致且落在会话目录', asyn
     sessionId: 12,
     maxSizeMb: 10,
     homeDir: home,
-    hostKey: 'mao.etarch.cn',
+    hostKey: 'mao.example.com',
   })
   assert.equal(result.ok, true, JSON.stringify(result))
-  assert.equal(result.absolutePath, path.join(home, '.mao', 'attachments', 'mao.etarch.cn', '12', 'src.txt'))
+  assert.equal(result.absolutePath, path.join(home, '.mao', 'attachments', 'mao.example.com', '12', 'src.txt'))
   assert.equal(fs.readFileSync(result.absolutePath, 'utf8'), 'async attachment')
 })
 
@@ -400,10 +400,10 @@ test('writeLocalTextFileAsync 成功：落在会话附件目录并返回本机�
     content,
     sessionId: 9,
     homeDir: home,
-    hostKey: 'mao.etarch.cn',
+    hostKey: 'mao.example.com',
   })
   assert.equal(result.ok, true, JSON.stringify(result))
-  const expected = path.join(home, '.mao', 'attachments', 'mao.etarch.cn', '9', 'user-message-1042.txt')
+  const expected = path.join(home, '.mao', 'attachments', 'mao.example.com', '9', 'user-message-1042.txt')
   assert.equal(result.absolutePath, expected)
   assert.equal(result.bytes, Buffer.byteLength(content, 'utf8'))
   assert.equal(fs.readFileSync(expected, 'utf8'), content)

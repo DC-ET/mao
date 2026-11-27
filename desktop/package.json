@@ -77,7 +77,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://mao.etarch.cn/api/uploads/releases/"
+        "url": "https://mao.example.com/api/uploads/releases/"
       }
     ],
     "files": [

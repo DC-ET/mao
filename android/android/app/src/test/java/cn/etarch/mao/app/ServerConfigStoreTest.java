@@ -1,6 +1,7 @@
 package cn.etarch.mao.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
@@ -90,10 +91,10 @@ public class ServerConfigStoreTest {
     }
 
     @Test
-    public void allInvalidFallsBackToOfficial() {
-        assertEquals(
-                "https://mao.etarch.cn",
-                ServerConfigStore.resolveEffectiveBaseUrl(null, false, null, null)
-        );
+    public void allInvalidReturnsNull() {
+        // App 不内置默认站点：三者皆无时返回 null，首启由原生设置页强制填写
+        assertNull(ServerConfigStore.resolveEffectiveBaseUrl(null, false, null, null));
+        assertNull(ServerConfigStore.resolveEffectiveBaseUrl("ftp://bad", false, "not a url", null));
+        assertNull(ServerConfigStore.resolveEffectiveBaseUrl("ftp://bad", false, null, ""));
     }
 }

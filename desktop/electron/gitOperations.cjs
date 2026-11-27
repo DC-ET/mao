@@ -264,7 +264,7 @@ async function commit(workspace, repoPath, message) {
     ])
     const identityArgs = name.exitCode === 0 && name.stdout.trim() && email.exitCode === 0 && email.stdout.trim()
       ? []
-      : ['-c', 'user.name=Mao Agent', '-c', 'user.email=mao@etarch.cn']
+      : ['-c', 'user.name=Mao Agent', '-c', 'user.email=mao@mao.example.com']
     // 整条消息作为单个 -m：拆成 title/body 两个 -m 时 git 会用空行拼接，会改写用户原文
     const result = await runGit(repoRoot, [...identityArgs, 'commit', '--no-verify', '-m', commitMessage.normalized])
     if (result.exitCode !== 0) return operationError('commit', describeGitFailure(result, 'Git commit 失败'))

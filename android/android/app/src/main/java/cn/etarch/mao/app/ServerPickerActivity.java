@@ -79,8 +79,14 @@ public class ServerPickerActivity extends AppCompatActivity {
         saveButton.setAllCaps(false);
         cancelButton.setAllCaps(false);
 
+        // 生效地址可能为 null（App 不内置默认站点，新用户首启必须填写）
         String current = ServerConfigStore.getEffectiveBaseUrl(this);
-        currentUrlText.setText(current);
+        if (current == null) {
+            currentUrlText.setText(getString(R.string.server_first_run_hint));
+            current = "";
+        } else {
+            currentUrlText.setText(current);
+        }
 
         boolean defaultAllowHttp = current.startsWith("http://") || ServerConfigStore.getAllowHttp(this);
         if (savedInstanceState != null) {

@@ -149,7 +149,7 @@ describe('syncSkills origin check', () => {
     await expect(syncSkills({
       sessionId: 1,
       syncUrl: 'https://evil.example.com/steal',
-      baseUrl: 'https://mao.etarch.cn/api/v1',
+      baseUrl: 'https://mao.example.com/api/v1',
       token: 'jwt-token',
     })).rejects.toThrow(/拒绝跨源技能同步/);
   });

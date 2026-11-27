@@ -248,7 +248,7 @@ describe('LocalExecutor', () => {
         },
       } as unknown as WsClient,
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy({ onApproval: 'ask', stdoutIsTty: true, stdinIsTty: true }),
       askApproval: async () => {
@@ -277,7 +277,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(),
     });
@@ -294,7 +294,7 @@ describe('LocalExecutor', () => {
     const exec2 = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(),
       onApprovalDenied: () => { denied = true; },
@@ -315,7 +315,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy({ yolo: true }),
     });
@@ -336,7 +336,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: local,
       policy: policy({ yolo: true }),
     });
@@ -355,7 +355,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(),
     });
@@ -375,7 +375,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(),
     });
@@ -404,7 +404,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: local,
       policy: policy({ yolo: true }),
     });
@@ -428,7 +428,7 @@ describe('LocalExecutor', () => {
     const exec = new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: p,
       askApproval: async () => 'always',
@@ -468,7 +468,7 @@ describe('多端审批：投票、回声与回退（技术方案 2026-11-06）',
         },
       } as unknown as WsClient,
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy({ onApproval: 'ask', stdoutIsTty: true, stdinIsTty: true }),
       askApproval: opts.askApproval ?? (async () => opts.choice ?? 'allow'),
@@ -579,7 +579,7 @@ describe('LocalExecutor file_op_request（技术方案 2026-11-18）', () => {
     return new LocalExecutor({
       ws: ws(sent),
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace,
       policy: policy(),
     });
@@ -646,7 +646,7 @@ describe('LocalExecutor file_op_request catch 兜底', () => {
         },
       } as unknown as WsClient,
       getToken: async () => null,
-      baseUrl: 'https://mao.etarch.cn/api',
+      baseUrl: 'https://mao.example.com/api',
       workspace: os.tmpdir(),
       policy: policy(),
     });

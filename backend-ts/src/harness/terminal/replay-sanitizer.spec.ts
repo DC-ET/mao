@@ -42,7 +42,7 @@ describe('sanitizeReplayData', () => {
   });
 
   it('keeps OSC title and hyperlink sequences', () => {
-    const raw = '\x1b]0;my title\x07\x1b]8;;https://mao.etarch.cn\x1b\\link\x1b]8;;\x1b\\';
+    const raw = '\x1b]0;my title\x07\x1b]8;;https://mao.example.com\x1b\\link\x1b]8;;\x1b\\';
     expect(sanitizeReplayData(raw)).toBe(raw);
   });
 

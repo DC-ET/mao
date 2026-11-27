@@ -105,7 +105,7 @@ describe('CompactionArchiveService', () => {
         content: JSON.stringify([
           { type: 'text', text: '看图' },
           { type: 'image_url', image_url: { url: 'data:image/png;base64,XYZ=' } },
-          { type: 'image_url', image_url: { url: 'https://mao.etarch.cn/uploads/pic' } },
+          { type: 'image_url', image_url: { url: 'https://mao.example.com/uploads/pic' } },
           { type: 'image_url', image_url: { url: 'data:application/pdf;base64,AAA' } },
         ]),
       },
@@ -116,7 +116,7 @@ describe('CompactionArchiveService', () => {
     expect(lines[0].content).toBe('前缀 [image data URI omitted: image/jpeg] 后缀');
     const parts = JSON.parse(lines[1].content as string) as Array<Record<string, unknown>>;
     expect(parts[1]).toEqual({ type: 'image_url', image_url: { url: '[image data URI omitted: image/png]' } });
-    expect((parts[2] as { image_url: { url: string } }).image_url.url).toBe('https://mao.etarch.cn/uploads/pic');
+    expect((parts[2] as { image_url: { url: string } }).image_url.url).toBe('https://mao.example.com/uploads/pic');
     expect((parts[3] as { image_url: { url: string } }).image_url.url).toBe('data:application/pdf;base64,AAA');
   });
 

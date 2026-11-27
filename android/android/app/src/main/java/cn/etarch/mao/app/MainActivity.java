@@ -38,7 +38,9 @@ import java.io.InputStream;
 
 /**
  * 主 Activity（Capacitor 壳）：
- * - 远程加载 https://mao.etarch.cn，AppUpdatePlugin OTA 升级
+ * - 远程加载用户配置的服务器（App 不内置默认站点：新用户首启强制进入 ServerPickerActivity，
+ *   未填写返回即退出 App；保存后 AppRestart 加载目标站点）
+ * - AppUpdatePlugin OTA 升级
  * - OpenUrlPlugin 用 ACTION_VIEW 把外链交给系统浏览器（WebView 不开多窗口，
  *   页面里 target="_blank" 的 window.open 会失败，见 utils/externalLink.ts）
  * - 首屏加载走标准 HTTP 缓存（弱网复用已缓存资源），完成判定以「Vue 真正渲染」为准，
@@ -84,6 +86,8 @@ public class MainActivity extends BridgeActivity {
     private Button loadingServerButton;
     private boolean serverPickerOpen = false;
     private boolean firstPageLoaded = false;
+    /** 首启未配置服务器：等待 ServerPickerActivity 结果期间不挂加载遮罩/不探测 WebView。 */
+    private boolean firstRunPending = false;
     private int loadingAttempt = 0;
 
     /** 强制显示 TopNav、移除 HTML splash，覆盖升级后可能残留的旧 CSS 缓存。 */
@@ -118,6 +122,8 @@ public class MainActivity extends BridgeActivity {
     /**
      * 动态 Capacitor 配置：在 Bridge 创建前把 server.url 换成当前生效站点。
      * 使用 assets JSON 克隆 CapConfig，保留 android.adjustMarginsForEdgeToEdge 等全部原配置。
+     * 无生效站点（首启未配置）时不注入 server.url，Bridge 加载本地 web-stub 占位页，
+     * 由 onCreate 拉起原生设置页强制填写。
      */
     @Override
     protected void load() {
@@ -129,7 +135,9 @@ public class MainActivity extends BridgeActivity {
                 server = new JSONObject();
                 asset.put("server", server);
             }
-            server.put("url", target);
+            if (target != null) {
+                server.put("url", target);
+            }
             if (BuildConfig.DEBUG) {
                 JSONObject android = asset.optJSONObject("android");
                 if (android == null) {
@@ -169,8 +177,14 @@ public class MainActivity extends BridgeActivity {
         hideActionBar();
         configureSystemBars();
         configureWebView();
-        showLoadingOverlay();
         firstStartAt = System.currentTimeMillis();
+        if (ServerConfigStore.getEffectiveBaseUrl(this) == null) {
+            // 首启未配置服务器：不挂加载遮罩，强制进入原生设置页（未填写返回即退出 App）
+            firstRunPending = true;
+            startActivityForResult(new Intent(this, ServerPickerActivity.class), REQ_SERVER_PICKER);
+            return;
+        }
+        showLoadingOverlay();
     }
 
     @Override
@@ -182,6 +196,11 @@ public class MainActivity extends BridgeActivity {
                     && data != null
                     && data.getBooleanExtra(ServerPickerActivity.EXTRA_CHANGED, false)) {
                 AppRestart.restart(this);
+                return;
+            }
+            if (firstRunPending && ServerConfigStore.getEffectiveBaseUrl(this) == null) {
+                // 首启未填写服务器：直接退出 App
+                finishAndRemoveTask();
             }
         }
     }
@@ -194,7 +213,7 @@ public class MainActivity extends BridgeActivity {
             // onStop 清空了 Handler，重试的缓存恢复任务需重新排定
             scheduleRestoreCacheMode(bridge.getWebView());
         }
-        if (!firstPageLoaded && bridge != null && bridge.getWebView() != null && loadingOverlay != null) {
+        if (!firstRunPending && !firstPageLoaded && bridge != null && bridge.getWebView() != null && loadingOverlay != null) {
             loadingAttempt++;
             scheduleLoadingTimeout(bridge.getWebView(), loadingAttempt);
             watchInitialPageLoad(bridge.getWebView(), loadingAttempt);
@@ -218,6 +237,7 @@ public class MainActivity extends BridgeActivity {
 
     private void scheduleWebViewRecoveryProbe() {
         if (probing) return; // 已有探测进行中，不重复调度
+        if (firstRunPending) return; // 首启未配置服务器：本地 web-stub 无应用可挂载，无需探测
         if (bridge == null || bridge.getWebView() == null) return;
         // 冷启动防护：首屏加载期间不探测（远程 SPA 加载慢，探测回调可能延迟被误判）
         if (System.currentTimeMillis() - firstStartAt < COLD_START_GUARD_MS) return;

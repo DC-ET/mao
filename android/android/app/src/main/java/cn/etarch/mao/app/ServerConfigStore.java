@@ -16,7 +16,8 @@ import java.util.TimeZone;
 /**
  * 安卓壳服务器配置：SharedPreferences + 生效地址解析。
  *
- * 优先级：已保存 → BuildConfig.MAO_DEFAULT_SERVER_URL → assets capacitor.config.json → 官方常量。
+ * 优先级：已保存 → BuildConfig.MAO_DEFAULT_SERVER_URL → assets capacitor.config.json。
+ * 三者皆无则返回 null（新用户首启必须先在原生设置页填写服务器，App 不内置默认站点）。
  * 构建期默认地址按可信值放行（允许 HTTP）；allow_http 只约束用户输入。
  */
 public final class ServerConfigStore {
@@ -25,7 +26,6 @@ public final class ServerConfigStore {
     private static final String KEY_URL = "server_base_url";
     private static final String KEY_ALLOW_HTTP = "allow_http";
     private static final String KEY_HISTORY = "history";
-    private static final String DEFAULT_URL = "https://mao.etarch.cn";
 
     private static volatile String cachedAssetServerUrl;
     private static volatile boolean assetServerUrlLoaded;
@@ -44,7 +44,7 @@ public final class ServerConfigStore {
         );
     }
 
-    /** 纯函数：便于 JVM 单测覆盖优先级与损坏配置回落。 */
+    /** 纯函数：便于 JVM 单测覆盖优先级与损坏配置回落。三者皆无效时返回 null（调用方须判空）。 */
     public static String resolveEffectiveBaseUrl(
             String saved,
             boolean savedAllowHttp,
@@ -60,7 +60,7 @@ public final class ServerConfigStore {
         result = ServerUrlNormalizer.normalize(assetDefault, true);
         if (result.ok) return result.baseUrl;
 
-        return DEFAULT_URL;
+        return null;
     }
 
     public static boolean save(Context context, String url, boolean allowHttp) {

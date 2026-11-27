@@ -61,8 +61,8 @@ describe('cellToText 单元格值归一', () => {
   })
 
   it('超链接：显示文本优先，无文本回落地址', () => {
-    expect(cellToText({ text: '官网', hyperlink: 'https://mao.etarch.cn' })).toBe('官网')
-    expect(cellToText({ text: '', hyperlink: 'https://mao.etarch.cn' })).toBe('https://mao.etarch.cn')
+    expect(cellToText({ text: '官网', hyperlink: 'https://mao.example.com' })).toBe('官网')
+    expect(cellToText({ text: '', hyperlink: 'https://mao.example.com' })).toBe('https://mao.example.com')
   })
 
   it('错误值：透传 Excel 错误文本', () => {

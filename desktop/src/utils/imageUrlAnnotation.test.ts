@@ -28,7 +28,7 @@ describe('stripImageUrlLines', () => {
 
 describe('userVisibleText', () => {
   it('hides injected url lines from the bubble, keeping the user body', () => {
-    expect(userVisibleText('OCR\n\n[图片 1] https://etarch.oss-cn-hangzhou.aliyuncs.com/uploads/1792732526431_image.png'))
+    expect(userVisibleText('OCR\n\n[图片 1] https://mao.example.com/uploads/1792732526431_image.png'))
       .toBe('OCR')
     expect(userVisibleText('[图片 1] https://a/b.png')).toBe('')
   })

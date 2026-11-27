@@ -110,8 +110,8 @@ function createFakeDocument() {
 describe('resolveExternalLinkHref', () => {
   it('http/https 外链解析为干净的 URL', async () => {
     const { resolveExternalLinkHref } = await freshModule(() => import('./markdown-link'))
-    expect(resolveExternalLinkHref(new FakeAnchor('https://mao.etarch.cn/x.apk'))).toBe(
-      'https://mao.etarch.cn/x.apk',
+    expect(resolveExternalLinkHref(new FakeAnchor('https://mao.example.com/x.apk'))).toBe(
+      'https://mao.example.com/x.apk',
     )
     expect(resolveExternalLinkHref(new FakeAnchor('  http://example.com/  '))).toBe(
       'http://example.com/',
@@ -125,8 +125,8 @@ describe('resolveExternalLinkHref', () => {
 
   it('点击落在外链子元素上时向上找到锚点', async () => {
     const { resolveExternalLinkHref } = await freshModule(() => import('./markdown-link'))
-    const target = FakeAnchor.childOf(new FakeAnchor('https://mao.etarch.cn'))
-    expect(resolveExternalLinkHref(target)).toBe('https://mao.etarch.cn')
+    const target = FakeAnchor.childOf(new FakeAnchor('https://mao.example.com'))
+    expect(resolveExternalLinkHref(target)).toBe('https://mao.example.com')
   })
 
   it('点击落在普通文本（无锚点）上时不接管', async () => {
@@ -179,10 +179,10 @@ describe('ensureExternalLinkDelegation', () => {
     const { ensureExternalLinkDelegation } = await import('./externalLink')
 
     ensureExternalLinkDelegation()
-    const event = doc.fireClick(new FakeAnchor('https://mao.etarch.cn/x.apk'))
+    const event = doc.fireClick(new FakeAnchor('https://mao.example.com/x.apk'))
     expect(event.defaultPrevented).toBe(true)
     expect(event.propagationStopped).toBe(true)
-    expect(openExternalUrl).toHaveBeenCalledWith('https://mao.etarch.cn/x.apk')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://mao.example.com/x.apk')
   })
 
   it('点击非外链时不做任何处理', async () => {

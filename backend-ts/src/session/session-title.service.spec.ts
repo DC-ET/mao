@@ -233,8 +233,8 @@ describe('SessionTitleService', () => {
     // 注入行只服务于模型下载文件本体，不能进标题输入（技术方案 2026-10-22 §5.4）
     await ctx.service.generateAndApply(11, 21, [{
       type: 'text',
-      text: '这个图片能帮我转成CAD格式的文件？\n\n[图片 1] https://mao.etarch.cn/uploads/a.png',
-    }, { type: 'image_url', imageUrl: { url: 'https://mao.etarch.cn/uploads/a.png' } }]);
+      text: '这个图片能帮我转成CAD格式的文件？\n\n[图片 1] https://mao.example.com/uploads/a.png',
+    }, { type: 'image_url', imageUrl: { url: 'https://mao.example.com/uploads/a.png' } }]);
     expect(ctx.llm.chat).toHaveBeenCalledWith(expect.objectContaining({
       messages: [
         expect.objectContaining({ role: 'system' }),

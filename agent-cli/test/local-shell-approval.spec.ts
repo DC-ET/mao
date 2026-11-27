@@ -35,7 +35,7 @@ function harness(workspace: string, answer: 'allow' | 'deny' = 'allow', over: Pa
   const exec = new LocalExecutor({
     ws,
     getToken: async () => null,
-    baseUrl: 'https://mao.etarch.cn/api',
+    baseUrl: 'https://mao.example.com/api',
     workspace,
     // 交互式场景（TUI/REPL）：stdout+stdin 都是 TTY，审批走 askApproval。
     policy: policy({ stdoutIsTty: true, stdinIsTty: true, ...over }),

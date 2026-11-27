@@ -107,7 +107,7 @@ export class GitWriteOperationService {
       const hasName = (await this.run(repo, ['config', '--get', 'user.name'], {})).success;
       const hasEmail = (await this.run(repo, ['config', '--get', 'user.email'], {})).success;
       if (!hasName) { args.push('-c', 'user.name=Mao Agent'); }
-      if (!hasEmail) { args.push('-c', 'user.email=mao@etarch.cn'); }
+      if (!hasEmail) { args.push('-c', 'user.email=mao@mao.example.com'); }
       // 整条消息作为单个 -m：拆成多个 -m 时 git 会用空行拼接，会改写用户原文
       args.push('commit', '--no-verify', '-m', commitMessage.normalized);
       const commit = await this.run(repo, args, {});

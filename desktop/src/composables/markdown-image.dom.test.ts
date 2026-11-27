@@ -30,11 +30,11 @@ describe('正文 Markdown 工作区图片', () => {
   })
 
   it('外链图片不受影响', async () => {
-    const html = await renderMarkdown('![图](https://etarch.oss-cn-hangzhou.aliyuncs.com/uploads/a.png)')
+    const html = await renderMarkdown('![图](https://mao.example.com/uploads/a.png)')
     const root = document.createElement('div')
     root.innerHTML = html
     decorateMarkdownImages(root, { sessionId: '42', executionMode: 'CLOUD' })
     expect(root.querySelector('img')!.getAttribute('src'))
-      .toBe('https://etarch.oss-cn-hangzhou.aliyuncs.com/uploads/a.png')
+      .toBe('https://mao.example.com/uploads/a.png')
   })
 })

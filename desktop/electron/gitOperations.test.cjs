@@ -284,7 +284,7 @@ test('commit stages all changes, skips hooks and injects identity only for the c
   fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n')
   const result = await commit(repo, undefined, 'feat(git): 增加本地提交\n\n- 提交全部变更')
   assert.equal(result.success, true, result.error)
-  assert.equal(git(repo, ['show', '-s', '--format=%an <%ae>']), 'Mao Agent <mao@etarch.cn>')
+  assert.equal(git(repo, ['show', '-s', '--format=%an <%ae>']), 'Mao Agent <mao@mao.example.com>')
   assert.throws(() => git(repo, ['config', '--get', 'user.name']))
   assert.throws(() => git(repo, ['config', '--get', 'user.email']))
   assert.equal(git(repo, ['status', '--porcelain']), '')

@@ -399,19 +399,19 @@ describe('SystemSettingService', () => {
   it('getSiteBaseUrlPrefersSiteSetting', async () => {
     vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => (
       key === 'site.baseUrl'
-        ? { id: 1, settingKey: key, category: '集成配置', value: 'https://mao.etarch.cn', editable: 1 }
+        ? { id: 1, settingKey: key, category: '集成配置', value: 'https://mao.example.com', editable: 1 }
         : null
     ));
-    await expect(service().getSiteBaseUrl()).resolves.toBe('https://mao.etarch.cn');
+    await expect(service().getSiteBaseUrl()).resolves.toBe('https://mao.example.com');
   });
 
   it('getSiteBaseUrlFallsBackToUploadBaseUrl', async () => {
     vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => (
       key === 'upload.baseUrl'
-        ? { id: 1, settingKey: key, category: '集成配置', value: 'https://mao.etarch.cn', editable: 1 }
+        ? { id: 1, settingKey: key, category: '集成配置', value: 'https://mao.example.com', editable: 1 }
         : null
     ));
-    await expect(service().getSiteBaseUrl()).resolves.toBe('https://mao.etarch.cn');
+    await expect(service().getSiteBaseUrl()).resolves.toBe('https://mao.example.com');
   });
 
   it('getSiteBaseUrlReturnsNullWhenBothUnset', async () => {

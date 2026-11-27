@@ -29,8 +29,10 @@ public class ServerConfigPlugin extends Plugin {
         try {
             String baseUrl = ServerConfigStore.getEffectiveBaseUrl(getContext());
             JSObject result = new JSObject();
-            result.put("serverBaseUrl", baseUrl);
-            result.put("allowHttp", baseUrl.startsWith("http://") || ServerConfigStore.getAllowHttp(getContext()));
+            // 首启未配置时理论上到不了远端 SPA，仍按空串兜底保证契约（serverBaseUrl: string）
+            result.put("serverBaseUrl", baseUrl == null ? "" : baseUrl);
+            result.put("allowHttp", baseUrl != null
+                    && (baseUrl.startsWith("http://") || ServerConfigStore.getAllowHttp(getContext())));
             result.put("shellVersionCode", BuildConfig.VERSION_CODE);
             result.put("shellVersionName", BuildConfig.VERSION_NAME);
             call.resolve(result);
