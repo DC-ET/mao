@@ -13,6 +13,9 @@
 | 改角色名/描述 | `role update` |
 | 删除没有成员的角色 | `role delete` |
 | 给角色设权限 | `role assign-permissions` |
+| 角色侧批量加成员 | `role add-users` |
+| 角色侧批量移成员 | `role remove-users` |
+| 查看全部角色技能授权 | `role grants` |
 | 查看角色追加的系统技能 | `role skills` |
 | 覆盖保存角色技能授权 | `role assign-skills` |
 | 查看权限点目录 | `permission list` |
@@ -83,6 +86,31 @@ mao permission list
 mao role assign-permissions --id 2 --permission-ids 1,2,3,5
 ```
 
+## 命令：role add-users / remove-users
+
+| 参数 | 必填 | 类型 | 含义 | 后端 |
+|------|------|------|------|------|
+| `--id` | 是 | 整数 | 角色 ID | 路径 |
+| `--user-ids` | 是 | 逗号分隔整数 | 用户 ID 列表 | `userIds` |
+
+- `role add-users`：`POST /roles/{id}/users`，幂等（已加入的跳过），返回实际新增数。
+- `role remove-users`：`DELETE /roles/{id}/users`（userIds 走 DELETE body），幂等；`ADMIN` 角色带最后管理员守卫。
+
+均需要 `role:write`。
+
+```bash
+mao role add-users --id 2 --user-ids 5,6
+mao role remove-users --id 2 --user-ids 6
+```
+
+## 命令：role grants
+
+无业务参数。`GET /role-skill-grants`（需 `role:read`），返回全部角色技能授权的全局列表。
+
+```bash
+mao role grants --json
+```
+
 ## 命令：role skills
 
 | 参数 | 必填 | 类型 | 含义 | 后端 |
@@ -123,10 +151,10 @@ mao permission list
 
 | 分组 | 权限码 |
 |------|--------|
-| 能力 | `agent:read` / `agent:write`，`model:read` / `model:write`，`skill:read` / `skill:write`，`feishu-bot:read` / `feishu-bot:write`，`dingtalk-bot:read` / `dingtalk-bot:write`，`command:read` / `command:write`，`mcp:read` / `mcp:write` |
-| 运行 | `session:read` / `session:write`，`scheduled-task:read` / `scheduled-task:write`，`llm-call:read`，`analytics:read` |
-| 安全 | `user:read` / `user:write`，`role:read` / `role:write`，`audit:read` |
-| 系统 | `settings:read` / `settings:write` |
+| 能力 | `agent:read` / `agent:write`，`model:read` / `model:write`，`skill:read` / `skill:write`，`feishu-bot:read` / `feishu-bot:write`，`dingtalk-bot:read` / `dingtalk-bot:write`，`command:read` / `command:write`，`mcp:read` / `mcp:write`，`http_tool:read` / `http_tool:write` |
+| 运行 | `session:read` / `session:write`，`scheduled-task:read` / `scheduled-task:write`，`llm-call:read`，`analytics:read`，`budget:read` / `budget:write` |
+| 安全 | `user:read` / `user:write`，`role:read` / `role:write`，`audit:read`，`feedback:read` / `feedback:write`，`memory:read` / `memory:write`，`openapi:read` / `openapi:replay`，`signal:read`，`agent-report:read` / `agent-report:write`，`approval-rule:read` |
+| 系统 | `settings:read` / `settings:write`，`container:manage` |
 | 云端终端 | `terminal:use` |
 
 `terminal:use`（0.0.97 起）授予云端终端使用权，等同于给出后端服务账号的 shell，默认只有 ADMIN 角色拥有，赋予他人前请确认信任边界。普通用户角色只有 `agent:read`、`model:read`。`mcp:read` / `mcp:write` 只覆盖管理端治理，用户自己的 `/mcp-servers/me` 仍只要求登录。`GET /mcp-servers/enabled` 同时接受 `mcp:read` 或 `agent:write`。

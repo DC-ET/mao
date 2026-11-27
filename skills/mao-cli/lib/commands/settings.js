@@ -9,6 +9,7 @@ function help() {
 
 命令:
   mao settings list [--category]
+  mao settings menu-visibility
   mao settings set --key --value
   mao settings batch --items '<items JSON>'   批量保存，items: [{key, value}]
   mao settings test ldap [--url] [--base-dn] [--user-dn] [--password] [--user-search-base]
@@ -17,6 +18,7 @@ function help() {
   mao settings test cos [--region] [--secret-id] [--secret-key] [--bucket]
   mao settings test obs [--endpoint] [--access-key-id] [--access-key-secret] [--bucket]
   mao settings test jev [--endpoint] [--model] [--api-key]
+  mao settings test smtp [--smtp-host] [--smtp-port] [--smtp-secure true|false] [--smtp-user] [--smtp-password] [--from-addr]
 
 说明:
   需 settings:read / settings:write 权限。test 系列留空参数回落已存配置，可测未保存的修改。
@@ -34,6 +36,11 @@ async function run(ctx, subcommand, _rest, flags) {
       const result = await get(ctx, '/system-settings', pickDefined({
         category: getString(flags, 'category'),
       }));
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'menu-visibility': {
+      const result = await get(ctx, '/system-settings/menu-visibility');
       emitResult(result, { raw: ctx.raw });
       return;
     }
@@ -66,7 +73,7 @@ async function run(ctx, subcommand, _rest, flags) {
     case 'test': {
       const target = _rest[0];
       if (!target || hasFlag(flags, 'help')) {
-        process.stdout.write('用法: mao settings test <ldap|feishu|oss|cos|obs|jev> [选项...]\n');
+        process.stdout.write('用法: mao settings test <ldap|feishu|oss|cos|obs|jev|smtp> [选项...]\n');
         return;
       }
       if (target === 'ldap') {
@@ -127,7 +134,20 @@ async function run(ctx, subcommand, _rest, flags) {
         emitResult(result, { raw: ctx.raw });
         return;
       }
-      printError(`未知 settings test 目标: ${target}（支持 ldap|feishu|oss|cos|obs|jev）`);
+      if (target === 'smtp') {
+        // 发测试信到当前管理员本人；留空参数回落已存 SMTP 配置，enabled 由后端强制 true。
+        const result = await post(ctx, '/system-settings/test/smtp', pickDefined({
+          smtpHost: getString(flags, 'smtp-host'),
+          smtpPort: getString(flags, 'smtp-port'),
+          smtpSecure: getString(flags, 'smtp-secure'),
+          smtpUser: getString(flags, 'smtp-user'),
+          smtpPassword: getString(flags, 'smtp-password'),
+          fromAddr: getString(flags, 'from-addr'),
+        }));
+        emitResult(result, { raw: ctx.raw });
+        return;
+      }
+      printError(`未知 settings test 目标: ${target}（支持 ldap|feishu|oss|cos|obs|jev|smtp）`);
       process.exit(1);
     }
     default:

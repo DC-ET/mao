@@ -4,8 +4,10 @@ const {
   createCliError,
   requireString,
   optionalString,
+  optionalNumber,
   optionalBoolean,
   parseCsv,
+  parseJsonFlag,
   hasHelp,
 } = require('../args');
 const { request } = require('../http');
@@ -13,21 +15,21 @@ const { outputResult } = require('../output');
 
 const HELP = `用法:
   mao pref task-panel get
-  mao pref task-panel set --group-order a,b,c [--collapsed-groups x,y]
+  mao pref task-panel set --group-order a,b,c [--collapsed-groups x,y] [--group-aliases '{"g":"别名"}'] [--expected-version <n>]
   mao pref task-notification get
-  mao pref task-notification set --enabled true|false [--channel DINGTALK|FEISHU] [--webhook-url <url>]
-  mao pref task-notification test --channel DINGTALK|FEISHU [--webhook-url <url>]
+  mao pref task-notification set --enabled true|false [--channel DINGTALK|FEISHU|EMAIL] [--webhook-url <url>]
+  mao pref task-notification test --channel DINGTALK|FEISHU|EMAIL [--webhook-url <url>]
   mao pref weixin get
   mao pref weixin set --enabled true|false
 `;
 
-const NOTIFICATION_CHANNELS = new Set(['DINGTALK', 'FEISHU']);
+const NOTIFICATION_CHANNELS = new Set(['DINGTALK', 'FEISHU', 'EMAIL']);
 
 function normalizeChannel(value) {
   if (value === undefined) return undefined;
   const normalized = value.toUpperCase();
   if (!NOTIFICATION_CHANNELS.has(normalized)) {
-    throw createCliError('--channel 必须是 DINGTALK 或 FEISHU');
+    throw createCliError('--channel 必须是 DINGTALK、FEISHU 或 EMAIL');
   }
   return normalized;
 }
@@ -68,11 +70,19 @@ async function handle(ctx) {
     case 'set': {
       const groupOrder = parseCsv(requireString(flags, 'group-order', '分组顺序，逗号分隔'));
       const collapsedGroups = parseCsv(optionalString(flags, 'collapsed-groups')) || [];
+      const groupAliases = parseJsonFlag(flags, 'group-aliases');
+      if (groupAliases !== undefined && (typeof groupAliases !== 'object' || groupAliases === null || Array.isArray(groupAliases))) {
+        throw createCliError('--group-aliases 必须是 JSON 对象，如 \'{"g1":"研发"}\'');
+      }
+      const expectedVersion = optionalNumber(flags, 'expected-version');
+      const body = { groupOrder, collapsedGroups };
+      if (groupAliases !== undefined) body.groupAliases = groupAliases;
+      if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
       const result = await request({
         ...common,
         method: 'PUT',
         path: '/user-preferences/task-panel',
-        body: { groupOrder, collapsedGroups },
+        body,
       });
       outputResult(result, globals);
       return;

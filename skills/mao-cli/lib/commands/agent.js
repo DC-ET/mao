@@ -15,11 +15,11 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao agent list [--keyword <关键词>] [--include-disabled]
+  mao agent list [--keyword <关键词>] [--include-disabled] [--missing-git-domains]
   mao agent get --id <id>
   mao agent set-enabled --id <id> --enabled true|false
-  mao agent create --name <名称> --system-prompt <提示词> [--description] [--tags] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false]
-  mao agent update --id <id> [--name] [--description] [--system-prompt] [--tags] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false]
+  mao agent create --name <名称> --system-prompt <提示词> [--description] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false]
+  mao agent update --id <id> [--name] [--description] [--system-prompt] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false]
   mao agent delete --id <id>
   mao agent experience list --agent-id <id>
   mao agent experience create --agent-id <id> --content <内容> [--sort-order] [--enabled]
@@ -32,12 +32,17 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
   const name = optionalString(flags, 'name');
   const description = optionalString(flags, 'description');
   const systemPrompt = optionalString(flags, 'system-prompt');
-  const tags = parseCsv(optionalString(flags, 'tags'));
   const skillNames = parseCsv(optionalString(flags, 'skill-names'));
   const experiences = parseJsonFlag(flags, 'experiences-json');
   const suggestedQuestions = parseJsonFlag(flags, 'suggested-questions-json');
   const isDefault = optionalBoolean(flags, 'is-default');
   const defaultModelId = optionalNumber(flags, 'default-model-id');
+  const mcpServerIds = parseCsv(optionalString(flags, 'mcp-server-ids'));
+  const httpToolIds = parseCsv(optionalString(flags, 'http-tool-ids'));
+  const gitAllowedDomains = parseCsv(optionalString(flags, 'git-allowed-domains'));
+  const reportIssueEnabled = optionalBoolean(flags, 'report-issue-enabled');
+  const experienceLibraryEnabled = optionalBoolean(flags, 'experience-library-enabled');
+  const clientVisible = optionalBoolean(flags, 'client-visible');
 
   if (requireCore) {
     body.name = requireString(flags, 'name', 'Agent 名称');
@@ -47,12 +52,17 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
     if (systemPrompt !== undefined) body.systemPrompt = systemPrompt;
   }
   if (description !== undefined) body.description = description;
-  if (tags !== undefined) body.tags = tags;
   if (skillNames !== undefined) body.skillNames = skillNames;
   if (experiences !== undefined) body.experiences = experiences;
   if (suggestedQuestions !== undefined) body.suggestedQuestions = suggestedQuestions;
   if (isDefault !== undefined) body.isDefault = isDefault ? 1 : 0;
   if (defaultModelId !== undefined) body.defaultModelId = defaultModelId || null;
+  if (mcpServerIds !== undefined) body.mcpServerIds = mcpServerIds.map(Number);
+  if (httpToolIds !== undefined) body.httpToolIds = httpToolIds.map(Number);
+  if (gitAllowedDomains !== undefined) body.gitAllowedDomains = gitAllowedDomains;
+  if (reportIssueEnabled !== undefined) body.reportIssueEnabled = reportIssueEnabled;
+  if (experienceLibraryEnabled !== undefined) body.experienceLibraryEnabled = experienceLibraryEnabled;
+  if (clientVisible !== undefined) body.clientVisible = clientVisible;
   return body;
 }
 
@@ -141,6 +151,7 @@ async function handle(ctx) {
   switch (subcommand) {
     case 'list': {
       const includeDisabled = optionalBoolean(flags, 'include-disabled');
+      const missingGitDomains = optionalBoolean(flags, 'missing-git-domains');
       const result = await request({
         ...common,
         method: 'GET',
@@ -148,6 +159,7 @@ async function handle(ctx) {
         query: {
           keyword: optionalString(flags, 'keyword'),
           includeDisabled: includeDisabled ? true : undefined,
+          missingGitDomains: missingGitDomains ? true : undefined,
         },
       });
       outputResult(result, globals);

@@ -168,6 +168,20 @@ CLI：`mao admin-session ...`（见 [admin-session.md](admin-session.md)）。�
 
 「运行 → 浏览器回放」（2026-11-27 起）跨用户列出全部**云端**浏览器操作录制，按用户 / Agent / 时间范围（默认最近 7 天，预设 1/7/30 天与全部 + 自定义日期）/ 会话标题筛选，服务端分页；会话标题点击跳会话详情，「查看回放」打开播放抽屉（时间轴 / 倍速 / 逐帧，帧已被清理时占位提示）。查看需 `session:read`，与其它 `/v1/admin` 请求一样留审计痕迹（列表与时间轴各留一条 READ，逐帧请求按路径豁免防刷屏）——录制可能包含登录态页面敏感信息，页面顶部有固定提示。LOCAL 会话的录制在用户设备上，服务端不可见：管理端列表不出现、直接访问其回放会被拒。数据源是 runtime 目录里的录制文件（无 DB 索引表），默认保留 7 天（「系统设置 → 浏览器直播」可调），列表带 30 秒缓存与「候选过多请缩小范围」截断提示。用户侧入口见 [desktop.md](desktop.md) 的「浏览器回放」。
 
+## 记忆管理
+
+「安全 → 记忆管理」（`memory:read` / `memory:write`）跨用户查看与维护长期记忆：按用户、关键词、scope、状态、来源、项目标识与更新时间筛选；可编辑内容、切换生效/忽略、物理删除，也可代用户新建（source 固定 MANUAL）。写操作全部记入审计。REST 端点见 [memory.md](memory.md)（`/v1/admin/memory*`），CLI 不封装。
+
+## 容器管理（REST）
+
+「系统设置 → 平台与运维 → 容器管理」在用的一组端点（CLI 不封装，直接调 REST）：
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| GET | `/v1/admin/containers` | `container:manage` | 在册容器 ∪ Docker 残留，含用户/Agent 展示名 |
+| POST | `/v1/users/:id/container/recycle` | `container:manage` | 单用户容器重建（Docker 模式条件注册），body 可含 `force` / `agentId` |
+| GET | `/v1/system-settings/container-hosts/preview` | 登录 | hosts 规则预览（Docker 模式条件注册） |
+
 ## 定时任务
 
 查看 Cron、启用/暂停、删除任意用户任务（读需 `scheduled-task:read`，写他人任务需 `scheduled-task:write`）；支持关键词/用户/Agent/状态/完结筛选与分页；定位 `QUEUED`（会话忙时排队）与失败记录。
@@ -294,4 +308,4 @@ REST：`/v1/admin/feishu-bots` 系列（详见 [feishu-bot.md](feishu-bot.md)）
 
 ## 管理员上线清单
 
-正式开放前建议完成 [business_process.md](business_process.md) 中的检查项。
+正式开放前建议完成 [business_process.md](../business_process.md) 中的检查项。

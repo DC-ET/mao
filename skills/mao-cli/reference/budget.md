@@ -36,10 +36,23 @@ BLOCK 的准入点有 5 个：WebSocket 手动发送、消息编辑重发、排�
 
 | 场景 | 命令 |
 |------|------|
+| 查看本人可见预算 | `budget me` |
 | 查看全部预算与当期消耗 | `budget list` |
 | 新建预算 | `budget create` |
 | 改口径 / 上限 / 动作 / 启停 | `budget update` |
 | 删除预算 | `budget delete` |
+
+---
+
+## 命令：mao budget me
+
+### 用途
+
+查看本人可见预算（全局 + 分配给本人的用户级，不含他人与 Agent 级），仅需登录。对应 `GET /v1/me/budgets`，字段与单位口径见上文「用户可见性」。
+
+```bash
+mao budget me --json
+```
 
 ---
 
@@ -49,7 +62,7 @@ BLOCK 的准入点有 5 个：WebSocket 手动发送、消息编辑重发、排�
 
 列出全部预算行，含当期已用与上限。需 `budget:read`。
 
-返回字段：`id`、`scope`（GLOBAL / USER / AGENT）、`scopeId`、`period`（固定 `MONTHLY`）、`limitType`（COST / TOKENS）、`limitValue`（微单位整数：COST = 成本×1e6，TOKENS = token 原值）、`action`（WARN / BLOCK）、`enabled`、`targetName`（目标名，已删除的目标为 null）、`periodSpend`（当期累计；查询失败时为 null，`COST` 为成本单位、`TOKENS` 为 token 原值）。
+返回字段：`id`、`scope`（GLOBAL / USER / AGENT）、`scopeId`、`period`（固定 `MONTHLY`）、`limitType`（COST / TOKENS）、`limitValue`（微单位整数：COST = 成本×1e6，TOKENS = token 原值）、`action`（WARN / BLOCK）、`enabled`、`targetName`（目标名，已删除的目标为 null）、`targetDeleted`（目标已删除标记，展示「已删除」用）、`periodSpend`（当期累计；查询失败时为 null，`COST` 为成本单位、`TOKENS` 为 token 原值）。
 
 注意展示时的两套单位：`COST` 的 `limitValue` 是微单位（除以 1e6 才是成本单位），而 `periodSpend` 已经是成本单位，直接相除会把进度算小 100 万倍。
 

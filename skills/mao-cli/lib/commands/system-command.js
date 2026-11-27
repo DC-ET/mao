@@ -5,6 +5,7 @@ const {
   requireString,
   requireNumber,
   optionalString,
+  optionalNumber,
   parseCsv,
   hasHelp,
 } = require('../args');
@@ -22,7 +23,8 @@ const HELP = `用法:
   mao system-command create --name <名称> --content <内容> [--visibility all|roles] [--role-ids <id,id>]
   mao system-command update --id <id> [--name <名称>] --content <内容> [--visibility all|roles] [--role-ids <id,id>]
   mao system-command delete --id <id>
-  mao system-command list-personal
+  mao system-command role-options
+  mao system-command list-personal [--keyword] [--user-id] [--page-num] [--page-size]
   mao system-command get-personal --user-id <用户ID> --id <指令ID>
   mao system-command delete-personal --user-id <用户ID> --id <指令ID>
   mao system-command promote-personal --user-id <用户ID> --id <指令ID> [--name <名称>] [--content <内容>] [--visibility all|roles] [--role-ids <id,id>]
@@ -120,7 +122,22 @@ async function handle(ctx) {
       return;
     }
     case 'list-personal': {
-      const result = await request({ ...common, method: 'GET', path: '/admin/user-commands' });
+      const result = await request({
+        ...common,
+        method: 'GET',
+        path: '/admin/user-commands',
+        query: {
+          keyword: optionalString(flags, 'keyword'),
+          userId: optionalNumber(flags, 'user-id'),
+          pageNum: optionalNumber(flags, 'page-num'),
+          pageSize: optionalNumber(flags, 'page-size'),
+        },
+      });
+      outputResult(result, globals);
+      return;
+    }
+    case 'role-options': {
+      const result = await request({ ...common, method: 'GET', path: '/admin/system-commands/role-options' });
       outputResult(result, globals);
       return;
     }

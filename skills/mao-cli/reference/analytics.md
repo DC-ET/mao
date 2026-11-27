@@ -18,6 +18,10 @@
 | `analytics sessions` | 会话 Tab | phase 分布 + 会话类型/执行模式 + 实时运行态 |
 | `analytics summary` | （旧）一页聚合 | 管理后台已切换分维度接口；CLI 仍保留全量汇总 |
 
+### 历史接口（非 admin 前缀，CLI 不封装）
+
+后端另有一组 `/v1/analytics/trends|tokens|users|agents/:id`（需 `analytics:read`），为早期端点的遗留实现，当前 desktop / admin / agent-cli 均无消费方；mao-cli 不封装。如需使用请直接调 REST，后续是否下线由后端决定。
+
 ## 公共参数
 
 | 参数 | 必填 | 类型 | 默认 | 含义 | 后端字段 |
@@ -26,6 +30,7 @@
 | `--end-offset` | 否 | 整数 | 0 | 窗口结束日相对今天的前移天数（0=今日结尾，1=昨日结尾），服务端 clamp 到 0–365 | `endOffset` |
 | `--limit` | 否 | 整数 | 20 | 仅 `users` / `agents`：排行条数，服务端 clamp 到 1–100 | `limit` |
 | `--granularity` | 否 | `hour` \| `day` | `day` | 仅 `trends`：横轴粒度。`hour` 为 Asia/Shanghai 整点；窗口含今天时停在当前整点 | `granularity` |
+| `--exclude-connectivity` | 否 | 布尔 | `true` | 是否排除 `connectivity_test` 自检调用。所有 scope 均支持；CLI 目前未暴露该开关，需要时直接调 REST | `excludeConnectivity` |
 
 ### 语义统计周期（0.0.375 起）
 

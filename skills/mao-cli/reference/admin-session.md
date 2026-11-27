@@ -30,6 +30,7 @@
 | `--keyword` | 否 | 字符串 | — | 标题/摘要/消息内容关键词（消息范围见 `--search-scope`） | `keyword` |
 | `--search-scope` | 否 | 字符串 | `conversation` | `conversation` 只搜对话双方消息；`all` 连工具输出/系统消息一起搜 | `messageScope` |
 | `--status` | 否 | 字符串 | — | 会话状态 | `status` |
+| `--source` | 否 | 字符串 | — | 来源过滤（`web` / `embed` / `desktop` / `cli` / `android` / `signal` 等） | `source` |
 | `--range` | 否 | 字符串 | `7d` | 活跃时间窗：`1d`/`3d`/`7d`/`30d`/`90d`/`all`（全部时间） | `range` |
 | `--date-from` | 否 | 字符串 | — | 活跃时间窗起始日（含），`YYYY-MM-DD`，优先于 `--range` | `dateFrom` |
 | `--date-to` | 否 | 字符串 | — | 活跃时间窗结束日（含整日），`YYYY-MM-DD` | `dateTo` |
@@ -151,6 +152,20 @@ mao admin-session recover-failed run --session-ids 431,473
 | `--session-ids` | 是 | 逗号分隔正整数 | 要恢复的会话 ID，取自 preview 的 `sessionId`。重复 ID 会合并。单批最多 20 个 | `sessionIds` |
 
 `POST /admin/sessions/recover-failed/run`，立即返回 `{ accepted, skipped }`，恢复在后台异步续跑（不插入新消息）。原飞书/钉钉进度卡片原地复活并持续更新；无卡片映射的会话完成后推送最终回复。LOCAL 模式、子代理/边路、有待重试定时任务 run 的会话会被跳过。
+
+## 未 CLI 封装的排查接口（REST）
+
+以下接口管理后台在用，CLI 暂不封装，直接调 REST（登录态 JWT，需 `session:read`）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/v1/admin/sessions/:id/messages/:messageId/attachments/:index` | 按索引下载某条消息的附件（`compact` 消息列表只返回附件元数据，取图依赖它） |
+| GET | `/v1/admin/sessions/:id/files/directory` | 会话工作区目录浏览 |
+| GET | `/v1/admin/sessions/:id/files/search` | 会话工作区文件搜索 |
+| GET | `/v1/admin/sessions/:id/files/read` | 读取文件内容 |
+| GET | `/v1/admin/sessions/:id/files/preview` | 文件预览 |
+| GET | `/v1/sessions/:id/files/download` | 下载会话文件 |
+| GET | `/v1/admin/sessions/:id/files/download-zip` | 打包下载会话工作区 |
 
 ## 成功失败判断
 

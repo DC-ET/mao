@@ -27,9 +27,10 @@ mao settings set --key shell.envVars.enabled --value false
 | 场景 | 命令 |
 |------|------|
 | 列出设置 | `settings list` |
+| 读取菜单可见性 | `settings menu-visibility` |
 | 更新某项 | `settings set` |
 | 批量保存 | `settings batch` |
-| 测试集成配置连通性 | `settings test ldap\|feishu\|oss\|jev\|smtp` |
+| 测试集成配置连通性 | `settings test ldap\|feishu\|oss\|cos\|obs\|jev\|smtp` |
 
 ## 命令：settings list
 
@@ -42,6 +43,14 @@ mao settings set --key shell.envVars.enabled --value false
 ```bash
 mao settings list
 mao settings list --category runtime
+```
+
+## 命令：settings menu-visibility
+
+无业务参数。`GET /system-settings/menu-visibility`（登录即可读），返回管理后台菜单可见性配置。
+
+```bash
+mao settings menu-visibility --json
 ```
 
 ## 命令：settings set

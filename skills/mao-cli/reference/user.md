@@ -26,6 +26,7 @@
 | `--size` | 否 | 整数 | 20 | 每页条数 | `size` |
 | `--keyword` | 否 | 字符串 | — | 关键词（用户名/显示名等） | `keyword` |
 | `--status` | 否 | 整数 | — | `1` 启用 / `0` 禁用 | `status` |
+| `--auth-source` | 否 | 字符串 | — | 按认证来源筛选（`LOCAL` / `LDAP` / 飞书 / ECP / SSO 等） | `authSource` |
 | `--role-id` | 否 | 正整数 | — | 只列出拥有该角色的用户 | `roleId` |
 | `--exclude-role-id` | 否 | 正整数 | — | 只列出**没有**该角色的用户（找可添加的人） | `excludeRoleId` |
 
@@ -78,6 +79,7 @@ mao user create --username alice --password 'Secret1' --display-name 爱丽丝 -
 | `--email` | 否 | 字符串 | 邮箱 | `email` |
 | `--role-ids` | 否 | 逗号分隔整数 | 角色 ID | `roleIds` |
 | `--status` | 否 | 整数 | 状态 | `status` |
+| `--runtime-mode` | 否 | 字符串 | `CLOUD` / `LOCAL`（用户默认执行模式） | `runtimeMode` |
 
 `PUT /users/{id}`
 

@@ -114,6 +114,9 @@ mao session get --id 12
 | `--platform` | 否 | 字符串 | — | 客户端平台 → `platform` |
 | `--shell` | 否 | 字符串 | — | Shell 路径 → `shell` |
 | `--os-version` | 否 | 字符串 | — | 系统版本 → `osVersion` |
+| `--source` | 否 | 字符串 | `web` \| `embed` \| `desktop` \| `cli` \| `android` | 客户端自报来源 → `source`（系统来源如 `signal` 不可自报） |
+| `--target-device-id` | 否 | 字符串 | ≤64，字母数字/下划线/连字符 | LOCAL 执行端绑定 → `targetDeviceId` |
+| `--target-device-name` | 否 | 字符串 | ≤128 | LOCAL 执行端显示名 → `targetDeviceName` |
 
 ### 参数约束
 
@@ -151,6 +154,8 @@ mao session create --agent-id 1 --execution-mode CLOUD --workspace-mode git \
 | `--project-key` | 否 | 字符串 | 项目 key → `projectKey` |
 | `--permission-level` | 否 | 字符串 | 权限级别枚举同上 |
 | `--model-id` | 否 | 数字 | 模型主键 |
+| `--agent-id` | 否 | 数字 | 切换会话所属 Agent（后端先切 Agent 再切模型） |
+| `--memory-injection-disabled` | 否 | 布尔 | 关闭本会话的长期记忆注入 → `memoryInjectionDisabled` |
 
 至少提供一个可选更新字段。
 
@@ -178,12 +183,13 @@ mao session delete --id 12
 
 ---
 
-## 命令：mao session mark-read / archive
+## 命令：mao session mark-read / archive / unarchive
 
 ### 用途
 
 - `mark-read`：标记已读（`PUT /sessions/{id}/read`）
 - `archive`：归档（`PUT /sessions/{id}/archive`）
+- `unarchive`：取消归档（`PUT /sessions/{id}/unarchive`）
 
 ### 参数说明
 
@@ -195,6 +201,7 @@ mao session delete --id 12
 
 ```bash
 mao session archive --id 12
+mao session unarchive --id 12
 mao session mark-read --id 12
 ```
 
@@ -226,7 +233,7 @@ mao session dashboard --json
 
 ### 返回结果
 
-数组元素：`name`、`path`、`git`（是否含 `.git`）。
+数组元素：`name`、`path`、`isGit`（是否含 `.git`）。
 
 ### 示例
 
@@ -312,6 +319,29 @@ mao session promote-side-task --id 15 --json
 
 桌面任务列表（含归档区与边路任务）右键提供入口，CLI 不包装这两项。
 
-- **只读分享**：属主 `POST /v1/sessions/:id/share` 生成链接（重复调用返回同一条未撤销链接）。`GET /v1/share/:token` 供已登录用户按创建时的消息水位只读查看；此后新消息不出现，属主 `PUT` 刷新水位后才纳入（水位可因编辑重发截断而回落）。撤回、删除的消息从分享中消失；编辑重发后该条以新内容呈现，其后消息消失。只读页与客户端历史轮次一致：执行过程默认折叠，复制按钮不出现在中间步骤、只留在该轮最终回复；底部文件变更按路径合并（同一文件一行，增删行数合计）。`DELETE` 撤销后链接立即失效。响应不含 thinking。创建、首页访问、撤销写入审计 `objectType=session.share`。
+- **只读分享**：属主 `POST /v1/sessions/:id/share` 生成链接（重复调用返回同一条未撤销链接），`GET /v1/sessions/:id/share` 查询当前活跃分享，`PUT /v1/sessions/:id/share` 刷新消息水位，`DELETE /v1/sessions/:id/share` 撤销。`GET /v1/share/:token` 供已登录用户按创建时的消息水位只读查看；此后新消息不出现，属主 `PUT` 刷新水位后才纳入（水位可因编辑重发截断而回落）。撤回、删除的消息从分享中消失；编辑重发后该条以新内容呈现，其后消息消失。只读页与客户端历史轮次一致：执行过程默认折叠，复制按钮不出现在中间步骤、只留在该轮最终回复；底部文件变更按路径合并（同一文件一行，增删行数合计）。`DELETE` 撤销后链接立即失效。响应不含 thinking。创建、首页访问、撤销写入审计 `objectType=session.share`。
 - **JSONL 导出**：属主 `GET /v1/sessions/:id/export/jsonl` 下载 `.jsonl`。首行是 `session_export` 元信息头（会话标题、Agent、导出时间、消息数、文件变更汇总），其后每行一条原始消息，字段与压缩归档 `compaction-NNN.jsonl` 一致（`id`/`role`/`content`/`toolCallId`/`toolCalls`/`metadata`/`tokenCount`/`modelId`/`createdAt`，另按 `messageId` 附 `fileChanges` 摘要），不含 `thinkingContent`，内联图片 base64 替换为占位符。边路任务只含自身消息。正文超过 5MB 时返回 413，改用分享链接。
 - **匿名链接（默认关闭）**：管理后台「分享」开关 `share.tokenLinksEnabled`。开启后创建时可带 `publicLink` 与 `expiresInDays`，免登录访问 `GET /v1/share/public/:token`；关闭或过期统一 404。
+
+## 未 CLI 封装的会话接口（REST，登录态 + 属主）
+
+以下端点桌面端 / 管理后台在用，CLI 暂不封装：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/v1/sessions/local-workspaces` | LOCAL 模式本地工作区候选 |
+| PUT | `/v1/sessions/:id/source` | Embed SDK 惰性接管（仅允许 `embed`） |
+| GET | `/v1/sessions/:id/compaction` | 上下文压缩摘要读取 |
+| GET | `/v1/sessions/:id/fork-preview` | 分叉预览 |
+| GET | `/v1/sessions/:id/activities` | 活动流 |
+| GET | `/v1/sessions/:id/trace` | 运行轨迹汇总 |
+| GET | `/v1/sessions/:id/trace/records/tool/:toolCallId` | 轨迹-工具记录 |
+| GET | `/v1/sessions/:id/trace/records/call/:llmCallId` | 轨迹-模型调用记录 |
+| GET | `/v1/sessions/:id/trace/records/message/:messageId` | 轨迹-消息记录 |
+| GET | `/v1/sessions/:id/queue` | 消息队列只读列表（写操作仍明确不提供） |
+| GET | `/v1/sessions/:id/inbound-queue` | 飞书入站排队只读列表 |
+| DELETE | `/v1/sessions/:id/inbound-queue/:queueId` | 取消入站排队（写操作，有意不覆盖） |
+| POST/GET | `/v1/sessions/:sessionId/terminals` | 创建 / 列出云端终端 |
+| DELETE | `/v1/sessions/:sessionId/terminals/:terminalId` | 关闭终端 |
+
+终端配置键见 [settings.md](settings.md)；终端互操作走 WebSocket `/ws/terminal`，不属于 REST CLI 范围。

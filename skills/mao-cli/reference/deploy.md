@@ -428,7 +428,7 @@ ss -tlnp | grep 9080
 
 ## 部署后检查
 
-按 [business_process.md](business_process.md) 管理员上线清单验证。常见问题见 [troubleshooting.md](troubleshooting.md)。
+按 [business_process.md](../business_process.md) 管理员上线清单验证。常见问题见 [troubleshooting.md](troubleshooting.md)。
 
 ## 全文检索索引（V146）
 

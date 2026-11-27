@@ -17,10 +17,10 @@ function help() {
   return `user — 用户管理
 
 命令:
-  mao user list [--page] [--size] [--keyword] [--status] [--role-id] [--exclude-role-id]
+  mao user list [--page] [--size] [--keyword] [--status] [--auth-source] [--role-id] [--exclude-role-id]
   mao user get --id ID
   mao user create --username --password [--display-name] [--email] [--role-ids 1,2] [--status 1]
-  mao user update --id [--display-name] [--email] [--role-ids] [--status]
+  mao user update --id [--display-name] [--email] [--role-ids] [--status] [--runtime-mode CLOUD|LOCAL]
   mao user reset-password --id --new-password --confirm-password
   mao user set-status --id --status
   mao user assign-roles --id --role-ids 1,2
@@ -48,6 +48,7 @@ async function run(ctx, subcommand, _rest, flags) {
         size: getNumber(flags, 'size'),
         keyword: getString(flags, 'keyword'),
         status: getNumber(flags, 'status'),
+        authSource: getString(flags, 'auth-source'),
         roleId,
         excludeRoleId,
       }));
@@ -75,11 +76,16 @@ async function run(ctx, subcommand, _rest, flags) {
     }
     case 'update': {
       const id = requireNumber(flags, 'id', '用户 ID');
+      const runtimeMode = getString(flags, 'runtime-mode');
+      if (runtimeMode !== undefined && runtimeMode !== 'CLOUD' && runtimeMode !== 'LOCAL') {
+        throw createCliError('--runtime-mode 只能是 CLOUD 或 LOCAL');
+      }
       const body = pickDefined({
         displayName: getString(flags, 'display-name'),
         email: getString(flags, 'email'),
         roleIds: getNumberList(flags, 'role-ids'),
         status: getNumber(flags, 'status'),
+        runtimeMode,
       });
       const result = await put(ctx, `/users/${id}`, body);
       emitResult(result, { raw: ctx.raw });

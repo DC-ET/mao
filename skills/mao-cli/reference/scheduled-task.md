@@ -110,6 +110,7 @@ mao scheduled-task get --id 3 --json
 | `--retry-max` | 否 | 数字 | 失败后再试几次（不含首次），0–5，默认 2 |
 | `--retry-interval-minutes` | 否 | 数字 | 固定重试间隔（分钟），1–60，默认 5 |
 | `--missed-policy` | 否 | 字符串 | `RUN_ONCE` 补最近一次错过，`SKIP` 只记录不补 |
+| `--once` | 否 | 布尔 | 一次性任务开关 → `once` |
 
 至少提供一个更新字段。从暂停改回 `ACTIVE` 会把连续失败次数清零；暂停或删除会取消还没开始的重试。
 
@@ -199,7 +200,7 @@ mao scheduled-task run --id 3 --json
 
 ## Cron 预览（REST）
 
-`POST /scheduled-tasks/cron-preview`（需 `scheduled-task:read`），请求体 `{ "expression": "0 0 9 * * ?", "count": 3 }`，返回 `{ valid, oneShot, nextFireTimes[], message }`：
+`POST /scheduled-tasks/cron-preview`（登录即可，无额外权限码），请求体 `{ "expression": "0 0 9 * * ?", "count": 3 }`，返回 `{ valid, oneShot, nextFireTimes[], message }`：
 
 - `valid=false` 时带 `message`（该接口用正常响应对表达式的错误，方便编辑过程中反复预览）；`count` 取值 1..10。
 - `nextFireTimes` 与调度器同源（同一 croner 解析 + Asia/Shanghai），即预览看到的触发时间就是实际执行时间。

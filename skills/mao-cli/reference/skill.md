@@ -13,6 +13,8 @@
 | 上传技能目录 | `skill upload` |
 | 删除技能 | `skill delete` |
 | 下载同步包 zip | `skill sync-package` |
+| 导出技能 bundle | `skill bundle-get` |
+| 导入技能 bundle | `skill bundle-import` |
 
 ---
 
@@ -137,6 +139,20 @@ mao skill delete --name my-skill
 
 ```bash
 mao skill sync-package --session-id 12 --out /tmp/skills.zip
+```
+
+## 命令：mao skill bundle-get / bundle-import
+
+mao-skill-bundle v1 导出/导入（资产分发闭环）。
+
+| 命令 | 参数 | 后端 |
+|------|------|------|
+| `skill bundle-get` | `--name`（必填）、`--owner <用户id>`（可选，缺省=系统技能）、`--out <路径>`（可选，落盘 JSON） | `GET /skill-bundles/{name}`（无 owner 导出系统技能需 `skill:read`；导出本人技能登录即可） |
+| `skill bundle-import` | `--bundle-file <路径>` 或 `--bundle-json '<JSON>'`（二选一）、`--confirm true\|false`（缺省 false=只预览） | `POST /skill-bundle/import`（需 `skill:write`，两段式写入系统技能目录） |
+
+```bash
+mao skill bundle-get --name bigdata-cli --out /tmp/bigdata.bundle.json
+mao skill bundle-import --bundle-file /tmp/bigdata.bundle.json --confirm true
 ```
 
 ## 注意事项

@@ -12,10 +12,13 @@ const { outputResult } = require('../output');
 
 const HELP = `用法:
   mao auth login --username <用户名> --password <密码>
+  mao auth admin-login --username <用户名> --password <密码>   # 管理后台登录（账号密码开关关闭时仍可用）
   mao auth refresh
   mao auth logout
   mao auth me
   mao auth whoami
+  mao auth update-profile [--display-name] [--email] [--avatar-url]   # 自助改资料（LDAP/飞书账号仅可改头像）
+  mao auth change-password --old-password <旧密码> --new-password <新密码> --confirm-password <新密码>
   mao auth features
   mao auth feishu-qrcode
   mao auth feishu-status --state <state>
@@ -36,13 +39,14 @@ async function handle(ctx) {
   };
 
   switch (subcommand) {
-    case 'login': {
+    case 'login':
+    case 'admin-login': {
       const username = requireString(flags, 'username', '用户名');
       const password = requireString(flags, 'password', '密码');
       const result = await request({
         ...common,
         method: 'POST',
-        path: '/auth/login',
+        path: subcommand === 'admin-login' ? '/auth/admin/login' : '/auth/login',
         body: { username, password },
         token: undefined,
       });
@@ -102,6 +106,37 @@ async function handle(ctx) {
     case 'me':
     case 'whoami': {
       const result = await request({ ...common, method: 'GET', path: '/users/me' });
+      outputResult(result, globals);
+      return;
+    }
+    case 'update-profile': {
+      const displayName = optionalString(flags, 'display-name');
+      const email = optionalString(flags, 'email');
+      const avatarUrl = optionalString(flags, 'avatar-url');
+      const body = {};
+      if (displayName !== undefined) body.displayName = displayName;
+      if (email !== undefined) body.email = email;
+      if (avatarUrl !== undefined) body.avatarUrl = avatarUrl;
+      if (Object.keys(body).length === 0) {
+        throw createCliError('请至少提供 --display-name / --email / --avatar-url 之一');
+      }
+      const result = await request({ ...common, method: 'PUT', path: '/users/me/profile', body });
+      outputResult(result, globals);
+      return;
+    }
+    case 'change-password': {
+      const oldPassword = requireString(flags, 'old-password', '当前密码');
+      const newPassword = requireString(flags, 'new-password', '新密码');
+      const confirmPassword = requireString(flags, 'confirm-password', '确认新密码');
+      if (newPassword !== confirmPassword) {
+        throw createCliError('两次输入的新密码不一致');
+      }
+      const result = await request({
+        ...common,
+        method: 'PUT',
+        path: '/users/me/password',
+        body: { oldPassword, newPassword, confirmPassword },
+      });
       outputResult(result, globals);
       return;
     }

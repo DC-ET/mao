@@ -33,9 +33,11 @@
 | 建 / 改 / 删 / 启停触发器 | `open trigger create` / `update` / `delete` / `update --enabled` |
 | 轮换触发器密钥 | `open trigger rotate-secret` |
 | 配 / 启停 / 删出站订阅 | `open subscription create` / `set-enabled` / `delete` |
+| 测试投递订阅（不发历史、不重试） | `open subscription test` |
 | 查看投递记录 | `open subscription deliveries` |
 | 以 API Token 触发运行 | `open run` |
 | 查看入站调用流水 | `open calls list` / `open calls get` |
+| 管理端全量流水 / 统计 / 重发 | `open admin calls` / `open admin call` / `open admin stats` / `open admin replay` |
 | 开关完整请求记录 / 重新启用 Token | `open token log-full-body` / `open token re-enable` |
 
 ---
@@ -202,8 +204,22 @@ mao open run --agent-id 12 --message "跑一遍 nightly 巡检" --api-token mao_
 
 ```bash
 mao open calls list --token-id 3
+mao open calls list --trigger-id 2 --outcome FAILED --source WEBHOOK --start-date 2026-11-01 --end-date 2026-11-27
 mao open calls get --id 100
 ```
+
+`open calls list` 支持的筛选：`--token-id` / `--trigger-id` / `--agent-id` / `--outcome` / `--source` / `--http-status` / `--start-date` / `--end-date`（YYYY-MM-DD，含首尾日）/ `--page` / `--size`。
+
+### 管理端全量流水、统计与重发
+
+需 `openapi:read`（重发另需 `openapi:replay`）：
+
+| 命令 | 后端 | 说明 |
+|------|------|------|
+| `mao open admin calls [--user-id] [--token-id] [--trigger-id] [--agent-id] [--outcome] [--source] [--http-status] [--start-date] [--end-date] [--page] [--size]` | `GET /v1/admin/openapi/calls` | 全站调用流水，筛选维度同上另加 `--user-id` |
+| `mao open admin call --id 100` | `GET /v1/admin/openapi/calls/{id}` | 单条详情 |
+| `mao open admin stats [--granularity day\|token] [--start-date] [--end-date] [--token-id] [--agent-id]` | `GET /v1/admin/openapi/call-stats` | 按天 / 按 Token 聚合统计 |
+| `mao open admin replay --id 100 [--message 文本]` | `POST /v1/admin/openapi/calls/{id}/replay` | 重发一次 API 调用（202 异步；`--message` 省略时用原消息，未开完整记录时必须手工传） |
 
 ## 排障
 

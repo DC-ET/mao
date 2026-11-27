@@ -2,8 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { requireFlag, hasFlag } = require('../args');
-const { get, del, walkFiles, uploadMultipart } = require('../http');
+const { requireFlag, getString, getNumber, pickDefined, hasFlag } = require('../args');
+const { get, post, del, walkFiles, uploadMultipart } = require('../http');
 const { emitResult, printError } = require('../output');
 
 function help() {
@@ -15,8 +15,15 @@ function help() {
   mao skill-docs upload --dir PATH
   mao skill-docs delete --name
   mao skill-docs assign --dir PATH --user-ids 1,2
+  mao skill-docs list-user [--user-id ID]                 # 管理端个人技能清单（userId 缺省=全部用户）
+  mao skill-docs user-options                             # 指派目标用户下拉
+  mao skill-docs get-user --user-id ID --name <技能名> [--folder <列绝对路径>]
+  mao skill-docs delete-user --user-id ID --name <技能名> [--folder <列绝对路径>]
+  mao skill-docs deps-status                              # 技能运行依赖状态（skill:read）
+  mao skill-docs deps-install --skill <技能名>             # 显式安装运行依赖（skill:write）
 
 assign 只写入这些用户的个人技能，不会进入全局技能库。
+list-user / get-user / delete-user / user-options / deps-* 为管理端接口，分别需 skill:read / skill:write。
 `;
 }
 
@@ -70,6 +77,47 @@ async function run(ctx, subcommand, _rest, flags) {
     case 'delete': {
       const name = requireFlag(flags, 'name', 'Skill 名称');
       const result = await del(ctx, `/skill-docs/${encodeURIComponent(name)}`);
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'list-user': {
+      const result = await get(ctx, '/admin/user-skills', pickDefined({
+        userId: getNumber(flags, 'user-id'),
+      }));
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'user-options': {
+      const result = await get(ctx, '/admin/user-skills/options/users');
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'get-user': {
+      const userId = requireFlag(flags, 'user-id', '用户 ID');
+      const name = requireFlag(flags, 'name', 'Skill 名称');
+      const result = await get(ctx, `/admin/user-skills/${userId}/${encodeURIComponent(name)}`, pickDefined({
+        folder: getString(flags, 'folder'),
+      }));
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'delete-user': {
+      const userId = requireFlag(flags, 'user-id', '用户 ID');
+      const name = requireFlag(flags, 'name', 'Skill 名称');
+      const result = await del(ctx, `/admin/user-skills/${userId}/${encodeURIComponent(name)}`, pickDefined({
+        folder: getString(flags, 'folder'),
+      }));
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'deps-status': {
+      const result = await get(ctx, '/admin/skill-deps/status');
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'deps-install': {
+      const skill = requireFlag(flags, 'skill', '技能名');
+      const result = await post(ctx, `/admin/skill-deps/${encodeURIComponent(skill)}/install`, {});
       emitResult(result, { raw: ctx.raw });
       return;
     }

@@ -19,9 +19,16 @@
 | 新建 | `git create` |
 | 更新 | `git update` |
 | 删除 | `git delete` |
+| 我可用的系统默认凭证（脱敏） | `git my-defaults` |
+| 管理端查看指定用户凭证 | `git admin-user-list --user-id` |
+| 管理端删除用户凭证 | `git admin-user-delete --user-id --id` |
+| 全站 Git 域名并集 | `git domains` |
+| 系统默认凭证 CRUD | `git default-list` / `default-create` / `default-update` / `default-delete` |
 
 管理端另有按用户查看/删除凭证的接口：`GET /v1/admin/users/:id/git-credentials`（`user:read`）、
 `DELETE /v1/admin/users/:id/git-credentials/:credentialId`（`user:write`），Token 同样脱敏，供用户详情视图使用。
+
+系统默认凭证（2026-11-12 起）端点：`GET/POST /v1/admin/git-default-credentials`、`PUT/DELETE /v1/admin/git-default-credentials/:id`（`settings:read` / `settings:write`）；`GET /v1/admin/git-domains`（`agent:read`，用户凭据域 ∪ 系统默认域）；`GET /v1/user/git-default-credentials`（登录即可，只回域名与备注）。
 
 ---
 
@@ -101,6 +108,27 @@ mao git update --id 2 --access-token 'new_token'
 
 ```bash
 mao git delete --id 2
+```
+
+---
+
+## 命令：mao git my-defaults / admin-user-list / admin-user-delete / domains / default-*
+
+| 命令 | 后端 | 说明 |
+|------|------|------|
+| `mao git my-defaults` | `GET /user/git-default-credentials` | 我可用的系统默认凭证（域名 + 备注，无 Token） |
+| `mao git admin-user-list --user-id 7` | `GET /admin/users/{id}/git-credentials` | 管理端查看指定用户凭证（`user:read`） |
+| `mao git admin-user-delete --user-id 7 --id 2` | `DELETE /admin/users/{id}/git-credentials/{credentialId}` | 管理端删除用户凭证（`user:write`） |
+| `mao git domains` | `GET /admin/git-domains` | 全站域名并集（`agent:read`），Agent 表单 Git 白名单候选 |
+| `mao git default-list` | `GET /admin/git-default-credentials` | 系统默认凭证列表（`settings:read`） |
+| `mao git default-create --domain github.com --access-token <token> [--description]` | `POST /admin/git-default-credentials` | 新建（`settings:write`） |
+| `mao git default-update --id 2 [--access-token] [--description]` | `PUT /admin/git-default-credentials/{id}` | 更新（域名不可改） |
+| `mao git default-delete --id 2` | `DELETE /admin/git-default-credentials/{id}` | 删除 |
+
+```bash
+mao git my-defaults
+mao git domains
+mao git default-create --domain git.example.com --access-token 'glpat-xxx' --description '只读镜像'
 ```
 
 ## 注意事项

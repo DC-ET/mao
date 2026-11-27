@@ -8,7 +8,7 @@
 
 ## Agent 头像（REST / 管理后台）
 
-- `POST /api/v1/agents/avatar`：需登录及 `agent:write`，以 multipart 字段 `file` 上传 PNG / JPEG / WebP，最大 2 MiB。服务端校验内容并转为 PNG，返回 `data: { avatarUrl: "/uploads/<uuid>.png" }`。
+- `POST /api/v1/agents/avatar`：需登录及 `agent:write`，以 multipart 字段 `file` 上传 PNG / JPEG / WebP，最大 2 MiB。服务端校验内容并转为 PNG，返回 `data: { avatarUrl: "/uploads/{用户id}/<uuid>.png" }`（2026-11-24 起新上传带用户 id 段；存量 `/uploads/<uuid>.png` 仍合法，客户端按 `/uploads/` 相对路径解析即可）。
 - 创建 / 更新 Agent 的 JSON 支持 `avatarUrl`，使用上传返回的路径；更新省略字段保留原头像，传 `null` 清空。上传本身不修改 Agent，随后保存才生效。
 - 列表和详情的 `avatarUrl` 为头像路径或 `null`，供客户端、后台及 SDK 共用；跨域调用方以 Mao 服务端 origin 解析 `/uploads/` 路径。
 - 头像为公开展示资源，不要上传敏感内容。CLI 暂无专用头像上传/设置参数，使用管理后台或 REST。
@@ -44,7 +44,7 @@
 
 | 操作 | 接口 | 返回 |
 |------|------|------|
-| 历史列表 | `GET /agents/:id/prompt-versions` | 按版本倒序的数组，包含 `id`、`agentId`、`version`、`systemPrompt`、`operatorId`、`sourceVersion`、`createdAt` |
+| 历史列表 | `GET /agents/:id/prompt-versions` | 按版本倒序的数组，包含 `id`、`agentId`、`version`、`systemPrompt`、`operatorId`、`operatorName`、`sourceVersion`、`createdAt` |
 | 回滚 | `POST /agents/:id/prompt-versions/:version/rollback` | 最新 Agent 详情；`:version` 为正整数版本号，无需请求体 |
 
 回滚仅恢复提示词并生成带 `sourceVersion` 的新版本，不删除历史、不改动其他 Agent 配置。目标内容与当前一致时不重复生成版本。普通 `agent create/update` 命令同样触发服务端自动版本记录。
@@ -69,7 +69,7 @@
 
 ## 技能独立 Bundle（mao-skill-bundle v1，REST）
 
-技能的独立搬运格式（格式契约见仓库 [docs/guides/skill-bundle-format.md](../../docs/guides/skill-bundle-format.md)）：
+技能的独立搬运格式（格式契约见仓库 [docs/guides/skill-bundle-format.md](../../../docs/guides/skill-bundle-format.md)）：
 
 | 操作 | 接口 | 说明 |
 |------|------|------|
@@ -90,6 +90,7 @@
 |------|------|------|------|
 | `--keyword` | 否 | 字符串 | 按名称等关键词过滤，对应查询参数 `keyword` |
 | `--include-disabled` | 否 | 布尔 | 同时列出已停用 Agent。需要 `agent:read` 或 `agent:write`，否则服务端忽略 |
+| `--missing-git-domains` | 否 | 布尔 | 只列「Git 域名白名单未覆盖工作区仓库域」的 Agent。需要 `agent:read` 或 `agent:write`，否则服务端忽略 |
 
 ### 示例
 
@@ -132,7 +133,7 @@ mao agent set-enabled --id 3 --enabled true
 
 ### 用途
 
-按 ID 获取 Agent 详情（含 tags、skillNames、experiences、suggestedQuestions、enabled）。已停用的 Agent 仍可按 ID 查看。
+按 ID 获取 Agent 详情（含 skillNames、experiences、suggestedQuestions、enabled、mcpServerIds、httpToolIds、gitAllowedDomains、reportIssueEnabled、experienceLibraryEnabled、clientVisible）。已停用的 Agent 仍可按 ID 查看。
 
 ### 参数说明
 
@@ -161,12 +162,17 @@ mao agent get --id 1
 | `--name` | 是 | 字符串 | Agent 名称 → `name` |
 | `--system-prompt` | 是 | 字符串 | 角色定义（身份、业务目标、文风）→ `systemPrompt`；通道规则由引擎注入，不必写在这里 |
 | `--description` | 否 | 字符串 | 描述 → `description` |
-| `--tags` | 否 | 逗号分隔字符串 | 标签列表 → `tags` 数组 |
 | `--skill-names` | 否 | 逗号分隔字符串 | 绑定技能名 → `skillNames` 数组 |
 | `--experiences-json` | 否 | JSON 字符串 | 经验数组 → `experiences`。元素字段：`content`（字符串）、`sortOrder`（整数）、`enabled`（布尔）、可选 `id` |
 | `--suggested-questions-json` | 否 | JSON 字符串 | 推荐问题数组 → `suggestedQuestions`。元素字段：`content`（字符串，1～100 字）、`sortOrder`（整数）、可选 `id`；最多 5 条 |
 | `--is-default` | 否 | 布尔 `true/false` | 是否设为默认 Agent → `isDefault` |
 | `--default-model-id` | 否 | 数字 | Agent 默认模型 ID（须为启用中的文本模型）→ `defaultModelId`；`0` 表示清除 |
+| `--mcp-server-ids` | 否 | 逗号分隔数字 | 可用的全局 MCP 服务器 → `mcpServerIds` |
+| `--http-tool-ids` | 否 | 逗号分隔数字 | 可用的自定义 HTTP 工具 → `httpToolIds` |
+| `--git-allowed-domains` | 否 | 逗号分隔字符串 | Git 域名白名单 → `gitAllowedDomains` |
+| `--report-issue-enabled` | 否 | 布尔 | 是否允许 `report_issue` 静默问题上报 → `reportIssueEnabled` |
+| `--experience-library-enabled` | 否 | 布尔 | 是否启用团队经验库 → `experienceLibraryEnabled` |
+| `--client-visible` | 否 | 布尔 | 是否出现在客户端 Agent 列表 → `clientVisible` |
 
 ### 参数约束
 
@@ -179,7 +185,6 @@ mao agent get --id 1
 mao agent create \
   --name '代码助手' \
   --system-prompt '你是资深工程师' \
-  --tags 'dev,code' \
   --skill-names 'git-helper' \
   --experiences-json '[{"content":"优先读 README","sortOrder":0,"enabled":true}]'
 ```
@@ -200,12 +205,17 @@ mao agent create \
 | `--name` | 否 | 字符串 | 新名称 |
 | `--description` | 否 | 字符串 | 新描述 |
 | `--system-prompt` | 否 | 字符串 | 新角色定义（身份、业务目标、文风） |
-| `--tags` | 否 | 逗号分隔 | 覆盖标签 |
 | `--skill-names` | 否 | 逗号分隔 | 覆盖技能名 |
 | `--experiences-json` | 否 | JSON | 覆盖经验列表 |
 | `--suggested-questions-json` | 否 | JSON | 覆盖推荐问题列表 |
 | `--is-default` | 否 | 布尔 | 是否设为默认 Agent |
 | `--default-model-id` | 否 | 数字 | Agent 默认模型 ID；`0` 表示清除（回退系统默认模型） |
+| `--mcp-server-ids` | 否 | 逗号分隔数字 | 覆盖可用全局 MCP 服务器 |
+| `--http-tool-ids` | 否 | 逗号分隔数字 | 覆盖可用自定义 HTTP 工具 |
+| `--git-allowed-domains` | 否 | 逗号分隔字符串 | 覆盖 Git 域名白名单 |
+| `--report-issue-enabled` | 否 | 布尔 | 开关静默问题上报 |
+| `--experience-library-enabled` | 否 | 布尔 | 开关团队经验库 |
+| `--client-visible` | 否 | 布尔 | 开关客户端可见 |
 
 ### 示例
 

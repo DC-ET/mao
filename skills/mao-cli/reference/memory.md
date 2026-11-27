@@ -44,6 +44,7 @@
 | `scope` | 否 | `USER` / `PROJECT` |
 | `projectKey` | 否 | 项目标识过滤 |
 | `status` | 否 | `ACTIVE` / `DISMISSED` |
+| `keyword` | 否 | 对内容 / 项目标识做包含匹配 |
 
 返回 `{ records, total, current, size }`，条目含 `id`、`scope`、`projectKey`、`content`、`source`（AUTO=自动抽取 / MANUAL=手写）、`status`、`originSessionId`、`createdAt`、`updatedAt`。
 
@@ -69,7 +70,7 @@
 
 ### GET /api/v1/memory/projects
 
-项目级记忆新增弹窗的项目下拉数据源：当前用户历史会话出现过的 `projectKey` 去重集合，已排除机器人渠道特殊值（微信 / 飞书渠道）。
+项目级记忆新增弹窗的项目下拉数据源：当前用户历史会话出现过的 `projectKey` 去重集合，已排除机器人渠道特殊值（微信 / 飞书 / 钉钉渠道）。
 
 ### GET /api/v1/admin/memory（管理后台）
 

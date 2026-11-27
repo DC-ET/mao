@@ -14,6 +14,7 @@ const { outputResult } = require('../output');
 const HELP = `用法:
   mao quick-command list [--agent-id <id>]
   mao command list
+  mao command system
   mao command get --id <id>
   mao command create --name <名称> --content <内容>
   mao command update --id <id> [--name <名称>] --content <内容>
@@ -56,6 +57,11 @@ async function handle(ctx) {
   switch (subcommand) {
     case 'list': {
       const result = await request({ ...common, method: 'GET', path: '/user-commands' });
+      outputResult(result, globals);
+      return;
+    }
+    case 'system': {
+      const result = await request({ ...common, method: 'GET', path: '/user-commands/system' });
       outputResult(result, globals);
       return;
     }

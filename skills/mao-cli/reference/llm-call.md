@@ -11,7 +11,9 @@
 | 场景 | 命令 |
 |------|------|
 | 当前用户自己的调用 | `llm-call me` |
+| 当前用户自己的用量汇总 / 趋势 | `llm-call me-summary` / `llm-call me-trends` |
 | 管理员查全站 | `llm-call list` |
+| 管理员查单个用户用量 | `llm-call user-summary` / `llm-call user-trends` |
 
 ## 命令：llm-call me
 
@@ -21,7 +23,7 @@
 |------|------|------|------|------|
 | `--page` | 否 | 整数 | 1 | 页码 |
 | `--size` | 否 | 整数 | 20 | 每页条数（最大 100） |
-| `--scene` | 否 | 字符串 | | 场景：`agent` / `compaction` / `session_title` / `git_commit_message` / `danger_assess` / `voice_synthesis` / `feishu_summarize` / `connectivity_test` |
+| `--scene` | 否 | 字符串 | | 场景：`agent` / `compaction` / `session_title` / `git_commit_message` / `feedback_experience_draft` / `danger_assess` / `proxy_approve` / `voice_synthesis` / `feishu_summarize` / `connectivity_test` / `memory_extract` / `image_generation` / `unknown`；后端按自由串过滤不校验，新场景随版本增加 |
 | `--success` | 否 | 布尔 | | 仅成功或失败（`false` 为纯失败，不含取消） |
 | `--cancelled` | 否 | 布尔 | | 取消筛选：`true` 只查用户取消，`false` 排除取消 |
 | `--session-id` | 否 | 整数 | | 会话 ID |
@@ -56,11 +58,18 @@ mao llm-call list --start-date 2026-09-01 --end-date 2026-09-15
 | `GET /llm-calls/me/trends?range=last30&granularity=day` | 趋势序列（按天/小时分桶） |
 
 - `range`：统计周期，取值 `today` / `yesterday` / `week` / `lastWeek` / `month` / `lastMonth` / `last7` / `last30` / `custom`，参数缺失时回落 `last30`（客户端抽屉默认传 `today`）；均为 Asia/Shanghai 日历口径（本周按周一起算，本月从 1 号起算至今天）。`lastWeek` 为上一个完整自然周（周一至周日），`lastMonth` 为上一个完整自然月。
-- `startDate` / `endDate`：自定义周期（`range=custom`）的起止日，格式 `YYYY-MM-DD`，闭区间含首尾全天；两个参数只在 `range=custom` 时读取，其他周期传了也忽略。缺失、格式非法、日历上不存在（如 `2026-02-31`、非闰年 `2026-02-29`）或起晚于止时回落 `last30`。
+- `startDate` / `endDate`：自定义周期（`range=custom`）的起止日，格式 `YYYY-MM-DD`，闭区间含首尾全天；两个参数只在 `range=custom` 时读取，其他周期传了也忽略。缺失、格式非法、日历上不存在（如 `2026-02-31`、非闰年 `2026-02-29`）时回落 `last30`；**起晚于止时交换两端**（不回落、不报错）。
 - `granularity`：`day`（默认）或 `hour`；客户端对今日/昨日自动传 `hour`。`hour` 桶在窗口含今天时不超过当前整点，窗口已结束（如昨日）则补满全天 24 个整点。
 - 趋势由后端补零：返回的 `buckets[]` 是连续完整序列，无数据时段为 0，前端不做日期运算。每桶字段 `{ bucket, callCount, failCount, cancelledCount, promptTokens, cachedTokens, totalTokens, cost }`，`promptTokens`/`cachedTokens` 支撑前端算每个时间点的缓存命中率。`failCount` 不含取消，取消数看 `cancelledCount`。
 - 成本口径：`SUM(cost_micros)/1e6`，未配价的调用不计入（总账 cost 可能为 0）。
-- CLI 暂无子命令封装这两个接口（由客户端「我的用量」抽屉直接消费）；需要脚本化时用 curl 带 JWT 调 `GET {base}/api/v1/llm-calls/me/summary?range=today`。
+- CLI：`mao llm-call me-summary` / `mao llm-call me-trends` 已封装这两个接口；管理端查指定用户用 `mao llm-call user-summary --user-id <id>` / `user-trends --user-id <id>`（需 `analytics:read`，自定义区间跨度上限与后端一致）。
+
+```bash
+mao llm-call me-summary --range today
+mao llm-call me-trends --range last7 --granularity day
+mao llm-call user-summary --user-id 9 --range last30
+mao llm-call user-trends --user-id 9 --range custom --start-date 2026-09-01 --end-date 2026-09-15
+```
 
 ## 返回字段
 
@@ -73,12 +82,13 @@ mao llm-call list --start-date 2026-09-01 --end-date 2026-09-15
 
 `cancelled`（0/1，读时按 `errorMessage` 是否含 `Cancelled by user` 派生，历史行同样生效）：1 = 用户点「停止」取消，此时 `success` 仍为 0，但展示与统计都按「取消」而非「失败」计。
 
-`summary` 返回 `{ range, totals: { callCount, successCount, failCount, cancelledCount, promptTokens, completionTokens, cachedTokens, totalTokens, cost, decodeTokens, decodeMs }, byModel[], byScene[], byAgent[] }`；`byModel[]` 行为 `{ modelId, modelName, callCount, failCount, cancelledCount, promptTokens, completionTokens, totalTokens, cost }`，`byScene[]` / `byAgent[]` 行为 `{ scene|agentId, agentName, callCount, failCount, cancelledCount, totalTokens, cost }`（`agentId`/`agentName` 为 null 分别表示无归属调用与已删 Agent）；`trends` 返回 `{ range, granularity, buckets: [{ bucket, callCount, failCount, cancelledCount, promptTokens, cachedTokens, totalTokens, cost, decodeTokens, decodeMs }] }`。所有 `failCount` 均已剔除取消；「我的用量」抽屉的成功率分母 = 调用数 − 取消数。`decodeTokens` / `decodeMs`（0.0.364 起）是输出速度的聚合原料：只累计「可解码」调用（流式且首字不晚于结束、有输出），前端按 `decodeTokens ÷ (decodeMs/1000)` 得窗口加权平均速度，历史数据同样可算。
+`summary` 返回 `{ range, window: { startYmd, endYmd }, totals: { callCount, successCount, failCount, cancelledCount, promptTokens, completionTokens, cachedTokens, totalTokens, cost, decodeTokens, decodeMs }, byModel[], byScene[], byAgent[] }`；`byModel[]` 行为 `{ modelId, modelName, callCount, failCount, cancelledCount, promptTokens, completionTokens, totalTokens, cost }`；`byScene[]` 行为 `{ scene: string, callCount, failCount, cancelledCount, totalTokens }`（无 cost / agentName）；`byAgent[]` 行为 `{ agentId, agentName, callCount, failCount, cancelledCount, totalTokens, cost }`（`agentId`/`agentName` 为 null 分别表示无归属调用与已删 Agent）；`trends` 返回 `{ range, granularity, window, buckets: [{ bucket, callCount, failCount, cancelledCount, promptTokens, cachedTokens, totalTokens, cost, decodeTokens, decodeMs }] }`。所有 `failCount` 均已剔除取消；「我的用量」抽屉的成功率分母 = 调用数 − 取消数。`decodeTokens` / `decodeMs`（0.0.364 起）是输出速度的聚合原料：只累计「可解码」调用（流式且首字不晚于结束、有输出），前端按 `decodeTokens ÷ (decodeMs/1000)` 得窗口加权平均速度，历史数据同样可算。
 
 ## 示例
 
 ```bash
 mao llm-call me --page 1 --size 20 --raw
+mao llm-call me-summary --range today
 mao llm-call list --scene agent --range 7d
 mao llm-call list --scene agent --start-date 2026-09-01 --end-date 2026-09-15
 ```

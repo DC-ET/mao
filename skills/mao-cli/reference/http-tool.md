@@ -47,7 +47,7 @@
 | PUT | `/v1/admin/http-tools/:id` | 编辑（请求头为完整替换语义，敏感值传掩码 = 不修改；省略 `enabled` 时沿用已存启停态，不会把停用工具改回启用） |
 | DELETE | `/v1/admin/http-tools/:id` | 删除（级联删参数行） |
 | PUT | `/v1/admin/http-tools/:id/enabled` | 启停，body `{ "enabled": true \| false }` |
-| POST | `/v1/admin/http-tools/test` | 草稿试运行（**不落库**）：完整定义 + 本次 arguments，走与正式调用同一执行内核；返回 `{ status, body, truncated, notice, durationMs }` 或 `{ error, durationMs }` |
+| POST | `/v1/admin/http-tools/test` | 草稿试运行（**不落库**）：完整定义 + 本次 arguments，走与正式调用同一执行内核；成功返回 `{ status, body, truncated, notice, durationMs, displayName }`，失败返回 `{ error, durationMs }` |
 
 Agent 关联：`POST/PUT /v1/agents` 的 `httpToolIds` 数组（空数组 = 清空关联，省略 = 不改动；非空走存在性 + 启用态校验）。
 

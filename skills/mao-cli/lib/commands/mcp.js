@@ -44,6 +44,8 @@ function help() {
 用户偏好:
   mao mcp preferences
   mao mcp preferences-set --server-id ID --enabled true|false
+  mao mcp load-mode
+  mao mcp load-mode-set --load-mode WORKING_SET|FULL
 
 用户私有 MCP (/mcp-servers/me):
   mao mcp me-list
@@ -61,6 +63,7 @@ function help() {
   mao mcp set-status --id ID --status ENABLED|DISABLED
   mao mcp delete --id ID
   mao mcp test --id ID
+  mao mcp user-servers --user-id ID    # 管理端查看指定用户的个人 MCP（需 user:read 或 mcp:read）
 `;
 }
 
@@ -83,6 +86,27 @@ async function run(ctx, subcommand, _rest, flags) {
       const result = await put(ctx, '/mcp-servers/preferences', {
         items: [{ serverId, enabled }],
       });
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'load-mode': {
+      const result = await get(ctx, '/mcp-servers/load-mode');
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'load-mode-set': {
+      const loadMode = requireFlag(flags, 'load-mode', 'loadMode');
+      if (loadMode !== 'WORKING_SET' && loadMode !== 'FULL') {
+        printError('--load-mode 只能是 WORKING_SET 或 FULL');
+        process.exit(1);
+      }
+      const result = await put(ctx, '/mcp-servers/load-mode', { loadMode });
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'user-servers': {
+      const userId = requireNumber(flags, 'user-id', '用户 ID');
+      const result = await get(ctx, `/admin/users/${userId}/mcp-servers`);
       emitResult(result, { raw: ctx.raw });
       return;
     }

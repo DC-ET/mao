@@ -13,6 +13,12 @@
 | 从本地目录上传到全局库 | `skill-docs upload` |
 | 写入指定用户的个人技能 | `skill-docs assign` |
 | 删除全局技能文件夹 | `skill-docs delete` |
+| 管理端个人技能清单 | `skill-docs list-user [--user-id]` |
+| 指派目标用户下拉 | `skill-docs user-options` |
+| 查看指定用户的某个技能 | `skill-docs get-user --user-id --name [--folder]` |
+| 删除指定用户的某个技能 | `skill-docs delete-user --user-id --name [--folder]` |
+| 技能运行依赖状态 | `skill-docs deps-status` |
+| 安装技能运行依赖 | `skill-docs deps-install --skill <技能名>` |
 
 ## 命令：skill-docs list
 
@@ -83,6 +89,25 @@ mao skill-docs assign --dir ./my-skill --user-ids 12,34
 
 ```bash
 mao skill-docs delete --name my-skill
+```
+
+## 命令：skill-docs 管理端个人技能与运行依赖
+
+需要 `skill:read`（查看）/ `skill:write`（删除、安装）：
+
+| 命令 | 后端 | 说明 |
+|------|------|------|
+| `mao skill-docs list-user [--user-id 7]` | `GET /admin/user-skills` | 不带 userId 返回全部用户技能（含 username/displayName），带 userId 只返回该用户 |
+| `mao skill-docs user-options` | `GET /admin/user-skills/options/users` | 指派目标用户下拉（id/username/displayName） |
+| `mao skill-docs get-user --user-id 7 --name my-skill [--folder <绝对路径>]` | `GET /admin/user-skills/{userId}/{name}` | 查看指定用户技能详情 |
+| `mao skill-docs delete-user --user-id 7 --name my-skill [--folder <绝对路径>]` | `DELETE /admin/user-skills/{userId}/{name}` | 删除指定用户技能 |
+| `mao skill-docs deps-status` | `GET /admin/skill-deps/status` | 按技能名聚合的运行依赖状态（含安装进度轮询） |
+| `mao skill-docs deps-install --skill browser-use` | `POST /admin/skill-deps/{skill}/install` | 显式安装运行依赖 |
+
+```bash
+mao skill-docs list-user --user-id 7
+mao skill-docs get-user --user-id 7 --name my-skill
+mao skill-docs deps-status
 ```
 
 ## 成功失败判断

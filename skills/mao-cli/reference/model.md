@@ -13,6 +13,7 @@
 | 分页筛选（含停用） | `model list` |
 | 按 ID 查询 | `model get` |
 | 列出提供商 | `model providers` |
+| 查询 ECP 凭证方式可用性 | `model ecp-availability` |
 | 新建模型配置 | `model create` |
 | 更新模型配置 | `model update` |
 | 删除 | `model delete` |
@@ -107,6 +108,14 @@ mao model get --id 3
 mao model providers
 ```
 
+## 命令：mao model ecp-availability
+
+无参数。`GET /models/ecp-availability`（登录即可，不要求 `model:read`），返回 `{ enabled }`：模型表单「凭证方式」是否可选 ECP（要求系统已启用 ECP 飞书登录）。
+
+```bash
+mao model ecp-availability --json
+```
+
 ---
 
 ## 命令：mao model list
@@ -124,6 +133,7 @@ mao model providers
 | `--keyword` | 否 | 字符串 | — | 关键词 | `keyword` |
 | `--provider` | 否 | 字符串 | — | 提供商 | `provider` |
 | `--status` | 否 | 整数 | — | 状态 | `status` |
+| `--model-type` | 否 | 字符串 | — | `text` / `image` / `audio` | `modelType` |
 | `--supports-vision` | 否 | 整数 | — | 是否支持视觉 `0/1` | `supportsVision` |
 | `--is-default` | 否 | 整数 | — | 是否默认 `0/1` | `isDefault` |
 | `--client-visible` | 否 | 整数 | — | 客户端可选 `0/1`（`0` = 仅管理端） | `clientVisible` |
@@ -152,10 +162,15 @@ mao model list --provider openai --status 1
 | `--api-key` | 条件 | 字符串 | API Key；`--auth-type ecp` 时可省略（不走固定 Key） | `apiKey` |
 | `--auth-type` | 否 | `api_key`/`ecp` | 凭证方式：`api_key`（默认，固定 Key）/ `ecp`（调用时使用触发用户自己的 ECP Token，要求系统已启用 ECP 飞书登录；适用于接受 ECP Bearer 的内部网关） | `authType` |
 | `--model-id` | 是 | 字符串 | 上游模型 ID | `modelId` |
+| `--model-type` | 否 | `text`/`image`/`audio` | 模型类型，缺省 `text`；图片/语音模型参与对应的默认模型与特色工具 | `modelType` |
+| `--api-protocol` | 否 | 字符串 | 上游协议（如 `openai` / `anthropic` / `responses`）；图片/语音模型忽略并清空 | `apiProtocol` |
+| `--effort` | 否 | 字符串 | 推理强度参数（透传上游）；图片/语音模型忽略并清空 | `effort` |
+| `--client-impersonation` | 否 | 字符串 | 客户端伪装标识（需要时透传上游） | `clientImpersonation` |
+| `--max-request-body-bytes` | 否 | 整数 | 单次请求体上限（字节） | `maxRequestBodyBytes` |
 | `--context-window-tokens` | 否 | 整数 | 上下文窗口 token 数 | `contextWindowTokens` |
 | `--supports-vision` | 否 | `0`/`1` | 是否支持视觉 | `supportsVision` |
 | `--is-default` | 否 | `0`/`1` | 是否默认模型 | `isDefault` |
-| `--client-visible` | 否 | `0`/`1` | 客户端可选（缺省 `1`）。`0` = 仅管理端可配置：客户端新建会话与切换模型不展示，但 Agent 默认模型、机器人/渠道与已绑定会话仍可用。默认模型必须保持可见 | `clientVisible` |
+| `--client-visible` | 否 | `0`/`1` | 客户端可选（缺省 `1`）。`0` = 仅管理端可配置：客户端新建会话与切换模型不展示，但 Agent 默认模型、机器人/渠道与已绑定会话仍可用。**文本**默认模型必须保持可见（图片 / 语音不参与客户端模型选择器，不受此约束） | `clientVisible` |
 | `--price-input` | 否 | 数字 | 每百万**非缓存输入** token 价格（成本单位）；留空表示该类不计成本 | `priceInput` |
 | `--price-cache-read` | 否 | 数字 | 每百万**缓存命中**输入 token 价格（OpenAI `cached_tokens` / Anthropic `cache_read_input_tokens`）；留空表示该类不计成本 | `priceCacheRead` |
 | `--price-cache-write` | 否 | 数字 | 每百万**缓存写入** token 价格（Anthropic `cache_creation_input_tokens`，OpenAI 系无此概念）；留空表示该类不计成本 | `priceCacheWrite` |
@@ -207,6 +222,11 @@ mao model create \
 | `--api-key` | 否 | 字符串 | API Key；**留空表示不修改**（0.0.84 起编辑弹窗不回填掩码值，误提交掩码会被拦截提示） | `apiKey` |
 | `--auth-type` | 否 | `api_key`/`ecp` | 凭证方式切换（不传=保持原值）；切到 `ecp` 要求系统已启用 ECP 飞书登录，且不要求再填 `--api-key` | `authType` |
 | `--model-id` | 否 | 字符串 | 模型 ID | `modelId` |
+| `--model-type` | 否 | `text`/`image`/`audio` | 模型类型（不传=保持原值） | `modelType` |
+| `--api-protocol` | 否 | 字符串 | 上游协议（不传=保持原值） | `apiProtocol` |
+| `--effort` | 否 | 字符串 | 推理强度参数 | `effort` |
+| `--client-impersonation` | 否 | 字符串 | 客户端伪装标识 | `clientImpersonation` |
+| `--max-request-body-bytes` | 否 | 整数 | 单次请求体上限（字节） | `maxRequestBodyBytes` |
 | `--context-window-tokens` | 否 | 整数 | 上下文窗口 | `contextWindowTokens` |
 | `--supports-vision` | 否 | `0`/`1` | 视觉 | `supportsVision` |
 | `--is-default` | 否 | `0`/`1` | 默认 | `isDefault` |

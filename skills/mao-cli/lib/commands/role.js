@@ -9,7 +9,7 @@ const {
   pickDefined,
   hasFlag,
 } = require('../args');
-const { get, post, put, del } = require('../http');
+const { get, post, put, del, request } = require('../http');
 const { emitResult, printError } = require('../output');
 
 function help() {
@@ -21,6 +21,9 @@ function help() {
   mao role update --id --name [--description]
   mao role delete --id
   mao role assign-permissions --id --permission-ids 1,2,3
+  mao role add-users --id --user-ids 1,2
+  mao role remove-users --id --user-ids 1,2
+  mao role grants
   mao role skills --id
   mao role assign-skills --id --grants name 或 name@agentId，逗号分隔
   mao permission list
@@ -81,6 +84,41 @@ async function run(ctx, subcommand, _rest, flags) {
         process.exit(1);
       }
       const result = await put(ctx, `/roles/${id}/permissions`, { permissionIds });
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'add-users': {
+      const id = requireNumber(flags, 'id', '角色 ID');
+      const userIds = getNumberList(flags, 'user-ids');
+      if (!userIds) {
+        printError('缺少必填参数 --user-ids');
+        process.exit(1);
+      }
+      const result = await post(ctx, `/roles/${id}/users`, { userIds });
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'remove-users': {
+      const id = requireNumber(flags, 'id', '角色 ID');
+      const userIds = getNumberList(flags, 'user-ids');
+      if (!userIds) {
+        printError('缺少必填参数 --user-ids');
+        process.exit(1);
+      }
+      // 角色侧批量移除：userIds 走 DELETE body（与后端约定一致，不能塞 query）。
+      const result = await request({
+        baseUrl: ctx.baseUrl,
+        token: ctx.token,
+        timeoutMs: ctx.timeoutMs,
+        method: 'DELETE',
+        path: `/roles/${id}/users`,
+        body: { userIds },
+      });
+      emitResult(result, { raw: ctx.raw });
+      return;
+    }
+    case 'grants': {
+      const result = await get(ctx, '/role-skill-grants');
       emitResult(result, { raw: ctx.raw });
       return;
     }

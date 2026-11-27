@@ -14,6 +14,8 @@ const { outputResult } = require('../output');
 const HELP = `用法:
   mao signal-watcher list
   mao signal-watcher admin-list [--page N] [--size N] [--status ACTIVE|PAUSED|DISABLED] [--user-id N] [--compare-mode HASH|JSON_FIELD|STATUS_CODE]
+  mao signal-watcher admin-get --id <id>                          # 管理端只读详情（signal:read）
+  mao signal-watcher admin-checks --id <id> [--page N] [--size N] # 管理端轮询记录（signal:read）
   mao signal-watcher get --id <id>
   mao signal-watcher create --name <名称> --agent-id <Agent id> --prompt-template <提示词> --probe-type HTTP
       --url <探测地址> [--method GET|POST] [--headers '<请求头 JSON>'] [--body '<请求体>' | --body-file <路径>]
@@ -28,7 +30,7 @@ const HELP = `用法:
   mao signal-watcher test --id <id>
 
 说明:
-  除 admin-list 外均操作用户本人哨兵（登录态 JWT，不需要管理权限）；admin-list 为管理端只读清单，需 signal:read 权限。
+  除 admin-list 外均操作用户本人哨兵（登录态 JWT，不需要管理权限）；admin-list / admin-get / admin-checks 为管理端只读接口，需 signal:read 权限。
 
 字段:
   --name            哨兵名称，1~128 字符（create 必填）
@@ -451,6 +453,24 @@ async function handle(ctx) {
       const compareMode = optionalChoice(flags, 'compare-mode', COMPARE_MODES);
       if (compareMode !== undefined) query.compareMode = compareMode;
       const result = await request({ ...common, method: 'GET', path: '/admin/signal-watchers', query });
+      outputResult(result, globals);
+      return;
+    }
+    case 'admin-get': {
+      const id = requireId(flags, 'id', '哨兵 ID');
+      const result = await request({ ...common, method: 'GET', path: `/admin/signal-watchers/${id}` });
+      outputResult(result, globals);
+      return;
+    }
+    case 'admin-checks': {
+      const id = requireId(flags, 'id', '哨兵 ID');
+      const { page, size } = parsePageFlags(flags, { defaultSize: 20 });
+      const result = await request({
+        ...common,
+        method: 'GET',
+        path: `/admin/signal-watchers/${id}/checks`,
+        query: { page, size },
+      });
       outputResult(result, globals);
       return;
     }

@@ -12,6 +12,7 @@
 |------|------|
 | 运行态会话列表 | `runtime sessions` |
 | 后端所在机器的当前资源 | `runtime host` |
+| 在线设备快照 | `runtime online-devices` |
 
 与 `session list` 的区别：未传 `--phase` 时，服务端默认聚焦  
 `RUNNING,RESUMING,WAITING_APPROVAL,CANCELLING,FAILED,CANCELLED`（活跃相位来自 `ACTIVE_PHASES`）。
@@ -59,8 +60,19 @@ mao runtime host
 mao runtime host --raw
 ```
 
+## 命令：runtime online-devices
+
+无参数。`GET /statistics/online-devices`（需 `analytics:read`），对应管理后台「在线设备」页。
+
+返回在线设备快照（按设备/客户端聚合的在线状态与最近活跃信息），字段与 `shared/contracts/src/statistics.ts` 的在线设备契约为准。
+
+```bash
+mao runtime online-devices
+mao runtime online-devices --json
+```
+
 ## 成功失败判断
 
 - `code===0` 成功
-- `runtime sessions` 的列表结构与管理端会话列表一致（`records`/`total`/`page`/`size`）
+- `runtime sessions` 的列表结构与管理端会话列表一致（`records`/`total`/**`current`**/`size`，另含 `matchSnippets`；注意不是 `page`）
 - `runtime host` 的 `data` 即主机快照。`containers.available===false` 仍是成功，表示这台机器没连上 Docker

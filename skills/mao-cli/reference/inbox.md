@@ -19,6 +19,9 @@
 | `APPROVAL_PENDING` | LOCAL 审批请求创建 |
 | `SUBAGENT_DONE` | 后台子代理结果回传父会话（完成 / 失败 / 取消三种终态） |
 | `TRIGGER_DISABLED` | 入站 Webhook 触发器连续执行失败 5 次后被自动停用（开放接口，见 [open-api.md](open-api.md)） |
+| `TOKEN_DISABLED` | API Token 连续失败达到阈值后被自动停用（开放接口，见 [open-api.md](open-api.md)） |
+| `OPEN_API_CALL_FAILED` | 开放接口调用失败按 Token + 错误码 + 10 分钟桶聚合后的提醒（开放接口，见 [open-api.md](open-api.md)） |
+| `SCHEDULED_TASK_PAUSED` | 定时任务连续失败达到阈值后被自动暂停（定时任务，见 [scheduled-task.md](scheduled-task.md)） |
 | `WATCHER_DISABLED` | 信号哨兵连续探测失败 5 次后被自动停用（信号哨兵，见 [signal-watcher.md](signal-watcher.md)） |
 | `BUDGET_WARN` | 用量预算当期已越上限：WARN 行在任务终态结算时发现越线，或排队消息被 BLOCK 拦下时给属主的一次性告知（预算，见 [budget.md](budget.md)） |
 | `DAILY_DIGEST` | 每日运营摘要：按用户设定时间（默认 09:30）汇总昨天的任务 / 定时任务 / 哨兵 / 审批 / 成本 / 开放接口六类数据，安静日（全无数据）不写；同一天重复试发覆盖同一条目 |
@@ -35,7 +38,7 @@
 有。payload 带 `source: 'SCHEDULED'`，前端显示「定时任务」徽标；开放接口触发时 `source` 为 `API` 或 `WEBHOOK`，徽标同理。
 
 **能关掉某类通知吗？**
-能。设置页「消息通知 → 站内收件箱」里五类开关独立保存，与上方 IM / Webhook 配置互不门控。默认前四类开（含预算提醒）、子代理完成关。
+能。设置页「消息通知 → 站内收件箱」里六类 kind 开关 + 系统通知总开关独立保存，与上方 IM / Webhook 配置互不门控。默认 taskCompleted / questionPending / approvalPending / budgetWarn 开，subagentDone 与 openApiCallFailed 关，系统通知开。
 
 **系统通知什么时候弹？**
 仅 Electron 桌面端，且窗口未聚焦 / 最小化时；点击通知即聚焦并跳转关联会话。未授予权限时静默降级为站内徽标，Web / 安卓不弹。
@@ -43,7 +46,7 @@
 **会重复推送吗？**
 不会。写入按 `dedup_key`（`userId:kind:sessionId:executionId|requestId`）幂等；重试、取消后重发、排队消费、崩溃恢复（新 executionId）不会刷出重复条目。预算提醒另按「预算 id + 自然月」去重：同一预算同一月只提醒一次（WARN 越线提示与 BLOCK 留队提示共用同一条目，不会出两条）。
 
-偏好开关管不到的条目：`TRIGGER_DISABLED`（触发器停用）、`WATCHER_DISABLED`（哨兵停用）、`WEIXIN_REPLY_WINDOW_CLOSED`（微信 24 小时窗口已关）始终写入，桌面系统通知也始终允许；`DAILY_DIGEST` 由摘要总开关在写入前判定，写入后同样不受五类 kind 开关门控、桌面系统通知始终允许。预算提醒由 `budgetWarnEnabled` 控制，默认开。
+偏好开关管不到的条目：`TRIGGER_DISABLED`（触发器停用）、`TOKEN_DISABLED`（Token 停用）、`SCHEDULED_TASK_PAUSED`（定时任务自动暂停）、`WATCHER_DISABLED`（哨兵停用）、`WEIXIN_REPLY_WINDOW_CLOSED`（微信 24 小时窗口已关）始终写入，桌面系统通知也始终允许；`DAILY_DIGEST` 由摘要总开关在写入前判定，写入后同样不受六类 kind 开关门控、桌面系统通知始终允许。预算提醒由 `budgetWarnEnabled` 控制，默认开；开放接口调用失败提醒由 `openApiCallFailedEnabled` 控制，默认关。
 
 **条目保留多久？**
 90 天，超期自动清理（已读未读一并清）。
@@ -84,15 +87,17 @@
 
 ### GET /api/v1/inbox/preferences
 
-返回五类 kind 开关 + 系统通知总开关：`{ taskCompletedEnabled, questionPendingEnabled, approvalPendingEnabled, subagentDoneEnabled, budgetWarnEnabled, systemNotifyEnabled }`。无偏好行时按默认值：前四类开（含预算提醒）、子代理完成关、系统通知开。`TRIGGER_DISABLED`（触发器停用）与 `WATCHER_DISABLED`（哨兵停用）不受偏好开关控制，始终写入。
+返回六类 kind 开关 + 系统通知总开关（共七个布尔字段）：`{ taskCompletedEnabled, questionPendingEnabled, approvalPendingEnabled, subagentDoneEnabled, budgetWarnEnabled, openApiCallFailedEnabled, systemNotifyEnabled }`。无偏好行时按默认值：taskCompleted / questionPending / approvalPending / budgetWarn 开、subagentDone / openApiCallFailed 关、系统通知开。`TRIGGER_DISABLED` / `TOKEN_DISABLED` / `SCHEDULED_TASK_PAUSED` / `WATCHER_DISABLED` / `WEIXIN_REPLY_WINDOW_CLOSED` 不受偏好开关控制，始终写入。
 
 ### PUT /api/v1/inbox/preferences
 
-整体保存上述六个布尔字段（缺字段沿用当前值，last-write-wins）。
+整体保存上述七个布尔字段（缺字段沿用当前值，last-write-wins）。
 
 ## 每日运营摘要端点（REST，登录态）
 
-偏好懒建行：无行时回落默认值（`enabled=true`、`pushTime='09:30'`、`outboundEnabled=true`）。CLI 未封装，直接调 REST。
+CLI 用 `mao digest get|set|send-now`（见 [digest.md](digest.md)），也可直接调 REST。
+
+偏好懒建行：无行时回落默认值（`enabled=true`、`pushTime='09:30'`、`outboundEnabled=true`）。
 
 ### GET /api/v1/digest/preferences
 

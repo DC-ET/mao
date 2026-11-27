@@ -1,6 +1,6 @@
 # 业务流程总览
 
-端到端：首次部署 → 管理员上线 → 日常使用 → REST CLI 辅助。细节分别见 [deploy.md](deploy.md)、[admin.md](admin.md)、[desktop.md](desktop.md)。
+端到端：首次部署 → 管理员上线 → 日常使用 → REST CLI 辅助。细节分别见 [reference/deploy.md](reference/deploy.md)、[reference/admin.md](reference/admin.md)、[reference/desktop.md](reference/desktop.md)。
 
 ## 首次部署（运维）
 
@@ -56,8 +56,8 @@
 4. 偏好：`pref` 任务面板/通知
 5. 诊断：`file workspace-*`、`file workspace-git-*`
 6. 个人：`skill`、`command`、`quick-command`
-7. 集成：`scheduled-task`、`weixin`、`mcp preferences`
-8. 管理：`user`/`role`、`model`、`skill-docs`、`mcp` 全局、`admin-session`、`runtime`、`analytics`、`audit`、`settings`
+7. 集成：`scheduled-task`、`weixin`、`mcp preferences`、`digest`、`approval-rule`
+8. 管理：`user`/`role`、`model`、`skill-docs`、`mcp` 全局、`admin-session`、`runtime`、`analytics`、`audit`、`settings`、`agent-report`
 
 ## 模块边界
 

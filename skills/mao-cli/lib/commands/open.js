@@ -20,7 +20,7 @@ const HELP = `用法:
   mao open token purge --id <id>                                 # 永久删除：行移除，调用流水保留
   mao open token log-full-body --id <id> --enabled true|false
   mao open token re-enable --id <id>
-  mao open calls list [--token-id <id>] [--trigger-id <id>] [--page <n>] [--size <n>]
+  mao open calls list [--token-id <id>] [--trigger-id <id>] [--agent-id <id>] [--outcome <值>] [--source <值>] [--http-status <n>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--page <n>] [--size <n>]
   mao open calls get --id <id>
   mao open trigger list
   mao open trigger create --name <名称> --agent-id <id> [--session-id <id>]   # secret 只显示一次
@@ -28,10 +28,15 @@ const HELP = `用法:
   mao open trigger delete --id <id>
   mao open trigger rotate-secret --id <id>                       # 新明文只显示一次
   mao open subscription list
-  mao open subscription create --event <task.completed|task.failed|question.pending> --target-url <https-url>  # secret 只显示一次
+  mao open subscription create --event <task.completed|task.failed|question.pending|digest.daily> --target-url <https-url>  # secret 只显示一次
   mao open subscription set-enabled --id <id> --enabled true|false
   mao open subscription deliveries --id <订阅id>
+  mao open subscription test --id <订阅id>                       # 同步发一条 test 示例事件，不写投递历史
   mao open subscription delete --id <id>
+  mao open admin calls [--user-id] [--token-id] [--trigger-id] [--agent-id] [--outcome] [--source] [--http-status] [--start-date] [--end-date] [--page] [--size]   # 管理端全量流水（openapi:read）
+  mao open admin call --id <id>                                  # 管理端流水详情（openapi:read）
+  mao open admin stats [--granularity day|token] [--start-date] [--end-date] [--token-id] [--agent-id]   # 调用统计（openapi:read）
+  mao open admin replay --id <id> [--message <文本>]              # 重发一次 API 调用（openapi:replay）
   mao open run --agent-id <id> --message <文本> [--session-id <id>] --api-token <mao_...>
 
 说明:
@@ -40,10 +45,10 @@ const HELP = `用法:
   API Token 明文加密留存，token reveal --id 可随时再次打印；触发器/订阅 secret 仍只在 create 与 rotate-secret 时出现一次，请当场保存。
   run 需 --api-token 传 mao_ 前缀 API Token；会话忙时自动排队（响应 queued=true，202 异步语义）。
   calls 查看本人 Token/触发器的入站调用流水。完整记录默认关闭，开启后请求体会进流水并留审计。
-  连续失败达到阈值的 Token 会自动停用，恢复用 token re-enable。管理端重放与统计不在本 CLI。
+  连续失败达到阈值的 Token 会自动停用，恢复用 token re-enable。管理端全量流水 / 统计 / 重放用 admin 子命令（需 openapi:read / openapi:replay）。
 `;
 
-const EVENTS = new Set(['task.completed', 'task.failed', 'question.pending']);
+const EVENTS = new Set(['task.completed', 'task.failed', 'question.pending', 'digest.daily']);
 const SCOPES = new Set(['open:run']);
 
 function parseCsvList(raw) {
@@ -207,6 +212,11 @@ async function subscriptionGroup(ctx) {
       outputResult(await request({ ...common, method: 'GET', path: `/open/subscriptions/${id}/deliveries` }), globals);
       return;
     }
+    case 'test': {
+      const id = requireNumber(flags, 'id', '订阅 ID');
+      outputResult(await request({ ...common, method: 'POST', path: `/open/subscriptions/${id}/test` }), globals);
+      return;
+    }
     case 'delete': {
       const id = requireNumber(flags, 'id', '订阅 ID');
       outputResult(await request({ ...common, method: 'DELETE', path: `/open/subscriptions/${id}` }), globals);
@@ -224,10 +234,22 @@ async function callsGroup(ctx) {
       const query = new URLSearchParams();
       const tokenId = optionalNumber(flags, 'token-id');
       const triggerId = optionalNumber(flags, 'trigger-id');
+      const agentId = optionalNumber(flags, 'agent-id');
+      const httpStatus = optionalNumber(flags, 'http-status');
+      const outcome = optionalString(flags, 'outcome');
+      const source = optionalString(flags, 'source');
+      const startDate = optionalString(flags, 'start-date');
+      const endDate = optionalString(flags, 'end-date');
       const page = optionalNumber(flags, 'page');
       const size = optionalNumber(flags, 'size');
       if (tokenId != null) query.set('tokenId', String(tokenId));
       if (triggerId != null) query.set('triggerId', String(triggerId));
+      if (agentId != null) query.set('agentId', String(agentId));
+      if (httpStatus != null) query.set('httpStatus', String(httpStatus));
+      if (outcome != null) query.set('outcome', outcome);
+      if (source != null) query.set('source', source);
+      if (startDate != null) query.set('startDate', startDate);
+      if (endDate != null) query.set('endDate', endDate);
       if (page != null) query.set('page', String(page));
       if (size != null) query.set('size', String(size));
       const qs = query.toString();
@@ -237,6 +259,74 @@ async function callsGroup(ctx) {
     case 'get': {
       const id = requireNumber(flags, 'id', '流水 ID');
       outputResult(await request({ ...common, method: 'GET', path: `/open/calls/${id}` }), globals);
+      return;
+    }
+    default:
+      process.stdout.write(HELP);
+  }
+}
+
+/** 管理端全量流水 / 统计 / 重放：需 openapi:read（重放另需 openapi:replay）。 */
+async function adminGroup(ctx) {
+  const { action, flags, globals, common } = ctx;
+  switch (action) {
+    case 'calls': {
+      const query = new URLSearchParams();
+      const numbers = [
+        ['user-id', 'userId'], ['token-id', 'tokenId'], ['trigger-id', 'triggerId'],
+        ['agent-id', 'agentId'], ['http-status', 'httpStatus'], ['page', 'page'], ['size', 'size'],
+      ];
+      const strings = [
+        ['outcome', 'outcome'], ['source', 'source'],
+        ['start-date', 'startDate'], ['end-date', 'endDate'],
+      ];
+      for (const [flag, param] of numbers) {
+        const value = optionalNumber(flags, flag);
+        if (value != null) query.set(param, String(value));
+      }
+      for (const [flag, param] of strings) {
+        const value = optionalString(flags, flag);
+        if (value != null) query.set(param, value);
+      }
+      const qs = query.toString();
+      outputResult(await request({ ...common, method: 'GET', path: `/admin/openapi/calls${qs ? `?${qs}` : ''}` }), globals);
+      return;
+    }
+    case 'call': {
+      const id = requireNumber(flags, 'id', '流水 ID');
+      outputResult(await request({ ...common, method: 'GET', path: `/admin/openapi/calls/${id}` }), globals);
+      return;
+    }
+    case 'stats': {
+      const query = new URLSearchParams();
+      const granularity = optionalString(flags, 'granularity');
+      if (granularity != null) {
+        if (granularity !== 'day' && granularity !== 'token') {
+          throw createCliError('--granularity 只能是 day 或 token');
+        }
+        query.set('granularity', granularity);
+      }
+      for (const [flag, param] of [['start-date', 'startDate'], ['end-date', 'endDate']]) {
+        const value = optionalString(flags, flag);
+        if (value != null) query.set(param, value);
+      }
+      for (const [flag, param] of [['token-id', 'tokenId'], ['agent-id', 'agentId']]) {
+        const value = optionalNumber(flags, flag);
+        if (value != null) query.set(param, String(value));
+      }
+      const qs = query.toString();
+      outputResult(await request({ ...common, method: 'GET', path: `/admin/openapi/call-stats${qs ? `?${qs}` : ''}` }), globals);
+      return;
+    }
+    case 'replay': {
+      const id = requireNumber(flags, 'id', '流水 ID');
+      const message = optionalString(flags, 'message');
+      outputResult(await request({
+        ...common,
+        method: 'POST',
+        path: `/admin/openapi/calls/${id}/replay`,
+        body: message === undefined ? {} : { message },
+      }), globals);
       return;
     }
     default:
@@ -299,6 +389,9 @@ async function handle(ctx) {
       return;
     case 'calls':
       await callsGroup(groupCtx);
+      return;
+    case 'admin':
+      await adminGroup(groupCtx);
       return;
     default:
       process.stdout.write(HELP);

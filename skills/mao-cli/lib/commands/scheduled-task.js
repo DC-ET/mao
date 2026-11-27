@@ -6,6 +6,7 @@ const {
   requireNumber,
   optionalString,
   optionalNumber,
+  optionalBoolean,
   hasHelp,
 } = require('../args');
 const { request } = require('../http');
@@ -15,14 +16,14 @@ const HELP = `用法:
   mao scheduled-task list
   mao scheduled-task list-all [--page-num] [--page-size] [--keyword] [--user-id] [--agent-id] [--status ACTIVE|PAUSED] [--finished true|false]
   mao scheduled-task get --id <id>
-  mao scheduled-task update --id <id> [--name] [--prompt] [--cron-expression] [--status ACTIVE|PAUSED] [--retry-max 0-5] [--retry-interval-minutes 1-60] [--missed-policy RUN_ONCE|SKIP]
+  mao scheduled-task update --id <id> [--name] [--prompt] [--cron-expression] [--status ACTIVE|PAUSED] [--retry-max 0-5] [--retry-interval-minutes 1-60] [--missed-policy RUN_ONCE|SKIP] [--once true|false]
   mao scheduled-task runs --id <id> [--limit 1-50]
   mao scheduled-task run --id <id>
   mao scheduled-task delete --id <id>
 
 说明:
   创建定时任务当前由 Agent 内置工具 create_scheduled_task 完成，用户 REST API 暂未暴露 create。
-  list-all 需 session:read 权限；筛选参数与管理后台一致。
+  list-all 需 scheduled-task:read 权限；筛选参数与管理后台一致。
   update/delete/run 他人任务需 scheduled-task:write 权限（本人任务不受限）；任务名称 ≤200 字符、提示词 ≤10000 字符。
   run 立即执行一次：不改下次触发计划、不完结一次性任务、不计连续失败；PAUSED/已完结任务也可试跑。
   任务正在执行中或绑定会话正忙时，run 会报错提示稍后再试。
@@ -128,6 +129,8 @@ async function handle(ctx) {
         }
         body.missedPolicy = policy;
       }
+      const once = optionalBoolean(flags, 'once');
+      if (once !== undefined) body.once = once;
       if (Object.keys(body).length === 0) {
         throw createCliError('请至少提供一个更新字段');
       }

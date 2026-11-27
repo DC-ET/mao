@@ -49,9 +49,17 @@
 
 ## 示例
 
+CLI 未封装反馈接口，直接调 REST（登录态 JWT；`$MAO_BASE_URL` 指向站点根或 `/api`）：
+
 ```bash
-mao-cli http put /v1/feedback/messages/123/dislike --data '{"reason":"WRONG_RESULT"}'
-mao-cli http get "/v1/feedback/admin/summary?startDate=2026-09-01&endDate=2026-09-27"
-mao-cli http get "/v1/feedback/admin/list?status=PENDING&agentId=9"
-mao-cli http post /v1/feedback/admin/dismiss --data '{"feedbackIds":[3]}'
+curl -s -X PUT "$MAO_BASE_URL/api/v1/feedback/messages/123/dislike" \
+  -H "Authorization: Bearer $MAO_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"reason":"WRONG_RESULT"}'
+curl -s "$MAO_BASE_URL/api/v1/feedback/admin/summary?startDate=2026-09-01&endDate=2026-09-27" \
+  -H "Authorization: Bearer $MAO_TOKEN"
+curl -s "$MAO_BASE_URL/api/v1/feedback/admin/list?status=PENDING&agentId=9" \
+  -H "Authorization: Bearer $MAO_TOKEN"
+curl -s -X POST "$MAO_BASE_URL/api/v1/feedback/admin/dismiss" \
+  -H "Authorization: Bearer $MAO_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"feedbackIds":[3]}'
 ```

@@ -9,9 +9,12 @@
 | 场景 | 命令 |
 |------|------|
 | 密码登录 | `auth login` |
+| 管理后台登录（密码开关关闭时仍可用） | `auth admin-login` |
 | 刷新 accessToken | `auth refresh` |
 | 登出并清缓存 | `auth logout` |
 | 当前用户信息 | `auth me` / `auth whoami` |
+| 自助修改资料 | `auth update-profile` |
+| 自助修改密码 | `auth change-password` |
 | 是否启用飞书 | `auth features` |
 | 获取飞书二维码信息 | `auth feishu-qrcode` |
 | 轮询飞书登录状态 | `auth feishu-status` |
@@ -40,6 +43,38 @@
 
 ```bash
 mao auth login --username demo --password 'secret'
+```
+
+---
+
+## 命令：mao auth admin-login
+
+### 用途
+
+管理后台登录（`POST /auth/admin/login`）。与 `auth login` 同一套账号密码，但**忽略「账号密码登录」总开关**：后台关闭账号密码登录后仍可用它登录管理端，避免本地管理员被锁在门外。成功后同样写入 `~/.mao/auth.json`。
+
+```bash
+mao auth admin-login --username admin --password 'secret'
+```
+
+---
+
+## 命令：mao auth update-profile / change-password
+
+### 用途
+
+自助修改当前账号资料 / 本地密码（登录态即可，不要求 `user:write`）。
+
+| 命令 | 参数 | 后端 |
+|------|------|------|
+| `auth update-profile` | `--display-name` / `--email` / `--avatar-url`（至少一个） | `PUT /users/me/profile` |
+| `auth change-password` | `--old-password`、`--new-password`、`--confirm-password`（均必填） | `PUT /users/me/password` |
+
+约束：LDAP / 飞书 / ECP / 公司 SSO 账号的资料由对应平台维护，仅可改头像；本地密码仅本地密码账号可改（第三方账号改密会被拒绝并提示前往对应平台）；新密码 8–64 位且含字母和数字，不能与旧密码相同。
+
+```bash
+mao auth update-profile --display-name 新名字 --email me@example.com
+mao auth change-password --old-password 'OldPass1' --new-password 'NewPass1' --confirm-password 'NewPass1'
 ```
 
 ---
@@ -161,7 +196,7 @@ mao auth feishu-qrcode --json
 
 ### 用途
 
-按 `state` 轮询飞书登录结果。若 `status=success` 且含 `login`，自动缓存 token。
+按 `state` 轮询飞书登录结果。若 `status=SUCCESS` 且含 `login`，自动缓存 token。
 
 ### 参数说明
 
@@ -198,6 +233,19 @@ mao auth feishu-status --state abc123
 ```bash
 mao auth feishu-callback --code AUTH_CODE
 ```
+
+## ECP 飞书登录（与 Mao 飞书 OAuth 是两条链路）
+
+`auth feishu-*` 操作的是 **Mao 飞书 OAuth**（`/auth/feishu/qrcode|status|callback`），登录结果签发 Mao JWT。ECP 飞书登录是另一条链路（用于给 CLOUD shell 注入 ECP 票），端点为：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/v1/auth/ecp/feishu/start` | 开始 ECP 登录，body `{ target?: 'desktop'\|'admin' }` |
+| POST | `/v1/auth/ecp/feishu/callback` | 用 `{ state, code }` 完成登录 |
+| GET | `/v1/auth/ecp/feishu/status?state=` | 轮询登录状态 |
+| GET | `/v1/auth/ecp/feishu/channel-callback` | 飞书通道回跳 HTML 页（不签发登录凭证） |
+
+ECP 浏览器流程由桌面/管理后台/飞书机器人驱动，mao-cli 不封装（config.md 有配置说明）；脚本需要时直接调 REST。
 
 ## 注意事项
 

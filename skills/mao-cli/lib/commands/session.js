@@ -17,11 +17,12 @@ const HELP = `用法:
   mao session groups [--keyword] [--status] [--preview-limit]
   mao session list --group-key <key> [--keyword] [--status] [--offset] [--limit]
   mao session get --id <id>
-  mao session create --agent-id <id> --execution-mode LOCAL|CLOUD [选项...]
-  mao session update --id <id> [--title] [--summary] [--project-key] [--permission-level] [--model-id]
+  mao session create --agent-id <id> --execution-mode LOCAL|CLOUD [选项...]   # 可选 --source web|embed|desktop|cli|android、--target-device-id/name
+  mao session update --id <id> [--title] [--summary] [--project-key] [--permission-level] [--model-id] [--agent-id] [--memory-injection-disabled true|false]
   mao session delete --id <id>
   mao session mark-read --id <id>
   mao session archive --id <id>
+  mao session unarchive --id <id>
   mao session dashboard
   mao session cloud-projects
   mao session side-tasks --id <id>
@@ -32,6 +33,7 @@ const HELP = `用法:
 const PERMISSION_LEVELS = new Set(['READ_ONLY', 'READ_WRITE', 'SMART', 'PROXY', 'FULL']);
 const EXECUTION_MODES = new Set(['LOCAL', 'CLOUD']);
 const WORKSPACE_MODES = new Set(['new', 'existing', 'git']);
+const CLIENT_SOURCES = new Set(['web', 'embed', 'desktop', 'cli', 'android']);
 
 async function handle(ctx) {
   const { subcommand, flags, globals } = ctx;
@@ -97,6 +99,10 @@ async function handle(ctx) {
       if (workspaceMode && !WORKSPACE_MODES.has(workspaceMode)) {
         throw createCliError('--workspace-mode 必须是 new|existing|git');
       }
+      const source = optionalString(flags, 'source');
+      if (source && !CLIENT_SOURCES.has(source)) {
+        throw createCliError('--source 必须是 web|embed|desktop|cli|android');
+      }
 
       const body = {
         agentId,
@@ -113,6 +119,9 @@ async function handle(ctx) {
         platform: optionalString(flags, 'platform'),
         shell: optionalString(flags, 'shell'),
         osVersion: optionalString(flags, 'os-version'),
+        source,
+        targetDeviceId: optionalString(flags, 'target-device-id'),
+        targetDeviceName: optionalString(flags, 'target-device-name'),
       };
 
       if (executionMode === 'LOCAL' && !body.workspace) {
@@ -142,6 +151,8 @@ async function handle(ctx) {
       const projectKey = optionalString(flags, 'project-key');
       const permissionLevel = optionalString(flags, 'permission-level');
       const modelId = optionalNumber(flags, 'model-id');
+      const newAgentId = optionalNumber(flags, 'agent-id');
+      const memoryInjectionDisabled = optionalBoolean(flags, 'memory-injection-disabled');
       if (title !== undefined) body.title = title;
       if (summary !== undefined) body.summary = summary;
       if (projectKey !== undefined) body.projectKey = projectKey;
@@ -152,6 +163,8 @@ async function handle(ctx) {
         body.permissionLevel = permissionLevel;
       }
       if (modelId !== undefined) body.modelId = modelId;
+      if (newAgentId !== undefined) body.agentId = newAgentId;
+      if (memoryInjectionDisabled !== undefined) body.memoryInjectionDisabled = memoryInjectionDisabled;
       if (Object.keys(body).length === 0) {
         throw createCliError('请至少提供一个更新字段');
       }
@@ -174,6 +187,12 @@ async function handle(ctx) {
     case 'archive': {
       const id = requireNumber(flags, 'id', '会话 ID');
       const result = await request({ ...common, method: 'PUT', path: `/sessions/${id}/archive` });
+      outputResult(result, globals);
+      return;
+    }
+    case 'unarchive': {
+      const id = requireNumber(flags, 'id', '会话 ID');
+      const result = await request({ ...common, method: 'PUT', path: `/sessions/${id}/unarchive` });
       outputResult(result, globals);
       return;
     }

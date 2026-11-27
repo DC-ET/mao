@@ -35,6 +35,7 @@
 | `groupOrder` | 字符串数组 | 分组显示顺序 |
 | `collapsedGroups` | 字符串数组 | 默认折叠的分组名 |
 | `groupAliases` | 对象 | 分组 key → 自定义显示名映射（任务分组右键重命名） |
+| `version` | 数字 | 偏好版本（PUT 乐观锁 `expectedVersion` 的依据） |
 
 ### 示例
 
@@ -56,6 +57,8 @@ mao pref task-panel get --json
 |------|------|------|------|
 | `--group-order` | 是 | 逗号分隔字符串 | 分组顺序，如 `running,recent,archived` → `groupOrder` 数组 |
 | `--collapsed-groups` | 否 | 逗号分隔字符串 | 折叠分组，缺省为空数组 → `collapsedGroups` |
+| `--group-aliases` | 否 | JSON 对象 | 分组别名映射，如 `'{"g1":"研发"}'` → `groupAliases`；显式传 `{}` 清空，不传保留原值 |
+| `--expected-version` | 否 | 数字 | PUT 乐观锁版本 → `expectedVersion`；与当前 `version` 不一致时服务端拒绝 |
 
 ### 参数约束
 
@@ -82,9 +85,9 @@ mao pref task-panel set --group-order running,recent,archived --collapsed-groups
 | 字段 | 类型 | 含义 |
 |------|------|------|
 | `enabled` | 布尔 | 是否启用 |
-| `channel` | 字符串/null | `DINGTALK` 或 `FEISHU` |
-| `webhookConfigured` | 布尔 | 是否已保存 Webhook |
-| `maskedWebhook` | 字符串/null | 脱敏后的 Webhook |
+| `channel` | 字符串/null | `DINGTALK` / `FEISHU` / `EMAIL` |
+| `webhookConfigured` | 布尔 | 是否已保存 Webhook（EMAIL 渠道为邮箱地址配置） |
+| `maskedWebhook` | 字符串/null | 脱敏后的 Webhook / 邮箱 |
 
 ### 示例
 
@@ -105,8 +108,8 @@ mao pref task-notification get --json
 | 参数 | 必填 | 类型 | 含义 |
 |------|------|------|------|
 | `--enabled` | 是 | 布尔 `true/false` | 是否启用 |
-| `--channel` | 条件 | 字符串 | `DINGTALK` 或 `FEISHU` |
-| `--webhook-url` | 条件 | 字符串 | 钉钉/飞书机器人 Webhook |
+| `--channel` | 条件 | 字符串 | `DINGTALK` / `FEISHU` / `EMAIL` |
+| `--webhook-url` | 条件 | 字符串 | 钉钉/飞书机器人 Webhook；EMAIL 渠道无需（邮件配置在「系统设置 → 邮件通知」） |
 
 ### 示例
 
@@ -127,8 +130,8 @@ mao pref task-notification set --enabled false
 
 | 参数 | 必填 | 类型 | 含义 |
 |------|------|------|------|
-| `--channel` | 是 | 字符串 | `DINGTALK` 或 `FEISHU` |
-| `--webhook-url` | 否 | 字符串 | 临时测试用 Webhook |
+| `--channel` | 是 | 字符串 | `DINGTALK` / `FEISHU` / `EMAIL` |
+| `--webhook-url` | 否 | 字符串 | 临时测试用 Webhook（EMAIL 渠道测试信发到当前管理员资料邮箱） |
 
 ### 示例
 

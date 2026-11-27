@@ -33,6 +33,9 @@ const open = require('./commands/open');
 const budget = require('./commands/budget');
 const httpTool = require('./commands/http-tool');
 const signalWatcher = require('./commands/signal-watcher');
+const agentReport = require('./commands/agent-report');
+const approvalRule = require('./commands/approval-rule');
+const digest = require('./commands/digest');
 
 const GLOBAL_HELP = `mao-cli — Mao 用户端与管理后台统一 CLI
 
@@ -63,6 +66,8 @@ const GLOBAL_HELP = `mao-cli — Mao 用户端与管理后台统一 CLI
   scheduled-task  定时任务列表、详情、更新、删除
   open            开放接口：API Token / 入站 Webhook 触发器 / 出站订阅 CRUD，以及以 mao_ Token 触发运行
   signal-watcher  信号哨兵：探测外部接口、变化触发 Agent（本人 CRUD / 启停 / 轮询记录 / 试运行；admin-list 为只读清单，需 signal:read）
+  approval-rule   工具审批「总是允许」规则：本人增删改查 / 启停 / 会话级提升（admin-list 只读，需 approval-rule:read）
+  digest          每日运营摘要：本人偏好与试发
   weixin          微信 Bot 绑定与二维码状态
   git             Git 凭证
   env             三级 Shell 环境变量：用户 / 工作区（本人），系统全局与他人只读（管理员）
@@ -83,6 +88,7 @@ const GLOBAL_HELP = `mao-cli — Mao 用户端与管理后台统一 CLI
   system-command  指令管理：系统指令 CRUD、跨用户个人指令，以及提升为系统指令（管理员）
   budget          用量预算：全局 / 用户 / Agent 月度预算的增改删查
   http-tool       自定义 HTTP 工具：管理员配置（清单 / 新建 / 编辑 / 启停 / 删除 / 试运行）与调用统计（需 http_tool:read / http_tool:write）
+  agent-report    Agent 静默问题上报：管理端列表 / 详情 / 状态处置（需 agent-report:read / agent-report:write）
 
 环境变量:
   MAO_BASE_URL         站点地址，如 https://mao.example.com；未设置时命令会报错要求先设置（云端 shell 由后端注入）
@@ -162,6 +168,9 @@ const MODULES = {
   budget,
   'http-tool': httpTool,
   'signal-watcher': signalWatcher,
+  'agent-report': agentReport,
+  'approval-rule': approvalRule,
+  digest,
 };
 
 const ADMIN_COMPAT = {

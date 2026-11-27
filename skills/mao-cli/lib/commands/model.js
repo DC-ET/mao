@@ -16,11 +16,12 @@ const { outputResult } = require('../output');
 const HELP = `用法:
   mao model list-active
   mao model default
-  mao model list [--page] [--size] [--keyword] [--provider] [--status] [--supports-vision] [--is-default] [--client-visible 0|1]
+  mao model list [--page] [--size] [--keyword] [--provider] [--status] [--model-type text|image|audio] [--supports-vision] [--is-default] [--client-visible 0|1]
   mao model get --id <id>
   mao model providers
-  mao model create --name --provider --base-url [--api-key] --model-id [--auth-type api_key|ecp] [--context-window-tokens] [--supports-vision 0|1] [--is-default 0|1] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
-  mao model update --id [--name] [--provider] [--base-url] [--api-key] [--model-id] [--auth-type api_key|ecp] [--context-window-tokens] [--supports-vision] [--is-default] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
+  mao model ecp-availability
+  mao model create --name --provider --base-url [--api-key] --model-id [--auth-type api_key|ecp] [--model-type text|image|audio] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision 0|1] [--is-default 0|1] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
+  mao model update --id [--name] [--provider] [--base-url] [--api-key] [--model-id] [--auth-type api_key|ecp] [--model-type text|image|audio] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision] [--is-default] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
   mao model delete --id
   mao model set-status --id --status
   mao model test --id
@@ -47,6 +48,10 @@ function modelBody(flags, { requireAll = false } = {}) {
   if (authType !== undefined && authType !== 'api_key' && authType !== 'ecp') {
     throw createCliError('参数 --auth-type 只能是 api_key 或 ecp');
   }
+  const modelType = getString(flags, 'model-type');
+  if (modelType !== undefined && !['text', 'image', 'audio'].includes(modelType)) {
+    throw createCliError('参数 --model-type 只能是 text、image 或 audio');
+  }
   if (requireAll) {
     return pickDefined({
       name: requireString(flags, 'name', '显示名称'),
@@ -56,7 +61,12 @@ function modelBody(flags, { requireAll = false } = {}) {
       apiKey: authType === 'ecp' ? (getString(flags, 'api-key') ?? '') : requireString(flags, 'api-key', 'API Key'),
       modelId: requireString(flags, 'model-id', '模型 ID'),
       authType,
+      modelType,
+      apiProtocol: getString(flags, 'api-protocol'),
+      effort: getString(flags, 'effort'),
+      clientImpersonation: getString(flags, 'client-impersonation'),
       contextWindowTokens: getNumber(flags, 'context-window-tokens'),
+      maxRequestBodyBytes: getNumber(flags, 'max-request-body-bytes'),
       supportsVision: getBool01(flags, 'supports-vision'),
       isDefault: getBool01(flags, 'is-default'),
       clientVisible: getBool01(flags, 'client-visible'),
@@ -73,7 +83,12 @@ function modelBody(flags, { requireAll = false } = {}) {
     apiKey: getString(flags, 'api-key'),
     modelId: getString(flags, 'model-id'),
     authType,
+    modelType,
+    apiProtocol: getString(flags, 'api-protocol'),
+    effort: getString(flags, 'effort'),
+    clientImpersonation: getString(flags, 'client-impersonation'),
     contextWindowTokens: getNumber(flags, 'context-window-tokens'),
+    maxRequestBodyBytes: getNumber(flags, 'max-request-body-bytes'),
     supportsVision: getBool01(flags, 'supports-vision'),
     isDefault: getBool01(flags, 'is-default'),
     clientVisible: getBool01(flags, 'client-visible'),
@@ -119,6 +134,7 @@ async function handle(ctx) {
           keyword: getString(flags, 'keyword'),
           provider: getString(flags, 'provider'),
           status: getNumber(flags, 'status'),
+          modelType: getString(flags, 'model-type'),
           supportsVision: getNumber(flags, 'supports-vision'),
           isDefault: getNumber(flags, 'is-default'),
           clientVisible: getNumber(flags, 'client-visible'),
@@ -135,6 +151,11 @@ async function handle(ctx) {
     }
     case 'providers': {
       const result = await request({ ...common, method: 'GET', path: '/models/providers' });
+      outputResult(result, globals);
+      return;
+    }
+    case 'ecp-availability': {
+      const result = await request({ ...common, method: 'GET', path: '/models/ecp-availability' });
       outputResult(result, globals);
       return;
     }

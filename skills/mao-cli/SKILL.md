@@ -25,8 +25,13 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 模型价格与用量成本核算（每百万 token 价格、llm_call 成本、分析看钱） | [reference/model.md](reference/model.md)、[reference/analytics.md](reference/analytics.md) |
 | 用量预算（全局 / 用户 / Agent 月度预算，超额提醒或拦截） | [reference/budget.md](reference/budget.md) |
 | 开放接口（API Token / 入站 Webhook 触发器 / 出站事件订阅） | [reference/open-api.md](reference/open-api.md) |
-| 信号哨兵 | [reference/signal-watcher.md](reference/signal-watcher.md) |
 | 信号哨兵（定时探测外部接口，变化触发 Agent） | [reference/signal-watcher.md](reference/signal-watcher.md) |
+| 工具审批「总是允许」规则（会话级放行 / 提升用户级） | [reference/approval-rule.md](reference/approval-rule.md) |
+| Agent 静默问题上报（report_issue / 管理端处置） | [reference/agent-report.md](reference/agent-report.md) |
+| 浏览器回放（云端会话浏览器操作录制） | [reference/browser-replay.md](reference/browser-replay.md) |
+| 容器管理（Docker 运行模式） | [reference/container.md](reference/container.md) |
+| 每日运营摘要（邮件摘要偏好与试发） | [reference/digest.md](reference/digest.md) |
+| 就绪检查 / 上线引导状态 | [reference/readiness.md](reference/readiness.md) |
 | 自定义 HTTP 工具（管理员配置并关联到 Agent） | [reference/http-tool.md](reference/http-tool.md) |
 | 飞书机器人通道（绑定 / 群聊@机器人 / 多机器人配置） | [reference/feishu-bot.md](reference/feishu-bot.md) |
 | 钉钉机器人通道（绑定 / 群聊@机器人 / 多机器人配置） | [reference/dingtalk-bot.md](reference/dingtalk-bot.md) |
@@ -46,6 +51,9 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 - 登录并缓存 JWT；查询/配置用户、角色、Agent、模型（含价格）、Skill、会话元数据、文件诊断、定时任务、微信、MCP、审计等
 - 管理开放接口：API Token、入站 Webhook 触发器、出站事件订阅的 CRUD（见 [reference/open-api.md](reference/open-api.md)）
 - 管理信号哨兵：定时探测外部接口、变化触发 Agent 的 CRUD / 启停 / 轮询记录 / 试运行，以及管理端只读清单 `admin-list`（需 `signal:read`，见 [reference/signal-watcher.md](reference/signal-watcher.md)）
+- 管理工具审批规则：本人规则 CRUD / 启停 / 会话级提升，管理端只读清单 `admin-list`（见 [reference/approval-rule.md](reference/approval-rule.md)）
+- 管理 Agent 问题上报：管理端列表 / 详情 / 状态处置（需 `agent-report:read` / `agent-report:write`，见 [reference/agent-report.md](reference/agent-report.md)）
+- 每日运营摘要：本人偏好读取 / 修改 / 立即试发（见 [reference/digest.md](reference/digest.md)）
 - 管理自定义 HTTP 工具：清单 / 新建 / 编辑 / 启停 / 删除 / 试运行与调用统计（需 `http_tool:read` / `http_tool:write`，见 [reference/http-tool.md](reference/http-tool.md)）
 - 管理用量预算：全局 / 用户 / Agent 月度预算，金额或 token 口径，超额提醒或拦截（见 [reference/budget.md](reference/budget.md)）
 - 管理三级 Shell 环境变量：用户 `env user`、工作区 `env workspace`、系统全局 `env system`（见 [reference/env.md](reference/env.md)）
@@ -60,14 +68,18 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 ## 尚未覆盖的 REST 能力（明确不做 / 待补）
 
 - 对话消息发送、消息队列写操作、WebSocket 流式会话
-- `/v1/statistics/overview|agents|models|users` 用量统计（管理后台 UI 可用）。主机快照例外：`mao runtime host` → `GET /v1/statistics/host`。页面折线用的 `GET /v1/statistics/host/trend` 只返回当前这一点的 CPU 和内存，序列由浏览器暂存，CLI 不封装（见 [runtime.md](reference/runtime.md)）
-- 开放 API / Webhook 直接触发运行（`open` 已覆盖 mao_ Token 触发，预算判定同样作用于这两类来源，见 [budget.md](reference/budget.md)）
+- `/v1/statistics/overview|agents|models|users` 用量统计（管理后台 UI 可用）。主机快照例外：`mao runtime host` → `GET /v1/statistics/host`；在线设备已由 `mao runtime online-devices` 覆盖。页面折线用的 `GET /v1/statistics/host/trend` 只返回当前这一点的 CPU 和内存，序列由浏览器暂存，CLI 不封装（见 [runtime.md](reference/runtime.md)）
+- 开放 API / Webhook 直接触发运行（`open` 已覆盖 mao_ Token 触发与 Webhook 触发能力本身；Webhook 不能从服务端重发，管理端重发只对 API 调用开放。预算判定同样作用于这两类来源，见 [budget.md](reference/budget.md)）
 - Agent 头像上传与设置（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
 - Agent 系统提示词版本列表与回滚（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
-- 会话 `search` / `messages` 全文检索（管理端 UI 可用）
-- 工作区 Git 写操作（commit/push 等，CLI 仅只读诊断）
+- 会话 `search` / `messages` 全文检索（管理端 UI 可用）；用户侧会话的 trace / compaction / fork-preview / activities / terminals / local-workspaces / queue 读等 REST（见 [session.md](reference/session.md)「未 CLI 封装的会话接口」）
+- 管理端会话文件浏览 6 端点与消息附件下载（见 [admin-session.md](reference/admin-session.md)「未 CLI 封装的排查接口」）
+- 工作区文件写操作与搜索 / 预览 / 下载、owned 族、project 读族、Git 只读族（`status` / `diff` 之外，见 [file.md](reference/file.md)）
+- 工作区 Git 写操作（commit/push/fetch/switch/stash/discard 等，CLI 仅只读诊断）
+- 浏览器回放、容器管理、就绪检查、analytics 非 admin 历史端点（见各 reference）
 - 飞书机器人管理端 CRUD（`/v1/admin/feishu-bots`，见 [reference/feishu-bot.md](reference/feishu-bot.md) 直接调 REST）
 - 钉钉机器人管理端 CRUD（`/v1/admin/dingtalk-bots`，见 [reference/dingtalk-bot.md](reference/dingtalk-bot.md) 直接调 REST）
+- ECP 飞书浏览器登录流程（桌面/后台驱动，见 [auth.md](reference/auth.md)）
 
 ## 安装与就绪（Agent 执行，勿让用户安装）
 
@@ -149,3 +161,9 @@ mao auth login --username <用户名> --password <密码>
 | 审计日志 | [reference/audit.md](reference/audit.md) |
 | 系统设置 | [reference/settings.md](reference/settings.md) |
 | 用量预算（全局 / 用户 / Agent 月度预算，超额提醒或拦截） | [reference/budget.md](reference/budget.md) |
+| Agent 问题上报（管理端） | [reference/agent-report.md](reference/agent-report.md) |
+| 工具审批「总是允许」规则 | [reference/approval-rule.md](reference/approval-rule.md) |
+| 每日运营摘要 | [reference/digest.md](reference/digest.md) |
+| 浏览器回放 | [reference/browser-replay.md](reference/browser-replay.md) |
+| 容器管理 | [reference/container.md](reference/container.md) |
+| 就绪检查 / 上线引导 | [reference/readiness.md](reference/readiness.md) |

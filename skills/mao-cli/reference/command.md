@@ -12,6 +12,7 @@
 |------|------|
 | 快捷指令聚合列表 | `quick-command list` |
 | 个人指令列表 | `command list` |
+| 我可见的系统指令 | `command system` |
 | 个人指令详情 | `command get` |
 | 新建个人指令 | `command create` |
 | 更新个人指令 | `command update` |
@@ -65,6 +66,18 @@ mao quick-command list --agent-id 1 --json
 
 ```bash
 mao command list
+```
+
+---
+
+## 命令：mao command system
+
+### 用途
+
+列出当前用户可见的系统指令（`GET /user-commands/system`），按角色可见范围过滤，登录即可。
+
+```bash
+mao command system --json
 ```
 
 ---
@@ -153,13 +166,16 @@ mao command delete --id 5
 | 新建系统指令 | `system-command create --name --content [--visibility all\|roles] [--role-ids id,id]` |
 | 更新系统指令 | `system-command update --id --content [--name] [--visibility all\|roles] [--role-ids id,id]` |
 | 删除系统指令 | `system-command delete --id` |
-| 个人指令列表（跨用户） | `system-command list-personal` |
+| 系统指令可见角色选项 | `system-command role-options` |
+| 个人指令列表（跨用户，可筛选） | `system-command list-personal [--keyword] [--user-id] [--page-num] [--page-size]` |
 | 个人指令详情 | `system-command get-personal --user-id --id` |
 | 删除个人指令 | `system-command delete-personal --user-id --id` |
 | 个人指令复制为系统指令 | `system-command promote-personal --user-id --id [--name] [--content] [--visibility all\|roles] [--role-ids id,id]` |
 
 ```bash
 mao system-command list --json
+mao system-command role-options --json
+mao system-command list-personal --keyword 总结 --user-id 7 --page-num 1 --page-size 20
 mao system-command create --name '代码审查' --content '对当前工作区做代码审查'
 mao system-command create --name '数仓检查' --content '按数仓规范检查' --visibility roles --role-ids 3,4
 mao system-command update --id 12 --content '按数仓规范检查' --visibility all
