@@ -411,12 +411,32 @@ export class StreamingWsHandler {
   private readonly browserInputOwnerLookupLimiter = new WsRateLimiter(5, 15);
   /** 协作画质反馈限速（§16.1 低频控制帧，1/s + burst 5 防滥用）。 */
   private readonly browserQualityRateLimiter = new WsRateLimiter(1, 5);
+  /**
+   * 观看意图声明限速（按需推流方案 §4.1）：低频边沿事件，与 quality 同口径（1/s + burst 5）
+   * 防刷。按连接计（Tab 开关 / PiP 边沿 / 重连重放都远低于此）。
+   */
+  private readonly browserWatchRateLimiter = new WsRateLimiter(1, 5);
+  /**
+   * 观看意图记账（按需推流方案 §4.3）：userId → sessionId → 声明观看的 socket.id 集合。
+   * 只记声明了 watchIntent 能力的连接；断开 / unregister / 属主翻转 watch=false 时清理。
+   */
+  private readonly liveWatchers = new Map<number, Map<number, Set<string>>>();
+  /** 零观看挂起迟滞定时器：sessionId → timer（观看归零后延迟下发 suspend=true）。 */
+  private readonly liveSuspendTimers = new Map<number, NodeJS.Timeout>();
+  /** 已下发 suspend=true 的会话（挂起态）：恢复时据此判重，避免重复 suspend=false。 */
+  private readonly liveSuspendedSessions = new Set<number>();
+  /** runner 协商了 watchGate 的会话集合：挂起状态机只对槽模式 runner 生效（旧 sidecar 恒采）。 */
+  private readonly liveWatchGateSessions = new Set<number>();
+  /** A 层门丢帧限频日志状态：sessionId → { count, lastAt }（与 binaryAnomaly 同姿势）。 */
+  private readonly liveFrameGateDropState = new Map<number, { count: number; lastAt: number }>();
   /** sessionId → 最近一次转发输入的时刻：帧限速放宽的活跃窗口判定（D5）。 */
   private readonly browserInputActiveAt = new Map<number, number>();
   /** D9 属主缓存 TTL（ms）：短窗口内会话被转移/删除的风险已列方案 R12。 */
   private static readonly BROWSER_INPUT_OWNER_TTL_MS = 60_000;
   /** D5 帧限速放宽的输入活跃窗口（ms）。 */
   private static readonly BROWSER_INPUT_BOOST_WINDOW_MS = 5_000;
+  /** 零观看挂起迟滞（按需推流方案 §4.3，2026-11-28 拍板）：观看归零持续 8s 才挂起；恢复无迟滞。 */
+  private static readonly LIVE_WATCH_SUSPEND_DELAY_MS = 8_000;
   /** D9 属主缓存容量上限：无 runner 会话的负缓存键没有断开清理事件，超限整清防无界增长（评审 P2-4）。 */
   private static readonly BROWSER_INPUT_OWNER_CACHE_MAX = 1024;
   /** 最近一次转发的 sidecar stopped 时间：断连兜底合成 runner_exit 的去重窗口。 */
@@ -573,6 +593,12 @@ export class StreamingWsHandler {
         this.browserInputOwnerCache.delete(`${runnerBinding.userId}:${runnerBinding.sessionId}`);
         this.browserLiveStates.delete(runnerBinding.sessionId);
         this.pendingFrameMeta.delete(runnerBinding.sessionId);
+        // 观看槽状态机随 runner 断开清零（按需推流方案 §6.1.4）：定时器 / 挂起态 / watchGate
+        // 协商都绑定这条 runner 连接；重连后由 connected 回执状态对齐重建（§12.2 R2）
+        this.clearLiveSuspendTimer(runnerBinding.sessionId);
+        this.liveSuspendedSessions.delete(runnerBinding.sessionId);
+        this.liveWatchGateSessions.delete(runnerBinding.sessionId);
+        this.liveFrameGateDropState.delete(runnerBinding.sessionId);
         const lastStopped = this.runnerStopForwarded.get(runnerBinding.sessionId);
         this.runnerStopForwarded.delete(runnerBinding.sessionId);
         // sidecar 非正常断开（没来得及发 stopped）：合成 runner_exit，客户端才收得了窗
@@ -600,6 +626,9 @@ export class StreamingWsHandler {
     }
     const closingClientType = this.executorClientTypeOf(session);
     this.deps.registry.unregister(session);
+    // 观看意图记账随断开清理（按需推流方案 §4.1）：WS 断开即自动清除该连接的全部记账，
+    // 兜底「Tab 已关但 watch=false 边沿丢失」的场景；清出的零观看会话进入 8s 迟滞评估
+    this.removeWatcherForSocket(userId, session.id);
     if (userId != null && deviceId != null && !this.deps.registry.hasDeviceConnection(userId, deviceId)) {
       // 设备已无任何可用连接：兜底失败该设备绑定会话的 pending（覆盖广播下发等无法归属连接的请求）；
       // 绑定本身保留，设备闪断重连后可继续使用。
@@ -755,6 +784,8 @@ export class StreamingWsHandler {
       const pageEnabled = typeof root.pageEnabled === 'boolean' ? root.pageEnabled : true;
       // 直播二进制帧能力（方案 2026-11-28 §6.2）：显式 true 才声明，缺省 = legacy JSON 路径
       const binaryFrames = root.binaryFrames === true;
+      // 直播观看意图能力（按需推流方案 §4.1）：显式 true 才声明；缺省 = 旧客户端 = 恒视为观看
+      const watchIntent = root.watchIntent === true;
       const device = this.parseDevice(root);
       const capabilities = this.parseCapabilities(root);
       const clientVersion = this.parseClientVersion(root);
@@ -764,7 +795,13 @@ export class StreamingWsHandler {
       // 注册前判定设备此前是否已有执行连接：只有「无 → 有」的跃迁才广播上线，
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
       const deviceWasOnline = device != null && this.deps.registry.hasDeviceConnection(metadata.userId, device.id);
-      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, binaryFrames);
+      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, binaryFrames, watchIntent);
+      // legacy 直播端接入重估挂起（按需推流评审 P1-3）：未声明 watchIntent 的旧客户端在场
+      // 恒视为观看——若该用户有已挂起（或迟滞在途）的会话，必须立即 resume，否则旧客户端
+      // 直播 Tab 黑屏且无法自愈（它永远不会发 watch 帧）
+      if (clientType != null && BROWSER_LIVE_CLIENT_TYPES.has(clientType) && !watchIntent) {
+        this.evaluateSuspensionForUser(metadata.userId);
+      }
       // 能力协商（技术方案 2026-11-06 §4.1）：声明本服务端支持审批广播 + 回声放行。
       // 旧后端不带该字段，新客户端按 false 处理（投票后立即本地放行）；每次连接重新判定，不跨重连粘滞。
       this.deps.registry.sendToConnection(
@@ -825,6 +862,7 @@ export class StreamingWsHandler {
       case 'browser_live_stop': await this.handleBrowserLiveStop(userId, root); break;
       case 'browser_live_input': this.enqueueBrowserLiveInput(session, userId, root); break;
       case 'browser_live_quality': await this.handleBrowserLiveQuality(userId, root); break;
+      case 'browser_live_watch': await this.handleBrowserLiveWatch(session, userId, root); break;
       case 'ping': this.deps.registry.send(userId, wsEvent('pong', null, {})); break;
       default: break;
     }
@@ -876,8 +914,24 @@ export class StreamingWsHandler {
       this.runnerSessions.set(sessionId, session);
       this.runnerBindings.set(session.id, { sessionId, userId: metadata.userId });
       // 能力协商（方案 2026-11-28 §6.1.3）：binaryFrames=true 才允许 sidecar 发二进制帧；
-      // 旧 sidecar 只认 runner 字段、多余字段自然忽略 → 自动走 legacy JSON
-      this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true, binaryFrames: true }));
+      // 旧 sidecar 只认 runner 字段、多余字段自然忽略 → 自动走 legacy JSON。
+      // watchGate=true 声明观看槽模式（按需推流方案 §4.2）：sidecar 连接后默认不持 consumer
+      // 槽，等 suspend 帧驱动；旧 sidecar 缺省处理 → 恒持有观看槽（今天行为）
+      this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true, binaryFrames: true, watchGate: true }));
+      this.liveWatchGateSessions.add(sessionId);
+      // 重连状态对齐（§12.2 R2）：槽模式下新 sidecar 默认无槽 ≈ 挂起，而观看记账跨 runner
+      // 重连存活——必须按当前有效观看态立即下发一次 suspend，不得只靠边沿。否则观看中
+      // 瞬断重连后永不下发 resume，sidecar 永不采集，观看者画面死锁
+      this.clearLiveSuspendTimer(sessionId);
+      if (this.hasEffectiveWatchers(metadata.userId, sessionId)) {
+        this.liveSuspendedSessions.delete(sessionId);
+        this.deps.registry.sendToConnection(session, { type: 'browser_live_suspend', data: { suspend: false } });
+      } else {
+        // 零观看：显式 suspend=true（与新 sidecar 默认无槽幂等，状态机显式化）；后端 A 层
+        // 门此时也无观看者、帧照丢，两条防线互不依赖
+        this.liveSuspendedSessions.add(sessionId);
+        this.deps.registry.sendToConnection(session, { type: 'browser_live_suspend', data: { suspend: true } });
+      }
     } catch (e) {
       console.error(`runner_auth failed for session ${sessionId}`, e);
       reject('Runner auth error');
@@ -915,6 +969,9 @@ export class StreamingWsHandler {
         if (typeof data.pageUrl === 'string') live.pageUrl = data.pageUrl;
         if (typeof data.cliSession === 'string') live.cliSession = data.cliSession;
       }
+      // A 层下发门（按需推流方案 §3/§6.1.3）：零观看（且无 legacy 在场）→ frame 直接不入队。
+      // 与挂起互不依赖：sidecar 挂起失败（旧 sidecar 恒采）时这里仍兜底拦住下行流量
+      if (this.shouldGateLiveFrame(binding.userId, binding.sessionId)) return;
       if (!this.browserFrameAllow(binding.sessionId)) return;
       this.deps.registry.sendToClientTypes(binding.userId, wsEvent('browser_frame', binding.sessionId, data), BROWSER_LIVE_CLIENT_TYPES);
       return;
@@ -936,6 +993,12 @@ export class StreamingWsHandler {
       this.browserLiveStates.delete(binding.sessionId);
       this.pendingFrameMeta.delete(binding.sessionId);
       this.runnerStopForwarded.set(binding.sessionId, Date.now());
+      // 观看槽状态机随本场终态清零：sidecar 退出后 runner 连接即断（afterConnectionClosed
+      // 亦会清理），这里先行收敛，避免迟滞定时器在终态后空转
+      this.clearLiveSuspendTimer(binding.sessionId);
+      this.liveSuspendedSessions.delete(binding.sessionId);
+      this.liveWatchGateSessions.delete(binding.sessionId);
+      this.liveFrameGateDropState.delete(binding.sessionId);
     }
     if (type === 'browser_live_started' || type === 'browser_live_stopped') {
       this.deps.registry.sendToClientTypes(binding.userId, wsEvent(type, binding.sessionId, data), BROWSER_LIVE_CLIENT_TYPES);
@@ -987,6 +1050,9 @@ export class StreamingWsHandler {
       this.logBinaryAnomaly(socket, `seq mismatch meta=${meta.seq} binary=${decoded.seq}`);
       return; // 整帧丢弃不做部分应用（正常时序不会发生，防御性）
     }
+    // A 层下发门（按需推流方案 §3）：单点判定，meta 事件 / 裸 binary / legacy 组装三个投递点
+    // 共用同一布尔——meta 已随上方 delete 消费，gate 命中即 frame+meta 同弃（§12.9）
+    if (this.shouldGateLiveFrame(binding.userId, sessionId)) return;
     if (!this.browserFrameAllow(sessionId)) return; // 与 meta 同弃（上方已 delete）
     if (meta != null) {
       // meta 事件只投 binary 能力连接：legacy 组装帧已含全部 meta 字段，旧客户端无需该事件
@@ -1084,6 +1150,146 @@ export class StreamingWsHandler {
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) return;
     this.deps.registry.sendToConnection(runner, { type: 'browser_live_quality', data: { level: levelRaw as 0 | 1 | 2 } });
+  }
+
+  // ---------- 浏览器直播按需推流（方案 2026-11-28 §3/§4.1/§4.3） ----------
+
+  /**
+   * 观看意图声明：属主校验（与 stop 同口径）→ 记账/清账 → 状态翻转评估挂起定时器。
+   * 限速在属主校验之前（按连接 1/s + burst 5）：洪泛先被拦，属主查库量有界；
+   * 属主校验失败按 stop 口径回 error 帧（限速已保证不刷屏）。重复声明幂等（set 去重）。
+   */
+  private async handleBrowserLiveWatch(session: WsSocket, userId: number, root: Record<string, unknown>): Promise<void> {
+    const sessionId = this.getLong(root, 'sessionId');
+    if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) return;
+    const watch = (root.data as Record<string, unknown> | null)?.watch;
+    if (typeof watch !== 'boolean') return;
+    if (!this.browserWatchRateLimiter.allow(session.id)) return;
+    const owned = await this.requireOwnedSession(userId, sessionId);
+    if (!owned) return;
+    let perUser = this.liveWatchers.get(userId);
+    if (perUser == null) {
+      perUser = new Map();
+      this.liveWatchers.set(userId, perUser);
+    }
+    let sockets = perUser.get(sessionId);
+    if (sockets == null) {
+      sockets = new Set();
+      perUser.set(sessionId, sockets);
+    }
+    if (watch) {
+      sockets.add(session.id);
+    } else {
+      sockets.delete(session.id);
+      if (sockets.size === 0) perUser.delete(sessionId);
+      if (perUser.size === 0) this.liveWatchers.delete(userId);
+    }
+    this.evaluateLiveSuspension(userId, sessionId);
+  }
+
+  /**
+   * 有效观看判定（§4.3 零观看判定的反面）：声明能力的连接中有人观看，**或**该用户存在
+   * 任何未声明 watchIntent 的直播端连接（legacy 在场恒视为观看——用户级粒度是唯一正确
+   * 口径：旧连接按 userId 全量接收其名下所有会话帧，无法按会话收窄）。
+   */
+  private hasEffectiveWatchers(userId: number, sessionId: number): boolean {
+    const sockets = this.liveWatchers.get(userId)?.get(sessionId);
+    if (sockets != null && sockets.size > 0) return true;
+    return this.deps.registry.hasLegacyLiveClient(userId, BROWSER_LIVE_CLIENT_TYPES);
+  }
+
+  /**
+   * 挂起状态机（§4.3）：观看者归零 → 延迟 8s 下发 suspend=true；期间观看者出现即取消
+   * 定时器；恢复无迟滞（立即 suspend=false + 恢复下发）。挂起状态下 A 层门持续丢帧，
+   * 丢帧与挂起互不依赖。仅对协商了 watchGate 的 runner 生效（旧 sidecar 恒采不挂起）。
+   */
+  private evaluateLiveSuspension(userId: number, sessionId: number): void {
+    const runner = this.runnerSessions.get(sessionId);
+    if (runner == null || !this.liveWatchGateSessions.has(sessionId)) {
+      this.clearLiveSuspendTimer(sessionId);
+      this.liveSuspendedSessions.delete(sessionId);
+      return;
+    }
+    if (!this.hasEffectiveWatchers(userId, sessionId)) {
+      if (this.liveSuspendedSessions.has(sessionId) || this.liveSuspendTimers.has(sessionId)) return;
+      const timer = setTimeout(() => {
+        this.liveSuspendTimers.delete(sessionId);
+        // 触发时重验：迟滞窗口内观看者可能已出现（evaluateLiveSuspension 已取消本定时器，
+        // 这里是防御性复核）；runner 可能已被顶替（新连踢旧）或已退出
+        const current = this.runnerSessions.get(sessionId);
+        if (current == null || !this.liveWatchGateSessions.has(sessionId)) return;
+        if (this.hasEffectiveWatchers(userId, sessionId)) return;
+        this.liveSuspendedSessions.add(sessionId);
+        this.deps.registry.sendToConnection(current, { type: 'browser_live_suspend', data: { suspend: true } });
+      }, StreamingWsHandler.LIVE_WATCH_SUSPEND_DELAY_MS);
+      timer.unref?.();
+      this.liveSuspendTimers.set(sessionId, timer);
+      return;
+    }
+    // 观看恢复：取消定时器 + 立即恢复（无迟滞）。恢复在下发判定之外（与今天行为一致：
+    // 观看端永远立刻拿到帧），挂起中恢复的 suspend=false 让 sidecar 重新采集
+    this.clearLiveSuspendTimer(sessionId);
+    if (this.liveSuspendedSessions.delete(sessionId)) {
+      const current = this.runnerSessions.get(sessionId);
+      if (current != null) {
+        this.deps.registry.sendToConnection(current, { type: 'browser_live_suspend', data: { suspend: false } });
+      }
+    }
+  }
+
+  private clearLiveSuspendTimer(sessionId: number): void {
+    const timer = this.liveSuspendTimers.get(sessionId);
+    if (timer != null) {
+      clearTimeout(timer);
+      this.liveSuspendTimers.delete(sessionId);
+    }
+  }
+
+  /** 该用户全部 runner 在线会话的挂起状态机重估（legacy 直播端接入时调用，评审 P1-3）。 */
+  private evaluateSuspensionForUser(userId: number): void {
+    for (const [sessionId, binding] of this.runnerBindings) {
+      if (binding.userId !== userId) continue;
+      this.evaluateLiveSuspension(userId, sessionId);
+    }
+  }
+
+  /**
+   * 断开连接的观看记账清理：清出零观看的会话重新评估（进入 8s 迟滞）。
+   * 只覆盖「断开前声明过观看」的会话，未声明的用户直接跳过（常见路径零开销）。
+   */
+  private removeWatcherForSocket(userId: number | null, socketId: string): void {
+    if (userId == null) return;
+    const perUser = this.liveWatchers.get(userId);
+    if (perUser == null) return;
+    const affected: number[] = [];
+    for (const [sessionId, sockets] of perUser) {
+      if (!sockets.delete(socketId)) continue;
+      affected.push(sessionId);
+      if (sockets.size === 0) perUser.delete(sessionId);
+    }
+    if (perUser.size === 0) this.liveWatchers.delete(userId);
+    for (const sessionId of affected) {
+      this.evaluateLiveSuspension(userId, sessionId);
+    }
+  }
+
+  /**
+   * A 层下发门（§3/§6.1.3）：零观看（且无 legacy 在场）→ 丢弃帧载荷。frame+meta 必须同门
+   * （单点判定，§12.9）：调用点在 browser_frame / binary 两条路径的投递前。命中时限频
+   * 记数日志（方案非目标 3 的「节省量只日志」口径也由此承载部分观测）。
+   */
+  private shouldGateLiveFrame(userId: number, sessionId: number): boolean {
+    if (this.hasEffectiveWatchers(userId, sessionId)) return false;
+    const state = this.liveFrameGateDropState.get(sessionId) ?? { count: 0, lastAt: 0 };
+    state.count += 1;
+    const now = Date.now();
+    // 与 binaryAnomaly 同限频姿势：首条即报 + 每 600 条（6fps ≈ 100s）或间隔 ≥30s 一条
+    if (state.count === 1 || state.count % 600 === 0 || now - state.lastAt >= 30_000) {
+      console.warn(`browser live frame gated (zero watchers) x${state.count}, sessionId=${sessionId}`);
+      state.lastAt = now;
+    }
+    this.liveFrameGateDropState.set(sessionId, state);
+    return true;
   }
 
   /**

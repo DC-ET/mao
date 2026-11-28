@@ -467,3 +467,65 @@ describe('browserLive store 二进制帧', () => {
     expect(store.sessions['95'].frameMeta).toBeNull()
   })
 })
+
+describe('browserLive store 按需推流观看意图（方案 2026-11-28 §6.4.2）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('setWatchIntent：Web 直发记账+请求器；Electron 走 hub IPC 不直接记账（等 watch-relay 回填）', () => {
+    const store = useBrowserLiveStore()
+    const sent: Array<{ sid: number; watching: boolean }> = []
+    store.setWatchRequester((sid, watching) => sent.push({ sid, watching }))
+
+    // Web：记账 + 直发；重复声明幂等
+    store.setWatchIntent(5, true)
+    store.setWatchIntent(5, true)
+    expect(sent).toEqual([{ sid: 5, watching: true }])
+    expect(store.watchIntents['5']).toBe(true)
+    store.setWatchIntent(5, false)
+    expect(sent).toEqual([{ sid: 5, watching: true }, { sid: 5, watching: false }])
+    expect(store.watchIntents['5']).toBeUndefined()
+
+    // Electron：hub 是聚合权威（Tab OR PiP），本动作只上报边沿不记账
+    const ipcCalls: Array<{ sid: number; watching: boolean }> = []
+    ;(globalThis as any).window = { electronAPI: { browserLive: { watchSet: (sid: number, watching: boolean) => ipcCalls.push({ sid, watching }) } } }
+    try {
+      store.setWatchIntent(7, true)
+      expect(ipcCalls).toEqual([{ sid: 7, watching: true }])
+      expect(store.watchIntents['7']).toBeUndefined()
+    } finally {
+      delete (globalThis as any).window
+    }
+  })
+
+  it('replayWatchIntents：重连重放全部 watch=true，false/未记账条目不重放（方案 §4.1）', () => {
+    const store = useBrowserLiveStore()
+    store.recordWatchIntent(3, true)
+    store.recordWatchIntent(4, true)
+    store.recordWatchIntent(4, false)
+    store.recordWatchIntent(5, false)
+    const replayed: number[] = []
+    store.replayWatchIntents((sid) => replayed.push(sid))
+    expect(replayed).toEqual([3])
+  })
+
+  it('syncFromSnapshot R4：hub 聚合观看态随快照回填记账并重发（PiP-only 场景）', async () => {
+    const store = useBrowserLiveStore()
+    const sent: number[] = []
+    store.setWatchRequester((sid) => sent.push(sid))
+    ;(globalThis as any).window = {
+      electronAPI: { browserLive: { getState: async () => ({
+        activeSessionId: 8,
+        sessions: { '8': { isLive: true, watching: true, pageUrl: '', width: 0, height: 0, cliSession: 'default', stoppedReason: null, lastSeq: 0, frame: null, frameMeta: null, lastFrameAt: 0, startedControl: false } },
+      }) } },
+    }
+    try {
+      await store.syncFromSnapshot()
+      expect(store.watchIntents['8']).toBe(true)
+      expect(sent).toEqual([8])
+    } finally {
+      delete (globalThis as any).window
+    }
+  })
+})

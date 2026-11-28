@@ -130,6 +130,8 @@ function buildHandler(overrides: { getSession?: ReturnType<typeof vi.fn> } = {})
     sendBrowserFrameBinary: vi.fn(),
     // 默认按「legacy 连接在场」语义（评审修复前的组装路径），稳态用例覆写为 false
     hasLegacyFrameTarget: vi.fn(() => true),
+    // 默认按「legacy 客户端在场」语义（观看门恒放行）；零观看丢帧用例覆写为 false
+    hasLegacyLiveClient: vi.fn(() => true),
     send: vi.fn(),
     register: vi.fn(),
     unregister: vi.fn(),
@@ -175,7 +177,7 @@ describe('StreamingWsHandler 浏览器直播二进制帧（方案 2026-11-28 §6
     }));
     await flushMicrotasks();
     expect(registry.sendToConnection).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      type: 'connected', data: { runner: true, binaryFrames: true },
+      type: 'connected', data: { runner: true, binaryFrames: true, watchGate: true },
     }));
   });
 
@@ -515,5 +517,28 @@ describe('浏览器直播二进制帧评审修复回归', () => {
     expect(metaBySessionId.size).toBe(2);
     expect(metaBySessionId.get(11)).toEqual(expect.objectContaining({ seq: 1, pageUrl: 'https://a.com/', cliSession: 'main' }));
     expect(metaBySessionId.get(12)).toEqual(expect.objectContaining({ seq: 1, pageUrl: 'https://b.com/', cliSession: 'side' }));
+  });
+
+  it('A 层下发门：零观看（无 legacy 在场）时 meta 与 binary 同 gate，全部不入队', async () => {
+    const { handler, registry } = buildHandler();
+    registry.hasLegacyLiveClient.mockReturnValue(false); // 全端已声明 watchIntent、无人观看
+    const runner = await setupRunner(handler, registry, jwt);
+
+    await handler.processTextMessage(runner, JSON.stringify({
+      type: 'browser_frame_meta',
+      data: { seq: 1, ts: 111, width: 1280, height: 720, pageUrl: 'https://a.com/x', cliSession: 'ui2' },
+    }));
+    handler.processBinaryMessage(runner, Buffer.from(encodeBrowserFrameBinary(1, 11, Uint8Array.from([0xde, 0xad]))));
+
+    expect(registry.sendBrowserFrameRouted).not.toHaveBeenCalled();
+    expect(registry.sendBrowserFrameBinary).not.toHaveBeenCalled();
+    // 控制帧不过门：started 照发（chip 与直播态永远准确）
+    await handler.processTextMessage(runner, JSON.stringify({
+      type: 'browser_live_started', data: { width: 0, height: 0 },
+    }));
+    expect(registry.sendToClientTypes).toHaveBeenCalledWith(
+      7, expect.objectContaining({ type: 'browser_live_started', sessionId: 11 }),
+      expect.objectContaining({ has: expect.any(Function) }),
+    );
   });
 });

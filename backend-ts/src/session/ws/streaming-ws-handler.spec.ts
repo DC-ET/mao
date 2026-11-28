@@ -1067,7 +1067,7 @@ describe('StreamingWsHandler', () => {
     registry.hasLocalClientConnection.mockReturnValue(false);
     const connected: WsSocket = { id: 'ws-1', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
     await handler.handleTextMessage(connected, JSON.stringify({ type: 'auth', token: 'valid.jwt.token', client: 'electron' }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), null, false, false);
     expect(registry.sendToConnection).toHaveBeenCalledWith(connected, expect.objectContaining({ type: 'connected' }));
     // 已认证连接再次发 auth 应为无害 no-op（不重复注册）
     registry.register.mockClear();
@@ -1095,7 +1095,7 @@ describe('StreamingWsHandler', () => {
     const connected: WsSocket = { id: 'ws-embed', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
     // 大小写不敏感归一化为 'embed'
     await handler.handleTextMessage(connected, JSON.stringify({ type: 'auth', token: 'valid.jwt.token', client: 'Embed' }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false, false);
   });
 
   it('authFramePageEnabledFalseIsPassedToRegistry', async () => {
@@ -1106,7 +1106,7 @@ describe('StreamingWsHandler', () => {
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'embed', pageEnabled: false,
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, false, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, false, null, expect.anything(), null, false, false);
   });
 
   it('authFramePageEnabledNonBooleanFallsBackToTrue', async () => {
@@ -1118,7 +1118,7 @@ describe('StreamingWsHandler', () => {
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'embed', pageEnabled: 'false',
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false, false);
   });
 
   it('authFrameClientVersionIsStoredAndInvalidValuesAreIgnored', async () => {
@@ -1129,7 +1129,7 @@ describe('StreamingWsHandler', () => {
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'electron', clientVersion: ' 0.0.532 ',
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), '0.0.532', false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), '0.0.532', false, false);
     expect(connected.close).not.toHaveBeenCalled();
 
     registry.register.mockClear();
@@ -1138,7 +1138,7 @@ describe('StreamingWsHandler', () => {
     await handler.handleTextMessage(noisy, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'cli', clientVersion: 'v1\ninjected',
     }));
-    expect(registry.register).toHaveBeenCalledWith(noisy, 7, 'cli', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(noisy, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, false);
     expect(noisy.close).not.toHaveBeenCalled();
   });
 
@@ -1351,7 +1351,7 @@ describe('StreamingWsHandler', () => {
     registry.getUserId.mockReturnValue(null);
     jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
     await handler.handleTextMessage(ws, JSON.stringify({ type: 'auth', token: 'ok', client: 'cli' }));
-    expect(registry.register).toHaveBeenCalledWith(ws, 7, 'cli', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(ws, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, false);
   });
 
   it('autoConsumesQueuedMessageAfterExecutionCompletes', async () => {

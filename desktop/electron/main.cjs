@@ -126,6 +126,9 @@ const pipManager = createPipWindowManager({
   readBounds: () => desktopPrefsLib.readDesktopPrefs(app.getPath('userData')).pipWindow ?? null,
   writeBounds: (bounds) => desktopPrefsLib.writeDesktopPrefs(app.getPath('userData'), { pipWindow: bounds }),
   shouldHideOnClose: () => !quitting,
+  // 按需推流（方案 2026-11-28 §6.3.1）：PiP 显隐边沿进 hub——PiP 显示中的会话（=
+  // activeSessionId）视为观看。browserLive 在下方创建，回调只在首次 show/hide 后触发
+  onVisibilityChange: (visible) => { try { browserLive.onPipVisibility(visible) } catch { /* hub 未就绪 */ } },
 })
 const browserLive = createBrowserLiveRuntime({
   resolveSessionRuntimeDir: localRuntimePaths.resolveLocalRuntimeDir,

@@ -98,6 +98,9 @@ let inputRequester: ((sessionId: number, data: BrowserInputBatch) => void) | nul
 /** Web 端协作画质通道注入点（方案 §16.1）：useStreamWS 注册后走 WS 普通发帧。 */
 let qualityRequester: ((sessionId: number, level: BrowserQualityLevel) => void) | null = null
 
+/** Web 端观看意图通道注入点（按需推流方案 §6.4.2）：useStreamWS 注册后，setWatchIntent 走 WS 帧。 */
+let watchRequester: ((sessionId: number, watching: boolean) => void) | null = null
+
 export const useBrowserLiveStore = defineStore('browserLive', {
   state: () => ({
     activeSessionId: null as number | null,
@@ -111,6 +114,12 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     livePendingSwitch: null as { sessionId: number; frames: number } | null,
     /** 会话是否存在已结算回放（chip 显示条件）；30s 惰性缓存，直播开始/结束即失效 */
     replayAvailability: {} as Record<string, { available: boolean; checkedAt: number }>,
+    /**
+     * 观看意图记账（按需推流方案 §6.4.2，键=会话 id，只存 watch=true 条目）：
+     * Web 直发时本动作维护；Electron 由 hub watch-relay / 快照（R4）回填——
+     * WS 重连重放（replayWatchIntents）的数据源。
+     */
+    watchIntents: {} as Record<string, boolean>,
   }),
   getters: {
     activeSession(state): BrowserLiveSessionState | null {
@@ -255,7 +264,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       if (!isElectronClient()) return
       const api = (window as any).electronAPI?.browserLive
       if (!api?.getState) return
-      const snapshot: { activeSessionId: number | null; sessions: Record<string, BrowserLiveSessionState & { inputUnsupported?: boolean }> } | null = await api.getState()
+      const snapshot: { activeSessionId: number | null; sessions: Record<string, BrowserLiveSessionState & { inputUnsupported?: boolean; watching?: boolean }> } | null = await api.getState()
       if (!snapshot?.sessions) return
       for (const [sessionId, s] of Object.entries(snapshot.sessions)) {
         const state = this.ensure(Number(sessionId))
@@ -264,6 +273,13 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         // 即丢，不恢复的话已禁用的协作按钮复活、用户再点一次才再弹同样的警告
         if (s.inputUnsupported === true) this.inputUnsupported[String(sessionId)] = true
         if (s.isLive) this.activeSessionId = Number(sessionId)
+        // 按需推流 R4（方案 §12.4）：hub 聚合观看态随快照恢复——主窗 renderer 重载后
+        // PiP-only 场景无人重发 CLOUD watch 声明，据快照回填记账并尽力重发（WS 未就绪时
+        // 由重连重放兜底；PiP 窗无 WS，requester 为空只记账不发送）
+        if (s.watching === true) {
+          this.recordWatchIntent(Number(sessionId), true)
+          watchRequester?.(Number(sessionId), true)
+        }
       }
       if (snapshot.activeSessionId != null) {
         this.activeSessionId = snapshot.activeSessionId
@@ -301,6 +317,45 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     /** Web 端注入协作画质通道（幂等，useStreamWS 调用一次；§16.1）。 */
     setQualityRequester(cb: (sessionId: number, level: BrowserQualityLevel) => void) {
       qualityRequester = cb
+    },
+    /** Web 端注入观看意图通道（幂等，useStreamWS 调用一次；按需推流方案 §6.4.2）。 */
+    setWatchRequester(cb: (sessionId: number, watching: boolean) => void) {
+      watchRequester = cb
+    },
+    /**
+     * 观看意图声明（按需推流方案 §6.4.2）：直播 Tab 挂载/激活边沿入口。
+     * Web/安卓直发 WS 帧（本动作记账 + 发送）；Electron 走 hub IPC——hub 是聚合权威
+     *（Tab OR PiP），翻转后经 watch-relay 回填本 store（recordWatchIntent）并转请发 WS 帧，
+     * 本动作不直接记账，避免与 hub 聚合态漂移（PiP 已在观看时 Tab 挂载不产生新边沿）。
+     */
+    setWatchIntent(sessionId: number, watching: boolean) {
+      const sid = Number(sessionId)
+      if (!Number.isSafeInteger(sid) || sid <= 0) return
+      if (isElectronClient()) {
+        ;(window as any).electronAPI?.browserLive?.watchSet?.(sid, watching)
+        return
+      }
+      // Web 直发前查重：状态未变化的重复声明 no-op（后端幂等，省限速桶；重连重放已覆盖
+      // 断线场景，此处只对真实边沿负责）
+      const key = String(sid)
+      if ((this.watchIntents[key] === true) === watching) return
+      this.recordWatchIntent(sid, watching)
+      watchRequester?.(sid, watching)
+    },
+    /** 观看意图记账（重连重放的数据源）：hub watch-relay / 快照回填 / Web 直发共用。幂等。 */
+    recordWatchIntent(sessionId: number, watching: boolean) {
+      const sid = Number(sessionId)
+      if (!Number.isSafeInteger(sid) || sid <= 0) return
+      if (watching) this.watchIntents[String(sid)] = true
+      else delete this.watchIntents[String(sid)]
+    },
+    /** WS 重连重放（方案 §4.1）：后端断开即清账，重发 store 持有的全部 watch=true，否则用户看着却断流。 */
+    replayWatchIntents(send: (sessionId: number) => void) {
+      for (const key of Object.keys(this.watchIntents)) {
+        if (this.watchIntents[key] !== true) continue
+        const sid = Number(key)
+        if (Number.isSafeInteger(sid) && sid > 0) send(sid)
+      }
     },
     /**
      * 协作画质上报（§16.1）：低频控制帧（档位变化 + 8s 冷却）。Electron 经主进程

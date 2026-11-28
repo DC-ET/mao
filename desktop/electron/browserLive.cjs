@@ -12,6 +12,12 @@
  * 停止路径统一走这里：LOCAL 直接 POST sidecar /stop；CLOUD 请主窗 renderer 发
  * browser_live_stop WS 帧（WS 连接在 renderer 侧）。会话终态（LOCAL）由 renderer
  * 通知 sessionEnded，向 sidecar 发停止——任务结束自动收窗并清理浏览器。
+ *
+ * 按需推流（方案 2026-11-28 §3/§4.4）：hub 是观看聚合的权威——观看源 = 主窗直播 Tab
+ * 上报（IPC browser-live-watch-set）OR PiP 显示中（isShowing 边沿，观看会话 =
+ * activeSessionId）。态翻转分流：CLOUD 立即转请主窗 renderer 发 WS watch 帧（迟滞 8s
+ * 在后端）；LOCAL 立即 watch=true（恢复无迟滞）、归零迟滞 8s 后 POST /watch=false。
+ * SSE 恒连语义不变（控制面 started/stopped 照收），SSE 连接不再自动成为帧 consumer。
  */
 
 const http = require('http')
@@ -24,6 +30,10 @@ const RECONNECT_INTERVAL_MS = 2000
 const LIVE_FILE_POLL_INTERVAL_MS = 1500
 const LIVE_FILE_POLL_MAX_TRIES = 12
 const PIP_HIDE_AFTER_STOP_MS = 2000
+/** LOCAL 观看归零的迟滞（方案 §4.4，2026-11-28 拍板 8s；CLOUD 侧迟滞在后端）。 */
+const WATCH_SUSPEND_DELAY_MS = 8000
+/** 会话状态条目终态后的延迟回收（审计问题 30；评审 P2-5/6 扩展观看态守卫）。 */
+const SESSION_STATE_TTL_MS = 5 * 60_000
 /** 跨会话本机回放扫描的单次返回上限（技术方案 2026-11-27 §6.3，与服务端 manifest 读取上限同量级） */
 const REPLAY_LIST_ALL_CAP = 2000
 /** 单次扫描枚举的会话目录上限：主进程同步 IO 不随会话总数无界增长（超限报 truncated） */
@@ -35,6 +45,10 @@ function createBrowserLiveRuntime({
   resolveLocalRuntimeRoot,
   getMainWindow,
   pip,
+  /** LOCAL 观看归零迟滞（ms）：生产 8000；测试注入短时长避免真实等待（方案 §4.4） */
+  watchSuspendDelayMs = WATCH_SUSPEND_DELAY_MS,
+  /** 会话条目终态回收 TTL（ms）：生产 5min；测试注入短时长验证观看态守卫（评审 P2-5/6） */
+  sessionStateTtlMs = SESSION_STATE_TTL_MS,
 }) {
   /**
    * sessionId -> {
@@ -61,6 +75,12 @@ function createBrowserLiveRuntime({
         inputUnsupported: false,
         // 终态后的延迟回收定时器（审计问题 30）
         cleanupTimer: null,
+        // 按需推流（方案 §4.4）：观看聚合态与来源
+        tabWatch: false,        // 主窗直播 Tab 挂载且激活（IPC 边沿上报）
+        watching: false,        // 聚合后的当前观看态（Tab OR PiP）
+        watchTimer: null,       // LOCAL 观看归零的 8s 迟滞定时器
+        liveCaps: [],           // live.json caps（'watch' ∈ caps 才驱动 POST /watch）
+        watchUnsupported: false,// POST /watch 404（旧 sidecar 竞态）→ 恒观看降级
       }
       sessions.set(sessionId, state)
     }
@@ -74,6 +94,9 @@ function createBrowserLiveRuntime({
         isLive: s.isLive, pageUrl: s.pageUrl, width: s.width, height: s.height,
         cliSession: s.cliSession, stoppedReason: s.stoppedReason, lastSeq: s.lastSeq,
         source: s.source, startedControl: s.startedControl, inputUnsupported: s.inputUnsupported,
+        // 聚合观看态随快照下发（§12.4 R4）：主窗 renderer 刷新后据此重放 CLOUD watch 声明
+        //（PiP-only 场景 Tab 未挂载，重载后的 renderer 只有从快照才能知道 hub 聚合态）
+        watching: s.watching,
         frame: s.isLive ? lastFrames.get(String(sessionId)) ?? null : null,
       }
     }
@@ -91,7 +114,6 @@ function createBrowserLiveRuntime({
    * 全部历史会话状态全量拷进 IPC payload，随会话数线性膨胀。终态 5 分钟后且无任何
    * 在途连接（SSE/重连/轮询/live）即删；同会话重新开播（started 到达）取消回收。
    */
-  const SESSION_STATE_TTL_MS = 5 * 60_000
   function scheduleStateCleanup(sessionId) {
     const state = sessions.get(Number(sessionId))
     if (!state) return
@@ -100,10 +122,14 @@ function createBrowserLiveRuntime({
       state.cleanupTimer = null
       const cur = sessions.get(Number(sessionId))
       if (cur !== state || cur.isLive) return
-      if (cur.sseReq || cur.reconnectTimer || cur.liveFileTimer || cur.live) return
+      // 观看态保留守卫（评审 P2-5）：Tab/PiP 仍在观看（watching/tabWatch=true）或观看
+      // 迟滞在途（watchTimer）的条目不回收——回收会丢观看态且 KeepAlive 内组件不会
+      // 再产生新的激活边沿，同会话再开播时 LOCAL 零采集、CLOUD 记账漂移
+      if (cur.sseReq || cur.reconnectTimer || cur.liveFileTimer || cur.live || cur.watchTimer
+        || cur.watching || cur.tabWatch) return
       sessions.delete(Number(sessionId))
       lastFrames.delete(String(sessionId))
-    }, SESSION_STATE_TTL_MS)
+    }, sessionStateTtlMs)
     state.cleanupTimer.unref?.()
   }
 
@@ -134,10 +160,17 @@ function createBrowserLiveRuntime({
 
   function setActive(sessionId) {
     if (activeSessionId !== sessionId) {
+      const previous = activeSessionId
       activeSessionId = sessionId
       pendingLiveSwitch = null
       sendToMainWindow('browser-live-active-session', { sessionId })
       pip?.send('browser-live-active-session', { sessionId })
+      // PiP 观看跟随 activeSessionId（方案 §6.3.1）：PiP 显示中切换画面会话时，
+      // 两侧会话的观看聚合都可能翻转（旧会话失去 PiP 观看、新会话获得）
+      if (pip?.isShowing?.()) {
+        evaluateWatch(previous)
+        evaluateWatch(sessionId)
+      }
     }
   }
 
@@ -193,6 +226,9 @@ function createBrowserLiveRuntime({
       }
       if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
       setActive(sessionId)
+      // R3（§12.3）：新一场直播（含 sidecar 重启后新实例）——hub 聚合观看态可能仍是
+      // 观看中而无新边沿，补发 watch=true（POST 幂等，sidecar 槽位守卫去重）
+      reconcileLocalWatch(sessionId)
     } else if (evt.type === 'browser_frame_meta') {
       // 二进制链路的元数据帧（方案 2026-11-28 §6.3）：CLOUD 二进制帧载荷不带 pageUrl，
       // hub 的 pageUrl/cliSession 只能从 meta 帧校准（随后置 broadcast 转发给 renderer store），
@@ -245,7 +281,13 @@ function createBrowserLiveRuntime({
       const raw = fs.readFileSync(path.join(resolveSessionRuntimeDir(sessionId), '.mao-browser', 'live.json'), 'utf8')
       const parsed = JSON.parse(raw)
       if (Number.isInteger(parsed.httpPort) && typeof parsed.token === 'string') {
-        return { httpPort: parsed.httpPort, token: parsed.token }
+        // caps（D6 能力协商，方案 §4.4）：'watch' ∈ caps 才驱动 POST /watch；旧 sidecar
+        // 缺省数组 → 恒观看降级
+        return {
+          httpPort: parsed.httpPort,
+          token: parsed.token,
+          caps: Array.isArray(parsed.caps) ? parsed.caps : [],
+        }
       }
     } catch { /* 尚未就绪 / 会话目录不存在 */ }
     return null
@@ -276,6 +318,9 @@ function createBrowserLiveRuntime({
       }
       state.reconnectTries = 0
       state.buf = ''
+      // R3（§12.3）：SSE（重）连成功即对账观看态——sidecar 重启后新实例默认无观看槽，
+      // 聚合观看态仍为观看中时补发 watch=true（POST 幂等）
+      reconcileLocalWatch(sessionId)
       res.setEncoding('utf8')
       res.on('data', (chunk) => {
         state.buf += chunk
@@ -321,6 +366,9 @@ function createBrowserLiveRuntime({
         return
       }
       state.live = fresh
+      // 新实例的能力/降级标记重置：旧 sidecar 的 watch 404 降级不再适用于新实例
+      state.liveCaps = fresh.caps ?? []
+      state.watchUnsupported = false
       startSse(sessionId)
     }, RECONNECT_INTERVAL_MS)
     state.reconnectTimer.unref?.()
@@ -362,6 +410,8 @@ function createBrowserLiveRuntime({
       if (fresh) {
         console.log(`[browser-live] session ${sessionId}: live.json found (port ${fresh.httpPort}), connecting SSE`)
         state.live = fresh
+        state.liveCaps = fresh.caps ?? []
+        state.watchUnsupported = false
         startSse(sessionId)
         return
       }
@@ -439,6 +489,96 @@ function createBrowserLiveRuntime({
     // 半死 sidecar（进程在、事件循环阻塞）会让请求无限挂起（评审 P2-2）：超时即销毁
     req.on('timeout', () => { req.destroy() })
     req.end(body)
+  }
+
+  // ---------- 按需推流（方案 2026-11-28 §3/§4.4）：观看聚合与 POST /watch ----------
+
+  /** sidecar 是否具备观看槽能力：caps 含 'watch' 且未因 404 降级。否则视作恒观看（恒采）。 */
+  function watchCapable(state) {
+    return Array.isArray(state.liveCaps) && state.liveCaps.includes('watch') && state.watchUnsupported !== true
+  }
+
+  /**
+   * POST sidecar /watch（LOCAL 观看槽开关，与 /quality 同防洪水姿势）。404（竞态：旧
+   * sidecar / 重启换端口窗口）→ watchUnsupported 置位视作已开启（恒采），与 /input 404
+   * 降级同思路；错误 / 超时按「丢了等下一个边沿」处理。
+   */
+  function postWatch(state, sessionId, watch) {
+    if (!state.live) return
+    const body = JSON.stringify({ watch: watch === true })
+    const req = http.request({
+      host: '127.0.0.1', port: state.live.httpPort,
+      path: `/watch?token=${encodeURIComponent(state.live.token)}`,
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      timeout: 3000,
+    }, (res) => {
+      res.resume()
+      res.on('end', () => {
+        if (res.statusCode === 404) state.watchUnsupported = true
+      })
+    })
+    req.on('error', () => { /* sidecar 已退出：无需开关采集 */ })
+    req.on('timeout', () => { req.destroy() })
+    req.end(body)
+    void sessionId
+  }
+
+  /**
+   * 观看聚合评估（方案 §6.3.2）：观看态 = Tab 上报 OR PiP 显示中（PiP 观看的会话 =
+   * activeSessionId）。翻转分流——CLOUD 立即转请主窗 renderer 发 WS watch 帧（迟滞 8s
+   * 在后端）；LOCAL watch=true 立即（恢复无迟滞）、watch=false 迟滞 8s 后 POST。
+   * 旧 sidecar（caps 无 'watch' / 404 降级）不发 POST，视作恒观看。
+   */
+  function evaluateWatch(sessionId) {
+    const state = sessions.get(Number(sessionId))
+    if (!state) return
+    const aggregated = state.tabWatch === true
+      || (Number(sessionId) === activeSessionId && pip?.isShowing?.() === true)
+    if (aggregated === state.watching) return
+    state.watching = aggregated
+    if (aggregated) {
+      if (state.watchTimer) { clearTimeout(state.watchTimer); state.watchTimer = null }
+      sendToMainWindow('browser-live-watch-relay', { sessionId: Number(sessionId), watch: true })
+      if (state.source === 'local' && watchCapable(state)) postWatch(state, sessionId, true)
+    } else {
+      sendToMainWindow('browser-live-watch-relay', { sessionId: Number(sessionId), watch: false })
+      if (state.source === 'local' && watchCapable(state)) {
+        if (state.watchTimer) clearTimeout(state.watchTimer)
+        state.watchTimer = setTimeout(() => {
+          state.watchTimer = null
+          const cur = sessions.get(Number(sessionId))
+          // 迟滞窗内观看恢复（evaluateWatch 翻转回 true）会清掉本定时器，此处复核防竞态
+          if (cur && cur.watching === false) postWatch(cur, sessionId, false)
+        }, watchSuspendDelayMs)
+        state.watchTimer.unref?.()
+      }
+      // 观看归零后条目若无直播在途可回收（评审 P2-6）：cleanup 守卫兜住仍在途的连接 /
+      // 迟滞定时器 / 再次观看；回收后 Tab 再激活会经 stateOf 重建并重新翻转
+      scheduleStateCleanup(Number(sessionId))
+    }
+  }
+
+  /** 主窗直播 Tab 观看边沿（IPC browser-live-watch-set，方案 §6.3.1）。 */
+  function setTabWatch(sessionId, watch) {
+    const state = stateOf(Number(sessionId))
+    state.tabWatch = watch === true
+    evaluateWatch(Number(sessionId))
+  }
+
+  /** PiP 显隐边沿（pipWindow 回调，§12.8 R8 含 close→hide 路径）：重估全部会话的观看聚合。 */
+  function onPipVisibility() {
+    for (const id of sessions.keys()) evaluateWatch(id)
+  }
+
+  /**
+   * R3 对账（§12.3）：SSE（重）连成功 / 收到 started（含 sidecar 重启新实例）时，聚合
+   * 观看态仍为观看中而无新边沿 → 补发 watch=true（POST 幂等，sidecar 槽位守卫去重）。
+   * 仅 LOCAL：CLOUD 的挂起态由后端在 runner connected 时对齐（R2），hub 不越权。
+   */
+  function reconcileLocalWatch(sessionId) {
+    const state = sessions.get(Number(sessionId))
+    if (!state || state.source !== 'local' || state.watching !== true || !watchCapable(state)) return
+    postWatch(state, sessionId, true)
   }
 
   // ---------- 回放读取（V202，技术方案 2026-11-22 §4.2）：主进程 fs 直读本机 runtime 目录 ----------
@@ -707,6 +847,10 @@ function createBrowserLiveRuntime({
         sendQuality(Number(payload.sessionId), payload.level)
       }
     })
+    // 按需推流（方案 §6.3.1）：主窗直播 Tab 观看边沿上报，hub 聚合（Tab OR PiP）后分流
+    ipcMain.on('browser-live-watch-set', (_e, payload) => {
+      if (payload?.sessionId != null) setTabWatch(Number(payload.sessionId), payload.watch)
+    })
     // 协作键盘捕获（§7.1）：overlay 聚焦 → 屏蔽菜单加速键；失焦 → 恢复
     ipcMain.on('browser-live-collab-keys', (_e, payload) => setCollabKeys(Boolean(payload?.active)))
     ipcMain.on('browser-live-restore', () => { pip?.show() })
@@ -729,6 +873,7 @@ function createBrowserLiveRuntime({
       stopSse(state)
       if (state.liveFileTimer) { clearTimeout(state.liveFileTimer); state.liveFileTimer = null }
       if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
+      if (state.watchTimer) { clearTimeout(state.watchTimer); state.watchTimer = null }
       // 退出前对 LOCAL 会话补发 /stop：sidecar 与浏览器是 detached 孤儿，不补发则应用
       // 退出后存活到 2h 硬上限（方案 D4 兜底链缺口；2026-11-21 Windows 真机 smoke：
       // 优雅退出后 sidecar/chrome 均存活实证）。同步 spawn curl：退出流里异步 http 可能
@@ -755,6 +900,7 @@ function createBrowserLiveRuntime({
   return {
     attachLocalSession, relayRendererEvent, stopBrowser, inputBrowser, sendQuality, sessionEnded, hidePip, registerIpc, shutdown, snapshot,
     replayList, replayListAll, replayTimeline, replayFrame,
+    setTabWatch, onPipVisibility,
   }
 }
 

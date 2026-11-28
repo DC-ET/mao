@@ -18,10 +18,18 @@ function createPipWindowManager({
   readBounds,
   writeBounds,
   shouldHideOnClose,
+  onVisibilityChange,
 }) {
   /** @type {Electron.BrowserWindow | null} */
   let pipWindow = null
   let saveTimer = null
+
+  /** 显隐边沿回调（按需推流方案 §6.3.1）：PiP 显示中的会话视为观看，hub 据此聚合观看槽。
+   *  close→hide 与显式 hide 共用 hideWindow()，两条路径都必须触发边沿（§12.8 R8）。 */
+  function notifyVisibility(visible) {
+    if (typeof onVisibilityChange !== 'function') return
+    try { onVisibilityChange(visible) } catch { /* 观看聚合尽力而为 */ }
+  }
 
   function resolveBounds() {
     const saved = typeof readBounds === 'function' ? readBounds() : null
@@ -92,7 +100,7 @@ function createPipWindowManager({
       // 画中画关闭 = 仅停止观看：hide 而非销毁；退出流程放行真正关闭
       if (typeof shouldHideOnClose === 'function' && shouldHideOnClose()) {
         e.preventDefault()
-        pipWindow.hide()
+        hideWindow()
       }
     })
     pipWindow.on('closed', () => {
@@ -103,17 +111,24 @@ function createPipWindowManager({
 
   function show() {
     const win = ensureWindow()
+    const wasVisible = !!(pipWindow && !pipWindow.isDestroyed() && pipWindow.isVisible())
     if (!win.isVisible()) {
       win.showInactive()
+      if (!wasVisible) notifyVisibility(true)
     } else if (win.isMinimized()) {
       win.restore()
     }
   }
 
-  function hide() {
+  function hideWindow() {
     if (pipWindow && !pipWindow.isDestroyed() && pipWindow.isVisible()) {
       pipWindow.hide()
+      notifyVisibility(false)
     }
+  }
+
+  function hide() {
+    hideWindow()
   }
 
   function isShowing() {

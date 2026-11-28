@@ -27,6 +27,17 @@ export interface WsAuthFrame {
    * 只约束写/操作类 page_* 工具（见 contracts/page.ts）；读类工具不受此开关控制，始终提供。
    */
   pageEnabled?: boolean;
+  /** 设备身份（仅桌面客户端自报；管理后台在线设备页展示）。浏览器 / 安卓 / CLI 不发送。 */
+  device?: { id: string; name: string; platform: string };
+  /** 客户端能力名集合（技术方案 2026-11-18 D2）：如 ['file_op']；缺省 = 旧客户端未声明。 */
+  capabilities?: string[];
+  /** 直播二进制帧能力（方案 2026-11-28 §6.2）：显式 true 后端才下发 binary 帧与 meta 事件；缺省 = legacy JSON。 */
+  binaryFrames?: boolean;
+  /**
+   * 直播观看意图能力（按需推流方案 2026-11-28 §4.1）：显式 true 后端才接受 browser_live_watch
+   * 声明并按观看记账过滤帧下发；缺省 = 旧客户端 = 恒视为观看（混连保守正确，绝不掐死旧端）。
+   */
+  watchIntent?: boolean;
 }
 
 export interface WsAuthRefreshFrame {
@@ -193,6 +204,24 @@ export type WsEmbedOutboundFrame =
 
 export interface WsConnectedData {
   userId: number;
+  /** 能力协商（技术方案 2026-11-06 §4.1）：审批等回声放行。旧后端缺省 → 客户端立即本地放行。 */
+  approvalRelay?: boolean;
+}
+
+/**
+ * 后端 → runner（sidecar）的 runner_auth 握手回执（按需推流方案 §4.2）。
+ * 旧后端只有 `{ runner: true }`；binaryFrames/watchGate 均为单向往声明——旧 sidecar
+ * 对多余字段自然忽略自动降级（四象限兼容）。
+ */
+export interface WsRunnerConnectedData {
+  runner: true;
+  /** 后端可收二进制帧（方案 2026-11-28 §6.1.3）：true 才启用 meta+binary 发送。 */
+  binaryFrames?: true;
+  /**
+   * 观看槽模式（按需推流方案 §4.2）：true 时 sidecar 连接后默认不持 consumer 槽，
+   * 等 browser_live_suspend 驱动；缺省（旧后端）= 恒持有观看槽（今天行为）。
+   */
+  watchGate?: true;
 }
 
 export type WsTaskPhase =
@@ -495,6 +524,30 @@ export interface WsRunnerQualityFrame {
   type: 'browser_live_quality';
   data: { level: BrowserQualityLevel };
 }
+
+/** 客户端 → 后端：观看意图声明（按需推流方案 §4.1）。属主校验 + 按连接限速（1/s + burst 5）；断线自动清账；重复声明幂等。 */
+export interface WsBrowserLiveWatchFrame {
+  type: 'browser_live_watch';
+  sessionId: number;
+  data: { watch: boolean };
+}
+
+/**
+ * 后端 → runner：挂起/恢复帧采集（按需推流方案 §4.2）。零观看持续达迟滞阈值（8s）下发
+ * suspend=true，观看恢复立即 suspend=false；sidecar 据此释放/持有观看槽。旧 sidecar
+ * 未知帧静默忽略（无 else 兜底）→ 无破坏无收益。
+ */
+export interface WsRunnerSuspendFrame {
+  type: 'browser_live_suspend';
+  data: { suspend: boolean };
+}
+
+/**
+ * sidecar live.json 的 caps 能力数组（D6 能力协商）：'input' = 协作输入注入（LOCAL 客户端
+ * 探测协作入口）；'watch' = 观看槽模式（LOCAL hub 经 POST /watch 驱动采集开关）。
+ * 旧 sidecar 无 'watch' → hub 不发 POST、视作恒观看（恒采降级）。
+ */
+export type BrowserLiveCapability = 'input' | 'watch';
 
 /** 桌面客户端 → 后端：停止浏览器（后端校验属主后转发给该会话的 runner）。 */
 export interface WsBrowserLiveStopFrame {

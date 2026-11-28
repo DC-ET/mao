@@ -758,6 +758,25 @@ function onHidePip() {
   store.hidePip()
 }
 
+// ---------- 按需推流（方案 2026-11-28 §6.4.3）：Tab 观看意图联动 ----------
+// 观看钩子挂 onActivated/onDeactivated（不是 mounted/unmounted）：CenterTabContainer 包
+// KeepAlive max=20 且组件 key 恒为 'browser-live'，切 Tab/切会话只 deactivated 不 unmount，
+// LRU 逐出/页面刷新才真正卸载。激活中 activeSessionId 变化逐会话增减。PiP 形态不声明——
+// PiP 观看由 hub 自知（isShowing 边沿）。回放模式仍算观看（拍板：组件挂载即观看，保守方向）。
+const tabWatchSession = ref<number | null>(null)
+let tabActivated = false
+function declareTabWatch(sid: number | null) {
+  if (props.variant !== 'tab') return
+  if (tabWatchSession.value === sid) return
+  const prev = tabWatchSession.value
+  tabWatchSession.value = sid
+  if (prev != null) store.setWatchIntent(prev, false)
+  if (sid != null) store.setWatchIntent(sid, true)
+}
+watch(() => store.activeSessionId, (sid) => {
+  if (tabActivated) declareTabWatch(sid ?? null)
+})
+
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
@@ -765,16 +784,21 @@ onMounted(() => {
 // KeepAlive 停用（程序化切走 center Tab）：DOM 摘除不派发 blur、也不触发卸载——
 // 必须显式退出协作，否则菜单加速键屏蔽粘滞 + 远端卡键（评审 P1-2）
 onDeactivated(() => {
+  tabActivated = false
+  declareTabWatch(null)
   exitCollab()
 })
 
 onActivated(() => {
+  tabActivated = true
+  declareTabWatch(store.activeSessionId ?? null)
   // 停用期间帧已推进：补画当前帧（与 exitReplay 的补画同因——canvas 随 viewMode 重挂）
   void nextTick(() => drawFrame(state.value?.frame))
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  declareTabWatch(null) // 组件卸载（LRU 逐出/页面刷新）也是观看结束边沿
   exitCollab() // 组件卸载也是停止转发路径：冲刷 + 全量释放
   if (staleTimer != null) {
     clearInterval(staleTimer)

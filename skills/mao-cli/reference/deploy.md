@@ -96,6 +96,15 @@ git --version
 - **降级**：旧 sidecar 无 `/input` 路由时，桌面交互入口自动置灰并提示「采集端升级后支持操作」；旧客户端对新增字段（帧 `meta`、started `control`）自然忽略，互不干扰。
 - **边界**：原生弹窗（文件选择框、HTTP Basic 认证、原生右键菜单）无法远程操作——这类交互留给 Agent 处理。
 
+### 浏览器直播按需推流
+
+**按需推流（2026-11-28 起）**：直播帧只在「有人观看」时产生——客户端（桌面 Tab / 画中画、Web / 安卓直播 Tab）声明观看意图，后端按「用户 × 会话」记账：零观看时不产生任何帧下行流量（公网流量从每在线端 2~10 GB/小时量级降至 0），观看者归零持续 8 秒后自动挂起 sidecar 采集（CPU 同步归零），重新观看秒级恢复。控制面（直播状态 chip、开始 / 结束事件、订阅重放）不受影响。
+
+- **观看语义**：直播 Tab 挂载且激活 = 观看；画中画窗口显示中 = 观看（跟随活跃画面）；录制开启视为恒有观众（采集不受影响）。Web 页面切走（visibilitychange）暂不算离开，后续按数据决定。
+- **链路**：CLOUD 走 `/api/ws/stream` 新增 `browser_live_watch`（上行声明）/ `browser_live_suspend`（下行挂起）帧，无新增端口；LOCAL 由 Electron 主进程聚合观看态后 `POST /watch` 驱动 sidecar。sidecar live.json `caps` 新增 `'watch'` 能力位。
+- **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（观看聚合改了 Electron 主进程 / preload）；sidecar 随 skills 同步、仅新会话生效。
+- **降级**：任一端滞后均自动落回「恒采恒推」的旧行为——旧客户端（未声明观看能力）在场时该用户全部会话恒推；旧 sidecar（无 `watch` cap / 无 suspend 分支）恒采；互不破坏。
+
 **Git 说明**：CLOUD 模式通过 HTTPS Git 初始化工作区需要 `git` 命令。仅支持 HTTPS 地址；私有仓库用户在桌面端配置 Git 凭证（完整主机名）。
 
 **构建工具链说明**：`python3 make g++` 用于后端安装 `node-pty`（云端终端的 PTY 支持）时编译原生模块，缺失会导致 `npm ci` 失败。

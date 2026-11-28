@@ -199,6 +199,8 @@ let browserLiveInputRelayRegistered = false
 let browserLiveWebInputRegistered = false
 /** 协作画质下行（主进程 → renderer WS）监听只注册一次（方案 §16.1） */
 let browserLiveQualityRelayRegistered = false
+let browserLiveWatchRelayRegistered = false
+let browserLiveWebWatchRegistered = false
 /** Web 端协作画质通道（store.sendQuality → WS 帧）注入只注册一次 */
 let browserLiveWebQualityRegistered = false
 
@@ -330,6 +332,30 @@ export function useStreamWS() {
     })
   }
 
+  // 按需推流（方案 2026-11-28 §6.4.2）：Electron 下主进程把聚合观看态翻转（Tab OR PiP）
+  // 转请本 renderer 发 WS 帧（与 stop/input/quality-relay 同范式），并回填 store 记账供重连重放。
+  // 记账先于发送：发送失败（WS 未就绪）时重连重放兜底。
+  if (!browserLiveWatchRelayRegistered && isElectronClient()) {
+    browserLiveWatchRelayRegistered = true
+    ;(window as any).electronAPI?.browserLive?.onWatchRelay?.((payload: { sessionId: number; watch: boolean }) => {
+      if (payload?.sessionId == null) return
+      const watching = payload.watch === true
+      useBrowserLiveStore().recordWatchIntent(payload.sessionId, watching)
+      void sendReliable({ type: 'browser_live_watch', sessionId: payload.sessionId, data: { watch: watching } })
+    })
+  }
+
+  // 观看意图直发通道（按需推流 §6.4.2 / 评审 P2-4）：Electron 也注册——主窗 renderer 的
+  // R4 快照回填（syncFromSnapshot）需要直发 WS 帧重放 PiP-only 观看声明，不能依赖
+  // 「快照先于 WS 重连落地」的时序。PiP 窗不实例化 useStreamWS，requester 恒 null
+  // 只记账不发送；Tab 激活边沿仍走 hub IPC（setWatchIntent 的 Electron 分支）。
+  if (!browserLiveWebWatchRegistered) {
+    browserLiveWebWatchRegistered = true
+    useBrowserLiveStore().setWatchRequester((sessionId: number, watching: boolean) => {
+      void sendReliable({ type: 'browser_live_watch', sessionId, data: { watch: watching } })
+    })
+  }
+
   function connect(): Promise<void> {
     // 只有「握手 + 服务端鉴权确认」都完成才算已连接：仅 OPEN 但尚未收到 connected 帧时，
     // 业务帧会被服务端按未认证连接关闭，且此时 connectPromise 仍在途，必须继续等它。
@@ -363,6 +389,14 @@ export function useStreamWS() {
       ) => {
         if (socket !== ws || socket.readyState !== WebSocket.OPEN) return
         const electron = isElectronClient()
+        // 按需推流观看通道可用性（评审 P0-1）：Electron 主窗远程加载 SPA——renderer 随
+        // dist 部署即刻更新而 preload/主进程要等重装壳。watch 通道（watchSet 上报 +
+        // onWatchRelay 转发）不完整时不得声明 watchIntent：缺省 = 旧客户端 = 后端恒推
+        //（今天行为）；否则 Tab 激活的 IPC 上报落空、无人声明观看，A 层门把帧全拦 → 黑屏
+        const electronAPIAny = (window as any).electronAPI
+        const watchChannelReady = !electron
+          || (typeof electronAPIAny?.browserLive?.watchSet === 'function'
+            && typeof electronAPIAny?.browserLive?.onWatchRelay === 'function')
         socket.send(JSON.stringify({
           type: 'auth',
           token,
@@ -376,6 +410,9 @@ export function useStreamWS() {
           // meta 事件；旧后端忽略未知字段只发 JSON（四象限兼容）。WebView 不支持
           // binaryType='arraybuffer' 的极端场景由后端 legacy 组装兜底（声明恒真，保守实现）
           binaryFrames: true,
+          // 直播观看意图能力（按需推流方案 §4.1）：声明后端才接受 browser_live_watch 并按
+          // 观看记账过滤帧下发；旧后端忽略未知字段恒推（四象限兼容）
+          ...(watchChannelReady ? { watchIntent: true } : {}),
         }))
       }
       if (!isElectronClient() && !isAndroidCapacitor()) {
@@ -552,6 +589,12 @@ export function useStreamWS() {
       send({ type: 'subscribe', sessionId: Number(sid) })
       refreshQueue(sid)
     }
+    // 按需推流（方案 §4.1）：重连重放观看声明——后端断开即自动清账，不重放的话用户
+    // 看着却断流（挂起后帧被 A 层门拦下）。Electron 的记账来自 hub watch-relay / 快照
+    //（R4），Web 来自 setWatchIntent 直发时的记账。
+    useBrowserLiveStore().replayWatchIntents((sessionId: number) => {
+      void sendReliable({ type: 'browser_live_watch', sessionId, data: { watch: true } })
+    })
     // Flush skill_sync_done that completed while WS was down (LOCAL skill sync race)
     flushPendingSkillSyncDones()
     // 聚焦数据已加载过：重连后静默重拉全量 ACTIVE，保证断线期间变化不丢失

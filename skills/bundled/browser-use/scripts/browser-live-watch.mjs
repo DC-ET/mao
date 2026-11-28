@@ -1,0 +1,76 @@
+/**
+ * 浏览器直播观看槽（按需推流技术方案 docs/plan/2026-11/2026-11-28-browser-live-on-demand-
+ * streaming-technical-design.md §3 B 层 / §6.2）：独立于录制槽的第二个 consumer 槽，
+ * 由两条链路的开关双源驱动——CLOUD 的 browser_live_suspend 帧、LOCAL 的 POST /watch。
+ * 置/释走同一对 addConsumer/removeConsumer（与 recorder 槽同范式），幂等（重复置/释 no-op）。
+ * 抽成零副作用模块：host.mjs 闭包不可直载，槽位逻辑单独 node --test（2026-11-28 方案 §9.2）。
+ */
+
+/**
+ * @param {object} deps
+ * @param {() => void} deps.addConsumer  consumers += 1 并重算采集开关
+ * @param {() => void} deps.removeConsumer  consumers -= 1 并重算采集开关
+ * @param {((...parts: unknown[]) => void)=} deps.log  host.log（挂起史观测口径，方案 §6.2.4）
+ */
+export function createWatchSlot({ addConsumer, removeConsumer, log }) {
+  let held = false;
+  return {
+    get held() { return held; },
+    /** 持有观看槽（观看恢复）：已持有时 no-op。 */
+    hold(reason) {
+      if (held) return false;
+      held = true;
+      log?.(`watch slot hold (${reason})`);
+      addConsumer();
+      return true;
+    },
+    /** 释放观看槽（零观看挂起）：未持有时 no-op。录制槽独立计数，释放不影响录制续采。 */
+    release(reason) {
+      if (!held) return false;
+      held = false;
+      log?.(`watch slot release (${reason})`);
+      removeConsumer();
+      return true;
+    },
+  };
+}
+
+/**
+ * SSE consumer 槽桥（方案 §4.4「SSE 连接不再自动 addConsumer」+ 评审 P1-2 的旧 hub 兼容）：
+ * 「旧 hub + 新 sidecar」象限下旧 hub 永不发 /watch——裸删 SSE 自动持槽会让 LOCAL 直播全灭。
+ * 因此默认仍自动持槽（今天行为）；首个 /watch 请求到达即证明 hub 已升级，此后释放全部
+ * SSE 槽且不再自动持有，采集改由观看槽独占驱动（新 hub 的 started/SSE 重连对账会补发
+ * watch=true，观看中不断流）。
+ *
+ * @param {object} deps
+ * @param {() => void} deps.addConsumer
+ * @param {() => void} deps.removeConsumer
+ */
+export function createSseConsumerBridge({ addConsumer, removeConsumer }) {
+  const releases = new Set();
+  let driven = false;
+  return {
+    /** /live 新连接：未升级模式（尚未收到过 /watch）自动持槽；返回断开时的释放函数。 */
+    attach() {
+      let held = !driven;
+      if (held) addConsumer();
+      const release = () => {
+        if (!held) return;
+        held = false;
+        removeConsumer();
+      };
+      releases.add(release);
+      return () => {
+        release();
+        releases.delete(release);
+      };
+    },
+    /** 升级翻转：释放全部 SSE 槽并停止自动持有（幂等）。 */
+    watchDriven() {
+      if (driven) return;
+      driven = true;
+      for (const release of [...releases]) release();
+    },
+    get driven() { return driven; },
+  };
+}

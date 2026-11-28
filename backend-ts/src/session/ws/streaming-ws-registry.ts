@@ -179,6 +179,11 @@ export class StreamingWsRegistry {
   private readonly connectionCapabilities = new Map<string, Set<string>>();
   /** 连接级直播二进制帧能力（auth 帧 binaryFrames，方案 2026-11-28 §6.2）：缺省 false = 旧客户端。 */
   private readonly connectionBinaryFrames = new Map<string, boolean>();
+  /**
+   * 连接级直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：缺省 false = 旧客户端 =
+   * 恒视为观看（legacy 在场恒推恒不挂起，混连保守正确）。
+   */
+  private readonly connectionWatchIntent = new Map<string, boolean>();
 
   constructor(outboundQueueCapacity = 10000) {
     this.capacity = outboundQueueCapacity;
@@ -220,6 +225,7 @@ export class StreamingWsRegistry {
     capabilities?: ReadonlySet<string>,
     clientVersion?: string | null,
     binaryFrames = false,
+    watchIntent = false,
   ): void {
     if (this.closedConnections.has(session)) return;
     // 同一 socket 重复 auth / 重连注册：先释放旧设备映射，避免旧 deviceId 指向已失效连接
@@ -238,6 +244,7 @@ export class StreamingWsRegistry {
     this.sessionPageEnabled.set(session.id, pageEnabled);
     this.connectionCapabilities.set(session.id, capabilities ? new Set(capabilities) : new Set());
     this.connectionBinaryFrames.set(session.id, binaryFrames);
+    this.connectionWatchIntent.set(session.id, watchIntent);
     this.connectionConnectedAt.set(session.id, Date.now());
     if (clientVersion) this.connectionClientVersion.set(session.id, clientVersion);
     else this.connectionClientVersion.delete(session.id);
@@ -269,6 +276,7 @@ export class StreamingWsRegistry {
     this.sessionPageEnabled.delete(session.id);
     this.connectionCapabilities.delete(session.id);
     this.connectionBinaryFrames.delete(session.id);
+    this.connectionWatchIntent.delete(session.id);
     this.connectionConnectedAt.delete(session.id);
     this.connectionClientVersion.delete(session.id);
     this.releaseEmbedConnection(session);
@@ -597,6 +605,25 @@ export class StreamingWsRegistry {
   /** 连接是否声明直播二进制帧能力（auth 帧 binaryFrames，方案 2026-11-28 §6.2）：未声明 = false（legacy JSON 路径）。 */
   isBinaryFrameCapable(session: WsSocket): boolean {
     return this.connectionBinaryFrames.get(session.id) ?? false;
+  }
+
+  /** 连接是否声明直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：未声明 = false（旧客户端恒视为观看）。 */
+  hasWatchIntent(session: WsSocket): boolean {
+    return this.connectionWatchIntent.get(session.id) ?? false;
+  }
+
+  /**
+   * 用户当前是否存在未声明观看意图的直播端连接（按需推流方案 §4.3 零观看判定的保守项）：
+   * 旧客户端按 userId 全量接收其名下所有会话的帧（无法按会话收窄），在场即恒视为观看——
+   * 任何会话都不丢帧、不挂起。这是「旧客户端在场被掐死」风险（方案 §7 首行）的唯一防线。
+   */
+  hasLegacyLiveClient(userId: number, clientTypes: ReadonlySet<string>): boolean {
+    for (const session of this.userSessions.get(userId) ?? []) {
+      if (session.readyState !== WS_OPEN || !this.isConnectionAuthorized(session)) continue;
+      if (!clientTypes.has(this.sessionToClientType.get(session.id) ?? '')) continue;
+      if (!this.connectionWatchIntent.get(session.id)) return true;
+    }
+    return false;
   }
 
   /**

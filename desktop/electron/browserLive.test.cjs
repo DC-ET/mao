@@ -18,12 +18,13 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** 假 sidecar：SSE 出口 + POST /stop / POST /input / POST /quality 接收端，事件写入由测试驱动。 */
-async function startFakeSidecar({ inputStatus = 200 } = {}) {
+/** 假 sidecar：SSE 出口 + POST /stop / POST /input / POST /quality / POST /watch 接收端，事件写入由测试驱动。 */
+async function startFakeSidecar({ inputStatus = 200, watchStatus = 200 } = {}) {
   const subscribers = new Set()
   const stopRequests = []
   const inputRequests = []
   const qualityRequests = []
+  const watchRequests = []
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (req.method === 'POST' && url.pathname === '/stop') {
@@ -57,6 +58,18 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
       })
       return
     }
+    if (req.method === 'POST' && url.pathname === '/watch') {
+      // 观看槽开关（按需推流方案 §4.4）：hub 聚合观看态驱动
+      let body = ''
+      req.on('data', (c) => { body += c })
+      req.on('end', () => {
+        let parsed = null
+        try { parsed = JSON.parse(body) } catch { /* 坏 body 忽略 */ }
+        watchRequests.push({ token: url.searchParams.get('token'), body: parsed })
+        res.writeHead(watchStatus).end()
+      })
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/live') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -77,6 +90,7 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
     stopRequests,
     inputRequests,
     qualityRequests,
+    watchRequests,
     subscriberCount() { return subscribers.size },
     emit(type, data) {
       for (const res of subscribers) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
@@ -88,10 +102,10 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
   }
 }
 
-function setupRuntime(runtimeDir) {
+function setupRuntime(runtimeDir, { pipVisible = true, watchSuspendDelayMs = 8000, sessionStateTtlMs = 5 * 60_000 } = {}) {
   const mainWindowSends = []
   const menuShortcutCalls = []
-  const pipCalls = { show: 0, hide: 0, sends: [], visible: true }
+  const pipCalls = { show: 0, hide: 0, sends: [], visible: pipVisible }
   const runtime = createBrowserLiveRuntime({
     resolveSessionRuntimeDir: (sessionId) => path.join(runtimeDir, String(sessionId)),
     getMainWindow: () => ({
@@ -107,6 +121,10 @@ function setupRuntime(runtimeDir) {
       isShowing: () => pipCalls.visible,
       send: (channel, data) => pipCalls.sends.push({ channel, data }),
     },
+    // LOCAL 观看归零迟滞（方案 §4.4）：测试注入短时长避免真实 8s 等待
+    watchSuspendDelayMs,
+    // 会话条目回收 TTL（评审 P2-5/6）：测试注入短时长验证观看态守卫
+    sessionStateTtlMs,
   })
   const ipc = { handlers: {}, onHandlers: {} }
   runtime.registerIpc({
@@ -114,6 +132,13 @@ function setupRuntime(runtimeDir) {
     on: (name, fn) => { ipc.onHandlers[name] = fn },
   })
   return { runtime, ipc, mainWindowSends, menuShortcutCalls, pipCalls }
+}
+
+/** watch-relay 下行（主窗 renderer 合成 WS 帧）过滤。 */
+function watchRelays(mainWindowSends) {
+  return mainWindowSends
+    .filter((s) => s.channel === 'browser-live-watch-relay')
+    .map((s) => ({ sessionId: s.data.sessionId, watch: s.data.watch }))
 }
 
 test('browserLive hub: 发现 live.json → SSE 扇出 → 停止下行 → 终态收窗', async () => {
@@ -657,6 +682,183 @@ test('browserLive hub: 帧载荷归一为字节（方案 2026-11-28 §6.3）—�
     assert.ok(pipCalls.sends.some((s) => s.data.type === 'browser_frame' && Buffer.isBuffer(s.data.data?.jpegBytes)))
 
     runtime.shutdown()
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+// ---------- 按需推流（方案 2026-11-28 §3/§4.4 + §12）：观看聚合 / POST /watch / R3 / R4 ----------
+
+function writeLiveJson(runtimeDir, sessionId, sidecar, { caps } = {}) {
+  fs.mkdirSync(path.join(runtimeDir, String(sessionId), '.mao-browser'), { recursive: true })
+  fs.writeFileSync(
+    path.join(runtimeDir, String(sessionId), '.mao-browser', 'live.json'),
+    JSON.stringify({ httpPort: sidecar.port, token: `tok-${sessionId}`, pid: 4242, ...(caps ? { caps } : {}) }),
+  )
+}
+
+test('browserLive hub 按需推流: LOCAL Tab 观看边沿驱动 POST /watch，归零迟滞 8s、恢复立即（§4.4）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    writeLiveJson(runtimeDir, 11, sidecar, { caps: ['input', 'watch'] })
+    const { runtime, ipc, mainWindowSends, pipCalls } = setupRuntime(runtimeDir, { pipVisible: false, watchSuspendDelayMs: 120 })
+    runtime.attachLocalSession(11)
+    await sleep(200)
+    assert.strictEqual(sidecar.watchRequests.length, 0, '未声明观看时不驱动采集')
+
+    // Tab 观看：立即 POST watch=true（恢复无迟滞）+ CLOUD relay 通道照发（LOCAL 下 renderer 也收到）
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 11, watch: true })
+    await sleep(80)
+    assert.deepStrictEqual(sidecar.watchRequests.map((r) => r.body), [{ watch: true }])
+    assert.deepStrictEqual(watchRelays(mainWindowSends), [{ sessionId: 11, watch: true }])
+
+    // 归零：relay watch=false 立即（后端有自己的 8s 迟滞），LOCAL POST 迟滞 120ms
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 11, watch: false })
+    assert.deepStrictEqual(watchRelays(mainWindowSends).at(-1), { sessionId: 11, watch: false })
+    await sleep(40)
+    assert.strictEqual(sidecar.watchRequests.length, 1, '迟滞窗口内不 POST false')
+    // 迟滞窗内恢复：取消定时器，重新 POST true（幂等）
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 11, watch: true })
+    await sleep(30)
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 11, watch: false })
+    await sleep(200)
+    assert.deepStrictEqual(sidecar.watchRequests.map((r) => r.body), [{ watch: true }, { watch: true }, { watch: false }])
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub 按需推流: 旧 sidecar（caps 无 watch）恒观看降级，不发 POST（§4.4）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-old-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    writeLiveJson(runtimeDir, 12, sidecar) // 无 caps 数组（旧 sidecar 形态）
+    const { runtime, ipc, mainWindowSends, pipCalls } = setupRuntime(runtimeDir, { pipVisible: false })
+    runtime.attachLocalSession(12)
+    await sleep(200)
+
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 12, watch: true })
+    await sleep(80)
+    assert.strictEqual(sidecar.watchRequests.length, 0, 'caps 无 watch 不驱动 POST')
+    assert.deepStrictEqual(watchRelays(mainWindowSends), [{ sessionId: 12, watch: true }], 'CLOUD relay 语义不受降级影响')
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 12, watch: false })
+    await sleep(20)
+    assert.strictEqual(sidecar.watchRequests.length, 0)
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub 按需推流: POST /watch 404（旧 sidecar 竞态）→ 恒观看降级不再 POST（§4.4）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-404-'))
+  const sidecar = await startFakeSidecar({ watchStatus: 404 })
+  try {
+    writeLiveJson(runtimeDir, 13, sidecar, { caps: ['input', 'watch'] })
+    const { runtime, ipc, pipCalls } = setupRuntime(runtimeDir, { pipVisible: false, watchSuspendDelayMs: 60 })
+    runtime.attachLocalSession(13)
+    await sleep(200)
+
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 13, watch: true })
+    await sleep(80)
+    assert.strictEqual(sidecar.watchRequests.length, 1)
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 13, watch: false })
+    await sleep(160)
+    assert.strictEqual(sidecar.watchRequests.length, 1, '404 降级后不再发任何 /watch')
+    const snapshot = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshot.sessions['13'].watching, false)
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub 按需推流: PiP 显隐边沿聚合（观看会话 = activeSessionId），画面切换跟随（§6.3.1/R8）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-pip-'))
+  try {
+    const { runtime, ipc, mainWindowSends, pipCalls } = setupRuntime(runtimeDir, { pipVisible: true })
+
+    // CLOUD 会话（默认 source）started → setActive → PiP 显示中 ⇒ activeSessionId 视为观看
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 88, type: 'browser_live_started', data: { width: 0, height: 0 } })
+    assert.deepStrictEqual(watchRelays(mainWindowSends), [{ sessionId: 88, watch: true }])
+
+    // 新会话 started 接管画面：88 失去 PiP 观看、99 获得
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 99, type: 'browser_live_started', data: { width: 0, height: 0 } })
+    assert.deepStrictEqual(watchRelays(mainWindowSends), [
+      { sessionId: 88, watch: true }, { sessionId: 88, watch: false }, { sessionId: 99, watch: true },
+    ])
+
+    // PiP 隐藏边沿（真实 close→hide 路径同此回调）：观看聚合清零
+    pipCalls.visible = false
+    runtime.onPipVisibility(false)
+    assert.deepStrictEqual(watchRelays(mainWindowSends).at(-1), { sessionId: 99, watch: false })
+    runtime.shutdown()
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub 按需推流: R3 对账（started / SSE 重连补发 watch=true）+ R4 快照带观看态（§12.3/§12.4）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-r3-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    writeLiveJson(runtimeDir, 14, sidecar, { caps: ['input', 'watch'] })
+    const { runtime, ipc, pipCalls } = setupRuntime(runtimeDir, { pipVisible: false, watchSuspendDelayMs: 120 })
+    runtime.attachLocalSession(14)
+    await sleep(200)
+
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 14, watch: true })
+    await sleep(80)
+    assert.strictEqual(sidecar.watchRequests.length, 1)
+    const snapshot = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshot.sessions['14'].watching, true, 'R4：聚合观看态随快照下发')
+
+    // 新一场直播 started（sidecar 重启新实例场景）：观看态无新边沿仍为 true → 对账补发 watch=true
+    sidecar.emit('browser_live_started', { width: 0, height: 0, replay: false })
+    await sleep(80)
+    assert.strictEqual(sidecar.watchRequests.length, 2, 'R3：started 到达即对账补发 watch=true（POST 幂等）')
+
+    // 停止直播：清观看迟滞定时器，不再有 POST
+    sidecar.emit('browser_live_stopped', { reason: 'user_stop' })
+    await sleep(160)
+    assert.strictEqual(sidecar.watchRequests.length, 2)
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub 按需推流: 观看态回收守卫——watching 条目不回收；Tab 撤销后 watch-only 条目回收（评审 P2-5/6）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-watch-ttl-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    writeLiveJson(runtimeDir, 21, sidecar, { caps: ['input', 'watch'] })
+    const { runtime, ipc, mainWindowSends, pipCalls } = setupRuntime(runtimeDir, { pipVisible: false, watchSuspendDelayMs: 30, sessionStateTtlMs: 60 })
+    runtime.attachLocalSession(21)
+    await sleep(200)
+
+    // Tab 观看中：TTL 到期不回收（watching/tabWatch 守卫，评审 P2-5——KeepAlive 内组件
+    // 不会再产生激活边沿，回收会丢观看态导致同会话再开播零采集）
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 21, watch: true })
+    await sleep(150)
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().sessions['21'].watching, true, '观看中条目不被 TTL 回收')
+
+    // Tab 撤销观看：翻转 false（迟滞 30ms POST false）；LOCAL 条目因 SSE/live 在途仍保留
+    //（sidecar 存活期间必须保留消费连接），仅迟滞 POST 照常发出
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 21, watch: false })
+    await sleep(200)
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().sessions['21'].watching, false)
+    assert.deepStrictEqual(sidecar.watchRequests.map((r) => r.body), [{ watch: true }, { watch: false }])
+
+    // watch-only 的 CLOUD 条目（从未开播、无任何在途连接）：撤销观看后按 TTL 回收（评审 P2-6）
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 22, watch: true })
+    assert.deepStrictEqual(watchRelays(mainWindowSends).filter((r) => r.sessionId === 22), [{ sessionId: 22, watch: true }])
+    ipc.onHandlers['browser-live-watch-set'](null, { sessionId: 22, watch: false })
+    await sleep(150)
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().sessions['22'], undefined, 'watch-only 残留条目按 TTL 回收')
   } finally {
     await sidecar.close()
     fs.rmSync(runtimeDir, { recursive: true, force: true })

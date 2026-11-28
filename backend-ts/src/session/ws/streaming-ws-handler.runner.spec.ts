@@ -40,6 +40,8 @@ function buildHandler(overrides: {
     getDeviceId: vi.fn(() => null),
     getDeviceInfo: vi.fn(() => null),
     failAllForSocket: vi.fn(),
+    // 默认按「legacy 客户端在场」语义（观看门恒放行，保持今天行为）；按需推流用例覆写为 false
+    hasLegacyLiveClient: vi.fn(() => true),
   };
   const deps = {
     registry,
@@ -73,7 +75,7 @@ describe('StreamingWsHandler runner (browser live)', () => {
     await flushMicrotasks();
     expect(registry.closeConnection).not.toHaveBeenCalled();
     expect(registry.sendToConnection).toHaveBeenCalledWith(socket, expect.objectContaining({
-      type: 'connected', sessionId: 11, data: { runner: true, binaryFrames: true },
+      type: 'connected', sessionId: 11, data: { runner: true, binaryFrames: true, watchGate: true },
     }));
   });
 
@@ -119,7 +121,10 @@ describe('StreamingWsHandler runner (browser live)', () => {
     await handler.processTextMessage(second, JSON.stringify({ type: 'runner_auth', token, sessionId: 11 }));
     await flushMicrotasks();
     expect(registry.closeConnection).toHaveBeenCalledWith(first, 'Replaced by new runner');
-    expect(registry.sendToConnection).toHaveBeenLastCalledWith(second, expect.objectContaining({ type: 'connected' }));
+    expect(registry.sendToConnection).toHaveBeenCalledWith(second, expect.objectContaining({ type: 'connected' }));
+    // 重连状态对齐（按需推流 §12.2 R2）：connected 之后紧跟按当前有效观看态的挂起同步
+    //（本 spec 的 registry 桩默认 legacy 客户端在场 → 恒视为观看 → suspend=false）
+    expect(registry.sendToConnection).toHaveBeenLastCalledWith(second, { type: 'browser_live_suspend', data: { suspend: false } });
   });
 
   it('forwardsFramesToElectronBrowserAndAndroid', async () => {

@@ -6,9 +6,13 @@
  * 1. 监视 <live-dir>/cdp/<cliSession>.port，旁路接入 playwright-cli daemon 拉起的浏览器 CDP 端口；
  * 2. 对每个页面 Target.setAutoAttach + Page.startScreencast 采帧（JPEG，逐帧 ack，按页限速）；
  * 3. 帧出口：
- *    - local：本机 HTTP/SSE server（Electron 主进程消费，POST /stop 停止、POST /input 协作输入）；
+ *    - local：本机 HTTP/SSE server（Electron 主进程消费，POST /stop 停止、POST /input 协作输入、
+ *      POST /watch 观看槽开关）；
  *    - cloud：WS client 连后端 /api/ws/stream（runner_auth 握手，browser_live_stop /
- *      browser_live_input 下行，协作输入见 2026-11-27 方案）。
+ *      browser_live_input 下行，协作输入见 2026-11-27 方案；browser_live_suspend 按需推流
+ *      见 2026-11-28 方案）。
+ * 4. 按需推流（2026-11-28 方案 §3 B 层）：watchSlot 观看槽独立于录制槽，零观看时停采
+ *    （CLOUD suspend 帧驱动 / LOCAL POST /watch 驱动）；录制开启视为恒有观众。
  *
  * 生命周期：CDP 连续判死 / 收到 stop / 2h 硬上限 → 清理退出；stop 会先 Browser.close 杀浏览器。
  * 本进程由 wrapper 经 node spawn(detached:true) 拉起——自成进程组，逃逸 shell 工具的整组 SIGKILL。
@@ -21,6 +25,7 @@ import { createRecorder } from './browser-live-recorder.mjs';
 import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, frameIntervalFor, validQualityLevel } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
+import { createWatchSlot, createSseConsumerBridge } from './browser-live-watch.mjs';
 
 // ---------- 参数 ----------
 function parseArgs(argv) {
@@ -127,7 +132,23 @@ setTimeout(() => {
 const browsers = new Map();
 let connectEver = false;
 let seq = 0;
+/** started 事件闩锁：attach（R1 解耦）或首帧二选一先到者发射，emitStopped 复位。 */
 let startedEmitted = false;
+/** 录制时间轴闩锁：只在首帧启动（录制只录帧，与 started 解耦后不再共用 startedEmitted）。 */
+let recorderStarted = false;
+
+/**
+ * started 发射（R1，方案 §12.1）：与首帧解耦——首个 page attach 即发射（宽高 0/缺省，
+ * 客户端 ingest 已容忍），零观看挂起从开播起 chip 也能点亮；与既有首帧发射共用闩锁，
+ * 重连后 startedEmitted 复位由首帧路径补发（恢复链路不变）。
+ */
+function ensureStartedEmitted(cliSession, pageUrl, width, height) {
+  if (startedEmitted) return;
+  startedEmitted = true;
+  // control: true（D6 能力协商）：声明本 sidecar 支持协作输入注入；旧客户端收到多余字段自然忽略
+  lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } };
+  emit(lastStartedEvt);
+}
 
 function cdpCall(entry, method, params, sessionId) {
   const id = entry.nextId++;
@@ -207,6 +228,9 @@ function handleCdpEvent(cliSession, msg) {
     const { sessionId, targetInfo } = msg.params ?? {};
     if (targetInfo?.type !== 'page') return; // 只采页面（过滤 service_worker / browser 等）
     entry.pages.set(targetInfo.targetId, { sessionId, url: targetInfo.url ?? '', lastSent: 0, castOn: false });
+    // started 与首帧解耦（R1，按需推流方案 §12.1）：零观看挂起从开播起 chip 也能点亮；
+    // 宽高在 attach 时未知置 0（客户端 ingest 容忍，帧 meta 到达后自然校准）
+    ensureStartedEmitted(cliSession, targetInfo.url ?? '', 0, 0);
     // 新开页（agent 弹窗 / 新 Tab）是活动信号：焦点跟随（2026-11-28——多页混流抢画面修复）
     focus.mark(focusKey(cliSession, targetInfo.targetId));
     syncAllScreencasts();
@@ -487,6 +511,16 @@ if (recorder) {
   log('browser-live recorder enabled');
 }
 
+// ---------- 观看槽（按需推流方案 §3 B 层 / §6.2.1）：独立于录制槽，双源驱动 ----------
+// CLOUD：browser_live_suspend 帧（后端零观看迟滞 8s → suspend=true，恢复立即），连接时按
+// 回执 watchGate 协商——旧后端（无字段）恒持有观看槽（今天行为）；LOCAL：POST /watch（hub
+// 聚合 Tab OR PiP 观看态，迟滞 8s 在 hub）。置/释走同一对 addConsumer/removeConsumer；
+// 录制槽独立计数，观看槽释放不影响录制续采。
+const watchSlot = createWatchSlot({ addConsumer, removeConsumer, log });
+// SSE 槽桥（方案 §4.4 / 评审 P1-2）：默认自动持槽（旧 hub 恒采兼容），首个 /watch 请求
+// 证明 hub 已升级后释放并停止自动持有，采集由观看槽独占驱动
+const sseConsumerBridge = createSseConsumerBridge({ addConsumer, removeConsumer });
+
 // ---------- 协作输入（技术方案 2026-11-27 §5） ----------
 // 最近出帧页：协作输入的回退路由目标（targetId 未命中时用），Page.screencastFrame 处维护
 let lastActiveFrame = null;
@@ -512,14 +546,13 @@ function emitFrame(cliSession, pageUrl, jpegB64, width, height, meta) {
   const jpegBytes = Buffer.from(jpegB64, 'base64');
   const data = { seq: ++seq, ts: Date.now(), width, height, pageUrl, cliSession };
   if (meta) data.meta = meta;
-  if (!startedEmitted) {
-    startedEmitted = true;
+  // 录制时间轴只在首帧启动（R1：started 已解耦到 attach，录制闩锁独立——否则 attach 先发
+  // started 会让首帧错过 recorder.onStarted，整场录制没有 startedAt）
+  if (!recorderStarted) {
+    recorderStarted = true;
     recorder?.onStarted({ ts: data.ts });
-    // control: true（D6 能力协商）：声明本 sidecar 支持协作输入注入；
-    // 旧客户端收到多余字段自然忽略
-    lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } };
-    emit(lastStartedEvt);
   }
+  ensureStartedEmitted(cliSession, pageUrl, width, height);
   // 录制 tee 在直播出口之前：录制节流/超限只影响落盘，不影响 emit（§3.4）；字节直写
   recorder?.onFrame({ ...data, jpegBytes });
   // 帧走专用分发（方案 §6.1 sink 包装层）：按出口形态决定 JSON/binary（emit 只管控制/状态事件）
@@ -530,6 +563,7 @@ function emitStopped(reason, cliSession) {
   // 下一场直播只发帧不发 started，前端 isLive 无法重新置真（永远显示已结束）
   recorder?.onStopped(reason);
   startedEmitted = false;
+  recorderStarted = false;
   lastStartedEvt = null;
   emit({ type: 'browser_live_stopped', data: { reason, ...(cliSession ? { cliSession } : {}) } });
 }
@@ -597,6 +631,36 @@ function startLocalServer() {
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/watch') {
+      // 观看槽开关（按需推流方案 §4.4）：hub 聚合观看态（Tab OR PiP）驱动，迟滞 8s 在 hub。
+      // 体积上限 4KB（合法载荷 <30 字节，与 /quality 同防洪水姿势）；非法载荷静默丢弃
+      //（洪泛防护优先于可观测性）。旧 hub 不感知本路由；sidecar 重启后 hub 经 started
+      // 对账补发 watch=true（R3）。
+      let body = '';
+      let oversized = false;
+      req.setEncoding('utf8');
+      req.on('data', (c) => {
+        if (body.length > 4096) { oversized = true; return; }
+        body += c;
+      });
+      req.on('end', () => {
+        if (!oversized) {
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed?.watch === true) {
+              // 先持观看槽再释放 SSE 槽（评审 P1-2）：consumers 不经过 0，避免一次无谓的停采/重启
+              watchSlot.hold('hub_watch');
+              sseConsumerBridge.watchDriven();
+            } else if (parsed?.watch === false) {
+              sseConsumerBridge.watchDriven();
+              watchSlot.release('hub_unwatch');
+            }
+          } catch { /* 坏 JSON 静默 */ }
+        }
+        res.writeHead(200).end();
+      });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/live') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -623,7 +687,9 @@ function startLocalServer() {
         } catch { /* ignore */ }
       };
       sinks.add(client);
-      addConsumer();
+      // SSE 槽桥（方案 §4.4 / 评审 P1-2）：旧 hub 模式自动持槽（恒采兼容）；hub 升级
+      //（首个 /watch 到达）后由桥统一释放，采集改由观看槽独占驱动
+      const detachSseConsumer = sseConsumerBridge.attach();
       // 新消费者补发最近 started（审计问题 11）：错过 started 的连接 isLive 永远置不真。
       // 帧是瞬态不补（下一帧 ~250ms 内到达）。带 replay: true（审查 🟡3）：重连不是
       // 新一场——无标记会被客户端按完整重置处理，清 frame/lastSeq 闪「等待」占位、
@@ -635,7 +701,7 @@ function startLocalServer() {
         if (cleaned) return;
         cleaned = true;
         sinks.delete(client);
-        removeConsumer();
+        detachSseConsumer();
       };
       req.on('close', cleanup);
       res.on('close', cleanup);
@@ -646,8 +712,9 @@ function startLocalServer() {
   // 仅绑回环
   server.listen(0, '127.0.0.1', () => {
     const { port } = server.address();
-    // caps: ['input']（D6 能力协商）：LOCAL 客户端探测协作输入能力
-    writeJson(LIVE_JSON, { httpPort: port, token, pid: process.pid, mode: 'local', caps: ['input'] }, 0o600);
+    // caps: ['input','watch']（D6 能力协商）：LOCAL 客户端探测协作输入能力；'watch' = 观看槽
+    // 模式（按需推流方案 §4.4）——旧 sidecar 无此 cap → hub 不发 POST、视作恒观看（恒采降级）
+    writeJson(LIVE_JSON, { httpPort: port, token, pid: process.pid, mode: 'local', caps: ['input', 'watch'] }, 0o600);
     log(`sse server on 127.0.0.1:${port}`);
   });
 }
@@ -685,9 +752,16 @@ function startCloudClient() {
         // 旧后端回执无此字段 → 恒 legacy JSON。sink 在置位后添加，「等回执再发帧」
         // 时序与今天一致，不存在按未协商形态漏发的帧
         const binaryFramesOk = msg.data?.binaryFrames === true;
+        // 观看槽协商（按需推流方案 §4.2）：回执带 watchGate=true 才启用槽模式——连接后默认
+        // 不持有 consumer 槽，等 browser_live_suspend 驱动（后端在 connected 时按当前观看态
+        // 立即对齐一次，§12.2 R2）；旧后端无字段 → 恒持有观看槽（今天行为，防止新 sidecar
+        // 连旧后端时无人发 resume 直接断流）
+        const watchGateOk = msg.data?.watchGate === true;
         // 瞬断重连：后端断开超 5s 会合成 runner_exit、前端已置「已结束」，
-        // 复位闩锁让下一帧补发 started，直播状态才能恢复
+        // 复位闩锁让下一帧补发 started，直播状态才能恢复。录制闩锁一并复位（评审 P3-7）：
+        // 重连后首帧重新 onStarted 结算旧场开新 liveId——维持改动前的「WS 重连拆场」行为
         startedEmitted = false;
+        recorderStarted = false;
         sinks.add((evt) => {
           try {
             if (evt.kind === 'frame') {
@@ -704,8 +778,14 @@ function startCloudClient() {
             ws.send(JSON.stringify(evt));
           } catch { /* ignore */ }
         });
-        if (!cloudConsumerHeld) { cloudConsumerHeld = true; addConsumer(); }
-        log(`runner connected to backend binaryFrames=${binaryFramesOk}`);
+        if (!watchGateOk && !cloudConsumerHeld) { cloudConsumerHeld = true; addConsumer(); }
+        log(`runner connected to backend binaryFrames=${binaryFramesOk} watchGate=${watchGateOk}`);
+      } else if (msg.type === 'browser_live_suspend') {
+        // 观看槽开关（按需推流方案 §4.2）：suspend=true 释放（零观看停采，后端迟滞 8s）、
+        // false 持有（恢复立即）。旧 sidecar 无本分支 → 未知帧静默忽略（无破坏无收益）；
+        // 置/释幂等（watchSlot 内部守卫）
+        if (msg.data?.suspend === true) watchSlot.release('suspend');
+        else if (msg.data?.suspend === false) watchSlot.hold('resume');
       } else if (msg.type === 'browser_live_stop') {
         doStop(String(msg.data?.reason ?? 'user_stop'));
       } else if (msg.type === 'browser_live_input') {
@@ -723,6 +803,9 @@ function startCloudClient() {
     ws.onclose = () => {
       sinks.clear();
       if (cloudConsumerHeld) { cloudConsumerHeld = false; removeConsumer(); }
+      // 观看槽随连接断开一并释放：重连后由后端 connected 对齐帧按当前观看态重建（R2）。
+      // 瞬断窗口内停止采集——帧本来也无法送达（sink 已清），省的是采集编码 CPU
+      watchSlot.release('runner_close');
       attempts += 1;
       if (attempts <= 3) {
         log(`runner ws closed, retry ${attempts}/3`);

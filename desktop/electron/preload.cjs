@@ -237,5 +237,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onInputRelay: (callback) => onIpc('browser-live-input-relay', callback),
     // CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer 发 browser_live_quality WS 帧
     onQualityRelay: (callback) => onIpc('browser-live-quality-relay', callback),
+    // 按需推流（方案 2026-11-28 §6.3/§6.4）：直播 Tab 观看边沿上报（主窗）；hub 聚合
+    //（Tab OR PiP）翻转后经 onWatchRelay 转请本 renderer 发 browser_live_watch WS 帧
+    watchSet: (sessionId, watch) => ipcRenderer.send('browser-live-watch-set', { sessionId, watch }),
+    onWatchRelay: (callback) => onIpc('browser-live-watch-relay', callback),
   },
 })
