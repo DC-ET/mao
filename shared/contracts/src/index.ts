@@ -97,6 +97,7 @@ export type {
   WsRunnerStopFrame,
   WsBrowserLiveStopFrame,
   WsBrowserLiveInputFrame,
+  WsBrowserLiveAbsentFrame,
   WsRunnerInputFrame,
 } from './ws';
 export type { SkillDepsKind, SkillDepsPhase, SkillDepsItem, SkillDepsStatusMap } from './skill-deps';

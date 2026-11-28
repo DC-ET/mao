@@ -362,6 +362,18 @@ export interface BrowserLiveStoppedData {
   cliSession?: string;
 }
 
+/**
+ * 后端 → 客户端（订阅校准负向帧）：该会话当前无直播。断线期间结束的直播（错过的
+ * stopped 广播）只能靠这帧清除客户端残留的 isLive（Web/安卓后台断连典型场景），
+ * 否则浏览器 chip 绿点与直播 Tab 永远停在「直播中」；从未直播的会话客户端按 no-op
+ * 处理（不动 stoppedReason，避免「等待 Agent 打开浏览器」占位被误标为已结束）。
+ */
+export interface WsBrowserLiveAbsentFrame {
+  type: 'browser_live_absent';
+  sessionId: number;
+  data: Record<string, never>;
+}
+
 /** 帧元数据（CDP screencastFrame.metadata 子集）：协作操作的坐标映射依据（方案 2026-11-27 §4）。 */
 export interface BrowserFrameMeta {
   /** 出帧页面的 target（协作输入回带，跨 cliSession 消歧） */

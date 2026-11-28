@@ -193,7 +193,8 @@
           title="点击查看浏览器直播 / 历史回放"
           @click="openBrowserLive"
         >
-          <span class="live-dot" aria-hidden="true"></span>浏览器
+          <!-- 圆点只在真直播中闪烁；仅回放可用（直播已结束）时置灰静止，不再误导「还在直播」 -->
+          <span class="live-dot" :class="{ idle: !browserLiveStore.hasAnyLive }" aria-hidden="true"></span>浏览器
         </button>
         <button type="button" class="side-task-btn" @click="openSideTask?.()">
           + 边路任务
@@ -1353,6 +1354,13 @@ async function handleNewTaskAgentChange(id: string | null) {
   border-radius: 50%;
   background: var(--el-color-success, #67c23a);
   animation: browser-live-pulse 1.6s ease-in-out infinite;
+}
+
+/* 无直播（chip 仅因「有历史回放」显示）：圆点置灰静止——直播结束后保持闪烁绿点会
+   误导用户以为浏览器还在线（2026-11-28 反馈） */
+.browser-live-chip .live-dot.idle {
+  background: var(--el-color-info, #909399);
+  animation: none;
 }
 
 @keyframes browser-live-pulse {

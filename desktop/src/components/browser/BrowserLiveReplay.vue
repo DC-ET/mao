@@ -17,7 +17,9 @@
           <button type="button" class="replay-item" @click="open(item)">
             <span class="item-title">
               {{ formatDateTime(item.startedAt) }}
-              <span v-if="item.endedAt == null" class="item-badge unsettled">未正常结束</span>
+              <!-- 未结算场次两态：会话正在直播 → 进行中；不在直播 → 崩溃/超时未结算才叫「未正常结束」 -->
+              <span v-if="isReplayOngoing(item)" class="item-badge ongoing">进行中</span>
+              <span v-else-if="item.endedAt == null" class="item-badge unsettled">未正常结束</span>
               <span v-if="item.truncated" class="item-badge truncated">已截断</span>
             </span>
             <span class="item-meta">{{ formatDuration(item.durationMs) }} · {{ item.frameCount }} 帧 · {{ formatBytes(item.approxBytes) }}</span>
@@ -86,6 +88,7 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { ReplayFrameMeta, ReplaySummary, ReplayTimeline } from '@mao/contracts'
 import { createBrowserReplayProvider, type BrowserReplayProvider } from '../../composables/browserReplayProvider'
+import { useBrowserLiveStore } from '../../stores/browserLive'
 import { matchInitialReplay } from '../../utils/browserReplayList'
 import { formatDateTime } from '../../utils/datetime'
 import { replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
@@ -101,6 +104,14 @@ const props = defineProps<{
 }>()
 
 const executionMode = inject<Ref<string>>('executionMode', ref('CLOUD'))
+const liveStore = useBrowserLiveStore()
+
+/** 未结算场次是否正在进行：该会话当前直播中（录制实时落盘）；否则才是崩溃/超时未结算。 */
+function isReplayOngoing(item: ReplaySummary): boolean {
+  return item.endedAt == null
+    && props.sessionId != null
+    && liveStore.sessions[String(props.sessionId)]?.isLive === true
+}
 const provider = computed<BrowserReplayProvider | null>(() => {
   if (props.sessionId == null) return null
   return createBrowserReplayProvider(executionMode.value)
@@ -477,6 +488,10 @@ onBeforeUnmount(() => {
 .item-badge.unsettled {
   background: #4a3a20;
   color: #d9a441;
+}
+.item-badge.ongoing {
+  background: rgba(103, 194, 58, 0.15);
+  color: #67c23a;
 }
 .item-badge.truncated {
   background: #45323a;

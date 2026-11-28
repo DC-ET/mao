@@ -107,6 +107,15 @@
         <!-- ghost cursor：帧率低时维持「跟手」感，真实光标隐藏（§7.1） -->
         <div v-if="collabActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
         <div v-if="collabActive && frameStale" class="frame-stale-hint">画面延迟较高</div>
+        <!-- 直播结束后定格帧上的显式回放引导：右下角常驻入口在移动端不显眼，
+             用户反馈「结束后找不到历史回放」（2026-11-28） -->
+        <div
+          v-if="variant === 'tab' && viewMode === 'live' && state && !state.isLive && state.stoppedReason && state.frame"
+          class="live-ended-banner"
+        >
+          <span>本场直播已结束</span>
+          <button type="button" class="ended-replay-btn" @click="enterReplay">查看历史回放</button>
+        </div>
         <div v-if="!state?.frame" class="live-placeholder">
           <template v-if="state?.stoppedReason">
             <p class="placeholder-main">直播已结束</p>
@@ -190,6 +199,7 @@ const STOP_REASON_TEXT: Record<string, string> = {
   user_stop: '已手动停止浏览器',
   timeout: '直播超时',
   runner_exit: '直播进程退出',
+  live_sync: '直播已结束',
 }
 const stopReasonText = computed(() => {
   const reason = state.value?.stoppedReason
@@ -690,6 +700,30 @@ onBeforeUnmount(() => {
   border: 1px solid #4a3a20;
   color: #d9a441;
   pointer-events: none;
+}
+.live-ended-banner {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  background: rgba(26, 26, 33, 0.92);
+  border: 1px solid #4a3a20;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #d9a441;
+  z-index: 2;
+}
+.ended-replay-btn {
+  border: none;
+  background: transparent;
+  color: #4da3ff;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0;
 }
 .live-placeholder {
   padding: 12px;

@@ -195,6 +195,30 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     expect(store.sessions['11'].startedControl).toBe(false)
   })
 
+  it('browser_live_absent（订阅校准负向帧）：清残留 isLive / 从未直播 no-op（2026-11-28）', () => {
+    const store = useBrowserLiveStore()
+    // 残留场景：断线期间直播结束（错过的 stopped），重连后收到 absent
+    store.ingest({ sessionId: 21, type: 'browser_live_started', data: { width: 800, height: 600 } })
+    store.ingest({ sessionId: 21, type: 'browser_frame', data: { seq: 1, jpeg: 'frozen' } })
+    store.replayAvailability['21'] = { available: false, checkedAt: Date.now() }
+    store.ingest({ sessionId: 21, type: 'browser_live_absent', data: {} })
+    expect(store.sessions['21'].isLive).toBe(false)
+    expect(store.sessions['21'].stoppedReason).toBe('live_sync')
+    expect(store.sessions['21'].frame).toBe('frozen') // 定格帧保留（上下文），由重放可用性重探驱动 chip
+    expect(store.replayAvailability['21'].checkedAt).toBe(0) // 置过期：结束后 chip 转回放入口
+
+    // 从未直播的会话：no-op——不动 stoppedReason，占位仍是「等待 Agent 打开浏览器…」
+    store.ingest({ sessionId: 22, type: 'browser_live_absent', data: {} })
+    expect(store.sessions['22'].isLive).toBe(false)
+    expect(store.sessions['22'].stoppedReason).toBeNull()
+
+    // 已正常结束（stopped 先到）再收 absent：isLive 已是 false，stoppedReason 不被覆盖
+    store.ingest({ sessionId: 23, type: 'browser_live_started', data: { width: 1, height: 1 } })
+    store.ingest({ sessionId: 23, type: 'browser_live_stopped', data: { reason: 'browser_exit' } })
+    store.ingest({ sessionId: 23, type: 'browser_live_absent', data: {} })
+    expect(store.sessions['23'].stoppedReason).toBe('browser_exit')
+  })
+
   it('新一场 started 重置 frameMeta / startedControl / inputUnsupported；replay 只按类型校准 control', () => {
     const store = useBrowserLiveStore()
     store.ingest({ sessionId: 12, type: 'browser_live_started', data: { width: 800, height: 600, control: true } })

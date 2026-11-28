@@ -226,6 +226,31 @@ test('browserLive hub: started（含 replay）不弹出画中画；手动 restor
   }
 })
 
+test('browserLive hub: browser_live_absent（重连校准负向帧）清残留 isLive 并扇出（2026-11-28）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-absent-'))
+  try {
+    const { runtime, ipc, mainWindowSends } = setupRuntime(runtimeDir)
+
+    // CLOUD 直播中（残留态），随后重连收到 absent：hub 清 isLive 且事件扇出给 renderer
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 88, type: 'browser_live_started', data: { width: 800, height: 600 } })
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 88, type: 'browser_live_absent', data: {} })
+
+    const snapshot = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshot.sessions['88'].isLive, false, '残留 isLive 应被负向帧清除')
+    assert.strictEqual(snapshot.sessions['88'].stoppedReason, 'live_sync')
+    const absentMain = mainWindowSends.find((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_live_absent')
+    assert.ok(absentMain, 'absent 事件应扇出给主窗 renderer（store ingest 消费）')
+
+    // 从未直播的会话收到 absent：hub 无状态可清，事件仍扇出（store 侧按 no-op 处理）
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 99, type: 'browser_live_absent', data: {} })
+    assert.strictEqual(mainWindowSends.filter((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_live_absent').length, 2)
+
+    runtime.shutdown()
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
 test('browserLive hub: LOCAL 协作输入 POST /input；CLOUD 转请 renderer；404 → unsupported、403 → 丢批', async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-input-'))
   const sidecar = await startFakeSidecar()

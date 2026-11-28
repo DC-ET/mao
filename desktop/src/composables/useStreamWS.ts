@@ -1664,9 +1664,11 @@ export function useStreamWS() {
 
       // 浏览器直播（方案 2026-11-20 v2 D10）：Electron 下帧回灌主进程枢纽（画中画 + Tab
       // 统一消费，renderer 不自吃避免双份）；Web 下直喂 store（Tab 观看自然可用）。
+      // browser_live_absent（订阅校准负向帧）：断线期间结束的直播靠它清除残留 isLive。
       case 'browser_live_started':
       case 'browser_frame':
-      case 'browser_live_stopped': {
+      case 'browser_live_stopped':
+      case 'browser_live_absent': {
         const payload = { sessionId: sessionId != null ? Number(sessionId) : null, type: msg.type, data }
         if (isElectronClient()) {
           ;(window as any).electronAPI?.browserLive?.relayEvent(payload)

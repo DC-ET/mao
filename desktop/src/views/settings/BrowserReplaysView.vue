@@ -113,7 +113,9 @@
                 <span class="badge" :class="row.executionMode === 'LOCAL' ? 'badge-local' : 'badge-cloud'">
                   {{ row.executionMode }}
                 </span>
-                <span v-if="row.endedAt == null" class="badge badge-warn">{{ REPLAY_BADGE_UNSETTLED }}</span>
+                <!-- 未结算场次两态：会话正在直播 → 进行中（绿）；不在直播 → 崩溃/超时未结算 -->
+                <span v-if="isReplayRowOngoing(row)" class="badge badge-ongoing">进行中</span>
+                <span v-else-if="row.endedAt == null" class="badge badge-warn">{{ REPLAY_BADGE_UNSETTLED }}</span>
                 <span v-if="row.truncated" class="badge badge-danger">{{ REPLAY_BADGE_TRUNCATED }}</span>
               </div>
               <div class="item-actions">
@@ -181,6 +183,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { getSession, listBrowserReplaysAll } from '../../api'
 import type { BrowserReplayListItem } from '@mao/contracts'
 import BrowserReplayPlayer from '../../components/browser/BrowserReplayPlayer.vue'
+import { useBrowserLiveStore } from '../../stores/browserLive'
 import { isElectronClient } from '../../utils/platform'
 import { formatDateTime } from '../../utils/datetime'
 import {
@@ -211,6 +214,13 @@ import {
 } from '../../utils/browserReplayList'
 
 const router = useRouter()
+const liveStore = useBrowserLiveStore()
+
+/** 未结算行是否正在进行：所属会话当前直播中（started/stopped 广播到用户全部连接，
+ *  store 对本人所有直播会话都有 isLive）；否则才是崩溃 / 超时未结算。 */
+function isReplayRowOngoing(row: BrowserReplayListItem): boolean {
+  return row.endedAt == null && liveStore.sessions[String(row.sessionId)]?.isLive === true
+}
 
 /** 云端一次拉取的上限（后端 size 上限 200）；超出只提示，不静默丢数据。 */
 const CLOUD_FETCH_SIZE = 200
@@ -599,6 +609,11 @@ onBeforeUnmount(() => {
 .badge-warn {
   background: rgba(245, 158, 11, 0.14);
   color: #d97706;
+}
+
+.badge-ongoing {
+  background: rgba(103, 194, 58, 0.14);
+  color: #67c23a;
 }
 
 .badge-danger {

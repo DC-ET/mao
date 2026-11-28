@@ -312,14 +312,68 @@ describe('StreamingWsHandler runner (browser live)', () => {
       }),
     }));
 
-    // stopped 之后不再重放：已结束的直播不能被刷新复活成「直播中」
+    // stopped 之后不再重放：已结束的直播不能被刷新复活成「直播中」；
+    // 改下发 browser_live_absent 负向同步帧（重连校准：清除断线期间错过的 stopped 残留）
     await handler.processTextMessage(runner, JSON.stringify({
       type: 'browser_live_stopped', data: { reason: 'browser_exit' },
     }));
     registry.sendToConnection.mockClear();
     await handler.processTextMessage(userSocket, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
     await flushMicrotasks();
-    expect(registry.sendToConnection).not.toHaveBeenCalled();
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
+    expect(registry.sendToConnection).toHaveBeenCalledWith(userSocket,
+      expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
+  });
+
+  it('subscribe 负向同步：无直播态 / 终态残留 / CLI 连接的 absent 矩阵（重连校准）', async () => {
+    // 从未有过直播：订阅也下发 absent（客户端对从未直播的会话按 no-op 处理）
+    const fresh = buildHandler();
+    fresh.registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const userSocket = runnerSocket('user-1');
+    await fresh.handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'auth', token: jwt.generateToken(7, 'alice'),
+    }));
+    await flushMicrotasks();
+    fresh.registry.sendToConnection.mockClear();
+    await fresh.handler.processTextMessage(userSocket, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
+    await flushMicrotasks();
+    expect(fresh.registry.sendToConnection).toHaveBeenCalledWith(userSocket,
+      expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
+
+    // 终态会话且直播态仍在（stopped 回执在途）：不重放也不发 absent——等 stopped 广播收敛
+    const terminal = buildHandler({ getSession: vi.fn(async () => session({ phase: 'COMPLETED' })) });
+    terminal.registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const terminalRunner = runnerSocket('r9');
+    await terminal.handler.processTextMessage(terminalRunner, JSON.stringify({
+      type: 'runner_auth', token: jwt.generateShellToken(7, 'alice'), sessionId: 11,
+    }));
+    await flushMicrotasks();
+    await terminal.handler.processTextMessage(terminalRunner, JSON.stringify({
+      type: 'browser_live_started', data: { width: 800, height: 600, pageUrl: 'https://example.com/' },
+    }));
+    const terminalUser = runnerSocket('user-9');
+    await terminal.handler.processTextMessage(terminalUser, JSON.stringify({
+      type: 'auth', token: jwt.generateToken(7, 'alice'),
+    }));
+    await flushMicrotasks();
+    terminal.registry.sendToConnection.mockClear();
+    await terminal.handler.processTextMessage(terminalUser, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
+    await flushMicrotasks();
+    expect(terminal.registry.sendToConnection).not.toHaveBeenCalled();
+
+    // CLI 等无直播界面的连接：不重放也不发 absent（与重放同口径）
+    const cli = buildHandler();
+    cli.registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    cli.registry.getClientType.mockReturnValue('cli');
+    const cliUser = runnerSocket('user-2');
+    await cli.handler.processTextMessage(cliUser, JSON.stringify({
+      type: 'auth', token: jwt.generateToken(7, 'alice'),
+    }));
+    await flushMicrotasks();
+    cli.registry.sendToConnection.mockClear();
+    await cli.handler.processTextMessage(cliUser, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
+    await flushMicrotasks();
+    expect(cli.registry.sendToConnection).not.toHaveBeenCalled();
   });
 
   it('frame 的空串 pageUrl / cliSession 也写入重放缓存', async () => {
@@ -391,14 +445,16 @@ describe('StreamingWsHandler runner (browser live)', () => {
       data: expect.objectContaining({ replay: true, pageUrl: 'https://example.com/' }),
     }));
 
-    // stopped 回执到达后才清理，后续订阅不再重放
+    // stopped 回执到达后才清理，后续订阅不再重放——改下发 absent 负向同步帧（重连校准）
     await handler.processTextMessage(runner, JSON.stringify({
       type: 'browser_live_stopped', data: { reason: 'session_end' },
     }));
     registry.sendToConnection.mockClear();
     await handler.processTextMessage(userSocket, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
     await flushMicrotasks();
-    expect(registry.sendToConnection).not.toHaveBeenCalled();
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
+    expect(registry.sendToConnection).toHaveBeenCalledWith(userSocket,
+      expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
   });
 
   it('subscribeReplaySkippedForTerminalSessionEvenIfStateLingers', async () => {

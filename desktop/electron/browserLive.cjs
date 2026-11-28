@@ -129,6 +129,14 @@ function createBrowserLiveRuntime({
       state.width = evt.data?.width ?? state.width
       state.height = evt.data?.height ?? state.height
       setActive(sessionId)
+    } else if (evt.type === 'browser_live_absent') {
+      // 订阅校准负向帧（重连）：服务器确认无直播——清除残留 isLive（断线期间错过的
+      // stopped 广播）；从未直播的会话是 no-op（不动 stoppedReason）
+      if (state.isLive) {
+        state.isLive = false
+        state.stoppedReason = 'live_sync'
+        state.startedControl = false
+      }
     } else if (evt.type === 'browser_live_stopped') {
       state.isLive = false
       state.stoppedReason = evt.data?.reason ?? 'unknown'

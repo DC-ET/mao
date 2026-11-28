@@ -128,6 +128,16 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         state.isLive = false
         state.stoppedReason = data?.reason ?? 'unknown'
         state.startedControl = false
+      } else if (msg.type === 'browser_live_absent') {
+        // 订阅校准负向帧：服务器确认该会话当前无直播——本地 isLive 是断线期间错过的
+        // stopped（Web/安卓后台断连典型）。从未直播的会话 no-op：不动 stoppedReason，
+        // 避免「等待 Agent 打开浏览器…」占位被误标为已结束
+        if (state.isLive) {
+          state.isLive = false
+          state.startedControl = false
+          if (!state.stoppedReason) state.stoppedReason = 'live_sync'
+          this.invalidateReplayAvailability(sessionId)
+        }
       }
       // 直播状态翻转 → 回放可用性缓存置过期（保留上次结果供 chip 平滑显示，
       // 组件侧 watch isLive 会立即重探，新一场结束后列表才会出现该场）

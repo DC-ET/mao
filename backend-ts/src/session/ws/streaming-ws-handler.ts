@@ -1057,10 +1057,8 @@ export class StreamingWsHandler {
     const s = await this.requireOwnedSession(userId, sessionId);
     if (!s) return;
     this.deps.registry.subscribe(userId, sessionId);
-    // 刷新 / 重连校准：直播中的 started 已发过，重放下才能恢复 chip / 画中画 / 停止按钮。
-    // 终态会话不重放：notifyRunnerStop 故意保留缓存等 stopped 回执，若回执晚到 / 丢失，
-    // 这里按相位兜底，避免已结束会话被刷新成「直播中」。
-    if (!this.isTerminalPhase(s.phase)) this.replayBrowserLiveState(session, sessionId);
+    // 刷新 / 重连校准（直播正向重放 + 无直播态负向同步）
+    this.calibrateBrowserLiveStateOnSubscribe(session, sessionId, s.phase);
     // 页面执行端绑定：embed 连接订阅 agent 会话后，该会话的页面工具请求只发往此连接。
     if (this.deps.registry.getClientType(session) === 'embed') {
       const previous = this.deps.registry.getEmbedSessionBinding(sessionId);
@@ -1126,13 +1124,31 @@ export class StreamingWsHandler {
    * 只发给本次订阅的连接，且只发给会展示直播的客户端类型（与 sidecar 帧同一白名单）；
    * 带 replay 标记，已持有直播态的客户端只校准元数据、不清当前帧。
    */
-  private replayBrowserLiveState(socket: WsSocket, sessionId: number): void {
-    const live = this.browserLiveStates.get(sessionId);
-    if (live == null) return;
+  /**
+   * 订阅时的直播状态校准：
+   * - 有直播态 → 重放 started（replay 标记，恢复 chip / 画中画 / 停止按钮；终态会话不
+   *   重放——notifyRunnerStop 保留缓存等 stopped 回执，Browser.close 在途时不能把收尾
+   *   中的会话重放成「直播中」）；
+   * - 无直播态 → 下发 browser_live_absent 负向同步帧：断线期间结束的直播（错过的
+   *   stopped 广播）只能靠这帧清除客户端残留的 isLive（Web/安卓后台断连典型场景），
+   *   否则浏览器 chip 绿点与直播 Tab 永远停在「直播中」。从未直播的会话客户端按
+   *   no-op 处理；旧客户端对未知事件类型自然忽略。
+   */
+  private calibrateBrowserLiveStateOnSubscribe(
+    socket: WsSocket,
+    sessionId: number,
+    phase: string | null | undefined,
+  ): void {
     const clientType = this.deps.registry.getClientType(socket);
     if (clientType == null || !BROWSER_LIVE_CLIENT_TYPES.has(clientType)) return;
-    this.deps.registry.sendToConnection(socket,
-      wsEvent('browser_live_started', sessionId, { ...live, replay: true }));
+    const live = this.browserLiveStates.get(sessionId);
+    if (live != null) {
+      if (this.isTerminalPhase(phase)) return;
+      this.deps.registry.sendToConnection(socket,
+        wsEvent('browser_live_started', sessionId, { ...live, replay: true }));
+      return;
+    }
+    this.deps.registry.sendToConnection(socket, wsEvent('browser_live_absent', sessionId, {}));
   }
 
   private handleUnsubscribe(session: WsSocket, userId: number, root: Record<string, unknown>): void {
