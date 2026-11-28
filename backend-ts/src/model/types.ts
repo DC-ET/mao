@@ -49,8 +49,18 @@ export interface ModelTestResult {
   error?: string | null;
   durationMs: number;
   audioTest?: boolean;
-  /** 文生图试生成：真实调用 /images/generations，成功只带回耗时，不回图片字节。 */
+  /** 文生图试生成：真实调用 /images/generations。 */
   imageTest?: boolean;
+  /** 实际发送的探针提示词，管理后台据此回显「试生成了什么」。 */
+  imagePrompt?: string | null;
+  /** 上游改写后的提示词（如 gpt-image 系返回 revised_prompt）。 */
+  imageRevisedPrompt?: string | null;
+  /** 生成图片 base64（不含 data: 前缀，与 audioData 同口径），仅供管理后台预览，不落盘。 */
+  imageData?: string | null;
+  imageMime?: string | null;
+  imageSizeBytes?: number | null;
+  /** 上游返回的出图尺寸，如 1024x1024；上游未回则为 null。 */
+  imageSize?: string | null;
   audioFormat?: string | null;
   audioData?: string | null;
   audioSizeBytes?: number | null;

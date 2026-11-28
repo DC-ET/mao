@@ -655,11 +655,13 @@ export class ModelService {
     startTime: number,
     actorUserId?: number | null,
   ): Promise<ModelTestResult> {
-    const fail = (error: string): ModelTestResult => ({
+    const fail = (error: string, promptSent = false): ModelTestResult => ({
       connectivity: false,
       imageTest: true,
       error,
       durationMs: Date.now() - startTime,
+      // 只在真的把请求发出去之后回显提示词：配置类早退（未配 base_url / model_id、取凭证失败）没有「生成用了什么」可言
+      ...(promptSent ? { imagePrompt: IMAGE_PROBE_PROMPT } : {}),
     });
     const cfg = imageApiConfigFromModel(model);
     if (!cfg.baseUrl) return fail('文生图模型未配置 base_url');
@@ -682,12 +684,19 @@ export class ModelService {
       });
       if (!result.images?.length) {
         await this.recordImageProbe(model, cfg.model, normalizeImageUsage(result.usage), false, '图片生成接口未返回图片', startTime, actorUserId);
-        return fail('试生成失败: 图片生成接口未返回图片');
+        return fail('试生成失败: 图片生成接口未返回图片', true);
       }
       await this.recordImageProbe(model, cfg.model, normalizeImageUsage(result.usage), true, null, startTime, actorUserId);
+      const image = result.images[0]!;
       return {
         connectivity: true,
         imageTest: true,
+        imagePrompt: IMAGE_PROBE_PROMPT,
+        imageRevisedPrompt: result.revisedPrompt ?? null,
+        imageData: image.bytes.toString('base64'),
+        imageMime: image.mime,
+        imageSizeBytes: image.bytes.length,
+        imageSize: result.size ?? null,
         durationMs: Date.now() - startTime,
       };
     } catch (e) {
@@ -697,7 +706,7 @@ export class ModelService {
           model, cfg.model, err.usage ?? null, false, err.message, startTime, actorUserId,
         );
       }
-      return fail(`试生成失败: ${err.message}`);
+      return fail(`试生成失败: ${err.message}`, upstreamAttempted);
     }
   }
 

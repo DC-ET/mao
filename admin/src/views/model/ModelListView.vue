@@ -205,7 +205,7 @@
             </div>
             <div v-if="testResult.connectivity && testResult.audioData" class="test-result-audio">
               <audio :src="audioSrc" controls class="test-result-audio__player" />
-              <div class="test-result-audio__meta">
+              <div class="test-result-meta">
                 <span v-if="testResult.audioFormat">格式：{{ testResult.audioFormat }}</span>
                 <span v-if="testResult.audioSizeBytes">大小：{{ formatBytes(testResult.audioSizeBytes) }}</span>
                 <span v-if="testResult.audioSampleRate">采样率：{{ testResult.audioSampleRate }} Hz</span>
@@ -216,8 +216,44 @@
           </div>
         </template>
 
-        <!-- 文本模型：连通性输出。文生图试生成不进这里，只留上方耗时与失败原因 -->
-        <template v-else-if="!testResult.imageTest">
+        <!-- 文生图：展示实际发送的探针提示词与生成结果（内联 base64 预览，点图放大） -->
+        <template v-else-if="testResult.imageTest">
+          <div v-if="testResult.imagePrompt || testResult.imageRevisedPrompt" class="test-result-section">
+            <div class="test-result-section__header">
+              <span class="test-result-section__title">提示词</span>
+            </div>
+            <div class="test-result-label">试生成提示词</div>
+            <pre class="test-result-output">{{ formatTestOutput(testResult.imagePrompt) }}</pre>
+            <div v-if="testResult.imageRevisedPrompt" class="test-result-revised-prompt">
+              上游改写：{{ testResult.imageRevisedPrompt }}
+            </div>
+          </div>
+          <div v-if="testResult.connectivity" class="test-result-section">
+            <div class="test-result-section__header">
+              <span class="test-result-section__title">生成结果</span>
+              <el-tag type="success" size="small">生成成功</el-tag>
+            </div>
+            <div v-if="imageSrc" class="test-result-image">
+              <el-image
+                :src="imageSrc"
+                :preview-src-list="[imageSrc]"
+                :initial-index="0"
+                fit="contain"
+                preview-teleported
+                class="test-result-image__preview"
+              />
+              <div class="test-result-meta">
+                <span v-if="testResult.imageMime">格式：{{ formatImageMime(testResult.imageMime) }}</span>
+                <span v-if="testResult.imageSizeBytes">大小：{{ formatBytes(testResult.imageSizeBytes) }}</span>
+                <span v-if="testResult.imageSize">尺寸：{{ testResult.imageSize }}</span>
+              </div>
+            </div>
+            <div v-else class="test-result-label">未返回图片数据</div>
+          </div>
+        </template>
+
+        <!-- 文本模型：连通性输出 -->
+        <template v-else>
           <div class="test-result-section">
             <div class="test-result-section__header">
               <span class="test-result-section__title">连通性</span>
@@ -458,6 +494,18 @@ const audioSrc = computed(() => {
   return `data:audio/${format};base64,${testResult.value.audioData}`
 })
 
+const imageSrc = computed(() => {
+  if (!testResult.value?.imageTest || !testResult.value.imageData) return ''
+  const mime = testResult.value.imageMime || 'image/png'
+  return `data:${mime};base64,${testResult.value.imageData}`
+})
+
+function formatImageMime(mime?: string | null) {
+  const value = (mime ?? '').trim()
+  if (!value) return '-'
+  return value.toLowerCase().startsWith('image/') ? value.slice(6).toUpperCase() : value
+}
+
 function formatBytes(bytes: number) {
   if (!bytes || bytes <= 0) return '-'
   if (bytes < 1024) return `${bytes} B`
@@ -690,12 +738,34 @@ onActivated(() => {
   height: 40px;
 }
 
-.test-result-audio__meta {
+.test-result-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+}
+
+.test-result-image {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.test-result-image__preview {
+  width: 100%;
+  height: 320px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+
+.test-result-revised-prompt {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .test-result-error {

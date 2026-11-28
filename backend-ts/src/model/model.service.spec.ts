@@ -505,6 +505,8 @@ describe('ModelService', () => {
         source: 'b64_json' as const,
         fileName: 'a.png',
       }],
+      size: '1024x1024',
+      revisedPrompt: 'a plain white square',
       usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
     }));
     const recorder = { record: vi.fn(async () => {}) };
@@ -544,6 +546,12 @@ describe('ModelService', () => {
     expect(result).toEqual({
       connectivity: true,
       imageTest: true,
+      imagePrompt: 'a white square',
+      imageRevisedPrompt: 'a plain white square',
+      imageData: Buffer.from('png').toString('base64'),
+      imageMime: 'image/png',
+      imageSizeBytes: 3,
+      imageSize: '1024x1024',
       durationMs: expect.any(Number),
     });
     expect(result).not.toHaveProperty('connectivityOutput');
@@ -578,6 +586,7 @@ describe('ModelService', () => {
     expect(llmClient.chat).not.toHaveBeenCalled();
     expect(result.connectivity).toBe(false);
     expect(result.imageTest).toBe(true);
+    expect(result.imagePrompt).toBe('a white square');
     expect(result.error).toBe('试生成失败: upstream rejected');
     expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({
       success: false,
