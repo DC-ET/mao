@@ -59,12 +59,38 @@ describe('browserLive store', () => {
     expect(store.hasAnyLive).toBe(true)
   })
 
-  it('最近活跃会话跟随帧事件', () => {
+  it('画面会话切换去抖：新会话需连续 3 帧接管；偶发/交替帧不翻转（2026-11-28）', () => {
     const store = useBrowserLiveStore()
+    // 首个画面会话直通建立（activeSessionId 为空时不去抖）
     store.ingest({ sessionId: 1, type: 'browser_frame', data: { seq: 1, jpeg: 'a' } })
+    expect(store.activeSessionId).toBe(1)
+    // 新会话单帧不接管：此前一帧即翻 activeSessionId，多会话并行直播时画面来回跳
     store.ingest({ sessionId: 2, type: 'browser_frame', data: { seq: 1, jpeg: 'b' } })
+    expect(store.activeSessionId).toBe(1)
+    expect(store.activeSession?.frame).toBe('a')
+    // 交替帧：候选被当前会话的帧反复重置，永远不接管
+    store.ingest({ sessionId: 1, type: 'browser_frame', data: { seq: 2, jpeg: 'a2' } })
+    store.ingest({ sessionId: 2, type: 'browser_frame', data: { seq: 2, jpeg: 'b2' } })
+    store.ingest({ sessionId: 1, type: 'browser_frame', data: { seq: 3, jpeg: 'a3' } })
+    expect(store.activeSessionId).toBe(1)
+    // 同一会话连续 3 帧 → 第 3 帧接管（活跃 = 持续产帧而非偶发一帧）
+    store.ingest({ sessionId: 2, type: 'browser_frame', data: { seq: 3, jpeg: 'b3' } })
+    expect(store.activeSessionId).toBe(1)
+    store.ingest({ sessionId: 2, type: 'browser_frame', data: { seq: 4, jpeg: 'b4' } })
+    expect(store.activeSessionId).toBe(1)
+    store.ingest({ sessionId: 2, type: 'browser_frame', data: { seq: 5, jpeg: 'b5' } })
     expect(store.activeSessionId).toBe(2)
-    expect(store.activeSession?.frame).toBe('b')
+    expect(store.activeSession?.frame).toBe('b5')
+    // started（新直播开场）不受去抖：立即切换并清候选
+    store.ingest({ sessionId: 3, type: 'browser_frame', data: { seq: 1, jpeg: 'c' } })
+    expect(store.activeSessionId).toBe(2)
+    store.ingest({ sessionId: 3, type: 'browser_live_started', data: { width: 800, height: 600 } })
+    expect(store.activeSessionId).toBe(3)
+    expect(store.livePendingSwitch).toBeNull()
+    // 接管后当前会话自身的帧不再受去抖影响（pending 已清）
+    store.ingest({ sessionId: 3, type: 'browser_frame', data: { seq: 2, jpeg: 'c2' } })
+    expect(store.activeSessionId).toBe(3)
+    expect(store.activeSession?.frame).toBe('c2')
   })
 
   it('订阅重放 started（replay）不清帧、不重置 seq，只校准元数据', () => {

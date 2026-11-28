@@ -19,6 +19,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSyn
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
 import { createInputApplier, createInputRateLimiter, frameIntervalFor } from './browser-live-input.mjs';
+import { createFocusTracker } from './browser-live-focus.mjs';
 
 // ---------- 参数 ----------
 function parseArgs(argv) {
@@ -184,13 +185,28 @@ function handleCdpEvent(cliSession, msg) {
     const { sessionId, targetInfo } = msg.params ?? {};
     if (targetInfo?.type !== 'page') return; // 只采页面（过滤 service_worker / browser 等）
     entry.pages.set(targetInfo.targetId, { sessionId, url: targetInfo.url ?? '', lastSent: 0, castOn: false });
-    syncScreencast(entry, targetInfo.targetId);
+    // 新开页（agent 弹窗 / 新 Tab）是活动信号：焦点跟随（2026-11-28——多页混流抢画面修复）
+    focus.mark(focusKey(cliSession, targetInfo.targetId));
+    syncAllScreencasts();
   } else if (msg.method === 'Target.targetInfoChanged') {
     const info = msg.params?.targetInfo;
-    if (info?.type === 'page' && entry.pages.has(info.targetId)) entry.pages.get(info.targetId).url = info.url ?? '';
+    if (info?.type === 'page' && entry.pages.has(info.targetId)) {
+      const page = entry.pages.get(info.targetId);
+      const nextUrl = info.url ?? '';
+      if (page.url !== nextUrl) {
+        // URL 变化 = agent 导航的活动信号：焦点跟随
+        page.url = nextUrl;
+        focus.mark(focusKey(cliSession, info.targetId));
+        syncAllScreencasts();
+      }
+    }
   } else if (msg.method === 'Target.detachedFromTarget') {
     const targetId = [...entry.pages.entries()].find(([, p]) => p.sessionId === msg.params?.sessionId)?.[0];
-    if (targetId) entry.pages.delete(targetId);
+    if (targetId) {
+      entry.pages.delete(targetId);
+      focus.remove(focusKey(cliSession, targetId));
+      syncAllScreencasts();
+    }
   } else if (msg.method === 'Page.screencastFrame') {
     const p = msg.params ?? {};
     // 注意两个 id 不同：msg.sessionId 是页面的扁平化 CDP 会话；p.sessionId 是 screencast
@@ -201,11 +217,16 @@ function handleCdpEvent(cliSession, msg) {
     const found = [...entry.pages.entries()].find(([, pg]) => pg.sessionId === flatSid);
     if (!found || p.data == null || p.data.length > MAX_FRAME_B64) return;
     const [targetId, page] = found;
+    // 焦点单流守卫：刚被降级的页在途帧不再外发（否则切换瞬间会闪一帧旧页面）
+    if (focus.current() !== focusKey(cliSession, targetId)) return;
     const now = Date.now();
     // 最近出帧页：协作输入的回退路由目标（§5.2）
     lastActiveFrame = { cliSession, targetId };
     // 定向提帧率（§5.3）：只提输入路由命中的页（page.lastInputAt 在注入处置位），
     // 其余页维持基础限速——后端限速按会话不分页，全员提率在多页并发下必超预算
+    // 注意保持旧签名调用 (page, now)：若改成 3 参 (page, 0, now)，对未升级的旧输入模块
+    // 会把 0 当 nowMs 恒判活跃；旧调用在新模块下按非法 level 回落 0 档、nowMs 缺省取
+    // 真实时钟——两版签名语义一致，勿「顺手」升参
     const interval = frameIntervalFor(page, now) ?? PAGE_MIN_INTERVAL_MS;
     if (now - page.lastSent < interval) return;
     page.lastSent = now;
@@ -265,7 +286,10 @@ function startPortWatcher() {
 function killBrowserEntry(cliSession, reason) {
   const entry = browsers.get(cliSession);
   if (!entry) return;
+  // 焦点表先清该浏览器全部页（焦点页被移除时 tracker 立即重选），再摘浏览器
+  for (const targetId of entry.pages.keys()) focus.remove(focusKey(cliSession, targetId));
   browsers.delete(cliSession);
+  syncAllScreencasts();
   try { entry.ws?.close(); } catch { /* ignore */ }
   try { rmSync(path.join(CDP_DIR, `${cliSession}.port`), { force: true }); } catch { /* ignore */ }
   if (reason) emitStopped(reason, cliSession);
@@ -292,19 +316,32 @@ function connectBrowserRetry(cliSession, port) {
   connectBrowser(cliSession, port);
 }
 
-// ---------- 采集开关：有消费者才推帧 ----------
+// ---------- 采集开关：焦点单流 + 有消费者才推帧 ----------
+/**
+ * 焦点页选举（2026-11-28）：auto-attach 会拿到浏览器内全部 page target，若全部开
+ * screencast，后台页（动画 / 轮询 / 广告）持续 repaint 会把画面从 Agent 正在操作的
+ * 页面上抢走、来回闪切。改为全局只有焦点页（最近被新开 / 导航 / 注入输入的页）推流，
+ * 其余页 stop——帧产生不算活动信号（动画无法与真实操作区分）。
+ */
+const focus = createFocusTracker();
+const focusKey = (cliSession, targetId) => `${cliSession}\t${targetId}`;
 let consumers = 0;
 function onConsumerCountChanged() {
   for (const [cliSession, entry] of browsers) {
     if (!entry.alive) continue;
-    for (const targetId of entry.pages.keys()) syncScreencast(entry, targetId);
+    for (const targetId of entry.pages.keys()) syncScreencast(cliSession, entry, targetId);
     log(`consumer=${consumers} cliSession=${cliSession} pages=${entry.pages.size}`);
   }
 }
-function syncScreencast(entry, targetId) {
+function syncAllScreencasts() {
+  for (const [cliSession, entry] of browsers) {
+    for (const targetId of entry.pages.keys()) syncScreencast(cliSession, entry, targetId);
+  }
+}
+function syncScreencast(cliSession, entry, targetId) {
   const page = entry.pages.get(targetId);
   if (!page) return;
-  const want = consumers > 0;
+  const want = consumers > 0 && focus.current() === focusKey(cliSession, targetId);
   if (want && !page.castOn) {
     page.castOn = true;
     cdpCall(entry, 'Page.startScreencast',
@@ -353,6 +390,8 @@ const applyInput = createInputApplier({
   cdpCall,
   rateLimiter: inputRateLimiter,
   log,
+  // 协作输入天然路由到焦点页（meta.targetId / lastActiveFrame 都来自焦点帧流），
+  // 无需额外焦点回调；客户端 stale meta 指向已降级页属瞬态，可接受
 });
 
 // ---------- 事件出口 ----------

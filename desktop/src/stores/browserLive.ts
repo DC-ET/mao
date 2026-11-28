@@ -44,6 +44,14 @@ function emptySession(): BrowserLiveSessionState {
   }
 }
 
+/**
+ * 直播画面会话切换去抖（2026-11-28）：新会话需连续 LIVE_SWITCH_FRAMES 帧才接管画面。
+ * 此前 activeSessionId 被每一帧翻转——多个会话并行直播（主线 + 边路任务）时，直播 Tab
+ * 在两套浏览器画面间来回跳；去抖后偶发帧不再把画面拽走，持续产帧（agent 正在操作）
+ * 的会话照常接管（「用户看到最近活跃的画面」语义收敛为活跃 = 持续操作而非偶发一帧）。
+ */
+const LIVE_SWITCH_FRAMES = 3
+
 /** Web 端停止通道注入点：useStreamWS 注册后，stopBrowser 走 WS 帧（Electron 仍走主进程 IPC）。 */
 let stopRequester: ((sessionId: number) => void) | null = null
 
@@ -60,6 +68,8 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     replayBrowse: { sessionId: null as number | null, seq: 0, consumedSeq: 0 },
     /** 会话 → LOCAL 旧 sidecar（POST /input 404）标记：协作入口转禁用态 + 升级提示（D6 降级） */
     inputUnsupported: {} as Record<string, boolean>,
+    /** 画面切换去抖（2026-11-28）：候选会话与连续帧计数，见 LIVE_SWITCH_FRAMES */
+    livePendingSwitch: null as { sessionId: number; frames: number } | null,
     /** 会话是否存在已结算回放（chip 显示条件）；30s 惰性缓存，直播开始/结束即失效 */
     replayAvailability: {} as Record<string, { available: boolean; checkedAt: number }>,
   }),
@@ -112,6 +122,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
           if (typeof data.control === 'boolean') state.startedControl = data.control
         }
         this.activeSessionId = sessionId
+        this.livePendingSwitch = null
       } else if (msg.type === 'browser_frame') {
         const data = msg.data as BrowserFrameData | undefined
         if (data?.seq != null && data.seq < state.lastSeq) return // 乱序直接丢
@@ -122,7 +133,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         // meta 帧级缺失沿用上一个（CDP metadata 可选，三级降级见 utils/browserLiveInput）
         if (data?.meta) state.frameMeta = data.meta
         state.lastFrameAt = Date.now()
-        this.activeSessionId = sessionId
+        this.trackLiveFrameSource(sessionId)
       } else if (msg.type === 'browser_live_stopped') {
         const data = msg.data as BrowserLiveStoppedData | undefined
         state.isLive = false
@@ -173,6 +184,27 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     /** Web 端注入停止通道（幂等，useStreamWS 调用一次）。 */
     setStopRequester(cb: (sessionId: number) => void) {
       stopRequester = cb
+    },
+    /**
+     * 画面会话切换去抖（2026-11-28）：新会话连续 LIVE_SWITCH_FRAMES 帧才接管 activeSessionId。
+     * 单帧 / 交替帧不再翻转画面；当前会话自己的帧直通。started（新直播开场）不受去抖。
+     */
+    trackLiveFrameSource(sessionId: number) {
+      if (this.activeSessionId == null || sessionId === this.activeSessionId) {
+        this.activeSessionId = sessionId
+        this.livePendingSwitch = null
+        return
+      }
+      const pending = this.livePendingSwitch
+      if (pending == null || pending.sessionId !== sessionId) {
+        this.livePendingSwitch = { sessionId, frames: 1 }
+        return
+      }
+      pending.frames += 1
+      if (pending.frames >= LIVE_SWITCH_FRAMES) {
+        this.activeSessionId = sessionId
+        this.livePendingSwitch = null
+      }
     },
     /** Web 端注入协作输入通道（幂等，useStreamWS 调用一次；方案 2026-11-27 §7.3）。 */
     setInputRequester(cb: (sessionId: number, data: BrowserInputBatch) => void) {

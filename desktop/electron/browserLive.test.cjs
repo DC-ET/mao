@@ -351,6 +351,45 @@ test('browserLive hub: LOCAL 会话终态 → 停 sidecar', async () => {
   }
 })
 
+test('browserLive hub: 画面会话切换去抖——新会话连续 3 帧才接管 active（2026-11-28）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-debounce-'))
+  try {
+    const { runtime, ipc, mainWindowSends } = setupRuntime(runtimeDir)
+
+    // 会话 22 开播（started 立即接管，不去抖）
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_live_started', data: { width: 800, height: 600 } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 22)
+
+    // 会话 11 单帧：不翻转（此前一帧即翻 active——CLOUD 多会话并行时 hub 直通 renderer，
+    // 画面来回跳的根因之一）
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 11, type: 'browser_frame', data: { seq: 1, jpeg: 'Zg==' } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 22)
+
+    // 交替帧：当前会话的帧清候选，新会话计数被反复重置，永不接管
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_frame', data: { seq: 2, jpeg: 'Zg==' } })
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 11, type: 'browser_frame', data: { seq: 2, jpeg: 'Zg==' } })
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_frame', data: { seq: 3, jpeg: 'Zg==' } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 22)
+
+    // 连续 3 帧 → 第 3 帧接管
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 11, type: 'browser_frame', data: { seq: 3, jpeg: 'Zg==' } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 22)
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 11, type: 'browser_frame', data: { seq: 4, jpeg: 'Zg==' } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 22)
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 11, type: 'browser_frame', data: { seq: 5, jpeg: 'Zg==' } })
+    assert.strictEqual(ipc.handlers['browser-live-get-state']().activeSessionId, 11)
+
+    // active 切换通知（onActiveSession 直通 renderer store）只在真正翻转时下发
+    const activeSends = mainWindowSends.filter((s) => s.channel === 'browser-live-active-session')
+    assert.strictEqual(activeSends[activeSends.length - 1].data.sessionId, 11)
+    assert.strictEqual(activeSends.length, 2, '只在 22→11 真正翻转时推送（22 建立 + 11 接管）')
+
+    runtime.shutdown()
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
 test('browserLive hub: LOCAL 第二场直播——停止后换新 sidecar 端口可重连（2026-11-22 回归）', async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-second-'))
   const sidecarA = await startFakeSidecar()

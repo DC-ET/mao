@@ -95,8 +95,37 @@ function createBrowserLiveRuntime({
   function setActive(sessionId) {
     if (activeSessionId !== sessionId) {
       activeSessionId = sessionId
+      pendingLiveSwitch = null
       sendToMainWindow('browser-live-active-session', { sessionId })
       pip?.send('browser-live-active-session', { sessionId })
+    }
+  }
+
+  /**
+   * 画面会话切换去抖（2026-11-28）：activeSessionId 此前被每一帧翻转——多个会话并行
+   * 直播（主线 + 边路）时直播 Tab 在两套画面间来回跳。新会话需连续 3 帧才接管；
+   * started（新直播开场）仍立即切换（dispatchEvent 的 started 分支直呼 setActive）。
+   * 与 renderer store 的 trackLiveFrameSource 同口径（Electron 下 hub 的 active 直通
+   * renderer store，两侧必须一致去抖，否则单侧仍会翻转）。
+   */
+  const LIVE_SWITCH_FRAMES = 3
+  let pendingLiveSwitch = null
+  function trackLiveFrameSource(sessionId) {
+    if (activeSessionId == null || sessionId === activeSessionId) {
+      // 当前会话自己的帧清候选（setActive 对同值是 no-op 不会清 pending，须显式置空——
+      // 否则交替帧仍可在 hub 侧累积接管，与 renderer store 口径不一致）
+      pendingLiveSwitch = null
+      setActive(sessionId)
+      return
+    }
+    if (pendingLiveSwitch == null || pendingLiveSwitch.sessionId !== sessionId) {
+      pendingLiveSwitch = { sessionId, frames: 1 }
+      return
+    }
+    pendingLiveSwitch.frames += 1
+    if (pendingLiveSwitch.frames >= LIVE_SWITCH_FRAMES) {
+      setActive(sessionId)
+      pendingLiveSwitch = null
     }
   }
 
@@ -128,7 +157,7 @@ function createBrowserLiveRuntime({
       state.cliSession = evt.data?.cliSession ?? state.cliSession
       state.width = evt.data?.width ?? state.width
       state.height = evt.data?.height ?? state.height
-      setActive(sessionId)
+      trackLiveFrameSource(sessionId)
     } else if (evt.type === 'browser_live_absent') {
       // 订阅校准负向帧（重连）：服务器确认无直播——清除残留 isLive（断线期间错过的
       // stopped 广播）；从未直播的会话是 no-op（不动 stoppedReason）
