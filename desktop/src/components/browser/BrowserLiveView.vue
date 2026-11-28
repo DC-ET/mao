@@ -106,7 +106,7 @@
         ></div>
         <!-- ghost cursor：帧率低时维持「跟手」感，真实光标隐藏（§7.1）；P1 rAF 插值平滑（§16.1） -->
         <div v-if="collabActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
-        <div v-if="collabActive && frameStale" class="frame-stale-hint">画面延迟较高</div>
+        <div v-if="frameStale && (collabActive || (variant === 'tab' && state?.isLive))" class="frame-stale-hint">画面延迟较高</div>
         <!-- 触摸反馈（§16.2）：touchStart 涟漪——远端画面有延迟，本地需要即时确认 -->
         <div
           v-if="ripple"
@@ -237,12 +237,18 @@ const stopReasonText = computed(() => {
 
 // 只画最新帧：图像异步加载完成即覆盖画布，乱序/旧帧由 store 侧丢弃
 let lastDrawnFrame: string | null = null
+let lastDrawnCanvas: HTMLCanvasElement | null = null
 let pendingImage: HTMLImageElement | null = null
 /** 当前显示 JPEG 的原始尺寸：协作坐标映射的降级 fallback（frame.width 历史上恒 0 不可用） */
 const lastImageSize = ref<{ width: number; height: number } | null>(null)
 function drawFrame(frame: string | null | undefined) {
-  if (!frame || frame === lastDrawnFrame || !canvasRef.value) return
+  if (!frame || !canvasRef.value) return
+  // 去重必须带 canvas 元素身份（审计 2026-11-28 问题 4）：canvas 随 viewMode v-if 销毁
+  // 重建，「同一帧补画」若只按字符串等值短路，退出回放回直播态就是纯黑屏（定格帧
+  // 正是进回放前画的那帧，lastDrawnFrame 相等、新 canvas 却是空白）
+  if (frame === lastDrawnFrame && canvasRef.value === lastDrawnCanvas) return
   lastDrawnFrame = frame
+  lastDrawnCanvas = canvasRef.value
   const img = new Image()
   pendingImage = img
   img.onload = () => {
@@ -618,8 +624,10 @@ function onSoftCompositionEnd(e: CompositionEvent) {
 function onOverlayKeyDown(e: KeyboardEvent) {
   if (!sender) return
   e.preventDefault()
-  if (e.key === 'Escape') { exitCollab(); return } // Esc = 退出协作（键盘逃逸口）
+  // IME 合成期的 Esc 是「取消候选/合成」的标准操作（审计问题 18）：判定须先于协作
+  // 逃逸口，否则拼音用户清空候选串会整段退出协作、丢掉合成内容
   if (composing || e.isComposing) return
+  if (e.key === 'Escape') { exitCollab(); return } // Esc = 退出协作（键盘逃逸口）
   const k = translateKeyEvent(e.key, e.code, e.keyCode, isMac)
   const ev: BrowserInputEvent = { type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode }
   const mods = modsOf(e)
@@ -662,6 +670,7 @@ function onOverlayFocus() {
 function onOverlayBlur() {
   setCollabKeys(false)
   releaseTouches() // 失焦即停止转发路径：触摸全量释放（防远端触点卡死）
+  sender?.releaseAllMouse() // 补 mouseReleased：按住拖拽时切窗口，pointerup 落在别处收不到
   sender?.releaseAllKeys() // + 补 keyUp 防卡键
 }
 
@@ -669,16 +678,27 @@ function onVisibilityChange() {
   if (document.hidden && collabActive.value) {
     setCollabKeys(false)
     releaseTouches()
+    sender?.releaseAllMouse()
     sender?.releaseAllKeys()
   }
 }
 
-// 协作失效路径：直播结束 / 切回放 / 切会话（sender 绑定创建时的 sid，画布却跟随
-// activeSessionId 每帧漂移——不退出会把输入注入到「用户正在看的另一场直播」，评审 P1-1）
-watch(() => [state.value?.isLive, viewMode.value, numericSessionId.value] as const, ([isLive, mode], prev) => {
-  if (!collabActive.value) return
-  if (isLive !== true || mode !== 'live' || prev[2] !== numericSessionId.value) exitCollab()
-})
+// 协作失效路径：直播结束 / 切回放 / 切会话 / 采集端不支持（sender 绑定创建时的 sid，
+// 画布却跟随 activeSessionId 每帧漂移——不退出会把输入注入到「用户正在看的另一场直播」，
+// 评审 P1-1）。unsupported 置位也退出（审计问题 25）：旧 sidecar 下 overlay 继续捕获
+// 输入只会全部被吞，只有 Esc 能逃——入口禁用不是运行态
+watch(
+  () => [
+    state.value?.isLive,
+    viewMode.value,
+    numericSessionId.value,
+    numericSessionId.value != null && store.inputUnsupported[String(numericSessionId.value)] === true,
+  ] as const,
+  ([isLive, mode, , unsupported], prev) => {
+    if (!collabActive.value) return
+    if (isLive !== true || mode !== 'live' || prev[2] !== numericSessionId.value || unsupported === true) exitCollab()
+  },
+)
 
 // 帧到达：刷新映射元数据（meta 帧级缺失沿用上一个，降级 fallback 用当前 JPEG 尺寸）；
 // 同时通知画质上报器中断拥塞连续计（断流 ≠ 拥塞：焦点切换 / 窗口隐藏也停帧，评审 P2-6）
@@ -687,13 +707,16 @@ watch(() => state.value?.frame, () => {
   qualityReporter?.noteFrame()
 })
 
-// 帧延迟提示（§7.1）+ 画质自适应心跳（§16.1）：控制开启后每秒评估帧龄
-watch(collabActive, (active) => {
-  if (active) {
+// 帧延迟提示（§7.1）+ 画质自适应心跳（§16.1）：协作开启或直播观看中每秒评估帧龄。
+// 非协作观看同样提示（审计问题 34）：安卓后台回前台 WS 半开时画面静默冻结、无任何
+// 提示——「假直播」比黑屏更误导。协作阈值 1.5s（跟手反馈敏感），纯观看放宽到 3s
+watch([collabActive, () => state.value?.isLive], ([active, isLive]) => {
+  if (active || isLive === true) {
+    if (staleTimer != null) return
     staleTimer = setInterval(() => {
       const frameAge = Date.now() - (state.value?.lastFrameAt ?? 0)
-      frameStale.value = frameAge > 1500
-      qualityReporter?.tick(frameAge)
+      frameStale.value = frameAge > (collabActive.value ? 1500 : 3000)
+      if (collabActive.value) qualityReporter?.tick(frameAge)
     }, 1000)
   } else if (staleTimer != null) {
     clearInterval(staleTimer)

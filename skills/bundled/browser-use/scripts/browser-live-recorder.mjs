@@ -37,6 +37,9 @@ const TMP_SUFFIX = `.tmp`;
  *   maxUrls?: number,           // manifest.urls 去重上限（防超长刷屏）
  *   log?: (...parts: unknown[]) => void,
  *   now?: () => number,         // 可注入时钟（测试用）
+ *   onActiveChange?: (active: boolean) => void,
+ *                               // 录制活跃态翻转回调（host 据此持有/释放 consumer 槽）：
+ *                               // onStarted 成功开录 → true；截断/写失败/结算 → false
  * }} opts
  */
 export function createRecorder({
@@ -48,10 +51,18 @@ export function createRecorder({
   maxUrls = 50,
   log = () => {},
   now = () => Date.now(),
+  onActiveChange = () => {},
 }) {
   /** 进行中场：{ dir, liveId, startedAt, lastRecTs, frameCount, approxBytes, urls, cliSessions, truncated } */
   let active = null;
   let disabled = !enabled;
+  let activeReported = false;
+
+  function reportActive(next) {
+    if (activeReported === next) return;
+    activeReported = next;
+    try { onActiveChange(next); } catch { /* 回调失败不影响录制 */ }
+  }
 
   const replayRoot = path.join(liveDir, 'replay');
 
@@ -125,6 +136,7 @@ export function createRecorder({
         if (!slot) {
           safeLog('no free liveId slot, recording disabled for this session');
           disabled = true;
+          reportActive(false);
           return;
         }
         mkdirSync(slot.dir, { recursive: true });
@@ -141,11 +153,13 @@ export function createRecorder({
           truncated: false,
         };
         writeManifest(active.dir, manifestSnapshot(active));
+        reportActive(true);
         safeLog(`recording session dir=${path.join('replay', active.liveId)}`);
       } catch (e) {
         // 目录不可写等初始化失败：本场不录（active 置空），帧照常直播
         safeLog('onStarted failed, skip this session', (e?.message ?? String(e)));
         active = null;
+        reportActive(false);
       }
     },
 
@@ -165,6 +179,7 @@ export function createRecorder({
           active.truncated = true;
           finalize(active, { endedAt: active.lastRecTs || ts });
           active = null;
+          reportActive(false);
           return;
         }
         const file = `f${seq}.jpg`;
@@ -182,6 +197,7 @@ export function createRecorder({
         safeLog(`frame write failed, stop recording session ${active.liveId}`, (e?.message ?? String(e)));
         finalize(active, { endedAt: active.lastRecTs || ts || now(), truncated: true });
         active = null;
+        reportActive(false);
       }
     },
 
@@ -190,6 +206,7 @@ export function createRecorder({
       if (disabled || !active) return;
       const state = active;
       active = null;
+      reportActive(false);
       finalize(state, { endedAt: state.lastRecTs || now() });
       safeLog(`session settled liveId=${state.liveId} frames=${state.frameCount} bytes=${state.approxBytes}`);
     },

@@ -135,7 +135,11 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
   const runtimeCleanup = new RuntimeCleanupScheduler(
     cfg.app.harness.runtimeDir,
     cfg.app.harness.cleanup,
-    (_userId: number, sessionId: number) => d.wsHandler.hasExecutionClaim(sessionId),
+    // 跨通道忙判定（审计 2026-11-28 问题 41）：IM 通道（飞书/钉钉/微信）触发的执行同样
+    // 会驱动浏览器直播录制，hasExecutionClaim 只覆盖 WS 在途执行——按它判定时，IM 执行
+    // 窗口内目录 mtime 老于 TTL 的录制场会被清理任务误删。handler 已公开
+    // hasCrossChannelBusy（WS + IM busy 并集），正是「定时任务 busy 判定」设计的口径
+    (_userId: number, sessionId: number) => d.wsHandler.hasCrossChannelBusy(sessionId),
     cfg.app.harness.skillViewsDir,
     // 清理时效后台化（V202）：每轮现读 system_setting，后台改值下一轮即生效
     async () => ({

@@ -54,7 +54,7 @@ export function registerBrowserReplayAdminRoutes(app: FastifyInstance, deps: Bro
     const sessionId = pathId(request, 'sessionId');
     const liveId = pathParam(request, 'liveId');
     const session = await requireCloudSession(sessionId);
-    const timeline = deps.replayService.timeline(session.userId, sessionId, liveId);
+    const timeline = await deps.replayService.timeline(session.userId, sessionId, liveId);
     if (timeline == null) {
       return reply.status(404).send();
     }
@@ -67,7 +67,7 @@ export function registerBrowserReplayAdminRoutes(app: FastifyInstance, deps: Bro
     const liveId = pathParam(request, 'liveId');
     const seq = seqParam(pathParam(request, 'seq'));
     const session = await requireCloudSession(sessionId);
-    const buffer = deps.replayService.frameBuffer(session.userId, sessionId, liveId, seq);
+    const buffer = await deps.replayService.frameBuffer(session.userId, sessionId, liveId, seq);
     if (buffer == null) {
       return reply.status(404).send();
     }

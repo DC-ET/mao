@@ -252,9 +252,14 @@ public class MainActivity extends BridgeActivity {
      */
     private void probeWebViewAlive(WebView webView) {
         if (probing || isFinishing() || isDestroyed() || webView == null) return;
-        // 页面仍在加载/重载中（progress<100）：跳过本次探测，避免弱网首屏被误判无响应；
-        // 冻结/卡死时 progress 保持 100，仍可正常触发 reload
-        if (webView.getProgress() < 100) return;
+        // 页面仍在加载/重载中（progress<100）：本轮跳过（弱网首屏不能误判无响应），
+        // 但必须重排下一轮探测（审计 2026-11-28 问题 32）——此前静默 return，前台内
+        // 再无任何探测；弱网整页 reload 期间回前台恰逢 progress<100 时，若页面随后
+        // 真冻结（progress 卡 99），要等用户再切一次前后台才有自愈机会
+        if (webView.getProgress() < 100) {
+            handler.postDelayed(() -> probeWebViewAlive(webView), RECOVERY_PROBE_DELAY_MS);
+            return;
+        }
         probing = true;
         final boolean[] appAlive = {false};
         try {

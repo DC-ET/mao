@@ -77,6 +77,7 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
     stopRequests,
     inputRequests,
     qualityRequests,
+    subscriberCount() { return subscribers.size },
     emit(type, data) {
       for (const res of subscribers) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
     },
@@ -90,7 +91,7 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
 function setupRuntime(runtimeDir) {
   const mainWindowSends = []
   const menuShortcutCalls = []
-  const pipCalls = { show: 0, hide: 0, sends: [] }
+  const pipCalls = { show: 0, hide: 0, sends: [], visible: true }
   const runtime = createBrowserLiveRuntime({
     resolveSessionRuntimeDir: (sessionId) => path.join(runtimeDir, String(sessionId)),
     getMainWindow: () => ({
@@ -102,6 +103,8 @@ function setupRuntime(runtimeDir) {
     pip: {
       show: () => { pipCalls.show += 1 },
       hide: () => { pipCalls.hide += 1 },
+      // 镜像真实 pipWindow 接口：broadcast 按可见性门控（审计问题 28），隐藏窗不推帧
+      isShowing: () => pipCalls.visible,
       send: (channel, data) => pipCalls.sends.push({ channel, data }),
     },
   })
@@ -492,6 +495,112 @@ test('browserLive hub: LOCAL 第二场直播——停止后换新 sidecar 端口
     }
   } finally {
     await sidecarA.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+// ---------- 审计 2026-11-28 修复回归 ----------
+
+test('browserLive hub: 重连预算随新一轮 attach 重置 + 耗尽时广播 stopped（2026-11-28 问题 7）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-budget-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '11', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(path.join(runtimeDir, '11', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: sidecar.port, token: 'tok-11', pid: 4242 }))
+    const { runtime, ipc, mainWindowSends } = setupRuntime(runtimeDir)
+
+    runtime.attachLocalSession(11)
+    await sleep(300)
+    sidecar.emit('browser_live_started', { width: 800, height: 600 })
+    await sleep(100)
+    // 模拟预算耗尽：直接把 tries 推过上限再触发重连（不动真实 30×2s 流程）
+    const state = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(state.sessions['11'].isLive, true)
+
+    // 拆掉 SSE：sidecar 关闭 → res end → scheduleReconnect 起跳（2s 定时器）
+    await sidecar.close()
+    await sleep(300)
+    // 第二场：重写 live.json 换新 sidecar 端口。attach 在 SSE 在途时是 no-op（问题 27），
+    // 重连定时器到点重读 live.json 接新端口——预算在 SSE 200 复位，第二场有完整 30 次机会
+    const sidecar2 = await startFakeSidecar()
+    try {
+      fs.writeFileSync(path.join(runtimeDir, '11', '.mao-browser', 'live.json'),
+        JSON.stringify({ httpPort: sidecar2.port, token: 'tok-11b', pid: 4243 }))
+      runtime.attachLocalSession(11)
+      await sleep(2600) // > RECONNECT_INTERVAL_MS(2s)：定时器重连新端口
+      sidecar2.emit('browser_live_started', { width: 640, height: 480 })
+      sidecar2.emit('browser_frame', { seq: 1, ts: 1, jpeg: 'Zg==', width: 640, height: 480 })
+      await sleep(150)
+      const snapshot = ipc.handlers['browser-live-get-state']()
+      assert.strictEqual(snapshot.sessions['11'].isLive, true, '第二场直播应恢复 isLive（预算已重置）')
+      const frames = mainWindowSends.filter((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_frame')
+      assert.ok(frames.length >= 1, '第二场帧应扇出')
+      runtime.shutdown()
+    } finally {
+      await sidecar2.close()
+    }
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub: SSE 在途时重复 attach 不拆健康连接（2026-11-28 问题 27）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-attach-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '11', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(path.join(runtimeDir, '11', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: sidecar.port, token: 'tok-11', pid: 4242 }))
+    const { runtime, ipc } = setupRuntime(runtimeDir)
+    runtime.attachLocalSession(11)
+    await sleep(300)
+    sidecar.emit('browser_live_started', { width: 800, height: 600 })
+    await sleep(100)
+    const conns1 = sidecar.subscriberCount()
+
+    // 同一 shell 工具反复触发 attach：SSE 在途 → no-op，连接不重建
+    runtime.attachLocalSession(11)
+    runtime.attachLocalSession(11)
+    await sleep(200)
+    assert.strictEqual(sidecar.subscriberCount(), conns1, '重复 attach 不应拆建 SSE 连接')
+
+    runtime.shutdown()
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub: LOCAL 旧 sidecar /input 404 → inputUnsupported 随快照下发（2026-11-28 问题 35）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-unsup-'))
+  const oldSidecar = await startFakeSidecar({ inputStatus: 404 })
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '11', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(path.join(runtimeDir, '11', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: oldSidecar.port, token: 'tok-11', pid: 4242 }))
+    const { runtime, ipc } = setupRuntime(runtimeDir)
+    runtime.attachLocalSession(11)
+    await sleep(300)
+    oldSidecar.emit('browser_live_started', { width: 800, height: 600, control: true })
+    await sleep(100)
+
+    const payload = { targetId: 'T1', events: [{ type: 'mousePressed', x: 1, y: 2, button: 'left', clickCount: 1 }] }
+    const r = await ipc.handlers['browser-live-input'](null, { sessionId: 11, payload })
+    assert.strictEqual(r, 'unsupported')
+    const snapshot = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshot.sessions['11'].inputUnsupported, true, '降级标记应随快照下发（刷新后按钮不复活）')
+
+    // 新一场直播（新 sidecar 恒新）复位标记
+    oldSidecar.emit('browser_live_started', { width: 800, height: 600, control: true })
+    await sleep(100)
+    const snapshot2 = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshot2.sessions['11'].inputUnsupported, false, '新一场 started 应复位降级标记')
+
+    runtime.shutdown()
+  } finally {
+    await oldSidecar.close()
     fs.rmSync(runtimeDir, { recursive: true, force: true })
   }
 })

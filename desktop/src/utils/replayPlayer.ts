@@ -12,16 +12,25 @@ export function replayBars(frames: ReplayFrameMeta[]): Array<{ seq: number; x: n
   if (frames.length === 0) return []
   const t0 = frames[0].ts
   const span = Math.max(1, frames[frames.length - 1].ts - t0)
-  return frames.map((frame, i) => {
+  // 像素桶聚合（审计 2026-11-28 问题 22）：bar 宽 3px，逐帧 1:1 映射在小时长场次
+  // （30min@10fps ≈ 1.8 万帧）产生上万个 DOM 节点。按 4px 桶合并同桶帧（不透明度取
+  // 块内最大，稀疏缝隙的视觉信号不丢失），初始渲染 O(桶数) 而非 O(帧数)，视觉无损
+  const BUCKET_PX = 4
+  const buckets = new Map<number, { seq: number; x: number; h: number; opacity: number }>()
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i]
     const gap = i + 1 < frames.length ? frames[i + 1].ts - frame.ts : span / Math.max(1, frames.length)
     const opacity = gap <= 1000 ? 1 : Math.max(0.15, 1 - Math.log10(gap / 1000) / 2)
-    return {
-      seq: frame.seq,
-      x: Math.min(TIMELINE_VIEW_WIDTH - 4, ((frame.ts - t0) / span) * (TIMELINE_VIEW_WIDTH - 4)),
-      h: 26,
-      opacity: Number(opacity.toFixed(2)),
+    const x = Math.min(TIMELINE_VIEW_WIDTH - 4, ((frame.ts - t0) / span) * (TIMELINE_VIEW_WIDTH - 4))
+    const bucket = Math.floor(x / BUCKET_PX)
+    const existing = buckets.get(bucket)
+    if (existing) {
+      if (opacity > existing.opacity) existing.opacity = Number(opacity.toFixed(2))
+    } else {
+      buckets.set(bucket, { seq: frame.seq, x, h: 26, opacity: Number(opacity.toFixed(2)) })
     }
-  })
+  }
+  return [...buckets.values()].sort((a, b) => a.x - b.x)
 }
 
 /** 时间轴点击 / 拖拽（0..1 比例）→ 命中 ts <= 目标时间的最后一帧索引。 */

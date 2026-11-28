@@ -201,6 +201,31 @@ describe('BrowserInputSender（D12 批量发送器）', () => {
     expect(sent[1].events).toHaveLength(8)
   })
 
+  it('releaseAllMouse：为按压中的鼠标键补发 mouseReleased（审计问题 5，blur 卡拖拽）', () => {
+    const sender = mkSender()
+    sender.push({ type: 'mousePressed', x: 10, y: 20, button: 'left', clickCount: 1 })
+    sender.push({ type: 'mousePressed', x: 30, y: 40, button: 'right', clickCount: 1 })
+    sender.push({ type: 'mouseReleased', x: 15, y: 25, button: 'left', clickCount: 1 }) // left 已释放
+    sender.flush()
+    expect(sent).toHaveLength(1)
+    sender.releaseAllMouse()
+    expect(sent).toHaveLength(2)
+    const releases = sent[1].events.filter((e) => e.type === 'mouseReleased')
+    expect(releases).toEqual([{ type: 'mouseReleased', x: 30, y: 40, button: 'right', clickCount: 1 }])
+    // 重复调用：登记已清，空转
+    sender.releaseAllMouse()
+    expect(sent).toHaveLength(2)
+  })
+
+  it('stop：同时补发未释放的鼠标键（审计问题 5 全路径口径）', () => {
+    const sender = mkSender()
+    sender.push({ type: 'mousePressed', x: 5, y: 6, button: 'middle', clickCount: 1 })
+    sender.flush()
+    sender.stop()
+    const releases = sent.flatMap((b) => b.events).filter((e) => e.type === 'mouseReleased')
+    expect(releases).toEqual([{ type: 'mouseReleased', x: 5, y: 6, button: 'middle', clickCount: 1 }])
+  })
+
   it('releaseAllKeys：为已按下按键补发 keyUp 并冲刷（blur / 停止全路径防卡键）', () => {
     const sender = mkSender()
     sender.push({ type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 })

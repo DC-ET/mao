@@ -26,6 +26,30 @@ describe('replayBars（时间轴密度带几何）', () => {
     expect(replayBars([])).toEqual([])
     expect(replayBars(framesOf(0))).toHaveLength(1)
   })
+
+  it('像素桶聚合（审计问题 22）：同 4px 桶合并、不透明度取块内最大、桶数有上限', () => {
+    // 18000 帧（30min@10fps）均匀铺满 996px：每桶 ~72 帧 → 桶数 ≤ 250 而非 18000
+    const many = framesOf(...Array.from({ length: 1800 }, (_, i) => i * 1000))
+    const bars = replayBars(many)
+    expect(bars.length).toBeLessThanOrEqual(250)
+    expect(bars.length).toBeGreaterThan(100)
+    // x 递增（按桶起始帧位置）
+    for (let i = 1; i < bars.length; i++) expect(bars[i].x).toBeGreaterThan(bars[i - 1].x)
+    // 同桶合并取最大不透明度：密集段（gap=1000 → opacity 1）不会被子帧稀释
+    expect(bars.every((b) => b.opacity === 1)).toBe(true)
+  })
+
+  it('桶聚合保留稀疏缝隙信号：缝隙起点帧所在桶明显更透明', () => {
+    // 0/1s 两帧 + 60/61s 两帧：缝隙（1s→60s）的信号挂在 ts=1000 帧所在桶——
+    // 该桶只有它自己（x≈16px），不与密集帧同桶，低不透明度得以保留
+    const frames = framesOf(0, 1000, 60_000, 61_000)
+    const bars = replayBars(frames)
+    expect(bars.length).toBe(4) // 4 帧各落一个 4px 桶（时间跨度大）
+    expect(bars[0].opacity).toBe(1) // 0→1s 密集
+    expect(bars[1].opacity).toBeLessThan(0.6) // 1s→60s 长静止
+    expect(bars[1].opacity).toBeGreaterThanOrEqual(0.15)
+    expect(bars[2].opacity).toBe(1) // 60→61s 密集
+  })
 })
 
 describe('replayIndexForRatio（点击/拖拽定位）', () => {

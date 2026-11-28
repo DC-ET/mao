@@ -4,13 +4,14 @@
 
 <script setup lang="ts">
 import { onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { dismissSplash, dismissSplashAfterPaint } from './utils/splash'
 import { useAppStatusIndicators } from './composables/useParallelStatus'
 import { useBrowserLiveStore } from './stores/browserLive'
 import { isElectronClient } from './utils/platform'
 
 const router = useRouter()
+const route = useRoute()
 // 多会话并行可见性（批次 29 提案 5）：浏览器标题态 + Electron 等待审批任务栏闪烁
 useAppStatusIndicators()
 
@@ -20,7 +21,15 @@ useAppStatusIndicators()
 const browserLiveStore = useBrowserLiveStore()
 browserLiveStore.bindMainProcess()
 if (isElectronClient()) {
-  ;(window as any).electronAPI?.browserLive?.onExpand?.((payload: { sessionId: number | null }) => {
+  ;(window as any).electronAPI?.browserLive?.onExpand?.(async (payload: { sessionId: number | null }) => {
+    // 不在目标会话的任务页（如在设置页）时先路由过去（审计 2026-11-28 问题 29）：
+    // 监听挂在 TaskView 上、随路由共存亡——直接派发无人接，PiP 收起了、Tab 没开、
+    // 直播入口凭空丢失。等新 TaskView 挂载完成再派发开 Tab 事件
+    const target = payload?.sessionId
+    if (target != null && route.path !== `/tasks/${target}`) {
+      await router.push(`/tasks/${target}`)
+      await nextTick()
+    }
     window.dispatchEvent(new CustomEvent('browser-live-expand', { detail: payload }))
   })
 }

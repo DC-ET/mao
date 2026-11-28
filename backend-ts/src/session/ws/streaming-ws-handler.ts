@@ -671,8 +671,9 @@ export class StreamingWsHandler {
   }
 
   async handleTextMessage(session: WsSocket, payload: string): Promise<void> {
-    // 鉴权窗口内到达的帧先排队：auth 的账号校验是异步查库，并发处理会让紧随其后的
-    // subscribe 看到「尚未 register」的连接而被 1003 关闭（见 authInFlight 注释）。
+    // 鉴权窗口内到达的帧先排队：auth / runner_auth 的校验是异步查库，并发处理会让
+    // 紧随其后的帧被判为未认证连接而 1003 关闭（见 authInFlight 注释；runner 侧为
+    // 审计 2026-11-28 问题 36——随仓库发布的 sidecar 等回执规避了窗口，协议本身无保护）。
     if (this.authInFlight.has(session)) {
       const queued = this.pendingInbound.get(session) ?? [];
       queued.push(payload);
@@ -680,14 +681,14 @@ export class StreamingWsHandler {
       return;
     }
     const type = peekFrameType(payload);
-    if (type === 'auth') {
+    if (type === 'auth' || type === 'runner_auth') {
       this.authInFlight.add(session);
       try {
         await this.processTextMessage(session, payload);
       } finally {
         this.authInFlight.delete(session);
       }
-      // auth 处理结束（注册成功或连接被关闭）后按到达顺序冲刷排队帧；
+      // 握手处理结束（注册成功或连接被关闭）后按到达顺序冲刷排队帧；
       // 连接已关闭时后续帧会在 processTextMessage 的鉴权检查处早退。
       const queued = this.pendingInbound.get(session);
       this.pendingInbound.delete(session);
@@ -714,7 +715,9 @@ export class StreamingWsHandler {
     // 未注册连接仅接受 auth 帧；其余消息 fail fast 关闭，防止无凭据占用连接。
     const userId = this.deps.registry.getUserId(session);
     if (userId == null && type === 'runner_auth') {
-      this.handleRunnerAuth(session, root);
+      // await 贯穿异步校验（审计问题 36）：handleTextMessage 的 authInFlight 窗口
+      // 依赖本调用返回即「握手落定」，期间到达的帧在窗口内排队，不再被误杀
+      await this.handleRunnerAuth(session, root);
       return;
     }
     if (userId == null && this.runnerBindings.has(session.id)) {
@@ -809,7 +812,7 @@ export class StreamingWsHandler {
       case 'retry_execution': await this.handleRetryExecution(session, userId, root); break;
       case 'compact_now': await this.handleCompactNow(userId, root); break;
       case 'browser_live_stop': await this.handleBrowserLiveStop(userId, root); break;
-      case 'browser_live_input': await this.handleBrowserLiveInput(userId, root); break;
+      case 'browser_live_input': this.enqueueBrowserLiveInput(session, userId, root); break;
       case 'browser_live_quality': await this.handleBrowserLiveQuality(userId, root); break;
       case 'ping': this.deps.registry.send(userId, wsEvent('pong', null, {})); break;
       default: break;
@@ -821,8 +824,10 @@ export class StreamingWsHandler {
   /**
    * runner_auth 握手：只接受 shell JWT（MAO_TOKEN，access token 不能伪装 runner），
    * 校验会话属主与 CLOUD 模式。成功绑定后会话至多一条 runner 连接，新连踢旧。
+   * async 化（审计 2026-11-28 问题 36）：调用方 await 贯穿异步校验，handleTextMessage
+   * 的 authInFlight 窗口才能把握手期间到达的帧排队而非误判未认证关闭。
    */
-  private handleRunnerAuth(session: WsSocket, root: Record<string, unknown>): void {
+  private async handleRunnerAuth(session: WsSocket, root: Record<string, unknown>): Promise<void> {
     const token = typeof root.token === 'string' ? root.token : '';
     const rawSessionId = root.sessionId;
     const sessionId = typeof rawSessionId === 'number' ? rawSessionId : Number(rawSessionId);
@@ -842,7 +847,7 @@ export class StreamingWsHandler {
       reject('Runner token must be a shell token');
       return;
     }
-    void (async () => {
+    try {
       const owned = await this.deps.sessionService.getSession(sessionId);
       if (!owned || owned.userId == null || owned.userId !== metadata.userId) {
         reject('Runner session not owned');
@@ -860,10 +865,10 @@ export class StreamingWsHandler {
       this.runnerSessions.set(sessionId, session);
       this.runnerBindings.set(session.id, { sessionId, userId: metadata.userId });
       this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true }));
-    })().catch((e) => {
+    } catch (e) {
       console.error(`runner_auth failed for session ${sessionId}`, e);
       reject('Runner auth error');
-    });
+    }
   }
 
   /** runner 入站直播事件：帧走 per-session 限速后转发属主（electron/browser，安卓不收）。 */
@@ -935,6 +940,19 @@ export class StreamingWsHandler {
    * → 转发 runner（与 handleBrowserLiveStop 同一转发范式）。输入丢了就丢了（交互语义容忍），
    * 全程静默：不回错、不写日志、不审计（R3：按键可能含密码；REST 审计拦截器本就不覆盖 WS）。
    */
+  /** 协作输入按连接 FIFO（审计 2026-11-28 问题 3）：批内 keyDown/keyUp 有按压配对语义，
+   * 冷属主缓存时 isBrowserLiveOwner 的异步查库会让后到批并发推进——连接池内查询完成
+   * 顺序无保证，keyUp 先于 keyDown 转发会让远端按压永不释放（卡键）。只串行化本类型：
+   * cancel 等帧依赖插队打断在途 handler，不能全连接串行。WeakMap 随连接 GC，无泄漏面。 */
+  private readonly liveInputQueues = new WeakMap<WsSocket, Promise<void>>();
+  private enqueueBrowserLiveInput(session: WsSocket, userId: number, root: Record<string, unknown>): void {
+    const prev = this.liveInputQueues.get(session) ?? Promise.resolve();
+    const task = prev.then(() => this.handleBrowserLiveInput(userId, root)).catch(() => {
+      /* 与单帧处理同口径静默；链上出错不得断链 */
+    });
+    this.liveInputQueues.set(session, task);
+  }
+
   private async handleBrowserLiveInput(userId: number, root: Record<string, unknown>): Promise<void> {
     const sessionId = this.getLong(root, 'sessionId');
     if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) return;
@@ -981,11 +999,15 @@ export class StreamingWsHandler {
     // 不能无限打库（评审 P2-4）；超限静默丢弃，等下一个令牌窗口
     if (!this.browserInputOwnerLookupLimiter.allow(String(userId))) return false;
     let session: Session | null = null;
+    let lookupFailed = false;
     try {
       session = await this.deps.sessionService.getSession(sessionId);
     } catch {
-      session = null;
+      // 瞬态查询失败（审计 2026-11-28 问题 39）：不能与「查到且非属主」归一缓存——
+      // 负缓存会把正当用户的输入静默黑洞整整 60s。直接丢本批，下一批重查
+      lookupFailed = true;
     }
+    if (lookupFailed) return false;
     const ok = session != null && session.userId === userId;
     if (this.browserInputOwnerCache.size >= StreamingWsHandler.BROWSER_INPUT_OWNER_CACHE_MAX) {
       this.browserInputOwnerCache.clear();

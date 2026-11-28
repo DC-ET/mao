@@ -84,12 +84,25 @@ export const useAuthStore = defineStore('auth', () => {
     clearAllClosedSideTasks()
     const { clearAllPersistedActiveTabs } = await import('../utils/center-active-tab')
     clearAllPersistedActiveTabs()
+    // 浏览器直播状态同样按用户残留（审计 2026-11-28 问题 6）：sessions 里的定格帧
+    // base64 是上一账号的浏览器画面（隐私），换号后 chip 因残留 isLive 误报绿点、
+    // replayAvailability 按 sessionId 碰撞误报。$reset 回到初始态（模块级通道注入点
+    // 不受影响，事件回调仍指向同一 store 实例）。动态引入：browserLive store 依赖
+    // browserReplayProvider → api，静态引入与 api → auth 形成模块环（同 useTerminal）
+    const { useBrowserLiveStore } = await import('./browserLive')
+    const browserLiveStore = useBrowserLiveStore()
+    browserLiveStore.$reset()
   }
 
   async function applyLogin(data: LoginResponse) {
     token.value = data.accessToken
     user.value = data.user
     await setTokens(data.accessToken, data.refreshToken)
+    // 重登不刷新页面：登出时 $reset 清空了浏览器直播状态，枢纽里可能仍有进行中的
+    // 直播（同账号或同机另一账号的会话）——重灌快照恢复 isLive/chip（审查 🟡2）；
+    // 非 Electron（无 getState）内部直接返回。动态引入同上避免模块环
+    const { useBrowserLiveStore } = await import('./browserLive')
+    void useBrowserLiveStore().syncFromSnapshot()
     // 登录响应不含 permissions/isAdmin，进入应用前补拉完整档案（权限门禁依赖它）。
     // 失败不阻断登录：router 守卫会再补拉，缺 permissions 时按钮按不可用渲染
     await fetchUserInfo().catch(() => {})

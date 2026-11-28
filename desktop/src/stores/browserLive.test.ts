@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBrowserLiveStore } from './browserLive'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserInputBatch } from '@mao/contracts'
+import type { BrowserInputBatch, ReplaySummary } from '@mao/contracts'
 
 vi.mock('../composables/browserReplayProvider', () => ({ createBrowserReplayProvider: vi.fn() }))
 
@@ -186,13 +186,14 @@ describe('browserLive store', () => {
     expect(requested).toEqual([7, 4, 7])
   })
 
-  it('bindMainProcess 在非 Electron 下是空操作且可重复调用', () => {
+  it('bindMainProcess 在非 Electron 下是空操作且可重复调用；syncFromSnapshot 同样安全', async () => {
     const store = useBrowserLiveStore()
     expect(() => {
       store.bindMainProcess()
       store.bindMainProcess()
     }).not.toThrow()
-    expect(store.ipcBound).toBe(false)
+    // 幂等守卫已改模块级标记（$reset 不复位，杜绝二次注册双份 ingest），state 不再有 ipcBound
+    await expect(store.syncFromSnapshot()).resolves.toBeUndefined()
   })
 })
 
@@ -371,5 +372,25 @@ describe('browserLive store 回放入口（V202）', () => {
     await store.ensureReplayAvailability(51, 'CLOUD')
     expect(listFn).toHaveBeenCalledTimes(2)
     expect(store.replayAvailability['51'].available).toBe(true)
+  })
+
+  it('在途探测完成不覆盖 invalidate 的过期标记（审计问题 24：chip 30s 旧状态）', async () => {
+    const store = useBrowserLiveStore()
+    // 探测在途（list 挂起）→ ingest stopped 触发 invalidate（checkedAt=0）→ 探测完成
+    let resolveList: (v: ReplaySummary[]) => void = () => {}
+    const listFn = vi.fn((): Promise<ReplaySummary[]> => new Promise((resolve) => { resolveList = resolve }))
+    vi.mocked(createBrowserReplayProvider).mockReturnValue({ list: listFn, timeline: async () => null, frame: async () => null })
+    const probing = store.ensureReplayAvailability(61, 'CLOUD')
+    await Promise.resolve() // 占位写入
+    expect(store.replayAvailability['61'].checkedAt).toBeGreaterThan(0)
+
+    store.ingest({ sessionId: 61, type: 'browser_live_stopped', data: { reason: 'user_stop' } })
+    expect(store.replayAvailability['61']).toEqual({ available: false, checkedAt: 0 })
+
+    resolveList([{ liveId: 'L1', startedAt: 1, endedAt: 2, frameCount: 1, durationMs: 1, approxBytes: 0, truncated: false }])
+    await probing
+    // 修复前：回写 checkedAt=now 把过期标记覆盖掉，30s 内的下次探测直接 return
+    // 修复后：只更新 available、保留 checkedAt=0，下一次探测穿透
+    expect(store.replayAvailability['61']).toEqual({ available: true, checkedAt: 0 })
   })
 })

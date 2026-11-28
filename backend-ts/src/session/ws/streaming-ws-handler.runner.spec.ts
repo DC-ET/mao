@@ -52,9 +52,10 @@ function buildHandler(overrides: {
 }
 
 async function flushMicrotasks(): Promise<void> {
-  // 只冲微任务队列：不碰 setImmediate——fake timers（限速用例）会把它打桩挂起
-  await Promise.resolve();
-  await Promise.resolve();
+  // 只冲微任务队列：不碰 setImmediate——fake timers（限速用例）会把它打桩挂起。
+  // browser_live_input 走按连接 FIFO（审计 2026-11-28 问题 3），多批排队时微任务
+  // 链深 ~ 每批 3-4 跳，固定两跳不够——循环排空（上限 100 跳，链深远低于此）
+  for (let i = 0; i < 100; i++) await Promise.resolve();
 }
 
 describe('StreamingWsHandler runner (browser live)', () => {
@@ -891,5 +892,110 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     }
     await flushMicrotasks();
     expect(registry.sendToConnection).toHaveBeenCalledTimes(1, '非法触摸批静默丢弃');
+  });
+});
+
+// ---------- 审计 2026-11-28 修复回归 ----------
+
+describe('StreamingWsHandler 协作输入保序与鉴权窗口（审计 2026-11-28）', () => {
+  // 外层 describe 的 jwt 是 beforeEach 里的 let，作用域不达此处——自建同参实例
+  const jwt = new JwtService('runner-spec-secret', 3_600_000, 86_400_000, 7_200_000);
+
+  it('输入批按连接 FIFO：并发推进时批 2 查库不抢跑、转发保持到达序（问题 3，keyDown/keyUp 卡键）', async () => {
+    // 查库用手动 deferred：runner_auth 一查 + 批 1 一查（批 2 按队排在批 1 后面，
+    // 修复前它会并发开查、还可能先完成——keyUp 先于 keyDown 转发，远端按压卡死）
+    const deferred: Array<(s: Session) => void> = [];
+    const getSession = vi.fn(() => new Promise<Session>((resolve) => { deferred.push(resolve); }));
+    const { handler, registry } = buildHandler({ getSession });
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const runner = runnerSocket('r1');
+
+    const runnerAuthP = handler.processTextMessage(runner, JSON.stringify({
+      type: 'runner_auth', token: jwt.generateShellToken(7, 'alice'), sessionId: 11,
+    }));
+    await flushMicrotasks();
+    deferred[0](session()); // runner_auth 查库完成（绑定 runner）
+    await runnerAuthP;
+
+    const userSocket = runnerSocket('user-1');
+    await handler.processTextMessage(userSocket, JSON.stringify({ type: 'auth', token: jwt.generateToken(7, 'alice') }));
+    await flushMicrotasks();
+    registry.sendToConnection.mockClear();
+
+    const keyDown = JSON.stringify({ type: 'browser_live_input', sessionId: 11, data: { targetId: 'T1', events: [{ type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }] } });
+    const keyUp = JSON.stringify({ type: 'browser_live_input', sessionId: 11, data: { targetId: 'T1', events: [{ type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }] } });
+    // 两批都并发推进（与 attach 层 void 调用同构），互不 await
+    void handler.processTextMessage(userSocket, keyDown);
+    void handler.processTextMessage(userSocket, keyUp);
+    await flushMicrotasks();
+
+    // FIFO 生效的直接证据：批 2 在队里，查库未开始（修复前这里 deferred.length === 3）
+    expect(deferred.length).toBe(2);
+
+    deferred[1](session()); // 批 1 查库完成：转发 keyDown；批 2 开跑（属主缓存命中）
+    await flushMicrotasks();
+
+    const calls = registry.sendToConnection.mock.calls.filter((c) => (c[1] as { type?: string }).type === 'browser_live_input');
+    expect(calls.length).toBe(2);
+    const types = calls.map((c) => (c[1] as { data?: { events?: Array<{ type: string }> } }).data?.events?.[0]?.type);
+    expect(types).toEqual(['keyDown', 'keyUp']);
+  });
+
+  it('runner_auth 异步校验窗口内到达的帧排队而非误杀（问题 36）', async () => {
+    // handleTextMessage 全链路：runner_auth 未完成绑定时 browser_live_started 到达，
+    // 修复前走「Not authenticated」closeConnection，修复后排队、绑定后按序处理
+    let resolveSession: ((s: Session) => void) | null = null;
+    const getSession = vi.fn(() => new Promise<Session>((resolve) => { resolveSession = resolve; }));
+    const { handler, registry } = buildHandler({ getSession });
+    const runner = runnerSocket('r1');
+
+    const authTask = handler.handleTextMessage(runner, JSON.stringify({
+      type: 'runner_auth', token: jwt.generateShellToken(7, 'alice'), sessionId: 11,
+    }));
+    const startedTask = handler.handleTextMessage(runner, JSON.stringify({
+      type: 'browser_live_started', sessionId: 11, data: { width: 800, height: 600, pageUrl: 'https://a.com', cliSession: 'default' },
+    }));
+    await flushMicrotasks();
+    // 校验在途：帧已排队，连接未被误杀
+    expect(registry.closeConnection).not.toHaveBeenCalledWith(runner, 'Not authenticated');
+    resolveSession?.(session());
+    await Promise.all([authTask, startedTask]);
+    await flushMicrotasks();
+
+    // started 帧被正常处理（广播给属主客户端），而不是被丢弃
+    expect(registry.sendToClientTypes).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'browser_live_started', sessionId: 11 }), expect.anything());
+    expect(registry.closeConnection).not.toHaveBeenCalledWith(runner, 'Not authenticated');
+  });
+
+  it('属主查库瞬态失败不写负缓存：下一批重试即恢复（问题 39，60s 黑洞）', async () => {
+    // 调用序列：runner_auth（成功）→ 批 1 查库抛错（瞬态 DB 抖动）→ 批 2 查库成功
+    let calls = 0;
+    const getSession = vi.fn(async () => {
+      calls += 1;
+      if (calls === 2) throw new Error('db down');
+      return session();
+    });
+    const { handler, registry } = buildHandler({ getSession });
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const runner = runnerSocket('r1');
+    await handler.processTextMessage(runner, JSON.stringify({
+      type: 'runner_auth', token: jwt.generateShellToken(7, 'alice'), sessionId: 11,
+    }));
+    await flushMicrotasks();
+    const userSocket = runnerSocket('user-1');
+    await handler.processTextMessage(userSocket, JSON.stringify({ type: 'auth', token: jwt.generateToken(7, 'alice') }));
+    await flushMicrotasks();
+    registry.sendToConnection.mockClear();
+
+    const batch = JSON.stringify({ type: 'browser_live_input', sessionId: 11, data: { targetId: 'T1', events: [{ type: 'mouseMoved', x: 1, y: 1 }] } });
+    // 第一批：查库抛错被丢弃（不写缓存——修复前会把「非属主」钉进 60s TTL）
+    await handler.processTextMessage(userSocket, batch);
+    await flushMicrotasks();
+    expect(registry.sendToConnection).not.toHaveBeenCalled();
+
+    // 第二批：瞬态失败未被固化，查库成功后正常转发
+    await handler.processTextMessage(userSocket, batch);
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, expect.objectContaining({ type: 'browser_live_input' }));
   });
 });

@@ -8,13 +8,19 @@
         {{ props.sessionId == null ? '尚未进入会话' : '当前端无法读取回放数据（LOCAL 会话仅在执行设备上可回看）' }}
       </div>
       <div v-else-if="loading" class="replay-hint">加载回放列表…</div>
+      <!-- 失败态独立分支（审计问题 17）：此前 listFailed 只用于抑制误报，网络失败渲染成
+           「暂无历史回放」+「让管理员开开关」引导——开关明明开着，纯误导 -->
+      <div v-else-if="listFailed" class="replay-hint">
+        回放列表加载失败
+        <button type="button" class="retry-btn" @click="loadList">重试</button>
+      </div>
       <template v-else-if="summaries.length === 0">
         <p class="replay-empty">暂无历史回放</p>
         <p class="replay-empty-sub">管理员开启「系统设置 → 浏览器直播 → 启用操作录制」后，此后的浏览器操作会自动录制</p>
       </template>
       <ul v-else class="replay-items">
         <li v-for="item in summaries" :key="item.liveId">
-          <button type="button" class="replay-item" @click="open(item)">
+          <button type="button" class="replay-item" @click="openFromList(item)">
             <span class="item-title">
               {{ formatDateTime(item.startedAt) }}
               <!-- 未结算场次两态：会话正在直播 → 进行中；不在直播 → 崩溃/超时未结算才叫「未正常结束」 -->
@@ -35,7 +41,10 @@
         <div v-if="frameMissing" class="replay-hint overlay">该帧数据不可用（可能已被清理）</div>
       </div>
       <div class="timeline-wrap">
+        <!-- v-memo：bars 在播放期间是稳定引用，跳过逐 tick 的 O(N) 子树 diff（审计问题 22）；
+             播放头是独立元素（原「高亮当前 bar」的 fill 依赖会把标量变化放大成全量重渲） -->
         <svg
+          v-memo="[bars]"
           class="replay-timeline"
           :viewBox="`0 0 1000 28`"
           preserveAspectRatio="none"
@@ -51,10 +60,11 @@
             :y="28 - bar.h"
             width="3"
             :height="bar.h"
-            :fill="bar.seq === (frames[currentIdx]?.seq ?? -1) ? '#4da3ff' : '#3a6ea5'"
+            fill="#3a6ea5"
             :fill-opacity="bar.opacity"
           />
         </svg>
+        <div v-if="playheadPct >= 0" class="replay-playhead" :style="{ left: `${playheadPct}%` }"></div>
         <div v-if="tooltip" class="timeline-tooltip" :style="{ left: `${tooltip.x}%` }">
           {{ tooltip.text }}
         </div>
@@ -85,6 +95,7 @@
  * 时间轴密度带 / 定位 / 推进的几何与逻辑抽在 utils/replayPlayer（纯函数，可单测）。
  */
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { Ref } from 'vue'
 import type { ReplayFrameMeta, ReplaySummary, ReplayTimeline } from '@mao/contracts'
 import { createBrowserReplayProvider, type BrowserReplayProvider } from '../../composables/browserReplayProvider'
@@ -128,7 +139,9 @@ const autoOpenMissed = ref(false)
 /** 列表加载失败：失败态由 provider / 列表提示承载，不谎称「场次不存在」 */
 const listFailed = ref(false)
 
+let listSeq = 0
 async function loadList() {
+  const seq = ++listSeq
   listFailed.value = false
   if (!provider.value || props.sessionId == null) {
     summaries.value = []
@@ -136,12 +149,17 @@ async function loadList() {
   }
   loading.value = true
   try {
-    summaries.value = await provider.value.list(props.sessionId)
+    const list = await provider.value.list(props.sessionId)
+    // 请求序号守卫（审计问题 17）：sessionId/provider 快速切换时旧响应后落地会冲掉新结果
+    //（同仓 BrowserReplaysView 有 loadSeq 口径，此处对齐）
+    if (seq !== listSeq) return
+    summaries.value = list
   } catch {
+    if (seq !== listSeq) return
     summaries.value = []
     listFailed.value = true
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
   await maybeAutoOpen()
 }
@@ -190,6 +208,13 @@ let tickTimer: ReturnType<typeof setInterval> | null = null
 /** 期望绘制的帧索引：图像异步加载完成时若期望已变则丢弃（与直播 pendingImage 单飞同纪律） */
 let drawTarget = -1
 let pendingImage: HTMLImageElement | null = null
+
+// 直播结束（true→false）重拉列表（审计问题 20）：「进行中」徽标的场此时已结算，
+// endedAt / frameCount 需要刷新——不重拉的话徽标直接翻成「未正常结束」（崩溃/超时
+// 语义）误导用户，新结算出的时长 / 帧数也全是旧值
+watch(() => props.sessionId != null && liveStore.sessions[String(props.sessionId)]?.isLive === true, (now, prev) => {
+  if (prev === true && now === false) void loadList()
+})
 
 // 场次列表装配 watch——刻意放在播放器状态声明之后：immediate 首跑同步调
 // backToList()，其赋值涉及 currentIdx / frameCache / drawTarget / pendingImage 等
@@ -320,10 +345,28 @@ function cycleSpeed() {
 
 /** 时间轴密度带（几何在 utils/replayPlayer，可单测）。 */
 const bars = computed(() => replayBars(frames.value))
+/** 播放头（审计问题 22）：独立元素替代「高亮当前 bar」的 fill 依赖——后者把一个标量
+ * 的变化放大为 O(N) 全量重渲。x 与 bar 几何同式（ts 比例），-1 = 无可显示位置 */
+const playheadPct = computed(() => {
+  const list = frames.value
+  if (list.length === 0) return -1
+  const cur = Math.max(0, Math.min(list.length - 1, currentIdx.value))
+  const span = Math.max(1, list[list.length - 1].ts - list[0].ts)
+  return (Math.min(99.6, ((list[cur].ts - list[0].ts) / span) * 99.6))
+})
 
 // ---------- 时间轴交互：点击 / 拖拽定位 + hover 时间点 / pageUrl ----------
 const tooltip = ref<{ x: number; text: string } | null>(null)
 let dragging = false
+let dragWasPlaying = false
+
+/** 恢复推进（拖拽结束 / capture 丢失恢复）：与 togglePlay 的播放分支同参但不回绕到 0。 */
+function resumePlayback() {
+  if (playing.value) return
+  playing.value = true
+  lastTickAt = Date.now()
+  tickTimer = setInterval(tick, 120)
+}
 
 function timelineRatio(e: PointerEvent | MouseEvent): number {
   const rect = (e.currentTarget as Element).getBoundingClientRect()
@@ -333,13 +376,28 @@ function timelineRatio(e: PointerEvent | MouseEvent): number {
 function onTimelinePointerDown(e: PointerEvent) {
   if (frames.value.length === 0) return
   dragging = true
+  // 拖拽期间暂停推进（审计问题 19）：tick 每 120ms 前进 playheadTs，按住不动播放头
+  // 持续漂走，松手定位失准；wasPlaying 在松手时恢复
+  dragWasPlaying = playing.value
+  pause()
   ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
-  seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+  seekLocal(replayIndexForRatio(frames.value, timelineRatio(e)))
+}
+
+/** 拖拽中的轻量定位：只更新索引与播放头，不触发 drawAt / 预取（审计问题 23）。 */
+function seekLocal(idx: number) {
+  if (frames.value.length === 0) return
+  const target = Math.max(0, Math.min(frames.value.length - 1, idx))
+  currentIdx.value = target
+  playheadTs = frames.value[target].ts
 }
 
 function onTimelinePointerMove(e: PointerEvent) {
   if (dragging && frames.value.length > 0) {
-    seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+    // 拖拽中不发请求（审计问题 23）：每个经过的位置都 seek→drawAt+预取 4 帧，
+    // 扫过 200 个位置 = 数百个整帧 JPEG 请求（且不取消），慢网拖死真正要播的帧、
+    // frameCache 被中段帧挤出。松手才拉一次
+    seekLocal(replayIndexForRatio(frames.value, timelineRatio(e)))
   }
   // hover 提示：时间点 + pageUrl（§5.2 时间轴承诺）
   const list = frames.value
@@ -354,12 +412,23 @@ function onTimelinePointerMove(e: PointerEvent) {
 }
 
 function onTimelinePointerUp(e: PointerEvent) {
+  if (dragging) {
+    // 松手才拉帧：此时索引已定，seek（含 drawAt + 预取）一次到位
+    seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+    if (dragWasPlaying) resumePlayback()
+  }
   dragging = false
+  dragWasPlaying = false
   ;(e.currentTarget as Element).releasePointerCapture?.(e.pointerId)
 }
 
 function onTimelineLeave() {
-  dragging = false
+  if (dragging) {
+    // capture 丢失兜底（指针离开窗口）：恢复播放态，避免静默停在暂停
+    if (dragWasPlaying) resumePlayback()
+    dragging = false
+    dragWasPlaying = false
+  }
   tooltip.value = null
 }
 
@@ -369,6 +438,13 @@ const timeLabel = computed(() => {
   const cur = Math.max(0, currentIdx.value)
   return `${replayClock(list[cur].ts - list[0].ts)} / ${replayClock(list[list.length - 1].ts - list[0].ts)}`
 })
+
+/** 列表行点击（审计问题 21）：open 失败此前完全静默——无 loading / toast / 行内错误，
+ * 用户以为点了没反应。自动打开路径有 autoOpenMissed 提示兜底，手动路径在这里补。 */
+async function openFromList(item: ReplaySummary) {
+  const ok = await open(item)
+  if (!ok) ElMessage.error('回放场次数据加载失败')
+}
 
 /** 打开单场回放：拉取失败 / 空时间轴保持列表态，返回 false（调用方按需提示）。 */
 async function open(item: ReplaySummary): Promise<boolean> {
@@ -526,6 +602,14 @@ onBeforeUnmount(() => {
   background: #16161c;
   cursor: pointer;
   touch-action: none;
+}
+.replay-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #4da3ff;
+  pointer-events: none;
 }
 .timeline-tooltip {
   position: absolute;

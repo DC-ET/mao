@@ -45,14 +45,14 @@ export function registerBrowserReplayRoutes(app: FastifyInstance, deps: BrowserR
     const userId = requireUserId(request);
     const sessionId = pathId(request, 'sid');
     await requireSessionOwner(userId, sessionId);
-    return sendOk(reply, deps.replayService.listReplays(userId, sessionId));
+    return sendOk(reply, await deps.replayService.listReplays(userId, sessionId));
   });
 
   app.get('/v1/sessions/:sid/browser-live/replays/:liveId/timeline', async (request, reply: FastifyReply) => {
     const userId = requireUserId(request);
     const sessionId = pathId(request, 'sid');
     await requireSessionOwner(userId, sessionId);
-    const timeline = deps.replayService.timeline(userId, sessionId, pathParam(request, 'liveId'));
+    const timeline = await deps.replayService.timeline(userId, sessionId, pathParam(request, 'liveId'));
     if (timeline == null) {
       return reply.status(404).send();
     }
@@ -63,7 +63,7 @@ export function registerBrowserReplayRoutes(app: FastifyInstance, deps: BrowserR
     const userId = requireUserId(request);
     const sessionId = pathId(request, 'sid');
     await requireSessionOwner(userId, sessionId);
-    const buffer = deps.replayService.frameBuffer(userId, sessionId, pathParam(request, 'liveId'), seqParam(request));
+    const buffer = await deps.replayService.frameBuffer(userId, sessionId, pathParam(request, 'liveId'), seqParam(request));
     if (buffer == null) {
       return reply.status(404).send();
     }

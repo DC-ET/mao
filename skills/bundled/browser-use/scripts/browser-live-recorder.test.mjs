@@ -168,3 +168,38 @@ test('enabled=false：所有入口 no-op', () => {
   rec.onStopped();
   assert.equal(existsSync(path.join(liveDir, 'replay')), false);
 });
+
+// ---------- onActiveChange：consumer 槽位随真实录制态翻转（审计 2026-11-28 问题 14） ----------
+test('onActiveChange：开录置 true；截断 / 结算 / 写失败置 false；重复翻转不重复回调', () => {
+  const liveDir = tmpLiveDir();
+  const events = [];
+  const rec = createRecorder({
+    liveDir, sessionId: '42', minIntervalMs: 0, maxBytes: 20, log: () => {},
+    onActiveChange: (active) => events.push(active),
+  });
+  // 初始未录制 → 无回调（host 侧启动即持有的槽位由自己管理，disabled/未开录不翻转）
+  rec.onStarted({ ts: 1000 });
+  assert.deepEqual(events, [true], '开录翻转一次');
+  // 首帧 approxBytes=0 绕过截断闸（已知边角）：先落一帧小额使累计 >0，再触发截断
+  rec.onFrame(frame(1, 1000)); // JPEG_A ≈16 bytes < 20，正常落盘
+  rec.onFrame(frame(2, 1100, Buffer.alloc(30).toString('base64'))); // 16+30 > 20 → 截断
+  assert.deepEqual(events, [true, false], '截断停录释放槽位');
+  rec.onFrame(frame(2, 1100));
+  assert.deepEqual(events, [true, false], '截断后帧 no-op 不再翻转');
+  // 新一场重新开录：true → 结算 → false
+  rec.onStarted({ ts: 5000 });
+  rec.onStopped();
+  assert.deepEqual(events, [true, false, true, false], '新一场重占槽位并随结算释放');
+});
+
+test('onActiveChange：零帧场 started 后立即 stopped，槽位翻转成对', () => {
+  const liveDir = tmpLiveDir();
+  const events = [];
+  const rec = createRecorder({
+    liveDir, sessionId: '42', minIntervalMs: 0, log: () => {},
+    onActiveChange: (active) => events.push(active),
+  });
+  rec.onStarted({ ts: 1000 });
+  rec.onStopped();
+  assert.deepEqual(events, [true, false], '零帧场也成对翻转');
+});

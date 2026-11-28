@@ -44,3 +44,18 @@ describe('WsRateLimiter', () => {
     expect(limiter.allow('b', t)).toBe(true);
   });
 });
+
+describe('WsRateLimiter 容量护栏（审计 2026-11-28 问题 40）', () => {
+  it('桶数量超上限（1024）时整清：distinct key 无界增长不成立', () => {
+    const limiter = new WsRateLimiter(60, 180);
+    const t = 1_000_000;
+    for (let i = 0; i < 1024; i++) {
+      expect(limiter.allow(`key-${i}`, t)).toBe(true);
+    }
+    // 第 1025 个新 key 触发整清（口径同属主缓存 1024 整清：长期空闲 key 本就满桶，
+    // 整清只损失一次令牌补充，无公平性问题）
+    expect(limiter.allow('new-key', t)).toBe(true);
+    // 旧 key 仍在（整清后重新建桶即满令牌）
+    expect(limiter.allow('key-0', t + 1)).toBe(true);
+  });
+});

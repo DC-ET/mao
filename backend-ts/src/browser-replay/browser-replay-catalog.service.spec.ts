@@ -204,7 +204,7 @@ describe('BrowserReplayCatalogService（跨会话回放列表聚合，方案 202
     expect(result.records.some((r) => r.sessionId === 301)).toBe(false);
   });
 
-  it('30s 结果缓存命中；refresh=1 绕过读写', async () => {
+  it('30s 结果缓存命中；refresh=1 重扫并回写缓存（刷新对后续读生效）', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-cache-'));
     seed(root);
     const { service, getSessionsByIds } = harness(root);
@@ -214,6 +214,10 @@ describe('BrowserReplayCatalogService（跨会话回放列表聚合，方案 202
     expect(getSessionsByIds).toHaveBeenCalledTimes(1); // 第二次命中缓存，未重新扫描
 
     await service.listForUser(OWNER, WINDOW, 1, 20, true);
+    expect(getSessionsByIds).toHaveBeenCalledTimes(2);
+    // refresh 也回写（审计 2026-11-28 问题 37）：刷新后的普通读必须吃到新结果
+    // ——此前 refresh 只跳过读取不回写，翻页回来 / 别的标签页仍吃 30s 内的旧缓存
+    await service.listForUser(OWNER, WINDOW, 1, 20);
     expect(getSessionsByIds).toHaveBeenCalledTimes(2);
 
     // 不同分页是不同缓存 key

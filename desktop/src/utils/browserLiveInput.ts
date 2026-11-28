@@ -185,6 +185,10 @@ export class BrowserInputSender {
   private lastMoveAdmitAt = Number.NEGATIVE_INFINITY
   private recentMoveTimes: number[] = []
   private pressedKeys = new Map<string, { key: string; code: string; windowsVirtualKeyCode: number }>()
+  /** 按压中的鼠标键（审计 2026-11-28 问题 5）：blur 只在本窗口派发——按住拖拽时切窗口，
+   * pointerup 落在别处永远收不到，远端 Chrome 持续处于按住状态。与 pressedKeys 同纪律，
+   * 停止转发全路径补 mouseReleased。 */
+  private pressedButtons = new Map<'left' | 'right' | 'middle', { x: number; y: number; clickCount: number }>()
   private targetId: string | null = null
   private fallbackDevice: { width: number; height: number } | null = null
   private meta: BrowserFrameMeta | null = null
@@ -244,6 +248,10 @@ export class BrowserInputSender {
       this.pressedKeys.set(event.code, { key: event.key, code: event.code, windowsVirtualKeyCode: event.windowsVirtualKeyCode })
     } else if (event.type === 'keyUp') {
       this.pressedKeys.delete(event.code)
+    } else if (event.type === 'mousePressed') {
+      this.pressedButtons.set(event.button, { x: event.x, y: event.y, clickCount: event.clickCount })
+    } else if (event.type === 'mouseReleased') {
+      this.pressedButtons.delete(event.button)
     }
     this.queue.push(event)
     if (this.queue.length >= this.maxBatchEvents) this.flush()
@@ -283,9 +291,23 @@ export class BrowserInputSender {
     this.flush()
   }
 
-  /** 彻底停止：冲刷 + 清定时器 + 清按键登记。 */
+  /**
+   * 全量释放按压中的鼠标键（审计 2026-11-28 问题 5）：窗口失焦时 pointerup 落在别处
+   * 永远收不到（pointer capture 只在本窗口内有效），远端持续按住拖拽/选区。坐标取
+   * mousePressed 的落点（释放位置无关紧要，语义是「松开」）。
+   */
+  releaseAllMouse(): void {
+    for (const [button, pos] of this.pressedButtons) {
+      this.queue.push({ type: 'mouseReleased', x: pos.x, y: pos.y, button, clickCount: pos.clickCount })
+    }
+    this.pressedButtons.clear()
+    this.flush()
+  }
+
+  /** 彻底停止：冲刷 + 清定时器 + 清按键/鼠标按压登记。 */
   stop(): void {
     this.releaseAllKeys()
+    this.releaseAllMouse()
     if (this.timer != null) {
       this.cancelTimer(this.timer)
       this.timer = null

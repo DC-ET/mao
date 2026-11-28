@@ -132,7 +132,10 @@ export class BrowserReplayCatalogService {
       if (cached != null) return cached;
     }
     const result = await this.scanAndBuild(scope, scopeUserId, filters, page, size);
-    if (!refresh) this.cacheSet(cacheKey, result);
+    // refresh 也回写缓存（审计 2026-11-28 问题 37）：「刷新」的语义是重扫并更新缓存，
+    // 此前 refresh 只跳过读取——用户点刷新拿到新数据后，翻页回来 / 别的标签页在 30s
+    // TTL 内仍吃到旧结果，「刷新」对缓存零影响
+    this.cacheSet(cacheKey, result);
     return result;
   }
 

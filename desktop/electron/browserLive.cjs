@@ -56,6 +56,11 @@ function createBrowserLiveRuntime({
         source: 'cloud', live: null, sseReq: null, reconnectTimer: null, liveFileTimer: null,
         reconnectTries: 0, isLive: false, pageUrl: '', width: 0, height: 0,
         cliSession: 'default', stoppedReason: null, lastSeq: 0, startedControl: false, buf: '',
+        // LOCAL 旧 sidecar 无 /input 的降级标记（审计问题 35）：随快照下发——renderer
+        // 刷新后 inputUnsupported 丢失会让已禁用的协作按钮复活、再弹一次同样的警告
+        inputUnsupported: false,
+        // 终态后的延迟回收定时器（审计问题 30）
+        cleanupTimer: null,
       }
       sessions.set(sessionId, state)
     }
@@ -68,7 +73,7 @@ function createBrowserLiveRuntime({
       result.sessions[sessionId] = {
         isLive: s.isLive, pageUrl: s.pageUrl, width: s.width, height: s.height,
         cliSession: s.cliSession, stoppedReason: s.stoppedReason, lastSeq: s.lastSeq,
-        source: s.source, startedControl: s.startedControl,
+        source: s.source, startedControl: s.startedControl, inputUnsupported: s.inputUnsupported,
         frame: s.isLive ? lastFrames.get(String(sessionId)) ?? null : null,
       }
     }
@@ -80,6 +85,28 @@ function createBrowserLiveRuntime({
     if (main) main.webContents.send(channel, data)
   }
 
+  /**
+   * 会话状态条目终态后延迟回收（审计 2026-11-28 问题 30）：hub 是长驻进程，CLOUD 每
+   * 会话每条事件 relay 都会建条目且永不删除——snapshot（PiP 打开 / 主窗刷新必调）把
+   * 全部历史会话状态全量拷进 IPC payload，随会话数线性膨胀。终态 5 分钟后且无任何
+   * 在途连接（SSE/重连/轮询/live）即删；同会话重新开播（started 到达）取消回收。
+   */
+  const SESSION_STATE_TTL_MS = 5 * 60_000
+  function scheduleStateCleanup(sessionId) {
+    const state = sessions.get(Number(sessionId))
+    if (!state) return
+    if (state.cleanupTimer) clearTimeout(state.cleanupTimer)
+    state.cleanupTimer = setTimeout(() => {
+      state.cleanupTimer = null
+      const cur = sessions.get(Number(sessionId))
+      if (cur !== state || cur.isLive) return
+      if (cur.sseReq || cur.reconnectTimer || cur.liveFileTimer || cur.live) return
+      sessions.delete(Number(sessionId))
+      lastFrames.delete(String(sessionId))
+    }, SESSION_STATE_TTL_MS)
+    state.cleanupTimer.unref?.()
+  }
+
   /** sessionId -> 最新帧 JPEG base64：画中画窗等迟到消费者在 getState 快照里取画面 */
   const lastFrames = new Map()
 
@@ -89,7 +116,9 @@ function createBrowserLiveRuntime({
     }
     const payload = { sessionId, ...evt }
     sendToMainWindow('browser-live-event', payload)
-    pip?.send('browser-live-event', payload)
+    // 隐藏的 PiP 不再推帧（审计问题 28）：隐藏窗 DOM 仍活、drawFrame 照跑，每帧
+    // base64 解码 + 绘制空烧 CPU 到重新显示；isShowing 由 pipWindow 暴露
+    if (pip?.isShowing?.()) pip.send('browser-live-event', payload)
   }
 
   function setActive(sessionId) {
@@ -149,7 +178,9 @@ function createBrowserLiveRuntime({
         if (typeof evt.data?.control === 'boolean') state.startedControl = evt.data.control
       } else {
         state.startedControl = evt.data?.control === true
+        state.inputUnsupported = false // 新 sidecar 恒新（审计问题 35）：降级标记不再成立
       }
+      if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
       setActive(sessionId)
     } else if (evt.type === 'browser_frame') {
       state.lastSeq = evt.data?.seq ?? state.lastSeq
@@ -166,6 +197,7 @@ function createBrowserLiveRuntime({
         state.stoppedReason = 'live_sync'
         state.startedControl = false
       }
+      scheduleStateCleanup(sessionId)
     } else if (evt.type === 'browser_live_stopped') {
       state.isLive = false
       state.stoppedReason = evt.data?.reason ?? 'unknown'
@@ -176,6 +208,7 @@ function createBrowserLiveRuntime({
       stopSse(state)
       state.live = null
       lastFrames.delete(String(sessionId))
+      scheduleStateCleanup(sessionId)
       // 全部会话都已停：画中画稍后自动收起（让「已结束」状态可见片刻）
       const anyLive = [...sessions.values()].some((s) => s.isLive)
       if (!anyLive) {
@@ -256,7 +289,10 @@ function createBrowserLiveRuntime({
     if (state.stoppedReason || state.reconnectTimer) return
     state.reconnectTries += 1
     if (state.reconnectTries > RECONNECT_MAX_TRIES) {
-      state.live = null
+      // 耗尽必须广播终态（审计问题 7）：此前静默置 live=null，renderer 的 isLive 卡真、
+      // 画面定格在最后一帧、chip 恒绿，直到下一场直播。dispatchEvent 的 stopped 分支
+      // 自带 stopSse/置 stoppedReason/广播，后续 scheduleReconnect 被守卫拦下
+      dispatchEvent(sessionId, { type: 'browser_live_stopped', data: { reason: 'reconnect_exhausted' } })
       return
     }
     state.reconnectTimer = setTimeout(() => {
@@ -279,7 +315,14 @@ function createBrowserLiveRuntime({
    */
   function attachLocalSession(sessionId) {
     const state = stateOf(sessionId)
-    if (state.source === 'local' && state.live) { startSse(sessionId); return }
+    if (state.source === 'local' && state.live) {
+      // SSE 在途（健康连接或已排重连定时器）：no-op（审计问题 27）——此前每条 shell
+      // 工具执行都 stopSse 拆健康连接重建，browser-use 每步一次帧间隙；间隙内 sidecar
+      // 广播的 stopped 只发给当前订阅者，hub 会漏收 → isLive 卡真
+      if (state.sseReq) return
+      startSse(sessionId)
+      return
+    }
     if (state.source === 'local' && state.liveFileTimer) {
       // 轮询在途时被再次挂载（审批通过路径）：重置计数延长窗口而非空操作早退。
       // 真机时序：eager attach 的窗口可能烧在审批等待里，批准后 wrapper 再过数秒才落盘
@@ -289,8 +332,11 @@ function createBrowserLiveRuntime({
     }
     state.source = 'local'
     // 新一轮浏览器尝试（shell 工具触发）：上一场的停止状态不再拦截本轮
-    // poll（L243 守卫）与 scheduleReconnect（L196 守卫），第二场直播才能连上
+    // poll（L243 守卫）与 scheduleReconnect（L196 守卫），第二场直播才能连上；
+    // 重连预算一并重置（审计问题 7）——预算只在 SSE 200 复位不够：耗尽态（31）下
+    // 第二场首连失败一次（live.json 落盘与端口可连之间的毫秒竞态）即再超限静默失联
     state.stoppedReason = null
+    state.reconnectTries = 0
     if (state.live) { startSse(sessionId); return }
     state.pollTries = 0
     const poll = () => {
@@ -345,7 +391,12 @@ function createBrowserLiveRuntime({
       }, (res) => {
         res.resume()
         res.on('end', () => {
-          resolve(res.statusCode === 404 ? 'unsupported' : 'ok')
+          if (res.statusCode === 404) {
+            state.inputUnsupported = true // 快照下发（审计问题 35）：刷新后按钮不复活
+            resolve('unsupported')
+          } else {
+            resolve('ok')
+          }
         })
       })
       req.on('error', () => resolve('ok'))
@@ -607,6 +658,7 @@ function createBrowserLiveRuntime({
     if (state.source === 'local' && state.live) {
       postStop(state, sessionId)
     }
+    scheduleStateCleanup(sessionId)
   }
 
   /** 画中画双击放大：收起小窗并请主窗打开直播 Tab。 */
@@ -653,25 +705,31 @@ function createBrowserLiveRuntime({
 
   function shutdown() {
     const liveLocal = [...sessions.entries()]
-      .filter(([, s]) => s.source === 'local' && s.live && s.isLive)
+      .filter(([, s]) => s.source === 'local' && (s.live || s.isLive))
       .map(([id]) => id)
     console.log(`[browser-live] shutdown: ${sessions.size} session(s), live local: [${liveLocal.join(',')}]`)
     for (const [sessionId, state] of sessions) {
       stopSse(state)
       if (state.liveFileTimer) { clearTimeout(state.liveFileTimer); state.liveFileTimer = null }
-      // 退出前对仍在直播的 LOCAL 会话补发 /stop：sidecar 与浏览器是 detached 孤儿，不补发
-      // 则应用退出后存活到 2h 硬上限（方案 D4 兜底链缺口；2026-11-21 Windows 真机 smoke：
+      if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
+      // 退出前对 LOCAL 会话补发 /stop：sidecar 与浏览器是 detached 孤儿，不补发则应用
+      // 退出后存活到 2h 硬上限（方案 D4 兜底链缺口；2026-11-21 Windows 真机 smoke：
       // 优雅退出后 sidecar/chrome 均存活实证）。同步 spawn curl：退出流里异步 http 可能
       // 来不及 flush，同步执行保证请求在进程退出前确实发出。
-      if (state.source === 'local' && state.live && state.isLive) {
-        try {
-          spawnSync('curl', [
-            '-s', '-m', '2', '-X', 'POST',
-            `http://127.0.0.1:${state.live.httpPort}/stop?token=${encodeURIComponent(state.live.token)}`,
-            '-H', 'Content-Type: application/json',
-            '-d', JSON.stringify({ sessionId }),
-          ], { windowsHide: true, timeout: 3000 })
-        } catch { /* 尽力而为：sidecar 有 2h 硬上限兜底 */ }
+      // 以 live.json 现读为准（审计问题 31）：isLive 过滤会漏「live.json 已落盘、SSE 未
+      // 连上 / 重连耗尽（live=null）但 sidecar 活着」的窗口——孤儿照样等到 2h
+      if (state.source === 'local') {
+        const live = state.live ?? readLiveFile(sessionId)
+        if (live) {
+          try {
+            spawnSync('curl', [
+              '-s', '-m', '2', '-X', 'POST',
+              `http://127.0.0.1:${live.httpPort}/stop?token=${encodeURIComponent(live.token)}`,
+              '-H', 'Content-Type: application/json',
+              '-d', JSON.stringify({ sessionId }),
+            ], { windowsHide: true, timeout: 3000 })
+          } catch { /* 尽力而为：sidecar 有 2h 硬上限兜底 */ }
+        }
       }
     }
     sessions.clear()

@@ -53,6 +53,9 @@ function emptySession(): BrowserLiveSessionState {
 const LIVE_SWITCH_FRAMES = 3
 
 /** Web 端停止通道注入点：useStreamWS 注册后，stopBrowser 走 WS 帧（Electron 仍走主进程 IPC）。 */
+/** Electron 事件监听是否已注册（模块级单例而非 store state：$reset（登出）后仍保持
+ * true——监听闭包指向同一 store 实例、复位后照常工作，重复注册反而会造成双份 ingest） */
+let ipcListenerBound = false
 let stopRequester: ((sessionId: number) => void) | null = null
 
 /** Web 端协作输入通道注入点（方案 2026-11-27 §7.3）：useStreamWS 注册后走 WS 普通发帧。 */
@@ -65,7 +68,6 @@ export const useBrowserLiveStore = defineStore('browserLive', {
   state: () => ({
     activeSessionId: null as number | null,
     sessions: {} as Record<string, BrowserLiveSessionState>,
-    ipcBound: false,
     /** 无直播时点状态条 chip → 直播 Tab 落在回放列表模式（seq 全局记账、consumedSeq 由视图消费后回写，
      *  记账在 store 而非组件实例：Tab 在 chip 点击后才创建，实例本地基线会吞掉未消费的请求） */
     replayBrowse: { sessionId: null as number | null, seq: 0, consumedSeq: 0 },
@@ -159,30 +161,43 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         this.invalidateReplayAvailability(sessionId)
       }
     },
-    /** Electron：绑定主进程枢纽一路（幂等）。App.vue 挂载时调用；画中画窗同样生效。 */
+    /** Electron：绑定主进程枢纽一路（幂等）。App.vue 挂载时调用；画中画窗同样生效。
+     *  幂等守卫用模块级标记：登出 $reset 把 state.ipcBound 复位为 false 是双份 ingest
+     *  的地雷（审查 🟡2），监听闭包本就指向同一 store 实例、复位后照常工作。 */
     bindMainProcess() {
-      if (this.ipcBound || !isElectronClient()) return
+      if (ipcListenerBound || !isElectronClient()) return
       const api = (window as any).electronAPI?.browserLive
       if (!api?.onEvent) return
-      this.ipcBound = true
+      ipcListenerBound = true
       api.onEvent((payload: BrowserLiveEventPayload) => this.ingest(payload))
       api.onActiveSession((payload: { sessionId: number | null }) => {
         this.activeSessionId = payload?.sessionId ?? null
       })
-      // 初始快照：画中画窗晚于 started 事件创建（showInactive + renderer 加载有延迟），
-      // 只吃增量会永远停在等待态（静态页无新帧）；主进程枢纽持有全量状态与最新帧，
-      // 挂载即灌入（2026-11-21 Windows 真机 smoke）
-      void api.getState?.().then((snapshot: { activeSessionId: number | null; sessions: Record<string, BrowserLiveSessionState> } | null) => {
-        if (!snapshot?.sessions) return
-        for (const [sessionId, s] of Object.entries(snapshot.sessions)) {
-          const state = this.ensure(Number(sessionId))
-          Object.assign(state, s, { frame: s.frame ?? state.frame })
-          if (s.isLive) this.activeSessionId = Number(sessionId)
-        }
-        if (snapshot.activeSessionId != null) {
-          this.activeSessionId = snapshot.activeSessionId
-        }
-      })
+      void this.syncFromSnapshot()
+    },
+    /**
+     * 从主进程枢纽快照灌入全量状态（可重入）。初始快照：画中画窗晚于 started 事件创建
+     * （showInactive + renderer 加载有延迟），只吃增量会永远停在等待态（静态页无新帧）；
+     * 挂载即灌入（2026-11-21 Windows 真机 smoke）。登出 $reset 后重登（不刷新页面）
+     * 也必须重灌（审查 🟡2）：否则残留 LOCAL 直播的 isLive 停留 false——帧照画、chip 不亮。
+     */
+    async syncFromSnapshot() {
+      if (!isElectronClient()) return
+      const api = (window as any).electronAPI?.browserLive
+      if (!api?.getState) return
+      const snapshot: { activeSessionId: number | null; sessions: Record<string, BrowserLiveSessionState & { inputUnsupported?: boolean }> } | null = await api.getState()
+      if (!snapshot?.sessions) return
+      for (const [sessionId, s] of Object.entries(snapshot.sessions)) {
+        const state = this.ensure(Number(sessionId))
+        Object.assign(state, s, { frame: s.frame ?? state.frame })
+        // LOCAL 旧 sidecar 的降级标记随快照恢复（审计问题 35）：renderer 内存态刷新
+        // 即丢，不恢复的话已禁用的协作按钮复活、用户再点一次才再弹同样的警告
+        if (s.inputUnsupported === true) this.inputUnsupported[String(sessionId)] = true
+        if (s.isLive) this.activeSessionId = Number(sessionId)
+      }
+      if (snapshot.activeSessionId != null) {
+        this.activeSessionId = snapshot.activeSessionId
+      }
     },
     /** Web 端注入停止通道（幂等，useStreamWS 调用一次）。 */
     setStopRequester(cb: (sessionId: number) => void) {
@@ -294,12 +309,23 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       const key = String(sessionId)
       const cached = this.replayAvailability[key]
       if (cached && Date.now() - cached.checkedAt < 30_000) return
-      this.replayAvailability[key] = { available: cached?.available ?? false, checkedAt: Date.now() }
+      // 占位时间戳 = 本次探测的身份（审计问题 24）：完成回写前对账——探测在途时
+      // ingest 收到 started/stopped 会 invalidateReplayAvailability（checkedAt=0，
+      // 语义是「下一次探测必须穿透」），若直接回写 checkedAt=now 会把过期标记覆盖掉，
+      // chip 最长 30s 显示旧状态。被 invalidate 过的探测只更新 available、保留 0，
+      // 下一次探测重新穿透
+      const probeAt = Date.now()
+      this.replayAvailability[key] = { available: cached?.available ?? false, checkedAt: probeAt }
       const provider = createBrowserReplayProvider(executionMode)
       if (!provider) return
       try {
         const list = await provider.list(sessionId)
-        this.replayAvailability[key] = { available: list.length > 0, checkedAt: Date.now() }
+        const current = this.replayAvailability[key]
+        if (current?.checkedAt === probeAt) {
+          this.replayAvailability[key] = { available: list.length > 0, checkedAt: Date.now() }
+        } else {
+          this.replayAvailability[key] = { available: list.length > 0, checkedAt: 0 }
+        }
       } catch {
         /* 查询失败保留上次结果 */
       }

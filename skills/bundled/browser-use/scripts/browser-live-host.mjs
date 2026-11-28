@@ -15,7 +15,7 @@
  */
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, frameIntervalFor, validQualityLevel } from './browser-live-input.mjs';
@@ -96,6 +96,16 @@ const exitNow = (reason) => { emitStopped(reason); exitSoon(300, reason); };
 
 process.on('SIGTERM', () => { log('SIGTERM'); exitNow('session_end'); });
 process.on('SIGINT', () => { log('SIGINT'); exitNow('session_end'); });
+// 进程级崩溃护栏（审计 2026-11-28 问题 16）：长命进程缺最后一道兜底时，任何回调内的
+// 意外抛错都是静默消失（host.log 只有启动行，无死因）。落日志后走优雅退出，死因可查。
+process.on('uncaughtException', (e) => {
+  try { log('uncaught:', e?.stack ?? String(e)); } catch { /* 日志失败不影响退出 */ }
+  exitSoon(300, 'uncaught');
+});
+process.on('unhandledRejection', (e) => {
+  try { log('unhandled:', e?.stack ?? String(e)); } catch { /* ignore */ }
+  exitSoon(300, 'unhandled');
+});
 
 // ---------- 双宿竞争：spawner（wrapper 的 node -e）已写入 host.pid；发现他人存活则退出 ----------
 setTimeout(() => {
@@ -121,6 +131,9 @@ let startedEmitted = false;
 function cdpCall(entry, method, params, sessionId) {
   const id = entry.nextId++;
   const frame = sessionId ? { id, method, params, sessionId } : { id, method, params };
+  // 登记方法名供 onmessage 响应分支记错误日志（审计问题 13：此前 pending 从不填充，
+  // startScreencast 失败时 castOn 账面为真、实际无帧、零日志——静默失联只能盲猜）
+  entry.pending?.set(id, method);
   try { entry.ws.send(JSON.stringify(frame)); } catch { /* 连接死亡由 onclose 处理 */ }
 }
 
@@ -144,17 +157,25 @@ function connectBrowser(cliSession, port) {
       return;
     }
     connectEver = true;
-    const ws = new WebSocket(ver.webSocketDebuggerUrl);
+    let ws;
+    // 构造防御与 CLOUD 路径对齐（审计问题 16）：畸形 webSocketDebuggerUrl 直接抛错
+    // 会变 unhandledRejection 杀进程；这里删条目交给 2s 轮询重试
+    try { ws = new WebSocket(ver.webSocketDebuggerUrl); } catch (e) {
+      log('cdp ws create failed:', e?.message);
+      browsers.delete(cliSession);
+      return;
+    }
     entry.ws = ws;
     const pending = new Map();
+    entry.pending = pending;
     ws.onmessage = (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.id && pending.has(msg.id)) {
-        const { resolve } = pending.get(msg.id);
+        // 命令回执：只记错误（方法名级，不含参数内容，D7 纪律），fire-and-forget 无 resolve
+        const method = pending.get(msg.id);
         pending.delete(msg.id);
-        if (msg.error) log(`cdp error ${msg.error.message ?? JSON.stringify(msg.error)}`);
-        resolve(msg.result ?? null);
+        if (msg.error) log(`cdp ${method} error: ${msg.error.message ?? JSON.stringify(msg.error).slice(0, 200)}`);
         return;
       }
       handleCdpEvent(cliSession, msg);
@@ -217,8 +238,14 @@ function handleCdpEvent(cliSession, msg) {
     const found = [...entry.pages.entries()].find(([, pg]) => pg.sessionId === flatSid);
     if (!found || p.data == null || p.data.length > MAX_FRAME_B64) return;
     const [targetId, page] = found;
-    // 焦点单流守卫：刚被降级的页在途帧不再外发（否则切换瞬间会闪一帧旧页面）
-    if (focus.current() !== focusKey(cliSession, targetId)) return;
+    // 焦点单流守卫 + 旁路切换 resync（P0，审计 2026-11-28 问题 1）：迟滞过期后的切换
+    // 几乎总是发生在这个高频 current() 调用点（旧焦点页 4-10fps 出帧，活动信号反而稀疏）。
+    // 若切换在此完成却不伴随 screencast resync，旧页 cast 仍开但帧全被守卫丢弃、
+    // 新页 cast 从未 start——双断流，画面永久定格。lastSyncedFocus 与 elect 结果对账，
+    // 任何调用点完成切换都会在下一帧触发 syncAllScreencasts 补齐升降级。
+    const current = focus.current();
+    if (current !== lastSyncedFocus) syncAllScreencasts();
+    if (current !== focusKey(cliSession, targetId)) return;
     const now = Date.now();
     // 最近出帧页：协作输入的回退路由目标（§5.2）
     lastActiveFrame = { cliSession, targetId };
@@ -252,7 +279,7 @@ function handleCdpEvent(cliSession, msg) {
   }
 }
 
-/** 端口文件出现/变更 → 重连；文件消失 → 认为浏览器已死（close 语义），直接判死清理 */
+/** 端口文件出现/内容变更 → 重连；文件消失 → 认为浏览器已死（close 语义），直接判死清理 */
 let portWatcher = null;
 function scanPortFiles() {
   let names = [];
@@ -261,11 +288,22 @@ function scanPortFiles() {
   for (const name of names) {
     const cliSession = name.slice(0, -5);
     seen.add(cliSession);
-    if (browsers.has(cliSession)) continue;
+    let port;
     try {
-      const port = Number(readFileSync(path.join(CDP_DIR, name), 'utf8').trim());
-      if (Number.isInteger(port) && port > 0) connectBrowser(cliSession, port);
-    } catch { /* 读失败下次再扫 */ }
+      port = Number(readFileSync(path.join(CDP_DIR, name), 'utf8').trim());
+    } catch { continue; /* 读失败下次再扫 */ }
+    if (!Number.isInteger(port) || port <= 0) continue;
+    if (browsers.has(cliSession)) {
+      const entry = browsers.get(cliSession);
+      if (port === entry.port) continue;
+      // 内容变更（审计问题 9）：wrapper 判死重挑端口重启了浏览器。旧端口已死才切换——
+      // 探活成功说明两浏览器并存（少见），维持现连接不动。kill 后下一轮扫描自然接新端口
+      void probeCdp(entry.port).then((ver) => {
+        if (!ver && browsers.get(cliSession) === entry) killBrowserEntry(cliSession, 'browser_restart');
+      });
+      continue;
+    }
+    connectBrowser(cliSession, port);
   }
   // 端口文件被删（wrapper 判死重挑端口 / 会话清理）：断开对应接入
   for (const cliSession of [...browsers.keys()]) {
@@ -276,9 +314,34 @@ function startPortWatcher() {
   scanPortFiles();
   try {
     portWatcher = watch(CDP_DIR, { persistent: false }, () => scanPortFiles());
-  } catch { /* fs.watch 不可用时依赖轮询 */ }
+    // error 事件（macOS/Windows 目录被删——会话级联清理 rmSync 含 .mao-browser）：
+    // 无监听会 throw 进 uncaughtException 护栏 exitSoon，跳过 emitStopped 终态广播；
+    // 关掉监听交给 2s 轮询兜底（killBrowserEntry('browser_exit') 带广播），行为与
+    // 修复前等价但保留低延迟监听（审查 🟡4）
+    portWatcher.on('error', (e) => {
+      try { portWatcher?.close(); } catch { /* ignore */ }
+      portWatcher = null;
+      log('fs.watch error, fallback to polling:', e?.code ?? e?.message);
+    });
+  } catch (e) {
+    // 真正的 fs.watch 不可用（目录不存在/ENOSYS 等）：记死因后依赖 2s 轮询兜底。
+    // 此前 import 漏了 watch，ReferenceError 被 catch 吞成「环境不支持」——低延迟
+    // 文件监听从未生效过（审计问题 8）
+    log('fs.watch unavailable, fallback to polling:', e?.code ?? e?.message);
+  }
   const poll = setInterval(scanPortFiles, 2000);
   poll.unref?.();
+}
+
+/** 删端口文件前的归属校验（审计问题 9）：文件已指向别的端口 = wrapper 换端口重启的
+ * 新浏览器所有，删了会把新浏览器孤儿化；内容仍是本条目端口才删。 */
+function removePortFileIfOwns(cliSession, entry) {
+  try {
+    const file = path.join(CDP_DIR, `${cliSession}.port`);
+    const filePort = Number(readFileSync(file, 'utf8').trim());
+    if (Number.isInteger(filePort) && filePort > 0 && filePort !== entry.port) return;
+    rmSync(file, { force: true });
+  } catch { /* 无文件即无需删 */ }
 }
 
 function killBrowserEntry(cliSession, reason) {
@@ -289,7 +352,7 @@ function killBrowserEntry(cliSession, reason) {
   browsers.delete(cliSession);
   syncAllScreencasts();
   try { entry.ws?.close(); } catch { /* ignore */ }
-  try { rmSync(path.join(CDP_DIR, `${cliSession}.port`), { force: true }); } catch { /* ignore */ }
+  removePortFileIfOwns(cliSession, entry);
   if (reason) emitStopped(reason, cliSession);
   if (browsers.size === 0) exitSoon(2000, 'no_live_browser');
 }
@@ -323,6 +386,9 @@ function connectBrowserRetry(cliSession, port) {
  */
 const focus = createFocusTracker();
 const focusKey = (cliSession, targetId) => `${cliSession}\t${targetId}`;
+/** 上次 sync 时的焦点 key：帧守卫（最高频 current() 调用点）据此发现「切换已旁路完成
+ *  但未 resync」并补救——见 screencastFrame 分支注释（审计 P0 问题 1）。 */
+let lastSyncedFocus = null;
 let consumers = 0;
 function onConsumerCountChanged() {
   for (const [cliSession, entry] of browsers) {
@@ -330,11 +396,15 @@ function onConsumerCountChanged() {
     for (const targetId of entry.pages.keys()) syncScreencast(cliSession, entry, targetId);
     log(`consumer=${consumers} cliSession=${cliSession} pages=${entry.pages.size}`);
   }
+  // 放在循环后：syncScreencast 内的 current() 也可能完成切换，取终值对账
+  lastSyncedFocus = focus.current();
 }
 function syncAllScreencasts() {
   for (const [cliSession, entry] of browsers) {
     for (const targetId of entry.pages.keys()) syncScreencast(cliSession, entry, targetId);
   }
+  // 放在循环后：取选举终值（循环内的 current() 同样可能完成迟滞切换）
+  lastSyncedFocus = focus.current();
 }
 /** 协作画质档位（§16.1）：客户端 browser_live_quality 反馈驱动，0 = P0 默认参数 */
 let qualityLevel = 0;
@@ -389,8 +459,17 @@ function removeConsumer() {
 // ---------- 回放录制（技术方案 2026-11-22 §3）：开关经 env 注入，未注入 = 不录 ----------
 // 录制 tee 在 emitFrame/emitStopped 处同步调用；开启时自持一个 consumer 槽，
 // 零观众时画面照采（§3.3）。单场上限 env 可调，超限截断停录本场、直播不受影响。
+// 槽位随「是否真的在录」持有/释放（审计问题 14）：截断/写失败停录后不再白占槽——
+// 否则零观众时 cast 继续按帧率编码 JPEG 纯耗 CPU 到 2h 上限。
 const RECORDER_ENABLED = process.env.MAO_BROWSER_LIVE_RECORD === '1';
 const RECORD_MAX_MB_RAW = Number(process.env.MAO_BROWSER_LIVE_RECORD_MAX_MB ?? 300);
+let recorderSlotHeld = false;
+function holdRecorderSlot() {
+  if (!recorderSlotHeld) { recorderSlotHeld = true; addConsumer(); }
+}
+function releaseRecorderSlot() {
+  if (recorderSlotHeld) { recorderSlotHeld = false; removeConsumer(); }
+}
 const recorder = RECORDER_ENABLED
   ? createRecorder({
       liveDir: LIVE_DIR,
@@ -399,10 +478,11 @@ const recorder = RECORDER_ENABLED
       // env 非法（非数字/<=0）回退默认 300，避免 NaN 让单场上限闸门静默失效
       maxBytes: (Number.isFinite(RECORD_MAX_MB_RAW) && RECORD_MAX_MB_RAW > 0 ? RECORD_MAX_MB_RAW : 300) * 1024 * 1024,
       log,
+      onActiveChange: (active) => (active ? holdRecorderSlot() : releaseRecorderSlot()),
     })
   : null;
 if (recorder) {
-  addConsumer();
+  holdRecorderSlot();
   log('browser-live recorder enabled');
 }
 
@@ -421,6 +501,9 @@ const applyInput = createInputApplier({
 });
 
 // ---------- 事件出口 ----------
+/** 最近一次 started 事件（审计问题 11）：LOCAL 新 SSE 消费者逐连接重放——桌面崩溃/
+ *  重启后重连只见帧不见 started 的话，hub/renderer 的 isLive 永远无法置真。 */
+let lastStartedEvt = null;
 function emitFrame(cliSession, pageUrl, jpeg, width, height, meta) {
   const data = { seq: ++seq, ts: Date.now(), jpeg, width, height, pageUrl, cliSession };
   if (meta) data.meta = meta;
@@ -429,7 +512,8 @@ function emitFrame(cliSession, pageUrl, jpeg, width, height, meta) {
     recorder?.onStarted({ ts: data.ts });
     // control: true（D6 能力协商）：声明本 sidecar 支持协作输入注入；
     // 旧客户端收到多余字段自然忽略
-    emit({ type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } });
+    lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } };
+    emit(lastStartedEvt);
   }
   // 录制 tee 在直播出口之前：录制节流/超限只影响落盘，不影响 emit（§3.4）
   recorder?.onFrame(data);
@@ -440,6 +524,7 @@ function emitStopped(reason, cliSession) {
   // 下一场直播只发帧不发 started，前端 isLive 无法重新置真（永远显示已结束）
   recorder?.onStopped(reason);
   startedEmitted = false;
+  lastStartedEvt = null;
   emit({ type: 'browser_live_stopped', data: { reason, ...(cliSession ? { cliSession } : {}) } });
 }
 function emit(evt) {
@@ -508,11 +593,22 @@ function startLocalServer() {
         Connection: 'keep-alive',
       });
       res.write(':live\n\n');
+      // 背压（审计问题 15）：消费端（Electron 主进程）事件循环卡死时 socket 不读，
+      // 4-10fps × 最大 512KB/帧持续 write 会把内存堆到数百 MB。直播语义允许丢帧：
+      // write 返回 false 后丢帧，drain 恢复——绝不无界堆积
+      let stalled = false;
+      res.on('drain', () => { stalled = false; });
       const client = (evt) => {
-        try { res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.data ?? {})}\n\n`); } catch { /* ignore */ }
+        if (stalled) return;
+        try { stalled = !res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.data ?? {})}\n\n`); } catch { /* ignore */ }
       };
       sinks.add(client);
       addConsumer();
+      // 新消费者补发最近 started（审计问题 11）：错过 started 的连接 isLive 永远置不真。
+      // 帧是瞬态不补（下一帧 ~250ms 内到达）。带 replay: true（审查 🟡3）：重连不是
+      // 新一场——无标记会被客户端按完整重置处理，清 frame/lastSeq 闪「等待」占位、
+      // 还会复活 inputUnsupported（部分抵消问题 35）；带标记走校准分支，直播中不丢帧
+      if (lastStartedEvt) client({ type: lastStartedEvt.type, data: { ...lastStartedEvt.data, replay: true } });
       // close 只登记一次（req 与 res 的 close 在同一连接上会先后触发）
       let cleaned = false;
       const cleanup = () => {
@@ -547,6 +643,9 @@ function startCloudClient() {
   }
   const wsUrl = `${base.replace(/^http/, 'ws')}/api/ws/stream`;
   let attempts = 0;
+  // CLOUD consumer 槽位成对持有/释放（审计问题 10）：'connected' 每次重连都 addConsumer
+  // 而 onclose 只 sinks.clear()，计数只增不减——重连 3 次漂到 4，断线窗口内照产帧照落盘
+  let cloudConsumerHeld = false;
   const connect = () => {
     let ws;
     try { ws = new WebSocket(wsUrl); } catch (e) {
@@ -566,7 +665,7 @@ function startCloudClient() {
         // 复位闩锁让下一帧补发 started，直播状态才能恢复
         startedEmitted = false;
         sinks.add((evt) => { try { ws.send(JSON.stringify(evt)); } catch { /* ignore */ } });
-        addConsumer();
+        if (!cloudConsumerHeld) { cloudConsumerHeld = true; addConsumer(); }
         log('runner connected to backend');
       } else if (msg.type === 'browser_live_stop') {
         doStop(String(msg.data?.reason ?? 'user_stop'));
@@ -584,6 +683,7 @@ function startCloudClient() {
     };
     ws.onclose = () => {
       sinks.clear();
+      if (cloudConsumerHeld) { cloudConsumerHeld = false; removeConsumer(); }
       attempts += 1;
       if (attempts <= 3) {
         log(`runner ws closed, retry ${attempts}/3`);
@@ -614,9 +714,8 @@ function doStop(reason) {
       if (raw && Number(raw) !== process.pid) ownsFiles = false;
     } catch { /* 无 pid 文件，视为仍归我 */ }
     if (ownsFiles) {
-      for (const cliSession of [...browsers.keys()]) {
-        try { rmSync(path.join(CDP_DIR, `${cliSession}.port`), { force: true }); } catch { /* ignore */ }
-      }
+      // 端口文件归属校验（审计问题 9）：内容已指向别的端口 = 换端口重启的新浏览器所有
+      for (const [cliSession, entry] of [...browsers.entries()]) removePortFileIfOwns(cliSession, entry);
     }
     exitSoon(500, `stop_${reason}`);
   }, 1800).unref?.();
@@ -626,7 +725,9 @@ function doStop(reason) {
 if (MODE === 'local') startLocalServer();
 else startCloudClient();
 startPortWatcher();
-setTimeout(() => exitSoon(0, 'timeout_2h'), MAX_LIFETIME_MS).unref?.();
+// 2h 硬上限先广播 stopped 再退出（审计问题 12）：exitSoon 不发终态事件，LOCAL 客户端
+// isLive 会卡真、画面定格无任何信号（CLOUD 有后端 5s 合成 runner_exit 兜底）
+setTimeout(() => { emitStopped('timeout_2h'); exitSoon(0, 'timeout_2h'); }, MAX_LIFETIME_MS).unref?.();
 setTimeout(() => {
   if (!connectEver) exitSoon(0, 'no_cdp_ever');
 }, CONNECT_WAIT_MS).unref?.();

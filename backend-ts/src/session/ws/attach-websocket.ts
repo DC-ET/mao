@@ -44,7 +44,9 @@ export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocke
     socket.on('message', (raw: Buffer | string) => {
       lastActivity = Date.now();
       const text = typeof raw === 'string' ? raw : raw.toString('utf8');
-      // 处理顺序由 handler 内部按连接串行保证（首帧 auth 含异步查库），这里不 await 以免阻塞收包
+      // 不 await 以免阻塞收包；处理顺序由 handler 内部保证：auth/runner_auth 走
+      // authInFlight 排队，browser_live_input 按连接 FIFO（按键配对语义所需），
+      // 其余帧类型并发处理（cancel 依赖插队打断在途 handler，不能全连接串行）
       void deps.handler.handleTextMessage(wrapped, text);
     });
     socket.on('close', () => {
