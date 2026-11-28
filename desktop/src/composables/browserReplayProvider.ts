@@ -5,23 +5,14 @@ import { isElectronClient } from '../utils/platform'
 export interface BrowserReplayProvider {
   list(sessionId: number): Promise<ReplaySummary[]>
   timeline(sessionId: number, liveId: string): Promise<ReplayTimeline | null>
-  /** 单帧 JPEG 的 base64（对齐直播 drawFrame 的数据形态）；缺失返回 null。 */
-  frame(sessionId: number, liveId: string, seq: number): Promise<string | null>
+  /** 单帧 JPEG 字节（方案 2026-11-28 §6.4.4：全链路直用字节，绘制端走 Blob object URL）；缺失返回 null。 */
+  frame(sessionId: number, liveId: string, seq: number): Promise<Uint8Array | null>
 }
 
 const cloudProvider: BrowserReplayProvider = {
   list: (sessionId) => listBrowserReplays(sessionId),
   timeline: (sessionId, liveId) => fetchBrowserReplayTimeline(sessionId, liveId),
   frame: (sessionId, liveId, seq) => fetchBrowserReplayFrame(sessionId, liveId, seq),
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunkSize = 0x8000
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
-  }
-  return btoa(binary)
 }
 
 function electronProvider(): BrowserReplayProvider | null {
@@ -37,7 +28,7 @@ function electronProvider(): BrowserReplayProvider | null {
     timeline: async (sessionId, liveId) => (await live.replayTimeline(sessionId, liveId)) ?? null,
     frame: async (sessionId, liveId, seq) => {
       const bytes = await live.replayFrame(sessionId, liveId, seq)
-      return bytes && bytes.length > 0 ? bytesToBase64(bytes) : null
+      return bytes && bytes.length > 0 ? bytes : null
     },
   }
 }

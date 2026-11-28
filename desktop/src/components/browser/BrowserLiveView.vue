@@ -236,22 +236,32 @@ const stopReasonText = computed(() => {
 })
 
 // 只画最新帧：图像异步加载完成即覆盖画布，乱序/旧帧由 store 侧丢弃
-let lastDrawnFrame: string | null = null
+let lastDrawnKey: string | null = null
 let lastDrawnCanvas: HTMLCanvasElement | null = null
 let pendingImage: HTMLImageElement | null = null
 /** 当前显示 JPEG 的原始尺寸：协作坐标映射的降级 fallback（frame.width 历史上恒 0 不可用） */
 const lastImageSize = ref<{ width: number; height: number } | null>(null)
-function drawFrame(frame: string | null | undefined) {
+function drawFrame(frame: string | Uint8Array | null | undefined) {
   if (!frame || !canvasRef.value) return
+  // 去重键：字符串按值；字节形态按 seq 判重（Uint8Array 引用恒不等，方案 2026-11-28 §6.4.3）。
   // 去重必须带 canvas 元素身份（审计 2026-11-28 问题 4）：canvas 随 viewMode v-if 销毁
-  // 重建，「同一帧补画」若只按字符串等值短路，退出回放回直播态就是纯黑屏（定格帧
-  // 正是进回放前画的那帧，lastDrawnFrame 相等、新 canvas 却是空白）
-  if (frame === lastDrawnFrame && canvasRef.value === lastDrawnCanvas) return
-  lastDrawnFrame = frame
+  // 重建，「同一帧补画」若只按键等值短路，退出回放回直播态就是纯黑屏（定格帧
+  // 正是进回放前画的那帧，键相等、新 canvas 却是空白）
+  const key = typeof frame === 'string' ? frame : `bytes:${state.value?.lastSeq ?? -1}`
+  if (key === lastDrawnKey && canvasRef.value === lastDrawnCanvas) return
+  lastDrawnKey = key
   lastDrawnCanvas = canvasRef.value
   const img = new Image()
   pendingImage = img
+  let objectUrl: string | null = null
+  const releaseUrl = () => {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl)
+      objectUrl = null
+    }
+  }
   img.onload = () => {
+    releaseUrl()
     if (pendingImage !== img || !canvasRef.value) return
     const canvas = canvasRef.value
     canvas.width = img.naturalWidth || state.value?.width || canvas.clientWidth
@@ -262,7 +272,18 @@ function drawFrame(frame: string | null | undefined) {
     const ctx = canvas.getContext('2d')
     ctx?.drawImage(img, 0, 0, canvas.width, canvas.height)
   }
-  img.src = `data:image/jpeg;base64,${frame}`
+  img.onerror = () => {
+    releaseUrl()
+    if (pendingImage === img) pendingImage = null
+  }
+  if (typeof frame === 'string') {
+    img.src = `data:image/jpeg;base64,${frame}`
+  } else {
+    // 字节形态（CLOUD 二进制 / hub IPC）：Blob + object URL，零 base64 往返（§6.4.3）。
+    // cast：TS 5.7 泛型 Uint8Array<ArrayBufferLike> 不入 BlobPart（共享缓冲守卫），此处缓冲私有
+    objectUrl = URL.createObjectURL(new Blob([frame as unknown as BlobPart], { type: 'image/jpeg' }))
+    img.src = objectUrl
+  }
 }
 // 帧变化即画；另在挂载后补画一次——画中画窗挂载时快照帧可能已就位（store 灌入早于
 // 懒加载组件的 watch 注册，immediate 触发时 canvasRef 尚为 null），不补画会黑屏

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { decodeBrowserFrameBinary } from '@mao/contracts'
 import { useSessionStore, type TaskPhase } from '../stores/session'
 import { useInboxStore } from '../stores/inbox'
 import { useBrowserLiveStore } from '../stores/browserLive'
@@ -346,6 +347,9 @@ export function useStreamWS() {
     const url = `${wsBase}/ws/stream?client=${client}`
     // 局部引用：disconnect() 将模块级 ws 置空后，迟到回调仍能安全访问自身 socket
     const socket = new WebSocket(url)
+    // 直播二进制帧（方案 2026-11-28 §6.4）：默认 'blob' 会让每帧多一次 Blob 包装，
+    // arraybuffer 直取字节视图；文本 JSON 帧不受 binaryType 影响
+    socket.binaryType = 'arraybuffer'
     ws = socket
     intentionalClose = false
 
@@ -368,6 +372,10 @@ export function useStreamWS() {
           // 客户端能力声明（技术方案 2026-11-18 D2）：renderer 有 file_op 执行器才声明。
           // 浏览器 / 安卓不是文件投递候选，capabilities 保持缺省。
           ...(electron ? { capabilities: ['file_op'] } : {}),
+          // 直播二进制帧能力（方案 2026-11-28 §6.4）：显式声明后端才下发 binary 帧与
+          // meta 事件；旧后端忽略未知字段只发 JSON（四象限兼容）。WebView 不支持
+          // binaryType='arraybuffer' 的极端场景由后端 legacy 组装兜底（声明恒真，保守实现）
+          binaryFrames: true,
         }))
       }
       if (!isElectronClient() && !isAndroidCapacitor()) {
@@ -404,6 +412,12 @@ export function useStreamWS() {
       socket.onmessage = (event) => {
         if (event.target !== ws) return
         lastServerMessageAt = Date.now()
+        // 直播二进制帧（方案 2026-11-28 §6.4）：JSON 路径之外的字节直通，
+        // 不进 JSON.parse（binaryType=arraybuffer 后以 ArrayBuffer 抵达）
+        if (event.data instanceof ArrayBuffer) {
+          routeBrowserFrameBinary(event.data)
+          return
+        }
         let msg: any
         try {
           msg = JSON.parse(event.data)
@@ -1690,6 +1704,7 @@ export function useStreamWS() {
       // browser_live_absent（订阅校准负向帧）：断线期间结束的直播靠它清除残留 isLive。
       case 'browser_live_started':
       case 'browser_frame':
+      case 'browser_frame_meta':
       case 'browser_live_stopped':
       case 'browser_live_absent': {
         const payload = { sessionId: sessionId != null ? Number(sessionId) : null, type: msg.type, data }
@@ -1700,6 +1715,23 @@ export function useStreamWS() {
         }
         break
       }
+    }
+  }
+
+  /**
+   * 直播二进制帧（方案 2026-11-28 §6.4）：`[u32 seq BE][u64 sessionId BE][jpeg]`，
+   * contracts 解码器为单一事实源。与文本帧同范式分流——Electron 合成字节载荷回灌
+   * hub（renderer 不自吃，直喂会与 hub 广播双份 ingest）；Web / 安卓直喂 store。
+   * meta（browser_frame_meta 文本帧）先行到达并入 store 的按会话 meta 缓存。
+   */
+  function routeBrowserFrameBinary(buffer: ArrayBuffer) {
+    const frame = decodeBrowserFrameBinary(buffer)
+    if (!frame) return
+    const payload = { sessionId: frame.sessionId, type: 'browser_frame', data: { seq: frame.seq, jpegBytes: frame.jpeg } }
+    if (isElectronClient()) {
+      ;(window as any).electronAPI?.browserLive?.relayEvent(payload)
+    } else {
+      useBrowserLiveStore().ingest(payload)
     }
   }
 

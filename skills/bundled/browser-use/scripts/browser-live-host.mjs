@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
+import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, frameIntervalFor, validQualityLevel } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
 
@@ -504,8 +505,12 @@ const applyInput = createInputApplier({
 /** 最近一次 started 事件（审计问题 11）：LOCAL 新 SSE 消费者逐连接重放——桌面崩溃/
  *  重启后重连只见帧不见 started 的话，hub/renderer 的 isLive 永远无法置真。 */
 let lastStartedEvt = null;
-function emitFrame(cliSession, pageUrl, jpeg, width, height, meta) {
-  const data = { seq: ++seq, ts: Date.now(), jpeg, width, height, pageUrl, cliSession };
+function emitFrame(cliSession, pageUrl, jpegB64, width, height, meta) {
+  // CDP 出帧即 base64（方案 2026-11-28 §6.1）：入口一次性解码为字节，之后所有路径
+  // （录制直写、CLOUD 二进制）都用字节；仅 LOCAL SSE / 未协商的旧后端两条 JSON 路径
+  // 在出口处再编码一次（唯一允许的 base64 编解码点）
+  const jpegBytes = Buffer.from(jpegB64, 'base64');
+  const data = { seq: ++seq, ts: Date.now(), width, height, pageUrl, cliSession };
   if (meta) data.meta = meta;
   if (!startedEmitted) {
     startedEmitted = true;
@@ -515,9 +520,10 @@ function emitFrame(cliSession, pageUrl, jpeg, width, height, meta) {
     lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } };
     emit(lastStartedEvt);
   }
-  // 录制 tee 在直播出口之前：录制节流/超限只影响落盘，不影响 emit（§3.4）
-  recorder?.onFrame(data);
-  emit({ type: 'browser_frame', data });
+  // 录制 tee 在直播出口之前：录制节流/超限只影响落盘，不影响 emit（§3.4）；字节直写
+  recorder?.onFrame({ ...data, jpegBytes });
+  // 帧走专用分发（方案 §6.1 sink 包装层）：按出口形态决定 JSON/binary（emit 只管控制/状态事件）
+  emitFrameEvent(data, jpegBytes);
 }
 function emitStopped(reason, cliSession) {
   // host 进程会被 wrapper 复用（cancelExit 撤销自毁窗），不复位闩锁的话
@@ -529,6 +535,11 @@ function emitStopped(reason, cliSession) {
 }
 function emit(evt) {
   for (const sink of sinks) sink(evt);
+}
+/** 帧专用分发：sink 收到 { kind:'frame', sessionId, meta, jpegBytes }，按出口能力决定形态（方案 §6.1）。 */
+function emitFrameEvent(data, jpegBytes) {
+  const msg = { kind: 'frame', sessionId: Number(MAO_SESSION_ID), meta: data, jpegBytes, cliSession: data.cliSession };
+  for (const sink of sinks) sink(msg);
 }
 
 // ---------- 出口一：LOCAL SSE server ----------
@@ -598,9 +609,18 @@ function startLocalServer() {
       // write 返回 false 后丢帧，drain 恢复——绝不无界堆积
       let stalled = false;
       res.on('drain', () => { stalled = false; });
-      const client = (evt) => {
+      const client = (msg) => {
         if (stalled) return;
-        try { stalled = !res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.data ?? {})}\n\n`); } catch { /* ignore */ }
+        try {
+          if (msg.kind === 'frame') {
+            // LOCAL 传输层格式与字段一字不变（方案 §6.1/§4.2）：SSE 是文本协议且走
+            // 127.0.0.1 回环，jpeg 在此出口处 base64 编码一次（唯一编解码点）
+            const payload = { ...msg.meta, jpeg: msg.jpegBytes.toString('base64') };
+            stalled = !res.write(`event: browser_frame\ndata: ${JSON.stringify(payload)}\n\n`);
+          } else {
+            stalled = !res.write(`event: ${msg.type}\ndata: ${JSON.stringify(msg.data ?? {})}\n\n`);
+          }
+        } catch { /* ignore */ }
       };
       sinks.add(client);
       addConsumer();
@@ -661,12 +681,31 @@ function startCloudClient() {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'connected' && msg.data?.runner === true) {
         attempts = 0;
+        // 能力协商（方案 2026-11-28 §6.1.3）：回执带 binaryFrames=true 才启用二进制帧；
+        // 旧后端回执无此字段 → 恒 legacy JSON。sink 在置位后添加，「等回执再发帧」
+        // 时序与今天一致，不存在按未协商形态漏发的帧
+        const binaryFramesOk = msg.data?.binaryFrames === true;
         // 瞬断重连：后端断开超 5s 会合成 runner_exit、前端已置「已结束」，
         // 复位闩锁让下一帧补发 started，直播状态才能恢复
         startedEmitted = false;
-        sinks.add((evt) => { try { ws.send(JSON.stringify(evt)); } catch { /* ignore */ } });
+        sinks.add((evt) => {
+          try {
+            if (evt.kind === 'frame') {
+              if (!binaryFramesOk) {
+                // 未协商通过（旧后端）：今天的 JSON browser_frame，base64 仅此处发生
+                ws.send(JSON.stringify({ type: 'browser_frame', data: { ...evt.meta, jpeg: evt.jpegBytes.toString('base64') } }));
+                return;
+              }
+              // 新链路：meta JSON + 二进制帧按 seq 配对（同连接先 meta 后 binary，WS 保序）
+              ws.send(JSON.stringify({ type: 'browser_frame_meta', data: evt.meta }));
+              ws.send(encodeBrowserFrameBinary(evt.meta.seq, evt.sessionId, evt.jpegBytes));
+              return;
+            }
+            ws.send(JSON.stringify(evt));
+          } catch { /* ignore */ }
+        });
         if (!cloudConsumerHeld) { cloudConsumerHeld = true; addConsumer(); }
-        log('runner connected to backend');
+        log(`runner connected to backend binaryFrames=${binaryFramesOk}`);
       } else if (msg.type === 'browser_live_stop') {
         doStop(String(msg.data?.reason ?? 'user_stop'));
       } else if (msg.type === 'browser_live_input') {

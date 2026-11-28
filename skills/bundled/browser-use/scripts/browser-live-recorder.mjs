@@ -164,15 +164,18 @@ export function createRecorder({
     },
 
     /**
-     * host emitFrame 每帧调用（frame 与直播 emit 的 data 同构：seq/ts/jpeg(base64)/width/height/pageUrl/cliSession）。
+     * host emitFrame 每帧调用（方案 2026-11-28 §6.1）：frame.jpegBytes 为原始字节
+     *（host 入口已一次性 base64 解码，此处直写，不再有 base64 往返）。
      * 节流 / 超限的帧只直播不落盘；写失败停录本场（truncated 结算），绝不抛出。
      */
     onFrame(frame) {
       if (disabled || !active || !frame) return;
-      const { seq, ts, jpeg, pageUrl, cliSession } = frame;
+      const { seq, ts, jpegBytes, pageUrl, cliSession } = frame;
       try {
         if (active.lastRecTs > 0 && ts - active.lastRecTs < minIntervalMs) return;
-        const buf = Buffer.from(String(jpeg ?? ''), 'base64');
+        const buf = Buffer.isBuffer(jpegBytes)
+          ? jpegBytes
+          : Buffer.from(jpegBytes ?? new Uint8Array(0));
         if (buf.length === 0) return;
         if (active.approxBytes > 0 && active.approxBytes + buf.length > maxBytes) {
           safeLog(`size cap reached (${active.approxBytes} bytes), truncate session ${active.liveId}`);

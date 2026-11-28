@@ -3,7 +3,8 @@ import { createBrowserReplayProvider } from './browserReplayProvider'
 import { isElectronClient } from '../utils/platform'
 
 // 回放数据双路分流（V202，技术方案 §4）：CLOUD→axios、LOCAL(Electron)→主进程 IPC、
-// Web 看 LOCAL 会话→无 provider。LOCAL 帧字节（invoke 结构化克隆的 Uint8Array）转 base64。
+// Web 看 LOCAL 会话→无 provider。LOCAL 帧字节（invoke 结构化克隆的 Uint8Array）直返
+// （方案 2026-11-28 §6.4.4：回放链路去 base64 弯路，全链路字节）。
 vi.mock('../utils/platform', () => ({ isElectronClient: vi.fn() }))
 
 function stubElectronApi(api: Record<string, unknown>) {
@@ -26,7 +27,7 @@ describe('createBrowserReplayProvider', () => {
     expect(createBrowserReplayProvider(undefined)).toBeNull()
   })
 
-  it('LOCAL(Electron)：IPC 直读，帧字节转 base64，空字节返回 null', async () => {
+  it('LOCAL(Electron)：IPC 直读，帧字节直返（全链路字节），空字节返回 null', async () => {
     vi.mocked(isElectronClient).mockReturnValue(true)
     stubElectronApi({
       replayList: async (sessionId: number) => {
@@ -42,7 +43,9 @@ describe('createBrowserReplayProvider', () => {
     expect(provider).not.toBeNull()
     const summaries = await provider!.list(11)
     expect(summaries[0].liveId).toBe('L1000')
-    expect(await provider!.frame(11, 'L1000', 1)).toBe(btoa('hi'))
+    const frame = await provider!.frame(11, 'L1000', 1)
+    expect(frame).toBeInstanceOf(Uint8Array)
+    expect(Array.from(frame!)).toEqual([104, 105])
     expect(await provider!.frame(11, 'L1000', 2)).toBeNull()
   })
 

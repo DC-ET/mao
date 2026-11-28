@@ -63,7 +63,9 @@ function sideRejection(message: string): { message: string; code: string } {
   return { message, code: 'side_session_rejected' };
 }
 import type { JwtService } from '../../crypto/jwt.service.js';
+import type { BrowserFrameData, BrowserFrameMetaEventData } from '@mao/contracts';
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
+import { BROWSER_FRAME_BINARY_HEADER_SIZE, decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
 import { wsEvent } from './ws-event.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../../harness/tool/user-hidden-tools.js';
@@ -433,6 +435,12 @@ export class StreamingWsHandler {
     /** 能力协商（D6）：sidecar 声明支持协作输入注入；随 subscribe 重放的 started 回放 */
     control: boolean;
   }>();
+  /**
+   * sessionId → 暂存的下一帧 meta（方案 2026-11-28 §6.2）：`browser_frame_meta` 到达时写入
+   * （新到覆盖旧），binary 帧配对成功 / 被限速丢弃 / seq 校验失败时清空——meta 与 binary
+   * 同生共死，避免孤儿 meta 让旧帧元数据「复活」。随 started / stopped / runner 断开清理。
+   */
+  private readonly pendingFrameMeta = new Map<number, BrowserFrameMetaEventData>();
   private readonly pendingSkillSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
   private readonly pendingMcpSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
   private readonly autoConsumingSessionIds = new Set<number>();
@@ -564,6 +572,7 @@ export class StreamingWsHandler {
         this.browserInputActiveAt.delete(runnerBinding.sessionId);
         this.browserInputOwnerCache.delete(`${runnerBinding.userId}:${runnerBinding.sessionId}`);
         this.browserLiveStates.delete(runnerBinding.sessionId);
+        this.pendingFrameMeta.delete(runnerBinding.sessionId);
         const lastStopped = this.runnerStopForwarded.get(runnerBinding.sessionId);
         this.runnerStopForwarded.delete(runnerBinding.sessionId);
         // sidecar 非正常断开（没来得及发 stopped）：合成 runner_exit，客户端才收得了窗
@@ -744,6 +753,8 @@ export class StreamingWsHandler {
       const clientType = this.normalizeClient(typeof root.client === 'string' ? root.client : undefined);
       // 页面操作能力声明：缺省/非布尔按 true（旧版 SDK 不发送该字段，行为与现状一致）。
       const pageEnabled = typeof root.pageEnabled === 'boolean' ? root.pageEnabled : true;
+      // 直播二进制帧能力（方案 2026-11-28 §6.2）：显式 true 才声明，缺省 = legacy JSON 路径
+      const binaryFrames = root.binaryFrames === true;
       const device = this.parseDevice(root);
       const capabilities = this.parseCapabilities(root);
       const clientVersion = this.parseClientVersion(root);
@@ -753,7 +764,7 @@ export class StreamingWsHandler {
       // 注册前判定设备此前是否已有执行连接：只有「无 → 有」的跃迁才广播上线，
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
       const deviceWasOnline = device != null && this.deps.registry.hasDeviceConnection(metadata.userId, device.id);
-      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion);
+      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, binaryFrames);
       // 能力协商（技术方案 2026-11-06 §4.1）：声明本服务端支持审批广播 + 回声放行。
       // 旧后端不带该字段，新客户端按 false 处理（投票后立即本地放行）；每次连接重新判定，不跨重连粘滞。
       this.deps.registry.sendToConnection(
@@ -864,7 +875,9 @@ export class StreamingWsHandler {
       }
       this.runnerSessions.set(sessionId, session);
       this.runnerBindings.set(session.id, { sessionId, userId: metadata.userId });
-      this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true }));
+      // 能力协商（方案 2026-11-28 §6.1.3）：binaryFrames=true 才允许 sidecar 发二进制帧；
+      // 旧 sidecar 只认 runner 字段、多余字段自然忽略 → 自动走 legacy JSON
+      this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true, binaryFrames: true }));
     } catch (e) {
       console.error(`runner_auth failed for session ${sessionId}`, e);
       reject('Runner auth error');
@@ -879,6 +892,20 @@ export class StreamingWsHandler {
       return;
     }
     const data = (root.data ?? {}) as Record<string, unknown>;
+    if (type === 'browser_frame_meta') {
+      // 二进制链路的元数据帧（方案 2026-11-28 §6.2）：暂存不转发，binary 过限速才一起出队。
+      // pageUrl/cliSession 限速前更新（meta 必达，不受 binary 限速影响），语义与今天
+      // 帧到达时的「限速前更新」完全一致（F3）；空串也是真实状态，不用 falsy 跳过。
+      const meta = data as unknown as BrowserFrameMetaEventData;
+      if (typeof meta.seq !== 'number' || !Number.isSafeInteger(meta.seq) || meta.seq < 0) return;
+      const live = this.browserLiveStates.get(binding.sessionId);
+      if (live != null) {
+        if (typeof meta.pageUrl === 'string') live.pageUrl = meta.pageUrl;
+        if (typeof meta.cliSession === 'string') live.cliSession = meta.cliSession;
+      }
+      this.pendingFrameMeta.set(binding.sessionId, meta);
+      return;
+    }
     if (type === 'browser_frame') {
       // 刷新页面的客户端靠 subscribe 重放的 started 恢复状态；pageUrl/cliSession 取最新帧
       // （限速前更新，保证重放不是开场时的旧地址）。空串也是帧上报的真实状态（与 started
@@ -902,13 +929,87 @@ export class StreamingWsHandler {
         // 不带 control 会把新 sidecar 当旧版、协作入口消失到下一场（评审 P2-1）
         control: data.control === true,
       });
+      // 新一场开播：上一场残留的暂存 meta 不允许复活到本场（meta 与 binary 按 seq 配对，
+      // 跨场必不匹配；且旧场页面元数据对新品直播语义已失效）
+      this.pendingFrameMeta.delete(binding.sessionId);
     } else if (type === 'browser_live_stopped') {
       this.browserLiveStates.delete(binding.sessionId);
+      this.pendingFrameMeta.delete(binding.sessionId);
       this.runnerStopForwarded.set(binding.sessionId, Date.now());
     }
     if (type === 'browser_live_started' || type === 'browser_live_stopped') {
       this.deps.registry.sendToClientTypes(binding.userId, wsEvent(type, binding.sessionId, data), BROWSER_LIVE_CLIENT_TYPES);
     }
+  }
+
+  /**
+   * 二进制帧异常限频日志（方案 §6.2.1 D7 计数口径）：畸形路径与 seq 校验都发生在帧限速
+   * 之前，逐帧 console.warn 会被坏 runner 以任意速率刷满——每连接首条即报 + 之后每 100 条
+   * 或间隔 ≥30s 聚合一条（不抛、不断连；detail 只含长度/id，不含 payload 内容）。
+   */
+  private readonly binaryAnomalyLogState = new WeakMap<WsSocket, { count: number; lastAt: number }>();
+  private logBinaryAnomaly(socket: WsSocket, detail: string): void {
+    const state = this.binaryAnomalyLogState.get(socket) ?? { count: 0, lastAt: 0 };
+    state.count += 1;
+    const now = Date.now();
+    if (state.count === 1 || state.count % 100 === 0 || now - state.lastAt >= 30_000) {
+      console.warn(`browser frame binary anomaly x${state.count}: ${detail}`);
+      state.lastAt = now;
+    }
+    this.binaryAnomalyLogState.set(socket, state);
+  }
+
+  /**
+   * runner 连接的 WS 二进制帧入口（方案 2026-11-28 §6.2）：`[u32 seq BE][u64 sessionId BE][jpeg]`，
+   * 视为该 runner 所绑会话的 `browser_frame` 数据帧。与 meta 文本帧同轮全同步处理（meta→binary
+   * 相邻入队，任一路径引入 await 会静默破坏配对）；限速对象仍是一条逻辑帧，binary 被丢时
+   * 同弃暂存 meta（同生共死，孤儿 meta 会让旧帧元数据「复活」）。
+   */
+  processBinaryMessage(socket: WsSocket, raw: Buffer): void {
+    const binding = this.runnerBindings.get(socket.id);
+    if (binding == null || this.runnerSessions.get(binding.sessionId) !== socket) {
+      // 非 runner 连接（含 runner_auth 尚未完成的窗口）收到二进制：忽略不断连。
+      // 有意不记日志（对设计 §6.2.1「记计数日志」的实施收敛）：与畸形路径同理，
+      // 未鉴权连接的垃圾帧速率不可控，计数日志同样会被刷满
+      return;
+    }
+    // 形态防御前置：<12 字节 / 头内 sid 与绑定不符 → 丢弃限频记数，不得抛（异常在 message
+    // 回调里会成为 uncaughtException 拖垮进程；contracts decode 返回 null 不抛）
+    const decoded = decodeBrowserFrameBinary(raw);
+    if (decoded == null || decoded.sessionId !== binding.sessionId) {
+      this.logBinaryAnomaly(socket, `malformed len=${raw.length} sid=${decoded?.sessionId} expected=${binding.sessionId}`);
+      return;
+    }
+    const sessionId = binding.sessionId;
+    const meta = this.pendingFrameMeta.get(sessionId) ?? null;
+    this.pendingFrameMeta.delete(sessionId);
+    if (meta != null && meta.seq !== decoded.seq) {
+      this.logBinaryAnomaly(socket, `seq mismatch meta=${meta.seq} binary=${decoded.seq}`);
+      return; // 整帧丢弃不做部分应用（正常时序不会发生，防御性）
+    }
+    if (!this.browserFrameAllow(sessionId)) return; // 与 meta 同弃（上方已 delete）
+    if (meta != null) {
+      // meta 事件只投 binary 能力连接：legacy 组装帧已含全部 meta 字段，旧客户端无需该事件
+      this.deps.registry.sendBrowserFrameRouted(binding.userId, wsEvent('browser_frame_meta', sessionId, meta as unknown as Record<string, unknown>), BROWSER_LIVE_CLIENT_TYPES, 'binaryOnly');
+    }
+    this.deps.registry.sendBrowserFrameBinary(binding.userId, raw, BROWSER_LIVE_CLIENT_TYPES);
+    // legacy 组装仅对在场且未声明 binaryFrames 的连接付出（§9：稳态全二进制象限零重编码，
+    // 组装前先查目标避免每帧白付一次 512KB base64 编码）；无 legacy 目标时跳过——
+    // 帧本可丢，legacy 连接中途接入最多晚一帧。pendingMeta 缺失（理论时序）以 live 态兜底，
+    // 字段可缺（客户端沿用上一个）
+    if (!this.deps.registry.hasLegacyFrameTarget(binding.userId, BROWSER_LIVE_CLIENT_TYPES)) return;
+    const live = this.browserLiveStates.get(sessionId);
+    const assembled: BrowserFrameData = {
+      seq: decoded.seq,
+      ts: meta?.ts ?? Date.now(),
+      jpeg: raw.subarray(BROWSER_FRAME_BINARY_HEADER_SIZE).toString('base64'),
+      width: meta?.width ?? live?.width ?? 0,
+      height: meta?.height ?? live?.height ?? 0,
+      pageUrl: meta?.pageUrl ?? live?.pageUrl ?? '',
+      cliSession: meta?.cliSession ?? live?.cliSession ?? 'default',
+    };
+    if (meta?.meta) assembled.meta = meta.meta;
+    this.deps.registry.sendBrowserFrameRouted(binding.userId, wsEvent('browser_frame', sessionId, assembled as unknown as Record<string, unknown>), BROWSER_LIVE_CLIENT_TYPES, 'legacyOnly');
   }
 
   /** 用户「停止浏览器」：校验属主后转发给该会话的 runner；无 runner 时直接回 stopped 收窗。 */

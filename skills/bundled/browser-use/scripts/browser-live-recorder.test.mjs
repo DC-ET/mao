@@ -24,11 +24,12 @@ function readTimeline(liveDir, liveId) {
   return raw.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
 }
 
-const JPEG_A = Buffer.from('fake-jpeg-a').toString('base64');
-const JPEG_B = Buffer.from('fake-jpeg-b').toString('base64');
+const JPEG_A_BYTES = Buffer.from('fake-jpeg-a');
+const JPEG_B_BYTES = Buffer.from('fake-jpeg-b');
 
-function frame(seq, ts, jpeg = JPEG_A, extra = {}) {
-  return { seq, ts, jpeg, width: 640, height: 480, pageUrl: 'https://example.com/a', cliSession: 'default', ...extra };
+/** host emitFrame 现传字节（方案 2026-11-28 §6.1，base64 已在入口解码一次）。 */
+function frame(seq, ts, jpegBytes = JPEG_A_BYTES, extra = {}) {
+  return { seq, ts, jpegBytes, width: 640, height: 480, pageUrl: 'https://example.com/a', cliSession: 'default', ...extra };
 }
 
 test('完整场：started + 帧 + stopped 结算 manifest，目录布局与帧字节正确', () => {
@@ -36,7 +37,7 @@ test('完整场：started + 帧 + stopped 结算 manifest，目录布局与帧�
   const rec = createRecorder({ liveDir, sessionId: '42', minIntervalMs: 0, log: () => {} });
   rec.onStarted({ ts: 1000 });
   rec.onFrame(frame(1, 1000));
-  rec.onFrame(frame(2, 1100, JPEG_B, { pageUrl: 'https://example.com/b' }));
+  rec.onFrame(frame(2, 1100, JPEG_B_BYTES, { pageUrl: 'https://example.com/b' }));
   rec.onStopped('user_stop');
 
   const dir = path.join(liveDir, 'replay', 'L1000');
@@ -112,7 +113,7 @@ test('WS 重连拆场：onStarted 期间已有进行中场，先结算旧场再�
   rec.onStarted({ ts: 1000 });
   rec.onFrame(frame(1, 1000));
   rec.onStarted({ ts: 5000 }); // host 闩锁复位后补发 started（无 stopped）
-  rec.onFrame(frame(2, 5000, JPEG_B));
+  rec.onFrame(frame(2, 5000, JPEG_B_BYTES));
 
   const oldManifest = readManifest(liveDir, 'L1000');
   assert.equal(oldManifest.endedAt, 1000); // 以旧场最后一帧 ts 结算

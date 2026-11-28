@@ -66,7 +66,7 @@ describe('StreamingWsHandler auth-window serialization', () => {
     await auth;
 
     expect(register).toHaveBeenCalledWith(
-      socket, 7, 'electron', expect.anything(), true, null, expect.any(Set), null,
+      socket, 7, 'electron', expect.anything(), true, null, expect.any(Set), null, false,
     );
     expect(subscribe).toHaveBeenCalledWith(7, 11);
     expect(closeConnection).not.toHaveBeenCalled();

@@ -73,7 +73,7 @@ describe('StreamingWsHandler runner (browser live)', () => {
     await flushMicrotasks();
     expect(registry.closeConnection).not.toHaveBeenCalled();
     expect(registry.sendToConnection).toHaveBeenCalledWith(socket, expect.objectContaining({
-      type: 'connected', sessionId: 11, data: { runner: true },
+      type: 'connected', sessionId: 11, data: { runner: true, binaryFrames: true },
     }));
   });
 

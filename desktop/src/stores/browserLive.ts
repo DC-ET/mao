@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
 import { isElectronClient } from '../utils/platform'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserFrameData, BrowserFrameMeta, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData, BrowserQualityLevel } from '@mao/contracts'
+import type { BrowserFrameData, BrowserFrameMeta, BrowserFrameMetaEventData, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData, BrowserQualityLevel } from '@mao/contracts'
 
 /**
  * 浏览器直播状态（方案 2026-11-20 v2 D10）。
@@ -20,8 +20,11 @@ export interface BrowserLiveSessionState {
   cliSession: string
   stoppedReason: string | null
   lastSeq: number
-  /** 最新帧 JPEG base64（只保留最新，旧帧直接覆盖） */
-  frame: string | null
+  /**
+   * 最新帧画面（只保留最新，旧帧直接覆盖）。迁移期三态并存（方案 2026-11-28 §6.4.2）：
+   * CLOUD 二进制 / LOCAL hub IPC = Uint8Array 字节；legacy JSON（旧后端组装）= base64 字符串。
+   */
+  frame: string | Uint8Array | null
   /** 最新帧元数据（方案 2026-11-27 §7.2）：协作坐标映射依据；帧未带 meta 沿用上一个（CDP 可选） */
   frameMeta: BrowserFrameMeta | null
   /** 最新帧到达时刻（epoch ms）：协作态「画面延迟较高」提示用 */
@@ -33,7 +36,38 @@ export interface BrowserLiveSessionState {
 export interface BrowserLiveEventPayload {
   sessionId: number | null
   type: string
-  data?: BrowserLiveStartedData | BrowserFrameData | BrowserLiveStoppedData | Record<string, unknown>
+  data?: BrowserLiveStartedData | BrowserFrameData | BrowserFrameMetaEventData | BrowserLiveStoppedData | Record<string, unknown>
+}
+
+/** CLOUD 二进制链路的帧载荷（useStreamWS 合成 / hub 回灌）：seq + 字节，无 base64。 */
+interface BrowserFrameBytesPayload {
+  seq: number
+  jpegBytes: Uint8Array
+  pageUrl?: string
+  cliSession?: string
+}
+
+function isBrowserFrameBytesPayload(data: unknown): data is BrowserFrameBytesPayload {
+  return data != null && typeof data === 'object'
+    && typeof (data as BrowserFrameBytesPayload).seq === 'number'
+    && (data as BrowserFrameBytesPayload).jpegBytes instanceof Uint8Array
+}
+
+/**
+ * 二进制链路的按会话 meta 缓存（方案 2026-11-28 §6.4.2）：browser_frame_meta（信封含
+ * sessionId）到达入缓存，同 seq 的二进制帧按头内 sessionId 取用（取不到沿用该会话
+ * frameMeta）。按 sessionId 键、不用 seq——多会话并行直播（主线 + 边路）时 seq 跨会话
+ * 必然重叠，seq 键会串台。容量 8 LRU（活跃会话数远低于此）。
+ */
+const META_CACHE_LIMIT = 8
+const metaBySession = new Map<number, BrowserFrameMetaEventData>()
+function noteFrameMeta(sessionId: number, meta: BrowserFrameMetaEventData) {
+  if (metaBySession.has(sessionId)) metaBySession.delete(sessionId)
+  metaBySession.set(sessionId, meta)
+  if (metaBySession.size > META_CACHE_LIMIT) {
+    const oldest = metaBySession.keys().next().value
+    if (oldest != null) metaBySession.delete(oldest)
+  }
 }
 
 function emptySession(): BrowserLiveSessionState {
@@ -117,6 +151,9 @@ export const useBrowserLiveStore = defineStore('browserLive', {
           state.startedControl = data?.control === true
           // 新一场可能换了新版 sidecar：旧 sidecar 的 unsupported 记号不再成立
           delete this.inputUnsupported[String(sessionId)]
+          // 新一场清二进制链路的按会话 meta 缓存（与后端 started 清 pendingFrameMeta 对称）：
+          // 漏收 stopped 直接进下一场时，上一场 meta 不允许套到新品帧上
+          metaBySession.delete(sessionId)
         } else if (data != null) {
           // replay 只校准元数据：宽高 0 是合法值（最小化 / 隐藏窗口），空串也是服务端真实状态，
           // 一律按类型判断是否下发，不能用 falsy 跳过，否则重连后一直沿用刷新前的旧值
@@ -129,6 +166,11 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         this.activeSessionId = sessionId
         this.livePendingSwitch = null
       } else if (msg.type === 'browser_frame') {
+        if (isBrowserFrameBytesPayload(msg.data)) {
+          // 二进制链路载荷（方案 2026-11-28 §6.4）：字节直存，meta 取按会话缓存
+          this.ingestBinaryFrame(sessionId, msg.data)
+          return
+        }
         const data = msg.data as BrowserFrameData | undefined
         if (data?.seq != null && data.seq < state.lastSeq) return // 乱序直接丢
         state.lastSeq = data?.seq ?? state.lastSeq
@@ -139,11 +181,23 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         if (data?.meta) state.frameMeta = data.meta
         state.lastFrameAt = Date.now()
         this.trackLiveFrameSource(sessionId)
+      } else if (msg.type === 'browser_frame_meta') {
+        // 二进制链路元数据帧（方案 2026-11-28 §6.4.2）：入按会话缓存（meta 单独到达 ≠ 帧
+        // 到达，不动 frame/lastFrameAt）；pageUrl/cliSession 校准显示态（跳过 falsy，与
+        // legacy 帧分支同口径）
+        const meta = msg.data as BrowserFrameMetaEventData | undefined
+        if (meta && typeof meta.seq === 'number' && Number.isSafeInteger(meta.seq) && meta.seq >= 0) {
+          noteFrameMeta(sessionId, meta)
+          if (meta.pageUrl) state.pageUrl = meta.pageUrl
+          if (meta.cliSession) state.cliSession = meta.cliSession
+        }
       } else if (msg.type === 'browser_live_stopped') {
         const data = msg.data as BrowserLiveStoppedData | undefined
         state.isLive = false
         state.stoppedReason = data?.reason ?? 'unknown'
         state.startedControl = false
+        // 本场已收窗：暂存 meta 不允许跨场复活（下一场由新的 meta 帧重新暂存）
+        metaBySession.delete(sessionId)
       } else if (msg.type === 'browser_live_absent') {
         // 订阅校准负向帧：服务器确认该会话当前无直播——本地 isLive 是断线期间错过的
         // stopped（Web/安卓后台断连典型）。从未直播的会话 no-op：不动 stoppedReason，
@@ -160,6 +214,22 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       if (msg.type === 'browser_live_started' || msg.type === 'browser_live_stopped') {
         this.invalidateReplayAvailability(sessionId)
       }
+    },
+    /**
+     * 二进制帧 ingest（方案 2026-11-28 §6.4.2）：CLOUD 二进制 / hub IPC 字节载荷统一入口。
+     * 乱序丢、字节直存 frame；meta 取按会话缓存（取不到沿用该会话 frameMeta——F9 既有语义）。
+     */
+    ingestBinaryFrame(sessionId: number, data: BrowserFrameBytesPayload) {
+      const state = this.ensure(sessionId)
+      if (data.seq < state.lastSeq) return // 乱序直接丢（与 legacy JSON 分支同口径）
+      state.lastSeq = data.seq
+      if (data.jpegBytes.length > 0) state.frame = data.jpegBytes
+      if (data.pageUrl) state.pageUrl = data.pageUrl
+      if (data.cliSession) state.cliSession = data.cliSession
+      const pending = metaBySession.get(sessionId)
+      if (pending?.meta) state.frameMeta = pending.meta
+      state.lastFrameAt = Date.now()
+      this.trackLiveFrameSource(sessionId)
     },
     /** Electron：绑定主进程枢纽一路（幂等）。App.vue 挂载时调用；画中画窗同样生效。
      *  幂等守卫用模块级标记：登出 $reset 把 state.ipcBound 复位为 false 是双份 ingest

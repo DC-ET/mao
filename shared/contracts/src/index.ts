@@ -88,6 +88,8 @@ export type {
   BrowserLiveStopReason,
   BrowserLiveStartedData,
   BrowserFrameData,
+  BrowserFrameMetaEventData,
+  BrowserFrameBinary,
   BrowserLiveStoppedData,
   BrowserFrameMeta,
   BrowserInputEvent,
@@ -104,6 +106,8 @@ export type {
   WsBrowserLiveQualityFrame,
   WsRunnerQualityFrame,
 } from './ws';
+// 直播二进制帧编解码（方案 2026-11-28 §5）：contracts 首批运行时导出——纯函数、无 DOM 依赖
+export { BROWSER_FRAME_BINARY_HEADER_SIZE, encodeBrowserFrameBinary, decodeBrowserFrameBinary } from './ws';
 export type { SkillDepsKind, SkillDepsPhase, SkillDepsItem, SkillDepsStatusMap } from './skill-deps';
 export type { TerminalHostAvailability } from './terminal';
 export { TERMINAL_HOST_AVAILABILITIES } from './terminal';

@@ -1198,16 +1198,6 @@ export async function getEffectiveEnv(sessionId: number): Promise<EffectiveEnvVi
 
 // ========== 浏览器直播回放（V202，技术方案 2026-11-22 §4.1）==========
 
-/** 大缓冲分块转 base64（String.fromCharCode 一次展开超 64KB 会栈溢出）。 */
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  const chunkSize = 0x8000
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
-  }
-  return btoa(binary)
-}
 
 /** 场次列表（含 endedAt=null 的未结算场），按开始时间倒序。 */
 export async function listBrowserReplays(sessionId: number | string): Promise<ReplaySummary[]> {
@@ -1260,8 +1250,8 @@ export async function fetchBrowserReplayTimeline(sessionId: number | string, liv
   }
 }
 
-/** 单帧 JPEG 的 base64（复用直播 drawFrame 的 data URL 通道）；缺失/过期返回 null。 */
-export async function fetchBrowserReplayFrame(sessionId: number | string, liveId: string, seq: number): Promise<string | null> {
+/** 单帧 JPEG 字节（方案 2026-11-28 §6.4.4：去掉 base64 弯路，HTTP 本就返回 image/jpeg 字节）；缺失/过期返回 null。 */
+export async function fetchBrowserReplayFrame(sessionId: number | string, liveId: string, seq: number): Promise<Uint8Array | null> {
   try {
     const response = await api.get(`/sessions/${sessionId}/browser-live/replays/${encodeURIComponent(liveId)}/frames/${seq}`, {
       responseType: 'arraybuffer',
@@ -1269,7 +1259,7 @@ export async function fetchBrowserReplayFrame(sessionId: number | string, liveId
     } as unknown as InternalAxiosRequestConfig)
     const buffer = (response as { data?: ArrayBuffer }).data
     if (!buffer || buffer.byteLength === 0) return null
-    return arrayBufferToBase64(buffer)
+    return new Uint8Array(buffer)
   } catch (e) {
     const status = (e as { response?: { status?: number } }).response?.status
     if (status === 404) return null

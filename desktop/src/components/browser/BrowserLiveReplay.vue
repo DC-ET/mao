@@ -197,10 +197,10 @@ const speed = ref(1)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const frameMissing = ref(false)
 
-/** seq → base64 JPEG | null（拉取成功才缓存，失败不缓存避免瞬时故障被钉死）。 */
-const frameCache = new Map<number, string | null>()
+/** seq → JPEG 字节 | null（方案 2026-11-28 §6.4.4 全链路字节；拉取成功才缓存，失败不缓存避免瞬时故障被钉死）。 */
+const frameCache = new Map<number, Uint8Array | null>()
 /** in-flight 去重：tick 与预取并发时同一 seq 只发一次请求（评审 P2-6）。 */
-const frameInFlight = new Map<number, Promise<string | null>>()
+const frameInFlight = new Map<number, Promise<Uint8Array | null>>()
 const FRAME_CACHE_LIMIT = 50
 let playheadTs = 0
 let lastTickAt = 0
@@ -230,7 +230,7 @@ watch(() => [props.sessionId, provider.value] as const, () => {
   void loadList()
 }, { immediate: true })
 
-function cachePut(seq: number, value: string | null) {
+function cachePut(seq: number, value: Uint8Array | null) {
   if (frameCache.size >= FRAME_CACHE_LIMIT && !frameCache.has(seq)) {
     const firstKey = frameCache.keys().next().value
     if (firstKey != null) frameCache.delete(firstKey)
@@ -238,7 +238,7 @@ function cachePut(seq: number, value: string | null) {
   frameCache.set(seq, value)
 }
 
-async function ensureFrame(seq: number): Promise<string | null> {
+async function ensureFrame(seq: number): Promise<Uint8Array | null> {
   if (frameCache.has(seq)) return frameCache.get(seq) ?? null
   const inFlight = frameInFlight.get(seq)
   if (inFlight) return inFlight
@@ -251,10 +251,10 @@ async function ensureFrame(seq: number): Promise<string | null> {
     }
   })()
   frameInFlight.set(seq, pending)
-  const jpeg = await pending
+  const jpegBytes = await pending
   frameInFlight.delete(seq)
-  if (jpeg) cachePut(seq, jpeg)
-  return jpeg
+  if (jpegBytes) cachePut(seq, jpegBytes)
+  return jpegBytes
 }
 
 /** 绘制目标索引帧：加载完成回叫时对账，索引落后才补画（§5.2 适配点 1）。 */
@@ -268,23 +268,28 @@ async function drawAt(idx: number) {
     }
     return
   }
-  const jpeg = await ensureFrame(frame.seq)
+  const jpegBytes = await ensureFrame(frame.seq)
   if (drawTarget !== idx || !canvasRef.value) return
-  if (!jpeg) {
+  if (!jpegBytes) {
     frameMissing.value = true
     return
   }
   frameMissing.value = false
   const img = new Image()
   pendingImage = img
+  // 字节形态走 Blob object URL（方案 2026-11-28 §6.4.4），加载完成后立刻回收。
+  // cast：TS 5.7 泛型 Uint8Array<ArrayBufferLike> 不入 BlobPart（共享缓冲守卫），此处缓冲私有
+  const objectUrl = URL.createObjectURL(new Blob([jpegBytes as unknown as BlobPart], { type: 'image/jpeg' }))
   img.onload = () => {
+    URL.revokeObjectURL(objectUrl)
     if (pendingImage !== img || !canvasRef.value) return
     const canvas = canvasRef.value
     canvas.width = img.naturalWidth || frame.width || canvas.clientWidth
     canvas.height = img.naturalHeight || frame.height || canvas.clientHeight
     canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height)
   }
-  img.src = `data:image/jpeg;base64,${jpeg}`
+  img.onerror = () => URL.revokeObjectURL(objectUrl)
+  img.src = objectUrl
   // 预取前后各 2 帧，倍速播放靠预取平滑（§5.2 适配点 2）
   for (const offset of [-1, 1, -2, 2]) {
     const neighbor = frames.value[idx + offset]

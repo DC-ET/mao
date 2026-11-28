@@ -107,17 +107,28 @@ function createBrowserLiveRuntime({
     state.cleanupTimer.unref?.()
   }
 
-  /** sessionId -> 最新帧 JPEG base64：画中画窗等迟到消费者在 getState 快照里取画面 */
+  /** sessionId -> 最新帧 JPEG 字节（Buffer）：画中画窗等迟到消费者在 getState 快照里取画面 */
   const lastFrames = new Map()
 
   function broadcast(sessionId, evt) {
-    if (evt.type === 'browser_frame' && typeof evt.data?.jpeg === 'string') {
-      lastFrames.set(String(sessionId), evt.data.jpeg)
+    if (evt.type === 'browser_frame') {
+      // 帧载荷统一归一为字节（方案 2026-11-28 §6.3）：LOCAL SSE（sidecar 仍发 base64）
+      // 在主进程解码一次；CLOUD 回灌的 Uint8Array（renderer 结构化克隆）归一为 Buffer
+      // 零拷贝视图——此后对 renderer 的 IPC / 快照只有字节，不再有 base64 字符串
+      const d = evt.data ?? {}
+      if (typeof d.jpeg === 'string' && d.jpeg) {
+        const bytes = Buffer.from(d.jpeg, 'base64')
+        delete d.jpeg
+        d.jpegBytes = bytes
+      } else if (d.jpegBytes instanceof Uint8Array && !Buffer.isBuffer(d.jpegBytes)) {
+        d.jpegBytes = Buffer.from(d.jpegBytes.buffer, d.jpegBytes.byteOffset, d.jpegBytes.byteLength)
+      }
+      if (d.jpegBytes != null) lastFrames.set(String(sessionId), d.jpegBytes)
     }
     const payload = { sessionId, ...evt }
     sendToMainWindow('browser-live-event', payload)
     // 隐藏的 PiP 不再推帧（审计问题 28）：隐藏窗 DOM 仍活、drawFrame 照跑，每帧
-    // base64 解码 + 绘制空烧 CPU 到重新显示；isShowing 由 pipWindow 暴露
+    // 解码 + 绘制空烧 CPU 到重新显示；isShowing 由 pipWindow 暴露
     if (pip?.isShowing?.()) pip.send('browser-live-event', payload)
   }
 
@@ -182,6 +193,12 @@ function createBrowserLiveRuntime({
       }
       if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
       setActive(sessionId)
+    } else if (evt.type === 'browser_frame_meta') {
+      // 二进制链路的元数据帧（方案 2026-11-28 §6.3）：CLOUD 二进制帧载荷不带 pageUrl，
+      // hub 的 pageUrl/cliSession 只能从 meta 帧校准（随后置 broadcast 转发给 renderer store），
+      // 否则快照会把陈旧地址灌回 renderer（跳过 falsy 与 renderer store 同口径）
+      if (evt.data?.pageUrl) state.pageUrl = evt.data.pageUrl
+      if (evt.data?.cliSession) state.cliSession = evt.data.cliSession
     } else if (evt.type === 'browser_frame') {
       state.lastSeq = evt.data?.seq ?? state.lastSeq
       state.pageUrl = evt.data?.pageUrl ?? state.pageUrl

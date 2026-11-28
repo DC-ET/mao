@@ -357,6 +357,24 @@ export interface BrowserFrameData {
   meta?: BrowserFrameMeta;
 }
 
+/**
+ * browser_frame_meta 事件数据（方案 2026-11-28 §6.5）：= BrowserFrameData 去掉 jpeg。
+ * 与同 seq 的 WS 二进制帧（§5 字节布局，头带 sessionId）按会话配对：后端 binary 过限速
+ * 才与 meta 一起转发，同生共死；客户端按头内 sessionId 取该会话 meta（取不到沿用上一个）。
+ * BrowserFrameData（legacy JSON 形态）保留不删——「旧 sidecar→后端」「后端→旧客户端」
+ * 两个象限仍是线上形态。
+ */
+export interface BrowserFrameMetaEventData {
+  seq: number;
+  /** epoch ms */
+  ts: number;
+  width: number;
+  height: number;
+  pageUrl?: string;
+  cliSession?: string;
+  meta?: BrowserFrameMeta;
+}
+
 export interface BrowserLiveStoppedData {
   reason: BrowserLiveStopReason | string;
   cliSession?: string;
@@ -442,8 +460,8 @@ export interface WsRunnerAuthFrame {
 
 /** sidecar → 后端：直播事件（browser_frame 走限速后转发）。 */
 export interface WsRunnerEventFrame {
-  type: 'browser_live_started' | 'browser_frame' | 'browser_live_stopped';
-  data: BrowserLiveStartedData | BrowserFrameData | BrowserLiveStoppedData;
+  type: 'browser_live_started' | 'browser_frame' | 'browser_frame_meta' | 'browser_live_stopped';
+  data: BrowserLiveStartedData | BrowserFrameData | BrowserFrameMetaEventData | BrowserLiveStoppedData;
 }
 
 /** 后端 → runner：用户停止或会话终态。sidecar 收到后 Browser.close 并回 browser_live_stopped。 */
@@ -482,4 +500,64 @@ export interface WsRunnerQualityFrame {
 export interface WsBrowserLiveStopFrame {
   type: 'browser_live_stop';
   sessionId: number;
+}
+
+/** ───────────── 浏览器直播二进制帧字节布局（方案 2026-11-28 §5，跨端单一事实源） ───────────── */
+
+/** 头长：4 字节 seq + 8 字节 sessionId。 */
+export const BROWSER_FRAME_BINARY_HEADER_SIZE = 12;
+
+/**
+ * 直播二进制帧载荷（sidecar→后端、后端→客户端同一布局）：
+ *
+ * ```
+ * ┌────────────┬──────────────────────────────────────┐
+ * │ 偏移 0..3   │ seq: u32 大端（会话内单调递增）        │
+ * │ 偏移 4..11  │ sessionId: u64 大端（DB BIGINT 原值） │
+ * │ 偏移 12..   │ jpeg: JPEG 原始字节（≤512KB）         │
+ * └────────────┴──────────────────────────────────────┘
+ * ```
+ *
+ * 测试向量（三端实现——contracts / sidecar browser-frame-binary.mjs——必须逐字节对齐）：
+ * seq=7、sessionId=42、jpeg=[0xFF,0xD8] → 前 12 字节恰为
+ * `00 00 00 07 00 00 00 00 00 00 00 2A`。
+ *
+ * sessionId 进头的理由：客户端 WS 是 per-user 连接，多会话并行直播（主线 + 边路）时
+ * seq 跨会话必然重叠，二进制帧必须自带路由键（评审 2026-11-28）；后端同时校验头内
+ * sessionId 与 runner 绑定一致（防御）。seq 用 u32（6fps 回绕需 22.8 年，不考虑）。
+ */
+export interface BrowserFrameBinary {
+  seq: number;
+  sessionId: number;
+  /** JPEG 原始字节（输入帧的视图，不拷贝）；空（长度 0）合法，等同 legacy jpeg 空串 */
+  jpeg: Uint8Array;
+}
+
+/**
+ * 编码直播二进制帧。sessionId 走 hi/lo 两个 u32 写入（< 2^53 在 JS 安全整数内，
+ * 不依赖 BigInt）。jpeg 接受 Buffer / Uint8Array 视图。
+ */
+export function encodeBrowserFrameBinary(seq: number, sessionId: number, jpeg: Uint8Array): Uint8Array {
+  const out = new Uint8Array(BROWSER_FRAME_BINARY_HEADER_SIZE + jpeg.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, seq, false);
+  view.setUint32(4, Math.floor(sessionId / 2 ** 32), false);
+  view.setUint32(8, sessionId % 2 ** 32, false);
+  out.set(jpeg, BROWSER_FRAME_BINARY_HEADER_SIZE);
+  return out;
+}
+
+/**
+ * 解码直播二进制帧；**长度 < 头长返回 null 不抛**（调用方是 WS message 回调——
+ * 异常会变成 uncaughtException）。jpeg 是输入的子视图（零拷贝），使用时勿复用底层缓冲。
+ */
+export function decodeBrowserFrameBinary(raw: ArrayBuffer | Uint8Array): BrowserFrameBinary | null {
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (bytes.length < BROWSER_FRAME_BINARY_HEADER_SIZE) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    seq: view.getUint32(0, false),
+    sessionId: view.getUint32(4, false) * 2 ** 32 + view.getUint32(8, false),
+    jpeg: bytes.subarray(BROWSER_FRAME_BINARY_HEADER_SIZE),
+  };
 }

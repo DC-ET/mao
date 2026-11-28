@@ -32,7 +32,7 @@ export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocke
     const wrapped: WsSocket = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       get readyState() { return socket.readyState === socket.OPEN ? WS_OPEN : socket.readyState; },
-      send(data: string) { socket.send(data); },
+      send(data: string | Buffer) { socket.send(data); },
       close(code?: number, reason?: string) { socket.close(code, reason); },
     };
     let lastActivity = Date.now();
@@ -41,9 +41,18 @@ export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocke
         socket.close(1001, 'idle timeout');
       }
     }, 15_000);
-    socket.on('message', (raw: Buffer | string) => {
+    socket.on('message', (raw: Buffer | string, isBinary?: boolean) => {
       lastActivity = Date.now();
-      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      // ws 8：二参回调 (data, isBinary)。文本帧 data 可能为 Buffer、二进制恒 Buffer；
+      // isBinary 是权威判据，缺省（旧签名）时按类型推断兜底
+      const binary = isBinary ?? (typeof raw !== 'string');
+      if (binary) {
+        // 直播二进制帧（方案 2026-11-28 §6.2）：交 handler 直收，不再 toString + JSON.parse。
+        // processBinaryMessage 全同步——与 meta 文本帧同轮处理，meta→binary 入队相邻保序
+        deps.handler.processBinaryMessage(wrapped, typeof raw === 'string' ? Buffer.from(raw, 'utf8') : (raw as Buffer));
+        return;
+      }
+      const text = typeof raw === 'string' ? raw : (raw as Buffer).toString('utf8');
       // 不 await 以免阻塞收包；处理顺序由 handler 内部保证：auth/runner_auth 走
       // authInFlight 排队，browser_live_input 按连接 FIFO（按键配对语义所需），
       // 其余帧类型并发处理（cancel 依赖插队打断在途 handler，不能全连接串行）

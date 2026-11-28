@@ -604,3 +604,61 @@ test('browserLive hub: LOCAL 旧 sidecar /input 404 → inputUnsupported 随快�
     fs.rmSync(runtimeDir, { recursive: true, force: true })
   }
 })
+
+test('browserLive hub: 帧载荷归一为字节（方案 2026-11-28 §6.3）——LOCAL SSE 解码一次 + CLOUD 回灌透传 + meta 校准', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-bytes-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '31', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(
+      path.join(runtimeDir, '31', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: sidecar.port, token: 'tok-31', pid: 4242 }),
+    )
+    const { runtime, ipc, mainWindowSends, pipCalls } = setupRuntime(runtimeDir)
+
+    // ---------- LOCAL：SSE base64 → hub 解码一次 → IPC 只有字节 ----------
+    runtime.attachLocalSession(31)
+    await sleep(300)
+    sidecar.emit('browser_live_started', { width: 800, height: 600, pageUrl: 'https://a.com', cliSession: 'default' })
+    sidecar.emit('browser_frame', { seq: 1, ts: 1, jpeg: Buffer.from('local-frame-bytes').toString('base64'), width: 800, height: 600, pageUrl: 'https://a.com' })
+    await sleep(100)
+
+    const frameMain = mainWindowSends.find((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_frame' && s.data.sessionId === 31)
+    assert.ok(frameMain, 'main window should receive browser_frame')
+    assert.strictEqual(frameMain.data.data.jpeg, undefined, 'payload must not carry base64 string anymore')
+    assert.ok(Buffer.isBuffer(frameMain.data.data.jpegBytes), 'payload frame must be bytes (Buffer)')
+    assert.strictEqual(frameMain.data.data.jpegBytes.toString(), 'local-frame-bytes')
+
+    // lastFrames 存字节：getState 快照 frame 为字节（structured clone 到 renderer 是 Uint8Array）
+    const snapshot = ipc.handlers['browser-live-get-state']()
+    assert.ok(Buffer.isBuffer(snapshot.sessions['31'].frame), 'snapshot frame must be bytes')
+    assert.strictEqual(snapshot.sessions['31'].frame.toString(), 'local-frame-bytes')
+
+    // ---------- CLOUD 回灌：jpegBytes 透传（renderer 已解码），meta 帧校准 pageUrl ----------
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 32, type: 'browser_live_started', data: { width: 640, height: 480, pageUrl: 'https://b.com', cliSession: 'default' } })
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 32, type: 'browser_frame_meta', data: { seq: 1, ts: 1, width: 640, height: 480, pageUrl: 'https://b.com/nav', cliSession: 'ui2' } })
+    const cloudBytes = Buffer.from('cloud-frame-bytes')
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 32, type: 'browser_frame', data: { seq: 2, jpegBytes: new Uint8Array(cloudBytes) } })
+
+    const cloudFrame = mainWindowSends.filter((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_frame' && s.data.sessionId === 32).at(-1)
+    assert.ok(cloudFrame, 'cloud frame should be broadcast')
+    assert.ok(Buffer.isBuffer(cloudFrame.data.data.jpegBytes), 'cloud relay frame must stay bytes')
+    assert.strictEqual(cloudFrame.data.data.jpegBytes.toString(), 'cloud-frame-bytes')
+    assert.strictEqual(cloudFrame.data.data.seq, 2)
+
+    // meta 帧校准进 hub 状态：快照 pageUrl 跟上导航（否则把陈旧地址灌回 renderer）
+    const snapshotCloud = ipc.handlers['browser-live-get-state']()
+    assert.strictEqual(snapshotCloud.sessions['32'].pageUrl, 'https://b.com/nav')
+    assert.strictEqual(snapshotCloud.sessions['32'].cliSession, 'ui2')
+    assert.ok(Buffer.isBuffer(snapshotCloud.sessions['32'].frame))
+    assert.strictEqual(snapshotCloud.sessions['32'].frame.toString(), 'cloud-frame-bytes')
+
+    // PiP 可见时同样收到字节帧
+    assert.ok(pipCalls.sends.some((s) => s.data.type === 'browser_frame' && Buffer.isBuffer(s.data.data?.jpegBytes)))
+
+    runtime.shutdown()
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})

@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 状态：待实施
-- 一句话：把浏览器直播帧在 CLOUD WS 链路（sidecar→后端→客户端）上的传输形态从「base64-in-JSON 文本帧」整体迁移为「JSON 元数据帧 + WS 二进制帧按 seq 配对」，录制/回放/渲染链路同步直用字节，LOCAL SSE 回环保持 base64 不动；新旧四象限全容错，无需协调发布。
+- 一句话：把浏览器直播帧在 CLOUD WS 链路（sidecar→后端→客户端）上的传输形态从「base64-in-JSON 文本帧」整体迁移为「JSON 元数据帧 + WS 二进制帧（头带 sessionId+seq）按会话配对」，录制/回放/渲染链路同步直用字节，LOCAL SSE 回环保持 base64 不动；新旧四象限全容错，无需协调发布。
 - 关联：
   - `docs/plan/2026-11/2026-11-28-browser-live-collab-replay-audit.md` 问题 26（本次的动因，问题定级 P1）
   - `docs/plan/2026-11/2026-11-27-browser-live-collab-input-technical-design.md`（上行输入帧、能力协商 pageEnabled/control 先例）
@@ -84,7 +84,9 @@ Buffer(CDP jpeg)                         JSON.parse(~500KB 字符串)           
 - 拆开后元数据仍是普通 JSON：契约类型、调试日志、旧端忽略语义（unknown type → ignore）全部免费；
 - meta 与 binary 按 seq 配对，配对失败（meta 早到/迟到、帧被限速丢）时客户端已有「meta 沿用上一个」语义兜底（F9）。
 
-顺序保证：sidecar 同一连接先 meta 后 binary（WS 保序）；后端把 meta 入 JSON 队列、binary 入同一队列相邻位置，flush 保序投递，客户端收到的相对顺序不变。binary 先于 meta 抵达（理论乱序）时客户端按 seq 查 `metaBySeq`，查不到沿用上一个已知 meta——与今天 meta 缺帧的行为一致，不新增故障面。
+**二进制头必须自带 sessionId（§5）**：客户端 WS 是 per-user 连接（`sendToClientTypes(userId,…)`），多会话并行直播（主线 + 边路任务）是既支持场景（store 的 LIVE_SWITCH_FRAMES 去抖即为此设），二进制帧只带 seq 无法路由到会话——seq 跨会话必然重叠（各自从 1 计数）。也不能靠「meta 相邻到达」的连接序推断路由：队列满拆散 meta/binary 对时会串台。头内 sessionId 让路由只依赖帧自身，拆对后仅退化为 meta 缺帧而非串台。
+
+顺序保证：sidecar 同一连接先 meta 后 binary（WS 保序）；后端把 meta 入 JSON 队列、binary 入同一队列相邻位置，flush 保序投递，客户端收到的相对顺序不变。binary 先于 meta 抵达（理论乱序）时客户端按会话查 meta 缓存，查不到沿用上一个已知 meta——与今天 meta 缺帧的行为一致，不新增故障面。
 
 ### 4.2 为什么不给 sidecar 手写 WS 服务器 / 不改 LOCAL 传输
 
@@ -108,16 +110,19 @@ LOCAL 模式 sidecar 通过 HTTP SSE 把帧推给 Electron hub。备选是 sidec
 ```
 浏览器直播二进制帧（browser frame binary payload）
 ┌────────────┬──────────────────────────────────────┐
-│ 偏移 0..3  │ seq: u32 大端（big-endian）           │
-│ 偏移 4..   │ jpeg: JPEG 原始字节（≤512KB）         │
+│ 偏移 0..3   │ seq: u32 大端（big-endian）           │
+│ 偏移 4..11  │ sessionId: u64 大端（DB BIGINT 原值） │
+│ 偏移 12..   │ jpeg: JPEG 原始字节（≤512KB）         │
 └────────────┴──────────────────────────────────────┘
-总长 = 4 + jpeg.length；最短 4 字节（0 字节 jpeg 合法，等同今天 jpeg 空串）
+总长 = 12 + jpeg.length；最短 12 字节（0 字节 jpeg 合法，等同今天 jpeg 空串）
 ```
 
 - `seq` 与同一逻辑帧的 `browser_frame_meta.data.seq` 相同，会话内单调递增（今天 `++seq` 语义不变）；u32 上限 4.29e9，按 6fps 需 22.8 年连续直播才回绕，不考虑回绕。
-- 大端选择：与网络字节序一致，`DataView.getUint32(0, false)` / `Buffer.readUInt32BE(0)` 两端都是一行。
-- **规范解码器/编码器放 `shared/contracts/src/ws.ts`**（新增 `encodeBrowserFrameBinary` / `decodeBrowserFrameBinary` / `BROWSER_FRAME_BINARY_HEADER_SIZE = 4`，纯函数、无 DOM 依赖），backend-ts / desktop / android 经 `@mao/contracts` 引用（F11 已确认 backend-ts 依赖 contracts）。
-- sidecar 是 zero-npm-dep 纯 .mjs，不能 import TS contracts：在 host.mjs 内放一份 6 行本地编码器（`b.writeUInt32BE(seq,0)` + `Buffer.concat`）。**契约注释里给出一组测试向量**（seq=7、jpeg=[0xFF,0xD8] → 前四字节必须恰为 `00 00 00 07`），后端 spec 直接 import sidecar .mjs 的编码器对拍 contracts 解码器，防止两份实现漂移。
+- **sessionId 进头的理由见 §4.1**：客户端路由键必须由帧自带；后端同时校验头内 sessionId 与 runner 绑定一致（防御）。u64 对齐 DB BIGINT 域无截断。
+- 大端选择：与网络字节序一致，`Buffer.readUInt32BE/readBigUInt64BE`、`DataView.getUint32/getBigUint64(…, false)` 都是一行；**客户端解码用 hi/lo 两个 u32 组数（`hi * 2**32 + lo`）回 number，不依赖 BigInt**（老 WebView/桌面 Safari 兼容；sessionId < 2^53 在安全整数内）。
+- **规范解码器/编码器放 `shared/contracts/src/ws.ts`**（新增 `encodeBrowserFrameBinary` / `decodeBrowserFrameBinary` / `BROWSER_FRAME_BINARY_HEADER_SIZE = 12`，纯函数、无 DOM 依赖；decode 对 <12 字节返回 null 不抛），desktop / android 经 `@mao/contracts` 引用（exports 增加 `import` 运行时条件供 vite/vitest 解析，`types` 仍居首）。
+  **实现期偏差（2026-11-28）**：backend-ts 运行时（`node dist/main.js`，CJS require）无法加载 contracts 的 TS 源——contracts 此前是 types-only 消费，运行时解析路径不存在；给 contracts 加构建产物超出本次范围。故后端运行时解码用本地等价实现 `backend-ts/src/session/ws/browser-frame-binary.ts`（仅 decode），contracts 对 backend 保持 type-only。防漂移由 `browser-frame-binary.spec.ts` 三方对拍兜底：contracts ↔ sidecar `.mjs` ↔ 后端本地实现，同一组测试向量 + 字节等值断言。
+- sidecar 是 zero-npm-dep 纯 .mjs，不能 import TS contracts：编解码器独立成 `browser-frame-binary.mjs`（零副作用可 node --test 直载，host.mjs 引用）。**契约注释里给出一组测试向量**（seq=7、sessionId=42、jpeg=[0xFF,0xD8] → 前 12 字节必须恰为 `00 00 00 07 00 00 00 00 00 00 00 2A`），后端 spec 直接 import sidecar .mjs 的编码器对拍 contracts 解码器，防止两份实现漂移。
 
 ## 6. 分端改动清单
 
@@ -127,8 +132,8 @@ LOCAL 模式 sidecar 通过 HTTP SSE 把帧推给 Electron hub。备选是 sidec
 
 1. `emitFrame` 持有原始字节：CDP screencast 的 `frame.data` 本就是 base64，入口处一次性 `Buffer.from(data,'base64')` 得 `jpegBytes`，之后所有路径用字节，不再让字符串版本贯穿全函数。
 2. `emit` 拆分：新增 sink 包装层——对 `browser_frame` 事件：
-   - sink 收到 `{ kind:'frame', meta, jpegBytes }`；
-   - sink 若为 runner WS：若协商通过（§6.1.3）发 `ws.send(JSON.stringify({type:'browser_frame_meta', data: meta}))` + `ws.send(encode(jpegBytes))`；未协商通过（旧后端）发今天的 JSON `browser_frame`（`jpegBytes.toString('base64')` 仅此处发生）。
+   - sink 收到 `{ kind:'frame', sessionId, meta, jpegBytes }`（sessionId 取 MAO_SESSION_ID，与 runner_auth 同源）；
+   - sink 若为 runner WS：若协商通过（§6.1.3）发 `ws.send(JSON.stringify({type:'browser_frame_meta', data: meta}))` + `ws.send(encode(sessionId, meta.seq, jpegBytes))`；未协商通过（旧后端）发今天的 JSON `browser_frame`（`jpegBytes.toString('base64')` 仅此处发生）。
    - sink 若为 LOCAL SSE：发今天的格式（`JSON.stringify` 里 jpeg 用 base64），**格式与字段一字不变**（hub 兼容旧/新 hub 无痛）。
 3. 录制 tee：`recorder.onFrame` 改传 `{ seq, ts, jpegBytes, pageUrl, cliSession }`，recorder 直接 `writeFile(bytes)`，删除其内部 `Buffer.from(jpeg,'base64')`（LOCAL/legacy 路径字节也已在手，不再依赖传输形态）。
 4. **协商**：runner_auth 收到 `connected` 回执后，`data.binaryFrames === true` 才启用二进制发送（F5：今天回执是 `{runner:true}`，旧后端无此字段 → 自动走 legacy JSON）。在回执到达前缓存的帧按协商结果决定形态（回执先于首帧，与今天「等回执再发帧」的时序一致）。
@@ -140,16 +145,18 @@ LOCAL 模式 sidecar 通过 HTTP SSE 把帧推给 Electron hub。备选是 sidec
 **streaming-ws-handler.ts**
 
 1. 消息入口分流（`attach-websocket.ts` 把 `Buffer` 直接交给新方法 `processBinaryMessage(socket, raw)`，不再 `toString` + JSON.parse）：
-   - 连接是 runner（`runnerBindings` 有此 session）→ 视为 `browser_frame` 数据帧：`seq = raw.readUInt32BE(0)`，走既有 `browserFrameAllow(sessionId)` 限速（限速对象仍是「一条逻辑帧」，与今天计数口径一致），通过则投递（见 3）；不通过则丢弃 **连同该 seq 对应的暂存 meta**。
-   - 非 runner 连接收到二进制：忽略并按 D7 口径记一条计数日志（不断连——客户端可能发来任何垃圾）。
+   - **形态防御前置：`raw.length < 12` → 丢弃并按 D7 口径记计数日志，不得抛**——异常在 message 回调里会成为 uncaughtException 拖垮进程（contracts decode 返回 null 不抛，§5）。
+   - 连接是 runner（`runnerBindings` 有此 session）→ 视为 `browser_frame` 数据帧：读 `seq = raw.readUInt32BE(0)`、`sid = raw.readBigUInt64BE(4)`，**sid 与绑定 sessionId 不一致 → 丢帧记日志**（防御，正常时序不会发生）；走既有 `browserFrameAllow(sessionId)` 限速（限速对象仍是「一条逻辑帧」，与今天计数口径一致），通过则投递（见 3）；不通过则丢弃 **连同该 seq 对应的暂存 meta**。
+   - 非 runner 连接收到二进制（含 runner_auth 尚未完成的窗口）：忽略不断连。**实施收敛（2026-11-28 评审）**：不做原设的「记计数日志」——未鉴权连接的垃圾帧速率不可控，计数日志同样会被刷满；畸形帧（runner）的日志走每连接限频聚合（首条即报 + 每 100 条 / 间隔 ≥30s 一条）。
    - 限速丢弃时用 `droppedSeq` 逻辑：binary 丢弃后，该帧 meta 也不再转发（meta 在 binary 到达前只是暂存，见 2）。
-2. 文本帧新增 `browser_frame_meta` 处理：runner 连接收到后更新 `browserLiveStates` 的 pageUrl/cliSession（语义与今天帧到达时的「限速前更新」完全一致，F3），然后把 meta 作为**暂存** `pendingMeta[sessionId]`（新的只覆盖旧的），不立即转发。
+   - **同轮同步约束**：meta 文本帧与 binary 两条处理路径都必须保持全同步（现 runner 事件路径 `handleRunnerEvent` 全同步，attach 层 fire-and-forget 并发分发不影响——每个 message 事件在同一事件循环轮内处理完）。任一路径未来引入 await（如属主查库）会静默破坏 meta→binary 相邻入队，spec 锁定入队顺序（§11）。
+2. 文本帧新增 `browser_frame_meta` 处理：runner 连接收到后更新 `browserLiveStates` 的 pageUrl/cliSession（语义与今天帧到达时的「限速前更新」完全一致，F3），然后把 meta 作为**暂存** `pendingMeta[sessionId]`（新的只覆盖旧的），不立即转发；started/stopped/runner 断开随 `browserLiveStates` 一并清理 `pendingMeta[sessionId]`，防陈旧 meta 跨场复活。
 3. binary 帧投递：限速通过后，取出 `pendingMeta[sessionId]` 并清空，组装投递：
    - **新客户端连接**（auth 帧带 `binaryFrames:true`，§6.4）：入队 `OutboundItem{ rawBinary: raw }`（直接透传字节，零 parse/re-stringify）。
-   - **旧客户端连接**：用 contracts 的 `decodeBrowserFrameBinary` 拆 seq（校验与 meta.seq 一致，不一致以 binary 为准记日志）+ `jpegBytes.toString('base64')` 组装今天的 `browser_frame` JSON 入队（每用户每 flush 至多一次 stringify，与今天成本相同——legacy 窗口期的过渡成本）。
+   - **旧客户端连接**：用 contracts 的 `decodeBrowserFrameBinary` 拆 seq/sessionId（校验与 meta.seq 一致，不一致丢帧记日志，不做部分应用）+ `jpegBytes.toString('base64')` 组装今天的 `browser_frame` JSON 入队（每用户每 flush 至多一次 stringify，与今天成本相同——legacy 窗口期的过渡成本）；pendingMeta 缺失（理论时序）时以 `browserLiveStates` 的 width/height/pageUrl/cliSession 兜底组装，字段可缺（客户端沿用上一个）。
    - 目标集合仍为 `BROWSER_LIVE_CLIENT_TYPES`（F7），同一用户的连接按各自能力分流：二进制帧与 legacy JSON 帧同 flush 周期入队，天然保序（meta 入队 → binary 入队相邻）。
 4. legacy JSON `browser_frame`（旧 sidecar，F3 路径）原样保留：旧 sidecar 无协商、永远发 JSON，后端按今天的路径转发给所有客户端（新客户端双路径都吃，§6.4）。**这条路径是「旧 sidecar + 新后端」象限的支撑，不删除。**
-5. `browser_frame_meta` 转发到客户端时也作为 `wsEvent('browser_frame_meta', sessionId, meta)` 入队（新客户端消费；旧客户端 unknown type 忽略，无害）。二进制数据帧**只**发给 binary 能力连接，legacy 客户端收组装帧。
+5. `browser_frame_meta` 转发到客户端时也作为 `wsEvent('browser_frame_meta', sessionId, meta)` 入队（新客户端消费；旧客户端 unknown type 忽略，无害）。二进制数据帧**只**发给 binary 能力连接，legacy 客户端收组装帧。meta 事件实现期可只投 binary 能力连接（legacy 组装帧已含全部 meta 字段，旧客户端无需该事件），非强制。
 
 **streaming-ws-registry.ts**：`OutboundItem` 增加 `rawBinary?: Buffer`；`deliver()` 对 `rawBinary != null` 的 item 跳过 stringify、直接 `session.send(rawBinary)`；能力分流用 item 上挂的 `clientTypes` + 新增 `legacyOnly`/`binaryOnly` 谓词。队列满丢弃语义不变（browser_frame_meta/binary 均非 critical，可丢——与今天同口径）。
 
@@ -158,18 +165,19 @@ LOCAL 模式 sidecar 通过 HTTP SSE 把帧推给 Electron hub。备选是 sidec
 ### 6.3 桌面 Electron hub（`desktop/electron/browserLive.cjs`）
 
 1. LOCAL SSE 解析后：`browser_frame` 且 `data.jpeg` 为字符串 → `Buffer.from(data.jpeg,'base64')` 得字节，IPC payload 里 frame 字段改传 Buffer；`lastFrames` Map 同改存 Buffer（内存省 25%，快照 IPC 不变）。hub 对外（renderer）的 frame 字段从此**只有字节**，不再有 base64。
-2. hub 本身不直连 CLOUD WS（CLOUD 是 renderer 的 useStreamWS 直连，见 6.4），故 hub 只处理 LOCAL 路径 + IPC 形态，改动面小。
-3. `getState` 快照的 frame 字段随 Buffer 序列化（structured clone 自动转 Uint8Array 给 renderer，见 6.4.2 的类型归一）。
+2. **CLOUD 回灌路径同改（不能只算 LOCAL 账）**：Electron 下 CLOUD 帧由 renderer useStreamWS 经 `relayEvent` 回灌 hub 再广播给主窗/PiP（useStreamWS.ts:1688-1702「renderer 不自吃」范式），hub 的 ingest/broadcast/`lastFrames`（现缓存 `evt.data.jpeg` 字符串，browserLive.cjs:115）对回灌帧同样改收字节（Uint8Array/Buffer 均收、存 Buffer）。漏改则 CLOUD 模式画中画/主窗静默停帧。
+3. hub 不直连 CLOUD WS，入路只有 LOCAL SSE + renderer 回灌两条，对外 IPC 形态统一字节。
+4. `getState` 快照的 frame 字段随 Buffer 序列化（structured clone 自动转 Uint8Array 给 renderer，见 6.4.2 的类型归一）。
 
 ### 6.4 前端（`desktop/src/`，Web/安卓/Electron 三端共用）
 
-1. **useStreamWS.ts**：socket 创建后设 `ws.binaryType = 'arraybuffer'`（F6）；onmessage 分流：`typeof e.data === 'string'` → 既有 JSON 路径不动；`ArrayBuffer` → 取 seq（`DataView.getUint32(0,false)`）与 jpeg 字节（`new Uint8Array(e.data, 4)`），注入 browserLive store 的二进制入口。
+1. **useStreamWS.ts**：socket 创建后设 `ws.binaryType = 'arraybuffer'`（F6）；onmessage 分流：`typeof e.data === 'string'` → 既有 JSON 路径不动；`ArrayBuffer` → contracts 解码器取 sessionId/seq 与 jpeg 字节，按平台既有范式分流：**Electron 合成字节载荷走既有 `relayEvent` 回灌 hub**（useStreamWS.ts:1688-1702「renderer 不自吃」——直喂 store 会与 hub 广播双份 ingest）；**Web/安卓注入 browserLive store 的二进制入口**。auth 首帧带 `binaryFrames: true`（独立布尔字段，参照 pageEnabled 先例；现有 `capabilities` 数组仅 Electron 发送、语义是设备能力，勿混用）。
 2. **stores/browserLive.ts**：
    - `state.frame` 类型 `string` → `string | Uint8Array | null`（迁移期内三态并存：CLOUD 二进制 = Uint8Array，LOCAL hub IPC / legacy JSON = string|Uint8Array——hub 已传 Buffer，structured clone 到 renderer 是 Uint8Array；同步归一：所有入口把 string 形态统一保留、字节形态统一 Uint8Array）。
-   - 新增 `metaBySeq` 小 Map（容量 8，LRU 淘汰）：`browser_frame_meta` 到达时入 map；二进制帧到达时按 seq 取 meta（取不到沿用 `state.frameMeta`——F9 既有语义）。
+   - 新增 `metaBySession` 小 Map（容量 8，LRU 淘汰），**按 sessionId 键、不用 seq**：多会话并行直播（主线 + 边路，LIVE_SWITCH_FRAMES 场景）时 seq 跨会话重叠，seq 键必然串台（评审补充）。`browser_frame_meta`（信封含 sessionId）到达入 map；二进制帧按头内 sessionId 取该会话 meta（取不到沿用该会话 `state.frameMeta`——F9 既有语义）。
    - `browser_frame`（legacy JSON）分支不动（含 jpeg 检查、乱序丢）——双路径永久共存，旧后端场景靠它活着。
    - `syncFromSnapshot` 的 frame 字段类型随 1 扩展（Electron getState 快照来自 hub Buffer → Uint8Array）。
-3. **BrowserLiveView.vue `drawFrame`**：入参接受 `string | Uint8Array`；`Uint8Array → new Blob([bytes], {type:'image/jpeg'})`，string 走既有 Blob 路径；`createImageBitmap` 之后的绘制、`lastDrawnCanvas` 去重不动。
+3. **BrowserLiveView.vue `drawFrame`**：入参接受 `string | Uint8Array`；`Uint8Array → new Blob([bytes], {type:'image/jpeg'})`，string 走既有 Blob 路径；`createImageBitmap` 之后的绘制、`lastDrawnCanvas` 去重不动。**去重键同步改**：现 `frame === lastDrawnFrame` 字符串相等判重对 Uint8Array 恒不成立（引用不等），字节形态改按 seq 判重（store 已有 lastSeq）。
 4. **回放**（`api/index.ts` + `BrowserLiveReplay.vue`/provider）：`fetchBrowserReplayFrame` 删除 `arrayBufferToBase64`（F10），返回 `Uint8Array`；provider.frame 类型同步；drawFrame 复用 3 的双形态支持。回放文件本身是 JPEG 字节（服务端直写），本改动只是客户端解码路径去弯路。
 5. 安卓：与 Web 共用上述代码（Capacitor 远程加载），无原生改动；Android WebView 的 `WebSocket.binaryType='arraybuffer'` 支持（Chromium 55+，Capacitor WebView 远高于此）。
 
@@ -230,7 +238,10 @@ LOCAL 线：sidecar SSE 格式不变 → hub 新旧 ↔ sidecar 新旧任意组�
 | 风险 | 对策 |
 |---|---|
 | sidecar 本地编码器与 contracts 解码器漂移 | 后端 spec 直接 import sidecar .mjs 对拍（§5）；向量注释锁定字节 |
-| meta/binary 乱序或单边丢失（限速丢弃、队列满丢帧） | 配对按 seq + `metaBySeq` 缓存 + 「沿用上一个 meta」既有语义兜底（F9）；后端限速丢 binary 时同弃 meta，避免孤儿 meta 让旧帧元数据「复活」 |
+| **多会话并行直播串台**（客户端 WS 为 per-user 连接，seq 跨会话重叠无法路由） | 二进制头自带 sessionId（§5）；meta 缓存按会话键（6.4.2）；后端校验头 sid 与 runner 绑定一致 |
+| 短帧/畸形二进制在 message 回调抛 RangeError → uncaughtException 拖垮进程 | `processBinaryMessage` 长度守卫前置（<12B 丢弃记数不抛）；contracts decode 返回 null 不抛 |
+| meta/binary 处理路径未来引入 await → 同轮同步被破坏，配对静默乱序 | 两条路径保持全同步为显式约束（6.2.1）；spec 锁定 meta→binary 相邻入队顺序 |
+| meta/binary 乱序或单边丢失（限速丢弃、队列满丢帧） | 配对按 sessionId+seq + `metaBySession` 缓存 + 「沿用上一个 meta」既有语义兜底（F9）；后端限速丢 binary 时同弃 meta，避免孤儿 meta 让旧帧元数据「复活」；拆对后仅退化为 meta 缺帧，路由仍正确（头内 sessionId 不依赖连接序） |
 | 后端 binary 先于其 meta 入队导致客户端拿到无 meta 的新帧 | 同 flush 周期相邻入队保序；客户端侧查不到 meta 时沿用上一个（今天 meta 缺帧即此行为，非新增故障面） |
 | 旧客户端（未刷新标签页/APK 滞后）混连同一用户 | 按连接能力分流，legacy 组装仅对 legacy 连接付出（窗口期成本 = 今天常态成本） |
 | Electron structured clone 的 Buffer 在 renderer 侧形态差异（Uint8Array vs Buffer 垫片） | store 入口统一归一为 Uint8Array（6.4.2），drawFrame 对 `string|Uint8Array` 双形态防御 |
@@ -248,13 +259,15 @@ LOCAL 线：sidecar SSE 格式不变 → hub 新旧 ↔ sidecar 新旧任意组�
    - 非 runner 连接发 binary → 忽略不断连；
    - 旧 sidecar JSON `browser_frame` → 原样转发（回归，今天路径不破）；
    - meta.seq 与 binary 头不一致 → 丢帧 + 日志；
+   - 畸形二进制（<12B、头 sid 与 runner 绑定不符）→ 丢帧记数、不断连、不抛；
+   - 多会话并行：同一用户连接交错收两场直播的 meta/binary → 各自会话路由正确不串台；meta→binary 相邻入队顺序断言；
    - 对拍：import sidecar host.mjs 的本地编码器产物能被 contracts 解码器正确解开。
-3. **electron hub 测试**（`browserLive.test.cjs`）：LOCAL SSE base64 → IPC payload frame 为 Buffer；lastFrames 存 Buffer；PiP 隐藏门控不回归。
-4. **前端单测**：store 双路径 ingest（legacy JSON 字符串、binary Uint8Array、meta-only、binary 先于 meta）；drawFrame 双形态绘制（BrowserLiveView 现有 canvas 测试扩展）；provider.frame 返回 Uint8Array；`syncFromSnapshot` 三态 frame。
+3. **electron hub 测试**（`browserLive.test.cjs`）：LOCAL SSE base64 → IPC payload frame 为 Buffer；lastFrames 存 Buffer（LOCAL SSE 与 CLOUD 回灌两路都验）；PiP 隐藏门控不回归。
+4. **前端单测**：store 双路径 ingest（legacy JSON 字符串、binary Uint8Array、meta-only、binary 先于 meta）、**多会话并行 ingest 不串台**；drawFrame 双形态绘制（BrowserLiveView 现有 canvas 测试扩展）；provider.frame 返回 Uint8Array；`syncFromSnapshot` 三态 frame；useStreamWS Electron 分流（binary → relayEvent 而非 store 直喂）。
 5. **Playwright 回归**：现有 admin/desktop 全量（直播 Tab、回放、协作入口均不应受影响——双路径保证旧形态仍可用）。
 6. **手工验收**：CLOUD（生产）直播观感对比、安卓真机弱网直播、PiP 放大/隐藏再显示、录制→回放全流程、桌面双会话并发直播。
 
-## 12. 工作量拆分（估 3~4 人日）
+## 12. 工作量拆分（估 3.5~4.5 人日）
 
 | 步骤 | 内容 | 量 |
 |---|---|---|
@@ -264,3 +277,9 @@ LOCAL 线：sidecar SSE 格式不变 → hub 新旧 ↔ sidecar 新旧任意组�
 | 4 | hub：SSE 解码一次 + IPC Buffer + lastFrames + 测试 | 0.5d |
 | 5 | 前端：useStreamWS binaryType + store 双路径 + drawFrame + 回放 provider + 单测 | 1d |
 | 6 | 回归（后端/前端/Playwright 全量）+ 发布三步 + 生产验证 | 0.5~1d |
+
+## 13. 实施记录（2026-11-28，4 子代理评审通过后的已知缺口）
+
+- 已补：后端多会话交错不串台 spec、稳态跳过 legacy 组装 spec（评审 P1-1）、畸形日志限频聚合（P1-2）、store started 清 meta 缓存（P2-1）。
+- 已知测试缺口（记后续任务，非阻塞）：「限速前 pageUrl 已更新」断言、BrowserLiveView drawFrame 双形态 canvas 测试（仓库本无 canvas 测试基建）、useStreamWS 的 binary 分流与 auth `binaryFrames` 声明、sidecar runner 侧协商/分流逻辑（host.mjs 闭包不可直载，需先抽模块）。
+- sidecar sink 分流逻辑写在 host.mjs 闭包内，靠 hub 测试（SSE 消费侧）+ 后端 spec（binary 消费侧）+ 手工验收兜底「新 sidecar→旧后端」自动降级。

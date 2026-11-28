@@ -394,3 +394,76 @@ describe('browserLive store 回放入口（V202）', () => {
     expect(store.replayAvailability['61']).toEqual({ available: true, checkedAt: 0 })
   })
 })
+
+// ---------- 二进制链路（方案 2026-11-28 §6.4） ----------
+
+describe('browserLive store 二进制帧', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  const bytesOf = (s: string) => new TextEncoder().encode(s)
+
+  it('字节载荷 ingest：frame 存 Uint8Array、meta 取按会话缓存、空字节不覆盖画面', () => {
+    const store = useBrowserLiveStore()
+    store.ingest({ sessionId: 71, type: 'browser_frame_meta', data: { seq: 1, ts: 1, width: 640, height: 480, pageUrl: 'https://a.com/x', cliSession: 'ui1', meta: { targetId: 'T1', deviceWidth: 640, deviceHeight: 480, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 } } })
+    // meta 单独到达 ≠ 帧到达：不动 frame / lastFrameAt
+    expect(store.sessions['71'].frame).toBeNull()
+
+    store.ingest({ sessionId: 71, type: 'browser_frame', data: { seq: 1, jpegBytes: bytesOf('frame-one') } })
+    const state = store.sessions['71']
+    expect(state.frame).toBeInstanceOf(Uint8Array)
+    expect(new TextDecoder().decode(state.frame as Uint8Array)).toBe('frame-one')
+    expect(state.lastSeq).toBe(1)
+    expect(state.pageUrl).toBe('https://a.com/x')
+    expect(state.cliSession).toBe('ui1')
+    expect(state.frameMeta).toEqual(expect.objectContaining({ targetId: 'T1' }))
+    expect(state.lastFrameAt).toBeGreaterThan(0)
+
+    // 空字节：seq 推进但画面保持上一帧
+    store.ingest({ sessionId: 71, type: 'browser_frame', data: { seq: 2, jpegBytes: new Uint8Array(0) } })
+    expect(store.sessions['71'].lastSeq).toBe(2)
+    expect(new TextDecoder().decode(store.sessions['71'].frame as Uint8Array)).toBe('frame-one')
+  })
+
+  it('多会话并行直播不串台：同 seq 各自路由、meta 各取所需（评审补充的核心回归）', () => {
+    const store = useBrowserLiveStore()
+    // 两会话同 seq 计数（各自从 1 开始）
+    store.ingest({ sessionId: 81, type: 'browser_frame_meta', data: { seq: 1, ts: 1, width: 100, height: 50, pageUrl: 'https://main.com', cliSession: 'main', meta: { targetId: 'T-main', deviceWidth: 100, deviceHeight: 50, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 } } })
+    store.ingest({ sessionId: 82, type: 'browser_frame_meta', data: { seq: 1, ts: 1, width: 200, height: 60, pageUrl: 'https://side.com', cliSession: 'side', meta: { targetId: 'T-side', deviceWidth: 200, deviceHeight: 60, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 } } })
+    store.ingest({ sessionId: 82, type: 'browser_frame', data: { seq: 1, jpegBytes: bytesOf('side-frame') } })
+    store.ingest({ sessionId: 81, type: 'browser_frame', data: { seq: 1, jpegBytes: bytesOf('main-frame') } })
+
+    const main = store.sessions['81']
+    const side = store.sessions['82']
+    expect(new TextDecoder().decode(main.frame as Uint8Array)).toBe('main-frame')
+    expect(new TextDecoder().decode(side.frame as Uint8Array)).toBe('side-frame')
+    expect(main.frameMeta).toEqual(expect.objectContaining({ deviceWidth: 100 }))
+    expect(side.frameMeta).toEqual(expect.objectContaining({ deviceWidth: 200 }))
+    expect(main.cliSession).toBe('main')
+    expect(side.cliSession).toBe('side')
+  })
+
+  it('字节帧乱序直接丢；meta 取不到沿用该会话 frameMeta（F9）', () => {
+    const store = useBrowserLiveStore()
+    store.ingest({ sessionId: 91, type: 'browser_frame_meta', data: { seq: 5, ts: 1, width: 10, height: 10, meta: { targetId: 'T5', deviceWidth: 10, deviceHeight: 10, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 } } })
+    store.ingest({ sessionId: 91, type: 'browser_frame', data: { seq: 5, jpegBytes: bytesOf('f5') } })
+    store.ingest({ sessionId: 91, type: 'browser_frame', data: { seq: 4, jpegBytes: bytesOf('stale') } })
+    expect(store.sessions['91'].lastSeq).toBe(5)
+    expect(new TextDecoder().decode(store.sessions['91'].frame as Uint8Array)).toBe('f5')
+
+    // seq 6 先到（无 meta 缓存）：沿用上一个 meta（T5）
+    store.ingest({ sessionId: 91, type: 'browser_frame', data: { seq: 6, jpegBytes: bytesOf('f6') } })
+    expect(new TextDecoder().decode(store.sessions['91'].frame as Uint8Array)).toBe('f6')
+    expect(store.sessions['91'].frameMeta).toEqual(expect.objectContaining({ targetId: 'T5' }))
+  })
+
+  it('stopped 清按会话 meta 缓存：下一场不复活本场 meta', () => {
+    const store = useBrowserLiveStore()
+    store.ingest({ sessionId: 95, type: 'browser_frame_meta', data: { seq: 1, ts: 1, width: 10, height: 10, meta: { targetId: 'T-stale', deviceWidth: 10, deviceHeight: 10, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 } } })
+    store.ingest({ sessionId: 95, type: 'browser_live_stopped', data: { reason: 'user_stop' } })
+    store.ingest({ sessionId: 95, type: 'browser_live_started', data: { width: 100, height: 50 } })
+    store.ingest({ sessionId: 95, type: 'browser_frame', data: { seq: 1, jpegBytes: bytesOf('new-live') } })
+    expect(store.sessions['95'].frameMeta).toBeNull()
+  })
+})
