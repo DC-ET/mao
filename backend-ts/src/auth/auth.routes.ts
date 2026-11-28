@@ -53,7 +53,9 @@ export function registerAuthRoutes(
 
   app.get('/v1/auth/feishu/callback', async (request, reply) => {
     const q = request.query as { code?: string; state?: string };
-    const html = await feishu.renderCallbackPage(q.state, q.code);
+    // 安卓壳发起的授权落在系统浏览器：成功页改渲染「返回 App」按钮（deep link 拉回前台）
+    const mobile = /Android/i.test(String(request.headers['user-agent'] ?? ''));
+    const html = await feishu.renderCallbackPage(q.state, q.code, mobile);
     return reply.type('text/html; charset=utf-8').send(html);
   });
 

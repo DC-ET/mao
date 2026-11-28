@@ -164,5 +164,29 @@ describe('FeishuAuthService', () => {
     const html = await service.renderCallbackPage('st', 'code-1');
     expect(html).toContain('正在回到原来的页面');
     expect(html).toContain('window.close()');
+    expect(html).not.toContain('mao://return');
+  });
+
+  it('renderCallbackPageShowsReturnAppButtonOnMobile', async () => {
+    // 安卓系统浏览器：成功页不关窗（关不掉），渲染 deep link 按钮把 App 拉回前台
+    const http: FeishuHttp = {
+      postJson: vi.fn(async (url: string) => {
+        if (url.includes('app_access_token')) return { ok: true, json: { code: 0, app_access_token: 'app' } };
+        return { ok: true, json: { code: 0, data: { access_token: 'user' } } };
+      }),
+      getJson: vi.fn(async () => ({
+        ok: true,
+        json: { code: 0, data: { name: 'Li', email: 'li@example.com', user_id: 'fu-1', avatar_url: 'http://a' } },
+      })),
+    };
+    const { service, stateRepo } = makeService(http);
+    vi.mocked(stateRepo.findByState).mockResolvedValue({
+      state: 'st', status: FEISHU_PENDING, expiresAt: '2099-01-01 00:00:00',
+    });
+    const html = await service.renderCallbackPage('st', 'code-1', true);
+    expect(html).toContain('飞书授权已完成，请返回 Mao App');
+    expect(html).toContain('href="mao://return"');
+    expect(html).toContain('返回 Mao App');
+    expect(html).not.toContain('window.close()');
   });
 });

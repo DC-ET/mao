@@ -31,6 +31,7 @@
 | 群聊会话运行身份（0.0.429 起） | [配置参考](skills/mao-cli/reference/config.md)；群聊任一成员发言时，技能 / CLI / 产物 / 记忆跟随**发言者**执行（`MAO_RUNTIME_IDENTITY`，默认 `execution`；`owner` 为应急回退，重启生效）。V183 迁移新增可空列 `session.last_runtime_user_id`（恢复 / 子代理 / 重试事实源，不回填），随 TS 启动自动执行；容器无需重建——容器侧新增的跨成员诊断文案随 runtimeBuild 指纹漂移在容器空闲时自动重启加载（`autoUpgrade` 关闭时需手工重启容器，方案 §5.9/风险 14） |
 | 安卓多服务器切换 / 前端同源 API（2026-11-27 起） | [android.md](skills/mao-cli/reference/android.md)、[electron.md](skills/mao-cli/reference/electron.md)、[单域迁移](docs/guides/single-domain-nginx-migration.md)；一个 APK 可切换多套单域站点，前端 API / WS / OTA 跟随页面 origin。部署前置：站点同 origin 提供 `/api/v1` 与 `/uploads`，split-domain 构建时显式设 `VITE_API_BASE_URL`；子路径不支持。私有站 OTA 只托管**官方签名 APK** + 本站 `android-latest.json`，自建 APK 签名不同无法覆盖安装 |
 | 安卓首启强制配置服务器（2026-11-27 起，去内置默认站点） | [android.md](skills/mao-cli/reference/android.md)；App 不再内置默认服务器：新用户首次打开强制进入原生服务器设置页填写站点（未填写返回即退出 App），此前未手动设置过、一直用内置默认的老用户升级后同样会被要求填写一次。渠道包仍可用 `build-apk.sh --server-url` 注入编译期默认。**发 APK OTA 必须设置 `MAO_PUBLIC_BASE_URL`**（发布基址，源码不再内置默认值） |
+| 安卓飞书授权一键返回（2026-11-28 起） | [android.md](skills/mao-cli/reference/android.md#登录授权返回mao-deep-link-2026-11-28-起)；安卓 App 用飞书 / ECP 飞书登录时，授权在外部系统浏览器完成后，回调页显示「返回 Mao App」按钮（`mao://` deep link 把 App 拉回前台，登录本身由 App 内轮询完成），并提供「在浏览器中继续」兜底；桌面 Web 弹窗行为不变。发布组合：后端 restart + `desktop/dist` 覆盖（ECP 回调页为 SPA、mao 回调页为后端渲染）；「返回 App」按钮需重打 APK（AndroidManifest 新增 `mao` scheme intent-filter），旧版 App 上按钮无效但页面有手动切换提示 |
 
 **维护者注意**：服务器上真实部署目录为 `/opt/mao`（与云端 Agent 会话工作区路径不同）。`git pull`、构建、`restart.sh` 应在 `/opt/mao` 执行。开机自启安装 `scripts/systemd/mao-backend.service`（见部署文档「开机自启」）。
 

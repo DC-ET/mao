@@ -25,6 +25,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- mao:// deep link：飞书 OAuth 在系统浏览器完成后，回调页用它把 App 拉回前台。
+                 壳不解析参数（App 内登录页靠轮询完成登录），MainActivity singleTask，
+                 VIEW intent 经 onNewIntent 复用现有实例，不重建页面。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mao" />
+            </intent-filter>
+
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />

@@ -170,7 +170,8 @@ export class FeishuAuthService {
     return { status: oauthState.status, message: oauthState.errorMessage };
   }
 
-  async renderCallbackPage(state?: string, code?: string): Promise<string> {
+  /** mobile：请求来自安卓系统浏览器（安卓壳发起的授权在外部浏览器完成），成功页渲染「返回 App」按钮 */
+  async renderCallbackPage(state?: string, code?: string, mobile = false): Promise<string> {
     try {
       const user = await this.completeStateWithCode(state, code);
       // 绑定场景：state 携带设置页发起绑定的目标用户 ID（与扫码登录用户不同）。
@@ -182,7 +183,12 @@ export class FeishuAuthService {
       } else {
         await this.onUserAuthenticated?.(user, undefined, state);
       }
-      return htmlPage('登录成功', '飞书授权已完成，正在回到原来的页面。', true);
+      return htmlPage(
+        '登录成功',
+        mobile ? '飞书授权已完成，请返回 Mao App。' : '飞书授权已完成，正在回到原来的页面。',
+        true,
+        mobile,
+      );
     } catch (e) {
       const msg = e instanceof BusinessException ? e.message : '飞书登录失败';
       return htmlPage('登录失败', msg, false);
@@ -431,11 +437,17 @@ function uuidName(input: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-function htmlPage(title: string, message: string, success: boolean): string {
+function htmlPage(title: string, message: string, success: boolean, mobile = false): string {
   const color = success ? '#16a34a' : '#dc2626';
-  // 登录页用 window.open 弹出的授权页在成功后关掉自己，浏览器会回到原来的标签。
+  // 桌面 Web：登录页用 window.open 弹出的授权页在成功后关掉自己，浏览器会回到原来的标签。
+  // 安卓系统浏览器（mobile）：标签页非 JS 打开关不掉自己，成功页改渲染「返回 Mao App」
+  // deep link 按钮（App 内登录页靠轮询完成登录，这里只负责把 App 拉回前台；
+  // scheme 与 desktop/src/utils/app-return.ts 的 APP_RETURN_DEEP_LINK 保持一致）。
   // 失败页留着，让用户能看到原因。
-  const closeScript = success ? '<script>window.close()</script>' : '';
+  const closeScript = success && !mobile ? '<script>window.close()</script>' : '';
+  const returnBlock = mobile
+    ? `<a class="btn" href="mao://return">返回 Mao App</a><p class="hint">按钮无效（旧版 App）时，请手动切换回 Mao App。</p>`
+    : '';
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -447,9 +459,12 @@ function htmlPage(title: string, message: string, success: boolean): string {
     main { width: min(420px, calc(100vw - 40px)); padding: 32px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; text-align: center; box-shadow: 0 10px 30px rgba(15, 23, 42, .08); }
     h1 { margin: 0 0 12px; color: ${color}; font-size: 24px; }
     p { margin: 0; line-height: 1.7; }
+    .btn { display: block; margin: 18px 0 0; padding: 12px 0; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-size: 15px; }
+    .btn:active { opacity: .85; }
+    .hint { margin-top: 12px; font-size: 12px; color: #9ca3af; }
   </style>
 </head>
-<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></main>${closeScript}</body>
+<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${returnBlock}</main>${closeScript}</body>
 </html>`;
 }
 

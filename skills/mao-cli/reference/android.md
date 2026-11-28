@@ -66,6 +66,14 @@ App 内点击 http/https/mailto 链接（助手回复、文件预览、下载对
 
 原因：WebView 未开启多窗口，页面里 `target="_blank"` 的 `window.open` 必然失败，不接管时点击无任何反应。工作区内文件相对链接、锚点跳转不受影响。若设备上没有可处理该链接的应用会给出提示。新增外链协议需同步 `OpenUrlPlugin.openUrl` 的白名单与前端 `EXTERNAL_PROTOCOL_RE`。
 
+## 登录授权返回（mao:// deep link，2026-11-28 起）
+
+安卓 App 用飞书 / ECP 飞书登录时，授权页交给系统浏览器完成；回调页（ECP 为 SPA 路由 `/auth/ecp/feishu-callback`，mao 飞书为后端渲染页 `GET /api/v1/auth/feishu/callback`）检测安卓浏览器 UA 后显示「登录成功」卡片与「返回 Mao App」按钮。按钮是 `mao://return` deep link：AndroidManifest 为 MainActivity 注册 `mao` scheme 的 `VIEW`/`BROWSABLE` intent-filter，点按即把 App 拉回前台（singleTask，经 onNewIntent 复用现有实例，不重建页面）；壳不解析链接参数——登录本身由 App 内登录页轮询后端状态完成，deep link 只负责切前台。
+
+卡片同时提供「在浏览器中继续」兜底与手动切换提示：旧版 App（未含该 intent-filter）上按钮点击无效，属预期。桌面 Web 的弹窗授权行为不变（成功页自动关窗 / 本页跳转）。
+
+改动属**原生壳变更**：生效需重打 APK（`build-apk.sh`）；回调页文案部分随 `desktop/dist` 与后端 restart 先行生效。
+
 ## 云端终端（0.0.97 起）
 
 CLOUD 任务可用云端终端（需 `terminal:use` 权限），安卓端额外提供底部虚拟按键条（Esc / Tab / Ctrl 粘滞 / 方向键 / Ctrl+C / Ctrl+D / 粘贴），软键盘弹出时面板自动避让。属纯前端能力，随 Web 部署生效，无需打 APK。LOCAL 任务的终端按绑定设备的主机状态开放（2026-11-19 起）：执行端的桌面客户端或 mao-agent 在线时安卓同样可开中继终端（shell 在那台电脑上），离线 / 版本过旧按按钮 tooltip 提示。详见 [desktop.md](desktop.md#终端)。
