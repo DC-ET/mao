@@ -5,6 +5,8 @@ import {
   MOD_CTRL,
   MOD_META,
   MOD_SHIFT,
+  QualityReporter,
+  TouchSlotAllocator,
   buildModifiers,
   mapCanvasToViewport,
   translateKeyEvent,
@@ -260,5 +262,111 @@ describe('BrowserInputSender（D12 批量发送器）', () => {
 
     const empty = mkSender()
     expect(empty.map(50, 50, 100, 100)).toBeNull()
+  })
+})
+
+describe('BrowserInputSender 触摸支持（§16.2）', () => {
+  it('touchMove 快照共用 move 合并槽：批内取最后快照；touchStart/End 恒接纳', () => {
+    const sent: Array<{ targetId: string | null; events: BrowserInputEvent[] }> = []
+    const sender = new BrowserInputSender((batch) => sent.push(batch), {
+      schedule: () => 0, cancel: () => {}, maxMovesPerSec: 60,
+    })
+    sender.push({ type: 'touchStart', points: [{ x: 100, y: 200, id: 1 }] })
+    sender.push({ type: 'touchMove', points: [{ x: 110, y: 210, id: 1 }, { x: 300, y: 300, id: 2 }] })
+    sender.push({ type: 'touchMove', points: [{ x: 120, y: 220, id: 1 }, { x: 320, y: 310, id: 2 }] })
+    sender.push({ type: 'touchEnd', points: [{ x: 320, y: 310, id: 2 }] })
+    sender.flush()
+    // touchMove 合并成一个（最后快照），start/end 原样
+    expect(sent[0].events).toEqual([
+      { type: 'touchStart', points: [{ x: 100, y: 200, id: 1 }] },
+      { type: 'touchMove', points: [{ x: 120, y: 220, id: 1 }, { x: 320, y: 310, id: 2 }] },
+      { type: 'touchEnd', points: [{ x: 320, y: 310, id: 2 }] },
+    ])
+  })
+
+  it('releaseAllTouches：空数组 touchEnd = 全部释放并冲刷', () => {
+    const sent: Array<{ targetId: string | null; events: BrowserInputEvent[] }> = []
+    const sender = new BrowserInputSender((batch) => sent.push(batch), {
+      schedule: () => 0, cancel: () => {},
+    })
+    sender.releaseAllTouches()
+    expect(sent).toHaveLength(1)
+    expect(sent[0].events).toEqual([{ type: 'touchEnd', points: [] }])
+  })
+})
+
+describe('TouchSlotAllocator（§16.2）', () => {
+  it('最小空闲槽分配、复用、释放、满 5 指返回 0', () => {
+    const alloc = new TouchSlotAllocator()
+    expect(alloc.assign(101)).toBe(1)
+    expect(alloc.assign(101)).toBe(1) // 复用
+    expect(alloc.assign(102)).toBe(2)
+    expect(alloc.release(101)).toBe(1)
+    expect(alloc.assign(103)).toBe(1) // 最小空闲
+    expect(alloc.release(999)).toBe(0) // 未登记
+    for (let i = 0; i < 5; i++) alloc.assign(200 + i) // 占满 3..5，200..204
+    expect(alloc.assign(300)).toBe(0) // 满
+    expect(alloc.size()).toBe(5)
+    alloc.clear()
+    expect(alloc.size()).toBe(0)
+    expect(alloc.assign(400)).toBe(1)
+  })
+})
+
+describe('QualityReporter（§16.1 帧龄驱动三档）', () => {
+  function mkReporter(overrides: { minLevel?: number; startLevel?: number } = {}) {
+    const sent: Array<0 | 1 | 2> = []
+    let t = 0
+    const reporter = new QualityReporter((level) => sent.push(level), {
+      now: () => t,
+      ...overrides,
+    })
+    return { reporter, sent, set now(v: number) { t = v }, get now() { return t } }
+  }
+
+  it('降档：帧龄 >1.5s 持续 3s → 降一档并上报；冷却内不重复动作', () => {
+    const r = mkReporter()
+    r.reporter.start() // 桌面：L0 起步，无上报
+    expect(r.sent).toEqual([])
+    // 前 4s 拥塞（tick 每 1s，帧龄 2000；累计满 3s 触发）
+    for (let s = 0; s < 4; s++) { r.now = s * 1000; r.reporter.tick(2000) }
+    expect(r.sent).toEqual([1]) // 降 L1
+    // 冷却 8s 内继续拥塞：不再降
+    r.now = 10_000
+    r.reporter.tick(2000)
+    expect(r.sent).toEqual([1])
+    // 冷却（3s 起算 + 8s）过后持续拥塞：降 L2
+    for (let s = 0; s < 4; s++) { r.now = 11_000 + s * 1000; r.reporter.tick(2000) }
+    expect(r.sent).toEqual([1, 2])
+    // L2 封顶：持续拥塞不再变化
+    r.now = 30_000
+    for (let s = 0; s < 3; s++) { r.now = 30_000 + s * 1000; r.reporter.tick(2000) }
+    expect(r.sent).toEqual([1, 2])
+  })
+
+  it('升档：帧龄 <900ms 持续 15s 回升；触屏 minLevel=1 不回 L0', () => {
+    const r = mkReporter({ minLevel: 1, startLevel: 1 })
+    r.reporter.start() // 触屏：起步上报 L1
+    expect(r.sent).toEqual([1])
+    // 先降档到 L2（拥塞累计 3s）
+    for (let s = 0; s < 4; s++) { r.now = s * 1000; r.reporter.tick(2000) }
+    expect(r.reporter.level).toBe(2)
+    // 恢复 15s：升回 L1（minLevel=1 封底，不再回 L0）
+    r.now = 20_000
+    for (let s = 0; s < 16; s++) { r.now = 20_000 + s * 1000; r.reporter.tick(300) }
+    expect(r.reporter.level).toBe(1)
+    expect(r.sent).toEqual([1, 2, 1])
+  })
+
+  it('中性区间（900ms ≤ 帧龄 ≤ 1500ms）重置累加，不升不降', () => {
+    const r = mkReporter()
+    r.reporter.start()
+    // 交替：拥塞 2s + 中性 1s + 拥塞 2s——拥塞窗口被中性重置，永不满足 3s 连续
+    for (let i = 0; i < 6; i++) {
+      r.now = i * 1000
+      r.reporter.tick(i % 3 === 2 ? 1200 : 2000)
+    }
+    expect(r.sent).toEqual([])
+    expect(r.reporter.level).toBe(0)
   })
 })

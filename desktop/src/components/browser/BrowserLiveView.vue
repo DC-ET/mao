@@ -93,7 +93,7 @@
           @pointerup="onOverlayPointerUp"
           @pointercancel="onOverlayPointerCancel"
           @pointermove="onOverlayPointerMove"
-          @pointerleave="ghostPos = null"
+          @pointerleave="onOverlayPointerLeave"
           @wheel.prevent="onOverlayWheel"
           @keydown="onOverlayKeyDown"
           @keyup="onOverlayKeyUp"
@@ -104,9 +104,38 @@
           @focus="onOverlayFocus"
           @blur="onOverlayBlur"
         ></div>
-        <!-- ghost cursor：帧率低时维持「跟手」感，真实光标隐藏（§7.1） -->
+        <!-- ghost cursor：帧率低时维持「跟手」感，真实光标隐藏（§7.1）；P1 rAF 插值平滑（§16.1） -->
         <div v-if="collabActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
         <div v-if="collabActive && frameStale" class="frame-stale-hint">画面延迟较高</div>
+        <!-- 触摸反馈（§16.2）：touchStart 涟漪——远端画面有延迟，本地需要即时确认 -->
+        <div
+          v-if="ripple"
+          :key="ripple.key"
+          class="touch-ripple"
+          :style="{ left: `${ripple.x - 18}px`, top: `${ripple.y - 18}px` }"
+        ></div>
+        <!-- 软键盘 trap（§16.2）：coarse pointer 无物理键盘，⌨ 唤起隐藏哨兵输入框承接 IME -->
+        <button
+          v-if="collabActive && isTouchDevice"
+          class="soft-kbd-btn"
+          type="button"
+          aria-label="弹出软键盘"
+          @click="focusSoftKeyboard"
+        >⌨</button>
+        <input
+          v-if="collabActive && isTouchDevice"
+          ref="softInputRef"
+          class="soft-input"
+          type="text"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          tabindex="-1"
+          aria-hidden="true"
+          @beforeinput="onSoftBeforeInput"
+          @compositionstart="onSoftCompositionStart"
+          @compositionend="onSoftCompositionEnd"
+        />
         <!-- 直播结束后定格帧上的显式回放引导：右下角常驻入口在移动端不显眼，
              用户反馈「结束后找不到历史回放」（2026-11-28） -->
         <div
@@ -155,8 +184,8 @@ import { Back, Close, CopyDocument, Pointer, VideoPause } from '@element-plus/ic
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
-import { BrowserInputSender, buildModifiers, detectMacPlatform, translateKeyEvent } from '../../utils/browserLiveInput'
-import type { BrowserInputEvent } from '@mao/contracts'
+import { BrowserInputSender, QualityReporter, TouchSlotAllocator, buildModifiers, detectMacPlatform, translateKeyEvent } from '../../utils/browserLiveInput'
+import type { BrowserInputEvent, BrowserTouchPoint } from '@mao/contracts'
 import BrowserLiveReplay from './BrowserLiveReplay.vue'
 
 const props = withDefaults(defineProps<{
@@ -280,6 +309,24 @@ let lastMapped: { x: number; y: number } | null = null
 let composing = false
 let staleTimer: ReturnType<typeof setInterval> | null = null
 
+// ---------- P1/P2 扩展态（方案 §16） ----------
+/** 触屏设备（coarse pointer）：协作走触摸语义 + 软键盘 trap + 画质起步 L1（弱网不过载） */
+const isTouchDevice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+/** 触点槽位分配（§16.2）：浏览器 pointerId 大且不稳定，重映射为 [1,5] 最小空闲槽 */
+const touchAllocator = new TouchSlotAllocator()
+/** pointerId → 远端触点：touchMove 全量快照 / touchEnd 被释放触点的依据 */
+const activeTouches = new Map<number, BrowserTouchPoint>()
+/** 画质自适应上报器（§16.1）：与帧延迟提示共用 1s 心跳 */
+let qualityReporter: QualityReporter | null = null
+// 软键盘 trap（§16.2）：哨兵输入框（真实文本全被 preventDefault 拦下，value 恒为哨兵）
+const softInputRef = ref<HTMLInputElement | null>(null)
+/** 触摸涟漪（§16.2）：touchStart 即时确认（远端画面有延迟） */
+const ripple = ref<{ x: number; y: number; key: number } | null>(null)
+let rippleTimer: ReturnType<typeof setTimeout> | null = null
+// ghost cursor 平滑（§16.1 P1）：rAF 插值逼近目标位置，低帧率下降低「跟不上手」的顿挫
+const ghostTarget = { x: 0, y: 0 }
+let ghostRaf: number | null = null
+
 const agentRunning = computed(() =>
   numericSessionId.value != null && sessionStore.getSessionPhase(String(numericSessionId.value)) === 'RUNNING'
 )
@@ -312,6 +359,9 @@ function enterCollab() {
   const sid = numericSessionId.value
   sender = new BrowserInputSender((batch) => store.inputBrowser(sid, batch))
   sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
+  // 画质自适应（§16.1）：触屏起步 L1（把操作活跃提帧率从 10fps 压回 4fps），帧龄驱动升降档
+  qualityReporter = new QualityReporter((level) => store.sendQuality(level, sid), { minLevel: isTouchDevice ? 1 : 0 })
+  qualityReporter.start()
   collabActive.value = true
   void nextTick(() => overlayRef.value?.focus())
 }
@@ -319,11 +369,20 @@ function enterCollab() {
 function exitCollab() {
   if (!collabActive.value) return
   collabActive.value = false
+  releaseTouches()
   sender?.stop() // 冲刷残留 + 全量 keyUp 释放（停止转发的全路径都要防远端卡键，R6）
   sender = null
+  qualityReporter = null
   ghostPos.value = null
   frameStale.value = false
   setCollabKeys(false)
+}
+
+/** 触摸全量释放（停止转发全路径）：空数组 touchEnd + 槽位/登记复位。 */
+function releaseTouches() {
+  if (activeTouches.size > 0) sender?.releaseAllTouches()
+  activeTouches.clear()
+  touchAllocator.clear()
 }
 
 /** overlay 聚焦 → 主进程屏蔽菜单加速键（Cmd+W/Q 等留给远端）；失焦 / 退出恢复。 */
@@ -357,11 +416,32 @@ function updateGhost(e: PointerEvent) {
   const dx = e.clientX - rect.left
   const dy = e.clientY - rect.top
   if (dx < 0 || dx > rect.width || dy < 0 || dy > rect.height) {
-    ghostPos.value = null
+    onOverlayPointerLeave()
     return
   }
   const bodyRect = body.getBoundingClientRect()
-  ghostPos.value = { x: e.clientX - bodyRect.left, y: e.clientY - bodyRect.top }
+  ghostTarget.x = e.clientX - bodyRect.left
+  ghostTarget.y = e.clientY - bodyRect.top
+  if (ghostPos.value == null) ghostPos.value = { x: ghostTarget.x, y: ghostTarget.y }
+  if (ghostRaf == null) ghostRaf = requestAnimationFrame(stepGhost)
+}
+
+/** rAF 插值（§16.1 P1 拖拽平滑）：每帧向目标位置收敛 30%，到位即停帧。 */
+function stepGhost() {
+  ghostRaf = null
+  const pos = ghostPos.value
+  if (pos == null) return
+  const dx = ghostTarget.x - pos.x
+  const dy = ghostTarget.y - pos.y
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return
+  pos.x += dx * 0.3
+  pos.y += dy * 0.3
+  ghostRaf = requestAnimationFrame(stepGhost)
+}
+
+function onOverlayPointerLeave() {
+  if (ghostRaf != null) { cancelAnimationFrame(ghostRaf); ghostRaf = null }
+  ghostPos.value = null
 }
 
 const CLICK_WINDOW_MS = 500
@@ -405,24 +485,32 @@ function onOverlayPointerDown(e: PointerEvent) {
   overlayRef.value?.focus()
   // 捕获 pointer：拖拽出画布后的 pointerup / pointercancel 仍回本层（否则远端按压卡死）
   overlayRef.value?.setPointerCapture?.(e.pointerId)
-  pushMousePress(e, 'mousePressed')
+  // 触摸分流（§16.2）：pointerType=touch 走 CDP touch 事件，鼠标/触控笔照旧
+  if (e.pointerType === 'touch') pushTouchStart(e)
+  else pushMousePress(e, 'mousePressed')
 }
 
 function onOverlayPointerUp(e: PointerEvent) {
   if (!sender) return
   e.preventDefault()
+  if (e.pointerType === 'touch') pushTouchEnd(e, 'touchEnd')
   // 释放点可能落在画布外（拖拽出界）：用最后已知映射位置补 mouseReleased
-  pushMousePress(e, 'mouseReleased', lastMapped)
+  else pushMousePress(e, 'mouseReleased', lastMapped)
 }
 
 function onOverlayPointerCancel(e: PointerEvent) {
   if (!sender) return
-  pushMousePress(e, 'mouseReleased', lastMapped)
+  if (e.pointerType === 'touch') pushTouchEnd(e, 'touchCancel')
+  else pushMousePress(e, 'mouseReleased', lastMapped)
 }
 
 function onOverlayPointerMove(e: PointerEvent) {
   if (!sender) return
   updateGhost(e)
+  if (e.pointerType === 'touch') {
+    pushTouchMove(e)
+    return
+  }
   const p = canvasPoint(e)
   if (!p) return
   lastMapped = { x: Math.round(p.x), y: Math.round(p.y) }
@@ -437,6 +525,97 @@ function onOverlayWheel(e: WheelEvent) {
   const mods = modsOf(e)
   if (mods) ev.modifiers = mods // Ctrl+滚轮（触控板捏合缩放）依赖 D10 的 modifiers
   sender.push(ev)
+}
+
+// ---------- 触摸分流（§16.2，POC 口径）：start=新增触点、move=活跃全量快照、end/cancel=被释放触点 ----------
+function pushTouchStart(e: PointerEvent) {
+  if (!sender) return
+  const p = canvasPoint(e)
+  if (!p) return
+  const slot = touchAllocator.assign(e.pointerId)
+  if (!slot) return // 超 5 指忽略（CDP touchPoints 上限 5）
+  const point: BrowserTouchPoint = { x: Math.round(p.x), y: Math.round(p.y), id: slot }
+  activeTouches.set(e.pointerId, point)
+  spawnRipple(e)
+  sender.push({ type: 'touchStart', points: [point] })
+}
+
+function pushTouchMove(e: PointerEvent) {
+  if (!sender) return
+  const prev = activeTouches.get(e.pointerId)
+  if (!prev) return // 未按下的滑动（触摸有隐式捕获，不应出现）
+  const p = canvasPoint(e)
+  if (p) { prev.x = Math.round(p.x); prev.y = Math.round(p.y) } // 出界沿用最后已知坐标
+  sender.push({ type: 'touchMove', points: [...activeTouches.values()] })
+}
+
+function pushTouchEnd(e: PointerEvent, kind: 'touchEnd' | 'touchCancel') {
+  if (!sender) return
+  const prev = activeTouches.get(e.pointerId)
+  if (!prev) return
+  activeTouches.delete(e.pointerId)
+  touchAllocator.release(e.pointerId)
+  sender.push({ type: kind, points: [prev] })
+}
+
+function spawnRipple(e: PointerEvent) {
+  const body = liveBodyRef.value
+  if (!body) return
+  const bodyRect = body.getBoundingClientRect()
+  ripple.value = { x: e.clientX - bodyRect.left, y: e.clientY - bodyRect.top, key: performance.now() }
+  if (rippleTimer != null) clearTimeout(rippleTimer)
+  rippleTimer = setTimeout(() => { ripple.value = null }, 500)
+}
+
+// ---------- 软键盘 trap（§16.2） ----------
+// 哨兵字符：安卓软键盘在空输入框上按退格不产生 beforeinput，保留一个字符让
+// deleteContentBackward 每次都能触发；真实输入全被 preventDefault 拦下，value 恒为哨兵。
+const SOFT_SENTINEL = ' '
+
+function focusSoftKeyboard() {
+  resetSoftValue()
+  softInputRef.value?.focus()
+}
+
+function resetSoftValue() {
+  if (softInputRef.value && !composing) softInputRef.value.value = SOFT_SENTINEL
+}
+
+watch(softInputRef, (el) => { if (el) el.value = SOFT_SENTINEL })
+
+/** 软键盘键序（键对走 keyDown+keyUp，与 overlay 物理键盘同构） */
+function pushKeyPair(key: string, code: string, vk: number) {
+  if (!sender) return
+  const k = translateKeyEvent(key, code, vk, false)
+  sender.push({ type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode })
+  sender.push({ type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode })
+}
+
+function onSoftBeforeInput(e: Event) {
+  const ie = e as InputEvent
+  if (composing || ie.isComposing) return // IME 合成段走 compositionend 整段 insertText（D4）
+  if (ie.inputType === 'insertText' && ie.data) {
+    sender?.push({ type: 'char', text: ie.data })
+    ie.preventDefault()
+  } else if (ie.inputType === 'deleteContentBackward') {
+    pushKeyPair('Backspace', 'Backspace', 8)
+    ie.preventDefault()
+  } else if (ie.inputType === 'insertLineBreak' || ie.inputType === 'insertParagraph') {
+    pushKeyPair('Enter', 'Enter', 13)
+    ie.preventDefault()
+  } else {
+    ie.preventDefault() // 其余输入类型不落 value（哨兵恒定，退格行为才可预测）
+  }
+}
+
+function onSoftCompositionStart() {
+  composing = true
+}
+
+function onSoftCompositionEnd(e: CompositionEvent) {
+  composing = false
+  if (sender && e.data) sender.push({ type: 'insertText', text: e.data })
+  resetSoftValue()
 }
 
 // 键盘（keydown→rawKeyDown、keypress→char，对齐浏览器原生事件流；macOS Cmd 翻译为远端 Ctrl）
@@ -486,12 +665,14 @@ function onOverlayFocus() {
 
 function onOverlayBlur() {
   setCollabKeys(false)
-  sender?.releaseAllKeys() // 失焦即停止转发路径：补 keyUp 防远端卡键
+  releaseTouches() // 失焦即停止转发路径：触摸全量释放（防远端触点卡死）
+  sender?.releaseAllKeys() // + 补 keyUp 防卡键
 }
 
 function onVisibilityChange() {
   if (document.hidden && collabActive.value) {
     setCollabKeys(false)
+    releaseTouches()
     sender?.releaseAllKeys()
   }
 }
@@ -508,11 +689,13 @@ watch(() => state.value?.frame, () => {
   if (sender) sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
 })
 
-// 帧延迟提示（§7.1）：控制开启且最近帧龄 >1.5s
+// 帧延迟提示（§7.1）+ 画质自适应心跳（§16.1）：控制开启后每秒评估帧龄
 watch(collabActive, (active) => {
   if (active) {
     staleTimer = setInterval(() => {
-      frameStale.value = Date.now() - (state.value?.lastFrameAt ?? 0) > 1500
+      const frameAge = Date.now() - (state.value?.lastFrameAt ?? 0)
+      frameStale.value = frameAge > 1500
+      qualityReporter?.tick(frameAge)
     }, 1000)
   } else if (staleTimer != null) {
     clearInterval(staleTimer)
@@ -550,11 +733,13 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  exitCollab() // 组件卸载也是停止转发路径：冲刷 + 全量 keyUp 释放
+  exitCollab() // 组件卸载也是停止转发路径：冲刷 + 全量释放
   if (staleTimer != null) {
     clearInterval(staleTimer)
     staleTimer = null
   }
+  if (ghostRaf != null) { cancelAnimationFrame(ghostRaf); ghostRaf = null }
+  if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null }
   pendingImage = null
 })
 </script>
@@ -668,7 +853,8 @@ onBeforeUnmount(() => {
   max-height: 100%;
   object-fit: contain;
 }
-/* 协作交互层：真实光标隐藏（ghost cursor 接管跟手感），全量 preventDefault 抑制本地行为 */
+/* 协作交互层：真实光标隐藏（ghost cursor 接管跟手感），全量 preventDefault 抑制本地行为；
+   touch-action: none 抑制触摸拖拽触发页面滚动/缩放手势（§16.2） */
 .input-overlay {
   position: absolute;
   inset: 0;
@@ -677,6 +863,58 @@ onBeforeUnmount(() => {
   cursor: none;
   user-select: none;
   -webkit-user-select: none;
+  touch-action: none;
+}
+/* 触摸涟漪（§16.2）：touchStart 即时确认，远端画面有延迟时维持操作信心 */
+.touch-ripple {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid rgba(77, 163, 255, 0.8);
+  background: rgba(77, 163, 255, 0.18);
+  pointer-events: none;
+  z-index: 2;
+  animation: touch-ripple-fade 0.5s ease-out forwards;
+}
+@keyframes touch-ripple-fade {
+  from { transform: scale(0.4); opacity: 0.9; }
+  to { transform: scale(1.3); opacity: 0; }
+}
+/* 软键盘 trap（§16.2）：⌨ 按钮唤起隐藏哨兵输入框（1px 透明，只承接 IME） */
+.soft-kbd-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid #2c2c36;
+  background: rgba(26, 26, 33, 0.9);
+  color: #c8c8d4;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.soft-kbd-btn:hover {
+  border-color: #4da3ff;
+  color: #e6e6eb;
+}
+.soft-input {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  z-index: 2;
 }
 .ghost-cursor {
   position: absolute;

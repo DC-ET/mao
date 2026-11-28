@@ -196,6 +196,10 @@ let browserLiveWebStopRegistered = false
 let browserLiveInputRelayRegistered = false
 /** Web 端协作输入通道（store.inputBrowser → WS 帧）注入只注册一次 */
 let browserLiveWebInputRegistered = false
+/** 协作画质下行（主进程 → renderer WS）监听只注册一次（方案 §16.1） */
+let browserLiveQualityRelayRegistered = false
+/** Web 端协作画质通道（store.sendQuality → WS 帧）注入只注册一次 */
+let browserLiveWebQualityRegistered = false
 
 /** skill_sync_done payloads waiting for WS to become OPEN (reconnect during sync). */
 const pendingSkillSyncDones = new Map<number, {
@@ -303,6 +307,25 @@ export function useStreamWS() {
     browserLiveWebInputRegistered = true
     useBrowserLiveStore().setInputRequester((sessionId: number, data: { targetId: string | null; events: unknown[] }) => {
       send({ type: 'browser_live_input', sessionId, data })
+    })
+  }
+
+  // 协作画质（§16.1）：低频控制帧，普通 send（不排队不重试，丢了等下一次档位变化重报）。
+  // Electron CLOUD：主进程把 quality 转请本 renderer 发 WS 帧（与 input-relay 同范式）。
+  if (!browserLiveQualityRelayRegistered && isElectronClient()) {
+    browserLiveQualityRelayRegistered = true
+    ;(window as any).electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: 0 | 1 | 2 }) => {
+      if (payload?.sessionId != null) {
+        send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: { level: payload.level } })
+      }
+    })
+  }
+
+  // Web 端：注入画质通道让 store.sendQuality 直接发 WS 帧。
+  if (!browserLiveWebQualityRegistered && !isElectronClient()) {
+    browserLiveWebQualityRegistered = true
+    useBrowserLiveStore().setQualityRequester((sessionId: number, level: 0 | 1 | 2) => {
+      send({ type: 'browser_live_quality', sessionId, data: { level } })
     })
   }
 

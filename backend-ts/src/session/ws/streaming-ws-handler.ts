@@ -407,6 +407,8 @@ export class StreamingWsHandler {
   private readonly browserInputOwnerCache = new Map<string, { ok: boolean; at: number }>();
   /** 属主缓存未命中查库的按用户滥用防护：distinct sessionId 洪泛不能无限打库（评审 P2-4）。 */
   private readonly browserInputOwnerLookupLimiter = new WsRateLimiter(5, 15);
+  /** 协作画质反馈限速（§16.1 低频控制帧，1/s + burst 5 防滥用）。 */
+  private readonly browserQualityRateLimiter = new WsRateLimiter(1, 5);
   /** sessionId → 最近一次转发输入的时刻：帧限速放宽的活跃窗口判定（D5）。 */
   private readonly browserInputActiveAt = new Map<number, number>();
   /** D9 属主缓存 TTL（ms）：短窗口内会话被转移/删除的风险已列方案 R12。 */
@@ -558,6 +560,7 @@ export class StreamingWsHandler {
         // 协作输入（方案 2026-11-27 §6）：限速桶 / 活跃窗口 / 属主缓存随 runner 断开同处清理
         this.browserFrameRateLimiterBoost.clear(String(runnerBinding.sessionId));
         this.browserInputRateLimiter.clear(String(runnerBinding.sessionId));
+        this.browserQualityRateLimiter.clear(String(runnerBinding.sessionId));
         this.browserInputActiveAt.delete(runnerBinding.sessionId);
         this.browserInputOwnerCache.delete(`${runnerBinding.userId}:${runnerBinding.sessionId}`);
         this.browserLiveStates.delete(runnerBinding.sessionId);
@@ -807,6 +810,7 @@ export class StreamingWsHandler {
       case 'compact_now': await this.handleCompactNow(userId, root); break;
       case 'browser_live_stop': await this.handleBrowserLiveStop(userId, root); break;
       case 'browser_live_input': await this.handleBrowserLiveInput(userId, root); break;
+      case 'browser_live_quality': await this.handleBrowserLiveQuality(userId, root); break;
       case 'ping': this.deps.registry.send(userId, wsEvent('pong', null, {})); break;
       default: break;
     }
@@ -936,29 +940,7 @@ export class StreamingWsHandler {
     if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) return;
     const batch = this.parseBrowserInputBatch(root.data);
     if (batch == null) return;
-    // D9 属主缓存：命中免查库；未命中回落查库并回填（正负结果都缓存，未属主同样静默）
-    const cacheKey = `${userId}:${sessionId}`;
-    const cached = this.browserInputOwnerCache.get(cacheKey);
-    if (cached != null && Date.now() - cached.at <= StreamingWsHandler.BROWSER_INPUT_OWNER_TTL_MS) {
-      if (!cached.ok) return;
-    } else {
-      // 未命中查库前的按用户限速：distinct sessionId 洪泛（每个会话独立限速桶拦不住）
-      // 不能无限打库（评审 P2-4）；超限静默丢弃，等下一个令牌窗口
-      if (!this.browserInputOwnerLookupLimiter.allow(String(userId))) return;
-      let session: Session | null = null;
-      try {
-        session = await this.deps.sessionService.getSession(sessionId);
-      } catch {
-        session = null;
-      }
-      // 不用 requireOwnedSession：它对非属主回发 error 帧，高频输入下会刷屏；这里静默丢弃（D9）
-      const ok = session != null && session.userId === userId;
-      if (this.browserInputOwnerCache.size >= StreamingWsHandler.BROWSER_INPUT_OWNER_CACHE_MAX) {
-        this.browserInputOwnerCache.clear();
-      }
-      this.browserInputOwnerCache.set(cacheKey, { ok, at: Date.now() });
-      if (!ok) return;
-    }
+    if (!(await this.isBrowserLiveOwner(userId, sessionId))) return;
     // 限速（按会话，计数单位=事件条数）：任一令牌不足整批丢弃（与 sidecar 批原子口径一致）
     for (let i = 0; i < batch.events.length; i++) {
       if (!this.browserInputRateLimiter.allow(String(sessionId))) return;
@@ -967,6 +949,49 @@ export class StreamingWsHandler {
     if (runner == null) return;
     this.browserInputActiveAt.set(sessionId, Date.now());
     this.deps.registry.sendToConnection(runner, { type: 'browser_live_input', data: { targetId: batch.targetId, events: batch.events } });
+  }
+
+  /**
+   * 协作画质反馈（方案 §16.1）：客户端按帧龄上报三档 → 转发 runner（sidecar 调整
+   * 帧率 / 分辨率 / 质量）。低频控制帧：宽松限速；全程静默（档位数字不敏感，但保持一致纪律）。
+   */
+  private async handleBrowserLiveQuality(userId: number, root: Record<string, unknown>): Promise<void> {
+    const sessionId = this.getLong(root, 'sessionId');
+    if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) return;
+    const levelRaw = (root.data as Record<string, unknown> | null)?.level;
+    if (!Number.isInteger(levelRaw) || (levelRaw as number) < 0 || (levelRaw as number) > 2) return;
+    if (!(await this.isBrowserLiveOwner(userId, sessionId))) return;
+    if (!this.browserQualityRateLimiter.allow(String(sessionId))) return;
+    const runner = this.runnerSessions.get(sessionId);
+    if (runner == null) return;
+    this.deps.registry.sendToConnection(runner, { type: 'browser_live_quality', data: { level: levelRaw as 0 | 1 | 2 } });
+  }
+
+  /**
+   * D9 属主缓存（输入与画质共用）：命中免查库；未命中回落查库并回填（正负结果都缓存，
+   * 未属主同样静默——不用 requireOwnedSession，它对非属主回发 error 帧会刷屏）。
+   */
+  private async isBrowserLiveOwner(userId: number, sessionId: number): Promise<boolean> {
+    const cacheKey = `${userId}:${sessionId}`;
+    const cached = this.browserInputOwnerCache.get(cacheKey);
+    if (cached != null && Date.now() - cached.at <= StreamingWsHandler.BROWSER_INPUT_OWNER_TTL_MS) {
+      return cached.ok;
+    }
+    // 未命中查库前的按用户限速：distinct sessionId 洪泛（每个会话独立限速桶拦不住）
+    // 不能无限打库（评审 P2-4）；超限静默丢弃，等下一个令牌窗口
+    if (!this.browserInputOwnerLookupLimiter.allow(String(userId))) return false;
+    let session: Session | null = null;
+    try {
+      session = await this.deps.sessionService.getSession(sessionId);
+    } catch {
+      session = null;
+    }
+    const ok = session != null && session.userId === userId;
+    if (this.browserInputOwnerCache.size >= StreamingWsHandler.BROWSER_INPUT_OWNER_CACHE_MAX) {
+      this.browserInputOwnerCache.clear();
+    }
+    this.browserInputOwnerCache.set(cacheKey, { ok, at: Date.now() });
+    return ok;
   }
 
   /**
@@ -1015,11 +1040,34 @@ export class StreamingWsHandler {
         case 'insertText':
           if (typeof ev.text !== 'string' || ev.text.length === 0 || ev.text.length > 1000) return null;
           break;
+        case 'touchStart':
+        case 'touchMove':
+        case 'touchEnd':
+        case 'touchCancel':
+          if (!this.isValidTouchPoints(ev.points, ev.type as string)) return null;
+          if (!this.isInputMods(ev.modifiers)) return null;
+          break;
         default:
           return null;
       }
     }
     return { targetId, events };
+  }
+
+  /** 触点数组校验（§16.2，与 sidecar 同矩阵）：≤5 点、id ∈ [1,5] 不重复、坐标有界；touchEnd/touchCancel 允许空数组。 */
+  private isValidTouchPoints(points: unknown, type: string): boolean {
+    if (!Array.isArray(points) || points.length > 5) return false;
+    if ((type === 'touchStart' || type === 'touchMove') && points.length === 0) return false;
+    const seen = new Set<number>();
+    for (const p of points) {
+      if (!p || typeof p !== 'object') return false;
+      const pt = p as Record<string, unknown>;
+      if (!this.isInputCoord(pt.x) || !this.isInputCoord(pt.y)) return false;
+      if (!Number.isInteger(pt.id) || (pt.id as number) < 1 || (pt.id as number) > 5) return false;
+      if (seen.has(pt.id as number)) return false;
+      seen.add(pt.id as number);
+    }
+    return true;
   }
 
   private isInputCoord(v: unknown): boolean {

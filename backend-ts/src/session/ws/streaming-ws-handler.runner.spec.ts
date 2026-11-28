@@ -792,4 +792,86 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
       data: expect.objectContaining({ replay: true, control: true }),
     }));
   });
+
+  it('协作画质反馈：属主校验后转发 runner；非法档位静默丢弃', async () => {
+    const { handler, registry } = buildHandler();
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const { runner, userSocket } = await setup(handler);
+    registry.sendToConnection.mockClear();
+
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: { level: 1 },
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_quality', data: { level: 1 },
+    });
+
+    // 非法档位（越界 / 非整数 / 缺 data）：静默丢弃，不转发
+    for (const bad of [3, -1, 1.5, '1', null]) {
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_quality', sessionId: 11, data: { level: bad },
+      }));
+    }
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: null,
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it('协作画质反馈：非属主静默丢弃（复用 D9 属主缓存，不重复查库）', async () => {
+    const foreign = buildHandler({ getSession: vi.fn(async () => session({ userId: 8 })) });
+    foreign.registry.getUserId.mockReturnValue(7);
+    const { userSocket } = await setup(foreign.handler);
+    foreign.registry.sendToConnection.mockClear();
+
+    await foreign.handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: { level: 2 },
+    }));
+    await flushMicrotasks();
+    expect(foreign.registry.sendToConnection).not.toHaveBeenCalled();
+    expect(foreign.registry.send).not.toHaveBeenCalled();
+  });
+
+  it('触摸事件校验矩阵（§16.2）：合法批转发，非法形状整批丢弃', async () => {
+    const { handler, registry } = buildHandler();
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const { runner, userSocket } = await setup(handler);
+    registry.sendToConnection.mockClear();
+
+    const touchBatch = {
+      targetId: 'T1',
+      events: [
+        { type: 'touchStart' as const, points: [{ x: 100, y: 200, id: 1 }] },
+        { type: 'touchMove' as const, points: [{ x: 110, y: 210, id: 1 }, { x: 300, y: 300, id: 2 }] },
+        { type: 'touchEnd' as const, points: [{ x: 300, y: 300, id: 2 }] },
+        { type: 'touchEnd' as const, points: [] },
+      ],
+    };
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_input', sessionId: 11, data: touchBatch,
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_input', data: touchBatch,
+    });
+
+    // 非法：touchStart 空点、id 越界 / 重复、>5 点、坐标越界（touchEnd 空数组合法）
+    for (const bad of [
+      { events: [{ type: 'touchStart', points: [] }] },
+      { events: [{ type: 'touchStart', points: [{ x: 1, y: 1, id: 0 }] }] },
+      { events: [{ type: 'touchStart', points: [{ x: 1, y: 1, id: 6 }] }] },
+      { events: [{ type: 'touchMove', points: [{ x: 1, y: 1, id: 1 }, { x: 1, y: 1, id: 1 }] }] },
+      { events: [{ type: 'touchStart', points: Array.from({ length: 6 }, (_, i) => ({ x: i, y: i, id: i + 1 })) }] },
+      { events: [{ type: 'touchStart', points: [{ x: NaN, y: 1, id: 1 }] }] },
+      { events: [{ type: 'touchMove', points: [{ x: 1, y: 1, id: 1 }], modifiers: 0x100 }] },
+    ]) {
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_input', sessionId: 11, data: bad,
+      }));
+    }
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(1, '非法触摸批静默丢弃');
+  });
 });

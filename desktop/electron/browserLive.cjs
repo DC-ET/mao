@@ -354,6 +354,23 @@ function createBrowserLiveRuntime({
     })
   }
 
+  /**
+   * 协作画质反馈（技术方案 §16.1）：POST sidecar /quality（fire-and-forget，回执无关紧要——
+   * 档位是低频状态信号，丢了等下一帧上报即可）。
+   */
+  function postQuality(state, level) {
+    if (!state.live) return
+    const body = JSON.stringify({ level })
+    const req = http.request({
+      host: '127.0.0.1', port: state.live.httpPort,
+      path: `/quality?token=${encodeURIComponent(state.live.token)}`,
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      timeout: 3000,
+    }, (res) => res.resume())
+    req.on('error', () => { /* sidecar 已退出：档位随进程消失，无需重试 */ })
+    req.end(body)
+  }
+
   // ---------- 回放读取（V202，技术方案 2026-11-22 §4.2）：主进程 fs 直读本机 runtime 目录 ----------
 
   const LIVE_ID_PATTERN = /^L\d+$/
@@ -551,6 +568,19 @@ function createBrowserLiveRuntime({
     return Promise.resolve('ok')
   }
 
+  /**
+   * 协作画质反馈（技术方案 §16.1）：LOCAL 直 POST sidecar /quality；CLOUD 转请主窗
+   * renderer 发 WS 帧（与 input 同范式）。低频控制帧，无回执语义。
+   */
+  function sendQuality(sessionId, level) {
+    const state = sessions.get(Number(sessionId))
+    if (state && state.source === 'local') {
+      postQuality(state, level)
+      return
+    }
+    sendToMainWindow('browser-live-quality-relay', { sessionId: Number(sessionId), level })
+  }
+
   /** 收起画中画（仅停止观看）：只隐藏窗口，不停浏览器、不断帧流，Agent 继续执行。 */
   function hidePip() {
     pip?.hide()
@@ -600,6 +630,12 @@ function createBrowserLiveRuntime({
       if (payload?.sessionId != null) return inputBrowser(Number(payload.sessionId), payload.payload)
       return Promise.resolve('ok')
     })
+    // 协作画质反馈（§16.1）：低频控制帧，send 即忘
+    ipcMain.on('browser-live-quality', (_e, payload) => {
+      if (payload?.sessionId != null && Number.isInteger(payload?.level)) {
+        sendQuality(Number(payload.sessionId), payload.level)
+      }
+    })
     // 协作键盘捕获（§7.1）：overlay 聚焦 → 屏蔽菜单加速键；失焦 → 恢复
     ipcMain.on('browser-live-collab-keys', (_e, payload) => setCollabKeys(Boolean(payload?.active)))
     ipcMain.on('browser-live-restore', () => { pip?.show() })
@@ -640,7 +676,7 @@ function createBrowserLiveRuntime({
   }
 
   return {
-    attachLocalSession, relayRendererEvent, stopBrowser, inputBrowser, sessionEnded, hidePip, registerIpc, shutdown, snapshot,
+    attachLocalSession, relayRendererEvent, stopBrowser, inputBrowser, sendQuality, sessionEnded, hidePip, registerIpc, shutdown, snapshot,
     replayList, replayListAll, replayTimeline, replayFrame,
   }
 }

@@ -8,11 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INPUT_MAX_EVENTS,
+  QUALITY_LEVELS,
   createInputApplier,
   createInputRateLimiter,
   frameIntervalFor,
   inputDispatchPlan,
   validInputBatch,
+  validQualityLevel,
 } from './browser-live-input.mjs';
 
 function mkPage(sessionId = 'SID-P1', overrides = {}) {
@@ -227,8 +229,93 @@ test('注入：事件按序注入到目标页 session，并置位 lastInputAt（
   assert.equal(calls.length, 2);
   assert.ok(calls.every((c) => c.sessionId === 'SID-P1'));
   assert.equal(page.lastInputAt, tNow, 'lastInputAt 置位供 frameIntervalFor 判定');
-  assert.equal(frameIntervalFor(page, tNow + 1), 100, '输入活跃窗口内返回提帧间隔');
-  assert.equal(frameIntervalFor(page, tNow + 5001), null, '窗口外回退基础间隔（null）');
+  assert.equal(frameIntervalFor(page, 0, tNow + 1), 100, '输入活跃窗口内返回 L0 提帧间隔');
+  assert.equal(frameIntervalFor(page, 0, tNow + 5001), 250, '窗口外回退 L0 基础间隔（§16.1 档位表）');
+});
+
+// ---------- 画质档位（§16.1）与触摸（§16.2，POC 口径） ----------
+
+test('画质：validQualityLevel 只收 0..2 整数；档位表三档单调降', () => {
+  assert.equal(validQualityLevel({ level: 0 }), 0);
+  assert.equal(validQualityLevel({ level: 2 }), 2);
+  assert.equal(validQualityLevel({ level: 3 }), null);
+  assert.equal(validQualityLevel({ level: -1 }), null);
+  assert.equal(validQualityLevel({ level: 1.5 }), null);
+  assert.equal(validQualityLevel({ level: '1' }), null);
+  assert.equal(validQualityLevel(null), null);
+  // L0 = P0 默认参数（60 / 1280×720 / 250/100ms）
+  assert.deepEqual(
+    QUALITY_LEVELS[0],
+    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, baseIntervalMs: 250, activeIntervalMs: 100 },
+  );
+  for (let i = 1; i < QUALITY_LEVELS.length; i++) {
+    assert.ok(QUALITY_LEVELS[i].jpegQuality < QUALITY_LEVELS[i - 1].jpegQuality, 'JPEG 质量随档递降');
+    assert.ok(QUALITY_LEVELS[i].maxWidth < QUALITY_LEVELS[i - 1].maxWidth, '分辨率随档递降');
+    assert.ok(QUALITY_LEVELS[i].baseIntervalMs > QUALITY_LEVELS[i - 1].baseIntervalMs, '基础间隔随档递增');
+    assert.ok(QUALITY_LEVELS[i].activeIntervalMs > QUALITY_LEVELS[i - 1].activeIntervalMs, '活跃间隔随档递增');
+  }
+});
+
+test('帧节流：档位 × 活跃窗口组合；非法档回落 L0', () => {
+  const page = mkPage('SID', { lastInputAt: 1_000_000 });
+  assert.equal(frameIntervalFor(page, 2, 1_000_001), 400, 'L2 活跃提帧');
+  assert.equal(frameIntervalFor(page, 2, 1_100_000), 700, 'L2 基础间隔');
+  assert.equal(frameIntervalFor(page, 99, 1_100_000), 250, '非法档回落 L0 基础间隔');
+  assert.equal(frameIntervalFor(page, 1, 1_100_000), 400, 'L1 基础间隔');
+});
+
+test('校验：触摸矩阵（≤5 点、id∈[1,5] 去重、start/move 非空、end/cancel 可空=全部释放）', () => {
+  const withEvent = (e) => validInputBatch({ events: [e] });
+  const pts = [{ x: 1, y: 2, id: 1 }, { x: 3, y: 4, id: 2 }];
+  assert.notEqual(withEvent({ type: 'touchStart', points: pts }), null);
+  assert.notEqual(withEvent({ type: 'touchMove', points: pts }), null);
+  assert.notEqual(withEvent({ type: 'touchEnd', points: [pts[1]] }), null);
+  assert.notEqual(withEvent({ type: 'touchCancel', points: [] }), null, '空数组 = 全部取消（POC 口径）');
+  assert.equal(withEvent({ type: 'touchStart', points: [] }), null, 'start 非空');
+  assert.equal(withEvent({ type: 'touchMove', points: [] }), null, 'move 非空');
+  const six = Array.from({ length: 6 }, (_, i) => ({ x: i, y: i, id: i + 1 }));
+  assert.equal(withEvent({ type: 'touchStart', points: six }), null, '>5 点拒绝');
+  assert.equal(withEvent({ type: 'touchStart', points: [{ x: 1, y: 2, id: 0 }] }), null, 'id 0 非法');
+  assert.equal(withEvent({ type: 'touchStart', points: [{ x: 1, y: 2, id: 6 }] }), null, 'id 6 非法');
+  assert.equal(withEvent({ type: 'touchStart', points: [{ x: 1, y: 2, id: 1 }, { x: 3, y: 4, id: 1 }] }), null, 'id 重复');
+  assert.equal(withEvent({ type: 'touchStart', points: [{ x: NaN, y: 2, id: 1 }] }), null, '坐标非法');
+  assert.equal(withEvent({ type: 'touchStart', points: [{ x: 1, y: 2 }] }), null, '缺 id');
+  assert.equal(withEvent({ type: 'touchStart', points: 'nope' }), null, '非数组');
+});
+
+test('注入计划：touch 系 → Input.dispatchTouchEvent（touchPoints 同形，可选 modifiers）', () => {
+  const plan = inputDispatchPlan({ type: 'touchStart', points: [{ x: 10, y: 20, id: 1 }] });
+  assert.equal(plan.method, 'Input.dispatchTouchEvent');
+  assert.deepEqual(plan.params, { type: 'touchStart', touchPoints: [{ x: 10, y: 20, id: 1 }] });
+  const move = inputDispatchPlan({ type: 'touchMove', points: [{ x: 1, y: 2, id: 1 }, { x: 3, y: 4, id: 2 }], modifiers: 2 });
+  assert.equal(move.params.modifiers, 2);
+  assert.equal(move.params.touchPoints.length, 2, 'touchMove = 活跃触点全量快照');
+  const end = inputDispatchPlan({ type: 'touchEnd', points: [] });
+  assert.deepEqual(end.params, { type: 'touchEnd', touchPoints: [] }, '空数组 = 全部释放（POC 口径）');
+});
+
+test('注入：touch 批注入到目标页并置位 lastInputAt（与鼠标同路径）', () => {
+  const page = mkPage('SID-P1');
+  const browsers = mkBrowsers({ default: { T1: page } });
+  const calls = [];
+  const tNow = 9_000_000;
+  const applyInput = createInputApplier({
+    browsers,
+    getLastActiveFrame: () => ({ cliSession: 'default', targetId: 'T1' }),
+    cdpCall: (entry, method, params, sessionId) => calls.push({ method, params, sessionId }),
+    rateLimiter: null,
+    log: () => {},
+    now: () => tNow,
+  });
+  const n = applyInput({ targetId: 'T1', events: [
+    { type: 'touchStart', points: [{ x: 100, y: 200, id: 1 }] },
+    { type: 'touchMove', points: [{ x: 110, y: 210, id: 1 }] },
+    { type: 'touchEnd', points: [] },
+  ] });
+  assert.equal(n, 3);
+  assert.ok(calls.every((c) => c.method === 'Input.dispatchTouchEvent'));
+  assert.ok(calls.every((c) => c.sessionId === 'SID-P1'));
+  assert.equal(page.lastInputAt, tNow, '触摸也算输入活跃（定向提帧率）');
 });
 
 // ---------- 日志纪律（D7：只允许计数，禁止坐标/文本内容） ----------

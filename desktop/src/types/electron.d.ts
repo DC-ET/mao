@@ -510,6 +510,8 @@ interface ElectronAPI {
      * 路由（renderer 据此关闭交互入口并提示「采集端版本过旧」）。
      */
     input(sessionId: number, payload: { targetId: string | null; events: unknown[] }): Promise<'ok' | 'unsupported'>
+    /** 协作画质反馈（方案 §16.1）：低频档位上报（LOCAL 直 POST / CLOUD 转请 WS），send 即忘 */
+    quality(sessionId: number, level: 0 | 1 | 2): void
     /** 协作键盘捕获（§7.1）：overlay 聚焦时屏蔽主窗菜单加速键，失焦 / 退出时恢复 */
     setCollabKeys(active: boolean): void
     /** Tab 内还原画中画 */
@@ -536,6 +538,8 @@ interface ElectronAPI {
     onStopRelay(callback: (payload: { sessionId: number }) => void): RemoveListener
     /** CLOUD 协作输入下行：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_input 帧 */
     onInputRelay(callback: (payload: { sessionId: number; payload: { targetId: string | null; events: unknown[] } }) => void): RemoveListener
+    /** CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_quality 帧 */
+    onQualityRelay(callback: (payload: { sessionId: number; level: 0 | 1 | 2 }) => void): RemoveListener
   }
 }
 

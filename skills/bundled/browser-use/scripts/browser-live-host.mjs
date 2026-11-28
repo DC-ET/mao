@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
-import { createInputApplier, createInputRateLimiter, frameIntervalFor } from './browser-live-input.mjs';
+import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, frameIntervalFor, validQualityLevel } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
 
 // ---------- 参数 ----------
@@ -222,12 +222,10 @@ function handleCdpEvent(cliSession, msg) {
     const now = Date.now();
     // 最近出帧页：协作输入的回退路由目标（§5.2）
     lastActiveFrame = { cliSession, targetId };
-    // 定向提帧率（§5.3）：只提输入路由命中的页（page.lastInputAt 在注入处置位），
-    // 其余页维持基础限速——后端限速按会话不分页，全员提率在多页并发下必超预算
-    // 注意保持旧签名调用 (page, now)：若改成 3 参 (page, 0, now)，对未升级的旧输入模块
-    // 会把 0 当 nowMs 恒判活跃；旧调用在新模块下按非法 level 回落 0 档、nowMs 缺省取
-    // 真实时钟——两版签名语义一致，勿「顺手」升参
-    const interval = frameIntervalFor(page, now) ?? PAGE_MIN_INTERVAL_MS;
+    // 定向提帧率（§5.3 × §16.1 档位）：只提输入路由命中的页（page.lastInputAt 在注入处置位），
+    // 其余页维持基础限速——后端限速按会话不分页，全员提率在多页并发下必超预算；
+    // 档位（qualityLevel）由客户端 browser_live_quality 反馈驱动（§16.1）
+    const interval = frameIntervalFor(page, qualityLevel, now) ?? PAGE_MIN_INTERVAL_MS;
     if (now - page.lastSent < interval) return;
     page.lastSent = now;
     // metadata 子集随帧下发（§4 BrowserFrameMeta）：协作坐标映射依据。CDP metadata 是
@@ -338,17 +336,45 @@ function syncAllScreencasts() {
     for (const targetId of entry.pages.keys()) syncScreencast(cliSession, entry, targetId);
   }
 }
+/** 协作画质档位（§16.1）：客户端 browser_live_quality 反馈驱动，0 = P0 默认参数 */
+let qualityLevel = 0;
+
 function syncScreencast(cliSession, entry, targetId) {
   const page = entry.pages.get(targetId);
   if (!page) return;
   const want = consumers > 0 && focus.current() === focusKey(cliSession, targetId);
   if (want && !page.castOn) {
     page.castOn = true;
+    const q = QUALITY_LEVELS[qualityLevel];
     cdpCall(entry, 'Page.startScreencast',
-      { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 720 }, page.sessionId);
+      { format: 'jpeg', quality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight }, page.sessionId);
   } else if (!want && page.castOn) {
     page.castOn = false;
     cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
+  }
+}
+
+/**
+ * 协作画质切档（方案 §16.1）：客户端按帧龄驱动三档反馈（fire-and-forget 控制帧）。
+ * 换档 = 换 JPEG 质量 / 分辨率（重发 startScreencast 生效）+ 帧节流间隔（emitFrame 处
+ * 按帧查表）。同档 / 非法档静默；低频事件，无回执无重试。
+ */
+function applyQuality(data) {
+  const level = validQualityLevel(data);
+  if (level == null || level === qualityLevel) return;
+  qualityLevel = level;
+  log(`quality level -> ${level}`);
+  // 对已在推流的页重发采集参数（stop+start 双保险，避免 startScreencast 对活跃流被忽略）
+  for (const [cliSession, entry] of browsers) {
+    if (!entry.alive) continue;
+    for (const targetId of entry.pages.keys()) {
+      const page = entry.pages.get(targetId);
+      if (!page?.castOn) continue;
+      const q = QUALITY_LEVELS[level];
+      cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
+      cdpCall(entry, 'Page.startScreencast',
+        { format: 'jpeg', quality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight }, page.sessionId);
+    }
   }
 }
 function addConsumer() {
@@ -455,6 +481,21 @@ function startLocalServer() {
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/quality') {
+      // 协作画质反馈（§16.1）：低频控制帧 fire-and-forget，非法 level 静默丢弃（与 /input 口径
+      // 一致：洪泛防护优先于可观测性）。旧客户端不感知本路由，新客户端打旧 sidecar 得 404 后
+      // 自然丢弃（无回执语义，丢了等下一次档位变化重报）。体积上限 4KB（合法帧 <30 字节）。
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        if (body.length <= 4096) {
+          try { applyQuality(JSON.parse(body)); } catch { /* 坏 JSON 静默 */ }
+        }
+        res.writeHead(200).end();
+      });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/live') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -528,6 +569,9 @@ function startCloudClient() {
         // 协作输入（技术方案 2026-11-27 §5.1）：后端已做属主校验与限速，
         // sidecar 再校验/限速/路由后注入 CDP
         applyInput(msg.data);
+      } else if (msg.type === 'browser_live_quality') {
+        // 协作画质反馈（§16.1）：后端已做属主校验与限速，sidecar 校验档位后切采集参数
+        applyQuality(msg.data);
       } else if (msg.type === 'error') {
         log('backend error frame', JSON.stringify(msg.data ?? {}));
         exitSoon(300, 'runner_exit');

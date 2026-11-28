@@ -390,7 +390,7 @@ export interface BrowserFrameMeta {
 }
 
 /**
- * 协作输入事件（视口坐标级原始事件，方案 2026-11-27 §4 / D3）。
+ * 协作输入事件（视口坐标级原始事件，方案 2026-11-27 §4 / D3；触摸变体 §16.2）。
  * modifiers 为 CDP 组合键位掩码（Alt=1/Ctrl=2/Meta=4/Shift=8）：CDP 每次 dispatch
  * 无状态、不自动跟随键盘会话，mouse 系事件必须显式携带（D10）；macOS Cmd 由客户端
  * 翻译为 Ctrl 后计入（D11），mouseMoved 纯移动不带。
@@ -403,7 +403,21 @@ export type BrowserInputEvent =
   /** 单个可打印字符（浏览器 keypress 事件流） */
   | { type: 'char'; text: string }
   /** IME 合成 / 粘贴段（≤1000 字符，compositionend 整段提交） */
-  | { type: 'insertText'; text: string };
+  | { type: 'insertText'; text: string }
+  /**
+   * 触摸事件（§16.2，CDP dispatchTouchEvent 同形；≤5 点，id ∈ [1,5] 不重复）：
+   * touchStart 的 points = 新增触点；touchMove = 活跃触点全量快照；
+   * touchEnd / touchCancel 的 points = 被释放/取消的触点，空数组 = 全部释放/取消
+   * （语义 2026-11-28 真机 POC 实测确认）。
+   */
+  | { type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel'; points: BrowserTouchPoint[]; modifiers?: number };
+
+/** 触摸点：id 为触点槽位（同一触摸交互内跨事件保持一致）。 */
+export interface BrowserTouchPoint {
+  x: number;
+  y: number;
+  id: number;
+}
 
 /** 协作输入批载荷：事件数 ≤32，非法批静默整批丢弃（洪泛防护优先于可观测性）。 */
 export interface BrowserInputBatch {
@@ -411,6 +425,9 @@ export interface BrowserInputBatch {
   targetId: string | null;
   events: BrowserInputEvent[];
 }
+
+/** 协作画质档位（§16.1 客户端驱动的延迟自适应）：0 = L0 默认，1 = L1（触屏起步档），2 = L2 深度降档。 */
+export type BrowserQualityLevel = 0 | 1 | 2;
 
 /**
  * sidecar（runner）→ 后端：/api/ws/stream 上的独立握手帧。
@@ -446,6 +463,19 @@ export interface WsBrowserLiveInputFrame {
 export interface WsRunnerInputFrame {
   type: 'browser_live_input';
   data: BrowserInputBatch;
+}
+
+/** 桌面客户端 → 后端：协作画质反馈（方案 §16.1；后端校验属主后转发 runner，sidecar 调整帧率/分辨率/质量）。 */
+export interface WsBrowserLiveQualityFrame {
+  type: 'browser_live_quality';
+  sessionId: number;
+  data: { level: BrowserQualityLevel };
+}
+
+/** 后端 → runner：协作画质反馈（同构转发）。 */
+export interface WsRunnerQualityFrame {
+  type: 'browser_live_quality';
+  data: { level: BrowserQualityLevel };
 }
 
 /** 桌面客户端 → 后端：停止浏览器（后端校验属主后转发给该会话的 runner）。 */

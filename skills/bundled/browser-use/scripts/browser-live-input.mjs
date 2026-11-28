@@ -13,10 +13,36 @@ export const INPUT_MAX_EVENTS = 32;
 export const INPUT_MAX_TEXT = 1000;
 /** 每 cliSession 事件数限速（§5.2）：客户端自限 ≤50/s（D12），这里是滥用防护 */
 export const INPUT_RATE_PER_SEC = 60;
-/** 输入活跃页的提帧间隔（§5.3 定向提帧率；基础间隔由 host 的 PAGE_MIN_INTERVAL_MS 提供） */
-export const INPUT_FRAME_BOOST_INTERVAL_MS = 100;
 /** 输入活跃判定窗口：窗口内目标页维持提帧率 */
 export const INPUT_BOOST_WINDOW_MS = 5000;
+/** 触点数上限（CDP dispatchTouchEvent 同口径） */
+export const INPUT_MAX_TOUCH_POINTS = 5;
+
+/**
+ * 协作画质档位（方案 §16.1，客户端驱动三档；level 0 = P0 默认参数）。
+ * host 收 browser_live_quality 后切档：对 castOn 页重发 Page.startScreencast
+ * （CDP 支持直接覆盖参数）+ emitFrame 节流间隔改读本表。
+ */
+export const QUALITY_LEVELS = [
+  { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, baseIntervalMs: 250, activeIntervalMs: 100 },
+  { jpegQuality: 45, maxWidth: 960, maxHeight: 540, baseIntervalMs: 400, activeIntervalMs: 250 },
+  { jpegQuality: 30, maxWidth: 640, maxHeight: 360, baseIntervalMs: 700, activeIntervalMs: 400 },
+];
+
+/** 画质档位校验（§16.1）：level ∈ {0,1,2} 之外的静默丢弃。 */
+export function validQualityLevel(data) {
+  const level = data?.level;
+  return Number.isInteger(level) && level >= 0 && level < QUALITY_LEVELS.length ? level : null;
+}
+
+/**
+ * 帧节流间隔（§5.3 定向提帧率 × §16.1 档位）：输入活跃窗口内取 activeIntervalMs，
+ * 否则 baseIntervalMs——只对输入路由命中的页生效（page.lastInputAt 在注入处置位）。
+ */
+export function frameIntervalFor(page, level = 0, nowMs = Date.now()) {
+  const lvl = QUALITY_LEVELS[level] ?? QUALITY_LEVELS[0];
+  return nowMs - (page.lastInputAt ?? 0) < INPUT_BOOST_WINDOW_MS ? lvl.activeIntervalMs : lvl.baseIntervalMs;
+}
 
 const COORD_MIN = -100;
 const COORD_MAX = 100000;
@@ -29,6 +55,21 @@ function isCoord(v) {
 
 function isMods(v) {
   return v == null || (Number.isInteger(v) && v >= 0 && v <= MODS_MAX);
+}
+
+/** 触点数组校验（§16.2）：≤5 点、id ∈ [1,5] 不重复、坐标有界；touchEnd/touchCancel 允许空数组（= 全部释放）。 */
+function validTouchPoints(points, type) {
+  if (!Array.isArray(points) || points.length > INPUT_MAX_TOUCH_POINTS) return false;
+  if ((type === 'touchStart' || type === 'touchMove') && points.length === 0) return false;
+  const seen = new Set();
+  for (const p of points) {
+    if (!p || typeof p !== 'object') return false;
+    if (!isCoord(p.x) || !isCoord(p.y)) return false;
+    if (!Number.isInteger(p.id) || p.id < 1 || p.id > INPUT_MAX_TOUCH_POINTS) return false;
+    if (seen.has(p.id)) return false;
+    seen.add(p.id);
+  }
+  return true;
 }
 
 /**
@@ -73,6 +114,13 @@ export function validInputBatch(data) {
       case 'insertText':
         if (typeof e.text !== 'string' || e.text.length === 0 || e.text.length > INPUT_MAX_TEXT) return null;
         break;
+      case 'touchStart':
+      case 'touchMove':
+      case 'touchEnd':
+      case 'touchCancel':
+        if (!validTouchPoints(e.points, e.type)) return null;
+        if (!isMods(e.modifiers)) return null;
+        break;
       default:
         return null;
     }
@@ -109,19 +157,10 @@ export function createInputRateLimiter({
 }
 
 /**
- * 定向提帧率（§5.3 修订）：页面在输入活跃窗口内返回提帧间隔，否则 null（host 用基础间隔）。
- * 只对输入路由命中的页生效（page.lastInputAt 在注入处置位）。
- */
-export function frameIntervalFor(page, nowMs = Date.now()) {
-  return nowMs - (page.lastInputAt ?? 0) < INPUT_BOOST_WINDOW_MS
-    ? INPUT_FRAME_BOOST_INTERVAL_MS
-    : null;
-}
-
-/**
  * 事件 → CDP 注入计划（纯映射，无副作用）：mouse 系走 Input.dispatchMouseEvent
  * （pressed/released/wheel 携带 modifiers，D10），keyDown/keyUp 走 rawKeyDown/keyUp，
- * char 走 dispatchKeyEvent type=char，insertText 走 Input.insertText。
+ * char 走 dispatchKeyEvent type=char，insertText 走 Input.insertText，
+ * touch 系走 Input.dispatchTouchEvent（§16.2：touchPoints 与契约同形）。
  */
 export function inputDispatchPlan(e) {
   if (e.type === 'mouseMoved' || e.type === 'mousePressed' || e.type === 'mouseReleased' || e.type === 'mouseWheel') {
@@ -149,6 +188,14 @@ export function inputDispatchPlan(e) {
   }
   if (e.type === 'char') {
     return { method: 'Input.dispatchKeyEvent', params: { type: 'char', text: e.text } };
+  }
+  if (e.type === 'touchStart' || e.type === 'touchMove' || e.type === 'touchEnd' || e.type === 'touchCancel') {
+    const params = {
+      type: e.type,
+      touchPoints: e.points.map((p) => ({ x: p.x, y: p.y, id: p.id })),
+    };
+    if (e.modifiers != null) params.modifiers = e.modifiers;
+    return { method: 'Input.dispatchTouchEvent', params };
   }
   return { method: 'Input.insertText', params: { text: e.text } };
 }

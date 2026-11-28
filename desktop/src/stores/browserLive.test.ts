@@ -296,6 +296,31 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
       delete (globalThis as any).window
     }
   })
+
+  it('sendQuality：Web 走注入请求器（缺省回退活跃会话）；Electron 走 IPC（§16.1）', () => {
+    const store = useBrowserLiveStore()
+    store.ingest({ sessionId: 9, type: 'browser_live_started', data: { width: 1, height: 1 } })
+
+    // Web（无 electronAPI）：未注入请求器时不抛错；注入后按 (sid, level) 透传
+    expect(() => store.sendQuality(1)).not.toThrow()
+    const relayed: Array<[number, 0 | 1 | 2]> = []
+    store.setQualityRequester((sid, level) => relayed.push([sid, level]))
+    store.sendQuality(2, 9)
+    store.sendQuality(1) // 缺省回退最近活跃会话
+    expect(relayed).toEqual([[9, 2], [9, 1]])
+
+    // Electron：IPC 透传（fire-and-forget，无回执语义）
+    const calls: Array<[number, 0 | 1 | 2]> = []
+    ;(globalThis as any).window = {
+      electronAPI: { browserLive: { quality: (sid: number, level: 0 | 1 | 2) => calls.push([sid, level]) } },
+    }
+    try {
+      store.sendQuality(0)
+      expect(calls).toEqual([[9, 0]])
+    } finally {
+      delete (globalThis as any).window
+    }
+  })
 })
 
 describe('browserLive store 回放入口（V202）', () => {

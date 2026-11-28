@@ -195,10 +195,12 @@ export class BrowserInputSender {
   }
 
   push(event: BrowserInputEvent, opts: { dragging?: boolean } = {}): void {
-    if (event.type === 'mouseMoved') {
+    // move 类事件（mouseMoved / touchMove 快照）共用合并槽：每批至多 1 个、取最后快照
+    if (event.type === 'mouseMoved' || event.type === 'touchMove') {
       const t = this.now()
-      // 悬停节流：仅拖拽中按批频连续上发（每批至多 1 个 move：队列内原位替换）
-      if (!opts.dragging && t - this.lastMoveAdmitAt < this.idleMoveThrottleMs) return
+      // 悬停节流：仅拖拽中按批频连续上发；touchMove 恒为拖拽语义（触摸滚动需要连续快照）
+      const idle = event.type === 'mouseMoved' && !opts.dragging
+      if (idle && t - this.lastMoveAdmitAt < this.idleMoveThrottleMs) return
       // 预算：1s 窗口内 move 超限直接丢（D12：move 是信息价值最低的事件，不挤占打字）
       this.recentMoveTimes = this.recentMoveTimes.filter((ts) => t - ts < 1000)
       if (this.recentMoveTimes.length >= this.maxMovesPerSec) return
@@ -232,9 +234,19 @@ export class BrowserInputSender {
     if (this.queue.length === 0) return
     const events = this.queue.splice(0, this.maxBatchEvents)
     // move 槽位失效重算：批被取走后旧 moveIdx 可能指向幸存的非 move 事件（替换会吞按键）
-    this.moveIdx = this.queue.findIndex((e) => e.type === 'mouseMoved')
+    this.moveIdx = this.queue.findIndex((e) => e.type === 'mouseMoved' || e.type === 'touchMove')
     if (this.queue.length > 0) this.ensureTimer()
     this.send({ targetId: this.getTargetId(), events })
+  }
+
+  /**
+   * 全量释放触摸（停止转发的全路径，touch 版 releaseAllKeys）：空数组 touchEnd 语义 =
+   * 释放全部触点（CDP 口径，POC 验证）。无条件入队发送；调用方按自身活跃触点判定是否
+   * 调用（无触点时远端是 no-op，但避免无谓空帧）。
+   */
+  releaseAllTouches(): void {
+    this.queue.push({ type: 'touchEnd', points: [] })
+    this.flush()
   }
 
   /** 停止转发的全路径（blur / 关协作 / 停直播 / 卸载）都要补 keyUp，避免远端卡键（R6）。 */
@@ -264,5 +276,132 @@ export class BrowserInputSender {
         this.flush()
       }, this.batchIntervalMs)
     }
+  }
+}
+
+/**
+ * 触摸槽位分配（§16.2）：pointerId → 槽位 id ∈ [1,5]（CDP touchPoint id 须跨事件一致；
+ * 浏览器 pointerId 数值大且不稳定，重映射为最小空闲槽）。超出 5 指返回 0（调用方忽略）。
+ */
+export class TouchSlotAllocator {
+  private readonly slots = new Map<number, number>()
+
+  /** 为 pointerId 分配最小空闲槽；已分配返回原槽；满 5 指返回 0。 */
+  assign(pointerId: number): number {
+    const existing = this.slots.get(pointerId)
+    if (existing != null) return existing
+    for (let i = 1; i <= 5; i++) {
+      if (![...this.slots.values()].includes(i)) {
+        this.slots.set(pointerId, i)
+        return i
+      }
+    }
+    return 0
+  }
+
+  /** 释放 pointerId 的槽位；未登记返回 0。 */
+  release(pointerId: number): number {
+    const slot = this.slots.get(pointerId) ?? 0
+    this.slots.delete(pointerId)
+    return slot
+  }
+
+  size(): number {
+    return this.slots.size
+  }
+
+  clear(): void {
+    this.slots.clear()
+  }
+}
+
+export interface QualityReporterOptions {
+  /** 档位下限：触屏设备 1（自动升档不回 L0，弱网保守），桌面 0 */
+  minLevel?: number
+  /** 起始档（触屏开协作先上报 L1）；默认 = minLevel */
+  startLevel?: number
+  /** 帧龄超过该值视为拥塞（ms） */
+  degradeAgeMs?: number
+  /** 拥塞持续该时长后降档（ms） */
+  degradeAfterMs?: number
+  /** 帧龄低于该值视为恢复（ms） */
+  upgradeAgeMs?: number
+  /** 恢复持续该时长后升档（ms） */
+  upgradeAfterMs?: number
+  /** 档位变化后的冷却（ms）：防抖 */
+  cooldownMs?: number
+  now?: () => number
+}
+
+/**
+ * 协作画质档位上报器（方案 §16.1）：客户端按帧龄驱动三档自适应。
+ * 组件以 ~1s 频率 tick(frameAgeMs)（复用帧延迟提示的定时器）；档位变化时立即上报
+ * （send 注入 store.sendQuality——Electron IPC / Web WS 同构双路），冷却 8s 防抖。
+ * 触屏设备 start 时上报 L1（把操作活跃提帧率从 10fps 压回 4fps，弱网不过载）。
+ */
+export class QualityReporter {
+  private readonly minLevel: number
+  private levelValue: number
+  private readonly degradeAgeMs: number
+  private readonly degradeAfterMs: number
+  private readonly upgradeAgeMs: number
+  private readonly upgradeAfterMs: number
+  private readonly cooldownMs: number
+  private readonly now: () => number
+  private readonly send: (level: 0 | 1 | 2) => void
+  private badSince: number | null = null
+  private goodSince: number | null = null
+  private lastChangeAt = Number.NEGATIVE_INFINITY
+
+  constructor(send: (level: 0 | 1 | 2) => void, options: QualityReporterOptions = {}) {
+    this.send = send
+    this.minLevel = options.minLevel ?? 0
+    this.levelValue = options.startLevel ?? this.minLevel
+    this.degradeAgeMs = options.degradeAgeMs ?? 1500
+    this.degradeAfterMs = options.degradeAfterMs ?? 3000
+    this.upgradeAgeMs = options.upgradeAgeMs ?? 900
+    this.upgradeAfterMs = options.upgradeAfterMs ?? 15000
+    this.cooldownMs = options.cooldownMs ?? 8000
+    this.now = options.now ?? (() => Date.now())
+  }
+
+  get level(): number {
+    return this.levelValue
+  }
+
+  /** 协作开启时调用：触屏起始档 ≠ 0 时先上报一次让 sidecar 立即降档。冷却不在此武装
+   *（初始档是预置猜测而非对拥塞的反应，起步拥塞应能 3s 内首次适应）。 */
+  start(): void {
+    if (this.levelValue !== 0) this.send(this.levelValue as 0 | 1 | 2)
+  }
+
+  /** ~1s 心跳：传入当前帧龄（now − 上一帧到达时刻）。 */
+  tick(frameAgeMs: number): void {
+    const t = this.now()
+    if (t - this.lastChangeAt < this.cooldownMs) return
+    if (frameAgeMs > this.degradeAgeMs) {
+      this.goodSince = null
+      this.badSince ??= t
+      if (this.badSince != null && t - this.badSince >= this.degradeAfterMs && this.levelValue < 2) {
+        this.setLevel(this.levelValue + 1)
+      }
+    } else if (frameAgeMs < this.upgradeAgeMs) {
+      this.badSince = null
+      this.goodSince ??= t
+      if (this.goodSince != null && t - this.goodSince >= this.upgradeAfterMs && this.levelValue > this.minLevel) {
+        this.setLevel(this.levelValue - 1)
+      }
+    } else {
+      this.badSince = null
+      this.goodSince = null
+    }
+  }
+
+  private setLevel(level: number): void {
+    this.levelValue = level
+    this.lastChangeAt = this.now()
+    this.badSince = null
+    this.goodSince = null
+    this.send(level as 0 | 1 | 2)
   }
 }

@@ -215,6 +215,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     expand: () => ipcRenderer.send('browser-live-expand'),
     // 协作输入（技术方案 2026-11-27 §8）：高频小包逐批 invoke；'unsupported' = LOCAL 旧 sidecar
     input: (sessionId, payload) => ipcRenderer.invoke('browser-live-input', { sessionId, payload }),
+    // 协作画质反馈（方案 §16.1）：低频档位上报，send 即忘
+    quality: (sessionId, level) => ipcRenderer.send('browser-live-quality', { sessionId, level }),
     // 协作键盘捕获（§7.1）：overlay 聚焦时屏蔽菜单加速键（Cmd+W/Q 等留给远端）
     setCollabKeys: (active) => ipcRenderer.send('browser-live-collab-keys', { active }),
     restore: () => ipcRenderer.send('browser-live-restore'),
@@ -233,5 +235,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onStopRelay: (callback) => onIpc('browser-live-stop-relay', callback),
     // CLOUD 协作输入下行（技术方案 2026-11-27）：主进程 → 主窗 renderer 发 browser_live_input WS 帧
     onInputRelay: (callback) => onIpc('browser-live-input-relay', callback),
+    // CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer 发 browser_live_quality WS 帧
+    onQualityRelay: (callback) => onIpc('browser-live-quality-relay', callback),
   },
 })

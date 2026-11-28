@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
 import { isElectronClient } from '../utils/platform'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserFrameData, BrowserFrameMeta, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData } from '@mao/contracts'
+import type { BrowserFrameData, BrowserFrameMeta, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData, BrowserQualityLevel } from '@mao/contracts'
 
 /**
  * 浏览器直播状态（方案 2026-11-20 v2 D10）。
@@ -57,6 +57,9 @@ let stopRequester: ((sessionId: number) => void) | null = null
 
 /** Web 端协作输入通道注入点（方案 2026-11-27 §7.3）：useStreamWS 注册后走 WS 普通发帧。 */
 let inputRequester: ((sessionId: number, data: BrowserInputBatch) => void) | null = null
+
+/** Web 端协作画质通道注入点（方案 §16.1）：useStreamWS 注册后走 WS 普通发帧。 */
+let qualityRequester: ((sessionId: number, level: BrowserQualityLevel) => void) | null = null
 
 export const useBrowserLiveStore = defineStore('browserLive', {
   state: () => ({
@@ -209,6 +212,23 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     /** Web 端注入协作输入通道（幂等，useStreamWS 调用一次；方案 2026-11-27 §7.3）。 */
     setInputRequester(cb: (sessionId: number, data: BrowserInputBatch) => void) {
       inputRequester = cb
+    },
+    /** Web 端注入协作画质通道（幂等，useStreamWS 调用一次；§16.1）。 */
+    setQualityRequester(cb: (sessionId: number, level: BrowserQualityLevel) => void) {
+      qualityRequester = cb
+    },
+    /**
+     * 协作画质上报（§16.1）：低频控制帧（档位变化 + 8s 冷却）。Electron 经主进程
+     * （LOCAL POST /quality，CLOUD 转请 renderer 发 WS 帧）；Web 直接 WS 普通发帧。
+     */
+    sendQuality(level: BrowserQualityLevel, sessionId?: number | null) {
+      const sid = sessionId ?? this.activeSessionId
+      if (sid == null) return
+      if (isElectronClient()) {
+        ;(window as any).electronAPI?.browserLive?.quality?.(sid, level)
+      } else {
+        qualityRequester?.(sid, level)
+      }
     },
     /**
      * 协作输入上行（§7.3）：Electron 经主进程（LOCAL 直 POST sidecar /input，CLOUD 转请

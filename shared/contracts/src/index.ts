@@ -91,7 +91,9 @@ export type {
   BrowserLiveStoppedData,
   BrowserFrameMeta,
   BrowserInputEvent,
+  BrowserTouchPoint,
   BrowserInputBatch,
+  BrowserQualityLevel,
   WsRunnerAuthFrame,
   WsRunnerEventFrame,
   WsRunnerStopFrame,
@@ -99,6 +101,8 @@ export type {
   WsBrowserLiveInputFrame,
   WsBrowserLiveAbsentFrame,
   WsRunnerInputFrame,
+  WsBrowserLiveQualityFrame,
+  WsRunnerQualityFrame,
 } from './ws';
 export type { SkillDepsKind, SkillDepsPhase, SkillDepsItem, SkillDepsStatusMap } from './skill-deps';
 export type { TerminalHostAvailability } from './terminal';

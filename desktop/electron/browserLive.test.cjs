@@ -18,11 +18,12 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** 假 sidecar：SSE 出口 + POST /stop / POST /input 接收端，事件写入由测试驱动。 */
+/** 假 sidecar：SSE 出口 + POST /stop / POST /input / POST /quality 接收端，事件写入由测试驱动。 */
 async function startFakeSidecar({ inputStatus = 200 } = {}) {
   const subscribers = new Set()
   const stopRequests = []
   const inputRequests = []
+  const qualityRequests = []
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (req.method === 'POST' && url.pathname === '/stop') {
@@ -45,6 +46,17 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
       })
       return
     }
+    if (req.method === 'POST' && url.pathname === '/quality') {
+      let body = ''
+      req.on('data', (c) => { body += c })
+      req.on('end', () => {
+        let parsed = null
+        try { parsed = JSON.parse(body) } catch { /* 坏 body 忽略 */ }
+        qualityRequests.push({ token: url.searchParams.get('token'), body: parsed })
+        res.writeHead(200).end()
+      })
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/live') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -64,6 +76,7 @@ async function startFakeSidecar({ inputStatus = 200 } = {}) {
     port,
     stopRequests,
     inputRequests,
+    qualityRequests,
     emit(type, data) {
       for (const res of subscribers) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
     },
@@ -318,6 +331,46 @@ test('browserLive hub: LOCAL 协作输入 POST /input；CLOUD 转请 renderer；
     await sidecar.close()
     await oldSidecar.close()
     await staleTokenSidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('browserLive hub: LOCAL 协作画质 POST /quality；CLOUD 转请 renderer（§16.1）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-quality-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '66', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(
+      path.join(runtimeDir, '66', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: sidecar.port, token: 'tok-66', pid: 4242 }),
+    )
+    const { runtime, ipc, mainWindowSends } = setupRuntime(runtimeDir)
+
+    // LOCAL：fire-and-forget，token 走查询串，body {level}
+    runtime.attachLocalSession(66)
+    await sleep(300)
+    ipc.onHandlers['browser-live-quality'](null, { sessionId: 66, level: 1 })
+    await sleep(200)
+    assert.strictEqual(sidecar.qualityRequests.length, 1)
+    assert.deepStrictEqual(sidecar.qualityRequests[0], { token: 'tok-66', body: { level: 1 } })
+
+    // CLOUD（无 LOCAL 出口）：转请主窗 renderer 发 WS 帧（与 input/stop relay 同范式）
+    ipc.onHandlers['browser-live-quality'](null, { sessionId: 22, level: 2 })
+    const relay = mainWindowSends.find((s) => s.channel === 'browser-live-quality-relay')
+    assert.ok(relay, 'cloud quality should be relayed to renderer WS')
+    assert.strictEqual(relay.data.sessionId, 22)
+    assert.strictEqual(relay.data.level, 2)
+    assert.strictEqual(sidecar.qualityRequests.length, 1, 'cloud quality must not hit any local sidecar')
+
+    // 非整数 level / 缺 sessionId：静默丢弃（send 即忘链路上的最后防线）
+    ipc.onHandlers['browser-live-quality'](null, { sessionId: 66, level: 1.5 })
+    ipc.onHandlers['browser-live-quality'](null, { level: 0 })
+    await sleep(150)
+    assert.strictEqual(sidecar.qualityRequests.length, 1)
+
+    runtime.shutdown()
+  } finally {
+    await sidecar.close()
     fs.rmSync(runtimeDir, { recursive: true, force: true })
   }
 })

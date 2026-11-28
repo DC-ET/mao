@@ -310,3 +310,42 @@ P-1 建议先行独立发版（不依赖协作任何部分；纯桌面端改动 
 | P-1 后是否补「直播开始」桌面通知 | **暂不补**，观察反馈（`desktopNotify` 可随时加） |
 | 操作权边界 | **仅会话属主**；共享会话 / 回放观看者不可操作 |
 | 二次评审补充（同日，可行结论） | D10 mouse modifiers、D11 macOS Cmd→Ctrl、D12 限速预算"诚实发送者"、§5.3 提帧率定向到输入目标页、§6 限速桶/属主缓存随 runner 断开清理、§7.1 keypress→char 事件流 + `setIgnoreMenuShortcuts` 屏蔽本地加速键（实施修正：before-input-event 的 preventDefault 会连页面派发一起拦掉） + Esc 退出、§7.2 meta 三级降级（naturalWidth 兜底，`frame.width` 恒 0 不可用作降级源）、§13 POC ⑤⑥——均为正确性修正，无新增待定项 |
+
+## 16. P1/P2 实施细案（2026-11-28 拍板，随 P0 同代码线交付）
+
+P0 上线后实测的两大痛点：移动端弱网下「画面延迟较高」常亮、操作活跃提帧率（10fps）反而加重链路拥塞（R8 的现实版）；安卓触摸只有"点按当鼠标"的顺带能力，无手势语义与软键盘。
+
+### 16.1 P1：延迟自适应画质（客户端驱动三档）
+
+**判定归属**：只有客户端知道帧实际到达时间（sidecar 的 ack 是自己发的、后端只知转发时刻）——**客户端测量 + 上行控制帧 + sidecar 执行**。
+
+- **上行帧** `browser_live_quality`（与 `browser_live_input` 同构通道：客户端 → 后端属主校验(复用 D9 缓存) + 宽松限速 → 转发 runner；LOCAL 走主进程 POST `/quality`）：`data: { level: 0 | 1 | 2 }`，非法静默丢弃。
+- **sidecar 档位表**（`browser-live-input.mjs` 导出，host 执行）：
+
+| 档位 | jpeg 质量 | 最大分辨率 | 基础间隔 | 输入活跃间隔 | 说明 |
+|---|---|---|---|---|---|
+| L0 | 60 | 1280×720 | 250ms | 100ms | 默认（桌面）；即 P0 参数 |
+| L1 | 45 | 960×540 | 400ms | 250ms | 触屏设备起步档（开协作即上报） |
+| L2 | 30 | 640×360 | 700ms | 400ms | 深度降档 |
+
+- **档位切换执行**：host 收到 quality → 置全局 `qualityLevel` → 对每个 `castOn` 页重发 `Page.startScreencast`（CDP 支持直接覆盖参数）+ `emitFrame` 节流间隔改读档位表。旧客户端不发 quality 帧 → 恒 L0，天然兼容。
+- **客户端 QualityReporter**（utils 纯类，注入时钟可测）：帧龄（now − lastFrameAt）连续 >1.5s 达 3s → 降一档；连续 <900ms 达 15s → 升一档（带 8s 冷却防抖）；触屏设备 `minLevel=1`（自动升档不回 L0）。上报经 store.sendQuality 同构双路（Electron IPC / Web WS）。组件 1s staleTimer 顺带驱动 `tick()`。
+- **拖拽平滑（P1 另一半）**：ghost cursor 改 rAF 插值（渲染位置向目标位置 lerp），触摸波纹反馈（见 16.2）。
+
+### 16.2 P2：安卓触摸专项
+
+- **契约扩展**：`BrowserInputEvent` 增加 touch 变体——`{ type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel'; points: { x; y; id }[] }`（≤5 点，id ∈ [1,5] 不重复，与 CDP touchPoints 同形）。双侧校验矩阵同步；sidecar 注入 `Input.dispatchTouchEvent`。**事件语义（2026-11-28 真机 POC 实测确认）**：touchStart 的 points = 新增触点（页面收到 touches=全量、changedTouches=新增）；touchMove = 活跃触点全量快照；touchEnd / touchCancel 的 points = **被释放/取消的触点**（不是剩余快照——页面收到 touches=剩余、changedTouches=被释放者），**空数组 = 全部释放/取消**。
+- **overlay 分流**：`pointerType === 'touch'` 走 touch 路径（mouse 路径不变）——pointerId → 槽位 id（1..5 最小空闲分配）；`touch-action: none` 阻止本地手势抢占。本地长按 contextmenu 只 prevent 不转发（远端长按由持续 touch 自触发）。
+- **软键盘 trap（安卓无物理键盘的必要件）**：协作态在触屏设备显示 ⌨ 按钮 → 聚焦一个隐藏 input（软键盘弹出）；键盘事件全部从 trap 转发——`compositionend → insertText`（与桌面 IME 同路）、`beforeinput insertText → insertText`、`deleteContentBackward → Backspace keyDown/Up`（安卓 GBoard 常不触发 keypress，走 input 事件）；每次处理后清空 trap 值防累积；失焦补 keyUp。
+- **触摸反馈**：pointerdown 波纹（CSS 动画圆环 ~700ms）+ ghost cursor 保留（rAF 插值）。
+- **带宽联动**：触屏设备开协作先上报 L1（16.1 的 minLevel=1），从源头把提帧率压到 4fps。
+- **边界**：全部落在 desktop 共用 UI + 契约 + sidecar（`android-capacitor` / `(pointer: coarse)` 探测，不影响 Web/Electron 鼠标路径）；按 AGENTS 规范不改后端/admin、不触碰安卓壳原生层。
+### 16.3 实施记录（2026-11-28 交付）
+
+P1+P2 全量落地，与 16.1/16.2 的三处有意偏差：
+
+- **trap 哨兵而非清空**：细案写「每次处理后清空 trap 值」，实现改为恒保留哨兵字符（真实输入全部 preventDefault 拦下）——安卓软键盘在**空**输入框上按退格不产生 beforeinput，清空后 deleteContentBackward 一次都收不到；哨兵保证退格行为可预测。compositionend 后显式复位回哨兵。
+- **切档 stop+start 双保险**：细案写「CDP 支持直接覆盖参数」重发 startScreencast，实现对 castOn 页先 stop 再 start——避免对活跃流重 start 被实现忽略的风险；切档为低频事件，空窗一帧可接受。
+- **涟漪 500ms**：细案写 ~700ms，实现取 500ms（CSS `touch-ripple-fade`）——远端反馈本身有延迟，波纹太长会与新帧内容脱节。
+
+质量门（自测）：后端 runner spec 29 绿（quality 转发/非属主/触摸校验矩阵）；desktop vitest utils 21 + store 20 绿（含 QualityReporter 降/升档/中性区、touch 合并槽、槽位分配器、sendQuality 双路）；Electron hub node --test 10 绿（/quality LOCAL 直发 + CLOUD 转请 + 非法档丢弃）；sidecar 模块 node --test 17 绿（档位表单调、frameIntervalFor 档位×活跃、触摸校验矩阵、dispatchTouchEvent 计划、touch 批注入）；desktop `vue-tsc -b && vite build` 绿。并发线（焦点单流 198f1b5a）已合入，host 在其基线上接线。
