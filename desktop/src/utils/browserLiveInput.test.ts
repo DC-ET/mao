@@ -9,6 +9,7 @@ import {
   TouchSlotAllocator,
   buildModifiers,
   mapCanvasToViewport,
+  softBeforeInputEvents,
   translateKeyEvent,
   type CanvasPoint,
 } from './browserLiveInput'
@@ -368,5 +369,52 @@ describe('QualityReporter（§16.1 帧龄驱动三档）', () => {
     }
     expect(r.sent).toEqual([])
     expect(r.reporter.level).toBe(0)
+  })
+
+  it('noteFrame：帧到达中断拥塞连续计（断流≠拥塞：焦点切换/隐藏也停帧，评审 P2-6）', () => {
+    const r = mkReporter()
+    r.reporter.start()
+    // 拥塞 2s → 帧到达清零 → 再拥塞 2s → 帧到达……交替永不满足连续 3s
+    for (let i = 0; i < 4; i++) {
+      r.now = i * 2000
+      r.reporter.tick(2000)
+      r.reporter.noteFrame()
+    }
+    expect(r.sent).toEqual([])
+    // 对照：无 noteFrame 的连续拥塞 3s 即降档
+    const r2 = mkReporter()
+    r2.reporter.start()
+    for (let s = 0; s < 4; s++) { r2.now = s * 1000; r2.reporter.tick(2000) }
+    expect(r2.sent).toEqual([1])
+  })
+})
+
+describe('softBeforeInputEvents（§16.2 软键盘映射，评审 P1-2 下沉纯函数）', () => {
+  it('insertText → 整段 insertText（与桌面 IME 同路，多字符 / emoji 可靠）', () => {
+    expect(softBeforeInputEvents('insertText', 'a')).toEqual([{ type: 'insertText', text: 'a' }])
+    expect(softBeforeInputEvents('insertText', '你好😊')).toEqual([{ type: 'insertText', text: '你好😊' }])
+    expect(softBeforeInputEvents('insertText', '')).toEqual([]) // 空文本不转发
+    expect(softBeforeInputEvents('insertText', null)).toEqual([])
+  })
+
+  it('退格 → Backspace 键对；换行 → Enter 键对（keyDown+keyUp 同构）', () => {
+    expect(softBeforeInputEvents('deleteContentBackward', null)).toEqual([
+      { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+      { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+    ])
+    expect(softBeforeInputEvents('insertLineBreak', null)).toEqual([
+      { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
+      { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
+    ])
+    expect(softBeforeInputEvents('insertParagraph', null)).toEqual([
+      { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
+      { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
+    ])
+  })
+
+  it('其余类型（合成段 / 撤销 / 词删除）返回空数组（调用方统一 preventDefault 吞掉）', () => {
+    expect(softBeforeInputEvents('insertCompositionText', '拼')).toEqual([])
+    expect(softBeforeInputEvents('historyUndo', null)).toEqual([])
+    expect(softBeforeInputEvents('deleteWordForward', null)).toEqual([])
   })
 })

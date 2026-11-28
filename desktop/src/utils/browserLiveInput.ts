@@ -89,6 +89,31 @@ export function translateKeyEvent(key: string, code: string, rawKeyCode: number,
   return { key, code, windowsVirtualKeyCode: tabled ?? fallback }
 }
 
+/**
+ * 软键盘 trap 的 beforeinput → 转发事件（§16.2，纯函数可测）：
+ * insertText → 整段 insertText（与桌面 IME 同路，多字符 / emoji 可靠——char 路径对
+ * 多字节文本不可靠，评审 P1-2）；deleteContentBackward / 换行转键对（Backspace / Enter
+ * keyDown+keyUp）；其余类型（insertCompositionText 等合成段、historyUndo 等非文本）
+ * 返回空数组——调用方统一 preventDefault 吞掉（哨兵恒定，退格行为才可预测）。
+ * 边界：安卓软键盘的方向键 / Ctrl 组合不产生 beforeinput，本 trap 不转发（§16.3）。
+ */
+export function softBeforeInputEvents(inputType: string, data: string | null): BrowserInputEvent[] {
+  if (inputType === 'insertText' && data) {
+    return [{ type: 'insertText', text: data }]
+  }
+  if (inputType === 'deleteContentBackward') return softKeyPair('Backspace', 'Backspace', 8)
+  if (inputType === 'insertLineBreak' || inputType === 'insertParagraph') return softKeyPair('Enter', 'Enter', 13)
+  return []
+}
+
+function softKeyPair(key: string, code: string, vk: number): BrowserInputEvent[] {
+  const k = translateKeyEvent(key, code, vk, false)
+  return [
+    { type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode },
+    { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode },
+  ]
+}
+
 export interface CanvasPoint { x: number; y: number }
 
 /**
@@ -395,6 +420,15 @@ export class QualityReporter {
       this.badSince = null
       this.goodSince = null
     }
+  }
+
+  /**
+   * 帧到达通知（评审 P2-6）：中断拥塞连续计。断流未必是网络拥塞——焦点页切换 / 窗口
+   * 隐藏都会停帧；恢复后旧 badSince 继续累计会把非拥塞断流误判成持续拥塞。真持续拥塞
+   *（连续 ≥3s 无帧）不受影响——降档在 noteFrame 之前已触发。
+   */
+  noteFrame(): void {
+    this.badSince = null
   }
 
   private setLevel(level: number): void {

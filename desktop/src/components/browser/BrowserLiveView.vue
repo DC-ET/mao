@@ -184,7 +184,7 @@ import { Back, Close, CopyDocument, Pointer, VideoPause } from '@element-plus/ic
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
-import { BrowserInputSender, QualityReporter, TouchSlotAllocator, buildModifiers, detectMacPlatform, translateKeyEvent } from '../../utils/browserLiveInput'
+import { BrowserInputSender, QualityReporter, TouchSlotAllocator, buildModifiers, detectMacPlatform, softBeforeInputEvents, translateKeyEvent } from '../../utils/browserLiveInput'
 import type { BrowserInputEvent, BrowserTouchPoint } from '@mao/contracts'
 import BrowserLiveReplay from './BrowserLiveReplay.vue'
 
@@ -375,6 +375,9 @@ function exitCollab() {
   qualityReporter = null
   ghostPos.value = null
   frameStale.value = false
+  composing = false // 软键盘 v-if 摘除可能等不到 compositionend（评审 P1-1）：复位防 IME 状态卡死
+  if (ghostRaf != null) { cancelAnimationFrame(ghostRaf); ghostRaf = null }
+  if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null; ripple.value = null }
   setCollabKeys(false)
 }
 
@@ -537,7 +540,9 @@ function pushTouchStart(e: PointerEvent) {
   const point: BrowserTouchPoint = { x: Math.round(p.x), y: Math.round(p.y), id: slot }
   activeTouches.set(e.pointerId, point)
   spawnRipple(e)
-  sender.push({ type: 'touchStart', points: [point] })
+  // 入队浅拷贝（评审 P2-4）：map 里的 point 会被 touchMove 原地更新，共享引用会把
+  // 队列中未冲刷的 touchStart 坐标改写成移动后的位置（发送在 40ms 冲刷窗口之后）
+  sender.push({ type: 'touchStart', points: [{ ...point }] })
 }
 
 function pushTouchMove(e: PointerEvent) {
@@ -546,7 +551,8 @@ function pushTouchMove(e: PointerEvent) {
   if (!prev) return // 未按下的滑动（触摸有隐式捕获，不应出现）
   const p = canvasPoint(e)
   if (p) { prev.x = Math.round(p.x); prev.y = Math.round(p.y) } // 出界沿用最后已知坐标
-  sender.push({ type: 'touchMove', points: [...activeTouches.values()] })
+  // 全量快照逐点浅拷贝（评审 P2-4，理由同 touchStart）
+  sender.push({ type: 'touchMove', points: [...activeTouches.values()].map((pt) => ({ ...pt })) })
 }
 
 function pushTouchEnd(e: PointerEvent, kind: 'touchEnd' | 'touchCancel') {
@@ -555,7 +561,7 @@ function pushTouchEnd(e: PointerEvent, kind: 'touchEnd' | 'touchCancel') {
   if (!prev) return
   activeTouches.delete(e.pointerId)
   touchAllocator.release(e.pointerId)
-  sender.push({ type: kind, points: [prev] })
+  sender.push({ type: kind, points: [{ ...prev }] })
 }
 
 function spawnRipple(e: PointerEvent) {
@@ -581,31 +587,21 @@ function resetSoftValue() {
   if (softInputRef.value && !composing) softInputRef.value.value = SOFT_SENTINEL
 }
 
-watch(softInputRef, (el) => { if (el) el.value = SOFT_SENTINEL })
-
-/** 软键盘键序（键对走 keyDown+keyUp，与 overlay 物理键盘同构） */
-function pushKeyPair(key: string, code: string, vk: number) {
-  if (!sender) return
-  const k = translateKeyEvent(key, code, vk, false)
-  sender.push({ type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode })
-  sender.push({ type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode })
-}
+// 新挂载的 trap 一律重置哨兵与 IME 状态（复用上一个被摘除实例的 composing 可能是 true）
+watch(softInputRef, (el) => {
+  if (el) {
+    el.value = SOFT_SENTINEL
+    composing = false
+  }
+})
 
 function onSoftBeforeInput(e: Event) {
   const ie = e as InputEvent
   if (composing || ie.isComposing) return // IME 合成段走 compositionend 整段 insertText（D4）
-  if (ie.inputType === 'insertText' && ie.data) {
-    sender?.push({ type: 'char', text: ie.data })
-    ie.preventDefault()
-  } else if (ie.inputType === 'deleteContentBackward') {
-    pushKeyPair('Backspace', 'Backspace', 8)
-    ie.preventDefault()
-  } else if (ie.inputType === 'insertLineBreak' || ie.inputType === 'insertParagraph') {
-    pushKeyPair('Enter', 'Enter', 13)
-    ie.preventDefault()
-  } else {
-    ie.preventDefault() // 其余输入类型不落 value（哨兵恒定，退格行为才可预测）
-  }
+  // 映射下沉 utils 纯函数（softBeforeInputEvents，评审建议可测）：文本走 insertText
+  // （与桌面 IME 同路，多字符 / emoji 可靠），退格 / 回车转键对，其余类型空数组
+  for (const ev of softBeforeInputEvents(ie.inputType, ie.data ?? null)) sender?.push(ev)
+  ie.preventDefault() // 真实输入不落 value（哨兵恒定，退格行为才可预测）
 }
 
 function onSoftCompositionStart() {
@@ -684,9 +680,11 @@ watch(() => [state.value?.isLive, viewMode.value, numericSessionId.value] as con
   if (isLive !== true || mode !== 'live' || prev[2] !== numericSessionId.value) exitCollab()
 })
 
-// 帧到达：刷新映射元数据（meta 帧级缺失沿用上一个，降级 fallback 用当前 JPEG 尺寸）
+// 帧到达：刷新映射元数据（meta 帧级缺失沿用上一个，降级 fallback 用当前 JPEG 尺寸）；
+// 同时通知画质上报器中断拥塞连续计（断流 ≠ 拥塞：焦点切换 / 窗口隐藏也停帧，评审 P2-6）
 watch(() => state.value?.frame, () => {
   if (sender) sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
+  qualityReporter?.noteFrame()
 })
 
 // 帧延迟提示（§7.1）+ 画质自适应心跳（§16.1）：控制开启后每秒评估帧龄

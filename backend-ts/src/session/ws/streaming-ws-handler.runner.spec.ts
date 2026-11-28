@@ -820,6 +820,22 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
   });
 
+  it('协作画质反馈：按会话限速（1/s、burst 5）超限静默丢弃', async () => {
+    const { handler, registry } = buildHandler();
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const { userSocket } = await setup(handler);
+    registry.sendToConnection.mockClear();
+
+    // 6 帧连发：burst 5 全过，第 6 帧被限速丢弃（1/s 补充在毫秒级循环内可忽略）
+    for (let i = 0; i < 6; i++) {
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_quality', sessionId: 11, data: { level: i % 3 },
+      }));
+    }
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(5);
+  });
+
   it('协作画质反馈：非属主静默丢弃（复用 D9 属主缓存，不重复查库）', async () => {
     const foreign = buildHandler({ getSession: vi.fn(async () => session({ userId: 8 })) });
     foreign.registry.getUserId.mockReturnValue(7);
@@ -847,6 +863,8 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
         { type: 'touchMove' as const, points: [{ x: 110, y: 210, id: 1 }, { x: 300, y: 300, id: 2 }] },
         { type: 'touchEnd' as const, points: [{ x: 300, y: 300, id: 2 }] },
         { type: 'touchEnd' as const, points: [] },
+        { type: 'touchCancel' as const, points: [{ x: 300, y: 300, id: 2 }] },
+        { type: 'touchCancel' as const, points: [] },
       ],
     };
     await handler.processTextMessage(userSocket, JSON.stringify({

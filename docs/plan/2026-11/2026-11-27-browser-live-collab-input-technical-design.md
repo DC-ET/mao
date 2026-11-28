@@ -349,3 +349,12 @@ P1+P2 全量落地，与 16.1/16.2 的三处有意偏差：
 - **涟漪 500ms**：细案写 ~700ms，实现取 500ms（CSS `touch-ripple-fade`）——远端反馈本身有延迟，波纹太长会与新帧内容脱节。
 
 质量门（自测）：后端 runner spec 29 绿（quality 转发/非属主/触摸校验矩阵）；desktop vitest utils 21 + store 20 绿（含 QualityReporter 降/升档/中性区、touch 合并槽、槽位分配器、sendQuality 双路）；Electron hub node --test 10 绿（/quality LOCAL 直发 + CLOUD 转请 + 非法档丢弃）；sidecar 模块 node --test 17 绿（档位表单调、frameIntervalFor 档位×活跃、触摸校验矩阵、dispatchTouchEvent 计划、touch 批注入）；desktop `vue-tsc -b && vite build` 绿。并发线（焦点单流 198f1b5a）已合入，host 在其基线上接线。
+
+**评审修订（2026-11-28，随 c1b3285a 后的修复提交）**——子代理评审无 P0，修复清单：
+
+- 第四处偏差（评审 P1-2）：`beforeinput insertText` 转发为**整段 insertText**（细案原口径；首版误走 char——多字符 / emoji 在 char 路径不可靠），映射下沉 utils 纯函数 `softBeforeInputEvents` 并补测。
+- 软键盘 `composing` 状态在 input 被 v-if 摘除等异常路径可能卡 true（评审 P1-1）：exitCollab 与 trap 新挂载时复位。
+- 触点对象入队浅拷贝（评审 P2-4）：`touchMove` 原地更新 map 里的 point，共享引用会把队列中未冲刷的 `touchStart` 坐标改写。
+- `QualityReporter.noteFrame()`（评审 P2-6）：帧到达中断拥塞连续计——断流 ≠ 拥塞（焦点页切换 / 窗口隐藏也停帧），避免恢复后继续累计旧证据；真持续拥塞（连续 ≥3s 无帧）不受影响。
+- host `/quality` data 回调内封顶停累积、`postQuality` 超时销毁（半死 sidecar 不挂请求）、exitCollab 显式取消 ghost rAF / 涟漪定时器（评审 P2-1/P2-2/P2-5）。
+- 软键盘边界（评审 P2-3，记档不实现）：安卓软键盘的方向键 / Ctrl 组合不产生 beforeinput，trap 不转发——远端方向键操作交给协作外手段（Agent 或桌面端键盘）；补测后端 touchCancel 与 quality 限速 (1/s、burst 5) 用例。

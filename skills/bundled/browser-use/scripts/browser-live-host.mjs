@@ -484,12 +484,17 @@ function startLocalServer() {
     if (req.method === 'POST' && url.pathname === '/quality') {
       // 协作画质反馈（§16.1）：低频控制帧 fire-and-forget，非法 level 静默丢弃（与 /input 口径
       // 一致：洪泛防护优先于可观测性）。旧客户端不感知本路由，新客户端打旧 sidecar 得 404 后
-      // 自然丢弃（无回执语义，丢了等下一次档位变化重报）。体积上限 4KB（合法帧 <30 字节）。
+      // 自然丢弃（无回执语义，丢了等下一次档位变化重报）。体积上限 4KB（合法帧 <30 字节），
+      // data 回调内封顶停累积（与 /input 同防洪水姿势，评审 P2-1）。
       let body = '';
+      let oversized = false;
       req.setEncoding('utf8');
-      req.on('data', (c) => { body += c; });
+      req.on('data', (c) => {
+        if (body.length > 4096) { oversized = true; return; }
+        body += c;
+      });
       req.on('end', () => {
-        if (body.length <= 4096) {
+        if (!oversized) {
           try { applyQuality(JSON.parse(body)); } catch { /* 坏 JSON 静默 */ }
         }
         res.writeHead(200).end();

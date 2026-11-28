@@ -368,6 +368,8 @@ function createBrowserLiveRuntime({
       timeout: 3000,
     }, (res) => res.resume())
     req.on('error', () => { /* sidecar 已退出：档位随进程消失，无需重试 */ })
+    // 半死 sidecar（进程在、事件循环阻塞）会让请求无限挂起（评审 P2-2）：超时即销毁
+    req.on('timeout', () => { req.destroy() })
     req.end(body)
   }
 
