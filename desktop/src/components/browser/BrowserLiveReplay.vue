@@ -158,15 +158,6 @@ async function maybeAutoOpen() {
   if (!(await open(target))) autoOpenMissed.value = true
 }
 
-watch(() => [props.sessionId, provider.value] as const, () => {
-  backToList()
-  // 重置到列表态的同时重新武装自动打开：设置页按行 :key 挂载时新实例从初始值开始，
-  // 同一实例内 sessionId/provider 变化也按新上下文再尝试一次（§6.4）
-  autoOpenPending.value = !!props.initialLiveId
-  autoOpenMissed.value = false
-  void loadList()
-}, { immediate: true })
-
 function formatDuration(ms: number | null): string {
   if (ms == null || ms < 0) return '时长未知'
   const total = Math.round(ms / 1000)
@@ -199,6 +190,20 @@ let tickTimer: ReturnType<typeof setInterval> | null = null
 /** 期望绘制的帧索引：图像异步加载完成时若期望已变则丢弃（与直播 pendingImage 单飞同纪律） */
 let drawTarget = -1
 let pendingImage: HTMLImageElement | null = null
+
+// 场次列表装配 watch——刻意放在播放器状态声明之后：immediate 首跑同步调
+// backToList()，其赋值涉及 currentIdx / frameCache / drawTarget / pendingImage 等
+// let/const 绑定；watch 若写在声明之前，首跑即 TDZ ReferenceError（Vue 只把 watch
+// 回调错误吞进 console，组件照常渲染但 loadList 永不执行 → 列表恒空
+// 「暂无历史回放」），勿把它上移回列表状态区（2026-11-28 线上回放不可用根因）。
+watch(() => [props.sessionId, provider.value] as const, () => {
+  backToList()
+  // 重置到列表态的同时重新武装自动打开：设置页按行 :key 挂载时新实例从初始值开始，
+  // 同一实例内 sessionId/provider 变化也按新上下文再尝试一次（§6.4）
+  autoOpenPending.value = !!props.initialLiveId
+  autoOpenMissed.value = false
+  void loadList()
+}, { immediate: true })
 
 function cachePut(seq: number, value: string | null) {
   if (frameCache.size >= FRAME_CACHE_LIMIT && !frameCache.has(seq)) {
