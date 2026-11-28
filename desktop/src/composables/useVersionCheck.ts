@@ -9,8 +9,6 @@ const CHECK_INTERVAL = 60_000
 const APP_UPDATE_CHECK_INTERVAL = 60_000
 
 /* ---- 安卓 OTA（原生壳 APK）---- */
-const IGNORED_VERSION_KEY = 'mao_android_ignored_version_code'
-
 /** 旧版内嵌资源包（localhost）；远程加载后与 Web/Electron 一致 */
 function isAndroidCapacitorLocalBundle(): boolean {
   if (!isAndroidCapacitor()) return false
@@ -341,19 +339,11 @@ export function useVersionCheck() {
         return
       }
 
-      // 是否被用户忽略
-      const ignored = Number(localStorage.getItem(IGNORED_VERSION_KEY) || 0)
-      if (manifest.versionCode === ignored && (manifest.minVersionCode ?? 0) <= currentVersionCode) {
-        appUpdateStatus.value = 'not-available'
-        return
-      }
-
       // 有更新：先写入全部元数据与状态，再置 appUpdateAvailable 触发 UI watch。
       // 注意：如果先置 appUpdateAvailable，TopNav 的 watch 触发时状态仍可能是 checking，导致弹窗不出现。
       const isForced = (manifest.minVersionCode ?? 0) > currentVersionCode
       _androidDownloadUrl = resolveDownloadUrl(manifest.downloadUrl, manifestUrl)
       _androidIsForced = isForced
-      _androidManifestVersionCode = manifest.versionCode
       appUpdateVersion.value = manifest.versionName || String(manifest.versionCode)
       appUpdateProgress.value = null
       appUpdateStatus.value = 'available'
@@ -367,7 +357,6 @@ export function useVersionCheck() {
   /** 安卓下载 URL 等缓存（模块内单例） */
   let _androidDownloadUrl = ''
   let _androidIsForced = false
-  let _androidManifestVersionCode = 0
 
   /** 安卓：下载 APK 并拉起系统安装器 */
   async function androidInstallUpdate(downloadUrl?: string) {
@@ -412,14 +401,6 @@ export function useVersionCheck() {
     }
   }
 
-  function ignoreAndroidUpdate() {
-    if (_androidManifestVersionCode) {
-      safeSetItem(IGNORED_VERSION_KEY, String(_androidManifestVersionCode))
-    }
-    appUpdateAvailable.value = false
-    appUpdateStatus.value = 'not-available'
-  }
-
   function isAndroidForcedUpdate() {
     return isAndroidCapacitor() && _androidIsForced && appUpdateAvailable.value
   }
@@ -454,7 +435,6 @@ export function useVersionCheck() {
     checkAppUpdate,
     installAppUpdate,
     // 安卓 OTA 专属（Electron / Web 环境下调用无副作用）
-    ignoreAndroidUpdate,
     isAndroidForcedUpdate,
     isAndroidCapacitor
   }

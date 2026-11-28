@@ -281,7 +281,6 @@ const {
   startAppUpdater,
   stopAppUpdater,
   installAppUpdate,
-  ignoreAndroidUpdate,
   isAndroidForcedUpdate,
   isAndroidCapacitor
 } = useVersionCheck()
@@ -381,7 +380,8 @@ async function confirmAndroidUpdate() {
         cancelButtonText: forced ? undefined : '稍后',
         distinguishCancelAndClose: !forced,
         showCancelButton: !forced,
-        closeOnClickModal: !forced,
+        // 点弹窗外不关闭：避免误触把「立即更新」提示吞掉（关闭等同于「稍后」，不再永久忽略该版本）
+        closeOnClickModal: false,
         closeOnPressEscape: !forced,
         showClose: !forced,
         customClass: 'app-update-message-box',
@@ -394,11 +394,11 @@ async function confirmAndroidUpdate() {
     } else if (result?.error === 'need-permission') {
       ElMessage.warning('请开启“允许安装未知来源应用”后返回 Mao 再次点击更新')
     }
-  } catch (action) {
+  } catch {
+    // 「稍后」或关闭弹窗都只做会话内稍后：保留红点与可用状态，
+    // 下次启动或点顶栏刷新图标可再次弹出，不再永久忽略该版本。
     if (forced) {
       void confirmAndroidUpdate()
-    } else if (action === 'close') {
-      ignoreAndroidUpdate()
     }
   } finally {
     androidUpdatePromptVisible = false
