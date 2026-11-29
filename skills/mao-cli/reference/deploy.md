@@ -95,6 +95,7 @@ git --version
 - **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（LOCAL 输入与画质链路改了 Electron 主进程 / preload，不能只发 dist；未重打时新 renderer 自动回退兼容档位）；sidecar 脚本（`skills/bundled/browser-use/scripts/browser-live-host.mjs`）随 skills 同步到会话、仅新会话生效。
 - **降级**：旧 sidecar 无 `/input` 路由时，直播 Tab 画面角落提示「采集端版本过旧，暂不支持操作」；旧 sidecar 无双旋钮能力时画质档按兼容档位生效、帧率旋钮禁用；旧客户端对新增字段（帧 `meta`、started `control` / `manualQuality`）自然忽略，互不干扰。
 - **边界**：原生弹窗（文件选择框、HTTP Basic 认证、原生右键菜单）无法远程操作——这类交互留给 Agent 处理。
+- **协作窗口只覆盖 Agent 本轮执行期间（2026-11-29 起）**：浏览器与直播都随**本轮任务结束**收口（CLOUD：后端任务终态 → sidecar `Browser.close`；LOCAL：桌面端同构发停止）——「Agent 打开页面 → 用户登录 → 告诉 Agent 登好了 → Agent 继续」这种跨轮交接拿不到页面，Agent 一回复用户浏览器就关了。需要用户接手时，Agent 会在自己这一轮里挂住等待（轮询命令 + `await_async` 续等），用户在此期间经直播画面协作操作；登录态可复用时应让 Agent `state-save` 存一次、后续 `state-load`，不必每次人肉接手。
 
 ### 浏览器直播按需推流
 
