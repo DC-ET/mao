@@ -252,7 +252,8 @@ describe('发送附件快照根配置（FILE_SEND_DIR，2026-11-24-send-file-sna
   // 「改了 FILE_UPLOAD_DIR 没改它」的部署把快照落到后端 cwd 下（另一块文件系统）。
   it('未配置 FILE_SEND_DIR 时取 FILE_UPLOAD_DIR 的兄弟目录', () => {
     withEnv({ FILE_UPLOAD_DIR: '/opt/mao-data/uploads' }, () => {
-      expect(loadConfig().app.file.sendDir).toBe('/opt/mao-data/send-files');
+      // Windows 上 join 落反斜杠，归一成 / 只比对「兄弟目录」语义
+      expect(loadConfig().app.file.sendDir.replace(/\\/g, '/')).toBe('/opt/mao-data/send-files');
     });
   });
 
@@ -270,7 +271,7 @@ describe('发送附件快照根配置（FILE_SEND_DIR，2026-11-24-send-file-sna
 
   it('~ 前缀原样保留，交给 create-app 的 expandHome 展开', () => {
     withEnv({ FILE_UPLOAD_DIR: '~/mao/uploads' }, () => {
-      expect(loadConfig().app.file.sendDir).toBe('~/mao/send-files');
+      expect(loadConfig().app.file.sendDir.replace(/\\/g, '/')).toBe('~/mao/send-files');
     });
   });
 });

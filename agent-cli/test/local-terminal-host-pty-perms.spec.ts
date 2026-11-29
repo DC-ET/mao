@@ -27,7 +27,10 @@ describe('ensurePtyHelpersExecutable', () => {
 
   const isExecutable = (file: string): boolean => (fs.statSync(file).mode & 0o111) !== 0;
 
-  it('缺 x 位的 spawn-helper 被补上；重复调用幂等', () => {
+  // Windows 的 chmod 不持久化 x 位（libuv 只映射只读位），mode & 0o111 断言仅在 POSIX 有意义
+  const itPosix = it.skipIf(process.platform === 'win32');
+
+  itPosix('缺 x 位的 spawn-helper 被补上；重复调用幂等', () => {
     const { pkgRoot, prebuild } = makePtyDir();
     const helper = path.join(prebuild, 'spawn-helper');
     fs.writeFileSync(helper, '');
@@ -41,7 +44,7 @@ describe('ensurePtyHelpersExecutable', () => {
     expect(isExecutable(helper)).toBe(true);
   });
 
-  it('已有 x 位：不改动权限位', () => {
+  itPosix('已有 x 位：不改动权限位', () => {
     const { pkgRoot, prebuild } = makePtyDir();
     const helper = path.join(prebuild, 'spawn-helper');
     fs.writeFileSync(helper, '');
@@ -53,7 +56,7 @@ describe('ensurePtyHelpersExecutable', () => {
     expect(fs.statSync(helper).mode & 0o777).toBe(0o755);
   });
 
-  it('build/Release/spawn-helper 同样被覆盖（非 prebuilds 安装）', () => {
+  itPosix('build/Release/spawn-helper 同样被覆盖（非 prebuilds 安装）', () => {
     const { pkgRoot } = makePtyDir();
     const release = path.join(pkgRoot, 'build', 'Release');
     fs.mkdirSync(release, { recursive: true });

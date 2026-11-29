@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { useTmpDir } from '../../../testing/tmp-dir.js';
 import { TextToSpeechTool, TTS_MAX_TEXT_CHARS } from './text-to-speech-tool.js';
@@ -61,9 +61,11 @@ describe('TextToSpeechTool', () => {
     expect(result.model).toBe('mimo-v2.5-tts');
     expect(result.text_length).toBe(5);
     expect(result.size_bytes).toBe(WAV_BYTES.length);
-    expect(result.audio_path).toBe(join(uploadDir, '7', result.audio_path.split('/').pop()));
+    // Windows 上 audio_path 是反斜杠 join，取文件名用 basename 而非 split('/')
+    const storedName = basename(result.audio_path);
+    expect(result.audio_path).toBe(join(uploadDir, '7', storedName));
     expect(existsSync(result.audio_path)).toBe(true);
-    expect(result.audio_url).toBe(`https://mao.example/uploads/7/${result.audio_path.split('/').pop()}`);
+    expect(result.audio_url).toBe(`https://mao.example/uploads/7/${storedName}`);
     expect(readdirSync(join(uploadDir, '7')).some((file) => file.startsWith('tts-') && file.endsWith('.wav'))).toBe(true);
 
     expect(seen).toHaveLength(1);
@@ -81,7 +83,7 @@ describe('TextToSpeechTool', () => {
     const { tool, uploadDir } = makeTool({ baseUrl: '' });
     const result = JSON.parse(await tool.execute(JSON.stringify({ text: 'hello' }), 11, null, null));
     expect(result.error).toBeUndefined();
-    expect(result.audio_path).toBe(join(uploadDir, result.audio_path.split('/').pop()));
+    expect(result.audio_path).toBe(join(uploadDir, basename(result.audio_path)));
     expect(result.audio_url).toBe(result.audio_path);
   });
 

@@ -850,6 +850,10 @@ describeGit('GitWriteOperationService discard', () => {
     run(repo, 'git', 'init', '-q');
     run(repo, 'git', 'config', 'user.email', 'test@example.com');
     run(repo, 'git', 'config', 'user.name', 'Test');
+    // Windows 全局 core.autocrlf=true 时：git diff 往 stderr 吐 CRLF warning，被 service
+    // run() 的 stdout+stderr 合并输出误判成「存在冲突」；restore 也会把 LF 写成 CRLF。
+    // 测试仓库统一关掉，与 Linux CI 口径一致。
+    run(repo, 'git', 'config', 'core.autocrlf', 'false');
     writeFileSync(join(repo, 'a.txt'), 'a\n');
     writeFileSync(join(repo, 'b.txt'), 'b\n');
     writeFileSync(join(repo, '.gitignore'), 'ignored.log\n');

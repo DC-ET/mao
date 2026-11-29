@@ -29,6 +29,9 @@ build/
 out/
 test-results/
 
+# Playwright CLI 本地缓存（console/page 快照）
+.playwright-cli/
+
 # Electron
 desktop/release/
 .sso_token.txt

@@ -163,7 +163,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
 
   async function toVO(file: FileEntity) {
     const baseUrl = deps.getUploadBaseUrl != null ? await deps.getUploadBaseUrl() : null;
-    const isIncoming = file.filePath != null && file.filePath.indexOf(`${sep}incoming${sep}`) >= 0;
+    // 库里的 filePath 是写入平台的 join 结果，统一归一成 / 再识别 incoming 目录标记，
+    // 跨平台读回（Windows 本地跑测试 / 混合部署）不受 sep 差异影响
+    const isIncoming = file.filePath != null && file.filePath.replace(/\\/g, '/').includes('/incoming/');
     // incoming 文件位于 runtime 目录而非静态 uploads 目录，静态 url 不可达，改用下载端点
     if (isIncoming) {
       return {
