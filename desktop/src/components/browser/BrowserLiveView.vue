@@ -9,21 +9,32 @@
       <span class="header-actions" :class="{ 'no-drag': variant === 'pip' }">
         <!-- 显示设置（常开协作方案 2026-11-28）：画质/帧率两旋钮手动档。画质与采集端
              能力无关（legacy {level} 也支持三档）；帧率旋钮仅在 sidecar manualQuality
-             能力（新 sidecar + 新壳通道）下可用。仅 Tab 形态提供（PiP 只读观看）。 -->
+             能力（新 sidecar + 新壳通道）下可用。仅 Tab 形态提供（PiP 只读观看）。
+             弹层必须用 virtual-triggering 挂到按钮 ref 上：#reference 里嵌 el-tooltip
+             时 ElPopperTrigger 解析不到真实元素（tooltip 根是 fragment），点击监听绑
+             不上，弹层永远打不开而 tooltip 照常弹（曾致点齿轮“没反应”）。 -->
+        <el-tooltip
+          v-if="variant === 'tab' && viewMode === 'live' && state?.isLive"
+          content="显示设置（画质与帧率）"
+          placement="bottom"
+          :show-after="150"
+          :disabled="prefsOpen"
+        >
+          <button ref="prefsTriggerRef" class="icon-btn" type="button" aria-label="显示设置（画质与帧率）">
+            <el-icon><Setting /></el-icon>
+          </button>
+        </el-tooltip>
         <el-popover
           v-if="variant === 'tab' && viewMode === 'live' && state?.isLive"
+          :virtual-ref="prefsTriggerRef"
+          virtual-triggering
+          trigger="click"
           placement="bottom-end"
           :width="216"
-          trigger="click"
           :show-after="150"
+          @before-enter="prefsOpen = true"
+          @after-leave="prefsOpen = false"
         >
-          <template #reference>
-            <el-tooltip content="显示设置（画质与帧率）" placement="bottom" :show-after="150">
-              <button class="icon-btn" type="button" aria-label="显示设置（画质与帧率）">
-                <el-icon><Setting /></el-icon>
-              </button>
-            </el-tooltip>
-          </template>
           <div class="display-prefs">
             <div class="pref-row">
               <span class="pref-label">画质</span>
@@ -56,23 +67,31 @@
             <p class="pref-hint">{{ manualQualityAvailable ? '按你的网速选择，立即生效' : '画质档对旧版采集端以兼容档位生效' }}</p>
           </div>
         </el-popover>
+        <!-- 停止浏览器：同上用 virtual-triggering（#reference 嵌 el-tooltip 点不开）；
+             图标按钮统一用 el-tooltip（:show-after 快速出现），弹层开着时禁用防叠影 -->
+        <el-tooltip
+          v-if="viewMode === 'live' && state?.isLive"
+          content="停止浏览器"
+          placement="bottom"
+          :show-after="150"
+          :disabled="stopConfirmOpen"
+        >
+          <button ref="stopTriggerRef" class="icon-btn" type="button" aria-label="停止浏览器">
+            <el-icon><VideoPause /></el-icon>
+          </button>
+        </el-tooltip>
         <el-popconfirm
           v-if="viewMode === 'live' && state?.isLive"
+          :virtual-ref="stopTriggerRef"
+          virtual-triggering
           title="停止浏览器？Agent 后续的浏览器操作将失败。"
           confirm-button-text="停止"
           cancel-button-text="取消"
           width="240"
           @confirm="onStop"
-        >
-          <template #reference>
-            <!-- 图标按钮统一用 el-tooltip（:show-after 快速出现）；原生 title 提示延迟数秒 -->
-            <el-tooltip content="停止浏览器" placement="bottom" :show-after="150">
-              <button class="icon-btn" type="button" aria-label="停止浏览器">
-                <el-icon><VideoPause /></el-icon>
-              </button>
-            </el-tooltip>
-          </template>
-        </el-popconfirm>
+          @before-show="stopConfirmOpen = true"
+          @before-hide="stopConfirmOpen = false"
+        />
         <el-tooltip
           v-if="variant === 'tab' && isElectron && viewMode === 'live' && state?.isLive"
           content="打开画中画"
@@ -234,6 +253,12 @@ const sessionStore = useSessionStore()
 const isElectron = isElectronClient()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const liveBodyRef = ref<HTMLDivElement | null>(null)
+// 直播工具条弹层挂点：el-popover / el-popconfirm 以 virtual-triggering 挂到这两个按钮上
+//（#reference 里嵌 el-tooltip 会让 ElPopperTrigger 解析不到真实元素，弹层点不开）
+const prefsTriggerRef = ref<HTMLButtonElement>()
+const stopTriggerRef = ref<HTMLButtonElement>()
+const prefsOpen = ref(false)
+const stopConfirmOpen = ref(false)
 const numericSessionId = computed<number | null>(() => {
   const raw = props.sessionId ?? store.activeSessionId
   if (raw == null) return null
@@ -333,6 +358,12 @@ onMounted(() => {
 // 进入回放后锁定所属会话（BrowserLiveView 缺省跟随 activeSessionId，切会话不漂移）；
 // 播放中该会话重新开播只在顶部提示 + 可一键切回实时，不自动打断复盘。
 const viewMode = ref<'live' | 'replay'>('live')
+// 工具条随直播 v-if 整体卸载时弹层不走 after-leave，开关状态会滞留 true（下次直播
+// tooltip 被误禁用）：工具条条件一变就重置
+watch([() => props.variant, viewMode, () => state.value?.isLive], () => {
+  prefsOpen.value = false
+  stopConfirmOpen.value = false
+})
 const lockedSessionId = ref<number | null>(null)
 
 function enterReplay() {
