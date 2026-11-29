@@ -31,8 +31,6 @@ export interface WsAuthFrame {
   device?: { id: string; name: string; platform: string };
   /** 客户端能力名集合（技术方案 2026-11-18 D2）：如 ['file_op']；缺省 = 旧客户端未声明。 */
   capabilities?: string[];
-  /** 直播二进制帧能力（方案 2026-11-28 §6.2）：显式 true 后端才下发 binary 帧与 meta 事件；缺省 = legacy JSON。 */
-  binaryFrames?: boolean;
   /**
    * 直播观看意图能力（按需推流方案 2026-11-28 §4.1）：显式 true 后端才接受 browser_live_watch
    * 声明并按观看记账过滤帧下发；缺省 = 旧客户端 = 恒视为观看（混连保守正确，绝不掐死旧端）。
@@ -210,16 +208,16 @@ export interface WsConnectedData {
 
 /**
  * 后端 → runner（sidecar）的 runner_auth 握手回执（按需推流方案 §4.2）。
- * 旧后端只有 `{ runner: true }`；binaryFrames/watchGate 均为单向往声明——旧 sidecar
- * 对多余字段自然忽略自动降级（四象限兼容）。
+ * binaryFrames/watchGate 是老 sidecar 的兼容面（它们据此选择 binary/JSON 形态与槽模式）；
+ * 新 sidecar 不再读取、恒走二进制 + 槽模式，回执仅为老 sidecar 保留，勿删。
  */
 export interface WsRunnerConnectedData {
   runner: true;
-  /** 后端可收二进制帧（方案 2026-11-28 §6.1.3）：true 才启用 meta+binary 发送。 */
+  /** 后端可收二进制帧（方案 2026-11-28 §6.1.3）：老 sidecar 为 true 才启用 meta+binary 发送。 */
   binaryFrames?: true;
   /**
-   * 观看槽模式（按需推流方案 §4.2）：true 时 sidecar 连接后默认不持 consumer 槽，
-   * 等 browser_live_suspend 驱动；缺省（旧后端）= 恒持有观看槽（今天行为）。
+   * 观看槽模式（按需推流方案 §4.2）：老 sidecar 为 true 时连接后默认不持 consumer 槽，
+   * 等 browser_live_suspend 驱动；缺省（旧后端回执无字段）= 恒持有观看槽（今天行为）。
    */
   watchGate?: true;
 }

@@ -89,11 +89,9 @@ interface OutboundItem {
   /** target=CLIENT_TYPES 时生效：只投这些 clientType 的连接（如浏览器直播帧排除安卓省带宽）。 */
   clientTypes?: ReadonlySet<string>;
   /**
-   * 直播帧能力分流（方案 2026-11-28 §6.2）：binaryOnly=仅声明 binaryFrames 的新客户端连接
-   * （meta 事件与二进制帧）；legacyOnly=仅未声明的旧客户端连接（组装还原的 JSON 帧）。
-   * 同一逻辑帧的 2~3 个 item 在 handler 内相邻入队，flush FIFO 保序 → 客户端 meta→binary 相邻。
+   * 直播帧投递（方案 2026-11-28 §6.2）：同一逻辑帧的 2 个 item（meta 事件 + 二进制帧）
+   * 在 handler 内相邻入队，flush FIFO 保序 → 客户端 meta→binary 相邻。
    */
-  frameRouting?: 'binaryOnly' | 'legacyOnly';
   resultFuture: { resolve: (r: WsDeliveryResult) => void } | null;
 }
 
@@ -177,12 +175,8 @@ export class StreamingWsRegistry {
   private readonly sessionPageEnabled = new Map<string, boolean>();
   /** 连接级客户端能力声明（auth 帧 capabilities，技术方案 2026-11-18）：socket.id → 能力名集合（缺省空集 = 旧客户端未声明）。 */
   private readonly connectionCapabilities = new Map<string, Set<string>>();
-  /** 连接级直播二进制帧能力（auth 帧 binaryFrames，方案 2026-11-28 §6.2）：缺省 false = 旧客户端。 */
-  private readonly connectionBinaryFrames = new Map<string, boolean>();
-  /**
-   * 连接级直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：缺省 false = 旧客户端 =
-   * 恒视为观看（legacy 在场恒推恒不挂起，混连保守正确）。
-   */
+  /** 连接级直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：缺省 false = 旧客户端 =
+   * 恒视为观看（legacy 在场恒推恒不挂起，混连保守正确）。 */
   private readonly connectionWatchIntent = new Map<string, boolean>();
 
   constructor(outboundQueueCapacity = 10000) {
@@ -224,7 +218,6 @@ export class StreamingWsRegistry {
     device?: WsDeviceInfo | null,
     capabilities?: ReadonlySet<string>,
     clientVersion?: string | null,
-    binaryFrames = false,
     watchIntent = false,
   ): void {
     if (this.closedConnections.has(session)) return;
@@ -243,7 +236,6 @@ export class StreamingWsRegistry {
     this.sessionToClientType.set(session.id, normalizedClientType);
     this.sessionPageEnabled.set(session.id, pageEnabled);
     this.connectionCapabilities.set(session.id, capabilities ? new Set(capabilities) : new Set());
-    this.connectionBinaryFrames.set(session.id, binaryFrames);
     this.connectionWatchIntent.set(session.id, watchIntent);
     this.connectionConnectedAt.set(session.id, Date.now());
     if (clientVersion) this.connectionClientVersion.set(session.id, clientVersion);
@@ -275,7 +267,6 @@ export class StreamingWsRegistry {
     this.connectionAuth.delete(session.id);
     this.sessionPageEnabled.delete(session.id);
     this.connectionCapabilities.delete(session.id);
-    this.connectionBinaryFrames.delete(session.id);
     this.connectionWatchIntent.delete(session.id);
     this.connectionConnectedAt.delete(session.id);
     this.connectionClientVersion.delete(session.id);
@@ -602,11 +593,6 @@ export class StreamingWsRegistry {
     return this.connectionCapabilities.get(session.id)?.has(name) ?? false;
   }
 
-  /** 连接是否声明直播二进制帧能力（auth 帧 binaryFrames，方案 2026-11-28 §6.2）：未声明 = false（legacy JSON 路径）。 */
-  isBinaryFrameCapable(session: WsSocket): boolean {
-    return this.connectionBinaryFrames.get(session.id) ?? false;
-  }
-
   /** 连接是否声明直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：未声明 = false（旧客户端恒视为观看）。 */
   hasWatchIntent(session: WsSocket): boolean {
     return this.connectionWatchIntent.get(session.id) ?? false;
@@ -626,30 +612,9 @@ export class StreamingWsRegistry {
     return false;
   }
 
-  /**
-   * 用户当前是否有需要 legacy 组装帧的连接（clientTypes 命中且未声明 binaryFrames）：
-   * handler 组装前先问，全二进制象限（目标态常态）跳过每帧一次的 512KB base64 编码
-   * 与对象组装（§9 稳态零重编码）。帧本可丢，legacy 连接中途接入最多晚一帧，无正确性风险。
-   */
-  hasLegacyFrameTarget(userId: number, clientTypes: ReadonlySet<string>): boolean {
-    for (const session of this.userSessions.get(userId) ?? []) {
-      if (session.readyState !== WS_OPEN || !this.isConnectionAuthorized(session)) continue;
-      if (clientTypes.has(this.sessionToClientType.get(session.id) ?? '') && !this.isBinaryFrameCapable(session)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * 浏览器直播帧定向投递（方案 2026-11-28 §6.2）：普通队列可丢（与今天同口径），
-   * frameRouting 按连接能力分流——binaryOnly 投 meta 事件、legacyOnly 投组装 JSON。
-   */
-  sendBrowserFrameRouted(userId: number, event: WsEvent, clientTypes: ReadonlySet<string>, routing: 'binaryOnly' | 'legacyOnly'): void {
-    this.enqueueItem({ userId, event, rawJson: null, target: 'CLIENT_TYPES', clientTypes, frameRouting: routing, resultFuture: null });
-  }
-
-  /** 直播二进制帧直发（零 parse / 零 stringify，仅 binary 能力连接）。 */
+  /** 直播二进制帧直发（零 parse / 零 stringify）。 */
   sendBrowserFrameBinary(userId: number, raw: Buffer, clientTypes: ReadonlySet<string>): void {
-    this.enqueueItem({ userId, event: null, rawJson: null, rawBinary: raw, target: 'CLIENT_TYPES', clientTypes, frameRouting: 'binaryOnly', resultFuture: null });
+    this.enqueueItem({ userId, event: null, rawJson: null, rawBinary: raw, target: 'CLIENT_TYPES', clientTypes, resultFuture: null });
   }
 
   /**
@@ -947,9 +912,6 @@ export class StreamingWsRegistry {
       : [...sessions].filter((s) => {
         if (item.target === 'LOCAL_ONLY') return LOCAL_CAPABLE_CLIENTS.has(this.sessionToClientType.get(s.id) ?? '');
         if (!(item.clientTypes?.has(this.sessionToClientType.get(s.id) ?? '') ?? false)) return false;
-        // 直播帧能力分流（方案 2026-11-28 §6.2）：legacy 组装仅对未声明连接付出
-        if (item.frameRouting === 'binaryOnly' && !this.isBinaryFrameCapable(s)) return false;
-        if (item.frameRouting === 'legacyOnly' && this.isBinaryFrameCapable(s)) return false;
         return true;
       });
     if (targets.length === 0) {

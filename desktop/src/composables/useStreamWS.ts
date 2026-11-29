@@ -416,10 +416,6 @@ export function useStreamWS() {
           // 客户端能力声明（技术方案 2026-11-18 D2）：renderer 有 file_op 执行器才声明。
           // 浏览器 / 安卓不是文件投递候选，capabilities 保持缺省。
           ...(electron ? { capabilities: ['file_op'] } : {}),
-          // 直播二进制帧能力（方案 2026-11-28 §6.4）：显式声明后端才下发 binary 帧与
-          // meta 事件；旧后端忽略未知字段只发 JSON（四象限兼容）。WebView 不支持
-          // binaryType='arraybuffer' 的极端场景由后端 legacy 组装兜底（声明恒真，保守实现）
-          binaryFrames: true,
           // 直播观看意图能力（按需推流方案 §4.1）：声明后端才接受 browser_live_watch 并按
           // 观看记账过滤帧下发；旧后端忽略未知字段恒推（四象限兼容）
           ...(watchChannelReady ? { watchIntent: true } : {}),

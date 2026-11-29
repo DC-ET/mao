@@ -21,8 +21,9 @@ export interface BrowserLiveSessionState {
   stoppedReason: string | null
   lastSeq: number
   /**
-   * 最新帧画面（只保留最新，旧帧直接覆盖）。迁移期三态并存（方案 2026-11-28 §6.4.2）：
-   * CLOUD 二进制 / LOCAL hub IPC = Uint8Array 字节；legacy JSON（旧后端组装）= base64 字符串。
+   * 最新帧画面（只保留最新，旧帧直接覆盖）。载荷两态（方案 2026-11-28 §6.4.2）：
+   * CLOUD 二进制 / LOCAL hub IPC = Uint8Array 字节；legacy JSON（老壳 hub 的
+   * browser-live-event IPC、后端原样转发老 CLI sidecar 的 runner JSON 帧）= base64 字符串。
    */
   frame: string | Uint8Array | null
   /** 最新帧元数据（方案 2026-11-27 §7.2）：协作坐标映射依据；帧未带 meta 沿用上一个（CDP 可选） */

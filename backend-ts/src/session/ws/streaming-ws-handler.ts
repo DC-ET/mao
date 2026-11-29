@@ -63,9 +63,9 @@ function sideRejection(message: string): { message: string; code: string } {
   return { message, code: 'side_session_rejected' };
 }
 import type { JwtService } from '../../crypto/jwt.service.js';
-import type { BrowserFrameData, BrowserFrameMetaEventData, BrowserQualityControl } from '@mao/contracts';
+import type { BrowserFrameMetaEventData, BrowserQualityControl } from '@mao/contracts';
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
-import { BROWSER_FRAME_BINARY_HEADER_SIZE, decodeBrowserFrameBinary } from './browser-frame-binary.js';
+import { decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
 import { wsEvent } from './ws-event.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../../harness/tool/user-hidden-tools.js';
@@ -805,8 +805,6 @@ export class StreamingWsHandler {
       const clientType = this.normalizeClient(typeof root.client === 'string' ? root.client : undefined);
       // 页面操作能力声明：缺省/非布尔按 true（旧版 SDK 不发送该字段，行为与现状一致）。
       const pageEnabled = typeof root.pageEnabled === 'boolean' ? root.pageEnabled : true;
-      // 直播二进制帧能力（方案 2026-11-28 §6.2）：显式 true 才声明，缺省 = legacy JSON 路径
-      const binaryFrames = root.binaryFrames === true;
       // 直播观看意图能力（按需推流方案 §4.1）：显式 true 才声明；缺省 = 旧客户端 = 恒视为观看
       const watchIntent = root.watchIntent === true;
       const device = this.parseDevice(root);
@@ -818,7 +816,7 @@ export class StreamingWsHandler {
       // 注册前判定设备此前是否已有执行连接：只有「无 → 有」的跃迁才广播上线，
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
       const deviceWasOnline = device != null && this.deps.registry.hasDeviceConnection(metadata.userId, device.id);
-      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, binaryFrames, watchIntent);
+      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, watchIntent);
       // legacy 直播端接入重估挂起（按需推流评审 P1-3）：未声明 watchIntent 的旧客户端在场
       // 恒视为观看——若该用户有已挂起（或迟滞在途）的会话，必须立即 resume，否则旧客户端
       // 直播 Tab 黑屏且无法自愈（它永远不会发 watch 帧）
@@ -936,10 +934,9 @@ export class StreamingWsHandler {
       }
       this.runnerSessions.set(sessionId, session);
       this.runnerBindings.set(session.id, { sessionId, userId: metadata.userId });
-      // 能力协商（方案 2026-11-28 §6.1.3）：binaryFrames=true 才允许 sidecar 发二进制帧；
-      // 旧 sidecar 只认 runner 字段、多余字段自然忽略 → 自动走 legacy JSON。
-      // watchGate=true 声明观看槽模式（按需推流方案 §4.2）：sidecar 连接后默认不持 consumer
-      // 槽，等 suspend 帧驱动；旧 sidecar 缺省处理 → 恒持有观看槽（今天行为）
+      // connected 回执（方案 2026-11-28 §6.1.3）：声明 binaryFrames / watchGate 能力，
+      // 服务老 sidecar——它们读回执决定发 binary 还是 legacy JSON（新 sidecar 不再读，
+      // 恒走二进制 + 槽模式；此回执是老 sidecar 的兼容面，勿删）。
       this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true, binaryFrames: true, watchGate: true }));
       this.liveWatchGateSessions.add(sessionId);
       // 重连状态对齐（§12.2 R2）：槽模式下新 sidecar 默认无槽 ≈ 挂起，而观看记账跨 runner
@@ -1077,32 +1074,15 @@ export class StreamingWsHandler {
       this.logBinaryAnomaly(socket, `seq mismatch meta=${meta.seq} binary=${decoded.seq}`);
       return; // 整帧丢弃不做部分应用（正常时序不会发生，防御性）
     }
-    // A 层下发门（按需推流方案 §3）：单点判定，meta 事件 / 裸 binary / legacy 组装三个投递点
+    // A 层下发门（按需推流方案 §3）：单点判定，meta 事件 / 裸 binary 两个投递点
     // 共用同一布尔——meta 已随上方 delete 消费，gate 命中即 frame+meta 同弃（§12.9）
     if (this.shouldGateLiveFrame(binding.userId, sessionId)) return;
     if (!this.browserFrameAllow(sessionId)) return; // 与 meta 同弃（上方已 delete）
     if (meta != null) {
-      // meta 事件只投 binary 能力连接：legacy 组装帧已含全部 meta 字段，旧客户端无需该事件
-      this.deps.registry.sendBrowserFrameRouted(binding.userId, wsEvent('browser_frame_meta', sessionId, meta as unknown as Record<string, unknown>), BROWSER_LIVE_CLIENT_TYPES, 'binaryOnly');
+      // meta 事件与二进制帧同目标集合下发（相邻入队，flush FIFO 保序 → 客户端 meta→binary 相邻）
+      this.deps.registry.sendToClientTypes(binding.userId, wsEvent('browser_frame_meta', sessionId, meta as unknown as Record<string, unknown>), BROWSER_LIVE_CLIENT_TYPES);
     }
     this.deps.registry.sendBrowserFrameBinary(binding.userId, raw, BROWSER_LIVE_CLIENT_TYPES);
-    // legacy 组装仅对在场且未声明 binaryFrames 的连接付出（§9：稳态全二进制象限零重编码，
-    // 组装前先查目标避免每帧白付一次 512KB base64 编码）；无 legacy 目标时跳过——
-    // 帧本可丢，legacy 连接中途接入最多晚一帧。pendingMeta 缺失（理论时序）以 live 态兜底，
-    // 字段可缺（客户端沿用上一个）
-    if (!this.deps.registry.hasLegacyFrameTarget(binding.userId, BROWSER_LIVE_CLIENT_TYPES)) return;
-    const live = this.browserLiveStates.get(sessionId);
-    const assembled: BrowserFrameData = {
-      seq: decoded.seq,
-      ts: meta?.ts ?? Date.now(),
-      jpeg: raw.subarray(BROWSER_FRAME_BINARY_HEADER_SIZE).toString('base64'),
-      width: meta?.width ?? live?.width ?? 0,
-      height: meta?.height ?? live?.height ?? 0,
-      pageUrl: meta?.pageUrl ?? live?.pageUrl ?? '',
-      cliSession: meta?.cliSession ?? live?.cliSession ?? 'default',
-    };
-    if (meta?.meta) assembled.meta = meta.meta;
-    this.deps.registry.sendBrowserFrameRouted(binding.userId, wsEvent('browser_frame', sessionId, assembled as unknown as Record<string, unknown>), BROWSER_LIVE_CLIENT_TYPES, 'legacyOnly');
   }
 
   /** 用户「停止浏览器」：校验属主后转发给该会话的 runner；无 runner 时直接回 stopped 收窗。 */

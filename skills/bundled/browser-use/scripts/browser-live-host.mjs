@@ -733,9 +733,6 @@ function startCloudClient() {
   }
   const wsUrl = `${base.replace(/^http/, 'ws')}/api/ws/stream`;
   let attempts = 0;
-  // CLOUD consumer 槽位成对持有/释放（审计问题 10）：'connected' 每次重连都 addConsumer
-  // 而 onclose 只 sinks.clear()，计数只增不减——重连 3 次漂到 4，断线窗口内照产帧照落盘
-  let cloudConsumerHeld = false;
   const connect = () => {
     let ws;
     try { ws = new WebSocket(wsUrl); } catch (e) {
@@ -751,15 +748,6 @@ function startCloudClient() {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'connected' && msg.data?.runner === true) {
         attempts = 0;
-        // 能力协商（方案 2026-11-28 §6.1.3）：回执带 binaryFrames=true 才启用二进制帧；
-        // 旧后端回执无此字段 → 恒 legacy JSON。sink 在置位后添加，「等回执再发帧」
-        // 时序与今天一致，不存在按未协商形态漏发的帧
-        const binaryFramesOk = msg.data?.binaryFrames === true;
-        // 观看槽协商（按需推流方案 §4.2）：回执带 watchGate=true 才启用槽模式——连接后默认
-        // 不持有 consumer 槽，等 browser_live_suspend 驱动（后端在 connected 时按当前观看态
-        // 立即对齐一次，§12.2 R2）；旧后端无字段 → 恒持有观看槽（今天行为，防止新 sidecar
-        // 连旧后端时无人发 resume 直接断流）
-        const watchGateOk = msg.data?.watchGate === true;
         // 瞬断重连：后端断开超 5s 会合成 runner_exit、前端已置「已结束」，
         // 复位闩锁让下一帧补发 started，直播状态才能恢复。录制闩锁一并复位（评审 P3-7）：
         // 重连后首帧重新 onStarted 结算旧场开新 liveId——维持改动前的「WS 重连拆场」行为
@@ -768,12 +756,7 @@ function startCloudClient() {
         sinks.add((evt) => {
           try {
             if (evt.kind === 'frame') {
-              if (!binaryFramesOk) {
-                // 未协商通过（旧后端）：今天的 JSON browser_frame，base64 仅此处发生
-                ws.send(JSON.stringify({ type: 'browser_frame', data: { ...evt.meta, jpeg: evt.jpegBytes.toString('base64') } }));
-                return;
-              }
-              // 新链路：meta JSON + 二进制帧按 seq 配对（同连接先 meta 后 binary，WS 保序）
+              // meta JSON + 二进制帧按 seq 配对（同连接先 meta 后 binary，WS 保序）
               ws.send(JSON.stringify({ type: 'browser_frame_meta', data: evt.meta }));
               ws.send(encodeBrowserFrameBinary(evt.meta.seq, evt.sessionId, evt.jpegBytes));
               return;
@@ -781,8 +764,9 @@ function startCloudClient() {
             ws.send(JSON.stringify(evt));
           } catch { /* ignore */ }
         });
-        if (!watchGateOk && !cloudConsumerHeld) { cloudConsumerHeld = true; addConsumer(); }
-        log(`runner connected to backend binaryFrames=${binaryFramesOk} watchGate=${watchGateOk}`);
+        // 槽模式：连接后默认不持有 consumer 槽，等 browser_live_suspend 驱动
+        //（后端在 connected 时按当前观看态立即对齐一次，§12.2 R2）
+        log('runner connected to backend');
       } else if (msg.type === 'browser_live_suspend') {
         // 观看槽开关（按需推流方案 §4.2）：suspend=true 释放（零观看停采，后端迟滞 8s）、
         // false 持有（恢复立即）。旧 sidecar 无本分支 → 未知帧静默忽略（无破坏无收益）；
@@ -805,7 +789,6 @@ function startCloudClient() {
     };
     ws.onclose = () => {
       sinks.clear();
-      if (cloudConsumerHeld) { cloudConsumerHeld = false; removeConsumer(); }
       // 观看槽随连接断开一并释放：重连后由后端 connected 对齐帧按当前观看态重建（R2）。
       // 瞬断窗口内停止采集——帧本来也无法送达（sink 已清），省的是采集编码 CPU
       watchSlot.release('runner_close');
