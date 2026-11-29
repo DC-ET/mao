@@ -88,12 +88,12 @@ git --version
 
 ### 浏览器直播协作操作
 
-**浏览器直播协作操作（2026-11-27 起；触摸与画质自适应 2026-11-28 起）**：会话属主在桌面 / 安卓直播 Tab 开启「协作操作」后，鼠标 / 滚轮 / 键盘（含中文输入法；macOS 的 Cmd 按远端 Ctrl 语义翻译）**与触摸**（多点触控 ≤5 指；触屏设备点 ⌨ 唤起软键盘，输入法整段提交）直接注入 Agent 正在使用的浏览器，与 Agent 并发、无接管 / 暂停语义；输入内容零日志 / 零审计 / 零录制（回放继续只录画面帧，回放文档见 [config.md](config.md#浏览器直播录制v202-新增)）。同一窗口内「协作操作」开启期间本机应用菜单快捷键（Cmd+W / Ctrl+W 等）被临时屏蔽，退出即恢复。
+**浏览器直播协作操作（2026-11-27 起；2026-11-28 起常开协作 + 手动画质/帧率）**：直播 Tab 常开协作——直播中（采集端支持输入注入）会话属主的鼠标 / 滚轮 / 键盘（含中文输入法；macOS 的 Cmd 按远端 Ctrl 语义翻译；Esc 转发给远端页面，本地键盘通过焦点自然归还：点画面=远端键盘、点聊天框=本地键盘）**与触摸**（多点触控 ≤5 指；触屏设备点 ⌨ 唤起软键盘，输入法整段提交）直接注入 Agent 正在使用的浏览器，与 Agent 并发、无接管 / 暂停语义；输入内容零日志 / 零审计 / 零录制（回放继续只录画面帧，回放文档见 [config.md](config.md#浏览器直播录制v202-新增)）。画布聚焦期间本机应用菜单快捷键（Cmd+W / Ctrl+W 等）被临时屏蔽，失焦即恢复。PiP 与回放保持只读；采集端不支持注入时画面角落提示只读。
 
-- **画质自适应（2026-11-28 起）**：协作期间客户端按帧龄自动三档调节采集画质（JPEG 质量 / 分辨率 / 帧间隔；帧龄持续过大自动降档、恢复后升档，触屏起步即中档）——弱网 / 移动网络下延迟与流量明显下降；档位反馈走 `browser_live_quality` 低频控制帧（CLOUD WS / LOCAL `POST /quality`），无回执无重试，旧 sidecar 忽略即无效果（不报错）。
+- **手动画质 / 帧率（2026-11-28 起，替代帧龄自适应）**：直播 Tab 头部「显示设置」两档旋钮——画质（流畅 640×360 q30 / 标清 960×540 q45 / 高清 1280×720 q60，默认标清）与帧率（4 / 8 / 12 fps，默认 8，严格锁定、输入活跃不再提帧）——按用户网速自选，localStorage 设备级记忆，改档立即生效；Tab 激活 / 新一场开播自动重报。反馈走 `browser_live_quality` 低频控制帧（CLOUD WS / LOCAL `POST /quality`），双形态载荷：`{quality, fps}` 双旋钮（sidecar started `manualQuality: true` 声明能力）与 legacy `{level}`（旧 sidecar / 旧壳回退，画质档按兼容档位生效、帧率旋钮置灰提示升级），无回执无重试。
 - **链路**：复用既有 `/api/ws/stream`（CLOUD：上行 `browser_live_input` / `browser_live_quality` 帧，后端校验属主与限速后转发 sidecar 注入 CDP `Input.*` / 调整采集参数）与 Electron 主进程直连 sidecar（LOCAL：`POST /input`、`POST /quality`）。**无新增端口、无 Nginx / 反向代理配置**。
-- **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（LOCAL 输入与画质链路改了 Electron 主进程 / preload，不能只发 dist）；sidecar 脚本（`skills/bundled/browser-use/scripts/browser-live-host.mjs`）随 skills 同步到会话、仅新会话生效。
-- **降级**：旧 sidecar 无 `/input` 路由时，桌面交互入口自动置灰并提示「采集端升级后支持操作」；旧客户端对新增字段（帧 `meta`、started `control`）自然忽略，互不干扰。
+- **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（LOCAL 输入与画质链路改了 Electron 主进程 / preload，不能只发 dist；未重打时新 renderer 自动回退兼容档位）；sidecar 脚本（`skills/bundled/browser-use/scripts/browser-live-host.mjs`）随 skills 同步到会话、仅新会话生效。
+- **降级**：旧 sidecar 无 `/input` 路由时，直播 Tab 画面角落提示「采集端版本过旧，暂不支持操作」；旧 sidecar 无双旋钮能力时画质档按兼容档位生效、帧率旋钮禁用；旧客户端对新增字段（帧 `meta`、started `control` / `manualQuality`）自然忽略，互不干扰。
 - **边界**：原生弹窗（文件选择框、HTTP Basic 认证、原生右键菜单）无法远程操作——这类交互留给 Agent 处理。
 
 ### 浏览器直播按需推流

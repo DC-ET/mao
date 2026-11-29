@@ -5,7 +5,6 @@ import {
   MOD_CTRL,
   MOD_META,
   MOD_SHIFT,
-  QualityReporter,
   TouchSlotAllocator,
   buildModifiers,
   mapCanvasToViewport,
@@ -336,81 +335,6 @@ describe('TouchSlotAllocator（§16.2）', () => {
     alloc.clear()
     expect(alloc.size()).toBe(0)
     expect(alloc.assign(400)).toBe(1)
-  })
-})
-
-describe('QualityReporter（§16.1 帧龄驱动三档）', () => {
-  function mkReporter(overrides: { minLevel?: number; startLevel?: number } = {}) {
-    const sent: Array<0 | 1 | 2> = []
-    let t = 0
-    const reporter = new QualityReporter((level) => sent.push(level), {
-      now: () => t,
-      ...overrides,
-    })
-    return { reporter, sent, set now(v: number) { t = v }, get now() { return t } }
-  }
-
-  it('降档：帧龄 >1.5s 持续 3s → 降一档并上报；冷却内不重复动作', () => {
-    const r = mkReporter()
-    r.reporter.start() // 桌面：L0 起步，无上报
-    expect(r.sent).toEqual([])
-    // 前 4s 拥塞（tick 每 1s，帧龄 2000；累计满 3s 触发）
-    for (let s = 0; s < 4; s++) { r.now = s * 1000; r.reporter.tick(2000) }
-    expect(r.sent).toEqual([1]) // 降 L1
-    // 冷却 8s 内继续拥塞：不再降
-    r.now = 10_000
-    r.reporter.tick(2000)
-    expect(r.sent).toEqual([1])
-    // 冷却（3s 起算 + 8s）过后持续拥塞：降 L2
-    for (let s = 0; s < 4; s++) { r.now = 11_000 + s * 1000; r.reporter.tick(2000) }
-    expect(r.sent).toEqual([1, 2])
-    // L2 封顶：持续拥塞不再变化
-    r.now = 30_000
-    for (let s = 0; s < 3; s++) { r.now = 30_000 + s * 1000; r.reporter.tick(2000) }
-    expect(r.sent).toEqual([1, 2])
-  })
-
-  it('升档：帧龄 <900ms 持续 15s 回升；触屏 minLevel=1 不回 L0', () => {
-    const r = mkReporter({ minLevel: 1, startLevel: 1 })
-    r.reporter.start() // 触屏：起步上报 L1
-    expect(r.sent).toEqual([1])
-    // 先降档到 L2（拥塞累计 3s）
-    for (let s = 0; s < 4; s++) { r.now = s * 1000; r.reporter.tick(2000) }
-    expect(r.reporter.level).toBe(2)
-    // 恢复 15s：升回 L1（minLevel=1 封底，不再回 L0）
-    r.now = 20_000
-    for (let s = 0; s < 16; s++) { r.now = 20_000 + s * 1000; r.reporter.tick(300) }
-    expect(r.reporter.level).toBe(1)
-    expect(r.sent).toEqual([1, 2, 1])
-  })
-
-  it('中性区间（900ms ≤ 帧龄 ≤ 1500ms）重置累加，不升不降', () => {
-    const r = mkReporter()
-    r.reporter.start()
-    // 交替：拥塞 2s + 中性 1s + 拥塞 2s——拥塞窗口被中性重置，永不满足 3s 连续
-    for (let i = 0; i < 6; i++) {
-      r.now = i * 1000
-      r.reporter.tick(i % 3 === 2 ? 1200 : 2000)
-    }
-    expect(r.sent).toEqual([])
-    expect(r.reporter.level).toBe(0)
-  })
-
-  it('noteFrame：帧到达中断拥塞连续计（断流≠拥塞：焦点切换/隐藏也停帧，评审 P2-6）', () => {
-    const r = mkReporter()
-    r.reporter.start()
-    // 拥塞 2s → 帧到达清零 → 再拥塞 2s → 帧到达……交替永不满足连续 3s
-    for (let i = 0; i < 4; i++) {
-      r.now = i * 2000
-      r.reporter.tick(2000)
-      r.reporter.noteFrame()
-    }
-    expect(r.sent).toEqual([])
-    // 对照：无 noteFrame 的连续拥塞 3s 即降档
-    const r2 = mkReporter()
-    r2.reporter.start()
-    for (let s = 0; s < 4; s++) { r2.now = s * 1000; r2.reporter.tick(2000) }
-    expect(r2.sent).toEqual([1])
   })
 })
 

@@ -367,6 +367,11 @@ export interface BrowserLiveStartedData {
   replay?: boolean;
   /** sidecar 支持协作输入注入时置 true（方案 2026-11-27 D6 能力协商；旧 sidecar 缺省 → 客户端隐藏交互入口） */
   control?: boolean;
+  /**
+   * sidecar 支持「画质+帧率」双旋钮手动档（常开协作方案 2026-11-28）时置 true（与 control 同范式 D6）。
+   * 旧 sidecar 缺省 → 客户端画质档走 legacy `{level}` 单形态、帧率旋钮禁用。
+   */
+  manualQuality?: boolean;
 }
 
 export interface BrowserFrameData {
@@ -473,8 +478,27 @@ export interface BrowserInputBatch {
   events: BrowserInputEvent[];
 }
 
-/** 协作画质档位（§16.1 客户端驱动的延迟自适应）：0 = L0 默认，1 = L1（触屏起步档），2 = L2 深度降档。 */
+/**
+ * 画质档位：0 = 高清（1280×720 q60），1 = 标清（960×540 q45），2 = 流畅（640×360 q30）。
+ * 常开协作方案（2026-11-28）：既是新「画质」旋钮的三档索引，也是 legacy `{level}`
+ * 单形态的档位（旧 sidecar / 旧客户端的线上形态，行为=该档的 baseIntervalMs 帧率）。
+ */
 export type BrowserQualityLevel = 0 | 1 | 2;
+
+/** 帧率旋钮档位（常开协作方案 2026-11-28）：用户手动选择的采集帧率。 */
+export type BrowserFpsLevel = 4 | 8 | 12;
+
+/**
+ * 画质/帧率控制载荷（常开协作方案 2026-11-28，双形态并存）：
+ * - 新形态 `{ quality, fps }`：双旋钮手动档（sidecar started.data.manualQuality 声明能力后启用）；
+ * - 旧形态 `{ level }`：legacy 单档（旧 sidecar / 旧 preload+hub 回退通道），帧率取该档 baseIntervalMs。
+ * 两形态互斥；都不合法时后端整包丢弃。自适应 QualityReporter 已随本方案删除。
+ */
+export interface BrowserQualityControl {
+  level?: BrowserQualityLevel;
+  quality?: BrowserQualityLevel;
+  fps?: BrowserFpsLevel;
+}
 
 /**
  * sidecar（runner）→ 后端：/api/ws/stream 上的独立握手帧。
@@ -512,17 +536,17 @@ export interface WsRunnerInputFrame {
   data: BrowserInputBatch;
 }
 
-/** 桌面客户端 → 后端：协作画质反馈（方案 §16.1；后端校验属主后转发 runner，sidecar 调整帧率/分辨率/质量）。 */
+/** 桌面客户端 → 后端：画质/帧率控制（常开协作方案 2026-11-28；后端校验属主与双形态后原样转发 runner）。 */
 export interface WsBrowserLiveQualityFrame {
   type: 'browser_live_quality';
   sessionId: number;
-  data: { level: BrowserQualityLevel };
+  data: BrowserQualityControl;
 }
 
-/** 后端 → runner：协作画质反馈（同构转发）。 */
+/** 后端 → runner：画质/帧率控制（同构转发，data 原样透传）。 */
 export interface WsRunnerQualityFrame {
   type: 'browser_live_quality';
-  data: { level: BrowserQualityLevel };
+  data: BrowserQualityControl;
 }
 
 /** 客户端 → 后端：观看意图声明（按需推流方案 §4.1）。属主校验 + 按连接限速（1/s + burst 5）；断线自动清账；重复声明幂等。 */

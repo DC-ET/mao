@@ -96,6 +96,8 @@ export type {
   BrowserTouchPoint,
   BrowserInputBatch,
   BrowserQualityLevel,
+  BrowserFpsLevel,
+  BrowserQualityControl,
   WsRunnerAuthFrame,
   WsRunnerEventFrame,
   WsRunnerStopFrame,

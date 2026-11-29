@@ -1,20 +1,21 @@
 /**
- * browser-live-input 纯函数回归（技术方案 2026-11-27 §4/§5/§13）：校验矩阵、
- * 路由（targetId 命中 / lastActive 回退 / 无页）、限速（批原子拒绝 + 令牌补充）、
- * CDP 注入计划形状、定向提帧率、日志纪律（D7：只允许计数，不得含坐标/文本内容）。
+ * browser-live-input 纯函数回归（技术方案 2026-11-27 §4/§5/§13 + 常开协作方案 2026-11-28）：
+ * 校验矩阵、路由（targetId 命中 / lastActive 回退 / 无页）、限速（批原子拒绝 + 令牌补充）、
+ * CDP 注入计划形状、画质/帧率双形态解析（严格锁帧，无输入提帧）、
+ * 日志纪律（D7：只允许计数，不得含坐标/文本内容）。
  * 本地跑 `node --test browser-live-input.test.mjs`（与 browser-live-recorder.test.mjs 同模式）。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FPS_LEVELS,
   INPUT_MAX_EVENTS,
   QUALITY_LEVELS,
   createInputApplier,
   createInputRateLimiter,
-  frameIntervalFor,
   inputDispatchPlan,
+  resolveQualityParams,
   validInputBatch,
-  validQualityLevel,
 } from './browser-live-input.mjs';
 
 function mkPage(sessionId = 'SID-P1', overrides = {}) {
@@ -157,7 +158,6 @@ test('限速：令牌不足整批拒绝（不部分注入，避免按压卡死�
     cdpCall: (entry, method, params, sessionId) => calls.push({ method, params, sessionId }),
     rateLimiter,
     log: () => {},
-    now: () => t0,
   });
   const events = Array.from({ length: 8 }, (_, i) => ({ type: 'mouseMoved', x: i, y: i }));
   // 默认 burst=60：首批 8 事件 → 剩 52；再 6 批（48 事件）→ 剩 4
@@ -209,18 +209,16 @@ test('注入计划：mouse 系带 modifiers，keyDown 映射 rawKeyDown', () => 
   assert.deepEqual(ime, { method: 'Input.insertText', params: { text: '你好' } });
 });
 
-test('注入：事件按序注入到目标页 session，并置位 lastInputAt（定向提帧率）', () => {
+test('注入：事件按序注入到目标页 session（输入不再驱动提帧——严格锁帧）', () => {
   const page = mkPage('SID-P1');
   const browsers = mkBrowsers({ default: { T1: page } });
   const calls = [];
-  const tNow = 5_000_000;
   const applyInput = createInputApplier({
     browsers,
     getLastActiveFrame: () => ({ cliSession: 'default', targetId: 'T1' }),
     cdpCall: (entry, method, params, sessionId) => calls.push({ method, params, sessionId }),
     rateLimiter: null,
     log: () => {},
-    now: () => tNow,
   });
   applyInput({ targetId: 'T1', events: [
     { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 },
@@ -228,40 +226,55 @@ test('注入：事件按序注入到目标页 session，并置位 lastInputAt（
   ] });
   assert.equal(calls.length, 2);
   assert.ok(calls.every((c) => c.sessionId === 'SID-P1'));
-  assert.equal(page.lastInputAt, tNow, 'lastInputAt 置位供 frameIntervalFor 判定');
-  assert.equal(frameIntervalFor(page, 0, tNow + 1), 100, '输入活跃窗口内返回 L0 提帧间隔');
-  assert.equal(frameIntervalFor(page, 0, tNow + 5001), 250, '窗口外回退 L0 基础间隔（§16.1 档位表）');
+  assert.equal(page.lastInputAt, undefined, 'lastInputAt 已随定向提帧率删除');
 });
 
-// ---------- 画质档位（§16.1）与触摸（§16.2，POC 口径） ----------
+// ---------- 画质/帧率双形态解析（常开协作方案 2026-11-28） ----------
 
-test('画质：validQualityLevel 只收 0..2 整数；档位表三档单调降', () => {
-  assert.equal(validQualityLevel({ level: 0 }), 0);
-  assert.equal(validQualityLevel({ level: 2 }), 2);
-  assert.equal(validQualityLevel({ level: 3 }), null);
-  assert.equal(validQualityLevel({ level: -1 }), null);
-  assert.equal(validQualityLevel({ level: 1.5 }), null);
-  assert.equal(validQualityLevel({ level: '1' }), null);
-  assert.equal(validQualityLevel(null), null);
-  // L0 = P0 默认参数（60 / 1280×720 / 250/100ms）
+test('画质：resolveQualityParams legacy {level} 形态（旧 sidecar / 旧客户端回退）', () => {
+  assert.deepEqual(resolveQualityParams({ level: 0 }),
+    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, intervalMs: 250 });
+  assert.deepEqual(resolveQualityParams({ level: 1 }),
+    { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 400 });
+  assert.deepEqual(resolveQualityParams({ level: 2 }),
+    { jpegQuality: 30, maxWidth: 640, maxHeight: 360, intervalMs: 700 });
+  // 非法 level 整包拒绝
+  for (const bad of [{ level: 3 }, { level: -1 }, { level: 1.5 }, { level: '1' }, {}, null, 'x']) {
+    assert.equal(resolveQualityParams(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('画质：resolveQualityParams 新 {quality,fps} 双旋钮形态', () => {
+  assert.deepEqual(resolveQualityParams({ quality: 0, fps: 12 }),
+    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, intervalMs: 83 }, '12fps = 1000/12 取整');
+  assert.deepEqual(resolveQualityParams({ quality: 1, fps: 8 }),
+    { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 125 });
+  assert.deepEqual(resolveQualityParams({ quality: 2, fps: 4 }),
+    { jpegQuality: 30, maxWidth: 640, maxHeight: 360, intervalMs: 250 });
+  // 非法 fps / quality 整包拒绝
+  for (const bad of [{ quality: 0, fps: 6 }, { quality: 0, fps: 10 }, { quality: 3, fps: 8 }, { quality: 1 }, { fps: 8 }, { quality: '1', fps: 8 }, { quality: 0, fps: '8' }]) {
+    assert.equal(resolveQualityParams(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('画质：混合形态新表单优先；档位表三档单调降', () => {
+  assert.deepEqual(resolveQualityParams({ level: 2, quality: 0, fps: 8 }),
+    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, intervalMs: 125 }, '合法新形态优先于 legacy');
+  // fps 非法 → 回落 legacy level
+  assert.deepEqual(resolveQualityParams({ level: 1, quality: 0, fps: 99 }),
+    { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 400 });
+  assert.equal(resolveQualityParams({ quality: 0 }), null, '只有 quality 没有 fps 不算新形态');
+  // 档位表单调性（高清→流畅递降）
+  assert.equal(QUALITY_LEVELS.length, 3);
   assert.deepEqual(
     QUALITY_LEVELS[0],
-    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, baseIntervalMs: 250, activeIntervalMs: 100 },
+    { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, legacyIntervalMs: 250 },
   );
   for (let i = 1; i < QUALITY_LEVELS.length; i++) {
     assert.ok(QUALITY_LEVELS[i].jpegQuality < QUALITY_LEVELS[i - 1].jpegQuality, 'JPEG 质量随档递降');
     assert.ok(QUALITY_LEVELS[i].maxWidth < QUALITY_LEVELS[i - 1].maxWidth, '分辨率随档递降');
-    assert.ok(QUALITY_LEVELS[i].baseIntervalMs > QUALITY_LEVELS[i - 1].baseIntervalMs, '基础间隔随档递增');
-    assert.ok(QUALITY_LEVELS[i].activeIntervalMs > QUALITY_LEVELS[i - 1].activeIntervalMs, '活跃间隔随档递增');
   }
-});
-
-test('帧节流：档位 × 活跃窗口组合；非法档回落 L0', () => {
-  const page = mkPage('SID', { lastInputAt: 1_000_000 });
-  assert.equal(frameIntervalFor(page, 2, 1_000_001), 400, 'L2 活跃提帧');
-  assert.equal(frameIntervalFor(page, 2, 1_100_000), 700, 'L2 基础间隔');
-  assert.equal(frameIntervalFor(page, 99, 1_100_000), 250, '非法档回落 L0 基础间隔');
-  assert.equal(frameIntervalFor(page, 1, 1_100_000), 400, 'L1 基础间隔');
+  assert.deepEqual(FPS_LEVELS, [4, 8, 12], '帧率可选档与 contracts BrowserFpsLevel 同源');
 });
 
 test('校验：触摸矩阵（≤5 点、id∈[1,5] 去重、start/move 非空、end/cancel 可空=全部释放）', () => {
@@ -294,18 +307,16 @@ test('注入计划：touch 系 → Input.dispatchTouchEvent（touchPoints 同形
   assert.deepEqual(end.params, { type: 'touchEnd', touchPoints: [] }, '空数组 = 全部释放（POC 口径）');
 });
 
-test('注入：touch 批注入到目标页并置位 lastInputAt（与鼠标同路径）', () => {
+test('注入：touch 批注入到目标页 session（与鼠标同路径）', () => {
   const page = mkPage('SID-P1');
   const browsers = mkBrowsers({ default: { T1: page } });
   const calls = [];
-  const tNow = 9_000_000;
   const applyInput = createInputApplier({
     browsers,
     getLastActiveFrame: () => ({ cliSession: 'default', targetId: 'T1' }),
     cdpCall: (entry, method, params, sessionId) => calls.push({ method, params, sessionId }),
     rateLimiter: null,
     log: () => {},
-    now: () => tNow,
   });
   const n = applyInput({ targetId: 'T1', events: [
     { type: 'touchStart', points: [{ x: 100, y: 200, id: 1 }] },
@@ -315,7 +326,6 @@ test('注入：touch 批注入到目标页并置位 lastInputAt（与鼠标同�
   assert.equal(n, 3);
   assert.ok(calls.every((c) => c.method === 'Input.dispatchTouchEvent'));
   assert.ok(calls.every((c) => c.sessionId === 'SID-P1'));
-  assert.equal(page.lastInputAt, tNow, '触摸也算输入活跃（定向提帧率）');
 });
 
 // ---------- 日志纪律（D7：只允许计数，禁止坐标/文本内容） ----------
@@ -332,7 +342,6 @@ test('日志纪律：成功/限速日志只含计数与 target id，绝不含坐
     cdpCall: () => {},
     rateLimiter,
     log: (...parts) => logs.push(parts.join(' ')),
-    now: () => t,
   });
   applyInput({ targetId: 'T1', events: [
     { type: 'mousePressed', x: 12345, y: 678, button: 'left', clickCount: 1 },

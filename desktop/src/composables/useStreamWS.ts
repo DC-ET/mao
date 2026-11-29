@@ -313,8 +313,10 @@ export function useStreamWS() {
     })
   }
 
-  // 协作画质（§16.1）：低频控制帧，普通 send（不排队不重试，丢了等下一次档位变化重报）。
-  // Electron CLOUD：主进程把 quality 转请本 renderer 发 WS 帧（与 input-relay 同范式）。
+  // 画质/帧率控制（常开协作方案 2026-11-28）：低频控制帧，普通 send（不排队不重试，
+  // 丢了等下一次档位变化重报）。Electron CLOUD：主进程把 control 转请本 renderer 发 WS 帧
+  // （与 input-relay 同范式）；legacy onQualityRelay 通道保留供「新 renderer + 旧壳」倾斜
+  //（旧壳无 onQualityControlRelay，其 quality(level) 上报走旧通道回环）。
   if (!browserLiveQualityRelayRegistered && isElectronClient()) {
     browserLiveQualityRelayRegistered = true
     ;(window as any).electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: 0 | 1 | 2 }) => {
@@ -322,13 +324,21 @@ export function useStreamWS() {
         send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: { level: payload.level } })
       }
     })
+    ;(window as any).electronAPI?.browserLive?.onQualityControlRelay?.((payload: {
+      sessionId: number
+      data: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 }
+    }) => {
+      if (payload?.sessionId != null && payload?.data != null) {
+        send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: payload.data })
+      }
+    })
   }
 
-  // Web 端：注入画质通道让 store.sendQuality 直接发 WS 帧。
+  // Web 端：注入画质控制通道让 store.sendQuality 直接发 WS 帧。
   if (!browserLiveWebQualityRegistered && !isElectronClient()) {
     browserLiveWebQualityRegistered = true
-    useBrowserLiveStore().setQualityRequester((sessionId: number, level: 0 | 1 | 2) => {
-      send({ type: 'browser_live_quality', sessionId, data: { level } })
+    useBrowserLiveStore().setQualityRequester((sessionId: number, control: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 }) => {
+      send({ type: 'browser_live_quality', sessionId, data: control })
     })
   }
 

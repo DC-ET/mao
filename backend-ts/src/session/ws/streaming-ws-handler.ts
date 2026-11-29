@@ -63,7 +63,7 @@ function sideRejection(message: string): { message: string; code: string } {
   return { message, code: 'side_session_rejected' };
 }
 import type { JwtService } from '../../crypto/jwt.service.js';
-import type { BrowserFrameData, BrowserFrameMetaEventData } from '@mao/contracts';
+import type { BrowserFrameData, BrowserFrameMetaEventData, BrowserQualityControl } from '@mao/contracts';
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
 import { BROWSER_FRAME_BINARY_HEADER_SIZE, decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
@@ -315,6 +315,26 @@ function cancelFlag(): { get(): boolean; set(v: boolean): void } {
 const BROWSER_LIVE_CLIENT_TYPES = new Set(['electron', 'browser', 'android']);
 
 /**
+ * 画质/帧率控制载荷解析（常开协作方案 2026-11-28，与 sidecar resolveQualityParams 同矩阵）：
+ * 双形态——新 `{quality, fps}` 双旋钮优先，否则 legacy `{level}`；都不合法返回 null（整包丢弃）。
+ * 后端只做形状门禁，data 原样转发（档位语义归 sidecar 单一事实源）。
+ */
+function parseBrowserQualityControl(data: Record<string, unknown> | null | undefined): BrowserQualityControl | null {
+  if (data == null || typeof data !== 'object') return null;
+  const preset = data.quality;
+  const fps = data.fps;
+  if (Number.isInteger(preset) && (preset as number) >= 0 && (preset as number) <= 2
+    && Number.isInteger(fps) && (fps === 4 || fps === 8 || fps === 12)) {
+    return { quality: preset as 0 | 1 | 2, fps: fps as 4 | 8 | 12 };
+  }
+  const level = data.level;
+  if (Number.isInteger(level) && (level as number) >= 0 && (level as number) <= 2) {
+    return { level: level as 0 | 1 | 2 };
+  }
+  return null;
+}
+
+/**
  * 队列消费侧的回写绑定：autoConsume / 插队消费到带来源的队列行时登记，
  * 执行终态后由 settleQueuedBinding 按绑定分发回写；同时承载收件箱来源透传。
  * 对象身份即归属判定依据：finally 按「值未易主」清理。
@@ -397,14 +417,19 @@ export class StreamingWsHandler {
   private readonly runnerBindings = new Map<string, { sessionId: number; userId: number }>();
   private readonly browserFrameRateLimiter = new WsRateLimiter(6, 12);
   /**
+   * 用户手动档驱动的 per-session 帧限速（常开协作方案 2026-11-28）：quality 控制帧携带
+   * fps 时按 (fps+4, fps×2+4) 建独立桶——严格锁帧后不再有输入活跃 boost 放宽，帧率上限
+   * 完全由用户所选档决定。基础桶 (6,12) 只服务 legacy `{level}` 与未声明档位的旧客户端；
+   * legacy 到达即删自定义桶回默认。随 runner 断开清理（下方 afterConnectionClosed）。
+   */
+  private readonly browserFrameRateLimiters = new Map<number, WsRateLimiter>();
+  /**
    * 协作输入（技术方案 2026-11-27 §6）：按会话事件数限速（60/s，burst 180）——
    * 客户端自限 ≤50/s（D12「诚实发送者」），本层作为滥用防护必须高于客户端持续速率，
    * 否则合法打字+拖拽持续 4.5s 后开始整批丢弃，丢到含 keyUp 的批时远端卡键（评审 P2-3）；
    * 批原子性（任一令牌不足整批丢弃）与 sidecar 同口径，避免半批注入造成按压卡死。
    */
   private readonly browserInputRateLimiter = new WsRateLimiter(60, 180);
-  /** 输入活跃窗口内的帧限速放宽（D5：6,12 → 12,24；令牌不跨桶迁移，切换即按新桶口径）。 */
-  private readonly browserFrameRateLimiterBoost = new WsRateLimiter(12, 24);
   /** D9 属主缓存：高频输入不能每批查库（60s TTL，正负结果都缓存；未属主静默丢弃不回错）。 */
   private readonly browserInputOwnerCache = new Map<string, { ok: boolean; at: number }>();
   /** 属主缓存未命中查库的按用户滥用防护：distinct sessionId 洪泛不能无限打库（评审 P2-4）。 */
@@ -429,12 +454,8 @@ export class StreamingWsHandler {
   private readonly liveWatchGateSessions = new Set<number>();
   /** A 层门丢帧限频日志状态：sessionId → { count, lastAt }（与 binaryAnomaly 同姿势）。 */
   private readonly liveFrameGateDropState = new Map<number, { count: number; lastAt: number }>();
-  /** sessionId → 最近一次转发输入的时刻：帧限速放宽的活跃窗口判定（D5）。 */
-  private readonly browserInputActiveAt = new Map<number, number>();
   /** D9 属主缓存 TTL（ms）：短窗口内会话被转移/删除的风险已列方案 R12。 */
   private static readonly BROWSER_INPUT_OWNER_TTL_MS = 60_000;
-  /** D5 帧限速放宽的输入活跃窗口（ms）。 */
-  private static readonly BROWSER_INPUT_BOOST_WINDOW_MS = 5_000;
   /** 零观看挂起迟滞（按需推流方案 §4.3，2026-11-28 拍板）：观看归零持续 8s 才挂起；恢复无迟滞。 */
   private static readonly LIVE_WATCH_SUSPEND_DELAY_MS = 8_000;
   /** D9 属主缓存容量上限：无 runner 会话的负缓存键没有断开清理事件，超限整清防无界增长（评审 P2-4）。 */
@@ -454,6 +475,8 @@ export class StreamingWsHandler {
     cliSession: string;
     /** 能力协商（D6）：sidecar 声明支持协作输入注入；随 subscribe 重放的 started 回放 */
     control: boolean;
+    /** 能力协商（D6）：sidecar 声明支持「画质+帧率」双旋钮手动档（常开协作方案 2026-11-28） */
+    manualQuality: boolean;
   }>();
   /**
    * sessionId → 暂存的下一帧 meta（方案 2026-11-28 §6.2）：`browser_frame_meta` 到达时写入
@@ -585,11 +608,11 @@ export class StreamingWsHandler {
       if (this.runnerSessions.get(runnerBinding.sessionId) === session) {
         this.runnerSessions.delete(runnerBinding.sessionId);
         this.browserFrameRateLimiter.clear(String(runnerBinding.sessionId));
-        // 协作输入（方案 2026-11-27 §6）：限速桶 / 活跃窗口 / 属主缓存随 runner 断开同处清理
-        this.browserFrameRateLimiterBoost.clear(String(runnerBinding.sessionId));
+        // 协作输入（方案 2026-11-27 §6）：限速桶 / 手动档帧限速 / 属主缓存随 runner 断开同处清理
+        //（常开协作方案：自定义帧限速桶删除后回默认 (6,12)，客户端 started 重放后重报档位恢复）
+        this.browserFrameRateLimiters.delete(runnerBinding.sessionId);
         this.browserInputRateLimiter.clear(String(runnerBinding.sessionId));
         this.browserQualityRateLimiter.clear(String(runnerBinding.sessionId));
-        this.browserInputActiveAt.delete(runnerBinding.sessionId);
         this.browserInputOwnerCache.delete(`${runnerBinding.userId}:${runnerBinding.sessionId}`);
         this.browserLiveStates.delete(runnerBinding.sessionId);
         this.pendingFrameMeta.delete(runnerBinding.sessionId);
@@ -983,8 +1006,10 @@ export class StreamingWsHandler {
         pageUrl: typeof data.pageUrl === 'string' ? data.pageUrl : '',
         cliSession: typeof data.cliSession === 'string' ? data.cliSession : 'default',
         // 能力协商（D6）随重放下发：刷新后的客户端靠 subscribe 重放 started 恢复直播态，
-        // 不带 control 会把新 sidecar 当旧版、协作入口消失到下一场（评审 P2-1）
+        // 不带 control 会把新 sidecar 当旧版、协作入口消失到下一场（评审 P2-1）；
+        // manualQuality 同范式（常开协作方案 2026-11-28）：双旋钮手动档能力声明
         control: data.control === true,
+        manualQuality: data.manualQuality === true,
       });
       // 新一场开播：上一场残留的暂存 meta 不允许复活到本场（meta 与 binary 按 seq 配对，
       // 跨场必不匹配；且旧场页面元数据对新品直播语义已失效）
@@ -992,6 +1017,8 @@ export class StreamingWsHandler {
     } else if (type === 'browser_live_stopped') {
       this.browserLiveStates.delete(binding.sessionId);
       this.pendingFrameMeta.delete(binding.sessionId);
+      // 手动档帧限速随本场终态回默认（runner 断开处亦清理，双保险；新一场由客户端重报档位）
+      this.browserFrameRateLimiters.delete(binding.sessionId);
       this.runnerStopForwarded.set(binding.sessionId, Date.now());
       // 观看槽状态机随本场终态清零：sidecar 退出后 runner 连接即断（afterConnectionClosed
       // 亦会清理），这里先行收敛，避免迟滞定时器在终态后空转
@@ -1094,11 +1121,12 @@ export class StreamingWsHandler {
     this.deps.registry.sendToConnection(runner, { type: 'browser_live_stop', data: { reason: 'user_stop' } });
   }
 
-  /** 帧限速（D5）：输入活跃窗口（5s）内放宽到 (12,24)，否则基础 (6,12)。 */
+  /**
+   * 帧限速（常开协作方案 2026-11-28）：优先用户手动档 per-session 桶（fps+4, fps×2+4），
+   * 否则基础 (6,12)。严格锁帧——输入活跃不再放宽（D5 boost 已随方案删除）。
+   */
   private browserFrameAllow(sessionId: number): boolean {
-    const activeAt = this.browserInputActiveAt.get(sessionId);
-    const boosted = activeAt != null && Date.now() - activeAt <= StreamingWsHandler.BROWSER_INPUT_BOOST_WINDOW_MS;
-    const limiter = boosted ? this.browserFrameRateLimiterBoost : this.browserFrameRateLimiter;
+    const limiter = this.browserFrameRateLimiters.get(sessionId) ?? this.browserFrameRateLimiter;
     return limiter.allow(String(sessionId));
   }
 
@@ -1132,24 +1160,33 @@ export class StreamingWsHandler {
     }
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) return;
-    this.browserInputActiveAt.set(sessionId, Date.now());
     this.deps.registry.sendToConnection(runner, { type: 'browser_live_input', data: { targetId: batch.targetId, events: batch.events } });
   }
 
   /**
-   * 协作画质反馈（方案 §16.1）：客户端按帧龄上报三档 → 转发 runner（sidecar 调整
-   * 帧率 / 分辨率 / 质量）。低频控制帧：宽松限速；全程静默（档位数字不敏感，但保持一致纪律）。
+   * 画质/帧率控制（常开协作方案 2026-11-28）：载荷双形态——新 `{quality, fps}` 双旋钮
+   * （manualQuality 能力端）/ legacy `{level}` 单档（旧客户端），data 原样转发 runner
+   * （sidecar 同一套解析，后端只做形状门禁）。携带 fps 时按 (fps+4, fps×2+4) 配置
+   * per-session 帧限速桶（严格锁帧：帧率上限完全由用户所选档决定）；legacy 删自定义桶
+   * 回默认 (6,12)。低频控制帧：宽松限速；全程静默（档位数字不敏感，但保持一致纪律）。
    */
   private async handleBrowserLiveQuality(userId: number, root: Record<string, unknown>): Promise<void> {
     const sessionId = this.getLong(root, 'sessionId');
     if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) return;
-    const levelRaw = (root.data as Record<string, unknown> | null)?.level;
-    if (!Number.isInteger(levelRaw) || (levelRaw as number) < 0 || (levelRaw as number) > 2) return;
+    const data = root.data as Record<string, unknown> | null | undefined;
+    const control = parseBrowserQualityControl(data);
+    if (control == null) return;
     if (!(await this.isBrowserLiveOwner(userId, sessionId))) return;
     if (!this.browserQualityRateLimiter.allow(String(sessionId))) return;
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) return;
-    this.deps.registry.sendToConnection(runner, { type: 'browser_live_quality', data: { level: levelRaw as 0 | 1 | 2 } });
+    if (typeof control.fps === 'number') {
+      const rate = control.fps + 4;
+      this.browserFrameRateLimiters.set(sessionId, new WsRateLimiter(rate, control.fps * 2 + 4));
+    } else {
+      this.browserFrameRateLimiters.delete(sessionId);
+    }
+    this.deps.registry.sendToConnection(runner, { type: 'browser_live_quality', data: control });
   }
 
   // ---------- 浏览器直播按需推流（方案 2026-11-28 §3/§4.1/§4.3） ----------
@@ -1247,9 +1284,9 @@ export class StreamingWsHandler {
 
   /** 该用户全部 runner 在线会话的挂起状态机重估（legacy 直播端接入时调用，评审 P1-3）。 */
   private evaluateSuspensionForUser(userId: number): void {
-    for (const [sessionId, binding] of this.runnerBindings) {
+    for (const binding of this.runnerBindings.values()) {
       if (binding.userId !== userId) continue;
-      this.evaluateLiveSuspension(userId, sessionId);
+      this.evaluateLiveSuspension(userId, binding.sessionId);
     }
   }
 

@@ -672,7 +672,7 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     expect(registry.sendToConnection).not.toHaveBeenCalled();
   });
 
-  it('输入活跃窗口内帧限速放宽 (12,24)，窗口外回落基础 (6,12)（D5）', async () => {
+  it('严格锁帧回归：输入到达不再放宽帧限速（D5 boost 已删除，恒基础 (6,12)）', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(1_000_000);
@@ -680,28 +680,14 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
       registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
       const { runner, userSocket } = await setup(handler);
 
-      // 先发一帧（消耗基础桶 1 令牌），再发输入 → 激活 5s 提升窗口
-      await handler.processTextMessage(runner, JSON.stringify({
-        type: 'browser_frame', data: { seq: 0, jpeg: 'x' },
-      }));
       await handler.processTextMessage(userSocket, JSON.stringify({
         type: 'browser_live_input', sessionId: 11, data: validBatch,
       }));
       await flushMicrotasks();
       registry.sendToClientTypes.mockClear();
 
-      // 窗口内连发 20 帧全部转发（提升桶 burst 24；基础桶 burst 12 只能过 11）
-      for (let i = 1; i <= 20; i++) {
-        await handler.processTextMessage(runner, JSON.stringify({
-          type: 'browser_frame', data: { seq: i, jpeg: 'x' },
-        }));
-      }
-      expect(registry.sendToClientTypes).toHaveBeenCalledTimes(20);
-
-      // 窗口外（+6s）回落基础桶：同毫秒只能过 12 帧（burst 12）
-      vi.setSystemTime(1_006_000);
-      registry.sendToClientTypes.mockClear();
-      for (let i = 100; i <= 115; i++) {
+      // 输入后同毫秒连发 14 帧：仍按基础桶 (6,12)，只过 12 帧（boost 时代会过 14+）
+      for (let i = 1; i <= 14; i++) {
         await handler.processTextMessage(runner, JSON.stringify({
           type: 'browser_frame', data: { seq: i, jpeg: 'x' },
         }));
@@ -712,7 +698,50 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     }
   });
 
-  it('runner 断开清理输入限速桶 / 活跃窗口 / 属主缓存（方案 §6 清理口径）', async () => {
+  it('手动档帧限速：quality {quality,fps} 配置 per-session 桶 (fps+4, fps×2+4)；legacy {level} 回默认', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const { handler, registry } = buildHandler();
+      registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+      const { runner, userSocket } = await setup(handler);
+      registry.sendToConnection.mockClear();
+
+      // fps=12 → (16, 28)：同毫秒连发 28 帧全过，第 29 帧丢弃
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_quality', sessionId: 11, data: { quality: 0, fps: 12 },
+      }));
+      await flushMicrotasks();
+      expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+        type: 'browser_live_quality', data: { quality: 0, fps: 12 },
+      });
+      registry.sendToClientTypes.mockClear();
+      for (let i = 1; i <= 29; i++) {
+        await handler.processTextMessage(runner, JSON.stringify({
+          type: 'browser_frame', data: { seq: i, jpeg: 'x' },
+        }));
+      }
+      expect(registry.sendToClientTypes).toHaveBeenCalledTimes(28);
+
+      // legacy {level} 到达：删自定义桶回默认 (6,12)——同毫秒 13 帧只过 12
+      vi.advanceTimersByTime(60_000); // 补满令牌，排除余量干扰
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_quality', sessionId: 11, data: { level: 0 },
+      }));
+      await flushMicrotasks();
+      registry.sendToClientTypes.mockClear();
+      for (let i = 100; i <= 112; i++) {
+        await handler.processTextMessage(runner, JSON.stringify({
+          type: 'browser_frame', data: { seq: i, jpeg: 'x' },
+        }));
+      }
+      expect(registry.sendToClientTypes).toHaveBeenCalledTimes(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runner 断开清理输入限速桶 / 手动档帧限速 / 属主缓存（方案 §6 清理口径）', async () => {
     const { handler, registry, getSession } = buildHandler();
     registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
     const { runner, userSocket } = await setup(handler);
@@ -780,7 +809,7 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     await flushMicrotasks();
     await handler.processTextMessage(runner, JSON.stringify({
       type: 'browser_live_started',
-      data: { width: 1280, height: 720, pageUrl: 'https://example.com/a', cliSession: 'ui2', control: true },
+      data: { width: 1280, height: 720, pageUrl: 'https://example.com/a', cliSession: 'ui2', control: true, manualQuality: true },
     }));
 
     const userSocket = runnerSocket('user-1');
@@ -795,7 +824,7 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     expect(registry.sendToConnection).toHaveBeenCalledWith(userSocket, expect.objectContaining({
       type: 'browser_live_started',
       sessionId: 11,
-      data: expect.objectContaining({ replay: true, control: true }),
+      data: expect.objectContaining({ replay: true, control: true, manualQuality: true }),
     }));
   });
 
@@ -813,17 +842,37 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
       type: 'browser_live_quality', data: { level: 1 },
     });
 
-    // 非法档位（越界 / 非整数 / 缺 data）：静默丢弃，不转发
+    // 新形态 {quality,fps}：双旋钮手动档（manualQuality 能力端），data 原样转发
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: { quality: 1, fps: 8 },
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_quality', data: { quality: 1, fps: 8 },
+    });
+
+    // 非法载荷（legacy 越界 / 新形态缺半边 / 越界 fps / 非 data）：静默丢弃，不转发
     for (const bad of [3, -1, 1.5, '1', null]) {
       await handler.processTextMessage(userSocket, JSON.stringify({
         type: 'browser_live_quality', sessionId: 11, data: { level: bad },
+      }));
+    }
+    for (const bad of [
+      { quality: 1 },
+      { fps: 8 },
+      { quality: 3, fps: 8 },
+      { quality: 1, fps: 6 },
+      { quality: 1, fps: '8' },
+    ]) {
+      await handler.processTextMessage(userSocket, JSON.stringify({
+        type: 'browser_live_quality', sessionId: 11, data: bad,
       }));
     }
     await handler.processTextMessage(userSocket, JSON.stringify({
       type: 'browser_live_quality', sessionId: 11, data: null,
     }));
     await flushMicrotasks();
-    expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(2);
   });
 
   it('协作画质反馈：按会话限速（1/s、burst 5）超限静默丢弃', async () => {

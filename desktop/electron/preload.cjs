@@ -215,8 +215,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     expand: () => ipcRenderer.send('browser-live-expand'),
     // 协作输入（技术方案 2026-11-27 §8）：高频小包逐批 invoke；'unsupported' = LOCAL 旧 sidecar
     input: (sessionId, payload) => ipcRenderer.invoke('browser-live-input', { sessionId, payload }),
-    // 协作画质反馈（方案 §16.1）：低频档位上报，send 即忘
+    // 协作画质反馈（§16.1 legacy 通道）：低频档位上报，send 即忘。新 renderer 在
+    // qualityControl 可用时不再走此路；保留供「新 renderer + 旧壳」发布倾斜（P0-1 范式）
     quality: (sessionId, level) => ipcRenderer.send('browser-live-quality', { sessionId, level }),
+    // 画质/帧率控制（常开协作方案 2026-11-28）：透传整个 control 对象（{quality,fps}
+    // 双旋钮或 {level} legacy 回退），send 即忘
+    qualityControl: (payload) => ipcRenderer.send('browser-live-quality-control', payload),
     // 协作键盘捕获（§7.1）：overlay 聚焦时屏蔽菜单加速键（Cmd+W/Q 等留给远端）
     setCollabKeys: (active) => ipcRenderer.send('browser-live-collab-keys', { active }),
     restore: () => ipcRenderer.send('browser-live-restore'),
@@ -237,6 +241,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onInputRelay: (callback) => onIpc('browser-live-input-relay', callback),
     // CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer 发 browser_live_quality WS 帧
     onQualityRelay: (callback) => onIpc('browser-live-quality-relay', callback),
+    // CLOUD 画质/帧率控制下行（常开协作方案 2026-11-28）：主进程 → 主窗 renderer 发
+    // browser_live_quality WS 帧（data 为完整 control 对象）
+    onQualityControlRelay: (callback) => onIpc('browser-live-quality-control-relay', callback),
     // 按需推流（方案 2026-11-28 §6.3/§6.4）：直播 Tab 观看边沿上报（主窗）；hub 聚合
     //（Tab OR PiP）翻转后经 onWatchRelay 转请本 renderer 发 browser_live_watch WS 帧
     watchSet: (sessionId, watch) => ipcRenderer.send('browser-live-watch-set', { sessionId, watch }),

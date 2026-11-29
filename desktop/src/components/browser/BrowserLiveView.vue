@@ -7,26 +7,55 @@
       <!-- 「Agent 执行中」徽标（决策记录：做，非阻断纯提示）：Agent 的命令可能与用户输入交织 -->
       <span v-if="viewMode === 'live' && agentRunning" class="agent-badge" title="Agent 的命令可能与你的输入交织">Agent 执行中</span>
       <span class="header-actions" :class="{ 'no-drag': variant === 'pip' }">
-        <el-tooltip
+        <!-- 显示设置（常开协作方案 2026-11-28）：画质/帧率两旋钮手动档。画质与采集端
+             能力无关（legacy {level} 也支持三档）；帧率旋钮仅在 sidecar manualQuality
+             能力（新 sidecar + 新壳通道）下可用。仅 Tab 形态提供（PiP 只读观看）。 -->
+        <el-popover
           v-if="variant === 'tab' && viewMode === 'live' && state?.isLive"
-          :content="collabTooltip"
-          placement="bottom"
+          placement="bottom-end"
+          :width="216"
+          trigger="click"
           :show-after="150"
         >
-          <!-- 外层 span：禁用按钮不触发鼠标事件，tooltip 挂在包裹层才能展示升级提示 -->
-          <span class="icon-btn-wrap">
-            <button
-              class="icon-btn"
-              :class="{ 'collab-on': collabActive }"
-              type="button"
-              :aria-label="collabActive ? '退出协作操作' : '开启协作操作'"
-              :disabled="!canCollab || inputUnsupportedSession"
-              @click="toggleCollab"
-            >
-              <el-icon><Pointer /></el-icon>
-            </button>
-          </span>
-        </el-tooltip>
+          <template #reference>
+            <el-tooltip content="显示设置（画质与帧率）" placement="bottom" :show-after="150">
+              <button class="icon-btn" type="button" aria-label="显示设置（画质与帧率）">
+                <el-icon><Setting /></el-icon>
+              </button>
+            </el-tooltip>
+          </template>
+          <div class="display-prefs">
+            <div class="pref-row">
+              <span class="pref-label">画质</span>
+              <el-segmented
+                :model-value="prefs.quality"
+                :options="QUALITY_OPTIONS"
+                size="small"
+                aria-label="画质档位"
+                @change="(v: number) => onQualityChange(v as 0 | 1 | 2)"
+              />
+            </div>
+            <div class="pref-row">
+              <span class="pref-label">帧率</span>
+              <el-tooltip
+                :content="manualQualityAvailable ? '' : '采集端升级后支持帧率调节'"
+                placement="top"
+                :show-after="150"
+                :disabled="manualQualityAvailable"
+              >
+                <el-segmented
+                  :model-value="prefs.fps"
+                  :options="FPS_OPTIONS"
+                  size="small"
+                  :disabled="!manualQualityAvailable"
+                  aria-label="帧率档位（帧每秒）"
+                  @change="(v: number) => onFpsChange(v as 4 | 8 | 12)"
+                />
+              </el-tooltip>
+            </div>
+            <p class="pref-hint">{{ manualQualityAvailable ? '按你的网速选择，立即生效' : '画质档对旧版采集端以兼容档位生效' }}</p>
+          </div>
+        </el-popover>
         <el-popconfirm
           v-if="viewMode === 'live' && state?.isLive"
           title="停止浏览器？Agent 后续的浏览器操作将失败。"
@@ -80,10 +109,12 @@
           ref="canvasRef"
           class="live-canvas"
         ></canvas>
-        <!-- 协作交互层（方案 2026-11-27 §7.1）：pointer 捕获（setPointerCapture 保证出界
-             pointerup 仍回本层）+ 键盘 IME + 全量 preventDefault；PiP 形态永远只读 -->
+        <!-- 协作交互层（常开协作方案 2026-11-28，源于 2026-11-27 §7.1）：直播 Tab 常开——
+             pointer 捕获（setPointerCapture 保证出界 pointerup 仍回本层）+ 键盘 IME +
+             全量 preventDefault；键盘模式=焦点（点画布=远端键盘，点聊天框=本地键盘）。
+             PiP 形态与回放永远只读 -->
         <div
-          v-if="collabActive"
+          v-if="inputOverlayActive"
           ref="overlayRef"
           class="input-overlay"
           tabindex="0"
@@ -105,8 +136,10 @@
           @blur="onOverlayBlur"
         ></div>
         <!-- ghost cursor：帧率低时维持「跟手」感，真实光标隐藏（§7.1）；P1 rAF 插值平滑（§16.1） -->
-        <div v-if="collabActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
-        <div v-if="frameStale && (collabActive || (variant === 'tab' && state?.isLive))" class="frame-stale-hint">画面延迟较高</div>
+        <div v-if="inputOverlayActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
+        <!-- 只读降级提示（承接原协作按钮 tooltip 语义）：直播中但采集端不支持输入注入 -->
+        <div v-if="readonlyHint" class="frame-stale-hint">{{ readonlyHint }}</div>
+        <div v-if="frameStale && variant === 'tab' && viewMode === 'live' && state?.isLive" class="frame-stale-hint">画面延迟较高</div>
         <!-- 触摸反馈（§16.2）：touchStart 涟漪——远端画面有延迟，本地需要即时确认 -->
         <div
           v-if="ripple"
@@ -116,14 +149,14 @@
         ></div>
         <!-- 软键盘 trap（§16.2）：coarse pointer 无物理键盘，⌨ 唤起隐藏哨兵输入框承接 IME -->
         <button
-          v-if="collabActive && isTouchDevice"
+          v-if="inputOverlayActive && isTouchDevice"
           class="soft-kbd-btn"
           type="button"
           aria-label="弹出软键盘"
           @click="focusSoftKeyboard"
         >⌨</button>
         <input
-          v-if="collabActive && isTouchDevice"
+          v-if="inputOverlayActive && isTouchDevice"
           ref="softInputRef"
           class="soft-input"
           type="text"
@@ -180,11 +213,13 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { Back, Close, CopyDocument, Pointer, VideoPause } from '@element-plus/icons-vue'
+import { Back, Close, CopyDocument, Setting, VideoPause } from '@element-plus/icons-vue'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
-import { BrowserInputSender, QualityReporter, TouchSlotAllocator, buildModifiers, detectMacPlatform, softBeforeInputEvents, translateKeyEvent } from '../../utils/browserLiveInput'
+import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, softBeforeInputEvents, translateKeyEvent } from '../../utils/browserLiveInput'
+import { FPS_OPTIONS, QUALITY_OPTIONS, loadDisplayPrefs, qualityControlOf, saveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
+import type { BrowserLiveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
 import type { BrowserInputEvent, BrowserTouchPoint } from '@mao/contracts'
 import BrowserLiveReplay from './BrowserLiveReplay.vue'
 
@@ -324,10 +359,12 @@ function consumeReplayBrowse() {
 }
 watch(() => store.replayBrowse.seq, consumeReplayBrowse)
 
-// ---------- 协作操作交互层（技术方案 2026-11-27 §7.1） ----------
-// 只在 Tab 形态启用（P-1 后 PiP 永远只读）；开关不记住状态：每次显式开启、退出即失效。
+// ---------- 协作操作交互层（常开协作方案 2026-11-28，源于 2026-11-27 §7.1） ----------
+// 只在 Tab 形态启用（P-1 后 PiP 永远只读）；协作常开：满足能力条件即挂 overlay 并激活
+// 输入转发，开关已删。KeepAlive 停用期间 DOM 摘除（不派发 blur 也不卸载），tabDeactivated
+// 参与条件让转发随激活态启停（评审 P1-2 同语义）。
 const isMac = detectMacPlatform()
-const collabActive = ref(false)
+const tabDeactivated = ref(false)
 const overlayRef = ref<HTMLDivElement | null>(null)
 const ghostPos = ref<{ x: number; y: number } | null>(null)
 const frameStale = ref(false)
@@ -337,14 +374,12 @@ let composing = false
 let staleTimer: ReturnType<typeof setInterval> | null = null
 
 // ---------- P1/P2 扩展态（方案 §16） ----------
-/** 触屏设备（coarse pointer）：协作走触摸语义 + 软键盘 trap + 画质起步 L1（弱网不过载） */
+/** 触屏设备（coarse pointer）：协作走触摸语义 + 软键盘 trap */
 const isTouchDevice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 /** 触点槽位分配（§16.2）：浏览器 pointerId 大且不稳定，重映射为 [1,5] 最小空闲槽 */
 const touchAllocator = new TouchSlotAllocator()
 /** pointerId → 远端触点：touchMove 全量快照 / touchEnd 被释放触点的依据 */
 const activeTouches = new Map<number, BrowserTouchPoint>()
-/** 画质自适应上报器（§16.1）：与帧延迟提示共用 1s 心跳 */
-let qualityReporter: QualityReporter | null = null
 // 软键盘 trap（§16.2）：哨兵输入框（真实文本全被 preventDefault 拦下，value 恒为哨兵）
 const softInputRef = ref<HTMLInputElement | null>(null)
 /** 触摸涟漪（§16.2）：touchStart 即时确认（远端画面有延迟） */
@@ -357,49 +392,49 @@ let ghostRaf: number | null = null
 const agentRunning = computed(() =>
   numericSessionId.value != null && sessionStore.getSessionPhase(String(numericSessionId.value)) === 'RUNNING'
 )
-const canCollab = computed(() =>
-  props.variant === 'tab'
-  && viewMode.value === 'live'
-  && state.value?.isLive === true
-  && state.value?.startedControl === true
-)
 const inputUnsupportedSession = computed(() =>
   numericSessionId.value != null && store.inputUnsupported[String(numericSessionId.value)] === true
 )
-const collabTooltip = computed(() => {
-  if (inputUnsupportedSession.value) return '采集端版本过旧，暂不支持协作操作'
+/** 协作常开条件（Tab 形态）：live + startedControl + 未降级，且未被 KeepAlive 停用。 */
+const inputOverlayActive = computed(() =>
+  props.variant === 'tab'
+  && !tabDeactivated.value
+  && viewMode.value === 'live'
+  && state.value?.isLive === true
+  && state.value?.startedControl === true
+  && !inputUnsupportedSession.value
+)
+/** sidecar 双旋钮能力（manualQuality 能力端 = 新 sidecar；Electron 旧壳不会回填该标记，
+ *  帧率旋钮随之禁用——发布倾斜防护由通道可用性 + 快照回填天然覆盖） */
+const manualQualityAvailable = computed(() => state.value?.manualQuality === true)
+/** 只读降级提示（承接原协作按钮 tooltip 语义）：直播中但交互层不可用 */
+const readonlyHint = computed(() => {
+  if (props.variant !== 'tab' || viewMode.value !== 'live' || state.value?.isLive !== true) return ''
+  if (inputUnsupportedSession.value) return '采集端版本过旧，暂不支持操作'
   if (state.value?.startedControl !== true) return '采集端升级后支持操作'
-  return collabActive.value ? '退出协作操作（Esc）' : '开启协作操作（画面有延迟）'
+  return ''
 })
 const ghostStyle = computed(() => (ghostPos.value
   ? { left: `${ghostPos.value.x - 5}px`, top: `${ghostPos.value.y - 5}px` }
   : {}))
 
-function toggleCollab() {
-  if (collabActive.value) exitCollab()
-  else enterCollab()
-}
-
-function enterCollab() {
-  if (!canCollab.value || inputUnsupportedSession.value) return
-  sender?.stop()
+/** 激活输入转发：sender 绑定创建时的 sid（会话切换必须重建，评审 P1-1 同语义）。 */
+function setupInputSender() {
+  if (sender != null) return
   const sid = numericSessionId.value
   sender = new BrowserInputSender((batch) => store.inputBrowser(sid, batch))
   sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
-  // 画质自适应（§16.1）：触屏起步 L1（把操作活跃提帧率从 10fps 压回 4fps），帧龄驱动升降档
-  qualityReporter = new QualityReporter((level) => store.sendQuality(level, sid), { minLevel: isTouchDevice ? 1 : 0 })
-  qualityReporter.start()
-  collabActive.value = true
-  void nextTick(() => overlayRef.value?.focus())
 }
 
-function exitCollab() {
-  if (!collabActive.value) return
-  collabActive.value = false
+/** 停止转发的全路径收敛点：冲刷残留 + 全量 keyUp/touch 释放（防远端卡键，R6）。 */
+function teardownInputSender() {
+  if (sender == null) {
+    setCollabKeys(false)
+    return
+  }
   releaseTouches()
-  sender?.stop() // 冲刷残留 + 全量 keyUp 释放（停止转发的全路径都要防远端卡键，R6）
+  sender.stop() // 冲刷残留 + 全量 keyUp 释放（停止转发的全路径都要防远端卡键，R6）
   sender = null
-  qualityReporter = null
   ghostPos.value = null
   frameStale.value = false
   composing = false // 软键盘 v-if 摘除可能等不到 compositionend（评审 P1-1）：复位防 IME 状态卡死
@@ -407,6 +442,21 @@ function exitCollab() {
   if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null; ripple.value = null }
   setCollabKeys(false)
 }
+
+// 常开协作生命周期：能力条件翻转驱动创建/销毁（直播结束 / 切回放 / 降级 / 停用都收敛到
+// inputOverlayActive 翻转——原显式开关的 7 条失效路径等价覆盖）。immediate：刷新/
+// 重挂载落在直播中时（条件初始即真）也要建 sender，否则 overlay 捕获事件全被吞
+watch(inputOverlayActive, (active) => {
+  if (active) setupInputSender()
+  else teardownInputSender()
+}, { immediate: true })
+// 会话切换：画布跟随 activeSessionId 每帧漂移，sender 绑定旧 sid 必须重建（评审 P1-1）；
+// 两会话都满足条件时 computed 不翻转，这里显式换绑。
+watch(numericSessionId, () => {
+  if (!inputOverlayActive.value) return
+  teardownInputSender()
+  setupInputSender()
+})
 
 /** 触摸全量释放（停止转发全路径）：空数组 touchEnd + 槽位/登记复位。 */
 function releaseTouches() {
@@ -645,10 +695,10 @@ function onSoftCompositionEnd(e: CompositionEvent) {
 function onOverlayKeyDown(e: KeyboardEvent) {
   if (!sender) return
   e.preventDefault()
-  // IME 合成期的 Esc 是「取消候选/合成」的标准操作（审计问题 18）：判定须先于协作
-  // 逃逸口，否则拼音用户清空候选串会整段退出协作、丢掉合成内容
+  // IME 合成期的 Esc 是「取消候选/合成」的标准操作（审计问题 18）：合成期一律不转发
   if (composing || e.isComposing) return
-  if (e.key === 'Escape') { exitCollab(); return } // Esc = 退出协作（键盘逃逸口）
+  // Esc 转发给远端（常开协作方案 2026-11-28 拍板）：真浏览器语义，远端页面可收 Esc；
+  // 本地键盘通过焦点自然归还（点聊天框即回本地），不再有「退出协作」逃逸口
   const k = translateKeyEvent(e.key, e.code, e.keyCode, isMac)
   const ev: BrowserInputEvent = { type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode }
   const mods = modsOf(e)
@@ -696,7 +746,7 @@ function onOverlayBlur() {
 }
 
 function onVisibilityChange() {
-  if (document.hidden && collabActive.value) {
+  if (document.hidden && inputOverlayActive.value) {
     setCollabKeys(false)
     releaseTouches()
     sender?.releaseAllMouse()
@@ -704,47 +754,28 @@ function onVisibilityChange() {
   }
 }
 
-// 协作失效路径：直播结束 / 切回放 / 切会话 / 采集端不支持（sender 绑定创建时的 sid，
-// 画布却跟随 activeSessionId 每帧漂移——不退出会把输入注入到「用户正在看的另一场直播」，
-// 评审 P1-1）。unsupported 置位也退出（审计问题 25）：旧 sidecar 下 overlay 继续捕获
-// 输入只会全部被吞，只有 Esc 能逃——入口禁用不是运行态
-watch(
-  () => [
-    state.value?.isLive,
-    viewMode.value,
-    numericSessionId.value,
-    numericSessionId.value != null && store.inputUnsupported[String(numericSessionId.value)] === true,
-  ] as const,
-  ([isLive, mode, , unsupported], prev) => {
-    if (!collabActive.value) return
-    if (isLive !== true || mode !== 'live' || prev[2] !== numericSessionId.value || unsupported === true) exitCollab()
-  },
-)
-
-// 帧到达：刷新映射元数据（meta 帧级缺失沿用上一个，降级 fallback 用当前 JPEG 尺寸）；
-// 同时通知画质上报器中断拥塞连续计（断流 ≠ 拥塞：焦点切换 / 窗口隐藏也停帧，评审 P2-6）
+// 帧到达：刷新映射元数据（meta 帧级缺失沿用上一个，降级 fallback 用当前 JPEG 尺寸）
 watch(() => state.value?.frame, () => {
   if (sender) sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
-  qualityReporter?.noteFrame()
 })
 
-// 帧延迟提示（§7.1）+ 画质自适应心跳（§16.1）：协作开启或直播观看中每秒评估帧龄。
-// 非协作观看同样提示（审计问题 34）：安卓后台回前台 WS 半开时画面静默冻结、无任何
-// 提示——「假直播」比黑屏更误导。协作阈值 1.5s（跟手反馈敏感），纯观看放宽到 3s
-watch([collabActive, () => state.value?.isLive], ([active, isLive]) => {
-  if (active || isLive === true) {
+// 帧延迟提示（§7.1）：直播观看中每秒评估帧龄（审计问题 34：安卓后台回前台 WS 半开时
+// 画面静默冻结、无任何提示——「假直播」比黑屏更误导）。常开协作后统一 1.5s 阈值
+//（跟手反馈敏感；最低帧率档 4fps 的正常间隔 250ms 远低于此，只有真断流才触发）
+//（immediate：刷新落在直播中时心跳也要起，否则半开断流永不提示——审计 34 同因）
+watch(() => state.value?.isLive, (isLive) => {
+  if (isLive === true) {
     if (staleTimer != null) return
     staleTimer = setInterval(() => {
       const frameAge = Date.now() - (state.value?.lastFrameAt ?? 0)
-      frameStale.value = frameAge > (collabActive.value ? 1500 : 3000)
-      if (collabActive.value) qualityReporter?.tick(frameAge)
+      frameStale.value = frameAge > 1500
     }, 1000)
   } else if (staleTimer != null) {
     clearInterval(staleTimer)
     staleTimer = null
     frameStale.value = false
   }
-})
+}, { immediate: true })
 
 function onStop() {
   store.stopBrowser(numericSessionId.value)
@@ -777,21 +808,51 @@ watch(() => store.activeSessionId, (sid) => {
   if (tabActivated) declareTabWatch(sid ?? null)
 })
 
+// ---------- 显示偏好（常开协作方案 2026-11-28）：画质/帧率手动档上报 ----------
+// 应用时机：Tab 激活且在播（含 KeepAlive 重激活）、会话切换、新一场开播（sidecar 参数
+// 随进程复位需重报）、用户改档。幂等重报被后端 1/s+burst5 限速容忍，载荷由采集端能力
+// 决定形态（manualQuality → {quality,fps}；否则 legacy {level}）。
+const prefs = ref<BrowserLiveDisplayPrefs>(loadDisplayPrefs())
+function applyDisplayPrefs() {
+  if (props.variant !== 'tab') return // PiP 只读观看，不是画质控制面（Tab 是唯一上报入口）
+  const sid = numericSessionId.value
+  if (sid == null) return
+  if (viewMode.value !== 'live' || state.value?.isLive !== true) return
+  store.sendQuality(qualityControlOf(prefs.value, manualQualityAvailable.value), sid)
+}
+function onQualityChange(quality: 0 | 1 | 2) {
+  prefs.value = { ...prefs.value, quality }
+  saveDisplayPrefs(prefs.value)
+  applyDisplayPrefs()
+}
+function onFpsChange(fps: 4 | 8 | 12) {
+  prefs.value = { ...prefs.value, fps }
+  saveDisplayPrefs(prefs.value)
+  applyDisplayPrefs()
+}
+// 新一场开播（含订阅重放 started 后 isLive 翻转）：sidecar 采集参数随进程/场次复位，重报偏好
+//（immediate：刷新落在直播中时首报一次，否则新会话一直停在 sidecar 默认档）
+watch([() => state.value?.isLive, numericSessionId], ([isLive]) => {
+  if (isLive === true) applyDisplayPrefs()
+}, { immediate: true })
+
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 // KeepAlive 停用（程序化切走 center Tab）：DOM 摘除不派发 blur、也不触发卸载——
-// 必须显式退出协作，否则菜单加速键屏蔽粘滞 + 远端卡键（评审 P1-2）
+// tabDeactivated 翻转让 inputOverlayActive 归 false，转发随激活态启停（评审 P1-2 同语义）
 onDeactivated(() => {
   tabActivated = false
   declareTabWatch(null)
-  exitCollab()
+  tabDeactivated.value = true
 })
 
 onActivated(() => {
   tabActivated = true
+  tabDeactivated.value = false
   declareTabWatch(store.activeSessionId ?? null)
+  applyDisplayPrefs()
   // 停用期间帧已推进：补画当前帧（与 exitReplay 的补画同因——canvas 随 viewMode 重挂）
   void nextTick(() => drawFrame(state.value?.frame))
 })
@@ -799,13 +860,13 @@ onActivated(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   declareTabWatch(null) // 组件卸载（LRU 逐出/页面刷新）也是观看结束边沿
-  exitCollab() // 组件卸载也是停止转发路径：冲刷 + 全量释放
+  teardownInputSender() // 组件卸载也是停止转发路径：冲刷 + 全量释放
   if (staleTimer != null) {
     clearInterval(staleTimer)
     staleTimer = null
   }
   if (ghostRaf != null) { cancelAnimationFrame(ghostRaf); ghostRaf = null }
-  if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null }
+  if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null; ripple.value = null }
   pendingImage = null
 })
 </script>
@@ -877,9 +938,6 @@ onBeforeUnmount(() => {
   gap: 4px;
   flex: none;
 }
-.icon-btn-wrap {
-  display: inline-flex;
-}
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -901,9 +959,28 @@ onBeforeUnmount(() => {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.icon-btn.collab-on {
-  background: #2c2c36;
-  color: #4da3ff;
+/* 显示设置弹层（常开协作方案 2026-11-28）：两行档位 + 能力提示 */
+.display-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pref-label {
+  font-size: 12px;
+  color: #a8a8b8;
+  flex-shrink: 0;
+}
+.pref-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #6e6e80;
 }
 .live-body {
   position: relative;

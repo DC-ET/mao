@@ -23,7 +23,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSyn
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
 import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
-import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, frameIntervalFor, validQualityLevel } from './browser-live-input.mjs';
+import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, resolveQualityParams } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
 import { createWatchSlot, createSseConsumerBridge } from './browser-live-watch.mjs';
 
@@ -52,7 +52,6 @@ const LIVE_JSON = path.join(LIVE_DIR, 'live.json');
 const MAX_LIFETIME_MS = 2 * 60 * 60 * 1000;   // 硬上限：2h 自杀
 const CONNECT_WAIT_MS = 10 * 60 * 1000;       // 从未连上任何 CDP 端口的最长等待
 const DEAD_PROBES = 3;                        // CDP 连续判死探测次数（1s 间隔）
-const PAGE_MIN_INTERVAL_MS = 250;             // 按页限速 ≈4fps
 const MAX_FRAME_B64 = 683_000;                // ≈512KB 二进制，超限丢弃（仍 ack）
 
 for (const d of [LIVE_DIR, CDP_DIR, path.join(LIVE_DIR, 'logs')]) mkdirSync(d, { recursive: true });
@@ -145,8 +144,9 @@ let recorderStarted = false;
 function ensureStartedEmitted(cliSession, pageUrl, width, height) {
   if (startedEmitted) return;
   startedEmitted = true;
-  // control: true（D6 能力协商）：声明本 sidecar 支持协作输入注入；旧客户端收到多余字段自然忽略
-  lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true } };
+  // control: true（D6 能力协商）：声明本 sidecar 支持协作输入注入；manualQuality: true：声明
+  // 支持「画质+帧率」双旋钮手动档（常开协作方案 2026-11-28）。旧客户端收到多余字段自然忽略
+  lastStartedEvt = { type: 'browser_live_started', data: { width, height, pageUrl, cliSession, control: true, manualQuality: true } };
   emit(lastStartedEvt);
 }
 
@@ -274,11 +274,10 @@ function handleCdpEvent(cliSession, msg) {
     const now = Date.now();
     // 最近出帧页：协作输入的回退路由目标（§5.2）
     lastActiveFrame = { cliSession, targetId };
-    // 定向提帧率（§5.3 × §16.1 档位）：只提输入路由命中的页（page.lastInputAt 在注入处置位），
-    // 其余页维持基础限速——后端限速按会话不分页，全员提率在多页并发下必超预算；
-    // 档位（qualityLevel）由客户端 browser_live_quality 反馈驱动（§16.1）
-    const interval = frameIntervalFor(page, qualityLevel, now) ?? PAGE_MIN_INTERVAL_MS;
-    if (now - page.lastSent < interval) return;
+    // 帧节流（常开协作方案 2026-11-28）：严格锁定为用户所选「画质+帧率」档的 intervalMs，
+    // 输入活跃不再提帧（定向提帧率 §5.3 已随方案删除）。
+    // 档位（qualityParams）由客户端 browser_live_quality / POST /quality 驱动
+    if (now - page.lastSent < qualityParams.intervalMs) return;
     page.lastSent = now;
     // metadata 子集随帧下发（§4 BrowserFrameMeta）：协作坐标映射依据。CDP metadata 是
     // 可选字段且 deviceWidth/Height 可为 0（隐藏/最小化页面）——无效时不带 meta，
@@ -431,8 +430,12 @@ function syncAllScreencasts() {
   // 放在循环后：取选举终值（循环内的 current() 同样可能完成迟滞切换）
   lastSyncedFocus = focus.current();
 }
-/** 协作画质档位（§16.1）：客户端 browser_live_quality 反馈驱动，0 = P0 默认参数 */
-let qualityLevel = 0;
+/**
+ * 画质/帧率参数（常开协作方案 2026-11-28）：客户端 browser_live_quality / POST /quality
+ * 驱动，默认高清 4fps（= legacy level 0）。挂起（零观看）期间只更新本状态，
+ * 恢复采集时 syncScreencast 按新参数 startScreencast——无需额外同步（§12.9 同语义）。
+ */
+let qualityParams = resolveQualityParams({ level: 0 });
 
 function syncScreencast(cliSession, entry, targetId) {
   const page = entry.pages.get(targetId);
@@ -440,9 +443,8 @@ function syncScreencast(cliSession, entry, targetId) {
   const want = consumers > 0 && focus.current() === focusKey(cliSession, targetId);
   if (want && !page.castOn) {
     page.castOn = true;
-    const q = QUALITY_LEVELS[qualityLevel];
     cdpCall(entry, 'Page.startScreencast',
-      { format: 'jpeg', quality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight }, page.sessionId);
+      { format: 'jpeg', quality: qualityParams.jpegQuality, maxWidth: qualityParams.maxWidth, maxHeight: qualityParams.maxHeight }, page.sessionId);
   } else if (!want && page.castOn) {
     page.castOn = false;
     cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
@@ -450,25 +452,26 @@ function syncScreencast(cliSession, entry, targetId) {
 }
 
 /**
- * 协作画质切档（方案 §16.1）：客户端按帧龄驱动三档反馈（fire-and-forget 控制帧）。
- * 换档 = 换 JPEG 质量 / 分辨率（重发 startScreencast 生效）+ 帧节流间隔（emitFrame 处
- * 按帧查表）。同档 / 非法档静默；低频事件，无回执无重试。
+ * 画质/帧率切换（常开协作方案 2026-11-28）：载荷双形态（`{quality,fps}` 新形态 /
+ * `{level}` legacy），resolveQualityParams 解析。非法整包静默丢弃；同参数幂等。
+ * 换档 = 换 JPEG 质量/分辨率（重发 startScreencast 生效）+ 帧节流间隔（emitFrame 处直读）。
  */
 function applyQuality(data) {
-  const level = validQualityLevel(data);
-  if (level == null || level === qualityLevel) return;
-  qualityLevel = level;
-  log(`quality level -> ${level}`);
+  const params = resolveQualityParams(data);
+  if (params == null
+    || (params.jpegQuality === qualityParams.jpegQuality && params.intervalMs === qualityParams.intervalMs
+      && params.maxWidth === qualityParams.maxWidth)) return;
+  qualityParams = params;
+  log(`quality -> q${params.jpegQuality} ${params.maxWidth}x${params.maxHeight} ${Math.round(1000 / params.intervalMs)}fps`);
   // 对已在推流的页重发采集参数（stop+start 双保险，避免 startScreencast 对活跃流被忽略）
   for (const [cliSession, entry] of browsers) {
     if (!entry.alive) continue;
     for (const targetId of entry.pages.keys()) {
       const page = entry.pages.get(targetId);
       if (!page?.castOn) continue;
-      const q = QUALITY_LEVELS[level];
       cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
       cdpCall(entry, 'Page.startScreencast',
-        { format: 'jpeg', quality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight }, page.sessionId);
+        { format: 'jpeg', quality: params.jpegQuality, maxWidth: params.maxWidth, maxHeight: params.maxHeight }, page.sessionId);
     }
   }
 }

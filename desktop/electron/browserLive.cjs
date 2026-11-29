@@ -70,6 +70,9 @@ function createBrowserLiveRuntime({
         source: 'cloud', live: null, sseReq: null, reconnectTimer: null, liveFileTimer: null,
         reconnectTries: 0, isLive: false, pageUrl: '', width: 0, height: 0,
         cliSession: 'default', stoppedReason: null, lastSeq: 0, startedControl: false, buf: '',
+        // sidecar 支持「画质+帧率」双旋钮手动档（常开协作方案 2026-11-28，与 startedControl
+        // 同范式 D6）：快照下发，renderer 据此决定 quality 载荷形态（control / legacy level）
+        manualQuality: false,
         // LOCAL 旧 sidecar 无 /input 的降级标记（审计问题 35）：随快照下发——renderer
         // 刷新后 inputUnsupported 丢失会让已禁用的协作按钮复活、再弹一次同样的警告
         inputUnsupported: false,
@@ -93,7 +96,7 @@ function createBrowserLiveRuntime({
       result.sessions[sessionId] = {
         isLive: s.isLive, pageUrl: s.pageUrl, width: s.width, height: s.height,
         cliSession: s.cliSession, stoppedReason: s.stoppedReason, lastSeq: s.lastSeq,
-        source: s.source, startedControl: s.startedControl, inputUnsupported: s.inputUnsupported,
+        source: s.source, startedControl: s.startedControl, manualQuality: s.manualQuality, inputUnsupported: s.inputUnsupported,
         // 聚合观看态随快照下发（§12.4 R4）：主窗 renderer 刷新后据此重放 CLOUD watch 声明
         //（PiP-only 场景 Tab 未挂载，重载后的 renderer 只有从快照才能知道 hub 聚合态）
         watching: s.watching,
@@ -220,8 +223,10 @@ function createBrowserLiveRuntime({
       // 下发，否则刷新后「协作操作」入口消失到下一场（评审 P2-1）
       if (evt.data?.replay === true) {
         if (typeof evt.data?.control === 'boolean') state.startedControl = evt.data.control
+        if (typeof evt.data?.manualQuality === 'boolean') state.manualQuality = evt.data.manualQuality
       } else {
         state.startedControl = evt.data?.control === true
+        state.manualQuality = evt.data?.manualQuality === true
         state.inputUnsupported = false // 新 sidecar 恒新（审计问题 35）：降级标记不再成立
       }
       if (state.cleanupTimer) { clearTimeout(state.cleanupTimer); state.cleanupTimer = null }
@@ -470,25 +475,6 @@ function createBrowserLiveRuntime({
       req.on('timeout', () => { req.destroy(); resolve('ok') })
       req.end(body)
     })
-  }
-
-  /**
-   * 协作画质反馈（技术方案 §16.1）：POST sidecar /quality（fire-and-forget，回执无关紧要——
-   * 档位是低频状态信号，丢了等下一帧上报即可）。
-   */
-  function postQuality(state, level) {
-    if (!state.live) return
-    const body = JSON.stringify({ level })
-    const req = http.request({
-      host: '127.0.0.1', port: state.live.httpPort,
-      path: `/quality?token=${encodeURIComponent(state.live.token)}`,
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      timeout: 3000,
-    }, (res) => res.resume())
-    req.on('error', () => { /* sidecar 已退出：档位随进程消失，无需重试 */ })
-    // 半死 sidecar（进程在、事件循环阻塞）会让请求无限挂起（评审 P2-2）：超时即销毁
-    req.on('timeout', () => { req.destroy() })
-    req.end(body)
   }
 
   // ---------- 按需推流（方案 2026-11-28 §3/§4.4）：观看聚合与 POST /watch ----------
@@ -779,16 +765,41 @@ function createBrowserLiveRuntime({
   }
 
   /**
-   * 协作画质反馈（技术方案 §16.1）：LOCAL 直 POST sidecar /quality；CLOUD 转请主窗
-   * renderer 发 WS 帧（与 input 同范式）。低频控制帧，无回执语义。
+   * 画质/帧率控制（常开协作方案 2026-11-28）：LOCAL 直 POST sidecar /quality；
+   * CLOUD 转请主窗 renderer 发 WS 帧（与 input 同范式）。低频控制帧，无回执语义。
+   * 双通道并存（发布倾斜防护）：legacy 通道载荷恒为 {level}（旧 renderer + 新 hub 的
+   * 线上形态，不得改形——旧 renderer 的 relay 处理读 payload.level）；control 通道透传
+   * 整个 control 对象（{quality,fps} 或 {level}，由 renderer 按 sidecar 能力决定）。
    */
-  function sendQuality(sessionId, level) {
+  function postQuality(state, body) {
+    if (!state.live) return
+    const payload = JSON.stringify(body)
+    const req = http.request({
+      host: '127.0.0.1', port: state.live.httpPort,
+      path: `/quality?token=${encodeURIComponent(state.live.token)}`,
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      timeout: 3000,
+    }, (res) => res.resume())
+    req.on('error', () => { /* sidecar 已退出：档位随进程消失，无需重试 */ })
+    // 半死 sidecar（进程在、事件循环阻塞）会让请求无限挂起（评审 P2-2）：超时即销毁
+    req.on('timeout', () => { req.destroy() })
+    req.end(payload)
+  }
+  function sendQualityLegacy(sessionId, level) {
     const state = sessions.get(Number(sessionId))
     if (state && state.source === 'local') {
-      postQuality(state, level)
+      postQuality(state, { level })
       return
     }
     sendToMainWindow('browser-live-quality-relay', { sessionId: Number(sessionId), level })
+  }
+  function sendQualityControl(sessionId, data) {
+    const state = sessions.get(Number(sessionId))
+    if (state && state.source === 'local') {
+      postQuality(state, data)
+      return
+    }
+    sendToMainWindow('browser-live-quality-control-relay', { sessionId: Number(sessionId), data })
   }
 
   /** 收起画中画（仅停止观看）：只隐藏窗口，不停浏览器、不断帧流，Agent 继续执行。 */
@@ -841,10 +852,18 @@ function createBrowserLiveRuntime({
       if (payload?.sessionId != null) return inputBrowser(Number(payload.sessionId), payload.payload)
       return Promise.resolve('ok')
     })
-    // 协作画质反馈（§16.1）：低频控制帧，send 即忘
+    // 协作画质反馈（§16.1 legacy 通道）：低频控制帧，send 即忘。载荷恒为 {level}
+    //（旧 renderer 的线上形态，新 renderer 在 qualityControl 通道可用时不再走此路）
     ipcMain.on('browser-live-quality', (_e, payload) => {
       if (payload?.sessionId != null && Number.isInteger(payload?.level)) {
-        sendQuality(Number(payload.sessionId), payload.level)
+        sendQualityLegacy(Number(payload.sessionId), payload.level)
+      }
+    })
+    // 画质/帧率控制（常开协作方案 2026-11-28）：透传整个 control 对象
+    //（{quality,fps} 双旋钮或 {level} legacy 回退，由 renderer 按 sidecar 能力决定）
+    ipcMain.on('browser-live-quality-control', (_e, payload) => {
+      if (payload?.sessionId != null && payload?.data && typeof payload.data === 'object') {
+        sendQualityControl(Number(payload.sessionId), payload.data)
       }
     })
     // 按需推流（方案 §6.3.1）：主窗直播 Tab 观看边沿上报，hub 聚合（Tab OR PiP）后分流
@@ -898,7 +917,7 @@ function createBrowserLiveRuntime({
   }
 
   return {
-    attachLocalSession, relayRendererEvent, stopBrowser, inputBrowser, sendQuality, sessionEnded, hidePip, registerIpc, shutdown, snapshot,
+    attachLocalSession, relayRendererEvent, stopBrowser, inputBrowser, sendQualityLegacy, sendQualityControl, sessionEnded, hidePip, registerIpc, shutdown, snapshot,
     replayList, replayListAll, replayTimeline, replayFrame,
     setTabWatch, onPipVisibility,
   }

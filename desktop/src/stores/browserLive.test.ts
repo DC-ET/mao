@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBrowserLiveStore } from './browserLive'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserInputBatch, ReplaySummary } from '@mao/contracts'
+import type { BrowserInputBatch, BrowserQualityControl, ReplaySummary } from '@mao/contracts'
 
 vi.mock('../composables/browserReplayProvider', () => ({ createBrowserReplayProvider: vi.fn() }))
 
@@ -204,10 +204,11 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
 
   const META = { targetId: 'T1', deviceWidth: 1280, deviceHeight: 720, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, offsetLeft: 0, offsetTop: 0 }
 
-  it('ingest：started.control → startedControl；帧 meta / lastFrameAt；帧级 meta 缺失沿用上一个', () => {
+  it('ingest：started.control → startedControl（manualQuality 同范式）；帧 meta / lastFrameAt；帧级 meta 缺失沿用上一个', () => {
     const store = useBrowserLiveStore()
-    store.ingest({ sessionId: 11, type: 'browser_live_started', data: { width: 1280, height: 720, control: true } })
+    store.ingest({ sessionId: 11, type: 'browser_live_started', data: { width: 1280, height: 720, control: true, manualQuality: true } })
     expect(store.sessions['11'].startedControl).toBe(true)
+    expect(store.sessions['11'].manualQuality).toBe(true)
 
     store.ingest({ sessionId: 11, type: 'browser_frame', data: { seq: 1, jpeg: 'A', meta: META } })
     expect(store.sessions['11'].frameMeta).toEqual(META)
@@ -220,6 +221,7 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     // stopped → 能力标记复位（交互入口随之失效）
     store.ingest({ sessionId: 11, type: 'browser_live_stopped', data: { reason: 'user_stop' } })
     expect(store.sessions['11'].startedControl).toBe(false)
+    expect(store.sessions['11'].manualQuality).toBe(false)
   })
 
   it('browser_live_absent（订阅校准负向帧）：清残留 isLive / 从未直播 no-op（2026-11-28）', () => {
@@ -246,21 +248,24 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     expect(store.sessions['23'].stoppedReason).toBe('browser_exit')
   })
 
-  it('新一场 started 重置 frameMeta / startedControl / inputUnsupported；replay 只按类型校准 control', () => {
+  it('新一场 started 重置 frameMeta / startedControl / manualQuality / inputUnsupported；replay 只按类型校准', () => {
     const store = useBrowserLiveStore()
-    store.ingest({ sessionId: 12, type: 'browser_live_started', data: { width: 800, height: 600, control: true } })
+    store.ingest({ sessionId: 12, type: 'browser_live_started', data: { width: 800, height: 600, control: true, manualQuality: true } })
     store.ingest({ sessionId: 12, type: 'browser_frame', data: { seq: 1, jpeg: 'A', meta: META } })
     store.inputUnsupported['12'] = true
+    expect(store.sessions['12'].manualQuality).toBe(true)
 
-    // replay：control 按类型判断校准（旧 sidecar replay 不带 → 保留旧值）
+    // replay：control / manualQuality 按类型判断校准（旧 sidecar replay 不带 → 保留旧值）
     store.ingest({ sessionId: 12, type: 'browser_live_started', data: { width: 800, height: 600, replay: true } })
     expect(store.sessions['12'].startedControl).toBe(true)
+    expect(store.sessions['12'].manualQuality).toBe(true)
     expect(store.sessions['12'].frameMeta).toEqual(META)
 
-    // 新一场（非 replay）：meta 清空、unsupported 复位、control 以新值定
+    // 新一场（非 replay）：meta 清空、unsupported 复位、能力标记以新值定
     store.ingest({ sessionId: 12, type: 'browser_live_started', data: { width: 640, height: 480 } })
     expect(store.sessions['12'].frameMeta).toBeNull()
     expect(store.sessions['12'].startedControl).toBe(false)
+    expect(store.sessions['12'].manualQuality).toBe(false)
     expect(store.inputUnsupported['12']).toBeUndefined()
   })
 
@@ -298,26 +303,38 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     }
   })
 
-  it('sendQuality：Web 走注入请求器（缺省回退活跃会话）；Electron 走 IPC（§16.1）', () => {
+  it('sendQuality：Web 走注入请求器（缺省回退活跃会话）；Electron 走 qualityControl 通道，旧壳回退 quality（常开协作方案 2026-11-28）', () => {
     const store = useBrowserLiveStore()
     store.ingest({ sessionId: 9, type: 'browser_live_started', data: { width: 1, height: 1 } })
 
-    // Web（无 electronAPI）：未注入请求器时不抛错；注入后按 (sid, level) 透传
-    expect(() => store.sendQuality(1)).not.toThrow()
-    const relayed: Array<[number, 0 | 1 | 2]> = []
-    store.setQualityRequester((sid, level) => relayed.push([sid, level]))
-    store.sendQuality(2, 9)
-    store.sendQuality(1) // 缺省回退最近活跃会话
-    expect(relayed).toEqual([[9, 2], [9, 1]])
+    // Web（无 electronAPI）：未注入请求器时不抛错；注入后按 (sid, control) 透传
+    expect(() => store.sendQuality({ level: 1 })).not.toThrow()
+    const relayed: Array<[number, BrowserQualityControl]> = []
+    store.setQualityRequester((sid, control) => relayed.push([sid, control]))
+    store.sendQuality({ quality: 2, fps: 8 }, 9)
+    store.sendQuality({ level: 1 }) // 缺省回退最近活跃会话
+    expect(relayed).toEqual([[9, { quality: 2, fps: 8 }], [9, { level: 1 }]])
 
-    // Electron：IPC 透传（fire-and-forget，无回执语义）
-    const calls: Array<[number, 0 | 1 | 2]> = []
+    // Electron 新壳：qualityControl 通道透传整个 control 对象
+    const ctrlCalls: Array<{ sessionId: number; data: BrowserQualityControl }> = []
     ;(globalThis as any).window = {
-      electronAPI: { browserLive: { quality: (sid: number, level: 0 | 1 | 2) => calls.push([sid, level]) } },
+      electronAPI: { browserLive: { qualityControl: (p: { sessionId: number; data: BrowserQualityControl }) => ctrlCalls.push(p) } },
     }
     try {
-      store.sendQuality(0)
-      expect(calls).toEqual([[9, 0]])
+      store.sendQuality({ quality: 0, fps: 12 })
+      expect(ctrlCalls).toEqual([{ sessionId: 9, data: { quality: 0, fps: 12 } }])
+    } finally {
+      delete (globalThis as any).window
+    }
+
+    // Electron 旧壳（无 qualityControl）：回退 quality(level)——载荷必须是 legacy 形态
+    const legacyCalls: Array<[number, 0 | 1 | 2]> = []
+    ;(globalThis as any).window = {
+      electronAPI: { browserLive: { quality: (sid: number, level: 0 | 1 | 2) => legacyCalls.push([sid, level]) } },
+    }
+    try {
+      store.sendQuality({ level: 0 })
+      expect(legacyCalls).toEqual([[9, 0]])
     } finally {
       delete (globalThis as any).window
     }

@@ -403,6 +403,57 @@ test('browserLive hub: LOCAL 协作画质 POST /quality；CLOUD 转请 renderer�
   }
 })
 
+test('browserLive hub: 画质/帧率 control 通道透传 + started.manualQuality 快照（常开协作方案 2026-11-28）', async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-quality2-'))
+  const sidecar = await startFakeSidecar()
+  try {
+    fs.mkdirSync(path.join(runtimeDir, '77', '.mao-browser'), { recursive: true })
+    fs.writeFileSync(
+      path.join(runtimeDir, '77', '.mao-browser', 'live.json'),
+      JSON.stringify({ httpPort: sidecar.port, token: 'tok-77', pid: 4242 }),
+    )
+    const { runtime, ipc, mainWindowSends } = setupRuntime(runtimeDir)
+
+    // LOCAL：control 对象原样 POST /quality（不做 level 抽取——sidecar 双形态解析）
+    runtime.attachLocalSession(77)
+    await sleep(300)
+    ipc.onHandlers['browser-live-quality-control'](null, { sessionId: 77, data: { quality: 1, fps: 8 } })
+    await sleep(200)
+    const ctrlReq = sidecar.qualityRequests.find((r) => r.token === 'tok-77' && r.body && r.body.quality === 1)
+    assert.ok(ctrlReq, 'control body must reach sidecar as-is')
+    assert.deepStrictEqual(ctrlReq.body, { quality: 1, fps: 8 })
+
+    // CLOUD：control 转请 renderer（新 relay 通道，data 整体透传）
+    ipc.onHandlers['browser-live-quality-control'](null, { sessionId: 22, data: { quality: 0, fps: 12 } })
+    const relay = mainWindowSends.find((s) => s.channel === 'browser-live-quality-control-relay')
+    assert.ok(relay, 'cloud quality control should be relayed to renderer WS')
+    assert.strictEqual(relay.data.sessionId, 22)
+    assert.deepStrictEqual(relay.data.data, { quality: 0, fps: 12 })
+
+    // 缺 data / data 非对象：静默丢弃
+    ipc.onHandlers['browser-live-quality-control'](null, { sessionId: 77 })
+    ipc.onHandlers['browser-live-quality-control'](null, { sessionId: 77, data: 'nope' })
+    await sleep(150)
+    assert.strictEqual(sidecar.qualityRequests.filter((r) => r.token === 'tok-77').length, 1)
+
+    // started.manualQuality：非 replay 定值、replay 显式校准（与 startedControl 同范式），随快照下发
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_live_started', data: { width: 800, height: 600, manualQuality: true } })
+    let snap = runtime.snapshot().sessions[22]
+    assert.strictEqual(snap.manualQuality, true)
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_live_started', data: { width: 800, height: 600, replay: true } })
+    snap = runtime.snapshot().sessions[22]
+    assert.strictEqual(snap.manualQuality, true, 'replay 不携带时保持现值（评审 P2-1 同语义）')
+    ipc.onHandlers['browser-live-relay'](null, { sessionId: 22, type: 'browser_live_started', data: { width: 800, height: 600, replay: true, manualQuality: false } })
+    snap = runtime.snapshot().sessions[22]
+    assert.strictEqual(snap.manualQuality, false, 'replay 显式 false 时校准')
+
+    runtime.shutdown()
+  } finally {
+    await sidecar.close()
+    fs.rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
 test('browserLive hub: LOCAL 会话终态 → 停 sidecar', async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-end-'))
   const sidecar = await startFakeSidecar()

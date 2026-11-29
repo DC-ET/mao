@@ -510,8 +510,14 @@ interface ElectronAPI {
      * 路由（renderer 据此关闭交互入口并提示「采集端版本过旧」）。
      */
     input(sessionId: number, payload: { targetId: string | null; events: unknown[] }): Promise<'ok' | 'unsupported'>
-    /** 协作画质反馈（方案 §16.1）：低频档位上报（LOCAL 直 POST / CLOUD 转请 WS），send 即忘 */
+    /** 协作画质反馈（方案 §16.1 legacy 通道）：低频档位上报，send 即忘。新壳的 qualityControl 可用时不再走此路 */
     quality(sessionId: number, level: 0 | 1 | 2): void
+    /**
+     * 画质/帧率控制（常开协作方案 2026-11-28）：透传整个 control 对象（{quality,fps}
+     * 双旋钮或 {level} legacy 回退），LOCAL 直 POST / CLOUD 转请 WS，send 即忘。
+     * 旧壳无此方法——renderer 据此回退 quality(level) 通道（P0-1 通道可用性范式）。
+     */
+    qualityControl(payload: { sessionId: number; data: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 } }): void
     /** 协作键盘捕获（§7.1）：overlay 聚焦时屏蔽主窗菜单加速键，失焦 / 退出时恢复 */
     setCollabKeys(active: boolean): void
     /** Tab 内还原画中画 */
@@ -540,6 +546,8 @@ interface ElectronAPI {
     onInputRelay(callback: (payload: { sessionId: number; payload: { targetId: string | null; events: unknown[] } }) => void): RemoveListener
     /** CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_quality 帧 */
     onQualityRelay(callback: (payload: { sessionId: number; level: 0 | 1 | 2 }) => void): RemoveListener
+    /** CLOUD 画质/帧率控制下行（常开协作方案 2026-11-28）：主进程 → 主窗 renderer，data 为完整 control 对象 */
+    onQualityControlRelay(callback: (payload: { sessionId: number; data: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 } }) => void): RemoveListener
   }
 }
 

@@ -13,35 +13,48 @@ export const INPUT_MAX_EVENTS = 32;
 export const INPUT_MAX_TEXT = 1000;
 /** 每 cliSession 事件数限速（§5.2）：客户端自限 ≤50/s（D12），这里是滥用防护 */
 export const INPUT_RATE_PER_SEC = 60;
-/** 输入活跃判定窗口：窗口内目标页维持提帧率 */
-export const INPUT_BOOST_WINDOW_MS = 5000;
 /** 触点数上限（CDP dispatchTouchEvent 同口径） */
 export const INPUT_MAX_TOUCH_POINTS = 5;
 
 /**
- * 协作画质档位（方案 §16.1，客户端驱动三档；level 0 = P0 默认参数）。
- * host 收 browser_live_quality 后切档：对 castOn 页重发 Page.startScreencast
- * （CDP 支持直接覆盖参数）+ emitFrame 节流间隔改读本表。
+ * 画质档位参数表（常开协作方案 2026-11-28）：索引即「画质」旋钮档位（0 = 高清，1 = 标清，
+ * 2 = 流畅），同时是 legacy `{level}` 单形态的参数源（旧 sidecar / 旧客户端的线上形态）。
+ * 「帧率」旋钮不绑定档位——resolveQualityParams 按用户所选 fps 直接换算 intervalMs。
+ * host 收 browser_live_quality / POST /quality 后重发 Page.startScreencast（CDP 支持
+ * 直接覆盖参数）+ emitFrame 节流间隔改用解析结果。
  */
 export const QUALITY_LEVELS = [
-  { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, baseIntervalMs: 250, activeIntervalMs: 100 },
-  { jpegQuality: 45, maxWidth: 960, maxHeight: 540, baseIntervalMs: 400, activeIntervalMs: 250 },
-  { jpegQuality: 30, maxWidth: 640, maxHeight: 360, baseIntervalMs: 700, activeIntervalMs: 400 },
+  { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, legacyIntervalMs: 250 },
+  { jpegQuality: 45, maxWidth: 960, maxHeight: 540, legacyIntervalMs: 400 },
+  { jpegQuality: 30, maxWidth: 640, maxHeight: 360, legacyIntervalMs: 700 },
 ];
 
-/** 画质档位校验（§16.1）：level ∈ {0,1,2} 之外的静默丢弃。 */
-export function validQualityLevel(data) {
-  const level = data?.level;
-  return Number.isInteger(level) && level >= 0 && level < QUALITY_LEVELS.length ? level : null;
-}
+/** 帧率旋钮可选档（fps）：与 contracts BrowserFpsLevel 同源，严格锁定、无输入提帧。 */
+export const FPS_LEVELS = [4, 8, 12];
 
 /**
- * 帧节流间隔（§5.3 定向提帧率 × §16.1 档位）：输入活跃窗口内取 activeIntervalMs，
- * 否则 baseIntervalMs——只对输入路由命中的页生效（page.lastInputAt 在注入处置位）。
+ * 画质/帧率控制载荷解析（双形态，常开协作方案 2026-11-28）：非法返回 null（整包丢弃，静默）。
+ * 优先新形态 `{ quality, fps }`（双旋钮手动档）；否则 legacy `{ level }`；
+ * intervalMs：新形态 = 1000/fps，legacy = 该档 legacyIntervalMs。两形态都不合法 → null。
  */
-export function frameIntervalFor(page, level = 0, nowMs = Date.now()) {
-  const lvl = QUALITY_LEVELS[level] ?? QUALITY_LEVELS[0];
-  return nowMs - (page.lastInputAt ?? 0) < INPUT_BOOST_WINDOW_MS ? lvl.activeIntervalMs : lvl.baseIntervalMs;
+export function resolveQualityParams(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const preset = Number.isInteger(payload.quality) && payload.quality >= 0 && payload.quality < QUALITY_LEVELS.length
+    ? payload.quality
+    : null;
+  const fps = Number.isInteger(payload.fps) && FPS_LEVELS.includes(payload.fps) ? payload.fps : null;
+  if (preset != null && fps != null) {
+    const q = QUALITY_LEVELS[preset];
+    return { jpegQuality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight, intervalMs: Math.round(1000 / fps) };
+  }
+  const level = Number.isInteger(payload.level) && payload.level >= 0 && payload.level < QUALITY_LEVELS.length
+    ? payload.level
+    : null;
+  if (level != null) {
+    const q = QUALITY_LEVELS[level];
+    return { jpegQuality: q.jpegQuality, maxWidth: q.maxWidth, maxHeight: q.maxHeight, intervalMs: q.legacyIntervalMs };
+  }
+  return null;
 }
 
 const COORD_MIN = -100;
@@ -203,7 +216,8 @@ export function inputDispatchPlan(e) {
 /**
  * 组装 applyInput(data)（§5.2 注入流程）：
  * 1. 校验（§4 约束）→ 2. 路由（优先 targetId 全局命中，否则最近出帧页）→
- * 3. 每 cliSession 限速 → 4. 逐事件注入 CDP → 5. 置位 page.lastInputAt（定向提帧率）。
+ * 3. 每 cliSession 限速 → 4. 逐事件注入 CDP。
+ * （定向提帧率已随常开协作方案删除：帧率严格锁定为用户所选档，输入不再影响采集节拍。）
  *
  * deps：
  * - browsers：Map<cliSession, { pages: Map<targetId, { sessionId, ... }> }>（host 结构）
@@ -219,7 +233,6 @@ export function createInputApplier({
   cdpCall,
   rateLimiter,
   log = () => {},
-  now = Date.now,
 } = {}) {
   return function applyInput(data) {
     const batch = validInputBatch(data);
@@ -249,7 +262,6 @@ export function createInputApplier({
       const plan = inputDispatchPlan(e);
       cdpCall(entry, plan.method, plan.params, page.sessionId);
     }
-    page.lastInputAt = now();
     log(`input cliSession=${cliSession} target=${batch.targetId ?? 'auto'} events=${batch.events.length}`);
     return batch.events.length;
   };

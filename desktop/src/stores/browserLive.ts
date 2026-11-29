@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
 import { isElectronClient } from '../utils/platform'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserFrameData, BrowserFrameMeta, BrowserFrameMetaEventData, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData, BrowserQualityLevel } from '@mao/contracts'
+import type { BrowserFrameData, BrowserFrameMeta, BrowserFrameMetaEventData, BrowserInputBatch, BrowserLiveStartedData, BrowserLiveStoppedData, BrowserQualityControl } from '@mao/contracts'
 
 /**
  * 浏览器直播状态（方案 2026-11-20 v2 D10）。
@@ -31,6 +31,8 @@ export interface BrowserLiveSessionState {
   lastFrameAt: number
   /** 能力协商（D6）：sidecar 声明 control=true 时「协作操作」入口可用 */
   startedControl: boolean
+  /** 能力协商（D6）：sidecar 声明 manualQuality=true 时「画质+帧率」双旋钮手动档可用（常开协作方案 2026-11-28） */
+  manualQuality: boolean
 }
 
 export interface BrowserLiveEventPayload {
@@ -74,7 +76,7 @@ function emptySession(): BrowserLiveSessionState {
   return {
     isLive: false, pageUrl: '', width: 0, height: 0,
     cliSession: 'default', stoppedReason: null, lastSeq: 0, frame: null,
-    frameMeta: null, lastFrameAt: 0, startedControl: false,
+    frameMeta: null, lastFrameAt: 0, startedControl: false, manualQuality: false,
   }
 }
 
@@ -95,8 +97,8 @@ let stopRequester: ((sessionId: number) => void) | null = null
 /** Web 端协作输入通道注入点（方案 2026-11-27 §7.3）：useStreamWS 注册后走 WS 普通发帧。 */
 let inputRequester: ((sessionId: number, data: BrowserInputBatch) => void) | null = null
 
-/** Web 端协作画质通道注入点（方案 §16.1）：useStreamWS 注册后走 WS 普通发帧。 */
-let qualityRequester: ((sessionId: number, level: BrowserQualityLevel) => void) | null = null
+/** Web 端画质/帧率控制通道注入点（常开协作方案 2026-11-28）：useStreamWS 注册后走 WS 普通发帧。 */
+let qualityRequester: ((sessionId: number, control: BrowserQualityControl) => void) | null = null
 
 /** Web 端观看意图通道注入点（按需推流方案 §6.4.2）：useStreamWS 注册后，setWatchIntent 走 WS 帧。 */
 let watchRequester: ((sessionId: number, watching: boolean) => void) | null = null
@@ -156,8 +158,10 @@ export const useBrowserLiveStore = defineStore('browserLive', {
           state.height = data?.height ?? 0
           state.pageUrl = data?.pageUrl ?? ''
           state.cliSession = data?.cliSession ?? 'default'
-          // 能力协商（D6）：新 sidecar 恒置 true；旧 sidecar 缺省 → 协作入口不可开
+          // 能力协商（D6）：新 sidecar 恒置 true；旧 sidecar 缺省 → 协作入口不可开；
+          // manualQuality 同范式（常开协作方案 2026-11-28）：缺省 → 画质档走 legacy {level}
           state.startedControl = data?.control === true
+          state.manualQuality = data?.manualQuality === true
           // 新一场可能换了新版 sidecar：旧 sidecar 的 unsupported 记号不再成立
           delete this.inputUnsupported[String(sessionId)]
           // 新一场清二进制链路的按会话 meta 缓存（与后端 started 清 pendingFrameMeta 对称）：
@@ -171,6 +175,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
           if (typeof data.pageUrl === 'string') state.pageUrl = data.pageUrl
           if (typeof data.cliSession === 'string') state.cliSession = data.cliSession
           if (typeof data.control === 'boolean') state.startedControl = data.control
+          if (typeof data.manualQuality === 'boolean') state.manualQuality = data.manualQuality
         }
         this.activeSessionId = sessionId
         this.livePendingSwitch = null
@@ -205,6 +210,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         state.isLive = false
         state.stoppedReason = data?.reason ?? 'unknown'
         state.startedControl = false
+        state.manualQuality = false
         // 本场已收窗：暂存 meta 不允许跨场复活（下一场由新的 meta 帧重新暂存）
         metaBySession.delete(sessionId)
       } else if (msg.type === 'browser_live_absent') {
@@ -214,6 +220,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
         if (state.isLive) {
           state.isLive = false
           state.startedControl = false
+          state.manualQuality = false
           if (!state.stoppedReason) state.stoppedReason = 'live_sync'
           this.invalidateReplayAvailability(sessionId)
         }
@@ -314,8 +321,8 @@ export const useBrowserLiveStore = defineStore('browserLive', {
     setInputRequester(cb: (sessionId: number, data: BrowserInputBatch) => void) {
       inputRequester = cb
     },
-    /** Web 端注入协作画质通道（幂等，useStreamWS 调用一次；§16.1）。 */
-    setQualityRequester(cb: (sessionId: number, level: BrowserQualityLevel) => void) {
+    /** Web 端注入画质/帧率控制通道（幂等，useStreamWS 调用一次；常开协作方案 2026-11-28）。 */
+    setQualityRequester(cb: (sessionId: number, control: BrowserQualityControl) => void) {
       qualityRequester = cb
     },
     /** Web 端注入观看意图通道（幂等，useStreamWS 调用一次；按需推流方案 §6.4.2）。 */
@@ -358,16 +365,20 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       }
     },
     /**
-     * 协作画质上报（§16.1）：低频控制帧（档位变化 + 8s 冷却）。Electron 经主进程
-     * （LOCAL POST /quality，CLOUD 转请 renderer 发 WS 帧）；Web 直接 WS 普通发帧。
+     * 画质/帧率控制上报（常开协作方案 2026-11-28）：低频控制帧。Electron 经主进程
+     * qualityControl 通道（LOCAL POST /quality，CLOUD 转请 renderer 发 WS 帧）；旧壳
+     * 无该通道时回退 quality(level)（发布倾斜防护，载荷必须为 legacy 形态）；Web 直接
+     * WS 普通发帧。
      */
-    sendQuality(level: BrowserQualityLevel, sessionId?: number | null) {
+    sendQuality(control: BrowserQualityControl, sessionId?: number | null) {
       const sid = sessionId ?? this.activeSessionId
       if (sid == null) return
       if (isElectronClient()) {
-        ;(window as any).electronAPI?.browserLive?.quality?.(sid, level)
+        const api = (window as any).electronAPI?.browserLive
+        if (typeof api?.qualityControl === 'function') api.qualityControl({ sessionId: sid, data: control })
+        else api?.quality?.(sid, control.level ?? 0)
       } else {
-        qualityRequester?.(sid, level)
+        qualityRequester?.(sid, control)
       }
     },
     /**
