@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWatchSlot, createSseConsumerBridge } from './browser-live-watch.mjs';
+import { createWatchSlot, createSseConsumerBridge, pickStartedReannounce } from './browser-live-watch.mjs';
 
 /** fake consumers 计数：与 host.mjs 的 addConsumer/removeConsumer 同口径（可负数即 bug）。 */
 function rig() {
@@ -134,4 +134,39 @@ test('SSE 槽桥 + 观看槽接力：watch=true 先持槽再释放桥槽，consu
   detach();
   assert.equal(consumers, 1, '观看槽接管，采集不经历 0');
   assert.deepEqual(trace, [1, 2, 1]);
+});
+
+// ---------- pickStartedReannounce（2026-11-29 挂起断连修复） ----------
+
+test('pickStartedReannounce：取首个活浏览器与其最近 attach 页面 url', () => {
+  const browsers = new Map([
+    ['default', {
+      alive: true,
+      pages: new Map([
+        ['t1', { url: 'https://a.example/login' }],
+        ['t2', { url: 'https://a.example/home' }],
+      ]),
+    }],
+  ]);
+  assert.deepEqual(pickStartedReannounce(browsers), {
+    cliSession: 'default',
+    pageUrl: 'https://a.example/home',
+  });
+});
+
+test('pickStartedReannounce：跳过 stopping 与 CDP 已断条目（不为将死浏览器发幽灵 started）', () => {
+  const browsers = new Map([
+    ['stopping-one', { alive: true, stopping: true, pages: new Map([['t', { url: 'https://x' }]]) }],
+    ['dead-one', { alive: false, pages: new Map([['t', { url: 'https://y' }]]) }],
+    ['default', { alive: true, pages: new Map([['t', { url: 'https://z' }]]) }],
+  ]);
+  assert.deepEqual(pickStartedReannounce(browsers), { cliSession: 'default', pageUrl: 'https://z' });
+});
+
+test('pickStartedReannounce：无页面 url / 无活浏览器 → 空串页与 null', () => {
+  const withEmptyPages = new Map([['default', { alive: true, pages: new Map() }]]);
+  assert.deepEqual(pickStartedReannounce(withEmptyPages), { cliSession: 'default', pageUrl: '' });
+  const malformed = new Map([['default', { alive: true }]]);
+  assert.deepEqual(pickStartedReannounce(malformed), { cliSession: 'default', pageUrl: '' });
+  assert.equal(pickStartedReannounce(new Map()), null);
 });

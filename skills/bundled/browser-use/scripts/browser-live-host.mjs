@@ -25,7 +25,7 @@ import { createRecorder } from './browser-live-recorder.mjs';
 import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, resolveQualityParams } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
-import { createWatchSlot, createSseConsumerBridge } from './browser-live-watch.mjs';
+import { createWatchSlot, createSseConsumerBridge, pickStartedReannounce } from './browser-live-watch.mjs';
 
 // ---------- 参数 ----------
 function parseArgs(argv) {
@@ -764,6 +764,11 @@ function startCloudClient() {
             ws.send(JSON.stringify(evt));
           } catch { /* ignore */ }
         });
+        // 重连补发 started（2026-11-29 挂起断连修复）：零观看挂起中无帧可采，只靠
+        // 「下一帧补发」会让后端直播状态永久空窗（客户端订阅只收 absent）。仍有活浏览器
+        // 就立即补发（宽高 0 / attach 路径同口径；sinks 已挂上，emit 能直送本连接）
+        const reannounce = pickStartedReannounce(browsers);
+        if (reannounce) ensureStartedEmitted(reannounce.cliSession, reannounce.pageUrl, 0, 0);
         // 槽模式：连接后默认不持有 consumer 槽，等 browser_live_suspend 驱动
         //（后端在 connected 时按当前观看态立即对齐一次，§12.2 R2）
         log('runner connected to backend');

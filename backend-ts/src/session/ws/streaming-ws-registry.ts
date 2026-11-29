@@ -10,6 +10,9 @@ export interface WsSocket {
   /** Buffer 形态供直播二进制帧直发（方案 2026-11-28 §6.2），ws 库原生支持 */
   send(data: string | Buffer): void;
   close(code?: number, reason?: string): void;
+  /** 协议层 ping（ws 库原生）：/ws/stream 空闲看护周期保活（ws-idle-watch.ts）。
+   *  可选——测试桩/非 ws 载体没有该能力，看护侧 ping?.() 容错。 */
+  ping?: () => void;
 }
 
 /**

@@ -7,6 +7,7 @@ import type { TerminalSocket, TerminalWsHandler } from '../../harness/terminal/t
 import type { TerminalHostHandler } from '../../harness/terminal/terminal-host-handler.js';
 import { HOST_FRAME_MAX_BYTES } from '../../harness/terminal/local-terminal-relay.js';
 import { resolveIp } from '../../audit/audit.interceptor.js';
+import { startWsIdleWatch } from './ws-idle-watch.js';
 
 export interface AttachWebSocketDeps {
   handler: StreamingWsHandler;
@@ -34,15 +35,14 @@ export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocke
       get readyState() { return socket.readyState === socket.OPEN ? WS_OPEN : socket.readyState; },
       send(data: string | Buffer) { socket.send(data); },
       close(code?: number, reason?: string) { socket.close(code, reason); },
+      ping() { socket.ping(); },
     };
-    let lastActivity = Date.now();
-    const idleTimer = setInterval(() => {
-      if (Date.now() - lastActivity > idleTimeoutMs) {
-        socket.close(1001, 'idle timeout');
-      }
-    }, 15_000);
+    // 空闲看护（ws-idle-watch.ts 顶部注释记录了 2026-11-29 挂起断连缺陷的全链路）：
+    // 服务端周期发协议层 ping 保活零入站连接（挂起中的 sidecar runner 没有
+    // 应用层心跳），死连接收不到 pong 仍按 idleTimeoutMs 回收
+    const idleWatch = startWsIdleWatch(socket, { idleTimeoutMs });
     socket.on('message', (raw: Buffer | string, isBinary?: boolean) => {
-      lastActivity = Date.now();
+      idleWatch.noteActivity();
       // ws 8：二参回调 (data, isBinary)。文本帧 data 可能为 Buffer、二进制恒 Buffer；
       // isBinary 是权威判据，缺省（旧签名）时按类型推断兜底
       const binary = isBinary ?? (typeof raw !== 'string');
@@ -59,14 +59,13 @@ export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocke
       void deps.handler.handleTextMessage(wrapped, text);
     });
     socket.on('close', () => {
-      clearInterval(idleTimer);
+      idleWatch.stop();
       deps.handler.afterConnectionClosed(wrapped);
     });
     socket.on('error', () => {
-      clearInterval(idleTimer);
+      idleWatch.stop();
       deps.handler.handleTransportError(wrapped);
     });
-    socket.on('pong', () => { lastActivity = Date.now(); });
   });
 
   // 云端终端通道：必须与 /ws/stream 同 scope 且在 register(websocket) 之后声明

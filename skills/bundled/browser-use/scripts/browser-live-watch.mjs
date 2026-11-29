@@ -74,3 +74,28 @@ export function createSseConsumerBridge({ addConsumer, removeConsumer }) {
     get driven() { return driven; },
   };
 }
+
+/**
+ * 重连补发 started 的候选选取（2026-11-29 挂起断连修复）：
+ * runner WS 瞬断 >5s 后端即合成 runner_exit 并清空 browserLiveStates；重连后 started
+ * 原本靠「下一帧 / 新 page attach」补发——零观看挂起中既无帧也无 attach，状态永久空窗
+ * （客户端订阅只收 absent：chip 灰点、Tab 死态，而浏览器与 Agent 轮询其实都活着）。
+ * connected 回执时若仍有活浏览器，就立刻按本函数选出的条目补发 started。
+ * 选取口径：跳过 stopping（收尾中）；跳过 !alive（CDP 已断，2s 轮询会广播 browser_exit
+ * 兜底，不为将死浏览器发幽灵 started）；pageUrl 取该浏览器最近 attach 的页面（Map 有序），
+ * 无页面时空串（与 attach 路径一致，客户端 ingest 容忍宽高 0 / 页面空串）。
+ * @param {Map<string, {alive?: boolean, stopping?: boolean, pages?: Map<string, {url?: string}>}>} browsers
+ * @returns {{cliSession: string, pageUrl: string} | null}
+ */
+export function pickStartedReannounce(browsers) {
+  for (const [cliSession, entry] of browsers) {
+    if (entry?.stopping) continue;
+    if (entry?.alive === false) continue;
+    let pageUrl = '';
+    for (const page of entry?.pages?.values() ?? []) {
+      if (page?.url) pageUrl = page.url;
+    }
+    return { cliSession, pageUrl };
+  }
+  return null;
+}
