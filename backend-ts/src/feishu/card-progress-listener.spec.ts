@@ -288,6 +288,89 @@ describe('FeishuCardProgressListener', () => {
     expect(updates[0]).toEqual({ content: '正在思考…', tools: [] });
     expect(updates[1]).toEqual({ content: '', tools: ['shell：`pwd`（执行中）'] });
   });
+
+  it('shows the progress note when the round has no assistant content', async () => {
+    // 静默轮旁路播报（2026-11-30 §3.5.1）：纯工具轮卡片不能停在空正文上
+    const updates: Array<{ status: string; content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (status, _round, content) => { updates.push({ status, content }); },
+    });
+    listener.onRoundStart(16);
+    listener.onProgressNote({ id: 1, text: '正在查日志，已拿到 3 条匹配', round: 16, anchorMsgId: 900 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1]).toEqual({ status: 'RUNNING', content: '正在查日志，已拿到 3 条匹配' });
+  });
+
+  it('lets real content take over from the progress note', async () => {
+    // 与 displayContent 优先级一致：本轮真实 content > 播报。
+    // 注意 content 只在刷新点（轮收尾 / 工具开始 / 新播报）才出卡，delta 本身不刷卡。
+    const updates: Array<{ content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (_status, _round, content) => { updates.push({ content }); },
+    });
+    listener.onRoundStart(17);
+    listener.onProgressNote({ id: 1, text: '正在查日志', round: 16, anchorMsgId: 900 });
+    listener.onContentDelta('日志已定位');
+    listener.onRoundEnd(17);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1].content).toBe('日志已定位');
+  });
+
+  it('prefers the progress note over the carried content of the previous round', async () => {
+    // 优先级：本轮 content > 播报 > 上一轮 carriedContent > 思考占位
+    const updates: Array<{ content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (_status, _round, content) => { updates.push({ content }); },
+    });
+    listener.onRoundStart(1);
+    listener.onContentDelta('上轮的登录链接');
+    listener.onRoundEnd(1);
+    listener.onRoundStart(2);
+    listener.onProgressNote({ id: 1, text: '正在轮询登录状态', round: 2, anchorMsgId: 901 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1].content).toBe('正在轮询登录状态');
+  });
+
+  it('replaces the previous progress note with the newer one', async () => {
+    const updates: Array<{ content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (_status, _round, content) => { updates.push({ content }); },
+    });
+    listener.onRoundStart(15);
+    listener.onProgressNote({ id: 1, text: '正在编译', round: 15, anchorMsgId: 800 });
+    listener.onProgressNote({ id: 2, text: '编译完成，正在打包', round: 16, anchorMsgId: 810 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1].content).toBe('编译完成，正在打包');
+  });
+
+  it('ignores progress notes that arrive after the card reached a terminal state', async () => {
+    // 播报是即发即忘的 45s 旁路调用，完全可能在 complete() 之后才回来；
+    // 终态后再排一个 RUNNING 会把已完成的卡片打回运行态（丢失终态耗时与降级卡语义）
+    const updates: Array<{ status: string; content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (status, _round, content) => { updates.push({ status, content }); },
+    });
+    listener.onRoundStart(1);
+    await listener.complete('最终答案');
+    listener.onProgressNote({ id: 1, text: '迟到的播报', round: 16, anchorMsgId: 900 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1]).toEqual({ status: 'COMPLETED', content: '最终答案' });
+    expect(updates.some((u) => u.content === '迟到的播报')).toBe(false);
+  });
+
+  it('ignores progress notes that arrive after the card was cancelled', async () => {
+    // 无进展中止路径：NoProgressLoopException 不置 cancelFlag，在途播报只能靠终态守卫拦
+    const updates: Array<{ status: string; content: string }> = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (status, _round, content) => { updates.push({ status, content }); },
+    });
+    listener.onRoundStart(1);
+    await listener.cancel();
+    listener.onProgressNote({ id: 1, text: '迟到的播报', round: 16, anchorMsgId: 900 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(updates[updates.length - 1]).toEqual({ status: 'CANCELLED', content: '任务已取消。' });
+    expect(updates.some((u) => u.content === '迟到的播报')).toBe(false);
+  });
 });
 
 describe('FeishuCardProgressListener 在途工具耗时', () => {

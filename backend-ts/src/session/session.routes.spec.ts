@@ -119,11 +119,16 @@ describe('session and admin routes', () => {
         tokenCount: 12, createdAt: '2026-10-22 10:00:00', updatedAt: '2026-10-22 10:00:00', edited: false,
       })),
     };
+    const activityService = {
+      listBySession: vi.fn(async () => []),
+      // 执行进展播报历史（2026-11-30）：仓库按 id 倒序取，路由反转为升序下发
+      listProgressNotes: vi.fn(async () => [] as Array<Record<string, unknown>>),
+    } as unknown as ActivityService;
     registerSessionRoutes(fastify, {
       sessionService,
       agentLookup,
       modelLookup,
-      activityService: { listBySession: vi.fn(async () => []) } as unknown as ActivityService,
+      activityService,
       todoRepo: {
         listBySession: vi.fn(async () => []),
         resetInProgressExcept: vi.fn(),
@@ -163,7 +168,7 @@ describe('session and admin routes', () => {
       })),
     } as unknown as UploadTicketService;
     registerUploadTicketRoutes(fastify, { uploadTicketService });
-    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, root };
+    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, activityService, root };
   }
 
   it('covers session rest endpoints', async () => {
@@ -458,6 +463,42 @@ describe('session and admin routes', () => {
     const invalid = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/fork-preview?forkFromMessageId=0' });
     expect(JSON.parse(invalid.body).code).toBe(2001);
     expect(sessionService.getForkPreview).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('messages first page carries progress notes in ascending order', async () => {
+    // 执行进展播报（2026-11-30 §3.7）：与 compactionEvents 同款只随首屏下发；
+    // 仓库按 id 倒序取最近 N 条，路由反转为时间升序给客户端按锚点内联。
+    const { fastify, sessionService, activityService } = await app();
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValue({
+      messages: [{ id: 5, sessionId: 1, role: 'ASSISTANT', content: 'done', createdAt: '2026-11-30 10:01:00' }],
+      hasMore: false,
+      nextBeforeMessageId: null,
+    } as never);
+    vi.mocked(activityService.listProgressNotes).mockResolvedValue([
+      { id: 31, sessionId: 1, type: 'progress_note', summary: '正在打包', detailJson: '{"anchorMsgId":810,"round":16}', status: 'SUCCESS', createdAt: '2026-11-30 10:02:00' },
+      { id: 12, sessionId: 1, type: 'progress_note', summary: '正在编译', detailJson: '{"anchorMsgId":800,"round":15}', status: 'SUCCESS', createdAt: '2026-11-30 10:01:00' },
+    ] as never);
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages' });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).data.progressNotes).toEqual([
+      { id: 12, text: '正在编译', round: 15, anchorMsgId: 800, createdAt: '2026-11-30T10:01' },
+      { id: 31, text: '正在打包', round: 16, anchorMsgId: 810, createdAt: '2026-11-30T10:02' },
+    ]);
+    await fastify.close();
+  });
+
+  it('messages paging and around-window requests do not carry progress notes', async () => {
+    // 翻更早轮次 / 定位窗口时不重复带全量播报（与 compactionEvents 同口径）
+    const { fastify, sessionService, activityService } = await app();
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValue({
+      messages: [], hasMore: true, nextBeforeMessageId: 4,
+    } as never);
+    const older = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?beforeMessageId=5' });
+    expect(JSON.parse(older.body).data.progressNotes).toBeUndefined();
+    const around = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?aroundMessageId=5' });
+    expect(JSON.parse(around.body).data.progressNotes).toBeUndefined();
+    expect(activityService.listProgressNotes).not.toHaveBeenCalled();
     await fastify.close();
   });
 

@@ -1004,6 +1004,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     experienceMountService,
     // Agent 静默问题上报（2026-11-27）：工具落库端口 + 全局开关读取（HarnessService 门控）
     agentReportService,
+    // 执行进展播报（2026-11-30 §3.3）：旁路服务落库端口（session_activity）
+    activityService,
   });
   const { toolRegistry, toolDispatcher, compactionSignalBus, agentLoop, harness } = harnessEngine;
 

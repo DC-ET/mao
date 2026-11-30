@@ -287,6 +287,8 @@ function makeHarness(
     featuredToolModels: null,
     // report_issue 全局开关（2026-11-27）：缺省 null = 未注入（视为开启）
     agentReportSwitch: null,
+    // 执行进展播报配置（2026-11-30）：缺省 null = 未注入（机制整体关闭）
+    progressNoteSettings: null,
     ...overrides,
   };
 
@@ -321,6 +323,7 @@ function makeHarness(
     runtimeIdentityMode,
     deps.featuredToolModels ?? null,
     deps.agentReportSwitch ?? null,
+    deps.progressNoteSettings ?? null,
   );
   return { service, ...deps };
 }
@@ -411,6 +414,59 @@ describe('HarnessService.buildContext and execute', () => {
     });
     syncForSession.mockImplementation(() => { throw new Error('mount boom'); });
     await expect(service.buildContext(10)).resolves.toBeTruthy();
+  });
+
+  it('progressNoteConfigIsSnapshottedForChatChannelsAndGatedForWeixinAndSubagents', async () => {
+    // 执行进展播报（2026-11-30 §3.4）：桌面/Web/飞书/钉钉等有展示面的渠道快照四键；
+    // 微信（无进度卡）与子代理（无交互展示面）门禁命中连设置都不读。
+    const loadProgressNoteConfig = vi.fn(async () => ({ silentRounds: 20, cooldownRounds: 7, maxPerExecution: 9 }));
+    const { service } = makeHarness({ progressNoteSettings: { loadProgressNoteConfig } });
+
+    const ctx = await service.buildContext(10);
+    expect(ctx.progressNote).toEqual({ enabled: true, silentRounds: 20, cooldownRounds: 7, maxPerExecution: 9 });
+    expect(loadProgressNoteConfig).toHaveBeenCalledTimes(1);
+
+    // 子代理会话：门禁命中，不读设置
+    loadProgressNoteConfig.mockClear();
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD', sessionType: 'SUBAGENT',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: 3,
+    });
+    expect((await service.buildContext(10)).progressNote).toBeNull();
+    expect(loadProgressNoteConfig).not.toHaveBeenCalled();
+
+    // 微信会话：同样门禁
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD', source: 'weixin',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: 3,
+    });
+    expect((await service.buildContext(10)).progressNote).toBeNull();
+    expect(loadProgressNoteConfig).not.toHaveBeenCalled();
+
+    // 边路任务（SIDE_TASK）不受门禁影响：侧任务面板有展示面
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD', sessionType: 'SIDE_TASK',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: 3,
+    });
+    expect((await service.buildContext(10)).progressNote).not.toBeNull();
+  });
+
+  it('progressNoteConfigFallsBackToNullWhenSwitchOffOrPortMissing', async () => {
+    // 全局关闭（端口返回 null）与未注入端口都让机制整体短路
+    const off = makeHarness({ progressNoteSettings: { loadProgressNoteConfig: vi.fn(async () => null) } });
+    expect((await off.service.buildContext(10)).progressNote).toBeNull();
+
+    const missing = makeHarness();
+    expect((await missing.service.buildContext(10)).progressNote).toBeNull();
+  });
+
+  it('progressNoteConfigSurvivesPortFailure', async () => {
+    // 端口实现抛异常的极端情况：按关闭处理，不阻断上下文构建
+    const throwing = makeHarness({
+      progressNoteSettings: { loadProgressNoteConfig: vi.fn(async () => { throw new Error('boom'); }) },
+    });
+    await expect(throwing.service.buildContext(10)).resolves.toBeTruthy();
+    expect((await throwing.service.buildContext(10)).progressNote).toBeNull();
   });
 
   it('modelResolutionPrefersAgentDefaultForSessionsWithoutExplicitModel', async () => {

@@ -21,6 +21,7 @@ const SCENE_LABELS: Record<LlmCallScene, string> = {
   connectivity_test: '连通性测试',
   memory_extract: '记忆抽取',
   image_generation: '图片生成',
+  session_progress: '执行进展播报',
   unknown: '未知',
 }
 

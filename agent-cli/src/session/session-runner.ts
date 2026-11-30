@@ -615,6 +615,15 @@ export class SessionRunner {
           durationMs: d.durationMs != null ? Number(d.durationMs) : undefined,
         });
         break;
+      case 'progress_note':
+        this.emit({
+          type: 'progress_note',
+          id: d.id != null ? Number(d.id) : null,
+          text: String(d.text ?? ''),
+          round: d.round != null ? Number(d.round) : 0,
+          anchorMsgId: d.anchorMsgId != null ? Number(d.anchorMsgId) : null,
+        });
+        break;
       case 'llm_waiting':
         this.emit({
           type: 'llm_waiting',

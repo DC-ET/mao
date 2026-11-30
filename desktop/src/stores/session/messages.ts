@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, QueueMessage, FileChange, PendingQuestion, FeishuInboundQueueItem, QueueRunningChannel } from '../../types/chat'
+import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, ProgressNote, QueueMessage, FileChange, PendingQuestion, FeishuInboundQueueItem, QueueRunningChannel } from '../../types/chat'
 import { appendTextDelta, appendThinkingDelta as appendThinkingDeltaUtil, appendToolCallStart as appendToolCallStartUtil, discardAbortedStreamTail } from '../../utils/chatMessage'
 import { elapsedBaseMs } from '../../utils/elapsed'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
@@ -100,6 +100,17 @@ export function createMessageRuntimeModule(ctx: {
   const sessionActivities = ref<Map<string, any[]>>(new Map())
   const sessionContextWindow = ref<Map<string, ContextWindowInfo>>(new Map())
   const sessionCompactionEvents = ref<Map<string, CompactionEvent[]>>(new Map())
+  /**
+   * 执行进展播报（2026-11-30 §3.5.2）：按会话 → note id → 播报。实时事件与 REST 首屏
+   * 天然按 id 去重；落库失败的播报 id 为空，用 round+锚点合成键（它不会出现在 REST 里，
+   * 不会与任何历史条目撞键）。
+   */
+  const sessionProgressNotes = ref<Map<string, Map<string, ProgressNote>>>(new Map())
+  /**
+   * 实时播报驻留标记（§3.5.2 D1）：true = 该会话还有没被 REST 历史接管的实时播报，
+   * 实时气泡节点可以越过 message_end 继续显示（否则执行一结束就空窗到下次刷新）。
+   */
+  const sessionProgressNoteLive = ref<Map<string, boolean>>(new Map())
   const sessionCompacting = ref<Map<string, boolean>>(new Map())
   const sessionThinking = ref<Map<string, boolean>>(new Map())
   const sessionStreaming = ref<Map<string, boolean>>(new Map())
@@ -157,6 +168,33 @@ export function createMessageRuntimeModule(ctx: {
 
   const activeCompactionEvents = computed(() =>
     sessionCompactionEvents.value.get(getActiveSessionId() ?? '') ?? []
+  )
+
+  /** 当前会话全部播报（id 升序）：历史内联节点按 anchorMsgId 取用。 */
+  const activeProgressNotes = computed(() => {
+    const notes = sessionProgressNotes.value.get(getActiveSessionId() ?? '')
+    if (notes == null || notes.size === 0) return []
+    return [...notes.values()].sort((a, b) => Number(a.id) - Number(b.id))
+  })
+
+  /**
+   * 取「最新且未被历史通道认领」的一条播报（实时气泡节点用）。
+   * 「未被认领」= 锚点消息 id 为空，或该消息不在当前已加载消息列表里——执行中刷新后
+   * REST 带回锚点消息，实时节点必须让位，否则同一条播报同屏两份。
+   */
+  function pickLiveProgressNote(sessionId: string): ProgressNote | null {
+    const notes = sessionProgressNotes.value.get(sessionId)
+    if (notes == null || notes.size === 0) return null
+    const loadedIds = new Set((sessionMessages.value.get(sessionId) ?? []).map(m => String(m.id)))
+    const ordered = [...notes.values()].sort((a, b) => Number(b.id) - Number(a.id))
+    for (const note of ordered) {
+      if (note.anchorMsgId == null || !loadedIds.has(String(note.anchorMsgId))) return note
+    }
+    return null
+  }
+
+  const activeLiveProgressNote = computed(() =>
+    pickLiveProgressNote(getActiveSessionId() ?? '')
   )
 
   const activeCompacting = computed(() =>
@@ -940,6 +978,43 @@ export function createMessageRuntimeModule(ctx: {
     sessionCompactionEvents.value.set(sid, [...list, event])
   }
 
+  /** 播报 key：有 id 用 id（实时/REST 去重靠它）；落库失败的空 id 用轮次+锚点合成。 */
+  function progressNoteKey(note: ProgressNote): string {
+    return note.id !== '' ? note.id : `live-${note.round}-${note.anchorMsgId ?? 'none'}`
+  }
+
+  function upsertProgressNote(sessionId: string, note: ProgressNote) {
+    const sid = String(sessionId)
+    const list = sessionProgressNotes.value.get(sid) ?? new Map<string, ProgressNote>()
+    list.set(progressNoteKey(note), note)
+    sessionProgressNotes.value.set(sid, new Map(list))
+    // 实时节点驻留标记（§3.5.2 D1）：message_end 只把会话流式标清零，不会自动重拉消息，
+    // 而锚点是库里的 assistant 消息 id、此时还没进已加载列表——不驻留就会出现
+    // 「执行一结束播报当场消失，直到用户手动刷新才回来」的空窗。REST 首屏（setProgressNotes）
+    // 与清空路径负责收回这个标记：历史节点届时已能按锚点接管。
+    sessionProgressNoteLive.value.set(sid, true)
+  }
+
+  function setProgressNotes(sessionId: string, notes: ProgressNote[]) {
+    const sid = String(sessionId)
+    const list = new Map<string, ProgressNote>()
+    for (const note of notes) list.set(progressNoteKey(note), note)
+    sessionProgressNotes.value.set(sid, list)
+    // REST 首屏接管：播报要么已随历史回来（锚点消息此时已加载 → 历史节点渲染），
+    // 要么本就不该继续显示（如落库失败的仅实时条目）。两种都不再需要实时驻留。
+    sessionProgressNoteLive.value.set(sid, notes.length > 0)
+  }
+
+  /** 指定会话的实时播报节点（MessageBubble 用：边路/子代理面板渲染的不是当前会话）。 */
+  function getLiveProgressNote(sessionId: string): ProgressNote | null {
+    return pickLiveProgressNote(String(sessionId))
+  }
+
+  /** 该会话是否有「还没被 REST 历史接管」的实时播报（决定实时节点能否越过 message_end 驻留）。 */
+  function isProgressNoteLive(sessionId: string): boolean {
+    return sessionProgressNoteLive.value.get(String(sessionId)) === true
+  }
+
   function setCompacting(sessionId: string, compacting: boolean) {
     sessionCompacting.value.set(String(sessionId), compacting)
   }
@@ -1182,6 +1257,8 @@ export function createMessageRuntimeModule(ctx: {
     sessionActivities.value.delete(sid)
     sessionContextWindow.value.delete(sid)
     sessionCompactionEvents.value.delete(sid)
+    sessionProgressNotes.value.delete(sid)
+    sessionProgressNoteLive.value.delete(sid)
     sessionQueueMessages.value.delete(sid)
     sessionInboundQueue.value.delete(sid)
     sessionLastRunFailed.value.delete(sid)
@@ -1210,6 +1287,8 @@ export function createMessageRuntimeModule(ctx: {
     sessionActivities.value = new Map()
     sessionContextWindow.value = new Map()
     sessionCompactionEvents.value = new Map()
+    sessionProgressNotes.value = new Map()
+    sessionProgressNoteLive.value = new Map()
     sessionCompacting.value = new Map()
     sessionThinking.value = new Map()
     sessionStreaming.value = new Map()
@@ -1241,6 +1320,8 @@ export function createMessageRuntimeModule(ctx: {
     sessionActivities,
     sessionContextWindow,
     sessionCompactionEvents,
+    sessionProgressNotes,
+    sessionProgressNoteLive,
     sessionCompacting,
     sessionThinking,
     sessionStreaming,
@@ -1265,6 +1346,8 @@ export function createMessageRuntimeModule(ctx: {
     activeActivities,
     activeContextWindow,
     activeCompactionEvents,
+    activeProgressNotes,
+    activeLiveProgressNote,
     activeCompacting,
     activeThinking,
     activeStreaming,
@@ -1324,6 +1407,13 @@ export function createMessageRuntimeModule(ctx: {
     addCompactionEvent,
     getCompactionEvents: (sessionId: string) =>
       sessionCompactionEvents.value.get(String(sessionId)) ?? [],
+    upsertProgressNote,
+    setProgressNotes,
+    getLiveProgressNote,
+    isProgressNoteLive,
+    getProgressNotes: (sessionId: string) =>
+      [...(sessionProgressNotes.value.get(String(sessionId))?.values() ?? [])]
+        .sort((a, b) => Number(a.id) - Number(b.id)),
     setCompacting,
     setThinking,
     setStreaming,

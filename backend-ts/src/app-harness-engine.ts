@@ -87,6 +87,8 @@ import { ToolDispatcher } from './harness/tool/tool-dispatcher.js';
 import { createMcpReadOnlyLookup } from './harness/mcp/workingset/mcp-read-only-lookup.js';
 import { CompactionSignalBus } from './harness/core/compaction-signal-bus.js';
 import { AgentLoop } from './harness/core/agent-loop.js';
+import { ProgressNoteService } from './harness/core/progress-note.service.js';
+import type { ActivityService } from './session/activity.service.js';
 import { HarnessService } from './harness/core/harness-service.js';
 import type { ExperienceIndexService } from './harness/experience/experience-index.service.js';
 import { downloadFeishuMediaBuffer } from './feishu-media.js';
@@ -198,6 +200,11 @@ export interface HarnessEngineDeps {
   experienceMountService?: { syncForSession(workspace: string, agentId: number, enabled: boolean, refreshIndex?: boolean): void } | null;
   /** Agent 静默问题上报（2026-11-27）：report_issue 落库服务；缺省（精简装配/单测）时工具不注册。 */
   agentReportService?: AgentReportService | null;
+  /**
+   * 会话动态落库服务（技术方案 2026-11-30 §3.3）：执行进展播报旁路服务据此写 session_activity
+   * （id 回填进实时事件，历史渲染才带得了锚点）。必填：缺省时播报只实时可见、不进历史。
+   */
+  activityService: ActivityService;
 }
 
 export interface HarnessEngineResult {
@@ -388,12 +395,16 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     }),
   );
   const compactionSignalBus = new CompactionSignalBus();
+  // 执行进展播报旁路服务（技术方案 2026-11-30 §3.3）：与 agent-loop 共用同一 LlmAdapter
+  // （模型解析/出站凭证/重试全部复用），落库走会话动态表。无状态，全局一个实例即可。
+  const progressNoteService = new ProgressNoteService(d.llmAdapter, d.activityService ?? null);
   const agentLoop = new AgentLoop(
     d.llmAdapter, d.promptEngine, d.contextManager, toolDispatcher, d.backgroundTasks,
     d.shellManager, d.activityHeartbeat, d.sessionSvc, d.orchestrator, d.activeContext, d.routingMcpClient,
     () => d.backgroundSubagentManager,
     compactionSignalBus,
     d.inFlightToolRegistry,
+    progressNoteService,
   );
   d.holder.loop = agentLoop;
   d.holder.compactionSignalBus = compactionSignalBus;
@@ -413,6 +424,8 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     cfg.app.harness.runtimeIdentityMode,
     featuredModelResolver,
     // report_issue 全局开关（2026-11-27 §3.3）：直读 settings（agentReportEnabled），每轮生效
+    d.settingService,
+    // 执行进展播报配置（2026-11-30 §3.4）：四键一次读齐 + fail-open，buildContext 快照
     d.settingService,
   );
   d.holder.harness = harness;

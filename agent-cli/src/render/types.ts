@@ -14,6 +14,7 @@ export type CliEvent =
   | { type: 'context_window'; estimated?: number; actual?: number }
   | { type: 'compaction_start'; messageCount?: number; estimatedTokens?: number }
   | { type: 'compaction_end'; savedTokens?: number; durationMs?: number }
+  | { type: 'progress_note'; id: number | null; text: string; round: number; anchorMsgId: number | null }
   | { type: 'llm_waiting'; phase?: string; elapsedSeconds?: number }
   | { type: 'llm_retry'; reason?: string; attempt?: number; maxRetries?: number; delaySeconds?: number }
   | { type: 'llm_stream_reset' }

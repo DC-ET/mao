@@ -1018,6 +1018,42 @@ describe('SystemSettingService 清理时效与录制开关（V202）', () => {
     expect(await service().getBrowserReplayTtlDays()).toBe(365);
   });
 
+  it('执行进展播报配置：四键读齐、区间钳制、关闭返 null、读库失败 fail-open', async () => {
+    const byKey = (values: Record<string, string>) =>
+      vi.mocked(mapper.findByKey).mockImplementation(async (key: string) =>
+        values[key] == null ? null : { ...setting(key, 'Agent 与模型', 1), value: values[key] });
+
+    // 四行全缺：回落默认值（开关缺省开）
+    byKey({});
+    expect(await service().loadProgressNoteConfig()).toEqual({ silentRounds: 15, cooldownRounds: 5, maxPerExecution: 20 });
+
+    // 合法值透传
+    byKey({
+      'harness.progressNote.silentRounds': '20',
+      'harness.progressNote.cooldownRounds': '7',
+      'harness.progressNote.maxPerExecution': '9',
+    });
+    expect(await service().loadProgressNoteConfig()).toEqual({ silentRounds: 20, cooldownRounds: 7, maxPerExecution: 9 });
+
+    // 区间钳制：超上限钳到上限，0/非正整数回落默认
+    byKey({
+      'harness.progressNote.silentRounds': '999',
+      'harness.progressNote.cooldownRounds': '0',
+      'harness.progressNote.maxPerExecution': 'abc',
+    });
+    expect(await service().loadProgressNoteConfig()).toEqual({ silentRounds: 100, cooldownRounds: 5, maxPerExecution: 20 });
+
+    // 开关显式关闭：返回 null（agent-loop 见 null 整体短路）
+    byKey({ 'harness.progressNote.enabled': 'false' });
+    expect(await service().loadProgressNoteConfig()).toBeNull();
+    byKey({ 'harness.progressNote.enabled': '0' });
+    expect(await service().loadProgressNoteConfig()).toBeNull();
+
+    // 读库失败：fail-open 按默认启用（播报是展示增益，一次抖动不该永久关停）
+    vi.mocked(mapper.findByKey).mockImplementation(async () => { throw new Error('db down'); });
+    expect(await service().loadProgressNoteConfig()).toEqual({ silentRounds: 15, cooldownRounds: 5, maxPerExecution: 20 });
+  });
+
   it('shell 输出 TTL：与回放 TTL 同钳制口径', async () => {
     vi.mocked(mapper.findByKey).mockResolvedValue(shellRow(null));
     expect(await service().getShellOutputMaxAgeDays()).toBe(7);

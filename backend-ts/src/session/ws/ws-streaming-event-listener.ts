@@ -9,6 +9,7 @@ import { ToolImageResultProcessor } from '../../harness/tool/tool-image-result-p
 import type { ToolCallResultMeta } from '../../harness/tool/tool-result.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../../harness/tool/user-hidden-tools.js';
 import type { ContextManifest } from '../../harness/core/context-manifest.js';
+import type { ProgressNote } from '../../harness/core/agent-event-listener.js';
 import { contextManifestJson } from '../../harness/core/context-manifest.js';
 import { wsEvent } from './ws-event.js';
 
@@ -31,6 +32,8 @@ export interface AgentEventListener {
   onLlmStreamReset?(): void;
   onLlmRetry?(reason: string, statusCode: number | null, attempt: number, maxRetries: number, delaySeconds: number): void;
   onToolCallArgsDelta?(toolCallId: string, argumentsDelta: string): void;
+  /** 执行进展播报（2026-11-30 §3.5.2）：静默轮旁路生成的一句进展说明。 */
+  onProgressNote?(note: ProgressNote): void;
 }
 
 const TASK_TOOLS = new Set(['task_create', 'task_update', 'task_delete', 'task_list']);
@@ -211,6 +214,12 @@ export class WsStreamingEventListener implements AgentEventListener {
     this.send('compaction_marker', {
       id: eventId, triggerMode, prevBoundaryMsgId, boundaryMsgId, compactedMessageCount, summaryTokens, savedTokens, durationMs,
     });
+  }
+  onProgressNote(note: ProgressNote): void {
+    // 执行进展播报（2026-11-30 §3.5.2）：实时通道只下发展示所需字段。
+    // 载荷禁用 executionId 键名——send() 会对每个事件统一盖章 executionId，撞名会被覆盖，
+    // 桌面端陈旧执行门禁（isStaleExecution）正是按它比对 activeExecutionIds。
+    this.send('progress_note', { id: note.id, text: note.text, round: note.round, anchorMsgId: note.anchorMsgId });
   }
   onThinkingStart(): void {
     this.dispose();

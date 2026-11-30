@@ -1,4 +1,4 @@
-import type { AgentEventListener } from '../harness/core/agent-event-listener.js';
+import type { AgentEventListener, ProgressNote } from '../harness/core/agent-event-listener.js';
 import type { ChatUsage, ToolCall } from '../harness/llm/chat-request.js';
 import { ToolResultSummarizer } from '../session/util/tool-result-summarizer.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../harness/tool/user-hidden-tools.js';
@@ -35,6 +35,11 @@ export class FeishuCardProgressListener implements AgentEventListener {
   private content = '';
   /** 上一轮收尾时留下的正文：本轮没有 assistant content 时用它撑住卡片。 */
   private carriedContent = '';
+  /**
+   * 最近一条执行进展播报（2026-11-30 §3.5.1）：静默轮旁路生成的一句进展说明。
+   * 优先级低于本轮真实 content、高于 carriedContent；跨轮保留，被新播报替换。
+   */
+  private progressNote: string | null = null;
   /** 首个轮次的「正在思考…」占位是否已推送：仅首次思考推送，后续轮次不重刷（避免进度重置感）。 */
   private initialThinkingPushed = false;
   /** 首次思考的起表时刻：占位「正在思考…」显示期间用于耗时刷新；思考结束（首段内容/工具/轮收尾）置 null。 */
@@ -151,6 +156,18 @@ export class FeishuCardProgressListener implements AgentEventListener {
 
   onMessageEnd(_usage: ChatUsage): void {}
 
+  onProgressNote(note: ProgressNote): void {
+    // 终态守卫（§3.5.1，必填）：播报是即发即忘的 45s 旁路调用，完全可能在
+    // complete()/cancel()/fail() 之后才回来；而 queue/safeUpdate/progress.update 全链都不检查
+    // 终态（finished 只被 tick/ensureTicker 消费），终态后再排一个 RUNNING 会把已完成的卡片
+    // 打回运行态（丢弃 terminalElapsedMs，飞书侧 lastSubagents/clearAsks 按运行中重算）。
+    // complete() 内的 flush() 只排空此前入队的更新，挡不住之后到来的——只能在此入口拦。
+    // 该守卫同时覆盖无进展中止路径（NoProgressLoopException 不置 cancelFlag，在途播报只能在此拦截）。
+    if (this.finished) return;
+    this.progressNote = note.text;
+    this.queue('RUNNING', this.displayContent(), this.toolValues(this.now()), this.round);
+  }
+
   onRoundEnd(round: number): void {
     this.round = this.displayRound(round);
     this.thinkingStartedAtMs = null;
@@ -200,13 +217,15 @@ export class FeishuCardProgressListener implements AgentEventListener {
   }
 
   /**
-   * 卡片正文：本轮有 assistant content 用本轮的，否则回退到上一轮最近一条；
-   * 都没有且仍在首次思考时，用带耗时的「正在思考…」占位顶上。
+   * 卡片正文（§3.5.1 优先级）：本轮真实 content > 执行进展播报 > 上一轮 carriedContent >
+   * 首次思考占位。真实 content 到达即自然接管（onContentDelta 累积后此处优先返回）；
+   * complete()/cancel()/fail() 传终态正文，播报自然退场。
    * 空串视为没有正文（只有换行的 delta 不兜底），保证纯工具轮仍显示上轮的链接/说明。
    * 渠道卡片不渲染来源区，[^n^] 标记在此统一剥掉（与最终文本出口同口径）。
    */
   private displayContent(): string {
-    const raw = this.content.trim() === '' ? this.carriedContent : this.content;
+    const raw = this.content.trim() !== '' ? this.content
+      : (this.progressNote != null && this.progressNote.trim() !== '' ? this.progressNote : this.carriedContent);
     const text = stripCitationMarkers(raw);
     if (text.trim() !== '') return text;
     return this.thinkingText() ?? '';

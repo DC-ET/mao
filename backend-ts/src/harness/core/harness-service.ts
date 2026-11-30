@@ -127,6 +127,13 @@ export class HarnessService {
      * 工具是否可用完全由注册与否（agentReportSink 条件注册）决定。
      */
     private readonly agentReportSwitch?: { agentReportEnabled(): Promise<boolean> } | null,
+    /**
+     * 执行进展播报配置读取（技术方案 2026-11-30 §3.4）：buildContext 时一次读齐四键，
+     * 与 agentReportEnabled 同为「admin 改完下一轮会话生效」范式；返回 null = 全局关闭
+     * （读取侧已做 fail-open）。未注入（精简装配 / 单测）时机制整体关闭
+     * （context.progressNote=null），行为与改造前一致。
+     */
+    private readonly progressNoteSettings?: { loadProgressNoteConfig(): Promise<{ silentRounds: number; cooldownRounds: number; maxPerExecution: number } | null> } | null,
   ) {}
 
   /**
@@ -470,6 +477,22 @@ export class HarnessService {
 
     const effectiveConfig = this.resolveCompactionConfig(agent);
     context.compactionConfig = effectiveConfig;
+    // 执行进展播报配置快照（技术方案 2026-11-30 §3.4）：与 compactionConfig 同排读一次，
+    // 执行中不改（改 settings 下一轮会话生效）。渠道门禁：微信无进度卡、子代理无交互
+    // 展示面——两者不生成播报（门禁命中连设置都不读，直接置 null）。
+    // 子代理执行同样走 buildContext（harness/delegate/background-subagent-manager.ts），
+    // sessionType 即判据；微信会话 source 在建会话时写入（weixin/session.service.ts），
+    // 勿与消息事件里的 source 字段混为一谈。
+    const progressNoteExcluded = session.sessionType === 'SUBAGENT' || session.source === 'weixin';
+    const progressNoteConfig = progressNoteExcluded
+      ? null
+      : (await this.progressNoteSettings?.loadProgressNoteConfig().catch((e) => {
+          // 端口自身已 fail-open，这里只兜「端口实现抛异常」的极端情况：按关闭处理，
+          // 不阻断会话启动（播报是展示增益，不是必需品）。
+          harnessLog('warn', `[progress-note] config load threw for session ${sessionId}: ${(e as Error).message}`);
+          return null;
+        })) ?? null;
+    context.progressNote = progressNoteConfig == null ? null : { enabled: true, ...progressNoteConfig };
     const compactionRecord = await this.sessionCompactionService.loadValidated(sessionId);
     const boundary = this.sessionCompactionService.boundaryOf(compactionRecord);
     const summary = compactionRecord?.summaryText ?? null;

@@ -47,6 +47,11 @@
               :key="'c-' + ev.id"
               :event="ev"
             />
+            <ProgressNoteLine
+              v-for="note in notesForMessage(step)"
+              :key="'pn-' + note.id"
+              :note="note"
+            />
           </template>
         </div>
       </div>
@@ -56,6 +61,11 @@
           v-for="ev in markersInMessages(round.collapsedSteps)"
           :key="'c-' + ev.id"
           :event="ev"
+        />
+        <ProgressNoteLine
+          v-for="note in notesInMessages(round.collapsedSteps)"
+          :key="'pn-' + note.id"
+          :note="note"
         />
       </template>
 
@@ -85,6 +95,11 @@
         :key="'c-' + ev.id"
         :event="ev"
       />
+      <ProgressNoteLine
+        v-for="note in notesForMessage(round.finalReply)"
+        :key="'pn-' + note.id"
+        :note="note"
+      />
     </template>
 
     <template v-else>
@@ -112,6 +127,11 @@
         v-for="ev in markersAfter(round.finalReply?.id)"
         :key="'c-' + ev.id"
         :event="ev"
+      />
+      <ProgressNoteLine
+        v-for="note in notesForMessage(round.finalReply)"
+        :key="'pn-' + note.id"
+        :note="note"
       />
     </template>
   </template>
@@ -153,6 +173,11 @@
         :key="'c-' + ev.id"
         :event="ev"
       />
+      <ProgressNoteLine
+        v-for="note in notesForMessage(msg)"
+        :key="'pn-' + note.id"
+        :note="note"
+      />
     </template>
     <!-- 执行中不展示文件变更；刷新后 API 虽会带回已落库变更，也须等轮次完成后再展示 -->
     <!-- 发送媒体副本随 tool_call_result 实时到达，进行中轮次即画（§7.1） -->
@@ -183,6 +208,11 @@
         :key="'c-' + ev.id"
         :event="ev"
       />
+      <ProgressNoteLine
+        v-for="note in notesForMessage(msg)"
+        :key="'pn-' + note.id"
+        :note="note"
+      />
     </template>
   </template>
 </template>
@@ -190,7 +220,7 @@
 <script setup lang="ts">
 import { inject, toRef, watch, ref as vueRef } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
-import type { ChatMessage, CompactionEvent } from '../../types/chat'
+import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
 import { formatDateTime } from '../../utils/datetime'
@@ -199,6 +229,7 @@ import MessageBubble from './MessageBubble.vue'
 import FileChangePanel from './FileChangePanel.vue'
 import ChatDeliveryBar from './ChatDeliveryBar.vue'
 import CompactionMarker from './CompactionMarker.vue'
+import ProgressNoteLine from './ProgressNoteLine.vue'
 
 const props = withDefaults(defineProps<{
   messages: ChatMessage[]
@@ -206,6 +237,8 @@ const props = withDefaults(defineProps<{
   editingMessageId?: string | null
   canEditMessage?: (msg: ChatMessage) => boolean
   compactionEvents?: CompactionEvent[]
+  /** 执行进展播报（2026-11-30 §3.5.2）：按 anchorMsgId 内联在锚点消息之后 */
+  progressNotes?: ProgressNote[]
   /** 会话 ID，透传给 MessageBubble 以按会话读取重试状态 */
   sessionId?: string
   /** 是否显示点踩按钮（主聊天/边路会话 true；子代理面板不传） */
@@ -261,6 +294,25 @@ function markersAfter(messageId?: string | number | null): CompactionEvent[] {
   if (messageId == null) return []
   const id = String(messageId)
   return (props.compactionEvents ?? []).filter(ev => String(ev.boundaryMsgId) === id)
+}
+
+/**
+ * 锚点之后的播报（§3.5.2 历史通道）：匹配「这条消息自己的 id」加上「被它折叠吸收的
+ * assistant 消息 id」（mergedSourceIds）——连续纯工具轮会被 mergeAdjacentToolMessages
+ * 折叠，而播报锚点恰恰是那一轮的 assistant 消息 id，只按存活 id 匹配会整条漏渲染。
+ * 锚点为空、或对应消息不在当前已加载列表里（更早轮次未加载 / 被过滤剥除）的条目
+ * 不渲染——不错插到别的位置；分页加载更早轮次后会自动出现。
+ */
+function notesForMessage(message?: ChatMessage | null): ProgressNote[] {
+  if (message == null) return []
+  const ids = new Set<string>([String(message.id), ...(message.mergedSourceIds ?? [])])
+  return (props.progressNotes ?? []).filter(n => n.anchorMsgId != null && ids.has(String(n.anchorMsgId)))
+}
+
+/** 折叠态兜底：锚点消息被折叠进行列时，按列表整体匹配（与 markersInMessages 同思路）。 */
+function notesInMessages(messages: ChatMessage[]): ProgressNote[] {
+  const ids = new Set(messages.map(m => String(m.id)))
+  return (props.progressNotes ?? []).filter(n => n.anchorMsgId != null && ids.has(String(n.anchorMsgId)))
 }
 
 function markersInMessages(messages: ChatMessage[]): CompactionEvent[] {

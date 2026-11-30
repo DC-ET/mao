@@ -56,6 +56,7 @@
         :sending="sending"
         :session-id="hasRealSession ? String(realSessionId) : ''"
         :compaction-events="compactionEvents"
+        :progress-notes="progressNotes"
         :dislike-enabled="hasRealSession"
         :fork-enabled="true"
         :share-enabled="hasRealSession"
@@ -183,7 +184,7 @@ import { isElectronClient } from '../../utils/platform'
 import { useStreamWS } from '../../composables/useStreamWS'
 import { api } from '../../api'
 import { cloudProjectKeyForNewTask } from '../../utils/cloud-project'
-import { mapMessagesWithFileChanges, mapCompactionEvents } from '../../utils/chatMessage'
+import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../../utils/chatMessage'
 import { shouldPreserveLiveStreamOnFetch } from '../../utils/preserve-live-stream'
 import { generateUUID } from '../../utils/uuid'
 import { collectLocalUnsyncedSkills } from '../../utils/localSkills'
@@ -620,6 +621,11 @@ const compactionEvents = computed(() => {
   return sessionStore.getCompactionEvents(String(realSessionId.value))
 })
 
+/** 执行进展播报（2026-11-30 §3.5.2）：fork 预览无播报协议，只读真实会话缓存 */
+const progressNotes = computed(() =>
+  hasRealSession.value ? sessionStore.getProgressNotes(String(realSessionId.value)) : []
+)
+
 const sideCompacting = computed(() => {
   if (!hasRealSession.value) return false
   return sessionStore.isSessionCompacting(String(realSessionId.value))
@@ -822,6 +828,9 @@ async function fetchMessages() {
     }
     if (Array.isArray(data?.compactionEvents)) {
       sessionStore.setCompactionEvents(sid, mapCompactionEvents(data.compactionEvents))
+    }
+    if (Array.isArray(data?.progressNotes)) {
+      sessionStore.setProgressNotes(sid, mapProgressNotes(data.progressNotes))
     }
     sessionStore.setMessagePageState(
       sid,

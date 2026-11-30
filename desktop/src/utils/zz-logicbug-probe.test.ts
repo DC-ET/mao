@@ -29,6 +29,7 @@ const CONTRACT_SCENES = [
   'connectivity_test',
   'memory_extract',
   'image_generation',
+  'session_progress',
   'unknown',
 ] as const
 

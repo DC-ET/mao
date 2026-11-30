@@ -26,7 +26,7 @@ import {
 import { loadDislikedIds } from './useMessageFeedback'
 import { collectLocalUnsyncedSkills } from '../utils/localSkills'
 import { collectAgentsMdContent } from '../utils/agentsMd'
-import { mapMessagesWithFileChanges, mapCompactionEvents } from '../utils/chatMessage'
+import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
 import { normalizeMessageRole, type QuestionAnswer } from '../types/chat'
 
 export type {
@@ -264,6 +264,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       void loadDislikedIds(sid)
       if (Array.isArray(data?.compactionEvents)) {
         sessionStore.setCompactionEvents(sid, mapCompactionEvents(data.compactionEvents))
+      }
+      // 执行进展播报历史（2026-11-30 §3.7）：随首屏下发，按 id 与实时事件去重
+      if (Array.isArray(data?.progressNotes)) {
+        sessionStore.setProgressNotes(sid, mapProgressNotes(data.progressNotes))
       }
       sessionStore.setMessagePageState(
         sid,

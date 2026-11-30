@@ -37,6 +37,18 @@ export class SessionActivityRepository {
       [sessionId],
     );
   }
+
+  /**
+   * 按类型取会话活动行（2026-11-30 播报历史 §3.7）：id 倒序取最近 limit 条。
+   * 与 selectBySessionAll 的区别是带 type 过滤与 limit——播报按执行次数累积，
+   * 消息首屏只要最近一批；不混入工具活动行。
+   */
+  selectBySessionAndType(sessionId: number, type: string, limit: number): Promise<SessionActivity[]> {
+    return this.db.query<SessionActivity>(
+      `SELECT * FROM session_activity WHERE session_id = ? AND type = ? ORDER BY id DESC LIMIT ?`,
+      [sessionId, type, limit],
+    );
+  }
 }
 
 export class SessionTodoRepository {

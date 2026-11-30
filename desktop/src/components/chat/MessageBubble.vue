@@ -194,6 +194,16 @@
           {{ file.originalName || file.name }}
         </el-tag>
       </div>
+      <!-- 执行进展播报实时节点（2026-11-30 §3.5.2）：只挂当前会话的流式气泡，
+           兄弟节点（不进 segments——合成段会被 discardAbortedStreamTail 折叠进持久内容）。
+           本轮已有正文即让位给正文；锚点消息随 REST 历史加载后由 ChatRoundList 的
+           历史节点接管（store 只返回未被认领的那条），message_end 后驻留到那次重拉。 -->
+      <MarkdownContent
+        v-if="liveProgressNote"
+        :content="liveProgressNote.text"
+        body-class="assistant-text markdown-body"
+        class="progress-note-live"
+      />
       <div v-if="isAssistantRunning && llmRetry?.attempt" class="llm-retry-bar">
         <span class="llm-retry-spinner"></span>
         <span class="llm-retry-text">上游响应异常{{ llmRetry.statusCode ? `（HTTP ${llmRetry.statusCode}）` : '' }}，正在第 {{ llmRetry.attempt }}/{{ llmRetry.maxRetries }} 次重试，{{ llmRetry.delaySeconds }} 秒后继续…</span>
@@ -522,6 +532,24 @@ const sessionThinkingActive = computed(() =>
     ? sessionStore.isSessionThinking(props.sessionId)
     : sessionStore.activeThinking
 )
+
+/**
+ * 实时播报节点（2026-11-30 §3.5.2）：当前会话 id 最大且未被历史通道认领的一条。
+ * 让位规则：本轮已有正文（content_delta 到达）即隐藏，与 IM 卡片 content > note 同口径；
+ * anchorMsgId 已加载时 store 侧就已过滤（执行中刷新后由历史节点接管）。
+ * 挂载门槛：流式中（isAssistantRunning）或「实时播报还没被 REST 历史接管」
+ * （isProgressNoteLive）——后者覆盖 message_end 之后到下次重拉之间的空窗：终态分支
+ * 不自动重拉消息，而锚点是库里的 assistant 消息 id、此时不在已加载列表里，只看
+ * isAssistantRunning 会让播报在执行结束的瞬间消失（与 D1「驻留至被 REST 覆盖」相反）。
+ */
+const liveProgressNote = computed(() => {
+  if (role.value !== 'assistant') return null
+  if ((props.message.content ?? '').trim() !== '') return null
+  // 无 sessionId 时不回落全局：那可能拿到别的会话（边路 / 子代理面板）的播报
+  if (!props.sessionId) return null
+  if (!isAssistantRunning.value && !sessionStore.isProgressNoteLive(props.sessionId)) return null
+  return sessionStore.getLiveProgressNote(props.sessionId)
+})
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
 const llmRetry = computed(() =>
@@ -1652,6 +1680,11 @@ async function copyMessage() {
 @keyframes stream-pulse {
   0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
   40% { opacity: 1; transform: scale(1); }
+}
+
+/* 执行进展播报实时节点（2026-11-30）：与 assistant 正文同款排版，仅补一段上间距 */
+.progress-note-live {
+  margin-top: 8px;
 }
 
 .llm-retry-bar {

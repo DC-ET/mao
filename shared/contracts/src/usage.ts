@@ -26,6 +26,7 @@ export type LlmCallScene =
   | 'connectivity_test'
   | 'memory_extract'
   | 'image_generation'
+  | 'session_progress'
   | 'unknown';
 
 // ─── 单用户用量（"我的用量" / 管理后台用户用量视图共用，2026-11-10 用户用量方案下沉） ───

@@ -402,6 +402,15 @@ export class InkTuiRenderer implements Renderer {
       case 'compaction_end':
         this.note(`${this.symbols.ok} 上下文压缩完成（节省 ${evt.savedTokens ?? '?'} tokens，${evt.durationMs ?? '?'}ms）`, 'warn');
         break;
+      case 'progress_note': {
+        // 执行进展播报（2026-11-30）：以 assistant 文本形态入 transcript，跨轮驻留。
+        // 定稿行没有移除 API，llm_stream_reset 只丢未定稿尾巴，故不做 per-item 移除。
+        if (evt.text.trim() === '') break;
+        const res = classifyMdLine(evt.text, this.inFence);
+        this.inFence = res.inFence;
+        this.pushStatic([{ kind: 'mdline', line: res.line }]);
+        break;
+      }
       case 'llm_retry':
         this.note(`${this.symbols.warn} LLM 重试 ${evt.attempt ?? '?'}/${evt.maxRetries ?? '?'}（${evt.reason ?? ''}，${evt.delaySeconds ?? '?'}s 后）`, 'warn');
         break;

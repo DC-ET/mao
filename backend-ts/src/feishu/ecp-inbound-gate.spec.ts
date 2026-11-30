@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ECP_BIND_LINK_TTL_MS, PASSWORD_BIND_LINK_TTL_MS } from '../channel-bind/pending-binding-policy.js';
 import {
   feishuUnauthorizedGuide,
   isFeishuSenderEcpReady,
@@ -20,7 +21,7 @@ describe('startFeishuChannelAuthLink', () => {
       startEcp,
       startFeishu,
     });
-    expect(link).toEqual({ authUrl: 'https://ecp', state: 'e' });
+    expect(link).toEqual({ authUrl: 'https://ecp', state: 'e', ttlMs: ECP_BIND_LINK_TTL_MS });
     expect(startFeishu).not.toHaveBeenCalled();
   });
 
@@ -56,7 +57,11 @@ describe('startFeishuChannelAuthLink', () => {
       startFeishu: startFeishuFail,
       startPassword,
     });
-    expect(link).toEqual({ authUrl: 'https://mao.example.com/feishu/bind/st', state: 'st' });
+    expect(link).toEqual({
+      authUrl: 'https://mao.example.com/feishu/bind/st',
+      state: 'st',
+      ttlMs: PASSWORD_BIND_LINK_TTL_MS,
+    });
     expect(startPassword).toHaveBeenCalledTimes(1);
   });
 

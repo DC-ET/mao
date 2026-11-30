@@ -1314,6 +1314,20 @@ export class MessageRepository {
   }
 
   /**
+   * 最后一条 assistant 消息 id（2026-11-30 播报锚点）：按 id 单调序，没有则 null。
+   * 不能直接用 MAX(id)——工具轮落库顺序是先 ASSISTANT 后各 TOOL（persistToolRound），
+   * MAX(id) 永远是最后一条工具消息；而桌面端历史把 TOOL 消息合并进 assistant 消息，
+   * 工具消息 id 在消息列表里不存在，按它做锚点内联渲染会静默失效。
+   */
+  async selectLastAssistantMessageId(sessionId: number): Promise<number | null> {
+    const row = await this.db.queryOne<{ id: number }>(
+      `SELECT id FROM \`message\` WHERE session_id = ? AND role = 'ASSISTANT' AND ${notDeleted()} ORDER BY id DESC LIMIT 1`,
+      [sessionId],
+    );
+    return row?.id != null ? Number(row.id) : null;
+  }
+
+  /**
    * 按 id 倒序取最近 N 条用户消息（可传 beforeId 游标继续向前取更早的一批）。
    * 「真实用户消息」判定（排除压缩摘要与 `<system-notice>` 注入）含内容前缀规则，
    * 由调用方在内存过滤后决定是否继续向前扫描。

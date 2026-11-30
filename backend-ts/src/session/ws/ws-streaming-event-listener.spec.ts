@@ -409,6 +409,30 @@ describe('WsStreamingEventListener', () => {
     );
   });
 
+  it('sends progress_note with display fields and the stamped executionId', () => {
+    // 载荷不得自带 executionId 键名——send() 会统一盖章，撞名会被覆盖，
+    // 桌面端陈旧执行门禁正是按 data.executionId 与 activeExecutionIds 比对。
+    const { listener, registry } = makeListener();
+    listener.onProgressNote?.({ id: 77, text: '正在查日志', round: 16, anchorMsgId: 900 });
+    const event = vi.mocked(registry.send).mock.calls
+      .map((c) => c[1] as { type: string; data?: Record<string, unknown> })
+      .find((e) => e.type === 'progress_note');
+    expect(event).toEqual({
+      type: 'progress_note',
+      sessionId: 11,
+      data: { id: 77, text: '正在查日志', round: 16, anchorMsgId: 900, executionId: 'exec-1' },
+    });
+  });
+
+  it('progress_note payload keeps a null id for notes that failed to persist', () => {
+    const { listener, registry } = makeListener();
+    listener.onProgressNote?.({ id: null, text: '仅实时可见', round: 16, anchorMsgId: null });
+    const event = vi.mocked(registry.send).mock.calls
+      .map((c) => c[1] as { type: string; data?: Record<string, unknown> })
+      .find((e) => e.type === 'progress_note');
+    expect(event?.data).toEqual({ id: null, text: '仅实时可见', round: 16, anchorMsgId: null, executionId: 'exec-1' });
+  });
+
   it('sends paired round_start / round_end events with round number and executionId', () => {
     const { listener, registry } = makeListener();
     listener.onRoundStart?.(1);

@@ -7,7 +7,7 @@ import { useBrowserLiveStore } from '../stores/browserLive'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
 import { nowDateTime } from '../utils/datetime'
-import { mapCompactionEvents } from '../utils/chatMessage'
+import { mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
 import { stripImageUrlLines } from '../utils/imageUrlAnnotation'
 import { clientKind, isElectronClient } from '../utils/platform'
 import { isAndroidCapacitor } from '../utils/capacitor'
@@ -158,7 +158,7 @@ const STREAM_EVENT_TYPES = new Set([
   'thinking_start', 'thinking_end', 'thinking_delta', 'message_end',
   'file_change', 'activity', 'compaction_start', 'compaction_end', 'compaction_marker',
   'context_window', 'llm_waiting', 'llm_stream_reset', 'llm_retry', 'session_already_running', 'error',
-  'round_start', 'round_end'
+  'round_start', 'round_end', 'progress_note'
 ])
 
 function refreshQueue(sessionId: string) {
@@ -1162,6 +1162,16 @@ export function useStreamWS() {
 
       case 'compaction_end':
         if (sessionId) sessionStore.setCompacting(sessionId, false)
+        break
+
+      case 'progress_note':
+        // 执行进展播报（2026-11-30 §3.5.2）：按 id upsert（与 REST 首屏天然去重）。
+        // 载荷不带 executionId——后端 send() 统一盖章，上面的陈旧执行门禁按它比对。
+        // allowEmptyId：落库失败的播报 id 为 null，实时通道必须照样显示（仅实时可见）。
+        if (sessionId && data) {
+          const notes = mapProgressNotes([data as Record<string, unknown>], true)
+          if (notes[0]) sessionStore.upsertProgressNote(sessionId, notes[0])
+        }
         break
 
       case 'compaction_marker':

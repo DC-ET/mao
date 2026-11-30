@@ -32,6 +32,9 @@ import type { Tool } from '../tool/tool.js';
 import type { ShellSessionManager } from '../shell/shell-session-manager.js';
 import type { McpClientManager } from '../mcp/mcp-client-manager.js';
 import { NoProgressGuard, NoProgressLoopException } from './no-progress-guard.js';
+import { ProgressNoteTrigger } from './progress-note.js';
+import type { ProgressNoteConfig } from './progress-note.js';
+import type { ProgressNoteService } from './progress-note.service.js';
 import { noticeFromTaskToolResult } from './todo-state-notice.js';
 import type { InFlightToolRegistry } from './in-flight-tool-registry.js';
 
@@ -88,6 +91,8 @@ export class AgentLoop {
     private readonly compactionSignalBus?: CompactionSignalBus | null,
     /** 进行中的工具调用登记表：管理后台会话详情需要，见 in-flight-tool-registry.ts */
     private readonly inFlightTools?: InFlightToolRegistry | null,
+    /** 执行进展播报旁路服务（技术方案 2026-11-30）：未装配（精简装配 / 单测）时机制整体关闭。 */
+    private readonly progressNoteService?: ProgressNoteService | null,
   ) {}
 
   registerCancelFlag(sessionId: number): AtomicBoolean {
@@ -189,6 +194,21 @@ export class AgentLoop {
       // 无进展循环止损（技术方案 2026-10-21 §4.6）：一次执行一个 guard；用历史扫描的尾部
       // 状态 seed，让无新用户消息的崩溃恢复 / 压缩后重载继续计数，而不是从 0 重来。
       const noProgress = new NoProgressGuard(context.noProgressTail);
+      // 执行进展播报（技术方案 2026-11-30 §3.2）：一次执行一个触发器；压缩不重置（播报针对的
+      // 是模型行为，不是窗口内容）。context.progressNote 为 null（全局关 / 微信 / 子代理门禁）
+      // 或未装配 service 时整个机制短路，连状态机都不建。
+      const progressNoteConfig: ProgressNoteConfig | null = context.progressNote?.enabled === true
+        ? {
+            silentRounds: context.progressNote.silentRounds,
+            cooldownRounds: context.progressNote.cooldownRounds,
+            maxPerExecution: context.progressNote.maxPerExecution,
+          }
+        : null;
+      const progressNote = progressNoteConfig != null && this.progressNoteService != null
+        ? new ProgressNoteTrigger()
+        : null;
+      // 在途标志：上一枚播报的 LLM 调用还没回来就不触发下一枚（45s 超时有界，不会永久堵住）。
+      let noteInFlight = false;
 
       while (true) {
         round++;
@@ -255,6 +275,9 @@ export class AgentLoop {
 
         const currentRound = round;
         let emptyResponseEncountered = false;
+        /** 本轮是否有正文说明（播报静默轮判定）：onComplete 里取，closeRound 后消费。
+         *  必须在此捕获而非事后读 pendingSave——持久化块会把它清空（:487-490）。 */
+        let hadNarration = false;
         const emptyBackoffMs = { v: 0 };
         const emptyRetryInfo = { attempt: 0, maxRetries: 10 };
         const thinkingActive = { v: false };
@@ -314,6 +337,8 @@ export class AgentLoop {
               }
               context.addUsage(usage);
               const content = contentBuilder.join('');
+              // 播报口径：该轮 assistant content 去空白后非空即「有说明」（thinking 不算，IM 不展示）。
+              hadNarration = content.trim() !== '';
               const thinkingContent = thinkingBuilder.length > 0 ? thinkingBuilder.join('') : null;
               if (content !== '' || toolCalls.length > 0) {
                 // 收到有效输出即复位计数，保证"连续 10 次空响应"语义
@@ -498,6 +523,9 @@ export class AgentLoop {
 
         context.clearPendingToolCalls();
         closeRound();
+        // 执行进展播报（技术方案 2026-11-30 §3.2）：只挂工具轮路径——空响应轮走退避重试
+        // continue、纯文本收尾 break，都到不了这里。
+        if (progressNote != null) progressNote.observeRound(hadNarration);
 
         // 无进展止损判定（技术方案 2026-10-21 §4.6）：必须在消息落库与 closeRound 之后、
         // 压缩之前——保证最后一次重复调用可复盘、onRoundStart/End 成对，且提醒能进入下一轮请求。
@@ -605,6 +633,54 @@ export class AgentLoop {
         // 压缩前后都为 null 会漏掉重置，让运行时 streak 与重放结果分叉。
         if (context.noProgressEpoch !== noProgressEpochBeforeCompaction) {
           noProgress.resetFrom(context.noProgressTail);
+        }
+
+        // 执行进展播报触发（技术方案 2026-11-30 §3.2）：置于压缩块之后——快照优先取压缩
+        // 刚重建的 preparedRequest（仅压缩成功才非空，:589）。同步判定 + 同步取锚点
+        // （此刻本轮 assistant 消息已落库，锚点即轮边界；与 :249-250 的 preRequestMaxMsgId
+        // 同源取法，一次索引查询，15 轮一次可忽略），随后 void 异步闭包即发即忘，主循环不等。
+        // 锚点取该轮 assistant 消息 id（getLastAssistantMessageId）而非 max(message.id)：
+        // 工具轮落库顺序是先 ASSISTANT 后 TOOL（harness-service.ts persistToolRound），
+        // max(id) 是工具消息 id，而桌面端把工具消息合并进 assistant 消息，按它做锚点
+        // 内联渲染会静默失效。
+        if (progressNote != null && !noteInFlight && progressNote.takeAction(progressNoteConfig!)) {
+          noteInFlight = true;
+          // 锚点查询失败只降级为 null（该条仅实时可见、不进历史内联）：
+          // 锚点是纯展示字段，一次索引查询抖动绝不能炸掉整个执行。
+          // 轮次必须同步捕获：闭包内 noteSnapshot 为 null 时要 await buildRequest，
+          // 期间主循环已经推进，事后读 round 会把播报记到下一轮（锚点与轮次错配）。
+          const noteRound = round;
+          let noteAnchorMsgId: number | null = null;
+          if (sessionId != null && this.sessionService.getLastAssistantMessageId != null) {
+            try {
+              noteAnchorMsgId = (await this.sessionService.getLastAssistantMessageId(sessionId)) ?? null;
+            } catch (e) {
+              harnessLog('warn', `Progress note anchor lookup failed for session ${sessionId}: ${(e as Error).message}`);
+            }
+          }
+          const noteSnapshot = context.preparedRequest ?? null;
+          void (async () => {
+            // 快照为 null（本次没有压缩成功）时闭包里现取：前缀更新鲜仍命中缓存。
+            const request = noteSnapshot ?? await this.promptEngine.buildRequest(context);
+            await this.progressNoteService!.generate({
+              sessionId: sessionId ?? null,
+              request,
+              modelConfig: context.modelConfig!,
+              listener,
+              round: noteRound,
+              anchorMsgId: noteAnchorMsgId,
+              cancelFlag: this.getCancelFlag(sessionId) ?? null,
+              userId: context.executionUserId ?? context.userId ?? null,
+              agentId: context.agentId ?? null,
+            });
+          })()
+            // 闭包兜底：generate 内部已全捕获，这里防 buildRequest 抛漏（与 afterStream 同规）。
+            .catch((e) => {
+              harnessLog('warn', `Progress note task failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+            })
+            .finally(() => {
+              noteInFlight = false;
+            });
         }
       }
 

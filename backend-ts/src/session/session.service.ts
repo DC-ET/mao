@@ -1767,6 +1767,11 @@ export class SessionService {
     return this.messageRepo.selectMaxMessageId(sessionId);
   }
 
+  /** 最后一条 assistant 消息 id（2026-11-30 播报锚点）：没有则 null。 */
+  getLastAssistantMessageId(sessionId: number): Promise<number | null> {
+    return this.messageRepo.selectLastAssistantMessageId(sessionId);
+  }
+
   /** 按 id 单调序取最后一条用户消息，不受 created_at 时钟偏移影响。 */
   getLastUserMessage(sessionId: number): Promise<Message | null> {
     return this.messageRepo.selectLastUserMessage(sessionId);

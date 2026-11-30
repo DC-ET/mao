@@ -1661,4 +1661,210 @@ describe('AgentLoop', () => {
       expect(String(last.content)).not.toContain('#9 pending 旧任务');
     });
   });
+
+  describe('执行进展播报（技术方案 2026-11-30 §3.2）', () => {
+    /** 带旁路服务的 AgentLoop：前三项位置参数之后按构造顺序补 null 占位。 */
+    function makeNoteLoop(generate: ReturnType<typeof vi.fn>): AgentLoop {
+      return new AgentLoop(
+        llmAdapter, promptEngine, contextManager, toolDispatcher, backgroundTaskManager,
+        shellSessionManager, activityHeartbeat, sessionService, sessionCompactionOrchestrator,
+        activeContextCalculator, mcpClientManager,
+        null, null, null,
+        { generate } as never,
+      );
+    }
+
+    function noteContext(silentRounds = 2): AgentExecutionContext {
+      const ctx = context();
+      // 冷却 3 轮：3 个静默轮的夹具里只在第 2 轮触发一次（冷却 1 会每轮都放行）
+      ctx.progressNote = { enabled: true, silentRounds, cooldownRounds: 3, maxPerExecution: 5 };
+      return ctx;
+    }
+
+    /** 前 silentToolRounds 轮只调工具（静默轮），最后一轮出正文收尾。 */
+    function stubSilentToolRounds(silentToolRounds: number): void {
+      let call = 0;
+      llmAdapter.stream.mockImplementation(async (_r: unknown, _c: unknown, cb: StreamCallback) => {
+        call += 1;
+        if (call <= silentToolRounds) {
+          cb.onChunk(toolChunk({ id: `call-${call}`, function: { name: 'read_file', arguments: '{"path":"a"}' } }));
+        } else {
+          cb.onChunk(contentChunk(null, 'done'));
+        }
+        cb.onComplete({ promptTokens: 3, completionTokens: 2, totalTokens: 5 });
+      });
+    }
+
+    function stubNoteRun(silentToolRounds: number, silentRounds: number): ReturnType<typeof vi.fn> {
+      const generate = vi.fn(async () => undefined);
+      promptEngine.buildRequest.mockResolvedValue({ messages: [], stream: true });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(42);
+      toolDispatcher.dispatchInvocation.mockResolvedValue(toolResult('ok'));
+      sessionService.getLastAssistantMessageId = vi.fn(async () => 555) as never;
+      stubSilentToolRounds(silentToolRounds);
+      return generate;
+    }
+
+    it('静默轮达到阈值时触发一次旁路播报，锚点取该轮 assistant 消息 id', async () => {
+      const generate = stubNoteRun(3, 2);
+      const loop = makeNoteLoop(generate);
+      const ctx = noteContext(2);
+
+      await loop.execute(ctx, listener(), persistence());
+
+      expect(generate).toHaveBeenCalledTimes(1);
+      const input = generate.mock.calls[0][0] as Record<string, unknown>;
+      expect(input.sessionId).toBe(11);
+      expect(input.round).toBe(2);
+      expect(input.anchorMsgId).toBe(555);
+      // 快照取本轮 buildRequest 的产物（未发生压缩时即 preparedRequest）
+      expect(input.request).toEqual({ messages: [], stream: true });
+      expect(sessionService.getLastAssistantMessageId).toHaveBeenCalledWith(11);
+    });
+
+    it('未达到静默轮阈值不触发；有正文的轮不计入静默', async () => {
+      const generate = stubNoteRun(2, 5);
+      const loop = makeNoteLoop(generate);
+
+      await loop.execute(noteContext(5), listener(), persistence());
+
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('纯文本收尾的执行不触发（工具轮路径才观察）', async () => {
+      const generate = stubNoteRun(0, 1);
+      const loop = makeNoteLoop(generate);
+
+      await loop.execute(noteContext(1), listener(), persistence());
+
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('全局关闭（enabled=false）与渠道门禁（progressNote=null）都不触发', async () => {
+      const generate = stubNoteRun(3, 1);
+      const loop = makeNoteLoop(generate);
+
+      const off = noteContext(1);
+      off.progressNote = { enabled: false, silentRounds: 1, cooldownRounds: 1, maxPerExecution: 5 };
+      await loop.execute(off, listener(), persistence());
+      expect(generate).not.toHaveBeenCalled();
+
+      const gated = context();
+      gated.progressNote = null;
+      await loop.execute(gated, listener(), persistence());
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('上一枚播报仍在途时不重复触发（45s 超时有界，不会永久堵住后续轮）', async () => {
+      let release: (() => void) | undefined;
+      const generate = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+      promptEngine.buildRequest.mockResolvedValue({ messages: [], stream: true });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(42);
+      toolDispatcher.dispatchInvocation.mockResolvedValue(toolResult('ok'));
+      sessionService.getLastAssistantMessageId = vi.fn(async () => 555) as never;
+      stubSilentToolRounds(3);
+      const loop = makeNoteLoop(generate);
+
+      await loop.execute(noteContext(1), listener(), persistence());
+
+      // 每轮阈值都满足、冷却都满足，但在途标志挡住后两轮
+      expect(generate).toHaveBeenCalledTimes(1);
+      release?.();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+
+    it('锚点查询失败降级为 null，不炸掉执行', async () => {
+      const generate = stubNoteRun(3, 1);
+      const loop = makeNoteLoop(generate);
+      sessionService.getLastAssistantMessageId = vi.fn(async () => { throw new Error('db down'); }) as never;
+
+      await expect(loop.execute(noteContext(1), listener(), persistence())).resolves.toBeUndefined();
+
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect((generate.mock.calls[0][0] as Record<string, unknown>).anchorMsgId).toBeNull();
+    });
+
+    it('未装配旁路服务时主循环照常跑完（机制整体短路）', async () => {
+      promptEngine.buildRequest.mockResolvedValue({ messages: [], stream: true });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(42);
+      toolDispatcher.dispatchInvocation.mockResolvedValue(toolResult('ok'));
+      sessionService.getLastAssistantMessageId = vi.fn(async () => 555) as never;
+      stubSilentToolRounds(2);
+
+      await expect(agentLoop.execute(noteContext(1), listener(), persistence())).resolves.toBeUndefined();
+      expect(toolDispatcher.dispatchInvocation).toHaveBeenCalledTimes(2);
+    });
+
+    it('压缩成功后播报取压缩后重建的 preparedRequest 快照', async () => {
+      // 每轮 buildRequest 给不同前缀，便于断言播报到底拿了哪一次产物
+      const builds: ChatRequest[] = [];
+      promptEngine.buildRequest.mockImplementation(async () => {
+        const req = { messages: [`prefix-${builds.length + 1}`], stream: true } as ChatRequest;
+        builds.push(req);
+        return req;
+      });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(80);
+      toolDispatcher.dispatchInvocation.mockResolvedValue(toolResult('ok'));
+      sessionService.getLastAssistantMessageId = vi.fn(async () => 555) as never;
+      stubSilentToolRounds(3);
+      sessionCompactionOrchestrator.compact.mockResolvedValue(true);
+      const generate = vi.fn(async () => undefined);
+      const loop = makeNoteLoop(generate);
+      const ctx = contextWithMidLoopConfig(100, 0.5);
+      ctx.progressNote = { enabled: true, silentRounds: 1, cooldownRounds: 3, maxPerExecution: 5 };
+      // 记录 compact 首次返回时已建好的前缀数：此刻「压缩前 nextRequest」刚建完，
+      // 「压缩后 preparedRequest」是紧接着的下一次 buildRequest（:617）。
+      let buildsAtFirstCompact = -1;
+      sessionCompactionOrchestrator.compact.mockImplementation(async () => {
+        if (buildsAtFirstCompact < 0) buildsAtFirstCompact = builds.length;
+        return true;
+      });
+
+      await loop.execute(ctx, listener(), persistence());
+
+      expect(sessionCompactionOrchestrator.compact).toHaveBeenCalled();
+      // 主请求 → 压缩前 nextRequest → 压缩后 preparedRequest：播报必须取压缩后那次，
+      // 用主请求会把压缩前的陈旧前缀喂给旁路调用（缓存命中错段、摘要丢失）。
+      expect(buildsAtFirstCompact).toBe(2);
+      const noteRequest = (generate.mock.calls[0][0] as Record<string, unknown>).request;
+      expect(noteRequest).toBe(builds[buildsAtFirstCompact]);
+      expect(noteRequest).not.toBe(llmAdapter.stream.mock.calls[0][0]);
+    });
+
+    it('阈值 / 冷却 / 上限按执行开始时快照生效，下一次执行按新值触发', async () => {
+      // 第一次执行：阈值 2、冷却 3 → 3 个静默轮里只在第 2 轮触发一次（第 3 轮被冷却挡住）
+      const first = stubNoteRun(3, 2);
+      await makeNoteLoop(first).execute(noteContext(2), listener(), persistence());
+      expect(first).toHaveBeenCalledTimes(1);
+      expect((first.mock.calls[0][0] as Record<string, unknown>).round).toBe(2);
+
+      // 第二次执行：后台把阈值改到 4（冷却仍 3）→ 4 个静默轮里只在第 4 轮触发一次。
+      // 触发器每次执行都按 context.progressNote 现取配置重建，旧执行的计数不会带过来。
+      const second = stubNoteRun(4, 4);
+      await makeNoteLoop(second).execute(noteContext(4), listener(), persistence());
+      expect(second).toHaveBeenCalledTimes(1);
+      expect((second.mock.calls[0][0] as Record<string, unknown>).round).toBe(4);
+    });
+
+    it('条数上限按执行实例重置：下一次执行重新计数', async () => {
+      const cfg = () => ({ enabled: true, silentRounds: 1, cooldownRounds: 1, maxPerExecution: 1 });
+      // 第一次执行：阈值 / 冷却都是 1，每轮都够；上限 1 挡住后 3 轮
+      const first = stubNoteRun(4, 1);
+      const firstCtx = noteContext(1);
+      firstCtx.progressNote = cfg();
+      await makeNoteLoop(first).execute(firstCtx, listener(), persistence());
+      expect(first).toHaveBeenCalledTimes(1);
+
+      // 第二次执行：上限没变，但计数器随新执行重置，仍能播一次
+      const second = stubNoteRun(2, 1);
+      const secondCtx = noteContext(1);
+      secondCtx.progressNote = cfg();
+      await makeNoteLoop(second).execute(secondCtx, listener(), persistence());
+      expect(second).toHaveBeenCalledTimes(1);
+    });
+  });
 });

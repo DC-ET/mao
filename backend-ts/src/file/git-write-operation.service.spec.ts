@@ -685,7 +685,8 @@ describeGit('GitWriteOperationService git', () => {
 
     await expect(newService(dir, repo).switchBranch(session(repo), null, 'main'))
       .rejects.toThrow('detached HEAD');
-  });
+    // 同上：真实 clone + detach 建仓，全量套件并行跑时资源竞争可能超过默认 5s 超时
+  }, 30_000);
 
   it('switchBranchRejectsInvalidBranchName', async () => {
     const dir = useTmpDir('mao-gswitch-invalid-');

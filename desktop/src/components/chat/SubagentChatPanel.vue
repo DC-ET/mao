@@ -19,6 +19,7 @@
         :sending="sending"
         :session-id="sid"
         :compaction-events="compactionEvents"
+        :progress-notes="progressNotes"
         @add-to-command="(content: string) => commandEditDialogRef?.open({ content })"
       />
 
@@ -73,6 +74,7 @@ import { ElMessage } from 'element-plus'
 import {
   mapMessagesWithFileChanges,
   mapCompactionEvents,
+  mapProgressNotes,
 } from '../../utils/chatMessage'
 import { shouldPreserveLiveStreamOnFetch } from '../../utils/preserve-live-stream'
 import { normalizeMessageRole } from '../../types/chat'
@@ -102,6 +104,8 @@ const sid = computed(() => String(props.childSessionId))
 
 const displayMessages = computed(() => sessionStore.getMessages(sid.value))
 const compactionEvents = computed(() => sessionStore.getCompactionEvents(sid.value))
+/** 执行进展播报（2026-11-30 §3.5.2）：子代理执行在后端被门禁挡掉，这里只作协议占位 */
+const progressNotes = computed(() => sessionStore.getProgressNotes(sid.value))
 
 const ACTIVE_PHASES = new Set(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'])
@@ -247,6 +251,9 @@ async function fetchMessages() {
     sessionStore.setFileChanges(sid.value, allChanges)
     if (Array.isArray(data?.compactionEvents)) {
       sessionStore.setCompactionEvents(sid.value, mapCompactionEvents(data.compactionEvents))
+    }
+    if (Array.isArray(data?.progressNotes)) {
+      sessionStore.setProgressNotes(sid.value, mapProgressNotes(data.progressNotes))
     }
   } catch {
     // ignore

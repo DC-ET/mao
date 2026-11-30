@@ -10,6 +10,22 @@ import {
 } from '../src/ws/constants';
 import { startMockWsServer, type MockWsServer } from './fixtures/mock-ws-server';
 
+/**
+ * 轮询等待条件成立（替代「定长 sleep 后断言」）。本文件全是几十毫秒级的
+ * 连接/重连/心跳窗口，全量套件并行跑时定时器被拖后数倍就会误判失败
+ * （重连与心跳用例都栽过）。轮询把窗口放大到 2s，断言口径不变。
+ */
+async function waitFor(cond: () => boolean, timeoutMs = 2_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return true;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return cond();
+}
+
+const isType = (m: unknown, type: string) => (m as { type?: string }).type === type;
+
 describe('WS constants (aligned with desktop useStreamWS)', () => {
   it('locks heartbeat / silence / backoff numbers', () => {
     expect(WS_HEARTBEAT_INTERVAL_MS).toBe(5_000);
@@ -59,9 +75,9 @@ describe('WsClient', () => {
     });
     await client.connect();
     client.subscribe(7);
-    await new Promise((r) => setTimeout(r, 20));
-    const authIndex = server.received.findIndex((m) => (m as { type?: string }).type === 'auth');
-    const subscribeIndex = server.received.findIndex((m) => (m as { type?: string }).type === 'subscribe');
+    await waitFor(() => server.received.some((m) => isType(m, 'subscribe')));
+    const authIndex = server.received.findIndex((m) => isType(m, 'auth'));
+    const subscribeIndex = server.received.findIndex((m) => isType(m, 'subscribe'));
     expect(authIndex).toBeGreaterThanOrEqual(0);
     expect((server.received[authIndex] as { token?: string }).token).toBe('tok');
     expect((server.received[authIndex] as { client?: string }).client).toBe('cli');
@@ -85,8 +101,10 @@ describe('WsClient', () => {
       silenceTimeoutMs: 10_000,
     });
     await client.connect();
-    await new Promise((r) => setTimeout(r, 90));
-    expect(server.received.some((m) => (m as { type?: string }).type === 'ping')).toBe(true);
+    // 轮询等 ping，不用定长 sleep：全量并行跑时 40ms 定时器会被拖过固定窗口，
+    // 断言本身（按注入间隔真的发了 ping）不变，只是不再和时间窗口赛跑。
+    await waitFor(() => server.received.some((m) => isType(m, 'ping')));
+    expect(server.received.some((m) => isType(m, 'ping'))).toBe(true);
     client.close();
   });
 
@@ -102,12 +120,13 @@ describe('WsClient', () => {
     });
     await client.connect();
     client.subscribe(7);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(server.received.some((m) => (m as { type?: string }).type === 'subscribe')).toBe(true);
+    await waitFor(() => server.received.some((m) => isType(m, 'subscribe')));
+    expect(server.received.some((m) => isType(m, 'subscribe'))).toBe(true);
     server.received.length = 0;
     server.drop();
-    await new Promise((r) => setTimeout(r, 120));
-    expect(server.received.some((m) => (m as { type?: string }).type === 'subscribe')).toBe(true);
+    // 重连退避初始 30ms：轮询等重新订阅，不用定长 120ms 窗口
+    await waitFor(() => server.received.some((m) => isType(m, 'subscribe')));
+    expect(server.received.some((m) => isType(m, 'subscribe'))).toBe(true);
     client.close();
   });
 
@@ -124,7 +143,7 @@ describe('WsClient', () => {
     client.setOnDisconnect(() => { notified += 1; });
     await client.connect();
     server.drop();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(() => notified >= 1);
     expect(notified).toBe(1);
     client.close();
   });
@@ -151,8 +170,8 @@ describe('WsClient', () => {
     });
     const ok = await client.sendReliable({ type: 'ask_user_questions_result', sessionId: 1, data: { requestId: 'q' } });
     expect(ok).toBe(true);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(server.received.some((m) => (m as { type?: string }).type === 'ask_user_questions_result')).toBe(true);
+    await waitFor(() => server.received.some((m) => isType(m, 'ask_user_questions_result')));
+    expect(server.received.some((m) => isType(m, 'ask_user_questions_result'))).toBe(true);
     client.close();
   });
 
@@ -167,8 +186,9 @@ describe('WsClient', () => {
       reconnectMaxMs: 40,
     });
     await client.connect();
-    await new Promise((r) => setTimeout(r, 150));
-    const pings = server.received.filter((m) => (m as { type?: string }).type === 'ping').length;
+    // 静默超时 50ms、心跳 30ms：轮询等首个 ping，不用定长 150ms 窗口
+    await waitFor(() => server.received.some((m) => isType(m, 'ping')));
+    const pings = server.received.filter((m) => isType(m, 'ping')).length;
     expect(pings).toBeGreaterThan(0);
     client.close();
   });

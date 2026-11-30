@@ -678,7 +678,8 @@ describeGit('WorkspaceGitService', () => {
     expect(sameTree.files).toEqual([]);
     expect(sameTree.aheadCount).toBe(2);
     expect(sameTree.behindCount).toBe(0);
-  });
+    // 三次 compare + 建仓提交，全量并行跑时资源竞争可能超过默认 5s 超时
+  }, 30000);
 
   /**
    * 改名 numstat 形态复现夹具：基准分支停在 oldRel→newRel 改名之前，返回 { service, repo, branch }。

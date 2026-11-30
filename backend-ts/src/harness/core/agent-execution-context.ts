@@ -109,6 +109,17 @@ export class AgentExecutionContext {
    */
   noProgressEpoch = 0;
   /**
+   * 执行进展播报配置（技术方案 2026-11-30 §3.4）：buildContext 时从 system_setting 快照，
+   * 执行中不改（admin 改完下一轮会话生效）。null = 全局关闭或渠道门禁命中（微信 /
+   * 子代理）——agent-loop 见 null 即整个机制短路，连状态机都不建。
+   */
+  progressNote?: {
+    enabled: boolean;
+    silentRounds: number;
+    cooldownRounds: number;
+    maxPerExecution: number;
+  } | null;
+  /**
    * 当前任务台账 notice 文案（null = 无待办 / 尚未构建）。请求副本注入用，不落库
    * （技术方案 2026-11-25 §3.2.2）。刷新点：applyHistory（执行开始 + 压缩重载，以 DB
    * 为权威）与 agent-loop task_* 工具执行后（以最近一次工具结果为权威，解析成功一律

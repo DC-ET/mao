@@ -1,6 +1,6 @@
 import type { ChatRequest, ChatUsage, ToolCall } from '../llm/chat-request.js';
 import type { ToolCallResultMeta } from '../tool/tool-result.js';
-import type { AgentEventListener } from './agent-event-listener.js';
+import type { AgentEventListener, ProgressNote } from './agent-event-listener.js';
 import type { ContextManifest } from './context-manifest.js';
 import { harnessLog } from '../log.js';
 
@@ -75,6 +75,9 @@ export class CompositeAgentEventListener implements AgentEventListener {
   }
   onLlmRetry(reason: string, statusCode: number | null, attempt: number, maxRetries: number, delaySeconds: number): void {
     this.forEach('onLlmRetry', (l) => l.onLlmRetry?.(reason, statusCode, attempt, maxRetries, delaySeconds));
+  }
+  onProgressNote(note: ProgressNote): void {
+    this.forEach('onProgressNote', (l) => l.onProgressNote?.(note));
   }
 
   private forEach(method: string, action: ListenerAction): void {

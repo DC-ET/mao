@@ -26,6 +26,14 @@ export const EMBED_AGENT_ID_KEY = 'embed.agentId';
 export const SHELL_ENV_VARS_ENABLED_KEY = 'shell.envVars.enabled';
 /** Agent 问题上报（report_issue）全局开关键（2026-11-27）：缺省/非 false 一律开启。 */
 export const AGENT_REPORT_ENABLED_KEY = 'agentReport.enabled';
+/** 执行进展播报（静默轮旁路摘要）总开关（2026-11-30）：缺省/非 false 一律开启。 */
+export const PROGRESS_NOTE_ENABLED_KEY = 'harness.progressNote.enabled';
+/** 连续静默轮阈值（2026-11-30，默认 15；读取侧 clamp [3,100]）。 */
+export const PROGRESS_NOTE_SILENT_ROUNDS_KEY = 'harness.progressNote.silentRounds';
+/** 两次播报的最小间隔轮数（2026-11-30，默认 5；读取侧 clamp [1,50]）。 */
+export const PROGRESS_NOTE_COOLDOWN_ROUNDS_KEY = 'harness.progressNote.cooldownRounds';
+/** 单次执行播报条数上限（2026-11-30，默认 20；读取侧 clamp [1,100]）。 */
+export const PROGRESS_NOTE_MAX_PER_EXECUTION_KEY = 'harness.progressNote.maxPerExecution';
 /** MCP 工具加载模式全局默认（V159）：working_set=工作集（默认） | full=全量注入。 */
 export const MCP_LOAD_MODE_KEY = 'mcp.loadMode';
 /** Git 凭据域策略（V187）：lenient=未配置允许域的 Agent 不限制（默认）；strict=不注入任何 Git 凭据。 */
@@ -149,6 +157,7 @@ const HARNESS_INT_KEYS = new Set([
   HARNESS_WEB_PAGE_MAX_RAW_BYTES_KEY, HARNESS_WEB_PAGE_MAX_OUTPUT_LENGTH_KEY,
   HARNESS_SHELL_MAX_SESSIONS_KEY, HARNESS_SHELL_IDLE_TIMEOUT_MINUTES_KEY,
   HARNESS_SHELL_MAX_LIFETIME_HOURS_KEY,
+  PROGRESS_NOTE_SILENT_ROUNDS_KEY, PROGRESS_NOTE_COOLDOWN_ROUNDS_KEY, PROGRESS_NOTE_MAX_PER_EXECUTION_KEY,
 ]);
 const HARNESS_BOOL_KEYS = new Set([HARNESS_COMPACTION_ENABLED_KEY, HARNESS_COMPACTION_LOOP_MIDWAY_KEY, HARNESS_LLM_ANTHROPIC_AUTO_CACHE_KEY]);
 
@@ -182,6 +191,21 @@ const DEFAULT_WEB_SEARCH_PROVIDER: WebSearchProvider = 'tavily';
 const DEFAULT_AGENT_THREAD_POOL_SIZE = 20;
 const DEFAULT_AGENT_THREAD_POOL_MAX = 100;
 const DEFAULT_AGENT_THREAD_POOL_QUEUE = 200;
+/** 执行进展播报三项运行时可调参数的默认值（2026-11-30，技术方案 §3.4）。 */
+const DEFAULT_PROGRESS_NOTE_SILENT_ROUNDS = 15;
+const DEFAULT_PROGRESS_NOTE_COOLDOWN_ROUNDS = 5;
+const DEFAULT_PROGRESS_NOTE_MAX_PER_EXECUTION = 20;
+
+/**
+ * 执行进展播报运行时可调参数快照（2026-11-30，技术方案 §3.4）。
+ * 结构与 harness 侧 `ProgressNoteConfig` 一致（structural typing，两端不互相 import）；
+ * enabled 由 `loadProgressNoteConfig` 收敛为「返回 null = 关闭」，不进本结构。
+ */
+export interface ProgressNoteSettings {
+  silentRounds: number;
+  cooldownRounds: number;
+  maxPerExecution: number;
+}
 const DEFAULT_WS_IDLE_TIMEOUT_MS = 90000;
 const DEFAULT_NOTIFY_WORKER_DELAY_MS = 30000;
 const DEFAULT_NOTIFY_BATCH_SIZE = 100;
@@ -250,6 +274,53 @@ export class SystemSettingService {
   async agentReportEnabled(): Promise<boolean> {
     const raw = (await this.getText(AGENT_REPORT_ENABLED_KEY, 'true')).trim().toLowerCase();
     return raw !== 'false' && raw !== '0';
+  }
+
+  /**
+   * 执行进展播报总开关（技术方案 2026-11-30 §3.4）。
+   * 行缺失或值非 false/0 一律视为开启：新能力默认可用；应急关停必须显式写 false。
+   * 每次 buildContext 直读库（不缓存）：admin 改完下一轮会话即生效。
+   */
+  async progressNoteEnabled(): Promise<boolean> {
+    const raw = (await this.getText(PROGRESS_NOTE_ENABLED_KEY, 'true')).trim().toLowerCase();
+    return raw !== 'false' && raw !== '0';
+  }
+
+  /** 连续静默轮阈值：非正整数/非法值回落 15，再 clamp [3, 100]（区间防呆在读取侧，settings 校验只管正整数）。 */
+  async progressNoteSilentRounds(): Promise<number> {
+    return clampRoundedInt(await this.getText(PROGRESS_NOTE_SILENT_ROUNDS_KEY, String(DEFAULT_PROGRESS_NOTE_SILENT_ROUNDS)), DEFAULT_PROGRESS_NOTE_SILENT_ROUNDS, 3, 100);
+  }
+
+  /** 两次播报最小间隔轮数：回落 5，clamp [1, 50]。 */
+  async progressNoteCooldownRounds(): Promise<number> {
+    return clampRoundedInt(await this.getText(PROGRESS_NOTE_COOLDOWN_ROUNDS_KEY, String(DEFAULT_PROGRESS_NOTE_COOLDOWN_ROUNDS)), DEFAULT_PROGRESS_NOTE_COOLDOWN_ROUNDS, 1, 50);
+  }
+
+  /** 单次执行播报条数上限：回落 20，clamp [1, 100]。 */
+  async progressNoteMaxPerExecution(): Promise<number> {
+    return clampRoundedInt(await this.getText(PROGRESS_NOTE_MAX_PER_EXECUTION_KEY, String(DEFAULT_PROGRESS_NOTE_MAX_PER_EXECUTION)), DEFAULT_PROGRESS_NOTE_MAX_PER_EXECUTION, 1, 100);
+  }
+
+  /**
+   * 执行进展播报配置一次读齐（技术方案 2026-11-30 §3.4）：供 buildContext 快照进
+   * context.progressNote——admin 改完下一轮会话生效，执行中不改（与 agentReportEnabled 同范式）。
+   * 任一键读库失败 fail-open 回落默认值：播报是纯展示增益，一次读库抖动既不该打断会话，
+   * 也不该让机制被误关停。全局开关关闭时返回 null（agent-loop 见 null 整体短路）。
+   */
+  async loadProgressNoteConfig(): Promise<ProgressNoteSettings | null> {
+    let silentRounds = DEFAULT_PROGRESS_NOTE_SILENT_ROUNDS;
+    let cooldownRounds = DEFAULT_PROGRESS_NOTE_COOLDOWN_ROUNDS;
+    let maxPerExecution = DEFAULT_PROGRESS_NOTE_MAX_PER_EXECUTION;
+    let enabled = true;
+    try {
+      enabled = await this.progressNoteEnabled();
+      silentRounds = await this.progressNoteSilentRounds();
+      cooldownRounds = await this.progressNoteCooldownRounds();
+      maxPerExecution = await this.progressNoteMaxPerExecution();
+    } catch (e) {
+      console.warn(`progress-note settings read failed, fall back to defaults: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return enabled ? { silentRounds, cooldownRounds, maxPerExecution } : null;
   }
 
   /**
@@ -1150,6 +1221,15 @@ function optNonNegativeInt(raw: string | null, fallback: number): number {
 /** 清理时效类配置（V202）：允许 0=关闭该类清理；非法回落 7；上限 365 天防误设超大留存。 */
 function clampCleanupDays(raw: string | null): number {
   return Math.min(optNonNegativeInt(raw, 7), 365);
+}
+
+/**
+ * 正整数区间防呆（2026-11-30 播报参数）：非正整数/非法值回落默认，再 clamp 到 [min, max]。
+ * settings 写入侧只校验正整数（HARNESS_INT_KEYS），区间收拢在读取侧——运维写 0/负数/超界值
+ * 不会把执行打到异常区间，而是按最近的合法值运行。
+ */
+function clampRoundedInt(raw: string | null, fallback: number, min: number, max: number): number {
+  return Math.min(Math.max(optPositiveInt(raw, fallback), min), max);
 }
 
 function optRatio(raw: string | null, fallback: number): number {

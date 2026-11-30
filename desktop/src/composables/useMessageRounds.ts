@@ -53,6 +53,9 @@ function mergeAdjacentToolMessages(messages: ChatMessage[]): ChatMessage[] {
       ),
     ]
     previous.updatedAt = message.updatedAt || message.createdAt
+    // 被折叠掉的 assistant 消息 id 记在存活消息上（仅展示期）：执行进展播报的锚点可能是
+    // 其中某一条，历史内联要按它把播报挂到这条存活消息之后（连续纯工具轮正是播报主场景）。
+    previous.mergedSourceIds = [...(previous.mergedSourceIds ?? []), String(message.id)]
   }
 
   return result

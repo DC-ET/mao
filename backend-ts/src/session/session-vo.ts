@@ -501,6 +501,40 @@ export function toFileChangeVO(fc: FileChange): FileChangeVO {
   };
 }
 
+/**
+ * 执行进展播报行 VO（2026-11-30 §3.7）：文本在 summary，`{anchorMsgId, round}` 在 detail_json。
+ * 快照损坏或字段缺失时锚点回落 null、轮次回落 0，不让整份首屏响应失败。
+ */
+export interface ProgressNoteVO {
+  id: number;
+  text: string;
+  round: number;
+  anchorMsgId: number | null;
+  createdAt?: string | null;
+}
+
+export function toProgressNoteVO(activity: SessionActivity): ProgressNoteVO {
+  let anchorMsgId: number | null = null;
+  let round = 0;
+  const detail = activity.detailJson;
+  if (detail != null && detail.trim() !== '') {
+    try {
+      const parsed = JSON.parse(detail) as { anchorMsgId?: unknown; round?: unknown };
+      anchorMsgId = typeof parsed.anchorMsgId === 'number' ? parsed.anchorMsgId : null;
+      round = typeof parsed.round === 'number' && Number.isFinite(parsed.round) ? parsed.round : 0;
+    } catch {
+      // 快照损坏当缺字段处理：锚点回落 null（桌面端该条仍入列，只是不内联到任何消息之后）
+    }
+  }
+  return {
+    id: activity.id ?? 0,
+    text: activity.summary ?? '',
+    round,
+    anchorMsgId,
+    createdAt: javaLocalDateTimeString(activity.createdAt),
+  };
+}
+
 export function toCompactionEventVO(event: SessionCompactionEvent): CompactionEventVO {
   return {
     id: event.id,

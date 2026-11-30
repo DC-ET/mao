@@ -5,6 +5,7 @@ import {
   type CompactionEvent,
   type FileChange,
   type MessageSegment,
+  type ProgressNote,
   type ToolCall
 } from '../types/chat'
 import { formatDateTime } from './datetime'
@@ -306,6 +307,28 @@ export function mapMessagesWithFileChanges(raw: Array<Record<string, unknown>>) 
     }
   }
   return { messages, allChanges }
+}
+
+/**
+ * 执行进展播报映射（2026-11-30 §3.7）：后端 detail_json 已解析成 anchorMsgId/round，
+ * 这里只做类型收敛与空值兜底。
+ *
+ * `allowEmptyId` 区分两条通道：历史通道（REST 首屏）落库失败的条目压根不存在，空 id 直接丢；
+ * 实时通道（WS）恰恰是落库失败时 id 为 null——那条播报必须照样显示（仅实时可见，不进历史），
+ * 由 store 的 upsertProgressNote 用 round+锚点合成键收纳。
+ */
+export function mapProgressNotes(
+  raw: Array<Record<string, unknown>> | undefined | null,
+  allowEmptyId = false,
+): ProgressNote[] {
+  if (!raw?.length) return []
+  return raw.map(e => ({
+    id: String(e.id ?? ''),
+    text: String(e.text ?? ''),
+    round: Number(e.round ?? 0),
+    anchorMsgId: e.anchorMsgId != null ? String(e.anchorMsgId) : null,
+    createdAt: e.createdAt != null ? String(e.createdAt) : undefined,
+  })).filter(e => (allowEmptyId || e.id !== '') && e.text.trim() !== '')
 }
 
 /** 将 API / WS 压缩事件转为前端结构 */

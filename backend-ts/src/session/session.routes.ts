@@ -41,6 +41,7 @@ import {
   toCompactionEventVO,
   toMessageVO,
   toMessageVOList,
+  toProgressNoteVO,
   toQueueMessageVO,
   toSessionVO,
   toTodoVO,
@@ -604,6 +605,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       nextBeforeMessageId: number | null;
       hasNewer?: boolean;
       compactionEvents?: ReturnType<typeof toCompactionEventVO>[];
+      progressNotes?: ReturnType<typeof toProgressNoteVO>[];
     } = {
       messages: toMessageVOList(visibleMessages, changesByMsg),
       hasMore: page.hasMore,
@@ -614,6 +616,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     }
     if (beforeMessageId == null && aroundMessageId == null) {
       vo.compactionEvents = (await deps.sessionCompactionEventService.listBySessionId(id)).map(toCompactionEventVO);
+      // 执行进展播报历史（2026-11-30 §3.7）：与 compactionEvents 同款只随首屏下发
+      // （分页翻更早轮次时不重复带）。仓库按 id 倒序取最近 N 条，这里反转成时间升序
+      // 给客户端——前端按 anchorMsgId 内联，顺序只影响同锚点多条的自然阅读方向。
+      vo.progressNotes = (await deps.activityService.listProgressNotes(id))
+        .slice()
+        .reverse()
+        .map(toProgressNoteVO);
     }
     return sendOk(reply, vo);
   });

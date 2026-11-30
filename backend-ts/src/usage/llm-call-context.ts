@@ -22,6 +22,7 @@ export const LLM_CALL_SCENES = {
   CONNECTIVITY_TEST: 'connectivity_test',
   MEMORY_EXTRACT: 'memory_extract',
   IMAGE_GENERATION: 'image_generation',
+  SESSION_PROGRESS: 'session_progress',
   UNKNOWN: 'unknown',
 } as const satisfies Record<string, LlmCallScene>;
 

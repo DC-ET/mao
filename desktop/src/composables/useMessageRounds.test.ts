@@ -96,3 +96,31 @@ describe('toRoundDirectoryRows', () => {
     expect(toRoundDirectoryRows(historyRounds.value).map(r => r.id)).toEqual(['u1'])
   })
 })
+
+describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2）', () => {
+  /** 纯工具助手消息：无正文、无思考、带工具调用——正是播报触发的轮次形态 */
+  function toolRound(id: string, callId: string): ChatMessage {
+    return {
+      id, role: 'assistant', content: '', createdAt: '2026-09-29 10:00:00',
+      toolCalls: [{ id: callId, name: 'read_file', input: {}, status: 'success', isExpanded: false }],
+      segments: [{ type: 'tool', callId }],
+    } as ChatMessage
+  }
+
+  it('折叠纯工具轮时把被吸收消息的 id 记在存活消息上，播报锚点不会漏渲染', () => {
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-09-29 10:00:00' } as ChatMessage,
+      toolRound('a1', 'c1'),
+      toolRound('a2', 'c2'),
+      toolRound('a3', 'c3'),
+      { id: 'a4', role: 'assistant', content: '查完了', createdAt: '2026-09-29 10:05:00' } as ChatMessage,
+    ])
+    const sending = ref(true)
+    const { activeRoundMsgs } = useMessageRounds(messages, sending)
+
+    // a2/a3 被折叠进 a1：列表里只剩 a1 与最终回复
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['a1', 'a4'])
+    // 被折叠的 id 全部记在存活消息上——锚点是其中任何一条都能挂到这条消息之后
+    expect(activeRoundMsgs.value[0].mergedSourceIds).toEqual(['a2', 'a3'])
+  })
+})
