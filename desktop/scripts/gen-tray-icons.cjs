@@ -4,9 +4,9 @@
  * 从应用 logo 生成桌面托盘图标（electron/assets/）。
  * 运行：node scripts/gen-tray-icons.cjs（提交产物，脚本保留以便再生成）。
  * 源图：src/assets/app-icon.png（金色羽毛）。
- * - tray-icon-mac.png / tray-icon-mac@2x.png  22pt 彩色 logo（macOS 菜单栏）
+ * - tray-icon-mac.png / tray-icon-mac@2x.png  22pt 纯黑羽毛剪影（macOS Template，明暗自适应）
  * - tray-icon.png                             32px 彩色 logo（Windows / Linux）
- * 不用 Template：Template 只保留透明度，会把羽毛压成单色剪影。
+ * macOS 菜单栏图标是单色剪影，不能带深色底；Template 只用透明度，颜色由系统填。
  */
 
 const fs = require('fs')
@@ -168,6 +168,99 @@ function areaSample(src, sw, sh, size) {
   }
 }
 
+/**
+ * 从深色底上抠出羽毛。底色近乎中性灰，羽毛是暖色（r 明显高于 b）。
+ * 返回全分辨率 alpha，以及不透明像素的包围盒。
+ */
+function buildFeatherAlpha(pixels, width, height) {
+  const alpha = new Uint8Array(width * height)
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      const p = i * 4
+      const warmth = pixels[p] - pixels[p + 2]
+      const t = warmth <= 16 ? 0 : warmth >= 56 ? 1 : (warmth - 16) / 40
+      const a = t <= 0 ? 0 : Math.round(t * t * (3 - 2 * t) * 255)
+      alpha[i] = a
+      if (a > 32) {
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  if (maxX < 0) throw new Error('没有从 logo 里分离出羽毛')
+  return { alpha, minX, minY, maxX, maxY }
+}
+
+/**
+ * 把羽毛缩进菜单栏槽位。22pt 槽里字形约 18pt，四周留白，
+ * 避免剪影比旁边的系统图标更大一圈。输出纯黑 + 透明度。
+ */
+function featherTemplate(mask, sw, sh, size) {
+  const bw = mask.maxX - mask.minX + 1
+  const bh = mask.maxY - mask.minY + 1
+  const content = (size * 18) / 22
+  const scale = content / Math.max(bw, bh)
+  const dw = bw * scale
+  const dh = bh * scale
+  const ox = (size - dw) / 2
+  const oy = (size - dh) / 2
+  return (x, y) => {
+    const x0 = mask.minX + (x - ox) / scale
+    const x1 = mask.minX + (x + 1 - ox) / scale
+    const y0 = mask.minY + (y - oy) / scale
+    const y1 = mask.minY + (y + 1 - oy) / scale
+    if (x1 <= mask.minX || y1 <= mask.minY || x0 >= mask.maxX + 1 || y0 >= mask.maxY + 1) {
+      return [0, 0, 0, 0]
+    }
+    let acc = 0
+    let wsum = 0
+    const ix0 = Math.max(0, Math.floor(x0))
+    const ix1 = Math.min(sw - 1, Math.ceil(x1) - 1)
+    const iy0 = Math.max(0, Math.floor(y0))
+    const iy1 = Math.min(sh - 1, Math.ceil(y1) - 1)
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const wy = Math.min(iy + 1, y1) - Math.max(iy, y0)
+      if (wy <= 0) continue
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = Math.min(ix + 1, x1) - Math.max(ix, x0)
+        if (wx <= 0) continue
+        const w = wx * wy
+        acc += mask.alpha[iy * sw + ix] * w
+        wsum += w
+      }
+    }
+    return [0, 0, 0, wsum ? Math.round(acc / wsum) : 0]
+  }
+}
+
+function assertMenuBarTemplate(size, pixelFn) {
+  const corners = [
+    pixelFn(0, 0),
+    pixelFn(size - 1, 0),
+    pixelFn(0, size - 1),
+    pixelFn(size - 1, size - 1),
+  ]
+  if (corners.some((c) => c[0] !== 0 || c[1] !== 0 || c[2] !== 0 || c[3] !== 0)) {
+    throw new Error('菜单栏模板四角必须全透明')
+  }
+  let opaque = 0
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const p = pixelFn(x, y)
+      if (p[0] !== 0 || p[1] !== 0 || p[2] !== 0) throw new Error('菜单栏模板必须是纯黑加透明度')
+      if (p[3] > 200) opaque++
+    }
+  }
+  if (opaque < size * 2) throw new Error(`菜单栏模板羽毛太稀: opaque=${opaque}`)
+}
+
 function writePng(filePath, size, pixelFn) {
   const png = encodePng(size, pixelFn)
   fs.writeFileSync(filePath, png)
@@ -187,13 +280,26 @@ const outDir = path.join(__dirname, '..', 'electron', 'assets')
 const decoded = decodePng(fs.readFileSync(srcPath))
 fs.mkdirSync(outDir, { recursive: true })
 
+const mask = buildFeatherAlpha(decoded.pixels, decoded.width, decoded.height)
+console.log(
+  `feather bbox ${mask.minX},${mask.minY}-${mask.maxX},${mask.maxY} ` +
+    `${mask.maxX - mask.minX + 1}x${mask.maxY - mask.minY + 1}`
+)
+
 for (const [name, size] of [
   ['tray-icon-mac.png', 22],
   ['tray-icon-mac@2x.png', 44],
-  ['tray-icon.png', 32],
 ]) {
-  writePng(path.join(outDir, name), size, areaSample(decoded.pixels, decoded.width, decoded.height, size))
+  const pixelFn = featherTemplate(mask, decoded.width, decoded.height, size)
+  assertMenuBarTemplate(size, pixelFn)
+  writePng(path.join(outDir, name), size, pixelFn)
 }
+
+writePng(
+  path.join(outDir, 'tray-icon.png'),
+  32,
+  areaSample(decoded.pixels, decoded.width, decoded.height, 32)
+)
 
 const legacy = path.join(outDir, 'tray-icon-template.png')
 if (fs.existsSync(legacy)) {

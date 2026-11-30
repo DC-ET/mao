@@ -2,9 +2,8 @@
 
 /**
  * 系统托盘（P2）：app ready 后创建。菜单：显示/隐藏主窗、新建任务、退出。
- * 图标资产：各端都用应用 logo（金色羽毛）。mac 用 22pt 彩色图（另有 @2x），
- * 不用 Template——Template 只保留透明度，会把羽毛压成单色剪影。
- * win/linux 用 32px 彩色图。
+ * 图标资产：mac 用羽毛剪影 Template（纯黑 + 透明度，setTemplateImage，
+ * 菜单栏深浅自动变色，不带彩色底）；win/linux 用 32px 彩色 logo。
  * 资产放 electron/assets/（package.json 的 files 只打包 electron/** 与 package.json，
  * public/ 不进包，不能放运行时资产）。
  */
@@ -16,7 +15,10 @@ function resolveTrayIcon(platform) {
   if (platform === 'darwin') {
     // createFromPath 会一并装入同名 @2x，菜单栏按 22pt 显示。
     const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray-icon-mac.png'))
-    if (!icon.isEmpty()) return icon
+    if (!icon.isEmpty()) {
+      icon.setTemplateImage(true)
+      return icon
+    }
   }
   return nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray-icon.png'))
 }
