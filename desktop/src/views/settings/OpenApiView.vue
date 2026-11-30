@@ -226,17 +226,29 @@
           <el-input v-model="triggerForm.name" placeholder="如：CI 失败分析" maxlength="128" />
         </el-form-item>
         <el-form-item label="Agent">
-          <el-select v-model="triggerForm.agentId" placeholder="选择 Agent" filterable style="width: 100%">
+          <el-select v-model="triggerForm.agentId" placeholder="选择 Agent" filterable style="width: 100%" @change="onTriggerAgentChange">
             <el-option v-for="agent in agents" :key="agent.id" :label="agent.name" :value="agent.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="绑定会话（可选，默认每次新建会话）">
+          <el-date-picker
+            v-model="sessionSearchDateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            clearable
+            style="width: 100%; margin-bottom: 8px"
+            @change="onSessionSearchDateChange"
+          />
           <el-select
             v-model="triggerForm.sessionId"
-            placeholder="搜索并选择会话"
+            :placeholder="sessionSearchPlaceholder"
             clearable
             filterable
             remote
+            :disabled="sessionSearchDateRange == null || triggerForm.agentId == null"
             :remote-method="searchSessionOptions"
             :loading="sessionSearching"
             style="width: 100%"
@@ -385,12 +397,13 @@ import { copyText as copyToClipboard } from '../../utils/clipboard'
 import MarkdownContent from '../../components/common/MarkdownContent.vue'
 import openApiDocMarkdown from './open-api-doc.md?raw'
 import { formatMs } from '../../utils/llmCallLabels'
+import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
 
 const router = useRouter()
 
 /** GET /v1/agents 列表项（后端 Agent DTO：enabled 为 1/0 数字，使用侧列表默认不返回停用项）。 */
 interface AgentOption { id: number; name: string | null; enabled?: number | boolean | null }
-/** `/v1/sessions/search` 分组结果里用来选会话。 */
+/** `/v1/sessions/search` 在必填的任意历史区间内搜索用户消息（最多 7 个自然日，含首尾），分组结果用来选会话。 */
 interface SessionOption { id: number; title?: string | null }
 
 const tokens = ref<ApiTokenView[]>([])
@@ -398,6 +411,9 @@ const triggers = ref<WebhookTriggerView[]>([])
 const subscriptions = ref<OutboundSubscriptionView[]>([])
 const agents = ref<AgentOption[]>([])
 const sessionOptions = ref<SessionOption[]>([])
+/** 会话搜索日期范围仅用于远程检索，不随触发器保存；默认最近 7 天，可改选任意历史短区间。 */
+const sessionSearchDateRange = ref<[string, string] | null>(defaultSessionSearchRange())
+let sessionSearchAbort: AbortController | null = null
 
 const tokensLoading = ref(false)
 const triggersLoading = ref(false)
@@ -419,6 +435,11 @@ const testingId = ref<number | null>(null)
 
 const tokenForm = ref({ name: '', scopes: ['open:run'] as string[] })
 const triggerForm = ref<{ name: string; agentId: number | null; sessionId: number | null }>({ name: '', agentId: null, sessionId: null })
+const sessionSearchPlaceholder = computed(() => {
+  if (triggerForm.value.agentId == null) return '请先选择 Agent，再搜索用户消息'
+  if (sessionSearchDateRange.value == null) return '请选择日期范围（最多 7 个自然日）'
+  return '输入关键词搜索用户消息'
+})
 const subscriptionForm = ref({ event: 'task.completed', targetUrl: '' })
 
 const secretDialogTitle = ref('')
@@ -498,15 +519,61 @@ async function fetchAgents(): Promise<void> {
   }
 }
 
+function validSessionSearchDateRange(range = sessionSearchDateRange.value): [string, string] | null {
+  return isValidSessionSearchRange(range) ? range : null
+}
+
+function clearSessionSearchOptions(): void {
+  sessionSearchAbort?.abort()
+  sessionSearchAbort = null
+  sessionOptions.value = []
+  sessionSearching.value = false
+}
+
+function onSessionSearchDateChange(): void {
+  if (sessionSearchDateRange.value != null && validSessionSearchDateRange() == null) {
+    ElMessage.warning('日期范围最多 7 个自然日（含首尾）')
+    sessionSearchDateRange.value = null
+  }
+  clearSessionSearchOptions()
+  // 日期范围变化后旧候选失效，避免提交与当前搜索区间不一致的会话。
+  triggerForm.value.sessionId = null
+}
+
+function onTriggerAgentChange(): void {
+  clearSessionSearchOptions()
+  triggerForm.value.sessionId = null
+}
+
+/** 未选完整日期范围或 Agent 时不发请求；只检索该 Agent 的主会话。 */
 async function searchSessionOptions(keyword: string): Promise<void> {
+  const kw = keyword.trim()
+  const range = validSessionSearchDateRange()
+  if (kw === '' || triggerForm.value.agentId == null || range == null) {
+    clearSessionSearchOptions()
+    return
+  }
+  sessionSearchAbort?.abort()
+  const controller = new AbortController()
+  sessionSearchAbort = controller
   sessionSearching.value = true
   try {
-    const result = await searchSessions(keyword)
+    const result = await searchSessions(kw, {
+      agentId: triggerForm.value.agentId,
+      dateFrom: range[0],
+      dateTo: range[1],
+      sessionType: 'NORMAL',
+      signal: controller.signal,
+    })
+    if (sessionSearchAbort !== controller) return
     sessionOptions.value = (result.items ?? []).map((item) => ({ id: item.sessionId, title: item.title }))
   } catch {
-    sessionOptions.value = []
+    if (sessionSearchAbort === controller && !controller.signal.aborted) sessionOptions.value = []
   } finally {
-    sessionSearching.value = false
+    if (sessionSearchAbort === controller) {
+      sessionSearchAbort = null
+      sessionSearching.value = false
+    }
   }
 }
 
@@ -681,13 +748,16 @@ function outcomeLabel(outcome: string): string {
 // ── 触发器 ──
 function openTriggerDialog(): void {
   triggerForm.value = { name: '', agentId: null, sessionId: null }
-  sessionOptions.value = []
+  sessionSearchDateRange.value = defaultSessionSearchRange()
+  clearSessionSearchOptions()
   if (agents.value.length === 0) void fetchAgents()
   triggerDialogVisible.value = true
 }
 
 function resetTriggerForm(): void {
   triggerForm.value = { name: '', agentId: null, sessionId: null }
+  sessionSearchDateRange.value = defaultSessionSearchRange()
+  clearSessionSearchOptions()
   editingTriggerId.value = null
 }
 
@@ -695,6 +765,8 @@ function resetTriggerForm(): void {
 function openEditTrigger(trigger: WebhookTriggerView): void {
   editingTriggerId.value = trigger.id
   triggerForm.value = { name: trigger.name, agentId: trigger.agentId, sessionId: trigger.sessionId }
+  sessionSearchDateRange.value = defaultSessionSearchRange()
+  clearSessionSearchOptions()
   sessionOptions.value = trigger.sessionId != null ? [{ id: trigger.sessionId, title: `#${trigger.sessionId}` }] : []
   if (agents.value.length === 0) void fetchAgents()
   triggerDialogVisible.value = true

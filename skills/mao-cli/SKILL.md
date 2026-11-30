@@ -28,7 +28,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 信号哨兵（定时探测外部接口，变化触发 Agent） | [reference/signal-watcher.md](reference/signal-watcher.md) |
 | 工具审批「总是允许」规则（会话级放行 / 提升用户级） | [reference/approval-rule.md](reference/approval-rule.md) |
 | Agent 静默问题上报（report_issue / 管理端处置） | [reference/agent-report.md](reference/agent-report.md) |
-| 浏览器回放（云端会话浏览器操作录制） | [reference/browser-replay.md](reference/browser-replay.md) |
+| 浏览器回放与冷归档（云端录制、本地 TTL、私有对象存储、会话删除级联） | [reference/browser-replay.md](reference/browser-replay.md) |
 | 容器管理（Docker 运行模式） | [reference/container.md](reference/container.md) |
 | 每日运营摘要（邮件摘要偏好与试发） | [reference/digest.md](reference/digest.md) |
 | 就绪检查 / 上线引导状态 | [reference/readiness.md](reference/readiness.md) |

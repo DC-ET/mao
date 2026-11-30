@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   deployDrainSec,
+  isConfirmedActiveBackend,
   isDrainingInstance,
   isRecentDeployLock,
+  isRuntimeMaintenanceActiveBackend,
   isSessionActiveDuringDeploy,
   parseSqlDateTime,
   readDeployLock,
@@ -61,6 +63,31 @@ describe('deploy-lock', () => {
     const lock = { startedAt: now - 30, oldPort: 9080, newPort: 9081, status: 'starting' };
     expect(shouldDeferAllRecoveryDuringDeploy(lock, now)).toBe(true);
     expect(shouldDeferAllRecoveryDuringDeploy({ ...lock, status: 'drained' }, now)).toBe(false);
+  });
+
+  it('destructive 后台任务在 active 标记缺失时 fail-closed', () => {
+    const dir = useTmpDir('mao-active-backend-');
+    expect(isConfirmedActiveBackend(dir, 9080)).toBe(false);
+    writeFileSync(join(dir, 'active-backend-port'), '9081');
+    expect(isConfirmedActiveBackend(dir, 9080)).toBe(false);
+    writeFileSync(join(dir, 'active-backend-port'), '9080');
+    expect(isConfirmedActiveBackend(dir, 9080)).toBe(true);
+  });
+
+  it('单实例无 active 标记可运行，但部署窗口与被替换旧端口仍禁用', () => {
+    const dir = useTmpDir('mao-runtime-maintenance-');
+    expect(isRuntimeMaintenanceActiveBackend(dir, 9080)).toBe(true);
+    writeFileSync(join(dir, 'deploy.lock'), JSON.stringify({
+      startedAt: Math.floor(Date.now() / 1000) - 5, oldPort: 9080, newPort: 9081, status: 'starting',
+    }));
+    expect(isRuntimeMaintenanceActiveBackend(dir, 9080)).toBe(false);
+    writeFileSync(join(dir, 'deploy.lock'), JSON.stringify({
+      startedAt: Math.floor(Date.now() / 1000) - 5, oldPort: 9080, newPort: 9081, status: 'switched',
+    }));
+    expect(isRuntimeMaintenanceActiveBackend(dir, 9080)).toBe(false);
+    writeFileSync(join(dir, 'active-backend-port'), '9081');
+    expect(isRuntimeMaintenanceActiveBackend(dir, 9080)).toBe(false);
+    expect(isRuntimeMaintenanceActiveBackend(dir, 9081)).toBe(true);
   });
 
   describe('isDrainingInstance', () => {

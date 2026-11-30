@@ -121,4 +121,76 @@ describe('progress note store', () => {
     store.reset()
     expect(store.getProgressNotes('11')).toEqual([])
   })
+
+  it('round_start 写入的轮次给后续思考、正文和工具 segment 打标', () => {
+    const store = makeStore()
+    store.setLiveRound('11', 15)
+    store.appendThinkingDelta('11', '十五轮思考')
+    store.appendToolCallStart('11', { tool_call_id: 't15', tool_name: 'shell', arguments: '{}' })
+    store.appendDelta('11', '十五轮正文')
+    store.setLiveRound('11', 16)
+    store.appendThinkingDelta('11', '十六轮思考')
+    store.appendToolCallStart('11', { tool_call_id: 't16', tool_name: 'shell', arguments: '{}' })
+    store.appendDelta('11', '十六轮正文')
+
+    expect(store.getMessages('11').at(-1)?.segments).toEqual([
+      { type: 'thinking', content: '十五轮思考', round: 15 },
+      { type: 'tool', callId: 't15', round: 15 },
+      { type: 'text', content: '十五轮正文', round: 15 },
+      { type: 'thinking', content: '十六轮思考', round: 16 },
+      { type: 'tool', callId: 't16', round: 16 },
+      { type: 'text', content: '十六轮正文', round: 16 },
+    ])
+  })
+
+  it('全局重置清掉轮次，下一执行首帧不会继承旧 round', () => {
+    const store = makeStore()
+    store.setLiveRound('11', 15)
+    store.appendDelta('11', '旧执行')
+    expect(store.getMessages('11').at(-1)?.segments).toEqual([{ type: 'text', content: '旧执行', round: 15 }])
+
+    store.reset()
+    store.appendDelta('11', '新执行')
+    expect(store.getMessages('11').at(-1)?.segments).toEqual([{ type: 'text', content: '新执行' }])
+  })
+
+  it('工具结果兜底创建 segment 时也带上当前轮次', () => {
+    const store = makeStore()
+    store.setLiveRound('11', 16)
+    store.updateToolCallResult('11', { tool_call_id: 't16', tool_name: 'shell', result: '{}', status: 'success' })
+    expect(store.getMessages('11').at(-1)?.segments).toEqual([{ type: 'tool', callId: 't16', round: 16 }])
+  })
+
+  it('实时播报绑定触发气泡，message_end 后仍认原气泡，新执行气泡不继承', async () => {
+    const store = makeStore()
+    const first = store.ensureStreamingAssistantMessage('11')
+    store.upsertProgressNote('11', NOTE_A)
+    expect(store.getLiveProgressNoteHostId('11')).toBe(first.id)
+    expect(store.getLiveProgressNote('11', first.id)?.id).toBe('1')
+    expect(store.getLiveProgressNote('11', 'another-assistant')).toBeNull()
+
+    store.markMessageComplete('11', {})
+    expect(store.getLiveProgressNoteHostId('11')).toBe(first.id)
+    expect(store.getLiveProgressNote('11', first.id)?.id).toBe('1')
+
+    // 本地气泡 id 用毫秒时间戳，跨过同一毫秒后再建新执行气泡
+    await new Promise(resolve => setTimeout(resolve, 2))
+    const second = store.ensureStreamingAssistantMessage('11')
+    expect(second.id).not.toBe(first.id)
+    expect(store.getLiveProgressNote('11', second.id)).toBeNull()
+  })
+
+  it('REST 接管与全局清理会清掉实时宿主绑定', () => {
+    const store = makeStore()
+    const host = store.ensureStreamingAssistantMessage('11')
+    store.upsertProgressNote('11', NOTE_A)
+    store.setProgressNotes('11', [NOTE_A])
+    expect(store.getLiveProgressNoteHostId('11')).toBeNull()
+
+    store.ensureStreamingAssistantMessage('11')
+    store.upsertProgressNote('11', NOTE_B)
+    expect(store.getLiveProgressNoteHostId('11')).toBe(host.id)
+    store.reset()
+    expect(store.getLiveProgressNoteHostId('11')).toBeNull()
+  })
 })

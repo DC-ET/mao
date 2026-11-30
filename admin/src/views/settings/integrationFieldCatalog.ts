@@ -36,6 +36,9 @@ const STORAGE_MODE_LABELS: Record<StorageMode, string> = {
 export const STORAGE_MODE_OPTIONS = (Object.keys(STORAGE_MODE_LABELS) as StorageMode[])
   .map((value) => ({ label: STORAGE_MODE_LABELS[value], value }))
 
+/** 回放归档只支持对象存储，不提供 local。 */
+export const ARCHIVE_STORAGE_OPTIONS = STORAGE_MODE_OPTIONS.filter(({ value }) => value !== 'local')
+
 export const INTEGRATION_GROUP_CATALOG: IntegrationGroupSpec[] = [
   {
     name: 'password',
@@ -249,13 +252,36 @@ export const INTEGRATION_GROUP_CATALOG: IntegrationGroupSpec[] = [
     ],
   },
   {
-    // 浏览器直播回放（V202，技术方案 2026-11-22 §3.1/§3.6）：录制开关 + 清理时效
+    // 浏览器直播回放（V202；归档技术方案 2026-11-30）：录制开关 + 本地 TTL + 独立归档配置
     name: 'browser-live',
     title: '浏览器直播',
-    keys: ['browserLive.recordEnabled', 'harness.cleanup.browserReplayTtlDays', 'harness.cleanup.shellOutputMaxAgeDays'],
+    keys: [
+      'browserLive.recordEnabled',
+      'harness.cleanup.browserReplayTtlDays',
+      'browserReplay.archive.enabled',
+      'browserReplay.archive.provider',
+      'browserReplay.archive.bucket',
+      'browserReplay.archive.extraRetentionDays',
+      'harness.cleanup.shellOutputMaxAgeDays',
+    ],
     fields: [
       { key: 'browserLive.recordEnabled', label: '启用操作录制', type: 'switch', hint: '开启后浏览器直播画面在采集侧落盘为回放，可在直播结束后回看（聊天输入框上方「浏览器」状态条 → 直播 Tab → 历史回放）。录屏含登录态页面的敏感信息（邮箱、后台、令牌等），按回放保留天数自动清理；对开启后新启动的浏览器采集进程生效，已开始的直播不补录。' },
-      { key: 'harness.cleanup.browserReplayTtlDays', label: '回放保留天数', type: 'number', min: 0, max: 365, hint: '默认 7；0 表示关闭按天清理（回放仍随会话删除清理）。保存后即时生效。' },
+      { key: 'harness.cleanup.browserReplayTtlDays', label: '本地保留天数', type: 'number', min: 0, max: 365, hint: '默认 7；0 表示不按天清理本地，也不会自动归档（回放仍随会话删除清理）。保存后即时生效。' },
+      {
+        key: 'browserReplay.archive.enabled',
+        label: '启用回放归档',
+        type: 'switch',
+        hint: '默认关闭。开启后本地 TTL 到期的回放先归档成功再删本地；归档内容含登录态页面（邮箱、后台、令牌等），保留期内管理员可查看；删除会话会同步删除归档；总保留 = 本地保留 + 归档额外保留；仅对开启后新到期的录制生效，已在本地删除的场次无法恢复。请先配置并测试归档存储。',
+      },
+      {
+        key: 'browserReplay.archive.provider',
+        label: '归档存储',
+        type: 'select',
+        options: ARCHIVE_STORAGE_OPTIONS,
+        hint: '复用对应云已配置的 region / endpoint、AccessKey 与 Secret；未配置时请先填写「文件与存储」中的对应存储组。',
+      },
+      { key: 'browserReplay.archive.bucket', label: '归档 Bucket', placeholder: '留空复用 provider bucket', hint: '留空复用 provider bucket；建议独立私有 bucket。' },
+      { key: 'browserReplay.archive.extraRetentionDays', label: '归档额外保留天数', type: 'number', min: 1, max: 365, hint: '默认 90；本地删除后额外保留天数，总保留 = 本地保留 + 归档额外保留。' },
       { key: 'harness.cleanup.shellOutputMaxAgeDays', label: 'Shell 输出保留天数', type: 'number', min: 0, max: 365, hint: 'shell 输出与网页全文缓存的保留天数，默认 7；0 表示不清理。保存后即时生效。' },
     ],
   },

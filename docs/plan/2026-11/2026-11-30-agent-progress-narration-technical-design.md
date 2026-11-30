@@ -9,7 +9,7 @@
 五条已定需求作为设计前提：
 
 - **R1 前缀复用**：旁路调用复制主循环刚构建的同一个 `ChatRequest`（同 system / tools / messages / `promptCacheKey`），仅在尾部追加一条 synthetic user 消息——最大化命中 provider 前缀缓存，输入按缓存读价计，不为省 token 另配轻量模型、不自建压缩提示词。
-- **R2 无感展示 + 持久化（评审改判 C）**：不新增展示模块、标签或角标。实时态：IM 卡片占正文槽（与模型自述同一位置、同一渲染），桌面端渲染为流式 assistant 气泡内的兄弟文本节点（与真实 content 同一 `MarkdownContent` 样式）。历史态：播报落 `session_activity` 并随消息首页返回，按锚点消息内联渲染在同款文本样式里——用户感知始终是「Agent 自己说过的话」。
+- **R2 无感展示 + 持久化（评审改判 C）**：不新增展示模块、标签或角标。实时态：IM 卡片占正文槽（与模型自述同一位置、同一渲染），桌面端渲染为流式 assistant 气泡时间线内的合成文本节点（与真实 content 同一 `MarkdownContent` 样式）。历史态：播报落 `session_activity` 并随消息首页返回，按锚点消息内联渲染在同款文本样式里——用户感知始终是「Agent 自己说过的话」。
 - **R3 触发口径**：按「轮」计（一轮可并行多个工具调用，按次会过早触发）；默认 15 轮；管理后台可配开关与阈值，默认开。
 - **R4 全 knobs 后台可配**（评审 D5）：除阈值外，冷却轮数与单次执行上限同为 `system_setting` 运行时可调项，默认 5 轮 / 20 条；只有旁路调用超时（45s）与文本长度上限（120 字）是代码级防爆阀，不进后台。
 - **R5 渠道门禁**（评审 D6）：微信来源会话（`session.source='weixin'`）与子代理执行（`sessionType='SUBAGENT'`）不生成播报——两者都没有可展示播报的交互面，纯增成本。
@@ -204,7 +204,7 @@ context.progressNote = excluded ? null : {
 
 槽位即正文：飞书 `progress-card.ts:190` 是无标签 markdown 块，钉钉 `card-body.ts:54` 的 `detail` 同槽——播报与模型自述逐像素一致，无任何新 UI 概念。**卡片构建器零改动**，`progress-card.spec.ts` / `card-body.spec.ts` 不受影响（播报经 `content` 参数流入）。
 
-#### 3.5.2 桌面 / Web（实时气泡兄弟节点 + 历史锚点内联，双通道同源）
+#### 3.5.2 桌面 / Web（实时时间线合成节点 + 历史锚点内联，双通道同源）
 
 **协议**：`WsStreamingEventListener.onProgressNote` → `this.send('progress_note', { id, text, round, anchorMsgId })`（仿 `compaction_marker`，`ws-streaming-event-listener.ts:211`）。
 
@@ -212,14 +212,14 @@ context.progressNote = excluded ? null : {
 
 - desktop `useStreamWS.ts`：`routeEvent` switch（:924）加 `case 'progress_note'`；类型登记进 `STREAM_EVENT_TYPES`（:156）以复用陈旧执行门禁（:134-154）——旧执行的播报不能覆盖新执行。门禁按 `data.executionId` 与 `activeExecutionIds` 比对，而后端 `send()` 对每个事件统一盖章 `executionId`（`ws-streaming-event-listener.ts:292`），`progress_note` 走同一 `send` 即自动获得门禁；**载荷勿使用 `executionId` 键名**（会被盖章覆盖）。
 - store（`stores/session/messages.ts`）：新增 `sessionProgressNotes: Map<sid, Map<noteId, ProgressNote>>`（按 id upsert，实时事件与 REST 返回天然去重）+ `upsertProgressNote(sid, note)` + `setProgressNotes(sid, list)` + 计算属性 `activeProgressNote`（取当前会话 id 最大的一条，即最新）。**不写入 `ChatMessage.content`/`segments`**——`discardAbortedStreamTail`（`utils/chatMessage.ts:246-280`）会按 text 段重算 content，合成段会被折叠进持久内容。
-- 渲染（`MessageBubble.vue`）：当该消息是当前 tracked 流式 assistant 气泡且 `activeProgressNote` 非空时，在气泡内容区渲染一个**兄弟 `MarkdownContent`**（与 text 段同一组件、同一 `assistant-text markdown-body` 类、同一 streaming 光标，:122-145）。范式抄气泡内合成行先例 `llm-retry-bar`（:197-200，实际渲染在气泡**底部**而非顶部；本节点置顶或置底均可，关键是「兄弟节点、不进 `segments`」）——同一个气泡、无独立组件、无标签。注意 MessageBubble 目前拿不到 `streamingAssistantMessageIds`（其 `isAssistantRunning` 只用 `props.isLast` + 会话级流式标志，:496-509），需经 store getter 或新 prop 暴露。
-- 实时节点的去重与让位（二轮走查补充）：实时节点还要求 `activeProgressNote` **未被历史通道认领**——即 `anchorMsgId == null` 或锚点消息不在当前已加载消息列表里。正常执行中锚点是持久化 assistant id、本地只有合成 id 的气泡，实时节点显示；**执行中刷新**（`fetchMessages({ preserveLiveStream })`，useChat.ts:1078）后 REST 带回锚点消息，实时节点必须让位、由历史节点接管——否则同一条播报同屏两份（原表述「实时/历史生命周期不重叠」在该场景不成立）。另按 D1 补一条：当前气泡收到正文（`content_delta`）即隐藏实时节点，与 IM 卡片 `content > note` 同口径。
+- 渲染（`MessageBubble.vue`）：当该消息是当前 tracked 流式 assistant 气泡且 `activeProgressNote` 非空时，在气泡 `renderSegments` 中渲染一个**合成 `MarkdownContent` 节点**（与 text 段同一组件、同一 `assistant-text markdown-body` 类、同一 streaming 光标）。**不能固定挂在气泡底部**：一次执行共用一个 tracked 气泡，`segments` 会累积多轮思考 / 正文 / 工具，后到内容会把播报顶到上面。实现改为 `useStreamWS` 在 `round_start` 把轮次写入 store，流式追加 helper 给 text / thinking / tool segment 打上仅展示用的 `round`；`MessageBubble` 合并时间线时按轮拆开相邻工具组，再用 `insertProgressNoteAtRound` 把播报作为合成渲染段插在「第一条更晚轮次 segment」之前。播报可能晚到，但每次渲染都按当前 `segments` 重算位置；缺少轮次元数据（历史 / 重放兜底）时才维持末尾展示。合成段不写进 `message.segments`，因此不会落库或被 `discardAbortedStreamTail` 折叠进持久内容。
+- 实时节点的去重与让位（二轮走查补充）：实时节点还要求 `activeProgressNote` **未被历史通道认领**——即 `anchorMsgId == null` 或锚点消息不在当前已加载消息列表里。正常执行中锚点是持久化 assistant id、本地只有合成 id 的气泡，实时节点显示；**执行中刷新**（`fetchMessages({ preserveLiveStream })`，useChat.ts:1078）后 REST 带回锚点消息，实时节点必须让位、由历史节点接管——否则同一条播报同屏两份（原表述「实时/历史生命周期不重叠」在该场景不成立）。另按 D1 补一条：触发轮及更晚轮次收到正文（`content_delta`）即隐藏实时节点，与 IM 卡片 `content > note` 同口径；不能用整条气泡累计的 `content` 判断，否则早期正文会误杀后续静默轮播报。实时节点还要绑定触发时的 tracked 气泡 id（`message_end` 后保留该绑定），避免同会话多个空 assistant 气泡重复渲染或新执行继承旧播报。
 - 实时通道清理（保证不残留）：新流式气泡创建（`ensureStreamingAssistantMessage`，:519-550）、`setMessages`（:223-238）`/clearMessages`（:807-813）、以及 `applyFetchedMessages` 的各条路径（:253-325；执行中刷新带 `preserveLiveStream` 时旧气泡连注册一起保留在尾部，useChat.ts:259-261，实时节点按上面两条规则重判即可，不构成残留）。气泡生命周期事实：一次执行共用一个 tracked 气泡（:533 复用条件；`message_end` 才注销注册，:798——轮次边界不开新气泡），所以「新一轮让位」的表述不成立，实际让位发生在新执行/会话切换/REST 覆盖。**不再**在 `message_end` / `llm_stream_reset` / 终态上清除——播报已落库，清了反而在下次 fetch 前出现空窗；执行结束后驻留直到被 REST 消息列表替换（与 D1「跨轮驻留」一致）。
 
 **历史通道**（刷新 / 重开 / 换设备 / 加载更早轮次）：
 
 - `GET /v1/sessions/:id/messages` 首页响应新增 `progressNotes` 数组（与 `compactionEvents` 完全同款，见 §3.7）；桌面 `useChat.fetchMessages`（useChat.ts:242-281）读入后 `setProgressNotes(sid, list)` 合入 store map。
-- 渲染（`ChatRoundList.vue`）：新增 prop `progressNotes`（与 `compactionEvents` 并列，:208），新增 `notesAfter(messageId)`（仿 `markersAfter`，:260-264：按 `anchorMsgId` 匹配），在既有 `<CompactionMarker>` 的各个挂点（:17/:45/:55/:83/:111/:134/:151/:181）旁渲染 `<ProgressNoteLine>`——一个只含 `MarkdownContent` 的无标签小组件（assistant 文本同款样式），播报文本跟在锚点消息（轮边界）之后，视觉上就是 Agent 在该轮说的话。
+- 渲染（`ChatRoundList.vue`）：新增 prop `progressNotes`（与 `compactionEvents` 并列，:208），新增 `notesAfter(messageId)`（仿 `markersAfter`，:260-264：按 `anchorMsgId` 匹配），在既有 `<CompactionMarker>` 的各个挂点（:17/:45/:55/:83/:111/:134/:151/:181）旁渲染 `<ProgressNoteLine>`——一个只含 `MarkdownContent` 的无标签小组件（assistant 文本同款样式），播报文本跟在锚点消息（轮边界）之后，视觉上就是 Agent 在该轮说的话。`ProgressNoteLine` 必须自带 assistant 同款字号 / 行高 / 字距与 `p { margin: 0 }`：`MessageBubble` 的基础排版是 scoped 样式，跨不过组件边界，漏掉会回退到浏览器默认段间距，导致刷新后播报上下留白明显过大。
 - 锚点缺失兜底：`anchorMsgId` 为空、或对应消息不在当前已加载消息里（更早轮次未加载 / 被 `filterUserHiddenToolMessages` 剥除）时，该条不渲染——不错插到别的位置。已加载范围内的锚点必中（分页加载更早轮次后自动出现，与 `markersInMessages` 同思路）。
 - 双通道关系：实时节点管「执行中看得到」，历史节点管「刷新后看得到」；两者按 note id 去重，不会同屏出现两条相同播报（实时节点只挂在流式气泡上，历史节点只挂在已落库消息上，生命周期不重叠）。
 
@@ -285,7 +285,7 @@ progressNotes?: Array<{ id: number; anchorMsgId: number | null; round: number; t
 | `desktop/src/composables/useStreamWS.ts` | `STREAM_EVENT_TYPES` + `routeEvent` case → `upsertProgressNote` |
 | `desktop/src/composables/useChat.ts` | `fetchMessages` 把响应里的 `progressNotes` 送入 `setProgressNotes` |
 | `desktop/src/stores/session/messages.ts` | `sessionProgressNotes: Map<sid, Map<noteId, ProgressNote>>` + upsert/set + `activeProgressNote`（最新一条）+ 新气泡/REST 覆盖时清理实时节点 |
-| `desktop/src/components/chat/MessageBubble.vue` | 流式气泡内兄弟 `MarkdownContent`（实时通道，无标签，抄 `llm-retry-bar` 范式） |
+| `desktop/src/components/chat/MessageBubble.vue` | 流式气泡 `renderSegments` 内合成 `MarkdownContent`（实时通道，无标签，按 round 插回触发轮） |
 | `desktop/src/components/chat/ChatRoundList.vue` | 新增 `progressNotes` prop + `notesAfter(messageId)` 锚点匹配 + 各挂点渲染 `<ProgressNoteLine>`（历史通道，仿 `markersAfter`） |
 | `desktop/src/components/chat/ProgressNoteLine.vue`（新增） | 无标签小组件：仅一个 assistant 同款 `MarkdownContent` |
 | `desktop/src/types/chat.ts` | `ProgressNote` 类型（id / anchorMsgId / round / text） |
@@ -348,7 +348,7 @@ progressNotes?: Array<{ id: number; anchorMsgId: number | null; round: number; t
 | D7 | CLI 渲染器范围 | v1 仅 ink TUI |
 | D8 | 播报语言 | 跟随用户消息语言 |
 
-解读确认（R2 落地形态）：桌面端「无感」= 双通道同源——实时态是流式 assistant 气泡内的兄弟 `MarkdownContent` 节点，历史态是锚点消息后的无标签 `ProgressNoteLine`（均与 Agent 自述同款渲染、独立事件、不进 `segments`/`content`）；**不**并入 `content_delta` 流（那会导致 `message_end` 后气泡内容缩水，需额外兜底，已否决）。历史通道的协议与渲染完全复用 `compactionEvents` 既有模式（首屏随消息返回 + 按边界/锚点消息内联），不发明第二种历史协议。
+解读确认（R2 落地形态）：桌面端「无感」= 双通道同源——实时态是流式 assistant 气泡 `renderSegments` 中的合成 `MarkdownContent` 节点，历史态是锚点消息后的无标签 `ProgressNoteLine`（均与 Agent 自述同款渲染、独立事件；实时节点只进渲染数组，不写 `ChatMessage.segments`/`content`）；**不**并入 `content_delta` 流（那会导致 `message_end` 后气泡内容缩水，需额外兜底，已否决）。历史通道的协议与渲染完全复用 `compactionEvents` 既有模式（首屏随消息返回 + 按边界/锚点消息内联），不发明第二种历史协议。
 
 ## 7. 文档同步（实现时执行）
 
@@ -367,6 +367,7 @@ progressNotes?: Array<{ id: number; anchorMsgId: number | null; round: number; t
 2. **IM 卡片终态复活**（§3.5.1 / §5 / §6）：`onProgressNote` 缺 `finished` 守卫；`queue`/`safeUpdate`/`progress.update` 全链不检查终态，终态后 queue 一个 RUNNING 会把已完成卡片打回运行态。即发即忘的 45s 旁路调用使该竞态高概率发生，无进展中止路径（`NoProgressLoopException`）也不置 cancelFlag，只能靠此守卫拦截。
 3. **桌面双通道重复**（§3.5.2 / §5）：执行中刷新后同一播报会同时出现在历史锚点与实时气泡（原「生命周期不重叠」表述在该场景不成立）。补「锚点消息已加载则实时节点让位」规则；另补「当前气泡收到正文即隐藏实时节点」对齐 D1 与 IM 的 `content > note`。
 4. **§3.2 规格矛盾**：`observeRound` 注释与测试 bullet 的「重置计数」与 `maxPerExecution`「随执行实例销毁重置」冲突——按后者修正，否则间歇性正文的执行可无上限产出播报。
+5. **桌面实时播报乱序 / 历史间距**（§3.5.2）：一条 tracked 流式气泡会累积多轮 segment，固定挂在气泡底部的兄弟节点会被后轮思考 / 工具顶到上面；改为给实时 segment 打 `round`，按「第一条更晚轮次」插回触发轮。历史 `ProgressNoteLine` 是独立组件，吃不到 `MessageBubble` 的 scoped 排版，需在同组件补齐 assistant 字号 / 行高 / 字距并清零 `p` 默认外边距。
 
 **引用 / 行号 / 措辞校正**
 

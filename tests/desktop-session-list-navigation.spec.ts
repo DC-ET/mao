@@ -109,7 +109,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       return fulfill(null)
     }
     if (path === '/api/v1/sessions') return fulfill([])
-    if (path === '/api/v1/sessions/search') return fulfill({ items: [], total: 0, page: 1, size: 20 })
+    if (path === '/api/v1/sessions/search') return fulfill({ items: [], truncated: false })
     if (path === '/api/v1/models/default') return fulfill({ id: 1, name: 'Default Model' })
     if (path === '/api/v1/agents') return fulfill([])
     if (path === `/api/v1/sessions/${SESSION_ID}`) return fulfill(sessionFixture(SESSION_ID, '重构登录流程'))

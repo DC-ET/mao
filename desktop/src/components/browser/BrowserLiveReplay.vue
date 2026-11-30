@@ -4,6 +4,7 @@
     <div v-if="!current" class="replay-list">
       <!-- initialLiveId 未命中（已被清理 / 不属于当前会话）：停留列表并说明，不静默失败 -->
       <div v-if="autoOpenMissed" class="replay-hint">未找到指定的回放场次（可能已被清理）</div>
+      <div v-if="openError" class="replay-hint replay-error">{{ openError }}</div>
       <div v-if="!provider" class="replay-hint">
         {{ props.sessionId == null ? '尚未进入会话' : '当前端无法读取回放数据（LOCAL 会话仅在执行设备上可回看）' }}
       </div>
@@ -11,7 +12,7 @@
       <!-- 失败态独立分支（审计问题 17）：此前 listFailed 只用于抑制误报，网络失败渲染成
            「暂无历史回放」+「让管理员开开关」引导——开关明明开着，纯误导 -->
       <div v-else-if="listFailed" class="replay-hint">
-        回放列表加载失败
+        {{ listError || '回放列表加载失败' }}
         <button type="button" class="retry-btn" @click="loadList">重试</button>
       </div>
       <template v-else-if="summaries.length === 0">
@@ -27,6 +28,8 @@
               <span v-if="isReplayOngoing(item)" class="item-badge ongoing">进行中</span>
               <span v-else-if="item.endedAt == null" class="item-badge unsettled">未正常结束</span>
               <span v-if="item.truncated" class="item-badge truncated">已截断</span>
+              <span v-if="item.archived" class="item-badge archived">已归档</span>
+              <span v-if="item.storage === 'archive'" class="item-badge archive">归档</span>
             </span>
             <span class="item-meta">{{ formatDuration(item.durationMs) }} · {{ item.frameCount }} 帧 · {{ formatBytes(item.approxBytes) }}</span>
           </button>
@@ -38,7 +41,9 @@
     <template v-else>
       <div class="replay-stage">
         <canvas ref="canvasRef" class="replay-canvas"></canvas>
-        <div v-if="frameMissing" class="replay-hint overlay">该帧数据不可用（可能已被清理）</div>
+        <div v-if="frames.length === 0" class="replay-hint overlay">该场无录制帧</div>
+        <div v-else-if="frameError" class="replay-hint overlay">{{ frameError }}</div>
+        <div v-else-if="frameMissing" class="replay-hint overlay">该帧数据不可用（可能已被清理）</div>
       </div>
       <div class="timeline-wrap">
         <!-- v-memo：bars 在播放期间是稳定引用，跳过逐 tick 的 O(N) 子树 diff（审计问题 22）；
@@ -100,7 +105,7 @@ import type { Ref } from 'vue'
 import type { ReplayFrameMeta, ReplaySummary, ReplayTimeline } from '@mao/contracts'
 import { createBrowserReplayProvider, type BrowserReplayProvider } from '../../composables/browserReplayProvider'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { matchInitialReplay } from '../../utils/browserReplayList'
+import { httpStatusOf, matchInitialReplay } from '../../utils/browserReplayList'
 import { formatDateTime } from '../../utils/datetime'
 import { replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
 
@@ -138,11 +143,15 @@ const autoOpenPending = ref(false)
 const autoOpenMissed = ref(false)
 /** 列表加载失败：失败态由 provider / 列表提示承载，不谎称「场次不存在」 */
 const listFailed = ref(false)
+const listError = ref('')
+const openError = ref('')
 
 let listSeq = 0
 async function loadList() {
   const seq = ++listSeq
   listFailed.value = false
+  listError.value = ''
+  openError.value = ''
   if (!provider.value || props.sessionId == null) {
     summaries.value = []
     return
@@ -154,10 +163,11 @@ async function loadList() {
     //（同仓 BrowserReplaysView 有 loadSeq 口径，此处对齐）
     if (seq !== listSeq) return
     summaries.value = list
-  } catch {
+  } catch (error) {
     if (seq !== listSeq) return
     summaries.value = []
     listFailed.value = true
+    listError.value = httpStatusOf(error) === 503 ? '归档暂不可用，请稍后重试' : '回放列表加载失败'
   } finally {
     if (seq === listSeq) loading.value = false
   }
@@ -196,6 +206,7 @@ const playing = ref(false)
 const speed = ref(1)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const frameMissing = ref(false)
+const frameError = ref('')
 
 /** seq → JPEG 字节 | null（方案 2026-11-28 §6.4.4 全链路字节；拉取成功才缓存，失败不缓存避免瞬时故障被钉死）。 */
 const frameCache = new Map<number, Uint8Array | null>()
@@ -246,7 +257,14 @@ async function ensureFrame(seq: number): Promise<Uint8Array | null> {
     try {
       if (!provider.value || current.value == null || props.sessionId == null) return null
       return await provider.value.frame(props.sessionId, current.value.manifest.liveId, seq)
-    } catch {
+    } catch (error) {
+      // 503 必须保留为“归档暂不可用”，不能吞成普通缺帧；预取失败不覆盖当前帧提示。
+      if (seq === frames.value[currentIdx.value]?.seq) {
+        const status = httpStatusOf(error)
+        frameError.value = status === 503
+          ? '归档暂不可用，请稍后重试'
+          : status === 404 ? '' : '该帧数据加载失败，请重试'
+      }
       return null // 网络故障不缓存，下一轮 tick / 预取重试
     }
   })()
@@ -268,10 +286,11 @@ async function drawAt(idx: number) {
     }
     return
   }
+  frameError.value = ''
   const jpegBytes = await ensureFrame(frame.seq)
   if (drawTarget !== idx || !canvasRef.value) return
   if (!jpegBytes) {
-    frameMissing.value = true
+    frameMissing.value = frameError.value === ''
     return
   }
   frameMissing.value = false
@@ -448,19 +467,27 @@ const timeLabel = computed(() => {
  * 用户以为点了没反应。自动打开路径有 autoOpenMissed 提示兜底，手动路径在这里补。 */
 async function openFromList(item: ReplaySummary) {
   const ok = await open(item)
-  if (!ok) ElMessage.error('回放场次数据加载失败')
+  if (!ok) ElMessage.error(openError.value || '回放场次数据加载失败')
 }
 
-/** 打开单场回放：拉取失败 / 空时间轴保持列表态，返回 false（调用方按需提示）。 */
+/** 打开单场回放：404/503 分别提示；有效空时间轴进入播放态并显示“该场无录制帧”。 */
 async function open(item: ReplaySummary): Promise<boolean> {
   if (!provider.value || props.sessionId == null) return false
+  openError.value = ''
   let timeline: ReplayTimeline | null = null
   try {
     timeline = await provider.value.timeline(props.sessionId, item.liveId)
-  } catch {
-    return false // 拉取失败保持列表态（404 已在 api 层转 null）
+  } catch (error) {
+    const status = httpStatusOf(error)
+    openError.value = status === 404
+      ? '该回放已被清理或不存在'
+      : status === 503 ? '归档暂不可用，请稍后重试' : '回放场次数据加载失败'
+    return false
   }
-  if (!timeline || timeline.frames.length === 0) return false
+  if (!timeline) {
+    openError.value = '该回放已被清理或不存在'
+    return false
+  }
   frameCache.clear()
   current.value = timeline
   seek(0)
@@ -474,6 +501,7 @@ function backToList() {
   drawTarget = -1
   frameCache.clear()
   frameMissing.value = false
+  frameError.value = ''
   pendingImage = null
 }
 
@@ -581,6 +609,17 @@ onBeforeUnmount(() => {
 }
 .item-badge.truncated {
   background: #45323a;
+  color: #d9848f;
+}
+.item-badge.archived {
+  background: rgba(103, 194, 58, 0.15);
+  color: #67c23a;
+}
+.item-badge.archive {
+  background: rgba(77, 163, 255, 0.16);
+  color: #4da3ff;
+}
+.replay-error {
   color: #d9848f;
 }
 .replay-stage {

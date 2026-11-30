@@ -394,6 +394,28 @@ test.describe('Session Management', () => {
     await expect(page.getByRole('button', { name: '重置', exact: true })).toBeVisible()
   })
 
+  test('should prefill the last 7 days when a keyword is entered', async ({ page }) => {
+    await page.locator('input[placeholder="标题/摘要/对话消息"]').fill('search-default-range')
+    const rangeItem = page.locator('.search-form .el-form-item', { hasText: '活跃时间' })
+    await expect(rangeItem.locator('.el-select')).toContainText('自定义')
+    const inputs = rangeItem.locator('.el-range-editor input')
+    await expect(inputs).toHaveCount(2)
+    const from = await inputs.nth(0).inputValue()
+    const to = await inputs.nth(1).inputValue()
+    expect(from).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(to).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date())
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? ''
+    const today = `${part('year')}-${part('month')}-${part('day')}`
+    expect(to).toBe(today)
+    const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
+    expect(days).toBe(7)
+    await expect(page.getByRole('button', { name: '查询', exact: true })).toBeEnabled()
+  })
+
   test('should filter sessions by activity time presets', async ({ page }) => {
     const rangeItem = page.locator('.search-form .el-form-item', { hasText: '活跃时间' })
     // 切到「全部时间」：后端不做时间过滤，列表仍应有数据

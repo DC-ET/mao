@@ -11,6 +11,7 @@ import { INTEGRATION_GROUP_CATALOG } from './integrationFieldCatalog'
 
 // admin vitest 是 happy-dom（import.meta.url 非 file URL），按 cwd（=admin/）拼路径
 const view = readFileSync(path.resolve(process.cwd(), 'src/views/settings/SystemSettingsView.vue'), 'utf8')
+const panel = readFileSync(path.resolve(process.cwd(), 'src/views/settings/components/IntegrationConfigPanel.vue'), 'utf8')
 
 /** 取 INTEGRATION_KEYS = new Set([...]) 里的全部 key（决定行走 IntegrationConfigPanel 而非分类卡片） */
 function integrationKeys(): Set<string> {
@@ -45,8 +46,16 @@ describe('集成组接线：catalog 声明的组必须在 SystemSettingsView 登
     expect(missing, '这些组在 catalog 里但没在 TOC_GROUPS 挂载，用户看不到').toEqual([])
   })
 
-  it('browser-live 组：三个 key 登记齐、组已挂载、开关字段类型是 switch', () => {
-    for (const key of ['browserLive.recordEnabled', 'harness.cleanup.browserReplayTtlDays', 'harness.cleanup.shellOutputMaxAgeDays']) {
+  it('browser-live 组：录制/TTL/归档 key 登记齐、组已挂载、开关字段类型是 switch', () => {
+    for (const key of [
+      'browserLive.recordEnabled',
+      'harness.cleanup.browserReplayTtlDays',
+      'browserReplay.archive.enabled',
+      'browserReplay.archive.provider',
+      'browserReplay.archive.bucket',
+      'browserReplay.archive.extraRetentionDays',
+      'harness.cleanup.shellOutputMaxAgeDays',
+    ]) {
       expect(keys, `${key} 未登记进 INTEGRATION_KEYS`).toContain(key)
     }
     expect(mounted).toContain('browser-live')
@@ -54,6 +63,22 @@ describe('集成组接线：catalog 声明的组必须在 SystemSettingsView 登
     expect(group).toBeDefined()
     const field = group!.fields.find((f) => f.key === 'browserLive.recordEnabled')
     expect(field?.type, '录制开关必须是 switch，不能是文本框').toBe('switch')
+    const archiveSwitch = group!.fields.find((f) => f.key === 'browserReplay.archive.enabled')
+    expect(archiveSwitch?.type, '归档开关必须是 switch，不能是文本框').toBe('switch')
+  })
+
+  it('browser-live 组接入归档测试 API、payload 与 cleanupWarning 反馈', () => {
+    expect(panel).toContain("'browser-live': {")
+    expect(panel).toContain('testApi: BROWSER_REPLAY_ARCHIVE_TEST_API')
+    expect(panel).toContain('testPayload: browserReplayArchiveTestPayload')
+    expect(panel).toContain('integrationTestFeedback(data)')
+  })
+
+  it('归档开关与测试按钮使用存储就绪状态禁用', () => {
+    expect(panel).toContain('isBrowserReplayArchiveStorageReady(model, props.rows)')
+    expect(panel).toContain(':disabled="isFieldDisabled(field)"')
+    expect(panel).toContain(':disabled="isGroupTestDisabled(group)"')
+    expect(panel).toContain("group.name === 'browser-live' && !archiveStorageReady.value")
   })
 })
 

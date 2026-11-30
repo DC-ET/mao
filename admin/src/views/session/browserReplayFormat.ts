@@ -7,8 +7,8 @@ import { activityRangeParams } from '../../utils/sessionActivityRange'
  * 无 DOM / 无请求依赖，便于 vitest 单测；组件只负责渲染与取数。
  */
 
-/** el-tag 的语义色子集（回放状态只用这三种）。 */
-export type ReplayTagType = 'success' | 'warning' | 'danger'
+/** el-tag 的语义色子集（回放状态与存储标记共用）。 */
+export type ReplayTagType = 'success' | 'warning' | 'danger' | 'info'
 
 export interface ReplayStatusTag {
   label: string
@@ -25,6 +25,15 @@ export function replayStatusTags(item: Pick<BrowserReplayListItem, 'endedAt' | '
   if (item.truncated) tags.push({ label: '已截断', type: 'danger' })
   if (tags.length === 0) tags.push({ label: '正常', type: 'success' })
   return tags
+}
+
+/** 存储列：本地热数据 / 本地仍在但已归档 / 本地已删走对象存储。 */
+export function replayStorageTag(
+  item: Pick<BrowserReplayListItem, 'storage' | 'archived'>,
+): ReplayStatusTag {
+  if (item.storage === 'archive') return { label: '归档', type: 'info' }
+  if (item.archived) return { label: '已归档', type: 'success' }
+  return { label: '本地', type: 'info' }
 }
 
 /** 时长列：未结算场（durationMs=null）展示「未结束」，不读 timeline 兜底（§13）。 */
@@ -96,7 +105,7 @@ export function replayListParams(
 
 /** 顶部固定提示：跨用户查看高敏 + LOCAL 录制不可见（§5.2 / §7）。 */
 export const BROWSER_REPLAY_SENSITIVE_NOTICE =
-  '回放可能包含登录态敏感信息，访问会记录审计；LOCAL 会话的录制保存在用户设备上，管理端不可见'
+  '回放可能包含登录态敏感信息，访问会记录审计；归档会延长保留期且保留期内管理员可查看，删除会话会同步删除归档；LOCAL 会话的录制保存在用户设备上，管理端不可见'
 
 /** 候选/manifest 读取超限的后端提示（不静默截断，§4.3）。 */
 export const BROWSER_REPLAY_TRUNCATED_TIP = '候选过多，请缩小时间/用户范围'
@@ -118,3 +127,9 @@ export function browserReplayEmptyHint(ttlDays: number = BROWSER_REPLAY_TTL_DAYS
 
 /** 单场 timeline 拉取 404（已被清理 / 从未录制）时的兜底文案（§5.3）。 */
 export const BROWSER_REPLAY_MISSING_TEXT = '回放已被清理或不存在'
+
+/** 归档对象存储网络/鉴权/5xx：与 404 分开展示，避免误导为场次不存在。 */
+export const BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT = '归档暂不可用，请稍后重试'
+
+/** 有效空 timeline：场次存在但零帧。 */
+export const BROWSER_REPLAY_EMPTY_TEXT = '该场无录制帧'

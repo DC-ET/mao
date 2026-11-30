@@ -4,8 +4,6 @@ import {
   renameSync, rmSync, statfsSync, statSync, unlinkSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import http from 'node:http';
-import https from 'node:https';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -15,7 +13,7 @@ import { StrictPathResolver } from '../harness/safety/strict-path.js';
 import { isUnder } from '../harness/safety/path-sandbox.js';
 import type { Db } from '../db/db.js';
 import type { StorageMode, UploadSettings } from '../settings/types.js';
-import { signCosRequest, signObsRequest, signOssRequest } from '../upload/storage-signer.js';
+import { ObjectStorageClient, ObjectStorageError } from '../upload/object-storage.client.js';
 import type { UploadTicketConfigs } from '../upload/upload-ticket.service.js';
 
 /**
@@ -37,11 +35,6 @@ import type { UploadTicketConfigs } from '../upload/upload-ticket.service.js';
 /** 对象存储私有前缀：与公开的 `uploads/` 平级但不可公开读。 */
 export const SEND_FILE_OBJECT_PREFIX = 'send-files';
 
-/** 预签名有效期（秒）：只覆盖单次写入 / 单次下载，写死不开放配置。 */
-const PRESIGN_EXPIRES_SECONDS = 120;
-/** 云写入连接 / 空闲超时：拿到响应头之前 10 秒，之后按「连续 60 秒无进展」。 */
-const CLOUD_CONNECT_TIMEOUT_MS = 10_000;
-const CLOUD_IDLE_TIMEOUT_MS = 60_000;
 /** 临时目录里超过该年龄的残片才在启动时清理：蓝绿双进程共用 sendDir，不能清掉对方的在途写入。 */
 const TEMP_STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -172,6 +165,7 @@ export class SendFileService {
     private readonly getUploadConfig: () => Promise<UploadSettings>,
     private readonly getStorageConfigs: () => Promise<UploadTicketConfigs>,
     limits: SendFileServiceLimits = {},
+    private readonly objectStorage: ObjectStorageClient = new ObjectStorageClient(),
   ) {
     this.maxFileBytes = limits.maxFileBytes ?? 1024 * 1024 * 1024;
     this.reserveMarginBytes = limits.reserveMarginBytes ?? 1024 * 1024 * 1024;
@@ -455,179 +449,53 @@ export class SendFileService {
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     let lastError = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const signed = await this.sign(storage, 'PUT', key, mime);
-      if (!signed.ok) return signed;
-      const put = await streamPutFile(signed.url, filePath, size, mime);
-      if (put.ok) return { ok: true };
-      lastError = put.error;
-      harnessLog('warn', `send file snapshot cloud put failed key=${key} attempt=${attempt + 1}`, put.error);
+      try {
+        await this.objectStorage.putFile(storage, await this.requireStorageConfig(storage), key, filePath, mime, size);
+        return { ok: true };
+      } catch (error) {
+        lastError = errText(error);
+        harnessLog('warn', `send file snapshot cloud put failed key=${key} attempt=${attempt + 1}`, lastError);
+      }
     }
     return { ok: false, error: `附件写入失败：${lastError}` };
   }
 
-  private getCloudObject(
+  private async getCloudObject(
     storage: Exclude<StorageMode, 'local'>,
     key: string,
     range: string | null,
   ): Promise<SendFileDownloadTarget> {
-    return this.sign(storage, 'GET', key, null).then((signed) => {
-      if (!signed.ok) return signed;
-      return openCloudGet(signed.url, range).then((opened) => {
-        if (!opened.ok) return opened;
-        return {
-          ok: true as const,
-          stream: opened.stream,
-          size: opened.size,
-          status: opened.status,
-          contentRange: opened.contentRange,
-          acceptRanges: opened.acceptRanges,
-        };
-      });
+    return this.objectStorage.openObjectGet(storage, await this.requireStorageConfig(storage), key, range).then((opened) => ({
+      ok: true as const,
+      stream: opened.stream,
+      size: opened.size,
+      status: opened.status,
+      contentRange: opened.contentRange,
+      acceptRanges: opened.acceptRanges,
+    })).catch((error: unknown) => {
+      if (error instanceof ObjectStorageError && error.kind === 'not-found') return { ok: false as const, error: '附件不存在' };
+      if (error instanceof ObjectStorageError && error.status === 416) {
+        return { ok: false as const, error: '请求范围不可满足', status: 416, contentRange: error.contentRange ?? null };
+      }
+      return { ok: false as const, error: `附件读取失败：${errText(error)}` };
     });
   }
 
   private async deleteCloudObject(storage: Exclude<StorageMode, 'local'>, key: string): Promise<void> {
     try {
-      const signed = await this.sign(storage, 'DELETE', key, null);
-      if (!signed.ok) return;
-      await fetch(signed.url, { method: 'DELETE', signal: AbortSignal.timeout(CLOUD_IDLE_TIMEOUT_MS) });
+      await this.objectStorage.deleteObject(storage, await this.requireStorageConfig(storage), key);
     } catch (e) {
       // 取消路径的补偿删除是 best-effort：签名 / 网络失败都不能把「发送已取消」变成原始异常
       harnessLog('warn', `send file snapshot cloud cleanup failed key=${key}`, e);
     }
   }
 
-  private async sign(
-    storage: Exclude<StorageMode, 'local'>,
-    method: 'PUT' | 'GET' | 'DELETE',
-    key: string,
-    contentType: string | null,
-  ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  private async requireStorageConfig(storage: Exclude<StorageMode, 'local'>) {
     const configs = await this.getStorageConfigs();
-    const now = Date.now();
-    if (storage === 'oss') {
-      if (configs.oss == null) return notConfigured('阿里云 OSS');
-      return { ok: true, url: signOssRequest(configs.oss, method, key, PRESIGN_EXPIRES_SECONDS, now, contentType).uploadUrl };
-    }
-    if (storage === 'cos') {
-      if (configs.cos == null) return notConfigured('腾讯云 COS');
-      return { ok: true, url: signCosRequest(configs.cos, method, key, PRESIGN_EXPIRES_SECONDS, now).uploadUrl };
-    }
-    if (configs.obs == null) return notConfigured('华为云 OBS');
-    // OBS 的 Content-Type 是 stringToSign 的固定一段：PUT 签实际值，GET/DELETE 签空串
-    return { ok: true, url: signObsRequest(configs.obs, method, key, PRESIGN_EXPIRES_SECONDS, now, contentType ?? '').uploadUrl };
+    const cfg = configs[storage];
+    if (cfg == null) throw new ObjectStorageError(`${storage}未配置`, 'network');
+    return cfg;
   }
-}
-
-interface CloudGetOutcome {
-  ok: true;
-  stream: Readable;
-  size: number | null;
-  status: number;
-  contentRange: string | null;
-  acceptRanges: string | null;
-}
-
-/**
- * 云代读（D6）：连接 10 秒、之后连续 60 秒无数据算超时；不再用整次 30 秒墙钟。
- * `range` 原样透传给预签名 GET，上游返回 206 时把 `Content-Range` 交给路由原样转发。
- */
-function openCloudGet(url: string, range: string | null): Promise<CloudGetOutcome | { ok: false; error: string; status?: number; contentRange?: string | null }> {
-  return new Promise((resolvePromise) => {
-    let settled = false;
-    const finish = (value: CloudGetOutcome | { ok: false; error: string; status?: number; contentRange?: string | null }) => {
-      if (settled) return;
-      settled = true;
-      resolvePromise(value);
-    };
-    const u = new URL(url);
-    const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.request(u, {
-      method: 'GET',
-      headers: range != null ? { Range: range } : {},
-    }, (res) => {
-      req.setTimeout(CLOUD_IDLE_TIMEOUT_MS, () => {
-        res.destroy(new Error('附件读取超时'));
-        req.destroy();
-      });
-      const status = res.statusCode ?? 500;
-      if (status === 404) {
-        res.resume();
-        finish({ ok: false, error: '附件不存在' });
-        return;
-      }
-      // 416 必须原样往上抛：浏览器/下载器按协议会重开整份下载，映射成 404 会判定文件不存在
-      if (status === 416) {
-        res.resume();
-        const contentRange = typeof res.headers['content-range'] === 'string' ? res.headers['content-range'] : null;
-        finish({ ok: false, error: '请求范围不可满足', status: 416, contentRange });
-        return;
-      }
-      if (status !== 200 && status !== 206) {
-        res.resume();
-        finish({ ok: false, error: '附件读取失败' });
-        return;
-      }
-      const lengthHeader = res.headers['content-length'];
-      const length = typeof lengthHeader === 'string' && /^\d+$/.test(lengthHeader) ? Number(lengthHeader) : null;
-      const contentRange = typeof res.headers['content-range'] === 'string' ? res.headers['content-range'] : null;
-      const acceptRanges = typeof res.headers['accept-ranges'] === 'string' ? res.headers['accept-ranges'] : null;
-      settled = true;
-      resolvePromise({ ok: true, stream: res, size: length, status, contentRange, acceptRanges });
-    });
-    req.setTimeout(CLOUD_CONNECT_TIMEOUT_MS, () => req.destroy(new Error('附件读取超时')));
-    req.on('error', (e) => finish({ ok: false, error: `附件读取失败：${errText(e)}` }));
-    req.end();
-  });
-}
-
-/** 单次流式 PUT：显式 Content-Length，空闲 60 秒超时。 */
-function streamPutFile(
-  url: string,
-  filePath: string,
-  size: number,
-  contentType: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  return new Promise((resolvePromise) => {
-    let settled = false;
-    const finish = (value: { ok: true } | { ok: false; error: string }) => {
-      if (settled) return;
-      settled = true;
-      resolvePromise(value);
-    };
-    const u = new URL(url);
-    const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.request(u, {
-      method: 'PUT',
-      headers: { 'Content-Type': contentType, 'Content-Length': String(size) },
-    }, (res) => {
-      res.resume();
-      res.on('end', () => {
-        const status = res.statusCode ?? 500;
-        if (status >= 200 && status < 300) finish({ ok: true });
-        else finish({ ok: false, error: `对象存储返回 ${status}` });
-      });
-      res.on('error', (e) => finish({ ok: false, error: errText(e) }));
-    });
-    req.setTimeout(CLOUD_IDLE_TIMEOUT_MS, () => {
-      req.destroy(new Error('对象存储写入超时，长时间无进展'));
-    });
-    req.on('error', (e) => finish({ ok: false, error: errText(e) }));
-    const src = createReadStream(filePath);
-    // 失败 / 提前结束时销毁读流，别把 1GB 临时文件的句柄留到 GC
-    const destroySrc = () => { try { src.destroy(); } catch { /* 已关闭 */ } };
-    src.on('error', (e) => {
-      req.destroy();
-      destroySrc();
-      finish({ ok: false, error: errText(e) });
-    });
-    req.on('close', destroySrc);
-    src.pipe(req);
-  });
-}
-
-function notConfigured(label: string): { ok: false; error: string } {
-  return { ok: false, error: `${label}未配置，请在管理后台"系统设置→集成配置"中填写` };
 }
 
 function errText(e: unknown): string {

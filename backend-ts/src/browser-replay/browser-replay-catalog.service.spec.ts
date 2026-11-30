@@ -8,6 +8,7 @@ import { RuntimeDataResolver } from '../harness/runtime/runtime-data-resolver.js
 import type { Session } from '../session/types.js';
 import { BrowserReplayService } from './browser-replay.service.js';
 import { BrowserReplayCatalogService, type BrowserReplayCatalogDeps } from './browser-replay-catalog.service.js';
+import type { BrowserReplayArchiveListRow, BrowserReplayArchiveRecord } from './browser-replay-archive.repository.js';
 
 const OWNER = 7;
 const OTHER = 8;
@@ -54,15 +55,55 @@ function fakeSessions(rows: Array<{ id: number; userId: number; agentId: number;
   return rows.map((row) => ({ ...row, executionMode: 'CLOUD' }) as unknown as Session);
 }
 
+function archiveRow(overrides: Partial<BrowserReplayArchiveRecord> = {}): BrowserReplayArchiveRecord {
+  return {
+    id: 1,
+    userId: OTHER,
+    sessionId: 101,
+    liveId: liveId('2026-11-11 12:00:00'),
+    startedAt: ts('2026-11-11 12:00:00'),
+    endedAt: ts('2026-11-11 12:01:00'),
+    frameCount: 3,
+    durationMs: 60_000,
+    approxBytes: 2048,
+    truncated: false,
+    pageUrl: 'https://archive.test/page',
+    storage: 'oss',
+    bucket: 'archive-bucket',
+    objectPrefix: `browser-replays/${OTHER}/101/${liveId('2026-11-11 12:00:00')}/`,
+    status: 'archived',
+    generation: 1,
+    claimToken: null,
+    claimExpiresAt: null,
+    attempts: 1,
+    nextRetryAt: null,
+    lastError: null,
+    archivedAt: new Date(),
+    archiveExpiresAt: new Date(Date.now() + 60_000),
+    localDeletedAt: new Date(),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+function archiveListRow(row: BrowserReplayArchiveRecord, sessionUserId = OWNER): BrowserReplayArchiveListRow {
+  return { ...row, sessionTitle: `会话 ${row.sessionId}`, agentId: 5, sessionUserId };
+}
+
 interface Harness {
   service: BrowserReplayCatalogService;
   candidateFilter: () => unknown[];
   getSessionsByIds: ReturnType<typeof vi.fn>;
+  listForUserPage: ReturnType<typeof vi.fn>;
+  listForAdminPage: ReturnType<typeof vi.fn>;
 }
 
 function harness(root: string, opts?: {
   sessions?: Array<{ id: number; userId: number; agentId: number; title: string | null }>;
   manifestReadCap?: number;
+  archiveRows?: BrowserReplayArchiveListRow[];
+  archiveTruncated?: boolean;
 }): Harness {
   const sessions = opts?.sessions ?? [
     { id: 101, userId: OWNER, agentId: 5, title: '会话甲' },
@@ -71,6 +112,9 @@ function harness(root: string, opts?: {
   const candidateFilter: unknown[] = [];
   const getSessionsByIds = vi.fn(async (ids: number[]) =>
     fakeSessions(sessions).filter((s) => ids.includes(s.id as number)));
+  const archiveRows = opts?.archiveRows ?? [];
+  const listForUserPage = vi.fn(async () => ({ rows: archiveRows, truncated: opts?.archiveTruncated === true }));
+  const listForAdminPage = vi.fn(async () => ({ rows: archiveRows, truncated: opts?.archiveTruncated === true }));
   const deps: BrowserReplayCatalogDeps = {
     runtimeResolver: RuntimeDataResolver.forTest(root, path.join(root, 'home')),
     replayService: new BrowserReplayService(RuntimeDataResolver.forTest(root, path.join(root, 'home'))),
@@ -88,9 +132,16 @@ function harness(root: string, opts?: {
     },
     userLookup: { findByIds: async (ids: number[]) => ids.map((id) => ({ id, username: `user${id}` })) },
     agentLookup: { findByIds: async (ids: number[]) => ids.map((id) => ({ id, name: `agent${id}` })) },
+    archiveRepository: { listForUserPage, listForAdminPage },
     ...(opts?.manifestReadCap != null ? { manifestReadCap: opts.manifestReadCap } : {}),
   };
-  return { service: new BrowserReplayCatalogService(deps), candidateFilter: () => candidateFilter, getSessionsByIds };
+  return {
+    service: new BrowserReplayCatalogService(deps),
+    candidateFilter: () => candidateFilter,
+    getSessionsByIds,
+    listForUserPage,
+    listForAdminPage,
+  };
 }
 
 /** 造一轮典型数据：会话 101 三场（结算/截断/未结算）+ 窗外一场 + 损坏目录；会话 102 一场；他人 201 一场。 */
@@ -283,5 +334,98 @@ describe('BrowserReplayCatalogService（跨会话回放列表聚合，方案 202
       name: 'BusinessException',
       code: ErrorCode.PARAM_INVALID.code,
     });
+  });
+
+  it('本地 + 归档合并去重：本地元数据优先，归档独有场次统一排序分页', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-merge-'));
+    seed(root);
+    const duplicate = archiveListRow(archiveRow({
+      liveId: liveId('2026-11-11 09:00:00'),
+      startedAt: ts('2026-11-11 09:00:00'),
+      approxBytes: 9999,
+      pageUrl: 'https://archive.test/duplicate',
+    }));
+    const archiveOnly = archiveListRow(archiveRow({
+      id: 2,
+      liveId: liveId('2026-11-11 12:00:00'),
+      startedAt: ts('2026-11-11 12:00:00'),
+    }));
+    const { service, listForUserPage } = harness(root, { archiveRows: [duplicate, archiveOnly] });
+
+    const result = await service.listForUser(OWNER, WINDOW, 1, 20);
+    expect(result.total).toBe(5); // 本地 4 + 归档独有 1；同键不重复
+    expect(result.records.map((row) => row.liveId)).toEqual([
+      liveId('2026-11-12 23:30:00'),
+      liveId('2026-11-11 12:00:00'),
+      liveId('2026-11-11 10:00:00'),
+      liveId('2026-11-11 09:00:00'),
+      liveId('2026-11-11 08:00:00'),
+    ]);
+    const localDuplicate = result.records.find((row) => row.liveId === liveId('2026-11-11 09:00:00'))!;
+    expect(localDuplicate).toMatchObject({ storage: 'local', archived: true, approxBytes: 1024 });
+    expect(localDuplicate.pageUrl).toBe('https://example.test/page');
+    const cold = result.records.find((row) => row.liveId === liveId('2026-11-11 12:00:00'))!;
+    expect(cold).toMatchObject({ storage: 'archive', archived: true, executionMode: 'CLOUD' });
+    expect('userId' in cold).toBe(false); // owner 列表不泄漏 runtime 写入身份
+    expect(listForUserPage).toHaveBeenCalledWith(OWNER, WINDOW, ts('2026-11-10 00:00:00'), ts('2026-11-13 00:00:00'), 2001);
+  });
+
+  it('owner 归档按会话归属者收敛；孤儿与不可读归档不占位', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-archive-owner-'));
+    const visible = archiveListRow(archiveRow({ userId: OTHER, sessionUserId: OWNER }));
+    const orphan = archiveListRow(archiveRow({ id: 2, sessionId: 999, sessionUserId: OWNER }));
+    const pending = archiveListRow(archiveRow({ id: 3, liveId: 'L3000', status: 'pending' }));
+    const deleting = archiveListRow(archiveRow({ id: 4, liveId: 'L4000', status: 'deleting' }));
+    const expired = archiveListRow(archiveRow({ id: 5, liveId: 'L5000', archiveExpiresAt: new Date(Date.now() - 1) }));
+    const { service } = harness(root, { archiveRows: [visible, orphan, pending, deleting, expired] });
+
+    const result = await service.listForUser(OWNER, WINDOW, 1, 20);
+    expect(result.total).toBe(1);
+    expect(result.records[0]).toMatchObject({ sessionId: 101, storage: 'archive', archived: true });
+  });
+
+  it('admin 归档独立查询并下推全部筛选，归档截断标记合并返回', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-archive-admin-'));
+    const row = archiveListRow(archiveRow({ sessionId: 102, sessionUserId: OTHER }));
+    const { service, listForAdminPage } = harness(root, {
+      sessions: [{ id: 102, userId: OTHER, agentId: 5, title: '归档会话' }],
+      archiveRows: [row],
+      archiveTruncated: true,
+    });
+    const filters = { userId: OTHER, agentId: 5, sessionId: 102, keyword: '归档', ...WINDOW };
+    const result = await service.listForAdmin(filters, 1, 20);
+
+    expect(result.total).toBe(1);
+    expect(result.truncatedCandidates).toBe(true);
+    expect(result.records[0]).toMatchObject({
+      sessionId: 102,
+      storage: 'archive',
+      archived: true,
+      userId: OTHER,
+      username: 'user8',
+    });
+    expect(listForAdminPage).toHaveBeenCalledWith(filters, ts('2026-11-10 00:00:00'), ts('2026-11-13 00:00:00'), 2001);
+  });
+
+  it('零帧归档场次仍是有效列表项', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-archive-empty-'));
+    const row = archiveListRow(archiveRow({ frameCount: 0, endedAt: null, durationMs: null }));
+    const { service } = harness(root, { archiveRows: [row] });
+    const result = await service.listForUser(OWNER, WINDOW, 1, 20);
+    expect(result.total).toBe(1);
+    expect(result.records[0]).toMatchObject({ frameCount: 0, endedAt: null, storage: 'archive' });
+  });
+
+  it('列表缓存按 session 精准失效，不影响其它会话缓存', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-catalog-invalidate-'));
+    seed(root);
+    const { service, getSessionsByIds } = harness(root);
+    await service.listForUser(OWNER, WINDOW, 1, 20);
+    service.invalidateSession(999);
+    await service.listForUser(OWNER, WINDOW, 1, 20);
+    expect(getSessionsByIds).toHaveBeenCalledTimes(1);
+    service.invalidateSession(101);
+    await service.listForUser(OWNER, WINDOW, 1, 20);
+    expect(getSessionsByIds).toHaveBeenCalledTimes(2);
   });
 });

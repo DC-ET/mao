@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { useTmpDir } from '../testing/tmp-dir.js';
 import { describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
+import { ErrorCode } from '../common/error-code.js';
 import { SessionService } from './session.service.js';
 import { SessionGroupKey } from './util/session-group-key.js';
 import { SessionActivityHeartbeat } from './session-activity-heartbeat.js';
@@ -29,9 +30,13 @@ function makeService() {
     transaction: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn(txDb)),
     listSideTasks: vi.fn(async () => []),
     lockActiveSessionById: vi.fn(async () => 11),
-    selectMessageSearchCandidates: vi.fn(async () => []),
-    selectMatchingSessions: vi.fn(async () => [{ sessionId: 11, hitCount: 1, maxScore: 1 }]),
-    countMatchingSessions: vi.fn(async () => 1),
+    selectUserSearchSessions: vi.fn(async () => ({
+      candidateLimitReached: false,
+      sessions: [{
+        sessionId: 11, title: 't', sessionType: 'NORMAL', parentSessionId: null,
+        updatedAt: '2026-08-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9,
+      }],
+    })),
     selectByIds: vi.fn(async () => [{ id: 11, title: 't', sessionType: 'NORMAL', agentId: 9, updatedAt: '2026-01-01 00:00:00' }]),
     markPhaseIfIn: vi.fn(async () => 1),
   };
@@ -54,7 +59,7 @@ function makeService() {
     selectRangeThrough: vi.fn(async () => []),
     selectToolMessagesByCallIds: vi.fn(async () => []),
     selectMessagesForSearch: vi.fn(async () => []),
-    selectHitMessages: vi.fn(async () => [{ messageId: 1, sessionId: 11, role: 'USER', content: 'hello world keyword', createdAt: null, score: 1 }]),
+    selectUserSearchHits: vi.fn(async () => [{ messageId: 1, sessionId: 11, role: 'USER', content: 'hello world keyword', createdAt: '2026-08-07 10:00:00' }]),
     selectSessionIdsByContentLike: vi.fn(async () => []),
     selectFirstMatchingMessages: vi.fn(async () => []),
     selectLastUserMessage: vi.fn(async () => null),
@@ -248,12 +253,23 @@ describe('SessionService extra', () => {
     sessionRepo.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 20 }]).mockResolvedValueOnce([]);
     await service.listSubagentSessionsWithSideTasks(1, 7);
     sessionRepo.selectPage.mockResolvedValue({ records: [], total: 0 });
-    await service.listSessionsForAdmin(1, 10, 7, 9, 'CLOUD', 'RUNNING,IDLE', 'kw', 'ACTIVE');
-    await service.listSessionsForAdmin(1, 10, null, null, null, 'IDLE', null, null);
+    await service.listSessionsForAdmin(1, 10, 7, 9, 'CLOUD', 'RUNNING,IDLE', 'kw', 'ACTIVE', null, null, {
+      dateFrom: '2026-08-01', dateTo: '2026-08-07',
+    });
+    await service.listSessionsForAdmin(1, 10, null, null, null, 'IDLE', null, null, null, null, { range: 'ALL' });
+    await expect(service.listSessionsForAdmin(1, 10, null, null, null, null, 'kw', null, null, null, { range: 'ALL' }))
+      .rejects.toBeInstanceOf(BusinessException);
 
-    const hits = await service.searchMessages(7, 'keyword');
+    const range = { dateFrom: '2026-08-01', dateTo: '2026-08-07' };
+    const hits = await service.searchMessages(7, 'keyword', range);
+    expect(hits).toEqual({ items: [expect.any(Object)], truncated: false });
     expect(hits.items[0].hits[0].snippet).toBeTruthy();
-    await expect(service.searchMessages(7, '')).rejects.toBeInstanceOf(BusinessException);
+    expect(sessionRepo.selectUserSearchSessions).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 7, escapedKeyword: 'keyword', createdFrom: '2026-08-01 00:00:00', createdToExclusive: '2026-08-08 00:00:00',
+    }));
+    expect(messageRepo.selectUserSearchHits).toHaveBeenCalledWith([11], 'keyword', '2026-08-01 00:00:00', '2026-08-08 00:00:00');
+    await expect(service.searchMessages(7, '', range)).rejects.toBeInstanceOf(BusinessException);
+    await expect(service.searchMessages(7, 'keyword')).rejects.toMatchObject({ code: ErrorCode.PARAM_MISSING.code });
     expect(service.extractVisibleText(null)).toBeNull();
     expect(service.extractVisibleText('plain')).toBe('plain');
     expect(service.extractVisibleText(JSON.stringify([{ type: 'text', text: 'hi' }, { type: 'image_url' }]))).toBe('hi');

@@ -4,6 +4,8 @@ import {
   activityRangeParams,
   defaultCustomRange,
   isActivityRangeValue,
+  isCustomRangeAllowedForKeyword,
+  KEYWORD_ACTIVITY_MAX_DAYS,
   shanghaiToday,
   shiftDate
 } from './sessionActivityRange'
@@ -35,6 +37,22 @@ describe('session activity range', () => {
     // 未选日期时不发参数，由后端默认窗口兜底
     expect(activityRangeParams('CUSTOM', null)).toEqual({})
     expect(activityRangeParams('CUSTOM', ['', ''])).toEqual({})
+  })
+
+  it('requires complete custom dates and allows arbitrary history up to 7 inclusive days', () => {
+    const now = new Date('2026-11-30T02:00:00Z')
+    expect(KEYWORD_ACTIVITY_MAX_DAYS).toBe(7)
+    expect(isCustomRangeAllowedForKeyword(null, now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['', ''], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', ''], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['', '2026-11-30'], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2020-01-01', '2020-01-07'], now)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-24', '2026-11-30'], now)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-30'], now)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2020-01-01', '2020-01-08'], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-12-01'], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-01'], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-02-30', '2026-11-30'], now)).toBe(false)
   })
 
   it('computes the default custom range as the last 7 shanghai calendar days', () => {

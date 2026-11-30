@@ -111,10 +111,14 @@ export function createMessageRuntimeModule(ctx: {
    * 实时气泡节点可以越过 message_end 继续显示（否则执行一结束就空窗到下次刷新）。
    */
   const sessionProgressNoteLive = ref<Map<string, boolean>>(new Map())
+  /** 实时播报宿主气泡 id：message_end 后仍保留，避免新执行的气泡继承旧播报。 */
+  const sessionProgressNoteHostId = ref<Map<string, string>>(new Map())
   const sessionCompacting = ref<Map<string, boolean>>(new Map())
   const sessionThinking = ref<Map<string, boolean>>(new Map())
   const sessionStreaming = ref<Map<string, boolean>>(new Map())
   const streamingAssistantMessageIds = new Map<string, string>()
+  /** 当前执行的流式轮次：只用于给实时 segment 打标，供进展播报插回触发轮。 */
+  const sessionLiveRound = new Map<string, number>()
   const sessionLlmRetry = ref<Map<string, LlmRetryInfo>>(new Map())
   const sessionPendingApprovals = ref<Map<string, number>>(new Map())
   const sessionQueueMessages = ref<Map<string, QueueMessage[]>>(new Map())
@@ -270,6 +274,7 @@ export function createMessageRuntimeModule(ctx: {
       streamingAssistantMessageIds.set(sid, String(last.id))
     } else {
       streamingAssistantMessageIds.delete(sid)
+      sessionLiveRound.delete(sid)
     }
     // 占位 key → 真实 sid 迁移时，用户消息随消息一起到位，暂存的通知可以补插了
     flushPendingNotices(sid)
@@ -357,6 +362,7 @@ export function createMessageRuntimeModule(ctx: {
       streamingAssistantMessageIds.set(sid, prevStreamingId)
     } else {
       streamingAssistantMessageIds.delete(sid)
+      sessionLiveRound.delete(sid)
     }
     // REST 历史带回本轮用户消息：暂存的通知在这里拿到锚点
     flushPendingNotices(sid)
@@ -605,6 +611,7 @@ export function createMessageRuntimeModule(ctx: {
     list.pop()
     if (streamingAssistantMessageIds.get(sid) === String(lastMsg.id)) {
       streamingAssistantMessageIds.delete(sid)
+      sessionLiveRound.delete(sid)
     }
   }
 
@@ -636,12 +643,17 @@ export function createMessageRuntimeModule(ctx: {
     }, 150))
   }
 
+  function setLiveRound(sessionId: string, round: number) {
+    const value = Number(round)
+    if (Number.isFinite(value) && value > 0) sessionLiveRound.set(String(sessionId), value)
+  }
+
   function appendDelta(sessionId: string, delta: string) {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
     sessionStreaming.value.set(sid, true)
     const lastMsg = ensureStreamingAssistantMessage(sid)
-    appendTextDelta(lastMsg, delta)
+    appendTextDelta(lastMsg, delta, sessionLiveRound.get(sid))
     notifyMessagesUpdate(sid)
   }
 
@@ -649,7 +661,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
     const lastMsg = ensureStreamingAssistantMessage(sid)
-    appendThinkingDeltaUtil(lastMsg, delta)
+    appendThinkingDeltaUtil(lastMsg, delta, sessionLiveRound.get(sid))
     notifyMessagesUpdate(sid)
   }
 
@@ -705,7 +717,7 @@ export function createMessageRuntimeModule(ctx: {
       // 执行中耗时起表：实时事件以收包时刻为准；订阅重放的在途调用带 elapsed_ms（服务端
       // 已耗时），基座换算到真正的开始时刻，页面刷新/重连后不再从 0 起表
       startedAtMs: elapsedBaseMs(data.elapsed_ms)
-    })
+    }, sessionLiveRound.get(sid))
     const list = sessionMessages.value.get(sid) ?? []
     sessionMessages.value.set(sid, [...list])
   }
@@ -740,7 +752,8 @@ export function createMessageRuntimeModule(ctx: {
       }
       lastMsg.toolCalls.push(call)
       if (!lastMsg.segments) lastMsg.segments = []
-      lastMsg.segments.push({ type: 'tool', callId: data.tool_call_id })
+      const round = sessionLiveRound.get(sid)
+      lastMsg.segments.push({ type: 'tool', callId: data.tool_call_id, ...(round != null ? { round } : {}) })
     }
     if (data.tool_name && (!call.name || call.name === 'tool')) call.name = data.tool_name
     call.result = data.result
@@ -802,6 +815,7 @@ export function createMessageRuntimeModule(ctx: {
       sessionMessages.value.set(sid, [...list])
     }
     streamingAssistantMessageIds.delete(sid)
+    sessionLiveRound.delete(sid)
   }
 
   function finishInterruptedStreamingMessage(sessionId: string, reason = '已被新的纠偏中断') {
@@ -827,6 +841,7 @@ export function createMessageRuntimeModule(ctx: {
       sessionMessages.value.set(sid, [...list])
     }
     streamingAssistantMessageIds.delete(sid)
+    sessionLiveRound.delete(sid)
     sessionStreaming.value.set(sid, false)
     sessionThinking.value.set(sid, false)
   }
@@ -834,6 +849,7 @@ export function createMessageRuntimeModule(ctx: {
   function markMessageComplete(sessionId: string, _data: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }) {
     const sid = String(sessionId)
     streamingAssistantMessageIds.delete(sid)
+    sessionLiveRound.delete(sid)
     sessionStreaming.value.set(sid, false)
     sessionThinking.value.set(sid, false)
     // 本轮结束：锚点始终没出现就不等了，兜底把暂存的通知放出来（见 flushPendingNotices）
@@ -845,6 +861,7 @@ export function createMessageRuntimeModule(ctx: {
   function clearMessages(sessionId: string) {
     const sid = String(sessionId)
     streamingAssistantMessageIds.delete(sid)
+    sessionLiveRound.delete(sid)
     sessionMessages.value.delete(sid)
     // 缓存连内容一起清空，暂存的通知没有意义（重新拉取时 REST 历史会带回）
     pendingNoticeMessages.value.delete(sid)
@@ -986,8 +1003,13 @@ export function createMessageRuntimeModule(ctx: {
   function upsertProgressNote(sessionId: string, note: ProgressNote) {
     const sid = String(sessionId)
     const list = sessionProgressNotes.value.get(sid) ?? new Map<string, ProgressNote>()
-    list.set(progressNoteKey(note), note)
+    const key = progressNoteKey(note)
+    const isNewNote = !list.has(key)
+    list.set(key, note)
     sessionProgressNotes.value.set(sid, new Map(list))
+    const hostId = streamingAssistantMessageIds.get(sid)
+    if (hostId) sessionProgressNoteHostId.value.set(sid, hostId)
+    else if (isNewNote) sessionProgressNoteHostId.value.delete(sid)
     // 实时节点驻留标记（§3.5.2 D1）：message_end 只把会话流式标清零，不会自动重拉消息，
     // 而锚点是库里的 assistant 消息 id、此时还没进已加载列表——不驻留就会出现
     // 「执行一结束播报当场消失，直到用户手动刷新才回来」的空窗。REST 首屏（setProgressNotes）
@@ -1000,14 +1022,24 @@ export function createMessageRuntimeModule(ctx: {
     const list = new Map<string, ProgressNote>()
     for (const note of notes) list.set(progressNoteKey(note), note)
     sessionProgressNotes.value.set(sid, list)
+    sessionProgressNoteHostId.value.delete(sid)
     // REST 首屏接管：播报要么已随历史回来（锚点消息此时已加载 → 历史节点渲染），
     // 要么本就不该继续显示（如落库失败的仅实时条目）。两种都不再需要实时驻留。
     sessionProgressNoteLive.value.set(sid, notes.length > 0)
   }
 
-  /** 指定会话的实时播报节点（MessageBubble 用：边路/子代理面板渲染的不是当前会话）。 */
-  function getLiveProgressNote(sessionId: string): ProgressNote | null {
-    return pickLiveProgressNote(String(sessionId))
+  /** 实时播报宿主气泡；供 MessageBubble 在 message_end 后继续识别同一条本地气泡。 */
+  function getLiveProgressNoteHostId(sessionId: string): string | null {
+    return sessionProgressNoteHostId.value.get(String(sessionId)) ?? null
+  }
+
+  /** 指定会话的实时播报节点；传入 messageId 时只返回挂在该气泡上的那条。 */
+  function getLiveProgressNote(sessionId: string, messageId?: string): ProgressNote | null {
+    const sid = String(sessionId)
+    const note = pickLiveProgressNote(sid)
+    if (!note || messageId == null) return note
+    const hostId = sessionProgressNoteHostId.value.get(sid)
+    return hostId == null || hostId === String(messageId) ? note : null
   }
 
   /** 该会话是否有「还没被 REST 历史接管」的实时播报（决定实时节点能否越过 message_end 驻留）。 */
@@ -1259,6 +1291,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionCompactionEvents.value.delete(sid)
     sessionProgressNotes.value.delete(sid)
     sessionProgressNoteLive.value.delete(sid)
+    sessionProgressNoteHostId.value.delete(sid)
     sessionQueueMessages.value.delete(sid)
     sessionInboundQueue.value.delete(sid)
     sessionLastRunFailed.value.delete(sid)
@@ -1274,6 +1307,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionExecutionErrors.value.delete(sid)
     sessionPhases.value.delete(sid)
     streamingAssistantMessageIds.delete(sid)
+    sessionLiveRound.delete(sid)
     if (historyAnchored.value.has(sid)) {
       const next = new Set(historyAnchored.value)
       next.delete(sid)
@@ -1289,6 +1323,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionCompactionEvents.value = new Map()
     sessionProgressNotes.value = new Map()
     sessionProgressNoteLive.value = new Map()
+    sessionProgressNoteHostId.value = new Map()
     sessionCompacting.value = new Map()
     sessionThinking.value = new Map()
     sessionStreaming.value = new Map()
@@ -1310,6 +1345,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionPhases.value = new Map()
     pendingNoticeMessages.value = new Map()
     streamingAssistantMessageIds.clear()
+    sessionLiveRound.clear()
     filteredToolCallIds.clear()
   }
 
@@ -1382,6 +1418,7 @@ export function createMessageRuntimeModule(ctx: {
     getMessages,
     removeTrailingEmptyAssistant,
     removeLastUserMessage,
+    setLiveRound,
     appendDelta,
     appendThinkingDelta,
     resetStreamingAssistantMessage,
@@ -1410,6 +1447,7 @@ export function createMessageRuntimeModule(ctx: {
     upsertProgressNote,
     setProgressNotes,
     getLiveProgressNote,
+    getLiveProgressNoteHostId,
     isProgressNoteLive,
     getProgressNotes: (sessionId: string) =>
       [...(sessionProgressNotes.value.get(String(sessionId))?.values() ?? [])]

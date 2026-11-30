@@ -49,10 +49,14 @@ export interface FileChange {
   diffUnavailableReason?: string
 }
 
+/**
+ * 消息时间线段。round 仅实时流式展示使用：执行进展播报按它插回触发轮，
+ * 不落库、不进 WS/REST 协议；历史消息没有该字段。
+ */
 export type MessageSegment =
-  | { type: 'text'; content: string }
-  | { type: 'tool'; callId: string }
-  | { type: 'thinking'; content: string }
+  | { type: 'text'; content: string; round?: number }
+  | { type: 'tool'; callId: string; round?: number }
+  | { type: 'thinking'; content: string; round?: number }
 
 export interface FileAttachment {
   id: string

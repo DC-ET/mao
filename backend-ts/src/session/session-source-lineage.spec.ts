@@ -128,16 +128,14 @@ describe('admin 会话来源（技术方案 §4.1-6/7、§4.1-8）', () => {
       updateFields: vi.fn(async () => 1),
       selectPage: vi.fn(async () => ({ records: [] as Session[], total: 0 })),
       count: vi.fn(async () => 0),
-      selectMatchingSessions: vi.fn(async () => []),
-      countMatchingSessions: vi.fn(async () => 0),
-      selectMessageSearchCandidates: vi.fn(),
+      selectUserSearchSessions: vi.fn(async () => ({ sessions: [], candidateLimitReached: false })),
       selectFirstMatchingMessages: vi.fn(async () => []),
       listDescendantSideTasks: vi.fn(async () => []),
       listDescendantSideTasksByRoots: vi.fn(async () => new Map<number, Session[]>()),
     } as unknown as SessionRepository;
     const service = new SessionService(
       sessionRepo,
-      { selectMessagesForSearch: vi.fn(), selectHitMessages: vi.fn(async () => []) } as unknown as MessageRepository,
+      { selectUserSearchHits: vi.fn(async () => []) } as unknown as MessageRepository,
       { listBySession: vi.fn(async () => []) } as unknown as FileChangeRepository,
       { findById: vi.fn(async () => null), findByIds: vi.fn(async () => []) } as unknown as AgentLookup,
       { findById: vi.fn(async () => null) } as never,

@@ -59,7 +59,7 @@ describe('session and admin routes', () => {
       listSessionsByGroup: vi.fn(),
       listSessionsByFilter: vi.fn(async () => ({ items: [session({ source: 'embed' })], total: 1, offset: 0, limit: 20, hasMore: false })),
       markSessionSource: vi.fn(async () => session({ source: 'embed' })),
-      searchMessages: vi.fn(async () => ({ items: [], total: 0, page: 1, size: 20, path: 'LIKE' })),
+      searchMessages: vi.fn(async () => ({ items: [], truncated: false })),
       listSessionsForDashboard: vi.fn(async () => ({ running: [], recent: [] })),
       listSideTaskSessions: vi.fn(async () => []),
       listDescendantSideTaskSessions: vi.fn(async () => []),
@@ -180,7 +180,8 @@ describe('session and admin routes', () => {
     expect((await json('POST', '/v1/sessions', { title: 't', agentId: '9' })).body.data.agentName).toBe('Coder');
     expect((await json('GET', '/v1/sessions')).body.data).toHaveLength(1);
     expect((await json('GET', '/v1/sessions/groups')).body.data.groups).toEqual([]);
-    expect((await json('GET', '/v1/sessions/search?keyword=hi')).body.data.items).toEqual([]);
+    expect((await json('GET', '/v1/sessions/search?keyword=hi&dateFrom=2026-08-01&dateTo=2026-08-07')).body.data)
+      .toEqual({ items: [], truncated: false });
     expect((await json('GET', '/v1/sessions/dashboard')).body.data.running).toEqual([]);
     const projects = await json('GET', '/v1/sessions/cloud-projects');
     expect(projects.body.data[0].name).toBe('demo');
@@ -216,6 +217,52 @@ describe('session and admin routes', () => {
     expect((await json('GET', '/v1/admin/sessions/options/users')).body.data[0].username).toBe('u');
     expect((await json('GET', '/v1/admin/sessions/options/agents')).body.data[0].name).toBe('Agent');
     expect(sessionService.getFileChangeSummariesByMessageIds).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('GET /sessions/search forwards explicit search filters and returns items/truncated only', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.searchMessages).mockResolvedValueOnce({
+      items: [{
+        sessionId: 1, title: '登录', sessionType: 'NORMAL', parentSessionId: null, rootSessionId: 1,
+        updatedAt: '2026-08-07T10:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9, agentName: 'Coder',
+        hitCount: 1, hits: [{ messageId: 5, role: 'USER', snippet: '登录失败', createdAt: '2026-08-07T10:00' }],
+      }],
+      truncated: true,
+    });
+    const res = await fastify.inject({
+      method: 'GET',
+      url: '/v1/sessions/search?keyword=%E7%99%BB%E5%BD%95&agentId=9&sessionType=SIDE_TASK&dateFrom=2026-08-01&dateTo=2026-08-07',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.code).toBe(0);
+    expect(body.data.items[0].sessionId).toBe(1);
+    expect(body.data.truncated).toBe(true);
+    expect(body.data).not.toHaveProperty('total');
+    expect(body.data).not.toHaveProperty('page');
+    expect(body.data).not.toHaveProperty('size');
+    expect(body.data).not.toHaveProperty('path');
+    expect(sessionService.searchMessages).toHaveBeenCalledWith(7, '登录', {
+      agentId: 9, sessionType: 'SIDE_TASK', dateFrom: '2026-08-01', dateTo: '2026-08-07',
+    });
+    await fastify.close();
+  });
+
+  it.each([
+    'keyword=hi',
+    'keyword=hi&dateFrom=2026-08-01',
+    'keyword=hi&dateTo=2026-08-07',
+  ])('GET /sessions/search forwards missing dates for service validation: %s', async (query) => {
+    const { fastify, sessionService } = await app();
+    const res = await fastify.inject({ method: 'GET', url: `/v1/sessions/search?${query}` });
+    expect(res.statusCode).toBe(200);
+    expect(sessionService.searchMessages).toHaveBeenCalledWith(7, 'hi', {
+      agentId: undefined,
+      sessionType: undefined,
+      dateFrom: query.includes('dateFrom=') ? '2026-08-01' : undefined,
+      dateTo: query.includes('dateTo=') ? '2026-08-07' : undefined,
+    });
     await fastify.close();
   });
 

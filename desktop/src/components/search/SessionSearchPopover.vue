@@ -27,7 +27,7 @@
         <div class="search-header">
           <div>
             <h2>搜索会话</h2>
-            <p>搜索你在主会话和边路任务里说过的话，以及 Agent 的回复</p>
+            <p>默认最近 7 天，可改选任意历史区间（最多 7 个自然日），搜索用户消息（最多 100 个会话）</p>
           </div>
           <button class="search-close" type="button" aria-label="关闭搜索" @click="isOpen = false">
             <el-icon :size="18"><Close /></el-icon>
@@ -40,7 +40,7 @@
           v-model="keyword"
           class="search-input"
           size="large"
-          placeholder="输入关键词，多个词用空格分开"
+          placeholder="输入关键词"
           clearable
           :maxlength="100"
           @input="onKeywordInput"
@@ -60,6 +60,7 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            clearable
             @change="onFilterChange"
           />
           <div class="search-type" role="tablist">
@@ -68,26 +69,28 @@
             <button type="button" :class="{ on: sessionType === 'SIDE_TASK' }" @click="setSessionType('SIDE_TASK')">边路</button>
           </div>
         </div>
-        <p class="search-hint">+必须 -排除，引号表示短语。过短的词按原文模糊匹配。</p>
         <template v-if="status !== 'idle'">
           <div class="search-summary">
-            <span>{{ status === 'loading' ? '搜索中…' : status === 'results' ? `找到 ${total} 个相关会话` : '搜索结果' }}</span>
+            <div class="search-summary-main">
+              <span>{{ status === 'loading' ? '搜索中…' : status === 'results' ? `${truncated ? '显示' : '找到'} ${results.length} 个相关会话` : status === 'empty' ? '找到 0 个相关会话' : '搜索结果' }}</span>
+              <span v-if="truncated" class="search-truncated">结果已截断</span>
+            </div>
             <span class="search-shortcuts"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>Enter</kbd> 打开 <kbd>Esc</kbd> 关闭</span>
           </div>
           <div class="search-body">
           <div v-if="status === 'loading'" class="search-tip">搜索中…</div>
-          <div v-else-if="status === 'error'" class="search-tip">搜索失败，请重试</div>
+          <div v-else-if="status === 'error'" class="search-tip">{{ errorTip || '搜索繁忙，请稍后重试' }}</div>
           <div v-else-if="status === 'empty'" class="search-tip">未找到相关会话</div>
           <ul v-else ref="resultsRef" class="search-results">
             <li v-for="group in results" :key="group.sessionId" class="search-group">
-              <button type="button" class="search-group-head" @click="toggleGroup(group.sessionId)">
+              <div class="search-group-head">
                 <span class="result-title">{{ group.title || '未命名会话' }}</span>
                 <el-tag v-if="group.status === 'ARCHIVED'" size="small" type="info" class="result-tag">已归档</el-tag>
                 <el-tag v-if="group.sessionType === 'SIDE_TASK'" size="small" type="warning" class="result-tag">边路</el-tag>
                 <span v-if="group.agentName" class="result-agent">{{ group.agentName }}</span>
                 <span class="result-time">{{ formatRelativeTime(group.updatedAt) }}</span>
-                <span class="result-count">{{ group.hitCount }} 条命中</span>
-              </button>
+                <span class="result-count">{{ group.hitCount }} 条示例</span>
+              </div>
               <button
                 v-for="row in visibleHits(group)"
                 :key="row.hit.messageId"
@@ -104,17 +107,6 @@
                   </template>
                 </div>
               </button>
-              <button
-                v-if="group.hits.length > 2"
-                type="button"
-                class="search-expand"
-                @click="toggleGroup(group.sessionId)"
-              >
-                {{ expanded.has(group.sessionId) ? '收起' : '展开' }}
-              </button>
-            </li>
-            <li v-if="results.length < total" class="search-more">
-              <button type="button" @click="loadMore">加载更多</button>
             </li>
           </ul>
           </div>
@@ -133,6 +125,7 @@ import { useSessionStore, type TaskPhase } from '../../stores/session'
 import { openSideTaskTabFor } from '../../composables/useCenterTabs'
 import { beginSearchJumpFocusWindow, endSearchJumpFocusWindow, registerSearchJumpFocusTarget } from '../../composables/searchJumpFocus'
 import { highlightParts } from './search-highlight'
+import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
 
 const sessionStore = useSessionStore()
 const router = useRouter()
@@ -142,14 +135,13 @@ const inputRef = ref()
 const resultsRef = ref<HTMLUListElement>()
 const keyword = ref('')
 const results = ref<MessageSearchGroup[]>([])
-const total = ref(0)
-const page = ref(1)
+const truncated = ref(false)
 const activeIndex = ref(0)
 const agentId = ref<number | null>(null)
-const dateRange = ref<[string, string] | null>(null)
+const dateRange = ref<[string, string] | null>(defaultSessionSearchRange())
+const errorTip = ref('')
 const sessionType = ref<'' | 'NORMAL' | 'SIDE_TASK'>('')
 const agents = ref<Array<{ id: number; name: string | null }>>([])
-const expanded = ref(new Set<number>())
 type SearchStatus = 'idle' | 'loading' | 'empty' | 'error' | 'results'
 const status = ref<SearchStatus>('idle')
 const isOpen = ref(false)
@@ -168,8 +160,7 @@ interface VisibleHit {
 const flatHits = computed(() => {
   const rows: Array<{ group: MessageSearchGroup; hit: MessageSearchHit }> = []
   for (const group of results.value) {
-    const hits = expanded.value.has(group.sessionId) ? group.hits : group.hits.slice(0, 2)
-    for (const hit of hits) rows.push({ group, hit })
+    for (const hit of group.hits) rows.push({ group, hit })
   }
   return rows
 })
@@ -179,13 +170,6 @@ function visibleHits(group: MessageSearchGroup): VisibleHit[] {
     .map((row, index) => ({ ...row, flatIndex: index }))
     .filter((row) => row.group.sessionId === group.sessionId)
     .map((row) => ({ hit: row.hit, flatIndex: row.flatIndex }))
-}
-
-function toggleGroup(sessionId: number) {
-  const next = new Set(expanded.value)
-  if (next.has(sessionId)) next.delete(sessionId)
-  else next.add(sessionId)
-  expanded.value = next
 }
 
 function invalidatePending() {
@@ -214,6 +198,7 @@ async function loadAgents() {
 }
 
 function onOpened() {
+  dateRange.value = defaultSessionSearchRange()
   nextTick(() => inputRef.value?.focus())
   void loadAgents()
 }
@@ -221,22 +206,20 @@ function onOpened() {
 function onClosed() {
   invalidatePending()
   keyword.value = ''
+  dateRange.value = defaultSessionSearchRange()
+  errorTip.value = ''
   results.value = []
-  total.value = 0
-  page.value = 1
+  truncated.value = false
   activeIndex.value = 0
-  expanded.value = new Set()
   status.value = 'idle'
 }
 
 function onKeywordInput() {
-  page.value = 1
-  scheduleSearch(false)
+  scheduleSearch()
 }
 
 function onFilterChange() {
-  page.value = 1
-  scheduleSearch(false)
+  scheduleSearch()
 }
 
 function setSessionType(value: '' | 'NORMAL' | 'SIDE_TASK') {
@@ -244,57 +227,66 @@ function setSessionType(value: '' | 'NORMAL' | 'SIDE_TASK') {
   onFilterChange()
 }
 
-function scheduleSearch(append: boolean) {
+function validDateRange(): [string, string] | null {
+  return isValidSessionSearchRange(dateRange.value) ? dateRange.value : null
+}
+
+function scheduleSearch() {
   if (debounceTimer != null) clearTimeout(debounceTimer)
   const kw = keyword.value.trim()
   if (!kw) {
     invalidatePending()
     results.value = []
-    total.value = 0
+    truncated.value = false
     activeIndex.value = 0
+    errorTip.value = ''
     status.value = 'idle'
+    return
+  }
+  const range = validDateRange()
+  if (range == null) {
+    invalidatePending()
+    results.value = []
+    truncated.value = false
+    activeIndex.value = 0
+    errorTip.value = dateRange.value == null
+      ? '请选择时间范围（最多 7 个自然日）'
+      : '时间范围不能超过 7 个自然日'
+    status.value = 'error'
     return
   }
   requestSeq++
   abortController?.abort()
   abortController = null
-  if (!append) {
-    results.value = []
-    activeIndex.value = 0
-    status.value = 'loading'
-  }
-  debounceTimer = window.setTimeout(() => { void runSearch(kw, append) }, 300)
+  results.value = []
+  truncated.value = false
+  activeIndex.value = 0
+  errorTip.value = ''
+  status.value = 'loading'
+  debounceTimer = window.setTimeout(() => { void runSearch(kw, range) }, 300)
 }
 
-function loadMore() {
-  page.value += 1
-  void runSearch(keyword.value.trim(), true)
-}
-
-async function runSearch(kw: string, append: boolean) {
+async function runSearch(kw: string, range: [string, string]) {
   const seq = ++requestSeq
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
-  if (!append) {
-    results.value = []
-    activeIndex.value = 0
-    status.value = 'loading'
-  }
+  results.value = []
+  truncated.value = false
+  activeIndex.value = 0
+  errorTip.value = ''
+  status.value = 'loading'
   try {
     const result = await searchSessions(kw, {
       signal: controller.signal,
       agentId: agentId.value,
-      dateFrom: dateRange.value?.[0] ?? null,
-      dateTo: dateRange.value?.[1] ?? null,
+      dateFrom: range[0],
+      dateTo: range[1],
       sessionType: sessionType.value || null,
-      page: page.value,
-      size: 20,
     })
     if (seq !== requestSeq) return
-    results.value = append ? results.value.concat(result.items ?? []) : (result.items ?? [])
-    total.value = result.total ?? results.value.length
-    if (!append) activeIndex.value = 0
+    results.value = result.items ?? []
+    truncated.value = result.truncated ?? false
     status.value = results.value.length > 0 ? 'results' : 'empty'
   } catch {
     if (seq !== requestSeq) return
@@ -549,6 +541,17 @@ defineExpose({ toggle, open: openSearch })
   font-size: 12px;
 }
 
+.session-search-dialog .search-summary-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.session-search-dialog .search-truncated {
+  color: var(--aw-warning, #b7791f);
+}
+
 .session-search-dialog .search-shortcuts {
   display: flex;
   align-items: center;
@@ -589,12 +592,6 @@ defineExpose({ toggle, open: openSearch })
   padding: 8px;
 }
 
-.session-search-dialog .search-hint {
-  margin: 6px 0 0;
-  color: var(--aw-ink-muted-48);
-  font-size: 12px;
-}
-
 .session-search-dialog .search-filters {
   display: flex;
   flex-wrap: wrap;
@@ -607,7 +604,7 @@ defineExpose({ toggle, open: openSearch })
 }
 
 .session-search-dialog .search-filter-date {
-  width: 240px;
+  width: 260px;
 }
 
 .session-search-dialog .search-type {
@@ -633,8 +630,6 @@ defineExpose({ toggle, open: openSearch })
 }
 
 .session-search-dialog .search-group-head,
-.session-search-dialog .search-expand,
-.session-search-dialog .search-more button,
 .session-search-dialog .search-result-item {
   width: 100%;
   text-align: left;
@@ -648,7 +643,6 @@ defineExpose({ toggle, open: openSearch })
   align-items: center;
   gap: 6px;
   padding: 8px 14px 0;
-  cursor: pointer;
 }
 
 .session-search-dialog .result-agent,
@@ -656,18 +650,6 @@ defineExpose({ toggle, open: openSearch })
   flex-shrink: 0;
   font-size: 12px;
   color: var(--aw-ink-muted-48);
-}
-
-.session-search-dialog .search-expand,
-.session-search-dialog .search-more {
-  padding: 0 14px 8px;
-}
-
-.session-search-dialog .search-expand,
-.session-search-dialog .search-more button {
-  color: var(--aw-accent, #409eff);
-  cursor: pointer;
-  font-size: 12px;
 }
 
 .session-search-dialog .search-result-item {
@@ -726,5 +708,27 @@ defineExpose({ toggle, open: openSearch })
   color: var(--aw-ink);
   border-radius: 2px;
   padding: 0 1px;
+}
+
+/* 手机/安卓：弹窗整体作为唯一滚动容器，避免限高裁切与嵌套滚动。 */
+@media (max-width: 768px), (pointer: coarse) {
+  .session-search-overlay .el-overlay-dialog {
+    align-items: flex-start;
+    padding: 12px;
+  }
+
+  .session-search-dialog.el-dialog {
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .session-search-dialog .search-body {
+    max-height: none;
+    overflow: visible;
+  }
 }
 </style>

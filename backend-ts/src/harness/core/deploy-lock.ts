@@ -35,6 +35,27 @@ export function readActiveBackendPort(runtimeDir: string): number | null {
   }
 }
 
+/** 只有 active 标记明确指向本实例时才允许执行跨进程 destructive 后台任务。 */
+export function isConfirmedActiveBackend(runtimeDir: string, selfPort: number): boolean {
+  const active = readActiveBackendPort(runtimeDir);
+  return active != null && active === selfPort;
+}
+
+/**
+ * 生命周期维护的 active 判定：蓝绿实例以 active 标记为准；单实例/首次启动允许无标记运行，
+ * 但部署进行中或本端口已被替换时仍 fail-closed。
+ */
+export function isRuntimeMaintenanceActiveBackend(runtimeDir: string, selfPort: number): boolean {
+  const active = readActiveBackendPort(runtimeDir);
+  if (active != null) return active === selfPort;
+  const lock = readDeployLock(runtimeDir);
+  if (lock != null && isRecentDeployLock(lock)) {
+    if (shouldDeferAllRecoveryDuringDeploy(lock)) return false;
+    if ((lock.status === 'switched' || lock.status === 'drained') && lock.oldPort === selfPort) return false;
+  }
+  return true;
+}
+
 export function readDeployLock(runtimeDir: string): DeployLock | null {
   const path = deployLockPath(runtimeDir);
   if (!existsSync(path)) return null;

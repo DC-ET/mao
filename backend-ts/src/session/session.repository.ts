@@ -1,9 +1,18 @@
 import type { Db } from '../db/db.js';
-import { fulltextStopwordTableName, notDeleted } from '../db/db.js';
+import { notDeleted } from '../db/db.js';
 import { sep } from 'node:path';
 import { toSnakeRow } from '../common/case.js';
 import { nowSql } from '../common/datetime.js';
-import { escapeLike, messageRoleClause } from './message-search.js';
+import {
+  ADMIN_SEARCH_SQL_TIMEOUT_MS,
+  USER_SEARCH_CONTENT_PREFIX_CHARS,
+  USER_SEARCH_HITS_PER_SESSION,
+  USER_SEARCH_RESULT_LIMIT,
+  USER_SEARCH_SESSION_LIMIT,
+  USER_SEARCH_SQL_TIMEOUT_MS,
+  escapeLike,
+  messageRoleClause,
+} from './message-search.js';
 import type { MessageSearchScope } from './message-search.js';
 import type { SessionSource as ContractSessionSource } from '@mao/contracts';
 import { ACTIVE_PHASE_SQL_LIST } from './util/session-group-key.js';
@@ -59,22 +68,32 @@ export interface ChannelSessionBrief {
   updatedAt: string | null;
 }
 
-export interface MessageSearchSqlFilter {
-  mode: 'FULLTEXT' | 'LIKE';
+export interface UserMessageSearchFilter {
   userId: number;
-  match: string;
+  escapedKeyword: string;
   agentId: number | null;
-  createdFrom: string | null;
-  createdToExclusive: string | null;
   sessionType: 'NORMAL' | 'SIDE_TASK' | null;
-  limit: number;
-  offset: number;
+  activeFrom: string;
+  activeToExclusive: string;
+  createdFrom: string;
+  createdToExclusive: string;
 }
 
-export interface MessageSearchSessionRow {
+export interface UserSearchSessionRow {
   sessionId: number;
-  hitCount: number;
-  maxScore: number;
+  title: string | null;
+  sessionType: string | null;
+  parentSessionId: number | null;
+  updatedAt: string | null;
+  phase: string | null;
+  status: string | null;
+  agentId: number | null;
+}
+
+export interface UserSearchSessionBatch {
+  sessions: UserSearchSessionRow[];
+  /** 候选会话超过 100 个；第 101 个仅用于判断截断，不参与消息匹配。 */
+  candidateLimitReached: boolean;
 }
 
 export interface MessageSearchHitRow {
@@ -83,7 +102,6 @@ export interface MessageSearchHitRow {
   role: string;
   content: string | null;
   createdAt: string | null;
-  score: number;
 }
 
 /** 浏览器回放跨会话列表的候选会话行（技术方案 2026-11-27 §4.3）。 */
@@ -108,54 +126,6 @@ export interface FailedSessionCandidateRow {
   llmErrorMessage: string | null;
   llmSuccess: number | boolean | null;
   llmCalledAt: string | null;
-}
-
-function searchWhere(filter: MessageSearchSqlFilter): { where: string; params: unknown[] } {
-  const params: unknown[] = [];
-  const clauses = [
-    'm.deleted = 0',
-    `m.role IN ('USER', 'ASSISTANT')`,
-    's.user_id = ?',
-    's.deleted = 0',
-    `s.session_type IN ('NORMAL', 'SIDE_TASK')`,
-    `(s.session_type = 'NORMAL' OR EXISTS (
-      SELECT 1 FROM session p
-      WHERE p.id = s.parent_session_id AND p.user_id = s.user_id AND p.deleted = 0
-    ))`,
-  ];
-  params.push(filter.userId);
-  if (filter.mode === 'FULLTEXT') {
-    clauses.push('MATCH(m.content) AGAINST (? IN BOOLEAN MODE)');
-    params.push(filter.match);
-  } else {
-    clauses.push(`m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'`);
-    params.push(filter.match);
-  }
-  if (filter.agentId != null) {
-    clauses.push('s.agent_id = ?');
-    params.push(filter.agentId);
-  }
-  if (filter.createdFrom != null) {
-    clauses.push('m.created_at >= ?');
-    params.push(filter.createdFrom);
-  }
-  if (filter.createdToExclusive != null) {
-    clauses.push('m.created_at < ?');
-    params.push(filter.createdToExclusive);
-  }
-  if (filter.sessionType != null) {
-    clauses.push('s.session_type = ?');
-    params.push(filter.sessionType);
-  }
-  return { where: clauses.join(' AND '), params };
-}
-
-function runSearchQuery<T>(db: Db, mode: 'FULLTEXT' | 'LIKE', sql: string, params: unknown[]): Promise<T[]> {
-  const table = fulltextStopwordTableName();
-  if (mode === 'FULLTEXT' && table != null && typeof db.queryAfterSession === 'function') {
-    return db.queryAfterSession<T>('SET SESSION innodb_ft_user_stopword_table = ?', [table], sql, params);
-  }
-  return db.query<T>(sql, params);
 }
 
 function num(value: unknown): number {
@@ -657,30 +627,6 @@ export class SessionRepository {
     return { records, total };
   }
 
-  selectMessageSearchCandidates(userId: number, escapedKeyword: string): Promise<Session[]> {
-    return this.db.query<Session>(
-      `SELECT DISTINCT s.id, s.title, s.session_type, s.parent_session_id, s.phase, s.status, s.updated_at, s.agent_id
-       FROM session s
-       JOIN message m ON m.session_id = s.id AND m.deleted = 0
-       WHERE s.user_id = ? AND s.deleted = 0
-         AND s.session_type IN ('NORMAL', 'SIDE_TASK')
-         AND m.role = 'USER'
-         AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
-         AND (
-           s.session_type = 'NORMAL'
-           OR EXISTS (
-             SELECT 1 FROM session p
-             WHERE p.id = s.parent_session_id
-               AND p.user_id = s.user_id
-               AND p.deleted = 0
-           )
-         )
-       ORDER BY s.updated_at DESC, s.id DESC
-       LIMIT 20`,
-      [userId, escapedKeyword],
-    );
-  }
-
   selectByIds(ids: number[]): Promise<Session[]> {
     if (ids.length === 0) return Promise.resolve([]);
     const placeholders = ids.map(() => '?').join(',');
@@ -745,49 +691,86 @@ export class SessionRepository {
     );
   }
 
-  async selectMatchingSessions(filter: MessageSearchSqlFilter): Promise<MessageSearchSessionRow[]> {
-    const { where, params } = searchWhere(filter);
-    const scoreSql = filter.mode === 'FULLTEXT'
-      ? 'MAX(MATCH(m.content) AGAINST (? IN BOOLEAN MODE))'
-      : '0';
-    const scoreParams = filter.mode === 'FULLTEXT' ? [filter.match] : [];
-    const order = filter.mode === 'FULLTEXT'
-      ? 'ORDER BY maxScore DESC, MAX(s.updated_at) DESC, m.session_id DESC'
-      : 'ORDER BY MAX(s.updated_at) DESC, m.session_id DESC';
-    const rows = await runSearchQuery<MessageSearchSessionRow>(
-      this.db,
-      filter.mode,
-      `SELECT m.session_id AS sessionId, COUNT(*) AS hitCount, ${scoreSql} AS maxScore
-       FROM message m
-       JOIN session s ON s.id = m.session_id
-       WHERE ${where}
-       GROUP BY m.session_id
-       ${order}
-       LIMIT ? OFFSET ?`,
-      [...scoreParams, ...params, filter.limit, filter.offset],
+  /**
+   * 有界用户消息搜索：先取最近活跃的 101 个候选 id 判断是否超过 100 上限，
+   * 再只对前 100 个候选做 USER 消息 EXISTS 匹配。第 101 个候选不参与消息扫描。
+   * 不做 GROUP BY / COUNT / OFFSET，也不使用 FULLTEXT，避免中间结果集撑爆 MySQL。
+   */
+  async selectUserSearchSessions(filter: UserMessageSearchFilter): Promise<UserSearchSessionBatch> {
+    const candidateParams: unknown[] = [filter.userId, filter.activeFrom, filter.activeToExclusive];
+    const candidateFilters: string[] = [];
+    if (filter.agentId != null) {
+      candidateFilters.push('agent_id = ?');
+      candidateParams.push(filter.agentId);
+    }
+    if (filter.sessionType != null) {
+      candidateFilters.push('session_type = ?');
+      candidateParams.push(filter.sessionType);
+    }
+    const extraCandidateFilters = candidateFilters.length > 0 ? `AND ${candidateFilters.join(' AND ')}` : '';
+    const candidates = await this.db.query<{ id: number | string }>(
+      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */ id
+       FROM session
+       WHERE user_id = ? AND deleted = 0
+         AND session_type IN ('NORMAL', 'SIDE_TASK')
+         AND last_activity_at >= ? AND last_activity_at < ?
+         ${extraCandidateFilters}
+         AND (session_type = 'NORMAL' OR EXISTS (
+           SELECT 1 FROM session p
+           WHERE p.id = session.parent_session_id
+             AND p.user_id = session.user_id
+             AND p.deleted = 0
+         ))
+       ORDER BY last_activity_at DESC, id DESC
+       LIMIT ${USER_SEARCH_SESSION_LIMIT + 1}`,
+      candidateParams,
     );
-    return rows.map((row) => ({
-      sessionId: num(row.sessionId),
-      hitCount: num(row.hitCount),
-      maxScore: num(row.maxScore),
-    }));
-  }
+    const candidateLimitReached = candidates.length > USER_SEARCH_SESSION_LIMIT;
+    const candidateIds = candidates.slice(0, USER_SEARCH_SESSION_LIMIT).map((row) => num(row.id));
+    if (candidateIds.length === 0) return { sessions: [], candidateLimitReached };
 
-  async countMatchingSessions(filter: MessageSearchSqlFilter): Promise<number> {
-    const { where, params } = searchWhere(filter);
-    const rows = await runSearchQuery<{ cnt: number }>(
-      this.db,
-      filter.mode,
-      `SELECT COUNT(*) AS cnt FROM (
-         SELECT m.session_id
-         FROM message m
-         JOIN session s ON s.id = m.session_id
-         WHERE ${where}
-         GROUP BY m.session_id
-       ) t`,
+    const placeholders = candidateIds.map(() => '?').join(', ');
+    const params: unknown[] = [
+      filter.userId,
+      ...candidateIds,
+      filter.createdFrom,
+      filter.createdToExclusive,
+      filter.escapedKeyword,
+      USER_SEARCH_RESULT_LIMIT + 1,
+    ];
+    const rows = await this.db.query<UserSearchSessionRow>(
+      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */
+         s.id AS sessionId, s.title AS title, s.session_type AS sessionType,
+         s.parent_session_id AS parentSessionId, s.updated_at AS updatedAt,
+         s.phase AS phase, s.status AS status, s.agent_id AS agentId
+       FROM session s
+       WHERE s.user_id = ? AND s.deleted = 0
+         AND s.id IN (${placeholders})
+         AND EXISTS (
+           SELECT 1 FROM message m
+           WHERE m.session_id = s.id
+             AND m.deleted = 0
+             AND m.role = 'USER'
+             AND m.created_at >= ? AND m.created_at < ?
+             AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
+         )
+       ORDER BY s.last_activity_at DESC, s.id DESC
+       LIMIT ?`,
       params,
     );
-    return num(rows[0]?.cnt);
+    return {
+      candidateLimitReached,
+      sessions: rows.map((row) => ({
+        sessionId: num(row.sessionId),
+        title: row.title ?? null,
+        sessionType: row.sessionType ?? null,
+        parentSessionId: row.parentSessionId == null ? null : num(row.parentSessionId),
+        updatedAt: row.updatedAt ?? null,
+        phase: row.phase ?? null,
+        status: row.status ?? null,
+        agentId: row.agentId == null ? null : num(row.agentId),
+      })),
+    };
   }
 
   /**
@@ -1392,27 +1375,6 @@ export class MessageRepository {
     );
   }
 
-  selectMessagesForSearch(sessionIds: number[], escapedKeyword: string): Promise<Message[]> {
-    if (sessionIds.length === 0) {
-      return Promise.resolve([]);
-    }
-    const placeholders = sessionIds.map(() => '?').join(',');
-    return this.db.query<Message>(
-      `SELECT t.sessionId AS sessionId, t.id AS id, t.content AS content
-       FROM (
-         SELECT m.session_id AS sessionId, m.id AS id, m.content AS content,
-                ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id ASC) AS rn
-         FROM message m
-         WHERE m.deleted = 0 AND m.role = 'USER'
-           AND m.session_id IN (${placeholders})
-           AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
-       ) t
-       WHERE t.rn <= 5
-       ORDER BY t.id ASC`,
-      [...sessionIds, escapedKeyword],
-    );
-  }
-
   /** 管理端关键词命中片段：每会话取第一条命中消息（默认只认对话双方，ALL 含工具输出）；可按消息创建时间窗过滤。 */
   selectFirstMatchingMessages(
     sessionIds: number[],
@@ -1436,7 +1398,7 @@ export class MessageRepository {
       windowParams.push(createdToExclusive);
     }
     return this.db.query<{ sessionId: number; content: string | null }>(
-      `SELECT t.sessionId AS sessionId, t.content AS content
+      `SELECT /*+ MAX_EXECUTION_TIME(${ADMIN_SEARCH_SQL_TIMEOUT_MS}) */ t.sessionId AS sessionId, t.content AS content
        FROM (
          SELECT m.session_id AS sessionId, m.content AS content,
                 ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id ASC) AS rn
@@ -1466,7 +1428,7 @@ export class MessageRepository {
   ): Promise<number[]> {
     const filter = contentMatchWhere(scope, createdFrom, createdToExclusive);
     const rows = await this.db.query<{ sessionId: number }>(
-      `SELECT DISTINCT m.session_id AS sessionId
+      `SELECT /*+ MAX_EXECUTION_TIME(${ADMIN_SEARCH_SQL_TIMEOUT_MS}) */ DISTINCT m.session_id AS sessionId
        FROM message m
        WHERE ${filter.whereSql}
          AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
@@ -1502,67 +1464,36 @@ export class MessageRepository {
     return row != null;
   }
 
-  async selectHitMessages(
+  /**
+   * 页内会话的命中示例：每个会话一条独立子查询，最多取最近 2 条 USER 消息。
+   * UNION 的每一支都带 LIMIT，避免窗口函数先物化全部命中；正文截断到 8192 字符。
+   */
+  async selectUserSearchHits(
     sessionIds: number[],
-    mode: 'FULLTEXT' | 'LIKE',
-    match: string,
-    createdFrom: string | null = null,
-    createdToExclusive: string | null = null,
+    escapedKeyword: string,
+    createdFrom: string,
+    createdToExclusive: string,
   ): Promise<MessageSearchHitRow[]> {
     if (sessionIds.length === 0) return [];
-    const placeholders = sessionIds.map(() => '?').join(',');
-    const dateSql: string[] = [];
-    const dateParams: unknown[] = [];
-    if (createdFrom != null) {
-      dateSql.push('AND m.created_at >= ?');
-      dateParams.push(createdFrom);
-    }
-    if (createdToExclusive != null) {
-      dateSql.push('AND m.created_at < ?');
-      dateParams.push(createdToExclusive);
-    }
-    const dateClause = dateSql.length > 0 ? `\n             ${dateSql.join('\n             ')}` : '';
-    if (mode === 'FULLTEXT') {
-      const rows = await runSearchQuery<MessageSearchHitRow>(
-        this.db,
-        mode,
-        `SELECT sessionId, messageId, role, content, createdAt, score FROM (
-           SELECT m.session_id AS sessionId, m.id AS messageId, m.role AS role,
-                  m.content AS content, m.created_at AS createdAt,
-                  MATCH(m.content) AGAINST (? IN BOOLEAN MODE) AS score,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY m.session_id
-                    ORDER BY MATCH(m.content) AGAINST (? IN BOOLEAN MODE) DESC, m.id DESC
-                  ) AS rn
-           FROM message m
-           WHERE m.deleted = 0
-             AND m.role IN ('USER', 'ASSISTANT')
-             AND m.session_id IN (${placeholders})
-             AND MATCH(m.content) AGAINST (? IN BOOLEAN MODE)${dateClause}
-         ) t
-         WHERE t.rn <= 5
-         ORDER BY t.sessionId, t.score DESC, t.messageId DESC`,
-        [match, match, ...sessionIds, match, ...dateParams],
-      );
-      return rows.map(normalizeHitRow);
-    }
-    const rows = await runSearchQuery<MessageSearchHitRow>(
-      this.db,
-      mode,
-      `SELECT sessionId, messageId, role, content, createdAt, score FROM (
-         SELECT m.session_id AS sessionId, m.id AS messageId, m.role AS role,
-                m.content AS content, m.created_at AS createdAt,
-                0 AS score,
-                ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id DESC) AS rn
-         FROM message m
-         WHERE m.deleted = 0
-           AND m.role IN ('USER', 'ASSISTANT')
-           AND m.session_id IN (${placeholders})
-           AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'${dateClause}
-       ) t
-       WHERE t.rn <= 5
+    const branchSql = `SELECT
+         m.session_id AS sessionId, m.id AS messageId, m.role AS role,
+         LEFT(m.content, ${USER_SEARCH_CONTENT_PREFIX_CHARS}) AS content,
+         m.created_at AS createdAt
+       FROM message m
+       WHERE m.session_id = ?
+         AND m.deleted = 0
+         AND m.role = 'USER'
+         AND m.created_at >= ? AND m.created_at < ?
+         AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
+       ORDER BY m.id DESC
+       LIMIT ${USER_SEARCH_HITS_PER_SESSION}`;
+    const params: unknown[] = [];
+    for (const sessionId of sessionIds) params.push(sessionId, createdFrom, createdToExclusive, escapedKeyword);
+    const rows = await this.db.query<MessageSearchHitRow>(
+      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */ sessionId, messageId, role, content, createdAt
+       FROM (${sessionIds.map(() => `(${branchSql})`).join(' UNION ALL ')}) t
        ORDER BY t.sessionId, t.messageId DESC`,
-      [...sessionIds, match, ...dateParams],
+      params,
     );
     return rows.map(normalizeHitRow);
   }
@@ -1593,9 +1524,8 @@ function normalizeHitRow(row: MessageSearchHitRow): MessageSearchHitRow {
     messageId: num(row.messageId),
     role: row.role,
     content: row.content,
-    createdAt: row.createdAt ?? null,
-    score: num(row.score),
-  };
+  createdAt: row.createdAt ?? null,
+};
 }
 
 export class FileChangeRepository {

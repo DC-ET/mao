@@ -1,0 +1,38 @@
+// 执行进展播报的渲染接线回归（2026-11-30 乱序 / 间距修复）：
+// 实时节点必须走 renderSegments 的合成段，不能固定挂气泡底部；历史组件必须自带
+// assistant 同款 p 排版，因为 MessageBubble 的 scoped 样式跨不过组件边界。
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+const bubble = read('./MessageBubble.vue')
+const historyLine = read('./ProgressNoteLine.vue')
+const streamWs = read('../../composables/useStreamWS.ts')
+
+describe('执行进展播报渲染接线', () => {
+  it('实时播报作为合成 segment 插入时间线，不再固定渲染在气泡底部', () => {
+    expect(bubble).toContain("v-else-if=\"seg.type === 'progress-note'\"")
+    expect(bubble).toContain('insertProgressNoteAtRound(result, note)')
+    expect(bubble).toContain('getLiveProgressNoteHostId')
+    expect(bubble).toContain('hasTextAtOrAfterRound')
+    expect(bubble).not.toContain('v-if="liveProgressNote"')
+  })
+
+  it('相邻工具按轮次拆组，避免播报插不进连续工具轮边界', () => {
+    expect(bubble).toContain('toolBufferRound !== seg.round')
+    expect(bubble).toContain('...(toolBufferRound != null ? { round: toolBufferRound } : {})')
+  })
+
+  it('round_start 把轮次写入 store，供实时 segment 打标', () => {
+    expect(streamWs).toMatch(/case 'round_start':[\s\S]*?sessionStore\.setLiveRound\(sessionId, Number\(data\.round\)\)/)
+  })
+
+  it('历史播报清零段落默认外边距，并复用 assistant 正文字号与行高', () => {
+    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*color:\s*var\(--aw-body\)/s)
+    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*font-size:\s*var\(--aw-text-caption\)/s)
+    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*line-height:\s*2/s)
+    expect(historyLine).toMatch(/\.progress-note-line :deep\(p\)\s*\{[^}]*margin:\s*0;/s)
+    expect(historyLine).toMatch(/\.progress-note-line :deep\(p\)\s*\{[^}]*line-height:\s*2/s)
+  })
+})

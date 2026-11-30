@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
-import { ADMIN_MENU_HIDDEN_KEY, parseAdminMenuHidden, SystemSettingService } from './settings.service.js';
+import {
+  ADMIN_MENU_HIDDEN_KEY,
+  BROWSER_REPLAY_ARCHIVE_BUCKET_KEY,
+  BROWSER_REPLAY_ARCHIVE_ENABLED_KEY,
+  BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY,
+  BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY,
+  BROWSER_REPLAY_TTL_DAYS_KEY,
+  parseAdminMenuHidden,
+  SystemSettingService,
+} from './settings.service.js';
 import { encryptAesGcmNonNull } from '../crypto/aes-gcm.js';
 import type { AgentLookup, ModelLookup, SystemSetting, SystemSettingRepository } from './types.js';
 
@@ -1061,5 +1070,213 @@ describe('SystemSettingService 清理时效与录制开关（V202）', () => {
     expect(await service().getShellOutputMaxAgeDays()).toBe(0);
     vi.mocked(mapper.findByKey).mockResolvedValue(shellRow('999'));
     expect(await service().getShellOutputMaxAgeDays()).toBe(365);
+  });
+});
+
+describe('SystemSettingService 浏览器回放归档（技术方案 2026-11-30）', () => {
+  const mapper: SystemSettingRepository = {
+    list: vi.fn(),
+    findByKey: vi.fn(),
+    updateById: vi.fn(),
+    transaction: vi.fn(async (fn: (repo: SystemSettingRepository) => Promise<unknown>) => fn(mapper)),
+  };
+  const agentLookup: AgentLookup = { findById: vi.fn() };
+  const modelLookup: ModelLookup = { findById: vi.fn() };
+  const runtime = { workspaceRoot: '/workspace', skillsDir: '/skills' };
+  const secretKey = 'archive-unit-secret';
+  const secretKeys = new Set([
+    'oss.accessKeySecret', 'cos.secretKey', 'obs.accessKeySecret',
+  ]);
+
+  function service(): SystemSettingService {
+    return new SystemSettingService(mapper, agentLookup, modelLookup, { ...runtime }, secretKey);
+  }
+
+  function row(key: string, value: string | null): SystemSetting {
+    return { id: 1, settingKey: key, value, category: '运行环境', editable: 1, isSecret: secretKeys.has(key) ? 1 : 0 };
+  }
+
+  function mockRows(values: Record<string, string | null>): void {
+    vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => (
+      values[key] === undefined ? null : row(key, values[key])
+    ));
+  }
+
+  const archiveRows = (): Record<string, string | null> => ({
+    [BROWSER_REPLAY_ARCHIVE_ENABLED_KEY]: 'false',
+    [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: 'oss',
+    [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: '',
+    [BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY]: '90',
+  });
+
+  const ossRows = (): Record<string, string | null> => ({
+    'oss.region': 'cn-hangzhou',
+    'oss.accessKeyId': 'ak',
+    'oss.accessKeySecret': encryptAesGcmNonNull('sk', secretKey),
+    'oss.bucket': 'provider-bucket',
+  });
+
+  beforeEach(() => {
+    vi.mocked(mapper.findByKey).mockReset();
+    vi.mocked(mapper.updateById).mockReset();
+    vi.mocked(mapper.transaction).mockClear();
+  });
+
+  it('getter：缺省关闭/空 provider/空 bucket/90 天；合法值读取并钳制', async () => {
+    mockRows({});
+    expect(await service().getBrowserReplayArchiveConfig()).toEqual({
+      enabled: false, provider: null, bucket: null, extraRetentionDays: 90,
+    });
+
+    mockRows({
+      ...archiveRows(),
+      [BROWSER_REPLAY_ARCHIVE_ENABLED_KEY]: ' TRUE ',
+      [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: ' obs ',
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: ' archive-bucket ',
+      [BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY]: '999',
+    });
+    expect(await service().getBrowserReplayArchiveConfig()).toEqual({
+      enabled: true, provider: 'obs', bucket: 'archive-bucket', extraRetentionDays: 365,
+    });
+
+    mockRows({
+      ...archiveRows(),
+      [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: 's3',
+      [BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY]: '0',
+    });
+    expect(await service().getBrowserReplayArchiveConfig()).toEqual({
+      enabled: false, provider: null, bucket: null, extraRetentionDays: 90,
+    });
+  });
+
+  it('getArchiveStorageConfig：只配归档 bucket 也可用；留空回落 provider bucket；缺凭证返回 null', async () => {
+    mockRows({ ...ossRows(), 'oss.bucket': '' });
+    expect(await service().getArchiveStorageConfig('oss', ' archive-bucket ')).toEqual({
+      region: 'cn-hangzhou', accessKeyId: 'ak', accessKeySecret: 'sk', bucket: 'archive-bucket',
+    });
+    expect(await service().getArchiveStorageConfig('oss', '   ')).toBeNull();
+
+    mockRows({ ...ossRows(), 'oss.bucket': ' provider-bucket ' });
+    expect(await service().getArchiveStorageConfig('oss', '')).toEqual({
+      region: 'cn-hangzhou', accessKeyId: 'ak', accessKeySecret: 'sk', bucket: 'provider-bucket',
+    });
+
+    mockRows({ ...ossRows(), 'oss.accessKeySecret': null });
+    expect(await service().getArchiveStorageConfig('oss', 'archive-bucket')).toBeNull();
+  });
+
+  it('getArchiveStorageConfig：COS/OBS 使用各自凭证字段并解密 secret', async () => {
+    mockRows({
+      'cos.region': 'ap-guangzhou',
+      'cos.secretId': 'sid',
+      'cos.secretKey': encryptAesGcmNonNull('cos-secret', secretKey),
+      'cos.bucket': 'cos-provider',
+      'obs.endpoint': 'obs.cn-north-4.myhuaweicloud.com',
+      'obs.accessKeyId': 'oak',
+      'obs.accessKeySecret': encryptAesGcmNonNull('obs-secret', secretKey),
+      'obs.bucket': 'obs-provider',
+    });
+    expect(await service().getArchiveStorageConfig('cos', 'cos-archive')).toEqual({
+      region: 'ap-guangzhou', secretId: 'sid', secretKey: 'cos-secret', bucket: 'cos-archive',
+    });
+    expect(await service().getArchiveStorageConfig('obs', '')).toEqual({
+      endpoint: 'obs.cn-north-4.myhuaweicloud.com', accessKeyId: 'oak', accessKeySecret: 'obs-secret', bucket: 'obs-provider',
+    });
+  });
+
+  it('TTL=0：单 key 与 batch 均允许 [0,365]，其它 Days 键仍拒绝 0', async () => {
+    mockRows({
+      [BROWSER_REPLAY_TTL_DAYS_KEY]: '7',
+      'audit.retentionDays': '20',
+    });
+    await expect(service().update(BROWSER_REPLAY_TTL_DAYS_KEY, '0')).resolves.toMatchObject({ value: '0' });
+    await expect(service().updateBatch([{ key: BROWSER_REPLAY_TTL_DAYS_KEY, value: '0' }])).resolves.toHaveLength(1);
+    for (const value of ['-1', '366', '1.5', 'abc']) {
+      await expect(service().update(BROWSER_REPLAY_TTL_DAYS_KEY, value)).rejects.toThrow(/0-365/);
+    }
+    await expect(service().update('audit.retentionDays', '0')).rejects.toThrow(/正整数/);
+  });
+
+  it('enabled 种子 false 原样回存；true/false 接受，1 拒绝', async () => {
+    mockRows({ ...archiveRows(), ...ossRows() });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'false')).resolves.toMatchObject({ value: 'false' });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'true')).resolves.toMatchObject({ value: 'true' });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, '1')).rejects.toThrow(/true 或 false/);
+  });
+
+  it('组校验：缺 provider 拒绝开启；只配归档 bucket 允许；空白 bucket 回落 provider bucket', async () => {
+    mockRows({ ...archiveRows(), [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: null });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'true')).rejects.toThrow(/选择归档存储/);
+
+    mockRows({
+      ...archiveRows(),
+      ...ossRows(),
+      'oss.bucket': '',
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: 'archive-bucket',
+    });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'true')).resolves.toMatchObject({ value: 'true' });
+
+    mockRows({ ...archiveRows(), ...ossRows(), [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: '   ' });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'true')).resolves.toMatchObject({ value: 'true' });
+  });
+
+  it('组校验：batch 同批写 provider 凭证可开启；缺有效 bucket 整体失败且不落库', async () => {
+    mockRows({
+      ...archiveRows(),
+      [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: null,
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: 'archive-bucket',
+      'oss.region': null,
+      'oss.accessKeyId': null,
+      'oss.accessKeySecret': null,
+      'oss.bucket': null,
+    });
+    await expect(service().updateBatch([
+      { key: BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, value: 'true' },
+      { key: BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY, value: 'oss' },
+      { key: 'oss.region', value: 'cn-hangzhou' },
+      { key: 'oss.accessKeyId', value: 'ak' },
+      { key: 'oss.accessKeySecret', value: 'sk' },
+    ])).resolves.toHaveLength(5);
+    expect(mapper.updateById).toHaveBeenCalledTimes(5);
+
+    vi.mocked(mapper.updateById).mockReset();
+    mockRows({
+      ...archiveRows(),
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: '',
+      ...ossRows(),
+      'oss.bucket': '',
+    });
+    await expect(service().updateBatch([
+      { key: BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, value: 'true' },
+    ])).rejects.toThrow(/Bucket/);
+    expect(mapper.updateById).not.toHaveBeenCalled();
+  });
+
+  it('组校验：额外保留天数越界/清空拒绝；关闭状态允许保留不完整配置', async () => {
+    mockRows({ ...archiveRows(), ...ossRows(), [BROWSER_REPLAY_ARCHIVE_ENABLED_KEY]: 'true' });
+    for (const value of ['0', '366', '1.5', 'abc', '']) {
+      await expect(service().update(BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY, value)).rejects.toThrow(/1-365/);
+    }
+
+    mockRows({ ...archiveRows(), [BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY]: null });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY, '')).resolves.toMatchObject({ value: '' });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY, 'false')).resolves.toMatchObject({ value: 'false' });
+  });
+
+  it('组校验：开启时清空 provider bucket 且无归档 bucket 被拒绝；清空归档 bucket 可回落', async () => {
+    mockRows({
+      ...archiveRows(),
+      ...ossRows(),
+      [BROWSER_REPLAY_ARCHIVE_ENABLED_KEY]: 'true',
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: 'archive-bucket',
+    });
+    await expect(service().update(BROWSER_REPLAY_ARCHIVE_BUCKET_KEY, '')).resolves.toMatchObject({ value: '' });
+    mockRows({
+      ...archiveRows(),
+      ...ossRows(),
+      [BROWSER_REPLAY_ARCHIVE_ENABLED_KEY]: 'true',
+      [BROWSER_REPLAY_ARCHIVE_BUCKET_KEY]: '',
+    });
+    await expect(service().update('oss.bucket', '')).rejects.toThrow(/Bucket/);
   });
 });

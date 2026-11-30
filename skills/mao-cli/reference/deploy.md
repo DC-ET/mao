@@ -106,6 +106,29 @@ git --version
 - **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（观看聚合改了 Electron 主进程 / preload）；sidecar 随 skills 同步、仅新会话生效。
 - **降级**：任一端滞后均自动落回「恒采恒推」的旧行为——旧客户端（未声明观看能力）在场时该用户全部会话恒推；旧 sidecar（无 `watch` cap / 无 suspend 分支）恒采；互不破坏。
 
+### 浏览器回放对象存储归档
+
+**归档默认关闭**，是独立于附件 `upload.storageMode` 的管理员开关，仅处理 CLOUD 回放；LOCAL 录制仍留在用户设备。V218 创建 `browser_replay_archive` 索引表与设置种子，随 TS 启动自动执行，无历史回填、无新增环境变量。发布组合为后端 restart + `admin/dist` + `desktop/dist`，无需新增 Nginx location、端口、工具容器挂载或重打 APK 壳。
+
+开启前检查：
+
+1. 在管理后台「系统设置 → 平台与运维 → 浏览器直播」选择归档存储（`oss` / `cos` / `obs`），复用对应 provider 的 region / AK / SK；归档 bucket 留空时复用 provider bucket，**强烈建议改为独立私有 bucket**，与公开附件桶隔离。
+2. bucket / `browser-replays/` 前缀必须拒绝匿名读。若只能复用附件桶，必须精确拒绝 `browser-replays/*` 的匿名 `GetObject`，同时保留 `uploads/*` 既有公共读策略；不能把附件桶的整桶 public-read 口径套到回放上。建议开启服务端默认加密，并为 `browser-replays/` 前缀配置 lifecycle 过期规则（与最大归档保留期一致或略长），作为 DB 行丢失 / 删除失败的最终兜底。
+3. 执行归档存储测试 `POST /api/v1/system-settings/test/browser-replay-archive`（`settings:write`，CLI 未封装；可经表单 overrides 测未保存配置）。探针写入 `browser-replays/.mao-probe` 1 字节，依次验证 PUT、**带签名 GET**、**匿名 GET 非 2xx**、签名 DELETE；匿名 GET 任何 2xx 都必须整改，DELETE 失败需关注清理警告。保存设置只做配置完整性校验，网络探测不是保存硬门禁，但**测试通过前不要开启归档**。
+4. 确认后端对归档 bucket 有 `PutObject` / `GetObject` / `DeleteObject` 权限。v1 复用 provider 凭证；切换 provider / bucket 不会迁移旧对象，旧归档过期前必须保留旧 provider 的整组 region / endpoint / AK / SK / bucket 配置，否则旧归档将不可读或无法删除。
+
+保留与删除语义：
+
+- `harness.cleanup.browserReplayTtlDays` 是**本地保留天数**，不是总保留期；`browserReplay.archive.extraRetentionDays` 默认 90（1–365），总保留 = 本地 TTL + 额外保留。
+- 本地 TTL=0 表示不按天清理本地，也**不会自动归档**，即使归档开关已打开；已有归档仍按自身到期时间清理。
+- 归档生命周期在蓝绿部署时只跟随 `MAO_RUNTIME_DIR/active-backend-port`；单实例/首次启动缺少该文件时允许运行，但部署进行中或本端口已被替换时仍跳过，避免双进程并发删本地/对象。日常发布由现有蓝绿脚本维护该文件。
+- TTL 到期先归档并校验成功，之后才删本地；网络 / 鉴权 / 5xx 等失败会保留本地并退避重试。关闭开关只停止新增归档，不删除已有归档；已归档场次在本地删除后仍可经后端代理回放。
+- **归档含登录态页面内容（邮箱、后台、令牌等）**，保留期内管理员可按 `session:read` 查看；不提供公网直链或匿名访问。
+- **删除会话会同步级联删除本地回放与归档**：归档先隐藏并隔离在途写者，再异步删对象，失败重试；不能出现本地已删但管理员仍能从归档翻出的隐私缺口。
+- 本能力只解决 TTL 到期后的冷数据容量治理与异地留存，**不是实时灾备**：TTL 到期前仍只有服务器本地一份，主机故障可能丢失近期录制；上线前已被 TTL 删除的场次也无法恢复。
+
+归档失败会阻止本地删除，可能让 `/opt/mao-data/runtime` 持续增长；上线前须纳入 `df` 监控与告警。完整设置与端点见 [browser-replay.md](browser-replay.md)、[config.md](config.md#浏览器回放对象存储归档v218-新增)。
+
 **Git 说明**：CLOUD 模式通过 HTTPS Git 初始化工作区需要 `git` 命令。服务端只接受 HTTPS 地址；桌面端输入框会把常见 SSH 地址改写成 HTTPS 再提交。私有仓库用户在桌面端配置 Git 凭证（完整主机名）。
 
 **构建工具链说明**：`python3 make g++` 用于后端安装 `node-pty`（云端终端的 PTY 支持）时编译原生模块，缺失会导致 `npm ci` 失败。
@@ -443,6 +466,8 @@ ss -tlnp | grep 9080
 
 ## 全文检索索引（V146）
 
+> 当前会话搜索已改为「默认最近 7 天、可改选任意历史区间且单次最多 7 个自然日 + 最多 100 个候选会话 + 有界 LIKE」，不再执行 FULLTEXT，也不再因全文失败降级重扫。V146 索引作为历史迁移保留，不在运行时删除；`SEARCH_FULLTEXT_ENABLED` 已不影响会话搜索。
+
 首次包含 V146 的后端发版会在启动迁移里给 `message.content` 建 ngram 全文索引。MySQL 建这个索引时会挡住整表写入（读不受影响），而且新进程要等索引建完才开始监听端口。
 
 发版前在生产库执行：
@@ -455,7 +480,7 @@ FROM message WHERE deleted = 0;
 
 `ngram_token_size` 必须是 2。耗时大约按 30MB 正文一分钟估算，数据目录空闲空间不小于 `message` 表的 `data_length`。把 `MAO_BLUE_GREEN_HEALTH_RETRIES` 设成大于预估秒数（间隔 1 秒），再跑 `bash scripts/restart-backend.sh`。健康检查默认只等 60 秒，超时会杀掉正在建索引的新进程，索引会回滚，重跑会再来一次，不会跳过。
 
-只有日志出现 `Flyway migrated V146__message_content_fulltext.sql` 才算迁移完成。切流后抽查一次两字以上的中文搜索，以及一次点开助手回复后的定位。若全文查询异常，设 `SEARCH_FULLTEXT_ENABLED=false` 后重启，查询退回模糊匹配，不要删索引。
+只有日志出现 `Flyway migrated V146__message_content_fulltext.sql` 才算迁移完成。切流后按当前口径抽查：确认默认最近 7 天可搜索用户消息，改选任意历史 1～7 个自然日后可搜索并点开命中定位，确认 8 天范围被拒绝；无需再通过 `SEARCH_FULLTEXT_ENABLED` 切换搜索路径，也不要删除现有索引。
 
 ## 容器隔离运行时（V0.0.295）
 

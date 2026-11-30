@@ -59,6 +59,7 @@ export interface ShutdownDeps {
   containerRegistry: ContainerRegistry;
   channelServer: RuntimeChannelServer;
   runtimeCleanup: RuntimeCleanupScheduler;
+  browserReplayLifecycleService?: { stop(): Promise<void> };
   activityHeartbeat: SessionActivityHeartbeat;
   wsRegistry: StreamingWsRegistry;
   agentLoop: AgentLoop;
@@ -76,7 +77,7 @@ export function createShutdownHandler(deps: ShutdownDeps): () => Promise<void> {
     scheduler, deliveryScheduler, callLogService, callLogCleanup,
     watcherScheduler, signalCheckCleanup, ecpRenewScheduler,
     shellManager, terminalManager, localTerminalRelay, terminalHostHandler, ptyChannelHubs, ptyHubGeneration,
-    containerRegistry, channelServer, runtimeCleanup, activityHeartbeat, wsRegistry,
+    containerRegistry, channelServer, runtimeCleanup, browserReplayLifecycleService, activityHeartbeat, wsRegistry,
     agentLoop, wsHandler, sessionService,
   } = deps;
 
@@ -142,6 +143,7 @@ export function createShutdownHandler(deps: ShutdownDeps): () => Promise<void> {
       await containerRegistry.stopAllForShutdown().catch((e) => console.warn(`[container] stopAllForShutdown failed: ${(e as Error).message}`));
       await channelServer.stop();
       runtimeCleanup.stop();
+      await browserReplayLifecycleService?.stop?.();
       activityHeartbeat.stopAll();
       wsRegistry.shutdown();
       await app.close();

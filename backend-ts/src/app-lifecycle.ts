@@ -143,7 +143,6 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
     // 清理时效后台化（V202）：每轮现读 system_setting，后台改值下一轮即生效
     async () => ({
       shellOutputMaxAgeDays: await d.settingService.getShellOutputMaxAgeDays(),
-      browserReplayTtlDays: await d.settingService.getBrowserReplayTtlDays(),
     }),
   );
   runtimeCleanup.start();
@@ -200,7 +199,11 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
         console.error(`飞书队列启动恢复消费失败, sessionId=${sessionId}`, error);
       });
     }
-  }).catch((error: unknown) => console.error('飞书入站队列启动恢复失败', error));
+  }).catch((error: unknown) => console.error('飞书入站队列启动恢复失败', error))
+    .finally(() => {
+      // shutdown 可能早于恢复链完成；关闭后禁止重新拉起 timer。
+      if (ctx.closing == null) d.browserReplayLifecycleService?.start?.();
+    });
 
   crash.startPeriodicSweep();
 
@@ -222,6 +225,7 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
     localTerminalRelay: d.localTerminalRelay, terminalHostHandler: d.terminalHostHandlerRef,
     ptyChannelHubs: d.ptyChannelHubs, ptyHubGeneration: d.ptyHubGeneration,
     containerRegistry: d.containerRegistry, channelServer: d.channelServer, runtimeCleanup,
+    browserReplayLifecycleService: d.browserReplayLifecycleService,
     activityHeartbeat: d.activityHeartbeat, wsRegistry: d.wsRegistry,
     agentLoop: d.agentLoop, wsHandler: d.wsHandler, sessionService: d.sessionService,
   });

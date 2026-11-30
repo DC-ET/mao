@@ -16,8 +16,6 @@ export interface RuntimeCleanupProperties {
 export interface RuntimeCleanupTtls {
   /** shellOutput / webPages 文件保留天数；0=不清理。 */
   shellOutputMaxAgeDays: number;
-  /** 浏览器直播回放场目录保留天数；0=不清理（仍随会话删除级联）。 */
-  browserReplayTtlDays: number;
 }
 
 export interface RuntimeCleanupResult {
@@ -94,7 +92,6 @@ export class RuntimeCleanupScheduler {
       // 启动 properties（回放清理视为关闭），不能让 TTL 读取失败扩大为整轮清理停摆
       let ttls: RuntimeCleanupTtls = {
         shellOutputMaxAgeDays: this.properties.shellOutputMaxAgeDays,
-        browserReplayTtlDays: 0,
       };
       try {
         ttls = (await this.ttlResolver?.()) ?? ttls;
@@ -127,15 +124,6 @@ export class RuntimeCleanupScheduler {
             if (existsSync(skillsDir) && !(await this.isSessionActive?.(Number(userId), Number(sessionId)))) {
               this.removeDir(skillsDir);
               result.skillsRemoved += 1;
-            }
-          }
-          // 浏览器直播回放场目录（V202）：TTL 后台可调；只认纯数字 uid/sid（runtimeSessionCleanup
-          // 同口径，防误删 channels 等非用户目录）；活跃会话跳过，防误删正在写入的场
-          const replayDir = join(sessionRoot, '.mao-browser', 'replay');
-          if (ttls.browserReplayTtlDays > 0 && /^\d+$/.test(userId) && /^\d+$/.test(sessionId) && existsSync(replayDir)) {
-            const active = await this.isSessionActive?.(Number(userId), Number(sessionId));
-            if (!active) {
-              result.replayRemoved += this.cleanupAgedReplayDirs(replayDir, ttls.browserReplayTtlDays);
             }
           }
         }
@@ -175,30 +163,6 @@ export class RuntimeCleanupScheduler {
     } catch (e) {
       harnessLog('warn', `Failed to remove skills dir ${dir}: ${(e as Error).message}`);
     }
-  }
-
-  /**
-   * 按 mtime 清理回放场目录（<liveId> 一级子目录）。场目录 mtime 随帧/manifest 写入持续更新，
-   * 即「最后写入时间」起算 TTL（技术方案 2026-11-22 §3.4）。
-   */
-  private cleanupAgedReplayDirs(replayDir: string, ttlDays: number): number {
-    let removed = 0;
-    const cutoffMs = Date.now() - ttlDays * 24 * 3600_000;
-    for (const name of this.safeReadDir(replayDir)) {
-      if (!/^L\d+$/.test(name)) continue;
-      const liveDir = join(replayDir, name);
-      try {
-        const stat = statSync(liveDir);
-        if (!stat.isDirectory()) continue;
-        if (stat.mtimeMs < cutoffMs) {
-          this.removeDir(liveDir);
-          removed += 1;
-        }
-      } catch {
-        /* 单场读取失败跳过，不中断整轮扫描 */
-      }
-    }
-    return removed;
   }
 
   /**

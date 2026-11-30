@@ -211,6 +211,11 @@ import { assembleWeixinMcpServices } from './app-weixin-mcp-services.js';
 import { assembleHarnessEngine } from './app-harness-engine.js';
 import { assembleWsHandler } from './app-ws-handler.js';
 import { assembleSessionServices } from './app-session-services.js';
+import { BrowserReplayArchiveRepository } from './browser-replay/browser-replay-archive.repository.js';
+import { BrowserReplayLifecycleService } from './browser-replay/browser-replay-lifecycle.service.js';
+import { ObjectStorageClient } from './upload/object-storage.client.js';
+import { isRuntimeMaintenanceActiveBackend } from './harness/core/deploy-lock.js';
+import type { ObjectStorageProvider } from './upload/object-storage.client.js';
 
 export interface MaoApp {
   app: FastifyInstance;
@@ -240,6 +245,8 @@ export interface AppContext {
   mcpSyncRef: McpSyncService | null;
   /** 容器运行时激活标志：幂等激活用。 */
   containerRuntimeActive: boolean;
+  /** 浏览器回放归档生命周期：构造晚于会话服务，删除钩子延迟调用。 */
+  browserReplayLifecycleServiceRef: BrowserReplayLifecycleService | null;
   /** 幂等关闭 Promise：drain 监听器与 SIGTERM 可能同时触发。 */
   closing: Promise<void> | null;
 }
@@ -249,6 +256,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   await runFlywayIfEnabled(cfg);
   const pool = createPool(cfg);
   const db = new Db(pool, dbTimeoutsFromConfig(cfg));
+  const browserReplayArchiveRepository = new BrowserReplayArchiveRepository(db);
+  const browserReplayObjectStorage = new ObjectStorageClient();
+  const browserReplayInvalidators: {
+    invalidateSession?: (sessionId: number) => void;
+    invalidateSessionTimelines?: (sessionId: number) => void;
+  } = {};
   const ctx: AppContext = {
     db,
     pendingBindingProcessor: undefined,
@@ -259,6 +272,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     deleteScheduledTasksForSession: null,
     mcpSyncRef: null,
     containerRuntimeActive: false,
+    browserReplayLifecycleServiceRef: null,
     closing: null,
   };
   const settingsSecret = process.env.SETTINGS_SECRET ?? '';
@@ -631,6 +645,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 会话删除后清理绑定资源：定时任务 + CLOUD MCP 快照（技术方案 §4.5 第 3 点，
     // 快照存活期是会话级，只在会话删除路径回收）。mcpSync 晚于本 service 构造，故延迟解引用。
     async (sessionId) => {
+      await ctx.browserReplayLifecycleServiceRef?.deleteBySession(sessionId);
       await ctx.deleteScheduledTasksForSession?.(sessionId);
       ctx.mcpSyncRef?.clearCloudSnapshot(sessionId);
       // 工作区规则快照同理会话级资源，物理删行（技术方案 §4.6）
@@ -638,6 +653,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     (sessionId) => approvalRuleRepo.deleteBySessionId(sessionId),
     experienceMountService,
+    async (sessionId, tx) => {
+      await new BrowserReplayArchiveRepository(tx).fenceAndMarkDeleting(sessionId);
+      // 事务提交后立即失效读取缓存；后续压缩/消息清理抛错也不能留下已删会话的回放可见窗口。
+      browserReplayInvalidators.invalidateSession?.(sessionId);
+      browserReplayInvalidators.invalidateSessionTimelines?.(sessionId);
+    },
   );
   const sessionSvc = sessionService as never;
   const sessionMap = sessionRepo as never;
@@ -1064,6 +1085,21 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     openTriggerSettle, openCallSettle,
   });
 
+  ctx.browserReplayLifecycleServiceRef = new BrowserReplayLifecycleService({
+    db,
+    repo: browserReplayArchiveRepository,
+    runtimeRoot: cfg.app.harness.runtimeDir,
+    objectStorage: browserReplayObjectStorage,
+    sessionRepository: sessionRepo,
+    getArchiveConfig: () => settingService.getBrowserReplayArchiveConfig(),
+    getTtlDays: () => settingService.getBrowserReplayTtlDays(),
+    resolveStorageConfig: (storage, bucket) => settingService.getArchiveStorageConfig(storage, bucket),
+    hasCrossChannelBusy: (_userId, sessionId) => wsHandler.hasCrossChannelBusy(sessionId),
+    isActiveBackend: () => isRuntimeMaintenanceActiveBackend(cfg.app.harness.runtimeDir, cfg.server.port),
+    invalidateSession: (sessionId) => browserReplayInvalidators.invalidateSession?.(sessionId),
+    invalidateSessionTimelines: (sessionId) => browserReplayInvalidators.invalidateSessionTimelines?.(sessionId),
+  });
+
   // 终态停浏览器直播（所有执行通道共用）：taskTerminal 构造早于 wsHandler，这里晚绑定——
   // WS 执行路径原先各自调用，飞书/钉钉/开放 API 收尾漏停，浏览器与「直播中」状态会挂到
   // sidecar 2h 上限（2026-11-30 会话 1351：任务完成、chip 绿点不灰、直播 Tab 永远等待）。
@@ -1198,7 +1234,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     restToolService,
     auditService,
     llmCallService,
-    sessionService, activityService, messageQueueService,
+    sessionService, browserReplayArchiveRepository, browserReplayObjectStorage,
+    resolveBrowserReplayStorageConfig: (storage: ObjectStorageProvider, bucket: string) => settingService.getArchiveStorageConfig(storage, bucket),
+    browserReplayInvalidators,
+    activityService, messageQueueService,
     feishuInboundQueueView,
     agentRepo, modelRepo, todoRepo, pathSandbox, subagentExecutionRepo,
     sessionCompactionEventService, sessionCompactionService, runTraceService, runTraceRecordService,
@@ -1265,6 +1304,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     failedSessionRecovery,
     weixinInboundHandler, feishuInboundProcessor, watcherScheduler, signalCheckCleanup,
     ptyChannelHubs, ptyHubGeneration, containerRegistry, channelServer,
+    browserReplayLifecycleService: ctx.browserReplayLifecycleServiceRef,
   });
 
   return {

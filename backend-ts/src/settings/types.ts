@@ -116,6 +116,18 @@ export interface ObsSettings {
   bucket: string;
 }
 
+/** 浏览器回放归档可复用的对象存储 provider（不含附件专用的 local）。 */
+export type BrowserReplayArchiveProvider = Exclude<StorageMode, 'local'>;
+
+/** 浏览器回放归档配置（技术方案 2026-11-30 §3）。 */
+export interface BrowserReplayArchiveConfig {
+  enabled: boolean;
+  provider: BrowserReplayArchiveProvider | null;
+  /** 归档 bucket 覆盖；null/空白表示复用 provider bucket。 */
+  bucket: string | null;
+  extraRetentionDays: number;
+}
+
 /**
  * 实例级邮件通知（SMTP）配置（V162）。
  * 缺行 / enabled=false 均表示邮件渠道不可用：用户保存 EMAIL 偏好时拒绝，发送时返回不可重试失败。

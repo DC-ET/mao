@@ -22,5 +22,19 @@ defineProps<{
 .progress-note-line {
   /* 与 assistant 正文同一排版节奏，仅左右留白对齐气泡内容区 */
   padding: 0 4px;
+  color: var(--aw-body);
+  font-size: var(--aw-text-caption);
+  line-height: 2;
+  letter-spacing: var(--aw-tracking);
+  word-break: break-word;
+}
+
+/* MessageBubble 的 scoped 规则到不了本组件；必须在这里清零 p 的浏览器默认外边距，
+   否则刷新后的播报上下间距会明显大于 assistant 正文。 */
+.progress-note-line :deep(p) {
+  margin: 0;
+  font-size: var(--aw-text-caption);
+  line-height: 2;
+  letter-spacing: var(--aw-tracking);
 }
 </style>

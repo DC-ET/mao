@@ -78,16 +78,13 @@ const DEEP_SEARCH_RESULT = {
       hitCount: 1,
       hits: [{
         messageId: 3001,
-        role: 'ASSISTANT',
+        role: 'USER',
         snippet: '……深层任务关键词……',
         createdAt: '2026-10-06T09:40',
       }],
     },
   ],
-  total: 1,
-  page: 1,
-  size: 20,
-  path: 'FULLTEXT',
+  truncated: false,
 }
 
 // fork 预览：边路占位 Tab 选中 Fork 时按同口径预演将复制过来的历史（切点/轮次分页）
@@ -211,7 +208,20 @@ test.describe('Desktop - side fork (任意深度)', () => {
     await page.waitForSelector('.top-nav', { timeout: 15_000 })
     await page.locator('.search-toggle').first().click()
     await expect(page.locator('.session-search-dialog .search-input input')).toBeVisible({ timeout: 5_000 })
-    await page.locator('.session-search-dialog .search-input input').fill('关键词')
+    const dialog = page.locator('.session-search-dialog')
+    await expect(dialog.locator('.search-input input')).toBeFocused()
+    const start = dialog.getByRole('combobox', { name: '开始日期' })
+    const end = dialog.getByRole('combobox', { name: '结束日期' })
+    await start.fill('2026-10-01')
+    await start.press('Enter')
+    await expect(start).toHaveValue('2026-10-01')
+    await end.fill('2026-10-07')
+    await end.press('Enter')
+    await expect(end).toHaveValue('2026-10-07')
+    await dialog.locator('.search-header h2').click()
+    await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
+    await dialog.locator('.search-input input').click()
+    await dialog.locator('.search-input input').fill('关键词')
     await expect(page.locator('.search-result-item')).toHaveCount(1)
     await page.locator('.search-result-item').first().click()
     // 跳根主会话 1（若误用 parentSessionId 会落到 /tasks/20）
