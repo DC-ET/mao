@@ -5,6 +5,9 @@ import { ErrorCode } from '../common/error-code.js';
 import { javaLocalDateTimeString, nowSql, nowSqlMs } from '../common/datetime.js';
 import { loadConfig } from '../config/app-config.js';
 import {
+  ADMIN_KEYWORD_CACHE_MAX,
+  ADMIN_KEYWORD_CACHE_TTL_MS,
+  ADMIN_MATCHED_SESSION_LIMIT,
   SEARCH_KEYWORD_MAX_LENGTH,
   SEARCH_OFFSET_CAP,
   buildSnippet,
@@ -73,6 +76,13 @@ const RECENT_USER_MESSAGE_SCAN_BATCH = 50;
 /** 写入会话工作区的 runtime 临时目录/文件前缀，会话删除时一并清理。 */
 const RUNTIME_WORKSPACE_PREFIX = 'mao-runtime-';
 
+/** 管理端关键词召回缓存条目：ids 为 LIKE 复核后的命中会话，truncated 表示命中过多、已退回 EXISTS 口径。 */
+interface AdminKeywordCacheEntry {
+  ids: number[];
+  truncated: boolean;
+  at: number;
+}
+
 /** 管理端会话列表的「活跃时间」窗口选项，语义见 resolveActivityWindow。 */
 export interface AdminSessionListOptions {
   /** 'ALL' = 不限时间；'1D' / '3D' / '7D' / '30D' / '90D' = 最近 N 天（含今天）；缺省 = 最近 7 天 */
@@ -114,6 +124,9 @@ export class SessionService {
 
   /** 同一会话的 context token / manifest 写入按调用顺序串行，避免并发 UPDATE 把旧快照写回去。 */
   private readonly contextTokenWrites = new Map<number, Promise<void>>();
+
+  /** 管理端关键词召回缓存（键含搜索范围与时间窗，见 resolveAdminKeywordSessions）。 */
+  private readonly adminKeywordCache = new Map<string, AdminKeywordCacheEntry>();
 
   async createSession(
     userId: number,
@@ -604,28 +617,36 @@ export class SessionService {
     const trimmedKeyword = keyword != null ? keyword.trim() : '';
     // 搜索范围决定消息正文是否含工具输出/系统消息：ALL 保留旧口径，默认只看对话双方。
     const scope = normalizeMessageScope(messageScope);
-    // 关键词只在「已按活跃时间筛出的会话」里匹配：此前走全局 ngram 全文索引
-    // （id IN (SELECT ... MATCH ...)）或全表 LIKE，会话上的过滤传不进消息子查询——
-    // message 表 68 万行、正文 1.5GB 时实测单次 70~80s，必然触发前端 30s 超时。
-    // 现在改为逐会话 EXISTS 自身窗口内的消息，扫描面随活跃时间窗收敛，实测 1.5~2.2s；
-    // 代价是该接口不再享受全文索引（FT 本身的性能问题另行立项）。
+    // 关键词匹配分两步：先一次性找出「命中会话 id」，再让会话表按 id 过滤。
+    // 早先的两种写法都要复扫：全局 ngram 全文索引（id IN (SELECT ... MATCH ...)）会把会话
+    // 过滤丢掉、message 表 68 万行时 70~80s；逐会话 EXISTS 则按 (session_id, deleted) 定位，
+    // created_at 只是行内过滤，长会话的窗口外历史被一起读出来。现在消息只按创建时间窗扫一遍
+    // （实测 1.6s 量级），count 与分页列表都只查 3400 行的会话表；命中集合按条件缓存 60s，
+    // 翻页与重复搜索不再重扫消息表。全文索引不能用于此处的原因见 message-search.ts。
     if (trimmedKeyword.length > 0) {
       const escapedKeyword = escapeLike(trimmedKeyword);
-      let messageSql = `SELECT 1 FROM message m WHERE m.session_id = \`session\`.id AND m.deleted = 0${messageRoleClause(scope)}`;
-      const messageParams: unknown[] = [];
-      // 消息也限定在同一时间窗内，避免「活跃会话里的历史消息」把扫描面放大
-      if (activityWindow?.from != null) {
-        messageSql += ' AND m.created_at >= ?';
-        messageParams.push(activityWindow.from);
+      const matchedIds = await this.resolveAdminKeywordSessions(trimmedKeyword, escapedKeyword, scope, activityWindow);
+      if (matchedIds == null) {
+        // 命中会话过多（一次性列举超限）：退回逐会话 EXISTS，宁可慢也不丢命中
+        let messageSql = `SELECT 1 FROM message m WHERE m.session_id = \`session\`.id AND m.deleted = 0${messageRoleClause(scope)}`;
+        const messageParams: unknown[] = [];
+        if (activityWindow?.from != null) {
+          messageSql += ' AND m.created_at >= ?';
+          messageParams.push(activityWindow.from);
+        }
+        if (activityWindow?.toExclusive != null) {
+          messageSql += ' AND m.created_at < ?';
+          messageParams.push(activityWindow.toExclusive);
+        }
+        messageSql += ` AND m.content LIKE ? ESCAPE '\\\\'`;
+        messageParams.push(`%${escapedKeyword}%`);
+        clauses.push(`(title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\' OR EXISTS (${messageSql}))`);
+        params.push(`%${escapedKeyword}%`, `%${escapedKeyword}%`, ...messageParams);
+      } else {
+        const idClause = matchedIds.length > 0 ? ` OR id IN (${matchedIds.map(() => '?').join(', ')})` : '';
+        clauses.push(`(title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\'${idClause})`);
+        params.push(`%${escapedKeyword}%`, `%${escapedKeyword}%`, ...matchedIds);
       }
-      if (activityWindow?.toExclusive != null) {
-        messageSql += ' AND m.created_at < ?';
-        messageParams.push(activityWindow.toExclusive);
-      }
-      messageSql += ` AND m.content LIKE ? ESCAPE '\\\\'`;
-      messageParams.push(`%${escapedKeyword}%`);
-      clauses.push(`(title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\' OR EXISTS (${messageSql}))`);
-      params.push(`%${escapedKeyword}%`, `%${escapedKeyword}%`, ...messageParams);
     }
     clauses.push('status = ?');
     params.push(status != null && status.length > 0 ? status : 'ACTIVE');
@@ -635,6 +656,48 @@ export class SessionService {
     const result = await this.sessionRepo.selectPage(page, size, whereSql, params, 'ORDER BY last_activity_at DESC, id DESC');
     const matchSnippets = await this.loadAdminMatchSnippets(result.records, trimmedKeyword, scope, activityWindow);
     return { ...result, current: page, size, matchSnippets };
+  }
+
+  /**
+   * 管理端关键词 → 命中会话 id（一次扫描 + 结果缓存）。
+   *
+   * 返回 `null` 表示命中会话过多、无法一次性列举，调用方退回逐会话 EXISTS 口径。
+   * 缓存键含搜索范围与时间窗：同条件翻页、重复搜索直接复用，TTL 内新增消息可能延迟可见。
+   */
+  private async resolveAdminKeywordSessions(
+    keyword: string,
+    escapedKeyword: string,
+    scope: MessageSearchScope,
+    activityWindow: ActivityWindow | null,
+  ): Promise<number[] | null> {
+    const from = activityWindow?.from ?? null;
+    const to = activityWindow?.toExclusive ?? null;
+    const cacheKey = [scope, from ?? '', to ?? '', keyword].join('\u0000');
+    const cached = this.adminKeywordCache.get(cacheKey);
+    if (cached != null && Date.now() - cached.at < ADMIN_KEYWORD_CACHE_TTL_MS) {
+      return cached.truncated ? null : cached.ids;
+    }
+    const { ids, truncated } = await this.scanAdminKeywordSessions(escapedKeyword, scope, from, to);
+    this.adminKeywordCache.delete(cacheKey);
+    this.adminKeywordCache.set(cacheKey, { ids, truncated, at: Date.now() });
+    if (this.adminKeywordCache.size > ADMIN_KEYWORD_CACHE_MAX) {
+      const oldest = this.adminKeywordCache.keys().next().value;
+      if (oldest != null) this.adminKeywordCache.delete(oldest);
+    }
+    return truncated ? null : ids;
+  }
+
+  /** 窗口内消息只扫一遍拿命中会话；命中过多（列举超限）时由调用方退回逐会话 EXISTS。 */
+  private async scanAdminKeywordSessions(
+    escapedKeyword: string,
+    scope: MessageSearchScope,
+    createdFrom: string | null,
+    createdToExclusive: string | null,
+  ): Promise<{ ids: number[]; truncated: boolean }> {
+    const ids = await this.messageRepo.selectSessionIdsByContentLike(
+      escapedKeyword, scope, createdFrom, createdToExclusive, ADMIN_MATCHED_SESSION_LIMIT,
+    );
+    return { ids, truncated: ids.length >= ADMIN_MATCHED_SESSION_LIMIT };
   }
 
   private async loadAdminMatchSnippets(

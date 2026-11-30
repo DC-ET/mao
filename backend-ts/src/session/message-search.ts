@@ -319,6 +319,28 @@ export function resolveActivityWindow(input: {
   };
 }
 
+/**
+ * 管理端关键词搜索的命中会话上限：超过即视为「命中过多」，调用方退回逐会话 EXISTS 口径。
+ * 上限只用于限制一次性列举的规模，不改变召回结果（截断即切换口径，绝不丢命中）。
+ *
+ * 取值远高于单库活跃会话量级（7 天窗口几百个），让常用词也能走「一次扫描 + id 回填」的快路径；
+ * 真正退回 EXISTS 的只剩 `range=ALL` 下的高频词。
+ */
+export const ADMIN_MATCHED_SESSION_LIMIT = 2000;
+
+/** 管理端关键词结果缓存：同条件翻页 / 重复搜索直接复用，TTL 内新增消息可能延迟可见。 */
+export const ADMIN_KEYWORD_CACHE_TTL_MS = 60_000;
+export const ADMIN_KEYWORD_CACHE_MAX = 50;
+
+/*
+ * 管理端关键词召回为什么不用 ngram 全文索引（2026-11-30 实测，MySQL 8.0.22）：
+ *
+ * 全文索引对**稀有词**确实只要 10~40ms（比窗口内 LIKE 扫描的 1.6s 快两个量级），但它无法被
+ * 安全地限时——`MAX_EXECUTION_TIME` 在 `FULLTEXT initialization` 阶段被忽略，从另一条连接
+ * `KILL QUERY` 也中断不了这个阶段，单条探针实测可跑几十秒。放进请求链路等于把「搜索慢」
+ * 换成「搜索可能挂住请求并压库」，因此管理端只用窗口内单次 LIKE 扫描 + 结果缓存。
+ */
+
 export function indexOfIgnoreCase(text: string, keyword: string): number {
   return text.toLowerCase().indexOf(keyword.toLowerCase());
 }

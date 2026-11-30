@@ -79,6 +79,7 @@ function makeService() {
   const messageRepo = {
     selectMessagesForSearch: vi.fn(),
     selectHitMessages: vi.fn(async () => []),
+    selectSessionIdsByContentLike: vi.fn(async () => []),
     selectRoundStartForMessage: vi.fn(async () => null),
     selectNextUserMessageId: vi.fn(async () => null),
     hasMessageBefore: vi.fn(async () => false),
@@ -826,6 +827,8 @@ describe('SessionService embed source', () => {
       records: [session(31, '排障会话', 'NORMAL', 9, '2026-08-07 10:00:00')],
       total: 1,
     });
+    // 消息表只扫一次拿到命中会话 id，再用 id 回填会话表条件
+    vi.mocked(messageRepo.selectSessionIdsByContentLike).mockResolvedValue([31]);
     vi.mocked(messageRepo.selectFirstMatchingMessages).mockResolvedValue([
       { sessionId: 31, content: '用户反馈登录页面一直报 500 错误' },
     ]);
@@ -833,10 +836,10 @@ describe('SessionService embed source', () => {
     const result = await service.listSessionsForAdmin(1, 10, null, null, null, null, '登录页面', null, null, null, { range: 'ALL' });
     const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
     expect(String(call[2])).toContain('title LIKE');
-    expect(String(call[2])).toContain('EXISTS (SELECT 1 FROM message m');
-    expect(String(call[2])).toContain('m.content LIKE ?');
+    expect(String(call[2])).toContain('id IN (?)');
+    expect(String(call[2])).not.toContain('EXISTS (SELECT 1 FROM message m');
     expect(String(call[2])).not.toContain('AGAINST');
-    expect(call[3]).toEqual(['%登录页面%', '%登录页面%', '%登录页面%', 'ACTIVE']);
+    expect(call[3]).toEqual(['%登录页面%', '%登录页面%', 31, 'ACTIVE']);
     expect(result.matchSnippets[31]).toContain('登录页面');
     expect(result.matchSnippets[31]).toContain('500');
   });
@@ -845,20 +848,20 @@ describe('SessionService embed source', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-06T10:00:00+08:00'));
     try {
-      const { service, sessionRepo } = makeService();
+      const { service, sessionRepo, messageRepo } = makeService();
       vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
       await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null);
       const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
       const sql = String(call[2]);
-      // 会话按活跃时间、关键词消息按创建时间同窗过滤，避免退化成全表消息扫描
+      // 会话按活跃时间过滤；消息只按同一时间窗扫一遍（不再进会话 SQL 的子查询）
       expect(sql).toContain('last_activity_at >= ?');
       expect(sql).toContain('last_activity_at < ?');
-      expect(sql).toContain('m.created_at >= ?');
-      expect(sql).toContain('m.created_at < ?');
+      expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+        'P单', 'CONVERSATION', '2026-10-31 00:00:00', '2026-11-07 00:00:00', expect.any(Number),
+      );
       expect(call[3]).toEqual([
         '2026-10-31 00:00:00', '2026-11-07 00:00:00',
-        '%P单%', '%P单%', '2026-10-31 00:00:00', '2026-11-07 00:00:00', '%P单%',
-        'ACTIVE',
+        '%P单%', '%P单%', 'ACTIVE',
       ]);
     } finally {
       vi.useRealTimers();
@@ -866,18 +869,20 @@ describe('SessionService embed source', () => {
   });
 
   it('admin list range=ALL drops the activity window entirely', async () => {
-    const { service, sessionRepo } = makeService();
+    const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
     await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null, null, null, { range: 'ALL' });
     const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
-    const sql = String(call[2]);
-    expect(sql).not.toContain('last_activity_at >=');
-    expect(sql).not.toContain('m.created_at >=');
-    expect(call[3]).toEqual(['%P单%', '%P单%', '%P单%', 'ACTIVE']);
+    expect(String(call[2])).not.toContain('last_activity_at >=');
+    // 消息扫描同样不限时间
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      'P单', 'CONVERSATION', null, null, expect.any(Number),
+    );
+    expect(call[3]).toEqual(['%P单%', '%P单%', 'ACTIVE']);
   });
 
   it('admin list takes explicit date range over the preset', async () => {
-    const { service, sessionRepo } = makeService();
+    const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
     await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null, null, null, {
       range: '30D',
@@ -885,10 +890,12 @@ describe('SessionService embed source', () => {
       dateTo: '2026-11-06',
     });
     const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      'P单', 'CONVERSATION', '2026-11-01 00:00:00', '2026-11-07 00:00:00', expect.any(Number),
+    );
     expect(call[3]).toEqual([
       '2026-11-01 00:00:00', '2026-11-07 00:00:00',
-      '%P单%', '%P单%', '2026-11-01 00:00:00', '2026-11-07 00:00:00', '%P单%',
-      'ACTIVE',
+      '%P单%', '%P单%', 'ACTIVE',
     ]);
   });
 
@@ -940,8 +947,8 @@ describe('SessionService embed source', () => {
     expect(messageRepo.selectFirstMatchingMessages).not.toHaveBeenCalled();
   });
 
-  it('admin list keyword avoids the global fulltext scan', async () => {
-    const { service, sessionRepo } = makeService();
+  it('admin list keeps the message scan out of the session table SQL', async () => {
+    const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({
       records: [session(31, '排障会话', 'NORMAL', 9, '2026-08-07 10:00:00')],
       total: 1,
@@ -949,33 +956,61 @@ describe('SessionService embed source', () => {
     await service.listSessionsForAdmin(1, 10, null, null, null, null, '登录页面', null, null, null, { range: 'ALL' });
     const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
     const sql = String(call[2]);
-    // 全局 FT 检索（MATCH ... AGAINST）在 68 万条消息上要 70s+，管理端列表不再使用
+    // 会话表 SQL 里既不再有全局 MATCH ... AGAINST，也不再有逐会话 EXISTS：
+    // 消息表只被扫一次，count 与分页列表只查 3400 行的会话表
     expect(sql).not.toContain('AGAINST');
     expect(sql).not.toContain('MATCH(');
-    // 改为相关子查询：只在当前会话自己的消息里做子串匹配
-    expect(sql).toContain('EXISTS (SELECT 1 FROM message m WHERE m.session_id = `session`.id');
-    expect(call[3]).toEqual(['%登录页面%', '%登录页面%', '%登录页面%', 'ACTIVE']);
+    expect(sql).not.toContain('EXISTS (SELECT 1 FROM message m');
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledTimes(1);
   });
 
   it('admin list single-char keyword still matches message content', async () => {
-    const { service, sessionRepo } = makeService();
+    const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
     await service.listSessionsForAdmin(1, 10, null, null, null, null, '的', null, null, null, { range: 'ALL' });
-    const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
-    // 单字无 ngram 索引可用，窗口内 LIKE 覆盖全部关键词，不再分两条路径
-    expect(String(call[2])).toContain('m.content LIKE ?');
-    expect(String(call[2])).not.toContain('AGAINST');
-    // 同样只认对话双方，避免单字搜索被工具输出刷屏
-    expect(String(call[2])).toContain("m.role IN ('USER', 'ASSISTANT')");
-    expect(call[3]).toEqual(['%的%', '%的%', '%的%', 'ACTIVE']);
+    // 单字同样走窗口内单次 LIKE 扫描（不经全文索引）
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      '的', 'CONVERSATION', null, null, expect.any(Number),
+    );
   });
 
   it('admin list escapes like wildcards in title and summary match', async () => {
-    const { service, sessionRepo } = makeService();
+    const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
     await service.listSessionsForAdmin(1, 10, null, null, null, null, '100%', null, null, null, { range: 'ALL' });
     const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
-    expect(call[3]).toEqual(['%100\\%%', '%100\\%%', '%100\\%%', 'ACTIVE']);
+    // 消息侧与标题/摘要侧都要按 LIKE 转义
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      '100\\%', 'CONVERSATION', null, null, expect.any(Number),
+    );
+    expect(call[3]).toEqual(['%100\\%%', '%100\\%%', 'ACTIVE']);
+  });
+
+  it('admin list returns to per-session EXISTS when matched sessions exceed the cap', async () => {
+    const { service, sessionRepo, messageRepo } = makeService();
+    vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
+    const { ADMIN_MATCHED_SESSION_LIMIT } = await import('./message-search.js');
+    vi.mocked(messageRepo.selectSessionIdsByContentLike).mockResolvedValue(
+      Array.from({ length: ADMIN_MATCHED_SESSION_LIMIT }, (_, i) => i + 1),
+    );
+    await service.listSessionsForAdmin(1, 10, null, null, null, null, 'kw', null);
+    const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
+    // 一次性列举不下：退回逐会话 EXISTS，宁可慢也不丢命中
+    expect(String(call[2])).toContain('EXISTS (SELECT 1 FROM message m');
+    expect(String(call[2])).not.toContain('id IN (');
+  });
+
+  it('admin list reuses cached keyword hits across pages', async () => {
+    const { service, sessionRepo, messageRepo } = makeService();
+    vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
+    vi.mocked(messageRepo.selectSessionIdsByContentLike).mockResolvedValue([31]);
+    await service.listSessionsForAdmin(1, 10, null, null, null, null, 'keyword', null);
+    await service.listSessionsForAdmin(2, 10, null, null, null, null, 'keyword', null);
+    // 同条件翻页不再重扫消息表
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledTimes(1);
+    expect(sessionRepo.selectPage).toHaveBeenCalledTimes(2);
+    const second = vi.mocked(sessionRepo.selectPage).mock.calls[1];
+    expect(String(second[2])).toContain('id IN (?)');
   });
 
   it('admin list defaults to conversation-only message match', async () => {
@@ -984,10 +1019,12 @@ describe('SessionService embed source', () => {
       records: [session(31, '排障会话', 'NORMAL', 9, '2026-08-07 10:00:00')],
       total: 1,
     });
+    vi.mocked(messageRepo.selectSessionIdsByContentLike).mockResolvedValue([31]);
     await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null, null, null, { range: 'ALL' });
-    const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
-    expect(String(call[2])).toContain("m.role IN ('USER', 'ASSISTANT')");
-    // 片段查询与召回同口径（含时间窗参数），否则会出现「命中片段取自窗口外消息」
+    // 召回与片段都只认对话双方
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      'P单', 'CONVERSATION', null, null, expect.any(Number),
+    );
     expect(messageRepo.selectFirstMatchingMessages).toHaveBeenCalledWith([31], 'P单', 'CONVERSATION', null, null);
   });
 
@@ -997,10 +1034,11 @@ describe('SessionService embed source', () => {
       records: [session(31, '排障会话', 'NORMAL', 9, '2026-08-07 10:00:00')],
       total: 1,
     });
+    vi.mocked(messageRepo.selectSessionIdsByContentLike).mockResolvedValue([31]);
     await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null, 'all', null, { range: 'ALL' });
-    const call = vi.mocked(sessionRepo.selectPage).mock.calls[0];
-    expect(String(call[2])).not.toContain('m.role IN');
-    expect(String(call[2])).toContain('EXISTS (SELECT 1 FROM message m');
+    expect(messageRepo.selectSessionIdsByContentLike).toHaveBeenCalledWith(
+      'P单', 'ALL', null, null, expect.any(Number),
+    );
     expect(messageRepo.selectFirstMatchingMessages).toHaveBeenCalledWith([31], 'P单', 'ALL', null, null);
   });
 

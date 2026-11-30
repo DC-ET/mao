@@ -153,6 +153,20 @@ describe('MessageRepository', () => {
     expect(oneSided[1]).toEqual(['2026-11-07 00:00:00', 3, 'k']);
   });
 
+  it('selectSessionIdsByContentLike scans the window once and returns distinct session ids', async () => {
+    const db = mockDb(null, [{ sessionId: 31 }, { sessionId: 32 }]);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectSessionIdsByContentLike('登录', 'CONVERSATION', '2026-10-31 00:00:00', '2026-11-07 00:00:00', 300))
+      .toEqual([31, 32]);
+    const [sql, params] = db.query.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain('SELECT DISTINCT m.session_id AS sessionId');
+    expect(sql).toContain("m.role IN ('USER', 'ASSISTANT')");
+    expect(sql).toContain('m.created_at >= ?');
+    expect(sql).toContain('m.created_at < ?');
+    expect(sql).toContain('m.content LIKE');
+    expect(params).toEqual(['2026-10-31 00:00:00', '2026-11-07 00:00:00', '登录', 300]);
+  });
+
   it('selectFirstUserStamp takes the earliest non-deleted USER stamp', async () => {
     const db = mockDb({ id: 5, createdAt: '2026-10-12 23:50:11' }, [{ id: 5 }]);
     const repo = new MessageRepository(db as never);

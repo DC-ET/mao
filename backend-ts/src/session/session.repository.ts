@@ -1450,6 +1450,32 @@ export class MessageRepository {
     );
   }
 
+  /**
+   * 管理端关键词召回（单次扫描）：窗口内消息只扫一遍，返回命中会话 id。
+   *
+   * 替代「逐会话 EXISTS 自己的窗口内消息」：后者按 (session_id, deleted) 定位，`created_at`
+   * 只是行内过滤，长会话的窗口外历史也会被读出来（实测 20.7 万行 / 406MB，窗口内只有
+   * 8.8 万行 / 131MB）。改成一次 `created_at` 驱动的扫描后扫描面与时间窗一致。
+   */
+  async selectSessionIdsByContentLike(
+    escapedKeyword: string,
+    scope: MessageSearchScope,
+    createdFrom: string | null,
+    createdToExclusive: string | null,
+    limit: number,
+  ): Promise<number[]> {
+    const filter = contentMatchWhere(scope, createdFrom, createdToExclusive);
+    const rows = await this.db.query<{ sessionId: number }>(
+      `SELECT DISTINCT m.session_id AS sessionId
+       FROM message m
+       WHERE ${filter.whereSql}
+         AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
+       LIMIT ?`,
+      [...filter.params, escapedKeyword, limit],
+    );
+    return rows.map((row) => num(row.sessionId));
+  }
+
   async selectRoundStartForMessage(sessionId: number, messageId: number): Promise<number | null> {
     const row = await this.db.queryOne<{ id: number | null }>(
       `SELECT MAX(id) AS id FROM \`message\`
@@ -1540,6 +1566,25 @@ export class MessageRepository {
     );
     return rows.map(normalizeHitRow);
   }
+}
+
+/** 管理端关键词召回的消息过滤条件：软删 + 角色口径 + 创建时间窗（窗口可单边/不限）。 */
+function contentMatchWhere(
+  scope: MessageSearchScope,
+  createdFrom: string | null,
+  createdToExclusive: string | null,
+): { whereSql: string; params: unknown[] } {
+  let whereSql = `m.deleted = 0${messageRoleClause(scope)}`;
+  const params: unknown[] = [];
+  if (createdFrom != null) {
+    whereSql += ' AND m.created_at >= ?';
+    params.push(createdFrom);
+  }
+  if (createdToExclusive != null) {
+    whereSql += ' AND m.created_at < ?';
+    params.push(createdToExclusive);
+  }
+  return { whereSql, params };
 }
 
 function normalizeHitRow(row: MessageSearchHitRow): MessageSearchHitRow {

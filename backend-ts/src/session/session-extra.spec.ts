@@ -55,6 +55,7 @@ function makeService() {
     selectToolMessagesByCallIds: vi.fn(async () => []),
     selectMessagesForSearch: vi.fn(async () => []),
     selectHitMessages: vi.fn(async () => [{ messageId: 1, sessionId: 11, role: 'USER', content: 'hello world keyword', createdAt: null, score: 1 }]),
+    selectSessionIdsByContentLike: vi.fn(async () => []),
     selectFirstMatchingMessages: vi.fn(async () => []),
     selectLastUserMessage: vi.fn(async () => null),
     selectFirstUserStamp: vi.fn(async () => null),
