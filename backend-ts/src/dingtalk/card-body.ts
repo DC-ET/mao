@@ -1,4 +1,4 @@
-import { clipByCodePoints } from '../common/utf8.js';
+import { CARD_BODY_MAX, clipCardText } from '../common/card-text.js';
 
 const TITLES = {
   running: '正在处理',
@@ -6,9 +6,6 @@ const TITLES = {
   failed: '处理失败',
   cancelled: '任务已取消',
 } as const;
-
-/** 卡片正文上限，与飞书进度卡正文（CARD_TEXT_MAX）同为 6000。状态行、回复、工具列表共用这一段。 */
-const BODY_MAX = 6000;
 
 /** 点踩按钮文案（飞书 FEISHU_DISLIKE_BUTTON 同款文案）：idle 为初始，disliked 为已点踩翻转态。 */
 export const DINGTALK_DISLIKE_LABELS = {
@@ -56,8 +53,8 @@ export function progressCardParams(input: {
   if (tools.length > 0) sections.push(`**本轮工具**\n${tools.map((tool) => `- ${tool}`).join('\n')}`);
   return {
     title: TITLES[input.status],
-    // 按码点截断，防代理对被切出孤立代理（同 feishu 侧口径）
-    body: clipByCodePoints(sections.join('\n\n'), BODY_MAX),
+    // 按段落/行边界截断（不切断半行），超限时附「正文过长」提示；与飞书进度卡同口径。
+    body: clipCardText(sections.join('\n\n'), CARD_BODY_MAX),
     status: input.status,
     // 按钮可见性用 boolean 变量：钉钉卡片平台只把「boolean 变量 + isTrue/isFalse」
     // 渲染成可用的 @data{...} 条件，字符串 isEqual 比较导入后会被抹成空条件

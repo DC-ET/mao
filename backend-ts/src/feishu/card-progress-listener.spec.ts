@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CARD_TRUNCATE_NOTICE } from '../common/card-text.js';
 import { FeishuCardProgressListener, countCompletedAgentRounds } from './card-progress-listener.js';
 
 describe('FeishuCardProgressListener', () => {
@@ -576,6 +577,48 @@ describe('FeishuCardProgressListener 在途工具耗时', () => {
     advanceClock(3000);
     await vi.advanceTimersByTimeAsync(20);
     expect(updates[updates.length - 1].tools).toEqual(['shell：`pwd`（执行中 · 3 秒）']);
+  });
+
+  it('终态正文超过卡片上限时按边界截断并附「正文过长」提示', async () => {
+    // 回归 2026-11-30 线上巡检报告：9336 字报告被硬切在 goods-hulk 表格行中间且无提示。
+    const updates: string[] = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (_status, _round, content) => { updates.push(content); },
+    });
+    const rows = Array.from({ length: 400 }, (_, i) => `| 应用${i} | 85,286 | 0.013% |`);
+    const report = `# 巡检报告\n\n## 一、结论\n\n${'结论内容 '.repeat(200)}\n\n## 四、晚高峰\n\n${rows.join('\n')}`;
+
+    await listener.complete(report);
+
+    const content = updates[updates.length - 1];
+    const body = content.slice(0, content.length - CARD_TRUNCATE_NOTICE.length);
+    expect(content.length).toBeLessThanOrEqual(6000);
+    expect(content.endsWith(CARD_TRUNCATE_NOTICE)).toBe(true);
+    // 切在完整表格行上，不再从行中间劈开。
+    expect(body.split('\n').pop()).toMatch(/^\| 应用\d+ \| 85,286 \| 0\.013% \|$/);
+    expect(content).toContain('## 四、晚高峰');
+  });
+
+  it('流式正文超上限后冻结，下一轮重新累积', async () => {
+    const updates: string[] = [];
+    const listener = new FeishuCardProgressListener({
+      update: async (_status, _round, content) => { updates.push(content); },
+    });
+    listener.onRoundStart(1);
+    listener.onContentDelta('甲'.repeat(6100));
+    listener.onRoundEnd(1);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    const frozen = updates[updates.length - 1];
+    expect(frozen.length).toBeLessThanOrEqual(6000);
+    expect(frozen.endsWith(CARD_TRUNCATE_NOTICE)).toBe(true);
+
+    listener.onRoundStart(2);
+    listener.onContentDelta('乙'.repeat(100));
+    listener.onRoundEnd(2);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(updates[updates.length - 1]).toBe('乙'.repeat(100));
   });
 });
 

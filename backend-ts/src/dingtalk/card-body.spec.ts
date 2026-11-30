@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CARD_TRUNCATE_NOTICE } from '../common/card-text.js';
 import { cardCallbackResponse, formatDingtalkDuration, progressCardParams, queueCardParams } from './card-body.js';
 
 describe('progressCardParams', () => {
@@ -32,13 +33,14 @@ describe('progressCardParams', () => {
     expect(params.body).toBe('**状态：正在处理**');
   });
 
-  it('正文超过 6000 字时截断，与飞书进度卡正文上限一致', () => {
+  it('正文超过 6000 字时截断，并明确提示完整内容去会话详情看', () => {
     const params = progressCardParams({
       status: 'completed', round: 1, detail: 'x'.repeat(8000), sessionId: 1, senderUserid: 'u',
     });
 
-    expect(params.body.length).toBe(6000);
+    expect(params.body.length).toBeLessThanOrEqual(6000);
     expect(params.body.startsWith('**状态：处理完成** · 共 1 轮')).toBe(true);
+    expect(params.body.endsWith(CARD_TRUNCATE_NOTICE)).toBe(true);
   });
 
   it('标题与状态变量随终态切换，供模板控制按钮可见性', () => {
