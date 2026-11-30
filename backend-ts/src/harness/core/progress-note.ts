@@ -11,8 +11,13 @@ import { wrapNotice } from './no-progress-notice.js';
  *
  * 关键不变量：
  * - 播报文本只经 listener 旁路出口展示，不进 context.messages、不进消息表、不进压缩边界判定；
- * - 旁路请求与主请求同源（同 system / tools / messages / promptCacheKey），仅尾部多一条
- *   synthetic user 消息——provider 侧前缀缓存命中共享部分；
+ * - 旁路请求与主请求同源（同 system / tools / messages / promptCacheKey **以及全部生成参数**：
+ *   temperature / reasoning_effort / thinking 一律沿用主请求，不另设），仅 stream 改 false 并在
+ *   尾部多一条 synthetic user 消息——provider 侧前缀缓存命中共享部分。sub2api 类网关的前缀缓存
+ *   按「参数组合 + 前缀」分桶，改任何一个生成参数都会掉出主循环已养热的缓存桶（2026-11-30 实测：
+ *   只改 temperature 的首发请求命中 0，第二次才命中；改 stream 不影响分桶）；
+ * - 每条播报只描述「上一次播报之后」的增量：上次播报文本不进上下文，必须显式放进尾部 prompt，
+ *   否则模型会反复总结整体进度；
  * - 每执行计数（maxPerExecution）只随执行实例销毁重置，不因出现正文而重置（否则间歇性
  *   正文的执行可无上限产出播报）。
  */
@@ -28,6 +33,40 @@ export const PROGRESS_NOTE_PROMPT = [
   '要求：不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
   '不要输出标题、列表、Markdown 标记或任何解释，只输出进展说明本身。',
 ].join('\n');
+
+/** 增量播报的 prompt 上下文（首条播报全部为 null）。 */
+export interface ProgressNotePromptContext {
+  /** 上一次成功播报的文本；缺省 / null / 空白 = 本次执行的第一条播报。 */
+  previousNote?: string | null;
+  /** 上次播报所处的轮次，仅用于给模型定位增量区间。 */
+  previousRound?: number | null;
+  /** 本次播报覆盖的起始轮次（上次播报之后的第一轮）。 */
+  roundFrom?: number | null;
+  /** 本次播报覆盖的结束轮次（触发轮）。 */
+  roundTo?: number | null;
+}
+
+/**
+ * 构建旁路 prompt：首条播报概述当前状态；后续播报只要求**增量**（上次播报之后的新进展）。
+ *
+ * 播报文本不进上下文，模型不知道上次对用户说过什么——不把上次文本与覆盖轮次显式放进尾部，
+ * 模型就会每 15 轮把整体进度重说一遍，长任务里十条播报几乎同义。
+ */
+export function buildProgressNotePrompt(ctx: ProgressNotePromptContext = {}): string {
+  const previous = ctx.previousNote?.trim();
+  if (previous == null || previous === '') return PROGRESS_NOTE_PROMPT;
+  const range = ctx.roundFrom != null && ctx.roundTo != null
+    ? `覆盖范围：第 ${ctx.roundFrom}–${ctx.roundTo} 轮${ctx.previousRound != null ? `（上次播报在第 ${ctx.previousRound} 轮）` : ''}。`
+    : null;
+  return [
+    '请基于以上对话，用 1-2 句话向用户简述**上一次播报之后**的最新进展：正在做什么、刚刚得到什么结果、下一步做什么。',
+    '要求：不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
+    '不要输出标题、列表、Markdown 标记或任何解释，只输出进展说明本身。',
+    '只写新增进展：不要重复已经播报过的内容，也不要从头总结整个任务；最近几轮如果只是重复动作或没有实质进展，就直说当前在做什么、卡在哪里，不要编造新结论。',
+    ...(range == null ? [] : [range]),
+    `上一次播报（已对用户说过，勿复述）：${previous}`,
+  ].join('\n');
+}
 
 export interface ProgressNoteConfig {
   /** 连续静默轮阈值（settings `harness.progressNote.silentRounds`，clamp [3,100]）。 */
@@ -91,22 +130,24 @@ export class ProgressNoteTrigger {
 
 /**
  * 由主请求构建旁路请求：浅拷贝 + 尾部追加一条 synthetic user 消息。
- * system / tools / promptCacheKey 原样保留（tools 留在请求里是为了前缀逐字节一致，缓存友好；
- * 响应若带 tool_calls 由调用方忽略，只取 content）。原 request 与其 messages 不被 mutate。
+ *
+ * 除 `stream` 外**所有字段原样保留**：system / tools / messages / promptCacheKey 决定前缀是否逐字节
+ * 一致，temperature / reasoning / thinking 决定网关的缓存分桶——sub2api 类网关按「参数组合 + 前缀」
+ * 缓存，任何一处另设都会掉出主循环已养热的桶，首条播报按全价输入计费（2026-11-30 实测）。`stream`
+ * 改 false 只为拿完整 usage 并简化解析，实测不参与分桶。原 request 与其 messages 不被 mutate。
  */
-export function buildProgressNoteRequest(request: ChatRequest): ChatRequest {
+export function buildProgressNoteRequest(
+  request: ChatRequest,
+  prompt: string = PROGRESS_NOTE_PROMPT,
+): ChatRequest {
   const messages = [
     ...(request.messages ?? []),
-    { role: 'user', content: wrapNotice(PROGRESS_NOTE_PROMPT) },
+    { role: 'user', content: wrapNotice(prompt) },
   ];
   return {
     ...request,
     messages,
     stream: false,
-    temperature: 0.3,
-    reasoning: { effort: 'none' },
-    thinking: { type: 'disabled' },
-    enableThinking: false,
   };
 }
 

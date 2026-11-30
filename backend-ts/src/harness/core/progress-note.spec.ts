@@ -5,6 +5,7 @@ import {
   PROGRESS_NOTE_PROMPT,
   PROGRESS_NOTE_TIMEOUT_MS,
   ProgressNoteTrigger,
+  buildProgressNotePrompt,
   buildProgressNoteRequest,
   cleanProgressNote,
 } from './progress-note.js';
@@ -130,19 +131,61 @@ describe('progress-note', () => {
       expect(side.messages!.slice(0, 4)).toEqual(request.messages);
     });
 
-    it('旁路请求关流式、关思考、降温', () => {
-      const side = buildProgressNoteRequest(baseRequest());
+    it('旁路请求只关流式，生成参数与主请求完全一致（缓存同桶）', () => {
+      const request = {
+        ...baseRequest(),
+        reasoning: { effort: 'max' as const },
+        thinking: { type: 'enabled' },
+        enableThinking: true,
+      };
+      const side = buildProgressNoteRequest(request);
       expect(side.stream).toBe(false);
-      expect(side.temperature).toBe(0.3);
-      expect(side.reasoning).toEqual({ effort: 'none' });
-      expect(side.thinking).toEqual({ type: 'disabled' });
-      expect(side.enableThinking).toBe(false);
+      // 参数是网关缓存分桶的一部分：任何另设都会掉出主请求已养热的桶
+      expect(side.temperature).toBe(request.temperature);
+      expect(side.reasoning).toEqual({ effort: 'max' });
+      expect(side.thinking).toEqual({ type: 'enabled' });
+      expect(side.enableThinking).toBe(true);
+    });
+
+    it('可传入自定义尾部 prompt（增量播报）', () => {
+      const side = buildProgressNoteRequest(baseRequest(), '只说明第 3-5 轮的新进展');
+      const last = side.messages![side.messages!.length - 1];
+      expect(String(last.content)).toContain('只说明第 3-5 轮的新进展');
+      expect(String(last.content)).toContain('<system-notice>');
     });
 
     it('超时与长度上限是代码级常量', () => {
       expect(PROGRESS_NOTE_TIMEOUT_MS).toBe(45_000);
       expect(PROGRESS_NOTE_MAX_CHARS).toBe(120);
       expect(PROGRESS_NOTE_PROMPT).toContain('不超过 80 字');
+    });
+  });
+
+  describe('buildProgressNotePrompt', () => {
+    it('首条播报（无上次文本）返回整体概述 prompt', () => {
+      expect(buildProgressNotePrompt()).toBe(PROGRESS_NOTE_PROMPT);
+      expect(buildProgressNotePrompt({ previousNote: '   ' })).toBe(PROGRESS_NOTE_PROMPT);
+    });
+
+    it('后续播报只要求增量，并带上上次播报文本与覆盖轮次', () => {
+      const prompt = buildProgressNotePrompt({
+        previousNote: '已把 RM 路由切到 active，正在验证作业列表',
+        previousRound: 15,
+        roundFrom: 16,
+        roundTo: 30,
+      });
+      expect(prompt).toContain('上一次播报之后');
+      expect(prompt).toContain('不要重复已经播报过的内容');
+      expect(prompt).toContain('第 16–30 轮');
+      expect(prompt).toContain('上次播报在第 15 轮');
+      expect(prompt).toContain('已把 RM 路由切到 active，正在验证作业列表');
+      expect(prompt).toContain('不超过 80 字');
+    });
+
+    it('缺轮次区间时仍只要求增量（不编造区间）', () => {
+      const prompt = buildProgressNotePrompt({ previousNote: '正在跑测试' });
+      expect(prompt).toContain('不要重复已经播报过的内容');
+      expect(prompt).not.toContain('覆盖范围');
     });
   });
 

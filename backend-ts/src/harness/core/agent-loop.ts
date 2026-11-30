@@ -209,6 +209,10 @@ export class AgentLoop {
         : null;
       // 在途标志：上一枚播报的 LLM 调用还没回来就不触发下一枚（45s 超时有界，不会永久堵住）。
       let noteInFlight = false;
+      // 上一次成功展示的播报文本与轮次：下一条只描述这之后的增量（null = 本次执行首条）。
+      // 播报文本不进上下文，模型不知道上次对用户说过什么，必须由这里显式回传。
+      let lastNoteText: string | null = null;
+      let lastNoteRound: number | null = null;
 
       while (true) {
         round++;
@@ -659,10 +663,14 @@ export class AgentLoop {
             }
           }
           const noteSnapshot = context.preparedRequest ?? null;
+          // 增量区间：上次成功播报之后的第一轮到本轮。首条播报（lastNoteRound=null）整体概述。
+          const notePreviousText = lastNoteText;
+          const notePreviousRound = lastNoteRound;
+          const noteRoundFrom = lastNoteRound == null ? null : lastNoteRound + 1;
           void (async () => {
             // 快照为 null（本次没有压缩成功）时闭包里现取：前缀更新鲜仍命中缓存。
             const request = noteSnapshot ?? await this.promptEngine.buildRequest(context);
-            await this.progressNoteService!.generate({
+            const text = await this.progressNoteService!.generate({
               sessionId: sessionId ?? null,
               request,
               modelConfig: context.modelConfig!,
@@ -672,7 +680,17 @@ export class AgentLoop {
               cancelFlag: this.getCancelFlag(sessionId) ?? null,
               userId: context.executionUserId ?? context.userId ?? null,
               agentId: context.agentId ?? null,
+              previousNote: notePreviousText,
+              previousRound: notePreviousRound,
+              roundFrom: noteRoundFrom,
+              roundTo: noteRound,
             });
+            // 只在真正展示后推进基线：空结果 / 取消 / 异常都没说给用户听，
+            // 下一条播报仍要覆盖那段进展。
+            if (text != null) {
+              lastNoteText = text;
+              lastNoteRound = noteRound;
+            }
           })()
             // 闭包兜底：generate 内部已全捕获，这里防 buildRequest 抛漏（与 afterStream 同规）。
             .catch((e) => {

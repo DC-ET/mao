@@ -1850,6 +1850,38 @@ describe('AgentLoop', () => {
       expect((second.mock.calls[0][0] as Record<string, unknown>).round).toBe(4);
     });
 
+    it('第二条播报只带上次成功播报的文本与轮次区间（增量口径）', async () => {
+      const generated = ['第 1 条播报', '第 2 条播报', '第 3 条播报'];
+      let call = 0;
+      const generate = vi.fn(async () => generated[call++] ?? '后续进展');
+      promptEngine.buildRequest.mockResolvedValue({ messages: [], stream: true });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(42);
+      toolDispatcher.dispatchInvocation.mockResolvedValue(toolResult('ok'));
+      sessionService.getLastAssistantMessageId = vi.fn(async () => 555) as never;
+      stubSilentToolRounds(5);
+      const loop = makeNoteLoop(generate);
+      const ctx = noteContext(1);
+      ctx.progressNote = { enabled: true, silentRounds: 1, cooldownRounds: 1, maxPerExecution: 3 };
+
+      await loop.execute(ctx, listener(), persistence());
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+      expect(generate.mock.calls.length).toBeGreaterThanOrEqual(2);
+      const first = generate.mock.calls[0][0] as Record<string, unknown>;
+      const second = generate.mock.calls[1][0] as Record<string, unknown>;
+      // 首条：没有上一次播报，整体概述
+      expect(first.previousNote).toBeNull();
+      expect(first.previousRound).toBeNull();
+      expect(first.roundFrom).toBeNull();
+      // 后续：带上上次真正展示的文本，区间从上次播报的下一轮开始
+      expect(second.previousNote).toBe('第 1 条播报');
+      expect(second.previousRound).toBe(first.round);
+      expect(second.roundFrom).toBe((first.round as number) + 1);
+      expect(second.roundTo).toBe(second.round);
+      expect((second.round as number) > (first.round as number)).toBe(true);
+    });
+
     it('条数上限按执行实例重置：下一次执行重新计数', async () => {
       const cfg = () => ({ enabled: true, silentRounds: 1, cooldownRounds: 1, maxPerExecution: 1 });
       // 第一次执行：阈值 / 冷却都是 1，每轮都够；上限 1 挡住后 3 轮

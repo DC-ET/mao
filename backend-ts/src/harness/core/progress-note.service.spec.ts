@@ -37,7 +37,7 @@ function stubListener(): AgentEventListener & { notes: ProgressNote[] } {
 function generate(
   service: ProgressNoteService,
   overrides: Partial<Parameters<ProgressNoteService['generate']>[0]> = {},
-): Promise<void> {
+): Promise<string | null> {
   return service.generate({
     sessionId: 7,
     request: REQUEST,
@@ -106,6 +106,33 @@ describe('progress-note.service', () => {
     expect(sent?.messages).toHaveLength(REQUEST.messages!.length + 1);
     const tail = sent!.messages![sent!.messages!.length - 1];
     expect(String(tail.content)).toContain('当前任务进展');
+  });
+
+  it('增量播报：上次文本与覆盖轮次进入尾部 prompt，成功后回传文本', async () => {
+    let sent: ChatRequest | undefined;
+    const chat = vi.fn(async (req: ChatRequest) => {
+      sent = req;
+      return { choices: [{ message: { content: '刚跑完集成测试，接下来发布' } }] };
+    });
+    const service = new ProgressNoteService(stubAdapter(chat), stubActivity());
+
+    const text = await generate(service, {
+      previousNote: '已完成代码改造',
+      previousRound: 15,
+      roundFrom: 16,
+      roundTo: 30,
+    });
+
+    expect(text).toBe('刚跑完集成测试，接下来发布');
+    const tail = sent!.messages![sent!.messages!.length - 1];
+    const content = String(tail.content);
+    expect(content).toContain('已完成代码改造');
+    expect(content).toContain('第 16–30 轮');
+    expect(content).toContain('不要重复已经播报过的内容');
+    // 生成参数沿用主请求（不再另设 temperature / reasoning / thinking）
+    expect(sent?.temperature).toBeUndefined();
+    expect(sent?.reasoning).toBeUndefined();
+    expect(sent?.thinking).toBeUndefined();
   });
 
   it('清洗后为空：不落库、不通知', async () => {
@@ -192,7 +219,7 @@ describe('progress-note.service', () => {
     const listener = stubListener();
     stubListenerHolder.listener = listener;
 
-    await expect(generate(service)).resolves.toBeUndefined();
+    await expect(generate(service)).resolves.toBeNull();
     expect(listener.notes).toEqual([]);
   });
 
@@ -216,7 +243,7 @@ describe('progress-note.service', () => {
 
     const done = generate(service, { cancelFlag });
     await vi.advanceTimersByTimeAsync(PROGRESS_NOTE_TIMEOUT_MS + 50);
-    await expect(done).resolves.toBeUndefined();
+    await expect(done).resolves.toBeNull();
 
     expect(listener.notes).toEqual([]);
     expect(recordProgressNote).not.toHaveBeenCalled();
