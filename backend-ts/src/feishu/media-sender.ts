@@ -1,4 +1,5 @@
 import type * as Lark from '@larksuiteoapi/node-sdk';
+import { describeFeishuApiError, isFeishuAnchorUnavailable, wrapFeishuApiError } from './feishu-api-error.js';
 
 /** 飞书媒体消息发送目标：私聊为用户身份（union_id/open_id），群聊为 chat_id。 */
 export interface FeishuSendTarget {
@@ -29,7 +30,12 @@ export function feishuSendTargetOf(appId: string, chatId: string): FeishuSendTar
 
 /** 上传图片并作为图片消息发送到目标会话（图片 ≤10MB，支持 PNG/JPEG/GIF/WebP/BMP）。返回飞书 message_id。 */
 export async function sendFeishuImage(client: Lark.Client, target: FeishuSendTarget, image: Buffer): Promise<string | null> {
-  const response = await client.im.v1.image.create({ data: { image_type: 'message', image } });
+  let response: { image_key?: string } | null = null;
+  try {
+    response = await client.im.v1.image.create({ data: { image_type: 'message', image } });
+  } catch (error) {
+    throw wrapFeishuApiError(error, '飞书图片上传失败');
+  }
   const imageKey = response?.image_key;
   if (imageKey == null || imageKey === '') throw new Error('飞书图片上传失败，请检查机器人权限与图片格式');
   return sendFeishuMediaMessage(client, target, 'image', JSON.stringify({ image_key: imageKey }), '图片');
@@ -38,9 +44,14 @@ export async function sendFeishuImage(client: Lark.Client, target: FeishuSendTar
 /** 上传文件并作为文件消息发送到目标会话（文件 ≤30MB）。返回飞书 message_id。 */
 export async function sendFeishuFile(client: Lark.Client, target: FeishuSendTarget, fileName: string, file: Buffer): Promise<string | null> {
   const baseName = fileName.replace(/\\/g, '/').split('/').pop()?.trim() || 'file';
-  const response = await client.im.v1.file.create({
-    data: { file_type: feishuFileTypeOf(baseName), file_name: baseName, file },
-  });
+  let response: { file_key?: string } | null = null;
+  try {
+    response = await client.im.v1.file.create({
+      data: { file_type: feishuFileTypeOf(baseName), file_name: baseName, file },
+    });
+  } catch (error) {
+    throw wrapFeishuApiError(error, '飞书文件上传失败');
+  }
   const fileKey = response?.file_key;
   if (fileKey == null || fileKey === '') throw new Error('飞书文件上传失败，请检查机器人权限与文件大小');
   return sendFeishuMediaMessage(client, target, 'file', JSON.stringify({ file_key: fileKey }), '文件');
@@ -70,20 +81,36 @@ async function sendFeishuMediaMessage(
 ): Promise<string | null> {
   const replyId = target.replyMessageId;
   if (replyId != null && replyId !== '') {
-    const replied = await client.im.v1.message.reply({
-      path: { message_id: replyId },
-      data: { msg_type: msgType, content },
-    });
-    if (Number(replied.code ?? 0) === 0) {
-      return (replied as { data?: { message_id?: string } }).data?.message_id ?? null;
+    try {
+      const replied = await client.im.v1.message.reply({
+        path: { message_id: replyId },
+        data: { msg_type: msgType, content },
+      });
+      if (Number(replied.code ?? 0) === 0) {
+        return (replied as { data?: { message_id?: string } }).data?.message_id ?? null;
+      }
+      // 触发消息被撤回/删除等明确拒绝：降级为普通消息，避免整次发送失败（reply 原因只进日志，create 失败抛 create 的 code/msg）。
+      console.warn(`飞书${label}消息 reply 被拒，降级为普通消息: messageId=${replyId}, code=${replied.code}, msg=${replied.msg}`);
+    } catch (error) {
+      // SDK 对 HTTP 4xx 直接抛 AxiosError：只有「锚点不可回复」（230011 已撤回 / 230002 不在会话）才降级；
+      // 网络超时等未知结果不降级，避免同一份内容重复发送。
+      if (!isFeishuAnchorUnavailable(error)) {
+        throw wrapFeishuApiError(error, `飞书${label}消息回复失败`);
+      }
+      console.warn(
+        `飞书${label}消息 reply 失败（锚点不可回复），降级为普通消息: messageId=${replyId}, ${describeFeishuApiError(error) ?? 'unknown'}`,
+      );
     }
-    // 触发消息被撤回/删除等明确拒绝：降级为普通消息，避免整次发送失败（reply 原因只进日志，create 失败抛 create 的 code/msg）。
-    console.warn(`飞书${label}消息 reply 失败，降级为普通消息: messageId=${replyId}, code=${replied.code}, msg=${replied.msg}`);
   }
-  const response = await client.im.v1.message.create({
-    params: { receive_id_type: target.receiveIdType },
-    data: { receive_id: target.receiveId, msg_type: msgType, content },
-  });
+  let response: { code?: number; msg?: string; data?: { message_id?: string } };
+  try {
+    response = await client.im.v1.message.create({
+      params: { receive_id_type: target.receiveIdType },
+      data: { receive_id: target.receiveId, msg_type: msgType, content },
+    });
+  } catch (error) {
+    throw wrapFeishuApiError(error, `飞书${label}消息发送失败`);
+  }
   if (Number(response.code ?? 0) !== 0) {
     throw new Error(`飞书${label}消息发送失败: code=${response.code ?? 'unknown'}, msg=${response.msg ?? 'no message'}`);
   }

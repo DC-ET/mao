@@ -3,6 +3,7 @@ import { decryptAesGcm } from './crypto/aes-gcm.js';
 import { countCompletedAgentRounds } from './feishu/card-progress-listener.js';
 import type { MysqlFeishuBotRepository } from './feishu/feishu_bot.repository.js';
 import type { FeishuNormalizedMessage } from './feishu/types.js';
+import { describeFeishuApiError, isFeishuAnchorUnavailable, wrapFeishuApiError } from './feishu/feishu-api-error.js';
 import type { SessionService } from './session/session.service.js';
 
 // ========== 飞书客户端 ==========
@@ -61,20 +62,34 @@ export function createFeishuClientHelper(deps: FeishuClientDeps): FeishuClientHe
     const maxReplyLength = Math.max(100, Math.min(10000, replyMaxLength));
     const limited = text.length > maxReplyLength ? `${text.slice(0, maxReplyLength)}…（回复过长已截断）` : text;
     if (event.chatType === 'group' && event.messageId != null) {
-      const response = await client.im.v1.message.reply({
-        path: { message_id: event.messageId },
-        data: { msg_type: 'text', content: JSON.stringify({ text: limited }) },
-      });
-      return (response as { data?: { message_id?: string } }).data?.message_id ?? null;
+      try {
+        const response = await client.im.v1.message.reply({
+          path: { message_id: event.messageId },
+          data: { msg_type: 'text', content: JSON.stringify({ text: limited }) },
+        });
+        return (response as { data?: { message_id?: string } }).data?.message_id ?? null;
+      } catch (error) {
+        // 锚点消息已撤回/机器人已不在该会话：reply 注定失败，降级为普通群消息，避免用户收不到回答。
+        if (!isFeishuAnchorUnavailable(error)) {
+          throw wrapFeishuApiError(error, '飞书文本回复失败');
+        }
+        console.warn(
+          `飞书文本回复失败（锚点不可回复），降级为普通消息: messageId=${event.messageId}, ${describeFeishuApiError(error) ?? 'unknown'}`,
+        );
+      }
     }
     const receiveId = event.chatType === 'group' ? event.chatId : event.senderId;
     const receiveIdType = event.chatType === 'group' ? 'chat_id' : 'open_id';
     if (receiveId == null) return null;
-    const response = await client.im.v1.message.create({
-      params: { receive_id_type: receiveIdType },
-      data: { receive_id: receiveId, msg_type: 'text', content: JSON.stringify({ text: limited }) },
-    });
-    return (response as { data?: { message_id?: string } }).data?.message_id ?? null;
+    try {
+      const response = await client.im.v1.message.create({
+        params: { receive_id_type: receiveIdType },
+        data: { receive_id: receiveId, msg_type: 'text', content: JSON.stringify({ text: limited }) },
+      });
+      return (response as { data?: { message_id?: string } }).data?.message_id ?? null;
+    } catch (error) {
+      throw wrapFeishuApiError(error, '飞书文本消息发送失败');
+    }
   };
 
   return { getFeishuClient, getFeishuChatTitle, sendFeishuText };
