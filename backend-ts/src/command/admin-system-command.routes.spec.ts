@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { handleError } from '../common/http-error.js';
 import { Db } from '../db/db.js';
 import { sqlCall } from '../testing/db-call.js';
+import { fakeDbPool } from '../testing/fake-db-pool.js';
 import { MysqlUserCommandRepository } from './command.repository.js';
 import { registerAdminSystemCommandRoutes } from './admin-system-command.routes.js';
 import type { UserCommand, UserCommandRepository } from './types.js';
@@ -382,7 +383,7 @@ describe('admin system/user command routes', () => {
 
   it('escapesLikeWildcardsInPersonalCommandKeywordAtRepositoryLayer', async () => {
     const query = vi.fn(async () => [[], []]);
-    const db = new Db({ query } as never);
+    const db = new Db(fakeDbPool({ query }));
     const repo = new MysqlUserCommandRepository(db);
     await repo.listPersonalPaged(1, 10, '100%_off');
     // LIKE 通配符 % _ 必须转义，防止关键词注入通配语义

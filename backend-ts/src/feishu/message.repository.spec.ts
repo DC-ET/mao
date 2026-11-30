@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import type mysql from 'mysql2/promise';
 import { Db } from '../db/db.js';
 import { sqlOf } from '../testing/db-call.js';
+import { fakeDbPool } from '../testing/fake-db-pool.js';
 import { MysqlFeishuMessageRepository } from './message.repository.js';
 
 // 只替换驱动层，保留真实 Db 的 snake_case → camelCase 转换契约。
 function setup(rows: Record<string, unknown>[]) {
   const query = vi.fn(async () => [rows, []]);
   const execute = vi.fn(async () => [{ affectedRows: 1 }, []]);
-  const db = new Db({ query, execute } as unknown as mysql.Pool);
+  const db = new Db(fakeDbPool({ query, execute }));
   return { repo: new MysqlFeishuMessageRepository(db), query, execute };
 }
 

@@ -9,7 +9,7 @@ let fulltextStopwordTable: string | null = null;
 export interface DbTimeouts {
   /** 从连接池获取连接的最长等待（ms）：池被占满时快速失败，而不是让请求无限排队。 */
   acquireTimeoutMs: number;
-  /** 单条 SQL 的空闲超时（ms）：DB 不响应时中断并销毁该连接（mysql2 语义）。 */
+  /** 单条 SQL 的空闲超时（ms）：DB 不响应时让调用方失败，并销毁该连接。 */
   queryTimeoutMs: number;
 }
 
@@ -38,14 +38,41 @@ export function fulltextStopwordTableName(): string | null {
   return fulltextStopwordTable;
 }
 
+// 1290 ER_OPTION_PREVENTS_STATEMENT / 1792 ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION / 1836 ER_READ_ONLY_MODE：
+// 与 mysql2 池自身一致，只读实例（主从切换中）的连接直接丢弃。
+const READ_ONLY_ERRNOS = new Set([1290, 1792, 1836]);
+
+/**
+ * 连接是否已不可复用：
+ * - mysql2 的 query timeout（`PROTOCOL_SEQUENCE_TIMEOUT`）只让 promise 失败，命令仍挂在连接上、
+ *   服务端语句仍在跑，还池会让下一个借用者协议错乱；
+ * - 事务控制命令自己计时的 `DbTimeoutError` 同理；
+ * - fatal（断连 / 协议错误）与只读错误。
+ */
+function isConnectionUnusable(error: unknown): boolean {
+  if (error instanceof DbTimeoutError) return true;
+  const e = error as { code?: unknown; fatal?: unknown; errno?: unknown } | null;
+  if (e == null || typeof e !== 'object') return false;
+  return e.code === 'PROTOCOL_SEQUENCE_TIMEOUT'
+    || e.fatal === true
+    || (typeof e.errno === 'number' && READ_ONLY_ERRNOS.has(e.errno));
+}
+
+/** 事务内共享的连接状态：任一语句让连接失效后，后续语句与回滚都不能再排到它后面。 */
+interface TxState {
+  conn: mysql.PoolConnection;
+  unusable: boolean;
+}
+
 export class Db {
   constructor(
     private readonly pool: mysql.Pool,
     private readonly timeouts: DbTimeouts = { acquireTimeoutMs: 0, queryTimeoutMs: 0 },
+    private readonly tx: TxState | null = null,
   ) {}
 
   async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    const [rows] = await this.pool.query(this.queryOptions(sql, params));
+    const [rows] = await this.withConnection((conn) => conn.query(this.queryOptions(sql, params)));
     return toCamelList<T>(rows as unknown as Record<string, unknown>[]);
   }
 
@@ -61,23 +88,20 @@ export class Db {
     sql: string,
     params: unknown[] = [],
   ): Promise<T[]> {
-    const conn = await this.acquireConnection();
-    try {
+    const [rows] = await this.withConnection(async (conn) => {
       await conn.query(this.queryOptions(initSql, initParams));
-      const [rows] = await conn.query(this.queryOptions(sql, params));
-      return toCamelList<T>(rows as unknown as Record<string, unknown>[]);
-    } finally {
-      conn.release();
-    }
+      return conn.query(this.queryOptions(sql, params));
+    });
+    return toCamelList<T>(rows as unknown as Record<string, unknown>[]);
   }
 
   async execute(sql: string, params: unknown[] = []): Promise<mysql.ResultSetHeader> {
-    const [result] = await this.pool.execute(this.queryOptions(sql, params) as never);
+    const [result] = await this.withConnection((conn) => conn.execute(this.queryOptions(sql, params) as never));
     return result as mysql.ResultSetHeader;
   }
 
   /**
-   * 文本协议执行写语句（客户端转义 + `pool.query`）。
+   * 文本协议执行写语句（客户端转义 + `conn.query`）。
    *
    * 给「WHERE 里对 DATETIME 列做等值比较」的 UPDATE / DELETE 用：MySQL 8.0.22 的
    * 预处理语句在这种形态下一旦命中行就报
@@ -86,7 +110,7 @@ export class Db {
    * 报错即此缺陷，详见 scheduled-task.store.ts 的 casNextFire / deleteUnstartedRun。
    */
   async executeText(sql: string, params: unknown[] = []): Promise<mysql.ResultSetHeader> {
-    const [result] = await this.pool.query(this.queryOptions(sql, params));
+    const [result] = await this.withConnection((conn) => conn.query(this.queryOptions(sql, params)));
     return result as mysql.ResultSetHeader;
   }
 
@@ -108,25 +132,43 @@ export class Db {
     await this.execute(sql, [...Object.values(row), id]);
   }
 
+  /**
+   * 事务。begin / commit / rollback 或事务内任一语句超时、断连后，连接直接销毁不还池，
+   * 也不再在仍未结束的命令后面排 ROLLBACK；服务端未完成的事务随断连回滚。
+   * 提交超时 / 断连时提交结果未知（可能已在服务端完成），错误信息会标明。
+   * 已在事务内再调用时复用外层事务。
+   */
   async transaction<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    if (this.tx != null) {
+      return fn(this);
+    }
     const conn = await this.acquireConnection();
-    const tx = new Db(conn as unknown as mysql.Pool, this.timeouts);
-    let connectionLost = false;
+    const state: TxState = { conn, unusable: false };
+    const tx = new Db(this.pool, this.timeouts, state);
     try {
-      await this.withTimeout(conn.beginTransaction(), '开启事务');
+      await this.txControl(state, () => conn.beginTransaction(), '开启事务');
       const result = await fn(tx);
-      await this.withTimeout(conn.commit(), '提交事务');
+      try {
+        await this.txControl(state, () => conn.commit(), '提交事务');
+      } catch (e) {
+        if (state.unusable) {
+          throw new DbTimeoutError(`数据库提交事务失败且结果未知（可能已提交）：${errorMessage(e)}`);
+        }
+        throw e;
+      }
       return result;
     } catch (e) {
-      try {
-        await this.withTimeout(conn.rollback(), '回滚事务');
-      } catch {
-        // 回滚也失败/超时：连接状态未知，丢弃而不是还池
-        connectionLost = true;
+      if (!state.unusable) {
+        try {
+          await this.txControl(state, () => conn.rollback(), '回滚事务');
+        } catch {
+          // 回滚失败：连接状态未知，丢弃而不是还池
+          state.unusable = true;
+        }
       }
       throw e;
     } finally {
-      if (connectionLost) {
+      if (state.unusable) {
         conn.destroy();
       } else {
         conn.release();
@@ -135,7 +177,7 @@ export class Db {
   }
 
   async ping(): Promise<void> {
-    await this.pool.query(this.queryOptions('SELECT 1', []));
+    await this.withConnection((conn) => conn.query(this.queryOptions('SELECT 1', [])));
   }
 
   async close(): Promise<void> {
@@ -148,6 +190,48 @@ export class Db {
       options.timeout = this.timeouts.queryTimeoutMs;
     }
     return options;
+  }
+
+  /**
+   * 借一条连接跑 `run`：成功 / 普通 SQL 错误还池；超时、断连等让连接失效的错误直接销毁。
+   * 不用 `pool.query`：mysql2 池要等命令 `end` 才归还，而超时路径不发 `end`，连接会一直占着池槽。
+   */
+  private async withConnection<R>(run: (conn: mysql.PoolConnection) => Promise<R>): Promise<R> {
+    if (this.tx != null) {
+      const state = this.tx;
+      if (state.unusable) {
+        throw new DbTimeoutError('事务连接已因超时或断连失效，后续语句不再执行');
+      }
+      try {
+        return await run(state.conn);
+      } catch (e) {
+        if (isConnectionUnusable(e)) state.unusable = true;
+        throw e;
+      }
+    }
+    const conn = await this.acquireConnection();
+    let unusable = false;
+    try {
+      return await run(conn);
+    } catch (e) {
+      unusable = isConnectionUnusable(e);
+      throw e;
+    } finally {
+      if (unusable) {
+        conn.destroy();
+      } else {
+        conn.release();
+      }
+    }
+  }
+
+  private async txControl(state: TxState, run: () => Promise<void>, action: string): Promise<void> {
+    try {
+      await this.withTimeout(run(), action);
+    } catch (e) {
+      if (isConnectionUnusable(e)) state.unusable = true;
+      throw e;
+    }
   }
 
   /**
@@ -209,13 +293,18 @@ export class Db {
   }
 }
 
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export function createPool(cfg: AppConfig = loadConfig()): mysql.Pool {
   const jdbc = parseJdbcUrl(cfg.spring.datasource.url);
   const safeDb = jdbc.database.replace(/[^A-Za-z0-9_]/g, '');
   fulltextStopwordTable = safeDb.length > 0 ? `${safeDb}/message_ft_stopword` : null;
   const { maximumPoolSize, minimumIdle, connectionTimeout, idleTimeout } = cfg.spring.datasource.hikari;
-  // 空闲连接回收：mysql2 只有 maxIdle < connectionLimit 时才启动 idleTimeout 回收，
-  // 常驻 minimumIdle 个、其余空闲连接到期释放——顺手清掉 MySQL 重启后残留的死连接。
+  // 空闲连接回收：mysql2 只有 maxIdle < connectionLimit 时才每秒清理一次，条件是「空闲数 > maxIdle」
+  // 或「最老的空闲连接超过 idleTimeout」。后者会把剩下的空闲连接也拆掉，长时间无流量时池可降到 0，
+  // 顺手清掉 MySQL 重启后残留的死连接。maximumPoolSize=1 时 maxIdle=1，不满足条件，不做回收。
   const maxIdle = Math.max(1, Math.min(minimumIdle, maximumPoolSize - 1));
   const pool = mysql.createPool({
     host: jdbc.host,
@@ -229,6 +318,8 @@ export function createPool(cfg: AppConfig = loadConfig()): mysql.Pool {
     idleTimeout,
     queueLimit: 0,
     connectTimeout: connectionTimeout,
+    // 只把首个 keepalive 探测提前到 10s，后续间隔 / 次数仍按系统 TCP 设置；
+    // 卡死的查询靠 query timeout 销毁连接兜底，不依赖 keepalive。
     enableKeepAlive: true,
     keepAliveInitialDelay: 10000,
     dateStrings: true,

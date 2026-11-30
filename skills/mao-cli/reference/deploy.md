@@ -199,7 +199,7 @@ tail -50 /opt/mao/backend-ts/logs/backend-ts-*.log
 
 ### 5. 开机自启
 
-后端进程由 `restart.sh` 拉起（systemd 环境优先使用 `Restart=on-failure` 的独立 transient unit，否则回退 `nohup`），进程异常退出后 3 秒自动重启；蓝绿主动停旧端口时走 `systemctl stop`，不会被重新拉起。安装下面的单元后，开机在 MySQL、Nginx 就绪后按 `active-backend-port` 冷启动；该端口已经健康则跳过，不会触发蓝绿切换。
+后端进程由 `restart.sh` 拉起（systemd 环境优先使用 `Restart=on-failure` 的独立 transient unit，否则回退 `nohup`），进程异常退出后 3 秒自动重启（60 秒内最多 5 次，超过即停在失败状态，需排查后重新部署）；蓝绿主动停旧端口时走 `systemctl stop`，不会被重新拉起，停不掉会让部署失败而不是强杀。每次部署都会先停掉目标端口上的残留实例再按本次构建启动，不复用崩溃后自动拉起的旧进程。安装下面的单元后，开机在 MySQL、Nginx 就绪后按 `active-backend-port` 冷启动；该端口已经健康则跳过，不会触发蓝绿切换。
 
 ```bash
 chmod +x /opt/mao/scripts/mao-backend-boot.sh /opt/mao/scripts/mao-backend-stop.sh

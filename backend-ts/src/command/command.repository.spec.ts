@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Db } from '../db/db.js';
 import { sqlCall } from '../testing/db-call.js';
+import { fakeDbPool } from '../testing/fake-db-pool.js';
 import { MysqlUserCommandRepository } from './command.repository.js';
 
 describe('MysqlUserCommandRepository visibility', () => {
   it('visible query requires an active role overlap and rejects other visibility values', async () => {
     const query = vi.fn(async () => [[], []]);
-    const repo = new MysqlUserCommandRepository(new Db({ query } as never));
+    const repo = new MysqlUserCommandRepository(new Db(fakeDbPool({ query })));
 
     await repo.listVisibleSystemForUser(7);
     const { sql: listSql, values: listParams } = sqlCall(query.mock.calls[0]);
@@ -26,7 +27,7 @@ describe('MysqlUserCommandRepository visibility', () => {
 
   it('role options and grants skip soft-deleted roles', async () => {
     const query = vi.fn(async () => [[], []]);
-    const repo = new MysqlUserCommandRepository(new Db({ query } as never));
+    const repo = new MysqlUserCommandRepository(new Db(fakeDbPool({ query })));
     await repo.listActiveRoles();
     expect(sqlCall(query.mock.calls[0]).sql).toContain('deleted = 0');
     await repo.listActiveRoleGrants([3]);

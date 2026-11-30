@@ -645,8 +645,8 @@ export class SessionRepository {
     orderSql: string,
   ): Promise<{ records: Session[]; total: number }> {
     const offset = (page - 1) * size;
-    // count 与分页查询互不依赖，并行下发：管理端关键词搜索两条都要扫窗口内消息
-    // （实测单条约 1.5s），串行会翻倍耗时；连接池各取一条连接，互不阻塞。
+    // count 与分页查询互不依赖，并行下发；连接池各取一条连接，互不阻塞。
+    // 管理端关键词搜索的消息命中已在 service 层预先解析成会话 id，这里两条都只查会话表。
     const [total, records] = await Promise.all([
       this.count(whereSql, params),
       this.db.query<Session>(

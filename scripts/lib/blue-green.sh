@@ -44,7 +44,7 @@ bg_ensure_runtime_dir() {
 bg_port_in_use() {
   local port="$1"
   if command -v lsof >/dev/null 2>&1; then
-    lsof -ti ":${port}" >/dev/null 2>&1
+    lsof -ti "tcp:${port}" -sTCP:LISTEN >/dev/null 2>&1
     return $?
   fi
   if command -v ss >/dev/null 2>&1; then
@@ -117,6 +117,43 @@ bg_rotate_log() {
   fi
 }
 
+# 进程所属的蓝绿 transient unit（mao-backend-<port>-*.service），不属于则返回 1。
+bg_unit_of_pid() {
+  local pid="$1"
+  local port="$2"
+  [ -r "/proc/${pid}/cgroup" ] || return 1
+  local unit
+  unit="$(grep -o "mao-backend-${port}-[^/]*\.service" "/proc/${pid}/cgroup" 2>/dev/null | head -n 1 || true)"
+  [ -n "$unit" ] || return 1
+  echo "$unit"
+}
+
+# systemctl stop 并确认已停。stop 失败或仍在运行返回 1。
+bg_stop_unit() {
+  local unit="$1"
+  local port="$2"
+  command -v systemctl >/dev/null 2>&1 || return 0
+  local load_state state
+  load_state="$(systemctl show --property=LoadState --value "$unit" 2>/dev/null || true)"
+  if [ -z "$load_state" ] || [ "$load_state" = "not-found" ]; then
+    return 0
+  fi
+  echo "Stopping systemd unit ${unit} (port ${port})..."
+  if ! systemctl stop "$unit"; then
+    echo "ERROR: systemctl stop ${unit} failed" >&2
+    return 1
+  fi
+  state="$(systemctl is-active "$unit" 2>/dev/null || true)"
+  case "$state" in
+    active|activating|deactivating|reloading)
+      echo "ERROR: systemd unit ${unit} still ${state} after stop" >&2
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# 停掉端口上的实例。停不掉返回 1（不吞错），调用方据此让部署失败。
 bg_stop_port() {
   local app_dir="$1"
   local port="$2"
@@ -124,39 +161,48 @@ bg_stop_port() {
   pid_file="$(bg_pid_file_for_port "$app_dir" "$port")"
   unit_file="$(bg_unit_file_for_port "$app_dir" "$port")"
 
-  # 蓝绿单元现为 Restart=on-failure：直接 kill -9 会被 systemd 当成异常退出并
-  # 重新拉起旧实例，所以存在 unit 文件时必须先 systemctl stop。
+  # 蓝绿单元为 Restart=on-failure：kill -9 会被 systemd 当成异常退出并重新拉起旧实例，
+  # 所以属于 unit 的进程只能 systemctl stop；stop 成功之前保留 unit 文件。
   if [ -f "$unit_file" ]; then
-    local unit load_state
+    local unit
     unit="$(tr -d '[:space:]' < "$unit_file")"
-    if [ -n "$unit" ] && command -v systemctl >/dev/null 2>&1; then
-      load_state="$(systemctl show --property=LoadState --value "$unit" 2>/dev/null || true)"
-      if [ -n "$load_state" ] && [ "$load_state" != "not-found" ]; then
-        echo "Stopping systemd unit ${unit} (port ${port})..."
-        systemctl stop "$unit" 2>/dev/null || true
-      fi
+    if [ -n "$unit" ] && ! bg_stop_unit "$unit" "$port"; then
+      return 1
     fi
     rm -f "$unit_file"
   fi
 
+  local pid pid_unit
   if [ -f "$pid_file" ]; then
-    local pid
     pid="$(cat "$pid_file")"
-    if kill -0 "$pid" 2>/dev/null; then
-      echo "Stopping mao-server-ts on port ${port} (PID: ${pid})..."
-      kill "$pid" 2>/dev/null || true
-      sleep 2
-      kill -9 "$pid" 2>/dev/null || true
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      if pid_unit="$(bg_unit_of_pid "$pid" "$port")"; then
+        bg_stop_unit "$pid_unit" "$port" || return 1
+      else
+        echo "Stopping mao-server-ts on port ${port} (PID: ${pid})..."
+        kill "$pid" 2>/dev/null || true
+        sleep 2
+        kill -9 "$pid" 2>/dev/null || true
+      fi
     fi
     rm -f "$pid_file"
   fi
-  if bg_port_in_use "$port"; then
-    if command -v lsof >/dev/null 2>&1; then
-      lsof -ti ":${port}" | xargs kill 2>/dev/null || true
-      sleep 1
-      lsof -ti ":${port}" | xargs kill -9 2>/dev/null || true
-    fi
+  if bg_port_in_use "$port" && command -v lsof >/dev/null 2>&1; then
+    for pid in $(lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null || true); do
+      if pid_unit="$(bg_unit_of_pid "$pid" "$port")"; then
+        bg_stop_unit "$pid_unit" "$port" || return 1
+      else
+        kill "$pid" 2>/dev/null || true
+        sleep 1
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+    done
   fi
+  if bg_port_in_use "$port"; then
+    echo "ERROR: port ${port} is still in use after stop" >&2
+    return 1
+  fi
+  return 0
 }
 
 bg_migrate_legacy_pid() {
@@ -196,8 +242,8 @@ bg_start_port_via_systemd() {
     --property="StandardError=append:${log_file}" \
     --property=Restart=on-failure \
     --property=RestartSec=3 \
-    --property=StartLimitIntervalSec=0 \
-    --property=StartLimitBurst=0 \
+    --property=StartLimitIntervalSec=60 \
+    --property=StartLimitBurst=5 \
     --setenv="PATH=${PATH}" \
     bash -c '
       set -a
@@ -236,32 +282,13 @@ bg_start_port() {
   local pid_file
   pid_file="$(bg_pid_file_for_port "$app_dir" "$port")"
 
-  if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
-    echo "Backend already running on port ${port} (PID: $(cat "$pid_file"))"
-    return 0
-  fi
-
-  # 进程崩溃后 systemd 可能正在自动重启，此时 pid 文件里是旧 PID。等待新
-  # MainPID 出现并复用该实例，避免再起一个 unit 抢同一端口。
-  local unit_file
-  unit_file="$(bg_unit_file_for_port "$app_dir" "$port")"
-  if [ -f "$unit_file" ] && command -v systemctl >/dev/null 2>&1; then
-    local unit unit_state main_pid i
-    unit="$(tr -d '[:space:]' < "$unit_file")"
-    if [ -n "$unit" ]; then
-      for i in $(seq 1 50); do
-        unit_state="$(systemctl is-active "$unit" 2>/dev/null || true)"
-        if [ "$unit_state" != "active" ] && [ "$unit_state" != "activating" ]; then
-          break
-        fi
-        main_pid="$(systemctl show --property MainPID --value "$unit" 2>/dev/null || true)"
-        if [ -n "$main_pid" ] && [ "$main_pid" != "0" ]; then
-          echo "$main_pid" > "$pid_file"
-          echo "Backend already running on port ${port} (PID: ${main_pid}, systemd unit: ${unit})"
-          return 0
-        fi
-        sleep 0.1
-      done
+  # 部署必须跑这次构建的 dist：端口上残留的实例（含 systemd 按 Restart=on-failure
+  # 用旧 dist 自动拉起 / 正在拉起的 unit）一律先停再起，不复用。
+  if [ -f "$pid_file" ] || [ -f "$(bg_unit_file_for_port "$app_dir" "$port")" ] || bg_port_in_use "$port"; then
+    echo "Stopping existing instance on port ${port} before starting this build..."
+    if ! bg_stop_port "$app_dir" "$port"; then
+      echo "ERROR: cannot stop existing instance on port ${port}; abort start" >&2
+      return 1
     fi
   fi
 
@@ -466,14 +493,17 @@ bg_deploy() {
   if bg_port_in_use "$current_port"; then
     echo "Current active port: ${current_port}"
     echo "Deploying new instance on port: ${new_port}"
-    bg_start_port "$app_dir" "$new_port" "$log_dir"
+    if ! bg_start_port "$app_dir" "$new_port" "$log_dir"; then
+      bg_write_deploy_lock "$started_at" "$current_port" "$new_port" "failed"
+      exit 1
+    fi
     if ! bg_wait_healthy "$new_port"; then
-      bg_stop_port "$app_dir" "$new_port"
+      bg_stop_port "$app_dir" "$new_port" || echo "WARN: failed to stop unhealthy instance on ${new_port}" >&2
       bg_write_deploy_lock "$started_at" "$current_port" "$new_port" "failed"
       exit 1
     fi
     bg_switch_nginx_upstream "$new_port" || {
-      bg_stop_port "$app_dir" "$new_port"
+      bg_stop_port "$app_dir" "$new_port" || echo "WARN: failed to stop instance on ${new_port}" >&2
       bg_write_deploy_lock "$started_at" "$current_port" "$new_port" "failed"
       exit 1
     }
@@ -485,11 +515,17 @@ bg_deploy() {
     echo "No backend listening on ${current_port}; starting fresh on ${current_port}"
     if bg_port_in_use "$new_port"; then
       echo "Stopping orphan instance on alternate port ${new_port} (active port ${current_port} was down)"
-      bg_stop_port "$app_dir" "$new_port"
+      if ! bg_stop_port "$app_dir" "$new_port"; then
+        bg_write_deploy_lock "$started_at" "$current_port" "$current_port" "failed"
+        exit 1
+      fi
     fi
-    bg_start_port "$app_dir" "$current_port" "$log_dir"
+    if ! bg_start_port "$app_dir" "$current_port" "$log_dir"; then
+      bg_write_deploy_lock "$started_at" "$current_port" "$current_port" "failed"
+      exit 1
+    fi
     if ! bg_wait_healthy "$current_port"; then
-      bg_stop_port "$app_dir" "$current_port"
+      bg_stop_port "$app_dir" "$current_port" || echo "WARN: failed to stop unhealthy instance on ${current_port}" >&2
       bg_write_deploy_lock "$started_at" "$current_port" "$current_port" "failed"
       exit 1
     fi

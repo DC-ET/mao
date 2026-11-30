@@ -43,6 +43,8 @@
 
 关键词会同时匹配标题、摘要与消息正文。消息正文默认只搜对话双方（`USER`/`ASSISTANT`），命中片段 `matchSnippet` 同口径——工具输出、读到的文件内容、`ls` 文件名不再把会话顶上来；要反查工具输出里的词时加 `--search-scope all`（等同旧口径，含 `TOOL`/`SYSTEM`）。记录带 `sessionType`（`NORMAL`/`SIDE_TASK`/`SUBAGENT`）与 `parentSessionId`：管理后台列表「类型」列三种类型都着标签（边路任务橙色、子代理与主会话蓝色），悬停显示来源说明；`parentSessionId` 非空时指向父会话。
 
+**消息命中有约 60 秒缓存**：同一关键词 + 搜索范围 + 时间窗的「哪些会话的消息命中」结果在后端进程内缓存 60 秒（翻页、重复搜索直接复用），这段时间内新写入的消息不会让新会话出现在结果里，等缓存过期后再搜即可；标题 / 摘要匹配不受缓存影响。命中会话超过 2000 个（多见于 `--range all` 下的高频词）时退回逐会话检索，会明显变慢，并可能触发单条 SQL 超时（默认 30 秒，`MYSQL_QUERY_TIMEOUT_MS`）而报错，此时请缩小时间窗或换更具体的关键词。
+
 ```bash
 mao admin-session list --user-id 1 --execution-mode LOCAL --page 1 --size 20
 mao admin-session list --keyword "登录页面报 500"
