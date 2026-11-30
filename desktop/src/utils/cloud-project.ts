@@ -259,12 +259,21 @@ export function collectCloudProjectKeys(sessions: Session[]): string[] {  const 
  */
 const HTTPS_GIT_URL_RE = /^https:\/\/[^\s/]+(\/[^\s]+)+/
 
+const SSH_REJECTED_MESSAGE = '不支持 SSH 地址，请使用 HTTPS 格式，如 https://git.example.com/xx/xxx.git'
+const SSH_CUSTOM_PORT_MESSAGE = '带非默认端口的 SSH 地址无法转为 HTTPS，请填写 HTTPS 地址'
+
+/** 输入框把常见 SSH 地址改写成 HTTPS 后的说明。 */
+export const SSH_CONVERTED_HINT =
+  '已将 SSH 地址转为 HTTPS。云端克隆使用「设置 → Git 凭证」中的 Access Token。'
+
 /** Returns an error message when invalid, or null when the URL is a valid HTTPS Git address. */
 export function validateHttpsGitUrl(url: string): string | null {
   const trimmed = url.trim()
   if (!trimmed) return 'Git 地址不能为空'
-  if (trimmed.startsWith('git@')) {
-    return '不支持 SSH 地址，请使用 HTTPS 格式，如 https://git.example.com/xx/xxx.git'
+  if (/^ssh:\/\//i.test(trimmed) || trimmed.startsWith('git@')) {
+    const port = trimmed.match(/^ssh:\/\/(?:[^@/\s]+@)?[^:/\s]+:(\d+)(?:\/|$)/i)
+    if (port && port[1] !== '22') return SSH_CUSTOM_PORT_MESSAGE
+    return SSH_REJECTED_MESSAGE
   }
   if (trimmed.startsWith('http://')) {
     return '不支持 HTTP 明文地址，请使用 HTTPS'
@@ -273,6 +282,92 @@ export function validateHttpsGitUrl(url: string): string | null {
     return 'Git URL 格式无效，示例: https://github.com/user/repo.git'
   }
   return null
+}
+
+export interface NormalizeGitCloneInputOptions {
+  /**
+   * 一次粘贴进「无分组、无 .git」的短路径时也转换。
+   * 逐字输入不打开，避免敲到一半就把 `git@host:r` 改写成 HTTPS。
+   */
+  acceptShortPath?: boolean
+}
+
+export interface GitCloneInputNormalization {
+  /** 写回输入框的地址。能对应上的 SSH 已换成 HTTPS。 */
+  url: string
+  /** 本次输入被从 SSH 改写成了 HTTPS。 */
+  convertedFromSsh: boolean
+}
+
+/**
+ * 整理新建任务里粘贴的 Git 地址。
+ * 去掉首尾空白、成对引号和 `git clone` 前缀；`git@host:group/repo.git` 与
+ * `ssh://`（端口缺省或 22）改写成对应的 HTTPS。非 22 端口、SSH 别名主机、
+ * 还没写完的路径保持原样，交给 {@link validateHttpsGitUrl} 提示。
+ */
+export function normalizeGitCloneInput(
+  raw: string,
+  options: NormalizeGitCloneInputOptions = {},
+): GitCloneInputNormalization {
+  const text = stripCloneCommand(raw)
+  const https = sshToHttps(text, options.acceptShortPath === true)
+  if (https && validateHttpsGitUrl(https) === null) {
+    return { url: https, convertedFromSsh: true }
+  }
+  return { url: text, convertedFromSsh: false }
+}
+
+function unquote(value: string): string {
+  const match = value.match(/^(['"])([\s\S]*)\1$/)
+  return match ? match[2].trim() : value
+}
+
+function stripCloneCommand(text: string): string {
+  const trimmed = unquote(text.trim())
+  if (!/^git\s+clone\s+/i.test(trimmed)) return trimmed
+  const rest = trimmed.replace(/^git\s+clone\s+/i, '').trim()
+  const token = rest
+    .split(/\s+/)
+    .map(unquote)
+    .find((part) => /^(git@|ssh:\/\/|https:\/\/|http:\/\/)/i.test(part))
+  return token ?? rest
+}
+
+function isGitHost(host: string): boolean {
+  if (!host || host.length > 253 || host.includes('@')) return false
+  if (host === 'localhost') return true
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(host)
+}
+
+function cleanGitPath(path: string): string {
+  return path.replace(/^\/+/, '').replace(/\/+$/, '')
+}
+
+function pathReady(path: string, acceptShortPath: boolean): boolean {
+  if (!path || path === '.' || path === '..') return false
+  if (path.includes('/') || /\.git$/i.test(path)) return true
+  return acceptShortPath
+}
+
+function sshToHttps(input: string, acceptShortPath: boolean): string | null {
+  const scp = input.match(/^git@([^:\s]+):([^\s]+)$/)
+  if (scp) {
+    const host = scp[1]
+    const path = cleanGitPath(scp[2])
+    if (!isGitHost(host) || !pathReady(path, acceptShortPath)) return null
+    return `https://${host}/${path}`
+  }
+  const ssh = input.match(/^ssh:\/\/(?:([^@/\s]+)@)?([^:/\s]+)(?::(\d+))?\/(.+)$/i)
+  if (!ssh) return null
+  const user = ssh[1]
+  const host = ssh[2]
+  const port = ssh[3]
+  const path = cleanGitPath(ssh[4])
+  if (user?.includes(':')) return null
+  if (port && port !== '22') return null
+  if (!isGitHost(host) || !pathReady(path, acceptShortPath)) return null
+  return `https://${host}/${path}`
 }
 
 export function isHttpsGitUrl(url: string): boolean {

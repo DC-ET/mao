@@ -12,8 +12,10 @@ import {
   isWeixinGroupSession,
   newTaskWorkspaceFromSession,
   newTaskWorkspacePrefill,
+  normalizeGitCloneInput,
   resolveGroupLabel,
   SIGNAL_GROUP_KEY,
+  validateHttpsGitUrl,
   workspaceTailLabel
 } from './cloud-project'
 
@@ -318,5 +320,73 @@ describe('newTaskWorkspaceFromSession（新建态工作区沿用）', () => {
     expect(newTaskWorkspaceFromSession({ executionMode: 'CLOUD', workspace: '/opt/mao-data/workspace/2/projects/mao' })).toBe('')
     expect(newTaskWorkspaceFromSession({ executionMode: 'CLOUD', workspace: '/opt/mao-data/workspace/2/77' })).toBe('')
     expect(newTaskWorkspaceFromSession({ executionMode: 'CLOUD' })).toBe('')
+  })
+})
+
+describe('normalizeGitCloneInput', () => {
+  it('把 scp 形式的 SSH 地址改写成 HTTPS', () => {
+    expect(normalizeGitCloneInput('git@gitee.com:yangjiayi/agent-workbench-mimo.git')).toEqual({
+      url: 'https://gitee.com/yangjiayi/agent-workbench-mimo.git',
+      convertedFromSsh: true,
+    })
+  })
+
+  it('去掉 git clone 前缀、引号和空白后再转换', () => {
+    expect(normalizeGitCloneInput("  git clone 'git@github.com:org/repo.git'  ")).toEqual({
+      url: 'https://github.com/org/repo.git',
+      convertedFromSsh: true,
+    })
+    expect(normalizeGitCloneInput('git clone --depth 1 git@github.com:org/repo.git').url)
+      .toBe('https://github.com/org/repo.git')
+  })
+
+  it('ssh:// 默认端口与 22 端口改写成 HTTPS，用户名不带进地址', () => {
+    expect(normalizeGitCloneInput('ssh://git@gitee.com/yangjiayi/repo.git')).toEqual({
+      url: 'https://gitee.com/yangjiayi/repo.git',
+      convertedFromSsh: true,
+    })
+    expect(normalizeGitCloneInput('ssh://git@gitee.com:22/yangjiayi/repo.git').url)
+      .toBe('https://gitee.com/yangjiayi/repo.git')
+  })
+
+  it('没有分组也没有 .git 的短路径，逐字输入不改写，整段粘贴才改写', () => {
+    expect(normalizeGitCloneInput('git@gitee.com:repo')).toEqual({
+      url: 'git@gitee.com:repo',
+      convertedFromSsh: false,
+    })
+    expect(normalizeGitCloneInput('git@gitee.com:repo', { acceptShortPath: true })).toEqual({
+      url: 'https://gitee.com/repo',
+      convertedFromSsh: true,
+    })
+  })
+
+  it('非 22 端口、SSH 别名和带口令的地址保持原样', () => {
+    expect(normalizeGitCloneInput('ssh://git@git.example.com:2222/org/repo.git')).toEqual({
+      url: 'ssh://git@git.example.com:2222/org/repo.git',
+      convertedFromSsh: false,
+    })
+    expect(normalizeGitCloneInput('git@myserver:org/repo.git').convertedFromSsh).toBe(false)
+    expect(normalizeGitCloneInput('ssh://git:token@github.com/org/repo.git').convertedFromSsh).toBe(false)
+  })
+
+  it('HTTPS 只做清理，不标记成从 SSH 转来', () => {
+    expect(normalizeGitCloneInput(' git clone https://github.com/org/repo.git ')).toEqual({
+      url: 'https://github.com/org/repo.git',
+      convertedFromSsh: false,
+    })
+  })
+
+  it('还没写完的 SSH 地址不改写', () => {
+    expect(normalizeGitCloneInput('git@')).toEqual({ url: 'git@', convertedFromSsh: false })
+    expect(normalizeGitCloneInput('git@gitee.com:')).toEqual({ url: 'git@gitee.com:', convertedFromSsh: false })
+  })
+})
+
+describe('validateHttpsGitUrl', () => {
+  it('SSH 与自定义端口给出可操作的原因', () => {
+    expect(validateHttpsGitUrl('git@gitee.com:org/repo.git')).toContain('不支持 SSH')
+    expect(validateHttpsGitUrl('ssh://git@git.example.com:2222/org/repo.git')).toContain('非默认端口')
+    expect(validateHttpsGitUrl('http://github.com/org/repo.git')).toContain('HTTP')
+    expect(validateHttpsGitUrl('https://github.com/org/repo.git')).toBeNull()
   })
 })

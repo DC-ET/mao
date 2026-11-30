@@ -126,7 +126,7 @@
 import { ref, computed } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { cloudWorkspaceIndicator, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, extractGitRepoSlug, isChannelWorkspacePath, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
 import type { LocalWorkspaceSummary } from '../../stores/session'
 import WorkspaceConfigFields from './WorkspaceConfigFields.vue'
 
@@ -208,7 +208,7 @@ const displayLabel = computed(() => {
 
 const needsAttention = computed(() => {
   if (props.executionMode === 'LOCAL') return !props.workspace
-  if (props.workspaceMode === 'git') return !props.gitCloneUrl
+  if (props.workspaceMode === 'git') return !isHttpsGitUrl(props.gitCloneUrl || '')
   return false
 })
 

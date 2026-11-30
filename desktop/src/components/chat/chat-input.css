@@ -386,7 +386,14 @@
   user-select: none;
 }
 
+/* 包住发送按钮，禁用时悬停仍能读到 title */
+.send-btn-hit {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
 /* Send button */
+
 .send-btn {
   display: flex;
   align-items: center;

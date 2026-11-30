@@ -99,29 +99,33 @@
           <path d="M5 3.3v9.4c0 .65.72 1.04 1.27.69l7.32-4.7a.82.82 0 0 0 0-1.38L6.27 2.61A.82.82 0 0 0 5 3.3z"/>
         </svg>
       </button>
-      <button
-        v-else
-        class="send-btn"
-        :class="{ active: canSend }"
-        :disabled="!canSend"
-        :title="loading ? '加入队列 (Enter)' : '发送 (Enter)'"
-        @click="handleSend()"
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-          <path d="M12 19V5M12 5L5 12M12 5L19 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
+      <!-- 禁用按钮本身收不到悬停，标题放在外层，非法地址时才能看到原因 -->
+      <span v-else class="send-btn-hit" :title="sendButtonTitle">
+        <button
+          class="send-btn"
+          :class="{ active: canSend }"
+          :disabled="!canSend"
+          :title="sendButtonTitle"
+          @click="handleSend()"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 19V5M12 5L5 12M12 5L19 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Plus, WarningFilled, FolderOpened, Cloudy, Loading } from '@element-plus/icons-vue'
 import PermissionLevelSwitcher from './PermissionLevelSwitcher.vue'
 import AgentChip from './AgentChip.vue'
 import WorkspaceChip from './WorkspaceChip.vue'
 import ModelSelector from './ModelSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
+import { validateHttpsGitUrl } from '../../utils/cloud-project'
 
 const props = defineProps<{
   disabled: boolean
@@ -158,6 +162,15 @@ const props = defineProps<{
   handleContinue: () => void
   handleSend: () => void
 }>()
+
+/** Git 地址不合法时，悬停发送按钮直接说明原因（按钮禁用时「发送」没有解释）。 */
+const sendButtonTitle = computed(() => {
+  if (props.isNewTask && props.executionMode === 'CLOUD' && props.workspaceMode === 'git') {
+    const reason = validateHttpsGitUrl(props.gitCloneUrl || '')
+    if (reason) return reason
+  }
+  return props.loading ? '加入队列 (Enter)' : '发送 (Enter)'
+})
 
 const emit = defineEmits<{
   'update:selectedAgentId': [id: string | null]

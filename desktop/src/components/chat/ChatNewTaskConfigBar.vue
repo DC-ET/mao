@@ -101,12 +101,11 @@
           </el-select>
         </template>
         <template v-else-if="workspaceMode === 'git'">
-          <el-input
+          <GitCloneUrlField
             :model-value="gitCloneUrl"
-            placeholder="Git 地址，如 https://git.example.com/xx/xxx.git"
+            placeholder="Git 地址（HTTPS 或 SSH）"
             size="small"
-            clearable
-            class="cloud-project-input"
+            input-class="cloud-project-input"
             @update:model-value="onGitCloneUrlChange"
           />
         </template>
@@ -130,6 +129,7 @@
 import { computed } from 'vue'
 import { Cloudy, Monitor, WarningFilled, FolderOpened } from '@element-plus/icons-vue'
 import AgentSelector from '../task/AgentSelector.vue'
+import GitCloneUrlField from './GitCloneUrlField.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { formatSize } from '../../utils/file-manager'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'

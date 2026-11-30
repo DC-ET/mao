@@ -106,7 +106,7 @@ git --version
 - **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（观看聚合改了 Electron 主进程 / preload）；sidecar 随 skills 同步、仅新会话生效。
 - **降级**：任一端滞后均自动落回「恒采恒推」的旧行为——旧客户端（未声明观看能力）在场时该用户全部会话恒推；旧 sidecar（无 `watch` cap / 无 suspend 分支）恒采；互不破坏。
 
-**Git 说明**：CLOUD 模式通过 HTTPS Git 初始化工作区需要 `git` 命令。仅支持 HTTPS 地址；私有仓库用户在桌面端配置 Git 凭证（完整主机名）。
+**Git 说明**：CLOUD 模式通过 HTTPS Git 初始化工作区需要 `git` 命令。服务端只接受 HTTPS 地址；桌面端输入框会把常见 SSH 地址改写成 HTTPS 再提交。私有仓库用户在桌面端配置 Git 凭证（完整主机名）。
 
 **构建工具链说明**：`python3 make g++` 用于后端安装 `node-pty`（云端终端的 PTY 支持）时编译原生模块，缺失会导致 `npm ci` 失败。
 

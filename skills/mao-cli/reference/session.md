@@ -108,7 +108,7 @@ mao session get --id 12
 | `--model-id` | 否 | 数字 | 模型主键 | → `modelId` |
 | `--workspace-mode` | 条件必填 | 字符串 | `new` \| `existing` \| `git` | CLOUD 必填 → `workspaceMode` |
 | `--cloud-project-key` | 条件必填 | 字符串 | — | `existing` 时必填 → `cloudProjectKey` |
-| `--git-clone-url` | 条件必填 | 字符串 | Git URL | `git` 时必填 → `gitCloneUrl` |
+| `--git-clone-url` | 条件必填 | 字符串 | HTTPS Git URL | `git` 时必填 → `gitCloneUrl`。服务端只接受 HTTPS；桌面端输入框会把常见 SSH 地址改写成 HTTPS，CLI 需直接传 HTTPS |
 | `--git-branch` | 否 | 字符串 | — | Git 分支 → `gitBranch` |
 | `--is-git` | 否 | 布尔 | `true/false` | 是否 Git 仓库 → `isGit` |
 | `--platform` | 否 | 字符串 | — | 客户端平台 → `platform` |
