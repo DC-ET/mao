@@ -329,6 +329,31 @@ describe('定时任务可靠性', () => {
     expect((await store.selectById(1))?.nextFireTime).toBe('2026-10-09 09:00:00');
   });
 
+  it('空串档期脏数据不阻断整批补偿（2026-11-30 启动报错回归）', async () => {
+    const store = new MemoryStore({ ...BASE, nextFireTime: '' });
+    store.tasks.set(2, { ...BASE, id: 2, nextFireTime: '2026-10-07 09:00:00' } as ScheduledTask);
+    const { svc } = serviceFor(store);
+
+    await expect(svc.compensateMissed(new Date('2026-10-09T02:30:00Z'))).resolves.toBeUndefined();
+    expect((await store.selectById(2))?.nextFireTime).toBe('2026-10-09 09:00:00');
+    expect((await store.selectById(1))?.nextFireTime).toBe('');
+  });
+
+  it('单条任务补偿写库失败只跳过该条，其余任务照常推进', async () => {
+    const store = new MemoryStore({ ...BASE, nextFireTime: '2026-10-07 09:00:00' });
+    store.tasks.set(2, { ...BASE, id: 2, nextFireTime: '2026-10-07 09:00:00' } as ScheduledTask);
+    const original = store.casNextFire.bind(store);
+    const spy = vi.spyOn(store, 'casNextFire').mockImplementation(async (id, expected, next, finish) => {
+      if (id === 1) throw new Error("Incorrect datetime value: '' for column 'next_fire_time' at row 1");
+      return original(id, expected, next, finish);
+    });
+    const { svc } = serviceFor(store);
+
+    await expect(svc.compensateMissed(new Date('2026-10-09T02:30:00Z'))).resolves.toBeUndefined();
+    expect((await store.selectById(2))?.nextFireTime).toBe('2026-10-09 09:00:00');
+    expect(spy).toHaveBeenCalled();
+  });
+
   it('SKIP 全部记错过，一次性任务就此完结', async () => {
     const store = new MemoryStore({
       ...BASE, once: 1, missedPolicy: 'SKIP', nextFireTime: '2026-10-09 09:00:00', cronExpression: '0 0 9 * * *',

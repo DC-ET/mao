@@ -1370,38 +1370,50 @@ export class ScheduledTaskService {
     const now = processStartedAt;
     for (const task of tasks) {
       if (task.id == null || task.cronExpression == null || task.nextFireTime == null || task.sessionId == null) continue;
-      let cron: Cron;
-      try {
-        cron = new Cron(normalizeSpringCron(task.cronExpression), { ...CRON_OPTIONS });
-      } catch {
+      // 空串档期（脏数据 / 异常 DATETIME 映射）：直接跳过。旧实现会把 '' 绑进
+      // casNextFire 的 expected 参数，MySQL 报 `Incorrect datetime value: '' for column
+      // 'next_fire_time'` 并让整批补偿中断（2026-11-30 启动报错）。
+      if (typeof task.nextFireTime !== 'string' || task.nextFireTime.trim() === '') {
+        console.warn(`定时任务错过补偿跳过空档期, taskId=${task.id}`);
         continue;
       }
-      const collected = collectMissedPoints(cron, parseShanghaiDateTime(task.nextFireTime), now);
-      if (collected.latest == null) continue;
-      const policy = task.missedPolicy === 'SKIP' ? 'SKIP' : 'RUN_ONCE';
-      const toRecord = policy === 'RUN_ONCE'
-        ? collected.points.filter((point) => point.getTime() !== collected.latest!.getTime())
-        : collected.points;
-      for (const point of toRecord) {
-        await this.store.insertMissedIgnore?.({
-          taskId: task.id,
-          fireTime: formatDateTime(point),
-          sessionId: task.sessionId,
-        });
-      }
-      if (collected.truncated > 0) {
-        console.warn(`定时任务错过点超过保留上限, taskId=${task.id}, truncated=${collected.truncated}`);
-      }
-      const original = task.nextFireTime;
-      if (policy === 'SKIP') {
-        if (task.once === 1) {
-          await this.store.casNextFire(task.id, original, null, { finishedAt: formatDateTime(now) });
-        } else {
-          const next = cron.nextRun(now);
-          await this.store.casNextFire(task.id, original, next ? formatDateTime(next) : null);
+      try {
+        let cron: Cron;
+        try {
+          cron = new Cron(normalizeSpringCron(task.cronExpression), { ...CRON_OPTIONS });
+        } catch {
+          continue;
         }
-      } else {
-        await this.store.casNextFire(task.id, original, formatDateTime(collected.latest));
+        const collected = collectMissedPoints(cron, parseShanghaiDateTime(task.nextFireTime), now);
+        if (collected.latest == null) continue;
+        const policy = task.missedPolicy === 'SKIP' ? 'SKIP' : 'RUN_ONCE';
+        const toRecord = policy === 'RUN_ONCE'
+          ? collected.points.filter((point) => point.getTime() !== collected.latest!.getTime())
+          : collected.points;
+        for (const point of toRecord) {
+          await this.store.insertMissedIgnore?.({
+            taskId: task.id,
+            fireTime: formatDateTime(point),
+            sessionId: task.sessionId,
+          });
+        }
+        if (collected.truncated > 0) {
+          console.warn(`定时任务错过点超过保留上限, taskId=${task.id}, truncated=${collected.truncated}`);
+        }
+        const original = task.nextFireTime;
+        if (policy === 'SKIP') {
+          if (task.once === 1) {
+            await this.store.casNextFire(task.id, original, null, { finishedAt: formatDateTime(now) });
+          } else {
+            const next = cron.nextRun(now);
+            await this.store.casNextFire(task.id, original, next ? formatDateTime(next) : null);
+          }
+        } else {
+          await this.store.casNextFire(task.id, original, formatDateTime(collected.latest));
+        }
+      } catch (e) {
+        // 单条任务失败不得中断整批：其余任务照常补历史记录并推进档期，问题任务留待人工排查。
+        console.warn(`定时任务错过补偿单条失败, taskId=${task.id}, nextFireTime=${JSON.stringify(task.nextFireTime)}`, e);
       }
     }
   }
