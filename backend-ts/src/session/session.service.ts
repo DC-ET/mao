@@ -26,6 +26,7 @@ import {
   type SearchListParams,
 } from './message-search.js';
 import type { ChannelSessionBrief, MessageSearchHitRow, MessageSearchSqlFilter } from './session.repository.js';
+import type { Db } from '../db/db.js';
 
 export { buildSnippet, indexOfIgnoreCase };
 import { collectEntityIds, parseEntityId } from '../common/request.js';
@@ -120,6 +121,8 @@ export class SessionService {
     private readonly deleteSessionApprovalRules?: (sessionId: number) => Promise<void>,
     /** 团队经验库挂载（技术方案 2026-10-24 §3.3）：CLOUD 会话创建时同步 团队经验 符号链接。可选注入。 */
     private readonly experienceMount?: ExperienceMountService | null,
+    /** 与逻辑删同事务写入归档墓碑，避免后续清理失败留下可访问归档。 */
+    private readonly onSessionLogicalDeleted?: (sessionId: number, tx: Db) => Promise<void>,
   ) {}
 
   /** 同一会话的 context token / manifest 写入按调用顺序串行，避免并发 UPDATE 把旧快照写回去。 */
@@ -769,38 +772,26 @@ export class SessionService {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '会话运行中，无法删除');
       }
       await txRepo.logicalDelete(id);
+      await this.onSessionLogicalDeleted?.(id, tx);
     });
+    // 逻辑删已提交：后续清理全部 best-effort，任何一步失败都不能阻断本地敏感文件回收。
+    const cleanup = async (label: string, run: () => unknown | Promise<unknown>): Promise<void> => {
+      try { await run(); } catch (e) { console.error(`Failed to ${label} for session ${id}`, e); }
+    };
     if (this.deleteSessionApprovalRules) {
       // 会话级审批规则物理删（V135）：WAITING_APPROVAL 拒删守卫保证无挂起审批，
       // 规则删除失败不阻断会话删除（残留行不参与匹配——会话已删、sessionId 不复用）
-      try {
-        await this.deleteSessionApprovalRules(id);
-      } catch (e) {
-        console.error(`Failed to delete approval rules for session ${id}`, e);
-      }
+      await cleanup('delete approval rules', () => this.deleteSessionApprovalRules!(id));
     }
-    await this.sessionCompactionService.deleteBySessionId(id);
-    await this.sessionCompactionEventService.deleteBySessionId(id);
-    await this.messageRepo.logicalDeleteBySession(id);
+    await cleanup('delete session compactions', () => this.sessionCompactionService.deleteBySessionId(id));
+    await cleanup('delete session compaction events', () => this.sessionCompactionEventService.deleteBySessionId(id));
+    await cleanup('logically delete session messages', () => this.messageRepo.logicalDeleteBySession(id));
     if (this.onSessionDeleted) {
-      try {
-        await this.onSessionDeleted(id);
-      } catch (e) {
-        console.error(`Failed to clean resources bound to session ${id}`, e);
-      }
+      await cleanup('clean resources bound to session', () => this.onSessionDeleted!(id));
     }
-    // 文件清理失败不影响会话删除本身（记录日志即可）
     if (session != null) {
-      try {
-        this.cleanupRuntimeDir?.(session.userId, id);
-      } catch (e) {
-        console.error(`Failed to clean runtime incoming dir for session ${id}`, e);
-      }
-      try {
-        this.closeSessionTerminals?.(id);
-      } catch (e) {
-        console.error(`Failed to close cloud terminals for session ${id}`, e);
-      }
+      await cleanup('clean runtime incoming dir', () => this.cleanupRuntimeDir?.(session.userId, id));
+      await cleanup('close cloud terminals', () => this.closeSessionTerminals?.(id));
       if (session.workspace != null && session.workspace.trim() !== '') {
         this.deleteRuntimeWorkspaceFiles(session.workspace);
       }

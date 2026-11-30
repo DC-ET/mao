@@ -11,6 +11,8 @@ import type { PermissionService } from './permission/permission.service.js';
 import type { GitCredentialService } from './user/git-credential.service.js';
 import type { EnvVariableService } from './env/env-variable.service.js';
 import type { SessionRepository } from './session/session.repository.js';
+import type { BrowserReplayArchiveRepository } from './browser-replay/browser-replay-archive.repository.js';
+import type { ObjectStorageClient, ObjectStorageConfig, ObjectStorageProvider } from './upload/object-storage.client.js';
 import type { HttpToolService } from './http-tool/http-tool.service.js';
 import type { HttpApiExecutor } from './harness/tool/impl/http-api-executor.js';
 import type { FileService } from './file/file.service.js';
@@ -262,6 +264,13 @@ export interface RouteDeps {
 
   // session
   sessionService: SessionService;
+  browserReplayArchiveRepository: BrowserReplayArchiveRepository;
+  browserReplayObjectStorage: ObjectStorageClient;
+  resolveBrowserReplayStorageConfig: (storage: ObjectStorageProvider, bucket: string) => Promise<ObjectStorageConfig | null>;
+  browserReplayInvalidators?: {
+    invalidateSession?: (sessionId: number) => void;
+    invalidateSessionTimelines?: (sessionId: number) => void;
+  };
   activityService: ActivityService;
   messageQueueService: MessageQueueService;
   agentRepo: MysqlAgentRepository;
@@ -583,7 +592,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     });
     // 浏览器直播回放读取（技术方案 2026-11-22 §4.1）：数据源是会话 runtime 目录（无 DB 表），
     // 归属校验走 sessionService.getSession + userId 比对，与 session.routes 同口径
-    const browserReplayService = new BrowserReplayService(runtimeResolver);
+    const browserReplayService = new BrowserReplayService(runtimeResolver, deps.browserReplayArchiveRepository, deps.browserReplayObjectStorage, deps.resolveBrowserReplayStorageConfig);
     // 跨会话回放列表聚合（技术方案 2026-11-27 §4.3）：扫 runtime manifest + 30s 缓存，零 DB 迁移
     // User/Agent 读出口径的 id 可选，显式映射成 UserRef/AgentRef 并滤掉缺 id 的行：
     // 不用 as never 掩盖，否则元数据 Map 会静默产出 undefined 键（loadUsernames/loadAgentNames）
@@ -592,6 +601,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       replayService: browserReplayService,
       sessionService,
       sessionRepository: sessionRepo,
+      archiveRepository: deps.browserReplayArchiveRepository,
       userLookup: {
         findByIds: async (ids: number[]) => {
           const users = await userRepo.findByIds(ids);
@@ -605,6 +615,10 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
         },
       },
     });
+    if (deps.browserReplayInvalidators != null) {
+      deps.browserReplayInvalidators.invalidateSessionTimelines = (sessionId) => browserReplayService.invalidateSessionTimelines(sessionId);
+      deps.browserReplayInvalidators.invalidateSession = (sessionId) => browserReplayCatalogService.invalidateSession(sessionId);
+    }
     registerBrowserReplayRoutes(api, {
       sessionService,
       replayService: browserReplayService,

@@ -119,6 +119,11 @@
         <el-table-column label="体积" width="100" align="right">
           <template #default="{ row }">{{ formatBytes(row.approxBytes) }}</template>
         </el-table-column>
+        <el-table-column label="存储" width="90">
+          <template #default="{ row }">
+            <el-tag :type="replayStorageTag(row).type" size="small">{{ replayStorageTag(row).label }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="150">
           <template #default="{ row }">
             <el-tag
@@ -164,6 +169,10 @@
           <div class="mobile-card-row">
             <span class="mobile-card-label">Agent</span>
             <span>{{ row.agentName || '-' }}</span>
+          </div>
+          <div class="mobile-card-row">
+            <span class="mobile-card-label">存储</span>
+            <el-tag :type="replayStorageTag(row).type" size="small">{{ replayStorageTag(row).label }}</el-tag>
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">时长</span>
@@ -241,6 +250,7 @@ import {
   replayListParams,
   replaySessionTitle,
   replayStatusTags,
+  replayStorageTag,
   type BrowserReplayFilters
 } from './browserReplayFormat'
 

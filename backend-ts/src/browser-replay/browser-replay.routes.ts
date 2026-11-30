@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { BusinessException } from '../common/business-exception.js';
-import { ErrorCode } from '../common/error-code.js';
-import { requireUserId, sendOk } from '../common/http-error.js';
+import { BrowserReplayArchiveUnavailableError, ErrorCode } from '../common/error-code.js';
+import { requireUserId, sendJson, sendOk } from '../common/http-error.js';
+import { fail } from '../common/result.js';
 import { pathId, pathParam } from '../common/request.js';
 import type { BrowserReplayService } from './browser-replay.service.js';
 import { parseReplayListQuery, type BrowserReplayCatalogService } from './browser-replay-catalog.service.js';
@@ -52,7 +53,15 @@ export function registerBrowserReplayRoutes(app: FastifyInstance, deps: BrowserR
     const userId = requireUserId(request);
     const sessionId = pathId(request, 'sid');
     await requireSessionOwner(userId, sessionId);
-    const timeline = await deps.replayService.timeline(userId, sessionId, pathParam(request, 'liveId'));
+    let timeline: Awaited<ReturnType<BrowserReplayService['timeline']>>;
+    try {
+      timeline = await deps.replayService.timeline(userId, sessionId, pathParam(request, 'liveId'));
+    } catch (error) {
+      if (error instanceof BrowserReplayArchiveUnavailableError) {
+        return sendJson(reply, 503, fail(ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code, error.message));
+      }
+      throw error;
+    }
     if (timeline == null) {
       return reply.status(404).send();
     }
@@ -63,7 +72,15 @@ export function registerBrowserReplayRoutes(app: FastifyInstance, deps: BrowserR
     const userId = requireUserId(request);
     const sessionId = pathId(request, 'sid');
     await requireSessionOwner(userId, sessionId);
-    const buffer = await deps.replayService.frameBuffer(userId, sessionId, pathParam(request, 'liveId'), seqParam(request));
+    let buffer: Awaited<ReturnType<BrowserReplayService['frameBuffer']>>;
+    try {
+      buffer = await deps.replayService.frameBuffer(userId, sessionId, pathParam(request, 'liveId'), seqParam(request));
+    } catch (error) {
+      if (error instanceof BrowserReplayArchiveUnavailableError) {
+        return sendJson(reply, 503, fail(ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code, error.message));
+      }
+      throw error;
+    }
     if (buffer == null) {
       return reply.status(404).send();
     }

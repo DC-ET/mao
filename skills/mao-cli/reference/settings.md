@@ -127,6 +127,24 @@ mao settings test smtp --smtp-host smtp.example.com --smtp-port 465 --smtp-secur
 
 从旧版升级：已配 `oss` 的实例语义不变，但 STS 子账号凭证不再使用——请确认 `oss.accessKeyId/Secret` 主 AK/SK 对 bucket 有 PutObject 权限（「测试连接」即可验证）；`oss.sts.*` 行标记已废弃、无需配置。
 
+## 浏览器回放归档（`browserReplay.archive.*`）
+
+管理后台「系统设置 → 平台与运维 → 浏览器直播」维护，独立于附件上传模式，默认关闭；仅 CLOUD 回放参与归档，LOCAL 不归档。V218 迁移随 TS 启动自动执行，无新增环境变量，保存后下一轮生命周期任务（默认每 10 分钟）生效。
+
+| key | 默认 | 说明 |
+|-----|------|------|
+| `harness.cleanup.browserReplayTtlDays` | 7 | 本地保留天数（0–365）；0=不按天清理本地，也不自动归档 |
+| `browserReplay.archive.enabled` | `false` | 归档总开关；开启后本地 TTL 到期先归档成功再删本地 |
+| `browserReplay.archive.provider` | 空 | `oss` / `cos` / `obs`；复用对应 provider 的 region / AK / SK |
+| `browserReplay.archive.bucket` | 空 | 留空复用 provider bucket；强烈建议独立私有 bucket |
+| `browserReplay.archive.extraRetentionDays` | 90 | 本地到期后额外保留天数（1–365）；总保留 = 本地 TTL + 该值 |
+
+开启时要求 provider、对应 region / AK / SK、有效 bucket（归档 bucket 优先，否则 provider bucket）与额外保留天数完整；允许只配归档 bucket，不强制填写附件 bucket。归档失败保留本地并重试；关闭开关只停止新增归档，已有归档仍可回放到到期或会话删除。只对开启后新到期的录制生效，已被 TTL 删除的场次不可恢复。
+
+**私有性探针**：`POST /v1/system-settings/test/browser-replay-archive`（`settings:write`，CLI 未封装）用表单 overrides 与已存配置的合并结果测试，可测未保存修改。探针在 `browser-replays/.mao-probe` 执行 PUT → 带签名 GET → 匿名 GET（必须非 2xx）→ 签名 DELETE；匿名 GET 任何 2xx 都表示前缀公开可读，必须换私有 bucket 或收紧 policy。保存只校验配置完整性，网络探测不是硬门禁，但开启前应测试通过。
+
+归档桶 / `browser-replays/` 前缀必须私有读；复用附件桶时不能沿用 `uploads/*` 公共读策略。归档含登录态页面（邮箱、后台、令牌等），保留期内管理员可查看；删除会话会同步级联删除本地与归档。完整部署要求与冷归档非实时灾备的边界见 [deploy.md](deploy.md#浏览器回放对象存储归档)、[browser-replay.md](browser-replay.md)。
+
 ## 邮件通知配置（`notify.email.*`，0.0.318 起）
 
 管理后台「系统设置 → 通知与消息 → 邮件（SMTP）」，即时生效（每次发送时实时读取，无需重启）。启用后，用户在桌面「设置 → 消息通知」的推送方式三选一（钉钉 / 飞书 / 邮件）；邮件渠道的收件地址固定取用户个人资料邮箱（保存偏好时从用户表读取并加密留存），用户后续修改邮箱会自动更新收件地址，清空邮箱则停止投递。

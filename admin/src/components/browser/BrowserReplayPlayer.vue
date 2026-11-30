@@ -6,6 +6,15 @@
     <!-- timeline 404：场次已被清理 / 从未录制（后端空 body，按 HTTP 状态判定） -->
     <el-empty v-else-if="state === 'missing'" :description="BROWSER_REPLAY_MISSING_TEXT" :image-size="80" />
 
+    <!-- 有效空 timeline：场次存在但零帧，不能误报为不存在 -->
+    <el-empty v-else-if="state === 'empty'" :description="BROWSER_REPLAY_EMPTY_TEXT" :image-size="80" />
+
+    <!-- 归档对象存储暂不可用：与 404 分开展示并允许重试 -->
+    <div v-else-if="state === 'archiveUnavailable'" class="stage-error">
+      <el-alert type="error" :closable="false" show-icon :title="BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT" />
+      <el-button type="primary" :loading="loading" @click="loadTimeline">重试</el-button>
+    </div>
+
     <!-- 其它失败（网络/500 等）：保留重试 -->
     <div v-else-if="state === 'error'" class="stage-error">
       <el-alert type="error" :closable="false" show-icon title="回放加载失败" description="加载回放数据失败，请重试。" />
@@ -24,7 +33,8 @@
 
       <div class="replay-stage">
         <canvas ref="canvasRef" class="replay-canvas" />
-        <div v-if="frameMissing" class="replay-hint overlay">该帧数据不可用（可能已被清理）</div>
+        <div v-if="frameError" class="replay-hint overlay">{{ frameError }}</div>
+        <div v-else-if="frameMissing" class="replay-hint overlay">该帧数据不可用（可能已被清理）</div>
       </div>
 
       <div class="timeline-wrap">
@@ -114,7 +124,12 @@ import { ArrowLeft, ArrowRight, DArrowLeft, DArrowRight, VideoPause, VideoPlay }
 import type { ReplayFrameMeta, ReplayTimeline } from '@mao/contracts'
 import { api } from '../../api'
 import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
-import { BROWSER_REPLAY_MISSING_TEXT, formatReplayTime } from '../../views/session/browserReplayFormat'
+import {
+  BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT,
+  BROWSER_REPLAY_EMPTY_TEXT,
+  BROWSER_REPLAY_MISSING_TEXT,
+  formatReplayTime,
+} from '../../views/session/browserReplayFormat'
 
 const props = defineProps<{
   sessionId: number
@@ -125,7 +140,7 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
-type PlayerState = 'loading' | 'missing' | 'error' | 'ready'
+type PlayerState = 'loading' | 'missing' | 'empty' | 'archiveUnavailable' | 'error' | 'ready'
 
 const state = ref<PlayerState>('loading')
 const loading = ref(false)
@@ -135,22 +150,33 @@ const frames = computed<ReplayFrameMeta[]>(() => timeline.value?.frames ?? [])
 async function loadTimeline() {
   loading.value = true
   state.value = 'loading'
+  frameError.value = ''
+  frameMissing.value = false
   try {
     const { data } = await api.get<ReplayTimeline>(
       `/admin/browser-replays/${props.sessionId}/${encodeURIComponent(props.liveId)}/timeline`,
       { skipErrorToast: true } // 404（已被清理）是正常分支，不弹错误条
     )
     timeline.value = data ?? null
-    if (!timeline.value || timeline.value.frames.length === 0) {
+    if (!timeline.value) {
       state.value = 'missing'
+      return
+    }
+    if (timeline.value.frames.length === 0) {
+      state.value = 'empty'
       return
     }
     frameCacheClear()
     state.value = 'ready'
     seek(0)
   } catch (e) {
-    if (httpStatusOf(e) === 404) {
+    const status = httpStatusOf(e)
+    if (status === 404) {
       state.value = 'missing'
+      return
+    }
+    if (status === 503) {
+      state.value = 'archiveUnavailable'
       return
     }
     state.value = 'error'
@@ -165,6 +191,7 @@ const playing = ref(false)
 const speed = ref(1)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const frameMissing = ref(false)
+const frameError = ref('')
 
 /** seq → objectURL（拉取成功才缓存，失败不缓存避免瞬时故障被钉死）；卸载时统一 revoke。 */
 const frameCache = new Map<number, string>()
@@ -217,8 +244,15 @@ async function ensureFrame(seq: number): Promise<string | null> {
       const blob = res?.data
       if (!blob || blob.size === 0) return null
       return URL.createObjectURL(blob)
-    } catch {
-      // 404（帧已被清理）与网络故障都不缓存：前者走占位提示，后者下一轮 tick / 预取重试
+    } catch (error) {
+      // 503 是归档暂不可用，不能伪装成“帧已被清理”；预取失败不覆盖当前帧提示。
+      if (seq === frames.value[currentIdx.value]?.seq) {
+        const status = httpStatusOf(error)
+        frameError.value = status === 503
+          ? BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT
+          : status === 404 ? '' : '该帧数据加载失败，请重试'
+      }
+      // 404（帧已被清理）与网络故障都不缓存：下一轮 tick / 预取重试
       return null
     }
   })()
@@ -238,10 +272,11 @@ async function drawAt(idx: number) {
     if (canvasRef.value) ctx?.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
     return
   }
+  frameError.value = ''
   const url = await ensureFrame(frame.seq)
   if (drawTarget !== idx || !canvasRef.value) return
   if (!url) {
-    frameMissing.value = true
+    frameMissing.value = frameError.value === ''
     return
   }
   frameMissing.value = false

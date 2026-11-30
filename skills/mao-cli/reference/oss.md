@@ -74,3 +74,4 @@ mao upload-config get --json
 - 票据有效期固定 10 分钟，一票一对象；实际 PUT 直传不在本 CLI 范围内，本命令只负责取票
 - 对象存储配置 0.0.82 起在管理后台「系统设置 → 文件与存储」维护（凭证 AES 加密、支持探针连通性测试），环境变量仅在升级首次启动时自动导入
 - **发送附件快照的私有前缀 `send-files/` 必须不可公开读**：`send_image` / `send_file` 发送时会把字节 PUT 到该前缀，下载由服务端签短时 GET 代读，云地址不进消息 JSON。若桶策略是整桶 public-read，私有前缀名存实亡——必须把策略改成前缀级（OSS / COS / OBS 的 `GetObject` 放行 `uploads/*`、拒绝 `send-files/*`）。未确认之前，云模式下的发送会整体失败并返回「对象存储不可用 / 写入失败」，不会退回公开 URL
+- **浏览器回放归档前缀 `browser-replays/` 同样必须私有读**：归档复用 provider 凭证，但开关独立于 `upload.storageMode`，不生成 publicUrl，也不走 `oss ticket` 直传。强烈建议使用独立私有 bucket；复用附件桶时必须在既有前缀级策略中额外拒绝 `browser-replays/*` 匿名读，不能只放行 `uploads/*` 而让整桶公开。开启前用 `POST /v1/system-settings/test/browser-replay-archive` 验证 PUT、签名 GET、匿名 GET 非 2xx 与 DELETE，详见 [browser-replay.md](browser-replay.md#归档存储测试settingswrite)

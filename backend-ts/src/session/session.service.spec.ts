@@ -20,7 +20,10 @@ function message(id: number, sessionId: number, content: string | null): Message
   return { id, sessionId, role: 'USER', content };
 }
 
-function makeService() {
+function makeService(options: {
+  cleanupRuntimeDir?: (userId: number, sessionId: number) => void;
+  onSessionDeleted?: (sessionId: number) => Promise<void> | void;
+} = {}) {
   const txDb = {
     insert: vi.fn(async (table: string, data: Record<string, unknown>) => {
       if (table === 'session') return 99;
@@ -123,8 +126,12 @@ function makeService() {
     {} as GitOperationService,
     sessionCompactionService,
     sessionCompactionEventService,
+    undefined,
+    options.cleanupRuntimeDir,
+    undefined,
+    options.onSessionDeleted,
   );
-  return { service, sessionRepo, messageRepo, fileChangeRepo, agentLookup, modelLookup, txDb };
+  return { service, sessionRepo, messageRepo, fileChangeRepo, agentLookup, modelLookup, txDb, sessionCompactionService, sessionCompactionEventService };
 }
 
 describe('SessionService archive', () => {
@@ -418,6 +425,22 @@ describe('SessionService archive', () => {
     // 事务外不再重复逻辑删除（已提前在事务内完成）
     expect(sessionRepo.logicalDelete).not.toHaveBeenCalled();
     expect(messageRepo.logicalDeleteBySession).toHaveBeenCalledWith(11);
+  });
+
+  it('deleteSession 的前置 DB 清理失败仍执行归档钩子与 runtime 清理', async () => {
+    const cleanupRuntimeDir = vi.fn();
+    const onSessionDeleted = vi.fn(async () => undefined);
+    const { service, sessionRepo, messageRepo, txDb, sessionCompactionService, sessionCompactionEventService } = makeService({ cleanupRuntimeDir, onSessionDeleted });
+    vi.mocked(sessionRepo.findById).mockResolvedValue({ id: 11, userId: 7, phase: 'IDLE' });
+    txDb.queryOne.mockImplementation(async (sql: string) => (
+      sql.includes('FROM `session`') ? { id: 11, userId: 7, phase: 'IDLE' } : null
+    ));
+    vi.mocked(sessionCompactionService.deleteBySessionId).mockRejectedValue(new Error('compaction down'));
+    await service.deleteSession(11);
+    expect(sessionCompactionEventService.deleteBySessionId).toHaveBeenCalledWith(11);
+    expect(messageRepo.logicalDeleteBySession).toHaveBeenCalledWith(11);
+    expect(onSessionDeleted).toHaveBeenCalledWith(11);
+    expect(cleanupRuntimeDir).toHaveBeenCalledWith(7, 11);
   });
 
   it('rejectsEditMessageFromOtherSession', async () => {

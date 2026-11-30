@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { BusinessException } from '../common/business-exception.js';
-import { ErrorCode } from '../common/error-code.js';
-import { requireRequestPermission, sendOk } from '../common/http-error.js';
+import { BrowserReplayArchiveUnavailableError, ErrorCode } from '../common/error-code.js';
+import { requireRequestPermission, sendJson, sendOk } from '../common/http-error.js';
+import { fail } from '../common/result.js';
 import { pathId, pathParam } from '../common/request.js';
 import type { SessionService } from '../session/session.service.js';
 import type { BrowserReplayService } from './browser-replay.service.js';
@@ -54,7 +55,15 @@ export function registerBrowserReplayAdminRoutes(app: FastifyInstance, deps: Bro
     const sessionId = pathId(request, 'sessionId');
     const liveId = pathParam(request, 'liveId');
     const session = await requireCloudSession(sessionId);
-    const timeline = await deps.replayService.timeline(session.userId, sessionId, liveId);
+    let timeline: Awaited<ReturnType<BrowserReplayService['timeline']>>;
+    try {
+      timeline = await deps.replayService.timeline(session.userId, sessionId, liveId);
+    } catch (error) {
+      if (error instanceof BrowserReplayArchiveUnavailableError) {
+        return sendJson(reply, 503, fail(ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code, error.message));
+      }
+      throw error;
+    }
     if (timeline == null) {
       return reply.status(404).send();
     }
@@ -67,7 +76,15 @@ export function registerBrowserReplayAdminRoutes(app: FastifyInstance, deps: Bro
     const liveId = pathParam(request, 'liveId');
     const seq = seqParam(pathParam(request, 'seq'));
     const session = await requireCloudSession(sessionId);
-    const buffer = await deps.replayService.frameBuffer(session.userId, sessionId, liveId, seq);
+    let buffer: Awaited<ReturnType<BrowserReplayService['frameBuffer']>>;
+    try {
+      buffer = await deps.replayService.frameBuffer(session.userId, sessionId, liveId, seq);
+    } catch (error) {
+      if (error instanceof BrowserReplayArchiveUnavailableError) {
+        return sendJson(reply, 503, fail(ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code, error.message));
+      }
+      throw error;
+    }
     if (buffer == null) {
       return reply.status(404).send();
     }

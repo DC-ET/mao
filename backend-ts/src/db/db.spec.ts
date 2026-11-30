@@ -311,6 +311,25 @@ describe('createPool resilience options', () => {
 
     await pool.end();
   });
+
+  it('wraps callback connections before running session stopword setup', async () => {
+    const cfg = {
+      spring: { datasource: {
+        url: 'jdbc:mysql://127.0.0.1:3306/mao_e2e', username: 'u', password: 'p', queryTimeout: 30000,
+        hikari: { maximumPoolSize: 2, minimumIdle: 1, connectionTimeout: 10000, idleTimeout: 300000, maxLifetime: 600000 },
+      } },
+    } as unknown as AppConfig;
+    const pool = createPool(cfg);
+    const query = vi.fn(async () => []);
+    const promise = vi.fn(() => ({ query }));
+    const callbackQuery = vi.fn(() => { throw new Error('must not use callback query'); });
+    pool.emit('connection', { on: vi.fn(), query: callbackQuery, promise } as never);
+    await Promise.resolve();
+    expect(promise).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith('SET SESSION innodb_ft_user_stopword_table = ?', ['mao_e2e/message_ft_stopword']);
+    expect(callbackQuery).not.toHaveBeenCalled();
+    await pool.end();
+  });
 });
 
 // 真 mysql2 + 真 MySQL：只跑 SELECT SLEEP / CONNECTION_ID，不建库不写数据。

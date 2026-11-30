@@ -32,6 +32,9 @@ export interface ReplayManifest {
   truncated: boolean;
 }
 
+/** 回放读取来源：local=本地热数据；archive=本地已无、由后端从对象存储代读。 */
+export type BrowserReplayStorage = 'local' | 'archive';
+
 /** 场次列表项（manifest 的回放相关子集）。 */
 export interface ReplaySummary {
   liveId: string;
@@ -41,12 +44,18 @@ export interface ReplaySummary {
   durationMs: number | null;
   approxBytes: number;
   truncated: boolean;
+  /** 新端始终返回；local=本地读取，archive=本地已无、从对象存储代读。 */
+  storage?: BrowserReplayStorage;
+  /** true=对象存储已有完整副本；本地仍可在时与 storage='local' 同时出现。 */
+  archived?: boolean;
 }
 
 /** GET .../replays/:liveId/timeline 返回体：manifest + 全量帧索引（1fps × 2h 上限，内存安全）。 */
 export interface ReplayTimeline {
   manifest: ReplayManifest;
   frames: ReplayFrameMeta[];
+  /** 新端始终返回；有效空 timeline 仍是本对象，不代表场次不存在。 */
+  storage?: BrowserReplayStorage;
 }
 
 /**
@@ -73,6 +82,10 @@ export interface BrowserReplayListItem {
   truncated: boolean;
   /** manifest.urls[0] ?? ''。 */
   pageUrl: string;
+  /** 新端始终返回；archive 表示本地已无、播放走对象存储。 */
+  storage?: BrowserReplayStorage;
+  /** true=对象存储已有完整副本；本地仍可在时与 storage='local' 同时出现。 */
+  archived?: boolean;
 }
 
 export interface BrowserReplayListResult {

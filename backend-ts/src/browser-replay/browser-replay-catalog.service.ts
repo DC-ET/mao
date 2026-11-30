@@ -12,6 +12,10 @@ import type { SessionRepository } from '../session/session.repository.js';
 import type { AgentRef, Session, UserRef } from '../session/types.js';
 import { LIVE_ID_PATTERN, parseReplayManifest } from './browser-replay.service.js';
 import type { BrowserReplayService } from './browser-replay.service.js';
+import type {
+  BrowserReplayArchiveListRow,
+  BrowserReplayArchiveRepository,
+} from './browser-replay-archive.repository.js';
 
 /**
  * 浏览器回放跨会话列表聚合（技术方案 2026-11-27 §4.3）：runtime 目录即数据源，零 DB 索引表。
@@ -23,6 +27,8 @@ import type { BrowserReplayService } from './browser-replay.service.js';
 const SCAN_CONCURRENCY = 32;
 /** 单次请求 manifest 读取硬上限：超限返回候选截断标记，不拖死接口。 */
 const MANIFEST_READ_CAP = 2000;
+/** 归档索引查询独立上限；与本地 manifest 预算分开计数。 */
+const ARCHIVE_QUERY_CAP = 2000;
 /** 管理端候选会话上限（DB 侧 LIMIT）。 */
 const ADMIN_CANDIDATE_CAP = 5000;
 /** 结果缓存：30s TTL，LRU 上限 50 条（key 含作用域/筛选/分页）。 */
@@ -48,6 +54,8 @@ export interface BrowserReplayCatalogDeps {
   sessionRepository: Pick<SessionRepository, 'selectReplayCandidateSessions'>;
   userLookup?: { findByIds(ids: number[]): Promise<UserRef[]> };
   agentLookup?: { findByIds(ids: number[]): Promise<AgentRef[]> };
+  /** 归档索引读取；缺省时保持纯本地扫描（旧装配 / 测试）。 */
+  archiveRepository?: Pick<BrowserReplayArchiveRepository, 'listForUserPage' | 'listForAdminPage'>;
   /** 单次请求 manifest 读取硬上限（默认 2000；测试可调小）。 */
   manifestReadCap?: number;
 }
@@ -61,6 +69,8 @@ interface ScannedLive {
   userId: number;
   sessionId: number;
   manifest: ReplayManifest;
+  storage: 'local' | 'archive';
+  archived: boolean;
 }
 
 /** 读取列表 query（owner / admin 同一口径）：range/dateFrom/dateTo 走 resolveActivityWindow 解析。 */
@@ -90,7 +100,11 @@ export function parseReplayListQuery(
 }
 
 export class BrowserReplayCatalogService {
-  private readonly cache = new Map<string, { result: BrowserReplayListResult; expiresAt: number }>();
+  private readonly cache = new Map<string, {
+    result: BrowserReplayListResult;
+    expiresAt: number;
+    sessionIds: Set<number>;
+  }>();
   private readonly manifestReadCap: number;
 
   constructor(private readonly deps: BrowserReplayCatalogDeps) {
@@ -131,12 +145,19 @@ export class BrowserReplayCatalogService {
       const cached = this.cacheGet(cacheKey);
       if (cached != null) return cached;
     }
-    const result = await this.scanAndBuild(scope, scopeUserId, filters, page, size);
+    const built = await this.scanAndBuild(scope, scopeUserId, filters, page, size);
     // refresh 也回写缓存（审计 2026-11-28 问题 37）：「刷新」的语义是重扫并更新缓存，
-    // 此前 refresh 只跳过读取——用户点刷新拿到新数据后，翻页回来 / 别的标签页在 30s
+    // 此前 refresh 只跳过读取——用户点刷新拿到新结果后，翻页回来 / 别的标签页在 30s
     // TTL 内仍吃到旧结果，「刷新」对缓存零影响
-    this.cacheSet(cacheKey, result);
-    return result;
+    this.cacheSet(cacheKey, built.result, built.sessionIds);
+    return built.result;
+  }
+
+  /** 会话删除 / 归档 deleting / 归档到期时精准失效本会话相关的列表缓存。 */
+  invalidateSession(sessionId: number): void {
+    for (const [key, entry] of this.cache) {
+      if (entry.sessionIds.has(sessionId)) this.cache.delete(key);
+    }
   }
 
   private async scanAndBuild(
@@ -145,7 +166,7 @@ export class BrowserReplayCatalogService {
     filters: BrowserReplayListFilters,
     page: number,
     size: number,
-  ): Promise<BrowserReplayListResult> {
+  ): Promise<{ result: BrowserReplayListResult; sessionIds: number[] }> {
     const activityWindow = resolveActivityWindow({
       range: filters.range,
       dateFrom: filters.dateFrom,
@@ -153,9 +174,44 @@ export class BrowserReplayCatalogService {
     });
     const { fromMs, toExclusiveMs } = windowToMs(activityWindow);
 
-    const { candidates, truncatedCandidates } = await this.loadCandidates(scope, scopeUserId, filters, activityWindow);
-    const scanned = await this.scanCandidates(candidates, fromMs, toExclusiveMs);
-    return this.buildResult(scope, scopeUserId, scanned, page, size, truncatedCandidates || scanned.truncated);
+    const [{ candidates, truncatedCandidates }, archivePage] = await Promise.all([
+      this.loadCandidates(scope, scopeUserId, filters, activityWindow),
+      this.loadArchiveRows(scope, scopeUserId, filters, fromMs, toExclusiveMs),
+    ]);
+    const local = await this.scanCandidates(candidates, fromMs, toExclusiveMs);
+    const scanned = {
+      lives: mergeLocalAndArchiveLives(local.lives, archivePage.rows.filter(isReadableArchiveListRow)),
+      truncated: local.truncated || archivePage.truncated,
+    };
+    return this.buildResult(
+      scope,
+      scopeUserId,
+      scanned,
+      page,
+      size,
+      truncatedCandidates || scanned.truncated,
+    );
+  }
+
+  /** 归档查询独立于本地候选会话，保证“本地已删、只剩对象存储”的场次仍能进入统一分页。 */
+  private async loadArchiveRows(
+    scope: 'user' | 'admin',
+    scopeUserId: number | null,
+    filters: BrowserReplayListFilters,
+    fromMs: number | null,
+    toExclusiveMs: number | null,
+  ): Promise<{ rows: BrowserReplayArchiveListRow[]; truncated: boolean }> {
+    if (this.deps.archiveRepository == null) return { rows: [], truncated: false };
+    if (scope === 'user') {
+      return this.deps.archiveRepository.listForUserPage(
+        scopeUserId!,
+        filters,
+        fromMs,
+        toExclusiveMs,
+        ARCHIVE_QUERY_CAP + 1,
+      );
+    }
+    return this.deps.archiveRepository.listForAdminPage(filters, fromMs, toExclusiveMs, ARCHIVE_QUERY_CAP + 1);
   }
 
   /** 候选会话：admin 走 DB（时间窗超集，按活跃度倒序封顶）；owner 直接读本人 runtime 目录。 */
@@ -210,7 +266,7 @@ export class BrowserReplayCatalogService {
         if (index >= candidates.length) return;
         const candidate = candidates[index]!;
         for (const manifest of await this.scanSession(candidate, fromMs, toExclusiveMs, budget)) {
-          lives.push({ ...candidate, manifest });
+          lives.push({ ...candidate, manifest, storage: 'local', archived: false });
         }
       }
     });
@@ -256,7 +312,7 @@ export class BrowserReplayCatalogService {
       } catch {
         continue; // 场次目录损坏/正在写入：按不存在跳过
       }
-      const manifest = parseReplayManifest(raw, name);
+      const manifest = parseReplayManifest(raw, name, candidate.sessionId);
       if (manifest == null) continue;
       // 目录名时间戳只是预过滤，manifest.startedAt 再精确校验一次（liveId 碰撞会顺延 +1ms）
       if (fromMs != null && manifest.startedAt < fromMs) continue;
@@ -274,7 +330,7 @@ export class BrowserReplayCatalogService {
     page: number,
     size: number,
     truncatedCandidates: boolean,
-  ): Promise<BrowserReplayListResult> {
+  ): Promise<{ result: BrowserReplayListResult; sessionIds: number[] }> {
     const safePage = Math.max(1, page);
     const safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
 
@@ -296,8 +352,9 @@ export class BrowserReplayCatalogService {
     const total = keptLives.length;
     const pageLives = keptLives.slice((safePage - 1) * safeSize, safePage * safeSize);
     const base = { total, page: safePage, size: safeSize, ...(truncatedCandidates ? { truncatedCandidates: true } : {}) };
+    const cacheSessionIds = [...new Set(keptLives.map((live) => live.sessionId))];
     if (pageLives.length === 0) {
-      return { records: [], ...base };
+      return { result: { records: [], ...base }, sessionIds: cacheSessionIds };
     }
 
     const agentNames = await this.loadAgentNames(pageLives, sessionById);
@@ -323,9 +380,11 @@ export class BrowserReplayCatalogService {
         approxBytes: live.manifest.approxBytes ?? 0,
         truncated: live.manifest.truncated === true,
         pageUrl: live.manifest.urls?.[0] ?? '',
+        storage: live.storage,
+        archived: live.archived,
       };
     });
-    return { records, ...base };
+    return { result: { records, ...base }, sessionIds: cacheSessionIds };
   }
 
   private async loadAgentNames(
@@ -365,14 +424,62 @@ export class BrowserReplayCatalogService {
     return hit.result;
   }
 
-  private cacheSet(key: string, result: BrowserReplayListResult): void {
-    this.cache.set(key, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+  private cacheSet(key: string, result: BrowserReplayListResult, sessionIds: number[]): void {
+    this.cache.set(key, { result, expiresAt: Date.now() + CACHE_TTL_MS, sessionIds: new Set(sessionIds) });
     while (this.cache.size > CACHE_MAX_ENTRIES) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
       this.cache.delete(oldest);
     }
   }
+}
+
+function isReadableArchiveListRow(row: BrowserReplayArchiveListRow): boolean {
+  if (row.status !== 'archived' || row.archiveExpiresAt == null) return false;
+  const expiresAt = row.archiveExpiresAt instanceof Date
+    ? row.archiveExpiresAt.getTime()
+    : new Date(row.archiveExpiresAt).getTime();
+  return Number.isFinite(expiresAt) && expiresAt > Date.now();
+}
+
+/** 本地元数据优先；同键归档副本只补 archived 标记，归档独有场次补 storage='archive'。 */
+function mergeLocalAndArchiveLives(
+  local: ScannedLive[],
+  archives: BrowserReplayArchiveListRow[],
+): ScannedLive[] {
+  const merged = new Map<string, ScannedLive>();
+  for (const live of local) merged.set(`${live.sessionId}:${live.manifest.liveId}`, live);
+  for (const row of archives) {
+    const key = `${row.sessionId}:${row.liveId}`;
+    const existing = merged.get(key);
+    if (existing != null) {
+      existing.archived = true;
+      continue;
+    }
+    merged.set(key, {
+      userId: row.userId,
+      sessionId: row.sessionId,
+      manifest: {
+        version: 1,
+        liveId: row.liveId,
+        sessionId: row.sessionId,
+        startedAt: row.startedAt,
+        endedAt: row.endedAt ?? null,
+        frameCount: row.frameCount ?? 0,
+        durationMs: row.durationMs ?? null,
+        approxBytes: row.approxBytes ?? 0,
+        cliSessions: [],
+        urls: row.pageUrl == null ? [] : [row.pageUrl],
+        truncated: row.truncated === true,
+      },
+      storage: 'archive',
+      archived: true,
+    });
+  }
+  return [...merged.values()].sort((a, b) => {
+    const diff = b.manifest.startedAt - a.manifest.startedAt;
+    return diff !== 0 ? diff : b.manifest.liveId.localeCompare(a.manifest.liveId, undefined, { numeric: true });
+  });
 }
 
 /**

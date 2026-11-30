@@ -95,6 +95,9 @@ export const ErrorCode = {
   /** Agent 上报已是终态（RESOLVED / DISMISSED）或被并发处置（CAS 影响行数不符）。HTTP 200。 */
   AGENT_REPORT_ALREADY_RESOLVED: { code: 3060, message: '该上报已被处置，请刷新后重试' },
 
+  /** 归档对象存储暂不可用；回放路由显式映射 HTTP 503。 */
+  BROWSER_REPLAY_ARCHIVE_UNAVAILABLE: { code: 3061, message: '回放归档暂不可用，请稍后重试' },
+
   INTERNAL_ERROR: { code: 5001, message: '服务内部错误' },
   DATABASE_ERROR: { code: 5002, message: '数据库错误' },
   FILE_UPLOAD_ERROR: { code: 5004, message: '文件上传失败' },
@@ -102,3 +105,13 @@ export const ErrorCode = {
 } as const;
 
 export type ErrorCodeDef = { readonly code: number; readonly message: string };
+
+export class BrowserReplayArchiveUnavailableError extends Error {
+  readonly code = ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code;
+  readonly message = ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.message;
+
+  constructor(cause?: unknown) {
+    super(ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.message, cause == null ? undefined : { cause });
+    this.name = 'BrowserReplayArchiveUnavailableError';
+  }
+}

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { handleError } from '../common/http-error.js';
-import { ErrorCode } from '../common/error-code.js';
+import { BrowserReplayArchiveUnavailableError, ErrorCode } from '../common/error-code.js';
 import { BrowserReplayService } from './browser-replay.service.js';
 import { BrowserReplayCatalogService } from './browser-replay-catalog.service.js';
 import { registerBrowserReplayRoutes } from './browser-replay.routes.js';
@@ -34,17 +34,18 @@ function fakeSessionService() {
   };
 }
 
-async function application(root: string, opts?: { userId?: number }) {
+async function application(root: string, opts?: { userId?: number; replayService?: BrowserReplayService }) {
   const app = Fastify();
   app.setErrorHandler(handleError);
   const sessionService = fakeSessionService();
+  const replayService = opts?.replayService ?? new BrowserReplayService(RuntimeDataResolver.forTest(root, path.join(root, 'home')));
   await app.register(async (api) => {
     api.addHook('preHandler', async (request) => {
       (request as { userId?: number }).userId = opts?.userId ?? OWNER;
     });
     registerBrowserReplayRoutes(api, {
       sessionService: sessionService as never,
-      replayService: new BrowserReplayService(RuntimeDataResolver.forTest(root, path.join(root, 'home'))),
+      replayService,
       catalogService: new BrowserReplayCatalogService({
         runtimeResolver: RuntimeDataResolver.forTest(root, path.join(root, 'home')),
         replayService: new BrowserReplayService(RuntimeDataResolver.forTest(root, path.join(root, 'home'))),
@@ -152,6 +153,24 @@ describe('browser-replay routes（归属校验 + 白名单）', () => {
 
     const missing = await app.inject({ method: 'GET', url: `/v1/sessions/${SESSION_ID}/browser-live/replays/L1000/frames/9` });
     expect(missing.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('归档暂不可用：timeline 与 frame 均显式 HTTP 503 + 3061 信封', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mao-replay-routes-503-'));
+    const replayService = {
+      timeline: vi.fn(async () => { throw new BrowserReplayArchiveUnavailableError(); }),
+      frameBuffer: vi.fn(async () => { throw new BrowserReplayArchiveUnavailableError(); }),
+    } as unknown as BrowserReplayService;
+    const app = await application(root, { replayService });
+    for (const suffix of ['timeline', 'frames/1']) {
+      const res = await app.inject({ method: 'GET', url: `/v1/sessions/${SESSION_ID}/browser-live/replays/L1000/${suffix}` });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toMatchObject({
+        code: ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.code,
+        message: ErrorCode.BROWSER_REPLAY_ARCHIVE_UNAVAILABLE.message,
+      });
+    }
     await app.close();
   });
 });

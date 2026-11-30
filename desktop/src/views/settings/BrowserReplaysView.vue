@@ -3,7 +3,7 @@
     <div class="page-header">
       <h1 class="page-title">浏览器回放</h1>
       <p class="page-desc">
-        这里汇总你所有会话的浏览器操作录制，点「播放」即可回看整场操作过程。录制内容可能包含登录态页面等敏感信息，请谨慎分享屏幕。
+        这里汇总你所有会话的浏览器操作录制，点「播放」即可回看整场操作过程。录制内容可能包含登录态页面等敏感信息，请谨慎分享屏幕；归档会延长保留期，保留期内管理员可查看，删除会话会同步删除归档。
       </p>
     </div>
 
@@ -117,6 +117,8 @@
                 <span v-if="isReplayRowOngoing(row)" class="badge badge-ongoing">进行中</span>
                 <span v-else-if="row.endedAt == null" class="badge badge-warn">{{ REPLAY_BADGE_UNSETTLED }}</span>
                 <span v-if="row.truncated" class="badge badge-danger">{{ REPLAY_BADGE_TRUNCATED }}</span>
+                <span v-if="row.archived" class="badge badge-archived">已归档</span>
+                <span v-if="row.storage === 'archive'" class="badge badge-archive">归档</span>
               </div>
               <div class="item-actions">
                 <button type="button" class="text-btn" @click="openPlay(row)">播放</button>
@@ -197,6 +199,7 @@ import {
   filterReplayRows,
   formatReplayBytes,
   formatReplayDuration,
+  httpStatusOf,
   localMetaOutcomeFromError,
   mapWithConcurrency,
   mergeReplayRows,
@@ -346,7 +349,7 @@ async function loadAll(refresh = false): Promise<void> {
       cloudRows.value = []
       cloudTotal.value = 0
       truncatedCandidates.value = false
-      loadError.value = '云端回放列表加载失败'
+      loadError.value = httpStatusOf(cloudResult.reason) === 503 ? '归档暂不可用，请稍后重试' : '云端回放列表加载失败'
     }
     await fillLocalMeta()
     if (seq !== loadSeq) return // fillLocalMeta 期间又发了新请求
@@ -619,6 +622,16 @@ onBeforeUnmount(() => {
 .badge-danger {
   background: rgba(239, 68, 68, 0.12);
   color: #dc2626;
+}
+
+.badge-archived {
+  background: rgba(103, 194, 58, 0.14);
+  color: #67c23a;
+}
+
+.badge-archive {
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
 }
 
 .pager {

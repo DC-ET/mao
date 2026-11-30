@@ -12,7 +12,7 @@ import {
 } from '../common/container-auto-upgrade.js';
 import { decryptAesGcm, encryptAesGcmNonNull } from '../crypto/aes-gcm.js';
 import type {
-  AgentLookup, AgentRuntimeSettings, CosSettings, DingtalkOauthSettings, EmailSmtpSettings, FeishuOAuthSettings, HarnessTuningSettings, LdapSettings, ModelLookup,
+  AgentLookup, AgentRuntimeSettings, BrowserReplayArchiveConfig, BrowserReplayArchiveProvider, CosSettings, DingtalkOauthSettings, EmailSmtpSettings, FeishuOAuthSettings, HarnessTuningSettings, LdapSettings, ModelLookup,
   NotificationTuningSettings, ObsSettings, OssSettings, SettingsRuntimeConfig, SystemSetting, SystemSettingRepository,
   TavilySettings, TerminalSettings, TinyFishSettings, UploadSettings, WebSearchConfig, WebSearchProvider,
 } from './types.js';
@@ -49,8 +49,23 @@ export const MEMORY_EXTRACTION_MODEL_ID_KEY = 'memory.extractionModelId';
 export const SIGNAL_CHECK_RETENTION_DAYS_KEY = 'signal.checkRetentionDays';
 /** 浏览器直播录制开关（V202，默认关）：开=sidecar 采集侧把每场直播帧序列落盘为回放。 */
 export const BROWSER_LIVE_RECORD_ENABLED_KEY = 'browserLive.recordEnabled';
-/** 浏览器直播回放保留天数（V202，默认 7；0=关闭按天清理，仍随会话删除清理）。 */
+/** 浏览器直播回放本地保留天数（V202，默认 7；0=不按天清理本地，也不自动归档）。 */
 export const BROWSER_REPLAY_TTL_DAYS_KEY = 'harness.cleanup.browserReplayTtlDays';
+/** 浏览器回放归档开关（默认关；TTL 到期先归档成功再删本地）。 */
+export const BROWSER_REPLAY_ARCHIVE_ENABLED_KEY = 'browserReplay.archive.enabled';
+/** 浏览器回放归档 provider：oss / cos / obs。 */
+export const BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY = 'browserReplay.archive.provider';
+/** 浏览器回放归档 bucket 覆盖；空=复用 provider bucket。 */
+export const BROWSER_REPLAY_ARCHIVE_BUCKET_KEY = 'browserReplay.archive.bucket';
+/** 浏览器回放归档额外保留天数（默认 90，范围 1-365）。 */
+export const BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY = 'browserReplay.archive.extraRetentionDays';
+export const BROWSER_REPLAY_ARCHIVE_KEYS: readonly string[] = [
+  BROWSER_REPLAY_ARCHIVE_ENABLED_KEY,
+  BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY,
+  BROWSER_REPLAY_ARCHIVE_BUCKET_KEY,
+  BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY,
+];
+
 /** shell 输出与网页全文缓存保留天数（V202 后台化存量 env 口径，默认 7；0=不清理）。 */
 export const SHELL_OUTPUT_MAX_AGE_DAYS_KEY = 'harness.cleanup.shellOutputMaxAgeDays';
 export const COMPACTION_MODEL_ID_KEY = 'compaction.modelId';
@@ -96,6 +111,29 @@ export const OBS_ENDPOINT_KEY = 'obs.endpoint';
 export const OBS_ACCESS_KEY_ID_KEY = 'obs.accessKeyId';
 export const OBS_ACCESS_KEY_SECRET_KEY = 'obs.accessKeySecret';
 export const OBS_BUCKET_KEY = 'obs.bucket';
+
+/** 归档复用的三组 provider 设置键；batch 开启归档时也要合并本次待写的凭证。 */
+const ARCHIVE_PROVIDER_SETTING_KEYS = {
+  oss: {
+    region: OSS_REGION_KEY,
+    accessKeyId: OSS_ACCESS_KEY_ID_KEY,
+    accessKeySecret: OSS_ACCESS_KEY_SECRET_KEY,
+    bucket: OSS_BUCKET_KEY,
+  },
+  cos: {
+    region: COS_REGION_KEY,
+    secretId: COS_SECRET_ID_KEY,
+    secretKey: COS_SECRET_KEY_KEY,
+    bucket: COS_BUCKET_KEY,
+  },
+  obs: {
+    endpoint: OBS_ENDPOINT_KEY,
+    accessKeyId: OBS_ACCESS_KEY_ID_KEY,
+    accessKeySecret: OBS_ACCESS_KEY_SECRET_KEY,
+    bucket: OBS_BUCKET_KEY,
+  },
+} as const;
+
 export const AGENT_THREAD_POOL_SIZE_KEY = 'agent.threadPoolSize';
 export const AGENT_THREAD_POOL_MAX_KEY = 'agent.threadPoolMax';
 export const AGENT_THREAD_POOL_QUEUE_KEY = 'agent.threadPoolQueue';
@@ -195,6 +233,8 @@ const DEFAULT_AGENT_THREAD_POOL_QUEUE = 200;
 const DEFAULT_PROGRESS_NOTE_SILENT_ROUNDS = 15;
 const DEFAULT_PROGRESS_NOTE_COOLDOWN_ROUNDS = 5;
 const DEFAULT_PROGRESS_NOTE_MAX_PER_EXECUTION = 20;
+/** 浏览器回放归档额外保留天数默认值（技术方案 2026-11-30 §3.1）。 */
+const DEFAULT_BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS = 90;
 
 /**
  * 执行进展播报运行时可调参数快照（2026-11-30，技术方案 §3.4）。
@@ -223,6 +263,10 @@ export class SystemSettingService {
   static readonly SESSION_TITLE_MODEL_ID_KEY = SESSION_TITLE_MODEL_ID_KEY;
   static readonly GIT_COMMIT_MESSAGE_MODEL_ID_KEY = GIT_COMMIT_MESSAGE_MODEL_ID_KEY;
   static readonly MEMORY_EXTRACTION_MODEL_ID_KEY = MEMORY_EXTRACTION_MODEL_ID_KEY;
+  static readonly BROWSER_REPLAY_ARCHIVE_ENABLED_KEY = BROWSER_REPLAY_ARCHIVE_ENABLED_KEY;
+  static readonly BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY = BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY;
+  static readonly BROWSER_REPLAY_ARCHIVE_BUCKET_KEY = BROWSER_REPLAY_ARCHIVE_BUCKET_KEY;
+  static readonly BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY = BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY;
 
   constructor(
     private readonly settingRepo: SystemSettingRepository,
@@ -348,6 +392,9 @@ export class SystemSettingService {
     if (NOTIFY_EMAIL_KEYS.includes(key)) {
       await this.validateEmailSmtpGroup(new Map([[key, next]]));
     }
+    if (this.isBrowserReplayArchiveGroupKey(key)) {
+      await this.validateBrowserReplayArchiveGroup(new Map([[key, next]]));
+    }
     if (next == null) {
       return this.masked(setting);
     }
@@ -374,6 +421,9 @@ export class SystemSettingService {
     }
     if (rows.some(({ setting }) => NOTIFY_EMAIL_KEYS.includes(setting.settingKey))) {
       await this.validateEmailSmtpGroup(new Map(rows.map(({ setting, next }) => [setting.settingKey, next])));
+    }
+    if (rows.some(({ setting }) => this.isBrowserReplayArchiveGroupKey(setting.settingKey))) {
+      await this.validateBrowserReplayArchiveGroup(new Map(rows.map(({ setting, next }) => [setting.settingKey, next])));
     }
     return this.settingRepo.transaction(async (tx) => {
       const result: SystemSetting[] = [];
@@ -750,6 +800,96 @@ export class SystemSettingService {
     }
   }
 
+  /** archive 四个键或其复用的 provider 凭证键变更时，都按合并后的最终配置校验。 */
+  private isBrowserReplayArchiveGroupKey(key: string): boolean {
+    if (BROWSER_REPLAY_ARCHIVE_KEYS.includes(key)) return true;
+    return Object.values(ARCHIVE_PROVIDER_SETTING_KEYS)
+      .some((keys) => new Set<string>(Object.values(keys)).has(key));
+  }
+
+  /**
+   * 回放归档组保存校验（技术方案 2026-11-30 §3.2）：enabled=true 时 provider、凭证、
+   * 有效 bucket 与额外保留天数必须完整。单 key / batch 共用本次待写值 + 已存值；
+   * provider 凭证与归档键同批保存时，secret 待写值是 resolveNextValue 已加密的形态。
+   */
+  private async validateBrowserReplayArchiveGroup(pending: Map<string, string | null>): Promise<void> {
+    const stored = new Map<string, SystemSetting | null>();
+    for (const key of BROWSER_REPLAY_ARCHIVE_KEYS) {
+      stored.set(key, await this.settingRepo.findByKey(key));
+    }
+    const valueOf = (key: string): string => {
+      if (pending.has(key)) return pending.get(key) ?? '';
+      return stored.get(key)?.value ?? '';
+    };
+    if (!isEnabledFlag(valueOf(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY))) return;
+
+    const provider = parseArchiveProvider(valueOf(BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY));
+    if (provider == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '启用回放归档前必须选择归档存储（oss / cos / obs）');
+    }
+    const config = await this.readArchiveProviderConfig(provider, pending);
+    if (!hasArchiveProviderCredentials(config)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '启用回放归档前必须完整配置对应存储的 region / endpoint、AccessKey 与 Secret');
+    }
+    const effectiveBucket = valueOf(BROWSER_REPLAY_ARCHIVE_BUCKET_KEY).trim() || config.bucket.trim();
+    if (effectiveBucket === '') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '启用回放归档前必须填写归档 Bucket 或对应存储的 Bucket');
+    }
+    const extraRetentionDays = Number(valueOf(BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY));
+    if (!Number.isInteger(extraRetentionDays) || extraRetentionDays < 1 || extraRetentionDays > 365) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '归档额外保留天数必须为 1-365 之间的整数');
+    }
+  }
+
+  /** 读取 provider 原始凭证（bucket 可空）；pending 用于 batch 保存时合并本次待写值。 */
+  private async readArchiveProviderConfig(
+    provider: BrowserReplayArchiveProvider,
+    pending?: Map<string, string | null>,
+  ): Promise<OssSettings | CosSettings | ObsSettings> {
+    if (provider === 'oss') {
+      const keys = ARCHIVE_PROVIDER_SETTING_KEYS.oss;
+      const [region, accessKeyId, accessKeySecret, bucket] = await Promise.all([
+        this.readArchiveProviderSettingValue(keys.region, pending),
+        this.readArchiveProviderSettingValue(keys.accessKeyId, pending),
+        this.readArchiveProviderSettingValue(keys.accessKeySecret, pending),
+        this.readArchiveProviderSettingValue(keys.bucket, pending),
+      ]);
+      return { region, accessKeyId, accessKeySecret, bucket };
+    }
+    if (provider === 'cos') {
+      const keys = ARCHIVE_PROVIDER_SETTING_KEYS.cos;
+      const [region, secretId, secretKey, bucket] = await Promise.all([
+        this.readArchiveProviderSettingValue(keys.region, pending),
+        this.readArchiveProviderSettingValue(keys.secretId, pending),
+        this.readArchiveProviderSettingValue(keys.secretKey, pending),
+        this.readArchiveProviderSettingValue(keys.bucket, pending),
+      ]);
+      return { region, secretId, secretKey, bucket };
+    }
+    const keys = ARCHIVE_PROVIDER_SETTING_KEYS.obs;
+    const [endpoint, accessKeyId, accessKeySecret, bucket] = await Promise.all([
+      this.readArchiveProviderSettingValue(keys.endpoint, pending),
+      this.readArchiveProviderSettingValue(keys.accessKeyId, pending),
+      this.readArchiveProviderSettingValue(keys.accessKeySecret, pending),
+      this.readArchiveProviderSettingValue(keys.bucket, pending),
+    ]);
+    return { endpoint, accessKeyId, accessKeySecret, bucket };
+  }
+
+  private async readArchiveProviderSettingValue(key: string, pending?: Map<string, string | null>): Promise<string> {
+    const setting = await this.settingRepo.findByKey(key);
+    const stored = setting?.value ?? '';
+    if (pending?.has(key)) {
+      const next = pending.get(key);
+      if (setting?.isSecret === 1) {
+        if (next == null) return this.decryptSecret(stored);
+        return next === '' ? '' : this.decryptSecret(next);
+      }
+      return next ?? '';
+    }
+    return setting?.isSecret === 1 ? this.decryptSecret(stored) : stored;
+  }
+
   private async resolveNextValue(setting: SystemSetting, value: string | null | undefined): Promise<string | null> {
     if (setting.settingKey === COMPANY_SSO_CONFIG_KEY) {
       const { requireHttps: _requireHttps, ...config } = this.parseCompanySsoConfig(value);
@@ -867,9 +1007,42 @@ export class SystemSettingService {
     return this.getBool(BROWSER_LIVE_RECORD_ENABLED_KEY);
   }
 
-  /** 浏览器直播回放保留天数（V202；0=关闭 TTL 清理；非法回落 7，上限 365）。每轮清理现读。 */
+  /** 浏览器直播回放本地保留天数（V202；0=不按天清理本地，也不自动归档；非法回落 7，上限 365）。每轮清理现读。 */
   async getBrowserReplayTtlDays(): Promise<number> {
     return clampCleanupDays(await this.getOpt(BROWSER_REPLAY_TTL_DAYS_KEY));
+  }
+
+  /** 浏览器回放归档配置（技术方案 2026-11-30 §3）：实时读库，保存后下一轮 lifecycle 生效。 */
+  async getBrowserReplayArchiveConfig(): Promise<BrowserReplayArchiveConfig> {
+    const [enabledRaw, providerRaw, bucketRaw, extraRetentionDaysRaw] = await Promise.all([
+      this.getOpt(BROWSER_REPLAY_ARCHIVE_ENABLED_KEY),
+      this.getOpt(BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY),
+      this.getOpt(BROWSER_REPLAY_ARCHIVE_BUCKET_KEY),
+      this.getOpt(BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY),
+    ]);
+    const bucket = bucketRaw?.trim() ?? '';
+    return {
+      enabled: isEnabledFlag(enabledRaw),
+      provider: parseArchiveProvider(providerRaw),
+      bucket: bucket === '' ? null : bucket,
+      extraRetentionDays: clampArchiveRetentionDays(extraRetentionDaysRaw),
+    };
+  }
+
+  /**
+   * 读取归档复用的 provider 凭证，并把有效 bucket 固定为
+   * archiveBucket.trim() || providerBucket.trim()。provider bucket 可空（允许只配归档 bucket）；
+   * 凭证或最终 bucket 不完整时返回 null。
+   */
+  getArchiveStorageConfig(provider: 'oss', bucket?: string | null): Promise<OssSettings | null>;
+  getArchiveStorageConfig(provider: 'cos', bucket?: string | null): Promise<CosSettings | null>;
+  getArchiveStorageConfig(provider: 'obs', bucket?: string | null): Promise<ObsSettings | null>;
+  getArchiveStorageConfig(provider: BrowserReplayArchiveProvider, bucket?: string | null): Promise<OssSettings | CosSettings | ObsSettings | null>;
+  async getArchiveStorageConfig(provider: BrowserReplayArchiveProvider, bucket?: string | null): Promise<OssSettings | CosSettings | ObsSettings | null> {
+    const config = await this.readArchiveProviderConfig(provider);
+    const effectiveBucket = (bucket ?? '').trim() || config.bucket.trim();
+    if (!hasArchiveProviderCredentials(config) || effectiveBucket === '') return null;
+    return { ...config, bucket: effectiveBucket };
   }
 
   /** shell 输出 / 网页全文保留天数（V202 后台化存量 env 口径；0=不清理；非法回落 7，上限 365）。每轮清理现读。 */
@@ -970,6 +1143,24 @@ export class SystemSettingService {
     }
     if (!hasText(value)) {
       return;
+    }
+    // 回放本地 TTL 是唯一允许保存 0 的 *Days 键；不能批量放宽其它 TTL。
+    if (key === BROWSER_REPLAY_TTL_DAYS_KEY) {
+      const days = Number(value);
+      if (!Number.isInteger(days) || days < 0 || days > 365) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '浏览器回放本地保留天数必须为 0-365 之间的整数');
+      }
+      return;
+    }
+    if (key === BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS_KEY) {
+      const days = Number(value);
+      if (!Number.isInteger(days) || days < 1 || days > 365) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '归档额外保留天数必须为 1-365 之间的整数');
+      }
+      return;
+    }
+    if (key === BROWSER_REPLAY_ARCHIVE_PROVIDER_KEY && !isArchiveProvider(value!)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '归档存储仅支持 oss / cos / obs');
     }
     if (key.endsWith('Days') || key.endsWith('Size') || key.endsWith('SizeMb')
       || key.endsWith('TimeoutMs') || key.endsWith('DelayMs')
@@ -1196,6 +1387,36 @@ function parsePortNumber(value: string | null | undefined): number | null {
 function isEnabledFlag(raw: string | null | undefined): boolean {
   const normalized = (raw ?? '').trim().toLowerCase();
   return normalized === 'true' || normalized === '1';
+}
+
+function isArchiveProvider(value: string): value is BrowserReplayArchiveProvider {
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'oss' || normalized === 'cos' || normalized === 'obs';
+}
+
+function parseArchiveProvider(raw: string | null | undefined): BrowserReplayArchiveProvider | null {
+  if (raw == null) return null;
+  return isArchiveProvider(raw) ? raw.trim().toLowerCase() as BrowserReplayArchiveProvider : null;
+}
+
+/** provider 凭证完整性不包含 bucket：归档允许只配 archive bucket。 */
+function hasArchiveProviderCredentials(config: OssSettings | CosSettings | ObsSettings): boolean {
+  if ('secretId' in config) {
+    return hasText(config.region) && hasText(config.secretId) && hasText(config.secretKey);
+  }
+  if ('endpoint' in config) {
+    return hasText(config.endpoint) && hasText(config.accessKeyId) && hasText(config.accessKeySecret);
+  }
+  return hasText(config.region) && hasText(config.accessKeyId) && hasText(config.accessKeySecret);
+}
+
+/** 归档额外保留天数：非法/非正回落 90，上限 365；保存校验负责拒绝越界。 */
+function clampArchiveRetentionDays(raw: string | null | undefined): number {
+  if (!hasText(raw)) return DEFAULT_BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS;
+  const days = Number(raw);
+  return Number.isInteger(days) && days > 0
+    ? Math.min(days, 365)
+    : DEFAULT_BROWSER_REPLAY_ARCHIVE_EXTRA_RETENTION_DAYS;
 }
 
 function optBool(raw: string | null, fallback: boolean): boolean {

@@ -16,7 +16,7 @@
                   v-if="group.testApi"
                   size="small"
                   :loading="testing === group.name"
-                  :disabled="!canWrite"
+                  :disabled="isGroupTestDisabled(group)"
                   @click="runTest(group)"
                 >测试连接</el-button>
                 <el-button
@@ -35,7 +35,7 @@
               <el-switch
                 v-if="field.type === 'switch'"
                 :model-value="model[field.key] === 'true'"
-                :disabled="!canWrite"
+                :disabled="isFieldDisabled(field)"
                 @change="(val: string | number | boolean) => { model[field.key] = val === true ? 'true' : 'false' }"
               />
               <el-select
@@ -70,7 +70,7 @@
                   <el-button @click="clearSecret(field.key)">清空</el-button>
                 </template>
               </el-input>
-              <div v-if="field.hint" class="field-hint">{{ field.hint }}</div>
+              <div v-if="fieldHint(field)" class="field-hint">{{ fieldHint(field) }}</div>
             </el-form-item>
             </div>
           </el-form>
@@ -84,6 +84,13 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../../../api'
 import { INTEGRATION_GROUP_CATALOG } from '../integrationFieldCatalog'
+import {
+  BROWSER_REPLAY_ARCHIVE_FIELD_KEYS,
+  BROWSER_REPLAY_ARCHIVE_TEST_API,
+  browserReplayArchiveTestPayload,
+  integrationTestFeedback,
+  isBrowserReplayArchiveStorageReady,
+} from '../integrationConfigBehavior'
 import { settingFieldId } from '../settingsLocator'
 
 interface SettingRow {
@@ -219,6 +226,10 @@ const GROUP_BEHAVIOR: Record<string, Pick<GroupDef, 'testApi' | 'testPayload'>> 
     testApi: '/system-settings/test/obs',
     testPayload: (m) => pickNonEmpty(m, ['obs.endpoint', 'obs.accessKeyId', 'obs.accessKeySecret', 'obs.bucket'], ['obs.endpoint:endpoint', 'obs.accessKeyId:accessKeyId', 'obs.accessKeySecret:accessKeySecret', 'obs.bucket:bucket']),
   },
+  'browser-live': {
+    testApi: BROWSER_REPLAY_ARCHIVE_TEST_API,
+    testPayload: browserReplayArchiveTestPayload,
+  },
 }
 
 const ALL_GROUPS = computed<GroupDef[]>(() =>
@@ -252,6 +263,25 @@ const rowMap = computed<Record<string, SettingRow>>(() => {
   for (const row of props.rows) map[row.settingKey] = row
   return map
 })
+
+const archiveStorageReady = computed(() => isBrowserReplayArchiveStorageReady(model, props.rows))
+
+function isFieldDisabled(field: FieldDef): boolean {
+  if (!props.canWrite) return true
+  return field.key === BROWSER_REPLAY_ARCHIVE_FIELD_KEYS.enabled && !archiveStorageReady.value
+}
+
+function isGroupTestDisabled(group: GroupDef): boolean {
+  if (!props.canWrite) return true
+  return group.name === 'browser-live' && !archiveStorageReady.value
+}
+
+function fieldHint(field: FieldDef): string {
+  const hint = field.hint ?? ''
+  if (field.key !== BROWSER_REPLAY_ARCHIVE_FIELD_KEYS.enabled || archiveStorageReady.value) return hint
+  const missing = '请先选择归档存储，并填写归档 Bucket 或对应 provider Bucket。'
+  return hint ? `${hint} ${missing}` : missing
+}
 
 watch(visibleRows, syncFromRows, { immediate: true, deep: true })
 
@@ -344,15 +374,16 @@ async function saveGroup(group: GroupDef) {
 }
 
 async function runTest(group: GroupDef) {
-  if (!group.testApi || testing.value || !props.canWrite) return
+  if (!group.testApi || testing.value || isGroupTestDisabled(group)) return
   testing.value = group.name
   try {
     const payload = group.testPayload ? group.testPayload(model) : {}
     const { data } = await api.post(group.testApi, payload)
-    if (data?.ok) {
-      ElMessage.success('连接成功')
+    const feedback = integrationTestFeedback(data)
+    if (feedback.type === 'success') {
+      ElMessage.success(feedback.message)
     } else {
-      ElMessage.warning(data?.message || '连接失败')
+      ElMessage.warning(feedback.message)
     }
   } catch { /* 拦截器已提示失败，吞掉避免误报页面异常 */ } finally {
     testing.value = ''

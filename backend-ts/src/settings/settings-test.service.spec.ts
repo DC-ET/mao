@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  BROWSER_REPLAY_ARCHIVE_PROBE_KEY,
   FEISHU_APP_TOKEN_URL,
   JEV_DEFAULT_ENDPOINT,
   JEV_DEFAULT_MODEL,
@@ -9,6 +10,7 @@ import {
   testJevConnection,
   testLdapConnection,
   testObjectStorageProbe,
+  testPrivateStorageProbe,
   testSmtpConnection,
   type JevTestHttp,
   type StorageProbeHttp,
@@ -104,6 +106,98 @@ describe('testObjectStorageProbe（多云预签名直传探针）', () => {
     vi.mocked(http.request).mockResolvedValueOnce({ ok: true, status: 200, body: '' })
       .mockRejectedValueOnce(new Error('delete denied'));
     await expect(testObjectStorageProbe('阿里云 OSS', [['Region', 'r'], ['Bucket', 'b']], okDeps, http)).resolves.toBeUndefined();
+  });
+});
+
+describe('testPrivateStorageProbe（回放归档私有性探针）', () => {
+  const required: Array<[string, string]> = [['Region', 'cn-hangzhou'], ['Bucket', 'archive-bucket']];
+  const deps = () => ({
+    sign: vi.fn((key: string, _expires: number, method: string, _contentType: string) =>
+      `https://signed/${method}/${key}?signature=${method}`),
+  });
+
+  function httpWith(overrides?: {
+    signedGet?: () => Promise<{ ok: boolean; status: number; body: string }>;
+    anonymousGet?: () => Promise<{ ok: boolean; status: number; body: string }>;
+    delete?: () => Promise<{ ok: boolean; status: number; body: string }>;
+  }): StorageProbeHttp {
+    return {
+      request: vi.fn(async (url: string, init: { method: string }) => {
+        if (init.method === 'PUT') return { ok: true, status: 200, body: '' };
+        if (init.method === 'DELETE') return overrides?.delete?.() ?? { ok: true, status: 204, body: '' };
+        if (url.includes('?')) return overrides?.signedGet?.() ?? { ok: true, status: 200, body: 'x' };
+        return overrides?.anonymousGet?.() ?? { ok: false, status: 403, body: '' };
+      }),
+    };
+  }
+
+  it('按 PUT → 签名 GET → 匿名 GET → 签名 DELETE 执行，GET/DELETE 空 contentType', async () => {
+    const sign = deps();
+    const http = httpWith();
+    const result = await testPrivateStorageProbe('阿里云 OSS', required, sign, http);
+    expect(result).toEqual({ cleanupWarning: null });
+    const calls = vi.mocked(http.request).mock.calls;
+    expect(calls.map(([, init]) => init.method)).toEqual(['PUT', 'GET', 'GET', 'DELETE']);
+    expect(calls[0][1].body).toBe('x');
+    expect(calls[1][0]).toContain(BROWSER_REPLAY_ARCHIVE_PROBE_KEY);
+    expect(calls[2][0]).toBe(`https://signed/GET/${BROWSER_REPLAY_ARCHIVE_PROBE_KEY}`);
+    expect(calls[1][1].headers).toBeUndefined();
+    expect(calls[2][1].headers).toBeUndefined();
+    expect(calls[3][1].headers).toBeUndefined();
+    expect(sign.sign.mock.calls).toEqual([
+      [BROWSER_REPLAY_ARCHIVE_PROBE_KEY, 60, 'PUT', 'text/plain'],
+      [BROWSER_REPLAY_ARCHIVE_PROBE_KEY, 60, 'GET', ''],
+      [BROWSER_REPLAY_ARCHIVE_PROBE_KEY, 60, 'DELETE', ''],
+    ]);
+  });
+
+  it('签名 GET 无权限或内容不符时拒绝，并仍尝试清理', async () => {
+    const sign = deps();
+    const denied = httpWith({ signedGet: async () => ({ ok: false, status: 403, body: '' }) });
+    await expect(testPrivateStorageProbe('阿里云 OSS', required, sign, denied))
+      .rejects.toThrow(/归档凭证无读取权限或对象不可读/);
+    expect(vi.mocked(denied.request).mock.calls.map(([, init]) => init.method)).toEqual(['PUT', 'GET', 'DELETE']);
+
+    const corrupt = httpWith({ signedGet: async () => ({ ok: true, status: 200, body: 'not-x' }) });
+    await expect(testPrivateStorageProbe('阿里云 OSS', required, sign, corrupt))
+      .rejects.toThrow(/内容校验失败/);
+  });
+
+  it('匿名 GET 任何 2xx 都判定公开可读', async () => {
+    const http = httpWith({ anonymousGet: async () => ({ ok: true, status: 204, body: '' }) });
+    await expect(testPrivateStorageProbe('腾讯云 COS', required, deps(), http))
+      .rejects.toThrow(/归档前缀可匿名读取，请改用私有 bucket 或收紧 bucket policy/);
+  });
+
+  it('匿名 GET 网络失败不能当作私有，仍尝试清理', async () => {
+    const http = httpWith({ anonymousGet: async () => { throw new Error('anonymous fetch failed'); } });
+    await expect(testPrivateStorageProbe('华为云 OBS', required, deps(), http))
+      .rejects.toThrow(/匿名读取检查失败: anonymous fetch failed/);
+    expect(vi.mocked(http.request).mock.calls.map(([, init]) => init.method)).toEqual(['PUT', 'GET', 'GET', 'DELETE']);
+  });
+
+  it('DELETE 非 2xx 或抛错只返回清理警告，不改变成功结论', async () => {
+    const denied = httpWith({ delete: async () => ({ ok: false, status: 403, body: '' }) });
+    await expect(testPrivateStorageProbe('阿里云 OSS', required, deps(), denied)).resolves.toMatchObject({
+      cleanupWarning: expect.stringContaining('清理失败（HTTP 403）'),
+    });
+    const failed = httpWith({ delete: async () => { throw new Error('delete denied'); } });
+    await expect(testPrivateStorageProbe('阿里云 OSS', required, deps(), failed)).resolves.toMatchObject({
+      cleanupWarning: expect.stringContaining('delete denied'),
+    });
+  });
+
+  it('缺少必填配置或 PUT 被拒绝时提前失败', async () => {
+    const sign = deps();
+    const http = httpWith();
+    await expect(testPrivateStorageProbe('阿里云 OSS', [['Bucket', '']], sign, http)).rejects.toThrow(/Bucket 不能为空/);
+    expect(http.request).not.toHaveBeenCalled();
+
+    const putDenied: StorageProbeHttp = {
+      request: vi.fn(async () => ({ ok: false, status: 403, body: 'denied' })),
+    };
+    await expect(testPrivateStorageProbe('阿里云 OSS', required, sign, putDenied)).rejects.toThrow(/归档探针上传被拒绝/);
+    expect(putDenied.request).toHaveBeenCalledTimes(1);
   });
 });
 

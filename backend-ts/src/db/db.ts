@@ -339,7 +339,8 @@ export function createPool(cfg: AppConfig = loadConfig()): mysql.Pool {
       connection.on('error', (error) => {
         console.error('[db] 连接级错误（连接将被回收，进程继续运行）', error);
       });
-      connection
+      // mysql2/promise 的 Pool 'connection' 事件仍发出回调版连接，必须先 `.promise()`。
+      (connection as unknown as { promise(): { query(sql: string, params: unknown[]): Promise<unknown> } }).promise()
         .query('SET SESSION innodb_ft_user_stopword_table = ?', [table])
         .catch((error: unknown) => {
           console.error('[db] 设置全文停用词表失败（保留连接，进程继续运行）', error);

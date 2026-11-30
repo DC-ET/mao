@@ -196,25 +196,43 @@ web_search 工具支持 Tavily / TinyFish 双实现，在管理后台「系统�
 
 ### 运维清理调度器（0.0.76 新增）
 
-系统级定时清理 `MAO_RUNTIME_DIR` 下的临时数据（不跑 LLM、不产生消息）。清理时效已后台化（V202）：管理后台「系统设置 → 浏览器直播」可调回放与 shell 输出的保留天数（保存后下一轮清理即生效，无需重启）；环境变量仅在 DB 行从未设置时由启动引导一次性导入，此后以后台配置为准。
+系统级定时清理 `MAO_RUNTIME_DIR` 下的临时数据（不跑 LLM、不产生消息）。回放保留时长已后台化（V202）：管理后台「系统设置 → 平台与运维 → 浏览器直播」可调回放本地保留天数与 shell 输出保留天数（保存后下一轮清理即生效，无需重启）；环境变量仅在 DB 行从未设置时由启动引导一次性导入，此后以后台配置为准。V218 起回放由独立生命周期任务默认每 10 分钟处理一轮，不再与 shell 输出共用同一条删除链路；shell 输出、网页全文与 skills 链接仍由通用调度器清理。
 
 | 变量 | 默认 | 说明 |
 |------|------|------|
-| `MAO_CLEANUP_INTERVAL_MS` | 86400000（1 天） | 清理调度间隔 |
+| `MAO_CLEANUP_INTERVAL_MS` | 86400000（1 天） | 通用清理调度间隔（shell 输出、网页全文、skills 链接） |
 | `MAO_CLEANUP_SHELL_MAX_AGE_DAYS` | 7 | 会话 runtime 下 `shellOutput/sh-*.out` 与 `webPages/*.md`（网页全文落盘）的保留天数。引导导入 `harness.cleanup.shellOutputMaxAgeDays` 后 env 不再生效 |
-| `MAO_CLEANUP_BROWSER_REPLAY_DAYS` | 7 | 浏览器直播回放场目录保留天数（0=关闭按天清理，仍随会话删除清理）。引导导入 `harness.cleanup.browserReplayTtlDays` 后 env 不再生效 |
+| `MAO_CLEANUP_BROWSER_REPLAY_DAYS` | 7 | 浏览器直播回放**本地保留天数**（0=不按天清理，也不自动归档；仍随会话删除级联清理）。引导导入 `harness.cleanup.browserReplayTtlDays` 后 env 不再生效 |
 | `MAO_CLEANUP_SKILLS` | true | 是否清理会话 runtime 下的 skills 链接目录（活跃会话跳过）。技能以符号链接指向源目录，清理只删链接，不影响源与已全局安装的 CLI |
 
 ### 浏览器直播录制（V202 新增）
 
-管理员在管理后台「系统设置 → 浏览器直播」开启「启用操作录制」后，浏览器直播画面在采集侧落盘为回放，直播 Tab 可回看（含时间轴 / 倍速 / 逐帧）。录屏含登录态页面敏感信息，默认关闭；按回放保留天数自动清理，会话删除时随 runtime 目录级联删除。
+管理员在管理后台「系统设置 → 平台与运维 → 浏览器直播」开启「启用操作录制」后，浏览器直播画面在采集侧落盘为回放，直播 Tab 可回看（含时间轴 / 倍速 / 逐帧）。录屏含登录态页面等敏感信息，录制默认关闭；回放按本地保留天数清理，设为 0 表示不按天清理，也不会自动归档。会话删除时本地回放随 runtime 目录级联删除；若已开启归档，归档也同步级联删除。
 
 | 变量 | 默认 | 说明 |
 |------|------|------|
 | `MAO_BROWSER_LIVE_RECORD` | 未注入 | sidecar 采集侧录制开关（=1 开启）。由后端按 `browserLive.recordEnabled` 自动注入（CLOUD 容器模式走 envelope、CLOUD host 模式走 shell env、桌面 LOCAL 走主进程 shell env），无需手工配置。注入前已启动的采集进程（同一会话内）需等它退出（浏览器关闭 / 2h 上限）后才生效 |
 | `MAO_BROWSER_LIVE_RECORD_MAX_MB` | 300 | 单场回放体积上限（MB），超限截断停录本场，直播不受影响 |
 
-2026-11-27 起新增两个跨会话回放入口（数据源不变，零 DB 迁移）：管理后台「运行 → 浏览器回放」（跨用户全局列表，`session:read` + 全局审计留痕，逐帧请求按路径豁免；仅云端录制，默认最近 7 天）与桌面「设置 → 浏览器回放」（本人全部录制，默认最近 30 天；Electron 另含本机 `~/.mao/runtime/<当前服务器>/` 下的 LOCAL 录制扫描，改了主进程需重出桌面安装包）。列表为扫盘聚合：30 秒缓存、`refresh=1` 强制刷新，候选会话 / manifest 读取超上限时返回截断提示而非静默丢数据。
+2026-11-27 起新增两个跨会话回放入口：管理后台「运行 → 浏览器回放」（跨用户全局列表，`session:read` + 全局审计留痕，逐帧请求按路径豁免；仅云端录制，默认最近 7 天）与桌面「设置 → 浏览器回放」（本人全部录制，默认最近 30 天；Electron 另含本机 `~/.mao/runtime/<当前服务器>/` 下的 LOCAL 录制扫描，改了主进程需重出桌面安装包）。V218 起列表合并本地场次与未过期归档索引；仍保留 30 秒缓存、`refresh=1` 强制刷新，候选会话 / manifest / 归档查询超上限时返回截断提示而非静默丢数据。
+
+### 浏览器回放对象存储归档（V218 新增）
+
+归档是独立管理员开关，默认关闭，不复用 `upload.storageMode`，也没有新增环境变量；保存后下一轮生命周期任务生效，无需重启。仅 CLOUD 回放参与归档，LOCAL 录制仍留在用户设备。
+
+| 设置键 | 默认 | 说明 |
+|---|---|---|
+| `harness.cleanup.browserReplayTtlDays` | 7 | 本地保留天数（0–365）；0=不按天清理本地，也不自动归档 |
+| `browserReplay.archive.enabled` | `false` | 归档总开关；开启后 TTL 到期先归档成功再删本地 |
+| `browserReplay.archive.provider` | 空 | `oss` / `cos` / `obs`；复用对应 provider 凭证 |
+| `browserReplay.archive.bucket` | 空 | 留空复用 provider bucket；强烈建议独立私有 bucket |
+| `browserReplay.archive.extraRetentionDays` | 90 | 本地到期后额外保留天数（1–365）；总保留 = 本地 TTL + 该值 |
+
+开启时 provider、对应 region / AK / SK、有效 bucket（归档 bucket 优先，否则 provider bucket）与额外保留天数必须完整；允许只配归档 bucket，不强制配置附件 bucket。归档失败保留本地并重试，不会静默退化为直接删除；关闭开关只停止新增归档，已有归档仍可回放到到期或会话删除。只对开启后新到期的录制生效，已删除场次不可恢复。
+
+归档内容含登录态页面（邮箱、后台、令牌等），保留期内管理员可查看；删除会话会同步删除本地与归档。`browser-replays/` 前缀必须私有读，若复用附件桶须精确拒绝匿名访问，不能沿用 `uploads/*` 公共读策略。开启前应通过 `POST /v1/system-settings/test/browser-replay-archive` 验证 PUT、签名 GET、匿名 GET 非 2xx 与 DELETE；详见 [settings.md](settings.md#浏览器回放归档browserreplayarchive) 与 [deploy.md](deploy.md#浏览器回放对象存储归档)。
+
+**边界**：这是 TTL 到期后的冷归档，不提供 TTL 到期前的实时灾备；归档失败会保留本地并持续占盘，生产须监控 `/opt/mao-data/runtime` 磁盘余量。
 
 ### 密钥轮换注意
 
