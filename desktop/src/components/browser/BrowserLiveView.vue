@@ -202,6 +202,12 @@
             <p class="placeholder-main">直播已结束</p>
             <p class="placeholder-sub">{{ stopReasonText }}</p>
           </template>
+          <!-- 直播已开但还没收到任何帧（页面未变化 / 采集刚恢复）：与「还没开播」区分，
+               否则用户会以为 Agent 没打开浏览器（2026-11-30 会话 1351 反馈） -->
+          <template v-else-if="state?.isLive">
+            <p class="placeholder-main">直播已连接，等待画面…</p>
+            <p class="placeholder-sub">Agent 操作浏览器出现画面变化时会实时显示在这里</p>
+          </template>
           <template v-else>
             <p class="placeholder-main">等待 Agent 打开浏览器…</p>
             <p class="placeholder-sub">Agent 使用 browser-use 技能操作浏览器时，画面会实时显示在这里</p>

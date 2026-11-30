@@ -123,6 +123,11 @@ export function createRecorder({
   }
 
   return {
+    /** 录制是否仍可用（未被 env 关闭、未因 liveId 槽耗尽永久停用）：host 据此在浏览器
+     *  重新 attach 时重新持有录制槽，避免同一进程内第二场起既不推流也不录制。 */
+    canRecord() {
+      return !disabled;
+    },
     /** host emitFrame 首帧（started 闩锁翻转处）调用。已有进行中场时先结算旧场（WS 重连拆场）。 */
     onStarted({ ts } = {}) {
       if (disabled) return;

@@ -1064,6 +1064,11 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     openTriggerSettle, openCallSettle,
   });
 
+  // 终态停浏览器直播（所有执行通道共用）：taskTerminal 构造早于 wsHandler，这里晚绑定——
+  // WS 执行路径原先各自调用，飞书/钉钉/开放 API 收尾漏停，浏览器与「直播中」状态会挂到
+  // sidecar 2h 上限（2026-11-30 会话 1351：任务完成、chip 绿点不灰、直播 Tab 永远等待）。
+  taskTerminal.setBrowserLiveStopHandler((sessionId) => wsHandler.stopBrowserLiveForSession(sessionId));
+
   // 本地任务中继终端 + 主机连接（技术方案 2026-11-18 §4.5）：两者互相引用
   // （relay 经 host 发帧、host 经 relay 对账/回包），主机侧用 adapter 延迟解引用打破装配环。
   // 配额、空闲回收与删除级联读同一个 terminalCfg / terminalManager。

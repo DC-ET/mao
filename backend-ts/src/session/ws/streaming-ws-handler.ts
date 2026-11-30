@@ -450,7 +450,8 @@ export class StreamingWsHandler {
   private readonly liveSuspendTimers = new Map<number, NodeJS.Timeout>();
   /** 已下发 suspend=true 的会话（挂起态）：恢复时据此判重，避免重复 suspend=false。 */
   private readonly liveSuspendedSessions = new Set<number>();
-  /** runner 协商了 watchGate 的会话集合：挂起状态机只对槽模式 runner 生效（旧 sidecar 恒采）。 */
+  /** runner 协商了 watchGate 的会话集合（后端在 connected 回执里声明，调用方按此驱动
+   *  槽模式挂起状态机）：挂起状态机只对这类 runner 生效（旧 sidecar 恒采）。 */
   private readonly liveWatchGateSessions = new Set<number>();
   /** A 层门丢帧限频日志状态：sessionId → { count, lastAt }（与 binaryAnomaly 同姿势）。 */
   private readonly liveFrameGateDropState = new Map<number, { count: number; lastAt: number }>();
@@ -938,20 +939,11 @@ export class StreamingWsHandler {
       // 服务老 sidecar——它们读回执决定发 binary 还是 legacy JSON（新 sidecar 不再读，
       // 恒走二进制 + 槽模式；此回执是老 sidecar 的兼容面，勿删）。
       this.deps.registry.sendToConnection(session, wsEvent('connected', sessionId, { runner: true, binaryFrames: true, watchGate: true }));
-      this.liveWatchGateSessions.add(sessionId);
-      // 重连状态对齐（§12.2 R2）：槽模式下新 sidecar 默认无槽 ≈ 挂起，而观看记账跨 runner
-      // 重连存活——必须按当前有效观看态立即下发一次 suspend，不得只靠边沿。否则观看中
-      // 瞬断重连后永不下发 resume，sidecar 永不采集，观看者画面死锁
-      this.clearLiveSuspendTimer(sessionId);
-      if (this.hasEffectiveWatchers(metadata.userId, sessionId)) {
-        this.liveSuspendedSessions.delete(sessionId);
-        this.deps.registry.sendToConnection(session, { type: 'browser_live_suspend', data: { suspend: false } });
-      } else {
-        // 零观看：显式 suspend=true（与新 sidecar 默认无槽幂等，状态机显式化）；后端 A 层
-        // 门此时也无观看者、帧照丢，两条防线互不依赖
-        this.liveSuspendedSessions.add(sessionId);
-        this.deps.registry.sendToConnection(session, { type: 'browser_live_suspend', data: { suspend: true } });
-      }
+      // 观看槽状态对齐（§12.2 R2 重连 + 浏览器重启回归共用）：槽模式下新 sidecar 默认
+      // 无槽 ≈ 挂起，而观看记账跨 runner 重连存活——必须按当前有效观看态立即下发一次
+      // suspend，不得只靠边沿。否则观看中瞬断重连后永不下发 resume，观看者画面死锁；
+      // 同一连接内浏览器关闭后重开（只发 stopped→started、不重新 auth）同理。
+      this.alignRunnerSuspendState(metadata.userId, sessionId);
     } catch (e) {
       console.error(`runner_auth failed for session ${sessionId}`, e);
       reject('Runner auth error');
@@ -1011,14 +1003,22 @@ export class StreamingWsHandler {
       // 新一场开播：上一场残留的暂存 meta 不允许复活到本场（meta 与 binary 按 seq 配对，
       // 跨场必不匹配；且旧场页面元数据对新品直播语义已失效）
       this.pendingFrameMeta.delete(binding.sessionId);
+      // 观看槽状态机重新武装（浏览器重启回归）：同一 runner 连接内浏览器关闭后重开，
+      // sidecar 只发 stopped→started，不会重新 runner_auth——不在这里补回能力标记并按
+      // 当前观看态显式对齐一次，后续 browser_live_watch 会在 evaluateLiveSuspension
+      // 早退/无翻转可发，永远发不出 suspend=false，sidecar 观看槽恒 0、直播永久停在
+      // 「等待画面」（2026-11-30 会话 1351 实况）。
+      this.alignRunnerSuspendState(binding.userId, binding.sessionId);
     } else if (type === 'browser_live_stopped') {
       this.browserLiveStates.delete(binding.sessionId);
       this.pendingFrameMeta.delete(binding.sessionId);
       // 手动档帧限速随本场终态回默认（runner 断开处亦清理，双保险；新一场由客户端重报档位）
       this.browserFrameRateLimiters.delete(binding.sessionId);
       this.runnerStopForwarded.set(binding.sessionId, Date.now());
-      // 观看槽状态机随本场终态清零：sidecar 退出后 runner 连接即断（afterConnectionClosed
-      // 亦会清理），这里先行收敛，避免迟滞定时器在终态后空转
+      // 观看槽：本场终态清挂起态、迟滞定时器与能力标记（与设计文档 §4.3/§6.1.4 一致）。
+      // 能力标记本身可安全清除：同一 runner 连接内浏览器重开时 sidecar 会补发 started，
+      // started 分支会重新 add 并按当前观看态对齐 suspend（2026-11-30 修复），因此不会
+      // 出现「重开后 watch 永远不 resume」的死态；runner 断开处亦会清理。
       this.clearLiveSuspendTimer(binding.sessionId);
       this.liveSuspendedSessions.delete(binding.sessionId);
       this.liveWatchGateSessions.delete(binding.sessionId);
@@ -1202,6 +1202,28 @@ export class StreamingWsHandler {
       if (perUser.size === 0) this.liveWatchers.delete(userId);
     }
     this.evaluateLiveSuspension(userId, sessionId);
+  }
+
+  /**
+   * runner 观看槽状态对齐（§12.2 R2）：按当前有效观看态给 runner 下发一次显式 suspend。
+   * runner_auth 与「同一连接内新一场 started（浏览器重启回归）」共用——槽模式 sidecar
+   * 默认不持槽，只靠边沿翻转驱动的话，浏览器重开后观看态与采集态会永久错位（2026-11-30
+   * 会话 1351：stopped 清掉能力标记后 started 未补回，watch 永不 resume，直播永久等待）。
+   */
+  private alignRunnerSuspendState(userId: number, sessionId: number): void {
+    const runner = this.runnerSessions.get(sessionId);
+    if (runner == null) return;
+    this.liveWatchGateSessions.add(sessionId);
+    this.clearLiveSuspendTimer(sessionId);
+    if (this.hasEffectiveWatchers(userId, sessionId)) {
+      this.liveSuspendedSessions.delete(sessionId);
+      this.deps.registry.sendToConnection(runner, { type: 'browser_live_suspend', data: { suspend: false } });
+      return;
+    }
+    // 零观看：显式 suspend=true（与新 sidecar 默认无槽幂等，状态机显式化）；后端 A 层
+    // 门此时也无观看者、帧照丢，两条防线互不依赖
+    this.liveSuspendedSessions.add(sessionId);
+    this.deps.registry.sendToConnection(runner, { type: 'browser_live_suspend', data: { suspend: true } });
   }
 
   /**
@@ -1430,10 +1452,9 @@ export class StreamingWsHandler {
 
   /**
    * 会话终态（CLOUD）：通知 runner 停止直播并 Browser.close；映射等 stopped/断连收敛。
-   * 不在这里清 browserLiveStates：Browser.close 生效前浏览器仍在跑，并发的订阅 / 刷新
-   * 仍应能重放直播态；缓存由 stopped 回执、runner 断开（合成 runner_exit）或无 runner
-   * 分支清理。stopped 晚到 / 丢失时由 handleSubscribe 的终态判断兜底，不会把已结束会话
-   * 重放成「直播中」。
+   * 不在这里清 browserLiveStates：Browser.close 生效前浏览器仍在跑，收尾期的帧仍会更新
+   * 缓存；但终态会话的订阅校准不会再重放它（改为下发 browser_live_absent 清客户端残留
+   * isLive），缓存由 stopped 回执、runner 断开（合成 runner_exit）或无 runner 分支清理。
    */
   private notifyRunnerStop(sessionId: number): void {
     const runner = this.runnerSessions.get(sessionId);
@@ -1443,6 +1464,15 @@ export class StreamingWsHandler {
       return;
     }
     this.deps.registry.sendToConnection(runner, { type: 'browser_live_stop', data: { reason: 'session_end' } });
+  }
+
+  /**
+   * 会话终态停浏览器直播（TaskTerminalService 钩子入口，覆盖 WS / 飞书 / 钉钉 / 开放 API
+   * 全部执行通道）。幂等：runner 不在时就地清缓存；重复调用只是再发一次 stop 帧。
+   */
+  stopBrowserLiveForSession(sessionId: number): void {
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return;
+    this.notifyRunnerStop(sessionId);
   }
 
   private async handleSubscribe(session: WsSocket, userId: number, root: Record<string, unknown>): Promise<void> {
@@ -1514,15 +1544,11 @@ export class StreamingWsHandler {
   }
 
   /**
-   * 订阅 / 重连校准：把进行中的直播状态重放给当前连接（started 每场只发一次，刷新必丢）。
-   * 只发给本次订阅的连接，且只发给会展示直播的客户端类型（与 sidecar 帧同一白名单）；
-   * 带 replay 标记，已持有直播态的客户端只校准元数据、不清当前帧。
-   */
-  /**
    * 订阅时的直播状态校准：
-   * - 有直播态 → 重放 started（replay 标记，恢复 chip / 画中画 / 停止按钮；终态会话不
-   *   重放——notifyRunnerStop 保留缓存等 stopped 回执，Browser.close 在途时不能把收尾
-   *   中的会话重放成「直播中」）；
+   * - 有直播态且会话未终态 → 重放 started（replay 标记，恢复 chip / 画中画 / 停止按钮）；
+   * - 有直播态但会话已终态 → 不下发 started（Browser.close 在途，不能把收尾中的会话
+   *   重放成「直播中」），改下发 browser_live_absent：客户端可能仍持有断线/收尾前收到的
+   *   isLive，只静默 return 会让 chip 绿点与直播 Tab 永久停在「直播中」；
    * - 无直播态 → 下发 browser_live_absent 负向同步帧：断线期间结束的直播（错过的
    *   stopped 广播）只能靠这帧清除客户端残留的 isLive（Web/安卓后台断连典型场景），
    *   否则浏览器 chip 绿点与直播 Tab 永远停在「直播中」。从未直播的会话客户端按
@@ -1537,7 +1563,13 @@ export class StreamingWsHandler {
     if (clientType == null || !BROWSER_LIVE_CLIENT_TYPES.has(clientType)) return;
     const live = this.browserLiveStates.get(sessionId);
     if (live != null) {
-      if (this.isTerminalPhase(phase)) return;
+      if (this.isTerminalPhase(phase)) {
+        // 终态会话：不重放「直播中」，但必须负向同步——收尾（Browser.close 在途）或浏览器
+        // 一直没停下时，客户端可能仍持有 isLive：只 return 会让 chip 绿点与直播 Tab 的
+        // 「直播中」永久残留（2026-11-30 会话 1351：任务已完成、绿点不灰、Tab 永远等待）。
+        this.deps.registry.sendToConnection(socket, wsEvent('browser_live_absent', sessionId, {}));
+        return;
+      }
       this.deps.registry.sendToConnection(socket,
         wsEvent('browser_live_started', sessionId, { ...live, replay: true }));
       return;
@@ -3601,7 +3633,6 @@ export class StreamingWsHandler {
     } else {
       await this.deps.taskTerminalService.finishExecution(sessionId, userId, 'COMPLETED', executionId);
     }
-    this.notifyRunnerStop(sessionId);
     return 'COMPLETED';
   }
 
@@ -3619,7 +3650,6 @@ export class StreamingWsHandler {
     } else {
       await this.deps.taskTerminalService.finishExecution(sessionId, userId, 'FAILED', executionId, reason);
     }
-    this.notifyRunnerStop(sessionId);
     return 'FAILED';
   }
 
@@ -3632,7 +3662,6 @@ export class StreamingWsHandler {
     // CANCELLED 不写收件箱，notifySource 对本终态无意义：保持 5 参调用，
     // 不因签名扩展给这一路塞无意义的 SCHEDULED
     await this.deps.taskTerminalService.finishExecution(sessionId, userId, 'CANCELLED', executionId);
-    this.notifyRunnerStop(sessionId);
     return 'CANCELLED';
   }
 

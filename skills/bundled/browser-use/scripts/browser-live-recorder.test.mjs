@@ -204,3 +204,21 @@ test('onActiveChange：零帧场 started 后立即 stopped，槽位翻转成对'
   rec.onStopped();
   assert.deepEqual(events, [true, false], '零帧场也成对翻转');
 });
+
+test('canRecord：开启时为 true，结算后仍为 true（host 据此在浏览器重开后重新持槽）', () => {
+  const liveDir = tmpLiveDir();
+  const rec = createRecorder({ liveDir, sessionId: '42', minIntervalMs: 0, log: () => {} });
+  assert.equal(rec.canRecord(), true);
+  rec.onStarted({ ts: 1000 });
+  rec.onFrame(frame(1, 1000));
+  rec.onStopped();
+  // 首场结算只释放槽（onActiveChange(false)），录制能力本身仍在——零观众的第二场
+  // 必须能靠 host 重新持槽恢复采集与录制
+  assert.equal(rec.canRecord(), true);
+});
+
+test('canRecord：enabled=false 时为 false（未开启录制不白占采集槽）', () => {
+  const liveDir = tmpLiveDir();
+  const rec = createRecorder({ liveDir, sessionId: '42', enabled: false, log: () => {} });
+  assert.equal(rec.canRecord(), false);
+});

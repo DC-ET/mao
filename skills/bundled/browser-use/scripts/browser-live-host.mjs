@@ -210,6 +210,10 @@ function connectBrowser(cliSession, port) {
       cdpCall(entry, 'Target.setAutoAttach', {
         autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
       });
+      // targetInfo 变更事件（URL 跟踪/活动信号）只有开了 discover 才会推送：不开时
+      // Target.targetInfoChanged 永不送达，page.url 永远停在 attach 时的 about:blank，
+      // 直播帧 meta 与 Tab 标题一直显示 "blank"（2026-11-30 会话 1351 实测）
+      cdpCall(entry, 'Target.setDiscoverTargets', { discover: true });
       onConsumerCountChanged();
     };
     ws.onclose = () => {
@@ -233,6 +237,13 @@ function handleCdpEvent(cliSession, msg) {
     ensureStartedEmitted(cliSession, targetInfo.url ?? '', 0, 0);
     // 新开页（agent 弹窗 / 新 Tab）是活动信号：焦点跟随（2026-11-28——多页混流抢画面修复）
     focus.mark(focusKey(cliSession, targetInfo.targetId));
+    // 录制槽重新武装（零观众也录）：录制槽只在进程启动持有一次，首场 settle 后释放；
+    // 浏览器在同一 host 进程内被关掉又重开时，若没人补回，consumers 恒 0 → 不开
+    // screencast → 没有帧 → 录制永远不会重新开始（2026-11-30 会话 1351：第二场既无
+    // 直播也无回放）。页面 attach 即浏览器可用，按需重新持槽。
+    // 条件带 !recorderStarted：截断/写失败停录时闩锁不复位（本场不再重录），此时补槽会
+    // 变成「持槽但永不录制」的白烧采集（审查 P1-1）；settle/重连会复位闩锁，正常续录。
+    if (recorder?.canRecord() && !recorderStarted) holdRecorderSlot();
     syncAllScreencasts();
   } else if (msg.method === 'Target.targetInfoChanged') {
     const info = msg.params?.targetInfo;
@@ -240,10 +251,11 @@ function handleCdpEvent(cliSession, msg) {
       const page = entry.pages.get(info.targetId);
       const nextUrl = info.url ?? '';
       if (page.url !== nextUrl) {
-        // URL 变化 = agent 导航的活动信号：焦点跟随
+        // 只跟踪 URL（直播帧 meta / Tab 标题用）。不在这里 mark 焦点：开启 target 发现后
+        // 该分支首次真实生效，而后台页重定向（OAuth 回跳 / 自动刷新跳转）会把画面从
+        // Agent 正在操作的页抢走——新页/新 Tab 的焦点跟随由 Target.attachedToTarget
+        // 负责，已足够。
         page.url = nextUrl;
-        focus.mark(focusKey(cliSession, info.targetId));
-        syncAllScreencasts();
       }
     }
   } else if (msg.method === 'Target.detachedFromTarget') {

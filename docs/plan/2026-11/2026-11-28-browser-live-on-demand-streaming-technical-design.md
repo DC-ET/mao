@@ -284,3 +284,14 @@ pipWindow 今天只回 `{show, hide, isShowing, send, shutdown}`，无显隐回�
   - **P3-7 重连拆场**：`recorderStarted` 随 connected 一并复位，维持改动前「WS 重连拆场开新 liveId」的录制行为。
   - 评审其余维度（记账清理完备性、A 层门单点判定、KeepAlive 配对、sidecar 闩锁生命周期、安全滥用面）明确未发现问题；评审时 changelog/文档尚未写入，本条目之后已补齐（`changelog/unreleased/`、DEPLOY.md 特性矩阵、mao-cli deploy 参考）。
 
+
+## 14. 修复记录（2026-11-30）：浏览器重开后直播永久空窗 / 终态残留绿点
+
+线上实况（会话 1351）：任务执行完成后直播 Tab 一直「等待 Agent 打开浏览器」、chip 小绿点不变灰，但历史回放正常。定位到四处与本方案相关的缺陷，均已修复并带回归用例：
+
+1. **同一 runner 连接内浏览器重开，观看槽状态机失效**：sidecar 浏览器重启只发 `stopped`→`started`，不重新 `runner_auth`；`browser_live_stopped` 清掉 `liveWatchGateSessions` 后无人补回，后续 `browser_live_watch` 在 `evaluateLiveSuspension` 早退，`suspend=false` 永远发不出去 → sidecar 观看槽恒 0、直播与录制全停。修复：抽出 `alignRunnerSuspendState()`（auth 与 started 共用），`started` 时重新武装能力标记并按当前观看态显式对齐一次 suspend；`stopped` 仍按 §6.1.4 清理（由 started 重新武装，不改变既有清理语义）。
+2. **终态会话订阅校准静默残留**：`calibrateBrowserLiveStateOnSubscribe` 对「终态 + 直播缓存仍在」只 `return`，客户端断线/刷新后残留的 `isLive` 清不掉（chip 绿点与直播 Tab 永久「直播中」）。修复：该分支改下发 `browser_live_absent`；缓存仍保留到 stopped 回执/runner 断开（收尾期帧照常更新缓存）。
+3. **IM 通道收尾不停直播**：`notifyRunnerStop` 只在 WS 执行路径调用，飞书/钉钉/开放 API 触发的任务完成时浏览器一直挂到 sidecar 2h 上限。修复：钩子收敛到 `TaskTerminalService.finishExecution`（新增 `setBrowserLiveStopHandler`，`create-app` 晚绑定到 `StreamingWsHandler.stopBrowserLiveForSession`），WS `finish*Session` 里的三处显式调用删除以免重复下发。
+4. **采集端录制槽不随浏览器重开恢复**：录制槽只在 sidecar 进程启动持有一次，首场 settle 后释放；同一进程内浏览器重开后 `consumers=0` → 不开 screencast → 没有帧 → 录制永不重启。修复：页面 `Target.attachedToTarget` 时按需重新持槽（`recorder.canRecord() && !recorderStarted`，截断/写失败的「本场不再重录」语义不变）；同时开启 `Target.setDiscoverTargets`，修复 `Target.targetInfoChanged` 从未送达导致的 pageUrl 恒 `about:blank`（Tab 标题显示 blank）；`targetInfoChanged` 只更新 URL、不再 mark 焦点，避免后台页重定向抢走直播画面。
+
+已知未覆盖/后续项：子代理 recovery 直接 `updatePhase` 的补救路径不经过 `finishExecution`，不会触发停直播（与改动前一致）；「任务终态立刻关浏览器」与队列接力下一轮执行之间存在既有竞态（WS 路径原本如此），如需彻底消除可给 `browser_live_stop` 加 liveId/executionId 归属校验。

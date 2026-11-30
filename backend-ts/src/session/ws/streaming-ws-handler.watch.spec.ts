@@ -277,6 +277,79 @@ describe('StreamingWsHandler 按需推流（browser_live_watch / suspend）', ()
       vi.useRealTimers();
     }
   });
+
+  it('浏览器重启（同连接 stopped→started）：观看槽状态机重新武装，观看者仍在线时立即 resume', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const { handler, registry } = buildHandler();
+      const runner = await setupRunnerWithUser(handler, registry, jwt);
+      await declareWatch(handler, 'u1', true);
+      const suspendToRunner = () => registry.sendToConnection.mock.calls
+        .filter((c) => c[0] === runner && (c[1] as { type?: string }).type === 'browser_live_suspend')
+        .map((c) => (c[1] as { data: { suspend: boolean } }).data.suspend);
+      expect(suspendToRunner()).toEqual([true, false]);
+
+      // 浏览器关闭：第一场结束，runner 连接仍在（sidecar 进程未退出）
+      await handler.processTextMessage(runner, JSON.stringify({
+        type: 'browser_live_stopped', data: { reason: 'browser_exit' },
+      }));
+      // 浏览器重开：同一连接上补发 started（不重新 runner_auth）
+      registry.sendToConnection.mockClear();
+      await handler.processTextMessage(runner, JSON.stringify({
+        type: 'browser_live_started',
+        data: { width: 0, height: 0, pageUrl: 'about:blank', cliSession: 'default', control: true },
+      }));
+      // 观看者仍在线 → started 即对齐 suspend=false；丢掉这条，sidecar 永不采集，
+      // 直播 Tab 永久停留在「等待 Agent 打开浏览器…」（2026-11-30 会话 1351 实况）
+      expect(suspendToRunner()).toEqual([false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('本场 stopped 后（新一场尚未开播）的观看声明不向 runner 发 suspend：留待下一场 started 重新对齐', async () => {
+    const { handler, registry } = buildHandler();
+    const runner = await setupRunnerWithUser(handler, registry, jwt);
+    await handler.processTextMessage(runner, JSON.stringify({
+      type: 'browser_live_stopped', data: { reason: 'browser_exit' },
+    }));
+    registry.sendToConnection.mockClear();
+    const gateBefore = (handler as unknown as { liveWatchGateSessions: Set<number> }).liveWatchGateSessions.has(11);
+
+    await declareWatch(handler, 'u1', true);
+    await declareWatch(handler, 'u1', false);
+    // 没有浏览器在跑：不产生任何 suspend 帧（无意义的下发），能力标记随本场终态清理，
+    // 等下一场 started 由 alignRunnerSuspendState 重新武装
+    expect(gateBefore).toBe(false);
+    expect(registry.sendToConnection).not.toHaveBeenCalled();
+  });
+
+  it('浏览器重启后新声明的观看仍能触发 resume（能力标记不被本场 stopped 清掉）', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const { handler, registry } = buildHandler();
+      const runner = await setupRunnerWithUser(handler, registry, jwt);
+      const suspendToRunner = () => registry.sendToConnection.mock.calls
+        .filter((c) => c[0] === runner && (c[1] as { type?: string }).type === 'browser_live_suspend')
+        .map((c) => (c[1] as { data: { suspend: boolean } }).data.suspend);
+
+      await handler.processTextMessage(runner, JSON.stringify({
+        type: 'browser_live_stopped', data: { reason: 'browser_exit' },
+      }));
+      await handler.processTextMessage(runner, JSON.stringify({
+        type: 'browser_live_started', data: { pageUrl: 'about:blank', cliSession: 'default' },
+      }));
+      expect(suspendToRunner()).toEqual([true, true]); // auth 对齐 + 新一场零观看对齐
+
+      // 新观看者在本场开始后才打开 Tab：必须能立刻恢复采集
+      await declareWatch(handler, 'u2', true);
+      expect(suspendToRunner().at(-1)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 /** 便捷：全部 socket 视为已认证用户 7（限速用例用独立连接模拟多连接）。 */

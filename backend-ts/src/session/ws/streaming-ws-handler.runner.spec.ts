@@ -346,7 +346,8 @@ describe('StreamingWsHandler runner (browser live)', () => {
     expect(fresh.registry.sendToConnection).toHaveBeenCalledWith(userSocket,
       expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
 
-    // 终态会话且直播态仍在（stopped 回执在途）：不重放也不发 absent——等 stopped 广播收敛
+    // 终态会话且直播态仍在（收尾在途 / 浏览器没停）：不重放「直播中」，改下发 absent —
+    // 客户端断线/刷新后残留的 isLive 必须被清掉，否则 chip 绿点与直播 Tab 永久卡在「直播中」
     const terminal = buildHandler({ getSession: vi.fn(async () => session({ phase: 'COMPLETED' })) });
     terminal.registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
     const terminalRunner = runnerSocket('r9');
@@ -365,7 +366,9 @@ describe('StreamingWsHandler runner (browser live)', () => {
     terminal.registry.sendToConnection.mockClear();
     await terminal.handler.processTextMessage(terminalUser, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
     await flushMicrotasks();
-    expect(terminal.registry.sendToConnection).not.toHaveBeenCalled();
+    expect(terminal.registry.sendToConnection).toHaveBeenCalledTimes(1);
+    expect(terminal.registry.sendToConnection).toHaveBeenCalledWith(terminalUser,
+      expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
 
     // CLI 等无直播界面的连接：不重放也不发 absent（与重放同口径）
     const cli = buildHandler();
@@ -490,7 +493,10 @@ describe('StreamingWsHandler runner (browser live)', () => {
 
     await handler.processTextMessage(userSocket, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
     await flushMicrotasks();
-    expect(registry.sendToConnection).not.toHaveBeenCalled();
+    // 终态：不重放「直播中」，改为 absent 负向同步（清客户端残留 isLive，绿点才能灰）
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(1);
+    expect(registry.sendToConnection).toHaveBeenCalledWith(userSocket,
+      expect.objectContaining({ type: 'browser_live_absent', sessionId: 11 }));
   });
 
   it('subscribeReplaySkipsClientTypesWithoutLiveView', async () => {

@@ -27,6 +27,7 @@ interface Harness {
   notificationJobs: Array<() => void | Promise<void>>;
   memoryJobs: Array<() => void | Promise<void>>;
   citationRegistry: { buildForSession: ReturnType<typeof vi.fn> };
+  browserLiveStop: ReturnType<typeof vi.fn>;
 }
 
 function build(sessionOverrides: Record<string, unknown> = {}): Harness {
@@ -42,6 +43,7 @@ function build(sessionOverrides: Record<string, unknown> = {}): Harness {
   const notificationJobs: Array<() => void | Promise<void>> = [];
   const memoryJobs: Array<() => void | Promise<void>> = [];
   const citationRegistry = { buildForSession: vi.fn(async () => undefined) };
+  const browserLiveStop = vi.fn();
   const terminal = new TaskTerminalService(
     sessionService as never as SessionService,
     { send: vi.fn(), sendWithResult: vi.fn(async () => ({} as never)) } as never,
@@ -56,7 +58,8 @@ function build(sessionOverrides: Record<string, unknown> = {}): Harness {
     undefined,
     citationRegistry,
   );
-  return { terminal, sessionService, treeSignalPublisher, extraction, inbox, notificationJobs, memoryJobs, citationRegistry };
+  terminal.setBrowserLiveStopHandler((sessionId: number) => browserLiveStop(sessionId));
+  return { terminal, sessionService, treeSignalPublisher, extraction, inbox, notificationJobs, memoryJobs, citationRegistry, browserLiveStop };
 }
 
 /** 收件箱副作用是 fire-and-forget：把排队的 job 跑完并让微任务队列排空。 */
@@ -544,5 +547,36 @@ describe('TaskTerminalService SIGNAL 通道回流', () => {
     terminal.setSignalChannelReplyPusher({ pushFinalReply: vi.fn(async () => undefined) });
     await expect(terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1', undefined, 'SIGNAL')).resolves.toBeUndefined();
     expect(sessionService.updatePhase).toHaveBeenCalledWith(11, 'COMPLETED');
+  });
+});
+
+describe('TaskTerminalService 终态停浏览器直播（所有执行通道收敛）', () => {
+  it('COMPLETED / FAILED / CANCELLED 终态各触发一次停直播（含飞书等非 WS 通道的收尾路径）', async () => {
+    for (const phase of ['COMPLETED', 'FAILED', 'CANCELLED'] as const) {
+      const h = build();
+      await h.terminal.finishExecution(11, 7, phase, 'exec-1');
+      expect(h.browserLiveStop).toHaveBeenCalledTimes(1);
+      expect(h.browserLiveStop).toHaveBeenCalledWith(11);
+    }
+  });
+
+  it('已是终态会话早退：不重复触发停直播', async () => {
+    const h = build({ phase: 'COMPLETED' });
+    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
+    expect(h.browserLiveStop).not.toHaveBeenCalled();
+  });
+
+  it('停直播抛错被吞：不影响任务终态事件链（updatePhase 照常）', async () => {
+    const h = build();
+    h.browserLiveStop.mockImplementation(() => { throw new Error('runner gone'); });
+    await expect(h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
+    expect(h.sessionService.updatePhase).toHaveBeenCalledWith(11, 'COMPLETED');
+  });
+
+  it('未注入停直播钩子（旧装配顺序）时零影响', async () => {
+    const h = build();
+    h.terminal.setBrowserLiveStopHandler(null);
+    await expect(h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
+    expect(h.browserLiveStop).not.toHaveBeenCalled();
   });
 });
