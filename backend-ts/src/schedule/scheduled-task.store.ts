@@ -111,7 +111,8 @@ export class ScheduledTaskDbStore implements ScheduledTaskStore {
   }
 
   async deleteUnstartedRun(taskId: number, fireTime: string): Promise<void> {
-    await this.db.execute(
+    // WHERE 里对 DATETIME 列（fire_time）等值比较：必须走文本协议，见 Db.executeText。
+    await this.db.executeText(
       `DELETE FROM scheduled_task_run WHERE task_id = ? AND fire_time = ? AND status = 'RUNNING' AND started_at IS NULL`,
       [taskId, fireTime],
     );
@@ -208,8 +209,11 @@ export class ScheduledTaskDbStore implements ScheduledTaskStore {
   }
 
   async casNextFire(id: number, expectedNextFireTime: string, nextFireTime: string | null, finish?: { finishedAt: string }): Promise<boolean> {
+    // 两条语句都在 WHERE 里对 next_fire_time 做等值比较，必须走文本协议：
+    // MySQL 8.0.22 预处理语句在此形态下一命中等值行就报
+    // `Incorrect datetime value: '' for column 'next_fire_time'`（详见 Db.executeText）。
     if (finish != null) {
-      const result = await this.db.execute(
+      const result = await this.db.executeText(
         `UPDATE scheduled_task
             SET next_fire_time = NULL, finished = 1, finished_at = ?
           WHERE id = ? AND next_fire_time = ? AND ${notDeleted()}`,
@@ -217,7 +221,7 @@ export class ScheduledTaskDbStore implements ScheduledTaskStore {
       );
       return result.affectedRows === 1;
     }
-    const result = await this.db.execute(
+    const result = await this.db.executeText(
       `UPDATE scheduled_task SET next_fire_time = ? WHERE id = ? AND next_fire_time = ? AND ${notDeleted()}`,
       [nextFireTime, id, expectedNextFireTime],
     );

@@ -44,6 +44,20 @@ export class Db {
     return result as mysql.ResultSetHeader;
   }
 
+  /**
+   * 文本协议执行写语句（客户端转义 + `pool.query`）。
+   *
+   * 给「WHERE 里对 DATETIME 列做等值比较」的 UPDATE / DELETE 用：MySQL 8.0.22 的
+   * 预处理语句在这种形态下一旦命中行就报
+   * `Incorrect datetime value: '' for column '<col>' at row 1`（SELECT / INSERT /
+   * 非等值比较不受影响；同样的 SQL 走文本协议正常）。2026-11-30 定时任务启动补偿
+   * 报错即此缺陷，详见 scheduled-task.store.ts 的 casNextFire / deleteUnstartedRun。
+   */
+  async executeText(sql: string, params: unknown[] = []): Promise<mysql.ResultSetHeader> {
+    const [result] = await this.pool.query(sql, params as never);
+    return result as mysql.ResultSetHeader;
+  }
+
   async insert(table: string, data: object): Promise<number> {
     const row = toSnakeRow(data as Record<string, unknown>);
     const keys = Object.keys(row);
