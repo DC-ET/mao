@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Db } from '../db/db.js';
+import { sqlCall } from '../testing/db-call.js';
 import { MysqlUserCommandRepository } from './command.repository.js';
 
 describe('MysqlUserCommandRepository visibility', () => {
@@ -8,7 +9,7 @@ describe('MysqlUserCommandRepository visibility', () => {
     const repo = new MysqlUserCommandRepository(new Db({ query } as never));
 
     await repo.listVisibleSystemForUser(7);
-    const [listSql, listParams] = query.mock.calls[0];
+    const { sql: listSql, values: listParams } = sqlCall(query.mock.calls[0]);
     expect(String(listSql)).toContain("c.visibility = 'all'");
     expect(String(listSql)).toContain("c.visibility = 'roles'");
     expect(String(listSql)).toContain('r.deleted = 0');
@@ -17,7 +18,7 @@ describe('MysqlUserCommandRepository visibility', () => {
     expect(listParams).toEqual([7]);
 
     await repo.isVisibleToUser(11, 7);
-    const [oneSql, oneParams] = query.mock.calls[1];
+    const { sql: oneSql, values: oneParams } = sqlCall(query.mock.calls[1]);
     expect(String(oneSql)).toContain('c.id = ?');
     expect(String(oneSql)).toContain("c.visibility = 'roles'");
     expect(oneParams).toEqual([11, 7]);
@@ -27,10 +28,10 @@ describe('MysqlUserCommandRepository visibility', () => {
     const query = vi.fn(async () => [[], []]);
     const repo = new MysqlUserCommandRepository(new Db({ query } as never));
     await repo.listActiveRoles();
-    expect(String(query.mock.calls[0][0])).toContain('deleted = 0');
+    expect(sqlCall(query.mock.calls[0]).sql).toContain('deleted = 0');
     await repo.listActiveRoleGrants([3]);
-    expect(String(query.mock.calls[1][0])).toContain('r.deleted = 0');
-    expect(query.mock.calls[1][1]).toEqual([3]);
+    expect(sqlCall(query.mock.calls[1]).sql).toContain('r.deleted = 0');
+    expect(sqlCall(query.mock.calls[1]).values).toEqual([3]);
   });
 
   it('replaces role rows in one transaction and deletes them with the command', async () => {

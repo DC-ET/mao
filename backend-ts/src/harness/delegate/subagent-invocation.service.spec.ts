@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Db } from '../../db/db.js';
+import { sqlCall, sqlOf } from '../../testing/db-call.js';
 import type { Session } from '../deps.js';
 import { SubagentInvocationService } from './subagent-invocation.service.js';
 
@@ -46,9 +47,9 @@ describe('SubagentInvocationService 运行身份继承（§5.8）', () => {
     const parentWithRuntime: Session = { id: 10, userId: 7, modelId: 3, lastRuntimeUserId: 67 };
     const result = await service.createBackground(parentWithRuntime, 'worker', 'task', '子任务', 'tc-runtime');
     expect(result.child.lastRuntimeUserId).toBe(67);
-    const insert = connection.execute.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO `session`'));
+    const insert = connection.execute.mock.calls.find((call) => sqlOf(call).startsWith('INSERT INTO `session`'));
     expect(insert).toBeTruthy();
-    const [sql, params] = insert!;
+    const { sql, values: params } = sqlCall(insert!);
     const cols = sql.slice(sql.indexOf('(') + 1, sql.indexOf(')')).split(', ').map((c) => c.replace(/`/g, ''));
     // 列名与值按位对齐：漏字段/串位都会在这里暴露。
     expect(params[cols.indexOf('last_runtime_user_id')]).toBe(67);
@@ -65,9 +66,10 @@ describe('SubagentInvocationService 运行身份继承（§5.8）', () => {
     const parentWithRuntime: Session = { id: 10, userId: 7, modelId: 3, lastRuntimeUserId: 67 };
     const result = await service.createFollowupWithOptions(parentWithRuntime, 42, 'reviewer', '再审查', 'tc-fu', null);
     expect(result?.child.lastRuntimeUserId).toBe(67);
-    expect(connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining('last_runtime_user_id = ?'), [3, 67, 42],
-    );
+    expect(connection.execute).toHaveBeenCalledWith({
+      sql: expect.stringContaining('last_runtime_user_id = ?'),
+      values: [3, 67, 42],
+    });
   });
 });
 
@@ -76,15 +78,15 @@ describe('SubagentInvocationService followup todos', () => {
     const { connection, service } = setup();
     const result = await service.createFollowupWithOptions(parent, 42, 'reviewer', '再审查', 'tc-2', notice);
     expect(result?.execution.invocationType).toBe('FOLLOWUP');
-    expect(connection.query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), [42]);
-    expect(connection.execute).toHaveBeenCalledWith(clearSql, [42]);
-    expect(connection.execute.mock.calls.filter(([sql]) => sql === clearSql)).toHaveLength(1);
+    expect(connection.query).toHaveBeenCalledWith({ sql: expect.stringContaining('FOR UPDATE'), values: [42] });
+    expect(connection.execute).toHaveBeenCalledWith({ sql: clearSql, values: [42] });
+    expect(connection.execute.mock.calls.filter((call) => sqlOf(call) === clearSql)).toHaveLength(1);
     expect(connection.commit).toHaveBeenCalledOnce();
     expect(connection.rollback).not.toHaveBeenCalled();
     expect(connection.execute.mock.invocationCallOrder[0]).toBeGreaterThan(connection.beginTransaction.mock.invocationCallOrder[0]);
     expect(connection.commit.mock.invocationCallOrder[0]).toBeGreaterThan(connection.execute.mock.invocationCallOrder.at(-1)!);
     // 不删除历史消息/执行记录，纠偏提示与新用户消息仍正常写入。
-    const inserts = connection.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO `message`'));
+    const inserts = connection.execute.mock.calls.filter((call) => sqlOf(call).startsWith('INSERT INTO `message`'));
     expect(inserts).toHaveLength(notice ? 2 : 1);
   });
 
@@ -106,12 +108,13 @@ describe('SubagentInvocationService followup todos', () => {
 
   it('rolls back todo cleanup when creating the execution fails', async () => {
     const { connection, service } = setup();
-    connection.execute.mockImplementation(async (sql: string) => {
+    connection.execute.mockImplementation(async (arg: unknown) => {
+      const { sql } = sqlCall([arg]);
       if (sql.startsWith('INSERT INTO `subagent_execution`')) throw new Error('insert failed');
       return [{ affectedRows: 1, insertId: 9001 }];
     });
     await expect(service.createFollowup(parent, 42, 'reviewer', '再审查', 'tc-2')).rejects.toThrow('insert failed');
-    expect(connection.execute).toHaveBeenCalledWith(clearSql, [42]);
+    expect(connection.execute).toHaveBeenCalledWith({ sql: clearSql, values: [42] });
     expect(connection.rollback).toHaveBeenCalledOnce();
     expect(connection.commit).not.toHaveBeenCalled();
     expect(connection.release).toHaveBeenCalledOnce();
@@ -122,7 +125,7 @@ describe('SubagentInvocationService followup todos', () => {
     connection.execute.mockRejectedValueOnce(new Error('cleanup failed'));
     await expect(service.createFollowup(parent, 42, 'reviewer', '再审查', 'tc-2')).rejects.toThrow('cleanup failed');
     expect(connection.execute).toHaveBeenCalledTimes(1);
-    expect(connection.execute).toHaveBeenCalledWith(clearSql, [42]);
+    expect(connection.execute).toHaveBeenCalledWith({ sql: clearSql, values: [42] });
     expect(connection.rollback).toHaveBeenCalledOnce();
     expect(connection.commit).not.toHaveBeenCalled();
   });

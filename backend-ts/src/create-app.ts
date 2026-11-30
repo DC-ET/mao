@@ -9,7 +9,7 @@ import { fastifyLoggerOptions } from './common/structured-logger.js';
 import { loadConfig, type AppConfig } from './config/app-config.js';
 import { corsForRequest } from './config/cors-policy.js';
 import { loadTrustedProxyAddresses } from './config/trusted-proxy.js';
-import { createPool, Db } from './db/db.js';
+import { createPool, dbTimeoutsFromConfig, Db } from './db/db.js';
 import { runFlywayIfEnabled } from './db/flyway.js';
 import { JwtService } from './crypto/jwt.service.js';
 import { hashPassword, matchesPassword } from './crypto/password.js';
@@ -248,7 +248,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   assertGitCredentialSecret(cfg.app.gitCredential.secretKey);
   await runFlywayIfEnabled(cfg);
   const pool = createPool(cfg);
-  const db = new Db(pool);
+  const db = new Db(pool, dbTimeoutsFromConfig(cfg));
   const ctx: AppContext = {
     db,
     pendingBindingProcessor: undefined,

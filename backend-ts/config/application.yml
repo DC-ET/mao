@@ -8,6 +8,8 @@ spring:
     url: ${MYSQL_URL:jdbc:mysql://127.0.0.1:3306/mao?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true}
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:}
+    # 单条 SQL / 事务控制的空闲超时（ms）：DB 失联或锁等待时超过该时间即中断并快速失败，0=不限制
+    query-timeout: ${MYSQL_QUERY_TIMEOUT_MS:30000}
     hikari:
       maximum-pool-size: 20
       minimum-idle: 5

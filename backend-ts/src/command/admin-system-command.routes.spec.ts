@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { handleError } from '../common/http-error.js';
 import { Db } from '../db/db.js';
+import { sqlCall } from '../testing/db-call.js';
 import { MysqlUserCommandRepository } from './command.repository.js';
 import { registerAdminSystemCommandRoutes } from './admin-system-command.routes.js';
 import type { UserCommand, UserCommandRepository } from './types.js';
@@ -385,8 +386,8 @@ describe('admin system/user command routes', () => {
     const repo = new MysqlUserCommandRepository(db);
     await repo.listPersonalPaged(1, 10, '100%_off');
     // LIKE 通配符 % _ 必须转义，防止关键词注入通配语义
-    const [sql, params] = query.mock.calls[0];
-    expect(String(sql)).toContain('LIKE ?');
+    const { sql, values: params } = sqlCall(query.mock.calls[0]);
+    expect(sql).toContain('LIKE ?');
     expect(params).toContain('%100\\%\\_off%');
   });
 

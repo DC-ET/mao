@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Db } from '../db/db.js';
+import { sqlCall } from '../testing/db-call.js';
 import { MysqlAgentRepository } from './agent.repository.js';
 import type { Agent } from './types.js';
 
@@ -20,10 +21,14 @@ describe('Agent prompt version persistence', () => {
   it('rolls back the real Db transaction when the history insert fails', async () => {
     const conn = {
       beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
-      query: vi.fn(async (sql: string) => [sql.includes('FROM agent WHERE')
-        ? [{ id: 4, name: 'agent', system_prompt: 'current' }]
-        : [{ version: 1 }]]),
-      execute: vi.fn(async (sql: string) => {
+      query: vi.fn(async (arg: unknown) => {
+        const { sql } = sqlCall([arg]);
+        return [sql.includes('FROM agent WHERE')
+          ? [{ id: 4, name: 'agent', system_prompt: 'current' }]
+          : [{ version: 1 }]];
+      }),
+      execute: vi.fn(async (arg: unknown) => {
+        const { sql } = sqlCall([arg]);
         if (sql.startsWith('INSERT')) throw new Error('history insert failed');
         return [{ affectedRows: 1 }];
       }),
