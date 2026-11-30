@@ -11,7 +11,7 @@ async function mockDesktopApiFallback(page: Page) {
     } else if (url.pathname.endsWith('/sessions/groups')) {
       data = { groups: [] }
     } else if (url.pathname.endsWith('/sessions/search')) {
-      data = { items: [] }
+      data = { items: [], truncated: false }
     } else if (url.pathname.endsWith('/agents') || url.pathname.endsWith('/sessions')) {
       data = []
     } else if (url.pathname.endsWith('/models/default')) {
@@ -56,20 +56,17 @@ const SEARCH_RESULTS = {
       hitCount: 1,
       hits: [{
         messageId: 2200,
-        role: 'ASSISTANT',
+        role: 'USER',
         snippet: '……把登录流程整理成文档……',
         createdAt: '2026-08-07T09:00'
       }]
     }
   ],
-  total: 2,
-  page: 1,
-  size: 20,
-  path: 'FULLTEXT'
+  truncated: false
 }
 
 /** 已登录 + 全量 API mock：/sessions/search 返回固定结果，/sessions/{id} 系列返回空对象兜底。 */
-async function mockLoggedInDesktopApi(page: Page, onSearch?: (keyword: string) => void) {
+async function mockLoggedInDesktopApi(page: Page, onSearch?: (keyword: string, dateFrom: string | null, dateTo: string | null) => void) {
   await page.addInitScript(() => {
     localStorage.setItem('token', 'test-access-token')
   })
@@ -80,7 +77,7 @@ async function mockLoggedInDesktopApi(page: Page, onSearch?: (keyword: string) =
     if (pathname.endsWith('/users/me')) {
       data = { id: 1, username: 'admin', displayName: 'Admin' }
     } else if (pathname.endsWith('/sessions/search')) {
-      onSearch?.(url.searchParams.get('keyword') || '')
+      onSearch?.(url.searchParams.get('keyword') || '', url.searchParams.get('dateFrom'), url.searchParams.get('dateTo'))
       data = SEARCH_RESULTS
     } else if (pathname.endsWith('/sessions/groups')) {
       data = { groups: [] }
@@ -558,18 +555,71 @@ test.describe('Desktop Notification Settings', () => {
 // ─────────────────────────────────────────────────────────
 // Desktop - Session Search
 // ─────────────────────────────────────────────────────────
+async function selectSearchDateRange(page: Page, from = '2026-08-01', to = '2026-08-07') {
+  const dialog = page.locator('.session-search-dialog')
+  // 等弹窗 opened 后的自动聚焦完成，避免日期输入过程中焦点被搜索框抢走。
+  await expect(dialog.locator('.search-input input')).toBeFocused()
+  const start = dialog.getByRole('combobox', { name: '开始日期' })
+  const end = dialog.getByRole('combobox', { name: '结束日期' })
+  await start.fill(from)
+  await start.press('Enter')
+  await expect(start).toHaveValue(from)
+  await end.fill(to)
+  await end.press('Enter')
+  await expect(end).toHaveValue(to)
+  await dialog.locator('.search-header h2').click()
+  await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
+  await dialog.locator('.search-input input').click()
+}
+
 test.describe('Session Search', () => {
+  test('should default to the last 7 Shanghai calendar days', async ({ page }) => {
+    let searchDateFrom: string | null = null
+    let searchDateTo: string | null = null
+    await mockLoggedInDesktopApi(page, (_keyword, from, to) => {
+      searchDateFrom = from
+      searchDateTo = to
+    })
+
+    await page.goto('/')
+    await page.waitForSelector('.top-nav', { timeout: 15_000 })
+    await page.locator('.search-toggle').first().click()
+    const dialog = page.locator('.session-search-dialog')
+    await expect(dialog.locator('.search-input input')).toBeFocused()
+    await dialog.locator('.search-input input').fill('登录')
+    await expect.poll(() => searchDateFrom, { timeout: 8_000 }).not.toBeNull()
+    expect(searchDateTo).not.toBeNull()
+
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date())
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? ''
+    const today = `${part('year')}-${part('month')}-${part('day')}`
+    expect(searchDateTo).toBe(today)
+    const days = Math.round((Date.parse(`${searchDateTo}T00:00:00Z`) - Date.parse(`${searchDateFrom}T00:00:00Z`)) / 86_400_000) + 1
+    expect(days).toBe(7)
+  })
+
   test('should search by user message and jump to main session', async ({ page }) => {
     let searchKeyword = ''
-    await mockLoggedInDesktopApi(page, kw => { searchKeyword = kw })
+    let searchDateFrom: string | null = null
+    let searchDateTo: string | null = null
+    await mockLoggedInDesktopApi(page, (kw, from, to) => {
+      searchKeyword = kw
+      searchDateFrom = from
+      searchDateTo = to
+    })
 
     await page.goto('/')
     await page.waitForSelector('.top-nav', { timeout: 15_000 })
     await page.locator('.search-toggle').first().click()
     await expect(page.locator('.session-search-dialog .search-input input')).toBeVisible({ timeout: 5_000 })
+    await selectSearchDateRange(page)
 
     await page.locator('.session-search-dialog .search-input input').fill('登录')
     await expect.poll(() => searchKeyword, { timeout: 8_000 }).toBe('登录')
+    expect(searchDateFrom).toBe('2026-08-01')
+    expect(searchDateTo).toBe('2026-08-07')
     await expect(page.locator('.search-result-item')).toHaveCount(2)
     await expect(page.locator('.snippet-hit').first()).toContainText('登录')
 
@@ -588,6 +638,7 @@ test.describe('Session Search', () => {
     await page.goto('/')
     await page.waitForSelector('.top-nav', { timeout: 15_000 })
     await page.locator('.search-toggle').first().click()
+    await selectSearchDateRange(page)
     await page.locator('.session-search-dialog .search-input input').fill('登录')
     await expect(page.locator('.search-result-item')).toHaveCount(2)
 
@@ -604,7 +655,7 @@ test.describe('Session Search', () => {
       searchCalled = true
       await route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify({ code: 0, message: 'success', data: { items: [] } })
+        body: JSON.stringify({ code: 0, message: 'success', data: { items: [], truncated: false } })
       })
     })
 
@@ -653,9 +704,9 @@ test.describe('Desktop - Signal watcher form', () => {
     await expect(dialog.locator('.el-radio:has(input[value="SPECIFIED_SESSION"])')).toBeVisible()
     await dialog.locator('.el-radio:has(input[value="SPECIFIED_SESSION"])').click()
     // el-select 占位符渲染为 .el-select__placeholder 文本节点而非 input placeholder（同 admin.spec.ts）
-    await expect(dialog.locator('.el-select__placeholder', { hasText: '消息内容搜索' })).toBeVisible()
+    await expect(dialog.locator('.el-select__placeholder', { hasText: '请先选择 Agent，再搜索用户消息' })).toBeVisible()
     await dialog.locator('.el-radio:has(input[value="NEW_SESSION"])').click()
-    await expect(dialog.locator('.el-select__placeholder', { hasText: '消息内容搜索' })).toHaveCount(0)
+    await expect(dialog.locator('.el-select__placeholder', { hasText: '请先选择 Agent，再搜索用户消息' })).toHaveCount(0)
   })
 })
 

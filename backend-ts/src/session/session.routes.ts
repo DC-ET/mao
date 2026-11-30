@@ -371,16 +371,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const dateFrom = queryOptStr(request, 'dateFrom');
     const dateTo = queryOptStr(request, 'dateTo');
     const sessionType = queryOptStr(request, 'sessionType');
-    const page = queryOptInt(request, 'page');
-    const size = queryOptInt(request, 'size');
-    const result = await sessionService.searchMessages(userId, keyword, {
-      agentId,
-      dateFrom,
-      dateTo,
-      sessionType,
-      page,
-      size,
-    });
+    const result = await sessionService.searchMessages(userId, keyword, { agentId, dateFrom, dateTo, sessionType });
     return sendOk(reply, result);
   });
 

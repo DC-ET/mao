@@ -1,48 +1,129 @@
 import { describe, expect, it } from 'vitest';
+import { ErrorCode } from '../common/error-code.js';
 import {
-  buildBooleanQuery,
   buildSnippet,
-  isFulltextDegradeError,
+  calendarDaysInclusive,
+  escapeLike,
+  isSearchTimeoutError,
   normalizeMessageScope,
-  normalizeSearchListParams,
-  parseSearchTerms,
-  prepareMessageSearch,
+  normalizeUserSearchParams,
   resolveActivityWindow,
+  resolveUserSearchWindow,
   shanghaiYmd,
   shiftCalendarDay,
+  validateKeywordSearchWindow,
 } from './message-search.js';
 
-describe('message search query', () => {
-  it('wraps each term as a phrase and keeps operators', () => {
-    expect(prepareMessageSearch('数据库', true).match).toBe('"数据库"');
-    expect(prepareMessageSearch('部署脚本 回滚', true).match).toBe('"部署脚本" "回滚"');
-    expect(prepareMessageSearch('+部署 -测试', true).match).toBe('+"部署" -"测试"');
-    expect(prepareMessageSearch('OK', true).path).toBe('FULLTEXT');
-    expect(prepareMessageSearch('登', true).path).toBe('LIKE');
-    expect(prepareMessageSearch('a*', true).path).toBe('LIKE');
-    expect(prepareMessageSearch('"未闭合', true).path).toBe('LIKE');
-    expect(prepareMessageSearch('登录', false).path).toBe('LIKE');
+describe('user search parameters', () => {
+  const range = { dateFrom: '2026-10-01', dateTo: '2026-10-07' };
+
+  it.each([
+    {},
+    { dateFrom: '2026-10-01' },
+    { dateTo: '2026-10-07' },
+    { dateFrom: ' ', dateTo: '2026-10-07' },
+    { dateFrom: '2026-10-01', dateTo: '' },
+  ])('requires both explicit dates: %j', (input) => {
+    expect(() => normalizeUserSearchParams(input)).toThrow(expect.objectContaining({ code: ErrorCode.PARAM_MISSING.code }));
   });
 
-  it('keeps an already quoted phrase', () => {
-    const parsed = parseSearchTerms('"部署脚本"');
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(buildBooleanQuery(parsed.terms)).toBe('"部署脚本"');
+  it('accepts a single natural day, including both boundaries', () => {
+    expect(normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-10-01' })).toEqual({
+      agentId: null,
+      sessionType: null,
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-01',
+    });
+    expect(resolveUserSearchWindow('2026-10-01', '2026-10-01')).toEqual({
+      from: '2026-10-01 00:00:00',
+      toExclusive: '2026-10-02 00:00:00',
+    });
   });
 
-  it('rejects dangling operators and invalid dates', () => {
-    expect(parseSearchTerms('+').ok).toBe(false);
-    expect(() => normalizeSearchListParams({ dateFrom: '2026-13-01' })).toThrow();
-    expect(() => normalizeSearchListParams({ dateFrom: '2026-10-10', dateTo: '2026-10-01' })).toThrow();
-    expect(() => normalizeSearchListParams({ sessionType: 'SUBAGENT' })).toThrow();
-    const ok = normalizeSearchListParams({ dateTo: '2026-10-09', page: 1, size: 20 });
-    expect(ok.createdToExclusive).toBe('2026-10-10 00:00:00');
+  it('accepts arbitrary historical ranges of exactly seven inclusive days', () => {
+    expect(calendarDaysInclusive(range.dateFrom, range.dateTo)).toBe(7);
+    expect(normalizeUserSearchParams(range)).toEqual({ agentId: null, sessionType: null, ...range });
+    expect(resolveUserSearchWindow(range.dateFrom, range.dateTo)).toEqual({
+      from: '2026-10-01 00:00:00',
+      toExclusive: '2026-10-08 00:00:00',
+    });
   });
 
-  it('recognizes fulltext degrade errors only', () => {
-    expect(isFulltextDegradeError(new Error('FTS query exceeds result cache limit'))).toBe(true);
-    expect(isFulltextDegradeError(new Error('You have an error in your SQL syntax error near'))).toBe(true);
-    expect(isFulltextDegradeError(new Error('connection reset'))).toBe(false);
+  it('rejects eight inclusive days even when only one day beyond the limit', () => {
+    expect(calendarDaysInclusive('2026-10-01', '2026-10-08')).toBe(8);
+    expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-10-08' }))
+      .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+  });
+
+  it.each([
+    '2026-2-01', '2026-02-30', '2026-13-01', '2026-00-01', '2026-10-00', 'not-a-date',
+  ])('rejects malformed or nonexistent date %s', (dateFrom) => {
+    expect(() => normalizeUserSearchParams({ dateFrom, dateTo: '2026-10-07' }))
+      .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+    expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: dateFrom }))
+      .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+  });
+
+  it('rejects reversed dates and trims valid dates', () => {
+    expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-08', dateTo: '2026-10-01' }))
+      .toThrow('开始日期不能晚于结束日期');
+    expect(normalizeUserSearchParams({ dateFrom: ' 2026-10-01 ', dateTo: ' 2026-10-01 ' }).dateFrom).toBe('2026-10-01');
+  });
+
+  it('validates agent and session type without silently widening the search', () => {
+    for (const agentId of [0, -1, 1.5, Number.NaN]) {
+      expect(() => normalizeUserSearchParams({ ...range, agentId }))
+        .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+    }
+    expect(() => normalizeUserSearchParams({ ...range, sessionType: 'SUBAGENT' })).toThrow('会话类型不合法');
+    expect(normalizeUserSearchParams({ ...range, agentId: 9, sessionType: 'SIDE_TASK' }))
+      .toEqual({ ...range, agentId: 9, sessionType: 'SIDE_TASK' });
+    expect(normalizeUserSearchParams({ ...range, agentId: null, sessionType: '' }).sessionType).toBeNull();
+  });
+
+  it('escapes every LIKE wildcard and backslash as a literal', () => {
+    expect(escapeLike('100%_\\path')).toBe('100\\%\\_\\\\path');
+    expect(escapeLike('部署脚本 回滚 + - "')).toBe('部署脚本 回滚 + - "');
+  });
+});
+
+describe('admin keyword search windows', () => {
+  it('accepts an explicit arbitrary historical range of at most seven days', () => {
+    const window = { from: '2026-01-01 00:00:00', toExclusive: '2026-01-08 00:00:00' };
+    expect(validateKeywordSearchWindow(window)).toBe(window);
+    expect(validateKeywordSearchWindow({ from: '2026-01-01 00:00:00', toExclusive: '2026-01-02 00:00:00' }))
+      .toEqual({ from: '2026-01-01 00:00:00', toExclusive: '2026-01-02 00:00:00' });
+  });
+
+  it.each([
+    null,
+    { from: null, toExclusive: '2026-01-08 00:00:00' },
+    { from: '2026-01-01 00:00:00', toExclusive: null },
+    { from: '2026-01-01 00:00:00', toExclusive: '2026-01-09 00:00:00' },
+    { from: '2026-01-01 00:00:00', toExclusive: '2026-01-01 00:00:00' },
+  ])('rejects unbounded, overlong or empty keyword window %j', (window) => {
+    expect(() => validateKeywordSearchWindow(window))
+      .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+  });
+});
+
+describe('message search helpers', () => {
+  it('recognizes search timeout errors only', () => {
+    for (const error of [
+      { name: 'DbTimeoutError' },
+      { code: 'PROTOCOL_SEQUENCE_TIMEOUT' },
+      { code: 'ER_QUERY_TIMEOUT' },
+      { errno: 3024 },
+      new Error('Query execution was interrupted (max_execution_time)'),
+      new Error('数据库查询超时'),
+    ]) {
+      expect(isSearchTimeoutError(error)).toBe(true);
+    }
+    expect(isSearchTimeoutError(new Error('connection reset'))).toBe(false);
+    expect(isSearchTimeoutError(new Error(
+      "You have an error in your SQL syntax near 'UNION ALL SELECT /*+ MAX_EXECUTION_TIME(1500) */'",
+    ))).toBe(false);
+    expect(isSearchTimeoutError(null)).toBe(false);
   });
 
   it('centers the first visible term', () => {
@@ -51,6 +132,7 @@ describe('message search query', () => {
     expect(snippet!.startsWith('…')).toBe(true);
     expect(snippet!.length).toBeLessThanOrEqual(200);
     expect(buildSnippet('[{"type":"image_url"}]', 'image_url', ['image_url'])).toContain('image_url');
+    expect(buildSnippet(null, '关键词')).toBeNull();
   });
 
   it('normalizes message scope and rejects unknown values', () => {
@@ -58,7 +140,6 @@ describe('message search query', () => {
     expect(normalizeMessageScope(' ')).toBe('CONVERSATION');
     expect(normalizeMessageScope('all')).toBe('ALL');
     expect(normalizeMessageScope(' Conversation ')).toBe('CONVERSATION');
-    // 拼错时直接报错，不静默放宽到「全部消息」把工具输出全捞回来
     expect(() => normalizeMessageScope('TOOL')).toThrow();
   });
 });

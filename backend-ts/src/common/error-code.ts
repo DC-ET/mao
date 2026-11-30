@@ -97,6 +97,8 @@ export const ErrorCode = {
 
   /** 归档对象存储暂不可用；回放路由显式映射 HTTP 503。 */
   BROWSER_REPLAY_ARCHIVE_UNAVAILABLE: { code: 3061, message: '回放归档暂不可用，请稍后重试' },
+  /** 会话搜索超过时间/并发预算；快速失败，不触发全表降级查询。 */
+  SEARCH_BUSY: { code: 3062, message: '搜索繁忙，请稍后重试' },
 
   INTERNAL_ERROR: { code: 5001, message: '服务内部错误' },
   DATABASE_ERROR: { code: 5002, message: '数据库错误' },

@@ -32,9 +32,7 @@ function makeService() {
     updateFields: vi.fn(async () => 1),
     pageSessionsByFilter: vi.fn(),
     count: vi.fn(async () => 0),
-    selectMessageSearchCandidates: vi.fn(),
-    selectMatchingSessions: vi.fn(async () => []),
-    countMatchingSessions: vi.fn(async () => 0),
+    selectUserSearchSessions: vi.fn(async () => ({ sessions: [], candidateLimitReached: false })),
     selectByIds: vi.fn(async () => []),
     selectPage: vi.fn(async () => ({ records: [], total: 0 })),
     list: vi.fn(async () => []),
@@ -46,8 +44,7 @@ function makeService() {
     transaction: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn(txDb)),
   } as unknown as SessionRepository;
   const messageRepo = {
-    selectMessagesForSearch: vi.fn(),
-    selectHitMessages: vi.fn(async () => []),
+    selectUserSearchHits: vi.fn(async () => []),
     selectRoundStartForMessage: vi.fn(async () => null),
     selectNextUserMessageId: vi.fn(async () => null),
     hasMessageBefore: vi.fn(async () => false),

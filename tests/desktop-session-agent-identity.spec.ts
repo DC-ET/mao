@@ -38,7 +38,7 @@ function mockApis(
     if (path === '/auth/features') return fulfill({ feishuEnabled: false })
     if (path === '/users/me') return fulfill({ id: 1, username: 'admin', displayName: 'Admin' })
     if (path === '/sessions/groups') return fulfill({ groups: [] })
-    if (path === '/sessions/search') return fulfill({ items: [] })
+    if (path === '/sessions/search') return fulfill({ items: [], truncated: false })
     if (path === '/models/default') return fulfill({ id: 1, name: 'Default Model' })
     if (path === '/agents') {
       requests.push(url.toString())

@@ -43,6 +43,7 @@
                   :key="opt.value"
                   :label="opt.label"
                   :value="opt.value"
+                  :disabled="hasKeyword"
                 />
               </el-select>
               <el-date-picker
@@ -54,10 +55,11 @@
                 start-placeholder="开始日期"
                 end-placeholder="结束日期"
                 style="width: 250px; margin-left: 8px"
+                :disabled-date="isKeywordCustomDateDisabled"
               />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="handleSearch">查询</el-button>
+              <el-button type="primary" :disabled="!keywordRangeReady" @click="handleSearch">查询</el-button>
               <el-button @click="handleReset">重置</el-button>
             </el-form-item>
           </template>
@@ -103,6 +105,14 @@
           </el-form-item>
         </FilterPanel>
       </el-form>
+      <el-alert
+        v-if="hasKeyword"
+        :title="keywordRangeReady ? KEYWORD_ACTIVITY_RANGE_HINT : '请先选择完整、有效的起止日期（最多7个自然日，含首尾），再执行关键词查询'"
+        :type="keywordRangeReady ? 'info' : 'warning'"
+        :closable="false"
+        show-icon
+        class="keyword-activity-hint"
+      />
 
       <!-- Table -->
       <el-table v-if="!isMobile" :data="sessions" stripe v-loading="loading">
@@ -376,7 +386,12 @@ import {
   ACTIVITY_RANGE_OPTIONS,
   activityRangeParams,
   defaultCustomRange,
-  isActivityRangeValue
+  isActivityRangeValue,
+  isCustomRangeAllowedForKeyword,
+  KEYWORD_ACTIVITY_MAX_DAYS,
+  KEYWORD_ACTIVITY_RANGE_HINT,
+  shanghaiToday,
+  shiftDate
 } from '../../utils/sessionActivityRange'
 import {
   EXECUTION_MODE_OPTIONS,
@@ -413,12 +428,50 @@ const filters = reactive({
   activityCustomRange: null as [string, string] | null
 })
 
-// 切到「自定义」时给一个最近 7 天的初始区间，避免空区间悄悄落回默认档
+const hasKeyword = computed(() => filters.keyword.trim().length > 0)
+const keywordRangeReady = computed(() =>
+  !hasKeyword.value || isCustomRangeAllowedForKeyword(filters.activityCustomRange)
+)
+
+/** 关键词首次输入或 URL 还原时预填最近 7 天；已有合法历史短区间原样保留。 */
+function ensureKeywordActivityRange(): void {
+  if (!hasKeyword.value) return
+  filters.activityRange = 'CUSTOM'
+  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange)) {
+    filters.activityCustomRange = defaultCustomRange()
+  }
+}
+
+/** 用户主动清空或改出非法日期时保持空区间，由 keywordRangeReady 阻止请求，不偷偷补回默认值。 */
+function clearInvalidKeywordActivityRange(): void {
+  if (!hasKeyword.value) return
+  filters.activityRange = 'CUSTOM'
+  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange)) {
+    filters.activityCustomRange = null
+  }
+}
+
+// 非关键词切到「自定义」时给一个最近 7 天的初始区间。
 watch(() => filters.activityRange, (next) => {
-  if (next === 'CUSTOM' && !filters.activityCustomRange) {
+  if (next === 'CUSTOM' && !hasKeyword.value && !filters.activityCustomRange) {
     filters.activityCustomRange = defaultCustomRange()
   }
 })
+
+watch(() => filters.keyword, ensureKeywordActivityRange, { flush: 'sync' })
+// 覆盖 URL 还原、清空日期与外部改值；合法历史短区间原样保留。
+watch(() => filters.activityCustomRange, clearInvalidKeywordActivityRange, { flush: 'sync', deep: true })
+
+/** 仅禁用未来日期，以及相对已选另一端点超出 7 个自然日的日期；不限制历史起点。 */
+function isKeywordCustomDateDisabled(date: Date): boolean {
+  if (!hasKeyword.value) return false
+  const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  if (ymd > shanghaiToday()) return true
+  const [from, to] = filters.activityCustomRange ?? []
+  if (from && (ymd < from || ymd > shiftDate(from, KEYWORD_ACTIVITY_MAX_DAYS - 1))) return true
+  if (to && (ymd > to || ymd < shiftDate(to, -(KEYWORD_ACTIVITY_MAX_DAYS - 1)))) return true
+  return false
+}
 
 const userOptions = ref<Array<{ id: number; username: string; displayName: string }>>([])
 const agentOptions = ref<Array<{ id: number; name: string }>>([])
@@ -443,6 +496,8 @@ function applyRouteQuery() {
   if (filters.activityRange === 'CUSTOM' && !filters.activityCustomRange) {
     filters.activityRange = ACTIVITY_RANGE_DEFAULT
   }
+  // 历史链接可能带关键词 + 预设档位/缺失日期：优先保留合法自定义区间，否则预填最近 7 天。
+  ensureKeywordActivityRange()
 }
 
 /** 上次已经写进筛选表单的 query。地址没变时只刷新列表，不冲掉表单里尚未写入 URL 的条件。 */
@@ -480,6 +535,8 @@ function sessionTypeTip(row: { sessionType?: string | null; parentSessionId?: nu
 
 let fetchSessionsSeq = 0
 async function fetchSessions() {
+  // 关键词日期被用户主动清空时不发请求；默认最近 7 天仅在关键词输入 / URL 还原时预填。
+  if (!keywordRangeReady.value) return
   const seq = ++fetchSessionsSeq
   loading.value = true
   try {
@@ -812,6 +869,10 @@ onActivated(() => {
 
 .search-form .el-form-item {
   margin-bottom: 12px;
+}
+
+.keyword-activity-hint {
+  margin-bottom: 16px;
 }
 
 .disabled-btn-wrap {

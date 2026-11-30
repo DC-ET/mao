@@ -1,5 +1,6 @@
 /**
- * 全局消息搜索契约。`/v1/sessions/search` 按会话分组返回命中消息。
+ * 会话搜索契约。`/v1/sessions/search` 在用户选择的 1～7 个自然日内搜索用户消息，
+ * 按会话分组返回有限示例，不再计算全量总数。
  */
 
 /** 单条命中消息 */
@@ -23,17 +24,15 @@ export interface MessageSearchGroup {
   status?: string | null;
   agentId?: number | null;
   agentName?: string | null;
-  /** 可见命中条数。抽样里有假命中被丢掉时等于实际展示条数，否则为 SQL 总命中数（可大于 hits.length） */
+  /** 可见示例条数；为保护数据库，每会话最多返回 2 条，不代表会话总命中数。 */
   hitCount: number;
   hits: MessageSearchHit[];
 }
 
 export interface MessageSearchResult {
   items: MessageSearchGroup[];
-  total: number;
-  page: number;
-  size: number;
-  path: 'FULLTEXT' | 'LIKE';
+  /** 达到会话候选数或返回数上限时为 true；不再提供精确总数。 */
+  truncated: boolean;
 }
 
 /**

@@ -226,22 +226,35 @@
         <el-form-item v-if="form.triggerMode === 'SPECIFIED_SESSION'" label="执行会话" required>
           <!--
             会话下拉数据源 /v1/sessions/search（与 Webhook 触发器「绑定会话」同接口）：
-            按会话内消息内容搜索且 keyword 必填（空关键词后端直接报错），所以空关键词不发请求。
-            agentId 过滤保证候选会话属于当前所选 Agent；LOCAL/归档会话漏选由服务端保存校验拦截。
+            日期范围默认最近 7 天，可改选任意历史区间且最多 7 个自然日（含首尾）；清空日期后不发请求并清空候选。
+            keyword 必填（空关键词后端直接报错）；agentId 过滤保证候选会话属于当前所选 Agent。
+            LOCAL/归档会话漏选由服务端保存校验拦截。
           -->
+          <el-date-picker
+            v-model="sessionSearchDateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            clearable
+            style="width: 100%; margin-bottom: 8px"
+            @change="onSessionSearchDateChange"
+          />
           <el-select
             v-model="specifiedSessionModel"
-            placeholder="输入会话内出现过的消息内容搜索"
+            :placeholder="sessionSearchPlaceholder"
             clearable
             filterable
             remote
+            :disabled="sessionSearchDateRange == null || form.agentId == null"
             :remote-method="searchSessionOptions"
             :loading="sessionSearching"
             style="width: 100%"
           >
             <el-option v-for="s in sessionOptions" :key="s.id" :label="s.title" :value="Number(s.id)" />
           </el-select>
-          <span class="field-hint">仅列出所选 Agent 的主会话；触发运行在该会话内进行，飞书/钉钉通道会话的回复会推回聊天。</span>
+          <span class="field-hint">仅列出所选 Agent 在日期区间内的主会话，按用户消息搜索；触发运行在该会话内进行，飞书/钉钉通道会话的回复会推回聊天。</span>
         </el-form-item>
         <el-form-item label="提示词模板" required>
           <el-input
@@ -389,6 +402,7 @@ import {
 } from './signal-watcher-form'
 import type { SignalProbeType } from '../../api'
 import ScriptPathPickerDialog from './ScriptPathPickerDialog.vue'
+import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
 
 const router = useRouter()
 
@@ -431,29 +445,73 @@ const form = reactive({
   specifiedSessionId: null as number | null
 })
 
-/** 指定会话下拉选项（/v1/sessions/search，按消息内容搜索 + agentId 过滤）。 */
+/** 指定会话下拉选项（/v1/sessions/search，必填历史区间内搜索用户消息 + agentId 过滤）。 */
 interface SessionOption { id: number; title: string }
 const sessionOptions = ref<SessionOption[]>([])
+/** 会话搜索日期范围仅用于远程检索，不随哨兵保存；默认最近 7 天，可改选任意历史短区间。 */
+const sessionSearchDateRange = ref<[string, string] | null>(defaultSessionSearchRange())
+const sessionSearchPlaceholder = computed(() => {
+  if (form.agentId == null) return '请先选择 Agent，再搜索用户消息'
+  if (sessionSearchDateRange.value == null) return '请选择日期范围（最多 7 个自然日）'
+  return '输入关键词搜索用户消息'
+})
 const sessionSearching = ref(false)
+let sessionSearchAbort: AbortController | null = null
+
+function validSessionSearchDateRange(range = sessionSearchDateRange.value): [string, string] | null {
+  return isValidSessionSearchRange(range) ? range : null
+}
+
+function clearSessionSearchOptions(): void {
+  sessionSearchAbort?.abort()
+  sessionSearchAbort = null
+  sessionOptions.value = []
+  sessionSearching.value = false
+}
+
+function onSessionSearchDateChange(): void {
+  if (sessionSearchDateRange.value != null && validSessionSearchDateRange() == null) {
+    ElMessage.warning('日期范围最多 7 个自然日（含首尾）')
+    sessionSearchDateRange.value = null
+  }
+  clearSessionSearchOptions()
+  // 日期范围变化后旧候选失效，避免提交与当前搜索区间不一致的会话。
+  form.specifiedSessionId = null
+  specifiedSessionOwnerAgentId = null
+}
 
 /**
- * 会话远程搜索（Webhook 触发器「绑定会话」同款交互）。/v1/sessions/search 的搜索对象是
- * 会话内消息内容且 keyword 必填（空关键词后端直接报错），因此空关键词不发请求、清空选项。
+ * 会话远程搜索（Webhook 触发器「绑定会话」同款交互）。/v1/sessions/search 要求必填日期范围，
+ * 默认最近 7 天，可改选任意历史区间且最多 7 个自然日（含首尾）；未选日期、未选 Agent 或空关键词都不发请求并清空选项。
  */
 async function searchSessionOptions(keyword: string): Promise<void> {
   const kw = keyword.trim()
-  if (kw === '' || form.agentId == null) {
-    sessionOptions.value = []
+  const range = validSessionSearchDateRange()
+  if (kw === '' || form.agentId == null || range == null) {
+    clearSessionSearchOptions()
     return
   }
+  sessionSearchAbort?.abort()
+  const controller = new AbortController()
+  sessionSearchAbort = controller
   sessionSearching.value = true
   try {
-    const result = await searchSessions(kw, { agentId: form.agentId, sessionType: 'NORMAL' })
+    const result = await searchSessions(kw, {
+      agentId: form.agentId,
+      dateFrom: range[0],
+      dateTo: range[1],
+      sessionType: 'NORMAL',
+      signal: controller.signal,
+    })
+    if (sessionSearchAbort !== controller) return
     sessionOptions.value = (result.items ?? []).map((item) => ({ id: Number(item.sessionId), title: item.title ?? `#${item.sessionId}` }))
   } catch {
-    sessionOptions.value = []
+    if (sessionSearchAbort === controller && !controller.signal.aborted) sessionOptions.value = []
   } finally {
-    sessionSearching.value = false
+    if (sessionSearchAbort === controller) {
+      sessionSearchAbort = null
+      sessionSearching.value = false
+    }
   }
 }
 
@@ -474,7 +532,7 @@ watch(() => form.agentId, () => {
   if (form.specifiedSessionId != null && specifiedSessionOwnerAgentId === form.agentId) return
   form.specifiedSessionId = null
   specifiedSessionOwnerAgentId = null
-  sessionOptions.value = []
+  clearSessionSearchOptions()
 })
 
 /** 脚本超时输入框模型：el-input-number 不吃 null，用 60 兜底显示；清空回 null（服务端默认）。 */
@@ -640,6 +698,8 @@ function resetForm(): void {
   form.triggerMode = 'NEW_SESSION'
   form.specifiedSessionId = null
   specifiedSessionOwnerAgentId = null
+  sessionSearchDateRange.value = defaultSessionSearchRange()
+  clearSessionSearchOptions()
 }
 
 function openCreateDialog(): void {
@@ -657,6 +717,8 @@ function openCreateDialog(): void {
  * 敏感请求头是掩码行、请求体留空——两者都由后端从源行解密继承，前端不碰明文。
  */
 function openCopyDialog(watcher: SignalWatcherView): void {
+  sessionSearchDateRange.value = defaultSessionSearchRange()
+  clearSessionSearchOptions()
   const copied = copyFormFromView(watcher)
   Object.assign(form, copied)
   // Object.assign 不经过 computed setter，owner 手动对齐：预填会话挂在源哨兵的 Agent 上
