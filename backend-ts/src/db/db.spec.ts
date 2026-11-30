@@ -311,6 +311,46 @@ describe('createPool resilience options', () => {
 
     await pool.end();
   });
+
+  it('wraps callback connections from the pool event before querying', async () => {
+    const cfg = {
+      spring: {
+        datasource: {
+          url: 'jdbc:mysql://127.0.0.1:3306/mao',
+          username: 'u',
+          password: 'p',
+          queryTimeout: 30000,
+          hikari: {
+            maximumPoolSize: 20,
+            minimumIdle: 5,
+            connectionTimeout: 10000,
+            idleTimeout: 300000,
+            maxLifetime: 600000,
+          },
+        },
+      },
+    } as unknown as AppConfig;
+
+    const pool = createPool(cfg);
+    const query = vi.fn().mockResolvedValue([[], []]);
+    const connection = {
+      on: vi.fn(),
+      query: vi.fn(() => {
+        throw new Error('callback query result must not be chained');
+      }),
+      promise: vi.fn(() => ({ query })),
+    };
+
+    // mysql2/promise 转发的是底层回调式连接；直接 connection.query(...).catch() 会抛错。
+    expect(() => pool.pool.emit('connection', connection)).not.toThrow();
+    expect(connection.promise).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      'SET SESSION innodb_ft_user_stopword_table = ?',
+      ['mao/message_ft_stopword'],
+    );
+
+    await pool.end();
+  });
 });
 
 // 真 mysql2 + 真 MySQL：只跑 SELECT SLEEP / CONNECTION_ID，不建库不写数据。

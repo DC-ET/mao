@@ -333,13 +333,15 @@ export function createPool(cfg: AppConfig = loadConfig()): mysql.Pool {
   });
   if (fulltextStopwordTable != null) {
     const table = fulltextStopwordTable;
-    pool.on('connection', (connection) => {
+    pool.pool.on('connection', (connection) => {
       // 连接级 error（例如 MySQL 重启导致的 socket 断开）没有监听器时会冒泡成
       // uncaughtException，直接终止整个后端。这里只记录，具体查询由调用方 reject。
       connection.on('error', (error) => {
         console.error('[db] 连接级错误（连接将被回收，进程继续运行）', error);
       });
-      connection
+      // promise 池的 'connection' 事件转发的是底层回调式连接，query() 不返回 Promise；
+      // 必须显式走 promise() 包装，不能直接 .catch()。
+      connection.promise()
         .query('SET SESSION innodb_ft_user_stopword_table = ?', [table])
         .catch((error: unknown) => {
           console.error('[db] 设置全文停用词表失败（保留连接，进程继续运行）', error);
