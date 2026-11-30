@@ -26,6 +26,7 @@ import {
 } from './feishu/ecp-inbound-gate.js';
 import { parseSqlTimeMs } from './app-utils.js';
 import { channelBindLink } from './channel-bind/bind-flow.js';
+import { ECP_BIND_LINK_TTL_MS, bindLinkExpiresAt } from './channel-bind/pending-binding-policy.js';
 import { randomUUID } from 'node:crypto';
 
 /** 密码档公共依赖：账号密码登录开关 + 站点根地址（链接域来源）。 */
@@ -327,7 +328,7 @@ export function createSendUnauthorizedCardHelper(deps: SendUnauthorizedCardDeps)
     // 密码档（第三档）：仅在 ECP / 飞书 OAuth 都未开启时兜底，链接指向 SPA 绑定确认页
     const siteBaseUrl = getSiteBaseUrl() ?? '';
     const passwordOn = !ecpEnabled && !feishuEnabled && (await passwordEnabled()) && siteBaseUrl.trim() !== '';
-    let auth: { authUrl: string; state: string } | null = null;
+    let auth: { authUrl: string; state: string; ttlMs?: number } | null = null;
     try {
       auth = await startFeishuChannelAuthLink({
         ecpEnabled,
@@ -350,7 +351,10 @@ export function createSendUnauthorizedCardHelper(deps: SendUnauthorizedCardDeps)
     if (auth == null || auth.authUrl.trim() === '') return false;
     const inboundMessageId = event.messageId;
     const persisted = await persistFeishuPendingAuth(
-      () => pendingBindingMessages.insert({ state: auth.state, appId: Number(accountId), messageId: inboundMessageId, event }),
+      () => pendingBindingMessages.insert({
+        state: auth.state, appId: Number(accountId), messageId: inboundMessageId, event,
+        expiresAt: new Date(Date.now() + (auth.ttlMs ?? ECP_BIND_LINK_TTL_MS)),
+      }),
       auth.state,
     );
     const guide = feishuUnauthorizedGuide(ecpEnabled, event.chatType, passwordOn);
@@ -420,7 +424,7 @@ export function createRenewAuthLinkHelper(deps: RenewAuthLinkDeps) {
     const feishuEnabled = await feishu.isEnabled();
     const siteBaseUrl = getSiteBaseUrl() ?? '';
     const passwordOn = !ecpEnabled && !feishuEnabled && (await passwordEnabled()) && siteBaseUrl.trim() !== '';
-    let link: { authUrl: string; state: string } | null = null;
+    let link: { authUrl: string; state: string; ttlMs?: number } | null = null;
     try {
       link = await startFeishuChannelAuthLink({
         ecpEnabled,
@@ -448,6 +452,7 @@ export function createRenewAuthLinkHelper(deps: RenewAuthLinkDeps) {
       messageId: pending.messageId,
       event: pending.event,
       cardMessageId: params.cardMessageId,
+      expiresAt: new Date(Date.now() + (link.ttlMs ?? ECP_BIND_LINK_TTL_MS)),
     });
     await pendingBindingMessages.setCardMessageId(link.state, params.cardMessageId);
     await pendingBindingMessages.failOthersForCard(params.cardMessageId, link.state);
@@ -487,7 +492,10 @@ export function createUnauthorizedTextHelper(deps: UnauthorizedTextDeps) {
     if (!passwordOn || event.messageId == null) return fallback;
     const state = randomUUID();
     const persisted = await persistFeishuPendingAuth(
-      () => pendingBindingMessages.insert({ state, appId: Number(accountId), messageId: event.messageId!, event, status: 'SENT' }),
+      () => pendingBindingMessages.insert({
+        state, appId: Number(accountId), messageId: event.messageId!, event, status: 'SENT',
+        expiresAt: bindLinkExpiresAt(Date.now(), 'password'),
+      }),
       state,
     );
     if (!persisted) return fallback;

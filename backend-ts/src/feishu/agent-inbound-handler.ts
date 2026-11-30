@@ -7,6 +7,7 @@ import { CompositeAgentEventListener } from '../harness/core/composite-agent-eve
 import { NoopAgentEventListener } from '../harness/core/agent-event-listener.js';
 import { FeishuCardProgressListener, countCompletedAgentRounds, type FeishuCardProgress } from './card-progress-listener.js';
 import { inboundFileItems, isInboundAttachmentOnly } from './event-normalizer.js';
+import { PENDING_BINDING_STATE_METADATA_KEY } from './pending-binding.repository.js';
 import { buildQueueViewColumns } from './inbound-queue-view.js';
 import { parseChannelCommand, renderChannelSessionList, type ChannelCommand } from '../common/channel-command.js';
 import type { ChannelSessionBrief } from '../session/session.repository.js';
@@ -1013,7 +1014,12 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         console.warn(`飞书进度卡片创建失败，继续执行 Agent: ${error instanceof Error ? error.message : String(error)}`);
       }
       await this.options.sessionService.updatePhase?.(sessionId, 'RUNNING');
-      const metadata = queueRow != null ? JSON.stringify({ [AgentFeishuInboundHandler.QUEUE_METADATA_KEY]: queueRow.id }) : null;
+      const metadataParts: Record<string, unknown> = {};
+      if (queueRow != null) metadataParts[AgentFeishuInboundHandler.QUEUE_METADATA_KEY] = queueRow.id;
+      if (context.pendingBindingState != null && context.pendingBindingState !== '') {
+        metadataParts[PENDING_BINDING_STATE_METADATA_KEY] = context.pendingBindingState;
+      }
+      const metadata = Object.keys(metadataParts).length > 0 ? JSON.stringify(metadataParts) : null;
       const messageForEcho = message;
       await this.options.sessionService.saveUserMessage(sessionId, message, metadata);
       this.echoUserMessageSaved(sessionId, executionUserId, messageForEcho);

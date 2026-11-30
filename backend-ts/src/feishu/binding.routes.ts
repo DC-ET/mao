@@ -4,14 +4,13 @@ import { sendJson } from '../common/http-error.js';
 import { ok } from '../common/result.js';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
-import { parseSqlTimeMs } from '../app-utils.js';
 import type { JwtService } from '../crypto/jwt.service.js';
 import {
   bindOutcomeToResult,
   completePendingAfterBind,
   feishuUnionIdOf,
-  PASSWORD_BIND_LINK_TTL_MS,
 } from '../channel-bind/bind-flow.js';
+import { isLinkExpired } from '../channel-bind/pending-binding-policy.js';
 import type { FeishuBindingRepository } from './binding.repository.js';
 import type { FeishuAuthService } from '../auth/feishu-auth.service.js';
 import type { FeishuPendingBindingMessage, MysqlFeishuPendingBindingRepository } from './pending-binding.repository.js';
@@ -49,29 +48,23 @@ export interface FeishuPendingBindingRouteDeps {
 
 const FEISHU_DISABLED_TEXT = '账号已禁用，无法完成绑定';
 
-function feishuPendingExpired(row: { createdAt?: string | null }): boolean {
-  const createdAtMs = parseSqlTimeMs(row.createdAt ?? null);
-  return createdAtMs == null || Date.now() - createdAtMs > PASSWORD_BIND_LINK_TTL_MS;
-}
-
 export function registerFeishuPendingBindingRoutes(app: FastifyInstance, deps: FeishuPendingBindingRouteDeps): void {
   app.get('/v1/feishu/binding/pending', async (request, reply) => {
     const userId = requireUserId(request, deps.jwt);
     const state = String((request.query as { state?: string } | undefined)?.state ?? '').trim();
     if (state === '') throw new BusinessException(ErrorCode.PARAM_INVALID, FEISHU_PENDING_INVALID_TEXT);
     const row = await deps.pendingBindingMessages.findByState(state);
-    if (row == null || feishuPendingExpired(row)) {
+    if (row == null || isLinkExpired(row)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, FEISHU_PENDING_INVALID_TEXT);
     }
-    // 飞书 claim 不拦 created_at 过期，TTL 在预览与 complete 两处显式判断
+    // claim 对「有效期 + 救援窗口」内的行开放，用户可见的 TTL 严格在预览与 complete 两处判断
     const user = await deps.currentUser(userId);
     if (user?.disabled) throw new BusinessException(ErrorCode.PARAM_INVALID, FEISHU_DISABLED_TEXT);
     const status = await deps.binding.getStatus(userId);
-    const createdAtMs = parseSqlTimeMs(row.createdAt ?? null);
     return sendJson(reply, 200, ok({
       senderName: row.event.senderName ?? null,
       chatType: row.event.chatType,
-      expiresAt: createdAtMs == null ? null : new Date(createdAtMs + PASSWORD_BIND_LINK_TTL_MS).toISOString(),
+      expiresAt: row.expiresAt ?? null,
       currentUser: user == null ? null : { id: userId, username: user.username },
       willRebind: status.bound,
     }));
@@ -84,7 +77,7 @@ export function registerFeishuPendingBindingRoutes(app: FastifyInstance, deps: F
     if (state === '') throw new BusinessException(ErrorCode.PARAM_INVALID, FEISHU_PENDING_INVALID_TEXT);
     const row = await deps.pendingBindingMessages.findByState(state);
     const senderName = row?.event.senderName ?? null;
-    if (row == null || feishuPendingExpired(row)) {
+    if (row == null || isLinkExpired(row)) {
       return sendJson(reply, 200, ok({ status: 'failed', message: FEISHU_PENDING_INVALID_TEXT, senderName }));
     }
     // 账号已禁用：complete 前显式拒绝（§4.6；JWT 钩子另有全局停用拦截）

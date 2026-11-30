@@ -24,7 +24,7 @@ function pendingRow(overrides: Partial<Record<string, unknown>> = {}) {
     messageId: 'om_in',
     cardMessageId: null,
     status: 'SENT',
-    createdAt: sqlLocal(Date.now() - 60_000),
+    expiresAt: sqlLocal(Date.now() + 5 * 60_000),
     event: {
       eventId: 'evt', messageId: 'om_in', chatId: 'oc_1', chatType: 'p2p',
       senderId: 'ou_1', senderUnionId: 'on_1', senderType: 'user',
@@ -32,7 +32,7 @@ function pendingRow(overrides: Partial<Record<string, unknown>> = {}) {
       content: {}, rawEvent: {}, senderName: '张三',
     },
     ...overrides,
-  } as unknown as FeishuPendingBindingMessage & { createdAt?: string | null };
+  } as unknown as FeishuPendingBindingMessage;
 }
 
 function setup(options: { row?: Record<string, unknown> | null; existingOwner?: number | null; replayThrows?: boolean; disabled?: boolean } = {}) {
@@ -95,8 +95,8 @@ describe('飞书密码绑定路由', () => {
     expect(pendingBindingMessages.claim).not.toHaveBeenCalled();
   });
 
-  it('预览：created_at 超过 15 分钟按过期处理', async () => {
-    const stale = pendingRow({ createdAt: sqlLocal(Date.now() - 16 * 60_000) });
+  it('预览：expires_at 已过期按过期处理', async () => {
+    const stale = pendingRow({ expiresAt: sqlLocal(Date.now() - 60_000) });
     const { app, authed, pendingBindingMessages } = setup({ row: stale });
     const res = await app.inject({ method: 'GET', url: '/v1/feishu/binding/pending?state=st-1', headers: authed });
     expect(res.json().code).not.toBe(0);

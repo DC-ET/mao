@@ -19,8 +19,11 @@ export interface ChannelPendingRow {
 
 export type ChannelBindOutcome = 'no-pending' | 'replayed' | 'identity-mismatch' | 'replay-failed';
 
-/** 密码绑定链接有效期：比 OAuth 的 3 分钟宽（用户要打字）。文案与 TTL 判断共用本常量。 */
-export const PASSWORD_BIND_LINK_TTL_MS = 15 * 60_000;
+/**
+ * 密码绑定链接有效期：比 OAuth 宽（用户要打字）。定义在通道无关的 pending 生命周期策略里，
+ * 两侧共用同一份常量与 TTL 判断口径。
+ */
+export { PASSWORD_BIND_LINK_TTL_MS } from './pending-binding-policy.js';
 
 /** 绑定完成接口的统一结果形状（桌面确认页按三档渲染，口径对齐 ECP 通道回调页）。 */
 export interface ChannelBindResultVO {

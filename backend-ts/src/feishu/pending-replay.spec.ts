@@ -90,6 +90,7 @@ describe('replayFeishuPendingMessage（绑定后补投统一入口）', () => {
     await replayFeishuPendingMessage(processor, pending());
     expect(onMessage).toHaveBeenCalledTimes(1);
     expect(onMessage.mock.calls[0][0].progressCardMessageId).toBe('card-1');
+    expect(onMessage.mock.calls[0][0].pendingBindingState).toBe('st-1');
     expect(claimInboundMessage).not.toHaveBeenCalled();
   });
 

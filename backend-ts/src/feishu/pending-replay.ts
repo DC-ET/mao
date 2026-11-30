@@ -22,7 +22,7 @@ export async function replayFeishuPendingMessage(
 ): Promise<void> {
   await processor.process(
     String(pending.appId),
-    { ...pending.event, progressCardMessageId: pending.cardMessageId },
+    { ...pending.event, progressCardMessageId: pending.cardMessageId, pendingBindingState: pending.state },
     true,
     { bypassWindow: true },
   );

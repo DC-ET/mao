@@ -11,6 +11,7 @@ import type { ChannelSessionBrief } from '../session/session.repository.js';
 import { toWorkspaceRelative } from '../common/workspace-path.js';
 import { mapWithConcurrency } from '../common/concurrency.js';
 import { isActivePhase } from '../session/util/session-group-key.js';
+import { PENDING_BINDING_STATE_METADATA_KEY } from '../channel-bind/pending-binding-policy.js';
 import { INBOUND_IMAGE_COMPRESS_CONCURRENCY, PromptImageResizer } from '../harness/tool/prompt-image-resizer.js';
 import type {
   CancelFlag, DingtalkHarnessService, DingtalkInboundContext, DingtalkInboundHandler,
@@ -442,7 +443,12 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         console.warn(`钉钉进度卡片创建失败，继续执行: ${error instanceof Error ? error.message : String(error)}`);
       }
       await this.options.sessionService.updatePhase?.(sessionId, 'RUNNING');
-      const metadata = queueRow != null ? JSON.stringify({ dingtalkQueueId: queueRow.id }) : null;
+      const metadataParts: Record<string, unknown> = {};
+      if (queueRow != null) metadataParts.dingtalkQueueId = queueRow.id;
+      if (context.pendingBindingState != null && context.pendingBindingState !== '') {
+        metadataParts[PENDING_BINDING_STATE_METADATA_KEY] = context.pendingBindingState;
+      }
+      const metadata = Object.keys(metadataParts).length > 0 ? JSON.stringify(metadataParts) : null;
       const saved = await this.options.sessionService.saveUserMessage(sessionId, built.persisted, metadata);
       savedId = typeof saved === 'number' ? saved : null;
       this.echoUserMessageSaved(sessionId, executionUserId, built.persisted);

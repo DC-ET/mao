@@ -13,7 +13,6 @@ import { OutboundDeliveryScheduler } from './openapi/outbound-delivery.scheduler
 import { InboxCleanupScheduler } from './inbox/inbox.cleanup.js';
 import { ScheduledTaskRunCleanupScheduler } from './schedule/run-cleanup.js';
 import { EcpRenewScheduler } from './auth/ecp-renew.scheduler.js';
-import { replayFeishuPendingMessage } from './feishu/pending-replay.js';
 import { RuntimeCleanupScheduler } from './harness/runtime/runtime-cleanup-scheduler.js';
 import { SubagentExecutionRecoveryService } from './harness/delegate/subagent-execution-recovery.service.js';
 import { SubagentRecoveryCoordinator } from './harness/delegate/subagent-recovery-coordinator.js';
@@ -114,20 +113,20 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
   d.weixinMonitor.start();
   d.feishuMonitor.start();
   d.dingtalk.start();
-  void d.pendingBindingMessages.listRecoverable().then(async (pending: any[]) => {
-    for (const message of pending) {
-      if (ctx.pendingBindingProcessor == null) return;
-      const claimed = await d.pendingBindingMessages.claim(message.state);
-      if (claimed == null) continue;
-      try {
-        await replayFeishuPendingMessage(ctx.pendingBindingProcessor, claimed);
-        await d.pendingBindingMessages.complete(claimed.state);
-      } catch (error) {
-        await d.pendingBindingMessages.release(claimed.state);
-        console.error(`恢复飞书待绑定消息失败, state=${claimed.state}`, error);
-      }
-    }
-  }).catch((error: unknown) => console.error('恢复飞书待绑定消息列表失败', error));
+  // 待绑定消息：只救「补投中断」，不再重启时给未绑定用户重发绑定卡。
+  const feishuPendingRecovery = d.feishuPendingRecovery;
+  if (feishuPendingRecovery != null) {
+    feishuPendingRecovery.startPeriodic();
+    void feishuPendingRecovery.runOnce()
+      .then((stats: { replayed: number; completed: number; released: number; expired: number; deleted: number; failed: number }) => {
+        if (stats.replayed + stats.completed + stats.released + stats.expired + stats.deleted + stats.failed > 0) {
+          console.info(`飞书待绑定消息恢复: replayed=${stats.replayed} completed=${stats.completed} released=${stats.released} expired=${stats.expired} deleted=${stats.deleted} failed=${stats.failed}`);
+        }
+      })
+      .catch((error: unknown) => console.error('恢复飞书待绑定消息失败', error));
+  }
+  void Promise.resolve(d.dingtalk?.recoverPendingBindings?.())
+    .catch((error: unknown) => console.error('恢复钉钉待绑定消息失败', error));
   d.shellManager.startCleanup();
   d.terminalManager.startCleanup();
   // 中继终端与云端终端同参回收（技术方案 2026-11-18 D8）；生命周期 deps 是宽 any，缺省时跳过

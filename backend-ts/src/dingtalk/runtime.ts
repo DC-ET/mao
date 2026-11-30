@@ -45,6 +45,8 @@ import { MysqlDingtalkProgressCardRepository } from './progress-card.repository.
 import { deliverScheduledDingtalkReply } from './scheduled-result.js';
 import { bindingCardParam, fileMessageParam, imageMessageParam, sendDingtalkMarkdown, sendDingtalkMessage, type DingtalkSendTarget as OutboundTarget } from './send.service.js';
 import { PASSWORD_BIND_LINK_TTL_MS } from '../channel-bind/bind-flow.js';
+import { PendingBindingRecoveryService } from '../channel-bind/pending-binding-recovery.js';
+import { PENDING_BINDING_STATE_METADATA_KEY } from '../channel-bind/pending-binding-policy.js';
 import { DingtalkTokenCache } from './token.js';
 import type { DingtalkBot, DingtalkInboundContext, DingtalkNormalizedMessage } from './types.js';
 import { groupProjectKey, privateProjectKey, resolveDingtalkWorkspace } from './workspace.js';
@@ -68,6 +70,8 @@ export interface DingtalkRuntime {
   recoverProgress(sessionId: number): Promise<{ progress: FeishuCardProgress; roundOffset: number } | null>;
   onCrashFinished(sessionId: number, phase: string): Promise<void>;
   hydrate(): Promise<void>;
+  /** 待绑定消息的启动恢复/过期回收（与飞书共用同一套 policy）。 */
+  recoverPendingBindings(): Promise<void>;
   /** WS 侧 message_queue 排空接力：消费钉钉入站队列（busy 入队消息）。 */
   drainNextIfPending(sessionId: number): Promise<void>;
   /** 供 WS autoConsume 的跨通道忙检查（同步、无副作用）。 */
@@ -467,7 +471,7 @@ export function createDingtalkRuntime(deps: {
       const origin = webOriginOf(oauth.redirectUri);
       if (origin == null) return false;
       const state = await oauthStates.create(null, 3 * 60 * 1000);
-      await pending.insert({ state, botId: Number(accountId), event }, new Date(Date.now() + 3 * 60 * 1000));
+      await pending.insert({ state, botId: Number(accountId), messageId: event.messageId, event }, new Date(Date.now() + 3 * 60 * 1000));
       try {
         await sendBindingCardMessage(accountId, event, bindingCardParam(`${origin}/api/v1/dingtalk/bind/${state}`));
         await pending.markSent(state);
@@ -486,7 +490,7 @@ export function createDingtalkRuntime(deps: {
       const siteBase = (await deps.settingService.getSiteBaseUrl() ?? '').trim().replace(/\/+$/, '');
       if (siteBase === '') return false;
       const state = randomUUID();
-      await pending.insert({ state, botId: Number(accountId), event }, new Date(Date.now() + PASSWORD_BIND_LINK_TTL_MS));
+      await pending.insert({ state, botId: Number(accountId), messageId: event.messageId, event }, new Date(Date.now() + PASSWORD_BIND_LINK_TTL_MS));
       try {
         await sendBindingCardMessage(accountId, event, bindingCardParam(`${siteBase}/dingtalk/bind-pwd/${state}`, {
           text: '登录 Mao 账号后核对信息并确认绑定，即可继续刚才的消息（15 分钟内有效）。',
@@ -501,6 +505,22 @@ export function createDingtalkRuntime(deps: {
       }
     },
   });
+
+  // 待绑定消息：与飞书共用同一套 policy（有效期 + 救援窗口 + 只救补投中断）。
+  const pendingRecovery = new PendingBindingRecoveryService({
+    channelLabel: '钉钉',
+    listForRecovery: (nowMs) => pending.listForRecovery(nowMs),
+    claim: (state) => pending.claim(state),
+    replay: async (row) => {
+      await processor.process(String(row.botId), { ...row.event, pendingBindingState: row.state }, true, { bypassWindow: true });
+    },
+    complete: (state) => pending.complete(state),
+    release: (state) => pending.release(state),
+    expireOverdue: (nowMs) => pending.expireOverdue(nowMs),
+    deleteTerminalOlderThan: (cutoffMs) => pending.deleteTerminalOlderThan(cutoffMs),
+    resolveSenderUserId: async (row) => binding.findUserId(row.event.senderUserid, row.event.senderUnionId),
+    findReplayedMessageId: (row) => pending.findReplayedMessageId(row.state),
+  }, { intervalMs: 10 * 60_000 });
 
   const cardActions = new DingtalkCardActionService({
     queuePort: queue,
@@ -608,7 +628,12 @@ export function createDingtalkRuntime(deps: {
           return user == null ? null : { id: userId, username: user.username ?? null, disabled: user.status != null && user.status === 0 };
         },
         replayPending: async (pendingRow) => {
-          await processor.process(String(pendingRow.botId), pendingRow.event, true, { bypassWindow: true });
+          await processor.process(
+            String(pendingRow.botId),
+            { ...pendingRow.event, pendingBindingState: pendingRow.state },
+            true,
+            { bypassWindow: true },
+          );
         },
         onCallback: async (state, userId, code) => {
           const oauth = await oauthConfig();
@@ -621,7 +646,12 @@ export function createDingtalkRuntime(deps: {
           if (replay == null) return;
           try {
             // 绑定后补投绕开合并窗口：用户等的是这条消息的即时响应，不能被窗口期拖延。
-            await processor.process(String(replay.botId), replay.event, true, { bypassWindow: true });
+            await processor.process(
+              String(replay.botId),
+              { ...replay.event, pendingBindingState: replay.state },
+              true,
+              { bypassWindow: true },
+            );
             await pending.complete(state);
           } catch (error) {
             await pending.release(state);
@@ -632,12 +662,16 @@ export function createDingtalkRuntime(deps: {
     },
     start() {
       if (!deps.config.enabled) return;
+      pendingRecovery.startPeriodic();
       void import('dingtalk-stream').then((mod) => {
         streamCtor = (mod as { DWClient: StreamCtor }).DWClient;
         monitor.start();
       }).catch((error) => console.error('加载 dingtalk-stream 失败', error));
     },
-    shutdown() { monitor.shutdown(); },
+    shutdown() {
+      pendingRecovery.stop();
+      monitor.shutdown();
+    },
     async flushInbound() { await processor.flushAll(); },
     recoverProgress: async (sessionId) => {
       const row = await progressRepo.findBySessionId(sessionId);
@@ -661,6 +695,12 @@ export function createDingtalkRuntime(deps: {
     hydrate: async () => {
       const sessionIds = await queue.hydrate();
       for (const sessionId of sessionIds) await handler.drainNextIfPending(sessionId);
+    },
+    recoverPendingBindings: async () => {
+      const stats = await pendingRecovery.runOnce();
+      if (stats.replayed + stats.completed + stats.released + stats.expired + stats.deleted + stats.failed > 0) {
+        console.info(`钉钉待绑定消息恢复: replayed=${stats.replayed} completed=${stats.completed} released=${stats.released} expired=${stats.expired} deleted=${stats.deleted} failed=${stats.failed}`);
+      }
     },
     /** WS 侧 message_queue 排空接力：消费钉钉入站队列（busy 入队消息）。 */
     drainNextIfPending: (sessionId: number) => handler.drainNextIfPending(sessionId),

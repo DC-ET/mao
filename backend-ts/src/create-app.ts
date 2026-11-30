@@ -165,6 +165,7 @@ import { FeishuInboundProcessor } from './feishu/inbound-processor.js';
 import { MysqlFeishuPendingBindingRepository } from './feishu/pending-binding.repository.js';
 import type { FeishuPendingBindingMessage } from './feishu/pending-binding.repository.js';
 import { replayFeishuPendingMessage } from './feishu/pending-replay.js';
+import { createFeishuPendingBindingRecovery } from './feishu/pending-binding-recovery.js';
 import { completePendingAfterBind, feishuUnionIdOf } from './channel-bind/bind-flow.js';
 import { registerFeishuPendingBindingRoutes } from './feishu/binding.routes.js';
 import type { DingtalkMediaSendSupport } from './harness/tool/impl/dingtalk-tools.js';
@@ -1233,6 +1234,14 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
   });
 
+  // 待绑定消息恢复：两侧共用同一套 policy（有效期 + 救援窗口 + 只救补投中断）。
+  // 处理器在 app-feishu-handler 装配后才就绪，因此用延迟解引用。
+  const feishuPendingRecovery = createFeishuPendingBindingRecovery({
+    pendingBindingMessages,
+    binding: earlyFeishuBinding,
+    getProcessor: () => (ctx.pendingBindingProcessor as never) ?? null,
+  });
+
   const { closeApp } = assembleLifecycle({
     app, db, cfg, ctx,
     scheduledStore, scheduledService, settingService, notifCipher, senderRegistry,
@@ -1240,6 +1249,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     genericWebhookSender,
     agentExecutor, inboxCleanupStore, callLogService, callLogCleanup,
     ecpSessionRepo, ecpTokenProvider, weixinMonitor, feishuMonitor, dingtalk, pendingBindingMessages,
+    feishuPendingRecovery,
     shellManager, terminalManager, localTerminalRelay, wsHandler, subagentMapper, sessionMap, sessionSvc,
     compactionSvc, definitionRegistry, backgroundSubagentManager, agentLoop: holder.loop!, visibility,
     localToolSessions, subagentResultDelivery, taskTerminal, harness: holder.harness!, wsRegistry,

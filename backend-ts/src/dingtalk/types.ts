@@ -47,6 +47,8 @@ export interface DingtalkNormalizedMessage {
   fileName: string | null;
   quotedText: string | null;
   isInAtList: boolean;
+  /** 待绑定补投标记：本次执行由某条 pending 行补投触发，落库时写入 metadata 供幂等判定。 */
+  pendingBindingState?: string | null;
 }
 
 export interface DingtalkInboundContext extends DingtalkNormalizedMessage {
