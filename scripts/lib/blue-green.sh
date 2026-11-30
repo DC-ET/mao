@@ -26,6 +26,12 @@ bg_pid_file_for_port() {
   echo "${app_dir}/mao-server-ts-${port}.pid"
 }
 
+bg_unit_file_for_port() {
+  local app_dir="$1"
+  local port="$2"
+  echo "${app_dir}/mao-server-ts-${port}.unit"
+}
+
 bg_legacy_pid_file() {
   local app_dir="$1"
   echo "${app_dir}/mao-server-ts.pid"
@@ -114,8 +120,25 @@ bg_rotate_log() {
 bg_stop_port() {
   local app_dir="$1"
   local port="$2"
-  local pid_file
+  local pid_file unit_file
   pid_file="$(bg_pid_file_for_port "$app_dir" "$port")"
+  unit_file="$(bg_unit_file_for_port "$app_dir" "$port")"
+
+  # 蓝绿单元现为 Restart=on-failure：直接 kill -9 会被 systemd 当成异常退出并
+  # 重新拉起旧实例，所以存在 unit 文件时必须先 systemctl stop。
+  if [ -f "$unit_file" ]; then
+    local unit load_state
+    unit="$(tr -d '[:space:]' < "$unit_file")"
+    if [ -n "$unit" ] && command -v systemctl >/dev/null 2>&1; then
+      load_state="$(systemctl show --property=LoadState --value "$unit" 2>/dev/null || true)"
+      if [ -n "$load_state" ] && [ "$load_state" != "not-found" ]; then
+        echo "Stopping systemd unit ${unit} (port ${port})..."
+        systemctl stop "$unit" 2>/dev/null || true
+      fi
+    fi
+    rm -f "$unit_file"
+  fi
+
   if [ -f "$pid_file" ]; then
     local pid
     pid="$(cat "$pid_file")"
@@ -171,7 +194,10 @@ bg_start_port_via_systemd() {
     --property="WorkingDirectory=${app_dir}" \
     --property="StandardOutput=append:${log_file}" \
     --property="StandardError=append:${log_file}" \
-    --property=Restart=no \
+    --property=Restart=on-failure \
+    --property=RestartSec=3 \
+    --property=StartLimitIntervalSec=0 \
+    --property=StartLimitBurst=0 \
     --setenv="PATH=${PATH}" \
     bash -c '
       set -a
@@ -183,6 +209,9 @@ bg_start_port_via_systemd() {
     echo "WARN: systemd-run failed; falling back to setsid nohup" >&2
     return 1
   fi
+
+  # 记下 unit 名，停止旧实例时先 systemctl stop，避免 kill -9 触发自动重启。
+  echo "$unit" > "$(bg_unit_file_for_port "$app_dir" "$port")"
 
   local i main_pid
   for i in $(seq 1 50); do
@@ -210,6 +239,30 @@ bg_start_port() {
   if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
     echo "Backend already running on port ${port} (PID: $(cat "$pid_file"))"
     return 0
+  fi
+
+  # 进程崩溃后 systemd 可能正在自动重启，此时 pid 文件里是旧 PID。等待新
+  # MainPID 出现并复用该实例，避免再起一个 unit 抢同一端口。
+  local unit_file
+  unit_file="$(bg_unit_file_for_port "$app_dir" "$port")"
+  if [ -f "$unit_file" ] && command -v systemctl >/dev/null 2>&1; then
+    local unit unit_state main_pid i
+    unit="$(tr -d '[:space:]' < "$unit_file")"
+    if [ -n "$unit" ]; then
+      for i in $(seq 1 50); do
+        unit_state="$(systemctl is-active "$unit" 2>/dev/null || true)"
+        if [ "$unit_state" != "active" ] && [ "$unit_state" != "activating" ]; then
+          break
+        fi
+        main_pid="$(systemctl show --property MainPID --value "$unit" 2>/dev/null || true)"
+        if [ -n "$main_pid" ] && [ "$main_pid" != "0" ]; then
+          echo "$main_pid" > "$pid_file"
+          echo "Backend already running on port ${port} (PID: ${main_pid}, systemd unit: ${unit})"
+          return 0
+        fi
+        sleep 0.1
+      done
+    fi
   fi
 
   echo "Starting mao-server-ts on port ${port}..."

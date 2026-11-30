@@ -1780,7 +1780,13 @@ export class ScheduledTaskScheduler {
     } catch (e) {
       console.error('定时任务首轮扫描失败', e);
     }
-    this.timer = setInterval(() => { void this.scanAndExecute(); }, 60_000);
+    this.timer = setInterval(() => {
+      // 定时器回调是 fire-and-forget：DB 瞬断等 rejected promise 若无人接收，
+      // Node 会按 unhandledRejection 直接终止整个后端（2026-11-30 线上事故）。
+      void this.scanAndExecute().catch((e) => {
+        console.error('定时任务扫描失败（保留进程，等待下轮重试）', e);
+      });
+    }, 60_000);
   }
 
   stop(): void {

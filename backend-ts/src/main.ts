@@ -8,8 +8,10 @@ import { loadConfig } from './config/app-config.js';
 import { loadTrustedProxyAddresses } from './config/trusted-proxy.js';
 import { createMaoApp } from './create-app.js';
 import { fastifyLoggerOptions, installStructuredConsole, StructuredNestLogger } from './common/structured-logger.js';
+import { installProcessSafetyNet } from './common/process-safety-net.js';
 
 installStructuredConsole();
+installProcessSafetyNet();
 
 async function bootstrap(): Promise<void> {
   const cfg = loadConfig();

@@ -23,7 +23,11 @@ export class SignalCheckCleanup {
 
   start(): void {
     this.stopped = false;
-    this.timer = setInterval(() => { void this.cleanupOnce(); }, CLEANUP_INTERVAL_MS);
+    this.timer = setInterval(() => {
+      void this.cleanupOnce().catch((error) => {
+        console.error('信号哨兵检查记录清理失败（保留进程，等待下轮重试）', error);
+      });
+    }, CLEANUP_INTERVAL_MS);
   }
 
   stop(): void {

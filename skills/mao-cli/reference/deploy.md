@@ -199,7 +199,7 @@ tail -50 /opt/mao/backend-ts/logs/backend-ts-*.log
 
 ### 5. 开机自启
 
-后端进程由 `restart.sh` 拉起（systemd 环境优先使用 `Restart=no` 的独立 transient unit，否则回退 `nohup`），不会崩溃自动重启。安装下面的单元后，开机在 MySQL、Nginx 就绪后按 `active-backend-port` 冷启动；该端口已经健康则跳过，不会触发蓝绿切换。
+后端进程由 `restart.sh` 拉起（systemd 环境优先使用 `Restart=on-failure` 的独立 transient unit，否则回退 `nohup`），进程异常退出后 3 秒自动重启；蓝绿主动停旧端口时走 `systemctl stop`，不会被重新拉起。安装下面的单元后，开机在 MySQL、Nginx 就绪后按 `active-backend-port` 冷启动；该端口已经健康则跳过，不会触发蓝绿切换。
 
 ```bash
 chmod +x /opt/mao/scripts/mao-backend-boot.sh /opt/mao/scripts/mao-backend-stop.sh
@@ -208,7 +208,7 @@ systemctl daemon-reload
 systemctl enable --now mao-backend.service
 ```
 
-`systemctl stop mao-backend` 会停掉 9080 和 9081。日常发版仍用 `restart.sh`（或 `scripts/restart-backend.sh`）做蓝绿，不要改成 `Restart=always`：蓝绿会主动停掉旧端口，systemd 再把它拉起来会和切流抢进程。进程自己崩溃不会被这个单元重新拉起。
+`systemctl stop mao-backend` 会停掉 9080 和 9081。日常发版仍用 `restart.sh`（或 `scripts/restart-backend.sh`）做蓝绿，不要改成 `Restart=always`：蓝绿会主动停掉旧端口，systemd 再把它拉起来会和切流抢进程。进程自己崩溃会被 transient unit 按 `Restart=on-failure` 重新拉起；主动停止走 `systemctl stop`，不会触发重启。
 
 ## 三、Nginx
 
