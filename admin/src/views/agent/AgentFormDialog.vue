@@ -10,7 +10,7 @@
       ref="formRef"
       :model="form"
       :rules="rules"
-      label-width="110px"
+      label-width="136px"
       label-position="right"
     >
       <el-tabs v-model="activeTab" class="agent-tabs">
@@ -102,11 +102,54 @@
       </el-form-item>
       <el-form-item label="特色工具">
         <el-checkbox-group v-model="form.featuredTools" class="featured-tools">
-          <div v-for="opt in featuredToolOptions" :key="opt.value" class="featured-tool-row">
-            <div class="featured-tool-main">
-              <el-checkbox :value="opt.value" :disabled="isFeaturedToolDisabled(opt.value)">
+          <div
+            v-for="opt in featuredToolOptions"
+            :key="opt.value"
+            class="featured-tool-card"
+            :class="{
+              'is-enabled': form.featuredTools.includes(opt.value),
+              'is-disabled': isFeaturedToolDisabled(opt.value),
+              'is-warning': featuredModelUnavailable(opt.value)
+            }"
+          >
+            <div class="featured-tool-header">
+              <el-checkbox
+                :value="opt.value"
+                :disabled="isFeaturedToolDisabled(opt.value)"
+                class="featured-tool-checkbox"
+              >
                 {{ opt.label }}
               </el-checkbox>
+              <div class="featured-tool-status">
+                <el-tag
+                  v-if="featuredToolAvailabilityLoaded && featuredToolAvailability?.[opt.modelKey]?.available === false"
+                  type="warning"
+                  size="small"
+                  effect="light"
+                >
+                  无可用模型
+                </el-tag>
+                <span v-else-if="featuredToolAvailabilityLoading" class="featured-tool-status-text">
+                  检测模型中…
+                </span>
+                <span v-else-if="featuredToolAvailabilityError" class="featured-tool-status-text is-warn">
+                  检测失败，运行时再校验
+                </span>
+                <span
+                  v-else-if="
+                    !shouldShowFeaturedModelBar(opt.value)
+                      && featuredToolAvailability?.[opt.modelKey]?.modelName
+                  "
+                  class="featured-tool-status-text"
+                  :title="featuredModelDefaultLabel(opt.modelKey)"
+                >
+                  默认：{{ featuredToolAvailability?.[opt.modelKey]?.modelName }}
+                </span>
+              </div>
+            </div>
+            <p class="featured-tool-hint">{{ opt.hint }}</p>
+            <div v-if="shouldShowFeaturedModelBar(opt.value)" class="featured-tool-model-bar">
+              <span class="featured-tool-model-label">使用模型</span>
               <el-select
                 :model-value="featuredModelValueOf(opt.value)"
                 :disabled="!form.featuredTools.includes(opt.value)"
@@ -129,29 +172,10 @@
                   disabled
                 />
               </el-select>
-              <el-tag
-                v-if="featuredToolAvailabilityLoaded && featuredToolAvailability?.[opt.modelKey]?.available === false"
-                type="warning"
-                size="small"
-              >
-                无可用模型
-              </el-tag>
-              <span v-else-if="featuredToolAvailabilityLoading" class="featured-tool-model">
-                正在检测模型可用性…
-              </span>
-              <span v-else-if="featuredToolAvailabilityError" class="featured-tool-model">
-                可用性检测失败，运行时将再次校验
-              </span>
             </div>
-            <el-tag
-              v-if="featuredModelUnavailable(opt.value)"
-              type="danger"
-              size="small"
-              class="featured-tool-binding-warn"
-            >
-              已绑定模型不可用（停用 / 删除 / 类型或协议变更），运行时该能力不会注入；请改选或清空
-            </el-tag>
-            <span class="featured-tool-hint">{{ opt.hint }}</span>
+            <div v-if="featuredModelUnavailable(opt.value)" class="featured-tool-binding-warn">
+              已绑定模型不可用（停用 / 删除 / 类型或协议变更），运行时该能力不会注入；请改选或清空。
+            </div>
           </div>
         </el-checkbox-group>
         <div class="form-hint">
@@ -160,7 +184,9 @@
         </div>
       </el-form-item>
       <el-form-item label="问题上报">
-        <el-checkbox v-model="form.reportIssueEnabled">允许静默上报问题（report_issue）</el-checkbox>
+        <el-checkbox v-model="form.reportIssueEnabled" class="form-checkbox-inline">
+          允许静默上报问题（report_issue）
+        </el-checkbox>
         <div class="form-hint">
           开启后，该 Agent 执行中可向平台运维静默上报系统漏洞 / 平台缺陷 / 工具与技能缺陷 / 疑似恶意指令；
           上报对终端用户不可见，汇总在「安全 → Agent 上报」。全局开关在「系统设置 → Agent 与模型」，
@@ -169,7 +195,7 @@
       </el-form-item>
       <el-form-item label="Git 凭据域">
         <el-switch v-model="form.gitAllowedDomainsEnabled" />
-        <span class="form-hint">启用后，仅允许列出的 Git 服务域在会话中注入凭据</span>
+        <span class="form-hint-inline">启用后，仅允许列出的 Git 服务域在会话中注入凭据</span>
         <el-select
           v-if="form.gitAllowedDomainsEnabled"
           v-model="form.gitAllowedDomains"
@@ -191,7 +217,7 @@
       </el-form-item>
       <el-form-item label="默认 Agent">
         <el-switch v-model="form.isDefault" />
-        <span class="form-hint">开启后，新建会话未指定 Agent 时将使用该智能体</span>
+        <span class="form-hint-inline">开启后，新建会话未指定 Agent 时将使用该智能体</span>
       </el-form-item>
       <el-form-item label="客户端可见">
         <el-switch v-model="form.clientVisible" :disabled="form.isDefault" />
@@ -551,6 +577,11 @@ function featuredModelFieldOf(value: AgentFeaturedTool): 'imageModelId' | 'audio
 
 function featuredModelValueOf(value: AgentFeaturedTool): number | null {
   return form[featuredModelFieldOf(value)]
+}
+
+/** 仅在已启用该能力或存在休眠模型绑定时展开模型选择行，减少未启用项的视觉噪音。 */
+function shouldShowFeaturedModelBar(value: AgentFeaturedTool): boolean {
+  return form.featuredTools.includes(value) || featuredModelValueOf(value) != null
 }
 
 function setFeaturedModel(value: AgentFeaturedTool, modelId: number | string | null | undefined) {
@@ -1266,57 +1297,151 @@ async function handleSubmit() {
 }
 
 .form-hint {
-  margin-left: 12px;
-  color: var(--el-text-color-secondary);
+  flex-basis: 100%;
+  margin-top: 6px;
+  color: var(--mao-muted);
   font-size: 12px;
+  line-height: 1.55;
+}
+
+.form-checkbox-inline {
+  min-height: 32px;
 }
 
 .featured-tools {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
+  font-size: 14px;
+  line-height: normal;
 }
 
-.featured-tool-row {
+.featured-tool-card {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-blank);
+  transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
-.featured-tool-main {
+.featured-tool-card:hover:not(.is-disabled) {
+  border-color: var(--el-border-color);
+}
+
+.featured-tool-card.is-enabled {
+  border-color: var(--el-color-primary-light-5);
+  background: color-mix(in srgb, var(--el-color-primary-light-9) 40%, var(--el-fill-color-blank));
+}
+
+.featured-tool-card.is-disabled {
+  background: var(--el-fill-color-light);
+}
+
+.featured-tool-card.is-warning {
+  border-color: var(--el-color-danger-light-5);
+  background: color-mix(in srgb, var(--el-color-danger-light-9) 35%, var(--el-fill-color-blank));
+}
+
+.featured-tool-header {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+}
+
+.featured-tool-checkbox {
+  height: auto;
+  margin-right: 0;
+  --el-checkbox-font-size: 14px;
+}
+
+.featured-tool-checkbox :deep(.el-checkbox__label) {
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--mao-ink);
+}
+
+.featured-tool-card.is-enabled .featured-tool-checkbox :deep(.el-checkbox__label) {
+  color: var(--el-color-primary);
+}
+
+.featured-tool-card.is-disabled .featured-tool-checkbox :deep(.el-checkbox__label) {
+  color: var(--el-text-color-placeholder);
+}
+
+.featured-tool-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 48%;
   min-width: 0;
 }
 
+.featured-tool-status-text {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mao-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.featured-tool-status-text.is-warn {
+  color: var(--mao-warn);
+}
+
+.featured-tool-hint {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--mao-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.featured-tool-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 10px 0 0 22px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.featured-tool-model-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mao-muted);
+}
+
 .featured-tool-select {
-  width: 280px;
+  flex: 1;
+  min-width: 0;
 }
 
 .featured-tool-binding-warn {
-  margin-left: 4px;
-}
-
-.featured-tool-model,
-.featured-tool-hint {
-  color: var(--el-text-color-secondary);
+  margin: 2px 0 0 22px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--el-color-danger-light-7);
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
   font-size: 12px;
-}
-
-.featured-tool-hint::before {
-  content: '·';
-  margin-right: 6px;
+  line-height: 1.5;
 }
 
 .prompt-history-entry {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-left: 12px;
+  margin-top: 4px;
   flex-basis: 100%;
 }
 .prompt-history-entry :deep(.el-button) {
@@ -1348,6 +1473,26 @@ async function handleSubmit() {
   .experience-textarea,
   .experience-textarea :deep(.el-textarea__inner) {
     min-height: 200px;
+  }
+  .featured-tool-header {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .featured-tool-status {
+    max-width: 100%;
+    padding-left: 22px;
+  }
+  .featured-tool-hint {
+    padding-left: 0;
+  }
+  .featured-tool-model-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding-left: 0;
+  }
+  .featured-tool-binding-warn {
+    margin-left: 0;
   }
 }
 </style>
