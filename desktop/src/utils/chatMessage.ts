@@ -188,36 +188,36 @@ export function buildSegmentsFromContentAndTools(
   return segments
 }
 
-/** 流式追加文本：合并到末尾 text 段或新建 */
-export function appendTextDelta(msg: ChatMessage, delta: string) {
+/** 流式追加文本：同轮合并到末尾 text 段，跨轮新建段（round 供播报定位）。 */
+export function appendTextDelta(msg: ChatMessage, delta: string, round?: number) {
   if (!delta) return
   if (!msg.segments) msg.segments = []
   msg.content = (msg.content || '') + delta
 
   const last = msg.segments[msg.segments.length - 1]
-  if (last?.type === 'text') {
+  if (last?.type === 'text' && last.round === round) {
     last.content += delta
   } else {
-    msg.segments.push({ type: 'text', content: delta })
+    msg.segments.push({ type: 'text', content: delta, ...(round != null ? { round } : {}) })
   }
 }
 
-/** 流式思考内容增量：合并到尾部 thinking segment 或新建 */
-export function appendThinkingDelta(msg: ChatMessage, delta: string) {
+/** 流式思考内容增量：同轮合并到尾部 thinking segment，跨轮新建段。 */
+export function appendThinkingDelta(msg: ChatMessage, delta: string, round?: number) {
   if (!delta) return
   if (!msg.segments) msg.segments = []
   msg.thinkingContent = (msg.thinkingContent || '') + delta
 
   const last = msg.segments[msg.segments.length - 1]
-  if (last?.type === 'thinking') {
+  if (last?.type === 'thinking' && last.round === round) {
     last.content += delta
   } else {
-    msg.segments.push({ type: 'thinking', content: delta })
+    msg.segments.push({ type: 'thinking', content: delta, ...(round != null ? { round } : {}) })
   }
 }
 
-/** 流式工具开始：追加 tool 段（已存在则更新 input） */
-export function appendToolCallStart(msg: ChatMessage, call: ToolCall) {
+/** 流式工具开始：追加 tool 段（已存在则更新 input）。 */
+export function appendToolCallStart(msg: ChatMessage, call: ToolCall, round?: number) {
   if (!msg.toolCalls) msg.toolCalls = []
   if (!msg.segments) msg.segments = []
   const existing = msg.toolCalls.find(c => c.id === call.id)
@@ -234,7 +234,41 @@ export function appendToolCallStart(msg: ChatMessage, call: ToolCall) {
     return
   }
   msg.toolCalls.push(call)
-  msg.segments.push({ type: 'tool', callId: call.id })
+  msg.segments.push({ type: 'tool', callId: call.id, ...(round != null ? { round } : {}) })
+}
+
+/**
+ * 把实时播报插回它触发的轮次（2026-11-30 乱序修复）：一条流式气泡累积多轮，
+ * 播报又是即发即忘、可能晚到，不能固定挂在气泡末尾。按 segment.round 找第一条
+ * 更晚轮次，插在它前面；没有轮次元数据（历史/重放兜底）时维持末尾展示。
+ * 返回新数组，合成段不写进 message.segments，因此不会落库或被流式重置逻辑清掉。
+ */
+export function insertProgressNoteAtRound<T extends object>(
+  segments: T[],
+  note: ProgressNote,
+): Array<T | { type: 'progress-note'; note: ProgressNote }> {
+  const round = Number(note.round)
+  const index = Number.isFinite(round) && round > 0
+    ? segments.findIndex(seg => {
+        const segmentRound = (seg as { round?: unknown }).round
+        return typeof segmentRound === 'number' && segmentRound > round
+      })
+    : -1
+  const result: Array<T | { type: 'progress-note'; note: ProgressNote }> = [...segments]
+  result.splice(index < 0 ? result.length : index, 0, { type: 'progress-note', note })
+  return result
+}
+
+/** 实时气泡会累计多轮正文；只有触发轮及更晚轮次出现正文时才让播报让位。 */
+export function hasTextAtOrAfterRound(message: ChatMessage, round: number): boolean {
+  const segments = message.segments ?? []
+  if (segments.length === 0) return Boolean(message.content?.trim())
+  const value = Number(round)
+  return segments.some(seg =>
+    seg.type === 'text'
+    && Boolean(seg.content.trim())
+    && (!Number.isFinite(value) || seg.round == null || seg.round >= value),
+  )
 }
 
 const COMPLETED_TOOL_STATUSES = new Set<ToolCall['status']>(['success', 'error'])

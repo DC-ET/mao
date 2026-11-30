@@ -141,6 +141,12 @@
             :tool-calls="seg.toolCalls"
             :hide-process="hideSubagentProcess"
           />
+          <MarkdownContent
+            v-else-if="seg.type === 'progress-note'"
+            :content="seg.note.text"
+            body-class="assistant-text markdown-body"
+            class="progress-note-live"
+          />
         </template>
       </template>
 
@@ -194,16 +200,6 @@
           {{ file.originalName || file.name }}
         </el-tag>
       </div>
-      <!-- 执行进展播报实时节点（2026-11-30 §3.5.2）：只挂当前会话的流式气泡，
-           兄弟节点（不进 segments——合成段会被 discardAbortedStreamTail 折叠进持久内容）。
-           本轮已有正文即让位给正文；锚点消息随 REST 历史加载后由 ChatRoundList 的
-           历史节点接管（store 只返回未被认领的那条），message_end 后驻留到那次重拉。 -->
-      <MarkdownContent
-        v-if="liveProgressNote"
-        :content="liveProgressNote.text"
-        body-class="assistant-text markdown-body"
-        class="progress-note-live"
-      />
       <div v-if="isAssistantRunning && llmRetry?.attempt" class="llm-retry-bar">
         <span class="llm-retry-spinner"></span>
         <span class="llm-retry-text">上游响应异常{{ llmRetry.statusCode ? `（HTTP ${llmRetry.statusCode}）` : '' }}，正在第 {{ llmRetry.attempt }}/{{ llmRetry.maxRetries }} 次重试，{{ llmRetry.delaySeconds }} 秒后继续…</span>
@@ -330,11 +326,11 @@ import {
   type MessageSegment,
   type ToolCall
 } from '../../composables/useChat'
-import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata } from '../../utils/chatMessage'
+import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, hasTextAtOrAfterRound, insertProgressNoteAtRound } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
-import type { Citation } from '../../types/chat'
+import type { Citation, ProgressNote } from '../../types/chat'
 import { formatDateTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
@@ -533,22 +529,31 @@ const sessionThinkingActive = computed(() =>
     : sessionStore.activeThinking
 )
 
+/** 实时播报只挂在当前 tracked 气泡或其 message_end 后的同一条宿主气泡上。 */
+const isLiveProgressNoteHost = computed(() => {
+  if (!props.sessionId) return false
+  const messageId = String(props.message.id)
+  const hostId = sessionStore.getLiveProgressNoteHostId(props.sessionId)
+  if (hostId != null) return hostId === messageId
+  return sessionStore.streamingAssistantMessageIds.get(props.sessionId) === messageId || props.isLast
+})
+
 /**
  * 实时播报节点（2026-11-30 §3.5.2）：当前会话 id 最大且未被历史通道认领的一条。
- * 让位规则：本轮已有正文（content_delta 到达）即隐藏，与 IM 卡片 content > note 同口径；
+ * 让位规则：触发轮及更晚轮次出现正文才隐藏；气泡累计的早期正文不能误杀后续静默轮播报。
  * anchorMsgId 已加载时 store 侧就已过滤（执行中刷新后由历史节点接管）。
  * 挂载门槛：流式中（isAssistantRunning）或「实时播报还没被 REST 历史接管」
- * （isProgressNoteLive）——后者覆盖 message_end 之后到下次重拉之间的空窗：终态分支
- * 不自动重拉消息，而锚点是库里的 assistant 消息 id、此时不在已加载列表里，只看
- * isAssistantRunning 会让播报在执行结束的瞬间消失（与 D1「驻留至被 REST 覆盖」相反）。
+ * （isProgressNoteLive）——后者覆盖 message_end 之后到下次重拉之间的空窗。
+ * renderSegments 再按 round 把这条播报插回触发轮，避免后轮思考/工具跑到它上面。
  */
 const liveProgressNote = computed(() => {
-  if (role.value !== 'assistant') return null
-  if ((props.message.content ?? '').trim() !== '') return null
+  if (role.value !== 'assistant' || !isLiveProgressNoteHost.value) return null
   // 无 sessionId 时不回落全局：那可能拿到别的会话（边路 / 子代理面板）的播报
   if (!props.sessionId) return null
   if (!isAssistantRunning.value && !sessionStore.isProgressNoteLive(props.sessionId)) return null
-  return sessionStore.getLiveProgressNote(props.sessionId)
+  const note = sessionStore.getLiveProgressNote(props.sessionId, props.message.id)
+  if (!note || hasTextAtOrAfterRound(props.message, note.round)) return null
+  return note
 })
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
@@ -642,42 +647,51 @@ const timelineSegments = computed((): MessageSegment[] => {
   return []
 })
 
-type RenderSegment =
-  | { type: 'text'; content: string }
-  | { type: 'tool-group'; toolCalls: ToolCall[] }
-  | { type: 'thinking'; content: string }
+type TimelineRenderSegment =
+  | { type: 'text'; content: string; round?: number }
+  | { type: 'tool-group'; toolCalls: ToolCall[]; round?: number }
+  | { type: 'thinking'; content: string; round?: number }
+type RenderSegment = TimelineRenderSegment | { type: 'progress-note'; note: ProgressNote }
 
 const renderSegments = computed((): RenderSegment[] => {
   const segments = timelineSegments.value
-  if (segments.length === 0) return []
-
-  const result: RenderSegment[] = []
+  const result: TimelineRenderSegment[] = []
   let toolBuffer: ToolCall[] = []
+  let toolBufferRound: number | undefined
 
   const flushToolBuffer = () => {
     if (toolBuffer.length > 0) {
-      result.push({ type: 'tool-group', toolCalls: [...toolBuffer] })
+      result.push({
+        type: 'tool-group',
+        toolCalls: [...toolBuffer],
+        ...(toolBufferRound != null ? { round: toolBufferRound } : {}),
+      })
       toolBuffer = []
+      toolBufferRound = undefined
     }
   }
 
   for (const seg of segments) {
     if (seg.type === 'thinking') {
       flushToolBuffer()
-      result.push({ type: 'thinking', content: seg.content || '' })
+      result.push({ type: 'thinking', content: seg.content || '', ...(seg.round != null ? { round: seg.round } : {}) })
     } else if (seg.type === 'text') {
       flushToolBuffer()
-      result.push({ type: 'text', content: seg.content || '' })
+      result.push({ type: 'text', content: seg.content || '', ...(seg.round != null ? { round: seg.round } : {}) })
     } else {
       const tc = getToolCall(seg.callId)
       if (tc) {
+        // 相邻工具轮之间可能没有正文/思考，按轮次拆组，播报才能插在两组之间
+        if (toolBuffer.length > 0 && toolBufferRound !== seg.round) flushToolBuffer()
+        toolBufferRound = seg.round
         toolBuffer.push(tc)
       }
     }
   }
 
   flushToolBuffer()
-  return result
+  const note = liveProgressNote.value
+  return note ? insertProgressNoteAtRound(result, note) : result
 })
 
 const lastThinkingIdx = computed(() => {
@@ -1682,9 +1696,9 @@ async function copyMessage() {
   40% { opacity: 1; transform: scale(1); }
 }
 
-/* 执行进展播报实时节点（2026-11-30）：与 assistant 正文同款排版，仅补一段上间距 */
+/* 执行进展播报实时节点（2026-11-30）：与 assistant 正文同款排版，不额外增加间距 */
 .progress-note-live {
-  margin-top: 8px;
+  margin: 0;
 }
 
 .llm-retry-bar {

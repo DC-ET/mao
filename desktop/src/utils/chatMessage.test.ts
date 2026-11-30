@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage, ToolCall } from '../types/chat'
-import { appendToolCallStart, discardAbortedStreamTail, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import type { ChatMessage, ProgressNote, ToolCall } from '../types/chat'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, hasTextAtOrAfterRound, insertProgressNoteAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -17,6 +17,100 @@ function msg(overrides: Partial<ChatMessage>): ChatMessage {
     ...overrides,
   }
 }
+
+describe('流式 segment 轮次标记', () => {
+  it('正文同轮合并、跨轮新建，并保留 round 供播报定位', () => {
+    const m = msg({})
+    appendTextDelta(m, '第一轮', 15)
+    appendTextDelta(m, '继续', 15)
+    appendTextDelta(m, '第二轮', 16)
+
+    expect(m.content).toBe('第一轮继续第二轮')
+    expect(m.segments).toEqual([
+      { type: 'text', content: '第一轮继续', round: 15 },
+      { type: 'text', content: '第二轮', round: 16 },
+    ])
+  })
+
+  it('思考同轮合并、跨轮新建，并保留 round', () => {
+    const m = msg({})
+    appendThinkingDelta(m, '先想', 15)
+    appendThinkingDelta(m, '一会', 15)
+    appendThinkingDelta(m, '再想', 16)
+
+    expect(m.thinkingContent).toBe('先想一会再想')
+    expect(m.segments).toEqual([
+      { type: 'thinking', content: '先想一会', round: 15 },
+      { type: 'thinking', content: '再想', round: 16 },
+    ])
+  })
+
+  it('工具开始事件把当前轮次写到 tool segment', () => {
+    const m = msg({})
+    appendToolCallStart(m, tool('t1', 'running'), 15)
+    expect(m.segments).toEqual([{ type: 'tool', callId: 't1', round: 15 }])
+  })
+})
+
+describe('insertProgressNoteAtRound', () => {
+  const note: ProgressNote = { id: '9', text: '正在打包', round: 15, anchorMsgId: '800' }
+
+  it('插在触发轮全部 segment 之后、下一轮第一个 segment 之前', () => {
+    const segments = [
+      { type: 'thinking' as const, content: '14 轮思考', round: 14 },
+      { type: 'tool' as const, callId: 't15', round: 15 },
+      { type: 'thinking' as const, content: '16 轮思考', round: 16 },
+      { type: 'tool' as const, callId: 't17', round: 17 },
+    ]
+    const rendered = insertProgressNoteAtRound(segments, note)
+
+    expect(rendered.map(seg => seg.type)).toEqual(['thinking', 'tool', 'progress-note', 'thinking', 'tool'])
+    expect(rendered[2]).toEqual({ type: 'progress-note', note })
+    // 合成段只进入渲染数组，不污染真实 message.segments
+    expect(segments).toHaveLength(4)
+  })
+
+  it('没有更晚轮次时留在末尾，供随后到达的下一轮 segment 重新定位', () => {
+    const segments = [{ type: 'tool' as const, callId: 't15', round: 15 }]
+    expect(insertProgressNoteAtRound(segments, note).map(seg => seg.type)).toEqual(['tool', 'progress-note'])
+  })
+
+  it('缺少 round 元数据时维持末尾兜底；空时间线也能单独渲染播报', () => {
+    expect(insertProgressNoteAtRound([{ type: 'text' as const, content: '旧气泡' }], note).map(seg => seg.type))
+      .toEqual(['text', 'progress-note'])
+    expect(insertProgressNoteAtRound([], note)).toEqual([{ type: 'progress-note', note }])
+  })
+})
+
+describe('hasTextAtOrAfterRound', () => {
+  it('累计气泡的早期正文不误杀后续静默轮播报', () => {
+    const m = msg({
+      content: '第一轮正文',
+      segments: [
+        { type: 'text', content: '第一轮正文', round: 1 },
+        { type: 'tool', callId: 't16', round: 16 },
+      ],
+    })
+    expect(hasTextAtOrAfterRound(m, 16)).toBe(false)
+  })
+
+  it('触发轮或更晚轮次出现正文时让位', () => {
+    const m = msg({
+      content: '第一轮正文第十六轮正文',
+      segments: [
+        { type: 'text', content: '第一轮正文', round: 1 },
+        { type: 'tool', callId: 't16', round: 16 },
+        { type: 'text', content: '第十六轮正文', round: 16 },
+      ],
+    })
+    expect(hasTextAtOrAfterRound(m, 16)).toBe(true)
+  })
+
+  it('没有 segment 元数据时回退到整条 content 的旧判断', () => {
+    expect(hasTextAtOrAfterRound(msg({ content: '已有正文' }), 16)).toBe(true)
+    expect(hasTextAtOrAfterRound(msg({ content: '' }), 16)).toBe(false)
+  })
+})
 
 describe('discardAbortedStreamTail', () => {
   it('没有已完成工具时清空整条气泡', () => {

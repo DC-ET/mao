@@ -595,6 +595,36 @@ describe('useStreamWS session_already_running（拒绝帧不得被 stale 过滤�
   })
 })
 
+describe('useStreamWS 执行进展播报轮次', () => {
+  const frame = (type: string, data: Record<string, unknown>) =>
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({ type, sessionId: 42, data }),
+    })
+
+  it('round_start 给实时 segment 打标，播报保留触发轮次供插回时间线', async () => {
+    const { connect } = useStreamWS()
+    const store = useSessionStore()
+    const connecting = connect()
+    sockets[0].open()
+    await connecting
+
+    frame('round_start', { round: 15, executionId: 'e1' })
+    frame('thinking_delta', { delta: '十五轮思考', executionId: 'e1' })
+    frame('tool_call_start', { tool_call_id: 't15', tool_name: 'shell', arguments: '{}', executionId: 'e1' })
+    frame('progress_note', { id: 1, text: '正在打包', round: 15, anchorMsgId: 800, executionId: 'e1' })
+    frame('round_start', { round: 16, executionId: 'e1' })
+    frame('thinking_delta', { delta: '十六轮思考', executionId: 'e1' })
+
+    expect(store.getMessages('42').at(-1)?.segments).toEqual([
+      { type: 'thinking', content: '十五轮思考', round: 15 },
+      { type: 'tool', callId: 't15', round: 15 },
+      { type: 'thinking', content: '十六轮思考', round: 16 },
+    ])
+    expect(store.getLiveProgressNote('42')).toMatchObject({ id: '1', text: '正在打包', round: 15 })
+  })
+})
+
 describe('useStreamWS 崩溃恢复 executionId 重绑（恢复帧不得被 stale 过滤吞掉）', () => {
   const frame = (type: string, data: Record<string, unknown>) =>
     sockets[0].onmessage?.({

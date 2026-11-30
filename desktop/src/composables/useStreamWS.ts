@@ -986,7 +986,8 @@ export function useStreamWS() {
         break
 
       case 'round_start':
-        // 只驱动轨迹 tab 的「本次执行第几轮」临时行；持久序号以 REST 的 seq 为准
+        // 给流式时间段打轮次，供进展播报插回触发轮；轨迹 tab 的临时行仍以 REST seq 为准
+        if (sessionId) sessionStore.setLiveRound(sessionId, Number(data.round))
         if (sessionId && typeof data?.executionId === 'string') {
           sessionStore.applyLiveRoundStart(sessionId, data.executionId, Number(data.round))
         }
