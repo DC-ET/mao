@@ -59,7 +59,8 @@ const HELP = `用法:
                     指定会话不会被服务端继承，副本需显式传 --session-id
   --script-path     SCRIPT 探针要执行的脚本：推荐写相对 projects 根（{workspaceRoot}/{userId}/projects）的
                     「<项目slug>/<子路径>」（如 mrs-yarn-monitor/sentinels/check.sh）；也接受本人 projects 根内的绝对路径
-                    （服务端归一化为相对路径落库）。只写项目内相对路径、或写进会话工作区都会报「脚本文件不存在」；
+                    （服务端归一化为相对路径落库）。漏写项目 slug 时首段被当成项目名，报「项目不存在」；
+                    写成会话 / 通道工作区等根外绝对路径报「越出项目工作区」；
                     不含 .. 段；stdout 作为判定值，退出码非 0 记一次失败（SCRIPT 必填）
   --timeout-seconds SCRIPT 探针超时秒数，5~300 的整数，默认 60
 
@@ -511,7 +512,9 @@ async function handle(ctx) {
         result = await request({ ...common, method: 'POST', path: '/signal-watchers', body });
       } catch (e) {
         const message = e && e.message ? String(e.message) : '';
-        if (autoSessionId != null && message.includes('会话')) {
+        // 只认后端会话校验类错误（均以「指定会话 / 指定的会话」开头）；路径里含「会话」二字不能误判
+        const backendMessage = e && e.result && typeof e.result.message === 'string' ? e.result.message : '';
+        if (autoSessionId != null && /^指定的?会话/.test(backendMessage)) {
           throw createCliError(`${message}\n当前会话（#${autoSessionId}）不可作为哨兵触发目标，可改用 --trigger-mode NEW_SESSION 每次新建会话。`);
         }
         throw e;

@@ -35,6 +35,20 @@ function parseMcpToolName(toolName) {
   return { serverName, toolName: innerName }
 }
 
+/** 合并默认安全环境（PATH/HOME 等），再叠加管理员配置的环境变量与当前会话 ID。 */
+function buildStdioEnv(sessionId, env, base = getDefaultEnvironment()) {
+  const mergedEnv = { ...base }
+  if (env && typeof env === 'object') {
+    for (const [k, v] of Object.entries(env)) {
+      if (v != null) mergedEnv[k] = String(v)
+    }
+  }
+  // 与 CLOUD connectForCloud 同口径：MCP 子进程可经 mao-cli --session-id current 操作当前会话
+  const sid = Number(sessionId)
+  if (Number.isInteger(sid) && sid > 0) mergedEnv.MAO_SESSION_ID = String(sid)
+  return mergedEnv
+}
+
 async function connectMcpServer(sessionId, server) {
   const { name, type, command, args, url, env } = server || {}
   if (!name) throw new Error('MCP server missing name')
@@ -42,17 +56,10 @@ async function connectMcpServer(sessionId, server) {
   let transport
   if (type === 'STDIO') {
     if (!command) throw new Error(`MCP server "${name}": STDIO requires command`)
-    // 合并默认安全环境（PATH/HOME 等），再叠加管理员配置的环境变量
-    const mergedEnv = { ...getDefaultEnvironment() }
-    if (env && typeof env === 'object') {
-      for (const [k, v] of Object.entries(env)) {
-        if (v != null) mergedEnv[k] = String(v)
-      }
-    }
     transport = new StdioClientTransport({
       command,
       args: Array.isArray(args) ? args.map(String) : [],
-      env: mergedEnv,
+      env: buildStdioEnv(sessionId, env),
       stderr: 'pipe'
     })
   } else if (type === 'HTTP') {
@@ -227,6 +234,7 @@ function registerMcpIpc(ipcMain, mcp) {
 }
 
 module.exports = {
+  buildStdioEnv,
   createMcpRuntime,
   registerMcpIpc,
   parseMcpToolName,

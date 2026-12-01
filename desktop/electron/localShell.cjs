@@ -595,6 +595,13 @@ function createLocalShellRuntime(options = {}) {
     } catch (e) {
       console.warn('[shell] Failed to refresh MAO_TOKEN:', e.message)
     }
+    // 与云端 ShellSessionTool 同名同口径：mao-cli 的 --session-id current 依赖它，无有效会话时显式清除
+    const conversationId = Number(session.conversationId)
+    if (Number.isInteger(conversationId) && conversationId > 0) {
+      session.writeStdin(protocol.envSet('MAO_SESSION_ID', String(conversationId)) + '\n')
+    } else {
+      session.writeStdin(protocol.envUnset('MAO_SESSION_ID') + '\n')
+    }
   }
 
   function resolveWorkdir(workdirArg, workspace) {

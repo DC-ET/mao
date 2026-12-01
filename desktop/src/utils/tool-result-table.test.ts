@@ -130,6 +130,15 @@ describe('tryParseTable 拒绝形态', () => {
     expect(tryParseTable(JSON.stringify({ foo: [{ a: 1 }], bar: [{ b: 2 }] }))).toBeNull()
   })
 
+  it('通用键并列数组（items + results）→ null，不丢弃其中一半', () => {
+    expect(tryParseTable(JSON.stringify({ items: [{ a: 1 }], results: [{ b: 2 }] }))).toBeNull()
+  })
+
+  it('tasks 与未登记的附带数组并存 → null', () => {
+    expect(tryParseTable(JSON.stringify({ tasks: [{ id: 1 }], errors: [{ msg: 'x' }] }))).toBeNull()
+    expect(tryParseTable(JSON.stringify({ tasks: [{ id: 1 }], constructor: [{ x: 1 }] }))).toBeNull()
+  })
+
   it('[{}]（元素无任何键）→ null', () => {
     expect(tryParseTable('[{}]')).toBeNull()
   })

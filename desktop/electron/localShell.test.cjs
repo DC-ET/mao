@@ -62,6 +62,16 @@ test('exec captures stdout, stderr and the real exit code', async (t) => {
   assert.equal(listed.sessions.length, 0)
 })
 
+test('exec injects MAO_SESSION_ID of the current conversation', async (t) => {
+  const { runtime, dir } = createRuntime(t)
+  const result = await runtime.handle(
+    { command: process.platform === 'win32' ? 'Write-Output "sid=$env:MAO_SESSION_ID"' : 'echo "sid=$MAO_SESSION_ID"' },
+    { conversationId: 31, workspace: dir, needApproval: false },
+  )
+  assert.equal(result.exit_code, 0)
+  assert.match(result.output, /sid=31\b/)
+})
+
 test('keep_session reuses cwd after cd and refreshes current_workdir', async (t) => {
   const { runtime, dir } = createRuntime(t)
   const sub = path.join(dir, 'sub')

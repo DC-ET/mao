@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1674,6 +1674,21 @@ describe('SCRIPT 哨兵（V189）', () => {
     expect(h.watchers.get(view.id)!.scriptPath).toBe('ops/sentinels/disk.sh');
   });
 
+  it('create：存储根为软链时接受 realpath 视角的根内绝对路径', async () => {
+    const linkRoot = join(tmpdir(), `mao-script-root-abs-${process.pid}-${Date.now()}`);
+    symlinkSync(projectsRoot, linkRoot);
+    try {
+      const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: linkRoot });
+      const absolute = realpathSync(writeUserScript(7, 'ops/sentinels/disk.sh', 'echo ok\n'));
+      const view = await h.service.create(7, scriptInput({ scriptPath: absolute }));
+      expect(view.scriptPath).toBe('ops/sentinels/disk.sh');
+      await expect(h.service.create(7, scriptInput({ scriptPath: join(realpathSync(projectsRoot), 'other.sh') })))
+        .rejects.toThrow('越出项目工作区');
+    } finally {
+      rmSync(linkRoot, { force: true });
+    }
+  });
+
   it('create：相对路径经软链时原样落库（不解析为真实目标）', async () => {
     const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
     const target = writeUserScript(7, 'ops/sentinels/v2.sh', 'echo ok\n');
@@ -2118,6 +2133,25 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     await h.service.runCheck(1);
     const env = h.scriptProbeExecute.mock.calls[0]![0]!.env;
     expect(env.MAO_SESSION_ID).toBe('42');
+  });
+
+  it('REUSE_SESSION 哨兵按复用指针下发 MAO_SESSION_ID，指针未建立时不下发', async () => {
+    const h = harness({
+      watcher: scriptWatcher({ triggerMode: 'REUSE_SESSION', specifiedSessionId: null, reuseSessionId: 77 }),
+      scriptProbe: scriptProbeResult,
+      scriptProjectsRoot: projectsRoot,
+    });
+    writeUserScript(7, 'ops/sentinels/disk.sh', 'echo 100\n');
+    await h.service.runCheck(1);
+    expect(h.scriptProbeExecute.mock.calls[0]![0]!.env.MAO_SESSION_ID).toBe('77');
+
+    const fresh = harness({
+      watcher: scriptWatcher({ triggerMode: 'REUSE_SESSION', specifiedSessionId: null, reuseSessionId: null }),
+      scriptProbe: scriptProbeResult,
+      scriptProjectsRoot: projectsRoot,
+    });
+    await fresh.service.runCheck(1);
+    expect(fresh.scriptProbeExecute.mock.calls[0]![0]!.env.MAO_SESSION_ID).toBeUndefined();
   });
 
   it('NEW_SESSION 哨兵不向脚本探针下发 MAO_SESSION_ID', async () => {

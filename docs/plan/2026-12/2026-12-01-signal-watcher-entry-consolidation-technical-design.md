@@ -128,7 +128,8 @@
   - `conversationId != null` 且为正整数 → `export MAO_SESSION_ID=<id>`；
   - `conversationId == null` → `unset MAO_SESSION_ID`（同一 shell 被跨会话复用时避免残留错 id）。
 - 两个调用点都传 `conversationId`：`exec`（`:218`）、交互输入/续跑（`:370`）。
-- host / Docker / LOCAL 三模式共用同一类，容器侧由 `container-tool-executor.ts:205` 以 `envelope.sessionId` 透传，无需额外改动。
+- host / Docker 共用同一类，容器侧由 `container-tool-executor.ts:205` 以 `envelope.sessionId` 透传，无需额外改动。
+- LOCAL 不走该类（`tool-dispatcher` 把 shell 整段委托桌面）：`desktop/electron/localShell.cjs` 的 `injectToken` 按 `session.conversationId` 经 `protocol.envSet/envUnset` 写入或清除 `MAO_SESSION_ID`（兼容 PowerShell）。
 - 变量名沿用交互终端的 `MAO_SESSION_ID`（`terminal-manager.ts:450`）。
 - 安全面：只暴露本人会话 id，不含凭据；`MAO_` 前缀属 `sensitive-env.ts` 的保留前缀，用户三级环境变量无法覆盖。
 
@@ -143,6 +144,7 @@
 
 - host：`mcp-sync-service.ts` 的 `connectForCloud(sessionId, ...)` 在 `decryptEnv(server)` 基础上补 `MAO_SESSION_ID = String(sessionId)`，再交给 `connectAndListTools`；
 - Docker：`container-mcp-bridge.ts` 的 `containerMcpEnv(serverEnv, envelope)` 从 `envelope.sessionId` 注入（`mcp_connect` 帧已携带 sessionId/envelope）；
+- LOCAL：`desktop/electron/mcpClient.cjs` 的 `buildStdioEnv(sessionId, env)` 在管理员配置 env 之后注入（覆盖同名配置）；
 - 仅对 stdio 型 MCP 子进程可见；HTTP/SSE 型不涉及 env；管理端「测试连接」无会话上下文，不注入。
 
 **CLI：`--session-id current`**
@@ -313,7 +315,7 @@
 | D3 | 脚本路径绝对路径支持 | 按推荐：支持本人 projects 根内绝对路径，落库归一化为相对；新增 `mao file workspace-overview` |
 | D4 | `list_scheduled_tasks` 的哨兵列表体积 | 最多 20 条（`id DESC`）；`name` 截 40 字符、`target` 截 120 字符；`signal_watchers_total` 保真、`signal_watchers_truncated` 标记，并附 `signal_watchers_hint` 提示用 mao-cli 取完整信息 |
 | D5 | `desktop/src/utils/toolDisplay.ts` 历史映射 | 按推荐：保留（仅历史消息展示，加注释） |
-| D6 | `MAO_SESSION_ID` 命名与注入面 | 沿用终端同名；注入 Agent shell（host/Docker/LOCAL）、脚本探针（watcher 的触发目标会话）、MCP stdio 子进程（当前会话） |
+| D6 | `MAO_SESSION_ID` 命名与注入面 | 沿用终端同名；注入 Agent shell（host/Docker 经 ShellSessionTool，LOCAL 经桌面 localShell）、脚本探针（watcher 的触发目标会话）、MCP stdio 子进程（当前会话，CLOUD 与 LOCAL 桌面两侧） |
 | D7 | 交付方式 | 合成 1 个 commit，推送 `origin/main`，**不部署** |
 
 ## 9. 实施顺序（已确认，按序执行）

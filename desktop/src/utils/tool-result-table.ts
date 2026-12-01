@@ -7,9 +7,9 @@
  * ① 顶层数组且元素全为「扁平键值对象」（值仅 string/number/boolean/null）；
  * ② 顶层对象且恰有一个数组字段、其余字段全为标量 → 取该数组按 ① 判定，不限键名
  *    （目标工具数组键 todos/tasks/watchers/files 与任意自定义/MCP 包裹键同规则命中）；
- *    多个数组字段时优先取 PRIMARY_ARRAY_KEYS 中的主列表（如 tasks + signal_watchers），
- *    无已知主列表键则视为歧义形态拒绝。
- * 嵌套值 / 多数组且无主列表 / 空数组（含包裹内空数组）/ 超规模上限 → null（保持原文）。
+ *    多个数组字段仅放行 COMPANION_ARRAY_KEYS 登记的「主列表 + 附带列表」组合
+ *    （list_scheduled_tasks 的 tasks + signal_watchers → 取 tasks），其余视为歧义形态拒绝。
+ * 嵌套值 / 未登记的多数组 / 空数组（含包裹内空数组）/ 超规模上限 → null（保持原文）。
  */
 
 /** 结果文本规模护栏：超过直接放弃解析（防大结果 JSON.parse 阻塞渲染）。 */
@@ -19,8 +19,10 @@ const MAX_ROWS_INCLUDING_HEADER = 201
 /** 表格列上限。 */
 const MAX_COLUMNS = 30
 
-/** 并列数组时的主列表键优先级（`list_scheduled_tasks` = tasks + signal_watchers）。 */
-const PRIMARY_ARRAY_KEYS = ['tasks', 'todos', 'watchers', 'items', 'entries', 'list', 'results']
+/** 主列表键 → 允许并存且忽略的附带数组键（`list_scheduled_tasks` = tasks + signal_watchers）。 */
+const COMPANION_ARRAY_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['tasks', ['signal_watchers']],
+])
 
 const VIEW_KEY_PREFIX = 'aw-tool-result-view.'
 
@@ -77,16 +79,18 @@ export function tryParseTable(resultText: string): string[][] | null {
     const entries = Object.entries(parsed)
     const arrays = entries.filter(([, v]) => Array.isArray(v)) as Array<[string, unknown[]]>
     if (arrays.length === 0) return null
-    // 并列数组（如 list_scheduled_tasks 的 tasks + signal_watchers）：优先取已知的主列表键，
-    // 无已知键则维持原「唯一数组」判定（歧义形态整表拒绝）。
-    const primary = PRIMARY_ARRAY_KEYS
-      .map((key) => arrays.find(([k]) => k === key))
-      .find((hit) => hit != null)
-    if (arrays.length > 1 && primary == null) return null
-    const arrayEntry = primary ?? arrays[0]!
+    // 并列数组：只有登记过的「主列表 + 附带列表」组合取主列表，其它多数组形态整表拒绝
+    let arrayEntry = arrays[0]!
+    if (arrays.length > 1) {
+      const primary = arrays.find(([k]) => {
+        const companions = COMPANION_ARRAY_KEYS.get(k)
+        return companions != null && arrays.every(([other]) => other === k || companions.includes(other))
+      })
+      if (primary == null) return null
+      arrayEntry = primary
+    }
     for (const [key, v] of entries) {
       if (key === arrayEntry[0]) continue
-      // 已选定主数组时，其余数组视为并列列表忽略；非数组的兄弟字段仍须是标量
       if (arrays.some(([k]) => k === key)) continue
       if (!isScalar(v)) return null
     }

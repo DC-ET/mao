@@ -103,11 +103,17 @@ update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--bod
 脚本路径的**存在性、≤256KB、属主边界**由服务端校验（保存与执行前各一次），本地只做格式校验。`--script-path` 支持两种写法：
 
 - **相对 projects 根**：`<项目slug>/<子路径>`（如 `work/ops/sentinels/disk.sh`），基准是 `{workspaceRoot}/{userId}/projects`；
-- **绝对路径**：必须是本人 projects 根内的文件（如 `/opt/mao-data/workspace/2/projects/work/ops/sentinels/disk.sh`），服务端校验通过后**归一化为相对路径落库**，执行链路不变。
+- **绝对路径**：必须是本人 projects 根内的文件（如 `/opt/mao-data/workspace/2/projects/work/ops/sentinels/disk.sh`），服务端校验通过后**归一化为相对路径落库**，执行链路不变。存储根是挂载软链时，`realpath` / `pwd -P` 得到的真实路径视角（如 `/data/mao-data/...`）同样接受。
 
-错误文案会带上解析绝对路径与项目工作区根（`脚本文件不存在：...（解析路径：...；项目工作区根：...）`）；项目目录本身不存在时单独报 `项目不存在：...`。找项目 slug 可用 `mao file workspace-overview --kind project`，查项目内文件用 `mao file project-list --project-key <slug> --filter <关键字>`。
+错误文案按原因区分，并带上项目工作区根：
 
-> 通道会话（飞书/钉钉）的工作区不是项目工作区：脚本要写到 `{workspaceRoot}/{userId}/projects/<项目>/...`，否则会报「脚本文件不存在」。
+- `项目不存在：...`：相对路径的首段目录不存在，最常见的是**漏写项目 slug**（如只写 `sentinels/check.sh`，`sentinels` 被当成项目名）；
+- `脚本文件不存在：...（解析路径：...；项目工作区根：...）`：项目在，但项目内没有这个文件；
+- `脚本路径越出项目工作区：...`：绝对路径不在本人 projects 根内（如写成会话 / 通道工作区的路径），或经软链指向根外。
+
+找项目 slug 可用 `mao file workspace-overview --kind project`，查项目内文件用 `mao file project-list --project-key <slug> --filter <关键字>`。
+
+> 通道会话（飞书/钉钉）的工作区不是项目工作区：脚本要写到 `{workspaceRoot}/{userId}/projects/<项目>/...`；填通道工作区的绝对路径会报「越出项目工作区」。
 
 ## 复用会话与复制（0.0.361）
 
@@ -149,7 +155,7 @@ update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--bod
 
 ## Shell 脚本探针（V189）
 
-脚本哨兵的判定对象是**本人项目工作区内**的脚本文件：路径为相对路径 `<项目slug>/<子路径>`，以 `{workspaceRoot}/{userId}/projects` 为解析根——**不是相对当前项目工作区根**。例如项目工作区是 `<projectsRoot>/mao`、脚本放在该项目的 `.mao/sentinels/probe.sh`，`--script-path` 必须写 `mao/.mao/sentinels/probe.sh`；只写 `.mao/sentinels/probe.sh` 会被服务端判为「脚本文件不存在」。隐藏目录（`.` 开头）不影响校验。保存与执行前都做属主校验（resolve + realpath 后必须落在本人 projects 根内，软链逃逸直接拒绝），保存时要求文件已存在且 ≤256KB。
+脚本哨兵的判定对象是**本人项目工作区内**的脚本文件：路径为相对路径 `<项目slug>/<子路径>`，以 `{workspaceRoot}/{userId}/projects` 为解析根——**不是相对当前项目工作区根**。例如项目工作区是 `<projectsRoot>/mao`、脚本放在该项目的 `.mao/sentinels/probe.sh`，`--script-path` 必须写 `mao/.mao/sentinels/probe.sh`；只写 `.mao/sentinels/probe.sh` 会把 `.mao` 当成项目名，被服务端判为「项目不存在」。隐藏目录（`.` 开头）不影响校验。保存与执行前都做属主校验（resolve + realpath 后必须落在本人 projects 根内，软链逃逸直接拒绝），保存时要求文件已存在且 ≤256KB。
 
 - **执行模型**：以 `bash <脚本绝对路径>` 执行（不要求可执行位）。哨兵属主的有效运行模式为 Docker 时，在该用户该 Agent 的 `mao-runtime` 容器内执行，可见范围与该容器里的 Shell 一致；为 host 时在后端宿主执行。执行帧下发的绝对路径是**配置视角**（`workspaceRoot` 原样、与容器内挂载点逐字节一致），不经 realpath 解析为宿主真实路径——存储根是挂载软链（如 `/opt/mao-data -> /data/mao-data`）时，也不会把容器内不存在的路径带进去（探针报「脚本文件不存在」的已知坑）。容器起不来、运行时版本未对齐或通道断开时本轮记失败并顺延到下个轮询间隔，不回退宿主，也不计入连续五次停用。cwd 为脚本所在目录；stdin 关闭（脚本读 stdin 得 EOF）；执行「当前内容生效」，改脚本即改哨兵行为，删除脚本 → 探针失败走退避。
 - **脚本契约**：stdout 是判定值（HASH=全文哈希，JSON_FIELD=按提取路径取值）；exit code 0=成功，非 0 记一次失败（error 取 stderr 尾部 200 字符）；超时按进程组 SIGKILL 判失败（含脚本派生的全部子进程）。后台常驻子进程会在脚本退出后被整组回收，脚本不要依赖子进程存活。

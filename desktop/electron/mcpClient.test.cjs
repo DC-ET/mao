@@ -5,6 +5,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
+  buildStdioEnv,
   createMcpRuntime,
   registerMcpIpc,
   parseMcpToolName,
@@ -23,6 +24,13 @@ test('parseMcpToolName：mcp__server__tool 成功；缺前缀 / 缺分隔 / 空�
   assert.equal(parseMcpToolName('mcp__srv__'), null)
   assert.equal(parseMcpToolName(''), null)
   assert.equal(parseMcpToolName(null), null)
+})
+
+test('buildStdioEnv：叠加配置 env 并注入 MAO_SESSION_ID；无效会话不注入', () => {
+  const env = buildStdioEnv(42, { FOO: 'bar', SKIP: null, MAO_SESSION_ID: '1' }, { PATH: '/bin' })
+  assert.deepEqual(env, { PATH: '/bin', FOO: 'bar', MAO_SESSION_ID: '42' })
+  assert.equal('MAO_SESSION_ID' in buildStdioEnv(0, {}, {}), false)
+  assert.equal('MAO_SESSION_ID' in buildStdioEnv('abc', {}, {}), false)
 })
 
 test('formatCallToolResult：structuredContent 优先序列化', () => {

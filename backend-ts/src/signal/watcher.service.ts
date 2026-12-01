@@ -973,9 +973,10 @@ export class WatcherService {
     }
     // 2026-12：允许本人 projects 根内的绝对路径（Agent 在通道会话里用 write_file 绝对路径写脚本后可直接填）。
     // 绝对路径先做纯词法前缀判断：根外直接拒绝且不探测目标是否存在（避免成为宿主文件存在性侧信道）；
-    // 根内的再走 realpath，防软链逃逸。
+    // 根内的再走 realpath，防软链逃逸。配置根与 realRoot 两个前缀都认：存储根是挂载软链时，
+    // realpath / `pwd -P` 拿到的是 realRoot 视角的绝对路径。
     const full = isAbsolute(scriptPath) ? resolve(scriptPath) : resolve(root, scriptPath);
-    if (isAbsolute(scriptPath) && !isUnder(full, resolve(root))) {
+    if (isAbsolute(scriptPath) && !isUnder(full, resolve(root)) && !isUnder(full, realRoot)) {
       throw new BusinessException(
         ErrorCode.PARAM_INVALID,
         `脚本路径越出项目工作区：${scriptPath}（项目工作区根：${root}）`,
