@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Original APIs
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  readClipboardText: () => ipcRenderer.invoke('clipboard-read-text'),
   getPlatform: () => ipcRenderer.invoke('get-platform'),
   getEnvironmentInfo: (workspace) => ipcRenderer.invoke('get-environment-info', { workspace }),
   gitStatus: (workspace, repoPath) => ipcRenderer.invoke('git-status', { workspace, repoPath }),

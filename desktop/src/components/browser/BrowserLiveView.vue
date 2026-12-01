@@ -166,7 +166,8 @@
           class="touch-ripple"
           :style="{ left: `${ripple.x - 18}px`, top: `${ripple.y - 18}px` }"
         ></div>
-        <!-- 软键盘 trap（§16.2）：coarse pointer 无物理键盘，⌨ 唤起隐藏哨兵输入框承接 IME -->
+        <!-- 文字 trap：真实 input 才能接住 Mac 输入法和本机粘贴。触屏点 ⌨ 聚焦；
+             桌面点画面即聚焦，并挪到点击处，让输入法候选窗贴着远端光标。 -->
         <button
           v-if="inputOverlayActive && isTouchDevice"
           class="soft-kbd-btn"
@@ -175,18 +176,28 @@
           @click="focusSoftKeyboard"
         >⌨</button>
         <input
-          v-if="inputOverlayActive && isTouchDevice"
+          v-if="inputOverlayActive"
           ref="softInputRef"
           class="soft-input"
+          :class="{ 'touch-anchor': isTouchDevice }"
+          :style="textTrapStyle"
           type="text"
           autocomplete="off"
           autocapitalize="off"
+          autocorrect="off"
           spellcheck="false"
           tabindex="-1"
           aria-hidden="true"
+          data-1p-ignore="true"
+          data-lpignore="true"
           @beforeinput="onSoftBeforeInput"
           @compositionstart="onSoftCompositionStart"
           @compositionend="onSoftCompositionEnd"
+          @keydown="onTrapKeyDown"
+          @keyup="onTrapKeyUp"
+          @paste="onTrapPaste"
+          @focus="onSoftFocus"
+          @blur="onSoftBlur"
         />
         <!-- 直播结束后定格帧上的显式回放引导：右下角常驻入口在移动端不显眼，
              用户反馈「结束后找不到历史回放」（2026-11-28） -->
@@ -242,7 +253,7 @@ import { Back, Close, CopyDocument, Setting, VideoPause } from '@element-plus/ic
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
-import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, softBeforeInputEvents, translateKeyEvent } from '../../utils/browserLiveInput'
+import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, insertTextEvents, softBeforeInputEvents, translateKeyEvent, trapKeyAction } from '../../utils/browserLiveInput'
 import { FPS_OPTIONS, QUALITY_OPTIONS, effectiveQualityOf, loadDisplayPrefs, qualityControlOf, saveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
 import type { BrowserLiveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
 import type { BrowserInputEvent, BrowserQualityLevel, BrowserTouchPoint } from '@mao/contracts'
@@ -603,8 +614,10 @@ function pushMousePress(e: PointerEvent, type: 'mousePressed' | 'mouseReleased',
 function onOverlayPointerDown(e: PointerEvent) {
   if (!sender) return
   e.preventDefault()
-  // preventDefault 会阻断 mousedown 的默认聚焦：显式 focus，点回画布后键盘才能重新接管
-  overlayRef.value?.focus()
+  // preventDefault 会阻断 mousedown 的默认聚焦。触屏仍聚焦 overlay（避免每次点按都弹出软键盘）；
+  // 鼠标 / 触控笔聚焦隐藏输入框，Mac 才能把字符和输入法交出来。
+  if (e.pointerType === 'touch') overlayRef.value?.focus()
+  else focusTextTrap(e)
   // 捕获 pointer：拖拽出画布后的 pointerup / pointercancel 仍回本层（否则远端按压卡死）
   overlayRef.value?.setPointerCapture?.(e.pointerId)
   // 触摸分流（§16.2）：pointerType=touch 走 CDP touch 事件，鼠标/触控笔照旧
@@ -697,13 +710,65 @@ function spawnRipple(e: PointerEvent) {
 // deleteContentBackward 每次都能触发；真实输入全被 preventDefault 拦下，value 恒为哨兵。
 const SOFT_SENTINEL = ' '
 
+const textTrapPos = ref<{ x: number; y: number } | null>(null)
+const textTrapStyle = computed(() => {
+  if (isTouchDevice || textTrapPos.value == null) return undefined
+  return { left: `${textTrapPos.value.x}px`, top: `${textTrapPos.value.y}px` }
+})
+/** paste 事件与剪贴板回落互斥：谁先写进远端，另一个就放弃 */
+let pasteGen = 0
+/** 输入法刚提交的文本：紧接着的 beforeinput insertText 同文不再送一次 */
+let lastCompositionText = ''
+let lastCompositionAt = 0
+
 function focusSoftKeyboard() {
+  focusTextTrap()
+}
+
+function focusTextTrap(e?: PointerEvent) {
+  if (e != null) {
+    const body = liveBodyRef.value
+    if (body) {
+      const rect = body.getBoundingClientRect()
+      textTrapPos.value = {
+        x: Math.max(0, e.clientX - rect.left),
+        y: Math.max(0, e.clientY - rect.top),
+      }
+    }
+  }
   resetSoftValue()
-  softInputRef.value?.focus()
+  const el = softInputRef.value
+  if (el) el.focus({ preventScroll: true })
+  else overlayRef.value?.focus()
 }
 
 function resetSoftValue() {
-  if (softInputRef.value && !composing) softInputRef.value.value = SOFT_SENTINEL
+  const el = softInputRef.value
+  if (!el || composing) return
+  el.value = SOFT_SENTINEL
+  try { el.setSelectionRange(el.value.length, el.value.length) } catch { /* 未聚焦时选区会抛 */ }
+}
+
+function pushInsertText(text: string) {
+  if (!sender || !text) return
+  for (const ev of insertTextEvents(text)) sender.push(ev)
+}
+
+async function readLocalClipboardText(): Promise<string> {
+  const read = (window as { electronAPI?: { readClipboardText?: () => Promise<string> } }).electronAPI?.readClipboardText
+  if (typeof read === 'function') {
+    try {
+      const text = await read()
+      return typeof text === 'string' ? text : ''
+    } catch {
+      return ''
+    }
+  }
+  try {
+    return await navigator.clipboard.readText()
+  } catch {
+    return ''
+  }
 }
 
 // 新挂载的 trap 一律重置哨兵与 IME 状态（复用上一个被摘除实例的 composing 可能是 true）
@@ -717,10 +782,17 @@ watch(softInputRef, (el) => {
 function onSoftBeforeInput(e: Event) {
   const ie = e as InputEvent
   if (composing || ie.isComposing) return // IME 合成段走 compositionend 整段 insertText（D4）
+  // 部分输入法在 compositionend 之后再补一条同文 insertText，吞掉避免打出两个词
+  if (ie.inputType === 'insertText' && ie.data && ie.data === lastCompositionText && Date.now() - lastCompositionAt < 50) {
+    ie.preventDefault()
+    queueMicrotask(() => resetSoftValue())
+    return
+  }
   // 映射下沉 utils 纯函数（softBeforeInputEvents，评审建议可测）：文本走 insertText
   // （与桌面 IME 同路，多字符 / emoji 可靠），退格 / 回车转键对，其余类型空数组
   for (const ev of softBeforeInputEvents(ie.inputType, ie.data ?? null)) sender?.push(ev)
   ie.preventDefault() // 真实输入不落 value（哨兵恒定，退格行为才可预测）
+  queueMicrotask(() => resetSoftValue())
 }
 
 function onSoftCompositionStart() {
@@ -729,8 +801,78 @@ function onSoftCompositionStart() {
 
 function onSoftCompositionEnd(e: CompositionEvent) {
   composing = false
-  if (sender && e.data) sender.push({ type: 'insertText', text: e.data })
+  if (e.data) {
+    lastCompositionText = e.data
+    lastCompositionAt = Date.now()
+    if (sender) sender.push({ type: 'insertText', text: e.data })
+  }
   resetSoftValue()
+}
+
+function pushKey(e: KeyboardEvent, type: 'keyDown' | 'keyUp') {
+  if (!sender) return
+  const k = translateKeyEvent(e.key, e.code, e.keyCode, isMac)
+  const ev: BrowserInputEvent = { type, key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode }
+  const mods = modsOf(e)
+  if (mods) ev.modifiers = mods
+  sender.push(ev)
+}
+
+function trapMods(e: KeyboardEvent) {
+  return {
+    key: e.key,
+    composing: composing || e.isComposing,
+    ctrl: e.ctrlKey,
+    alt: e.altKey,
+    meta: e.metaKey,
+    shift: e.shiftKey,
+  }
+}
+
+// 隐藏输入框上的键：字符走 beforeinput → insertText；粘贴读本机剪贴板；其余键照旧转发
+function onTrapKeyDown(e: KeyboardEvent) {
+  if (!sender) return
+  const action = trapKeyAction(trapMods(e))
+  if (action === 'paste') {
+    const gen = ++pasteGen
+    if (isElectron) e.preventDefault()
+    window.setTimeout(() => {
+      if (gen !== pasteGen) return
+      void readLocalClipboardText().then((text) => {
+        if (gen !== pasteGen) return
+        pasteGen += 1
+        pushInsertText(text)
+        resetSoftValue()
+      })
+    }, 0)
+    return
+  }
+  if (action === 'ignore') return
+  e.preventDefault()
+  pushKey(e, 'keyDown')
+}
+
+function onTrapKeyUp(e: KeyboardEvent) {
+  if (!sender) return
+  if (trapKeyAction(trapMods(e)) !== 'forward') return
+  e.preventDefault()
+  pushKey(e, 'keyUp')
+}
+
+function onTrapPaste(e: ClipboardEvent) {
+  pasteGen += 1
+  e.preventDefault()
+  pushInsertText(e.clipboardData?.getData('text/plain') ?? '')
+  resetSoftValue()
+}
+
+function onSoftFocus() {
+  setCollabKeys(true)
+}
+
+function onSoftBlur() {
+  setCollabKeys(false)
+  sender?.releaseAllKeys()
 }
 
 // 键盘（keydown→rawKeyDown、keypress→char，对齐浏览器原生事件流；macOS Cmd 翻译为远端 Ctrl）
@@ -741,21 +883,13 @@ function onOverlayKeyDown(e: KeyboardEvent) {
   if (composing || e.isComposing) return
   // Esc 转发给远端（常开协作方案 2026-11-28 拍板）：真浏览器语义，远端页面可收 Esc；
   // 本地键盘通过焦点自然归还（点聊天框即回本地），不再有「退出协作」逃逸口
-  const k = translateKeyEvent(e.key, e.code, e.keyCode, isMac)
-  const ev: BrowserInputEvent = { type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode }
-  const mods = modsOf(e)
-  if (mods) ev.modifiers = mods
-  sender.push(ev)
+  pushKey(e, 'keyDown')
 }
 
 function onOverlayKeyUp(e: KeyboardEvent) {
   if (!sender) return
   if (composing || e.isComposing) return
-  const k = translateKeyEvent(e.key, e.code, e.keyCode, isMac)
-  const ev: BrowserInputEvent = { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode }
-  const mods = modsOf(e)
-  if (mods) ev.modifiers = mods
-  sender.push(ev)
+  pushKey(e, 'keyUp')
 }
 
 function onOverlayKeyPress(e: KeyboardEvent) {
@@ -777,6 +911,11 @@ function onOverlayCompositionEnd(e: CompositionEvent) {
 }
 
 function onOverlayFocus() {
+  // 桌面焦点落到 overlay 时改交隐藏输入框，否则 Mac 仍然产不出字符
+  if (!isTouchDevice && softInputRef.value) {
+    softInputRef.value.focus({ preventScroll: true })
+    return
+  }
   setCollabKeys(true)
 }
 
@@ -1101,17 +1240,27 @@ onBeforeUnmount(() => {
 }
 .soft-input {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
+  left: 0;
+  top: 0;
+  width: 2px;
+  height: 16px;
+  margin: 0;
   border: none;
   padding: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
   background: transparent;
   color: transparent;
   caret-color: transparent;
-  z-index: 2;
+  z-index: 3;
+  pointer-events: none;
+}
+.soft-input.touch-anchor {
+  left: auto;
+  top: auto;
+  right: 8px;
+  bottom: 8px;
 }
 .ghost-cursor {
   position: absolute;

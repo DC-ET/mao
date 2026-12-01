@@ -7,9 +7,11 @@ import {
   MOD_SHIFT,
   TouchSlotAllocator,
   buildModifiers,
+  insertTextEvents,
   mapCanvasToViewport,
   softBeforeInputEvents,
   translateKeyEvent,
+  trapKeyAction,
   type CanvasPoint,
 } from './browserLiveInput'
 import type { BrowserFrameMeta, BrowserInputEvent } from '@mao/contracts'
@@ -365,5 +367,39 @@ describe('softBeforeInputEvents（§16.2 软键盘映射，评审 P1-2 下沉纯
     expect(softBeforeInputEvents('insertCompositionText', '拼')).toEqual([])
     expect(softBeforeInputEvents('historyUndo', null)).toEqual([])
     expect(softBeforeInputEvents('deleteWordForward', null)).toEqual([])
+  })
+})
+
+describe('insertTextEvents / trapKeyAction（桌面文字与本机粘贴）', () => {
+  const plain = { composing: false, ctrl: false, alt: false, meta: false, shift: false }
+
+  it('insertText 按 1000 字切段，空串不转发', () => {
+    expect(insertTextEvents('')).toEqual([])
+    expect(insertTextEvents('hello')).toEqual([{ type: 'insertText', text: 'hello' }])
+    const long = 'a'.repeat(1001)
+    expect(insertTextEvents(long)).toEqual([
+      { type: 'insertText', text: 'a'.repeat(1000) },
+      { type: 'insertText', text: 'a' },
+    ])
+  })
+
+  it('普通字符和无修饰的退格 / 回车交给 beforeinput，组字中不转发', () => {
+    expect(trapKeyAction({ ...plain, key: 'a' })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'A', shift: true })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'Backspace' })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'Enter' })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'a', composing: true })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'Process' })).toBe('ignore')
+    expect(trapKeyAction({ ...plain, key: 'Dead' })).toBe('ignore')
+  })
+
+  it('Cmd/Ctrl+V 走本机粘贴；方向键、带修饰的回车 / 退格继续转发', () => {
+    expect(trapKeyAction({ ...plain, key: 'v', meta: true })).toBe('paste')
+    expect(trapKeyAction({ ...plain, key: 'V', ctrl: true, shift: true })).toBe('paste')
+    expect(trapKeyAction({ ...plain, key: 'v', ctrl: true, alt: true })).toBe('forward')
+    expect(trapKeyAction({ ...plain, key: 'ArrowLeft' })).toBe('forward')
+    expect(trapKeyAction({ ...plain, key: 'Enter', shift: true })).toBe('forward')
+    expect(trapKeyAction({ ...plain, key: 'Backspace', ctrl: true })).toBe('forward')
+    expect(trapKeyAction({ ...plain, key: 'Meta' })).toBe('forward')
   })
 })

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu, nativeImage, Tray, globalShortcut, Notification } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, shell, dialog, Menu, nativeImage, Tray, globalShortcut, Notification } = require('electron')
 const { join } = require('path')
 const { exec, spawn } = require('child_process')
 const fs = require('fs')
@@ -1219,6 +1219,10 @@ function applyAutoStart(enabled) {
     return { ok: false, error: `设置开机自启失败：${e?.message || ''}` }
   }
 }
+
+ipcMain.handle('clipboard-read-text', () => {
+  try { return clipboard.readText() } catch { return '' }
+})
 
 ipcMain.handle('local-copy-attachment', async (event, payload) => {
   // 落点由主进程推导（home + server host + sessionId），渲染层无法指定。

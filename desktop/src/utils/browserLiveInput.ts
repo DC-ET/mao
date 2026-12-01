@@ -114,6 +114,47 @@ function softKeyPair(key: string, code: string, vk: number): BrowserInputEvent[]
   ]
 }
 
+/** 契约 insertText 单条上限。更长的粘贴按这个长度切开，避免整批被后端丢掉。 */
+export const INSERT_TEXT_LIMIT = 1000
+
+/** 整段文本 → insertText 事件。空串不转发；超长按上限切段。 */
+export function insertTextEvents(text: string): BrowserInputEvent[] {
+  if (!text) return []
+  const out: BrowserInputEvent[] = []
+  for (let i = 0; i < text.length; i += INSERT_TEXT_LIMIT) {
+    out.push({ type: 'insertText', text: text.slice(i, i + INSERT_TEXT_LIMIT) })
+  }
+  return out
+}
+
+export interface TrapKeyInput {
+  key: string
+  composing: boolean
+  ctrl: boolean
+  alt: boolean
+  meta: boolean
+  shift: boolean
+}
+
+/**
+ * 隐藏输入框上的 keydown/keyup 怎么处理：
+ * - ignore：交给 beforeinput / 输入法（普通字符、无修饰的 Backspace / Enter、组字中）
+ * - paste：本机剪贴板整段送出，不再转发成远端 Ctrl+V（远端剪贴板是空的）
+ * - forward：方向键、快捷键等 beforeinput 不会产生的键，走 rawKeyDown / keyUp
+ */
+export type TrapKeyAction = 'ignore' | 'forward' | 'paste'
+
+export function trapKeyAction(input: TrapKeyInput): TrapKeyAction {
+  if (input.composing) return 'ignore'
+  if (input.key === 'Process' || input.key === 'Unidentified' || input.key === 'Dead') return 'ignore'
+  if ((input.ctrl || input.meta) && !input.alt && input.key.toLowerCase() === 'v') return 'paste'
+  if (input.key.length === 1 && !input.ctrl && !input.meta) return 'ignore'
+  if (!input.ctrl && !input.meta && !input.alt && !input.shift && (input.key === 'Backspace' || input.key === 'Enter')) {
+    return 'ignore'
+  }
+  return 'forward'
+}
+
 export interface CanvasPoint { x: number; y: number }
 
 /**
