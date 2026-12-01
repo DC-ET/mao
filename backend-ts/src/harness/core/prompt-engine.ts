@@ -482,6 +482,7 @@ export class PromptEngine {
       text += `- Shell：${formatValue(context.shellPath)}\n`;
       text += `- 操作系统版本：${formatValue(context.osVersion)}\n`;
       text += this.executionEnvironmentHint(context, effectiveWorkspace);
+      text += this.localShellHostHint(context);
       sections.push({ key: 'environment', label: '工作环境', text });
     }
     const currentDateText = this.currentDateHint(context, !embedPageAgent);
@@ -761,6 +762,18 @@ export class PromptEngine {
     return sb.trim();
   }
 
+  /**
+   * LOCAL 的 shell 工具不使用用户默认登录壳。宿主由平台决定，与 desktop/electron/localShell.cjs 一致。
+   * 平台未知时零输出。
+   */
+  private localShellHostHint(context: AgentExecutionContext): string {
+    if (context.executionMode?.toUpperCase() !== 'LOCAL') return '';
+    const host = localShellHost(context.platform);
+    if (host == null) return '';
+    return `- 命令宿主：\`${host}\`\n`
+      + '上方 Shell 字段是用户默认登录壳。命令在这一宿主里执行。\n\n';
+  }
+
   private executionEnvironmentHint(context: AgentExecutionContext, effectiveWorkspace: string): string {
     if (context.executionMode?.toUpperCase() === 'LOCAL') {
       return `当前会话处于 LOCAL 本地模式。你调用的 shell、文件读取、文件写入和文件搜索等工具会委托给用户桌面客户端执行，`
@@ -974,6 +987,14 @@ function formatBoolean(value: boolean | null | undefined): string {
 
 function formatValue(value: string | null | undefined): string {
   return hasText(value) ? value! : '未知';
+}
+
+/** 与 desktop/electron/localShell.cjs 的 resolveShellProtocol 保持一致。只认会话上的 darwin|linux|win32。 */
+function localShellHost(platform: string | null | undefined): string | null {
+  const normalized = (platform ?? '').trim().toLowerCase();
+  if (normalized === 'win32') return 'powershell.exe -NoProfile -NonInteractive';
+  if (normalized === 'darwin' || normalized === 'linux') return 'bash --norc --noprofile';
+  return null;
 }
 
 /** 工作集标题里的失败原因：压成单行并截断，避免连接错误正文膨胀系统提示。 */
