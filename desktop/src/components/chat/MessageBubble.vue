@@ -3,7 +3,7 @@
     :id="messageDomId"
     ref="rootEl"
     :class="['message-bubble', role, { 'tool-only': isToolOnly, 'message-locate-flash': flashing }]"
-    @click="onCitationSupClick"
+    @click="onMessageClick"
   >
     <div class="message-content">
       <div v-if="showTime" class="message-time-top">
@@ -312,6 +312,7 @@ import {
 
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, inject, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Document, CopyDocument, Edit, Check, Close, Plus, Link } from '@element-plus/icons-vue'
 import MarkdownContent from '../common/MarkdownContent.vue'
@@ -335,6 +336,8 @@ import { formatDateTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { useSessionStore } from '../../stores/session'
+import { useCenterTabs } from '../../composables/useCenterTabs'
+import { resolveChatLinkTarget } from '../../utils/chat-links'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
 import { subscribeReplyQuoteSelection } from '../../composables/replyQuoteSelectionBus'
 import {
@@ -601,6 +604,61 @@ function citationDomain(c: Citation): string {
 /** 外跳系统浏览器：安卓 Capacitor 壳的 WebView 不支持多窗口，裸 window.open 点击无响应 */
 function openCitation(c: Citation): void {
   void openExternalUrl(c.url)
+}
+
+/**
+ * 聊天正文站内链接（2026-12-01 白屏反馈）：
+ * - 外链由 utils/externalLink 的 document 捕获换取系统浏览器（这里只兜底极端时序）；
+ * - 相对/站内路径按消息所属会话的工作区解析，交给中心区文件预览；
+ * - 解析不到一律阻止整页导航，绝不让 WebView 落到不存在的 SPA 路由上。
+ */
+const router = useRouter()
+const { openFileTab } = useCenterTabs(computed(() => sessionStore.activeSessionId))
+const messageWorkspace = computed(() =>
+  (props.sessionId ? sessionStore.getSessionEntity(props.sessionId)?.workspace : undefined)
+  || sessionStore.activeSession?.workspace
+  || '',
+)
+
+function isKnownAppRoute(path: string): boolean {
+  const resolved = router.resolve(path)
+  return resolved.matched.length > 0 && resolved.matched[0]?.name !== 'NotFound'
+}
+
+function handleContentLinkClick(event: MouseEvent): boolean {
+  const anchor = (event.target as HTMLElement | null)?.closest('a') as HTMLAnchorElement | null
+  if (!anchor) return false
+  const href = anchor.getAttribute('href')
+  if (href == null) return false
+
+  const target = resolveChatLinkTarget(href, messageWorkspace.value || undefined, isKnownAppRoute)
+  if (target.kind === 'anchor') return false
+  event.preventDefault()
+
+  if (target.kind === 'external') {
+    void openExternalUrl(anchor.href || href)
+    return true
+  }
+  if (target.kind === 'route') {
+    void router.push(target.href)
+    return true
+  }
+  if (target.kind === 'file') {
+    if (!sessionStore.activeSessionId) {
+      ElMessage.warning('无法打开该链接：当前没有活动会话')
+      return true
+    }
+    const title = target.path.split(/[/\\]/).pop() || target.path
+    openFileTab(target.path, title, messageWorkspace.value || undefined)
+    return true
+  }
+  ElMessage.warning('无法打开该链接：文件不在当前会话工作区')
+  return true
+}
+
+function onMessageClick(event: MouseEvent): void {
+  if (handleContentLinkClick(event)) return
+  onCitationSupClick(event)
 }
 
 /** 上标点击（事件委托）：滚动到本消息来源区对应条目并高亮，与消息定位闪烁同范式 */

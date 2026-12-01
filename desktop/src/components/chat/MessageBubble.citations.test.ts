@@ -103,7 +103,12 @@ describe('MessageBubble citation source area (template structure)', () => {
   it('消息根节点挂上标点击委托', () => {
     const root = findElements(ast, (el) => el.tag === 'div' && hasClass(el, 'message-bubble'))
     expect(root).toHaveLength(1)
-    expect(onExp(root[0], 'click')).toBe('onCitationSupClick')
+    // 根节点统一走 onMessageClick：先处理正文链接，再委托给上标点击
+    expect(onExp(root[0], 'click')).toBe('onMessageClick')
+    const start = source.indexOf('function onMessageClick')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const body = source.slice(start, source.indexOf('\n}', start))
+    expect(body).toContain('onCitationSupClick(event)')
   })
 
   it('复制消息时一并剥掉引用标记（剪贴板不该出现 [^n^]）', () => {

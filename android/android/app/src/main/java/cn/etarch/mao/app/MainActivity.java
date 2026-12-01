@@ -21,6 +21,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.appcompat.app.ActionBar;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
@@ -177,6 +178,7 @@ public class MainActivity extends BridgeActivity {
         hideActionBar();
         configureSystemBars();
         configureWebView();
+        configureBackNavigation();
         firstStartAt = System.currentTimeMillis();
         if (ServerConfigStore.getEffectiveBaseUrl(this) == null) {
             // 首启未配置服务器：不挂加载遮罩，强制进入原生设置页（未填写返回即退出 App）
@@ -203,6 +205,27 @@ public class MainActivity extends BridgeActivity {
                 finishAndRemoveTask();
             }
         }
+    }
+
+    /**
+     * 返回手势 / 返回键（2026-12-01 反馈）：
+     * - WebView 有历史（Vue Router pushState 也会进入历史）→ goBack，触发 popstate 由路由回退；
+     * - 已到根页面 → 退到后台而不是结束 Activity（singleTask 保活，重开无需重新冷启动）。
+     * 此前没有注册任何返回处理，系统返回走 Activity 默认行为：直接结束/退后台，
+     * 用户感知为「返回即退出 App」，且坏 URL 页面无法靠返回离开。
+     */
+    private void configureBackNavigation() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return;
+                }
+                moveTaskToBack(true);
+            }
+        });
     }
 
     /** 回前台：延迟探测 WebView 响应性，无响应则自动 reload（WebView 卡死时无需用户退出重开）。 */
