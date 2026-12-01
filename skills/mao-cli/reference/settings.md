@@ -125,7 +125,7 @@ mao settings test smtp --smtp-host smtp.example.com --smtp-port 465 --smtp-secur
 2. **CORS**：直传受 bucket CORS 约束——AllowedOrigin 放行桌面/Web 域名（开发加 `http://localhost:*`），AllowedMethod `PUT`，AllowedHeader `content-type`；
 3. **最小权限**：建议用仅含 `{bucket}/uploads/*` PutObject/DeleteObject 权限的子账号/密钥（预签名只签 `uploads/` 前缀，key 用户不可指定）。
 
-从旧版升级：已配 `oss` 的实例语义不变，但 STS 子账号凭证不再使用——请确认 `oss.accessKeyId/Secret` 主 AK/SK 对 bucket 有 PutObject 权限（「测试连接」即可验证）；`oss.sts.*` 行标记已废弃、无需配置。
+从旧版升级：已配 `oss` 的实例语义不变，但 STS 子账号凭证不再使用——请确认 `oss.accessKeyId/Secret` 主 AK/SK 对 bucket 有 PutObject 权限（「测试连接」即可验证）。`oss.sts.*` 八行仍留在库里供回溯，管理后台与设置搜索不再展示。
 
 ## 浏览器回放归档（`browserReplay.archive.*`）
 

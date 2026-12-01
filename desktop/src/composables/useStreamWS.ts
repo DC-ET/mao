@@ -63,20 +63,35 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 /**
  * 连续重连失败次数：scheduleReconnect 每次调度 +1，任一次连接成功归零。
  * 阈值 3 对应退避前三次窗口（约 7 秒），短暂抖动不误报（D1）。
+ * 达到阈值只把横幅标红，重连循环不停止。
  */
 const consecutiveFailures = ref(0)
 /**
  * 服务端鉴权被拒：每次重连都会重读 token 自动重试，但大概率继续失败，
- * 即时升级终态最诚实（D1）。
+ * 即时把横幅标红（D1）。令牌刷新后下一次重连自动恢复。
  */
 const authRejected = ref(false)
 /**
- * 断线终态（D1）：连续失败 ≥3 次或鉴权被拒即升级；连接成功立即恢复 false。
- * 横幅据此在「自动重连中」与「重连失败，需要出手」两态间切换。
+ * 断线已持续失败（D1）：连续失败 ≥3 次或鉴权被拒。连接成功立即恢复 false。
+ * 只影响横幅颜色与文案，不停止自动重连。
  */
 const reconnectFailed = computed(() =>
   connected.value ? false : (authRejected.value || consecutiveFailures.value >= 3)
 )
+/**
+ * 握手看门狗：CONNECTING 或已 OPEN 但迟迟没有鉴权确认时，浏览器可能一直不触发
+ * onopen/onclose。不切断的话 connectPromise 永久挂起，后台重连和唤醒都进不去。
+ */
+const HANDSHAKE_TIMEOUT_MS = 15_000
+const HANDSHAKE_GIVE_UP_MS = 3_000
+let handshakeTimer: ReturnType<typeof setTimeout> | null = null
+let handshakeGiveUpTimer: ReturnType<typeof setTimeout> | null = null
+/** 网络恢复 / 回到前台的立即重连防抖，避免 online 与 visibility 连着各打一枪 */
+const WAKE_RECONNECT_DEBOUNCE_MS = 1_000
+let lastWakeAt = 0
+let wakeRecoveryRegistered = false
+/** 每次 useStreamWS() 刷新，使监听始终打到当前实例的重连函数 */
+let wakeKick: (() => void) | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let lastServerMessageAt = 0
 const SERVER_SILENCE_TIMEOUT_MS = 30_000
@@ -93,6 +108,29 @@ const AUTH_CLOSE_REASONS = new Set([
 
 function isAuthRejection(event: CloseEvent): boolean {
   return event?.code === 1003 && AUTH_CLOSE_REASONS.has(event.reason)
+}
+
+function clearHandshakeTimers() {
+  if (handshakeTimer) {
+    clearTimeout(handshakeTimer)
+    handshakeTimer = null
+  }
+  if (handshakeGiveUpTimer) {
+    clearTimeout(handshakeGiveUpTimer)
+    handshakeGiveUpTimer = null
+  }
+}
+
+function ensureWakeRecovery() {
+  if (wakeRecoveryRegistered) return
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+  wakeRecoveryRegistered = true
+  const run = () => { wakeKick?.() }
+  window.addEventListener('online', run)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') run()
+  })
 }
 let intentionalClose = false
 let connectPromise: Promise<void> | null = null
@@ -366,6 +404,63 @@ export function useStreamWS() {
     })
   }
 
+  /**
+   * 当前这只 socket 仍挂着且尚未鉴权成功时，拆掉它并排下一次重连。
+   * onclose 已经排过重连时，scheduleReconnect 因定时器还在而直接返回。
+   */
+  function forceDropSocket(dying: WebSocket, reason: string) {
+    if (ws !== dying) return
+    ws = null
+    connected.value = false
+    stopHeartbeat()
+    clearHandshakeTimers()
+    sessionStore.clearAllLlmRetry()
+    if (connectPromise && pendingSettle?.socket === dying) {
+      connectPromise = null
+      const settle = pendingSettle
+      pendingSettle = null
+      settle.reject(new Error(reason))
+    }
+    scheduleReconnect()
+  }
+
+  /** 握手超过 15s 仍未鉴权：先 close，3s 内等不到 onclose 就强制丢掉重连。 */
+  function armHandshakeTimeout(socket: WebSocket) {
+    clearHandshakeTimers()
+    handshakeTimer = setTimeout(() => {
+      handshakeTimer = null
+      if (socket !== ws || connected.value) return
+      // 先挂兜底再 close：同步 onclose 会清掉兜底；close 被吞则兜底强制重连
+      handshakeGiveUpTimer = setTimeout(() => {
+        handshakeGiveUpTimer = null
+        forceDropSocket(socket, 'WebSocket handshake timeout')
+      }, HANDSHAKE_GIVE_UP_MS)
+      try { socket.close() } catch { /* 半开连接上 close 可能抛 */ }
+    }, HANDSHAKE_TIMEOUT_MS)
+  }
+
+  /**
+   * 丢掉尚未鉴权成功的当前 socket，让随后的 connect() 能新建连接。
+   * 先把 ws 置空，迟到 onclose 走早退，不会再排一次退避。
+   */
+  function abortInFlightSocket() {
+    const dying = ws
+    if (!dying) return
+    if (dying.readyState === WebSocket.OPEN && connected.value) return
+    ws = null
+    connected.value = false
+    stopHeartbeat()
+    clearHandshakeTimers()
+    sessionStore.clearAllLlmRetry()
+    try { dying.close() } catch { /* ignore */ }
+    if (connectPromise && pendingSettle?.socket === dying) {
+      connectPromise = null
+      const settle = pendingSettle
+      pendingSettle = null
+      settle.reject(new Error('WebSocket connection aborted'))
+    }
+  }
+
   function connect(): Promise<void> {
     // 只有「握手 + 服务端鉴权确认」都完成才算已连接：仅 OPEN 但尚未收到 connected 帧时，
     // 业务帧会被服务端按未认证连接关闭，且此时 connectPromise 仍在途，必须继续等它。
@@ -388,6 +483,7 @@ export function useStreamWS() {
     socket.binaryType = 'arraybuffer'
     ws = socket
     intentionalClose = false
+    armHandshakeTimeout(socket)
 
     // 设备身份（仅 Electron）：IPC 异步取，拿到后发首帧。
     // 浏览器没有设备身份，auth 帧同步发出、不带 device。
@@ -488,6 +584,7 @@ export function useStreamWS() {
           }
           return
         }
+        clearHandshakeTimers()
         connected.value = false
         stopHeartbeat()
         // 断线后内存中的瞬时 LLM 重试状态已不可信，全部清理避免重连后残留过期提示
@@ -522,6 +619,8 @@ export function useStreamWS() {
 
   function disconnect() {
     intentionalClose = true
+    clearHandshakeTimers()
+    lastWakeAt = 0
     stopHeartbeat()
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
@@ -574,6 +673,7 @@ export function useStreamWS() {
     // 能力协商（技术方案 2026-11-06 §4.1）：审批是否等回声放行只看本次连接。
     // 旧后端不带 approvalRelay → false → 投票后立即本地放行，不会等一个永远不来的回声。
     setApprovalRelaySupported(data?.approvalRelay === true)
+    clearHandshakeTimers()
     connected.value = true
     everConnected.value = true
     // 任一次连接成功：失败计数与鉴权拒绝态归零，断线终态立即恢复自动重连文案（D1）
@@ -663,10 +763,12 @@ export function useStreamWS() {
   }
 
   /**
-   * 手动重试（断线终态横幅「立即重试」）：先归零失败计数与退避再连，
-   * 避免旧退避（最长 30s）拖住这次重试。
+   * 立刻重连：清掉退避、丢掉卡住的握手，再新建连接。
+   * 网络恢复和回到前台走这里，不再等最长 30s 的退避，也不依赖用户点按钮。
+   * 主动断开（登出）后 intentionalClose 为真，唤醒不得把连接拉回来。
    */
   function manualReconnect() {
+    if (intentionalClose) return
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -674,8 +776,19 @@ export function useStreamWS() {
     reconnectDelay.value = 1000
     consecutiveFailures.value = 0
     authRejected.value = false
+    abortInFlightSocket()
     void connect().catch(() => {})
   }
+
+  wakeKick = () => {
+    if (intentionalClose || !getToken()) return
+    if (connected.value && ws?.readyState === WebSocket.OPEN) return
+    const now = Date.now()
+    if (lastWakeAt !== 0 && now - lastWakeAt < WAKE_RECONNECT_DEBOUNCE_MS) return
+    lastWakeAt = now
+    manualReconnect()
+  }
+  ensureWakeRecovery()
 
   function stopHeartbeat() {
     if (heartbeatTimer) {

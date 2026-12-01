@@ -265,7 +265,7 @@ import { useAuthStore } from '../../stores/auth'
 import IntegrationConfigPanel from './components/IntegrationConfigPanel.vue'
 import SettingsSearchBox from './components/SettingsSearchBox.vue'
 import { INTEGRATION_GROUP_CATALOG } from './integrationFieldCatalog'
-import { buildSettingsLocatorFields, settingFieldId, type SearchHit } from './settingsLocator'
+import { buildSettingsLocatorFields, isRetiredSettingKey, settingFieldId, type SearchHit } from './settingsLocator'
 import { PANEL_LOCATOR_FIELDS, SECTION_KEYWORDS } from './settingsSearchCatalog'
 import CompanySsoConfigPanel from './components/CompanySsoConfigPanel.vue'
 import EcpConfigPanel from './components/EcpConfigPanel.vue'
@@ -342,7 +342,8 @@ const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' |
       { kind: 'integration', name: 'ldap' },
       { kind: 'integration', name: 'feishu' },
       { kind: 'integration', name: 'dingtalk' },
-      // 集成配置分类：既有 key 均走 IntegrationConfigPanel / 专属面板，此处只渲染 embed.agentId（浮窗助手）
+      // 集成配置分类：既有 key 均走 IntegrationConfigPanel / 专属面板，此处只渲染 embed.agentId（浮窗助手）。
+      // oss.sts.* 由 isRetiredSettingKey 整组排除，不再以只读废弃行占满这张卡片。
       { kind: 'category', name: '集成配置' },
     ],
   },
@@ -439,6 +440,11 @@ const SPECIAL_KEYS = new Set([
   ...INTEGRATION_KEYS, COMPANY_SSO_KEY, ECP_CONFIG_KEY, CONTAINER_INHERIT_KEY, CONTAINER_EXTRA_HOSTS_KEY,
   CONTAINER_AUTO_UPGRADE_KEY, ADMIN_MENU_HIDDEN_KEY, BROWSER_DEPS_STATUS_KEY,
 ])
+
+/** 不进通用分类卡片：专属面板已覆盖，或整行已从设置页撤下（如废弃的 oss.sts.*）。 */
+function excludedFromCategoryCard(key: string): boolean {
+  return SPECIAL_KEYS.has(key) || isRetiredSettingKey(key)
+}
 const containerInheritRow = computed(() => settings.value.find((item) => item.settingKey === CONTAINER_INHERIT_KEY))
 const containerExtraHostsRow = computed(() => settings.value.find((item) => item.settingKey === CONTAINER_EXTRA_HOSTS_KEY))
 const agents = ref<any[]>([])
@@ -485,7 +491,7 @@ function toNumberOrNull(raw: string | undefined): number | undefined {
 // secret 字段仍统一置空，空串在保存时语义为「不修改」。
 function syncPlainModel() {
   for (const row of settings.value) {
-    if (SPECIAL_KEYS.has(row.settingKey)) continue
+    if (excludedFromCategoryCard(row.settingKey)) continue
     plainModel[row.settingKey] = row.isSecret === 1 ? '' : (row.value ?? '')
   }
   // 待清除标记是绑在刷新前那批值上的，同步后必须一起丢弃，否则下次保存会误清空 secret
@@ -694,7 +700,7 @@ const categories = computed(() => {
   const list: string[] = []
   for (const item of settings.value) {
     const category = item.category || '未分类'
-    if (SPECIAL_KEYS.has(item.settingKey)) continue
+    if (excludedFromCategoryCard(item.settingKey)) continue
     if (!seen.has(category)) {
       seen.add(category)
       list.push(category)
@@ -706,7 +712,7 @@ const categories = computed(() => {
 const settingsByCategory = computed(() => {
   const map: Record<string, any[]> = {}
   for (const item of settings.value) {
-    if (SPECIAL_KEYS.has(item.settingKey)) continue
+    if (excludedFromCategoryCard(item.settingKey)) continue
     const category = item.category || '未分类'
     if (!map[category]) map[category] = []
     map[category].push(item)
@@ -948,7 +954,7 @@ function modelLabel(model: any) {
 function hasUnsavedEdits(): boolean {
   if (pendingClearKeys.value.size > 0) return true
   for (const row of settings.value) {
-    if (SPECIAL_KEYS.has(row.settingKey)) continue
+    if (excludedFromCategoryCard(row.settingKey)) continue
     const current = plainModel[row.settingKey] ?? ''
     const baseline = row.isSecret === 1 ? '' : (row.value ?? '')
     if (current !== baseline) return true

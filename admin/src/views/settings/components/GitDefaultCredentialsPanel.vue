@@ -200,6 +200,18 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.group-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--mao-ink);
+}
+
 .config-tip {
   margin-bottom: 8px;
 }

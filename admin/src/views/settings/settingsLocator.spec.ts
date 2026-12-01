@@ -4,6 +4,7 @@ import { PANEL_LOCATOR_FIELDS } from './settingsSearchCatalog'
 import {
   buildSettingsLocatorFields,
   highlightSegments,
+  isRetiredSettingKey,
   searchSettings,
   type LocatorSection,
 } from './settingsLocator'
@@ -124,6 +125,25 @@ describe('searchSettings', () => {
     const { hits, total } = searchSettings(indexed, sections, '默认', 2)
     expect(hits).toHaveLength(2)
     expect(total).toBeGreaterThan(2)
+  })
+
+  it('废弃的 oss.sts.* 不进搜索索引，同分类的有效项仍在', () => {
+    const indexedWithRetired = buildSettingsLocatorFields({
+      rows: [
+        { settingKey: 'oss.sts.regionId', category: '集成配置', description: '已废弃（STS 直传改为预签名直传，无需配置）：OSS STS Region ID' },
+        { settingKey: 'oss.sts.accessKeySecret', category: '集成配置', description: '已废弃（STS 直传改为预签名直传，无需配置）：OSS STS AccessKey Secret' },
+        { settingKey: 'embed.agentId', category: '集成配置', description: '管理后台浮窗助手使用的 Agent ID（留空回落系统默认 Agent）' },
+        { settingKey: 'oss.region', category: '集成配置', description: '阿里云 OSS Region' },
+      ],
+      integrationGroups: [],
+      panelFields: [],
+      coveredKeys: new Set(['oss.region']),
+    })
+    const keys = indexedWithRetired.map((field) => field.key)
+    expect(keys).toContain('embed.agentId')
+    expect(keys.some((key) => key?.startsWith('oss.sts.'))).toBe(false)
+    expect(isRetiredSettingKey('oss.sts.roleArn')).toBe(true)
+    expect(isRetiredSettingKey('oss.region')).toBe(false)
   })
 })
 

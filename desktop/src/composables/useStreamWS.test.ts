@@ -82,6 +82,29 @@ class FakeWebSocket {
 // 测试跑在 node 环境，用一个最小 EventTarget 替身顶上。
 class WindowEventTarget extends EventTarget {}
 const windowStub = new WindowEventTarget()
+// jsdom 下导入 element-plus 会读 window.navigator.userAgent；替身窗口补一个，避免套件在导入期崩溃。
+Object.defineProperty(windowStub, 'navigator', { value: { userAgent: 'vitest' } })
+const documentStub = new WindowEventTarget() as WindowEventTarget & { visibilityState: string }
+documentStub.visibilityState = 'hidden'
+
+/** 让 ensureWakeRecovery 绑到 documentStub，而不是环境里已经存在的 document。 */
+function installDocumentStub() {
+  if ((globalThis as { document?: unknown }).document === documentStub) return
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  if (desc && !desc.configurable) {
+    if (desc.writable) {
+      ;(globalThis as { document: unknown }).document = documentStub
+      return
+    }
+    desc.set?.call(globalThis, documentStub)
+    return
+  }
+  Object.defineProperty(globalThis, 'document', {
+    value: documentStub,
+    writable: true,
+    configurable: true,
+  })
+}
 Object.defineProperty(globalThis, 'window', {
   value: windowStub, writable: true, configurable: true,
 })
@@ -96,6 +119,12 @@ type ChatMessageLike = { id: string; role: 'user' | 'assistant' | 'system'; cont
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.useFakeTimers()
+  // document 必须在 useStreamWS 导入之后再挂上：导入期的 element-plus 见到 document
+  // 就会去读 navigator.userAgent，node 环境没有 navigator。
+  // 已有 document（例如 jsdom）也要换成 stub。ensureWakeRecovery 只注册一次，
+  // 绑到真实 document 上之后，用例往 documentStub 派发 visibilitychange 不会被收到。
+  installDocumentStub()
+  documentStub.visibilityState = 'hidden'
   useStreamWS().disconnect()
   sockets.length = 0
 })
@@ -169,6 +198,94 @@ describe('useStreamWS reconnect', () => {
     sockets[1].open()
     await expect(connect()).resolves.toBeUndefined()
     expect(connected.value).toBe(true)
+  })
+
+  it('握手一直不打开时，15s 后主动断开并继续重连', async () => {
+    const { connect } = useStreamWS()
+    const pending = connect()
+    const settled = pending.then(() => 'ok', (err: Error) => err)
+    expect(sockets).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(sockets).toHaveLength(1)
+    const err = await settled
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/closed/)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(2)
+  })
+
+  it('握手 close 被吞掉时，3s 兜底强制重连，不把 connect Promise 挂死', async () => {
+    const { connect } = useStreamWS()
+    const pending = connect()
+    const settled = pending.then(() => 'ok', (err: Error) => err)
+    sockets[0].close = () => {}
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(sockets).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    const err = await settled
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/handshake timeout/)
+
+    // 退避可能被前序用例抬高，封顶 30s；只要在这一档内另开连接即可
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sockets.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('退避未到时收到 online，立刻重连，不必等满 30s', async () => {
+    const { connect, connected, reconnectFailed } = useStreamWS()
+    const first = connect()
+    sockets[0].open()
+    await first
+
+    sockets[0].close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    sockets[1].close()
+    await vi.advanceTimersByTimeAsync(2_000)
+    sockets[2].close()
+    expect(reconnectFailed.value).toBe(true)
+    expect(sockets).toHaveLength(3)
+
+    windowStub.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(4)
+    sockets[3].open()
+    await expect(connect()).resolves.toBeUndefined()
+    expect(connected.value).toBe(true)
+    expect(reconnectFailed.value).toBe(false)
+  })
+
+  it('回到前台时若仍未连上，立刻重连', async () => {
+    const { connect, connected } = useStreamWS()
+    const first = connect()
+    sockets[0].open()
+    await first
+    sockets[0].close()
+    expect(sockets).toHaveLength(1)
+
+    documentStub.visibilityState = 'visible'
+    documentStub.dispatchEvent(new Event('visibilitychange'))
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    await expect(connect()).resolves.toBeUndefined()
+    expect(connected.value).toBe(true)
+  })
+
+  it('已经连上或主动断开时，online 不再另开连接', async () => {
+    const { connect, connected, disconnect } = useStreamWS()
+    const first = connect()
+    sockets[0].open()
+    await first
+
+    windowStub.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(1)
+    expect(connected.value).toBe(true)
+
+    disconnect()
+    windowStub.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(1)
+    expect(connected.value).toBe(false)
   })
 })
 

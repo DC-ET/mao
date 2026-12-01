@@ -119,4 +119,17 @@ describe('内部状态键不得漏进通用分类卡片', () => {
       expect(keys, `${key} 应从 SPECIAL_KEYS 消失？它有自己的专属面板，排除是有意的`).toContain(key)
     }
   })
+
+  it('废弃的 oss.sts.* 经 excludedFromCategoryCard 离开分类卡片（否则「集成配置」整页都是只读废弃行）', () => {
+    expect(view).toContain('isRetiredSettingKey')
+    expect(view).toContain('function excludedFromCategoryCard(key: string): boolean')
+    const categoriesStart = view.indexOf('const categories = computed')
+    const byCategoryStart = view.indexOf('const settingsByCategory = computed')
+    const tocStart = view.indexOf('const tocGroups = computed')
+    expect(categoriesStart).toBeGreaterThanOrEqual(0)
+    expect(byCategoryStart).toBeGreaterThan(categoriesStart)
+    expect(tocStart).toBeGreaterThan(byCategoryStart)
+    expect(view.slice(categoriesStart, byCategoryStart)).toContain('excludedFromCategoryCard')
+    expect(view.slice(byCategoryStart, tocStart)).toContain('excludedFromCategoryCard')
+  })
 })
