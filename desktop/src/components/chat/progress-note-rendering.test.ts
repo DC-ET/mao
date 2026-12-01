@@ -14,7 +14,7 @@ describe('执行进展播报渲染接线', () => {
   it('实时播报作为合成 segment 插入时间线，不再固定渲染在气泡底部', () => {
     expect(bubble).toContain("v-else-if=\"seg.type === 'progress-note'\"")
     expect(bubble).toContain('insertProgressNoteAtRound(result, note)')
-    expect(bubble).toContain('getLiveProgressNoteHostId')
+    expect(bubble).toContain('getLiveProgressNote(props.sessionId, props.message.id)')
     expect(bubble).toContain('hasTextAtOrAfterRound')
     expect(bubble).not.toContain('v-if="liveProgressNote"')
   })
@@ -26,6 +26,14 @@ describe('执行进展播报渲染接线', () => {
 
   it('round_start 把轮次写入 store，供实时 segment 打标', () => {
     expect(streamWs).toMatch(/case 'round_start':[\s\S]*?sessionStore\.setLiveRound\(sessionId, Number\(data\.round\)\)/)
+  })
+
+  it('实时渲染显式要求 WS origin 驻留标记与固定宿主，不能用执行态或末条消息兜底', () => {
+    expect(bubble).toContain('if (!sessionStore.isProgressNoteLive(props.sessionId)) return null')
+    expect(bubble).toContain('getLiveProgressNote(props.sessionId, props.message.id)')
+    expect(bubble).not.toContain('getLiveProgressNoteHostId')
+    expect(bubble).not.toContain('|| props.isLast')
+    expect(bubble).not.toContain('!isAssistantRunning.value && !sessionStore.isProgressNoteLive')
   })
 
   it('历史播报清零段落默认外边距，并复用 assistant 正文字号与行高', () => {
