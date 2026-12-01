@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { BaseTool } from '../tool.js';
 import { asInt, asText, errorJson, parseObject, toJson } from '../json.js';
 import type { PathSandbox } from '../../safety/path-sandbox.js';
@@ -64,6 +65,14 @@ export function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** 会话工作区的绝对路径。空白视为没有工作区。 */
+function absoluteSessionWorkspace(workspace: string | null): string | null {
+  if (workspace == null) return null;
+  const trimmed = workspace.trim();
+  if (trimmed === '') return null;
+  return path.resolve(trimmed);
+}
+
 export class ShellSessionTool extends BaseTool {
   /** 注入 MAO_BASE_URL 的站点地址缓存（60s TTL，避免每条命令都查系统设置）。 */
   private siteBaseUrlCache: { value: string | null; at: number } | null = null;
@@ -102,6 +111,7 @@ export class ShellSessionTool extends BaseTool {
       + '完整输出始终写入 output_file。'
       + '命令默认在当前工作区根目录执行；传 workdir 时工具会自动 cd，无需在 command 里再写 cd。'
       + '工作区内的任务不要在 command 里 cd 到绝对路径，直接用相对路径即可。'
+      + '环境变量 MAO_SESSION_WORKSPACE 是当前会话工作区的绝对路径。命令的 workdir 和 shell 里的 cd 只改变当前目录，这个变量始终指向会话工作区；没有工作区时会 unset。'
       + '常驻会话里不要用 exit/exec 结束循环（会杀掉整个 bash）；应使用 break。'
       + '若进程已退出，await_async 会交付剩余输出并 completed=true，不要再续等。'
       + 'CLOUD 执行时，若当前用户有未过期的公司 SSO 换票凭证，环境变量 COMPANY_SSO_TOKEN 即该凭证，每条命令前刷新为最近一次换票的值。';
@@ -150,7 +160,7 @@ export class ShellSessionTool extends BaseTool {
       if (action.trim() === '') action = 'exec';
       switch (action) {
         case 'exec': return await this.handleExec(args, sessionId, userId, workspace);
-        case 'write_stdin': return await this.handleWriteStdin(args, sessionId, userId);
+        case 'write_stdin': return await this.handleWriteStdin(args, sessionId, userId, workspace);
         case 'await_async': return await this.handleAwaitAsync(args, sessionId);
         case 'close': return this.handleClose(args, sessionId);
         case 'list': return this.handleList(sessionId);
@@ -215,7 +225,7 @@ export class ShellSessionTool extends BaseTool {
     try {
       // 持久会话的用户环境不会自动更新，执行前按当前触发者刷新 Git/Home 环境。
       this.sessionManager.refreshUserEnvironment?.(session, userId, tokenMap, null, envVars);
-      await this.injectMaoToken(session, userId, conversationId);
+      await this.injectMaoToken(session, userId, conversationId, workspace);
       // 复用已有会话时 getOrCreate 不会改变 cwd，必须显式 cd
       if (workdirArg && workdir) {
         const cd = await this.executeWithMarker(session, 'cd ' + shellSingleQuote(workdir), WORKDIR_TIMEOUT_MS);
@@ -323,7 +333,9 @@ export class ShellSessionTool extends BaseTool {
     return payload;
   }
 
-  private async handleWriteStdin(args: Record<string, unknown>, conversationId: number | null, userId: number | null): Promise<string> {
+  private async handleWriteStdin(
+    args: Record<string, unknown>, conversationId: number | null, userId: number | null, workspace: string | null,
+  ): Promise<string> {
     const shellId = asText(args.session_id);
     const input = asText(args.input) ?? '';
     if (!shellId) return errorJson('write_stdin 必须提供 session_id');
@@ -367,7 +379,7 @@ export class ShellSessionTool extends BaseTool {
         session, userId, tokenMap, null, await this.sessionManager.resolveEnvVarsForSession(session, userId),
       );
       // 与 exec 一致：写命令前重新注入短效 MAO_TOKEN
-      await this.injectMaoToken(session, userId, conversationId);
+      await this.injectMaoToken(session, userId, conversationId, workspace);
       // 输入本身不带结束标记，必须额外回显 marker，否则只能空等到超时
       const marker = this.newMarker();
       this.writeCommand(session, input, marker, true, null);
@@ -497,8 +509,10 @@ export class ShellSessionTool extends BaseTool {
     return this.outputManager.readUntilMarker(session, marker, timeoutMs);
   }
 
-  /** 为 CLOUD shell 注入站点地址、会话 id 与短效 JWT，供 mao / mao-agent CLI 使用。必须在写入命令前完成，否则 export 会排到命令之后。 */
-  private async injectMaoToken(session: ShellSession, userId: number | null, conversationId: number | null): Promise<void> {
+  /** 为 CLOUD shell 注入站点地址、会话 id、工作区路径与短效 JWT，供 mao / mao-agent CLI 使用。必须在写入命令前完成，否则 export 会排到命令之后。 */
+  private async injectMaoToken(
+    session: ShellSession, userId: number | null, conversationId: number | null, workspace: string | null,
+  ): Promise<void> {
     await this.injectMaoBaseUrl(session);
     await this.injectBrowserLiveRecord(session);
     // 会话 ID：与交互终端同名（MAO_SESSION_ID），CLI 的 --session-id current 依赖它。
@@ -507,6 +521,13 @@ export class ShellSessionTool extends BaseTool {
       session.writeStdin('export MAO_SESSION_ID=' + conversationId + '\n');
     } else {
       session.writeStdin('unset MAO_SESSION_ID\n');
+    }
+    // 会话工作区绝对路径。workdir / cd 只改 cwd，这个变量始终指向会话工作区；没有工作区时清掉残留。
+    const sessionWorkspace = absoluteSessionWorkspace(workspace);
+    if (sessionWorkspace) {
+      session.writeStdin('export MAO_SESSION_WORKSPACE=' + shellSingleQuote(sessionWorkspace) + '\n');
+    } else {
+      session.writeStdin('unset MAO_SESSION_WORKSPACE\n');
     }
     if (userId == null) return;
     if (this.ecpInjector) {

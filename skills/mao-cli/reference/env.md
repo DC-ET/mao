@@ -4,6 +4,8 @@
 
 `mao env effective --session-id` 支持 `current`（读 `MAO_SESSION_ID`）。三层优先级：**工作区 > 用户 > 系统全局**。LOCAL 使用本机环境，不读这三层。
 
+Agent 执行 Shell（CLOUD 宿主机、容器、桌面 LOCAL、mao-agent 本地执行端）时，每条命令前还会写入 `MAO_SESSION_WORKSPACE`：当前会话工作区的绝对路径。命令的 `workdir` 和 shell 里的 `cd` 只改变当前目录，这个变量始终指向会话工作区。会话没有工作区时 `unset`。它属于 `MAO_` 保留前缀，三层变量不能覆盖。交互终端、脚本探针和 MCP 子进程不写入这个变量。
+
 桌面「设置 → 环境变量」维护用户层；右侧「任务」面板工作区区块维护工作区层（仅 CLOUD 且已有会话）。管理后台「系统设置 → 工具与终端 → Shell 环境变量」维护系统层与注入总开关。用户详情「环境变量」Tab 只读查看该用户的用户层与工作区层。
 
 ## 口径

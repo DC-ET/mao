@@ -269,7 +269,7 @@ web_search 工具支持 Tavily / TinyFish 双实现，在管理后台「系统�
 
 用户信息里的 `authSource` 标注账号来源：`LOCAL` / `LDAP` / `FEISHU` / `ECP` / `COMPANY_SSO`。
 
-云端 CLOUD shell 会为当前会话用户注入短效 `MAO_TOKEN`，供 `mao` CLI 免登录；若该用户经 ECP 飞书登录且票仍有效，同时注入 `ECP_TOKEN`（明文 ECP `sessionToken`）。若该用户通过公司 SSO 换过票且公司 token 未过期，同时注入 `COMPANY_SSO_TOKEN`（最近一次换票提交的 company-sso token，每条命令前刷新）。LOCAL 本机 shell 不注入这张票。
+云端 CLOUD shell 会为当前会话用户注入短效 `MAO_TOKEN`，供 `mao` CLI 免登录；若该用户经 ECP 飞书登录且票仍有效，同时注入 `ECP_TOKEN`（明文 ECP `sessionToken`）。若该用户通过公司 SSO 换过票且公司 token 未过期，同时注入 `COMPANY_SSO_TOKEN`（最近一次换票提交的 company-sso token，每条命令前刷新）。LOCAL 本机 shell 不注入这张票。CLOUD 与 LOCAL 的 Agent Shell 都会注入 `MAO_SESSION_WORKSPACE`（当前会话工作区的绝对路径，见 [env.md](env.md)）。
 
 ## API 前缀与文档
 

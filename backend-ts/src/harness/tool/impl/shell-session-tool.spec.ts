@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShellSessionTool } from './shell-session-tool.js';
 import { SecurityException } from '../../safety/path-sandbox.js';
@@ -295,6 +296,24 @@ describe('ShellSessionTool marker and environment handling', () => {
     await tool.execute(JSON.stringify({ command: 'echo hi' }), null, 7, '/tmp');
     expect(written()).toContain('unset MAO_SESSION_ID');
     expect(written()).not.toContain('export MAO_SESSION_ID');
+  });
+
+  it('injects MAO_SESSION_WORKSPACE as the absolute session workspace before the command', async () => {
+    const { tool, written } = harness({}, { getSiteBaseUrl: vi.fn(async () => null) });
+    const workspace = "/data/o'brien/my work";
+    await tool.execute(JSON.stringify({ command: 'echo "$MAO_SESSION_WORKSPACE"', workdir: '/data/elsewhere' }), 11, 7, workspace);
+    const out = written();
+    const exported = `export MAO_SESSION_WORKSPACE=${"'" + path.resolve(workspace).replace(/'/g, "'\\''") + "'"}`;
+    expect(out).toContain(exported);
+    expect(out).not.toContain('export MAO_SESSION_WORKSPACE=' + "'/data/elsewhere'");
+    expect(out.indexOf('export MAO_SESSION_WORKSPACE=')).toBeLessThan(out.indexOf('echo "$MAO_SESSION_WORKSPACE"'));
+  });
+
+  it('unsets MAO_SESSION_WORKSPACE when the session has no workspace', async () => {
+    const { tool, written } = harness({}, { getSiteBaseUrl: vi.fn(async () => null) });
+    await tool.execute(JSON.stringify({ command: 'echo hi' }), 11, 7, '   ');
+    expect(written()).toContain('unset MAO_SESSION_WORKSPACE');
+    expect(written()).not.toContain('export MAO_SESSION_WORKSPACE=');
   });
 
   it('injects MAO_BROWSER_LIVE_RECORD for host-mode sidecar recording', async () => {

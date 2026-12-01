@@ -589,7 +589,15 @@ function createLocalShellRuntime(options = {}) {
     return readUntilMarker(session, marker, timeoutMs)
   }
 
-  function injectToken(session) {
+  /** 会话工作区的绝对路径。空白视为没有工作区。 */
+  function absoluteWorkspace(workspace) {
+    if (typeof workspace !== 'string') return null
+    const trimmed = workspace.trim()
+    if (!trimmed) return null
+    return path.resolve(trimmed)
+  }
+
+  function injectToken(session, workspace) {
     try {
       refreshToken(session)
     } catch (e) {
@@ -601,6 +609,13 @@ function createLocalShellRuntime(options = {}) {
       session.writeStdin(protocol.envSet('MAO_SESSION_ID', String(conversationId)) + '\n')
     } else {
       session.writeStdin(protocol.envUnset('MAO_SESSION_ID') + '\n')
+    }
+    // 会话工作区绝对路径。workdir / cd 只改 cwd，这个变量始终指向会话工作区。
+    const sessionWorkspace = absoluteWorkspace(workspace)
+    if (sessionWorkspace) {
+      session.writeStdin(protocol.envSet('MAO_SESSION_WORKSPACE', sessionWorkspace) + '\n')
+    } else {
+      session.writeStdin(protocol.envUnset('MAO_SESSION_WORKSPACE') + '\n')
     }
   }
 
@@ -726,7 +741,7 @@ function createLocalShellRuntime(options = {}) {
           + `，请先用 action:'await_async' 收取结果：${session.sessionId}`,
       }
     }
-    injectToken(session)
+    injectToken(session, ctx.workspace)
     if (workdirArg && workdir) {
       // 与云端 handleExec 同口径：cd 结果必须判定——失败/超时都不得让命令静默落在旧目录里执行
       const cd = await executeWithMarker(session, protocol.chdir(workdir), WORKDIR_TIMEOUT_MS)
@@ -822,7 +837,7 @@ function createLocalShellRuntime(options = {}) {
       settleSession(session, answered, livePending.keepSession)
       return payload
     }
-    injectToken(session)
+    injectToken(session, ctx.workspace)
     // 输入本身不带结束标记，必须额外回显 marker，否则只能空等到超时
     const marker = newMarker()
     writeCommand(session, input, marker, true, false)
