@@ -29,7 +29,7 @@ export function hashLlmCallSystemPrompt(text: string): string {
 const LLM_CALL_LIGHT_COLUMNS = [
   'id', 'user_id', 'session_id', 'agent_id', 'model_id', 'model_name', 'provider', 'provider_model_id',
   'scene', 'stream', 'effort', 'protocol', 'prompt_tokens', 'completion_tokens', 'cached_tokens',
-  'cache_creation_tokens', 'total_tokens', 'cost_micros', 'success', 'error_message',
+  'cache_creation_tokens', 'total_tokens', 'request_bytes', 'cost_micros', 'success', 'error_message',
   'first_token_ms', 'duration_ms', 'retry_count', 'created_at',
 ].join(', ');
 
@@ -52,6 +52,8 @@ export interface LlmCallRow {
   /** 缓存写入 token 数（Anthropic cache_creation_input_tokens）；其他协议为 0。 */
   cacheCreationTokens?: number | null;
   totalTokens?: number | null;
+  /** 请求体估算字节数（与压缩体积触发同口径）。NULL = 未记录（历史行 / 图片生成）。 */
+  requestBytes?: number | null;
   /** 成本快照（成本单位×1e6 整数）；价格未配置的历史/新行为 NULL。 */
   costMicros?: number | null;
   success?: number | null;
@@ -196,6 +198,7 @@ export class LlmCallRepository {
       cachedTokens: row.cachedTokens ?? 0,
       cacheCreationTokens: row.cacheCreationTokens ?? 0,
       totalTokens: row.totalTokens ?? 0,
+      requestBytes: row.requestBytes ?? null,
       costMicros: row.costMicros ?? null,
       success: row.success ?? 0,
       errorMessage: row.errorMessage ?? null,

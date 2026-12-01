@@ -475,6 +475,7 @@ describe('LlmCallService 请求构成透传（技术方案 2026-10-25-run-trace-
         costMicros: 3200,
         systemPrompt: '你是运维助手',
         toolsJson: '["shell"]',
+        requestBytes: 4096,
       });
       await service.record({
         modelConfig: CONFIG,
@@ -488,8 +489,10 @@ describe('LlmCallService 请求构成透传（技术方案 2026-10-25-run-trace-
     const calls = repo.insert.mock.calls as Array<[Record<string, unknown>]>;
     expect(calls[0]![0].systemPrompt).toBe('你是运维助手');
     expect(calls[0]![0].toolsJson).toBe('["shell"]');
-    // 未采集（旧调用方 / 旁路未接）→ NULL，不伪造空串
+    expect(calls[0]![0].requestBytes).toBe(4096);
+    // 未采集（旧调用方 / 旁路未接）→ NULL，不伪造空串或 0
     expect(calls[1]![0].systemPrompt).toBeNull();
     expect(calls[1]![0].toolsJson).toBeNull();
+    expect(calls[1]![0].requestBytes).toBeNull();
   });
 });

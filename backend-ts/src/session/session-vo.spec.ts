@@ -9,6 +9,16 @@ describe('parseContextManifest', () => {
       estimatedWindowTokens: 256000,
     });
     expect(parseContextManifest(raw)?.sections[0]?.key).toBe('messages');
+    const withBytes = parseContextManifest(JSON.stringify({
+      sections: [{ key: 'messages', label: '会话消息', tokens: 1 }],
+      memoryIds: [],
+      estimatedWindowTokens: 100,
+      requestBytes: 4096,
+      payloadLimitBytes: 40 * 1024 * 1024,
+    }));
+    expect(withBytes?.requestBytes).toBe(4096);
+    expect(withBytes?.payloadLimitBytes).toBe(40 * 1024 * 1024);
+    expect(parseContextManifest(raw)?.requestBytes).toBeUndefined();
     expect(parseContextManifest('not-json')).toBeNull();
     expect(parseContextManifest(null)).toBeNull();
     expect(parseContextManifest('{"sections":"nope"}')).toBeNull();
@@ -53,6 +63,30 @@ describe('toAdminSessionVO', () => {
       new Map(),
     );
     expect(subagent.sessionType).toBe('SUBAGENT');
+  });
+
+  it('从上下文快照带出当前请求体，旧快照没有该字段时为 null', () => {
+    const withBytes = toAdminSessionVO({
+      userId: 1,
+      contextManifestJson: JSON.stringify({
+        sections: [{ key: 'messages', label: '会话消息', tokens: 1 }],
+        memoryIds: [],
+        estimatedWindowTokens: 100,
+        requestBytes: 1_572_864,
+      }),
+    }, new Map(), new Map(), new Map());
+    expect(withBytes.requestBytes).toBe(1_572_864);
+
+    const legacy = toAdminSessionVO({
+      userId: 1,
+      contextManifestJson: JSON.stringify({
+        sections: [{ key: 'messages', label: '会话消息', tokens: 1 }],
+        memoryIds: [],
+        estimatedWindowTokens: 100,
+      }),
+    }, new Map(), new Map(), new Map());
+    expect(legacy.requestBytes).toBeNull();
+    expect(toAdminSessionVO({ userId: 1 }, new Map(), new Map(), new Map()).requestBytes).toBeNull();
   });
 
   it('FAILED 会话透出失败原因，非失败态与坏快照均为 null', () => {

@@ -139,6 +139,9 @@
         <el-table-column label="出 Token" width="100" align="right">
           <template #default="{ row }">{{ formatNumber(row.completionTokens || 0) }}</template>
         </el-table-column>
+        <el-table-column label="请求体" width="110" align="right">
+          <template #default="{ row }">{{ formatRequestBytes(row.requestBytes) }}</template>
+        </el-table-column>
         <el-table-column label="成本" width="100" align="right" class-name="hide-on-mobile">
           <template #default="{ row }">{{ formatCostCell(row.costMicros) }}</template>
         </el-table-column>
@@ -187,6 +190,7 @@
           <div class="call-card-row"><span class="call-card-label">用户</span><span>{{ row.displayName || row.username || row.userId || '-' }}</span></div>
           <div class="call-card-row"><span class="call-card-label">模型</span><span>{{ row.modelName || '-' }}</span></div>
           <div class="call-card-row"><span class="call-card-label">Token</span><span>{{ formatNumber(row.promptTokens || 0) }} / {{ formatNumber(row.completionTokens || 0) }}</span></div>
+          <div class="call-card-row"><span class="call-card-label">请求体</span><span>{{ formatRequestBytes(row.requestBytes) }}</span></div>
           <div class="call-card-row"><span class="call-card-label">成本</span><span>{{ formatCostCell(row.costMicros) }}</span></div>
           <div class="call-card-row"><span class="call-card-label">缓存</span><span>{{ formatCacheHit(row) }}</span></div>
           <div class="call-card-row"><span class="call-card-label">缓存写</span><span>{{ formatCacheWriteCell(row.cacheCreationTokens) }}</span></div>
@@ -232,6 +236,7 @@
         <el-descriptions-item label="重试">{{ currentRecord.retryCount ?? 0 }}</el-descriptions-item>
         <el-descriptions-item label="入 Token">{{ formatNumber(currentRecord.promptTokens || 0) }}</el-descriptions-item>
         <el-descriptions-item label="出 Token">{{ formatNumber(currentRecord.completionTokens || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="请求体">{{ formatRequestBytes(currentRecord.requestBytes) }}</el-descriptions-item>
         <el-descriptions-item label="成本">{{ formatCostCell(currentRecord.costMicros) }}</el-descriptions-item>
         <el-descriptions-item label="缓存 Token">{{ formatCacheHit(currentRecord) }}</el-descriptions-item>
         <el-descriptions-item label="缓存写 Token">{{ formatCacheWriteCell(currentRecord.cacheCreationTokens) }}</el-descriptions-item>
@@ -258,6 +263,7 @@ import ResponsivePagination from '../../components/ResponsivePagination.vue'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import FilterPanel from '../../components/FilterPanel.vue'
 import { LLM_CALL_SCENE_OPTIONS, llmCallSceneLabel, llmCallProtocolLabel, formatMs, formatCost } from '../../utils/llmCallLabels'
+import { formatSize } from '../session/utils/file-format'
 import { formatThroughput, throughput } from '../../utils/throughput'
 import {
   ACTIVITY_RANGE_DEFAULT,
@@ -393,6 +399,11 @@ function formatNumber(value: number) {
 function formatCostCell(costMicros?: number | null): string {
   if (costMicros == null) return '-'
   return formatCost(costMicros / 1000000)
+}
+
+function formatRequestBytes(bytes: number | null | undefined): string {
+  if (bytes == null) return '-'
+  return formatSize(bytes)
 }
 
 function formatCacheHit(row: { cachedTokens?: number | null; promptTokens?: number | null }) {
@@ -531,7 +542,7 @@ async function doExportCsv() {
       rows.push(...records)
       pageNum += 1
     }
-    const header = ['时间', '用户', '场景', '模型', '输入 Token', '输出 Token', '成本', '耗时(ms)', '吞吐(tok/s)', '缓存 Token', '缓存写 Token', '状态', '错误信息', '会话 ID', 'Agent ID']
+    const header = ['时间', '用户', '场景', '模型', '输入 Token', '输出 Token', '请求体(字节)', '成本', '耗时(ms)', '吞吐(tok/s)', '缓存 Token', '缓存写 Token', '状态', '错误信息', '会话 ID', 'Agent ID']
     const lines = [header.map(csvCell).join(',')]
     for (const row of rows) {
       // 吞吐与表格列同源同公式：不可解码行（非流式）留空
@@ -544,6 +555,7 @@ async function doExportCsv() {
         row.modelName || row.providerModelId || '',
         row.promptTokens || 0,
         row.completionTokens || 0,
+        row.requestBytes == null ? '' : row.requestBytes,
         row.costMicros == null ? '' : (row.costMicros / 1000000).toFixed(6),
         row.durationMs ?? '',
         tps == null ? '' : tps.toFixed(1),

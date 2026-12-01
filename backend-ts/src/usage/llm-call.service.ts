@@ -51,6 +51,8 @@ export interface LlmCallRecordInput {
   systemPrompt?: string | null;
   /** 请求的工具名清单（JSON 字符串数组，request.tools 顺序）。null = 无工具 / 未采集。 */
   toolsJson?: string | null;
+  /** 请求体估算字节数。缺省 = 未测量（图片生成等旁路），落 NULL。 */
+  requestBytes?: number | null;
 }
 
 export interface LlmCallListItem extends LlmCallRow {
@@ -262,6 +264,7 @@ export class LlmCallService {
         cachedTokens: cached ?? 0,
         cacheCreationTokens: cacheCreation ?? 0,
         totalTokens: usage?.totalTokens ?? 0,
+        requestBytes: input.requestBytes ?? null,
         costMicros: costMicros ?? null,
         success: input.success ? 1 : 0,
         errorMessage: truncateError(input.errorMessage),

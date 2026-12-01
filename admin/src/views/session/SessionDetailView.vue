@@ -99,6 +99,7 @@
             </template>
           </el-descriptions-item>
           <el-descriptions-item label="上下文Token">{{ sessionInfo.contextTokens || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="请求体">{{ formatRequestBytes(sessionInfo.requestBytes) }}</el-descriptions-item>
           <el-descriptions-item label="摘要">{{ sessionInfo.summary || '-' }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatDateTime(sessionInfo.createdAt) }}</el-descriptions-item>
           <el-descriptions-item label="最后活动">{{ formatDateTime(sessionInfo.lastActivityAt || sessionInfo.updatedAt) }}</el-descriptions-item>
@@ -158,6 +159,7 @@ import { Refresh, Download, ArrowDown, ArrowLeft } from '@element-plus/icons-vue
 import { api } from '../../api'
 import { downloadBlob } from '../../utils/download'
 import { formatDateTime } from '../../utils/datetime'
+import { formatSize } from './utils/file-format'
 import { executionModeLabel, phaseLabel, sessionTypeTag } from '../../utils/labels'
 import { sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -168,6 +170,11 @@ import MessageGroup from './components/MessageGroup.vue'
 import WorkspaceFileDialog from './components/WorkspaceFileDialog.vue'
 import WorkspaceFilePreviewDialog from './components/WorkspaceFilePreviewDialog.vue'
 import { useWorkspaceFiles } from './composables/useWorkspaceFiles'
+
+function formatRequestBytes(bytes: number | null | undefined): string {
+  if (bytes == null) return '-'
+  return formatSize(bytes)
+}
 
 const route = useRoute()
 const router = useRouter()

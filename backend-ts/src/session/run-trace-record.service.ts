@@ -276,6 +276,7 @@ function toCallMeta(call: LlmCallRow): TraceCallMetaVO {
     durationMs: call.durationMs ?? 0,
     errorMessage: call.errorMessage ?? null,
     promptTokens: call.promptTokens ?? 0,
+    requestBytes: call.requestBytes ?? null,
     completionTokens: call.completionTokens ?? 0,
     cachedTokens: call.cachedTokens ?? 0,
     cacheCreationTokens: call.cacheCreationTokens ?? 0,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatResponse, ChatUsage, LlmAdapter, StreamCallback } from '../harness/llm/chat-request.js';
+import { RequestSizeEstimator } from '../harness/core/request-size.js';
 import { RecordingLlmAdapter, captureSystemPrompt, captureToolNames, SYSTEM_PROMPT_CAPTURE_MAX_CHARS } from './recording-llm-adapter.js';
 import type { LlmCallService } from './llm-call.service.js';
 import { LLM_CALL_SCENES, LlmCallContext } from './llm-call-context.js';
@@ -99,24 +100,26 @@ describe('请求构成采集（技术方案 2026-10-25-run-trace-content-and-pro
     return new RecordingLlmAdapter(delegate, { record } as unknown as LlmCallService);
   }
 
-  it('chat 把 system 消息全文与工具名清单透传给 record', async () => {
+  it('chat 把 system 消息全文、工具名清单和请求体字节数透传给 record', async () => {
     const record = vi.fn(async () => {});
     const adapter = makeAdapter(record);
-    await adapter.chat({
+    const request = {
       messages: [
-        { role: 'system', content: '你是运维助手' },
-        { role: 'system', content: '环境：生产' },
-        { role: 'user', content: 'hi' },
+        { role: 'system' as const, content: '你是运维助手' },
+        { role: 'system' as const, content: '环境：生产' },
+        { role: 'user' as const, content: 'hi' },
       ],
       tools: [
-        { type: 'function', function: { name: 'read_file', parameters: {} } },
-        { type: 'function', function: { name: 'shell', parameters: {} } },
+        { type: 'function' as const, function: { name: 'read_file', parameters: {} } },
+        { type: 'function' as const, function: { name: 'shell', parameters: {} } },
       ],
-    }, config);
+    };
+    await adapter.chat(request, config);
     expect(record).toHaveBeenCalledOnce();
     expect(record.mock.calls[0]![0]).toMatchObject({
       systemPrompt: '你是运维助手\n\n环境：生产',
       toolsJson: '["read_file","shell"]',
+      requestBytes: new RequestSizeEstimator().estimate(request, config.modelId),
     });
   });
 
@@ -128,10 +131,15 @@ describe('请求构成采集（技术方案 2026-10-25-run-trace-content-and-pro
       tools: [{ type: 'function', function: { name: 'b_tool' } }, { type: 'function', function: { name: 'a_tool' } }],
     }, config, { onChunk: () => {}, onComplete: () => {}, onError: () => {} });
     expect(record).toHaveBeenCalledOnce();
+    const request = {
+      messages: [{ role: 'system' as const, content: '压缩指令' }],
+      tools: [{ type: 'function' as const, function: { name: 'b_tool' } }, { type: 'function' as const, function: { name: 'a_tool' } }],
+    };
     expect(record.mock.calls[0]![0]).toMatchObject({
       stream: true,
       systemPrompt: '压缩指令',
       toolsJson: '["b_tool","a_tool"]',
+      requestBytes: new RequestSizeEstimator().estimate(request, config.modelId),
     });
   });
 

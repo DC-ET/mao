@@ -151,6 +151,8 @@ export interface TraceCallMeta {
   durationMs: number
   errorMessage: string | null
   promptTokens: number
+  /** 请求体估算字节数。null = 未记录（历史行 / 图片生成） */
+  requestBytes: number | null
   completionTokens: number
   cachedTokens: number
   cacheCreationTokens: number

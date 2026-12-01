@@ -11,6 +11,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatSize } from '../../utils/file-manager'
 import { llmCallSceneLabel, llmCallProtocolLabel } from '../../utils/llmCallLabels'
 import { decodingMs, formatThroughput } from '../../utils/trace-display'
 import type { TraceCallMeta } from '../../types/trace'
@@ -42,6 +43,7 @@ const rows = computed(() => {
     { label: '解码耗时', value: decode == null ? '—' : formatMs(decode) },
     { label: '吞吐量', value: speed },
     { label: '输入 tokens', value: formatTokens(c.promptTokens) },
+    { label: '请求体', value: c.requestBytes == null ? '—' : formatSize(c.requestBytes) },
     { label: '缓存读 tokens', value: formatTokens(c.cachedTokens) },
     { label: '缓存写 tokens', value: formatTokens(c.cacheCreationTokens) },
     { label: '输出 tokens', value: formatTokens(c.completionTokens) },

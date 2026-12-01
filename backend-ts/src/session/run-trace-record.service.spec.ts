@@ -53,6 +53,7 @@ function call(over: Partial<LlmCallRow> = {}): LlmCallRow {
     firstTokenMs: 800,
     durationMs: 4200,
     retryCount: 1,
+    requestBytes: 4096,
     systemPrompt: null,
     toolsJson: null,
     createdAt: '2026-10-22 10:00:04.200',
@@ -125,7 +126,7 @@ describe('RunTraceRecordService.buildToolRecord', () => {
     expect(record.call).toMatchObject({
       llmCallId: 100, provider: 'anthropic', protocol: 'anthropic_messages', stream: true, effort: 'medium',
       scene: 'agent', modelName: 'step-5', retryCount: 1, firstTokenMs: 800, durationMs: 4200,
-      promptTokens: 1000, completionTokens: 200, cachedTokens: 300, cacheCreationTokens: 40,
+      promptTokens: 1000, requestBytes: 4096, completionTokens: 200, cachedTokens: 300, cacheCreationTokens: 40,
       costMicros: 2_500_000, createdAt: '2026-10-22 10:00:04.200',
     });
   });

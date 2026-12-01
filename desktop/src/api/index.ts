@@ -913,6 +913,8 @@ export interface MyLlmCallRecord {
   completionTokens: number | null
   cachedTokens: number | null
   totalTokens: number | null
+  /** 请求体估算字节数。null = 未记录（历史行 / 图片生成） */
+  requestBytes: number | null
   firstTokenMs: number | null
   durationMs: number | null
   success: number | null

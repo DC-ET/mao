@@ -269,6 +269,7 @@ describe('LlmCallRepository 大字段不泄入列表与窗口查询（技术方�
     expect(sql).not.toContain('SELECT *');
     expect(sql).not.toContain('system_prompt');
     expect(sql).not.toContain('tools_json');
+    expect(sql).toContain('request_bytes');
     expect(sql).toContain('created_at');
     expect(sql).toContain('ORDER BY created_at DESC, id DESC');
   });
@@ -316,6 +317,7 @@ describe('LlmCallRepository 系统提示词内容寻址（V212）', () => {
       systemPrompt: null,
       systemPromptSha: sha,
       toolsJson: '["shell"]',
+      requestBytes: null,
     }));
   });
 
@@ -336,6 +338,14 @@ describe('LlmCallRepository 系统提示词内容寻址（V212）', () => {
     const first = (execute.mock.calls[0] as [string, unknown[]])[1][0];
     const second = (execute.mock.calls[1] as [string, unknown[]])[1][0];
     expect(first).not.toBe(second);
+  });
+
+  it('requestBytes 原样写入；缺省落 NULL', async () => {
+    const { repo, insert } = build();
+    await repo.insert(row({ requestBytes: 4096 }));
+    await repo.insert(row());
+    expect(insert).toHaveBeenNthCalledWith(1, 'llm_call', expect.objectContaining({ requestBytes: 4096 }));
+    expect(insert).toHaveBeenNthCalledWith(2, 'llm_call', expect.objectContaining({ requestBytes: null }));
   });
 
   it('无 system 消息不写正文表，哈希为 NULL', async () => {

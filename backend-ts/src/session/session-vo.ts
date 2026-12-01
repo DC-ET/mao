@@ -92,6 +92,8 @@ export interface AdminSessionVO {
   projectKey?: string | null;
   workspace?: string | null;
   contextTokens?: number | null;
+  /** 当前请求体估算字节数（上下文快照里的 requestBytes）。null = 快照未记录。 */
+  requestBytes?: number | null;
   contextWindowTokens?: number;
   modelName?: string;
   createdAt?: string | null;
@@ -178,11 +180,19 @@ export function parseContextManifest(raw: string | null | undefined): ContextMan
   try {
     const parsed = JSON.parse(raw) as ContextManifest;
     if (parsed == null || !Array.isArray(parsed.sections)) return null;
-    return {
+    const manifest: ContextManifest = {
       sections: parsed.sections,
       memoryIds: Array.isArray(parsed.memoryIds) ? parsed.memoryIds : [],
       estimatedWindowTokens: typeof parsed.estimatedWindowTokens === 'number' ? parsed.estimatedWindowTokens : null,
     };
+    // 请求体与体积上限随快照落库，刷新后还要能读回来。非数字（旧快照缺字段）不带上。
+    if (typeof parsed.requestBytes === 'number' && Number.isFinite(parsed.requestBytes)) {
+      manifest.requestBytes = parsed.requestBytes;
+    }
+    if (typeof parsed.payloadLimitBytes === 'number' && Number.isFinite(parsed.payloadLimitBytes)) {
+      manifest.payloadLimitBytes = parsed.payloadLimitBytes;
+    }
+    return manifest;
   } catch {
     return null;
   }
@@ -284,6 +294,7 @@ export function toAdminSessionVO(
     projectKey: session.projectKey,
     workspace: session.workspace,
     contextTokens: session.contextTokens,
+    requestBytes: parseContextManifest(session.contextManifestJson)?.requestBytes ?? null,
     createdAt: javaLocalDateTimeString(session.createdAt),
     updatedAt: javaLocalDateTimeString(session.updatedAt),
     lastActivityAt: javaLocalDateTimeString(session.lastActivityAt),
@@ -808,6 +819,8 @@ export interface TraceCallMetaVO {
   durationMs: number;
   errorMessage: string | null;
   promptTokens: number;
+  /** 请求体估算字节数。null = 未记录（历史行 / 图片生成） */
+  requestBytes: number | null;
   completionTokens: number;
   cachedTokens: number;
   cacheCreationTokens: number;

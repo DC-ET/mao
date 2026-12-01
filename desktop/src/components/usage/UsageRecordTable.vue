@@ -21,6 +21,9 @@
     <el-table-column label="出 Token" width="88" align="right">
       <template #default="{ row }">{{ formatToken(row.completionTokens || 0) }}</template>
     </el-table-column>
+    <el-table-column label="请求体" width="96" align="right">
+      <template #default="{ row }">{{ formatSize(row.requestBytes ?? undefined) }}</template>
+    </el-table-column>
     <el-table-column label="首字" width="72" align="right">
       <template #default="{ row }">{{ formatMs(row.firstTokenMs) }}</template>
     </el-table-column>
@@ -49,6 +52,7 @@
 <script setup lang="ts">
 import type { MyLlmCallRecord } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
+import { formatSize } from '../../utils/file-manager'
 import { formatCacheHit, formatToken } from '../../utils/usageFormat'
 import { formatMs, llmCallSceneLabel } from '../../utils/llmCallLabels'
 import { formatThroughput } from '../../utils/throughput'

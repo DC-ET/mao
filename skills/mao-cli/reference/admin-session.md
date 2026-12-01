@@ -61,6 +61,8 @@ mao admin-session list --date-from 2026-11-01 --date-to 2026-11-06
 
 `GET /admin/sessions/{id}`
 
+详情在 `contextTokens` 之外带 `requestBytes`：最近一次上下文快照里的请求体估算字节数（与会话压缩的体积判断同一口径）。快照没有这个字段（升级前的旧会话，或还没跑过一轮）时为 `null`，管理后台会话信息显示为 `-`。
+
 ```bash
 mao admin-session get --id 100
 ```
