@@ -75,6 +75,8 @@ describe('resolveChatLinkTarget', () => {
   it('越界路径、危险协议、空链接一律阻止导航', () => {
     expect(resolveChatLinkTarget('../secret.md', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
     expect(resolveChatLinkTarget('docs/../../secret.md', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
+    expect(resolveChatLinkTarget('..\\..\\secret.md', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
+    expect(resolveChatLinkTarget('docs/a%00.md', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
     expect(resolveChatLinkTarget('javascript:alert(1)', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
     expect(resolveChatLinkTarget('data:text/html,x', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
     expect(resolveChatLinkTarget('file:///etc/passwd', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
@@ -83,7 +85,29 @@ describe('resolveChatLinkTarget', () => {
     expect(resolveChatLinkTarget('?q=1', WORKSPACE, isAppRoute)).toEqual({ kind: 'blocked' })
   })
 
+  it('站内保留前缀（uploads/api/admin）交给系统浏览器', () => {
+    expect(resolveChatLinkTarget('/uploads/a.png', WORKSPACE, isAppRoute)).toEqual({ kind: 'external' })
+    expect(resolveChatLinkTarget('/api/v1/files', WORKSPACE, isAppRoute)).toEqual({ kind: 'external' })
+    expect(resolveChatLinkTarget('/admin/host-status', WORKSPACE, isAppRoute)).toEqual({ kind: 'external' })
+  })
+
+  it('带扩展名的站内路径优先按工作区文件解析，不被 /docs/:slug 吞掉', () => {
+    const routeLike = (path: string) => path === '/docs/a.md'
+    expect(resolveChatLinkTarget('/docs/a.md', WORKSPACE, routeLike)).toEqual({
+      kind: 'file',
+      path: 'docs/a.md',
+    })
+  })
+
+  it('工作区外绝对路径按工作区相对路径兜底（不会读到工作区外）', () => {
+    expect(resolveChatLinkTarget('/etc/passwd', WORKSPACE, isAppRoute)).toEqual({
+      kind: 'file',
+      path: 'etc/passwd',
+    })
+  })
+
   it('没有工作区时站内文件链接不导航', () => {
     expect(resolveChatLinkTarget('docs/a.md', undefined, isAppRoute)).toEqual({ kind: 'blocked' })
+    expect(resolveChatLinkTarget('docs/a.md', '', isAppRoute)).toEqual({ kind: 'blocked' })
   })
 })

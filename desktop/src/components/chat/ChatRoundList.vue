@@ -4,6 +4,7 @@
     <MessageBubble
       :message="round.userMessage"
       :session-id="sessionId"
+      :readonly-links="readonlyLinks"
       :dislike-enabled="dislikeEnabled"
       :show-time="true"
       :show-copy="showUserCopy"
@@ -35,6 +36,7 @@
             <MessageBubble
               :message="step"
               :session-id="sessionId"
+              :readonly-links="readonlyLinks"
               :dislike-enabled="dislikeEnabled"
               :show-time="false"
               :show-copy="false"
@@ -68,6 +70,7 @@
         v-if="round.finalReply"
         :message="round.finalReply"
         :session-id="sessionId"
+        :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
         :fork-enabled="forkEnabled"
         :share-enabled="shareEnabled"
@@ -102,6 +105,7 @@
         v-if="round.finalReply"
         :message="round.finalReply"
         :session-id="sessionId"
+        :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
         :fork-enabled="forkEnabled"
         :share-enabled="shareEnabled"
@@ -136,6 +140,7 @@
     <MessageBubble
       :message="activeRound.userMessage"
       :session-id="sessionId"
+      :readonly-links="readonlyLinks"
       :dislike-enabled="dislikeEnabled"
       :show-time="true"
       :show-copy="showUserCopy"
@@ -155,6 +160,7 @@
       <MessageBubble
         :message="msg"
         :session-id="sessionId"
+        :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
         :show-time="false"
         :show-copy="false"
@@ -185,6 +191,7 @@
       <MessageBubble
         :message="msg"
         :session-id="sessionId"
+        :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
         :show-time="msg.role === 'user' || (msg.role === 'assistant' && idx < messages.length - 1)"
         :show-copy="showUserCopy && msg.role === 'user'"
@@ -245,6 +252,8 @@ const props = withDefaults(defineProps<{
   /** 只读分享页：折叠后的步骤也不展示思考，且无子代理过程入口 */
   hideThinking?: boolean
   hideSubagentProcess?: boolean
+  /** 只读分享页：聊天正文链接不写中心区页签、不做站内路由跳转（外链/锚点照常） */
+  readonlyLinks?: boolean
   /** 主聊天在每轮末尾展示文件变更；分享页改为页面底部的汇总列表 */
   showFileChangePanel?: boolean
   /** 分享页只在最终回复上保留复制按钮 */
@@ -252,6 +261,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   hideThinking: false,
   hideSubagentProcess: false,
+  readonlyLinks: false,
   showFileChangePanel: true,
   showUserCopy: true,
 })

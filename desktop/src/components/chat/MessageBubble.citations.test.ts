@@ -108,6 +108,7 @@ describe('MessageBubble citation source area (template structure)', () => {
     const start = source.indexOf('function onMessageClick')
     expect(start).toBeGreaterThanOrEqual(0)
     const body = source.slice(start, source.indexOf('\n}', start))
+    expect(body).toContain('handleContentLinkClick(event)')
     expect(body).toContain('onCitationSupClick(event)')
   })
 

@@ -12,6 +12,7 @@
           :messages="messages"
           :sending="false"
           session-id=""
+          :readonly-links="true"
           :dislike-enabled="false"
           :fork-enabled="false"
           :hide-thinking="true"

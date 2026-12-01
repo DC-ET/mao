@@ -177,12 +177,12 @@ const routes: RouteRecordRaw[] = [
   {
     // 未知路径兜底（2026-12-01 白屏反馈）：聊天消息里的相对链接、外部落错地址等
     // 都会整页导航到不存在的路径，Nginx SPA 回退仍返回 index.html；没有这条兜底时
-    // <router-view> 无匹配路由可渲染，页面全白。beforeEnter 在确认导航前就替换到首页，
-    // 避免先渲染空路由再跳转的闪白；name 供聊天气泡判定“这是不是站内已知路由”。
+    // <router-view> 无匹配路由可渲染，页面全白。redirect 在确认导航前替换到首页，
+    // 不渲染空路由、不留历史项（回退不会弹回坏 URL）；name 供聊天气泡判定
+    // “这是不是站内已知路由”（router.resolve 不会展开 redirect，matched 仍是本条）。
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
-    component: () => import('../views/NotFoundView.vue'),
-    beforeEnter: () => ({ path: '/', replace: true })
+    redirect: () => ({ path: '/', query: {}, hash: '', replace: true })
   }
 ]
 

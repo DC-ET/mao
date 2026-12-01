@@ -24,6 +24,10 @@ export type ChatLinkTarget =
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
 const NULL_BYTE_RE = /\u0000/
+/** 生产单域名下归 admin / API / 上传的站内前缀（与 utils/login-redirect.ts 同口径） */
+const RESERVED_SITE_PREFIX_RE = /^\/(admin|api|uploads)(\/|$)/i
+/** 末段带扩展名（如 `/docs/a.md`）优先按工作区文件解析，避免被 `/docs/:slug?` 路由吞掉 */
+const FILE_EXT_RE = /\.[a-z0-9]{1,8}$/i
 
 function decodePath(path: string): string {
   try {
@@ -62,7 +66,11 @@ export function resolveChatLinkTarget(
   const decoded = decodePath(pathOnly)
   if (NULL_BYTE_RE.test(decoded)) return { kind: 'blocked' }
 
-  if (decoded.startsWith('/') && isAppRoute(decoded)) {
+  // 生产单域名下这些前缀不属于桌面 SPA：交给系统浏览器，而不是当成工作区文件
+  if (RESERVED_SITE_PREFIX_RE.test(decoded)) return { kind: 'external' }
+
+  const lastSegment = decoded.split('/').pop() ?? ''
+  if (decoded.startsWith('/') && !FILE_EXT_RE.test(lastSegment) && isAppRoute(decoded)) {
     return { kind: 'route', href: raw }
   }
 

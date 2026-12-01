@@ -379,6 +379,8 @@ const props = withDefaults(defineProps<{
   shareEnabled?: boolean
   /** 只读分享页隐藏 delegate「查看过程」（无会话上下文，点击无效果） */
   hideSubagentProcess?: boolean
+  /** 只读分享页：聊天正文链接不写中心区页签、不做站内路由跳转（外链/锚点照常） */
+  readonlyLinks?: boolean
 }>(), {
   showCopy: true,
   isLast: false,
@@ -390,7 +392,8 @@ const props = withDefaults(defineProps<{
   dislikeEnabled: false,
   forkEnabled: false,
   shareEnabled: false,
-  hideSubagentProcess: false
+  hideSubagentProcess: false,
+  readonlyLinks: false
 })
 
 const emit = defineEmits<{
@@ -625,6 +628,17 @@ function isKnownAppRoute(path: string): boolean {
   return resolved.matched.length > 0 && resolved.matched[0]?.name !== 'NotFound'
 }
 
+/**
+ * 外链兜底打开：只放行 http(s)/mailto，并吞掉打开失败。
+ * Electron 打包版是 file:// 源，相对 URL 会被解析成 file://；主进程 open-external
+ * 只接受 http(s)，直接调用会抛未处理拒绝（表现为点击无反应）。
+ */
+function openExternalHref(anchor: HTMLAnchorElement, href: string): void {
+  const abs = anchor.href || href
+  if (!/^(https?|mailto):/i.test(abs)) return
+  void openExternalUrl(abs).catch(() => undefined)
+}
+
 function handleContentLinkClick(event: MouseEvent): boolean {
   const anchor = (event.target as HTMLElement | null)?.closest('a') as HTMLAnchorElement | null
   if (!anchor) return false
@@ -635,8 +649,15 @@ function handleContentLinkClick(event: MouseEvent): boolean {
   if (target.kind === 'anchor') return false
   event.preventDefault()
 
+  // 只读分享页没有中心区页签，也不能用读者自己的会话工作区解析他人内容：
+  // 外链照常打开，站内路由/文件只阻止整页导航（与改动前的只读语义一致）
+  if (props.readonlyLinks) {
+    if (target.kind === 'external') openExternalHref(anchor, href)
+    return true
+  }
+
   if (target.kind === 'external') {
-    void openExternalUrl(anchor.href || href)
+    openExternalHref(anchor, href)
     return true
   }
   if (target.kind === 'route') {
