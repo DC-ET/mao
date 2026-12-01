@@ -23,6 +23,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSyn
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
 import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
+import { isFramePayloadAllowed } from './browser-live-frame-policy.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, resolveQualityParams } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
 import { createWatchSlot, createSseConsumerBridge, pickStartedReannounce } from './browser-live-watch.mjs';
@@ -52,7 +53,6 @@ const LIVE_JSON = path.join(LIVE_DIR, 'live.json');
 const MAX_LIFETIME_MS = 2 * 60 * 60 * 1000;   // 硬上限：2h 自杀
 const CONNECT_WAIT_MS = 10 * 60 * 1000;       // 从未连上任何 CDP 端口的最长等待
 const DEAD_PROBES = 3;                        // CDP 连续判死探测次数（1s 间隔）
-const MAX_FRAME_B64 = 683_000;                // ≈512KB 二进制，超限丢弃（仍 ack）
 
 for (const d of [LIVE_DIR, CDP_DIR, path.join(LIVE_DIR, 'logs')]) mkdirSync(d, { recursive: true });
 
@@ -273,7 +273,7 @@ function handleCdpEvent(cliSession, msg) {
     const flatSid = msg.sessionId;
     cdpCall(entry, 'Page.screencastFrameAck', { sessionId: p.sessionId }, flatSid);
     const found = [...entry.pages.entries()].find(([, pg]) => pg.sessionId === flatSid);
-    if (!found || p.data == null || p.data.length > MAX_FRAME_B64) return;
+    if (!found || !isFramePayloadAllowed(p.data)) return;
     const [targetId, page] = found;
     // 焦点单流守卫 + 旁路切换 resync（P0，审计 2026-11-28 问题 1）：迟滞过期后的切换
     // 几乎总是发生在这个高频 current() 调用点（旧焦点页 4-10fps 出帧，活动信号反而稀疏）。
@@ -684,7 +684,7 @@ function startLocalServer() {
       });
       res.write(':live\n\n');
       // 背压（审计问题 15）：消费端（Electron 主进程）事件循环卡死时 socket 不读，
-      // 4-10fps × 最大 512KB/帧持续 write 会把内存堆到数百 MB。直播语义允许丢帧：
+      // 4-12fps × 最大 2 MiB/帧持续 write 会把内存堆到数百 MB。直播语义允许丢帧：
       // write 返回 false 后丢帧，drain 恢复——绝不无界堆积
       let stalled = false;
       res.on('drain', () => { stalled = false; });

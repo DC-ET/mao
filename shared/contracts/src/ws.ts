@@ -376,7 +376,7 @@ export interface BrowserFrameData {
   seq: number;
   /** epoch ms */
   ts: number;
-  /** JPEG base64（≤512KB，后端超限丢弃） */
+  /** JPEG base64（采集端上限 2 MiB，超限帧丢弃；legacy JSON 通道） */
   jpeg: string;
   width: number;
   height: number;
@@ -477,11 +477,11 @@ export interface BrowserInputBatch {
 }
 
 /**
- * 画质档位：0 = 高清（1280×720 q60），1 = 标清（960×540 q45），2 = 流畅（640×360 q30）。
- * 常开协作方案（2026-11-28）：既是新「画质」旋钮的三档索引，也是 legacy `{level}`
- * 单形态的档位（旧 sidecar / 旧客户端的线上形态，行为=该档的 baseIntervalMs 帧率）。
+ * 画质档位：0 = 高清（1280×720 q60），1 = 标清（960×540 q45），2 = 流畅（640×360 q30），
+ * 3 = 超清（1920×1080 q75）。追加档位不重排旧索引，持久化偏好与 legacy 客户端保持兼容。
+ * 新「画质」旋钮使用全部四档；legacy `{level}` 使用同档参数与固定间隔。
  */
-export type BrowserQualityLevel = 0 | 1 | 2;
+export type BrowserQualityLevel = 0 | 1 | 2 | 3;
 
 /** 帧率旋钮档位（常开协作方案 2026-11-28）：用户手动选择的采集帧率。 */
 export type BrowserFpsLevel = 4 | 8 | 12;
@@ -589,7 +589,7 @@ export const BROWSER_FRAME_BINARY_HEADER_SIZE = 12;
  * ┌────────────┬──────────────────────────────────────┐
  * │ 偏移 0..3   │ seq: u32 大端（会话内单调递增）        │
  * │ 偏移 4..11  │ sessionId: u64 大端（DB BIGINT 原值） │
- * │ 偏移 12..   │ jpeg: JPEG 原始字节（≤512KB）         │
+ * │ 偏移 12..   │ jpeg: JPEG 原始字节（≤2 MiB）          │
  * └────────────┴──────────────────────────────────────┘
  * ```
  *

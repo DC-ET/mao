@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { decodeBrowserFrameBinary } from '@mao/contracts'
+import type { BrowserQualityControl, BrowserQualityLevel } from '@mao/contracts'
 import { useSessionStore, type TaskPhase } from '../stores/session'
 import { useInboxStore } from '../stores/inbox'
 import { useBrowserLiveStore } from '../stores/browserLive'
@@ -357,14 +358,14 @@ export function useStreamWS() {
   //（旧壳无 onQualityControlRelay，其 quality(level) 上报走旧通道回环）。
   if (!browserLiveQualityRelayRegistered && isElectronClient()) {
     browserLiveQualityRelayRegistered = true
-    ;(window as any).electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: 0 | 1 | 2 }) => {
+    ;(window as any).electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: BrowserQualityLevel }) => {
       if (payload?.sessionId != null) {
         send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: { level: payload.level } })
       }
     })
     ;(window as any).electronAPI?.browserLive?.onQualityControlRelay?.((payload: {
       sessionId: number
-      data: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 }
+      data: BrowserQualityControl
     }) => {
       if (payload?.sessionId != null && payload?.data != null) {
         send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: payload.data })
@@ -375,7 +376,7 @@ export function useStreamWS() {
   // Web 端：注入画质控制通道让 store.sendQuality 直接发 WS 帧。
   if (!browserLiveWebQualityRegistered && !isElectronClient()) {
     browserLiveWebQualityRegistered = true
-    useBrowserLiveStore().setQualityRequester((sessionId: number, control: { level?: 0 | 1 | 2; quality?: 0 | 1 | 2; fps?: 4 | 8 | 12 }) => {
+    useBrowserLiveStore().setQualityRequester((sessionId: number, control: BrowserQualityControl) => {
       send({ type: 'browser_live_quality', sessionId, data: control })
     })
   }

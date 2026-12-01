@@ -206,6 +206,19 @@ describe('StreamingWsHandler 浏览器直播二进制帧（方案 2026-11-28 §6
     expect(metaCall[2]).toEqual(registry.sendBrowserFrameBinary.mock.calls[0][2], 'meta 与 binary 同目标集合');
   });
 
+  it('超清大帧（超过旧 512 KiB）完整转发，不截断', async () => {
+    const { handler, registry } = buildHandler();
+    const runner = await setupRunner(handler, registry, jwt);
+    const jpeg = Buffer.alloc(600 * 1024, 0x5a);
+
+    handler.processBinaryMessage(runner, Buffer.from(encodeBrowserFrameBinary(1, 11, jpeg)));
+
+    expect(registry.sendBrowserFrameBinary).toHaveBeenCalledTimes(1);
+    const sent = registry.sendBrowserFrameBinary.mock.calls[0][1] as Buffer;
+    expect(sent.length).toBe(BROWSER_FRAME_BINARY_HEADER_SIZE + jpeg.length);
+    expect(sent.subarray(BROWSER_FRAME_BINARY_HEADER_SIZE).equals(jpeg)).toBe(true);
+  });
+
   it('binary 先于 meta（理论乱序）：帧仍投递，无 meta 事件', async () => {
     const { handler, registry } = buildHandler();
     const runner = await setupRunner(handler, registry, jwt);

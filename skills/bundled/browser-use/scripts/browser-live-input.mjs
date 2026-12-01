@@ -17,8 +17,8 @@ export const INPUT_RATE_PER_SEC = 60;
 export const INPUT_MAX_TOUCH_POINTS = 5;
 
 /**
- * 画质档位参数表（常开协作方案 2026-11-28）：索引即「画质」旋钮档位（0 = 高清，1 = 标清，
- * 2 = 流畅），同时是 legacy `{level}` 单形态的参数源（旧 sidecar / 旧客户端的线上形态）。
+ * 画质档位参数表：索引即「画质」旋钮档位（0 = 高清，1 = 标清，2 = 流畅，3 = 超清），
+ * 同时是 legacy `{level}` 单形态的参数源。旧索引不重排，超清仅新采集端支持。
  * 「帧率」旋钮不绑定档位——resolveQualityParams 按用户所选 fps 直接换算 intervalMs。
  * host 收 browser_live_quality / POST /quality 后重发 Page.startScreencast（CDP 支持
  * 直接覆盖参数）+ emitFrame 节流间隔改用解析结果。
@@ -27,6 +27,7 @@ export const QUALITY_LEVELS = [
   { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, legacyIntervalMs: 250 },
   { jpegQuality: 45, maxWidth: 960, maxHeight: 540, legacyIntervalMs: 400 },
   { jpegQuality: 30, maxWidth: 640, maxHeight: 360, legacyIntervalMs: 700 },
+  { jpegQuality: 75, maxWidth: 1920, maxHeight: 1080, legacyIntervalMs: 500 },
 ];
 
 /** 帧率旋钮可选档（fps）：与 contracts BrowserFpsLevel 同源，严格锁定、无输入提帧。 */

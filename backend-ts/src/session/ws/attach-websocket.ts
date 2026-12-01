@@ -22,7 +22,9 @@ export interface AttachWebSocketDeps {
 export async function attachWebSocket(app: FastifyInstance, deps: AttachWebSocketDeps): Promise<void> {
   await app.register(websocket, {
     options: {
-      maxPayload: 1024 * 1024,
+      // 浏览器直播超清 JPEG 上限 2 MiB；二进制帧仅加 12 字节头，legacy JSON
+      // 还需 base64 膨胀，故共享 WebSocket 插件统一留 4 MiB。
+      maxPayload: 4 * 1024 * 1024,
     },
   });
   const idleTimeoutMs = deps.idleTimeoutMs ?? 90_000;

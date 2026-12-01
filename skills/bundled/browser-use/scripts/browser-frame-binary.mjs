@@ -6,7 +6,7 @@
  * 解码器对拍（字节向量锁死，防两份实现漂移——契约注释里同一组向量）。
  *
  * 布局（与 contracts ws.ts §5 一致）：
- *   [u32 seq 大端][u64 sessionId 大端][jpeg 原始字节 ≤512KB]，总长 12 + jpeg.length。
+ *   [u32 seq 大端][u64 sessionId 大端][jpeg 原始字节 ≤2 MiB]，总长 12 + jpeg.length。
  *   测试向量：seq=7、sessionId=42、jpeg=[0xFF,0xD8]
  *   → 前 12 字节恰为 00 00 00 07 00 00 00 00 00 00 00 2A。
  */

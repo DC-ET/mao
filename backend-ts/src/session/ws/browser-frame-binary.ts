@@ -10,7 +10,7 @@ import type { BrowserFrameBinary } from '@mao/contracts';
  * browser-frame-binary.spec.ts 以同一组测试向量 + 字节等值断言对拍三方实现防漂移
  * （改任一侧必须三处同步：contracts ws.ts §5 / 本文件 / sidecar browser-frame-binary.mjs）。
  *
- * 布局：[u32 seq 大端][u64 sessionId 大端][jpeg 原始字节 ≤512KB]，总长 12 + jpeg.length。
+ * 布局：[u32 seq 大端][u64 sessionId 大端][jpeg 原始字节 ≤2 MiB]，总长 12 + jpeg.length。
  */
 
 export const BROWSER_FRAME_BINARY_HEADER_SIZE = 12;

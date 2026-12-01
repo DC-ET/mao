@@ -238,8 +238,10 @@ test('画质：resolveQualityParams legacy {level} 形态（旧 sidecar / 旧客
     { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 400 });
   assert.deepEqual(resolveQualityParams({ level: 2 }),
     { jpegQuality: 30, maxWidth: 640, maxHeight: 360, intervalMs: 700 });
+  assert.deepEqual(resolveQualityParams({ level: 3 }),
+    { jpegQuality: 75, maxWidth: 1920, maxHeight: 1080, intervalMs: 500 });
   // 非法 level 整包拒绝
-  for (const bad of [{ level: 3 }, { level: -1 }, { level: 1.5 }, { level: '1' }, {}, null, 'x']) {
+  for (const bad of [{ level: 4 }, { level: -1 }, { level: 1.5 }, { level: '1' }, {}, null, 'x']) {
     assert.equal(resolveQualityParams(bad), null, JSON.stringify(bad));
   }
 });
@@ -251,29 +253,35 @@ test('画质：resolveQualityParams 新 {quality,fps} 双旋钮形态', () => {
     { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 125 });
   assert.deepEqual(resolveQualityParams({ quality: 2, fps: 4 }),
     { jpegQuality: 30, maxWidth: 640, maxHeight: 360, intervalMs: 250 });
+  assert.deepEqual(resolveQualityParams({ quality: 3, fps: 12 }),
+    { jpegQuality: 75, maxWidth: 1920, maxHeight: 1080, intervalMs: 83 });
   // 非法 fps / quality 整包拒绝
-  for (const bad of [{ quality: 0, fps: 6 }, { quality: 0, fps: 10 }, { quality: 3, fps: 8 }, { quality: 1 }, { fps: 8 }, { quality: '1', fps: 8 }, { quality: 0, fps: '8' }]) {
+  for (const bad of [{ quality: 0, fps: 6 }, { quality: 0, fps: 10 }, { quality: 4, fps: 8 }, { quality: 1 }, { fps: 8 }, { quality: '1', fps: 8 }, { quality: 0, fps: '8' }]) {
     assert.equal(resolveQualityParams(bad), null, JSON.stringify(bad));
   }
 });
 
-test('画质：混合形态新表单优先；档位表三档单调降', () => {
+test('画质：混合形态新表单优先；档位表四档单调递降', () => {
   assert.deepEqual(resolveQualityParams({ level: 2, quality: 0, fps: 8 }),
     { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, intervalMs: 125 }, '合法新形态优先于 legacy');
   // fps 非法 → 回落 legacy level
   assert.deepEqual(resolveQualityParams({ level: 1, quality: 0, fps: 99 }),
     { jpegQuality: 45, maxWidth: 960, maxHeight: 540, intervalMs: 400 });
   assert.equal(resolveQualityParams({ quality: 0 }), null, '只有 quality 没有 fps 不算新形态');
-  // 档位表单调性（高清→流畅递降）
-  assert.equal(QUALITY_LEVELS.length, 3);
+  // 档位表单调性（高清→超清→流畅递降）
+  assert.equal(QUALITY_LEVELS.length, 4);
   assert.deepEqual(
     QUALITY_LEVELS[0],
     { jpegQuality: 60, maxWidth: 1280, maxHeight: 720, legacyIntervalMs: 250 },
   );
-  for (let i = 1; i < QUALITY_LEVELS.length; i++) {
-    assert.ok(QUALITY_LEVELS[i].jpegQuality < QUALITY_LEVELS[i - 1].jpegQuality, 'JPEG 质量随档递降');
-    assert.ok(QUALITY_LEVELS[i].maxWidth < QUALITY_LEVELS[i - 1].maxWidth, '分辨率随档递降');
+  for (let i = 1; i <= 2; i++) {
+    assert.ok(QUALITY_LEVELS[i].jpegQuality < QUALITY_LEVELS[i - 1].jpegQuality, '原三档 JPEG 质量递降');
+    assert.ok(QUALITY_LEVELS[i].maxWidth < QUALITY_LEVELS[i - 1].maxWidth, '原三档分辨率递降');
   }
+  assert.ok(QUALITY_LEVELS[3].jpegQuality > QUALITY_LEVELS[0].jpegQuality, '超清质量高于高清');
+  assert.ok(QUALITY_LEVELS[3].maxWidth > QUALITY_LEVELS[0].maxWidth, '超清分辨率高于高清');
+  assert.deepEqual(QUALITY_LEVELS[3],
+    { jpegQuality: 75, maxWidth: 1920, maxHeight: 1080, legacyIntervalMs: 500 });
   assert.deepEqual(FPS_LEVELS, [4, 8, 12], '帧率可选档与 contracts BrowserFpsLevel 同源');
 });
 

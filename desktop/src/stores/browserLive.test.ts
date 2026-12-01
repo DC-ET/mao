@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useBrowserLiveStore } from './browserLive'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
-import type { BrowserInputBatch, BrowserQualityControl, ReplaySummary } from '@mao/contracts'
+import type { BrowserInputBatch, BrowserQualityControl, BrowserQualityLevel, ReplaySummary } from '@mao/contracts'
 
 vi.mock('../composables/browserReplayProvider', () => ({ createBrowserReplayProvider: vi.fn() }))
 
@@ -313,7 +313,8 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     store.setQualityRequester((sid, control) => relayed.push([sid, control]))
     store.sendQuality({ quality: 2, fps: 8 }, 9)
     store.sendQuality({ level: 1 }) // 缺省回退最近活跃会话
-    expect(relayed).toEqual([[9, { quality: 2, fps: 8 }], [9, { level: 1 }]])
+    store.sendQuality({ quality: 3, fps: 12 })
+    expect(relayed).toEqual([[9, { quality: 2, fps: 8 }], [9, { level: 1 }], [9, { quality: 3, fps: 12 }]])
 
     // Electron 新壳：qualityControl 通道透传整个 control 对象
     const ctrlCalls: Array<{ sessionId: number; data: BrowserQualityControl }> = []
@@ -328,9 +329,9 @@ describe('browserLive store 协作输入（技术方案 2026-11-27）', () => {
     }
 
     // Electron 旧壳（无 qualityControl）：回退 quality(level)——载荷必须是 legacy 形态
-    const legacyCalls: Array<[number, 0 | 1 | 2]> = []
+    const legacyCalls: Array<[number, BrowserQualityLevel]> = []
     ;(globalThis as any).window = {
-      electronAPI: { browserLive: { quality: (sid: number, level: 0 | 1 | 2) => legacyCalls.push([sid, level]) } },
+      electronAPI: { browserLive: { quality: (sid: number, level: BrowserQualityLevel) => legacyCalls.push([sid, level]) } },
     }
     try {
       store.sendQuality({ level: 0 })

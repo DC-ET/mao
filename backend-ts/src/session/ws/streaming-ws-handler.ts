@@ -63,7 +63,7 @@ function sideRejection(message: string): { message: string; code: string } {
   return { message, code: 'side_session_rejected' };
 }
 import type { JwtService } from '../../crypto/jwt.service.js';
-import type { BrowserFrameMetaEventData, BrowserQualityControl } from '@mao/contracts';
+import type { BrowserFrameMetaEventData, BrowserFpsLevel, BrowserQualityControl, BrowserQualityLevel } from '@mao/contracts';
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
 import { decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
@@ -323,13 +323,13 @@ function parseBrowserQualityControl(data: Record<string, unknown> | null | undef
   if (data == null || typeof data !== 'object') return null;
   const preset = data.quality;
   const fps = data.fps;
-  if (Number.isInteger(preset) && (preset as number) >= 0 && (preset as number) <= 2
+  if (Number.isInteger(preset) && (preset as number) >= 0 && (preset as number) <= 3
     && Number.isInteger(fps) && (fps === 4 || fps === 8 || fps === 12)) {
-    return { quality: preset as 0 | 1 | 2, fps: fps as 4 | 8 | 12 };
+    return { quality: preset as BrowserQualityLevel, fps: fps as BrowserFpsLevel };
   }
   const level = data.level;
-  if (Number.isInteger(level) && (level as number) >= 0 && (level as number) <= 2) {
-    return { level: level as 0 | 1 | 2 };
+  if (Number.isInteger(level) && (level as number) >= 0 && (level as number) <= 3) {
+    return { level: level as BrowserQualityLevel };
   }
   return null;
 }

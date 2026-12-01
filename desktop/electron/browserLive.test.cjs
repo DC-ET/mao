@@ -696,19 +696,22 @@ test('browserLive hub: 帧载荷归一为字节（方案 2026-11-28 §6.3）—�
     runtime.attachLocalSession(31)
     await sleep(300)
     sidecar.emit('browser_live_started', { width: 800, height: 600, pageUrl: 'https://a.com', cliSession: 'default' })
-    sidecar.emit('browser_frame', { seq: 1, ts: 1, jpeg: Buffer.from('local-frame-bytes').toString('base64'), width: 800, height: 600, pageUrl: 'https://a.com' })
+    const largeLocalBytes = Buffer.alloc(600 * 1024, 0x5a) // 超过旧 512 KiB 采集上限
+    sidecar.emit('browser_frame', { seq: 1, ts: 1, jpeg: largeLocalBytes.toString('base64'), width: 1920, height: 1080, pageUrl: 'https://a.com' })
     await sleep(100)
 
     const frameMain = mainWindowSends.find((s) => s.channel === 'browser-live-event' && s.data.type === 'browser_frame' && s.data.sessionId === 31)
     assert.ok(frameMain, 'main window should receive browser_frame')
     assert.strictEqual(frameMain.data.data.jpeg, undefined, 'payload must not carry base64 string anymore')
     assert.ok(Buffer.isBuffer(frameMain.data.data.jpegBytes), 'payload frame must be bytes (Buffer)')
-    assert.strictEqual(frameMain.data.data.jpegBytes.toString(), 'local-frame-bytes')
+    assert.strictEqual(frameMain.data.data.jpegBytes.length, largeLocalBytes.length)
+    assert.ok(frameMain.data.data.jpegBytes.equals(largeLocalBytes), 'large frame bytes must survive base64 decoding')
 
     // lastFrames 存字节：getState 快照 frame 为字节（structured clone 到 renderer 是 Uint8Array）
     const snapshot = ipc.handlers['browser-live-get-state']()
     assert.ok(Buffer.isBuffer(snapshot.sessions['31'].frame), 'snapshot frame must be bytes')
-    assert.strictEqual(snapshot.sessions['31'].frame.toString(), 'local-frame-bytes')
+    assert.strictEqual(snapshot.sessions['31'].frame.length, largeLocalBytes.length)
+    assert.ok(snapshot.sessions['31'].frame.equals(largeLocalBytes), 'snapshot must cache complete large frame')
 
     // ---------- CLOUD 回灌：jpegBytes 透传（renderer 已解码），meta 帧校准 pageUrl ----------
     ipc.onHandlers['browser-live-relay'](null, { sessionId: 32, type: 'browser_live_started', data: { width: 640, height: 480, pageUrl: 'https://b.com', cliSession: 'default' } })

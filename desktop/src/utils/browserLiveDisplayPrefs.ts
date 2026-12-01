@@ -7,7 +7,7 @@ import type { BrowserFpsLevel, BrowserQualityControl, BrowserQualityLevel } from
  */
 
 export interface BrowserLiveDisplayPrefs {
-  /** 画质档：0 = 高清（1280×720 q60），1 = 标清（960×540 q45），2 = 流畅（640×360 q30） */
+  /** 画质档：0 = 高清（1280×720 q60），1 = 标清（960×540 q45），2 = 流畅（640×360 q30），3 = 超清（1920×1080 q75） */
   quality: BrowserQualityLevel
   /** 帧率档（fps）：严格锁定，无输入提帧 */
   fps: BrowserFpsLevel
@@ -17,11 +17,11 @@ export const DEFAULT_DISPLAY_PREFS: BrowserLiveDisplayPrefs = { quality: 1, fps:
 
 const STORAGE_KEY = 'mao.browserLive.display'
 
-const QUALITY_LEVELS: readonly BrowserQualityLevel[] = [0, 1, 2]
+const QUALITY_LEVELS: readonly BrowserQualityLevel[] = [0, 1, 2, 3]
 const FPS_LEVELS: readonly BrowserFpsLevel[] = [4, 8, 12]
 
 export function qualityLabel(level: BrowserQualityLevel): string {
-  return level === 0 ? '高清' : level === 1 ? '标清' : '流畅'
+  return level === 0 ? '高清' : level === 1 ? '标清' : level === 2 ? '流畅' : '超清'
 }
 
 /** 显示设置 UI 的档位选项（el-segmented）：画质档低→高排序，帧率升序。 */
@@ -29,6 +29,7 @@ export const QUALITY_OPTIONS = [
   { label: '流畅', value: 2 },
   { label: '标清', value: 1 },
   { label: '高清', value: 0 },
+  { label: '超清', value: 3 },
 ] as const
 
 export const FPS_OPTIONS = [
@@ -65,9 +66,15 @@ export function saveDisplayPrefs(prefs: BrowserLiveDisplayPrefs): void {
 }
 
 /**
- * 按采集端能力构造上报载荷（双形态）：manualQuality=true → `{quality, fps}` 双旋钮；
- * 否则 legacy `{level}`（旧 sidecar 只认 level，帧率旋钮随之禁用）。
+ * 按控制通道能力构造上报载荷（双形态）：manualQuality=true → `{quality, fps}` 双旋钮；
+ * 否则 legacy `{level}`。manualQuality 只决定载荷形态，不限制画质档位——支持超清的
+ * sidecar 即使走 legacy 通道，也必须收到原始档位 3，不能静默降级为高清。
  */
 export function qualityControlOf(prefs: BrowserLiveDisplayPrefs, manualQuality: boolean): BrowserQualityControl {
   return manualQuality ? { quality: prefs.quality, fps: prefs.fps } : { level: prefs.quality }
+}
+
+/** 当前采集端实际可展示的画质档：旧端将超清偏好显示为高清。 */
+export function effectiveQualityOf(prefs: BrowserLiveDisplayPrefs, manualQuality: boolean): BrowserQualityLevel {
+  return !manualQuality && prefs.quality === 3 ? 0 : prefs.quality
 }

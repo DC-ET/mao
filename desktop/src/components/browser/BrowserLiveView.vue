@@ -7,8 +7,8 @@
       <!-- 「Agent 执行中」徽标（决策记录：做，非阻断纯提示）：Agent 的命令可能与用户输入交织 -->
       <span v-if="viewMode === 'live' && agentRunning" class="agent-badge" title="Agent 的命令可能与你的输入交织">Agent 执行中</span>
       <span class="header-actions" :class="{ 'no-drag': variant === 'pip' }">
-        <!-- 显示设置（常开协作方案 2026-11-28）：画质/帧率两旋钮手动档。画质与采集端
-             能力无关（legacy {level} 也支持三档）；帧率旋钮仅在 sidecar manualQuality
+        <!-- 显示设置：画质/帧率两旋钮手动档。旧采集端仅支持前三档，超清回退高清；
+             帧率旋钮仅在 sidecar manualQuality
              能力（新 sidecar + 新壳通道）下可用。仅 Tab 形态提供（PiP 只读观看）。
              弹层必须用 virtual-triggering 挂到按钮 ref 上：#reference 里嵌 el-tooltip
              时 ElPopperTrigger 解析不到真实元素（tooltip 根是 fragment），点击监听绑
@@ -36,14 +36,14 @@
           @after-leave="prefsOpen = false"
         >
           <div class="display-prefs">
-            <div class="pref-row">
+            <div class="pref-row pref-row-stacked">
               <span class="pref-label">画质</span>
               <el-segmented
-                :model-value="prefs.quality"
-                :options="QUALITY_OPTIONS"
+                :model-value="displayQuality"
+                :options="qualityOptions"
                 size="small"
                 aria-label="画质档位"
-                @change="(v: number) => onQualityChange(v as 0 | 1 | 2)"
+                @change="(v: number) => onQualityChange(v as BrowserQualityLevel)"
               />
             </div>
             <div class="pref-row">
@@ -64,7 +64,7 @@
                 />
               </el-tooltip>
             </div>
-            <p class="pref-hint">{{ manualQualityAvailable ? '按你的网速选择，立即生效' : '画质档对旧版采集端以兼容档位生效' }}</p>
+            <p class="pref-hint">{{ manualQualityAvailable ? '按你的网速选择，立即生效；超清更耗流量' : '超清需升级采集端，当前以高清播放' }}</p>
           </div>
         </el-popover>
         <!-- 停止浏览器：同上用 virtual-triggering（#reference 嵌 el-tooltip 点不开）；
@@ -243,9 +243,9 @@ import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
 import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, softBeforeInputEvents, translateKeyEvent } from '../../utils/browserLiveInput'
-import { FPS_OPTIONS, QUALITY_OPTIONS, loadDisplayPrefs, qualityControlOf, saveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
+import { FPS_OPTIONS, QUALITY_OPTIONS, effectiveQualityOf, loadDisplayPrefs, qualityControlOf, saveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
 import type { BrowserLiveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
-import type { BrowserInputEvent, BrowserTouchPoint } from '@mao/contracts'
+import type { BrowserInputEvent, BrowserQualityLevel, BrowserTouchPoint } from '@mao/contracts'
 import BrowserLiveReplay from './BrowserLiveReplay.vue'
 
 const props = withDefaults(defineProps<{
@@ -444,6 +444,11 @@ const inputOverlayActive = computed(() =>
 /** sidecar 双旋钮能力（manualQuality 能力端 = 新 sidecar；Electron 旧壳不会回填该标记，
  *  帧率旋钮随之禁用——发布倾斜防护由通道可用性 + 快照回填天然覆盖） */
 const manualQualityAvailable = computed(() => state.value?.manualQuality === true)
+const displayQuality = computed(() => effectiveQualityOf(prefs.value, manualQualityAvailable.value))
+const qualityOptions = computed(() => QUALITY_OPTIONS.map((option) => ({
+  ...option,
+  disabled: option.value === 3 && !manualQualityAvailable.value,
+})))
 /** 只读降级提示（承接原协作按钮 tooltip 语义）：直播中但交互层不可用 */
 const readonlyHint = computed(() => {
   if (props.variant !== 'tab' || viewMode.value !== 'live' || state.value?.isLive !== true) return ''
@@ -857,7 +862,7 @@ function applyDisplayPrefs() {
   if (viewMode.value !== 'live' || state.value?.isLive !== true) return
   store.sendQuality(qualityControlOf(prefs.value, manualQualityAvailable.value), sid)
 }
-function onQualityChange(quality: 0 | 1 | 2) {
+function onQualityChange(quality: BrowserQualityLevel) {
   prefs.value = { ...prefs.value, quality }
   saveDisplayPrefs(prefs.value)
   applyDisplayPrefs()
@@ -1012,6 +1017,18 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #a8a8b8;
   flex-shrink: 0;
+}
+.pref-row-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.pref-row-stacked :deep(.el-segmented) {
+  width: 100%;
+}
+.pref-row-stacked :deep(.el-segmented__item) {
+  flex: 1;
+  padding: 0 4px;
 }
 .pref-hint {
   margin: 0;

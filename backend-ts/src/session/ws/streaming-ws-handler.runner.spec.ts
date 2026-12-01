@@ -857,8 +857,23 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
       type: 'browser_live_quality', data: { quality: 1, fps: 8 },
     });
 
+    // 超清（第 4 档）：新双旋钮与 legacy 单档均可转发
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: { quality: 3, fps: 12 },
+    }));
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_quality', sessionId: 11, data: { level: 3 },
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_quality', data: { quality: 3, fps: 12 },
+    });
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_quality', data: { level: 3 },
+    });
+
     // 非法载荷（legacy 越界 / 新形态缺半边 / 越界 fps / 非 data）：静默丢弃，不转发
-    for (const bad of [3, -1, 1.5, '1', null]) {
+    for (const bad of [4, -1, 1.5, '1', null]) {
       await handler.processTextMessage(userSocket, JSON.stringify({
         type: 'browser_live_quality', sessionId: 11, data: { level: bad },
       }));
@@ -866,7 +881,7 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     for (const bad of [
       { quality: 1 },
       { fps: 8 },
-      { quality: 3, fps: 8 },
+      { quality: 4, fps: 8 },
       { quality: 1, fps: 6 },
       { quality: 1, fps: '8' },
     ]) {
@@ -878,7 +893,7 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
       type: 'browser_live_quality', sessionId: 11, data: null,
     }));
     await flushMicrotasks();
-    expect(registry.sendToConnection).toHaveBeenCalledTimes(2);
+    expect(registry.sendToConnection).toHaveBeenCalledTimes(4);
   });
 
   it('协作画质反馈：按会话限速（1/s、burst 5）超限静默丢弃', async () => {
