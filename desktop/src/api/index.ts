@@ -70,10 +70,12 @@ api.interceptors.response.use(
     }
     const { data } = response
     if (data.code !== 0) {
-      const skipCodes = (response.config as InternalAxiosRequestConfig & { skipBusinessCodes?: number[] }).skipBusinessCodes
+      const config = response.config as InternalAxiosRequestConfig & { skipBusinessCodes?: number[]; skipErrorToast?: boolean }
+      const skipCodes = config.skipBusinessCodes
       const err = new Error(data.message || '请求失败') as Error & { toastShown?: boolean; code?: number }
       err.code = data.code
-      if (!skipCodes?.includes(data.code)) {
+      // skipErrorToast 同时覆盖 HTTP 错误与 Result 业务错误；会话搜索等调用方会自行处理繁忙 / 冲突。
+      if (!config.skipErrorToast && !skipCodes?.includes(data.code)) {
         ElMessage.error(data.message || '请求失败')
         err.toastShown = true
       }
