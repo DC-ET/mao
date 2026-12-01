@@ -219,7 +219,7 @@ context.progressNote = excluded ? null : {
 **历史通道**（刷新 / 重开 / 换设备 / 加载更早轮次）：
 
 - `GET /v1/sessions/:id/messages` 首页响应新增 `progressNotes` 数组（与 `compactionEvents` 完全同款，见 §3.7）；桌面 `useChat.fetchMessages`（useChat.ts:242-281）读入后 `setProgressNotes(sid, list)` 合入 store map。
-- 渲染（`ChatRoundList.vue`）：新增 prop `progressNotes`（与 `compactionEvents` 并列，:208），新增 `notesAfter(messageId)`（仿 `markersAfter`，:260-264：按 `anchorMsgId` 匹配），在既有 `<CompactionMarker>` 的各个挂点（:17/:45/:55/:83/:111/:134/:151/:181）旁渲染 `<ProgressNoteLine>`——一个只含 `MarkdownContent` 的无标签小组件（assistant 文本同款样式），播报文本跟在锚点消息（轮边界）之后，视觉上就是 Agent 在该轮说的话。`ProgressNoteLine` 必须自带 assistant 同款字号 / 行高 / 字距与 `p { margin: 0 }`：`MessageBubble` 的基础排版是 scoped 样式，跨不过组件边界，漏掉会回退到浏览器默认段间距，导致刷新后播报上下留白明显过大。
+- 渲染（`ChatRoundList.vue`）：新增 prop `progressNotes`（与 `compactionEvents` 并列，:208），新增 `notesAfter(messageId)`（仿 `markersAfter`，:260-264：按 `anchorMsgId` 匹配），在既有 `<CompactionMarker>` 的各个挂点（:17/:45/:55/:83/:111/:134/:151/:181）旁渲染 `<ProgressNoteLine>`——一个只含 `MarkdownContent` 的无标签小组件（assistant 文本同款样式），播报文本跟在锚点消息（轮边界）之后，视觉上就是 Agent 在该轮说的话；任务完成后播报随执行步骤一起折叠，展开步骤后才显示，不再单独露在折叠区外。`ProgressNoteLine` 必须自带 assistant 同款字号 / 行高 / 字距与 `p { margin: 0 }`：`MessageBubble` 的基础排版是 scoped 样式，跨不过组件边界，漏掉会回退到浏览器默认段间距，导致刷新后播报上下留白明显过大。
 - 锚点缺失兜底：`anchorMsgId` 为空、或对应消息不在当前已加载消息里（更早轮次未加载 / 被 `filterUserHiddenToolMessages` 剥除）时，该条不渲染——不错插到别的位置。已加载范围内的锚点必中（分页加载更早轮次后自动出现，与 `markersInMessages` 同思路）。
 - 双通道关系：实时节点管「执行中看得到」，历史节点管「刷新后看得到」；两者按 note id 去重，不会同屏出现两条相同播报。历史锚点不在当前加载窗口时该条不渲染，等加载更早轮次后由 `ChatRoundList` 补出，绝不能回退成实时节点挂到当前执行气泡。
 

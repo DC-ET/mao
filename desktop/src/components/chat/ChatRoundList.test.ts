@@ -87,3 +87,14 @@ describe('压缩分隔线在文件变更之后', () => {
     }
   })
 })
+
+describe('执行进展播报随步骤折叠', () => {
+  const noteFors = findElements(withSteps, el => el.tag === 'ProgressNoteLine')
+    .map(el => propExp(el, 'for'))
+
+  it('折叠态不在步骤区外露播报，只保留展开后的步骤内联与最终回复内联', () => {
+    expect(noteFors).toContain('note in notesForMessage(step)')
+    expect(noteFors).toContain('note in notesForMessage(round.finalReply)')
+    expect(noteFors).not.toContain('note in notesInMessages(round.collapsedSteps)')
+  })
+})

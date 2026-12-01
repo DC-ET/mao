@@ -62,11 +62,6 @@
           :key="'c-' + ev.id"
           :event="ev"
         />
-        <ProgressNoteLine
-          v-for="note in notesInMessages(round.collapsedSteps)"
-          :key="'pn-' + note.id"
-          :note="note"
-        />
       </template>
 
       <MessageBubble
@@ -306,12 +301,6 @@ function markersAfter(messageId?: string | number | null): CompactionEvent[] {
 function notesForMessage(message?: ChatMessage | null): ProgressNote[] {
   if (message == null) return []
   const ids = new Set<string>([String(message.id), ...(message.mergedSourceIds ?? [])])
-  return (props.progressNotes ?? []).filter(n => n.anchorMsgId != null && ids.has(String(n.anchorMsgId)))
-}
-
-/** 折叠态兜底：锚点消息被折叠进行列时，按列表整体匹配（与 markersInMessages 同思路）。 */
-function notesInMessages(messages: ChatMessage[]): ProgressNote[] {
-  const ids = new Set(messages.map(m => String(m.id)))
   return (props.progressNotes ?? []).filter(n => n.anchorMsgId != null && ids.has(String(n.anchorMsgId)))
 }
 
