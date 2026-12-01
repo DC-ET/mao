@@ -6,6 +6,7 @@ const {
   createCliError,
   requireString,
   requireNumber,
+  requireSessionId,
   optionalString,
   optionalNumber,
   optionalBoolean,
@@ -19,7 +20,7 @@ const HELP = `用法:
   mao skill get --name <名称> [--folder <绝对路径>]
   mao skill upload --dir <技能目录>
   mao skill delete --name <名称> [--folder <绝对路径>]
-  mao skill sync-package --session-id <id> [--out <路径>]
+  mao skill sync-package --session-id <id|current> [--out <路径>]
   mao skill bundle-get --name <名称> [--owner <用户id>] [--out <路径>]
   mao skill bundle-import --bundle-file <路径>|--bundle-json '<JSON>' [--confirm true|false]
 
@@ -129,7 +130,7 @@ async function handle(ctx) {
       return;
     }
     case 'sync-package': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const out = optionalString(flags, 'out') || `skills-sync-${sessionId}.zip`;
       const saved = await downloadToFile({
         ...common,

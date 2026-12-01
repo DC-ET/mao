@@ -88,6 +88,9 @@ function buildChildEnv(
   }
   const tz = readString(frameEnv, 'TZ');
   if (tz != null && tz !== '' && tz.length <= 64 && !tz.includes('\n') && !tz.includes('\0')) env.TZ = tz;
+  // 会话语义（2026-12）：哨兵触发目标会话 id；只接受纯数字，非法值丢弃不阻断探针
+  const sessionId = readString(frameEnv, 'MAO_SESSION_ID');
+  if (sessionId != null && /^[1-9]\d{0,15}$/.test(sessionId)) env.MAO_SESSION_ID = sessionId;
   const depsRoot = process.env.MAO_DEPS_DIR;
   if (depsRoot != null && depsRoot !== '') {
     const prefix = acceptedDepsPath(userId, depsRoot, readString(deps, 'NPM_CONFIG_PREFIX'));

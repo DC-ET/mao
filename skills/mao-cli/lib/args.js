@@ -106,6 +106,41 @@ function requireNumber(flags, name, label) {
   return value;
 }
 
+/**
+ * 会话 id 取值：正整数，或 current（读平台注入的 MAO_SESSION_ID）。
+ * 平台在 Mao 会话 shell / 交互终端里注入 MAO_SESSION_ID；本地裸环境没有时要求显式数字。
+ */
+function resolveSessionIdValue(name, raw) {
+  const text = String(raw).trim();
+  if (text === 'current') {
+    const fromEnv = process.env.MAO_SESSION_ID;
+    const num = Number(fromEnv);
+    if (fromEnv === undefined || fromEnv === '' || !Number.isInteger(num) || num <= 0) {
+      throw createCliError(`--${name} current 需要 MAO_SESSION_ID 环境变量（在 Mao 会话 shell / 终端中自动注入），或显式传数字会话 id`);
+    }
+    return num;
+  }
+  const num = Number(text);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw createCliError(`参数 --${name} 必须是正整数（执行会话 id）或 current，收到: ${raw}`);
+  }
+  return num;
+}
+
+function optionalSessionId(flags, name = 'session-id') {
+  const value = optionalString(flags, name);
+  if (value === undefined) return undefined;
+  return resolveSessionIdValue(name, value);
+}
+
+function requireSessionId(flags, name = 'session-id', label = '会话 ID') {
+  const value = optionalSessionId(flags, name);
+  if (value === undefined) {
+    throw createCliError(`缺少必填参数 --${name}${label ? `（${label}）` : ''}`);
+  }
+  return value;
+}
+
 function optionalBoolean(flags, name) {
   const value = getFlag(flags, name);
   if (value === undefined) return undefined;
@@ -236,6 +271,9 @@ module.exports = {
   optionalString,
   optionalNumber,
   requireNumber,
+  optionalSessionId,
+  requireSessionId,
+  resolveSessionIdValue,
   optionalBoolean,
   parseCsv,
   parseJsonFlag,

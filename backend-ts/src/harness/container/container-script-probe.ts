@@ -11,7 +11,7 @@ import type { ChannelConnection } from './runtime-channel-server.js';
 /** 通道开销余量。脚本自己的超时在容器内按配置起算，不含拉起容器的时间。 */
 const FRAME_GRACE_MS = 15_000;
 
-const ENV_KEYS = ['HOME', 'TZ', 'MAO_WATCHER_ID', 'MAO_WATCHER_NAME'] as const;
+const ENV_KEYS = ['HOME', 'TZ', 'MAO_WATCHER_ID', 'MAO_WATCHER_NAME', 'MAO_SESSION_ID'] as const;
 
 export class ScriptProbeInfrastructureError extends Error {
   constructor(message: string) {

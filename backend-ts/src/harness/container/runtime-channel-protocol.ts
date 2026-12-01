@@ -65,6 +65,8 @@ export interface ScriptProbeFrameEnv {
   TZ?: string;
   MAO_WATCHER_ID: string;
   MAO_WATCHER_NAME: string;
+  /** 哨兵的触发目标会话 id（SPECIFIED_SESSION / REUSE_SESSION 才有）；供脚本 --session-id current 使用。 */
+  MAO_SESSION_ID?: string;
 }
 
 /**

@@ -4,6 +4,8 @@
 
 附件上传/列表/下载/删除，以及会话工作区与云端项目的常用浏览（列表 / 目录 / 读取 / Git 状态与差异）。完整文件操作面见文末「未 CLI 封装的文件能力」。
 
+所有 `--session-id` 参数支持 `current`：读取平台注入的 `MAO_SESSION_ID`（Mao 会话 shell / 终端自动注入），用于操作当前会话；非 Mao 环境需显式传数字会话 id。
+
 ## 命令选择
 
 | 场景 | 命令 |
@@ -18,6 +20,7 @@
 | 工作区 Git 状态 | `file workspace-git-status` |
 | 工作区 Git 单文件差异 | `file workspace-git-diff` |
 | 云端项目文件列表 | `file project-list` |
+| 工作区总览（项目 slug） | `file workspace-overview` |
 
 ---
 
@@ -187,6 +190,26 @@ mao file workspace-read --session-id 12 --path README.md --offset 0 --limit 2000
 
 ```bash
 mao file project-list --project-key demo --limit 30
+```
+
+---
+
+## 命令：mao file workspace-overview
+
+### 用途
+
+列出本人工作区总览（`projects/` 下的项目、会话临时目录、受管机器人通道工作区等），用于获取项目 slug。创建 SCRIPT 信号哨兵时，`--script-path` 需要 `<项目slug>/<子路径>` 或本人 projects 根内绝对路径，可先用本命令拿 slug。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 默认值 | 含义 |
+|------|------|------|--------|------|
+| `--kind` | 否 | 枚举 | — | 只列指定类型：`project` / `temp` / `other` / `channel` |
+
+### 示例
+
+```bash
+mao file workspace-overview --kind project
 ```
 
 ---

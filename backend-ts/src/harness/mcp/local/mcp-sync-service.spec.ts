@@ -150,6 +150,16 @@ describe('McpSyncService', () => {
       expect(result.tools).toEqual([]);
       expect(result.warnings).toEqual(['github: connect refused']);
     });
+
+    it('injects MAO_SESSION_ID into MCP server env', async () => {
+      await service.connectForCloud(42, [httpServer as never], clientManager, null);
+      expect(connectAndListTools.mock.calls[0][2]).toEqual({ TOKEN: 'x', MAO_SESSION_ID: '42' });
+    });
+
+    it('does not inject MAO_SESSION_ID for invalid session ids', async () => {
+      await service.connectForCloud(0, [httpServer as never], clientManager, null);
+      expect(connectAndListTools.mock.calls[0][2]).toEqual({ TOKEN: 'x' });
+    });
   });
 
   describe('connectForCloud session snapshot (prefix cache stability)', () => {

@@ -6,6 +6,7 @@ const {
   requireNumber,
   optionalString,
   optionalNumber,
+  optionalSessionId,
   optionalBoolean,
   hasHelp,
 } = require('../args');
@@ -23,8 +24,8 @@ const HELP = `用法:
   mao open calls list [--token-id <id>] [--trigger-id <id>] [--agent-id <id>] [--outcome <值>] [--source <值>] [--http-status <n>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--page <n>] [--size <n>]
   mao open calls get --id <id>
   mao open trigger list
-  mao open trigger create --name <名称> --agent-id <id> [--session-id <id>]   # secret 只显示一次
-  mao open trigger update --id <id> [--name] [--agent-id] [--session-id] [--enabled true|false]
+  mao open trigger create --name <名称> --agent-id <id> [--session-id <id|current>]   # secret 只显示一次
+  mao open trigger update --id <id> [--name] [--agent-id] [--session-id <id|current>] [--enabled true|false]
   mao open trigger delete --id <id>
   mao open trigger rotate-secret --id <id>                       # 新明文只显示一次
   mao open subscription list
@@ -37,7 +38,7 @@ const HELP = `用法:
   mao open admin call --id <id>                                  # 管理端流水详情（openapi:read）
   mao open admin stats [--granularity day|token] [--start-date] [--end-date] [--token-id] [--agent-id]   # 调用统计（openapi:read）
   mao open admin replay --id <id> [--message <文本>]              # 重发一次 API 调用（openapi:replay）
-  mao open run --agent-id <id> --message <文本> [--session-id <id>] --api-token <mao_...>
+  mao open run --agent-id <id> --message <文本> [--session-id <id|current>] --api-token <mao_...>
 
 说明:
   管理子命令（token/trigger/subscription）走登录会话 JWT，只能管理本人资源；
@@ -132,7 +133,7 @@ async function triggerGroup(ctx) {
         ...common,
         method: 'POST',
         path: '/open/triggers',
-        body: { name, agentId, sessionId: optionalNumber(flags, 'session-id') },
+        body: { name, agentId, sessionId: optionalSessionId(flags) },
       });
       outputResult(result, globals);
       return;
@@ -142,7 +143,7 @@ async function triggerGroup(ctx) {
       const body = {};
       const name = optionalString(flags, 'name');
       const agentId = optionalNumber(flags, 'agent-id');
-      const sessionId = optionalNumber(flags, 'session-id');
+      const sessionId = optionalSessionId(flags);
       const enabled = optionalBoolean(flags, 'enabled');
       if (name != null) body.name = name;
       if (agentId != null) body.agentId = agentId;
@@ -348,7 +349,7 @@ async function runAction({ flags, globals }) {
     timeoutMs: globals.timeoutMs,
     method: 'POST',
     path: `/open/agents/${agentId}/run`,
-    body: { message, sessionId: optionalNumber(flags, 'session-id') },
+    body: { message, sessionId: optionalSessionId(flags) },
   });
   outputResult(result, globals);
 }

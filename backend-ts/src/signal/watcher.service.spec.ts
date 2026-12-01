@@ -1655,7 +1655,7 @@ describe('SCRIPT 哨兵（V189）', () => {
       { input: { compareMode: 'STATUS_CODE' }, message: 'HASH/JSON_FIELD' },
       { input: { intervalMinutes: 1 }, message: '5~1440' },
       { input: { scriptPath: 'ops/../other/check.sh' }, message: '..' },
-      { input: { scriptPath: '/etc/passwd' }, message: '相对路径' },
+      { input: { scriptPath: '/etc/passwd' }, message: '越出项目工作区' },
       { input: { scriptPath: 'ops/sentinels/missing.sh' }, message: '脚本文件不存在' },
     ];
     for (const c of cases) {
@@ -1664,6 +1664,32 @@ describe('SCRIPT 哨兵（V189）', () => {
     // 超大小：256KB 上限
     writeUserScript(7, 'ops/sentinels/big.sh', 'x'.repeat(256 * 1024 + 1));
     await expect(h.service.create(7, scriptInput({ scriptPath: 'ops/sentinels/big.sh' }))).rejects.toThrow('过大');
+  });
+
+  it('create：接受本人 projects 根内绝对路径并归一化为相对路径落库', async () => {
+    const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
+    const absolute = writeUserScript(7, 'ops/sentinels/disk.sh', 'echo ok\n');
+    const view = await h.service.create(7, scriptInput({ scriptPath: absolute }));
+    expect(view.scriptPath).toBe('ops/sentinels/disk.sh');
+    expect(h.watchers.get(view.id)!.scriptPath).toBe('ops/sentinels/disk.sh');
+  });
+
+  it('create：相对路径经软链时原样落库（不解析为真实目标）', async () => {
+    const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
+    const target = writeUserScript(7, 'ops/sentinels/v2.sh', 'echo ok\n');
+    const link = join(projectsRoot, '7', 'projects', 'ops/sentinels/current.sh');
+    symlinkSync(target, link);
+    const view = await h.service.create(7, scriptInput({ scriptPath: 'ops/sentinels/current.sh' }));
+    expect(view.scriptPath).toBe('ops/sentinels/current.sh');
+  });
+
+  it('create：缺文件报错带项目根与解析路径，项目缺失单独提示', async () => {
+    const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
+    writeUserScript(7, 'ops/sentinels/disk.sh', 'echo ok\n');
+    await expect(h.service.create(7, scriptInput({ scriptPath: 'ops/sentinels/missing.sh' })))
+      .rejects.toThrow(/脚本文件不存在：ops\/sentinels\/missing\.sh（解析路径：.*；项目工作区根：/);
+    await expect(h.service.create(7, scriptInput({ scriptPath: 'no-such-project/check.sh' })))
+      .rejects.toThrow('项目不存在');
   });
 
   it('runCheck：首轮建基线（exit_code=0、httpStatus=null），不触发', async () => {
@@ -1736,6 +1762,7 @@ describe('SCRIPT 哨兵（V189）', () => {
 
   it('runCheck：脚本文件被删 → 记失败走退避', async () => {
     const h = harness({ watcher: scriptWatcher(), scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
+    mkdirSync(join(projectsRoot, '7', 'projects', 'ops', 'sentinels'), { recursive: true });
     await h.service.runCheck(1);
     expect(h.scriptProbeExecute).not.toHaveBeenCalled();
     expect(h.checks).toHaveLength(1);
@@ -1883,6 +1910,7 @@ describe('SCRIPT 哨兵（V189）', () => {
       scriptProjectsRoot: projectsRoot,
       containerScriptProbe: { enabledFor: async () => true, execute },
     });
+    mkdirSync(join(projectsRoot, '7', 'projects', 'ops', 'sentinels'), { recursive: true });
     await h.service.runCheck(1);
     expect(execute).not.toHaveBeenCalled();
     expect(h.checks[0]!.error).toContain('脚本文件不存在');
@@ -1920,7 +1948,7 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     rmSync(homeRoot, { recursive: true, force: true });
   });
 
-  function scriptWatcher(): SignalWatcher {
+  function scriptWatcher(overrides: Partial<SignalWatcher> = {}): SignalWatcher {
     return watcher({
       name: '磁盘',
       url: '',
@@ -1931,6 +1959,7 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
       probeType: 'SCRIPT',
       scriptPath: 'ops/sentinels/disk.sh',
       scriptTimeoutSeconds: 60,
+      ...overrides,
     });
   }
 
@@ -2077,6 +2106,30 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     expect(env.MAO_WATCHER_ID).toBe('1');
     expect(env.MAO_WATCHER_NAME).toBe('磁盘');
     expect(env.APP_SIGNAL_SECRET).toBeUndefined();
+  });
+
+  it('SPECIFIED_SESSION 哨兵向脚本探针下发 MAO_SESSION_ID', async () => {
+    const h = harness({
+      watcher: scriptWatcher({ triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42 }),
+      scriptProbe: scriptProbeResult,
+      scriptProjectsRoot: projectsRoot,
+    });
+    writeUserScript(7, 'ops/sentinels/disk.sh', 'echo 100\n');
+    await h.service.runCheck(1);
+    const env = h.scriptProbeExecute.mock.calls[0]![0]!.env;
+    expect(env.MAO_SESSION_ID).toBe('42');
+  });
+
+  it('NEW_SESSION 哨兵不向脚本探针下发 MAO_SESSION_ID', async () => {
+    const h = harness({
+      watcher: scriptWatcher({ triggerMode: 'NEW_SESSION', specifiedSessionId: null }),
+      scriptProbe: scriptProbeResult,
+      scriptProjectsRoot: projectsRoot,
+    });
+    writeUserScript(7, 'ops/sentinels/disk.sh', 'echo 100\n');
+    await h.service.runCheck(1);
+    const env = h.scriptProbeExecute.mock.calls[0]![0]!.env;
+    expect(env.MAO_SESSION_ID).toBeUndefined();
   });
 
   it('gitTokens 为空时不注入 GIT_TOKEN_* 与 askpass', async () => {

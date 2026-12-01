@@ -282,6 +282,21 @@ describe('ShellSessionTool marker and environment handling', () => {
     expect(written()).not.toContain('MAO_BASE_URL');
   });
 
+  it('injects MAO_SESSION_ID before the command', async () => {
+    const { tool, written } = harness({}, { getSiteBaseUrl: vi.fn(async () => null) });
+    await tool.execute(JSON.stringify({ command: 'echo $MAO_SESSION_ID' }), 11, 7, '/tmp');
+    const out = written();
+    expect(out).toContain('export MAO_SESSION_ID=11');
+    expect(out.indexOf('export MAO_SESSION_ID')).toBeLessThan(out.indexOf('echo $MAO_SESSION_ID'));
+  });
+
+  it('unsets MAO_SESSION_ID when there is no session context', async () => {
+    const { tool, written } = harness({}, { getSiteBaseUrl: vi.fn(async () => null) });
+    await tool.execute(JSON.stringify({ command: 'echo hi' }), null, 7, '/tmp');
+    expect(written()).toContain('unset MAO_SESSION_ID');
+    expect(written()).not.toContain('export MAO_SESSION_ID');
+  });
+
   it('injects MAO_BROWSER_LIVE_RECORD for host-mode sidecar recording', async () => {
     const getBrowserLiveRecordEnabled = vi.fn(async () => true);
     const { tool, written } = harness({}, undefined, { getBrowserLiveRecordEnabled });

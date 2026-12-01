@@ -7,6 +7,7 @@ const {
   hasHelp,
   optionalNumber,
   optionalString,
+  optionalSessionId,
 } = require('../args');
 const { request } = require('../http');
 const { outputResult } = require('../output');
@@ -31,6 +32,7 @@ const HELP = `用法:
 
 说明:
   除 admin-list 外均操作用户本人哨兵（登录态 JWT，不需要管理权限）；admin-list / admin-get / admin-checks 为管理端只读接口，需 signal:read 权限。
+  哨兵仅服务于用户直接表达的哨兵配置需求（用户明确说「盯/监控/变化时通知…」才创建）；禁止 Agent 在自身任务执行中擅自创建或修改哨兵。
 
 字段:
   --name            哨兵名称，1~128 字符（create 必填）
@@ -47,15 +49,18 @@ const HELP = `用法:
   --compare-mode    判定模式：HASH（默认，整体内容哈希）/ JSON_FIELD（按 --json-path 提取）/ STATUS_CODE（HTTP 状态码）
                     SCRIPT 仅支持 HASH / JSON_FIELD
   --json-path       JSON_FIELD 的点分提取路径，支持数组下标，如 data.list.0.price
-  --trigger-mode    NEW_SESSION（默认，每次变化新建会话）/ REUSE_SESSION（复用本哨兵自己的会话持续聊）/
-                    SPECIFIED_SESSION（在 --session-id 指定的会话中执行）
-  --session-id      SPECIFIED_SESSION 模式的执行会话 id；单传（不带 --trigger-mode）隐含指定模式。
-                    会话必须属于本人、为主会话且云端执行；会话被删/归档后触发判失败计连败，不自动降级
+  --trigger-mode    NEW_SESSION（每次变化新建会话）/ REUSE_SESSION（复用本哨兵自己的会话持续聊）/
+                    SPECIFIED_SESSION（在 --session-id 指定的会话中执行）。
+                    create 未显式传时：有 --session-id 或 MAO_SESSION_ID（会话 shell / 终端自动注入）→
+                    SPECIFIED_SESSION + 该会话；否则 NEW_SESSION
+  --session-id      SPECIFIED_SESSION 模式的执行会话 id：正整数或 current（读 MAO_SESSION_ID）；单传（不带
+                    --trigger-mode）隐含指定模式。会话必须属于本人、为主会话且云端执行；会话被删/归档后触发判失败计连败，不自动降级
   --copy-from       复制源哨兵 id：未显式修改的敏感请求头与请求体由后端从源行解密继承，CLI 不接触明文；
                     指定会话不会被服务端继承，副本需显式传 --session-id
-  --script-path     SCRIPT 探针要执行的脚本：相对 projects 根（{workspaceRoot}/{userId}/projects）的路径，必须以项目 slug 开头
-                    （如 mao/.mao/sentinels/check.sh）；只写项目内相对路径会报「脚本文件不存在」；非绝对路径、不含 .. 段；
-                    stdout 作为判定值，退出码非 0 记一次失败（SCRIPT 必填）
+  --script-path     SCRIPT 探针要执行的脚本：推荐写相对 projects 根（{workspaceRoot}/{userId}/projects）的
+                    「<项目slug>/<子路径>」（如 mrs-yarn-monitor/sentinels/check.sh）；也接受本人 projects 根内的绝对路径
+                    （服务端归一化为相对路径落库）。只写项目内相对路径、或写进会话工作区都会报「脚本文件不存在」；
+                    不含 .. 段；stdout 作为判定值，退出码非 0 记一次失败（SCRIPT 必填）
   --timeout-seconds SCRIPT 探针超时秒数，5~300 的整数，默认 60
 
 update 的部分更新口径（与后端一致）:
@@ -191,6 +196,13 @@ function readBodyText(flags) {
   return undefined;
 }
 
+/** 当前会话 id（平台注入的 MAO_SESSION_ID）：缺失或非法返回 null。 */
+function currentSessionIdFromEnv() {
+  const raw = process.env.MAO_SESSION_ID;
+  const num = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isInteger(num) && num > 0 ? num : null;
+}
+
 function promptFromFlags(flags) {
   const raw = getFlag(flags, 'prompt-template', 'prompt');
   if (raw === undefined || raw === true) return undefined;
@@ -252,11 +264,8 @@ function collectFields(flags) {
   // 指定会话（V197）：单传 --session-id 不带 --trigger-mode 时显式同步下发 SPECIFIED_SESSION——
   // 后端对「键未下发」按沿用库值合并，缺了这行 update 单传 --session-id 会被 normalizeInput
   // 按 NEW_SESSION 归一后单侧归空、静默丢弃。
-  const sessionId = optionalNumber(flags, 'session-id');
+  const sessionId = optionalSessionId(flags, 'session-id');
   if (sessionId !== undefined) {
-    if (!Number.isInteger(sessionId) || sessionId <= 0) {
-      throw createCliError('--session-id 必须为正整数（执行会话 id）');
-    }
     patch.specifiedSessionId = sessionId;
     if (patch.triggerMode === undefined) patch.triggerMode = 'SPECIFIED_SESSION';
   }
@@ -314,7 +323,12 @@ function validate(patch, { creating }) {
     throw createCliError('--session-id 仅在 --trigger-mode SPECIFIED_SESSION 时生效（单传 --session-id 即隐含指定模式）');
   }
   if (patch.triggerMode === 'SPECIFIED_SESSION' && patch.specifiedSessionId === undefined) {
-    throw createCliError('--trigger-mode SPECIFIED_SESSION 必须配套 --session-id（执行会话 id）');
+    // D1（2026-12）：显式 SPECIFIED_SESSION 但没给 id 时，create 允许回落到当前会话（MAO_SESSION_ID）。
+    const envSessionId = creating ? currentSessionIdFromEnv() : null;
+    if (envSessionId == null) {
+      throw createCliError('--trigger-mode SPECIFIED_SESSION 必须配套 --session-id（执行会话 id，可用 current 读取当前会话）');
+    }
+    patch.specifiedSessionId = envSessionId;
   }
   if (patch.url !== undefined) {
     const raw = patch.url.trim();
@@ -384,14 +398,12 @@ function validate(patch, { creating }) {
       throw createCliError('JSON_FIELD 模式必须填写提取路径（--json-path）');
     }
   }
-  // 脚本路径：项目工作区内相对路径，与后端 assertScriptPathFormat 同口径提前拦
+  // 脚本路径：相对 projects 根（<项目slug>/<子路径>）或本人 projects 根内的绝对路径；
+  // 归属校验在后端（realpath + isUnder），CLI 只拦空路径与 .. 段。
   if (patch.scriptPath !== undefined) {
     const raw = patch.scriptPath.trim();
     if (raw === '') {
       throw createCliError('脚本路径不能为空（--script-path）');
-    }
-    if (raw.startsWith('/')) {
-      throw createCliError('脚本路径必须是项目工作区内的相对路径（如 my-project/sentinels/check.sh）');
     }
     if (raw.split('/').some((segment) => segment === '..')) {
       throw createCliError('脚本路径不允许包含 .. 段');
@@ -482,14 +494,28 @@ async function handle(ctx) {
     }
     case 'create': {
       const patch = validate(collectFields(flags), { creating: true });
+      // D1（2026-12）：未显式指定触发方式时，优先绑定当前会话（平台注入 MAO_SESSION_ID），
+      // 否则维持 NEW_SESSION；显式 --trigger-mode / --session-id 永远优先。
+      const autoSessionId = patch.triggerMode === undefined && patch.specifiedSessionId === undefined
+        ? currentSessionIdFromEnv() : null;
       const body = {
         ...patch,
         method: patch.method ?? 'GET',
         intervalMinutes: patch.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
         compareMode: patch.compareMode ?? 'HASH',
-        triggerMode: patch.triggerMode ?? 'NEW_SESSION',
+        triggerMode: patch.triggerMode ?? (autoSessionId != null ? 'SPECIFIED_SESSION' : 'NEW_SESSION'),
+        ...(autoSessionId != null ? { specifiedSessionId: autoSessionId } : {}),
       };
-      const result = await request({ ...common, method: 'POST', path: '/signal-watchers', body });
+      let result;
+      try {
+        result = await request({ ...common, method: 'POST', path: '/signal-watchers', body });
+      } catch (e) {
+        const message = e && e.message ? String(e.message) : '';
+        if (autoSessionId != null && message.includes('会话')) {
+          throw createCliError(`${message}\n当前会话（#${autoSessionId}）不可作为哨兵触发目标，可改用 --trigger-mode NEW_SESSION 每次新建会话。`);
+        }
+        throw e;
+      }
       outputResult(result, globals);
       return;
     }

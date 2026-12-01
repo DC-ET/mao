@@ -106,6 +106,8 @@ export class McpSyncService {
       }
       try {
         const env = this.mcpServerService.decryptEnv(server);
+        // 会话语义（2026-12）：MCP 子进程可经 mao-cli --session-id current 操作当前会话
+        if (Number.isInteger(sessionId) && sessionId > 0) env.MAO_SESSION_ID = String(sessionId);
         const listed = await clientManager.connectAndListTools(sessionId, server, env, cancelFlag);
         tools.push(...listed);
         if (server.id != null) succeeded.add(server.id);

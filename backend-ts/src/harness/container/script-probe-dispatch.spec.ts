@@ -105,6 +105,28 @@ describe('dispatchScriptProbe', () => {
     }
   });
 
+  it('帧里的 MAO_SESSION_ID 仅纯数字注入子进程 env', async () => {
+    const { projects } = layout();
+    const script = writeScript(projects, 'sid.sh', 'printf "SID=%s\\n" "${MAO_SESSION_ID-unset}"\n');
+    const ok = await dispatchScriptProbe({
+      scriptPath: script,
+      timeoutSeconds: 10,
+      env: { MAO_WATCHER_ID: '1', MAO_WATCHER_NAME: 'n', MAO_SESSION_ID: '42' },
+      deps: null,
+    });
+    expect(ok.ok).toBe(true);
+    expect(Buffer.from(ok.stdoutBase64 ?? '', 'base64').toString('utf8')).toContain('SID=42');
+
+    const bad = await dispatchScriptProbe({
+      scriptPath: script,
+      timeoutSeconds: 10,
+      env: { MAO_WATCHER_ID: '1', MAO_WATCHER_NAME: 'n', MAO_SESSION_ID: '42;echo pwned' },
+      deps: null,
+    });
+    expect(bad.ok).toBe(true);
+    expect(Buffer.from(bad.stdoutBase64 ?? '', 'base64').toString('utf8')).toContain('SID=unset');
+  });
+
   // msys sh 的 env 变量跨边界翻译在 Windows 打印非原值：断言的是 Linux 部署语义
   it.skipIf(process.platform === 'win32')('HOME 与 deps 前缀越出本人目录时丢掉，探针仍执行', async () => {
     const { projects } = layout();

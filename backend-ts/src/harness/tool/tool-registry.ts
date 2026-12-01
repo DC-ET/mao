@@ -47,8 +47,8 @@ import type { LlmAdapter } from '../llm/chat-request.js';
 import { TaskCreateTool, TaskDeleteTool, TaskListTool, TaskUpdateTool } from './impl/task-tools.js';
 import {
   CreateScheduledTaskTool, DeleteScheduledTaskTool, ListScheduledTasksTool, UpdateScheduledTaskTool,
+  type SignalWatcherServiceRef,
 } from './impl/scheduled-task-tools.js';
-import { CreateSignalWatcherTool, ListSignalWatchersTool, type SignalWatcherServiceRef } from './impl/signal-watcher-tools.js';
 import { FeishuDownloadFileTool } from './impl/feishu-tools.js';
 import { SendImageTool, SendFileTool, WechatSendStrategy, FeishuSendStrategy, DingtalkSendStrategy, type SendFileStore, type SendDownloadLinkIssuer } from './impl/send-media-tool.js';
 import type { LocalDeliveryFetchService } from '../local/delivery-fetch.service.js';
@@ -218,15 +218,10 @@ export function createDefaultToolRegistry(deps: DefaultToolRegistryDeps): ToolRe
     new TaskUpdateTool(deps.sessionTodoMapper),
     new TaskDeleteTool(deps.sessionTodoMapper),
     new CreateScheduledTaskTool(deps.scheduledTaskService, deps.sessionService),
-    new ListScheduledTasksTool(deps.scheduledTaskService),
+    new ListScheduledTasksTool(deps.scheduledTaskService, deps.getSignalWatcherService),
     new UpdateScheduledTaskTool(deps.scheduledTaskService),
     new DeleteScheduledTaskTool(deps.scheduledTaskService),
-    // 信号哨兵两件套（V189）：仅装配了晚绑定 ref 时注册（缺省装配工具集不变）
-    ...(deps.getSignalWatcherService != null ? [
-      new ListSignalWatchersTool(deps.getSignalWatcherService, deps.sessionService),
-      new CreateSignalWatcherTool(deps.getSignalWatcherService, deps.sessionService),
-    ] : []),
-    // Agent 静默问题上报（2026-11-27）：同信号哨兵口径条件注册；可用性开关在 HarnessService 门控。
+    // Agent 静默问题上报（2026-11-27）：同 getSignalWatcherService 晚绑定口径条件注册；可用性开关在 HarnessService 门控。
     ...(deps.agentReportSink != null ? [new ReportIssueTool(deps.agentReportSink)] : []),
     // 统一发送图片 / 文件（技术方案 2026-11-18-unified-send-media）：六个通道发送工具收编为
     // send_image / send_file，通道推送逻辑移进策略（send-media-tool.ts），旧类删除。

@@ -215,7 +215,7 @@ export class ShellSessionTool extends BaseTool {
     try {
       // 持久会话的用户环境不会自动更新，执行前按当前触发者刷新 Git/Home 环境。
       this.sessionManager.refreshUserEnvironment?.(session, userId, tokenMap, null, envVars);
-      await this.injectMaoToken(session, userId);
+      await this.injectMaoToken(session, userId, conversationId);
       // 复用已有会话时 getOrCreate 不会改变 cwd，必须显式 cd
       if (workdirArg && workdir) {
         const cd = await this.executeWithMarker(session, 'cd ' + shellSingleQuote(workdir), WORKDIR_TIMEOUT_MS);
@@ -367,7 +367,7 @@ export class ShellSessionTool extends BaseTool {
         session, userId, tokenMap, null, await this.sessionManager.resolveEnvVarsForSession(session, userId),
       );
       // 与 exec 一致：写命令前重新注入短效 MAO_TOKEN
-      await this.injectMaoToken(session, userId);
+      await this.injectMaoToken(session, userId, conversationId);
       // 输入本身不带结束标记，必须额外回显 marker，否则只能空等到超时
       const marker = this.newMarker();
       this.writeCommand(session, input, marker, true, null);
@@ -497,10 +497,17 @@ export class ShellSessionTool extends BaseTool {
     return this.outputManager.readUntilMarker(session, marker, timeoutMs);
   }
 
-  /** 为 CLOUD shell 注入站点地址与短效 JWT，供 mao / mao-agent CLI 使用。必须在写入命令前完成，否则 export 会排到命令之后。 */
-  private async injectMaoToken(session: ShellSession, userId: number | null): Promise<void> {
+  /** 为 CLOUD shell 注入站点地址、会话 id 与短效 JWT，供 mao / mao-agent CLI 使用。必须在写入命令前完成，否则 export 会排到命令之后。 */
+  private async injectMaoToken(session: ShellSession, userId: number | null, conversationId: number | null): Promise<void> {
     await this.injectMaoBaseUrl(session);
     await this.injectBrowserLiveRecord(session);
+    // 会话 ID：与交互终端同名（MAO_SESSION_ID），CLI 的 --session-id current 依赖它。
+    // 同一 shell 可能被不同会话复用，无有效会话时显式 unset，避免残留上一个会话的 id。
+    if (conversationId != null && Number.isInteger(conversationId) && conversationId > 0) {
+      session.writeStdin('export MAO_SESSION_ID=' + conversationId + '\n');
+    } else {
+      session.writeStdin('unset MAO_SESSION_ID\n');
+    }
     if (userId == null) return;
     if (this.ecpInjector) {
       try {

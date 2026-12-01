@@ -56,4 +56,59 @@ describe('ScheduledTaskTools', () => {
     expect(JSON.parse(await del.execute(JSON.stringify({ task_id: 3 }), 11, 7, null)).success).toBe(true);
     expect(JSON.parse(await del.execute(JSON.stringify({ task_id: 3 }), 11, null, null)).error).toContain('用户');
   });
+
+  it('list_scheduled_tasks 附带哨兵概要：20 条上限、字段截断与 mao-cli 指路', async () => {
+    const longName = '哨兵'.repeat(30);
+    const longUrl = 'https://example.com/' + 'x'.repeat(200);
+    const watchers = Array.from({ length: 25 }, (_, index) => ({
+      id: 100 - index,
+      name: longName,
+      agentId: 5,
+      probeType: 'HTTP',
+      method: 'GET',
+      url: longUrl,
+      scriptPath: null,
+      intervalMinutes: 10,
+      status: 'ACTIVE',
+      triggerMode: 'SPECIFIED_SESSION',
+      lastChangedAt: null,
+    }));
+    const watcherService = { list: vi.fn(async () => watchers) };
+    const list = new ListScheduledTasksTool(scheduled as never, (() => watcherService) as never);
+    const out = JSON.parse(await list.execute('{}', 11, 7, null));
+    expect(out.total).toBe(1);
+    expect(out.signal_watchers_total).toBe(25);
+    expect(out.signal_watchers_truncated).toBe(true);
+    expect(out.signal_watchers).toHaveLength(20);
+    expect(out.signal_watchers[0].name.endsWith('…')).toBe(true);
+    expect(Array.from(out.signal_watchers[0].name)).toHaveLength(41);
+    expect(out.signal_watchers[0].target.endsWith('…')).toBe(true);
+    expect(out.signal_watchers[0].target).toContain('GET https://example.com/');
+    expect(out.signal_watchers_hint).toContain('mao signal-watcher list');
+    expect(out.signal_watchers_hint).toContain('mao signal-watcher get --id');
+  });
+
+  it('list_scheduled_tasks：无哨兵不输出 hint，读取失败降级为 signal_watchers_error', async () => {
+    const empty = new ListScheduledTasksTool(scheduled as never, (() => ({ list: vi.fn(async () => []) })) as never);
+    const emptyOut = JSON.parse(await empty.execute('{}', 11, 7, null));
+    expect(emptyOut.signal_watchers).toEqual([]);
+    expect(emptyOut.signal_watchers_total).toBe(0);
+    expect(emptyOut.signal_watchers_hint).toBeUndefined();
+
+    const broken = new ListScheduledTasksTool(
+      scheduled as never,
+      (() => ({ list: vi.fn(async () => { throw new Error('signal watcher service not assembled yet'); }) })) as never,
+    );
+    const brokenOut = JSON.parse(await broken.execute('{}', 11, 7, null));
+    expect(brokenOut.total).toBe(1);
+    expect(brokenOut.signal_watchers_error).toContain('not assembled');
+    expect(brokenOut.signal_watchers).toBeUndefined();
+
+    // 未装配服务（构造参数缺省）：不输出哨兵相关字段，也不报错
+    const noServiceOut = JSON.parse(await new ListScheduledTasksTool(scheduled as never).execute('{}', 11, 7, null));
+    expect(noServiceOut.total).toBe(1);
+    expect(noServiceOut.signal_watchers).toBeUndefined();
+    expect(noServiceOut.signal_watchers_total).toBeUndefined();
+    expect(noServiceOut.signal_watchers_error).toBeUndefined();
+  });
 });

@@ -8,22 +8,25 @@ const {
   requireNumber,
   optionalString,
   optionalNumber,
+  optionalSessionId,
+  requireSessionId,
   hasHelp,
 } = require('../args');
 const { request, uploadMultipart, downloadToFile } = require('../http');
 const { outputResult, outputBinarySaved } = require('../output');
 
 const HELP = `用法:
-  mao file upload --file <路径> [--session-id <id>]
-  mao file list [--session-id <id>]
+  mao file upload --file <路径> [--session-id <id|current>]
+  mao file list [--session-id <id|current>]
   mao file delete --id <id>
   mao file download --id <id> --out <路径>
-  mao file workspace-list --session-id <id> [--filter] [--limit]
-  mao file workspace-directory --session-id <id> [--dir]
-  mao file workspace-read --session-id <id> --path <相对路径> [--offset] [--limit]
-  mao file workspace-git-status --session-id <id>
-  mao file workspace-git-diff --session-id <id> --path <相对路径>
+  mao file workspace-list --session-id <id|current> [--filter] [--limit]
+  mao file workspace-directory --session-id <id|current> [--dir]
+  mao file workspace-read --session-id <id|current> --path <相对路径> [--offset] [--limit]
+  mao file workspace-git-status --session-id <id|current>
+  mao file workspace-git-diff --session-id <id|current> --path <相对路径>
   mao file project-list --project-key <key> [--filter] [--limit]
+  mao file workspace-overview [--kind project|temp|other|channel]
 `;
 
 async function handle(ctx) {
@@ -45,7 +48,7 @@ async function handle(ctx) {
       if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
         throw createCliError(`文件不存在: ${filePath}`);
       }
-      const sessionId = optionalNumber(flags, 'session-id');
+      const sessionId = optionalSessionId(flags);
       const fields = {};
       if (sessionId !== undefined) fields.sessionId = sessionId;
       const result = await uploadMultipart({
@@ -67,7 +70,7 @@ async function handle(ctx) {
         ...common,
         method: 'GET',
         path: '/files',
-        query: { sessionId: optionalNumber(flags, 'session-id') },
+        query: { sessionId: optionalSessionId(flags) },
       });
       outputResult(result, globals);
       return;
@@ -95,7 +98,7 @@ async function handle(ctx) {
       return;
     }
     case 'workspace-list': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const result = await request({
         ...common,
         method: 'GET',
@@ -110,7 +113,7 @@ async function handle(ctx) {
       return;
     }
     case 'workspace-directory': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const result = await request({
         ...common,
         method: 'GET',
@@ -124,7 +127,7 @@ async function handle(ctx) {
       return;
     }
     case 'workspace-read': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const fileRelPath = requireString(flags, 'path', '工作区相对路径');
       const result = await request({
         ...common,
@@ -141,7 +144,7 @@ async function handle(ctx) {
       return;
     }
     case 'workspace-git-status': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const result = await request({
         ...common,
         method: 'GET',
@@ -152,7 +155,7 @@ async function handle(ctx) {
       return;
     }
     case 'workspace-git-diff': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const fileRelPath = requireString(flags, 'path', '工作区相对路径');
       const result = await request({
         ...common,
@@ -176,6 +179,28 @@ async function handle(ctx) {
         },
       });
       outputResult(result, globals);
+      return;
+    }
+    case 'workspace-overview': {
+      // 2026-12：给 Agent 一个「项目 slug 从哪来」的入口（创建 SCRIPT 哨兵需要 <项目slug>/<子路径>）。
+      const kind = optionalString(flags, 'kind');
+      const KINDS = new Set(['project', 'temp', 'other', 'channel']);
+      if (kind !== undefined && !KINDS.has(kind.toLowerCase())) {
+        throw createCliError('--kind 只能是 project / temp / other / channel');
+      }
+      const result = await request({ ...common, method: 'GET', path: '/files/workspace-overview' });
+      if (kind === undefined) {
+        outputResult(result, globals);
+      } else {
+        // request() 返回完整信封 { code, message, data }（见 lib/http.js），entries 在 data 里；
+        // 过滤后仍按信封回填，交给 outputResult 解 data。
+        const normalized = kind.toLowerCase();
+        const data = result?.data ?? {};
+        const entries = Array.isArray(data.entries)
+          ? data.entries.filter((entry) => entry?.kind === normalized)
+          : [];
+        outputResult({ ...result, data: { ...data, entries } }, globals);
+      }
       return;
     }
     default:

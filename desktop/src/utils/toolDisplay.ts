@@ -47,6 +47,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   update_scheduled_task: '更新定时任务',
   delete_scheduled_task: '删除定时任务',
   list_scheduled_tasks: '查询定时任务',
+  // 已移除的工具（2026-12 哨兵入口收敛）：映射仅用于历史消息渲染，勿当作现存工具
   create_signal_watcher: '创建信号哨兵',
   list_signal_watchers: '查询信号哨兵',
   page_inspect: '查看页面元素',

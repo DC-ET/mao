@@ -8,6 +8,8 @@
 
 管理面在桌面端「设置 → 信号哨兵」自助完成；管理后台（`signal:read` 权限）只提供只读清单。全部接口只接受登录会话（JWT），且只能操作本人数据（决策 15）。
 
+**Agent 使用约束**：哨兵仅服务于用户直接表达的哨兵配置需求（用户明确说「盯 / 监控 / 变化时通知…」才创建）；禁止 Agent 在自身任务执行中擅自创建或修改哨兵——每次变化都会新建/唤醒会话并计入用量。Agent 统一走 `mao signal-watcher create`（内置工具已于 2026-12-01 移除）。
+
 ## 核心规则
 
 | 项 | 规则 |
@@ -65,7 +67,7 @@
 
 `--probe-type` 选 HTTP（默认，请求接口）或 SCRIPT（执行项目工作区里的 Shell 脚本）。HTTP 必填 `--url`，SCRIPT 必填 `--script-path`；两侧字段互斥，显式传了 `--probe-type` 时非生效侧的字段在本地丢弃并打提示（不静默）。未传 `--probe-type` 时全部下发，由后端按库内类型忽略非生效侧字段。
 
-HTTP 侧可选 `--method`（默认 GET）、`--headers`（JSON 对象或 `[{key,value}]` 数组）、`--body` / `--body-file`；SCRIPT 侧可选 `--timeout-seconds`（默认 60）。共用可选 `--interval`（HTTP 1~1440 / SCRIPT 5~1440，默认 30）、`--compare-mode`（默认 HASH；SCRIPT 仅 HASH / JSON_FIELD）、`--json-path`、`--trigger-mode`（默认 NEW_SESSION）、`--session-id`（见下文「指定执行会话」）、`--copy-from`。
+HTTP 侧可选 `--method`（默认 GET）、`--headers`（JSON 对象或 `[{key,value}]` 数组）、`--body` / `--body-file`；SCRIPT 侧可选 `--timeout-seconds`（默认 60）。共用可选 `--interval`（HTTP 1~1440 / SCRIPT 5~1440，默认 30）、`--compare-mode`（默认 HASH；SCRIPT 仅 HASH / JSON_FIELD）、`--json-path`、`--trigger-mode`（**create 缺省**：有 `--session-id` 或 `MAO_SESSION_ID` → SPECIFIED_SESSION，否则 NEW_SESSION）、`--session-id`（正整数或 `current`，见下文「指定执行会话」）、`--copy-from`。
 
 ```bash
 # 新建 HTTP 哨兵：每 15 分钟探测库存接口，按 JSON 字段判定，变化时新建会话交给 Agent
@@ -96,9 +98,16 @@ mao signal-watcher checks --id 12 --page 1 --size 20
 mao signal-watcher test --id 12
 ```
 
-update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--body ''`、`--json-path ''` 是显式清空。回显中掩码为 `******` 的敏感请求头可原样回传，后端只对本次下发的键用库内原值替换，不会把掩码当凭据落库。create 时 GET 带 `--body`、POST 缺请求体、间隔越界、JSON_FIELD 缺 `--json-path`、禁改请求头（host 等）、URL 非 http/https 或内嵌凭据，均在本地直接报错，请求不会发出。脚本哨兵对应的本地拦截：`--probe-type SCRIPT` 缺 `--script-path`、`--script-path` 为空 / 绝对路径 / 含 `..` 段、`--interval` 小于 5、`--compare-mode STATUS_CODE`、`--timeout-seconds` 越界（5~300）。
+update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--body ''`、`--json-path ''` 是显式清空。回显中掩码为 `******` 的敏感请求头可原样回传，后端只对本次下发的键用库内原值替换，不会把掩码当凭据落库。create 时 GET 带 `--body`、POST 缺请求体、间隔越界、JSON_FIELD 缺 `--json-path`、禁改请求头（host 等）、URL 非 http/https 或内嵌凭据，均在本地直接报错，请求不会发出。脚本哨兵对应的本地拦截：`--probe-type SCRIPT` 缺 `--script-path`、`--script-path` 为空 / 含 `..` 段、`--interval` 小于 5、`--compare-mode STATUS_CODE`、`--timeout-seconds` 越界（5~300）。绝对路径不在本地拦截（归属由服务端 realpath + isUnder 校验）。
 
-脚本路径的**存在性、≤256KB、属主边界**由服务端校验（保存与执行前各一次），本地只做格式校验——所以 `--script-path` 写了不存在的文件时会拿到后端的 `脚本文件不存在：...（请先在工作区上传或让 Agent 编写）`。
+脚本路径的**存在性、≤256KB、属主边界**由服务端校验（保存与执行前各一次），本地只做格式校验。`--script-path` 支持两种写法：
+
+- **相对 projects 根**：`<项目slug>/<子路径>`（如 `work/ops/sentinels/disk.sh`），基准是 `{workspaceRoot}/{userId}/projects`；
+- **绝对路径**：必须是本人 projects 根内的文件（如 `/opt/mao-data/workspace/2/projects/work/ops/sentinels/disk.sh`），服务端校验通过后**归一化为相对路径落库**，执行链路不变。
+
+错误文案会带上解析绝对路径与项目工作区根（`脚本文件不存在：...（解析路径：...；项目工作区根：...）`）；项目目录本身不存在时单独报 `项目不存在：...`。找项目 slug 可用 `mao file workspace-overview --kind project`，查项目内文件用 `mao file project-list --project-key <slug> --filter <关键字>`。
+
+> 通道会话（飞书/钉钉）的工作区不是项目工作区：脚本要写到 `{workspaceRoot}/{userId}/projects/<项目>/...`，否则会报「脚本文件不存在」。
 
 ## 复用会话与复制（0.0.361）
 
@@ -120,7 +129,7 @@ update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--bod
 | 失效策略 | 指定会话在触发时被删/归档 → 本次触发判失败（轮询记录 error 给具体原因）并计入连续失败，**不自动降级新建**；连续 5 次失败自动停用 |
 | 编辑沿用 | `specifiedSessionId` 键未下发 = 沿用库值；非指定模式下服务端单侧归空（切走模式即清列） |
 | 复制继承 | CLI `--copy-from` 不继承指定会话，副本须显式 `--session-id` 重指定 |
-| Agent 工具 | 会话内通过 `create_signal_watcher` 创建时**默认指定当前会话**（等价 `SPECIFIED_SESSION` + 当前会话 id；LOCAL/边路会话回退每次新建并在结果中写明）。除非用户明确要求每次触发开新会话，Agent 不应主动传 `NEW_SESSION`——注意 CLI `mao signal-watcher create` 的 `--trigger-mode` 缺省值才是 `NEW_SESSION`，两者默认不同 |
+| Agent 建哨兵 | 已移除内置工具（2026-12-01）：Agent 统一用 `mao signal-watcher create`。未显式传 `--trigger-mode` 时，CLI 在 `MAO_SESSION_ID` 可用（会话 shell / 终端自动注入）的情况下默认 `SPECIFIED_SESSION` + 当前会话，否则 `NEW_SESSION`；也可显式传 `--session-id current`。除非用户明确要求每次触发开新会话，Agent 不应主动传 `NEW_SESSION` |
 | 用例提醒 | 用户说「变化后复用/回到当前会话」时用本节（`SPECIFIED_SESSION`）；`REUSE_SESSION` 是哨兵专属会话，不是当前对话 |
 
 ## 轮询记录字段

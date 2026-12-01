@@ -3,6 +3,16 @@ import { asIntStrict, asText, errorJson, parseObject, toJson } from '../json.js'
 import type { SessionService } from '../../deps.js';
 import { harnessLog } from '../../log.js';
 import type { ScheduledTask, ScheduledTaskService } from '../../../schedule/scheduled-task.service.js';
+import type { WatcherService } from '../../../signal/watcher.service.js';
+
+/** WatcherService 经装配层晚绑定获取（harness 引擎装配先于 openapi 服务装配）。 */
+export type SignalWatcherServiceRef = () => WatcherService;
+
+/** list_scheduled_tasks 附带哨兵概要的体积上限（技术方案 2026-12-01 §4.6 D4）。 */
+const SIGNAL_WATCHER_SUMMARY_LIMIT = 20;
+const SIGNAL_WATCHER_NAME_LIMIT = 40;
+const SIGNAL_WATCHER_TARGET_LIMIT = 120;
+const SIGNAL_WATCHER_HINT = '以上为哨兵概要（按最近创建排序，名称/目标超长已截断）。完整信息请用 mao-cli：mao signal-watcher list / mao signal-watcher get --id <id>；新建或修改用 mao signal-watcher create/update。';
 
 export class CreateScheduledTaskTool extends BaseTool {
   constructor(
@@ -12,7 +22,7 @@ export class CreateScheduledTaskTool extends BaseTool {
 
   getName(): string { return 'create_scheduled_task'; }
   getDescription(): string {
-    return '创建定时任务（仅响应用户直接表达的定时处理需求，禁止在自身任务执行中擅自给自己创建）。任务将按照指定的 cron 计划在创建会话中自动执行 Agent，且在当前对话结束后仍会长期按计划循环触发。适用于用户明确要求的场景：每日生成报告、定期巡检、一次性日期提醒等。执行过程中的轮询/检查（如盯发布状态、等构建完成）不要用本工具，应直接用 Shell 工具处理。一次性提醒（固定某月某日执行一次）执行后会自动完结。任务创建后绑定当前 Agent，并在创建时的会话中累积执行历史。';
+    return '创建定时任务（仅响应用户直接表达的定时处理需求，禁止在自身任务执行中擅自给自己创建）。任务将按照指定的 cron 计划在创建会话中自动执行 Agent，且在当前对话结束后仍会长期按计划循环触发。适用于用户明确要求的场景：每日生成报告、定期巡检、一次性日期提醒等。执行过程中的轮询/检查（如盯发布状态、等构建完成）不要用本工具，应直接用 Shell 工具处理。一次性提醒（固定某月某日执行一次）执行后会自动完结。任务创建后绑定当前 Agent，并在创建时的会话中累积执行历史。若用户需求本质是高频、检测变化（分钟级盯接口/库存/价格/发布状态等），优先推荐使用信号哨兵（mao signal-watcher create，见 mao-cli 技能）：哨兵按间隔探测、只有变化才触发会话，成本低于高频定时任务；用户确认要定时执行再建定时任务。';
   }
   getInputSchema(): Record<string, unknown> {
     return {
@@ -37,6 +47,7 @@ export class CreateScheduledTaskTool extends BaseTool {
 - 定时任务功能**仅服务于用户直接表达的定时处理需求**（用户明确说"每天/每周/某日提醒或执行…"时才创建）
 - **禁止在自身任务执行中擅自给自己设置定时任务**：任务一旦创建，会在本次对话/任务结束后仍长期循环执行，不会随当前任务结束而消失
 - 执行过程中若需定时轮询/检查（如检查发布状态、盯部署/构建进度、等待外部系统就绪），**应直接使用 Shell 工具处理**（sleep 循环、await_async、wait_for 等），不要创建定时任务
+- 任务本质是**高频、检测变化**（分钟级盯接口 / 库存 / 价格 / 发布状态等）时，优先推荐信号哨兵（「mao signal-watcher create」，见「mao-cli」技能）：哨兵按间隔探测、只有变化才触发会话，成本低于高频定时任务；用户确认要定时执行再建定时任务
 - 用户未提出定时需求时，不要主动创建；也不要把"稍后继续查"包装成定时任务
 
 当用户希望创建定时自动执行的任务时使用此工具。
@@ -117,23 +128,72 @@ export class CreateScheduledTaskTool extends BaseTool {
 }
 
 export class ListScheduledTasksTool extends BaseTool {
-  constructor(private readonly scheduledTaskService: ScheduledTaskService) { super(); }
+  constructor(
+    private readonly scheduledTaskService: ScheduledTaskService,
+    private readonly getSignalWatcherService?: SignalWatcherServiceRef,
+  ) { super(); }
   getName(): string { return 'list_scheduled_tasks'; }
-  getDescription(): string { return '列出当前用户的定时任务。'; }
+  getDescription(): string { return '列出当前用户的定时任务；同时返回本人信号哨兵概要（最多 20 条、字段截断），便于判断高频检测类需求是否已由哨兵承接。'; }
   getInputSchema(): Record<string, unknown> { return { type: 'object', properties: {} }; }
   getOutputSchema(): Record<string, unknown> { return { type: 'object' }; }
 
-  protected async executeWithUser(_argumentsJson: string, sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
+  protected async executeWithUser(_argumentsJson: string, _sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
     try {
-      let resolved = userId;
-      if (resolved == null && sessionId != null) {
-        /* userId required */
+      if (userId == null) return errorJson('无法获取当前用户信息');
+      const tasks = await this.scheduledTaskService.listByUser(userId);
+      const payload: Record<string, unknown> = { tasks, total: tasks.length };
+      const watchers = await this.listSignalWatcherSummary(userId);
+      if (watchers == null) {
+        // 服务未装配（如裁剪装配 / 单测）：不输出该字段，也不让任务列表失败
+      } else if (watchers.error != null) {
+        payload.signal_watchers_error = watchers.error;
+      } else {
+        payload.signal_watchers = watchers.items;
+        payload.signal_watchers_total = watchers.total;
+        payload.signal_watchers_truncated = watchers.truncated;
+        if (watchers.total > 0) payload.signal_watchers_hint = SIGNAL_WATCHER_HINT;
       }
-      if (resolved == null) return errorJson('无法获取当前用户信息');
-      const tasks = await this.scheduledTaskService.listByUser(resolved);
-      return toJson({ tasks, total: tasks.length });
+      return toJson(payload);
     } catch (e) {
       return errorJson((e as Error).message);
+    }
+  }
+
+  /**
+   * 哨兵概要（D4：控制工具结果体积）：
+   * - 最多 SIGNAL_WATCHER_SUMMARY_LIMIT 条（WatcherService.list 按 id DESC = 最近创建的在前）；
+   * - name / target 截断，附 hint 指向 mao-cli 查完整信息；
+   * - 读取失败降级为 signal_watchers_error，不影响定时任务列表。
+   */
+  private async listSignalWatcherSummary(userId: number): Promise<{
+    items: Array<Record<string, unknown>>; total: number; truncated: boolean; error: string | null;
+  } | null> {
+    const getter = this.getSignalWatcherService;
+    if (getter == null) return null;
+    try {
+      const watchers = await getter().list(userId);
+      const items = watchers.slice(0, SIGNAL_WATCHER_SUMMARY_LIMIT).map((w) => ({
+        watcher_id: w.id,
+        name: truncateByCodePoint(w.name, SIGNAL_WATCHER_NAME_LIMIT),
+        agent_id: w.agentId,
+        probe_type: w.probeType,
+        target: truncateByCodePoint(
+          w.probeType === 'SCRIPT' ? (w.scriptPath ?? '') : `${w.method} ${w.url}`,
+          SIGNAL_WATCHER_TARGET_LIMIT,
+        ),
+        interval_minutes: w.intervalMinutes,
+        status: w.status,
+        trigger_mode: w.triggerMode,
+        last_changed_at: w.lastChangedAt,
+      }));
+      return {
+        items,
+        total: watchers.length,
+        truncated: watchers.length > SIGNAL_WATCHER_SUMMARY_LIMIT,
+        error: null,
+      };
+    } catch (e) {
+      return { items: [], total: 0, truncated: false, error: (e as Error).message ?? '信号哨兵列表读取失败' };
     }
   }
 }
@@ -211,6 +271,12 @@ export class DeleteScheduledTaskTool extends BaseTool {
       return errorJson((e as Error).message);
     }
   }
+}
+
+/** 按 Unicode 码点截断（避免把 emoji / 代理对切成乱码），超出追加省略号。 */
+function truncateByCodePoint(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max).join('')}…`;
 }
 
 function reliabilityFromArgs(args: Record<string, unknown>): { retryMax?: number; retryIntervalMinutes?: number; missedPolicy?: string } {

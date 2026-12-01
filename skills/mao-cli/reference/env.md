@@ -1,6 +1,8 @@
 # 三级 Shell 环境变量（env）
 
-管理注入到 CLOUD Agent Shell、云端终端、容器内 shell 的环境变量。三层优先级：**工作区 > 用户 > 系统全局**。LOCAL 使用本机环境，不读这三层。
+管理注入到 CLOUD Agent Shell、云端终端、容器内 shell 的环境变量。
+
+`mao env effective --session-id` 支持 `current`（读 `MAO_SESSION_ID`）。三层优先级：**工作区 > 用户 > 系统全局**。LOCAL 使用本机环境，不读这三层。
 
 桌面「设置 → 环境变量」维护用户层；右侧「任务」面板工作区区块维护工作区层（仅 CLOUD 且已有会话）。管理后台「系统设置 → 工具与终端 → Shell 环境变量」维护系统层与注入总开关。用户详情「环境变量」Tab 只读查看该用户的用户层与工作区层。
 

@@ -3,6 +3,7 @@
 const {
   getString,
   getNumber,
+  optionalSessionId,
   getBool,
   pickDefined,
   hasFlag,
@@ -14,10 +15,10 @@ function help() {
   return `llm-call — LLM 调用流水
 
 命令:
-  mao llm-call me [--page] [--size] [--scene] [--success] [--cancelled] [--session-id] [--model-id] [--start-date] [--end-date]
+  mao llm-call me [--page] [--size] [--scene] [--success] [--cancelled] [--session-id <id|current>] [--model-id] [--start-date] [--end-date]
   mao llm-call me-summary [--range 1d|3d|7d|30d|90d|all] [--start-date] [--end-date]
   mao llm-call me-trends [--range] [--granularity day|hour] [--start-date] [--end-date]
-  mao llm-call list [--page] [--size] [--user-id] [--session-id] [--agent-id] [--model-id] [--scene] [--success] [--cancelled] [--range] [--start-date] [--end-date]
+  mao llm-call list [--page] [--size] [--user-id] [--session-id <id|current>] [--agent-id] [--model-id] [--scene] [--success] [--cancelled] [--range] [--start-date] [--end-date]
   mao llm-call user-summary --user-id ID [--range] [--start-date] [--end-date]          # 管理端单用户用量（analytics:read）
   mao llm-call user-trends --user-id ID [--range] [--granularity day|hour] [--start-date] [--end-date]
 
@@ -38,7 +39,7 @@ async function run(ctx, subcommand, _rest, flags) {
   const common = pickDefined({
     page: getNumber(flags, 'page'),
     size: getNumber(flags, 'size'),
-    sessionId: getNumber(flags, 'session-id'),
+    sessionId: optionalSessionId(flags),
     modelId: getNumber(flags, 'model-id'),
     scene: getString(flags, 'scene'),
     success: success === undefined ? undefined : success,

@@ -1,5 +1,5 @@
 import { accessSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { formatDateTime } from '../common/json.js';
@@ -259,8 +259,10 @@ export class WatcherService {
     }
     const normalized = this.normalizeInput(effective, legacyHeaderValues);
     // 脚本哨兵：保存时校验脚本文件存在/可读/大小/属主边界（执行时还会再验一次，防 TOCTOU）。
+    // 绝对路径入参在落库前归一化为相对 <slug>/<子路径>，DB 契约保持不变。
     if (normalized.probeType === 'SCRIPT') {
-      await this.validateScriptFile(userId, normalized.scriptPath);
+      const absolute = await this.validateScriptFile(userId, normalized.scriptPath);
+      normalized.scriptPath = this.toStoredScriptPath(userId, normalized.scriptPath, absolute);
     }
     // 指定会话：保存时校验（错误前置到表单，避免「保存成功但永远不触发」的静默故障）。
     if (normalized.triggerMode === 'SPECIFIED_SESSION') {
@@ -332,9 +334,10 @@ export class WatcherService {
       scriptTimeoutSeconds: input.scriptTimeoutSeconds !== undefined ? input.scriptTimeoutSeconds : existing.scriptTimeoutSeconds,
     };
     const normalized = this.normalizeInput(merged, legacyHeaderValues);
-    // 脚本哨兵：编辑后仍需脚本文件校验（路径可能被改、文件可能已删）
+    // 脚本哨兵：编辑后仍需脚本文件校验（路径可能被改、文件可能已删）；绝对路径同样归一化后落库。
     if (normalized.probeType === 'SCRIPT') {
-      await this.validateScriptFile(userId, normalized.scriptPath);
+      const absolute = await this.validateScriptFile(userId, normalized.scriptPath);
+      normalized.scriptPath = this.toStoredScriptPath(userId, normalized.scriptPath, absolute);
     }
     // 指定会话：以归一化后的 agentId 校验合并值。改 agentId 且未重选时库值必然不匹配新 Agent，
     // 严格报错让用户一次改对（不静默清列降级——那会变成另一个看不懂的「必须选择执行会话」）。
@@ -911,11 +914,11 @@ export class WatcherService {
     try {
       accessSync(absolute);
     } catch {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本文件不存在：${scriptPath}（请先在工作区上传或让 Agent 编写）`);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本文件不存在：${scriptPath}（解析路径：${absolute}）`);
     }
     const stat = statSync(absolute);
     if (!stat.isFile()) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本路径不是文件：${scriptPath}`);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本路径不是文件：${scriptPath}（解析路径：${absolute}）`);
     }
     if (stat.size > SCRIPT_PROBE_MAX_FILE_BYTES) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本文件过大（上限 ${Math.floor(SCRIPT_PROBE_MAX_FILE_BYTES / 1024)}KB）`);
@@ -962,19 +965,69 @@ export class WatcherService {
     const root = rootResolver(userId);
     const realRoot = realpathSafe(root);
     if (realRoot == null) {
-      // 用户根 / projects 目录尚未创建：脚本文件必然不存在，给出与「文件缺失」一致的文案
-      //（而不是「存储根不存在」把配置问题甩给用户）
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本文件不存在：${scriptPath}（请先在工作区上传或让 Agent 编写）`);
+      // 用户根 / projects 目录尚未创建：把根路径与「路径该怎么写」一起回给调用方，避免 Agent 反复试错。
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        `项目工作区根目录不存在：${root}（脚本路径需相对该目录，形如 <项目名>/sentinels/check.sh）`,
+      );
     }
-    const full = resolve(root, scriptPath);
+    // 2026-12：允许本人 projects 根内的绝对路径（Agent 在通道会话里用 write_file 绝对路径写脚本后可直接填）。
+    // 绝对路径先做纯词法前缀判断：根外直接拒绝且不探测目标是否存在（避免成为宿主文件存在性侧信道）；
+    // 根内的再走 realpath，防软链逃逸。
+    const full = isAbsolute(scriptPath) ? resolve(scriptPath) : resolve(root, scriptPath);
+    if (isAbsolute(scriptPath) && !isUnder(full, resolve(root))) {
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        `脚本路径越出项目工作区：${scriptPath}（项目工作区根：${root}）`,
+      );
+    }
     const realFull = realpathSafe(full);
     if (realFull == null) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本文件不存在：${scriptPath}（请先在工作区上传或让 Agent 编写）`);
+      const projectDir = isAbsolute(scriptPath) ? null : projectDirOf(root, scriptPath);
+      if (projectDir != null && realpathSafe(projectDir) == null) {
+        throw new BusinessException(
+          ErrorCode.PARAM_INVALID,
+          `项目不存在：${projectDir}（请先创建项目再放置脚本；项目工作区根：${root}）`,
+        );
+      }
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        `脚本文件不存在：${scriptPath}（解析路径：${full}；项目工作区根：${root}）`,
+      );
     }
     if (!isUnder(realFull, realRoot)) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本路径越出项目工作区：${scriptPath}`);
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        `脚本路径越出项目工作区：${scriptPath}（解析路径：${full}；项目工作区根：${root}）`,
+      );
     }
     return toConfiguredViewPath(root, realRoot, realFull);
+  }
+
+  /**
+   * 落库路径（DB 契约：相对 projects 根的 `<slug>/<子路径>`）：
+   * - 相对路径入参原样保留（不解析软链——用户写的软链指示器不能被改写成真实目标，
+   *   否则「换软链即换脚本」失效，且 update 改名会因路径变化误重置基线）；
+   * - 绝对路径入参做词法归一化（`resolve` 后 relative，不 realpath），词法越界时退回
+   *   realpath 视角的相对路径（绝对路径经软链指回根内的场景）。
+   */
+  private toStoredScriptPath(userId: number, inputPath: string | null, validatedAbsolute: string): string {
+    if (inputPath == null || inputPath.trim() === '') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '脚本哨兵必须填写脚本路径');
+    }
+    const trimmed = inputPath.trim();
+    if (!isAbsolute(trimmed)) return trimmed;
+    const root = this.deps.scriptProjectsRoot?.(userId);
+    if (root == null) return trimmed;
+    const lexical = relative(resolve(root), resolve(trimmed));
+    if (lexical !== '' && lexical !== '..' && !lexical.startsWith(`..${sep}`) && !isAbsolute(lexical)) {
+      return lexical.split(sep).join('/');
+    }
+    const fallback = relative(root, validatedAbsolute);
+    if (fallback === '' || fallback === '..' || fallback.startsWith(`..${sep}`) || isAbsolute(fallback)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `脚本路径无法归一化到项目工作区：${inputPath}`);
+    }
+    return fallback.split(sep).join('/');
   }
 
   /**
@@ -998,6 +1051,15 @@ export class WatcherService {
     if (home != null && home !== '') env.HOME = home;
     if (watcher.id != null) env.MAO_WATCHER_ID = String(watcher.id);
     env.MAO_WATCHER_NAME = watcher.name;
+    // 会话语义（2026-12）：哨兵存在触发目标会话时下发 MAO_SESSION_ID，脚本可经
+    // `mao ... --session-id current` 把结果/状态操作回该会话；NEW_SESSION（尚未产生
+    // 会话）与 REUSE_SESSION（指针未建立）为 null，不下发。
+    const probeSessionId = watcher.triggerMode === 'SPECIFIED_SESSION'
+      ? watcher.specifiedSessionId
+      : watcher.triggerMode === 'REUSE_SESSION' ? watcher.reuseSessionId : null;
+    if (probeSessionId != null && Number.isInteger(probeSessionId) && probeSessionId > 0) {
+      env.MAO_SESSION_ID = String(probeSessionId);
+    }
 
     const userId = watcher.userId;
     const [maoToken, ecpToken, gitTokens, larkUat, baseUrl, envVars] = await Promise.all([
@@ -1479,9 +1541,8 @@ function existingRaw(existing: SignalWatcher, field: keyof WatcherInput, service
 
 /** 脚本路径格式校验（V189，纯函数）：项目工作区内相对路径 `<slug>/<子路径>`。 */
 function assertScriptPathFormat(scriptPath: string): void {
-  if (isAbsolute(scriptPath)) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, '脚本路径必须是项目工作区内的相对路径（如 my-project/sentinels/check.sh）');
-  }
+  // 2026-12：接受绝对路径（限本人 projects 根内，归属校验在 resolveScriptPathWithinProjectsRoot）；
+  // 相对路径仍要求 <项目slug>/<子路径> 形态。两种形态都不允许 .. 段。
   const segments = scriptPath.split('/');
   if (segments.some((segment) => segment === '..')) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '脚本路径不允许包含 .. 段');
@@ -1513,6 +1574,12 @@ function toConfiguredViewPath(root: string, realRoot: string, realFull: string):
   const prefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
   if (!realFull.startsWith(prefix)) return realFull;
   return `${root}${realFull.slice(realRoot.length)}`;
+}
+
+/** 相对脚本路径的首段（项目名）→ 项目目录绝对路径；无有效首段返回 null。 */
+function projectDirOf(root: string, scriptPath: string): string | null {
+  const first = scriptPath.split('/').find((segment) => segment !== '' && segment !== '.');
+  return first == null ? null : resolve(root, first);
 }
 
 /** ScriptProbeResult → 既有判定管线的 ProbeResult（httpStatus 恒 null，exit code 由 check 行独立记录）。 */

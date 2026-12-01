@@ -3,6 +3,7 @@
 const {
   createCliError,
   requireNumber,
+  requireSessionId,
   optionalString,
   hasHelp,
 } = require('../args');
@@ -10,9 +11,9 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao todo list --session-id <id>
-  mao todo update --session-id <id> --todo-id <id> [--status] [--content]
-  mao todo delete --session-id <id> --todo-id <id>
+  mao todo list --session-id <id|current>
+  mao todo update --session-id <id|current> --todo-id <id> [--status] [--content]
+  mao todo delete --session-id <id|current> --todo-id <id>
 `;
 
 const TODO_STATUS = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
@@ -32,7 +33,7 @@ async function handle(ctx) {
 
   switch (subcommand) {
     case 'list': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const result = await request({
         ...common,
         method: 'GET',
@@ -42,7 +43,7 @@ async function handle(ctx) {
       return;
     }
     case 'update': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const todoId = requireNumber(flags, 'todo-id', '待办 ID');
       const body = {};
       const status = optionalString(flags, 'status');
@@ -67,7 +68,7 @@ async function handle(ctx) {
       return;
     }
     case 'delete': {
-      const sessionId = requireNumber(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const todoId = requireNumber(flags, 'todo-id', '待办 ID');
       const result = await request({
         ...common,

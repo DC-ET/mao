@@ -86,14 +86,6 @@ const SHELL_SEMANTIC_KEYS = ['exit_code', 'output', 'truncated', 'completed', 'c
 const SCHEDULED_TASK_SEMANTIC_KEYS = ['success', 'name', 'cron_expression', 'session_id'] as const;
 
 /**
- * create_signal_watcher 只取语义字段：`watcher_id` 是自增 id；`message` 是 name/间隔/
- * 会话的拼装文案（信息已被其余字段覆盖），剔除。
- */
-const SIGNAL_WATCHER_SEMANTIC_KEYS = [
-  'success', 'name', 'probe_type', 'target', 'interval_minutes', 'status', 'trigger_mode', 'execute_session_id',
-] as const;
-
-/**
  * text_to_speech 只取语义字段：audio_url / audio_path 含随机 UUID、size_bytes 随编码波动，
  * 都不进签名；同一 text 重复合成视为无进展，不同 text 由 arguments 区分。
  */
@@ -113,7 +105,6 @@ const SEMANTIC_KEYS_BY_TOOL = new Map<string, readonly string[]>([
   ['send_file', SEND_MEDIA_SEMANTIC_KEYS],
   ['shell', SHELL_SEMANTIC_KEYS],
   ['create_scheduled_task', SCHEDULED_TASK_SEMANTIC_KEYS],
-  ['create_signal_watcher', SIGNAL_WATCHER_SEMANTIC_KEYS],
   ['text_to_speech', TTS_SEMANTIC_KEYS],
 ]);
 

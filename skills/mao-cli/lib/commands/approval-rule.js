@@ -6,6 +6,7 @@ const {
   requireString,
   optionalString,
   optionalNumber,
+  optionalSessionId,
   optionalBoolean,
   hasHelp,
 } = require('../args');
@@ -13,7 +14,7 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao approval-rule list [--scope USER|SESSION] [--rule-type SHELL_PREFIX|SHELL_EXACT|MCP_TOOL] [--include-session] [--session-id <id>] [--page N] [--page-size N]
+  mao approval-rule list [--scope USER|SESSION] [--rule-type SHELL_PREFIX|SHELL_EXACT|MCP_TOOL] [--include-session] [--session-id <id|current>] [--page N] [--page-size N]
   mao approval-rule create --rule-type SHELL_PREFIX|SHELL_EXACT|MCP_TOOL --rule-value <值>
   mao approval-rule update --id <id> [--enabled true|false] [--rule-value <值>]
   mao approval-rule delete --id <id>
@@ -62,7 +63,7 @@ async function handle(ctx) {
           scope: optionalChoice(flags, 'scope', SCOPES),
           ruleType: optionalChoice(flags, 'rule-type', RULE_TYPES),
           includeSession: includeSession === true ? 1 : undefined,
-          sessionId: optionalNumber(flags, 'session-id'),
+          sessionId: optionalSessionId(flags),
           page: optionalNumber(flags, 'page'),
           pageSize: optionalNumber(flags, 'page-size'),
         },

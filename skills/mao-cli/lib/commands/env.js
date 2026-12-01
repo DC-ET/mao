@@ -5,6 +5,7 @@ const {
   createCliError,
   hasHelp,
   requireString,
+  requireSessionId,
 } = require('../args');
 const { request } = require('../http');
 const { outputResult } = require('../output');
@@ -26,7 +27,7 @@ const HELP = `用法:
   mao env workspace update --id <id> [--key <变量名>] [--value <值> | --value-file <文件>] [--note <备注>]
   mao env workspace delete --id <id>
 
-  mao env effective --session-id <会话 id>
+  mao env effective --session-id <会话 id|current>
 
   mao env system list
   mao env system create --key <变量名> (--value <值> | --value-file <文件>) [--note <备注>]
@@ -232,7 +233,7 @@ async function handle(ctx) {
       return;
     case 'effective': {
       rejectExtra(rest, 'effective');
-      const sessionId = requirePositiveId(flags, 'session-id', '会话 ID');
+      const sessionId = requireSessionId(flags);
       const result = await request({
         ...common, method: 'GET', path: `/sessions/${sessionId}/effective-env`,
       });

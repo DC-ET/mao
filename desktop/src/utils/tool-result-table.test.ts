@@ -110,9 +110,24 @@ describe('tryParseTable 拒绝形态', () => {
     expect(rows).toEqual([['k'], ['v']])
   })
 
-  it('包裹对象标量兄弟字段在数组之前（list_signal_watchers 实际形态）→ 命中', () => {
+  it('包裹对象标量兄弟字段在数组之前（概览型返回）→ 命中', () => {
     const rows = tryParseTable(JSON.stringify({ total: 2, watchers: [{ id: 'w1' }, { id: 'w2' }] }))
     expect(rows).toEqual([['id'], ['w1'], ['w2']])
+  })
+
+  it('并列数组（tasks + signal_watchers）优先主列表 tasks → 命中', () => {
+    const rows = tryParseTable(JSON.stringify({
+      tasks: [{ id: 1 }, { id: 2 }],
+      signal_watchers: [{ watcher_id: 9 }],
+      total: 2,
+      signal_watchers_total: 1,
+      signal_watchers_truncated: false,
+    }))
+    expect(rows).toEqual([['id'], ['1'], ['2']])
+  })
+
+  it('多个数组且无已知主列表键 → null（歧义形态）', () => {
+    expect(tryParseTable(JSON.stringify({ foo: [{ a: 1 }], bar: [{ b: 2 }] }))).toBeNull()
   })
 
   it('[{}]（元素无任何键）→ null', () => {

@@ -4,7 +4,9 @@
 
 LOCAL 模式工具审批里「总是允许」规则（`approval_rule`）：按命令前缀 / 精确命令 / MCP 工具名放行后续同类调用。桌面端审批卡片的「总是允许」写入会话级规则，设置页可提升为用户级规则并管理启停/编辑/删除。
 
-规则类型：`SHELL_PREFIX`（前缀，按词边界）、`SHELL_EXACT`（精确命令）、`MCP_TOOL`（`mcp__<server>__<tool>`）。服务端归一化并拒绝 denylist（系统设置 `approval.rule.denyTokens`）；`ruleValue` 上限 512 字符。
+规则类型：`SHELL_PREFIX`（前缀，按词边界）、`SHELL_EXACT`（精确命令）、`MCP_TOOL`（`mcp__<server>__<tool>`）。
+
+`approval-rule list --session-id` 支持 `current`（读平台注入的 `MAO_SESSION_ID`）。服务端归一化并拒绝 denylist（系统设置 `approval.rule.denyTokens`）；`ruleValue` 上限 512 字符。
 
 ## 端点
 

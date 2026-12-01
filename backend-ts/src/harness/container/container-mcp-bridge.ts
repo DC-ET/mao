@@ -154,6 +154,9 @@ export function containerMcpEnv(serverEnv: Record<string, string>, envelope?: Ru
     }
     if (envelope.maoToken) userCreds.MAO_TOKEN = envelope.maoToken;
     if (envelope.maoBaseUrl) userCreds.MAO_BASE_URL = envelope.maoBaseUrl;
+    if (envelope.sessionId != null && Number.isInteger(envelope.sessionId) && envelope.sessionId > 0) {
+      userCreds.MAO_SESSION_ID = String(envelope.sessionId);
+    }
     if (envelope.ecpToken) userCreds.ECP_TOKEN = envelope.ecpToken;
     if (envelope.companySsoToken) userCreds.COMPANY_SSO_TOKEN = envelope.companySsoToken;
     if (envelope.larkUat) {
