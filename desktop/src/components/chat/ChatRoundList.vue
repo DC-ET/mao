@@ -213,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { inject, toRef, watch, ref as vueRef } from 'vue'
+import { computed, inject, toRef, watch, ref as vueRef } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
@@ -269,6 +269,13 @@ const emit = defineEmits<{
 
 const messagesRef = toRef(props, 'messages')
 const sendingRef = toRef(props, 'sending')
+/** 播报锚点处的工具消息不参与相邻合并，保证播报留在对应工具调用边界。 */
+const progressNoteAnchorIds = computed(() => new Set(
+  (props.progressNotes ?? [])
+    .map(note => note.anchorMsgId)
+    .filter((id): id is string => id != null)
+    .map(String),
+))
 
 const {
   roundsExpanded,
@@ -277,7 +284,7 @@ const {
   activeRound,
   activeRoundMsgs,
   toggleRound,
-} = useMessageRounds(messagesRef, sendingRef)
+} = useMessageRounds(messagesRef, sendingRef, progressNoteAnchorIds)
 
 const locateFlashId = inject(LOCATE_FLASH_KEY, vueRef<string | null>(null))
 watch(locateFlashId, (id) => {

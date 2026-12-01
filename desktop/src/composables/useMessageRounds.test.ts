@@ -136,4 +136,21 @@ describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2�
     expect(historyRounds.value[0].finalReply).toBeNull()
     expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['a1', 'a2'])
   })
+
+  it('播报锚点阻止相邻工具消息跨边界合并，播报留在对应工具调用中间', () => {
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-09-29 10:00:00' } as ChatMessage,
+      toolRound('a1', 'c1'),
+      toolRound('a2', 'c2'),
+      toolRound('a3', 'c3'),
+      { id: 'a4', role: 'assistant', content: '查完了', createdAt: '2026-09-29 10:05:00' } as ChatMessage,
+    ])
+    const sending = ref(false)
+    const preserveMessageIds = ref(new Set(['a2']))
+    const { historyRounds } = useMessageRounds(messages, sending, preserveMessageIds)
+
+    // a2 是播报锚点：既不与 a1 合并，也不吸收 a3，播报才能显示在 c2 之后、c3 之前。
+    expect(historyRounds.value[0].displaySteps.map(m => m.id)).toEqual(['a1', 'a2', 'a3'])
+    expect(historyRounds.value[0].displaySteps[1].mergedSourceIds ?? []).toEqual([])
+  })
 })

@@ -8,6 +8,7 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 
 const bubble = read('./MessageBubble.vue')
 const historyLine = read('./ProgressNoteLine.vue')
+const roundList = read('./ChatRoundList.vue')
 const streamWs = read('../../composables/useStreamWS.ts')
 
 describe('执行进展播报渲染接线', () => {
@@ -34,6 +35,11 @@ describe('执行进展播报渲染接线', () => {
     expect(bubble).not.toContain('getLiveProgressNoteHostId')
     expect(bubble).not.toContain('|| props.isLast')
     expect(bubble).not.toContain('!isAssistantRunning.value && !sessionStore.isProgressNoteLive')
+  })
+
+  it('历史播报锚点作为工具消息合并边界，避免播报掉到整组工具调用之后', () => {
+    expect(roundList).toContain('progressNoteAnchorIds')
+    expect(roundList).toContain('useMessageRounds(messagesRef, sendingRef, progressNoteAnchorIds)')
   })
 
   it('历史播报清零段落默认外边距，并复用 assistant 正文字号与行高', () => {
