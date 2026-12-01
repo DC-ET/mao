@@ -156,8 +156,9 @@ describe('progress-note', () => {
 
     it('超时与长度上限是代码级常量', () => {
       expect(PROGRESS_NOTE_TIMEOUT_MS).toBe(45_000);
-      expect(PROGRESS_NOTE_MAX_CHARS).toBe(120);
+      expect(PROGRESS_NOTE_MAX_CHARS).toBe(200);
       expect(PROGRESS_NOTE_PROMPT).toContain('不超过 80 字');
+      expect(PROGRESS_NOTE_PROMPT).toContain('第一人称（我）');
     });
   });
 
@@ -180,6 +181,7 @@ describe('progress-note', () => {
       expect(prompt).toContain('上次播报在第 15 轮');
       expect(prompt).toContain('已把 RM 路由切到 active，正在验证作业列表');
       expect(prompt).toContain('不超过 80 字');
+      expect(prompt).toContain('第一人称（我）');
     });
 
     it('缺轮次区间时仍只要求增量（不编造区间）', () => {
@@ -209,6 +211,11 @@ describe('progress-note', () => {
 
     it('折叠连续空白', () => {
       expect(cleanProgressNote('正在编译\n\n  桌面端')).toBe('正在编译 桌面端');
+    });
+
+    it('超过旧 120 字上限但未超过 200 字时完整保留', () => {
+      const text = '测'.repeat(150);
+      expect(cleanProgressNote(text)).toBe(text);
     });
 
     it('超长按码点截断并加省略号', () => {

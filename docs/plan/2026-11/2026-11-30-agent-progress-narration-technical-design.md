@@ -11,7 +11,7 @@
 - **R1 前缀复用**：旁路调用复制主循环刚构建的同一个 `ChatRequest`（同 system / tools / messages / `promptCacheKey`），仅在尾部追加一条 synthetic user 消息——最大化命中 provider 前缀缓存，输入按缓存读价计，不为省 token 另配轻量模型、不自建压缩提示词。
 - **R2 无感展示 + 持久化（评审改判 C）**：不新增展示模块、标签或角标。实时态：IM 卡片占正文槽（与模型自述同一位置、同一渲染），桌面端渲染为流式 assistant 气泡时间线内的合成文本节点（与真实 content 同一 `MarkdownContent` 样式）。历史态：播报落 `session_activity` 并随消息首页返回，按锚点消息内联渲染在同款文本样式里——用户感知始终是「Agent 自己说过的话」。
 - **R3 触发口径**：按「轮」计（一轮可并行多个工具调用，按次会过早触发）；默认 15 轮；管理后台可配开关与阈值，默认开。
-- **R4 全 knobs 后台可配**（评审 D5）：除阈值外，冷却轮数与单次执行上限同为 `system_setting` 运行时可调项，默认 5 轮 / 20 条；只有旁路调用超时（45s）与文本长度上限（120 字）是代码级防爆阀，不进后台。
+- **R4 全 knobs 后台可配**（评审 D5）：除阈值外，冷却轮数与单次执行上限同为 `system_setting` 运行时可调项，默认 5 轮 / 20 条；只有旁路调用超时（45s）与文本长度上限（200 字）是代码级防爆阀，不进后台。
 - **R5 渠道门禁**（评审 D6）：微信来源会话（`session.source='weixin'`）与子代理执行（`sessionType='SUBAGENT'`）不生成播报——两者都没有可展示播报的交互面，纯增成本。
 
 无新表（复用 `session_activity`）、无主循环热路径阻塞、无任务上下文侵入。
@@ -62,7 +62,7 @@ agent-loop 轮收尾（closeRound 之后）
              ├─ sideRequest = { ...快照, stream:false, temperature:0.3, reasoning:'none',
              │                   thinking disabled, messages: [...快照.messages, syntheticUser] }
              ├─ LlmCallContext.runAsync({ scene:'session_progress' }) → llmAdapter.chat(sideRequest, session.modelConfig)
-             ├─ cleanProgressNote(raw) → ≤120 字、剥 Markdown/标签；空 → 丢弃
+             ├─ cleanProgressNote(raw) → ≤200 字、剥 Markdown/标签；空 → 丢弃
              ├─ 落库：session_activity{ type:'progress_note', summary:text,
              │        detail_json:{ anchorMsgId, round } }（anchorMsgId = 触发时刻该轮 assistant 消息 id，见 §3.2 锚点取值）
              └─ listener.onProgressNote?.({ id, text, round, anchorMsgId })
@@ -101,12 +101,12 @@ export function buildProgressNoteRequest(request: ChatRequest): ChatRequest; // 
 export function cleanProgressNote(raw: string | null | undefined): string | null;
 export const PROGRESS_NOTE_PROMPT: string;   // synthetic user 文案
 export const PROGRESS_NOTE_TIMEOUT_MS = 45_000;
-export const PROGRESS_NOTE_MAX_CHARS = 120;
+export const PROGRESS_NOTE_MAX_CHARS = 200;
 ```
 
 - 判定口径：一轮「有说明」= 该轮 assistant content 去空白后非空（`agent-loop.ts:316` 的 `content`）。thinking 不算（IM 不展示）；空响应轮（无 content 无 tool_calls，走退避重试 `continue`，`agent-loop.ts:418-430`）不进入 observe——observe 只挂在工具轮路径。
 - `takeAction` 的 config 三项全部来自 §3.4 的后台配置（执行开始时快照进 `context.progressNote`），默认值由 settings getter 兜底；`maxPerExecution` 命中后本次执行不再播报（计数随执行实例销毁重置）。
-- `cleanProgressNote`：剥行首标签（`进展：`/`当前进展：`/`**进展**` 等）、Markdown 标题与列表标记、包裹引号；连续空白折叠；超 120 字按码点截断加 `…`（复用 `clipByCodePoints`）；结果为空返回 null（调用方丢弃；上限计数在 `takeAction` 触发时已记，空结果同样占额度——限额针对 LLM 调用次数而非展示条数）。
+- `cleanProgressNote`：剥行首标签（`进展：`/`当前进展：`/`**进展**` 等）、Markdown 标题与列表标记、包裹引号；连续空白折叠；超 200 字按码点截断加 `…`（复用 `clipByCodePoints`）；结果为空返回 null（调用方丢弃；上限计数在 `takeAction` 触发时已记，空结果同样占额度——限额针对 LLM 调用次数而非展示条数）。
 
 **agent-loop 挂点**（`backend-ts/src/harness/core/agent-loop.ts`）：
 
@@ -139,8 +139,8 @@ async generate(input: {
 2. `PROGRESS_NOTE_PROMPT`（synthetic user 内容，`<system-notice>` 包裹）：
 
 ```text
-请基于以上对话，用 1-2 句话向用户简述当前任务进展：正在做什么、已经得到什么结果、下一步做什么。
-要求：不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；
+请基于以上对话，以 Agent 的第一人称（我）用 1-2 句话向用户简述当前任务进展：正在做什么、已经得到什么结果、下一步做什么。
+要求：使用第一人称（我），不要称呼自己为 Agent；不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；
 不要输出标题、列表、Markdown 标记或任何解释，只输出进展说明本身。
 ```
 
@@ -245,7 +245,7 @@ context.progressNote = excluded ? null : {
 
 ### 3.7 持久化与历史协议（评审改判 C）
 
-**存储**：复用 `session_activity`（`V010__session_activity.sql`：`type VARCHAR(32)` 实际按自由字符串使用、`summary VARCHAR(512)` 容纳 120 字上限、`detail_json JSON` 存锚点、`(session_id, created_at)` 索引现成）。不新建表、不加迁移（除设置种子行）。
+**存储**：复用 `session_activity`（`V010__session_activity.sql`：`type VARCHAR(32)` 实际按自由字符串使用、`summary VARCHAR(512)` 容纳 200 字上限、`detail_json JSON` 存锚点、`(session_id, created_at)` 索引现成）。不新建表、不加迁移（除设置种子行）。
 
 - 行形态：`{ session_id, type:'progress_note', target:null, summary:<播报文本>, detail_json:{"anchorMsgId":<n|null>,"round":<r>}, status:'SUCCESS', duration_ms:null }`。
 - `ActivityService` 新增两方法（其余调用方不受影响）：`recordProgressNote(sessionId, text, anchorMsgId, round): Promise<{id}>` 与 `listProgressNotes(sessionId, limit = PROGRESS_NOTE_HISTORY_LIMIT): Promise<SessionActivity[]>`（按 id 倒序取最近 N 条，`PROGRESS_NOTE_HISTORY_LIMIT = 200`——压缩事件全量返回是因为低频，播报按执行次数累积必须设顶，防长生命周期会话把首屏载荷撑爆；VO 映射后按 id 升序返回客户端）；`SessionActivityRepository` 加 `selectBySessionAndType(sessionId, type, limit)`。查询走现成 `(session_id, created_at)` 索引 + type 过滤（首屏一次，可接受）；若后续出现活动行数很大的会话，可在 V217 顺带加 `(session_id, type)` 索引。
@@ -299,7 +299,7 @@ progressNotes?: Array<{ id: number; anchorMsgId: number | null; round: number; t
 
 单测（`cd backend-ts && npm test`，输出先落盘再 grep 摘要；前端 `npm run build`；CLI `npm test`）：
 
-- `progress-note.spec.ts`：`ProgressNoteTrigger`——连续静默 14 轮不触发、15 轮触发一次、按冷却（默认 5）到 20/25 轮再触发；`maxPerExecution` 命中后不再触发；中间出现有正文轮 → streak 归零、冷却基点重置，**每执行计数不重置**（上限只随执行实例销毁重置，否则间歇性正文的执行可无上限产出播报）；`observeRound` 只认工具轮语义（空响应轮不进状态机，由 loop spec 覆盖）；阈值/冷却/上限均从 config 入参读取（改任一项即改变触发节奏）。`buildProgressNoteRequest`——保留 system/tools/`promptCacheKey`，messages 恰好追加一条 user 且原消息数组不被 mutate；`stream:false`、思考关闭。`cleanProgressNote`——剥标签/Markdown/引号、折叠空白、120 字截断、空结果返 null、同输入逐字节确定。
+- `progress-note.spec.ts`：`ProgressNoteTrigger`——连续静默 14 轮不触发、15 轮触发一次、按冷却（默认 5）到 20/25 轮再触发；`maxPerExecution` 命中后不再触发；中间出现有正文轮 → streak 归零、冷却基点重置，**每执行计数不重置**（上限只随执行实例销毁重置，否则间歇性正文的执行可无上限产出播报）；`observeRound` 只认工具轮语义（空响应轮不进状态机，由 loop spec 覆盖）；阈值/冷却/上限均从 config 入参读取（改任一项即改变触发节奏）。`buildProgressNoteRequest`——保留 system/tools/`promptCacheKey`，messages 恰好追加一条 user 且原消息数组不被 mutate；`stream:false`、思考关闭。`cleanProgressNote`——剥标签/Markdown/引号、折叠空白、200 字截断、空结果返 null、同输入逐字节确定。
 - `progress-note.service.spec.ts`：scene 经 ALS 注入为 `session_progress`（mock adapter 捕获）；超时与 cancelFlag 中止；LLM 抛错/超时/空文本均不抛且不通知 listener；工具型响应（带 tool_calls）被忽略；**落库行形态**（type/summary/detail_json 锚点/round）与 `recordProgressNote` 先于 listener 通知（事件携带 id）；落库失败仍通知实时 listener 且 `id=null`；`anchorMsgId=null` 时仍落库（历史不渲染、实时可见）。
 - `agent-loop.spec.ts`：静默 15 轮恰好触发一次且主循环不被阻塞（mock service 记录调用）；有正文轮重置；压缩发生后触发所用请求是压缩后前缀（preparedRequest 快照）；触发时锚点取自 `getLastAssistantMessageId`（该轮 assistant 消息 id——不是 `max(message.id)`，工具消息 id 在桌面端无对应消息）；`context.progressNote` 为 null（全局关 / 微信 / 子代理）或未装配 service 时零调用；播报进行中不重复触发（在途标志）；后台改阈值/冷却/上限后新执行按新值触发。
 - `harness-service.spec.ts`（或既有 buildContext spec）：`sessionType='SUBAGENT'` 与 `source='weixin'` 时 `context.progressNote` 为 null 且不读设置；其余来源四项齐填。
@@ -322,7 +322,7 @@ progressNotes?: Array<{ id: number; anchorMsgId: number | null; round: number; t
 
 风险：
 
-- **模型复述敏感信息**：prompt 已约束 + 120 字封顶；暴露面与卡片已在展示的命令同级。若实测出事故，收敛为「仅工具名级摘要」的确定性降级（零 LLM 调用）。
+- **模型复述敏感信息**：prompt 已约束 + 200 字封顶；暴露面与卡片已在展示的命令同级。若实测出事故，收敛为「仅工具名级摘要」的确定性降级（零 LLM 调用）。
 - **播报质量漂移**：弱模型可能输出「正在处理中…」类空话。`cleanProgressNote` 只做形式清洗，不做语义质检（误杀成本高于空话成本）；接受为已知限制。
 - **无缓存网关的全价前缀读**：自托管网关若无前缀缓存，每阈值轮多一次全价大上下文读。缓解：默认阈值 15、单次执行上限（默认 20）、全局开关；极端部署可关。
 - **配置过小的自伤**：运维把阈值调到 3、冷却调到 1、上限调到 100 时，播报频率与成本都会上来——getter 已 clamp 下限（3/1/1），上限不设顶由预算与开关兜底；description 里写明代价。

@@ -25,12 +25,12 @@ import { wrapNotice } from './no-progress-notice.js';
 /** 旁路调用超时（ms）：代码级防爆阀，不进管理后台。 */
 export const PROGRESS_NOTE_TIMEOUT_MS = 45_000;
 /** 播报文本长度上限（字符）：代码级防爆阀；prompt 里要求 ≤80 字，这里是硬截断。 */
-export const PROGRESS_NOTE_MAX_CHARS = 120;
+export const PROGRESS_NOTE_MAX_CHARS = 200;
 
 /** synthetic user 文案（`<system-notice>` 包裹，便于模型区分系统注入）。 */
 export const PROGRESS_NOTE_PROMPT = [
-  '请基于以上对话，用 1-2 句话向用户简述当前任务进展：正在做什么、已经得到什么结果、下一步做什么。',
-  '要求：不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
+  '请基于以上对话，以 Agent 的第一人称（我）用 1-2 句话向用户简述当前任务进展：正在做什么、已经得到什么结果、下一步做什么。',
+  '要求：使用第一人称（我），不要称呼自己为 Agent；不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
   '不要输出标题、列表、Markdown 标记或任何解释，只输出进展说明本身。',
 ].join('\n');
 
@@ -59,8 +59,8 @@ export function buildProgressNotePrompt(ctx: ProgressNotePromptContext = {}): st
     ? `覆盖范围：第 ${ctx.roundFrom}–${ctx.roundTo} 轮${ctx.previousRound != null ? `（上次播报在第 ${ctx.previousRound} 轮）` : ''}。`
     : null;
   return [
-    '请基于以上对话，用 1-2 句话向用户简述**上一次播报之后**的最新进展：正在做什么、刚刚得到什么结果、下一步做什么。',
-    '要求：不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
+    '请基于以上对话，以 Agent 的第一人称（我）用 1-2 句话向用户简述**上一次播报之后**的最新进展：正在做什么、刚刚得到什么结果、下一步做什么。',
+    '要求：使用第一人称（我），不要称呼自己为 Agent；不超过 80 字；跟随用户消息的主要语言；不要复述密钥、token 等敏感信息；',
     '不要输出标题、列表、Markdown 标记或任何解释，只输出进展说明本身。',
     '只写新增进展：不要重复已经播报过的内容，也不要从头总结整个任务；最近几轮如果只是重复动作或没有实质进展，就直说当前在做什么、卡在哪里，不要编造新结论。',
     ...(range == null ? [] : [range]),
@@ -198,7 +198,7 @@ function stripWrappingQuotes(text: string): string {
 }
 
 /**
- * 清洗播报文本：剥行首标签 / Markdown 标记 / 包裹引号，折叠连续空白，超 120 字截断加 `…`。
+ * 清洗播报文本：剥行首标签 / Markdown 标记 / 包裹引号，折叠连续空白，超 200 字截断加 `…`。
  * 只做形式清洗，不做语义质检（误杀成本高于空话成本——弱模型可能输出「正在处理中…」类空话，
  * 接受为已知限制）。同输入逐字节确定；结果为空返回 null（调用方丢弃）。
  */
