@@ -123,4 +123,17 @@ describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2�
     // 被折叠的 id 全部记在存活消息上——锚点是其中任何一条都能挂到这条消息之后
     expect(activeRoundMsgs.value[0].mergedSourceIds).toEqual(['a2', 'a3'])
   })
+
+  it('末尾纯工具消息归入执行步骤，刷新后播报不会落到最终回复区外', () => {
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-09-29 10:00:00' } as ChatMessage,
+      toolRound('a1', 'c1'),
+      toolRound('a2', 'c2'),
+    ])
+    const sending = ref(false)
+    const { historyRounds } = useMessageRounds(messages, sending)
+
+    expect(historyRounds.value[0].finalReply).toBeNull()
+    expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['a1', 'a2'])
+  })
 })

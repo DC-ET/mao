@@ -200,8 +200,11 @@ export function useMessageRounds(messages: Ref<ChatMessage[]>, sending: Ref<bool
     const rounds: MessageRound[] = []
     for (const g of groups) {
       const lastIdx = g.assistantMsgs.length - 1
-      const steps = lastIdx >= 0 ? g.assistantMsgs.slice(0, lastIdx) : []
-      const reply = lastIdx >= 0 ? g.assistantMsgs[lastIdx] : null
+      const last = lastIdx >= 0 ? g.assistantMsgs[lastIdx] : null
+      // 末尾纯工具消息不是最终回复：它仍属于执行步骤。若误当成 finalReply，
+      // 锚在该消息上的进展播报会被渲染到折叠区外，刷新后一直停在底部。
+      const reply = last != null && !isToolOnlyMessage(last) ? last : null
+      const steps = reply != null ? g.assistantMsgs.slice(0, lastIdx) : g.assistantMsgs
       rounds.push(buildRound(g.user, steps, reply))
     }
 

@@ -1214,6 +1214,11 @@ export function useStreamWS() {
                 sessionId,
                 phase === 'CANCELLED' ? '执行已被中止' : '执行失败中断'
               )
+            } else if ((phase === 'COMPLETED' || phase === 'IDLE')
+              && sessionStore.streamingAssistantMessageIds.has(sessionId)) {
+              // message_end 可能因断线丢失；终态必须就地收回流式注册，否则下一次执行
+              // 会复用上一执行的气泡，旧播报的高轮次会把新轮次持续压在它上面。
+              sessionStore.markMessageComplete(sessionId, {})
             }
             sessionStore.setStreaming(sessionId, false)
             sessionStore.setThinking(sessionId, false)
