@@ -20,8 +20,6 @@ defineProps<{
 
 <style scoped>
 .progress-note-line {
-  /* 与 assistant 正文同一排版节奏，仅左右留白对齐气泡内容区 */
-  padding: 0 4px;
   color: var(--aw-body);
   font-size: var(--aw-text-caption);
   line-height: 2;
