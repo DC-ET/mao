@@ -224,9 +224,14 @@
       </div>
 
       <div class="inspector-section">
-        <h4 class="section-title">子代理</h4>
+        <div class="section-header">
+          <h4 class="section-title">子代理</h4>
+          <span v-if="subagents && subagents.length > 0" class="section-count">{{ subagents.length }}</span>
+        </div>
         <SubagentList
+          ref="subagentList"
           :tasks="subagents"
+          :active-id="activeSubagentId"
           @open-subagent="handleOpenSubagent"
         />
       </div>
@@ -492,6 +497,15 @@ const inspectorActiveTab = ref<'workspace' | 'filetree' | 'git'>('workspace')
 const contextDrawerOpen = ref(false)
 /** 进度列表的自动跟随入口（页签切回任务时重算，见下方 watch）。 */
 const todoChecklist = ref<{ revealFocus: () => void } | null>(null)
+/** 子代理列表的溢出渐隐重算入口（页签切回任务时重算）。 */
+const subagentList = ref<{ updateOverflowHint: () => void } | null>(null)
+
+/** 当前中心区正在查看的子代理会话 ID（仅 subagent 视图有效，供子代理列表高亮选中态）。 */
+const activeSubagentId = computed<number | null>(() => {
+  if (props.viewType !== 'subagent' || !props.sessionId) return null
+  const n = Number(props.sessionId)
+  return Number.isFinite(n) ? n : null
+})
 
 // 环境变量入口：仅 CLOUD 会话（LOCAL 用本机环境，不注入）且有会话 id 时可查看/维护。
 // effective-env 按会话归属鉴权，占位态（新建任务 / 占位边路 Tab）拿不到 id，不露入口。
@@ -800,7 +814,10 @@ watch(() => props.sessionId, () => {
 watch(inspectorActiveTab, (tab) => {
   if (tab === 'workspace') {
     // 文件 / Git 页签隐藏期间列表尺寸为 0，切回任务页签时重新跟随当前任务并重算渐隐。
-    void nextTick(() => todoChecklist.value?.revealFocus())
+    void nextTick(() => {
+      todoChecklist.value?.revealFocus()
+      subagentList.value?.updateOverflowHint()
+    })
   }
   if (tab === 'git') {
     // 方案5：切 Tab 只刷新选中仓库明细，不重复扫描仓库列表（挂载/手动/阶段结束才全量）
@@ -1132,6 +1149,28 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .inspector-section {
   margin-bottom: 20px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.section-header .section-title {
+  margin: 0;
+}
+
+.section-count {
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--aw-canvas-parchment);
+  color: var(--aw-ink-muted-48);
+  font-family: var(--aw-font-mono);
+  font-size: var(--aw-text-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
 .section-title {
