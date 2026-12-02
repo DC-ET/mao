@@ -108,6 +108,34 @@ vi.mock('../chat/EnvVarsDrawer.vue', async () => {
   }
 })
 
+vi.mock('../agent/AgentBadge.vue', async () => {
+  const { defineComponent: def, h: hn } = await import('vue')
+  return {
+    default: def({
+      name: 'AgentBadgeStub',
+      props: {
+        agentId: { type: String, default: '' },
+        agentName: { type: String, default: '' },
+      },
+      render() {
+        return hn('span', { class: 'agent-badge-stub' }, `AGENT:${this.agentId}:${this.agentName}`)
+      },
+    }),
+  }
+})
+vi.mock('../chat/AgentSwitcher.vue', async () => {
+  const { defineComponent: def, h: hn } = await import('vue')
+  return {
+    default: def({
+      name: 'AgentSwitcherStub',
+      props: { agentId: { type: String, default: '' } },
+      render() {
+        return hn('div', { class: 'agent-switcher-stub' }, ['SWITCHER', this.$slots.default?.()])
+      },
+    }),
+  }
+})
+
 vi.mock('./TodoChecklist.vue', () => ({ default: { render: () => null } }))
 vi.mock('./SideTaskList.vue', () => ({ default: { render: () => null } }))
 vi.mock('./SubagentList.vue', () => ({ default: { render: () => null } }))
@@ -212,6 +240,14 @@ function mountInspector(
     executionMode?: string
     /** 覆盖默认水位；传 null 表示该视图没有自身上下文数据 */
     contextWindow?: ContextWindowInfo | null
+    isNewTask?: boolean
+    agentId?: string
+    agentName?: string
+    projectKey?: string
+    workspace?: string
+    workspaceMode?: string
+    gitCloneUrl?: string
+    sessionId?: string
   } = {},
 ) {
   const sid = ref('11')
@@ -231,8 +267,17 @@ function mountInspector(
   const Host = defineComponent({
     render: () => h(ClientInspector as never, {
       title: 'T', phase: opts.phase ?? 'COMPLETED', panelCollapsed: false, fileProvider: null,
-      sessionId: sid.value, contextWindow: contextWindow.value,
-      executionMode: opts.executionMode ?? 'CLOUD', workspace: '/ws', gitProvider: null,
+      sessionId: opts.sessionId !== undefined ? opts.sessionId : sid.value,
+      contextWindow: contextWindow.value,
+      executionMode: opts.executionMode ?? 'CLOUD',
+      workspace: opts.workspace !== undefined ? opts.workspace : '/ws',
+      projectKey: opts.projectKey,
+      workspaceMode: opts.workspaceMode,
+      gitCloneUrl: opts.gitCloneUrl,
+      isNewTask: opts.isNewTask,
+      agentId: opts.agentId,
+      agentName: opts.agentName,
+      gitProvider: null,
       viewType: opts.viewType,
       onOpenTrace: (emittedSid: string) => { traceOpens.value++; traceOpens.sid = emittedSid },
     } as never),
@@ -445,6 +490,67 @@ describe('TaskInspector 运行轨迹入口：点任务状态徽标（0.0.252）'
     await flush()
     // .phase-badge.idle 被 CSS 隐藏，label 为空字符串：没有可点的状态文本
     expect(m.pageText()).not.toMatch(/执行中|恢复中|待审批|取消中|已完成|失败|已取消/)
+    expect(m.pageText()).not.toContain('空闲')
+  })
+})
+
+describe('TaskInspector 新建会话占位', () => {
+  it('状态为空闲、上下文为 0%，智能体和工作区跟随当前选择，且都不可点进轨迹或抽屉', async () => {
+    const m = mountInspector([], {
+      viewType: 'chat',
+      phase: 'IDLE',
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      projectKey: 'mao',
+      agentId: '7',
+      agentName: '氛围编程',
+      contextWindow: null,
+    })
+    await flush()
+
+    const text = m.pageText()
+    expect(text).toContain('空闲')
+    expect(text).toContain('上下文 0%')
+    expect(text).toContain('AGENT:7:氛围编程')
+    expect(text).toContain('智能体')
+    expect(text).toContain('工作区')
+    expect(text).toContain('mao')
+    expect(m.buttonTexts().some(t => t.includes('空闲') || t.includes('上下文'))).toBe(false)
+    expect(text).not.toContain('环境变量')
+    expect(text).not.toContain('SWITCHER')
+  })
+
+  it('本地目录与 Git 地址按输入区同一口径显示', async () => {
+    const local = mountInspector([], {
+      phase: 'IDLE',
+      isNewTask: true,
+      sessionId: '',
+      executionMode: 'LOCAL',
+      workspace: '/Users/me/projects/mao',
+      contextWindow: null,
+    })
+    await flush()
+    expect(local.pageText()).toContain('mao')
+    expect(local.pageText()).not.toContain('/Users/me/projects/mao')
+
+    const git = mountInspector([], {
+      phase: 'IDLE',
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      workspaceMode: 'git',
+      gitCloneUrl: '',
+      contextWindow: null,
+    })
+    await flush()
+    expect(git.pageText()).toContain('Git 地址')
+  })
+
+  it('TaskView 把新建态的选择传给检查器', () => {
+    const src = readFileSync(new URL('../../views/task/TaskView.vue', import.meta.url), 'utf8')
+    expect(src).toContain(':is-new-task="isNewTaskMode"')
+    expect(src).toContain('if (isNewTaskMode.value) return newTaskAgentId.value')
   })
 })
 

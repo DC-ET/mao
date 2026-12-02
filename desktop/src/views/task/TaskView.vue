@@ -84,6 +84,9 @@
       :context-window="inspectorContextWindow"
       :view-type="inspectorViewType"
       :model-id="inspectorModelId"
+      :is-new-task="isNewTaskMode"
+      :workspace-mode="newTaskWorkspaceMode"
+      :git-clone-url="newTaskGitCloneUrl"
       :list-mode="listMode"
       @toggle-panel="toggleRight"
       @todo-update="handleTodoUpdate"
@@ -573,7 +576,7 @@ const inspectorContextWindow = computed(() => {
 // 右侧边栏智能体：边路任务展示自己的绑定，主会话与子代理视图仍用主会话的。
 // 子代理不提供切换，这里不改它的展示来源。
 const inspectorAgentId = computed(() => {
-  if (isNewTaskMode.value) return null
+  if (isNewTaskMode.value) return newTaskAgentId.value
   if (inspectorViewType.value === 'side_task') {
     const sid = inspectorSubSessionId.value
     const item = sid != null ? sideTasks.value.find(t => t.id === sid) : undefined
@@ -582,7 +585,11 @@ const inspectorAgentId = computed(() => {
   return agentId.value || null
 })
 const inspectorAgentName = computed(() => {
-  if (isNewTaskMode.value) return ''
+  if (isNewTaskMode.value) {
+    const id = newTaskAgentId.value
+    if (!id) return ''
+    return agentStore.getAgentById(id)?.name || ''
+  }
   if (inspectorViewType.value === 'side_task') {
     const sid = inspectorSubSessionId.value
     const item = sid != null ? sideTasks.value.find(t => t.id === sid) : undefined
@@ -593,6 +600,7 @@ const inspectorAgentName = computed(() => {
 
 // 右侧边栏模型：子会话优先使用自己的 modelId，避免上下文是否已回填影响模型解析。
 const inspectorModelId = computed<number | undefined>(() => {
+  if (isNewTaskMode.value) return newTaskModelId.value
   if (inspectorViewType.value === 'chat') return undefined
   const sid = inspectorSubSessionId.value
   if (sid == null) return undefined
