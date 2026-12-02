@@ -20,6 +20,14 @@ import { InFlightToolRegistry } from '../harness/core/in-flight-tool-registry.js
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
+const emptyAdminReadDeps = {
+  activityService: { listProgressNotes: vi.fn(async () => []) } as unknown as ActivityService,
+  todoRepo: { listBySession: vi.fn(async () => []) } as unknown as SessionTodoRepository,
+  subagentExecutionRepo: { findByChildSessionIds: vi.fn(async () => []) } as unknown as SubagentExecutionRepository,
+  approvalRegistry: { countForSessionIds: vi.fn(() => new Map()) },
+  sessionCompactionEventService: { listBySessionId: vi.fn(async () => []) } as unknown as SessionCompactionEventService,
+};
+
 function session(overrides: Record<string, unknown> = {}) {
   return {
     id: 1,
@@ -124,20 +132,28 @@ describe('session and admin routes', () => {
       // 执行进展播报历史（2026-11-30）：仓库按 id 倒序取，路由反转为升序下发
       listProgressNotes: vi.fn(async () => [] as Array<Record<string, unknown>>),
     } as unknown as ActivityService;
+    const todoRepo = {
+      listBySession: vi.fn(async () => []),
+      resetInProgressExcept: vi.fn(),
+      updateFields: vi.fn(),
+      logicalDelete: vi.fn(),
+    } as unknown as SessionTodoRepository;
+    const subagentExecutionRepo = {
+      findByChildSessionIds: vi.fn(async () => []),
+    } as unknown as SubagentExecutionRepository;
+    const approvalRegistry = {
+      countForSessionIds: vi.fn(() => new Map()),
+    };
     registerSessionRoutes(fastify, {
       sessionService,
       agentLookup,
       modelLookup,
       activityService,
-      todoRepo: {
-        listBySession: vi.fn(async () => []),
-        resetInProgressExcept: vi.fn(),
-        updateFields: vi.fn(),
-        logicalDelete: vi.fn(),
-      } as unknown as SessionTodoRepository,
+      todoRepo,
       messageQueueService: { listPending: vi.fn(async () => []) } as unknown as MessageQueueService,
       pathSandbox,
-      subagentExecutionRepo: { findByChildSessionIds: vi.fn(async () => []) } as unknown as SubagentExecutionRepository,
+      subagentExecutionRepo,
+      approvalRegistry,
       sessionCompactionEventService: compactionEventService,
       sessionCompactionService: compactionRecordService as unknown as SessionCompactionService,
       runTraceService: runTraceService as unknown as RunTraceService,
@@ -152,6 +168,11 @@ describe('session and admin routes', () => {
       userLookup,
       agentLookup,
       modelLookup,
+      activityService,
+      todoRepo,
+      subagentExecutionRepo,
+      approvalRegistry,
+      sessionCompactionEventService: compactionEventService,
       permissionService: { hasPermission: vi.fn(async () => true) },
       // 等待用户回答的问答计数来自内存注册表（phase 仍为 RUNNING），管理端展示据此覆盖文案
       askUserQuestionsRegistry: {
@@ -637,6 +658,7 @@ describe('session and admin routes', () => {
       userLookup: { findByIds: vi.fn(async () => []), listOptions: vi.fn(async () => []) } as never,
       agentLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), requireDefaultAgent: vi.fn(), listOptions: vi.fn(async () => []) } as never,
       modelLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), findDefault: vi.fn(async () => null) } as never,
+      ...emptyAdminReadDeps,
       permissionService: { hasPermission: vi.fn(async () => true) },
       inFlightToolRegistry,
     });
@@ -697,6 +719,7 @@ describe('session and admin routes', () => {
       userLookup: { findByIds: vi.fn(async () => []), listOptions: vi.fn(async () => []) } as never,
       agentLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), requireDefaultAgent: vi.fn(), listOptions: vi.fn(async () => []) } as never,
       modelLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), findDefault: vi.fn(async () => null) } as never,
+      ...emptyAdminReadDeps,
       permissionService: { hasPermission: vi.fn(async () => true) },
       askUserQuestionsRegistry: questionRegistry,
     });
@@ -736,6 +759,7 @@ describe('session and admin routes', () => {
       userLookup: { findByIds: vi.fn(async () => []), listOptions: vi.fn(async () => []) } as never,
       agentLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), requireDefaultAgent: vi.fn(), listOptions: vi.fn(async () => []) } as never,
       modelLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), findDefault: vi.fn(async () => null) } as never,
+      ...emptyAdminReadDeps,
       permissionService: { hasPermission: vi.fn(async () => true) },
     });
 
@@ -769,6 +793,7 @@ describe('session and admin routes', () => {
       userLookup: { findByIds: vi.fn(async () => []), listOptions: vi.fn(async () => []) } as never,
       agentLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), requireDefaultAgent: vi.fn(), listOptions: vi.fn(async () => []) } as never,
       modelLookup: { findById: vi.fn(), findByIds: vi.fn(async () => []), findDefault: vi.fn(async () => null) } as never,
+      ...emptyAdminReadDeps,
       permissionService: { hasPermission: vi.fn(async () => true) },
     });
 

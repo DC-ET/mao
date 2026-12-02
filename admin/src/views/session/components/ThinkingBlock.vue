@@ -1,13 +1,26 @@
 <template>
   <div class="thinking-block">
-    <div class="thinking-header" @click="isExpanded = !isExpanded">
+    <div
+      class="thinking-header"
+      role="button"
+      tabindex="0"
+      :aria-label="isExpanded ? '收起思考过程' : '展开思考过程'"
+      :aria-expanded="isExpanded"
+      @click="isExpanded = !isExpanded"
+      @keydown.enter.prevent="isExpanded = !isExpanded"
+      @keydown.space.prevent="isExpanded = !isExpanded"
+    >
       <div class="thinking-info">
-        <el-icon class="thinking-icon" :size="14"><ChatDotRound /></el-icon>
-        <span class="thinking-label">思考完成</span>
+        <el-icon v-if="streaming" class="thinking-icon is-loading" :size="14"><Loading /></el-icon>
+        <el-icon v-else class="thinking-icon" :size="14"><ChatDotRound /></el-icon>
+        <span class="thinking-label">{{ streaming ? '思考中...' : '思考完成' }}</span>
+        <div v-if="streaming && !isExpanded && thinking" class="thinking-preview">
+          <span class="thinking-preview-text">{{ previewText }}</span>
+        </div>
       </div>
       <el-icon class="expand-icon" :class="{ expanded: isExpanded }"><ArrowDown /></el-icon>
     </div>
-    <div v-if="isExpanded" class="thinking-body">
+    <div v-if="isExpanded" ref="bodyRef" class="thinking-body">
       <pre class="thinking-content">{{ thinking }}</pre>
       <button class="thinking-copy-btn" title="复制" @click.stop="copyThinking">
         <el-icon :size="14"><CopyDocument /></el-icon>
@@ -18,13 +31,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ChatDotRound, ArrowDown, CopyDocument } from '@element-plus/icons-vue'
+import { ChatDotRound, ArrowDown, CopyDocument, Loading } from '@element-plus/icons-vue'
 
-const props = defineProps<{ thinking: string }>()
+const props = defineProps<{
+  thinking: string
+  streaming?: boolean
+}>()
 
 const isExpanded = ref(false)
+const bodyRef = ref<HTMLElement | null>(null)
+const previewText = computed(() => {
+  const text = props.thinking || ''
+  return text.length > 2000 ? text.slice(-2000) : text
+})
+
+watch(() => props.thinking, async () => {
+  if (props.streaming && isExpanded.value) {
+    await nextTick()
+    if (bodyRef.value) bodyRef.value.scrollTop = bodyRef.value.scrollHeight
+  }
+})
 
 function copyThinking() {
   navigator.clipboard.writeText(props.thinking)
@@ -74,6 +102,26 @@ function copyThinking() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.thinking-preview {
+  flex: 1;
+  min-width: 24px;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 24px), transparent);
+}
+
+.thinking-preview-text {
+  display: inline-block;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  opacity: 0.65;
+  vertical-align: middle;
 }
 
 .expand-icon {

@@ -289,6 +289,7 @@ export function toAdminSessionVO(
     sessionType: session.sessionType ?? null,
     parentSessionId: session.parentSessionId ?? null,
     phase: visiblePhase(session.phase),
+    summary: session.summary,
     failureReason: parseFailureReason(session.runtimeStatusJson, session.phase),
     elapsedMs: session.elapsedMs != null ? session.elapsedMs : 0,
     projectKey: session.projectKey,

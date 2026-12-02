@@ -49,6 +49,19 @@ export class SessionActivityRepository {
       [sessionId, type, limit],
     );
   }
+
+  /** 游标翻页：beforeId 为上一页最后一条的 id，继续向更早的播报读取。 */
+  selectBySessionAndTypeBeforeId(
+    sessionId: number,
+    type: string,
+    beforeId: number,
+    limit: number,
+  ): Promise<SessionActivity[]> {
+    return this.db.query<SessionActivity>(
+      `SELECT * FROM session_activity WHERE session_id = ? AND type = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+      [sessionId, type, beforeId, limit],
+    );
+  }
 }
 
 export class SessionTodoRepository {

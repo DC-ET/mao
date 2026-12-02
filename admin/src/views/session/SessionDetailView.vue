@@ -106,10 +106,24 @@
         </el-descriptions>
       </el-card>
 
+      <ExecutionMetaPanel
+        :session-id="sessionInfo?.id ?? route.params.id"
+        :active="isSessionActive"
+      />
+
       <!-- Chat messages -->
       <el-card class="chat-card" v-loading="messagesLoading">
         <template #header>
-          <span class="card-header">聊天记录 ({{ messageTurns.length }} 轮对话)</span>
+          <div class="chat-header">
+            <span class="card-header">聊天记录 ({{ dialogueTurnCount }} 轮对话)</span>
+            <el-button
+              v-if="progressNotesHasMore"
+              link
+              type="primary"
+              :loading="progressNotesLoading"
+              @click="loadMoreProgressNotes"
+            >加载更早播报</el-button>
+          </div>
         </template>
 
         <div v-if="messages.length === 0 && !messagesLoading" class="empty-state">
@@ -124,12 +138,17 @@
             v-for="(turn, index) in messageTurns"
             :key="turn.user?.id || turn.assistants[0]?.id || turn.key"
             :user-message="turn.user"
+            :system-message="turn.systemMessage"
             :assistant-messages="turn.assistants"
+            :session-id="sessionInfo?.id ?? route.params.id"
             :workspace="sessionInfo?.workspace"
             :is-last-turn="index === messageTurns.length - 1"
             :phase="sessionInfo?.phase"
             :phase-ready="sessionInfo != null"
+            :progress-notes="progressNotes"
+            :compaction-events="compactionEvents"
             @preview="onFileChangePreview"
+            @open-subagent="openSubagent"
           />
         </div>
       </el-card>
@@ -163,10 +182,11 @@ import { formatSize } from './utils/file-format'
 import { executionModeLabel, phaseLabel, sessionTypeTag } from '../../utils/labels'
 import { sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
 import { useBreakpoint } from '../../composables/useBreakpoint'
-import { mapApiMessagesToChat } from './utils/chatMessage'
+import { mapApiMessagesToChat, mapCompactionEvents, mapProgressNotes } from './utils/chatMessage'
 import { mergeLatestPage } from './utils/messagePageMerge'
-import type { ChatMessage } from './types/chat'
+import type { ChatMessage, CompactionEvent, ProgressNote } from './types/chat'
 import MessageGroup from './components/MessageGroup.vue'
+import ExecutionMetaPanel from './components/ExecutionMetaPanel.vue'
 import WorkspaceFileDialog from './components/WorkspaceFileDialog.vue'
 import WorkspaceFilePreviewDialog from './components/WorkspaceFilePreviewDialog.vue'
 import { useWorkspaceFiles } from './composables/useWorkspaceFiles'
@@ -186,6 +206,10 @@ const chatContainerRef = ref<HTMLElement | null>(null)
 const detailLayoutRef = ref<HTMLElement | null>(null)
 const sessionInfo = ref<any>(null)
 const messages = ref<ChatMessage[]>([])
+const progressNotes = ref<ProgressNote[]>([])
+const progressNotesHasMore = ref(false)
+const progressNotesLoading = ref(false)
+const compactionEvents = ref<CompactionEvent[]>([])
 const hasMore = ref(false)
 const nextBeforeMessageId = ref<string | null>(null)
 const exporting = ref(false)
@@ -232,6 +256,12 @@ function onFileChangePreview(relativePath: string) {
   fileDialogVisible.value = true
   previewDialogVisible.value = true
   void workspaceFiles.open(id, relativePath)
+}
+
+function openSubagent(sessionId: string | number) {
+  const id = Number(sessionId)
+  if (!Number.isSafeInteger(id) || id <= 0) return
+  void router.push(`/sessions/${id}`)
 }
 
 /** 目录列表内点击「预览」：打开独立预览弹窗（列表弹窗保持打开） */
@@ -305,6 +335,7 @@ const mobileInfoSummary = computed(() => {
 interface MessageTurn {
   key: string
   user: ChatMessage | null
+  systemMessage?: ChatMessage
   assistants: ChatMessage[]
 }
 
@@ -317,6 +348,9 @@ const messageTurns = computed((): MessageTurn[] => {
     if (msg.role === 'user') {
       currentTurn = { key: `user-${msg.id}`, user: msg, assistants: [] }
       turns.push(currentTurn)
+    } else if (msg.role === 'system') {
+      turns.push({ key: `system-${msg.id}`, user: null, systemMessage: msg, assistants: [] })
+      currentTurn = null
     } else if (msg.role === 'assistant') {
       // Orphan assistants (no preceding user) still render for admin diagnostics.
       if (!currentTurn) {
@@ -330,6 +364,8 @@ const messageTurns = computed((): MessageTurn[] => {
 
   return turns
 })
+
+const dialogueTurnCount = computed(() => messageTurns.value.filter(turn => turn.user != null || turn.assistants.length > 0).length)
 
 function phaseTagType(phase: string, pendingQuestionCount?: number): 'primary' | 'success' | 'danger' | 'warning' | 'info' {
   if (phase === 'RUNNING' && (pendingQuestionCount ?? 0) > 0) return 'warning'
@@ -354,6 +390,9 @@ async function fetchDetail() {
   if (String(sessionInfo.value?.id ?? '') !== String(id)) {
     sessionInfo.value = null
     messages.value = []
+    progressNotes.value = []
+    progressNotesHasMore.value = false
+    compactionEvents.value = []
     hasMore.value = false
     nextBeforeMessageId.value = null
   }
@@ -405,10 +444,28 @@ async function loadMoreMessages() {
   }
 }
 
+function replaceProgressNotes(notes: ProgressNote[]) {
+  progressNotes.value = notes
+  progressNotesHasMore.value = notes.length >= 200
+}
+
+function mergeProgressNotes(latest: ProgressNote[]) {
+  const byId = new Map(progressNotes.value.map(note => [note.id, note]))
+  for (const note of latest) byId.set(note.id, note)
+  progressNotes.value = [...byId.values()].sort((a, b) => Number(a.id) - Number(b.id))
+  progressNotesHasMore.value = progressNotesHasMore.value || latest.length >= 200
+}
+
 function applyMessagePage(data: any, prepend: boolean) {
   const rawMessages = data?.messages || []
   const pageMessages = mapApiMessagesToChat(rawMessages, String(route.params.id))
   messages.value = prepend ? mergeMessages(pageMessages, messages.value) : pageMessages
+  if (Array.isArray(data?.progressNotes)) {
+    replaceProgressNotes(mapProgressNotes(data.progressNotes))
+  }
+  if (Array.isArray(data?.compactionEvents)) {
+    compactionEvents.value = mapCompactionEvents(data.compactionEvents)
+  }
   hasMore.value = Boolean(data?.hasMore)
   nextBeforeMessageId.value = data?.nextBeforeMessageId != null ? String(data.nextBeforeMessageId) : null
 }
@@ -418,6 +475,31 @@ function mergeMessages(olderMessages: ChatMessage[], currentMessages: ChatMessag
   return olderMessages.concat(currentMessages.filter(msg => !seen.has(msg.id)))
 }
 
+async function loadMoreProgressNotes(): Promise<void> {
+  const id = route.params.id
+  if (progressNotesLoading.value || progressNotes.value.length === 0) return
+  const seq = ++latestFetchSeq
+  const oldestId = Math.min(...progressNotes.value.map(note => Number(note.id)).filter(Number.isSafeInteger))
+  if (!Number.isSafeInteger(oldestId) || oldestId <= 0) return
+  progressNotesLoading.value = true
+  try {
+    const res = await api.get(`/admin/sessions/${id}/progress-notes`, {
+      params: { beforeId: oldestId, limit: 200 },
+      skipErrorToast: true,
+    })
+    if (seq !== latestFetchSeq || String(route.params.id) !== String(id)) return
+    const data = (res as { data?: { records?: Array<Record<string, unknown>>; nextBeforeId?: number | string | null } }).data
+    const older = mapProgressNotes(data?.records || []).reverse()
+    const seen = new Set(progressNotes.value.map(note => note.id))
+    progressNotes.value = [...older.filter(note => !seen.has(note.id)), ...progressNotes.value]
+    progressNotesHasMore.value = data?.nextBeforeId != null && data.nextBeforeId !== ''
+  } catch {
+    // 静默失败：保留当前已加载播报，下一次可继续重试。
+  } finally {
+    progressNotesLoading.value = false
+  }
+}
+
 /** 循环 beforeMessageId 拉全量消息（含工具调用、思考过程），导出 JSON 文件留存证据 */
 async function exportMessages() {
   const id = route.params.id
@@ -425,11 +507,13 @@ async function exportMessages() {
   exporting.value = true
   try {
     const allMessages: ChatMessage[] = []
+    let exportedProgressNotes: ProgressNote[] = []
+    let exportedCompactionEvents: CompactionEvent[] = []
     let beforeId: string | null = null
     // 游标防御：后端异常重复返回同一 nextBeforeMessageId 时中断；轮次封顶避免无限循环
     const MAX_EXPORT_ROUNDS = 200
-    const pageOf = (payload: unknown): { messages?: Array<Record<string, unknown>>; hasMore?: boolean; nextBeforeMessageId?: number | string | null } =>
-      (payload ?? {}) as { messages?: Array<Record<string, unknown>>; hasMore?: boolean; nextBeforeMessageId?: number | string | null }
+    const pageOf = (payload: unknown): { messages?: Array<Record<string, unknown>>; progressNotes?: Array<Record<string, unknown>>; compactionEvents?: Array<Record<string, unknown>>; hasMore?: boolean; nextBeforeMessageId?: number | string | null } =>
+      (payload ?? {}) as { messages?: Array<Record<string, unknown>>; progressNotes?: Array<Record<string, unknown>>; compactionEvents?: Array<Record<string, unknown>>; hasMore?: boolean; nextBeforeMessageId?: number | string | null }
     for (let round = 0; round < MAX_EXPORT_ROUNDS; round++) {
       const res = await api.get(`/admin/sessions/${id}/messages`, {
         params: { roundLimit: 50, ...(beforeId ? { beforeMessageId: beforeId } : {}) }
@@ -437,15 +521,38 @@ async function exportMessages() {
       const page = pageOf((res as { data?: unknown }).data)
       const pageMessages = mapApiMessagesToChat(page.messages || [], String(id))
       allMessages.unshift(...pageMessages)
+      if (beforeId == null) {
+        exportedCompactionEvents = mapCompactionEvents(page.compactionEvents)
+      }
       if (!page.hasMore || !page.nextBeforeMessageId || pageMessages.length === 0) break
       const nextCursor = String(page.nextBeforeMessageId)
       if (nextCursor === beforeId) break
       beforeId = nextCursor
     }
+    // 消息首屏只带最近 200 条播报；导出走独立游标接口拉全，避免长会话导出缺证据。
+    let progressBeforeId: number | null = null
+    interface ProgressNotesPageResponse {
+      records?: Array<Record<string, unknown>>
+      nextBeforeId?: number | string | null
+    }
+    for (let pageIndex = 0; pageIndex < MAX_EXPORT_ROUNDS; pageIndex++) {
+      const res: { data?: ProgressNotesPageResponse } = await api.get(`/admin/sessions/${id}/progress-notes`, {
+        params: { limit: 200, ...(progressBeforeId != null ? { beforeId: progressBeforeId } : {}) }
+      })
+      const page: ProgressNotesPageResponse | undefined = res.data
+      const records = mapProgressNotes(page?.records || [])
+      exportedProgressNotes = [...records].reverse().concat(exportedProgressNotes)
+      const next: number | null = page?.nextBeforeId != null && page.nextBeforeId !== '' ? Number(page.nextBeforeId) : null
+      if (!Number.isSafeInteger(next) || next === null || next <= 0 || next === progressBeforeId || records.length === 0) break
+      progressBeforeId = next
+    }
     const payload = {
       sessionId: sessionInfo.value?.id ?? id,
       title: sessionInfo.value?.title ?? '',
       exportedAt: new Date().toISOString(),
+      summary: sessionInfo.value?.summary ?? null,
+      progressNotes: exportedProgressNotes,
+      compactionEvents: exportedCompactionEvents,
       messages: allMessages
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -507,20 +614,34 @@ async function refreshSessionSilently(): Promise<void> {
   const id = route.params.id
   const seq = ++latestFetchSeq
   polling = true
+  const wasActive = isSessionActive.value
   const chatContainer = scrollHost()
   const stickToBottom = chatContainer != null && nearScrollBottom(chatContainer)
+  const pullMessages = () => api.get(`/admin/sessions/${id}/messages`, {
+    params: { roundLimit: POLL_ROUND_LIMIT, compact: true },
+    skipErrorToast: true,
+  })
+  const applyLatest = (payload: unknown) => {
+    const data = payload as { messages?: Array<Record<string, unknown>>; progressNotes?: Array<Record<string, unknown>>; compactionEvents?: Array<Record<string, unknown>> } | undefined
+    messages.value = mergeLatestPage(messages.value, mapApiMessagesToChat(data?.messages || [], String(id)))
+    if (Array.isArray(data?.progressNotes)) mergeProgressNotes(mapProgressNotes(data.progressNotes))
+    if (Array.isArray(data?.compactionEvents)) compactionEvents.value = mapCompactionEvents(data.compactionEvents)
+  }
   try {
     const [sessionRes, messagesRes] = await Promise.all([
       api.get(`/admin/sessions/${id}`, { skipErrorToast: true }),
-      api.get(`/admin/sessions/${id}/messages`, {
-        params: { roundLimit: POLL_ROUND_LIMIT, compact: true },
-        skipErrorToast: true,
-      }),
+      pullMessages(),
     ])
     if (seq !== latestFetchSeq) return
     sessionInfo.value = (sessionRes as { data?: unknown }).data
-    const data = (messagesRes as { data?: unknown }).data as { messages?: Array<Record<string, unknown>> } | undefined
-    messages.value = mergeLatestPage(messages.value, mapApiMessagesToChat(data?.messages || [], String(id)))
+    applyLatest((messagesRes as { data?: unknown }).data)
+    // 终态详情与消息请求是并行的：消息可能早于最终落库返回。观察到活跃→终态切换后
+    // 必须强制再拉一次，否则轮询随会话停止，最终回复会一直缺到手动刷新。
+    if (wasActive && !isSessionActive.value) {
+      const finalRes = await pullMessages()
+      if (seq !== latestFetchSeq) return
+      applyLatest((finalRes as { data?: unknown }).data)
+    }
     if (stickToBottom) await scrollChatToBottom()
   } catch {
     // 静默刷新失败不打扰用户，下一轮自动重试
@@ -699,6 +820,13 @@ onDeactivated(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .card-header {

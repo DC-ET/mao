@@ -2,8 +2,10 @@ import { Marked } from 'marked'
 import hljs from 'highlight.js'
 import DOMPurify from 'dompurify'
 import 'highlight.js/styles/github-dark.css'
+import 'katex/dist/katex.min.css'
 import { ensureCodeCopyDelegation } from '../../../utils/codeCopy'
 import { stripCitationMarkers } from '../../../utils/citationMarkers'
+import { mathExtension } from '../utils/math-extension'
 
 function escapeHtml(text: string): string {
   return text
@@ -38,6 +40,7 @@ function codeBlock(language: string, text: string, innerHtml: string): string {
 
 const marked = new Marked({
   breaks: false,
+  extensions: mathExtension().extensions,
   renderer: {
     // 原始 HTML 一律转义为纯文本展示，禁止注入标签
     html({ text }: { text: string }) {

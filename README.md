@@ -47,7 +47,7 @@
 - **岗位级经验沉淀** — 内置[团队经验库](skills/mao-cli/reference/agent.md#团队经验库experience-library00342-起)。智能体在解决复杂问题后自动归档排障路径与领域知识，后续任务先检索再执行，人员流动不带走岗位经验。
 - **全量留痕与成本治理** — 完整记录会话轨迹、[模型调用流水](skills/mao-cli/reference/llm-call.md)与[管理审计日志](skills/mao-cli/reference/audit.md)。支持多维度[成本核算](skills/mao-cli/reference/analytics.md)与全局 / 用户 / Agent [月度预算拦截](skills/mao-cli/reference/budget.md)。
 - **Agent 问题上报闭环** — Agent 执行中发现系统漏洞、平台 / 工具 / 技能缺陷或疑似恶意指令时，可静默上报（report_issue）；管理后台「安全 → Agent 上报」集中处置（确认 / 解决 / 忽略），对终端用户完全不可见。
-- **执行进展播报** — Agent 连续多轮只调工具、长时间不说话时，自动以第一人称生成一句进展说明，同步到飞书 / 钉钉进度卡、桌面 / Web 气泡与终端 TUI；桌面 / Web 在实时流式气泡里按触发轮次内联，刷新后仍按轮次显示在历史消息中，并随执行步骤一起折叠，旧轮次播报不会串到后续执行的气泡底部；阈值与间隔可在管理后台「系统设置 → Agent 与模型」调整。
+- **执行进展播报** — Agent 连续多轮只调工具、长时间不说话时，自动以第一人称生成一句进展说明，同步到飞书 / 钉钉进度卡、桌面 / Web 气泡、管理后台会话详情与终端 TUI；桌面 / Web 在实时流式气泡里按触发轮次内联，刷新后仍按轮次显示在历史消息中，并随执行步骤一起折叠，旧轮次播报不会串到后续执行的气泡底部；管理后台同时展示上下文压缩标记、任务清单与子会话执行台账；阈值与间隔可在管理后台「系统设置 → Agent 与模型」调整。
 - **云端与本机双执行边界** — 日常任务在服务端 `CLOUD` 环境即开即用；需要直接读写本机代码库或执行本地工具链时，可切换至 `LOCAL` 模式（Electron 桌面端或 `mao-agent --local`），配套五档权限控制与高危操作审批。
 - **主动触发与系统集成** — 除交互式对话外，支持 [Cron 定时任务](skills/mao-cli/reference/scheduled-task.md)、监听外部接口异动的[信号哨兵](skills/mao-cli/reference/signal-watcher.md)，以及 [Open API 与 Webhook](skills/mao-cli/reference/open-api.md)。
 

@@ -65,6 +65,21 @@ export class ActivityService {
   listProgressNotes(sessionId: number, limit = PROGRESS_NOTE_HISTORY_LIMIT): Promise<SessionActivity[]> {
     return this.repo.selectBySessionAndType(sessionId, PROGRESS_NOTE_ACTIVITY_TYPE, limit);
   }
+
+  /** 完整播报审计历史：按 id 游标向更早分页，多取一条用于判断是否还有下一页。 */
+  async listProgressNotesPage(
+    sessionId: number,
+    beforeId: number | null = null,
+    limit = 50,
+  ): Promise<{ records: SessionActivity[]; nextBeforeId: number | null }> {
+    const rows = beforeId == null
+      ? await this.repo.selectBySessionAndType(sessionId, PROGRESS_NOTE_ACTIVITY_TYPE, limit + 1)
+      : await this.repo.selectBySessionAndTypeBeforeId(sessionId, PROGRESS_NOTE_ACTIVITY_TYPE, beforeId, limit + 1);
+    return {
+      records: rows.slice(0, limit),
+      nextBeforeId: rows.length > limit ? rows[limit - 1]?.id ?? null : null,
+    };
+  }
 }
 
 function truncate(s: string | null | undefined, max: number): string | null {

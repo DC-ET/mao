@@ -42,6 +42,16 @@ describe('parseContextManifest', () => {
 });
 
 describe('toAdminSessionVO', () => {
+  it('透出会话摘要，缺省时为 undefined', () => {
+    expect(toAdminSessionVO(
+      { userId: 1, summary: '已完成登录链路排查' },
+      new Map(),
+      new Map(),
+      new Map(),
+    ).summary).toBe('已完成登录链路排查');
+    expect(toAdminSessionVO({ userId: 1 }, new Map(), new Map(), new Map()).summary).toBeUndefined();
+  });
+
   it('透出会话类型与父会话，主会话缺省为 NORMAL / null', () => {
     const normal = toAdminSessionVO({ userId: 1 }, new Map(), new Map(), new Map());
     expect(normal.sessionType).toBeNull();

@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { extractToolPreviewFromMetadata, mapApiMessagesToChat } from './chatMessage'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  extractCitationsFromMetadata,
+  extractToolPreviewFromMetadata,
+  mapApiMessagesToChat,
+  mapCompactionEvents,
+  mapProgressNotes
+} from './chatMessage'
 
 describe('extractToolPreviewFromMetadata', () => {
   it('keeps inline base64 for legacy / export payloads', () => {
@@ -74,5 +80,156 @@ describe('mapApiMessagesToChat 附件定位', () => {
 
     expect(messages[0].toolCalls?.[0].preview?.data_uri).toBe('data:image/png;base64,AAA')
     expect(messages[0].toolCalls?.[0].preview?.sessionId).toBeUndefined()
+  })
+})
+
+describe('mapApiMessagesToChat metadata', () => {
+  const assistant = {
+    id: 1,
+    role: 'ASSISTANT',
+    content: '',
+    toolCalls: [{ id: 'call-1', name: 'read_file', input: {}, status: 'success' }],
+    metadata: JSON.stringify({ citations: [
+      { n: 2, url: 'https://example.com/b', title: 'B' },
+      { n: 1, url: 'https://example.com/a', title: 'A' },
+      { n: 1, url: 'https://example.com/duplicate' },
+      { n: 0, url: 'https://example.com/invalid' },
+      { n: 3, url: 'javascript:alert(1)' },
+      { n: 4, url: 'https://example.com/d' }
+    ] }),
+    createdAt: '2026-10-23 10:00:00'
+  }
+
+  it('preserves message metadata and normalized citations', () => {
+    const [message] = mapApiMessagesToChat([assistant])
+    expect(message.metadata).toMatchObject({ citations: expect.any(Array) })
+    expect(message.citations).toEqual([
+      { n: 1, url: 'https://example.com/a', title: 'A' },
+      { n: 2, url: 'https://example.com/b', title: 'B' },
+      { n: 4, url: 'https://example.com/d', title: '' }
+    ])
+  })
+
+  it('maps approval marks, truncated results and tool timing on TOOL results', () => {
+    const [message] = mapApiMessagesToChat([
+      assistant,
+      {
+        id: 2,
+        role: 'TOOL',
+        toolCallId: 'call-1',
+        content: '{"error":"denied"}',
+        metadata: {
+          approvalMark: { mode: 'rule', approved: true, reason: '允许读取', ruleId: 7 },
+          resultTruncated: true
+        }
+      }
+    ])
+    expect(message.toolCalls?.[0]).toMatchObject({
+      status: 'error',
+      approvalMark: { mode: 'rule', approved: true, reason: '允许读取', ruleId: 7 },
+      resultTruncated: true
+    })
+  })
+
+  it('keeps valid startedAtMs from live/hydrated tool calls', () => {
+    const [message] = mapApiMessagesToChat([{
+      ...assistant,
+      toolCalls: [{ id: 'call-1', name: 'read_file', status: 'running', startedAtMs: 12345 }]
+    }])
+    expect(message.toolCalls?.[0].startedAtMs).toBe(12345)
+  })
+
+  it('matches out-of-order tool results and preserves attachment locators', () => {
+    const messages = mapApiMessagesToChat([
+      {
+        id: 2,
+        role: 'TOOL',
+        toolCallId: 'call-1',
+        content: '{"ok":true}',
+        metadata: { attachments: [{ mime: 'image/png', path: 'a.png' }], resultTruncated: true }
+      },
+      assistant
+    ], '42')
+    expect(messages).toHaveLength(1)
+    expect(messages[0].toolCalls?.[0]).toMatchObject({
+      result: '{"ok":true}',
+      status: 'success',
+      resultTruncated: true,
+      preview: { sessionId: '42', messageId: '2', attachmentIndex: 0 }
+    })
+  })
+
+  it('reports orphan tool results without dropping other messages', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const messages = mapApiMessagesToChat([
+        { id: 2, role: 'TOOL', toolCallId: 'missing', content: 'x' },
+        { id: 3, role: 'USER', content: 'hello' }
+      ])
+      expect(messages.map(message => message.content)).toEqual(['hello'])
+      expect(warn).toHaveBeenCalledWith('[admin chat] unmatched tool result: toolCallId=missing')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('ignores invalid metadata and approval marks', () => {
+    expect(extractCitationsFromMetadata('not-json')).toEqual([])
+    const [message] = mapApiMessagesToChat([
+      assistant,
+      {
+        id: 2,
+        role: 'TOOL',
+        toolCallId: 'call-1',
+        content: '{}',
+        metadata: { approvalMark: { mode: 'unknown', approved: true } }
+      }
+    ])
+    expect(message.toolCalls?.[0].approvalMark).toBeUndefined()
+    expect(message.toolCalls?.[0].resultTruncated).toBeUndefined()
+  })
+})
+
+describe('progress note and compaction mappers', () => {
+  it('drops empty-id historical notes but supports live notes on request', () => {
+    const raw = [
+      { id: 1, text: ' 正在检查 ', round: '2', anchorMsgId: 8 },
+      { id: 2, text: '' },
+      { text: '实时播报', round: 3, anchorMsgId: null }
+    ]
+    expect(mapProgressNotes(raw)).toEqual([
+      { id: '1', text: ' 正在检查 ', round: 2, anchorMsgId: '8', createdAt: undefined }
+    ])
+    expect(mapProgressNotes(raw, true)).toHaveLength(2)
+    expect(mapProgressNotes(undefined)).toEqual([])
+  })
+
+  it('normalizes compaction event fields and filters incomplete anchors', () => {
+    expect(mapCompactionEvents([
+      {
+        id: 5,
+        triggerMode: 'mid_loop',
+        prevBoundaryMsgId: 7,
+        boundaryMsgId: 9,
+        compactedMessageCount: '4',
+        summaryTokens: 100,
+        savedTokens: 200,
+        durationMs: 300,
+        compactModel: 'compact-model'
+      },
+      { id: 6, boundaryMsgId: '' }
+    ])).toEqual([{
+      id: '5',
+      triggerMode: 'mid_loop',
+      prevBoundaryMsgId: '7',
+      boundaryMsgId: '9',
+      compactedMessageCount: 4,
+      summaryTokens: 100,
+      savedTokens: 200,
+      durationMs: 300,
+      compactModel: 'compact-model',
+      createdAt: undefined
+    }])
+    expect(mapCompactionEvents(null)).toEqual([])
   })
 })

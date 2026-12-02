@@ -11,6 +11,7 @@ function stubRepo(): SessionActivityRepository {
     }),
     listBySession: vi.fn(async () => []),
     selectBySessionAndType: vi.fn(async () => []),
+    selectBySessionAndTypeBeforeId: vi.fn(async () => []),
   } as unknown as SessionActivityRepository;
 }
 
@@ -60,6 +61,35 @@ describe('ActivityService 执行进展播报', () => {
     await service.listProgressNotes(7, 10);
 
     expect(repo.selectBySessionAndType).toHaveBeenCalledWith(7, PROGRESS_NOTE_ACTIVITY_TYPE, 10);
+  });
+
+  it('listProgressNotesPage 首屏多取一条并返回下一页游标', async () => {
+    const repo = stubRepo();
+    const service = new ActivityService(repo);
+    vi.mocked(repo.selectBySessionAndType).mockResolvedValue([
+      { id: 31, sessionId: 7 },
+      { id: 30, sessionId: 7 },
+      { id: 29, sessionId: 7 },
+    ]);
+
+    const page = await service.listProgressNotesPage(7, null, 2);
+
+    expect(repo.selectBySessionAndType).toHaveBeenCalledWith(7, PROGRESS_NOTE_ACTIVITY_TYPE, 3);
+    expect(page.records.map((row) => row.id)).toEqual([31, 30]);
+    expect(page.nextBeforeId).toBe(30);
+  });
+
+  it('listProgressNotesPage 使用 beforeId 查询更早记录，无更多时游标为 null', async () => {
+    const repo = stubRepo();
+    const service = new ActivityService(repo);
+    vi.mocked(repo.selectBySessionAndTypeBeforeId).mockResolvedValue([{ id: 29, sessionId: 7 }]);
+
+    const page = await service.listProgressNotesPage(7, 30, 2);
+
+    expect(repo.selectBySessionAndTypeBeforeId).toHaveBeenCalledWith(7, PROGRESS_NOTE_ACTIVITY_TYPE, 30, 3);
+    expect(repo.selectBySessionAndType).not.toHaveBeenCalled();
+    expect(page.records.map((row) => row.id)).toEqual([29]);
+    expect(page.nextBeforeId).toBeNull();
   });
 
   it('播报文本超 512 字被 service 层兜底截断（展示上限 120 字由清洗保证）', async () => {
