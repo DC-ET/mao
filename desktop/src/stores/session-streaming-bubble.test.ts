@@ -476,6 +476,7 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     store.appendDelta('42', '回复')
     store.addUserMessage('42', { id: 'u2', role: 'user', content: '第二轮', createdAt: '2026-12-02 10:05:00' })
     const second = store.ensureStreamingAssistantMessage('42')
+    expect(first.content).toBe('回复')
 
     const msgs = store.getMessages('42')
     expect(msgs).toHaveLength(4)
