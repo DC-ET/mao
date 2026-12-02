@@ -35,19 +35,27 @@
         </div>
       </template>
       <div class="search-panel">
-        <el-input
-          ref="inputRef"
-          v-model="keyword"
-          class="search-input"
-          size="large"
-          placeholder="输入关键词"
-          clearable
-          :maxlength="100"
-          @input="onKeywordInput"
-          @keydown="onPanelKeydown"
-        >
-          <template #prefix><el-icon :size="18"><Search /></el-icon></template>
-        </el-input>
+        <div class="search-query">
+          <el-input
+            ref="inputRef"
+            v-model="keyword"
+            class="search-input"
+            size="large"
+            placeholder="输入关键词"
+            clearable
+            :maxlength="100"
+            @input="onKeywordInput"
+            @keydown="onPanelKeydown"
+          >
+            <template #prefix><el-icon :size="18"><Search /></el-icon></template>
+          </el-input>
+          <button
+            type="button"
+            class="search-submit"
+            :disabled="!canSubmitSearch"
+            @click="submitSearch"
+          >搜索</button>
+        </div>
         <div class="search-filters">
           <el-select v-model="agentId" class="search-filter" clearable placeholder="全部 Agent" @change="onFilterChange">
             <el-option v-for="agent in agents" :key="agent.id" :label="agent.name || '未命名'" :value="agent.id" />
@@ -79,7 +87,7 @@
           </div>
           <div class="search-body">
           <div v-if="status === 'loading'" class="search-tip">搜索中…</div>
-          <div v-else-if="status === 'error'" class="search-tip">{{ errorTip || '搜索繁忙，请稍后重试' }}</div>
+          <div v-else-if="status === 'error'" class="search-tip">{{ errorTip || '搜索繁忙，请点「搜索」重试' }}</div>
           <div v-else-if="status === 'empty'" class="search-tip">未找到相关会话</div>
           <ul v-else ref="resultsRef" class="search-results">
             <li v-for="group in results" :key="group.sessionId" class="search-group">
@@ -157,6 +165,8 @@ interface VisibleHit {
   flatIndex: number
 }
 
+const canSubmitSearch = computed(() => keyword.value.trim().length > 0 && status.value !== 'loading')
+
 const flatHits = computed(() => {
   const rows: Array<{ group: MessageSearchGroup; hit: MessageSearchHit }> = []
   for (const group of results.value) {
@@ -229,6 +239,28 @@ function setSessionType(value: '' | 'NORMAL' | 'SIDE_TASK') {
 
 function validDateRange(): [string, string] | null {
   return isValidSessionSearchRange(dateRange.value) ? dateRange.value : null
+}
+
+function submitSearch() {
+  if (debounceTimer != null) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  const kw = keyword.value.trim()
+  if (!kw || status.value === 'loading') return
+  const range = validDateRange()
+  if (range == null) {
+    invalidatePending()
+    results.value = []
+    truncated.value = false
+    activeIndex.value = 0
+    errorTip.value = dateRange.value == null
+      ? '请选择时间范围（最多 7 个自然日）'
+      : '时间范围不能超过 7 个自然日'
+    status.value = 'error'
+    return
+  }
+  void runSearch(kw, range)
 }
 
 function scheduleSearch() {
@@ -308,12 +340,16 @@ function onPanelKeydown(e: KeyboardEvent) {
       activeIndex.value = (activeIndex.value - 1 + len) % len
     }
   } else if (e.key === 'Enter') {
-    if (status.value !== 'results') return
-    const row = flatHits.value[activeIndex.value]
-    if (row) {
-      e.preventDefault()
-      void handleJump(row.group, row.hit)
+    if (status.value === 'results') {
+      const row = flatHits.value[activeIndex.value]
+      if (row) {
+        e.preventDefault()
+        void handleJump(row.group, row.hit)
+        return
+      }
     }
+    e.preventDefault()
+    submitSearch()
   } else if (e.key === 'Escape') {
     isOpen.value = false
   }
@@ -527,8 +563,37 @@ defineExpose({ toggle, open: openSearch })
   min-width: 0;
 }
 
+.session-search-dialog .search-query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .session-search-dialog .search-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+}
+
+.session-search-dialog .search-submit {
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--aw-primary, var(--el-color-primary));
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.session-search-dialog .search-submit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.session-search-dialog .search-submit:not(:disabled):hover {
+  filter: brightness(1.05);
 }
 
 .session-search-dialog .search-summary {
