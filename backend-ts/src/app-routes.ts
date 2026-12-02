@@ -658,9 +658,6 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     registerAdminSessionRoutes(api, {
       sessionService,
       activityService,
-      todoRepo,
-      subagentExecutionRepo,
-      approvalRegistry,
       sessionCompactionEventService,
       userLookup: {
         findByIds: (ids: number[]) => userRepo.findByIds(ids),

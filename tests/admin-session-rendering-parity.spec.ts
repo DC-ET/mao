@@ -76,15 +76,6 @@ async function setup(page: Page): Promise<void> {
           createdAt: iso(1),
         }],
       }
-    } else if (path.endsWith('/admin/sessions/7/todos')) {
-      data = [
-        { id: 1, content: '运行构建', status: 'completed' },
-        { id: 2, content: '检查产物', status: 'in_progress' },
-      ]
-    } else if (path.endsWith('/admin/sessions/7/side-tasks')) {
-      data = [{ id: 8, title: '并行检查文档', phase: 'RUNNING', parentSessionId: 7 }]
-    } else if (path.endsWith('/admin/sessions/7/subagents')) {
-      data = [{ id: 9, title: '后台代码审查', phase: 'COMPLETED', agentType: 'reviewer' }]
     } else if (path.endsWith('/admin/sessions/7')) {
       data = session
     } else if (path.endsWith('/admin/sessions')) {
@@ -105,11 +96,7 @@ test('管理后台会话详情对齐客户端执行过程', async ({ page }) => 
   await setup(page)
 
   await expect(page.locator('.info-card')).toContainText('这是会话摘要')
-  const meta = page.locator('.execution-meta-card')
-  await expect(meta).toContainText('任务清单')
-  await expect(meta).toContainText('1/2 已完成')
-  await expect(meta).toContainText('并行检查文档')
-  await expect(meta).toContainText('后台代码审查')
+  await expect(page.locator('.execution-meta-card')).toHaveCount(0)
 
   const steps = page.locator('.steps-summary')
   await expect(steps).toContainText('已执行 1 个步骤')

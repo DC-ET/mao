@@ -106,11 +106,6 @@
         </el-descriptions>
       </el-card>
 
-      <ExecutionMetaPanel
-        :session-id="sessionInfo?.id ?? route.params.id"
-        :active="isSessionActive"
-      />
-
       <!-- Chat messages -->
       <el-card class="chat-card" v-loading="messagesLoading">
         <template #header>
@@ -186,7 +181,6 @@ import { mapApiMessagesToChat, mapCompactionEvents, mapProgressNotes } from './u
 import { mergeLatestPage } from './utils/messagePageMerge'
 import type { ChatMessage, CompactionEvent, ProgressNote } from './types/chat'
 import MessageGroup from './components/MessageGroup.vue'
-import ExecutionMetaPanel from './components/ExecutionMetaPanel.vue'
 import WorkspaceFileDialog from './components/WorkspaceFileDialog.vue'
 import WorkspaceFilePreviewDialog from './components/WorkspaceFilePreviewDialog.vue'
 import { useWorkspaceFiles } from './composables/useWorkspaceFiles'

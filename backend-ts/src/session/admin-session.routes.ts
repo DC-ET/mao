@@ -3,15 +3,12 @@ import { requireAnyRequestPermission, requireRequestPermission, sendOk } from '.
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { collectEntityIds, parseEntityId, pathId, queryInt, queryOptBool, queryOptInt, queryOptStr } from '../common/request.js';
-import { javaLocalDateTimeString } from '../common/datetime.js';
 import type { SessionService } from './session.service.js';
 import type { ActivityService } from './activity.service.js';
-import type { SessionTodoRepository, SubagentExecutionRepository } from './activity.repository.js';
 import type { SessionCompactionEventService } from './session-compaction-event.service.js';
 import type {
   AgentLookup,
   AgentRef,
-  ApprovalRegistry,
   AskUserQuestionsRegistry,
   LlmModelLookup,
   Session,
@@ -20,14 +17,12 @@ import type {
 import { emptyQuestionRegistry } from './types.js';
 import { compactAdminTranscript } from './admin-message-compact.js';
 import {
-  indexSubagentExecutions,
   toAdminSessionVO,
   toCompactionEventVO,
   toInFlightToolCallsMessageVOs,
   toMessageVOList,
   toPendingAskUserQuestionsMessageVOs,
   toProgressNoteVO,
-  toTodoVO,
 } from './session-vo.js';
 import type { InFlightToolRegistry } from '../harness/core/in-flight-tool-registry.js';
 import type {
@@ -41,9 +36,6 @@ export interface AdminSessionRouteDeps {
   agentLookup: AgentLookup;
   modelLookup: LlmModelLookup;
   activityService: ActivityService;
-  todoRepo: SessionTodoRepository;
-  subagentExecutionRepo: SubagentExecutionRepository;
-  approvalRegistry: ApprovalRegistry;
   sessionCompactionEventService: SessionCompactionEventService;
   permissionService: { hasPermission(userId: number, code: string): Promise<boolean> };
   askUserQuestionsRegistry?: AskUserQuestionsRegistry;
@@ -242,12 +234,6 @@ export function registerAdminSessionRoutes(app: FastifyInstance, deps: AdminSess
     return sendOk(reply, vo);
   });
 
-  app.get('/v1/admin/sessions/:id/todos', async (request, reply) => {
-    await requireRead(request);
-    const todos = await deps.todoRepo.listBySession(pathId(request));
-    return sendOk(reply, todos.map(toTodoVO));
-  });
-
   // 完整播报审计历史：records 按 id 倒序；nextBeforeId 非空时作为下一页 beforeId，空串/null 表示读完。
   app.get('/v1/admin/sessions/:id/progress-notes', async (request, reply) => {
     await requireRead(request);
@@ -262,59 +248,6 @@ export function registerAdminSessionRoutes(app: FastifyInstance, deps: AdminSess
       records: page.records.map(toProgressNoteVO),
       nextBeforeId: page.nextBeforeId,
     });
-  });
-
-  app.get('/v1/admin/sessions/:id/side-tasks', async (request, reply) => {
-    await requireRead(request);
-    const id = pathId(request);
-    const session = await sessionService.getSession(id);
-    const userId = session.userId!;
-    // recursive=1：平铺根主会话树下的全部后代边路任务（updated_at 降序）；缺省保持直接子级口径。
-    const sideTasks = queryOptBool(request, 'recursive') === true
-      ? await sessionService.listDescendantSideTaskSessions(id, userId)
-      : await sessionService.listSideTaskSessions(id, userId);
-    const sideIds = sideTasks.map((s) => s.id!);
-    const approvalCounts = deps.approvalRegistry.countForSessionIds(sideIds);
-    const questionCounts = questionRegistry.countPendingBySessionIds(sideIds);
-    return sendOk(reply, sideTasks.map((s) => ({
-      id: s.id,
-      title: s.title,
-      agentId: s.agentId ?? null,
-      modelId: s.modelId,
-      parentSessionId: s.parentSessionId,
-      permissionLevel: s.permissionLevel,
-      phase: s.phase != null ? s.phase : 'IDLE',
-      createdAt: javaLocalDateTimeString(s.createdAt),
-      updatedAt: javaLocalDateTimeString(s.updatedAt),
-      startedAt: javaLocalDateTimeString(s.startedAt),
-      unread: s.unread === 1,
-      pendingApprovalCount: approvalCounts.get(s.id!) ?? 0,
-      pendingQuestionCount: questionCounts.get(s.id!) ?? 0,
-    })));
-  });
-
-  app.get('/v1/admin/sessions/:id/subagents', async (request, reply) => {
-    await requireRead(request);
-    const id = pathId(request);
-    const session = await sessionService.getSession(id);
-    const subagents = await sessionService.listSubagentSessionsWithSideTasks(id, session.userId!);
-    const executions = await deps.subagentExecutionRepo.findByChildSessionIds(subagents.map((s) => s.id!));
-    const executionByChild = indexSubagentExecutions(executions);
-    return sendOk(reply, subagents.map((s) => {
-      const exec = executionByChild.get(s.id!);
-      let phase = s.phase != null ? s.phase : 'IDLE';
-      if (exec?.status != null && (s.phase == null || s.phase.length === 0 || s.phase === 'IDLE')) {
-        phase = exec.status;
-      }
-      return {
-        id: s.id,
-        title: s.title,
-        phase,
-        createdAt: javaLocalDateTimeString(s.createdAt),
-        agentType: exec?.agentType,
-        taskDescription: exec?.taskDescription,
-      };
-    }));
   });
 
   /**

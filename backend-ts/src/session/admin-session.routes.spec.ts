@@ -4,7 +4,6 @@ import { handleError } from '../common/http-error.js';
 import { registerAdminSessionRoutes } from './admin-session.routes.js';
 import type { Session } from './types.js';
 import type { ActivityService } from './activity.service.js';
-import type { SessionTodoRepository, SubagentExecutionRepository } from './activity.repository.js';
 import type { SessionCompactionEventService } from './session-compaction-event.service.js';
 
 function baseSession(): Session {
@@ -21,15 +20,9 @@ interface Harness {
     getMessagesByRounds: ReturnType<typeof vi.fn>;
     getFileChangesByMessageIds: ReturnType<typeof vi.fn>;
     getFileChangeSummariesByMessageIds: ReturnType<typeof vi.fn>;
-    listSideTaskSessions: ReturnType<typeof vi.fn>;
-    listDescendantSideTaskSessions: ReturnType<typeof vi.fn>;
-    listSubagentSessionsWithSideTasks: ReturnType<typeof vi.fn>;
   };
   activityService: { listProgressNotes: ReturnType<typeof vi.fn>; listProgressNotesPage: ReturnType<typeof vi.fn> };
   compactionEventService: { listBySessionId: ReturnType<typeof vi.fn> };
-  todoRepo: { listBySession: ReturnType<typeof vi.fn> };
-  subagentExecutionRepo: { findByChildSessionIds: ReturnType<typeof vi.fn> };
-  approvalRegistry: { countForSessionIds: ReturnType<typeof vi.fn> };
   questionRegistry: { countPendingBySessionIds: ReturnType<typeof vi.fn> };
   recovery: { preview: ReturnType<typeof vi.fn>; run: ReturnType<typeof vi.fn> };
   permissionService: { hasPermission: ReturnType<typeof vi.fn> };
@@ -54,9 +47,6 @@ function buildApp(opts: { canWrite?: boolean; canRead?: boolean } = {}): Harness
     getMessagesByRounds: vi.fn(async () => ({ messages: [], hasMore: false, nextBeforeMessageId: null })),
     getFileChangesByMessageIds: vi.fn(async () => new Map()),
     getFileChangeSummariesByMessageIds: vi.fn(async () => new Map()),
-    listSideTaskSessions: vi.fn(async () => []),
-    listDescendantSideTaskSessions: vi.fn(async () => []),
-    listSubagentSessionsWithSideTasks: vi.fn(async () => []),
     deleteSession: vi.fn(),
     archiveSession: vi.fn(),
   };
@@ -65,9 +55,6 @@ function buildApp(opts: { canWrite?: boolean; canRead?: boolean } = {}): Harness
     listProgressNotesPage: vi.fn(async () => ({ records: [], nextBeforeId: null })),
   };
   const compactionEventService = { listBySessionId: vi.fn(async () => []) };
-  const todoRepo = { listBySession: vi.fn(async () => []) };
-  const subagentExecutionRepo = { findByChildSessionIds: vi.fn(async () => []) };
-  const approvalRegistry = { countForSessionIds: vi.fn(() => new Map()) };
   const questionRegistry = {
     countPendingBySessionIds: vi.fn(() => new Map()),
     getPendingForSession: vi.fn(() => []),
@@ -85,9 +72,6 @@ function buildApp(opts: { canWrite?: boolean; canRead?: boolean } = {}): Harness
     agentLookup: { findByIds: vi.fn(), listOptions: vi.fn() } as never,
     modelLookup: { findById: vi.fn(), findByIds: vi.fn(), findDefault: vi.fn() } as never,
     activityService: activityService as unknown as ActivityService,
-    todoRepo: todoRepo as unknown as SessionTodoRepository,
-    subagentExecutionRepo: subagentExecutionRepo as unknown as SubagentExecutionRepository,
-    approvalRegistry,
     sessionCompactionEventService: compactionEventService as unknown as SessionCompactionEventService,
     permissionService,
     askUserQuestionsRegistry: questionRegistry,
@@ -98,9 +82,6 @@ function buildApp(opts: { canWrite?: boolean; canRead?: boolean } = {}): Harness
     sessionService,
     activityService,
     compactionEventService,
-    todoRepo,
-    subagentExecutionRepo,
-    approvalRegistry,
     questionRegistry,
     recovery,
     permissionService,
@@ -150,72 +131,6 @@ describe('admin session read routes', () => {
     await fastify.close();
   });
 
-  it('todos returns the user-route VO shape', async () => {
-    const { fastify, todoRepo } = buildApp();
-    vi.mocked(todoRepo.listBySession).mockResolvedValue([
-      { id: 8, sessionId: 1, content: '实现后端', status: 'in_progress' },
-    ] as never);
-    const res = await fastify.inject({ method: 'GET', url: '/v1/admin/sessions/1/todos' });
-    expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).data).toEqual([{ id: 8, content: '实现后端', status: 'in_progress' }]);
-    expect(todoRepo.listBySession).toHaveBeenCalledWith(1);
-    await fastify.close();
-  });
-
-  it('side-tasks uses the parent owner and preserves direct versus recursive semantics', async () => {
-    const { fastify, sessionService, approvalRegistry, questionRegistry } = buildApp();
-    vi.mocked(sessionService.getSession).mockResolvedValue({ ...baseSession(), userId: 42 });
-    vi.mocked(sessionService.listSideTaskSessions).mockResolvedValue([
-      { ...baseSession(), id: 20, sessionType: 'SIDE_TASK', parentSessionId: 1, phase: null, unread: 1, createdAt: '2026-12-02 10:00:00' },
-    ] as never);
-    vi.mocked(approvalRegistry.countForSessionIds).mockReturnValue(new Map([[20, 2]]));
-    vi.mocked(questionRegistry.countPendingBySessionIds).mockReturnValue(new Map([[20, 1]]));
-
-    const direct = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/admin/sessions/1/side-tasks' })).body).data;
-    expect(sessionService.listSideTaskSessions).toHaveBeenCalledWith(1, 42);
-    expect(sessionService.listDescendantSideTaskSessions).not.toHaveBeenCalled();
-    expect(direct).toEqual([
-      expect.objectContaining({
-        id: 20, parentSessionId: 1, phase: 'IDLE', unread: true, pendingApprovalCount: 2, pendingQuestionCount: 1,
-        createdAt: '2026-12-02T10:00',
-      }),
-    ]);
-
-    vi.mocked(sessionService.listSideTaskSessions).mockClear();
-    vi.mocked(sessionService.listDescendantSideTaskSessions).mockResolvedValue([
-      { ...baseSession(), id: 30, sessionType: 'SIDE_TASK', parentSessionId: 20, phase: 'RUNNING' },
-    ] as never);
-    const recursive = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/admin/sessions/1/side-tasks?recursive=1' })).body).data;
-    expect(recursive[0]).toMatchObject({ id: 30, parentSessionId: 20, phase: 'RUNNING' });
-    expect(sessionService.listDescendantSideTaskSessions).toHaveBeenCalledWith(1, 42);
-    expect(sessionService.listSideTaskSessions).not.toHaveBeenCalled();
-    await fastify.close();
-  });
-
-  it('subagents includes execution metadata and falls back to execution phase', async () => {
-    const { fastify, sessionService, subagentExecutionRepo } = buildApp();
-    vi.mocked(sessionService.getSession).mockResolvedValue({ ...baseSession(), userId: 42 });
-    vi.mocked(sessionService.listSubagentSessionsWithSideTasks).mockResolvedValue([
-      { ...baseSession(), id: 40, sessionType: 'SUBAGENT', parentSessionId: 1, phase: 'IDLE', createdAt: '2026-12-02 10:00:00' },
-      { ...baseSession(), id: 41, sessionType: 'SUBAGENT', parentSessionId: 20, phase: 'FAILED' },
-    ] as never);
-    vi.mocked(subagentExecutionRepo.findByChildSessionIds).mockResolvedValue([
-      { childSessionId: 40, agentType: 'Explore', taskDescription: '查代码', status: 'RUNNING' },
-      { childSessionId: 41, agentType: 'Plan', taskDescription: '做计划', status: 'COMPLETED' },
-    ] as never);
-
-    const res = await fastify.inject({ method: 'GET', url: '/v1/admin/sessions/1/subagents' });
-    expect(res.statusCode).toBe(200);
-    const data = JSON.parse(res.body).data;
-    expect(sessionService.listSubagentSessionsWithSideTasks).toHaveBeenCalledWith(1, 42);
-    expect(subagentExecutionRepo.findByChildSessionIds).toHaveBeenCalledWith([40, 41]);
-    expect(data).toEqual([
-      { id: 40, title: 'hello', phase: 'RUNNING', createdAt: '2026-12-02T10:00', agentType: 'Explore', taskDescription: '查代码' },
-      expect.objectContaining({ id: 41, phase: 'FAILED', agentType: 'Plan', taskDescription: '做计划' }),
-    ]);
-    await fastify.close();
-  });
-
   it('progress-notes returns newest-first records and the next cursor', async () => {
     const { fastify, activityService } = buildApp();
     vi.mocked(activityService.listProgressNotesPage).mockResolvedValue({
@@ -244,16 +159,14 @@ describe('admin session read routes', () => {
   });
 
   it('all admin read endpoints require session:read before loading data', async () => {
-    const { fastify, sessionService, activityService, todoRepo, subagentExecutionRepo } = buildApp({ canRead: false });
-    for (const suffix of ['messages', 'todos', 'side-tasks', 'subagents', 'progress-notes']) {
+    const { fastify, sessionService, activityService } = buildApp({ canRead: false });
+    for (const suffix of ['messages', 'progress-notes']) {
       const res = await fastify.inject({ method: 'GET', url: `/v1/admin/sessions/1/${suffix}` });
       expect(res.statusCode).toBe(403);
     }
     expect(sessionService.getSession).not.toHaveBeenCalled();
     expect(sessionService.getMessagesByRounds).not.toHaveBeenCalled();
     expect(activityService.listProgressNotesPage).not.toHaveBeenCalled();
-    expect(todoRepo.listBySession).not.toHaveBeenCalled();
-    expect(subagentExecutionRepo.findByChildSessionIds).not.toHaveBeenCalled();
     await fastify.close();
   });
 });
@@ -354,9 +267,6 @@ describe('admin session recovery routes without service injected', () => {
       agentLookup: { findByIds: vi.fn(), listOptions: vi.fn() } as never,
       modelLookup: { findById: vi.fn(), findByIds: vi.fn(), findDefault: vi.fn() } as never,
       activityService: { listProgressNotes: vi.fn(async () => []), listProgressNotesPage: vi.fn(async () => ({ records: [], nextBeforeId: null })) } as unknown as ActivityService,
-      todoRepo: { listBySession: vi.fn(async () => []) } as unknown as SessionTodoRepository,
-      subagentExecutionRepo: { findByChildSessionIds: vi.fn(async () => []) } as unknown as SubagentExecutionRepository,
-      approvalRegistry: { countForSessionIds: vi.fn(() => new Map()) },
       sessionCompactionEventService: { listBySessionId: vi.fn(async () => []) } as unknown as SessionCompactionEventService,
       permissionService,
     });
