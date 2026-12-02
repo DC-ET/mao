@@ -139,6 +139,7 @@
         </el-radio-group>
       </div>
 
+      <div class="composer-dock">
       <ChatInput
         ref="chatInputRef"
         :register-key="tabId"
@@ -163,6 +164,8 @@
         @update:model-id="handleModelSwitch"
         @update:permission-level="handleSidePermissionChange"
       />
+      <SessionIdCaption v-if="hasRealSession" :session-id="String(realSessionId)" />
+      </div>
     </div>
 
     <CommandEditDialog ref="commandEditDialogRef" />
@@ -204,6 +207,7 @@ import type { PendingUploadFile } from '../../composables/useChat'
 import type { SideTaskContextMode } from '../../types/file-browser'
 import ChatRoundList from './ChatRoundList.vue'
 import ChatInput from './ChatInput.vue'
+import SessionIdCaption from './SessionIdCaption.vue'
 import LocalTargetBanner from './LocalTargetBanner.vue'
 import QuestionPanel from './QuestionPanel.vue'
 import QueuePanel from './QueuePanel.vue'
@@ -1316,7 +1320,6 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
 
 .input-area {
   flex-shrink: 0;
-  margin-bottom: 10px;
 }
 
 /* 与主会话 ChatPanel 的边路任务入口同款（窗口右下角） */

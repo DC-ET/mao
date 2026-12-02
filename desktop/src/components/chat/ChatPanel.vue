@@ -216,6 +216,7 @@
         @action="openBudgetDrawer"
       />
 
+      <div class="composer-dock">
       <ChatInput
         ref="chatInputRef"
         layout="docked"
@@ -257,6 +258,8 @@
         @update:git-clone-url="handleNewTaskGitCloneUrlChange"
         @update:git-branch="handleNewTaskGitBranchChange"
       />
+      <SessionIdCaption v-if="sessionId && !isNewTaskMode" :session-id="sessionId" />
+      </div>
     </template>
 
     <CommandEditDialog ref="commandEditDialogRef" />
@@ -285,6 +288,7 @@ import type { QuestionAnswer } from '../../types/chat'
 import type { SideTaskContextMode } from '../../types/file-browser'
 import ChatRoundList from './ChatRoundList.vue'
 import ChatInput from './ChatInput.vue'
+import SessionIdCaption from './SessionIdCaption.vue'
 import QueuePanel from './QueuePanel.vue'
 import ApprovalStack from './ApprovalStack.vue'
 import CommandEditDialog from '../command/CommandEditDialog.vue'

@@ -115,8 +115,6 @@ vi.mock('./GitChangeList.vue', () => ({ default: { render: () => null } }))
 vi.mock('../file-browser/FileTree.vue', () => ({ default: { render: () => null } }))
 
 import TaskInspector from './TaskInspector.vue'
-import { ElMessage } from 'element-plus'
-import { copyText } from '../../utils/clipboard'
 import type { ContextWindowInfo } from '../../types/chat'
 
 const descriptor = parse(readFileSync(new URL('./TaskInspector.vue', import.meta.url), 'utf8')).descriptor
@@ -274,7 +272,6 @@ function mountInspector(
     clickEnvVars: () => clickWhere(el => subtreeText(el).trim() === '环境变量', 'env vars entry'),
     clickStatusBadge: (label = '已完成') => clickWhere(el => subtreeText(el).includes(label), 'status badge'),
     clickSummaryToggle: () => clickWhere(el => String(el.props.class ?? '').includes('ctx-summary-toggle'), 'summary toggle'),
-    clickSessionId: () => clickWhere(el => subtreeText(el).includes('会话 #'), 'session id row'),
     buttonTexts: () => findAll(el => el.tag === 'button').map(el => subtreeText(el)),
     pageText: () => subtreeText(root),
   }
@@ -493,41 +490,12 @@ describe('TaskInspector 环境变量入口：工作区区块的行式按钮（0.
   })
 })
 
-describe('TaskInspector 会话 ID 行：展示与复制（0.0.346）', () => {
-  beforeEach(() => {
-    vi.mocked(copyText).mockClear()
-    vi.mocked(ElMessage.success).mockClear()
-    vi.mocked(ElMessage.error).mockClear()
-  })
-
-  it('头部显示「会话 #<id>」，点击整行复制该 ID 并提示成功', async () => {
+describe('TaskInspector 不再在头部展示会话号', () => {
+  it('会话号改到对话输入框下方，检查器正文不再出现「会话 #」', async () => {
     const m = mountInspector([])
     await flush()
-    expect(m.pageText()).toContain('会话 #11')
+    expect(m.pageText()).not.toContain('会话 #')
 
-    m.clickSessionId()
-    await flush()
-    expect(copyText).toHaveBeenCalledWith('11')
-    expect(ElMessage.success).toHaveBeenCalledWith('会话 ID 已复制')
-  })
-
-  it('边路 / 子代理视图同样渲染：跟随展示对象的 sessionId prop', async () => {
-    const m = mountInspector([], { viewType: 'subagent' })
-    await flush()
-    expect(m.pageText()).toContain('会话 #11')
-  })
-
-  it('复制失败降级提示错误，不弹成功', async () => {
-    vi.mocked(copyText).mockResolvedValueOnce(false)
-    const m = mountInspector([])
-    m.clickSessionId()
-    await flush()
-    expect(ElMessage.error).toHaveBeenCalledWith('复制失败，请手动记录会话 ID')
-    expect(ElMessage.success).not.toHaveBeenCalled()
-  })
-
-  it('新建态无会话 id 时不渲染该行，避免用户抄走无效 ID', async () => {
-    const m = mountInspector([])
     m.sid.value = ''
     await flush()
     expect(m.pageText()).not.toContain('会话 #')
