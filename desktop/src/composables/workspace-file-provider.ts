@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
+import { authFetch } from '../utils/auth-fetch'
 import { isAndroidCapacitor, openExternalUrl } from '../utils/capacitor'
 import { isWechatBrowser } from '../utils/user-agent'
 import { apiBaseUrl } from '../utils/api-base'
@@ -369,11 +370,8 @@ export function createCloudProvider(sessionId: string): WorkspaceFileProvider {
     },
     async previewFile(relativePath: string) {
       try {
-        const token = getToken()
         const url = `${API_BASE}/files/workspace-preview?sessionId=${numericSessionId}&path=${encodeURIComponent(relativePath)}`
-        const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        const resp = await authFetch(url)
         if (!resp.ok) {
           return { error: await extractDownloadError(resp) }
         }
@@ -388,11 +386,8 @@ export function createCloudProvider(sessionId: string): WorkspaceFileProvider {
     },
     async readFileBytes(relativePath: string): Promise<ReadFileBytesResult> {
       try {
-        const token = getToken()
         const url = `${API_BASE}/files/workspace-download?sessionId=${numericSessionId}&path=${encodeURIComponent(relativePath)}`
-        const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        const resp = await authFetch(url)
         if (!resp.ok) {
           return { error: await extractDownloadError(resp) }
         }
@@ -475,11 +470,8 @@ export function createProjectProvider(projectKey: string): WorkspaceFileProvider
     },
     async previewFile(relativePath: string) {
       try {
-        const token = getToken()
         const url = `${API_BASE}/files/project-preview?projectKey=${encodeURIComponent(projectKey)}&path=${encodeURIComponent(relativePath)}`
-        const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        const resp = await authFetch(url)
         if (!resp.ok) {
           return { error: await extractDownloadError(resp) }
         }
@@ -585,11 +577,8 @@ export function createOwnedWorkspaceProvider(root: string): WorkspaceFileProvide
     },
     async previewFile(relativePath: string) {
       try {
-        const token = getToken()
         const url = `${API_BASE}/files/owned-preview?${identity}&path=${encodeURIComponent(relativePath)}`
-        const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        const resp = await authFetch(url)
         if (!resp.ok) return { error: await extractDownloadError(resp) }
         const blob = await resp.blob()
         if (!blob || blob.size === 0) return { error: 'PDF 内容为空' }
@@ -600,11 +589,8 @@ export function createOwnedWorkspaceProvider(root: string): WorkspaceFileProvide
     },
     async readFileBytes(relativePath: string): Promise<ReadFileBytesResult> {
       try {
-        const token = getToken()
         const url = `${API_BASE}/files/owned-download?${identity}&path=${encodeURIComponent(relativePath)}`
-        const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        const resp = await authFetch(url)
         if (!resp.ok) return { error: await extractDownloadError(resp) }
         const buffer = await resp.arrayBuffer()
         if (!buffer || buffer.byteLength === 0) return { error: '文件内容为空' }
@@ -631,9 +617,7 @@ async function downloadWorkspaceResource(
   const identity = identityQuery ?? `sessionId=${sessionId}`
   const url = `${API_BASE}${endpoint}?${identity}&path=${encodeURIComponent(relativePath)}${authQuery}`
   try {
-    const resp = await fetch(url, {
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    })
+    const resp = await authFetch(url)
     if (!resp.ok) {
       return { ok: false, error: await extractDownloadError(resp), url }
     }
@@ -663,12 +647,10 @@ async function downloadWorkspaceZip(
   body: Record<string, unknown>,
   suggestedName: string,
 ): Promise<DownloadResult> {
-  const token = getToken()
   try {
-    const resp = await fetch(`${API_BASE}${endpoint}`, {
+    const resp = await authFetch(`${API_BASE}${endpoint}`, {
       method: 'POST',
       headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
@@ -783,7 +765,7 @@ function bytesToDataUri(bytes: Uint8Array, mime: string): string {
 async function probeDeliveryEnvelopeError(url: string): Promise<string | null> {
   if (!isEnvelopedDownloadUrl(url)) return null
   try {
-    const resp = await fetch(url)
+    const resp = await authFetch(url)
     const isSnapshot = url.includes('/files/send-download?')
     // send-download 的「行不存在 / 不属于你 / 附件不存在」是真正的 4xx（workspace-download 的
     // 业务错误是 HTTP 200 + code 信封）：直接外跳会让系统浏览器显示一段错误 JSON 或空白页，
@@ -846,7 +828,7 @@ export async function downloadDeliveryUrl(
     return opened ? { ok: true, url } : { ok: false, error: '无法调起系统下载', url }
   }
   try {
-    const resp = await fetch(url)
+    const resp = await authFetch(url)
     if (!resp.ok) {
       return { ok: false, error: await extractDownloadError(resp), url }
     }
@@ -870,12 +852,10 @@ export async function downloadDeliveryUrl(
  * 那条链接会随工具结果留在会话里，到期自动失效。
  */
 async function requestSendDownloadTicket(fileId: string): Promise<string> {
-  const token = getToken()
-  const resp = await fetch(`${API_BASE}/files/send-download-ticket`, {
+  const resp = await authFetch(`${API_BASE}/files/send-download-ticket`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({ id: fileId }),
   })
@@ -917,7 +897,7 @@ export function createDeliveryFileProvider(delivery: {
     async readFile(_relativePath: string, opts?: { offset?: number; limit?: number }): Promise<ReadFileResult> {
       if (tooLargeToPreview) return { content: '', total_lines: 0, error: tooLargeMessage }
       try {
-        const resp = await fetch(delivery.url)
+        const resp = await authFetch(delivery.url)
         if (!resp.ok) {
           return { content: '', total_lines: 0, error: await extractDownloadError(resp) }
         }
@@ -955,7 +935,7 @@ export function createDeliveryFileProvider(delivery: {
     async previewFile(): Promise<PreviewFileResult> {
       if (tooLargeToPreview) return { error: tooLargeMessage };
       try {
-        const resp = await fetch(delivery.url)
+        const resp = await authFetch(delivery.url)
         if (!resp.ok) {
           return { error: await extractDownloadError(resp) }
         }
@@ -973,7 +953,7 @@ export function createDeliveryFileProvider(delivery: {
     async readFileBytes(): Promise<ReadFileBytesResult> {
       if (tooLargeToPreview) return { error: tooLargeMessage };
       try {
-        const resp = await fetch(delivery.url)
+        const resp = await authFetch(delivery.url)
         if (!resp.ok) {
           return { error: await extractDownloadError(resp) }
         }

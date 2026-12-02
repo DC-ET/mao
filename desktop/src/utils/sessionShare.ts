@@ -1,4 +1,4 @@
-import { getToken } from './auth-storage'
+import { authFetch } from './auth-fetch'
 import { apiBaseUrl as resolveApiBaseUrl } from './api-base'
 
 export function apiBaseUrl(): string {
@@ -16,10 +16,7 @@ export function sharePageUrl(token: string, isPublic: boolean): string {
 }
 
 export async function downloadSessionJsonl(sessionId: string): Promise<void> {
-  const token = getToken()
-  const resp = await fetch(`${apiBaseUrl()}/sessions/${sessionId}/export/jsonl`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  const resp = await authFetch(`${apiBaseUrl()}/sessions/${sessionId}/export/jsonl`)
   const type = resp.headers.get('content-type') || ''
   if (resp.status === 413 || type.includes('application/json')) {
     const body = await resp.json().catch(() => null) as { message?: string } | null

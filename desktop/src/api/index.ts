@@ -1,10 +1,11 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
-import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, Result, TaskNotificationPreference } from '@mao/contracts'
+import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference } from '@mao/contracts'
 import { apiBaseUrl } from '../utils/api-base'
 import { redirectToLogin } from '../utils/login-redirect'
 import { useAuthStore } from '../stores/auth'
-import { getRefreshToken, getToken, setTokens } from '../utils/auth-storage'
+import { getToken } from '../utils/auth-storage'
+import { refreshAccessToken } from '../utils/token-refresh'
 import type { MessageSearchResult } from '../types/chat'
 import type { WorkspaceOverviewResult, WorkspaceReference } from '../types/workspace-overview'
 
@@ -31,21 +32,11 @@ function isAuthPath(url?: string): boolean {
 let isRefreshing = false
 let pendingRequests: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = []
 
-export async function doRefreshToken(): Promise<string> {
-  const refreshToken = getRefreshToken()
-  if (!refreshToken) throw new Error('No refresh token')
-
-  const baseURL = apiBaseUrl()
-  const resp = await axios.post<Result<{ accessToken: string; refreshToken: string }>>(
-    `${baseURL}/auth/refresh`,
-    { refreshToken }
-  )
-  const { data } = resp.data
-  if (!data) throw new Error('Refresh failed: empty data')
-
-  await setTokens(data.accessToken, data.refreshToken)
-  return data.accessToken
-}
+/**
+ * 与 axios 拦截器共用的刷新入口（单飞，见 utils/token-refresh）：
+ * 裸 fetch 的下载 / 预览请求也走它，避免两条链路各自刷新。
+ */
+export { refreshAccessToken as doRefreshToken } from '../utils/token-refresh'
 
 // Request interceptor - add token
 api.interceptors.request.use(
@@ -109,7 +100,7 @@ api.interceptors.response.use(
 
       isRefreshing = true
       try {
-        const newToken = await doRefreshToken()
+        const newToken = await refreshAccessToken()
         // isRefreshing 必须在 flush 排队请求之前复位：若等重试请求完成才复位，
         // 窗口期内到达的 401 会继续入队，但队列已被 flush，这些请求将永久挂起
         isRefreshing = false
