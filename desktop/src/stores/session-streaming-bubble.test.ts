@@ -424,4 +424,64 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     store.appendToolCallStart('42', { tool_call_id: 'n-1', tool_name: 'shell', arguments: '{"command":"ls"}' })
     expect(store.getMessages('42')[1]!.toolCalls?.[0]!.status).toBe('running')
   })
+
+  // 派发和等待堆在同一条未落库气泡里时，完成通知按 spawn 锚到该气泡之后。
+  // 切回会话会再 ensure 一次并重放在途 tool_call_start；若因此新建气泡，同一次等待会画两份。
+  it('完成通知插在流式气泡之后时，切回会话重放仍复用原气泡', () => {
+    const store = useSessionStore()
+    store.addUserMessage('42', { id: 'u1', role: 'user', content: '复核', createdAt: '2026-12-02 10:00:00' })
+    const streaming = store.ensureStreamingAssistantMessage('42')
+    store.appendToolCallStart('42', { tool_call_id: 'spawn-1', tool_name: 'spawn_subagent', arguments: '{}' })
+    store.updateToolCallResult('42', {
+      tool_call_id: 'spawn-1',
+      tool_name: 'spawn_subagent',
+      result: JSON.stringify({ success: true, child_session_id: 42, status: 'RUNNING' }),
+      status: 'success',
+    })
+    store.appendToolCallStart('42', {
+      tool_call_id: 'wait-1',
+      tool_name: 'wait_subagents',
+      arguments: '{"timeout_seconds":1500}',
+    })
+
+    store.insertPersistedAssistantMessage('42', {
+      id: '901',
+      role: 'assistant',
+      content: '后台子代理（worker）已完成 · 点击查看详情',
+      createdAt: '2026-12-02 10:12:00',
+      metadata: { backgroundSubagentCompletion: { childSessionId: 42, executionId: 7, status: 'COMPLETED' } },
+    })
+
+    store.ensureStreamingAssistantMessage('42')
+    store.appendToolCallStart('42', {
+      tool_call_id: 'wait-1',
+      tool_name: 'wait_subagents',
+      arguments: '{"timeout_seconds":1500}',
+      elapsed_ms: 727_000,
+    })
+    store.appendDelta('42', '继续')
+
+    const msgs = store.getMessages('42')
+    expect(msgs.map(m => m.id)).toEqual(['u1', streaming.id, '901'])
+    const waits = msgs.flatMap(m => m.toolCalls ?? []).filter(c => c.id === 'wait-1')
+    expect(waits).toHaveLength(1)
+    expect(waits[0]!.status).toBe('running')
+    expect(streaming.content).toBe('继续')
+  })
+
+  it('流式气泡之后出现新的用户消息时仍另起一条气泡', () => {
+    const store = useSessionStore()
+    store.addUserMessage('42', { id: 'u1', role: 'user', content: '第一轮', createdAt: '2026-12-02 10:00:00' })
+    const first = store.ensureStreamingAssistantMessage('42')
+    store.appendDelta('42', '回复')
+    store.addUserMessage('42', { id: 'u2', role: 'user', content: '第二轮', createdAt: '2026-12-02 10:05:00' })
+    const second = store.ensureStreamingAssistantMessage('42')
+
+    const msgs = store.getMessages('42')
+    expect(msgs).toHaveLength(4)
+    expect(msgs.map(m => m.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(msgs[1]!.content).toBe('回复')
+    expect(msgs[3]!.content).toBe('')
+    expect(second.content).toBe('')
+  })
 })

@@ -575,10 +575,9 @@ export function createMessageRuntimeModule(ctx: {
   /**
    * 插入非流式的助手消息（后台子代理完成通知等由服务端直接落库的消息）。
    *
-   * 与 addAssistantMessage 的区别：若尾部正是本轮正在流式输出的 tracked 气泡，
-   * 新消息必须插到它【之前】。否则 append 到尾部后，下一个 content_delta 会让
-   * ensureStreamingAssistantMessage 认不出尾部是自己的气泡而新建一个空占位，
-   * 把同一轮回复劈成「历史一段 + 新起一段」，时间线与回合分组都会错乱。
+   * 没有派发锚点时插在本轮流式气泡之前：通知不属于这一轮正在写的正文，不该沉到输出下面。
+   * 派发锚点落在流式气泡自身上时，通知会排到该气泡之后；ensureStreamingAssistantMessage
+   * 仍复用这条已登记的气泡，不会因此再新建一条，把同一次工具调用画两遍。
    *
    * 这正是后台子代理在主会话执行中完成时的真实时序：通知插入时主线还在流式输出。
    *
@@ -681,12 +680,20 @@ export function createMessageRuntimeModule(ctx: {
       }
     }
     const list = sessionMessages.value.get(sid) ?? []
-    const lastMsg = list[list.length - 1]
-    if (lastMsg?.role === 'assistant' && streamingAssistantMessageIds.get(sid) === String(lastMsg.id)) {
-      if (!lastMsg.toolCalls) lastMsg.toolCalls = []
-      if (!lastMsg.segments) lastMsg.segments = []
-      sessionExecutionHostId.set(sid, String(lastMsg.id))
-      return lastMsg
+    // 登记的气泡不一定还在最后一条。派发和等待在同一条气泡里时，完成通知按派发位置
+    // 插到它后面。只认尾部会新建一条空气泡，切回会话时订阅重放的 tool_call_start
+    // 落到新气泡上，同一次调用出现两份，直到刷新。后面有新的用户消息才是新一轮。
+    const liveId = streamingAssistantMessageIds.get(sid)
+    if (liveId) {
+      const liveIndex = list.findIndex(m => String(m.id) === liveId)
+      const existing = liveIndex >= 0 ? list[liveIndex] : undefined
+      const hasUserAfter = liveIndex >= 0 && list.slice(liveIndex + 1).some(m => m.role === 'user')
+      if (existing?.role === 'assistant' && !existing.interrupted && !hasUserAfter) {
+        if (!existing.toolCalls) existing.toolCalls = []
+        if (!existing.segments) existing.segments = []
+        sessionExecutionHostId.set(sid, String(existing.id))
+        return existing
+      }
     }
 
     const msg: ChatMessage = {
