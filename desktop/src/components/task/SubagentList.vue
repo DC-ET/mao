@@ -241,7 +241,7 @@ defineExpose({ updateOverflowHint })
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 12px;
+  gap: 8px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--aw-divider-soft);
   overflow-x: auto;
@@ -270,7 +270,8 @@ defineExpose({ updateOverflowHint })
   background: transparent;
   color: var(--aw-ink-muted-48);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: 11.5px;
+  letter-spacing: 0;
   line-height: 1.3;
   cursor: pointer;
   white-space: nowrap;
@@ -315,11 +316,10 @@ defineExpose({ updateOverflowHint })
   margin-inline: -6px;
 }
 
-/* 展开全部历史后内部限高滚动，避免大量子代理把右侧检查器拉成数屏 */
+/* 展开全部历史后内部限高滚动，到顶/到底后自然衔接滚动父级侧栏 */
 .subagent-list.is-expanded {
   max-height: 292px;
   overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
@@ -342,6 +342,7 @@ defineExpose({ updateOverflowHint })
   font-family: inherit;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 2px;
   padding: 6px 8px;
   border-radius: var(--aw-radius-sm);
@@ -422,6 +423,7 @@ defineExpose({ updateOverflowHint })
   display: flex;
   align-items: center;
   gap: 4px;
+  width: 100%;
   padding-left: 13px;
   min-width: 0;
   font-size: 11px;

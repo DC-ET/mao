@@ -156,10 +156,9 @@ defineExpose({ revealFocus })
   flex-direction: column;
   gap: 6px;
   /* 最多约 5 项（14px 字号 × 1.47 行高 + 上下 4px 内边距）：超出后列表内部滚动，
-     避免任务多时把右栏整体顶长、把边路任务/子代理挤到屏幕外 */
+     避免任务多时把右栏整体顶长、把边路任务/子代理挤到屏幕外；到顶/到底后自然衔接父级侧栏滚动 */
   max-height: 172px;
   overflow-y: auto;
-  overscroll-behavior: contain;
   /* 侧栏本来就窄，滚动条不再占位：自定义 ::-webkit-scrollbar 会把 Android 的
      overlay 滚动条变成常驻占位条，直接吃掉任务名的可用宽度 */
   scrollbar-width: none;
