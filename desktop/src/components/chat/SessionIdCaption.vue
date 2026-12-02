@@ -51,12 +51,12 @@ async function copySessionId() {
   color: #a6a6a6;
 }
 
-:global([data-theme="dark"]) .session-id-caption {
+[data-theme="dark"] .session-id-caption {
   color: #4f4f4f;
 }
 
-:global([data-theme="dark"]) .session-id-caption:hover,
-:global([data-theme="dark"]) .session-id-caption:focus-visible {
+[data-theme="dark"] .session-id-caption:hover,
+[data-theme="dark"] .session-id-caption:focus-visible {
   color: #6e6e6e;
 }
 
