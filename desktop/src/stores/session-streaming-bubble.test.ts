@@ -485,4 +485,99 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     expect(msgs[3]!.content).toBe('')
     expect(second.content).toBe('')
   })
+
+  // 设置页会卸掉会话页。回来时执行中的历史重拉把已落库的工具轮接在流式气泡前面，
+  // 气泡里已经有同一段正文和同一批工具，于是各画两遍。
+  const PLAN = '我会以这份 Word 样例为底稿，把当前在榜的 7 份交底书分别做成独立的 docx。'
+
+  function settledTool(id: string, name: string) {
+    return { id, name, status: 'success' as const, isExpanded: false, argsStreaming: false }
+  }
+
+  it('执行中重拉历史时，去掉已被流式气泡包含的工具轮快照', () => {
+    const store = useSessionStore()
+    store.addUserMessage('3511', { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' })
+    const live = store.ensureStreamingAssistantMessage('3511')
+    store.appendDelta('3511', PLAN)
+    store.appendToolCallStart('3511', { tool_call_id: 'search-1', tool_name: 'search', arguments: '{}' })
+    store.updateToolCallResult('3511', { tool_call_id: 'search-1', result: 'ok', status: 'success' })
+    store.appendToolCallStart('3511', { tool_call_id: 'shell-1', tool_name: 'shell', arguments: '{}' })
+    store.updateToolCallResult('3511', { tool_call_id: 'shell-1', result: 'ok', status: 'success' })
+    store.appendToolCallStart('3511', { tool_call_id: 'edit-1', tool_name: 'edit_file', arguments: '{}' })
+
+    store.applyFetchedMessages('3511', [
+      { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' },
+      {
+        id: '900', role: 'assistant', content: PLAN, createdAt: '2026-12-02 14:32:00',
+        toolCalls: [settledTool('search-1', 'search'), settledTool('shell-1', 'shell')],
+      },
+      {
+        id: '901', role: 'assistant', content: '', createdAt: '2026-12-02 14:33:00',
+        toolCalls: [settledTool('shell-2', 'shell')],
+      },
+    ], { preserveStreamingAssistant: true })
+
+    const msgs = store.getMessages('3511')
+    // shell-2 气泡里还没有，这份快照留着；900 的正文和工具都已在气泡里，拿掉
+    expect(msgs.map(m => m.id)).toEqual(['u1', '901', live.id])
+    expect(msgs.filter(m => (m.content ?? '').includes('Word 样例'))).toHaveLength(1)
+    const search = msgs.flatMap(m => m.toolCalls ?? []).filter(c => c.id === 'search-1')
+    expect(search).toHaveLength(1)
+    expect(live.toolCalls?.some(c => c.id === 'edit-1' && c.status === 'running')).toBe(true)
+  })
+
+  it('快照已经接在气泡前面时，回到会话复用气泡会把它拿掉', () => {
+    const store = useSessionStore()
+    store.addUserMessage('3511', { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' })
+    const live = store.ensureStreamingAssistantMessage('3511')
+    store.appendDelta('3511', PLAN)
+    store.appendToolCallStart('3511', { tool_call_id: 'search-1', tool_name: 'search', arguments: '{}' })
+    store.updateToolCallResult('3511', { tool_call_id: 'search-1', result: 'ok', status: 'success' })
+    store.appendToolCallStart('3511', { tool_call_id: 'edit-1', tool_name: 'edit_file', arguments: '{}' })
+    const current = store.getMessages('3511')
+    store.setMessages('3511', [
+      current[0]!,
+      {
+        id: '900', role: 'assistant', content: PLAN, createdAt: '2026-12-02 14:32:00',
+        toolCalls: [settledTool('search-1', 'search')],
+      },
+      current[1]!,
+    ])
+
+    store.ensureStreamingAssistantMessage('3511')
+
+    const msgs = store.getMessages('3511')
+    expect(msgs.map(m => m.id)).toEqual(['u1', live.id])
+    expect(msgs.filter(m => (m.content ?? '').includes('Word 样例'))).toHaveLength(1)
+    expect(msgs.flatMap(m => m.toolCalls ?? []).map(c => c.id)).toEqual(['search-1', 'edit-1'])
+  })
+
+  it('上一轮回复和后台完成通知不会被当成工具轮快照拿掉', () => {
+    const store = useSessionStore()
+    store.addUserMessage('3511', { id: 'u0', role: 'user', content: '上一问', createdAt: '2026-12-02 14:00:00' })
+    store.addAssistantMessage('3511', {
+      id: '800', role: 'assistant', content: PLAN, createdAt: '2026-12-02 14:01:00',
+      toolCalls: [settledTool('old-1', 'search')],
+    })
+    store.addUserMessage('3511', { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' })
+    const live = store.ensureStreamingAssistantMessage('3511')
+    store.appendDelta('3511', PLAN)
+    store.appendToolCallStart('3511', { tool_call_id: 'search-1', tool_name: 'search', arguments: '{}' })
+    store.updateToolCallResult('3511', { tool_call_id: 'search-1', result: 'ok', status: 'success' })
+
+    store.applyFetchedMessages('3511', [
+      { id: 'u0', role: 'user', content: '上一问', createdAt: '2026-12-02 14:00:00' },
+      {
+        id: '800', role: 'assistant', content: PLAN, createdAt: '2026-12-02 14:01:00',
+        toolCalls: [settledTool('old-1', 'search')],
+      },
+      { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' },
+      {
+        id: '901', role: 'assistant', content: '后台子代理（worker）已完成', createdAt: '2026-12-02 14:32:00',
+        metadata: { backgroundSubagentCompletion: { childSessionId: 9, executionId: 1, status: 'COMPLETED' } },
+      },
+    ], { preserveStreamingAssistant: true })
+
+    expect(store.getMessages('3511').map(m => m.id)).toEqual(['u0', '800', 'u1', '901', live.id])
+  })
 })

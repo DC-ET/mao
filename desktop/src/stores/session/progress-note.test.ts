@@ -278,7 +278,7 @@ describe('progress note store', () => {
     expect(store.getLiveProgressNote('11', second.id)).toBeNull()
   })
 
-  it('REST 未认领时保留实时宿主，锚点落地与全局清理才解绑', async () => {
+  it('REST 未认领时保留实时宿主，锚点落地与全局清理才解绑', () => {
     const store = makeStore()
     const host = store.ensureStreamingAssistantMessage('11')
     store.upsertProgressNote('11', NOTE_A)
@@ -290,11 +290,12 @@ describe('progress note store', () => {
     } as never)
     expect(store.getLiveProgressNoteHostId('11')).toBeNull()
 
-    await new Promise(resolve => setTimeout(resolve, 2))
+    // 锚点消息插在气泡后面并没有换一轮执行。同一轮继续复用原气泡，
+    // 新播报仍挂在这条回复上；另起气泡要等本轮登记被 message_end 清掉。
     const second = store.ensureStreamingAssistantMessage('11')
-    expect(second.id).not.toBe(host.id)
+    expect(second.id).toBe(host.id)
     store.upsertProgressNote('11', NOTE_B)
-    expect(store.getLiveProgressNoteHostId('11')).toBe(second.id)
+    expect(store.getLiveProgressNoteHostId('11')).toBe(host.id)
     store.reset()
     expect(store.getLiveProgressNoteHostId('11')).toBeNull()
   })

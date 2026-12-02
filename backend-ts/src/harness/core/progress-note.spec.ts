@@ -126,7 +126,8 @@ describe('progress-note', () => {
       expect(request.messages).toHaveLength(4);
       const last = side.messages![side.messages!.length - 1];
       expect(last.role).toBe('user');
-      expect(String(last.content)).toContain('当前任务进展');
+      expect(String(last.content)).toContain('当前进展');
+      expect(String(last.content)).toContain('不要用「正在……」');
       // 前缀逐字节一致（缓存命中的前提）
       expect(side.messages!.slice(0, 4)).toEqual(request.messages);
     });
@@ -159,6 +160,8 @@ describe('progress-note', () => {
       expect(PROGRESS_NOTE_MAX_CHARS).toBe(500);
       expect(PROGRESS_NOTE_PROMPT).toContain('不超过 80 字');
       expect(PROGRESS_NOTE_PROMPT).toContain('第一人称（我）');
+      expect(PROGRESS_NOTE_PROMPT).toContain('用一句话');
+      expect(PROGRESS_NOTE_PROMPT).not.toContain('正在做什么');
     });
   });
 
@@ -182,6 +185,9 @@ describe('progress-note', () => {
       expect(prompt).toContain('已把 RM 路由切到 active，正在验证作业列表');
       expect(prompt).toContain('不超过 80 字');
       expect(prompt).toContain('第一人称（我）');
+      expect(prompt).toContain('用一句话');
+      expect(prompt).toContain('不要用「正在……」');
+      expect(prompt).not.toContain('正在做什么');
     });
 
     it('缺轮次区间时仍只要求增量（不编造区间）', () => {
