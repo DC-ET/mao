@@ -156,7 +156,7 @@ describe('progress-note', () => {
 
     it('超时与长度上限是代码级常量', () => {
       expect(PROGRESS_NOTE_TIMEOUT_MS).toBe(45_000);
-      expect(PROGRESS_NOTE_MAX_CHARS).toBe(200);
+      expect(PROGRESS_NOTE_MAX_CHARS).toBe(500);
       expect(PROGRESS_NOTE_PROMPT).toContain('不超过 80 字');
       expect(PROGRESS_NOTE_PROMPT).toContain('第一人称（我）');
     });
@@ -213,8 +213,8 @@ describe('progress-note', () => {
       expect(cleanProgressNote('正在编译\n\n  桌面端')).toBe('正在编译 桌面端');
     });
 
-    it('超过旧 120 字上限但未超过 200 字时完整保留', () => {
-      const text = '测'.repeat(150);
+    it('超过旧 200 字上限但未超过 500 字时完整保留', () => {
+      const text = '测'.repeat(300);
       expect(cleanProgressNote(text)).toBe(text);
     });
 

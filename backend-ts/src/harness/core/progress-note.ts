@@ -25,7 +25,7 @@ import { wrapNotice } from './no-progress-notice.js';
 /** 旁路调用超时（ms）：代码级防爆阀，不进管理后台。 */
 export const PROGRESS_NOTE_TIMEOUT_MS = 45_000;
 /** 播报文本长度上限（字符）：代码级防爆阀；prompt 里要求 ≤80 字，这里是硬截断。 */
-export const PROGRESS_NOTE_MAX_CHARS = 200;
+export const PROGRESS_NOTE_MAX_CHARS = 500;
 
 /** synthetic user 文案（`<system-notice>` 包裹，便于模型区分系统注入）。 */
 export const PROGRESS_NOTE_PROMPT = [
@@ -198,7 +198,7 @@ function stripWrappingQuotes(text: string): string {
 }
 
 /**
- * 清洗播报文本：剥行首标签 / Markdown 标记 / 包裹引号，折叠连续空白，超 200 字截断加 `…`。
+ * 清洗播报文本：剥行首标签 / Markdown 标记 / 包裹引号，折叠连续空白，超 500 字截断加 `…`。
  * 只做形式清洗，不做语义质检（误杀成本高于空话成本——弱模型可能输出「正在处理中…」类空话，
  * 接受为已知限制）。同输入逐字节确定；结果为空返回 null（调用方丢弃）。
  */
