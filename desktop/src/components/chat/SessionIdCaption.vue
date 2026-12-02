@@ -2,9 +2,10 @@
   <button
     type="button"
     class="session-id-caption"
+    :aria-label="`复制会话 ${sessionId}`"
     title="复制会话 ID，反馈问题时提供给管理员"
     @click="copySessionId"
-  >会话 #{{ sessionId }}</button>
+  >#{{ sessionId }}</button>
 </template>
 
 <script setup lang="ts">
@@ -33,7 +34,7 @@ async function copySessionId() {
   width: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 4px 8px 8px;
+  padding: 4px 8px 4px;
   border: none;
   background: none;
   cursor: pointer;
@@ -42,12 +43,21 @@ async function copySessionId() {
   font-size: var(--aw-text-fine);
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-  color: var(--aw-ink-muted-48);
+  color: #bfbfbf;
 }
 
 .session-id-caption:hover,
 .session-id-caption:focus-visible {
-  color: var(--aw-ink-muted-80);
+  color: #a6a6a6;
+}
+
+:global([data-theme="dark"]) .session-id-caption {
+  color: #4f4f4f;
+}
+
+:global([data-theme="dark"]) .session-id-caption:hover,
+:global([data-theme="dark"]) .session-id-caption:focus-visible {
+  color: #6e6e6e;
 }
 
 .session-id-caption:focus-visible {

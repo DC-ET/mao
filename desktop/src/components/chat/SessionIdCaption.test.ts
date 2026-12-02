@@ -145,7 +145,8 @@ describe('SessionIdCaption', () => {
   it('居中小字显示「会话 #<id>」，点击复制并提示成功', async () => {
     const { root } = mountCaption('2357')
     const button = findButton(root)
-    expect(subtreeText(button)).toBe('会话 #2357')
+    expect(subtreeText(button)).toBe('#2357')
+    expect(button.props['aria-label']).toBe('复制会话 2357')
     expect(String(button.props.class)).toContain('session-id-caption')
     expect(button.props.title).toBe('复制会话 ID，反馈问题时提供给管理员')
 
