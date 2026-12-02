@@ -206,6 +206,25 @@ describe('ToolCallCard shell 富视图', () => {
     expect(findButton('查看原始输入输出')).toBeTruthy()
   })
 
+  it('命令仍在运行：不显示 exit -1 失败徽标，右侧也不是红叉', async () => {
+    mounted = mountCard(makeShellCall({
+      status: 'success',
+      result: JSON.stringify({
+        exit_code: -1,
+        output: '',
+        truncated: false,
+        completed: false,
+        message: '等待超时，命令仍在运行。',
+      }),
+    }))
+    await nextTick()
+
+    expect(document.querySelector('.exit-badge')).toBeNull()
+    expect(document.querySelector('.status-icon.error')).toBeNull()
+    expect(document.querySelector('.status-icon.success')).not.toBeNull()
+    expect(document.querySelector('.edit-summary')?.textContent).toContain('等待超时')
+  })
+
   it('exit 非零：徽标为失败态', async () => {
     mounted = mountCard(makeShellCall({
       result: JSON.stringify({ exit_code: 2, output: 'error: boom', truncated: false, completed: true }),

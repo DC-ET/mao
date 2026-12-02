@@ -234,6 +234,8 @@ export function buildToolRichView(toolCall: ToolCall, hasImagePreview = false): 
     const error = textOf(node?.error)
     if (!command && !output && !error) return null
     const exitCode = numberOrNull(node?.exit_code)
+    // 命令还在跑时 exit_code 为 -1 占位，不要画成失败徽标
+    const stillRunning = node?.completed === false
     const summaryParts: string[] = []
     if (!error) {
       if (node?.truncated === true) summaryParts.push('输出已截断')
@@ -246,7 +248,7 @@ export function buildToolRichView(toolCall: ToolCall, hasImagePreview = false): 
       label: action === 'write_stdin' ? 'stdin' : '命令',
       output,
       error,
-      badge: exitCode == null ? null : { text: `exit ${exitCode}`, ok: exitCode === 0 },
+      badge: stillRunning || exitCode == null ? null : { text: `exit ${exitCode}`, ok: exitCode === 0 },
       summary: summaryParts.join(' · '),
     }
   }

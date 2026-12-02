@@ -28,9 +28,21 @@ describe('compactToolResult 必须保留失败态标记', () => {
     expect(compact!.startsWith('Tool execution failed')).toBe(true);
   });
 
-  it('超时/被 kill 的 -1 也应判定失败（当前显示为成功）', () => {
+  it('进程已结束且 exit_code 为 -1（completed=true）仍判定失败', () => {
     const compact = compactToolResult(shellPayload(-1, 8000));
     expect(compact!.startsWith('Tool execution failed')).toBe(true);
+  });
+
+  it('命令仍在运行（completed=false）的长输出不加失败前缀', () => {
+    const payload = JSON.stringify({
+      exit_code: -1,
+      session_id: 'shell-1',
+      output: 'x'.repeat(8000),
+      truncated: false,
+      completed: false,
+      message: '等待超时，命令仍在运行。',
+    });
+    expect(compactToolResult(payload)!.startsWith('Tool execution failed')).toBe(false);
   });
 
   it('对照：成功的长输出不加失败前缀', () => {

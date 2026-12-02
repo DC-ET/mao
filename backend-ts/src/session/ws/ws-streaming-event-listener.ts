@@ -369,6 +369,8 @@ function isErrorResult(result: string | null): boolean {  if (result == null) re
   try {
     const node = JSON.parse(result) as Record<string, unknown>;
     if ('error' in node) return true;
+    // completed=false：命令仍在运行，exit_code -1 是占位
+    if (node.completed === false) return false;
     if ('exit_code' in node && Number(node.exit_code) !== 0) return true;
   } catch { /* ignore */ }
   return false;

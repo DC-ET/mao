@@ -117,15 +117,18 @@ function shrinkArgumentJson(raw: string): string {
  *
  * 头尾都要看：shell 工具的真实载荷把 exit_code 放在第一个键（shell-session-tool.ts
  * formatResult），只扫尾部会让「失败 + 输出超长」的调用在 compact 后丢掉失败态。
- * exit_code 允许负数（超时/被 kill 为 -1），只排除 0。
+ * exit_code 允许负数（进程被信号结束、且 completed=true 时为 -1），只排除 0。
+ * completed=false 落在载荷尾部：命令仍在运行，-1 是占位，不能加失败前缀。
  */
 function isToolError(text: string): boolean {
   if (text.startsWith('Tool execution failed')) return true;
   const head = text.slice(0, TOOL_ERROR_HEAD_CHARS);
   if (/^\s*\{\s*"error"\s*:/.test(head)) return true;
   if (/^\s*\{\s*"success"\s*:\s*false\b/.test(head)) return true;
+  const tail = text.slice(-TOOL_ERROR_TAIL_CHARS);
+  if (/"completed"\s*:\s*false\b/.test(head) || /"completed"\s*:\s*false\b/.test(tail)) return false;
   const exitCode = /"exit_code"\s*:\s*(-?\d+)/;
-  for (const segment of [head, text.slice(-TOOL_ERROR_TAIL_CHARS)]) {
+  for (const segment of [head, tail]) {
     const matched = exitCode.exec(segment);
     if (matched != null && Number(matched[1]) !== 0) return true;
   }

@@ -349,6 +349,8 @@ function inferToolStatus(result: string): ToolCall['status'] {
     const obj = JSON.parse(text)
     if (obj && typeof obj === 'object') {
       if (obj.error) return 'error'
+      // 等待窗口到了或 wait_for 命中：命令还在跑，exit_code -1 是占位，卡片不要画成失败
+      if (obj.completed === false) return 'success'
       if (typeof obj.exit_code === 'number' && obj.exit_code !== 0) return 'error'
     }
   } catch {

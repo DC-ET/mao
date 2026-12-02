@@ -84,6 +84,8 @@ function shellView(input: Record<string, unknown> | null, result?: string): Tool
   if (!primary && !output && !error) return null;
   const exitRaw = node?.exit_code;
   const exitCode = typeof exitRaw === 'number' && Number.isFinite(exitRaw) ? exitRaw : null;
+  // 命令还在跑时 exit_code 为 -1 占位，不要画成失败徽标
+  const stillRunning = node?.completed === false;
   const summaryParts: string[] = [];
   if (!error) {
     if (node?.truncated === true) summaryParts.push('输出已截断');
@@ -96,7 +98,7 @@ function shellView(input: Record<string, unknown> | null, result?: string): Tool
     primaryLabel: action === 'write_stdin' ? 'stdin' : '命令',
     output,
     error,
-    badge: exitCode == null ? null : { text: `exit ${exitCode}`, ok: exitCode === 0 },
+    badge: stillRunning || exitCode == null ? null : { text: `exit ${exitCode}`, ok: exitCode === 0 },
     summary: summaryParts.join(' · '),
   };
 }

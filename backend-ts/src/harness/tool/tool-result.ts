@@ -62,11 +62,15 @@ export function normalizeToolResult(callId: string, raw: string, durationMs?: nu
       && !Array.isArray(parsed)
     ) {
       const node = parsed as Record<string, unknown>;
-      // 规则对齐旧 isErrorResult：含 error 键即 error；否则 exit_code 存在且非 0 即 error
+      // 含 error 键即 error；exit_code 非 0 即 error。
+      // completed=false 是等待窗口到了或 wait_for 命中，命令仍在运行，
+      // 此时 exit_code 为 -1 占位，不是失败。
       if ('error' in node) {
         isErr = true;
         const v = node.error;
         if (typeof v === 'string' && v.trim() !== '') errorMessage = v;
+      } else if (node.completed === false) {
+        isErr = false;
       } else if ('exit_code' in node && Number(node.exit_code) !== 0) {
         isErr = true;
       }

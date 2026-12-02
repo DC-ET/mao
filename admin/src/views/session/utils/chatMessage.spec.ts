@@ -35,6 +35,30 @@ describe('extractToolPreviewFromMetadata', () => {
   })
 })
 
+describe('mapApiMessagesToChat shell 状态', () => {
+  function shellMessages(content: string) {
+    return mapApiMessagesToChat([
+      {
+        id: 1,
+        role: 'ASSISTANT',
+        content: '',
+        toolCalls: JSON.stringify([{ id: 'call-sh', type: 'function', function: { name: 'shell', arguments: '{"command":"git pull"}' } }]),
+      },
+      { id: 2, role: 'TOOL', toolCallId: 'call-sh', content },
+    ])
+  }
+
+  it('等待未结束（exit_code -1 且 completed=false）记为成功', () => {
+    const messages = shellMessages(JSON.stringify({ exit_code: -1, completed: false, output: '' }))
+    expect(messages[0].toolCalls?.[0].status).toBe('success')
+  })
+
+  it('命令已结束的非零退出码仍记为失败', () => {
+    const messages = shellMessages(JSON.stringify({ exit_code: 1, completed: true, output: '' }))
+    expect(messages[0].toolCalls?.[0].status).toBe('error')
+  })
+})
+
 describe('mapApiMessagesToChat 附件定位', () => {
   const assistant = {
     id: 1,

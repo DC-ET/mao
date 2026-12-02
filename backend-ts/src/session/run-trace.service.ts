@@ -583,6 +583,8 @@ function heuristicStatus(content: string | null | undefined): string {
   try {
     const node = JSON.parse(content) as Record<string, unknown>;
     if ('error' in node) return 'ERROR';
+    // completed=false：命令仍在运行，exit_code -1 是占位
+    if (node.completed === false) return 'SUCCESS';
     if ('exit_code' in node && Number(node.exit_code) !== 0) return 'ERROR';
   } catch { /* ignore */ }
   return 'SUCCESS';

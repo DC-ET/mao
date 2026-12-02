@@ -54,6 +54,17 @@ describe('normalizeToolResult', () => {
     expect(r.status).toBe('success');
   });
 
+  it('marks a still-running shell yield as success even when exit_code is -1', () => {
+    const r = normalizeToolResult('c13', '{"exit_code":-1,"completed":false,"output":""}');
+    expect(r.status).toBe('success');
+    expect(r.errorMessage).toBeUndefined();
+  });
+
+  it('marks a signal-killed shell as error when completed and exit_code is -1', () => {
+    const r = normalizeToolResult('c14', '{"exit_code":-1,"completed":true,"output":""}');
+    expect(r.status).toBe('error');
+  });
+
   it('marks records durationMs', () => {
     const r = normalizeToolResult('c8', 'ok', 123);
     expect(r.durationMs).toBe(123);

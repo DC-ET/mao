@@ -39,6 +39,9 @@ describe('buildToolRichView', () => {
       .toMatchObject({ kind: 'shell', label: 'stdin', command: 'yes' })
     expect(buildToolRichView(call('shell', { command: 'rm x' }, { error: '被拒绝' })))
       .toMatchObject({ kind: 'shell', error: '被拒绝', badge: null })
+    expect(buildToolRichView(call('shell', { command: 'git pull' }, {
+      exit_code: -1, completed: false, output: '', message: '等待超时，命令仍在运行。',
+    }))).toMatchObject({ kind: 'shell', badge: null, summary: '等待超时，命令仍在运行。' })
   })
 
   it('read_file 保留内容、起始行与总行数；write_file 内容来自入参', () => {

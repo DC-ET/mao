@@ -203,6 +203,24 @@ describe('backend truncation in history', () => {
     expect(call?.resultTruncated).toBe(true)
   })
 
+  it('等待未结束的 shell（exit_code -1 且 completed=false）记为成功', () => {
+    const chat = mapApiMessagesToChat([
+      { role: 'assistant', content: '', toolCalls: [{ id: 'tc-yield', function: { name: 'shell', arguments: '{"command":"git pull"}' } }] },
+      { role: 'tool', toolCallId: 'tc-yield', content: JSON.stringify({ exit_code: -1, completed: false, output: '' }) },
+    ])
+    const call = chat.find(c => c.role === 'assistant')?.toolCalls?.find(t => t.id === 'tc-yield')
+    expect(call?.status).toBe('success')
+  })
+
+  it('命令已结束的非零退出码仍记为失败', () => {
+    const chat = mapApiMessagesToChat([
+      { role: 'assistant', content: '', toolCalls: [{ id: 'tc-fail', function: { name: 'shell', arguments: '{"command":"false"}' } }] },
+      { role: 'tool', toolCallId: 'tc-fail', content: JSON.stringify({ exit_code: 1, completed: true, output: '' }) },
+    ])
+    const call = chat.find(c => c.role === 'assistant')?.toolCalls?.find(t => t.id === 'tc-fail')
+    expect(call?.status).toBe('error')
+  })
+
   it('mapApiMessagesToChat leaves non-truncated tool calls unset', () => {
     const chat = mapApiMessagesToChat([
       { role: 'assistant', content: '', toolCalls: [{ id: 'tc2', function: { name: 'read_file', arguments: '{}' } }] },
