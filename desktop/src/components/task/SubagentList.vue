@@ -32,6 +32,7 @@
         class="subagent-list"
         :class="{
           'is-expanded': expanded && sliceResult.canToggle,
+          'has-more-above': hasMoreAbove,
           'has-more-below': hasMoreBelow,
         }"
         @scroll.passive="updateOverflowHint"
@@ -121,6 +122,7 @@ const filterBarEl = ref<HTMLElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
 const selectedRole = ref<string>('ALL')
 const expanded = ref(false)
+const hasMoreAbove = ref(false)
 const hasMoreBelow = ref(false)
 const hasMoreFiltersRight = ref(false)
 
@@ -174,10 +176,9 @@ function updateFilterOverflow() {
 
 function updateOverflowHint() {
   const el = listEl.value
-  hasMoreBelow.value = !!el
-    && expanded.value
-    && sliceResult.value.canToggle
-    && el.scrollHeight - el.scrollTop - el.clientHeight > 2
+  const scrollable = !!el && expanded.value && sliceResult.value.canToggle
+  hasMoreAbove.value = scrollable && el.scrollTop > 2
+  hasMoreBelow.value = scrollable && el.scrollHeight - el.scrollTop - el.clientHeight > 2
   updateFilterOverflow()
 }
 
@@ -327,10 +328,20 @@ defineExpose({ updateOverflowHint })
   display: none;
 }
 
-/* 与 TodoChecklist 同口径：隐藏滚动条并用底部渐隐表达下方还有更多 */
+/* 与 TodoChecklist 同口径：隐藏滚动条并用上/下双向渐隐表达边缘仍有内容 */
+.subagent-list.has-more-above {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px);
+}
+
 .subagent-list.has-more-below {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+
+.subagent-list.has-more-above.has-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 
 .subagent-item {

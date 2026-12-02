@@ -9,6 +9,7 @@
         class="side-task-list"
         :class="{
           'is-expanded': expanded && sliceResult.canToggle,
+          'has-more-above': hasMoreAbove,
           'has-more-below': hasMoreBelow,
         }"
         @scroll.passive="updateOverflowHint"
@@ -178,6 +179,7 @@ useRelativeTime()
 
 const listEl = ref<HTMLElement | null>(null)
 const expanded = ref(false)
+const hasMoreAbove = ref(false)
 const hasMoreBelow = ref(false)
 
 const emit = defineEmits<{
@@ -270,10 +272,9 @@ function toggleExpand() {
 
 function updateOverflowHint() {
   const el = listEl.value
-  hasMoreBelow.value = !!el
-    && expanded.value
-    && sliceResult.value.canToggle
-    && el.scrollHeight - el.scrollTop - el.clientHeight > 2
+  const scrollable = !!el && expanded.value && sliceResult.value.canToggle
+  hasMoreAbove.value = scrollable && el.scrollTop > 2
+  hasMoreBelow.value = scrollable && el.scrollHeight - el.scrollTop - el.clientHeight > 2
 }
 
 function handleClick(task: SideTaskItem) {
@@ -516,9 +517,19 @@ defineExpose({ updateOverflowHint })
   display: none;
 }
 
+.side-task-list.has-more-above {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px);
+}
+
 .side-task-list.has-more-below {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+
+.side-task-list.has-more-above.has-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 
 .side-task-item {
