@@ -9,13 +9,6 @@
     title="环境变量"
   >
     <div class="drawer-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="以下为服务端配置态视图，非逐命令实测值；排查执行问题请以 shell 内 env 输出为准。"
-      />
-
       <section class="drawer-section">
         <div class="section-title">
           <span>当前工作区变量</span>
@@ -383,8 +376,8 @@ watch(() => props.modelValue, (open) => {
 .drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding-bottom: 16px;
+  gap: 12px;
+  padding-bottom: 8px;
 }
 
 .drawer-section {
@@ -418,7 +411,7 @@ watch(() => props.modelValue, (open) => {
 }
 
 .empty-state {
-  padding: 20px 12px;
+  padding: 2px 0 0;
   text-align: center;
   color: var(--aw-ink-muted);
   font-size: 12px;

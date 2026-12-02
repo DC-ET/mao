@@ -198,6 +198,18 @@
   }
 }
 
+/*
+ * 环境变量抽屉用默认 title 头部。EP 默认 header margin-bottom 32px，
+ * 再叠加 body 的 20px padding-top，标题和第一段内容之间会空出约 50px。
+ */
+.env-vars-drawer .el-drawer__header {
+  margin-bottom: 0;
+}
+
+.env-vars-drawer .el-drawer__body {
+  padding-top: 4px;
+}
+
 /* 桌面端同样要防关闭按钮被挤出：插槽内容留出右侧 36px 给按钮 */
 .usage-drawer .el-drawer__header > :first-child {
   flex: 0 1 auto;
