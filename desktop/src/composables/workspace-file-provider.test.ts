@@ -12,6 +12,9 @@ vi.mock('../utils/auth-storage', () => ({
   getToken: () => 'test-token',
 }))
 
+const tokenRefresh = vi.hoisted(() => ({ refreshAccessToken: vi.fn() }))
+vi.mock('../utils/token-refresh', () => tokenRefresh)
+
 function mockApiGet(data: unknown) {
   apiGet.mockReset()
   apiGet.mockImplementation(async () => ({ data }))
@@ -19,6 +22,7 @@ function mockApiGet(data: unknown) {
 
 beforeEach(() => {
   apiGet.mockReset()
+  tokenRefresh.refreshAccessToken.mockReset()
 })
 
 afterEach(() => {
@@ -428,5 +432,48 @@ describe('createLocalProvider.downloadFile 与 createDeliveryFileProvider', () =
     const bytesRes = await provider.readFileBytes!('data.json')
     expect(bytesRes.error).toBeUndefined()
     expect(bytesRes.size).toBe(payload.byteLength)
+  })
+
+  it('send-file 快照：ticket 请求 401 时先刷新 token 再重试，不再提示「未登录或登录已过期」', async () => {
+    const anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
+    vi.stubGlobal('document', {
+      createElement: () => anchor,
+      body: { appendChild: vi.fn() },
+    })
+    vi.stubGlobal('window', {})
+
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 401,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ code: 1001, message: '未登录或登录已过期' }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ code: 0, data: { ticket: 'ticket-1' } }),
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    tokenRefresh.refreshAccessToken.mockResolvedValue('new-token')
+
+    const result = await downloadDeliveryUrl(
+      'http://localhost:9080/api/v1/files/send-download?id=file-1&token=stale',
+      'a.zip',
+      { fileId: 'file-1' },
+    )
+
+    expect(result.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(tokenRefresh.refreshAccessToken).toHaveBeenCalledTimes(1)
+    const [retryUrl, retryInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(retryUrl).toBe('http://localhost:9080/api/v1/files/send-download-ticket')
+    expect((retryInit.headers as Record<string, string>).Authorization).toBe('Bearer new-token')
   })
 })
