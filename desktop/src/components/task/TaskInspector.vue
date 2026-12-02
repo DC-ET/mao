@@ -212,10 +212,15 @@
       </div>
 
       <div class="inspector-section">
-        <h4 class="section-title">边路任务</h4>
+        <div class="section-header">
+          <h4 class="section-title">边路任务</h4>
+          <span v-if="sideTasks && sideTasks.length > 0" class="section-count">{{ sideTasks.length }}</span>
+        </div>
         <SideTaskList
+          ref="sideTaskList"
           :tasks="sideTasks"
           :list-mode="listMode"
+          :active-id="activeSideTaskId"
           @open-side-task="handleOpenSideTask"
           @edit-title="handleEditSideTaskTitle"
           @delete-side-task="handleDeleteSideTask"
@@ -497,8 +502,17 @@ const inspectorActiveTab = ref<'workspace' | 'filetree' | 'git'>('workspace')
 const contextDrawerOpen = ref(false)
 /** 进度列表的自动跟随入口（页签切回任务时重算，见下方 watch）。 */
 const todoChecklist = ref<{ revealFocus: () => void } | null>(null)
+/** 边路任务列表的溢出渐隐重算入口（页签切回任务时重算）。 */
+const sideTaskList = ref<{ updateOverflowHint: () => void } | null>(null)
 /** 子代理列表的溢出渐隐重算入口（页签切回任务时重算）。 */
 const subagentList = ref<{ updateOverflowHint: () => void } | null>(null)
+
+/** 当前中心区正在查看的边路任务会话 ID（仅 side_task 视图有效，供边路任务列表高亮选中态）。 */
+const activeSideTaskId = computed<number | null>(() => {
+  if (props.viewType !== 'side_task' || !props.sessionId) return null
+  const n = Number(props.sessionId)
+  return Number.isFinite(n) ? n : null
+})
 
 /** 当前中心区正在查看的子代理会话 ID（仅 subagent 视图有效，供子代理列表高亮选中态）。 */
 const activeSubagentId = computed<number | null>(() => {
@@ -816,6 +830,7 @@ watch(inspectorActiveTab, (tab) => {
     // 文件 / Git 页签隐藏期间列表尺寸为 0，切回任务页签时重新跟随当前任务并重算渐隐。
     void nextTick(() => {
       todoChecklist.value?.revealFocus()
+      sideTaskList.value?.updateOverflowHint()
       subagentList.value?.updateOverflowHint()
     })
   }

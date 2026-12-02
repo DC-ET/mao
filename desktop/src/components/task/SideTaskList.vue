@@ -1,59 +1,135 @@
 <template>
-  <div ref="listEl" class="side-task-list">
+  <div class="side-task-panel">
     <div v-if="!tasks || tasks.length === 0" class="side-task-empty">
       暂无边路任务
     </div>
-    <div
-      v-for="task in sortedTasks"
-      :key="task.id"
-      class="side-task-item"
-      :class="{
-        editing: editingId === task.id,
-        'confirming-delete': confirmingDeleteId === task.id
-      }"
-      @click="handleClick(task)"
-      @contextmenu.prevent="openContextMenu($event, task)"
-      @touchstart.passive="onTouchStart($event, task)"
-      @touchmove.passive="onTouchMove"
-      @touchend="onTouchEnd"
-      @touchcancel="onTouchEnd"
-    >
-      <div class="side-task-item-main">
-        <span class="side-task-phase-dot" :class="phaseClass(task.phase)"></span>
-        <input
-          v-if="editingId === task.id"
-          v-model="editingTitle"
-          class="side-task-title-input"
-          @keydown.enter="confirmEdit(task)"
-          @keydown.escape="cancelEdit"
-          @click.stop
-          @blur="onEditBlur(task)"
-        />
-        <span v-else class="side-task-title">{{ task.title || '任务' }}</span>
+    <template v-else>
+      <div
+        ref="listEl"
+        class="side-task-list"
+        :class="{
+          'is-expanded': expanded && sliceResult.canToggle,
+          'has-more-below': hasMoreBelow,
+        }"
+        @scroll.passive="updateOverflowHint"
+      >
+        <div
+          v-for="task in sliceResult.visible"
+          :key="task.id"
+          class="side-task-item"
+          :class="{
+            active: activeId != null && task.id === activeId,
+            editing: editingId === task.id,
+            'confirming-delete': confirmingDeleteId === task.id,
+          }"
+          :aria-current="activeId != null && task.id === activeId ? 'true' : undefined"
+          :title="taskTooltip(task)"
+          @click="handleClick(task)"
+          @contextmenu.prevent="openContextMenu($event, task)"
+          @touchstart.passive="onTouchStart($event, task)"
+          @touchmove.passive="onTouchMove"
+          @touchend="onTouchEnd"
+          @touchcancel="onTouchEnd"
+        >
+          <div class="side-task-item-main">
+            <span class="side-task-phase-dot" :class="phaseClass(task.phase)" aria-hidden="true"></span>
+            <input
+              v-if="editingId === task.id"
+              v-model="editingTitle"
+              class="side-task-title-input"
+              @keydown.enter="confirmEdit(task)"
+              @keydown.escape="cancelEdit"
+              @click.stop
+              @blur="onEditBlur(task)"
+            />
+            <span v-else class="side-task-title">{{ task.title || '任务' }}</span>
+
+            <div
+              v-if="confirmingDeleteId === task.id || editingId === task.id"
+              class="side-task-item-actions"
+            >
+              <template v-if="confirmingDeleteId === task.id">
+                <button
+                  type="button"
+                  class="action-btn action-confirm"
+                  aria-label="确认删除"
+                  title="确认删除"
+                  @click.stop="confirmDelete(task)"
+                >
+                  <el-icon :size="13"><Check /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn action-cancel"
+                  aria-label="取消"
+                  title="取消"
+                  @click.stop="cancelDelete"
+                >
+                  <el-icon :size="13"><Close /></el-icon>
+                </button>
+              </template>
+              <template v-else-if="editingId === task.id">
+                <button
+                  type="button"
+                  class="action-btn action-confirm-edit"
+                  aria-label="确认"
+                  title="确认"
+                  @click.stop="confirmEdit(task)"
+                >
+                  <el-icon :size="13"><Check /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn action-cancel"
+                  aria-label="取消"
+                  title="取消"
+                  @click.stop="cancelEdit"
+                >
+                  <el-icon :size="13"><Close /></el-icon>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <div
+            class="side-task-item-meta"
+            :class="{ danger: confirmingDeleteId === task.id }"
+          >
+            <span class="side-task-elapsed">
+              {{ confirmingDeleteId === task.id ? '确认删除这条边路任务？' : taskStatusLabel(task) }}
+            </span>
+          </div>
+        </div>
       </div>
-      <div class="side-task-item-meta">
-        <span class="side-task-elapsed">{{ taskStatusLabel(task) }}</span>
-      </div>
-      <div class="side-task-item-actions">
-        <template v-if="confirmingDeleteId === task.id">
-          <button class="action-btn action-confirm" @click.stop="confirmDelete(task)" title="确认删除">
-            <el-icon :size="13"><Check /></el-icon>
-          </button>
-          <button class="action-btn action-cancel" @click.stop="cancelDelete" title="取消">
-            <el-icon :size="13"><Close /></el-icon>
-          </button>
-        </template>
-        <template v-else-if="editingId === task.id">
-          <button class="action-btn action-confirm" @click.stop="confirmEdit(task)" title="确认">
-            <el-icon :size="13"><Check /></el-icon>
-          </button>
-          <button class="action-btn action-cancel" @click.stop="cancelEdit" title="取消">
-            <el-icon :size="13"><Close /></el-icon>
-          </button>
-        </template>
-        <template v-else></template>
-      </div>
-    </div>
+
+      <button
+        v-if="sliceResult.canToggle"
+        type="button"
+        class="side-task-toggle-btn"
+        :aria-expanded="expanded"
+        @click="toggleExpand"
+      >
+        <span>{{ expanded ? '收起' : `其余 ${sliceResult.hiddenCount} 项` }}</span>
+        <svg
+          class="side-task-toggle-chevron"
+          :class="{ expanded }"
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M3 4.5L6 7.5L9 4.5"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+    </template>
+
     <Teleport to="body">
       <div
         v-if="contextMenu.visible"
@@ -77,7 +153,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, computed, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, nextTick, computed, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { Check, Close } from '@element-plus/icons-vue'
 import type { SideTaskItem, TaskPhase } from '../../stores/session'
 import { sideTaskToFocusCandidate, sortByFocusPriority } from '../../utils/focusSort'
@@ -85,15 +161,24 @@ import { useRelativeTime, formatRelativeTime } from '../../composables/useRelati
 import ShareDialog from './ShareDialog.vue'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
+import {
+  DEFAULT_SIDE_TASK_PREVIEW,
+  isDifferentSideTaskDataset,
+  sliceVisibleSideTasks,
+} from '../../utils/sideTaskList'
 
 const props = defineProps<{
   tasks?: SideTaskItem[]
   listMode?: 'standard' | 'focus'
+  /** 当前中心区正在查看的边路任务会话 ID，用于列表激活高亮 */
+  activeId?: number | null
 }>()
 
 useRelativeTime()
 
 const listEl = ref<HTMLElement | null>(null)
+const expanded = ref(false)
+const hasMoreBelow = ref(false)
 
 const emit = defineEmits<{
   'open-side-task': [payload: { sideSessionId: number; title: string }]
@@ -108,9 +193,13 @@ const sortedTasks = computed<SideTaskItem[]>(() => {
   if (props.listMode !== 'focus') return list
   const byId = new Map(list.map((t) => [String(t.id), t]))
   return sortByFocusPriority(list.map(sideTaskToFocusCandidate)).map(
-    (c) => byId.get(String(c.id))!
+    (c) => byId.get(String(c.id))!,
   )
 })
+
+const sliceResult = computed(() =>
+  sliceVisibleSideTasks(sortedTasks.value, expanded.value, DEFAULT_SIDE_TASK_PREVIEW),
+)
 
 const editingId = ref<number | null>(null)
 const editingTitle = ref('')
@@ -127,16 +216,23 @@ const shareVisible = ref(false)
 const shareSessionId = ref('')
 
 const selectedTask = computed(() =>
-  sortedTasks.value.find(task => task.id === contextMenu.taskId) ?? null
+  sortedTasks.value.find(task => task.id === contextMenu.taskId) ?? null,
 )
 
 function phaseClass(phase: TaskPhase) {
   switch (phase) {
-    case 'RUNNING': return 'running'
-    case 'WAITING_APPROVAL': return 'waiting'
-    case 'COMPLETED': return 'completed'
-    case 'FAILED': return 'failed'
-    default: return 'idle'
+    case 'RUNNING':
+    case 'RESUMING':
+      return 'running'
+    case 'WAITING_APPROVAL':
+    case 'CANCELLING':
+      return 'waiting'
+    case 'COMPLETED':
+      return 'completed'
+    case 'FAILED':
+      return 'failed'
+    default:
+      return 'idle'
   }
 }
 
@@ -146,11 +242,38 @@ function taskStatusLabel(task: SideTaskItem) {
     case 'RESUMING': return '恢复中'
     case 'WAITING_APPROVAL': return '待审批'
     case 'CANCELLING': return '取消中'
-    case 'COMPLETED': return `${formatRelativeTime(task.updatedAt || task.createdAt)}前完成`
+    case 'COMPLETED': {
+      const rel = formatRelativeTime(task.updatedAt || task.createdAt)
+      return rel ? `${rel}前完成` : '已完成'
+    }
     case 'FAILED': return '已失败'
     case 'CANCELLED': return '已取消'
-    default: return formatRelativeTime(task.createdAt)
+    default: return formatRelativeTime(task.createdAt) || '空闲'
   }
+}
+
+function taskTooltip(task: SideTaskItem) {
+  const title = task.title || '任务'
+  const status = taskStatusLabel(task)
+  return status ? `${title} · ${status}` : title
+}
+
+function toggleExpand() {
+  expanded.value = !expanded.value
+  void nextTick(() => {
+    if (!expanded.value && listEl.value) {
+      listEl.value.scrollTop = 0
+    }
+    updateOverflowHint()
+  })
+}
+
+function updateOverflowHint() {
+  const el = listEl.value
+  hasMoreBelow.value = !!el
+    && expanded.value
+    && sliceResult.value.canToggle
+    && el.scrollHeight - el.scrollTop - el.clientHeight > 2
 }
 
 function handleClick(task: SideTaskItem) {
@@ -325,10 +448,29 @@ function onViewportChange(e: Event) {
   closeContextMenu()
 }
 
+watch(
+  () => (props.tasks ?? []).map(t => t.id),
+  (nextIds, prevIds) => {
+    if (prevIds && isDifferentSideTaskDataset(prevIds, nextIds)) {
+      expanded.value = false
+      editingId.value = null
+      confirmingDeleteId.value = null
+    }
+    void nextTick(updateOverflowHint)
+  },
+)
+
+let resizeObserver: ResizeObserver | null = null
+
 onMounted(() => {
   window.addEventListener('click', closeContextMenu)
   window.addEventListener('resize', onViewportChange)
   window.addEventListener('scroll', onViewportChange, true)
+  void nextTick(updateOverflowHint)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => updateOverflowHint())
+    if (listEl.value) resizeObserver.observe(listEl.value)
+  }
 })
 
 onUnmounted(() => {
@@ -336,37 +478,71 @@ onUnmounted(() => {
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
   clearLongPress()
+  resizeObserver?.disconnect()
+  resizeObserver = null
 })
+
+defineExpose({ updateOverflowHint })
 </script>
 
 <style scoped>
-.side-task-list {
-  padding: 8px 0;
+.side-task-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 
 .side-task-empty {
   font-size: var(--aw-text-caption);
   color: var(--aw-ink-muted-48);
-  padding: 8px 0;
+  padding: 6px 0;
+}
+
+.side-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-inline: -6px;
+}
+
+/* 展开全部后内部限高滚动，到顶/到底后自然衔接滚动父级侧栏 */
+.side-task-list.is-expanded {
+  max-height: 292px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.side-task-list.is-expanded::-webkit-scrollbar {
+  display: none;
+}
+
+.side-task-list.has-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .side-task-item {
-  position: relative;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 8px;
   border-radius: var(--aw-radius-sm);
   cursor: pointer;
-  transition: background 0.15s;
-  gap: 8px;
+  transition: background-color 0.15s;
 }
 
 .side-task-item:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--aw-surface-hover);
+}
+
+.side-task-item.active {
+  background: var(--aw-primary-soft);
+}
+
+.side-task-item.active .side-task-title {
+  color: var(--aw-accent);
+  font-weight: 500;
 }
 
 .side-task-item.editing,
@@ -377,10 +553,9 @@ onUnmounted(() => {
 .side-task-item-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  flex: 1;
-  overflow: hidden;
+  width: 100%;
 }
 
 .side-task-phase-dot {
@@ -388,25 +563,35 @@ onUnmounted(() => {
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
+  background: var(--aw-ink-muted-48);
 }
 
 .side-task-phase-dot.running {
-  background: var(--aw-primary);
+  background: var(--aw-accent);
   animation: pulse-running 1.5s ease-in-out infinite;
 }
 
 .side-task-phase-dot.waiting { background: var(--aw-status-waiting); }
-.side-task-phase-dot.completed { background: var(--aw-success); }
-.side-task-phase-dot.failed { background: var(--aw-danger); }
-.side-task-phase-dot.idle { background: var(--aw-hairline); }
+.side-task-phase-dot.completed { background: var(--aw-status-success); }
+.side-task-phase-dot.failed { background: var(--aw-status-danger); }
+.side-task-phase-dot.idle { background: var(--aw-ink-muted-48); }
 
 @keyframes pulse-running {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-task-phase-dot.running {
+    animation: none;
+  }
 }
 
 .side-task-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--aw-text-caption);
+  line-height: 1.35;
   color: var(--aw-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -418,65 +603,59 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   font-size: var(--aw-text-caption);
+  line-height: 1.35;
   color: var(--aw-ink);
   letter-spacing: var(--aw-tracking);
-  background: var(--aw-surface-pearl);
-  border: 1px solid var(--aw-primary);
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-accent);
   border-radius: var(--aw-radius-xs);
   padding: 1px 6px;
   outline: none;
 }
 
+/* 状态与时间退居轻量次行，与子代理列表保持一致的对齐与密度 */
 .side-task-item-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  transition: opacity 0.15s;
+  gap: 4px;
+  width: 100%;
+  padding-left: 13px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--aw-ink-muted-48);
 }
 
-.side-task-item.editing .side-task-item-meta,
-.side-task-item.confirming-delete .side-task-item-meta {
-  opacity: 0;
+.side-task-item-meta.danger {
+  color: var(--aw-danger);
 }
 
 .side-task-elapsed {
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  letter-spacing: var(--aw-tracking);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .side-task-item-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: var(--aw-radius-xs);
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.side-task-item.editing .side-task-item-actions,
-.side-task-item.confirming-delete .side-task-item-actions {
-  opacity: 1;
+  flex-shrink: 0;
 }
 
 .action-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
+  width: 22px;
+  height: 22px;
   border: none;
   background: var(--aw-canvas-parchment);
   border-radius: var(--aw-radius-xs);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background-color 0.15s, color 0.15s;
   color: var(--aw-ink-muted-48);
 }
 
@@ -485,44 +664,87 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
-.action-promote {
-  width: auto;
-  min-width: 22px;
-  padding: 0 5px;
-  font-size: 11px;
-}
-
-.action-promote:not(:disabled):hover {
-  background: #f3f4f6;
-  color: var(--aw-primary);
-}
-
-.action-delete:hover {
-  background: #fee2e2;
-  color: var(--aw-danger);
-}
-
-.action-edit:hover {
-  background: #f3f4f6;
-  color: var(--aw-primary);
-}
-
 .action-confirm {
-  background: #fee2e2;
+  background: rgba(255, 59, 48, 0.12);
   color: var(--aw-danger);
 }
 
 .action-confirm:hover {
-  background: #fecaca;
+  background: rgba(255, 59, 48, 0.2);
+}
+
+.action-confirm-edit {
+  background: var(--aw-primary-soft);
+  color: var(--aw-accent);
+}
+
+.action-confirm-edit:hover {
+  background: var(--aw-primary-lighter);
 }
 
 .action-cancel:hover {
-  background: #f3f4f6;
+  background: var(--aw-surface-hover);
   color: var(--aw-ink);
 }
 
-[data-theme="dark"] .side-task-item:hover {
-  background: rgba(255, 255, 255, 0.04);
+.side-task-toggle-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  background: transparent;
+  color: var(--aw-ink-muted-48);
+  font-family: inherit;
+  font-size: var(--aw-text-fine);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.side-task-toggle-btn:hover {
+  background: var(--aw-surface-hover);
+  color: var(--aw-ink);
+}
+
+.side-task-toggle-chevron {
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.side-task-toggle-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+/* 移动端（右栏 140px）或拖窄侧栏：与 SubagentList 同口径收紧间距 */
+@container (max-width: 170px) {
+  .side-task-list {
+    margin-inline: -4px;
+  }
+
+  .side-task-item {
+    padding: 5px 6px;
+  }
+
+  .side-task-item-main {
+    gap: 6px;
+  }
+
+  .side-task-title,
+  .side-task-title-input {
+    font-size: 13px;
+  }
+
+  .side-task-item-meta {
+    padding-left: 12px;
+    font-size: 10.5px;
+  }
 }
 
 [data-theme="dark"] .side-task-item.editing,
@@ -530,37 +752,9 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.06);
 }
 
-[data-theme="dark"] .action-btn {
-  background: #1a1a2e;
-}
-
-[data-theme="dark"] .action-delete:hover {
-  background: #3b1520;
-  color: #f85149;
-}
-
-[data-theme="dark"] .action-edit:hover {
-  background: #27272a;
-  color: var(--aw-primary);
-}
-
-[data-theme="dark"] .action-confirm {
-  background: #3b1520;
-  color: #f85149;
-}
-
-[data-theme="dark"] .action-confirm:hover {
-  background: #4a1a28;
-}
-
-[data-theme="dark"] .action-cancel:hover {
-  background: #27272a;
-  color: var(--aw-ink);
-}
-
 [data-theme="dark"] .side-task-title-input {
   background: rgba(255, 255, 255, 0.06);
-  border-color: var(--aw-primary);
+  border-color: var(--aw-accent);
 }
 </style>
 
