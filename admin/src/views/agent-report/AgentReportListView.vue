@@ -122,6 +122,7 @@
       </div>
 
       <ResponsivePagination
+        class="pagination"
         v-model:current-page="page"
         v-model:page-size="pageSize"
         :total="total"
@@ -462,6 +463,11 @@ onActivated(refreshAll)
 
 .search-form {
   margin-bottom: 8px;
+}
+
+.pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
 }
 
 .title-link {
