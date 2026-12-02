@@ -61,7 +61,7 @@ mao scheduled-task list --json
 | `--user-id` | 否 | 数字 | - | 按用户过滤 |
 | `--agent-id` | 否 | 数字 | - | 按 Agent 过滤 |
 | `--status` | 否 | 字符串 | - | `ACTIVE` 或 `PAUSED` |
-| `--finished` | 否 | 布尔字符串 | - | `true` 已完结 / `false` 进行中 |
+| `--finished` | 否 | 布尔字符串 | - | `true` 已完结 / `false` 未完结（含暂停） |
 
 `GET /scheduled-tasks/all`
 

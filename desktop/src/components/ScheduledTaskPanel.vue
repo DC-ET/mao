@@ -18,12 +18,13 @@
 
     <template v-else>
       <el-tabs v-model="activeTab" class="task-tabs">
-        <el-tab-pane :label="`进行中 (${activeTasks.length})`" name="active" />
+        <el-tab-pane :label="`启用中 (${enabledTasks.length})`" name="enabled" />
+        <el-tab-pane :label="`已暂停 (${pausedTasks.length})`" name="paused" />
         <el-tab-pane :label="`已完结 (${finishedTasks.length})`" name="finished" />
       </el-tabs>
 
       <div v-if="currentTasks.length === 0" class="panel-empty">
-        <el-empty :description="activeTab === 'active' ? '没有进行中的任务' : '还没有已完结的任务'" :image-size="48" />
+        <el-empty :description="emptyHint" :image-size="48" />
       </div>
 
       <div v-else class="task-list">
@@ -91,7 +92,7 @@
               size="small"
               :loading="togglingIds.has(task.id)"
               :disabled="task.finished || togglingIds.has(task.id)"
-              @change="toggleStatus(task)"
+              @change="onToggle(task)"
             />
             <button type="button" class="runs-toggle action-edit" @click="openEdit(task)">编辑</button>
             <el-popconfirm
@@ -121,19 +122,28 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { useScheduledTasks } from '../composables/useScheduledTasks'
-import type { ScheduledTask } from '../composables/useScheduledTasks'
+import { reactivationFeedback, statusToggleFeedback, useScheduledTasks } from '../composables/useScheduledTasks'
+import type { ScheduledTask, ScheduledTaskBucket } from '../composables/useScheduledTasks'
 import { summarizeReliability, reactivatedAfterSave } from '../utils/scheduledTaskEdit'
 import ScheduledTaskEditDialog from './ScheduledTaskEditDialog.vue'
 import { useSessionStore } from '../stores/session'
 
 const {
-  tasks, activeTasks, finishedTasks, loading, togglingIds, runningIds, fetchTasks, toggleStatus, runNow, deleteTask,
+  tasks, enabledTasks, pausedTasks, finishedTasks, loading, togglingIds, runningIds, fetchTasks, toggleStatus, runNow, deleteTask,
   formatNextFire, formatFinishedAt, statusLabel, runsByTask, runsLoading, fetchRuns, runBadge, formatDuration, formatCost
 } = useScheduledTasks()
 
-const activeTab = ref<'active' | 'finished'>('active')
-const currentTasks = computed(() => activeTab.value === 'active' ? activeTasks.value : finishedTasks.value)
+const activeTab = ref<ScheduledTaskBucket>('enabled')
+const currentTasks = computed(() => {
+  if (activeTab.value === 'paused') return pausedTasks.value
+  if (activeTab.value === 'finished') return finishedTasks.value
+  return enabledTasks.value
+})
+const emptyHint = computed(() => {
+  if (activeTab.value === 'paused') return '没有已暂停的任务'
+  if (activeTab.value === 'finished') return '还没有已完结的任务'
+  return '没有启用中的任务'
+})
 const openRuns = reactive<Record<number, boolean>>({})
 const router = useRouter()
 const sessionStore = useSessionStore()
@@ -151,13 +161,23 @@ function openEdit(task: ScheduledTask) {
   editingTask.value = task
 }
 
-/** 保存成功：完结任务被重新激活时切到「进行中」Tab，否则用户看不到它了。 */
+/** 保存成功：完结任务被重新激活时按启停切到「启用中」或「已暂停」，否则用户看不到它了。 */
 function onSaved(updated: ScheduledTask) {
   const before = editingTask.value
-  if (before != null && reactivatedAfterSave(before, updated)) {
-    activeTab.value = 'active'
-    ElMessage.info('任务已重新激活，已切换到进行中')
-  }
+  if (before == null || !reactivatedAfterSave(before, updated)) return
+  const feedback = reactivationFeedback(updated)
+  activeTab.value = feedback.tab
+  ElMessage.info(feedback.message)
+}
+
+/** 启停成功后：重新启用切回「启用中」；暂停留在当前列表并说明去向。 */
+async function onToggle(task: ScheduledTask) {
+  const nextStatus = task.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
+  const fromTab = activeTab.value
+  if (!(await toggleStatus(task))) return
+  const feedback = statusToggleFeedback(fromTab, nextStatus)
+  if (feedback.tab) activeTab.value = feedback.tab
+  if (feedback.message) ElMessage.info(feedback.message)
 }
 
 /** 删除前先收起编辑对话框：任务没了还开着编辑框会对着已删除 id 保存（技术方案 §7 C13）。 */

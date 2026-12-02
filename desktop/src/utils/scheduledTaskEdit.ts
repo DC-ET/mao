@@ -123,8 +123,8 @@ export interface ReliabilitySummary {
 }
 
 /**
- * 完结任务保存后被重新激活（finished 1 → 0）的判定：面板据此切回「进行中」Tab，
- * 否则用户停在「已完结」看着任务从列表消失（验收标准 3 / 技术方案 §7 C8）。
+ * 完结任务保存后被重新激活（finished 1 → 0）的判定：面板据此按启停切到
+ * 「启用中」或「已暂停」，否则用户停在「已完结」看着任务从列表消失（验收标准 3 / 技术方案 §7 C8）。
  * 注意 finished 运行时是 number 0/1（后端 TINYINT，mysql2 无 typeCast，直出 JSON），
  * 不是布尔——用 Number() 归一，防 `=== true` 式严格比较再次漏判（审查轮 1 Bug 1）。
  */

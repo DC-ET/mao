@@ -12,7 +12,7 @@
       :closable="false"
       show-icon
       title="该任务已完结"
-      description="保存后若 Cron 能算出下次触发时间，任务会自动重新激活（恢复为进行中）。"
+      description="保存后若 Cron 能算出下次触发时间，任务会重新排期，并按当前启停状态回到启用或暂停。"
       class="finished-alert"
     />
 
