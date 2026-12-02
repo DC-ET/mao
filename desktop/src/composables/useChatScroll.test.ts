@@ -679,4 +679,22 @@ describe('历史定位窗口向后翻页', () => {
     for (let i = 0; i < 8; i++) await Promise.resolve()
     expect(s.loadNewer).toHaveBeenCalledTimes(5)
   })
+
+  it('补上后续轮次时如果视口被粘到底部，拉回加载前的位置', async () => {
+    const s = setupNewer(2000, 500)
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.el.scrollTop = 1400
+    let jumped = false
+    s.loadNewer.mockImplementation(async () => {
+      if (jumped) return false
+      jumped = true
+      s.el.scrollHeight += 3000
+      s.el.scrollTop = s.el.scrollHeight - s.el.clientHeight
+      return true
+    })
+    s.handleScroll()
+    for (let i = 0; i < 4; i++) await nextTick()
+    expect(s.el.scrollTop).toBe(1400)
+    expect(s.userScrolledUp.value).toBe(true)
+  })
 })

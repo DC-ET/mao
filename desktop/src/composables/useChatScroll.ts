@@ -290,10 +290,23 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     if (!fromUser && newerChain >= NEWER_FILL_PAGES) return
     if (fromUser) newerChain = 0
     else newerChain += 1
+    const anchorTop = el.scrollTop
     loadingNewer = true
-    void options.loadNewer().then((loaded) => {
+    void options.loadNewer().then(async (loaded) => {
       loadingNewer = false
       if (disposed || loaded !== true) return
+      await nextTick()
+      const node = container.value
+      // 新轮次接在列表末尾。浏览器的滚动锚定会把已经贴着旧底部的视口粘到新底部，
+      // 看起来就像往下滑一下直接跳到最新。阅读历史时拉回加载前的位置。
+      if (node && userScrolledUp.value && node.scrollTop > anchorTop + 1) {
+        programmatic = true
+        node.scrollTop = anchorTop
+        syncBaseline(node)
+        requestAnimationFrame(() => {
+          if (!disposed) programmatic = false
+        })
+      }
       requestNewer(false)
     }).catch(() => {
       loadingNewer = false
@@ -362,6 +375,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     // 只有手势窗口内的 scroll 才允许改变跟随状态；窗口外一律视为布局产物
     if (performance.now() - lastGestureAt <= GESTURE_WINDOW_MS) {
       const contentShrank = lastScrollHeight >= 0 && el.scrollHeight < lastScrollHeight - 2
+      const contentGrew = lastScrollHeight >= 0 && el.scrollHeight > lastScrollHeight + 2
       if (lastScrollTop < 0) {
         // 无基准（容器重建 / 首帧）：按距底推断
         if (distanceFromBottom(el) >= NEAR_BOTTOM) stopFollowing()
@@ -374,7 +388,8 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       } else if (el.scrollTop < lastScrollTop - SCROLL_UP_TOLERANCE) {
         // 位置真的上移了（滚动条拖拽 / 键盘翻页），即便流式输出同时在撑高内容也要停止跟随
         stopFollowing()
-      } else if (distanceFromBottom(el) < NEAR_BOTTOM && !options.canLoadNewer?.()) {
+      } else if (!contentGrew && distanceFromBottom(el) < NEAR_BOTTOM && !options.canLoadNewer?.()) {
+        // 内容是刚接上的后续轮次时，距底变小不代表用户滑到了最新，不能据此恢复跟随
         userScrolledUp.value = false
       }
       // 后面还有未加载的轮次：离底部还有一屏就补上，并且不恢复跟随

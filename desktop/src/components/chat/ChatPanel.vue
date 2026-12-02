@@ -1119,6 +1119,8 @@ async function handleNewTaskAgentChange(id: string | null) {
   overflow-y: auto;
   padding-top: 16px;
   margin-bottom: 10px;
+  /* 往下补历史时不要把视口粘在新内容底部 */
+  overflow-anchor: none;
 }
 
 .messages > *:last-child {

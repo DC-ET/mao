@@ -1311,6 +1311,8 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
   padding-top: 16px;
   margin-bottom: 10px;
   scrollbar-width: none;
+  /* 往下补历史时不要把视口粘在新内容底部 */
+  overflow-anchor: none;
 }
 
 .messages::-webkit-scrollbar {
