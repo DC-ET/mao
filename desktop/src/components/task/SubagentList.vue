@@ -6,15 +6,18 @@
     <template v-else>
       <div
         v-if="roleFilters.length > 0"
+        ref="filterBarEl"
         class="subagent-filters"
+        :class="{ 'has-more-right': hasMoreFiltersRight }"
         role="group"
         aria-label="按类型筛选子代理"
+        @scroll.passive="updateFilterOverflow"
       >
         <button
           v-for="filter in roleFilters"
           :key="filter.key"
           type="button"
-          class="subagent-filter-chip"
+          class="subagent-filter-tab"
           :class="{ active: selectedRole === filter.key }"
           :aria-pressed="selectedRole === filter.key"
           @click="selectRole(filter.key)"
@@ -47,11 +50,12 @@
             <span class="subagent-phase-dot" :class="phaseClass(task.phase)" aria-hidden="true"></span>
             <span class="subagent-title">{{ task.title || '子代理' }}</span>
           </span>
-          <span class="subagent-item-meta">
-            <span
-              v-if="task.agentType && selectedRole === 'ALL'"
-              class="subagent-type"
-            >{{ task.agentType }}</span>
+          <span
+            v-if="(task.agentType && selectedRole === 'ALL') || task.createdAt"
+            class="subagent-item-meta"
+          >
+            <span v-if="task.agentType && selectedRole === 'ALL'" class="subagent-type">{{ task.agentType }}</span>
+            <span v-if="task.agentType && selectedRole === 'ALL' && task.createdAt" class="subagent-meta-sep" aria-hidden="true">·</span>
             <span v-if="task.createdAt" class="subagent-elapsed">{{ formatRelativeTime(task.createdAt) }}</span>
           </span>
         </button>
@@ -64,14 +68,31 @@
         :aria-expanded="expanded"
         @click="toggleExpand"
       >
-        {{ expanded ? '收起历史子代理' : `展开其余 ${sliceResult.hiddenCount} 个子代理` }}
+        <span>{{ expanded ? '收起' : `其余 ${sliceResult.hiddenCount} 项` }}</span>
+        <svg
+          class="subagent-toggle-chevron"
+          :class="{ expanded }"
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M3 4.5L6 7.5L9 4.5"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
       </button>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { SubagentItem, TaskPhase } from '../../stores/session'
 import { useRelativeTime, formatRelativeTime } from '../../composables/useRelativeTime'
 import {
@@ -96,10 +117,12 @@ const emit = defineEmits<{
   'open-subagent': [payload: { childSessionId: number; title: string }]
 }>()
 
+const filterBarEl = ref<HTMLElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
 const selectedRole = ref<string>('ALL')
 const expanded = ref(false)
 const hasMoreBelow = ref(false)
+const hasMoreFiltersRight = ref(false)
 
 const sortedTasks = computed(() => sortSubagents(props.tasks ?? []))
 const roleFilters = computed(() => buildSubagentRoleFilters(sortedTasks.value, DEFAULT_SUBAGENT_PREVIEW))
@@ -144,12 +167,18 @@ function toggleExpand() {
   })
 }
 
+function updateFilterOverflow() {
+  const el = filterBarEl.value
+  hasMoreFiltersRight.value = !!el && el.scrollWidth - el.scrollLeft - el.clientWidth > 2
+}
+
 function updateOverflowHint() {
   const el = listEl.value
   hasMoreBelow.value = !!el
     && expanded.value
     && sliceResult.value.canToggle
     && el.scrollHeight - el.scrollTop - el.clientHeight > 2
+  updateFilterOverflow()
 }
 
 watch(
@@ -168,57 +197,104 @@ watch(
   },
 )
 
-onMounted(() => void nextTick(updateOverflowHint))
+let resizeObserver: ResizeObserver | null = null
+
+onMounted(() => {
+  void nextTick(updateOverflowHint)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => updateOverflowHint())
+    if (filterBarEl.value) resizeObserver.observe(filterBarEl.value)
+    if (listEl.value) resizeObserver.observe(listEl.value)
+  }
+})
+
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
+
+watch(filterBarEl, (next, prev) => {
+  if (!resizeObserver) return
+  if (prev) resizeObserver.unobserve(prev)
+  if (next) resizeObserver.observe(next)
+  void nextTick(updateFilterOverflow)
+})
 
 defineExpose({ updateOverflowHint })
 </script>
 
 <style scoped>
 .subagent-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
 }
 
 .subagent-empty {
-  padding: 8px 4px;
+  padding: 6px 0;
   font-size: var(--aw-text-caption);
   color: var(--aw-ink-muted-48);
 }
 
+/* 单行轻量文字筛选条：永不换行堆叠，超出时横向轻滑并以右侧渐隐提示 */
 .subagent-filters {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-
-.subagent-filter-chip {
-  appearance: none;
-  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-pill);
-  background: transparent;
-  color: var(--aw-ink-muted-64);
-  font-family: inherit;
-  font-size: var(--aw-text-micro);
-  line-height: 1.5;
-  cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  flex-wrap: nowrap;
+  gap: 12px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--aw-divider-soft);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
 
-.subagent-filter-chip:hover {
-  background: var(--aw-surface-hover);
+.subagent-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.subagent-filters.has-more-right {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+}
+
+.subagent-filter-tab {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 0 7px;
+  border: none;
+  background: transparent;
+  color: var(--aw-ink-muted-48);
+  font-family: inherit;
+  font-size: var(--aw-text-fine);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.subagent-filter-tab:hover {
   color: var(--aw-ink);
 }
 
-.subagent-filter-chip.active {
-  background: var(--aw-primary-soft);
-  border-color: var(--aw-primary-line);
-  color: var(--aw-accent);
+.subagent-filter-tab.active {
+  color: var(--aw-ink);
   font-weight: 500;
+}
+
+.subagent-filter-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--aw-accent);
 }
 
 .filter-label {
@@ -227,19 +303,21 @@ defineExpose({ updateOverflowHint })
 
 .filter-count {
   font-family: var(--aw-font-mono);
+  font-size: var(--aw-text-micro);
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .subagent-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  margin-inline: -6px;
 }
 
 /* 展开全部历史后内部限高滚动，避免大量子代理把右侧检查器拉成数屏 */
 .subagent-list.is-expanded {
-  max-height: 264px;
+  max-height: 292px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -251,8 +329,8 @@ defineExpose({ updateOverflowHint })
 
 /* 与 TodoChecklist 同口径：隐藏滚动条并用底部渐隐表达下方还有更多 */
 .subagent-list.has-more-below {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .subagent-item {
@@ -263,9 +341,8 @@ defineExpose({ updateOverflowHint })
   text-align: left;
   font-family: inherit;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
   padding: 6px 8px;
   border-radius: var(--aw-radius-sm);
   cursor: pointer;
@@ -295,7 +372,7 @@ defineExpose({ updateOverflowHint })
   align-items: center;
   gap: 7px;
   min-width: 0;
-  flex: 1;
+  width: 100%;
 }
 
 .subagent-phase-dot {
@@ -329,7 +406,10 @@ defineExpose({ updateOverflowHint })
 }
 
 .subagent-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--aw-text-caption);
+  line-height: 1.35;
   color: var(--aw-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,55 +417,98 @@ defineExpose({ updateOverflowHint })
   letter-spacing: var(--aw-tracking);
 }
 
+/* 元数据退居轻量次行（无灰底药丸），桌面与窄屏均不侵占标题宽度 */
 .subagent-item-meta {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
+  gap: 4px;
+  padding-left: 13px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--aw-ink-muted-48);
 }
 
 .subagent-type {
-  max-width: 64px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 5px;
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-canvas-parchment);
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  line-height: 1.4;
-  color: var(--aw-ink-muted-64);
   text-transform: lowercase;
 }
 
+.subagent-meta-sep {
+  flex-shrink: 0;
+  opacity: 0.55;
+}
+
 .subagent-elapsed {
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  letter-spacing: var(--aw-tracking);
   white-space: nowrap;
 }
 
+/* 极简幽灵折展入口：无虚线框，窄屏单行居中不折字 */
 .subagent-toggle-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 4px;
   padding: 5px 8px;
-  border: 1px dashed var(--aw-hairline);
+  border: none;
   border-radius: var(--aw-radius-sm);
   background: transparent;
-  color: var(--aw-ink-muted-64);
+  color: var(--aw-ink-muted-48);
   font-family: inherit;
   font-size: var(--aw-text-fine);
+  line-height: 1.3;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .subagent-toggle-btn:hover {
   background: var(--aw-surface-hover);
   color: var(--aw-ink);
-  border-color: var(--aw-ink-muted-40);
+}
+
+.subagent-toggle-chevron {
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.subagent-toggle-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+/* 移动端（右栏 140px）或拖窄侧栏：收紧边距与字号，把最大宽度留给标题 */
+@container (max-width: 170px) {
+  .subagent-filters {
+    gap: 8px;
+  }
+
+  .subagent-list {
+    margin-inline: -4px;
+  }
+
+  .subagent-item {
+    padding: 5px 6px;
+  }
+
+  .subagent-item-main {
+    gap: 6px;
+  }
+
+  .subagent-title {
+    font-size: 13px;
+  }
+
+  .subagent-item-meta {
+    padding-left: 12px;
+    font-size: 10.5px;
+  }
 }
 </style>

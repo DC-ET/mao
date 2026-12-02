@@ -1153,7 +1153,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .section-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -1163,14 +1163,12 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .section-count {
-  padding: 1px 6px;
-  border-radius: var(--aw-radius-pill);
-  background: var(--aw-canvas-parchment);
   color: var(--aw-ink-muted-48);
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
+  font-size: var(--aw-text-fine);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  line-height: 1.4;
+  line-height: 1;
 }
 
 .section-title {

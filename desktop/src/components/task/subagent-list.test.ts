@@ -153,22 +153,22 @@ describe('SubagentList.vue 方案 A 交互', () => {
     expect(String(rows[0].props.class)).toContain('active')
     expect(rows[0].props['aria-current']).toBe('true')
 
-    // 底部折展按钮提示剩余 2 个
+    // 底部折展按钮提示剩余 2 项
     const toggleBtn = findAllByClass(container, 'subagent-toggle-btn')[0]
     expect(toggleBtn).toBeDefined()
-    expect(textOf(toggleBtn)).toContain('展开其余 2 个子代理')
+    expect(textOf(toggleBtn)).toContain('其余 2 项')
 
     // 点开全部
     click(toggleBtn)
     await nextTick()
     expect(findAllByClass(container, 'subagent-item').length).toBe(7)
-    expect(textOf(findAllByClass(container, 'subagent-toggle-btn')[0])).toContain('收起历史子代理')
+    expect(textOf(findAllByClass(container, 'subagent-toggle-btn')[0])).toContain('收起')
 
-    // 按角色筛选：点 explorer（共 3 条，不足 5 条不再显示折展按钮，且隐藏重复的 role 微标）
-    const chips = findAllByClass(container, 'subagent-filter-chip')
-    const explorerChip = chips.find(c => textOf(c).includes('explorer'))
-    expect(explorerChip).toBeDefined()
-    click(explorerChip!)
+    // 按角色筛选：点 explorer（共 3 条，不足 5 条不再显示折展按钮，且隐藏重复的 role 元数据）
+    const tabs = findAllByClass(container, 'subagent-filter-tab')
+    const explorerTab = tabs.find(c => textOf(c).includes('explorer'))
+    expect(explorerTab).toBeDefined()
+    click(explorerTab!)
     await nextTick()
 
     const filteredRows = findAllByClass(container, 'subagent-item')
@@ -218,6 +218,6 @@ describe('SubagentList.vue 方案 A 交互', () => {
     }))
     await nextTick()
     expect(findAllByClass(container, 'subagent-item').length).toBe(5)
-    expect(textOf(findAllByClass(container, 'subagent-toggle-btn')[0])).toContain('展开其余 2 个子代理')
+    expect(textOf(findAllByClass(container, 'subagent-toggle-btn')[0])).toContain('其余 2 项')
   })
 })
