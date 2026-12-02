@@ -172,14 +172,12 @@
  * ① EP 的 .el-drawer__header 有 `& > :first-child { flex: 1 }`，插槽内容会占满头部全宽，
  *    把默认关闭按钮挤出屏幕（393px 视口实测按钮 left=407）。给插槽内容留出右侧空间。
  *    仅「我的用量」用插槽头部，故只有它吃这条。
- * ② 默认 margin-bottom: 32px 在抽屉高度紧张时是一大块空白，收紧到 0。
- *    叠加 .el-drawer__body 的 20px padding-top，窄屏下标题与内容之间能空出 50px+，
- *    两个抽屉都中过招（「我的指令」0.0.x 手机截图实测约 55–70px）。
+ * ② 默认 margin-bottom: 32px 叠加 body 的 20px padding-top，标题与内容之间约 50px。
+ *    客户端抽屉统一收成 header 12px + body 8px（约 20px），见下方 .el-drawer 规则。
  */
 @media (max-width: 768px) {
   .usage-drawer .el-drawer__header {
     position: relative;
-    margin-bottom: 0;
     padding-right: 40px;
     align-items: flex-start;
   }
@@ -191,23 +189,20 @@
     right: 12px;
     z-index: 1;
   }
-
-  /* 「我的指令」抽屉用默认 title 头部、无插槽，只收紧标题与页签之间的空白 */
-  .command-manager-drawer .el-drawer__header {
-    margin-bottom: 0;
-  }
 }
 
 /*
- * 环境变量抽屉用默认 title 头部。EP 默认 header margin-bottom 32px，
- * 再叠加 body 的 20px padding-top，标题和第一段内容之间会空出约 50px。
+ * 客户端 el-drawer（我的用量 / 我的指令 / 收件箱 / 环境变量 / 上下文 / 轮询记录 /
+ * 工作区与智能体底部抽屉）标题与正文的间隔。
+ * EP 默认 header margin-bottom 32px + body padding-top 20px ≈ 50px，统一收成约 20px。
+ * 文档导航抽屉（.dt-drawer）无标题、正文有自己的内边距，不套这套。
  */
-.env-vars-drawer .el-drawer__header {
-  margin-bottom: 0;
+.el-drawer:not(.dt-drawer) .el-drawer__header {
+  margin-bottom: 12px;
 }
 
-.env-vars-drawer .el-drawer__body {
-  padding-top: 4px;
+.el-drawer:not(.dt-drawer) .el-drawer__body {
+  padding-top: 8px;
 }
 
 /* 桌面端同样要防关闭按钮被挤出：插槽内容留出右侧 36px 给按钮 */

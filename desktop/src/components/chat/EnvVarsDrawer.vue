@@ -376,8 +376,8 @@ watch(() => props.modelValue, (open) => {
 .drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding-bottom: 8px;
+  gap: 20px;
+  padding-bottom: 16px;
 }
 
 .drawer-section {
@@ -411,7 +411,7 @@ watch(() => props.modelValue, (open) => {
 }
 
 .empty-state {
-  padding: 2px 0 0;
+  padding: 8px 0;
   text-align: center;
   color: var(--aw-ink-muted);
   font-size: 12px;
