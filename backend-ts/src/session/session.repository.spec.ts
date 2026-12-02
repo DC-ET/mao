@@ -169,6 +169,9 @@ describe('MessageRepository', () => {
     db.queryOne.mockResolvedValueOnce({ id: 2 });
     expect(await repo.hasOwnEarlierUserMessage(1, 3)).toBe(true);
     await repo.selectUserStarts(1, 10, 5);
+    await repo.selectUserStartsAfter(1, 10, 5);
+    expect(String(db.query.mock.calls.at(-1)?.[0])).toContain('id > ?');
+    expect(String(db.query.mock.calls.at(-1)?.[0])).toContain('ORDER BY id ASC');
     await repo.selectUserStarts(1, null, 5);
     await repo.selectRange(1, 1, 10);
     await repo.selectRange(1, 1, null);

@@ -14,10 +14,6 @@
         :executor-client-type="sideExecutorClientType"
         :current-device-id="currentDeviceId"
       />
-      <div v-if="sideHistoryAnchored" class="history-anchor-bar">
-        <span>正在查看较早的消息</span>
-        <button type="button" class="history-anchor-back" @click="backToLatestSide">回到最新</button>
-      </div>
       <!-- 创建会话中 loading -->
       <div v-if="!hasRealSession && sending && displayMessages.length === 0" class="side-chat-loading">
         <el-icon :size="32" class="is-loading"><Loading /></el-icon>
@@ -199,7 +195,7 @@ import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, finalizeCancelledSession } from '../../composables/chatSessionActions'
-import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessageLocate'
+import { LOCATE_FLASH_KEY, newestUserMessageId, useMessageLocate } from '../../composables/useMessageLocate'
 import { uploadImages } from '../../utils/imageUpload'
 import { uploadPendingFiles } from '../../utils/chatFileUpload'
 import { copyLocalPendingFiles } from '../../utils/chatLocalAttach'
@@ -451,20 +447,16 @@ function openShareDialog() {
   shareSessionId.value = String(realSessionId.value)
   shareVisible.value = true
 }
+let prefetchAfterLocate = () => {}
 const { flashId: locateFlashId } = useMessageLocate({
   sessionId: () => hasRealSession.value ? String(realSessionId.value) : null,
   container: messagesContainer,
   onLocate: () => pauseFollow(),
+  afterLocate: () => prefetchAfterLocate(),
 })
 provide(LOCATE_FLASH_KEY, locateFlashId)
-const sideHistoryAnchored = computed(() => hasRealSession.value && sessionStore.isHistoryAnchored(String(realSessionId.value)))
-async function backToLatestSide() {
-  if (!hasRealSession.value) return
-  sessionStore.setHistoryAnchored(String(realSessionId.value), false)
-  await fetchMessages()
-  // 「回到最新」是显式动作：重置上滑状态并定位到底部（与主会话 backToLatest 对齐）
-  resumeFollow()
-}
+const sideHasNewer = computed(() => hasRealSession.value && sessionStore.getMessageHasNewer(String(realSessionId.value)))
+const sideLoadingNewer = computed(() => hasRealSession.value && sessionStore.getMessageLoadingNewer(String(realSessionId.value)))
 
 // Stable cache key for placeholder tabs — tabId does not change when sideSessionId is assigned
 const placeholderCacheKey = computed(() => props.tabId)
@@ -888,15 +880,49 @@ async function loadOlderMessages(): Promise<boolean> {
   }
 }
 
+async function loadNewerMessages(): Promise<boolean> {
+  if (!hasRealSession.value || forkPreviewActive.value) return false
+  const sid = String(realSessionId.value)
+  const afterId = sessionStore.getMessageNextAfterId(sid)
+  if (sessionStore.getMessageLoadingNewer(sid) || !sessionStore.getMessageHasNewer(sid) || !afterId) return false
+  sessionStore.setLoadingNewerMessages(sid, true)
+  try {
+    const { data } = await api.get(`/sessions/${sid}/messages`, {
+      params: { roundLimit: 5, afterMessageId: afterId },
+    })
+    const raw: Array<Record<string, unknown>> = data?.messages || []
+    const { messages: newerMessages, allChanges } = mapMessagesWithFileChanges(raw)
+    sessionStore.appendMessages(sid, newerMessages)
+    const existingChanges = sessionStore.getFileChanges(sid)
+    sessionStore.setFileChanges(sid, [...existingChanges, ...allChanges])
+    const hasNewer = data?.hasNewer === true
+    const nextAfterId = !hasNewer
+      ? null
+      : data?.nextAfterMessageId != null
+        ? String(data.nextAfterMessageId)
+        : (newestUserMessageId(newerMessages) ?? afterId)
+    sessionStore.setMessageNewerState(sid, hasNewer, nextAfterId)
+    if (!hasNewer) sessionStore.setHistoryAnchored(sid, false)
+    return newerMessages.length > 0
+  } catch {
+    return false
+  } finally {
+    sessionStore.setLoadingNewerMessages(sid, false)
+  }
+}
+
 // --- 自动滚动：与主聊天共用 useChatScroll（同一套手势判定与定位时序） ---
 const {
-  scrollToBottom, resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow, handleMarkdownRendered,
+  scrollToBottom, resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow, prefetchNewer, handleMarkdownRendered,
   handleWheel, handleTouchStart, handleTouchMove, handlePointerDown, handleKeyDown, handleScroll,
   resetScrollBaseline, dispose: disposeScroll,
 } = useChatScroll(messagesContainer, {
   loadOlder: loadOlderMessages,
   canLoadOlder: () => sideMessageHasMore.value && !sideMessageLoadingOlder.value,
+  loadNewer: loadNewerMessages,
+  canLoadNewer: () => sideHasNewer.value && !sideLoadingNewer.value,
 })
+prefetchAfterLocate = prefetchNewer
 
 onMounted(async () => {
   const el = messagesContainer.value
@@ -1270,28 +1296,6 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
 </script>
 
 <style scoped>
-.history-anchor-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--aw-surface-hover, rgba(0, 0, 0, 0.04));
-  color: var(--aw-ink-muted-80, #555);
-  font-size: 13px;
-}
-.history-anchor-back {
-  border: 0;
-  background: transparent;
-  color: var(--aw-accent, #409eff);
-  cursor: pointer;
-  font: inherit;
-}
 .side-chat-panel {
   display: flex;
   flex-direction: column;

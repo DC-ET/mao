@@ -923,3 +923,64 @@ describe('断网切换会话后新鲜失败仍可见（round2 回归）', () => 
     expect(chat.olderLoadError.value).toEqual({ sessionId: 'B' })
   })
 })
+
+describe('loadNewerMessages', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    ws.connect.mockResolvedValue(undefined)
+  })
+
+  it('向后翻页把后续轮次接上，翻到末尾后解除历史锚定', async () => {
+    const store = useSessionStore()
+    store.setMessages('A', [
+      { id: '90', role: 'user', content: '命中', createdAt: '2026-11-01 10:00:00' },
+      { id: '91', role: 'assistant', content: '回复', createdAt: '2026-11-01 10:01:00' },
+    ])
+    store.setHistoryAnchored('A', true)
+    store.setMessageNewerState('A', true, '90')
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        messages: [
+          { id: 110, role: 'USER', content: '下一轮', createdAt: '2026-11-02 10:00:00' },
+          { id: 111, role: 'ASSISTANT', content: '后续回复', createdAt: '2026-11-02 10:01:00' },
+        ],
+        hasMore: false,
+        hasNewer: false,
+        nextAfterMessageId: null,
+      },
+    } as never)
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    await expect(chat.loadNewerMessages()).resolves.toBe(true)
+    expect(api.get).toHaveBeenCalledWith('/sessions/A/messages', {
+      params: { roundLimit: 5, afterMessageId: '90' },
+    })
+    expect(store.getMessages('A').map((message) => message.id)).toEqual(['90', '91', '110', '111'])
+    expect(store.isHistoryAnchored('A')).toBe(false)
+    expect(store.getMessageHasNewer('A')).toBe(false)
+  })
+
+  it('后面还有轮次时保持锚定并推进游标', async () => {
+    const store = useSessionStore()
+    store.setMessages('A', [
+      { id: '90', role: 'user', content: '命中', createdAt: '2026-11-01 10:00:00' },
+    ])
+    store.setHistoryAnchored('A', true)
+    store.setMessageNewerState('A', true, '90')
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        messages: [{ id: 110, role: 'USER', content: '下一轮', createdAt: '2026-11-02 10:00:00' }],
+        hasMore: false,
+        hasNewer: true,
+        nextAfterMessageId: 110,
+      },
+    } as never)
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    await chat.loadNewerMessages()
+    expect(store.isHistoryAnchored('A')).toBe(true)
+    expect(store.getMessageNextAfterId('A')).toBe('110')
+    expect(store.getMessages('A').map((message) => message.id)).toEqual(['90', '110'])
+  })
+})

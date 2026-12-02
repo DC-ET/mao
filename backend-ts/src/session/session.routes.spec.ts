@@ -545,7 +545,33 @@ describe('session and admin routes', () => {
     expect(JSON.parse(older.body).data.progressNotes).toBeUndefined();
     const around = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?aroundMessageId=5' });
     expect(JSON.parse(around.body).data.progressNotes).toBeUndefined();
+    const forward = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?afterMessageId=5' });
+    expect(JSON.parse(forward.body).data.progressNotes).toBeUndefined();
     expect(activityService.listProgressNotes).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('messages after-window returns the forward cursor', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValue({
+      messages: [{ id: 110, sessionId: 1, role: 'USER', content: '下一轮', createdAt: '2026-11-30 10:03:00' }],
+      hasMore: false,
+      nextBeforeMessageId: null,
+      hasNewer: true,
+      nextAfterMessageId: 110,
+    } as never);
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?afterMessageId=100' });
+    expect(res.statusCode).toBe(200);
+    const data = JSON.parse(res.body).data;
+    expect(data.hasNewer).toBe(true);
+    expect(data.nextAfterMessageId).toBe(110);
+    expect(data.messages.map((message: { id: number }) => message.id)).toEqual([110]);
+    expect(sessionService.getMessagesByRounds).toHaveBeenCalledWith(1, 5, null, {
+      aroundMessageId: null,
+      afterMessageId: 100,
+    });
+    const mixed = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?beforeMessageId=5&afterMessageId=9' });
+    expect(JSON.parse(mixed.body).code).toBe(2001);
     await fastify.close();
   });
 

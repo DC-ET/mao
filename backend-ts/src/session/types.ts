@@ -341,8 +341,13 @@ export interface MessagePage {
   messages: Message[];
   hasMore: boolean;
   nextBeforeMessageId: number | null;
-  /** 仅 aroundMessageId 定位窗口返回：命中轮之后是否还有更新的消息 */
+  /** around / after 窗口：当前位置之后是否还有更新的轮次 */
   hasNewer?: boolean;
+  /**
+   * 向后翻页游标：下一页用 afterMessageId=该值（严格晚于本页最后一条用户消息）。
+   * 没有更新的轮次时为 null。
+   */
+  nextAfterMessageId?: number | null;
 }
 
 export interface ContextAnchor {

@@ -146,6 +146,10 @@ export function createMessageRuntimeModule(ctx: {
   const sessionMessageHasMore = ref<Map<string, boolean>>(new Map())
   const sessionMessageLoadingOlder = ref<Map<string, boolean>>(new Map())
   const sessionMessageNextBeforeId = ref<Map<string, string | null>>(new Map())
+  /** 搜索定位窗口之后还有更新的轮次。游标是已加载窗口最后一条用户消息。 */
+  const sessionMessageHasNewer = ref<Map<string, boolean>>(new Map())
+  const sessionMessageLoadingNewer = ref<Map<string, boolean>>(new Map())
+  const sessionMessageNextAfterId = ref<Map<string, string | null>>(new Map())
   /** 搜索定位到历史窗口时为 true：这段时间不把实时流式消息接到窗口尾部。 */
   const historyAnchored = ref<Set<string>>(new Set())
   const historyAnchorEpoch = ref<Map<string, number>>(new Map())
@@ -303,6 +307,18 @@ export function createMessageRuntimeModule(ctx: {
     sessionMessageNextBeforeId.value.get(getActiveSessionId() ?? '') ?? null
   )
 
+  const activeMessageHasNewer = computed(() =>
+    sessionMessageHasNewer.value.get(getActiveSessionId() ?? '') ?? false
+  )
+
+  const activeMessageLoadingNewer = computed(() =>
+    sessionMessageLoadingNewer.value.get(getActiveSessionId() ?? '') ?? false
+  )
+
+  const activeMessageNextAfterId = computed(() =>
+    sessionMessageNextAfterId.value.get(getActiveSessionId() ?? '') ?? null
+  )
+
   // --- Message cache actions ---
 
   /** ensureStreamingAssistantMessage 生成的本地流式占位气泡 id（占位 key → 真实 sid 迁移时据此重新注册）。 */
@@ -430,14 +446,35 @@ export function createMessageRuntimeModule(ctx: {
     flushPendingNotices(sid)
   }
 
+  function appendMessages(sessionId: string, messages: ChatMessage[]) {
+    const sid = String(sessionId)
+    const existing = sessionMessages.value.get(sid) ?? []
+    const existingIds = new Set(existing.map(m => String(m.id)))
+    const newer = messages.filter(m => !existingIds.has(String(m.id)))
+    if (newer.length === 0) return
+    sessionMessages.value.set(sid, [...existing, ...newer])
+    pruneClaimedLiveProgressNotes(sid)
+    flushPendingNotices(sid)
+  }
+
   function setMessagePageState(sessionId: string, hasMore: boolean, nextBeforeId: string | null) {
     const sid = String(sessionId)
     sessionMessageHasMore.value.set(sid, hasMore)
     sessionMessageNextBeforeId.value.set(sid, nextBeforeId)
   }
 
+  function setMessageNewerState(sessionId: string, hasNewer: boolean, nextAfterId: string | null) {
+    const sid = String(sessionId)
+    sessionMessageHasNewer.value.set(sid, hasNewer)
+    sessionMessageNextAfterId.value.set(sid, nextAfterId)
+  }
+
   function setLoadingOlderMessages(sessionId: string, loading: boolean) {
     sessionMessageLoadingOlder.value.set(String(sessionId), loading)
+  }
+
+  function setLoadingNewerMessages(sessionId: string, loading: boolean) {
+    sessionMessageLoadingNewer.value.set(String(sessionId), loading)
   }
 
   function getMessageHasMore(sessionId: string): boolean {
@@ -452,11 +489,26 @@ export function createMessageRuntimeModule(ctx: {
     return sessionMessageNextBeforeId.value.get(String(sessionId)) ?? null
   }
 
+  function getMessageHasNewer(sessionId: string): boolean {
+    return sessionMessageHasNewer.value.get(String(sessionId)) ?? false
+  }
+
+  function getMessageLoadingNewer(sessionId: string): boolean {
+    return sessionMessageLoadingNewer.value.get(String(sessionId)) ?? false
+  }
+
+  function getMessageNextAfterId(sessionId: string): string | null {
+    return sessionMessageNextAfterId.value.get(String(sessionId)) ?? null
+  }
+
   function clearMessagePageState(sessionId: string) {
     const sid = String(sessionId)
     sessionMessageHasMore.value.delete(sid)
     sessionMessageLoadingOlder.value.delete(sid)
     sessionMessageNextBeforeId.value.delete(sid)
+    sessionMessageHasNewer.value.delete(sid)
+    sessionMessageLoadingNewer.value.delete(sid)
+    sessionMessageNextAfterId.value.delete(sid)
   }
 
   function isHistoryAnchored(sessionId: string): boolean {
@@ -1444,6 +1496,9 @@ export function createMessageRuntimeModule(ctx: {
     sessionMessageHasMore.value = new Map()
     sessionMessageLoadingOlder.value = new Map()
     sessionMessageNextBeforeId.value = new Map()
+    sessionMessageHasNewer.value = new Map()
+    sessionMessageLoadingNewer.value = new Map()
+    sessionMessageNextAfterId.value = new Map()
     historyAnchored.value = new Set()
     historyAnchorEpoch.value = new Map()
     sessionPhases.value = new Map()
@@ -1503,18 +1558,27 @@ export function createMessageRuntimeModule(ctx: {
     activeMessageHasMore,
     activeMessageLoadingOlder,
     activeMessageNextBeforeId,
+    activeMessageHasNewer,
+    activeMessageLoadingNewer,
+    activeMessageNextAfterId,
     // actions
     setMessages,
     applyFetchedMessages,
     prependMessages,
+    appendMessages,
     setMessagePageState,
+    setMessageNewerState,
     setHistoryAnchored,
     isHistoryAnchored,
     historyAnchorEpochOf,
     setLoadingOlderMessages,
+    setLoadingNewerMessages,
     getMessageHasMore,
     getMessageLoadingOlder,
     getMessageNextBeforeId,
+    getMessageHasNewer,
+    getMessageLoadingNewer,
+    getMessageNextAfterId,
     clearMessagePageState,
     addUserMessage,
     addAssistantMessage,

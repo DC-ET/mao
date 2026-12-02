@@ -27,6 +27,7 @@ import { loadDislikedIds } from './useMessageFeedback'
 import { collectLocalUnsyncedSkills } from '../utils/localSkills'
 import { collectAgentsMdContent } from '../utils/agentsMd'
 import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
+import { newestUserMessageId } from './useMessageLocate'
 import { normalizeMessageRole, type QuestionAnswer } from '../types/chat'
 
 export type {
@@ -324,6 +325,40 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       return false
     } finally {
       sessionStore.setLoadingOlderMessages(sid, false)
+    }
+  }
+
+  /** 搜索定位窗口之后的轮次。滚近底部时静默接上，直到没有更新的轮次。 */
+  async function loadNewerMessages() {
+    if (!sessionId.value) return false
+    const sid = sessionId.value
+    const afterId = sessionStore.getMessageNextAfterId(sid)
+    if (sessionStore.getMessageLoadingNewer(sid) || !sessionStore.getMessageHasNewer(sid) || !afterId) {
+      return false
+    }
+    sessionStore.setLoadingNewerMessages(sid, true)
+    try {
+      const { data } = await api.get(`/sessions/${sid}/messages`, {
+        params: { roundLimit: 5, afterMessageId: afterId },
+      })
+      const raw: Array<Record<string, unknown>> = data?.messages || []
+      const { messages: newerMessages, allChanges } = mapMessagesWithFileChanges(raw)
+      sessionStore.appendMessages(sid, newerMessages)
+      const existingChanges = sessionStore.getFileChanges(sid)
+      sessionStore.setFileChanges(sid, [...existingChanges, ...allChanges])
+      const hasNewer = data?.hasNewer === true
+      const nextAfterId = !hasNewer
+        ? null
+        : data?.nextAfterMessageId != null
+          ? String(data.nextAfterMessageId)
+          : (newestUserMessageId(newerMessages) ?? afterId)
+      sessionStore.setMessageNewerState(sid, hasNewer, nextAfterId)
+      if (!hasNewer) sessionStore.setHistoryAnchored(sid, false)
+      return newerMessages.length > 0
+    } catch {
+      return false
+    } finally {
+      sessionStore.setLoadingNewerMessages(sid, false)
     }
   }
 
@@ -1130,6 +1165,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     fetchMessages,
     retryHistoryLoad,
     loadOlderMessages,
+    loadNewerMessages,
     historyLoadError,
     olderLoadError,
     newSession,

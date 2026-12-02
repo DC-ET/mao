@@ -1358,12 +1358,20 @@ export class SessionService {
       maxMessageId?: number | null;
       excludeSourceSessionId?: number | null;
       aroundMessageId?: number | null;
+      /** 向后翻页：返回严格晚于该消息的后续轮次。不能与 before / around 同时用。 */
+      afterMessageId?: number | null;
       /** 管理端紧凑载荷：不拉附件图片 base64（见 MessageRepository.COMPACT_MESSAGE_COLUMNS）。 */
       compactMedia?: boolean;
     },
   ): Promise<MessagePage> {
+    if (options?.afterMessageId != null && (beforeMessageId != null || options.aroundMessageId != null)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'afterMessageId 不能与 beforeMessageId / aroundMessageId 同时使用');
+    }
     if (options?.aroundMessageId != null) {
       return this.loadMessagesAround(sessionId, roundLimit, options.aroundMessageId, options);
+    }
+    if (options?.afterMessageId != null) {
+      return this.loadMessagesAfter(sessionId, roundLimit, options.afterMessageId, options);
     }
     const limit = Math.max(1, Math.min(roundLimit, 50));
     const maxMessageId = options?.maxMessageId ?? null;
@@ -1465,11 +1473,13 @@ export class SessionService {
       });
       const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
       const earlier = await this.messageRepo.hasMessageBefore(sessionId, aroundMessageId);
+      const hasNewer = nextUserId != null;
       return {
         messages,
         hasMore: earlier,
         nextBeforeMessageId: messages.length === 0 ? aroundMessageId : messages[0].id ?? aroundMessageId,
-        hasNewer: nextUserId != null,
+        hasNewer,
+        nextAfterMessageId: hasNewer ? (newestUserMessageId(messages) ?? aroundMessageId) : null,
       };
     }
     const nextUserId = await this.messageRepo.selectNextUserMessageId(sessionId, roundStart);
@@ -1478,7 +1488,61 @@ export class SessionService {
       excludeSourceSessionId: options?.excludeSourceSessionId,
       compactMedia: options?.compactMedia,
     });
-    return { ...page, hasNewer: nextUserId != null };
+    const hasNewer = nextUserId != null;
+    return {
+      ...page,
+      hasNewer,
+      nextAfterMessageId: hasNewer ? (newestUserMessageId(page.messages) ?? aroundMessageId) : null,
+    };
+  }
+
+  /**
+   * 命中窗口之后的轮次。游标是已加载窗口最后一条用户消息：
+   * 本页从上一条更晚的用户消息起，到再往后 roundLimit 轮的下一条用户消息之前。
+   */
+  private async loadMessagesAfter(
+    sessionId: number,
+    roundLimit: number,
+    afterMessageId: number,
+    options?: { maxMessageId?: number | null; excludeSourceSessionId?: number | null; compactMedia?: boolean },
+  ): Promise<MessagePage> {
+    const cursor = await this.messageRepo.findById(afterMessageId);
+    if (cursor == null || cursor.sessionId !== sessionId) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID);
+    }
+    const limit = Math.max(1, Math.min(roundLimit, 50));
+    const maxMessageId = options?.maxMessageId ?? null;
+    const excludeSourceSessionId = options?.excludeSourceSessionId ?? null;
+    const compactMedia = options?.compactMedia === true;
+    const starts = excludeSourceSessionId == null
+      ? await this.messageRepo.selectUserStartsAfter(sessionId, afterMessageId, limit + 1, maxMessageId)
+      : await this.messageRepo.selectUserStartsAfter(sessionId, afterMessageId, limit + 1, maxMessageId, excludeSourceSessionId);
+    if (starts.length === 0) {
+      return { messages: [], hasMore: false, nextBeforeMessageId: null, hasNewer: false, nextAfterMessageId: null };
+    }
+    const hasNewer = starts.length > limit;
+    const pageStarts = hasNewer ? starts.slice(0, limit) : starts;
+    const startId = pageStarts[0].id!;
+    const upperId = hasNewer ? starts[limit].id! : null;
+    const raw = excludeSourceSessionId == null
+      ? (maxMessageId == null
+        ? await this.messageRepo.selectRange(sessionId, startId, upperId, undefined, undefined, compactMedia)
+        : await this.messageRepo.selectRange(sessionId, startId, upperId, maxMessageId, undefined, compactMedia))
+      : await this.messageRepo.selectRange(sessionId, startId, upperId, maxMessageId, excludeSourceSessionId, compactMedia);
+    const supplemented = await this.includeMissingToolResults(sessionId, raw, {
+      maxMessageId,
+      excludeSourceSessionId,
+      compactMedia,
+    });
+    const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
+    const lastUserId = pageStarts[pageStarts.length - 1].id!;
+    return {
+      messages,
+      hasMore: false,
+      nextBeforeMessageId: null,
+      hasNewer,
+      nextAfterMessageId: hasNewer ? (newestUserMessageId(messages) ?? lastUserId) : null,
+    };
   }
 
   async getFileChangesBySession(sessionId: number): Promise<Map<number, FileChange[]>> {
@@ -1922,6 +1986,16 @@ export class SessionService {
     }
     return null;
   }
+}
+
+/** 窗口里最晚的一条用户消息。向后翻页用它做排他游标，避免把补进来的更晚 TOOL 行当成边界。 */
+function newestUserMessageId(messages: Message[]): number | null {
+  let newest: number | null = null;
+  for (const message of messages) {
+    if (message.role !== 'USER' || message.id == null) continue;
+    if (newest == null || message.id > newest) newest = message.id;
+  }
+  return newest;
 }
 
 function groupFileChanges(changes: FileChange[]): Map<number, FileChange[]> {

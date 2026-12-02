@@ -586,7 +586,11 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const roundLimit = queryOptInt(request, 'roundLimit') ?? 5;
     const beforeMessageId = queryOptInt(request, 'beforeMessageId') ?? null;
     const aroundMessageId = queryOptInt(request, 'aroundMessageId') ?? null;
-    const page = await sessionService.getMessagesByRounds(id, roundLimit, beforeMessageId, { aroundMessageId });
+    const afterMessageId = queryOptInt(request, 'afterMessageId') ?? null;
+    if (afterMessageId != null && (beforeMessageId != null || aroundMessageId != null)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'afterMessageId 不能与 beforeMessageId / aroundMessageId 同时使用');
+    }
+    const page = await sessionService.getMessagesByRounds(id, roundLimit, beforeMessageId, { aroundMessageId, afterMessageId });
     // 用户隐藏工具（report_issue，2026-11-27 §6.3 #5）：剥掉 toolCalls 条目与 TOOL 行后再出 VO
     const visibleMessages = filterUserHiddenToolMessages(page.messages);
     const changesByMsg = await sessionService.getFileChangesByMessageIds(id, visibleMessages.map((m) => m.id!));
@@ -595,6 +599,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       hasMore: boolean;
       nextBeforeMessageId: number | null;
       hasNewer?: boolean;
+      nextAfterMessageId?: number | null;
       compactionEvents?: ReturnType<typeof toCompactionEventVO>[];
       progressNotes?: ReturnType<typeof toProgressNoteVO>[];
     } = {
@@ -602,10 +607,11 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       hasMore: page.hasMore,
       nextBeforeMessageId: page.nextBeforeMessageId,
     };
-    if (aroundMessageId != null) {
+    if (aroundMessageId != null || afterMessageId != null) {
       vo.hasNewer = page.hasNewer === true;
+      vo.nextAfterMessageId = page.nextAfterMessageId ?? null;
     }
-    if (beforeMessageId == null && aroundMessageId == null) {
+    if (beforeMessageId == null && aroundMessageId == null && afterMessageId == null) {
       vo.compactionEvents = (await deps.sessionCompactionEventService.listBySessionId(id)).map(toCompactionEventVO);
       // 执行进展播报历史（2026-11-30 §3.7）：与 compactionEvents 同款只随首屏下发
       // （分页翻更早轮次时不重复带）。仓库按 id 倒序取最近 N 条，这里反转成时间升序

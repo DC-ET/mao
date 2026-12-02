@@ -366,6 +366,7 @@ const {
   stopExecution,
   retryExecution,
   loadOlderMessages,
+  loadNewerMessages,
   retryHistoryLoad,
   historyLoadError,
   olderLoadError,
@@ -492,17 +493,29 @@ watch(pendingApprovals, () => syncToTaskView(), { deep: true })
 
 // Session restore — ChatPanel watches sessionStore.activeSessionId
 const messagesContainer = ref<HTMLElement>()
+const hasNewerMessages = computed(() => {
+  const sid = sessionId.value
+  return !!sid && sessionStore.getMessageHasNewer(sid)
+})
+const loadingNewerMessages = computed(() => {
+  const sid = sessionId.value
+  return !!sid && sessionStore.getMessageLoadingNewer(sid)
+})
+
 const {
-  userScrolledUp, scrollToBottom, pauseFollow, beginRestore, completeRestore, restoreAfterActivate, cancelRestoreAfterActivate,
+  userScrolledUp, scrollToBottom, pauseFollow, prefetchNewer, beginRestore, completeRestore, restoreAfterActivate, cancelRestoreAfterActivate,
   handleMarkdownRendered, handleWheel, handleTouchStart, handleTouchMove, handlePointerDown, handleKeyDown, handleScroll, cancelRestore, resetScrollBaseline, dispose: disposeScroll,
 } = useChatScroll(messagesContainer, {
   loadOlder: loadOlderMessages,
   canLoadOlder: () => sessionStore.activeMessageHasMore && !sessionStore.activeMessageLoadingOlder,
+  loadNewer: loadNewerMessages,
+  canLoadNewer: () => hasNewerMessages.value && !loadingNewerMessages.value,
 })
 const { flashId, flash } = useMessageLocate({
   sessionId: () => sessionId.value,
   container: messagesContainer,
   onLocate: pauseFollow,
+  afterLocate: prefetchNewer,
 })
 provide(LOCATE_FLASH_KEY, flashId)
 

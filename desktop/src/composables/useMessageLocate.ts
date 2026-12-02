@@ -12,7 +12,15 @@ export interface LocatedMessagePage {
   hasMore?: boolean;
   nextBeforeMessageId?: number | null;
   hasNewer?: boolean;
+  nextAfterMessageId?: number | null;
   compactionEvents?: Array<Record<string, unknown>>;
+}
+
+export function newestUserMessageId(messages: Array<{ id?: string; role?: string }>): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user' && messages[i].id) return String(messages[i].id);
+  }
+  return null;
 }
 
 /**
@@ -24,6 +32,8 @@ export function useMessageLocate(options: {
   container: Ref<HTMLElement | undefined | null>;
   /** 定位前回调：跳到某条历史消息属于「显式暂停跟随」，避免后续内容增长把视野拽回底部 */
   onLocate?: () => void;
+  /** 滚到命中消息之后：静默把视口下方的后续轮次补上 */
+  afterLocate?: () => void;
 }) {
   const route = useRoute();
   const router = useRouter();
@@ -41,6 +51,7 @@ export function useMessageLocate(options: {
     }, 2000);
     void nextTick(() => {
       scrollElementToMessage(options.container.value, messageId);
+      requestAnimationFrame(() => options.afterLocate?.());
     });
   }
 
@@ -68,7 +79,8 @@ export function useMessageLocate(options: {
       } as never);
       const page = (data ?? {}) as LocatedMessagePage;
       const { messages, allChanges } = mapMessagesWithFileChanges(page.messages ?? []);
-      sessionStore.setHistoryAnchored(current, page.hasNewer === true);
+      const hasNewer = page.hasNewer === true;
+      sessionStore.setHistoryAnchored(current, hasNewer);
       sessionStore.setMessages(current, messages);
       sessionStore.setFileChanges(current, allChanges);
       if (Array.isArray(page.compactionEvents)) {
@@ -78,6 +90,13 @@ export function useMessageLocate(options: {
         current,
         page.hasMore === true,
         page.nextBeforeMessageId != null ? String(page.nextBeforeMessageId) : null,
+      );
+      sessionStore.setMessageNewerState(
+        current,
+        hasNewer,
+        hasNewer
+          ? (page.nextAfterMessageId != null ? String(page.nextAfterMessageId) : newestUserMessageId(messages))
+          : null,
       );
       flash(messageId);
     } catch {

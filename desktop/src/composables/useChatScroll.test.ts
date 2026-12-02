@@ -633,3 +633,50 @@ describe('内容塌陷（折叠执行步骤）', () => {
     expect(s.userScrolledUp.value).toBe(true)
   })
 })
+
+describe('历史定位窗口向后翻页', () => {
+  function setupNewer(height: number, viewport: number) {
+    let top = 0
+    const el = {
+      get scrollHeight() { return height },
+      set scrollHeight(value: number) { height = value },
+      get clientHeight() { return viewport },
+      get scrollTop() { return top },
+      set scrollTop(value: number) { top = Math.max(0, Math.min(value, Math.max(0, height - viewport))) },
+    }
+    const loadNewer = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const scroll = useChatScroll(shallowRef(el as HTMLElement), {
+      loadOlder: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      canLoadOlder: () => false,
+      loadNewer,
+      canLoadNewer: () => true,
+    })
+    return { el, loadNewer, ...scroll }
+  }
+
+  it('滚到底部加载后续轮次，并且不恢复跟随', async () => {
+    const s = setupNewer(2000, 500)
+    s.loadNewer.mockImplementation(async () => false)
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.el.scrollTop = 1500
+    s.handleScroll()
+    await Promise.resolve()
+    expect(s.loadNewer).toHaveBeenCalledOnce()
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+
+  it('内容不满一屏时向下滚轮也会加载后续轮次', async () => {
+    const s = setupNewer(200, 500)
+    s.loadNewer.mockImplementation(async () => false)
+    s.handleWheel({ deltaY: 1 } as WheelEvent)
+    await Promise.resolve()
+    expect(s.loadNewer).toHaveBeenCalledOnce()
+  })
+
+  it('视口下方不足一屏时连续补页，达到上限后停止', async () => {
+    const s = setupNewer(200, 500)
+    s.prefetchNewer()
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    expect(s.loadNewer).toHaveBeenCalledTimes(5)
+  })
+})

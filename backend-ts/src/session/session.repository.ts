@@ -1089,6 +1089,25 @@ export class MessageRepository {
     return row != null;
   }
 
+  /**
+   * 轮次起点，严格晚于 afterId，按 id 升序。向后翻页用：多取 1 条判断后面是否还有轮次。
+   */
+  selectUserStartsAfter(
+    sessionId: number,
+    afterId: number,
+    limit: number,
+    maxMessageId?: number | null,
+    excludeSourceSessionId?: number | null,
+  ): Promise<Message[]> {
+    const cap = maxMessageId == null ? '' : ' AND id <= ?';
+    const capParams = maxMessageId == null ? [] : [maxMessageId];
+    const src = sourceExcludeSql(excludeSourceSessionId);
+    return this.db.query<Message>(
+      `SELECT * FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND role = 'USER' AND id > ?${cap}${src.sql} ORDER BY id ASC LIMIT ?`,
+      [sessionId, afterId, ...capParams, ...src.params, limit],
+    );
+  }
+
   selectUserStarts(
     sessionId: number,
     beforeId: number | null,

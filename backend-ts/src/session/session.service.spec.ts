@@ -86,6 +86,7 @@ function makeService(options: {
     selectNextUserMessageId: vi.fn(async () => null),
     hasMessageBefore: vi.fn(async () => false),
     selectUserStarts: vi.fn(async () => []),
+    selectUserStartsAfter: vi.fn(async () => []),
     selectRange: vi.fn(async () => []),
     selectFirstMatchingMessages: vi.fn(async () => []),
     listBySession: vi.fn(async () => []),
@@ -805,6 +806,7 @@ describe('SessionService message search', () => {
     expect(messageRepo.selectUserStarts).toHaveBeenCalledWith(11, 110, 6);
     expect(page.messages.map((m) => m.id)).toEqual([90, 100]);
     expect(page.hasNewer).toBe(true);
+    expect(page.nextAfterMessageId).toBe(90);
   });
 
   it('aroundLastRoundHasNoNewer', async () => {
@@ -819,6 +821,56 @@ describe('SessionService message search', () => {
     ]);
     const page = await service.getMessagesByRounds(11, 5, null, { aroundMessageId: 100 });
     expect(messageRepo.selectUserStarts).toHaveBeenCalledWith(11, null, 6);
+    expect(page.hasNewer).toBe(false);
+    expect(page.nextAfterMessageId).toBeNull();
+  });
+
+  it('afterMessageId loads the following rounds and keeps a forward cursor', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.findById).mockResolvedValue({ id: 100, sessionId: 11, role: 'ASSISTANT', content: '命中' });
+    vi.mocked(messageRepo.selectUserStartsAfter).mockResolvedValue([
+      { id: 110, sessionId: 11, role: 'USER' },
+      { id: 130, sessionId: 11, role: 'USER' },
+      { id: 150, sessionId: 11, role: 'USER' },
+    ]);
+    vi.mocked(messageRepo.selectRange).mockResolvedValue([
+      { id: 110, sessionId: 11, role: 'USER', content: '下一轮' },
+      { id: 120, sessionId: 11, role: 'ASSISTANT', content: '回复' },
+      { id: 130, sessionId: 11, role: 'USER', content: '再下一轮' },
+      { id: 140, sessionId: 11, role: 'ASSISTANT', content: '再回复' },
+    ]);
+    const page = await service.getMessagesByRounds(11, 2, null, { afterMessageId: 100 });
+    expect(messageRepo.selectUserStartsAfter).toHaveBeenCalledWith(11, 100, 3, null);
+    expect(messageRepo.selectRange).toHaveBeenCalledWith(11, 110, 150, undefined, undefined, false);
+    expect(page.messages.map((m) => m.id)).toEqual([110, 120, 130, 140]);
+    expect(page.hasNewer).toBe(true);
+    expect(page.nextAfterMessageId).toBe(130);
+    expect(page.hasMore).toBe(false);
+  });
+
+  it('afterMessageId at the tail reports no newer rounds', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.findById).mockResolvedValue({ id: 100, sessionId: 11, role: 'USER', content: '命中' });
+    vi.mocked(messageRepo.selectUserStartsAfter).mockResolvedValue([
+      { id: 110, sessionId: 11, role: 'USER' },
+    ]);
+    vi.mocked(messageRepo.selectRange).mockResolvedValue([
+      { id: 110, sessionId: 11, role: 'USER', content: '最后一轮' },
+      { id: 120, sessionId: 11, role: 'ASSISTANT', content: '结束' },
+    ]);
+    const page = await service.getMessagesByRounds(11, 5, null, { afterMessageId: 100 });
+    expect(messageRepo.selectRange).toHaveBeenCalledWith(11, 110, null, undefined, undefined, false);
+    expect(page.hasNewer).toBe(false);
+    expect(page.nextAfterMessageId).toBeNull();
+  });
+
+  it('afterMessageId rejects a foreign message and a mixed cursor', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.findById).mockResolvedValue({ id: 100, sessionId: 99, role: 'USER', content: 'x' });
+    await expect(service.getMessagesByRounds(11, 5, null, { afterMessageId: 100 })).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
+    expect(messageRepo.selectUserStartsAfter).not.toHaveBeenCalled();
+    await expect(service.getMessagesByRounds(11, 5, 10, { afterMessageId: 20 })).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
+    await expect(service.getMessagesByRounds(11, 5, null, { aroundMessageId: 5, afterMessageId: 20 })).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
   });
   it('aroundRejectsMessageFromAnotherSession', async () => {
     const { service, messageRepo } = makeService();
