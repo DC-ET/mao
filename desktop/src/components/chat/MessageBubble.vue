@@ -204,11 +204,6 @@
         <span class="llm-retry-spinner"></span>
         <span class="llm-retry-text">上游响应异常{{ llmRetry.statusCode ? `（HTTP ${llmRetry.statusCode}）` : '' }}，正在第 {{ llmRetry.attempt }}/{{ llmRetry.maxRetries }} 次重试，{{ llmRetry.delaySeconds }} 秒后继续…</span>
       </div>
-      <div v-if="showStreamIndicator" class="stream-indicator">
-        <span class="stream-dot"></span>
-        <span class="stream-dot"></span>
-        <span class="stream-dot"></span>
-      </div>
       <div v-if="displayText && showCopy && !isAssistantRunning && !isEditing" class="message-footer">
         <button v-if="canEdit" class="edit-btn" @click="$emit('edit')" title="编辑消息">
           <el-icon :size="12"><Edit /></el-icon>
@@ -519,14 +514,6 @@ const isAssistantRunning = computed(() => {
     || sessionStore.activeThinking
     || isActiveSessionPhase(sessionStore.activeSession?.phase)
 })
-
-const showStreamIndicator = computed(() =>
-  role.value === 'assistant' &&
-  props.isLast &&
-  (props.sessionId
-    ? sessionStore.isSessionStreaming(props.sessionId)
-    : sessionStore.activeStreaming)
-)
 
 /** 当前会话是否处于思考阶段（thinking_start ~ thinking_end），用于区分“正在流式”与“已流完”的思考段 */
 const sessionThinkingActive = computed(() =>
@@ -1736,34 +1723,6 @@ async function copyMessage() {
 .dislike-cancel-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.stream-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 0;
-}
-
-.stream-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--aw-ink-muted-48);
-  animation: stream-pulse 1.4s ease-in-out infinite;
-}
-
-.stream-dot:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.stream-dot:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes stream-pulse {
-  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
-  40% { opacity: 1; transform: scale(1); }
 }
 
 /* 执行进展播报实时节点（2026-11-30）：与 assistant 正文同款排版，不额外增加间距 */

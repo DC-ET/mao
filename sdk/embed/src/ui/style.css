@@ -573,7 +573,7 @@
 .mao-lightbox__close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .mao-lightbox__close svg { width: 18px; height: 18px; fill: currentColor; }
 
-/* 执行中 loading：对齐桌面端三点脉动（ChatPanel typing-dots / MessageBubble stream-dot） */
+/* 执行中 loading：对齐桌面端三点脉动（ChatPanel typing-dots） */
 .mao-typing {
   display: flex;
   align-items: center;

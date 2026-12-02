@@ -78,6 +78,7 @@ import {
 } from '../../utils/chatMessage'
 import { shouldPreserveLiveStreamOnFetch } from '../../utils/preserve-live-stream'
 import { normalizeMessageRole } from '../../types/chat'
+import { shouldShowRunIndicator } from './runIndicator'
 import type { QuestionAnswer } from '../../types/chat'
 import ChatRoundList from './ChatRoundList.vue'
 import QuestionPanel from './QuestionPanel.vue'
@@ -145,18 +146,12 @@ const phaseClass = computed(() => {
   }
 })
 
-const showTypingIndicator = computed(() => {
-  if (!sending.value) return false
-  if (sessionStore.isSessionStreaming(sid.value)) return false
-  const msgs = displayMessages.value
-  const lastMsg = msgs[msgs.length - 1]
-  if (!lastMsg) return true
-  if (normalizeMessageRole(lastMsg.role ?? '') !== 'assistant') return true
-  const hasRunningTool = lastMsg.toolCalls?.some(
-    tc => tc.status === 'pending' || tc.status === 'running'
-  ) ?? false
-  return !hasRunningTool
-})
+/** 执行中的唯一点：流式输出和工具间隙都画在列表底部。 */
+const showTypingIndicator = computed(() => shouldShowRunIndicator({
+  running: sending.value,
+  streaming: sessionStore.isSessionStreaming(sid.value),
+  messages: displayMessages.value,
+}))
 
 /** 底部重试提示：仅当消息区无 assistant 消息承载重试条时显示（如子代理首轮重试） */
 const typingRetry = computed(() => {
