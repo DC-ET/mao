@@ -27,6 +27,30 @@ test('hold/release 幂等：重复置/释只动一次计数（方案 §9.2）', 
   assert.equal(consumers(), 0);
 });
 
+test('onHold 边沿：仅 0→1 触发（观看恢复重采），重复 hold 不重复触发', () => {
+  let consumers = 0;
+  const holds = [];
+  const slot = createWatchSlot({
+    addConsumer: () => { consumers += 1; },
+    removeConsumer: () => { consumers -= 1; },
+    onHold: (reason) => holds.push(reason),
+  });
+  assert.equal(slot.hold('resume'), true);
+  assert.deepEqual(holds, ['resume']);
+  assert.equal(slot.hold('hub_watch'), false, '已持有：不重复触发');
+  assert.deepEqual(holds, ['resume']);
+  slot.release('suspend');
+  slot.hold('resume');
+  assert.deepEqual(holds, ['resume', 'resume'], '释放后再次恢复：重新触发');
+  assert.equal(consumers, 1, 'consumer 计数与 hold/release 一致');
+});
+
+test('onHold 可选：不传的旧调用方照常 hold（不影响既有轻量用例）', () => {
+  const slot = createWatchSlot({ addConsumer: () => {}, removeConsumer: () => {} });
+  assert.equal(slot.hold('resume'), true);
+  assert.equal(slot.release('suspend'), true);
+});
+
 test('双源驱动同一槽：suspend 帧（CLOUD）与 /watch（LOCAL）交替置/释保持账目一致', () => {
   const { slot, consumers } = rig();
   // CLOUD resume

@@ -11,8 +11,11 @@
  * @param {() => void} deps.addConsumer  consumers += 1 并重算采集开关
  * @param {() => void} deps.removeConsumer  consumers -= 1 并重算采集开关
  * @param {((...parts: unknown[]) => void)=} deps.log  host.log（挂起史观测口径，方案 §6.2.4）
+ * @param {((reason: string) => void)=} deps.onHold  观看恢复边沿（0→1）回调：录制槽常驻时
+ *   screencast 不会因 consumers 变化而重启，CDP 又只在画面变化时出帧——静态页面会让新观众
+ *   永远停在「直播已连接，等待画面…」。host 在此强制重采一帧（2026-12-03 会话 3661）。
  */
-export function createWatchSlot({ addConsumer, removeConsumer, log }) {
+export function createWatchSlot({ addConsumer, removeConsumer, log, onHold }) {
   let held = false;
   return {
     get held() { return held; },
@@ -22,6 +25,7 @@ export function createWatchSlot({ addConsumer, removeConsumer, log }) {
       held = true;
       log?.(`watch slot hold (${reason})`);
       addConsumer();
+      onHold?.(reason);
       return true;
     },
     /** 释放观看槽（零观看挂起）：未持有时 no-op。录制槽独立计数，释放不影响录制续采。 */

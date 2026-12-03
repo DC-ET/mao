@@ -449,18 +449,59 @@ function syncAllScreencasts() {
  */
 let qualityParams = resolveQualityParams({ level: 0 });
 
-function syncScreencast(cliSession, entry, targetId) {
+/** startScreencast 参数（质量档位统一出口：syncScreencast / applyQuality / 观看恢复重采共用）。 */
+function castArgs() {
+  return {
+    format: 'jpeg',
+    quality: qualityParams.jpegQuality,
+    maxWidth: qualityParams.maxWidth,
+    maxHeight: qualityParams.maxHeight,
+  };
+}
+
+/**
+ * @param {boolean=} forceRestart 采集已在跑时是否 stop+start 强制重采一帧（观看恢复边沿用）。
+ * @returns {boolean} 是否真的执行了强制重采。
+ */
+function syncScreencast(cliSession, entry, targetId, forceRestart = false) {
   const page = entry.pages.get(targetId);
-  if (!page) return;
+  if (!page) return false;
   const want = consumers > 0 && focus.current() === focusKey(cliSession, targetId);
   if (want && !page.castOn) {
     page.castOn = true;
-    cdpCall(entry, 'Page.startScreencast',
-      { format: 'jpeg', quality: qualityParams.jpegQuality, maxWidth: qualityParams.maxWidth, maxHeight: qualityParams.maxHeight }, page.sessionId);
+    cdpCall(entry, 'Page.startScreencast', castArgs(), page.sessionId);
   } else if (!want && page.castOn) {
     page.castOn = false;
     cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
+  } else if (want && page.castOn && forceRestart) {
+    // CDP 只在画面变化时出帧，静态页在采集常开时永远没有新帧；stop+start 让 Chrome
+    // 立刻按当前画面产出一帧（与 applyQuality 换档同一手法）。lastSent 清零保证这一帧
+    // 不被帧节流吃掉——它是观看恢复后的第一帧，必须送达。
+    page.lastSent = 0;
+    cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
+    cdpCall(entry, 'Page.startScreencast', castArgs(), page.sessionId);
+    return true;
   }
+  return false;
+}
+
+/**
+ * 观看恢复边沿强制重采（2026-12-03 会话 3661）：CLOUD 录制槽常驻使 consumers 恒 ≥ 1，
+ * screencast 不会因观看者加入而重启；此时若页面静止（Agent 在等 LLM / 跑命令），新观众
+ * 只能看到「直播已连接，等待画面…」。对焦点页做一次 stop+start，立即补当前画面。
+ */
+function restartFocusedScreencast(reason) {
+  const target = focus.current();
+  if (target == null) return;
+  let restarted = 0;
+  for (const [cliSession, entry] of browsers) {
+    if (!entry.alive) continue;
+    for (const targetId of entry.pages.keys()) {
+      if (focusKey(cliSession, targetId) !== target) continue;
+      if (syncScreencast(cliSession, entry, targetId, true)) restarted += 1;
+    }
+  }
+  if (restarted > 0) log(`screencast restart (${reason}) x${restarted}`);
 }
 
 /**
@@ -482,8 +523,7 @@ function applyQuality(data) {
       const page = entry.pages.get(targetId);
       if (!page?.castOn) continue;
       cdpCall(entry, 'Page.stopScreencast', {}, page.sessionId);
-      cdpCall(entry, 'Page.startScreencast',
-        { format: 'jpeg', quality: params.jpegQuality, maxWidth: params.maxWidth, maxHeight: params.maxHeight }, page.sessionId);
+      cdpCall(entry, 'Page.startScreencast', castArgs(), page.sessionId);
     }
   }
 }
@@ -531,7 +571,14 @@ if (recorder) {
 // 回执 watchGate 协商——旧后端（无字段）恒持有观看槽（今天行为）；LOCAL：POST /watch（hub
 // 聚合 Tab OR PiP 观看态，迟滞 8s 在 hub）。置/释走同一对 addConsumer/removeConsumer；
 // 录制槽独立计数，观看槽释放不影响录制续采。
-const watchSlot = createWatchSlot({ addConsumer, removeConsumer, log });
+const watchSlot = createWatchSlot({
+  addConsumer,
+  removeConsumer,
+  log,
+  // 观看恢复边沿（0→1）：录制槽常驻让 screencast 一直是开的，CDP 静态页不出帧——
+  // 强制重采一帧，避免新观众永久停在「直播已连接，等待画面…」（2026-12-03 会话 3661）
+  onHold: (reason) => restartFocusedScreencast(reason),
+});
 // SSE 槽桥（方案 §4.4 / 评审 P1-2）：默认自动持槽（旧 hub 恒采兼容），首个 /watch 请求
 // 证明 hub 已升级后释放并停止自动持有，采集由观看槽独占驱动
 const sseConsumerBridge = createSseConsumerBridge({ addConsumer, removeConsumer });
