@@ -62,7 +62,7 @@ describe('对话区自动滚动共用 useChatScroll', () => {
     const body = fnBody(useChatScroll, 'function resumeFollow()')
     expect(body).toContain('userScrolledUp.value = false')
     expect(body).toContain('scrollToBottom()')
-    expect(useChatScroll).toContain('resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow: stopFollowing, scrollToMessage')
+    expect(useChatScroll).toContain('resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow: stopFollowing, prefetchNewer: () => requestNewer(true), scrollToMessage')
   })
 
   it('切回 Tab 按离开前状态恢复：跟随则贴底，上滑则写回原位置', () => {
