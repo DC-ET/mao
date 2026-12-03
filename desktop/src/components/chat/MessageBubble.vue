@@ -322,7 +322,7 @@ import {
   type MessageSegment,
   type ToolCall
 } from '../../composables/useChat'
-import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, hasTextAtOrAfterRound, insertProgressNoteAtRound } from '../../utils/chatMessage'
+import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
@@ -524,20 +524,19 @@ const sessionThinkingActive = computed(() =>
 
 /**
  * 实时播报节点（2026-11-30 §3.5.2）：当前会话 id 最大且未被历史通道认领的一条。
- * 让位规则：触发轮及更晚轮次出现正文才隐藏；气泡累计的早期正文不能误杀后续静默轮播报。
+ * 不因同轮已出现正文而隐藏：隐藏后历史锚点尚未加载时没有任何节点接管，播报会
+ * 当场闪没、直到刷新才由 REST 历史补回。insertProgressNoteAtRound 会把它排到
+ * 同轮正文/工具之后，最终回复不会被打断。
  * anchorMsgId 已加载时 store 侧就已过滤（执行中刷新后由历史节点接管）。
  * 挂载门槛：必须是 WS origin、尚未被 REST 历史接管、且固定绑定当前消息气泡的实时播报。
  * 不能仅凭「正在执行」或「最后一条消息」放行，否则旧播报会被新执行气泡接管并垫底。
- * renderSegments 再按 round 把这条播报插回触发轮，避免后轮思考/工具跑到它上面。
  */
 const liveProgressNote = computed(() => {
   if (role.value !== 'assistant') return null
   // 无 sessionId 时不回落全局：那可能拿到别的会话（边路 / 子代理面板）的播报
   if (!props.sessionId) return null
   if (!sessionStore.isProgressNoteLive(props.sessionId)) return null
-  const note = sessionStore.getLiveProgressNote(props.sessionId, props.message.id)
-  if (!note || hasTextAtOrAfterRound(props.message, note.round)) return null
-  return note
+  return sessionStore.getLiveProgressNote(props.sessionId, props.message.id)
 })
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */

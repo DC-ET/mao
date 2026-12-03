@@ -284,25 +284,25 @@ export function createMessageRuntimeModule(ctx: {
     const { messages, droppedIds } = withoutCoveredLiveSnapshots(list, liveId)
     if (droppedIds.length === 0) return
     sessionMessages.value.set(sid, messages)
-    restoreLiveNotesForDroppedAnchors(sid, droppedIds)
+    restoreLiveNotesForDroppedAnchors(sid, droppedIds, liveId)
   }
 
-  function restoreLiveNotesForDroppedAnchors(sessionId: string, droppedIds: string[]) {
+  function restoreLiveNotesForDroppedAnchors(sessionId: string, droppedIds: string[], hostFallback?: string) {
     if (droppedIds.length === 0) return
     const sid = String(sessionId)
     const notes = sessionProgressNotes.value.get(sid)
-    const wsKeys = sessionWsProgressNoteKeys.value.get(sid)
-    if (notes == null || wsKeys == null || wsKeys.size === 0) return
+    if (notes == null || notes.size === 0) return
     const dropped = new Set(droppedIds)
     const liveKeys = new Set(sessionLiveProgressNoteKeys.value.get(sid) ?? [])
     const hosts = new Map(sessionProgressNoteHostIds.value.get(sid) ?? [])
-    const hostFallback = sessionExecutionHostId.get(sid)
+    const fallback = hostFallback ?? sessionExecutionHostId.get(sid)
     let changed = false
-    for (const key of wsKeys) {
-      const note = notes.get(key)
-      if (note?.anchorMsgId == null || !dropped.has(String(note.anchorMsgId))) continue
+    for (const [key, note] of notes) {
+      if (note.anchorMsgId == null || !dropped.has(String(note.anchorMsgId))) continue
       if (liveKeys.has(key)) continue
-      const hostId = hosts.get(key) ?? hostFallback
+      // 快照刚被删掉，锚点不可能再被历史接管；不管这条播报来自 WS 还是 REST 快照，
+      // 都要由当前流式气泡接管，否则它会跟着锚点一起从界面上消失。
+      const hostId = hosts.get(key) ?? fallback
       if (hostId == null) continue
       liveKeys.add(key)
       hosts.set(key, hostId)
@@ -514,7 +514,7 @@ export function createMessageRuntimeModule(ctx: {
       : { messages: merged, droppedIds: [] as string[] }
     const nextMessages = reconciled.messages
     sessionMessages.value.set(sid, nextMessages.length > 0 ? nextMessages : messages)
-    restoreLiveNotesForDroppedAnchors(sid, reconciled.droppedIds)
+    restoreLiveNotesForDroppedAnchors(sid, reconciled.droppedIds, prevStreamingId ?? undefined)
     pruneClaimedLiveProgressNotes(sid)
     if (prevStreamingId && tail.some(m => String(m.id) === prevStreamingId)) {
       streamingAssistantMessageIds.set(sid, prevStreamingId)

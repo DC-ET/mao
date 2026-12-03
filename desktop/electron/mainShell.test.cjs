@@ -401,11 +401,14 @@ test('托盘菜单列出最近会话，未读完成数显示在图标旁', async
   await h.invoke('desktop-tray-menu', {
     unreadCount: 2,
     sessions: [
-      { id: '9', title: '部署 App 登录接口' },
+      { id: '9', title: '部署 App 登录接口', unread: true },
+      { id: '8', title: '已经看过的会话' },
       { id: '', title: '空 id 丢掉' },
     ],
   })
-  assert.equal(h.tray().title, ' 2')
+  assert.equal(h.tray().title, '2')
+  assert.equal(h.tray().menuTemplate[0].label, '未读')
+  assert.equal(h.tray().menuTemplate[0].enabled, false)
   const item = h.tray().menuTemplate.find((i) => i.label === '部署 App 登录接口')
   assert.ok(item)
   assert.equal(h.tray().menuTemplate.some((i) => i.label === '空 id 丢掉'), false)

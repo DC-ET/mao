@@ -12,6 +12,7 @@
 
 const { Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
+const { contentRight, cropColumns } = require('./trayCountImage.cjs')
 
 const RUN_FRAME_COUNT = 8
 // 一整圈约 1.4 秒，是最初 140ms 帧间隔的 0.8 倍速。
@@ -46,7 +47,7 @@ function resolveTrayIcon(platform) {
  *   isWindowVisible: () => boolean,
  *   onShowHide: () => void,
  *   onNewTask: () => void,
- *   onOpenSession: (sessionId: string) => void,
+ *   onOpenSession: (session: { id: string, title: string, parentSessionId: string }) => void,
  *   onQuit: () => void,
  * }} handlers
  */
@@ -57,9 +58,13 @@ function createTray(handlers) {
   let timer = null
   let frameIndex = 0
   let animating = false
-  /** @type {{ id: string, title: string }[]} */
+  /** @type {{ id: string, title: string, unread: boolean, parentSessionId: string }[]} */
   let recentSessions = []
   let unreadCount = 0
+  /** 未读数显示时，空闲图标裁掉右侧空白，数字交给菜单栏文字。 */
+  let showingTight = false
+  /** @type {Electron.NativeImage | null | undefined} */
+  let tightIdle
   tray.setToolTip('Mao')
 
   function setActive(active) {
@@ -74,6 +79,8 @@ function createTray(handlers) {
         tray.setImage(frames[frameIndex])
       }, RUN_FRAME_MS)
       if (typeof timer.unref === 'function') timer.unref()
+      showingTight = false
+      applyUnreadPresentation()
       return
     }
     if (!animating) return
@@ -81,11 +88,69 @@ function createTray(handlers) {
     clearInterval(timer)
     timer = null
     tray.setImage(idle)
+    showingTight = false
+    applyUnreadPresentation()
   }
 
-  function applyUnreadTitle() {
+  function tightIcon() {
+    if (tightIdle !== undefined) return tightIdle
+    tightIdle = null
+    if (typeof idle.toBitmap !== 'function' || typeof idle.getSize !== 'function') return null
+    if (typeof nativeImage.createFromBitmap !== 'function') return null
+    const factors = typeof idle.getScaleFactors === 'function' ? idle.getScaleFactors() : [1]
+    const scales = factors.length > 0 ? factors : [1]
+    const base = scales.includes(1) ? 1 : scales[0]
+    const baseSize = idle.getSize(base)
+    const baseW = Math.round(baseSize.width * base)
+    const baseH = Math.round(baseSize.height * base)
+    const baseBitmap = idle.toBitmap({ scaleFactor: base })
+    if (!baseBitmap || baseBitmap.length < baseW * baseH * 4) return null
+    const right = contentRight(baseBitmap, baseW, baseH)
+    if (right < 0) return null
+    const dipWidth = Math.ceil((right + 1) / base)
+    if (dipWidth >= baseSize.width) return null
+    let result = null
+    for (const scale of scales) {
+      const size = idle.getSize(scale)
+      const pixelW = Math.round(size.width * scale)
+      const pixelH = Math.round(size.height * scale)
+      const src = scale === base ? baseBitmap : idle.toBitmap({ scaleFactor: scale })
+      const newW = Math.round(dipWidth * scale)
+      const cropped = cropColumns(src, pixelW, pixelH, newW)
+      if (!cropped) return null
+      if (!result) {
+        result = nativeImage.createFromBitmap(cropped, { width: newW, height: pixelH, scaleFactor: scale })
+      } else if (typeof result.addRepresentation === 'function') {
+        result.addRepresentation({ scaleFactor: scale, width: newW, height: pixelH, buffer: cropped })
+      }
+    }
+    if (result && typeof idle.isTemplateImage === 'function' && idle.isTemplateImage()) {
+      result.setTemplateImage(true)
+    }
+    tightIdle = result
+    return result
+  }
+
+  /**
+   * 未读数用菜单栏自己的文字，和系统状态栏图标的标题同一套字号、基线、间距。
+   * 空闲图标先裁掉羽毛右侧的空白，避免这段空白再叠上系统间距。
+   */
+  function applyUnreadPresentation() {
     if (process.platform !== 'darwin' || typeof tray.setTitle !== 'function') return
-    tray.setTitle(unreadCount > 0 ? ` ${unreadCount}` : '')
+    tray.setTitle(unreadCount > 0 ? String(unreadCount) : '')
+    if (animating) return
+    if (unreadCount > 0) {
+      const image = tightIcon()
+      if (image && !showingTight) {
+        tray.setImage(image)
+        showingTight = true
+      }
+      return
+    }
+    if (showingTight) {
+      tray.setImage(idle)
+      showingTight = false
+    }
   }
 
   function setMenuState(state) {
@@ -94,21 +159,36 @@ function createTray(handlers) {
       .map((item) => ({
         id: item && item.id != null ? String(item.id) : '',
         title: String(item?.title || '未命名会话').replace(/\s+/g, ' ').trim() || '未命名会话',
+        unread: item?.unread === true,
+        parentSessionId: item?.parentSessionId != null ? String(item.parentSessionId) : '',
       }))
       .filter((item) => item.id)
-      .slice(0, 10)
+      .slice(0, 20)
     const count = Math.floor(Number(state?.unreadCount) || 0)
     unreadCount = count > 0 ? count : 0
-    applyUnreadTitle()
+    applyUnreadPresentation()
     refresh()
+  }
+
+  function sessionLabel(session) {
+    return session.title.length > 48 ? `${session.title.slice(0, 47)}…` : session.title
   }
 
   function refresh() {
     const visible = handlers.isWindowVisible()
-    const sessionItems = recentSessions.map((session) => ({
-      label: session.title.length > 48 ? `${session.title.slice(0, 47)}…` : session.title,
-      click: () => handlers.onOpenSession(session.id),
+    const unreadItems = recentSessions.filter((session) => session.unread).map((session) => ({
+      label: sessionLabel(session),
+      click: () => handlers.onOpenSession(session),
     }))
+    const recentItems = recentSessions.filter((session) => !session.unread).map((session) => ({
+      label: sessionLabel(session),
+      click: () => handlers.onOpenSession(session),
+    }))
+    const sessionItems = [
+      ...(unreadItems.length > 0 ? [{ label: '未读', enabled: false }, ...unreadItems] : []),
+      ...(unreadItems.length > 0 && recentItems.length > 0 ? [{ type: 'separator' }] : []),
+      ...recentItems,
+    ]
     const template = [
       ...sessionItems,
       ...(sessionItems.length > 0 ? [{ type: 'separator' }] : []),
@@ -130,7 +210,7 @@ function createTray(handlers) {
   })
 
   refresh()
-  applyUnreadTitle()
+  applyUnreadPresentation()
   return { tray, refresh, setActive, setMenuState }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anySessionRunning, completedUnreadCount, recentTraySessions } from './useTrayActivity'
+import { anySessionRunning, completedUnreadCount, recentTraySessions, trayMenuSessions } from './useTrayActivity'
 
 describe('anySessionRunning', () => {
   const empty = {
@@ -53,6 +53,28 @@ describe('completedUnreadCount', () => {
       sideTaskCache: [['1', [{ id: 9, phase: 'COMPLETED', unread: true }]]],
       activeSessionId: '2',
     })).toBe(2)
+  })
+})
+
+describe('trayMenuSessions', () => {
+  it('未读完成的主会话和边路排在最近会话前面，正在看的不算', () => {
+    expect(trayMenuSessions({
+      sessionEntities: [
+        ['1', { id: '1', title: '已读', updatedAt: '2026-12-03T00:00:00Z', phase: 'COMPLETED', unread: false }],
+        ['2', { id: '2', title: '未读主会话', updatedAt: '2026-12-02T00:00:00Z', phase: 'COMPLETED', unread: true }],
+        ['3', { id: '3', title: '正在看', updatedAt: '2026-12-04T00:00:00Z', phase: 'COMPLETED', unread: true }],
+      ],
+      sideTaskCache: [[
+        '1',
+        [{ id: '9', title: '未读边路', updatedAt: '2026-12-01T00:00:00Z', phase: 'COMPLETED', unread: true }],
+      ]],
+      activeSessionId: '3',
+    })).toEqual([
+      { id: '2', title: '未读主会话', unread: true },
+      { id: '9', title: '未读边路', unread: true, parentSessionId: '1' },
+      { id: '3', title: '正在看', unread: false },
+      { id: '1', title: '已读', unread: false },
+    ])
   })
 })
 

@@ -259,18 +259,6 @@ export function insertProgressNoteAtRound<T extends object>(
   return result
 }
 
-/** 实时气泡会累计多轮正文；只有触发轮及更晚轮次出现正文时才让播报让位。 */
-export function hasTextAtOrAfterRound(message: ChatMessage, round: number): boolean {
-  const segments = message.segments ?? []
-  if (segments.length === 0) return Boolean(message.content?.trim())
-  const value = Number(round)
-  return segments.some(seg =>
-    seg.type === 'text'
-    && Boolean(seg.content.trim())
-    && (!Number.isFinite(value) || seg.round == null || seg.round >= value),
-  )
-}
-
 const COMPLETED_TOOL_STATUSES = new Set<ToolCall['status']>(['success', 'error'])
 
 /**

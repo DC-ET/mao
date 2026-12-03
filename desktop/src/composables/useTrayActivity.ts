@@ -58,6 +58,17 @@ export function completedUnreadCount(state: {
   return ids.size
 }
 
+export interface TrayMenuSession {
+  id: string
+  title: string
+  unread: boolean
+  parentSessionId?: string
+}
+
+function sessionTitle(title?: string): string {
+  return (title || '').replace(/\s+/g, ' ').trim() || '未命名会话'
+}
+
 /** 菜单里的最近主会话，按更新时间从新到旧，最多 10 条。 */
 export function recentTraySessions(
   sessionEntities: Iterable<[string, Phased]>,
@@ -69,11 +80,64 @@ export function recentTraySessions(
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') continue
     const sid = String(session.id ?? id)
     if (!sid) continue
-    const title = (session.title || '').replace(/\s+/g, ' ').trim() || '未命名会话'
-    list.push({ id: sid, title, updatedAt: session.updatedAt || '' })
+    list.push({ id: sid, title: sessionTitle(session.title), updatedAt: session.updatedAt || '' })
   }
   list.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
   return list.slice(0, limit).map(({ id, title }) => ({ id, title }))
+}
+
+/**
+ * 托盘菜单：先放构成未读数的会话（含边路任务），再放其余最近主会话。
+ * 未读项和羽毛旁的数字用同一套口径，点开才能对上「这 3 个是谁」。
+ */
+export function trayMenuSessions(state: {
+  sessionEntities: Iterable<[string, Phased]>
+  sideTaskCache: Iterable<[string, Phased[]]>
+  activeSessionId?: string | null
+}, limit = RECENT_SESSION_LIMIT): TrayMenuSession[] {
+  const activeId = state.activeSessionId ? String(state.activeSessionId) : null
+  const unread: Array<TrayMenuSession & { updatedAt: string }> = []
+  const seen = new Set<string>()
+  const pushUnread = (item: Phased, parentSessionId?: string) => {
+    if (!isCompletedUnread(item, activeId)) return
+    const id = String(item.id)
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    unread.push({
+      id,
+      title: sessionTitle(item.title),
+      unread: true,
+      ...(parentSessionId ? { parentSessionId: String(parentSessionId) } : {}),
+      updatedAt: item.updatedAt || '',
+    })
+  }
+  for (const [id, session] of state.sessionEntities) {
+    pushUnread({ ...session, id: session.id ?? id })
+  }
+  for (const [parentId, list] of state.sideTaskCache) {
+    for (const item of list) pushUnread(item, String(parentId))
+  }
+  unread.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+
+  const recent: Array<TrayMenuSession & { updatedAt: string }> = []
+  for (const [id, session] of state.sessionEntities) {
+    if (session.status === 'ARCHIVED') continue
+    if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') continue
+    const sid = String(session.id ?? id)
+    if (!sid || seen.has(sid)) continue
+    recent.push({
+      id: sid,
+      title: sessionTitle(session.title),
+      unread: false,
+      updatedAt: session.updatedAt || '',
+    })
+  }
+  recent.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+  const dropTime = ({ updatedAt: _updatedAt, ...item }: TrayMenuSession & { updatedAt: string }) => item
+  return [
+    ...unread.slice(0, limit).map(dropTime),
+    ...recent.slice(0, limit).map(dropTime),
+  ]
 }
 
 let started = false
@@ -97,7 +161,11 @@ export function setupTrayActivity(): void {
         sideTaskCache: store.sideTaskCache,
         activeSessionId: store.activeSessionId,
       }),
-      sessions: recentTraySessions(store.sessionEntities),
+      sessions: trayMenuSessions({
+        sessionEntities: store.sessionEntities,
+        sideTaskCache: store.sideTaskCache,
+        activeSessionId: store.activeSessionId,
+      }),
     }),
     (state) => {
       void api.desktopTrayActivity(state.active)

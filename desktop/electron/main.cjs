@@ -1139,7 +1139,7 @@ function initTray() {
       }
       sendToRenderer('tray-new-task', {})
     },
-    onOpenSession: (sessionId) => {
+    onOpenSession: (session) => {
       const win = mainWindow
       if (!win || win.isDestroyed()) {
         createWindow()
@@ -1148,7 +1148,12 @@ function initTray() {
         win.show()
         win.focus()
       }
-      sendToRenderer('tray-open-session', { sessionId })
+      const sessionId = session && typeof session === 'object' ? session.id : session
+      sendToRenderer('tray-open-session', {
+        sessionId,
+        parentSessionId: session && typeof session === 'object' ? (session.parentSessionId || null) : null,
+        title: session && typeof session === 'object' ? (session.title || '') : '',
+      })
       appTray?.refresh()
     },
     onQuit: () => {
