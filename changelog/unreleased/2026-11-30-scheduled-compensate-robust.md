@@ -1,3 +1,0 @@
-### 后端
-
-- **修复定时任务错过补偿在 MySQL 8.0.22 上必然失败**：补偿推进档期用的 `casNextFire`（以及撤销未开跑档期的 `deleteUnstartedRun`）在 `WHERE` 里对 DATETIME 列做等值比较；MySQL 8.0.22 的预处理语句在该形态下一旦命中行就报 `Incorrect datetime value: '' for column 'next_fire_time'`（同样 SQL 走文本协议、以及 SELECT / INSERT / 非等值比较均正常）。结果是每次启动只要存在「错过触发点」的任务，整批补偿就中断，11-02、11-20、11-30 启动均出现过该 ERROR，错过的任务也得不到补记与档期推进。现在这两类语句改走文本协议执行（新增 `Db.executeText`），补偿逻辑本身不变；单条任务异常也只跳过该条并记 WARN，不再中断整批。
