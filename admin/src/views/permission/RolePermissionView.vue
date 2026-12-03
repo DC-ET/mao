@@ -381,10 +381,19 @@ async function fetchAll() {
   }
 }
 
+function resetSkillDraft() {
+  draftSkillName.value = ''
+  draftAgentIds.value = []
+  skillFilterQuery.value = ''
+}
+
 function selectRole(role: Role, opts: { permissions?: boolean; skills?: boolean } = {}) {
   const reloadPermissions = opts.permissions !== false
   const reloadSkills = opts.skills !== false
+  // 底部技能和 Agent 多选是当前角色还没点「添加」的草稿，换角色不能带到下一个。
+  const roleChanged = currentRole.value?.id !== role.id
   currentRole.value = role
+  if (roleChanged) resetSkillDraft()
   if (reloadPermissions) {
     selectedPermissionIds.value = [...(role.permissionIds || [])]
     dirtyPermissions.value = false
