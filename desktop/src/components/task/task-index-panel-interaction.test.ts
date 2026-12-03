@@ -10,6 +10,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
+const { onDragEndSpy } = vi.hoisted(() => ({
+  onDragEndSpy: vi.fn(),
+}))
+
 vi.hoisted(() => {
   if (typeof window !== 'undefined' && !window.matchMedia) {
     ;(window as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -118,7 +122,7 @@ vi.mock('../../composables/useCenterTabs', () => ({ removeSessionTabsFor: vi.fn(
 vi.mock('../../composables/useTaskPanelPrefs', () => ({
   useTaskPanelPrefs: () => ({
     sortGroups: (g: any[]) => g,
-    onDragEnd: vi.fn(),
+    onDragEnd: (...args: unknown[]) => onDragEndSpy(...args),
     loadPrefs: vi.fn(async () => {}),
     isGroupCollapsed: () => false,
     toggleGroupCollapsed: vi.fn(),
@@ -192,6 +196,7 @@ beforeEach(() => {
   messageBoxConfirm.mockReset()
   messageBoxConfirm.mockImplementation(() => new Promise<void>(() => {}))
   routerPush.mockClear()
+  onDragEndSpy.mockClear()
 })
 
 describe('TaskIndexPanel 多选批量归档交互', () => {
@@ -706,6 +711,94 @@ describe('TaskIndexPanel 移动端抽屉', () => {
     rowEl(host, '1').click()
     await tick()
     expect(layout.leftCollapsed.value).toBe(false)
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 分组拖拽起点', () => {
+  function makeDataTransfer() {
+    const store = new Map<string, string>()
+    return {
+      effectAllowed: 'uninitialized',
+      dropEffect: 'none',
+      setData: vi.fn((type: string, value: string) => { store.set(type, value) }),
+      getData: (type: string) => store.get(type) ?? '',
+      types: [] as string[],
+    }
+  }
+
+  function dispatchDrag(el: HTMLElement, type: string, dataTransfer: ReturnType<typeof makeDataTransfer>) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+    el.dispatchEvent(event)
+  }
+
+  function mountTwoGroups() {
+    store.sessions = [
+      { ...row('1'), summary: '睡觉', title: '睡觉' },
+      { ...row('2'), executionMode: 'LOCAL', workspace: '/tmp/workspace', summary: '你好', title: '你好' },
+    ]
+    return mountPanel()
+  }
+
+  it('会话标题不在拖拽把手内，分组标题才是', async () => {
+    const { host, app } = mountTwoGroups()
+    await tick()
+
+    const groups = qa(host, '.session-group')
+    const headers = qa(host, '.group-header')
+    expect(groups).toHaveLength(2)
+    expect(headers.map(el => el.querySelector('.group-label')!.textContent)).toEqual(['临时工作区', 'workspace'])
+    expect(qa(host, '.session-title').map(el => el.textContent)).toEqual(['睡觉', '你好'])
+
+    for (const group of groups) {
+      expect(group.getAttribute('draggable')).not.toBe('true')
+    }
+    for (const title of qa(host, '.session-title')) {
+      expect(title.closest('[draggable="true"]')).toBeNull()
+    }
+    for (const item of qa(host, '.session-item')) {
+      expect(item.getAttribute('draggable')).not.toBe('true')
+      expect(item.closest('[draggable="true"]')).toBeNull()
+    }
+    for (const header of headers) {
+      expect(header.getAttribute('draggable')).toBe('true')
+      expect(header.querySelector('.group-label')!.closest('[draggable="true"]')).toBe(header)
+    }
+    app.unmount()
+  })
+
+  it('在会话标题上按下拖动不会开始分组排序，在分组标题上会', async () => {
+    const { host, app } = mountTwoGroups()
+    await tick()
+    const groups = qa(host, '.session-group')
+    const header = q(host, '.group-header')!
+    const sessionTitle = q(host, '.session-title')!
+
+    const fromSession = makeDataTransfer()
+    dispatchDrag(sessionTitle, 'dragstart', fromSession)
+    await tick()
+    expect(groups[0].classList.contains('dragging')).toBe(false)
+    expect(fromSession.setData).not.toHaveBeenCalled()
+    expect(onDragEndSpy).not.toHaveBeenCalled()
+
+    const fromHeader = makeDataTransfer()
+    dispatchDrag(header, 'dragstart', fromHeader)
+    await tick()
+    expect(groups[0].classList.contains('dragging')).toBe(true)
+    expect(fromHeader.effectAllowed).toBe('move')
+    expect(fromHeader.setData).toHaveBeenCalledWith('text/plain', '0')
+
+    dispatchDrag(header, 'dragend', fromHeader)
+    await tick()
+    expect(groups[0].classList.contains('dragging')).toBe(false)
+
+    dispatchDrag(header, 'dragstart', fromHeader)
+    await tick()
+    dispatchDrag(groups[1], 'drop', fromHeader)
+    await tick()
+    expect(onDragEndSpy).toHaveBeenCalledTimes(1)
+    expect(onDragEndSpy).toHaveBeenCalledWith(0, 1, ['CLOUD:临时工作区', 'LOCAL:/tmp/workspace'])
     app.unmount()
   })
 })
