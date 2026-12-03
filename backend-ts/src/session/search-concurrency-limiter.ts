@@ -3,8 +3,8 @@ import { ErrorCode } from '../common/error-code.js';
 
 /**
  * 会话搜索的进程内并发闸门：搜索是只读操作，但不允许慢查询占满共享连接池。
- * 同一 key（同一用户，或管理端同一次查询身份）最多 3 个在途搜索；全进程合计也是 3，
- * 否则单用户的第 3 个请求仍会被总闸拒绝。
+ * 同一 key（同一用户，或管理端同一次查询身份）最多 3 个在途搜索；全进程合计 5，
+ * 留出余量，避免单个用户占满 3 个后其他用户完全无法搜索。
  * 多实例部署时每实例独立计数；MySQL MAX_EXECUTION_TIME 仍是每条查询的服务端硬上限。
  */
 export class SearchConcurrencyLimiter {
@@ -12,7 +12,7 @@ export class SearchConcurrencyLimiter {
   private readonly activeByKey = new Map<string, number>();
 
   constructor(
-    private readonly globalLimit: number = 3,
+    private readonly globalLimit: number = 5,
     private readonly perKeyLimit: number = 3,
   ) {}
 

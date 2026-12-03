@@ -432,6 +432,16 @@ test('有任务在跑时托盘换成书写帧，停下后回到空闲图标', as
   assert.notEqual(tray.icon, runningIcon)
 })
 
+test('非 macOS 没有书写帧，任务运行也不切图标', async () => {
+  const h = await loadMain({ platform: 'win32' })
+  const tray = h.tray()
+  assert.equal(tray.imageSets || 0, 0)
+  await h.invoke('desktop-tray-activity', true)
+  assert.equal(tray.imageSets || 0, 0)
+  await h.invoke('desktop-tray-activity', false)
+  assert.equal(tray.imageSets || 0, 0)
+})
+
 // ─── 基线：通知 / 角标 ───
 
 test('基线：通知点击 → 唤起窗口 + 回传跳转事件', async () => {

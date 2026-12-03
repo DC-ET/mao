@@ -43,21 +43,12 @@ async function copySessionId() {
   font-size: var(--aw-text-fine);
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-  color: #bfbfbf;
+  color: var(--aw-ink-muted-40);
 }
 
 .session-id-caption:hover,
 .session-id-caption:focus-visible {
-  color: #a6a6a6;
-}
-
-[data-theme="dark"] .session-id-caption {
-  color: #4f4f4f;
-}
-
-[data-theme="dark"] .session-id-caption:hover,
-[data-theme="dark"] .session-id-caption:focus-visible {
-  color: #6e6e6e;
+  color: var(--aw-ink-muted-64);
 }
 
 .session-id-caption:focus-visible {

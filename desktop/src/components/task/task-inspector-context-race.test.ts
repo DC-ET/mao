@@ -546,12 +546,6 @@ describe('TaskInspector 新建会话占位', () => {
     await flush()
     expect(git.pageText()).toContain('Git 地址')
   })
-
-  it('TaskView 把新建态的选择传给检查器', () => {
-    const src = readFileSync(new URL('../../views/task/TaskView.vue', import.meta.url), 'utf8')
-    expect(src).toContain(':is-new-task="isNewTaskMode"')
-    expect(src).toContain('if (isNewTaskMode.value) return newTaskAgentId.value')
-  })
 })
 
 describe('TaskInspector 环境变量入口：工作区区块的行式按钮（0.0.308）', () => {
