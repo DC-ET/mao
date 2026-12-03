@@ -2,14 +2,28 @@
 
 /**
  * 系统托盘（P2）：app ready 后创建。菜单：显示/隐藏主窗、新建任务、退出。
- * 图标资产：mac 用羽毛剪影 Template（纯黑 + 透明度，setTemplateImage，
- * 菜单栏深浅自动变色，不带彩色底）；win/linux 用 32px 彩色 logo。
+ * 图标资产：空闲时 mac 用羽毛剪影 Template（纯黑 + 透明度，setTemplateImage，
+ * 菜单栏深浅自动变色）；win/linux 用 32px 彩色 logo。
+ * 有任务在跑时换金色羽毛书写帧（logo 原色，不走 Template），任务停了换回空闲图。
  * 资产放 electron/assets/（package.json 的 files 只打包 electron/** 与 package.json，
  * public/ 不进包，不能放运行时资产）。
  */
 
 const { Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
+
+const RUN_FRAME_COUNT = 8
+const RUN_FRAME_MS = 140
+
+function loadRunFrames() {
+  const frames = []
+  for (let i = 0; i < RUN_FRAME_COUNT; i++) {
+    const frame = nativeImage.createFromPath(path.join(__dirname, 'assets', `tray-icon-mac-run-${i}.png`))
+    if (frame.isEmpty()) return []
+    frames.push(frame)
+  }
+  return frames
+}
 
 function resolveTrayIcon(platform) {
   if (platform === 'darwin') {
@@ -32,8 +46,34 @@ function resolveTrayIcon(platform) {
  * }} handlers
  */
 function createTray(handlers) {
-  const tray = new Tray(resolveTrayIcon(process.platform))
+  const idle = resolveTrayIcon(process.platform)
+  const tray = new Tray(idle)
+  const frames = loadRunFrames()
+  let timer = null
+  let frameIndex = 0
+  let animating = false
   tray.setToolTip('Mao')
+
+  function setActive(active) {
+    const on = !!active && frames.length > 0
+    if (on) {
+      if (animating) return
+      animating = true
+      frameIndex = 0
+      tray.setImage(frames[0])
+      timer = setInterval(() => {
+        frameIndex = (frameIndex + 1) % frames.length
+        tray.setImage(frames[frameIndex])
+      }, RUN_FRAME_MS)
+      if (typeof timer.unref === 'function') timer.unref()
+      return
+    }
+    if (!animating) return
+    animating = false
+    clearInterval(timer)
+    timer = null
+    tray.setImage(idle)
+  }
 
   function refresh() {
     const visible = handlers.isWindowVisible()
@@ -57,7 +97,7 @@ function createTray(handlers) {
   })
 
   refresh()
-  return { tray, refresh }
+  return { tray, refresh, setActive }
 }
 
 module.exports = { createTray }

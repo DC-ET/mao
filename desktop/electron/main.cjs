@@ -1327,6 +1327,11 @@ ipcMain.handle('desktop-notification-click-ack', () => {
   return { ok: true }
 })
 
+ipcMain.handle('desktop-tray-activity', (_event, active) => {
+  appTray?.setActive(!!active)
+  return { ok: true }
+})
+
 ipcMain.handle('desktop-badge', (event, payload) => {
   const count = Math.max(0, Math.floor(Number(payload?.count) || 0))
   if (process.platform === 'darwin' && app.dock && typeof app.dock.setBadgeCount === 'function') {

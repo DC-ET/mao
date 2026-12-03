@@ -4,9 +4,10 @@
  * 从应用 logo 生成桌面托盘图标（electron/assets/）。
  * 运行：node scripts/gen-tray-icons.cjs（提交产物，脚本保留以便再生成）。
  * 源图：src/assets/app-icon.png（金色羽毛）。
- * - tray-icon-mac.png / tray-icon-mac@2x.png  22pt 纯黑羽毛剪影（macOS Template，明暗自适应）
- * - tray-icon.png                             32px 彩色 logo（Windows / Linux）
- * macOS 菜单栏图标是单色剪影，不能带深色底；Template 只用透明度，颜色由系统填。
+ * - tray-icon-mac.png / tray-icon-mac@2x.png           22pt 纯黑羽毛剪影（空闲，Template）
+ * - tray-icon-mac-run-N.png / tray-icon-mac-run-N@2x.png  有任务时的金色羽毛书写帧（N 从 0 起）
+ * - tray-icon.png                                      32px 彩色 logo（Windows / Linux 空闲）
+ * 空闲图标是单色剪影。书写帧保留 logo 里的金色，透明底，不走 Template。
  */
 
 const fs = require('fs')
@@ -198,6 +199,175 @@ function buildFeatherAlpha(pixels, width, height) {
   return { alpha, minX, minY, maxX, maxY }
 }
 
+const RUN_FRAME_COUNT = 8
+
+/** 抠出带原始金色的羽毛，缩成精灵图，并标出笔尖（包围盒里最靠左下的不透明点）。 */
+function buildGoldSprite(pixels, maskAlpha, width, height, box, spriteMax) {
+  const bw = box.maxX - box.minX + 1
+  const bh = box.maxY - box.minY + 1
+  const scale = spriteMax / Math.max(bw, bh)
+  const dw = Math.max(1, Math.round(bw * scale))
+  const dh = Math.max(1, Math.round(bh * scale))
+  const sprite = Buffer.alloc(dw * dh * 4)
+  let tipX = 0
+  let tipY = 0
+  let tipScore = Infinity
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const x0 = box.minX + (x * bw) / dw
+      const x1 = box.minX + ((x + 1) * bw) / dw
+      const y0 = box.minY + (y * bh) / dh
+      const y1 = box.minY + ((y + 1) * bh) / dh
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      let wsum = 0
+      const ix0 = Math.max(0, Math.floor(x0))
+      const ix1 = Math.min(width - 1, Math.ceil(x1) - 1)
+      const iy0 = Math.max(0, Math.floor(y0))
+      const iy1 = Math.min(height - 1, Math.ceil(y1) - 1)
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const wy = Math.min(iy + 1, y1) - Math.max(iy, y0)
+        if (wy <= 0) continue
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const wx = Math.min(ix + 1, x1) - Math.max(ix, x0)
+          if (wx <= 0) continue
+          const w = wx * wy
+          const p = (iy * width + ix) * 4
+          const pa = maskAlpha[iy * width + ix] / 255
+          r += pixels[p] * pa * w
+          g += pixels[p + 1] * pa * w
+          b += pixels[p + 2] * pa * w
+          a += pa * w
+          wsum += w
+        }
+      }
+      const o = (y * dw + x) * 4
+      if (wsum > 0 && a > 0) {
+        sprite[o] = Math.round(r / a)
+        sprite[o + 1] = Math.round(g / a)
+        sprite[o + 2] = Math.round(b / a)
+        sprite[o + 3] = Math.round((a / wsum) * 255)
+      }
+      if (sprite[o + 3] > 80) {
+        const score = x + (dh - y) * 0.45
+        if (score < tipScore) {
+          tipScore = score
+          tipX = x + 0.5
+          tipY = y + 0.5
+        }
+      }
+    }
+  }
+  return { sprite, width: dw, height: dh, tipX, tipY }
+}
+
+function sampleSprite(sprite, sw, sh, x, y) {
+  const x0 = Math.floor(x)
+  const y0 = Math.floor(y)
+  const tx = x - x0
+  const ty = y - y0
+  let r = 0
+  let g = 0
+  let b = 0
+  let a = 0
+  for (let oy = 0; oy <= 1; oy++) {
+    for (let ox = 0; ox <= 1; ox++) {
+      const ix = x0 + ox
+      const iy = y0 + oy
+      const w = (ox ? tx : 1 - tx) * (oy ? ty : 1 - ty)
+      if (ix < 0 || iy < 0 || ix >= sw || iy >= sh) continue
+      const p = (iy * sw + ix) * 4
+      const pa = sprite[p + 3] / 255
+      a += pa * w
+      r += sprite[p] * pa * w
+      g += sprite[p + 1] * pa * w
+      b += sprite[p + 2] * pa * w
+    }
+  }
+  if (a <= 0.001) return [0, 0, 0, 0]
+  return [Math.round(r / a), Math.round(g / a), Math.round(b / a), Math.max(0, Math.min(255, Math.round(a * 255)))]
+}
+
+function blendPixel(buf, i, sr, sg, sb, sa) {
+  if (sa <= 0) return
+  const a = sa / 255
+  const da = buf[i + 3] / 255
+  const outA = a + da * (1 - a)
+  if (outA <= 0) return
+  buf[i] = Math.round((sr * a + buf[i] * da * (1 - a)) / outA)
+  buf[i + 1] = Math.round((sg * a + buf[i + 1] * da * (1 - a)) / outA)
+  buf[i + 2] = Math.round((sb * a + buf[i + 2] * da * (1 - a)) / outA)
+  buf[i + 3] = Math.round(outA * 255)
+}
+
+/** 笔尖后方的一道金色墨迹。write 为 0..1，回笔时变淡以便循环。 */
+function paintStroke(buf, size, x0, x1, y, alphaScale) {
+  if (!(x1 > x0 + 0.4) || alphaScale <= 0) return
+  const rad = Math.max(0.8, size / 26)
+  const y0 = Math.max(0, Math.floor(y - rad - 1))
+  const y1 = Math.min(size - 1, Math.ceil(y + rad + 1))
+  const left = Math.max(0, Math.floor(x0 - rad - 1))
+  const right = Math.min(size - 1, Math.ceil(x1 + rad + 1))
+  for (let py = y0; py <= y1; py++) {
+    for (let px = left; px <= right; px++) {
+      const cx = Math.max(x0, Math.min(x1, px + 0.5))
+      const dx = px + 0.5 - cx
+      const dy = py + 0.5 - y
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      if (dist > rad) continue
+      const cover = dist > rad - 1 ? Math.max(0, rad - dist) : 1
+      blendPixel(buf, (py * size + px) * 4, 214, 146, 32, Math.round(235 * cover * alphaScale))
+    }
+  }
+}
+
+/**
+ * 一帧书写：笔尖沿基线向右走，羽毛绕笔尖轻转，墨迹留在笔尖后面。
+ * 用余弦往返，写到头再抬笔回来，循环时不会跳。
+ */
+function renderWritingFrame(gold, size, frameIndex) {
+  const write = (1 - Math.cos((frameIndex / RUN_FRAME_COUNT) * Math.PI * 2)) / 2
+  const angle = ((-18 + write * 28) * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const originX = size * 0.16
+  const travel = write * size * 0.26
+  const tipDx = originX + travel
+  const tipDy = size * 0.7
+  const fit = (size * 0.52) / Math.max(gold.width, gold.height)
+  const buf = Buffer.alloc(size * size * 4)
+  paintStroke(buf, size, originX, tipDx, tipDy, write)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x + 0.5 - tipDx
+      const dy = y + 0.5 - tipDy
+      const sx = gold.tipX + (dx * cos + dy * sin) / fit
+      const sy = gold.tipY + (-dx * sin + dy * cos) / fit
+      const [r, g, b, a] = sampleSprite(gold.sprite, gold.width, gold.height, sx, sy)
+      if (a > 0) blendPixel(buf, (y * size + x) * 4, r, g, b, a)
+    }
+  }
+  return (x, y) => {
+    const p = (y * size + x) * 4
+    return [buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]
+  }
+}
+
+function assertGoldFrame(size, pixelFn) {
+  const corner = pixelFn(0, 0)
+  if (corner[3] !== 0) throw new Error('书写帧四角必须透明')
+  let gold = 0
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const p = pixelFn(x, y)
+      if (p[3] > 80 && p[0] > 140 && p[0] > p[2] + 40) gold++
+    }
+  }
+  if (gold < 6) throw new Error(`书写帧没有金色羽毛: gold=${gold}`)
+}
+
 /**
  * 把羽毛缩进菜单栏槽位。22pt 槽里字形约 18pt，四周留白，
  * 避免剪影比旁边的系统图标更大一圈。输出纯黑 + 透明度。
@@ -300,6 +470,19 @@ writePng(
   32,
   areaSample(decoded.pixels, decoded.width, decoded.height, 32)
 )
+
+const gold = buildGoldSprite(decoded.pixels, mask.alpha, decoded.width, decoded.height, mask, 180)
+console.log(`quill tip ${gold.tipX.toFixed(1)},${gold.tipY.toFixed(1)} in ${gold.width}x${gold.height}`)
+for (let frame = 0; frame < RUN_FRAME_COUNT; frame++) {
+  for (const [suffix, size] of [
+    ['', 22],
+    ['@2x', 44],
+  ]) {
+    const pixelFn = renderWritingFrame(gold, size, frame)
+    assertGoldFrame(size, pixelFn)
+    writePng(path.join(outDir, `tray-icon-mac-run-${frame}${suffix}.png`), size, pixelFn)
+  }
+}
 
 const legacy = path.join(outDir, 'tray-icon-template.png')
 if (fs.existsSync(legacy)) {

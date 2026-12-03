@@ -490,6 +490,8 @@ interface ElectronAPI {
   ackDesktopNotificationClick(): Promise<{ ok: boolean }>
   onDesktopNotifyResult(callback: (data: DesktopNotifyResultPayload) => void): RemoveListener
   desktopBadge(count: number): Promise<{ ok: boolean }>
+  /** 有任务在跑时菜单栏羽毛切到金色书写动画；false 回到空闲剪影 */
+  desktopTrayActivity(active: boolean): Promise<{ ok: boolean }>
   desktopPrefsGet(): Promise<DesktopPrefsGetResult>
   desktopPrefsSet(patch: Partial<DesktopPrefs>): Promise<DesktopPrefsSetResult>
   /** 本机设备身份（稳定 deviceId + 主机名 + 平台）：WS auth 帧与建 LOCAL 会话使用 */

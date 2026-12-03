@@ -396,6 +396,20 @@ test('基线：托盘「新建任务」先唤起窗口再发事件', async () =>
   assert.equal(h.state.sent.filter((s) => s.channel === 'tray-new-task').length, 1)
 })
 
+test('有任务在跑时托盘换成书写帧，停下后回到空闲图标', async () => {
+  const h = await loadMain({ platform: 'darwin' })
+  const tray = h.tray()
+  assert.equal(tray.imageSets || 0, 0)
+  await h.invoke('desktop-tray-activity', true)
+  assert.equal(tray.imageSets, 1)
+  const runningIcon = tray.icon
+  await h.invoke('desktop-tray-activity', true)
+  assert.equal(tray.imageSets, 1, '重复上报运行中不重启动画')
+  await h.invoke('desktop-tray-activity', false)
+  assert.equal(tray.imageSets, 2)
+  assert.notEqual(tray.icon, runningIcon)
+})
+
 // ─── 基线：通知 / 角标 ───
 
 test('基线：通知点击 → 唤起窗口 + 回传跳转事件', async () => {

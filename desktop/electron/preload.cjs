@@ -197,6 +197,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   ackDesktopNotificationClick: () => ipcRenderer.invoke('desktop-notification-click-ack'),
   onDesktopNotifyResult: (callback) => onIpc('desktop-notify-result', callback),
   desktopBadge: (count) => ipcRenderer.invoke('desktop-badge', { count }),
+  /** 有任务在跑时菜单栏羽毛切到金色书写动画，全部停下后回到单色剪影 */
+  desktopTrayActivity: (active) => ipcRenderer.invoke('desktop-tray-activity', !!active),
   desktopPrefsGet: () => ipcRenderer.invoke('desktop-prefs-get'),
   desktopPrefsSet: (patch) => ipcRenderer.invoke('desktop-prefs-set', patch),
   getDeviceInfo: () => ipcRenderer.invoke('device-info-get'),

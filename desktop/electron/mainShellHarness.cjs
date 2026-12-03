@@ -157,6 +157,10 @@ async function loadMain(options = {}) {
     }
     setToolTip() {}
     setContextMenu(menu) { this.menuTemplate = menu && menu.template ? menu.template : menu }
+    setImage(icon) {
+      this.icon = icon
+      this.imageSets = (this.imageSets || 0) + 1
+    }
     on(ev, cb) { if (ev === 'click') this.clickHandlers.push(cb) }
     click() { for (const cb of this.clickHandlers) cb() }
   }
