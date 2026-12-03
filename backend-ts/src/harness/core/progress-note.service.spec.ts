@@ -4,7 +4,7 @@ import { AtomicBoolean } from '../atomic-boolean.js';
 import { LlmCallContext } from '../../usage/llm-call-context.js';
 import type { AgentEventListener, ProgressNote } from './agent-event-listener.js';
 import { ProgressNoteService } from './progress-note.service.js';
-import { PROGRESS_NOTE_TIMEOUT_MS } from './progress-note.js';
+import { PROGRESS_NOTE_PROMPT, PROGRESS_NOTE_TIMEOUT_MS } from './progress-note.js';
 
 const REQUEST = {
   model: 'gpt-test',
@@ -105,7 +105,7 @@ describe('progress-note.service', () => {
     expect(sent?.stream).toBe(false);
     expect(sent?.messages).toHaveLength(REQUEST.messages!.length + 1);
     const tail = sent!.messages![sent!.messages!.length - 1];
-    expect(String(tail.content)).toContain('当前任务进展');
+    expect(String(tail.content)).toContain(PROGRESS_NOTE_PROMPT);
   });
 
   it('增量播报：上次文本与覆盖轮次进入尾部 prompt，成功后回传文本', async () => {
