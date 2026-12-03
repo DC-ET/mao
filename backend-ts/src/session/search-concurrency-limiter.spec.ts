@@ -10,9 +10,9 @@ function deferred<T = void>() {
 }
 
 describe('SearchConcurrencyLimiter', () => {
-  it('allows the default three different searches concurrently and rejects a fourth', async () => {
+  it('allows the default five different searches concurrently and rejects a sixth', async () => {
     const limiter = new SearchConcurrencyLimiter();
-    const gates = [deferred(), deferred(), deferred()];
+    const gates = [deferred(), deferred(), deferred(), deferred(), deferred()];
     const fns = gates.map((gate, index) => vi.fn(async () => {
       await gate.promise;
       return `user:${index}`;
@@ -21,7 +21,7 @@ describe('SearchConcurrencyLimiter', () => {
     for (const fn of fns) expect(fn).toHaveBeenCalledTimes(1);
     await expect(limiter.run('user:9', vi.fn())).rejects.toMatchObject({ code: ErrorCode.SEARCH_BUSY.code });
     for (const gate of gates) gate.resolve();
-    await expect(Promise.all(running)).resolves.toEqual(['user:0', 'user:1', 'user:2']);
+    await expect(Promise.all(running)).resolves.toEqual(['user:0', 'user:1', 'user:2', 'user:3', 'user:4']);
   });
 
   it('allows three concurrent searches for the same user and rejects a fourth', async () => {
@@ -39,6 +39,26 @@ describe('SearchConcurrencyLimiter', () => {
     for (const gate of gates) gate.resolve();
     await expect(Promise.all(running)).resolves.toEqual([0, 1, 2]);
     await expect(limiter.run('user:7', async () => 'again')).resolves.toBe('again');
+  });
+
+  it('leaves global room for other users when one user fills the per-key limit', async () => {
+    const limiter = new SearchConcurrencyLimiter();
+    const gates = [deferred(), deferred(), deferred(), deferred(), deferred()];
+    // 单个用户占满 3 个单用户额度后，全局 5 个里仍应留 2 个给其他用户
+    const mine = gates.slice(0, 3).map((gate, index) => limiter.run('user:7', async () => {
+      await gate.promise;
+      return `mine:${index}`;
+    }));
+    const others = [
+      limiter.run('user:8', async () => { await gates[3].promise; return 'other:8'; }),
+      limiter.run('user:9', async () => { await gates[4].promise; return 'other:9'; }),
+    ];
+    const rejected = vi.fn(async () => 'nope');
+    await expect(limiter.run('user:10', rejected)).rejects.toMatchObject({ code: ErrorCode.SEARCH_BUSY.code });
+    expect(rejected).not.toHaveBeenCalled();
+    for (const gate of gates) gate.resolve();
+    await expect(Promise.all(mine)).resolves.toEqual(['mine:0', 'mine:1', 'mine:2']);
+    await expect(Promise.all(others)).resolves.toEqual(['other:8', 'other:9']);
   });
 
   it('rejects a concurrent search for the same key without invoking it', async () => {
