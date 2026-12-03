@@ -27,6 +27,7 @@ function makeApp(opts: { permissions?: Record<string, boolean>; userDomains?: st
     })),
     delete: vi.fn(async () => undefined),
     listDomains: vi.fn(async () => ['b.com', 'a.com']),
+    maskedAccessToken: vi.fn(() => 'ghp_****oken'),
   };
   const fastify = Fastify();
   fastify.setErrorHandler(handleError);
@@ -50,7 +51,7 @@ describe('system git credential routes', () => {
 
   afterEach(() => {});
 
-  it('GET 列表需 settings:read，响应恒 ****', async () => {
+  it('GET 列表需 settings:read，响应只回前后缀', async () => {
     const denied = makeApp({ permissions: { 'settings:read': false } });
     const resDenied = await denied.fastify.inject({ method: 'GET', url: '/v1/admin/git-default-credentials' });
     expect(resDenied.statusCode).toBe(403);
@@ -60,7 +61,8 @@ describe('system git credential routes', () => {
     const res = await app.fastify.inject({ method: 'GET', url: '/v1/admin/git-default-credentials' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { data: Array<{ accessToken: string; domain: string }> };
-    expect(body.data.every((item) => item.accessToken === '****')).toBe(true);
+    expect(body.data.every((item) => item.accessToken === 'ghp_****oken')).toBe(true);
+    expect(res.body).not.toContain('cipher-');
     expect(body.data.map((item) => item.domain)).toEqual(['b.com', 'a.com']);
     await app.fastify.close();
   });
@@ -84,7 +86,8 @@ describe('system git credential routes', () => {
     expect(okDel.statusCode).toBe(200);
     expect(app.service.create).toHaveBeenCalledWith('x.com', 'plain-token', 'd');
     expect(app.service.update).toHaveBeenCalledWith(1, '', '');
-    expect((okPost.json() as { data: { accessToken: string } }).data.accessToken).not.toContain('plain-token');
+    expect((okPost.json() as { data: { accessToken: string } }).data.accessToken).toBe('ghp_****oken');
+    expect(okPost.body).not.toContain('plain-token');
     await app.fastify.close();
   });
 

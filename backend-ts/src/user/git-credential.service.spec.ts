@@ -42,6 +42,31 @@ describe('GitCredentialService', () => {
     expect(service.maskToken('abcdefghijkl')).toBe('abcd****ijkl');
   });
 
+  it('maskedAccessToken 解密后只留前后各 4 位，坏密文退回整段掩码', () => {
+    const plain = 'ghp_super_secret_token';
+    expect(service.maskedAccessToken(encryptAesCbc(plain, secret))).toBe('ghp_****oken');
+    expect(service.maskedAccessToken(encryptAesCbc('short', secret))).toBe('****');
+    expect(service.maskedAccessToken('')).toBe('****');
+    expect(service.maskedAccessToken('not-a-cipher')).toBe('****');
+  });
+
+  it('update 回传当前掩码时不改写 token，新 token 仍会加密落库', async () => {
+    const plain = 'ghp_super_secret_token';
+    const stored = encryptAesCbc(plain, secret);
+    const row = { id: 9, userId: 1, domain: 'github.com', accessToken: stored, description: null };
+    vi.mocked(db.queryOne).mockResolvedValueOnce(row);
+    const echoed = await service.update(1, 9, 'ghp_****oken', 'note');
+    expect(echoed.accessToken).toBe(stored);
+    expect(db.updateById).toHaveBeenCalledWith('user_git_credential', 9, {
+      accessToken: stored,
+      description: 'note',
+    });
+
+    vi.mocked(db.queryOne).mockResolvedValueOnce({ ...row });
+    const replaced = await service.update(1, 9, 'glpat-new-token-value');
+    expect(decryptAesCbc(replaced.accessToken, secret)).toBe('glpat-new-token-value');
+  });
+
   it('getTokenMapByUserFiltered 只查询/解密交集域，空数组直接短路', async () => {
     vi.mocked(db.query).mockClear();
 

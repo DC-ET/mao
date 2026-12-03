@@ -118,6 +118,8 @@ CLI：全局目录 `mao skill-docs`；发给指定用户 `mao skill-docs assign 
 
 新增/编辑用户、禁用、重置密码、分配角色。
 
+用户详情里的 Git 凭证 Tab 显示该用户各域名 Token 的前 4 位和后 4 位，不回显完整令牌；有 `user:write` 时可删除。
+
 列表「用户名」列与用户详情抽屉展示用户头像：用户自行在桌面端「设置 → 个人信息」上传的 `avatar_url`（含飞书 / ECP / 公司 SSO 首次登录同步的头像），以 `/uploads/` 相对路径存储，后台按当前站点解析；未设置头像时回落显示名称或用户名的首字符。后台只展示、不编辑头像（头像由用户本人在桌面端维护）。
 
 列表可按关键词、状态、账号类型、角色组合筛选。角色下拉与地址栏 `?roleId=` 同步；在用户管理按角色筛选即可只查看拥有该角色的用户。
@@ -278,7 +280,7 @@ CLI：`mao http-tool list|enabled|stats|create|update|delete|set-enabled|test`�
   - 集成配置（0.0.298）：浮窗助手 Agent（`embed.agentId`，留空回落系统默认 Agent，见下文「浮窗助手」）
 - **文件与存储**：上传（存储模式 local/oss/cos/obs、访问前缀、单文件大小上限）、阿里云 OSS / 腾讯云 COS / 华为云 OBS 对象存储（预签名直传，凭证 AES 加密、一键探针测试；详见 [settings.md](settings.md#图片附件存储模式uploadstoragemode)）
 - **Agent 引擎**：Agent 运行（0.0.88 迁入，线程池与 WS 超时重启生效）、LLM 超时与重试、上下文压缩（Harness 调参 0.0.89 迁入，保存后重启后端生效）
-- **模型任务**：会话（`session.titleModelId` 标题生成，留空使用当前会话所用模型：会话已选模型，否则 Agent 默认模型，再否则系统默认模型）、代码（`git.commitMessageModelId` Git 提交信息，留空使用系统默认模型）、记忆（`memory.extractionModelId` 记忆自动抽取，留空使用系统默认模型）
+- **模型任务**：会话（`session.titleModelId` 标题生成，留空使用当前会话所用模型：会话已选模型，否则 Agent 默认模型，再否则系统默认模型）、代码（`git.commitMessageModelId` Git 提交信息，留空使用系统默认模型）、Git 默认凭证（按域名托管系统默认 Token，列表只显示前 4 位和后 4 位，留空表示不修改）、记忆（`memory.extractionModelId` 记忆自动抽取，留空使用系统默认模型）
 - **工具与终端**：网络工具（Tavily / TinyFish 搜索实现切换与各自 API Key，0.0.83 新增双实现）、网页抓取、Shell 会话、云端终端、审批（审批模型与 Jev 前置决策；「测试连接」用当前表单探测 Jev 端点与 API Key，可未保存）、自定义 HTTP 工具（`tools.http.privateAllowlist` 内网放行 CIDR 清单，见 [http-tool.md](http-tool.md)）、Shell 环境变量（系统级变量与总开关 `shell.envVars.enabled`，变量 CRUD 见 [env.md](env.md)）
 - **通知与消息**：任务通知（0.0.88 迁入，即时生效）、微信（`weixin.agentId` / `weixin.modelId` 微信通道 Agent 与模型）
 - **平台与运维**：分享（匿名分享链接开关）、审计（日志保留天数）、运行环境（工作区与 Skill 目录，只读展示）、容器管理（用户列显示「显示名称」，没有则显示用户名；Agent 列显示 Agent 名称；用户或 Agent 已删除时回落 `#ID`。列表可按关键词、状态、在册、忙碌筛选，并在本地分页；有筛选时「重建全部」只处理筛选结果的全部页，不只处理当前页）、菜单可见性（`admin.menu.hidden`，部署级隐藏不用的功能菜单；隐藏不影响访问权限，「系统设置」不可隐藏，详见「左侧菜单」）

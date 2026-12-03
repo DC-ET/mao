@@ -7,21 +7,21 @@ export function registerGitCredentialRoutes(app: FastifyInstance, service: GitCr
   app.get('/v1/user/git-credentials', async (request, reply) => {
     const userId = requireUserId(request);
     const list = await service.listByUserId(userId);
-    return sendOk(reply, list.map(toVO));
+    return sendOk(reply, list.map((item) => toVO(item, service.maskedAccessToken(item.accessToken))));
   });
 
   app.post('/v1/user/git-credentials', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ domain?: string; accessToken?: string; description?: string }>(request);
     const created = await service.create(userId, body.domain ?? '', body.accessToken ?? '', body.description);
-    return sendOk(reply, toVO(created));
+    return sendOk(reply, toVO(created, service.maskedAccessToken(created.accessToken)));
   });
 
   app.put('/v1/user/git-credentials/:id', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ accessToken?: string; description?: string }>(request);
     const updated = await service.update(userId, pathId(request), body.accessToken, body.description);
-    return sendOk(reply, toVO(updated));
+    return sendOk(reply, toVO(updated, service.maskedAccessToken(updated.accessToken)));
   });
 
   app.delete('/v1/user/git-credentials/:id', async (request, reply) => {
@@ -44,7 +44,7 @@ export function registerAdminGitCredentialRoutes(app: FastifyInstance, deps: Adm
     const adminId = requireUserId(request);
     await requirePermission(permissionService, adminId, 'user:read');
     const list = await gitCredentialService.listByUserId(pathId(request));
-    return sendOk(reply, list.map(toVO));
+    return sendOk(reply, list.map((item) => toVO(item, gitCredentialService.maskedAccessToken(item.accessToken))));
   });
 
   app.delete('/v1/admin/users/:id/git-credentials/:credentialId', async (request, reply) => {
@@ -56,11 +56,11 @@ export function registerAdminGitCredentialRoutes(app: FastifyInstance, deps: Adm
   });
 }
 
-function toVO(credential: GitCredential) {
+function toVO(credential: GitCredential, accessToken: string) {
   return {
     id: credential.id,
     domain: credential.domain,
-    accessToken: '****',
+    accessToken,
     description: credential.description,
     createdAt: credential.createdAt != null ? String(credential.createdAt).replace(' ', 'T') : null,
     updatedAt: credential.updatedAt != null ? String(credential.updatedAt).replace(' ', 'T') : null,

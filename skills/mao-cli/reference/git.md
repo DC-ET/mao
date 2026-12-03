@@ -26,9 +26,9 @@
 | 系统默认凭证 CRUD | `git default-list` / `default-create` / `default-update` / `default-delete` |
 
 管理端另有按用户查看/删除凭证的接口：`GET /v1/admin/users/:id/git-credentials`（`user:read`）、
-`DELETE /v1/admin/users/:id/git-credentials/:credentialId`（`user:write`），Token 同样脱敏，供用户详情视图使用。
+`DELETE /v1/admin/users/:id/git-credentials/:credentialId`（`user:write`），供用户详情视图使用。这里的 `accessToken` 与个人列表相同，只回前 4 位和后 4 位。
 
-系统默认凭证（2026-11-12 起）端点：`GET/POST /v1/admin/git-default-credentials`、`PUT/DELETE /v1/admin/git-default-credentials/:id`（`settings:read` / `settings:write`）；`GET /v1/admin/git-domains`（`agent:read`，用户凭据域 ∪ 系统默认域）；`GET /v1/user/git-default-credentials`（登录即可，只回域名与备注）。
+系统默认凭证（2026-11-12 起）端点：`GET/POST /v1/admin/git-default-credentials`、`PUT/DELETE /v1/admin/git-default-credentials/:id`（`settings:read` / `settings:write`）。管理端列表、创建和更新响应的 `accessToken` 同样只回前后缀；把掩码原样提交给 `default-update` 不会覆盖已存 Token。`GET /v1/admin/git-domains`（`agent:read`，用户凭据域 ∪ 系统默认域）；`GET /v1/user/git-default-credentials`（登录即可，只回域名与备注，不含 Token）。
 
 ---
 
@@ -36,7 +36,7 @@
 
 ### 用途
 
-列出已保存的 Git 凭证。返回中的 `accessToken` 会被服务端脱敏为 `****`。
+列出已保存的 Git 凭证。返回中的 `accessToken` 只保留前 4 位和后 4 位，形如 `ghp_****oken`；长度不超过 8 或解密失败时仍为 `****`。明文不返回。创建和更新的响应同样只回这段掩码。把列表里的掩码原样提交给 `git update` 不会覆盖已存 Token。
 
 ### 参数说明
 

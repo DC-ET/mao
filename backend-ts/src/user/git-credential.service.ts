@@ -28,6 +28,29 @@ export function assertGitCredentialSecret(secret: string | null | undefined): vo
   );
 }
 
+/** 明文 Token 只留前 4 位和后 4 位。不超过 8 位时整段掩码，避免前后缀拼出全文。 */
+export function maskGitToken(token: string | null | undefined): string {
+  if (!hasText(token ?? undefined)) {
+    return '****';
+  }
+  if (token!.length <= 8) {
+    return '****';
+  }
+  return `${token!.slice(0, 4)}****${token!.slice(-4)}`;
+}
+
+/** 密文回显。解密失败退回整段掩码，不把异常抛到列表接口。 */
+export function maskedGitAccessToken(ciphertext: string | null | undefined, secretKey: string): string {
+  if (!hasText(ciphertext ?? undefined)) {
+    return '****';
+  }
+  try {
+    return maskGitToken(decryptAesCbc(ciphertext!, secretKey));
+  } catch {
+    return '****';
+  }
+}
+
 export class GitCredentialService {
   constructor(
     private readonly db: Db,
@@ -131,7 +154,11 @@ export class GitCredentialService {
       throw new BusinessException(ErrorCode.GIT_CREDENTIAL_NOT_FOUND);
     }
     if (hasText(accessToken ?? undefined)) {
-      credential.accessToken = encryptAesCbc(accessToken!.trim(), this.secretKey);
+      const incoming = accessToken!.trim();
+      // 列表回显的就是这段掩码。原样提交视为「不修改」，避免把 ghp_****oken 写回库里覆盖真 token。
+      if (incoming !== this.maskedAccessToken(credential.accessToken)) {
+        credential.accessToken = encryptAesCbc(incoming, this.secretKey);
+      }
     }
     if (description != null) {
       credential.description = description.trim() === '' ? null : description.trim();
@@ -152,13 +179,15 @@ export class GitCredentialService {
   }
 
   maskToken(token: string | null | undefined): string {
-    if (!hasText(token ?? undefined)) {
-      return '****';
-    }
-    if (token!.length <= 8) {
-      return '****';
-    }
-    return `${token!.slice(0, 4)}****${token!.slice(-4)}`;
+    return maskGitToken(token);
+  }
+
+  /**
+   * 列表回显：解密后只留前 4 位和后 4 位。
+   * 过短、空值或解密失败时退回整段 `****`，不把明文带出，单行坏密文也不拖垮列表。
+   */
+  maskedAccessToken(ciphertext: string | null | undefined): string {
+    return maskedGitAccessToken(ciphertext, this.secretKey);
   }
 
   static envVarNameForDomain(domain: string): string {

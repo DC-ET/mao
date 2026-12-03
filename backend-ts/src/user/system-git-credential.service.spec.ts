@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
-import { decryptAesCbc } from '../crypto/aes-cbc.js';
+import { decryptAesCbc, encryptAesCbc } from '../crypto/aes-cbc.js';
 import { SystemGitCredentialService } from './system-git-credential.service.js';
 
 function mockDb(queryResult: unknown[] = [], queryOneResult: unknown = null) {
@@ -64,6 +64,20 @@ describe('SystemGitCredentialService', () => {
     expect(data2.accessToken).not.toBe('old-cipher');
     expect(data2.accessToken).not.toContain('new-token');
     expect(data2.description).toBeNull();
+  });
+
+  it('maskedAccessToken 只留前后各 4 位；回传该掩码不改写 token', async () => {
+    const plain = 'ghp_super_secret_token';
+    const stored = encryptAesCbc(plain, SECRET);
+    const db = mockDb([], { id: 9, domain: 'github.com', accessToken: stored, description: null });
+    const svc = new SystemGitCredentialService(db as never, SECRET);
+    expect(svc.maskedAccessToken(stored)).toBe('ghp_****oken');
+    expect(svc.maskedAccessToken('not-a-cipher')).toBe('****');
+
+    await svc.update(9, 'ghp_****oken', '备注');
+    const [, , data] = (db.updateById as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(data.accessToken).toBe(stored);
+    expect(data.description).toBe('备注');
   });
 
   it('update/delete id 不存在 → GIT_CREDENTIAL_NOT_FOUND', async () => {

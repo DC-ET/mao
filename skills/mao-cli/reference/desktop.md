@@ -357,7 +357,7 @@ REST 非对话操作统一用 `mao` CLI（本 Skill），见 [SKILL.md](../SKILL
 
 ## Git 凭证
 
-「设置 → Git 凭证」：按**完整主机名**（如 `git.example.com`）存 Access Token，用于 HTTPS clone 与云端 git 操作。仅 HTTPS；push 需写权限。
+「设置 → Git 凭证」：按**完整主机名**（如 `git.example.com`）存 Access Token，用于 HTTPS clone 与云端 git 操作。列表只显示 Token 前 4 位和后 4 位（形如 `ghp_****oken`；过短则为 `****`），不回显完整令牌。仅 HTTPS；push 需写权限。
 
 CLI：`mao git ...`（见 [git.md](git.md)）。
 

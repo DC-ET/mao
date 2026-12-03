@@ -3,6 +3,7 @@ import { ErrorCode } from '../common/error-code.js';
 import { hasText } from '../common/case.js';
 import { normalizeAndValidateGitDomain } from '../common/git-domain.js';
 import { decryptAesCbc, encryptAesCbc } from '../crypto/aes-cbc.js';
+import { maskedGitAccessToken } from './git-credential.service.js';
 import { harnessLog } from '../harness/log.js';
 import type { Db } from '../db/db.js';
 
@@ -60,7 +61,11 @@ export class SystemGitCredentialService {
       throw new BusinessException(ErrorCode.GIT_CREDENTIAL_NOT_FOUND);
     }
     if (hasText(accessToken ?? undefined)) {
-      credential.accessToken = encryptAesCbc(accessToken!.trim(), this.secretKey);
+      const incoming = accessToken!.trim();
+      // 与个人凭证相同：回传当前掩码视为不修改，避免把 ghp_****oken 写回覆盖真 token。
+      if (incoming !== this.maskedAccessToken(credential.accessToken)) {
+        credential.accessToken = encryptAesCbc(incoming, this.secretKey);
+      }
     }
     if (description != null) {
       credential.description = description.trim() === '' ? null : description.trim();
@@ -116,6 +121,11 @@ export class SystemGitCredentialService {
       }
     }
     return map;
+  }
+
+  /** 管理端列表回显，口径与个人凭证相同：前 4 位 + 后 4 位。 */
+  maskedAccessToken(ciphertext: string | null | undefined): string {
+    return maskedGitAccessToken(ciphertext, this.secretKey);
   }
 
   /** 全站域枚举（系统默认侧）：供 /v1/admin/git-domains 与用户端「系统默认」灰行。 */

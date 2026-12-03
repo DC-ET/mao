@@ -137,12 +137,9 @@
             <template #empty><el-empty description="暂无 Git 凭证" :image-size="48" /></template>
             <el-table-column prop="id" label="ID" width="64" />
             <el-table-column prop="domain" label="域名" width="180" />
-            <!-- 后端 toVO 恒返回 '****'，展示原值没有信息量：改为配置状态标签并让出宽度给备注 -->
-            <el-table-column label="Token" width="90">
+            <el-table-column label="Token" width="140">
               <template #default="{ row }">
-                <el-tag :type="row.accessToken ? 'success' : 'info'" size="small">
-                  {{ row.accessToken ? '已配置' : '未配置' }}
-                </el-tag>
+                <span class="git-token-hint">{{ row.accessToken || '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="description" label="备注" min-width="160" show-overflow-tooltip>
@@ -497,6 +494,11 @@ function goSession(row: any) {
 
 .env-readonly-tip {
   margin-bottom: 12px;
+}
+
+.git-token-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
 }
 
 .text-muted {

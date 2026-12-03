@@ -18,14 +18,14 @@
         type="info"
         :closable="false"
         show-icon
-        title="加密项保存后仅显示掩码，留空表示不修改。"
+        title="加密项保存后只显示前 4 位和后 4 位，留空表示不修改。"
         class="config-tip"
       />
 
       <el-table v-loading="loading" :data="items" stripe>
         <el-table-column label="域名" prop="domain" min-width="200" show-overflow-tooltip />
-        <el-table-column label="Token" width="110">
-          <template #default="{ row }">{{ row.accessToken }}</template>
+        <el-table-column label="Token" width="150">
+          <template #default="{ row }"><span class="token-hint">{{ row.accessToken }}</span></template>
         </el-table-column>
         <el-table-column label="备注" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ row.description || '-' }}</template>
@@ -218,5 +218,10 @@ onMounted(() => {
 
 .token-toggle {
   cursor: pointer;
+}
+
+.token-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
 }
 </style>
