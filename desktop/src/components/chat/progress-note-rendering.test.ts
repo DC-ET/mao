@@ -16,7 +16,7 @@ describe('执行进展播报渲染接线', () => {
     expect(bubble).toContain("v-else-if=\"seg.type === 'progress-note'\"")
     expect(bubble).toContain('insertProgressNoteAtRound(result, note)')
     expect(bubble).toContain('getLiveProgressNote(props.sessionId, props.message.id)')
-    expect(bubble).toContain('hasTextAtOrAfterRound')
+    expect(bubble).not.toContain('hasTextAtOrAfterRound')
     expect(bubble).not.toContain('v-if="liveProgressNote"')
   })
 

@@ -329,14 +329,15 @@ function paintStroke(buf, size, x0, x1, y, alphaScale) {
  */
 function renderWritingFrame(gold, size, frameIndex) {
   const write = (1 - Math.cos((frameIndex / RUN_FRAME_COUNT) * Math.PI * 2)) / 2
-  const angle = ((-18 + write * 28) * Math.PI) / 180
+  // 倾斜只留几度，左右行程稍长，看起来是在纸上走笔而不是整支羽毛在晃。
+  const angle = ((-3 + write * 5) * Math.PI) / 180
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
-  const originX = size * 0.16
-  const travel = write * size * 0.26
+  const originX = size * 0.12
+  const travel = write * size * 0.18
   const tipDx = originX + travel
-  const tipDy = size * 0.7
-  const fit = (size * 0.52) / Math.max(gold.width, gold.height)
+  const tipDy = size * 0.9
+  const fit = (size * 0.76) / Math.max(gold.width, gold.height)
   const buf = Buffer.alloc(size * size * 4)
   paintStroke(buf, size, originX, tipDx, tipDy, write)
   for (let y = 0; y < size; y++) {

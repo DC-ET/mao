@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, hasTextAtOrAfterRound, insertProgressNoteAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -75,40 +75,19 @@ describe('insertProgressNoteAtRound', () => {
     expect(insertProgressNoteAtRound(segments, note).map(seg => seg.type)).toEqual(['tool', 'progress-note'])
   })
 
+  it('触发轮随后到达正文时仍保留播报，并排在同轮正文之后', () => {
+    const segments = [
+      { type: 'tool' as const, callId: 't15', round: 15 },
+      { type: 'text' as const, content: '第十五轮正文', round: 15 },
+    ]
+    expect(insertProgressNoteAtRound(segments, note).map(seg => seg.type))
+      .toEqual(['tool', 'text', 'progress-note'])
+  })
+
   it('缺少 round 元数据时维持末尾兜底；空时间线也能单独渲染播报', () => {
     expect(insertProgressNoteAtRound([{ type: 'text' as const, content: '旧气泡' }], note).map(seg => seg.type))
       .toEqual(['text', 'progress-note'])
     expect(insertProgressNoteAtRound([], note)).toEqual([{ type: 'progress-note', note }])
-  })
-})
-
-describe('hasTextAtOrAfterRound', () => {
-  it('累计气泡的早期正文不误杀后续静默轮播报', () => {
-    const m = msg({
-      content: '第一轮正文',
-      segments: [
-        { type: 'text', content: '第一轮正文', round: 1 },
-        { type: 'tool', callId: 't16', round: 16 },
-      ],
-    })
-    expect(hasTextAtOrAfterRound(m, 16)).toBe(false)
-  })
-
-  it('触发轮或更晚轮次出现正文时让位', () => {
-    const m = msg({
-      content: '第一轮正文第十六轮正文',
-      segments: [
-        { type: 'text', content: '第一轮正文', round: 1 },
-        { type: 'tool', callId: 't16', round: 16 },
-        { type: 'text', content: '第十六轮正文', round: 16 },
-      ],
-    })
-    expect(hasTextAtOrAfterRound(m, 16)).toBe(true)
-  })
-
-  it('没有 segment 元数据时回退到整条 content 的旧判断', () => {
-    expect(hasTextAtOrAfterRound(msg({ content: '已有正文' }), 16)).toBe(true)
-    expect(hasTextAtOrAfterRound(msg({ content: '' }), 16)).toBe(false)
   })
 })
 

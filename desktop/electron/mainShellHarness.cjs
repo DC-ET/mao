@@ -161,6 +161,8 @@ async function loadMain(options = {}) {
       this.icon = icon
       this.imageSets = (this.imageSets || 0) + 1
     }
+    setTitle(title) { this.title = title }
+    popUpContextMenu() { this.popups = (this.popups || 0) + 1 }
     on(ev, cb) { if (ev === 'click') this.clickHandlers.push(cb) }
     click() { for (const cb of this.clickHandlers) cb() }
   }

@@ -552,6 +552,28 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     expect(msgs.flatMap(m => m.toolCalls ?? []).map(c => c.id)).toEqual(['search-1', 'edit-1'])
   })
 
+  it('被删快照带有 REST 播报锚点时，播报转由当前流式气泡接管', () => {
+    const store = useSessionStore()
+    store.addUserMessage('3511', { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' })
+    const live = store.ensureStreamingAssistantMessage('3511')
+    store.appendDelta('3511', PLAN)
+    store.appendToolCallStart('3511', { tool_call_id: 'search-1', tool_name: 'search', arguments: '{}' })
+    store.updateToolCallResult('3511', { tool_call_id: 'search-1', result: 'ok', status: 'success' })
+    // 首屏先拉到播报、消息锚点尚未加载；它此时不是 WS origin 的实时条目。
+    store.setProgressNotes('3511', [{ id: '7', text: '已找到样例，接下来整理结构。', round: 1, anchorMsgId: '900' }])
+
+    store.applyFetchedMessages('3511', [
+      { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' },
+      {
+        id: '900', role: 'assistant', content: PLAN, createdAt: '2026-12-02 14:32:00',
+        toolCalls: [settledTool('search-1', 'search')],
+      },
+    ], { preserveStreamingAssistant: true })
+
+    expect(store.getMessages('3511').map(m => m.id)).toEqual(['u1', live.id])
+    expect(store.getLiveProgressNote('3511', live.id)?.text).toBe('已找到样例，接下来整理结构。')
+  })
+
   it('上一轮回复和后台完成通知不会被当成工具轮快照拿掉', () => {
     const store = useSessionStore()
     store.addUserMessage('3511', { id: 'u0', role: 'user', content: '上一问', createdAt: '2026-12-02 14:00:00' })

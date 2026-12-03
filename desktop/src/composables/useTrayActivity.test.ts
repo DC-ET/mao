@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anySessionRunning } from './useTrayActivity'
+import { anySessionRunning, completedUnreadCount, recentTraySessions } from './useTrayActivity'
 
 describe('anySessionRunning', () => {
   const empty = {
@@ -37,5 +37,35 @@ describe('anySessionRunning', () => {
       sessionEntities: [['1', { phase: 'IDLE' }]],
       subagentCache: [['1', [{ phase: 'COMPLETED' }]]],
     })).toBe(false)
+  })
+})
+
+describe('completedUnreadCount', () => {
+  it('只数已完成且未读的任务，正在看的和子代理不算', () => {
+    expect(completedUnreadCount({
+      sessionEntities: [
+        ['1', { id: '1', phase: 'COMPLETED', unread: true }],
+        ['2', { id: '2', phase: 'COMPLETED', unread: true }],
+        ['3', { id: '3', phase: 'FAILED', unread: true }],
+        ['4', { id: '4', phase: 'COMPLETED', unread: false }],
+        ['5', { id: '5', phase: 'COMPLETED', unread: true, sessionType: 'SUBAGENT' }],
+      ],
+      sideTaskCache: [['1', [{ id: 9, phase: 'COMPLETED', unread: true }]]],
+      activeSessionId: '2',
+    })).toBe(2)
+  })
+})
+
+describe('recentTraySessions', () => {
+  it('按更新时间取最近的主会话', () => {
+    expect(recentTraySessions([
+      ['1', { id: '1', title: '旧的', updatedAt: '2026-12-01T00:00:00Z' }],
+      ['2', { id: '2', title: '新的', updatedAt: '2026-12-03T00:00:00Z', sessionType: 'NORMAL' }],
+      ['3', { id: '3', title: '边路', updatedAt: '2026-12-04T00:00:00Z', sessionType: 'SIDE_TASK' }],
+      ['4', { id: '4', title: '归档', updatedAt: '2026-12-05T00:00:00Z', status: 'ARCHIVED' }],
+    ])).toEqual([
+      { id: '2', title: '新的' },
+      { id: '1', title: '旧的' },
+    ])
   })
 })

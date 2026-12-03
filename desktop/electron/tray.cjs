@@ -13,7 +13,8 @@ const { Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
 
 const RUN_FRAME_COUNT = 8
-const RUN_FRAME_MS = 140
+// 一整圈约 1.4 秒，是最初 140ms 帧间隔的 0.8 倍速。
+const RUN_FRAME_MS = 175
 
 function loadRunFrames() {
   const frames = []
@@ -42,6 +43,7 @@ function resolveTrayIcon(platform) {
  *   isWindowVisible: () => boolean,
  *   onShowHide: () => void,
  *   onNewTask: () => void,
+ *   onOpenSession: (sessionId: string) => void,
  *   onQuit: () => void,
  * }} handlers
  */
@@ -52,6 +54,9 @@ function createTray(handlers) {
   let timer = null
   let frameIndex = 0
   let animating = false
+  /** @type {{ id: string, title: string }[]} */
+  let recentSessions = []
+  let unreadCount = 0
   tray.setToolTip('Mao')
 
   function setActive(active) {
@@ -75,14 +80,39 @@ function createTray(handlers) {
     tray.setImage(idle)
   }
 
+  function applyUnreadTitle() {
+    if (process.platform !== 'darwin' || typeof tray.setTitle !== 'function') return
+    tray.setTitle(unreadCount > 0 ? ` ${unreadCount}` : '')
+  }
+
+  function setMenuState(state) {
+    const sessions = Array.isArray(state?.sessions) ? state.sessions : []
+    recentSessions = sessions
+      .map((item) => ({
+        id: item && item.id != null ? String(item.id) : '',
+        title: String(item?.title || '未命名会话').replace(/\s+/g, ' ').trim() || '未命名会话',
+      }))
+      .filter((item) => item.id)
+      .slice(0, 10)
+    const count = Math.floor(Number(state?.unreadCount) || 0)
+    unreadCount = count > 0 ? count : 0
+    applyUnreadTitle()
+    refresh()
+  }
+
   function refresh() {
     const visible = handlers.isWindowVisible()
+    const sessionItems = recentSessions.map((session) => ({
+      label: session.title.length > 48 ? `${session.title.slice(0, 47)}…` : session.title,
+      click: () => handlers.onOpenSession(session.id),
+    }))
     const template = [
+      ...sessionItems,
+      ...(sessionItems.length > 0 ? [{ type: 'separator' }] : []),
       {
         label: visible ? '隐藏主窗' : '显示主窗',
         click: handlers.onShowHide,
       },
-      { type: 'separator' },
       { label: '新建任务', click: handlers.onNewTask },
       { type: 'separator' },
       { label: '退出', click: handlers.onQuit },
@@ -90,14 +120,15 @@ function createTray(handlers) {
     tray.setContextMenu(Menu.buildFromTemplate(template))
   }
 
-  // 单击托盘图标：显示/隐藏切换（macOS 惯例是单击显示，这里与菜单项保持同一语义）
+  // 单击弹出菜单（最近会话在最上面）。右键同样是这份菜单。
   tray.on('click', () => {
-    handlers.onShowHide()
     refresh()
+    tray.popUpContextMenu()
   })
 
   refresh()
-  return { tray, refresh, setActive }
+  applyUnreadTitle()
+  return { tray, refresh, setActive, setMenuState }
 }
 
 module.exports = { createTray }

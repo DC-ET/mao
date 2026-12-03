@@ -1139,6 +1139,18 @@ function initTray() {
       }
       sendToRenderer('tray-new-task', {})
     },
+    onOpenSession: (sessionId) => {
+      const win = mainWindow
+      if (!win || win.isDestroyed()) {
+        createWindow()
+      } else {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      sendToRenderer('tray-open-session', { sessionId })
+      appTray?.refresh()
+    },
     onQuit: () => {
       // before-quit 置 quitting → close 不再拦截 → 全量清理后退出
       app.quit()
@@ -1329,6 +1341,11 @@ ipcMain.handle('desktop-notification-click-ack', () => {
 
 ipcMain.handle('desktop-tray-activity', (_event, active) => {
   appTray?.setActive(!!active)
+  return { ok: true }
+})
+
+ipcMain.handle('desktop-tray-menu', (_event, payload) => {
+  appTray?.setMenuState(payload && typeof payload === 'object' ? payload : {})
   return { ok: true }
 })
 

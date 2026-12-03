@@ -35,6 +35,17 @@ function ensureDesktopShellBridge(): void {
     })
   }
 
+  if (typeof api.onTrayOpenSession === 'function') {
+    api.onTrayOpenSession((payload: { sessionId?: string }) => {
+      const sessionId = payload?.sessionId
+      if (sessionId == null || sessionId === '') return
+      void (async () => {
+        const { default: router } = await import('../router')
+        await router.push(`/tasks/${sessionId}`).catch(() => undefined)
+      })()
+    })
+  }
+
   if (typeof api.onTrayFirstCloseHint === 'function') {
     api.onTrayFirstCloseHint(() => {
       ElMessage.info({
