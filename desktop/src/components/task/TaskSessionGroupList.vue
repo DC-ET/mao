@@ -6,6 +6,7 @@
     {{ emptyHint }}
   </div>
   <template v-else>
+    <!-- 拖拽把手只在分组标题行。整组 draggable 时，在会话标题上按下拖动也会拖起整个分组。 -->
     <div
       v-for="(group, index) in groupedSessions"
       :key="group.key"
@@ -14,14 +15,18 @@
         'drag-over': dragOverIndex === index && dragIndex !== index,
         'dragging': dragIndex === index
       }"
-      draggable="true"
-      @dragstart="onGroupDragStart($event, index)"
       @dragover="onGroupDragOver($event, index)"
       @dragleave="onGroupDragLeave"
       @drop="onGroupDrop($event, index)"
       @dragend="onGroupDragEnd"
     >
-      <div class="group-header" @click="toggleGroup(group.key)" @contextmenu.prevent="openGroupContextMenu($event, group.key)">
+      <div
+        class="group-header"
+        draggable="true"
+        @dragstart="onGroupDragStart($event, index)"
+        @click="toggleGroup(group.key)"
+        @contextmenu.prevent="openGroupContextMenu($event, group.key)"
+      >
         <div class="group-header-left">
           <span class="group-icon" :class="`icon-${groupIconKind(group.key, group.sessions)}`">
             <img
