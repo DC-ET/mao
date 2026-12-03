@@ -137,6 +137,8 @@ function handleSelect(agent: Agent) {
 .agent-row {
   display: flex;
   align-items: center;
+  /* 全局 button 默认居中；行被拉满后头像和名称要贴左 */
+  justify-content: flex-start;
   gap: 10px;
   width: 100%;
   min-width: 0;
