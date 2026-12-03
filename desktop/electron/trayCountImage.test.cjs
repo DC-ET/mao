@@ -2,7 +2,7 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { contentRight, cropColumns } = require('./trayCountImage.cjs')
+const { contentBoundsX, cropColumns } = require('./trayCountImage.cjs')
 
 function solid(width, height, x0, x1) {
   const buf = Buffer.alloc(width * height * 4)
@@ -14,16 +14,16 @@ function solid(width, height, x0, x1) {
   return buf
 }
 
-test('内容右缘按不透明像素算，裁掉右边的空列', () => {
-  const src = solid(22, 22, 2, 16)
-  assert.equal(contentRight(src, 22, 22), 16)
-  const cropped = cropColumns(src, 22, 22, 17)
-  assert.equal(cropped.length, 17 * 22 * 4)
-  assert.equal(cropped[(0 * 17 + 16) * 4 + 3], 255)
-  assert.equal(contentRight(cropped, 17, 22), 16)
+test('左右空白都裁掉，只留内容列', () => {
+  const src = solid(22, 22, 3, 16)
+  assert.deepEqual(contentBoundsX(src, 22, 22), { left: 3, right: 16 })
+  const cropped = cropColumns(src, 22, 22, 3, 14)
+  assert.equal(cropped.length, 14 * 22 * 4)
+  assert.equal(cropped[3], 255)
+  assert.equal(contentBoundsX(cropped, 14, 22).right, 13)
 })
 
 test('没有可裁的空列时保持原图', () => {
   const src = solid(8, 4, 0, 7)
-  assert.equal(cropColumns(src, 8, 4, 8), src)
+  assert.equal(cropColumns(src, 8, 4, 0, 8), src)
 })

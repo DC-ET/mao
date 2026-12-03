@@ -12,7 +12,7 @@
 
 const { Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
-const { contentRight, cropColumns } = require('./trayCountImage.cjs')
+const { contentBoundsX, cropColumns } = require('./trayCountImage.cjs')
 
 const RUN_FRAME_COUNT = 8
 // 一整圈约 1.4 秒，是最初 140ms 帧间隔的 0.8 倍速。
@@ -61,7 +61,7 @@ function createTray(handlers) {
   /** @type {{ id: string, title: string, unread: boolean, parentSessionId: string }[]} */
   let recentSessions = []
   let unreadCount = 0
-  /** 未读数显示时，空闲图标裁掉右侧空白，数字交给菜单栏文字。 */
+  /** 未读数显示时，空闲图标裁到羽毛边缘，数字交给菜单栏文字。 */
   let showingTight = false
   /** @type {Electron.NativeImage | null | undefined} */
   let tightIdle
@@ -99,24 +99,29 @@ function createTray(handlers) {
     if (typeof nativeImage.createFromBitmap !== 'function') return null
     const factors = typeof idle.getScaleFactors === 'function' ? idle.getScaleFactors() : [1]
     const scales = factors.length > 0 ? factors : [1]
-    const base = scales.includes(1) ? 1 : scales[0]
-    const baseSize = idle.getSize(base)
-    const baseW = Math.round(baseSize.width * base)
-    const baseH = Math.round(baseSize.height * base)
-    const baseBitmap = idle.toBitmap({ scaleFactor: base })
-    if (!baseBitmap || baseBitmap.length < baseW * baseH * 4) return null
-    const right = contentRight(baseBitmap, baseW, baseH)
-    if (right < 0) return null
-    const dipWidth = Math.ceil((right + 1) / base)
-    if (dipWidth >= baseSize.width) return null
-    let result = null
+    const bitmaps = []
+    let dipLeft = Infinity
+    let dipRight = -Infinity
     for (const scale of scales) {
       const size = idle.getSize(scale)
       const pixelW = Math.round(size.width * scale)
       const pixelH = Math.round(size.height * scale)
-      const src = scale === base ? baseBitmap : idle.toBitmap({ scaleFactor: scale })
+      const src = idle.toBitmap({ scaleFactor: scale })
+      if (!src || src.length < pixelW * pixelH * 4) return null
+      const bounds = contentBoundsX(src, pixelW, pixelH)
+      if (!bounds) return null
+      dipLeft = Math.min(dipLeft, bounds.left / scale)
+      dipRight = Math.max(dipRight, (bounds.right + 1) / scale)
+      bitmaps.push({ scale, pixelW, pixelH, src })
+    }
+    const origin = Math.floor(dipLeft)
+    const dipWidth = Math.ceil(dipRight) - origin
+    if (origin <= 0 && dipWidth >= bitmaps[0].pixelW / bitmaps[0].scale) return null
+    let result = null
+    for (const { scale, pixelW, pixelH, src } of bitmaps) {
+      const x0 = Math.round(origin * scale)
       const newW = Math.round(dipWidth * scale)
-      const cropped = cropColumns(src, pixelW, pixelH, newW)
+      const cropped = cropColumns(src, pixelW, pixelH, x0, newW)
       if (!cropped) return null
       if (!result) {
         result = nativeImage.createFromBitmap(cropped, { width: newW, height: pixelH, scaleFactor: scale })
@@ -133,7 +138,7 @@ function createTray(handlers) {
 
   /**
    * 未读数用菜单栏自己的文字，和系统状态栏图标的标题同一套字号、基线、间距。
-   * 空闲图标先裁掉羽毛右侧的空白，避免这段空白再叠上系统间距。
+   * 空闲图标裁到羽毛左右边缘，画布上的透明边不再占菜单栏宽度。
    */
   function applyUnreadPresentation() {
     if (process.platform !== 'darwin' || typeof tray.setTitle !== 'function') return
