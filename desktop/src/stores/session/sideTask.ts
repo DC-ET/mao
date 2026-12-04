@@ -210,6 +210,14 @@ export function createSideTaskModule(ctx: {
     return sideTaskCache.value.get(String(parentSessionId)) ?? []
   }
 
+  /** 批量已读成功后，清掉该主会话缓存里边路任务的未读点。 */
+  function clearSideTaskUnread(parentSessionId: string) {
+    const list = sideTaskCache.value.get(String(parentSessionId))
+    if (!list?.some(item => item.unread)) return
+    for (const item of list) item.unread = false
+    sideTaskCache.value = new Map(sideTaskCache.value)
+  }
+
   /** 按边路任务 id 反查其所属缓存键（根主会话 id 字符串）：递归平铺口径下事件只带直接父 id 时用。 */
   function findSideTaskRootKey(sideSessionId: number): string | null {
     for (const [parentSessionId, list] of sideTaskCache.value) {
@@ -237,6 +245,7 @@ export function createSideTaskModule(ctx: {
     reconcileSideTaskPendingCounts,
     removeSideTask,
     getSideTasks,
+    clearSideTaskUnread,
     findSideTaskRootKey,
     reset,
   }

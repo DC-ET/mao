@@ -187,7 +187,7 @@ mao session delete --id 12
 
 ### 用途
 
-- `mark-read`：标记已读（`PUT /sessions/{id}/read`）
+- `mark-read`：标记已读（`PUT /sessions/{id}/read`）。桌面聚焦「全部标为已读」走 `PUT /sessions/read`，请求体 `{ ids: number[] }`，一次最多 500 个，并同时清掉这些会话未归档边路任务的未读。
 - `archive`：归档（`PUT /sessions/{id}/archive`）
 - `unarchive`：取消归档（`PUT /sessions/{id}/unarchive`）
 

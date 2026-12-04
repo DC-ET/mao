@@ -424,6 +424,27 @@ describe('session store 实体/投影模型', () => {
     expect(store.getSessionEntity('1')?.running).toBe(true)
   })
 
+  it('markTreesRead：成功后清主会话和边路任务未读；失败保持原样', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1', { unread: true, treeUnread: true })] }] },
+    })
+    await store.fetchSessions()
+    store.setSideTasks('1', [{ id: 9, title: '边路', phase: 'COMPLETED', unread: true } as any])
+
+    mockPut.mockRejectedValueOnce(new Error('network'))
+    await expect(store.markTreesRead(['1'])).resolves.toBe(false)
+    expect(store.getSessionEntity('1')?.unread).toBe(true)
+    expect(store.getSideTasks('1')[0]?.unread).toBe(true)
+
+    mockPut.mockResolvedValueOnce({ data: { ids: [1] } })
+    await expect(store.markTreesRead(['1'])).resolves.toBe(true)
+    expect(mockPut).toHaveBeenLastCalledWith('/sessions/read', { ids: [1] })
+    expect(store.getSessionEntity('1')?.unread).toBe(false)
+    expect(store.getSessionEntity('1')?.treeUnread).toBe(false)
+    expect(store.getSideTasks('1')[0]?.unread).toBe(false)
+  })
+
   it('markAsRead：API 成功后才清本地；失败保留本地未读', async () => {
     const store = useSessionStore()
     mockGet.mockResolvedValueOnce({

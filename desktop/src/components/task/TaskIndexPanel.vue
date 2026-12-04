@@ -106,6 +106,8 @@
                 v-model:history-collapsed="historyCollapsed"
                 :show-item-actions="showItemActions"
                 :load-focus="loadFocus"
+                :marking-all-read="markingAllRead"
+                :mark-all-unread-read="markAllUnreadRead"
                 :select-session="selectSession"
                 :open-context-menu="openContextMenu"
                 :on-edit-keydown="onEditKeydown"
@@ -323,7 +325,7 @@ import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
-import { avatarMark, avatarTone, compareGroupsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
+import { avatarMark, avatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 
@@ -380,6 +382,7 @@ const focusVisibleCount = ref(FOCUS_DEFAULT_VISIBLE)
 const focusError = ref(false)
 /** 本次聚焦里点开过的未读会话。已读后仍留在「待查看」原位置，直到刷新或离开聚焦。 */
 const pinnedFocusUnreadIds = ref(new Set<string>())
+const markingAllRead = ref(false)
 /** 「待查看」上次的展示顺序。点开未读时用来把那一行钉在原地。 */
 const stickyUnreadIds = ref<string[]>([])
 
@@ -1180,6 +1183,7 @@ const focusBuckets = computed(() => {
     else if (status === 'unread') unread.push(session)
     else done.push(session)
   }
+  done.sort(compareSessionsByRecentActivity)
   return { attention, running, unread, done }
 })
 
@@ -1252,6 +1256,21 @@ function effectivePhaseClass(session: Session): string {
     : sides.some(t => SIDE_ACTIVE_PHASES.has(t.phase))
   if (session.treeRunning || hasRunningSide) return 'running'
   return phaseClass(session.phase)
+}
+
+async function markAllUnreadRead() {
+  if (markingAllRead.value) return
+  const ids = focusBuckets.value.unread.map((session) => String(session.id))
+  if (ids.length === 0) return
+  markingAllRead.value = true
+  try {
+    const ok = await sessionStore.markTreesRead(ids)
+    if (!ok) return
+    const drop = new Set(ids)
+    pinnedFocusUnreadIds.value = new Set([...pinnedFocusUnreadIds.value].filter((id) => !drop.has(id)))
+  } finally {
+    markingAllRead.value = false
+  }
 }
 
 async function selectSession(session: Session) {

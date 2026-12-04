@@ -21,12 +21,13 @@ export function createSessionListModule(ctx: {
   viewingSideTaskId: { value: number | null }
   purgeSessionRuntime: (sid: string) => void
   reconcileSideTaskPendingCounts: (parentSessionId: string, approvalCount?: number, questionCount?: number) => void
+  clearSideTaskUnread: (parentSessionId: string) => void
   setCompacting: (sessionId: string, compacting: boolean) => void
   clearLlmRetry: (sessionId: string) => void
   setLlmRetry: (sessionId: string, info: any) => void
   setExecutionError: (sessionId: string, message: string) => void
 }) {
-  const { sessionPendingApprovals: getSessionPendingApprovals, sessionPendingQuestions: getSessionPendingQuestions, sessionContextWindow: getSessionContextWindow, ctxSessionPhases: getCtxSessionPhases, viewingSideTaskId, purgeSessionRuntime, reconcileSideTaskPendingCounts, setCompacting, clearLlmRetry, setLlmRetry, setExecutionError } = ctx
+  const { sessionPendingApprovals: getSessionPendingApprovals, sessionPendingQuestions: getSessionPendingQuestions, sessionContextWindow: getSessionContextWindow, ctxSessionPhases: getCtxSessionPhases, viewingSideTaskId, purgeSessionRuntime, reconcileSideTaskPendingCounts, clearSideTaskUnread, setCompacting, clearLlmRetry, setLlmRetry, setExecutionError } = ctx
 
   /** 只在还没有实时水位时写入。进行中的 context_window 不被列表快照盖掉。 */
   function rememberPersistedContext(session: { id?: string | number; contextTokens?: number | null; contextManifest?: Session['contextManifest'] }) {
@@ -842,6 +843,32 @@ export function createSessionListModule(ctx: {
     }
   }
 
+  /** 一次把这些主会话及其未归档边路任务标为已读。失败时本地未读保持不变。 */
+  async function markTreesRead(sessionIds: string[]): Promise<boolean> {
+    const ids = [...new Set(sessionIds.map(id => String(id)).filter(Boolean))]
+    if (ids.length === 0) return true
+    const marked = new Set<string>()
+    try {
+      const chunkSize = 500
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize)
+        const { data } = await api.put('/sessions/read', { ids: chunk.map(id => Number(id)) })
+        const returned = Array.isArray(data?.ids) ? data.ids.map((id: unknown) => String(id)) : chunk
+        for (const id of returned) marked.add(id)
+      }
+    } catch {
+      return false
+    }
+    for (const id of marked) {
+      const entity = sessionEntities.value.get(id)
+      if (entity && (entity.unread || entity.treeUnread)) {
+        upsertSessionEntity({ ...entity, unread: false, treeUnread: false })
+      }
+      clearSideTaskUnread(id)
+    }
+    return true
+  }
+
   function applyRuntimeStatus(session: Session) {
     const sid = String(session.id)
     const status = session.runtimeStatus
@@ -941,6 +968,7 @@ export function createSessionListModule(ctx: {
     updateSessionAgent,
     deleteSession,
     markAsRead,
+    markTreesRead,
     applyRuntimeStatus,
     bumpGroupMetaForSession,
     reset,

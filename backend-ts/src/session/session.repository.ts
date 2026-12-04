@@ -320,6 +320,38 @@ export class SessionRepository {
     return byRoot;
   }
 
+  /** 只保留属于该用户、且未删除的会话 id。别人的 id 直接丢掉，不报错。 */
+  async listIdsOwnedByUser(userId: number, ids: number[]): Promise<number[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const owned: number[] = [];
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.db.query<{ id: number }>(
+        `SELECT id FROM \`session\` WHERE user_id = ? AND ${notDeleted()} AND id IN (${placeholders})`,
+        [userId, ...chunk],
+      );
+      for (const row of rows) owned.push(num(row.id));
+    }
+    return owned;
+  }
+
+  /** 把这些会话的未读清掉。只动本人、且当前确实未读的行。 */
+  async clearUnreadForOwnedIds(userId: number, ids: number[]): Promise<void> {
+    const unique = [...new Set(ids)];
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      await this.db.execute(
+        `UPDATE \`session\` SET unread = 0 WHERE user_id = ? AND unread = 1 AND ${notDeleted()} AND id IN (${placeholders})`,
+        [userId, ...chunk],
+      );
+    }
+  }
+
   /** 单根递归列出全部后代边路任务（按 updated_at 降序、id 降序平铺）。 */
   async listDescendantSideTasks(rootId: number, userId?: number): Promise<Session[]> {
     const byRoot = await this.listDescendantSideTasksByRoots([rootId], userId);

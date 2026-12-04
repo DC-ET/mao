@@ -79,6 +79,7 @@ describe('session and admin routes', () => {
       archiveSession: vi.fn(),
       unarchiveSession: vi.fn(),
       markAsRead: vi.fn(),
+      markOwnedTreesRead: vi.fn(async () => [1]),
       updateTitle: vi.fn(),
       updateSummary: vi.fn(),
       updateProjectKey: vi.fn(),
@@ -216,6 +217,9 @@ describe('session and admin routes', () => {
     expect((await json('PUT', '/v1/sessions/1/archive')).body.code).toBe(0);
     expect((await json('PUT', '/v1/sessions/1/unarchive')).body.code).toBe(0);
     expect((await json('PUT', '/v1/sessions/1/read')).body.code).toBe(0);
+    expect((await json('PUT', '/v1/sessions/read', { ids: [1, '2'] })).body.data).toEqual({ ids: [1] });
+    expect(vi.mocked(sessionService.markOwnedTreesRead)).toHaveBeenCalledWith(expect.any(Number), [1, 2]);
+    expect((await json('PUT', '/v1/sessions/read', { ids: [] })).body.code).not.toBe(0);
     expect((await json('PATCH', '/v1/sessions/1', { title: 'n' })).body.code).toBe(0);
     expect((await json('GET', '/v1/sessions/1/side-tasks')).body.data).toEqual([]);
     expect((await json('GET', '/v1/sessions/1/subagents')).body.data).toEqual([]);

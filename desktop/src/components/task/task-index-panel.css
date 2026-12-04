@@ -810,10 +810,39 @@
   color: var(--sb-muted);
 }
 
-.task-index-panel .focus-group-label span {
+.task-index-panel .focus-group-aside {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.task-index-panel .focus-group-count {
   font-variant-numeric: tabular-nums;
   color: var(--sb-muted-light);
   font-weight: 500;
+}
+
+.task-index-panel .mark-all-read-btn {
+  border: 0;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--sb-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.task-index-panel .mark-all-read-btn:hover:not(:disabled) {
+  background: rgba(var(--aw-accent-rgb), 0.1);
+}
+
+.task-index-panel .mark-all-read-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .task-index-panel .focus-workspace-tag {

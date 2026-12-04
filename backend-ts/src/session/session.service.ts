@@ -1740,6 +1740,28 @@ export class SessionService {
     }
   }
 
+  /** 一次把若干主会话、以及它们未归档的后代边路任务标为已读。不属于本人的 id 跳过。 */
+  static readonly MARK_READ_BATCH_LIMIT = 500;
+
+  async markOwnedTreesRead(userId: number, rootIds: number[]): Promise<number[]> {
+    const unique = [...new Set(rootIds)];
+    if (unique.length === 0) return [];
+    if (unique.length > SessionService.MARK_READ_BATCH_LIMIT) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '一次最多标记 500 个会话');
+    }
+    const owned = await this.sessionRepo.listIdsOwnedByUser(userId, unique);
+    if (owned.length === 0) return [];
+    const descendants = await this.sessionRepo.listDescendantSideTasksByRoots(owned, userId);
+    const all = new Set(owned);
+    for (const list of descendants.values()) {
+      for (const side of list) {
+        if (side.id != null) all.add(side.id);
+      }
+    }
+    await this.sessionRepo.clearUnreadForOwnedIds(userId, [...all]);
+    return owned;
+  }
+
   async updateSummary(sessionId: number, summary: string): Promise<void> {
     await this.getSession(sessionId);
     await this.sessionRepo.updateFields(sessionId, { summary });

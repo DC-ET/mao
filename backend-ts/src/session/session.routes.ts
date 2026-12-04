@@ -511,6 +511,18 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     return sendOk(reply);
   });
 
+  app.put('/v1/sessions/read', async (request, reply) => {
+    const userId = requireUserId(request);
+    const body = bodyOf<{ ids?: unknown }>(request);
+    const ids = Array.isArray(body.ids) ? collectEntityIds(body.ids) : [];
+    if (ids.length === 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'ids 不能为空');
+    }
+    const marked = await sessionService.markOwnedTreesRead(userId, ids);
+    for (const id of marked) treeSignalPublisher.publish(id);
+    return sendOk(reply, { ids: marked });
+  });
+
   app.put('/v1/sessions/:id/read', async (request, reply) => {
     const userId = requireUserId(request);
     const id = pathId(request);

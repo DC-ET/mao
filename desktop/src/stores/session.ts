@@ -33,6 +33,7 @@ export const useSessionStore = defineStore('session', () => {
       trace.clearTraceRecords(sid)
     },
     reconcileSideTaskPendingCounts: sideTask.reconcileSideTaskPendingCounts,
+    clearSideTaskUnread: sideTask.clearSideTaskUnread,
     setCompacting: (sid, v) => messageRuntime.setCompacting(sid, v),
     clearLlmRetry: (sid) => messageRuntime.clearLlmRetry(sid),
     setLlmRetry: (sid, info) => messageRuntime.setLlmRetry(sid, info),

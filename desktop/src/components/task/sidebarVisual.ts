@@ -78,6 +78,18 @@ export function sessionActivityTime(session: {
   return session.treeLastActivityAt || session.updatedAt || session.createdAt || ''
 }
 
+/** 同一栏里的会话：按右侧展示的活跃时间倒序，时间相同再按 id 倒序。 */
+export function compareSessionsByRecentActivity<T extends {
+  id?: string | number
+  treeLastActivityAt?: string | null
+  updatedAt?: string
+  createdAt?: string
+}>(a: T, b: T): number {
+  const diff = activityStamp(b) - activityStamp(a)
+  if (diff !== 0) return diff
+  return Number(b.id ?? 0) - Number(a.id ?? 0)
+}
+
 function activityStamp(item: { treeLastActivityAt?: string | null; updatedAt?: string; createdAt?: string }): number {
   const raw = sessionActivityTime(item)
   const time = raw ? new Date(raw).getTime() : 0

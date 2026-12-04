@@ -12,7 +12,20 @@
   <template v-else>
     <template v-for="section in sections" :key="section.key">
       <template v-if="section.items.length > 0">
-        <div class="focus-group-label">{{ section.label }}<span>{{ section.items.length }}</span></div>
+        <div class="focus-group-label">
+          <span class="focus-group-name">{{ section.label }}</span>
+          <span class="focus-group-aside">
+            <button
+              v-if="section.key === 'unread'"
+              type="button"
+              class="mark-all-read-btn"
+              :disabled="markingAllRead"
+              aria-label="将待查看全部标为已读"
+              @click="markAllUnreadRead"
+            >全部标为已读</button>
+            <span class="focus-group-count">{{ section.items.length }}</span>
+          </span>
+        </div>
         <TaskSidebarSessionRow
           v-for="session in section.items"
           :key="session.id"
@@ -103,6 +116,8 @@ const props = defineProps<{
   editingSessionId: string | null
   showItemActions: boolean
   loadFocus: () => void
+  markingAllRead: boolean
+  markAllUnreadRead: () => void
   selectSession: (session: Session) => void
   openContextMenu: (e: MouseEvent, session: Session, zone: 'standard' | 'archived') => void
   onEditKeydown: (e: KeyboardEvent) => void

@@ -7,6 +7,7 @@ import {
   groupKindLabel,
   resolveSidebarStatus,
   sessionAvatarText,
+  compareSessionsByRecentActivity,
   sessionActivityTime,
   sessionPrimaryText,
   sessionSecondaryText,
@@ -78,6 +79,13 @@ describe('sidebarVisual', () => {
       treeLastActivityAt: '2026-12-04T11:01:36',
     })).toBe('2026-12-04T11:01:36')
     expect(sessionActivityTime({ updatedAt: '2026-12-03T18:00:00' })).toBe('2026-12-03T18:00:00')
+  })
+
+  it('会话按树活跃时间倒序，时间相同按 id 倒序', () => {
+    const older = { id: '3', updatedAt: '2026-12-04T12:30:00', treeLastActivityAt: '2026-11-13T08:00:00' }
+    const newer = { id: '1', updatedAt: '2026-11-01T00:00:00', treeLastActivityAt: '2026-12-04T12:30:00' }
+    const tiedLow = { id: '2', treeLastActivityAt: '2026-12-04T12:30:00' }
+    expect([older, tiedLow, newer].sort(compareSessionsByRecentActivity).map(item => item.id)).toEqual(['2', '1', '3'])
   })
 
   it('状态优先级：待审批压过执行中，执行中压过未读', () => {
