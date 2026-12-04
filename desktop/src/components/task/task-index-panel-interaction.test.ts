@@ -368,6 +368,48 @@ describe('TaskIndexPanel 新建会话入口', () => {
     app.unmount()
   })
 
+  it('离开聚焦时回到工作区列表，不留在之前打开的分组', async () => {
+    store.sessions = [row('1')]
+    const listMode = ref<'standard' | 'focus'>('standard')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        return () => h(TaskIndexPanel as any, {
+          collapsed: false,
+          listMode: listMode.value,
+          'onUpdate:listMode': (mode: 'standard' | 'focus') => { listMode.value = mode },
+          onToggle: () => {},
+          onNewTask: () => {},
+          onNewTaskFromGroup: () => {},
+        })
+      },
+    })
+    app.use(createPinia())
+    app.mount(host)
+    await tick()
+    await openGroup(host)
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+
+    q(host, '.mode-toggle-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    q(host, '.pane-groups .back-pill-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('standard')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(q(host, '.pane-title')!.textContent).toBe('工作区')
+
+    await openGroup(host)
+    q(host, '.mode-toggle-btn')!.click()
+    await tick()
+    q(host, '.mode-toggle-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('standard')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    app.unmount()
+  })
+
   it('聚焦模式同样提供新建会话入口', async () => {
     const { host, app } = mountPanel('focus')
     await tick()

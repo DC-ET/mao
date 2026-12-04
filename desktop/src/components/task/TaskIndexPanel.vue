@@ -20,8 +20,8 @@
                   :class="{ active: listMode === 'focus' }"
                   type="button"
                   :aria-pressed="listMode === 'focus'"
-                  :title="listMode === 'focus' ? '切换到标准模式' : '聚焦模式：查看所有待处理与运行中任务'"
-                  :aria-label="listMode === 'focus' ? '切换到标准模式' : '聚焦模式：查看所有待处理与运行中任务'"
+                  :title="listMode === 'focus' ? '返回工作区' : '聚焦模式：查看所有待处理与运行中任务'"
+                  :aria-label="listMode === 'focus' ? '返回工作区' : '聚焦模式：查看所有待处理与运行中任务'"
                   @click="toggleListMode"
                 >
                   <el-icon :size="16">
@@ -48,8 +48,8 @@
                 v-if="listMode === 'focus'"
                 class="back-pill-btn"
                 type="button"
-                title="返回分组"
-                aria-label="返回分组"
+                title="返回工作区"
+                aria-label="返回工作区"
                 @click="exitFocus"
               >
                 <el-icon :size="15"><ArrowLeft /></el-icon>
@@ -506,10 +506,16 @@ const focusMainSessions = computed(() => {
 })
 
 function toggleListMode() {
-  emit('update:listMode', props.listMode === 'focus' ? 'standard' : 'focus')
+  if (props.listMode === 'focus') {
+    exitFocus()
+    return
+  }
+  emit('update:listMode', 'focus')
 }
 
 function exitFocus() {
+  // 聚焦期间可能还记着进入前打开的分组。退出后停在工作区列表，不要滑回那组的会话。
+  viewingGroupKey.value = null
   emit('update:listMode', 'standard')
 }
 
