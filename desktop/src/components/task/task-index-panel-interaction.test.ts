@@ -180,6 +180,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   mockPanelWidth = 280
   store.sessions = []
+  store.activeSessionId = null
   store.fetchSessions.mockClear()
   store.fetchFocusSessions.mockClear()
   store.deleteSession.mockClear()
@@ -370,6 +371,7 @@ describe('TaskIndexPanel 新建会话入口', () => {
 
   it('离开聚焦时回到工作区列表，不留在之前打开的分组', async () => {
     store.sessions = [row('1')]
+    store.activeSessionId = '1'
     const listMode = ref<'standard' | 'focus'>('standard')
     const host = document.createElement('div')
     document.body.appendChild(host)

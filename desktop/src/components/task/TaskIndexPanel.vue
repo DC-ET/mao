@@ -514,7 +514,9 @@ function toggleListMode() {
 }
 
 function exitFocus() {
-  // 聚焦期间可能还记着进入前打开的分组。退出后停在工作区列表，不要滑回那组的会话。
+  // 退出会改变定位键，随后的自动定位会把当前会话推进分组。这里先拦住，停在工作区列表。
+  skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
+  revealToken += 1
   viewingGroupKey.value = null
   emit('update:listMode', 'standard')
 }
@@ -942,6 +944,8 @@ onUnmounted(() => {
  * 用户随后手动收起分组不会被立刻再展开。
  */
 let revealToken = 0
+/** 用户刚离开聚焦时，不要把当前会话再推进它所在的分组。换到别的会话后恢复自动定位。 */
+let skipGroupRevealForSession: string | null = null
 
 async function revealActiveSession(id: string | null) {
   const token = ++revealToken
@@ -973,6 +977,8 @@ async function revealActiveSession(id: string | null) {
       doneVisibleCount.value = Math.max(doneVisibleCount.value, doneIndex + 1)
     }
   } else {
+    if (skipGroupRevealForSession != null && String(id) === skipGroupRevealForSession) return
+    skipGroupRevealForSession = null
     const plan = planGroupReveal(
       id,
       groupedSessions.value.map((g) => ({ key: g.key, sessionIds: g.sessions.map((s) => String(s.id)) })),
