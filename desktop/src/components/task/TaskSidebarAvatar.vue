@@ -1,12 +1,12 @@
 <template>
   <span class="avatar" :class="[tone, size === 'sm' ? 'sm' : '', size === 'session' ? 'session-av' : '', running ? 'is-running' : '']">
     <img v-if="imageUrl" class="avatar-photo" :src="imageUrl" alt="" />
-    <template v-else>{{ mark }}</template>
+    <template v-else-if="!kind">{{ mark }}</template>
     <span v-if="showAgentBadge" class="avatar-agent" :class="{ 'is-photo': !!agentImageUrl }" :title="agentTitle || agentMark || ''">
       <img v-if="agentImageUrl" :src="agentImageUrl" alt="" />
       <template v-else>{{ agentMark }}</template>
     </span>
-    <span v-else-if="kind && size !== 'session'" class="avatar-kind" :class="`kind-${kind}`" :title="kindTitle">
+    <span v-else-if="kind && size !== 'session'" class="avatar-kind" :class="[`kind-${kind}`, { 'is-main': !imageUrl }]" :title="kindTitle">
       <img v-if="kind === 'feishu'" class="brand-icon" :src="feishuLogo" alt="" />
       <img v-else-if="kind === 'dingtalk'" class="brand-icon" :src="dingtalkLogo" alt="" />
       <img v-else-if="kind === 'weixin'" class="brand-icon" :src="weixinLogo" alt="" />

@@ -546,6 +546,21 @@
 .task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
 
+/* 无自定义图片时，通道/来源图标直接铺满作为默认头像（替代字母 mark + 小角标） */
+.task-index-panel .avatar-kind.is-main {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  box-shadow: none;
+}
+
+.task-index-panel .avatar-kind.is-main svg,
+.task-index-panel .avatar-kind.is-main .brand-icon {
+  width: 50%;
+  height: 50%;
+}
+
 .task-index-panel .avatar-count {
   position: absolute;
   top: -4px;
