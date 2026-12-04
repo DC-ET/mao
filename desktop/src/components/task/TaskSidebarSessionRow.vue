@@ -1,0 +1,167 @@
+<template>
+  <div
+    class="session-item"
+    :class="{
+      active: active,
+      'is-selected': active,
+      'is-unread': status === 'unread',
+      'is-selecting': selecting,
+      'confirming-delete': confirmingDelete,
+      editing,
+    }"
+    :data-session-id="session.id"
+    role="button"
+    tabindex="0"
+    @click="onRowClick"
+    @contextmenu.prevent="openContextMenu($event, session, rowZone)"
+    @keydown.enter.prevent="onRowClick"
+  >
+    <input
+      v-if="selecting"
+      type="checkbox"
+      class="session-checkbox session-select-checkbox"
+      :checked="selected"
+      :disabled="!canSelect"
+      :title="canSelect ? '' : '运行中或已归档的任务不能批量归档'"
+      @click.stop="toggleSelect(session)"
+    />
+    <TaskSidebarAvatar
+      :mark="mark"
+      :tone="tone"
+      size="session"
+      :image-url="imageUrl"
+      :running="status === 'running'"
+    />
+    <span class="row-main">
+      <span class="row-top">
+        <input
+          v-if="editing"
+          v-model="editingTitle"
+          class="session-title-input"
+          @keydown="onEditKeydown"
+          @click.stop
+          @blur="onEditBlur()"
+        />
+        <span v-else class="row-title session-title">{{ primary }}</span>
+        <span class="row-top-right">
+          <span class="row-time">{{ timeText }}</span>
+          <span v-if="showActions && !selecting" class="row-quick-actions session-item-actions">
+            <template v-if="confirmingDelete">
+              <button class="mini-action-btn action-btn action-confirm" title="确认删除" aria-label="确认删除" :disabled="isDeleting(session.id)" @click.stop="confirmDelete($event, session.id)">
+                <el-icon :size="13"><Check /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-cancel" title="取消" aria-label="取消" @click.stop="cancelDelete($event)">
+                <el-icon :size="13"><Close /></el-icon>
+              </button>
+            </template>
+            <template v-else-if="editing">
+              <button class="mini-action-btn action-btn action-confirm" title="确认" aria-label="确认" @click.stop="confirmEdit($event)">
+                <el-icon :size="13"><Check /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-cancel" title="取消" aria-label="取消" @click.stop="cancelEdit($event)">
+                <el-icon :size="13"><Close /></el-icon>
+              </button>
+            </template>
+            <template v-else-if="rowZone === 'archived'">
+              <button class="mini-action-btn action-btn action-restore" title="恢复" aria-label="恢复" :disabled="isArchiving(session.id)" @click.stop="doUnarchive(session.id)">
+                <el-icon :size="13"><RefreshLeft /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-edit" title="重命名" aria-label="重命名" @click.stop="startEdit($event, session)">
+                <el-icon :size="13"><EditPen /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-delete danger" title="删除任务" aria-label="删除任务" @click.stop="startDelete($event, session.id)">
+                <el-icon :size="13"><Delete /></el-icon>
+              </button>
+            </template>
+            <template v-else>
+              <button class="mini-action-btn action-btn action-edit" title="重命名" aria-label="重命名" @click.stop="startEdit($event, session)">
+                <el-icon :size="13"><EditPen /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" @click.stop="startArchive($event, session)">
+                <el-icon :size="13"><FolderChecked /></el-icon>
+              </button>
+            </template>
+          </span>
+        </span>
+      </span>
+      <span class="row-bottom">
+        <span class="row-sub" :class="{ 'is-empty': !secondary && !groupTag }">
+          <span v-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>{{ secondary || (groupTag ? '' : '') }}
+        </span>
+        <span v-if="pillLabel" class="status-pill" :class="status">{{ pillLabel }}</span>
+        <span v-else-if="status === 'unread'" class="unread-dot" title="未读"></span>
+      </span>
+    </span>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Check, Close, Delete, EditPen, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
+import type { Session } from '../../stores/session'
+import { useAgentStore } from '../../stores/agent'
+import { useRelativeTime } from '../../composables/useRelativeTime'
+import { resolveAvatarUrl } from '../../utils/avatar'
+import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
+import {
+  avatarMark,
+  avatarTone,
+  formatSidebarTime,
+  sessionPrimaryText,
+  sessionSecondaryText,
+  sidebarStatusLabel,
+  type SidebarStatus,
+} from './sidebarVisual'
+
+const props = defineProps<{
+  session: Session
+  status: SidebarStatus
+  active: boolean
+  selecting?: boolean
+  selected?: boolean
+  canSelect?: boolean
+  editing?: boolean
+  confirmingDelete?: boolean
+  showActions?: boolean
+  groupTag?: string
+  zone?: 'standard' | 'archived'
+  toggleSelect: (session: Session) => void
+  openContextMenu: (e: MouseEvent, session: Session, zone: 'standard' | 'archived') => void
+  onEditKeydown: (e: KeyboardEvent) => void
+  onEditBlur: () => void
+  confirmDelete: (e: MouseEvent, sessionId: string) => void
+  cancelDelete: (e?: MouseEvent) => void
+  isDeleting: (id: string) => boolean
+  confirmEdit: (e?: MouseEvent) => void
+  cancelEdit: (e?: MouseEvent) => void
+  startEdit: (e: MouseEvent, session: Session) => void
+  startArchive: (e: MouseEvent, session: Session) => void
+  startDelete: (e: MouseEvent, sessionId: string) => void
+  doUnarchive: (id: string) => void
+  isArchiving: (id: string) => boolean
+  selectSession: (session: Session) => void
+}>()
+
+const editingTitle = defineModel<string>('editingTitle', { default: '' })
+const now = useRelativeTime()
+const agentStore = useAgentStore()
+
+const rowZone = computed(() => props.zone ?? 'standard')
+const primary = computed(() => sessionPrimaryText(props.session))
+const secondary = computed(() => sessionSecondaryText(props.session))
+const timeText = computed(() => formatSidebarTime(props.session.updatedAt || props.session.createdAt, now.value))
+const agent = computed(() => agentStore.getAgentById(props.session.agentId))
+const mark = computed(() => avatarMark(agent.value?.name || props.session.agentName || primary.value))
+const tone = computed(() => avatarTone(props.session.agentId || props.session.agentName || primary.value))
+const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
+const pillLabel = computed(() => sidebarStatusLabel(props.status))
+
+function onRowClick() {
+  if (props.editing) return
+  if (props.selecting) {
+    props.toggleSelect(props.session)
+    return
+  }
+  props.selectSession(props.session)
+}
+</script>

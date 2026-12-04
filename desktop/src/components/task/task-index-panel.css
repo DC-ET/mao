@@ -1,22 +1,66 @@
 .task-index-panel {
+  --sb-bg: #f5f5f7;
+  --sb-surface: #ffffff;
+  --sb-surface-subtle: #fafafc;
+  --sb-hover: rgba(0, 0, 0, 0.045);
+  --sb-hover-strong: rgba(0, 0, 0, 0.075);
+  --sb-selected: rgba(var(--aw-accent-rgb), 0.09);
+  --sb-primary: var(--aw-accent);
+  --sb-ink: #1d1d1f;
+  --sb-ink-2: #3a3a3c;
+  --sb-muted: #6e6e73;
+  --sb-muted-light: #8e8e93;
+  --sb-line: #e8e8ed;
+  --sb-line-strong: #d8d8df;
+  --sb-amber: #c27803;
+  --sb-amber-soft: rgba(245, 158, 11, 0.14);
+  --sb-violet: #7c3aed;
+  --sb-violet-soft: rgba(124, 58, 237, 0.11);
+  --sb-red: #dc2626;
+  --sb-red-soft: rgba(220, 38, 38, 0.11);
+  --sb-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --sb-shadow-scroll: 0 4px 12px -4px rgba(0, 0, 0, 0.07);
+
   position: relative;
   width: var(--aw-session-panel-width);
   flex-shrink: 0;
-  background: var(--aw-canvas-parchment);
-  /* 勿加 backdrop-filter / transform / filter：这些属性会创建 fixed 定位包含块，
-     使挂在本面板内的弹窗（如分享会话）以面板左上角为基准定位，并被 overflow:hidden 裁掉。 */
-  border-right: 1px solid var(--aw-divider-soft);
+  background: var(--sb-bg);
+  color: var(--sb-ink);
+  border-right: 1px solid var(--sb-line);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  user-select: none;
+  font-size: 13.5px;
+}
+
+[data-theme="dark"] .task-index-panel {
+  --sb-bg: #1c1c1f;
+  --sb-surface: #252529;
+  --sb-surface-subtle: #202024;
+  --sb-hover: rgba(255, 255, 255, 0.06);
+  --sb-hover-strong: rgba(255, 255, 255, 0.1);
+  --sb-selected: rgba(var(--aw-accent-rgb), 0.16);
+  --sb-ink: #f5f5f7;
+  --sb-ink-2: #d1d1d6;
+  --sb-muted: #98989f;
+  --sb-muted-light: #6e6e73;
+  --sb-line: #2c2c31;
+  --sb-line-strong: #3a3a40;
+  --sb-amber: #fbbf24;
+  --sb-amber-soft: rgba(251, 191, 36, 0.16);
+  --sb-violet: #a78bfa;
+  --sb-violet-soft: rgba(167, 139, 250, 0.18);
+  --sb-red: #f87171;
+  --sb-red-soft: rgba(248, 113, 113, 0.16);
+  --sb-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --sb-shadow-scroll: 0 4px 14px -4px rgba(0, 0, 0, 0.45);
 }
 
 .task-index-panel.collapsed {
   display: none;
 }
 
-/* 移动端：浮在对话区上方的抽屉，不再与对话区并排挤压宽度。
-   滑入用 left 动画而非 transform（原因见上方 backdrop-filter 注释）。 */
 @media (max-width: 768px) {
   .task-index-panel {
     position: absolute;
@@ -34,49 +78,126 @@
   to { left: 0; }
 }
 
+.task-index-panel .sidebar-track {
+  display: flex;
+  flex: 0 0 auto;
+  width: 200%;
+  height: 100%;
+  min-height: 0;
+  transform: translate3d(0, 0, 0);
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.task-index-panel .sidebar-track.is-detail {
+  transform: translate3d(-50%, 0, 0);
+}
+
+.task-index-panel .pane {
+  width: 50%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.task-index-panel .pane-detail {
+  container-type: inline-size;
+  container-name: sidebar;
+}
+
+.task-index-panel .pane-header {
+  flex-shrink: 0;
+  background: var(--sb-bg);
+  border-bottom: 1px solid var(--sb-line);
+  transition: box-shadow 180ms ease;
+  z-index: 2;
+}
+
+.task-index-panel .pane-header.is-scrolled {
+  box-shadow: var(--sb-shadow-scroll);
+}
+
+.task-index-panel .l1-top,
 .task-index-panel .panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  flex-shrink: 0;
+  height: 54px;
+  padding: 0 12px 0 14px;
+  gap: 8px;
+}
+
+.task-index-panel.header-condensed .l1-top {
+  justify-content: flex-end;
+}
+
+.task-index-panel .l1-title-group,
+.task-index-panel .l2-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.task-index-panel .l2-identity {
+  flex: 1;
+}
+
+.task-index-panel .pane-title,
+.task-index-panel .panel-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 22px;
+  letter-spacing: -0.015em;
+  color: var(--sb-ink);
+}
+
+.task-index-panel .count-pill {
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--sb-muted);
+  background: var(--sb-hover);
+  padding: 1px 6.5px;
+  border-radius: 999px;
+  line-height: 17px;
 }
 
 .task-index-panel .header-actions {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
 
-.task-index-panel .panel-title {
-  font-family: var(--aw-font-display);
-  font-size: var(--aw-text-tagline);
-  font-weight: 600;
-  color: var(--aw-ink);
-  letter-spacing: var(--aw-tracking);
-}
-
+.task-index-panel .icon-btn,
 .task-index-panel .refresh-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
+  position: relative;
+  width: 28px;
+  height: 28px;
   border: none;
+  border-radius: 7px;
   background: transparent;
-  border-radius: var(--aw-radius-xs);
-  color: var(--aw-ink-muted-48);
+  color: var(--sb-muted);
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  padding: 0;
+  transition: background 140ms ease, color 140ms ease;
 }
 
+.task-index-panel .icon-btn:hover:not(:disabled),
 .task-index-panel .refresh-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--aw-primary);
+  background: var(--sb-hover-strong);
+  color: var(--sb-ink);
 }
 
-[data-theme="dark"] .task-index-panel .refresh-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
+.task-index-panel .icon-btn.active,
+.task-index-panel .refresh-btn.active {
+  background: rgba(var(--aw-accent-rgb), 0.12);
+  color: var(--sb-primary);
 }
 
 .task-index-panel .refresh-btn:disabled {
@@ -84,552 +205,769 @@
   opacity: 0.5;
 }
 
-/* 新建会话宽按钮：取代原先头部的「+」图标入口（目标小、窄面板更难命中）。
-   羊皮纸底 + 细边框 + 灰字，气质与侧栏一致；但底色比侧栏亮一档
-   （--aw-surface-pearl #fafafc）、边框用 --aw-hairline（#e0e0e0）而非
-   --aw-divider-soft（#f0f0f0）——后者与羊皮纸 #f5f5f7 几乎同色，按钮会与
-   背景融在一起看不出边界。
-   hover 加深底色、文字转墨色，反馈明确。
-   左右 8px 与下方 .panel-content 对齐，顶部不额外留白（header 已有 12px 下内边距）。 */
-.task-index-panel .new-session-btn {
+.task-index-panel .btn-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sb-amber);
+  box-shadow: 0 0 0 1.5px var(--sb-bg);
+}
+
+.task-index-panel .l2-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 54px;
+  padding: 0 10px 0 12px;
+}
+
+.task-index-panel .l2-title-stack {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.task-index-panel .l2-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 19px;
+  color: var(--sb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-index-panel .l2-meta {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--sb-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-index-panel .cta-wrap {
+  padding: 0 12px 11px;
+}
+
+.task-index-panel .cta-wrap--l2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-index-panel .back-pill-btn {
+  height: 34px;
+  padding: 0 12px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--sb-line-strong);
+  background: transparent;
+  color: var(--sb-muted);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.task-index-panel .back-pill-btn:hover {
+  background: var(--sb-surface);
+  border-color: var(--sb-muted-light);
+  color: var(--sb-ink);
+}
+
+@container sidebar (max-width: 228px) {
+  .task-index-panel .back-pill-btn {
+    width: 34px;
+    padding: 0;
+  }
+  .task-index-panel .back-pill-label {
+    display: none;
+  }
+}
+
+.task-index-panel .new-session-btn,
+.task-index-panel .new-chat-btn {
+  width: 100%;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--sb-line-strong);
+  background: var(--sb-surface);
+  color: var(--sb-ink-2);
+  font-size: 13px;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  flex-shrink: 0;
-  margin: 0 8px 8px;
-  height: 28px;
-  padding: var(--aw-btn-padding);
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-surface-pearl);
-  color: var(--aw-ink-muted-48);
-  font-size: var(--aw-text-fine);
-  font-weight: 500;
+  box-shadow: var(--sb-shadow-btn);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.task-index-panel .cta-wrap--l2 .new-session-btn {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 
 .task-index-panel .new-session-btn:hover {
-  background: var(--aw-surface-hover);
-  color: var(--aw-ink);
-  border-color: var(--aw-border);
+  background: var(--sb-surface-subtle);
+  border-color: var(--sb-muted-light);
+  color: var(--sb-ink);
 }
 
-.task-index-panel .new-session-btn .new-session-label {
-  line-height: 1.2;
+.task-index-panel .focus-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 12px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(var(--aw-accent-rgb), 0.1);
+  color: var(--sb-primary);
+  font-size: 12px;
+  font-weight: 500;
 }
 
+.task-index-panel .focus-banner-exit {
+  border: 0;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--sb-primary);
+  cursor: pointer;
+}
+
+.task-index-panel .focus-banner-exit:hover {
+  background: rgba(var(--aw-accent-rgb), 0.14);
+}
+
+.task-index-panel .select-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--sb-line);
+  background: var(--sb-surface-subtle);
+  font-size: 12px;
+}
+
+.task-index-panel .select-count {
+  flex: 1;
+  color: var(--sb-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-index-panel .select-archive-btn,
+.task-index-panel .select-cancel-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-index-panel .select-archive-btn {
+  border: 0;
+  background: var(--sb-primary);
+  color: #fff;
+}
+
+.task-index-panel .select-archive-btn:disabled,
+.task-index-panel .select-cancel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.task-index-panel .select-cancel-btn {
+  color: var(--sb-muted);
+  border: 1px solid var(--sb-line-strong);
+  background: var(--sb-surface);
+}
+
+.task-index-panel .pane-list,
 .task-index-panel .panel-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 8px 8px;
+  overflow-x: hidden;
+  padding: 6px 8px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
-/* --- 任务索引加载失败错误条（静默失败可见化） --- */
+.task-index-panel .pane-list:hover,
+.task-index-panel .panel-content:hover {
+  scrollbar-color: rgba(128, 128, 136, 0.28) transparent;
+}
+
+.task-index-panel .avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  position: relative;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
+  overflow: visible;
+}
+
+[data-theme="dark"] .task-index-panel .avatar {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.task-index-panel .avatar.sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.task-index-panel .avatar.session-av {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-size: 13.5px;
+}
+
+.task-index-panel .avatar-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.task-index-panel .avatar.blue { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
+.task-index-panel .avatar.mint { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
+.task-index-panel .avatar.violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }
+.task-index-panel .avatar.orange { background: linear-gradient(145deg, #fff2df, #ffe2bc); color: #b56108; }
+.task-index-panel .avatar.cyan { background: linear-gradient(145deg, #e2f5fb, #c9ebf6); color: #167391; }
+.task-index-panel .avatar.rose { background: linear-gradient(145deg, #fdebf0, #fad4df); color: #b8335b; }
+.task-index-panel .avatar.slate { background: linear-gradient(145deg, #eceef2, #dfe2e8); color: #5b6472; }
+
+[data-theme="dark"] .task-index-panel .avatar.blue { background: linear-gradient(145deg, #1b2f52, #162642); color: #7bb2ff; }
+[data-theme="dark"] .task-index-panel .avatar.mint { background: linear-gradient(145deg, #16382b, #112b21); color: #63d8a3; }
+[data-theme="dark"] .task-index-panel .avatar.violet { background: linear-gradient(145deg, #2d204a, #23183b); color: #bda1ff; }
+[data-theme="dark"] .task-index-panel .avatar.orange { background: linear-gradient(145deg, #422c14, #33220f); color: #f7b267; }
+[data-theme="dark"] .task-index-panel .avatar.cyan { background: linear-gradient(145deg, #153542, #102933); color: #67d1ed; }
+[data-theme="dark"] .task-index-panel .avatar.rose { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
+[data-theme="dark"] .task-index-panel .avatar.slate { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
+
+.task-index-panel .avatar-kind {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--sb-surface);
+  color: var(--sb-muted);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+
+.task-index-panel .avatar-kind svg,
+.task-index-panel .group-chevron,
+.task-index-panel .history-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.task-index-panel .avatar-kind svg,
+.task-index-panel .avatar-kind .brand-icon {
+  width: 9px;
+  height: 9px;
+}
+
+.task-index-panel .avatar-kind.kind-cloud { color: #3b82f6; }
+.task-index-panel .avatar-kind.kind-folder { color: #d97706; }
+.task-index-panel .avatar-kind.kind-feishu,
+.task-index-panel .avatar-kind.kind-dingtalk,
+.task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }
+.task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
+
+.task-index-panel .avatar-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--sb-primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.task-index-panel .avatar.session-av.is-running::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sb-surface);
+  border: 2px solid var(--sb-primary);
+  border-top-color: transparent;
+  animation: sidebar-spin 900ms linear infinite;
+}
+
+@keyframes sidebar-spin {
+  to { transform: rotate(360deg); }
+}
+
+.task-index-panel .session-group {
+  margin-bottom: 2px;
+}
+
+.task-index-panel .session-group.dragging {
+  opacity: 0.45;
+}
+
+.task-index-panel .session-group.drag-over .group-item {
+  box-shadow: inset 0 2px 0 var(--sb-primary);
+}
+
+.task-index-panel .group-item,
+.task-index-panel .session-item {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  padding: 9px 10px;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.task-index-panel .group-item:hover,
+.task-index-panel .session-item:hover {
+  background: var(--sb-hover);
+}
+
+.task-index-panel .group-item.is-active-group,
+.task-index-panel .session-item.active,
+.task-index-panel .session-item.is-selected {
+  background: var(--sb-selected);
+}
+
+.task-index-panel .group-item.is-active-group .row-title,
+.task-index-panel .session-item.active .row-title,
+.task-index-panel .session-item.is-selected .row-title {
+  color: var(--sb-primary);
+}
+
+.task-index-panel .row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.task-index-panel .row-top,
+.task-index-panel .row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-index-panel .row-top {
+  align-items: baseline;
+}
+
+.task-index-panel .row-title,
+.task-index-panel .session-title,
+.task-index-panel .group-label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--sb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.task-index-panel .session-item .row-title,
+.task-index-panel .session-item .session-title {
+  font-size: 13.5px;
+  font-weight: 560;
+}
+
+.task-index-panel .session-item.is-unread .row-title {
+  font-weight: 650;
+}
+
+.task-index-panel .row-time {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--sb-muted-light);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.task-index-panel .row-sub {
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--sb-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.task-index-panel .row-sub.is-empty {
+  color: var(--sb-muted-light);
+  font-style: italic;
+}
+
+.task-index-panel .group-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--sb-muted-light);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 150ms ease, transform 150ms ease;
+  flex-shrink: 0;
+}
+
+.task-index-panel .group-item:hover .group-chevron {
+  opacity: 0.7;
+  transform: translateX(0);
+}
+
+.task-index-panel .status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  padding: 1px 6.5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.task-index-panel .status-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.task-index-panel .status-pill.running {
+  background: rgba(var(--aw-accent-rgb), 0.1);
+  color: var(--sb-primary);
+}
+
+.task-index-panel .status-pill.waiting {
+  background: var(--sb-amber-soft);
+  color: var(--sb-amber);
+}
+
+.task-index-panel .status-pill.question {
+  background: var(--sb-violet-soft);
+  color: var(--sb-violet);
+}
+
+.task-index-panel .status-pill.failed {
+  background: var(--sb-red-soft);
+  color: var(--sb-red);
+}
+
+.task-index-panel .session-item.is-selected .status-pill.running {
+  background: var(--sb-surface);
+}
+
+.task-index-panel .unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sb-primary);
+  flex-shrink: 0;
+}
+
+.task-index-panel .session-checkbox,
+.task-index-panel .session-select-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--sb-primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.task-index-panel .session-select-checkbox:disabled {
+  cursor: not-allowed;
+}
+
+.task-index-panel .row-top-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.task-index-panel .row-quick-actions,
+.task-index-panel .session-item-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.task-index-panel .session-item:not(.is-selecting):hover .row-time,
+.task-index-panel .session-item.confirming-delete .row-time,
+.task-index-panel .session-item.editing .row-time {
+  display: none;
+}
+
+.task-index-panel .session-item:not(.is-selecting):hover .row-quick-actions,
+.task-index-panel .session-item.confirming-delete .row-quick-actions,
+.task-index-panel .session-item.editing .row-quick-actions {
+  display: flex;
+}
+
+.task-index-panel.actions-hidden .row-quick-actions,
+.task-index-panel.actions-hidden .session-item-actions {
+  display: none !important;
+}
+
+.task-index-panel .mini-action-btn,
+.task-index-panel .action-btn {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sb-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.task-index-panel .mini-action-btn:hover,
+.task-index-panel .action-edit:hover,
+.task-index-panel .action-archive:hover {
+  background: var(--sb-surface);
+  color: var(--sb-primary);
+}
+
+.task-index-panel .mini-action-btn.danger:hover,
+.task-index-panel .action-delete:hover {
+  background: var(--sb-red-soft);
+  color: var(--sb-red);
+}
+
+.task-index-panel .action-confirm {
+  color: var(--sb-primary);
+}
+
+.task-index-panel .focus-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sb-muted);
+}
+
+.task-index-panel .focus-group-label span {
+  font-variant-numeric: tabular-nums;
+  color: var(--sb-muted-light);
+  font-weight: 500;
+}
+
+.task-index-panel .focus-workspace-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  color: var(--sb-muted);
+  background: var(--sb-hover);
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 5px;
+  vertical-align: 0.5px;
+}
+
+.task-index-panel .history-toggle,
+.task-index-panel .group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 10px 7px;
+  margin-top: 8px;
+  border: 0;
+  border-top: 1px dashed var(--sb-line-strong);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sb-muted);
+  cursor: pointer;
+}
+
+.task-index-panel .group-toggle {
+  justify-content: center;
+  border-top: 0;
+  margin-top: 4px;
+}
+
+.task-index-panel .group-toggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.task-index-panel .history-toggle:hover,
+.task-index-panel .group-toggle:hover:not(:disabled) {
+  color: var(--sb-ink);
+}
+
+.task-index-panel .history-toggle svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.task-index-panel .empty-state,
+.task-index-panel .panel-empty,
+.task-index-panel .panel-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 56px 24px;
+  color: var(--sb-muted);
+  gap: 4px;
+}
+
+.task-index-panel .panel-loading,
+.task-index-panel .panel-empty {
+  padding: 28px 16px;
+}
+
+.task-index-panel .empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--sb-hover);
+  color: var(--sb-muted-light);
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+}
+
+.task-index-panel .empty-state strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sb-ink-2);
+}
+
+.task-index-panel .empty-state p {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.task-index-panel .empty-cta,
+.task-index-panel .retry-btn,
+.task-index-panel .index-error-retry {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sb-primary);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
 .task-index-panel .index-error-strip {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
   margin: 6px 0;
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-surface-pearl);
+  border: 1px solid var(--sb-line);
+  border-radius: 8px;
+  background: var(--sb-surface);
 }
 
 .task-index-panel .index-error-text {
   flex: 1;
   min-width: 0;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-64);
+  font-size: 12px;
+  color: var(--sb-muted);
 }
 
 .task-index-panel .index-error-retry {
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-canvas);
-  color: var(--aw-ink);
-  font-size: var(--aw-text-caption);
-  padding: 2px 12px;
-  cursor: pointer;
-}
-
-.task-index-panel .index-error-retry:hover {
-  background: var(--aw-canvas-parchment);
-}
-
-/* --- 多选批量归档 --- */
-.task-index-panel .session-select-checkbox {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  accent-color: var(--aw-primary);
-  cursor: pointer;
-}
-
-.task-index-panel .session-select-checkbox:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-/* 多选批量操作条：固定在列表上方（长列表勾选后不必滚到底部），
-   分隔线画在下边缘，与下方滚动列表相接。 */
-.task-index-panel .select-action-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--aw-divider-soft);
-  background: var(--aw-surface-pearl);
-  flex-shrink: 0;
-}
-
-.task-index-panel .select-count {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-index-panel .select-archive-btn,
-.task-index-panel .select-cancel-btn {
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
-  font-size: var(--aw-text-fine);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.task-index-panel .select-archive-btn {
-  background: var(--aw-primary);
-  border-color: var(--aw-primary);
-  color: #fff;
-}
-
-.task-index-panel .select-archive-btn:hover:not(:disabled) {
-  background: var(--aw-primary-focus);
-}
-
-.task-index-panel .select-archive-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.task-index-panel .select-cancel-btn {
+  height: 26px;
   background: transparent;
-  color: var(--aw-ink-muted-48);
+  color: var(--sb-primary);
+  border: 1px solid var(--sb-line-strong);
 }
 
-.task-index-panel .select-cancel-btn:hover:not(:disabled) {
-  color: var(--aw-ink);
-}
-
-.task-index-panel .select-cancel-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-/* 多选入口的激活态与模式切换同口径 */
-.task-index-panel .select-toggle-btn.active,
-.task-index-panel .select-toggle-btn.active:hover {
-  color: var(--aw-primary);
-}
-
-.task-index-panel .panel-loading,.task-index-panel .panel-empty {
+.task-index-panel .panel-error {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 80px;
-  color: var(--aw-ink-muted-48);
-  font-size: var(--aw-text-caption);
-}
-
-.task-index-panel .group-header {
-  position: relative;
-  font-size: var(--aw-text-fine);
-  font-weight: 500;
-  color: var(--aw-ink-muted-48);
-  letter-spacing: var(--aw-tracking);
-  padding: 4px 4px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  transition: color 0.15s;
-}
-
-.task-index-panel .group-header:hover {
-  color: var(--aw-ink);
-}
-
-.task-index-panel .group-header-left {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.task-index-panel .group-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-index-panel .group-expand-arrow {
-  flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.15s;
-  color: var(--aw-ink-muted-48);
-}
-
-.task-index-panel .group-header:hover .group-expand-arrow {
-  opacity: 0.7;
-}
-
-.task-index-panel:not(.actions-hidden) .group-header:hover .group-expand-arrow {
-  opacity: 0;
-}
-
-.task-index-panel .group-header-actions {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0px 4px 0px 12px;
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-canvas-parchment);
-  z-index: 1;
-  opacity: 0;
-  transition: opacity 0.15s;
-  pointer-events: none;
-}
-
-.task-index-panel .group-header-actions::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 12px;
-  background: linear-gradient(to right, transparent, var(--aw-canvas-parchment));
-  pointer-events: none;
-}
-
-.task-index-panel .group-header:hover .group-header-actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.task-index-panel .group-add-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
-  border: none;
-  background: var(--aw-canvas-parchment);
-  border-radius: var(--aw-radius-xs);
-  color: var(--aw-ink-muted-48);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-
-.task-index-panel .group-add-btn:hover {
-  background: var(--aw-surface-pearl);
-  color: var(--aw-primary);
-}
-
-.task-index-panel .session-group {
-  transition: transform 0.15s, opacity 0.15s;
-}
-
-.task-index-panel .session-group.dragging {
-  opacity: 0.5;
-  transform: scale(0.98);
-}
-
-.task-index-panel .session-group.drag-over {
-  border-top: 2px solid var(--aw-primary);
-  margin-top: -2px;
-}
-
-.task-index-panel .session-group.drag-over::before {
-  content: '';
-  position: absolute;
-  top: -1px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--aw-primary);
-  z-index: 1;
-}
-
-.task-index-panel .group-icon {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.task-index-panel .group-icon .brand-icon {
-  display: block;
-  width: 13px;
-  height: 13px;
-  object-fit: contain;
-}
-
-.task-index-panel .group-icon.icon-cloud {
-  color: #60a5fa;
-}
-
-.task-index-panel .group-icon.icon-folder {
-  color: #f59e0b;
-}
-
-.task-index-panel .group-toggle {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  padding: 4px 10px 6px 24px;
-  cursor: pointer;
-  user-select: none;
-  transition: color 0.15s;
-}
-
-.task-index-panel .group-toggle.disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.task-index-panel .group-toggle:hover {
-  color: var(--aw-ink);
-}
-
-.task-index-panel .group-toggle.disabled:hover {
-  color: var(--aw-ink-muted-48);
-}
-
-.task-index-panel .session-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: var(--aw-radius-sm);
-  cursor: pointer;
-  transition: background 0.15s;
-  gap: 8px;
-}
-
-.task-index-panel .session-item:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-.task-index-panel .session-item.active {
-  background: var(--aw-primary-lighter);
-}
-
-.task-index-panel .session-item-main {
-  display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
+  padding: 28px 16px;
+  color: var(--sb-muted);
+  font-size: 12.5px;
 }
 
-.task-index-panel .session-phase-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.task-index-panel .session-phase-dot.running { background: var(--aw-primary); }
-.task-index-panel .session-phase-dot.waiting { background: var(--aw-status-waiting); }
-.task-index-panel .session-phase-dot.completed { background: var(--aw-success); }
-.task-index-panel .session-phase-dot.failed { background: var(--aw-danger); }
-.task-index-panel .session-phase-dot.idle { background: var(--aw-hairline); }
-
-.task-index-panel .session-unread-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background-color: #00d4aa;
-  flex-shrink: 0;
-  margin-right: 2px;
-}
-
-.task-index-panel .session-approval-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
-  animation: pulse-approval 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse-approval {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
-
-.task-index-panel .session-question-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
-  animation: pulse-question 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse-question {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
-
-.task-index-panel .session-title {
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  letter-spacing: var(--aw-tracking);
-}
-
-.task-index-panel .session-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  transition: opacity 0.15s;
-}
-
-.task-index-panel .session-item:hover .session-item-meta,.task-index-panel .session-item.confirming-delete .session-item-meta,.task-index-panel .session-item.editing .session-item-meta {
-  opacity: 0;
-}
-
-.task-index-panel.actions-hidden .session-item:hover .session-item-meta {
-  opacity: 1;
-}
-
-.task-index-panel .session-spinner {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--aw-hairline);
-  border-top-color: var(--aw-primary);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.task-index-panel .session-elapsed {
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  letter-spacing: var(--aw-tracking);
-}
-
-.task-index-panel .session-item-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: var(--aw-radius-xs);
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.task-index-panel .session-item:hover .session-item-actions,.task-index-panel .session-item.confirming-delete .session-item-actions,.task-index-panel .session-item.editing .session-item-actions {
-  opacity: 1;
-}
-
-.task-index-panel .action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
-  border: none;
-  background: var(--aw-canvas-parchment);
-  border-radius: var(--aw-radius-xs);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-  color: var(--aw-ink-muted-48);
-}
-
-.task-index-panel .action-delete:hover {
-  background: #fee2e2;
-  color: var(--aw-danger);
-}
-
-.task-index-panel .action-edit:hover {
-  background: #f3f4f6;
-  color: var(--aw-primary);
-}
-
-.task-index-panel .session-title-input {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink);
-  letter-spacing: var(--aw-tracking);
-  background: var(--aw-surface-pearl);
-  border: 1px solid var(--aw-primary);
-  border-radius: var(--aw-radius-xs);
-  padding: 1px 6px;
-  outline: none;
-}
-
-/* 分组头行内重命名输入框：宽度受限，避免撑开分组头 */
+.task-index-panel .session-title-input,
 .task-index-panel .group-rename-input {
-  flex: 0 1 auto;
-  width: 90px;
-  max-width: 120px;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  border: 1px solid var(--sb-primary);
+  border-radius: 6px;
+  background: var(--sb-surface);
+  color: var(--sb-ink);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 6px;
 }
 
-.task-index-panel .session-item.editing {
-  background: var(--aw-surface-pearl);
-}
-
-.task-index-panel .action-confirm {
-  background: #fee2e2;
-  color: var(--aw-danger);
-}
-
-.task-index-panel .action-confirm:hover {
-  background: #fecaca;
-}
-
-.task-index-panel .action-cancel:hover {
-  background: #f3f4f6;
-  color: var(--aw-ink);
-}
-
-.task-index-panel .session-item.confirming-delete {
-  background: rgba(220, 53, 69, 0.04);
-}
-
-/* Resize handle */
 .task-index-panel .resize-handle {
   position: absolute;
   top: 0;
@@ -649,20 +987,16 @@
   width: 2px;
   height: 32px;
   border-radius: 1px;
-  background: var(--aw-hairline);
+  background: var(--sb-line-strong);
   transition: background 0.15s, height 0.15s;
 }
 
-.task-index-panel .resize-handle:hover,.task-index-panel .resize-handle:active {
-  background: var(--aw-primary-hover);
-}
-
-.task-index-panel .resize-handle:hover::before,.task-index-panel .resize-handle:active::before {
-  background: var(--aw-primary);
+.task-index-panel .resize-handle:hover::before,
+.task-index-panel .resize-handle:active::before {
+  background: var(--sb-primary);
   height: 48px;
 }
 
-/* Wider touch target and visible grip on touch devices */
 @media (max-width: 768px), (pointer: coarse) {
   .task-index-panel .resize-handle {
     width: 44px;
@@ -675,303 +1009,12 @@
     border-radius: 3px;
   }
 
-  .task-index-panel .resize-handle:hover::before,.task-index-panel .resize-handle:active::before {
-    width: 8px;
-    height: 72px;
-  }
-
-  /* 桌面端可把面板拖到 120px：一行放不下「已选 N + 归档 + 取消」（两个按钮就占掉
-     约 92px）。计数改独立一行——否则 .select-count 的 flex:1 + min-width:0
-     会被压到 0 宽，文案整个不可见（实测 3px）。 */
   .task-index-panel .select-action-bar {
     flex-wrap: wrap;
     gap: 6px;
-    padding: 8px;
   }
 
   .task-index-panel .select-count {
     flex: 1 1 100%;
   }
-
-  .task-index-panel .select-archive-btn,
-  .task-index-panel .select-cancel-btn {
-    padding: 5px 8px;
-  }
-}
-
-/* 与对话区一致：列表仍可滚动，滚动条不占位、不显示 */
-.task-index-panel .panel-content {
-  scrollbar-width: none;
-}
-
-.task-index-panel .panel-content::-webkit-scrollbar {
-  display: none;
-}
-
-/* Dark mode */
-[data-theme="dark"] .task-index-panel {
-  background: var(--aw-canvas-parchment);
-}
-
-[data-theme="dark"] .task-index-panel .session-item:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-[data-theme="dark"] .task-index-panel .session-item.active {
-  background: var(--aw-primary-lighter);
-}
-
-[data-theme="dark"] .task-index-panel .action-btn {
-  background: #1a1a2e;
-}
-
-[data-theme="dark"] .task-index-panel .group-add-btn {
-  background: #1a1a2e;
-}
-
-[data-theme="dark"] .task-index-panel .group-header-actions {
-  background: #1a1a2e;
-}
-
-[data-theme="dark"] .task-index-panel .group-header-actions::before {
-  background: linear-gradient(to right, transparent, #1a1a2e);
-}
-
-[data-theme="dark"] .task-index-panel .group-add-btn:hover {
-  background: #27272a;
-  color: var(--aw-primary);
-}
-
-[data-theme="dark"] .task-index-panel .action-delete:hover {
-  background: #3b1520;
-  color: #f85149;
-}
-
-[data-theme="dark"] .task-index-panel .action-edit:hover {
-  background: #27272a;
-  color: var(--aw-primary);
-}
-
-[data-theme="dark"] .task-index-panel .session-title-input {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--aw-primary);
-}
-
-[data-theme="dark"] .task-index-panel .session-item.editing {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .task-index-panel .action-confirm {
-  background: #3b1520;
-  color: #f85149;
-}
-
-[data-theme="dark"] .task-index-panel .action-confirm:hover {
-  background: #5c1d2e;
-}
-
-[data-theme="dark"] .task-index-panel .action-cancel:hover {
-  background: #27272a;
-  color: var(--aw-ink);
-}
-
-[data-theme="dark"] .task-index-panel .session-item.confirming-delete {
-  background: rgba(248, 81, 73, 0.06);
-}
-
-[data-theme="dark"] .task-index-panel .group-icon.icon-cloud {
-  color: #93c5fd;
-}
-
-[data-theme="dark"] .task-index-panel .group-icon.icon-folder {
-  color: #fbbf24;
-}
-
-[data-theme="dark"] .task-index-panel .session-group.drag-over::before {
-  background: var(--aw-primary);
-}
-
-/* --- 模式切换 --- */
-.task-index-panel .mode-toggle-btn {
-  margin-right: 2px;
-}
-
-/* 选中（聚焦模式）时图标高亮为选中蓝；hover 保持同色避免闪烁 */
-.task-index-panel .mode-toggle-btn.active,.task-index-panel .mode-toggle-btn.active:hover {
-  color: var(--aw-primary);
-}
-
-/* 窄面板（<148px，可拖至 120px；≤768px 窗口默认 148px，标题仍在）：标题已从 DOM 移除
-   （阈值见 TaskIndexPanel.vue HEADER_TITLE_MIN_WIDTH）。只剩一组图标时
-   space-between 会把它们贴在左侧，这里改靠右，与标题在时的位置一致。 */
-.task-index-panel.header-condensed .panel-header {
-  justify-content: flex-end;
-}
-
-/* 极窄面板（<200px，可拖至 120px；≤768px 窗口默认 148px）：行内操作 / 分组头部入口
-   一并隐藏后，头部图标再等比缩小一档，保证全部可见不裁切
-   （阈值见 TaskIndexPanel.vue ACTION_BUTTONS_MIN_WIDTH） */
-.task-index-panel.actions-hidden .header-actions {
-  gap: 1px;
-}
-
-.task-index-panel.actions-hidden .header-actions .refresh-btn {
-  width: 20px;
-  height: 20px;
-}
-
-/* 窄面板下新建会话宽按钮仍整条保留：文案自解释，148px 也放得下图标 + 两字 */
-.task-index-panel.actions-hidden .new-session-btn {
-  margin: 0 4px 8px;
-}
-
-/* --- 聚焦模式 --- */
-.task-index-panel .focus-item {
-  align-items: flex-start;
-  padding-block: 7px;
-}
-
-.task-index-panel .focus-item .focus-item-content {
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.task-index-panel .focus-item .session-phase-dot {
-  margin-top: 7px;
-}
-
-.task-index-panel .focus-item-text {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.task-index-panel .focus-title-row,.task-index-panel .focus-subtitle-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.task-index-panel .focus-title-row {
-  gap: 6px;
-}
-
-.task-index-panel .focus-title-row .session-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.task-index-panel .focus-subtitle-row {
-  gap: 7px;
-  padding-right: 4px;
-}
-
-.task-index-panel .focus-workspace-tag {
-  flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  background: rgba(0, 0, 0, 0.05);
-  border-radius: var(--aw-radius-xs);
-  padding: 1px 5px;
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  letter-spacing: var(--aw-tracking);
-}
-
-.task-index-panel .focus-status-label {
-  flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  white-space: nowrap;
-  letter-spacing: var(--aw-tracking);
-}
-
-.task-index-panel .focus-status-label.status-waiting { color: var(--aw-status-waiting); }
-.task-index-panel .focus-status-label.status-failed { color: var(--aw-danger); }
-.task-index-panel .focus-status-label.status-running { color: var(--aw-primary); }
-.task-index-panel .focus-status-label.status-completed { color: var(--aw-ink-muted-48); }
-
-.task-index-panel .focus-history {
-  margin-top: 4px;
-  border-top: 1px dashed var(--aw-divider-soft);
-  padding-top: 2px;
-}
-
-/* --- 已归档区 --- */
-.task-index-panel .archive-section {
-  margin-top: 4px;
-  border-top: 1px dashed var(--aw-divider-soft);
-  padding-top: 2px;
-}
-
-.task-index-panel .archive-count {
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  margin-right: 6px;
-}
-
-.task-index-panel .group-header-left .icon-archive {
-  color: var(--aw-ink-muted-48);
-}
-
-.task-index-panel .action-archive:hover {
-  background: #f3f4f6;
-  color: var(--aw-primary);
-}
-
-.task-index-panel .action-restore:hover {
-  background: #dcfce7;
-  color: var(--aw-success);
-}
-
-[data-theme="dark"] .task-index-panel .action-archive:hover {
-  background: #27272a;
-  color: var(--aw-primary);
-}
-
-[data-theme="dark"] .task-index-panel .action-restore:hover {
-  background: #12331f;
-  color: #4ade80;
-}
-
-[data-theme="dark"] .task-index-panel .focus-workspace-tag {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* --- 聚焦加载失败 --- */
-.task-index-panel .panel-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 8px;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
-}
-
-.task-index-panel .retry-btn {
-  border: 1px solid var(--aw-divider-soft);
-  background: var(--aw-surface);
-  color: var(--aw-ink);
-  border-radius: var(--aw-radius-xs);
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
-  font-size: var(--aw-text-fine);
-  cursor: pointer;
-}
-
-.task-index-panel .retry-btn:hover {
-  color: var(--aw-primary);
-  border-color: var(--aw-primary);
-}
-
-.task-index-panel .side-task-empty {
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
-  padding: 8px 0;
 }

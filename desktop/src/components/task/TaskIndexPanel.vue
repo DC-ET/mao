@@ -2,190 +2,300 @@
   <div
     ref="panelEl"
     class="task-index-panel"
-    :class="{ collapsed, 'actions-hidden': !showItemActions, 'header-condensed': !showHeaderTitle }"
+    :class="{ collapsed, 'actions-hidden': !showItemActions, 'header-condensed': !showHeaderTitle, 'is-detail': isDetail }"
     :style="panelStyle"
   >
     <template v-if="!collapsed">
-      <div class="panel-header">
-        <span v-if="showHeaderTitle" class="panel-title">任务</span>
-        <div class="header-actions">
-          <button
-            class="refresh-btn mode-toggle-btn"
-            :class="{ active: listMode === 'focus' }"
-            @click="toggleListMode"
-            :title="listMode === 'focus' ? '切换到标准模式' : '切换到聚焦模式'"
-            :aria-label="listMode === 'focus' ? '切换到标准模式' : '切换到聚焦模式'"
-          >
-            <el-icon :size="15">
-              <BellFilled v-if="listMode === 'focus'" />
-              <Bell v-else />
-            </el-icon>
-          </button>
-          <button
-            v-if="listMode === 'standard'"
-            class="refresh-btn select-toggle-btn"
-            :class="{ active: selecting }"
-            @click="enterSelectMode"
-            title="多选归档"
-            aria-label="多选归档"
-          >
-            <el-icon :size="14"><Check /></el-icon>
-          </button>
-          <button class="refresh-btn" @click="refreshSessions" :disabled="loading || focusLoading">
-            <el-icon :size="14" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
-          </button>
-        </div>
-      </div>
+      <div class="sidebar-track" :class="{ 'is-detail': isDetail }">
+        <section class="pane pane-groups" aria-label="会话分组">
+          <div class="pane-header" :class="{ 'is-scrolled': l1Scrolled }">
+            <div class="l1-top panel-header">
+              <div v-if="showHeaderTitle" class="l1-title-group">
+                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : '任务' }}</h1>
+                <span class="count-pill">{{ l1Count }}</span>
+              </div>
+              <div class="header-actions">
+                <button
+                  class="icon-btn refresh-btn mode-toggle-btn"
+                  :class="{ active: listMode === 'focus' }"
+                  type="button"
+                  :aria-pressed="listMode === 'focus'"
+                  :title="listMode === 'focus' ? '切换到标准模式' : '聚焦模式：查看所有待处理与运行中任务'"
+                  :aria-label="listMode === 'focus' ? '切换到标准模式' : '聚焦模式：查看所有待处理与运行中任务'"
+                  @click="toggleListMode"
+                >
+                  <el-icon :size="16">
+                    <BellFilled v-if="listMode === 'focus'" />
+                    <Bell v-else />
+                  </el-icon>
+                  <i v-if="showFocusDot" class="btn-dot"></i>
+                </button>
+                <button
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="刷新"
+                  aria-label="刷新分组列表"
+                  :disabled="loading || focusLoading"
+                  @click="refreshSessions"
+                >
+                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
+                </button>
+              </div>
+            </div>
 
-      <!-- 新建会话入口（宽按钮）：原先只是头部一个「+」图标，目标小、窄面板下更难命中。
-           置于任务列表上方、多选操作条之外；点击逻辑与原「+」完全一致（emit newTask）。
-           文案自带图标，不再需要 title tooltip。 -->
-      <button class="new-session-btn" @click="$emit('newTask')">
-        <el-icon :size="14"><ChatLineRound /></el-icon>
-        <span class="new-session-label">新会话</span>
-      </button>
+            <div v-if="listMode === 'focus'" class="focus-banner">
+              <span>聚焦模式 · 跨分组按优先级排列</span>
+              <button type="button" class="focus-banner-exit" @click="exitFocus">返回分组</button>
+            </div>
 
-      <!-- 多选批量操作条：置于列表上方，长列表勾选后不必滚到底部才能归档。
-           仍在滚动区之外（flex-shrink:0），不被 .resize-handle 影响。 -->
-      <div v-if="selecting" class="select-action-bar">
-        <span class="select-count">已选 {{ selectedCount }}</span>
-        <button
-          class="select-archive-btn"
-          :disabled="selectedCount === 0 || batchArchiving"
-          @click="confirmBatchArchive"
-        >归档</button>
-        <button class="select-cancel-btn" :disabled="batchArchiving" @click="exitSelectMode">取消</button>
-      </div>
+            <div class="cta-wrap">
+              <button class="new-session-btn new-chat-btn" type="button" @click="$emit('newTask')">
+                <el-icon :size="14"><ChatLineRound /></el-icon>
+                <span class="new-session-label">新会话</span>
+              </button>
+            </div>
+          </div>
 
-      <div class="panel-content">
-        <!-- 索引加载失败错误条：仅列表确实为空时渲染，有数据（如手动刷新后恢复）不挡列表 -->
-        <div v-if="loadError && indexListEmpty" class="index-error-strip" role="alert">
-          <span class="index-error-text">任务列表加载失败</span>
-          <button type="button" class="index-error-retry" @click="emit('retry')">重试</button>
-        </div>
-        <template v-if="listMode === 'standard'">
-          <TaskSessionGroupList
-            :loading="loading"
-            :grouped-sessions="groupedSessions"
-            :drag-over-index="dragOverIndex"
-            :drag-index="dragIndex"
-            :renaming-group-key="renamingGroupKey"
-            v-model:renaming-value="renamingValue"
-            :show-item-actions="showItemActions"
-            :active-session-id="activeSessionId"
-            :confirming-delete-id="confirmingDeleteId"
-            :editing-session-id="editingSessionId"
-            v-model:editing-title="editingTitle"
-            :DEFAULT_VISIBLE="DEFAULT_VISIBLE"
-            :selecting="selecting"
-            :selected-ids="selectedIds"
-            :toggle-select="toggleSelect"
-            :can-select="canSelect"
-            :toggle-group="toggleGroup"
-            :open-group-context-menu="openGroupContextMenu"
-            :set-group-rename-input="setGroupRenameInput"
-            :on-group-rename-keydown="onGroupRenameKeydown"
-            :on-group-rename-blur="onGroupRenameBlur"
-            :group-alias-tooltip="groupAliasTooltip"
-            :is-group-collapsed="isGroupCollapsed"
-            :open-group-folder="openGroupFolder"
-            :open-terminal="openTerminal"
-            :on-group-new-task="onGroupNewTask"
-            :get-visible-count="getVisibleCount"
-            :select-session="selectSession"
-            :open-context-menu="openContextMenu"
-            :has-pending-approval="hasPendingApproval"
-            :has-pending-question="hasPendingQuestion"
-            :effective-phase-class="effectivePhaseClass"
-            :on-edit-keydown="onEditKeydown"
-            :on-edit-blur="onEditBlur"
-            :has-active-side-task="hasActiveSideTask"
-            :has-unread-side-task="hasUnreadSideTask"
-            :format-elapsed="formatElapsed"
-            :confirm-delete="confirmDelete"
-            :cancel-delete="cancelDelete"
-            :is-deleting="isDeleting"
-            :confirm-edit="confirmEdit"
-            :cancel-edit="cancelEdit"
-            :start-edit="startEdit"
-            :start-delete="startDelete"
-            :can-expand-group="canExpandGroup"
-            :is-group-loading-more="isGroupLoadingMore"
-            :show-more="showMore"
-            :show-less="showLess"
-            :on-group-drag-start="onGroupDragStart"
-            :on-group-drag-over="onGroupDragOver"
-            :on-group-drag-leave="onGroupDragLeave"
-            :on-group-drop="onGroupDrop"
-            :on-group-drag-end="onGroupDragEnd"
-          />
-        </template>
+          <div class="pane-list panel-content" @scroll="onL1Scroll">
+            <div v-if="loadError && indexListEmpty" class="index-error-strip" role="alert">
+              <span class="index-error-text">任务列表加载失败</span>
+              <button type="button" class="index-error-retry" @click="emit('retry')">重试</button>
+            </div>
+            <template v-if="listMode === 'standard'">
+              <TaskSessionGroupList
+                :loading="loading"
+                :grouped-sessions="groupedSessions"
+                :drag-over-index="dragOverIndex"
+                :drag-index="dragIndex"
+                :renaming-group-key="renamingGroupKey"
+                v-model:renaming-value="renamingValue"
+                :active-session-id="activeSessionId"
+                :open-group="enterGroup"
+                :open-group-context-menu="openGroupContextMenu"
+                :set-group-rename-input="setGroupRenameInput"
+                :on-group-rename-keydown="onGroupRenameKeydown"
+                :on-group-rename-blur="onGroupRenameBlur"
+                :group-alias-tooltip="groupAliasTooltip"
+                :status-of="statusOf"
+                :on-group-drag-start="onGroupDragStart"
+                :on-group-drag-over="onGroupDragOver"
+                :on-group-drag-leave="onGroupDragLeave"
+                :on-group-drop="onGroupDrop"
+                :on-group-drag-end="onGroupDragEnd"
+              />
+            </template>
+            <template v-else>
+              <TaskFocusList
+                :focus-loading="focusLoading"
+                :focus-error="focusError"
+                :attention-sessions="focusBuckets.attention"
+                :running-sessions="focusBuckets.running"
+                :unread-sessions="focusBuckets.unread"
+                :done-sessions="focusBuckets.done"
+                :active-session-id="activeSessionId"
+                :confirming-delete-id="confirmingDeleteId"
+                :editing-session-id="editingSessionId"
+                v-model:editing-title="editingTitle"
+                v-model:history-collapsed="historyCollapsed"
+                :show-item-actions="showItemActions"
+                :load-focus="loadFocus"
+                :select-session="selectSession"
+                :open-context-menu="openContextMenu"
+                :on-edit-keydown="onEditKeydown"
+                :on-edit-blur="onEditBlur"
+                :workspace-label="workspaceLabel"
+                :status-of="statusOf"
+                :confirm-delete="confirmDelete"
+                :cancel-delete="cancelDelete"
+                :is-deleting="isDeleting"
+                :confirm-edit="confirmEdit"
+                :cancel-edit="cancelEdit"
+                :start-edit="startEdit"
+                :start-archive="startArchive"
+                :start-delete="startDelete"
+              />
+            </template>
+            <TaskArchivedSection
+              :archive-collapsed="archiveCollapsed"
+              :archived-count="archivedCount"
+              :archived-loading="archivedLoading"
+              :archived-sessions="archivedSessions"
+              :active-session-id="activeSessionId"
+              :confirming-delete-id="confirmingDeleteId"
+              :editing-session-id="editingSessionId"
+              v-model:editing-title="editingTitle"
+              :show-item-actions="showItemActions"
+              :toggle-archive="toggleArchive"
+              :load-archive="loadArchive"
+              :select-session="selectSession"
+              :open-context-menu="openContextMenu"
+              :on-edit-keydown="onEditKeydown"
+              :on-edit-blur="onEditBlur"
+              :workspace-label="workspaceLabel"
+              :confirm-delete="confirmDelete"
+              :cancel-delete="cancelDelete"
+              :is-deleting="isDeleting"
+              :confirm-edit="confirmEdit"
+              :cancel-edit="cancelEdit"
+              :do-unarchive="doUnarchive"
+              :is-archiving="isArchiving"
+              :start-edit="startEdit"
+              :start-delete="startDelete"
+            />
+          </div>
+        </section>
 
-        <!-- 聚焦模式：全量平铺 + 优先级排序 -->
-        <template v-else>
-          <TaskFocusList
-            :focus-loading="focusLoading"
-            :focus-error="focusError"
-            :focused-sessions="focusedSessions"
-            :visible-focus-main-sessions="visibleFocusMainSessions"
-            :focus-main-sessions="focusMainSessions"
-            :history-sessions="historySessions"
-            :active-session-id="activeSessionId"
-            :confirming-delete-id="confirmingDeleteId"
-            :editing-session-id="editingSessionId"
-            v-model:editing-title="editingTitle"
-            :show-item-actions="showItemActions"
-            :FOCUS_DEFAULT_VISIBLE="FOCUS_DEFAULT_VISIBLE"
-            :FOCUS_EXPAND_STEP="FOCUS_EXPAND_STEP"
-            v-model:focus-visible-count="focusVisibleCount"
-            v-model:history-collapsed="historyCollapsed"
-            :load-focus="loadFocus"
-            :select-session="selectSession"
-            :open-context-menu="openContextMenu"
-            :effective-phase-class="effectivePhaseClass"
-            :on-edit-keydown="onEditKeydown"
-            :on-edit-blur="onEditBlur"
-            :has-active-side-task="hasActiveSideTask"
-            :workspace-label="workspaceLabel"
-            :focus-status-class="focusStatusClass"
-            :focus-status-label="focusStatusLabel"
-            :confirm-delete="confirmDelete"
-            :cancel-delete="cancelDelete"
-            :is-deleting="isDeleting"
-            :start-edit="startEdit"
-            :start-archive="startArchive"
-            :start-delete="startDelete"
-            :format-elapsed="formatElapsed"
-          />
-        </template>
+        <section class="pane pane-detail" aria-label="分组会话列表">
+          <div class="pane-header pane-header--detail" :class="{ 'is-scrolled': l2Scrolled }">
+            <div class="l2-nav">
+              <div class="l2-identity">
+                <TaskSidebarAvatar
+                  v-if="viewingGroup"
+                  :mark="avatarMark(viewingGroup.label)"
+                  :tone="avatarTone(viewingGroup.key)"
+                  :kind="groupIconKind(viewingGroup.key, viewingGroup.sessions)"
+                  size="sm"
+                />
+                <div class="l2-title-stack">
+                  <h2 class="l2-title" :title="viewingGroup?.label || ''">{{ viewingGroup?.label || '分组' }}</h2>
+                  <div class="l2-meta">{{ l2Meta }}</div>
+                </div>
+              </div>
+              <div class="header-actions">
+                <button
+                  v-if="showLocalTools"
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="在文件管理器中打开"
+                  aria-label="在文件管理器中打开"
+                  @click="viewingGroup && openGroupFolder(viewingGroup)"
+                >
+                  <el-icon :size="15"><FolderOpened /></el-icon>
+                </button>
+                <button
+                  v-if="showLocalTools"
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="在终端中打开"
+                  aria-label="在终端中打开"
+                  @click="viewingGroup && openTerminal(viewingGroup)"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+                  </svg>
+                </button>
+                <button
+                  v-if="listMode === 'standard'"
+                  class="icon-btn refresh-btn select-toggle-btn"
+                  :class="{ active: selecting }"
+                  type="button"
+                  title="多选归档"
+                  aria-label="多选归档"
+                  :aria-pressed="selecting"
+                  @click="selecting ? exitSelectMode() : enterSelectMode()"
+                >
+                  <el-icon :size="15"><Check /></el-icon>
+                </button>
+                <button
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="刷新当前分组"
+                  aria-label="刷新当前分组"
+                  :disabled="loading || focusLoading"
+                  @click="refreshSessions"
+                >
+                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
+                </button>
+              </div>
+            </div>
 
-        <!-- 已归档区（两种模式下都显示在底部） -->
-        <TaskArchivedSection
-          :archive-collapsed="archiveCollapsed"
-          :archived-count="archivedCount"
-          :archived-loading="archivedLoading"
-          :archived-sessions="archivedSessions"
-          :active-session-id="activeSessionId"
-          :confirming-delete-id="confirmingDeleteId"
-          :editing-session-id="editingSessionId"
-          v-model:editing-title="editingTitle"
-          :show-item-actions="showItemActions"
-          :toggle-archive="toggleArchive"
-          :load-archive="loadArchive"
-          :select-session="selectSession"
-          :open-context-menu="openContextMenu"
-          :on-edit-keydown="onEditKeydown"
-          :on-edit-blur="onEditBlur"
-          :workspace-label="workspaceLabel"
-          :format-elapsed="formatElapsed"
-          :confirm-delete="confirmDelete"
-          :cancel-delete="cancelDelete"
-          :is-deleting="isDeleting"
-          :do-unarchive="doUnarchive"
-          :is-archiving="isArchiving"
-          :start-edit="startEdit"
-          :start-delete="startDelete"
-        />
+            <div class="cta-wrap cta-wrap--l2">
+              <button class="back-pill-btn" type="button" title="返回分组列表 (Esc)" aria-label="返回分组列表" @click="leaveGroup">
+                <el-icon :size="15"><ArrowLeft /></el-icon>
+                <span class="back-pill-label">返回</span>
+              </button>
+              <button
+                class="new-session-btn new-chat-btn group-add-btn"
+                type="button"
+                title="在该分组新建任务"
+                @click="viewingGroup && onGroupNewTask(viewingGroup)"
+              >
+                <el-icon :size="14"><ChatLineRound /></el-icon>
+                <span class="new-session-label">{{ viewingGroup && viewingGroup.sessions.length === 0 ? '发起第一个会话' : '新会话' }}</span>
+              </button>
+            </div>
+
+            <div v-if="selecting" class="select-action-bar select-bar">
+              <span class="select-count select-bar-count">已选 {{ selectedCount }} 项</span>
+              <button
+                class="select-archive-btn"
+                type="button"
+                :disabled="selectedCount === 0 || batchArchiving"
+                @click="confirmBatchArchive"
+              >归档</button>
+              <button class="select-cancel-btn" type="button" :disabled="batchArchiving" @click="exitSelectMode">取消</button>
+            </div>
+          </div>
+
+          <div ref="l2ListEl" class="pane-list panel-content" @scroll="onL2Scroll">
+            <div v-if="viewingGroup && visibleGroupSessions.length === 0" class="empty-state">
+              <div class="empty-icon">
+                <el-icon :size="20"><ChatLineRound /></el-icon>
+              </div>
+              <strong>「{{ viewingGroup.label }}」暂无会话</strong>
+              <p>该分组下还没有任务记录，点击上方按钮开始一段新对话。</p>
+              <button class="empty-cta" type="button" @click="onGroupNewTask(viewingGroup)">发起第一个会话</button>
+            </div>
+            <template v-else-if="viewingGroup">
+              <TaskSidebarSessionRow
+                v-for="session in visibleGroupSessions"
+                :key="session.id"
+                :session="session"
+                :status="statusOf(session)"
+                :active="String(session.id) === String(activeSessionId)"
+                :selecting="selecting"
+                :selected="selectedIds.has(String(session.id))"
+                :can-select="canSelect(session)"
+                :editing="editingSessionId === session.id"
+                :confirming-delete="confirmingDeleteId === session.id"
+                :show-actions="showItemActions"
+                v-model:editing-title="editingTitle"
+                :toggle-select="toggleSelect"
+                :open-context-menu="openContextMenu"
+                :on-edit-keydown="onEditKeydown"
+                :on-edit-blur="onEditBlur"
+                :confirm-delete="confirmDelete"
+                :cancel-delete="cancelDelete"
+                :is-deleting="isDeleting"
+                :confirm-edit="confirmEdit"
+                :cancel-edit="cancelEdit"
+                :start-edit="startEdit"
+                :start-archive="startArchive"
+                :start-delete="startDelete"
+                :do-unarchive="doUnarchive"
+                :is-archiving="isArchiving"
+                :select-session="selectSession"
+              />
+              <button
+                v-if="canExpandGroup(viewingGroup)"
+                type="button"
+                class="group-toggle"
+                :disabled="isGroupLoadingMore(viewingGroup.key)"
+                @click="!isGroupLoadingMore(viewingGroup.key) && showMore(viewingGroup.key)"
+              >
+                {{ isGroupLoadingMore(viewingGroup.key) ? '加载中…' : '展开更多' }}
+              </button>
+              <button
+                v-else-if="getVisibleCount(viewingGroup.key) > DEFAULT_VISIBLE"
+                type="button"
+                class="group-toggle"
+                @click="showLess(viewingGroup.key)"
+              >
+                收起
+              </button>
+            </template>
+          </div>
+        </section>
       </div>
     </template>
     <div
@@ -217,7 +327,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, Check, ChatLineRound } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, Check, ChatLineRound, ArrowLeft, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -225,8 +335,8 @@ import { useTerminal } from '../../composables/useTerminal'
 import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
-import { useRelativeTime, formatRelativeTime } from '../../composables/useRelativeTime'
-import { cloudGroupKey, cloudProjectKeyForNewTask, isEmbedGroupKey, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel, SIGNAL_GROUP_KEY } from '../../utils/cloud-project'
+import { useRelativeTime } from '../../composables/useRelativeTime'
+import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isEmbedGroupKey, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel, SIGNAL_GROUP_KEY } from '../../utils/cloud-project'
 import { isElectronClient } from '../../utils/platform'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
@@ -235,8 +345,11 @@ import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible } from 
 import TaskSessionGroupList from './TaskSessionGroupList.vue'
 import TaskFocusList from './TaskFocusList.vue'
 import TaskArchivedSection from './TaskArchivedSection.vue'
+import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
+import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
+import { avatarMark, avatarTone, groupKindLabel, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 
@@ -258,14 +371,14 @@ const emit = defineEmits<{
 const router = useRouter()
 const sessionStore = useSessionStore()
 const { createTerminal, isOpen: terminalOpen, createLocalTerminal } = useTerminal()
-const { sortGroups, onDragEnd, loadPrefs, isGroupCollapsed, toggleGroupCollapsed, expandGroup, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
+const { sortGroups, onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
 useRelativeTime()
 
 const DEFAULT_VISIBLE = 5
 const EXPAND_STEP = 20
 const FOCUS_DEFAULT_VISIBLE = 20
-const FOCUS_EXPAND_STEP = 20
 const HISTORY_DAYS = 3
+const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 
 const loading = computed(() => sessionStore.loading)
 const focusLoading = computed(() => sessionStore.focusLoading)
@@ -281,6 +394,11 @@ const confirmingDeleteId = ref<string | null>(null)
 const editingSessionId = ref<string | null>(null)
 const editingTitle = ref('')
 const expandedCounts = ref<Map<string, number>>(new Map())
+/** 标准模式第二层正在查看的分组；null 停在分组列表。 */
+const viewingGroupKey = ref<string | null>(null)
+const l1Scrolled = ref(false)
+const l2Scrolled = ref(false)
+const l2ListEl = ref<HTMLElement | null>(null)
 
 // 聚焦模式状态
 const focusVisibleCount = ref(FOCUS_DEFAULT_VISIBLE)
@@ -402,11 +520,12 @@ const focusMainSessions = computed(() => {
   return focusedSessions.value.filter(s => !historyIds.has(String(s.id)))
 })
 
-/** 聚焦平铺可见项（默认 20 + 展开更多，只控制渲染数量） */
-const visibleFocusMainSessions = computed(() => focusMainSessions.value.slice(0, focusVisibleCount.value))
-
 function toggleListMode() {
   emit('update:listMode', props.listMode === 'focus' ? 'standard' : 'focus')
+}
+
+function exitFocus() {
+  emit('update:listMode', 'standard')
 }
 
 async function loadFocus() {
@@ -678,57 +797,6 @@ function workspaceLabel(session: Session): string {
   return resolveGroupLabel(key, groupAliases.value, session)
 }
 
-function focusStatusLabel(session: Session): string {
-  // 与排序口径一致：实时增量信号与服务端 tree* 取并集（max）
-  const approval = Math.max(
-    session.treePendingApprovalCount ?? session.pendingApprovalCount ?? 0,
-    sessionStore.sessionPendingApprovals?.get(String(session.id)) ?? 0
-  )
-  const question = Math.max(
-    session.treePendingQuestionCount ?? session.pendingQuestionCount ?? 0,
-    sessionStore.sessionPendingQuestions?.get(String(session.id))?.length ?? 0
-  )
-  const sides = sessionStore.getSideTasks(String(session.id))
-  const runningSide = session.treeRunning === false
-    ? undefined
-    : sides.find(t => SIDE_ACTIVE_PHASES.has(t.phase))
-  const failedSide = sides.find(t => t.phase === 'FAILED')
-  if (approval > 0) return `待审批${approval > 1 ? ` ×${approval}` : ''}`
-  if (question > 0) return '待回答'
-  if (session.phase === 'FAILED' || failedSide || session.treeFailed) return '已失败'
-  if (session.phase === 'RUNNING') return `运行中 ${formatRelativeTime(session.startedAt || session.updatedAt || session.createdAt)}`
-  if (session.phase === 'RESUMING') return '恢复中'
-  if (session.phase === 'WAITING_APPROVAL') return '待审批'
-  if (session.phase === 'CANCELLING') return '取消中'
-  if (runningSide) return `运行中 ${formatRelativeTime(runningSide.startedAt || runningSide.updatedAt || runningSide.createdAt)}`
-  if (session.treeRunning) return `运行中 ${formatRelativeTime(session.updatedAt || session.createdAt)}`
-  switch (session.phase) {
-    case 'COMPLETED': return `${formatRelativeTime(session.updatedAt || session.createdAt)}前完成`
-    case 'CANCELLED': return '已取消'
-    default: return '空闲'
-  }
-}
-
-function focusStatusClass(session: Session): string {
-  const approval = Math.max(
-    session.treePendingApprovalCount ?? session.pendingApprovalCount ?? 0,
-    sessionStore.sessionPendingApprovals?.get(String(session.id)) ?? 0
-  )
-  const question = Math.max(
-    session.treePendingQuestionCount ?? session.pendingQuestionCount ?? 0,
-    sessionStore.sessionPendingQuestions?.get(String(session.id))?.length ?? 0
-  )
-  const sides = sessionStore.getSideTasks(String(session.id))
-  const hasRunningSide = session.treeRunning === false
-    ? false
-    : sides.some(t => SIDE_ACTIVE_PHASES.has(t.phase))
-  if (approval > 0 || question > 0) return 'status-waiting'
-  if (session.phase === 'FAILED' || session.treeFailed || sides.some(t => t.phase === 'FAILED')) return 'status-failed'
-  if (session.phase === 'RUNNING' || session.phase === 'RESUMING' || session.phase === 'WAITING_APPROVAL' || session.treeRunning || hasRunningSide) return 'status-running'
-  if (session.phase === 'COMPLETED') return 'status-completed'
-  return ''
-}
-
 // 进入聚焦模式时加载全量数据；已加载则静默刷新
 watch(
   () => props.listMode,
@@ -746,15 +814,23 @@ function onGlobalClick() {
   if (groupContextMenu.visible) closeGroupContextMenu()
 }
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    // 选择模式下 Esc 优先退出多选（过滤输入行的 Esc 已在输入处理器内 stopPropagation）
-    if (selecting.value) {
-      exitSelectMode()
-      return
-    }
-    if (contextMenu.visible) closeContextMenu()
-    if (groupContextMenu.visible) closeGroupContextMenu()
+  if (e.key !== 'Escape') return
+  // 选择模式下 Esc 优先退出多选（输入行的 Esc 已在输入处理器内处理并 return）
+  if (selecting.value) {
+    exitSelectMode()
+    return
   }
+  if (contextMenu.visible || groupContextMenu.visible) {
+    closeContextMenu()
+    closeGroupContextMenu()
+    return
+  }
+  if (editingSessionId.value || renamingGroupKey.value) return
+  if (isDetail.value) {
+    leaveGroup()
+    return
+  }
+  if (props.listMode === 'focus') exitFocus()
 }
 /**
  * 任务栏滚动或窗口尺寸变化时关闭右键菜单：菜单是 fixed 定位，残留在旧位置会误点中无关会话。
@@ -821,7 +897,7 @@ function getClientX(e: MouseEvent | TouchEvent): number {
 function onResizeStart(e: MouseEvent | TouchEvent) {
   e.preventDefault()
   const startX = getClientX(e)
-  const startWidth = panelWidth.value ?? (panelEl.value?.offsetWidth ?? 280)
+  const startWidth = panelWidth.value ?? (panelEl.value?.offsetWidth ?? 320)
 
   function onMove(ev: MouseEvent | TouchEvent) {
     const newWidth = startWidth + (getClientX(ev) - startX)
@@ -890,12 +966,14 @@ async function revealActiveSession(id: string | null) {
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
+        viewingGroupKey.value = null
         await revealArchivedSession(id, token)
       }
       return
     }
     if (plan.expandHistory) historyCollapsed.value = false
     if (plan.visibleCount > focusVisibleCount.value) focusVisibleCount.value = plan.visibleCount
+    if (focusBuckets.value.done.some((s) => String(s.id) === String(id))) historyCollapsed.value = false
   } else {
     const plan = planGroupReveal(
       id,
@@ -905,11 +983,12 @@ async function revealActiveSession(id: string | null) {
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
+        viewingGroupKey.value = null
         await revealArchivedSession(id, token)
       }
       return
     }
-    if (plan.expand) expandGroup(plan.groupKey)
+    viewingGroupKey.value = plan.groupKey
     if (plan.visibleCount > getVisibleCount(plan.groupKey)) {
       expandedCounts.value.set(plan.groupKey, plan.visibleCount)
       expandedCounts.value = new Map(expandedCounts.value)
@@ -932,14 +1011,15 @@ async function revealArchivedSession(id: string, token: number) {
 }
 
 function scrollSessionIntoView(sessionId: string) {
-  const root = panelEl.value?.querySelector('.panel-content') as HTMLElement | null
+  const root = panelEl.value
   if (!root) return
   const el = root.querySelector(`[data-session-id="${CSS.escape(String(sessionId))}"]`) as HTMLElement | null
-  if (!el) return
-  const rootRect = root.getBoundingClientRect()
+  const scroller = el?.closest('.panel-content') as HTMLElement | null
+  if (!el || !scroller) return
+  const rootRect = scroller.getBoundingClientRect()
   const elRect = el.getBoundingClientRect()
   if (elRect.top >= rootRect.top && elRect.bottom <= rootRect.bottom) return
-  root.scrollTop += elRect.top - rootRect.top - (root.clientHeight - el.offsetHeight) / 2
+  scroller.scrollTop += elRect.top - rootRect.top - (scroller.clientHeight - el.offsetHeight) / 2
 }
 
 async function onGroupNewTask(group: { sessions: Session[] }) {
@@ -1088,7 +1168,87 @@ const groupedSessions = computed(() => {
   return sortGroups(result)
 })
 
-const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
+const viewingGroup = computed(() => groupedSessions.value.find((group) => group.key === viewingGroupKey.value) ?? null)
+const isDetail = computed(() => props.listMode !== 'focus' && viewingGroup.value != null)
+
+const visibleGroupSessions = computed(() => {
+  const group = viewingGroup.value
+  if (!group) return []
+  return group.sessions.slice(0, getVisibleCount(group.key))
+})
+
+const l2Meta = computed(() => {
+  const group = viewingGroup.value
+  if (!group) return ''
+  const total = sessionStore.getGroupMeta(group.key)?.total || group.sessions.length
+  const kind = groupKindLabel(groupIconKind(group.key, group.sessions))
+  return `${total} 个会话 · ${kind}`
+})
+
+const showLocalTools = computed(() =>
+  showItemActions.value && !!viewingGroup.value?.key.startsWith('LOCAL:'),
+)
+
+watch(groupedSessions, (groups) => {
+  if (viewingGroupKey.value && !groups.some((group) => group.key === viewingGroupKey.value)) {
+    viewingGroupKey.value = null
+  }
+})
+
+function statusOf(session: Session): SidebarStatus {
+  const phaseClass = effectivePhaseClass(session)
+  const unread = (!!session.unread || !!session.treeUnread || hasUnreadSideTask(session.id))
+    && String(session.id) !== String(activeSessionId.value)
+  return resolveSidebarStatus({
+    phase: session.phase,
+    pendingApproval: hasPendingApproval(session.id) || phaseClass === 'waiting',
+    pendingQuestion: hasPendingQuestion(session.id),
+    failed: phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
+    running: phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
+    unread,
+  })
+}
+
+const focusBuckets = computed(() => {
+  const attention: Session[] = []
+  const running: Session[] = []
+  const unread: Session[] = []
+  const done: Session[] = []
+  const seen = new Set<string>()
+  const push = (session: Session) => {
+    const id = String(session.id)
+    if (seen.has(id)) return
+    seen.add(id)
+    const status = statusOf(session)
+    if (status === 'waiting' || status === 'question' || status === 'failed') attention.push(session)
+    else if (status === 'running') running.push(session)
+    else if (status === 'unread') unread.push(session)
+    else done.push(session)
+  }
+  for (const session of focusMainSessions.value) push(session)
+  for (const session of historySessions.value) push(session)
+  return { attention, running, unread, done }
+})
+
+const standardActionableCount = computed(() => {
+  let count = 0
+  for (const group of groupedSessions.value) {
+    for (const session of group.sessions) {
+      if (isActionableStatus(statusOf(session))) count++
+    }
+  }
+  return count
+})
+
+const l1Count = computed(() => {
+  if (props.listMode === 'focus') {
+    const buckets = focusBuckets.value
+    return buckets.attention.length + buckets.running.length + buckets.unread.length
+  }
+  return groupedSessions.value.length
+})
+
+const showFocusDot = computed(() => props.listMode !== 'focus' && standardActionableCount.value > 0)
 
 function hasActiveSideTask(sessionId: string): boolean {
   const session = sessionStore.getSessionEntity(String(sessionId))
@@ -1120,10 +1280,6 @@ function effectivePhaseClass(session: Session): string {
     : sides.some(t => SIDE_ACTIVE_PHASES.has(t.phase))
   if (session.treeRunning || hasRunningSide) return 'running'
   return phaseClass(session.phase)
-}
-
-function formatElapsed(session: Session) {
-  return formatRelativeTime(session.createdAt)
 }
 
 async function selectSession(session: Session) {
@@ -1294,8 +1450,27 @@ async function refreshSessions() {
   }
 }
 
-function toggleGroup(key: string) {
-  toggleGroupCollapsed(key)
+function onL1Scroll(e: Event) {
+  l1Scrolled.value = (e.target as HTMLElement).scrollTop > 4
+}
+
+function onL2Scroll(e: Event) {
+  l2Scrolled.value = (e.target as HTMLElement).scrollTop > 4
+}
+
+function enterGroup(key: string) {
+  if (selecting.value) exitSelectMode()
+  viewingGroupKey.value = key
+  l2Scrolled.value = false
+  nextTick(() => {
+    if (l2ListEl.value) l2ListEl.value.scrollTop = 0
+  })
+}
+
+function leaveGroup() {
+  if (selecting.value) exitSelectMode()
+  viewingGroupKey.value = null
+  l2Scrolled.value = false
 }
 
 function hasPendingApproval(sessionId: string): boolean {

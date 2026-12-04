@@ -1,0 +1,119 @@
+import type { GroupIconKind } from '../../utils/cloud-project'
+
+/** 侧栏行状态。优先级：待审批 > 待回答 > 已失败 > 执行中 > 未读 > 空闲。 */
+export type SidebarStatus = 'waiting' | 'question' | 'failed' | 'running' | 'unread' | 'idle'
+
+export const AVATAR_TONES = ['blue', 'mint', 'violet', 'orange', 'cyan', 'rose', 'slate'] as const
+export type AvatarTone = (typeof AVATAR_TONES)[number]
+
+export function avatarTone(seed: string): AvatarTone {
+  let hash = 0
+  const text = seed || '?'
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
+  return AVATAR_TONES[hash % AVATAR_TONES.length]
+}
+
+/**
+ * 头像字：中文取首字；以 1–2 个拉丁字母开头（如 ET快跑）取这组字母；
+ * 更长的英文名取首字母（workspace → W）。
+ */
+export function avatarMark(name: string): string {
+  const text = name.trim()
+  if (!text) return '?'
+  const leading = text.match(/^[A-Za-z]{1,2}/)
+  if (leading && (leading[0].length === text.length || text.length > leading[0].length)) {
+    if (leading[0].length <= 2 && !/^[A-Za-z]{3}/.test(text)) return leading[0].toUpperCase()
+  }
+  if (/[\u3400-\u9fff]/.test(text[0])) return text[0]
+  return text[0].toUpperCase()
+}
+
+export function groupKindLabel(kind: GroupIconKind): string {
+  switch (kind) {
+    case 'cloud': return '云端项目'
+    case 'folder': return '本地目录'
+    case 'feishu': return '飞书渠道'
+    case 'dingtalk': return '钉钉渠道'
+    case 'weixin': return '微信渠道'
+    case 'signal': return '信号哨兵'
+    case 'embed': return '嵌入渠道'
+  }
+}
+
+export function sessionPrimaryText(session: { title?: string; summary?: string | null }): string {
+  const text = (session.summary || session.title || '新任务').trim()
+  return text || '新任务'
+}
+
+/** 副标题：摘要和标题不同时展示另一条，避免两行重复。 */
+export function sessionSecondaryText(session: { title?: string; summary?: string | null }): string {
+  const primary = sessionPrimaryText(session)
+  const title = (session.title || '').trim()
+  const summary = (session.summary || '').trim()
+  if (summary && title && summary !== title) return primary === summary ? title : summary
+  return ''
+}
+
+export function latestByTime<T extends { updatedAt?: string; createdAt?: string }>(items: T[]): T | undefined {
+  let best: T | undefined
+  let bestTime = -1
+  for (const item of items) {
+    const raw = item.updatedAt || item.createdAt
+    const time = raw ? new Date(raw).getTime() : 0
+    const stamp = Number.isFinite(time) ? time : 0
+    if (!best || stamp >= bestTime) {
+      best = item
+      bestTime = stamp
+    }
+  }
+  return best
+}
+
+/** 今天显示 HH:mm，昨天 / 前天用中文，更早显示 M/D。 */
+export function formatSidebarTime(time?: string | number | Date | null, now = Date.now()): string {
+  if (time == null || time === '') return ''
+  const date = time instanceof Date ? time : new Date(time)
+  const stamp = date.getTime()
+  if (Number.isNaN(stamp)) return ''
+  const startOf = (value: number) => {
+    const d = new Date(value)
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  }
+  const dayDiff = Math.round((startOf(now) - startOf(stamp)) / 86_400_000)
+  if (dayDiff <= 0) {
+    const hh = String(date.getHours()).padStart(2, '0')
+    const mm = String(date.getMinutes()).padStart(2, '0')
+    return `${hh}:${mm}`
+  }
+  if (dayDiff === 1) return '昨天'
+  if (dayDiff === 2) return '前天'
+  return `${date.getMonth() + 1}/${date.getDate()}`
+}
+
+export function resolveSidebarStatus(input: {
+  phase?: string
+  pendingApproval?: boolean
+  pendingQuestion?: boolean
+  failed?: boolean
+  running?: boolean
+  unread?: boolean
+}): SidebarStatus {
+  if (input.pendingApproval || input.phase === 'WAITING_APPROVAL') return 'waiting'
+  if (input.pendingQuestion) return 'question'
+  if (input.failed || input.phase === 'FAILED') return 'failed'
+  if (input.running || input.phase === 'RUNNING' || input.phase === 'RESUMING' || input.phase === 'CANCELLING') return 'running'
+  if (input.unread) return 'unread'
+  return 'idle'
+}
+
+export function sidebarStatusLabel(status: SidebarStatus, runningCount = 1): string {
+  if (status === 'waiting') return '待审批'
+  if (status === 'question') return '待回答'
+  if (status === 'failed') return '已失败'
+  if (status === 'running') return runningCount > 1 ? `${runningCount} 执行中` : '执行中'
+  return ''
+}
+
+export function isActionableStatus(status: SidebarStatus): boolean {
+  return status === 'waiting' || status === 'question' || status === 'failed' || status === 'running' || status === 'unread'
+}

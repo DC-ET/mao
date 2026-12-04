@@ -1,186 +1,139 @@
 <template>
-  <div v-if="focusLoading && focusedSessions.length === 0" class="panel-loading">
+  <div v-if="focusLoading && total === 0" class="panel-loading">
     <el-icon class="is-loading"><Loading /></el-icon>
   </div>
   <div v-else-if="focusError" class="panel-error">
     <span>聚焦列表加载失败</span>
     <button class="retry-btn" @click="loadFocus()">重试</button>
   </div>
-  <div v-else-if="focusedSessions.length === 0" class="panel-empty">
+  <div v-else-if="total === 0" class="panel-empty">
     暂无任务
   </div>
   <template v-else>
-    <div
-      v-for="session in visibleFocusMainSessions"
-      :key="session.id"
-      :data-session-id="session.id"
-      class="session-item focus-item"
-      :class="{
-        active: String(session.id) === String(activeSessionId),
-        'confirming-delete': confirmingDeleteId === session.id,
-        editing: editingSessionId === session.id
-      }"
-      @click="selectSession(session)"
-      @contextmenu.prevent="openContextMenu($event, session, 'standard')"
-    >
-      <div class="session-item-main focus-item-content">
-        <span class="session-phase-dot" :class="effectivePhaseClass(session)"></span>
-        <input
-          v-if="editingSessionId === session.id"
-          v-model="editingTitle"
-          class="session-title-input"
-          @keydown="onEditKeydown"
-          @click.stop
-          @blur="onEditBlur()"
-        />
-        <div v-else class="focus-item-text">
-          <div class="focus-title-row">
-            <span class="session-title">{{ session.summary || session.title || '新任务' }}</span>
-            <span v-if="session.running || session.treeRunning || hasActiveSideTask(session.id)" class="session-spinner"></span>
-          </div>
-          <div class="focus-subtitle-row">
-            <span class="focus-workspace-tag">{{ workspaceLabel(session) }}</span>
-            <span class="focus-status-label" :class="focusStatusClass(session)">{{ focusStatusLabel(session) }}</span>
-          </div>
-        </div>
-      </div>
-      <div v-if="showItemActions" class="session-item-actions">
-        <template v-if="confirmingDeleteId === session.id">
-          <button class="action-btn action-confirm" @click="confirmDelete($event, session.id)" title="确认删除" :disabled="isDeleting(session.id)">
-            <el-icon :size="13"><Check /></el-icon>
-          </button>
-          <button class="action-btn action-cancel" @click="cancelDelete($event)" title="取消">
-            <el-icon :size="13"><Close /></el-icon>
-          </button>
-        </template>
-        <template v-else>
-          <button class="action-btn action-edit" @click="startEdit($event, session)" title="重命名">
-            <el-icon :size="13"><EditPen /></el-icon>
-          </button>
-          <button class="action-btn action-archive" @click="startArchive($event, session)" title="归档">
-            <el-icon :size="13"><FolderChecked /></el-icon>
-          </button>
-          <button class="action-btn action-delete" @click="startDelete($event, session.id)" title="删除任务">
-            <el-icon :size="13"><Delete /></el-icon>
-          </button>
-        </template>
-      </div>
-    </div>
-    <div
-      v-if="focusMainSessions.length > FOCUS_DEFAULT_VISIBLE"
-      class="group-toggle"
-      @click="focusVisibleCount += FOCUS_EXPAND_STEP"
-    >
-      展开更多
-    </div>
-    <!-- 历史折叠区：已完成且超过 3 天无更新的任务 -->
-    <div v-if="historySessions.length > 0" class="focus-history">
-      <div class="group-header" @click="historyCollapsed = !historyCollapsed">
-        <div class="group-header-left">
-          <el-icon :size="13" class="group-icon"><Clock /></el-icon>
-          <span class="group-label">历史（{{ historySessions.length }}）</span>
-          <el-icon :size="11" class="group-expand-arrow">
-            <ArrowDown v-if="!historyCollapsed" />
-            <ArrowRight v-else />
-          </el-icon>
-        </div>
-      </div>
-      <template v-if="!historyCollapsed">
-        <div
-          v-for="session in historySessions"
+    <template v-for="section in sections" :key="section.key">
+      <template v-if="section.items.length > 0">
+        <div class="focus-group-label">{{ section.label }}<span>{{ section.items.length }}</span></div>
+        <TaskSidebarSessionRow
+          v-for="session in section.items"
           :key="session.id"
-          :data-session-id="session.id"
-          class="session-item focus-item"
-          :class="{
-            active: String(session.id) === String(activeSessionId),
-            'confirming-delete': confirmingDeleteId === session.id,
-            editing: editingSessionId === session.id
-          }"
-          @click="selectSession(session)"
-          @contextmenu.prevent="openContextMenu($event, session, 'standard')"
-        >
-          <div class="session-item-main">
-            <input
-              v-if="editingSessionId === session.id"
-              v-model="editingTitle"
-              class="session-title-input"
-              @keydown="onEditKeydown"
-              @click.stop
-              @blur="onEditBlur()"
-            />
-            <template v-else>
-              <span class="session-title">{{ session.summary || session.title || '新任务' }}</span>
-              <span class="focus-workspace-tag">{{ workspaceLabel(session) }}</span>
-            </template>
-          </div>
-          <div class="session-item-meta">
-            <span class="session-elapsed">{{ formatElapsed(session) }}</span>
-          </div>
-          <div v-if="showItemActions" class="session-item-actions">
-            <template v-if="confirmingDeleteId === session.id">
-              <button class="action-btn action-confirm" @click="confirmDelete($event, session.id)" title="确认删除" :disabled="isDeleting(session.id)">
-                <el-icon :size="13"><Check /></el-icon>
-              </button>
-              <button class="action-btn action-cancel" @click="cancelDelete($event)" title="取消">
-                <el-icon :size="13"><Close /></el-icon>
-              </button>
-            </template>
-            <template v-else>
-              <button class="action-btn action-edit" @click="startEdit($event, session)" title="重命名">
-                <el-icon :size="13"><EditPen /></el-icon>
-              </button>
-              <button class="action-btn action-archive" @click="startArchive($event, session)" title="归档">
-                <el-icon :size="13"><FolderChecked /></el-icon>
-              </button>
-              <button class="action-btn action-delete" @click="startDelete($event, session.id)" title="删除任务">
-                <el-icon :size="13"><Delete /></el-icon>
-              </button>
-            </template>
-          </div>
-        </div>
+          :session="session"
+          :status="statusOf(session)"
+          :active="String(session.id) === String(activeSessionId)"
+          :editing="editingSessionId === session.id"
+          :confirming-delete="confirmingDeleteId === session.id"
+          :show-actions="showItemActions"
+          :group-tag="workspaceLabel(session)"
+          v-model:editing-title="editingTitle"
+          :toggle-select="noopToggle"
+          :open-context-menu="openContextMenu"
+          :on-edit-keydown="onEditKeydown"
+          :on-edit-blur="onEditBlur"
+          :confirm-delete="confirmDelete"
+          :cancel-delete="cancelDelete"
+          :is-deleting="isDeleting"
+          :confirm-edit="confirmEdit"
+          :cancel-edit="cancelEdit"
+          :start-edit="startEdit"
+          :start-archive="startArchive"
+          :start-delete="startDelete"
+          :do-unarchive="noopUnarchive"
+          :is-archiving="() => false"
+          :select-session="selectSession"
+        />
       </template>
-    </div>
+    </template>
+    <template v-if="doneSessions.length > 0">
+      <button type="button" class="history-toggle" @click="historyCollapsed = !historyCollapsed">
+        <span>已完成任务（{{ doneSessions.length }}）</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path v-if="historyCollapsed" d="m9.5 6 6 6-6 6" />
+          <path v-else d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <template v-if="!historyCollapsed">
+        <TaskSidebarSessionRow
+          v-for="session in doneSessions"
+          :key="session.id"
+          :session="session"
+          :status="statusOf(session)"
+          :active="String(session.id) === String(activeSessionId)"
+          :editing="editingSessionId === session.id"
+          :confirming-delete="confirmingDeleteId === session.id"
+          :show-actions="showItemActions"
+          :group-tag="workspaceLabel(session)"
+          v-model:editing-title="editingTitle"
+          :toggle-select="noopToggle"
+          :open-context-menu="openContextMenu"
+          :on-edit-keydown="onEditKeydown"
+          :on-edit-blur="onEditBlur"
+          :confirm-delete="confirmDelete"
+          :cancel-delete="cancelDelete"
+          :is-deleting="isDeleting"
+          :confirm-edit="confirmEdit"
+          :cancel-edit="cancelEdit"
+          :start-edit="startEdit"
+          :start-archive="startArchive"
+          :start-delete="startDelete"
+          :do-unarchive="noopUnarchive"
+          :is-archiving="() => false"
+          :select-session="selectSession"
+        />
+      </template>
+    </template>
   </template>
 </template>
 
 <script setup lang="ts">
-import { Loading, Delete, Check, Close, EditPen, ArrowDown, ArrowRight, FolderChecked, Clock } from '@element-plus/icons-vue'
+import { computed } from 'vue'
+import { Loading } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
+import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
+import type { SidebarStatus } from './sidebarVisual'
 
-defineProps<{
+const props = defineProps<{
   focusLoading: boolean
   focusError: boolean
-  focusedSessions: Session[]
-  visibleFocusMainSessions: Session[]
-  focusMainSessions: Session[]
-  historySessions: Session[]
+  attentionSessions: Session[]
+  runningSessions: Session[]
+  unreadSessions: Session[]
+  doneSessions: Session[]
   activeSessionId: string | null
   confirmingDeleteId: string | null
   editingSessionId: string | null
-  editingTitle: string
   showItemActions: boolean
-  FOCUS_DEFAULT_VISIBLE: number
-  FOCUS_EXPAND_STEP: number
   loadFocus: () => void
   selectSession: (session: Session) => void
   openContextMenu: (e: MouseEvent, session: Session, zone: 'standard' | 'archived') => void
-  effectivePhaseClass: (session: Session) => string
   onEditKeydown: (e: KeyboardEvent) => void
   onEditBlur: () => void
-  hasActiveSideTask: (sessionId: string) => boolean
   workspaceLabel: (session: Session) => string
-  focusStatusClass: (session: Session) => string
-  focusStatusLabel: (session: Session) => string
+  statusOf: (session: Session) => SidebarStatus
   confirmDelete: (e: MouseEvent, sessionId: string) => void
   cancelDelete: (e?: MouseEvent) => void
   isDeleting: (id: string) => boolean
+  confirmEdit: (e?: MouseEvent) => void
+  cancelEdit: (e?: MouseEvent) => void
   startEdit: (e: MouseEvent, session: Session) => void
   startArchive: (e: MouseEvent, session: Session) => void
   startDelete: (e: MouseEvent, sessionId: string) => void
-  formatElapsed: (session: Session) => string
 }>()
 
-const focusVisibleCount = defineModel<number>('focusVisibleCount', { default: 0 })
 const historyCollapsed = defineModel<boolean>('historyCollapsed', { default: true })
 const editingTitle = defineModel<string>('editingTitle', { default: '' })
+
+const sections = computed(() => [
+  { key: 'attention', label: '需要你处理', items: props.attentionSessions },
+  { key: 'running', label: '执行中', items: props.runningSessions },
+  { key: 'unread', label: '待查看', items: props.unreadSessions },
+])
+
+const total = computed(() =>
+  props.attentionSessions.length
+  + props.runningSessions.length
+  + props.unreadSessions.length
+  + props.doneSessions.length,
+)
+
+function noopToggle() {}
+function noopUnarchive() {}
 </script>

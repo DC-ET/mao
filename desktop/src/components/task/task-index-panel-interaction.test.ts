@@ -170,6 +170,10 @@ const row = (id: string, phase = 'IDLE') => ({
   createdAt: '2026-08-01T00:00:00', updatedAt: '2026-08-01T00:00:00', running: false,
 })
 const rowEl = (host: HTMLElement, id: string) => host.querySelector(`[data-session-id="${id}"]`) as HTMLElement
+async function openGroup(host: HTMLElement) {
+  ;(q(host, '.pane-groups .group-header') as HTMLElement).click()
+  await tick()
+}
 /** 右键菜单 Teleport 到 body，不在 host 内 */
 const menuItem = (text: string) =>
   Array.from(document.querySelectorAll('.task-context-menu .context-menu-item'))
@@ -210,7 +214,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
 
     // 操作条必须在滚动列表之前：长列表勾选后不必滚到底部才能归档
     const bar = q(host, '.select-action-bar')!
-    const content = q(host, '.panel-content')!
+    const content = q(host, '.pane-detail .panel-content')!
     expect(bar.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -229,7 +233,8 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     store.sessions = [row('1'), row('2'), row('3', 'RUNNING')]
     const { host, app } = mountPanel()
     await tick()
-    expect(qa(host, '.session-group .session-item').length).toBe(3)
+    await openGroup(host)
+    expect(qa(host, '.pane-detail .session-item').length).toBe(3)
 
     q(host, '.select-toggle-btn')!.click()
     await tick()
@@ -259,7 +264,8 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
-    ;(host.querySelector('.session-group .session-item') as HTMLElement).click()
+    await openGroup(host)
+    ;(host.querySelector('.pane-detail .session-item') as HTMLElement).click()
     await tick()
     expect(routerPush).toHaveBeenCalledWith('/tasks/1')
     app.unmount()
@@ -272,6 +278,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     messageBoxConfirm.mockImplementationOnce(async () => {})
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     q(host, '.select-toggle-btn')!.click()
     await tick()
     rowEl(host, '1').click()
@@ -296,6 +303,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     q(host, '.select-toggle-btn')!.click()
     await tick()
     rowEl(host, '1').click()
@@ -314,6 +322,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     q(host, '.select-toggle-btn')!.click()
     await tick()
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
@@ -341,8 +350,8 @@ describe('TaskIndexPanel 新建会话入口', () => {
     expect(btn.querySelector('el-icon')).toBeTruthy()
 
     // 头部只剩模式切换 / 多选 / 刷新：原「+」新建图标已移除
-    const headerIcons = qa(host, '.header-actions button')
-    expect(headerIcons.length).toBe(3)
+    const headerIcons = qa(host, '.pane-groups .header-actions button')
+    expect(headerIcons.length).toBe(2)
     expect(headerIcons.some(b => b.title === '新任务')).toBe(false)
 
     // 按钮必须排在滚动列表之前：任务再多也不必滚到底才能新建
@@ -387,6 +396,7 @@ describe('TaskIndexPanel 分组「+」新建任务的工作区沿用', () => {
     const onNewTaskFromGroup = vi.fn()
     const { host, app } = mountPanel('standard', { onNewTaskFromGroup })
     await tick()
+    await openGroup(host)
     groupAddBtn(host).click()
     await tick()
     expect(onNewTaskFromGroup).toHaveBeenCalledTimes(1)
@@ -403,6 +413,7 @@ describe('TaskIndexPanel 分组「+」新建任务的工作区沿用', () => {
     const onNewTaskFromGroup = vi.fn()
     const { host, app } = mountPanel('standard', { onNewTaskFromGroup })
     await tick()
+    await openGroup(host)
     groupAddBtn(host).click()
     await tick()
     const payload = onNewTaskFromGroup.mock.calls[0][0]
@@ -417,6 +428,7 @@ describe('TaskIndexPanel 分组「+」新建任务的工作区沿用', () => {
     const onNewTaskFromGroup = vi.fn()
     const { host, app } = mountPanel('standard', { onNewTaskFromGroup })
     await tick()
+    await openGroup(host)
     groupAddBtn(host).click()
     await tick()
     const payload = onNewTaskFromGroup.mock.calls[0][0]
@@ -432,6 +444,7 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     q(host, '.select-toggle-btn')!.click()
     await tick()
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
@@ -452,6 +465,7 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
 
@@ -475,6 +489,7 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     })
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     q(host, '.select-toggle-btn')!.click()
     await tick()
     rowEl(host, '1').click()
@@ -531,6 +546,7 @@ describe('TaskIndexPanel 宽度阈值', () => {
     store.sessions = [row('1')]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     // 标题回来了，但 .session-item-actions 依旧被 showItemActions 门控
     expect(panel(host).classList.contains('header-condensed')).toBe(false)
     expect(panel(host).classList.contains('actions-hidden')).toBe(true)
@@ -571,7 +587,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
   })
 
   const order = (host: HTMLElement) =>
-    qa(host, '.session-group .session-item').map((el) => el.getAttribute('data-session-id'))
+    qa(host, '.pane-detail .session-item').map((el) => el.getAttribute('data-session-id'))
   const sides = (map: Record<string, any[]>) =>
     store.getSideTasks.mockImplementation((id: string) => map[String(id)] ?? [])
 
@@ -583,6 +599,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     sides({ '1': [{ id: 11, phase: 'RUNNING', title: '边路' }] })
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     // 1 虽旧，但边路在跑 → 活跃档前置
     expect(order(host)).toEqual(['1', '2'])
     app.unmount()
@@ -595,6 +612,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     ]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     expect(order(host)).toEqual(['1', '2'])
     app.unmount()
   })
@@ -607,6 +625,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     ]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     // 1、2 提升，同档内按 updatedAt DESC；3 无信号沉底
     expect(order(host)).toEqual(['2', '1', '3'])
     app.unmount()
@@ -620,6 +639,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     sides({ '1': [{ id: 11, phase: 'RUNNING', title: '残留' }] })
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     // 服务端已判定整树无活跃相位：残留活跃态不抢位，按 updatedAt 排
     expect(order(host)).toEqual(['2', '1'])
     app.unmount()
@@ -632,6 +652,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     ]
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     expect(order(host)).toEqual(['1', '2'])
     app.unmount()
   })
@@ -645,6 +666,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     sides({ '1': [{ id: 11, phase: 'RUNNING', title: '边路' }] })
     const { host, app } = mountPanel()
     await tick()
+    await openGroup(host)
     // 1（11-01）与 2（11-10）同处活跃档 → 2 在前；3 更新但无信号沉底
     expect(order(host)).toEqual(['2', '1', '3'])
     app.unmount()
@@ -658,6 +680,7 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     const spy = vi.fn()
     const { host, app } = mountPanel('standard', { onNewTaskFromGroup: spy })
     await tick()
+    await openGroup(host)
     ;(q(host, '.group-add-btn') as HTMLElement).click()
     await tick()
     // 1 被顶到首行但更新更旧：兜底来源必须是最近更新的 2，不是 sessions[0]
@@ -689,6 +712,7 @@ describe('TaskIndexPanel 移动端抽屉', () => {
       await tick()
       expect(q(host, '.resize-handle')).toBeNull()
 
+      await openGroup(host)
       rowEl(host, '1').click()
       await tick()
       expect(routerPush).toHaveBeenCalledWith('/tasks/1')
@@ -708,6 +732,7 @@ describe('TaskIndexPanel 移动端抽屉', () => {
     const { host, app } = mountPanel()
     await tick()
     expect(q(host, '.resize-handle')).toBeTruthy()
+    await openGroup(host)
     rowEl(host, '1').click()
     await tick()
     expect(layout.leftCollapsed.value).toBe(false)
@@ -749,21 +774,24 @@ describe('TaskIndexPanel 分组拖拽起点', () => {
     const headers = qa(host, '.group-header')
     expect(groups).toHaveLength(2)
     expect(headers.map(el => el.querySelector('.group-label')!.textContent)).toEqual(['临时工作区', 'workspace'])
-    expect(qa(host, '.session-title').map(el => el.textContent)).toEqual(['睡觉', '你好'])
+    expect(qa(host, '.pane-groups .row-sub').map(el => el.textContent)).toEqual(['睡觉', '你好'])
+    expect(qa(host, '.pane-groups .session-title')).toHaveLength(0)
 
     for (const group of groups) {
       expect(group.getAttribute('draggable')).not.toBe('true')
     }
-    for (const title of qa(host, '.session-title')) {
-      expect(title.closest('[draggable="true"]')).toBeNull()
-    }
-    for (const item of qa(host, '.session-item')) {
-      expect(item.getAttribute('draggable')).not.toBe('true')
-      expect(item.closest('[draggable="true"]')).toBeNull()
-    }
     for (const header of headers) {
       expect(header.getAttribute('draggable')).toBe('true')
       expect(header.querySelector('.group-label')!.closest('[draggable="true"]')).toBe(header)
+    }
+
+    await openGroup(host)
+    for (const item of qa(host, '.pane-detail .session-item')) {
+      expect(item.getAttribute('draggable')).not.toBe('true')
+      expect(item.closest('[draggable="true"]')).toBeNull()
+    }
+    for (const title of qa(host, '.pane-detail .session-title')) {
+      expect(title.closest('[draggable="true"]')).toBeNull()
     }
     app.unmount()
   })
@@ -773,7 +801,8 @@ describe('TaskIndexPanel 分组拖拽起点', () => {
     await tick()
     const groups = qa(host, '.session-group')
     const header = q(host, '.group-header')!
-    const sessionTitle = q(host, '.session-title')!
+    await openGroup(host)
+    const sessionTitle = q(host, '.pane-detail .session-title')!
 
     const fromSession = makeDataTransfer()
     dispatchDrag(sessionTitle, 'dragstart', fromSession)

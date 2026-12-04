@@ -6,14 +6,13 @@
     {{ emptyHint }}
   </div>
   <template v-else>
-    <!-- 拖拽把手只在分组标题行。整组 draggable 时，在会话标题上按下拖动也会拖起整个分组。 -->
     <div
       v-for="(group, index) in groupedSessions"
       :key="group.key"
       class="session-group"
       :class="{
         'drag-over': dragOverIndex === index && dragIndex !== index,
-        'dragging': dragIndex === index
+        dragging: dragIndex === index,
       }"
       @dragover="onGroupDragOver($event, index)"
       @dragleave="onGroupDragLeave"
@@ -21,207 +20,67 @@
       @dragend="onGroupDragEnd"
     >
       <div
-        class="group-header"
+        class="group-header group-item"
+        :class="{ 'is-active-group': isActive(group.sessions) }"
         draggable="true"
         @dragstart="onGroupDragStart($event, index)"
-        @click="toggleGroup(group.key)"
+        @click="onOpen(group.key)"
         @contextmenu.prevent="openGroupContextMenu($event, group.key)"
       >
-        <div class="group-header-left">
-          <span class="group-icon" :class="`icon-${groupIconKind(group.key, group.sessions)}`">
-            <img
-              v-if="groupIconKind(group.key, group.sessions) === 'feishu'"
-              class="brand-icon"
-              :src="feishuLogo"
-              width="13"
-              height="13"
-              alt="飞书"
-              draggable="false"
+        <TaskSidebarAvatar
+          :mark="avatarMark(group.label)"
+          :tone="avatarTone(group.key)"
+          :kind="groupIconKind(group.key, group.sessions)"
+          :unread-count="unreadCount(group.sessions)"
+        />
+        <span class="row-main">
+          <span class="row-top">
+            <input
+              v-if="renamingGroupKey === group.key"
+              v-model="renamingValue"
+              class="session-title-input group-rename-input"
+              :ref="(el) => setGroupRenameInput(group.key, el)"
+              @keydown="onGroupRenameKeydown"
+              @click.stop
+              @blur="onGroupRenameBlur"
             />
-            <img
-              v-else-if="groupIconKind(group.key, group.sessions) === 'weixin'"
-              class="brand-icon"
-              :src="weixinLogo"
-              width="13"
-              height="13"
-              alt="微信"
-              draggable="false"
-            />
-            <img
-              v-else-if="groupIconKind(group.key, group.sessions) === 'dingtalk'"
-              class="brand-icon"
-              :src="dingtalkLogo"
-              width="13"
-              height="13"
-              alt="钉钉"
-              draggable="false"
-            />
-            <el-icon v-else-if="groupIconKind(group.key, group.sessions) === 'embed'" :size="13">
-              <Monitor />
-            </el-icon>
-            <el-icon v-else-if="groupIconKind(group.key, group.sessions) === 'signal'" :size="13">
-              <AlarmClock />
-            </el-icon>
-            <el-icon v-else :size="13">
-              <PartlyCloudy v-if="groupIconKind(group.key, group.sessions) === 'cloud' && !isGroupCollapsed(group.key)" />
-              <Cloudy v-else-if="groupIconKind(group.key, group.sessions) === 'cloud'" />
-              <FolderOpened v-else-if="!isGroupCollapsed(group.key)" />
-              <Folder v-else />
-            </el-icon>
+            <span
+              v-else
+              class="row-title group-label"
+              :title="groupAliasTooltip(group.key)"
+            >{{ group.label }}</span>
+            <span class="row-time">{{ groupTime(group.sessions) }}</span>
           </span>
-          <input
-            v-if="renamingGroupKey === group.key"
-            v-model="renamingValue"
-            class="session-title-input group-rename-input"
-            :ref="(el) => setGroupRenameInput(group.key, el)"
-            @keydown="onGroupRenameKeydown"
-            @click.stop
-            @blur="onGroupRenameBlur"
-          />
-          <span
-            v-else
-            class="group-label"
-            :title="groupAliasTooltip(group.key)"
-          >{{ group.label }}</span>
-          <el-icon :size="11" class="group-expand-arrow">
-            <ArrowDown v-if="!isGroupCollapsed(group.key)" />
-            <ArrowRight v-else />
-          </el-icon>
-        </div>
-        <div v-if="showItemActions" class="group-header-actions">
-          <button v-if="group.key.startsWith('LOCAL:')" class="group-add-btn" @click.stop="openGroupFolder(group)" title="在文件浏览器中打开">
-            <el-icon :size="12"><FolderOpened /></el-icon>
-          </button>
-          <button v-if="group.key.startsWith('LOCAL:')" class="group-add-btn group-add-btn--terminal" @click.stop="openTerminal(group)" title="在终端中打开">
-            <svg width="100%" height="100%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+          <span class="row-bottom">
+            <span class="row-sub" :class="{ 'is-empty': !preview(group.sessions) }">{{ preview(group.sessions) || '暂无会话' }}</span>
+            <span v-if="cue(group.sessions).label" class="status-pill" :class="cue(group.sessions).status">{{ cue(group.sessions).label }}</span>
+            <svg v-else class="group-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9.5 6 6 6-6 6" />
             </svg>
-          </button>
-          <button class="group-add-btn" @click.stop="onGroupNewTask(group)" title="在该分组新建任务">
-            <el-icon :size="12"><Plus /></el-icon>
-          </button>
-        </div>
+          </span>
+        </span>
       </div>
-      <template v-if="!isGroupCollapsed(group.key)">
-      <div
-        v-for="session in group.sessions.slice(0, getVisibleCount(group.key))"
-        :key="session.id"
-        :data-session-id="session.id"
-        class="session-item"
-        :class="{
-          active: String(session.id) === String(activeSessionId),
-          'confirming-delete': confirmingDeleteId === session.id,
-          editing: editingSessionId === session.id
-        }"
-        @click="selecting ? toggleSelect(session) : selectSession(session)"
-        @contextmenu.prevent="openContextMenu($event, session, 'standard')"
-      >
-        <div class="session-item-main">
-          <input
-            v-if="selecting"
-            type="checkbox"
-            class="session-select-checkbox"
-            :checked="selectedIds.has(String(session.id))"
-            :disabled="!canSelect(session)"
-            :title="canSelect(session) ? '' : '运行中或已归档的任务不能批量归档'"
-            @click.stop="toggleSelect(session)"
-          />
-          <template v-else>
-            <span
-              v-if="hasPendingApproval(session.id)"
-              class="session-approval-dot"
-              title="有待审批的命令"
-            ></span>
-            <span
-              v-else-if="hasPendingQuestion(session.id)"
-              class="session-question-dot"
-              title="有待回答的问题"
-            ></span>
-            <span v-else class="session-phase-dot" :class="effectivePhaseClass(session)"></span>
-          </template>
-          <input
-            v-if="editingSessionId === session.id"
-            v-model="editingTitle"
-            class="session-title-input"
-            @keydown="onEditKeydown"
-            @click.stop
-            @blur="onEditBlur()"
-          />
-          <span v-else class="session-title">{{ session.summary || session.title || '新任务' }}</span>
-        </div>
-        <div class="session-item-meta">
-          <span v-if="session.running || session.treeRunning || hasActiveSideTask(session.id)" class="session-spinner"></span>
-          <span v-if="(session.unread || hasUnreadSideTask(session.id)) && String(session.id) !== String(activeSessionId)" class="session-unread-dot"></span>
-          <span class="session-elapsed">{{ formatElapsed(session) }}</span>
-        </div>
-        <div v-if="showItemActions && !selecting" class="session-item-actions">
-          <template v-if="confirmingDeleteId === session.id">
-            <button class="action-btn action-confirm" @click="confirmDelete($event, session.id)" title="确认删除" :disabled="isDeleting(session.id)">
-              <el-icon :size="13"><Check /></el-icon>
-            </button>
-            <button class="action-btn action-cancel" @click="cancelDelete($event)" title="取消">
-              <el-icon :size="13"><Close /></el-icon>
-            </button>
-          </template>
-          <template v-else-if="editingSessionId === session.id">
-            <button class="action-btn action-confirm" @click="confirmEdit($event)" title="确认">
-              <el-icon :size="13"><Check /></el-icon>
-            </button>
-            <button class="action-btn action-cancel" @click="cancelEdit($event)" title="取消">
-              <el-icon :size="13"><Close /></el-icon>
-            </button>
-          </template>
-          <template v-else>
-            <button class="action-btn action-edit" @click="startEdit($event, session)" title="重命名">
-              <el-icon :size="13"><EditPen /></el-icon>
-            </button>
-            <button class="action-btn action-delete" @click="startDelete($event, session.id)" title="删除任务">
-              <el-icon :size="13"><Delete /></el-icon>
-            </button>
-          </template>
-        </div>
-      </div>
-      <div
-        v-if="canExpandGroup(group)"
-        class="group-toggle"
-        :class="{ disabled: isGroupLoadingMore(group.key) }"
-        @click="!isGroupLoadingMore(group.key) && showMore(group.key)"
-      >
-        {{ isGroupLoadingMore(group.key) ? '加载中…' : '展开更多' }}
-      </div>
-      <div
-        v-else-if="getVisibleCount(group.key) > DEFAULT_VISIBLE"
-        class="group-toggle"
-        @click="showLess(group.key)"
-      >
-        收起
-      </div>
-      </template>
     </div>
   </template>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Loading, Plus, Delete, Check, Close, Cloudy, PartlyCloudy, Folder, FolderOpened, EditPen, ArrowDown, ArrowRight, Monitor, AlarmClock } from '@element-plus/icons-vue'
+import { Loading } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import { useReadinessStore } from '../../stores/readiness'
+import { useRelativeTime } from '../../composables/useRelativeTime'
 import { groupIconKind } from '../../utils/cloud-project'
-import feishuLogo from '../../assets/feishu-logo.svg'
-import dingtalkLogo from '../../assets/dingtalk-logo.svg'
-import weixinLogo from '../../assets/weixin-logo.png'
-
-const readinessStore = useReadinessStore()
-
-
-/** 空态按根因分流（首次成功体验）：数据未拉到时回退默认文案。 */
-const emptyHint = computed(() => {
-  const r = readinessStore.readiness
-  if (!readinessStore.loaded || r == null) return '暂无任务'
-  if (r.modelsConfigured === 0) return '实例尚未配置模型，请联系管理员'
-  if (r.agentsEnabled === 0) return '暂无可用智能体，请联系管理员创建'
-  return '暂无任务'
-})
+import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
+import {
+  avatarMark,
+  avatarTone,
+  formatSidebarTime,
+  latestByTime,
+  sessionPrimaryText,
+  sidebarStatusLabel,
+  type SidebarStatus,
+} from './sidebarVisual'
 
 const props = defineProps<{
   loading: boolean
@@ -230,49 +89,14 @@ const props = defineProps<{
   dragIndex: number | null
   renamingGroupKey: string | null
   renamingValue: string
-  showItemActions: boolean
   activeSessionId: string | null
-  confirmingDeleteId: string | null
-  editingSessionId: string | null
-  editingTitle: string
-  DEFAULT_VISIBLE: number
-  /** 多选选择模式：行首显示复选框、行点击 = 切换勾选 */
-  selecting: boolean
-  selectedIds: ReadonlySet<string>
-  toggleSelect: (session: Session) => void
-  canSelect: (session: Session) => boolean
-  toggleGroup: (key: string) => void
+  openGroup: (key: string) => void
   openGroupContextMenu: (e: MouseEvent, key: string) => void
   setGroupRenameInput: (key: string, el: unknown) => void
   onGroupRenameKeydown: (e: KeyboardEvent) => void
   onGroupRenameBlur: () => void
   groupAliasTooltip: (key: string) => string
-  isGroupCollapsed: (key: string) => boolean
-  openGroupFolder: (group: { key: string }) => void
-  openTerminal: (group: { key: string }) => void
-  onGroupNewTask: (group: { sessions: Session[] }) => void
-  getVisibleCount: (key: string) => number
-  selectSession: (session: Session) => void
-  openContextMenu: (e: MouseEvent, session: Session, zone: 'standard' | 'archived') => void
-  hasPendingApproval: (sessionId: string) => boolean
-  hasPendingQuestion: (sessionId: string) => boolean
-  effectivePhaseClass: (session: Session) => string
-  onEditKeydown: (e: KeyboardEvent) => void
-  onEditBlur: () => void
-  hasActiveSideTask: (sessionId: string) => boolean
-  hasUnreadSideTask: (sessionId: string) => boolean
-  formatElapsed: (session: Session) => string
-  confirmDelete: (e: MouseEvent, sessionId: string) => void
-  cancelDelete: (e?: MouseEvent) => void
-  isDeleting: (id: string) => boolean
-  confirmEdit: (e?: MouseEvent) => void
-  cancelEdit: (e?: MouseEvent) => void
-  startEdit: (e: MouseEvent, session: Session) => void
-  startDelete: (e: MouseEvent, sessionId: string) => void
-  canExpandGroup: (group: { key: string; sessions: Session[] }) => boolean
-  isGroupLoadingMore: (key: string) => boolean
-  showMore: (key: string) => void
-  showLess: (key: string) => void
+  statusOf: (session: Session) => SidebarStatus
   onGroupDragStart: (e: DragEvent, index: number) => void
   onGroupDragOver: (e: DragEvent, index: number) => void
   onGroupDragLeave: () => void
@@ -281,5 +105,56 @@ const props = defineProps<{
 }>()
 
 const renamingValue = defineModel<string>('renamingValue', { default: '' })
-const editingTitle = defineModel<string>('editingTitle', { default: '' })
+const readinessStore = useReadinessStore()
+const now = useRelativeTime()
+
+const emptyHint = computed(() => {
+  const r = readinessStore.readiness
+  if (!readinessStore.loaded || r == null) return '暂无任务'
+  if (r.modelsConfigured === 0) return '实例尚未配置模型，请联系管理员'
+  if (r.agentsEnabled === 0) return '暂无可用智能体，请联系管理员创建'
+  return '暂无任务'
+})
+
+function onOpen(key: string) {
+  if (props.renamingGroupKey === key) return
+  props.openGroup(key)
+}
+
+function isActive(sessions: Session[]): boolean {
+  return sessions.some((session) => String(session.id) === String(props.activeSessionId))
+}
+
+function preview(sessions: Session[]): string {
+  const latest = latestByTime(sessions)
+  return latest ? sessionPrimaryText(latest) : ''
+}
+
+function groupTime(sessions: Session[]): string {
+  const latest = latestByTime(sessions)
+  return formatSidebarTime(latest?.updatedAt || latest?.createdAt, now.value)
+}
+
+function unreadCount(sessions: Session[]): number {
+  return sessions.filter((session) => props.statusOf(session) === 'unread').length
+}
+
+function cue(sessions: Session[]): { status: SidebarStatus | ''; label: string } {
+  let waiting = 0
+  let question = 0
+  let failed = 0
+  let running = 0
+  for (const session of sessions) {
+    const status = props.statusOf(session)
+    if (status === 'waiting') waiting++
+    else if (status === 'question') question++
+    else if (status === 'failed') failed++
+    else if (status === 'running') running++
+  }
+  if (waiting > 0) return { status: 'waiting', label: sidebarStatusLabel('waiting') }
+  if (question > 0) return { status: 'question', label: sidebarStatusLabel('question') }
+  if (failed > 0) return { status: 'failed', label: sidebarStatusLabel('failed') }
+  if (running > 0) return { status: 'running', label: sidebarStatusLabel('running', running) }
+  return { status: '', label: '' }
+}
 </script>

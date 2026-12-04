@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import {
+  avatarMark,
+  avatarTone,
+  formatSidebarTime,
+  groupKindLabel,
+  resolveSidebarStatus,
+  sessionPrimaryText,
+  sessionSecondaryText,
+  sidebarStatusLabel,
+} from './sidebarVisual'
+
+describe('sidebarVisual', () => {
+  it('头像字：中文首字、短拉丁前缀、长英文首字母', () => {
+    expect(avatarMark('梁子')).toBe('梁')
+    expect(avatarMark('ET快跑')).toBe('ET')
+    expect(avatarMark('workspace')).toBe('W')
+    expect(avatarMark('Mao')).toBe('M')
+    expect(avatarMark('')).toBe('?')
+  })
+
+  it('同一名字的色调稳定', () => {
+    expect(avatarTone('信号哨兵')).toBe(avatarTone('信号哨兵'))
+  })
+
+  it('分组种类文案', () => {
+    expect(groupKindLabel('cloud')).toBe('云端项目')
+    expect(groupKindLabel('folder')).toBe('本地目录')
+    expect(groupKindLabel('signal')).toBe('信号哨兵')
+  })
+
+  it('今天显示钟点，昨天和更早用相对日期', () => {
+    const now = new Date(2026, 11, 4, 15, 48).getTime()
+    expect(formatSidebarTime('2026-12-04T09:05:00', now)).toBe('09:05')
+    expect(formatSidebarTime('2026-12-03T22:00:00', now)).toBe('昨天')
+    expect(formatSidebarTime('2026-12-02T08:00:00', now)).toBe('前天')
+    expect(formatSidebarTime('2026-11-16T08:00:00', now)).toBe('11/16')
+  })
+
+  it('主标题优先摘要，副标题只在两者不同时出现', () => {
+    expect(sessionPrimaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('双层会话列表设计')
+    expect(sessionSecondaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('内部标题')
+    expect(sessionSecondaryText({ summary: '同一个', title: '同一个' })).toBe('')
+  })
+
+  it('状态优先级：待审批压过执行中，执行中压过未读', () => {
+    expect(resolveSidebarStatus({ phase: 'RUNNING', pendingApproval: true, running: true, unread: true })).toBe('waiting')
+    expect(resolveSidebarStatus({ phase: 'RUNNING', pendingQuestion: true })).toBe('question')
+    expect(resolveSidebarStatus({ phase: 'FAILED', running: true })).toBe('failed')
+    expect(resolveSidebarStatus({ phase: 'COMPLETED', running: true })).toBe('running')
+    expect(resolveSidebarStatus({ phase: 'COMPLETED', unread: true })).toBe('unread')
+    expect(resolveSidebarStatus({ phase: 'COMPLETED' })).toBe('idle')
+    expect(sidebarStatusLabel('running', 3)).toBe('3 执行中')
+    expect(sidebarStatusLabel('waiting')).toBe('待审批')
+  })
+})

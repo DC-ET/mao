@@ -1,0 +1,50 @@
+<template>
+  <span class="avatar" :class="[tone, size === 'sm' ? 'sm' : '', size === 'session' ? 'session-av' : '', running ? 'is-running' : '']">
+    <img v-if="imageUrl" class="avatar-photo" :src="imageUrl" alt="" />
+    <template v-else>{{ mark }}</template>
+    <span v-if="kind && size !== 'session'" class="avatar-kind" :class="`kind-${kind}`" :title="kindTitle">
+      <img v-if="kind === 'feishu'" class="brand-icon" :src="feishuLogo" alt="" />
+      <img v-else-if="kind === 'dingtalk'" class="brand-icon" :src="dingtalkLogo" alt="" />
+      <img v-else-if="kind === 'weixin'" class="brand-icon" :src="weixinLogo" alt="" />
+      <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+        <template v-if="kind === 'cloud'">
+          <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
+        </template>
+        <template v-else-if="kind === 'signal'">
+          <circle cx="12" cy="12" r="2.5" />
+          <path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4" />
+        </template>
+        <template v-else-if="kind === 'embed'">
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 21h8m-4-4v4" />
+        </template>
+        <template v-else>
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+        </template>
+      </svg>
+    </span>
+    <span v-if="badgeCount > 0" class="avatar-count" :title="`${badgeCount} 条未读`">{{ badgeCount > 99 ? '99+' : badgeCount }}</span>
+  </span>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { GroupIconKind } from '../../utils/cloud-project'
+import { groupKindLabel, type AvatarTone } from './sidebarVisual'
+import feishuLogo from '../../assets/feishu-logo.svg'
+import dingtalkLogo from '../../assets/dingtalk-logo.svg'
+import weixinLogo from '../../assets/weixin-logo.png'
+
+const props = defineProps<{
+  mark: string
+  tone: AvatarTone
+  size?: 'md' | 'sm' | 'session'
+  kind?: GroupIconKind
+  imageUrl?: string
+  unreadCount?: number
+  running?: boolean
+}>()
+
+const kindTitle = computed(() => (props.kind ? groupKindLabel(props.kind) : ''))
+const badgeCount = computed(() => props.unreadCount ?? 0)
+</script>
