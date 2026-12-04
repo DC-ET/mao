@@ -112,7 +112,7 @@ test.describe('左侧双层任务栏', () => {
     await expect(panel.locator('.sidebar-track')).toHaveClass(/is-detail/, { timeout: 15_000 })
     await panel.locator('.back-pill-btn').click()
     await expect(panel.locator('.sidebar-track')).not.toHaveClass(/is-detail/)
-    await expect(panel.locator('.pane-title')).toHaveText('任务')
+    await expect(panel.locator('.pane-title')).toHaveText('工作区')
     await expect(panel.locator('.count-pill')).toHaveText('2')
 
     const mao = panel.locator('.pane-groups .group-item', { hasText: 'Mao' })
@@ -185,12 +185,15 @@ test.describe('左侧双层任务栏', () => {
 
     await panel.locator('.mode-toggle-btn').click()
     await expect(panel.locator('.pane-title')).toHaveText('聚焦')
-    await expect(panel.locator('.focus-banner')).toContainText('聚焦模式 · 跨分组按优先级排列')
+    await expect(panel.locator('.focus-banner')).toHaveCount(0)
+    const focusBack = panel.locator('.pane-groups .back-pill-btn')
+    await expect(focusBack).toContainText('返回')
+    await expect(panel.locator('.pane-groups .cta-wrap .new-session-btn')).toBeVisible()
     await expect(panel.locator('.focus-group-label', { hasText: '需要你处理' })).toBeVisible()
     await expect(panel.locator('.focus-group-label', { hasText: '执行中' })).toBeVisible()
     await expect(panel.locator('.pane-groups .session-item', { hasText: '监控上报延迟' }).locator('.status-pill.waiting')).toBeVisible()
-    await panel.locator('.focus-banner-exit').click()
-    await expect(panel.locator('.pane-title')).toHaveText('任务')
+    await focusBack.click()
+    await expect(panel.locator('.pane-title')).toHaveText('工作区')
   })
 
   test('暗色主题使用设计稿的侧栏底色和选中态', async ({ page }) => {

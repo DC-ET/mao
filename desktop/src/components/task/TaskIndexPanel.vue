@@ -43,12 +43,18 @@
               </div>
             </div>
 
-            <div v-if="listMode === 'focus'" class="focus-banner">
-              <span>聚焦模式 · 跨分组按优先级排列</span>
-              <button type="button" class="focus-banner-exit" @click="exitFocus">返回分组</button>
-            </div>
-
-            <div class="cta-wrap">
+            <div class="cta-wrap" :class="{ 'cta-wrap--l2': listMode === 'focus' }">
+              <button
+                v-if="listMode === 'focus'"
+                class="back-pill-btn"
+                type="button"
+                title="返回分组"
+                aria-label="返回分组"
+                @click="exitFocus"
+              >
+                <el-icon :size="15"><ArrowLeft /></el-icon>
+                <span class="back-pill-label">返回</span>
+              </button>
               <button class="new-session-btn new-chat-btn" type="button" @click="$emit('newTask')">
                 <el-icon :size="14"><ChatLineRound /></el-icon>
                 <span class="new-session-label">新会话</span>

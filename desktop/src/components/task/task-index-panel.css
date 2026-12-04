@@ -325,34 +325,6 @@
   color: var(--sb-ink);
 }
 
-.task-index-panel .focus-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 12px 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(var(--aw-accent-rgb), 0.1);
-  color: var(--sb-primary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.task-index-panel .focus-banner-exit {
-  border: 0;
-  background: transparent;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 5px;
-  color: var(--sb-primary);
-  cursor: pointer;
-}
-
-.task-index-panel .focus-banner-exit:hover {
-  background: rgba(var(--aw-accent-rgb), 0.14);
-}
-
 .task-index-panel .select-action-bar {
   display: flex;
   align-items: center;
