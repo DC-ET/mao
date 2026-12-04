@@ -69,14 +69,23 @@ export function sessionSecondaryText(session: { title?: string; summary?: string
   return ''
 }
 
-function activityStamp(item: { updatedAt?: string; createdAt?: string }): number {
-  const raw = item.updatedAt || item.createdAt
+/** 列表时间与分组排序共用：树活跃时间优先，没有则用会话 updatedAt。 */
+export function sessionActivityTime(session: {
+  treeLastActivityAt?: string | null
+  updatedAt?: string
+  createdAt?: string
+}): string {
+  return session.treeLastActivityAt || session.updatedAt || session.createdAt || ''
+}
+
+function activityStamp(item: { treeLastActivityAt?: string | null; updatedAt?: string; createdAt?: string }): number {
+  const raw = sessionActivityTime(item)
   const time = raw ? new Date(raw).getTime() : 0
   return Number.isFinite(time) ? time : 0
 }
 
-/** 分组最近活跃时间：组内会话 updatedAt（缺省 createdAt）的最大值。 */
-export function groupRecentActivity(sessions: Array<{ updatedAt?: string; createdAt?: string }>): number {
+/** 分组最近活跃时间：组内会话树活跃时间（缺省 updatedAt / createdAt）的最大值。 */
+export function groupRecentActivity(sessions: Array<{ treeLastActivityAt?: string | null; updatedAt?: string; createdAt?: string }>): number {
   let best = 0
   for (const session of sessions) {
     const time = activityStamp(session)
@@ -86,7 +95,7 @@ export function groupRecentActivity(sessions: Array<{ updatedAt?: string; create
 }
 
 /** 第一层分组：最近活跃倒序，时间相同再按分组 key 稳定排序。 */
-export function compareGroupsByRecentActivity<T extends { key: string; sessions: Array<{ updatedAt?: string; createdAt?: string }> }>(a: T, b: T): number {
+export function compareGroupsByRecentActivity<T extends { key: string; sessions: Array<{ treeLastActivityAt?: string | null; updatedAt?: string; createdAt?: string }> }>(a: T, b: T): number {
   const diff = groupRecentActivity(b.sessions) - groupRecentActivity(a.sessions)
   if (diff !== 0) return diff
   return a.key.localeCompare(b.key)
@@ -104,11 +113,11 @@ function compactMark(raw?: string | null): string {
   return Array.from((raw || '').replace(/\s+/g, '')).join('')
 }
 
-export function latestByTime<T extends { updatedAt?: string; createdAt?: string }>(items: T[]): T | undefined {
+export function latestByTime<T extends { treeLastActivityAt?: string | null; updatedAt?: string; createdAt?: string }>(items: T[]): T | undefined {
   let best: T | undefined
   let bestTime = -1
   for (const item of items) {
-    const raw = item.updatedAt || item.createdAt
+    const raw = sessionActivityTime(item)
     const time = raw ? new Date(raw).getTime() : 0
     const stamp = Number.isFinite(time) ? time : 0
     if (!best || stamp >= bestTime) {

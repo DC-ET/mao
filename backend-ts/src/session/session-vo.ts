@@ -53,6 +53,11 @@ export interface SessionVO {
   summary?: string | null;
   /** 最近一条用户消息的一行预览。空则客户端不展示这条副标题。 */
   lastUserText?: string | null;
+  /**
+   * 主会话与全部未归档后代边路任务里最晚的活跃时间（last_activity_at，缺省 updated_at）。
+   * 列表右侧时间用这个，不单看主会话。
+   */
+  treeLastActivityAt?: string | null;
   elapsedMs?: number;
   steps?: unknown;
   projectKey?: string | null;
@@ -200,6 +205,36 @@ function extractMultimodalPreview(raw: string): { text: string; hasImage: boolea
   const hasImage = /"type"\s*:\s*"image_url"/.test(raw);
   if (texts.length === 0 && !hasImage) return null;
   return { text: texts.join(''), hasImage };
+}
+
+/** 单条会话的活跃时间：执行心跳 / 相位写入的 last_activity_at，没有则用 updated_at。 */
+export function sessionActivityRaw(session: {
+  lastActivityAt?: string | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}): string | null {
+  return session.lastActivityAt || session.updatedAt || session.createdAt || null;
+}
+
+/** 多条时间里取最晚的一条，输出与其它会话时间字段相同的本地时间串。 */
+export function latestActivityTime(values: Array<string | null | undefined>): string | null {
+  let bestRaw: string | null = null;
+  let bestKey = '';
+  for (const value of values) {
+    const key = activitySortKey(value);
+    if (key == null || key < bestKey) continue;
+    bestKey = key;
+    bestRaw = value ?? null;
+  }
+  return bestRaw == null ? null : javaLocalDateTimeString(bestRaw);
+}
+
+function activitySortKey(value: string | null | undefined): string | null {
+  const formatted = javaLocalDateTimeString(value);
+  if (!formatted) return null;
+  const match = formatted.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2}))?/);
+  if (!match) return formatted;
+  return `${match[1]}:${match[2] ?? '00'}`;
 }
 
 export function visiblePhase(phase: string | null | undefined): string {

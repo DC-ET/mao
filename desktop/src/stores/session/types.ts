@@ -73,6 +73,8 @@ export interface Session {
   summary?: string
   /** 最近一条用户消息的一行预览，会话列表副标题。 */
   lastUserText?: string | null
+  /** 主会话与全部未归档边路任务里最晚的活跃时间。列表右侧时间用这个。 */
+  treeLastActivityAt?: string | null
   elapsedMs: number
   steps?: TaskStep[]
   projectKey?: string

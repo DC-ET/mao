@@ -109,6 +109,7 @@ import {
   avatarMark,
   avatarTone,
   formatSidebarTime,
+  sessionActivityTime,
   sessionAvatarText,
   sessionPrimaryText,
   sessionSecondaryText,
@@ -152,7 +153,7 @@ const agentStore = useAgentStore()
 const rowZone = computed(() => props.zone ?? 'standard')
 const primary = computed(() => sessionPrimaryText(props.session))
 const secondary = computed(() => sessionSecondaryText(props.session))
-const timeText = computed(() => formatSidebarTime(props.session.updatedAt || props.session.createdAt, now.value))
+const timeText = computed(() => formatSidebarTime(sessionActivityTime(props.session), now.value))
 const agent = computed(() => agentStore.getAgentById(props.session.agentId))
 const mark = computed(() => sessionAvatarText(props.session))
 const tone = computed(() => avatarTone(props.session.title || props.session.titleMark || props.session.id))

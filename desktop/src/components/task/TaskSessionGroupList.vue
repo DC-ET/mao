@@ -76,6 +76,7 @@ import {
   avatarMark,
   avatarTone,
   formatSidebarTime,
+  sessionActivityTime,
   latestByTime,
   sessionPrimaryText,
   sidebarStatusLabel,
@@ -132,7 +133,7 @@ function preview(sessions: Session[]): string {
 
 function groupTime(sessions: Session[]): string {
   const latest = latestByTime(sessions)
-  return formatSidebarTime(latest?.updatedAt || latest?.createdAt, now.value)
+  return formatSidebarTime(latest ? sessionActivityTime(latest) : '', now.value)
 }
 
 function unreadCount(sessions: Session[]): number {

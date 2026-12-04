@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseContextManifest, parseFailureReason, toAdminSessionVO, toSessionVO, userMessagePreview } from './session-vo.js';
+import { latestActivityTime, parseContextManifest, parseFailureReason, sessionActivityRaw, toAdminSessionVO, toSessionVO, userMessagePreview } from './session-vo.js';
 
 describe('parseContextManifest', () => {
   it('parses a stored snapshot and drops broken json', () => {
@@ -160,6 +160,21 @@ describe('parseFailureReason', () => {
     expect(parseFailureReason(raw, 'CANCELLED')).toBeNull();
     expect(parseFailureReason(raw, 'RESUMING')).toBeNull();
     expect(parseFailureReason(raw, null)).toBeNull();
+  });
+});
+
+describe('latestActivityTime', () => {
+  it('takes the later activity time across the main session and side tasks', () => {
+    expect(sessionActivityRaw({
+      lastActivityAt: '2026-12-04 11:01:36',
+      updatedAt: '2026-12-03 09:00:00',
+    })).toBe('2026-12-04 11:01:36');
+    expect(latestActivityTime([
+      '2026-12-03 18:00:00',
+      '2026-12-04 11:01:36',
+      null,
+    ])).toBe('2026-12-04T11:01:36');
+    expect(latestActivityTime([null, ''])).toBeNull();
   });
 });
 

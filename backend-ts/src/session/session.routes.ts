@@ -43,6 +43,8 @@ import {
   toMessageVOList,
   toProgressNoteVO,
   toQueueMessageVO,
+  latestActivityTime,
+  sessionActivityRaw,
   toSessionVO,
   toTodoVO,
   type SessionVO,
@@ -255,6 +257,17 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       if (list.length > 0) sidesByParent.set(rootId, list);
     }
     applySessionListSignals(sessions, vos, sidesByParent, approvalRegistry, questionRegistry);
+    for (let i = 0; i < sessions.length; i++) {
+      const session = sessions[i];
+      const vo = vos[i];
+      if (session == null || vo == null) continue;
+      const descendants = session.id != null ? (sidesByParent.get(session.id) ?? []) : [];
+      const latest = latestActivityTime([
+        sessionActivityRaw(session),
+        ...descendants.map((child) => sessionActivityRaw(child)),
+      ]);
+      if (latest) vo.treeLastActivityAt = latest;
+    }
     const previews = mainIds.length > 0
       ? await sessionService.listLastUserMessagePreviews(mainIds)
       : new Map<number, string>();

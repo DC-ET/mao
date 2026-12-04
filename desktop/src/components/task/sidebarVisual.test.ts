@@ -7,6 +7,7 @@ import {
   groupKindLabel,
   resolveSidebarStatus,
   sessionAvatarText,
+  sessionActivityTime,
   sessionPrimaryText,
   sessionSecondaryText,
   sidebarStatusLabel,
@@ -69,6 +70,14 @@ describe('sidebarVisual', () => {
       lastUserText: '把 desktop 重新部署一下',
     })).toBe('把 desktop 重新部署一下')
     expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('')
+  })
+
+  it('列表时间取树活跃时间，没有则回落到 updatedAt', () => {
+    expect(sessionActivityTime({
+      updatedAt: '2026-12-03T18:00:00',
+      treeLastActivityAt: '2026-12-04T11:01:36',
+    })).toBe('2026-12-04T11:01:36')
+    expect(sessionActivityTime({ updatedAt: '2026-12-03T18:00:00' })).toBe('2026-12-03T18:00:00')
   })
 
   it('状态优先级：待审批压过执行中，执行中压过未读', () => {
