@@ -927,3 +927,54 @@ describe('TaskIndexPanel 右键菜单视觉与目标行锚定', () => {
   })
 })
 
+describe('TaskIndexPanel 右键菜单外点首击不穿透', () => {
+  // 原生菜单语义：菜单开着时菜单外的第一击只关菜单、不触发下方元素（macOS/Windows 一致）。
+  // 回归：实现靠 document bubble click 关菜单时，点击会先落到目标行（误进 pwdkeeper 会话列表）再关菜单
+  it('分组菜单开着点其他分组行：只关菜单不进入该分组，第二击才进入', async () => {
+    store.sessions = [
+      row('1'),
+      { ...row('2'), executionMode: 'LOCAL', workspace: '/tmp/workspace', summary: '你好', title: '你好' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    const headers = qa(host, '.pane-groups .group-header')
+    expect(headers).toHaveLength(2)
+
+    headers[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
+    await tick()
+    expect(document.querySelector('.task-context-menu--group')).toBeTruthy()
+
+    // 首击点另一分组行：只关菜单，不进入其会话列表
+    headers[1].click()
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+
+    // 菜单已关后的第二击正常生效
+    headers[1].click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    app.unmount()
+  })
+
+  it('会话行菜单开着点另一行：只关菜单不打开会话，第二击才打开', async () => {
+    store.sessions = [row('1'), row('2')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    rowEl(host, '2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 200 }))
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeTruthy()
+
+    rowEl(host, '1').click()
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+    expect(routerPush).not.toHaveBeenCalled()
+
+    rowEl(host, '1').click()
+    await tick()
+    expect(routerPush).toHaveBeenCalledWith('/tasks/1')
+    app.unmount()
+  })
+})
+

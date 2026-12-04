@@ -329,6 +329,17 @@ function hideContextMenu() {
   contextMenu.visible = false
 }
 
+/** 点击菜单外关闭右键菜单。首击只关菜单不穿透（原生菜单语义）：capture 吞掉该 click，
+ *  避免先冒泡触发菜单下方元素（如误切 tab）再关菜单。 */
+function onGlobalClick(e: MouseEvent) {
+  if (!contextMenu.visible) return
+  const target = e.target instanceof Element ? e.target : null
+  if (target && target.closest('.tab-context-menu')) return
+  e.preventDefault()
+  e.stopPropagation()
+  hideContextMenu()
+}
+
 /** Tab 栏自身滚动时关闭。对话区随 Agent 执行贴底滚动不关。 */
 function onWindowScroll(e: Event) {
   if (!shouldDismissContextMenuForScroll(e.target, barEl.value)) return
@@ -336,12 +347,12 @@ function onWindowScroll(e: Event) {
 }
 
 onMounted(() => {
-  document.addEventListener('click', hideContextMenu)
+  document.addEventListener('click', onGlobalClick, true)
   window.addEventListener('scroll', onWindowScroll, true)
   document.addEventListener('dragend', onWindowDragEnd)
 })
 onUnmounted(() => {
-  document.removeEventListener('click', hideContextMenu)
+  document.removeEventListener('click', onGlobalClick, true)
   window.removeEventListener('scroll', onWindowScroll, true)
   document.removeEventListener('dragend', onWindowDragEnd)
 })

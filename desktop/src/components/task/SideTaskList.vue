@@ -424,6 +424,18 @@ function closeContextMenu() {
   contextMenu.visible = false
 }
 
+/** 点击菜单外关闭右键菜单。首击只关菜单不穿透（原生菜单语义）：capture 吞掉该 click，
+ *  避免先冒泡触发菜单下方行（如误进其他会话）再关菜单。挂 document capture，
+ *  与 TaskIndexPanel 等同节点监听器互不拦截（stopPropagation 不影响同节点其余监听）。 */
+function onGlobalClick(e: MouseEvent) {
+  if (!contextMenu.visible) return
+  const target = e.target instanceof Element ? e.target : null
+  if (target && target.closest('.task-context-menu')) return
+  e.preventDefault()
+  e.stopPropagation()
+  closeContextMenu()
+}
+
 function menuPromote() {
   const task = selectedTask.value
   closeContextMenu()
@@ -540,7 +552,7 @@ watch(
 let resizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
-  window.addEventListener('click', closeContextMenu)
+  document.addEventListener('click', onGlobalClick, true)
   window.addEventListener('resize', onViewportChange)
   window.addEventListener('scroll', onViewportChange, true)
   void nextTick(updateOverflowHint)
@@ -551,7 +563,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  window.removeEventListener('click', closeContextMenu)
+  document.removeEventListener('click', onGlobalClick, true)
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
   clearLongPress()

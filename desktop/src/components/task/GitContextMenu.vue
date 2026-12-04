@@ -97,12 +97,19 @@ function hide() {
   emit('hide')
 }
 
-function onGlobalClick() {
-  emit('hide')
+/** 点击菜单外关闭右键菜单。首击只关菜单不穿透（原生菜单语义）：capture 吞掉该 click，
+ *  避免先冒泡触发菜单下方文件行再关菜单。 */
+function onGlobalClick(e: MouseEvent) {
+  if (!props.visible) return
+  const target = e.target instanceof Element ? e.target : null
+  if (target && target.closest('.git-context-menu')) return
+  e.preventDefault()
+  e.stopPropagation()
+  hide()
 }
 
-onMounted(() => document.addEventListener('click', onGlobalClick))
-onUnmounted(() => document.removeEventListener('click', onGlobalClick))
+onMounted(() => document.addEventListener('click', onGlobalClick, true))
+onUnmounted(() => document.removeEventListener('click', onGlobalClick, true))
 </script>
 
 <style>

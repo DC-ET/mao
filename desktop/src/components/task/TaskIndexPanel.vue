@@ -886,10 +886,16 @@ watch(
   }
 )
 
-// 点击空白处关闭右键菜单
-function onGlobalClick() {
-  if (contextMenu.visible) closeContextMenu()
-  if (groupContextMenu.visible) closeGroupContextMenu()
+// 点击菜单外关闭右键菜单。首击必须只关菜单不穿透（原生菜单语义）：
+// capture 阶段吞掉该 click，否则会先冒泡触发菜单下方元素（如误进其他分组/会话）再关菜单
+function onGlobalClick(e: MouseEvent) {
+  if (!contextMenu.visible && !groupContextMenu.visible) return
+  const target = e.target instanceof Element ? e.target : null
+  if (target && target.closest('.task-context-menu')) return
+  e.preventDefault()
+  e.stopPropagation()
+  closeContextMenu()
+  closeGroupContextMenu()
 }
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
@@ -920,14 +926,14 @@ function onGlobalScroll(e: Event) {
   if (groupContextMenu.visible) closeGroupContextMenu()
 }
 onMounted(() => {
-  document.addEventListener('click', onGlobalClick)
+  document.addEventListener('click', onGlobalClick, true)
   document.addEventListener('keydown', onGlobalKeydown)
   // capture 捕获面板内部滚动；window resize 同样会使 fixed 坐标失效
   window.addEventListener('scroll', onGlobalScroll, true)
   window.addEventListener('resize', onGlobalScroll)
 })
 onUnmounted(() => {
-  document.removeEventListener('click', onGlobalClick)
+  document.removeEventListener('click', onGlobalClick, true)
   document.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('scroll', onGlobalScroll, true)
   window.removeEventListener('resize', onGlobalScroll)
