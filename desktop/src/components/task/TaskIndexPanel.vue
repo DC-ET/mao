@@ -128,6 +128,7 @@
             <TaskArchivedSection
               :archive-collapsed="archiveCollapsed"
               :archived-count="archivedCount"
+              :archive-loaded="archivedLoaded"
               :archived-loading="archivedLoading"
               :archived-sessions="archivedSessions"
               :active-session-id="activeSessionId"
@@ -537,6 +538,7 @@ const focusedSessions = computed<Session[]>(() => {
 const historySessions = computed(() => focusedSessions.value.filter(s => isHistoryEligible(s, HISTORY_DAYS)))
 
 const archivedSessions = computed(() => sessionStore.archivedSessions)
+const archivedLoaded = computed(() => sessionStore.archivedLoaded)
 const archivedCount = computed(() => {
   let total = 0
   for (const meta of sessionStore.archivedGroupMeta.values()) total += meta.total
