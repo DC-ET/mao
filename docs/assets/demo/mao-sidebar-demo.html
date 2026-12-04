@@ -1,0 +1,2199 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mao 左侧双层会话栏 · 优化版交互原型</title>
+<style>
+:root {
+  /* Mao Apple Design Tokens (Light) */
+  --canvas: #ffffff;
+  --sidebar-bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-subtle: #fafafc;
+  --hover: rgba(0, 0, 0, 0.045);
+  --hover-strong: rgba(0, 0, 0, 0.075);
+  --selected-bg: rgba(0, 102, 204, 0.09);
+  --selected-border: rgba(0, 102, 204, 0.16);
+  --primary: #0066cc;
+  --primary-hover: #0055b3;
+  --primary-soft: rgba(0, 102, 204, 0.08);
+  --primary-soft-hover: rgba(0, 102, 204, 0.13);
+  --primary-border: rgba(0, 102, 204, 0.20);
+
+  --ink: #1d1d1f;
+  --ink-2: #3a3a3c;
+  --muted: #6e6e73;
+  --muted-light: #8e8e93;
+
+  --line: #e8e8ed;
+  --line-strong: #d8d8df;
+
+  --green: #28a745;
+  --green-soft: rgba(40, 167, 69, 0.11);
+  --amber: #c27803;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --violet: #7c3aed;
+  --violet-soft: rgba(124, 58, 237, 0.11);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.11);
+
+  --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-scroll: 0 4px 12px -4px rgba(0, 0, 0, 0.07);
+  --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.16);
+
+  --font-sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --canvas: #141416;
+  --sidebar-bg: #1c1c1f;
+  --surface: #252529;
+  --surface-subtle: #202024;
+  --hover: rgba(255, 255, 255, 0.06);
+  --hover-strong: rgba(255, 255, 255, 0.10);
+  --selected-bg: rgba(41, 151, 255, 0.16);
+  --selected-border: rgba(41, 151, 255, 0.28);
+  --primary: #2997ff;
+  --primary-hover: #52acff;
+  --primary-soft: rgba(41, 151, 255, 0.14);
+  --primary-soft-hover: rgba(41, 151, 255, 0.22);
+  --primary-border: rgba(41, 151, 255, 0.28);
+
+  --ink: #f5f5f7;
+  --ink-2: #d1d1d6;
+  --muted: #98989f;
+  --muted-light: #6e6e73;
+
+  --line: #2c2c31;
+  --line-strong: #3a3a40;
+
+  --green: #34d399;
+  --green-soft: rgba(52, 211, 153, 0.16);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.16);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.18);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.16);
+
+  --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-scroll: 0 4px 14px -4px rgba(0, 0, 0, 0.45);
+  --shadow-toast: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* ==================== App Shell ==================== */
+.app {
+  height: 100vh;
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+  user-select: none;
+}
+
+.traffic {
+  display: flex;
+  gap: 8px;
+  margin-right: 4px;
+}
+
+.traffic i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+}
+.traffic i:nth-child(1) { background: #ff5f57; }
+.traffic i:nth-child(2) { background: #febc2e; }
+.traffic i:nth-child(3) { background: #28c840; }
+
+.topbar-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+.topbar-icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.topbar-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tabs {
+  display: flex;
+  height: 100%;
+  align-items: stretch;
+  margin-left: 196px;
+  gap: 4px;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.tab.active {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--primary);
+}
+
+.chrome {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: conic-gradient(#e65344 0 33%, #f1c33b 33% 66%, #49a65d 66%);
+  position: relative;
+}
+.chrome:after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: #4d8ce9;
+  box-shadow: 0 0 0 1px #fff;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.user {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #b89272, #966f51);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  margin-left: 6px;
+}
+
+/* ==================== Workspace Grid ==================== */
+.workspace {
+  display: grid;
+  grid-template-columns: clamp(304px, 24.5vw, 352px) minmax(0, 1fr) 308px;
+  min-height: 0;
+}
+
+/* ==================== Optimized Two-Level Sidebar ==================== */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar-bg);
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  container-type: inline-size;
+  container-name: sidebar;
+}
+
+.sidebar-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  min-height: 0;
+  transform: translate3d(0, 0, 0);
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
+.sidebar-track.is-detail {
+  transform: translate3d(-50%, 0, 0);
+}
+
+.pane {
+  width: 50%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+/* ---- Unified Pane Header ---- */
+.pane-header {
+  flex-shrink: 0;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--line);
+  transition: box-shadow 180ms ease;
+  z-index: 2;
+}
+
+.pane-header.is-scrolled {
+  box-shadow: var(--shadow-scroll);
+}
+
+/* Layer 1 Header — locked to exact 54px top bar height so CTA aligns sub-pixel across both layers */
+.l1-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 54px;
+  padding: 0 12px 0 14px;
+  gap: 8px;
+}
+
+.l1-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pane-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 22px;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.count-pill {
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--hover);
+  padding: 1px 6.5px;
+  border-radius: 999px;
+  line-height: 17px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--hover-strong);
+  color: var(--ink);
+}
+
+.icon-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.icon-btn svg {
+  width: 15.5px;
+  height: 15.5px;
+}
+
+.icon-btn.spinning svg {
+  animation: spin 520ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.btn-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+}
+
+/* Layer 2 Detail Header (Key Redesign) */
+.l2-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 54px;
+  padding: 0 10px 0 12px;
+}
+
+.l2-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.l2-title-stack {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.l2-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 19px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.l2-meta {
+  display: block;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.l2-meta-sep {
+  margin: 0 4px;
+  opacity: 0.55;
+}
+
+/* Consistent Full-Width Primary CTA Bar (Both Layers) */
+.cta-wrap {
+  padding: 0 12px 11px;
+}
+
+.cta-wrap--l2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.back-pill-btn {
+  height: 34px;
+  padding: 0 12px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.back-pill-btn svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transition: color 140ms ease, transform 140ms ease;
+}
+
+.back-pill-btn:hover {
+  background: var(--surface);
+  border-color: var(--muted-light);
+  color: var(--ink);
+}
+
+.back-pill-btn:hover svg {
+  color: var(--ink);
+  transform: translateX(-1.5px);
+}
+
+.back-pill-btn:active {
+  transform: scale(0.985);
+}
+
+@container sidebar (max-width: 228px) {
+  .back-pill-btn {
+    width: 34px;
+    padding: 0;
+  }
+  .back-pill-label {
+    display: none;
+  }
+}
+
+.cta-wrap--l2 .new-chat-btn {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.new-chat-btn {
+  width: 100%;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: var(--shadow-btn);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.new-chat-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--muted-light);
+  color: var(--ink);
+}
+
+.new-chat-btn:active {
+  transform: scale(0.99);
+}
+
+.new-chat-btn svg {
+  width: 14.5px;
+  height: 14.5px;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.new-chat-btn:hover svg {
+  color: var(--primary);
+}
+
+/* Focus Mode Banner (when toggled in Layer 1) */
+.focus-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 12px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.focus-banner-exit {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--primary);
+  transition: background 140ms ease;
+}
+
+.focus-banner-exit:hover {
+  background: var(--primary-soft-hover);
+}
+
+/* Multi-select Batch Action Bar (Layer 2) */
+.select-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.select-bar-count {
+  flex: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.select-bar-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.select-bar-btn--primary {
+  background: var(--primary);
+  color: #fff;
+}
+.select-bar-btn--primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.select-bar-btn--primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.select-bar-btn--ghost {
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.select-bar-btn--ghost:hover {
+  color: var(--ink);
+}
+
+/* ==================== Scrollable Lists ==================== */
+.pane-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 8px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.pane-list:hover {
+  scrollbar-color: rgba(128, 128, 136, 0.28) transparent;
+}
+
+.pane-list::-webkit-scrollbar {
+  width: 6px;
+}
+.pane-list::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.pane-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 136, 0.28);
+}
+
+/* ==================== Refined Avatars ==================== */
+.avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  position: relative;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
+}
+
+[data-theme="dark"] .avatar {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.avatar.sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.avatar.session-av {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-size: 13.5px;
+}
+
+/* Luminous Soft-Gradient Palette */
+.avatar.blue   { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
+.avatar.mint   { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
+.avatar.violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }
+.avatar.orange { background: linear-gradient(145deg, #fff2df, #ffe2bc); color: #b56108; }
+.avatar.cyan   { background: linear-gradient(145deg, #e2f5fb, #c9ebf6); color: #167391; }
+.avatar.rose   { background: linear-gradient(145deg, #fdebf0, #fad4df); color: #b8335b; }
+.avatar.slate  { background: linear-gradient(145deg, #eceef2, #dfe2e8); color: #5b6472; }
+
+[data-theme="dark"] .avatar.blue   { background: linear-gradient(145deg, #1b2f52, #162642); color: #7bb2ff; }
+[data-theme="dark"] .avatar.mint   { background: linear-gradient(145deg, #16382b, #112b21); color: #63d8a3; }
+[data-theme="dark"] .avatar.violet { background: linear-gradient(145deg, #2d204a, #23183b); color: #bda1ff; }
+[data-theme="dark"] .avatar.orange { background: linear-gradient(145deg, #422c14, #33220f); color: #f7b267; }
+[data-theme="dark"] .avatar.cyan   { background: linear-gradient(145deg, #153542, #102933); color: #67d1ed; }
+[data-theme="dark"] .avatar.rose   { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
+[data-theme="dark"] .avatar.slate  { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
+
+/* Group source mini-badge (bottom-right of squircle) */
+.avatar-kind {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="dark"] .avatar-kind {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.avatar-kind svg {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.2;
+}
+
+.avatar-kind.kind-cloud { color: #3b82f6; }
+.avatar-kind.kind-local { color: #d97706; }
+.avatar-kind.kind-feishu { color: #0ea5e9; }
+.avatar-kind.kind-signal { color: #8b5cf6; }
+
+/* Unread count badge (top-right of group avatar — IM style, strictly for unread count to avoid duplicating status pills) */
+.avatar-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 102, 204, 0.35);
+}
+
+/* Session running indicator (clean corner micro-spinner dot instead of noisy outer border) */
+.avatar.session-av.is-running::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--primary);
+  border-top-color: transparent;
+  animation: spin 900ms linear infinite;
+}
+
+/* ==================== Layer 1: IM Group Rows ==================== */
+.group-item {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  padding: 9px 10px;
+  margin-bottom: 2px;
+  border-radius: 10px;
+  transition: background 140ms ease;
+}
+
+.group-item:hover {
+  background: var(--hover);
+}
+
+.group-item.is-active-group {
+  background: var(--selected-bg);
+}
+
+.group-item.is-active-group .row-title {
+  color: var(--primary);
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.row-time {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--muted-light);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row-sub {
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.row-sub.is-empty {
+  color: var(--muted-light);
+  font-style: italic;
+}
+
+.group-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-light);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 150ms ease, transform 150ms ease;
+  flex-shrink: 0;
+}
+
+.group-item:hover .group-chevron {
+  opacity: 0.7;
+  transform: translateX(0);
+}
+
+/* ==================== Layer 2: IM Session Rows ==================== */
+.session-item {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  padding: 9px 10px;
+  margin-bottom: 2px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.session-item:hover {
+  background: var(--hover);
+}
+
+.session-item.is-selected {
+  background: var(--selected-bg);
+}
+
+.session-item.is-selected .status-pill.running {
+  background: var(--surface);
+}
+
+.session-item.is-selected .row-title {
+  color: var(--primary);
+}
+
+.session-item .row-title {
+  font-size: 13.5px;
+  font-weight: 560;
+}
+
+.session-item.is-unread .row-title {
+  font-weight: 650;
+}
+
+.session-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* Hover Quick Actions (replaces timestamp cleanly on hover) */
+.row-top-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.row-quick-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.session-item:not(.is-selecting):hover .row-time {
+  display: none;
+}
+
+.session-item:not(.is-selecting):hover .row-quick-actions {
+  display: flex;
+}
+
+.mini-action-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mini-action-btn:hover {
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.mini-action-btn.danger:hover {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.mini-action-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ==================== Status Micro-Pills ==================== */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  padding: 1px 6.5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.status-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-pill.running {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.status-pill.running::before {
+  animation: blink-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes blink-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.status-pill.waiting {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.status-pill.question {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+
+.unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+/* Focus Mode Sections */
+.focus-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.focus-group-label span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-light);
+  font-weight: 500;
+}
+
+.focus-workspace-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--hover);
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 5px;
+  vertical-align: 0.5px;
+}
+
+.history-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 10px 7px;
+  margin-top: 8px;
+  border-top: 1px dashed var(--line-strong);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.history-toggle:hover {
+  color: var(--ink);
+}
+
+.history-toggle svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+/* Empty Group State */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 56px 24px;
+  color: var(--muted);
+}
+
+.empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--muted-light);
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+}
+
+.empty-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.empty-state strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+
+.empty-state p {
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.empty-cta {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 550;
+  transition: background 140ms ease;
+}
+
+.empty-cta:hover {
+  background: var(--primary-hover);
+}
+
+/* ==================== Center Chat (Unchanged Structure) ==================== */
+.center {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr) 142px;
+  background: var(--canvas);
+}
+
+.center-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.center-head strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.center-head .group-crumb {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.center-body {
+  overflow-y: auto;
+  padding: 24px 28px;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--ink-2);
+}
+
+.center-body p {
+  margin: 0 0 18px;
+}
+
+.user-bubble {
+  display: inline-block;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line);
+  padding: 9px 14px;
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+
+.tool-line {
+  height: 38px;
+  border-radius: 8px;
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  margin: 8px 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-line svg { width: 15px; height: 15px; }
+.check { margin-left: auto; color: var(--green); font-weight: 600; }
+
+.progress-box {
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--amber-soft);
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: var(--amber);
+  font-size: 13px;
+  max-width: 560px;
+  margin-top: 12px;
+}
+
+.composer {
+  margin: 0 24px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 14px 16px;
+  color: var(--muted);
+  font-size: 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.composer .fake-input {
+  flex: 1;
+  color: var(--ink-2);
+  line-height: 1.55;
+  align-self: flex-start;
+}
+
+.composer .send {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* ==================== Right Inspector (Unchanged Structure) ==================== */
+.rightbar {
+  border-left: 1px solid var(--line);
+  background: var(--canvas);
+  min-width: 0;
+  padding: 0 20px;
+  overflow-y: auto;
+}
+
+.right-tabs {
+  display: flex;
+  height: 48px;
+  border-bottom: 1px solid var(--line);
+  align-items: stretch;
+}
+
+.right-tab {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+}
+
+.right-tab.active {
+  color: var(--primary);
+  font-weight: 600;
+  border-bottom-color: var(--primary);
+}
+
+.task-card {
+  padding: 20px 0 18px;
+}
+
+.task-card h2 {
+  font-size: 16.5px;
+  font-weight: 650;
+  margin: 0 0 12px;
+  line-height: 1.35;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  margin-right: 6px;
+}
+
+.pill.gray {
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.right-section {
+  border-top: 1px solid var(--line);
+  padding: 18px 0;
+}
+
+.right-section h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+
+.agent-card {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.agent-card b {
+  font-size: 13.5px;
+}
+
+.agent-card p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.right-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.right-list li {
+  padding: 6px 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.right-list li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.progress-line {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.progress-line i {
+  display: block;
+  width: 66%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+}
+
+.done-line {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-top: 10px;
+}
+
+.done-line::before {
+  content: "✓";
+  color: var(--green);
+  margin-right: 7px;
+  font-weight: 700;
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: #1d1d1f;
+  color: #f5f5f7;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-toast);
+  z-index: 20;
+  animation: toast-in 180ms ease-out;
+}
+
+[data-theme="dark"] .toast {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (max-width: 1120px) {
+  .workspace { grid-template-columns: clamp(290px, 32vw, 340px) minmax(0, 1fr); }
+  .rightbar { display: none; }
+  .tabs { margin-left: 60px; }
+}
+
+@media (max-width: 760px) {
+  .tabs { margin-left: 0; }
+  .workspace { grid-template-columns: 100%; }
+  .center { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="traffic"><i></i><i></i><i></i></div>
+    <button class="topbar-icon-btn" aria-label="切换侧栏" title="切换侧栏" data-icon="panel"></button>
+    <div class="tabs">
+      <span class="tab active">主会话</span>
+      <span class="tab"><b class="chrome"></b>浏览器</span>
+    </div>
+    <div class="tools">
+      <button class="topbar-icon-btn" aria-label="搜索" title="搜索" data-icon="search"></button>
+      <button class="topbar-icon-btn" id="theme-toggle" aria-label="切换浅色/暗色主题" title="切换浅色/暗色主题" data-icon="moon"></button>
+      <button class="topbar-icon-btn" aria-label="刷新" title="刷新" data-icon="refresh"></button>
+      <button class="topbar-icon-btn" aria-label="设置" title="设置" data-icon="gear"></button>
+      <span class="user">梁</span>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- ==================== Optimized Two-Level Sidebar ==================== -->
+    <aside class="sidebar" aria-label="任务侧栏">
+      <div class="sidebar-track" id="sidebar-track">
+        <!-- LAYER 1: Groups List / Focus Mode -->
+        <section class="pane" id="pane-l1" aria-label="会话分组">
+          <div class="pane-header" id="l1-header">
+            <div class="l1-top">
+              <div class="l1-title-group">
+                <h1 class="pane-title" id="l1-title">任务</h1>
+                <span class="count-pill" id="l1-count">12</span>
+              </div>
+              <div class="header-actions">
+                <button class="icon-btn" id="focus-btn" aria-label="聚焦模式" title="聚焦模式：查看所有待处理与运行中任务" aria-pressed="false">
+                  <span data-icon="bell"></span>
+                  <i class="btn-dot" id="focus-dot"></i>
+                </button>
+                <button class="icon-btn" id="l1-refresh" aria-label="刷新分组列表" title="刷新" data-icon="refresh"></button>
+              </div>
+            </div>
+
+            <div class="focus-banner" id="focus-banner" hidden>
+              <span>聚焦模式 · 跨分组按优先级排列</span>
+              <button class="focus-banner-exit" id="focus-exit">返回分组</button>
+            </div>
+
+            <div class="cta-wrap" id="l1-cta-wrap">
+              <button class="new-chat-btn" id="l1-new-chat">
+                <span data-icon="chat"></span>
+                <span>新会话</span>
+              </button>
+            </div>
+          </div>
+
+          <nav class="pane-list" id="l1-list" aria-label="分组列表"></nav>
+        </section>
+
+        <!-- LAYER 2: Sessions Inside Group -->
+        <section class="pane" id="pane-l2" aria-label="分组会话列表">
+          <div class="pane-header pane-header--detail" id="l2-header">
+            <div class="l2-nav">
+              <div class="l2-identity">
+                <span id="l2-avatar-slot"></span>
+                <div class="l2-title-stack">
+                  <h2 class="l2-title" id="l2-title">Mao</h2>
+                  <div class="l2-meta" id="l2-meta">12 个会话 · 云端项目</div>
+                </div>
+              </div>
+
+              <div class="header-actions" id="l2-actions">
+                <button class="icon-btn" id="l2-folder-btn" aria-label="在文件管理器中打开" title="在文件管理器中打开" data-icon="folder" hidden></button>
+                <button class="icon-btn" id="l2-term-btn" aria-label="在终端中打开" title="在终端中打开" data-icon="terminal" hidden></button>
+                <button class="icon-btn" id="l2-select-btn" aria-label="多选归档" title="多选归档" aria-pressed="false" data-icon="check"></button>
+                <button class="icon-btn" id="l2-refresh-btn" aria-label="刷新当前分组" title="刷新当前分组" data-icon="refresh"></button>
+              </div>
+            </div>
+
+            <div class="cta-wrap cta-wrap--l2">
+              <button class="back-pill-btn" id="back-btn" aria-label="返回分组列表" title="返回分组列表 (Esc)">
+                <span data-icon="left"></span>
+                <span class="back-pill-label">返回</span>
+              </button>
+              <button class="new-chat-btn" id="l2-new-chat">
+                <span data-icon="chat"></span>
+                <span id="l2-new-chat-label">新会话</span>
+              </button>
+            </div>
+
+            <div class="select-bar" id="select-bar" hidden>
+              <span class="select-bar-count" id="select-count">已选 0 项</span>
+              <button class="select-bar-btn select-bar-btn--primary" id="select-archive" disabled>归档</button>
+              <button class="select-bar-btn select-bar-btn--ghost" id="select-cancel">取消</button>
+            </div>
+          </div>
+
+          <nav class="pane-list" id="l2-list" aria-label="当前分组会话"></nav>
+        </section>
+      </div>
+    </aside>
+
+    <!-- ==================== Center Chat (Context Preview) ==================== -->
+    <main class="center">
+      <div class="center-head">
+        <span class="avatar session-av blue" id="center-avatar" style="width:26px;height:26px;font-size:11.5px;">梁</span>
+        <strong id="center-title">双层会话列表设计</strong>
+        <span class="group-crumb" id="center-group">Mao</span>
+      </div>
+      <div class="center-body">
+        <div class="user-bubble" id="center-user-msg">只改左侧边栏，其他模块保持现状。</div>
+        <p>已将左侧边栏重构为清晰的双层结构：第一层采用 IM 对话列表风格展示所有会话分组与聚合状态；点击分组后平滑推入第二层，顶部采用「返回 + 分组身份 + 分组级操作 + 延续式新会话按钮」的导航栏结构，列表直接展示 Agent 头像、标题与最新消息正文。</p>
+        <div class="tool-line"><span data-icon="desktop"></span>优化第二层导航栏层级与对齐、对齐 Mao Apple Design Token<span class="check">✓</span></div>
+        <div class="tool-line"><span data-icon="desktop"></span>补充平滑左右推入动效、聚合角标、多选归档与暗色主题<span class="check">✓</span></div>
+        <div class="progress-box" id="center-status-box">当前会话状态：执行中 · 正在同步双层列表的滚动位置记忆与键盘导航…</div>
+      </div>
+      <div class="composer">
+        <div class="fake-input">试试点击左侧任意分组、返回按钮（或按 Esc）、聚焦模式、多选归档、新建会话，以及右上角的暗色模式切换。</div>
+        <span class="send" data-icon="up"></span>
+      </div>
+    </main>
+
+    <!-- ==================== Right Inspector (Context Preview) ==================== -->
+    <aside class="rightbar">
+      <div class="right-tabs">
+        <button class="right-tab active">任务</button>
+        <button class="right-tab">文件</button>
+        <button class="right-tab">Git</button>
+      </div>
+      <div class="task-card">
+        <h2 id="right-title">双层会话列表设计</h2>
+        <span class="pill" id="right-status-pill"><i></i>执行中</span>
+        <span class="pill gray">上下文 26%</span>
+      </div>
+      <div class="right-section">
+        <h3>智能体</h3>
+        <div class="agent-card">
+          <span class="avatar session-av blue" id="right-avatar">梁</span>
+          <div>
+            <b id="right-agent-name">梁子</b>
+            <p>智能编程伙伴，协助完成设计评审与前端实现。</p>
+          </div>
+        </div>
+      </div>
+      <div class="right-section">
+        <h3>工作区</h3>
+        <ul class="right-list">
+          <li id="right-workspace">云端项目 · Mao</li>
+          <li>环境变量已就绪</li>
+          <li>3 个仓库 · 全部干净</li>
+        </ul>
+      </div>
+      <div class="right-section">
+        <h3>进度 <small style="color:var(--muted-light);font-weight:500;">2/3</small></h3>
+        <div class="progress-line"><i></i></div>
+        <div class="done-line">重构双层侧栏视觉与交互规范</div>
+        <div class="done-line">打磨第二层顶栏与推入动效</div>
+      </div>
+      <div class="right-section">
+        <h3>边路任务</h3>
+        <p style="color:var(--muted-light);font-size:12.5px;margin:0;">暂无边路任务</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const ICONS = {
+  panel: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>',
+  refresh: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.7L4 15m0 5v-5h5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.5 1.5-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-2.1v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1-1.5-1.5.1-.1A1.7 1.7 0 0 0 7.1 15a1.7 1.7 0 0 0-1.6-1H5.3v-2.1h.2a1.7 1.7 0 0 0 1.6-1A1.7 1.7 0 0 0 6.8 9l-.1-.1 1.5-1.5.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V6h2.1v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.5 1.5-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2V14h-.2a1.7 1.7 0 0 0-1.6 1Z"/>',
+  bell: '<path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 21h4"/>',
+  check: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  chat: '<path d="M20 11.5a8 8 0 0 1-8 8 8.5 8.5 0 0 1-3.5-.8L4 20l1.2-4.3A8 8 0 1 1 20 11.5Z"/><path d="M9 12h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  left: '<path d="m14.5 6-6 6 6 6"/>',
+  right: '<path d="m9.5 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  up: '<path d="m12 19V5m-6 6 6-6 6 6"/>',
+  desktop: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+  cloud: '<path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z"/>',
+  feishu: '<path d="M5 6.5 11.5 11 19 6l-5.5 12-3.5-4.5L5 6.5Z"/>',
+  signal: '<circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'
+};
+
+function icon(name) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24">${ICONS[name] || ICONS.chat}</svg>`;
+}
+
+document.querySelectorAll('[data-icon]').forEach(el => {
+  el.innerHTML = icon(el.dataset.icon);
+});
+
+const KIND_LABELS = {
+  cloud: '云端项目',
+  local: '本地目录',
+  feishu: '飞书渠道',
+  signal: '信号哨兵'
+};
+
+const GROUPS = [
+  { id: 'mao', name: 'Mao', tone: 'blue', mark: 'M', kind: 'cloud' },
+  { id: 'teng', name: '腾子', tone: 'mint', mark: '腾', kind: 'feishu' },
+  { id: 'signal', name: '信号哨兵', tone: 'cyan', mark: '哨', kind: 'signal' },
+  { id: 'helper', name: '服务商助手', tone: 'violet', mark: '助', kind: 'cloud' },
+  { id: 'temp', name: '临时工作区', tone: 'blue', mark: '临', kind: 'cloud' },
+  { id: 'workspace', name: 'workspace', tone: 'orange', mark: 'W', kind: 'local' },
+  { id: 'fast', name: 'ET快跑', tone: 'rose', mark: 'ET', kind: 'feishu' },
+  { id: 'eter', name: '飞书Eter', tone: 'blue', mark: 'E', kind: 'feishu' },
+  { id: 'liang', name: '梁子', tone: 'violet', mark: '梁', kind: 'feishu' },
+  { id: 'wild', name: '野子', tone: 'mint', mark: '野', kind: 'cloud' },
+  { id: 'archive', name: '野子·飞书群3·oc_67f0f76', tone: 'blue', mark: '群', kind: 'feishu' },
+  { id: 'empty', name: 'empty', tone: 'slate', mark: 'E', kind: 'local' }
+];
+
+const SESSIONS_BY_GROUP = {
+  mao: [
+    { id: 's1', title: '双层会话列表设计', sub: '只改左侧边栏，其他模块保持现状。', time: '15:48', status: 'running', tone: 'blue', mark: '梁', agent: '梁子' },
+    { id: 's2', title: '重新部署下 mao', sub: '先核对这次改动范围，部署前发我一份检查清单。', time: '14:32', status: 'done', tone: 'blue', mark: '梁', agent: '梁子' },
+    { id: 's3', title: '设置信号哨兵监控上报问题', sub: '帮我看一下监控告警为什么延迟了 3 分钟。', time: '14:09', status: 'waiting', tone: 'cyan', mark: '哨', agent: '信号哨兵' },
+    { id: 's4', title: '华为云 OBS 切换功能测试', sub: '上传和预览链路测试已经跑通，还差签名过期边界。', time: '昨天', status: 'unread', tone: 'blue', mark: '梁', agent: '梁子' },
+    { id: 's5', title: '下载报未登录 bug 排查', sub: '从飞书打开还是会提示登录，怀疑是 Cookie SameSite。', time: '昨天', status: 'question', tone: 'blue', mark: '梁', agent: '梁子' },
+    { id: 's6', title: '安卓点击文档白屏闪退排查', sub: '点击文档后页面变白，帮我抓一下 WebView 报错。', time: '前天', status: 'running', tone: 'blue', mark: '梁', agent: '梁子' },
+    { id: 's7', title: '历史布局讨论', sub: '对比两种列表密度和卡片高度的阅读效率。', time: '2月', status: 'done', tone: 'violet', mark: '梁', agent: '梁子' },
+    { id: 's8', title: '空状态与搜索交互', sub: '补齐空态文案和无搜索结果时的引导按钮。', time: '2月', status: 'done', tone: 'violet', mark: '梁', agent: '梁子' }
+  ],
+  teng: [
+    { id: 't1', title: '整理本周进度摘要', sub: '把周一到周四的关键产出按模块归类，准备周五同步。', time: '15:39', status: 'running', tone: 'mint', mark: '腾', agent: '腾子' },
+    { id: 't2', title: '审批流异常节点排查', sub: '财务复核这一步被自动跳过了，帮我看下路由条件。', time: '13:18', status: 'waiting', tone: 'mint', mark: '腾', agent: '腾子' },
+    { id: 't3', title: '周会纪要提炼待办', sub: '按负责人拆分下周行动项并标出截止时间。', time: '昨天', status: 'unread', tone: 'mint', mark: '腾', agent: '腾子' },
+    { id: 't4', title: '客户反馈词云统计', sub: '把近两周工单里的高频痛点汇总成 5 条结论。', time: '前天', status: 'done', tone: 'mint', mark: '腾', agent: '腾子' },
+    { id: 't5', title: '飞书群机器人欢迎语优化', sub: '语气更自然一点，附带常用指令示例。', time: '5天前', status: 'done', tone: 'mint', mark: '腾', agent: '腾子' }
+  ],
+  signal: [
+    { id: 'sg1', title: '工作台可用性巡检', sub: '主站与 WebSocket 延迟均在 45ms 内，暂无异常。', time: '15:04', status: 'unread', tone: 'cyan', mark: '哨', agent: '信号哨兵' },
+    { id: 'sg2', title: '夜间慢查询日报', sub: '发现 2 条超过 800ms 的会话索引查询，建议加复合索引。', time: '08:00', status: 'done', tone: 'cyan', mark: '哨', agent: '信号哨兵' }
+  ],
+  helper: [
+    { id: 'h1', title: '服务商续约流程梳理', sub: '把资质审核、合同签署和打款核销三个环节画成清单。', time: '14:26', status: 'question', tone: 'violet', mark: '助', agent: '服务商助手' },
+    { id: 'h2', title: '渠道返佣规则核对', sub: '对比 Q3 和 Q4 阶梯比例变化，标出差异项。', time: '昨天', status: 'done', tone: 'violet', mark: '助', agent: '服务商助手' }
+  ],
+  temp: [
+    { id: 'tp1', title: '原型反馈草稿', sub: '记录一下刚才评审时提到的顶栏对齐和字号问题。', time: '13:42', status: 'done', tone: 'blue', mark: '梁', agent: '梁子' }
+  ],
+  workspace: [
+    { id: 'w1', title: '电脑 CPU 占用过高排查', sub: '只整理现象，暂时不改系统配置。', time: '11/16', status: 'done', tone: 'orange', mark: '梁', agent: '梁子' },
+    { id: 'w2', title: 'Ubuntu 装 Node.js 22', sub: '整理环境准备和 nvm 切换步骤。', time: '28天', status: 'done', tone: 'orange', mark: '梁', agent: '梁子' },
+    { id: 'w3', title: '飞连 VPN 无法开启排查', sub: '确认网络代理和系统权限状态。', time: '29天', status: 'done', tone: 'orange', mark: '梁', agent: '梁子' }
+  ],
+  fast: [
+    { id: 'f1', title: '整理项目时间线', sub: '把 12 月发版节点和灰度窗口对齐一下。', time: '09:42', status: 'done', tone: 'rose', mark: 'ET', agent: 'ET快跑' }
+  ],
+  eter: [
+    { id: 'e1', title: '飞书卡片交互走查', sub: '回调按钮点击后增加加载态，避免重复提交。', time: '07:30', status: 'done', tone: 'blue', mark: 'E', agent: 'Eter' }
+  ],
+  liang: [
+    { id: 'l1', title: '梳理跨组切换路径', sub: '验证深链接直达某会话时，侧栏是否正确定位到第二层。', time: '昨天', status: 'done', tone: 'violet', mark: '梁', agent: '梁子' }
+  ],
+  wild: [
+    { id: 'wi1', title: '梳理升级提示文案', sub: 'OTA 弹窗精简到两行，突出本次核心改动。', time: '11/30', status: 'done', tone: 'mint', mark: '野', agent: '野子' }
+  ],
+  archive: [
+    { id: 'a1', title: '早期布局讨论', sub: '群里大家更偏好左宽右紧还是等宽三栏？', time: '11/16', status: 'done', tone: 'blue', mark: '野', agent: '野子' }
+  ],
+  empty: []
+};
+
+const state = {
+  view: 'groups',       // 'groups' | 'detail'
+  focus: false,
+  historyOpen: false,
+  activeGroupId: 'mao',
+  viewingGroupId: 'mao',
+  selectedSessionId: 's1',
+  selecting: false,
+  selectedIds: new Set(),
+  theme: 'light'
+};
+
+const trackEl = document.getElementById('sidebar-track');
+const l1Header = document.getElementById('l1-header');
+const l2Header = document.getElementById('l2-header');
+const l1List = document.getElementById('l1-list');
+const l2List = document.getElementById('l2-list');
+const l1Title = document.getElementById('l1-title');
+const l1Count = document.getElementById('l1-count');
+const focusBtn = document.getElementById('focus-btn');
+const focusDot = document.getElementById('focus-dot');
+const focusBanner = document.getElementById('focus-banner');
+const l2AvatarSlot = document.getElementById('l2-avatar-slot');
+const l2Title = document.getElementById('l2-title');
+const l2Meta = document.getElementById('l2-meta');
+const l2FolderBtn = document.getElementById('l2-folder-btn');
+const l2TermBtn = document.getElementById('l2-term-btn');
+const l2SelectBtn = document.getElementById('l2-select-btn');
+const l2NewChatLabel = document.getElementById('l2-new-chat-label');
+const selectBar = document.getElementById('select-bar');
+const selectCountEl = document.getElementById('select-count');
+const selectArchiveBtn = document.getElementById('select-archive');
+
+function getAllSessions() {
+  const all = [];
+  for (const g of GROUPS) {
+    for (const s of (SESSIONS_BY_GROUP[g.id] || [])) {
+      all.push({ ...s, groupId: g.id, groupName: g.name });
+    }
+  }
+  return all;
+}
+
+function getGroupStats(groupId) {
+  const list = SESSIONS_BY_GROUP[groupId] || [];
+  let attention = 0;
+  let running = 0;
+  let unread = 0;
+  for (const s of list) {
+    if (s.status === 'waiting' || s.status === 'question') attention++;
+    if (s.status === 'running') running++;
+    if (s.status === 'unread') unread++;
+  }
+  return { total: list.length, latest: list[0] || null, attention, running, unread };
+}
+
+function renderGroupAvatar(g, opts = {}) {
+  const sizeCls = opts.sm ? ' sm' : '';
+  const stats = opts.stats;
+  let badgeHtml = '';
+  if (!opts.sm && stats && stats.unread > 0) {
+    badgeHtml = `<span class="avatar-count" title="${stats.unread} 条未读">${stats.unread}</span>`;
+  }
+  const kindHtml = !opts.sm
+    ? `<span class="avatar-kind kind-${g.kind}" title="${KIND_LABELS[g.kind]}">${icon(g.kind === 'local' ? 'folder' : g.kind)}</span>`
+    : '';
+  return `<span class="avatar ${g.tone}${sizeCls}">${g.mark}${kindHtml}${badgeHtml}</span>`;
+}
+
+function renderStatusPill(status) {
+  if (status === 'running') return '<span class="status-pill running">执行中</span>';
+  if (status === 'waiting') return '<span class="status-pill waiting">待审批</span>';
+  if (status === 'question') return '<span class="status-pill question">待回答</span>';
+  if (status === 'unread') return '<span class="unread-dot" title="未读"></span>';
+  return '';
+}
+
+function renderGroupItem(g) {
+  const stats = getGroupStats(g.id);
+  const isActive = g.id === state.activeGroupId;
+  const subText = stats.latest ? stats.latest.title : '暂无会话';
+  const timeText = stats.latest ? stats.latest.time : '';
+
+  let rightCue = `<span class="group-chevron">${icon('right')}</span>`;
+  if (stats.attention > 0) {
+    const firstAtt = (SESSIONS_BY_GROUP[g.id] || []).find(s => s.status === 'waiting' || s.status === 'question');
+    rightCue = renderStatusPill(firstAtt ? firstAtt.status : 'waiting');
+  } else if (stats.running > 0) {
+    rightCue = `<span class="status-pill running">${stats.running > 1 ? stats.running + ' ' : ''}执行中</span>`;
+  }
+
+  return `
+    <button class="group-item ${isActive ? 'is-active-group' : ''}" data-group="${g.id}">
+      ${renderGroupAvatar(g, { stats })}
+      <span class="row-main">
+        <span class="row-top">
+          <span class="row-title">${escapeHtml(g.name)}</span>
+          <span class="row-time">${timeText}</span>
+        </span>
+        <span class="row-bottom">
+          <span class="row-sub ${stats.latest ? '' : 'is-empty'}">${escapeHtml(subText)}</span>
+          ${rightCue}
+        </span>
+      </span>
+    </button>
+  `;
+}
+
+function renderSessionItem(s, opts = {}) {
+  const isSelected = s.id === state.selectedSessionId;
+  const isUnread = s.status === 'unread';
+  const isRunning = s.status === 'running';
+  const selecting = !!opts.selecting;
+  const checked = state.selectedIds.has(s.id);
+  const disabled = isRunning || s.status === 'waiting';
+
+  const checkboxHtml = selecting
+    ? `<input type="checkbox" class="session-checkbox" data-check="${s.id}" ${checked ? 'checked' : ''} ${disabled ? 'disabled title="运行中或待审批任务不可批量归档"' : ''}>`
+    : '';
+
+  const groupTagHtml = opts.showGroupTag && s.groupName
+    ? `<span class="focus-workspace-tag">${escapeHtml(s.groupName)}</span>`
+    : '';
+
+  return `
+    <div class="session-item ${isSelected ? 'is-selected' : ''} ${isUnread ? 'is-unread' : ''} ${selecting ? 'is-selecting' : ''}"
+         role="button" tabindex="0" data-session="${s.id}" data-group-ref="${s.groupId || state.viewingGroupId}">
+      ${checkboxHtml}
+      <span class="avatar session-av ${s.tone}${isRunning ? ' is-running' : ''}">${s.mark}</span>
+      <span class="row-main">
+        <span class="row-top">
+          <span class="row-title">${escapeHtml(s.title)}</span>
+          <span class="row-top-right">
+            <span class="row-time">${s.time}</span>
+            <span class="row-quick-actions">
+              <button class="mini-action-btn" data-action="rename" data-sid="${s.id}" title="重命名" aria-label="重命名">${icon('edit')}</button>
+              <button class="mini-action-btn danger" data-action="archive" data-sid="${s.id}" title="归档" aria-label="归档">${icon('archive')}</button>
+            </span>
+          </span>
+        </span>
+        <span class="row-bottom">
+          <span class="row-sub">${groupTagHtml}${escapeHtml(s.sub)}</span>
+          ${renderStatusPill(s.status)}
+        </span>
+      </span>
+    </div>
+  `;
+}
+
+function renderLayer1() {
+  const all = getAllSessions();
+  const pendingAttention = all.filter(s => s.status === 'waiting' || s.status === 'question');
+  const runningList = all.filter(s => s.status === 'running');
+  const unreadList = all.filter(s => s.status === 'unread');
+  const doneList = all.filter(s => s.status === 'done');
+  const focusTotal = pendingAttention.length + runningList.length + unreadList.length;
+
+  focusBtn.classList.toggle('active', state.focus);
+  focusBtn.setAttribute('aria-pressed', String(state.focus));
+  focusDot.hidden = focusTotal === 0 || state.focus;
+  focusBanner.hidden = !state.focus;
+
+  if (state.focus) {
+    l1Title.textContent = '聚焦';
+    l1Count.textContent = String(focusTotal);
+
+    let html = '';
+    if (pendingAttention.length) {
+      html += `<div class="focus-group-label">需要你处理<span>${pendingAttention.length}</span></div>`;
+      html += pendingAttention.map(s => renderSessionItem(s, { showGroupTag: true })).join('');
+    }
+    if (runningList.length) {
+      html += `<div class="focus-group-label">执行中<span>${runningList.length}</span></div>`;
+      html += runningList.map(s => renderSessionItem(s, { showGroupTag: true })).join('');
+    }
+    if (unreadList.length) {
+      html += `<div class="focus-group-label">待查看<span>${unreadList.length}</span></div>`;
+      html += unreadList.map(s => renderSessionItem(s, { showGroupTag: true })).join('');
+    }
+    html += `
+      <button class="history-toggle" id="history-toggle">
+        <span>已完成任务（${doneList.length}）</span>
+        ${icon(state.historyOpen ? 'down' : 'right')}
+      </button>
+    `;
+    if (state.historyOpen) {
+      html += doneList.map(s => renderSessionItem(s, { showGroupTag: true })).join('');
+    }
+    l1List.innerHTML = html;
+    return;
+  }
+
+  l1Title.textContent = '任务';
+  l1Count.textContent = String(GROUPS.length);
+  l1List.innerHTML = GROUPS.map(renderGroupItem).join('');
+}
+
+function renderLayer2() {
+  const g = GROUPS.find(x => x.id === state.viewingGroupId) || GROUPS[0];
+  const sessions = SESSIONS_BY_GROUP[g.id] || [];
+
+  l2AvatarSlot.innerHTML = renderGroupAvatar(g, { sm: true });
+  l2Title.textContent = g.name;
+  l2Title.title = g.name;
+  l2Meta.innerHTML = `<span>${sessions.length} 个会话</span><span class="l2-meta-sep">·</span><span>${KIND_LABELS[g.kind]}</span>`;
+
+  const isLocal = g.kind === 'local';
+  l2FolderBtn.hidden = !isLocal;
+  l2TermBtn.hidden = !isLocal;
+
+  l2SelectBtn.classList.toggle('active', state.selecting);
+  l2SelectBtn.setAttribute('aria-pressed', String(state.selecting));
+  selectBar.hidden = !state.selecting;
+  selectCountEl.textContent = `已选 ${state.selectedIds.size} 项`;
+  selectArchiveBtn.disabled = state.selectedIds.size === 0;
+
+  l2NewChatLabel.textContent = sessions.length > 0 ? '新会话' : '发起第一个会话';
+
+  if (sessions.length === 0) {
+    l2List.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">${icon('chat')}</div>
+        <strong>「${escapeHtml(g.name)}」暂无会话</strong>
+        <p>该分组下还没有任务记录，点击上方或下方按钮开始一段新对话。</p>
+        <button class="empty-cta" id="empty-new-chat">发起第一个会话</button>
+      </div>
+    `;
+    return;
+  }
+
+  l2List.innerHTML = sessions.map(s => renderSessionItem({ ...s, groupId: g.id }, { selecting: state.selecting })).join('');
+}
+
+function syncContextPanels() {
+  const all = getAllSessions();
+  const s = all.find(x => x.id === state.selectedSessionId);
+  if (!s) return;
+
+  const centerAv = document.getElementById('center-avatar');
+  centerAv.className = `avatar session-av ${s.tone}`;
+  centerAv.textContent = s.mark;
+  document.getElementById('center-title').textContent = s.title;
+  document.getElementById('center-group').textContent = s.groupName;
+  document.getElementById('center-user-msg').textContent = s.sub;
+
+  const statusTextMap = {
+    running: '执行中',
+    waiting: '待审批',
+    question: '待回答',
+    unread: '有新进展',
+    done: '已完成'
+  };
+  const label = statusTextMap[s.status] || '空闲';
+  document.getElementById('center-status-box').textContent = `当前会话状态：${label} · 所属分组「${s.groupName}」`;
+  document.getElementById('right-title').textContent = s.title;
+  document.getElementById('right-status-pill').innerHTML = `<i></i>${label}`;
+  const rightAv = document.getElementById('right-avatar');
+  rightAv.className = `avatar session-av ${s.tone}`;
+  rightAv.textContent = s.mark;
+  document.getElementById('right-agent-name').textContent = s.agent || '梁子';
+  const g = GROUPS.find(x => x.id === s.groupId);
+  document.getElementById('right-workspace').textContent = `${KIND_LABELS[g?.kind || 'cloud']} · ${s.groupName}`;
+}
+
+function render() {
+  trackEl.classList.toggle('is-detail', state.view === 'detail');
+  renderLayer1();
+  renderLayer2();
+  syncContextPanels();
+}
+
+function enterGroup(groupId) {
+  state.viewingGroupId = groupId;
+  state.selecting = false;
+  state.selectedIds.clear();
+  state.view = 'detail';
+  l2List.scrollTop = 0;
+  l2Header.classList.remove('is-scrolled');
+  render();
+}
+
+function goBack() {
+  state.selecting = false;
+  state.selectedIds.clear();
+  state.view = 'groups';
+  render();
+}
+
+function selectSession(sessionId, groupId) {
+  state.selectedSessionId = sessionId;
+  if (groupId) state.activeGroupId = groupId;
+  const list = SESSIONS_BY_GROUP[state.activeGroupId] || [];
+  const item = list.find(x => x.id === sessionId);
+  if (item && item.status === 'unread') {
+    item.status = 'done';
+  }
+  render();
+}
+
+function createNewSession(groupId) {
+  const targetGroupId = groupId || state.activeGroupId;
+  const g = GROUPS.find(x => x.id === targetGroupId) || GROUPS[0];
+  const id = 'new_' + Date.now();
+  const newItem = {
+    id,
+    title: '新对话 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    sub: '等待输入第一条指令…',
+    time: '刚刚',
+    status: 'running',
+    tone: g.tone === 'slate' ? 'blue' : g.tone,
+    mark: g.mark.slice(0, 1),
+    agent: g.name
+  };
+  SESSIONS_BY_GROUP[g.id] = [newItem, ...(SESSIONS_BY_GROUP[g.id] || [])];
+  state.activeGroupId = g.id;
+  state.viewingGroupId = g.id;
+  state.selectedSessionId = id;
+  state.focus = false;
+  state.view = 'detail';
+  render();
+  showToast(`已在「${g.name}」创建新会话`);
+}
+
+let toastTimer = null;
+function showToast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2000);
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* ==================== Event Bindings ==================== */
+l1List.addEventListener('scroll', () => {
+  l1Header.classList.toggle('is-scrolled', l1List.scrollTop > 4);
+});
+l2List.addEventListener('scroll', () => {
+  l2Header.classList.toggle('is-scrolled', l2List.scrollTop > 4);
+});
+
+l1List.addEventListener('click', e => {
+  const gBtn = e.target.closest('[data-group]');
+  if (gBtn) {
+    enterGroup(gBtn.dataset.group);
+    return;
+  }
+  if (e.target.closest('#history-toggle')) {
+    state.historyOpen = !state.historyOpen;
+    renderLayer1();
+    return;
+  }
+  const actionBtn = e.target.closest('[data-action]');
+  if (actionBtn) {
+    e.stopPropagation();
+    handleQuickAction(actionBtn.dataset.action, actionBtn.dataset.sid);
+    return;
+  }
+  const sEl = e.target.closest('[data-session]');
+  if (sEl) {
+    selectSession(sEl.dataset.session, sEl.dataset.groupRef);
+    showToast('已切换会话');
+  }
+});
+
+l2List.addEventListener('click', e => {
+  if (e.target.closest('#empty-new-chat')) {
+    createNewSession(state.viewingGroupId);
+    return;
+  }
+  const actionBtn = e.target.closest('[data-action]');
+  if (actionBtn) {
+    e.stopPropagation();
+    handleQuickAction(actionBtn.dataset.action, actionBtn.dataset.sid);
+    return;
+  }
+  const sEl = e.target.closest('[data-session]');
+  if (!sEl) return;
+  const sid = sEl.dataset.session;
+
+  if (state.selecting) {
+    const list = SESSIONS_BY_GROUP[state.viewingGroupId] || [];
+    const item = list.find(x => x.id === sid);
+    if (!item || item.status === 'running' || item.status === 'waiting') {
+      showToast('运行中或待审批的任务不可批量归档');
+      return;
+    }
+    if (state.selectedIds.has(sid)) state.selectedIds.delete(sid);
+    else state.selectedIds.add(sid);
+    renderLayer2();
+    return;
+  }
+
+  selectSession(sid, state.viewingGroupId);
+});
+
+function handleQuickAction(action, sid) {
+  if (action === 'rename') {
+    showToast('行内重命名（演示交互）');
+  } else if (action === 'archive') {
+    for (const key of Object.keys(SESSIONS_BY_GROUP)) {
+      const idx = SESSIONS_BY_GROUP[key].findIndex(s => s.id === sid);
+      if (idx !== -1) {
+        const [removed] = SESSIONS_BY_GROUP[key].splice(idx, 1);
+        showToast(`已归档「${removed.title}」`);
+        render();
+        return;
+      }
+    }
+  }
+}
+
+document.getElementById('back-btn').addEventListener('click', goBack);
+
+focusBtn.addEventListener('click', () => {
+  state.focus = !state.focus;
+  renderLayer1();
+});
+
+document.getElementById('focus-exit').addEventListener('click', () => {
+  state.focus = false;
+  renderLayer1();
+});
+
+document.getElementById('l1-new-chat').addEventListener('click', () => {
+  createNewSession('temp');
+});
+
+document.getElementById('l2-new-chat').addEventListener('click', () => {
+  createNewSession(state.viewingGroupId);
+});
+
+l2SelectBtn.addEventListener('click', () => {
+  state.selecting = !state.selecting;
+  state.selectedIds.clear();
+  renderLayer2();
+});
+
+document.getElementById('select-cancel').addEventListener('click', () => {
+  state.selecting = false;
+  state.selectedIds.clear();
+  renderLayer2();
+});
+
+selectArchiveBtn.addEventListener('click', () => {
+  const n = state.selectedIds.size;
+  if (!n) return;
+  const list = SESSIONS_BY_GROUP[state.viewingGroupId] || [];
+  SESSIONS_BY_GROUP[state.viewingGroupId] = list.filter(s => !state.selectedIds.has(s.id));
+  state.selecting = false;
+  state.selectedIds.clear();
+  render();
+  showToast(`已批量归档 ${n} 个会话`);
+});
+
+l2FolderBtn.addEventListener('click', () => showToast('已在系统文件管理器中打开本地目录'));
+l2TermBtn.addEventListener('click', () => showToast('已打开当前工作区终端'));
+
+function triggerRefresh(btn, msg) {
+  btn.classList.remove('spinning');
+  void btn.offsetWidth;
+  btn.classList.add('spinning');
+  showToast(msg);
+}
+
+document.getElementById('l1-refresh').addEventListener('click', e => {
+  triggerRefresh(e.currentTarget, '已刷新分组列表');
+});
+document.getElementById('l2-refresh-btn').addEventListener('click', e => {
+  triggerRefresh(e.currentTarget, '已刷新当前分组会话');
+});
+
+document.getElementById('theme-toggle').addEventListener('click', e => {
+  state.theme = state.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = state.theme;
+  e.currentTarget.innerHTML = icon(state.theme === 'light' ? 'moon' : 'sun');
+  showToast(state.theme === 'dark' ? '已切换至暗色主题' : '已切换至浅色主题');
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (state.selecting) {
+    state.selecting = false;
+    state.selectedIds.clear();
+    renderLayer2();
+  } else if (state.view === 'detail') {
+    goBack();
+  } else if (state.focus) {
+    state.focus = false;
+    renderLayer1();
+  }
+});
+
+// Support #group / #teng / #workspace / #empty / #focus / #dark hash shortcuts for quick review
+const hash = location.hash.replace('#', '');
+if (hash === 'focus') {
+  state.focus = true;
+} else if (hash === 'group') {
+  state.view = 'detail';
+  state.viewingGroupId = 'mao';
+} else if (GROUPS.some(g => g.id === hash)) {
+  state.view = 'detail';
+  state.viewingGroupId = hash;
+}
+
+render();
+</script>
+</body>
+</html>
