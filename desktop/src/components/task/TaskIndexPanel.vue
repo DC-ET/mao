@@ -103,7 +103,6 @@
                 :confirming-delete-id="confirmingDeleteId"
                 :editing-session-id="editingSessionId"
                 v-model:editing-title="editingTitle"
-                v-model:history-collapsed="historyCollapsed"
                 :show-item-actions="showItemActions"
                 :load-focus="loadFocus"
                 :marking-all-read="markingAllRead"
@@ -390,7 +389,6 @@ function resetFocusUnreadPins() {
   pinnedFocusUnreadIds.value = new Set()
   stickyUnreadIds.value = []
 }
-const historyCollapsed = ref(true)
 // 已归档区状态
 const archiveCollapsed = ref(true)
 
@@ -951,7 +949,7 @@ async function revealActiveSession(id: string | null) {
       focusMainSessions.value.map((s) => String(s.id)),
       historySessions.value.map((s) => String(s.id)),
       focusVisibleCount.value,
-      historyCollapsed.value,
+      false,
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
@@ -963,11 +961,9 @@ async function revealActiveSession(id: string | null) {
     if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
       return
     }
-    if (plan.expandHistory) historyCollapsed.value = false
     if (plan.visibleCount > focusVisibleCount.value) focusVisibleCount.value = plan.visibleCount
     const doneIndex = focusBuckets.value.done.findIndex((s) => String(s.id) === String(id))
     if (doneIndex >= 0) {
-      historyCollapsed.value = false
       doneVisibleCount.value = Math.max(doneVisibleCount.value, doneIndex + 1)
     }
   } else {
@@ -1197,7 +1193,7 @@ watch(focusBuckets, (buckets) => {
 const visibleDoneSessions = computed(() => focusBuckets.value.done.slice(0, doneVisibleCount.value))
 
 function fillVisibleDone() {
-  if (props.listMode !== 'focus' || historyCollapsed.value) return
+  if (props.listMode !== 'focus') return
   const el = l1ListEl.value
   if (!el || props.collapsed || el.clientHeight <= 0) return
   const total = focusBuckets.value.done.length
@@ -1422,13 +1418,8 @@ function onL1Scroll(e: Event) {
   fillVisibleDone()
 }
 
-watch(historyCollapsed, (collapsed) => {
-  if (collapsed) doneVisibleCount.value = FOCUS_DONE_PAGE_SIZE
-  else void nextTick(() => fillVisibleDone())
-})
-
 watch(
-  () => props.listMode === 'focus' && !historyCollapsed.value
+  () => props.listMode === 'focus'
     ? `${focusBuckets.value.done.length}:${doneVisibleCount.value}`
     : '',
   () => { void nextTick(() => fillVisibleDone()) },

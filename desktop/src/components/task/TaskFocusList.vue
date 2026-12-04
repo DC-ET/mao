@@ -11,7 +11,7 @@
   </div>
   <template v-else>
     <template v-for="section in sections" :key="section.key">
-      <template v-if="section.items.length > 0">
+      <template v-if="section.total > 0">
         <div class="focus-group-label">
           <span class="focus-group-name">{{ section.label }}</span>
           <span class="focus-group-aside">
@@ -23,49 +23,11 @@
               aria-label="将待查看全部标为已读"
               @click="markAllUnreadRead"
             >全部标为已读</button>
-            <span class="focus-group-count">{{ section.items.length }}</span>
+            <span class="focus-group-count">{{ section.total }}</span>
           </span>
         </div>
         <TaskSidebarSessionRow
           v-for="session in section.items"
-          :key="session.id"
-          :session="session"
-          :status="statusOf(session)"
-          :active="String(session.id) === String(activeSessionId)"
-          :editing="editingSessionId === session.id"
-          :confirming-delete="confirmingDeleteId === session.id"
-          :show-actions="showItemActions"
-          :group-tag="workspaceLabel(session)"
-          v-model:editing-title="editingTitle"
-          :toggle-select="noopToggle"
-          :open-context-menu="openContextMenu"
-          :on-edit-keydown="onEditKeydown"
-          :on-edit-blur="onEditBlur"
-          :confirm-delete="confirmDelete"
-          :cancel-delete="cancelDelete"
-          :is-deleting="isDeleting"
-          :confirm-edit="confirmEdit"
-          :cancel-edit="cancelEdit"
-          :start-edit="startEdit"
-          :start-archive="startArchive"
-          :start-delete="startDelete"
-          :do-unarchive="noopUnarchive"
-          :is-archiving="() => false"
-          :select-session="selectSession"
-        />
-      </template>
-    </template>
-    <template v-if="doneTotal > 0">
-      <button type="button" class="history-toggle" @click="historyCollapsed = !historyCollapsed">
-        <span>已完成任务（{{ doneTotal }}）</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path v-if="historyCollapsed" d="m9.5 6 6 6-6 6" />
-          <path v-else d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
-      <template v-if="!historyCollapsed">
-        <TaskSidebarSessionRow
-          v-for="session in doneSessions"
           :key="session.id"
           :session="session"
           :status="statusOf(session)"
@@ -134,13 +96,13 @@ const props = defineProps<{
   startDelete: (e: MouseEvent, sessionId: string) => void
 }>()
 
-const historyCollapsed = defineModel<boolean>('historyCollapsed', { default: true })
 const editingTitle = defineModel<string>('editingTitle', { default: '' })
 
 const sections = computed(() => [
-  { key: 'attention', label: '需要你处理', items: props.attentionSessions },
-  { key: 'running', label: '执行中', items: props.runningSessions },
-  { key: 'unread', label: '待查看', items: props.unreadSessions },
+  { key: 'attention', label: '需要你处理', items: props.attentionSessions, total: props.attentionSessions.length },
+  { key: 'running', label: '执行中', items: props.runningSessions, total: props.runningSessions.length },
+  { key: 'unread', label: '待查看', items: props.unreadSessions, total: props.unreadSessions.length },
+  { key: 'done', label: '已完成任务', items: props.doneSessions, total: props.doneTotal },
 ])
 
 const total = computed(() =>
