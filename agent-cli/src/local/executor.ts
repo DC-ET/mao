@@ -155,6 +155,8 @@ export class LocalExecutor {
   /** delivery_read：streamId → 已打开的句柄（服务端按区间拉取，空闲 60 秒关闭）。 */
   private readonly deliveryHandles = new Map<string, DeliveryOpenHandle & { lastUsedAt: number }>();
   private deliverySweep: ReturnType<typeof setInterval> | null = null;
+  /** sessionId → 服务端随 tool_execute 下发的会话 shell 环境包（技术方案 2026-12-04）。 */
+  private readonly shellEnvBySession = new Map<number, unknown>();
 
   constructor(private readonly opts: LocalExecutorOptions) {}
 
@@ -262,6 +264,8 @@ export class LocalExecutor {
     } catch {
       // ignore
     }
+    // 会话结束即弃用该会话的环境包（2026-12-04）：凭据不跨会话残留
+    if (sessionId != null) this.shellEnvBySession.delete(sessionId);
     if (sessionId != null) await this.mcp.close(sessionId);
   }
 
@@ -407,6 +411,9 @@ export class LocalExecutor {
     const requestId = typeof d.requestId === 'string' ? d.requestId : '';
     if (!requestId) return;
     const toolName = String(d.toolName ?? '');
+    // 会话 shell 环境包（技术方案 2026-12-04）：随帧下发即按会话缓存，shell 执行前整包 export。
+    // 脏帧 / 过期由使用侧再次校验，这里只做形状守卫。
+    if (d.env != null && typeof d.env === 'object') this.shellEnvBySession.set(sessionId, d.env);
     let args: Record<string, unknown>;
     let workspace: string;
     try {
@@ -724,6 +731,9 @@ export class LocalExecutor {
       workspace,
       needApproval: true,
       approve: (description) => this.approveShellText(req, description, sessionId, requestId),
+      // 会话 shell 环境包（技术方案 2026-12-04）：与 CLOUD shell 同注入面，
+      // shell 运行时在每条命令前整包 export（MAO_TOKEN / ECP_TOKEN / 三级变量等）。
+      shellEnv: this.shellEnvBySession.get(sessionId) ?? null,
     });
   }
 

@@ -44,6 +44,16 @@ export class LocalToolSessionRegistry {
   private readonly sessionToDevice = new Map<number, string | null>();
   private readonly pendingRequests = new Map<number, Map<string, { resolve: (v: string) => void; socket: { id: string } | null }>>();
 
+  /**
+   * 会话 shell 环境包（技术方案 2026-12-04）：派发 `tool_execute` 时随帧下发，
+   * 让 LOCAL 执行端按 CLOUD 同口径注入凭据。装配层按需回填；缺省时帧里没有 `env` 字段
+   * （旧后端 / 单测），执行端退回本机环境。
+   */
+  shellEnvBuilder: {
+    build(input: { userId: number; sessionId: number | null; workspace: string | null | undefined; taskName?: string | null })
+      : Promise<unknown>;
+  } | null = null;
+
   constructor(
     private readonly streamingWsRegistry: StreamingWsRegistry,
     private readonly sessionMapper: SessionMapper,
@@ -176,6 +186,9 @@ export class LocalToolSessionRegistry {
     dangerReason: string | null,
     approvalHint: ApprovalHint | null = null,
   ): Promise<PendingLocalToolRequest> {
+    // 环境包在派发时现取（技术方案 2026-12-04）：MAO_TOKEN 为短效 JWT，
+    // 每次派发重新签一张，cookie 缓存由执行端按 expiresAt 自理。
+    const shellEnv = await this.buildShellEnv(sessionId, workspace);
     return this.dispatchRequest(
       sessionId,
       'tool_execute',
@@ -191,9 +204,27 @@ export class LocalToolSessionRegistry {
         if (dangerReason != null) payload.dangerReason = dangerReason;
         // 「总是允许」hint（V135）：仅增量字段，旧壳忽略未知字段不受影响
         if (approvalHint != null) payload.approvalHint = approvalHint;
+        // LOCAL 凭据注入（2026-12-04）：旧壳忽略未知字段，按本机环境降级运行
+        if (shellEnv != null) payload.env = shellEnv;
         return payload;
       },
     );
+  }
+
+  /** 现取会话环境包；构建失败只跳过（工具照常派发，执行端退回本机环境）。 */
+  private async buildShellEnv(
+    sessionId: number | null,
+    workspace: string | null | undefined,
+  ): Promise<unknown | null> {
+    if (this.shellEnvBuilder == null || sessionId == null) return null;
+    try {
+      const target = await this.resolveTarget(sessionId);
+      if (target == null || target.userId == null) return null;
+      return await this.shellEnvBuilder.build({ userId: target.userId, sessionId, workspace });
+    } catch (e) {
+      harnessLog('warn', `[shell-env] build for tool_execute failed (session=${sessionId}): ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /**

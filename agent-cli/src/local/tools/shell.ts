@@ -15,6 +15,8 @@ export interface LocalShellRuntime {
       workspace?: string;
       needApproval: boolean;
       approve?: (description: string) => Promise<boolean>;
+      /** 会话 shell 环境包（技术方案 2026-12-04）：存在时每条命令前整包 export，与 CLOUD 同注入面。 */
+      shellEnv?: unknown | null;
     },
   ) => Promise<Record<string, unknown>>;
   closeAll: () => void;
@@ -63,12 +65,34 @@ export function createCliShellRuntime(): LocalShellRuntime {
   const bashPath = requireBash();
   const mod = requireFromHere(resolveLocalShellPath()) as {
     createLocalShellRuntime: (opts: Record<string, unknown>) => LocalShellRuntime;
+    resolveShellProtocol: () => {
+      envSet(name: string, value: string): string;
+      envUnset(name: string): string;
+    };
+    applySessionShellEnv: (
+      session: { writeStdin(data: string): void },
+      protocol: { envSet(name: string, value: string): string; envUnset(name: string): string },
+      bundle: unknown,
+      askpassDir: string,
+    ) => number;
   };
+  const askpassDir = path.join(resolveShellOutputDir(0), '..', 'shell-env');
   const runtime = mod.createLocalShellRuntime({
-    // 有意不注入 MAO_TOKEN：shell 命令由模型生成，注入凭据等于把 JWT 交给模型可控的子进程。
-    // 代价是子进程里的 mao / mao-agent 需要用户自己登录（~/.mao/auth.json）。
+    // 会话 shell 环境包（技术方案 2026-12-04）：与 CLOUD / 桌面同注入面——
+    // 服务端随 tool_execute 下发的 MAO_TOKEN（短效 shell JWT）/ ECP_TOKEN / 三级变量等
+    // 在每条命令前整包 export；无包时退回纯本机 process.env（旧后端）。
     buildEnv: async () => ({ ...process.env, PATH: await resolveLoginPath(), TERM: 'dumb', PS1: '' }),
-    refreshToken: () => undefined,
+    applyShellEnv: (
+      session: { writeStdin(data: string): void },
+      // ctx 是 runtime 原样传入的完整对象（conversationId / workspace / approve 等）。
+      // 这里只声明本钩子用到的字段，但**不要**据此认为兜底分支拿不到 workspace：
+      // 返回 false 时 runtime 会用 ctx.workspace 写 MAO_SESSION_WORKSPACE。
+      ctx: { shellEnv?: unknown | null; workspace?: string; conversationId?: number },
+    ) => {
+      if (ctx == null || ctx.shellEnv == null) return false;
+      mod.applySessionShellEnv(session, mod.resolveShellProtocol(), ctx.shellEnv, askpassDir);
+      return true;
+    },
     // vendor/localShell.cjs 固定 spawn('bash')，这里替换成已校验存在的绝对路径。
     spawn: (command: string, args: string[], options: Record<string, unknown>) =>
       spawn(command === 'bash' ? bashPath : command, args, options as never),

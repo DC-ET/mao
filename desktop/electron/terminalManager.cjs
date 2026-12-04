@@ -25,6 +25,8 @@ class TerminalManager {
    * @param {number} [options.cols] - 列数
    * @param {number} [options.rows] - 行数
    * @param {string} [options.shell] - 指定 shell 路径
+   * @param {object} [options.shellEnv] - 会话 shell 环境包（服务端下发，技术方案 2026-12-04），
+   *   由主进程用 localShell 的 mergeSessionShellEnv 合并后再传入 options.env
    * @returns {Promise<{ id: string, shell: string, cwd: string }>}
    */
   async create(options = {}) {
@@ -33,6 +35,9 @@ class TerminalManager {
     const cwd = options.cwd || os.homedir()
 
     const baseEnv = this.envProvider ? await this.envProvider() : process.env
+    // 会话环境包（技术方案 2026-12-04）：由 main.cjs 的 mergeEnv 预先合并成 options.env；
+    // 独立使用时也可以直接传 options.env。TERM / COLORTERM 永远最后覆盖。
+    const sessionEnv = options.env && typeof options.env === 'object' ? options.env : {}
     const ptyProcess = pty.spawn(shell, [], {
       name: 'xterm-256color',
       cols: options.cols || 80,
@@ -40,6 +45,7 @@ class TerminalManager {
       cwd,
       env: {
         ...baseEnv,
+        ...sessionEnv,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
       },

@@ -31,7 +31,11 @@ function makeHost(overrides: Partial<HostCalls> = {}) {
   };
 }
 
-function makeRelay(hostOverride?: Partial<HostCalls>, audit?: (event: TerminalAuditEvent, terminal: { terminalId: string; sessionId: number; userId: number }, ctx?: TerminalAuditContext) => void) {
+function makeRelay(
+  hostOverride?: Partial<HostCalls>,
+  audit?: (event: TerminalAuditEvent, terminal: { terminalId: string; sessionId: number; userId: number }, ctx?: TerminalAuditContext) => void,
+  shellEnvOf?: (input: { userId: number; sessionId: number; workspace: string | null | undefined }) => Promise<unknown | null>,
+) {
   const host = makeHost(hostOverride);
   const terminalManager = { occupiedCount: vi.fn(() => 0), countForSession: vi.fn(() => 0) };
   const relay = new LocalTerminalRelay({
@@ -41,6 +45,7 @@ function makeRelay(hostOverride?: Partial<HostCalls>, audit?: (event: TerminalAu
     hostStatus: { resolve: () => null },
     audit,
     openTimeoutMs: 50,
+    ...(shellEnvOf ? { shellEnvOf } : {}),
   });
   return { relay, host, terminalManager };
 }
@@ -48,6 +53,8 @@ function makeRelay(hostOverride?: Partial<HostCalls>, audit?: (event: TerminalAu
 /** 驱动一次完整创建：create + 主机 opened 应答（dev-1 / userId 7）。 */
 async function created(relay: LocalTerminalRelay, sessionId = 1) {
   const pending = relay.create({ sessionId, userId: 7, deviceId: 'dev-1', workspace: '/home/u/proj', cols: 100, rows: 30 });
+  // open 帧现取会话环境包（技术方案 2026-12-04）→ create() 内多一个 await，帧不再同步入队
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const frame = (relay as unknown as { deps: { host: { state: { frames: Array<Record<string, unknown>> } } } }).deps.host.state.frames;
   const open = frame[frame.length - 1]!;
   relay.handleOpened({ userId: 7, deviceId: 'dev-1' }, { terminalId: open.terminalId as string, shell: '/bin/zsh', cwd: '/home/u/proj' });
@@ -65,6 +72,18 @@ describe('LocalTerminalRelay', () => {
     expect(terminal.toInfo().shell).toBe('/bin/zsh');
     expect(relay.occupiedCount()).toBe(1);
     expect(relay.countForSession(1)).toBe(1);
+  });
+
+  it('open 帧携带会话 shell 环境包；构建失败只省略字段', async () => {
+    const shellEnvOf = async () => ({ sessionId: 1, env: { MAO_TOKEN: 'shell-jwt' }, unset: [] });
+    const withEnv = makeRelay(undefined, undefined, shellEnvOf);
+    const { open } = await created(withEnv.relay);
+    expect(open.env).toEqual({ sessionId: 1, env: { MAO_TOKEN: 'shell-jwt' }, unset: [] });
+
+    const failing = makeRelay(undefined, undefined, async () => { throw new Error('db down'); });
+    const { open: fallback } = await created(failing.relay);
+    expect('env' in fallback).toBe(false);
+    expect(fallback.type).toBe('open');
   });
 
   it('桥接 PtyLike：write/resize/kill 变成发往主机的帧，主机 output/exit 调回', async () => {

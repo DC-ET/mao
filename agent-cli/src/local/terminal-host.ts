@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { isWorkspaceWithin } from './sandbox.js';
+import { resolveShellOutputDir } from './paths.js';
 
 /**
  * mao-agent 的终端主机（技术方案 2026-11-18-local-terminal-remote §4.7）：
@@ -164,6 +165,24 @@ export class TerminalHost {
     this.opts = opts;
     this.debug = opts.debug;
     this.ptyFactory = opts.ptyFactory ?? null;
+  }
+
+  /**
+   * 把服务端下发的中继 open 帧环境包合并进 spawn env（技术方案 2026-12-04）。
+   * 与本地 Agent shell 共用 `vendor/localShell.cjs` 的纯逻辑：`unset` 键删除、askpass 落盘后
+   * 补 `GIT_ASKPASS`；落点 `~/.mao` 之外无写权限时降级为不注入 askpass（git 走 credential helper）。
+   */
+  private applySessionShellEnv(bundle: unknown, env: NodeJS.ProcessEnv): void {
+    try {
+      // 与本地 Agent shell 同一个包内 vendor（agent-cli/vendor/localShell.cjs）
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../../vendor/localShell.cjs') as {
+        mergeSessionShellEnv: (baseEnv: object, bundle: unknown, askpassDir: string) => NodeJS.ProcessEnv;
+      };
+      mod.mergeSessionShellEnv(env, bundle, path.join(resolveShellOutputDir(0), '..', 'shell-env'));
+    } catch (e) {
+      this.debug?.(`session shell env merge failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** 懒加载 node-pty（§4.7：optionalDependencies 编译失败只降级 spawn）。 */
@@ -377,6 +396,13 @@ export class TerminalHost {
       if (token) env.MAO_TOKEN = token;
       else delete env.MAO_TOKEN;
       if (this.opts.baseUrl) env.MAO_BASE_URL = this.opts.baseUrl;
+      // 服务端随 open 帧下发的会话 shell 环境包（技术方案 2026-12-04）：中继 PTY 与
+      // CLOUD 终端同注入面（ECP_TOKEN / 三级变量等）；覆盖上面的本机兜底值，TERM 最后复位。
+      if (frame.env != null && typeof frame.env === 'object') {
+        this.applySessionShellEnv(frame.env, env);
+      }
+      env.TERM = 'xterm-256color';
+      env.COLORTERM = 'truecolor';
       const factory = this.loadPtyFactory();
       if (factory == null) throw new Error('node-pty unavailable');
       const pty = factory(shell, cols, rows, cwd, env);

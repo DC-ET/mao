@@ -137,7 +137,7 @@
 | mao-agent LOCAL 报「拒绝访问工作区外的路径」 | 路径沙箱：文件/搜索/`workdir` 必须在信任工作区或本会话 runtime 内，符号链接指向外部同样被拒。到目标目录重新启动 `mao-agent --local` |
 | mao-agent LOCAL 报「拒绝服务端下发的工作区」 | 会话 workspace 被改到本地工作区之外。改回本地路径，或在目标目录新建会话 |
 | mao-agent LOCAL 报找不到 bash | shell 工具固定用 bash；容器/精简系统需安装 bash |
-| LOCAL shell 里 `mao` 报 401 | shell 子进程有意不注入 `MAO_TOKEN`，先在该机 `mao login` 写入 `~/.mao/auth.json` |
+| LOCAL shell 里 `mao` 报 401 | 新版服务端会随工具帧注入短效 `MAO_TOKEN`，401 说明未拿到环境包（旧后端 / mao-agent 过旧）：升级后重试，或在该机 `mao login` 写入 `~/.mao/auth.json` 兜底 |
 | `--approve-rule` 报错退出码 4 | 必须写成 `tool:pattern`；`*`、`*:*`、只写工具名都会被拒绝 |
 | LOCAL 任务无任何回复、约 60 秒后失败 | 客户端版本过旧：技能同步完成信号未带 `syncId`，服务端等到超时才判失败。升级桌面端或 `mao-agent update`（修复见 0.0.94）。新版服务端会直接提示「技能同步失败：客户端未回带技能同步标识 syncId」 |
 | 桌面端对话报「技能同步失败：客户端 60 秒内未回报技能同步结果」 | mao-agent 已退出但会话仍绑定它的设备：0.0.455 起桌面端与 mao-agent 共用同一份 `~/.mao/agent-cli/device.json`，同步帧投给该设备下的所有本地连接，桌面端可直接接手；若仍报错，确认桌面端与 `mao-agent --local` 至少有一个在线。一列满 60 秒后才失败说明本地连接都不可写，服务端会直接提示「没有可用的本地执行端连接」 |

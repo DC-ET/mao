@@ -3,7 +3,7 @@
     <div class="page-header">
       <h1 class="page-title">环境变量</h1>
       <p class="page-desc">
-        配置后注入你的云端 Agent Shell 与云端终端。LOCAL 模式使用本机环境，不在此配置。
+        配置后注入你的 Agent Shell 与终端，云端（CLOUD）与桌面 / 终端 CLI 本机执行（LOCAL）都生效。
         优先级：工作区 &gt; 用户全局 &gt; 系统全局。保存后数秒内（最多 5 秒）对新执行的命令生效。
       </p>
     </div>

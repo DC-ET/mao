@@ -53,6 +53,8 @@ export type {
   WsPingFrame,
   WsSubscribeFrame,
   WsUnsubscribeFrame,
+  WsShellEnvRequestFrame,
+  WsShellEnvResultData,
   WsSendMessageData,
   WsSendMessageFrame,
   WsCancelFrame,
@@ -113,3 +115,4 @@ export { BROWSER_FRAME_BINARY_HEADER_SIZE, encodeBrowserFrameBinary, decodeBrows
 export type { SkillDepsKind, SkillDepsPhase, SkillDepsItem, SkillDepsStatusMap } from './skill-deps';
 export type { TerminalHostAvailability } from './terminal';
 export { TERMINAL_HOST_AVAILABILITIES } from './terminal';
+export type { SessionShellEnv } from './shell-env';

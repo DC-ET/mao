@@ -80,8 +80,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Tool execution via Streaming WS (called by renderer when server sends tool_execute)
   // approvalHint（V135）为第 8 参：服务端生成的「总是允许」模式提示，透传给审批卡片；旧调用缺省 null
-  toolExecute: (toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint) =>
-    ipcRenderer.invoke('tool-execute', { toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint: approvalHint ?? null }),
+  // shellEnv（2026-12-04）为第 9 参：会话 shell 环境包，主进程按会话缓存后每条命令前注入
+  toolExecute: (toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint, shellEnv) =>
+    ipcRenderer.invoke('tool-execute', { toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint: approvalHint ?? null, shellEnv: shellEnv ?? null }),
 
   // Local tool execution - direct IPC (for renderer-initiated calls)
   localReadFile: (args) => ipcRenderer.invoke('local-read-file', args),

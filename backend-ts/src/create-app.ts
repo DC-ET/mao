@@ -136,6 +136,7 @@ import { ShellSessionManager, OutputManager } from './harness/shell/shell-sessio
 import { SessionTodoMapper } from './harness/todo/session-todo.mapper.js';
 import { LocalSkillRegistry } from './harness/skill/local-skill-registry.js';
 import { LocalToolSessionRegistry } from './harness/local/local-tool-session-registry.js';
+import { SessionShellEnvBuilder } from './harness/local/session-shell-env.js';
 import { LocalFileFetchService } from './harness/local/local-file-fetch.service.js';
 import { LocalDeliveryFetchService } from './harness/local/delivery-fetch.service.js';
 import { RemoteFileProxyService } from './file/remote-file-proxy.service.js';
@@ -843,6 +844,24 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     wsRegistry, resolveEmbedPageToolTimeoutMs(cfg.app.harness.embedPageToolTimeoutSeconds),
   );
   const localToolSessions = new LocalToolSessionRegistry(wsRegistry, sessionMap);
+  // 会话 shell 环境包（技术方案 2026-12-04）：CLOUD 三条注入链的取数逻辑抽成非容器版，
+  // 随 tool_execute / 中继 open / shell_env_request 下发到 LOCAL 执行端。
+  // ECP 必须用**只读**注入器（resolveUserHome 返回 null）：LOCAL 链路不得写/清 AccessOne 布局。
+  const sessionShellEnvBuilder = new SessionShellEnvBuilder({
+    tokenIssuer: jwt,
+    userLookup: { findById: (id: number) => userRepo.findById(id) as Promise<{ username?: string | null } | null> },
+    gitTokenResolver,
+    ecpInjector: createEcpCredentialsInjector(ecpSessionRepo, () => null),
+    companySsoInjector,
+    larkUatInjector,
+    envVariableService,
+    baseUrlProvider: settingService,
+    browserLiveRecordEnabled: () => settingService.getBrowserLiveRecordEnabled(),
+  });
+  const sessionShellEnvOf = (input: {
+    userId: number; sessionId: number; workspace: string | null | undefined; taskName?: string | null;
+  }) => sessionShellEnvBuilder.build(input);
+  localToolSessions.shellEnvBuilder = sessionShellEnvBuilder;
   // LOCAL 正文图片按需委托读取（方案 2026-11-18）：file routes 的 workspace-download 分流与 WS file_fetch_result 拼装共用
   const localFileFetch = new LocalFileFetchService(localToolSessions);
   // LOCAL 发送字节委托读取（2026-11-18-unified-send-media §6）：send_image/send_file 在 LOCAL 会话
@@ -1083,6 +1102,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     skillSync, localSkills, localAgentsMd, mcpSync, routingMcpClient,
     agentRepo, modelRepo, userRepo, agentExecutor, budgetService, scheduledService,
     openTriggerSettle, openCallSettle,
+    sessionShellEnvOf,
   });
 
   ctx.browserReplayLifecycleServiceRef = new BrowserReplayLifecycleService({
@@ -1131,6 +1151,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     host: terminalHostHandler,
     hostStatus: { resolve: (userId, deviceId) => terminalHostHandler.getStatus(userId, deviceId) },
     audit: terminalAudit,
+    // 中继 PTY 与 CLOUD 终端同注入面（技术方案 2026-12-04）
+    shellEnvOf: ({ userId, sessionId, workspace }) =>
+      sessionShellEnvBuilder.build({ userId, sessionId, workspace }).catch(() => null),
   });
   terminalRelayRef.current = localTerminalRelay;
   // 补挂构造期登记的观察者（TerminalWsHandler 的 handleClosed 依赖它收敛前端状态）

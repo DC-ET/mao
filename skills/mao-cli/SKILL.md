@@ -107,7 +107,7 @@ npm install . -g   # 在本 Skill 目录执行
 mao auth login --username <用户名> --password <密码>
 ```
 
-云端/微信 shell 中后端会注入 `MAO_TOKEN`，无需 `auth login`。见 [reference/auth.md](reference/auth.md)。
+云端/微信 shell 中后端会注入 `MAO_TOKEN`，无需 `auth login`。桌面 / `mao-agent` 的 LOCAL 执行端现在也随工具帧注入同一份短效 `MAO_TOKEN`（无环境包时才需本机登录）。见 [reference/auth.md](reference/auth.md)。
 
 `model create/update` 的 `--base-url` 表示**模型服务商 API**，服务端地址请用 `MAO_BASE_URL`。
 

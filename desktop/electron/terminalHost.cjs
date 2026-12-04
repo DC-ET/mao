@@ -125,6 +125,8 @@ class TerminalHost {
    * @param {() => {token: string|null, refreshToken: string|null}} deps.readAuth
    * @param {() => string} deps.getDeviceId  共享设备身份（desktopPrefs.ensureDesktopDeviceId）
    * @param {() => Promise<object>} deps.buildEnv  main.cjs 的 buildShellEnv()
+   * @param {(bundle: object) => object} [deps.mergeEnv]  服务端 open 帧 `env`（会话 shell 环境包，
+   *   技术方案 2026-12-04）→ 本机可 spawn 的 env 片段（含 askpass 落盘后的 GIT_ASKPASS）
    * @param {typeof WebSocket} [deps.WebSocketImpl]  测试注入
    * @param {object} [deps.ptyImpl]  node-pty（缺省 require('node-pty')，测试注入假实现）
    * @param {(level: string, msg: string) => void} [deps.log]
@@ -372,9 +374,19 @@ class TerminalHost {
     }
     try {
       const baseEnv = this.deps.buildEnv ? await this.deps.buildEnv() : { ...process.env }
+      // 服务端随 open 帧下发的会话 shell 环境包（技术方案 2026-12-04）：中继 PTY 与 CLOUD 终端同注入面。
+      // 合并器负责 askpass 落盘；失败 / 缺省时退回纯本机环境（spawn 语义与旧版一致）。
+      let sessionEnv = {}
+      if (frame.env != null && typeof this.deps.mergeEnv === 'function') {
+        try {
+          sessionEnv = this.deps.mergeEnv(frame.env) ?? {}
+        } catch (e) {
+          this.log('warn', `session env merge failed for ${terminalId}: ${e?.message ?? e}`)
+        }
+      }
       // buildShellEnv 把 TERM 固定为 'dumb'（main.cjs）：spread 之后必须覆盖回 xterm-256color，
       // 否则 vim / 颜色全部退化（§4.6 评审补充）
-      const env = { ...baseEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+      const env = { ...baseEnv, ...sessionEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
       const shell = detectShell(process.platform)
       const ptyProcess = this.pty.spawn(shell, [], {
         name: 'xterm-256color',

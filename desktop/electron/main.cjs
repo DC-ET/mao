@@ -7,10 +7,17 @@ const os = require('os')
 const { autoUpdater } = require('electron-updater')
 const { TerminalManager } = require('./terminalManager.cjs')
 const { TerminalHost } = require('./terminalHost.cjs')
-const { createLocalShellRuntime, resolveShellProtocol } = require('./localShell.cjs')
+const {
+  createLocalShellRuntime,
+  resolveShellProtocol,
+  isSessionShellEnvUsable,
+  mergeSessionShellEnv,
+  applySessionShellEnv: applySessionShellEnvLines,
+} = require('./localShell.cjs')
 const serverConfigLib = require('./serverConfig.cjs')
 const authStoreLib = require('./authStore.cjs')
 const { resolveShellMaoBaseUrl } = require('./shellEnv.cjs')
+const shellEnvBundleLib = require('./shellEnvBundle.cjs')
 const chatAttachment = require('./chatAttachment.cjs')
 const desktopPrefsLib = require('./desktopPrefs.cjs')
 const { createTray } = require('./tray.cjs')
@@ -87,6 +94,8 @@ const terminalHost = new TerminalHost({
   readAuth: () => readAuthStore(),
   getDeviceId: () => desktopPrefsLib.ensureDesktopDeviceId(app.getPath('userData')),
   buildEnv: buildShellEnv,
+  // 中继 open 帧携带的会话环境包（技术方案 2026-12-04）：落 askpass 后合并进 spawn env
+  mergeEnv: (bundle) => mergeSessionShellEnv({}, bundle, askpassDir()),
 })
 
 // ========== 领域模块接线（技术方案 2026-11-19）==========
@@ -279,6 +288,42 @@ function refreshMaoTokenInShellSession(session) {
   } else {
     session.writeStdin(protocol.envUnset('MAO_BASE_URL') + '\n')
   }
+}
+
+/**
+ * 会话环境包缓存（技术方案 2026-12-04）：服务端随 tool_execute / 中继 open 下发，
+ * 内嵌终端经 shell_env_request 拉取。按会话缓存，TTL 看 `expiresAt`，token 变化整表失效。
+ */
+const sessionShellEnvCache = shellEnvBundleLib.createSessionShellEnvCache({
+  isUsable: (bundle, sessionId, now) => isSessionShellEnvUsable(bundle, sessionId, now),
+  // 站点绑定（技术方案 2026-12-04 §6）：sessionId 各站点独立编号，缓存必须随站点区分
+  scopeKey: () => getServerHostKey(),
+})
+
+function askpassDir() {
+  try {
+    return join(app.getPath('userData'), 'shell-env')
+  } catch {
+    return join(os.tmpdir(), 'mao-shell-env')
+  }
+}
+
+/**
+ * 持久 Agent shell 每条命令前写入完整凭据包（与 CLOUD injectMaoToken 同注入面）。
+ * 返回 false 表示本次没有可用环境包，让 localShell 退回归档的 refreshToken 钩子
+ * （至少保住本机 auth.json 的 MAO_TOKEN / MAO_BASE_URL）。
+ *
+ * MAO_SESSION_ID / MAO_SESSION_WORKSPACE 已由 `applySessionShellEnvLines` 按包内值写入，
+ * 这里不得再写一遍：服务端构建包时用的就是本次派发的 workspace，重复 export 只会
+ * 让同一条命令前出现两条自相矛盾/冗余的赋值。
+ */
+function applySessionShellEnv(session, ctx) {
+  const conversationId = Number(ctx && ctx.conversationId)
+  if (!Number.isInteger(conversationId) || conversationId <= 0) return false
+  const bundle = sessionShellEnvCache.get(conversationId)
+  if (bundle == null) return false
+  applySessionShellEnvLines(session, resolveShellProtocol(), bundle, askpassDir())
+  return true
 }
 
 function sendToRenderer(channel, data) {
@@ -858,6 +903,8 @@ function loadServerPicker() {
 const localShell = createLocalShellRuntime({
   buildEnv: buildShellEnv,
   refreshToken: refreshMaoTokenInShellSession,
+  // 服务端下发的会话环境包优先（技术方案 2026-12-04）；无包时返回 false 退回上钩子
+  applyShellEnv: applySessionShellEnv,
   resolveOutput: (maoSessionId, shellId) => {
     const fileName = `${shellId}.out`
     return {
@@ -918,6 +965,11 @@ function loadMainContent() {
   })
 }
 
+/**
+ * 切换站点时清掉「绑定站点身份」的本机资源。会话 shell 环境包也在其列：
+ * sessionId 在各站点独立编号，不清就会让新站点的同号会话命中旧站点的凭据包
+ * （2026-12-04：实测缓存未失效时 A 站 session 5 的 MAO_TOKEN 被 B 站 session 5 取到）。
+ */
 async function cleanupSiteScopedResources() {
   try {
     terminalManager.killAll()
@@ -929,6 +981,8 @@ async function cleanupSiteScopedResources() {
   } catch (e) {
     console.warn('[server] local shell cleanup failed:', e?.message)
   }
+  // 环境包与站点/身份绑定：换站点后旧包一律作废，由新站点的工具帧重新下发
+  sessionShellEnvCache.invalidate(null)
   await mcpRuntime.closeAll()
 }
 
@@ -1521,6 +1575,8 @@ ipcMain.handle('auth-set-tokens', (_event, payload = {}) => {
   terminalHost.onTokensWritten(payload.token || null)
   // 录制开关缓存随登录态失效（V202）：下次 shell 执行按新账号重新拉 readiness
   browserLiveRecordFlag.invalidate()
+  // 会话环境包按 token 绑定（2026-12-04）：换号后旧包（含他人 MAO_TOKEN/ECP_TOKEN）不得复用
+  sessionShellEnvCache.invalidate(payload.token || null)
 })
 
 ipcMain.handle('auth-clear-tokens', (_event, payload) => {
@@ -1531,6 +1587,8 @@ ipcMain.handle('auth-clear-tokens', (_event, payload) => {
   }
   // 登出：关闭主机 socket 并杀掉中继 PTY（§4.6）
   terminalHost.onLoggedOut()
+  // 会话环境包整表失效（2026-12-04）：登出后不得把上一个身份的凭据写进下一次 shell
+  sessionShellEnvCache.invalidate(null)
 })
 
 // ========== Server baseUrl config IPC ==========
@@ -1756,8 +1814,22 @@ ipcMain.handle('open-terminal', (event, folderPath) => {
 
 // ========== Terminal IPC handlers (node-pty) ==========
 
-ipcMain.handle('terminal:create', async (event, options) => {
-  const result = await terminalManager.create(options)
+ipcMain.handle('terminal:create', async (event, options = {}) => {
+  // 会话环境包（技术方案 2026-12-04）：与 Agent shell 同源合并（本机 env 打底 + 凭据覆盖 +
+  // askpass 落盘），随后交给 TerminalManager 作为 spawn env；TERM/COLORTERM 由后者最后覆盖。
+  let merged = options
+  if (options.shellEnv != null && typeof options.shellEnv === 'object') {
+    try {
+      merged = {
+        ...options,
+        env: mergeSessionShellEnv({}, options.shellEnv, askpassDir()),
+      }
+    } catch (e) {
+      console.warn('[terminal] failed to merge session shell env:', e.message)
+      merged = options
+    }
+  }
+  const result = await terminalManager.create(merged)
   const session = terminalManager.sessions.get(result.id)
 
   session.pty.onData((data) => {
@@ -1847,13 +1919,17 @@ async function handleMcpToolFromWebSocket(mcp, parsedArgs, sessionId, needApprov
   }
 }
 
-ipcMain.handle('tool-execute', async (event, { toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint }) => {
+ipcMain.handle('tool-execute', async (event, { toolName, args, requestId, workspace, sessionId, needApproval, dangerReason, approvalHint, shellEnv }) => {
   // Use the workspace from this specific tool call, falling back to currentWorkspace
   const effectiveWorkspace = workspace || currentWorkspace
   console.log('[tool-execute] received workspace:', workspace, ', effectiveWorkspace:', effectiveWorkspace, ', currentWorkspace before:', currentWorkspace, ', needApproval:', needApproval, ', dangerReason:', dangerReason)
   if (workspace) {
     console.log('[tool-execute] setting currentWorkspace:', workspace, '(was:', currentWorkspace, ')')
     currentWorkspace = workspace
+  }
+  // 会话 shell 环境包（技术方案 2026-12-04）：随帧下发即缓存，命令执行前由 applySessionShellEnv 写入
+  if (shellEnv != null && sessionId != null) {
+    try { sessionShellEnvCache.set(Number(sessionId), shellEnv) } catch { /* 脏帧不影响工具执行 */ }
   }
   // 浏览器直播发现（方案 2026-11-20 v2 D3/D10）：shell 工具执行意味着 wrapper 可能拉起
   // sidecar，轮询该会话运行时的 live.json 并直连 SSE。非 shell / 无会话不触发。

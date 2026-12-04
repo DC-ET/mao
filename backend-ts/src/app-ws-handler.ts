@@ -81,6 +81,10 @@ export interface WsHandlerDeps {
   scheduledService: ScheduledTaskService;
   openTriggerSettle: { current: ((triggerId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>) | null };
   openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null };
+  /** 会话 shell 环境包（技术方案 2026-12-04）：桌面内嵌终端按需拉取，与 tool_execute 帧同源。 */
+  sessionShellEnvOf?: (input: {
+    userId: number; sessionId: number; workspace: string | null | undefined; taskName?: string | null;
+  }) => Promise<unknown | null>;
 }
 
 export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
@@ -91,7 +95,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     activityHeartbeat, todoMapper, backgroundSubagentManager, shellManager,
     skillSync, localSkills, localAgentsMd, mcpSync, routingMcpClient,
     agentRepo, modelRepo, userRepo, agentExecutor, budgetService, scheduledService,
-    openTriggerSettle, openCallSettle,
+    openTriggerSettle, openCallSettle, sessionShellEnvOf,
   } = deps;
 
   const wsHandler = new StreamingWsHandler({
@@ -144,6 +148,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     },
     agentExecutor: (fn: () => Promise<void>) => agentExecutor.submit(fn),
     mcpSyncTimeoutSeconds: cfg.app.mcp.syncTimeoutSeconds,
+    sessionShellEnvOf,
     budgetGate: {
       checkAdmission: async (target: { userId: number | null; agentId: number | null }) => {
         const block = await budgetService.checkAdmission(target);

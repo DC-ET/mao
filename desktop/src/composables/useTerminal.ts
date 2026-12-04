@@ -15,6 +15,7 @@ import { isTouchTerminal } from '../utils/terminal-touch'
 import { evaluateOutputSeq } from '../utils/terminal-seq'
 import { useTerminalWS, type TerminalAttachedMeta, type TerminalOutputMeta } from './useTerminalWS'
 import { useTerminalModifiers } from './useTerminalModifiers'
+import { useStreamWS } from './useStreamWS'
 
 const DARK_THEME = {
   background: '#26262a',
@@ -322,11 +323,27 @@ export function useTerminal() {
     }
   }
 
-  async function createLocalTerminal(cwd?: string): Promise<string | null> {
+  async function createLocalTerminal(cwd?: string, sessionId?: string | null): Promise<string | null> {
     if (!isElectron) return null
     initListeners()
 
-    const result = await window.electronAPI.terminal.create({ cwd, cols: DEFAULT_COLS, rows: DEFAULT_ROWS })
+    // 会话 shell 环境包（技术方案 2026-12-04）：LOCAL 会话的内嵌终端与 CLOUD 终端同注入面。
+    // 取不到（旧后端 / 超时 / 纯本地面板）时不传，主进程只用本机 buildShellEnv。
+    let shellEnv: SessionShellEnv | null = null
+    if (sessionId != null && sessionId !== '') {
+      try {
+        shellEnv = (await useStreamWS().requestSessionShellEnv(sessionId)) as SessionShellEnv | null
+      } catch {
+        shellEnv = null
+      }
+    }
+
+    const result = await window.electronAPI.terminal.create({
+      cwd,
+      cols: DEFAULT_COLS,
+      rows: DEFAULT_ROWS,
+      ...(shellEnv != null ? { shellEnv } : {}),
+    })
     const id = result.id
     const { terminal, fitAddon, searchAddon, webglState } = buildTerminal()
 
@@ -540,6 +557,7 @@ export function useTerminal() {
   /** 统一入口：CLOUD 走云端；LOCAL 本机是执行端走 IPC，其它客户端走中继（§4.4）。 */
   async function createTerminal(cwd?: string): Promise<string | null> {
     const session = useSessionStore().activeSession
+    // 纯本机面板（无会话）不拉包：只有绑定会话的终端才与 CLOUD 终端同注入面
     if (!session) return createLocalTerminal(cwd)
     if (session.executionMode === 'CLOUD') {
       return createRemoteTerminal(session.id)
@@ -548,7 +566,7 @@ export function useTerminal() {
     if (isElectron) {
       executorDeviceId.value = await getLocalDeviceId()
       if (isExecutorOf(session)) {
-        return createLocalTerminal(cwd)
+        return createLocalTerminal(cwd, session.id)
       }
     }
     // 中继创建不传 cwd：cwd 固定用服务端保存的 session.workspace（D10）

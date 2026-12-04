@@ -6,6 +6,8 @@
  * 修改任何类型前先确认 desktop 与 sdk/embed 两端的序列化行为一致。
  */
 
+import type { SessionShellEnv } from './shell-env';
+
 /** 客户端类型：服务端 normalizeClient 归一化后的取值 */
 export type WsClientType = 'electron' | 'android' | 'cli' | 'browser' | 'embed';
 
@@ -63,6 +65,24 @@ export interface WsSubscribeFrame {
 export interface WsUnsubscribeFrame {
   type: 'unsubscribe';
   sessionId: number;
+}
+
+/**
+ * 按需拉取会话 shell 环境包（技术方案 2026-12-04）：
+ * 桌面内嵌终端没有工具调用可搭载，开终端前主动要一次；服务端回 `shell_env_result`。
+ * `tool_execute` 帧的 `env` 字段与这里同源同形状（`SessionShellEnv`）。
+ */
+export interface WsShellEnvRequestFrame {
+  type: 'shell_env_request';
+  requestId: string;
+  sessionId: number;
+}
+
+/** 服务端 → 发起连接：env 与 tool_execute 帧同形状；构建失败时只有 error。 */
+export interface WsShellEnvResultData {
+  requestId: string;
+  env?: SessionShellEnv;
+  error?: string;
 }
 
 export interface WsSendMessageData {

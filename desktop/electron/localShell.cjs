@@ -30,6 +30,107 @@ function isWindowsPlatform() {
   return process.platform === 'win32'
 }
 
+/**
+ * 会话 shell 环境包在本地侧的纯逻辑（技术方案 2026-12-04-unified-local-shell-env）。
+ *
+ * 服务端随 `tool_execute` / 中继 `open` 帧下发 `SessionShellEnv`（@mao/contracts），
+ * 桌面与 mao-agent 共用这一段（vendor 字节一致），故只放无 Electron 依赖的实现：
+ * - `mergeSessionShellEnv`：spawn 期一次性合并（内嵌终端 / 中继终端没有逐命令刷新钩子）；
+ * - `applySessionShellEnv`：持久 shell 每条命令前 export/unset（与 CLOUD `injectMaoToken` 同语义）；
+ * - `writeAskpassScript`：把服务端下发的 askpass 脚本落到本机目录并把 `GIT_ASKPASS` 指向它。
+ *
+ * 过期口径：`expiresAt` 是 `MAO_TOKEN` 的 exp，过期即视为无包（退回本机环境）。
+ */
+
+/** 由环境包管理、切到「无包」时需要显式清除的凭据类键。 */
+const SHELL_ENV_MANAGED_KEYS = [
+  'MAO_TOKEN',
+  'ECP_TOKEN',
+  'COMPANY_SSO_TOKEN',
+  'LARKSUITE_CLI_USER_ACCESS_TOKEN',
+  'LARKSUITE_CLI_APP_ID',
+  'MAO_SESSION_ID',
+  'MAO_SESSION_WORKSPACE',
+  'MAO_TASK_NAME',
+  'MAO_BASE_URL',
+  'MAO_BROWSER_LIVE_RECORD',
+  'GIT_ASKPASS',
+  'GIT_TERMINAL_PROMPT',
+]
+
+/** 环境包是否仍可用：形状合法、会话匹配、未过期。 */
+function isSessionShellEnvUsable(bundle, sessionId, now = Date.now()) {
+  if (!bundle || typeof bundle !== 'object') return false
+  if (!bundle.env || typeof bundle.env !== 'object') return false
+  const id = Number(sessionId)
+  if (!Number.isInteger(id) || id <= 0) return false
+  if (Number(bundle.sessionId) !== id) return false
+  const exp = Number(bundle.expiresAt)
+  return Number.isFinite(exp) && exp > now
+}
+
+/**
+ * askpass 落盘：内容由服务端下发（`common/git-askpass.ts`），固定写到
+ * `askpassDir/askpass-<sessionId>.sh`（0600）。返回绝对路径；失败返回 null。
+ */
+function writeAskpassScript(askpassDir, sessionId, script) {
+  if (typeof script !== 'string' || script.trim() === '') return null
+  try {
+    fs.mkdirSync(askpassDir, { recursive: true, mode: 0o700 })
+    const file = path.join(askpassDir, `askpass-${Number(sessionId) || 0}.sh`)
+    fs.writeFileSync(file, script, { mode: 0o600 })
+    try {
+      fs.chmodSync(file, 0o600)
+    } catch { /* non-posix */ }
+    return file
+  } catch {
+    return null
+  }
+}
+
+/** spawn 期合并：本机 env 打底，环境包覆盖；askpass 落盘后补 `GIT_ASKPASS`。 */
+function mergeSessionShellEnv(baseEnv, bundle, askpassDir) {
+  const env = { ...(baseEnv || {}) }
+  if (!bundle || typeof bundle !== 'object' || !bundle.env || typeof bundle.env !== 'object') return env
+  for (const [key, value] of Object.entries(bundle.env)) {
+    if (typeof value !== 'string' || value === '') continue
+    env[key] = value
+  }
+  for (const key of Array.isArray(bundle.unset) ? bundle.unset : []) {
+    if (typeof key === 'string' && key !== '') delete env[key]
+  }
+  const askpass = writeAskpassScript(askpassDir, bundle.sessionId, bundle.gitAskpassScript)
+  if (askpass != null) env.GIT_ASKPASS = askpass
+  return env
+}
+
+/**
+ * 持久 shell 的每条命令前刷新（与 CLOUD `injectMaoToken` 同语义）：
+ * - 有包：export 全部键 + 按 `unset` 清键 + 写 GIT_ASKPASS；
+ * - 无包（过期 / 旧后端）：只清「由环境包管理」的凭据键，不动本机其它环境。
+ * 返回写入行数；0 表示没写。
+ */
+function applySessionShellEnv(session, protocol, bundle, askpassDir) {
+  if (!session || typeof session.writeStdin !== 'function') return 0
+  const lines = []
+  const usable = bundle && bundle.env && typeof bundle.env === 'object'
+  if (usable) {
+    for (const [key, value] of Object.entries(bundle.env)) {
+      if (typeof value !== 'string' || value === '') continue
+      lines.push(protocol.envSet(key, value))
+    }
+    for (const key of Array.isArray(bundle.unset) ? bundle.unset : []) {
+      if (typeof key === 'string' && key !== '') lines.push(protocol.envUnset(key))
+    }
+    const askpass = writeAskpassScript(askpassDir, bundle.sessionId, bundle.gitAskpassScript)
+    if (askpass != null) lines.push(protocol.envSet('GIT_ASKPASS', askpass))
+  } else {
+    for (const key of SHELL_ENV_MANAGED_KEYS) lines.push(protocol.envUnset(key))
+  }
+  for (const line of lines) session.writeStdin(line + '\n')
+  return lines.length
+}
+
 /** PowerShell 单引号字面量：内部单引号用双写转义。 */
 function psSingleQuote(value) {
   return "'" + String(value).replace(/'/g, "''") + "'"
@@ -362,6 +463,8 @@ function createLocalShellRuntime(options = {}) {
   const buildEnv = options.buildEnv || (async () => ({ ...process.env, TERM: 'dumb', PS1: '' }))
   const protocol = options.protocol || resolveShellProtocol()
   const refreshToken = options.refreshToken || (() => {})
+  /** 会话环境包写入钩子（技术方案 2026-12-04）：ctx.shellEnv 非空时替代 refreshToken 单钩子。 */
+  const applyShellEnv = options.applyShellEnv
   const resolveOutput = options.resolveOutput
   const maxSessions = options.maxSessionsPerConversation ?? DEFAULT_MAX_SESSIONS
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
@@ -597,7 +700,23 @@ function createLocalShellRuntime(options = {}) {
     return path.resolve(trimmed)
   }
 
-  function injectToken(session, workspace) {
+  /**
+   * 每条命令前的环境注入（与云端 ShellSessionTool 同语义）。
+   *
+   * - 注入 `applyShellEnv` 钩子时由调用端整包写入（桌面：服务端下发的会话环境包 +
+   *   本机 auth.json 兜底，技术方案 2026-12-04）；钩子返回 false 表示无包可写；
+   * - 否则退回 `refreshToken` 单钩子，并补 MAO_SESSION_ID / MAO_SESSION_WORKSPACE。
+   */
+  function injectToken(session, ctx) {
+    let handled = false
+    if (typeof applyShellEnv === 'function') {
+      try {
+        handled = applyShellEnv(session, ctx) !== false
+      } catch (e) {
+        console.warn('[shell] Failed to apply session shell env:', e.message)
+      }
+    }
+    if (handled) return
     try {
       refreshToken(session)
     } catch (e) {
@@ -611,7 +730,7 @@ function createLocalShellRuntime(options = {}) {
       session.writeStdin(protocol.envUnset('MAO_SESSION_ID') + '\n')
     }
     // 会话工作区绝对路径。workdir / cd 只改 cwd，这个变量始终指向会话工作区。
-    const sessionWorkspace = absoluteWorkspace(workspace)
+    const sessionWorkspace = absoluteWorkspace(ctx && ctx.workspace)
     if (sessionWorkspace) {
       session.writeStdin(protocol.envSet('MAO_SESSION_WORKSPACE', sessionWorkspace) + '\n')
     } else {
@@ -741,7 +860,7 @@ function createLocalShellRuntime(options = {}) {
           + `，请先用 action:'await_async' 收取结果：${session.sessionId}`,
       }
     }
-    injectToken(session, ctx.workspace)
+    injectToken(session, ctx)
     if (workdirArg && workdir) {
       // 与云端 handleExec 同口径：cd 结果必须判定——失败/超时都不得让命令静默落在旧目录里执行
       const cd = await executeWithMarker(session, protocol.chdir(workdir), WORKDIR_TIMEOUT_MS)
@@ -837,7 +956,7 @@ function createLocalShellRuntime(options = {}) {
       settleSession(session, answered, livePending.keepSession)
       return payload
     }
-    injectToken(session, ctx.workspace)
+    injectToken(session, ctx)
     // 输入本身不带结束标记，必须额外回显 marker，否则只能空等到超时
     const marker = newMarker()
     writeCommand(session, input, marker, true, false)
@@ -954,6 +1073,11 @@ module.exports = {
   shellSingleQuote,
   psSingleQuote,
   resolveShellProtocol,
+  isSessionShellEnvUsable,
+  writeAskpassScript,
+  mergeSessionShellEnv,
+  applySessionShellEnv,
+  SHELL_ENV_MANAGED_KEYS,
   MAX_COMMAND_LENGTH,
   DEFAULT_EXEC_YIELD_MS,
 }

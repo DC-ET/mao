@@ -1,12 +1,14 @@
 # 三级 Shell 环境变量（env）
 
-管理注入到 CLOUD Agent Shell、云端终端、容器内 shell 的环境变量。
+管理注入到 Agent Shell、终端的环境变量：云端（CLOUD 宿主机 / 容器）与桌面、终端 CLI 本机执行（LOCAL）同一口径。
 
-`mao env effective --session-id` 支持 `current`（读 `MAO_SESSION_ID`）。三层优先级：**工作区 > 用户 > 系统全局**。LOCAL 使用本机环境，不读这三层。
+`mao env effective --session-id` 支持 `current`（读 `MAO_SESSION_ID`）。三层优先级：**工作区 > 用户 > 系统全局**。LOCAL 执行端由服务端随工具帧下发同一份合并结果，因此三层变量在 LOCAL 同样生效（本机 `.zshrc` / `.bashrc` 的变量照常可用，保留键仍不可覆盖）。
 
-Agent 执行 Shell（CLOUD 宿主机、容器、桌面 LOCAL、mao-agent 本地执行端）时，每条命令前还会写入 `MAO_SESSION_WORKSPACE`：当前会话工作区的绝对路径。命令的 `workdir` 和 shell 里的 `cd` 只改变当前目录，这个变量始终指向会话工作区。会话没有工作区时 `unset`。它属于 `MAO_` 保留前缀，三层变量不能覆盖。交互终端、脚本探针和 MCP 子进程不写入这个变量。
+Agent 执行 Shell（CLOUD 宿主机、容器、桌面 LOCAL、mao-agent 本地执行端）时，每条命令前还会写入 `MAO_SESSION_WORKSPACE`：当前会话工作区的绝对路径。命令的 `workdir` 和 shell 里的 `cd` 只改变当前目录，这个变量始终指向会话工作区。会话没有工作区时 `unset`。它属于 `MAO_` 保留前缀，三层变量不能覆盖。脚本探针和 MCP 子进程不写入这个变量。
 
-桌面「设置 → 环境变量」维护用户层；右侧「任务」面板工作区区块维护工作区层（仅 CLOUD 且已有会话）。管理后台「系统设置 → 工具与终端 → Shell 环境变量」维护系统层与注入总开关。用户详情「环境变量」Tab 只读查看该用户的用户层与工作区层。
+桌面「设置 → 环境变量」维护用户层；右侧「任务」面板工作区区块维护工作区层（CLOUD、LOCAL 均可）。管理后台「系统设置 → 工具与终端 → Shell 环境变量」维护系统层与注入总开关。用户详情「环境变量」Tab 只读查看该用户的用户层与工作区层。
+
+LOCAL 注入的凭据与 CLOUD 同注入面：`MAO_TOKEN`（每条命令前现签的短效 shell JWT）、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`LARKSUITE_CLI_*`、`GIT_TOKEN_*` + `GIT_ASKPASS`（脚本落本机临时目录）、`MAO_BASE_URL`、`MAO_TASK_NAME`、`MAO_SESSION_ID`，以及上述三级变量。容器专属项（`NPM_CONFIG_PREFIX` / `PIP_TARGET` 等 POSIX 路径、虚拟 `HOME`）不注入，本机保留真实的 `HOME` / `PATH` / 原有环境。
 
 ## 口径
 

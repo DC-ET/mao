@@ -1,11 +1,26 @@
 /** 浏览器直播画质档（与 @mao/contracts 同义；本声明文件保持自包含）。 */
 type BrowserQualityLevel = 0 | 1 | 2 | 3
 
+/**
+ * 会话 shell 环境包（与 @mao/contracts SessionShellEnv 同构；本声明文件自包含）。
+ * 服务端随 tool_execute / 中继 open 下发，桌面内嵌终端经 shell_env_request 按需拉取。
+ */
+interface SessionShellEnv {
+  sessionId: number
+  workspace: string | null
+  expiresAt: number
+  env: Record<string, string>
+  unset: string[]
+  gitAskpassScript: string | null
+}
+
 interface TerminalCreateOptions {
   cwd?: string
   cols?: number
   rows?: number
   shell?: string
+  /** 会话 shell 环境包（2026-12-04）：主进程按本机规则合并进 spawn env。 */
+  shellEnv?: SessionShellEnv | null
 }
 
 /** 浏览器直播回放（V202）：与 @mao/contracts browser-replay 同构（electron.d.ts 自包含，不引入包依赖） */
@@ -431,7 +446,7 @@ interface ElectronAPI {
   openTerminal(folderPath: string): Promise<void>
   showItemInFolder(fullPath: string): Promise<void>
 
-  toolExecute(toolName: string, args: any, requestId: string, workspace: string, sessionId: string, needApproval: boolean, dangerReason?: string): Promise<any>
+  toolExecute(toolName: string, args: any, requestId: string, workspace: string, sessionId: string, needApproval: boolean, dangerReason?: string, approvalHint?: any, shellEnv?: SessionShellEnv | null): Promise<any>
   localReadFile(args: any): Promise<any>
   /** LOCAL 二进制字节读取（技术方案 §5.2）：zip / xlsx / docx / 媒体预览取数，返回 Buffer（结构化克隆为 Uint8Array）。 */
   localReadBytes(args: { path: string }): Promise<{ bytes?: Uint8Array; size?: number; error?: string }>

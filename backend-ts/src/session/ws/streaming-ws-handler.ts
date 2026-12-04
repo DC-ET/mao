@@ -252,6 +252,13 @@ export interface WsHandlerDeps {
     recordReport(sessionId: number, tools: McpToolRef[], connectionErrors?: McpConnectionError[]): void;
   };
   mcpClientManager: { closeSession(sessionId: number): void };
+  /**
+   * 会话 shell 环境包（技术方案 2026-12-04）：桌面内嵌终端在无工具调用时按需拉取一次，
+   * 使 LOCAL 终端与 CLOUD 终端同注入面。缺省时 `shell_env_request` 回空包。
+   */
+  sessionShellEnvOf?: (input: {
+    userId: number; sessionId: number; workspace: string | null | undefined; taskName?: string | null;
+  }) => Promise<unknown | null>;
   agentMapper: { selectById(id: number): Promise<Agent | null> };
   llmModelMapper: {
     selectById(id: number): Promise<LlmModel | null>;
@@ -869,6 +876,7 @@ export class StreamingWsHandler {
       case 'reorder_queue_message': await this.handleReorderQueueMessage(userId, root); break;
       case 'skill_sync_done': await this.handleSkillSyncDone(userId, root); break;
       case 'mcp_tools_report': await this.handleMcpToolsReport(userId, root); break;
+      case 'shell_env_request': await this.handleShellEnvRequest(session, userId, root); break;
       case 'tool_result': await this.handleToolResult(userId, root); break;
       case 'tool_error': await this.handleToolError(userId, root); break;
       case 'file_fetch_result': await this.handleFileFetchResult(session, userId, root); break;
@@ -3339,6 +3347,42 @@ export class StreamingWsHandler {
     } else {
       console.warn(`No pending skill sync for session=${sessionId}`);
     }
+  }
+
+  /**
+   * 会话 shell 环境包按需拉取（技术方案 2026-12-04）：桌面内嵌终端没有工具调用可搭载，
+   * 开终端前主动要一次。应答 `shell_env_result` 回给**发起连接**（requestId 配对）。
+   * 与 tool_execute 同源同口径，失败回空包让客户端退回本机环境，不阻断开终端。
+   */
+  private async handleShellEnvRequest(
+    session: WsSocket,
+    userId: number,
+    root: Record<string, unknown>,
+  ): Promise<void> {
+    const requestId = typeof root.requestId === 'string' ? root.requestId : '';
+    if (!requestId) return;
+    const sessionId = this.getLong(root, 'sessionId');
+    if (sessionId == null || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
+      this.deps.registry.send(userId, wsEvent('shell_env_result', null, { requestId, error: '会话 id 无效' }));
+      return;
+    }
+    const owned = await this.requireOwnedSession(userId, sessionId);
+    if (!owned) return;
+    let env: unknown | null = null;
+    if (this.deps.sessionShellEnvOf) {
+      try {
+        env = await this.deps.sessionShellEnvOf({
+          userId,
+          sessionId,
+          workspace: owned.workspace ?? null,
+          taskName: owned.title ?? null,
+        });
+      } catch (e) {
+        void e;
+      }
+    }
+    this.deps.registry.sendToConnection(session,
+      wsEvent('shell_env_result', sessionId, env != null ? { requestId, env } : { requestId, error: '环境包构建失败' }));
   }
 
   private async handleMcpToolsReport(userId: number, root: Record<string, unknown>): Promise<void> {

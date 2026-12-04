@@ -223,6 +223,19 @@ const pendingCallbacks = new Map<string, {
   reject?: (err: Error) => void
 }>()
 
+/**
+ * 会话 shell 环境包按需拉取的在途请求（技术方案 2026-12-04）：
+ * 桌面内嵌终端没有工具调用可搭载，`requestSessionShellEnv` 发 `shell_env_request` 并等
+ * `shell_env_result` 回帧。断线 / 登出时统一 reject，调用方降级为「无包」继续开终端。
+ */
+const pendingShellEnvRequests = new Map<string, {
+  resolve: (env: unknown | null) => void
+  reject: (err: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}>()
+/** 按需拉取超时：开终端不能因服务端慢而卡住，1.5s 内无回帧就退回本机环境。 */
+const SHELL_ENV_REQUEST_TIMEOUT_MS = 1500
+
 // 消息保存确认的回调机制：saved=false 表示服务端明确拒绝（未落库）——
 // 调用方（waitForMessageSaved）据此解锁输入框并回滚乐观消息，而不是干等超时。
 type MessageSavedCallback = (sessionId: string, messageId: string | null, saved: boolean) => void
@@ -655,6 +668,11 @@ export function useStreamWS() {
       cb.reject?.(new Error('已登出，执行已中断'))
     }
     pendingCallbacks.clear()
+    for (const pending of pendingShellEnvRequests.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error('已登出，环境包拉取已中断'))
+    }
+    pendingShellEnvRequests.clear()
     activeExecutionIds.clear()
     cancelledExecutionIds.clear()
     suppressedStreamSessions.clear()
@@ -917,6 +935,33 @@ export function useStreamWS() {
   /** 手动整理上下文（技术方案 5.4）：空闲立即执行、运行中在下个工具轮边界执行，二者都由服务端回执事件驱动 UI。 */
   async function compactNow(sessionId: string): Promise<boolean> {
     return sendReliable({ type: 'compact_now', sessionId: Number(sessionId) })
+  }
+
+  /**
+   * 按需拉取会话 shell 环境包（技术方案 2026-12-04）：桌面内嵌终端开终端前调用。
+   * 失败 / 超时 / 断线都 resolve(null)——调用方退回本机环境，绝不能因此阻塞开终端。
+   */
+  async function requestSessionShellEnv(sessionId: string): Promise<unknown | null> {
+    const id = Number(sessionId)
+    if (!Number.isInteger(id) || id <= 0) return null
+    const requestId = `shell-env-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const promise = new Promise<unknown | null>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingShellEnvRequests.delete(requestId)
+        resolve(null)
+      }, SHELL_ENV_REQUEST_TIMEOUT_MS)
+      pendingShellEnvRequests.set(requestId, { resolve, reject: () => resolve(null), timer })
+    })
+    const sent = await sendReliable({ type: 'shell_env_request', requestId, sessionId: id })
+    if (!sent) {
+      const pending = pendingShellEnvRequests.get(requestId)
+      if (pending) {
+        clearTimeout(pending.timer)
+        pendingShellEnvRequests.delete(requestId)
+      }
+      return null
+    }
+    return promise
   }
 
   async function sendAskUserQuestionsResult(sessionId: string, requestId: string, answers: any[]): Promise<boolean> {
@@ -1648,10 +1693,10 @@ export function useStreamWS() {
 
       case 'tool_execute': {
         if (!sessionId || !data) break
-        const { requestId, toolName, arguments: toolArgs, workspace, needApproval, dangerReason, approvalHint } = data
+        const { requestId, toolName, arguments: toolArgs, workspace, needApproval, dangerReason, approvalHint, env: shellEnv } = data
         if (typeof window !== 'undefined' && (window as any).electronAPI?.toolExecute) {
           ;(window as any).electronAPI
-            .toolExecute(toolName, toolArgs, requestId, workspace, Number(sessionId), !!needApproval, dangerReason || null, approvalHint || null)
+            .toolExecute(toolName, toolArgs, requestId, workspace, Number(sessionId), !!needApproval, dangerReason || null, approvalHint || null, shellEnv || null)
             .then(async (response: { requestId: string; result: string | null; error: string | null }) => {
               if (response.error) {
                 await sendReliable({
@@ -1779,6 +1824,18 @@ export function useStreamWS() {
             deviceName: typeof data.deviceName === 'string' ? data.deviceName : undefined,
           })
         }
+        break
+      }
+
+      // 会话 shell 环境包按需拉取应答（技术方案 2026-12-04）：只结算发起连接自己的 requestId
+      case 'shell_env_result': {
+        const requestId = typeof data?.requestId === 'string' ? data.requestId : ''
+        if (!requestId) break
+        const pending = pendingShellEnvRequests.get(requestId)
+        if (!pending) break
+        pendingShellEnvRequests.delete(requestId)
+        clearTimeout(pending.timer)
+        pending.resolve(data?.env ?? null)
         break
       }
 
@@ -1994,6 +2051,7 @@ export function useStreamWS() {
     retryExecution,
     compactNow,
     sendAskUserQuestionsResult,
+    requestSessionShellEnv,
     enqueueMessage,
     insertMessage,
     deleteQueueMessage,

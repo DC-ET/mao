@@ -75,6 +75,14 @@ export interface LocalTerminalRelayDeps {
   hostStatus?: TerminalHostStatusResolver;
   audit?: TerminalAuditRecorder;
   openTimeoutMs?: number;
+  /**
+   * 会话 shell 环境包（技术方案 2026-12-04）：随 `open` 帧下发，PTY 内的
+   * mao / mao-agent / lark-cli 与 CLOUD 同口径。缺省 / 失败时帧里没有 `env`
+   * 字段，主机退回本机环境。
+   */
+  shellEnvOf?: (input: {
+    userId: number; sessionId: number; workspace: string | null | undefined;
+  }) => Promise<unknown | null>;
 }
 
 interface PendingRelay {
@@ -232,8 +240,18 @@ export class LocalTerminalRelay {
       });
     });
 
+    // 会话 shell 环境包：与 tool_execute 同源（技术方案 2026-12-04），失败时不下发字段
+    let shellEnv: unknown | null = null;
+    if (this.deps.shellEnvOf) {
+      try {
+        shellEnv = await this.deps.shellEnvOf({ userId, sessionId, workspace: cwd });
+      } catch (e) {
+        harnessLog('warn', `Relay open shell env failed terminalId=${terminalId}: ${(e as Error).message}`);
+      }
+    }
     const sent = this.deps.host.sendToHost(userId, deviceId, {
       type: 'open', terminalId, sessionId, cwd, cols, rows,
+      ...(shellEnv != null ? { env: shellEnv } : {}),
     });
     if (!sent) {
       this.releasePending(terminalId);

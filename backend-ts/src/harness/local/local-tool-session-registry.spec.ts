@@ -358,4 +358,41 @@ describe('LocalToolSessionRegistry', () => {
     registry.completeToolRequest(41, pending.requestId!, '{"base64":"aGk="}');
     expect(await pending.future).toBe('{"base64":"aGk="}');
   });
+
+  it('sendToolRequestCarriesSessionShellEnv', async () => {
+    const wsRegistry = {
+      hasLocalClientConnection: vi.fn().mockReturnValue(true),
+      sendToLocalClients: vi.fn(),
+    } as unknown as StreamingWsRegistry & Record<string, ReturnType<typeof vi.fn>>;
+    const registry = new LocalToolSessionRegistry(wsRegistry, { selectById: vi.fn() } as unknown as SessionMapper);
+    registry.setTargetForSession(10, 7);
+    const build = vi.fn(async () => ({ sessionId: 10, env: { MAO_TOKEN: 'shell-jwt' }, unset: [] }));
+    registry.shellEnvBuilder = { build };
+
+    await registry.sendToolRequest(10, 'shell', '{"command":"ls"}', '/repo', false, null);
+    expect(build).toHaveBeenCalledWith({ userId: 7, sessionId: 10, workspace: '/repo' });
+    const event = wsRegistry.sendToLocalClients.mock.calls[0][1] as { data: Record<string, unknown> };
+    expect(event.data.env).toEqual({ sessionId: 10, env: { MAO_TOKEN: 'shell-jwt' }, unset: [] });
+  });
+
+  it('sendToolRequestOmitsEnvWhenBuilderMissingOrFailing', async () => {
+    const wsRegistry = {
+      hasLocalClientConnection: vi.fn().mockReturnValue(true),
+      sendToLocalClients: vi.fn(),
+    } as unknown as StreamingWsRegistry & Record<string, ReturnType<typeof vi.fn>>;
+    const registry = new LocalToolSessionRegistry(wsRegistry, { selectById: vi.fn() } as unknown as SessionMapper);
+    registry.setTargetForSession(10, 7);
+
+    // 未装配（旧装配 / 单测）：帧里没有 env 字段，执行端按本机环境降级
+    await registry.sendToolRequest(10, 'shell', '{}', '/repo', false, null);
+    const without = wsRegistry.sendToLocalClients.mock.calls[0][1] as { data: Record<string, unknown> };
+    expect('env' in without.data).toBe(false);
+
+    // 构建抛错同样只跳过，不阻断工具派发
+    registry.shellEnvBuilder = { build: vi.fn(async () => { throw new Error('db down'); }) };
+    await registry.sendToolRequest(10, 'shell', '{}', '/repo', false, null);
+    const failed = wsRegistry.sendToLocalClients.mock.calls[1][1] as { data: Record<string, unknown> };
+    expect('env' in failed.data).toBe(false);
+    expect(failed.data.toolName).toBe('shell');
+  });
 });

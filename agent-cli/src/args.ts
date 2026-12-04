@@ -566,7 +566,8 @@ LOCAL 边界（仅 --local）:
   审批链           工作区信任（含读类工具，--yolo 不豁免）→ 默认拒绝清单（--i-know-what-im-doing 可豁免）
                    → --approve-rule → 本会话「总是允许」的精确条目 → --yolo/--force → TTY 确认；
                    shell 每次 exec / write_stdin 与每个 MCP stdio 启动各过一遍
-  运行前提         shell 固定用 bash（缺失即报错）；子进程不含 MAO_TOKEN，需自行 mao login
+  运行前提         shell 固定用 bash（缺失即报错）；子进程注入服务端下发的会话凭据（MAO_TOKEN 短效 shell JWT 等），
+                   无环境包时退回本机环境，需自行 mao login
   信任存储         ~/.mao/agent-cli/config.json 的 trustedWorkspaces
 
 会话与元数据管理请使用 mao CLI（mao session list --json / mao agent list）。`;
