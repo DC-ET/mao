@@ -30,6 +30,8 @@ export interface SessionVO {
   title?: string | null;
   /** 标题关键词，固定 2 个字。空则客户端取标题前两字。 */
   titleMark?: string | null;
+  /** 会话自定义头像 URL。NULL = 默认磁贴（两字关键词）。 */
+  avatarUrl?: string | null;
   status?: string | null;
   executionMode?: string | null;
   workspace?: string | null;
@@ -294,6 +296,7 @@ export function toSessionVO(
     agentId: session.agentId,
     title: session.title,
     titleMark: session.titleMark ?? null,
+    avatarUrl: session.avatarUrl ?? null,
     status: session.status,
     executionMode: session.executionMode,
     workspace: session.workspace,

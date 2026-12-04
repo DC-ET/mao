@@ -81,6 +81,7 @@ describe('session and admin routes', () => {
       markAsRead: vi.fn(),
       markOwnedTreesRead: vi.fn(async () => [1]),
       updateTitle: vi.fn(),
+      updateAvatar: vi.fn(),
       updateSummary: vi.fn(),
       updateProjectKey: vi.fn(),
       updatePermissionLevel: vi.fn(),
@@ -448,6 +449,28 @@ describe('session and admin routes', () => {
     const off = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { memoryInjectionDisabled: false } });
     expect(off.statusCode).toBe(200);
     expect(sessionService.updateMemoryInjectionDisabled).toHaveBeenCalledWith(1, false);
+    await fastify.close();
+  });
+
+  it('PATCH /sessions/:id 更换与恢复会话头像（显式 null 才清空，非法值拒绝）', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getSession).mockResolvedValue(session() as never);
+
+    const set = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { avatarUrl: '/uploads/a.png' } });
+    expect(set.statusCode).toBe(200);
+    expect(sessionService.updateAvatar).toHaveBeenCalledWith(1, '/uploads/a.png');
+
+    // 恢复默认 = 显式 null；不传字段（undefined）不得误清
+    const clear = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { avatarUrl: null } });
+    expect(clear.statusCode).toBe(200);
+    expect(sessionService.updateAvatar).toHaveBeenLastCalledWith(1, null);
+    expect(sessionService.updateAvatar).toHaveBeenCalledTimes(2);
+
+    const tooLong = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { avatarUrl: 'x'.repeat(501) } });
+    expect(JSON.parse(tooLong.body).code).toBe(2001);
+    const empty = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { avatarUrl: '' } });
+    expect(JSON.parse(empty.body).code).toBe(2001);
+    expect(sessionService.updateAvatar).toHaveBeenCalledTimes(2);
     await fastify.close();
   });
 

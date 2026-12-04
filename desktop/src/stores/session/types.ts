@@ -62,6 +62,8 @@ export interface Session {
   title: string
   /** 标题关键词，固定 2 个字。空则头像取标题前两字。 */
   titleMark?: string | null
+  /** 会话自定义头像 URL（右键「更换头像」上传）。空 = 默认磁贴（两字关键词）。 */
+  avatarUrl?: string | null
   executionMode: 'CLOUD' | 'LOCAL'
   status: SessionStatus
   createdAt: string

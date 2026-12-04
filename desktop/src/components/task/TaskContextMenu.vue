@@ -42,6 +42,34 @@
           </svg>
           <span class="context-menu-label">编辑标题</span>
         </div>
+        <div
+          v-if="menuChangeAvatar"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuChangeAvatar?.()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.2" />
+            <circle cx="5.9" cy="6.4" r="1.1" />
+            <path d="M13.25 10.75 9.5 7 3.25 12.75" />
+          </svg>
+          <span class="context-menu-label">更换头像</span>
+        </div>
+        <div
+          v-if="hasSessionAvatar"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuResetAvatar?.()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.75" />
+            <circle cx="8" cy="6.35" r="1.8" />
+            <path d="M4.7 12.45a3.7 3.7 0 0 1 6.6 0" />
+          </svg>
+          <span class="context-menu-label">恢复默认头像</span>
+        </div>
         <div class="context-menu-divider" role="separator"></div>
         <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="menuDelete">
           <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -77,6 +105,34 @@
             <path d="M9.9 3.85 11.95 5.9" />
           </svg>
           <span class="context-menu-label">编辑标题</span>
+        </div>
+        <div
+          v-if="menuChangeAvatar"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuChangeAvatar?.()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.2" />
+            <circle cx="5.9" cy="6.4" r="1.1" />
+            <path d="M13.25 10.75 9.5 7 3.25 12.75" />
+          </svg>
+          <span class="context-menu-label">更换头像</span>
+        </div>
+        <div
+          v-if="hasSessionAvatar"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuResetAvatar?.()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.75" />
+            <circle cx="8" cy="6.35" r="1.8" />
+            <path d="M4.7 12.45a3.7 3.7 0 0 1 6.6 0" />
+          </svg>
+          <span class="context-menu-label">恢复默认头像</span>
         </div>
         <!-- 多选模式下禁用单条归档入口：与底部批量操作条互斥，防两套归档语义混用（C13/C14） -->
         <div
@@ -200,6 +256,10 @@ const props = defineProps<{
   menuResetGroupAvatar: () => void
   hasGroupAlias: (key: string) => boolean
   hasGroupAvatar: (key: string) => boolean
+  /** 会话头像动作：仅任务栏会话菜单传入（SideTaskList 等复用方不传则整组隐藏） */
+  hasSessionAvatar?: boolean
+  menuChangeAvatar?: () => void
+  menuResetAvatar?: () => void
 }>()
 
 const sessionMenuRef = ref<HTMLDivElement | null>(null)

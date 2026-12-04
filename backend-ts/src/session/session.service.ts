@@ -1785,6 +1785,12 @@ export class SessionService {
     await this.sessionRepo.updateFields(sessionId, { title });
   }
 
+  /** 更换/恢复会话头像（任务栏右键菜单）：null = 恢复默认磁贴。 */
+  async updateAvatar(sessionId: number, avatarUrl: string | null): Promise<void> {
+    await this.getSession(sessionId);
+    await this.sessionRepo.updateFields(sessionId, { avatarUrl });
+  }
+
   async updatePermissionLevel(sessionId: number, permissionLevel: string): Promise<void> {
     permissionFromString(permissionLevel);
     await this.getSession(sessionId);

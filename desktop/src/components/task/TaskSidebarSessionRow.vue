@@ -31,6 +31,7 @@
       :tone="tone"
       size="session"
       :running="status === 'running'"
+      :image-url="sessionAvatarUrl"
       :agent-mark="agentMark"
       :agent-image-url="imageUrl"
       :agent-title="agent?.name || session.agentName"
@@ -154,6 +155,8 @@ const mark = computed(() => sessionAvatarText(props.session))
 const tone = computed(() => avatarTone(props.session.title || props.session.titleMark || props.session.id))
 const agentMark = computed(() => avatarMark(agent.value?.name || props.session.agentName || ''))
 const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
+/** 会话自定义头像优先于两字关键词磁贴；智能体小徽章不受影响 */
+const sessionAvatarUrl = computed(() => resolveAvatarUrl(props.session.avatarUrl))
 const pillLabel = computed(() => sidebarStatusLabel(props.status))
 
 function onRowClick() {

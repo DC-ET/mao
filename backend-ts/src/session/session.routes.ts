@@ -123,6 +123,7 @@ interface UpdateSessionRequest {
   memoryInjectionDisabled?: boolean | null;
   modelId?: number | null;
   agentId?: number | null;
+  avatarUrl?: string | null;
 }
 
 /** targetDeviceId 校验：长度 ≤64、字符集白名单（不锁 UUID 形状，防脏值即可）；空值归 null。 */
@@ -548,6 +549,14 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     if (body.projectKey != null) await sessionService.updateProjectKey(id, body.projectKey);
     if (body.permissionLevel != null) await sessionService.updatePermissionLevel(id, body.permissionLevel);
     if (body.memoryInjectionDisabled != null) await sessionService.updateMemoryInjectionDisabled(id, body.memoryInjectionDisabled);
+    // 头像与其它分支不同：显式 null = 恢复默认磁贴，必须区分「没传」和「传 null」
+    if (body.avatarUrl !== undefined) {
+      const avatarUrl = body.avatarUrl;
+      if (avatarUrl != null && (typeof avatarUrl !== 'string' || avatarUrl.length === 0 || avatarUrl.length > 500)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'avatarUrl 非法（非空字符串，长度 ≤500）');
+      }
+      await sessionService.updateAvatar(id, avatarUrl ?? null);
+    }
     // 先切 Agent 再切模型：模型可见性按「切换后的 Agent」的默认模型放行（技术方案 2026-11-24 §6.3）。
     // 反过来会用旧 Agent 的默认模型判定，留下「隐藏模型 ≠ 当前 Agent 默认模型」的会话。
     const agentId = parseEntityId(body.agentId);

@@ -766,6 +766,14 @@ export function createSessionListModule(ctx: {
     }
   }
 
+  /** 更换/恢复会话头像（任务栏右键菜单）：null = 恢复默认磁贴 */
+  async function updateSessionAvatar(id: string, avatarUrl: string | null) {
+    const { data } = await api.patch(`/sessions/${id}`, { avatarUrl })
+    if (data) {
+      updateSession(id, { avatarUrl: data.avatarUrl ?? null })
+    }
+  }
+
   async function updateSessionModel(id: string, modelId: number) {
     const { data } = await api.patch(`/sessions/${id}`, { modelId })
     if (data) {
@@ -969,6 +977,7 @@ export function createSessionListModule(ctx: {
     applySnapshotPhase,
     getSessionPhase,
     renameSession,
+    updateSessionAvatar,
     updateSessionModel,
     updateSessionAgent,
     deleteSession,

@@ -89,6 +89,7 @@ const store = reactive({
   // 与真实 store 同口径：实体即列表投影背后的行（tree* 聚合字段经实体读取）
   getSessionEntity: vi.fn((id: string) => store.sessions.find((s: any) => String(s.id) === String(id))),
   updateSessionTreeSignals: vi.fn(),
+  updateSessionAvatar: vi.fn(async () => {}),
   isArchiving: vi.fn(() => false),
   isDeleting: vi.fn(() => false),
   // 与真实 store 同口径：删除成功后从标准投影移除（sessions computed 随之缩短）
@@ -132,9 +133,11 @@ vi.mock('../../composables/useTaskPanelPrefs', () => ({
   }),
 }))
 vi.mock('../../utils/sessionShare', () => ({ downloadSessionJsonl: vi.fn() }))
+vi.mock('../../utils/imageUpload', () => ({ uploadImages: vi.fn(async () => ['/uploads/avatar-a.png']) }))
 
 import { createApp } from 'vue'
 import TaskIndexPanel from './TaskIndexPanel.vue'
+import { uploadImages } from '../../utils/imageUpload'
 
 function mountPanel(listMode: 'standard' | 'focus' = 'standard', handlers: Record<string, () => void> = {}) {
   const host = document.createElement('div')
@@ -201,6 +204,8 @@ beforeEach(() => {
   messageBoxConfirm.mockImplementation(() => new Promise<void>(() => {}))
   routerPush.mockClear()
   onDragEndSpy.mockClear()
+  store.updateSessionAvatar.mockClear()
+  vi.mocked(uploadImages).mockClear()
 })
 
 describe('TaskIndexPanel 多选批量归档交互', () => {
@@ -915,9 +920,9 @@ describe('TaskIndexPanel 右键菜单视觉与目标行锚定', () => {
     expect(rowEl(host, '1').classList.contains('is-context-target')).toBe(false)
     const menu = document.querySelector('.task-context-menu')
     expect(menu).toBeTruthy()
-    // 分享/导出 | 编辑/归档 | 删除 -> 2 条分割线
+    // 分享/导出 | 编辑/更换头像/归档 | 删除 -> 2 条分割线；无自定义头像时不渲染「恢复默认头像」
     expect(menu!.querySelectorAll('.context-menu-divider')).toHaveLength(2)
-    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(5)
+    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(6)
 
     document.body.click()
     await tick()
@@ -974,6 +979,82 @@ describe('TaskIndexPanel 右键菜单外点首击不穿透', () => {
     rowEl(host, '1').click()
     await tick()
     expect(routerPush).toHaveBeenCalledWith('/tasks/1')
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 会话头像（右键菜单）', () => {
+  const avatarRow = (id: string, avatarUrl?: string | null) => ({ ...row(id), avatarUrl })
+
+  it('会话菜单提供「更换头像」；已设置头像才追加「恢复默认头像」，点击经 store 清空', async () => {
+    store.sessions = [row('1'), avatarRow('2', '/uploads/old.png')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+
+    // 未设置头像：只有「更换头像」，点击后菜单关闭
+    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 200 }))
+    await tick()
+    expect(menuItem('更换头像')).toBeTruthy()
+    expect(menuItem('恢复默认头像')).toBeUndefined()
+    menuItem('更换头像')!.click()
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+
+    // 已设置头像：追加「恢复默认头像」，点击恢复默认
+    rowEl(host, '2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 200 }))
+    await tick()
+    const reset = menuItem('恢复默认头像')
+    expect(reset).toBeTruthy()
+    reset!.click()
+    await tick()
+    expect(store.updateSessionAvatar).toHaveBeenCalledWith('2', null)
+    app.unmount()
+  })
+
+  it('「更换头像」上传流：png 上传并回写 store，非法类型拦截不发起上传', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+
+    const input = q(host, '.session-avatar-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+
+    // 真实时序：右键出菜单 → 点「更换头像」（菜单关闭，目标会话保留）→ 文件选择回来
+    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 200 }))
+    await tick()
+    menuItem('更换头像')!.click()
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+
+    // 非图片类型：直接拦截，不发起上传
+    const bad = new File(['x'], 'a.txt', { type: 'text/plain' })
+    Object.defineProperty(input, 'files', { value: [bad], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await tick()
+    expect(messageWarning).toHaveBeenCalledWith('请选择 jpg、png 或 webp 图片')
+    expect(uploadImages).not.toHaveBeenCalled()
+    expect(store.updateSessionAvatar).not.toHaveBeenCalled()
+
+    // png：上传成功后回写 store 并提示
+    const good = new File(['x'], 'a.png', { type: 'image/png' })
+    Object.defineProperty(input, 'files', { value: [good], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await tick()
+    expect(uploadImages).toHaveBeenCalledTimes(1)
+    expect(store.updateSessionAvatar).toHaveBeenCalledWith('1', '/uploads/avatar-a.png')
+    expect(messageSuccess).toHaveBeenCalledWith('头像已更新')
+    app.unmount()
+  })
+
+  it('已设置自定义头像的会话行：磁贴渲染为图片，未设置的仍是两字关键词', async () => {
+    store.sessions = [row('1'), avatarRow('2', '/uploads/old.png')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    expect(rowEl(host, '2').querySelector('.avatar .avatar-photo')).toBeTruthy()
+    expect(rowEl(host, '1').querySelector('.avatar .avatar-photo')).toBeNull()
     app.unmount()
   })
 })

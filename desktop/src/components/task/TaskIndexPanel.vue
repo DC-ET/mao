@@ -316,11 +316,25 @@
       :menu-delete="menuDelete"
       :menu-share="menuShare"
       :menu-export-jsonl="menuExportJsonl"
+      :menu-change-avatar="menuChangeAvatar"
+      :menu-reset-avatar="menuResetAvatar"
+      :has-session-avatar="contextSessionHasAvatar"
       :menu-rename-group="menuRenameGroup"
       :menu-reset-group="menuResetGroup"
       :menu-reset-group-avatar="menuResetGroupAvatar"
       :has-group-alias="hasGroupAlias"
       :has-group-avatar="hasGroupAvatar"
+    />
+
+    <!-- 会话头像上传入口（右键「更换头像」）：菜单关闭后由 menuChangeAvatar 触发 -->
+    <input
+      ref="sessionAvatarInput"
+      class="l2-avatar-input session-avatar-input"
+      type="file"
+      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+      tabindex="-1"
+      aria-hidden="true"
+      @change="onSessionAvatarPicked"
     />
 
     <ShareDialog v-model="shareVisible" :session-id="shareSessionId" />
@@ -637,6 +651,59 @@ function menuExportJsonl() {
   const id = contextMenu.sessionId
   closeContextMenu()
   if (id) void downloadSessionJsonl(id)
+}
+
+/** 当前右键会话是否已设置自定义头像：决定「恢复默认头像」入口显隐 */
+const contextSessionHasAvatar = computed(() => {
+  const id = contextMenu.sessionId
+  if (!id) return false
+  return !!sessionStore.getSessionEntity(id)?.avatarUrl
+})
+
+function menuChangeAvatar() {
+  const id = contextMenu.sessionId
+  closeContextMenu()
+  if (!id) return
+  sessionAvatarInput.value?.click()
+}
+
+function menuResetAvatar() {
+  const id = contextMenu.sessionId
+  closeContextMenu()
+  if (!id) return
+  void sessionStore.updateSessionAvatar(id, null)
+}
+
+/** 会话头像上传入口（右键「更换头像」弹出文件选择） */
+const sessionAvatarInput = ref<HTMLInputElement | null>(null)
+
+/** 沿用分组头像的格式/大小校验与上传链路；上传成功后经 store 回显到列表 */
+async function onSessionAvatarPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const id = contextMenu.sessionId
+  if (!file || !id) return
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+    ElMessage.warning('请选择 jpg、png 或 webp 图片')
+    return
+  }
+  if (file.size > GROUP_AVATAR_MAX_BYTES) {
+    ElMessage.warning('图片不能超过 5MB')
+    return
+  }
+  try {
+    const urls = await uploadImages([file], id)
+    const url = urls[0]
+    if (!url || !resolveAvatarUrl(url)) {
+      if (url) ElMessage.warning('头像地址无效，请重新上传')
+      return
+    }
+    await sessionStore.updateSessionAvatar(id, url)
+    ElMessage.success('头像已更新')
+  } catch {
+    ElMessage.error('头像上传失败')
+  }
 }
 
 function hasGroupAlias(key: string): boolean {
