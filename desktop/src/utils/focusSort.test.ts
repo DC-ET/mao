@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sortByFocusPriority, sessionToFocusCandidate, sideTaskToFocusCandidate, isHistoryEligible, type FocusCandidate } from './focusSort'
+import { sortByFocusPriority, sessionToFocusCandidate, sideTaskToFocusCandidate, isHistoryEligible, retainFocusUnreadOrder, type FocusCandidate } from './focusSort'
 import type { Session, SideTaskItem } from '../stores/session'
 
 function cand(partial: Partial<FocusCandidate>): FocusCandidate {
@@ -185,5 +185,17 @@ describe('isHistoryEligible（历史折叠 3 天边界）', () => {
   it('无任何时间：不折叠', () => {
     const s = baseSession('1', 'COMPLETED', { updatedAt: undefined, createdAt: undefined })
     expect(isHistoryEligible(s, 3, now)).toBe(false)
+  })
+})
+
+describe('retainFocusUnreadOrder', () => {
+  it('已读的一条留在原位置，新未读追加到末尾', () => {
+    const pinned = new Set(['b'])
+    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c'], pinned)).toEqual(['a', 'b', 'c'])
+    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c', 'd'], pinned)).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('没被钉住的已读条目从待查看里去掉', () => {
+    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c'], new Set())).toEqual(['a', 'c'])
   })
 })

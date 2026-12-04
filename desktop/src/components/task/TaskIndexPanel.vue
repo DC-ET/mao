@@ -308,7 +308,7 @@ import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
 import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
 import { sortSessionsInGroup } from '../../utils/taskGroupSort'
-import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible } from '../../utils/focusSort'
+import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible, retainFocusUnreadOrder } from '../../utils/focusSort'
 import TaskSessionGroupList from './TaskSessionGroupList.vue'
 import TaskFocusList from './TaskFocusList.vue'
 import TaskArchivedSection from './TaskArchivedSection.vue'
@@ -366,6 +366,15 @@ const l2ListEl = ref<HTMLElement | null>(null)
 // 聚焦模式状态
 const focusVisibleCount = ref(FOCUS_DEFAULT_VISIBLE)
 const focusError = ref(false)
+/** 本次聚焦里点开过的未读会话。已读后仍留在「待查看」原位置，直到刷新或离开聚焦。 */
+const pinnedFocusUnreadIds = ref(new Set<string>())
+/** 「待查看」上次的展示顺序。点开未读时用来把那一行钉在原地。 */
+const stickyUnreadIds = ref<string[]>([])
+
+function resetFocusUnreadPins() {
+  pinnedFocusUnreadIds.value = new Set()
+  stickyUnreadIds.value = []
+}
 const historyCollapsed = ref(true)
 // 已归档区状态
 const archiveCollapsed = ref(true)
@@ -493,6 +502,7 @@ function exitFocus() {
 
 async function loadFocus() {
   focusError.value = false
+  resetFocusUnreadPins()
   try {
     await sessionStore.fetchFocusSessions(true)
   } catch {
@@ -934,6 +944,9 @@ async function revealActiveSession(id: string | null) {
       }
       return
     }
+    if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
+      return
+    }
     if (plan.expandHistory) historyCollapsed.value = false
     if (plan.visibleCount > focusVisibleCount.value) focusVisibleCount.value = plan.visibleCount
     if (focusBuckets.value.done.some((s) => String(s.id) === String(id))) historyCollapsed.value = false
@@ -1101,25 +1114,63 @@ function statusOf(session: Session): SidebarStatus {
   })
 }
 
+/** 分桶用的状态：不因「当前正在看」把未读抹掉，否则一点击就离开待查看。 */
+function dataSectionStatus(session: Session): SidebarStatus {
+  const phaseClass = effectivePhaseClass(session)
+  return resolveSidebarStatus({
+    phase: session.phase,
+    pendingApproval: hasPendingApproval(session.id) || phaseClass === 'waiting',
+    pendingQuestion: hasPendingQuestion(session.id),
+    failed: phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
+    running: phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
+    unread: !!session.unread || !!session.treeUnread || hasUnreadSideTask(session.id),
+  })
+}
+
 const focusBuckets = computed(() => {
   const attention: Session[] = []
   const running: Session[] = []
   const unread: Session[] = []
   const done: Session[] = []
+  const byId = new Map<string, Session>()
+  const liveUnreadIds: string[] = []
   const seen = new Set<string>()
-  const push = (session: Session) => {
+  const consider = (session: Session) => {
     const id = String(session.id)
     if (seen.has(id)) return
     seen.add(id)
+    byId.set(id, session)
+    if (dataSectionStatus(session) === 'unread') liveUnreadIds.push(id)
+  }
+  for (const session of focusMainSessions.value) consider(session)
+  for (const session of historySessions.value) consider(session)
+
+  const placed = new Set<string>()
+  for (const id of retainFocusUnreadOrder(stickyUnreadIds.value, liveUnreadIds, pinnedFocusUnreadIds.value)) {
+    const session = byId.get(id)
+    if (!session) continue
+    const dataStatus = dataSectionStatus(session)
+    if (dataStatus === 'waiting' || dataStatus === 'question' || dataStatus === 'failed' || dataStatus === 'running') continue
+    unread.push(session)
+    placed.add(id)
+  }
+  for (const session of byId.values()) {
+    const id = String(session.id)
+    if (placed.has(id)) continue
     const status = statusOf(session)
     if (status === 'waiting' || status === 'question' || status === 'failed') attention.push(session)
     else if (status === 'running') running.push(session)
     else if (status === 'unread') unread.push(session)
     else done.push(session)
   }
-  for (const session of focusMainSessions.value) push(session)
-  for (const session of historySessions.value) push(session)
   return { attention, running, unread, done }
+})
+
+watch(focusBuckets, (buckets) => {
+  const ids = buckets.unread.map((session) => String(session.id))
+  const prev = stickyUnreadIds.value
+  if (ids.length === prev.length && ids.every((id, index) => id === prev[index])) return
+  stickyUnreadIds.value = ids
 })
 
 const standardActionableCount = computed(() => {
@@ -1178,6 +1229,15 @@ async function selectSession(session: Session) {
   if (editingSessionId.value === session.id) return
   confirmingDeleteId.value = null
   editingSessionId.value = null
+  if (props.listMode === 'focus') {
+    const id = String(session.id)
+    if (focusBuckets.value.unread.some((item) => String(item.id) === id)) {
+      stickyUnreadIds.value = focusBuckets.value.unread.map((item) => String(item.id))
+      const next = new Set(pinnedFocusUnreadIds.value)
+      next.add(id)
+      pinnedFocusUnreadIds.value = next
+    }
+  }
   if (session.unread) {
     await sessionStore.markAsRead(session.id)
   }
@@ -1293,6 +1353,7 @@ watch(sidebarRevealKey, () => {
 })
 
 async function refreshSessions() {
+  resetFocusUnreadPins()
   try {
     // 三个刷新相互独立：任一失败不应中断其余刷新，也不应让调用方出现 unhandledrejection
     const results = await Promise.allSettled([

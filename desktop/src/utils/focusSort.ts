@@ -69,6 +69,33 @@ export function sessionToFocusCandidate(s: Session): FocusCandidate {
   }
 }
 
+/**
+ * 聚焦「待查看」的展示顺序。
+ * 点开一条未读后它已不再算未读，但只要还在 pinnedIds 里就留在原位置，避免列表跳走。
+ * 新出现的未读追加到末尾。
+ */
+export function retainFocusUnreadOrder(
+  previous: readonly string[],
+  liveUnreadIds: readonly string[],
+  pinnedIds: ReadonlySet<string>,
+): string[] {
+  const live = new Set(liveUnreadIds)
+  const next: string[] = []
+  const seen = new Set<string>()
+  for (const id of previous) {
+    if (!live.has(id) && !pinnedIds.has(id)) continue
+    if (seen.has(id)) continue
+    next.push(id)
+    seen.add(id)
+  }
+  for (const id of liveUnreadIds) {
+    if (seen.has(id)) continue
+    next.push(id)
+    seen.add(id)
+  }
+  return next
+}
+
 /** 边路任务适配器：使用自身字段（updatedAt / pending 计数来自服务端 VO）。 */
 export function sideTaskToFocusCandidate(t: SideTaskItem): FocusCandidate {
   return {
