@@ -663,7 +663,8 @@
 .task-index-panel .session-title,
 .task-index-panel .group-label {
   font-size: 14px;
-  font-weight: 600;
+  /* 500：CJK 字体没有 560/600 档位时会向上取到 Semibold，视觉过重；Medium 已足够做层级 */
+  font-weight: 500;
   line-height: 19px;
   color: var(--sb-ink);
   overflow: hidden;
@@ -676,11 +677,8 @@
 .task-index-panel .session-item .row-title,
 .task-index-panel .session-item .session-title {
   font-size: 13.5px;
-  font-weight: 560;
-}
-
-.task-index-panel .session-item.is-unread .row-title {
-  font-weight: 650;
+  /* 未读也不加粗（is-unread 曾设 650）：未读靠圆点与颜色区分，字重统一 500 避免整列跳档 */
+  font-weight: 500;
 }
 
 .task-index-panel .row-time {
@@ -692,7 +690,7 @@
 }
 
 .task-index-panel .row-sub {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 17px;
   color: var(--sb-muted);
   overflow: hidden;
