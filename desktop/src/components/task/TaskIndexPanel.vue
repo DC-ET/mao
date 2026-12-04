@@ -176,15 +176,6 @@
                     :image-url="groupAvatarUrl(viewingGroup.key)"
                   />
                 </button>
-                <input
-                  ref="groupAvatarInput"
-                  class="l2-avatar-input"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-                  tabindex="-1"
-                  aria-hidden="true"
-                  @change="onGroupAvatarPicked"
-                />
                 <div class="l2-title-stack">
                   <h2 class="l2-title" :title="viewingGroup?.label || ''">{{ viewingGroup?.label || '分组' }}</h2>
                   <div class="l2-meta">{{ l2Meta }}</div>
@@ -322,8 +313,21 @@
       :menu-rename-group="menuRenameGroup"
       :menu-reset-group="menuResetGroup"
       :menu-reset-group-avatar="menuResetGroupAvatar"
+      :menu-change-group-avatar="menuChangeGroupAvatar"
       :has-group-alias="hasGroupAlias"
       :has-group-avatar="hasGroupAvatar"
+    />
+
+    <!-- 头像上传入口：工作区（第二层头像按钮 / 分组菜单「更换头像」）与会话（右键「更换头像」）共用同一校验口径。
+         目标由 pendingGroupAvatarKey 在触发时锚定，input 提升到面板级使未进入第二层的分组也能从菜单上传 -->
+    <input
+      ref="groupAvatarInput"
+      class="l2-avatar-input group-avatar-input"
+      type="file"
+      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+      tabindex="-1"
+      aria-hidden="true"
+      @change="onGroupAvatarPicked"
     />
 
     <!-- 会话头像上传入口（右键「更换头像」）：菜单关闭后由 menuChangeAvatar 触发 -->
@@ -725,8 +729,20 @@ function groupAvatarActionTitle(key: string): string {
 const groupAvatarInput = ref<HTMLInputElement | null>(null)
 const uploadingGroupAvatar = ref(false)
 const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024
+/** 本次上传的目标分组 key：第二层头像按钮与分组菜单「更换头像」两个入口在触发时锚定 */
+const pendingGroupAvatarKey = ref('')
 
 function pickGroupAvatar() {
+  pendingGroupAvatarKey.value = viewingGroupKey.value || ''
+  groupAvatarInput.value?.click()
+}
+
+/** 分组菜单「更换头像」：菜单关闭后弹文件选择，目标分组以右键时的 key 为准 */
+function menuChangeGroupAvatar() {
+  const key = groupContextMenu.key
+  closeGroupContextMenu()
+  if (!key) return
+  pendingGroupAvatarKey.value = key
   groupAvatarInput.value?.click()
 }
 
@@ -741,7 +757,7 @@ async function onGroupAvatarPicked(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  const key = viewingGroupKey.value
+  const key = pendingGroupAvatarKey.value
   if (!file || !key) return
   const allowed = /^image\/(jpeg|png|webp)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
   if (!allowed) {

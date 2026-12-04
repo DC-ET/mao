@@ -18,7 +18,7 @@ const HELP = `用法:
   mao session list --group-key <key> [--keyword] [--status] [--offset] [--limit]
   mao session get --id <id>
   mao session create --agent-id <id> --execution-mode LOCAL|CLOUD [选项...]   # 可选 --source web|embed|desktop|cli|android、--target-device-id/name
-  mao session update --id <id> [--title] [--summary] [--project-key] [--permission-level] [--model-id] [--agent-id] [--memory-injection-disabled true|false]
+  mao session update --id <id> [--title] [--summary] [--project-key] [--permission-level] [--model-id] [--agent-id] [--memory-injection-disabled true|false] [--avatar-url <路径|URL> | --clear-avatar]
   mao session delete --id <id>
   mao session mark-read --id <id>
   mao session archive --id <id>
@@ -153,6 +153,14 @@ async function handle(ctx) {
       const modelId = optionalNumber(flags, 'model-id');
       const newAgentId = optionalNumber(flags, 'agent-id');
       const memoryInjectionDisabled = optionalBoolean(flags, 'memory-injection-disabled');
+      const avatarUrl = optionalString(flags, 'avatar-url');
+      const clearAvatar = (optionalBoolean(flags, 'clear-avatar') ?? false) === true;
+      if (avatarUrl !== undefined && String(avatarUrl).trim() === '') {
+        throw createCliError('--avatar-url 不能为空：恢复默认头像请用 --clear-avatar');
+      }
+      if (avatarUrl !== undefined && clearAvatar) {
+        throw createCliError('--avatar-url 与 --clear-avatar 不能同时使用');
+      }
       if (title !== undefined) body.title = title;
       if (summary !== undefined) body.summary = summary;
       if (projectKey !== undefined) body.projectKey = projectKey;
@@ -165,6 +173,9 @@ async function handle(ctx) {
       if (modelId !== undefined) body.modelId = modelId;
       if (newAgentId !== undefined) body.agentId = newAgentId;
       if (memoryInjectionDisabled !== undefined) body.memoryInjectionDisabled = memoryInjectionDisabled;
+      // 头像与其它字段不同：显式 null 才恢复默认磁贴，不传字段保留原值
+      if (avatarUrl !== undefined) body.avatarUrl = avatarUrl;
+      if (clearAvatar) body.avatarUrl = null;
       if (Object.keys(body).length === 0) {
         throw createCliError('请至少提供一个更新字段');
       }

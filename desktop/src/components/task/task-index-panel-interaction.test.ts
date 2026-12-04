@@ -10,8 +10,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
-const { onDragEndSpy } = vi.hoisted(() => ({
+const { onDragEndSpy, setGroupAvatarSpy } = vi.hoisted(() => ({
   onDragEndSpy: vi.fn(),
+  // 分组头像回写（prefs）需要跨用例断言：用稳定句柄，useTaskPanelPrefs 工厂里转发
+  setGroupAvatarSpy: vi.fn(),
 }))
 
 vi.hoisted(() => {
@@ -129,7 +131,7 @@ vi.mock('../../composables/useTaskPanelPrefs', () => ({
     groupAvatars: ref({}),
     renameGroup: vi.fn(),
     resetGroupAlias: vi.fn(),
-    setGroupAvatar: vi.fn(),
+    setGroupAvatar: (...args: unknown[]) => setGroupAvatarSpy(...args),
   }),
 }))
 vi.mock('../../utils/sessionShare', () => ({ downloadSessionJsonl: vi.fn() }))
@@ -204,6 +206,7 @@ beforeEach(() => {
   messageBoxConfirm.mockImplementation(() => new Promise<void>(() => {}))
   routerPush.mockClear()
   onDragEndSpy.mockClear()
+  setGroupAvatarSpy.mockClear()
   store.updateSessionAvatar.mockClear()
   vi.mocked(uploadImages).mockClear()
 })
@@ -1055,6 +1058,40 @@ describe('TaskIndexPanel 会话头像（右键菜单）', () => {
     await openGroup(host)
     expect(rowEl(host, '2').querySelector('.avatar .avatar-photo')).toBeTruthy()
     expect(rowEl(host, '1').querySelector('.avatar .avatar-photo')).toBeNull()
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 分组菜单「更换头像」', () => {
+  // 回归：分组头像上传原先只在第二层头部（点大头像），第一层右键菜单没有入口
+  it('分组菜单提供「更换头像」：未进入第二层也能右键上传，回写右键时的分组 key', async () => {
+    store.sessions = [
+      row('1'),
+      { ...row('2'), executionMode: 'LOCAL', workspace: '/tmp/workspace' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    const headers = qa(host, '.pane-groups .group-header')
+    expect(headers).toHaveLength(2)
+
+    // 在第一层列表直接右键分组（未进入第二层）：菜单含「更换头像」，点击后关闭
+    headers[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
+    await tick()
+    const item = menuItem('更换头像')
+    expect(item).toBeTruthy()
+    item!.click()
+    await tick()
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+
+    // 文件选择回来：png 上传并回写右键时的分组 key（非当前 viewingGroup）
+    const input = q(host, '.group-avatar-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    const good = new File(['x'], 'a.png', { type: 'image/png' })
+    Object.defineProperty(input, 'files', { value: [good], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await tick()
+    expect(uploadImages).toHaveBeenCalledTimes(1)
+    expect(setGroupAvatarSpy).toHaveBeenCalledWith('LOCAL:/tmp/workspace', '/uploads/avatar-a.png')
     app.unmount()
   })
 })

@@ -207,6 +207,19 @@
         role="separator"
       ></div>
       <div
+        class="context-menu-item"
+        role="menuitem"
+        tabindex="-1"
+        @click="menuChangeGroupAvatar"
+      >
+        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.2" />
+          <circle cx="5.9" cy="6.4" r="1.1" />
+          <path d="M13.25 10.75 9.5 7 3.25 12.75" />
+        </svg>
+        <span class="context-menu-label">更换头像</span>
+      </div>
+      <div
         v-if="hasGroupAvatar(groupContextMenu.key)"
         class="context-menu-item"
         role="menuitem"
@@ -254,6 +267,7 @@ const props = defineProps<{
   menuRenameGroup: () => void
   menuResetGroup: () => void
   menuResetGroupAvatar: () => void
+  menuChangeGroupAvatar: () => void
   hasGroupAlias: (key: string) => boolean
   hasGroupAvatar: (key: string) => boolean
   /** 会话头像动作：仅任务栏会话菜单传入（SideTaskList 等复用方不传则整组隐藏） */
@@ -271,7 +285,8 @@ const groupPos = ref<ContextMenuPosition>({ x: 0, y: 0, originX: 'left', originY
 const showGroupAvatarDivider = computed(() => {
   const key = props.groupContextMenu.key
   if (!key) return false
-  return props.hasGroupAvatar(key) && (isGroupRenameable(key) || props.hasGroupAlias(key))
+  // 分割线隔开「重命名/重置名称」与头像区；头像区现在恒有「更换头像」，只看有没有名称类动作
+  return isGroupRenameable(key) || props.hasGroupAlias(key)
 })
 
 async function syncMenuPosition(

@@ -408,14 +408,13 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 8px 20px;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  /* 与对话页一致：完全隐藏滚动条，不用占位/常驻轨道（窄侧栏里会吃掉列表宽度） */
+  scrollbar-width: none;
 }
 
-.task-index-panel .pane-list:hover,
-.task-index-panel .panel-content:hover {
-  scrollbar-color: rgba(128, 128, 136, 0.28) transparent;
+.task-index-panel .pane-list::-webkit-scrollbar,
+.task-index-panel .panel-content::-webkit-scrollbar {
+  display: none;
 }
 
 .task-index-panel .avatar {
