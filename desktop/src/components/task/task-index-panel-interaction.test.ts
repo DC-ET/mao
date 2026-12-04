@@ -115,9 +115,6 @@ vi.mock('../../stores/session', () => ({
   ACTIVE_PHASES: new Set(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING']),
 }))
 
-vi.mock('../../composables/useTerminal', () => ({
-  useTerminal: () => ({ createTerminal: vi.fn(), isOpen: ref(false) }),
-}))
 vi.mock('../../composables/useCenterTabs', () => ({ removeSessionTabsFor: vi.fn() }))
 vi.mock('../../composables/useTaskPanelPrefs', () => ({
   useTaskPanelPrefs: () => ({
@@ -523,16 +520,16 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
 describe('TaskIndexPanel 宽度阈值', () => {
   const panel = (host: HTMLElement) => host.querySelector('.task-index-panel')!
 
-  it('≥148px 显示「任务」标题（窄窗口默认栏宽也能看到）', async () => {
+  it('≥148px 显示「工作区」标题（窄窗口默认栏宽也能看到）', async () => {
     mockPanelWidth = 148
     const { host, app } = mountPanel()
     await tick()
     expect(panel(host).classList.contains('header-condensed')).toBe(false)
-    expect(q(host, '.panel-title')!.textContent).toBe('任务')
+    expect(q(host, '.panel-title')!.textContent).toBe('工作区')
     app.unmount()
   })
 
-  it('<148px 隐藏「任务」标题（极窄栏把宽度让给图标）', async () => {
+  it('<148px 隐藏「工作区」标题（极窄栏把宽度让给图标）', async () => {
     mockPanelWidth = 147
     const { host, app } = mountPanel()
     await tick()
@@ -558,7 +555,7 @@ describe('TaskIndexPanel 宽度阈值', () => {
     mockPanelWidth = 280
     const { host, app } = mountPanel()
     await tick()
-    expect(q(host, '.panel-title')!.textContent).toBe('任务')
+    expect(q(host, '.panel-title')!.textContent).toBe('工作区')
 
     mockPanelWidth = 147
     ;(globalThis as any).__resizeCallbacks.forEach((cb: () => void) => cb())
@@ -568,7 +565,7 @@ describe('TaskIndexPanel 宽度阈值', () => {
     mockPanelWidth = 148
     ;(globalThis as any).__resizeCallbacks.forEach((cb: () => void) => cb())
     await tick()
-    expect(q(host, '.panel-title')!.textContent).toBe('任务')
+    expect(q(host, '.panel-title')!.textContent).toBe('工作区')
     app.unmount()
   })
 })

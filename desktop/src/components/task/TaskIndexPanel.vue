@@ -11,7 +11,7 @@
           <div class="pane-header" :class="{ 'is-scrolled': l1Scrolled }">
             <div class="l1-top panel-header">
               <div v-if="showHeaderTitle" class="l1-title-group">
-                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : '任务' }}</h1>
+                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : '工作区' }}</h1>
                 <span class="count-pill">{{ l1Count }}</span>
               </div>
               <div class="header-actions">
@@ -154,7 +154,6 @@
                   :mark="avatarMark(viewingGroup.label)"
                   :tone="avatarTone(viewingGroup.key)"
                   :kind="groupIconKind(viewingGroup.key, viewingGroup.sessions)"
-                  size="sm"
                 />
                 <div class="l2-title-stack">
                   <h2 class="l2-title" :title="viewingGroup?.label || ''">{{ viewingGroup?.label || '分组' }}</h2>
@@ -171,18 +170,6 @@
                   @click="viewingGroup && openGroupFolder(viewingGroup)"
                 >
                   <el-icon :size="15"><FolderOpened /></el-icon>
-                </button>
-                <button
-                  v-if="showLocalTools"
-                  class="icon-btn refresh-btn"
-                  type="button"
-                  title="在终端中打开"
-                  aria-label="在终端中打开"
-                  @click="viewingGroup && openTerminal(viewingGroup)"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
-                  </svg>
                 </button>
                 <button
                   v-if="listMode === 'standard'"
@@ -314,14 +301,11 @@ import { Refresh, Bell, BellFilled, Check, ChatLineRound, ArrowLeft, FolderOpene
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
-import { useTerminal } from '../../composables/useTerminal'
 import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
-import { isElectronClient } from '../../utils/platform'
-import { getLocalDeviceId } from '../../utils/device-info'
 import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
 import { sortSessionsInGroup } from '../../utils/taskGroupSort'
 import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible } from '../../utils/focusSort'
@@ -332,7 +316,7 @@ import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
-import { avatarMark, avatarTone, compareGroupsByRecentActivity, groupKindLabel, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
+import { avatarMark, avatarTone, compareGroupsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 
@@ -353,7 +337,6 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
-const { createTerminal, isOpen: terminalOpen, createLocalTerminal } = useTerminal()
 const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
 useRelativeTime()
 
@@ -846,7 +829,7 @@ const effectivePanelWidth = ref(280)
 const MIN_WIDTH = 120
 const MAX_WIDTH = 500
 const ACTION_BUTTONS_MIN_WIDTH = 200
-/** 头部标题阈值：≥148px 显示「任务」，拖得更窄时把宽度让给图标 */
+/** 头部标题阈值：≥148px 显示「工作区」，拖得更窄时把宽度让给图标 */
 const HEADER_TITLE_MIN_WIDTH = 148
 
 const showItemActions = computed(() => effectivePanelWidth.value >= ACTION_BUTTONS_MIN_WIDTH)
@@ -1028,7 +1011,7 @@ async function onGroupNewTask(group: { sessions: Session[] }) {
 }
 
 function openGroupFolder(group: { key: string }) {
-  // 与同组的 openTerminal 一致给出三端提示：早期静默 return，Web/安卓上点击毫无反应像坏掉
+  // Web / 安卓没有本机文件管理器：给出提示，避免点击毫无反应
   if (typeof window === 'undefined' || !window.electronAPI?.openFolder) {
     ElMessage.info('在文件浏览器中打开仅在桌面客户端可用')
     return
@@ -1036,55 +1019,6 @@ function openGroupFolder(group: { key: string }) {
   const workspace = group.key.startsWith('LOCAL:') ? group.key.substring(6) : ''
   if (!workspace) return
   window.electronAPI.openFolder(workspace)
-}
-
-function openTerminal(group: { key: string }) {
-  const workspace = group.key.startsWith('LOCAL:') ? group.key.substring(6) : ''
-  if (!workspace) return
-  void openGroupTerminal(group, workspace)
-}
-
-/**
- * 中继终端（技术方案 2026-11-18 §4.4）：不再用 electronAPI.openTerminal 的存在性当
- * 「是否桌面客户端」的探针。目标会话（活跃会话属于该分组则用它，否则取分组里
- * 最近更新的主会话并设为活跃——面板只显示当前会话的标签）：
- * - 本机是执行端（含绑定缺失）：IPC 本机终端，cwd 为分组工作区（行为与改造前一致）。
- * - 其它客户端（Web / 安卓 / 绑定在别的设备的桌面）：对该会话建中继终端，
- *   cwd 固定用服务端保存的 session.workspace。
- */
-async function openGroupTerminal(group: { key: string }, workspace: string): Promise<void> {
-  const groupSessions = groupedSessions.value.find((g) => g.key === group.key)?.sessions ?? []
-  const active = sessionStore.activeSession
-  const activeInGroup = active != null && groupSessions.some((s) => String(s.id) === String(active.id))
-  const targetSession: Session | null = activeInGroup ? active! : (groupSessions[0] ?? null)
-  if (typeof window === 'undefined' || !isElectronClient() || targetSession == null) {
-    // Web / 安卓 / 分组暂无会话：只有中继一条路（分组无会话时 Electron 也开不了）
-    if (targetSession == null) {
-      ElMessage.info('该分组暂无会话，无法打开终端')
-      return
-    }
-    if (!activeInGroup) sessionStore.setActiveSession(String(targetSession.id))
-    if (!terminalOpen.value) terminalOpen.value = true
-    createTerminal()
-    return
-  }
-  // Electron：按目标会话的绑定判定执行端（绑定缺失按执行端，与 §4.2 矩阵一致）
-  const deviceId = await getLocalDeviceId()
-  const bound = targetSession.targetDeviceId
-  const isExecutor = bound == null || bound === '' || bound === deviceId
-  if (!isExecutor) {
-    // 中继：先设活跃（面板只显示当前会话的标签），cwd 由服务端 workspace 决定
-    if (!activeInGroup) sessionStore.setActiveSession(String(targetSession.id))
-    if (!terminalOpen.value) terminalOpen.value = true
-    createTerminal()
-    return
-  }
-  // 执行端：直接开 IPC 本机终端（分组工作区为 cwd）。不走 createTerminal——
-  // 它按「当前活跃会话」分流，活跃会话不属于该分组时会开错任务（评审 P1-7）
-  if (!terminalOpen.value) {
-    terminalOpen.value = true
-  }
-  createLocalTerminal(workspace)
 }
 
 /**
@@ -1140,8 +1074,7 @@ const l2Meta = computed(() => {
   const group = viewingGroup.value
   if (!group) return ''
   const total = sessionStore.getGroupMeta(group.key)?.total || group.sessions.length
-  const kind = groupKindLabel(groupIconKind(group.key, group.sessions))
-  return `${total} 个会话 · ${kind}`
+  return `${total} 个会话`
 })
 
 const showLocalTools = computed(() =>
