@@ -607,6 +607,16 @@
   background: var(--sb-selected);
 }
 
+.task-index-panel .group-item.is-context-target,
+.task-index-panel .session-item.is-context-target {
+  box-shadow: inset 0 0 0 1.5px rgba(var(--aw-accent-rgb), 0.52);
+}
+
+.task-index-panel .group-item.is-context-target:not(.is-active-group),
+.task-index-panel .session-item.is-context-target:not(.is-selected):not(.active) {
+  background: var(--sb-hover);
+}
+
 .task-index-panel .group-item.is-active-group .row-title,
 .task-index-panel .session-item.active .row-title,
 .task-index-panel .session-item.is-selected .row-title {

@@ -33,6 +33,7 @@
           :session="session"
           :status="statusOf(session)"
           :active="String(session.id) === String(activeSessionId)"
+          :context-target="contextMenuSessionId === String(session.id)"
           :editing="editingSessionId === session.id"
           :confirming-delete="confirmingDeleteId === session.id"
           :show-actions="showItemActions"
@@ -75,6 +76,7 @@ const props = defineProps<{
   doneSessions: Session[]
   doneTotal: number
   activeSessionId: string | null
+  contextMenuSessionId?: string | null
   confirmingDeleteId: string | null
   editingSessionId: string | null
   showItemActions: boolean

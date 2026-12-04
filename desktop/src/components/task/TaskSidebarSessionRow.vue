@@ -4,6 +4,7 @@
     :class="{
       active: active,
       'is-selected': active,
+      'is-context-target': contextTarget,
       'is-unread': status === 'unread',
       'is-selecting': selecting,
       'confirming-delete': confirmingDelete,
@@ -121,6 +122,7 @@ const props = defineProps<{
   session: Session
   status: SidebarStatus
   active: boolean
+  contextTarget?: boolean
   selecting?: boolean
   selected?: boolean
   canSelect?: boolean

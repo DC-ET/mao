@@ -21,7 +21,10 @@
     >
       <div
         class="group-header group-item"
-        :class="{ 'is-active-group': isActive(group.sessions) }"
+        :class="{
+          'is-active-group': isActive(group.sessions),
+          'is-context-target': contextMenuGroupKey === group.key,
+        }"
         draggable="false"
         @dragstart="onGroupDragStart($event, index)"
         @click="onOpen(group.key)"
@@ -92,6 +95,7 @@ const props = defineProps<{
   renamingGroupKey: string | null
   renamingValue: string
   activeSessionId: string | null
+  contextMenuGroupKey?: string | null
   openGroup: (key: string) => void
   openGroupContextMenu: (e: MouseEvent, key: string) => void
   setGroupRenameInput: (key: string, el: unknown) => void

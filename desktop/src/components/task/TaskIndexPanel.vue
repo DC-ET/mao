@@ -76,6 +76,7 @@
                 :renaming-group-key="renamingGroupKey"
                 v-model:renaming-value="renamingValue"
                 :active-session-id="activeSessionId"
+                :context-menu-group-key="groupContextMenu.visible ? groupContextMenu.key : null"
                 :open-group="enterGroup"
                 :open-group-context-menu="openGroupContextMenu"
                 :set-group-rename-input="setGroupRenameInput"
@@ -101,6 +102,7 @@
                 :done-sessions="visibleDoneSessions"
                 :done-total="focusBuckets.done.length"
                 :active-session-id="activeSessionId"
+                :context-menu-session-id="contextMenu.visible && contextMenu.zone === 'standard' ? contextMenu.sessionId : null"
                 :confirming-delete-id="confirmingDeleteId"
                 :editing-session-id="editingSessionId"
                 v-model:editing-title="editingTitle"
@@ -130,6 +132,7 @@
               :archived-loading="archivedLoading"
               :archived-sessions="archivedSessions"
               :active-session-id="activeSessionId"
+              :context-menu-session-id="contextMenu.visible && contextMenu.zone === 'archived' ? contextMenu.sessionId : null"
               :confirming-delete-id="confirmingDeleteId"
               :editing-session-id="editingSessionId"
               v-model:editing-title="editingTitle"
@@ -269,6 +272,7 @@
                 :session="session"
                 :status="statusOf(session)"
                 :active="String(session.id) === String(activeSessionId)"
+                :context-target="contextMenu.visible && contextMenu.zone === 'standard' && contextMenu.sessionId === String(session.id)"
                 :selecting="selecting"
                 :selected="selectedIds.has(String(session.id))"
                 :can-select="canSelect(session)"
@@ -574,16 +578,12 @@ function toggleArchive() {
 }
 
 function openContextMenu(e: MouseEvent, session: Session, zone: 'standard' | 'archived') {
-  const menuWidth = 160
-  const menuHeight = 200
-  const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
-  const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
   // 互斥：会话菜单打开时关闭分组菜单，避免两个浮层叠加
   closeGroupContextMenu()
   contextMenu.sessionId = String(session.id)
   contextMenu.zone = zone
-  contextMenu.x = Math.max(4, x)
-  contextMenu.y = Math.max(4, y)
+  contextMenu.x = e.clientX
+  contextMenu.y = e.clientY
   contextMenu.visible = true
 }
 
@@ -715,13 +715,9 @@ function openGroupContextMenu(e: MouseEvent, key: string) {
   if (!isGroupRenameable(key) && !hasGroupAlias(key) && !hasGroupAvatar(key)) return
   // 互斥：分组菜单打开时关闭会话菜单，避免两个浮层叠加
   closeContextMenu()
-  const menuWidth = 140
-  const menuHeight = 80
-  const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
-  const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
   groupContextMenu.key = key
-  groupContextMenu.x = Math.max(4, x)
-  groupContextMenu.y = Math.max(4, y)
+  groupContextMenu.x = e.clientX
+  groupContextMenu.y = e.clientY
   groupContextMenu.visible = true
 }
 

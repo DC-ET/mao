@@ -134,19 +134,62 @@
     <Teleport to="body">
       <div
         v-if="contextMenu.visible"
+        ref="sideMenuRef"
         class="side-task-context-menu"
-        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+        role="menu"
+        aria-label="边路任务操作菜单"
+        :style="sideMenuStyle"
         @click.stop
+        @contextmenu.prevent
       >
-        <div class="context-menu-item" @click="menuShare">分享…</div>
-        <div class="context-menu-item" @click="menuExportJsonl">导出 JSONL</div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="menuShare">
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.25v7.25" />
+            <path d="M5.25 4.75 8 2l2.75 2.75" />
+            <path d="M3.25 8.5v3.75a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5V8.5" />
+          </svg>
+          <span class="context-menu-label">分享…</span>
+        </div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="menuExportJsonl">
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.25v7.5" />
+            <path d="M5.25 7.25 8 10l2.75-2.75" />
+            <path d="M3 11.25v1.25a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.5v-1.25" />
+          </svg>
+          <span class="context-menu-label">导出 JSONL</span>
+        </div>
+        <div class="context-menu-divider" role="separator"></div>
         <div
           class="context-menu-item"
           :class="{ disabled: !selectedTask || !canPromote(selectedTask) }"
+          role="menuitem"
+          :aria-disabled="!selectedTask || !canPromote(selectedTask) ? 'true' : undefined"
+          tabindex="-1"
           @click="menuPromote"
-        >升级为主会话</div>
-        <div class="context-menu-item" @click="menuEditTitle">编辑标题</div>
-        <div class="context-menu-item danger" @click="menuDelete">删除</div>
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4.5 11.5 11.5 4.5" />
+            <path d="M6.25 4.5H11.5v5.25" />
+          </svg>
+          <span class="context-menu-label">升级为主会话</span>
+        </div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="menuEditTitle">
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M11.35 2.4a1.45 1.45 0 0 1 2.05 2.05L5.7 12.15 2.75 13l.85-2.95 7.75-7.65Z" />
+            <path d="M9.9 3.85 11.95 5.9" />
+          </svg>
+          <span class="context-menu-label">编辑标题</span>
+        </div>
+        <div class="context-menu-divider" role="separator"></div>
+        <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="menuDelete">
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.75 4.5h10.5" />
+            <path d="M6 4.5V3.4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.1" />
+            <path d="M4.25 4.5l.6 8.1a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.1" />
+            <path d="M6.75 7.25v3.75M9.25 7.25v3.75" />
+          </svg>
+          <span class="context-menu-label">删除</span>
+        </div>
       </div>
     </Teleport>
     <ShareDialog v-model="shareVisible" :session-id="shareSessionId" />
@@ -162,6 +205,7 @@ import { useRelativeTime, formatRelativeTime } from '../../composables/useRelati
 import ShareDialog from './ShareDialog.vue'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
+import { computeContextMenuPosition, type ContextMenuPosition } from '../../utils/contextMenuPosition'
 import {
   DEFAULT_SIDE_TASK_PREVIEW,
   isDifferentSideTaskDataset,
@@ -207,12 +251,49 @@ const editingId = ref<number | null>(null)
 const editingTitle = ref('')
 const confirmingDeleteId = ref<number | null>(null)
 
+const sideMenuRef = ref<HTMLDivElement | null>(null)
+const sideMenuPos = ref<ContextMenuPosition>({ x: 0, y: 0, originX: 'left', originY: 'top' })
+
 const contextMenu = reactive({
   visible: false,
   x: 0,
   y: 0,
   taskId: null as number | null,
 })
+
+const sideMenuStyle = computed(() => ({
+  left: `${sideMenuPos.value.x}px`,
+  top: `${sideMenuPos.value.y}px`,
+  transformOrigin: `${sideMenuPos.value.originY} ${sideMenuPos.value.originX}`,
+}))
+
+watch(
+  () => [contextMenu.visible, contextMenu.x, contextMenu.y] as const,
+  async ([visible, anchorX, anchorY]) => {
+    if (!visible) return
+    sideMenuPos.value = computeContextMenuPosition(
+      anchorX,
+      anchorY,
+      0,
+      0,
+      window.innerWidth,
+      window.innerHeight,
+    )
+    await nextTick()
+    const el = sideMenuRef.value
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) return
+    sideMenuPos.value = computeContextMenuPosition(
+      anchorX,
+      anchorY,
+      rect.width,
+      rect.height,
+      window.innerWidth,
+      window.innerHeight,
+    )
+  },
+)
 
 const shareVisible = ref(false)
 const shareSessionId = ref('')
@@ -287,14 +368,9 @@ function handleClick(task: SideTaskItem) {
 
 function openContextMenu(e: { clientX: number; clientY: number }, task: SideTaskItem) {
   if (editingId.value === task.id || confirmingDeleteId.value === task.id) return
-  // 5 项菜单实测约 156 × 168 px（--aw-text-caption 14px / item padding 7px 10px / 容器 6px），哨兵留余量
-  const menuWidth = 160
-  const menuHeight = 200
-  const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
-  const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
   contextMenu.taskId = task.id
-  contextMenu.x = Math.max(4, x)
-  contextMenu.y = Math.max(4, y)
+  contextMenu.x = e.clientX
+  contextMenu.y = e.clientY
   contextMenu.visible = true
 }
 
@@ -773,65 +849,199 @@ defineExpose({ updateOverflowHint })
 .side-task-context-menu {
   position: fixed;
   z-index: 9999;
-  min-width: 142px;
-  padding: 6px;
-  background: #ffffff;
+  min-width: 164px;
+  max-width: 228px;
+  padding: 5px;
+  background: rgba(252, 252, 254, 0.88);
+  backdrop-filter: saturate(190%) blur(24px);
+  -webkit-backdrop-filter: saturate(190%) blur(24px);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: var(--aw-radius-sm);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  border-radius: 10px;
+  box-shadow:
+    0 12px 32px -4px rgba(0, 0, 0, 0.14),
+    0 3px 10px -2px rgba(0, 0, 0, 0.06),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.85);
+  font-family: var(--aw-font-text);
   user-select: none;
+  -webkit-app-region: no-drag;
+  animation: side-task-context-menu-in 110ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .side-task-context-menu {
+    background: var(--aw-surface, #ffffff);
+  }
+}
+
+@keyframes side-task-context-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-task-context-menu {
+    animation: none;
+  }
 }
 
 .side-task-context-menu .context-menu-item {
-  padding: 7px 10px;
-  border-radius: var(--aw-radius-xs);
-  color: var(--aw-ink, #1a1a1a);
-  font-size: var(--aw-text-caption);
-  line-height: 1.2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--aw-ink, #1d1d1f);
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1;
+  letter-spacing: 0.01em;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 80ms ease, color 80ms ease;
+}
+
+.side-task-context-menu .context-menu-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: rgba(29, 29, 31, 0.58);
+  transition: color 80ms ease, opacity 80ms ease;
+}
+
+.side-task-context-menu .context-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .side-task-context-menu .context-menu-item:hover {
-  background: var(--aw-canvas-parchment, #f5f5f5);
-  color: var(--aw-primary, #0066cc);
+  background: var(--aw-primary, #0066cc);
+  color: #ffffff;
+}
+
+.side-task-context-menu .context-menu-item:hover .context-menu-icon {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.side-task-context-menu .context-menu-item:active {
+  filter: brightness(0.92);
+}
+
+.side-task-context-menu .context-menu-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .side-task-context-menu .context-menu-item.danger {
-  color: var(--aw-danger, #d92d20);
+  color: #d92d20;
+}
+
+.side-task-context-menu .context-menu-item.danger .context-menu-icon {
+  color: #d92d20;
+  opacity: 0.86;
 }
 
 .side-task-context-menu .context-menu-item.danger:hover {
-  background: #fee2e2;
+  background: #e53935;
+  color: #ffffff;
+}
+
+.side-task-context-menu .context-menu-item.danger:hover .context-menu-icon {
+  color: #ffffff;
+  opacity: 1;
 }
 
 .side-task-context-menu .context-menu-item.disabled {
-  color: var(--aw-ink-muted-48, #8a8a8a);
-  cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.38;
+  cursor: default;
 }
 
-.side-task-context-menu .context-menu-item.disabled:hover {
+.side-task-context-menu .context-menu-item.disabled:hover,
+.side-task-context-menu .context-menu-item.disabled:active {
   background: transparent;
-  color: var(--aw-ink-muted-48, #8a8a8a);
+  color: var(--aw-ink, #1d1d1f);
+  filter: none;
+}
+
+.side-task-context-menu .context-menu-item.disabled:hover .context-menu-icon {
+  color: rgba(29, 29, 31, 0.58);
 }
 
 [data-theme="dark"] .side-task-context-menu {
-  background: #2a2a2a;
-  border-color: var(--aw-hairline, #3a3a3a);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  background: rgba(38, 38, 42, 0.88);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 14px 36px -4px rgba(0, 0, 0, 0.56),
+    0 4px 12px -2px rgba(0, 0, 0, 0.36),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-theme="dark"] .side-task-context-menu {
+    background: #26262a;
+  }
 }
 
 [data-theme="dark"] .side-task-context-menu .context-menu-item {
-  color: var(--aw-ink, #e0e0e0);
+  color: rgba(245, 245, 247, 0.92);
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-icon {
+  color: rgba(235, 235, 245, 0.56);
 }
 
 [data-theme="dark"] .side-task-context-menu .context-menu-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--aw-primary);
+  background: var(--aw-primary, #0066cc);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item:hover .context-menu-icon {
+  color: #ffffff;
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-divider {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item.danger {
+  color: #ff6961;
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item.danger .context-menu-icon {
+  color: #ff6961;
+  opacity: 0.88;
 }
 
 [data-theme="dark"] .side-task-context-menu .context-menu-item.danger:hover {
-  background: #3b1520;
-  color: #f85149;
+  background: #e53935;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item.danger:hover .context-menu-icon {
+  color: #ffffff;
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item.disabled:hover {
+  background: transparent;
+  color: rgba(245, 245, 247, 0.92);
+}
+
+[data-theme="dark"] .side-task-context-menu .context-menu-item.disabled:hover .context-menu-icon {
+  color: rgba(235, 235, 245, 0.56);
 }
 </style>

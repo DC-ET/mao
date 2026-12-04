@@ -873,3 +873,57 @@ describe('TaskIndexPanel 分组拖拽起点', () => {
     app.unmount()
   })
 })
+
+describe('TaskIndexPanel 右键菜单视觉与目标行锚定', () => {
+  it('右键工作区行打开紧凑分组菜单并锚定目标行，Esc 后清除锚定', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel()
+    await tick()
+
+    const header = q(host, '.pane-groups .group-header')!
+    expect(header.classList.contains('is-context-target')).toBe(false)
+
+    header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
+    await tick()
+
+    expect(header.classList.contains('is-context-target')).toBe(true)
+    const menu = document.querySelector('.task-context-menu.task-context-menu--group')
+    expect(menu).toBeTruthy()
+    expect(menu!.getAttribute('role')).toBe('menu')
+    const rename = menuItem('重命名')
+    expect(rename).toBeTruthy()
+    expect(rename!.querySelector('svg.context-menu-icon')).toBeTruthy()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(header.classList.contains('is-context-target')).toBe(false)
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+    app.unmount()
+  })
+
+  it('右键会话行打开带语义分组分割线的菜单并锚定目标行，点击空白后清除', async () => {
+    store.sessions = [row('1'), row('2')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+
+    const targetRow = rowEl(host, '2')
+    targetRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 200 }))
+    await tick()
+
+    expect(targetRow.classList.contains('is-context-target')).toBe(true)
+    expect(rowEl(host, '1').classList.contains('is-context-target')).toBe(false)
+    const menu = document.querySelector('.task-context-menu')
+    expect(menu).toBeTruthy()
+    // 分享/导出 | 编辑/归档 | 删除 -> 2 条分割线
+    expect(menu!.querySelectorAll('.context-menu-divider')).toHaveLength(2)
+    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(5)
+
+    document.body.click()
+    await tick()
+    expect(targetRow.classList.contains('is-context-target')).toBe(false)
+    expect(document.querySelector('.task-context-menu')).toBeNull()
+    app.unmount()
+  })
+})
+

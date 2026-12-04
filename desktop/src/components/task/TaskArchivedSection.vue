@@ -21,6 +21,7 @@
         status="idle"
         zone="archived"
         :active="String(session.id) === String(activeSessionId)"
+        :context-target="contextMenuSessionId === String(session.id)"
         :editing="editingSessionId === session.id"
         :confirming-delete="confirmingDeleteId === session.id"
         :show-actions="showItemActions"
@@ -57,6 +58,7 @@ defineProps<{
   archivedLoading: boolean
   archivedSessions: Session[]
   activeSessionId: string | null
+  contextMenuSessionId?: string | null
   confirmingDeleteId: string | null
   editingSessionId: string | null
   showItemActions: boolean
