@@ -40,6 +40,16 @@
                 >
                   <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
                 </button>
+                <button
+                  v-if="activeSessionId"
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="定位当前会话"
+                  aria-label="定位当前会话"
+                  @click="locateActiveSession"
+                >
+                  <el-icon :size="15"><Aim /></el-icon>
+                </button>
               </div>
             </div>
 
@@ -118,6 +128,9 @@
                 :status-of="statusOf"
                 :confirm-delete="confirmDelete"
                 :cancel-delete="cancelDelete"
+                :confirming-archive-id="confirmingArchiveId"
+                :confirm-archive="confirmArchive"
+                :cancel-archive="cancelArchive"
                 :is-deleting="isDeleting"
                 :confirm-edit="confirmEdit"
                 :cancel-edit="cancelEdit"
@@ -215,6 +228,16 @@
                 >
                   <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
                 </button>
+                <button
+                  v-if="activeSessionId"
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="定位当前会话"
+                  aria-label="定位当前会话"
+                  @click="locateActiveSession"
+                >
+                  <el-icon :size="15"><Aim /></el-icon>
+                </button>
               </div>
             </div>
 
@@ -268,6 +291,7 @@
                 :can-select="canSelect(session)"
                 :editing="editingSessionId === session.id"
                 :confirming-delete="confirmingDeleteId === session.id"
+                :confirming-archive="confirmingArchiveId === session.id"
                 :show-actions="showItemActions"
                 v-model:editing-title="editingTitle"
                 :toggle-select="toggleSelect"
@@ -276,6 +300,8 @@
                 :on-edit-blur="onEditBlur"
                 :confirm-delete="confirmDelete"
                 :cancel-delete="cancelDelete"
+                :confirm-archive="confirmArchive"
+                :cancel-archive="cancelArchive"
                 :is-deleting="isDeleting"
                 :confirm-edit="confirmEdit"
                 :cancel-edit="cancelEdit"
@@ -348,7 +374,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, Check, ChatLineRound, ArrowLeft, FolderOpened } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, Check, ChatLineRound, ArrowLeft, FolderOpened, Aim } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -410,6 +436,8 @@ const indexListEmpty = computed(() =>
 const archivedLoading = computed(() => sessionStore.archivedLoading)
 const activeSessionId = computed(() => sessionStore.activeSessionId)
 const confirmingDeleteId = ref<string | null>(null)
+/** 行内归档二段确认：点归档按钮先原位确认，与删除确认互斥（同排按钮只显示一对） */
+const confirmingArchiveId = ref<string | null>(null)
 const editingSessionId = ref<string | null>(null)
 const editingTitle = ref('')
 /** 标准模式第二层正在查看的分组；null 停在分组列表。 */
@@ -920,7 +948,9 @@ async function deleteSessionViaDialog(sessionId: string) {
 
 function startArchive(e: MouseEvent, session: Session) {
   e.stopPropagation()
-  void doArchive(String(session.id))
+  // 行内归档改二段确认（与删除确认同款、互斥）：先原位变确认/取消对，confirmArchive 才真正归档
+  confirmingDeleteId.value = null
+  confirmingArchiveId.value = String(session.id)
 }
 
 /** 归档：运行中 / 待审批任务弹确认提示；其余直接归档。 */
@@ -1093,6 +1123,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 watch(showItemActions, (show) => {
   if (!show) {
     confirmingDeleteId.value = null
+    confirmingArchiveId.value = null
     editingSessionId.value = null
     editingTitle.value = ''
   }
@@ -1120,6 +1151,19 @@ onUnmounted(() => {
 let revealToken = 0
 /** 用户刚离开聚焦时，不要把当前会话再推进它所在的分组。换到别的会话后恢复自动定位。 */
 let skipGroupRevealForSession: string | null = null
+
+/** 头部「定位」按钮：显式定位当前打开的会话，绕过退出聚焦后的自动定位抑制。 */
+function locateActiveSession() {
+  const id = activeSessionId.value
+  if (!id) return
+  // 边路任务在列表里没有自己的行：定位到父任务所在分组的那一行
+  const entity = sessionStore.getSessionEntity(id)
+  const targetId = entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
+    ? String(entity.parentSessionId)
+    : id
+  skipGroupRevealForSession = null
+  void revealActiveSession(targetId)
+}
 
 async function revealActiveSession(id: string | null) {
   const token = ++revealToken
@@ -1458,6 +1502,7 @@ async function markAllUnreadRead() {
 async function selectSession(session: Session) {
   if (editingSessionId.value === session.id) return
   confirmingDeleteId.value = null
+  confirmingArchiveId.value = null
   editingSessionId.value = null
   if (props.listMode === 'focus') {
     const id = String(session.id)
@@ -1479,12 +1524,25 @@ async function selectSession(session: Session) {
 
 function startDelete(e: MouseEvent, sessionId: string) {
   e.stopPropagation()
+  confirmingArchiveId.value = null
   confirmingDeleteId.value = sessionId
 }
 
 function cancelDelete(e?: MouseEvent) {
   e?.stopPropagation()
   confirmingDeleteId.value = null
+}
+
+function cancelArchive(e?: MouseEvent) {
+  e?.stopPropagation()
+  confirmingArchiveId.value = null
+}
+
+async function confirmArchive(e: MouseEvent, sessionId: string) {
+  e.stopPropagation()
+  if (confirmingArchiveId.value !== sessionId) return
+  confirmingArchiveId.value = null
+  void doArchive(sessionId)
 }
 
 async function confirmDelete(e: MouseEvent, sessionId: string) {

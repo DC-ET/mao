@@ -74,8 +74,16 @@
                 <el-icon :size="13"><Delete /></el-icon>
               </button>
             </template>
+            <template v-else-if="confirmingArchive">
+              <button class="mini-action-btn action-btn action-confirm" title="确认归档" aria-label="确认归档" :disabled="isArchiving(session.id)" @click.stop="confirmArchive?.($event, session.id)">
+                <el-icon :size="13"><Check /></el-icon>
+              </button>
+              <button class="mini-action-btn action-btn action-cancel" title="取消" aria-label="取消" @click.stop="cancelArchive?.($event)">
+                <el-icon :size="13"><Close /></el-icon>
+              </button>
+            </template>
             <template v-else>
-              <button class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" @click.stop="startArchive($event, session)">
+              <button class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" :disabled="isArchiving(session.id)" @click.stop="startArchive($event, session)">
                 <el-icon :size="13"><FolderChecked /></el-icon>
               </button>
             </template>
@@ -123,6 +131,8 @@ const props = defineProps<{
   canSelect?: boolean
   editing?: boolean
   confirmingDelete?: boolean
+  /** 行内归档二段确认：true 时归档按钮原位变为确认/取消对 */
+  confirmingArchive?: boolean
   showActions?: boolean
   groupTag?: string
   zone?: 'standard' | 'archived'
@@ -132,6 +142,8 @@ const props = defineProps<{
   onEditBlur: () => void
   confirmDelete: (e: MouseEvent, sessionId: string) => void
   cancelDelete: (e?: MouseEvent) => void
+  confirmArchive?: (e: MouseEvent, sessionId: string) => void
+  cancelArchive?: (e?: MouseEvent) => void
   isDeleting: (id: string) => boolean
   confirmEdit: (e?: MouseEvent) => void
   cancelEdit: (e?: MouseEvent) => void

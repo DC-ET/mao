@@ -10,10 +10,12 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
-const { onDragEndSpy, setGroupAvatarSpy } = vi.hoisted(() => ({
+const { onDragEndSpy, setGroupAvatarSpy, archivedSectionSpy } = vi.hoisted(() => ({
   onDragEndSpy: vi.fn(),
   // 分组头像回写（prefs）需要跨用例断言：用稳定句柄，useTaskPanelPrefs 工厂里转发
   setGroupAvatarSpy: vi.fn(),
+  // 归档区组件 mock 需记录 props：reveal 链路（archiveCollapsed 翻转等）经此断言
+  archivedSectionSpy: { latest: null as Record<string, any> | null },
 }))
 
 vi.hoisted(() => {
@@ -46,7 +48,16 @@ vi.hoisted(() => {
 
 // ---- mock 重子组件（局部 import 优先于全局注册，必须 mock 模块）----
 vi.mock('./TaskFocusList.vue', () => ({ default: { name: 'TaskFocusList', render() { return null } } }))
-vi.mock('./TaskArchivedSection.vue', () => ({ default: { name: 'TaskArchivedSection', render() { return null } } }))
+vi.mock('./TaskArchivedSection.vue', () => ({
+  default: {
+    name: 'TaskArchivedSection',
+    props: ['archiveCollapsed', 'archivedCount', 'archiveLoaded', 'archivedLoading', 'archivedSessions'],
+    setup(props: Record<string, any>) {
+      archivedSectionSpy.latest = props
+      return () => null
+    },
+  },
+}))
 vi.mock('./ShareDialog.vue', () => ({ default: { name: 'ShareDialog', render() { return null } } }))
 
 // ---- mock element-plus（消息组件；TaskContextMenu 用真实组件，不 mock）----
@@ -77,6 +88,7 @@ const store = reactive({
   loading: false,
   focusLoading: false,
   archivedLoading: false,
+  archivedLoaded: false,
   activeSessionId: null as string | null,
   sessions: [] as any[],
   focusedSessions: [] as any[],
@@ -1092,6 +1104,102 @@ describe('TaskIndexPanel 分组菜单「更换头像」', () => {
     await tick()
     expect(uploadImages).toHaveBeenCalledTimes(1)
     expect(setGroupAvatarSpy).toHaveBeenCalledWith('LOCAL:/tmp/workspace', '/uploads/avatar-a.png')
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 行内归档二段确认', () => {
+  // 回归：行内归档按钮是悬停单击，易误触直接把任务移出主列表；改原位确认（与删除确认同款）
+  it('点归档先原位确认：确认后才归档，取消退回单按钮且不归档', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+
+    // 点行内归档按钮：进入确认态，未发起归档
+    const archiveBtn = rowEl(host, '1').querySelector('.action-archive') as HTMLElement
+    expect(archiveBtn).toBeTruthy()
+    archiveBtn.click()
+    await tick()
+    expect(store.archiveSession).not.toHaveBeenCalled()
+    const confirmBtn = rowEl(host, '1').querySelector('.action-confirm') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    expect(confirmBtn.getAttribute('title')).toBe('确认归档')
+
+    // 取消：退回单按钮态，仍不归档
+    ;(rowEl(host, '1').querySelector('.action-cancel') as HTMLElement).click()
+    await tick()
+    expect(store.archiveSession).not.toHaveBeenCalled()
+    expect(rowEl(host, '1').querySelector('.action-archive')).toBeTruthy()
+
+    // 再次进入确认态并确认：发起归档
+    ;(rowEl(host, '1').querySelector('.action-archive') as HTMLElement).click()
+    await tick()
+    ;(rowEl(host, '1').querySelector('.action-confirm') as HTMLElement).click()
+    await tick()
+    expect(store.archiveSession).toHaveBeenCalledWith('1')
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 头部定位按钮', () => {
+  const locateBtn = (host: HTMLElement) =>
+    qa(host, '.header-actions button').find((b) => b.getAttribute('aria-label') === '定位当前会话')
+
+  it('未打开会话时不显示；打开后工作区列表点击即推入该会话所在分组，第二层头部同样可定位', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel()
+    await tick()
+    expect(locateBtn(host)).toBeUndefined()
+
+    store.activeSessionId = '1'
+    await tick()
+    const btn = locateBtn(host)
+    expect(btn).toBeTruthy()
+
+    // 第一层点击：推入会话所在分组的任务列表页
+    btn!.click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    // 第二层头部同样提供定位入口
+    expect(locateBtn(host)).toBeTruthy()
+    app.unmount()
+  })
+
+  it('定位已归档会话：不推入分组，展开已归档区定位到该行', async () => {
+    // 工作区完全为空时列表走「暂无任务」分支（归档区随之不渲染），需保留一条活跃会话；
+    // TaskArchivedSection 在本文件被 mock，reveal 效果经记录的 props 断言
+    const archived = { ...row('9'), status: 'ARCHIVED' }
+    store.sessions = [row('2')]
+    store.archivedSessions = [archived]
+    store.getSessionEntity.mockImplementation((id: string) =>
+      id === '9' ? archived : store.sessions.find((s: any) => String(s.id) === String(id)))
+    store.activeSessionId = '9'
+    const { host, app } = mountPanel()
+    await tick()
+    expect(archivedSectionSpy.latest?.archiveCollapsed).toBe(true)
+
+    locateBtn(host)!.click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    const props = archivedSectionSpy.latest
+    expect(props?.archiveCollapsed).toBe(false)
+    expect(props?.archiveLoaded).toBe(false)
+    expect(props?.archivedCount).toBe(1)
+    // 还原实体查找口径，避免实现残留影响后续用例
+    store.getSessionEntity.mockImplementation((id: string) =>
+      store.sessions.find((s: any) => String(s.id) === String(id)))
+    app.unmount()
+  })
+
+  it('聚焦模式点击定位：留在聚焦列表，不推入分组', async () => {
+    store.sessions = [row('1')]
+    store.activeSessionId = '1'
+    const { host, app } = mountPanel('focus')
+    await tick()
+    locateBtn(host)!.click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
     app.unmount()
   })
 })

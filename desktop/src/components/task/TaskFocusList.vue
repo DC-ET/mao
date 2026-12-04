@@ -36,6 +36,7 @@
           :context-target="contextMenuSessionId === String(session.id)"
           :editing="editingSessionId === session.id"
           :confirming-delete="confirmingDeleteId === session.id"
+          :confirming-archive="confirmingArchiveId === session.id"
           :show-actions="showItemActions"
           :group-tag="workspaceLabel(session)"
           v-model:editing-title="editingTitle"
@@ -45,6 +46,8 @@
           :on-edit-blur="onEditBlur"
           :confirm-delete="confirmDelete"
           :cancel-delete="cancelDelete"
+          :confirm-archive="confirmArchive"
+          :cancel-archive="cancelArchive"
           :is-deleting="isDeleting"
           :confirm-edit="confirmEdit"
           :cancel-edit="cancelEdit"
@@ -77,6 +80,7 @@ const props = defineProps<{
   activeSessionId: string | null
   contextMenuSessionId?: string | null
   confirmingDeleteId: string | null
+  confirmingArchiveId: string | null
   editingSessionId: string | null
   showItemActions: boolean
   loadFocus: () => void
@@ -90,6 +94,8 @@ const props = defineProps<{
   statusOf: (session: Session) => SidebarStatus
   confirmDelete: (e: MouseEvent, sessionId: string) => void
   cancelDelete: (e?: MouseEvent) => void
+  confirmArchive: (e: MouseEvent, sessionId: string) => void
+  cancelArchive: (e?: MouseEvent) => void
   isDeleting: (id: string) => boolean
   confirmEdit: (e?: MouseEvent) => void
   cancelEdit: (e?: MouseEvent) => void
