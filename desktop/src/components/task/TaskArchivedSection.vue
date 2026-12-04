@@ -1,7 +1,8 @@
 <template>
   <div class="archive-section">
     <button type="button" class="history-toggle" @click="toggleArchive">
-      <span>已归档（{{ archivedCount }}）</span>
+      <!-- 归档桶懒加载：加载完成前不渲染计数，避免把「尚未加载」显示成「（0）」 -->
+      <span>已归档<template v-if="archiveLoaded">（{{ archivedCount }}）</template></span>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path v-if="archiveCollapsed" d="m9.5 6 6 6-6 6" />
         <path v-else d="m6 9 6 6 6-6" />
@@ -55,6 +56,8 @@ defineProps<{
   archiveCollapsed: boolean
   archivedCount: number
   archivedLoading: boolean
+  /** 归档桶是否已加载过：未加载时折叠态不显示计数（懒加载前数字是假 0） */
+  archiveLoaded: boolean
   archivedSessions: Session[]
   activeSessionId: string | null
   contextMenuSessionId?: string | null

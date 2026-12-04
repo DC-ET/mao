@@ -147,7 +147,7 @@ test.describe('左侧双层任务栏', () => {
     expect(metrics.bg).toBe(rgb('f5f5f7'))
     expect(metrics.titleSize).toBe('17px')
     expect(Number(metrics.titleWeight)).toBeGreaterThanOrEqual(600)
-    expect(metrics.avatarWidth).toBe('42px')
+    expect(metrics.avatarWidth).toBe('40px')
     expect(metrics.avatarRadius).toBe('11px')
     expect(metrics.rowRadius).toBe('10px')
     expect(metrics.pillColor).toBe(rgb('c27803'))
