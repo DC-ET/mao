@@ -54,6 +54,29 @@ export function sessionSecondaryText(session: { title?: string; summary?: string
   return ''
 }
 
+function activityStamp(item: { updatedAt?: string; createdAt?: string }): number {
+  const raw = item.updatedAt || item.createdAt
+  const time = raw ? new Date(raw).getTime() : 0
+  return Number.isFinite(time) ? time : 0
+}
+
+/** 分组最近活跃时间：组内会话 updatedAt（缺省 createdAt）的最大值。 */
+export function groupRecentActivity(sessions: Array<{ updatedAt?: string; createdAt?: string }>): number {
+  let best = 0
+  for (const session of sessions) {
+    const time = activityStamp(session)
+    if (time > best) best = time
+  }
+  return best
+}
+
+/** 第一层分组：最近活跃倒序，时间相同再按分组 key 稳定排序。 */
+export function compareGroupsByRecentActivity<T extends { key: string; sessions: Array<{ updatedAt?: string; createdAt?: string }> }>(a: T, b: T): number {
+  const diff = groupRecentActivity(b.sessions) - groupRecentActivity(a.sessions)
+  if (diff !== 0) return diff
+  return a.key.localeCompare(b.key)
+}
+
 export function latestByTime<T extends { updatedAt?: string; createdAt?: string }>(items: T[]): T | undefined {
   let best: T | undefined
   let bestTime = -1

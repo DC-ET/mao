@@ -781,8 +781,7 @@ describe('TaskIndexPanel 分组拖拽起点', () => {
       expect(group.getAttribute('draggable')).not.toBe('true')
     }
     for (const header of headers) {
-      expect(header.getAttribute('draggable')).toBe('true')
-      expect(header.querySelector('.group-label')!.closest('[draggable="true"]')).toBe(header)
+      expect(header.getAttribute('draggable')).not.toBe('true')
     }
 
     await openGroup(host)

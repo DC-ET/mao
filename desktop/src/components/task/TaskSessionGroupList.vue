@@ -22,7 +22,7 @@
       <div
         class="group-header group-item"
         :class="{ 'is-active-group': isActive(group.sessions) }"
-        draggable="true"
+        draggable="false"
         @dragstart="onGroupDragStart($event, index)"
         @click="onOpen(group.key)"
         @contextmenu.prevent="openGroupContextMenu($event, group.key)"

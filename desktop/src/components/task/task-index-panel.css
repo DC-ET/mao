@@ -404,6 +404,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 8px 20px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -605,7 +606,7 @@
 }
 
 .task-index-panel .row-top {
-  align-items: baseline;
+  align-items: center;
 }
 
 .task-index-panel .row-title,
@@ -741,11 +742,18 @@
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-shrink: 0;
+  min-width: 46px;
+  height: 22px;
 }
 
 .task-index-panel .row-quick-actions,
 .task-index-panel .session-item-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 22px;
   display: none;
   align-items: center;
   gap: 2px;
@@ -754,7 +762,7 @@
 .task-index-panel .session-item:not(.is-selecting):hover .row-time,
 .task-index-panel .session-item.confirming-delete .row-time,
 .task-index-panel .session-item.editing .row-time {
-  display: none;
+  visibility: hidden;
 }
 
 .task-index-panel .session-item:not(.is-selecting):hover .row-quick-actions,

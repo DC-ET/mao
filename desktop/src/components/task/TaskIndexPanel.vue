@@ -276,23 +276,6 @@
                 :is-archiving="isArchiving"
                 :select-session="selectSession"
               />
-              <button
-                v-if="canExpandGroup(viewingGroup)"
-                type="button"
-                class="group-toggle"
-                :disabled="isGroupLoadingMore(viewingGroup.key)"
-                @click="!isGroupLoadingMore(viewingGroup.key) && showMore(viewingGroup.key)"
-              >
-                {{ isGroupLoadingMore(viewingGroup.key) ? '加载中…' : '展开更多' }}
-              </button>
-              <button
-                v-else-if="getVisibleCount(viewingGroup.key) > DEFAULT_VISIBLE"
-                type="button"
-                class="group-toggle"
-                @click="showLess(viewingGroup.key)"
-              >
-                收起
-              </button>
             </template>
           </div>
         </section>
@@ -336,7 +319,7 @@ import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
-import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isEmbedGroupKey, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel, SIGNAL_GROUP_KEY } from '../../utils/cloud-project'
+import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
 import { isElectronClient } from '../../utils/platform'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
@@ -349,7 +332,7 @@ import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
-import { avatarMark, avatarTone, groupKindLabel, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
+import { avatarMark, avatarTone, compareGroupsByRecentActivity, groupKindLabel, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 
@@ -371,11 +354,9 @@ const emit = defineEmits<{
 const router = useRouter()
 const sessionStore = useSessionStore()
 const { createTerminal, isOpen: terminalOpen, createLocalTerminal } = useTerminal()
-const { sortGroups, onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
+const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
 useRelativeTime()
 
-const DEFAULT_VISIBLE = 5
-const EXPAND_STEP = 20
 const FOCUS_DEFAULT_VISIBLE = 20
 const HISTORY_DAYS = 3
 const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
@@ -393,7 +374,6 @@ const activeSessionId = computed(() => sessionStore.activeSessionId)
 const confirmingDeleteId = ref<string | null>(null)
 const editingSessionId = ref<string | null>(null)
 const editingTitle = ref('')
-const expandedCounts = ref<Map<string, number>>(new Map())
 /** 标准模式第二层正在查看的分组；null 停在分组列表。 */
 const viewingGroupKey = ref<string | null>(null)
 const l1Scrolled = ref(false)
@@ -979,7 +959,7 @@ async function revealActiveSession(id: string | null) {
       id,
       groupedSessions.value.map((g) => ({ key: g.key, sessionIds: g.sessions.map((s) => String(s.id)) })),
       isGroupCollapsed,
-      getVisibleCount,
+      (key) => groupedSessions.value.find((group) => group.key === key)?.sessions.length ?? 0,
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
@@ -989,10 +969,6 @@ async function revealActiveSession(id: string | null) {
       return
     }
     viewingGroupKey.value = plan.groupKey
-    if (plan.visibleCount > getVisibleCount(plan.groupKey)) {
-      expandedCounts.value.set(plan.groupKey, plan.visibleCount)
-      expandedCounts.value = new Map(expandedCounts.value)
-    }
   }
 
   await nextTick()
@@ -1144,19 +1120,6 @@ const groupedSessions = computed(() => {
 
   const entries = Array.from(groups.entries())
 
-  entries.sort(([a], [b]) => {
-    if (a === 'CLOUD:临时工作区') return -1
-    if (b === 'CLOUD:临时工作区') return 1
-    if (isEmbedGroupKey(a) !== isEmbedGroupKey(b)) return isEmbedGroupKey(a) ? -1 : 1
-    if (a.startsWith('CLOUD:') && !b.startsWith('CLOUD:')) return -1
-    if (!a.startsWith('CLOUD:') && b.startsWith('CLOUD:')) return 1
-    // 信号哨兵分组排最后：与后端 SessionGroupKey.compareKeys 同规则（CLOUD/非 CLOUD 之后、
-    // 字典序之前），两端漂移会让用户看到的组顺序和后端分页顺序不一致
-    if (a === SIGNAL_GROUP_KEY) return b === SIGNAL_GROUP_KEY ? 0 : 1
-    if (b === SIGNAL_GROUP_KEY) return -1
-    return a.localeCompare(b)
-  })
-
   const result = entries.map(([key, sessions]) => ({
     key,
     label: resolveGroupLabel(key, groupAliases.value, sessions[0]),
@@ -1164,18 +1127,14 @@ const groupedSessions = computed(() => {
     sessions: sortSessionsInGroup(sessions, treeActiveIds)
   }))
 
-  // 应用自定义排序
-  return sortGroups(result)
+  result.sort(compareGroupsByRecentActivity)
+  return result
 })
 
 const viewingGroup = computed(() => groupedSessions.value.find((group) => group.key === viewingGroupKey.value) ?? null)
 const isDetail = computed(() => props.listMode !== 'focus' && viewingGroup.value != null)
 
-const visibleGroupSessions = computed(() => {
-  const group = viewingGroup.value
-  if (!group) return []
-  return group.sessions.slice(0, getVisibleCount(group.key))
-})
+const visibleGroupSessions = computed(() => viewingGroup.value?.sessions ?? [])
 
 const l2Meta = computed(() => {
   const group = viewingGroup.value
@@ -1382,10 +1341,6 @@ function onEditKeydown(e: KeyboardEvent) {
   }
 }
 
-function getVisibleCount(key: string): number {
-  return expandedCounts.value.get(key) ?? DEFAULT_VISIBLE
-}
-
 /** 当前会话是否已出现在对应列表里。列表晚于路由到位时（深链补进行）会再定位一次。 */
 function sidebarRevealKey(): string {
   const id = activeSessionId.value
@@ -1404,37 +1359,7 @@ watch(sidebarRevealKey, () => {
   void revealActiveSession(activeSessionId.value)
 })
 
-function canExpandGroup(group: { key: string; sessions: Session[] }): boolean {
-  const visible = getVisibleCount(group.key)
-  if (group.sessions.length > visible) return true
-  return !!sessionStore.getGroupMeta(group.key)?.hasMore
-}
-
-function isGroupLoadingMore(key: string): boolean {
-  return sessionStore.isGroupLoadingMore(key)
-}
-
-async function showMore(key: string) {
-  const groupSessions = sessionStore.sessions.filter(s => cloudGroupKey(s) === key)
-  const visible = getVisibleCount(key)
-  const meta = sessionStore.getGroupMeta(key)
-
-  if (groupSessions.length <= visible && meta?.hasMore) {
-    await sessionStore.loadMoreInGroup(key, EXPAND_STEP)
-  }
-
-  const loaded = sessionStore.sessions.filter(s => cloudGroupKey(s) === key).length
-  expandedCounts.value.set(key, Math.min(loaded, visible + EXPAND_STEP))
-  expandedCounts.value = new Map(expandedCounts.value)
-}
-
-function showLess(key: string) {
-  expandedCounts.value.set(key, DEFAULT_VISIBLE)
-  expandedCounts.value = new Map(expandedCounts.value)
-}
-
 async function refreshSessions() {
-  expandedCounts.value = new Map()
   try {
     // 三个刷新相互独立：任一失败不应中断其余刷新，也不应让调用方出现 unhandledrejection
     const results = await Promise.allSettled([
@@ -1455,8 +1380,37 @@ function onL1Scroll(e: Event) {
 }
 
 function onL2Scroll(e: Event) {
-  l2Scrolled.value = (e.target as HTMLElement).scrollTop > 4
+  const el = e.target as HTMLElement
+  l2Scrolled.value = el.scrollTop > 4
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
+    void fillVisibleGroup()
+  }
 }
+
+/** 第二层接近底部，或首屏装不满时，继续拉取该分组的下一页。 */
+async function fillVisibleGroup() {
+  const el = l2ListEl.value
+  const group = viewingGroup.value
+  if (!el || !group || props.collapsed || el.clientHeight <= 0) return
+  const meta = sessionStore.getGroupMeta(group.key)
+  if (!meta?.hasMore || sessionStore.isGroupLoadingMore(group.key)) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) return
+  try {
+    await sessionStore.loadMoreInGroup(group.key)
+  } catch {
+    // 失败不在这里重试，避免空列表把请求打成循环；下次滚动再试
+  }
+}
+
+watch(
+  () => {
+    const group = viewingGroup.value
+    if (!group) return ''
+    const meta = sessionStore.getGroupMeta(group.key)
+    return `${group.key}:${group.sessions.length}:${meta?.hasMore ?? false}:${meta?.loadedCount ?? 0}`
+  },
+  () => { void nextTick(() => { void fillVisibleGroup() }) },
+)
 
 function enterGroup(key: string) {
   if (selecting.value) exitSelectMode()

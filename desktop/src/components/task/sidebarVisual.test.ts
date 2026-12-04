@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avatarMark,
   avatarTone,
+  compareGroupsByRecentActivity,
   formatSidebarTime,
   groupKindLabel,
   resolveSidebarStatus,
@@ -11,6 +12,19 @@ import {
 } from './sidebarVisual'
 
 describe('sidebarVisual', () => {
+  it('分组按最近活跃时间倒序，时间相同按 key 稳定', () => {
+    const older = { key: 'CLOUD:/b', sessions: [{ updatedAt: '2026-12-01T00:00:00' }] }
+    const newer = { key: 'CLOUD:/a', sessions: [{ updatedAt: '2026-12-04T10:00:00' }] }
+    const tied = { key: 'CLOUD:/c', sessions: [{ updatedAt: '2026-12-04T10:00:00' }] }
+    expect(compareGroupsByRecentActivity(older, newer)).toBeGreaterThan(0)
+    expect(compareGroupsByRecentActivity(newer, older)).toBeLessThan(0)
+    expect(compareGroupsByRecentActivity(newer, tied)).toBeLessThan(0)
+    expect(compareGroupsByRecentActivity(
+      { key: 'A', sessions: [{ createdAt: '2026-12-04T10:00:00' }] },
+      { key: 'B', sessions: [{ createdAt: '2026-12-01T00:00:00' }] },
+    )).toBeLessThan(0)
+  })
+
   it('头像字：中文首字、短拉丁前缀、长英文首字母', () => {
     expect(avatarMark('梁子')).toBe('梁')
     expect(avatarMark('ET快跑')).toBe('ET')
