@@ -215,8 +215,10 @@ describe('getToolInputPreview 子代理与定时任务/微信补全（0.0.468）
     expect(getToolInputPreview('subagent_followup', { child_session_id: 9, task: '继续分析日志', agent_type: 'explore' })).toBe('explore: 继续分析日志')
   })
 
-  it('list_scheduled_tasks / wait_subagents 不加 case，走通用回落', () => {
+  it('list_scheduled_tasks 展示 include_finished（默认不展示），wait_subagents 走通用回落', () => {
     expect(getToolInputPreview('list_scheduled_tasks', {})).toBe('')
+    expect(getToolInputPreview('list_scheduled_tasks', { include_finished: false })).toBe('')
+    expect(getToolInputPreview('list_scheduled_tasks', { include_finished: true })).toBe('含已完结')
     expect(getToolInputPreview('wait_subagents', { timeout_seconds: 60 })).toBe('')
   })
 })

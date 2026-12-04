@@ -633,8 +633,11 @@ function summarizeListScheduledTasks(result: string | null | undefined): string 
   const failure = failureSuffix(node);
   if (failure) return `查询定时任务${failure}`;
   if (has(node, 'message')) return String(node.message);
-  if (has(node, 'total')) return `定时任务列表 (${Number(node.total)} 个)`;
-  if (Array.isArray(node.tasks)) return `定时任务列表 (${node.tasks.length} 个)`;
+  // 默认已滤掉已完结任务：把省略条数带进摘要，避免「怎么少了几个」的错觉
+  const hidden = has(node, 'finished_hidden') ? Number(node.finished_hidden) : 0;
+  const suffix = hidden > 0 ? `，另 ${hidden} 个已完结` : '';
+  if (has(node, 'total')) return `定时任务列表 (${Number(node.total)} 个${suffix})`;
+  if (Array.isArray(node.tasks)) return `定时任务列表 (${node.tasks.length} 个${suffix})`;
   return '查询定时任务';
 }
 

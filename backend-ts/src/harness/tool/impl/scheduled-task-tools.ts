@@ -1,5 +1,5 @@
 import { BaseTool } from '../tool.js';
-import { asIntStrict, asText, errorJson, parseObject, toJson } from '../json.js';
+import { asBool, asIntStrict, asText, errorJson, parseObject, toJson } from '../json.js';
 import type { SessionService } from '../../deps.js';
 import { harnessLog } from '../../log.js';
 import type { ScheduledTask, ScheduledTaskService } from '../../../schedule/scheduled-task.service.js';
@@ -133,15 +133,31 @@ export class ListScheduledTasksTool extends BaseTool {
     private readonly getSignalWatcherService?: SignalWatcherServiceRef,
   ) { super(); }
   getName(): string { return 'list_scheduled_tasks'; }
-  getDescription(): string { return '列出当前用户的定时任务；同时返回本人信号哨兵概要（最多 20 条、字段截断），便于判断高频检测类需求是否已由哨兵承接。'; }
-  getInputSchema(): Record<string, unknown> { return { type: 'object', properties: {} }; }
+  getDescription(): string { return '列出当前用户的定时任务，默认不含已完结（finished=1）任务，需要查看历史完结任务时传 include_finished=true；同时返回本人信号哨兵概要（最多 20 条、字段截断），便于判断高频检测类需求是否已由哨兵承接。'; }
+  getInputSchema(): Record<string, unknown> {
+    return {
+      type: 'object',
+      properties: {
+        include_finished: { type: 'boolean', description: '是否包含已完结任务（一次性任务执行完、或不再触发的历史任务），默认 false。仅在需要复查历史/清理旧任务时传 true。' },
+      },
+    };
+  }
   getOutputSchema(): Record<string, unknown> { return { type: 'object' }; }
 
-  protected async executeWithUser(_argumentsJson: string, _sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
+  protected async executeWithUser(argumentsJson: string, _sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
     try {
       if (userId == null) return errorJson('无法获取当前用户信息');
-      const tasks = await this.scheduledTaskService.listByUser(userId);
+      const args = parseObject(argumentsJson) ?? {};
+      const includeFinished = asBool(args.include_finished, false);
+      const all = await this.scheduledTaskService.listByUser(userId);
+      // 已完结任务不再触发，长期累积会挤占上下文；默认滤掉，模型需要时显式 include_finished=true。
+      const tasks = includeFinished ? all : all.filter((task) => Number(task.finished) !== 1);
       const payload: Record<string, unknown> = { tasks, total: tasks.length };
+      if (!includeFinished) {
+        const hidden = all.length - tasks.length;
+        payload.finished_hidden = hidden;
+        if (hidden > 0) payload.finished_hidden_hint = '已省略已完结任务；如需查看请传 include_finished=true。';
+      }
       const watchers = await this.listSignalWatcherSummary(userId);
       if (watchers == null) {
         // 服务未装配（如裁剪装配 / 单测）：不输出该字段，也不让任务列表失败

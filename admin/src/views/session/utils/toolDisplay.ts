@@ -146,6 +146,9 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
     case 'page_screenshot':
       // 后端 PageScreenshotTool 入参 maskSensitive/reason：展示给用户看的是 reason
       return typeof input.reason === 'string' ? input.reason : ''
+    case 'list_scheduled_tasks':
+      // 后端默认只列未完结任务；只有显式看历史时才展示这一入参（与 desktop 同口径）
+      return input.include_finished === true ? '含已完结' : ''
     case 'page_actions': {
       const actions = Array.isArray(input.actions) ? input.actions : []
       return `${actions.length} 个动作`
