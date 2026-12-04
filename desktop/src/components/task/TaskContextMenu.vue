@@ -164,7 +164,7 @@
       </template>
     </div>
 
-    <!-- 分组头右键菜单（仅可改名分组显示重命名，存在别名时显示重置） -->
+    <!-- 分组头右键菜单（折叠区 zone 首项为「折叠工作区」，折叠页 zone 首项为「移出折叠区」） -->
     <div
       v-if="groupContextMenu.visible"
       ref="groupMenuRef"
@@ -175,6 +175,35 @@
       @click.stop
       @contextmenu.prevent
     >
+      <div
+        v-if="groupContextMenu.zone === 'standard'"
+        class="context-menu-item"
+        role="menuitem"
+        tabindex="-1"
+        @click="menuFoldGroup"
+      >
+        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3 9.5v2.75A1.25 1.25 0 0 0 4.25 13.5h7.5A1.25 1.25 0 0 0 13 12.25V9.5" />
+          <path d="M8 2.75v6" />
+          <path d="m5.5 6.25 2.5 2.5 2.5-2.5" />
+        </svg>
+        <span class="context-menu-label">折叠工作区</span>
+      </div>
+      <div
+        v-else
+        class="context-menu-item"
+        role="menuitem"
+        tabindex="-1"
+        @click="menuUnfoldGroup"
+      >
+        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3 9.5v2.75A1.25 1.25 0 0 0 4.25 13.5h7.5A1.25 1.25 0 0 0 13 12.25V9.5" />
+          <path d="M8 8.75V3" />
+          <path d="M5.5 5.5 8 3l2.5 2.5" />
+        </svg>
+        <span class="context-menu-label">移出折叠区</span>
+      </div>
+      <div class="context-menu-divider" role="separator"></div>
       <div
         v-if="isGroupRenameable(groupContextMenu.key)"
         class="context-menu-item"
@@ -255,6 +284,8 @@ const props = defineProps<{
     x: number
     y: number
     key: string
+    /** 分组菜单来源：standard 首项「折叠工作区」，folded（折叠页）首项「移出折叠区」 */
+    zone: 'standard' | 'folded'
   }
   /** 多选选择模式：单条「归档」入口禁用，避免与批量操作条混用 */
   selectMode?: boolean
@@ -268,6 +299,8 @@ const props = defineProps<{
   menuResetGroup: () => void
   menuResetGroupAvatar: () => void
   menuChangeGroupAvatar: () => void
+  menuFoldGroup: () => void
+  menuUnfoldGroup: () => void
   hasGroupAlias: (key: string) => boolean
   hasGroupAvatar: (key: string) => boolean
   /** 会话头像动作：仅任务栏会话菜单传入（SideTaskList 等复用方不传则整组隐藏） */

@@ -176,8 +176,8 @@ const executionMode = ref('CLOUD')
 const initialLoading = ref(true)
 const NEW_TASK_QUERY = 'newTask'
 
-/** 任务面板列表模式（标准分组 / 聚焦平铺）：TaskView 单一事实源，每次挂载默认标准。 */
-const listMode = ref<'standard' | 'focus'>('standard')
+/** 任务面板列表模式（标准分组 / 聚焦平铺 / 折叠区）：TaskView 单一事实源，每次挂载默认标准。 */
+const listMode = ref<'standard' | 'focus' | 'folded'>('standard')
 
 // Task state
 const currentPhase = ref<TaskPhase>('IDLE')

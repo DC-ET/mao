@@ -38,6 +38,7 @@ export function groupKindLabel(kind: GroupIconKind): string {
     case 'weixin': return '微信渠道'
     case 'signal': return '信号哨兵'
     case 'embed': return '嵌入渠道'
+    case 'fold': return '折叠区'
   }
 }
 

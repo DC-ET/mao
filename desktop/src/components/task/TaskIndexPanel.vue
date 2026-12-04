@@ -11,7 +11,7 @@
           <div class="pane-header" :class="{ 'is-scrolled': l1Scrolled }">
             <div class="l1-top panel-header">
               <div v-if="showHeaderTitle" class="l1-title-group">
-                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : '工作区' }}</h1>
+                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : listMode === 'folded' ? '折叠区' : '工作区' }}</h1>
                 <span class="count-pill">{{ l1Count }}</span>
               </div>
               <div class="header-actions">
@@ -53,7 +53,7 @@
               </div>
             </div>
 
-            <div class="cta-wrap" :class="{ 'cta-wrap--l2': listMode === 'focus' }">
+            <div class="cta-wrap" :class="{ 'cta-wrap--l2': listMode !== 'standard' }">
               <button
                 v-if="listMode === 'focus'"
                 class="back-pill-btn"
@@ -65,7 +65,18 @@
                 <el-icon :size="15"><ArrowLeft /></el-icon>
                 <span class="back-pill-label">返回</span>
               </button>
-              <button class="new-session-btn new-chat-btn" type="button" @click="$emit('newTask')">
+              <button
+                v-if="listMode === 'folded'"
+                class="back-pill-btn"
+                type="button"
+                title="返回工作区"
+                aria-label="返回工作区"
+                @click="leaveFolded"
+              >
+                <el-icon :size="15"><ArrowLeft /></el-icon>
+                <span class="back-pill-label">返回</span>
+              </button>
+              <button v-if="listMode !== 'folded'" class="new-session-btn new-chat-btn" type="button" @click="$emit('newTask')">
                 <el-icon :size="14"><ChatLineRound /></el-icon>
                 <span class="new-session-label">新会话</span>
               </button>
@@ -77,10 +88,11 @@
               <span class="index-error-text">任务列表加载失败</span>
               <button type="button" class="index-error-retry" @click="emit('retry')">重试</button>
             </div>
-            <template v-if="listMode === 'standard'">
+            <template v-if="listMode !== 'focus'">
               <TaskSessionGroupList
                 :loading="loading"
-                :grouped-sessions="groupedSessions"
+                :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
+                :fold-entry="listMode === 'folded' ? null : standardVisible.foldEntry"
                 :drag-over-index="dragOverIndex"
                 :drag-index="dragIndex"
                 :renaming-group-key="renamingGroupKey"
@@ -95,11 +107,8 @@
                 :group-alias-tooltip="groupAliasTooltip"
                 :group-avatar-url="groupAvatarUrl"
                 :status-of="statusOf"
-                :on-group-drag-start="onGroupDragStart"
-                :on-group-drag-over="onGroupDragOver"
-                :on-group-drag-leave="onGroupDragLeave"
-                :on-group-drop="onGroupDrop"
-                :on-group-drag-end="onGroupDragEnd"
+                v-bind="listMode === 'folded' ? foldedNoopDragBindings : groupDragBindings"
+                @open-fold="enterFolded"
               />
             </template>
             <template v-else>
@@ -139,6 +148,7 @@
               />
             </template>
             <TaskArchivedSection
+              v-if="listMode !== 'folded'"
               :archive-collapsed="archiveCollapsed"
               :archived-count="archivedCount"
               :archive-loaded="archivedLoaded"
@@ -207,7 +217,7 @@
                   <el-icon :size="15"><FolderOpened /></el-icon>
                 </button>
                 <button
-                  v-if="listMode === 'standard'"
+                  v-if="listMode !== 'focus'"
                   class="icon-btn refresh-btn select-toggle-btn"
                   :class="{ active: selecting }"
                   type="button"
@@ -341,6 +351,8 @@
       :menu-reset-group="menuResetGroup"
       :menu-reset-group-avatar="menuResetGroupAvatar"
       :menu-change-group-avatar="menuChangeGroupAvatar"
+      :menu-fold-group="menuFoldGroup"
+      :menu-unfold-group="menuUnfoldGroup"
       :has-group-alias="hasGroupAlias"
       :has-group-avatar="hasGroupAvatar"
     />
@@ -384,6 +396,7 @@ import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
 import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
+import { composeStandardGroups } from '../../utils/taskSidebarFold'
 import { sortSessionsInGroup } from '../../utils/taskGroupSort'
 import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible, retainFocusUnreadOrder } from '../../utils/focusSort'
 import TaskSessionGroupList from './TaskSessionGroupList.vue'
@@ -401,7 +414,7 @@ import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismis
 
 const props = defineProps<{
   collapsed: boolean
-  listMode?: 'standard' | 'focus'
+  listMode?: 'standard' | 'focus' | 'folded'
   /** 任务索引初始加载失败（TaskView 传入）：列表区顶部渲染错误条（静默失败可见化） */
   loadError?: boolean
 }>()
@@ -410,13 +423,13 @@ const emit = defineEmits<{
   toggle: []
   newTask: []
   retry: []
-  'update:listMode': [mode: 'standard' | 'focus']
+  'update:listMode': [mode: 'standard' | 'focus' | 'folded']
   newTaskFromGroup: [payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number }]
 }>()
 
 const router = useRouter()
 const sessionStore = useSessionStore()
-const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, groupAvatars, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
+const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
 const FOCUS_DEFAULT_VISIBLE = 20
@@ -540,6 +553,8 @@ const groupContextMenu = reactive({
   x: 0,
   y: 0,
   key: '',
+  /** 菜单来源列表：standard 标准列表（首项折叠工作区）/ folded 折叠页（首项移出折叠区） */
+  zone: 'standard' as 'standard' | 'folded',
 })
 
 // 分组行内重命名状态（与既有会话重命名交互一致：Enter 提交 / Esc 取消 / 失焦提交 / 空值重置）
@@ -591,6 +606,19 @@ function exitFocus() {
   // 退出会改变定位键，随后的自动定位会把当前会话推进分组。这里先拦住，停在工作区列表。
   skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
   revealToken += 1
+  viewingGroupKey.value = null
+  emit('update:listMode', 'standard')
+}
+
+/** 进入折叠工作区列表页（点击折叠区入口行）。 */
+function enterFolded() {
+  viewingGroupKey.value = null
+  emit('update:listMode', 'folded')
+  closeLeftOnMobile()
+}
+
+/** 返回标准列表（折叠页返回 pill / Esc / 空折叠页自动返回共用）。 */
+function leaveFolded() {
   viewingGroupKey.value = null
   emit('update:listMode', 'standard')
 }
@@ -826,6 +854,7 @@ function openGroupContextMenu(e: MouseEvent, key: string) {
   // 互斥：分组菜单打开时关闭会话菜单，避免两个浮层叠加
   closeContextMenu()
   groupContextMenu.key = key
+  groupContextMenu.zone = props.listMode === 'folded' ? 'folded' : 'standard'
   groupContextMenu.x = e.clientX
   groupContextMenu.y = e.clientY
   groupContextMenu.visible = true
@@ -852,6 +881,24 @@ function menuResetGroupAvatar() {
   if (!key) return
   setGroupAvatar(key, null)
   ElMessage.success('已恢复默认头像')
+}
+
+/** 折叠工作区（标准列表右键首项）：只改折叠偏好，不动会话数据；活跃会话所在组允许折叠。 */
+function menuFoldGroup() {
+  const key = groupContextMenu.key
+  closeGroupContextMenu()
+  if (!key) return
+  foldGroup(key)
+  ElMessage.success('已折叠')
+}
+
+/** 移出折叠区（折叠页右键首项）：组回标准列表按活跃排序位置。 */
+function menuUnfoldGroup() {
+  const key = groupContextMenu.key
+  closeGroupContextMenu()
+  if (!key) return
+  unfoldGroup(key)
+  ElMessage.success('已移出折叠区')
 }
 
 function closeGroupContextMenu() {
@@ -1029,6 +1076,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
     leaveGroup()
     return
   }
+  if (props.listMode === 'folded') {
+    leaveFolded()
+    return
+  }
   if (props.listMode === 'focus') exitFocus()
 }
 /**
@@ -1161,6 +1212,16 @@ function locateActiveSession() {
   const targetId = entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
     ? String(entity.parentSessionId)
     : id
+  // 折叠页手动定位：目标组不在折叠集合（或已归档，折叠页无归档区）时只提示不跳转。
+  // 共享 reveal 路径不加此守卫——深链 / 搜索激活必须始终可导航（见 revealActiveSession）。
+  if (props.listMode === 'folded') {
+    const target = targetId ? sessionStore.getSessionEntity(targetId) : null
+    const key = target ? cloudGroupKey(target) : ''
+    if (!target || target.status === 'ARCHIVED' || !key || !isGroupFolded(key)) {
+      ElMessage.info('当前会话不在折叠区')
+      return
+    }
+  }
   skipGroupRevealForSession = null
   void revealActiveSession(targetId)
 }
@@ -1205,12 +1266,19 @@ async function revealActiveSession(id: string | null) {
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
+        // folded 页不渲染已归档区：先回标准列表再展开定位，否则滚动目标不存在、静默无反应
+        if (props.listMode === 'folded') emit('update:listMode', 'standard')
         viewingGroupKey.value = null
         await revealArchivedSession(id, token)
       }
       return
     }
     viewingGroupKey.value = plan.groupKey
+    // 折叠态程序化定位（深链 / 搜索 / 会话激活）：目标组不在折叠集合时先回标准列表再定位，
+    // 保证「定位即查看」；目标组已折叠则留在折叠态直接开其二级页。手动 Aim 的提示守卫在 locateActiveSession。
+    if (props.listMode === 'folded' && !foldedGroups.value.has(plan.groupKey)) {
+      emit('update:listMode', 'standard')
+    }
   }
 
   await nextTick()
@@ -1326,6 +1394,25 @@ const groupedSessions = computed(() => {
 
 const viewingGroup = computed(() => groupedSessions.value.find((group) => group.key === viewingGroupKey.value) ?? null)
 const isDetail = computed(() => props.listMode !== 'focus' && viewingGroup.value != null)
+
+/** 标准模式可见组 + 折叠区入口行（过滤显示，groupedSessions 本体保持全量供二级页 / 定位使用）。 */
+const standardVisible = computed(() => composeStandardGroups(
+  groupedSessions.value,
+  foldedGroups.value,
+  (group) => group.sessions.filter((session) => isActionableStatus(statusOf(session))).length,
+))
+
+/** 折叠页第一层：现存折叠组（死 key 天然不在其中，展示与计数只看存在的组）。 */
+const foldedGroupList = computed(() => groupedSessions.value.filter((group) => foldedGroups.value.has(group.key)))
+
+// 空折叠页自动返回：折叠页内移出最后一个折叠组（n=0）时回标准列表，与「空折叠区不显示入口」原则一致。
+// 二级页停留时不强退（组本身仍在，只是不再折叠）。
+watch(
+  () => [props.listMode, foldedGroupList.value.length, viewingGroupKey.value] as const,
+  ([mode, count, viewingKey]) => {
+    if (mode === 'folded' && count === 0 && viewingKey == null) leaveFolded()
+  },
+)
 
 const visibleGroupSessions = computed(() => viewingGroup.value?.sessions ?? [])
 
@@ -1447,7 +1534,11 @@ const l1Count = computed(() => {
     const buckets = focusBuckets.value
     return buckets.attention.length + buckets.running.length + buckets.unread.length
   }
-  return groupedSessions.value.length
+  if (props.listMode === 'folded') {
+    return foldedGroupList.value.length
+  }
+  // 标准模式计数 = 实际渲染行数：可见组 + 折叠区入口行
+  return standardVisible.value.visible.length + (standardVisible.value.foldEntry ? 1 : 0)
 })
 
 const showFocusDot = computed(() => props.listMode !== 'focus' && standardActionableCount.value > 0)
@@ -1774,6 +1865,23 @@ function onGroupDrop(e: DragEvent, toIndex: number) {
 function onGroupDragEnd() {
   dragIndex.value = null
   dragOverIndex.value = null
+}
+
+/** 折叠页第一层不支持拖拽：拖到折叠区入口 / 组行都不落（no-op handlers）。 */
+const foldedNoopDragBindings = {
+  onGroupDragStart: () => {},
+  onGroupDragOver: () => {},
+  onGroupDragLeave: () => {},
+  onGroupDrop: () => {},
+  onGroupDragEnd: () => {},
+}
+
+const groupDragBindings = {
+  onGroupDragStart,
+  onGroupDragOver,
+  onGroupDragLeave,
+  onGroupDrop,
+  onGroupDragEnd,
 }
 </script>
 

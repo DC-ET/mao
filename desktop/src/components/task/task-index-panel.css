@@ -544,6 +544,26 @@
 .task-index-panel .avatar-kind.kind-dingtalk,
 .task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
+.task-index-panel .avatar-kind.kind-fold { color: var(--sb-muted); }
+
+/* 折叠区入口行：虚线分隔与普通分组区分；有待处理时头像加红点（副标题与红点同源） */
+.task-index-panel .session-group--fold-entry {
+  border-top: 1px dashed var(--sb-line-strong);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.task-index-panel .fold-entry-row.has-pending .avatar::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sb-red);
+  box-shadow: 0 0 0 1.5px var(--sb-bg);
+}
 
 /* 无自定义图片时，通道/来源图标直接铺满作为默认头像（替代字母 mark + 小角标） */
 .task-index-panel .avatar-kind.is-main {

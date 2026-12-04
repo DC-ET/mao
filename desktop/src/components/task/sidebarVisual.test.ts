@@ -51,6 +51,7 @@ describe('sidebarVisual', () => {
     expect(groupKindLabel('cloud')).toBe('云端项目')
     expect(groupKindLabel('folder')).toBe('本地目录')
     expect(groupKindLabel('signal')).toBe('信号哨兵')
+    expect(groupKindLabel('fold')).toBe('折叠区')
   })
 
   it('今天显示钟点，昨天和更早用相对日期', () => {

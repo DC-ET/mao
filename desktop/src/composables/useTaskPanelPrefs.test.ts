@@ -201,3 +201,113 @@ describe('多端冲突合并（PREFERENCE_CONFLICT 3032）', () => {
     expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('冲突'))
   })
 })
+
+describe('foldedGroups 折叠集合', () => {
+  const CONFLICT = Object.assign(new Error('conflict'), { code: 3032 })
+  const localStorageMock = {
+    getItem: vi.fn<(key: string) => string | null>(() => null),
+    setItem: vi.fn<(key: string, value: string) => void>(),
+    removeItem: vi.fn<(key: string) => void>(),
+  }
+
+  /** 重新导入以拿到干净的模块级状态（savedVersion / loaded） */
+  async function freshPrefs() {
+    const mod = await import('./useTaskPanelPrefs')
+    return mod.useTaskPanelPrefs()
+  }
+
+  beforeEach(async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    vi.stubGlobal('localStorage', localStorageMock)
+    localStorageMock.getItem.mockClear()
+    localStorageMock.getItem.mockReturnValue(null)
+    localStorageMock.setItem.mockClear()
+    localStorageMock.removeItem.mockClear()
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.put).mockReset()
+    vi.mocked(ElMessage.error).mockClear()
+    vi.mocked(ElMessage.warning).mockClear()
+    vi.mocked(getToken).mockReset()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('fold / unfold 往返：PUT body 含 foldedGroups，重复 fold 幂等不触发保存', async () => {
+    vi.mocked(getToken).mockReturnValue('tok')
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: [], version: 1 },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { version: 2 } })
+    const prefs = await freshPrefs()
+    await prefs.loadPrefs()
+
+    prefs.foldGroup('CLOUD:x')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(vi.mocked(api.put).mock.calls[0]?.[1]).toMatchObject({ foldedGroups: ['CLOUD:x'] })
+    expect(prefs.isGroupFolded('CLOUD:x')).toBe(true)
+
+    // 幂等：重复 fold 不再触发 PUT
+    vi.mocked(api.put).mockClear()
+    prefs.foldGroup('CLOUD:x')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(api.put).not.toHaveBeenCalled()
+
+    prefs.unfoldGroup('CLOUD:x')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(vi.mocked(api.put).mock.calls.at(-1)?.[1]).toMatchObject({ foldedGroups: [] })
+    expect(prefs.isGroupFolded('CLOUD:x')).toBe(false)
+  })
+
+  it('3032 合并：折叠集合取服务端 ∪ 本地（并集最不丢数据）', async () => {
+    vi.mocked(getToken).mockReturnValue('tok')
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: ['S'], version: 1 },
+    })
+    vi.mocked(api.put).mockResolvedValue({ data: { version: 7 } })
+    const prefs = await freshPrefs()
+    await prefs.loadPrefs()
+
+    prefs.foldGroup('L')
+
+    vi.mocked(api.put).mockRejectedValueOnce(CONFLICT)
+    // 合并前重取：服务端折叠集合已变为 ['S', 'X']
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: ['S', 'X'], version: 5 },
+    })
+    await vi.advanceTimersByTimeAsync(300)
+    await vi.runAllTimersAsync()
+
+    const lastPut = vi.mocked(api.put).mock.calls.at(-1)
+    expect(lastPut?.[1]).toMatchObject({ foldedGroups: ['S', 'X', 'L'], expectedVersion: 5 })
+    expect(prefs.foldedGroups.value).toEqual(new Set(['S', 'X', 'L']))
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+
+  it('服务端仅有 foldedGroups（其余四项全空）时仍走服务端还原分支', async () => {
+    // 回归：判定条件漏 foldedGroups 时，新设备登录唯一偏好是折叠集合会被静默丢弃
+    vi.mocked(getToken).mockReturnValue('tok')
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: ['CLOUD:x'], version: 3 },
+    })
+    const prefs = await freshPrefs()
+    await prefs.loadPrefs()
+    expect(prefs.foldedGroups.value).toEqual(new Set(['CLOUD:x']))
+  })
+
+  it('未登录：loadPrefs 读 localStorage 兜底，fold 后写入 localStorage', async () => {
+    vi.mocked(getToken).mockReturnValue(null)
+    localStorageMock.getItem.mockImplementation((key: string) =>
+      key === 'task-group-folded' ? '["A"]' : null)
+    const prefs = await freshPrefs()
+    await prefs.loadPrefs()
+    expect(prefs.foldedGroups.value).toEqual(new Set(['A']))
+
+    prefs.foldGroup('B')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(localStorageMock.setItem).toHaveBeenCalledWith('task-group-folded', JSON.stringify(['A', 'B']))
+  })
+})

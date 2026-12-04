@@ -3,19 +3,23 @@
 // 禁用态与删除路径都走真实渲染，只把重子组件（聚焦列表 / 归档区 / 分享弹窗）与
 // element-plus 消息组件 mock 掉。
 // @vitest-environment jsdom
-import { h, reactive, ref } from 'vue'
+import { computed, h, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
-const { onDragEndSpy, setGroupAvatarSpy, archivedSectionSpy } = vi.hoisted(() => ({
+const { onDragEndSpy, setGroupAvatarSpy, archivedSectionSpy, foldedGroupsRef, foldGroupSpy, unfoldGroupSpy } = vi.hoisted(() => ({
   onDragEndSpy: vi.fn(),
   // 分组头像回写（prefs）需要跨用例断言：用稳定句柄，useTaskPanelPrefs 工厂里转发
   setGroupAvatarSpy: vi.fn(),
   // 归档区组件 mock 需记录 props：reveal 链路（archiveCollapsed 翻转等）经此断言
   archivedSectionSpy: { latest: null as Record<string, any> | null },
+  // 折叠集合：测试用例直接改写这个 ref（模拟已折叠的组），fold/unfold 动作用 spy 断言
+  foldedGroupsRef: { current: new Set<string>() },
+  foldGroupSpy: vi.fn(),
+  unfoldGroupSpy: vi.fn(),
 }))
 
 vi.hoisted(() => {
@@ -141,6 +145,10 @@ vi.mock('../../composables/useTaskPanelPrefs', () => ({
     expandGroup: vi.fn(),
     groupAliases: ref({}),
     groupAvatars: ref({}),
+    foldedGroups: computed(() => foldedGroupsRef.current),
+    isGroupFolded: (key: string) => foldedGroupsRef.current.has(key),
+    foldGroup: (...args: unknown[]) => foldGroupSpy(...args),
+    unfoldGroup: (...args: unknown[]) => unfoldGroupSpy(...args),
     renameGroup: vi.fn(),
     resetGroupAlias: vi.fn(),
     setGroupAvatar: (...args: unknown[]) => setGroupAvatarSpy(...args),
@@ -153,7 +161,10 @@ import { createApp } from 'vue'
 import TaskIndexPanel from './TaskIndexPanel.vue'
 import { uploadImages } from '../../utils/imageUpload'
 
-function mountPanel(listMode: 'standard' | 'focus' = 'standard', handlers: Record<string, () => void> = {}) {
+function mountPanel(
+  listMode: 'standard' | 'focus' | 'folded' = 'standard',
+  handlers: Record<string, () => void> = {},
+) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp({
@@ -200,6 +211,9 @@ beforeEach(() => {
   mockPanelWidth = 280
   store.sessions = []
   store.activeSessionId = null
+  foldedGroupsRef.current = new Set<string>()
+  foldGroupSpy.mockClear()
+  unfoldGroupSpy.mockClear()
   store.fetchSessions.mockClear()
   store.fetchFocusSessions.mockClear()
   store.deleteSession.mockClear()
@@ -1204,3 +1218,205 @@ describe('TaskIndexPanel 头部定位按钮', () => {
   })
 })
 
+
+describe('折叠区（folded）交互', () => {
+  /** CLOUD 分组 key 由 workspace（含 /projects/）推导：cloudRow 造出互不相同的分组 */
+  function cloudRow(id: string, projectName: string, overrides: Record<string, unknown> = {}) {
+    return { ...row(id), workspace: `/opt/mao-data/workspace/1/projects/${projectName}`, ...overrides }
+  }
+  const groupKey = (projectName: string) => `CLOUD:/opt/mao-data/workspace/1/projects/${projectName}`
+  const locateBtn = (host: HTMLElement) =>
+    qa(host, '.header-actions button').find((b) => b.getAttribute('aria-label') === '定位当前会话')
+
+  it('标准列表：≥10 个可见组时折叠入口行插在第 10 行，副标题显示 n个工作区', async () => {
+    store.sessions = Array.from({ length: 12 }, (_, i) => cloudRow(String(i + 1), `p${i}`))
+    foldedGroupsRef.current = new Set([groupKey('p0'), groupKey('p1')])
+    const { host, app } = mountPanel()
+    await tick()
+
+    const rows = qa(host, '.pane-groups .session-group')
+    // 12 组 - 2 折叠 + 1 入口行 = 11 行
+    expect(rows.length).toBe(11)
+    const entry = q(host, '.session-group--fold-entry')!
+    expect(entry).toBeTruthy()
+    // 第 10 行（0-based 9）
+    expect(rows.indexOf(entry)).toBe(9)
+    expect(entry.textContent).toContain('折叠区')
+    expect(entry.textContent).toContain('2个工作区')
+    app.unmount()
+  })
+
+  it('标准列表：可见组不足 10 个时入口行放末尾；折叠组有待处理时副标题切换并加红点', async () => {
+    store.sessions = [
+      cloudRow('1', 'a'),
+      cloudRow('2', 'b', { phase: 'WAITING_APPROVAL' }),
+      cloudRow('3', 'c'),
+    ]
+    foldedGroupsRef.current = new Set([groupKey('b'), groupKey('c')])
+    const { host, app } = mountPanel()
+    await tick()
+
+    const rows = qa(host, '.pane-groups .session-group')
+    expect(rows.length).toBe(2) // 1 可见组 + 1 入口行
+    const entry = q(host, '.session-group--fold-entry')!
+    expect(rows.indexOf(entry)).toBe(rows.length - 1)
+    expect(entry.textContent).toContain('1个待处理')
+    expect(entry.querySelector('.has-pending')).toBeTruthy()
+    app.unmount()
+  })
+
+  it('无折叠组（含全部为死 key）时不渲染入口行', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    foldedGroupsRef.current = new Set(['LOCAL:/gone/dir'])
+    const { host, app } = mountPanel()
+    await tick()
+    expect(q(host, '.session-group--fold-entry')).toBeNull()
+    expect(qa(host, '.pane-groups .session-group').length).toBe(1)
+    app.unmount()
+  })
+
+  it('点击入口行触发 update:listMode=folded', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    foldedGroupsRef.current = new Set([groupKey('a')])
+    const onListMode = vi.fn()
+    const { host, app } = mountPanel('standard', { 'onUpdate:listMode': onListMode })
+    await tick()
+    ;(q(host, '.session-group--fold-entry .fold-entry-row') as HTMLElement).click()
+    await tick()
+    expect(onListMode).toHaveBeenCalledWith('folded')
+    app.unmount()
+  })
+
+  it('折叠页第一层：只渲染折叠组、无新会话按钮、无归档区、有返回 pill；返回触发 standard', async () => {
+    store.sessions = [cloudRow('1', 'a'), cloudRow('2', 'b')]
+    foldedGroupsRef.current = new Set([groupKey('b')])
+    const onListMode = vi.fn()
+    // 归档区 mock 的 props 是上一个用例残留：折叠页不渲染归档区，先清空再断言
+    archivedSectionSpy.latest = null
+    const { host, app } = mountPanel('folded', { 'onUpdate:listMode': onListMode })
+    await tick()
+
+    // L1 只渲染折叠组（不含 a），且无折叠入口行
+    const groupRows = qa(host, '.pane-groups .session-group')
+    expect(groupRows.length).toBe(1)
+    expect(groupRows[0].textContent).toContain('t2')
+    expect(q(host, '.session-group--fold-entry')).toBeNull()
+    // L1 折叠页无「新会话」按钮（L2 组内新会话保留，不在本断言范围）
+    expect(q(host, '.pane-groups .cta-wrap .new-session-btn')).toBeNull()
+    expect(q(host, '.pane-groups .cta-wrap .back-pill-btn')).toBeTruthy()
+    expect(archivedSectionSpy.latest).toBeNull()
+
+    ;(q(host, '.cta-wrap .back-pill-btn') as HTMLElement).click()
+    await tick()
+    expect(onListMode).toHaveBeenCalledWith('standard')
+    app.unmount()
+  })
+
+  it('折叠页 Esc 回标准列表', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    foldedGroupsRef.current = new Set([groupKey('a')])
+    const onListMode = vi.fn()
+    // Esc 走 document 级监听，不需要 host 断言
+    const { app } = mountPanel('folded', { 'onUpdate:listMode': onListMode })
+    await tick()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(onListMode).toHaveBeenCalledWith('standard')
+    app.unmount()
+  })
+
+  it('标准列表分组右键：菜单首项「折叠工作区」，点击调 foldGroup + toast', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    const { host, app } = mountPanel()
+    await tick()
+    ;(q(host, '.pane-groups .group-header') as HTMLElement).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    const foldItem = menuItem('折叠工作区')
+    expect(foldItem).toBeTruthy()
+    const firstItem = document.querySelector('.task-context-menu .context-menu-item') as HTMLElement
+    expect(firstItem.textContent?.trim()).toBe('折叠工作区')
+    foldItem!.click()
+    await tick()
+    expect(foldGroupSpy).toHaveBeenCalledWith(groupKey('a'))
+    expect(unfoldGroupSpy).not.toHaveBeenCalled()
+    expect(messageSuccess).toHaveBeenCalledWith('已折叠')
+    app.unmount()
+  })
+
+  it('折叠页分组右键：菜单首项「移出折叠区」，点击调 unfoldGroup + toast', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    foldedGroupsRef.current = new Set([groupKey('a')])
+    const { host, app } = mountPanel('folded')
+    await tick()
+    ;(q(host, '.pane-groups .group-header') as HTMLElement).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    const unfoldItem = menuItem('移出折叠区')
+    expect(unfoldItem).toBeTruthy()
+    const firstItem = document.querySelector('.task-context-menu .context-menu-item') as HTMLElement
+    expect(firstItem.textContent?.trim()).toBe('移出折叠区')
+    unfoldItem!.click()
+    await tick()
+    expect(unfoldGroupSpy).toHaveBeenCalledWith(groupKey('a'))
+    expect(foldGroupSpy).not.toHaveBeenCalled()
+    expect(messageSuccess).toHaveBeenCalledWith('已移出折叠区')
+    app.unmount()
+  })
+
+  it('折叠页点定位（目标组不在折叠区）：info 提示不跳转', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    store.activeSessionId = '1'
+    foldedGroupsRef.current = new Set<string>()
+    const { host, app } = mountPanel('folded')
+    await tick()
+    locateBtn(host)!.click()
+    await tick()
+    expect(messageInfo).toHaveBeenCalledWith('当前会话不在折叠区')
+    expect(q(host, '.pane-detail .session-item')).toBeNull()
+    app.unmount()
+  })
+
+  it('折叠页点定位（目标组已折叠）：直接进入其二级页，折叠集合不变', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    store.activeSessionId = '1'
+    foldedGroupsRef.current = new Set([groupKey('a')])
+    const { host, app } = mountPanel('folded')
+    await tick()
+    locateBtn(host)!.click()
+    await tick()
+    // 二级页渲染该组会话，折叠集合未被改动
+    expect(q(host, '.pane-detail .session-item')).toBeTruthy()
+    expect(foldGroupSpy).not.toHaveBeenCalled()
+    expect(unfoldGroupSpy).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('folded 态程序化定位（深链 / 搜索激活指向未折叠组）：自动切回 standard 再定位', async () => {
+    // 与手动 Aim 的 info 提示区分：程序化 reveal 必须始终可导航（方案 §5.5 唯一改动点）
+    store.sessions = [cloudRow('1', 'a'), cloudRow('2', 'b')]
+    foldedGroupsRef.current = new Set([groupKey('b')])
+    const onListMode = vi.fn()
+    const { host, app } = mountPanel('folded', { 'onUpdate:listMode': onListMode })
+    await tick()
+    expect(q(host, '.pane-detail .session-item')).toBeNull()
+
+    // 模拟深链 / 搜索激活：activeSession 变化触发 sidebarRevealKey watch → 自动定位
+    store.activeSessionId = '1'
+    await tick()
+    expect(onListMode).toHaveBeenCalledWith('standard')
+    expect(q(host, '.pane-detail .session-item')).toBeTruthy()
+    app.unmount()
+  })
+
+  it('folded 态程序化定位（目标组已折叠）：留在折叠态直接开其二级页', async () => {
+    store.sessions = [cloudRow('1', 'a')]
+    foldedGroupsRef.current = new Set([groupKey('a')])
+    const onListMode = vi.fn()
+    const { host, app } = mountPanel('folded', { 'onUpdate:listMode': onListMode })
+    await tick()
+    store.activeSessionId = '1'
+    await tick()
+    expect(onListMode).not.toHaveBeenCalled()
+    expect(q(host, '.pane-detail .session-item')).toBeTruthy()
+    app.unmount()
+  })
+})

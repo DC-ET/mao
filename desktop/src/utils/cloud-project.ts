@@ -22,8 +22,8 @@ export function isSignalGroupKey(key: string): boolean {
   return key === SIGNAL_GROUP_KEY
 }
 
-/** 分组图标类型：飞书 / 微信 / 普通云端 / 网页嵌入 / 本地文件夹 / 信号哨兵。 */
-export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'embed' | 'folder' | 'signal'
+/** 分组图标类型：飞书 / 微信 / 普通云端 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口。 */
+export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'embed' | 'folder' | 'signal' | 'fold'
 
 export function isFeishuGroupKey(key: string): boolean {
   return key.startsWith('FEISHU_PRIVATE:') || key.startsWith('FEISHU_GROUP:')

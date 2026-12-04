@@ -475,7 +475,7 @@ const props = defineProps<{
   executionMode?: string
   sessionId?: string
   fileProvider: WorkspaceFileProvider | null
-  listMode?: 'standard' | 'focus'
+  listMode?: 'standard' | 'focus' | 'folded'
   gitProvider?: WorkspaceGitProvider | null
   phase: TaskPhase
   panelCollapsed: boolean

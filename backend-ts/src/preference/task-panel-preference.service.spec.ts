@@ -1,4 +1,3 @@
-import { describe, expect, it, vi } from 'vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskPanelPreferenceConflictException, UserTaskPanelPreferenceService, isGroupRenameable } from './task-panel-preference.service.js';
 import type { UserTaskPanelPreference, UserTaskPanelPreferenceRepository } from './types.js';
@@ -251,6 +250,78 @@ describe('task-panel 别名归一化', () => {
       'CLOUD:mao': '/uploads/b.png',
       remote: 'https://cdn.example.com/a.webp',
     });
+  });
+});
+
+describe('task-panel 折叠集合归一化（foldedGroups）', () => {
+  const mapper: UserTaskPanelPreferenceRepository = {
+    findByUserId: vi.fn(),
+    insert: vi.fn(),
+    updateByUserId: vi.fn(async () => true),
+  };
+  const service = new UserTaskPanelPreferenceService(mapper);
+
+  it('getParsesFoldedGroupsAndReturnsEmptyForMissingOrNullRows', async () => {
+    vi.mocked(mapper.findByUserId).mockResolvedValue(null);
+    expect((await service.get(40)).foldedGroups).toEqual([]);
+
+    const row: UserTaskPanelPreference = { userId: 41, foldedGroups: '["FEISHU_GROUP:/ws/f","CLOUD:mao"]' };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(row);
+    expect((await service.get(41)).foldedGroups).toEqual(['FEISHU_GROUP:/ws/f', 'CLOUD:mao']);
+
+    const arrayRow: UserTaskPanelPreference = { userId: 42, foldedGroups: ['FEISHU_GROUP:/ws/f'] };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(arrayRow);
+    expect((await service.get(42)).foldedGroups).toEqual(['FEISHU_GROUP:/ws/f']);
+
+    const invalidRow: UserTaskPanelPreference = { userId: 43, foldedGroups: 'not-json' };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(invalidRow);
+    expect((await service.get(43)).foldedGroups).toEqual([]);
+  });
+
+  it('saveKeepsExistingFoldedGroupsWhenClientOmitsIt', async () => {
+    // 模拟旧版桌面端并发保存：不传 foldedGroups 字段，不能把新端折叠集合清掉
+    const existing: UserTaskPanelPreference = {
+      userId: 44,
+      groupOrder: '[]',
+      collapsedGroups: '[]',
+      groupAliases: '{}',
+      foldedGroups: '["FEISHU_GROUP:/ws/f"]',
+    };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
+    const saved = await service.save(44, { groupOrder: ['a'], collapsedGroups: [], groupAliases: {} });
+    expect(saved.foldedGroups).toEqual(['FEISHU_GROUP:/ws/f']);
+    const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls[0][0];
+    expect(updatedRow.foldedGroups).toBe('["FEISHU_GROUP:/ws/f"]');
+  });
+
+  it('saveClearsFoldedGroupsWhenExplicitEmptyArrayGiven', async () => {
+    const existing: UserTaskPanelPreference = { userId: 45, foldedGroups: '["FEISHU_GROUP:/ws/f"]' };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
+    const saved = await service.save(45, { groupOrder: [], collapsedGroups: [], groupAliases: {}, foldedGroups: [] });
+    expect(saved.foldedGroups).toEqual([]);
+    const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls.at(-1)![0];
+    expect(updatedRow.foldedGroups).toBe('[]');
+  });
+
+  it('saveNormalizesFoldedGroupsDedupeTrimAndDropEmptyKeys', async () => {
+    vi.mocked(mapper.findByUserId).mockResolvedValue(null);
+    const saved = await service.save(46, {
+      groupOrder: [],
+      collapsedGroups: [],
+      groupAliases: {},
+      foldedGroups: [' FEISHU_GROUP:/ws/f ', null as unknown as string, '', '   ', 'FEISHU_GROUP:/ws/f', 'CLOUD:mao'],
+    });
+    expect(saved.foldedGroups).toEqual(['FEISHU_GROUP:/ws/f', 'CLOUD:mao']);
+    const insertedRow = vi.mocked(mapper.insert).mock.calls.at(-1)![0];
+    expect(insertedRow.foldedGroups).toBe('["FEISHU_GROUP:/ws/f","CLOUD:mao"]');
+  });
+
+  it('insertWithoutFoldedGroupsWritesEmptyList', async () => {
+    vi.mocked(mapper.findByUserId).mockResolvedValue(null);
+    // 旧客户端首次保存：不传 foldedGroups，插入行写 '[]'
+    await service.save(47, { groupOrder: [], collapsedGroups: [], groupAliases: undefined });
+    const insertedRow = vi.mocked(mapper.insert).mock.calls.at(-1)![0];
+    expect(insertedRow.foldedGroups).toBe('[]');
   });
 });
 

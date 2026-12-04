@@ -27,6 +27,7 @@ export class UserTaskPanelPreferenceService {
       collapsedGroups: parseStringList(row.collapsedGroups),
       groupAliases: parseStringMap(row.groupAliases),
       groupAvatars: parseStringMap(row.groupAvatars),
+      foldedGroups: parseStringList(row.foldedGroups),
       version: Number(row.version ?? 0),
     };
   }
@@ -40,7 +41,7 @@ export class UserTaskPanelPreferenceService {
   async save(userId: number, state: TaskPanelPreferenceSaveState): Promise<TaskPanelPreferenceStateWithVersion> {
     const normalized = normalize(state);
     const row = await this.preferenceRepo.findByUserId(userId);
-    // 旧客户端不传 groupAliases / groupAvatars（undefined）时保留已有值；显式传 {} 才是清空。
+    // 旧客户端不传 groupAliases / groupAvatars / foldedGroups（undefined）时保留已有值；显式传 {} / [] 才是清空。
     const aliasesJson =
       normalized.groupAliases !== undefined
         ? writeStringMap(normalized.groupAliases)
@@ -49,12 +50,17 @@ export class UserTaskPanelPreferenceService {
       normalized.groupAvatars !== undefined
         ? writeStringMap(normalized.groupAvatars)
         : (row?.groupAvatars != null ? row.groupAvatars : writeStringMap({}));
+    const foldedJson =
+      normalized.foldedGroups !== undefined
+        ? writeStringList(normalized.foldedGroups)
+        : (row?.foldedGroups != null ? row.foldedGroups : writeStringList([]));
     const expectedVersion = state.expectedVersion == null ? null : Number(state.expectedVersion);
     const saved: TaskPanelPreferenceStateWithVersion = {
       groupOrder: normalized.groupOrder,
       collapsedGroups: normalized.collapsedGroups,
       groupAliases: parseStringMap(aliasesJson),
       groupAvatars: parseStringMap(avatarsJson),
+      foldedGroups: parseStringList(foldedJson),
       version: 0,
     };
     if (row == null) {
@@ -64,6 +70,7 @@ export class UserTaskPanelPreferenceService {
         collapsedGroups: writeStringList(normalized.collapsedGroups),
         groupAliases: aliasesJson,
         groupAvatars: avatarsJson,
+        foldedGroups: foldedJson,
         version: 0,
       };
       await this.preferenceRepo.insert(created);
@@ -76,6 +83,7 @@ export class UserTaskPanelPreferenceService {
     row.collapsedGroups = writeStringList(normalized.collapsedGroups);
     row.groupAliases = aliasesJson;
     row.groupAvatars = avatarsJson;
+    row.foldedGroups = foldedJson;
     const updated = await this.preferenceRepo.updateByUserId(row);
     if (!updated) {
       // SELECT 与 UPDATE 之间被并发写入抢先：同样按冲突处理，让客户端重取合并。
@@ -87,7 +95,7 @@ export class UserTaskPanelPreferenceService {
 }
 
 export function emptyState(): TaskPanelPreferenceStateWithVersion {
-  return { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, version: 0 };
+  return { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: [], version: 0 };
 }
 
 /** 别名 map 的存储 JSON（MySQL JSON 列，空 map 写 '{}'）。 */
@@ -100,6 +108,7 @@ function normalize(state: TaskPanelPreferenceSaveState): {
   collapsedGroups: string[];
   groupAliases?: Record<string, string>;
   groupAvatars?: Record<string, string>;
+  foldedGroups?: string[];
 } {
   return {
     groupOrder: dedupe(state.groupOrder),
@@ -113,6 +122,10 @@ function normalize(state: TaskPanelPreferenceSaveState): {
       state.groupAvatars === undefined || state.groupAvatars === null
         ? undefined
         : normalizeAvatars(state.groupAvatars),
+    foldedGroups:
+      state.foldedGroups === undefined || state.foldedGroups === null
+        ? undefined
+        : dedupe(state.foldedGroups),
   };
 }
 

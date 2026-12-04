@@ -8,11 +8,13 @@ import { safeRemoveItem } from '../utils/safe-storage'
 
 const LEGACY_ORDER_KEY = 'task-group-order'
 const LEGACY_ALIASES_KEY = 'task-group-aliases'
+const LEGACY_FOLDED_KEY = 'task-group-folded'
 
 const groupOrder = ref<string[]>([])
 const collapsedGroups = ref<Set<string>>(new Set())
 const groupAliases = ref<Record<string, string>>({})
 const groupAvatars = ref<Record<string, string>>({})
+const foldedGroups = ref<Set<string>>(new Set())
 const loaded = ref(false)
 const loading = ref(false)
 
@@ -57,6 +59,29 @@ function clearLegacyAliases() {
   safeRemoveItem(LEGACY_ALIASES_KEY)
 }
 
+/** 未登录兜底：折叠的工作区集合写入 localStorage（数组形式，与 PUT body 一致）。 */
+function readLegacyFolded(): string[] {
+  try {
+    const saved = localStorage.getItem(LEGACY_FOLDED_KEY)
+    const parsed = saved ? JSON.parse(saved) : null
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function writeLegacyFolded(keys: Set<string>) {
+  try {
+    localStorage.setItem(LEGACY_FOLDED_KEY, JSON.stringify(Array.from(keys)))
+  } catch {
+    // localStorage 不可用（隐私模式等）时静默放弃，仅本次会话内生效
+  }
+}
+
+function clearLegacyFolded() {
+  safeRemoveItem(LEGACY_FOLDED_KEY)
+}
+
 function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
@@ -95,6 +120,7 @@ function conflictCodeOf(error: unknown): number | null {
 async function persistPrefs() {
   if (!getToken()) {
     writeLegacyAliases(groupAliases.value)
+    writeLegacyFolded(foldedGroups.value)
     return
   }
 
@@ -114,11 +140,13 @@ async function persistPrefs() {
           collapsedGroups: Array.from(collapsedGroups.value),
           groupAliases: groupAliases.value,
           groupAvatars: groupAvatars.value,
+          foldedGroups: Array.from(foldedGroups.value),
           ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
         }, PREFS_REQUEST_CONFIG)
         if (typeof data?.version === 'number') savedVersion = data.version
         clearLegacyOrder()
         clearLegacyAliases()
+        clearLegacyFolded()
         return
       } catch (error) {
         if (conflictCodeOf(error) === PREFERENCE_CONFLICT_CODE) {
@@ -168,16 +196,20 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
     const serverAvatars = readStringMap(data?.groupAvatars)
     const serverOrder = Array.isArray(data?.groupOrder) ? data.groupOrder : []
     const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
+    const serverFolded = Array.isArray(data?.foldedGroups) ? data.foldedGroups : []
     // 服务端为基线，本地独有的分组 key 优先保留（重命名/拖拽/折叠/头像的结果），其余以服务端为准。
     const mergedAliases: Record<string, string> = { ...serverAliases, ...groupAliases.value }
     const mergedAvatars: Record<string, string> = { ...serverAvatars, ...groupAvatars.value }
     const mergedOrder = serverOrder.length > 0 ? mergeKeyOrder(serverOrder, groupOrder.value) : groupOrder.value
     const mergedCollapsed = new Set([...serverCollapsed, ...collapsedGroups.value])
+    // 折叠是用户显式意图，两端并集最不丢数据（与 mergedCollapsed 同策略）。
+    const mergedFolded = new Set([...serverFolded, ...foldedGroups.value])
     const { data: updated } = await api.put('/user-preferences/task-panel', {
       groupOrder: mergedOrder,
       collapsedGroups: Array.from(mergedCollapsed),
       groupAliases: mergedAliases,
       groupAvatars: mergedAvatars,
+      foldedGroups: Array.from(mergedFolded),
       ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
     }, PREFS_REQUEST_CONFIG)
     if (typeof updated?.version === 'number') savedVersion = updated.version
@@ -185,8 +217,10 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
     collapsedGroups.value = mergedCollapsed
     groupAliases.value = mergedAliases
     groupAvatars.value = mergedAvatars
+    foldedGroups.value = mergedFolded
     clearLegacyOrder()
     clearLegacyAliases()
+    clearLegacyFolded()
     return true
   } catch {
     if (attempt >= MAX_SAVE_ATTEMPTS) {
@@ -209,6 +243,7 @@ export function useTaskPanelPrefs() {
     if (!getToken()) {
       groupOrder.value = readLegacyOrder()
       groupAliases.value = readLegacyAliases()
+      foldedGroups.value = new Set(readLegacyFolded())
       loaded.value = true
       return
     }
@@ -222,33 +257,39 @@ export function useTaskPanelPrefs() {
         const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
         const serverAliases = readStringMap(data?.groupAliases)
         const serverAvatars = readStringMap(data?.groupAvatars)
+        const serverFolded = Array.isArray(data?.foldedGroups) ? data.foldedGroups : []
 
         if (
           serverOrder.length > 0
           || serverCollapsed.length > 0
           || Object.keys(serverAliases).length > 0
           || Object.keys(serverAvatars).length > 0
+          || serverFolded.length > 0
         ) {
           groupOrder.value = serverOrder
           collapsedGroups.value = new Set(serverCollapsed)
           groupAliases.value = serverAliases
           groupAvatars.value = serverAvatars
+          foldedGroups.value = new Set(serverFolded)
           clearLegacyOrder()
           clearLegacyAliases()
+          clearLegacyFolded()
         } else {
           groupAvatars.value = {}
           const legacyOrder = readLegacyOrder()
           groupOrder.value = legacyOrder
           collapsedGroups.value = new Set()
           groupAliases.value = readLegacyAliases()
-          // localStorage 已有本地偏好（顺序或别名）时推送到服务端，登录后多端同步
-          if (legacyOrder.length > 0 || Object.keys(groupAliases.value).length > 0) {
+          foldedGroups.value = new Set(readLegacyFolded())
+          // localStorage 已有本地偏好（顺序、别名或折叠集合）时推送到服务端，登录后多端同步
+          if (legacyOrder.length > 0 || Object.keys(groupAliases.value).length > 0 || foldedGroups.value.size > 0) {
             scheduleSave()
           }
         }
       } catch {
         groupOrder.value = readLegacyOrder()
         groupAliases.value = readLegacyAliases()
+        foldedGroups.value = new Set(readLegacyFolded())
       } finally {
         loaded.value = true
         loading.value = false
@@ -265,8 +306,8 @@ export function useTaskPanelPrefs() {
 
   /**
    * 重命名分组（设置别名）。分组 key 是会话归属/排序/折叠的唯一事实源，这里只动别名 map。
-   * 注意：groupOrder / collapsedGroups / groupAliases 三个 map 均按 key 存取，key 永不重命名；
-   * 若未来支持删除分组记录，需同步清理这三个 map。
+   * 注意：groupOrder / collapsedGroups / groupAliases / foldedGroups 四个 map 均按 key 存取，key 永不重命名；
+   * 若未来支持删除分组记录，需同步清理这四个 map。
    */
   function renameGroup(key: string, name: string) {
     const trimmed = name.trim().slice(0, 50)  // 与后端 GROUP_ALIAS_MAX_LENGTH 一致
@@ -321,6 +362,28 @@ export function useTaskPanelPrefs() {
     scheduleSave()
   }
 
+  function isGroupFolded(key: string): boolean {
+    return foldedGroups.value.has(key)
+  }
+
+  /** 折叠工作区：该组从标准列表第一层移入折叠区。幂等，重复折叠不改偏好。 */
+  function foldGroup(key: string) {
+    if (foldedGroups.value.has(key)) return
+    const next = new Set(foldedGroups.value)
+    next.add(key)
+    foldedGroups.value = next
+    scheduleSave()
+  }
+
+  /** 移出折叠区：组回标准列表。幂等，未折叠时不改偏好。 */
+  function unfoldGroup(key: string) {
+    if (!foldedGroups.value.has(key)) return
+    const next = new Set(foldedGroups.value)
+    next.delete(key)
+    foldedGroups.value = next
+    scheduleSave()
+  }
+
   function sortGroups<T extends { key: string }>(groups: T[]): T[] {
     if (groupOrder.value.length === 0) {
       return groups
@@ -368,6 +431,7 @@ export function useTaskPanelPrefs() {
     collapsedGroups,
     groupAliases,
     groupAvatars,
+    foldedGroups,
     loaded,
     loading,
     loadPrefs,
@@ -375,6 +439,9 @@ export function useTaskPanelPrefs() {
     isGroupCollapsed,
     toggleGroupCollapsed,
     expandGroup,
+    isGroupFolded,
+    foldGroup,
+    unfoldGroup,
     sortGroups,
     onDragEnd,
     renameGroup,
