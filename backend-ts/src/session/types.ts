@@ -6,6 +6,8 @@ export interface Session {
   userId: number;
   agentId?: number | null;
   title?: string | null;
+  /** 标题关键词，固定 2 个字。空则客户端取标题前两字。 */
+  titleMark?: string | null;
   status?: string | null;
   executionMode?: string | null;
   workspace?: string | null;

@@ -2,7 +2,11 @@
   <span class="avatar" :class="[tone, size === 'sm' ? 'sm' : '', size === 'session' ? 'session-av' : '', running ? 'is-running' : '']">
     <img v-if="imageUrl" class="avatar-photo" :src="imageUrl" alt="" />
     <template v-else>{{ mark }}</template>
-    <span v-if="kind && size !== 'session'" class="avatar-kind" :class="`kind-${kind}`" :title="kindTitle">
+    <span v-if="showAgentBadge" class="avatar-agent" :class="{ 'is-photo': !!agentImageUrl }" :title="agentTitle || agentMark || ''">
+      <img v-if="agentImageUrl" :src="agentImageUrl" alt="" />
+      <template v-else>{{ agentMark }}</template>
+    </span>
+    <span v-else-if="kind && size !== 'session'" class="avatar-kind" :class="`kind-${kind}`" :title="kindTitle">
       <img v-if="kind === 'feishu'" class="brand-icon" :src="feishuLogo" alt="" />
       <img v-else-if="kind === 'dingtalk'" class="brand-icon" :src="dingtalkLogo" alt="" />
       <img v-else-if="kind === 'weixin'" class="brand-icon" :src="weixinLogo" alt="" />
@@ -41,10 +45,14 @@ const props = defineProps<{
   size?: 'md' | 'sm' | 'session'
   kind?: GroupIconKind
   imageUrl?: string
+  agentMark?: string
+  agentImageUrl?: string
+  agentTitle?: string
   unreadCount?: number
   running?: boolean
 }>()
 
 const kindTitle = computed(() => (props.kind ? groupKindLabel(props.kind) : ''))
 const badgeCount = computed(() => props.unreadCount ?? 0)
+const showAgentBadge = computed(() => props.size === 'session' && !!(props.agentImageUrl || props.agentMark))
 </script>

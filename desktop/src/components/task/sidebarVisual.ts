@@ -77,6 +77,18 @@ export function compareGroupsByRecentActivity<T extends { key: string; sessions:
   return a.key.localeCompare(b.key)
 }
 
+export function sessionAvatarText(session: { title?: string | null; summary?: string | null; titleMark?: string | null }): string {
+  const stored = compactMark(session.titleMark)
+  if (stored.length === 2) return stored
+  const title = (session.title || '').trim() || (session.summary || '').trim()
+  const fromTitle = compactMark(title)
+  return fromTitle.slice(0, 2) || '?'
+}
+
+function compactMark(raw?: string | null): string {
+  return Array.from((raw || '').replace(/\s+/g, '')).join('')
+}
+
 export function latestByTime<T extends { updatedAt?: string; createdAt?: string }>(items: T[]): T | undefined {
   let best: T | undefined
   let bestTime = -1

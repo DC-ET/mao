@@ -1155,7 +1155,10 @@ export function useStreamWS() {
 
       case 'session_title_updated':
         if (sessionId && typeof data?.title === 'string') {
-          sessionStore.updateSession(sessionId, { title: data.title })
+          sessionStore.updateSession(sessionId, {
+            title: data.title,
+            ...(typeof data.titleMark === 'string' ? { titleMark: data.titleMark } : {}),
+          })
           if (data.sessionType === 'SIDE_TASK' && data.parentSessionId != null) {
             // 深层边路任务的事件只带直接父会话 id，而递归缓存 / Tab 状态都以根主会话 id 为键：
             // 按任务 id 反查所属根键，查不到（缓存未加载）回退直接父 id，兼容仅一级边路的旧数据

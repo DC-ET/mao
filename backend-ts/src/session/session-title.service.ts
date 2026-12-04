@@ -17,14 +17,11 @@ const NORMAL_PLACEHOLDER = '未命名会话';
 const SIDE_TASK_PLACEHOLDER = '任务';
 const IMAGE_TITLE = '图片消息';
 
-const SYSTEM_PROMPT = `你是会话标题生成器。根据用户首次消息提炼一个简洁、明确的主题短语。
+const SYSTEM_PROMPT = `你是会话标题生成器。根据用户首次消息提炼标题，并给出恰好 2 个字的关键词。
 要求：
-1. 目标长度不超过15个字符；
-2. 保留核心动作和对象，删除寒暄、语气词和背景赘述；
-3. 跟随用户消息的主要语言；
-4. 不使用“关于”“用户想要”“请求”等空泛前缀；
-5. 不使用句号、问号、感叹号；
-6. 只输出标题，不要引号、标签、Markdown 或解释。
+1. 只输出两行，不要引号、标签、Markdown 或解释；
+2. 第一行是标题：目标长度不超过15个字符，保留核心动作和对象，删除寒暄、语气词和背景赘述，跟随用户消息的主要语言，不使用“关于”“用户想要”“请求”等空泛前缀，不使用句号、问号、感叹号；
+3. 第二行是关键词：恰好2个字，概括主题，不要标点或空格；中文主题用2个汉字，英文主题用2个大写字母。
 输入可能包含【群内最近消息】【引用的消息】等背景段与【用户消息】请求段：以用户消息要办的事为主提炼，背景仅用于理解语境；用户消息只是 @提及 时，从背景段里找它实际要办的任务。`;
 
 interface TitleRegistry {
@@ -80,7 +77,7 @@ export class SessionTitleService {
       const preprocessed = await this.preprocess(rawText, session.userId);
       if (!preprocessed) {
         if (hasImage) {
-          await this.applyTitle(session, IMAGE_TITLE, modelId, startedAt, 'generated');
+          await this.applyTitle(session, IMAGE_TITLE, modelId, startedAt, 'generated', null, '图片');
         }
         return;
       }
@@ -89,11 +86,14 @@ export class SessionTitleService {
       modelId = model?.id ?? null;
 
       let title: string | null = null;
+      let titleMark: string | null = null;
       let result: 'generated' | 'fallback' = 'generated';
       let failureReason: string | null = null;
       if (model) {
         try {
-          title = cleanModelTitle(await this.invoke(preprocessed, model, session));
+          const parsed = parseTitleResponse(await this.invoke(preprocessed, model, session));
+          title = parsed.title;
+          titleMark = parsed.titleMark;
           if (!title) failureReason = 'empty_response';
         } catch (error) {
           failureReason = errorMessage(error);
@@ -106,7 +106,7 @@ export class SessionTitleService {
         result = 'fallback';
       }
       if (!title) return;
-      await this.applyTitle(session, title, modelId, startedAt, result, failureReason);
+      await this.applyTitle(session, title, modelId, startedAt, result, failureReason, titleMark);
     } catch (error) {
       console.warn(`[session-title] failed sessionId=${sessionId} modelId=${modelId ?? 'null'} durationMs=${Date.now() - startedAt}: ${errorMessage(error)}`);
     }
@@ -124,8 +124,8 @@ export class SessionTitleService {
     const model = await this.resolveTitleModel(session);
     if (model != null) {
       try {
-        const title = cleanModelTitle(await this.invoke(preprocessed, model, session));
-        if (title != null) return title;
+        const parsed = parseTitleResponse(await this.invoke(preprocessed, model, session));
+        if (parsed.title != null) return parsed.title;
       } catch (error) {
         console.warn(`[session-title] external generate failed sessionId=${sessionId}: ${errorMessage(error)}`);
       }
@@ -250,13 +250,22 @@ export class SessionTitleService {
     startedAt: number,
     result: 'generated' | 'fallback',
     failureReason: string | null = null,
+    titleMark: string | null = null,
   ): Promise<void> {
     const sessionId = session.id!;
     const placeholder = session.sessionType === 'SIDE_TASK' ? SIDE_TASK_PLACEHOLDER : NORMAL_PLACEHOLDER;
-    const updated = await this.sessionRepo.updateTitleIfPlaceholder(sessionId, session.sessionType ?? 'NORMAL', placeholder, title, nowSql());
+    const updated = await this.sessionRepo.updateTitleIfPlaceholder(
+      sessionId,
+      session.sessionType ?? 'NORMAL',
+      placeholder,
+      title,
+      nowSql(),
+      ...(titleMark ? [titleMark] : []),
+    );
     if (updated === 0) return;
     this.registry.send(session.userId!, wsEvent('session_title_updated', sessionId, {
       title,
+      ...(titleMark ? { titleMark } : {}),
       parentSessionId: session.parentSessionId ?? null,
       sessionType: session.sessionType ?? 'NORMAL',
     }));
@@ -284,6 +293,27 @@ export function cleanModelTitle(raw: string | null | undefined): string | null {
   }
   title = title.replace(/[。？！.!?]+$/u, '').trim();
   return title || null;
+}
+
+/** 标题模型两行输出：第一行标题，第二行恰好 2 个字的关键词。第二行不合格则只要标题。 */
+export function parseTitleResponse(raw: string | null | undefined): { title: string | null; titleMark: string | null } {
+  if (!raw) return { title: null, titleMark: null };
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((item) => item.trim()).filter(Boolean);
+  return {
+    title: cleanModelTitle(lines[0] ?? ''),
+    titleMark: normalizeTitleMark(lines[1] ?? ''),
+  };
+}
+
+export function normalizeTitleMark(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const compact = raw
+    .replace(/^(?:关键词|keyword)\s*[:：]\s*/i, '')
+    .replace(/[\s。？！.!?，,、"'“”‘’`]/g, '');
+  const chars = Array.from(compact);
+  if (chars.length !== 2) return null;
+  const mark = chars.join('');
+  return /^[\p{L}\p{N}]{2}$/u.test(mark) ? mark : null;
 }
 
 function responseText(response: ChatResponse): string {

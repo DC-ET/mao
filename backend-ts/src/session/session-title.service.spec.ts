@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SessionTitleService, cleanModelTitle } from './session-title.service.js';
+import { SessionTitleService, cleanModelTitle, parseTitleResponse } from './session-title.service.js';
 
 function makeService(overrides: Record<string, unknown> = {}) {
   const sessionRepo = {
@@ -61,6 +61,12 @@ describe('cleanModelTitle', () => {
     const long = '这是一个明显超过十五个字符但模型仍然返回的会话标题';
     expect(cleanModelTitle(long)).toBe(long);
   });
+
+  it('reads a two-character keyword from the second line', () => {
+    expect(parseTitleResponse('排查登录超时\n登录')).toEqual({ title: '排查登录超时', titleMark: '登录' });
+    expect(parseTitleResponse('Fix login\n关键词：LG')).toEqual({ title: 'Fix login', titleMark: 'LG' });
+    expect(parseTitleResponse('排查登录超时\n这是解释')).toEqual({ title: '排查登录超时', titleMark: null });
+  });
 });
 
 describe('SessionTitleService', () => {
@@ -89,6 +95,18 @@ describe('SessionTitleService', () => {
       type: 'session_title_updated',
       sessionId: 11,
       data: { title: '排查登录接口超时', parentSessionId: null, sessionType: 'NORMAL' },
+    }));
+  });
+
+  it('stores the two-character keyword together with the title', async () => {
+    const ctx = makeService();
+    ctx.llm.chat.mockResolvedValueOnce({ choices: [{ message: { content: '排查登录超时\n登录' } }] });
+    await ctx.service.generateAndApply(11, 21, '请排查登录超时');
+    expect(ctx.sessionRepo.updateTitleIfPlaceholder).toHaveBeenCalledWith(
+      11, 'NORMAL', '未命名会话', '排查登录超时', expect.any(String), '登录',
+    );
+    expect(ctx.registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+      data: expect.objectContaining({ title: '排查登录超时', titleMark: '登录' }),
     }));
   });
 
@@ -224,7 +242,7 @@ describe('SessionTitleService', () => {
     await ctx.service.generateAndApply(11, 21, [{ type: 'text', text: '' }, { type: 'image_url', imageUrl: { url: 'x' } }]);
     expect(ctx.llm.chat).not.toHaveBeenCalled();
     expect(ctx.sessionRepo.updateTitleIfPlaceholder).toHaveBeenCalledWith(
-      11, 'NORMAL', '未命名会话', '图片消息', expect.any(String),
+      11, 'NORMAL', '未命名会话', '图片消息', expect.any(String), '图片',
     );
   });
 

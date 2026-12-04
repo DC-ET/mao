@@ -441,10 +441,45 @@
 }
 
 .task-index-panel .avatar.session-av {
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  font-size: 13px;
+  letter-spacing: -0.04em;
+}
+
+.task-index-panel .avatar-agent {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  font-size: 13.5px;
+  background: var(--sb-surface);
+  color: var(--sb-ink-2);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 1.5px var(--sb-bg);
+}
+
+.task-index-panel .avatar-agent img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.task-index-panel .avatar.session-av.is-running .avatar-agent::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-top-color: var(--sb-primary);
+  animation: sidebar-spin 900ms linear infinite;
 }
 
 .task-index-panel .avatar-photo {
@@ -521,20 +556,6 @@
   font-weight: 700;
   line-height: 16px;
   text-align: center;
-}
-
-.task-index-panel .avatar.session-av.is-running::after {
-  content: "";
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--sb-surface);
-  border: 2px solid var(--sb-primary);
-  border-top-color: transparent;
-  animation: sidebar-spin 900ms linear infinite;
 }
 
 @keyframes sidebar-spin {

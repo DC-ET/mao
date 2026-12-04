@@ -558,9 +558,12 @@ export class SessionRepository {
     placeholder: string,
     title: string,
     updatedAt: string,
+    titleMark?: string | null,
   ): Promise<number> {
+    const fields: Record<string, unknown> = { title, updatedAt };
+    if (titleMark) fields.titleMark = titleMark;
     return this.updateWhere(
-      { title, updatedAt },
+      fields,
       "id = ? AND session_type = ? AND (title = ? OR title IS NULL OR TRIM(title) = '') AND deleted = 0",
       [sessionId, sessionType, placeholder],
     );

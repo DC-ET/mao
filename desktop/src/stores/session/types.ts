@@ -60,6 +60,8 @@ export interface Session {
   agentId: string
   agentName: string
   title: string
+  /** 标题关键词，固定 2 个字。空则头像取标题前两字。 */
+  titleMark?: string | null
   executionMode: 'CLOUD' | 'LOCAL'
   status: SessionStatus
   createdAt: string

@@ -6,6 +6,7 @@ import {
   formatSidebarTime,
   groupKindLabel,
   resolveSidebarStatus,
+  sessionAvatarText,
   sessionPrimaryText,
   sessionSecondaryText,
   sidebarStatusLabel,
@@ -23,6 +24,13 @@ describe('sidebarVisual', () => {
       { key: 'A', sessions: [{ createdAt: '2026-12-04T10:00:00' }] },
       { key: 'B', sessions: [{ createdAt: '2026-12-01T00:00:00' }] },
     )).toBeLessThan(0)
+  })
+
+  it('会话头像用两字关键词，没有则取标题前两字', () => {
+    expect(sessionAvatarText({ title: '排查登录超时', titleMark: '登录' })).toBe('登录')
+    expect(sessionAvatarText({ title: 'ZCode领鸡蛋专用' })).toBe('ZC')
+    expect(sessionAvatarText({ title: '你好' })).toBe('你好')
+    expect(sessionAvatarText({ title: '' })).toBe('?')
   })
 
   it('头像字：中文首字、短拉丁前缀、长英文首字母', () => {

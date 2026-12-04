@@ -29,8 +29,10 @@
       :mark="mark"
       :tone="tone"
       size="session"
-      :image-url="imageUrl"
       :running="status === 'running'"
+      :agent-mark="agentMark"
+      :agent-image-url="imageUrl"
+      :agent-title="agent?.name || session.agentName"
     />
     <span class="row-main">
       <span class="row-top">
@@ -107,6 +109,7 @@ import {
   avatarMark,
   avatarTone,
   formatSidebarTime,
+  sessionAvatarText,
   sessionPrimaryText,
   sessionSecondaryText,
   sidebarStatusLabel,
@@ -151,8 +154,9 @@ const primary = computed(() => sessionPrimaryText(props.session))
 const secondary = computed(() => sessionSecondaryText(props.session))
 const timeText = computed(() => formatSidebarTime(props.session.updatedAt || props.session.createdAt, now.value))
 const agent = computed(() => agentStore.getAgentById(props.session.agentId))
-const mark = computed(() => avatarMark(agent.value?.name || props.session.agentName || primary.value))
-const tone = computed(() => avatarTone(props.session.agentId || props.session.agentName || primary.value))
+const mark = computed(() => sessionAvatarText(props.session))
+const tone = computed(() => avatarTone(props.session.title || props.session.titleMark || props.session.id))
+const agentMark = computed(() => avatarMark(agent.value?.name || props.session.agentName || ''))
 const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
 const pillLabel = computed(() => sidebarStatusLabel(props.status))
 

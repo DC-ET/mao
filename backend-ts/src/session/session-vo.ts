@@ -27,6 +27,8 @@ export interface SessionVO {
   agentId?: number | null;
   agentName?: string;
   title?: string | null;
+  /** 标题关键词，固定 2 个字。空则客户端取标题前两字。 */
+  titleMark?: string | null;
   status?: string | null;
   executionMode?: string | null;
   workspace?: string | null;
@@ -207,6 +209,7 @@ export function toSessionVO(
     id: session.id,
     agentId: session.agentId,
     title: session.title,
+    titleMark: session.titleMark ?? null,
     status: session.status,
     executionMode: session.executionMode,
     workspace: session.workspace,
