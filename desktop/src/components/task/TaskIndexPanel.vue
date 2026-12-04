@@ -525,7 +525,8 @@ async function loadFocus() {
   focusError.value = false
   resetFocusUnreadPins()
   try {
-    await sessionStore.fetchFocusSessions(true)
+    // 还没有聚焦数据时要露出加载态；已有列表则静默刷新，避免整表闪一下。
+    await sessionStore.fetchFocusSessions(sessionStore.focusLoaded)
   } catch {
     focusError.value = true
   }

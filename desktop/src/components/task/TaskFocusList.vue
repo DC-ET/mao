@@ -1,6 +1,7 @@
 <template>
   <div v-if="focusLoading && total === 0" class="panel-loading">
     <el-icon class="is-loading"><Loading /></el-icon>
+    <span>加载中</span>
   </div>
   <div v-else-if="focusError" class="panel-error">
     <span>聚焦列表加载失败</span>
