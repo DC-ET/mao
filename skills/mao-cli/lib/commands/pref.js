@@ -15,7 +15,7 @@ const { outputResult } = require('../output');
 
 const HELP = `用法:
   mao pref task-panel get
-  mao pref task-panel set --group-order a,b,c [--collapsed-groups x,y] [--group-aliases '{"g":"别名"}'] [--expected-version <n>]
+  mao pref task-panel set --group-order a,b,c [--collapsed-groups x,y] [--group-aliases '{"g":"别名"}'] [--group-avatars '{"g":"/uploads/a.png"}'] [--expected-version <n>]
   mao pref task-notification get
   mao pref task-notification set --enabled true|false [--channel DINGTALK|FEISHU|EMAIL] [--webhook-url <url>]
   mao pref task-notification test --channel DINGTALK|FEISHU|EMAIL [--webhook-url <url>]
@@ -74,9 +74,14 @@ async function handle(ctx) {
       if (groupAliases !== undefined && (typeof groupAliases !== 'object' || groupAliases === null || Array.isArray(groupAliases))) {
         throw createCliError('--group-aliases 必须是 JSON 对象，如 \'{"g1":"研发"}\'');
       }
+      const groupAvatars = parseJsonFlag(flags, 'group-avatars');
+      if (groupAvatars !== undefined && (typeof groupAvatars !== 'object' || groupAvatars === null || Array.isArray(groupAvatars))) {
+        throw createCliError('--group-avatars 必须是 JSON 对象，如 \'{"g1":"/uploads/a.png"}\'');
+      }
       const expectedVersion = optionalNumber(flags, 'expected-version');
       const body = { groupOrder, collapsedGroups };
       if (groupAliases !== undefined) body.groupAliases = groupAliases;
+      if (groupAvatars !== undefined) body.groupAvatars = groupAvatars;
       if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
       const result = await request({
         ...common,

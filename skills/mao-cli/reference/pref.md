@@ -35,6 +35,7 @@
 | `groupOrder` | 字符串数组 | 分组显示顺序 |
 | `collapsedGroups` | 字符串数组 | 默认折叠的分组名 |
 | `groupAliases` | 对象 | 分组 key → 自定义显示名映射（任务分组右键重命名） |
+| `groupAvatars` | 对象 | 分组 key → 自定义头像 URL（任务栏第二层点击头像上传，按当前用户保存） |
 | `version` | 数字 | 偏好版本（PUT 乐观锁 `expectedVersion` 的依据） |
 
 ### 示例
@@ -58,6 +59,7 @@ mao pref task-panel get --json
 | `--group-order` | 是 | 逗号分隔字符串 | 分组顺序，如 `running,recent,archived` → `groupOrder` 数组 |
 | `--collapsed-groups` | 否 | 逗号分隔字符串 | 折叠分组，缺省为空数组 → `collapsedGroups` |
 | `--group-aliases` | 否 | JSON 对象 | 分组别名映射，如 `'{"g1":"研发"}'` → `groupAliases`；显式传 `{}` 清空，不传保留原值 |
+| `--group-avatars` | 否 | JSON 对象 | 分组头像映射，如 `'{"g1":"/uploads/a.png"}'` → `groupAvatars`；显式传 `{}` 清空，不传保留原值 |
 | `--expected-version` | 否 | 数字 | PUT 乐观锁版本 → `expectedVersion`；与当前 `version` 不一致时服务端拒绝 |
 
 ### 参数约束
@@ -65,6 +67,7 @@ mao pref task-panel get --json
 - `--group-order` 会按逗号拆分并去除空白；不要传空字符串
 - 分组名需与桌面端任务面板实际分组标识一致
 - `groupAliases` 语义：保存时不传该字段则保留已有别名（旧客户端兼容）；显式传 `{}` 才清空。别名值截断 50 字符，空 key / 空值条目会被服务端剔除；全部分组 key（含 `LOCAL:未设置`、`CLOUD:临时工作区`、`FEISHU_*`、`DINGTALK_*`）均允许别名
+- `groupAvatars` 语义与别名相同：不传保留，显式 `{}` 清空。只接受 `/uploads/` 路径或 http(s) 地址，超长、空白、`javascript:` 和路径穿越会被剔除
 
 ### 示例
 

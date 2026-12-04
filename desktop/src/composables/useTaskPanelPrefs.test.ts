@@ -156,6 +156,33 @@ describe('多端冲突合并（PREFERENCE_CONFLICT 3032）', () => {
     expect(lastPut?.[1]).toMatchObject({ groupOrder: ['B', 'A', 'C'], expectedVersion: 9 })
   })
 
+  it('只保存了分组头像时也会加载，并在冲突合并时保留本地新头像', async () => {
+    const prefs = await loadBaseline({
+      groupOrder: [],
+      collapsedGroups: [],
+      groupAliases: {},
+      groupAvatars: { 'CLOUD:mao': '/uploads/a.png' },
+      version: 3,
+    })
+    expect(prefs.groupAvatars.value).toEqual({ 'CLOUD:mao': '/uploads/a.png' })
+
+    prefs.setGroupAvatar('CLOUD:mao', '/uploads/b.png')
+    vi.mocked(api.put).mockRejectedValueOnce(CONFLICT)
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: { 'CLOUD:other': '/uploads/c.png' }, version: 4 },
+    })
+    vi.mocked(api.put).mockResolvedValueOnce({
+      data: { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, version: 5 },
+    })
+    await flushSave()
+
+    const lastPut = vi.mocked(api.put).mock.calls.at(-1)
+    expect(lastPut?.[1]).toMatchObject({
+      groupAvatars: { 'CLOUD:mao': '/uploads/b.png', 'CLOUD:other': '/uploads/c.png' },
+      expectedVersion: 4,
+    })
+  })
+
   it('合并时的重取也失败：明确提示用户刷新，而不是静默丢弃', async () => {
     const prefs = await loadBaseline({
       groupOrder: ['A'],

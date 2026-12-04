@@ -125,8 +125,10 @@ vi.mock('../../composables/useTaskPanelPrefs', () => ({
     toggleGroupCollapsed: vi.fn(),
     expandGroup: vi.fn(),
     groupAliases: ref({}),
+    groupAvatars: ref({}),
     renameGroup: vi.fn(),
     resetGroupAlias: vi.fn(),
+    setGroupAvatar: vi.fn(),
   }),
 }))
 vi.mock('../../utils/sessionShare', () => ({ downloadSessionJsonl: vi.fn() }))

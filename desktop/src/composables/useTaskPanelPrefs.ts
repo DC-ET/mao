@@ -12,6 +12,7 @@ const LEGACY_ALIASES_KEY = 'task-group-aliases'
 const groupOrder = ref<string[]>([])
 const collapsedGroups = ref<Set<string>>(new Set())
 const groupAliases = ref<Record<string, string>>({})
+const groupAvatars = ref<Record<string, string>>({})
 const loaded = ref(false)
 const loading = ref(false)
 
@@ -112,6 +113,7 @@ async function persistPrefs() {
           groupOrder: groupOrder.value,
           collapsedGroups: Array.from(collapsedGroups.value),
           groupAliases: groupAliases.value,
+          groupAvatars: groupAvatars.value,
           ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
         }, PREFS_REQUEST_CONFIG)
         if (typeof data?.version === 'number') savedVersion = data.version
@@ -162,26 +164,27 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
   try {
     const { data } = await api.get('/user-preferences/task-panel', PREFS_REQUEST_CONFIG)
     if (typeof data?.version === 'number') savedVersion = data.version
-    const serverAliases =
-      data?.groupAliases && typeof data.groupAliases === 'object' && !Array.isArray(data.groupAliases)
-        ? data.groupAliases
-        : {}
+    const serverAliases = readStringMap(data?.groupAliases)
+    const serverAvatars = readStringMap(data?.groupAvatars)
     const serverOrder = Array.isArray(data?.groupOrder) ? data.groupOrder : []
     const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
-    // 服务端为基线，本地独有的分组 key 优先保留（重命名/拖拽/折叠的结果），其余以服务端为准。
+    // 服务端为基线，本地独有的分组 key 优先保留（重命名/拖拽/折叠/头像的结果），其余以服务端为准。
     const mergedAliases: Record<string, string> = { ...serverAliases, ...groupAliases.value }
+    const mergedAvatars: Record<string, string> = { ...serverAvatars, ...groupAvatars.value }
     const mergedOrder = serverOrder.length > 0 ? mergeKeyOrder(serverOrder, groupOrder.value) : groupOrder.value
     const mergedCollapsed = new Set([...serverCollapsed, ...collapsedGroups.value])
     const { data: updated } = await api.put('/user-preferences/task-panel', {
       groupOrder: mergedOrder,
       collapsedGroups: Array.from(mergedCollapsed),
       groupAliases: mergedAliases,
+      groupAvatars: mergedAvatars,
       ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
     }, PREFS_REQUEST_CONFIG)
     if (typeof updated?.version === 'number') savedVersion = updated.version
     groupOrder.value = mergedOrder
     collapsedGroups.value = mergedCollapsed
     groupAliases.value = mergedAliases
+    groupAvatars.value = mergedAvatars
     clearLegacyOrder()
     clearLegacyAliases()
     return true
@@ -217,18 +220,23 @@ export function useTaskPanelPrefs() {
         if (typeof data?.version === 'number') savedVersion = data.version
         const serverOrder = Array.isArray(data?.groupOrder) ? data.groupOrder : []
         const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
-        const serverAliases =
-          data?.groupAliases && typeof data.groupAliases === 'object' && !Array.isArray(data.groupAliases)
-            ? data.groupAliases
-            : {}
+        const serverAliases = readStringMap(data?.groupAliases)
+        const serverAvatars = readStringMap(data?.groupAvatars)
 
-        if (serverOrder.length > 0 || serverCollapsed.length > 0 || Object.keys(serverAliases).length > 0) {
+        if (
+          serverOrder.length > 0
+          || serverCollapsed.length > 0
+          || Object.keys(serverAliases).length > 0
+          || Object.keys(serverAvatars).length > 0
+        ) {
           groupOrder.value = serverOrder
           collapsedGroups.value = new Set(serverCollapsed)
           groupAliases.value = serverAliases
+          groupAvatars.value = serverAvatars
           clearLegacyOrder()
           clearLegacyAliases()
         } else {
+          groupAvatars.value = {}
           const legacyOrder = readLegacyOrder()
           groupOrder.value = legacyOrder
           collapsedGroups.value = new Set()
@@ -276,6 +284,16 @@ export function useTaskPanelPrefs() {
     const next = { ...groupAliases.value }
     delete next[key]
     groupAliases.value = next
+    scheduleSave()
+  }
+
+  /** 设置或清除分组头像。url 为空时恢复字母头像。 */
+  function setGroupAvatar(key: string, url: string | null) {
+    const trimmed = url?.trim() ?? ''
+    const next = { ...groupAvatars.value }
+    if (!trimmed) delete next[key]
+    else next[key] = trimmed
+    groupAvatars.value = next
     scheduleSave()
   }
 
@@ -349,6 +367,7 @@ export function useTaskPanelPrefs() {
     groupOrder,
     collapsedGroups,
     groupAliases,
+    groupAvatars,
     loaded,
     loading,
     loadPrefs,
@@ -359,6 +378,12 @@ export function useTaskPanelPrefs() {
     sortGroups,
     onDragEnd,
     renameGroup,
-    resetGroupAlias
+    resetGroupAlias,
+    setGroupAvatar,
   }
+}
+
+function readStringMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return value as Record<string, string>
 }

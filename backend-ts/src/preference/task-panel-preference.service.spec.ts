@@ -219,6 +219,38 @@ describe('task-panel 别名归一化', () => {
     await service.save(14, { groupOrder: [], collapsedGroups: [], groupAliases: undefined });
     const insertedRow = vi.mocked(mapper.insert).mock.calls.at(-1)![0];
     expect(insertedRow.groupAliases).toBe('{}');
+    expect(insertedRow.groupAvatars).toBe('{}');
+  });
+
+  it('saveKeepsAvatarsWhenOmittedAndDropsUnsafeUrls', async () => {
+    const existing: UserTaskPanelPreference = {
+      userId: 30,
+      groupOrder: '[]',
+      collapsedGroups: '[]',
+      groupAliases: '{}',
+      groupAvatars: '{"CLOUD:mao":"/uploads/a.png"}',
+      version: 1,
+    };
+    vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
+    const kept = await service.save(30, { groupOrder: [], collapsedGroups: [], groupAliases: {} });
+    expect(kept.groupAvatars).toEqual({ 'CLOUD:mao': '/uploads/a.png' });
+
+    const saved = await service.save(30, {
+      groupOrder: [],
+      collapsedGroups: [],
+      groupAliases: {},
+      groupAvatars: {
+        'CLOUD:mao': '/uploads/b.png',
+        bad: 'javascript:alert(1)',
+        traversal: '/uploads/../secret',
+        remote: 'https://cdn.example.com/a.webp',
+        empty: '  ',
+      },
+    });
+    expect(saved.groupAvatars).toEqual({
+      'CLOUD:mao': '/uploads/b.png',
+      remote: 'https://cdn.example.com/a.webp',
+    });
   });
 });
 

@@ -49,6 +49,7 @@ export class MysqlUserTaskPanelPreferenceRepository implements UserTaskPanelPref
       groupOrder: row.groupOrder,
       collapsedGroups: row.collapsedGroups,
       groupAliases: row.groupAliases ?? '{}',
+      groupAvatars: row.groupAvatars ?? '{}',
       version: row.version ?? 0,
     });
   }
@@ -61,9 +62,9 @@ export class MysqlUserTaskPanelPreferenceRepository implements UserTaskPanelPref
     const expectedVersion = row.version ?? 0;
     const result = await this.db.execute(
       `UPDATE user_task_panel_preference
-          SET group_order = ?, collapsed_groups = ?, group_aliases = ?, version = ?
+          SET group_order = ?, collapsed_groups = ?, group_aliases = ?, group_avatars = ?, version = ?
         WHERE user_id = ? AND version = ?`,
-      [row.groupOrder, row.collapsedGroups, row.groupAliases ?? '{}', expectedVersion + 1, row.userId, expectedVersion],
+      [row.groupOrder, row.collapsedGroups, row.groupAliases ?? '{}', row.groupAvatars ?? '{}', expectedVersion + 1, row.userId, expectedVersion],
     );
     return result.affectedRows === 1;
   }

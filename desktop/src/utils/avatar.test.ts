@@ -12,6 +12,8 @@ describe('resolveAvatarUrl', () => {
     expect(resolveAvatarUrl(null)).toBeUndefined()
     expect(resolveAvatarUrl('')).toBeUndefined()
     expect(resolveAvatarUrl('https://oss.example.com/avatar.png')).toBe('https://oss.example.com/avatar.png')
+    expect(resolveAvatarUrl('javascript:alert(1)')).toBeUndefined()
+    expect(resolveAvatarUrl('/uploads/../secret')).toBeUndefined()
   })
 
   it.each([

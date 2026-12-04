@@ -144,6 +144,38 @@
   flex: 1;
 }
 
+.task-index-panel .l2-avatar-btn {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 11px;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.task-index-panel .l2-avatar-btn:hover .avatar,
+.task-index-panel .l2-avatar-btn:focus-visible .avatar {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055), 0 0 0 2px var(--aw-accent, #3b82f6);
+}
+
+.task-index-panel .l2-avatar-btn:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.task-index-panel .l2-avatar-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .task-index-panel .pane-title,
 .task-index-panel .panel-title {
   margin: 0;

@@ -19,6 +19,7 @@ interface TaskPanelPreferenceRequest {
   groupOrder?: string[] | null;
   collapsedGroups?: string[] | null;
   groupAliases?: Record<string, string> | null;
+  groupAvatars?: Record<string, string> | null;
   /** 客户端 GET 时拿到的 version；带上即启用乐观锁校验。 */
   expectedVersion?: number | null;
 }
@@ -65,8 +66,9 @@ export function registerUserTaskPanelPreferenceRoutes(app: FastifyInstance, deps
     const state: TaskPanelPreferenceSaveState = {
       groupOrder: body.groupOrder ?? [],
       collapsedGroups: body.collapsedGroups ?? [],
-      // 旧客户端不传 groupAliases 时保留已有别名（service 层区分 undefined 与 {}）。
+      // 旧客户端不传 groupAliases / groupAvatars 时保留已有值（service 层区分 undefined 与 {}）。
       groupAliases: body.groupAliases ?? undefined,
+      groupAvatars: body.groupAvatars ?? undefined,
       expectedVersion: body.expectedVersion == null ? null : Number(body.expectedVersion),
     };
     return sendOk(reply, toTaskPanelVO(await taskPanelPreferenceService.save(userId, state)));
@@ -78,6 +80,7 @@ function toTaskPanelVO(state: TaskPanelPreferenceStateWithVersion): TaskPanelPre
     groupOrder: state.groupOrder,
     collapsedGroups: state.collapsedGroups,
     groupAliases: state.groupAliases,
+    groupAvatars: state.groupAvatars,
     version: state.version,
   };
 }

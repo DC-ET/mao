@@ -31,6 +31,7 @@
           :mark="avatarMark(group.label)"
           :tone="avatarTone(group.key)"
           :kind="groupIconKind(group.key, group.sessions)"
+          :image-url="groupAvatarUrl(group.key)"
           :unread-count="unreadCount(group.sessions)"
         />
         <span class="row-main">
@@ -97,6 +98,7 @@ const props = defineProps<{
   onGroupRenameKeydown: (e: KeyboardEvent) => void
   onGroupRenameBlur: () => void
   groupAliasTooltip: (key: string) => string
+  groupAvatarUrl: (key: string) => string | undefined
   statusOf: (session: Session) => SidebarStatus
   onGroupDragStart: (e: DragEvent, index: number) => void
   onGroupDragOver: (e: DragEvent, index: number) => void

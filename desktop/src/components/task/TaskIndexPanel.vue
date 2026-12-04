@@ -82,6 +82,7 @@
                 :on-group-rename-keydown="onGroupRenameKeydown"
                 :on-group-rename-blur="onGroupRenameBlur"
                 :group-alias-tooltip="groupAliasTooltip"
+                :group-avatar-url="groupAvatarUrl"
                 :status-of="statusOf"
                 :on-group-drag-start="onGroupDragStart"
                 :on-group-drag-over="onGroupDragOver"
@@ -157,11 +158,31 @@
           <div class="pane-header pane-header--detail" :class="{ 'is-scrolled': l2Scrolled }">
             <div class="l2-nav">
               <div class="l2-identity">
-                <TaskSidebarAvatar
+                <button
                   v-if="viewingGroup"
-                  :mark="avatarMark(viewingGroup.label)"
-                  :tone="avatarTone(viewingGroup.key)"
-                  :kind="groupIconKind(viewingGroup.key, viewingGroup.sessions)"
+                  type="button"
+                  class="l2-avatar-btn"
+                  :title="groupAvatarActionTitle(viewingGroup.key)"
+                  :aria-label="groupAvatarActionTitle(viewingGroup.key)"
+                  :disabled="uploadingGroupAvatar"
+                  @click="pickGroupAvatar"
+                  @contextmenu.prevent="resetViewingGroupAvatar"
+                >
+                  <TaskSidebarAvatar
+                    :mark="avatarMark(viewingGroup.label)"
+                    :tone="avatarTone(viewingGroup.key)"
+                    :kind="groupIconKind(viewingGroup.key, viewingGroup.sessions)"
+                    :image-url="groupAvatarUrl(viewingGroup.key)"
+                  />
+                </button>
+                <input
+                  ref="groupAvatarInput"
+                  class="l2-avatar-input"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  @change="onGroupAvatarPicked"
                 />
                 <div class="l2-title-stack">
                   <h2 class="l2-title" :title="viewingGroup?.label || ''">{{ viewingGroup?.label || '分组' }}</h2>
@@ -296,7 +317,9 @@
       :menu-export-jsonl="menuExportJsonl"
       :menu-rename-group="menuRenameGroup"
       :menu-reset-group="menuResetGroup"
+      :menu-reset-group-avatar="menuResetGroupAvatar"
       :has-group-alias="hasGroupAlias"
+      :has-group-avatar="hasGroupAvatar"
     />
 
     <ShareDialog v-model="shareVisible" :session-id="shareSessionId" />
@@ -326,6 +349,8 @@ import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
 import { avatarMark, avatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
+import { resolveAvatarUrl } from '../../utils/avatar'
+import { uploadImages } from '../../utils/imageUpload'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 
 const props = defineProps<{
@@ -345,7 +370,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
-const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, resetGroupAlias } = useTaskPanelPrefs()
+const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, groupAvatars, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
 const FOCUS_DEFAULT_VISIBLE = 20
@@ -621,6 +646,62 @@ function hasGroupAlias(key: string): boolean {
   return !!groupAliases.value[key]?.trim()
 }
 
+function hasGroupAvatar(key: string): boolean {
+  return !!groupAvatarUrl(key)
+}
+
+function groupAvatarUrl(key: string): string | undefined {
+  return resolveAvatarUrl(groupAvatars.value[key])
+}
+
+function groupAvatarActionTitle(key: string): string {
+  return hasGroupAvatar(key) ? '点击更换头像，右键恢复默认' : '点击上传头像'
+}
+
+const groupAvatarInput = ref<HTMLInputElement | null>(null)
+const uploadingGroupAvatar = ref(false)
+const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024
+
+function pickGroupAvatar() {
+  groupAvatarInput.value?.click()
+}
+
+function resetViewingGroupAvatar() {
+  const key = viewingGroupKey.value
+  if (!key || !hasGroupAvatar(key)) return
+  setGroupAvatar(key, null)
+  ElMessage.success('已恢复默认头像')
+}
+
+async function onGroupAvatarPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const key = viewingGroupKey.value
+  if (!file || !key) return
+  const allowed = /^image\/(jpeg|png|webp)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
+  if (!allowed) {
+    ElMessage.warning('请选择 jpg、png 或 webp 图片')
+    return
+  }
+  if (file.size > GROUP_AVATAR_MAX_BYTES) {
+    ElMessage.warning('图片不能超过 5MB')
+    return
+  }
+  uploadingGroupAvatar.value = true
+  try {
+    const urls = await uploadImages([file])
+    const url = urls[0]
+    if (!url || !resolveAvatarUrl(url)) {
+      if (url) ElMessage.warning('头像地址无效，请重新上传')
+      return
+    }
+    setGroupAvatar(key, url)
+  } finally {
+    uploadingGroupAvatar.value = false
+  }
+}
+
 /** 存在别名时 tooltip 提示真实推导名，避免用户忘记别名对应的目录/渠道身份。 */
 function groupAliasTooltip(key: string): string {
   const alias = groupAliases.value[key]?.trim()
@@ -631,7 +712,7 @@ function groupAliasTooltip(key: string): string {
 }
 
 function openGroupContextMenu(e: MouseEvent, key: string) {
-  if (!isGroupRenameable(key) && !hasGroupAlias(key)) return
+  if (!isGroupRenameable(key) && !hasGroupAlias(key) && !hasGroupAvatar(key)) return
   // 互斥：分组菜单打开时关闭会话菜单，避免两个浮层叠加
   closeContextMenu()
   const menuWidth = 140
@@ -657,6 +738,14 @@ function menuResetGroup() {
   if (!key) return
   resetGroupAlias(key)
   ElMessage.success('已恢复默认名称')
+}
+
+function menuResetGroupAvatar() {
+  const key = groupContextMenu.key
+  closeGroupContextMenu()
+  if (!key) return
+  setGroupAvatar(key, null)
+  ElMessage.success('已恢复默认头像')
 }
 
 function closeGroupContextMenu() {

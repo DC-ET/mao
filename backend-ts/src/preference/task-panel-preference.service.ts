@@ -26,6 +26,7 @@ export class UserTaskPanelPreferenceService {
       groupOrder: parseStringList(row.groupOrder),
       collapsedGroups: parseStringList(row.collapsedGroups),
       groupAliases: parseStringMap(row.groupAliases),
+      groupAvatars: parseStringMap(row.groupAvatars),
       version: Number(row.version ?? 0),
     };
   }
@@ -39,22 +40,34 @@ export class UserTaskPanelPreferenceService {
   async save(userId: number, state: TaskPanelPreferenceSaveState): Promise<TaskPanelPreferenceStateWithVersion> {
     const normalized = normalize(state);
     const row = await this.preferenceRepo.findByUserId(userId);
-    // 旧客户端不传 groupAliases（undefined）时保留已有别名；显式传 {} 才是清空。
+    // 旧客户端不传 groupAliases / groupAvatars（undefined）时保留已有值；显式传 {} 才是清空。
     const aliasesJson =
       normalized.groupAliases !== undefined
         ? writeStringMap(normalized.groupAliases)
         : (row?.groupAliases != null ? row.groupAliases : writeStringMap({}));
+    const avatarsJson =
+      normalized.groupAvatars !== undefined
+        ? writeStringMap(normalized.groupAvatars)
+        : (row?.groupAvatars != null ? row.groupAvatars : writeStringMap({}));
     const expectedVersion = state.expectedVersion == null ? null : Number(state.expectedVersion);
+    const saved: TaskPanelPreferenceStateWithVersion = {
+      groupOrder: normalized.groupOrder,
+      collapsedGroups: normalized.collapsedGroups,
+      groupAliases: parseStringMap(aliasesJson),
+      groupAvatars: parseStringMap(avatarsJson),
+      version: 0,
+    };
     if (row == null) {
       const created: UserTaskPanelPreference = {
         userId,
         groupOrder: writeStringList(normalized.groupOrder),
         collapsedGroups: writeStringList(normalized.collapsedGroups),
         groupAliases: aliasesJson,
+        groupAvatars: avatarsJson,
         version: 0,
       };
       await this.preferenceRepo.insert(created);
-      return { ...normalized, groupAliases: parseStringMap(aliasesJson), version: 0 };
+      return saved;
     }
     if (expectedVersion != null && expectedVersion !== Number(row.version ?? 0)) {
       throw new TaskPanelPreferenceConflictException();
@@ -62,17 +75,19 @@ export class UserTaskPanelPreferenceService {
     row.groupOrder = writeStringList(normalized.groupOrder);
     row.collapsedGroups = writeStringList(normalized.collapsedGroups);
     row.groupAliases = aliasesJson;
+    row.groupAvatars = avatarsJson;
     const updated = await this.preferenceRepo.updateByUserId(row);
     if (!updated) {
       // SELECT 与 UPDATE 之间被并发写入抢先：同样按冲突处理，让客户端重取合并。
       throw new TaskPanelPreferenceConflictException();
     }
-    return { ...normalized, groupAliases: parseStringMap(aliasesJson), version: (row.version ?? 0) + 1 };
+    saved.version = (row.version ?? 0) + 1;
+    return saved;
   }
 }
 
 export function emptyState(): TaskPanelPreferenceStateWithVersion {
-  return { groupOrder: [], collapsedGroups: [], groupAliases: {}, version: 0 };
+  return { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, version: 0 };
 }
 
 /** 别名 map 的存储 JSON（MySQL JSON 列，空 map 写 '{}'）。 */
@@ -84,20 +99,60 @@ function normalize(state: TaskPanelPreferenceSaveState): {
   groupOrder: string[];
   collapsedGroups: string[];
   groupAliases?: Record<string, string>;
+  groupAvatars?: Record<string, string>;
 } {
   return {
     groupOrder: dedupe(state.groupOrder),
     collapsedGroups: dedupe(state.collapsedGroups),
-    // undefined = 旧客户端未传，保留已有别名；其余按 map 归一化。
+    // undefined = 旧客户端未传，保留已有值；其余按 map 归一化。
     groupAliases:
       state.groupAliases === undefined || state.groupAliases === null
         ? undefined
         : normalizeAliases(state.groupAliases),
+    groupAvatars:
+      state.groupAvatars === undefined || state.groupAvatars === null
+        ? undefined
+        : normalizeAvatars(state.groupAvatars),
   };
 }
 
 /** 别名上限：分组名展示宽度有限，超长名会截断显示。 */
 const GROUP_ALIAS_MAX_LENGTH = 50;
+/** 头像 URL 上限：对象存储公开地址可能带查询串，超长直接丢弃，避免截断后变成坏链。 */
+const GROUP_AVATAR_MAX_LENGTH = 2048;
+
+/**
+ * 只接受上传接口返回的站内路径，或对象存储的 http(s) 公开地址。
+ * 拒绝 javascript:、data: 和路径穿越，避免偏好字段被写成可执行地址。
+ */
+export function isStoredAvatarUrl(value: string): boolean {
+  if (!value || value.length > GROUP_AVATAR_MAX_LENGTH || /\s/.test(value)) return false;
+  if (value.startsWith('/uploads/')) {
+    return !value.includes('..') && !value.includes('\\');
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeAvatars(values: Record<string, string> | null | undefined): Record<string, string> {
+  if (values == null || typeof values !== 'object' || Array.isArray(values)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(values)) {
+    const key = rawKey.trim();
+    const value = typeof rawValue === 'string' ? rawValue.trim() : '';
+    if (key.length === 0 || !isGroupRenameable(key) || !isStoredAvatarUrl(value)) {
+      continue;
+    }
+    result[key] = value;
+  }
+  return result;
+}
 
 /**
  * 归一化别名 map：值 trim、截断 50 字符、剔除空 key/空值。

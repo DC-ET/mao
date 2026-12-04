@@ -37,6 +37,7 @@
     >
       <div v-if="isGroupRenameable(groupContextMenu.key)" class="context-menu-item" @click="menuRenameGroup">重命名</div>
       <div v-if="hasGroupAlias(groupContextMenu.key)" class="context-menu-item" @click="menuResetGroup">重置名称</div>
+      <div v-if="hasGroupAvatar(groupContextMenu.key)" class="context-menu-item" @click="menuResetGroupAvatar">恢复默认头像</div>
     </div>
   </Teleport>
 </template>
@@ -68,7 +69,9 @@ defineProps<{
   menuExportJsonl: () => void
   menuRenameGroup: () => void
   menuResetGroup: () => void
+  menuResetGroupAvatar: () => void
   hasGroupAlias: (key: string) => boolean
+  hasGroupAvatar: (key: string) => boolean
 }>()
 </script>
 
