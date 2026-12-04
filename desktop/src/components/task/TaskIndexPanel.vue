@@ -56,7 +56,7 @@
             </div>
           </div>
 
-          <div class="pane-list panel-content" @scroll="onL1Scroll">
+          <div ref="l1ListEl" class="pane-list panel-content" @scroll="onL1Scroll">
             <div v-if="loadError && indexListEmpty" class="index-error-strip" role="alert">
               <span class="index-error-text">任务列表加载失败</span>
               <button type="button" class="index-error-retry" @click="emit('retry')">重试</button>
@@ -91,7 +91,8 @@
                 :attention-sessions="focusBuckets.attention"
                 :running-sessions="focusBuckets.running"
                 :unread-sessions="focusBuckets.unread"
-                :done-sessions="focusBuckets.done"
+                :done-sessions="visibleDoneSessions"
+                :done-total="focusBuckets.done.length"
                 :active-session-id="activeSessionId"
                 :confirming-delete-id="confirmingDeleteId"
                 :editing-session-id="editingSessionId"
@@ -341,6 +342,8 @@ const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, renameGroup, reset
 useRelativeTime()
 
 const FOCUS_DEFAULT_VISIBLE = 20
+/** 与第二层会话列表同一页大小：滚近底部或首屏装不满时再展开这么多条。 */
+const FOCUS_DONE_PAGE_SIZE = 20
 const HISTORY_DAYS = 3
 const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 
@@ -361,7 +364,10 @@ const editingTitle = ref('')
 const viewingGroupKey = ref<string | null>(null)
 const l1Scrolled = ref(false)
 const l2Scrolled = ref(false)
+const l1ListEl = ref<HTMLElement | null>(null)
 const l2ListEl = ref<HTMLElement | null>(null)
+/** 聚焦「已完成任务」已展开的条数。接近底部或首屏装不满时再加一页。 */
+const doneVisibleCount = ref(FOCUS_DONE_PAGE_SIZE)
 
 // 聚焦模式状态
 const focusVisibleCount = ref(FOCUS_DEFAULT_VISIBLE)
@@ -776,6 +782,7 @@ watch(
   (mode) => {
     if (mode === 'focus') {
       focusVisibleCount.value = FOCUS_DEFAULT_VISIBLE
+      doneVisibleCount.value = FOCUS_DONE_PAGE_SIZE
       void loadFocus()
     }
   }
@@ -949,7 +956,11 @@ async function revealActiveSession(id: string | null) {
     }
     if (plan.expandHistory) historyCollapsed.value = false
     if (plan.visibleCount > focusVisibleCount.value) focusVisibleCount.value = plan.visibleCount
-    if (focusBuckets.value.done.some((s) => String(s.id) === String(id))) historyCollapsed.value = false
+    const doneIndex = focusBuckets.value.done.findIndex((s) => String(s.id) === String(id))
+    if (doneIndex >= 0) {
+      historyCollapsed.value = false
+      doneVisibleCount.value = Math.max(doneVisibleCount.value, doneIndex + 1)
+    }
   } else {
     const plan = planGroupReveal(
       id,
@@ -1173,6 +1184,18 @@ watch(focusBuckets, (buckets) => {
   stickyUnreadIds.value = ids
 })
 
+const visibleDoneSessions = computed(() => focusBuckets.value.done.slice(0, doneVisibleCount.value))
+
+function fillVisibleDone() {
+  if (props.listMode !== 'focus' || historyCollapsed.value) return
+  const el = l1ListEl.value
+  if (!el || props.collapsed || el.clientHeight <= 0) return
+  const total = focusBuckets.value.done.length
+  if (doneVisibleCount.value >= total) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) return
+  doneVisibleCount.value = Math.min(total, doneVisibleCount.value + FOCUS_DONE_PAGE_SIZE)
+}
+
 const standardActionableCount = computed(() => {
   let count = 0
   for (const group of groupedSessions.value) {
@@ -1371,7 +1394,20 @@ async function refreshSessions() {
 
 function onL1Scroll(e: Event) {
   l1Scrolled.value = (e.target as HTMLElement).scrollTop > 4
+  fillVisibleDone()
 }
+
+watch(historyCollapsed, (collapsed) => {
+  if (collapsed) doneVisibleCount.value = FOCUS_DONE_PAGE_SIZE
+  else void nextTick(() => fillVisibleDone())
+})
+
+watch(
+  () => props.listMode === 'focus' && !historyCollapsed.value
+    ? `${focusBuckets.value.done.length}:${doneVisibleCount.value}`
+    : '',
+  () => { void nextTick(() => fillVisibleDone()) },
+)
 
 function onL2Scroll(e: Event) {
   const el = e.target as HTMLElement

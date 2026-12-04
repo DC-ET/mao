@@ -42,9 +42,9 @@
         />
       </template>
     </template>
-    <template v-if="doneSessions.length > 0">
+    <template v-if="doneTotal > 0">
       <button type="button" class="history-toggle" @click="historyCollapsed = !historyCollapsed">
-        <span>已完成任务（{{ doneSessions.length }}）</span>
+        <span>已完成任务（{{ doneTotal }}）</span>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path v-if="historyCollapsed" d="m9.5 6 6 6-6 6" />
           <path v-else d="m6 9 6 6 6-6" />
@@ -97,6 +97,7 @@ const props = defineProps<{
   runningSessions: Session[]
   unreadSessions: Session[]
   doneSessions: Session[]
+  doneTotal: number
   activeSessionId: string | null
   confirmingDeleteId: string | null
   editingSessionId: string | null
@@ -131,7 +132,7 @@ const total = computed(() =>
   props.attentionSessions.length
   + props.runningSessions.length
   + props.unreadSessions.length
-  + props.doneSessions.length,
+  + props.doneTotal,
 )
 
 function noopToggle() {}
