@@ -826,7 +826,6 @@
 }
 
 .task-index-panel .mini-action-btn:hover,
-.task-index-panel .action-edit:hover,
 .task-index-panel .action-archive:hover {
   background: var(--sb-surface);
   color: var(--sb-primary);

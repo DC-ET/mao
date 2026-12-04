@@ -121,7 +121,6 @@
                 :is-deleting="isDeleting"
                 :confirm-edit="confirmEdit"
                 :cancel-edit="cancelEdit"
-                :start-edit="startEdit"
                 :start-archive="startArchive"
                 :start-delete="startDelete"
               />
@@ -151,7 +150,6 @@
               :cancel-edit="cancelEdit"
               :do-unarchive="doUnarchive"
               :is-archiving="isArchiving"
-              :start-edit="startEdit"
               :start-delete="startDelete"
             />
           </div>
@@ -289,7 +287,6 @@
                 :is-deleting="isDeleting"
                 :confirm-edit="confirmEdit"
                 :cancel-edit="cancelEdit"
-                :start-edit="startEdit"
                 :start-archive="startArchive"
                 :start-delete="startDelete"
                 :do-unarchive="doUnarchive"

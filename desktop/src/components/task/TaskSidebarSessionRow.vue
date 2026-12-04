@@ -69,17 +69,11 @@
               <button class="mini-action-btn action-btn action-restore" title="恢复" aria-label="恢复" :disabled="isArchiving(session.id)" @click.stop="doUnarchive(session.id)">
                 <el-icon :size="13"><RefreshLeft /></el-icon>
               </button>
-              <button class="mini-action-btn action-btn action-edit" title="重命名" aria-label="重命名" @click.stop="startEdit($event, session)">
-                <el-icon :size="13"><EditPen /></el-icon>
-              </button>
               <button class="mini-action-btn action-btn action-delete danger" title="删除任务" aria-label="删除任务" @click.stop="startDelete($event, session.id)">
                 <el-icon :size="13"><Delete /></el-icon>
               </button>
             </template>
             <template v-else>
-              <button class="mini-action-btn action-btn action-edit" title="重命名" aria-label="重命名" @click.stop="startEdit($event, session)">
-                <el-icon :size="13"><EditPen /></el-icon>
-              </button>
               <button class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" @click.stop="startArchive($event, session)">
                 <el-icon :size="13"><FolderChecked /></el-icon>
               </button>
@@ -100,7 +94,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Close, Delete, EditPen, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
+import { Check, Close, Delete, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import { useAgentStore } from '../../stores/agent'
 import { useRelativeTime } from '../../composables/useRelativeTime'
@@ -140,7 +134,6 @@ const props = defineProps<{
   isDeleting: (id: string) => boolean
   confirmEdit: (e?: MouseEvent) => void
   cancelEdit: (e?: MouseEvent) => void
-  startEdit: (e: MouseEvent, session: Session) => void
   startArchive: (e: MouseEvent, session: Session) => void
   startDelete: (e: MouseEvent, sessionId: string) => void
   doUnarchive: (id: string) => void

@@ -48,7 +48,6 @@
           :is-deleting="isDeleting"
           :confirm-edit="confirmEdit"
           :cancel-edit="cancelEdit"
-          :start-edit="startEdit"
           :start-archive="startArchive"
           :start-delete="startDelete"
           :do-unarchive="noopUnarchive"
@@ -94,7 +93,6 @@ const props = defineProps<{
   isDeleting: (id: string) => boolean
   confirmEdit: (e?: MouseEvent) => void
   cancelEdit: (e?: MouseEvent) => void
-  startEdit: (e: MouseEvent, session: Session) => void
   startArchive: (e: MouseEvent, session: Session) => void
   startDelete: (e: MouseEvent, sessionId: string) => void
 }>()
