@@ -221,6 +221,14 @@ export class SessionService {
     }
 
     await this.sessionRepo.insert(session);
+    // created_at/updated_at 由 DB DEFAULT CURRENT_TIMESTAMP 生成且 insert 不回读，内存对象
+    // 拿不到。缺了它们 POST /sessions 的 VO 会少掉两个时间字段，桌面端把新会话实体直接
+    // 写入列表后，组内排序（updatedAt DESC）落 0 值沉底，再被「定位当前会话」的居中滚动
+    // 拉到列表中下部——即新会话发送后左侧列表跳到中间段的 bug。这里用与 VO 相同格式的
+    // 本地时间回填，与 DB 生成的值同秒级、偏差可忽略。
+    const nowLocal = javaLocalDateTimeString(new Date());
+    if (session.createdAt == null) session.createdAt = nowLocal;
+    if (session.updatedAt == null) session.updatedAt = nowLocal;
 
     if (session.executionMode === 'CLOUD') {
       if (session.workspace == null || session.workspace.length === 0) {

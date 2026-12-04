@@ -575,6 +575,11 @@ export function createSessionListModule(ctx: {
     if (data) {
       data.id = normalizeId(data.id)
       data.agentId = normalizeId(data.agentId)
+      // 创建响应可能缺 createdAt/updatedAt（后端 createSession 不回读 DB 默认值时）；
+      // 列表组内排序按 updatedAt DESC，缺省会让新会话沉到列表末尾再被「定位当前会话」
+      // 拉走视口。这里按「现在」兜底，与后端补齐（session.service.ts）双保险。
+      if (!data.createdAt) data.createdAt = new Date().toISOString()
+      if (!data.updatedAt) data.updatedAt = data.createdAt
       upsertSessionEntity(data)
       const sid = String(data.id)
       if (!standardSessionIds.value.includes(sid)) {

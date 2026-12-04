@@ -27,13 +27,16 @@ export default defineConfig({
     },
     {
       name: 'desktop',
-      testMatch: 'desktop.spec.ts',
+      // desktop.spec.ts 之外的文件按名字显式加入：需要连隔离后端的回归用例（如
+      // desktop-new-session-reveal）不页面级 mock，放这里；不再回退 desktop-visual。
+      testMatch: ['desktop.spec.ts', 'desktop-new-session-reveal.spec.ts'],
       use: { baseURL: 'http://localhost:5201' },
     },
     {
       // 度量契约：页面级 mock，不连隔离后端，只校验渲染几何。
       name: 'desktop-visual',
       testMatch: /desktop-.*\.spec\.ts$/,
+      testIgnore: 'desktop-new-session-reveal.spec.ts',
       use: { baseURL: 'http://localhost:5201' },
     },
   ],

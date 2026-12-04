@@ -242,6 +242,22 @@ describe('SessionService archive', () => {
     expect(sessionRepo.insert).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'cli' }));
   });
 
+  // created_at/updated_at 由 DB DEFAULT CURRENT_TIMESTAMP 生成且 insert 不回读；不回填的话
+  // POST /sessions 的 VO 缺这两个字段，桌面端新会话实体无时间戳，组内排序按 0 值沉底，
+  // 「定位当前会话」的居中滚动把列表拉到中下部（2026-12-04 桌面端新会话后侧栏跳中间段）。
+  it('createSession 回填 createdAt/updatedAt，POST 响应 VO 不缺时间字段', async () => {
+    const { service, agentLookup } = makeService();
+    const lookup = agentLookup as unknown as { findById: (id: number) => Promise<{ id: number; enabled: number }> };
+    lookup.findById = vi.fn(async () => ({ id: 5, enabled: 1 }));
+
+    const created = await service.createSession(7, 5, 't', 'LOCAL', '/tmp/ws');
+    expect(created.createdAt).toBeTruthy();
+    expect(created.updatedAt).toBeTruthy();
+    // 与 SessionVO 输出同源（javaLocalDateTimeString 的本地 "T" 格式），而不是 SQL 空格格式
+    expect(created.createdAt).toContain('T');
+    expect(created.updatedAt).toContain('T');
+  });
+
   // 技术方案 2026-11-05 D5/D14：LOCAL 创建即绑定执行端设备；CLOUD 忽略；空白归 null（不可改绑的前提）。
   it('createSession 仅 LOCAL 落目标设备两列（CLOUD 忽略、空白归 null）', async () => {
     const { service, sessionRepo, agentLookup } = makeService();
