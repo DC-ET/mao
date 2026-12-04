@@ -161,8 +161,9 @@ test.describe('左侧双层任务栏', () => {
     await expect(panel.locator('.sidebar-track')).toHaveClass(/is-detail/)
     await expect(panel.locator('.back-pill-btn')).toBeVisible()
     await expect(panel.locator('.l2-title')).toHaveText('Mao')
+    // 5998d536 起第二层标题下只显示会话数，渠道类型说明已移除
     await expect(panel.locator('.l2-meta')).toContainText('1 个会话')
-    await expect(panel.locator('.l2-meta')).toContainText('云端项目')
+    await expect(panel.locator('.l2-meta')).not.toContainText('云端项目')
     const detailRow = panel.locator('.pane-detail .session-item', { hasText: '双层会话列表设计' })
     await expect(detailRow).toBeVisible()
     await expect(detailRow.locator('.session-title')).toContainText('只改左侧边栏')

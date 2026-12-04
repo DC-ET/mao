@@ -147,5 +147,8 @@ export default async function globalSetup(): Promise<void> {
     `${apiBase}/api/v1/auth/admin/login`,
   )
   await startIfFree(5200, 'admin', 'npx', ['vite'], join(ROOT, 'admin'), { MAO_API_PROXY: apiBase }, 'http://localhost:5200/admin/login')
-  await startIfFree(5201, 'desktop', 'npx', ['vite'], join(ROOT, 'desktop'), { VITE_API_BASE_URL: `${apiBase}/api/v1` }, 'http://localhost:5201/')
+  // WS 基址必须与 API 一起钉死：只设 VITE_API_BASE_URL 时，desktop/.env.development.local
+  // （本地个人开发覆盖，未跟踪）里的 VITE_WS_BASE_URL 会生效，E2E 的 WS 打到别处静默断链，
+  // 聊天发送（走 WS 流式）就会在等待保存时无声失败
+  await startIfFree(5201, 'desktop', 'npx', ['vite'], join(ROOT, 'desktop'), { VITE_API_BASE_URL: `${apiBase}/api/v1`, VITE_WS_BASE_URL: `${apiBase.replace(/^http/, 'ws')}/api` }, 'http://localhost:5201/')
 }

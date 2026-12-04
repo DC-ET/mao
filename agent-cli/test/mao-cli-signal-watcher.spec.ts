@@ -86,6 +86,16 @@ afterAll(() => {
   for (const dir of tmpDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+// 会话 shell 内跑测试时平台会注入 MAO_SESSION_ID，create「未显式指定触发方式」会误绑定
+// SPECIFIED_SESSION（D1 行为）导致默认值用例随运行环境摇摆：统一固定为未注入，
+// 注入行为另设用例显式覆盖（见「自动绑定当前会话」）。
+const savedMaoSessionId = process.env.MAO_SESSION_ID;
+delete process.env.MAO_SESSION_ID;
+afterAll(() => {
+  if (savedMaoSessionId === undefined) delete process.env.MAO_SESSION_ID;
+  else process.env.MAO_SESSION_ID = savedMaoSessionId;
+});
+
 describe('mao signal-watcher 成功路径', () => {
   it('create 只传必填项时补齐后端默认值', async () => {
     const { calls } = await run('create', {
@@ -105,6 +115,22 @@ describe('mao signal-watcher 成功路径', () => {
       compareMode: 'HASH',
       triggerMode: 'NEW_SESSION',
     });
+  });
+
+  it('create 未显式指定触发方式且 MAO_SESSION_ID 已注入时自动绑定当前会话', async () => {
+    process.env.MAO_SESSION_ID = '777';
+    try {
+      const { calls } = await run('create', {
+        name: '汇率监控',
+        'agent-id': '7',
+        url: 'https://api.example.com/rate',
+        'prompt-template': '汇率变化: {diff}',
+      });
+      const call = expectCall(calls, { method: 'POST', path: '/signal-watchers' });
+      expect(call.body).toMatchObject({ triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 777 });
+    } finally {
+      delete process.env.MAO_SESSION_ID;
+    }
   });
 
   it('create 全字段（含请求头对象 / jsonPath / copyFrom / triggerMode）', async () => {

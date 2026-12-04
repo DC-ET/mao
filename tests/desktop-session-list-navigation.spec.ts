@@ -125,7 +125,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
 async function openTaskPanel(page: Page) {
   await page.goto('/')
   await expect(page.locator('.task-index-panel')).toBeVisible({ timeout: 15_000 })
-  await expect(page.locator('.session-group .session-item')).toHaveCount(3)
+  // '/' 会自动恢复最近会话（resolveInitialRoute → navigateToLatestSession）并推开其所在分组的二级页
+  await expect(page.locator('.pane-detail .session-item')).toHaveCount(3, { timeout: 15_000 })
 }
 
 async function openChatPanel(page: Page) {
@@ -139,24 +140,29 @@ test.describe('Desktop - 多选批量归档', () => {
     await mockApi(page, { archived })
     await openTaskPanel(page)
 
-    // 先展开已归档区：触发 archivedLoaded，归档后 store 才会自动静默刷新归档桶
-    await page.locator('.archive-section .group-header').click()
-    await expect(page.locator('.archive-item')).toHaveCount(0)
+    // 先回第一层展开已归档区（懒加载置 archivedLoaded；归档完成后 store 会静默刷新归档桶）
+    await page.locator('.pane-header--detail .back-pill-btn').click()
+    await page.locator('.archive-section .history-toggle').click()
+    await expect(page.locator('.archive-section .session-item')).toHaveCount(0)
+
+    // 重新进入分组二级页做批量归档
+    await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
+    await expect(page.locator('.pane-detail .session-item')).toHaveCount(3)
 
     await page.locator('.select-toggle-btn').click()
     await expect(page.locator('.select-action-bar')).toBeVisible()
 
     // 运行中的会话复选框禁用（与 archiveSessions 的 targets 过滤同口径）
-    const runningRow = page.locator('.session-group .session-item', { hasText: '跑批回归验证' })
+    const runningRow = page.locator('.pane-detail .session-item', { hasText: '跑批回归验证' })
     await expect(runningRow.locator('.session-select-checkbox')).toBeDisabled()
     // 点行也不会选中它
     await runningRow.click()
-    await expect(page.locator('.select-count')).toHaveText('已选 0')
+    await expect(page.locator('.select-count')).toHaveText('已选 0 项')
 
     // 勾选两条已完成
-    await page.locator('.session-group .session-item', { hasText: '重构登录流程' }).click()
-    await page.locator('.session-group .session-item', { hasText: '修复登录 500 报错' }).click()
-    await expect(page.locator('.select-count')).toHaveText('已选 2')
+    await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click()
+    await page.locator('.pane-detail .session-item', { hasText: '修复登录 500 报错' }).click()
+    await expect(page.locator('.select-count')).toHaveText('已选 2 项')
 
     await page.locator('.select-archive-btn').click()
     const box = page.locator('.el-message-box')
@@ -165,16 +171,18 @@ test.describe('Desktop - 多选批量归档', () => {
     // 按按钮文案点，不依赖按钮 DOM 顺序；scope 到弹窗，避免误点操作条上同名按钮
     await box.getByRole('button', { name: '归档' }).click()
 
-    // 两条成功入库，运行中原位保留
+    // 两条成功入库
     await expect(page.locator('.el-message__content')).toHaveText('已归档 2 个')
-    await expect(page.locator('.session-group .session-item')).toHaveCount(1)
-    await expect(page.locator('.session-group .session-item')).toContainText('跑批回归验证')
-    await expect(page.locator('.archive-item')).toHaveCount(2)
-    // 归档区顺序由服务端排序决定（mock 按STANDARD_SESSIONS 序返回），这里只校验两条都在
-    await expect(page.locator('.archive-item').filter({ hasText: '重构登录流程' })).toHaveCount(1)
-    await expect(page.locator('.archive-item').filter({ hasText: '修复登录 500 报错' })).toHaveCount(1)
-    // 选择模式随归档完成退出
     await expect(page.locator('.select-action-bar')).toHaveCount(0)
+
+    // 归档含当前活跃会话（101）：reveal 自动回第一层并展开已归档区（revealArchivedSession）
+    await expect(page.locator('.archive-section .session-item').filter({ hasText: '重构登录流程' })).toHaveCount(1, { timeout: 10_000 })
+    await expect(page.locator('.archive-section .session-item').filter({ hasText: '修复登录 500 报错' })).toHaveCount(1)
+
+    // 运行中原位保留：重新进入分组二级页校验
+    await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
+    await expect(page.locator('.pane-detail .session-item')).toHaveCount(1)
+    await expect(page.locator('.pane-detail .session-item')).toContainText('跑批回归验证')
   })
 
   test('取消确认框不发起任何归档请求', async ({ page }) => {
@@ -183,12 +191,12 @@ test.describe('Desktop - 多选批量归档', () => {
     await openTaskPanel(page)
 
     await page.locator('.select-toggle-btn').click()
-    await page.locator('.session-group .session-item', { hasText: '重构登录流程' }).click()
+    await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click()
     await page.locator('.select-archive-btn').click()
     // 点「取消」：不发起任何归档请求，选择态保留
     await page.locator('.el-message-box').getByRole('button', { name: '取消' }).click()
     await expect(page.locator('.el-message-box')).toHaveCount(0)
-    await expect(page.locator('.session-group .session-item')).toHaveCount(3)
+    await expect(page.locator('.pane-detail .session-item')).toHaveCount(3)
     await expect(page.locator('.select-action-bar')).toBeVisible()
     expect(archived.size).toBe(0)
   })

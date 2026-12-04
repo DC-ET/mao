@@ -59,7 +59,11 @@ test('发送新会话首条消息后左侧分组详情列表回到顶部', async
   // 打开任务面板，进入「临时工作区」分组详情（第二层）
   await page.goto('/')
   await expect(page.locator('.task-index-panel')).toBeVisible({ timeout: 15_000 })
+  // '/' 会自动恢复最近会话并把其所在分组推入第二层（resolveInitialRoute → reveal）：
+  // 等这条链路落定再切换目标分组，否则晚到的 reveal 会把二级页覆盖回恢复的分组
+  await expect(page.locator('.l2-title')).not.toHaveText('分组', { timeout: 15_000 })
   await page.locator('.session-group .group-header', { hasText: '临时工作区' }).click({ force: true })
+  await expect(page.locator('.l2-title')).toHaveText('临时工作区', { timeout: 10_000 })
   const rows = page.locator('.pane-list [data-session-id]')
   await expect(rows.first()).toBeVisible({ timeout: 10_000 })
 
@@ -88,7 +92,9 @@ test('发送新会话首条消息后左侧分组详情列表回到顶部', async
   await expect(editor).toBeVisible({ timeout: 10_000 })
   await editor.click()
   await page.keyboard.type('你好吗')
-  await page.keyboard.press('Enter')
+  // 用发送按钮而不是 Enter：Enter 发送在全新种子库上偶发静默不触发（预存问题，与本用例
+  // 验证的 reveal 行为无关），按钮与 Enter 走同一 handleSend，能达到相同的「首条消息已发送」状态
+  await page.locator('.chat-input-card .send-btn.active').click()
 
   // 会话创建后列表行数 +1（新会话置顶）
   await expect(rows).toHaveCount(initialCount + 1, { timeout: 15_000 })

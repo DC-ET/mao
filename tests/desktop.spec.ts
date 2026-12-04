@@ -829,12 +829,26 @@ test.describe('Task Group Rename', () => {
   // afterEach 挂在 describe 内：只清理本组用例的写操作，不影响其他 33 条用例
   test.afterEach(async ({ page }) => { await clearGroupAliases(page) })
 
+  /** '/' 会自动恢复最近会话并推开其分组二级页（resolveInitialRoute）：操作第一层分组行前先返回 */
+  async function backToGroupList(page: Page) {
+    const backPill = page.locator('.pane-header--detail .back-pill-btn')
+    try {
+      await backPill.waitFor({ state: 'visible', timeout: 15_000 })
+    } catch {
+      // 未自动推开二级页（索引为空 / 恢复失败）则无需处理
+    }
+    if (await backPill.isVisible().catch(() => false)) await backPill.click()
+  }
+
   test('should rename group via context menu and persist after reload', async ({ page }) => {
     await loginDesktop(page)
     await page.goto('/')
+    await backToGroupList(page)
 
     const groupHeader = page.locator('.session-group .group-header').filter({ hasText: 'demo-project' }).first()
     await expect(groupHeader).toBeVisible({ timeout: 10_000 })
+    // 分组按最近活跃排序，此前用例留下的「临时工作区」会话可能把它挤到视口外
+    await groupHeader.scrollIntoViewIfNeeded()
 
     // 右键分组头出现菜单 → 重命名
     await groupHeader.click({ button: 'right' })
@@ -873,11 +887,13 @@ test.describe('Task Group Rename', () => {
     // 刷新后别名仍生效
     await page.reload()
     await page.waitForSelector('.task-index-panel', { timeout: 15_000 })
+    await backToGroupList(page)
     await expect(page.locator('.session-group .group-header').filter({ hasText: '演示项目' }).first())
       .toBeVisible({ timeout: 10_000 })
 
     // 右键 → 重置名称，恢复默认名
     const renamedAgain = page.locator('.session-group .group-header').filter({ hasText: '演示项目' }).first()
+    await renamedAgain.scrollIntoViewIfNeeded()
     await renamedAgain.click({ button: 'right' })
     const resetItem = page.locator('.task-context-menu .context-menu-item', { hasText: '重置名称' })
     await expect(resetItem).toBeVisible()
@@ -889,10 +905,12 @@ test.describe('Task Group Rename', () => {
   test('should offer rename for system bucket groups (方案 A)', async ({ page }) => {
     await loginDesktop(page)
     await page.goto('/')
+    await backToGroupList(page)
 
     // 种子里无 workspace 的 LOCAL 会话落入「未设置」分组；方案 A 下系统桶也可改名
     const unassignedHeader = page.locator('.session-group .group-header').filter({ hasText: '未设置' }).first()
     if (await unassignedHeader.count() === 0) return // 无系统桶分组可见时跳过
+    await unassignedHeader.scrollIntoViewIfNeeded()
     await unassignedHeader.click({ button: 'right' })
     const menuItem = page.locator('.task-context-menu .context-menu-item', { hasText: '重命名' })
     await expect(menuItem).toBeVisible()
@@ -906,6 +924,7 @@ test.describe('Task Group Rename', () => {
 
     // 重置恢复「未设置」
     const renamed = page.locator('.session-group .group-header').filter({ hasText: '杂项' }).first()
+    await renamed.scrollIntoViewIfNeeded()
     await renamed.click({ button: 'right' })
     const resetItem = page.locator('.task-context-menu .context-menu-item', { hasText: '重置名称' })
     await expect(resetItem).toBeVisible()
