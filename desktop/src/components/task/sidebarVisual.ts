@@ -1,4 +1,5 @@
 import type { GroupIconKind } from '../../utils/cloud-project'
+import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 
 /** 侧栏行状态。优先级：待审批 > 待回答 > 已失败 > 执行中 > 未读 > 空闲。 */
 export type SidebarStatus = 'waiting' | 'question' | 'failed' | 'running' | 'unread' | 'idle'
@@ -45,9 +46,23 @@ export function sessionPrimaryText(session: { title?: string; summary?: string |
   return text || '新任务'
 }
 
-/** 副标题：摘要和标题不同时展示另一条，避免两行重复。 */
-export function sessionSecondaryText(session: { title?: string; summary?: string | null }): string {
+const USER_PREVIEW_LIMIT = 160
+
+/** 刚发出的用户消息压成一行，给列表副标题即时用。纯图片显示「图片」。 */
+export function lastUserPreviewText(content?: string | null, hasImages = false): string {
+  const visible = stripImageUrlLines(content || '').replace(/\s+/g, ' ').trim()
+  if (visible) return visible.length > USER_PREVIEW_LIMIT ? visible.slice(0, USER_PREVIEW_LIMIT) : visible
+  return hasImages ? '图片' : ''
+}
+
+/**
+ * 副标题优先用最近一条用户消息。没有这条，或它和主标题完全一样时，
+ * 再在摘要和标题不同的情况下展示另一条。
+ */
+export function sessionSecondaryText(session: { title?: string; summary?: string | null; lastUserText?: string | null }): string {
   const primary = sessionPrimaryText(session)
+  const last = (session.lastUserText || '').replace(/\s+/g, ' ').trim()
+  if (last && last !== primary) return last
   const title = (session.title || '').trim()
   const summary = (session.summary || '').trim()
   if (summary && title && summary !== title) return primary === summary ? title : summary

@@ -63,6 +63,12 @@ describe('sidebarVisual', () => {
     expect(sessionPrimaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('双层会话列表设计')
     expect(sessionSecondaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('内部标题')
     expect(sessionSecondaryText({ summary: '同一个', title: '同一个' })).toBe('')
+    expect(sessionSecondaryText({
+      title: '重新部署desktop',
+      summary: '重新部署desktop',
+      lastUserText: '把 desktop 重新部署一下',
+    })).toBe('把 desktop 重新部署一下')
+    expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('')
   })
 
   it('状态优先级：待审批压过执行中，执行中压过未读', () => {

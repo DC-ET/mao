@@ -28,6 +28,7 @@ import { collectLocalUnsyncedSkills } from '../utils/localSkills'
 import { collectAgentsMdContent } from '../utils/agentsMd'
 import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
 import { newestUserMessageId } from './useMessageLocate'
+import { lastUserPreviewText } from '../components/task/sidebarVisual'
 import { normalizeMessageRole, type QuestionAnswer } from '../types/chat'
 
 export type {
@@ -593,6 +594,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         createdAt: nowDateTime(),
         images: imageUrls.length > 0 ? imageUrls : undefined
       })
+      const sentPreview = lastUserPreviewText(resolvedText, imageUrls.length > 0)
+      if (sentPreview) sessionStore.updateSession(sid, { lastUserText: sentPreview })
 
       // Register streaming assistant bubble so WS deltas attach here instead of inserting a second bubble
       sessionStore.ensureStreamingAssistantMessage(sid)

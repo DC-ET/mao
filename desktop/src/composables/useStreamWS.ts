@@ -10,6 +10,7 @@ import { getToken } from '../utils/auth-storage'
 import { nowDateTime } from '../utils/datetime'
 import { mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
 import { stripImageUrlLines } from '../utils/imageUrlAnnotation'
+import { lastUserPreviewText } from '../components/task/sidebarVisual'
 import { clientKind, isElectronClient } from '../utils/platform'
 import { isAndroidCapacitor } from '../utils/capacitor'
 import { apiBaseUrl, wsBaseUrl } from '../utils/api-base'
@@ -1401,6 +1402,8 @@ export function useStreamWS() {
           const sid = sessionId
           const content = typeof data?.content === 'string' ? data.content : ''
           const images = Array.isArray(data?.images) && data.images.length > 0 ? data.images as string[] : undefined
+          const savedPreview = lastUserPreviewText(content, (images?.length ?? 0) > 0)
+          if (savedPreview) sessionStore.updateSession(sid, { lastUserText: savedPreview })
           const remoteMsgId = data?.messageId != null ? String(data.messageId) : null
           const hasRemoteEcho = content !== '' || (images != null && images.length > 0)
 
@@ -1872,13 +1875,17 @@ export function useStreamWS() {
 
       case 'queue_message_consumed': {
         if (sessionId && data) {
+          const queuedText = typeof data.content === 'string' ? data.content : ''
+          const queuedImages = data.images && data.images.length > 0 ? data.images : undefined
           sessionStore.addUserMessage(sessionId, {
             id: String(data.messageId),
             role: 'user',
-            content: typeof data.content === 'string' ? data.content : '',
+            content: queuedText,
             createdAt: nowDateTime(),
-            images: data.images && data.images.length > 0 ? data.images : undefined
+            images: queuedImages
           })
+          const queuedPreview = lastUserPreviewText(queuedText, (queuedImages?.length ?? 0) > 0)
+          if (queuedPreview) sessionStore.updateSession(sessionId, { lastUserText: queuedPreview })
           sessionStore.ensureStreamingAssistantMessage(sessionId)
           refreshQueue(sessionId)
         }

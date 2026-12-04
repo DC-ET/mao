@@ -65,7 +65,7 @@ import type {
 } from './types.js';
 import { SessionGroupKey, ACTIVE_PHASE_SQL_LIST } from './util/session-group-key.js';
 import { GitUrlParser } from './util/git-url-parser.js';
-import { toStoredContentJson } from './session-vo.js';
+import { toStoredContentJson, userMessagePreview } from './session-vo.js';
 import { buildUserContentParts } from './util/image-url-annotation.js';
 import { stripCitationMarkers } from './util/citation-markers.js';
 import { WEIXIN_PROJECT_KEY } from '../domain/types.js';
@@ -516,6 +516,18 @@ export class SessionService {
   /** 批量递归：多个根主会话各自的全部后代边路任务（enrichSessions 首刷聚合用，按根分组）。 */
   listDescendantSideTaskSessionsByRoots(rootIds: number[]): Promise<Map<number, Session[]>> {
     return this.sessionRepo.listDescendantSideTasksByRoots(rootIds);
+  }
+
+  /** 会话列表副标题：每个会话最近一条用户消息的一行预览。 */
+  async listLastUserMessagePreviews(sessionIds: number[]): Promise<Map<number, string>> {
+    const rows = await this.messageRepo.selectLatestUserMessagePreviews(sessionIds);
+    const map = new Map<number, string>();
+    for (const row of rows) {
+      const text = userMessagePreview(row.content);
+      if (!text) continue;
+      map.set(Number(row.sessionId), text);
+    }
+    return map;
   }
 
   listSubagentSessions(parentSessionId: number, userId?: number): Promise<Session[]> {

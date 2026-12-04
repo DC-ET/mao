@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseContextManifest, parseFailureReason, toAdminSessionVO, toSessionVO } from './session-vo.js';
+import { parseContextManifest, parseFailureReason, toAdminSessionVO, toSessionVO, userMessagePreview } from './session-vo.js';
 
 describe('parseContextManifest', () => {
   it('parses a stored snapshot and drops broken json', () => {
@@ -160,5 +160,23 @@ describe('parseFailureReason', () => {
     expect(parseFailureReason(raw, 'CANCELLED')).toBeNull();
     expect(parseFailureReason(raw, 'RESUMING')).toBeNull();
     expect(parseFailureReason(raw, null)).toBeNull();
+  });
+});
+
+describe('userMessagePreview', () => {
+  it('压成一行并截断，纯图片显示图片', () => {
+    expect(userMessagePreview('把 desktop\n重新部署一下')).toBe('把 desktop 重新部署一下');
+    expect(userMessagePreview('上文\n\n[图片 1] https://a.png')).toBe('上文');
+    expect(userMessagePreview('[图片 1] https://a.png')).toBe('图片');
+    expect(userMessagePreview(JSON.stringify([
+      { type: 'text', text: '看下这张图' },
+      { type: 'image_url', image_url: { url: 'https://a.png' } },
+    ]))).toBe('看下这张图');
+    expect(userMessagePreview(JSON.stringify([
+      { type: 'image_url', image_url: { url: 'https://a.png' } },
+    ]))).toBe('图片');
+    expect(userMessagePreview('[1,2,3]')).toBe('[1,2,3]');
+    expect(userMessagePreview('   ')).toBeNull();
+    expect(userMessagePreview('字'.repeat(200))?.length).toBe(160);
   });
 });

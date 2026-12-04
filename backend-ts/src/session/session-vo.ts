@@ -1,6 +1,7 @@
 import type { TerminalHostAvailability } from '@mao/contracts';
 import { javaLocalDateTimeString } from '../common/datetime.js';
 import { isMultimodalContentParts } from '../common/multimodal-content.js';
+import { stripImageUrlLines } from './util/image-url-annotation.js';
 import type { ContextManifest } from '../harness/core/context-manifest.js';
 import type { InFlightToolCall } from '../harness/core/in-flight-tool-registry.js';
 import { idMapGet } from '../common/request.js';
@@ -50,6 +51,8 @@ export interface SessionVO {
   startedAt?: string | null;
   phase?: string;
   summary?: string | null;
+  /** 最近一条用户消息的一行预览。空则客户端不展示这条副标题。 */
+  lastUserText?: string | null;
   elapsedMs?: number;
   steps?: unknown;
   projectKey?: string | null;
@@ -151,6 +154,52 @@ export interface CompactionEventVO {
   durationMs?: number | null;
   compactModel?: string | null;
   createdAt?: string | null;
+}
+
+const USER_MESSAGE_PREVIEW_LIMIT = 160;
+
+/** 列表副标题：最近一条用户消息压成一行。纯图片显示「图片」。 */
+export function userMessagePreview(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const source = raw.trim();
+  if (!source) return null;
+  const extracted = source.startsWith('[') ? extractMultimodalPreview(source) : null;
+  const text = extracted?.text ?? source;
+  const visible = stripImageUrlLines(text).replace(/\s+/g, ' ').trim();
+  if (visible) {
+    return visible.length > USER_MESSAGE_PREVIEW_LIMIT ? visible.slice(0, USER_MESSAGE_PREVIEW_LIMIT) : visible;
+  }
+  if (extracted?.hasImage || /^\[图片 \d+\] \S+/m.test(source)) return '图片';
+  return null;
+}
+
+function extractMultimodalPreview(raw: string): { text: string; hasImage: boolean } | null {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(raw);
+  } catch {
+    parts = undefined;
+  }
+  if (parts !== undefined && isMultimodalContentParts(parts)) {
+    const text = parts
+      .filter((part) => part.type === 'text' && typeof part.text === 'string')
+      .map((part) => String(part.text))
+      .join('');
+    return { text, hasImage: parts.some((part) => part.type === 'image_url') };
+  }
+  if (!raw.includes('"type"')) return null;
+  const texts: string[] = [];
+  const pattern = /"text"\s*:\s*"((?:\\.|[^"\\])*)"/g;
+  for (const match of raw.matchAll(pattern)) {
+    try {
+      texts.push(JSON.parse(`"${match[1]}"`) as string);
+    } catch {
+      texts.push(match[1] ?? '');
+    }
+  }
+  const hasImage = /"type"\s*:\s*"image_url"/.test(raw);
+  if (texts.length === 0 && !hasImage) return null;
+  return { text: texts.join(''), hasImage };
 }
 
 export function visiblePhase(phase: string | null | undefined): string {

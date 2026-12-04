@@ -255,6 +255,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       if (list.length > 0) sidesByParent.set(rootId, list);
     }
     applySessionListSignals(sessions, vos, sidesByParent, approvalRegistry, questionRegistry);
+    const previews = mainIds.length > 0
+      ? await sessionService.listLastUserMessagePreviews(mainIds)
+      : new Map<number, string>();
+    for (const vo of vos) {
+      const text = vo.id != null ? previews.get(vo.id) : undefined;
+      if (text) vo.lastUserText = text;
+    }
     return vos;
   }
 

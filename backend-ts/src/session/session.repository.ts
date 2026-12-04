@@ -1519,6 +1519,31 @@ export class MessageRepository {
     );
     return rows.map(normalizeHitRow);
   }
+
+  /**
+   * 列表副标题：每个会话取最近一条用户消息正文前缀。
+   * 按会话各自 LIMIT 1，走 (session_id, deleted, id)，避免窗口函数扫完长会话。
+   */
+  async selectLatestUserMessagePreviews(sessionIds: number[]): Promise<Array<{ sessionId: number; content: string | null }>> {
+    const unique = [...new Set(sessionIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (unique.length === 0) return [];
+    const out: Array<{ sessionId: number; content: string | null }> = [];
+    const chunkSize = 40;
+    const branchSql = `SELECT m.session_id AS sessionId, LEFT(m.content, 1024) AS content
+       FROM message m
+       WHERE m.session_id = ? AND ${notDeleted('m')} AND m.role = 'USER'
+       ORDER BY m.id DESC
+       LIMIT 1`;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const rows = await this.db.query<{ sessionId: number; content: string | null }>(
+        `SELECT sessionId, content FROM (${chunk.map(() => `(${branchSql})`).join(' UNION ALL ')}) t`,
+        chunk,
+      );
+      out.push(...rows);
+    }
+    return out;
+  }
 }
 
 /** 管理端关键词召回的消息过滤条件：软删 + 角色口径 + 创建时间窗（窗口可单边/不限）。 */

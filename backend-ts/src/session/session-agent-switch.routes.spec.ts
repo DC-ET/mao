@@ -61,6 +61,7 @@ async function app(currentSession: Session = baseSession()): Promise<Harness> {
     listSideTaskSessions: vi.fn(async () => []),
     listDescendantSideTaskSessions: vi.fn(async () => []),
     listDescendantSideTaskSessionsByRoots: vi.fn(async () => new Map()),
+    listLastUserMessagePreviews: vi.fn(async () => new Map()),
     listSubagentSessionsWithSideTasks: vi.fn(async () => []),
     listSessionsForDashboard: vi.fn(async () => ({ running: [], recent: [] })),
     searchMessages: vi.fn(async () => ({ items: [], truncated: false })),

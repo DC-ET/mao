@@ -72,6 +72,7 @@ describe('session and admin routes', () => {
       listSideTaskSessions: vi.fn(async () => []),
       listDescendantSideTaskSessions: vi.fn(async () => []),
       listDescendantSideTaskSessionsByRoots: vi.fn(async () => new Map()),
+      listLastUserMessagePreviews: vi.fn(async () => new Map()),
       listSubagentSessionsWithSideTasks: vi.fn(async () => []),
       deleteSession: vi.fn(),
       promoteSideTaskToMainSession: vi.fn(async () => session({ id: 2, sessionType: 'NORMAL', parentSessionId: null })),
@@ -200,6 +201,8 @@ describe('session and admin routes', () => {
     };
     expect((await json('POST', '/v1/sessions', { title: 't', agentId: '9' })).body.data.agentName).toBe('Coder');
     expect((await json('GET', '/v1/sessions')).body.data).toHaveLength(1);
+    vi.mocked(sessionService.listLastUserMessagePreviews).mockResolvedValueOnce(new Map([[1, '先核对这次改动范围']]));
+    expect((await json('GET', '/v1/sessions')).body.data[0].lastUserText).toBe('先核对这次改动范围');
     expect((await json('GET', '/v1/sessions/groups')).body.data.groups).toEqual([]);
     expect((await json('GET', '/v1/sessions/search?keyword=hi&dateFrom=2026-08-01&dateTo=2026-08-07')).body.data)
       .toEqual({ items: [], truncated: false });
