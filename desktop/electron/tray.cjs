@@ -14,9 +14,9 @@ const { Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
 const { contentBoundsX, cropColumns } = require('./trayCountImage.cjs')
 
-const RUN_FRAME_COUNT = 8
-// 一整圈约 1.4 秒，是最初 140ms 帧间隔的 0.8 倍速。
-const RUN_FRAME_MS = 175
+const RUN_FRAME_COUNT = 16
+// 一整圈 1.28 秒：10 帧走笔留墨 + 6 帧抬笔回位，80ms 一帧（约 12.5fps）。
+const RUN_FRAME_MS = 80
 
 function loadRunFrames(platform) {
   // 书写帧是 22pt 的 mac 菜单栏资产；其他平台没有对应帧，强行切换会变小、模糊。

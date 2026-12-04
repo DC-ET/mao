@@ -35,7 +35,7 @@
 
 ### 用途
 
-列出当前用户的定时任务，按创建时间倒序。
+列出当前用户的定时任务，按创建时间倒序（含已完结任务：`GET /scheduled-tasks` 不过滤 `finished`；Agent 内置工具 `list_scheduled_tasks` 默认只列未完结，传 `include_finished=true` 才与本命令等价）。
 
 ### 示例
 

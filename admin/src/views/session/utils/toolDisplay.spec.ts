@@ -125,6 +125,12 @@ describe('getToolInputPreview', () => {
     expect(getToolInputPreview('page_wait', { ms: 500 })).toBe('等待 500ms')
   })
 
+  it('list_scheduled_tasks 只在显式看历史时展示 include_finished（与 desktop 同口径）', () => {
+    expect(getToolInputPreview('list_scheduled_tasks', {})).toBe('')
+    expect(getToolInputPreview('list_scheduled_tasks', { include_finished: false })).toBe('')
+    expect(getToolInputPreview('list_scheduled_tasks', { include_finished: true })).toBe('含已完结')
+  })
+
   it.each([
     { input: undefined, expected: '' },
     { input: null, expected: '' },

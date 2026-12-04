@@ -212,6 +212,9 @@ describe('tool-result-summarizer success paths unchanged', () => {
     expect(ToolResultSummarizer.summarize('delete_scheduled_task', null, null)).toBe('删除定时任务');
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ total: 3 }))).toBe('定时任务列表 (3 个)');
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ tasks: [{}, {}] }))).toBe('定时任务列表 (2 个)');
+    // 默认已滤掉已完结任务：摘要要带上被省略的条数（include_finished 未传）
+    expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ total: 2, finished_hidden: 0 }))).toBe('定时任务列表 (2 个)');
+    expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ total: 2, finished_hidden: 5 }))).toBe('定时任务列表 (2 个，另 5 个已完结)');
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, null)).toBe('查询定时任务');
   });
 

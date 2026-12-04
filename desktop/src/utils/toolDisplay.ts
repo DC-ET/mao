@@ -131,6 +131,9 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
     }
     case 'list_signal_watchers':
       return ''
+    case 'list_scheduled_tasks':
+      // 后端默认只列未完结任务；只有显式看历史时才展示这一入参
+      return input.include_finished === true ? '含已完结' : ''
     case 'update_scheduled_task': {
       const name = input.name
       if (typeof name === 'string' && name.trim()) return name.length > 30 ? clipByCodePoint(name, 30) + '...' : name

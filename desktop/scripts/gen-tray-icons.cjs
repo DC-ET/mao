@@ -199,7 +199,16 @@ function buildFeatherAlpha(pixels, width, height) {
   return { alpha, minX, minY, maxX, maxY }
 }
 
-const RUN_FRAME_COUNT = 8
+const RUN_FRAME_COUNT = 16
+// 前 10 帧笔尖贴纸单向走笔、墨迹只增不减；后 6 帧抬笔回位、墨迹整体淡出。
+// 循环点落在「笔回到起点、纸面已空」，不倒放擦墨。
+const WRITE_FRAMES = 10
+const RETURN_FRAMES = RUN_FRAME_COUNT - WRITE_FRAMES
+// 笔尖几何（占画布比例）：行程短、绕笔尖摆动大，视觉主体是摆腕而不是平移。
+const TIP_ORIGIN_X = 0.14
+const TIP_TRAVEL = 0.1
+const TIP_BASE_Y = 0.88
+const TIP_WAVE = 0.025
 
 /** 抠出带原始金色的羽毛，缩成精灵图，并标出笔尖（包围盒里最靠左下的不透明点）。 */
 function buildGoldSprite(pixels, maskAlpha, width, height, box, spriteMax) {
@@ -302,63 +311,93 @@ function blendPixel(buf, i, sr, sg, sb, sa) {
   buf[i + 3] = Math.round(outA * 255)
 }
 
-/** 笔尖后方的一道金色墨迹。write 为 0..1，回笔时变淡以便循环。 */
-function paintStroke(buf, size, x0, x1, y, alphaScale) {
+/** 走笔基线：一条微弧水平线，笔尖和墨迹共用，避免墨迹读作匀直进度条。 */
+function baselineY(size, x) {
+  const p = (x / size - TIP_ORIGIN_X) / TIP_TRAVEL
+  return size * TIP_BASE_Y + size * TIP_WAVE * Math.sin(p * Math.PI * 1.5)
+}
+
+/** 笔尖后方的一道金色墨迹：沿基线逐点盖章、粗细随手劲起伏。只增不减，回笔时整体淡出。 */
+function paintStroke(buf, size, x0, x1, alphaScale) {
   if (!(x1 > x0 + 0.4) || alphaScale <= 0) return
-  const rad = Math.max(0.8, size / 26)
-  const y0 = Math.max(0, Math.floor(y - rad - 1))
-  const y1 = Math.min(size - 1, Math.ceil(y + rad + 1))
-  const left = Math.max(0, Math.floor(x0 - rad - 1))
-  const right = Math.min(size - 1, Math.ceil(x1 + rad + 1))
-  for (let py = y0; py <= y1; py++) {
-    for (let px = left; px <= right; px++) {
-      const cx = Math.max(x0, Math.min(x1, px + 0.5))
-      const dx = px + 0.5 - cx
-      const dy = py + 0.5 - y
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      if (dist > rad) continue
-      const cover = dist > rad - 1 ? Math.max(0, rad - dist) : 1
-      blendPixel(buf, (py * size + px) * 4, 214, 146, 32, Math.round(235 * cover * alphaScale))
+  const baseRad = Math.max(0.7, size / 28)
+  const stamp = (cx, cy, rad) => {
+    const y0 = Math.max(0, Math.floor(cy - rad - 1))
+    const y1 = Math.min(size - 1, Math.ceil(cy + rad + 1))
+    const left = Math.max(0, Math.floor(cx - rad - 1))
+    const right = Math.min(size - 1, Math.ceil(cx + rad + 1))
+    for (let py = y0; py <= y1; py++) {
+      for (let px = left; px <= right; px++) {
+        const dx = px + 0.5 - cx
+        const dy = py + 0.5 - cy
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist > rad) continue
+        const cover = dist > rad - 1 ? Math.max(0, rad - dist) : 1
+        blendPixel(buf, (py * size + px) * 4, 214, 146, 32, Math.round(235 * cover * alphaScale))
+      }
     }
   }
+  // 粗细起伏要低频低幅：频率高了墨迹会读成一串珠子而不是笔画。
+  const radAt = (p) => baseRad * (0.85 + 0.25 * Math.sin(p * Math.PI * 1.2 + 0.7))
+  for (let x = x0; x < x1; x += 0.25) {
+    stamp(x, baselineY(size, x), radAt((x / size - TIP_ORIGIN_X) / TIP_TRAVEL))
+  }
+  stamp(x1, baselineY(size, x1), radAt((x1 / size - TIP_ORIGIN_X) / TIP_TRAVEL))
 }
 
 /**
- * 一帧书写：笔尖沿基线向右走，羽毛绕笔尖轻转，墨迹留在笔尖后面。
- * 用余弦往返，写到头再抬笔回来，循环时不会跳。
+ * 一帧书写。走笔段（前 WRITE_FRAMES 帧）：笔尖沿基线匀速向右，羽毛绕笔尖摆腕，
+ * 墨迹留在身后只增不减；回笔段（其余帧）：笔尖抬起、先快后慢落回起点，墨迹整体淡出。
+ * 两段在循环点都回到「笔在起点、纸面空」，接帧不跳。
  */
 function renderWritingFrame(gold, size, frameIndex) {
-  const write = (1 - Math.cos((frameIndex / RUN_FRAME_COUNT) * Math.PI * 2)) / 2
-  // 倾斜只留几度，左右行程稍长，看起来是在纸上走笔而不是整支羽毛在晃。
-  const angle = ((-3 + write * 5) * Math.PI) / 180
+  const writing = frameIndex < WRITE_FRAMES
+  const p = writing ? frameIndex / (WRITE_FRAMES - 1) : 1
+  const r = writing ? 0 : (frameIndex - WRITE_FRAMES + 1) / RETURN_FRAMES
+  const originX = size * TIP_ORIGIN_X
+  const travel = size * TIP_TRAVEL
+  // 回笔先快后慢：(1-r)^2 剩余行程，抬笔那一帧就离开大半，落点收得稳。
+  const tipDx = originX + travel * (writing ? p : (1 - r) * (1 - r))
+  const lift = writing ? 0 : size * 0.1 * Math.sin(Math.PI * r)
+  const tipDy = writing
+    ? baselineY(size, tipDx)
+    : size * TIP_BASE_Y - size * TIP_WAVE * (1 - r) - lift
+  // 摆腕为主：走笔段绕笔尖摆一个来回（-10°..+4°），回笔段手腕前收再落平。
+  // 回笔不后收：负倾角叠加抬笔会把羽尖扫出画布上边（assertGoldFrame 贴边断言）。
+  const lean = (-3 * Math.PI) / 180
+  const angle = writing
+    ? lean + ((7 * Math.PI) / 180) * Math.sin(p * Math.PI * 2)
+    : lean + ((6 * Math.PI) / 180) * Math.sin(Math.PI * r)
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
-  const originX = size * 0.12
-  const travel = write * size * 0.18
-  const tipDx = originX + travel
-  const tipDy = size * 0.9
-  const fit = (size * 0.76) / Math.max(gold.width, gold.height)
+  const fit = (size * 0.74) / Math.max(gold.width, gold.height)
   const buf = Buffer.alloc(size * size * 4)
-  paintStroke(buf, size, originX, tipDx, tipDy, write)
+  const inkEnd = writing ? tipDx : originX + travel
+  paintStroke(buf, size, originX, inkEnd, writing ? 1 : Math.pow(1 - r, 1.5))
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const dx = x + 0.5 - tipDx
       const dy = y + 0.5 - tipDy
       const sx = gold.tipX + (dx * cos + dy * sin) / fit
       const sy = gold.tipY + (-dx * sin + dy * cos) / fit
-      const [r, g, b, a] = sampleSprite(gold.sprite, gold.width, gold.height, sx, sy)
-      if (a > 0) blendPixel(buf, (y * size + x) * 4, r, g, b, a)
+      const [r2, g, b, a] = sampleSprite(gold.sprite, gold.width, gold.height, sx, sy)
+      if (a > 0) blendPixel(buf, (y * size + x) * 4, r2, g, b, a)
     }
   }
   return (x, y) => {
-    const p = (y * size + x) * 4
-    return [buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]
+    const q = (y * size + x) * 4
+    return [buf[q], buf[q + 1], buf[q + 2], buf[q + 3]]
   }
 }
 
 function assertGoldFrame(size, pixelFn) {
   const corner = pixelFn(0, 0)
   if (corner[3] !== 0) throw new Error('书写帧四角必须透明')
+  // 摆腕幅度加大后羽毛可能扫到画布边；贴边即裁切，菜单栏上会看到缺角。
+  for (let i = 0; i < size; i++) {
+    const edge = [pixelFn(i, 0), pixelFn(i, size - 1), pixelFn(0, i), pixelFn(size - 1, i)]
+    if (edge.some((c) => c[3] > 40)) throw new Error(`书写帧贴边会被裁切: i=${i}`)
+  }
   let gold = 0
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {

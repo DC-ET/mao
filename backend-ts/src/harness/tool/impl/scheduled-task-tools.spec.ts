@@ -57,6 +57,34 @@ describe('ScheduledTaskTools', () => {
     expect(JSON.parse(await del.execute(JSON.stringify({ task_id: 3 }), 11, null, null)).error).toContain('用户');
   });
 
+  it('list_scheduled_tasks 默认过滤已完结任务，include_finished=true 才返回全部', async () => {
+    const listByUser = vi.fn(async () => [
+      { id: 1, name: '进行中', finished: 0 },
+      { id: 2, name: '已完结', finished: 1 },
+    ]);
+    const list = new ListScheduledTasksTool({ listByUser } as never);
+
+    const filtered = JSON.parse(await list.execute('{}', 11, 7, null));
+    expect(filtered.total).toBe(1);
+    expect(filtered.tasks.map((t: { id: number }) => t.id)).toEqual([1]);
+    expect(filtered.finished_hidden).toBe(1);
+    expect(filtered.finished_hidden_hint).toContain('include_finished=true');
+
+    // 无已完结任务时不输出 hint（动作已穷尽，无需指路）
+    const ongoingOnly = new ListScheduledTasksTool({ listByUser: vi.fn(async () => [{ id: 1, finished: 0 }]) } as never);
+    const ongoing = JSON.parse(await ongoingOnly.execute('{}', 11, 7, null));
+    expect(ongoing.total).toBe(1);
+    expect(ongoing.finished_hidden).toBe(0);
+    expect(ongoing.finished_hidden_hint).toBeUndefined();
+
+    // 显式要求历史：全量返回，不输出隐藏计数
+    const all = JSON.parse(await list.execute(JSON.stringify({ include_finished: true }), 11, 7, null));
+    expect(all.total).toBe(2);
+    expect(all.tasks.map((t: { id: number }) => t.id)).toEqual([1, 2]);
+    expect(all.finished_hidden).toBeUndefined();
+    expect(all.finished_hidden_hint).toBeUndefined();
+  });
+
   it('list_scheduled_tasks 附带哨兵概要：20 条上限、字段截断与 mao-cli 指路', async () => {
     const longName = '哨兵'.repeat(30);
     const longUrl = 'https://example.com/' + 'x'.repeat(200);

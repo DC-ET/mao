@@ -43,18 +43,20 @@ const visibleItems = computed(() => {
 .starter-prompts {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   width: min(720px, 100%);
   margin: 18px auto 0;
 }
 
+/* 按钮宽度跟随内容：整行 100% 会让空白区域也可点击，易误触 */
 .starter-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  max-width: 100%;
   min-height: 38px;
-  padding: 8px 10px;
+  padding: 8px 14px;
   border: none;
   border-radius: var(--aw-radius-sm);
   background: transparent;
@@ -76,6 +78,7 @@ const visibleItems = computed(() => {
 }
 
 .starter-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -89,7 +92,7 @@ const visibleItems = computed(() => {
 
   .starter-item {
     min-height: 36px;
-    padding: 8px 4px;
+    padding: 8px 12px;
     gap: 8px;
     font-size: var(--aw-text-fine);
   }
