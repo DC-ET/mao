@@ -553,7 +553,10 @@
   box-shadow: none;
 }
 
-.task-index-panel .fold-entry-row .avatar .avatar-kind.kind-fold {
+/* kind 徽章层默认自带白色底（is-main 时铺满整个头像），折叠行必须透明化才能露出深底 */
+.task-index-panel .fold-entry-row .avatar .avatar-kind {
+  background: transparent;
+  box-shadow: none;
   color: #e8eaf0;
 }
 
@@ -562,7 +565,8 @@
   color: #f0f2f6;
 }
 
-[data-theme="dark"] .task-index-panel .fold-entry-row .avatar .avatar-kind.kind-fold {
+[data-theme="dark"] .task-index-panel .fold-entry-row .avatar .avatar-kind {
+  background: transparent;
   color: #f0f2f6;
 }
 .task-index-panel .fold-entry-row.has-pending .avatar::after {
