@@ -6,7 +6,6 @@ const {
   optionalString,
   optionalNumber,
   optionalBoolean,
-  parseCsv,
   parseJsonFlag,
   hasHelp,
 } = require('../args');
@@ -15,7 +14,7 @@ const { outputResult } = require('../output');
 
 const HELP = `用法:
   mao pref task-panel get
-  mao pref task-panel set --group-order a,b,c [--collapsed-groups x,y] [--group-aliases '{"g":"别名"}'] [--group-avatars '{"g":"/uploads/a.png"}'] [--expected-version <n>]
+  mao pref task-panel set [--folded-groups a,b] [--group-aliases '{"g":"别名"}'] [--group-avatars '{"g":"/uploads/a.png"}'] [--expected-version <n>]
   mao pref task-notification get
   mao pref task-notification set --enabled true|false [--channel DINGTALK|FEISHU|EMAIL] [--webhook-url <url>]
   mao pref task-notification test --channel DINGTALK|FEISHU|EMAIL [--webhook-url <url>]
@@ -68,8 +67,9 @@ async function handle(ctx) {
       return;
     }
     case 'set': {
-      const groupOrder = parseCsv(requireString(flags, 'group-order', '分组顺序，逗号分隔'));
-      const collapsedGroups = parseCsv(optionalString(flags, 'collapsed-groups')) || [];
+      // 后端语义：不传的字段保留已有值；显式传 [] / {} 才清空。
+      // --folded-groups 传空字符串表示显式清空（parseCsv 对空串返回 undefined，表达不了清空，这里单独拆分）。
+      const foldedRaw = optionalString(flags, 'folded-groups');
       const groupAliases = parseJsonFlag(flags, 'group-aliases');
       if (groupAliases !== undefined && (typeof groupAliases !== 'object' || groupAliases === null || Array.isArray(groupAliases))) {
         throw createCliError('--group-aliases 必须是 JSON 对象，如 \'{"g1":"研发"}\'');
@@ -79,7 +79,14 @@ async function handle(ctx) {
         throw createCliError('--group-avatars 必须是 JSON 对象，如 \'{"g1":"/uploads/a.png"}\'');
       }
       const expectedVersion = optionalNumber(flags, 'expected-version');
-      const body = { groupOrder, collapsedGroups };
+      const body = {};
+      if (foldedRaw !== undefined) body.foldedGroups = foldedRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      if (groupAliases !== undefined) body.groupAliases = groupAliases;
+      if (groupAvatars !== undefined) body.groupAvatars = groupAvatars;
+      if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
+      if (body.foldedGroups === undefined && groupAliases === undefined && groupAvatars === undefined) {
+        throw createCliError('至少提供一个要保存的字段：--folded-groups / --group-aliases / --group-avatars');
+      }
       if (groupAliases !== undefined) body.groupAliases = groupAliases;
       if (groupAvatars !== undefined) body.groupAvatars = groupAvatars;
       if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
