@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新建会话 · 工作区选择 重构 demo</title>
+<style>
+  :root {
+    /* 取自 desktop/src/style.css 的 --aw-* token */
+    --aw-primary: #0066cc;
+    --aw-primary-lighter: rgba(0, 102, 204, .10);
+    --aw-primary-ring: rgba(0, 102, 204, .12);
+    --aw-canvas: #ffffff;
+    --aw-canvas-parchment: #f5f5f7;
+    --aw-surface: #ffffff;
+    --aw-surface-pearl: #fafafc;
+    --aw-ink: #1d1d1f;
+    --aw-ink-muted-80: #333333;
+    --aw-ink-muted-64: #5c5c5c;
+    --aw-ink-muted-48: #7a7a7a;
+    --aw-ink-muted-40: #999999;
+    --aw-hairline: #e0e0e0;
+    --aw-divider: #f0f0f0;
+    --aw-warning: #ff9f0a;
+    --aw-danger: #ff3b30;
+    --aw-success: #34c759;
+    --aw-radius-sm: 8px;
+    --aw-radius-md: 11px;
+    --aw-radius-lg: 18px;
+    --aw-radius-pill: 9999px;
+    --aw-text-caption: 14px;
+    --aw-text-fine: 12px;
+    --aw-text-micro: 10px;
+    --aw-tracking: .025em;
+    --aw-font: 'SF Pro Text', system-ui, -apple-system, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+    --aw-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: var(--aw-font);
+    letter-spacing: var(--aw-tracking);
+    color: var(--aw-ink);
+    background: #eef0f3;
+    font-size: var(--aw-text-caption);
+    line-height: 1.5;
+  }
+  button { font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+
+  /* ---------- 顶部控制条 ---------- */
+  .topbar {
+    display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center;
+    padding: 12px 20px; background: #fff; border-bottom: 1px solid var(--aw-hairline);
+  }
+  .topbar h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .topbar .sub { font-size: var(--aw-text-fine); color: var(--aw-ink-muted-48); }
+  .ctl { display: flex; align-items: center; gap: 6px; }
+  .ctl > span { font-size: var(--aw-text-fine); color: var(--aw-ink-muted-48); }
+  .seg { display: inline-flex; padding: 2px; background: var(--aw-canvas-parchment); border-radius: var(--aw-radius-pill); }
+  .seg button {
+    border: 0; background: transparent; padding: 5px 12px; border-radius: var(--aw-radius-pill);
+    font-size: var(--aw-text-fine); color: var(--aw-ink-muted-64);
+  }
+  .seg button.on { background: #fff; color: var(--aw-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 500; }
+
+  /* ---------- 布局 ---------- */
+  .wrap { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 24px; padding: 24px; align-items: start; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---------- 手机壳 ---------- */
+  .phone {
+    position: relative; width: 390px; height: 780px; margin: 0 auto;
+    background: #fbfbfd; border: 10px solid #1d1d1f; border-radius: 44px; overflow: hidden;
+    box-shadow: 0 18px 50px rgba(0,0,0,.18);
+  }
+  .phone .statusbar { height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 12px; color: var(--aw-ink-muted-64); }
+  .phone .app { padding: 10px 14px; }
+  .greet { text-align: center; margin-top: 120px; }
+  .greet .logo { width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 14px; background: #111; display: grid; place-items: center; color: #d9a441; font-size: 22px; }
+  .greet .t { font-size: 17px; font-weight: 600; }
+
+  .composer { position: absolute; left: 12px; right: 12px; bottom: 16px; background: #fff; border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-lg); padding: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
+  .composer textarea { width: 100%; border: 0; outline: 0; resize: none; font: inherit; letter-spacing: inherit; color: var(--aw-ink); background: transparent; min-height: 54px; }
+  .composer textarea::placeholder { color: var(--aw-ink-muted-40); }
+  .chiprow { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
+    border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-pill);
+    background: var(--aw-canvas-parchment); font-size: var(--aw-text-fine); white-space: nowrap;
+  }
+  .chip.ws { max-width: 190px; }
+  .chip.ws .lbl { overflow: hidden; text-overflow: ellipsis; }
+  .chip.ws:hover { border-color: var(--aw-primary); }
+  .chip.ws.warn { border-color: var(--aw-warning); color: #b37400; background: rgba(255,159,10,.08); }
+  .chip .caret { color: var(--aw-ink-muted-48); font-size: 10px; }
+  .send { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--aw-primary); color: #fff; font-size: 15px; }
+  .send:disabled { background: #d2d2d7; }
+
+  /* ---------- 遮罩 / 面板 ---------- */
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.32); opacity: 0; pointer-events: none; transition: opacity .18s; }
+  .scrim.on { opacity: 1; pointer-events: auto; }
+
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; background: #fff;
+    border-radius: 18px 18px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.1);
+    transform: translateY(102%); transition: transform .22s cubic-bezier(.32,.72,0,1);
+    display: flex; flex-direction: column; max-height: 78%;
+  }
+  .sheet.on { transform: none; }
+  .sheet.fixed60 { height: 60%; }              /* 现状：写死 min(60vh,420px) */
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 8px; flex: none; }
+  .sheet-head .title { font-size: 17px; font-weight: 600; }
+  .sheet-head .x { border: 0; background: transparent; font-size: 18px; color: var(--aw-ink-muted-64); padding: 4px 6px; }
+  .sheet-head .head-done { border: 0; background: transparent; color: var(--aw-primary); font-size: 15px; font-weight: 500; padding: 4px 2px; }
+  .sheet-head .head-done:disabled { color: #c7c7cc; }
+  .sheet-body { padding: 0 16px 12px; overflow-y: auto; flex: 1 1 auto; }
+  .sheet-foot { padding: 8px 16px 12px; flex: none; border-top: 1px solid var(--aw-divider); }
+
+  .sect { font-size: var(--aw-text-micro); color: var(--aw-ink-muted-48); font-weight: 500; margin: 12px 0 6px; }
+  .sect:first-child { margin-top: 2px; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    height: 40px; padding: 0 16px; border-radius: var(--aw-radius-pill);
+    border: 1px solid var(--aw-hairline); background: var(--aw-canvas);
+    font-size: var(--aw-text-caption); color: var(--aw-ink-muted-80);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .pill.on { border-color: var(--aw-primary); background: var(--aw-primary-lighter); color: var(--aw-primary); font-weight: 500; }
+  .pill:disabled { opacity: .45; cursor: default; }
+  .pill.sm { height: 32px; padding: 0 12px; font-size: var(--aw-text-fine); }
+
+  .field { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-sm); font: inherit; letter-spacing: inherit; color: var(--aw-ink); background: #fff; outline: 0; }
+  .field:focus { border-color: var(--aw-primary); box-shadow: 0 0 0 3px var(--aw-primary-ring); }
+  .field.bad { border-color: var(--aw-danger); }
+  .field::placeholder { color: var(--aw-ink-muted-40); }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .msg { font-size: var(--aw-text-fine); }
+  .msg.err { color: var(--aw-danger); }
+  .msg.warn { color: #b37400; }
+  .msg.ok { color: #1a7f37; }
+  .msg.dim { color: var(--aw-ink-muted-48); }
+
+  /* 列表 */
+  .search { position: relative; }
+  .search input { padding-left: 30px; }
+  .search .ic { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--aw-ink-muted-40); font-size: 13px; }
+  .list { border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-md); overflow: hidden auto; margin-top: 8px; max-height: 204px; }
+  .item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--aw-divider); background: #fff; text-align: left; }
+  .item:last-child { border-bottom: 0; }
+  .item:hover { background: var(--aw-surface-pearl); }
+  .item.on { background: var(--aw-primary-lighter); }
+  .item .name { flex: 1 1 auto; min-width: 0; font-size: var(--aw-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.on .name { color: var(--aw-primary); font-weight: 500; }
+  .item .meta { flex: none; font-size: var(--aw-text-fine); color: var(--aw-ink-muted-48); white-space: nowrap; }
+  .item .sub { font-size: var(--aw-text-fine); color: var(--aw-ink-muted-48); }
+  .item.temp .name { color: var(--aw-ink-muted-64); }
+  .item.temp.on .name { color: var(--aw-primary); }
+  .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .actions button { flex: 1 1 0; height: 36px; border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-md); background: #fff; font-size: var(--aw-text-fine); color: var(--aw-ink-muted-80); }
+  .actions button.on { border-color: var(--aw-primary); background: var(--aw-primary-lighter); color: var(--aw-primary); font-weight: 500; }
+
+  .inline { border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-md); padding: 10px; margin-top: 8px; background: var(--aw-surface-pearl); }
+
+  .summary { margin: 0; padding: 8px 12px; border-radius: var(--aw-radius-md); background: var(--aw-canvas-parchment); }
+  .summary .row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .summary .v { font-size: var(--aw-text-caption); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .summary .lock { flex: none; font-size: var(--aw-text-micro); color: #b37400; }
+  .summary .path { font-family: var(--aw-mono); font-size: 11px; color: var(--aw-ink-muted-48); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .btn-link { border: 0; background: transparent; color: var(--aw-primary); font-size: var(--aw-text-caption); padding: 4px 0; }
+
+  .skeleton { height: 44px; border-radius: var(--aw-radius-sm); background: linear-gradient(90deg, #f0f0f2, #f7f7f9, #f0f0f2); background-size: 200% 100%; animation: sk 1.2s linear infinite; margin-bottom: 8px; }
+  @keyframes sk { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* toast */
+  .toast { position: absolute; left: 12px; right: 12px; bottom: 120px; padding: 10px 12px; border-radius: var(--aw-radius-md); background: #fff; border: 1px solid var(--aw-hairline); box-shadow: 0 6px 20px rgba(0,0,0,.14); font-size: var(--aw-text-fine); opacity: 0; transform: translateY(8px); pointer-events: none; transition: all .2s; z-index: 5; }
+  .toast.on { opacity: 1; transform: none; }
+  .toast.err { border-color: var(--aw-danger); color: #c0271c; }
+  .toast.ok { border-color: var(--aw-success); color: #1a7f37; }
+
+  /* ---------- 桌面浮层舞台 ---------- */
+  .desk { position: relative; width: 420px; height: 520px; margin: 0 auto; background: #fbfbfd; border: 1px solid var(--aw-hairline); border-radius: 14px; overflow: hidden; }
+  .desk .composer { position: absolute; left: 20px; right: 20px; bottom: 20px; }
+  .popover { position: absolute; left: 20px; bottom: 96px; width: 360px; max-height: 400px; background: #fff; border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-md); box-shadow: 0 8px 28px rgba(0,0,0,.14); display: none; flex-direction: column; overflow: hidden; }
+  .popover.on { display: flex; }
+  .popover .sheet-body { padding: 4px 14px 12px; }
+  .popover .sheet-head { padding: 12px 14px 8px; }
+  .popover .sheet-foot { padding: 8px 14px 12px; }
+  .popover .pill { height: 32px; padding: 0 12px; font-size: var(--aw-text-fine); }
+  .popover .field { height: 32px; font-size: var(--aw-text-fine); }
+  .popover .item { padding: 8px 10px; }
+
+  /* ---------- 右侧说明 ---------- */
+  .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card { background: #fff; border: 1px solid var(--aw-hairline); border-radius: var(--aw-radius-md); padding: 14px 16px; }
+  .card h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+  .card p { margin: 0 0 8px; font-size: var(--aw-text-fine); color: var(--aw-ink-muted-64); }
+  pre { margin: 0; padding: 10px 12px; background: #f5f5f7; border-radius: var(--aw-radius-sm); font-family: var(--aw-mono); font-size: 11.5px; line-height: 1.6; overflow-x: auto; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .keys button { border: 1px solid var(--aw-hairline); background: #fff; border-radius: var(--aw-radius-pill); padding: 5px 10px; font-size: var(--aw-text-fine); }
+  .keys button:hover { border-color: var(--aw-primary); color: var(--aw-primary); }
+  .log { font-family: var(--aw-mono); font-size: 11.5px; line-height: 1.7; max-height: 190px; overflow-y: auto; }
+  .log div { padding: 2px 0; border-bottom: 1px dashed var(--aw-divider); }
+  .log .e { color: #c0271c; }
+  .log .w { color: #b37400; }
+  .log .s { color: #1a7f37; }
+  table.diff { width: 100%; border-collapse: collapse; font-size: var(--aw-text-fine); }
+  table.diff th, table.diff td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--aw-divider); vertical-align: top; }
+  table.diff th { color: var(--aw-ink-muted-48); font-weight: 500; }
+  .hl { background: rgba(255,159,10,.16); padding: 0 2px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <h1>新建会话 · 工作区选择</h1>
+    <div class="sub">纯 mock demo，不接后端。对应方案：docs/plan/2026-12/2026-12-05-workspace-picker-redesign.md</div>
+  </div>
+  <div class="ctl"><span>设计</span>
+    <div class="seg" id="segDesign">
+      <button data-v="old">现状</button><button data-v="new">新方案</button>
+    </div>
+  </div>
+  <div class="ctl"><span>视口</span>
+    <div class="seg" id="segVp">
+      <button data-v="mobile">移动抽屉</button><button data-v="desktop">桌面浮层</button>
+    </div>
+  </div>
+  <div class="ctl"><span>场景</span>
+    <div class="seg" id="segScene">
+      <button data-v="normal">常规</button><button data-v="noproj">无项目</button><button data-v="nolocal">无本地工作区</button><button data-v="loading">加载中</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div id="stage"></div>
+
+  <div class="side">
+    <div class="card">
+      <h2>一键复现问题（自动填入并打开面板）</h2>
+      <div class="keys" id="keys"></div>
+    </div>
+
+    <div class="card">
+      <h2>当前会提交的请求体（POST /v1/sessions）</h2>
+      <pre id="payload"></pre>
+      <p style="margin-top:8px">新方案不新增字段、不改后端：<b>选已有 → existing</b>、<b>新建/临时 → new</b>、<b>Git → git</b>。Git 与已有项目重名时<b>不自动降级</b>，由用户显式选「复用」才切成 existing。</p>
+    </div>
+
+    <div class="card">
+      <h2>交互日志</h2>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="card">
+      <h2>现状 vs 新方案</h2>
+      <table class="diff">
+        <tr><th style="width:92px">维度</th><th>现状</th><th>新方案</th></tr>
+        <tr><td>问什么</td><td>执行模式 + 工作区来源（现有/空白/Git）</td><td>执行位置 + <b>这次在哪个项目里做</b></td></tr>
+        <tr><td>选项集合</td><td>「现有」仅在有项目时出现，会跳变</td><td>四个入口恒定：选已有 / 新建 / 临时 / Git</td></tr>
+        <tr><td>「空白」</td><td>填名字会<b>静默复用</b>老目录</td><td>无此词；重名时明示「将复用已有项目」</td></tr>
+        <tr><td>校验时机</td><td>面板内零校验，<b>发送才报错</b></td><td>面板内即时校验，「完成」置灰</td></tr>
+        <tr><td>不可逆</td><td>无任何提示</td><td>摘要块固定提示「创建后不可更改」</td></tr>
+        <tr><td>Git</td><td>placeholder 写「HTTPS 或 SSH」；重名必失败且无预警</td><td>只说 HTTPS；重名<b>提示并由用户决定</b>复用还是仍克隆；明示浅克隆</td></tr>
+        <tr><td>默认值</td><td>先落在「空白」，数据回来才跳「现有」</td><td>默认选中<b>上次使用的项目</b>；无项目时落「临时工作区」</td></tr>
+        <tr><td>列表信息</td><td>只显示项目名</td><td>大小 / 会话数 / Git 标记</td></tr>
+        <tr><td>移动端</td><td>抽屉写死 60vh；「本地」是点不动的死按钮</td><td>高度自适应；无本地工作区整段隐藏</td></tr>
+        <tr><td>收尾</td><td>点 X / 遮罩即生效，无确认</td><td>「完成」按钮 + 结果摘要</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================ mock 数据 ============================ */
+const MOCK = {
+  projects: [
+    { name: 'mao', path: '/opt/mao-data/workspace/1/projects/mao', isGit: true, sizeBytes: 1.28e9, activeSessions: 3, archivedSessions: 5 },
+    { name: 'agent-workbench-mimo', path: '/opt/mao-data/workspace/1/projects/agent-workbench-mimo', isGit: true, sizeBytes: 3.4e8, activeSessions: 1, archivedSessions: 2 },
+    { name: 'my-app', path: '/opt/mao-data/workspace/1/projects/my-app', isGit: false, sizeBytes: 0, activeSessions: 0, archivedSessions: 0 },
+    { name: 'docs-site', path: '/opt/mao-data/workspace/1/projects/docs-site', isGit: true, sizeBytes: 8.2e7, activeSessions: 0, archivedSessions: 1 },
+  ],
+  localWorkspaces: [
+    { workspace: 'D:\\Projects\\AiProjects\\mao', name: 'mao', targetDeviceName: 'MacBook Pro', online: true, sessionCount: 4 },
+    { workspace: 'D:\\work\\demo', name: 'demo', targetDeviceName: 'Win 台式机', online: false, sessionCount: 1 },
+  ],
+  userRoot: '/opt/mao-data/workspace/1',
+  lastProjectKey: 'mao',   // mock：lastViewedSession 的 cloudProjectKey → 新建态默认选中
+};
+
+/* ============================ 规则（与后端同源口径） ============================ */
+const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const RESERVED = new Set(['projects', 'sessions']);
+function validateSlug(raw) {
+  const s = (raw || '').trim();
+  if (!s) return '项目名不能为空';
+  if (s === '.' || s === '..') return '项目名非法';
+  if (!SLUG_RE.test(s)) return '项目名仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头';
+  if (RESERVED.has(s.toLowerCase())) return '项目名不能使用保留字: ' + s;
+  return null;
+}
+/* Git URL：口径同 desktop/src/utils/cloud-project.ts */
+const HTTPS_RE = /^https:\/\/[^\s/]+(\/[^\s]+)+/;
+function validateHttpsGitUrl(url) {
+  const t = (url || '').trim();
+  if (!t) return 'Git 地址不能为空';
+  if (/^ssh:\/\//i.test(t) || t.startsWith('git@')) return '不支持 SSH 地址，请使用 HTTPS 格式，如 https://git.example.com/xx/xxx.git';
+  if (t.startsWith('http://')) return '不支持 HTTP 明文地址，请使用 HTTPS';
+  if (!HTTPS_RE.test(t)) return 'Git URL 格式无效，示例: https://github.com/user/repo.git';
+  return null;
+}
+function normalizeGitInput(raw) {
+  let text = (raw || '').trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+  if (/^git\s+clone\s+/i.test(text)) text = text.replace(/^git\s+clone\s+/i, '').trim().split(/\s+/)[0] || text;
+  const scp = text.match(/^git@([^:\s]+):([^\s]+)$/);
+  if (scp) {
+    const host = scp[1], path = scp[2].replace(/^\/+|\/+$/g, '');
+    const ready = path.includes('/') || /\.git$/i.test(path);
+    if (ready && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) {
+      const https = `https://${host}/${path}`;
+      if (validateHttpsGitUrl(https) === null) return { url: https, converted: true };
+    }
+  }
+  return { url: text, converted: false };
+}
+function extractSlug(url) {
+  const t = (url || '').trim();
+  if (validateHttpsGitUrl(t) !== null) return undefined;
+  let p; try { p = new URL(t).pathname; } catch { return undefined; }
+  let n = p.replace(/^\//, '').replace(/\.git$/i, '');
+  const name = n.substring(n.lastIndexOf('/') + 1).trim();
+  return name || undefined;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+/* ============================ 状态 ============================ */
+const S = {
+  design: 'new', viewport: 'mobile', scene: 'normal',
+  open: false,
+  execMode: 'CLOUD',
+  // 新方案
+  source: 'existing',      // existing | new | temp | git
+  projectKey: 'mao',       // 默认 = 上次使用的项目（mock：lastViewedSession 的 cloudProjectKey）
+  newName: '',
+  gitUrl: '', gitBranch: '',
+  gitChoice: null,         // Git 与已有项目重名时由用户显式选择：null | 'reuse' | 'clone'
+  search: '',
+  // 现状
+  oldMode: 'new',          // existing | new | git
+  // 本地
+  localWs: '',
+  sent: false,
+};
+function scene() {
+  return {
+    projects: S.scene === 'noproj' ? [] : MOCK.projects,
+    locals: S.scene === 'nolocal' ? [] : MOCK.localWorkspaces,
+    loading: S.scene === 'loading',
+  };
+}
+function projects() { return scene().projects; }
+function findProject(name) { return projects().find(p => p.name === name); }
+
+/* ============================ 派生 ============================ */
+function gitSlug() { return extractSlug(S.gitUrl); }
+function gitCollides() { const s = gitSlug(); return !!s && !!findProject(s); }
+
+function deriveNew() {
+  const d = { errors: [], warns: [], notes: [] };
+  if (S.execMode === 'LOCAL') {
+    if (!S.localWs) d.errors.push('请选择本地工作目录');
+    return d;
+  }
+  if (S.source === 'existing') {
+    if (!S.projectKey) d.errors.push('请选择一个项目');
+  } else if (S.source === 'new') {
+    const e = validateSlug(S.newName);
+    if (e) d.errors.push(e);
+    else if (findProject(S.newName.trim())) d.warns.push(`已存在同名项目「${S.newName.trim()}」，将直接复用其中的文件`);
+  } else if (S.source === 'git') {
+    const e = validateHttpsGitUrl(S.gitUrl);
+    if (e) d.errors.push(e);
+    else if (gitCollides()) {
+      // 重名不自动降级：由用户显式选择「复用」还是「仍然克隆」
+      if (!S.gitChoice) d.errors.push(`已有同名项目「${gitSlug()}」，请选择如何处理`);
+      else if (S.gitChoice === 'clone') d.warns.push(`仍然克隆：目录「${gitSlug()}」非空，后端 clone 会失败`);
+      else d.notes.push(`复用已有项目「${gitSlug()}」，不重新克隆`);
+    } else {
+      d.notes.push('仅克隆指定分支的最新一次提交（--depth 1），不含历史');
+    }
+  }
+  return d;
+}
+
+function payload() {
+  const base = { agentId: 3, executionMode: S.execMode };
+  if (S.execMode === 'LOCAL') return { ...base, workspace: S.localWs || '(未选择)', permissionLevel: 'READ_ONLY' };
+  if (S.design === 'old') {
+    if (S.oldMode === 'existing') return { ...base, workspaceMode: 'existing', cloudProjectKey: S.projectKey || '(未选择)' };
+    if (S.oldMode === 'git') return { ...base, workspaceMode: 'git', gitCloneUrl: S.gitUrl || '(空)', gitBranch: S.gitBranch || undefined };
+    return { ...base, workspaceMode: 'new', cloudProjectKey: S.newName.trim() };
+  }
+  switch (S.source) {
+    case 'existing': return { ...base, workspaceMode: 'existing', cloudProjectKey: S.projectKey || '(未选择)' };
+    case 'new': return { ...base, workspaceMode: 'new', cloudProjectKey: S.newName.trim() };
+    case 'temp': return { ...base, workspaceMode: 'new', cloudProjectKey: '' };
+    case 'git':
+      // 重名时只有用户显式选「复用」才切 existing；默认不降级
+      if (gitCollides() && S.gitChoice === 'reuse') return { ...base, workspaceMode: 'existing', cloudProjectKey: gitSlug(), _note: '用户选择复用已有项目，不 clone' };
+      return { ...base, workspaceMode: 'git', gitCloneUrl: S.gitUrl, gitBranch: S.gitBranch || undefined };
+  }
+}
+
+function chipLabel() {
+  if (S.execMode === 'LOCAL') {
+    if (!S.localWs) return { t: '选择目录', warn: true };
+    return { t: S.localWs.replace(/\\/g, '/').split('/').filter(Boolean).pop(), warn: false };
+  }
+  if (S.design === 'old') {
+    if (S.oldMode === 'git') return { t: gitSlug() || (S.gitUrl ? 'Git 仓库' : 'Git 地址'), warn: !!S.gitUrl && validateHttpsGitUrl(S.gitUrl) !== null };
+    if (S.oldMode === 'existing') return { t: S.projectKey || '选择工作区', warn: !S.projectKey };
+    return { t: S.newName.trim() || '临时工作区', warn: false };
+  }
+  switch (S.source) {
+    case 'existing': return { t: S.projectKey || '选择项目', warn: !S.projectKey };
+    case 'new': return { t: S.newName.trim() || '新建项目', warn: !!validateSlug(S.newName) };
+    case 'temp': return { t: '临时工作区', warn: false };
+    case 'git': return { t: gitSlug() || (S.gitUrl ? 'Git 仓库' : 'Git 地址'), warn: !!S.gitUrl && validateHttpsGitUrl(S.gitUrl) !== null };
+  }
+}
+
+function summary() {
+  if (S.execMode === 'LOCAL') {
+    return { head: '将使用本地工作区', name: S.localWs || '（未选择）', path: S.localWs || '—' };
+  }
+  if (S.design === 'old') {
+    if (S.oldMode === 'git') return { head: '将克隆到项目', name: gitSlug() || '—', path: gitSlug() ? `${MOCK.userRoot}/projects/${gitSlug()}` : '—' };
+    if (S.oldMode === 'existing') return { head: '将使用项目', name: S.projectKey || '—', path: S.projectKey ? `${MOCK.userRoot}/projects/${S.projectKey}` : '—' };
+    return S.newName.trim()
+      ? { head: '将使用项目', name: S.newName.trim(), path: `${MOCK.userRoot}/projects/${S.newName.trim()}` }
+      : { head: '将使用临时工作区', name: '每会话独立目录', path: `${MOCK.userRoot}/{sessionId}` };
+  }
+  switch (S.source) {
+    case 'existing': return { head: '将使用项目', name: S.projectKey || '—', path: S.projectKey ? `${MOCK.userRoot}/projects/${S.projectKey}` : '—' };
+    case 'new': {
+      const nm = S.newName.trim();
+      const bad = !!validateSlug(nm);
+      const dup = !!findProject(nm);
+      return bad
+        ? { head: '项目名待修正', name: '—', path: '—' }
+        : { head: dup ? '将复用已有项目' : '将新建项目', name: nm, path: `${MOCK.userRoot}/projects/${nm}` };
+    }
+    case 'temp': return { head: '将使用临时工作区', name: '', path: `${MOCK.userRoot}/{sessionId}` };
+    case 'git':
+      if (gitCollides() && !S.gitChoice) return { head: '存在同名项目，请先选择', name: gitSlug() || '—', path: '—' };
+      if (gitCollides() && S.gitChoice === 'reuse') return { head: '将复用已有项目（不重新克隆）', name: gitSlug(), path: `${MOCK.userRoot}/projects/${gitSlug()}` };
+      if (gitCollides()) return { head: '将克隆到项目（目录非空，预计失败）', name: gitSlug(), path: `${MOCK.userRoot}/projects/${gitSlug()}` };
+      return { head: '将克隆到项目（浅克隆）', name: gitSlug() || '—', path: gitSlug() ? `${MOCK.userRoot}/projects/${gitSlug()}` : '—' };
+  }
+}
+
+/* ============================ 渲染：舞台 ============================ */
+function renderStage() {
+  const stage = document.getElementById('stage');
+  const mobile = S.viewport === 'mobile';
+  stage.innerHTML = mobile ? `
+    <div class="phone">
+      <div class="statusbar"><span>21:54</span><span>5G · 70%</span></div>
+      <div class="app">
+        <div class="greet"><div class="logo">🪶</div><div class="t">今天想完成什么？</div></div>
+      </div>
+      <div class="composer">
+        <textarea id="msg" placeholder="告诉 Agent 你想做什么…"></textarea>
+        <div class="chiprow">
+          <span class="chip">🤖 编程智能体<span class="caret">▾</span></span>
+          <button class="chip ws" id="chip" aria-label="工作区设置"><span id="chipIcon">☁</span><span class="lbl" id="chipLbl"></span><span class="caret">▾</span></button>
+          <button class="send" id="send" aria-label="发送">↑</button>
+        </div>
+      </div>
+      <div class="scrim" id="scrim"></div>
+      <div class="sheet" id="sheet"></div>
+      <div class="toast" id="toast"></div>
+    </div>` : `
+    <div class="desk">
+      <div class="composer">
+        <textarea id="msg" placeholder="告诉 Agent 你想做什么…"></textarea>
+        <div class="chiprow">
+          <span class="chip">🤖 编程智能体<span class="caret">▾</span></span>
+          <button class="chip ws" id="chip" aria-label="工作区设置"><span id="chipIcon">☁</span><span class="lbl" id="chipLbl"></span><span class="caret">▾</span></button>
+          <button class="send" id="send" aria-label="发送">↑</button>
+        </div>
+      </div>
+      <div class="popover" id="sheet"></div>
+      <div class="toast" id="toast"></div>
+    </div>`;
+
+  document.getElementById('chip').onclick = () => { S.open = true; log('打开工作区面板'); render(); };
+  document.getElementById('send').onclick = onSend;
+  const scrim = document.getElementById('scrim');
+  if (scrim) scrim.onclick = () => { S.open = false; log('点遮罩关闭（现状：改动已即时生效）'); render(); };
+  renderSheet(true);
+  refresh();
+  if (S.demoAfter) { const f = S.demoAfter; S.demoAfter = null; f(); }
+}
+
+/* ============================ 渲染：面板 ============================ */
+let lastStruct = '';
+function structKey() {
+  return [S.design, S.viewport, S.scene, S.execMode, S.design === 'old' ? S.oldMode : S.source, S.gitChoice, S.open].join('|');
+}
+
+function renderSheet(force) {
+  const el = document.getElementById('sheet');
+  if (!el) return;
+  const key = structKey();
+  const sc = scene();
+  const mobile = S.viewport === 'mobile';
+
+  // 结构未变时只刷新派生内容，保留输入框焦点
+  if (!force && key === lastStruct) { refresh(); return; }
+  lastStruct = key;
+
+  el.className = (mobile ? 'sheet' : 'popover') + (S.open ? ' on' : '') + (S.design === 'old' && mobile ? ' fixed60' : '');
+  document.getElementById('scrim')?.classList.toggle('on', S.open);
+
+  const head = S.design === 'old'
+    ? `<div class="sheet-head"><div class="title">工作区设置</div><button class="x" data-act="close" aria-label="关闭">✕</button></div>`
+    : `<div class="sheet-head"><div class="title">工作区</div><button class="head-done" id="done" data-act="done">完成</button></div>`;
+
+  el.innerHTML = head + `<div class="sheet-body">${S.design === 'old' ? bodyOld(sc) : bodyNew(sc)}</div>` +
+    (S.design === 'old' ? '' : `<div class="sheet-foot">${summaryBlock()}</div>`);
+
+  el.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b.dataset.act, b.dataset.arg));
+  el.querySelectorAll('[data-field]').forEach(inp => {
+    inp.oninput = () => {
+      const f = inp.dataset.field;
+      if (f === 'gitUrl') {
+        const n = normalizeGitInput(inp.value);
+        S.gitUrl = n.url;
+        S.gitChoice = null;   // 地址变了，重名关系可能变，清掉上次的选择
+        if (n.converted) { inp.value = n.url; log('SSH 地址已自动转为 HTTPS（云端克隆用「设置 → Git 凭证」的 Token）', 'w'); }
+      } else if (f === 'newName') S.newName = inp.value;
+      else if (f === 'gitBranch') S.gitBranch = inp.value;
+      else if (f === 'search') { S.search = inp.value; renderList(); }
+      refresh();
+    };
+  });
+  renderList();
+  refresh();
+}
+
+function execSeg(sc) {
+  const localDisabled = sc.locals.length === 0;
+  if (S.design === 'new' && localDisabled) return '';   // 新方案：整段隐藏，不放死按钮
+  return `
+    <div class="sect">${S.design === 'old' ? '执行模式' : '执行位置'}</div>
+    <div class="pills">
+      <button class="pill ${S.execMode === 'CLOUD' ? 'on' : ''}" data-act="mode" data-arg="CLOUD">☁ 云端</button>
+      <button class="pill ${S.execMode === 'LOCAL' ? 'on' : ''}" data-act="mode" data-arg="LOCAL" ${localDisabled ? 'disabled' : ''}>🖥 本地</button>
+    </div>
+    ${S.design === 'old' && localDisabled ? `<div class="msg dim" style="margin-top:6px">「本地」已禁用：浏览器/安卓端没有可复用的本地工作区。触屏上点了没反应，也没有解释（title 在触屏无效）。</div>` : ''}`;
+}
+
+function bodyOld(sc) {
+  const opts = [{ l: '空白', v: 'new' }, { l: 'Git', v: 'git' }];
+  if (sc.projects.length) opts.unshift({ l: '现有', v: 'existing' });
+  let inner = '';
+  if (S.execMode === 'LOCAL') {
+    inner = `<div class="sect">本地目录</div>
+      <select class="field" data-act="local" id="localSel">
+        <option value="">选择已有本地工作区</option>
+        ${sc.locals.map(l => `<option value="${esc(l.workspace)}" ${S.localWs === l.workspace ? 'selected' : ''}>${esc(l.name)} · ${esc(l.targetDeviceName)}${l.online ? '（在线）' : '（离线）'}</option>`).join('')}
+      </select>`;
+  } else if (S.oldMode === 'existing') {
+    inner = `<div class="sect">工作区</div>
+      <div class="pills">${opts.map(o => `<button class="pill ${S.oldMode === o.v ? 'on' : ''}" data-act="oldmode" data-arg="${o.v}">${o.l}</button>`).join('')}</div>
+      <div class="stack" style="margin-top:8px">
+        <select class="field" id="oldSel" data-act="pick">
+          <option value="">选择工作区</option>
+          ${sc.projects.map(p => `<option value="${esc(p.name)}" ${S.projectKey === p.name ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+        </select>
+        <div class="msg dim">只显示项目名；大小 / 会话数 / 是否 Git 都没渲染（数据其实已经拿到）。</div>
+      </div>`;
+  } else if (S.oldMode === 'git') {
+    inner = `<div class="sect">工作区</div>
+      <div class="pills">${opts.map(o => `<button class="pill ${S.oldMode === o.v ? 'on' : ''}" data-act="oldmode" data-arg="${o.v}">${o.l}</button>`).join('')}</div>
+      <div class="stack" style="margin-top:8px">
+        <input class="field" data-field="gitUrl" value="${esc(S.gitUrl)}" placeholder="Git 地址（HTTPS 或 SSH）">
+        <input class="field" data-field="gitBranch" value="${esc(S.gitBranch)}" placeholder="分支（可选）">
+        <div class="msg dim">placeholder 说支持 SSH，后端其实只收 HTTPS；clone 是 --depth 1 浅克隆；同名仓库再 clone 必失败。这些面板都不告诉你。</div>
+      </div>`;
+  } else {
+    inner = `<div class="sect">工作区</div>
+      <div class="pills">${opts.map(o => `<button class="pill ${S.oldMode === o.v ? 'on' : ''}" data-act="oldmode" data-arg="${o.v}">${o.l}</button>`).join('')}</div>
+      <div class="stack" style="margin-top:8px">
+        <input class="field" data-field="newName" value="${esc(S.newName)}" placeholder="项目名（留空=临时工作区）">
+        <div class="msg dim">无任何校验。填中文 / 超长 / <code>projects</code> 保留字，都要等你写完消息点发送才报错。</div>
+      </div>`;
+  }
+  return execSeg(sc) + inner;
+}
+
+function bodyNew(sc) {
+  if (S.execMode === 'LOCAL') {
+    return execSeg(sc) + `
+      <div class="sect">本地工作区</div>
+      <select class="field" id="localSel" data-act="local">
+        <option value="">选择已有本地工作区</option>
+        ${sc.locals.map(l => `<option value="${esc(l.workspace)}" ${S.localWs === l.workspace ? 'selected' : ''}>${esc(l.name)} · ${esc(l.targetDeviceName)}${l.online ? '（在线）' : '（离线）'}</option>`).join('')}
+      </select>
+      <div class="msg dim" style="margin-top:6px">只能在已有本地工作区里选；设备绑定与执行链路与现状一致。</div>`;
+  }
+  const loading = sc.loading;
+  return execSeg(sc) + `
+    <div class="sect">项目</div>
+    ${loading ? `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+      <div class="msg dim">加载中：不再先显示「空白」再跳成「现有」。</div>` : `
+      ${sc.projects.length >= 5 ? `<div class="search"><span class="ic">🔍</span><input class="field" data-field="search" value="${esc(S.search)}" placeholder="搜索项目"></div>` : ''}
+      <div class="list" id="projList"></div>
+      <div class="actions">
+        <button class="${S.source === 'new' ? 'on' : ''}" data-act="source" data-arg="new">＋ 新建项目</button>
+        <button class="${S.source === 'git' ? 'on' : ''}" data-act="source" data-arg="git">⎇ 从 Git 克隆</button>
+      </div>
+      ${S.source === 'new' ? `<div class="inline stack">
+        <input class="field" id="newNameInput" data-field="newName" value="${esc(S.newName)}" placeholder="项目名（字母、数字、下划线、连字符）">
+        <div id="newMsg"></div>
+      </div>` : ''}
+      ${S.source === 'git' ? `<div class="inline stack">
+        <input class="field" data-field="gitUrl" value="${esc(S.gitUrl)}" placeholder="Git 地址（HTTPS）">
+        <input class="field" data-field="gitBranch" value="${esc(S.gitBranch)}" placeholder="分支（可选）">
+        <div id="gitMsg"></div>
+        ${gitCollides() ? `<div class="stack" style="gap:6px">
+          <div class="pills">
+            <button class="pill sm ${S.gitChoice === 'reuse' ? 'on' : ''}" data-act="gitchoice" data-arg="reuse">复用已有项目</button>
+            <button class="pill sm ${S.gitChoice === 'clone' ? 'on' : ''}" data-act="gitchoice" data-arg="clone">仍然克隆</button>
+          </div>
+        </div>` : ''}
+      </div>` : ''}
+    `}`;
+}
+
+function tailPath(p) {
+  if (!p || p === '—') return '—';
+  const parts = p.split('/').filter(Boolean);
+  return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;
+}
+
+function summaryBlock() {
+  const s = summary();
+  return `<div class="summary">
+    <div class="row"><div class="v">${esc(s.head)}${s.name && s.name !== '—' ? '：' + esc(s.name) : ''}</div><div class="lock">🔒 创建后不可更改</div></div>
+    <div class="path">${esc(tailPath(s.path))}</div>
+  </div>`;
+}
+
+function renderList() {
+  const box = document.getElementById('projList');
+  if (!box) return;
+  const q = S.search.trim().toLowerCase();
+  const items = projects().filter(p => !q || p.name.toLowerCase().includes(q));
+  const rows = items.map(p => `
+    <button class="item ${S.source === 'existing' && S.projectKey === p.name ? 'on' : ''}" data-act="pick" data-arg="${esc(p.name)}" aria-pressed="${S.source === 'existing' && S.projectKey === p.name}">
+      <span class="name">${esc(p.name)}</span>
+      <span class="meta">${p.activeSessions} 会话</span>
+    </button>`);
+  if (!items.length && q) rows.push(`<div class="item"><span class="sub">没有匹配的项目</span></div>`);
+  // 「不关联项目」是列表里的固定一项，不再单独一行虚线按钮
+  rows.push(`
+    <button class="item temp ${S.source === 'temp' ? 'on' : ''}" data-act="source" data-arg="temp" aria-pressed="${S.source === 'temp'}">
+      <span class="name">不关联项目</span>
+      <span class="meta">临时工作区</span>
+    </button>`);
+  box.innerHTML = rows.join('');
+  box.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b.dataset.act, b.dataset.arg));
+}
+
+/* ============================ 刷新派生（不重建输入框） ============================ */
+function refresh() {
+  const chipLbl = document.getElementById('chipLbl');
+  if (chipLbl) {
+    const c = chipLabel();
+    chipLbl.textContent = c.t;
+    document.getElementById('chip').classList.toggle('warn', !!c.warn);
+    document.getElementById('chipIcon').textContent = S.execMode === 'LOCAL' ? '📁' : '☁';
+  }
+  const d = deriveNew();
+  const nm = document.getElementById('newMsg');
+  if (nm) {
+    const e = validateSlug(S.newName);
+    nm.className = 'msg ' + (e ? 'err' : (d.warns.length ? 'warn' : 'ok'));
+    nm.innerHTML = e ? esc(e) : (d.warns.length ? esc(d.warns[0]) : '可用，将新建项目目录');
+    document.getElementById('newNameInput')?.classList.toggle('bad', !!e);
+  }
+  const gm = document.getElementById('gitMsg');
+  if (gm) {
+    const e = validateHttpsGitUrl(S.gitUrl);
+    const slug = gitSlug();
+    const parts = [];
+    if (e) parts.push(`<div class="msg err">${esc(e)}</div>`);
+    else if (gitCollides()) {
+      if (S.gitChoice === 'reuse') parts.push(`<div class="msg ok">将复用已有项目 <b>${esc(slug)}</b>，不重新克隆</div>`);
+      else if (S.gitChoice === 'clone') parts.push(`<div class="msg err">仍然克隆：目录「${esc(slug)}」非空，后端 clone 会失败</div>`);
+      else parts.push(`<div class="msg err">已有同名项目「${esc(slug)}」，直接克隆会因目录非空失败，请选择：</div>`);
+    } else {
+      parts.push(`<div class="msg ok">将克隆到项目 <b>${esc(slug)}</b></div>`);
+      parts.push(`<div class="msg dim">仅克隆指定分支的最新一次提交（--depth 1），不含历史。</div>`);
+    }
+    gm.innerHTML = parts.join('');
+  }
+  // 摘要块
+  const sheet = document.getElementById('sheet');
+  const oldSum = sheet?.querySelector('.summary');
+  if (oldSum && S.design === 'new') oldSum.outerHTML = summaryBlock();
+  // 完成按钮
+  const done = document.getElementById('done');
+  if (done) done.disabled = d.errors.length > 0;
+  // 载荷
+  const p = payload();
+  const note = p._note; delete p._note;
+  document.getElementById('payload').textContent =
+    JSON.stringify(p, null, 2) + (note ? `\n\n// ${note}` : '');
+  // 发送按钮：现状永远可点（错误留到发送），新方案非法时禁用
+  const send = document.getElementById('send');
+  if (send) send.disabled = S.design === 'new' && d.errors.length > 0;
+}
+
+function act(a, arg) {
+  if (a === 'close') { S.open = false; log(S.design === 'old' ? '点 ✕ 关闭（现状：无确认，改动已即时生效）' : '点 ✕ 关闭'); }
+  else if (a === 'done') { S.open = false; log('点「完成」→ 摘要写回 chip：' + chipLabel().t, 's'); }
+  else if (a === 'mode') {
+    if (arg === 'LOCAL' && scene().locals.length === 0) { log('「本地」不可用：现状是 disabled 死按钮，点了没反应也没解释', 'w'); return; }
+    S.execMode = arg; if (arg === 'LOCAL' && !S.localWs) S.localWs = scene().locals[0]?.workspace || '';
+    log('切换执行位置 → ' + arg);
+  }
+  else if (a === 'oldmode') { S.oldMode = arg; if (arg === 'existing' && !S.projectKey) S.projectKey = projects()[0]?.name || ''; log('现状：工作区来源 → ' + arg); }
+  else if (a === 'source') { S.source = arg; log('新方案：项目入口 → ' + { existing: '选已有', new: '新建项目', temp: '临时工作区', git: '从 Git 克隆' }[arg]); }
+  else if (a === 'pick') { S.projectKey = arg; if (S.design === 'new') S.source = 'existing'; log('选择项目 → ' + arg); }
+  else if (a === 'gitchoice') {
+    S.gitChoice = arg;
+    log(arg === 'reuse' ? 'Git 重名 → 用户选择「复用已有项目」，提交模式切为 existing' : 'Git 重名 → 用户选择「仍然克隆」（目录非空，后端会失败）', arg === 'reuse' ? 's' : 'w');
+  }
+  else if (a === 'local') { S.localWs = document.getElementById('localSel').value; log('选择本地工作区 → ' + (S.localWs || '(未选择)')); }
+  render();
+  // 选中项变化不会改变 structKey（面板结构不变），必须显式重画列表，否则高亮停在第一次点的那项
+  renderList();
+}
+
+function render() { renderSheet(false); refresh(); }
+
+/* ============================ 发送模拟 ============================ */
+function toast(msg, kind) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.className = 'toast on ' + (kind || '');
+  t.textContent = msg;
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 4200);
+}
+function onSend() {
+  const p = payload();
+  if (S.design === 'new') {
+    const d = deriveNew();
+    if (d.errors.length) { toast('面板已拦截：' + d.errors[0], 'err'); log('发送被面板拦截：' + d.errors[0], 'e'); return; }
+    if (p.workspaceMode === 'git' && gitCollides()) {
+      toast('发送失败：Git clone failed — destination path already exists and is not an empty directory', 'err');
+      log('❌ 用户选了「仍然克隆」：目录非空，后端 clone 失败（面板已提前告知）', 'e');
+      return;
+    }
+    toast('已创建会话 · ' + summary().head + '：' + summary().name, 'ok');
+    log('发送成功 → ' + JSON.stringify(p), 's');
+    return;
+  }
+  // 现状：面板零校验，全部在发送时炸
+  if (S.execMode === 'LOCAL') { toast('已创建本地会话', 'ok'); log('发送成功（LOCAL）', 's'); return; }
+  if (p.workspaceMode === 'new' && p.cloudProjectKey) {
+    const e = validateSlug(p.cloudProjectKey);
+    if (e) { toast('发送失败：' + e, 'err'); log('❌ 发送才报错（面板内无任何校验）：' + e, 'e'); return; }
+    if (findProject(p.cloudProjectKey)) {
+      toast('已创建会话 · 项目 ' + p.cloudProjectKey, 'ok');
+      log('⚠ 用户以为「空白=新建干净目录」，实际静默复用了已有项目 ' + p.cloudProjectKey + '（含历史文件/依赖/.mao/skills）', 'w');
+      return;
+    }
+  }
+  if (p.workspaceMode === 'git') {
+    const e = validateHttpsGitUrl(S.gitUrl);
+    if (e) { toast('发送失败：' + e, 'err'); log('❌ 发送才报错：' + e, 'e'); return; }
+    if (gitCollides()) {
+      toast('发送失败：Git clone failed — destination path already exists and is not an empty directory', 'err');
+      log('❌ 同一个仓库无法再 clone（进非空目录必失败），面板没有任何预警', 'e');
+      return;
+    }
+  }
+  toast('已创建会话', 'ok');
+  log('发送成功 → ' + JSON.stringify(p), 's');
+}
+
+/* ============================ 日志 / 快捷演示 ============================ */
+function log(msg, kind) {
+  const box = document.getElementById('log');
+  const div = document.createElement('div');
+  if (kind) div.className = kind;
+  div.textContent = msg;
+  box.prepend(div);
+}
+const DEMOS = [
+  { label: '① 中文项目名', run: () => { S.design = 'old'; S.execMode = 'CLOUD'; S.oldMode = 'new'; S.newName = '我的项目'; S.open = true; log('演示①：现状填中文项目名 → 面板无感，点发送才 400', 'w'); } },
+  { label: '② 空白 + 已有项目名', run: () => { S.design = 'old'; S.execMode = 'CLOUD'; S.oldMode = 'new'; S.newName = 'mao'; S.open = true; log('演示②：现状「空白」填已有项目名 → 静默复用老目录', 'w'); } },
+  { label: '③ Git 填 SSH', run: () => {
+      S.design = 'old'; S.execMode = 'CLOUD'; S.oldMode = 'git'; S.gitUrl = ''; S.open = true;
+      log('演示③：placeholder 说支持 SSH；实际会被改写成 HTTPS，改写不了的后端直接拒收', 'w');
+      // 渲染后模拟一次真实粘贴（触发 input 事件），演示改写行为
+      S.demoAfter = () => {
+        const inp = document.querySelector('[data-field="gitUrl"]');
+        if (!inp) return;
+        inp.value = 'git@github.com:foo/bar.git';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+    } },
+  { label: '④ Git 重复克隆', run: () => { S.design = 'old'; S.execMode = 'CLOUD'; S.oldMode = 'git'; S.gitUrl = 'https://github.com/DC-ET/mao.git'; S.open = true; log('演示④：已 clone 过的仓库再走 Git → 发送必失败', 'w'); } },
+  { label: '⑤ 新方案：中文项目名', run: () => { S.design = 'new'; S.execMode = 'CLOUD'; S.source = 'new'; S.newName = '我的项目'; S.open = true; log('演示⑤：新方案 → 面板内即时红字，「完成」与发送都置灰', 's'); } },
+  { label: '⑥ 新方案：重名提示', run: () => { S.design = 'new'; S.execMode = 'CLOUD'; S.source = 'new'; S.newName = 'mao'; S.open = true; log('演示⑥：新方案 → 明示「将复用已有项目」，不再静默', 's'); } },
+  { label: '⑦ 新方案：Git 重名由用户决定', run: () => { S.design = 'new'; S.execMode = 'CLOUD'; S.source = 'git'; S.gitUrl = 'https://github.com/DC-ET/mao.git'; S.gitChoice = null; S.open = true; log('演示⑦：新方案 → 不自动降级，提示重名并要求用户选「复用 / 仍然克隆」', 's'); } },
+  { label: '⑧ 新方案：临时工作区', run: () => { S.design = 'new'; S.execMode = 'CLOUD'; S.source = 'temp'; S.open = true; log('演示⑧：新方案 → 临时工作区是显式选项，摘要写明独立目录', 's'); } },
+  { label: '⑨ 新方案：默认上次项目', run: () => { S.design = 'new'; S.execMode = 'CLOUD'; S.source = 'existing'; S.projectKey = 'mao'; S.newName = ''; S.gitUrl = ''; S.gitChoice = null; S.open = true; log('演示⑨：新方案默认选中上次使用的项目（mao），不落在会静默复用的「新建项目」上', 's'); } },
+];
+
+/* ============================ 启动 ============================ */
+function bindSeg(id, key) {
+  const el = document.getElementById(id);
+  el.querySelectorAll('button').forEach(b => b.onclick = () => {
+    S[key] = b.dataset.v;
+    el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (key === 'scene') { S.projectKey = projects()[0]?.name || ''; S.gitChoice = null; if (S.scene === 'noproj' && S.design === 'new') S.source = 'temp'; }
+    if (key === 'design' && S.design === 'old') { S.oldMode = projects().length ? 'existing' : 'new'; S.projectKey = S.projectKey || projects()[0]?.name || ''; }
+    if (key === 'viewport') S.open = true;
+    log(`切换 ${key} → ${b.dataset.v}`);
+    renderStage();
+  });
+  el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.v === S[key]));
+}
+bindSeg('segDesign', 'design');
+bindSeg('segVp', 'viewport');
+bindSeg('segScene', 'scene');
+document.getElementById('keys').innerHTML = DEMOS.map((d, i) => `<button data-i="${i}">${d.label}</button>`).join('');
+document.getElementById('keys').querySelectorAll('button').forEach(b => b.onclick = () => {
+  DEMOS[+b.dataset.i].run();
+  document.querySelectorAll('#segDesign button').forEach(x => x.classList.toggle('on', x.dataset.v === S.design));
+  lastStruct = '';
+  renderStage();
+});
+
+S.open = true;
+log('demo 就绪：默认展示「新方案 · 移动抽屉」。左侧点 chip 可重开面板。');
+renderStage();
+</script>
+</body>
+</html>

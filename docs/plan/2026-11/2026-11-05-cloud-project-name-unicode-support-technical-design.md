@@ -1,6 +1,8 @@
 # 云端项目名支持中文（Unicode 字母数字）技术方案
 
-- 状态：草案（2026-11-05；D2 / D3 / emoji / D9 已于 2026-11-05 评审定案，其余待确认项见 §9）
+> **已废弃（2026-12-05）**：本方案不再推进。slug 字符集维持当前后端 ASCII 白名单 `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` + 保留字 `projects` / `sessions`（`backend-ts/src/harness/safety/cloud-workspace-resolver.ts:6-28`）；前端只做同规则即时校验，见 [../2026-12/2026-12-05-workspace-picker-redesign.md](../2026-12/2026-12-05-workspace-picker-redesign.md) §4.5。本文件仅作历史记录，请勿据此实现。
+
+- 状态：**已废弃**（原：草案，2026-11-05；D2 / D3 / emoji / D9 已于 2026-11-05 评审定案，其余待确认项见 §9）
 - 日期：2026-11-05
 - 关联方案：
   - [../2026-07/2026-07-01-cloud-workspace-project-design.md](../2026-07/2026-07-01-cloud-workspace-project-design.md)（`cloudProjectKey → {userId}/projects/{slug}` 原设计；本方案**只改 slug 字符规则**，路径结构、接口、默认行为均不变）
