@@ -36,6 +36,11 @@ function makeSession(id: string, overrides: Record<string, any> = {}): any {
   }
 }
 
+/** 聚焦接口响应：非已完成区全量 + 已完成区分页（测试默认一页装完）。 */
+function focusPayload(active: any[], done: any[] = [], total = done.length): any {
+  return { active, done: { items: done, total, offset: 0, limit: 20, hasMore: false } }
+}
+
 describe('session store 实体/投影模型', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -183,9 +188,9 @@ describe('session store 实体/投影模型', () => {
     await store.fetchSessions()
     expect(store.sessions.map(s => s.id)).toEqual(['1'])
 
-    // 聚焦模式：全量 5 条
+    // 聚焦模式：非已完成区 5 条（本项目里全部为活跃/空闲）
     mockGet.mockResolvedValueOnce({
-      data: [makeSession('1'), makeSession('2'), makeSession('3'), makeSession('4'), makeSession('5')],
+      data: focusPayload([makeSession('1'), makeSession('2'), makeSession('3'), makeSession('4'), makeSession('5')]),
     })
     await store.fetchFocusSessions()
 
@@ -193,6 +198,66 @@ describe('session store 实体/投影模型', () => {
     expect(new Set(store.focusedSessions.map(s => s.id))).toEqual(new Set(['1', '2', '3', '4', '5']))
     // 标准投影保持 1 条（不被聚焦全量污染）
     expect(store.sessions.map(s => s.id)).toEqual(['1'])
+  })
+
+  it('聚焦已完成列表按页追加，不整包拉取历史任务', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: {
+        active: [makeSession('1', { phase: 'RUNNING', running: true })],
+        done: {
+          items: [makeSession('2', { phase: 'COMPLETED' }), makeSession('3', { phase: 'COMPLETED' })],
+          total: 4, offset: 0, limit: 2, hasMore: true,
+        },
+      },
+    })
+    await store.fetchFocusSessions()
+
+    expect(mockGet.mock.calls[0][0]).toBe('/sessions/focus')
+    expect(mockGet.mock.calls[0][1]?.params).toEqual({ doneOffset: 0, doneLimit: 20 })
+    // 投影 = 非已完成区 + 已完成第一页
+    expect(store.focusSessionIds).toEqual(['1', '2', '3'])
+    expect(store.focusDoneIds).toEqual(['2', '3'])
+    expect(store.focusDoneTotal).toBe(4)
+    expect(store.focusDoneHasMore).toBe(true)
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        active: [],
+        done: {
+          items: [makeSession('4', { phase: 'COMPLETED' }), makeSession('5', { phase: 'COMPLETED' })],
+          total: 4, offset: 2, limit: 2, hasMore: false,
+        },
+      },
+    })
+    const appended = await store.loadMoreFocusDone()
+
+    expect(appended).toBe(true)
+    expect(mockGet.mock.calls[1][1]?.params).toEqual({ doneOffset: 2, doneLimit: 20 })
+    expect(store.focusDoneIds).toEqual(['2', '3', '4', '5'])
+    expect(store.focusSessionIds).toEqual(['1', '2', '3', '4', '5'])
+    expect(store.focusDoneHasMore).toBe(false)
+  })
+
+  it('归档已完成任务后分页游标与总数同步（滚到底不漏条）', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: {
+        active: [],
+        done: {
+          items: [makeSession('2', { phase: 'COMPLETED' }), makeSession('3', { phase: 'COMPLETED' })],
+          total: 3, offset: 0, limit: 2, hasMore: true,
+        },
+      },
+    })
+    await store.fetchFocusSessions()
+    mockPut.mockResolvedValue({ data: undefined })
+
+    await store.archiveSession('2')
+
+    expect(store.focusDoneIds).toEqual(['3'])
+    expect(store.focusDoneTotal).toBe(2)
+    expect(store.focusSessionIds).toEqual(['3'])
   })
 
   it('归档当前打开的会话：实体保留、activeSession 仍存在、标准投影移除', async () => {
@@ -346,11 +411,11 @@ describe('session store 实体/投影模型', () => {
 
   it('聚焦静默重拉的迟到快照同样不打回实时 phase', async () => {
     const store = useSessionStore()
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1', { phase: 'IDLE', running: false })] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1', { phase: 'IDLE', running: false })]) })
     await store.fetchFocusSessions()
     store.updateSessionPhase('1', 'RUNNING')
 
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1', { phase: 'IDLE', running: false })] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1', { phase: 'IDLE', running: false })]) })
     await store.fetchFocusSessions(true)
 
     expect(store.getSessionEntity('1')?.phase).toBe('RUNNING')
@@ -479,7 +544,7 @@ describe('session store 实体/投影模型', () => {
 
   it('tree* 信号更新后 focusedSessions 自动重排（无需手动维护 ID 顺序）', async () => {
     const store = useSessionStore()
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1'), makeSession('2')] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1'), makeSession('2')]) })
     await store.fetchFocusSessions()
     // 两个 IDLE 同时间：id DESC → 2 在前
     expect(store.focusedSessions.map(s => s.id)).toEqual(['2', '1'])
@@ -492,7 +557,7 @@ describe('session store 实体/投影模型', () => {
   it('主会话自身待审批降档：服务端 tree* 快照被实时刷新为 0 后聚焦排序降档', async () => {
     const store = useSessionStore()
     // 快照：任务 1 自身待审批（treePendingApprovalCount=1），任务 2 空闲
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1', { treePendingApprovalCount: 1 }), makeSession('2')] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1', { treePendingApprovalCount: 1 }), makeSession('2')]) })
     await store.fetchFocusSessions()
     expect(store.focusedSessions.map(s => s.id)).toEqual(['1', '2']) // 1 在最高优先级
 
@@ -748,7 +813,7 @@ describe('session store 实体/投影模型', () => {
 
   it('聚焦模式已加载时新建任务进入聚焦列表', async () => {
     const store = useSessionStore()
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1')] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1')]) })
     await store.fetchFocusSessions()
     expect(store.focusSessionIds).toEqual(['1'])
 
@@ -1527,7 +1592,7 @@ describe('session store 批量归档（archiveSessions）', () => {
     const store = useSessionStore()
     mockGet.mockResolvedValueOnce({ data: { groups: [] } })
     await store.fetchSessions()
-    mockGet.mockResolvedValueOnce({ data: [makeSession('1'), makeSession('2')] })
+    mockGet.mockResolvedValueOnce({ data: focusPayload([makeSession('1'), makeSession('2')]) })
     await store.fetchFocusSessions()
     mockPut.mockResolvedValue({ data: undefined })
 

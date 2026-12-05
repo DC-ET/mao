@@ -12,6 +12,9 @@ import type { Session, SessionEnvironmentInfo, SessionGroupMeta, CloudProject, L
 import { persistedContextWindow } from './context-window'
 import type { ContextWindowInfo } from '../../types/chat'
 
+/** 聚焦「已完成任务」每页条数：与第二层会话列表同页大小（服务端分页）。 */
+const FOCUS_DONE_PAGE_SIZE = 20
+
 /** 会话列表领域：实体缓存、标准/归档/聚焦投影、分组元数据、归档/删除/重命名。 */
 export function createSessionListModule(ctx: {
   sessionPendingApprovals: () => { value: Map<string, number> }
@@ -47,8 +50,14 @@ export function createSessionListModule(ctx: {
   const standardSessionIds = ref<string[]>([])
   /** 已归档区投影 */
   const archivedSessionIds = ref<string[]>([])
-  /** 聚焦模式全量 ACTIVE 主会话投影：成员集合 + 后端基础顺序（排序由 focusedSessions computed 动态派生） */
+  /** 聚焦模式投影：非已完成区（需要你处理 / 执行中 / 待查看）全量 + 已完成区已加载页。 */
   const focusSessionIds = ref<string[]>([])
+  /** 聚焦「已完成任务」已从服务端加载的 id（分页游标：offset = 本数组长度）。 */
+  const focusDoneIds = ref<string[]>([])
+  /** 聚焦「已完成任务」服务端总数（滚动分页的 hasMore 与分组标题计数来源）。 */
+  const focusDoneTotal = ref(0)
+  const focusDoneHasMore = ref(false)
+  const focusDoneLoading = ref(false)
 
   /** 兼容旧读取点：标准模式列表 = 投影 ID → 实体（只读 computed） */
   const sessions = computed<Session[]>(() =>
@@ -283,17 +292,27 @@ export function createSessionListModule(ctx: {
    *  执行启动或终止，迟到落地会把「执行中」打回空闲。与 updateSessionFromSnapshot 同口径，
    *  收口到唯一写入口，避免每个 REST 调用点各写一遍守卫。 */
   function upsertSessionEntity(session: Session) {
-    const sid = String(session.id)
-    const normalized = normalizeSession(session)
-    normalized.id = sid
-    if (session.agentId != null) normalized.agentId = normalizeId(session.agentId)
-    const livePhase = getCtxSessionPhases().value.get(sid)
-    if (livePhase && normalized.phase !== livePhase) {
-      normalized.phase = livePhase
-      normalized.running = ACTIVE_PHASES.has(livePhase)
+    upsertSessionEntities([session])
+  }
+
+  /** 批量写实体：整表只复制一次 Map。聚焦首包 / 分页一次几十上百条时，逐条 upsert
+   *  会按 O(n²) 复制实体表，安卓端首次进入聚焦会明显卡顿。 */
+  function upsertSessionEntities(list: readonly Session[]) {
+    if (list.length === 0) return
+    const next = new Map(sessionEntities.value)
+    for (const session of list) {
+      const sid = String(session.id)
+      const normalized = normalizeSession(session)
+      normalized.id = sid
+      if (session.agentId != null) normalized.agentId = normalizeId(session.agentId)
+      const livePhase = getCtxSessionPhases().value.get(sid)
+      if (livePhase && normalized.phase !== livePhase) {
+        normalized.phase = livePhase
+        normalized.running = ACTIVE_PHASES.has(livePhase)
+      }
+      next.set(sid, normalized)
     }
-    sessionEntities.value.set(sid, normalized)
-    sessionEntities.value = new Map(sessionEntities.value)
+    sessionEntities.value = next
   }
 
   /** 按 id 读取会话实体（不存在返回 undefined）。 */
@@ -344,6 +363,11 @@ export function createSessionListModule(ctx: {
       // ACTIVE → ARCHIVED：从标准/聚焦投影移除，加入已归档投影
       standardSessionIds.value = standardSessionIds.value.filter(x => x !== sid)
       focusSessionIds.value = focusSessionIds.value.filter(x => x !== sid)
+      // 已完成区分页：归档后服务端总数 -1，本地游标同步（否则滚到底会漏一页）
+      if (focusDoneIds.value.includes(sid)) {
+        focusDoneIds.value = focusDoneIds.value.filter(x => x !== sid)
+        focusDoneTotal.value = Math.max(0, focusDoneTotal.value - 1)
+      }
       if (!archivedSessionIds.value.includes(sid)) {
         archivedSessionIds.value = [sid, ...archivedSessionIds.value]
       }
@@ -395,6 +419,12 @@ export function createSessionListModule(ctx: {
       const done = new Set(succeeded)
       standardSessionIds.value = standardSessionIds.value.filter(x => !done.has(x))
       focusSessionIds.value = focusSessionIds.value.filter(x => !done.has(x))
+      const archivedFocusDone = succeeded.filter(id => focusDoneIds.value.includes(id))
+      if (archivedFocusDone.length > 0) {
+        const archivedDone = new Set(archivedFocusDone)
+        focusDoneIds.value = focusDoneIds.value.filter(x => !archivedDone.has(x))
+        focusDoneTotal.value = Math.max(0, focusDoneTotal.value - archivedFocusDone.length)
+      }
       archivedSessionIds.value = [...succeeded, ...archivedSessionIds.value]
       if (archivedLoaded.value) {
         try {
@@ -420,10 +450,14 @@ export function createSessionListModule(ctx: {
       if (entity) {
         upsertSessionEntity({ ...entity, status: 'ACTIVE' })
       }
-      // ARCHIVED → ACTIVE：从已归档投影移除；focus 已加载则加入聚焦投影
+      // ARCHIVED → ACTIVE：从已归档投影移除；focus 已加载则加入聚焦投影，
+      // 并静默重拉首包修正「已完成任务」总数与分页游标（恢复的会话通常落进已完成区）。
       archivedSessionIds.value = archivedSessionIds.value.filter(x => x !== sid)
-      if (focusLoaded.value && !focusSessionIds.value.includes(sid)) {
-        focusSessionIds.value = [sid, ...focusSessionIds.value]
+      if (focusLoaded.value) {
+        if (!focusSessionIds.value.includes(sid)) {
+          focusSessionIds.value = [sid, ...focusSessionIds.value]
+        }
+        void fetchFocusSessions(true).catch(() => {})
       }
       // 恢复后静默刷新标准分组接口（服务端排序 + groupMeta 自动修正）
       await fetchSessions(true)
@@ -475,27 +509,81 @@ export function createSessionListModule(ctx: {
     }
   }
 
-  /** 聚焦模式全量 ACTIVE 主会话（不带 groupKey）。 */
+  /**
+   * 聚焦模式首包：非已完成区（需要你处理 / 执行中 / 待查看）全量 + 已完成区第一页。
+   * 已完成区的历史任务动辄几百条，服务端分页后首屏只付一页的富化与传输成本；
+   * 滚动到底再走 loadMoreFocusDone 追加。
+   */
   async function fetchFocusSessions(silent = false) {
     const seq = ++fetchFocusSeq
     if (!silent) focusLoading.value = true
     try {
-      const { data } = await api.get('/sessions', {
-        params: { status: 'ACTIVE' }
+      const { data } = await api.get('/sessions/focus', {
+        params: { doneOffset: 0, doneLimit: FOCUS_DONE_PAGE_SIZE }
       })
       if (seq !== fetchFocusSeq) return
-      const items: Session[] = Array.isArray(data) ? data.map(normalizeSession) : []
-      const ids: string[] = []
-      for (const s of items) {
-        upsertSessionEntity(s)
+      const active: Session[] = Array.isArray(data?.active) ? data.active.map(normalizeSession) : []
+      const doneItems: Session[] = Array.isArray(data?.done?.items) ? data.done.items.map(normalizeSession) : []
+      const loaded = [...active, ...doneItems]
+      upsertSessionEntities(loaded)
+      for (const s of loaded) {
         applyRuntimeStatus(s)
         rememberPersistedContext(s)
-        ids.push(String(s.id))
+        // 列表 VO 的聚合计数来自请求时刻的服务端注册表：为 0 时同步清掉边路缓存的残留计数
+        reconcileSideTaskPendingCounts(
+          String(s.id),
+          s.treePendingApprovalCount,
+          s.treePendingQuestionCount
+        )
       }
-      focusSessionIds.value = ids
+      const activeIds = active.map(s => String(s.id))
+      const doneIds = doneItems.map(s => String(s.id))
+      focusSessionIds.value = [...activeIds, ...doneIds]
+      focusDoneIds.value = doneIds
+      focusDoneTotal.value = Number(data?.done?.total) || 0
+      focusDoneHasMore.value = !!data?.done?.hasMore
       focusLoaded.value = true
     } finally {
       if (seq === fetchFocusSeq) focusLoading.value = false
+    }
+  }
+
+  /**
+   * 聚焦「已完成任务」加载下一页。
+   * offset 取服务端已返回条数（focusDoneIds 长度）；整表刷新会给 fetchFocusSeq 换代，
+   * 在飞的旧页响应按代次丢弃，避免把旧页码拼到新列表后面。
+   * @returns 是否真的追加到了新会话（false 时调用方可停止连续加载）
+   */
+  async function loadMoreFocusDone(): Promise<boolean> {
+    if (focusDoneLoading.value || !focusDoneHasMore.value) return false
+    const seq = fetchFocusSeq
+    const offset = focusDoneIds.value.length
+    focusDoneLoading.value = true
+    try {
+      const { data } = await api.get('/sessions/focus', {
+        params: { doneOffset: offset, doneLimit: FOCUS_DONE_PAGE_SIZE }
+      })
+      if (seq !== fetchFocusSeq) return false
+      const items: Session[] = Array.isArray(data?.done?.items) ? data.done.items.map(normalizeSession) : []
+      upsertSessionEntities(items)
+      for (const s of items) {
+        applyRuntimeStatus(s)
+        rememberPersistedContext(s)
+      }
+      const existing = new Set(focusDoneIds.value)
+      const appended = items.map(s => String(s.id)).filter(id => !existing.has(id))
+      if (appended.length > 0) {
+        focusDoneIds.value = [...focusDoneIds.value, ...appended]
+        focusSessionIds.value = [...focusSessionIds.value, ...appended]
+      }
+      if (data?.done?.total != null) focusDoneTotal.value = Number(data.done.total) || 0
+      if (data?.done?.hasMore != null) focusDoneHasMore.value = !!data.done.hasMore
+      return items.length > 0
+    } catch {
+      // 失败保留 hasMore：下次滚动（或用户手动刷新）再试，避免自动重试把请求打循环
+      return false
+    } finally {
+      focusDoneLoading.value = false
     }
   }
 
@@ -812,6 +900,10 @@ export function createSessionListModule(ctx: {
       standardSessionIds.value = standardSessionIds.value.filter(x => x !== sid)
       archivedSessionIds.value = archivedSessionIds.value.filter(x => x !== sid)
       focusSessionIds.value = focusSessionIds.value.filter(x => x !== sid)
+      if (focusDoneIds.value.includes(sid)) {
+        focusDoneIds.value = focusDoneIds.value.filter(x => x !== sid)
+        focusDoneTotal.value = Math.max(0, focusDoneTotal.value - 1)
+      }
       sessionEntities.value.delete(sid)
       sessionEntities.value = new Map(sessionEntities.value)
       if (existing) {
@@ -909,6 +1001,10 @@ export function createSessionListModule(ctx: {
     standardSessionIds.value = []
     archivedSessionIds.value = []
     focusSessionIds.value = []
+    focusDoneIds.value = []
+    focusDoneTotal.value = 0
+    focusDoneHasMore.value = false
+    focusDoneLoading.value = false
     groupMeta.value = new Map()
     archivedGroupMeta.value = new Map()
     archivedLoaded.value = false
@@ -930,6 +1026,10 @@ export function createSessionListModule(ctx: {
     standardSessionIds,
     archivedSessionIds,
     focusSessionIds,
+    focusDoneIds,
+    focusDoneTotal,
+    focusDoneHasMore,
+    focusDoneLoading,
     groupMeta,
     archivedGroupMeta,
     activeSessionId,
@@ -962,6 +1062,7 @@ export function createSessionListModule(ctx: {
     unarchiveSession,
     fetchArchivedSessions,
     fetchFocusSessions,
+    loadMoreFocusDone,
     fetchSession,
     createSession,
     fetchCloudProjects,

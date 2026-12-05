@@ -51,6 +51,7 @@ import {
   type SessionVO,
 } from './session-vo.js';
 import { filterUserHiddenToolMessages } from './util/hidden-tool-filter.js';
+import { splitFocusBuckets, type FocusBucketRow } from './util/focus-bucket.js';
 
 export interface SessionRouteDeps {
   sessionService: SessionService;
@@ -435,6 +436,65 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const runningVos = await enrichSessions(runningSessions);
     const recentVos = await enrichSessions(recentSessions);
     return sendOk(reply, { running: runningVos, recent: recentVos });
+  });
+
+  /**
+   * 聚焦模式首包 + 「已完成任务」分页（技术方案 2026-12-05）。
+   * 服务端按与桌面端一致的口径分桶：需要你处理 / 执行中 / 待查看一次全量返回（通常很少），
+   * 已完成区只返回一页（默认 20、最多 50）。历史任务攒到几百条时，首屏不再为它们付
+   * VO 富化与整包传输成本；滚动到底再按 doneOffset 取下一页。
+   */
+  app.get('/v1/sessions/focus', async (request, reply) => {
+    const userId = requireUserId(request);
+    const doneOffset = Math.max(0, queryOptInt(request, 'doneOffset') ?? 0);
+    const doneLimit = Math.min(Math.max(1, queryOptInt(request, 'doneLimit') ?? 20), 50);
+
+    const candidates = await sessionService.listFocusCandidates(userId);
+    const rootIds = candidates.map((row) => row.id);
+    const descendantsByRoot = await sessionService.listDescendantSideTaskSessionsByRoots(rootIds);
+    const sidesByRoot = new Map<number, FocusBucketRow[]>();
+    const signalIds = [...rootIds];
+    for (const [rootId, list] of descendantsByRoot) {
+      const rows: FocusBucketRow[] = [];
+      for (const side of list) {
+        if (side.id == null) continue;
+        signalIds.push(side.id);
+        rows.push({
+          id: side.id,
+          phase: side.phase,
+          unread: side.unread,
+          lastActivityAt: side.lastActivityAt,
+          updatedAt: side.updatedAt,
+          createdAt: side.createdAt,
+        });
+      }
+      sidesByRoot.set(rootId, rows);
+    }
+    const approvalCounts = approvalRegistry.countForSessionIds(signalIds);
+    const questionCounts = questionRegistry.countPendingBySessionIds(signalIds);
+    const buckets = splitFocusBuckets(candidates, sidesByRoot, approvalCounts, questionCounts);
+
+    const donePage = buckets.done.slice(doneOffset, doneOffset + doneLimit);
+    const pageIds = [...buckets.activeIds, ...donePage.map((entry) => entry.id)];
+    const sessions = await sessionService.listSessionsByIds(pageIds);
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    const ordered = pageIds
+      .map((id) => byId.get(id))
+      .filter((session): session is Session => session != null);
+    const vos = await enrichSessions(ordered);
+    const voById = new Map(vos.map((vo) => [Number(vo.id), vo]));
+    const pick = (id: number): SessionVO | null => voById.get(id) ?? null;
+
+    return sendOk(reply, {
+      active: buckets.activeIds.map(pick).filter((vo): vo is SessionVO => vo != null),
+      done: {
+        items: donePage.map((entry) => pick(entry.id)).filter((vo): vo is SessionVO => vo != null),
+        total: buckets.done.length,
+        offset: doneOffset,
+        limit: doneLimit,
+        hasMore: doneOffset + donePage.length < buckets.done.length,
+      },
+    });
   });
 
   app.get('/v1/sessions', async (request, reply) => {

@@ -115,8 +115,8 @@
                 :attention-sessions="focusBuckets.attention"
                 :running-sessions="focusBuckets.running"
                 :unread-sessions="focusBuckets.unread"
-                :done-sessions="visibleDoneSessions"
-                :done-total="focusBuckets.done.length"
+                :done-sessions="focusBuckets.done"
+                :done-total="focusDoneTotalView"
                 :active-session-id="activeSessionId"
                 :context-menu-session-id="contextMenu.visible && contextMenu.zone === 'standard' ? contextMenu.sessionId : null"
                 :confirming-delete-id="confirmingDeleteId"
@@ -392,7 +392,7 @@ import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
-import { planFocusReveal, planGroupReveal } from '../../utils/taskSidebarReveal'
+import { planGroupReveal } from '../../utils/taskSidebarReveal'
 import { composeStandardGroups } from '../../utils/taskSidebarFold'
 import { sortSessionsInGroup } from '../../utils/taskGroupSort'
 import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible, retainFocusUnreadOrder } from '../../utils/focusSort'
@@ -430,9 +430,6 @@ const sessionStore = useSessionStore()
 const { loadPrefs, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
-const FOCUS_DEFAULT_VISIBLE = 20
-/** 与第二层会话列表同一页大小：滚近底部或首屏装不满时再展开这么多条。 */
-const FOCUS_DONE_PAGE_SIZE = 20
 const HISTORY_DAYS = 3
 const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 
@@ -457,11 +454,8 @@ const l1Scrolled = ref(false)
 const l2Scrolled = ref(false)
 const l1ListEl = ref<HTMLElement | null>(null)
 const l2ListEl = ref<HTMLElement | null>(null)
-/** 聚焦「已完成任务」已展开的条数。接近底部或首屏装不满时再加一页。 */
-const doneVisibleCount = ref(FOCUS_DONE_PAGE_SIZE)
 
 // 聚焦模式状态
-const focusVisibleCount = ref(FOCUS_DEFAULT_VISIBLE)
 const focusError = ref(false)
 /** 本次聚焦里点开过的未读会话。已读后仍留在「待查看」原位置，直到刷新或离开聚焦。 */
 const pinnedFocusUnreadIds = ref(new Set<string>())
@@ -1038,8 +1032,6 @@ watch(
   () => props.listMode,
   (mode) => {
     if (mode === 'focus') {
-      focusVisibleCount.value = FOCUS_DEFAULT_VISIBLE
-      doneVisibleCount.value = FOCUS_DONE_PAGE_SIZE
       void loadFocus()
     }
   }
@@ -1324,6 +1316,23 @@ function locateActiveSession() {
   void revealActiveSession(targetId)
 }
 
+/**
+ * 聚焦「已完成任务」是服务端分页的：深链 / 定位 / 搜索想要的目标可能还没加载到。
+ * 逐页拉到目标出现为止；单次最多 10 页（200 条），避免深链远古任务把请求打满。
+ * 之后滚动继续加载或手动刷新都会自然补上。
+ */
+async function ensureFocusDoneLoaded(id: string, token: number): Promise<boolean> {
+  const target = String(id)
+  for (let page = 0; page < 10; page++) {
+    if (focusBuckets.value.done.some((s) => String(s.id) === target)) return true
+    if (!sessionStore.focusDoneHasMore || sessionStore.focusDoneLoading || token !== revealToken) return false
+    const before = sessionStore.focusDoneIds.length
+    await sessionStore.loadMoreFocusDone()
+    if (sessionStore.focusDoneIds.length === before) return false
+  }
+  return focusBuckets.value.done.some((s) => String(s.id) === target)
+}
+
 async function revealActiveSession(id: string | null) {
   const token = ++revealToken
   if (!id || props.collapsed) return
@@ -1331,27 +1340,27 @@ async function revealActiveSession(id: string | null) {
   if (token !== revealToken) return
 
   if (props.listMode === 'focus') {
-    const plan = planFocusReveal(
-      id,
-      focusMainSessions.value.map((s) => String(s.id)),
-      historySessions.value.map((s) => String(s.id)),
-      focusVisibleCount.value,
-      false,
-    )
-    if (!plan) {
-      if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
-        viewingGroupKey.value = null
-        await revealArchivedSession(id, token)
-      }
-      return
-    }
     if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
       return
     }
-    if (plan.visibleCount > focusVisibleCount.value) focusVisibleCount.value = plan.visibleCount
-    const doneIndex = focusBuckets.value.done.findIndex((s) => String(s.id) === String(id))
-    if (doneIndex >= 0) {
-      doneVisibleCount.value = Math.max(doneVisibleCount.value, doneIndex + 1)
+    const loadedInBuckets = focusBuckets.value.attention.some((s) => String(s.id) === String(id))
+      || focusBuckets.value.running.some((s) => String(s.id) === String(id))
+      || focusBuckets.value.done.some((s) => String(s.id) === String(id))
+    if (!loadedInBuckets) {
+      if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
+        viewingGroupKey.value = null
+        await revealArchivedSession(id, token)
+        return
+      }
+      // 已完成区是服务端分页的：目标可能是还没加载到的旧任务，逐页拉到出现为止
+      const revealed = await ensureFocusDoneLoaded(id, token)
+      if (!revealed) {
+        if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
+          viewingGroupKey.value = null
+          await revealArchivedSession(id, token)
+        }
+        return
+      }
     }
   } else {
     if (skipGroupRevealForSession != null && String(id) === skipGroupRevealForSession) return
@@ -1604,16 +1613,35 @@ watch(focusBuckets, (buckets) => {
   stickyUnreadIds.value = ids
 })
 
-const visibleDoneSessions = computed(() => focusBuckets.value.done.slice(0, doneVisibleCount.value))
+/**
+ * 「已完成任务」标题计数：以服务端总数为基准。
+ * 服务端分页窗口外的本地增减就地修正：刚跑完的任务（还在非已完成投影里）计 +1，
+ * 分页里已恢复执行 / 本地归档删除的任务计 -1，避免滚到底之前计数和列表对不上。
+ */
+const focusDoneTotalView = computed(() => {
+  const paged = new Set(sessionStore.focusDoneIds)
+  let present = 0
+  let extras = 0
+  for (const session of focusBuckets.value.done) {
+    if (paged.has(String(session.id))) present++
+    else extras++
+  }
+  const missing = Math.max(0, paged.size - present)
+  return Math.max(focusBuckets.value.done.length, sessionStore.focusDoneTotal - missing + extras)
+})
 
-function fillVisibleDone() {
+/** 滚近底部或首屏没装满时，向服务端要下一页已完成任务。 */
+async function fillVisibleDone() {
   if (props.listMode !== 'focus') return
   const el = l1ListEl.value
   if (!el || props.collapsed || el.clientHeight <= 0) return
-  const total = focusBuckets.value.done.length
-  if (doneVisibleCount.value >= total) return
+  if (!sessionStore.focusDoneHasMore || sessionStore.focusDoneLoading) return
   if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) return
-  doneVisibleCount.value = Math.min(total, doneVisibleCount.value + FOCUS_DONE_PAGE_SIZE)
+  try {
+    await sessionStore.loadMoreFocusDone()
+  } catch {
+    // 失败不在滚动回调里重试，避免把请求打成循环；下次滚动再试
+  }
 }
 
 const standardActionableCount = computed(() => {
@@ -1815,9 +1843,11 @@ function sidebarRevealKey(): string {
   const id = activeSessionId.value
   if (!id || props.collapsed) return ''
   if (props.listMode === 'focus') {
-    const inMain = focusMainSessions.value.some((s) => String(s.id) === String(id))
-    const inHistory = historySessions.value.some((s) => String(s.id) === String(id))
-    return `focus:${id}:${inMain}:${inHistory}:${sessionStore.focusLoaded}`
+    const inBuckets = focusBuckets.value.attention.some((s) => String(s.id) === String(id))
+      || focusBuckets.value.running.some((s) => String(s.id) === String(id))
+      || focusBuckets.value.unread.some((s) => String(s.id) === String(id))
+      || focusBuckets.value.done.some((s) => String(s.id) === String(id))
+    return `focus:${id}:${inBuckets}:${sessionStore.focusLoaded}`
   }
   const inGroup = groupedSessions.value.some((g) => g.sessions.some((s) => String(s.id) === String(id)))
   const archived = sessionStore.getSessionEntity(id)?.status === 'ARCHIVED'
@@ -1847,14 +1877,16 @@ async function refreshSessions() {
 
 function onL1Scroll(e: Event) {
   l1Scrolled.value = (e.target as HTMLElement).scrollTop > 4
-  fillVisibleDone()
+  void fillVisibleDone()
 }
 
 watch(
+  // 只在「已完成条数 / 还有下一页」变化时补一页，不用 focusDoneLoading：失败后 loading
+  // 落回 false 也会触发监听，网络异常时会变成滚动回调之外的自动重试循环。
   () => props.listMode === 'focus'
-    ? `${focusBuckets.value.done.length}:${doneVisibleCount.value}`
+    ? `${focusBuckets.value.done.length}:${sessionStore.focusDoneHasMore}`
     : '',
-  () => { void nextTick(() => fillVisibleDone()) },
+  () => { void nextTick(() => { void fillVisibleDone() }) },
 )
 
 function onL2Scroll(e: Event) {

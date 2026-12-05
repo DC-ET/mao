@@ -62,6 +62,8 @@ describe('session and admin routes', () => {
       createSession: vi.fn(async () => session()),
       getSession: vi.fn(async () => session()),
       listSessions: vi.fn(async () => [session()]),
+      listFocusCandidates: vi.fn(async () => []),
+      listSessionsByIds: vi.fn(async () => []),
       listLocalWorkspaceSummaries: vi.fn(async () => options.localWorkspaceRows ?? []),
       listSessionGroups: vi.fn(async () => []),
       listSessionsByGroup: vi.fn(),
@@ -942,6 +944,34 @@ describe('session and admin routes', () => {
     })).body);
     expect(local.code).toBe(0);
     expect(vi.mocked(sessionService.createSession).mock.calls[1][4]).toBe('/Users/someone/project');
+    await fastify.close();
+  });
+
+  it('serves focus buckets with paged done list', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.listFocusCandidates).mockResolvedValue([
+      { id: 1, phase: 'RUNNING', unread: 0, lastActivityAt: null, updatedAt: '2026-12-01 10:00:00', createdAt: '2026-12-01 09:00:00' },
+      { id: 2, phase: 'COMPLETED', unread: 0, lastActivityAt: null, updatedAt: '2026-12-02 10:00:00', createdAt: '2026-12-02 09:00:00' },
+      { id: 3, phase: 'COMPLETED', unread: 0, lastActivityAt: null, updatedAt: '2026-12-03 10:00:00', createdAt: '2026-12-03 09:00:00' },
+    ] as never);
+    vi.mocked(sessionService.listSessionsByIds).mockImplementation(async (ids: number[]) => ids.map((id) => session({
+      id,
+      phase: id === 1 ? 'RUNNING' : 'COMPLETED',
+      updatedAt: `2026-12-0${id} 10:00:00`,
+    })));
+
+    const first = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/focus?doneOffset=0&doneLimit=1' })).body);
+    expect(first.code).toBe(0);
+    expect(first.data.active.map((s: { id: number }) => s.id)).toEqual([1]);
+    expect(first.data.done.items.map((s: { id: number }) => s.id)).toEqual([3]);
+    expect(first.data.done.total).toBe(2);
+    expect(first.data.done.hasMore).toBe(true);
+    // 只按「非已完成 + 本页已完成」取整行，不富化全量历史任务
+    expect(vi.mocked(sessionService.listSessionsByIds).mock.calls[0][0].sort()).toEqual([1, 3]);
+
+    const second = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/focus?doneOffset=1&doneLimit=1' })).body);
+    expect(second.data.done.items.map((s: { id: number }) => s.id)).toEqual([2]);
+    expect(second.data.done.hasMore).toBe(false);
     await fastify.close();
   });
 

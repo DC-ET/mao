@@ -43,7 +43,7 @@ import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.
 import type { GitOperationService } from './git-operation.service.js';
 import type { SessionCompactionService } from './session-compaction.service.js';
 import type { SessionCompactionEventService } from './session-compaction-event.service.js';
-import { FileChangeRepository, isSessionSource, MessageRepository, SessionRepository, type SessionListFilter, type SessionSource } from './session.repository.js';
+import { FileChangeRepository, isSessionSource, MessageRepository, SessionRepository, type FocusCandidateRow, type SessionListFilter, type SessionSource } from './session.repository.js';
 import { SessionTodoRepository } from './activity.repository.js';
 import type {
   AgentLookup,
@@ -362,6 +362,19 @@ export class SessionService {
   async listSessions(userId: number, keyword?: string | null, status?: string | null): Promise<Session[]> {
     const { whereSql, params } = this.baseSessionListQuery(userId, keyword, status);
     return this.sessionRepo.list(whereSql, params, 'ORDER BY updated_at DESC, id DESC');
+  }
+
+  /**
+   * 聚焦模式分桶候选（技术方案 2026-12-05）：当前用户全部 ACTIVE 主会话的轻量投影。
+   * 只做服务端分桶，不整行读取；命中分页的会话再按 id 取整行。
+   */
+  listFocusCandidates(userId: number): Promise<FocusCandidateRow[]> {
+    return this.sessionRepo.listFocusCandidates(userId);
+  }
+
+  /** 按 id 批量取整行（聚焦首包 / 分页只富化实际返回的会话）。 */
+  listSessionsByIds(ids: number[]): Promise<Session[]> {
+    return this.sessionRepo.listByIds(ids);
   }
 
   /** IM 渠道 `/tasks` 列表转发（技术方案 2026-11-22 §4.2；口径见仓库层注释）。 */

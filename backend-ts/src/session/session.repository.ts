@@ -112,6 +112,16 @@ export interface ReplayCandidateSessionRow {
   title: string | null;
 }
 
+/** 聚焦分桶候选行（技术方案 2026-12-05）：全量 ACTIVE 主会话的轻量投影。 */
+export interface FocusCandidateRow {
+  id: number;
+  phase: string | null;
+  unread: number | null;
+  lastActivityAt: string | null;
+  updatedAt: string | null;
+  createdAt: string | null;
+}
+
 /** 失败会话批量恢复的候选行：会话 + 终态错误 + 最后一条 agent 场景 LLM 调用（可空）。 */
 export interface FailedSessionCandidateRow {
   sessionId: number;
@@ -618,6 +628,41 @@ export class SessionRepository {
       `SELECT * FROM \`session\` WHERE ${whereSql} AND ${notDeleted()} ${orderSql}`,
       params,
     );
+  }
+
+  /**
+   * 聚焦模式分桶用的轻量投影（技术方案 2026-12-05）：只取分桶与排序需要的列。
+   * 全量 ACTIVE 会话不再整行读出（context_manifest_json / steps_json 等 TEXT 字段
+   * 与分桶无关），618 条历史任务也不会把首包撑大。
+   */
+  listFocusCandidates(userId: number): Promise<FocusCandidateRow[]> {
+    return this.db.query<FocusCandidateRow>(
+      `SELECT id, phase, unread, last_activity_at, updated_at, created_at
+         FROM \`session\`
+        WHERE user_id = ? AND status = 'ACTIVE'
+          AND session_type NOT IN ('SUBAGENT', 'SIDE_TASK')
+          AND ${notDeleted()}
+        ORDER BY updated_at DESC, id DESC`,
+      [userId],
+    );
+  }
+
+  /** 按 id 批量取整行（聚焦分页只富化「非已完成区 + 本页已完成」，分块避免超长 IN）。 */
+  async listByIds(ids: number[]): Promise<Session[]> {
+    const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (unique.length === 0) return [];
+    const out: Session[] = [];
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.db.query<Session>(
+        `SELECT * FROM \`session\` WHERE id IN (${placeholders}) AND ${notDeleted()}`,
+        chunk,
+      );
+      out.push(...rows);
+    }
+    return out;
   }
 
   /** Embed SDK 历史列表：user + agent + source 过滤，主会话，updated_at 倒序分页 */
