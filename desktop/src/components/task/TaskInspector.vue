@@ -64,12 +64,12 @@
               :class="phaseClass"
               @click="openTrace"
             >
-              <span v-if="phase === 'RUNNING'" class="phase-spinner"></span>
+              <span v-if="phase === 'RUNNING'" class="phase-breath-dot mao-breath"></span>
               {{ phaseLabel }}
             </button>
           </el-tooltip>
           <span v-else class="phase-badge" :class="[phaseClass, { 'is-placeholder': showIdlePlaceholder }]">
-            <span v-if="phase === 'RUNNING'" class="phase-spinner"></span>
+            <span v-if="phase === 'RUNNING'" class="phase-breath-dot mao-breath"></span>
             {{ phaseLabel }}
           </span>
           <el-tooltip
@@ -1776,17 +1776,11 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   background: rgba(0, 0, 0, 0.04);
 }
 
-.phase-spinner {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--aw-primary-line);
-  border-top-color: var(--aw-primary);
+.phase-breath-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  animation: inspector-spin 0.8s linear infinite;
-}
-
-@keyframes inspector-spin {
-  to { transform: rotate(360deg); }
+  background: currentColor;
 }
 
 .context-badge {

@@ -1069,3 +1069,29 @@ pre code {
   overflow-wrap: anywhere;
   vertical-align: middle;
 }
+
+/* ============================================
+   执行中呼吸灯：running 状态统一动效（桌面 / Web / 安卓共用）
+   核心点轻微起伏 + 外圈光晕扩散淡出。光晕色走 --aw-accent-rgb，
+   自动跟随强调色主题与深浅色；只动 transform / box-shadow，不触发重排。
+   ============================================ */
+@keyframes mao-running-breath {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(var(--aw-accent-rgb), 0.45);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 3px rgba(var(--aw-accent-rgb), 0);
+  }
+}
+
+.mao-breath {
+  animation: mao-running-breath 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mao-breath {
+    animation: none;
+  }
+}

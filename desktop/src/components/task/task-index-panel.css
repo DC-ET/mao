@@ -773,6 +773,17 @@
   color: var(--sb-primary);
 }
 
+/* 胶囊圆点是 ::before，无法直接挂工具 class，按同一呼吸灯曲线补一份 */
+.task-index-panel .status-pill.running::before {
+  animation: mao-running-breath 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-index-panel .status-pill.running::before {
+    animation: none;
+  }
+}
+
 .task-index-panel .status-pill.waiting {
   background: var(--sb-amber-soft);
   color: var(--sb-amber);

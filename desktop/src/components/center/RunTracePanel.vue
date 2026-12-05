@@ -66,7 +66,7 @@
       <!-- 执行中的临时态：REST 要等工具 / 轮结束才有行，这里用 tool_call_start 本地走表 -->
       <div v-if="liveRound || liveTools.length > 0" class="live-card">
         <div class="live-head">
-          <span class="live-dot"></span>
+          <span class="live-dot mao-breath"></span>
           <span class="live-title">执行中</span>
           <span v-if="liveRound" class="live-round">第 {{ liveRound.round }} 轮</span>
           <span v-if="liveRound?.inModelCall" class="live-phase">模型调用中</span>
@@ -818,12 +818,6 @@ async function exportCsv() {
   height: 6px;
   border-radius: 50%;
   background: var(--aw-primary);
-  animation: live-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes live-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
 }
 
 .live-title {

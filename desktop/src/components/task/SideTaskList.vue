@@ -306,7 +306,7 @@ function phaseClass(phase: TaskPhase) {
   switch (phase) {
     case 'RUNNING':
     case 'RESUMING':
-      return 'running'
+      return 'running mao-breath'
     case 'WAITING_APPROVAL':
     case 'CANCELLING':
       return 'waiting'
@@ -667,24 +667,12 @@ defineExpose({ updateOverflowHint })
 
 .side-task-phase-dot.running {
   background: var(--aw-accent);
-  animation: pulse-running 1.5s ease-in-out infinite;
 }
 
 .side-task-phase-dot.waiting { background: var(--aw-status-waiting); }
 .side-task-phase-dot.completed { background: var(--aw-status-success); }
 .side-task-phase-dot.failed { background: var(--aw-status-danger); }
 .side-task-phase-dot.idle { background: var(--aw-ink-muted-48); }
-
-@keyframes pulse-running {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .side-task-phase-dot.running {
-    animation: none;
-  }
-}
 
 .side-task-title {
   flex: 1;

@@ -1,7 +1,10 @@
 <template>
   <div class="subagent-chat-panel">
     <div class="subagent-banner">
-      <span v-if="phaseLabel" class="banner-phase" :class="phaseClass">{{ phaseLabel }}</span>
+      <span v-if="phaseLabel" class="banner-phase" :class="phaseClass">
+        <span v-if="phaseClass === 'active'" class="banner-phase-dot mao-breath" aria-hidden="true"></span>
+        {{ phaseLabel }}
+      </span>
       <span v-if="agentType" class="banner-type">{{ agentType }}</span>
     </div>
 
@@ -360,6 +363,9 @@ onUnmounted(() => {
 }
 
 .banner-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   padding: 1px 8px;
   border-radius: 999px;
@@ -369,6 +375,13 @@ onUnmounted(() => {
 .banner-phase.active {
   color: var(--aw-primary);
   border-color: var(--aw-primary);
+}
+
+.banner-phase-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .banner-phase.ok {
