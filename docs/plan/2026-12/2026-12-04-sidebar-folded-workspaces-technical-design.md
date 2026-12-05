@@ -9,7 +9,8 @@
 | 版本 | 说明 |
 |------|------|
 | v1 | 初版：折叠区入口行 + 折叠工作区列表页 + 偏好持久化 + 待处理聚合徽标 |
-| v2 | 评审修订：迁移改 `JSON NULL`（照 V221，NOT NULL 会迁移失败）；补 `loadPrefs` 判定条件与未登录 persistPrefs 写入；定位区分手动 Aim（toast）与程序化 reveal（切模式）；`l1Count` 三支口径；空折叠页自动回标准；移动端抽屉关闭；`exitFocus` 已清二级页事实；sidebarVisual 路径修正 |
+| v2 | 评审修订：迁移改 `JSON NULL`（照 V221，NOT NULL 会迁移失败）；补 `loadPrefs` 判定条件与未登录 persistPrefs 写入；定位区分手动 Aim（toast）与程序化 reveal（切模式）；`l1Count` 三支口径；空折叠页自动回标准；`exitFocus` 已清二级页事实；sidebarVisual 路径修正 |
+| v2.1 | 实测修正：入口行点击不关移动端抽屉（模式切换类入口不适用组行范式）；移除入口行上方虚线；折叠头像改归档箱图标（原托盘+下落箭头形似下载） |
 
 ## 1. 需求背景
 
@@ -157,7 +158,7 @@ TaskIndexPanel 的 `groupedSessions` computed 改为返回全量（不变），�
 - **Bell 按钮**：folded 态 title/aria 与 standard 态相同（「聚焦模式：…」）；进入 focus；`exitFocus` 固定回 standard（已拍板，不改）——现实现已清 `viewingGroupKey`（TaskIndexPanel.vue:594），从折叠页二级进聚焦再退出落在标准第一层，无残留二级页；
 - **Esc 层级**：现有 `onGlobalKeydown` 顺序（多选 → 菜单 → 编辑态 → `isDetail` 二级 → focus）中，`isDetail` 分支已覆盖折叠页二级；需**补一个 folded 第一层分支**：Esc 从 folded 回 standard（插在 focus 分支旁）；
 - **空折叠页**：folded 第一层内移出最后一个折叠组（n=0）时**自动回 standard**（与「空折叠区不显示入口」原则一致，评审拍板）；Esc / 返回 pill 兜底；
-- **移动端抽屉**：折叠入口行点击 `enterFolded()` 后与组行点击一样调 `closeLeftOnMobile()`（TaskIndexPanel.vue:1522 既有范式）；
+- **移动端抽屉**：入口行点击**不关闭抽屉**（实测修正 v2.1：进入折叠页与 Bell 切换模式同类，关闭抽屉会让用户误以为误触退出；组行点击关抽屉的范式不适用于模式切换类入口）；
 - 刷新按钮：`refreshSessions` 现有逻辑不变（sessions / focus / archived 三路刷新均与折叠无关）。
 
 ### 5.4 右键菜单
@@ -231,7 +232,7 @@ m = Σ over (folded ∩ existing) 组内会话: isActionableStatus(statusOf(sess
 12. `TaskIndexPanel.vue`：
     - `standardVisible` / `foldBadge` computed（复用 `statusOf` + `isActionableStatus`）；
     - `enterFolded` / `leaveFolded` / `menuFoldGroup` / `menuUnfoldGroup`；
-    - 折叠页第一层渲染（头部按钮条件、返回 pill、无归档区、无新会话）；入口行点击后 `closeLeftOnMobile()`；
+    - 折叠页第一层渲染（头部按钮条件、返回 pill、无归档区、无新会话）；入口行点击**不关抽屉**；
     - `l1Count` 三支口径（standard / folded / focus）；Esc folded 分支；空折叠页（n=0）自动回 standard；
     - reveal：folded 态且目标组未折叠 → 程序化路径切回 standard（仅此一处改 `revealActiveSession`）；折叠页 Aim 按钮「不在折叠区」info toast（仅手动 handler）。
 13. `TaskView.vue`：`listMode` 类型放宽为三态。

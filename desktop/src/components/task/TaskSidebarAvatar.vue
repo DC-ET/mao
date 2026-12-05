@@ -23,9 +23,9 @@
           <path d="M8 21h8m-4-4v4" />
         </template>
         <template v-else-if="kind === 'fold'">
-          <path d="M3.5 14v3A2.5 2.5 0 0 0 6 19.5h12a2.5 2.5 0 0 0 2.5-2.5v-3" />
-          <path d="M12 4.5V13" />
-          <path d="m8.5 9.5 3.5 3.5 3.5-3.5" />
+          <rect x="3.5" y="4.5" width="17" height="4.5" rx="1" />
+          <path d="M5.5 9v8A2.5 2.5 0 0 0 8 19.5h8a2.5 2.5 0 0 0 2.5-2.5V9" />
+          <path d="M10 13.5h4" />
         </template>
         <template v-else>
           <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />

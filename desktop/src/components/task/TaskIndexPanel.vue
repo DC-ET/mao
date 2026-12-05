@@ -610,11 +610,10 @@ function exitFocus() {
   emit('update:listMode', 'standard')
 }
 
-/** 进入折叠工作区列表页（点击折叠区入口行）。 */
+/** 进入折叠工作区列表页（点击折叠区入口行）。与 Bell 切换模式同类：抽屉保持展开，不关闭。 */
 function enterFolded() {
   viewingGroupKey.value = null
   emit('update:listMode', 'folded')
-  closeLeftOnMobile()
 }
 
 /** 返回标准列表（折叠页返回 pill / Esc / 空折叠页自动返回共用）。 */

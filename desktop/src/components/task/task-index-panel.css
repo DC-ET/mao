@@ -546,13 +546,7 @@
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
 .task-index-panel .avatar-kind.kind-fold { color: var(--sb-muted); }
 
-/* 折叠区入口行：虚线分隔与普通分组区分；有待处理时头像加红点（副标题与红点同源） */
-.task-index-panel .session-group--fold-entry {
-  border-top: 1px dashed var(--sb-line-strong);
-  margin-top: 4px;
-  padding-top: 4px;
-}
-
+/* 折叠区入口行：有待处理时头像加红点（副标题与红点同源） */
 .task-index-panel .fold-entry-row.has-pending .avatar::after {
   content: '';
   position: absolute;
