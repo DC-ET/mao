@@ -189,14 +189,16 @@ const localButtonTitle = computed(() => {
 
 const displayLabel = computed(() => {
   // 通道工作区优先用任务面板里的重命名别名（新建态 cloudProjectKey 可能还没填 group key，
-  // 由 workspace leaf / projectKey 任一命中；agentId 只影响私聊分组）。
-  const channelLabel = channelWorkspaceLabel(
-    props.workspace,
-    props.isNewTask ? props.cloudProjectKey : props.projectKey,
-    props.agentId,
-    groupAliases.value,
-  )
-  if (channelLabel) return channelLabel
+  // 由 workspace leaf / projectKey 任一命中；agentId 只影响私聊分组）。LOCAL 本地目录不参与。
+  if (props.executionMode === 'CLOUD') {
+    const channelLabel = channelWorkspaceLabel(
+      props.workspace,
+      props.isNewTask ? props.cloudProjectKey : props.projectKey,
+      props.agentId,
+      groupAliases.value,
+    )
+    if (channelLabel) return channelLabel
+  }
   if (props.executionMode === 'LOCAL') {
     if (!props.workspace) return '选择目录'
     const parts = props.workspace.replace(/\\/g, '/').split('/').filter(Boolean)

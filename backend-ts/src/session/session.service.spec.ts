@@ -25,6 +25,7 @@ function makeService(options: {
   cleanupRuntimeDir?: (userId: number, sessionId: number) => void;
   onSessionDeleted?: (sessionId: number) => Promise<void> | void;
   searchLimiter?: SearchConcurrencyLimiter;
+  workspaceRoot?: string;
 } = {}) {
   const txDb = {
     insert: vi.fn(async (table: string, data: Record<string, unknown>) => {
@@ -114,13 +115,16 @@ function makeService(options: {
   } as unknown as FileChangeRepository;
   const sessionCompactionService = { deleteBySessionId: vi.fn() } as unknown as SessionCompactionService;
   const sessionCompactionEventService = { deleteBySessionId: vi.fn() } as unknown as SessionCompactionEventService;
+  const pathSandbox = {
+    getWorkspaceRoot: () => options.workspaceRoot ?? '/opt/mao-data/workspace',
+  } as unknown as PathSandbox;
   const service = new SessionService(
     sessionRepo,
     messageRepo,
     fileChangeRepo,
     agentLookup,
     modelLookup,
-    {} as PathSandbox,
+    pathSandbox,
     { detect: vi.fn(async () => ({ isGit: false, platform: 'linux', shell: '/bin/bash', osVersion: 'Linux' })) } as unknown as EnvironmentInfoProvider,
     {} as UserCommandLookup,
     {} as GitOperationService,
@@ -240,6 +244,34 @@ describe('SessionService archive', () => {
     );
     expect(cli.source).toBe('cli');
     expect(sessionRepo.insert).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'cli' }));
+  });
+
+  // 通道工作区只带显式 workspace（总览「用于新任务」/ 分组 +）时，projectKey 必须按通道规则补，
+  // 否则派生路径尾段得到 private-7 / oc_xxx，私聊分组与 /tasks 过滤都会退化。
+  it('createSession 通道 workspace 未显式传 key 时按通道规则生成 projectKey', async () => {
+    const root = '/opt/mao-data/workspace';
+    const { service, agentLookup } = makeService({ workspaceRoot: root });
+    const lookup = agentLookup as unknown as { findById: (id: number) => Promise<{ id: number; enabled: number }> };
+    lookup.findById = vi.fn(async () => ({ id: 5, enabled: 1 }));
+
+    const privateChat = await service.createSession(7, 5, 't', 'CLOUD', `${root}/feishu-chat/2/private-7`);
+    expect(privateChat.projectKey).toBe('feishu-2-private-7');
+
+    const groupChat = await service.createSession(7, 5, 't', 'CLOUD', `${root}/feishu-chat/2/oc_abc`);
+    expect(groupChat.projectKey).toBe('feishu-chat-2-oc_abc');
+
+    const dingtalk = await service.createSession(7, 5, 't', 'CLOUD', `${root}/dingtalk-chat/3/p2p-7`);
+    expect(dingtalk.projectKey).toBe('dingtalk-3-private-7');
+
+    // 普通临时工作区仍走路径尾段推导
+    const temp = await service.createSession(7, 5, 't', 'CLOUD', `${root}/7/42`);
+    expect(temp.projectKey).toBe('42');
+
+    // 显式 key 优先
+    const explicit = await service.createSession(
+      7, 5, 't', 'CLOUD', `${root}/feishu-chat/2/private-7`, null, null, null, null, null, null, 'custom-key',
+    );
+    expect(explicit.projectKey).toBe('custom-key');
   });
 
   // created_at/updated_at 由 DB DEFAULT CURRENT_TIMESTAMP 生成且 insert 不回读；不回填的话

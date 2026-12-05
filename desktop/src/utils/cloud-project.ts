@@ -50,28 +50,43 @@ export function groupIconKind(
   return 'folder'
 }
 
-export function isFeishuChatWorkspace(workspace: string | undefined | null): boolean {
+/**
+ * 路径中是否包含通道工作区段，且该段之后至少还有 accountId/leaf 两段（通道根/账号级目录不算）；
+ * `projects/` 下的项目目录即使 slug 恰好叫 feishu-chat / dingtalk-chat 也不是通道工作区。
+ */
+function isChannelWorkspaceBySegment(workspace: string | undefined | null, segment: string): boolean {
   if (!workspace) return false
-  return workspace.replace(/\\/g, '/').split('/').includes(FEISHU_CHAT_SEGMENT)
+  const parts = workspace.replace(/\\/g, '/').split('/').filter(Boolean)
+  const idx = parts.indexOf(segment)
+  if (idx < 0 || idx + 2 >= parts.length) return false
+  // 只把「紧邻通道段之前的 projects」视为项目目录（用户根下 projects/{slug}）；
+  // WORKSPACE_ROOT 的祖先路径恰好包含 projects 段（如 /srv/projects/mao-data/workspace）时不能误伤。
+  return parts[idx - 1] !== 'projects'
+}
+
+export function isFeishuChatWorkspace(workspace: string | undefined | null): boolean {
+  return isChannelWorkspaceBySegment(workspace, FEISHU_CHAT_SEGMENT)
 }
 
 export function isDingtalkChatWorkspace(workspace: string | undefined | null): boolean {
+  return isChannelWorkspaceBySegment(workspace, DINGTALK_CHAT_SEGMENT)
+}
+
+/** 私聊 leaf：后端 PRIVATE_LEAF_RE 对飞书/钉钉统一接受 private-{uid} / p2p-{uid} 两种前缀。 */
+function isChannelPrivateLeaf(workspace: string | undefined | null): boolean {
   if (!workspace) return false
-  return workspace.replace(/\\/g, '/').split('/').includes(DINGTALK_CHAT_SEGMENT)
+  const parts = workspace.replace(/\\/g, '/').split('/').filter(Boolean)
+  return /^(?:private|p2p)-\d+$/.test(parts[parts.length - 1] ?? '')
 }
 
-/** 飞书私聊工作区：…/feishu-chat/{botId}/private-{userId}（与群聊 oc_ 目录区分）。 */
+/** 飞书私聊工作区：…/feishu-chat/{botId}/{private|p2p}-{userId}（跨前缀目录与后端口径一致）。 */
 export function isFeishuPrivateWorkspace(workspace: string | undefined | null): boolean {
-  if (!isFeishuChatWorkspace(workspace)) return false
-  const parts = workspace!.replace(/\\/g, '/').split('/')
-  return (parts[parts.length - 1] ?? '').startsWith('private-')
+  return isFeishuChatWorkspace(workspace) && isChannelPrivateLeaf(workspace)
 }
 
-/** 钉钉私聊工作区：…/dingtalk-chat/{botId}/p2p-{userId}（与群聊 conversationId 目录区分）。 */
+/** 钉钉私聊工作区：…/dingtalk-chat/{botId}/{private|p2p}-{userId}（跨前缀目录与后端口径一致）。 */
 export function isDingtalkPrivateWorkspace(workspace: string | undefined | null): boolean {
-  if (!isDingtalkChatWorkspace(workspace)) return false
-  const parts = workspace!.replace(/\\/g, '/').split('/')
-  return (parts[parts.length - 1] ?? '').startsWith('p2p-')
+  return isDingtalkChatWorkspace(workspace) && isChannelPrivateLeaf(workspace)
 }
 
 export function isSharedCloudProject(session: Pick<Session, 'executionMode' | 'workspace'>): boolean {
@@ -87,16 +102,24 @@ export function isChannelWorkspacePath(workspace: string | undefined | null): bo
  * 通道工作区对应的任务面板分组 key（与后端 SessionGroupKey.of 同一口径）：
  * 群聊按工作区路径分组（FEISHU_GROUP: / DINGTALK_GROUP:），私聊按 Agent 分组（*_PRIVATE:{agentId}）。
  * 非通道工作区返回 null，调用方应回落原有展示逻辑。
+ *
+ * 判定顺序与后端对齐：先看 projectKey 的私聊正则，再看 workspace 群组；只有 projectKey 缺失
+ * （新建态从分组进入时尚未填 key）才用 leaf 正则兜底识别私聊，避免与后端分组漂移。
  */
 export function channelGroupKey(
   workspace: string | undefined | null,
   projectKey: string | null | undefined,
   agentId: string | null | undefined,
 ): string | null {
-  if (isFeishuPrivateWorkspace(workspace)) return `FEISHU_PRIVATE:${agentId ?? 'null'}`
-  if (isDingtalkPrivateWorkspace(workspace)) return `DINGTALK_PRIVATE:${agentId ?? 'null'}`
   if (projectKey && /^feishu-\d+-private-\d+$/.test(projectKey)) return `FEISHU_PRIVATE:${agentId ?? 'null'}`
   if (projectKey && /^dingtalk-\d+-private-\d+$/.test(projectKey)) return `DINGTALK_PRIVATE:${agentId ?? 'null'}`
+  if (projectKey) {
+    if (isFeishuChatWorkspace(workspace)) return `FEISHU_GROUP:${workspace}`
+    if (isDingtalkChatWorkspace(workspace)) return `DINGTALK_GROUP:${workspace}`
+    return null
+  }
+  if (isFeishuPrivateWorkspace(workspace)) return `FEISHU_PRIVATE:${agentId ?? 'null'}`
+  if (isDingtalkPrivateWorkspace(workspace)) return `DINGTALK_PRIVATE:${agentId ?? 'null'}`
   if (isFeishuChatWorkspace(workspace)) return `FEISHU_GROUP:${workspace}`
   if (isDingtalkChatWorkspace(workspace)) return `DINGTALK_GROUP:${workspace}`
   return null
@@ -121,6 +144,75 @@ export function channelWorkspaceLabel(
   if (key.startsWith('DINGTALK_PRIVATE:')) return '钉钉私聊'
   if (workspace) return formatCloudGroupLabel(`CLOUD:${workspace}`)
   return projectKey ?? ''
+}
+
+/** 新建会话工作区下拉条目（projects 下的项目 / 受管机器人通道工作区）。 */
+export interface CloudProjectOption {
+  name: string
+  path: string
+  kind?: 'project' | 'channel'
+}
+
+/**
+ * 工作区下拉展示名：通道分组别名 > 项目分组别名 > 原始 key。
+ * 与任务面板分组别名同源，用户在左侧重命名后下拉同步更新。
+ */
+export function cloudProjectOptionLabel(
+  project: CloudProjectOption,
+  agentId: string | null | undefined,
+  aliases: Record<string, string> | undefined,
+): string {
+  const channelLabel = channelWorkspaceLabel(project.path, project.name, agentId, aliases)
+  if (channelLabel) return channelLabel
+  return aliases?.[`CLOUD:${project.path}`]?.trim() || project.name
+}
+
+/** 下拉 option 唯一值：project 与 channel 的 name 可能同名（项目 slug 恰好形如通道 key），加来源前缀区分。 */
+export function cloudProjectOptionValue(project: Pick<CloudProjectOption, 'name' | 'kind'>): string {
+  return `${project.kind === 'channel' ? 'channel' : 'project'}:${project.name}`
+}
+
+/** 从下拉 option 值还原真实工作区 key（只识别 channel:/project: 前缀，裸 key 原样返回）。 */
+export function cloudProjectKeyFromOptionValue(value: string): string {
+  const match = /^(?:channel|project):/.exec(value)
+  return match ? value.slice(match[0].length) : value
+}
+
+/**
+ * 从列表里选出当前 key 对应的条目：同名 project / channel 时优先用 workspace 路径精确匹配，
+ * 避免回显永远落在排序靠前的项目条目上。
+ */
+/** 通道 projectKey 形态：feishu-chat-{botId}-… / feishu-{botId}-private-… / dingtalk-…。 */
+export function isChannelProjectKey(key: string): boolean {
+  return /^(?:feishu|dingtalk)-(?:chat-)?\d+-/.test(key)
+}
+
+/**
+ * 从列表里选出当前 key 对应的条目：同名 project / channel 时优先用 workspace 路径精确匹配，
+ * 避免回显永远落在排序靠前的项目条目上；workspace 为空（旧链接/手输 key）时按通道 key
+ * 形态优先通道条目。
+ */
+export function findCloudProjectOption(
+  projects: readonly CloudProjectOption[],
+  key: string | null | undefined,
+  workspace?: string | null,
+): CloudProjectOption | undefined {
+  if (!key) return undefined
+  const sameName = projects.filter(p => p.name === key)
+  if (sameName.length <= 1) return sameName[0]
+  const matchedByPath = sameName.find(p => !!workspace && p.path === workspace)
+  if (matchedByPath) return matchedByPath
+  return sameName.find(p => p.kind === 'channel' && isChannelProjectKey(key)) ?? sameName[0]
+}
+
+/** 当前选中项的下拉唯一值：同名条目按 workspace 精确匹配，找不到时回退原始 key。 */
+export function selectedCloudProjectOptionValue(
+  projects: readonly CloudProjectOption[],
+  key: string | null | undefined,
+  workspace?: string | null,
+): string {
+  const picked = findCloudProjectOption(projects, key, workspace)
+  return picked ? cloudProjectOptionValue(picked) : (key ?? '')
 }
 
 /**
@@ -241,14 +333,15 @@ export function formatCloudGroupLabel(
     if (dingtalkIdx >= 0 && dingtalkIdx < parts.length - 1) {
       const botId = parts[dingtalkIdx + 1]
       const lastSegment = parts[dingtalkIdx + 2] ?? ''
-      if (lastSegment.startsWith('p2p-')) return '钉钉私聊'
+      // 私聊 leaf 与后端 PRIVATE_LEAF_RE 同口径：两种前缀都可能是私聊目录
+      if (/^(?:private|p2p)-\d+$/.test(lastSegment)) return '钉钉私聊'
       return `钉钉群${botId}·${lastSegment.slice(0, 10)}`
     }
     const chatIdx = parts.indexOf(FEISHU_CHAT_SEGMENT)
     if (chatIdx >= 0 && chatIdx < parts.length - 1) {
       const botId = parts[chatIdx + 1]
       const lastSegment = parts[chatIdx + 2] ?? ''
-      if (lastSegment.startsWith('private-')) return '飞书私聊'
+      if (/^(?:private|p2p)-\d+$/.test(lastSegment)) return '飞书私聊'
       return `飞书群${botId}·${lastSegment.slice(0, 10)}`
     }
     return workspaceTailLabel(ws)

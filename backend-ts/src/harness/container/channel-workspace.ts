@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { WorkspaceChannel, WorkspaceChatType } from '@mao/contracts';
 
@@ -78,11 +79,11 @@ export function parseChannelWorkspace(workspace: string, workspaceRoot: string):
 }
 
 /** 目录 leaf 是 encodeURIComponent 后的落盘名，拼 projectKey 前还原通道原始 id。 */
-function decodeLeaf(leaf: string): string {
+function decodeSegment(segment: string): string {
   try {
-    return decodeURIComponent(leaf);
+    return decodeURIComponent(segment);
   } catch {
-    return leaf;
+    return segment;
   }
 }
 
@@ -90,15 +91,95 @@ function decodeLeaf(leaf: string): string {
  * 通道工作区对应的会话 projectKey（与通道入站建会话的生成口径一致）：
  * 飞书群 feishu-chat-{accountId}-{chatId} / 私聊 feishu-{accountId}-private-{uid}；
  * 钉钉群 dingtalk-chat-{botId}-{conversationId} / 私聊 dingtalk-{botId}-private-{uid}。
+ *
+ * chatType 由 parseChannelWorkspace 的 PRIVATE_LEAF_RE 判定，避免群 id 恰好以
+ * private-/p2p- 开头时拼错 key；目录名（accountId/leaf）是 encodeURIComponent 后的
+ * 落盘名，这里统一解码后再拼。
  */
-export function channelWorkspaceProjectKey(channel: WorkspaceChannel, accountId: string, leaf: string): string {
-  const decoded = decodeLeaf(leaf);
-  if (channel === 'feishu') {
-    return decoded.startsWith('private-')
-      ? `feishu-${accountId}-${decoded}`
-      : `feishu-chat-${accountId}-${decoded}`;
+export function channelWorkspaceProjectKey(
+  ref: Pick<ChannelWorkspaceRef, 'channel' | 'accountId' | 'chatType'>,
+  leaf: string,
+): string {
+  const accountId = decodeSegment(ref.accountId);
+  const decodedLeaf = decodeSegment(leaf);
+  // 私聊 leaf 的通道前缀按目录实际前缀剥离（private-/p2p- 都可能出现在异常落盘目录里），
+  // 不能按当前通道固定长度切，否则会拼出 private-ate-7 这类畸形 key。
+  const privateUserId = decodedLeaf.replace(/^(?:private|p2p)-/, '');
+  if (ref.channel === 'feishu') {
+    return ref.chatType === 'private'
+      ? `feishu-${accountId}-private-${privateUserId}`
+      : `feishu-chat-${accountId}-${decodedLeaf}`;
   }
-  return decoded.startsWith('p2p-')
-    ? `dingtalk-${accountId}-private-${decoded.slice('p2p-'.length)}`
-    : `dingtalk-chat-${accountId}-${decoded}`;
+  return ref.chatType === 'private'
+    ? `dingtalk-${accountId}-private-${privateUserId}`
+    : `dingtalk-chat-${accountId}-${decodedLeaf}`;
+}
+
+/** 通道工作区目录（含解析出的通道上下文），新建会话的工作区下拉与总览共用同一可见性口径。 */
+export interface VisibleChannelWorkspaceDir {
+  path: string;
+  leaf: string;
+  ref: Pick<ChannelWorkspaceRef, 'channel' | 'accountId' | 'chatType'>;
+}
+
+/** 用户会话工作区集合是否命中目录（精确或位于目录之内），与 SQL 前缀口径一致。 */
+function hasSessionUnder(workspaces: Iterable<string>, dir: string): boolean {
+  for (const workspace of workspaces) {
+    if (workspace === dir || workspace.startsWith(dir + path.sep)) return true;
+  }
+  return false;
+}
+
+/**
+ * 枚举本人可见的通道工作区 {accountId}/{leaf} 二级目录（符号链接/非目录逐级跳过）：
+ * 私聊只留本人 leaf，群聊只留本人有会话参与过的（群目录多人共享，参与性是「与我有关」的判定）。
+ */
+export function listVisibleChannelWorkspaceDirs(
+  workspaceRoot: string,
+  userId: number,
+  userWorkspaces: Iterable<string>,
+): VisibleChannelWorkspaceDir[] {
+  const workspaces = userWorkspaces instanceof Set ? userWorkspaces : new Set(userWorkspaces);
+  const dirs: VisibleChannelWorkspaceDir[] = [];
+  for (const channelRoot of channelWorkspaceRoots(workspaceRoot)) {
+    if (!existsSync(channelRoot)) continue;
+    let accounts: Array<{ name: string; isDirectory: boolean; isSymbolicLink: boolean }>;
+    try {
+      accounts = readdirSync(channelRoot, { withFileTypes: true }).map(d => ({
+        name: d.name,
+        isDirectory: d.isDirectory(),
+        isSymbolicLink: d.isSymbolicLink(),
+      }));
+    } catch {
+      continue;
+    }
+    for (const account of accounts) {
+      if (account.isSymbolicLink || !account.isDirectory) continue;
+      const accountDir = path.join(channelRoot, account.name);
+      let leaves: Array<{ name: string; isDirectory: boolean; isSymbolicLink: boolean }>;
+      try {
+        leaves = readdirSync(accountDir, { withFileTypes: true }).map(d => ({
+          name: d.name,
+          isDirectory: d.isDirectory(),
+          isSymbolicLink: d.isSymbolicLink(),
+        }));
+      } catch {
+        continue;
+      }
+      for (const leaf of leaves) {
+        if (leaf.isSymbolicLink || !leaf.isDirectory) continue;
+        const dir = path.join(accountDir, leaf.name);
+        const ref = parseChannelWorkspace(dir, workspaceRoot);
+        if (ref == null) continue;
+        if (ref.chatType === 'private' && ref.ownerUserId !== userId) continue;
+        if (ref.chatType === 'group' && !hasSessionUnder(workspaces, dir)) continue;
+        dirs.push({
+          path: dir,
+          leaf: leaf.name,
+          ref: { channel: ref.channel, accountId: ref.accountId, chatType: ref.chatType },
+        });
+      }
+    }
+  }
+  return dirs;
 }

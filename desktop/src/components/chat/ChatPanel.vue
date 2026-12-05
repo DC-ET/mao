@@ -234,7 +234,7 @@
         :model-supports-vision="currentModelSupportsVision"
         :permission-level="permissionLevel"
         :is-new-task="isNewTaskMode"
-        :selected-agent-id="newTaskAgentId"
+        :selected-agent-id="isNewTaskMode ? newTaskAgentId : agentId"
         :quick-command-agent-id="isNewTaskMode ? newTaskAgentId : agentId"
         :agents="agentStore.agents"
         :workspace-mode="isNewTaskMode ? newTaskWorkspaceMode : 'new'"
@@ -281,6 +281,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { isElectronClient } from '../../utils/platform'
+import { cloudProjectKeyFromOptionValue, isChannelWorkspacePath } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
 import { api } from '../../api'
 import { ElMessage } from 'element-plus'
@@ -947,21 +948,31 @@ function handleNewTaskWorkspaceChange(ws: string) {
   newTaskWorkspace.value = ws
 }
 
-function handleNewTaskCloudProjectKeyChange(key: string) {
+function handleNewTaskCloudProjectKeyChange(value: string) {
+  // 下拉 option 值带来源前缀（channel:/project:），手动输入项目名则是裸 key：
+  // 同名 project / channel 必须按来源精确匹配，否则选项目可能被当成通道、落到别的目录。
+  const key = cloudProjectKeyFromOptionValue(value)
+  const kind = value.startsWith('channel:')
+    ? 'channel'
+    : value.startsWith('project:')
+      ? 'project'
+      : null
   newTaskCloudProjectKey.value = key
   // 通道工作区（飞书/钉钉群或私聊）：路径与 projectKey 必须成对提交——后端优先使用显式
   // workspace，projectKey 只作为分组/通道标识；其余项目键走后端 projects/{key} 解析，
   // 显式路径必须让位，避免「界面选项目、实际落在旧目录」。
-  const picked = newTaskCloudProjects.value.find(p => p.name === key)
+  const picked = kind
+    ? newTaskCloudProjects.value.find(p => (p.kind ?? 'project') === kind && p.name === key)
+    : newTaskCloudProjects.value.find(p => p.name === key)
   newTaskWorkspace.value = picked?.kind === 'channel' ? picked.path : ''
 }
 
 function handleNewTaskWorkspaceModeChange(mode: string) {
   // 通道工作区的 projectKey 只在「现有」（连同显式 workspace 路径）下有语义：
   // 切到空白/Git 时若继续带着，后端会按 projects/{key} 解析并建出错误目录。
-  const wasChannelKey = newTaskCloudProjects.value.some(
-    p => p.kind === 'channel' && p.name === newTaskCloudProjectKey.value
-  )
+  // 以显式 workspace 路径判断；workspace 为空（旧链接/手输 key）时用通道条目名单兜底。
+  const wasChannelKey = isChannelWorkspacePath(newTaskWorkspace.value)
+    || newTaskCloudProjects.value.some(p => p.kind === 'channel' && p.name === newTaskCloudProjectKey.value)
   if (mode !== newTaskWorkspaceMode.value) {
     // 主动切换工作区来源同样让位：否则旧显式路径仍优先生成会话
     newTaskWorkspace.value = ''

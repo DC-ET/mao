@@ -36,6 +36,7 @@ import { isRealUserMessage } from '../harness/core/compaction-service.js';
 import type { ChatMessage } from '../harness/llm/chat-request.js';
 import { CloudWorkspaceResolver } from '../harness/safety/cloud-workspace-resolver.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
+import { channelWorkspaceProjectKey, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { ExperienceMountService } from '../harness/experience/experience-mount.service.js';
 import { fromString as permissionFromString } from './permission-level.js';
 import { isFeishuChannelSession } from '../harness/tool/feishu-channel-tool.js';
@@ -208,9 +209,19 @@ export class SessionService {
         session.workspace = workspace;
         // 显式 cloudProjectKey（如飞书通道 feishu-{botId}-private-{uid}）优先于路径尾段推导，
         // 否则 feishu-chat 工作区会因 projectKey 不匹配被误判为群聊分组。
-        session.projectKey = cloudProjectKey != null && cloudProjectKey.trim().length > 0
+        const explicitKey = cloudProjectKey != null && cloudProjectKey.trim().length > 0
           ? cloudProjectKey.trim()
-          : SessionService.deriveProjectKey(workspace);
+          : null;
+        if (explicitKey != null) {
+          session.projectKey = explicitKey;
+        } else {
+          // 通道工作区只带显式 workspace（总览「用于新任务」/ 分组 +）时按通道规则生成 key：
+          // 派生路径尾段会得到 private-7 / oc_xxx，丢失通道前缀后分组与 /tasks 私聊过滤都会退化。
+          const channel = parseChannelWorkspace(workspace, this.pathSandbox.getWorkspaceRoot());
+          session.projectKey = channel != null
+            ? channelWorkspaceProjectKey(channel, channel.leaf)
+            : SessionService.deriveProjectKey(workspace);
+        }
       } else {
         session.workspace = null;
         session.projectKey = null;

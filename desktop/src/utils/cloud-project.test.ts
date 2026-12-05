@@ -3,8 +3,13 @@ import {
   channelGroupKey,
   channelWorkspaceLabel,
   cloudGroupKey,
+  cloudProjectKeyFromOptionValue,
   cloudProjectKeyForNewTask,
+  cloudProjectOptionLabel,
+  cloudProjectOptionValue,
   cloudWorkspaceIndicator,
+  findCloudProjectOption,
+  selectedCloudProjectOptionValue,
   formatCloudGroupLabel,
   groupIconKind,
   isFeishuChatWorkspace,
@@ -28,6 +33,18 @@ describe('isFeishuChatWorkspace', () => {
     expect(isFeishuChatWorkspace('/opt/mao-data/workspace/feishu-chat/1/oc_abc')).toBe(true)
     expect(isFeishuChatWorkspace('/opt/mao-data/workspace/2/projects/mao')).toBe(false)
     expect(isFeishuChatWorkspace(undefined)).toBe(false)
+  })
+
+  it('rejects projects whose slug happens to be feishu-chat and channel root/account dirs', () => {
+    expect(isFeishuChatWorkspace('/opt/mao-data/workspace/7/projects/feishu-chat')).toBe(false)
+    expect(isFeishuChatWorkspace('/opt/mao-data/workspace/7/projects/feishu-chat/sub')).toBe(false)
+    expect(isFeishuChatWorkspace('/opt/mao-data/workspace/feishu-chat')).toBe(false)
+    expect(isFeishuChatWorkspace('/opt/mao-data/workspace/feishu-chat/2')).toBe(false)
+  })
+
+  it('仅当通道段紧邻 projects 段时才排除（workspaceRoot 祖先含 projects 不能误伤）', () => {
+    expect(isFeishuChatWorkspace('/opt/mao-data/workspace/7/projects/feishu-chat/2/oc_abc')).toBe(false)
+    expect(isFeishuChatWorkspace('/srv/projects/mao-data/workspace/feishu-chat/2/oc_abc')).toBe(true)
   })
 })
 
@@ -83,6 +100,78 @@ describe('channelGroupKey（通道工作区 → 任务面板分组 key）', () =
   it('非通道工作区返回 null', () => {
     expect(channelGroupKey('/data/workspace/7/projects/demo', 'demo', '7')).toBeNull()
     expect(channelGroupKey(undefined, undefined, '7')).toBeNull()
+  })
+
+  it('projectKey 存在但不是私聊格式时按后端口径归群组', () => {
+    // 后端 feishuGroupKey：先匹配 projectKey 私聊正则，不命中再看 workspace 是否含 /feishu-chat/
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/private-7', 'private-7', '7'))
+      .toBe('FEISHU_GROUP:/data/workspace/feishu-chat/2/private-7')
+  })
+
+  it('非数字 leaf 不识别为私聊', () => {
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/private-foo', undefined, '7'))
+      .toBe('FEISHU_GROUP:/data/workspace/feishu-chat/2/private-foo')
+  })
+
+  it('跨前缀私聊 leaf 与后端 chatType 判定一致', () => {
+    expect(channelGroupKey('/data/workspace/dingtalk-chat/3/private-7', undefined, '7')).toBe('DINGTALK_PRIVATE:7')
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/p2p-7', undefined, '7')).toBe('FEISHU_PRIVATE:7')
+  })
+})
+
+describe('formatCloudGroupLabel 私聊判定与分组 key 同口径', () => {
+  it('只有数字后缀的 private/p2p leaf 才显示私聊', () => {
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/feishu-chat/2/private-7')).toBe('飞书私聊')
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/dingtalk-chat/3/p2p-7')).toBe('钉钉私聊')
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/feishu-chat/2/private-foo')).toBe('飞书群2·private-fo')
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/dingtalk-chat/3/p2p-abc')).toBe('钉钉群3·p2p-abc')
+  })
+
+  it('跨前缀私聊目录与后端 chatType 一致，仍显示私聊', () => {
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/feishu-chat/2/p2p-7')).toBe('飞书私聊')
+    expect(formatCloudGroupLabel('CLOUD:/data/workspace/dingtalk-chat/3/private-7')).toBe('钉钉私聊')
+  })
+})
+
+describe('工作区下拉 option 工具', () => {
+  it('optionLabel 通道别名优先，其次项目别名，最后原始 key', () => {
+    const channel = { name: 'feishu-chat-2-oc_abc', path: '/data/workspace/feishu-chat/2/oc_abc', kind: 'channel' as const }
+    expect(cloudProjectOptionLabel(channel, '7', { [`FEISHU_GROUP:${channel.path}`]: '飞书群2' })).toBe('飞书群2')
+    expect(cloudProjectOptionLabel(channel, '7', {})).toBe('飞书群2·oc_abc')
+    const project = { name: 'demo', path: '/data/workspace/7/projects/demo', kind: 'project' as const }
+    expect(cloudProjectOptionLabel(project, '7', { [`CLOUD:${project.path}`]: '演示项目' })).toBe('演示项目')
+    expect(cloudProjectOptionLabel(project, '7', {})).toBe('demo')
+  })
+
+  it('optionValue 带来源前缀，避免 project/channel 同名', () => {
+    expect(cloudProjectOptionValue({ name: 'demo', kind: 'project' })).toBe('project:demo')
+    expect(cloudProjectOptionValue({ name: 'demo', kind: 'channel' })).toBe('channel:demo')
+    // 老数据没有 kind 时按 project 处理
+    expect(cloudProjectOptionValue({ name: 'demo' })).toBe('project:demo')
+  })
+
+  it('keyFromOptionValue 还原真实 key，非 option 形态原样返回', () => {
+    expect(cloudProjectKeyFromOptionValue('channel:feishu-chat-2-oc_abc')).toBe('feishu-chat-2-oc_abc')
+    expect(cloudProjectKeyFromOptionValue('project:demo')).toBe('demo')
+    expect(cloudProjectKeyFromOptionValue('demo')).toBe('demo')
+    // 只识别 channel:/project: 前缀，其它含冒号的值原样保留
+    expect(cloudProjectKeyFromOptionValue('http://example.com/a')).toBe('http://example.com/a')
+  })
+
+  it('同名 project/channel 按 workspace 路径精确选中与回显', () => {
+    const project = { name: 'feishu-chat-2-oc_abc', path: '/data/workspace/7/projects/feishu-chat-2-oc_abc', kind: 'project' as const }
+    const channel = { name: 'feishu-chat-2-oc_abc', path: '/data/workspace/feishu-chat/2/oc_abc', kind: 'channel' as const }
+    const projects = [project, channel]
+    expect(findCloudProjectOption(projects, channel.name, channel.path)).toBe(channel)
+    expect(findCloudProjectOption(projects, project.name, project.path)).toBe(project)
+    expect(selectedCloudProjectOptionValue(projects, channel.name, channel.path)).toBe('channel:feishu-chat-2-oc_abc')
+    expect(selectedCloudProjectOptionValue(projects, project.name, project.path)).toBe('project:feishu-chat-2-oc_abc')
+  })
+
+  it('workspace 为空时同名条目按通道 key 形态优先通道', () => {
+    const project = { name: 'feishu-chat-2-oc_abc', path: '/data/workspace/7/projects/feishu-chat-2-oc_abc', kind: 'project' as const }
+    const channel = { name: 'feishu-chat-2-oc_abc', path: '/data/workspace/feishu-chat/2/oc_abc', kind: 'channel' as const }
+    expect(findCloudProjectOption([project, channel], channel.name, '')).toBe(channel)
   })
 })
 

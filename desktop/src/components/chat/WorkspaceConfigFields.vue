@@ -16,14 +16,19 @@
       </div>
       <el-select
         v-if="workspaceMode === 'existing'"
-        :model-value="cloudProjectKey"
+        :model-value="selectedOptionValue"
         placeholder="选择工作区"
         :size="fieldSize"
         class="ws-field"
         popper-class="ws-field-select-dropdown"
-        @update:model-value="(v: string) => emit('update:cloudProjectKey', v || '')"
+        @update:model-value="onWorkspaceOptionChange"
       >
-        <el-option v-for="p in cloudProjects" :key="p.name" :label="optionLabel(p)" :value="p.name" />
+        <el-option
+          v-for="p in cloudProjects"
+          :key="cloudProjectOptionValue(p)"
+          :label="optionLabel(p)"
+          :value="cloudProjectOptionValue(p)"
+        />
       </el-select>
       <template v-else-if="workspaceMode === 'git'">
         <GitCloneUrlField
@@ -94,7 +99,7 @@ import { FolderOpened, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
-import { channelWorkspaceLabel } from '../../utils/cloud-project'
+import { cloudProjectOptionLabel, cloudProjectOptionValue, selectedCloudProjectOptionValue } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 
@@ -147,9 +152,17 @@ const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
 function optionLabel(p: CloudProject): string {
-  const channelLabel = channelWorkspaceLabel(p.path, p.name, props.agentId, groupAliases.value)
-  if (channelLabel) return channelLabel
-  return groupAliases.value[`CLOUD:${p.path}`]?.trim() || p.name
+  return cloudProjectOptionLabel(p, props.agentId, groupAliases.value)
+}
+
+/** 当前选中项的下拉唯一值：同名 project/channel 用 workspace 路径精确匹配。 */
+const selectedOptionValue = computed(() =>
+  selectedCloudProjectOptionValue(props.cloudProjects ?? [], props.cloudProjectKey, props.workspace)
+)
+
+function onWorkspaceOptionChange(value: string) {
+  // 传送带来源前缀的 option 值：同名 project / channel 由上层按来源精确区分后落点
+  emit('update:cloudProjectKey', value)
 }
 
 async function selectWorkspace() {

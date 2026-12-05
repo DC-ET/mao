@@ -342,25 +342,30 @@ const canSend = computed(() => {
 
 const dirName = computed(() => {
   if (!props.workspace) return ''
-  // 通道工作区（飞书群/私聊、钉钉）：任务面板分组别名优先，回落通道标签（飞书群1·oc_d1254d0）
-  const channelLabel = channelWorkspaceLabel(
-    props.workspace,
-    props.isNewTask ? props.cloudProjectKey : props.projectKey,
-    props.selectedAgentId,
-    groupAliases.value,
-  )
-  if (channelLabel) return channelLabel
+  // 通道工作区（飞书群/私聊、钉钉）：任务面板分组别名优先，回落通道标签（飞书群1·oc_d1254d0）。
+  // 仅 CLOUD 参与：本地目录即使恰好含 feishu-chat 段也不该被当成通道工作区。
+  if (props.executionMode === 'CLOUD') {
+    const channelLabel = channelWorkspaceLabel(
+      props.workspace,
+      props.isNewTask ? props.cloudProjectKey : props.projectKey,
+      props.selectedAgentId,
+      groupAliases.value,
+    )
+    if (channelLabel) return channelLabel
+  }
   return workspaceTailLabel(props.workspace)
 })
 
 const cloudIndicatorLabel = computed(() => {
-  const channelLabel = channelWorkspaceLabel(
-    props.workspace,
-    props.isNewTask ? props.cloudProjectKey : props.projectKey,
-    props.selectedAgentId,
-    groupAliases.value,
-  )
-  if (channelLabel) return channelLabel
+  if (props.executionMode === 'CLOUD') {
+    const channelLabel = channelWorkspaceLabel(
+      props.workspace,
+      props.isNewTask ? props.cloudProjectKey : props.projectKey,
+      props.selectedAgentId,
+      groupAliases.value,
+    )
+    if (channelLabel) return channelLabel
+  }
   return cloudWorkspaceIndicator(
     props.executionMode,
     props.workspace,

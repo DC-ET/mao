@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import type { WorkspaceChannel, WorkspaceChatType, WorkspaceKind } from '@mao/contracts';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
-import { channelWorkspaceRoots, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
+import { listVisibleChannelWorkspaceDirs, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { SessionRepository } from '../session/session.repository.js';
 
 export type { WorkspaceKind } from '@mao/contracts';
@@ -40,71 +40,6 @@ export interface WorkspaceReference {
   id: number;
   title: string | null;
   phase: string | null;
-}
-
-/** 通道工作区目录（含解析出的通道上下文），新建会话的工作区下拉与总览共用同一可见性口径。 */
-export interface VisibleChannelWorkspaceDir {
-  path: string;
-  leaf: string;
-  ref: ChannelEntryRef;
-}
-
-/** 用户会话工作区集合是否命中目录（精确或位于目录之内），与 SQL 前缀口径一致。 */
-function hasSessionUnder(workspaces: Iterable<string>, dir: string): boolean {
-  for (const workspace of workspaces) {
-    if (workspace === dir || workspace.startsWith(dir + sep)) return true;
-  }
-  return false;
-}
-
-/**
- * 枚举本人可见的通道工作区 {accountId}/{leaf} 二级目录（符号链接/非目录逐级跳过）：
- * 私聊只留本人 leaf，群聊只留本人有会话参与过的（群目录多人共享，参与性是「与我有关」的判定）。
- */
-export function listVisibleChannelWorkspaceDirs(
-  workspaceRoot: string,
-  userId: number,
-  userWorkspaces: Iterable<string>,
-): VisibleChannelWorkspaceDir[] {
-  const workspaces = userWorkspaces instanceof Set ? userWorkspaces : new Set(userWorkspaces);
-  const dirs: VisibleChannelWorkspaceDir[] = [];
-  for (const channelRoot of channelWorkspaceRoots(workspaceRoot)) {
-    if (!existsSync(channelRoot)) continue;
-    let accounts: Array<{ name: string; isDirectory: boolean; isSymbolicLink: boolean }>;
-    try {
-      accounts = readdirSync(channelRoot, { withFileTypes: true }).map(d => ({
-        name: d.name,
-        isDirectory: d.isDirectory(),
-        isSymbolicLink: d.isSymbolicLink(),
-      }));
-    } catch {
-      continue;
-    }
-    for (const account of accounts) {
-      if (account.isSymbolicLink || !account.isDirectory) continue;
-      const accountDir = join(channelRoot, account.name);
-      let leaves: Array<{ name: string; isDirectory: boolean; isSymbolicLink: boolean }>;
-      try {
-        leaves = readdirSync(accountDir, { withFileTypes: true }).map(d => ({
-          name: d.name,
-          isDirectory: d.isDirectory(),
-          isSymbolicLink: d.isSymbolicLink(),
-        }));
-      } catch {
-        continue;
-      }
-      for (const leaf of leaves) {
-        if (leaf.isSymbolicLink || !leaf.isDirectory) continue;
-        const dir = join(accountDir, leaf.name);
-        const ref = parseChannelWorkspace(dir, workspaceRoot);
-        if (ref == null) continue;
-        if (ref.chatType === 'private' && ref.ownerUserId !== userId) continue;
-        if (ref.chatType === 'group' && !hasSessionUnder(workspaces, dir)) continue;
-        dirs.push({ path: dir, leaf: leaf.name, ref: { channel: ref.channel, chatType: ref.chatType, accountId: ref.accountId } });
-      }
-    }
-  }
-  return dirs;
 }
 
 export type WorkspacePathError = 'out-of-scope' | 'container' | 'missing' | 'shared';

@@ -256,6 +256,8 @@ describe('session and admin routes', () => {
     const { fastify, sessionService, root } = await app();
     mkdirSync(join(root, 'feishu-chat', '2', 'oc_group'), { recursive: true });
     mkdirSync(join(root, 'feishu-chat', '2', 'private-7'), { recursive: true });
+    // 异常/人工落盘的双前缀目录：与 private-7 生成同一个通道 key，只应出现一次
+    mkdirSync(join(root, 'feishu-chat', '2', 'p2p-7'), { recursive: true });
     mkdirSync(join(root, 'feishu-chat', '2', 'private-8'), { recursive: true });
     vi.mocked(sessionService.listWorkspacesByUser).mockResolvedValueOnce([
       join(root, 'feishu-chat', '2', 'oc_group'),
@@ -264,6 +266,8 @@ describe('session and admin routes', () => {
     const data = JSON.parse(res.body).data as Array<Record<string, unknown>>;
     expect(data.map((p) => p.name)).toEqual(['demo', 'feishu-2-private-7', 'feishu-chat-2-oc_group']);
     expect(data[1]).toMatchObject({ kind: 'channel', channel: 'feishu', chatType: 'private', accountId: '2' });
+    // 双前缀目录并存时保留规范前缀（飞书 private-）的目录，去重结果不依赖 readdir 顺序
+    expect(String(data[1].path)).toMatch(/private-7$/);
     expect(data[2]).toMatchObject({ kind: 'channel', channel: 'feishu', chatType: 'group', accountId: '2' });
     expect(data[0]).toMatchObject({ kind: 'project' });
     await fastify.close();

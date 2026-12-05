@@ -85,6 +85,8 @@
       :view-type="inspectorViewType"
       :model-id="inspectorModelId"
       :is-new-task="isNewTaskMode"
+      :new-task-workspace="newTaskWorkspace"
+      :workspace-agent-id="agentId"
       :workspace-mode="newTaskWorkspaceMode"
       :git-clone-url="newTaskGitCloneUrl"
       :list-mode="listMode"

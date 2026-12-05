@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { join, resolve } from 'node:path';
-import { channelWorkspaceRoots, isChannelWorkspace, parseChannelWorkspace, FEISHU_CHAT_DIR, DINGTALK_CHAT_DIR } from './channel-workspace.js';
+import {
+  channelWorkspaceProjectKey,
+  channelWorkspaceRoots,
+  isChannelWorkspace,
+  parseChannelWorkspace,
+  FEISHU_CHAT_DIR,
+  DINGTALK_CHAT_DIR,
+} from './channel-workspace.js';
 
 /**
  * 通道会话工作区常量与判定（N-2）：宿主机生成侧（create-app / dingtalk/workspace.ts）
@@ -58,5 +65,41 @@ describe('parseChannelWorkspace', () => {
     expect(parseChannelWorkspace('/etc', root)).toBeNull();
     // 前缀巧合不是子目录
     expect(parseChannelWorkspace(join(root, 'feishu-chat-evil', 'a', 'b'), root)).toBeNull();
+  });
+});
+
+describe('channelWorkspaceProjectKey', () => {
+  it('builds the same keys as inbound channel sessions', () => {
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: '2', chatType: 'group' }, 'oc_abc'))
+      .toBe('feishu-chat-2-oc_abc');
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: '2', chatType: 'private' }, 'private-7'))
+      .toBe('feishu-2-private-7');
+    expect(channelWorkspaceProjectKey({ channel: 'dingtalk', accountId: '3', chatType: 'group' }, 'cid_1'))
+      .toBe('dingtalk-chat-3-cid_1');
+    expect(channelWorkspaceProjectKey({ channel: 'dingtalk', accountId: '3', chatType: 'private' }, 'p2p-7'))
+      .toBe('dingtalk-3-private-7');
+  });
+
+  it('decodes URI-encoded directory segments before building the key', () => {
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: '2', chatType: 'group' }, 'oc%2Fabc'))
+      .toBe('feishu-chat-2-oc/abc');
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: 'bot%2F2', chatType: 'private' }, 'private-7'))
+      .toBe('feishu-bot/2-private-7');
+  });
+
+  it('trusts chatType from parseChannelWorkspace instead of re-matching leaf prefixes', () => {
+    // 群 id 恰好以 private- 开头：chatType=group 时仍拼群 key，不能误判成私聊
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: '2', chatType: 'group' }, 'private-foo'))
+      .toBe('feishu-chat-2-private-foo');
+    expect(channelWorkspaceProjectKey({ channel: 'dingtalk', accountId: '3', chatType: 'group' }, 'p2p-abc'))
+      .toBe('dingtalk-chat-3-p2p-abc');
+  });
+
+  it('strips either private prefix for private leaves so cross-prefix dirs still yield valid keys', () => {
+    // 异常/人工落盘的跨前缀 leaf：钉钉目录下出现 private-7、飞书目录下出现 p2p-7
+    expect(channelWorkspaceProjectKey({ channel: 'feishu', accountId: '2', chatType: 'private' }, 'p2p-7'))
+      .toBe('feishu-2-private-7');
+    expect(channelWorkspaceProjectKey({ channel: 'dingtalk', accountId: '3', chatType: 'private' }, 'private-7'))
+      .toBe('dingtalk-3-private-7');
   });
 });

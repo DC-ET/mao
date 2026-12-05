@@ -78,21 +78,21 @@
         </div>
         <template v-else-if="workspaceMode === 'existing'">
           <el-select
-            :model-value="cloudProjectKey"
+            :model-value="selectedOptionValue"
             placeholder="选择工作区"
             size="small"
             class="cloud-project-select"
             popper-class="cloud-project-select-dropdown"
-            @update:model-value="onCloudProjectKeyChange"
+            @update:model-value="onWorkspaceOptionChange"
           >
             <el-option
               v-for="p in cloudProjects"
-              :key="p.name"
+              :key="cloudProjectOptionValue(p)"
               :label="optionLabel(p)"
-              :value="p.name"
+              :value="cloudProjectOptionValue(p)"
             >
               <div class="cloud-project-option">
-                <span class="cloud-project-option-name">{{ p.name }}</span>
+                <span class="cloud-project-option-name">{{ optionLabel(p) }}</span>
                 <span v-if="p.sizeBytes != null || p.activeSessions != null" class="cloud-project-option-sub">
                   {{ cloudProjectSubtitle(p) }}
                 </span>
@@ -133,7 +133,7 @@ import GitCloneUrlField from './GitCloneUrlField.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { formatSize } from '../../utils/file-manager'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
-import { channelWorkspaceLabel } from '../../utils/cloud-project'
+import { cloudProjectOptionLabel, cloudProjectOptionValue, selectedCloudProjectOptionValue } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 
 const props = defineProps<{
@@ -197,9 +197,17 @@ const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
 function optionLabel(p: CloudProject): string {
-  const channelLabel = channelWorkspaceLabel(p.path, p.name, props.selectedAgentId, groupAliases.value)
-  if (channelLabel) return channelLabel
-  return groupAliases.value[`CLOUD:${p.path}`]?.trim() || p.name
+  return cloudProjectOptionLabel(p, props.selectedAgentId, groupAliases.value)
+}
+
+/** 当前选中项的下拉唯一值：同名 project/channel 用 workspace 路径精确匹配。 */
+const selectedOptionValue = computed(() =>
+  selectedCloudProjectOptionValue(props.cloudProjects, props.cloudProjectKey, props.workspace)
+)
+
+function onWorkspaceOptionChange(value: string) {
+  // 传送带来源前缀的 option 值：同名 project / channel 由 ChatPanel 按来源精确区分后落点
+  props.onCloudProjectKeyChange(value)
 }
 </script>
 

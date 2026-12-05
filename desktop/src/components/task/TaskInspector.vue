@@ -487,6 +487,10 @@ const props = defineProps<{
   modelId?: number
   /** 新建会话：尚无会话 id，状态 / 上下文 / 智能体 / 工作区用输入区的当前选择占位 */
   isNewTask?: boolean
+  /** 新建态输入区当前选择的工作区（CLOUD 下 workspace prop 为空，通道标签需要它才能解析） */
+  newTaskWorkspace?: string
+  /** 通道工作区归属的 Agent（边路任务视图的 agentId 是边路自己的，私聊分组 key 需用主会话 Agent） */
+  workspaceAgentId?: string | null
   workspaceMode?: string
   gitCloneUrl?: string
 }>()
@@ -575,6 +579,9 @@ const envVarsSessionId = computed(() => {
 })
 const showFileTreeTab = computed(() => {
   if (props.executionMode === 'CLOUD') {
+    // 新建态选中的通道工作区还没有会话：fileProvider 走 projects/{slug} 解析不到通道路径，
+    // 放行会得到空树（同名项目还会串台）。首条消息建成会话后再展示文件页签。
+    if (props.isNewTask && isChannelWorkspacePath(props.newTaskWorkspace)) return false
     // 无会话的新建态：已选云端项目也放行——fileProvider 此时是 project 只读 provider
     return !!props.sessionId || !!props.projectKey
   }
@@ -1035,8 +1042,16 @@ const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
 const workspaceLabel = computed(() => {
-  const channelLabel = channelWorkspaceLabel(props.workspace, props.projectKey, props.agentId, groupAliases.value)
-  if (channelLabel) return channelLabel
+  // 新建态 TaskView 会把 workspace 清空（避免文件 provider 使用未建目录），通道标签改用
+  // 输入区当前选择 newTaskWorkspace；LOCAL 路径不参与通道别名，防止本地同名目录误判。
+  const labelWorkspace = props.isNewTask ? (props.newTaskWorkspace || props.workspace) : props.workspace
+  if (props.executionMode === 'CLOUD') {
+    // 边路任务视图的 workspace 属于主会话，私聊分组 key 必须用主会话 Agent；
+    // 新建态则用当前选中的 newTaskAgentId（由 inspectorAgentId 传入）。
+    const channelAgentId = props.isNewTask ? props.agentId : (props.workspaceAgentId || props.agentId)
+    const channelLabel = channelWorkspaceLabel(labelWorkspace, props.projectKey, channelAgentId, groupAliases.value)
+    if (channelLabel) return channelLabel
+  }
   if (props.isNewTask) {
     // 与输入区工作区芯片同一口径：选中哪个就显示哪个。
     if (props.executionMode === 'LOCAL') {

@@ -157,6 +157,7 @@
         :model-supports-vision="currentModelSupportsVision"
         :permission-level="sidePermissionLevel"
         :is-new-task="false"
+        :selected-agent-id="parentSession?.agentId ? String(parentSession.agentId) : null"
         :quick-command-agent-id="sideQuickCommandAgentId"
         @send="handleChatSend"
         @stop="handleStop"

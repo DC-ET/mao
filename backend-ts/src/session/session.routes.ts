@@ -11,8 +11,7 @@ import {
 import { isClientDeclarableSessionSource, isSessionMarkSource, isSessionSource, type SessionSource } from './session.repository.js';
 import { javaLocalDateTimeString } from '../common/datetime.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
-import { channelWorkspaceProjectKey, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
-import { listVisibleChannelWorkspaceDirs } from '../file/workspace-overview.service.js';
+import { channelWorkspaceProjectKey, listVisibleChannelWorkspaceDirs, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { SessionService } from './session.service.js';
 import type { ActivityService } from './activity.service.js';
 import type { MessageQueueService } from './message-queue.service.js';
@@ -340,9 +339,29 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     // 可见性与工作区总览共用同一口径；name 用通道 projectKey，创建会话时原样回传即可。
     try {
       const userWorkspaces = await deps.sessionService.listWorkspacesByUser(userId);
-      for (const dir of listVisibleChannelWorkspaceDirs(deps.pathSandbox.getWorkspaceRoot(), userId, userWorkspaces)) {
+      const userWorkspaceSet = new Set(userWorkspaces);
+      const channelDirs = listVisibleChannelWorkspaceDirs(deps.pathSandbox.getWorkspaceRoot(), userId, userWorkspaces);
+      // 异常/人工落盘的双前缀私聊目录（private-7 与 p2p-7 并存）会生成同一个 key：
+      // 去重前先确定性排序——已有历史会话 > 规范前缀（飞书 private- / 钉钉 p2p-）> 路径字典序，
+      // 避免保留哪条取决于 readdir 顺序。
+      channelDirs.sort((a, b) => {
+        const aHasSession = userWorkspaceSet.has(a.path) ? 0 : 1;
+        const bHasSession = userWorkspaceSet.has(b.path) ? 0 : 1;
+        if (aHasSession !== bHasSession) return aHasSession - bHasSession;
+        const aCanonical = a.ref.chatType === 'group'
+          || (a.ref.channel === 'feishu' ? a.leaf.startsWith('private-') : a.leaf.startsWith('p2p-')) ? 0 : 1;
+        const bCanonical = b.ref.chatType === 'group'
+          || (b.ref.channel === 'feishu' ? b.leaf.startsWith('private-') : b.leaf.startsWith('p2p-')) ? 0 : 1;
+        if (aCanonical !== bCanonical) return aCanonical - bCanonical;
+        return a.path.localeCompare(b.path);
+      });
+      const seenChannelNames = new Set<string>();
+      for (const dir of channelDirs) {
+        const name = channelWorkspaceProjectKey(dir.ref, dir.leaf);
+        if (seenChannelNames.has(name)) continue;
+        seenChannelNames.add(name);
         projects.push({
-          name: channelWorkspaceProjectKey(dir.ref.channel, dir.ref.accountId, dir.leaf),
+          name,
           path: dir.path,
           isGit: existsSync(join(dir.path, '.git')),
           kind: 'channel',
