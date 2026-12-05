@@ -31,6 +31,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
+import com.getcapacitor.PluginHandle;
 
 import org.json.JSONObject;
 
@@ -172,6 +173,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(OpenUrlPlugin.class);
         registerPlugin(ServerConfigPlugin.class);
+        registerPlugin(BackNavPlugin.class);
         super.onCreate(savedInstanceState);
 
         // BridgeActivity 会 setTheme(NoActionBar)；再显式藏掉 ActionBar，杜绝标题「Mao」。
@@ -208,24 +210,41 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
-     * 返回手势 / 返回键（2026-12-01 反馈）：
+     * 返回手势 / 返回键：
+     * - 左侧任务抽屉展开（前端经 BackNav.setDrawerOpen 置位）→ 发 backButton 事件，
+     *   由前端在任务面板内逐层回退（分组详情 → 工作区列表 → 收抽屉，与面板 Esc 链一致）；
      * - WebView 有历史（Vue Router pushState 也会进入历史）→ goBack，触发 popstate 由路由回退；
      * - 已到根页面 → 退到后台而不是结束 Activity（singleTask 保活，重开无需重新冷启动）。
-     * 此前没有注册任何返回处理，系统返回走 Activity 默认行为：直接结束/退后台，
+     * 2026-12-01 反馈：此前没有注册任何返回处理，系统返回走 Activity 默认行为：直接结束/退后台，
      * 用户感知为「返回即退出 App」，且坏 URL 页面无法靠返回离开。
+     * 2026-12-05 反馈：抽屉展开时返回却退出 App——改由 Web 接管面板内回退；旧版 Web 未置位时
+     * 自然落回下方原生行为，前端与 APK 可分开发版。
      */
     private void configureBackNavigation() {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                WebView webView = bridge != null ? bridge.getWebView() : null;
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
-                    return;
+                if (bridge != null) {
+                    PluginHandle handle = bridge.getPlugin("BackNav");
+                    BackNavPlugin backNav = handle != null ? (BackNavPlugin) handle.getInstance() : null;
+                    if (backNav != null && backNav.isDrawerOpen()) {
+                        backNav.fireBackButton();
+                        return;
+                    }
                 }
-                moveTaskToBack(true);
+                handleDefaultBack();
             }
         });
+    }
+
+    /** 无 Web 接管时的默认返回：WebView 历史回退，到根则退到后台。 */
+    private void handleDefaultBack() {
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        moveTaskToBack(true);
     }
 
     /** 回前台：延迟探测 WebView 响应性，无响应则自动 reload（WebView 卡死时无需用户退出重开）。 */

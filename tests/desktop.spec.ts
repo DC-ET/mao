@@ -1517,19 +1517,26 @@ test.describe('Android Back Gesture (Capacitor BackNav)', () => {
     await page.locator('[aria-label="左侧面板"]').click()
     await expect(panel).not.toHaveClass(/collapsed/)
 
-    // 进入分组详情（L2 会话列表）：面板根出现 is-detail
+    // 存在活跃会话时，展开抽屉会自动定位到其分组详情（既有 reveal 行为，即截图中的入口态）。
+    // 首按返回手势应从分组详情回到工作区列表（本次核心诉求）。
+    for (let i = 0; i < 2; i++) {
+      if (!(await panel.evaluate((el) => el.classList.contains('is-detail')))) break
+      await page.evaluate(() => (window as any).__androidBackInvoke())
+      await expect(panel).not.toHaveClass(/is-detail/)
+    }
+    await expect(panel).not.toHaveClass(/collapsed/)
+
+    // 显式进入 demo-project 分组详情 → 返回手势回到工作区列表，抽屉保持展开
     const groupHeader = page.locator('.session-group .group-header').filter({ hasText: 'demo-project' }).first()
     await expect(groupHeader).toBeVisible({ timeout: 10_000 })
     await groupHeader.scrollIntoViewIfNeeded()
     await groupHeader.click()
     await expect(panel).toHaveClass(/is-detail/)
-
-    // 返回手势 1：L2 → 工作区列表（L1），抽屉保持展开
     await page.evaluate(() => (window as any).__androidBackInvoke())
     await expect(panel).not.toHaveClass(/is-detail/)
     await expect(panel).not.toHaveClass(/collapsed/)
 
-    // 返回手势 2：已停在工作区列表 → 收起抽屉
+    // 已停在工作区列表 → 返回手势收起抽屉
     await page.evaluate(() => (window as any).__androidBackInvoke())
     await expect(panel).toHaveClass(/collapsed/)
 
