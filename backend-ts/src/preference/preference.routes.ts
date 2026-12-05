@@ -4,11 +4,23 @@ import { bodyOf } from '../common/request.js';
 import type { UserTaskPanelPreferenceService } from './task-panel-preference.service.js';
 import type { UserWeixinPreferenceService } from './weixin-preference.service.js';
 import type { TaskPanelPreferenceSaveState, TaskPanelPreferenceStateWithVersion, WeixinPreferenceVO } from './types.js';
+import { wsEvent } from '../session/ws/ws-event.js';
+
+/**
+ * 任务面板偏好变更事件：用户级（sessionId=null）。
+ *
+ * 切分组头像 / 别名 / 折叠走的是 REST（CLI、桌面、飞书都可能触发），而桌面端
+ * `useTaskPanelPrefs` 只在进入面板时拉一次。没有这条推送时，别端写入后已打开的面板
+ * 会一直显示旧头像，直到手动刷新。事件只带 version，由客户端决定是否重拉整表。
+ */
+export const TASK_PANEL_UPDATED_EVENT = 'task_panel_updated';
 
 export interface PreferenceRouteDeps {
   weixinPreferenceService: UserWeixinPreferenceService;
   taskPanelPreferenceService: UserTaskPanelPreferenceService;
   weixinVoiceReplyDefault: boolean;
+  /** 按用户广播 WS 事件（与 InboxService 同一收口）；未注入时不推送（单测 / 精简装配）。 */
+  wsRegistry?: { send(userId: number, event: { type: string; sessionId: number | null; data: unknown }): void } | null;
 }
 
 interface SaveWeixinPreferenceRequest {
@@ -52,7 +64,7 @@ export function registerUserWeixinPreferenceRoutes(app: FastifyInstance, deps: P
 }
 
 export function registerUserTaskPanelPreferenceRoutes(app: FastifyInstance, deps: PreferenceRouteDeps): void {
-  const { taskPanelPreferenceService } = deps;
+  const { taskPanelPreferenceService, wsRegistry } = deps;
 
   app.get('/v1/user-preferences/task-panel', async (request, reply) => {
     const userId = requireUserId(request);
@@ -69,7 +81,16 @@ export function registerUserTaskPanelPreferenceRoutes(app: FastifyInstance, deps
       foldedGroups: body.foldedGroups ?? undefined,
       expectedVersion: body.expectedVersion == null ? null : Number(body.expectedVersion),
     };
-    return sendOk(reply, toTaskPanelVO(await taskPanelPreferenceService.save(userId, state)));
+    const saved = toTaskPanelVO(await taskPanelPreferenceService.save(userId, state));
+    // 保存成功后再广播：冲突（3032）时不该通知任何端。推送失败不影响写入结果。
+    if (wsRegistry) {
+      try {
+        wsRegistry.send(userId, wsEvent(TASK_PANEL_UPDATED_EVENT, null, { version: saved.version }));
+      } catch (e) {
+        console.warn(`[preference] failed to broadcast task-panel update for user ${userId}: ${(e as Error).message}`);
+      }
+    }
+    return sendOk(reply, saved);
   });
 }
 

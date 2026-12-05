@@ -186,6 +186,41 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
 }
 
 /**
+ * 任务面板偏好变更事件（服务端在 task-panel PUT 成功后按用户广播，sessionId=null）。
+ * 与 backend-ts `preference/preference.routes.ts` 的 TASK_PANEL_UPDATED_EVENT 对齐。
+ */
+export const TASK_PANEL_UPDATED_EVENT = 'task_panel_updated'
+
+/**
+ * 应用别端写入带来的偏好变更（CLI / 另一台设备 / 飞书改过头像、别名或折叠）。
+ *
+ * 只在「本地没有在途写入」时整表覆盖：本地改动走 300ms 防抖的 scheduleSave，
+ * 此刻若直接套用服务端快照，会把用户刚改、还没 PUT 出去的别名/头像冲掉。
+ * 有在途写入时跳过，让本地这次保存落地后由它自己的返回值收敛版本。
+ */
+export async function applyRemoteTaskPanelUpdate(version: unknown): Promise<void> {
+  if (!getToken()) return
+  if (saveTimer || savePromise) return
+  const incoming = typeof version === 'number' ? version : null
+  // 自己 PUT 成功也会收到同一帧：版本没前进就是回环，不必重拉。
+  if (incoming != null && savedVersion != null && incoming <= savedVersion) return
+  try {
+    const { data } = await api.get('/user-preferences/task-panel', PREFS_REQUEST_CONFIG)
+    // GET 期间本地又发起了保存：这次结果可能落后于本地改动，放弃覆盖。
+    if (saveTimer || savePromise) return
+    if (typeof data?.version === 'number') savedVersion = data.version
+    groupAliases.value = readStringMap(data?.groupAliases)
+    groupAvatars.value = readStringMap(data?.groupAvatars)
+    foldedGroups.value = new Set(Array.isArray(data?.foldedGroups) ? data.foldedGroups : [])
+    clearLegacyAliases()
+    clearLegacyFolded()
+    loaded.value = true
+  } catch {
+    // 拉取失败保持当前 UI，等下一次事件或刷新收敛
+  }
+}
+
+/**
  * 任务面板 UI 偏好：分组别名 / 分组头像 / 折叠的工作区集合。
  * 持久化到服务端，支持多端同步
  */

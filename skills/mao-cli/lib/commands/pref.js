@@ -7,6 +7,7 @@ const {
   optionalNumber,
   optionalBoolean,
   parseJsonFlag,
+  repeatedStrings,
   hasHelp,
 } = require('../args');
 const { request } = require('../http');
@@ -14,7 +15,7 @@ const { outputResult } = require('../output');
 
 const HELP = `用法:
   mao pref task-panel get
-  mao pref task-panel set [--folded-groups a,b] [--group-aliases '{"g":"别名"}'] [--group-avatars '{"g":"/uploads/a.png"}'] [--expected-version <n>]
+  mao pref task-panel set [--folded-groups a,b] [--group-aliases '{"g":"别名"}'] [--group-avatars '{"g":"/uploads/a.png"}'] [--group-avatar 'g=/uploads/a.png' ...] [--expected-version <n>]
   mao pref task-notification get
   mao pref task-notification set --enabled true|false [--channel DINGTALK|FEISHU|EMAIL] [--webhook-url <url>]
   mao pref task-notification test --channel DINGTALK|FEISHU|EMAIL [--webhook-url <url>]
@@ -24,6 +25,11 @@ const HELP = `用法:
 
 const NOTIFICATION_CHANNELS = new Set(['DINGTALK', 'FEISHU', 'EMAIL']);
 
+/** 后端偏好冲突错误码（PREFERENCE_CONFLICT），用于单键增量写入的自动重试。 */
+const PREFERENCE_CONFLICT_CODE = 3032;
+/** 单键增量写入的最大尝试次数：首次 + 冲突后重取重试 2 次。 */
+const AVATAR_PATCH_MAX_ATTEMPTS = 3;
+
 function normalizeChannel(value) {
   if (value === undefined) return undefined;
   const normalized = value.toUpperCase();
@@ -31,6 +37,72 @@ function normalizeChannel(value) {
     throw createCliError('--channel 必须是 DINGTALK、FEISHU 或 EMAIL');
   }
   return normalized;
+}
+
+/** 服务端返回的分组 map 归一：只保留字符串值，其余视为空表。 */
+function readStringMap(value) {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string') result[key] = item;
+  }
+  return result;
+}
+
+/**
+ * 解析可重复的 `--group-avatar 'key=url'`。
+ * 空 url 表示删除该分组头像（恢复字母头像）；同一 key 重复指定视为参数错误。
+ */
+function parseAvatarPatches(values) {
+  const patch = {};
+  for (const raw of values) {
+    const text = String(raw ?? '');
+    const sep = text.indexOf('=');
+    if (sep === -1) {
+      throw createCliError(
+        `--group-avatar 需要 <分组 key>=<头像 URL>，收到: ${text}（恢复字母头像请传空值，如 'CLOUD:mao='）`,
+      );
+    }
+    const key = text.slice(0, sep).trim();
+    const url = text.slice(sep + 1).trim();
+    if (key === '') {
+      throw createCliError(`--group-avatar 缺少分组 key: ${text}`);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, key)) {
+      throw createCliError(`--group-avatar 重复指定同一分组: ${key}`);
+    }
+    patch[key] = url;
+  }
+  return patch;
+}
+
+/**
+ * 单键增量写头像：先读现有整表，合并本次改动，再带 version 提交。
+ * groupAvatars 是整表覆盖语义，直接提交单条会抹掉其他分组的头像——这里靠读改写避免。
+ * 没显式指定 --expected-version 时按读到的版本做乐观锁，冲突就重取合并再试。
+ */
+async function saveWithAvatarPatch(common, baseBody, patch, expectedVersion) {
+  const strictVersion = expectedVersion !== undefined;
+  for (let attempt = 1; ; attempt += 1) {
+    const current = await request({ ...common, method: 'GET', path: '/user-preferences/task-panel' });
+    const merged = readStringMap(current?.data?.groupAvatars);
+    for (const [key, url] of Object.entries(patch)) {
+      if (url === '') delete merged[key];
+      else merged[key] = url;
+    }
+    const body = { ...baseBody, groupAvatars: merged };
+    const lockVersion = strictVersion ? expectedVersion : current?.data?.version;
+    if (typeof lockVersion === 'number') body.expectedVersion = lockVersion;
+    try {
+      return await request({ ...common, method: 'PUT', path: '/user-preferences/task-panel', body });
+    } catch (err) {
+      // 显式传版本是严格 CAS，冲突就该让用户看到；自动读取的版本才重取合并。
+      if (!strictVersion && err?.code === PREFERENCE_CONFLICT_CODE && attempt < AVATAR_PATCH_MAX_ATTEMPTS) {
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 async function handle(ctx) {
@@ -78,17 +150,25 @@ async function handle(ctx) {
       if (groupAvatars !== undefined && (typeof groupAvatars !== 'object' || groupAvatars === null || Array.isArray(groupAvatars))) {
         throw createCliError('--group-avatars 必须是 JSON 对象，如 \'{"g1":"/uploads/a.png"}\'');
       }
+      // --group-avatar 是单键增量（可重复）：groupAvatars 整表覆盖，改一条不能连带抹掉其他分组。
+      const avatarFlagValues = repeatedStrings(ctx.repeated, 'group-avatar');
+      const avatarPatch = avatarFlagValues === undefined ? undefined : parseAvatarPatches(avatarFlagValues);
+      if (groupAvatars !== undefined && avatarPatch !== undefined) {
+        throw createCliError('--group-avatars（整表）与 --group-avatar（单键）不能同时使用');
+      }
       const expectedVersion = optionalNumber(flags, 'expected-version');
       const body = {};
       if (foldedRaw !== undefined) body.foldedGroups = foldedRaw.split(',').map((s) => s.trim()).filter(Boolean);
       if (groupAliases !== undefined) body.groupAliases = groupAliases;
       if (groupAvatars !== undefined) body.groupAvatars = groupAvatars;
-      if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
-      if (body.foldedGroups === undefined && groupAliases === undefined && groupAvatars === undefined) {
-        throw createCliError('至少提供一个要保存的字段：--folded-groups / --group-aliases / --group-avatars');
+      if (body.foldedGroups === undefined && groupAliases === undefined && groupAvatars === undefined && avatarPatch === undefined) {
+        throw createCliError('至少提供一个要保存的字段：--folded-groups / --group-aliases / --group-avatars / --group-avatar');
       }
-      if (groupAliases !== undefined) body.groupAliases = groupAliases;
-      if (groupAvatars !== undefined) body.groupAvatars = groupAvatars;
+      if (avatarPatch !== undefined) {
+        const result = await saveWithAvatarPatch(common, body, avatarPatch, expectedVersion);
+        outputResult(result, globals);
+        return;
+      }
       if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
       const result = await request({
         ...common,

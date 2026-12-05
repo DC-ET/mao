@@ -680,6 +680,46 @@ describe('useStreamWS inbox_updated', () => {
   })
 })
 
+describe('useStreamWS task_panel_updated（别端改偏好后同步头像/别名）', () => {
+  it('收到帧后把 version 转给偏好同步入口（sessionId=null 也不丢帧）', async () => {
+    const prefsMod = await import('./useTaskPanelPrefs')
+    const spy = vi.spyOn(prefsMod, 'applyRemoteTaskPanelUpdate').mockResolvedValue(undefined)
+
+    const { useStreamWS } = (await import('./useStreamWS')) as any
+    const { connect } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({ type: 'task_panel_updated', sessionId: null, data: { version: 12 } }),
+    })
+
+    expect(spy).toHaveBeenCalledWith(12)
+    spy.mockRestore()
+  })
+
+  it('帧里没有 version 时也要触发重拉（服务端只保证字段存在，不保证类型）', async () => {
+    const prefsMod = await import('./useTaskPanelPrefs')
+    const spy = vi.spyOn(prefsMod, 'applyRemoteTaskPanelUpdate').mockResolvedValue(undefined)
+
+    const { useStreamWS } = (await import('./useStreamWS')) as any
+    const { connect } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({ type: 'task_panel_updated', sessionId: null, data: {} }),
+    })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+})
+
 describe('useStreamWS session_already_running（拒绝帧不得被 stale 过滤吞掉）', () => {
   it('占用方运行中本端发送被拒时，pendingCallbacks.reject 必须被调用', async () => {
     const { connect, subscribe, setActiveExecution, pendingCallbacks } = useStreamWS()

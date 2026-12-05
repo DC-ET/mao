@@ -17,6 +17,7 @@ import { apiBaseUrl, wsBaseUrl } from '../utils/api-base'
 import { currentPageVersion, resolveClientVersion } from '../utils/client-version'
 import { getLocalDeviceInfo } from '../utils/device-info'
 import { updateSideTaskTabTitleFor } from './useCenterTabs'
+import { applyRemoteTaskPanelUpdate } from './useTaskPanelPrefs'
 import { notifyInboxSystemUpdate, setupDesktopNotifyBridge } from './useInboxSystemNotify'
 import { setupTrayActivity } from './useTrayActivity'
 import { ensureDesktopShellBridgeFromWs } from './useDesktopShell'
@@ -1324,6 +1325,12 @@ export function useStreamWS() {
         if (isElectronClient()) void notifyInboxSystemUpdate()
         break
       }
+
+      // 任务面板偏好（分组头像 / 别名 / 折叠）被别端改写：CLI、另一台设备、飞书都可能写入，
+      // 而偏好只在进入面板时拉一次。不处理这条帧，已打开的面板会一直显示旧工作区头像。
+      case 'task_panel_updated':
+        void applyRemoteTaskPanelUpdate(data?.version)
+        break
 
       case 'context_window':
         if (sessionId) sessionStore.setContextWindow(sessionId, data)

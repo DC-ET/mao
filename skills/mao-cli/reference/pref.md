@@ -43,6 +43,8 @@
 mao pref task-panel get --json
 ```
 
+> 改分组头像前建议先 `get` 确认分组 key：`groupAvatars` 的 key 是 `<分组类型>:<工作区路径>`（如 `CLOUD:/opt/mao-data/workspace/2/projects/mao`），路径写错不会报错，只会多出一条没人用的头像。
+
 ---
 
 ## 命令：mao pref task-panel set
@@ -57,22 +59,37 @@ mao pref task-panel get --json
 |------|------|------|------|
 | `--folded-groups` | 否 | 逗号分隔字符串 | 折叠工作区集合，如 `CLOUD:mao,FEISHU_GROUP:1` → `foldedGroups`；传空字符串清空，不传保留 |
 | `--group-aliases` | 否 | JSON 对象 | 分组别名映射，如 `'{"g1":"研发"}'` → `groupAliases`；显式传 `{}` 清空，不传保留原值 |
-| `--group-avatars` | 否 | JSON 对象 | 分组头像映射，如 `'{"g1":"/uploads/a.png"}'` → `groupAvatars`；显式传 `{}` 清空，不传保留原值 |
+| `--group-avatars` | 否 | JSON 对象 | 分组头像**整表**，如 `'{"g1":"/uploads/a.png"}'` → `groupAvatars`；显式传 `{}` 清空，不传保留原值。⚠️ 整表覆盖：传其中几条会抹掉其他分组，只改一条请用 `--group-avatar` |
+| `--group-avatar` | 否 | 可重复 `key=url` | **单键增量**改分组头像，如 `--group-avatar 'CLOUD:mao=/uploads/a.png'`；可重复传多条，值为空表示删除该分组头像。先读整表再合并提交，不会影响其他分组 |
 | `--expected-version` | 否 | 数字 | PUT 乐观锁版本 → `expectedVersion`；与当前 `version` 不一致时服务端拒绝（3032 冲突） |
 
 ### 参数约束
 
-- 三个数据字段（`--folded-groups` / `--group-aliases` / `--group-avatars`）至少提供一个，只传 `--expected-version` 会报错
-- 分组名需与桌面端任务面板实际分组标识一致
+- 数据字段（`--folded-groups` / `--group-aliases` / `--group-avatars` / `--group-avatar`）至少提供一个，只传 `--expected-version` 会报错
+- `--group-avatars` 与 `--group-avatar` 不能同时使用（一个是整表、一个是增量，混用语义不清）
+- 分组名需与桌面端任务面板实际分组标识一致（`CLOUD:<工作区绝对路径>`、`LOCAL:<路径>`、`FEISHU_GROUP:...` 等，最稳的是先 `get` 看现有 key）
 - `--folded-groups` 语义：不传保留已有折叠集合，传空字符串显式清空；折叠集合按账号多端同步，删除组内全部会话不清除折叠状态
 - `groupAliases` 语义：保存时不传该字段则保留已有别名（旧客户端兼容）；显式传 `{}` 才清空。别名值截断 50 字符，空 key / 空值条目会被服务端剔除；全部分组 key（含 `LOCAL:未设置`、`CLOUD:临时工作区`、`FEISHU_*`、`DINGTALK_*`）均允许别名
-- `groupAvatars` 语义与别名相同：不传保留，显式 `{}` 清空。只接受 `/uploads/` 路径或 http(s) 地址，超长、空白、`javascript:` 和路径穿越会被剔除
+- `groupAvatars` 语义：字段不传则保留，**但一旦传了就是整表替换**；只接受 `/uploads/` 路径或 http(s) 地址，超长、空白、`javascript:` 和路径穿越会被剔除
+- `--group-avatar` 的冲突处理：默认自动读 version 做乐观锁，遇到 3032 会重取整表、合并后再试（最多 3 次），因此并发改头像不会互相踩掉；显式传 `--expected-version` 时按严格 CAS 处理，冲突直接报错让你自己重来
+- 同一个分组在一条命令里重复出现会报错，避免「到底哪条生效」的歧义
 
 ### 示例
 
 ```bash
 mao pref task-panel set --folded-groups 'CLOUD:mao'
 mao pref task-panel set --folded-groups '' --expected-version 3
+
+# 改一个工作区头像（推荐）：不影响其他分组
+mao pref task-panel set --group-avatar 'CLOUD:/opt/mao-data/workspace/2/projects/mao=/uploads/2/a.png'
+
+# 一次改多条
+mao pref task-panel set \
+  --group-avatar 'CLOUD:/opt/mao-data/workspace/2/projects/mao=/uploads/2/a.png' \
+  --group-avatar 'CLOUD:/opt/mao-data/workspace/2/projects/pwdkeeper=/uploads/2/b.jpg'
+
+# 恢复某个分组的字母头像（值为空即删除该条）
+mao pref task-panel set --group-avatar 'CLOUD:/opt/mao-data/workspace/2/projects/mao='
 ```
 
 ---

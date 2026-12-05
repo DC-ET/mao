@@ -1254,6 +1254,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     skillDeps: skillDepsService,
     commandService, commandRepo, skillLoader, skillSync, roleSkillGrantService,
     weixinPref, taskPanelPref, onboardingPrefRepo,
+    preferenceEventRegistry: wsRegistry,
     restToolService,
     auditService,
     llmCallService,

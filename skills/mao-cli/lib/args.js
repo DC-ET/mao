@@ -9,6 +9,17 @@ function createCliError(message, exitCode = 1) {
 function parseArgs(argv) {
   const positionals = [];
   const flags = {};
+  // 同名参数出现多次时的全部取值（按出现顺序）。flags 保持「后者胜出」的既有语义，
+  // 只有需要累加的参数（如 --group-avatar 可重复传多条）才读 repeated。
+  const repeated = {};
+  const setFlag = (key, value) => {
+    flags[key] = value;
+    if (Object.prototype.hasOwnProperty.call(repeated, key)) {
+      repeated[key].push(value);
+    } else {
+      repeated[key] = [value];
+    }
+  };
   let i = 0;
 
   while (i < argv.length) {
@@ -21,24 +32,24 @@ function parseArgs(argv) {
       const eq = token.indexOf('=');
       if (eq !== -1) {
         const key = token.slice(2, eq);
-        flags[key] = token.slice(eq + 1);
+        setFlag(key, token.slice(eq + 1));
         i += 1;
         continue;
       }
       const key = token.slice(2);
       const next = argv[i + 1];
       if (next === undefined || next.startsWith('-')) {
-        flags[key] = true;
+        setFlag(key, true);
         i += 1;
         continue;
       }
-      flags[key] = next;
+      setFlag(key, next);
       i += 2;
       continue;
     }
     if (token === '-h') {
-      flags.help = true;
-      flags.h = true;
+      setFlag('help', true);
+      setFlag('h', true);
       i += 1;
       continue;
     }
@@ -46,11 +57,11 @@ function parseArgs(argv) {
       const key = token.slice(1);
       const next = argv[i + 1];
       if (next === undefined || next.startsWith('-')) {
-        flags[key] = true;
+        setFlag(key, true);
         i += 1;
         continue;
       }
-      flags[key] = next;
+      setFlag(key, next);
       i += 2;
       continue;
     }
@@ -58,7 +69,14 @@ function parseArgs(argv) {
     i += 1;
   }
 
-  return { positionals, flags };
+  return { positionals, flags, repeated };
+}
+
+/** 重复参数的全部取值；裸 flag（true）按空串返回，调用方自行判空报错。 */
+function repeatedStrings(repeated, name) {
+  const list = repeated ? repeated[name] : undefined;
+  if (list === undefined) return undefined;
+  return list.map((value) => (value === true ? '' : String(value)));
 }
 
 function hasHelp(flags) {
@@ -285,4 +303,5 @@ module.exports = {
   getStringList,
   getNumberList,
   pickDefined,
+  repeatedStrings,
 };

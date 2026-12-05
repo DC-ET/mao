@@ -190,3 +190,21 @@ jobs:
       - name: Pack agent-cli
         working-directory: agent-cli
         run: npm pack --dry-run
+
+  mao-cli:
+    name: mao-cli Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # mao-cli 零依赖，不需要 npm ci；直跑 node --test。
+      - name: Test mao-cli
+        working-directory: skills/mao-cli
+        run: npm test

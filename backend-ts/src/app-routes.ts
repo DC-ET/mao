@@ -252,6 +252,8 @@ export interface RouteDeps {
   weixinPref: UserWeixinPreferenceService;
   taskPanelPref: UserTaskPanelPreferenceService;
   onboardingPrefRepo: UserOnboardingPreferenceRepository;
+  /** 任务面板偏好变更按用户广播（sessionId=null）：别端写入后面板即时刷新。未注入时不推送。 */
+  preferenceEventRegistry?: { send(userId: number, event: { type: string; sessionId: number | null; data: unknown }): void } | null;
 
   // tool
   restToolService: ToolService;
@@ -410,6 +412,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     skillDeps,
     commandService, commandRepo, skillLoader, skillSync, roleSkillGrantService,
     weixinPref, taskPanelPref,
+    preferenceEventRegistry,
     restToolService,
     auditService,
     llmCallService,
@@ -539,6 +542,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       weixinPreferenceService: weixinPref,
       taskPanelPreferenceService: taskPanelPref,
       weixinVoiceReplyDefault: cfg.weixin.bot.voiceReply,
+      wsRegistry: deps.preferenceEventRegistry ?? null,
     });
     const readinessService = new ReadinessService({
       userLookup: { findById: (id) => userRepo.findById(id) },

@@ -208,7 +208,7 @@ async function dispatch(mod, ctx) {
 }
 
 async function run(argv) {
-  const { positionals, flags } = parseArgs(argv);
+  const { positionals, flags, repeated } = parseArgs(argv);
 
   if (positionals.length === 0 || (hasHelp(flags) && positionals.length === 0)) {
     process.stdout.write(GLOBAL_HELP);
@@ -233,7 +233,7 @@ async function run(argv) {
   const reserveBaseUrl =
     moduleName === 'model' && (subcommand === 'create' || subcommand === 'update');
   const globals = extractGlobalOptions(flags, { reserveBaseUrl });
-  const ctx = { moduleName, subcommand, rest, flags, globals, positionals };
+  const ctx = { moduleName, subcommand, rest, flags, repeated, globals, positionals };
   await dispatch(mod, ctx);
 }
 
