@@ -1143,13 +1143,19 @@ const { leftCollapsed, rightCollapsed, isMobileViewport, closeLeftOnMobile } = u
 // 抽屉展开 → 面板内逐层回退（与 Esc 链共用 stepBackWithinPanel），到工作区列表底层则收起抽屉；
 // 抽屉收起 → 不动浏览器历史（对话不切换），经 minimize() 退到后台保活当前会话。
 // 非会话页（设置页等）面板未挂载、未置位，原生走默认返回（历史回退 / 退后台）。
+type BackNavListenerHandle = { remove: () => Promise<void> | void }
 type BackNavPluginLike = {
-  addListener?: (eventName: string, cb: () => void) => Promise<{ remove: () => Promise<void> } | undefined>
-  setEnabled?: (data: { enabled: boolean }) => Promise<void>
-  minimize?: (data?: Record<string, never>) => Promise<void>
-  defaultBack?: (data?: Record<string, never>) => Promise<void>
+  /**
+   * 壳内原生 bridge 由 JSExport 生成，addListener **同步返回 { remove } 对象**（非 Promise，
+   * 见 JSExport.java + native-bridge.js 的 cap.addListener）；npm 版 @capacitor/core 返回 Promise。
+   * 调用侧统一用 Promise.resolve 兼容两种形态，勿直接 .then/.await 假设其一。
+   */
+  addListener?: (eventName: string, cb: () => void) => BackNavListenerHandle | Promise<BackNavListenerHandle | undefined> | undefined
+  setEnabled?: (data: { enabled: boolean }) => Promise<void> | void
+  minimize?: (data?: Record<string, never>) => Promise<void> | void
+  defaultBack?: (data?: Record<string, never>) => Promise<void> | void
 }
-let backNavListener: { remove: () => Promise<void> } | null = null
+let backNavListener: BackNavListenerHandle | null = null
 
 function getBackNavPlugin(): BackNavPluginLike | null {
   if (!isAndroidCapacitor()) return null
@@ -1163,7 +1169,7 @@ function onAndroidBackButton() {
   const fallbackToNative = () => {
     if (!plugin?.defaultBack) return
     try {
-      void plugin.defaultBack().catch(() => {})
+      void Promise.resolve(plugin.defaultBack()).catch(() => {})
     } catch {
       // 插件不可用时忽略
     }
@@ -1181,7 +1187,7 @@ function onAndroidBackButton() {
     }
     // 停在会话页（抽屉已收起）：不动浏览器历史，退到后台保活当前会话
     if (plugin?.minimize) {
-      void plugin.minimize().catch(() => {})
+      void Promise.resolve(plugin.minimize()).catch(() => {})
       return
     }
     fallbackToNative()
@@ -1194,11 +1200,12 @@ onMounted(() => {
   const plugin = getBackNavPlugin()
   if (!plugin?.addListener || !plugin?.setEnabled) return
   try {
-    void plugin.addListener('backButton', onAndroidBackButton)
+    // 见 BackNavPluginLike.addListener 注释：壳内同步返回 { remove }，Promise.resolve 兼容两形态
+    void Promise.resolve(plugin.addListener('backButton', onAndroidBackButton))
       .then((handle) => {
-        backNavListener = handle ?? null
+        backNavListener = (handle as BackNavListenerHandle | undefined) ?? null
         // 监听就绪后置位启用，避免事件先于监听到达
-        void plugin.setEnabled?.({ enabled: true }).catch(() => {})
+        return plugin.setEnabled?.({ enabled: true })
       })
       .catch(() => {})
   } catch {
@@ -1210,14 +1217,14 @@ onUnmounted(() => {
   const listener = backNavListener
   backNavListener = null
   try {
-    void listener?.remove().catch(() => {})
+    void Promise.resolve(listener?.remove()).catch(() => {})
   } catch {
     // 监听可能已被移除
   }
   const plugin = getBackNavPlugin()
   if (!plugin?.setEnabled) return
   try {
-    void plugin.setEnabled({ enabled: false }).catch(() => {})
+    void Promise.resolve(plugin.setEnabled({ enabled: false })).catch(() => {})
   } catch {
     // 插件不可用时忽略
   }

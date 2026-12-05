@@ -1492,10 +1492,12 @@ test.describe('Android Back Gesture (Capacitor BackNav)', () => {
         getPlatform: () => 'android',
         Plugins: {
           BackNav: {
+            // 与壳内 JSExport 生成的真实形态一致：addListener **同步返回 { remove } 对象**（非 Promise）。
+            // 曾因前端按 npm 版 @capacitor/core（返回 Promise）假设写 .then()，真机上监听静默注册失败。
             addListener: (_event: string, cb: () => void) => {
               backHandler = cb
               w.__androidBackInvoke = () => backHandler?.()
-              return Promise.resolve({ remove: () => Promise.resolve(undefined) })
+              return { remove: () => Promise.resolve(undefined) }
             },
             setEnabled: (data: { enabled: boolean }) => {
               enabledCalls.push(data.enabled)
