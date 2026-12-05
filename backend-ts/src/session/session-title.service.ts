@@ -17,11 +17,16 @@ const NORMAL_PLACEHOLDER = '未命名会话';
 const SIDE_TASK_PLACEHOLDER = '任务';
 const IMAGE_TITLE = '图片消息';
 
-const SYSTEM_PROMPT = `你是会话标题生成器。根据用户首次消息提炼标题，并给出恰好 2 个字的关键词。
+/**
+ * 关键词必须靠结构化输出拿：要求「两行纯文本」时模型常常只输出标题、或把关键词写成
+ * 「图片设置」「头像丢失」这类 3~4 字词，parseTitleResponse 判不合格后整场会话退化成
+ * 「标题前两字」头像（2026-12-05 排查）。JSON 对象下同一模型稳定给出恰好 2 个字。
+ */
+const SYSTEM_PROMPT = `你是会话标题生成器。根据用户首次消息提炼标题与关键词，只输出一个 JSON 对象。
 要求：
-1. 只输出两行，不要引号、标签、Markdown 或解释；
-2. 第一行是标题：目标长度不超过15个字符，保留核心动作和对象，删除寒暄、语气词和背景赘述，跟随用户消息的主要语言，不使用“关于”“用户想要”“请求”等空泛前缀，不使用句号、问号、感叹号；
-3. 第二行是关键词：恰好2个字，概括主题，不要标点或空格；中文主题用2个汉字，英文主题用2个大写字母。
+- title：长度不超过15个字符，保留核心动作和对象，删除寒暄、语气词和背景赘述，跟随用户消息的主要语言，不使用“关于”“用户想要”“请求”等空泛前缀，不使用句号、问号、感叹号；
+- mark：恰好2个字，概括主题，中文用2个汉字，英文用2个大写字母，不要 3 个字或 4 个字的词；
+- 只输出 JSON，形如 {"title":"整理需求文档","mark":"需求"}，不要 Markdown 代码块、不要解释。
 输入可能包含【群内最近消息】【引用的消息】等背景段与【用户消息】请求段：以用户消息要办的事为主提炼，背景仅用于理解语境；用户消息只是 @提及 时，从背景段里找它实际要办的任务。`;
 
 interface TitleRegistry {
@@ -270,7 +275,9 @@ export class SessionTitleService {
       sessionType: session.sessionType ?? 'NORMAL',
     }));
     const reason = failureReason ? ` reason=${failureReason}` : '';
-    console.info(`[session-title] ${result} sessionId=${sessionId} modelId=${modelId ?? 'null'} durationMs=${Date.now() - startedAt}${reason}`);
+    // mark 缺失时头像会退化成标题前两字：记一行，避免下次只能靠猜模型输出
+    const markNote = titleMark ? ` mark=${titleMark}` : ' mark=missing';
+    console.info(`[session-title] ${result} sessionId=${sessionId} modelId=${modelId ?? 'null'} durationMs=${Date.now() - startedAt}${markNote}${reason}`);
   }
 }
 
@@ -295,14 +302,49 @@ export function cleanModelTitle(raw: string | null | undefined): string | null {
   return title || null;
 }
 
-/** 标题模型两行输出：第一行标题，第二行恰好 2 个字的关键词。第二行不合格则只要标题。 */
+/**
+ * 标题模型输出解析：优先解析 JSON 对象 `{title, mark}`（当前提示词要求的形式），
+ * 兼容历史的两行纯文本（第一行标题、第二行关键词）。
+ * 关键词仍需恰好 2 个字：不合格就留空，由客户端按「标题前两字」兜底——不能把模型的解释行
+ * 或 3~4 字词硬塞成头像字。
+ */
 export function parseTitleResponse(raw: string | null | undefined): { title: string | null; titleMark: string | null } {
-  if (!raw) return { title: null, titleMark: null };
+  if (!raw || raw.trim() === '') return { title: null, titleMark: null };
+  const json = parseJsonTitle(raw);
+  if (json != null) {
+    const title = cleanModelTitle(typeof json.title === 'string' ? json.title : null);
+    return { title, titleMark: title ? normalizeTitleMark(pickJsonMark(json)) : null };
+  }
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((item) => item.trim()).filter(Boolean);
   return {
     title: cleanModelTitle(lines[0] ?? ''),
     titleMark: normalizeTitleMark(lines[1] ?? ''),
   };
+}
+
+/** 从 JSON 输出里剔掉 ```json 围栏并截取最外层对象；解析失败降到纯文本分支。 */
+function parseJsonTitle(raw: string): Record<string, unknown> | null {
+  const body = raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed: unknown = JSON.parse(body.slice(start, end + 1));
+    return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 模型对字段名的写法不完全可控：兼容 mark / keyword / 关键词 三种常见变体。 */
+function pickJsonMark(json: Record<string, unknown>): string | null {
+  for (const key of ['mark', 'keyword', '关键词']) {
+    const value = json[key];
+    if (typeof value === 'string') return value;
+  }
+  return null;
 }
 
 export function normalizeTitleMark(raw: string | null | undefined): string | null {
