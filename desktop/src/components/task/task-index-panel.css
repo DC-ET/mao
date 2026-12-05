@@ -546,7 +546,25 @@
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
 .task-index-panel .avatar-kind.kind-fold { color: var(--sb-muted); }
 
-/* 折叠区入口行：有待处理时头像加红点（副标题与红点同源） */
+/* 折叠区入口头像：实色深底 + 反白图标，与普通字母/图标磁贴（浅色渐变）区分出「系统入口」语义 */
+.task-index-panel .fold-entry-row .avatar {
+  background: linear-gradient(145deg, #3c4350, #2f3540);
+  color: #e8eaf0;
+  box-shadow: none;
+}
+
+.task-index-panel .fold-entry-row .avatar .avatar-kind.kind-fold {
+  color: #e8eaf0;
+}
+
+[data-theme="dark"] .task-index-panel .fold-entry-row .avatar {
+  background: linear-gradient(145deg, #565d6b, #464d59);
+  color: #f0f2f6;
+}
+
+[data-theme="dark"] .task-index-panel .fold-entry-row .avatar .avatar-kind.kind-fold {
+  color: #f0f2f6;
+}
 .task-index-panel .fold-entry-row.has-pending .avatar::after {
   content: '';
   position: absolute;
