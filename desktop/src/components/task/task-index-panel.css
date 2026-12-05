@@ -620,14 +620,6 @@
   margin-bottom: 2px;
 }
 
-.task-index-panel .session-group.dragging {
-  opacity: 0.45;
-}
-
-.task-index-panel .session-group.drag-over .group-item {
-  box-shadow: inset 0 2px 0 var(--sb-primary);
-}
-
 .task-index-panel .group-item,
 .task-index-panel .session-item {
   position: relative;

@@ -6,9 +6,9 @@
     {{ emptyHint }}
   </div>
   <template v-else>
-    <!-- renderItems：在 foldEntry.index 处插入折叠区入口行；groupIndex 保持对原数组的映射，拖拽下标不错位 -->
+    <!-- renderItems：在 foldEntry.index 处插入折叠区入口行 -->
     <template v-for="item in renderItems" :key="item.kind === 'fold' ? '__fold-entry__' : item.group.key">
-      <!-- 折叠区入口行：不绑拖拽 handlers（不可拖、不可作为落点） -->
+      <!-- 折叠区入口行：不可拖、不可作为落点 -->
       <div
         v-if="item.kind === 'fold'"
         class="session-group session-group--fold-entry"
@@ -40,14 +40,6 @@
       <div
         v-else
         class="session-group"
-        :class="{
-          'drag-over': dragOverIndex === item.groupIndex && dragIndex !== item.groupIndex,
-          dragging: dragIndex === item.groupIndex,
-        }"
-        @dragover="onGroupDragOver($event, item.groupIndex)"
-        @dragleave="onGroupDragLeave"
-        @drop="onGroupDrop($event, item.groupIndex)"
-        @dragend="onGroupDragEnd"
       >
         <div
           class="group-header group-item"
@@ -55,8 +47,6 @@
             'is-active-group': isActive(item.group.sessions),
             'is-context-target': contextMenuGroupKey === item.group.key,
           }"
-          draggable="false"
-          @dragstart="onGroupDragStart($event, item.groupIndex)"
           @click="onOpen(item.group.key)"
           @contextmenu.prevent="openGroupContextMenu($event, item.group.key)"
         >
@@ -122,8 +112,6 @@ import {
 const props = defineProps<{
   loading: boolean
   groupedSessions: { key: string; label: string; sessions: Session[] }[]
-  dragOverIndex: number | null
-  dragIndex: number | null
   renamingGroupKey: string | null
   renamingValue: string
   activeSessionId: string | null
@@ -138,11 +126,6 @@ const props = defineProps<{
   groupAliasTooltip: (key: string) => string
   groupAvatarUrl: (key: string) => string | undefined
   statusOf: (session: Session) => SidebarStatus
-  onGroupDragStart: (e: DragEvent, index: number) => void
-  onGroupDragOver: (e: DragEvent, index: number) => void
-  onGroupDragLeave: () => void
-  onGroupDrop: (e: DragEvent, toIndex: number) => void
-  onGroupDragEnd: () => void
 }>()
 
 const emit = defineEmits<{
@@ -163,15 +146,15 @@ const emptyHint = computed(() => {
 })
 
 type GroupItem = { key: string; label: string; sessions: Session[] }
-/** 可辨识联合：fold 为折叠区入口行占位，group 为分组行（groupIndex 是原数组下标，供拖拽使用）。 */
-type RenderItem = { kind: 'fold'; count: number; pendingCount: number } | { kind: 'group'; group: GroupItem; groupIndex: number }
+/** 可辨识联合：fold 为折叠区入口行占位，group 为分组行。 */
+type RenderItem = { kind: 'fold'; count: number; pendingCount: number } | { kind: 'group'; group: GroupItem }
 
 const renderItems = computed<RenderItem[]>(() => {
   const items: RenderItem[] = []
   const fold = props.foldEntry
-  props.groupedSessions.forEach((group, index) => {
-    if (fold && index === fold.index) items.push({ kind: 'fold', count: fold.count, pendingCount: fold.pendingCount })
-    items.push({ kind: 'group', group, groupIndex: index })
+  props.groupedSessions.forEach((group) => {
+    if (fold && items.length === fold.index) items.push({ kind: 'fold', count: fold.count, pendingCount: fold.pendingCount })
+    items.push({ kind: 'group', group })
   })
   if (fold && fold.index >= props.groupedSessions.length) items.push({ kind: 'fold', count: fold.count, pendingCount: fold.pendingCount })
   return items

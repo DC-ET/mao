@@ -19,39 +19,34 @@ describe('UserTaskPanelPreferenceService', () => {
 
   it('getReturnsEmptyMissingOrInvalidRowsAndParsesValidRows', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
-    expect((await service.get(1)).groupOrder).toEqual([]);
     expect((await service.get(1)).groupAliases).toEqual({});
+    expect((await service.get(1)).foldedGroups).toEqual([]);
     expect((await service.get(1)).version).toBe(0);
 
-    const invalid: UserTaskPanelPreference = { userId: 2, groupOrder: 'not-json', collapsedGroups: '' };
+    const invalid: UserTaskPanelPreference = { userId: 2, groupAliases: 'not-json', foldedGroups: '' };
     vi.mocked(mapper.findByUserId).mockResolvedValue(invalid);
-    expect((await service.get(2)).groupOrder).toEqual([]);
     expect((await service.get(2)).groupAliases).toEqual({});
+    expect((await service.get(2)).foldedGroups).toEqual([]);
 
     const row: UserTaskPanelPreference = {
       userId: 3,
-      groupOrder: '["a","b"]',
-      collapsedGroups: '["x"]',
       groupAliases: '{"LOCAL:/ws/a":"AI 项目"}',
+      foldedGroups: '["CLOUD:mao"]',
       version: 4,
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(row);
-    expect((await service.get(3)).groupOrder).toEqual(['a', 'b']);
-    expect((await service.get(3)).collapsedGroups).toEqual(['x']);
     expect((await service.get(3)).groupAliases).toEqual({ 'LOCAL:/ws/a': 'AI 项目' });
+    expect((await service.get(3)).foldedGroups).toEqual(['CLOUD:mao']);
     // version 必须透出：客户端要靠它做乐观锁校验
     expect((await service.get(3)).version).toBe(4);
 
     const parsedRow: UserTaskPanelPreference = {
       userId: 4,
-      groupOrder: ['a', 'b'],
-      collapsedGroups: ['x'],
       groupAliases: { 'LOCAL:/ws/a': 'AI 项目' },
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(parsedRow);
-    expect((await service.get(4)).groupOrder).toEqual(['a', 'b']);
-    expect((await service.get(4)).collapsedGroups).toEqual(['x']);
     expect((await service.get(4)).groupAliases).toEqual({ 'LOCAL:/ws/a': 'AI 项目' });
+    expect((await service.get(4)).foldedGroups).toEqual([]);
 
     const invalidAliasRow: UserTaskPanelPreference = { userId: 5, groupAliases: 'not-json' };
     vi.mocked(mapper.findByUserId).mockResolvedValue(invalidAliasRow);
@@ -64,34 +59,23 @@ describe('UserTaskPanelPreferenceService', () => {
 
   it('saveNormalizesAndInsertsOrUpdatesRows', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
-    const inserted = await service.save(7, {
-      groupOrder: [' a ', null as unknown as string, '', 'a', 'b'],
-      collapsedGroups: ['x', ' x ', 'y'],
-      groupAliases: {},
-    });
-    expect(inserted.groupOrder).toEqual(['a', 'b']);
-    expect(inserted.collapsedGroups).toEqual(['x', 'y']);
+    const inserted = await service.save(7, { groupAliases: {} });
     expect(inserted.groupAliases).toEqual({});
+    expect(inserted.foldedGroups).toEqual([]);
     expect(mapper.insert).toHaveBeenCalled();
 
     const existing: UserTaskPanelPreference = { userId: 7 };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
-    const updated = await service.save(7, {
-      groupOrder: null as unknown as string[],
-      collapsedGroups: [],
-      groupAliases: undefined,
-    });
-    expect(updated.groupOrder).toEqual([]);
+    const updated = await service.save(7, { groupAliases: undefined });
+    expect(updated.groupAliases).toEqual({});
     expect(mapper.updateByUserId).toHaveBeenCalledWith(existing);
   });
 
   it('saveRejectsStaleExpectedVersionInsteadOfOverwriting', async () => {
     // 并发保存：A 端读到 version=3，B 端先写成 version=4。A 再保存必须失败，
     // 否则 B 已成功的写入被 A 的旧快照静默覆盖。
-    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 20, groupOrder: '[]', collapsedGroups: '[]', groupAliases: '{}', version: 4 });
+    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 20, groupAliases: '{}', version: 4 });
     await expect(service.save(20, {
-      groupOrder: ['a'],
-      collapsedGroups: [],
       groupAliases: {},
       expectedVersion: 3,
     })).rejects.toBeInstanceOf(TaskPanelPreferenceConflictException);
@@ -100,22 +84,22 @@ describe('UserTaskPanelPreferenceService', () => {
 
   it('saveRejectsWhenConcurrentWriteLandsBetweenSelectAndUpdate', async () => {
     // SELECT 与 UPDATE 之间被抢先：updateByUserId 返回 false，同样按冲突处理。
-    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 21, groupOrder: '[]', collapsedGroups: '[]', groupAliases: '{}', version: 2 });
+    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 21, groupAliases: '{}', version: 2 });
     vi.mocked(mapper.updateByUserId).mockResolvedValue(false);
-    await expect(service.save(21, { groupOrder: ['a'], collapsedGroups: [], groupAliases: {} }))
+    await expect(service.save(21, { groupAliases: {} }))
       .rejects.toBeInstanceOf(TaskPanelPreferenceConflictException);
   });
 
   it('saveBumpsVersionOnSuccessAndKeepsWorkingWithoutExpectedVersion', async () => {
     // 旧客户端不传 expectedVersion：不校验但仍返回新版本号
-    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 22, groupOrder: '[]', collapsedGroups: '[]', groupAliases: '{}', version: 7 });
-    const saved = await service.save(22, { groupOrder: ['a'], collapsedGroups: [], groupAliases: {} });
+    vi.mocked(mapper.findByUserId).mockResolvedValue({ userId: 22, groupAliases: '{}', version: 7 });
+    const saved = await service.save(22, { groupAliases: {} });
     expect(saved.version).toBe(8);
     const written = vi.mocked(mapper.updateByUserId).mock.calls.at(-1)![0];
     expect(written.version).toBe(7);
 
     // 新客户端带对版本号：正常写入并返回 +1
-    const saved2 = await service.save(22, { groupOrder: ['b'], collapsedGroups: [], groupAliases: {}, expectedVersion: 7 });
+    const saved2 = await service.save(22, { groupAliases: {}, expectedVersion: 7 });
     expect(saved2.version).toBe(8);
   });
 });
@@ -131,8 +115,6 @@ describe('task-panel 别名归一化', () => {
   it('saveTrimsTruncatesAndFiltersInvalidEntries', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
     const saved = await service.save(10, {
-      groupOrder: [],
-      collapsedGroups: [],
       groupAliases: {
         'LOCAL:/ws/a': '  AI 项目  ',
         // 方案 A：系统桶与渠道身份分组均允许别名
@@ -164,8 +146,6 @@ describe('task-panel 别名归一化', () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
     // 值为非 string（数字/对象）时整体剔除该条目
     const saved = await service.save(11, {
-      groupOrder: [],
-      collapsedGroups: [],
       groupAliases: {
         'LOCAL:/ws/a': 'ok',
         'LOCAL:/ws/b': 123,
@@ -178,17 +158,11 @@ describe('task-panel 别名归一化', () => {
   it('saveKeepsExistingAliasesWhenClientOmitsGroupAliases', async () => {
     const existing: UserTaskPanelPreference = {
       userId: 12,
-      groupOrder: '[]',
-      collapsedGroups: '[]',
       groupAliases: '{"LOCAL:/ws/a":"AI 项目"}',
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
     // 模拟旧客户端：不传 groupAliases 字段
-    const saved = await service.save(12, {
-      groupOrder: ['a'],
-      collapsedGroups: [],
-      groupAliases: undefined,
-    });
+    const saved = await service.save(12, { groupAliases: undefined });
     expect(saved.groupAliases).toEqual({ 'LOCAL:/ws/a': 'AI 项目' });
     expect(mapper.updateByUserId).toHaveBeenCalled();
     const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls[0][0];
@@ -198,16 +172,10 @@ describe('task-panel 别名归一化', () => {
   it('saveClearsAliasesWhenExplicitEmptyMapGiven', async () => {
     const existing: UserTaskPanelPreference = {
       userId: 13,
-      groupOrder: '[]',
-      collapsedGroups: '[]',
       groupAliases: '{"LOCAL:/ws/a":"AI 项目"}',
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
-    const saved = await service.save(13, {
-      groupOrder: [],
-      collapsedGroups: [],
-      groupAliases: {},
-    });
+    const saved = await service.save(13, { groupAliases: {} });
     expect(saved.groupAliases).toEqual({});
     const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls.at(-1)![0];
     expect(updatedRow.groupAliases).toBe('{}');
@@ -215,7 +183,7 @@ describe('task-panel 别名归一化', () => {
 
   it('insertWithoutAliasesWritesEmptyMap', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
-    await service.save(14, { groupOrder: [], collapsedGroups: [], groupAliases: undefined });
+    await service.save(14, { groupAliases: undefined });
     const insertedRow = vi.mocked(mapper.insert).mock.calls.at(-1)![0];
     expect(insertedRow.groupAliases).toBe('{}');
     expect(insertedRow.groupAvatars).toBe('{}');
@@ -224,19 +192,15 @@ describe('task-panel 别名归一化', () => {
   it('saveKeepsAvatarsWhenOmittedAndDropsUnsafeUrls', async () => {
     const existing: UserTaskPanelPreference = {
       userId: 30,
-      groupOrder: '[]',
-      collapsedGroups: '[]',
       groupAliases: '{}',
       groupAvatars: '{"CLOUD:mao":"/uploads/a.png"}',
       version: 1,
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
-    const kept = await service.save(30, { groupOrder: [], collapsedGroups: [], groupAliases: {} });
+    const kept = await service.save(30, { groupAliases: {} });
     expect(kept.groupAvatars).toEqual({ 'CLOUD:mao': '/uploads/a.png' });
 
     const saved = await service.save(30, {
-      groupOrder: [],
-      collapsedGroups: [],
       groupAliases: {},
       groupAvatars: {
         'CLOUD:mao': '/uploads/b.png',
@@ -282,13 +246,11 @@ describe('task-panel 折叠集合归一化（foldedGroups）', () => {
     // 模拟旧版桌面端并发保存：不传 foldedGroups 字段，不能把新端折叠集合清掉
     const existing: UserTaskPanelPreference = {
       userId: 44,
-      groupOrder: '[]',
-      collapsedGroups: '[]',
       groupAliases: '{}',
       foldedGroups: '["FEISHU_GROUP:/ws/f"]',
     };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
-    const saved = await service.save(44, { groupOrder: ['a'], collapsedGroups: [], groupAliases: {} });
+    const saved = await service.save(44, { groupAliases: {} });
     expect(saved.foldedGroups).toEqual(['FEISHU_GROUP:/ws/f']);
     const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls[0][0];
     expect(updatedRow.foldedGroups).toBe('["FEISHU_GROUP:/ws/f"]');
@@ -297,7 +259,7 @@ describe('task-panel 折叠集合归一化（foldedGroups）', () => {
   it('saveClearsFoldedGroupsWhenExplicitEmptyArrayGiven', async () => {
     const existing: UserTaskPanelPreference = { userId: 45, foldedGroups: '["FEISHU_GROUP:/ws/f"]' };
     vi.mocked(mapper.findByUserId).mockResolvedValue(existing);
-    const saved = await service.save(45, { groupOrder: [], collapsedGroups: [], groupAliases: {}, foldedGroups: [] });
+    const saved = await service.save(45, { groupAliases: {}, foldedGroups: [] });
     expect(saved.foldedGroups).toEqual([]);
     const updatedRow = vi.mocked(mapper.updateByUserId).mock.calls.at(-1)![0];
     expect(updatedRow.foldedGroups).toBe('[]');
@@ -306,8 +268,6 @@ describe('task-panel 折叠集合归一化（foldedGroups）', () => {
   it('saveNormalizesFoldedGroupsDedupeTrimAndDropEmptyKeys', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
     const saved = await service.save(46, {
-      groupOrder: [],
-      collapsedGroups: [],
       groupAliases: {},
       foldedGroups: [' FEISHU_GROUP:/ws/f ', null as unknown as string, '', '   ', 'FEISHU_GROUP:/ws/f', 'CLOUD:mao'],
     });
@@ -319,7 +279,7 @@ describe('task-panel 折叠集合归一化（foldedGroups）', () => {
   it('insertWithoutFoldedGroupsWritesEmptyList', async () => {
     vi.mocked(mapper.findByUserId).mockResolvedValue(null);
     // 旧客户端首次保存：不传 foldedGroups，插入行写 '[]'
-    await service.save(47, { groupOrder: [], collapsedGroups: [], groupAliases: undefined });
+    await service.save(47, { groupAliases: undefined });
     const insertedRow = vi.mocked(mapper.insert).mock.calls.at(-1)![0];
     expect(insertedRow.foldedGroups).toBe('[]');
   });

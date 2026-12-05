@@ -6,8 +6,6 @@ export interface WeixinPreferenceVO {
 }
 
 export interface TaskPanelPreferenceState {
-  groupOrder: string[];
-  collapsedGroups: string[];
   groupAliases: Record<string, string>;
   /** 分组 key → 自定义头像 URL。按用户保存，不随工作区共享。 */
   groupAvatars: Record<string, string>;

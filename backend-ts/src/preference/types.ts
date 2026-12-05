@@ -10,8 +10,6 @@ export interface UserWeixinPreference {
 
 export interface UserTaskPanelPreference {
   userId: number;
-  groupOrder?: string | string[] | null;
-  collapsedGroups?: string | string[] | null;
   groupAliases?: string | Record<string, string> | null;
   groupAvatars?: string | Record<string, string> | null;
   foldedGroups?: string | string[] | null;
@@ -29,12 +27,10 @@ export interface UserWeixinPreferenceRepository {
 
 /** save 入参：groupAliases / groupAvatars / foldedGroups 为 undefined 表示旧客户端未传，保留已有值；显式 {} / [] 才清空。 */
 export interface TaskPanelPreferenceSaveState {
-  groupOrder?: string[];
-  collapsedGroups?: string[];
   groupAliases?: Record<string, string> | null;
   groupAvatars?: Record<string, string> | null;
   foldedGroups?: string[] | null;
-  /** 客户端读到的版本号；缺省表示不校验（旧客户端/首次保存）。 */
+  /** 客户端 GET 时拿到的 version；缺省表示不校验（旧客户端/首次保存）。 */
   expectedVersion?: number | null;
 }
 

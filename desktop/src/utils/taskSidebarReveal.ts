@@ -3,16 +3,13 @@ export interface GroupReveal {
   groupKey: string
   /** 会话在分组内排序后的下标（0-based） */
   index: number
-  /** 分组当前收起，需要展开 */
-  expand: boolean
-  /** 展开后至少要渲染到这一条（1-based 条数） */
+  /** 至少要渲染到这一条（1-based 条数） */
   visibleCount: number
 }
 
 export function planGroupReveal(
   sessionId: string,
   groups: Array<{ key: string; sessionIds: Array<string | number> }>,
-  collapsed: (key: string) => boolean,
   visibleCount: (key: string) => number,
 ): GroupReveal | null {
   const id = String(sessionId)
@@ -23,7 +20,6 @@ export function planGroupReveal(
     return {
       groupKey: group.key,
       index,
-      expand: collapsed(group.key),
       visibleCount: Math.max(currentVisible, index + 1),
     }
   }

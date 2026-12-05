@@ -23,8 +23,6 @@ export class UserTaskPanelPreferenceService {
       return emptyState();
     }
     return {
-      groupOrder: parseStringList(row.groupOrder),
-      collapsedGroups: parseStringList(row.collapsedGroups),
       groupAliases: parseStringMap(row.groupAliases),
       groupAvatars: parseStringMap(row.groupAvatars),
       foldedGroups: parseStringList(row.foldedGroups),
@@ -56,8 +54,6 @@ export class UserTaskPanelPreferenceService {
         : (row?.foldedGroups != null ? row.foldedGroups : writeStringList([]));
     const expectedVersion = state.expectedVersion == null ? null : Number(state.expectedVersion);
     const saved: TaskPanelPreferenceStateWithVersion = {
-      groupOrder: normalized.groupOrder,
-      collapsedGroups: normalized.collapsedGroups,
       groupAliases: parseStringMap(aliasesJson),
       groupAvatars: parseStringMap(avatarsJson),
       foldedGroups: parseStringList(foldedJson),
@@ -66,8 +62,6 @@ export class UserTaskPanelPreferenceService {
     if (row == null) {
       const created: UserTaskPanelPreference = {
         userId,
-        groupOrder: writeStringList(normalized.groupOrder),
-        collapsedGroups: writeStringList(normalized.collapsedGroups),
         groupAliases: aliasesJson,
         groupAvatars: avatarsJson,
         foldedGroups: foldedJson,
@@ -79,8 +73,6 @@ export class UserTaskPanelPreferenceService {
     if (expectedVersion != null && expectedVersion !== Number(row.version ?? 0)) {
       throw new TaskPanelPreferenceConflictException();
     }
-    row.groupOrder = writeStringList(normalized.groupOrder);
-    row.collapsedGroups = writeStringList(normalized.collapsedGroups);
     row.groupAliases = aliasesJson;
     row.groupAvatars = avatarsJson;
     row.foldedGroups = foldedJson;
@@ -95,7 +87,7 @@ export class UserTaskPanelPreferenceService {
 }
 
 export function emptyState(): TaskPanelPreferenceStateWithVersion {
-  return { groupOrder: [], collapsedGroups: [], groupAliases: {}, groupAvatars: {}, foldedGroups: [], version: 0 };
+  return { groupAliases: {}, groupAvatars: {}, foldedGroups: [], version: 0 };
 }
 
 /** 别名 map 的存储 JSON（MySQL JSON 列，空 map 写 '{}'）。 */
@@ -104,15 +96,11 @@ function writeStringMap(values: Record<string, string> | null | undefined): stri
 }
 
 function normalize(state: TaskPanelPreferenceSaveState): {
-  groupOrder: string[];
-  collapsedGroups: string[];
   groupAliases?: Record<string, string>;
   groupAvatars?: Record<string, string>;
   foldedGroups?: string[];
 } {
   return {
-    groupOrder: dedupe(state.groupOrder),
-    collapsedGroups: dedupe(state.collapsedGroups),
     // undefined = 旧客户端未传，保留已有值；其余按 map 归一化。
     groupAliases:
       state.groupAliases === undefined || state.groupAliases === null

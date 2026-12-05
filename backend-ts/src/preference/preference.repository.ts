@@ -46,8 +46,6 @@ export class MysqlUserTaskPanelPreferenceRepository implements UserTaskPanelPref
   async insert(row: UserTaskPanelPreference): Promise<void> {
     await this.db.insert('user_task_panel_preference', {
       userId: row.userId,
-      groupOrder: row.groupOrder,
-      collapsedGroups: row.collapsedGroups,
       groupAliases: row.groupAliases ?? '{}',
       groupAvatars: row.groupAvatars ?? '{}',
       foldedGroups: row.foldedGroups ?? '[]',
@@ -63,9 +61,9 @@ export class MysqlUserTaskPanelPreferenceRepository implements UserTaskPanelPref
     const expectedVersion = row.version ?? 0;
     const result = await this.db.execute(
       `UPDATE user_task_panel_preference
-          SET group_order = ?, collapsed_groups = ?, group_aliases = ?, group_avatars = ?, folded_groups = ?, version = ?
+          SET group_aliases = ?, group_avatars = ?, folded_groups = ?, version = ?
         WHERE user_id = ? AND version = ?`,
-      [row.groupOrder, row.collapsedGroups, row.groupAliases ?? '{}', row.groupAvatars ?? '{}', row.foldedGroups ?? '[]', expectedVersion + 1, row.userId, expectedVersion],
+      [row.groupAliases ?? '{}', row.groupAvatars ?? '{}', row.foldedGroups ?? '[]', expectedVersion + 1, row.userId, expectedVersion],
     );
     return result.affectedRows === 1;
   }

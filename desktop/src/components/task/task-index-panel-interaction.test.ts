@@ -10,8 +10,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
-const { onDragEndSpy, setGroupAvatarSpy, archivedSectionSpy, foldedGroupsRef, foldGroupSpy, unfoldGroupSpy } = vi.hoisted(() => ({
-  onDragEndSpy: vi.fn(),
+const { setGroupAvatarSpy, archivedSectionSpy, foldedGroupsRef, foldGroupSpy, unfoldGroupSpy } = vi.hoisted(() => ({
   // 分组头像回写（prefs）需要跨用例断言：用稳定句柄，useTaskPanelPrefs 工厂里转发
   setGroupAvatarSpy: vi.fn(),
   // 归档区组件 mock 需记录 props：reveal 链路（archiveCollapsed 翻转等）经此断言
@@ -137,12 +136,7 @@ vi.mock('../../stores/session', () => ({
 vi.mock('../../composables/useCenterTabs', () => ({ removeSessionTabsFor: vi.fn() }))
 vi.mock('../../composables/useTaskPanelPrefs', () => ({
   useTaskPanelPrefs: () => ({
-    sortGroups: (g: any[]) => g,
-    onDragEnd: (...args: unknown[]) => onDragEndSpy(...args),
     loadPrefs: vi.fn(async () => {}),
-    isGroupCollapsed: () => false,
-    toggleGroupCollapsed: vi.fn(),
-    expandGroup: vi.fn(),
     groupAliases: ref({}),
     groupAvatars: ref({}),
     foldedGroups: computed(() => foldedGroupsRef.current),
@@ -231,7 +225,6 @@ beforeEach(() => {
   messageBoxConfirm.mockReset()
   messageBoxConfirm.mockImplementation(() => new Promise<void>(() => {}))
   routerPush.mockClear()
-  onDragEndSpy.mockClear()
   setGroupAvatarSpy.mockClear()
   store.updateSessionAvatar.mockClear()
   vi.mocked(uploadImages).mockClear()
@@ -813,97 +806,6 @@ describe('TaskIndexPanel 移动端抽屉', () => {
     rowEl(host, '1').click()
     await tick()
     expect(layout.leftCollapsed.value).toBe(false)
-    app.unmount()
-  })
-})
-
-describe('TaskIndexPanel 分组拖拽起点', () => {
-  function makeDataTransfer() {
-    const store = new Map<string, string>()
-    return {
-      effectAllowed: 'uninitialized',
-      dropEffect: 'none',
-      setData: vi.fn((type: string, value: string) => { store.set(type, value) }),
-      getData: (type: string) => store.get(type) ?? '',
-      types: [] as string[],
-    }
-  }
-
-  function dispatchDrag(el: HTMLElement, type: string, dataTransfer: ReturnType<typeof makeDataTransfer>) {
-    const event = new Event(type, { bubbles: true, cancelable: true })
-    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
-    el.dispatchEvent(event)
-  }
-
-  function mountTwoGroups() {
-    store.sessions = [
-      { ...row('1'), summary: '睡觉', title: '睡觉' },
-      { ...row('2'), executionMode: 'LOCAL', workspace: '/tmp/workspace', summary: '你好', title: '你好' },
-    ]
-    return mountPanel()
-  }
-
-  it('会话标题不在拖拽把手内，分组标题才是', async () => {
-    const { host, app } = mountTwoGroups()
-    await tick()
-
-    const groups = qa(host, '.session-group')
-    const headers = qa(host, '.group-header')
-    expect(groups).toHaveLength(2)
-    expect(headers.map(el => el.querySelector('.group-label')!.textContent)).toEqual(['临时工作区', 'workspace'])
-    expect(qa(host, '.pane-groups .row-sub').map(el => el.textContent)).toEqual(['睡觉', '你好'])
-    expect(qa(host, '.pane-groups .session-title')).toHaveLength(0)
-
-    for (const group of groups) {
-      expect(group.getAttribute('draggable')).not.toBe('true')
-    }
-    for (const header of headers) {
-      expect(header.getAttribute('draggable')).not.toBe('true')
-    }
-
-    await openGroup(host)
-    for (const item of qa(host, '.pane-detail .session-item')) {
-      expect(item.getAttribute('draggable')).not.toBe('true')
-      expect(item.closest('[draggable="true"]')).toBeNull()
-    }
-    for (const title of qa(host, '.pane-detail .session-title')) {
-      expect(title.closest('[draggable="true"]')).toBeNull()
-    }
-    app.unmount()
-  })
-
-  it('在会话标题上按下拖动不会开始分组排序，在分组标题上会', async () => {
-    const { host, app } = mountTwoGroups()
-    await tick()
-    const groups = qa(host, '.session-group')
-    const header = q(host, '.group-header')!
-    await openGroup(host)
-    const sessionTitle = q(host, '.pane-detail .session-title')!
-
-    const fromSession = makeDataTransfer()
-    dispatchDrag(sessionTitle, 'dragstart', fromSession)
-    await tick()
-    expect(groups[0].classList.contains('dragging')).toBe(false)
-    expect(fromSession.setData).not.toHaveBeenCalled()
-    expect(onDragEndSpy).not.toHaveBeenCalled()
-
-    const fromHeader = makeDataTransfer()
-    dispatchDrag(header, 'dragstart', fromHeader)
-    await tick()
-    expect(groups[0].classList.contains('dragging')).toBe(true)
-    expect(fromHeader.effectAllowed).toBe('move')
-    expect(fromHeader.setData).toHaveBeenCalledWith('text/plain', '0')
-
-    dispatchDrag(header, 'dragend', fromHeader)
-    await tick()
-    expect(groups[0].classList.contains('dragging')).toBe(false)
-
-    dispatchDrag(header, 'dragstart', fromHeader)
-    await tick()
-    dispatchDrag(groups[1], 'drop', fromHeader)
-    await tick()
-    expect(onDragEndSpy).toHaveBeenCalledTimes(1)
-    expect(onDragEndSpy).toHaveBeenCalledWith(0, 1, ['CLOUD:临时工作区', 'LOCAL:/tmp/workspace'])
     app.unmount()
   })
 })

@@ -16,8 +16,6 @@ interface SaveWeixinPreferenceRequest {
 }
 
 interface TaskPanelPreferenceRequest {
-  groupOrder?: string[] | null;
-  collapsedGroups?: string[] | null;
   groupAliases?: Record<string, string> | null;
   groupAvatars?: Record<string, string> | null;
   foldedGroups?: string[] | null;
@@ -65,8 +63,6 @@ export function registerUserTaskPanelPreferenceRoutes(app: FastifyInstance, deps
     const userId = requireUserId(request);
     const body = bodyOf<TaskPanelPreferenceRequest>(request);
     const state: TaskPanelPreferenceSaveState = {
-      groupOrder: body.groupOrder ?? [],
-      collapsedGroups: body.collapsedGroups ?? [],
       // 旧客户端不传 groupAliases / groupAvatars / foldedGroups 时保留已有值（service 层区分 undefined 与显式清空）。
       groupAliases: body.groupAliases ?? undefined,
       groupAvatars: body.groupAvatars ?? undefined,
@@ -79,8 +75,6 @@ export function registerUserTaskPanelPreferenceRoutes(app: FastifyInstance, deps
 
 function toTaskPanelVO(state: TaskPanelPreferenceStateWithVersion): TaskPanelPreferenceStateWithVersion {
   return {
-    groupOrder: state.groupOrder,
-    collapsedGroups: state.collapsedGroups,
     groupAliases: state.groupAliases,
     groupAvatars: state.groupAvatars,
     foldedGroups: state.foldedGroups,

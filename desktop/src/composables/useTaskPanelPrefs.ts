@@ -3,15 +3,11 @@ import type { InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
-import { isEmbedGroupKey, SIGNAL_GROUP_KEY } from '../utils/cloud-project'
 import { safeRemoveItem } from '../utils/safe-storage'
 
-const LEGACY_ORDER_KEY = 'task-group-order'
 const LEGACY_ALIASES_KEY = 'task-group-aliases'
 const LEGACY_FOLDED_KEY = 'task-group-folded'
 
-const groupOrder = ref<string[]>([])
-const collapsedGroups = ref<Set<string>>(new Set())
 const groupAliases = ref<Record<string, string>>({})
 const groupAvatars = ref<Record<string, string>>({})
 const foldedGroups = ref<Set<string>>(new Set())
@@ -22,19 +18,6 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let savePromise: Promise<void> | null = null
 /** 首次加载去重：多组件同时调用 loadPrefs 只发一次请求 */
 let loadPromise: Promise<void> | null = null
-
-function readLegacyOrder(): string[] {
-  try {
-    const saved = localStorage.getItem(LEGACY_ORDER_KEY)
-    return saved ? JSON.parse(saved) : []
-  } catch {
-    return []
-  }
-}
-
-function clearLegacyOrder() {
-  safeRemoveItem(LEGACY_ORDER_KEY)
-}
 
 /** 未登录兜底：分组别名写入 localStorage，LOCAL 分组重命名在未登录态也可用。 */
 function readLegacyAliases(): Record<string, string> {
@@ -136,15 +119,12 @@ async function persistPrefs() {
     for (let attempt = 1; ; attempt++) {
       try {
         const { data } = await api.put('/user-preferences/task-panel', {
-          groupOrder: groupOrder.value,
-          collapsedGroups: Array.from(collapsedGroups.value),
           groupAliases: groupAliases.value,
           groupAvatars: groupAvatars.value,
           foldedGroups: Array.from(foldedGroups.value),
           ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
         }, PREFS_REQUEST_CONFIG)
         if (typeof data?.version === 'number') savedVersion = data.version
-        clearLegacyOrder()
         clearLegacyAliases()
         clearLegacyFolded()
         return
@@ -170,23 +150,6 @@ async function persistPrefs() {
   await savePromise
 }
 
-/**
- * 分组顺序合并：以服务端顺序为基线，把本地新增的 key 追加到末尾。
- * 本地没有的 key（手机上新建工作区产生的分组）保留；两边都有的保持服务端相对顺序，
- * 避免用本地旧快照把手机端的拖拽结果覆盖回旧顺序。
- */
-function mergeKeyOrder(serverOrder: string[], localOrder: string[]): string[] {
-  const merged = [...serverOrder]
-  const seen = new Set(merged)
-  for (const key of localOrder) {
-    if (!seen.has(key)) {
-      merged.push(key)
-      seen.add(key)
-    }
-  }
-  return merged
-}
-
 /** 冲突后重取服务端版本，并把本地尚未持久化的改动合并回去（增量重试一次）。 */
 async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
   try {
@@ -194,31 +157,22 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
     if (typeof data?.version === 'number') savedVersion = data.version
     const serverAliases = readStringMap(data?.groupAliases)
     const serverAvatars = readStringMap(data?.groupAvatars)
-    const serverOrder = Array.isArray(data?.groupOrder) ? data.groupOrder : []
-    const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
     const serverFolded = Array.isArray(data?.foldedGroups) ? data.foldedGroups : []
-    // 服务端为基线，本地独有的分组 key 优先保留（重命名/拖拽/折叠/头像的结果），其余以服务端为准。
+    // 服务端为基线，本地独有的分组 key 优先保留（重命名/折叠/头像的结果），其余以服务端为准。
     const mergedAliases: Record<string, string> = { ...serverAliases, ...groupAliases.value }
     const mergedAvatars: Record<string, string> = { ...serverAvatars, ...groupAvatars.value }
-    const mergedOrder = serverOrder.length > 0 ? mergeKeyOrder(serverOrder, groupOrder.value) : groupOrder.value
-    const mergedCollapsed = new Set([...serverCollapsed, ...collapsedGroups.value])
-    // 折叠是用户显式意图，两端并集最不丢数据（与 mergedCollapsed 同策略）。
+    // 折叠是用户显式意图，两端并集最不丢数据。
     const mergedFolded = new Set([...serverFolded, ...foldedGroups.value])
     const { data: updated } = await api.put('/user-preferences/task-panel', {
-      groupOrder: mergedOrder,
-      collapsedGroups: Array.from(mergedCollapsed),
       groupAliases: mergedAliases,
       groupAvatars: mergedAvatars,
       foldedGroups: Array.from(mergedFolded),
       ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
     }, PREFS_REQUEST_CONFIG)
     if (typeof updated?.version === 'number') savedVersion = updated.version
-    groupOrder.value = mergedOrder
-    collapsedGroups.value = mergedCollapsed
     groupAliases.value = mergedAliases
     groupAvatars.value = mergedAvatars
     foldedGroups.value = mergedFolded
-    clearLegacyOrder()
     clearLegacyAliases()
     clearLegacyFolded()
     return true
@@ -232,7 +186,7 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
 }
 
 /**
- * 任务面板 UI 偏好：分组顺序 + 展开收起状态
+ * 任务面板 UI 偏好：分组别名 / 分组头像 / 折叠的工作区集合。
  * 持久化到服务端，支持多端同步
  */
 export function useTaskPanelPrefs() {
@@ -241,7 +195,6 @@ export function useTaskPanelPrefs() {
     if (loaded.value) return
 
     if (!getToken()) {
-      groupOrder.value = readLegacyOrder()
       groupAliases.value = readLegacyAliases()
       foldedGroups.value = new Set(readLegacyFolded())
       loaded.value = true
@@ -253,41 +206,30 @@ export function useTaskPanelPrefs() {
       try {
         const { data } = await api.get('/user-preferences/task-panel')
         if (typeof data?.version === 'number') savedVersion = data.version
-        const serverOrder = Array.isArray(data?.groupOrder) ? data.groupOrder : []
-        const serverCollapsed = Array.isArray(data?.collapsedGroups) ? data.collapsedGroups : []
         const serverAliases = readStringMap(data?.groupAliases)
         const serverAvatars = readStringMap(data?.groupAvatars)
         const serverFolded = Array.isArray(data?.foldedGroups) ? data.foldedGroups : []
 
         if (
-          serverOrder.length > 0
-          || serverCollapsed.length > 0
-          || Object.keys(serverAliases).length > 0
+          Object.keys(serverAliases).length > 0
           || Object.keys(serverAvatars).length > 0
           || serverFolded.length > 0
         ) {
-          groupOrder.value = serverOrder
-          collapsedGroups.value = new Set(serverCollapsed)
           groupAliases.value = serverAliases
           groupAvatars.value = serverAvatars
           foldedGroups.value = new Set(serverFolded)
-          clearLegacyOrder()
           clearLegacyAliases()
           clearLegacyFolded()
         } else {
           groupAvatars.value = {}
-          const legacyOrder = readLegacyOrder()
-          groupOrder.value = legacyOrder
-          collapsedGroups.value = new Set()
           groupAliases.value = readLegacyAliases()
           foldedGroups.value = new Set(readLegacyFolded())
-          // localStorage 已有本地偏好（顺序、别名或折叠集合）时推送到服务端，登录后多端同步
-          if (legacyOrder.length > 0 || Object.keys(groupAliases.value).length > 0 || foldedGroups.value.size > 0) {
+          // localStorage 已有本地偏好（别名或折叠集合）时推送到服务端，登录后多端同步
+          if (Object.keys(groupAliases.value).length > 0 || foldedGroups.value.size > 0) {
             scheduleSave()
           }
         }
       } catch {
-        groupOrder.value = readLegacyOrder()
         groupAliases.value = readLegacyAliases()
         foldedGroups.value = new Set(readLegacyFolded())
       } finally {
@@ -299,15 +241,10 @@ export function useTaskPanelPrefs() {
     await loadPromise
   }
 
-  function saveOrder(order: string[]) {
-    groupOrder.value = order
-    scheduleSave()
-  }
-
   /**
    * 重命名分组（设置别名）。分组 key 是会话归属/排序/折叠的唯一事实源，这里只动别名 map。
-   * 注意：groupOrder / collapsedGroups / groupAliases / foldedGroups 四个 map 均按 key 存取，key 永不重命名；
-   * 若未来支持删除分组记录，需同步清理这四个 map。
+   * 注意：groupAliases / groupAvatars / foldedGroups 均按 key 存取，key 永不重命名；
+   * 若未来支持删除分组记录，需同步清理这三个 map。
    */
   function renameGroup(key: string, name: string) {
     const trimmed = name.trim().slice(0, 50)  // 与后端 GROUP_ALIAS_MAX_LENGTH 一致
@@ -338,30 +275,6 @@ export function useTaskPanelPrefs() {
     scheduleSave()
   }
 
-  function isGroupCollapsed(key: string): boolean {
-    return collapsedGroups.value.has(key)
-  }
-
-  function toggleGroupCollapsed(key: string) {
-    const next = new Set(collapsedGroups.value)
-    if (next.has(key)) {
-      next.delete(key)
-    } else {
-      next.add(key)
-    }
-    collapsedGroups.value = next
-    scheduleSave()
-  }
-
-  /** 深链定位：只展开，已展开时不改偏好。 */
-  function expandGroup(key: string) {
-    if (!collapsedGroups.value.has(key)) return
-    const next = new Set(collapsedGroups.value)
-    next.delete(key)
-    collapsedGroups.value = next
-    scheduleSave()
-  }
-
   function isGroupFolded(key: string): boolean {
     return foldedGroups.value.has(key)
   }
@@ -384,66 +297,16 @@ export function useTaskPanelPrefs() {
     scheduleSave()
   }
 
-  function sortGroups<T extends { key: string }>(groups: T[]): T[] {
-    if (groupOrder.value.length === 0) {
-      return groups
-    }
-
-    const orderMap = new Map(groupOrder.value.map((key, i) => [key, i]))
-    const known: T[] = []
-    const unknown: T[] = []
-
-    for (const g of groups) {
-      if (orderMap.has(g.key)) {
-        known.push(g)
-      } else {
-        unknown.push(g)
-      }
-    }
-
-    known.sort((a, b) => orderMap.get(a.key)! - orderMap.get(b.key)!)
-
-    unknown.sort((a, b) => {
-      if (a.key === 'CLOUD:临时工作区') return -1
-      if (b.key === 'CLOUD:临时工作区') return 1
-      if (isEmbedGroupKey(a.key) !== isEmbedGroupKey(b.key)) return isEmbedGroupKey(a.key) ? -1 : 1
-      if (a.key.startsWith('CLOUD:') && !b.key.startsWith('CLOUD:')) return -1
-      if (!a.key.startsWith('CLOUD:') && b.key.startsWith('CLOUD:')) return 1
-      // 信号哨兵分组排最后：与 TaskIndexPanel.groupedSessions、后端 compareKeys 同规则
-      if (a.key === SIGNAL_GROUP_KEY) return b.key === SIGNAL_GROUP_KEY ? 0 : 1
-      if (b.key === SIGNAL_GROUP_KEY) return -1
-      return a.key.localeCompare(b.key)
-    })
-
-    return [...unknown, ...known]
-  }
-
-  function onDragEnd(fromIndex: number, toIndex: number, currentKeys: string[]) {
-    const newOrder = [...currentKeys]
-    const [moved] = newOrder.splice(fromIndex, 1)
-    // 指示线画在目标分组上边缘，语义是「插到它前面」；向下拖时先删除会使目标前移一位，需 -1 校正。
-    newOrder.splice(fromIndex < toIndex ? toIndex - 1 : toIndex, 0, moved)
-    saveOrder(newOrder)
-  }
-
   return {
-    groupOrder,
-    collapsedGroups,
     groupAliases,
     groupAvatars,
     foldedGroups,
     loaded,
     loading,
     loadPrefs,
-    saveOrder,
-    isGroupCollapsed,
-    toggleGroupCollapsed,
-    expandGroup,
     isGroupFolded,
     foldGroup,
     unfoldGroup,
-    sortGroups,
-    onDragEnd,
     renameGroup,
     resetGroupAlias,
     setGroupAvatar,

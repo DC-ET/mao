@@ -829,21 +829,10 @@ test.describe('Task Group Rename', () => {
   // afterEach 挂在 describe 内：只清理本组用例的写操作，不影响其他 33 条用例
   test.afterEach(async ({ page }) => { await clearGroupAliases(page) })
 
-  /** '/' 会自动恢复最近会话并推开其分组二级页（resolveInitialRoute）：操作第一层分组行前先返回 */
-  async function backToGroupList(page: Page) {
-    const backPill = page.locator('.pane-header--detail .back-pill-btn')
-    try {
-      await backPill.waitFor({ state: 'visible', timeout: 15_000 })
-    } catch {
-      // 未自动推开二级页（索引为空 / 恢复失败）则无需处理
-    }
-    if (await backPill.isVisible().catch(() => false)) await backPill.click()
-  }
-
   test('should rename group via context menu and persist after reload', async ({ page }) => {
     await loginDesktop(page)
-    await page.goto('/')
-    await backToGroupList(page)
+    // 显式新建任务路由：不走 '/' 的自动恢复 + reveal，二级页不会推入，分组行稳定可点
+    await page.goto('/?newTask=1')
 
     const groupHeader = page.locator('.session-group .group-header').filter({ hasText: 'demo-project' }).first()
     await expect(groupHeader).toBeVisible({ timeout: 10_000 })
@@ -884,10 +873,9 @@ test.describe('Task Group Rename', () => {
       })
     , { timeout: 10_000 }).toEqual(expect.objectContaining({ 'LOCAL:/home/mao-e2e/demo-project': '演示项目' }))
 
-    // 刷新后别名仍生效
+    // 刷新后别名仍生效（reload 保留 ?newTask=1 查询，不走自动恢复）
     await page.reload()
     await page.waitForSelector('.task-index-panel', { timeout: 15_000 })
-    await backToGroupList(page)
     await expect(page.locator('.session-group .group-header').filter({ hasText: '演示项目' }).first())
       .toBeVisible({ timeout: 10_000 })
 
@@ -904,8 +892,7 @@ test.describe('Task Group Rename', () => {
 
   test('should offer rename for system bucket groups (方案 A)', async ({ page }) => {
     await loginDesktop(page)
-    await page.goto('/')
-    await backToGroupList(page)
+    await page.goto('/?newTask=1')
 
     // 种子里无 workspace 的 LOCAL 会话落入「未设置」分组；方案 A 下系统桶也可改名
     const unassignedHeader = page.locator('.session-group .group-header').filter({ hasText: '未设置' }).first()
@@ -1470,5 +1457,88 @@ test.describe('Usage Drawer - 统计周期', () => {
     }
     await todayCell.first().click()
     await nextRequest
+  })
+})
+
+test.describe('Android Back Gesture (Capacitor BackNav)', () => {
+  /** 真实登录（连隔离后端 :9180），与 Task Group Rename 组的 loginDesktop 同款（该辅助作用域在其 describe 内）。 */
+  async function loginDesktop(page: Page) {
+    await page.goto('/login')
+    await page.waitForSelector('.login-card', { timeout: 15_000 })
+    await page.fill('input[placeholder="用户名"]', 'admin')
+    await page.fill('input[placeholder="密码"]', 'admin123')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.waitForSelector('.task-layout, .task-index-panel', { timeout: 15_000 })
+  }
+
+  /**
+   * 注入安卓壳伪 Capacitor：isAndroidCapacitor() 判定为安卓，BackNav 插件把返回回调
+   * 挂到 __androidBackInvoke（模拟原生 backButton 事件）、抽屉旗子调用记录到 __androidDrawerCalls。
+   */
+  async function stubAndroidBackNav(page: Page) {
+    await page.addInitScript(() => {
+      const w = window as any
+      const drawerCalls: boolean[] = []
+      w.__androidDrawerCalls = drawerCalls
+      w.__androidBackInvoke = null
+      let backHandler: (() => void) | null = null
+      w.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          BackNav: {
+            addListener: (_event: string, cb: () => void) => {
+              backHandler = cb
+              w.__androidBackInvoke = () => backHandler?.()
+              return Promise.resolve({ remove: () => Promise.resolve(undefined) })
+            },
+            setDrawerOpen: (data: { open: boolean }) => {
+              drawerCalls.push(data.open)
+              return Promise.resolve()
+            },
+          },
+        },
+      }
+    })
+  }
+
+  test('返回手势逐层回退面板：分组详情 → 工作区列表 → 收抽屉', async ({ page }) => {
+    await page.setViewportSize({ width: 480, height: 900 })
+    await stubAndroidBackNav(page)
+    await loginDesktop(page)
+    // 显式新建任务路由：不走 '/' 的自动恢复 + reveal，分组行稳定可点
+    await page.goto('/?newTask=1')
+    // 安卓壳挂载后注册 backButton 监听
+    await page.waitForFunction(() => (window as any).__androidBackInvoke != null, undefined, { timeout: 15_000 })
+
+    // 移动断点下抽屉默认收起；经 TopNav「左侧面板」展开
+    const panel = page.locator('.task-index-panel')
+    await expect(panel).toHaveClass(/collapsed/)
+    await page.locator('[aria-label="左侧面板"]').click()
+    await expect(panel).not.toHaveClass(/collapsed/)
+
+    // 进入分组详情（L2 会话列表）：面板根出现 is-detail
+    const groupHeader = page.locator('.session-group .group-header').filter({ hasText: 'demo-project' }).first()
+    await expect(groupHeader).toBeVisible({ timeout: 10_000 })
+    await groupHeader.scrollIntoViewIfNeeded()
+    await groupHeader.click()
+    await expect(panel).toHaveClass(/is-detail/)
+
+    // 返回手势 1：L2 → 工作区列表（L1），抽屉保持展开
+    await page.evaluate(() => (window as any).__androidBackInvoke())
+    await expect(panel).not.toHaveClass(/is-detail/)
+    await expect(panel).not.toHaveClass(/collapsed/)
+
+    // 返回手势 2：已停在工作区列表 → 收起抽屉
+    await page.evaluate(() => (window as any).__androidBackInvoke())
+    await expect(panel).toHaveClass(/collapsed/)
+
+    // 抽屉旗子随开合同步给原生：出现过 true，且最终回到 false
+    await expect.poll(() => page.evaluate(() => (window as any).__androidDrawerCalls as boolean[]))
+      .toStrictEqual(expect.arrayContaining([true]))
+    expect(await page.evaluate(() => {
+      const calls = (window as any).__androidDrawerCalls as boolean[]
+      return calls[calls.length - 1]
+    })).toBe(false)
   })
 })

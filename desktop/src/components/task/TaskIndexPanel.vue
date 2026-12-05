@@ -93,8 +93,6 @@
                 :loading="loading"
                 :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
                 :fold-entry="listMode === 'folded' ? null : standardVisible.foldEntry"
-                :drag-over-index="dragOverIndex"
-                :drag-index="dragIndex"
                 :renaming-group-key="renamingGroupKey"
                 v-model:renaming-value="renamingValue"
                 :active-session-id="activeSessionId"
@@ -107,7 +105,6 @@
                 :group-alias-tooltip="groupAliasTooltip"
                 :group-avatar-url="groupAvatarUrl"
                 :status-of="statusOf"
-                v-bind="listMode === 'folded' ? foldedNoopDragBindings : groupDragBindings"
                 @open-fold="enterFolded"
               />
             </template>
@@ -411,6 +408,7 @@ import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { uploadImages } from '../../utils/imageUpload'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
+import { isAndroidCapacitor } from '../../utils/capacitor'
 
 const props = defineProps<{
   collapsed: boolean
@@ -429,7 +427,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
-const { onDragEnd, loadPrefs, isGroupCollapsed, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
+const { loadPrefs, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
 const FOCUS_DEFAULT_VISIBLE = 20
@@ -1058,28 +1056,41 @@ function onGlobalClick(e: MouseEvent) {
   closeContextMenu()
   closeGroupContextMenu()
 }
-function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
-  // 选择模式下 Esc 优先退出多选（输入行的 Esc 已在输入处理器内处理并 return）
+/**
+ * 面板内逐层回退（Esc / 安卓返回手势共用）：多选 → 右键菜单 → 行内编辑 → 分组详情 → 折叠区 → 聚焦。
+ * 消费一层返回 true；已停在工作区列表返回 false（安卓返回手势据此收起抽屉）。
+ */
+function stepBackWithinPanel(): boolean {
+  // 选择模式下优先退出多选（输入行的 Esc 已在输入处理器内处理并 return）
   if (selecting.value) {
     exitSelectMode()
-    return
+    return true
   }
   if (contextMenu.visible || groupContextMenu.visible) {
     closeContextMenu()
     closeGroupContextMenu()
-    return
+    return true
   }
-  if (editingSessionId.value || renamingGroupKey.value) return
+  // 行内编辑态：Esc 不做面板动作，返回手势同样吞掉，等编辑自己收尾
+  if (editingSessionId.value || renamingGroupKey.value) return true
   if (isDetail.value) {
     leaveGroup()
-    return
+    return true
   }
   if (props.listMode === 'folded') {
     leaveFolded()
-    return
+    return true
   }
-  if (props.listMode === 'focus') exitFocus()
+  if (props.listMode === 'focus') {
+    exitFocus()
+    return true
+  }
+  return false
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  stepBackWithinPanel()
 }
 /**
  * 任务栏滚动或窗口尺寸变化时关闭右键菜单：菜单是 fixed 定位，残留在旧位置会误点中无关会话。
@@ -1104,10 +1115,6 @@ onUnmounted(() => {
   window.removeEventListener('resize', onGlobalScroll)
 })
 
-// Drag state
-const dragIndex = ref<number | null>(null)
-const dragOverIndex = ref<number | null>(null)
-
 // Panel resize
 const panelEl = ref<HTMLElement | null>(null)
 const panelWidth = ref<number | null>(null)
@@ -1129,7 +1136,85 @@ function updateEffectivePanelWidth() {
   }
 }
 
-const { isMobileViewport, closeLeftOnMobile } = usePanelLayout()
+const { leftCollapsed, isMobileViewport, closeLeftOnMobile } = usePanelLayout()
+
+// --- 安卓返回手势接管（BackNavPlugin，仅安卓壳生效；Web / Electron 全链路 no-op）---
+// 原生只在「移动断点下抽屉展开」时把系统返回转成 backButton 事件（见 BackNavPlugin.java），
+// 这里逐层回退面板内状态（与 Esc 链共用 stepBackWithinPanel），到工作区列表底层则收起抽屉。
+type BackNavPluginLike = {
+  addListener?: (eventName: string, cb: () => void) => Promise<{ remove: () => Promise<void> } | undefined>
+  setDrawerOpen?: (data: { open: boolean }) => Promise<void>
+}
+let backNavListener: { remove: () => Promise<void> } | null = null
+/** 抽屉旗子等监听就绪后再置位，避免事件先于监听到达 */
+let backNavListenerReady = false
+
+function getBackNavPlugin(): BackNavPluginLike | null {
+  if (!isAndroidCapacitor()) return null
+  // @ts-ignore Capacitor 7 运行时注入
+  return (window as any).Capacitor?.Plugins?.BackNav ?? null
+}
+
+function onAndroidBackButton() {
+  // 旗子兜底：原生只应在抽屉展开时发事件，这里防状态漂移
+  if (!isMobileViewport.value || leftCollapsed.value) return
+  try {
+    if (stepBackWithinPanel()) return
+    // 已停在工作区列表（面板底层）：收起抽屉把屏幕还给对话区
+    leftCollapsed.value = true
+  } catch {
+    // 面板状态异常也不能卡死返回键，退回抽屉收起态
+    leftCollapsed.value = true
+  }
+}
+
+/** 把抽屉展开状态同步给原生（原生据此决定系统返回是否交给 JS）；旧 APK 无此插件时静默忽略 */
+function syncAndroidDrawerFlag() {
+  if (!backNavListenerReady) return
+  const plugin = getBackNavPlugin()
+  if (!plugin?.setDrawerOpen) return
+  try {
+    void plugin.setDrawerOpen({ open: isMobileViewport.value && !leftCollapsed.value }).catch(() => {})
+  } catch {
+    // 插件不可用时忽略
+  }
+}
+
+watch([isMobileViewport, leftCollapsed], syncAndroidDrawerFlag)
+
+onMounted(() => {
+  const plugin = getBackNavPlugin()
+  if (!plugin?.addListener) return
+  try {
+    void plugin.addListener('backButton', onAndroidBackButton)
+      .then((handle) => {
+        backNavListener = handle ?? null
+        backNavListenerReady = true
+        syncAndroidDrawerFlag()
+      })
+      .catch(() => {})
+  } catch {
+    // 插件不可用时忽略，返回走原生默认行为
+  }
+})
+
+onUnmounted(() => {
+  backNavListenerReady = false
+  const listener = backNavListener
+  backNavListener = null
+  try {
+    void listener?.remove().catch(() => {})
+  } catch {
+    // 监听可能已被移除
+  }
+  const plugin = getBackNavPlugin()
+  if (!plugin?.setDrawerOpen) return
+  try {
+    void plugin.setDrawerOpen({ open: false }).catch(() => {})
+  } catch {
+    // 插件不可用时忽略
+  }
+})
 
 const panelStyle = computed(() => {
   // 移动端是固定宽度的抽屉，桌面端拖出来的宽度不带过去
@@ -1260,7 +1345,6 @@ async function revealActiveSession(id: string | null) {
     const plan = planGroupReveal(
       id,
       groupedSessions.value.map((g) => ({ key: g.key, sessionIds: g.sessions.map((s) => String(s.id)) })),
-      isGroupCollapsed,
       (key) => groupedSessions.value.find((group) => group.key === key)?.sessions.length ?? 0,
     )
     if (!plan) {
@@ -1831,56 +1915,6 @@ function hasPendingQuestion(sessionId: string): boolean {
     t => (sessionStore.sessionPendingQuestions?.get(String(t.id))?.length ?? 0) > 0
       || (t.pendingQuestionCount ?? 0) > 0
   )
-}
-
-// Drag handlers
-function onGroupDragStart(e: DragEvent, index: number) {
-  dragIndex.value = index
-  e.dataTransfer!.effectAllowed = 'move'
-  e.dataTransfer!.setData('text/plain', String(index))
-}
-
-function onGroupDragOver(e: DragEvent, index: number) {
-  e.preventDefault()
-  e.dataTransfer!.dropEffect = 'move'
-  dragOverIndex.value = index
-}
-
-function onGroupDragLeave() {
-  dragOverIndex.value = null
-}
-
-function onGroupDrop(e: DragEvent, toIndex: number) {
-  e.preventDefault()
-  const fromIndex = dragIndex.value
-  if (fromIndex !== null && fromIndex !== toIndex) {
-    const keys = groupedSessions.value.map(g => g.key)
-    onDragEnd(fromIndex, toIndex, keys)
-  }
-  dragIndex.value = null
-  dragOverIndex.value = null
-}
-
-function onGroupDragEnd() {
-  dragIndex.value = null
-  dragOverIndex.value = null
-}
-
-/** 折叠页第一层不支持拖拽：拖到折叠区入口 / 组行都不落（no-op handlers）。 */
-const foldedNoopDragBindings = {
-  onGroupDragStart: () => {},
-  onGroupDragOver: () => {},
-  onGroupDragLeave: () => {},
-  onGroupDrop: () => {},
-  onGroupDragEnd: () => {},
-}
-
-const groupDragBindings = {
-  onGroupDragStart,
-  onGroupDragOver,
-  onGroupDragLeave,
-  onGroupDrop,
-  onGroupDragEnd,
 }
 </script>
 
