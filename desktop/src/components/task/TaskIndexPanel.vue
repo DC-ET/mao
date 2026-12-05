@@ -1383,7 +1383,7 @@ const groupedSessions = computed(() => {
   const result = entries.map(([key, sessions]) => ({
     key,
     label: resolveGroupLabel(key, groupAliases.value, sessions[0]),
-    // 任务树活跃（自身 / 边路在跑、待审批、待回答）优先 → updatedAt DESC → id DESC
+    // 任务树活跃（自身 / 边路在跑、待审批、待回答）优先 → 树活跃时间 DESC（与展示同源）→ id DESC
     sessions: sortSessionsInGroup(sessions, treeActiveIds)
   }))
 

@@ -33,6 +33,20 @@ describe('sortSessionsInGroup', () => {
     expect(ids(sortSessionsInGroup(input, new Set()))).toEqual(['2', '3', '1'])
   })
 
+  it('排序与展示同源：updatedAt 新但树活跃时间旧（last_activity_at 冻结）不浮顶', () => {
+    // 线上乱序场景：last_activity_at 冻结在 T0（显示旧日期），updated_at 被已读
+    // 清理等非执行写入刷新到 T2；按 updatedAt 排序会顶着旧显示日期排最前
+    const staleDisplay = s('1', T2, { treeLastActivityAt: T0 })
+    const plain = s('2', T1)
+    expect(ids(sortSessionsInGroup([staleDisplay, plain], new Set()))).toEqual(['2', '1'])
+  })
+
+  it('树活跃时间（含边路任务）新于 updatedAt 时按其排序，与行内展示一致', () => {
+    const sideActive = s('1', T0, { treeLastActivityAt: T2 })
+    const plain = s('2', T1)
+    expect(ids(sortSessionsInGroup([sideActive, plain], new Set()))).toEqual(['1', '2'])
+  })
+
   it('同档内按 updatedAt DESC', () => {
     const input = [s('1', T0), s('2', T2), s('3', T1)]
     const out = sortSessionsInGroup(input, new Set(['1', '2', '3']))
