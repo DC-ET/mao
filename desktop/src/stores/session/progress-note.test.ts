@@ -61,6 +61,14 @@ describe('progress note store', () => {
     expect(store.getLiveProgressNote('11')?.id).toBe('2')
   })
 
+  it('实时气泡保留全部未认领播报，新播报不挤掉上一条', () => {
+    const store = makeStore()
+    const bubble = store.ensureStreamingAssistantMessage('11')
+    store.upsertProgressNote('11', NOTE_A)
+    store.upsertProgressNote('11', NOTE_B)
+    expect(store.getLiveProgressNotes('11', bubble.id).map(n => n.id)).toEqual(['1', '2'])
+  })
+
   it('锚点消息已加载（执行中刷新）时实时节点让位，返回更早的未认领条目', () => {
     const store = makeStore()
     store.ensureStreamingAssistantMessage('11')

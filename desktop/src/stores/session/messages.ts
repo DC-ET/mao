@@ -337,6 +337,22 @@ export function createMessageRuntimeModule(ctx: {
     pickLiveProgressNote(getActiveSessionId() ?? '')
   )
 
+  /**
+   * 当前仍由实时气泡接管、未被历史通道认领的全部播报（按 id 升序）。
+   * 只取最新一条会让上一条播报在“下一条播报 / 同轮正文”出现时当场消失，
+   * 历史刷新前用户会看到一段空窗；实时阶段应把所有未认领条目都留在触发轮位置。
+   */
+  function pickLiveProgressNotes(sessionId: string): ProgressNote[] {
+    const notes = sessionProgressNotes.value.get(sessionId)
+    const liveKeys = sessionLiveProgressNoteKeys.value.get(sessionId)
+    if (notes == null || liveKeys == null || liveKeys.size === 0) return []
+    const hosts = sessionProgressNoteHostIds.value.get(sessionId)
+    return [...notes.values()]
+      .filter(note => liveKeys.has(progressNoteKey(note)) && hosts?.has(progressNoteKey(note)) === true)
+      .filter(note => !isProgressNoteClaimedByHistory(sessionId, note))
+      .sort((a, b) => Number(a.id) - Number(b.id))
+  }
+
   const activeCompacting = computed(() =>
     sessionCompacting.value.get(getActiveSessionId() ?? '') ?? false
   )
@@ -1294,6 +1310,15 @@ export function createMessageRuntimeModule(ctx: {
     return hostId != null && hostId === String(messageId) ? note : null
   }
 
+  /** 指定气泡上要渲染的全部实时播报；传入 messageId 时只返回固定挂在该气泡上的条目。 */
+  function getLiveProgressNotes(sessionId: string, messageId?: string): ProgressNote[] {
+    const sid = String(sessionId)
+    const notes = pickLiveProgressNotes(sid)
+    if (messageId == null) return notes
+    const hosts = sessionProgressNoteHostIds.value.get(sid)
+    return notes.filter(note => hosts?.get(progressNoteKey(note)) === String(messageId))
+  }
+
   /** 该会话是否有「还没被 REST 历史接管」的实时播报（决定实时节点能否越过 message_end 驻留）。 */
   function isProgressNoteLive(sessionId: string): boolean {
     return sessionProgressNoteLive.value.get(String(sessionId)) === true
@@ -1717,6 +1742,7 @@ export function createMessageRuntimeModule(ctx: {
     upsertProgressNote,
     setProgressNotes,
     getLiveProgressNote,
+    getLiveProgressNotes,
     getLiveProgressNoteHostId,
     isProgressNoteLive,
     getProgressNotes: (sessionId: string) =>

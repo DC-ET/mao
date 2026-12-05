@@ -14,8 +14,8 @@ const streamWs = read('../../composables/useStreamWS.ts')
 describe('执行进展播报渲染接线', () => {
   it('实时播报作为合成 segment 插入时间线，不再固定渲染在气泡底部', () => {
     expect(bubble).toContain("v-else-if=\"seg.type === 'progress-note'\"")
-    expect(bubble).toContain('insertProgressNoteAtRound(result, note)')
-    expect(bubble).toContain('getLiveProgressNote(props.sessionId, props.message.id)')
+    expect(bubble).toContain('insertProgressNoteAtRound(rendered, note)')
+    expect(bubble).toContain('getLiveProgressNotes(props.sessionId, props.message.id)')
     expect(bubble).not.toContain('hasTextAtOrAfterRound')
     expect(bubble).not.toContain('v-if="liveProgressNote"')
   })
@@ -30,8 +30,8 @@ describe('执行进展播报渲染接线', () => {
   })
 
   it('实时渲染显式要求 WS origin 驻留标记与固定宿主，不能用执行态或末条消息兜底', () => {
-    expect(bubble).toContain('if (!sessionStore.isProgressNoteLive(props.sessionId)) return null')
-    expect(bubble).toContain('getLiveProgressNote(props.sessionId, props.message.id)')
+    expect(bubble).toContain('if (!sessionStore.isProgressNoteLive(props.sessionId)) return []')
+    expect(bubble).toContain('getLiveProgressNotes(props.sessionId, props.message.id)')
     expect(bubble).not.toContain('getLiveProgressNoteHostId')
     expect(bubble).not.toContain('|| props.isLast')
     expect(bubble).not.toContain('!isAssistantRunning.value && !sessionStore.isProgressNoteLive')

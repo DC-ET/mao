@@ -523,20 +523,20 @@ const sessionThinkingActive = computed(() =>
 )
 
 /**
- * 实时播报节点（2026-11-30 §3.5.2）：当前会话 id 最大且未被历史通道认领的一条。
- * 不因同轮已出现正文而隐藏：隐藏后历史锚点尚未加载时没有任何节点接管，播报会
- * 当场闪没、直到刷新才由 REST 历史补回。insertProgressNoteAtRound 会把它排到
- * 同轮正文/工具之后，最终回复不会被打断。
+ * 实时播报节点（2026-11-30 §3.5.2）：当前气泡上所有未被历史通道认领的实时播报。
+ * 不因同轮已出现正文而隐藏，也不只取最新一条：隐藏/替换后历史锚点尚未加载时没有
+ * 任何节点接管，上一条播报会当场闪没，直到刷新才由 REST 历史补回。
+ * insertProgressNoteAtRound 会按轮次把它们排回各自触发轮，正文不会被打断。
  * anchorMsgId 已加载时 store 侧就已过滤（执行中刷新后由历史节点接管）。
  * 挂载门槛：必须是 WS origin、尚未被 REST 历史接管、且固定绑定当前消息气泡的实时播报。
  * 不能仅凭「正在执行」或「最后一条消息」放行，否则旧播报会被新执行气泡接管并垫底。
  */
-const liveProgressNote = computed(() => {
-  if (role.value !== 'assistant') return null
+const liveProgressNotes = computed<ProgressNote[]>(() => {
+  if (role.value !== 'assistant') return []
   // 无 sessionId 时不回落全局：那可能拿到别的会话（边路 / 子代理面板）的播报
-  if (!props.sessionId) return null
-  if (!sessionStore.isProgressNoteLive(props.sessionId)) return null
-  return sessionStore.getLiveProgressNote(props.sessionId, props.message.id)
+  if (!props.sessionId) return []
+  if (!sessionStore.isProgressNoteLive(props.sessionId)) return []
+  return sessionStore.getLiveProgressNotes(props.sessionId, props.message.id)
 })
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
@@ -746,8 +746,12 @@ const renderSegments = computed((): RenderSegment[] => {
   }
 
   flushToolBuffer()
-  const note = liveProgressNote.value
-  return note ? insertProgressNoteAtRound(result, note) : result
+  // 每条实时播报都按轮次插回触发轮；升序插入不会互相挤掉，上一条不再被新播报替换
+  let rendered: RenderSegment[] = result
+  for (const note of liveProgressNotes.value) {
+    rendered = insertProgressNoteAtRound(rendered, note)
+  }
+  return rendered
 })
 
 const lastThinkingIdx = computed(() => {
