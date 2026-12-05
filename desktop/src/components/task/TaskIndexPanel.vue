@@ -1136,18 +1136,20 @@ function updateEffectivePanelWidth() {
   }
 }
 
-const { leftCollapsed, isMobileViewport, closeLeftOnMobile } = usePanelLayout()
+const { leftCollapsed, rightCollapsed, isMobileViewport, closeLeftOnMobile } = usePanelLayout()
 
 // --- 安卓返回手势接管（BackNavPlugin，仅安卓壳生效；Web / Electron 全链路 no-op）---
-// 原生只在「移动断点下抽屉展开」时把系统返回转成 backButton 事件（见 BackNavPlugin.java），
-// 这里逐层回退面板内状态（与 Esc 链共用 stepBackWithinPanel），到工作区列表底层则收起抽屉。
+// 面板挂载于会话页期间置位启用：原生把系统返回转成 backButton 事件交给前端决策——
+// 抽屉展开 → 面板内逐层回退（与 Esc 链共用 stepBackWithinPanel），到工作区列表底层则收起抽屉；
+// 抽屉收起 → 不动浏览器历史（对话不切换），经 minimize() 退到后台保活当前会话。
+// 非会话页（设置页等）面板未挂载、未置位，原生走默认返回（历史回退 / 退后台）。
 type BackNavPluginLike = {
   addListener?: (eventName: string, cb: () => void) => Promise<{ remove: () => Promise<void> } | undefined>
-  setDrawerOpen?: (data: { open: boolean }) => Promise<void>
+  setEnabled?: (data: { enabled: boolean }) => Promise<void>
+  minimize?: (data?: Record<string, never>) => Promise<void>
+  defaultBack?: (data?: Record<string, never>) => Promise<void>
 }
 let backNavListener: { remove: () => Promise<void> } | null = null
-/** 抽屉旗子等监听就绪后再置位，避免事件先于监听到达 */
-let backNavListenerReady = false
 
 function getBackNavPlugin(): BackNavPluginLike | null {
   if (!isAndroidCapacitor()) return null
@@ -1156,41 +1158,47 @@ function getBackNavPlugin(): BackNavPluginLike | null {
 }
 
 function onAndroidBackButton() {
-  // 旗子兜底：原生只应在抽屉展开时发事件，这里防状态漂移
-  if (!isMobileViewport.value || leftCollapsed.value) return
-  try {
-    if (stepBackWithinPanel()) return
-    // 已停在工作区列表（面板底层）：收起抽屉把屏幕还给对话区
-    leftCollapsed.value = true
-  } catch {
-    // 面板状态异常也不能卡死返回键，退回抽屉收起态
-    leftCollapsed.value = true
-  }
-}
-
-/** 把抽屉展开状态同步给原生（原生据此决定系统返回是否交给 JS）；旧 APK 无此插件时静默忽略 */
-function syncAndroidDrawerFlag() {
-  if (!backNavListenerReady) return
   const plugin = getBackNavPlugin()
-  if (!plugin?.setDrawerOpen) return
+  // 兜底：接管回调异常也不能卡死返回键，落回原生默认返回
+  const fallbackToNative = () => {
+    if (!plugin?.defaultBack) return
+    try {
+      void plugin.defaultBack().catch(() => {})
+    } catch {
+      // 插件不可用时忽略
+    }
+  }
   try {
-    void plugin.setDrawerOpen({ open: isMobileViewport.value && !leftCollapsed.value }).catch(() => {})
+    // 抽屉展开：面板内逐层回退，已在工作区列表（面板底层）则收起抽屉——对话页不动
+    if (isMobileViewport.value && !leftCollapsed.value) {
+      if (!stepBackWithinPanel()) leftCollapsed.value = true
+      return
+    }
+    // 移动断点下右侧抽屉同为覆盖层，返回先收起
+    if (isMobileViewport.value && !rightCollapsed.value) {
+      rightCollapsed.value = true
+      return
+    }
+    // 停在会话页（抽屉已收起）：不动浏览器历史，退到后台保活当前会话
+    if (plugin?.minimize) {
+      void plugin.minimize().catch(() => {})
+      return
+    }
+    fallbackToNative()
   } catch {
-    // 插件不可用时忽略
+    fallbackToNative()
   }
 }
-
-watch([isMobileViewport, leftCollapsed], syncAndroidDrawerFlag)
 
 onMounted(() => {
   const plugin = getBackNavPlugin()
-  if (!plugin?.addListener) return
+  if (!plugin?.addListener || !plugin?.setEnabled) return
   try {
     void plugin.addListener('backButton', onAndroidBackButton)
       .then((handle) => {
         backNavListener = handle ?? null
-        backNavListenerReady = true
-        syncAndroidDrawerFlag()
+        // 监听就绪后置位启用，避免事件先于监听到达
+        void plugin.setEnabled?.({ enabled: true }).catch(() => {})
       })
       .catch(() => {})
   } catch {
@@ -1199,7 +1207,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  backNavListenerReady = false
   const listener = backNavListener
   backNavListener = null
   try {
@@ -1208,9 +1215,9 @@ onUnmounted(() => {
     // 监听可能已被移除
   }
   const plugin = getBackNavPlugin()
-  if (!plugin?.setDrawerOpen) return
+  if (!plugin?.setEnabled) return
   try {
-    void plugin.setDrawerOpen({ open: false }).catch(() => {})
+    void plugin.setEnabled({ enabled: false }).catch(() => {})
   } catch {
     // 插件不可用时忽略
   }

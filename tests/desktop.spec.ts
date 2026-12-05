@@ -1473,13 +1473,18 @@ test.describe('Android Back Gesture (Capacitor BackNav)', () => {
 
   /**
    * 注入安卓壳伪 Capacitor：isAndroidCapacitor() 判定为安卓，BackNav 插件把返回回调
-   * 挂到 __androidBackInvoke（模拟原生 backButton 事件）、抽屉旗子调用记录到 __androidDrawerCalls。
+   * 挂到 __androidBackInvoke（模拟原生 backButton 事件）；启用 / 退后台 / 原生默认返回
+   * 的调用分别记录到 __androidEnabled / __androidMinimize / __androidDefaultBack。
    */
   async function stubAndroidBackNav(page: Page) {
     await page.addInitScript(() => {
       const w = window as any
-      const drawerCalls: boolean[] = []
-      w.__androidDrawerCalls = drawerCalls
+      const enabledCalls: boolean[] = []
+      const minimizeCalls: number[] = []
+      const defaultBackCalls: number[] = []
+      w.__androidEnabled = enabledCalls
+      w.__androidMinimize = minimizeCalls
+      w.__androidDefaultBack = defaultBackCalls
       w.__androidBackInvoke = null
       let backHandler: (() => void) | null = null
       w.Capacitor = {
@@ -1492,8 +1497,16 @@ test.describe('Android Back Gesture (Capacitor BackNav)', () => {
               w.__androidBackInvoke = () => backHandler?.()
               return Promise.resolve({ remove: () => Promise.resolve(undefined) })
             },
-            setDrawerOpen: (data: { open: boolean }) => {
-              drawerCalls.push(data.open)
+            setEnabled: (data: { enabled: boolean }) => {
+              enabledCalls.push(data.enabled)
+              return Promise.resolve()
+            },
+            minimize: () => {
+              minimizeCalls.push(1)
+              return Promise.resolve()
+            },
+            defaultBack: () => {
+              defaultBackCalls.push(1)
               return Promise.resolve()
             },
           },
@@ -1540,12 +1553,14 @@ test.describe('Android Back Gesture (Capacitor BackNav)', () => {
     await page.evaluate(() => (window as any).__androidBackInvoke())
     await expect(panel).toHaveClass(/collapsed/)
 
-    // 抽屉旗子随开合同步给原生：出现过 true，且最终回到 false
-    await expect.poll(() => page.evaluate(() => (window as any).__androidDrawerCalls as boolean[]))
-      .toStrictEqual(expect.arrayContaining([true]))
-    expect(await page.evaluate(() => {
-      const calls = (window as any).__androidDrawerCalls as boolean[]
-      return calls[calls.length - 1]
-    })).toBe(false)
+    // 抽屉收起、停在会话页：返回手势退到后台（minimize），不动浏览器历史、URL 不变
+    const urlBefore = page.url()
+    await page.evaluate(() => (window as any).__androidBackInvoke())
+    await expect.poll(() => page.evaluate(() => (window as any).__androidMinimize as number[])).toHaveLength(1)
+    expect(page.url()).toBe(urlBefore)
+    expect(await page.evaluate(() => (window as any).__androidDefaultBack as number[])).toHaveLength(0)
+
+    // 启用旗子在监听就绪后置位
+    expect(await page.evaluate(() => (window as any).__androidEnabled as boolean[])).toContain(true)
   })
 })

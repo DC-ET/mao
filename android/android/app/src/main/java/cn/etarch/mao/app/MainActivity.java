@@ -211,14 +211,15 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * 返回手势 / 返回键：
-     * - 左侧任务抽屉展开（前端经 BackNav.setDrawerOpen 置位）→ 发 backButton 事件，
-     *   由前端在任务面板内逐层回退（分组详情 → 工作区列表 → 收抽屉，与面板 Esc 链一致）；
+     * - 会话页面板挂载期间（前端经 BackNav.setEnabled 置位）→ 发 backButton 事件，由前端决策：
+     *   抽屉展开时逐层回退面板（与 Esc 链一致）、停在会话页则退到后台（对话不切换）；
      * - WebView 有历史（Vue Router pushState 也会进入历史）→ goBack，触发 popstate 由路由回退；
      * - 已到根页面 → 退到后台而不是结束 Activity（singleTask 保活，重开无需重新冷启动）。
      * 2026-12-01 反馈：此前没有注册任何返回处理，系统返回走 Activity 默认行为：直接结束/退后台，
      * 用户感知为「返回即退出 App」，且坏 URL 页面无法靠返回离开。
      * 2026-12-05 反馈：抽屉展开时返回却退出 App——改由 Web 接管面板内回退；旧版 Web 未置位时
-     * 自然落回下方原生行为，前端与 APK 可分开发版。
+     * 自然落回下方原生行为，前端与 APK 可分开发版。同日二轮反馈：抽屉收起时返回切到上一个路由
+     * 会「跳对话」——接管范围扩大到整个会话页，前端经 minimize() 退后台保活当前会话。
      */
     private void configureBackNavigation() {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -227,7 +228,7 @@ public class MainActivity extends BridgeActivity {
                 if (bridge != null) {
                     PluginHandle handle = bridge.getPlugin("BackNav");
                     BackNavPlugin backNav = handle != null ? (BackNavPlugin) handle.getInstance() : null;
-                    if (backNav != null && backNav.isDrawerOpen()) {
+                    if (backNav != null && backNav.isWebEnabled()) {
                         backNav.fireBackButton();
                         return;
                     }
@@ -245,6 +246,14 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         moveTaskToBack(true);
+    }
+
+    /** 页面整页重载前收回 BackNav 的 Web 接管权；新页面挂载后前端会重新置位。 */
+    private void resetBackNavWebControl() {
+        if (bridge == null) return;
+        PluginHandle handle = bridge.getPlugin("BackNav");
+        BackNavPlugin backNav = handle != null ? (BackNavPlugin) handle.getInstance() : null;
+        if (backNav != null) backNav.resetEnabled();
     }
 
     /** 回前台：延迟探测 WebView 响应性，无响应则自动 reload（WebView 卡死时无需用户退出重开）。 */
@@ -329,6 +338,8 @@ public class MainActivity extends BridgeActivity {
 
     /** 统一重载入口：绕过缓存重拉主文档（仅用户手动重试时）+ 恢复遮罩/监听/注入。 */
     private void reloadWebViewInternal(WebView webView) {        firstPageLoaded = false;
+        // 旧 JS 即将随整页重载失效：先收回返回接管权，避免重载间隙返回事件发进死页面
+        resetBackNavWebControl();
         showLoadingOverlay();
         if (bypassCacheOnce) {
             webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
