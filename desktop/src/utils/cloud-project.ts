@@ -1,4 +1,4 @@
-import type { Session } from '../stores/session'
+import type { CloudProject, Session } from '../stores/session'
 
 /** 飞书群聊工作区路径标记：{workspaceRoot}/feishu-chat/{botId}/{chatId}，每个机器人×群聊独立目录。 */
 const FEISHU_CHAT_SEGMENT = 'feishu-chat'
@@ -395,6 +395,46 @@ export function collectCloudProjectKeys(sessions: Session[]): string[] {  const 
 }
 
 /**
+ * 项目 slug 规则与错误文案（技术方案 2026-12-05 §4.5）：与后端
+ * `backend-ts/src/harness/safety/cloud-workspace-resolver.ts` 逐字对齐，勿单改一侧。
+ * 不下沉 @mao/contracts：规则已定案不再演进，为一个正则新增跨端依赖不划算。
+ */
+export const PROJECT_SLUG_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
+export const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(['projects', 'sessions'])
+
+/** 新建项目名即时校验（技术方案 2026-12-05 P0-3）：返回错误文案，null=可用。 */
+export function validateProjectSlug(raw: string | null | undefined): string | null {
+  const slug = (raw ?? '').trim()
+  if (!slug) return '项目名称不能为空'
+  if (slug === '.' || slug === '..') return '项目名称非法'
+  if (!PROJECT_SLUG_PATTERN.test(slug)) {
+    return '项目名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
+  }
+  if (RESERVED_PROJECT_SLUGS.has(slug.toLowerCase())) return '项目名称不能使用保留字: ' + slug
+  return null
+}
+
+/** Git 目标 slug 与已有项目重名（后端 clone 进非空目录必失败，面板需提示由用户决定）。 */
+export function gitSlugCollidesWithProject(
+  url: string,
+  projects: readonly Pick<CloudProject, 'name'>[],
+): boolean {
+  const slug = extractGitRepoSlug(url)
+  return !!slug && projects.some(p => p.name === slug)
+}
+
+/** 项目列表右侧的会话数副标题（overview 富化字段缺省=「—」，技术方案 2026-12-05 §4.2）。 */
+export function cloudProjectSessionCount(p: Pick<CloudProject, 'activeSessions'>): string {
+  return p.activeSessions == null ? '—' : `${p.activeSessions} 会话`
+}
+
+/** 工作区路径压成尾段展示（摘要块第二行）：多于两段时只保留最后两级，如 …/projects/mao。 */
+export function shortWorkspacePath(workspace: string): string {
+  const parts = workspace.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : workspace
+}
+
+/**
  * Best-effort repo slug from a Git URL for UI preview (invalid/partial URLs return undefined).
  */
 const HTTPS_GIT_URL_RE = /^https:\/\/[^\s/]+(\/[^\s]+)+/
@@ -417,6 +457,10 @@ export function validateHttpsGitUrl(url: string): string | null {
   }
   if (trimmed.startsWith('http://')) {
     return '不支持 HTTP 明文地址，请使用 HTTPS'
+  }
+  // 带账号/Token 的 HTTPS：后端 git-url-parser 直接拒绝（审查 P2-9），门禁同步前置
+  if (/^https:\/\/[^/@\s]+@/.test(trimmed)) {
+    return '仓库地址不能携带账号或 Token，请在「设置 → Git 凭证」配置对应域名的 Access Token 后重试'
   }
   if (!HTTPS_GIT_URL_RE.test(trimmed)) {
     return 'Git URL 格式无效，示例: https://github.com/user/repo.git'

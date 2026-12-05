@@ -36,6 +36,7 @@
           @update:workspace-mode="onWorkspaceModeChange"
           @update:git-clone-url="onGitCloneUrlChange"
           @update:git-branch="b => emit('update:gitBranch', b)"
+          @update:git-choice="v => emit('update:gitChoice', v)"
         />
       </template>
 
@@ -141,7 +142,8 @@ const props = defineProps<{
   workspaceMode: string
   gitCloneUrl: string | undefined
   gitBranch: string | undefined
-  cloudProjects: CloudProject[]
+  /** cloud-projects 列表；null=尚未就绪（面板显示骨架，技术方案 2026-12-05 §5.6） */
+  cloudProjects: CloudProject[] | null
   /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉与守卫数据源 */
   localWorkspaces: LocalWorkspaceSummary[]
   cloudIndicatorLabel: string
@@ -177,6 +179,7 @@ const emit = defineEmits<{
   'update:selectedAgentId': [id: string | null]
   'update:workspace': [workspace: string]
   'update:gitBranch': [branch: string]
+  'update:gitChoice': [value: 'reuse' | 'clone' | null]
   'update:permissionLevel': [level: string]
   'update:modelId': [modelId: number]
   'select:model': [modelId: number, modelIdStr: string]

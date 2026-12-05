@@ -317,7 +317,7 @@ const newTaskCloudProjectKey = inject<Ref<string>>('newTaskCloudProjectKey')!
 const newTaskWorkspaceMode = inject<Ref<string>>('newTaskWorkspaceMode')!
 const newTaskGitCloneUrl = inject<Ref<string>>('newTaskGitCloneUrl')!
 const newTaskGitBranch = inject<Ref<string>>('newTaskGitBranch')!
-const newTaskCloudProjects = inject<Ref<CloudProject[]>>('newTaskCloudProjects')!
+const newTaskCloudProjects = inject<Ref<CloudProject[] | null>>('newTaskCloudProjects')!
 const newTaskLocalWorkspaces = inject<Ref<LocalWorkspaceSummary[]>>('newTaskLocalWorkspaces')!
 const initialLoading = inject<Ref<boolean>>('initialLoading')!
 const currentPhase = inject<Ref<TaskPhase>>('currentPhase')!
@@ -962,8 +962,8 @@ function handleNewTaskCloudProjectKeyChange(value: string) {
   // workspace，projectKey 只作为分组/通道标识；其余项目键走后端 projects/{key} 解析，
   // 显式路径必须让位，避免「界面选项目、实际落在旧目录」。
   const picked = kind
-    ? newTaskCloudProjects.value.find(p => (p.kind ?? 'project') === kind && p.name === key)
-    : newTaskCloudProjects.value.find(p => p.name === key)
+    ? (newTaskCloudProjects.value ?? []).find(p => (p.kind ?? 'project') === kind && p.name === key)
+    : (newTaskCloudProjects.value ?? []).find(p => p.name === key)
   newTaskWorkspace.value = picked?.kind === 'channel' ? picked.path : ''
 }
 
@@ -972,7 +972,7 @@ function handleNewTaskWorkspaceModeChange(mode: string) {
   // 切到空白/Git 时若继续带着，后端会按 projects/{key} 解析并建出错误目录。
   // 以显式 workspace 路径判断；workspace 为空（旧链接/手输 key）时用通道条目名单兜底。
   const wasChannelKey = isChannelWorkspacePath(newTaskWorkspace.value)
-    || newTaskCloudProjects.value.some(p => p.kind === 'channel' && p.name === newTaskCloudProjectKey.value)
+    || (newTaskCloudProjects.value ?? []).some(p => p.kind === 'channel' && p.name === newTaskCloudProjectKey.value)
   if (mode !== newTaskWorkspaceMode.value) {
     // 主动切换工作区来源同样让位：否则旧显式路径仍优先生成会话
     newTaskWorkspace.value = ''

@@ -1,6 +1,6 @@
 # 新建会话「工作区选择」重构设计（项目选择器）
 
-- 状态：草案（待评审）；2026-12-05 已定案 4 项（见 §9.1）
+- 状态：已实施（2026-12-06，分支 `feat/workspace-picker`）；2026-12-05 已定案 4 项（见 §9.1）
 - 日期：2026-12-05
 - 交互 demo：[2026-12-05-workspace-picker-demo.html](2026-12-05-workspace-picker-demo.html)（单文件、纯 mock，可直接浏览器打开；含「现状 / 新方案」对照与场景切换）
 - 关联方案：
@@ -343,4 +343,4 @@ WorkspaceChip（chip 摘要）
 | `2026-07-01-cloud-workspace-project-design.md` / `2026-07-03-cloud-workspace-git-init.md` | 字段与三分支语义不变；本方案改的是「怎么问」，不是「后端怎么做」 |
 | `2026-10-29-workspace-overview-lifecycle-technical-design.md` | 口径对齐（面板只列 `projects/`），不改动总览 |
 | `2026-11-05-cloud-project-name-unicode-support-technical-design.md` | **已废弃**（slug 字符集不放宽）；本方案不依赖它 |
-| AGENTS.md 规范 | 前端 Vue3 `<script setup>` + 严格 TS；图标按钮带 `aria-label`；改动限 desktop 共用 UI，不碰安卓专用逻辑；本次为设计文档 + demo，无行为变更，**不写 changelog 碎片** |
+| AGENTS.md 规范 | 前端 Vue3 `<script setup>` + 严格 TS；图标按钮带 `aria-label`；改动限 desktop 共用 UI，不碰安卓专用逻辑；实施见 `changelog/unreleased/2026-12-06-workspace-picker-panel.md` |

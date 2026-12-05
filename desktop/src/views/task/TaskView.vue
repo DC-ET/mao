@@ -194,7 +194,8 @@ const newTaskCloudProjectKey = ref('')
 const newTaskWorkspaceMode = ref<string>('new')
 const newTaskGitCloneUrl = ref('')
 const newTaskGitBranch = ref('')
-const newTaskCloudProjects = ref<CloudProject[]>([])
+/** cloud-projects 列表；null=尚未就绪——面板显示骨架、不渲染任何会跳变的选项（2026-12-05 §5.6） */
+const newTaskCloudProjects = ref<CloudProject[] | null>(null)
 // 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建本地任务的下拉与守卫数据源，
 // 镜像 newTaskCloudProjects 的 provide → ChatPanel → ChatInput 链路
 const newTaskLocalWorkspaces = ref<LocalWorkspaceSummary[]>([])
@@ -464,13 +465,29 @@ function handleUseForNewTask(entry: WorkspaceOverviewEntry) {
   void navigateToNewTask({ executionMode: 'CLOUD', workspace: entry.path, reuseWorkspace: true })
 }
 
+/**
+ * 项目列表就绪后的默认选中（2026-12-05 §5.6）：上次使用的项目命中列表 → existing；
+ * 否则（无上次项目 / 项目已删除 / 无任何项目）回落「不关联项目（临时工作区）」，
+ * 不再默认落在会静默复用的「新建项目」上。显式预填工作区（总览复用/通道沿用）不参与。
+ */
+function applyCloudProjectDefaults(projects: CloudProject[], carriedKey: string) {
+  if (newTaskWorkspace.value) return
+  if (carriedKey && projects.some(p => p.name === carriedKey && p.kind !== 'channel')) {
+    newTaskWorkspaceMode.value = 'existing'
+    newTaskCloudProjectKey.value = carriedKey
+  } else {
+    newTaskWorkspaceMode.value = 'new'
+    newTaskCloudProjectKey.value = ''
+  }
+}
+
 /** 新建任务下拉富化：overview 按 path 合并大小 / 会话数到 cloud-projects 条目（仅 kind='project' 有对应目录）。 */
 async function enrichCloudProjectsWithOverview(generation: number) {
   try {
     const result = await fetchWorkspaceOverview()
     if (generation !== newTaskModeGeneration) return
     const byPath = new Map((result.entries ?? []).map(e => [e.path, e]))
-    newTaskCloudProjects.value = newTaskCloudProjects.value.map(p => {
+    newTaskCloudProjects.value = (newTaskCloudProjects.value ?? []).map(p => {
       const info = byPath.get(p.path)
       if (info == null) return p
       return { ...p, sizeBytes: info.sizeBytes, activeSessions: info.activeSessions, archivedSessions: info.archivedSessions }
@@ -1355,23 +1372,34 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   newTaskAgentId.value = resolved.agentId ? String(resolved.agentId) : null
   newTaskMode.value = mode
   newTaskWorkspace.value = newTaskWorkspacePrefill(mode, resolved) || ''
-  newTaskCloudProjectKey.value = mode === 'CLOUD' ? (resolved.cloudProjectKey || '') : ''
   newTaskWorkspaceMode.value = 'new'
   newTaskGitCloneUrl.value = ''
   newTaskGitBranch.value = ''
-  // Load cloud projects for workspace source selection
-  sessionStore.fetchCloudProjects().then(projects => {
-    if (generation === newTaskModeGeneration) {
+  // CLOUD 默认值（2026-12-05 P0-1/P2-10）：项目列表就绪前不落「new + 项目名」组合——
+  // 「空白 + 同名」会被后端静默复用老目录，若用户赶在加载完成前发送，宁可临时工作区。
+  // 沿用的项目 key 先记住，等列表就绪且命中「projects/ 下同名项目」再落 existing。
+  const carriedProjectKey = mode === 'CLOUD' && !newTaskWorkspace.value ? (resolved.cloudProjectKey || '') : ''
+  if (mode === 'CLOUD' && !newTaskWorkspace.value) {
+    newTaskCloudProjectKey.value = ''
+  } else {
+    newTaskCloudProjectKey.value = mode === 'CLOUD' ? (resolved.cloudProjectKey || '') : ''
+  }
+  // 项目列表：store 有缓存直接用（二次进新建态不闪骨架），否则请求并应用默认选中
+  const cachedProjects = sessionStore.cloudProjectsCache
+  if (mode === 'CLOUD' && cachedProjects) {
+    newTaskCloudProjects.value = cachedProjects
+    applyCloudProjectDefaults(cachedProjects, carriedProjectKey)
+    void enrichCloudProjectsWithOverview(generation)
+  } else {
+    if (mode === 'CLOUD') newTaskCloudProjects.value = null
+    sessionStore.fetchCloudProjects().then(projects => {
+      if (generation !== newTaskModeGeneration) return
       newTaskCloudProjects.value = projects
-      // 带入了显式工作区（总览「用于新任务」）时不抢默认模式：existing 下拉没有
-      // 对应条目，会让配置区显示与将要创建的工作区不符
-      if (projects.length > 0 && !newTaskWorkspace.value) {
-        newTaskWorkspaceMode.value = 'existing'
-      }
+      if (mode === 'CLOUD') applyCloudProjectDefaults(projects, carriedProjectKey)
       // 下拉富化（技术方案 2026-10-29 §2.1-4）：按 path 合并大小 / 会话数；失败静默回落纯目录名
       void enrichCloudProjectsWithOverview(generation)
-    }
-  })
+    })
+  }
   permissionLevel.value = resolved.permissionLevel || 'READ_ONLY'
 
   initialLoading.value = false

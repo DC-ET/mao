@@ -4,7 +4,7 @@
       v-if="!isMobile"
       v-model:visible="configVisible"
       trigger="click"
-      :width="340"
+      :width="360"
       placement="top-start"
       popper-class="workspace-chip-popper"
       :show-arrow="false"
@@ -25,40 +25,44 @@
           <el-icon class="chip-caret" :size="12"><ArrowDown /></el-icon>
         </button>
       </template>
-      <div class="ws-config">
-        <div class="ws-section-title">执行模式</div>
-        <div class="mode-seg">
-          <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
-            <el-icon :size="12"><Cloudy /></el-icon> 云端
-          </button>
-          <button
-            type="button"
-            class="mode-btn"
-            :class="{ active: executionMode === 'LOCAL' }"
-            :disabled="!isElectronClient && localWorkspaces.length === 0"
-            :title="localButtonTitle"
-            @click="switchMode('LOCAL')"
-          >
-            <el-icon :size="12"><Monitor /></el-icon> 本地
-          </button>
+      <WorkspacePanel @done="configVisible = false">
+        <div class="ws-config">
+          <div v-if="showExecMode" class="ws-exec-section">
+            <div class="ws-section-title">执行位置</div>
+            <div class="mode-seg">
+              <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
+                <el-icon :size="12"><Cloudy /></el-icon> 云端
+              </button>
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ active: executionMode === 'LOCAL' }"
+                :title="localButtonTitle"
+                @click="switchMode('LOCAL')"
+              >
+                <el-icon :size="12"><Monitor /></el-icon> 本地
+              </button>
+            </div>
+          </div>
+          <WorkspaceConfigFields
+            :execution-mode="executionMode"
+            :workspace="workspace"
+            :cloud-project-key="cloudProjectKey"
+            :workspace-mode="workspaceMode"
+            :git-clone-url="gitCloneUrl"
+            :git-branch="gitBranch"
+            :cloud-projects="cloudProjects"
+            :local-workspaces="localWorkspaces"
+            :agent-id="agentId"
+            @update:cloud-project-key="onCloudProjectKeyChange"
+            @update:workspace-mode="onWorkspaceModeChange"
+            @update:git-clone-url="onGitCloneUrlChange"
+            @update:git-branch="b => emit('update:gitBranch', b)"
+            @update:git-choice="v => emit('update:gitChoice', v)"
+            @update:workspace="w => emit('update:workspace', w)"
+          />
         </div>
-        <WorkspaceConfigFields
-          :execution-mode="executionMode"
-          :workspace="workspace"
-          :cloud-project-key="cloudProjectKey"
-          :workspace-mode="workspaceMode"
-          :git-clone-url="gitCloneUrl"
-          :git-branch="gitBranch"
-          :cloud-projects="cloudProjects"
-          :local-workspaces="localWorkspaces"
-          :agent-id="agentId"
-          @update:cloud-project-key="onCloudProjectKeyChange"
-          @update:workspace-mode="onWorkspaceModeChange"
-          @update:git-clone-url="onGitCloneUrlChange"
-          @update:git-branch="b => emit('update:gitBranch', b)"
-          @update:workspace="w => emit('update:workspace', w)"
-        />
-      </div>
+      </WorkspacePanel>
     </el-popover>
 
     <template v-else>
@@ -77,48 +81,55 @@
         <span class="chip-label">{{ displayLabel }}</span>
         <el-icon class="chip-caret" :size="12"><ArrowDown /></el-icon>
       </button>
+      <!-- 底部抽屉自适应高度（技术方案 2026-12-05 §4.7）：size auto + 面板 max-height，
+           不再写死 60vh 留半屏空白；「完成」在标题栏收起 -->
       <el-drawer
         v-model="configVisible"
         direction="btt"
-        size="min(60vh, 420px)"
-        :with-header="true"
-        title="工作区设置"
+        size="auto"
+        :with-header="false"
+        :append-to-body="true"
+        class="workspace-ws-drawer"
       >
-        <div class="ws-config is-mobile">
-          <div class="ws-section-title">执行模式</div>
-          <div class="mode-seg">
-            <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
-              <el-icon :size="12"><Cloudy /></el-icon> 云端
-            </button>
-            <button
-              type="button"
-              class="mode-btn"
-              :class="{ active: executionMode === 'LOCAL' }"
-              :disabled="!isElectronClient && localWorkspaces.length === 0"
-              :title="localButtonTitle"
-              @click="switchMode('LOCAL')"
-            >
-              <el-icon :size="12"><Monitor /></el-icon> 本地
-            </button>
-          </div>
-          <WorkspaceConfigFields
-            :execution-mode="executionMode"
-            :is-mobile="true"
-            :workspace="workspace"
-            :cloud-project-key="cloudProjectKey"
-            :workspace-mode="workspaceMode"
-            :git-clone-url="gitCloneUrl"
-            :git-branch="gitBranch"
-            :cloud-projects="cloudProjects"
+        <WorkspacePanel @done="configVisible = false">
+          <div class="ws-config is-mobile">
+            <div v-if="showExecMode" class="ws-exec-section">
+              <div class="ws-section-title">执行位置</div>
+              <div class="mode-seg">
+                <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
+                  <el-icon :size="12"><Cloudy /></el-icon> 云端
+                </button>
+                <button
+                  type="button"
+                  class="mode-btn"
+                  :class="{ active: executionMode === 'LOCAL' }"
+                  :title="localButtonTitle"
+                  @click="switchMode('LOCAL')"
+                >
+                  <el-icon :size="12"><Monitor /></el-icon> 本地
+                </button>
+              </div>
+            </div>
+            <WorkspaceConfigFields
+              :execution-mode="executionMode"
+              :is-mobile="true"
+              :workspace="workspace"
+              :cloud-project-key="cloudProjectKey"
+              :workspace-mode="workspaceMode"
+              :git-clone-url="gitCloneUrl"
+              :git-branch="gitBranch"
+              :cloud-projects="cloudProjects"
             :local-workspaces="localWorkspaces"
             :agent-id="agentId"
             @update:cloud-project-key="onCloudProjectKeyChange"
             @update:workspace-mode="onWorkspaceModeChange"
             @update:git-clone-url="onGitCloneUrlChange"
             @update:git-branch="b => emit('update:gitBranch', b)"
+            @update:git-choice="v => emit('update:gitChoice', v)"
             @update:workspace="w => emit('update:workspace', w)"
-          />
-        </div>
+            />
+          </div>
+        </WorkspacePanel>
       </el-drawer>
     </template>
   </div>
@@ -127,11 +138,19 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
+import {
+  channelWorkspaceLabel,
+  cloudWorkspaceIndicator,
+  extractGitRepoSlug,
+  isChannelWorkspacePath,
+  isHttpsGitUrl,
+  validateProjectSlug,
+  workspaceTailLabel,
+} from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import WorkspaceConfigFields from './WorkspaceConfigFields.vue'
+import WorkspacePanel from './WorkspacePanel.vue'
 
 const props = withDefaults(defineProps<{
   executionMode: string
@@ -141,7 +160,8 @@ const props = withDefaults(defineProps<{
   workspaceMode?: string
   gitCloneUrl?: string
   gitBranch?: string
-  cloudProjects?: CloudProject[]
+  /** cloud-projects 列表；null=尚未就绪（面板显示骨架，技术方案 2026-12-05 §5.6） */
+  cloudProjects?: CloudProject[] | null
   /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉与守卫数据源 */
   localWorkspaces?: LocalWorkspaceSummary[]
   isNewTask?: boolean
@@ -155,7 +175,7 @@ const props = withDefaults(defineProps<{
   workspaceMode: 'new',
   gitCloneUrl: '',
   gitBranch: '',
-  cloudProjects: () => [],
+  cloudProjects: null,
   localWorkspaces: () => [],
   isNewTask: false,
   disabled: false,
@@ -170,6 +190,8 @@ const emit = defineEmits<{
   'update:workspaceMode': [mode: string]
   'update:gitCloneUrl': [url: string]
   'update:gitBranch': [branch: string]
+  /** Git 重名用户选择上抛（未选择时上层拦发送，见 ChatInput canSend） */
+  'update:gitChoice': [value: 'reuse' | 'clone' | null]
 }>()
 
 const isElectronClient = typeof window !== 'undefined' && !!(window as any).electronAPI
@@ -180,10 +202,15 @@ const configVisible = ref(false)
 const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
-/** LOCAL 按钮的 title 按端分叉（技术方案 2026-11-17）：Electron 本机执行；浏览器复用已有工作区 */
+/**
+ * 执行位置段整段显隐（技术方案 2026-12-05 §4.7，解 P1-7）：仅 Electron 可挑本地目录、
+ * 浏览器/安卓需已有本地工作区条目；两者皆无时隐藏整段，不再放点不动的死按钮。
+ */
+const showExecMode = computed(() => isElectronClient || props.localWorkspaces.length > 0)
+
+/** LOCAL 选项的 hover 说明按端分叉：Electron 本机执行；浏览器复用已有工作区 */
 const localButtonTitle = computed(() => {
   if (isElectronClient) return '工具在本地电脑执行'
-  if (props.localWorkspaces.length === 0) return '浏览器端暂无已有本地工作区，请先在桌面客户端创建本地任务'
   return '在已有本地工作区新建任务，由其绑定的设备执行'
 })
 
@@ -231,6 +258,8 @@ const displayLabel = computed(() => {
 const needsAttention = computed(() => {
   if (props.executionMode === 'LOCAL') return !props.workspace
   if (props.workspaceMode === 'git') return !isHttpsGitUrl(props.gitCloneUrl || '')
+  // 新建态手填的非法项目名：面板内已红字提示，chip 同步警示
+  if (props.workspaceMode === 'new' && props.cloudProjectKey) return !!validateProjectSlug(props.cloudProjectKey)
   return false
 })
 
@@ -240,12 +269,6 @@ function openConfig() {
 }
 
 function switchMode(mode: string) {
-  // 浏览器切 LOCAL（技术方案 2026-11-17）：有已有本地工作区条目时放行（复用工作区新建），
-  // 无条目仍拦（远程无法挑选/新建本地目录）
-  if (mode === 'LOCAL' && !isElectronClient && props.localWorkspaces.length === 0) {
-    ElMessage.warning('浏览器端暂无已有本地工作区，请先在桌面客户端创建本地任务')
-    return
-  }
   if (mode !== props.executionMode) {
     emit('update:executionMode', mode)
   }
@@ -317,19 +340,19 @@ function onGitCloneUrlChange(value: string) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
-/* 触屏底部抽屉：执行模式分段按钮高度/字号对齐大号输入框 */
-.ws-config.is-mobile .mode-btn {
-  height: 40px;
-  padding: 0 16px;
-  font-size: var(--aw-text-caption);
+.ws-exec-section {
+  flex: none;
 }
 
 .ws-section-title {
   font-size: var(--aw-text-micro);
   color: var(--aw-ink-muted-48);
   font-weight: 500;
+  margin-bottom: 6px;
 }
 
 .mode-seg {
@@ -359,9 +382,11 @@ function onGitCloneUrlChange(value: string) {
   font-weight: 500;
 }
 
-.mode-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
+/* 触屏底部抽屉：执行位置分段按钮高度/字号对齐大号输入框 */
+.ws-config.is-mobile .mode-btn {
+  height: 40px;
+  padding: 0 16px;
+  font-size: var(--aw-text-caption);
 }
 
 @media (pointer: coarse), (max-width: 768px) {
@@ -371,5 +396,21 @@ function onGitCloneUrlChange(value: string) {
     padding: 0 12px;
     gap: 6px;
   }
+}
+</style>
+
+<style>
+/* 工作区底部抽屉（技术方案 2026-12-05 §4.7）：自适应高度 + 内容区自滚动，圆角对齐 sheet 惯例。
+   抽屉 size=auto 由内容撑起，面板自身 max-height 兜底（WorkspacePanel）。 */
+.workspace-ws-drawer {
+  border-radius: var(--aw-radius-lg) var(--aw-radius-lg) 0 0;
+}
+
+.workspace-ws-drawer .el-drawer__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 12px 16px 16px;
 }
 </style>

@@ -16,11 +16,11 @@
       :is-electron-client="isElectronClient"
       :execution-mode="executionMode"
       :workspace-mode="workspaceMode"
-      :workspace-mode-options="workspaceModeOptions"
       :workspace="workspace"
       :dir-name="dirName"
       :cloud-project-key="cloudProjectKey"
       :git-clone-url="gitCloneUrl"
+      :git-branch="gitBranch"
       :cloud-projects="cloudProjects"
       :local-workspaces="localWorkspaces"
       :selected-agent-id="selectedAgentId"
@@ -28,9 +28,12 @@
       :on-workspace-mode-change="onWorkspaceModeChange"
       :on-cloud-project-key-change="onCloudProjectKeyChange"
       :on-git-clone-url-change="onGitCloneUrlChange"
+      :on-git-choice-change="onGitChoiceChange"
       :on-local-workspace-change="onLocalWorkspaceChange"
       :select-workspace="selectWorkspace"
       @update:selected-agent-id="(id: string | null) => emit('update:selectedAgentId', id)"
+      @update:workspace="w => emit('update:workspace', w)"
+      @update:git-branch="b => emit('update:gitBranch', b)"
     />
 
     <!-- Editor area -->
@@ -131,6 +134,7 @@
       @update:selected-agent-id="id => emit('update:selectedAgentId', id)"
       @update:workspace="w => emit('update:workspace', w)"
       @update:git-branch="b => emit('update:gitBranch', b)"
+      @update:git-choice="onGitChoiceChange"
       @update:permission-level="$event => emit('update:permissionLevel', $event)"
       @update:model-id="id => emit('update:modelId', id)"
       @select:model="(id, modelIdStr) => emit('select:model', id, modelIdStr)"
@@ -159,6 +163,7 @@
       @update:selected-agent-id="id => emit('update:selectedAgentId', id)"
       @update:workspace="w => emit('update:workspace', w)"
       @update:git-branch="b => emit('update:gitBranch', b)"
+      @update:git-choice="onGitChoiceChange"
     />
   </div>
 </template>
@@ -195,7 +200,7 @@ import {
   type FileRangeQuotePayload,
   type ReplyQuote,
 } from '../../utils/selection-quote'
-import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { getUploadConfig } from '../../utils/storageMode'
 import { generateUUID } from '../../utils/uuid'
@@ -229,7 +234,8 @@ const props = withDefaults(defineProps<{
   workspaceMode?: string
   gitCloneUrl?: string
   gitBranch?: string
-  cloudProjects?: CloudProject[]
+  /** cloud-projects 列表；null=尚未就绪（面板显示骨架，技术方案 2026-12-05 §5.6） */
+  cloudProjects?: CloudProject[] | null
   /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉与守卫数据源 */
   localWorkspaces?: LocalWorkspaceSummary[]
   waitingForSave?: boolean
@@ -261,7 +267,7 @@ const props = withDefaults(defineProps<{
   workspaceMode: 'new',
   gitCloneUrl: '',
   gitBranch: '',
-  cloudProjects: () => [],
+  cloudProjects: null,
   localWorkspaces: () => [],
   waitingForSave: false,
   registerKey: 'chat',
@@ -334,8 +340,18 @@ const canSend = computed(() => {
   if (props.waitingForSave) return false
   if (!(editorContent.value.trim().length > 0 || pendingFiles.value.length > 0 || replyQuotes.value.length > 0)) return false
   if (props.isNewTask && !props.selectedAgentId) return false
-  if (props.isNewTask && props.executionMode === 'CLOUD' && props.workspaceMode === 'git') {
-    if (!isHttpsGitUrl(props.gitCloneUrl || '')) return false
+  if (props.isNewTask && props.executionMode === 'CLOUD') {
+    // 工作区合法性在决策点拦截（技术方案 2026-12-05 P0-3）：Git 地址非法 / 新建项目名
+    // 非法 / existing 未选项目时不允许发送，不再等后端报错；Git 与已有项目重名且
+    // 用户未在「复用 / 仍然克隆」间做出选择时同样拦截（demo ⑦ / §4.5-94）
+    if (props.workspaceMode === 'git' && !isHttpsGitUrl(props.gitCloneUrl || '')) return false
+    if (
+      props.workspaceMode === 'git'
+      && gitSlugCollidesWithProject(props.gitCloneUrl || '', props.cloudProjects ?? [])
+      && gitChoice.value !== 'clone'
+    ) return false
+    if (props.workspaceMode === 'existing' && !props.cloudProjectKey) return false
+    if (props.workspaceMode === 'new' && props.cloudProjectKey && validateProjectSlug(props.cloudProjectKey)) return false
   }
   return true
 })
@@ -378,17 +394,6 @@ const cloudIndicatorLabel = computed(() => {
   )
 })
 
-const workspaceModeOptions = computed(() => {
-  const options: { label: string; value: string }[] = [
-    { label: '空白工作区', value: 'new' },
-    { label: 'Git工作区', value: 'git' },
-  ]
-  if (props.cloudProjects.length > 0) {
-    options.unshift({ label: '现有工作区', value: 'existing' })
-  }
-  return options
-})
-
 function onWorkspaceModeChange(mode: string) {
   emit('update:workspaceMode', mode)
 }
@@ -399,6 +404,16 @@ function onCloudProjectKeyChange(value: string) {
 
 function onGitCloneUrlChange(value: string) {
   emit('update:gitCloneUrl', value || '')
+}
+
+/**
+ * Git 重名用户选择（ProjectPicker 随选择/复位 watch 上抛）：null=未选。
+ * 面板未打开时 watcher 依旧活着（popover 内容常驻），地址变化触发的复位也能到达这里；
+ * 状态只服务于 canSend 门禁，不进请求体，留在 ChatInput 本地即可。
+ */
+const gitChoice = ref<'reuse' | 'clone' | null>(null)
+function onGitChoiceChange(value: 'reuse' | 'clone' | null) {
+  gitChoice.value = value
 }
 
 const dynamicPlaceholder = computed(() => {

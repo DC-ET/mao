@@ -118,6 +118,7 @@ import {
 } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
 import { formatCloudGroupLabel } from '../../utils/cloud-project'
+import { useSessionStore } from '../../stores/session'
 import type { WorkspaceKind, WorkspaceOverviewEntry } from '../../types/workspace-overview'
 
 const emit = defineEmits<{
@@ -254,6 +255,9 @@ async function confirmDelete() {
   deleteState.submitting = true
   try {
     await deleteWorkspaceByPath(entry.path)
+    // 删除的项目可能还躺在新建任务面板的 cloud-projects 缓存里（审查 P2-7）：失效，
+    // 下次打开面板重拉，避免默认选中一个已删除的项目
+    useSessionStore().invalidateCloudProjectsCache()
     deleteState.visible = false
     ElMessage.success(`已删除 ${entry.name}`)
     await load()

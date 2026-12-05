@@ -660,6 +660,8 @@ export function createSessionListModule(ctx: {
     const { data } = await api.post('/sessions', payload, {
       timeout: workspaceMode === 'git' ? 150_000 : undefined,
     })
+    // 新会话可能新建项目目录或克隆仓库：项目列表缓存作废，下次新建态重新拉取
+    invalidateCloudProjectsCache()
     if (data) {
       data.id = normalizeId(data.id)
       data.agentId = normalizeId(data.agentId)
@@ -681,13 +683,27 @@ export function createSessionListModule(ctx: {
     return data
   }
 
+  /**
+   * cloud-projects 结果缓存（2026-12-05 §5.6）：新建态面板每次打开都重拉会让用户等骨架；
+   * 命中缓存直接回显。createSession 成功后失效（新项目/新克隆可能出现）。请求失败不缓存，
+   * 下次进入重试。
+   */
+  const cloudProjectsCache = ref<CloudProject[] | null>(null)
+
   async function fetchCloudProjects(): Promise<CloudProject[]> {
+    if (cloudProjectsCache.value) return cloudProjectsCache.value
     try {
       const { data } = await api.get('/sessions/cloud-projects')
-      return (data || []) as CloudProject[]
+      cloudProjectsCache.value = (data || []) as CloudProject[]
     } catch {
       return []
     }
+    return cloudProjectsCache.value
+  }
+
+  /** 项目列表缓存失效：创建会话（可能新建项目/克隆仓库）后、或需要强制刷新时调用。 */
+  function invalidateCloudProjectsCache() {
+    cloudProjectsCache.value = null
   }
 
   /** 已有本地工作区条目（技术方案 2026-11-17）：新建下拉与浏览器创建回显共用；
@@ -1066,6 +1082,8 @@ export function createSessionListModule(ctx: {
     fetchSession,
     createSession,
     fetchCloudProjects,
+    cloudProjectsCache,
+    invalidateCloudProjectsCache,
     localWorkspaces,
     fetchLocalWorkspaces,
     setActiveSession,

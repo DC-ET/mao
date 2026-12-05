@@ -7,10 +7,12 @@ import {
   cloudProjectKeyForNewTask,
   cloudProjectOptionLabel,
   cloudProjectOptionValue,
+  cloudProjectSessionCount,
   cloudWorkspaceIndicator,
   findCloudProjectOption,
   selectedCloudProjectOptionValue,
   formatCloudGroupLabel,
+  gitSlugCollidesWithProject,
   groupIconKind,
   isFeishuChatWorkspace,
   isFeishuGroupKey,
@@ -21,8 +23,10 @@ import {
   newTaskWorkspacePrefill,
   normalizeGitCloneInput,
   resolveGroupLabel,
+  shortWorkspacePath,
   SIGNAL_GROUP_KEY,
   validateHttpsGitUrl,
+  validateProjectSlug,
   workspaceTailLabel
 } from './cloud-project'
 
@@ -519,5 +523,91 @@ describe('validateHttpsGitUrl', () => {
     expect(validateHttpsGitUrl('ssh://git@git.example.com:2222/org/repo.git')).toContain('非默认端口')
     expect(validateHttpsGitUrl('http://github.com/org/repo.git')).toContain('HTTP')
     expect(validateHttpsGitUrl('https://github.com/org/repo.git')).toBeNull()
+  })
+
+  it('带账号/Token 的 HTTPS 拒绝（与后端 git-url-parser 同文案，门禁前置，审查 P2-9）', () => {
+    const msg = '仓库地址不能携带账号或 Token，请在「设置 → Git 凭证」配置对应域名的 Access Token 后重试'
+    expect(validateHttpsGitUrl('https://user@github.com/org/repo.git')).toBe(msg)
+    expect(validateHttpsGitUrl('https://token:x@github.com/org/repo.git')).toBe(msg)
+    expect(validateHttpsGitUrl('https://github.com/org/repo.git')).toBeNull()
+  })
+})
+
+// 与后端 cloud-workspace-resolver.ts 的规则与 BusinessException 文案逐字对齐（2026-12-05 §4.5），
+// 改这里之前先确认后端是否同步——前端放过、后端拒绝 = 填完一整条消息才报错。
+describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', () => {
+  it('合法 slug 放行：字母/数字/下划线/连字符，1-64 位，字母或数字开头', () => {
+    expect(validateProjectSlug('mao')).toBeNull()
+    expect(validateProjectSlug('my-app_2')).toBeNull()
+    expect(validateProjectSlug('A')).toBeNull()
+    expect(validateProjectSlug('a'.repeat(64))).toBeNull()
+    expect(validateProjectSlug('  mao  ')).toBeNull()
+  })
+
+  it('空与非空空白拒绝（文案同后端）', () => {
+    expect(validateProjectSlug('')).toBe('项目名称不能为空')
+    expect(validateProjectSlug('   ')).toBe('项目名称不能为空')
+    expect(validateProjectSlug(null)).toBe('项目名称不能为空')
+    expect(validateProjectSlug(undefined)).toBe('项目名称不能为空')
+  })
+
+  it('`.` / `..` 拒绝', () => {
+    expect(validateProjectSlug('.')).toBe('项目名称非法')
+    expect(validateProjectSlug('..')).toBe('项目名称非法')
+  })
+
+  it('字符集/开头/长度拒绝（文案同后端）', () => {
+    const patternMsg = '项目名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
+    expect(validateProjectSlug('我的项目')).toBe(patternMsg)
+    expect(validateProjectSlug('-lead')).toBe(patternMsg)
+    expect(validateProjectSlug('_lead')).toBe(patternMsg)
+    expect(validateProjectSlug('a b')).toBe(patternMsg)
+    expect(validateProjectSlug('mao.app')).toBe(patternMsg)
+    expect(validateProjectSlug('a'.repeat(65))).toBe(patternMsg)
+    expect(validateProjectSlug('')).not.toBe(patternMsg)
+  })
+
+  it('保留字 projects/sessions（大小写不敏感，文案同后端）', () => {
+    expect(validateProjectSlug('projects')).toBe('项目名称不能使用保留字: projects')
+    expect(validateProjectSlug('Sessions')).toBe('项目名称不能使用保留字: Sessions')
+  })
+})
+
+describe('gitSlugCollidesWithProject（Git 重名判定，不自动降级的前提）', () => {
+  const projects = [{ name: 'mao' }, { name: 'docs-site' }]
+
+  it('slug 与已有项目同名命中', () => {
+    expect(gitSlugCollidesWithProject('https://github.com/DC-ET/mao.git', projects)).toBe(true)
+    expect(gitSlugCollidesWithProject('https://github.com/DC-ET/docs-site', projects)).toBe(true)
+  })
+
+  it('不同名 / 无法解析 slug / 空列表不命中', () => {
+    expect(gitSlugCollidesWithProject('https://github.com/DC-ET/other.git', projects)).toBe(false)
+    expect(gitSlugCollidesWithProject('https://github.com/DC-ET/mao.git', [])).toBe(false)
+    expect(gitSlugCollidesWithProject('git@github.com:DC-ET/mao.git', projects)).toBe(false)
+    expect(gitSlugCollidesWithProject('', projects)).toBe(false)
+  })
+})
+
+describe('cloudProjectSessionCount（列表只展示会话数，不展示大小/Git 标记）', () => {
+  it('富化字段缺省显示「—」', () => {
+    expect(cloudProjectSessionCount({ activeSessions: undefined })).toBe('—')
+    expect(cloudProjectSessionCount({ activeSessions: null })).toBe('—')
+  })
+
+  it('有会话数时显示「N 会话」', () => {
+    expect(cloudProjectSessionCount({ activeSessions: 3 })).toBe('3 会话')
+    expect(cloudProjectSessionCount({ activeSessions: 0 })).toBe('0 会话')
+  })
+})
+
+describe('shortWorkspacePath（摘要块第二行的路径尾段）', () => {
+  it('多于两段只保留最后两级', () => {
+    expect(shortWorkspacePath('/opt/mao-data/workspace/1/projects/mao')).toBe('…/projects/mao')
+  })
+
+  it('短路径原样展示，Windows 盘符路径同样只留后两级', () => {
+    expect(shortWorkspacePath('/tmp/ws')).toBe('/tmp/ws')
+    expect(shortWorkspacePath('D:\\work\\demo')).toBe('…/work/demo')
   })
 })

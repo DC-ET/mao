@@ -26,7 +26,8 @@ const props = withDefaults(defineProps<{
   inputClass?: string
 }>(), {
   modelValue: '',
-  placeholder: 'Git 地址（HTTPS 或 SSH）',
+  // 后端 git-url-parser 只收 HTTPS（git@/http:// 报错），placeholder 不再宣称支持 SSH（2026-12-05 P2-11）
+  placeholder: 'Git 地址（HTTPS）',
   size: 'small',
   inputClass: '',
 })
