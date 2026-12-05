@@ -40,3 +40,9 @@ echo "==> 同步到线上目录 $LIVE_ADMIN_DIR/dist ..."
 rsync -a --delete "$ADMIN_DIR/dist/" "$LIVE_ADMIN_DIR/dist/"
 
 echo "部署完成：$LIVE_ADMIN_DIR/dist/（已打开的页面点击未加载菜单会自动进入新版本）"
+
+# 仓库里的 skills/mao-cli 更新后，全局 `mao` 命令不会自己变；这里按内容指纹补齐。
+# 失败不影响已完成的部署（脚本本身也恒退出 0，这里再加一层兜底）。
+if [ -f "$SCRIPT_DIR/sync-mao-cli.sh" ]; then
+  bash "$SCRIPT_DIR/sync-mao-cli.sh" || true
+fi

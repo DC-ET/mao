@@ -11,4 +11,5 @@ cd "$BACKEND_DIR"
 npm run build
 
 echo "==> 蓝绿重启后端..."
+# 全局 mao 同步在 backend-ts/restart.sh 内统一处理（手工重启、后台重启 API 同样覆盖）。
 exec bash "${BACKEND_DIR}/restart.sh"

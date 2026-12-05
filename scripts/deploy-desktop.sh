@@ -35,3 +35,9 @@ if [ ! -d "$DIST_ASSETS" ] || [ -z "$(ls -A "$DIST_ASSETS")" ]; then
 fi
 
 echo "构建完成：$DESKTOP_DIR/dist/（Nginx 已指向此目录，刷新页面生效）"
+
+# 仓库里的 skills/mao-cli 更新后，全局 `mao` 命令不会自己变；这里按内容指纹补齐。
+# 失败不影响已完成的构建（脚本本身也恒退出 0，这里再加一层兜底）。
+if [ -f "$SCRIPT_DIR/sync-mao-cli.sh" ]; then
+  bash "$SCRIPT_DIR/sync-mao-cli.sh" || true
+fi

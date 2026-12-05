@@ -5,6 +5,9 @@
 
 set -euo pipefail
 
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(dirname "$APP_DIR")"
+
 # Cloud shell sessions SIGKILL their process group on close; re-exec under setsid
 # so blue-green deploy (health check, nginx switch, drain scheduling) can finish.
 if [ -z "${MAO_RESTART_DETACHED:-}" ]; then
@@ -12,8 +15,12 @@ if [ -z "${MAO_RESTART_DETACHED:-}" ]; then
   exec setsid "$0" "$@"
 fi
 
-APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT_DIR="$(dirname "$APP_DIR")"
+# 仓库里的 skills/mao-cli 更新后，全局 `mao` 命令不会自己变；按内容指纹补齐一次。
+# 放在 setsid 脱离之后执行，避免上面的 exec 自调用把它跑两遍。三种入口
+# （scripts/restart-backend.sh、手工 ./restart.sh、管理后台重启 API）都经过这里；
+# 脚本恒退出 0，同步失败不影响重启。
+bash "${ROOT_DIR}/scripts/sync-mao-cli.sh" || true
+
 BG_LIB_PATH="${ROOT_DIR}/scripts/lib/blue-green.sh"
 
 if [ ! -f "$BG_LIB_PATH" ]; then
