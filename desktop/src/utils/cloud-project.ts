@@ -67,6 +67,13 @@ export function isFeishuPrivateWorkspace(workspace: string | undefined | null): 
   return (parts[parts.length - 1] ?? '').startsWith('private-')
 }
 
+/** 钉钉私聊工作区：…/dingtalk-chat/{botId}/p2p-{userId}（与群聊 conversationId 目录区分）。 */
+export function isDingtalkPrivateWorkspace(workspace: string | undefined | null): boolean {
+  if (!isDingtalkChatWorkspace(workspace)) return false
+  const parts = workspace!.replace(/\\/g, '/').split('/')
+  return (parts[parts.length - 1] ?? '').startsWith('p2p-')
+}
+
 export function isSharedCloudProject(session: Pick<Session, 'executionMode' | 'workspace'>): boolean {
   return session.executionMode === 'CLOUD' && !!session.workspace?.includes('/projects/')
 }
@@ -74,6 +81,46 @@ export function isSharedCloudProject(session: Pick<Session, 'executionMode' | 'w
 /** 通道（飞书 / 钉钉）会话工作区路径：{workspaceRoot}/feishu-chat|dingtalk-chat/{accountId}/{leaf}。 */
 export function isChannelWorkspacePath(workspace: string | undefined | null): boolean {
   return isFeishuChatWorkspace(workspace) || isDingtalkChatWorkspace(workspace)
+}
+
+/**
+ * 通道工作区对应的任务面板分组 key（与后端 SessionGroupKey.of 同一口径）：
+ * 群聊按工作区路径分组（FEISHU_GROUP: / DINGTALK_GROUP:），私聊按 Agent 分组（*_PRIVATE:{agentId}）。
+ * 非通道工作区返回 null，调用方应回落原有展示逻辑。
+ */
+export function channelGroupKey(
+  workspace: string | undefined | null,
+  projectKey: string | null | undefined,
+  agentId: string | null | undefined,
+): string | null {
+  if (isFeishuPrivateWorkspace(workspace)) return `FEISHU_PRIVATE:${agentId ?? 'null'}`
+  if (isDingtalkPrivateWorkspace(workspace)) return `DINGTALK_PRIVATE:${agentId ?? 'null'}`
+  if (projectKey && /^feishu-\d+-private-\d+$/.test(projectKey)) return `FEISHU_PRIVATE:${agentId ?? 'null'}`
+  if (projectKey && /^dingtalk-\d+-private-\d+$/.test(projectKey)) return `DINGTALK_PRIVATE:${agentId ?? 'null'}`
+  if (isFeishuChatWorkspace(workspace)) return `FEISHU_GROUP:${workspace}`
+  if (isDingtalkChatWorkspace(workspace)) return `DINGTALK_GROUP:${workspace}`
+  return null
+}
+
+/**
+ * 通道工作区展示名：任务面板里给该分组重命名的别名优先（与分组列表同一事实源），
+ * 无别名时回落通道推导标签（飞书群2·oc_fb9ef40 / 飞书私聊 / 钉钉群…）。
+ * 非通道工作区返回 null，交由调用方沿用原展示口径。
+ */
+export function channelWorkspaceLabel(
+  workspace: string | undefined | null,
+  projectKey: string | null | undefined,
+  agentId: string | null | undefined,
+  aliases: Record<string, string> | undefined,
+): string | null {
+  const key = channelGroupKey(workspace, projectKey, agentId)
+  if (!key) return null
+  const alias = aliases?.[key]?.trim()
+  if (alias) return alias
+  if (key.startsWith('FEISHU_PRIVATE:')) return '飞书私聊'
+  if (key.startsWith('DINGTALK_PRIVATE:')) return '钉钉私聊'
+  if (workspace) return formatCloudGroupLabel(`CLOUD:${workspace}`)
+  return projectKey ?? ''
 }
 
 /**

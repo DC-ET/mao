@@ -88,7 +88,7 @@
             <el-option
               v-for="p in cloudProjects"
               :key="p.name"
-              :label="p.name"
+              :label="optionLabel(p)"
               :value="p.name"
             >
               <div class="cloud-project-option">
@@ -133,6 +133,8 @@ import GitCloneUrlField from './GitCloneUrlField.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { formatSize } from '../../utils/file-manager'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
+import { channelWorkspaceLabel } from '../../utils/cloud-project'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 
 const props = defineProps<{
   isNewTask: boolean
@@ -189,6 +191,16 @@ function cloudProjectSubtitle(p: CloudProject): string {
 const emit = defineEmits<{
   'update:selectedAgentId': [id: string | null]
 }>()
+
+// 下拉展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新
+const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
+
+function optionLabel(p: CloudProject): string {
+  const channelLabel = channelWorkspaceLabel(p.path, p.name, props.selectedAgentId, groupAliases.value)
+  if (channelLabel) return channelLabel
+  return groupAliases.value[`CLOUD:${p.path}`]?.trim() || p.name
+}
 </script>
 
 <style scoped>

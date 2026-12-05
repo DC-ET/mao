@@ -382,6 +382,11 @@ export class SessionService {
     return this.sessionRepo.listLocalWorkspaceSummaries(userId);
   }
 
+  /** 该用户全部会话（含归档）的工作区去重集合：通道工作区参与性判定（群聊可见性）共用。 */
+  async listWorkspacesByUser(userId: number): Promise<string[]> {
+    return this.sessionRepo.listWorkspacesByUser(userId);
+  }
+
   async listSessionGroups(userId: number, keyword: string | null | undefined, status: string | null | undefined, previewLimit: number): Promise<SessionGroupBucket[]> {
     const limit = Math.max(0, previewLimit);
     const all = await this.listSessions(userId, keyword, status);

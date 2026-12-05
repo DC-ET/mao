@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import type { TerminalHostAvailability } from '@mao/contracts';
+import type { TerminalHostAvailability, WorkspaceChannel, WorkspaceChatType } from '@mao/contracts';
 import { join, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { BusinessException } from '../common/business-exception.js';
@@ -11,7 +11,8 @@ import {
 import { isClientDeclarableSessionSource, isSessionMarkSource, isSessionSource, type SessionSource } from './session.repository.js';
 import { javaLocalDateTimeString } from '../common/datetime.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
-import { parseChannelWorkspace } from '../harness/container/channel-workspace.js';
+import { channelWorkspaceProjectKey, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
+import { listVisibleChannelWorkspaceDirs } from '../file/workspace-overview.service.js';
 import type { SessionService } from './session.service.js';
 import type { ActivityService } from './activity.service.js';
 import type { MessageQueueService } from './message-queue.service.js';
@@ -306,7 +307,16 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const userId = requireUserId(request);
     const userRoot = resolve(deps.pathSandbox.getWorkspaceRoot(), String(userId));
     const projectsDir = join(userRoot, 'projects');
-    const projects: Array<{ name: string; path: string; isGit: boolean }> = [];
+    const projects: Array<{
+      name: string;
+      path: string;
+      isGit: boolean;
+      /** 工作区来源：projects 下的共享项目 / 受管机器人通道工作区（新建会话下拉共用）。 */
+      kind: 'project' | 'channel';
+      channel?: WorkspaceChannel;
+      chatType?: WorkspaceChatType;
+      accountId?: string;
+    }> = [];
     if (existsSync(projectsDir)) {
       try {
         for (const name of readdirSync(projectsDir)) {
@@ -316,12 +326,33 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
             name,
             path: dir,
             isGit: existsSync(join(dir, '.git')),
+            kind: 'project',
           });
         }
         projects.sort((a, b) => a.name.localeCompare(b.name));
       } catch (e) {
         console.warn(`Failed to list cloud projects for user ${userId}: ${(e as Error).message}`);
       }
+    }
+    // 通道工作区（技术方案 2026-11-02）：飞书/钉钉群聊与私聊不在 projects/ 下，但同样可作为
+    // 新建会话的落点（后端 assertOwnedSessionWorkspace 放行本人参与过的群 / 本人私聊）。
+    // 可见性与工作区总览共用同一口径；name 用通道 projectKey，创建会话时原样回传即可。
+    try {
+      const userWorkspaces = await deps.sessionService.listWorkspacesByUser(userId);
+      for (const dir of listVisibleChannelWorkspaceDirs(deps.pathSandbox.getWorkspaceRoot(), userId, userWorkspaces)) {
+        projects.push({
+          name: channelWorkspaceProjectKey(dir.ref.channel, dir.ref.accountId, dir.leaf),
+          path: dir.path,
+          isGit: existsSync(join(dir.path, '.git')),
+          kind: 'channel',
+          channel: dir.ref.channel,
+          chatType: dir.ref.chatType,
+          accountId: dir.ref.accountId,
+        });
+      }
+      projects.sort((a, b) => a.name.localeCompare(b.name));
+    } catch (e) {
+      console.warn(`Failed to list channel workspaces for user ${userId}: ${(e as Error).message}`);
     }
     return sendOk(reply, projects);
   });

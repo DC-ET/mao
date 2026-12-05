@@ -278,7 +278,7 @@ import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessageLocate'
 import { useAgentStore } from '../../stores/agent'
-import { useSessionStore, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
+import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { isElectronClient } from '../../utils/platform'
 import { useDraftStore } from '../../stores/draft'
@@ -316,7 +316,7 @@ const newTaskCloudProjectKey = inject<Ref<string>>('newTaskCloudProjectKey')!
 const newTaskWorkspaceMode = inject<Ref<string>>('newTaskWorkspaceMode')!
 const newTaskGitCloneUrl = inject<Ref<string>>('newTaskGitCloneUrl')!
 const newTaskGitBranch = inject<Ref<string>>('newTaskGitBranch')!
-const newTaskCloudProjects = inject<Ref<Array<{ name: string; path: string; isGit: boolean }>>>('newTaskCloudProjects')!
+const newTaskCloudProjects = inject<Ref<CloudProject[]>>('newTaskCloudProjects')!
 const newTaskLocalWorkspaces = inject<Ref<LocalWorkspaceSummary[]>>('newTaskLocalWorkspaces')!
 const initialLoading = inject<Ref<boolean>>('initialLoading')!
 const currentPhase = inject<Ref<TaskPhase>>('currentPhase')!
@@ -949,12 +949,19 @@ function handleNewTaskWorkspaceChange(ws: string) {
 
 function handleNewTaskCloudProjectKeyChange(key: string) {
   newTaskCloudProjectKey.value = key
-  // 手动选 / 填项目即放弃总览带入的显式目录：后端按 cloudProjectKey 解析
-  // projects/{key}，显式路径若仍在会优先生效，与界面选择不符
-  newTaskWorkspace.value = ''
+  // 通道工作区（飞书/钉钉群或私聊）：路径与 projectKey 必须成对提交——后端优先使用显式
+  // workspace，projectKey 只作为分组/通道标识；其余项目键走后端 projects/{key} 解析，
+  // 显式路径必须让位，避免「界面选项目、实际落在旧目录」。
+  const picked = newTaskCloudProjects.value.find(p => p.name === key)
+  newTaskWorkspace.value = picked?.kind === 'channel' ? picked.path : ''
 }
 
 function handleNewTaskWorkspaceModeChange(mode: string) {
+  // 通道工作区的 projectKey 只在「现有」（连同显式 workspace 路径）下有语义：
+  // 切到空白/Git 时若继续带着，后端会按 projects/{key} 解析并建出错误目录。
+  const wasChannelKey = newTaskCloudProjects.value.some(
+    p => p.kind === 'channel' && p.name === newTaskCloudProjectKey.value
+  )
   if (mode !== newTaskWorkspaceMode.value) {
     // 主动切换工作区来源同样让位：否则旧显式路径仍优先生成会话
     newTaskWorkspace.value = ''
@@ -965,6 +972,9 @@ function handleNewTaskWorkspaceModeChange(mode: string) {
   } else {
     newTaskGitCloneUrl.value = ''
     newTaskGitBranch.value = ''
+    if (mode === 'new' && wasChannelKey) {
+      newTaskCloudProjectKey.value = ''
+    }
   }
 }
 

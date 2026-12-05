@@ -195,7 +195,8 @@ import {
   type FileRangeQuotePayload,
   type ReplyQuote,
 } from '../../utils/selection-quote'
-import { cloudWorkspaceIndicator, extractGitRepoSlug, isChannelWorkspacePath, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { getUploadConfig } from '../../utils/storageMode'
 import { generateUUID } from '../../utils/uuid'
 import type { LocalPendingFile } from '../../utils/chatLocalAttach'
@@ -314,6 +315,10 @@ const unregisterChatInput = inject<(key: string) => void>('unregisterChatInput',
 
 // ===== State =====
 const draftStore = useDraftStore()
+
+// 通道工作区展示名与任务面板分组别名共用一个事实源（重命名后输入区同步）
+const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
 const pendingFiles = ref<{ file: File; previewUrl: string; localPath?: string; originalFile?: File }[]>([])
 const fileLoadHint = ref(false)
 let fileLoadHintTimer: ReturnType<typeof setTimeout> | null = null
@@ -337,16 +342,26 @@ const canSend = computed(() => {
 
 const dirName = computed(() => {
   if (!props.workspace) return ''
-  // 通道工作区（飞书群/私聊、钉钉）：目录名是 chatId，用通道标签（飞书群1·oc_d1254d0）
-  if (isChannelWorkspacePath(props.workspace)) {
-    return cloudWorkspaceIndicator('CLOUD', props.workspace, undefined) || workspaceTailLabel(props.workspace)
-  }
-  const parts = props.workspace.replace(/\\/g, '/').split('/').filter(Boolean)
-  return parts[parts.length - 1] || props.workspace
+  // 通道工作区（飞书群/私聊、钉钉）：任务面板分组别名优先，回落通道标签（飞书群1·oc_d1254d0）
+  const channelLabel = channelWorkspaceLabel(
+    props.workspace,
+    props.isNewTask ? props.cloudProjectKey : props.projectKey,
+    props.selectedAgentId,
+    groupAliases.value,
+  )
+  if (channelLabel) return channelLabel
+  return workspaceTailLabel(props.workspace)
 })
 
-const cloudIndicatorLabel = computed(() =>
-  cloudWorkspaceIndicator(
+const cloudIndicatorLabel = computed(() => {
+  const channelLabel = channelWorkspaceLabel(
+    props.workspace,
+    props.isNewTask ? props.cloudProjectKey : props.projectKey,
+    props.selectedAgentId,
+    groupAliases.value,
+  )
+  if (channelLabel) return channelLabel
+  return cloudWorkspaceIndicator(
     props.executionMode,
     props.workspace,
     props.isNewTask ? undefined : props.projectKey,
@@ -356,7 +371,7 @@ const cloudIndicatorLabel = computed(() =>
       gitCloneUrl: props.isNewTask ? props.gitCloneUrl : undefined,
     }
   )
-)
+})
 
 const workspaceModeOptions = computed(() => {
   const options: { label: string; value: string }[] = [

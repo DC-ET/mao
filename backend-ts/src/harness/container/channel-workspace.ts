@@ -76,3 +76,29 @@ export function parseChannelWorkspace(workspace: string, workspaceRoot: string):
   }
   return null;
 }
+
+/** 目录 leaf 是 encodeURIComponent 后的落盘名，拼 projectKey 前还原通道原始 id。 */
+function decodeLeaf(leaf: string): string {
+  try {
+    return decodeURIComponent(leaf);
+  } catch {
+    return leaf;
+  }
+}
+
+/**
+ * 通道工作区对应的会话 projectKey（与通道入站建会话的生成口径一致）：
+ * 飞书群 feishu-chat-{accountId}-{chatId} / 私聊 feishu-{accountId}-private-{uid}；
+ * 钉钉群 dingtalk-chat-{botId}-{conversationId} / 私聊 dingtalk-{botId}-private-{uid}。
+ */
+export function channelWorkspaceProjectKey(channel: WorkspaceChannel, accountId: string, leaf: string): string {
+  const decoded = decodeLeaf(leaf);
+  if (channel === 'feishu') {
+    return decoded.startsWith('private-')
+      ? `feishu-${accountId}-${decoded}`
+      : `feishu-chat-${accountId}-${decoded}`;
+  }
+  return decoded.startsWith('p2p-')
+    ? `dingtalk-${accountId}-private-${decoded.slice('p2p-'.length)}`
+    : `dingtalk-chat-${accountId}-${decoded}`;
+}

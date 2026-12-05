@@ -23,7 +23,7 @@
         popper-class="ws-field-select-dropdown"
         @update:model-value="(v: string) => emit('update:cloudProjectKey', v || '')"
       >
-        <el-option v-for="p in cloudProjects" :key="p.name" :label="p.name" :value="p.name" />
+        <el-option v-for="p in cloudProjects" :key="p.name" :label="optionLabel(p)" :value="p.name" />
       </el-select>
       <template v-else-if="workspaceMode === 'git'">
         <GitCloneUrlField
@@ -92,8 +92,10 @@
 import { computed } from 'vue'
 import { FolderOpened, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import type { LocalWorkspaceSummary } from '../../stores/session'
+import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
+import { channelWorkspaceLabel } from '../../utils/cloud-project'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 
 const props = withDefaults(defineProps<{
@@ -103,13 +105,16 @@ const props = withDefaults(defineProps<{
   workspaceMode?: string
   gitCloneUrl?: string
   gitBranch?: string
-  cloudProjects?: Array<{ name: string; path: string; isGit: boolean }>
+  cloudProjects?: CloudProject[]
   /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉数据源 */
   localWorkspaces?: LocalWorkspaceSummary[]
+  /** 当前选中 Agent：通道私聊工作区的分组 key 按 Agent 区分，别名据此命中 */
+  agentId?: string | null
   /** 移动端底部抽屉：表单控件放大到触屏可用尺寸（输入框 40px，与智能体搜索框一致） */
   isMobile?: boolean
 }>(), {
   localWorkspaces: () => [],
+  agentId: null,
 })
 
 /** 触屏抽屉用大号控件（40px / 14px），桌面 popover 保持 small（24px） */
@@ -136,6 +141,16 @@ const workspaceModeOptions = computed(() => {
   }
   return options
 })
+
+// 下拉展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新
+const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
+
+function optionLabel(p: CloudProject): string {
+  const channelLabel = channelWorkspaceLabel(p.path, p.name, props.agentId, groupAliases.value)
+  if (channelLabel) return channelLabel
+  return groupAliases.value[`CLOUD:${p.path}`]?.trim() || p.name
+}
 
 async function selectWorkspace() {
   const api = (window as any).electronAPI

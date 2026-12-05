@@ -51,6 +51,7 @@
           :git-branch="gitBranch"
           :cloud-projects="cloudProjects"
           :local-workspaces="localWorkspaces"
+          :agent-id="agentId"
           @update:cloud-project-key="onCloudProjectKeyChange"
           @update:workspace-mode="onWorkspaceModeChange"
           @update:git-clone-url="onGitCloneUrlChange"
@@ -110,6 +111,7 @@
             :git-branch="gitBranch"
             :cloud-projects="cloudProjects"
             :local-workspaces="localWorkspaces"
+            :agent-id="agentId"
             @update:cloud-project-key="onCloudProjectKeyChange"
             @update:workspace-mode="onWorkspaceModeChange"
             @update:git-clone-url="onGitCloneUrlChange"
@@ -126,8 +128,9 @@
 import { ref, computed } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { cloudWorkspaceIndicator, extractGitRepoSlug, isChannelWorkspacePath, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
-import type { LocalWorkspaceSummary } from '../../stores/session'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, isHttpsGitUrl, workspaceTailLabel } from '../../utils/cloud-project'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
+import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import WorkspaceConfigFields from './WorkspaceConfigFields.vue'
 
 const props = withDefaults(defineProps<{
@@ -138,12 +141,14 @@ const props = withDefaults(defineProps<{
   workspaceMode?: string
   gitCloneUrl?: string
   gitBranch?: string
-  cloudProjects?: Array<{ name: string; path: string; isGit: boolean }>
+  cloudProjects?: CloudProject[]
   /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉与守卫数据源 */
   localWorkspaces?: LocalWorkspaceSummary[]
   isNewTask?: boolean
   disabled?: boolean
   isMobile?: boolean
+  /** 新建态当前选中 Agent：通道私聊工作区的分组 key 按 Agent 区分，别名据此命中。 */
+  agentId?: string | null
 }>(), {
   workspace: '',
   cloudProjectKey: '',
@@ -155,6 +160,7 @@ const props = withDefaults(defineProps<{
   isNewTask: false,
   disabled: false,
   isMobile: false,
+  agentId: null,
 })
 
 const emit = defineEmits<{
@@ -169,6 +175,11 @@ const emit = defineEmits<{
 const isElectronClient = typeof window !== 'undefined' && !!(window as any).electronAPI
 const configVisible = ref(false)
 
+// 通道工作区（飞书/钉钉群/私聊）的展示名与任务面板分组别名保持一致：
+// 用户在左侧重命名后，输入区芯片同步更新；无别名回落「飞书群2·oc_xxx」推导名。
+const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
+
 /** LOCAL 按钮的 title 按端分叉（技术方案 2026-11-17）：Electron 本机执行；浏览器复用已有工作区 */
 const localButtonTitle = computed(() => {
   if (isElectronClient) return '工具在本地电脑执行'
@@ -177,6 +188,15 @@ const localButtonTitle = computed(() => {
 })
 
 const displayLabel = computed(() => {
+  // 通道工作区优先用任务面板里的重命名别名（新建态 cloudProjectKey 可能还没填 group key，
+  // 由 workspace leaf / projectKey 任一命中；agentId 只影响私聊分组）。
+  const channelLabel = channelWorkspaceLabel(
+    props.workspace,
+    props.isNewTask ? props.cloudProjectKey : props.projectKey,
+    props.agentId,
+    groupAliases.value,
+  )
+  if (channelLabel) return channelLabel
   if (props.executionMode === 'LOCAL') {
     if (!props.workspace) return '选择目录'
     const parts = props.workspace.replace(/\\/g, '/').split('/').filter(Boolean)

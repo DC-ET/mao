@@ -457,7 +457,8 @@ import { useStreamWS } from '../../composables/useStreamWS'
 import { getSessionCompaction } from '../../api'
 import type { SessionCompactionSummary } from '../../api'
 import type { GitChangedFile, GitOperationType } from '../../types/git'
-import { cloudWorkspaceIndicator, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
 import { copyText } from '../../utils/clipboard'
 import { useSessionStore } from '../../stores/session'
@@ -1028,7 +1029,14 @@ const showIdlePlaceholder = computed(() => !!props.isNewTask && phaseClass.value
 
 const displayTitle = computed(() => props.title || '新任务')
 
+// 通道工作区展示名与任务面板分组共用 groupAliases：用户在分组上重命名后，
+// 右侧边栏 / 输入区芯片 / 新建下拉必须同步显示，避免回落到 chatId 推导名。
+const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
+
 const workspaceLabel = computed(() => {
+  const channelLabel = channelWorkspaceLabel(props.workspace, props.projectKey, props.agentId, groupAliases.value)
+  if (channelLabel) return channelLabel
   if (props.isNewTask) {
     // 与输入区工作区芯片同一口径：选中哪个就显示哪个。
     if (props.executionMode === 'LOCAL') {

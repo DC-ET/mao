@@ -127,7 +127,7 @@ import { ref, computed, provide, onMounted, onUnmounted, watch, nextTick, h } fr
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAgentStore } from '../../stores/agent'
-import { useSessionStore, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
+import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { persistedContextWindow } from '../../stores/session/context-window'
@@ -192,7 +192,7 @@ const newTaskCloudProjectKey = ref('')
 const newTaskWorkspaceMode = ref<string>('new')
 const newTaskGitCloneUrl = ref('')
 const newTaskGitBranch = ref('')
-const newTaskCloudProjects = ref<Array<{ name: string; path: string; isGit: boolean }>>([])
+const newTaskCloudProjects = ref<CloudProject[]>([])
 // 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建本地任务的下拉与守卫数据源，
 // 镜像 newTaskCloudProjects 的 provide → ChatPanel → ChatInput 链路
 const newTaskLocalWorkspaces = ref<LocalWorkspaceSummary[]>([])

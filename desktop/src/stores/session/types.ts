@@ -1,4 +1,4 @@
-import type { TerminalHostAvailability, WsTaskPhase } from '@mao/contracts'
+import type { TerminalHostAvailability, WorkspaceChannel, WorkspaceChatType, WsTaskPhase } from '@mao/contracts'
 
 export type SessionStatus = 'ACTIVE' | 'ARCHIVED'
 
@@ -21,9 +21,18 @@ export interface SessionEnvironmentInfo {
 }
 
 export interface CloudProject {
+  /** 项目 slug（projects/ 下的目录名），或通道工作区的 projectKey（feishu-chat-2-oc_xxx）。 */
   name: string
   path: string
   isGit: boolean
+  /** 来源：projects 下的共享项目 / 受管机器人通道工作区（新建会话下拉共用）。 */
+  kind?: 'project' | 'channel'
+  /** 通道标识（kind === 'channel' 时存在）。 */
+  channel?: WorkspaceChannel
+  /** 通道会话类型（kind === 'channel' 时存在）。 */
+  chatType?: WorkspaceChatType
+  /** 机器人账号 id（kind === 'channel' 时存在）。 */
+  accountId?: string
   /** 富化展示字段（工作区总览端点合并而来，失败时缺省=渲染纯目录名，技术方案 2026-10-29 §2.1-4） */
   sizeBytes?: number | null
   activeSessions?: number | null

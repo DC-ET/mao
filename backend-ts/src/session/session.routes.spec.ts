@@ -97,6 +97,7 @@ describe('session and admin routes', () => {
       getForkPreview: vi.fn(async () => ({ messages: [], hasMore: false, nextBeforeMessageId: null })),
       editMessageAndTruncate: vi.fn(async () => ({ id: 2, sessionId: 1, role: 'USER', content: 'edited' })),
       listSessionsForAdmin: vi.fn(async () => ({ records: [session()], total: 1, current: 1, size: 20 })),
+      listWorkspacesByUser: vi.fn(async () => []),
     } as unknown as SessionService;
     const agentLookup: AgentLookup = {
       findById: vi.fn(async () => ({ id: 9, name: 'Agent' })),
@@ -246,6 +247,23 @@ describe('session and admin routes', () => {
     expect((await json('GET', '/v1/admin/sessions/options/users')).body.data[0].username).toBe('u');
     expect((await json('GET', '/v1/admin/sessions/options/agents')).body.data[0].name).toBe('Agent');
     expect(sessionService.getFileChangeSummariesByMessageIds).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('GET /sessions/cloud-projects 返回本人可见的通道工作区', async () => {
+    const { fastify, sessionService, root } = await app();
+    mkdirSync(join(root, 'feishu-chat', '2', 'oc_group'), { recursive: true });
+    mkdirSync(join(root, 'feishu-chat', '2', 'private-7'), { recursive: true });
+    mkdirSync(join(root, 'feishu-chat', '2', 'private-8'), { recursive: true });
+    vi.mocked(sessionService.listWorkspacesByUser).mockResolvedValueOnce([
+      join(root, 'feishu-chat', '2', 'oc_group'),
+    ]);
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/cloud-projects' });
+    const data = JSON.parse(res.body).data as Array<Record<string, unknown>>;
+    expect(data.map((p) => p.name)).toEqual(['demo', 'feishu-2-private-7', 'feishu-chat-2-oc_group']);
+    expect(data[1]).toMatchObject({ kind: 'channel', channel: 'feishu', chatType: 'private', accountId: '2' });
+    expect(data[2]).toMatchObject({ kind: 'channel', channel: 'feishu', chatType: 'group', accountId: '2' });
+    expect(data[0]).toMatchObject({ kind: 'project' });
     await fastify.close();
   });
 

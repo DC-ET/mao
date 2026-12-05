@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  channelGroupKey,
+  channelWorkspaceLabel,
   cloudGroupKey,
   cloudProjectKeyForNewTask,
   cloudWorkspaceIndicator,
@@ -61,6 +63,46 @@ describe('cloudGroupKey', () => {
     expect(isSignalGroupKey(SIGNAL_GROUP_KEY)).toBe(true)
     expect(isSignalGroupKey('EMBED:7')).toBe(false)
     expect(isSignalGroupKey('CLOUD:临时工作区')).toBe(false)
+  })
+})
+
+describe('channelGroupKey（通道工作区 → 任务面板分组 key）', () => {
+  it('群聊按工作区路径分组', () => {
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/oc_abc', undefined, '7'))
+      .toBe('FEISHU_GROUP:/data/workspace/feishu-chat/2/oc_abc')
+    expect(channelGroupKey('/data/workspace/dingtalk-chat/3/cid_1', undefined, '7'))
+      .toBe('DINGTALK_GROUP:/data/workspace/dingtalk-chat/3/cid_1')
+  })
+
+  it('私聊按 Agent 分组（workspace leaf 或 projectKey 均可识别）', () => {
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/private-7', undefined, '7')).toBe('FEISHU_PRIVATE:7')
+    expect(channelGroupKey('/data/workspace/feishu-chat/2/private-7', 'feishu-2-private-7', '7')).toBe('FEISHU_PRIVATE:7')
+    expect(channelGroupKey(undefined, 'dingtalk-3-private-7', '7')).toBe('DINGTALK_PRIVATE:7')
+  })
+
+  it('非通道工作区返回 null', () => {
+    expect(channelGroupKey('/data/workspace/7/projects/demo', 'demo', '7')).toBeNull()
+    expect(channelGroupKey(undefined, undefined, '7')).toBeNull()
+  })
+})
+
+describe('channelWorkspaceLabel（通道工作区展示名）', () => {
+  const groupWs = '/data/workspace/feishu-chat/2/oc_abc'
+
+  it('任务面板别名优先', () => {
+    expect(channelWorkspaceLabel(groupWs, undefined, '7', { [`FEISHU_GROUP:${groupWs}`]: '飞书群2' })).toBe('飞书群2')
+    expect(channelWorkspaceLabel(groupWs, undefined, '7', { [`FEISHU_GROUP:${groupWs}`]: '  ' }))
+      .toBe('飞书群2·oc_abc')
+  })
+
+  it('无别名回落通道推导标签', () => {
+    expect(channelWorkspaceLabel(groupWs, undefined, '7', {})).toBe('飞书群2·oc_abc')
+    expect(channelWorkspaceLabel('/data/workspace/feishu-chat/2/private-7', undefined, '7', {})).toBe('飞书私聊')
+    expect(channelWorkspaceLabel('/data/workspace/dingtalk-chat/3/p2p-7', undefined, '7', {})).toBe('钉钉私聊')
+  })
+
+  it('非通道工作区返回 null（调用方沿用原口径）', () => {
+    expect(channelWorkspaceLabel('/data/workspace/7/projects/demo', 'demo', '7', {})).toBeNull()
   })
 })
 

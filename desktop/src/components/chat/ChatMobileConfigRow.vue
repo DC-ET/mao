@@ -20,6 +20,7 @@
       :is-new-task="isNewTask"
       :disabled="disabled"
       :is-mobile="true"
+      :agent-id="selectedAgentId"
       @update:execution-mode="handleModeChange"
       @update:workspace="w => emit('update:workspace', w)"
       @update:cloud-project-key="onCloudProjectKeyChange"
