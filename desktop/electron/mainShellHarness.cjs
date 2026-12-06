@@ -76,6 +76,9 @@ async function loadMain(options = {}) {
     appReady: false,
     windows: [],
     menuSetCount: 0,
+    applicationMenu: undefined, // Menu.setApplicationMenu 的实参（null 表示已移除原生菜单）
+    webContentsCalls: [], // 应用菜单动作触达的 webContents 方法
+    zoomLevels: [],
   }
 
   // ---- 假 BrowserWindow ----
@@ -95,14 +98,31 @@ async function loadMain(options = {}) {
       this.minimized = false
       this.focused = false
       this.webContentsOnce = {}
+      this.webContentsHandlers = {}
+      const record = (name) => () => state.webContentsCalls.push(name)
       this.webContents = {
         send: (channel, data) => state.sent.push({ channel, data, windowId: this.id }),
         setWindowOpenHandler: () => {},
         openDevTools: () => {},
-        on: () => {},
+        on: (ev, cb) => {
+          ;(this.webContentsHandlers[ev] = this.webContentsHandlers[ev] || []).push(cb)
+        },
         // 真实 Electron 加载完成后发 did-finish-load；测试里手动 emitWebContents 触发
         once: (ev, cb) => {
           ;(this.webContentsOnce[ev] = this.webContentsOnce[ev] || []).push(cb)
+        },
+        undo: record('undo'),
+        redo: record('redo'),
+        cut: record('cut'),
+        copy: record('copy'),
+        paste: record('paste'),
+        selectAll: record('selectAll'),
+        reloadIgnoringCache: record('force-reload'),
+        toggleDevTools: record('toggle-devtools'),
+        getZoomLevel: () => this.zoomLevel || 0,
+        setZoomLevel: (level) => {
+          this.zoomLevel = level
+          state.zoomLevels.push(level)
         },
       }
       state.windows.push(this)
@@ -139,11 +159,17 @@ async function loadMain(options = {}) {
         this.emit('closed')
       }
     }
+    emitWebContentsOn(ev, ...args) {
+      for (const cb of (this.webContentsHandlers[ev] || []).slice()) cb(...args)
+    }
     isVisible() { return this.visible && !this.destroyed && !this.minimized }
     isMinimized() { return this.minimized }
     isFocused() { return this.focused }
     isDestroyed() { return this.destroyed }
     setWindowOpenHandler() {}
+    reload() { state.webContentsCalls.push('reload') }
+    setFullScreen(on) { this.fullScreen = !!on }
+    isFullScreen() { return !!this.fullScreen }
   }
   FakeBrowserWindow.getAllWindows = () => state.windows.filter((w) => !w.destroyed)
 
@@ -212,7 +238,10 @@ async function loadMain(options = {}) {
     },
     Menu: {
       buildFromTemplate: (template) => ({ template }),
-      setApplicationMenu: () => { state.menuSetCount++ },
+      setApplicationMenu: (menu) => {
+        state.menuSetCount++
+        state.applicationMenu = menu
+      },
     },
     nativeImage: { createFromPath: () => ({ isEmpty: () => false, setTemplateImage() {} }) },
     Tray: FakeTray,
@@ -311,6 +340,13 @@ async function loadMain(options = {}) {
     windows: () => state.windows,
     invoke: (channel, ...args) => state.ipcHandlers[channel](null, ...args),
     emitApp: (ev, ...args) => { for (const cb of (state.appHandlers[ev] || []).slice()) cb(...args) },
+    /** 模拟渲染层按键（before-input-event），返回带 defaultPrevented 的事件对象 */
+    emitBeforeInput: (input) => {
+      const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+      const w = win()
+      if (w) w.emitWebContentsOn('before-input-event', event, input)
+      return event
+    },
     emitUpdater: (ev, ...args) => {
       for (const cb of (state.updaterHandlers[ev] || []).slice()) cb(...args)
     },

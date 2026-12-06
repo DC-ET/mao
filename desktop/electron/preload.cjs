@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   minimizeWindow: () => ipcRenderer.invoke('window-minimize'),
   maximizeWindow: () => ipcRenderer.invoke('window-maximize'),
   closeWindow: () => ipcRenderer.invoke('window-close'),
+  // TopNav 应用菜单（Windows/Linux 原生菜单已移除）：动作 id 由主进程白名单校验
+  appMenuAction: (action) => ipcRenderer.invoke('app-menu-action', action),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   openFeishuAuthWindow: (authUrl, callbackPath) => ipcRenderer.invoke('open-feishu-auth-window', { authUrl, callbackPath }),
   selectDirectory: () => ipcRenderer.invoke('select-directory'),

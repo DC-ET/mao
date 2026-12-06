@@ -2,6 +2,17 @@
 type BrowserQualityLevel = 0 | 1 | 2 | 3
 
 /**
+ * TopNav 应用菜单动作 id（Windows/Linux 原生菜单移除后由渲染层接管）。
+ * 与 desktop/electron/main.cjs 的 APP_MENU_ACTIONS 白名单一一对应。
+ */
+type AppMenuAction =
+  | 'server-settings' | 'check-update' | 'install-update' | 'quit'
+  | 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+  | 'reload' | 'force-reload' | 'toggle-devtools'
+  | 'reset-zoom' | 'zoom-in' | 'zoom-out' | 'toggle-fullscreen'
+  | 'minimize' | 'close'
+
+/**
  * 会话 shell 环境包（与 @mao/contracts SessionShellEnv 同构；本声明文件自包含）。
  * 服务端随 tool_execute / 中继 open 下发，桌面内嵌终端经 shell_env_request 按需拉取。
  */
@@ -439,6 +450,8 @@ interface ElectronAPI {
   minimizeWindow(): Promise<void>
   maximizeWindow(): Promise<void>
   closeWindow(): Promise<void>
+  /** TopNav 应用菜单动作；主进程按白名单校验，未知 id 返回 { ok: false }。 */
+  appMenuAction(action: AppMenuAction): Promise<{ ok: boolean }>
   openExternal(url: string): Promise<void>
   openFeishuAuthWindow(authUrl: string, callbackPath?: string): Promise<{ state: string; code?: string }>
   selectDirectory(): Promise<string | null>

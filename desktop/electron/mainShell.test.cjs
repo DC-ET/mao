@@ -700,3 +700,49 @@ test('闪烁：false 沿直接复位；重复 true 沿各驱动一次', async ()
   await h.invoke('desktop-flash-frame', true)
   assert.deepEqual(h.state.flashCalls, [false, true, true], 'true 沿逐次驱动（状态沿由渲染层保证，主进程透传）')
 })
+
+// ===== 应用菜单：移除原生菜单栏，动作交给 TopNav =====
+
+test('应用菜单：Windows 彻底移除原生菜单栏，macOS 保留系统菜单', async () => {
+  const win = await loadMain({ platform: 'win32' })
+  assert.equal(win.state.applicationMenu, null, 'Windows 不应再有原生菜单栏（按 Alt 也不唤出）')
+  assert.ok(win.state.menuSetCount > 0, '仍应显式 setApplicationMenu(null) 清掉旧菜单')
+
+  const mac = await loadMain({ platform: 'darwin' })
+  assert.ok(mac.state.applicationMenu?.template, 'macOS 应保留系统菜单模板')
+  assert.equal(mac.state.applicationMenu.template[0].label, 'Mao')
+})
+
+test('应用菜单：app-menu-action 白名单拒绝未知 id，只分发已知动作', async () => {
+  const h = await loadMain({ platform: 'win32' })
+  assert.deepEqual(await h.invoke('app-menu-action', 'not-an-action'), { ok: false })
+  assert.deepEqual(h.state.webContentsCalls, [], '未知动作不得触达 webContents')
+
+  assert.deepEqual(await h.invoke('app-menu-action', 'copy'), { ok: true })
+  assert.deepEqual(await h.invoke('app-menu-action', 'zoom-in'), { ok: true })
+  assert.deepEqual(await h.invoke('app-menu-action', 'reset-zoom'), { ok: true })
+  assert.deepEqual(h.state.webContentsCalls, ['copy'])
+  assert.deepEqual(h.state.zoomLevels, [1, 0], '放大后归零应回到默认缩放')
+})
+
+test('应用菜单：role 快捷键在 Windows 由 before-input-event 补回，编辑类不拦截', async () => {
+  const h = await loadMain({ platform: 'win32' })
+  const reload = h.emitBeforeInput({ key: 'r', control: true, shift: false, alt: false, repeat: false })
+  assert.equal(reload.defaultPrevented, true)
+  assert.deepEqual(h.state.webContentsCalls, ['reload'])
+
+  const devtools = h.emitBeforeInput({ key: 'F12', control: false, shift: false, alt: false })
+  assert.equal(devtools.defaultPrevented, true)
+  assert.deepEqual(h.state.webContentsCalls, ['reload', 'toggle-devtools'])
+
+  const typing = h.emitBeforeInput({ key: 'z', control: true, shift: false, alt: false })
+  assert.equal(typing.defaultPrevented, false, 'Ctrl+Z 等编辑快捷键交给 Chromium 原生处理')
+  assert.deepEqual(h.state.webContentsCalls, ['reload', 'toggle-devtools'])
+})
+
+test('应用菜单：macOS 不注册 before-input-event（role 快捷键由系统菜单提供）', async () => {
+  const h = await loadMain({ platform: 'darwin' })
+  const event = h.emitBeforeInput({ key: 'r', meta: true, repeat: false })
+  assert.equal(event.defaultPrevented, false)
+  assert.deepEqual(h.state.webContentsCalls, [])
+})

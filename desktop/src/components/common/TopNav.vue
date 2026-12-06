@@ -29,6 +29,38 @@
       </div>
     </div>
     <div class="nav-right">
+      <!-- Windows/Linux 原生菜单已移除，菜单入口收进这里；macOS 仍用系统菜单栏 -->
+      <el-popover
+        v-if="showAppMenu"
+        v-model:visible="appMenuOpen"
+        trigger="click"
+        placement="bottom-start"
+        :width="244"
+        popper-class="app-menu-popper"
+      >
+        <template #reference>
+          <div class="theme-toggle app-menu-toggle" role="button" aria-label="应用菜单" title="应用菜单">
+            <el-icon :size="16"><Menu /></el-icon>
+          </div>
+        </template>
+        <div class="app-menu" role="menu" aria-label="应用菜单">
+          <div v-for="group in appMenuGroups" :key="group.label" class="app-menu-group" role="group">
+            <div class="app-menu-group-label">{{ group.label }}</div>
+            <button
+              v-for="item in group.items"
+              :key="item.id"
+              type="button"
+              class="app-menu-item"
+              role="menuitem"
+              :disabled="item.disabled"
+              @click="runAppMenuAction(item)"
+            >
+              <span>{{ item.label }}</span>
+              <kbd v-if="item.shortcut" class="app-menu-shortcut">{{ item.shortcut }}</kbd>
+            </button>
+          </div>
+        </div>
+      </el-popover>
       <el-tooltip content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
         <div class="theme-toggle" role="button" aria-label="右侧面板" @click="toggleRight">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -156,7 +188,7 @@
     <ShortcutHelpDialog ref="shortcutHelpRef" />
   </nav>
 </template><script setup lang="ts">
-import { ArrowLeft, ChatLineSquare, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatLineSquare, Menu, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -169,6 +201,7 @@ import { useVersionCheck } from '../../composables/useVersionCheck'
 import { readScreenFillingWindow, reserveMacTrafficLightInset as shouldReserveMacTrafficLightInset } from '../../utils/macTrafficLightInset'
 import { resolveUpdateClickAction, summarizeUpdateError } from '../../utils/update-click'
 import { isElectronClient } from '../../utils/platform'
+import { APP_MENU_GROUPS, type AppMenuItem } from '../../utils/appMenu'
 import { terminalAvailability as computeTerminalAvailability } from '../../utils/terminal-availability'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { goBackToWorkbench } from '../../utils/workbench-nav'
@@ -196,6 +229,14 @@ const commandPaletteRef = ref()
 const shortcutHelpRef = ref()
 const commandsDrawerVisible = ref(false)
 const inboxDrawerVisible = ref(false)
+
+/** 应用菜单：仅 Electron 非 macOS 显示（macOS 保留系统菜单栏，避免破坏平台习惯） */
+const appMenuOpen = ref(false)
+const appMenuPlatform = ref('')
+const showAppMenu = computed(() =>
+  isElectronClient() && appMenuPlatform.value !== '' && appMenuPlatform.value !== 'darwin'
+)
+type AppMenuItemView = AppMenuItem & { disabled?: boolean }
 
 /**
  * 命令面板宿主动作（技术方案 D4）：12 个回调（含批次 29 提案 3 的三个上下文动作转发，
@@ -285,6 +326,21 @@ const {
   isAndroidCapacitor
 } = useVersionCheck()
 
+/** 原生菜单移除后由 TopNav 接管；检查更新项跟随本组件已有的 useVersionCheck 状态 */
+const appMenuGroups = computed(() => APP_MENU_GROUPS.map((group) => ({
+  ...group,
+  items: group.items.map((item): AppMenuItemView => {
+    if (item.id !== 'check-update') return item
+    if (appUpdateDownloaded.value) return { ...item, label: '重启完成更新' }
+    if (appUpdateStatus.value === 'downloading' || appUpdateStatus.value === 'available') {
+      const percent = appUpdateProgress.value == null ? '' : ` ${Math.round(appUpdateProgress.value)}%`
+      return { ...item, label: `正在下载新版本${percent}`, disabled: true }
+    }
+    if (appUpdateStatus.value === 'checking') return { ...item, label: '正在检查更新', disabled: true }
+    return item
+  })
+})))
+
 const isSettingsRoute = computed(() => route.path.startsWith('/settings'))
 const showUpdateIndicator = computed(() => hasUpdate.value || appUpdateAvailable.value)
 const updateTooltip = computed(() => {
@@ -315,6 +371,11 @@ onMounted(() => {
   document.addEventListener('keydown', handleSearchShortcut)
   syncScreenFilling()
   window.addEventListener('resize', syncScreenFilling)
+  if (isElectronClient()) {
+    void window.electronAPI?.getPlatform().then((platform) => {
+      appMenuPlatform.value = platform
+    })
+  }
 })
 
 onUnmounted(() => {
@@ -451,6 +512,24 @@ function handleUpdateClick() {
       // 重载后 TopNav 挂载会立即重新检查客户端更新，不会漏掉新版本。
       reloadApp()
   }
+}
+
+/** 应用菜单动作分发：窗口动作走既有 IPC，其余走白名单 app-menu-action */
+function runAppMenuAction(item: AppMenuItemView) {
+  if (item.disabled) return
+  appMenuOpen.value = false
+  const api = window.electronAPI
+  if (!api) return
+  if (item.id === 'check-update' && appUpdateDownloaded.value) {
+    void confirmInstallUpdate()
+    return
+  }
+  if (item.channel === 'window') {
+    if (item.id === 'minimize') void api.minimizeWindow()
+    else if (item.id === 'close') void api.closeWindow()
+    return
+  }
+  void api.appMenuAction(item.id)
 }
 
 async function handleCommand(command: string) {
@@ -626,6 +705,61 @@ async function handleCommand(command: string) {
 .theme-toggle:hover {
   color: var(--aw-nav-text);
   background: rgba(0, 0, 0, 0.06);
+}
+
+/* 应用菜单：替代 Windows/Linux 原生菜单栏，浮层由 el-popover teleport 到 body */
+.app-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 主窗最小高度 600px，菜单比它高时改为内部滚动，不让末项被窗口裁掉 */
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+
+.app-menu-group + .app-menu-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--aw-divider-soft);
+}
+
+.app-menu-group-label {
+  padding: 2px 10px 4px;
+  font-size: var(--aw-text-caption);
+  color: var(--aw-nav-text-muted);
+}
+
+.app-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--aw-nav-text);
+  font-size: var(--aw-text-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-menu-item:hover:not(:disabled) {
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
+}
+
+.app-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.app-menu-shortcut {
+  font-family: inherit;
+  font-size: var(--aw-text-caption);
+  color: var(--aw-nav-text-muted);
+  white-space: nowrap;
 }
 
 .commands-toggle {

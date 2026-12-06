@@ -335,7 +335,7 @@ function sendToRenderer(channel, data) {
 function setUpdaterStatus(status, progressPercent = updaterProgressPercent) {
   updaterStatus = status
   updaterProgressPercent = progressPercent
-  buildApplicationMenu()
+  syncApplicationMenu()
 }
 
 function currentUpdateFeedUrl() {
@@ -581,42 +581,33 @@ function buildServerMenuItem() {
   }
 }
 
-function buildApplicationMenu() {
+// Windows/Linux 上原生菜单栏与系统标题栏叠成两条栏；菜单入口已移入 TopNav 应用菜单，
+// 这里彻底移除应用菜单（按 Alt 也不会再唤出）。macOS 保留系统菜单栏，符合平台习惯。
+function syncApplicationMenu() {
   if (!app.isReady()) return
-
-  const template = []
-
-  if (process.platform === 'darwin') {
-    template.push({
-      label: 'Mao',
-      submenu: [
-        { role: 'about', label: '关于 Mao' },
-        { type: 'separator' },
-        buildServerMenuItem(),
-        { type: 'separator' },
-        buildUpdateMenuItem(),
-        { type: 'separator' },
-        { role: 'services', label: '服务' },
-        { type: 'separator' },
-        { role: 'hide', label: '隐藏 Mao' },
-        { role: 'hideOthers', label: '隐藏其他' },
-        { role: 'unhide', label: '全部显示' },
-        { type: 'separator' },
-        { role: 'quit', label: '退出 Mao' }
-      ]
-    })
-  } else {
-    template.push({
-      label: 'Mao',
-      submenu: [
-        buildServerMenuItem(),
-        { type: 'separator' },
-        buildUpdateMenuItem(),
-        { type: 'separator' },
-        { role: 'quit', label: '退出 Mao' }
-      ]
-    })
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null)
+    return
   }
+
+  const template = [{
+    label: 'Mao',
+    submenu: [
+      { role: 'about', label: '关于 Mao' },
+      { type: 'separator' },
+      buildServerMenuItem(),
+      { type: 'separator' },
+      buildUpdateMenuItem(),
+      { type: 'separator' },
+      { role: 'services', label: '服务' },
+      { type: 'separator' },
+      { role: 'hide', label: '隐藏 Mao' },
+      { role: 'hideOthers', label: '隐藏其他' },
+      { role: 'unhide', label: '全部显示' },
+      { type: 'separator' },
+      { role: 'quit', label: '退出 Mao' }
+    ]
+  }]
 
   template.push(
     {
@@ -655,6 +646,70 @@ function buildApplicationMenu() {
   )
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+// TopNav 应用菜单动作白名单（与 desktop/src/utils/appMenu.ts 的 id 保持一致）。
+// IPC 只接受这里的 id，避免渲染层借菜单通道调用任意 Electron 能力。
+const APP_MENU_ACTIONS = new Set([
+  'server-settings', 'check-update', 'install-update', 'quit',
+  'undo', 'redo', 'cut', 'copy', 'paste', 'selectAll',
+  'reload', 'force-reload', 'toggle-devtools', 'reset-zoom', 'zoom-in', 'zoom-out', 'toggle-fullscreen',
+  'minimize', 'close'
+])
+
+function runAppMenuAction(action) {
+  if (!APP_MENU_ACTIONS.has(action)) return false
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  const contents = win ? win.webContents : null
+  switch (action) {
+    case 'server-settings': openServerPickerWindow(); break
+    case 'check-update': void checkForAppUpdateFromMenu(); break
+    case 'install-update': void installDownloadedUpdate(); break
+    case 'quit': app.quit(); break
+    case 'undo': contents?.undo(); break
+    case 'redo': contents?.redo(); break
+    case 'cut': contents?.cut(); break
+    case 'copy': contents?.copy(); break
+    case 'paste': contents?.paste(); break
+    case 'selectAll': contents?.selectAll(); break
+    case 'reload': win?.reload(); break
+    case 'force-reload': contents?.reloadIgnoringCache(); break
+    case 'toggle-devtools': contents?.toggleDevTools(); break
+    case 'reset-zoom': contents?.setZoomLevel(0); break
+    case 'zoom-in': if (contents) contents.setZoomLevel(contents.getZoomLevel() + 1); break
+    case 'zoom-out': if (contents) contents.setZoomLevel(contents.getZoomLevel() - 1); break
+    case 'toggle-fullscreen': if (win) win.setFullScreen(!win.isFullScreen()); break
+    case 'minimize': win?.minimize(); break
+    case 'close': win?.close(); break
+  }
+  return true
+}
+
+/**
+ * 原生菜单移除后，Electron role 附带的快捷键也随之消失（Ctrl+R / F12 / 缩放 / 全屏等）。
+ * 在 before-input-event 里按白名单补回；不拦截编辑类快捷键（Ctrl+Z/X/C/V/A），
+ * 那些由 Chromium 在输入框内原生处理。
+ */
+function handleMenuAccelerator(event, input) {
+  if (!input || input.repeat) return
+  const mod = process.platform === 'darwin' ? input.meta : input.control
+  const key = (input.key || '').toLowerCase()
+  let action = null
+
+  if (mod && !input.shift && !input.alt && key === 'r') action = 'reload'
+  else if (mod && input.shift && !input.alt && key === 'r') action = 'force-reload'
+  else if (input.key === 'F12' || (mod && input.shift && !input.alt && key === 'i')) action = 'toggle-devtools'
+  else if (mod && !input.shift && !input.alt && key === '0') action = 'reset-zoom'
+  // Windows 上 '+' 通常是 Shift+'='，两种键位都要命中（与 Ctrl++ role 一致）
+  else if (mod && !input.alt && (key === '+' || key === '=')) action = 'zoom-in'
+  else if (mod && !input.shift && !input.alt && key === '-') action = 'zoom-out'
+  else if (input.key === 'F11') action = 'toggle-fullscreen'
+  else if (mod && !input.shift && !input.alt && key === 'm') action = 'minimize'
+  else if (mod && !input.shift && !input.alt && key === 'w') action = 'close'
+
+  if (!action) return
+  event.preventDefault()
+  runAppMenuAction(action)
 }
 
 function serializeUpdaterError(error) {
@@ -775,7 +830,7 @@ async function checkForAppUpdate() {
       })
       .finally(() => {
         updateCheckPromise = null
-        buildApplicationMenu()
+        syncApplicationMenu()
       })
   }
   return updateCheckPromise
@@ -1114,6 +1169,11 @@ function createWindow() {
     shell.openExternal(url)
     return { action: 'deny' }
   })
+
+  // 非 macOS 没有原生菜单栏，role 快捷键由这里补回；macOS 仍由系统菜单提供。
+  if (process.platform !== 'darwin') {
+    mainWindow.webContents.on('before-input-event', handleMenuAccelerator)
+  }
 
   // 关窗拦截（P2，默认托盘化）：quitting 旗标未置位且偏好为托盘时，红点/X/窗口菜单「关闭」
   // 一律 hide 而非销毁——渲染层与 WS 存活，任务继续跑、通知照常可达。
@@ -1463,7 +1523,7 @@ ipcMain.handle('desktop-shortcut-set', (event, accel) => {
 app.whenReady().then(() => {
   // 中继终端主机：登录后即连（未登录时空转），登出/账号切换由 token 钩子收敛
   terminalHost.start()
-  buildApplicationMenu()
+  syncApplicationMenu()
   createWindow()
   initTray()
   // 快捷键按偏好注册（默认 Alt+Shift+M）；失败时回传提示
@@ -1678,6 +1738,11 @@ ipcMain.handle('window-close', () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.close()
   }
+})
+
+// TopNav 应用菜单：白名单动作分发；未知 id 直接拒绝，不落到 switch 之外。
+ipcMain.handle('app-menu-action', (_event, action) => {
+  return { ok: runAppMenuAction(action) }
 })
 
 // ========== Original IPC handlers ==========

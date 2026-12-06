@@ -234,6 +234,11 @@
   -webkit-app-region: no-drag;
 }
 
+/* 应用菜单（TopNav）自己的内边距已由 .app-menu 控制，去掉 el-popover 默认留白 */
+.el-popover.app-menu-popper {
+  padding: 6px 0;
+}
+
 @media (max-width: 768px) {
   .usage-drawer .el-drawer__header > :first-child {
     margin-right: 0;
