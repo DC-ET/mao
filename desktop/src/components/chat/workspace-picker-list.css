@@ -8,6 +8,12 @@
   border-radius: var(--aw-radius-md);
   overflow: hidden auto;
   max-height: 204px;
+  /* 隐藏滚动条（经典滚动条太占视觉），滚轮/触摸/键盘滚动不受影响 */
+  scrollbar-width: none;
+}
+
+.pp-list::-webkit-scrollbar {
+  display: none;
 }
 
 .pp-item {

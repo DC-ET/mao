@@ -446,6 +446,12 @@ const summary = computed(() => {
   min-height: 0;
   overflow-y: auto;
   padding: 2px 2px 4px;
+  /* 隐藏滚动条（与 .pp-list 同口径），滚轮/触摸滚动不受影响 */
+  scrollbar-width: none;
+}
+
+.pp-body::-webkit-scrollbar {
+  display: none;
 }
 
 .pp-footer {
