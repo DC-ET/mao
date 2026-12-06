@@ -2,6 +2,38 @@
   <nav class="top-nav">
     <div class="nav-left" :class="{ 'is-mac': reserveTrafficLightInset }">
       <div class="nav-left-actions">
+        <!-- Windows/Linux 原生菜单已移除，菜单入口收进顶栏最左；macOS 仍用系统菜单栏 -->
+        <el-popover
+          v-if="showAppMenu"
+          v-model:visible="appMenuOpen"
+          trigger="click"
+          placement="bottom-start"
+          :width="244"
+          popper-class="app-menu-popper"
+        >
+          <template #reference>
+            <div class="theme-toggle app-menu-toggle" role="button" aria-label="应用菜单" title="应用菜单">
+              <el-icon :size="16"><Menu /></el-icon>
+            </div>
+          </template>
+          <div class="app-menu" role="menu" aria-label="应用菜单">
+            <div v-for="group in appMenuGroups" :key="group.label" class="app-menu-group" role="group">
+              <div class="app-menu-group-label">{{ group.label }}</div>
+              <button
+                v-for="item in group.items"
+                :key="item.id"
+                type="button"
+                class="app-menu-item"
+                role="menuitem"
+                :disabled="item.disabled"
+                @click="runAppMenuAction(item)"
+              >
+                <span>{{ item.label }}</span>
+                <kbd v-if="item.shortcut" class="app-menu-shortcut">{{ item.shortcut }}</kbd>
+              </button>
+            </div>
+          </div>
+        </el-popover>
         <!--
           「我的工作区」文件夹入口暂时隐藏（功能打磨中，暂不面向用户开放）。
           恢复：放回下方注释掉的 el-tooltip 块，并恢复 script 里的 openMyWorkspaces
@@ -29,38 +61,6 @@
       </div>
     </div>
     <div class="nav-right">
-      <!-- Windows/Linux 原生菜单已移除，菜单入口收进这里；macOS 仍用系统菜单栏 -->
-      <el-popover
-        v-if="showAppMenu"
-        v-model:visible="appMenuOpen"
-        trigger="click"
-        placement="bottom-start"
-        :width="244"
-        popper-class="app-menu-popper"
-      >
-        <template #reference>
-          <div class="theme-toggle app-menu-toggle" role="button" aria-label="应用菜单" title="应用菜单">
-            <el-icon :size="16"><Menu /></el-icon>
-          </div>
-        </template>
-        <div class="app-menu" role="menu" aria-label="应用菜单">
-          <div v-for="group in appMenuGroups" :key="group.label" class="app-menu-group" role="group">
-            <div class="app-menu-group-label">{{ group.label }}</div>
-            <button
-              v-for="item in group.items"
-              :key="item.id"
-              type="button"
-              class="app-menu-item"
-              role="menuitem"
-              :disabled="item.disabled"
-              @click="runAppMenuAction(item)"
-            >
-              <span>{{ item.label }}</span>
-              <kbd v-if="item.shortcut" class="app-menu-shortcut">{{ item.shortcut }}</kbd>
-            </button>
-          </div>
-        </div>
-      </el-popover>
       <el-tooltip content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
         <div class="theme-toggle" role="button" aria-label="右侧面板" @click="toggleRight">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
