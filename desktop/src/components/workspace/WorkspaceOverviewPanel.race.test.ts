@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createApp, type App } from 'vue'
+import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import WorkspaceOverviewPanel from './WorkspaceOverviewPanel.vue'
 
@@ -39,6 +40,7 @@ function entry(name: string, overrides: Record<string, unknown> = {}) {
     isGit: false,
     sizeBytes: null,
     sizeState: 'pending',
+    totalSessions: 0,
     activeSessions: 0,
     archivedSessions: 0,
     lastUsedAt: null,
@@ -101,6 +103,8 @@ describe('WorkspaceOverviewPanel 竞态回归', () => {
   async function mount(flush: () => Promise<unknown> = flushMacro): Promise<void> {
     app = createApp(WorkspaceOverviewPanel as never)
     app.use(ElementPlus)
+    // confirmDelete 成功后会失效会话列表缓存（useSessionStore），测试挂载需装 pinia
+    app.use(createPinia())
     const vm = app.mount(host) as unknown as { $: { setupState: SetupState } }
     setupState = vm.$.setupState
     await flush()

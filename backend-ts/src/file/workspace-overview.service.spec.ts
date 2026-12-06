@@ -67,10 +67,12 @@ describe('WorkspaceOverviewService.listOverview', () => {
     const { entries } = await service.listOverview(7);
     const demoEntry = entries.find(e => e.name === 'demo')!;
     // 前缀归并：目录本身 + 目录内工作区都计入；lastUsedAt 取 max
+    expect(demoEntry.totalSessions).toBe(4);
     expect(demoEntry.activeSessions).toBe(2);
     expect(demoEntry.archivedSessions).toBe(2);
     expect(demoEntry.lastUsedAt).toBe('2026-10-30 11:00:00');
     const otherEntry = entries.find(e => e.name === 'other-ws')!;
+    expect(otherEntry.totalSessions).toBe(5);
     expect(otherEntry.activeSessions).toBe(0);
   });
 
@@ -157,6 +159,7 @@ describe('WorkspaceOverviewService 机器人通道工作区（技术方案 2026-
     const { entries } = await service.listOverview(7);
     const entry = entries.find(e => e.path === feishuGroup)!;
     // 群目录按设计多人共享：计数走跨用户聚合（同群其他用户的会话也计入）
+    expect(entry.totalSessions).toBe(4);
     expect(entry.activeSessions).toBe(2);
     expect(entry.archivedSessions).toBe(2);
     expect(entry.lastUsedAt).toBe('2026-11-01 09:00:00');

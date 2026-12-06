@@ -45,6 +45,15 @@
             :aria-pressed="source === 'existing' && p === selectedProject"
             @click="pickProject(p)"
           >
+            <!-- 工作区头像：与任务面板分组同一事实源（自定义头像 > 通道品牌 > 云端图标），审查追加项 -->
+            <span class="pp-avatar" :class="`tone-${avatarTone(workspaceGroupKey(p))}`">
+              <img v-if="workspaceAvatarUrl(p)" class="pp-avatar-img" :src="workspaceAvatarUrl(p)" alt="" />
+              <img v-else-if="workspaceIconKind(p) === 'feishu'" class="pp-avatar-brand" :src="feishuLogo" alt="" />
+              <img v-else-if="workspaceIconKind(p) === 'dingtalk'" class="pp-avatar-brand" :src="dingtalkLogo" alt="" />
+              <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
+              </svg>
+            </span>
             <span class="pp-item-name">{{ projectLabel(p) }}</span>
             <span class="pp-item-meta">{{ cloudProjectSessionCount(p) }}</span>
           </button>
@@ -137,20 +146,26 @@
 import { computed, ref, watch } from 'vue'
 import { Connection, FolderOpened, Plus, Search } from '@element-plus/icons-vue'
 import type { CloudProject } from '../../stores/session'
-import type { CloudProjectOption } from '../../utils/cloud-project'
+import type { CloudProjectOption, GroupIconKind } from '../../utils/cloud-project'
 import {
+  channelGroupKey,
   channelWorkspaceLabel,
   cloudProjectOptionLabel,
   cloudProjectOptionValue,
   cloudProjectSessionCount,
   extractGitRepoSlug,
   findCloudProjectOption,
+  groupIconKind,
   isChannelWorkspacePath,
   shortWorkspacePath,
   validateProjectSlug,
   validateHttpsGitUrl,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
+import { resolveAvatarUrl } from '../../utils/avatar'
+import { avatarTone } from '../task/sidebarVisual'
+import feishuLogo from '../../assets/feishu-logo.svg'
+import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
@@ -202,9 +217,22 @@ const fieldSize = computed(() => (props.isMobile ? 'large' : 'small'))
 
 const projects = computed<CloudProject[]>(() => props.cloudProjects ?? [])
 
-// 展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新
-const { groupAliases, loadPrefs } = useTaskPanelPrefs()
+// 展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新；头像同理走 groupAvatars
+const { groupAliases, groupAvatars, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
+
+/** 每个条目对应的任务面板分组 key（与左侧面板同一事实源，别名/头像据此命中）。 */
+function workspaceGroupKey(p: CloudProject): string {
+  return channelGroupKey(p.path, p.name, props.agentId) ?? `CLOUD:${p.path}`
+}
+
+function workspaceIconKind(p: CloudProject): GroupIconKind {
+  return groupIconKind(workspaceGroupKey(p))
+}
+
+function workspaceAvatarUrl(p: CloudProject): string | undefined {
+  return resolveAvatarUrl(groupAvatars.value[workspaceGroupKey(p)])
+}
 
 /** 显式预填（总览「用于新任务」/ 通道沿用）：锁定列表，只读展示 + 改选出口。
  * 列表选中通道条目时 workspace 同样被写入通道路径，但一定带 key；通道路径且无 key
@@ -510,6 +538,58 @@ const summary = computed(() => {
 .pp-item.on {
   background: var(--aw-primary-lighter);
 }
+
+/* 工作区头像（2026-12-06）：任务面板侧栏同款观感的紧凑版。tone 调色板与
+   task-index-panel.css 的 avatar 家族一致，但作用域独立——那边全部规则挂在
+   .task-index-panel 下，跨面板复用会裸奔，不直接引 TaskSidebarAvatar。 */
+.pp-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
+}
+
+.pp-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pp-avatar-brand {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.pp-avatar-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pp-avatar.tone-blue { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
+.pp-avatar.tone-mint { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
+.pp-avatar.tone-violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }
+.pp-avatar.tone-orange { background: linear-gradient(145deg, #fff2df, #ffe2bc); color: #b56108; }
+.pp-avatar.tone-cyan { background: linear-gradient(145deg, #e2f5fb, #c9ebf6); color: #167391; }
+.pp-avatar.tone-rose { background: linear-gradient(145deg, #fdebf0, #fad4df); color: #b8335b; }
+.pp-avatar.tone-slate { background: linear-gradient(145deg, #eceef2, #dfe2e8); color: #5b6472; }
+
+[data-theme="dark"] .pp-avatar.tone-blue { background: linear-gradient(145deg, #1b2f52, #162642); color: #7bb2ff; }
+[data-theme="dark"] .pp-avatar.tone-mint { background: linear-gradient(145deg, #16382b, #112b21); color: #63d8a3; }
+[data-theme="dark"] .pp-avatar.tone-violet { background: linear-gradient(145deg, #2d204a, #23183b); color: #bda1ff; }
+[data-theme="dark"] .pp-avatar.tone-orange { background: linear-gradient(145deg, #422c14, #33220f); color: #f7b267; }
+[data-theme="dark"] .pp-avatar.tone-cyan { background: linear-gradient(145deg, #153542, #102933); color: #67d1ed; }
+[data-theme="dark"] .pp-avatar.tone-rose { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
+[data-theme="dark"] .pp-avatar.tone-slate { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
 
 .pp-item-name {
   flex: 1 1 auto;

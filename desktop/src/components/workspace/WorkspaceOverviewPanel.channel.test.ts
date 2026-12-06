@@ -39,6 +39,7 @@ function entry(name: string, overrides: Record<string, unknown> = {}) {
     isGit: false,
     sizeBytes: null,
     sizeState: 'ready',
+    totalSessions: 0,
     activeSessions: 0,
     archivedSessions: 0,
     lastUsedAt: null,

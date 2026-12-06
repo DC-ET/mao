@@ -490,7 +490,7 @@ async function enrichCloudProjectsWithOverview(generation: number) {
     newTaskCloudProjects.value = (newTaskCloudProjects.value ?? []).map(p => {
       const info = byPath.get(p.path)
       if (info == null) return p
-      return { ...p, sizeBytes: info.sizeBytes, activeSessions: info.activeSessions, archivedSessions: info.archivedSessions }
+      return { ...p, sizeBytes: info.sizeBytes, totalSessions: info.totalSessions, activeSessions: info.activeSessions, archivedSessions: info.archivedSessions }
     })
   } catch { /* 静默回落纯目录名 */ }
 }

@@ -25,6 +25,9 @@ export interface WorkspaceOverviewEntry {
   isGit: boolean;
   sizeBytes: number | null;
   sizeState: SizeState;
+  /** 全部会话数（含空闲/运行/归档，deleted=0）：新建任务面板「N 会话」用这个口径 */
+  totalSessions: number;
+  /** 运行相位（RUNNING/RESUMING/WAITING_APPROVAL/CANCELLING）会话数：总览「进行中 N」用这个口径 */
   activeSessions: number;
   archivedSessions: number;
   lastUsedAt: string | null;
@@ -147,12 +150,14 @@ export class WorkspaceOverviewService {
     usage?: Map<string, { total: number; active: number; archived: number; lastUsedAt: string | null }>,
   ): WorkspaceOverviewEntry {
     // 会话关联按目录前缀归并：workspace === 目录，或 workspace 位于目录之内（D4③ 同口径）
+    let totalSessions = 0;
     let activeSessions = 0;
     let archivedSessions = 0;
     let lastUsedAt: string | null = null;
     if (usage != null) {
       for (const [workspace, stat] of usage) {
         if (workspace !== path && !workspace.startsWith(path + sep)) continue;
+        totalSessions += stat.total;
         activeSessions += stat.active;
         archivedSessions += stat.archived;
         if (stat.lastUsedAt != null && (lastUsedAt == null || stat.lastUsedAt > lastUsedAt)) {
@@ -167,6 +172,7 @@ export class WorkspaceOverviewService {
       isGit: existsSync(join(path, '.git')),
       sizeBytes: null,
       sizeState: 'ready',
+      totalSessions,
       activeSessions,
       archivedSessions,
       lastUsedAt,

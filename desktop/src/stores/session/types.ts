@@ -35,6 +35,9 @@ export interface CloudProject {
   accountId?: string
   /** 富化展示字段（工作区总览端点合并而来，失败时缺省=渲染纯目录名，技术方案 2026-10-29 §2.1-4） */
   sizeBytes?: number | null
+  /** 全部会话数（含空闲/运行/归档）：新建面板「N 会话」口径 */
+  totalSessions?: number | null
+  /** 运行相位会话数（总览「进行中 N」口径，选择器不用它计数） */
   activeSessions?: number | null
   archivedSessions?: number | null
 }

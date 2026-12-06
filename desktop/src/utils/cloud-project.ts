@@ -423,9 +423,17 @@ export function gitSlugCollidesWithProject(
   return !!slug && projects.some(p => p.name === slug)
 }
 
-/** 项目列表右侧的会话数副标题（overview 富化字段缺省=「—」，技术方案 2026-12-05 §4.2）。 */
-export function cloudProjectSessionCount(p: Pick<CloudProject, 'activeSessions'>): string {
-  return p.activeSessions == null ? '—' : `${p.activeSessions} 会话`
+/**
+ * 项目列表右侧的会话数副标题（overview 富化字段缺省=「—」，技术方案 2026-12-05 §4.2）。
+ * 口径=全部会话：优先 totalSessions；旧后端无该字段时以 active+archived 近似
+ * （activeSessions 只是运行相位数，空闲会话不计，直接用它恒显示 0）。
+ */
+export function cloudProjectSessionCount(
+  p: Pick<CloudProject, 'activeSessions' | 'archivedSessions' | 'totalSessions'>,
+): string {
+  if (p.totalSessions == null && p.activeSessions == null && p.archivedSessions == null) return '—'
+  const total = p.totalSessions ?? (p.activeSessions ?? 0) + (p.archivedSessions ?? 0)
+  return `${total} 会话`
 }
 
 /** 工作区路径压成尾段展示（摘要块第二行）：多于两段时只保留最后两级，如 …/projects/mao。 */

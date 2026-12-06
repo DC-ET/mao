@@ -591,13 +591,19 @@ describe('gitSlugCollidesWithProject（Git 重名判定，不自动降级的前�
 
 describe('cloudProjectSessionCount（列表只展示会话数，不展示大小/Git 标记）', () => {
   it('富化字段缺省显示「—」', () => {
-    expect(cloudProjectSessionCount({ activeSessions: undefined })).toBe('—')
-    expect(cloudProjectSessionCount({ activeSessions: null })).toBe('—')
+    expect(cloudProjectSessionCount({ activeSessions: undefined, archivedSessions: undefined, totalSessions: undefined })).toBe('—')
+    expect(cloudProjectSessionCount({ activeSessions: null, archivedSessions: null, totalSessions: null })).toBe('—')
   })
 
-  it('有会话数时显示「N 会话」', () => {
-    expect(cloudProjectSessionCount({ activeSessions: 3 })).toBe('3 会话')
-    expect(cloudProjectSessionCount({ activeSessions: 0 })).toBe('0 会话')
+  it('有会话数时显示「N 会话」（totalSessions=全部会话口径，2026-12-06）', () => {
+    expect(cloudProjectSessionCount({ activeSessions: 0, archivedSessions: 0, totalSessions: 7 })).toBe('7 会话')
+    expect(cloudProjectSessionCount({ activeSessions: 3, archivedSessions: 0, totalSessions: undefined })).toBe('3 会话')
+    expect(cloudProjectSessionCount({ activeSessions: 0, archivedSessions: 0, totalSessions: 0 })).toBe('0 会话')
+  })
+
+  it('旧后端无 totalSessions 时以 active+archived 近似（空闲会话仍缺，可接受的降级）', () => {
+    expect(cloudProjectSessionCount({ activeSessions: 1, archivedSessions: 4, totalSessions: undefined })).toBe('5 会话')
+    expect(cloudProjectSessionCount({ activeSessions: null, archivedSessions: 2, totalSessions: undefined })).toBe('2 会话')
   })
 })
 

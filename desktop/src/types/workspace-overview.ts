@@ -15,6 +15,9 @@ export interface WorkspaceOverviewEntry {
   isGit: boolean
   sizeBytes: number | null
   sizeState: SizeState
+  /** 全部会话数（含空闲/运行/归档）：新建任务面板「N 会话」用这个口径 */
+  totalSessions: number
+  /** 运行相位会话数：总览「进行中 N」用这个口径 */
   activeSessions: number
   archivedSessions: number
   lastUsedAt: string | null
