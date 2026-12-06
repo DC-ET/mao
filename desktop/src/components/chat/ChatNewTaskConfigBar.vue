@@ -60,28 +60,44 @@
           />
         </WorkspacePanel>
       </el-popover>
-      <!-- 浏览器新建 LOCAL（技术方案 2026-11-17）：只能复用已有本地工作区，下拉展示绑定设备与在线态 -->
-      <el-select
+      <!-- 浏览器新建 LOCAL：与云端同一弹层列表观感（2026-12-06），不再用下拉 -->
+      <el-popover
         v-if="executionMode === 'LOCAL' && !isElectronClient"
-        :model-value="workspace"
-        placeholder="选择已有本地工作区"
-        size="small"
-        class="local-workspace-select"
-        popper-class="local-workspace-select-dropdown"
-        @update:model-value="onLocalWorkspaceChange"
+        v-model:visible="localPickerVisible"
+        trigger="click"
+        :width="360"
+        placement="top-start"
+        popper-class="workspace-chip-popper"
+        :show-arrow="false"
       >
-        <el-option
-          v-for="lw in localWorkspaces"
-          :key="lw.workspace"
-          :label="lw.name"
-          :value="lw.workspace"
-        >
-          <div class="local-workspace-option">
-            <span class="local-workspace-option-name">{{ lw.name }}</span>
-            <span class="local-workspace-option-sub">{{ localWorkspaceSubtitle(lw) }}</span>
+        <template #reference>
+          <button type="button" class="ws-trigger" :class="{ warn: !workspace }">
+            <el-icon :size="13">
+              <WarningFilled v-if="!workspace" />
+              <FolderOpened v-else />
+            </el-icon>
+            <span class="ws-trigger-label">{{ workspace ? dirName || workspace : '选择工作目录' }}</span>
+            <el-icon class="ws-trigger-caret" :size="11"><ArrowDown /></el-icon>
+          </button>
+        </template>
+        <WorkspacePanel @done="localPickerVisible = false">
+          <div class="ws-local-panel">
+            <div class="ws-section-title">本地工作区</div>
+            <LocalWorkspaceList
+              :model-value="workspace"
+              :local-workspaces="localWorkspaces"
+              :is-mobile="isTouchDevice"
+              empty-text="还没有本地工作区，需先在桌面客户端用本地模式创建"
+              @update:model-value="onLocalWorkspaceChange"
+            />
+            <WorkspaceSummary
+              :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
+              :name="workspace ? workspaceTailLabel(workspace) : ''"
+              :path="workspace ? workspace : '—'"
+            />
           </div>
-        </el-option>
-      </el-select>
+        </WorkspacePanel>
+      </el-popover>
       <div
         v-if="executionMode === 'LOCAL' && isElectronClient"
         class="workspace-selector"
@@ -101,13 +117,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowDown, Cloudy, Monitor, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import AgentSelector from '../task/AgentSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
-import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
-import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
+import LocalWorkspaceList from './LocalWorkspaceList.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
+import WorkspaceSummary from './WorkspaceSummary.vue'
 
 const props = defineProps<{
   isNewTask: boolean
@@ -146,12 +163,8 @@ const localTooltip = computed(() => {
   return '在已有本地工作区新建任务，由其绑定的设备执行，需该设备在线'
 })
 
-/** 浏览器本地工作区下拉条目副标题：绑定设备 + 在线态（未绑定按惰性认领口径提示） */
-function localWorkspaceSubtitle(entry: LocalWorkspaceSummary): string {
-  return localWorkspaceDeviceLabel(entry)
-}
-
 const pickerVisible = ref(false)
+const localPickerVisible = ref(false)
 
 /** 弹层触发钮的摘要文案：显式/通道工作区用 dirName（别名 > 推导标签 > 尾段），其余走 indicator */
 const triggerLabel = computed(() => {
@@ -160,7 +173,7 @@ const triggerLabel = computed(() => {
     draftProjectKey: props.cloudProjectKey,
     workspaceMode: props.workspaceMode,
     gitCloneUrl: props.gitCloneUrl,
-  }) || '选择项目'
+  }) || '选择工作区'
 })
 
 /** 触发钮警示态：与居中态 chip 的 needsAttention 同口径 */
@@ -217,19 +230,17 @@ const emit = defineEmits<{
   color: var(--aw-ink-muted-48);
 }
 
-.local-workspace-option {
+/* 本地工作区弹层：标题 + 列表 + 结果摘要的纵向排布 */
+.ws-local-panel {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+  gap: 10px;
+  min-height: 0;
 }
 
-.local-workspace-option-name {
-  font-size: var(--aw-text-caption);
-}
-
-.local-workspace-option-sub {
+.ws-section-title {
   font-size: var(--aw-text-micro);
   color: var(--aw-ink-muted-48);
+  font-weight: 500;
 }
 </style>

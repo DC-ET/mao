@@ -8,6 +8,7 @@ import {
   cloudProjectOptionLabel,
   cloudProjectOptionValue,
   cloudProjectSessionCount,
+  cloudProjectSessionTotal,
   cloudWorkspaceIndicator,
   findCloudProjectOption,
   selectedCloudProjectOptionValue,
@@ -18,6 +19,7 @@ import {
   isFeishuGroupKey,
   isGroupRenameable,
   isSignalGroupKey,
+  sortCloudWorkspaceOptions,
   isWeixinGroupSession,
   newTaskWorkspaceFromSession,
   newTaskWorkspacePrefill,
@@ -545,19 +547,19 @@ describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', (
   })
 
   it('空与非空空白拒绝（文案同后端）', () => {
-    expect(validateProjectSlug('')).toBe('项目名称不能为空')
-    expect(validateProjectSlug('   ')).toBe('项目名称不能为空')
-    expect(validateProjectSlug(null)).toBe('项目名称不能为空')
-    expect(validateProjectSlug(undefined)).toBe('项目名称不能为空')
+    expect(validateProjectSlug('')).toBe('工作区名称不能为空')
+    expect(validateProjectSlug('   ')).toBe('工作区名称不能为空')
+    expect(validateProjectSlug(null)).toBe('工作区名称不能为空')
+    expect(validateProjectSlug(undefined)).toBe('工作区名称不能为空')
   })
 
   it('`.` / `..` 拒绝', () => {
-    expect(validateProjectSlug('.')).toBe('项目名称非法')
-    expect(validateProjectSlug('..')).toBe('项目名称非法')
+    expect(validateProjectSlug('.')).toBe('工作区名称非法')
+    expect(validateProjectSlug('..')).toBe('工作区名称非法')
   })
 
   it('字符集/开头/长度拒绝（文案同后端）', () => {
-    const patternMsg = '项目名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
+    const patternMsg = '工作区名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
     expect(validateProjectSlug('我的项目')).toBe(patternMsg)
     expect(validateProjectSlug('-lead')).toBe(patternMsg)
     expect(validateProjectSlug('_lead')).toBe(patternMsg)
@@ -568,8 +570,8 @@ describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', (
   })
 
   it('保留字 projects/sessions（大小写不敏感，文案同后端）', () => {
-    expect(validateProjectSlug('projects')).toBe('项目名称不能使用保留字: projects')
-    expect(validateProjectSlug('Sessions')).toBe('项目名称不能使用保留字: Sessions')
+    expect(validateProjectSlug('projects')).toBe('工作区名称不能使用保留字: projects')
+    expect(validateProjectSlug('Sessions')).toBe('工作区名称不能使用保留字: Sessions')
   })
 })
 
@@ -604,6 +606,40 @@ describe('cloudProjectSessionCount（列表只展示会话数，不展示大小/
   it('旧后端无 totalSessions 时以 active+archived 近似（空闲会话仍缺，可接受的降级）', () => {
     expect(cloudProjectSessionCount({ activeSessions: 1, archivedSessions: 4, totalSessions: undefined })).toBe('5 会话')
     expect(cloudProjectSessionCount({ activeSessions: null, archivedSessions: 2, totalSessions: undefined })).toBe('2 会话')
+  })
+})
+
+describe('cloudProjectSessionTotal（数值口径，排序用）', () => {
+  it('totalSessions 优先，旧后端 active+archived 近似，未富化 null', () => {
+    expect(cloudProjectSessionTotal({ activeSessions: 1, archivedSessions: 0, totalSessions: 9 })).toBe(9)
+    expect(cloudProjectSessionTotal({ activeSessions: 1, archivedSessions: 4, totalSessions: undefined })).toBe(5)
+    expect(cloudProjectSessionTotal({ activeSessions: undefined, archivedSessions: undefined, totalSessions: undefined })).toBeNull()
+    expect(cloudProjectSessionTotal({ activeSessions: null, archivedSessions: null, totalSessions: null })).toBeNull()
+  })
+})
+
+describe('sortCloudWorkspaceOptions（选择器列表会话数倒序，2026-12-06）', () => {
+  const p = (name: string, totalSessions: number | null | undefined, activeSessions: number | null = 0, archivedSessions: number | null = 0) =>
+    ({ name, path: `/w/${name}`, totalSessions, activeSessions, archivedSessions })
+
+  it('会话数倒序；未富化垫底；同数按名称升序', () => {
+    const list = [
+      p('demo-proj', 3),
+      p('mao', 8),
+      p('my-app', undefined), // 未富化
+      p('docs-site', 3),
+      p('bookly', 130),
+    ]
+    expect(sortCloudWorkspaceOptions(list as never[]).map(x => x.name)).toEqual([
+      'bookly', 'mao', 'demo-proj', 'docs-site', 'my-app',
+    ])
+  })
+
+  it('旧后端近似口径参与排序；不改入参数组', () => {
+    const list = [p('a', undefined, 1, 4), p('b', 2)]
+    const sorted = sortCloudWorkspaceOptions(list as never[])
+    expect(sorted.map(x => x.name)).toEqual(['a', 'b'])
+    expect(list.map(x => x.name)).toEqual(['a', 'b'])
   })
 })
 

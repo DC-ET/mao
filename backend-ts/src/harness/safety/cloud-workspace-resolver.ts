@@ -8,21 +8,22 @@ const RESERVED = new Set(['projects', 'sessions']);
 
 export const CloudWorkspaceResolver = {
   normalizeAndValidate(raw: string | null | undefined): string {
+    // 文案与 desktop/src/utils/cloud-project.ts 的 validateProjectSlug 逐字对齐（2026-12-06 口径统一为「工作区」）
     if (raw == null || raw.trim() === '') {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '项目名称不能为空');
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '工作区名称不能为空');
     }
     const slug = raw.trim();
     if (slug === '.' || slug === '..') {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '项目名称非法');
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '工作区名称非法');
     }
     if (!SLUG_PATTERN.test(slug)) {
       throw new BusinessException(
         ErrorCode.PARAM_INVALID,
-        '项目名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头',
+        '工作区名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头',
       );
     }
     if (RESERVED.has(slug.toLowerCase())) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '项目名称不能使用保留字: ' + slug);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '工作区名称不能使用保留字: ' + slug);
     }
     return slug;
   },

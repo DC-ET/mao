@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { createApp, defineComponent, h, type App } from 'vue'
+import LocalWorkspaceList from './LocalWorkspaceList.vue'
+import type { LocalWorkspaceSummary } from '../../stores/session'
+
+/** 本地工作区列表回归（2026-12-06 列表化）：排序、选中态、选中上抛、空态 */
+
+function lw(
+  name: string,
+  sessionCount: number,
+  overrides: Partial<LocalWorkspaceSummary> = {},
+): LocalWorkspaceSummary {
+  return {
+    workspace: `/local/${name}`,
+    name,
+    sessionCount,
+    activeSessions: 0,
+    archivedSessions: sessionCount,
+    lastActiveAt: null,
+    targetDeviceId: 'dev-1',
+    targetDeviceName: '本机',
+    targetDeviceOnline: true,
+    executorClientType: 'electron',
+    platform: null,
+    shell: null,
+    osVersion: null,
+    isGit: null,
+    ...overrides,
+  }
+}
+
+describe('LocalWorkspaceList', () => {
+  let host: HTMLDivElement
+  let app: App
+
+  /** 宿主组件捕获 update:modelValue 上抛（仓库无 @vue/test-utils，手写挂载） */
+  function mount(props: Record<string, unknown> = {}): { picked: string[] } {
+    const picked: string[] = []
+    const Host = defineComponent({
+      setup() {
+        return () => h(LocalWorkspaceList as never, {
+          localWorkspaces: [],
+          ...props,
+          'onUpdate:modelValue': (v: string) => picked.push(v),
+        })
+      },
+    })
+    app = createApp(Host)
+    app.mount(host)
+    return { picked }
+  }
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+  })
+
+  afterEach(() => {
+    app.unmount()
+    host.remove()
+    document.body.innerHTML = ''
+  })
+
+  it('按会话数倒序排列（同数按名称），行内含会话数与设备副行', () => {
+    mount({
+      localWorkspaces: [
+        lw('demo', 3),
+        lw('mao', 8),
+        lw('bookly', 8),
+        lw('empty', 0),
+      ],
+    })
+    const rows = [...host.querySelectorAll('.pp-item')].map(el => ({
+      name: el.querySelector('.pp-item-name')?.textContent?.trim(),
+      meta: el.querySelector('.pp-item-meta')?.textContent?.trim(),
+      sub: el.querySelector('.pp-item-sub')?.textContent?.trim(),
+    }))
+    expect(rows.map(r => r.name)).toEqual(['bookly', 'mao', 'demo', 'empty'])
+    expect(rows[0]!.meta).toBe('8 会话')
+    expect(rows[0]!.sub).toContain('本机')
+  })
+
+  it('当前选中路径的行带 on 高亮与 aria-pressed', () => {
+    mount({
+      modelValue: '/local/mao',
+      localWorkspaces: [lw('mao', 8), lw('bookly', 2)],
+    })
+    const rows = [...host.querySelectorAll('.pp-item')] as HTMLButtonElement[]
+    const on = rows.filter(r => r.classList.contains('on'))
+    expect(on).toHaveLength(1)
+    expect(on[0]!.querySelector('.pp-item-name')?.textContent?.trim()).toBe('mao')
+    expect(on[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(rows.find(r => !r.classList.contains('on'))!.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('点击行上抛 update:modelValue（目标工作区路径）', () => {
+    const { picked } = mount({
+      modelValue: '/local/mao',
+      localWorkspaces: [lw('mao', 8), lw('bookly', 2)],
+    })
+    const rows = [...host.querySelectorAll('.pp-item')] as HTMLButtonElement[]
+    const target = rows.find(r => r.querySelector('.pp-item-name')?.textContent?.trim() === 'bookly')!
+    target.click()
+    expect(picked.at(-1)).toBe('/local/bookly')
+  })
+
+  it('空列表渲染占位文案（调用方按端给准话）', () => {
+    mount({ localWorkspaces: [], emptyText: '还没有本地工作区' })
+    expect(host.querySelectorAll('.pp-item')).toHaveLength(1)
+    expect(host.querySelector('.pp-item-empty')?.textContent).toContain('还没有本地工作区')
+  })
+})

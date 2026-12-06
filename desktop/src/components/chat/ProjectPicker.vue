@@ -1,7 +1,7 @@
 <template>
   <div class="project-picker" :class="{ 'is-mobile': isMobile }">
     <div class="pp-body">
-      <div class="pp-title">项目</div>
+      <div class="pp-title">工作区</div>
 
       <!-- 项目列表未就绪：骨架占位，不渲染任何会跳变的选项（技术方案 2026-12-05 §5.6） -->
       <template v-if="cloudProjects == null">
@@ -20,7 +20,7 @@
           <span class="pp-explicit-name">{{ explicitWorkspaceLabel }}</span>
           <span class="pp-explicit-sub">已指定工作区</span>
         </div>
-        <button type="button" class="pp-explicit-reset" @click="clearExplicitWorkspace">改选其他项目</button>
+        <button type="button" class="pp-explicit-reset" @click="clearExplicitWorkspace">改选其他工作区</button>
       </div>
 
       <template v-else>
@@ -29,13 +29,13 @@
           v-if="showSearch"
           v-model="search"
           :prefix-icon="Search"
-          placeholder="搜索项目"
+          placeholder="搜索工作区"
           :size="fieldSize"
           clearable
           class="pp-search"
         />
 
-        <div class="pp-list">
+        <div class="pp-list" :class="{ 'pp-mobile': isMobile }">
           <button
             v-for="p in filteredProjects"
             :key="cloudProjectOptionValue(p)"
@@ -59,7 +59,7 @@
           </button>
           <div v-if="!filteredProjects.length" class="pp-item pp-item-empty">
             <!-- 零项目与搜索无结果分开提示：前者引导走下方动作钮 -->
-            <span>{{ cloudProjects && cloudProjects.length === 0 ? '还没有云端项目，用下方按钮新建' : '没有匹配的项目' }}</span>
+            <span>{{ cloudProjects && cloudProjects.length === 0 ? '还没有云端工作区，用下方按钮新建' : '没有匹配的工作区' }}</span>
           </div>
           <!-- 「不关联项目」是列表里的固定一项：四个入口恒定存在（§4.2）。
                新建表单展开时高亮让位给动作钮，避免两个入口同时亮起 -->
@@ -70,19 +70,19 @@
             :aria-pressed="source === 'temp' && !newActive"
             @click="pickTemp"
           >
-            <span class="pp-item-name">不关联项目</span>
+            <span class="pp-item-name">不关联工作区</span>
             <span class="pp-item-meta">临时工作区</span>
           </button>
         </div>
 
-        <div class="pp-actions">
+        <div class="pp-actions" :class="{ 'pp-mobile': isMobile }">
           <button
             type="button"
             class="pp-action"
             :class="{ on: newActive }"
             @click="chooseNew"
           >
-            <el-icon :size="12"><Plus /></el-icon> 新建项目
+            <el-icon :size="12"><Plus /></el-icon> 新建工作区
           </button>
           <button
             type="button"
@@ -98,14 +98,14 @@
         <div v-if="newActive" class="pp-inline">
           <el-input
             :model-value="cloudProjectKey"
-            placeholder="项目名（字母、数字、下划线、连字符）"
+            placeholder="工作区名（字母、数字、下划线、连字符）"
             :size="fieldSize"
             clearable
             @update:model-value="(v: string) => emit('update:cloudProjectKey', v || '')"
           />
           <p v-if="nameError" class="pp-msg err" role="status">{{ nameError }}</p>
-          <p v-else-if="nameDup" class="pp-msg warn" role="status">已存在同名项目「{{ nameDup }}」，将直接复用其中的文件</p>
-          <p v-else class="pp-msg ok" role="status">可用，将新建项目目录</p>
+          <p v-else-if="nameDup" class="pp-msg warn" role="status">已存在同名工作区「{{ nameDup }}」，将直接复用其中的文件</p>
+          <p v-else class="pp-msg ok" role="status">可用，将新建工作区目录</p>
         </div>
 
         <!-- 行内展开：Git 地址 + 分支。重名不自动降级，由用户显式选择（§4.3/§9.1-2） -->
@@ -123,15 +123,15 @@
             @update:model-value="(v: string) => emit('update:gitBranch', v || '')"
           />
           <template v-if="gitCollides">
-            <p class="pp-msg err" role="status">已有同名项目「{{ gitSlug }}」，直接克隆会因目录非空而失败，请选择：</p>
+            <p class="pp-msg err" role="status">已有同名工作区「{{ gitSlug }}」，直接克隆会因目录非空而失败，请选择：</p>
             <div class="pp-choice">
-              <button type="button" class="pp-choice-btn" :class="{ on: gitChoice === 'reuse' }" @click="reuseExistingProject">复用已有项目</button>
+              <button type="button" class="pp-choice-btn" :class="{ on: gitChoice === 'reuse' }" @click="reuseExistingProject">复用已有工作区</button>
               <button type="button" class="pp-choice-btn" :class="{ on: gitChoice === 'clone' }" @click="gitChoice = 'clone'">仍然克隆</button>
             </div>
-            <p v-if="gitChoice === 'reuse'" class="pp-msg ok" role="status">将复用已有项目「{{ gitSlug }}」，不重新克隆</p>
+            <p v-if="gitChoice === 'reuse'" class="pp-msg ok" role="status">将复用已有工作区「{{ gitSlug }}」，不重新克隆</p>
             <p v-else-if="gitChoice === 'clone'" class="pp-msg warn" role="status">仍然克隆：目录「{{ gitSlug }}」非空，后端 clone 会失败</p>
           </template>
-          <p v-else-if="gitSlug" class="pp-msg ok" role="status">将克隆到项目「{{ gitSlug }}」</p>
+          <p v-else-if="gitSlug" class="pp-msg ok" role="status">将克隆到工作区「{{ gitSlug }}」</p>
           <!-- 浅克隆说明常驻（§8）：URL 为空 / 非法时也要让用户在提交前看到成本 -->
           <p class="pp-msg dim">仅克隆指定分支的最新一次提交（--depth 1），不含历史；需要完整历史可在会话内 git fetch --unshallow</p>
         </div>
@@ -158,6 +158,7 @@ import {
   groupIconKind,
   isChannelWorkspacePath,
   shortWorkspacePath,
+  sortCloudWorkspaceOptions,
   validateProjectSlug,
   validateHttpsGitUrl,
   workspaceTailLabel,
@@ -169,11 +170,12 @@ import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
+import './workspace-picker-list.css'
 
 /**
- * 项目选择器（技术方案 2026-12-05 §4）：列表 + 固定项「不关联项目」+ 并排动作
- * 「新建项目 / 从 Git 克隆」+ 行内展开 + 底栏结果摘要。居中态浮层/抽屉与 docked
- * 配置条弹层共用，消除「多套渲染、chip 版更差」（P1-8）。
+ * 工作区选择器（技术方案 2026-12-05 §4）：列表 + 固定项「不关联工作区」+ 并排动作
+ * 「新建工作区 / 从 Git 克隆」+ 行内展开 + 底栏结果摘要。居中态浮层/抽屉与 docked
+ * 配置条弹层共用，消除「多套渲染、chip 版更差」（P1-8）。列表按会话数倒序（2026-12-06）。
  *
  * 状态模型沿用现有字段（workspaceMode/cloudProjectKey/gitCloneUrl/gitBranch），
  * UI 来源由字段推导：existing → 选已有；new+名字 → 新建；new+空 → 临时；git → 克隆，
@@ -276,7 +278,7 @@ const effectiveSource = computed<PickerSource>(() => {
 })
 
 /**
- * 「新建项目」表单是否展开：字段模型里 new + 空 key 与「临时」同态，UI 意图
+ * 「新建工作区」表单是否展开：字段模型里 new + 空 key 与「临时」同态，UI 意图
  * （用户正在新建表单里）只能由本地状态承载，否则从临时态点「新建项目」永远
  * 打不开输入框。选中其他入口 / 列表项即收起。
  */
@@ -292,10 +294,12 @@ watch(source, next => {
 /* ---------------- 列表与搜索 ---------------- */
 const search = ref('')
 const showSearch = computed(() => projects.value.length >= 5)
+// 会话数倒序为默认排序（未富化的条目垫底），搜索过滤后保持该顺序
+const sortedProjects = computed(() => sortCloudWorkspaceOptions(projects.value))
 const filteredProjects = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return projects.value
-  return projects.value.filter(p => projectLabel(p).toLowerCase().includes(q))
+  if (!q) return sortedProjects.value
+  return sortedProjects.value.filter(p => projectLabel(p).toLowerCase().includes(q))
 })
 
 /**
@@ -385,19 +389,19 @@ const summary = computed(() => {
   switch (effectiveSource.value) {
     case 'existing': {
       const picked = selectedProject.value
-      if (picked) return { head: '将使用项目', name: projectLabel(picked), path: shortWorkspacePath(picked.path) }
+      if (picked) return { head: '将使用工作区', name: projectLabel(picked), path: shortWorkspacePath(picked.path) }
       return {
-        head: '将使用项目',
+        head: '将使用工作区',
         name: props.cloudProjectKey || '—',
         path: props.cloudProjectKey ? `…/projects/${props.cloudProjectKey}` : '—',
       }
     }
     case 'new': {
       const name = (props.cloudProjectKey || '').trim()
-      if (!name || nameError.value) return { head: '项目名待修正', name: '—', path: '—' }
+      if (!name || nameError.value) return { head: '工作区名待修正', name: '—', path: '—' }
       return nameDup.value
-        ? { head: '将复用已有项目', name, path: `…/projects/${name}` }
-        : { head: '将新建项目', name, path: `…/projects/${name}` }
+        ? { head: '将复用已有工作区', name, path: `…/projects/${name}` }
+        : { head: '将新建工作区', name, path: `…/projects/${name}` }
     }
     case 'temp':
       return { head: '将使用临时工作区', name: '', path: '…/{sessionId}' }
@@ -405,11 +409,11 @@ const summary = computed(() => {
       if (!gitSlug.value || !gitUrlValid.value) return { head: '将克隆 Git 仓库', name: '—', path: '—' }
       if (gitCollides.value && gitChoice.value === null) {
         // 与 demo ⑦ 一致：重名未选择时摘要不预告一条注定失败的路径
-        return { head: '存在同名项目，请先选择', name: gitSlug.value, path: '—' }
+        return { head: '存在同名工作区，请先选择', name: gitSlug.value, path: '—' }
       }
       return gitCollides.value
-        ? { head: '将克隆到项目（目录非空，预计失败）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
-        : { head: '将克隆到项目（浅克隆）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
+        ? { head: '将克隆到工作区（目录非空，预计失败）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
+        : { head: '将克隆到工作区（浅克隆）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
     }
     default:
       return { head: '工作区', name: '—', path: '—' }
@@ -507,153 +511,13 @@ const summary = computed(() => {
   margin-bottom: 8px;
 }
 
-.pp-list {
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-md);
-  overflow: hidden auto;
-  max-height: 204px;
-}
+/* 列表/头像/动作钮观感在 workspace-picker-list.css（与 LocalWorkspaceList 共享） */
 
-.pp-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-bottom: 1px solid var(--aw-divider);
-  background: var(--aw-surface);
-  text-align: left;
-  cursor: pointer;
-}
-
-.pp-item:last-child {
-  border-bottom: 0;
-}
-
-.pp-item:hover {
-  background: var(--aw-surface-pearl);
-}
-
-.pp-item.on {
-  background: var(--aw-primary-lighter);
-}
-
-/* 工作区头像（2026-12-06）：任务面板侧栏同款观感的紧凑版。tone 调色板与
-   task-index-panel.css 的 avatar 家族一致，但作用域独立——那边全部规则挂在
-   .task-index-panel 下，跨面板复用会裸奔，不直接引 TaskSidebarAvatar。 */
-.pp-avatar {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
-}
-
-.pp-avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.pp-avatar-brand {
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
-}
-
-.pp-avatar-icon {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.pp-avatar.tone-blue { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
-.pp-avatar.tone-mint { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
-.pp-avatar.tone-violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }
-.pp-avatar.tone-orange { background: linear-gradient(145deg, #fff2df, #ffe2bc); color: #b56108; }
-.pp-avatar.tone-cyan { background: linear-gradient(145deg, #e2f5fb, #c9ebf6); color: #167391; }
-.pp-avatar.tone-rose { background: linear-gradient(145deg, #fdebf0, #fad4df); color: #b8335b; }
-.pp-avatar.tone-slate { background: linear-gradient(145deg, #eceef2, #dfe2e8); color: #5b6472; }
-
-[data-theme="dark"] .pp-avatar.tone-blue { background: linear-gradient(145deg, #1b2f52, #162642); color: #7bb2ff; }
-[data-theme="dark"] .pp-avatar.tone-mint { background: linear-gradient(145deg, #16382b, #112b21); color: #63d8a3; }
-[data-theme="dark"] .pp-avatar.tone-violet { background: linear-gradient(145deg, #2d204a, #23183b); color: #bda1ff; }
-[data-theme="dark"] .pp-avatar.tone-orange { background: linear-gradient(145deg, #422c14, #33220f); color: #f7b267; }
-[data-theme="dark"] .pp-avatar.tone-cyan { background: linear-gradient(145deg, #153542, #102933); color: #67d1ed; }
-[data-theme="dark"] .pp-avatar.tone-rose { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
-[data-theme="dark"] .pp-avatar.tone-slate { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
-
-.pp-item-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pp-item.on .pp-item-name {
-  color: var(--aw-primary);
-  font-weight: 500;
-}
-
-.pp-item-meta {
-  flex: none;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-48);
-  white-space: nowrap;
-}
-
-.pp-item-temp .pp-item-name {
-  color: var(--aw-ink-muted-64);
-}
-
-.pp-item-temp.on .pp-item-name {
-  color: var(--aw-primary);
-}
-
-.pp-item-empty {
-  cursor: default;
-  color: var(--aw-ink-muted-48);
-  font-size: var(--aw-text-fine);
-}
-
-/* 动作行：新建项目 / 从 Git 克隆 并排 */
+/* 动作行：新建工作区 / 从 Git 克隆 并排 */
 .pp-actions {
   display: flex;
   gap: 8px;
   margin-top: 8px;
-}
-
-.pp-action {
-  flex: 1 1 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 36px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-md);
-  background: var(--aw-surface);
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-80);
-  cursor: pointer;
-}
-
-.pp-action.on {
-  border-color: var(--aw-primary);
-  background: var(--aw-primary-lighter);
-  color: var(--aw-primary);
-  font-weight: 500;
 }
 
 /* 行内展开区 */
@@ -716,16 +580,7 @@ const summary = computed(() => {
   font-weight: 500;
 }
 
-/* 触屏抽屉：控件对齐大号输入框（40px），列表行加大 */
-.project-picker.is-mobile .pp-item {
-  padding: 12px;
-}
-
-.project-picker.is-mobile .pp-action {
-  height: 40px;
-  font-size: var(--aw-text-caption);
-}
-
+/* 触屏抽屉：选择钮对齐大号输入框（列表行/动作钮已在共享 css 用 .pp-mobile 放大） */
 .project-picker.is-mobile .pp-choice-btn {
   height: 40px;
   font-size: var(--aw-text-caption);

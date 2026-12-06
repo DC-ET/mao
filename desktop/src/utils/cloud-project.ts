@@ -395,22 +395,23 @@ export function collectCloudProjectKeys(sessions: Session[]): string[] {  const 
 }
 
 /**
- * 项目 slug 规则与错误文案（技术方案 2026-12-05 §4.5）：与后端
+ * 工作区 slug 规则与错误文案（技术方案 2026-12-05 §4.5）：与后端
  * `backend-ts/src/harness/safety/cloud-workspace-resolver.ts` 逐字对齐，勿单改一侧。
+ * 2026-12-06 起面板文案口径统一为「工作区」，后端错误文案同步改写。
  * 不下沉 @mao/contracts：规则已定案不再演进，为一个正则新增跨端依赖不划算。
  */
 export const PROJECT_SLUG_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 export const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(['projects', 'sessions'])
 
-/** 新建项目名即时校验（技术方案 2026-12-05 P0-3）：返回错误文案，null=可用。 */
+/** 新建工作区名即时校验（技术方案 2026-12-05 P0-3）：返回错误文案，null=可用。 */
 export function validateProjectSlug(raw: string | null | undefined): string | null {
   const slug = (raw ?? '').trim()
-  if (!slug) return '项目名称不能为空'
-  if (slug === '.' || slug === '..') return '项目名称非法'
+  if (!slug) return '工作区名称不能为空'
+  if (slug === '.' || slug === '..') return '工作区名称非法'
   if (!PROJECT_SLUG_PATTERN.test(slug)) {
-    return '项目名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
+    return '工作区名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
   }
-  if (RESERVED_PROJECT_SLUGS.has(slug.toLowerCase())) return '项目名称不能使用保留字: ' + slug
+  if (RESERVED_PROJECT_SLUGS.has(slug.toLowerCase())) return '工作区名称不能使用保留字: ' + slug
   return null
 }
 
@@ -424,16 +425,48 @@ export function gitSlugCollidesWithProject(
 }
 
 /**
+ * 会话数数值口径（overview 富化字段缺省=null）：优先 totalSessions；旧后端无该字段时
+ * 以 active+archived 近似（activeSessions 只是运行相位数，空闲会话不计）。
+ */
+export function cloudProjectSessionTotal(
+  p: Pick<CloudProject, 'activeSessions' | 'archivedSessions' | 'totalSessions'>,
+): number | null {
+  if (p.totalSessions == null && p.activeSessions == null && p.archivedSessions == null) return null
+  return p.totalSessions ?? (p.activeSessions ?? 0) + (p.archivedSessions ?? 0)
+}
+
+/**
  * 项目列表右侧的会话数副标题（overview 富化字段缺省=「—」，技术方案 2026-12-05 §4.2）。
- * 口径=全部会话：优先 totalSessions；旧后端无该字段时以 active+archived 近似
- * （activeSessions 只是运行相位数，空闲会话不计，直接用它恒显示 0）。
  */
 export function cloudProjectSessionCount(
   p: Pick<CloudProject, 'activeSessions' | 'archivedSessions' | 'totalSessions'>,
 ): string {
-  if (p.totalSessions == null && p.activeSessions == null && p.archivedSessions == null) return '—'
-  const total = p.totalSessions ?? (p.activeSessions ?? 0) + (p.archivedSessions ?? 0)
-  return `${total} 会话`
+  const total = cloudProjectSessionTotal(p)
+  return total == null ? '—' : `${total} 会话`
+}
+
+/**
+ * 选择器列表排序（2026-12-06）：会话数倒序，未富化（无任何计数）垫底；
+ * 同数按名称稳定排序。返回新数组，不改入参顺序。
+ */
+export function sortBySessionsDesc<T>(
+  list: readonly T[],
+  countOf: (item: T) => number | null,
+  nameOf: (item: T) => string,
+): T[] {
+  return [...list].sort((a, b) => {
+    const ca = countOf(a)
+    const cb = countOf(b)
+    if (ca !== cb) return (cb ?? -1) - (ca ?? -1)
+    return nameOf(a).localeCompare(nameOf(b), 'zh-Hans-CN')
+  })
+}
+
+/** 云端工作区列表按会话数倒序（排序规则见 sortBySessionsDesc）。 */
+export function sortCloudWorkspaceOptions(
+  list: readonly CloudProject[],
+): CloudProject[] {
+  return sortBySessionsDesc(list, cloudProjectSessionTotal, p => p.name)
 }
 
 /** 工作区路径压成尾段展示（摘要块第二行）：多于两段时只保留最后两级，如 …/projects/mao。 */

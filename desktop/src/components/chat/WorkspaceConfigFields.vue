@@ -21,35 +21,18 @@
     />
 
     <template v-else>
-      <div class="ws-section-title">本地目录</div>
-      <!-- 浏览器新建 LOCAL（技术方案 2026-11-17）：只能复用已有本地工作区，下拉展示绑定设备与在线态 -->
-      <el-select
-        v-if="!isElectron"
+      <div class="ws-section-title">本地工作区</div>
+      <!-- 与云端选择器同款列表（2026-12-06）：文件夹头像 + 名称 + 会话数，替代旧下拉 -->
+      <LocalWorkspaceList
         :model-value="workspace"
-        placeholder="选择已有本地工作区"
-        :size="fieldSize"
-        class="ws-field"
-        popper-class="ws-local-field-select-dropdown"
-        @update:model-value="(v: string) => emit('update:workspace', v || '')"
-      >
-        <el-option
-          v-for="lw in localWorkspaces"
-          :key="lw.workspace"
-          :label="lw.name"
-          :value="lw.workspace"
-        >
-          <div class="ws-local-option">
-            <span class="ws-local-option-name">{{ lw.name }}</span>
-            <span class="ws-local-option-sub">{{ localWorkspaceDeviceLabel(lw) }}</span>
-          </div>
-        </el-option>
-      </el-select>
-      <button v-else type="button" class="local-dir-btn" @click="selectWorkspace">
-        <el-icon :size="14">
-          <WarningFilled v-if="!workspace" />
-          <FolderOpened v-else />
-        </el-icon>
-        <span>{{ workspace || '选择工作目录' }}</span>
+        :local-workspaces="localWorkspaces"
+        :is-mobile="isMobile"
+        :empty-text="isElectron ? '还没有本地工作区，用下方按钮选择目录创建一个' : '还没有本地工作区，需先在桌面客户端用本地模式创建'"
+        @update:model-value="w => emit('update:workspace', w || '')"
+      />
+      <!-- 仅桌面客户端可挑选任意目录（原生对话框）；浏览器只能复用已有工作区条目 -->
+      <button v-if="isElectron" type="button" class="pp-action ws-local-pick" @click="selectWorkspace">
+        <el-icon :size="12"><Plus /></el-icon> 选择其他目录
       </button>
       <WorkspaceSummary
         class="ws-local-summary"
@@ -62,12 +45,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { FolderOpened, WarningFilled } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
-import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
 import { workspaceTailLabel } from '../../utils/cloud-project'
+import LocalWorkspaceList from './LocalWorkspaceList.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
 
@@ -80,7 +62,7 @@ const props = withDefaults(defineProps<{
   gitBranch?: string
   /** cloud-projects 列表；null=尚未就绪（面板显示骨架，技术方案 2026-12-05 §5.6） */
   cloudProjects?: CloudProject[] | null
-  /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉数据源 */
+  /** 已有本地工作区条目（技术方案 2026-11-17）：本地工作区列表数据源 */
   localWorkspaces?: LocalWorkspaceSummary[]
   /** 当前选中 Agent：通道私聊工作区的分组 key 按 Agent 区分，别名据此命中 */
   agentId?: string | null
@@ -92,10 +74,7 @@ const props = withDefaults(defineProps<{
   agentId: null,
 })
 
-/** 触屏抽屉用大号控件（40px / 14px），桌面 popover 保持 small（24px） */
-const fieldSize = computed(() => (props.isMobile ? 'large' : 'small'))
-
-// 浏览器新建 LOCAL（技术方案 2026-11-17）：无 electronAPI 时本地目录区渲染「已有工作区」下拉
+// 浏览器新建 LOCAL（技术方案 2026-11-17）：无 electronAPI 时只能复用已有本地工作区条目
 const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI
 
 const emit = defineEmits<{
@@ -133,48 +112,7 @@ async function selectWorkspace() {
   font-weight: 500;
 }
 
-.ws-field {
-  width: 100%;
-}
-
 .ws-local-summary {
   flex: none;
-}
-
-.ws-fields.is-mobile .local-dir-btn {
-  min-height: 40px;
-  font-size: var(--aw-text-caption);
-}
-
-.local-dir-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: var(--aw-radius-sm);
-  border: 1px solid var(--aw-hairline);
-  background: var(--aw-canvas);
-  color: var(--aw-ink);
-  font-size: var(--aw-text-fine);
-  cursor: pointer;
-  text-align: left;
-  /* 全宽目录行按设计左对齐（图标 + 路径从左侧起排），压过全局 button 的居中 */
-  justify-content: flex-start;
-}
-
-.local-dir-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>
-
-<style>
-/* 本地工作区下拉：选项文字样式已统一在全局（style.css 的 .el-select-dropdown 规则，
-   14px / 深色 / 常规字重 / 选中淡蓝底），这里只补圆角 */
-.ws-local-field-select-dropdown.el-select-dropdown {
-  border-radius: var(--aw-radius-md);
 }
 </style>

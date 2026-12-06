@@ -1,0 +1,155 @@
+/* 工作区选择器共享列表观感：ProjectPicker（云端列表）与 LocalWorkspaceList（本地列表）
+   共用。pp-* 为本家族专用全局类名（仓库无其他 .pp- 选择器），两处 import 只注入一份。
+   tone 调色板与 task-index-panel.css 的 avatar 家族一致，但作用域独立——那边全部规则
+   挂在 .task-index-panel 下，跨面板复用会裸奔，不直接引 TaskSidebarAvatar。 */
+
+.pp-list {
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  overflow: hidden auto;
+  max-height: 204px;
+}
+
+.pp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--aw-divider);
+  background: var(--aw-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pp-item:last-child {
+  border-bottom: 0;
+}
+
+.pp-item:hover {
+  background: var(--aw-surface-pearl);
+}
+
+.pp-item.on {
+  background: var(--aw-primary-lighter);
+}
+
+/* 工作区头像（2026-12-06）：任务面板侧栏同款观感的紧凑版 */
+.pp-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
+}
+
+.pp-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pp-avatar-brand {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.pp-avatar-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pp-avatar.tone-blue { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
+.pp-avatar.tone-mint { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
+.pp-avatar.tone-violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }
+.pp-avatar.tone-orange { background: linear-gradient(145deg, #fff2df, #ffe2bc); color: #b56108; }
+.pp-avatar.tone-cyan { background: linear-gradient(145deg, #e2f5fb, #c9ebf6); color: #167391; }
+.pp-avatar.tone-rose { background: linear-gradient(145deg, #fdebf0, #fad4df); color: #b8335b; }
+.pp-avatar.tone-slate { background: linear-gradient(145deg, #eceef2, #dfe2e8); color: #5b6472; }
+
+[data-theme="dark"] .pp-avatar.tone-blue { background: linear-gradient(145deg, #1b2f52, #162642); color: #7bb2ff; }
+[data-theme="dark"] .pp-avatar.tone-mint { background: linear-gradient(145deg, #16382b, #112b21); color: #63d8a3; }
+[data-theme="dark"] .pp-avatar.tone-violet { background: linear-gradient(145deg, #2d204a, #23183b); color: #bda1ff; }
+[data-theme="dark"] .pp-avatar.tone-orange { background: linear-gradient(145deg, #422c14, #33220f); color: #f7b267; }
+[data-theme="dark"] .pp-avatar.tone-cyan { background: linear-gradient(145deg, #153542, #102933); color: #67d1ed; }
+[data-theme="dark"] .pp-avatar.tone-rose { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
+[data-theme="dark"] .pp-avatar.tone-slate { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
+
+.pp-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--aw-text-caption);
+  color: var(--aw-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-item.on .pp-item-name {
+  color: var(--aw-primary);
+  font-weight: 500;
+}
+
+.pp-item-meta {
+  flex: none;
+  font-size: var(--aw-text-fine);
+  color: var(--aw-ink-muted-48);
+  white-space: nowrap;
+}
+
+.pp-item-temp .pp-item-name {
+  color: var(--aw-ink-muted-64);
+}
+
+.pp-item-temp.on .pp-item-name {
+  color: var(--aw-primary);
+}
+
+.pp-item-empty {
+  cursor: default;
+  color: var(--aw-ink-muted-48);
+  font-size: var(--aw-text-fine);
+}
+
+/* 动作钮：新建工作区 / 从 Git 克隆 / 选择其他目录 共用 */
+.pp-action {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 36px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+  font-size: var(--aw-text-fine);
+  color: var(--aw-ink-muted-80);
+  cursor: pointer;
+}
+
+.pp-action.on {
+  border-color: var(--aw-primary);
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
+  font-weight: 500;
+}
+
+/* 触屏抽屉：列表行与动作钮加大（对齐大号输入框 40px） */
+.pp-mobile .pp-item {
+  padding: 12px;
+}
+
+.pp-mobile .pp-action {
+  height: 40px;
+  font-size: var(--aw-text-caption);
+}

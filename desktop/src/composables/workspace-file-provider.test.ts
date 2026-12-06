@@ -130,14 +130,14 @@ describe('createProjectProvider', () => {
 
   it('接口抛错时返回 error 形状（useFileBrowser 错误节点兼容）', async () => {
     apiGet.mockReset()
-    apiGet.mockImplementation(async () => { throw new Error('项目名称非法') })
+    apiGet.mockImplementation(async () => { throw new Error('工作区名称非法') })
     const provider = createProjectProvider('..')
     const dir = await provider.listDirectory('')
-    expect(dir.error).toBe('项目名称非法')
+    expect(dir.error).toBe('工作区名称非法')
     const file = await provider.readFile('a.txt')
-    expect(file.error).toBe('项目名称非法')
+    expect(file.error).toBe('工作区名称非法')
     const search = await provider.searchFiles('a')
-    expect(search.error).toBe('项目名称非法')
+    expect(search.error).toBe('工作区名称非法')
   })
 
   it('previewFile 走 project-preview 并带 Bearer token，返回 blob', async () => {
@@ -160,11 +160,11 @@ describe('createProjectProvider', () => {
       ok: false,
       status: 400,
       headers: { get: () => 'application/json' },
-      json: async () => ({ message: '项目名称非法' }),
+      json: async () => ({ message: '工作区名称非法' }),
     })))
     const provider = createProjectProvider('..')
     const result = await provider.previewFile!('a.pdf')
-    expect(result.error).toBe('项目名称非法')
+    expect(result.error).toBe('工作区名称非法')
   })
 
   it('不实现下载能力（写与下载依附会话，无会话不可用）', () => {
