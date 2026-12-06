@@ -1,6 +1,6 @@
 <template>
   <div class="project-picker" :class="{ 'is-mobile': isMobile }">
-    <div class="pp-body">
+    <div ref="bodyRef" class="pp-body">
       <div class="pp-title">工作区</div>
 
       <!-- 项目列表未就绪：骨架占位，不渲染任何会跳变的选项（技术方案 2026-12-05 §5.6） -->
@@ -143,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Connection, FolderOpened, Plus, Search } from '@element-plus/icons-vue'
 import type { CloudProject } from '../../stores/session'
 import type { CloudProjectOption, GroupIconKind } from '../../utils/cloud-project'
@@ -290,6 +290,18 @@ const newActive = computed(() => source.value === 'new' || (newFormOpen.value &&
 watch(source, next => {
   if (next === 'existing' || next === 'git' || next === 'explicit') newFormOpen.value = false
 })
+
+/* 行内表单（新建/克隆）展开时把 pp-body 滚到底部：面板限高时表单落在可视区外，
+   不自动滚会让用户以为输入框没出现（2026-12-06 移动抽屉反馈；桌面弹层同理受益） */
+const bodyRef = ref<HTMLElement | null>(null)
+watch(
+  () => newActive.value || source.value === 'git',
+  async (open, prevOpen) => {
+    if (!open || prevOpen) return
+    await nextTick()
+    bodyRef.value?.scrollTo({ top: bodyRef.value.scrollHeight, behavior: 'smooth' })
+  },
+)
 
 /* ---------------- 列表与搜索 ---------------- */
 const search = ref('')
@@ -520,8 +532,11 @@ const summary = computed(() => {
   margin-top: 8px;
 }
 
-/* 行内展开区 */
+/* 行内展开区。sticky bottom：面板限高裁剪内容时表单始终钉在可视区底部，
+   配合展开时的自动滚动双保险（2026-12-06 移动抽屉「看不到输入框」反馈） */
 .pp-inline {
+  position: sticky;
+  bottom: 0;
   border: 1px solid var(--aw-hairline);
   border-radius: var(--aw-radius-md);
   padding: 10px;
