@@ -106,3 +106,28 @@ describe('session store createSession 自报客户端形态来源', () => {
     expect(payloadOf().source).toBe('web')
   })
 })
+
+describe('第七轮审查：cloudProjectsCache 登出不失效（reset 未清）', () => {
+  const bugIt = it
+  const mockGet = vi.mocked(api.get)
+
+  bugIt('reset() 后 fetchCloudProjects 必须重新请求，不得回显上一账号缓存', async () => {
+    setActivePinia(createPinia())
+    mockGet.mockReset()
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: [{ name: 'a-proj', path: '/root/111/projects/a-proj', isGit: false }],
+    } as never)
+    const first = await store.fetchCloudProjects()
+    expect(first.map((p: { name: string }) => p.name)).toEqual(['a-proj'])
+
+    store.reset()
+
+    mockGet.mockResolvedValueOnce({
+      data: [{ name: 'b-proj', path: '/root/222/projects/b-proj', isGit: false }],
+    } as never)
+    const second = await store.fetchCloudProjects()
+    expect(mockGet).toHaveBeenCalledTimes(2)
+    expect(second.map((p: { name: string }) => p.name)).toEqual(['b-proj'])
+  })
+})

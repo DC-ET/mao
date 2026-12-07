@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { clipByCodePoints } from '../common/utf8.js';
 import type { SignalCompareMode } from './types.js';
 
 /**
@@ -102,9 +103,9 @@ export function computeValueHash(input: ComputeValueInput): string {
   return hashProbeValue(input.bodyBytes);
 }
 
-/** 截断（diff 单侧片段的统一口径，check 行 / watcher 行均复用此口径）。 */
+/** 截断（diff 单侧片段的统一口径，check 行 / watcher 行均复用此口径）。码点口径：切点不落 emoji 中间。 */
 export function truncateSnippet(text: string, max: number = DIFF_SNIPPET_MAX_CHARS): string {
-  return text.length <= max ? text : `${text.slice(0, max)}…（已截断）`;
+  return text.length <= max ? text : `${clipByCodePoints(text, max)}…（已截断）`;
 }
 
 function truncate(text: string, max: number): string {
@@ -147,7 +148,7 @@ export function renderWatcherPrompt(template: string, vars: RenderVars): string 
   const base = template ?? '';
   let out = base.replace(/\{(diff|url|name)\}/g, (_match, key: string) => vars[key as keyof RenderVars] ?? '');
   if (out.length > WATCHER_PROMPT_MAX_LENGTH) {
-    out = `${out.slice(0, WATCHER_PROMPT_MAX_LENGTH)}…（已截断）`;
+    out = `${clipByCodePoints(out, WATCHER_PROMPT_MAX_LENGTH)}…（已截断）`;
   }
   return out;
 }

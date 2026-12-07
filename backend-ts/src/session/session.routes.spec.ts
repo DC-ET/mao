@@ -140,8 +140,9 @@ describe('session and admin routes', () => {
     } as unknown as ActivityService;
     const todoRepo = {
       listBySession: vi.fn(async () => []),
+      existsById: vi.fn(async () => true),
       resetInProgressExcept: vi.fn(),
-      updateFields: vi.fn(),
+      updateFields: vi.fn(async () => true),
       logicalDelete: vi.fn(),
     } as unknown as SessionTodoRepository;
     const subagentExecutionRepo = {

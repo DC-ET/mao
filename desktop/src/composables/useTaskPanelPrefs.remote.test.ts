@@ -114,6 +114,36 @@ describe('别端写入后的偏好同步（task_panel_updated）', () => {
     await vi.runAllTimersAsync()
   })
 
+  it('第七轮 BUG-2：登出换号后 loadPrefs 不得回显上一账号偏好（模块级状态须重置）', async () => {
+    // A 登录拉取
+    const { mod, prefs } = await loadBaseline({
+      groupAliases: { 'CLOUD:/a-ws': 'A 的别名' },
+      groupAvatars: {},
+      foldedGroups: [],
+      version: 3,
+    })
+    expect(prefs.groupAliases.value).toEqual({ 'CLOUD:/a-ws': 'A 的别名' })
+
+    // 模拟 auth.clearLocalSession：修复后应调用 resetTaskPanelPrefs（当前导出不存在 => 本用例先红）
+    const resetFn = (mod as unknown as { resetTaskPanelPrefs?: () => void }).resetTaskPanelPrefs
+    expect(typeof resetFn).toBe('function')
+    resetFn!()
+
+    // B 登录：首次 loadPrefs 必须真的发 GET 并拿到 B 数据
+    vi.mocked(getToken).mockReturnValue('tokB')
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        groupAliases: { 'CLOUD:/b-ws': 'B 的别名' },
+        groupAvatars: {},
+        foldedGroups: [],
+        version: 1,
+      },
+    })
+    await prefs.loadPrefs()
+    expect(vi.mocked(api.get)).toHaveBeenCalledTimes(2)
+    expect(prefs.groupAliases.value).toEqual({ 'CLOUD:/b-ws': 'B 的别名' })
+  })
+
   it('未登录（无 token）时不请求服务端', async () => {
     vi.mocked(getToken).mockReturnValue(null)
     const mod = await freshModule()

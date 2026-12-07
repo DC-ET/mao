@@ -199,3 +199,36 @@ describe('retainFocusUnreadOrder', () => {
     expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c'], new Set())).toEqual(['a', 'c'])
   })
 })
+
+describe('第七轮审查：聚焦模式树活跃时间口径（taskGroupSort 注释明示不得另用 updatedAt）', () => {
+  const bugIt = it
+
+  bugIt('边路刚更新的主任务应排在仅主会话较新的任务之前（需用 treeLastActivityAt）', () => {
+    // 主任务 updatedAt 较旧，但边路任务（treeLastActivityAt）刚更新
+    const withSide = sessionToFocusCandidate(baseSession('a', 'IDLE', {
+      updatedAt: '2026-08-01T00:00:00',
+      treeLastActivityAt: '2026-08-09T00:00:00',
+    } as never))
+    // 纯主会话较新：updatedAt 2026-08-05
+    const plain = sessionToFocusCandidate(baseSession('b', 'IDLE', {
+      updatedAt: '2026-08-05T00:00:00',
+    } as never))
+    const sorted = sortByFocusPriority([plain, withSide])
+    expect(sorted[0].id).toBe('a')
+  })
+
+  bugIt('isHistoryEligible 应按整树最近活跃判定：边路昨日仍活跃则不得折叠进历史', () => {
+    const now = new Date('2026-08-09T12:00:00').getTime()
+    const s = baseSession('h', 'COMPLETED', {
+      updatedAt: '2026-08-01T00:00:00',
+      treeLastActivityAt: '2026-08-08T00:00:00',
+    } as never)
+    expect(isHistoryEligible(s, 3, now)).toBe(false)
+  })
+
+  it('对照组：无 treeLastActivityAt 时回落 updatedAt（既有口径正确）', () => {
+    const now = new Date('2026-08-09T12:00:00').getTime()
+    const s = baseSession('h2', 'COMPLETED', { updatedAt: '2026-08-01T00:00:00' })
+    expect(isHistoryEligible(s, 3, now)).toBe(true)
+  })
+})

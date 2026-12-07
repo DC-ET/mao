@@ -90,6 +90,15 @@ export class SessionTodoRepository {
     );
   }
 
+  /** 目标待办是否存在（未软删且属于该会话）。REST PATCH 先确认再降级，假 id 不得清掉真实 in_progress。 */
+  async existsById(todoId: number, sessionId: number): Promise<boolean> {
+    const row = await this.db.queryOne<{ id: number }>(
+      `SELECT id FROM session_todo WHERE id = ? AND session_id = ? AND ${notDeleted()} LIMIT 1`,
+      [todoId, sessionId],
+    );
+    return row != null;
+  }
+
   async resetInProgressExcept(sessionId: number, todoId: number): Promise<void> {
     await this.db.execute(
       `UPDATE session_todo SET status = 'pending' WHERE session_id = ? AND status = 'in_progress' AND id <> ? AND ${notDeleted()}`,
@@ -97,18 +106,20 @@ export class SessionTodoRepository {
     );
   }
 
-  async updateFields(todoId: number, sessionId: number, fields: Record<string, unknown>): Promise<void> {
+  /** 返回是否有行被更新（false = 目标不存在/已删除/不属于该会话，调用方据此报错而非假成功）。 */
+  async updateFields(todoId: number, sessionId: number, fields: Record<string, unknown>): Promise<boolean> {
     const row: Record<string, unknown> = {};
     if (fields.status !== undefined) row.status = fields.status;
     if (fields.content !== undefined) row.content = fields.content;
     if (Object.keys(row).length === 0) {
-      return;
+      return false;
     }
     const keys = Object.keys(row);
-    await this.db.execute(
+    const result = await this.db.execute(
       `UPDATE session_todo SET ${keys.map((k) => `\`${camelToSnake(k)}\` = ?`).join(', ')} WHERE id = ? AND session_id = ? AND ${notDeleted()}`,
       [...Object.values(row), todoId, sessionId],
     );
+    return result.affectedRows > 0;
   }
 
   async logicalDelete(todoId: number, sessionId: number): Promise<void> {

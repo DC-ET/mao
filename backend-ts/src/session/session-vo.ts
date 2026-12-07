@@ -1,6 +1,7 @@
 import type { TerminalHostAvailability } from '@mao/contracts';
 import { javaLocalDateTimeString } from '../common/datetime.js';
 import { isMultimodalContentParts } from '../common/multimodal-content.js';
+import { clipByCodePoints } from '../common/utf8.js';
 import { stripImageUrlLines } from './util/image-url-annotation.js';
 import type { ContextManifest } from '../harness/core/context-manifest.js';
 import type { InFlightToolCall } from '../harness/core/in-flight-tool-registry.js';
@@ -174,7 +175,7 @@ export function userMessagePreview(raw: string | null | undefined): string | nul
   const text = extracted?.text ?? source;
   const visible = stripImageUrlLines(text).replace(/\s+/g, ' ').trim();
   if (visible) {
-    return visible.length > USER_MESSAGE_PREVIEW_LIMIT ? visible.slice(0, USER_MESSAGE_PREVIEW_LIMIT) : visible;
+    return visible.length > USER_MESSAGE_PREVIEW_LIMIT ? clipByCodePoints(visible, USER_MESSAGE_PREVIEW_LIMIT) : visible;
   }
   if (extracted?.hasImage || /^\[图片 \d+\] \S+/m.test(source)) return '图片';
   return null;
@@ -578,7 +579,7 @@ function parseToolArgumentsJson(raw: string): Record<string, unknown> | undefine
     const record = parsed as Record<string, unknown>;
     for (const [key, value] of Object.entries(record)) {
       if (typeof value === 'string' && value.length > IN_FLIGHT_ARG_FIELD_LIMIT) {
-        record[key] = value.slice(0, IN_FLIGHT_ARG_KEEP)
+        record[key] = clipByCodePoints(value, IN_FLIGHT_ARG_KEEP)
           + `\n…（参数过长已省略，原文 ${value.length} 字符，完整内容见落库记录）`;
       }
     }

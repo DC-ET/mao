@@ -916,13 +916,28 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     await requireSessionOwner(userId, sessionId);
     const todoId = pathId(request, 'todoId');
     const body = bodyOf<{ status?: string | null; content?: string | null }>(request);
-    if (body.status === 'in_progress') {
-      await deps.todoRepo.resetInProgressExcept(sessionId, todoId);
+    // 与 mao-cli TODO_STATUS 对齐的枚举校验：任意字符串直接写库会让列表渲染/筛选凭空多出未知状态。
+    if (body.status != null && !TODO_STATUSES.has(body.status)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `status 只能为 ${[...TODO_STATUSES].join('|')}`);
     }
     const fields: Record<string, unknown> = {};
     if (body.status != null) fields.status = body.status;
     if (body.content != null) fields.content = body.content;
-    await deps.todoRepo.updateFields(todoId, sessionId, fields);
+    if (Object.keys(fields).length === 0) {
+      return sendOk(reply);
+    }
+    // 先确认目标存在再降级：假 id 无条件 resetInProgressExcept 会把真实 in_progress 抹成 pending
+    // （TaskUpdateTool 走 resetInProgressIfExists 同口径，REST 路径此前漏了这层守卫）。
+    if (!(await deps.todoRepo.existsById(todoId, sessionId))) {
+      throw new BusinessException(ErrorCode.TODO_NOT_FOUND);
+    }
+    if (body.status === 'in_progress') {
+      await deps.todoRepo.resetInProgressExcept(sessionId, todoId);
+    }
+    if (!(await deps.todoRepo.updateFields(todoId, sessionId, fields))) {
+      // SELECT 与 UPDATE 之间被并发删除：同样按不存在处理，不得恒 200 假成功。
+      throw new BusinessException(ErrorCode.TODO_NOT_FOUND);
+    }
     return sendOk(reply);
   });
 
@@ -990,6 +1005,9 @@ function clampCost(value: number, min: number, max: number): number {
 
 /** tool_call_id 路径参数长度上限（各 provider 的 call id 都远小于此）：超长按空态 VO 处理。 */
 const TOOL_CALL_ID_MAX_LENGTH = 128;
+
+/** REST PATCH 待办的状态全集：与 mao-cli `TODO_STATUS` 及库内语义一致。 */
+const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
 
 /**
  * 建会话时 CLOUD 工作区的归属校验（N-5）：用户自建会话的工作区必须位于本人每用户

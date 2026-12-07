@@ -1,5 +1,6 @@
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import { clipByCodePoints } from '../common/utf8.js';
 import type {
   TaskPanelPreferenceSaveState,
   TaskPanelPreferenceStateWithVersion,
@@ -60,6 +61,11 @@ export class UserTaskPanelPreferenceService {
       version: 0,
     };
     if (row == null) {
+      // 空表语义版本为 0：客户端带非 0 期望版本说明它基于一份已存在的行（或行在并发中被删），
+      // 此时继续 INSERT 等于用过期快照覆盖别端先行写入，必须按冲突处理让客户端重取合并。
+      if (expectedVersion != null && expectedVersion !== 0) {
+        throw new TaskPanelPreferenceConflictException();
+      }
       const created: UserTaskPanelPreference = {
         userId,
         groupAliases: aliasesJson,
@@ -67,7 +73,16 @@ export class UserTaskPanelPreferenceService {
         foldedGroups: foldedJson,
         version: 0,
       };
-      await this.preferenceRepo.insert(created);
+      try {
+        await this.preferenceRepo.insert(created);
+      } catch (error) {
+        // 并发首存：双端都读到 null、都走 INSERT，后到者撞 user_id 唯一键（ER_DUP_ENTRY）。
+        // 转成冲突让客户端重取合并，而不是把 1062 冒泡成 500。
+        if (isDuplicateKeyError(error)) {
+          throw new TaskPanelPreferenceConflictException();
+        }
+        throw error;
+      }
       return saved;
     }
     if (expectedVersion != null && expectedVersion !== Number(row.version ?? 0)) {
@@ -88,6 +103,13 @@ export class UserTaskPanelPreferenceService {
 
 export function emptyState(): TaskPanelPreferenceStateWithVersion {
   return { groupAliases: {}, groupAvatars: {}, foldedGroups: [], version: 0 };
+}
+
+/** 唯一键冲突（并发首存撞 user_id 主键）：mysql2 抛 ER_DUP_ENTRY / errno 1062。 */
+function isDuplicateKeyError(error: unknown): boolean {
+  if (typeof error !== 'object' || error == null) return false;
+  const row = error as { code?: unknown; errno?: unknown };
+  return row.code === 'ER_DUP_ENTRY' || row.errno === 1062;
 }
 
 /** 别名 map 的存储 JSON（MySQL JSON 列，空 map 写 '{}'）。 */
@@ -170,7 +192,9 @@ function normalizeAliases(values: Record<string, string> | null | undefined): Re
     if (key.length === 0 || value.length === 0 || !isGroupRenameable(key)) {
       continue;
     }
-    result[key] = value.slice(0, GROUP_ALIAS_MAX_LENGTH);
+    // 码点口径截断（clipByCodePoints）：目标第 50 位恰为 emoji 高代理时回退 1 个码元，
+    // 避免孤立代理写进 MySQL JSON 列后读回 U+FFFD。
+    result[key] = clipByCodePoints(value, GROUP_ALIAS_MAX_LENGTH);
   }
   return result;
 }

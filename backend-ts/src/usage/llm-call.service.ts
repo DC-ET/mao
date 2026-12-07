@@ -247,15 +247,18 @@ export class LlmCallService {
       costMicros = await this.resolveCostMicros(input, usage, cached, cacheCreation);
     }
     try {
+      const scene = ctx?.scene ?? 'unknown';
       await this.repo.insert({
-        userId: ctx?.userId ?? null,
+        // 契约（shared/contracts/src/usage.ts）：连通性自检行 user_id 恒为 NULL，
+        // 不进任何单用户聚合与预算。写入侧兜底，任何调用方漏传 null 也不污染「我的用量」。
+        userId: scene === 'connectivity_test' ? null : (ctx?.userId ?? null),
         sessionId: ctx?.sessionId ?? null,
         agentId: ctx?.agentId ?? null,
         modelId: input.modelConfig.id ?? null,
         modelName: input.modelConfig.name ?? null,
         provider: input.modelConfig.provider ?? null,
         providerModelId: input.modelConfig.modelId ?? null,
-        scene: ctx?.scene ?? 'unknown',
+        scene,
         stream: input.stream ? 1 : 0,
         effort: input.modelConfig.effort ?? null,
         protocol: input.modelConfig.apiProtocol ?? null,

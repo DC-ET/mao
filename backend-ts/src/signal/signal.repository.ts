@@ -1,6 +1,7 @@
 import type { Db } from '../db/db.js';
 import { formatDateTime } from '../common/json.js';
 import { camelToSnake } from '../common/case.js';
+import { clipByCodePoints } from '../common/utf8.js';
 import type { SignalWatcher, SignalWatcherCheck } from './types.js';
 
 /** DATETIME 列写入格式化（MySQL DATETIME 无时区，库内统一本地格式）。 */
@@ -181,12 +182,19 @@ export class MysqlSignalWatcherRepository {
        * 触发失败路径必须传 false——随后还会 recordFailure +1，先清零会让连败永远停在 1。
        */
       resetFailures?: boolean;
+      /**
+       * 基线 CAS（2026-12-06 BUG-15）：传本次轮询开头的快照 hash（可为 null）。
+       * 探针在途期间用户编辑判定字段会重置基线（hash 置 null），此时库内值已不等于快照，
+       * UPDATE 影响 0 行 → 放弃回写，等下一轮按新配置重建，而不是用旧配置的哈希覆盖重置结果。
+       * 不传该键的调用方行为不变。
+       */
+      expectedLastValueHash?: string | null;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const changes: string[] = [];
     const params: unknown[] = [
       patch.lastValueHash,
-      patch.lastValueSnippet == null ? null : patch.lastValueSnippet.slice(0, 1024),
+      patch.lastValueSnippet == null ? null : clipByCodePoints(patch.lastValueSnippet, 1024),
       patch.lastChangedAt,
       ts(Date.now()),
       patch.resetFailures === false ? 0 : 1,
@@ -196,20 +204,27 @@ export class MysqlSignalWatcherRepository {
     // watcher 行就是「上次变化」了（本轮 markChanged 已生效），列表卡读到最新变化对。
     if ('lastChangeOldSnippet' in patch) {
       changes.push('last_change_old_snippet = ?');
-      params.push(patch.lastChangeOldSnippet == null ? null : patch.lastChangeOldSnippet.slice(0, 1024));
+      params.push(patch.lastChangeOldSnippet == null ? null : clipByCodePoints(patch.lastChangeOldSnippet, 1024));
     }
     if ('lastChangeNewSnippet' in patch) {
       changes.push('last_change_new_snippet = ?');
-      params.push(patch.lastChangeNewSnippet == null ? null : patch.lastChangeNewSnippet.slice(0, 1024));
+      params.push(patch.lastChangeNewSnippet == null ? null : clipByCodePoints(patch.lastChangeNewSnippet, 1024));
     }
     params.push(id);
-    await this.db.execute(
+    // NULL 安全比较（<=>）：首轮建基线时快照 hash 为 null，库里也必须是 null 才允许回写。
+    const baselineCas = 'expectedLastValueHash' in patch ? ' AND (last_value_hash <=> ?)' : '';
+    if (baselineCas) {
+      params.push(patch.expectedLastValueHash ?? null);
+    }
+    const result = await this.db.execute(
       `UPDATE signal_watcher
        SET last_value_hash = ?, last_value_snippet = ?, last_changed_at = ?, last_checked_at = ?,
            consecutive_failures = IF(? = 0, consecutive_failures, IF(consecutive_failures = ?, 0, consecutive_failures))${changes.length > 0 ? `, ${changes.join(', ')}` : ''}
-       WHERE id = ?`,
+       WHERE id = ?${baselineCas}`,
       params,
     );
+    // false = 在途期间基线已被重置（或行已删）：调用方无需补写，下一轮按新配置重建基线。
+    return result.affectedRows > 0;
   }
 
   /**
@@ -294,8 +309,9 @@ export class MysqlSignalCheckRepository {
       'UPDATE signal_watcher_check SET value_hash = ?, old_value_snippet = ?, new_value_snippet = ? WHERE id = ?',
       [
         patch.valueHash,
-        patch.oldValueSnippet == null ? null : patch.oldValueSnippet.slice(0, 1024),
-        patch.newValueSnippet == null ? null : patch.newValueSnippet.slice(0, 1024),
+        // 码点口径截断：入参片段可能未被上层截断（HASH 模式 newText 可达 1MB），此处切点不能落 emoji 中间
+        patch.oldValueSnippet == null ? null : clipByCodePoints(patch.oldValueSnippet, 1024),
+        patch.newValueSnippet == null ? null : clipByCodePoints(patch.newValueSnippet, 1024),
         id,
       ],
     );

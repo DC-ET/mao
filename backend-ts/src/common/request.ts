@@ -28,18 +28,30 @@ export function pathId(request: FastifyRequest, name = 'id'): number {
   return id;
 }
 
+/**
+ * 正整数 query 参数（分页等）。
+ * 取整口径：先 `Math.trunc` 再判正整数——浮点 page/size 若原样透传，会在
+ * `LIMIT ${size} OFFSET …` 字符串拼接处生成 `LIMIT 20.5`（SQL 语法错误 500），
+ * 或在 `LIMIT ?` 预处理参数处触发 MySQL 报错。非整数一律取整数部分（1.9 → 1），
+ * 取整后非正数（0 / 0.5 / 负数）回落缺省值。
+ */
 export function queryInt(request: FastifyRequest, name: string, fallback: number): number {
   const raw = queryMap(request)[name];
-  const n = Number(raw);
+  const n = Math.trunc(Number(raw));
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/**
+ * 可选正整数 query 参数：缺省 / 空串 / 非数返回 undefined，浮点按整数部分取整。
+ * 与 {@link queryInt} 同一取整口径，避免浮点直达 LIMIT/OFFSET 或 id 过滤参数；
+ * 符号保持原样（过滤参数 -1 无意义但无害，不在解析层改写语义）。
+ */
 export function queryOptInt(request: FastifyRequest, name: string): number | undefined {
   const raw = queryMap(request)[name];
   if (raw == null || raw === '') {
     return undefined;
   }
-  const n = Number(raw);
+  const n = Math.trunc(Number(raw));
   return Number.isFinite(n) ? n : undefined;
 }
 
@@ -76,12 +88,18 @@ export function queryOptBool(request: FastifyRequest, name: string): boolean | u
   return undefined;
 }
 
+/**
+ * 请求体/查询串里的实体 id（agentId / modelId / sessionId 等自增 id）。
+ * 口径与 {@link pathId} 对齐：仅接受正安全整数；0 / 负数 / 小数 / 非数一律归 null
+ * （= 未传）。宽松口径会让 modelId=0 被当成「显式指定模型」走可见性校验抛
+ * MODEL_NOT_FOUND，而不是按未传回落默认模型。
+ */
 export function parseEntityId(value: unknown): number | null {
   if (value == null || value === '') {
     return null;
   }
   const n = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(n) ? n : null;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 export function collectEntityIds(values: Array<unknown>): number[] {

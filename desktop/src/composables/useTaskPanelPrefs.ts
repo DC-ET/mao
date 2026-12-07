@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
+import { clipByCodePoints } from '../utils/clip'
 import { getToken } from '../utils/auth-storage'
 import { safeRemoveItem } from '../utils/safe-storage'
 
@@ -18,6 +19,8 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let savePromise: Promise<void> | null = null
 /** 首次加载去重：多组件同时调用 loadPrefs 只发一次请求 */
 let loadPromise: Promise<void> | null = null
+/** 在途加载令牌：finally 只清自己那一次（登出换号后旧 promise 不得清掉新账号的 loadPromise） */
+let loadPromiseToken: object | null = null
 
 /** 未登录兜底：分组别名写入 localStorage，LOCAL 分组重命名在未登录态也可用。 */
 function readLegacyAliases(): Record<string, string> {
@@ -91,6 +94,30 @@ const PREFS_REQUEST_CONFIG = {
 /** GET 返回的版本号，PUT 时回传以启用乐观锁校验。 */
 let savedVersion: number | null = null
 
+/** 重置代次：登出换号后自增，在途 GET/PUT 的旧响应据此作废，不得写回新账号状态。 */
+let resetEpoch = 0
+
+/**
+ * 登出/换号重置（auth.clearLocalSession 调用，与 resetCenterTabs 同范式）：
+ * 别名/头像/折叠与 loaded/savedVersion 都是模块级状态，不清会让 B 登录后 loadPrefs 被
+ * loaded 短路回显 A 的偏好；后续任一保存还会把 A 的整表写进 B 的偏好行。
+ */
+export function resetTaskPanelPrefs(): void {
+  resetEpoch += 1
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  loadPromise = null
+  loadPromiseToken = null
+  groupAliases.value = {}
+  groupAvatars.value = {}
+  foldedGroups.value = new Set()
+  loaded.value = false
+  loading.value = false
+  savedVersion = null
+}
+
 function conflictCodeOf(error: unknown): number | null {
   // 响应拦截器对 HTTP 200 + code≠0 的 reject 会把 data.code 挂到 Error 上（无 response）；
   // axios error（HTTP 4xx/5xx）则保留原始 response 对象。
@@ -115,8 +142,11 @@ async function persistPrefs() {
   // 失败重试闭环：文案承诺「稍后将自动重试」，就必须真的重试。
   // 重试时始终发送当前 ref 快照，因此不会把旧状态写回服务端；
   // 遇到 3032（别端并发写过）先重取最新版本，再把本地修改合上去重试。
+  const epoch = resetEpoch
   savePromise = (async () => {
     for (let attempt = 1; ; attempt++) {
+      // 登出/换号后本轮的旧快照作废：不得把上一账号的偏好写进下一账号。
+      if (epoch !== resetEpoch) return
       try {
         const { data } = await api.put('/user-preferences/task-panel', {
           groupAliases: groupAliases.value,
@@ -124,6 +154,8 @@ async function persistPrefs() {
           foldedGroups: Array.from(foldedGroups.value),
           ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
         }, PREFS_REQUEST_CONFIG)
+        // PUT 在途期间登出/换号：版本号不得写进新账号的模块状态。
+        if (epoch !== resetEpoch) return
         if (typeof data?.version === 'number') savedVersion = data.version
         clearLegacyAliases()
         clearLegacyFolded()
@@ -131,7 +163,7 @@ async function persistPrefs() {
       } catch (error) {
         if (conflictCodeOf(error) === PREFERENCE_CONFLICT_CODE) {
           // 服务端已被别端改写：以服务端为基线，只重放本地相对它的修改，避免丢改动。
-          if (await mergeWithServerThenSave(attempt)) return
+          if (await mergeWithServerThenSave(attempt, epoch)) return
         }
         if (attempt >= MAX_SAVE_ATTEMPTS) {
           ElMessage.error('任务面板偏好保存失败，请检查网络后手动再试一次')
@@ -151,9 +183,11 @@ async function persistPrefs() {
 }
 
 /** 冲突后重取服务端版本，并把本地尚未持久化的改动合并回去（增量重试一次）。 */
-async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
+async function mergeWithServerThenSave(attempt: number, epoch: number): Promise<boolean> {
   try {
     const { data } = await api.get('/user-preferences/task-panel', PREFS_REQUEST_CONFIG)
+    // 重取期间登出/换号：这次快照属于上一账号，直接结束本轮（不写新账号）。
+    if (epoch !== resetEpoch) return true
     if (typeof data?.version === 'number') savedVersion = data.version
     const serverAliases = readStringMap(data?.groupAliases)
     const serverAvatars = readStringMap(data?.groupAvatars)
@@ -163,12 +197,15 @@ async function mergeWithServerThenSave(attempt: number): Promise<boolean> {
     const mergedAvatars: Record<string, string> = { ...serverAvatars, ...groupAvatars.value }
     // 折叠是用户显式意图，两端并集最不丢数据。
     const mergedFolded = new Set([...serverFolded, ...foldedGroups.value])
+    if (epoch !== resetEpoch) return true
     const { data: updated } = await api.put('/user-preferences/task-panel', {
       groupAliases: mergedAliases,
       groupAvatars: mergedAvatars,
       foldedGroups: Array.from(mergedFolded),
       ...(savedVersion == null ? {} : { expectedVersion: savedVersion }),
     }, PREFS_REQUEST_CONFIG)
+    // 合并 PUT 在途期间登出/换号：不得用上一账号的合并结果覆盖新账号的内存状态。
+    if (epoch !== resetEpoch) return true
     if (typeof updated?.version === 'number') savedVersion = updated.version
     groupAliases.value = mergedAliases
     groupAvatars.value = mergedAvatars
@@ -201,6 +238,7 @@ export const TASK_PANEL_UPDATED_EVENT = 'task_panel_updated'
 export async function applyRemoteTaskPanelUpdate(version: unknown): Promise<void> {
   if (!getToken()) return
   if (saveTimer || savePromise) return
+  const epoch = resetEpoch
   const incoming = typeof version === 'number' ? version : null
   // 自己 PUT 成功也会收到同一帧：版本没前进就是回环，不必重拉。
   if (incoming != null && savedVersion != null && incoming <= savedVersion) return
@@ -208,6 +246,8 @@ export async function applyRemoteTaskPanelUpdate(version: unknown): Promise<void
     const { data } = await api.get('/user-preferences/task-panel', PREFS_REQUEST_CONFIG)
     // GET 期间本地又发起了保存：这次结果可能落后于本地改动，放弃覆盖。
     if (saveTimer || savePromise) return
+    // GET 期间登出/换号：上一账号的响应不得写回新账号。
+    if (epoch !== resetEpoch) return
     if (typeof data?.version === 'number') savedVersion = data.version
     groupAliases.value = readStringMap(data?.groupAliases)
     groupAvatars.value = readStringMap(data?.groupAvatars)
@@ -237,9 +277,13 @@ export function useTaskPanelPrefs() {
     }
 
     loading.value = true
-    loadPromise = (async () => {
+    const epoch = resetEpoch
+    const token = {}
+    const task = (async () => {
       try {
         const { data } = await api.get('/user-preferences/task-panel')
+        // GET 期间登出/换号：丢弃上一账号的响应，也不得把 loaded 置回 true。
+        if (epoch !== resetEpoch) return
         if (typeof data?.version === 'number') savedVersion = data.version
         const serverAliases = readStringMap(data?.groupAliases)
         const serverAvatars = readStringMap(data?.groupAvatars)
@@ -265,15 +309,23 @@ export function useTaskPanelPrefs() {
           }
         }
       } catch {
+        if (epoch !== resetEpoch) return
         groupAliases.value = readLegacyAliases()
         foldedGroups.value = new Set(readLegacyFolded())
       } finally {
-        loaded.value = true
-        loading.value = false
-        loadPromise = null
+        if (epoch === resetEpoch) {
+          loaded.value = true
+          loading.value = false
+        }
+        if (loadPromiseToken === token) {
+          loadPromise = null
+          loadPromiseToken = null
+        }
       }
     })()
-    await loadPromise
+    loadPromise = task
+    loadPromiseToken = token
+    await task
   }
 
   /**
@@ -282,7 +334,7 @@ export function useTaskPanelPrefs() {
    * 若未来支持删除分组记录，需同步清理这三个 map。
    */
   function renameGroup(key: string, name: string) {
-    const trimmed = name.trim().slice(0, 50)  // 与后端 GROUP_ALIAS_MAX_LENGTH 一致
+    const trimmed = clipByCodePoints(name.trim(), 50)  // 与后端 GROUP_ALIAS_MAX_LENGTH 同口径（码点截断）
     if (!trimmed) {
       resetGroupAlias(key)
       return

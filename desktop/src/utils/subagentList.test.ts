@@ -120,3 +120,23 @@ describe('subagentList utils', () => {
     expect(isDifferentSubagentDataset([1, 2], [])).toBe(true)
   })
 })
+
+describe('第七轮审查：子代理 tooltip 任务描述摘录截断不断代理对', () => {
+  const bugIt = it
+
+  bugIt('160 码元切点落在 emoji 中间时不得留下孤立代理', () => {
+    const desc = 'x'.repeat(159) + '🎉' + 'y'.repeat(20)
+    const tip = formatSubagentTooltip(makeItem({ id: 99, taskDescription: desc }))
+    const excerpt = tip.split('\n')[1] ?? ''
+    const hasLone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(excerpt)
+    expect(hasLone).toBe(false)
+  })
+
+  it('对照组：无 emoji 的超长描述仍截断并加省略号', () => {
+    const desc = 'x'.repeat(200)
+    const tip = formatSubagentTooltip(makeItem({ id: 100, taskDescription: desc }))
+    const excerpt = tip.split('\n')[1] ?? ''
+    expect(excerpt.endsWith('…')).toBe(true)
+    expect(excerpt.length).toBeLessThanOrEqual(161)
+  })
+})

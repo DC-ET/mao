@@ -315,11 +315,24 @@ export function parseTitleResponse(raw: string | null | undefined): { title: str
     const title = cleanModelTitle(typeof json.title === 'string' ? json.title : null);
     return { title, titleMark: title ? normalizeTitleMark(pickJsonMark(json)) : null };
   }
+  // 疑似 JSON（去围栏后以 { / [ 开头）却解析失败：内嵌未转义引号 / 截断 / 尾随逗号等。
+  // 不得降级进纯文本分支——lines[0] 就是整段坏 JSON，cleanModelTitle 剥不掉，会被当标题落库
+  // 且因「占位标题」条件不再成立而永久留存。返回空标题，交给 generateAndApply 的
+  // TitleGenerator 本地兜底。
+  if (looksLikeJson(raw)) {
+    return { title: null, titleMark: null };
+  }
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((item) => item.trim()).filter(Boolean);
   return {
     title: cleanModelTitle(lines[0] ?? ''),
     titleMark: normalizeTitleMark(lines[1] ?? ''),
   };
+}
+
+/** 去 ```json 围栏后是否以 JSON 容器开头（用于识别「疑似 JSON」的模型输出）。 */
+function looksLikeJson(raw: string): boolean {
+  const body = raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  return body.startsWith('{') || body.startsWith('[');
 }
 
 /** 从 JSON 输出里剔掉 ```json 围栏并截取最外层对象；解析失败降到纯文本分支。 */

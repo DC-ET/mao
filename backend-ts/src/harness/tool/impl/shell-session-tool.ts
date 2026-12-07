@@ -18,6 +18,13 @@ const WORKDIR_TIMEOUT_MS = 5000;
 const DEFAULT_EXEC_YIELD_MS = 300_000;
 const DEFAULT_STDIN_YIELD_MS = 5000;
 const DEFAULT_AWAIT_YIELD_MS = 60_000;
+/**
+ * yield_time_ms 上限：与 wait_subagents 同口径（24h）。
+ * 巨型值让 readUntilMarker 的 deadline 永不到期、工具轮被挂到命令真正结束；
+ * 超过 2^31 还会在 Node setTimeout 里溢出回绕成 1ms。负值钳到 0（立即交付已产出的输出），
+ * 避免把刚发出的命令误报成「等待超时，命令仍在运行」。
+ */
+const MAX_YIELD_MS = 24 * 60 * 60 * 1000;
 /** wait_for 由模型给出并在服务端执行匹配，限制长度以压缩灾难性回溯的空间。 */
 const MAX_WAIT_FOR_LENGTH = 200;
 /** MAO_BASE_URL 注入的站点地址缓存：避免每条命令都查一次系统设置。 */
@@ -200,7 +207,7 @@ export class ShellSessionTool extends BaseTool {
     if (typeof waitFor === 'string') return errorJson(waitFor);
     const keepSession = args.keep_session === true;
     const isAsync = args.async === true;
-    const yieldTimeMs = args.yield_time_ms != null ? asInt(args.yield_time_ms, DEFAULT_EXEC_YIELD_MS) : DEFAULT_EXEC_YIELD_MS;
+    const yieldTimeMs = resolveYieldTimeMs(args.yield_time_ms, DEFAULT_EXEC_YIELD_MS);
     let workdir = workspace;
     const workdirArg = asText(args.workdir);
     // workdir 保持宽松解析（d554a3b8 起的有意决策）：任务常需 cd 到同用户其他项目 /
@@ -354,7 +361,7 @@ export class ShellSessionTool extends BaseTool {
     }
     const releaseCommand = await session.acquireCommand?.() ?? (() => undefined);
     try {
-      const yieldTimeMs = args.yield_time_ms != null ? asInt(args.yield_time_ms, DEFAULT_STDIN_YIELD_MS) : DEFAULT_STDIN_YIELD_MS;
+      const yieldTimeMs = resolveYieldTimeMs(args.yield_time_ms, DEFAULT_STDIN_YIELD_MS);
       // 拿锁可能排队（后台任务/并行调用持有锁），必须以拿锁后的实时状态为准，进锁前的快照可能已过期
       const livePending = session.pendingCommand;
       if (livePending) {
@@ -398,7 +405,7 @@ export class ShellSessionTool extends BaseTool {
   private async handleAwaitAsync(args: Record<string, unknown>, conversationId: number | null): Promise<string> {
     const waitFor = this.parseWaitFor(args);
     if (typeof waitFor === 'string') return errorJson(waitFor);
-    const yieldTimeMs = args.yield_time_ms != null ? asInt(args.yield_time_ms, DEFAULT_AWAIT_YIELD_MS) : DEFAULT_AWAIT_YIELD_MS;
+    const yieldTimeMs = resolveYieldTimeMs(args.yield_time_ms, DEFAULT_AWAIT_YIELD_MS);
     const taskId = asText(args.task_id);
     const shellId = asText(args.session_id);
     // 任务分支降级到会话分支时记录来源：delivered 要按「结果已取走」归因，
@@ -647,4 +654,10 @@ export class ShellSessionTool extends BaseTool {
       })),
     });
   }
+}
+
+/** yield_time_ms 归一：缺省走默认值，负值钳到 0，上限 {@link MAX_YIELD_MS}（exec/write_stdin/await_async 三入口共用）。 */
+function resolveYieldTimeMs(raw: unknown, fallback: number): number {
+  const value = raw != null ? asInt(raw, fallback) : fallback;
+  return Math.min(Math.max(0, value), MAX_YIELD_MS);
 }

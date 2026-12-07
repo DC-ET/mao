@@ -559,7 +559,8 @@ describe('ModelService', () => {
       resolvedModelName: 'gpt-image-2.5-flare',
       success: true,
       usage: { promptTokens: 3, completionTokens: 4, totalTokens: 7 },
-      userId: 7,
+      // 连通性自检行不得挂真实 user_id（契约）：试生成不计入个人用量与预算
+      userId: null,
       sessionId: null,
       agentId: null,
     }));
@@ -592,7 +593,7 @@ describe('ModelService', () => {
       success: false,
       errorMessage: 'upstream rejected',
       usage: { promptTokens: 2, completionTokens: 0, totalTokens: 2 },
-      userId: 9,
+      userId: null,
     }));
   });
 
@@ -743,7 +744,7 @@ describe('ModelService', () => {
     expect(back.authType).toBe('api_key');
   });
 
-  it('testConnectivityPassesActorUserIdAndModelAuthType', async () => {
+  it('testConnectivityKeepsActorUserIdForCredentialsButNullsUsageRow', async () => {
     const captured: Array<{ userId: number | null | undefined; authType: string | undefined }> = [];
     const client: LlmChatClient = {
       chat: vi.fn(async (_req, config) => {
@@ -759,7 +760,8 @@ describe('ModelService', () => {
 
     const result = await scopedService.testConnectivity(21, 7);
     expect(result.connectivity).toBe(true);
-    expect(captured).toEqual([{ userId: 7, authType: 'ecp' }]);
+    // actorUserId 仍用于模型凭证（ECP 按用户取 token），但用量行的 user_id 必须为 NULL（契约）
+    expect(captured).toEqual([{ userId: null, authType: 'ecp' }]);
   });
 
   it('updateModelAllowsEditingEcpModelWhenEcpLoginTurnedOff', async () => {

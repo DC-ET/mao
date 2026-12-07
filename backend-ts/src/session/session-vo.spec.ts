@@ -195,3 +195,19 @@ describe('userMessagePreview', () => {
     expect(userMessagePreview('字'.repeat(200))?.length).toBe(160);
   });
 });
+
+describe('第七轮审查：userMessagePreview 160 码元切点不得切断代理对', () => {
+  const bugIt = it;
+  const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  bugIt('160 码元切点落在 emoji 高代理上时不得留下孤立代理', () => {
+    const raw = 'x'.repeat(159) + '🎉' + 'y'.repeat(20);
+    const out = userMessagePreview(raw) ?? '';
+    expect(LONE.test(out)).toBe(false);
+    expect(out.length).toBeLessThanOrEqual(160);
+  });
+
+  it('对照组：纯 ASCII 预览仍按 160 截断', () => {
+    expect(userMessagePreview('x'.repeat(200))).toBe('x'.repeat(160));
+  });
+});

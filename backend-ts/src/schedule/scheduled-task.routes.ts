@@ -19,6 +19,8 @@ export interface ScheduledTaskRouteDeps {
 const READ_PERMISSION = 'scheduled-task:read';
 /** 写门槛：编辑、启停、删除他人任务。 */
 const WRITE_PERMISSION = 'scheduled-task:write';
+/** 跨用户列表单页上限（管理端「全部任务」）：与 usage 列表同口径。 */
+const SCHEDULED_TASK_PAGE_SIZE_MAX = 100;
 
 export function registerScheduledTaskRoutes(app: FastifyInstance, deps: ScheduledTaskRouteDeps): void {
   /** 未接 permission 时视为无管理旁路（本人任务仍可操作）。 */
@@ -37,7 +39,8 @@ export function registerScheduledTaskRoutes(app: FastifyInstance, deps: Schedule
       throw new BusinessException(ErrorCode.FORBIDDEN);
     }
     const page = queryInt(req, 'pageNum', 1);
-    const size = queryInt(req, 'pageSize', 20);
+    // 与 signal（200）/ usage（100）同口径补上限：此前 pageSize 无钳制可一次拉全表。
+    const size = Math.min(queryInt(req, 'pageSize', 20), SCHEDULED_TASK_PAGE_SIZE_MAX);
     const status = queryOptStr(req, 'status');
     if (status != null && status !== 'ACTIVE' && status !== 'PAUSED') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, 'status 只能为 ACTIVE 或 PAUSED');

@@ -576,7 +576,9 @@ export class ModelService {
       };
       const response = await LlmCallContext.runAsync({
         scene: LLM_CALL_SCENES.CONNECTIVITY_TEST,
-        userId: actorUserId ?? null,
+        // 契约（shared/contracts/src/usage.ts）：连通性自检行 user_id 恒为 NULL，
+        // 不进任何单用户聚合与预算。actorUserId 只用于取用户 ECP 凭证，不落到用量行。
+        userId: null,
         sessionId: null,
         agentId: null,
       }, async () => this.chatClientFor(config).chat(request, config));
@@ -603,7 +605,9 @@ export class ModelService {
       };
       const response = await LlmCallContext.runAsync({
         scene: LLM_CALL_SCENES.CONNECTIVITY_TEST,
-        userId: actorUserId ?? null,
+        // 契约（shared/contracts/src/usage.ts）：连通性自检行 user_id 恒为 NULL，
+        // 不进任何单用户聚合与预算。actorUserId 只用于取用户 ECP 凭证，不落到用量行。
+        userId: null,
         sessionId: null,
         agentId: null,
       }, async () => this.chatClientFor(config).chat(request, config));
@@ -728,7 +732,8 @@ export class ModelService {
         success,
         errorMessage,
         durationMs: Date.now() - startTime,
-        userId: actorUserId ?? null,
+        // 试生成属连通性自检：记账行不得挂真实 user_id（契约同上），否则计入「我的用量」与预算。
+        userId: null,
         sessionId: null,
         agentId: null,
       });

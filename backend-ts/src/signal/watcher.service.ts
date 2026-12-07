@@ -667,6 +667,8 @@ export class WatcherService {
         // 传本次读到的快照值：repo 只在「库内仍等于该值」时才清零，
         // 避免把探针在途期间并发累加的失败计数打回 0（BUG-N）
         consecutiveFailures: watcher.consecutiveFailures ?? 0,
+        // 基线 CAS（BUG-15）：在途期间编辑判定字段会重置基线，此处只在库内仍是快照值（null）时回写
+        expectedLastValueHash: watcher.lastValueHash,
       });
       return;
     }
@@ -677,6 +679,8 @@ export class WatcherService {
         lastValueSnippet: newText,
         lastChangedAt: watcher.lastChangedAt,
         consecutiveFailures: watcher.consecutiveFailures ?? 0,
+        // 基线 CAS（BUG-15）：oldSnippet 与判定基准都来自开头的快照，基线被重置就放弃回写
+        expectedLastValueHash: watcher.lastValueHash,
       });
       return;
     }
@@ -768,6 +772,8 @@ export class WatcherService {
         lastChangeNewSnippet: truncateSnippet(newText),
         lastChangedAt: formatDateTime(Date.now()),
         consecutiveFailures: watcher.consecutiveFailures ?? 0,
+        // 基线 CAS（BUG-15）：触发期间判定字段被编辑（基线已重置）时不回写旧配置快照
+        expectedLastValueHash: watcher.lastValueHash,
       });
       return;
     }
@@ -790,6 +796,8 @@ export class WatcherService {
       lastChangedAt: watcher.lastChangedAt,
       consecutiveFailures: watcher.consecutiveFailures ?? 0,
       resetFailures: false,
+      // 基线 CAS（BUG-15）：同上，基线被重置时放弃推进旧快照 hash
+      expectedLastValueHash: watcher.lastValueHash,
     });
     await this.recordFailure(watcher, failure, result.httpStatus, result.durationMs, checkId);
   }

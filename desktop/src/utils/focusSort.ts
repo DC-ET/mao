@@ -11,6 +11,8 @@ export interface FocusCandidate {
   unread: boolean
   updatedAt?: string
   createdAt?: string
+  /** 整树最近活跃时间（主任务 = 主会话 + 边路任务）：与标准模式/行内展示同一口径 */
+  treeLastActivityAt?: string | null
   pendingApprovalCount: number
   pendingQuestionCount: number
   /** 任务树聚合信号（主任务 = 自身 + 边路任务；边路任务无此字段） */
@@ -32,14 +34,17 @@ function focusPriority(c: FocusCandidate): number {
 }
 
 function timeOf(c: FocusCandidate): number {
-  const raw = c.updatedAt ?? c.createdAt
+  // 与行内展示（sidebarVisual.sessionActivityTime）同口径：treeLastActivityAt 优先、
+  // 缺省回落 updatedAt / createdAt。不得只看 updatedAt——边路任务活跃不会刷新主会话的
+  // updatedAt，两口径分叉会让显示新时间的任务排在旧任务后面（同 taskGroupSort 2026-12-05 修复）。
+  const raw = c.treeLastActivityAt || c.updatedAt || c.createdAt
   if (!raw) return 0
   const t = new Date(raw).getTime()
   return Number.isFinite(t) ? t : 0
 }
 
 /**
- * 聚焦模式排序：priority ASC → updatedAt/createdAt DESC → id DESC。
+ * 聚焦模式排序：priority ASC → 整树活跃时间/updatedAt/createdAt DESC → id DESC。
  * 纯函数，供左侧主任务列表与右侧边路任务列表共用。
  */
 export function sortByFocusPriority(sessions: FocusCandidate[]): FocusCandidate[] {
@@ -62,6 +67,7 @@ export function sessionToFocusCandidate(s: Session): FocusCandidate {
     unread: !!s.unread || !!s.treeUnread,
     updatedAt: s.updatedAt,
     createdAt: s.createdAt,
+    treeLastActivityAt: s.treeLastActivityAt,
     pendingApprovalCount: s.treePendingApprovalCount ?? (s.pendingApprovalCount ?? 0),
     pendingQuestionCount: s.treePendingQuestionCount ?? (s.pendingQuestionCount ?? 0),
     treeRunning: s.treeRunning,
@@ -110,12 +116,13 @@ export function sideTaskToFocusCandidate(t: SideTaskItem): FocusCandidate {
 }
 
 /**
- * 历史折叠判定：已完成且超过 {@code days} 天无更新的任务自动折叠进「历史」区。
- * 纯函数（now 可注入），便于边界单测。
+ * 历史折叠判定：已完成且超过 {@code days} 天无整树更新时自动折叠进「历史」区。
+ * 时间口径与排序/行内展示一致：treeLastActivityAt 优先（边路任务昨日仍活跃 → 不折叠），
+ * 缺省回落 updatedAt / createdAt。纯函数（now 可注入），便于边界单测。
  */
 export function isHistoryEligible(s: Session, days = 3, now = Date.now()): boolean {
   if (s.phase !== 'COMPLETED') return false
-  const raw = s.updatedAt || s.createdAt
+  const raw = s.treeLastActivityAt || s.updatedAt || s.createdAt
   if (!raw) return false
   const t = new Date(raw).getTime()
   return Number.isFinite(t) && t < now - days * 24 * 60 * 60 * 1000

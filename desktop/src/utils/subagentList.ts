@@ -1,4 +1,5 @@
 import { ACTIVE_PHASES, type SubagentItem, type TaskPhase } from '../stores/session/types'
+import { clipByCodePoints } from './clip'
 
 /** 默认收起态展示条数；活跃子代理不受此上限约束（全部露出） */
 export const DEFAULT_SUBAGENT_PREVIEW = 5
@@ -132,7 +133,7 @@ export function formatSubagentTooltip(task: SubagentItem): string {
 
   const desc = (task.taskDescription ?? '').replace(/\s+/g, ' ').trim()
   if (!desc) return header
-  const excerpt = desc.length > 160 ? `${desc.slice(0, 160)}…` : desc
+  const excerpt = desc.length > 160 ? `${clipByCodePoints(desc, 160)}…` : desc
   return `${header}\n${excerpt}`
 }
 

@@ -690,10 +690,21 @@ export function createSessionListModule(ctx: {
    */
   const cloudProjectsCache = ref<CloudProject[] | null>(null)
 
+  /**
+   * 缓存代次：reset()（登出/换号）自增。在途 GET 的旧响应据此作废——
+   * 否则 reset 失效后迟到的响应会把上一账号的项目列表写回缓存（换号串扰竞态）。
+   */
+  let cloudProjectsEpoch = 0
+
   async function fetchCloudProjects(): Promise<CloudProject[]> {
     if (cloudProjectsCache.value) return cloudProjectsCache.value
+    const epoch = cloudProjectsEpoch
     try {
       const { data } = await api.get('/sessions/cloud-projects')
+      if (epoch !== cloudProjectsEpoch) {
+        // 请求在途期间登出/换号：不缓存、不返回上一账号的数据
+        return []
+      }
       cloudProjectsCache.value = (data || []) as CloudProject[]
     } catch {
       return []
@@ -1034,6 +1045,11 @@ export function createSessionListModule(ctx: {
     focusLoading.value = false
     // 登出/换号：清掉持久化的最后查看会话，避免 B 账号冷启动去 fetch A 的会话
     forgetLastSession()
+    // 项目/工作区缓存同样按账号残留（2026-12-06 BUG-4）：条目含上一账号工作区路径与会话数，
+    // 换号后选择器会直接回显 A 的项目列表；代次自增作废在途响应。
+    cloudProjectsCache.value = null
+    cloudProjectsEpoch += 1
+    localWorkspaces.value = []
   }
 
   return {

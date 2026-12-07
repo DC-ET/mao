@@ -84,6 +84,11 @@ export const useAuthStore = defineStore('auth', () => {
     clearAllClosedSideTasks()
     const { clearAllPersistedActiveTabs } = await import('../utils/center-active-tab')
     clearAllPersistedActiveTabs()
+    // 任务面板偏好同样是模块级状态（别名/头像/折叠 + loaded 短路 + savedVersion）：
+    // 不清会让 B 登录后直接回显 A 的偏好，后续保存还会把 A 的整表写进 B（2026-12-06 BUG-3）。
+    // 动态引入：useTaskPanelPrefs 依赖 api，静态引入与 api → auth 形成模块环（同 useTerminal）。
+    const { resetTaskPanelPrefs } = await import('../composables/useTaskPanelPrefs')
+    resetTaskPanelPrefs()
     // 浏览器直播状态同样按用户残留（审计 2026-11-28 问题 6）：sessions 里的定格帧
     // base64 是上一账号的浏览器画面（隐私），换号后 chip 因残留 isLive 误报绿点、
     // replayAvailability 按 sessionId 碰撞误报。$reset 回到初始态（模块级通道注入点

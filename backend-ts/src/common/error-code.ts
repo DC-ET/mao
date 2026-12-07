@@ -99,6 +99,8 @@ export const ErrorCode = {
   BROWSER_REPLAY_ARCHIVE_UNAVAILABLE: { code: 3061, message: '回放归档暂不可用，请稍后重试' },
   /** 会话搜索超过时间/并发预算；快速失败，不触发全表降级查询。 */
   SEARCH_BUSY: { code: 3062, message: '搜索繁忙，请稍后重试' },
+  /** REST PATCH/DELETE 作用于不存在（或已软删、不属于该会话）的待办。 */
+  TODO_NOT_FOUND: { code: 3063, message: '待办不存在或已删除' },
 
   INTERNAL_ERROR: { code: 5001, message: '服务内部错误' },
   DATABASE_ERROR: { code: 5002, message: '数据库错误' },
