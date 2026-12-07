@@ -215,10 +215,12 @@ describe('右侧边栏', () => {
     expect(taskInspector).toContain('ElMessageBox.confirm')
   })
 
-  it('拖拽把手热区不再被父级 overflow 裁掉一半，最小宽度提到 200', () => {
+  it('拖拽把手保持原有几何（竖条骑在面板左边界上），最小宽度提到 200', () => {
     const handle = ruleBlock(taskInspector, '.resize-handle {')
-    expect(handle).toContain('left: 0')
-    expect(handle).not.toContain('left: -8px')
+    // 改成 left:0 + flex-start 后，触屏下 6px 竖条会整根落在面板内侧，非常显眼（已回退）
+    expect(handle).toContain('left: -8px')
+    expect(handle).toContain('width: 16px')
+    expect(handle).toContain('justify-content: center')
     expect(taskInspector).toContain('const MIN_WIDTH = 200')
     // 最小宽度必须对初始渲染生效：此前只在拖拽时 clamp，安卓上打开时仍很窄、一拖动突然变宽
     expect(taskInspector).toContain('minWidth: `${MIN_WIDTH}px`')

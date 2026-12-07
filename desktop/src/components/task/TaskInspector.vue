@@ -1365,15 +1365,15 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .resize-handle {
   position: absolute;
   top: 0;
-  left: 0;
-  width: 8px;
+  left: -8px;
+  width: 16px;
   height: 100%;
   cursor: col-resize;
   touch-action: none;
   z-index: var(--aw-z-sticky);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
 }
 
 .resize-handle::before {
@@ -1432,7 +1432,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 @media (max-width: 768px), (pointer: coarse) {
   .resize-handle {
-    width: 24px;
+    width: 44px;
+    left: -22px;
   }
 
   .resize-handle::before {
