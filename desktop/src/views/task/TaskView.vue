@@ -1353,21 +1353,21 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   const resolved = await resolveNewTaskDefaults(defaults)
   if (generation !== newTaskModeGeneration) return
 
-  // 浏览器新建本地任务（技术方案 2026-11-17 D8）：拉取已有本地工作区，供 LOCAL radio /
-  // 工作区下拉与发送时设备沿用解析；Electron 走目录选择，不需要该数据。默认 LOCAL 但
-  // 无任何已有工作区 → 静默回落 CLOUD，避免「选不了目录」死路。
+  // 拉取已有本地工作区（技术方案 2026-11-17 D8）：供 LOCAL 列表、发送时设备沿用解析
+  // 共用。Electron 同样需要——2026-12-06 本地模式由下拉改为列表后，本机用户也要看到
+  // 历史目录（否则列表恒空、误报「还没有本地工作区」，选择器选中态也无行可高亮）。
+  // 浏览器默认 LOCAL 但无任何已有工作区 → 静默回落 CLOUD，避免「选不了目录」死路
+  // （Electron 可自己挑目录，不回落）。
   let mode = normalizeNewTaskMode(resolved.executionMode)
-  if (!isElectronClient()) {
-    newTaskLocalWorkspaces.value = await sessionStore.fetchLocalWorkspaces()
-    if (generation !== newTaskModeGeneration) return
-    if (mode === 'LOCAL' && newTaskLocalWorkspaces.value.length === 0) {
-      // 回落必须同时清掉 defaults 的 LOCAL 预填：reuseWorkspace 带入的本机路径若残留，
-      // 会被下方的 newTaskWorkspacePrefill('CLOUD', resolved) 当作 CLOUD 显式工作区，
-      // 发送时被 assertOwnedSessionWorkspace 拒收（评审 P1-1）
-      mode = 'CLOUD'
-      resolved.workspace = undefined
-      resolved.reuseWorkspace = undefined
-    }
+  newTaskLocalWorkspaces.value = await sessionStore.fetchLocalWorkspaces()
+  if (generation !== newTaskModeGeneration) return
+  if (!isElectronClient() && mode === 'LOCAL' && newTaskLocalWorkspaces.value.length === 0) {
+    // 回落必须同时清掉 defaults 的 LOCAL 预填：reuseWorkspace 带入的本机路径若残留，
+    // 会被下方的 newTaskWorkspacePrefill('CLOUD', resolved) 当作 CLOUD 显式工作区，
+    // 发送时被 assertOwnedSessionWorkspace 拒收（评审 P1-1）
+    mode = 'CLOUD'
+    resolved.workspace = undefined
+    resolved.reuseWorkspace = undefined
   }
   newTaskAgentId.value = resolved.agentId ? String(resolved.agentId) : null
   newTaskMode.value = mode
@@ -1810,9 +1810,9 @@ watch(getRouteWatchState, async (state, prev) => {
         visibleModelIds = null
         newTaskModelId.value = previous.modelId
         void syncNewTaskModel(previous.agentId ?? null, previous.modelId, newTaskModeGeneration)
-        // 浏览器新建本地任务（技术方案 2026-11-17）：预填 LOCAL 时拉取已有本地工作区，
-        // 供下拉 / 守卫与发送时设备沿用解析（Electron 走目录选择，不需要）
-        if (!isElectronClient() && newTaskMode.value === 'LOCAL') {
+        // 已有本地工作区（技术方案 2026-11-17）：预填 LOCAL 时拉取，供列表 / 守卫与
+        // 发送时设备沿用解析（Electron 也要拉，见 enterNewTaskMode 同处注释）
+        if (newTaskMode.value === 'LOCAL') {
           void sessionStore.fetchLocalWorkspaces().then((list) => {
             if (!sessionIdParam.value && !indexError.value) {
               newTaskLocalWorkspaces.value = list

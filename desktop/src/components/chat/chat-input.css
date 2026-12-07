@@ -558,35 +558,6 @@
   color: var(--aw-on-primary);
 }
 
-.workspace-selector {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  background: var(--aw-canvas-parchment);
-  border: 1px solid var(--aw-hairline);
-  border-radius: 999px;
-  cursor: pointer;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-warning);
-  transition: border-color 0.15s;
-}
-
-.workspace-selector:hover {
-  border-color: var(--aw-primary);
-}
-
-.workspace-selector.has-workspace {
-  color: var(--aw-ink-muted-80);
-}
-
-.workspace-selector span {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .cloud-workspace-detail {
   width: 100%;
   min-width: 0;

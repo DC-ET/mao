@@ -110,4 +110,31 @@ describe('LocalWorkspaceList', () => {
     expect(host.querySelectorAll('.pp-item')).toHaveLength(1)
     expect(host.querySelector('.pp-item-empty')?.textContent).toContain('还没有本地工作区')
   })
+
+  // 2026-12-06：桌面端用原生对话框选的新目录不在聚合条目里，必须置顶显示，
+  // 否则「选了目录但列表空着」，看着像没选中（线上反馈的误报来源）
+  it('pinCurrent 且选中路径不在条目里时置顶补一行（含空列表场景）', () => {
+    mount({ pinCurrent: true, modelValue: '/local/fresh', localWorkspaces: [] })
+    expect(host.querySelector('.pp-item-empty')).toBeNull()
+    const rows = [...host.querySelectorAll('.pp-item')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.classList.contains('on')).toBe(true)
+    expect(rows[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(rows[0]!.querySelector('.pp-item-name')?.textContent?.trim()).toBe('fresh')
+    expect(rows[0]!.querySelector('.pp-item-sub')?.textContent).toContain('当前目录')
+  })
+
+  it('pinCurrent 且已命中条目时不重复插入置顶行', () => {
+    mount({ pinCurrent: true, modelValue: '/local/mao', localWorkspaces: [lw('mao', 8), lw('bookly', 2)] })
+    const rows = [...host.querySelectorAll('.pp-item')]
+    expect(rows).toHaveLength(2)
+    expect(rows.filter(r => r.classList.contains('pp-item-pinned'))).toHaveLength(0)
+    expect(rows.find(r => r.classList.contains('on'))?.querySelector('.pp-item-name')?.textContent?.trim()).toBe('mao')
+  })
+
+  it('未开启 pinCurrent（浏览器端）时不补行，保持原有空态', () => {
+    mount({ modelValue: '/local/fresh', localWorkspaces: [] })
+    expect(host.querySelector('.pp-item-pinned')).toBeNull()
+    expect(host.querySelector('.pp-item-empty')).not.toBeNull()
+  })
 })

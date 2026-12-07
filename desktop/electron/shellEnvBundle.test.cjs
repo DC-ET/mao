@@ -127,7 +127,12 @@ test('applySessionShellEnv 无包时只清凭据键，不动本机其它环境',
 test('writeAskpassScript 空内容 / 不可写目录返回 null', () => {
   const dir = tmpDir()
   assert.equal(writeAskpassScript(dir, 7, ''), null)
-  assert.equal(writeAskpassScript('/proc/definitely-not-writable', 7, '#!/bin/bash\n'), null)
+  // 「不可写目录」用「父路径是文件（ENOTDIR）」构造，不写 /proc 之类的假想路径：
+  // Linux + Node 24 下 `fs.mkdirSync('/proc/xxx', { recursive: true })` 会永久阻塞
+  // （不是抛错），整个测试文件随之挂死。ENOTDIR 在所有平台都是同步抛错。
+  const blocker = path.join(dir, 'not-a-dir')
+  fs.writeFileSync(blocker, 'x')
+  assert.equal(writeAskpassScript(blocker, 7, '#!/bin/bash\n'), null)
 })
 
 test('isSessionShellEnvUsable 校验会话与过期时间', () => {

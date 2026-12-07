@@ -60,9 +60,10 @@
           />
         </WorkspacePanel>
       </el-popover>
-      <!-- 浏览器新建 LOCAL：与云端同一弹层列表观感（2026-12-06），不再用下拉 -->
+      <!-- 本地工作区：居中态与桌面客户端同一弹层列表观感（2026-12-06），不再按端分叉成
+           「浏览器列表 / Electron 单行选目录」。桌面端额外提供「选择其他目录」动作钮。 -->
       <el-popover
-        v-if="executionMode === 'LOCAL' && !isElectronClient"
+        v-if="executionMode === 'LOCAL'"
         v-model:visible="localPickerVisible"
         trigger="click"
         :width="360"
@@ -87,8 +88,16 @@
               :model-value="workspace"
               :local-workspaces="localWorkspaces"
               :is-mobile="isTouchDevice"
-              empty-text="还没有本地工作区，需先在桌面客户端用本地模式创建"
+              :pin-current="isElectronClient"
+              :empty-text="isElectronClient
+                ? '还没有本地工作区，用下方按钮选择目录创建一个'
+                : '还没有本地工作区，需先在桌面客户端用本地模式创建'"
               @update:model-value="onLocalWorkspaceChange"
+            />
+            <LocalWorkspacePickButton
+              v-if="isElectronClient"
+              :is-mobile="isTouchDevice"
+              @pick="pickLocalDirectory"
             />
             <WorkspaceSummary
               :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
@@ -98,18 +107,6 @@
           </div>
         </WorkspacePanel>
       </el-popover>
-      <div
-        v-if="executionMode === 'LOCAL' && isElectronClient"
-        class="workspace-selector"
-        :class="{ 'has-workspace': !!workspace }"
-        @click="selectWorkspace"
-      >
-        <el-icon :size="13">
-          <WarningFilled v-if="!workspace" />
-          <FolderOpened v-else />
-        </el-icon>
-        <span>{{ workspace ? dirName : '选择工作目录' }}</span>
-      </div>
     </div>
     <div class="config-divider"></div>
   </div>
@@ -122,6 +119,7 @@ import AgentSelector from '../task/AgentSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
 import LocalWorkspaceList from './LocalWorkspaceList.vue'
+import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
@@ -140,7 +138,7 @@ const props = defineProps<{
   gitBranch?: string
   /** cloud-projects 列表；null=尚未就绪（面板显示骨架，技术方案 2026-12-05 §5.6） */
   cloudProjects: CloudProject[] | null
-  /** 已有本地工作区条目（技术方案 2026-11-17）：浏览器新建 LOCAL 的下拉与 radio 可用性数据源 */
+  /** 浏览器/桌面共用的已有本地工作区条目（技术方案 2026-11-17）：列表与 radio 可用性数据源 */
   localWorkspaces: LocalWorkspaceSummary[]
   selectedAgentId: string | null
   handleModeChange: (mode: string) => void
@@ -149,8 +147,9 @@ const props = defineProps<{
   onGitCloneUrlChange: (value: string) => void
   /** Git 重名用户选择上抛（demo ⑦）：交给 ChatInput 做「未选择拦发送」门禁 */
   onGitChoiceChange: (value: 'reuse' | 'clone' | null) => void
-  /** 浏览器下拉选中已有本地工作区（Electron 仍走 selectWorkspace 选目录） */
+  /** 列表选中已有本地工作区 */
   onLocalWorkspaceChange: (workspace: string) => void
+  /** 桌面客户端：原生目录对话框选新目录（内部复用 selectWorkspace） */
   selectWorkspace: () => void
 }>()
 
@@ -165,6 +164,12 @@ const localTooltip = computed(() => {
 
 const pickerVisible = ref(false)
 const localPickerVisible = ref(false)
+
+/** 桌面端「选择其他目录」：调原生对话框，选完收起面板（选择即时生效） */
+function pickLocalDirectory() {
+  props.selectWorkspace()
+  localPickerVisible.value = false
+}
 
 /** 弹层触发钮的摘要文案：显式/通道工作区用 dirName（别名 > 推导标签 > 尾段），其余走 indicator */
 const triggerLabel = computed(() => {

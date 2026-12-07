@@ -110,7 +110,13 @@ test('父级目录 symlink 指向外部时穿出被拒（realpath containment）
     // 词法上在 workspace 内；realpath 归一后在外部 → 拒绝（评审 P2-4）
     assert.strictEqual(escaped.error, '文件路径越界')
   } finally {
-    if (linked) fs.rmSync(path.join(WORKSPACE, 'screenshots', 'link'), { force: true })
+    // 目录符号链接：rmSync 不带 recursive 会抛 ERR_FS_EISDIR（Node ≥20 的 realpath 语义），
+    // 用 unlinkSync 删链接本身（不跟到目标）
+    if (linked) {
+      try {
+        fs.unlinkSync(path.join(WORKSPACE, 'screenshots', 'link'))
+      } catch { /* 已被删或非 posix */ }
+    }
     fs.rmSync(outside, { recursive: true, force: true })
   }
 })
