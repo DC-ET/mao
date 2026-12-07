@@ -2,8 +2,6 @@ import { ref, computed, type Ref } from 'vue'
 import type { DeliveryRef } from '@mao/contracts'
 import { normalizeMessageRole, type ChatMessage, type FileChange, type SendDelivery, type ToolCall } from '../types/chat'
 import { parseDateTime } from '../utils/datetime'
-import { formatRelativeTime } from './useRelativeTime'
-import { userAskExcerpt } from '../utils/selection-quote'
 
 export interface MessageRound {
   userMessage: ChatMessage
@@ -272,35 +270,6 @@ export function resolveForkCutPoint(rounds: MessageRound[], messageId: string): 
     || candidate.collapsedSteps.some(step => step.id === messageId)
     || candidate.displaySteps.some(step => step.id === messageId))
   return round?.finalReply?.id ?? null
-}
-
-export interface RoundDirectoryRow {
-  /** 定位目标：该轮用户消息 id */
-  id: string
-  index: number
-  summary: string
-  time: string
-  steps: string
-}
-
-/**
- * 轮次目录行数据：目录 = 已加载窗口索引（决策 7），调用方传 historyRounds
- * （执行中轮不列）。摘要只留用户真正的问题，回复引用和行区间片段不占这 16 字。
- */
-export function toRoundDirectoryRows(rounds: MessageRound[]): RoundDirectoryRow[] {
-  return rounds.map((round, idx) => {
-    const summary = userAskExcerpt(round.userMessage.content ?? '').slice(0, 16)
-    const steps = round.stepCount > 0
-      ? `${round.stepCount} 步${round.durationText ? ` · ${round.durationText}` : ''}`
-      : ''
-    return {
-      id: round.userMessage.id,
-      index: idx + 1,
-      summary,
-      time: formatRelativeTime(round.userMessage.createdAt),
-      steps,
-    }
-  })
 }
 
 /** 命中落在折叠步骤里时展开那一轮，否则气泡不在 DOM 中，无法滚动和高亮。 */

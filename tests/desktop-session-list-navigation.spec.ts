@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 
 /**
- * 多选批量归档与轮次目录（技术方案 2026-10-26-session-list-navigation-technical-design）：
- * 标题过滤与「只看回复」两个入口已于 0.0.358 移除，本文件只覆盖保留的两项。
+ * 多选批量归档，以及 IM 入站消息的展示口径（技术方案 2026-10-26-session-list-navigation）：
+ * 标题过滤、「只看回复」、轮次目录三个入口已先后移除，本文件覆盖保留的批量归档
+ * 与群聊消息包装段的剥离（气泡里不出现【用户消息】/发送者前缀）。
  *
  * 全部接口页面级 mock（desktop-visual project），不连隔离后端：只校验交互闭环，
  * 服务端口径（ARCHIVED 过滤、排序）由 backend-ts 单测覆盖。
@@ -57,14 +58,14 @@ const STANDARD_SESSIONS: SessionFixture[] = [
   sessionFixture('103', '跑批回归验证', 'RUNNING'),
 ]
 
-/** 三段历史：轮1 带工具步骤、轮2 回复内嵌工具、轮3 纯文字。 */
+/** 三段历史：轮1 带工具步骤、轮2 回复内嵌工具、轮3 纯文字。轮2 是飞书群聊入站的包装段形态。 */
 function chatMessages(): Array<Record<string, unknown>> {
   return [
     { id: 1, role: 'user', content: '帮我重构登录流程', createdAt: '2026-10-20T10:00:00' },
     { id: 2, role: 'assistant', content: '', toolCalls: [{ id: 'tc1', name: 'read_file', input: { path: 'login.ts' }, status: 'success' }], createdAt: '2026-10-20T10:00:05' },
     { id: 3, role: 'tool', toolCallId: 'tc1', content: 'const login = () => {}', createdAt: '2026-10-20T10:00:06' },
     { id: 4, role: 'assistant', content: '第一轮完成：已读取登录模块', createdAt: '2026-10-20T10:00:10' },
-    { id: 5, role: 'user', content: '把单元测试也补上', createdAt: '2026-10-20T10:01:00' },
+    { id: 5, role: 'user', content: '【群内最近消息】\n[10:00] 张三：讨论1\n\n【用户消息】\n杨佳毅：把单元测试也补上', createdAt: '2026-10-20T10:01:00' },
     { id: 6, role: 'assistant', content: '第二轮完成：测试已补齐', toolCalls: [{ id: 'tc2', name: 'run_tests', input: {}, status: 'success' }], createdAt: '2026-10-20T10:01:10' },
     { id: 7, role: 'user', content: '跑一下全量回归', createdAt: '2026-10-20T10:02:00' },
     { id: 8, role: 'assistant', content: '第三轮完成：回归全部通过', createdAt: '2026-10-20T10:02:10' },
@@ -202,24 +203,15 @@ test.describe('Desktop - 多选批量归档', () => {
   })
 })
 
-test.describe('Desktop - 长会话导航', () => {
-  test('轮次目录点击行定位到该轮用户消息并高亮', async ({ page }) => {
+test.describe('Desktop - IM 入站消息的展示口径', () => {
+  test('群聊包装段不显示在用户气泡里，只显示用户正文', async ({ page }) => {
     await mockApi(page)
     await openChatPanel(page)
 
-    const handle = page.locator('.round-directory-handle')
-    await expect(handle).toBeVisible()
-    await handle.click()
-    const popover = page.locator('.round-directory-popover')
-    await expect(popover).toBeVisible()
-    await expect(popover.locator('.round-directory-row')).toHaveCount(3)
-    await expect(popover.locator('.round-directory-row').nth(1)).toContainText('把单元测试也补上')
-
-    // 点击第二轮：定位到它的用户消息（flash 2s 自清，断言要快）
-    await popover.locator('.round-directory-row').nth(1).click()
-    await expect(page.locator('.message-bubble.message-locate-flash')).toHaveCount(1)
-    await expect(page.locator('.message-bubble.message-locate-flash')).toContainText('把单元测试也补上')
-    // 浮层点击后收起
-    await expect(popover).toHaveCount(0)
+    const wrappedBubble = page.locator('.message-bubble.user', { hasText: '把单元测试也补上' })
+    await expect(wrappedBubble).toHaveCount(1)
+    await expect(wrappedBubble).not.toContainText('【用户消息】')
+    await expect(wrappedBubble).not.toContainText('【群内最近消息】')
+    await expect(wrappedBubble).not.toContainText('杨佳毅：')
   })
 })

@@ -1,5 +1,5 @@
 <template>
-  <!-- 长回答里本轮问题滚出视口后吸顶：定位宿主同 RoundDirectory，是 ChatPanel 的 .messages-wrap -->
+  <!-- 长回答里本轮问题滚出视口后吸顶：定位宿主是 ChatPanel 的 .messages-wrap -->
   <button
     v-if="question"
     type="button"
@@ -27,7 +27,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** 定位到用户消息：由 ChatPanel 转交 useMessageLocate.flash（与轮次目录同一路径） */
+  /** 定位到用户消息：由 ChatPanel 转交 useMessageLocate.flash（与全局搜索同一路径） */
   locate: [messageId: string]
 }>()
 

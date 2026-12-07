@@ -67,7 +67,7 @@
 
     <!-- 会话态 / 加载态：底部 Composer -->
     <template v-else>
-        <!-- .messages-wrap 提供轮次目录把手/浮层的定位宿主：absolute 直接挂 .messages 会随内容
+        <!-- .messages-wrap 提供吸顶问题条等浮层的定位宿主：absolute 直接挂 .messages 会随内容
              滚走，且整条祖先链无定位祖先时回落视口（0.0.337 类 bug） -->
         <div class="messages-wrap">
         <div class="messages" ref="messagesContainer" :aria-busy="historyLoading"
@@ -153,14 +153,7 @@
           v-if="sessionId && !isMobileViewport"
           :container="messagesContainer"
           :messages="messages"
-          @locate="onRoundLocate"
-        />
-        <!-- 轮次目录：右缘浮动把手（小屏降级隐藏，决策 3 的移动端延伸） -->
-        <RoundDirectory
-          v-if="sessionId && !isMobileViewport"
-          :messages="messages"
-          :sending="agentRunning"
-          @locate="onRoundLocate"
+          @locate="onLocateMessage"
         />
         </div>
 
@@ -309,7 +302,6 @@ import ShareDialog from '../task/ShareDialog.vue'
 import QuestionPanel from './QuestionPanel.vue'
 import ExecutionErrorBanner from './ExecutionErrorBanner.vue'
 import StarterPrompts from './StarterPrompts.vue'
-import RoundDirectory from './RoundDirectory.vue'
 import StickyRoundQuestion from './StickyRoundQuestion.vue'
 import LocalTargetBanner from './LocalTargetBanner.vue'
 import appIcon from '../../assets/app-icon-small.png'
@@ -568,8 +560,8 @@ const { flashId, flash } = useMessageLocate({
 })
 provide(LOCATE_FLASH_KEY, flashId)
 
-/** 轮次目录定位：与全局搜索跳转同构（flash 内部含 pauseFollow 与 nextTick 滚动，展开由 ChatRoundList 的 flashId 监听完成） */
-function onRoundLocate(messageId: string) {
+/** 吸顶问题条定位：与全局搜索跳转同构（flash 内部含 pauseFollow 与 nextTick 滚动，展开由 ChatRoundList 的 flashId 监听完成） */
+function onLocateMessage(messageId: string) {
   flash(messageId)
 }
 
@@ -1050,7 +1042,7 @@ async function handleNewTaskAgentChange(id: string | null) {
 </script>
 
 <style scoped>
-/* 轮次目录把手/浮层的定位宿主：absolute 挂滚动容器内会随内容滚走，
+/* 吸顶问题条等浮层的定位宿主：absolute 挂滚动容器内会随内容滚走，
    且 .chat-panel 整条祖先链无定位祖先，缺了它 absolute 回落视口（0.0.337 教训） */
 .messages-wrap {
   position: relative;

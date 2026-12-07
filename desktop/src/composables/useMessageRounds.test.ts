@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
 import type { ChatMessage } from '../types/chat'
-import { resolveForkCutPoint, toRoundDirectoryRows, useMessageRounds, type MessageRound } from './useMessageRounds'
+import { resolveForkCutPoint, useMessageRounds, type MessageRound } from './useMessageRounds'
 
 function message(id: string, role: ChatMessage['role'] = 'assistant'): ChatMessage {
   return { id, role, content: id, createdAt: '2026-09-29 10:00:00' }
@@ -49,36 +49,8 @@ describe('resolveForkCutPoint', () => {
   })
 })
 
-describe('toRoundDirectoryRows', () => {
-  it('目录行取自轮次：序号、摘要（剥离内部标记）、步骤与耗时', () => {
-    const rows = toRoundDirectoryRows([
-      round({
-        userMessage: message('user-1', 'user'),
-        stepCount: 12,
-        durationText: '3分20秒',
-      }),
-      round({ userMessage: message('user-2', 'user') }),
-    ])
-    expect(rows.map(r => r.id)).toEqual(['user-1', 'user-2'])
-    expect(rows.map(r => r.index)).toEqual([1, 2])
-    expect(rows[0].steps).toBe('12 步 · 3分20秒')
-    expect(rows[1].steps).toBe('')
-    expect(rows[0].summary).toBe('user-1')
-  })
-
-  it('摘要剥掉内部标记（${skill}$ → skill，不把标记语法原文露出）', () => {
-    const rows = toRoundDirectoryRows([
-      round({
-        userMessage: {
-          id: 'u', role: 'user', createdAt: '2026-09-29 10:00:00',
-          content: '${skill}$帮我把这个项目重构一下',
-        } as ChatMessage,
-      }),
-    ])
-    expect(rows[0].summary).toBe('skill帮我把这个项目重构一下')
-  })
-
-  it('执行中轮不进目录：historyRounds 排除最后一轮，空闲态含刚完成的最后一轮', () => {
+describe('historyRounds', () => {
+  it('执行中轮不算历史：historyRounds 排除最后一轮，空闲态含刚完成的最后一轮', () => {
     const messages = ref<ChatMessage[]>([
       { id: 'u1', role: 'user', content: '第一轮', createdAt: '2026-09-29 10:00:00' },
       { id: 'a1', role: 'assistant', content: '第一轮回复', createdAt: '2026-09-29 10:01:00' },
@@ -88,12 +60,12 @@ describe('toRoundDirectoryRows', () => {
     const sending = ref(false)
     const { historyRounds } = useMessageRounds(messages, sending)
 
-    // 空闲态：两轮全在目录里（含刚完成的最后一轮）
-    expect(toRoundDirectoryRows(historyRounds.value).map(r => r.id)).toEqual(['u1', 'u2'])
+    // 空闲态：两轮都算历史（含刚完成的最后一轮）
+    expect(historyRounds.value.map(r => r.userMessage.id)).toEqual(['u1', 'u2'])
 
-    // 执行中：最后一轮（当前轮就在屏幕底部）不进目录
+    // 执行中：最后一轮就是正在跑的那轮，不进历史
     sending.value = true
-    expect(toRoundDirectoryRows(historyRounds.value).map(r => r.id)).toEqual(['u1'])
+    expect(historyRounds.value.map(r => r.userMessage.id)).toEqual(['u1'])
   })
 })
 
