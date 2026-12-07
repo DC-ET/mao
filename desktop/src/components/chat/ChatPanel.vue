@@ -162,6 +162,18 @@
           :sending="agentRunning"
           @locate="onRoundLocate"
         />
+        <!-- 回到最新：消息列表滚动条是隐藏的，上滑后新内容在视口外产生，用户既看不到
+             滚动位置也收不到「有更新」的提示（终端面板早有同款按钮）。 -->
+        <button
+          v-if="userScrolledUp"
+          type="button"
+          class="scroll-bottom-btn"
+          aria-label="回到最新"
+          title="回到最新"
+          @click="resumeFollow"
+        >
+          <el-icon :size="14"><ArrowDown /></el-icon>
+        </button>
         </div>
 
       <QueuePanel
@@ -270,7 +282,7 @@
 <script setup lang="ts">
 import { ref, computed, inject, provide, watch, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChatDotRound, Loading, WarningFilled } from '@element-plus/icons-vue'
+import { ChatDotRound, Loading, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
 import { shouldShowRunIndicator } from './runIndicator'
 import { useChatScroll } from '../../composables/useChatScroll'
@@ -509,7 +521,7 @@ const loadingNewerMessages = computed(() => {
 })
 
 const {
-  userScrolledUp, scrollToBottom, pauseFollow, prefetchNewer, beginRestore, completeRestore, restoreAfterActivate, cancelRestoreAfterActivate,
+  userScrolledUp, scrollToBottom, resumeFollow, pauseFollow, prefetchNewer, beginRestore, completeRestore, restoreAfterActivate, cancelRestoreAfterActivate,
   handleMarkdownRendered, handleWheel, handleTouchStart, handleTouchMove, handlePointerDown, handleKeyDown, handleScroll, cancelRestore, resetScrollBaseline, dispose: disposeScroll,
 } = useChatScroll(messagesContainer, {
   loadOlder: loadOlderMessages,
@@ -1015,6 +1027,35 @@ async function handleNewTaskAgentChange(id: string | null) {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.scroll-bottom-btn {
+  position: absolute;
+  right: 20px;
+  bottom: 12px;
+  z-index: var(--aw-z-sticky);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-surface);
+  color: var(--panel-ink-2);
+  box-shadow: var(--aw-shadow-menu);
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
+}
+
+.scroll-bottom-btn:hover {
+  background: var(--panel-hover);
+  color: var(--panel-ink);
+}
+
+.scroll-bottom-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .chat-panel {

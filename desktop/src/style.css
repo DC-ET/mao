@@ -149,6 +149,65 @@
   /* 按钮统一度量（small）：EP 的 .el-button 与项目自定义按钮（.create-btn / .dialog-btn 等）共用 */
   --aw-btn-height: 24px;
   --aw-btn-padding: 5px 11px;
+
+  /* ============================================
+     面板语义层 —— 中间主模块 / 右侧边栏共用
+     取值与左侧任务栏 --sb-*（components/task/task-index-panel.css）逐项同源，
+     让「表面 / hover / 选中 / 分割线 / 语义色」在三栏是同一套语义，
+     不再出现同语义 3~8 种实现。规则里只引用语义名，不写十六进制；
+     暗色在 [data-theme="dark"] 块整体覆写同一批令牌。
+     ============================================ */
+  --panel-bg: #f5f5f7;
+  --panel-surface: #ffffff;
+  --panel-surface-subtle: #fafafc;
+  --panel-hover: rgba(0, 0, 0, 0.045);
+  --panel-hover-strong: rgba(0, 0, 0, 0.075);
+  --panel-selected: rgba(var(--aw-accent-rgb), 0.09);
+  --panel-ink: #1d1d1f;
+  --panel-ink-2: #3a3a3c;
+  --panel-muted: #6e6e73;
+  --panel-muted-light: #8e8e93;
+  --panel-line: #e8e8ed;
+  --panel-line-strong: #d8d8df;
+  --panel-amber: #c27803;
+  --panel-amber-soft: rgba(245, 158, 11, 0.14);
+  --panel-violet: #7c3aed;
+  --panel-violet-soft: rgba(124, 58, 237, 0.11);
+  --panel-red: #dc2626;
+  --panel-red-soft: rgba(220, 38, 38, 0.11);
+  --panel-green: #1a7f37;
+  --panel-green-soft: rgba(26, 127, 55, 0.11);
+
+  /* 阴影标尺：全站只保留「卡片 / 菜单浮层 / 滚动提示」三档 */
+  --aw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --aw-shadow-menu: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --aw-shadow-scroll: 0 4px 12px -4px rgba(0, 0, 0, 0.07);
+
+  /* 输入框卡片的大范围柔和投影（会话态与居中态共用，替代此前三处裸值） */
+  --aw-shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.04);
+
+  /* z-index 标尺：同一屏只允许这五层，不再出现 1/2/4/5/10/20/100/3000/4000/9999 混用 */
+  --aw-z-sticky: 10;
+  --aw-z-popover: 100;
+  --aw-z-menu: 1000;
+  --aw-z-overlay: 2000;
+  --aw-z-toast: 3000;
+
+  /* 动效标尺：时长三档、缓动两条；进行中动效全站只有 mao-running-breath 一个 */
+  --aw-motion-fast: 140ms;
+  --aw-motion-pop: 110ms;
+  --aw-motion-panel: 280ms;
+  --aw-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --aw-ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* 排版：正文阅读行宽上限（代码块 / 表格 / 图片可突破），正文行高统一 */
+  --aw-measure: 780px;
+  --aw-leading-body: 1.7;
+
+  /* 行度量：文件树 / Git 树 / 右侧列表行共用 */
+  --panel-row-height: 26px;
+  --panel-row-radius: 6px;
+  --panel-row-indent: 12px;
 }
 
 /* ============================================
@@ -418,6 +477,33 @@ html.android-capacitor .management-dialog .el-dialog__body {
   /* Terminal */
   --aw-terminal-bg: #26262a;
   --aw-terminal-header-bg: #26262a;
+
+  /* 面板语义层（与 :root 同名令牌逐项对应，取值同左侧任务栏暗色档） */
+  --panel-bg: #1c1c1f;
+  --panel-surface: #252529;
+  --panel-surface-subtle: #202024;
+  --panel-hover: rgba(255, 255, 255, 0.06);
+  --panel-hover-strong: rgba(255, 255, 255, 0.10);
+  --panel-selected: rgba(var(--aw-accent-rgb), 0.16);
+  --panel-ink: #f5f5f7;
+  --panel-ink-2: #d1d1d6;
+  --panel-muted: #98989f;
+  --panel-muted-light: #6e6e73;
+  --panel-line: #2c2c31;
+  --panel-line-strong: #3a3a40;
+  --panel-amber: #fbbf24;
+  --panel-amber-soft: rgba(251, 191, 36, 0.16);
+  --panel-violet: #a78bfa;
+  --panel-violet-soft: rgba(167, 139, 250, 0.18);
+  --panel-red: #f87171;
+  --panel-red-soft: rgba(248, 113, 113, 0.16);
+  --panel-green: #3fb950;
+  --panel-green-soft: rgba(63, 185, 80, 0.16);
+
+  --aw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --aw-shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.28);
+  --aw-shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --aw-shadow-scroll: 0 4px 14px -4px rgba(0, 0, 0, 0.45);
 }
 
 /* ============================================
@@ -1099,4 +1185,93 @@ pre code {
   .mao-breath {
     animation: none;
   }
+}
+
+/* ============================================
+   统一右键菜单（玻璃态）—— 页签 / 文件树 / Git / 文件管理器共用
+   此前四处各有一套：页签菜单无 blur、文件树与 Git 菜单是 1px 边框 + 8px 圆角的旧式扁平菜单、
+   文件管理器菜单完全没有样式（靠文件树菜单的全局 .context-menu-item 隐式生效）。
+   统一后与左侧任务栏菜单同款：毛玻璃 + 10px 圆角 + 阴影标尺 + 28px 行高 +
+   hover 铺满主色白字 + danger 语义色 + Esc 关闭（各组件自己绑 keydown）。
+   ============================================ */
+.mao-context-menu {
+  position: fixed;
+  z-index: var(--aw-z-menu);
+  min-width: 164px;
+  padding: 5px;
+  background: rgba(252, 252, 254, 0.88);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  box-shadow: var(--aw-shadow-menu), inset 0 0.5px 0 rgba(255, 255, 255, 0.6);
+  backdrop-filter: saturate(190%) blur(24px);
+  -webkit-backdrop-filter: saturate(190%) blur(24px);
+  animation: mao-context-menu-in var(--aw-motion-pop) var(--aw-ease-standard);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mao-context-menu {
+    background: var(--panel-surface);
+  }
+}
+
+@keyframes mao-context-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mao-context-menu {
+    animation: none;
+  }
+}
+
+.mao-context-menu .context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--panel-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mao-context-menu .context-menu-item:hover,
+.mao-context-menu .context-menu-item:focus-visible {
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+  outline: none;
+}
+
+.mao-context-menu .context-menu-item:active {
+  filter: brightness(0.92);
+}
+
+.mao-context-menu .context-menu-item.danger {
+  color: var(--panel-red);
+}
+
+.mao-context-menu .context-menu-item.danger:hover,
+.mao-context-menu .context-menu-item.danger:focus-visible {
+  background: var(--panel-red);
+  color: #ffffff;
+}
+
+.mao-context-menu .context-menu-divider {
+  height: 1px;
+  margin: 4px 5px;
+  background: var(--panel-line);
+}
+
+[data-theme="dark"] .mao-context-menu {
+  background: rgba(38, 38, 42, 0.88);
+  box-shadow: var(--aw-shadow-menu), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
 }

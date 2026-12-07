@@ -3,9 +3,13 @@
     <div
       class="git-node-row"
       :class="{ 'is-dir': node.kind === 'dir' }"
-      :style="{ paddingLeft: `${8 + depth * 14}px` }"
+      :style="{ paddingLeft: `${ROW_PADDING + depth * ROW_INDENT}px` }"
       :title="rowTitle"
+      role="treeitem"
+      :aria-expanded="node.kind === 'dir' ? expanded : undefined"
+      tabindex="0"
       @click="handleClick"
+      @keydown="onRowKeydown"
       @contextmenu.prevent="handleContextMenu"
     >
       <el-icon v-if="node.kind === 'dir'" class="git-expand">
@@ -20,7 +24,14 @@
         <Document v-else />
       </el-icon>
 
-      <span v-if="node.kind === 'file'" class="git-type" :class="typeClass(node.file.changeType)">
+      <span
+        v-if="node.kind === 'file'"
+        class="git-type"
+        :class="typeClass(node.file.changeType)"
+        role="img"
+        :aria-label="typeDesc(node.file.changeType)"
+        :title="typeDesc(node.file.changeType)"
+      >
         {{ typeLabel(node.file.changeType) }}
       </span>
 
@@ -108,6 +119,18 @@ const rowTitle = computed(() => {
   return props.node.path || props.node.name
 })
 
+/** 每层缩进与左侧留白：与文件树共用同一组常量。 */
+const ROW_INDENT = 12
+const ROW_PADDING = 8
+
+/** 行键盘可达：Enter / Space 等价单击（行内撤销按钮自带语义，不在此重复处理）。 */
+function onRowKeydown(e: KeyboardEvent) {
+  if (e.target instanceof HTMLElement && e.target.closest('button')) return
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  handleClick()
+}
+
 function handleClick() {
   if (props.node.kind === 'dir') {
     emit('toggle', props.node.path)
@@ -134,6 +157,17 @@ function typeLabel(type: string) {
   }
 }
 
+/** 变更类型的中文说明：字母方块只有 10px，屏幕阅读器与悬停都需要可读文本。 */
+function typeDesc(type: string) {
+  switch (type) {
+    case 'CREATED': return '新增'
+    case 'DELETED': return '删除'
+    case 'RENAMED': return '重命名'
+    case 'COPIED': return '复制'
+    default: return '修改'
+  }
+}
+
 function typeClass(type: string) {
   switch (type) {
     case 'CREATED': return 'created'
@@ -150,16 +184,24 @@ function typeClass(type: string) {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-top: 5px;
-  padding-bottom: 5px;
-  padding-right: 12px;
+  min-height: var(--panel-row-height);
+  padding: 3px 10px 3px 0;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  border-radius: var(--panel-row-radius);
+  transition: background var(--aw-motion-fast) ease;
 }
 
+/* hover 与文件树统一用面板 hover：此前是 --aw-primary-hover，与文件树的「选中态」同色，
+   在 Git 树里 hover 看起来像被选中，而 Git 树其实没有选中态。 */
 .git-node-row:hover {
-  background: var(--aw-primary-hover);
+  background: var(--panel-hover);
+}
+
+.git-node-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
 }
 
 .git-expand,
@@ -167,27 +209,29 @@ function typeClass(type: string) {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .git-icon {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .git-node-row.is-dir .git-icon {
   color: var(--aw-primary);
 }
 
+/* 14px 方块套 10px 粗体字母几乎糊成一团：放大到 16px / 11px 并加圆角 */
 .git-type {
   flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  font-size: 10px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   font-family: var(--aw-font-mono);
   display: inline-flex;
   align-items: center;
@@ -200,10 +244,15 @@ function typeClass(type: string) {
 .git-type.renamed,
 .git-type.copied { color: var(--aw-diff-info); background: var(--aw-diff-info-bg); }
 
+/* 长文件名行内截断：此前 nowrap + 父级 max-content 靠横向滚动兜底，而滚动条是隐藏的，
+   截图里文件名与右侧 +N -N 都被面板右缘裁掉且无省略号。 */
 .git-node-name {
-  flex-shrink: 0;
-  font-size: var(--git-fs-row, 13px);
-  color: var(--aw-ink);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--git-fs-row, var(--aw-text-caption));
+  color: var(--panel-ink);
   line-height: 18px;
   white-space: nowrap;
 }
@@ -211,33 +260,37 @@ function typeClass(type: string) {
 .git-file-tag {
   flex-shrink: 0;
   margin-left: 4px;
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 10px;
+  padding: 0 5px;
+  border-radius: var(--aw-radius-pill);
+  font-size: var(--aw-text-micro);
   line-height: 14px;
-  color: var(--aw-ink-muted-48);
-  background: var(--aw-surface-pearl);
-  box-shadow: 0 0 0 1px var(--aw-hairline) inset;
+  color: var(--panel-muted);
+  background: var(--panel-hover);
   white-space: nowrap;
 }
 
 .git-file-old {
   flex-shrink: 0;
-  font-size: var(--git-fs-meta, 12px);
-  color: var(--aw-ink-muted-48);
+  font-size: var(--git-fs-meta, var(--aw-text-fine));
+  color: var(--panel-muted);
   text-decoration: line-through;
   white-space: nowrap;
   margin-left: 4px;
 }
 
+/* +N -N 右对齐 + 等宽数字 + 固定列宽：此前靠左自然流，窄栏下会被面板右缘裁掉 */
 .git-lines {
   flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 8px;
+  min-width: 64px;
+  justify-content: flex-end;
   font-family: var(--aw-font-mono);
-  font-size: var(--git-fs-code, 11px);
+  font-size: var(--git-fs-code, var(--aw-text-fine));
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  margin-left: 8px;
   white-space: nowrap;
 }
 
@@ -253,9 +306,9 @@ function typeClass(type: string) {
   height: 18px;
   margin-left: 6px;
   border: none;
-  border-radius: var(--aw-radius-xs);
+  border-radius: var(--panel-row-radius);
   background: transparent;
-  color: var(--aw-ink-muted-40);
+  color: var(--panel-muted);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s, color 0.12s;
@@ -267,7 +320,8 @@ function typeClass(type: string) {
 }
 
 .git-discard-btn:hover:not(:disabled) {
-  color: var(--aw-ink-muted-64);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
 }
 
 .git-discard-btn:disabled {
@@ -281,9 +335,5 @@ function typeClass(type: string) {
 @media (hover: none) {
   .git-discard-btn { opacity: 1; }
   .git-discard-btn:disabled { opacity: 0.38; }
-}
-
-[data-theme="dark"] .git-node-row:hover {
-  background: rgba(255, 255, 255, 0.06);
 }
 </style>

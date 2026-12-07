@@ -73,10 +73,12 @@ describe('style.css 源码守卫（等值改写与预设块的精确计数）', 
     return count
   }
 
-  it('alpha 家族全部引用 --aw-accent-rgb 三元组（12 处令牌定义 + 执行中呼吸灯 2 处光晕）', () => {
+  it('alpha 家族全部引用 --aw-accent-rgb 三元组（14 处令牌定义 + 执行中呼吸灯 2 处光晕）', () => {
     // 12 = 亮/暗两套 primary-lighter/soft/hover/ring/line + accent-bg；
+    // 2 = 面板语义层的 --panel-selected（亮/暗各一处，取值与左侧任务栏 --sb-selected 同源，
+    //     中间主模块 / 右侧边栏的选中态都走它）；
     // 2 = style.css 底部 mao-running-breath 的呼吸灯光晕（运行态动效同样跟随强调色主题）
-    expect(countOccurrences(css, 'rgba(var(--aw-accent-rgb)')).toBe(14)
+    expect(countOccurrences(css, 'rgba(var(--aw-accent-rgb)')).toBe(16)
   })
 
   it('亮/暗蓝家族字面量 rgba 残留：暗色 0 处、亮色仅 EP light-5/7/8/9 共 4 处', () => {

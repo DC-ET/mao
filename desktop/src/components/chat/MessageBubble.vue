@@ -7,7 +7,7 @@
   >
     <div class="message-content">
       <div v-if="showTime" class="message-time-top">
-        <span class="message-time">{{ formatDateTime(message.createdAt) }}</span>
+        <span class="message-time" :title="formatDateTime(message.createdAt)">{{ formatMessageTime(message.createdAt) }}</span>
       </div>
 
       <!-- 后台子代理完成通知卡片：独立消息形态（执行中由流式气泡内联节点代表，
@@ -163,7 +163,11 @@
             :key="c.n"
             class="cite-item"
             :data-cite-item="idx + 1"
+            role="button"
+            tabindex="0"
             @click="openCitation(c)"
+            @keydown.enter.prevent="openCitation(c)"
+            @keydown.space.prevent="openCitation(c)"
           >
             <span class="cite-index">[{{ idx + 1 }}]</span>
             <span class="cite-title">{{ citationDisplayTitle(c) }}</span>
@@ -189,15 +193,15 @@
         <span class="llm-retry-text">上游响应异常{{ llmRetry.statusCode ? `（HTTP ${llmRetry.statusCode}）` : '' }}，正在第 {{ llmRetry.attempt }}/{{ llmRetry.maxRetries }} 次重试，{{ llmRetry.delaySeconds }} 秒后继续…</span>
       </div>
       <div v-if="displayText && showCopy && !isAssistantRunning && !isEditing" class="message-footer">
-        <button v-if="canEdit" class="edit-btn" @click="$emit('edit')" title="编辑消息">
+        <button v-if="canEdit" class="edit-btn" @click="$emit('edit')" title="编辑消息" aria-label="编辑消息">
           <el-icon :size="12"><Edit /></el-icon>
         </button>
-        <button v-if="role === 'user'" class="add-command-btn" @click="$emit('addToCommand', userText)" title="添加到我的指令">
+        <button v-if="role === 'user'" class="add-command-btn" @click="$emit('addToCommand', userText)" title="添加到我的指令" aria-label="添加到我的指令">
           <el-icon :size="12"><Plus /></el-icon>
         </button>
         <button class="copy-btn" :class="{ copied }" :title="copied ? '已复制' : '复制消息'" aria-label="复制消息" @click="copyMessage">
-          <el-icon :size="12"><CopyDocument /></el-icon>
-          <span v-if="copied">已复制</span>
+          <el-icon v-if="copied" :size="12"><Select /></el-icon>
+          <el-icon v-else :size="12"><CopyDocument /></el-icon>
         </button>
         <el-popover
           v-if="showDislike"
@@ -212,8 +216,12 @@
               class="dislike-btn"
               :class="{ disliked: messageDisliked, submitting: dislikeSubmitting }"
               :disabled="dislikeSubmitting"
+              :aria-pressed="messageDisliked"
+              aria-haspopup="dialog"
+              :aria-expanded="dislikePopoverVisible"
               @click="toggleDislikePopover"
               title="不满意此结果"
+              aria-label="不满意此结果"
             >
               <svg class="dislike-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path
@@ -224,7 +232,6 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              <span v-if="messageDisliked" class="dislike-text">已点踩</span>
             </button>
           </template>
           <div class="dislike-popover-body" @click.stop>
@@ -250,7 +257,7 @@
             </button>
           </div>
         </el-popover>
-        <button v-if="showFork" class="fork-btn" @click="$emit('fork', props.message.id)" title="Fork 到边路任务">
+        <button v-if="showFork" class="fork-btn" @click="$emit('fork', props.message.id)" title="Fork 到边路任务" aria-label="Fork 到边路任务">
           <svg class="fork-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <circle cx="6" cy="6" r="2.6" stroke="currentColor" stroke-width="1.5" />
             <circle cx="18" cy="6" r="2.6" stroke="currentColor" stroke-width="1.5" />
@@ -264,7 +271,7 @@
             />
           </svg>
         </button>
-        <button v-if="showShare" class="share-btn-icon" @click="$emit('share')" title="分享会话">
+        <button v-if="showShare" class="share-btn-icon" @click="$emit('share')" title="分享会话" aria-label="分享会话">
           <el-icon :size="12"><Link /></el-icon>
         </button>
       </div>
@@ -293,7 +300,7 @@ import {
 import { computed, ref, watch, nextTick, inject, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Document, CopyDocument, Edit, Check, Close, Plus, Link } from '@element-plus/icons-vue'
+import { Document, CopyDocument, Edit, Check, Close, Plus, Link, Select } from '@element-plus/icons-vue'
 import MarkdownContent from '../common/MarkdownContent.vue'
 import ToolCallGroup from './ToolCallGroup.vue'
 import ThinkingBlock from './ThinkingBlock.vue'
@@ -311,7 +318,7 @@ import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
 import type { Citation, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
-import { formatDateTime } from '../../utils/datetime'
+import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { useSessionStore } from '../../stores/session'
@@ -986,13 +993,14 @@ async function copyMessage() {
 
 .message-time {
   font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   letter-spacing: var(--aw-tracking);
+  font-variant-numeric: tabular-nums;
 }
 
 .message-text {
   border-radius: var(--aw-radius-lg);
-  line-height: 2;
+  line-height: var(--aw-leading-body);
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
   font-size: var(--aw-text-caption);
@@ -1030,13 +1038,15 @@ async function copyMessage() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--aw-ink-muted-64);
+  padding-left: 8px;
+  border-left: 2px solid var(--panel-line-strong);
+  color: var(--panel-muted);
   font-size: var(--aw-text-fine);
 }
 
 .selection-quote-float {
   position: fixed;
-  z-index: 4000;
+  z-index: var(--aw-z-overlay);
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--aw-hairline, #ddd);
@@ -1046,7 +1056,7 @@ async function copyMessage() {
   font-size: 12px;
   line-height: 22px;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--aw-shadow-menu);
 }
 
 .user-collapse-toggle {
@@ -1071,8 +1081,9 @@ async function copyMessage() {
 
 .assistant-text {
   color: var(--aw-body);
+  max-width: var(--aw-measure);
   font-size: var(--aw-text-caption);
-  line-height: 2;
+  line-height: var(--aw-leading-body);
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
 }
@@ -1085,7 +1096,7 @@ async function copyMessage() {
 .markdown-body :deep(p) {
   margin: 0;
   font-size: var(--aw-text-caption);
-  line-height: 2;
+  line-height: var(--aw-leading-body);
   letter-spacing: var(--aw-tracking);
 }
 
@@ -1235,7 +1246,7 @@ async function copyMessage() {
 
 .markdown-body :deep(li) {
   font-size: var(--aw-text-caption);
-  line-height: 2;
+  line-height: var(--aw-leading-body);
   letter-spacing: var(--aw-tracking);
 }
 
@@ -1450,7 +1461,51 @@ async function copyMessage() {
 .message-footer {
   display: flex;
   align-items: center;
+  gap: 2px;
   margin-top: 4px;
+  /* 桌面端 hover / 键盘聚焦时才露出操作栏：此前每条消息常驻 4~6 个图标，
+     长会话里满屏按钮噪音；触屏无可靠 hover，由下方媒体查询常驻。 */
+  opacity: 0;
+  transition: opacity var(--aw-motion-fast) ease;
+}
+
+.message-bubble:hover .message-footer,
+.message-footer:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .message-footer {
+    opacity: 1;
+  }
+}
+
+/* 6 个操作按钮共用底座：此前 6 份样式逐字复制，改一处漏五处 */
+.message-footer button {
+  width: var(--aw-btn-height);
+  height: var(--aw-btn-height);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--panel-muted);
+  font-size: var(--aw-text-fine);
+  cursor: pointer;
+  border-radius: var(--aw-radius-xs);
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
+}
+
+.message-footer button:hover:not(:disabled) {
+  color: var(--panel-ink);
+  background: var(--panel-hover);
+}
+
+.message-footer button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .message-bubble.user .message-footer {
@@ -1492,8 +1547,6 @@ async function copyMessage() {
 }
 
 .copy-btn.copied {
-  width: auto;
-  padding: var(--aw-btn-padding);
   color: var(--aw-success);
 }
 
@@ -1521,11 +1574,10 @@ async function copyMessage() {
   background: color-mix(in srgb, var(--aw-ink) 5%, transparent);
 }
 
-/* 文字态（已点踩）放宽成胶囊，与 .copy-btn.copied 一致 */
+/* 已点踩：只换语义色 + aria-pressed，不再放宽成胶囊（宽度跳变会推移整排按钮） */
 .dislike-btn.disliked {
-  width: auto;
-  padding: var(--aw-btn-padding);
-  color: var(--aw-danger, #e05252);
+  color: var(--aw-danger);
+  background: var(--panel-red-soft);
 }
 
 .dislike-btn:disabled {
@@ -1641,10 +1693,10 @@ async function copyMessage() {
   gap: 8px;
   margin-top: 8px;
   padding: 6px 10px;
-  border: 1px solid var(--aw-warning, #e6a23c);
-  border-radius: var(--aw-radius-sm, 8px);
-  background: color-mix(in srgb, var(--aw-warning, #e6a23c) 10%, transparent);
-  color: var(--aw-warning, #e6a23c);
+  border: 1px solid var(--panel-amber);
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1652,8 +1704,8 @@ async function copyMessage() {
 .llm-retry-spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid color-mix(in srgb, var(--aw-warning, #e6a23c) 30%, transparent);
-  border-top-color: var(--aw-warning, #e6a23c);
+  border: 2px solid var(--panel-amber-soft);
+  border-top-color: var(--panel-amber);
   border-radius: 50%;
   animation: llm-retry-spin 0.8s linear infinite;
   flex-shrink: 0;

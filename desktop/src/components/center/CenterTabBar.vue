@@ -3,6 +3,8 @@
     ref="barEl"
     class="center-tab-bar"
     :class="{ 'is-drag-over': barDragOver }"
+    role="tablist"
+    aria-label="已打开的面板"
     @dragover="onBarDragOver($event), onBarReorderDragover($event)"
     @dragleave="onBarDragLeave"
     @drop.prevent="onBarDrop($event), onBarReorderDrop($event)"
@@ -16,8 +18,13 @@
         'drop-before': reorderHint?.tabId === tab.id && reorderHint?.place === 'before',
         'drop-after': reorderHint?.tabId === tab.id && reorderHint?.place === 'after',
       }"
+      role="tab"
+      :aria-selected="tab.id === activeTabId"
+      :aria-label="tabLabel(tab)"
+      tabindex="0"
       :draggable="tab.type !== 'chat'"
       @click="$emit('activate', tab.id)"
+      @keydown="onTabKeydown($event, tab)"
       @contextmenu.prevent="onContextMenu($event, tab)"
       @mousedown="onTabMousedown($event)"
       @auxclick="onTabAuxclick($event, tab.id)"
@@ -57,6 +64,8 @@
       <button
         v-if="tab.type !== 'chat'"
         class="tab-close"
+        title="关闭"
+        aria-label="关闭"
         @click.stop="$emit('close', tab.id)"
       >
         <el-icon :size="12"><Close /></el-icon>
@@ -68,20 +77,22 @@
       <div
         v-if="contextMenu.visible"
         ref="menuRef"
-        class="tab-context-menu"
+        class="tab-context-menu mao-context-menu"
+        role="menu"
+        aria-label="页签操作"
         :style="{ left: adjustedX + 'px', top: adjustedY + 'px' }"
         @click="contextMenu.visible = false"
       >
-        <div class="context-menu-item" @click="$emit('close', contextMenu.tabId!)">
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close', contextMenu.tabId!)">
           关闭当前
         </div>
-        <div class="context-menu-item" @click="$emit('close-all')">
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-all')">
           关闭所有文件
         </div>
-        <div class="context-menu-item" @click="$emit('close-others', contextMenu.tabId!)">
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-others', contextMenu.tabId!)">
           关闭其他文件
         </div>
-        <div class="context-menu-item" @click="$emit('close-right', contextMenu.tabId!)">
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-right', contextMenu.tabId!)">
           关闭右侧文件
         </div>
       </div>
@@ -193,6 +204,24 @@ const reorderHint = ref<{ tabId: string; place: 'before' | 'after' } | null>(nul
 function onTabMousedown(e: MouseEvent) {
   // 中键按下即抑制浏览器默认的自动滚动指示器：默认行为在 mousedown 阶段触发，auxclick 拦不住（D1）
   if (e.button === 1) e.preventDefault()
+}
+
+/** 页签键盘操作：Enter / Space 激活，左右方向键在页签间移动焦点（tablist 约定）。
+ *  关闭按钮等内部控件自带 Enter / Space 语义，这里不重复处理，避免点关闭时顺带切页签。 */
+function onTabKeydown(e: KeyboardEvent, tab: Tab) {
+  if (e.target instanceof HTMLElement && e.target.closest('button')) return
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    emit('activate', tab.id)
+    return
+  }
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+  const items = Array.from(barEl.value?.querySelectorAll<HTMLElement>('.tab-item') ?? [])
+  const idx = items.indexOf(e.currentTarget as HTMLElement)
+  if (idx < 0 || items.length === 0) return
+  e.preventDefault()
+  const next = e.key === 'ArrowRight' ? items[idx + 1] ?? items[0] : items[idx - 1] ?? items[items.length - 1]
+  next?.focus()
 }
 
 function onTabAuxclick(e: MouseEvent, tabId: string) {
@@ -346,15 +375,22 @@ function onWindowScroll(e: Event) {
   hideContextMenu()
 }
 
+/** Esc 关闭右键菜单（菜单项本身不可 Tab 聚焦，键盘用户靠这条退出）。 */
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && contextMenu.visible) hideContextMenu()
+}
+
 onMounted(() => {
   document.addEventListener('click', onGlobalClick, true)
   window.addEventListener('scroll', onWindowScroll, true)
   document.addEventListener('dragend', onWindowDragEnd)
+  document.addEventListener('keydown', onGlobalKeydown)
 })
 onUnmounted(() => {
   document.removeEventListener('click', onGlobalClick, true)
   window.removeEventListener('scroll', onWindowScroll, true)
   document.removeEventListener('dragend', onWindowDragEnd)
+  document.removeEventListener('keydown', onGlobalKeydown)
 })
 </script>
 
@@ -364,8 +400,10 @@ onUnmounted(() => {
   align-items: stretch;
   height: 36px;
   min-height: 36px;
-  border-bottom: 1px solid var(--aw-divider-soft);
-  background: var(--aw-canvas);
+  border-bottom: 1px solid var(--panel-line);
+  /* 栏底用面板底色（暖灰），激活页签用 --panel-surface（白）浮起：
+     此前栏底与激活页签都是 #ffffff，亮色下激活态等于没有、且 hover 比 active 更重。 */
+  background: var(--panel-bg);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -375,8 +413,8 @@ onUnmounted(() => {
 }
 
 .center-tab-bar.is-drag-over {
-  outline: 2px dashed var(--aw-primary, #409eff);
-  outline-offset: -2px;
+  background: var(--aw-primary-soft);
+  box-shadow: inset 0 0 0 2px var(--aw-primary-line);
 }
 
 .tab-item {
@@ -385,23 +423,28 @@ onUnmounted(() => {
   gap: 5px;
   padding: 0 14px;
   font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   cursor: pointer;
   white-space: nowrap;
-  border-right: 1px solid var(--aw-divider-soft);
-  transition: color 0.15s, background 0.15s;
+  border-right: 1px solid var(--panel-line);
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
   user-select: none;
   position: relative;
 }
 
 .tab-item:hover {
-  color: var(--aw-ink);
-  background: var(--aw-canvas-parchment);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
 }
 
 .tab-item.active {
-  color: var(--aw-ink);
-  background: var(--aw-surface);
+  color: var(--panel-ink);
+  background: var(--panel-surface);
+}
+
+.tab-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
 }
 
 .tab-item.active::after {
@@ -423,7 +466,8 @@ onUnmounted(() => {
   top: 4px;
   bottom: 4px;
   width: 2px;
-  background: var(--aw-primary, #409eff);
+  border-radius: 1px;
+  background: var(--aw-primary);
 }
 
 .tab-item.drop-before::before {
@@ -437,7 +481,7 @@ onUnmounted(() => {
 }
 
 .tab-icon {
-  font-size: 13px;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
@@ -448,7 +492,7 @@ onUnmounted(() => {
 }
 
 .tab-title {
-  max-width: 120px;
+  max-width: clamp(96px, 14vw, 200px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -462,15 +506,27 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   border-radius: var(--aw-radius-xs);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   cursor: pointer;
   flex-shrink: 0;
   opacity: 0;
-  transition: opacity 0.15s, background 0.15s, color 0.15s;
+  transition: opacity var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
 }
 
-.tab-item:hover .tab-close {
+.tab-item:hover .tab-close,
+.tab-item:focus-within .tab-close,
+.tab-close:focus-visible {
   opacity: 1;
+}
+
+.tab-close:hover {
+  background: var(--panel-hover-strong);
+  color: var(--panel-ink);
+}
+
+.tab-close:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 /* Mobile / touch: no reliable hover — keep close button visible */
@@ -478,70 +534,5 @@ onUnmounted(() => {
   .tab-close {
     opacity: 1;
   }
-}
-
-.tab-close:hover {
-  background: rgba(0, 0, 0, 0.08);
-  color: var(--aw-ink);
-}
-
-/* Dark mode */
-[data-theme="dark"] .center-tab-bar {
-  background: var(--aw-canvas);
-  border-bottom-color: var(--aw-hairline);
-}
-
-[data-theme="dark"] .tab-item {
-  border-right-color: var(--aw-hairline);
-}
-
-[data-theme="dark"] .tab-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .tab-close:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-</style>
-
-<style>
-/* Context menu (Teleported outside scoped boundary) */
-.tab-context-menu {
-  position: fixed;
-  z-index: 9999;
-  min-width: 160px;
-  padding: 4px 0;
-  background: #fff;
-  background: var(--aw-surface, #fff);
-  border: 1px solid var(--aw-divider-soft, #e0e0e0);
-  border-radius: var(--aw-radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-}
-
-.context-menu-item {
-  padding: 6px 16px;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink, #1a1a1a);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.context-menu-item:hover {
-  background: var(--aw-canvas-parchment, #f5f5f5);
-  color: var(--aw-primary, #0066cc);
-}
-
-[data-theme="dark"] .tab-context-menu {
-  background: #2a2a2a;
-  border-color: var(--aw-hairline, #3a3a3a);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-}
-
-[data-theme="dark"] .context-menu-item {
-  color: var(--aw-ink, #e0e0e0);
-}
-
-[data-theme="dark"] .context-menu-item:hover {
-  background: rgba(255, 255, 255, 0.06);
 }
 </style>

@@ -6,7 +6,15 @@
     <ToolCallCard :tool-call="toolCalls[0]" :hide-process="hideProcess" standalone />
   </div>
   <div v-else class="tool-call-group">
-    <div class="tool-group-header" @click="toggleExpand">
+    <div
+      class="tool-group-header"
+      role="button"
+      tabindex="0"
+      :aria-expanded="isExpanded"
+      :aria-label="groupSummary"
+      @click="toggleExpand"
+      @keydown="onHeaderKeydown"
+    >
       <div class="group-info">
         <el-icon class="tool-group-icon" :size="14"><component :is="groupIcon" /></el-icon>
         <span class="group-summary">{{ groupSummary }}</span>
@@ -93,6 +101,13 @@ const groupSummary = computed(() => {
 function toggleExpand() {
   isExpanded.value = !isExpanded.value
 }
+
+/** 组头键盘可达：Enter / Space 等价点击。 */
+function onHeaderKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  toggleExpand()
+}
 </script>
 
 <style scoped>
@@ -113,7 +128,12 @@ function toggleExpand() {
 }
 
 .tool-group-header:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
+}
+
+.tool-group-header:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .group-info {

@@ -25,7 +25,10 @@
           }"
           :aria-current="activeId != null && task.id === activeId ? 'true' : undefined"
           :title="taskTooltip(task)"
+          role="button"
+          tabindex="0"
           @click="handleClick(task)"
+          @keydown="onRowKeydown($event, task)"
           @contextmenu.prevent="openContextMenu($event, task)"
           @touchstart.passive="onTouchStart($event, task)"
           @touchmove.passive="onTouchMove"
@@ -366,6 +369,14 @@ function handleClick(task: SideTaskItem) {
   emit('open-side-task', { sideSessionId: task.id, title: task.title || '任务' })
 }
 
+/** 行键盘可达：Enter / Space 等价单击（行内输入框 / 操作按钮自带语义，不在此重复处理）。 */
+function onRowKeydown(e: KeyboardEvent, task: SideTaskItem) {
+  if (e.target instanceof HTMLElement && e.target.closest('input, button')) return
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  handleClick(task)
+}
+
 function openContextMenu(e: { clientX: number; clientY: number }, task: SideTaskItem) {
   if (editingId.value === task.id || confirmingDeleteId.value === task.id) return
   contextMenu.taskId = task.id
@@ -628,11 +639,16 @@ defineExpose({ updateOverflowHint })
   padding: 6px 8px;
   border-radius: var(--aw-radius-sm);
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color var(--aw-motion-fast) ease;
 }
 
 .side-task-item:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
+}
+
+.side-task-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
 }
 
 .side-task-item.active {

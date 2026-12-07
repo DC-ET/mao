@@ -3,11 +3,16 @@
     <template v-if="!panelCollapsed">
     <div class="resize-handle" @mousedown="onResizeStart" @touchstart.prevent="onResizeStart"></div>
 
-    <div v-if="showTabBar" class="inspector-tabs">
+    <!-- 页签栏常驻：此前只有一个页签时整条栏隐藏，切到有文件/Git 的会话时内容区顶部高度
+         会跳变。分段控件范式与中央 Git 管理器一致（浅灰轨道 + 选中浮起白卡）。 -->
+    <div class="inspector-tabs" role="tablist" aria-label="任务面板">
       <button
         class="inspector-tab"
         :class="{ active: inspectorActiveTab === 'workspace' }"
+        role="tab"
+        :aria-selected="inspectorActiveTab === 'workspace'"
         @click="inspectorActiveTab = 'workspace'"
+        @keydown="onTabKeydown"
       >
         任务
       </button>
@@ -15,7 +20,10 @@
         v-if="showFileTreeTab"
         class="inspector-tab"
         :class="{ active: inspectorActiveTab === 'filetree' }"
+        role="tab"
+        :aria-selected="inspectorActiveTab === 'filetree'"
         @click="inspectorActiveTab = 'filetree'"
+        @keydown="onTabKeydown"
       >
         文件
       </button>
@@ -23,9 +31,13 @@
         v-if="showGitTab"
         class="inspector-tab"
         :class="{ active: inspectorActiveTab === 'git' }"
+        role="tab"
+        :aria-selected="inspectorActiveTab === 'git'"
         @click="inspectorActiveTab = 'git'"
+        @keydown="onTabKeydown"
       >
         Git
+        <span v-if="gitFiles.length > 0" class="tab-count">{{ gitFiles.length }}</span>
       </button>
     </div>
 
@@ -46,7 +58,12 @@
               <h3
                 class="task-title"
                 :class="{ readonly: viewType === 'subagent' }"
+                :role="viewType === 'subagent' ? undefined : 'button'"
+                :tabindex="viewType === 'subagent' ? undefined : 0"
+                :title="viewType === 'subagent' ? undefined : '点击修改标题'"
                 @click="startEdit"
+                @keydown.enter.prevent="startEdit"
+                @keydown.space.prevent="startEdit"
               >{{ displayTitle }}</h3>
             </div>
           </div>
@@ -328,7 +345,7 @@
         :provider="fileProvider"
         :show-expand="true"
         @refresh="refreshAll"
-        @commit="runGitOperation('commit')"
+        @commit="confirmSidebarCommit"
         @pull="runGitOperation('pull')"
         @push="runGitOperation('push')"
         @open-diff="handleOpenGitDiff"
@@ -435,7 +452,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import { FolderOpened, DocumentCopy, Share, Setting } from '@element-plus/icons-vue'
-import { ElMessage, ElTooltip } from 'element-plus'
+import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import TodoChecklist from './TodoChecklist.vue'
 import AgentBadge from '../agent/AgentBadge.vue'
 import AgentSwitcher from '../chat/AgentSwitcher.vue'
@@ -675,8 +692,6 @@ function openTrace() {
   if (props.sessionId) emit('open-trace', props.sessionId)
 }
 
-const showTabBar = computed(() => showFileTreeTab.value || showGitTab.value)
-
 const gitSummaryVisible = computed(() => {
   if (!props.gitProvider) return false
   if (multiRepoMode.value) return true
@@ -711,6 +726,34 @@ const gitOperationDisplay = computed<GitOperationType | null>(() =>
 
 function runGitOperation(operation: 'commit' | 'pull' | 'push') {
   void runGitOperationBase(operation).then(() => refreshAll())
+}
+
+/** 侧栏一步提交此前是裸 ✓ 直接提交全部改动（提交信息由后端 LLM 生成），既无确认也无提示；
+ *  中央 Git 管理器是两步提交（输入 / 生成提交信息后再提交）。这里补一次确认，避免误触。 */
+async function confirmSidebarCommit() {
+  const count = gitFiles.value.length
+  if (count === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `将提交全部 ${count} 个文件的改动，提交信息由系统自动生成。`,
+      '确认提交',
+      { confirmButtonText: '提交', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  runGitOperation('commit')
+}
+
+/** 页签键盘导航：左右方向键在页签间移动焦点（tablist 约定）。 */
+function onTabKeydown(e: KeyboardEvent) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+  const items = Array.from(panelEl.value?.querySelectorAll<HTMLElement>('.inspector-tab') ?? [])
+  const idx = items.indexOf(e.currentTarget as HTMLElement)
+  if (idx < 0 || items.length === 0) return
+  e.preventDefault()
+  const next = e.key === 'ArrowRight' ? items[idx + 1] ?? items[0] : items[idx - 1] ?? items[items.length - 1]
+  next?.focus()
 }
 
 function handleRepoSelect(path: string) {
@@ -1140,7 +1183,7 @@ const showNewTaskContextBadge = computed(() => !!props.isNewTask && props.viewTy
 
 const panelEl = ref<HTMLElement | null>(null)
 const panelWidth = ref<number | null>(null)
-const MIN_WIDTH = 120
+const MIN_WIDTH = 200
 const MAX_WIDTH = 480
 
 const panelStyle = computed(() => {
@@ -1200,31 +1243,60 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .inspector-tabs {
   display: flex;
-  border-bottom: 1px solid var(--aw-divider-soft);
+  gap: 2px;
+  margin: 8px 12px 4px;
+  padding: 3px;
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-bg);
   flex-shrink: 0;
 }
 
 .inspector-tab {
   flex: 1;
-  padding: 8px 12px;
-  font-size: var(--aw-text-caption);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: var(--aw-text-fine);
   font-weight: 500;
-  color: var(--aw-ink-muted-48);
-  background: none;
+  color: var(--panel-muted);
+  background: transparent;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--panel-row-radius);
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
   white-space: nowrap;
 }
 
 .inspector-tab:hover {
-  color: var(--aw-ink);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
 }
 
 .inspector-tab.active {
-  color: var(--aw-primary);
-  border-bottom-color: var(--aw-primary);
+  color: var(--panel-ink);
+  background: var(--panel-surface);
+  box-shadow: var(--aw-shadow-card);
+}
+
+.inspector-tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
+}
+
+.tab-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-hover-strong);
+  color: var(--panel-muted);
+  font-size: var(--aw-text-micro);
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .inspector-tab-content {
@@ -1248,7 +1320,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .section-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -1257,22 +1329,25 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   margin: 0;
 }
 
+/* 计数统一为灰底胶囊（此前是裸等宽文字，与左栏 .count-pill、Git 工具条胶囊并存成 4 种） */
 .section-count {
-  color: var(--aw-ink-muted-48);
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-fine);
-  font-weight: 400;
+  padding: 1px 6.5px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-hover);
+  color: var(--panel-muted);
+  font-size: var(--aw-text-micro);
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 16px;
 }
 
+/* 分区标题与左栏分组标签同口径：12px/600 + muted，做三级信息降级。
+   此前是 14px/600 + uppercase + 正字距——uppercase 对中文无效，是从英文设计稿抄来的残留。 */
 .section-title {
   margin: 0 0 8px;
-  font-size: var(--aw-text-caption);
+  font-size: var(--aw-text-fine);
   font-weight: 600;
-  color: var(--aw-ink);
-  letter-spacing: var(--aw-tracking);
-  text-transform: uppercase;
+  color: var(--panel-muted);
 }
 
 /* 右栏宽度有限：描述允许两行，避免被单行省略截得看不出差异 */
@@ -1284,18 +1359,20 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   white-space: normal;
 }
 
+/* 把手左半（-8px）落在父级 overflow:hidden 之外被裁掉，实际可拖区只剩 8px；
+   改为整体落在面板内侧，握把贴左缘。 */
 .resize-handle {
   position: absolute;
   top: 0;
-  left: -8px;
-  width: 16px;
+  left: 0;
+  width: 8px;
   height: 100%;
   cursor: col-resize;
   touch-action: none;
-  z-index: 10;
+  z-index: var(--aw-z-sticky);
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .resize-handle::before {
@@ -1307,11 +1384,6 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   transition: background 0.15s, height 0.15s;
 }
 
-.resize-handle:hover,
-.resize-handle:active {
-  background: var(--aw-primary-hover);
-}
-
 .resize-handle:hover::before,
 .resize-handle:active::before {
   background: var(--aw-primary);
@@ -1320,8 +1392,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 @media (max-width: 768px), (pointer: coarse) {
   .resize-handle {
-    width: 44px;
-    left: -22px;
+    width: 24px;
   }
 
   .resize-handle::before {
@@ -1366,10 +1437,21 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   font-family: var(--aw-font-display);
   font-size: var(--aw-text-body);
   font-weight: 600;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
   cursor: pointer;
+  border-radius: var(--aw-radius-xs);
+  transition: background var(--aw-motion-fast) ease;
+}
+
+.task-title:not(.readonly):hover {
+  background: var(--panel-hover);
+}
+
+.task-title:not(.readonly):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .task-title.readonly {
@@ -1745,13 +1827,24 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .phase-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--aw-text-caption);
+  gap: 5px;
+  font-size: var(--aw-text-fine);
   font-family: inherit;
-  padding: 3px 10px;
+  font-weight: 550;
+  padding: 1px 8px 1px 7px;
   border: none;
-  border-radius: var(--aw-radius-md);
+  border-radius: var(--aw-radius-pill);
   letter-spacing: var(--aw-tracking);
+}
+
+/* 与左栏 .status-pill 同款：胶囊 + 5px 圆点取 currentColor */
+.phase-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 /* 徽标是「运行轨迹」的入口（button）：主会话 / 边路 / 子代理视图均可点 */
@@ -1770,33 +1863,31 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .phase-badge.waiting {
-  color: var(--aw-status-waiting);
-  background: var(--aw-status-waiting-bg);
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
 }
 
 .phase-badge.completed {
-  color: var(--aw-success);
-  background: rgba(52, 199, 89, 0.08);
+  color: var(--panel-green);
+  background: var(--panel-green-soft);
 }
 
 .phase-badge.failed {
-  color: var(--aw-danger);
-  background: rgba(255, 59, 48, 0.08);
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
 }
 
 .phase-badge.cancelled {
-  color: var(--aw-ink-muted-48);
-  background: rgba(0, 0, 0, 0.04);
+  color: var(--panel-muted);
+  background: var(--panel-hover);
 }
 
-.phase-badge.idle {
-  display: none;
-}
-
+/* 空闲态此前 display:none，「空」与「空闲」不可区分；现在显示为灰胶囊 */
+.phase-badge.idle,
 .phase-badge.idle.is-placeholder {
   display: inline-flex;
-  color: var(--aw-ink-muted-48);
-  background: rgba(0, 0, 0, 0.04);
+  color: var(--panel-muted);
+  background: var(--panel-hover);
 }
 
 .phase-breath-dot {

@@ -2,9 +2,20 @@
   <!-- Bottom toolbar -->
   <div class="toolbar">
     <div class="toolbar-left">
-      <label class="add-btn" title="上传图片或文件" :class="{ disabled: disabled }">
+      <!-- 上传按钮：label 包隐藏 input 的写法鼠标可用但键盘完全不可达（label 不可聚焦、
+           input 被 display:none）。补 role/tabindex + Enter/Space 触发 input.click()。 -->
+      <label
+        class="add-btn"
+        :class="{ disabled: disabled }"
+        role="button"
+        tabindex="0"
+        title="上传图片或文件"
+        aria-label="上传图片或文件"
+        @keydown.enter.prevent="triggerFilePick"
+        @keydown.space.prevent="triggerFilePick"
+      >
         <!-- 图片与文件均可选：CLOUD 发送时上传服务端；LOCAL+Electron 发送时拷贝到本机 ~/.mao/attachments；浏览器端 LOCAL 附件由 addPendingFile 提示改用桌面客户端 -->
-        <input type="file" multiple :disabled="disabled" @change="handleFileSelect" style="display: none" />
+        <input ref="fileInputRef" type="file" multiple :disabled="disabled" @change="handleFileSelect" style="display: none" />
         <el-icon :size="16"><Plus /></el-icon>
       </label>
 
@@ -45,7 +56,12 @@
         v-if="!(isNewTask && layout === 'centered')"
         class="workspace-indicator"
         :class="{ 'has-workspace': !!workspace || executionMode === 'CLOUD', 'cloud-mode': executionMode === 'CLOUD' }"
+        :role="executionMode !== 'CLOUD' ? 'button' : undefined"
+        :tabindex="executionMode !== 'CLOUD' ? 0 : undefined"
+        :aria-label="executionMode !== 'CLOUD' ? `工作区：${dirName || '未选择'}，点击更换` : undefined"
         @click="executionMode !== 'CLOUD' && openWorkspace()"
+        @keydown.enter.prevent="executionMode !== 'CLOUD' && openWorkspace()"
+        @keydown.space.prevent="executionMode !== 'CLOUD' && openWorkspace()"
       >
         <template v-if="executionMode === 'CLOUD'">
           <el-icon :size="14"><Cloudy /></el-icon>
@@ -77,6 +93,7 @@
         v-if="waitingForSave"
         class="send-btn saving"
         title="正在保存..."
+        aria-label="正在保存"
         disabled
       >
         <el-icon :size="16" class="is-loading"><Loading /></el-icon>
@@ -85,6 +102,7 @@
         v-else-if="loading && !canSend && !initializingWorkspace"
         class="send-btn stop"
         title="停止"
+        aria-label="停止"
         @click="handleStop()"
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -95,6 +113,7 @@
         v-else-if="canContinue && !canSend && !initializingWorkspace"
         class="send-btn continue"
         title="继续"
+        aria-label="继续"
         @click="handleContinue()"
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -108,6 +127,7 @@
           :class="{ active: canSend }"
           :disabled="!canSend"
           :title="sendButtonTitle"
+          :aria-label="sendButtonTitle"
           @click="handleSend()"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -120,7 +140,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Plus, WarningFilled, FolderOpened, Cloudy, Loading } from '@element-plus/icons-vue'
 import PermissionLevelSwitcher from './PermissionLevelSwitcher.vue'
 import AgentChip from './AgentChip.vue'
@@ -128,6 +148,14 @@ import WorkspaceChip from './WorkspaceChip.vue'
 import ModelSelector from './ModelSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { validateHttpsGitUrl } from '../../utils/cloud-project'
+
+const fileInputRef = ref<HTMLInputElement>()
+
+/** 键盘触发上传：label 本身不可聚焦，Enter / Space 时代为点开隐藏的 file input。 */
+function triggerFilePick() {
+  if (props.disabled) return
+  fileInputRef.value?.click()
+}
 
 const props = defineProps<{
   disabled: boolean

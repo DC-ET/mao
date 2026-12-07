@@ -43,7 +43,7 @@
           <div v-else-if="searchResults != null && searchResults.length === 0" class="file-tree-empty">
             <p>无匹配文件</p>
           </div>
-          <div v-else class="file-tree-inner" @contextmenu.prevent="openBlankMenu">
+          <div v-else class="file-tree-inner" role="tree" aria-label="工作区文件" @contextmenu.prevent="openBlankMenu">
             <div v-if="searchTruncated && searchResults?.length" class="search-truncated-hint">
               匹配较多，仅显示前 {{ searchResults.length }} 条
             </div>
@@ -85,7 +85,7 @@
           </div>
           <div
             v-else
-            class="file-tree-inner"
+            class="file-tree-inner" role="tree" aria-label="工作区文件"
             @contextmenu.prevent="openBlankMenu"
             @dragover.prevent="onBlankDragOver"
             @drop.prevent="onBlankDrop"
@@ -805,13 +805,20 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 8px 4px 8px;
-  
+  padding: 8px 8px;
+  /* 工具栏与列表之间补分割线：此前内容会从工具栏下方「漏」上来 */
+  border-bottom: 1px solid var(--panel-line);
 }
 
 .file-tree-toolbar :deep(.el-input) {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--aw-text-caption);
+}
+
+/* 三个控件统一 28px：此前 el-input 默认 32px 配两个 28px 按钮，基线错位 */
+.file-tree-toolbar :deep(.el-input__wrapper) {
+  min-height: 28px;
+  padding: 0 8px;
 }
 
 .toolbar-refresh {
@@ -821,19 +828,25 @@ onUnmounted(() => {
   justify-content: center;
   width: 28px;
   height: 28px;
-  font-size: 16px;
-  color: var(--aw-ink-muted-48);
+  font-size: 14px;
+  color: var(--panel-muted);
   cursor: pointer;
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: var(--aw-radius-xs);
-  transition: color 0.15s, background 0.15s;
+  border-radius: var(--panel-row-radius);
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
 }
 
 .toolbar-refresh:hover:not(:disabled) {
-  color: var(--aw-ink);
-  background: var(--aw-canvas-parchment);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
+}
+
+.toolbar-refresh:focus-visible,
+.toolbar-manager:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .toolbar-refresh:disabled {
@@ -849,17 +862,17 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 8px;
   font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  color: var(--panel-ink-2);
   cursor: pointer;
   border: none;
   background: transparent;
-  border-radius: var(--aw-radius-xs);
-  transition: color 0.15s, background 0.15s;
+  border-radius: var(--panel-row-radius);
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
 }
 
 .toolbar-manager:hover {
-  color: var(--aw-primary);
-  background: var(--aw-canvas-parchment);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
 }
 
 .file-tree-content {
@@ -870,9 +883,8 @@ onUnmounted(() => {
 }
 
 .file-tree-inner {
-  width: max-content;
-  min-width: 100%;
-  padding: 2px 0;
+  width: 100%;
+  padding: 2px 4px;
 }
 
 .file-tree-empty {
@@ -880,8 +892,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: var(--aw-ink-muted-48);
+  padding: 24px 16px;
+  color: var(--panel-muted);
   font-size: var(--aw-text-caption);
+  text-align: center;
 }
 
 .hidden-input {

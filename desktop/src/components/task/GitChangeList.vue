@@ -90,7 +90,7 @@
       <p class="git-empty-desc">没有待提交的变更</p>
     </div>
     <div v-else class="git-tree">
-      <div class="git-tree-inner">
+      <div class="git-tree-inner" role="tree" aria-label="变更文件">
         <GitChangeTreeNode
           v-for="node in treeRoots"
           :key="node.path"
@@ -449,26 +449,28 @@ function toggleDir(path: string) {
 }
 
 .git-toolbar-title {
-  font-size: var(--git-fs-meta, 12px);
+  /* 侧栏用 GitChangeList 时 --git-fs-* 未定义，此前全走 12px 兜底；字距 0.04em 也是全项目孤例 */
+  font-size: var(--git-fs-meta, var(--aw-text-fine));
   font-weight: 600;
-  color: var(--aw-ink-muted-64);
-  letter-spacing: 0.04em;
+  color: var(--panel-muted);
+  letter-spacing: var(--aw-tracking);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
+/* 计数胶囊与左栏 .count-pill 同款（灰底 + muted + 等宽数字） */
 .git-count {
   min-width: 18px;
   padding: 0 6px;
   border-radius: var(--aw-radius-pill);
-  background: var(--aw-canvas-parchment);
-  font-family: var(--aw-font-mono);
+  background: var(--panel-hover);
   font-size: var(--aw-text-micro);
-  font-weight: 600;
+  font-weight: 550;
   line-height: 16px;
   text-align: center;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .git-toolbar-actions {
@@ -484,15 +486,21 @@ function toggleDir(path: string) {
   width: var(--aw-btn-height);
   height: var(--aw-btn-height);
   border: none;
-  border-radius: var(--aw-radius-xs);
+  border-radius: var(--panel-row-radius);
   background: transparent;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   cursor: pointer;
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
 }
 
 .git-action-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--aw-primary);
+  background: var(--panel-hover);
+  color: var(--panel-ink);
+}
+
+.git-action-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .git-action-btn:disabled {
@@ -620,8 +628,18 @@ function toggleDir(path: string) {
 .git-state {
   padding: 24px 16px;
   text-align: center;
-  color: var(--aw-ink-muted-48);
-  font-size: var(--git-fs-row, 13px);
+  color: var(--panel-muted);
+  font-size: var(--git-fs-row, var(--aw-text-caption));
+}
+
+/* 错误态此前与「加载中…」同为灰字，仅靠文案区分：补语义色 + 描边卡片 */
+.git-state.git-error {
+  margin: 12px;
+  padding: 16px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
 }
 
 .git-empty {
@@ -650,15 +668,15 @@ function toggleDir(path: string) {
 
 .git-empty-title {
   margin: 0;
-  font-size: var(--git-fs-row, 13px);
+  font-size: var(--git-fs-row, var(--aw-text-caption));
   font-weight: 600;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
 }
 
 .git-empty-desc {
   margin: 0;
-  font-size: var(--git-fs-meta, 12px);
-  color: var(--aw-ink-muted-48);
+  font-size: var(--git-fs-meta, var(--aw-text-fine));
+  color: var(--panel-muted);
 }
 
 .git-error p {
@@ -668,10 +686,11 @@ function toggleDir(path: string) {
 .git-retry {
   border: none;
   background: transparent;
-  color: var(--aw-primary);
+  color: var(--panel-red);
   cursor: pointer;
-  font-size: var(--git-fs-meta, 12px);
+  font-size: var(--git-fs-meta, var(--aw-text-fine));
   font-weight: 500;
+  text-decoration: underline;
 }
 
 .git-tree {
@@ -682,8 +701,8 @@ function toggleDir(path: string) {
 }
 
 .git-tree-inner {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  padding: 0 4px;
 }
 
 [data-theme="dark"] .git-toolbar {

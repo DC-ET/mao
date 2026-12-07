@@ -1,6 +1,14 @@
 <template>
   <div class="tool-call-card" :class="[`status-${toolCall.status}`, { standalone }]">
-    <div class="tool-header" @click="toggleExpand">
+    <div
+      class="tool-header"
+      role="button"
+      tabindex="0"
+      :aria-expanded="isExpanded"
+      :aria-label="displaySummary"
+      @click="toggleExpand"
+      @keydown="onHeaderKeydown"
+    >
       <div class="tool-info">
         <!-- 工具类型图标：仅在单独渲染（无组头）时挂，充当组壳的一部分。组内每行都挂会与
              组头图标重复（组头已表达「这一类工具」），故多调用组内不显示。 -->
@@ -142,14 +150,14 @@
             <div class="result-label">输入</div>
             <div class="code-block-wrapper">
               <pre class="result-content"><code>{{ formattedInput }}</code></pre>
-              <button class="copy-btn" title="复制" @click="copyText(formattedInput)">
+              <button class="copy-btn" title="复制" aria-label="复制" @click="copyText(formattedInput)">
                 <el-icon :size="14"><CopyDocument /></el-icon>
               </button>
             </div>
             <div class="result-label">输出</div>
             <div v-if="displayResultText" class="code-block-wrapper">
               <pre class="result-content"><code>{{ displayResultText }}</code></pre>
-              <button class="copy-btn" title="复制完整输出" @click="copyText(fullResultText)">
+              <button class="copy-btn" title="复制完整输出" aria-label="复制完整输出" @click="copyText(fullResultText)">
                 <el-icon :size="14"><CopyDocument /></el-icon>
               </button>
             </div>
@@ -164,7 +172,7 @@
           <div class="result-label">输入</div>
           <div class="code-block-wrapper">
             <pre class="result-content"><code>{{ formattedInput }}</code></pre>
-            <button class="copy-btn" title="复制" @click="copyText(formattedInput)">
+            <button class="copy-btn" title="复制" aria-label="复制" @click="copyText(formattedInput)">
               <el-icon :size="14"><CopyDocument /></el-icon>
             </button>
           </div>
@@ -212,7 +220,7 @@
         </div>
         <div v-if="displayResultText" v-show="!(resultView === 'table' && tableView)" class="code-block-wrapper">
           <pre class="result-content"><code>{{ displayResultText }}</code></pre>
-          <button class="copy-btn" title="复制完整输出" @click="copyText(fullResultText)">
+          <button class="copy-btn" title="复制完整输出" aria-label="复制完整输出" @click="copyText(fullResultText)">
             <el-icon :size="14"><CopyDocument /></el-icon>
           </button>
         </div>
@@ -818,14 +826,22 @@ function toggleExpand() {
   if (!hasExpandableBody.value) return
   isExpanded.value = !isExpanded.value
 }
+
+/** 卡片头键盘可达：Enter / Space 等价点击。头部内嵌的按钮（查看过程等）自带语义，不在此重复处理。 */
+function onHeaderKeydown(e: KeyboardEvent) {
+  if (e.target instanceof HTMLElement && e.target.closest('button')) return
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  toggleExpand()
+}
 </script>
 
 <style scoped>
 .tool-call-card {
-  padding: 0px 5px;
+  padding: 0 5px;
   overflow: hidden;
   background: var(--aw-canvas);
-  transition: border-color 0.2s;
+  transition: box-shadow var(--aw-motion-fast) ease;
 }
 
 /* 单独渲染（无组头）时卡片头即组壳：与 ToolCallGroup 的 .tool-group-header 同口径——
@@ -843,7 +859,7 @@ function toggleExpand() {
 }
 
 .tool-call-card.standalone .tool-header:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
 }
 
 /* 多调用组内仍是「组头 14px > 明细行 12px」的层级，只有充当组壳时才跟组头同字号 */
@@ -851,22 +867,35 @@ function toggleExpand() {
   font-size: var(--aw-text-caption);
 }
 
+/* 运行中 / 失败态用左侧 2px 内阴影色条表达（此前只设 border-color、没有 border-width，
+   两态在视觉上完全没有区别）。inset 不占布局宽度，行高与对齐不变。 */
 .tool-call-card.status-running {
-  border-color: var(--aw-primary);
+  box-shadow: inset 2px 0 0 var(--aw-primary);
 }
 
 .tool-call-card.status-error {
-  border-color: var(--aw-danger);
+  box-shadow: inset 2px 0 0 var(--aw-danger);
 }
 
 .tool-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 0px;
+  /* 与组头 / 思考块头同口径 5px：此前 2px 纵向内边距让整行热区只有约 18px 高 */
+  padding: 5px;
+  border-radius: var(--aw-radius-sm);
   cursor: pointer;
   user-select: none;
-  transition: background 0.15s;
+  transition: background var(--aw-motion-fast) ease;
+}
+
+.tool-header:hover {
+  background: var(--panel-hover);
+}
+
+.tool-header:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .tool-info {
@@ -929,7 +958,7 @@ function toggleExpand() {
   to { transform: rotate(360deg); }
 }
 
-.status-icon.success { color: var(--aw-success); }
+.status-icon.success { color: var(--panel-muted); }
 .status-icon.error { color: var(--aw-danger); }
 
 .approval-badge,

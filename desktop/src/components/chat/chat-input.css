@@ -3,8 +3,8 @@
   flex-direction: column;
   margin-bottom: 10px;
   background: var(--aw-canvas);
-  border: 1px solid var(--aw-hairline);
-  border-radius: 16px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--aw-radius-lg);
   padding: 0;
   /* 安卓软键盘弹出后可视高度骤减：卡片参与收缩（收缩量由内部可滚动的配置区承担），
      避免把输入框与发送按钮顶出可视区被键盘盖住 */
@@ -14,17 +14,17 @@
 }
 
 .chat-input-card:focus-within {
-  box-shadow: 0 0 0 2px var(--aw-primary-hover);
+  border-color: var(--aw-primary-line);
+  box-shadow: 0 0 0 3px var(--aw-primary-ring);
 }
 
 /* Centered new-session composer: larger editor, no top config bar */
 .chat-input-card.layout-centered {
-  border-radius: 20px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--aw-shadow-composer);
 }
 
 .chat-input-card.layout-centered:focus-within {
-  box-shadow: 0 0 0 3px var(--aw-primary-ring), 0 4px 24px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 0 0 3px var(--aw-primary-ring), var(--aw-shadow-composer);
 }
 
 .chat-input-card.layout-centered .textarea-area {
@@ -61,8 +61,7 @@
 
 @media (max-width: 768px) {
   .chat-input-card.layout-centered {
-    border-radius: 16px;
-    box-shadow: 0 2px 16px rgba(0, 0, 0, 0.05);
+    box-shadow: var(--aw-shadow-composer);
   }
 
   .chat-input-card.layout-centered .textarea-area {
@@ -136,13 +135,13 @@
 }
 
 .textarea-area.is-dragging-file {
-  outline: 2px dashed var(--aw-primary);
-  outline-offset: -8px;
+  background: var(--aw-primary-soft);
+  box-shadow: inset 0 0 0 2px var(--aw-primary-line);
+  border-radius: var(--aw-radius-sm);
 }
 
 .chat-input-card.layout-centered .textarea-area.is-dragging-file {
-  border-radius: 12px;
-  outline-offset: -4px;
+  border-radius: var(--aw-radius-sm);
 }
 
 .textarea-area.new-task-textarea {
@@ -182,7 +181,7 @@
 
 .rich-editor .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   pointer-events: none;
   float: left;
   height: 0;
@@ -192,7 +191,7 @@
 .editor-tag {
   display: inline;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--aw-radius-pill);
   font-weight: 500;
   vertical-align: baseline;
   letter-spacing: var(--aw-tracking);
@@ -200,26 +199,26 @@
 }
 
 .editor-tag-skill {
-  background: var(--aw-tag-skill);
-  color: var(--aw-tag-fg);
+  background: color-mix(in srgb, var(--aw-tag-skill) 12%, transparent);
+  color: var(--aw-tag-skill);
 }
 
 .editor-tag-command {
-  background: var(--aw-tag-command);
-  color: var(--aw-tag-fg);
+  background: color-mix(in srgb, var(--aw-tag-command) 12%, transparent);
+  color: var(--aw-tag-command);
 }
 
 .editor-tag-file {
-  background: var(--aw-tag-file);
-  color: var(--aw-tag-file-ink);
+  background: color-mix(in srgb, var(--aw-tag-file) 12%, transparent);
+  color: var(--aw-tag-file);
 }
 
 .draft-file-loading {
   margin: 0;
   padding: 4px 16px 0;
-  font-size: 12px;
+  font-size: var(--aw-text-fine);
   line-height: 1.4;
-  color: var(--el-text-color-secondary);
+  color: var(--panel-muted);
 }
 
 /* Pending files */
@@ -339,16 +338,21 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--aw-canvas-parchment);
-  color: var(--aw-ink-muted-80);
+  background: var(--panel-bg);
+  color: var(--panel-ink-2);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
   flex-shrink: 0;
 }
 
 .add-btn:hover {
-  opacity: 0.85;
-  transform: scale(1.05);
+  background: var(--panel-hover-strong);
+  color: var(--panel-ink);
+}
+
+.add-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 /* Workspace indicator */
@@ -358,13 +362,19 @@
   gap: 4px;
   min-width: 0;
   font-size: var(--aw-text-fine);
-  color: var(--aw-warning);
+  color: var(--panel-amber);
   cursor: pointer;
-  transition: color 0.15s;
+  border-radius: var(--aw-radius-xs);
+  transition: color var(--aw-motion-fast) ease;
 }
 
 .workspace-indicator.has-workspace {
-  color: var(--aw-ink-muted-80);
+  color: var(--panel-ink-2);
+}
+
+.workspace-indicator:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .workspace-indicator.cloud-mode {

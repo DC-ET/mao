@@ -3,53 +3,55 @@
     <div
       v-if="visible"
       ref="menuRef"
-      class="file-tree-context-menu"
+      class="file-tree-context-menu mao-context-menu"
+      role="menu"
+      aria-label="文件操作"
       :style="{ left: adjustedX + 'px', top: adjustedY + 'px' }"
       @click="hide"
     >
       <template v-if="isMulti">
         <template v-if="!writesLocked">
-          <div class="context-menu-item" @click="$emit('remove')"><el-icon><Delete /></el-icon><span>删除（{{ selectedCount }} 项）</span></div>
-          <div class="context-menu-item" @click="$emit('cut')"><el-icon><Scissor /></el-icon><span>剪切</span></div>
-          <div class="context-menu-item" @click="$emit('copy')"><el-icon><DocumentCopy /></el-icon><span>复制</span></div>
+          <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="$emit('remove')"><el-icon><Delete /></el-icon><span>删除（{{ selectedCount }} 项）</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('cut')"><el-icon><Scissor /></el-icon><span>剪切</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy')"><el-icon><DocumentCopy /></el-icon><span>复制</span></div>
         </template>
         <div class="context-menu-divider"></div>
-        <div class="context-menu-item" @click="$emit('download')"><el-icon><Download /></el-icon><span>下载（{{ selectedCount }} 项）</span></div>
-        <div class="context-menu-item" @click="$emit('copy-absolute')"><el-icon><DocumentCopy /></el-icon><span>复制绝对路径</span></div>
-        <div class="context-menu-item" @click="$emit('copy-relative')"><el-icon><DocumentCopy /></el-icon><span>复制相对路径</span></div>
-        <div class="context-menu-item" @click="$emit('add-to-chat')"><el-icon><ChatDotRound /></el-icon><span>添加到聊天</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('download')"><el-icon><Download /></el-icon><span>下载（{{ selectedCount }} 项）</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy-absolute')"><el-icon><DocumentCopy /></el-icon><span>复制绝对路径</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy-relative')"><el-icon><DocumentCopy /></el-icon><span>复制相对路径</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('add-to-chat')"><el-icon><ChatDotRound /></el-icon><span>添加到聊天</span></div>
       </template>
       <template v-else-if="entry">
-        <div class="context-menu-item" @click="$emit('open')"><el-icon><View /></el-icon><span>打开</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('open')"><el-icon><View /></el-icon><span>打开</span></div>
         <template v-if="!writesLocked && entry.isDirectory">
-          <div class="context-menu-item" @click="$emit('create-file')"><el-icon><DocumentAdd /></el-icon><span>新建文件</span></div>
-          <div class="context-menu-item" @click="$emit('create-dir')"><el-icon><FolderAdd /></el-icon><span>新建文件夹</span></div>
-          <div class="context-menu-item" @click="$emit('upload-here')"><el-icon><Upload /></el-icon><span>上传到此处</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('create-file')"><el-icon><DocumentAdd /></el-icon><span>新建文件</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('create-dir')"><el-icon><FolderAdd /></el-icon><span>新建文件夹</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('upload-here')"><el-icon><Upload /></el-icon><span>上传到此处</span></div>
         </template>
         <template v-if="!writesLocked">
-          <div class="context-menu-item" @click="$emit('rename')"><el-icon><EditPen /></el-icon><span>重命名</span></div>
-          <div class="context-menu-item" @click="$emit('remove')"><el-icon><Delete /></el-icon><span>删除</span></div>
-          <div class="context-menu-item" @click="$emit('cut')"><el-icon><Scissor /></el-icon><span>剪切</span></div>
-          <div class="context-menu-item" @click="$emit('copy')"><el-icon><DocumentCopy /></el-icon><span>复制</span></div>
-          <div v-if="canPaste" class="context-menu-item" @click="$emit('paste')"><el-icon><CopyDocument /></el-icon><span>粘贴</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('rename')"><el-icon><EditPen /></el-icon><span>重命名</span></div>
+          <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="$emit('remove')"><el-icon><Delete /></el-icon><span>删除</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('cut')"><el-icon><Scissor /></el-icon><span>剪切</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy')"><el-icon><DocumentCopy /></el-icon><span>复制</span></div>
+          <div v-if="canPaste" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('paste')"><el-icon><CopyDocument /></el-icon><span>粘贴</span></div>
         </template>
         <div class="context-menu-divider"></div>
-        <div v-if="entry.isDirectory" class="context-menu-item" @click="$emit('download-zip')"><el-icon><Download /></el-icon><span>下载此目录（zip）</span></div>
-        <div v-else class="context-menu-item" @click="$emit('download')"><el-icon><Download /></el-icon><span>下载此文件</span></div>
-        <div class="context-menu-item" @click="$emit('copy-absolute')"><el-icon><DocumentCopy /></el-icon><span>复制绝对路径</span></div>
-        <div class="context-menu-item" @click="$emit('copy-relative')"><el-icon><DocumentCopy /></el-icon><span>复制相对路径</span></div>
-        <div class="context-menu-item" @click="$emit('add-to-chat')"><el-icon><ChatDotRound /></el-icon><span>添加到聊天</span></div>
-        <div class="context-menu-item" @click="$emit('locate')"><el-icon><Position /></el-icon><span>在文件树中显示</span></div>
+        <div v-if="entry.isDirectory" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('download-zip')"><el-icon><Download /></el-icon><span>下载此目录（zip）</span></div>
+        <div v-else class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('download')"><el-icon><Download /></el-icon><span>下载此文件</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy-absolute')"><el-icon><DocumentCopy /></el-icon><span>复制绝对路径</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('copy-relative')"><el-icon><DocumentCopy /></el-icon><span>复制相对路径</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('add-to-chat')"><el-icon><ChatDotRound /></el-icon><span>添加到聊天</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('locate')"><el-icon><Position /></el-icon><span>在文件树中显示</span></div>
       </template>
       <template v-else>
         <template v-if="!writesLocked">
-          <div class="context-menu-item" @click="$emit('create-file')"><el-icon><DocumentAdd /></el-icon><span>新建文件</span></div>
-          <div class="context-menu-item" @click="$emit('create-dir')"><el-icon><FolderAdd /></el-icon><span>新建文件夹</span></div>
-          <div class="context-menu-item" @click="$emit('upload-here')"><el-icon><Upload /></el-icon><span>上传到此处</span></div>
-          <div v-if="canPaste" class="context-menu-item" @click="$emit('paste')"><el-icon><CopyDocument /></el-icon><span>粘贴</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('create-file')"><el-icon><DocumentAdd /></el-icon><span>新建文件</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('create-dir')"><el-icon><FolderAdd /></el-icon><span>新建文件夹</span></div>
+          <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('upload-here')"><el-icon><Upload /></el-icon><span>上传到此处</span></div>
+          <div v-if="canPaste" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('paste')"><el-icon><CopyDocument /></el-icon><span>粘贴</span></div>
         </template>
         <div class="context-menu-divider"></div>
-        <div class="context-menu-item" @click="$emit('select-all')"><el-icon><Finished /></el-icon><span>全选</span></div>
+        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('select-all')"><el-icon><Finished /></el-icon><span>全选</span></div>
       </template>
     </div>
   </Teleport>
@@ -135,6 +137,16 @@ function onGlobalClick(e: MouseEvent) {
   hide()
 }
 
-onMounted(() => document.addEventListener('click', onGlobalClick, true))
-onUnmounted(() => document.removeEventListener('click', onGlobalClick, true))
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.visible) hide()
+}
+
+onMounted(() => {
+  document.addEventListener('click', onGlobalClick, true)
+  document.addEventListener('keydown', onGlobalKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', onGlobalClick, true)
+  document.removeEventListener('keydown', onGlobalKeydown)
+})
 </script>

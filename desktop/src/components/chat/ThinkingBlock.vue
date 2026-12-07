@@ -1,9 +1,17 @@
 <template>
   <div class="thinking-block">
-    <div class="thinking-header" @click="toggleExpand">
+    <div
+      class="thinking-header"
+      role="button"
+      tabindex="0"
+      :aria-expanded="isExpanded"
+      :aria-label="streaming ? '思考中' : '思考完成'"
+      @click="toggleExpand"
+      @keydown="onHeaderKeydown"
+    >
       <div class="thinking-info">
         <span v-if="streaming" class="thinking-spinner"></span>
-        <el-icon v-else class="thinking-icon" :size="14"><ChatDotRound /></el-icon>
+        <el-icon v-else class="thinking-icon" :size="14"><Opportunity /></el-icon>
         <span class="thinking-label">{{ streaming ? '思考中...' : '思考完成' }}</span>
         <div
           v-if="streaming && !isExpanded && thinking"
@@ -26,7 +34,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-import { ChatDotRound, ArrowDown } from '@element-plus/icons-vue'
+import { Opportunity, ArrowDown } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   thinking: string
@@ -81,6 +89,13 @@ function toggleExpand() {
   isExpanded.value = !isExpanded.value
 }
 
+/** 折叠头键盘可达：Enter / Space 等价点击。 */
+function onHeaderKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  toggleExpand()
+}
+
 // Auto-scroll during streaming when expanded
 watch(() => props.thinking, async () => {
   if (props.streaming && isExpanded.value && bodyRef.value) {
@@ -109,7 +124,12 @@ watch(() => props.thinking, async () => {
 }
 
 .thinking-header:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
+}
+
+.thinking-header:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .thinking-info {
@@ -121,7 +141,7 @@ watch(() => props.thinking, async () => {
 }
 
 .thinking-icon {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   flex-shrink: 0;
 }
 
@@ -162,8 +182,7 @@ watch(() => props.thinking, async () => {
   display: inline-block;
   font-size: var(--aw-text-fine);
   line-height: 1.6;
-  color: var(--aw-ink-muted-48);
-  opacity: 0.65;
+  color: var(--panel-muted);
   letter-spacing: var(--aw-tracking);
   vertical-align: middle;
 }
@@ -187,10 +206,11 @@ watch(() => props.thinking, async () => {
 
 .thinking-content {
   margin: 0;
-  padding: 0px 5px;
-  font-size: 12px;
+  padding: 2px 5px 2px 10px;
+  border-left: 2px solid var(--panel-line);
+  font-size: var(--aw-text-fine);
   line-height: 1.6;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   border-radius: var(--aw-radius-sm);
   white-space: pre-wrap;
   word-break: break-word;

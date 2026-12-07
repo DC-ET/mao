@@ -1,12 +1,20 @@
 <template>
   <el-popover ref="popoverRef" trigger="click" :width="280" placement="top-end" @before-enter="loadModels">
     <template #reference>
-      <span class="model-name clickable" :class="{ compact }" :title="displayName || '选择模型'">
+      <!-- 触发器此前是 <span @click>：不可聚焦、无 button 语义，键盘完全够不到 -->
+      <button
+        type="button"
+        class="model-name clickable"
+        :class="{ compact }"
+        :title="displayName || '选择模型'"
+        :aria-label="`选择模型，当前：${displayName || label}`"
+        aria-haspopup="listbox"
+      >
         {{ label }}
-      </span>
+      </button>
     </template>
-    <div class="model-selector">
-      <div v-if="loadingModels" class="model-loading">加载中...</div>
+    <div class="model-selector" role="listbox" aria-label="可用模型">
+      <div v-if="loadingModels" class="model-loading" role="status">加载中...</div>
       <template v-else>
         <!-- 当前模型不在可见列表（历史会话沿用隐藏模型，或 Agent 默认模型是隐藏模型）：
              只读展示，避免用户看到「下拉里没有自己正在用的模型」。技术方案 2026-11-24 §8.1。 -->
@@ -21,14 +29,19 @@
           :key="m.id"
           class="model-option"
           :class="{ active: m.id === modelId }"
+          role="option"
+          :aria-selected="m.id === modelId"
+          tabindex="0"
           @click.stop="handleSelect(m.id)"
+          @keydown.enter.prevent.stop="handleSelect(m.id)"
+          @keydown.space.prevent.stop="handleSelect(m.id)"
         >
           <div class="model-option-info">
             <span class="model-option-name">{{ m.name }}</span>
           </div>
           <el-tag v-if="m.supportsVision" size="small" type="success">视觉</el-tag>
         </div>
-        <div v-if="models.length === 0" class="model-empty">暂无可用模型</div>
+        <div v-if="models.length === 0" class="model-empty" role="status">暂无可用模型</div>
       </template>
     </div>
   </el-popover>
@@ -108,10 +121,13 @@ function handleSelect(id: number) {
 
 <style scoped>
 .model-name {
+  font-family: inherit;
   font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-80);
+  color: var(--panel-ink-2);
   font-weight: 500;
   user-select: none;
+  border: none;
+  background: transparent;
 }
 
 .model-name.clickable {
@@ -122,7 +138,12 @@ function handleSelect(id: number) {
 }
 
 .model-name.clickable:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
+}
+
+.model-name.clickable:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .model-name.compact {
@@ -141,7 +162,7 @@ function handleSelect(id: number) {
 .model-empty {
   text-align: center;
   padding: 12px;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   font-size: var(--aw-text-fine);
 }
 
@@ -156,11 +177,18 @@ function handleSelect(id: number) {
 }
 
 .model-option:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
 }
 
+.model-option:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
+}
+
+/* 选中态与左侧任务栏同口径：淡主色底 + 主色文字（此前只换底色，且与 hover 同族） */
 .model-option.active {
-  background: var(--aw-primary-hover);
+  background: var(--panel-selected);
+  color: var(--aw-primary);
 }
 
 .model-option.current.readonly {

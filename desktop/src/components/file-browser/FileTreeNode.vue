@@ -3,10 +3,15 @@
     <div
       class="node-row"
       :class="{ 'is-directory': node.isDirectory, 'is-symlink': node.isSymlink, 'is-expanded': node.expanded, 'is-selected': selected, 'is-drop': dropActive }"
-      :style="{ paddingLeft: depth * 14 + 8 + 'px' }"
+      :style="{ paddingLeft: depth * ROW_INDENT + ROW_PADDING + 'px' }"
       :title="node.path || node.name"
+      role="treeitem"
+      :aria-expanded="node.isDirectory ? node.expanded : undefined"
+      :aria-selected="selected"
+      tabindex="0"
       :draggable="canDrag"
       @click="handleClick"
+      @keydown="onRowKeydown"
       @contextmenu.prevent.stop="$emit('node-contextmenu', { node, x: $event.clientX, y: $event.clientY })"
       @dragstart="onDragStart"
       @dragover="onDragOver"
@@ -49,7 +54,7 @@
     <div
       v-if="creating"
       class="node-row"
-      :style="{ paddingLeft: (depth + 1) * 14 + 8 + 'px' }"
+      :style="{ paddingLeft: (depth + 1) * ROW_INDENT + ROW_PADDING + 'px' }"
     >
       <input
         ref="createInput"
@@ -169,12 +174,11 @@ function cancel() {
   finishEdit(null)
 }
 
-function handleClick(event: MouseEvent) {
-  if (renaming.value) return
-  if ((event.metaKey || event.ctrlKey) && props.canWrite && !props.node.isSymlink) {
-    emit('toggle-select', props.node.path)
-    return
-  }
+/** 每层缩进与左侧留白：与 Git 变更树共用同一组常量（此前两棵树各写一套）。 */
+const ROW_INDENT = 12
+const ROW_PADDING = 8
+
+function activate() {
   if (props.node.isSymlink && !props.node.isDirectory) return
   // 列举失败的占位错误节点：点行不当作文件打开（它的 path 其实是目录），只走重试按钮
   if (props.node.error) return
@@ -183,6 +187,24 @@ function handleClick(event: MouseEvent) {
   } else {
     emit('open-file', { path: props.node.path, title: props.node.name })
   }
+}
+
+function handleClick(event: MouseEvent) {
+  if (renaming.value) return
+  if ((event.metaKey || event.ctrlKey) && props.canWrite && !props.node.isSymlink) {
+    emit('toggle-select', props.node.path)
+    return
+  }
+  activate()
+}
+
+/** 行键盘可达：Enter / Space 等价单击（行内输入框 / 按钮自带语义，不在此重复处理）。 */
+function onRowKeydown(e: KeyboardEvent) {
+  if (e.target instanceof HTMLElement && e.target.closest('input, button')) return
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  if (renaming.value) return
+  activate()
 }
 
 function onDragStart(event: DragEvent) {
@@ -224,22 +246,29 @@ function onDrop(event: DragEvent) {
   padding: 3px 10px 3px 0;
   cursor: pointer;
   user-select: none;
-  border-radius: var(--aw-radius-xs);
-  transition: background 0.1s;
-  min-height: 26px;
+  border-radius: var(--panel-row-radius);
+  transition: background var(--aw-motion-fast) ease;
+  min-height: var(--panel-row-height);
   white-space: nowrap;
 }
 
 .node-row:hover {
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-hover);
 }
 
+.node-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
+}
+
+/* 选中态与左栏同口径：淡主色底（此前与 Git 树的 hover 同色，切页签像「选中态消失」） */
 .node-row.is-selected {
-  background: var(--aw-primary-hover, rgba(0, 102, 204, 0.12));
+  background: var(--panel-selected);
 }
 
 .node-row.is-drop {
-  outline: 1px dashed var(--aw-primary);
+  background: var(--aw-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--aw-primary-line);
 }
 
 .node-name-input {
@@ -259,8 +288,8 @@ function onDrop(event: DragEvent) {
 }
 
 .node-expand-icon {
-  font-size: 12px;
-  color: var(--aw-ink-muted-48);
+  font-size: 14px;
+  color: var(--panel-muted);
   flex-shrink: 0;
   width: 14px;
   text-align: center;
@@ -273,7 +302,7 @@ function onDrop(event: DragEvent) {
 
 .node-icon {
   font-size: 14px;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   flex-shrink: 0;
 }
 
@@ -283,28 +312,31 @@ function onDrop(event: DragEvent) {
 
 .node-name {
   font-size: var(--aw-text-caption);
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .node-name.large-file {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .large-badge {
-  font-size: 10px;
-  color: var(--aw-status-waiting);
-  background: var(--aw-status-waiting-bg);
-  padding: 1px 5px;
-  border-radius: var(--aw-radius-xs);
+  font-size: var(--aw-text-micro);
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-pill);
   flex-shrink: 0;
 }
 
 .node-error {
   padding: 4px 8px 4px 38px;
   font-size: var(--aw-text-fine);
-  color: var(--aw-danger);
+  color: var(--panel-red);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -325,10 +357,5 @@ function onDrop(event: DragEvent) {
 
 .retry-btn:hover {
   background: var(--aw-primary-hover);
-}
-
-/* Dark mode */
-[data-theme="dark"] .node-row:hover {
-  background: rgba(255, 255, 255, 0.06);
 }
 </style>
