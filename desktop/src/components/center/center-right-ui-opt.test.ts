@@ -48,7 +48,7 @@ describe('底座：面板语义层与标尺 token', () => {
     for (const name of [
       '--aw-shadow-card', '--aw-shadow-menu', '--aw-shadow-scroll', '--aw-shadow-composer',
       '--aw-z-sticky', '--aw-z-popover', '--aw-z-menu', '--aw-z-overlay', '--aw-z-toast',
-      '--aw-motion-fast', '--aw-motion-pop', '--aw-motion-panel', '--aw-measure', '--aw-leading-body',
+      '--aw-motion-fast', '--aw-motion-pop', '--aw-motion-panel', '--aw-measure',
       '--panel-row-height', '--panel-row-radius', '--panel-row-indent',
     ]) {
       expect(styleCss, `缺少 ${name}`).toContain(`${name}:`)
@@ -108,11 +108,16 @@ describe('中间主模块', () => {
     expect(ruleBlock(messageBubble, '.dislike-btn.disliked {')).not.toContain('width: auto')
   })
 
-  it('正文有阅读行宽上限、行高走令牌、时间戳用精简格式', () => {
+  it('正文保留阅读行宽上限；行高维持 2（1.7 会让密集 markdown 挤成一坨）', () => {
     expect(ruleBlock(messageBubble, '.assistant-text {')).toContain('max-width: var(--aw-measure)')
-    expect(messageBubble).not.toContain('line-height: 2;')
+    expect(messageBubble).toContain('line-height: 2;')
+    expect(messageBubble).not.toContain('var(--aw-leading-body)')
     expect(messageBubble).toContain('formatMessageTime(message.createdAt)')
     expect(ruleBlock(messageBubble, '.message-time {')).toContain('font-variant-numeric: tabular-nums')
+  })
+
+  it('用户消息时间戳贴右（与右对齐的气泡同侧）', () => {
+    expect(ruleBlock(messageBubble, '.message-bubble.user .message-time-top {')).toContain('text-align: right')
   })
 
   it('消息区时间戳口径统一：气泡与轮次时间都用精简格式，完整时间留在 title', () => {
@@ -128,11 +133,14 @@ describe('中间主模块', () => {
     expect(ruleBlock(toolCallCard, '.tool-call-card.status-running {')).toContain('box-shadow: inset 2px 0 0')
     expect(ruleBlock(toolCallCard, '.tool-call-card.status-error {')).toContain('box-shadow: inset 2px 0 0')
     expect(toolCallCard).not.toContain('transition: border-color')
-    // 成功态弱化为灰勾，异常才用语义色
-    expect(ruleBlock(toolCallCard, '.status-icon.success {')).toContain('--panel-muted')
+    // 成功态保持绿勾（灰勾在长会话里像「未完成」，已回退）
+    expect(ruleBlock(toolCallCard, '.status-icon.success {')).toContain('--aw-success')
   })
 
   it('工具卡头 / 工具组头 / 思考块头键盘可达', () => {
+    // 思考块图标保持 ChatDotRound（Opportunity 灯泡观感不佳，已回退）
+    expect(thinkingBlock).toContain('<ChatDotRound />')
+    expect(thinkingBlock).not.toContain('Opportunity')
     for (const [name, src] of [['tool-header', toolCallCard], ['thinking-header', thinkingBlock]] as const) {
       expect(src, name).toContain('role="button"')
       expect(src, name).toContain(':aria-expanded="isExpanded"')
@@ -146,6 +154,11 @@ describe('中间主模块', () => {
     expect(chatPanel).toContain('class="scroll-bottom-btn"')
     expect(chatPanel).toContain('aria-label="回到最新"')
     expect(chatPanel).toContain('@click="resumeFollow"')
+    // 按钮水平居中（此前贴右下角，与右对齐的用户气泡抢位置）
+    const btn = ruleBlock(chatPanel, '.scroll-bottom-btn {')
+    expect(btn).toContain('left: 50%')
+    expect(btn).toContain('transform: translateX(-50%)')
+    expect(btn).not.toContain('right: 20px')
     expect(chatPanel).toContain('userScrolledUp, scrollToBottom, resumeFollow')
   })
 

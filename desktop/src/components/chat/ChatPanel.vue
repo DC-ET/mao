@@ -1074,7 +1074,8 @@ async function handleNewTaskAgentChange(id: string | null) {
 
 .scroll-bottom-btn {
   position: absolute;
-  right: 20px;
+  left: 50%;
+  transform: translateX(-50%);
   bottom: 12px;
   z-index: var(--aw-z-sticky);
   width: 28px;

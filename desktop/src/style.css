@@ -202,7 +202,6 @@
 
   /* 排版：正文阅读行宽上限（代码块 / 表格 / 图片可突破），正文行高统一 */
   --aw-measure: 780px;
-  --aw-leading-body: 1.7;
 
   /* 行度量：文件树 / Git 树 / 右侧列表行共用 */
   --panel-row-height: 26px;

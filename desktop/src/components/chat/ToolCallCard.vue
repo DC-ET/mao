@@ -958,7 +958,7 @@ function onHeaderKeydown(e: KeyboardEvent) {
   to { transform: rotate(360deg); }
 }
 
-.status-icon.success { color: var(--panel-muted); }
+.status-icon.success { color: var(--aw-success); }
 .status-icon.error { color: var(--aw-danger); }
 
 .approval-badge,

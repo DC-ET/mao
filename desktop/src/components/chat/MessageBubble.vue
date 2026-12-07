@@ -993,6 +993,11 @@ async function copyMessage() {
   margin-bottom: 4px;
 }
 
+/* 用户气泡右对齐，时间戳跟着贴右（与气泡同侧），不再悬在气泡左上方 */
+.message-bubble.user .message-time-top {
+  text-align: right;
+}
+
 .message-time {
   font-size: var(--aw-text-fine);
   color: var(--panel-muted);
@@ -1002,7 +1007,7 @@ async function copyMessage() {
 
 .message-text {
   border-radius: var(--aw-radius-lg);
-  line-height: var(--aw-leading-body);
+  line-height: 2;
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
   font-size: var(--aw-text-caption);
@@ -1085,7 +1090,7 @@ async function copyMessage() {
   color: var(--aw-body);
   max-width: var(--aw-measure);
   font-size: var(--aw-text-caption);
-  line-height: var(--aw-leading-body);
+  line-height: 2;
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
 }
@@ -1098,7 +1103,7 @@ async function copyMessage() {
 .markdown-body :deep(p) {
   margin: 0;
   font-size: var(--aw-text-caption);
-  line-height: var(--aw-leading-body);
+  line-height: 2;
   letter-spacing: var(--aw-tracking);
 }
 
@@ -1248,7 +1253,7 @@ async function copyMessage() {
 
 .markdown-body :deep(li) {
   font-size: var(--aw-text-caption);
-  line-height: var(--aw-leading-body);
+  line-height: 2;
   letter-spacing: var(--aw-tracking);
 }
 

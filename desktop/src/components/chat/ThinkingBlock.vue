@@ -11,7 +11,7 @@
     >
       <div class="thinking-info">
         <span v-if="streaming" class="thinking-spinner"></span>
-        <el-icon v-else class="thinking-icon" :size="14"><Opportunity /></el-icon>
+        <el-icon v-else class="thinking-icon" :size="14"><ChatDotRound /></el-icon>
         <span class="thinking-label">{{ streaming ? '思考中...' : '思考完成' }}</span>
         <div
           v-if="streaming && !isExpanded && thinking"
@@ -34,7 +34,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-import { Opportunity, ArrowDown } from '@element-plus/icons-vue'
+import { ChatDotRound, ArrowDown } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   thinking: string
