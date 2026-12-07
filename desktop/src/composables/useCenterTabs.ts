@@ -115,6 +115,41 @@ export function openWorkspaceOverviewTabFor(sessionKey?: string) {
 }
 
 /**
+ * 打开浏览器直播 Tab（模块级，供 App.vue 等脱离 TaskView 上下文的入口使用）。
+ *
+ * 为什么不复用组件内 openBrowserLiveTab：它走 getSessionState() 读 currentSessionId，
+ * 而 currentSessionId 由 useCenterTabs 的 watch(activeSessionId) 异步同步。画中画放大
+ * 的入口在 router.push 之后立刻建 Tab，此刻 activeSessionId 还是旧会话——Tab 会写进
+ * 旧会话并写脏它的激活态记录，目标会话里则没有 Tab（用户看到「会话切走了、Tab 没开」）。
+ * 这里显式按 sessionId 落表，并从模块级 Map 直接取状态，不依赖任何组件实例。
+ */
+export function openBrowserLiveTabFor(sessionId: string, liveSessionId?: number | null) {
+  const sid = String(sessionId || '')
+  if (!sid) return
+  let state = sessionTabsMap.value.get(sid)
+  if (!state) {
+    state = { tabs: [], activeTabId: 'chat' }
+    sessionTabsMap.value.set(sid, state)
+  }
+  // 同会话重复打开清「用户曾关闭」无意义（直播 Tab 不参与该记账），直接激活/新建
+  const existing = state.tabs.find(t => t.type === 'browser_live' && t.id === 'browser-live')
+  if (existing) {
+    existing.title = '浏览器'
+    if (liveSessionId != null) existing.browserLiveSessionId = liveSessionId
+    state.activeTabId = existing.id
+  } else {
+    state.tabs.push({
+      id: 'browser-live',
+      type: 'browser_live',
+      title: '浏览器',
+      ...(liveSessionId != null ? { browserLiveSessionId: liveSessionId } : {}),
+    })
+    state.activeTabId = 'browser-live'
+  }
+  notifyTabsChanged(sid)
+}
+
+/**
  * 作废新建态（占位键）的 Tab 状态。
  * 占位条目写在模块级单例里、没有会话 id 可依，只增不删会在「新建态 → 会话 → 新建态」
  * 之间原样复用：重进新建态时复活上次新建态的文件页签并保持激活，中央区停在陈旧
@@ -485,18 +520,26 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
 
   /**
    * 打开浏览器直播 Tab（方案 2026-11-20 v2 D10，单例 id 'browser-live'，每会话一个）。
-   * 入口：画中画窗口双击放大（App 层 CustomEvent 转发到这里）。已存在则直接激活。
+   * 入口：输入框上方 chip（显式传本会话 id）、画中画窗口双击放大（跟随最近活跃直播）。
+   * `liveSessionId` 显式给出时写进 Tab 并由 CenterTabContainer 传给视图 —— 不传则视图
+   * 跟随 store.activeSessionId（「最近活跃直播」，画中画放大沿用）。
    */
-  function openBrowserLiveTab() {
+  function openBrowserLiveTab(liveSessionId?: number | null) {
     const state = getSessionState()
     const existing = state.tabs.find(t => t.type === 'browser_live' && t.id === 'browser-live')
     if (existing) {
       existing.title = '浏览器'
+      if (liveSessionId != null) existing.browserLiveSessionId = liveSessionId
       state.activeTabId = existing.id
       notifyTabsChanged()
       return
     }
-    state.tabs.push({ id: 'browser-live', type: 'browser_live', title: '浏览器' })
+    state.tabs.push({
+      id: 'browser-live',
+      type: 'browser_live',
+      title: '浏览器',
+      ...(liveSessionId != null ? { browserLiveSessionId: liveSessionId } : {}),
+    })
     state.activeTabId = 'browser-live'
     notifyTabsChanged()
   }

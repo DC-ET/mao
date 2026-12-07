@@ -111,6 +111,7 @@ import { FeedbackRepository } from './feedback/feedback.repository.js';
 import { FeedbackDbLookup, FeedbackService } from './feedback/feedback.service.js';
 import { AgentReportRepository } from './agent-report/agent-report.repository.js';
 import { AgentReportService } from './agent-report/agent-report.service.js';
+import { ReleaseService } from './release/release.service.js';
 import { McpSyncService } from './harness/mcp/local/mcp-sync-service.js';
 import { HttpApiExecutor } from './harness/tool/impl/http-api-executor.js';
 import { DangerAssessor } from './harness/tool/danger-assessor.js';
@@ -299,6 +300,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   await app.register(multipart, { limits: { fileSize: multipartLimitMb * 1024 * 1024, files: 500 } });
   const uploadDir = resolve(expandHome(cfg.app.file.uploadDir));
   mkdirSync(uploadDir, { recursive: true });
+  // 客户端发布暂存区（管理后台 / mao-cli 两阶段上传）：与 uploadDir 平级，
+  // 绝不挂进 /uploads/ 静态树（jwt-hook 对整树免鉴权），半成品不可被公开下载。
+  const releaseStagingDir = resolve(join(dirname(uploadDir), 'releases-staging'));
+  const releaseService = new ReleaseService(join(uploadDir, 'releases'), releaseStagingDir);
   // 发送附件快照根（技术方案 2026-11-24-send-file-snapshot D2）：与 uploadDir 平级，
   // 不挂进 Nginx、不进容器挂载清单。resolveSendDir 对「落在 uploadDir 之内」启动即拒——
   // 那种配置会让本该鉴权下载的快照变成 /uploads/ 免鉴权公开 + 容器可改写。
@@ -1273,6 +1278,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     uploadTicketService,
     sendFileService,
     sendDownloadTickets,
+    releaseService,
     skillBundleService, userSkillService, skillDocService,
     scheduledService,
     openRunService, apiTokenService, webhookTriggerService, outboundSubscriptionService,

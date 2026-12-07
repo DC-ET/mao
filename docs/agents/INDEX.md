@@ -1,3 +1,4 @@
 | 文档 | 主题 / 关键词 |
 |---|---|
 | [feishu-event-ordering.md](feishu-event-ordering.md) | 飞书事件乱序；合并转发迟到；话题根补拉；迟到去重；事件延迟日志；feishu_merge_forward |
+| [desktop-center-tab-cross-session-race.md](desktop-center-tab-cross-session-race.md) | 中心 Tab；浏览器直播 chip；跨会话开页签；router.push 后 activeSessionId 未就绪；openBrowserLiveTabFor；useCenterTabs getSessionState；PiP 放大；chip 全局 hasAnyLive |

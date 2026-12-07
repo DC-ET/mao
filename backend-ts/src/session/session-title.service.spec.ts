@@ -62,10 +62,14 @@ describe('cleanModelTitle', () => {
     expect(cleanModelTitle(long)).toBe(long);
   });
 
-  it('reads a two-character keyword from the second line', () => {
+  it('reads a keyword from the second line (2 or 4 characters)', () => {
     expect(parseTitleResponse('排查登录超时\n登录')).toEqual({ title: '排查登录超时', titleMark: '登录' });
     expect(parseTitleResponse('Fix login\n关键词：LG')).toEqual({ title: 'Fix login', titleMark: 'LG' });
+    // 纯文本兼容路径只认 2 个字：第二行没有结构锚点，4 字说明句会被误当关键词
+    expect(parseTitleResponse('排查本地目录\n本地 目录')).toEqual({ title: '排查本地目录', titleMark: null });
     expect(parseTitleResponse('排查登录超时\n这是解释')).toEqual({ title: '排查登录超时', titleMark: null });
+    // 3 个字既不是一行也不是两行：判不合格，交给客户端取标题前两字
+    expect(parseTitleResponse('排查登录超时\n登录超')).toEqual({ title: '排查登录超时', titleMark: null });
   });
 
   it('parses the JSON object form the prompt now asks for', () => {
@@ -76,8 +80,14 @@ describe('cleanModelTitle', () => {
     // 字段名变体与不合格关键词：关键词留空，交给客户端按标题前两字兜底
     expect(parseTitleResponse('{"title":"获取WorkBuddy邀请链接","keyword":"邀请"}'))
       .toEqual({ title: '获取WorkBuddy邀请链接', titleMark: '邀请' });
-    expect(parseTitleResponse('{"title":"Mac logo设置头像","mark":"图片设置"}'))
+    // 4 个字按两行显示：合法
+    expect(parseTitleResponse('{"title":"排查本地目录不显示","mark":"本地目录"}'))
+      .toEqual({ title: '排查本地目录不显示', titleMark: '本地目录' });
+    // 3 个字 / 5 个字不合格：关键词留空，交给客户端按标题前两字兜底
+    expect(parseTitleResponse('{"title":"Mac logo设置头像","mark":"图片设"}'))
       .toEqual({ title: 'Mac logo设置头像', titleMark: null });
+    expect(parseTitleResponse('{"title":"排查头像问题","mark":"头像排查啊"}'))
+      .toEqual({ title: '排查头像问题', titleMark: null });
     expect(parseTitleResponse('{"title":"排查头像问题","mark":""}'))
       .toEqual({ title: '排查头像问题', titleMark: null });
     // JSON 缺 title 时退回纯文本首行
@@ -114,6 +124,19 @@ describe('SessionTitleService', () => {
     }));
   });
 
+  it('stores a four-character keyword together with the title', async () => {
+    // 2 个字概括不精准时允许 4 个字，客户端按两行显示
+    const ctx = makeService();
+    ctx.llm.chat.mockResolvedValueOnce({ choices: [{ message: { content: '{"title":"排查本地目录不显示","mark":"本地目录"}' } }] });
+    await ctx.service.generateAndApply(11, 21, '排查本地目录不显示');
+    expect(ctx.sessionRepo.updateTitleIfPlaceholder).toHaveBeenCalledWith(
+      11, 'NORMAL', '未命名会话', '排查本地目录不显示', expect.any(String), '本地目录',
+    );
+    expect(ctx.registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+      data: expect.objectContaining({ title: '排查本地目录不显示', titleMark: '本地目录' }),
+    }));
+  });
+
   it('stores the two-character keyword together with the title', async () => {
     const ctx = makeService();
     ctx.llm.chat.mockResolvedValueOnce({ choices: [{ message: { content: '{"title":"排查登录超时","mark":"登录"}' } }] });
@@ -126,10 +149,10 @@ describe('SessionTitleService', () => {
     }));
   });
 
-  it('keeps the avatar mark empty when the model ignores the two-character rule', async () => {
-    // 关键词不合格时不硬塞 3~4 字词：磁贴退回客户端「标题前两字」
+  it('keeps the avatar mark empty when the model ignores the 2-or-4-character rule', async () => {
+    // 关键词不合格时不硬塞 3/5 字词：磁贴退回客户端「标题前两字」
     const ctx = makeService();
-    ctx.llm.chat.mockResolvedValueOnce({ choices: [{ message: { content: '{"title":"Mac logo设置头像","mark":"图片设置"}' } }] });
+    ctx.llm.chat.mockResolvedValueOnce({ choices: [{ message: { content: '{"title":"Mac logo设置头像","mark":"图片设"}' } }] });
     await ctx.service.generateAndApply(11, 21, '帮我设置 Mac 头像');
     expect(ctx.sessionRepo.updateTitleIfPlaceholder).toHaveBeenCalledWith(
       11, 'NORMAL', '未命名会话', 'Mac logo设置头像', expect.any(String),

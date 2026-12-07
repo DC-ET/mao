@@ -593,7 +593,8 @@ export function createSessionListModule(ctx: {
       if (data) {
         const local = sessionEntities.value.get(String(id))
         const normalized = normalizeSession({ ...data, unread: local?.unread ?? data.unread })
-        updateSession(id, normalized)
+        // 已在列表中的会话不采用详情里的活跃时间，避免点开 / 重拉把这一行插到同档最前。
+        updateSession(id, snapshotKeepingListOrder(local, normalized))
         applyRuntimeStatus(normalized)
         rememberPersistedContext(normalized)
       }
@@ -831,6 +832,21 @@ export function createSessionListModule(ctx: {
   }
 
   /**
+   * 详情响应里的活跃时间不写回已在列表中的会话。
+   * 侧栏按 treeLastActivityAt（缺省 updatedAt / createdAt）排序；点开只拉这一条详情，
+   * 写回最新心跳时间会让它插到同档最前。列表顺序留到手动刷新，或执行态变化时再变。
+   * 列表里还没有的会话（深链）仍采用详情时间，否则新行没有排序键。
+   */
+  function snapshotKeepingListOrder(current: Session | undefined, snapshot: Partial<Session>): Partial<Session> {
+    if (!current) return snapshot
+    const patch: Partial<Session> = { ...snapshot }
+    delete patch.treeLastActivityAt
+    if (current.updatedAt) delete patch.updatedAt
+    if (current.createdAt) delete patch.createdAt
+    return patch
+  }
+
+  /**
    * 合并请求期间可能已被 WS 更新的会话快照，避免迟到的 REST 响应覆盖实时 phase。
    * @returns 合并后实体上的最终 phase（实时 phase 优先）。调用方若有自己的 phase 镜像
    *          （如 TaskView.currentPhase 驱动的「执行中」徽标）必须采用该返回值，
@@ -839,15 +855,16 @@ export function createSessionListModule(ctx: {
   function updateSessionFromSnapshot(id: string, snapshot: Partial<Session>, phaseAtRequest?: TaskPhase): TaskPhase | undefined {
     const sid = String(id)
     const current = sessionEntities.value.get(sid)
+    const patch = snapshotKeepingListOrder(current, snapshot)
     const livePhase = getCtxSessionPhases().value.get(sid)
     const phaseChangedWhileFetching = phaseAtRequest !== undefined
       && current?.phase !== undefined
       && current.phase !== phaseAtRequest
     if (livePhase || phaseChangedWhileFetching) {
       const phase = livePhase ?? current!.phase
-      updateSession(id, { ...snapshot, phase, running: ACTIVE_PHASES.has(phase) })
+      updateSession(id, { ...patch, phase, running: ACTIVE_PHASES.has(phase) })
     } else {
-      updateSession(id, snapshot)
+      updateSession(id, patch)
     }
     return sessionEntities.value.get(sid)?.phase
   }

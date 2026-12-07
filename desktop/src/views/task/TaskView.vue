@@ -414,6 +414,13 @@ provide('quoteFileRangeToChat', quoteFileRangeToChat)
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
 const { tabs, activeTab, activeTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
 
+// 浏览器直播 Tab 的本会话入口：ChatPanel / SideChatPanel 的 chip 直接调这里，
+// 不再绕 hub 的 activeSessionId + router.push（用户点了 A 会话却看到 B 会话画面，
+// 且 Tab 被写进旧会话）。Tab 归属当前会话（中心 Tab 区），画面绑 liveSessionId。
+provide('openBrowserLive', (liveSessionId: number) => {
+  openBrowserLiveTab(liveSessionId)
+})
+
 provide('openDeliveryFile', (delivery: SendDelivery) => {
   // 活引用（2026-11-20 §5.2）：先 resolve 成 workspace-download URL（含渲染期 token），
   // 再交给 useCenterTabs / createDeliveryFileProvider——中心 Tab 全链路无需感知 ref。
@@ -821,13 +828,10 @@ function handleSideSessionCreated(e: Event) {
 onMounted(() => {
   window.addEventListener('side_session_created', handleSideSessionCreated)
   window.addEventListener('subagent_session_created', handleSubagentSessionCreated)
-  // 浏览器直播 Tab（方案 2026-11-20 v2 D10）：画中画双击放大（App 层转发）→ 打开 Tab
-  window.addEventListener('browser-live-expand', handleBrowserLiveExpand)
 })
 
-function handleBrowserLiveExpand() {
-  openBrowserLiveTab()
-}
+// 画中画双击放大（2026-12-07）：改由 App.vue 直接走模块级 openBrowserLiveTabFor，
+// 不再经 CustomEvent 中转——监听挂在 TaskView 上、随路由共存亡，路由切换途中派发会丢。
 
 function handleSubagentSessionCreated(e: Event) {
   const detail = (e as CustomEvent).detail
@@ -1841,7 +1845,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
-  window.removeEventListener('browser-live-expand', handleBrowserLiveExpand)
   document.removeEventListener('keydown', handleTabCycleKeydown)
   window.removeEventListener('side_session_created', handleSideSessionCreated)
   window.removeEventListener('subagent_session_created', handleSubagentSessionCreated)

@@ -451,6 +451,23 @@
   letter-spacing: -0.04em;
 }
 
+/* 4 字关键词：两行、每行 2 字，整体在磁贴里居中。字号比单行 13px 收一档，
+   行距给足，两行看起来是一个整体；右下角智能体徽章会压到第二行末字一角，可接受 */
+.task-index-panel .avatar-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.16;
+  font-size: 11px;
+  letter-spacing: -0.02em;
+  transform: translateY(-1px);
+}
+
+.task-index-panel .avatar-lines > span {
+  display: block;
+}
+
 .task-index-panel .avatar-agent {
   position: absolute;
   right: -4px;

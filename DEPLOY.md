@@ -8,6 +8,7 @@
 | 已有双域名环境合并为单域名 | [docs/guides/single-domain-nginx-migration.md](docs/guides/single-domain-nginx-migration.md) |
 | 环境变量与数据目录 | [skills/mao-cli/reference/config.md](skills/mao-cli/reference/config.md) |
 | Electron / 安卓可选部署 | [skills/mao-cli/reference/electron.md](skills/mao-cli/reference/electron.md)、[skills/mao-cli/reference/android.md](skills/mao-cli/reference/android.md) |
+| 客户端发布（管理后台上传 / `mao release`，替代手工 SCP） | [skills/mao-cli/reference/release.md](skills/mao-cli/reference/release.md)；需 `release:write` 权限（V225 迁移，默认仅管理员）；暂存目录与 `FILE_UPLOAD_DIR` 平级且不进公开 `/uploads/`，commit 按 sha512 校验清单并保证清单最后落位；Nginx 配置不变 |
 | 部署排障 | [skills/mao-cli/reference/troubleshooting.md](skills/mao-cli/reference/troubleshooting.md) |
 | 首次部署与上线清单 | [skills/mao-cli/business_process.md](skills/mao-cli/business_process.md) |
 | 公司 SSO 换票与 SDK 自动续期 | [skills/mao-cli/reference/embed-sdk.md](skills/mao-cli/reference/embed-sdk.md#公司-sso-接入)、[配置参考](skills/mao-cli/reference/config.md)；在管理后台「系统设置 → 登录认证 → 公司 SSO」配置校验域名白名单（V107 迁移，SSO 环境变量不再读取）以允许 SDK `auth.checkUrl` 的完整域名或上级域名，上线前验证官方校验协议、邮箱唯一性和 SSO 网关 Token 日志脱敏 |

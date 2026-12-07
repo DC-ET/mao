@@ -43,6 +43,12 @@ export interface Tab {
   sideSessionId?: number
   /** 轨迹 Tab 展示的会话 ID（type === 'trace'）：主会话自身，或某个边路 / 子代理会话 */
   traceSessionId?: string
+  /**
+   * 浏览器直播 Tab 观看的会话 ID（type === 'browser_live'）。
+   * 缺省（旧 Tab / 画中画放大）跟随「最近活跃直播」；由 chip 打开时写死点击会话，
+   * 避免点了 A 会话的入口却看到 B 会话的画面。
+   */
+  browserLiveSessionId?: number
   /** 创建入口预置的上下文继承方式（占位 Tab 有意义：SideChatPanel 首条消息发出前展示并生效） */
   contextMode?: SideTaskContextMode
   /** 分叉来源（占位 Tab 有意义：首条消息发出时随 create_side_session 一起上报，之后不再变化） */

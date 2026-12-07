@@ -69,13 +69,14 @@
         @add-file-to-chat="emit('add-file-to-chat', $event)"
         @add-commit-to-chat="emit('add-commit-to-chat', $event)"
       />
-      <!-- 浏览器直播 Tab（方案 2026-11-20 v2 D10）：画中画双击放大而来，Tab 内可还原。
-           不传 sessionId：跟随最近活跃直播（与画中画同机制），边路 / 子代理发起的直播也能看到；
-           视图全响应式读 store、无会话本地状态，无需按会话重挂（方案 2026-11-22 §3.2） -->
+      <!-- 浏览器直播 Tab（方案 2026-11-20 v2 D10）：chip 入口带本会话 id，画中画放大
+           带该场直播的会话 id，二者都经 Tab 的 browserLiveSessionId 传下来；
+           缺省（旧 Tab）仍跟随「最近活跃直播」，与画中画同机制。 -->
       <BrowserLiveView
         v-else-if="activeTab?.type === 'browser_live'"
         key="browser-live"
         variant="tab"
+        :session-id="activeTab.browserLiveSessionId ?? null"
       />
       <!-- 我的工作区：全局资产视图，不随会话切换（key 固定） -->
       <WorkspaceOverviewPanel

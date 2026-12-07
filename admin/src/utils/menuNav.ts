@@ -25,7 +25,8 @@ import {
   Cellphone,
   Cpu,
   VideoCamera,
-  Warning
+  Warning,
+  Upload
 } from '@element-plus/icons-vue'
 
 export interface MenuItemDef {
@@ -98,7 +99,8 @@ export const menuGroups: MenuGroupDef[] = [
     id: 'system',
     label: '系统',
     items: [
-      { index: '/settings', label: '系统设置', icon: Setting, permission: 'settings:read' }
+      { index: '/settings', label: '系统设置', icon: Setting, permission: 'settings:read' },
+      { index: '/releases', label: '客户端发布', icon: Upload, permission: 'release:write' }
     ]
   }
 ]

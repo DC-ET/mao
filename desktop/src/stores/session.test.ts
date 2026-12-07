@@ -361,6 +361,79 @@ describe('session store 实体/投影模型', () => {
     expect(store.getSessionEntity('1')?.running).toBe(true)
   })
 
+  it('点开已在列表中的会话时，详情快照不改写排序时间', () => {
+    const store = useSessionStore()
+    store.updateSession('2', makeSession('2', {
+      updatedAt: '2026-12-07T13:11:00',
+      treeLastActivityAt: '2026-12-07T13:11:00',
+      phase: 'RUNNING',
+      running: true,
+    }))
+    const phaseAtRequest = store.getSessionEntity('2')?.phase
+
+    store.updateSessionFromSnapshot('2', makeSession('2', {
+      title: '详情标题',
+      workspace: '/tmp/web',
+      updatedAt: '2026-12-07T13:46:00',
+      treeLastActivityAt: '2026-12-07T13:46:00',
+      createdAt: '2026-12-01T00:00:00',
+      phase: 'RUNNING',
+      running: true,
+    }), phaseAtRequest)
+
+    const entity = store.getSessionEntity('2')
+    expect(entity?.treeLastActivityAt).toBe('2026-12-07T13:11:00')
+    expect(entity?.updatedAt).toBe('2026-12-07T13:11:00')
+    expect(entity?.createdAt).toBe('2026-08-01T00:00:00')
+    expect(entity?.title).toBe('详情标题')
+    expect(entity?.workspace).toBe('/tmp/web')
+    expect(entity?.phase).toBe('RUNNING')
+  })
+
+  it('列表行还没有树活跃时间时，点开也不补上，避免按新时间插队', () => {
+    const store = useSessionStore()
+    store.updateSession('2', makeSession('2', { updatedAt: '2026-12-07T13:11:00' }))
+
+    store.updateSessionFromSnapshot('2', makeSession('2', {
+      updatedAt: '2026-12-07T13:46:00',
+      treeLastActivityAt: '2026-12-07T13:46:00',
+    }), 'IDLE')
+
+    expect(store.getSessionEntity('2')?.treeLastActivityAt).toBeUndefined()
+    expect(store.getSessionEntity('2')?.updatedAt).toBe('2026-12-07T13:11:00')
+  })
+
+  it('列表里还没有的会话仍采用详情里的排序时间', () => {
+    const store = useSessionStore()
+    store.updateSessionFromSnapshot('8', makeSession('8', {
+      updatedAt: '2026-12-07T13:46:00',
+      treeLastActivityAt: '2026-12-07T13:46:00',
+    }))
+    expect(store.getSessionEntity('8')?.treeLastActivityAt).toBe('2026-12-07T13:46:00')
+    expect(store.getSessionEntity('8')?.updatedAt).toBe('2026-12-07T13:46:00')
+  })
+
+  it('fetchSession 重拉已在列表中的会话时不改写排序时间', async () => {
+    const store = useSessionStore()
+    store.updateSession('2', makeSession('2', {
+      updatedAt: '2026-12-07T13:11:00',
+      treeLastActivityAt: '2026-12-07T13:11:00',
+    }))
+    mockGet.mockResolvedValueOnce({
+      data: makeSession('2', {
+        title: '刷新后的标题',
+        updatedAt: '2026-12-07T13:46:00',
+        treeLastActivityAt: '2026-12-07T13:46:00',
+      }),
+    })
+
+    await store.fetchSession('2')
+
+    expect(store.getSessionEntity('2')?.title).toBe('刷新后的标题')
+    expect(store.getSessionEntity('2')?.treeLastActivityAt).toBe('2026-12-07T13:11:00')
+    expect(store.getSessionEntity('2')?.updatedAt).toBe('2026-12-07T13:11:00')
+  })
+
   // 新建会话首条消息：执行态（session_status RUNNING）常在 loadSession 的 GET 在途时落地，
   // 而快照读于执行启动前（IDLE）。TaskView.currentPhase（右侧「执行中」徽标）曾直接采用
   // data.phase，徽标被打回空态；现改用 updateSessionFromSnapshot 的返回值与实体同源。
@@ -1157,7 +1230,7 @@ describe('session store 后台子代理完成通知的实时内联', () => {
     expect(store.getLiveNoticeClaimedMessageIds('1')).toContain('901')
   })
 
-  it('spawn 锚点是气泡之外的独立消息时，行已落在库序位置，不登记内联条目', () => {
+  it('spawn 锚点是气泡之外的独立消息时，行按库序插在派发消息之后，同时登记内联条目', () => {
     const store = useSessionStore()
     store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
     store.addAssistantMessage('1', {
@@ -1173,13 +1246,14 @@ describe('session store 后台子代理完成通知的实时内联', () => {
 
     store.insertPersistedAssistantMessage('1', noticeMsg())
 
-    // 行插在派发消息之后（气泡之前的独立消息），按库序渲染即是刷新后的位置
+    // 行插在派发消息之后（卡片最终位置由收集点规则决定，渲染层负责）
     expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', 'm3', '901', streaming.id])
-    expect(store.getLiveBackgroundNotices('1', streaming.id)).toHaveLength(0)
-    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+    // 有宿主气泡即登记：锚点最终由渲染层按 wait/check 收集点解析，条目同时负责抑制独立行
+    expect(store.getLiveBackgroundNotices('1', streaming.id)).toHaveLength(1)
+    expect(store.getLiveNoticeClaimedMessageIds('1')).toContain('901')
   })
 
-  it('气泡与提问之间还有已落库轮消息时，兜底行落在它们之后，同样不登记', () => {
+  it('气泡与提问之间还有已落库轮消息时，兜底行落在它们之后，条目照常登记', () => {
     const store = useSessionStore()
     store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
     store.addAssistantMessage('1', { id: 'm1', role: 'assistant', content: '上一轮回复', createdAt: '2026-12-07 10:00:00' })
@@ -1188,7 +1262,7 @@ describe('session store 后台子代理完成通知的实时内联', () => {
     store.insertPersistedAssistantMessage('1', noticeMsg())
 
     expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', 'm1', '901', streaming.id])
-    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+    expect(store.getLiveNoticeClaimedMessageIds('1')).toContain('901')
   })
 
   it('markRoundCompleted 只前进不回退；round_start(1) 重置（崩溃恢复重计不吃旧高轮次）', () => {

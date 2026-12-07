@@ -60,6 +60,46 @@
         </el-tooltip>
       </div>
     </div>
+    <!--
+      中间区：浏览器访问时给「下载客户端」入口，靠右贴住右侧图标组。
+      清单读不到（没有该平台的安装包 / 404 / 超时）时整个按钮不渲染，
+      不给用户一个下不了的链接；Electron 客户端与移动端也不渲染。
+    -->
+    <div v-if="clientDownload" class="nav-center">
+      <el-dropdown
+        v-if="clientDownload.options.length > 1"
+        trigger="click"
+        placement="bottom-end"
+        @command="openClientDownload"
+      >
+        <div class="client-download-btn" role="button" aria-label="下载客户端">
+          <el-icon :size="14"><Download /></el-icon>
+          <span>下载客户端</span>
+        </div>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="option in clientDownload.options"
+              :key="option.key"
+              :command="option.url"
+            >
+              <span>{{ option.label }}</span>
+              <span v-if="option.key === clientDownload.preferred" class="client-download-hint">推荐</span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <div
+        v-else
+        class="client-download-btn"
+        role="button"
+        :aria-label="`下载客户端（${clientDownload.options[0].label}）`"
+        @click="openClientDownload(clientDownload.options[0].url)"
+      >
+        <el-icon :size="14"><Download /></el-icon>
+        <span>下载客户端</span>
+      </div>
+    </div>
     <div class="nav-right">
       <el-tooltip content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
         <div class="theme-toggle" role="button" aria-label="右侧面板" @click="toggleRight">
@@ -188,7 +228,7 @@
     <ShortcutHelpDialog ref="shortcutHelpRef" />
   </nav>
 </template><script setup lang="ts">
-import { ArrowLeft, ChatLineSquare, Menu, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatLineSquare, Download, Menu, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -198,6 +238,8 @@ import { useTerminal } from '../../composables/useTerminal'
 import { usePanelLayout, isMobileDevice } from '../../composables/usePanelLayout'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { useVersionCheck } from '../../composables/useVersionCheck'
+import { clientKind } from '../../utils/platform'
+import { loadClientDownload, type ClientDownloadInfo } from '../../utils/client-download'
 import { readScreenFillingWindow, reserveMacTrafficLightInset as shouldReserveMacTrafficLightInset } from '../../utils/macTrafficLightInset'
 import { resolveUpdateClickAction, summarizeUpdateError } from '../../utils/update-click'
 import { isElectronClient } from '../../utils/platform'
@@ -342,6 +384,13 @@ const appMenuGroups = computed(() => APP_MENU_GROUPS.map((group) => ({
 })))
 
 const isSettingsRoute = computed(() => route.path.startsWith('/settings'))
+/** 浏览器访问时的客户端下载入口；null = 不渲染按钮。 */
+const clientDownload = ref<ClientDownloadInfo | null>(null)
+
+function openClientDownload(url: string) {
+  window.open(url, '_blank', 'noopener')
+}
+
 const showUpdateIndicator = computed(() => hasUpdate.value || appUpdateAvailable.value)
 const updateTooltip = computed(() => {
   if (appUpdateDownloaded.value) {
@@ -368,6 +417,11 @@ function goBackFromSettings() {
 onMounted(() => {
   startPolling()
   startAppUpdater()
+  if (clientKind() === 'browser') {
+    void loadClientDownload().then((info) => {
+      clientDownload.value = info
+    })
+  }
   document.addEventListener('keydown', handleSearchShortcut)
   syncScreenFilling()
   window.addEventListener('resize', syncScreenFilling)
@@ -647,6 +701,59 @@ async function handleCommand(command: string) {
   align-items: center;
   gap: 5px;
   -webkit-app-region: no-drag;
+}
+
+/*
+ * 顶栏中间区：只在浏览器访问且清单可读时出现。
+ * flex: 1 吃掉两端之间的空白并让内容靠右，窗口变窄时先压缩这里，不影响右侧图标组。
+ */
+.nav-center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding-right: 10px;
+  -webkit-app-region: no-drag;
+}
+
+.client-download-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-xs);
+  color: var(--aw-nav-text-muted);
+  font-size: var(--aw-text-fine);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.client-download-btn:hover {
+  color: var(--aw-nav-text);
+  border-color: var(--aw-divider);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="dark"] .client-download-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* 下拉里标出与当前机器匹配的那个包（识别不到架构时不会出现） */
+.client-download-hint {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  opacity: 0.7;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="dark"] .client-download-hint {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .nav-user {

@@ -443,6 +443,8 @@ cd /opt/mao/android && bash build-apk.sh
 
 可选参数：`--server-url` 写入编译期默认站点；`--version-code` 显式抬高 versionCode（构建前会校验本机 `android-latest.json` 的下限）；私有站发版用 `MAO_PUBLIC_BASE_URL=https://<站点> bash build-apk.sh` 让清单 `downloadUrl` 指向本站。APK 发布到 `/opt/mao-data/uploads/releases/`，Nginx 的 `/uploads/` 需可访问。详见 [android.md](android.md)。
 
+**不登服务器也能发**：管理后台「系统 → 客户端发布」或 `mao release upload <文件...>` 可把安装包 / 更新清单上传到同一 releases 目录（需 `release:write` 权限，默认仅管理员）。服务端先暂存到与 `uploads/` 平级的私有目录，再按 sha512 校验清单后落位（清单最后），删除被清单引用的文件会被拒绝。Nginx 配置不变，无需新增 location。详见 [release.md](release.md)。
+
 **私有站 OTA**：私有站只托管官方签名 APK + 该站自己的 `android-latest.json`，不要用私有 keystore 重新构建——签名不同无法覆盖安装，versionCode 不高于已装版本也会被拒绝。私有站没有 releases 目录时 OTA 返回 `not-available` 且不弹提示，不影响 App 使用。
 
 ## 九、访问地址

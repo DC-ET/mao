@@ -188,6 +188,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '系统设置', keepAlive: true, permission: 'settings:read' }
       },
       {
+        path: 'releases',
+        name: 'ReleasePublish',
+        component: () => import('../views/release/ReleasePublishView.vue'),
+        meta: { title: '客户端发布', keepAlive: true, permission: 'release:write' }
+      },
+      {
         path: 'sessions/:id',
         name: 'SessionDetail',
         component: () => import('../views/session/SessionDetailView.vue'),

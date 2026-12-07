@@ -6,9 +6,9 @@ export interface Session {
   userId: number;
   agentId?: number | null;
   title?: string | null;
-  /** 标题关键词，固定 2 个字。空则客户端取标题前两字。 */
+  /** 标题关键词，2 个字或 4 个字（4 个字按两行显示）。空则客户端取标题前两字。 */
   titleMark?: string | null;
-  /** 会话自定义头像 URL（任务栏右键「更换头像」上传）。NULL = 默认磁贴（两字关键词）。 */
+  /** 会话自定义头像 URL（任务栏右键「更换头像」上传）。NULL = 默认磁贴（标题关键词）。 */
   avatarUrl?: string | null;
   status?: string | null;
   executionMode?: string | null;
