@@ -106,7 +106,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Folder, FolderOpened, Document, Picture, ArrowRight, Link } from '@element-plus/icons-vue'
 import type { FileNode } from '../../types/file-browser'
-import { DRAG_PATHS_MIME } from '../../utils/file-manager'
+import { DRAG_PATHS_MIME, fileCategoryOf, splitFileName } from '../../utils/file-manager'
 import { setWorkspaceDragPayload } from '../../utils/workspaceDrag'
 
 const props = defineProps<{
@@ -152,56 +152,16 @@ watch([renaming, creating], ([isRename, isCreate]) => {
   void nextTick(() => (isRename ? nameInput.value : createInput.value)?.focus())
 }, { immediate: true })
 
-const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico'])
-
-/** 图标着色分类：只表达「哪一类文件」，不表达状态（状态色走 --panel-*，两者不互相借用）。 */
-type IconCategory = 'dir' | 'doc' | 'code' | 'script' | 'image' | 'other'
-
-const EXT_CATEGORY: Record<string, IconCategory> = {
-  // 文档
-  '.md': 'doc', '.markdown': 'doc', '.txt': 'doc', '.pdf': 'doc', '.doc': 'doc', '.docx': 'doc', '.rst': 'doc',
-  // 代码 / 标记
-  '.ts': 'code', '.tsx': 'code', '.js': 'code', '.jsx': 'code', '.mjs': 'code', '.cjs': 'code',
-  '.vue': 'code', '.java': 'code', '.py': 'code', '.go': 'code', '.rs': 'code', '.rb': 'code',
-  '.c': 'code', '.h': 'code', '.cpp': 'code', '.hpp': 'code', '.cs': 'code', '.php': 'code',
-  '.kt': 'code', '.swift': 'code', '.html': 'code', '.htm': 'code', '.css': 'code', '.scss': 'code',
-  '.less': 'code', '.json': 'code', '.yaml': 'code', '.yml': 'code', '.xml': 'code', '.sql': 'code',
-  '.toml': 'code',
-  // 脚本 / 配置
-  '.sh': 'script', '.bash': 'script', '.zsh': 'script', '.fish': 'script', '.ps1': 'script',
-  '.env': 'script', '.ini': 'script', '.conf': 'script', '.cfg': 'script', '.properties': 'script',
-}
-
-const isImage = computed(() => {
-  const ext = getExtension(props.node.name)
-  return IMAGE_EXTENSIONS.has(ext)
-})
-
-const iconCategory = computed<IconCategory>(() => {
-  if (props.node.isDirectory) return 'dir'
-  if (isImage.value) return 'image'
-  return EXT_CATEGORY[getExtension(props.node.name)] ?? 'other'
-})
-
-/** 文件名拆主干 + 扩展名：扩展名用弱化色，主干突出（目录不拆，隐藏文件如 .env 整体算主干）。 */
-const nameParts = computed(() => {
-  const name = props.node.name
-  if (props.node.isDirectory) return { stem: name, ext: '' }
-  const dot = name.lastIndexOf('.')
-  if (dot <= 0 || dot === name.length - 1) return { stem: name, ext: '' }
-  return { stem: name.slice(0, dot), ext: name.slice(dot) }
-})
+/** 图标着色分类与文件名拆分都走 utils/file-manager：文件管理器的网格 / 列表用同一套，三处颜色一致。 */
+const iconCategory = computed(() => fileCategoryOf(props.node.name, props.node.isDirectory))
+const isImage = computed(() => iconCategory.value === 'image')
+const nameParts = computed(() => splitFileName(props.node.name, props.node.isDirectory))
 const nameStem = computed(() => nameParts.value.stem)
 const nameExt = computed(() => nameParts.value.ext)
 
 const isLargeFile = computed(() => {
   return !props.node.isDirectory && (props.node.size ?? 0) > 1024 * 1024
 })
-
-function getExtension(name: string): string {
-  const dot = name.lastIndexOf('.')
-  return dot >= 0 ? name.slice(dot).toLowerCase() : ''
-}
 
 function finishEdit(name: string | null) {
   if (editClosed.value) return

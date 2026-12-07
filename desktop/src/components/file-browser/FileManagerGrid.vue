@@ -19,7 +19,7 @@
       @contextmenu.prevent.stop="$emit('contextmenu', { entry, x: $event.clientX, y: $event.clientY })"
     >
       <span v-if="isSelected(entry.path)" class="fm-grid-check"><el-icon><Check /></el-icon></span>
-      <el-icon class="fm-grid-icon" :class="`is-${iconKind(entry)}`">
+      <el-icon class="fm-grid-icon" :class="`cat-${iconCategory(entry)}`">
         <FolderOpened v-if="iconKind(entry) === 'folder'" />
         <Link v-else-if="iconKind(entry) === 'link'" />
         <Picture v-else-if="iconKind(entry) === 'image'" />
@@ -33,10 +33,13 @@
         @click.stop
         @input="renameDone = false"
         @keydown.enter.stop="commitRename(($event.target as HTMLInputElement).value)"
-        @keydown.esc.stop="$emit('cancel-edit')"
+        @keydown.esc.stop="commitRename(($event.target as HTMLInputElement).value)"
         @blur="commitRename(($event.target as HTMLInputElement).value)"
       />
-      <div v-else class="fm-grid-name" :title="`${entry.name}${metaSuffix(entry)}`">{{ entry.name }}</div>
+      <div v-else class="fm-grid-name" :title="`${entry.name}${metaSuffix(entry)}`"
+        ><span>{{ nameParts(entry).stem }}</span
+        ><span class="fm-grid-ext">{{ nameParts(entry).ext }}</span></div
+      >
       <div class="fm-grid-meta">{{ metaText(entry) }}</div>
     </div>
     <div v-if="creating" class="fm-grid-cell is-creating">
@@ -63,7 +66,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { Check, Document, FolderAdd, FolderOpened, Link, Picture } from '@element-plus/icons-vue'
 import type { FileNode } from '../../types/file-browser'
-import { effectiveDragSources, formatSize, formatTime, iconKindOf } from '../../utils/file-manager'
+import { effectiveDragSources, fileCategoryOf, formatSize, formatTime, iconKindOf, splitFileName } from '../../utils/file-manager'
 import { setWorkspaceDragPayload } from '../../utils/workspaceDrag'
 
 const props = defineProps<{
@@ -116,6 +119,15 @@ watch(() => props.creating, async (draft) => {
 
 function iconKind(entry: FileNode): string {
   return iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)
+}
+
+/** 图标着色与名称拆分与侧栏文件树共用同一套（utils/file-manager） */
+function iconCategory(entry: FileNode): string {
+  return fileCategoryOf(entry.name, entry.isDirectory)
+}
+
+function nameParts(entry: FileNode): { stem: string; ext: string } {
+  return splitFileName(entry.name, entry.isDirectory)
 }
 
 function metaText(entry: FileNode): string {
@@ -232,15 +244,29 @@ function commitCreate(value: string) {
 
 .fm-grid-icon {
   font-size: 34px;
-  color: var(--aw-ink-muted, #666);
+  color: var(--panel-muted);
 }
 
-.fm-grid-icon.is-folder {
-  color: var(--aw-primary, #0066cc);
+/* 类型着色与侧栏文件树同源（--ft-*）：此前文件夹一律主色蓝、图片硬编码 #7c5cbf、其余全灰，
+   整屏蓝文件夹互相抢眼。34px 的大图标用同一套色会偏跳，这里按 62% 与中性灰混色压一档饱和度。 */
+.fm-grid-icon.cat-dir {
+  color: var(--panel-ink-2);
 }
 
-.fm-grid-icon.is-image {
-  color: #7c5cbf;
+.fm-grid-icon.cat-doc {
+  color: color-mix(in srgb, var(--ft-doc) 62%, var(--panel-muted));
+}
+
+.fm-grid-icon.cat-code {
+  color: color-mix(in srgb, var(--ft-code) 62%, var(--panel-muted));
+}
+
+.fm-grid-icon.cat-script {
+  color: color-mix(in srgb, var(--ft-script) 62%, var(--panel-muted));
+}
+
+.fm-grid-icon.cat-image {
+  color: color-mix(in srgb, var(--ft-image) 62%, var(--panel-muted));
 }
 
 .fm-grid-name {
@@ -251,6 +277,11 @@ function commitCreate(value: string) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 扩展名弱化：主干名突出，与侧栏文件树一致 */
+.fm-grid-ext {
+  color: var(--panel-muted-light);
 }
 
 .fm-grid-meta {

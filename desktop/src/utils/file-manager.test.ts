@@ -7,6 +7,7 @@ import {
   effectiveDragSources,
   formatSize,
   formatTime,
+  fileCategoryOf,
   iconKindOf,
   isValidEntryName,
   joinRel,
@@ -15,6 +16,7 @@ import {
   parsePrefs,
   serializePrefs,
   sortEntries,
+  splitFileName,
 } from './file-manager'
 
 function node(partial: Partial<FileNode> & { name: string; path: string }): FileNode {
@@ -237,5 +239,50 @@ describe('iconKindOf', () => {
     expect(iconKindOf('a.txt', false)).toBe('doc')
     expect(iconKindOf('noext', false)).toBe('doc')
     expect(iconKindOf('.gitignore', false)).toBe('doc')
+  })
+})
+
+describe('fileCategoryOf', () => {
+  it('目录恒为 dir，与扩展名无关（含名字带点的目录）', () => {
+    expect(fileCategoryOf('src', true)).toBe('dir')
+    expect(fileCategoryOf('docs.old', true)).toBe('dir')
+  })
+
+  it('四类着色按扩展名归类，大小写不敏感', () => {
+    expect(fileCategoryOf('AGENTS.md', false)).toBe('doc')
+    expect(fileCategoryOf('a.TXT', false)).toBe('doc')
+    expect(fileCategoryOf('main.ts', false)).toBe('code')
+    expect(fileCategoryOf('package.json', false)).toBe('code')
+    expect(fileCategoryOf('index.html', false)).toBe('code')
+    expect(fileCategoryOf('repro.sh', false)).toBe('script')
+  })
+
+  it('图片走 IMAGE_EXTENSIONS（与 iconKindOf 同一份清单，不各写一套）', () => {
+    for (const name of ['a.png', 'a.JPG', 'a.jpeg', 'a.gif', 'a.webp', 'a.svg', 'a.bmp', 'a.ico']) {
+      expect(fileCategoryOf(name, false), name).toBe('image')
+      expect(iconKindOf(name, false), name).toBe('image')
+    }
+  })
+
+  it('无扩展名 / 隐藏文件 / 未知扩展名归 other', () => {
+    expect(fileCategoryOf('README', false)).toBe('other')
+    expect(fileCategoryOf('.gitignore', false)).toBe('other')
+    expect(fileCategoryOf('.env', false)).toBe('other')
+    expect(fileCategoryOf('a.unknownext', false)).toBe('other')
+  })
+})
+
+describe('splitFileName', () => {
+  it('文件拆成主干 + 扩展名（扩展名保留点）', () => {
+    expect(splitFileName('AGENTS.md', false)).toEqual({ stem: 'AGENTS', ext: '.md' })
+    expect(splitFileName('a.b.ts', false)).toEqual({ stem: 'a.b', ext: '.ts' })
+  })
+
+  it('目录 / 隐藏文件 / 无扩展名 / 末尾是点 都不拆', () => {
+    expect(splitFileName('docs.old', true)).toEqual({ stem: 'docs.old', ext: '' })
+    expect(splitFileName('.env', false)).toEqual({ stem: '.env', ext: '' })
+    expect(splitFileName('.gitignore', false)).toEqual({ stem: '.gitignore', ext: '' })
+    expect(splitFileName('README', false)).toEqual({ stem: 'README', ext: '' })
+    expect(splitFileName('foo.', false)).toEqual({ stem: 'foo.', ext: '' })
   })
 })

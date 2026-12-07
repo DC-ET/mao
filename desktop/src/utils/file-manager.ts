@@ -160,3 +160,45 @@ export function iconKindOf(name: string, isDirectory: boolean, isSymlink?: boole
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
   return IMAGE_EXTENSIONS.has(ext) ? 'image' : 'doc'
 }
+
+/**
+ * 图标着色分类：只表达「这是哪一类文件」，不表达状态。
+ * 状态色走 --panel-*（警告 / 危险 / 成功），两者刻意不互相借用，避免 .sh 看起来像警告。
+ * 侧栏文件树、文件管理器的网格与列表三处共用，保证同一文件在三处的图标颜色一致。
+ */
+export type FileCategory = 'dir' | 'doc' | 'code' | 'script' | 'image' | 'other'
+
+const EXT_CATEGORY: Record<string, FileCategory> = {
+  // 文档
+  '.md': 'doc', '.markdown': 'doc', '.txt': 'doc', '.pdf': 'doc', '.doc': 'doc', '.docx': 'doc', '.rst': 'doc',
+  // 代码 / 标记
+  '.ts': 'code', '.tsx': 'code', '.js': 'code', '.jsx': 'code', '.mjs': 'code', '.cjs': 'code',
+  '.vue': 'code', '.java': 'code', '.py': 'code', '.go': 'code', '.rs': 'code', '.rb': 'code',
+  '.c': 'code', '.h': 'code', '.cpp': 'code', '.hpp': 'code', '.cs': 'code', '.php': 'code',
+  '.kt': 'code', '.swift': 'code', '.html': 'code', '.htm': 'code', '.css': 'code', '.scss': 'code',
+  '.less': 'code', '.json': 'code', '.yaml': 'code', '.yml': 'code', '.xml': 'code', '.sql': 'code',
+  '.toml': 'code',
+  // 脚本 / 配置
+  '.sh': 'script', '.bash': 'script', '.zsh': 'script', '.fish': 'script', '.ps1': 'script',
+  '.env': 'script', '.ini': 'script', '.conf': 'script', '.cfg': 'script', '.properties': 'script',
+}
+
+export function fileCategoryOf(name: string, isDirectory: boolean): FileCategory {
+  if (isDirectory) return 'dir'
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+  // 图片先查 IMAGE_EXTENSIONS：它同时决定图标形状（iconKindOf），两处不能各写一份清单
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image'
+  return EXT_CATEGORY[`.${ext}`] ?? 'other'
+}
+
+/**
+ * 文件名拆主干 + 扩展名，供「主干用正文色、扩展名弱化」的双色展示。
+ * 目录不拆；隐藏文件（.env、.gitignore）整体算主干；末尾是点的名字（foo.）也不拆。
+ */
+export function splitFileName(name: string, isDirectory: boolean): { stem: string; ext: string } {
+  if (isDirectory) return { stem: name, ext: '' }
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return { stem: name, ext: '' }
+  return { stem: name.slice(0, dot), ext: name.slice(dot) }
+}
