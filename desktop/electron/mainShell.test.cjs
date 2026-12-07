@@ -421,6 +421,32 @@ test('托盘菜单列出最近会话，未读完成数显示在图标旁', async
   assert.equal(h.tray().title, '')
 })
 
+test('托盘菜单把运行中的任务单独列在最上面，且不与未读/最近重复', async () => {
+  const h = await loadMain({ platform: 'darwin' })
+  await h.invoke('desktop-tray-menu', {
+    unreadCount: 1,
+    sessions: [
+      { id: '1', title: '正在跑的任务', running: true },
+      { id: '2', title: '跑完没读', unread: true },
+      { id: '3', title: '普通最近会话' },
+    ],
+  })
+  const labels = h.tray().menuTemplate.map((i) => i.label)
+  assert.equal(labels[0], '运行中')
+  assert.equal(h.tray().menuTemplate[0].enabled, false)
+  assert.equal(labels.filter((l) => l === '正在跑的任务').length, 1, '运行中任务不得在下面重复')
+  assert.ok(labels.indexOf('未读') > labels.indexOf('运行中'), '未读段在运行中段之后')
+  const runningItem = h.tray().menuTemplate.find((i) => i.label === '正在跑的任务')
+  runningItem.click()
+  const opened = h.state.sent.filter((s) => s.channel === 'tray-open-session')
+  assert.equal(opened.length, 1)
+  assert.equal(opened[0].data.sessionId, '1')
+
+  // 没有任务在跑时「运行中」整段消失
+  await h.invoke('desktop-tray-menu', { unreadCount: 0, sessions: [{ id: '3', title: '普通最近会话' }] })
+  assert.equal(h.tray().menuTemplate.some((i) => i.label === '运行中'), false)
+})
+
 test('有任务在跑时托盘换成书写帧，停下后回到空闲图标', async () => {
   const h = await loadMain({ platform: 'darwin' })
   const tray = h.tray()

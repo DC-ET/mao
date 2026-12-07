@@ -58,7 +58,7 @@ function createTray(handlers) {
   let timer = null
   let frameIndex = 0
   let animating = false
-  /** @type {{ id: string, title: string, unread: boolean, parentSessionId: string }[]} */
+  /** @type {{ id: string, title: string, unread: boolean, running: boolean, parentSessionId: string }[]} */
   let recentSessions = []
   let unreadCount = 0
   /** 未读数显示时，空闲图标裁到羽毛边缘，数字交给菜单栏文字。 */
@@ -165,10 +165,11 @@ function createTray(handlers) {
         id: item && item.id != null ? String(item.id) : '',
         title: String(item?.title || '未命名会话').replace(/\s+/g, ' ').trim() || '未命名会话',
         unread: item?.unread === true,
+        running: item?.running === true,
         parentSessionId: item?.parentSessionId != null ? String(item.parentSessionId) : '',
       }))
       .filter((item) => item.id)
-      .slice(0, 20)
+      .slice(0, 30)
     const count = Math.floor(Number(state?.unreadCount) || 0)
     unreadCount = count > 0 ? count : 0
     applyUnreadPresentation()
@@ -181,15 +182,26 @@ function createTray(handlers) {
 
   function refresh() {
     const visible = handlers.isWindowVisible()
-    const unreadItems = recentSessions.filter((session) => session.unread).map((session) => ({
+    // 运行中优先：与菜单栏书写动画同口径，单独成段排在未读/最近之前
+    const runningItems = recentSessions.filter((session) => session.running).map((session) => ({
       label: sessionLabel(session),
       click: () => handlers.onOpenSession(session),
     }))
-    const recentItems = recentSessions.filter((session) => !session.unread).map((session) => ({
-      label: sessionLabel(session),
-      click: () => handlers.onOpenSession(session),
-    }))
+    const unreadItems = recentSessions
+      .filter((session) => session.unread && !session.running)
+      .map((session) => ({
+        label: sessionLabel(session),
+        click: () => handlers.onOpenSession(session),
+      }))
+    const recentItems = recentSessions
+      .filter((session) => !session.unread && !session.running)
+      .map((session) => ({
+        label: sessionLabel(session),
+        click: () => handlers.onOpenSession(session),
+      }))
     const sessionItems = [
+      ...(runningItems.length > 0 ? [{ label: '运行中', enabled: false }, ...runningItems] : []),
+      ...(runningItems.length > 0 && (unreadItems.length > 0 || recentItems.length > 0) ? [{ type: 'separator' }] : []),
       ...(unreadItems.length > 0 ? [{ label: '未读', enabled: false }, ...unreadItems] : []),
       ...(unreadItems.length > 0 && recentItems.length > 0 ? [{ type: 'separator' }] : []),
       ...recentItems,

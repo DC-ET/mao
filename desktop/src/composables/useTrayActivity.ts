@@ -9,9 +9,11 @@ type Phased = {
   sessionType?: string
   title?: string
   updatedAt?: string
+  startedAt?: string
 }
 
 const RECENT_SESSION_LIMIT = 10
+const RUNNING_SESSION_LIMIT = 10
 
 /** 主会话、边路任务、子代理里只要有一个还在跑，菜单栏就保持书写动画。 */
 export function anySessionRunning(state: {
@@ -62,6 +64,8 @@ export interface TrayMenuSession {
   id: string
   title: string
   unread: boolean
+  /** 正在执行（ACTIVE_PHASES，含边路任务）：托盘菜单里单独成段，排在未读/最近之前 */
+  running?: boolean
   parentSessionId?: string
 }
 
@@ -87,8 +91,47 @@ export function recentTraySessions(
 }
 
 /**
- * 托盘菜单：先放构成未读数的会话（含边路任务），再放其余最近主会话。
+ * 正在执行的主会话与边路任务（与菜单栏书写动画同一套 ACTIVE_PHASES），按开始时间从早到晚。
+ * 子代理不单独列：托盘菜单点开只能落到会话/边路 Tab，子代理在父会话的任务树里看。
+ */
+export function runningTraySessions(state: {
+  sessionEntities: Iterable<[string, Phased]>
+  sideTaskCache: Iterable<[string, Phased[]]>
+}, limit = RUNNING_SESSION_LIMIT): TrayMenuSession[] {
+  const list: Array<TrayMenuSession & { sortKey: string }> = []
+  const seen = new Set<string>()
+  const push = (item: Phased, parentSessionId?: string) => {
+    if (!item.phase || !ACTIVE_PHASES.has(item.phase)) return
+    if (item.status === 'ARCHIVED' || item.sessionType === 'SUBAGENT') return
+    const id = item.id == null ? '' : String(item.id)
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    list.push({
+      id,
+      title: sessionTitle(item.title),
+      unread: false,
+      running: true,
+      ...(parentSessionId ? { parentSessionId: String(parentSessionId) } : {}),
+      sortKey: item.startedAt || item.updatedAt || '',
+    })
+  }
+  for (const [id, session] of state.sessionEntities) {
+    if (session.sessionType === 'SIDE_TASK') continue
+    push({ ...session, id: session.id ?? id })
+  }
+  for (const [parentId, tasks] of state.sideTaskCache) {
+    // 边路任务只可能在主会话下，父 id 由缓存 key 提供
+    if (!parentId) continue
+    for (const item of tasks) push(item, String(parentId))
+  }
+  list.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0))
+  return list.slice(0, limit).map(({ sortKey: _sortKey, ...item }) => item)
+}
+
+/**
+ * 托盘菜单：先「运行中」，再构成未读数的会话（含边路任务），最后其余最近主会话。
  * 未读项和羽毛旁的数字用同一套口径，点开才能对上「这 3 个是谁」。
+ * 运行中的会话不再在下面重复出现。
  */
 export function trayMenuSessions(state: {
   sessionEntities: Iterable<[string, Phased]>
@@ -96,8 +139,10 @@ export function trayMenuSessions(state: {
   activeSessionId?: string | null
 }, limit = RECENT_SESSION_LIMIT): TrayMenuSession[] {
   const activeId = state.activeSessionId ? String(state.activeSessionId) : null
+  const running = runningTraySessions(state)
+  const runningIds = new Set(running.map((item) => item.id))
   const unread: Array<TrayMenuSession & { updatedAt: string }> = []
-  const seen = new Set<string>()
+  const seen = new Set<string>(runningIds)
   const pushUnread = (item: Phased, parentSessionId?: string) => {
     if (!isCompletedUnread(item, activeId)) return
     const id = String(item.id)
@@ -135,6 +180,7 @@ export function trayMenuSessions(state: {
   recent.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
   const dropTime = ({ updatedAt: _updatedAt, ...item }: TrayMenuSession & { updatedAt: string }) => item
   return [
+    ...running,
     ...unread.slice(0, limit).map(dropTime),
     ...recent.slice(0, limit).map(dropTime),
   ]

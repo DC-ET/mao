@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { anySessionRunning, completedUnreadCount, recentTraySessions, trayMenuSessions } from './useTrayActivity'
+import type { TaskPhase } from '../stores/session/types'
+import {
+  anySessionRunning,
+  completedUnreadCount,
+  recentTraySessions,
+  runningTraySessions,
+  trayMenuSessions,
+} from './useTrayActivity'
 
 describe('anySessionRunning', () => {
   const empty = {
@@ -56,7 +63,47 @@ describe('completedUnreadCount', () => {
   })
 })
 
+describe('runningTraySessions', () => {
+  it('只列正在执行的主会话与边路任务，带父会话 id；按开始时间从早到晚', () => {
+    expect(runningTraySessions({
+      sessionEntities: [
+        ['1', { id: '1', title: '主任务在跑', phase: 'RUNNING', startedAt: '2026-12-04T10:00:00Z' }],
+        ['2', { id: '2', title: '等审批', phase: 'WAITING_APPROVAL', startedAt: '2026-12-04T09:00:00Z' }],
+        ['3', { id: '3', title: '已空闲', phase: 'IDLE', startedAt: '2026-12-04T08:00:00Z' }],
+        ['4', { id: '4', title: '已归档在跑', phase: 'RUNNING', status: 'ARCHIVED' }],
+        ['5', { id: '5', title: '子代理', phase: 'RUNNING', sessionType: 'SUBAGENT' }],
+      ],
+      sideTaskCache: [
+        ['1', [{ id: '9', title: '边路在跑', phase: 'RESUMING', startedAt: '2026-12-04T07:00:00Z' }]],
+        ['1', [{ id: '9', title: '重复边路', phase: 'RUNNING' }]],
+      ],
+    })).toEqual([
+      { id: '9', title: '边路在跑', unread: false, running: true, parentSessionId: '1' },
+      { id: '2', title: '等审批', unread: false, running: true },
+      { id: '1', title: '主任务在跑', unread: false, running: true },
+    ])
+  })
+})
+
 describe('trayMenuSessions', () => {
+  it('运行中的会话排最前且不在未读/最近里重复出现', () => {
+    const entities: Array<[string, { id: string; title: string; phase: TaskPhase; unread?: boolean; updatedAt: string }]> = [
+      ['1', { id: '1', title: '在跑', phase: 'RUNNING', updatedAt: '2026-12-03T00:00:00Z' }],
+      ['2', { id: '2', title: '未读完成', phase: 'COMPLETED', unread: true, updatedAt: '2026-12-02T00:00:00Z' }],
+      ['3', { id: '3', title: '已读', phase: 'COMPLETED', updatedAt: '2026-12-01T00:00:00Z' }],
+    ]
+    const state = {
+      sessionEntities: entities,
+      sideTaskCache: [] as Array<[string, Array<{ id: number; title: string; phase: TaskPhase }>]>,
+      activeSessionId: null,
+    }
+    expect(trayMenuSessions(state).slice(0, 3)).toEqual([
+      { id: '1', title: '在跑', unread: false, running: true },
+      { id: '2', title: '未读完成', unread: true },
+      { id: '3', title: '已读', unread: false },
+    ])
+  })
+
   it('未读完成的主会话和边路排在最近会话前面，正在看的不算', () => {
     expect(trayMenuSessions({
       sessionEntities: [

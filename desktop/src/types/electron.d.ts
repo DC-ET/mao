@@ -522,7 +522,7 @@ interface ElectronAPI {
   desktopTrayActivity(active: boolean): Promise<{ ok: boolean }>
   desktopTrayMenu(payload: {
     unreadCount: number
-    sessions: Array<{ id: string; title: string; unread?: boolean; parentSessionId?: string }>
+    sessions: Array<{ id: string; title: string; unread?: boolean; running?: boolean; parentSessionId?: string }>
   }): Promise<{ ok: boolean }>
   desktopPrefsGet(): Promise<DesktopPrefsGetResult>
   desktopPrefsSet(patch: Partial<DesktopPrefs>): Promise<DesktopPrefsSetResult>
