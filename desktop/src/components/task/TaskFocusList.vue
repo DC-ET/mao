@@ -21,9 +21,9 @@
               type="button"
               class="mark-all-read-btn"
               :disabled="markingAllRead"
-              aria-label="将待查看全部标为已读"
+              aria-label="全标已读"
               @click="markAllUnreadRead"
-            >全部标为已读</button>
+            >全标已读</button>
             <span class="focus-group-count">{{ section.total }}</span>
           </span>
         </div>

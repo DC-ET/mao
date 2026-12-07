@@ -306,7 +306,7 @@ import {
   type MessageSegment,
   type ToolCall
 } from '../../composables/useChat'
-import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtRound } from '../../utils/chatMessage'
+import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtCall } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
@@ -332,7 +332,7 @@ import { stripInternalMarkers } from '../../utils/internalMarkers'
 import { userVisibleText } from '../../utils/imageUrlAnnotation'
 import MessageEditEditor from './MessageEditEditor.vue'
 import BackgroundNoticeCard from './BackgroundNoticeCard.vue'
-import { getBackgroundCompletion, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
+import { findSubagentCollectorCall, getBackgroundCompletion, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
 
 const props = withDefaults(defineProps<{
   message: ChatMessage
@@ -718,9 +718,11 @@ const renderSegments = computed((): RenderSegment[] => {
   for (const note of liveProgressNotes.value) {
     rendered = insertProgressNoteAtRound(rendered, note)
   }
-  // 后台子代理完成通知卡片插回它落库时所在的轮次边界（anchorRound 冻结于到达时刻）
+  // 完成通知卡片贴在「收集该子代理结果的 wait/check 行」下方（观察点锚定，2026-12-07）；
+  // 结果未返回时预测到仍在运行的 wait 行（阻塞等待场景），找不到收集点回退轮次边界
   for (const notice of liveBackgroundNotices.value) {
-    rendered = insertBackgroundNoticeAtRound(rendered, notice)
+    const collectorCallId = findSubagentCollectorCall(props.message.toolCalls, notice.meta, { allowPending: true })
+    rendered = insertBackgroundNoticeAtCall(rendered, notice, collectorCallId)
   }
   return rendered
 })
