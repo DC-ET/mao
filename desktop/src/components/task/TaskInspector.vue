@@ -1187,10 +1187,11 @@ const MIN_WIDTH = 200
 const MAX_WIDTH = 480
 
 const panelStyle = computed(() => {
+  const style: Record<string, string> = { minWidth: `${MIN_WIDTH}px` }
   if (panelWidth.value !== null) {
-    return { width: `${panelWidth.value}px` }
+    style.width = `${panelWidth.value}px`
   }
-  return {}
+  return style
 })
 
 function getClientX(e: MouseEvent | TouchEvent): number {

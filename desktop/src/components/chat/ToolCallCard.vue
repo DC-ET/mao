@@ -841,7 +841,6 @@ function onHeaderKeydown(e: KeyboardEvent) {
   padding: 0 5px;
   overflow: hidden;
   background: var(--aw-canvas);
-  transition: box-shadow var(--aw-motion-fast) ease;
 }
 
 /* 单独渲染（无组头）时卡片头即组壳：与 ToolCallGroup 的 .tool-group-header 同口径——
@@ -865,16 +864,6 @@ function onHeaderKeydown(e: KeyboardEvent) {
 /* 多调用组内仍是「组头 14px > 明细行 12px」的层级，只有充当组壳时才跟组头同字号 */
 .tool-call-card.standalone .tool-summary {
   font-size: var(--aw-text-caption);
-}
-
-/* 运行中 / 失败态用左侧 2px 内阴影色条表达（此前只设 border-color、没有 border-width，
-   两态在视觉上完全没有区别）。inset 不占布局宽度，行高与对齐不变。 */
-.tool-call-card.status-running {
-  box-shadow: inset 2px 0 0 var(--aw-primary);
-}
-
-.tool-call-card.status-error {
-  box-shadow: inset 2px 0 0 var(--aw-danger);
 }
 
 .tool-header {

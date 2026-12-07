@@ -201,7 +201,6 @@
   --aw-ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* 排版：正文阅读行宽上限（代码块 / 表格 / 图片可突破），正文行高统一 */
-  --aw-measure: 780px;
 
   /* 行度量：文件树 / Git 树 / 右侧列表行共用 */
   --panel-row-height: 26px;
@@ -217,8 +216,9 @@
   :root {
     --aw-session-panel-width: min(80vw, 320px);
     /* 140px 时标题、徽标、智能体简介、Git 摘要行全部被挤到折行（安卓实机反馈）；
-       180px 可让标题与智能体简介单行放下，Git 摘要行另有窄屏规则改为上下两行。 */
-    --aw-inspector-width: 180px;
+       与 TaskInspector 的 MIN_WIDTH 对齐，避免「打开时很窄、一拖动突然变宽」。
+       窄屏另有紧凑规则（Git 摘要行改上下两行等）。 */
+    --aw-inspector-width: 200px;
   }
 }
 

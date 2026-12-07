@@ -48,7 +48,7 @@ describe('底座：面板语义层与标尺 token', () => {
     for (const name of [
       '--aw-shadow-card', '--aw-shadow-menu', '--aw-shadow-scroll', '--aw-shadow-composer',
       '--aw-z-sticky', '--aw-z-popover', '--aw-z-menu', '--aw-z-overlay', '--aw-z-toast',
-      '--aw-motion-fast', '--aw-motion-pop', '--aw-motion-panel', '--aw-measure',
+      '--aw-motion-fast', '--aw-motion-pop', '--aw-motion-panel',
       '--panel-row-height', '--panel-row-radius', '--panel-row-indent',
     ]) {
       expect(styleCss, `缺少 ${name}`).toContain(`${name}:`)
@@ -109,8 +109,9 @@ describe('中间主模块', () => {
     expect(ruleBlock(messageBubble, '.dislike-btn.disliked {')).not.toContain('width: auto')
   })
 
-  it('正文保留阅读行宽上限；行高维持 2（1.7 会让密集 markdown 挤成一坨）', () => {
-    expect(ruleBlock(messageBubble, '.assistant-text {')).toContain('max-width: var(--aw-measure)')
+  it('正文不设行宽上限（撑满面板）；行高维持 2（1.7 会让密集 markdown 挤成一坨）', () => {
+    expect(ruleBlock(messageBubble, '.assistant-text {')).not.toContain('max-width')
+    expect(messageBubble).not.toContain('var(--aw-measure)')
     expect(messageBubble).toContain('line-height: 2;')
     expect(messageBubble).not.toContain('var(--aw-leading-body)')
     expect(messageBubble).toContain('formatMessageTime(message.createdAt)')
@@ -130,10 +131,12 @@ describe('中间主模块', () => {
     expect(chatRoundList).not.toContain('{{ formatDateTime(round.finalReply.createdAt) }}')
   })
 
-  it('工具卡运行中 / 失败态有可见指示（此前只设 border-color、没有 border-width）', () => {
-    expect(ruleBlock(toolCallCard, '.tool-call-card.status-running {')).toContain('box-shadow: inset 2px 0 0')
-    expect(ruleBlock(toolCallCard, '.tool-call-card.status-error {')).toContain('box-shadow: inset 2px 0 0')
-    expect(toolCallCard).not.toContain('transition: border-color')
+  it('工具卡不显示左侧状态色条（运行 / 失败由右侧图标表达）', () => {
+    expect(toolCallCard).not.toContain('.tool-call-card.status-running {')
+    expect(toolCallCard).not.toContain('.tool-call-card.status-error {')
+    expect(toolCallCard).not.toContain('box-shadow: inset 2px 0 0')
+    // 状态色条移除后，卡片根规则上的 box-shadow 过渡也已一并删除
+    expect(ruleBlock(toolCallCard, '.tool-call-card {')).not.toContain('transition')
     // 成功态保持绿勾（灰勾在长会话里像「未完成」，已回退）
     expect(ruleBlock(toolCallCard, '.status-icon.success {')).toContain('--aw-success')
   })
@@ -217,6 +220,9 @@ describe('右侧边栏', () => {
     expect(handle).toContain('left: 0')
     expect(handle).not.toContain('left: -8px')
     expect(taskInspector).toContain('const MIN_WIDTH = 200')
+    // 最小宽度必须对初始渲染生效：此前只在拖拽时 clamp，安卓上打开时仍很窄、一拖动突然变宽
+    expect(taskInspector).toContain('minWidth: `${MIN_WIDTH}px`')
+    expect(styleCss).toContain('--aw-inspector-width: 200px')
   })
 
   it('两个树键盘可达、容器有 tree 角色', () => {

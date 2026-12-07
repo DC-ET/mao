@@ -1088,7 +1088,6 @@ async function copyMessage() {
 
 .assistant-text {
   color: var(--aw-body);
-  max-width: var(--aw-measure);
   font-size: var(--aw-text-caption);
   line-height: 2;
   letter-spacing: var(--aw-tracking);
