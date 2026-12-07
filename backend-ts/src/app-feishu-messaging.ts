@@ -13,6 +13,7 @@ import type { FeishuInboundContext } from './feishu/types.js';
 import { MysqlFeishuMessageRepository } from './feishu/message.repository.js';
 import { FeishuMessageService } from './feishu/message.service.js';
 import { feishuSummarizerModelConfig, GroupContextSummarizer } from './feishu/group-context-summarizer.js';
+import { FeishuChatTitleService } from './feishu/chat-title.service.js';
 import { createFeishuClientHelper } from './feishu-client.js';
 import { resolveFeishuChatWorkspace } from './feishu-media.js';
 
@@ -29,20 +30,18 @@ export interface FeishuMessagingDeps {
 }
 
 /**
- * 新会话标题（D6）：pendingTitle（群 `/new` 新建）或非话题群缺省外 → 固定「飞书Bot会话」+ 待命名标志，
- * 首条真正的 @ 再生成 LLM 短标题；普通非话题群取群名（空回落默认）。
- * pendingTitle 不取群名——否则每次 /new 都叫同一个群名，任务列表里分不开，且群名补写会覆盖短标题。
+ * 新会话标题（D6 / 2026-12-07 统一口径）：会话标题不再取群名，全部由首条用户消息生成短标题。
+ * 新建会话一律「飞书Bot会话」+ 待命名标志（群 /new、话题、私聊 `---` 与首次会话同口径）。
  */
-export function feishuSessionTitleOf(options: { pendingTitle?: boolean; isGroup: boolean; isThread: boolean; groupTitle: string }): string {
-  if (options.pendingTitle || !options.isGroup || options.isThread) return '飞书Bot会话';
-  return options.groupTitle || '飞书Bot会话';
-}
+export const FEISHU_DEFAULT_SESSION_TITLE = '飞书Bot会话';
 
 export interface FeishuMessagingResult {
   feishuMessageRepository: MysqlFeishuMessageRepository;
   feishuMessageService: FeishuMessageService;
+  feishuChatTitleService: FeishuChatTitleService;
   getFeishuClient: ReturnType<typeof createFeishuClientHelper>['getFeishuClient'];
   getFeishuChatTitle: ReturnType<typeof createFeishuClientHelper>['getFeishuChatTitle'];
+  getFeishuChatMeta: ReturnType<typeof createFeishuClientHelper>['getFeishuChatMeta'];
   sendFeishuText: ReturnType<typeof createFeishuClientHelper>['sendFeishuText'];
 }
 
@@ -58,15 +57,21 @@ export function assembleFeishuMessaging(deps: FeishuMessagingDeps): FeishuMessag
   } = deps;
 
   const feishuMessageRepository = new MysqlFeishuMessageRepository(db);
-  const { getFeishuClient, getFeishuChatTitle, sendFeishuText } = createFeishuClientHelper({
+  const { getFeishuClient, getFeishuChatTitle, getFeishuChatMeta, sendFeishuText } = createFeishuClientHelper({
     feishuBots,
     appSecretKey: cfg.feishu.bot.appSecretKey,
     replyMaxLength: cfg.feishu.bot.reply.maxLength,
   });
+  // 群元数据缓存（桌面端通道工作区展示名/头像）：建会话与入站消息顺带刷新，展示名接口按 TTL 读库补齐。
+  const feishuChatTitleService = new FeishuChatTitleService(
+    feishuMessageRepository,
+    (botId, chatId) => getFeishuChatMeta(botId, chatId),
+  );
   const feishuMessageService = new FeishuMessageService(
     feishuMessageRepository,
     {
       create: async (accountId: string, context: FeishuInboundContext, options?: { pendingTitle?: boolean }) => {
+        void options;
         const bot = await feishuBots.findById(Number(accountId));
         if (bot == null) throw new Error(`飞书Bot不存在: ${accountId}`);
         const unionId = context.senderUnionId ?? context.senderId;
@@ -79,16 +84,11 @@ export function assembleFeishuMessaging(deps: FeishuMessagingDeps): FeishuMessag
         const workspace = resolveFeishuChatWorkspace(cfg.app.harness.workspaceRoot, accountId, workspaceLeaf);
         mkdirSync(workspace, { recursive: true });
         const isGroup = context.chatType === 'group' && context.chatId != null;
-        // pendingTitle（群 /new 新会话）：跳过群名，标题固定「飞书Bot会话」+ 待命名标志，首条真正的 @ 再生成短标题。
-        // 否则每次 /new 都叫同一个群名，任务列表里分不开，且群名补写会覆盖短标题。
-        const title = feishuSessionTitleOf({
-          pendingTitle: options?.pendingTitle === true,
-          isGroup,
-          isThread: context.threadId != null,
-          groupTitle: isGroup ? await getFeishuChatTitle(Number(accountId), context.chatId!) : '',
-        });
+        // 会话标题统一由首条用户消息生成（2026-12-07）：建会话一律默认标题 + 待命名标志，
+        // 群名称只用于工作区展示名（落库 feishu_chat.title），不再写 session.title。
+        if (isGroup) feishuChatTitleService.refreshInBackground(accountId, context.chatId!);
         const session = await sessionService.createSession(
-          user.id, agent.id, title, 'CLOUD', workspace, 'FULL', false,
+          user.id, agent.id, FEISHU_DEFAULT_SESSION_TITLE, 'CLOUD', workspace, 'FULL', false,
           'linux', '/bin/bash', 'Linux', model?.id ?? null,
           isGroup ? `feishu-chat-${accountId}-${context.chatId}` : `feishu-${accountId}-private-${user.id}`,
           'new', null, null, 'feishu',
@@ -109,5 +109,5 @@ export function assembleFeishuMessaging(deps: FeishuMessagingDeps): FeishuMessag
     cfg.feishu.bot.groupContext.overflowItems,
   );
 
-  return { feishuMessageRepository, feishuMessageService, getFeishuClient, getFeishuChatTitle, sendFeishuText };
+  return { feishuMessageRepository, feishuMessageService, feishuChatTitleService, getFeishuClient, getFeishuChatTitle, getFeishuChatMeta, sendFeishuText };
 }

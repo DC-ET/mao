@@ -16,14 +16,19 @@ export interface FeishuClientDeps {
 
 export interface FeishuClientHelper {
   getFeishuClient(botId: number): Promise<Lark.Client | null>;
+  /** 群名称（兼容旧调用）；与 getFeishuChatMeta 共用缓存。 */
   getFeishuChatTitle(botId: number, chatId: string): Promise<string>;
+  /** 群元数据：名称 + 头像 URL（同一次 chat.get）。 */
+  getFeishuChatMeta(botId: number, chatId: string): Promise<{ name: string; avatar: string }>;
   sendFeishuText(botId: number, event: FeishuNormalizedMessage, text: string): Promise<string | null>;
 }
 
 export function createFeishuClientHelper(deps: FeishuClientDeps): FeishuClientHelper {
   const { feishuBots, appSecretKey, replyMaxLength } = deps;
   const feishuClients = new Map<string, Lark.Client>();
-  const feishuChatTitles = new Map<string, Promise<string>>();
+  // 群元数据缓存：TTL + 失败不缓存（展示名/头像共用，群改名换头像最多延迟一个 TTL）。
+  const feishuChatMeta = new Map<string, { value: Promise<{ name: string; avatar: string }>; at: number }>();
+  const FEISHU_CHAT_TITLE_TTL_MS = 60 * 60 * 1000;
 
   const getFeishuClient = async (botId: number): Promise<Lark.Client | null> => {
     const bot = await feishuBots.findById(botId);
@@ -37,24 +42,32 @@ export function createFeishuClientHelper(deps: FeishuClientDeps): FeishuClientHe
     return client;
   };
 
-  const getFeishuChatTitle = (botId: number, chatId: string): Promise<string> => {
+  const getFeishuChatMeta = (botId: number, chatId: string): Promise<{ name: string; avatar: string }> => {
     const key = `${botId}:${chatId}`;
-    const cached = feishuChatTitles.get(key);
-    if (cached != null) return cached;
+    const cached = feishuChatMeta.get(key);
+    if (cached != null && Date.now() - cached.at < FEISHU_CHAT_TITLE_TTL_MS) return cached.value;
     const promise = (async () => {
       try {
         const client = await getFeishuClient(botId);
-        if (client == null) return '';
+        if (client == null) return { name: '', avatar: '' };
         const response = await client.im.v1.chat.get({ path: { chat_id: chatId } });
-        return (response as { data?: { name?: string } }).data?.name?.trim() ?? '';
+        const data = (response as { data?: { name?: string; avatar?: string } }).data;
+        return { name: data?.name?.trim() ?? '', avatar: data?.avatar?.trim() ?? '' };
       } catch (error) {
-        console.warn(`获取飞书群名称失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
-        return '';
+        console.warn(`获取飞书群信息失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+        return { name: '', avatar: '' };
       }
     })();
-    feishuChatTitles.set(key, promise);
+    feishuChatMeta.set(key, { value: promise, at: Date.now() });
+    // 失败（名与头像都空）不缓存：下个调用重新拉取，否则一次网络抖动会把群信息永久钉成空。
+    void promise.then((meta) => {
+      if (meta.name === '' && meta.avatar === '' && feishuChatMeta.get(key)?.value === promise) feishuChatMeta.delete(key);
+    });
     return promise;
   };
+
+  const getFeishuChatTitle = async (botId: number, chatId: string): Promise<string> =>
+    (await getFeishuChatMeta(botId, chatId)).name;
 
   const sendFeishuText = async (botId: number, event: FeishuNormalizedMessage, text: string): Promise<string | null> => {
     const client = await getFeishuClient(botId);
@@ -92,7 +105,7 @@ export function createFeishuClientHelper(deps: FeishuClientDeps): FeishuClientHe
     }
   };
 
-  return { getFeishuClient, getFeishuChatTitle, sendFeishuText };
+  return { getFeishuClient, getFeishuChatTitle, getFeishuChatMeta, sendFeishuText };
 }
 
 // ========== 轮次偏移 ==========

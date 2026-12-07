@@ -392,6 +392,7 @@ import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
+import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
 import { planGroupReveal } from '../../utils/taskSidebarReveal'
 import { composeStandardGroups } from '../../utils/taskSidebarFold'
 import { sortSessionsInGroup } from '../../utils/taskGroupSort'
@@ -768,7 +769,19 @@ function hasGroupAvatar(key: string): boolean {
 }
 
 function groupAvatarUrl(key: string): string | undefined {
-  return resolveAvatarUrl(groupAvatars.value[key])
+  // 接口头像异步到达：读版本号建立依赖，名称表更新后头像重算。
+  void channelLabelsVersion.value
+  // 用户上传的头像优先；未上传时用飞书接口头像（机器人头像 / 群头像），再回退默认图标。
+  const uploaded = resolveAvatarUrl(groupAvatars.value[key])
+  if (uploaded) return uploaded
+  return resolveAvatarUrl(channelWorkspaceAvatarUrl(groupWorkspacePathOf(key)))
+}
+
+/** 分组 key → 代表工作区路径（群 key 直接取路径，私聊 key 取组内首个会话的 workspace）。 */
+function groupWorkspacePathOf(key: string): string | null {
+  if (key.startsWith('FEISHU_GROUP:')) return key.substring('FEISHU_GROUP:'.length)
+  const group = groupedSessions.value.find((item) => item.key === key)
+  return group?.sessions[0]?.workspace ?? null
 }
 
 function groupAvatarActionTitle(key: string): string {
@@ -1470,6 +1483,8 @@ function isTreeActive(session: Session): boolean {
 }
 
 const groupedSessions = computed(() => {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后分组标签重算。
+  void channelLabelsVersion.value
   const sessions = sessionStore.sessions
   const groups = new Map<string, Session[]>()
 

@@ -1,4 +1,5 @@
 import type { CloudProject, Session } from '../stores/session'
+import { channelWorkspaceDisplayName } from './channel-labels'
 
 /** 飞书群聊工作区路径标记：{workspaceRoot}/feishu-chat/{botId}/{chatId}，每个机器人×群聊独立目录。 */
 const FEISHU_CHAT_SEGMENT = 'feishu-chat'
@@ -131,7 +132,7 @@ export function channelGroupKey(
 
 /**
  * 通道工作区展示名：任务面板里给该分组重命名的别名优先（与分组列表同一事实源），
- * 无别名时回落通道推导标签（飞书群2·oc_fb9ef40 / 飞书私聊 / 钉钉群…）。
+ * 无别名时回落接口名称（飞书机器人名 / 群名称），再回落路径推导标签（飞书群2·oc_fb9ef40 / 飞书私聊 / 钉钉群…）。
  * 非通道工作区返回 null，交由调用方沿用原展示口径。
  */
 export function channelWorkspaceLabel(
@@ -144,7 +145,7 @@ export function channelWorkspaceLabel(
   if (!key) return null
   const alias = aliases?.[key]?.trim()
   if (alias) return alias
-  if (key.startsWith('FEISHU_PRIVATE:')) return '飞书私聊'
+  if (key.startsWith('FEISHU_PRIVATE:')) return channelWorkspaceDisplayName(workspace) || '飞书私聊'
   if (key.startsWith('DINGTALK_PRIVATE:')) return '钉钉私聊'
   if (workspace) return formatCloudGroupLabel(`CLOUD:${workspace}`)
   return projectKey ?? ''
@@ -308,18 +309,21 @@ export function workspaceTailLabel(workspace: string): string {
 
 export function formatCloudGroupLabel(
   key: string,
-  session?: Pick<Session, 'agentName' | 'title'>
+  session?: Pick<Session, 'agentName' | 'title'> & { workspace?: string | null }
 ): string {
-  if (key.startsWith('FEISHU_PRIVATE:')) return session?.agentName || '未知 Agent'
+  if (key.startsWith('FEISHU_PRIVATE:')) {
+    // 私聊工作区名称 = 该飞书机器人的名称（接口解析）；未命中回退 Agent 名（历史口径）。
+    return channelWorkspaceDisplayName(session?.workspace) || session?.agentName || '未知 Agent'
+  }
   if (key.startsWith('DINGTALK_PRIVATE:')) return session?.agentName || '未知 Agent'
   if (key.startsWith('DINGTALK_GROUP:')) {
     const ws = key.substring('DINGTALK_GROUP:'.length)
     return `${session?.agentName || '未知 Agent'}:${formatCloudGroupLabel(`CLOUD:${ws}`)}`
   }
   if (key.startsWith('FEISHU_GROUP:')) {
-    // 话题多会话下 session.title 是话题标题而非群名；分组标签用工作区路径合成稳定标识。
+    // 群聊工作区名称 = 群名称（不带 Agent 前缀、不带 chatId）；未命中回退路径推导名。
     const ws = key.substring('FEISHU_GROUP:'.length)
-    return `${session?.agentName || '未知 Agent'}:${formatCloudGroupLabel(`CLOUD:${ws}`)}`
+    return formatCloudGroupLabel(`CLOUD:${ws}`)
   }
   if (key === TEMP_WORKSPACE_GROUP_KEY) return '临时工作区'
   if (isEmbedGroupKey(key)) return session?.agentName || '未知 Agent'
@@ -327,6 +331,8 @@ export function formatCloudGroupLabel(
   if (isSignalGroupKey(key)) return '信号哨兵'
   if (key.startsWith('CLOUD:')) {
     const ws = key.substring(6)
+    const resolved = channelWorkspaceDisplayName(ws)
+    if (resolved) return resolved
     const parts = ws.replace(/\\/g, '/').split('/').filter(Boolean)
     const projectsIdx = parts.indexOf('projects')
     if (projectsIdx >= 0 && projectsIdx < parts.length - 1) {
@@ -646,7 +652,7 @@ export function cloudWorkspaceIndicator(
     return projectKey || formatCloudGroupLabel(`CLOUD:${workspace}`)
   }
   if (isFeishuPrivateWorkspace(workspace)) {
-    return '飞书私聊'
+    return channelWorkspaceDisplayName(workspace) || '飞书私聊'
   }
   if (isFeishuChatWorkspace(workspace)) {
     // 话题多会话：session.title 是话题标题，不是群名；工作区展示用稳定合成标签。

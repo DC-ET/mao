@@ -154,6 +154,7 @@ import { cloudProjectKeyForNewTask, newTaskWorkspaceFromSession, newTaskWorkspac
 import { resolveInspectorTarget, type InspectorTarget, type InspectorViewType } from '../../utils/inspector-target'
 import { shouldApplyFetchedSideTaskAgent } from '../../utils/side-task-agent'
 import { api, fetchWorkspaceOverview } from '../../api'
+import { loadChannelWorkspaceLabels } from '../../utils/channel-labels'
 import TaskIndexPanel from '../../components/task/TaskIndexPanel.vue'
 import TaskInspector from '../../components/task/TaskInspector.vue'
 import type { WorkspaceOverviewEntry } from '../../types/workspace-overview'
@@ -1837,6 +1838,8 @@ watch(getRouteWatchState, async (state, prev) => {
 
 onMounted(async () => {
   document.addEventListener('keydown', handleTabCycleKeydown)
+  // 通道工作区展示名（飞书机器人名/群名）与任务索引并行拉取：未命中时先用路径推导名，名称到达后自动刷新。
+  void loadChannelWorkspaceLabels()
   // 首启向导判定：就绪数据与任务索引并行拉取，先到先渲染
   void readinessStore.fetch()
   if (!await loadTaskIndex()) return

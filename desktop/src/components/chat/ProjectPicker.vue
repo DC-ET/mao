@@ -163,6 +163,7 @@ import {
   validateHttpsGitUrl,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
+import { channelLabelsVersion } from '../../utils/channel-labels'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { avatarTone } from '../task/sidebarVisual'
 import feishuLogo from '../../assets/feishu-logo.svg'
@@ -242,7 +243,9 @@ function workspaceAvatarUrl(p: CloudProject): string | undefined {
 const explicitWorkspace = computed(() =>
   !!props.workspace && (!isChannelWorkspacePath(props.workspace) || !props.cloudProjectKey))
 const explicitWorkspaceLabel = computed(() => {
-  // 展示名口径与 ChatInput.dirName 一致：任务面板分组别名 > 通道推导标签 > 路径尾段
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
+  // 展示名口径与 ChatInput.dirName 一致：任务面板分组别名 > 接口名称 > 路径尾段
   return channelWorkspaceLabel(props.workspace, props.cloudProjectKey || null, props.agentId, groupAliases.value)
     || workspaceTailLabel(props.workspace)
 })
@@ -256,6 +259,8 @@ function clearExplicitWorkspace() {
 // 接受 CloudProjectOption：selectedProject 由 findCloudProjectOption 解析，
 // 结构上比 CloudProject 窄（不要求 overview 富化字段），摘要标签用不到那些字段
 function projectLabel(p: CloudProjectOption): string {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
   return cloudProjectOptionLabel(p, props.agentId, groupAliases.value)
 }
 

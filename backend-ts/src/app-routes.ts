@@ -156,6 +156,7 @@ import type { LocalTerminalRelay } from './harness/terminal/local-terminal-relay
 import type { TerminalHostHandler } from './harness/terminal/terminal-host-handler.js';
 import { WorkspaceWriteService } from './file/workspace-write.service.js';
 import { WorkspaceOverviewService } from './file/workspace-overview.service.js';
+import type { ChannelWorkspaceLabelService } from './file/channel-workspace-label.service.js';
 import { registerFileRoutes } from './file/file.routes.js';
 import type { SendFileService } from './file/send-file.service.js';
 import type { SendDownloadTicketService } from './file/send-download-ticket.service.js';
@@ -380,6 +381,8 @@ export interface RouteDeps {
   feishuBots: MysqlFeishuBotRepository;
   feishuBinding: MysqlFeishuBindingRepository;
   feishuMonitor: FeishuMonitorService;
+  /** 通道工作区展示名（飞书私聊机器人名 / 群聊群名）：桌面端「工作区名称」接口用，缺省时返回空表。 */
+  channelWorkspaceLabels?: ChannelWorkspaceLabelService;
   /** 飞书入站排队视图（web 面板）：session 路由注入用，缺省时接口返回空列表。 */
   feishuInboundQueueView?: FeishuInboundQueueViewPort;
 
@@ -444,6 +447,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     mcpServerService, mcpClient, mcpPref, userMcpLoadModeService, mcpLoadModeResolver,
     qrLogin, weixinAccounts, weixinMonitor,
     feishuBots, feishuBinding, feishuMonitor, feishuInboundQueueView,
+    channelWorkspaceLabels,
     dingtalk,
     notifPref,
     wsHandler, terminalWsHandler,
@@ -709,6 +713,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       workspaceGitService: workspaceGit, gitCommitMessageService: gitCommitMsg,
       gitWriteOperationService: gitWrite, workspaceWriteService: workspaceWrite,
       workspaceOverviewService, localFileFetchService: localFileFetch, pathSandbox,
+      channelWorkspaceLabels,
       remoteFileProxyService: remoteFileProxy,
       experienceDirForAgent,
       getUploadBaseUrl: async () => (await settingService.getUploadConfig()).baseUrl,

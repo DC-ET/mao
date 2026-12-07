@@ -147,6 +147,7 @@ import {
   validateProjectSlug,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
+import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import WorkspaceConfigFields from './WorkspaceConfigFields.vue'
@@ -215,6 +216,8 @@ const localButtonTitle = computed(() => {
 })
 
 const displayLabel = computed(() => {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
   // 通道工作区优先用任务面板里的重命名别名（新建态 cloudProjectKey 可能还没填 group key，
   // 由 workspace leaf / projectKey 任一命中；agentId 只影响私聊分组）。LOCAL 本地目录不参与。
   if (props.executionMode === 'CLOUD') {

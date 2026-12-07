@@ -475,6 +475,7 @@ import { getSessionCompaction } from '../../api'
 import type { SessionCompactionSummary } from '../../api'
 import type { GitChangedFile, GitOperationType } from '../../types/git'
 import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
+import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
 import { copyText } from '../../utils/clipboard'
@@ -1085,6 +1086,8 @@ const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
 const workspaceLabel = computed(() => {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
   // 新建态 TaskView 会把 workspace 清空（避免文件 provider 使用未建目录），通道标签改用
   // 输入区当前选择 newTaskWorkspace；LOCAL 路径不参与通道别名，防止本地同名目录误判。
   const labelWorkspace = props.isNewTask ? (props.newTaskWorkspace || props.workspace) : props.workspace

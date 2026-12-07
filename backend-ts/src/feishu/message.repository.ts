@@ -45,6 +45,14 @@ export interface FeishuThreadSession {
 
 export interface FeishuMessageRepository {
   findGroupConversation(appId: string, chatId: string, ownerUserId?: number): Promise<FeishuConversation | null>;
+  /** 飞书群元数据缓存（桌面端通道工作区展示名/头像）：无行时返回 null。 */
+  findGroupChatMeta(appId: string, chatId: string): Promise<{
+    title: string | null;
+    avatar: string | null;
+    titleUpdatedAt: string | null;
+  } | null>;
+  /** 回写群名称/头像与拉取时间（行不存在时静默 0 行）。 */
+  saveGroupChatMeta(appId: string, chatId: string, meta: { title: string; avatar: string }): Promise<void>;
   /** 按消息 ID 查询群消息中的媒体元数据（下载工具用）。 */
   findMediaByMessageId(messageId: string): Promise<{ appId: string; fileKey: string | null; fileName: string | null; msgType: string | null } | null>;
   /** 按消息 ID 查询群消息完整记录（引用消息内容预取优先走日志，免 API 调用）。 */
@@ -126,6 +134,28 @@ export class MysqlFeishuMessageRepository implements FeishuMessageRepository {
        JOIN \`session\` s ON s.id = c.session_id AND s.deleted = 0
        WHERE c.app_id = ? AND c.chat_id = ?${ownerFilter} LIMIT 1`,
       params,
+    );
+  }
+
+  findGroupChatMeta(appId: string, chatId: string): Promise<{
+    title: string | null;
+    avatar: string | null;
+    titleUpdatedAt: string | null;
+  } | null> {
+    return this.db.queryOne<{
+      title: string | null;
+      avatar: string | null;
+      titleUpdatedAt: string | null;
+    }>(
+      'SELECT title, avatar, title_updated_at AS titleUpdatedAt FROM feishu_chat WHERE app_id = ? AND chat_id = ? LIMIT 1',
+      [appId, chatId],
+    );
+  }
+
+  async saveGroupChatMeta(appId: string, chatId: string, meta: { title: string; avatar: string }): Promise<void> {
+    await this.db.execute(
+      'UPDATE feishu_chat SET title = ?, avatar = ?, title_updated_at = NOW() WHERE app_id = ? AND chat_id = ?',
+      [meta.title, meta.avatar, appId, chatId],
     );
   }
 

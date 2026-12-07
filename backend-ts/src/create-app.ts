@@ -133,6 +133,8 @@ import { BackgroundTaskManager } from './harness/core/background-task-manager.js
 import { createAgentExecutor } from './harness/core/agent-executor.js';
 import { LocalAgentsMdRegistry } from './harness/core/local-agents-md-registry.js';
 import { RuntimeDataResolver } from './harness/runtime/runtime-data-resolver.js';
+import { ChannelWorkspaceLabelService } from './file/channel-workspace-label.service.js';
+import { FeishuBotAvatarService } from './feishu/bot-avatar.service.js';
 import { ShellSessionManager, OutputManager } from './harness/shell/shell-session-manager.js';
 import { SessionTodoMapper } from './harness/todo/session-todo.mapper.js';
 import { LocalSkillRegistry } from './harness/skill/local-skill-registry.js';
@@ -754,7 +756,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const feishuMessaging = assembleFeishuMessaging({
     db, cfg, feishuBots, feishuBinding, userRepo, agentService, modelService, sessionService, routeChatClient,
   });
-  const { feishuMessageRepository, feishuMessageService, getFeishuClient, getFeishuChatTitle, sendFeishuText } = feishuMessaging;
+  const { feishuMessageRepository, feishuMessageService, feishuChatTitleService, getFeishuClient, getFeishuChatTitle, sendFeishuText } = feishuMessaging;
 
   const mcpServerLookup = new MysqlMcpServerLookup(db);
   const llmEngine = assembleLlmEngine({
@@ -1197,7 +1199,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     db, cfg, ctx,
     feishuBots, feishuBinding, userRepo, agentService, modelService, settingService,
     sessionService, sessionRepo, wsRegistry, wsHandler, harness, agentLoop, shellManager,
-    feishuMessageRepository, feishuMessageService, getFeishuClient, getFeishuChatTitle, sendFeishuText,
+    feishuMessageRepository, feishuMessageService, feishuChatTitleService, getFeishuClient, getFeishuChatTitle, sendFeishuText,
     taskTerminal, scheduledService, feedbackService, feedbackMessageLookup,
     backgroundSubagentManager, localToolSessions, treeSignalPublisher, askUserQuestionsRegistry,
     ecpAuth, ecpSessionRepo, feishu, pendingBindingMessages, sessionTitleService,
@@ -1247,6 +1249,18 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     userHomeDir: cfg.app.harness.userHomeDir,
   }));
 
+  const feishuBotAvatarService = new FeishuBotAvatarService({
+    getFeishuClient,
+    findBot: (botId) => feishuBots.findById(botId),
+  });
+  const channelWorkspaceLabels = new ChannelWorkspaceLabelService({
+    pathSandbox,
+    sessionRepo,
+    feishuBotName: async (botId) => (await feishuBots.findById(Number(botId)))?.name ?? null,
+    feishuBotAvatar: (botId) => feishuBotAvatarService.avatarOf(botId),
+    feishuChatMeta: (botId, chatId) => feishuChatTitleService.metaOf(botId, chatId),
+  });
+
   await registerAllRoutes({
     app, db, cfg, apiPrefix, jwt, agentRuntimeCfg,
     authService, feishu, ecpAuth, companySsoTokens: companySsoTokenRepo, userService, userRepo, permissionService,
@@ -1268,6 +1282,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     browserReplayInvalidators,
     activityService, messageQueueService,
     feishuInboundQueueView,
+    channelWorkspaceLabels,
     agentRepo, modelRepo, todoRepo, pathSandbox, subagentExecutionRepo,
     sessionCompactionEventService, sessionCompactionService, runTraceService, runTraceRecordService,
     approvalRegistry, askUserQuestionsRegistry, inFlightToolRegistry, treeSignalPublisher,

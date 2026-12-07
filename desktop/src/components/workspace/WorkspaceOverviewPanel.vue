@@ -22,7 +22,10 @@
       </template>
       <el-table-column prop="name" label="名称" min-width="200" sortable="custom" show-overflow-tooltip>
         <template #default="{ row }">
-          <span class="ws-name">{{ displayName(row) }}</span>
+          <span class="ws-name">
+            <img v-if="displayAvatar(row)" class="ws-avatar" :src="displayAvatar(row)" alt="" />
+            {{ displayName(row) }}
+          </span>
           <el-tag v-if="row.isGit" size="small" type="info" class="ws-git-tag">Git</el-tag>
         </template>
       </el-table-column>
@@ -118,6 +121,8 @@ import {
 } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
 import { formatCloudGroupLabel } from '../../utils/cloud-project'
+import { channelLabelsVersion, channelWorkspaceAvatarUrl, loadChannelWorkspaceLabels } from '../../utils/channel-labels'
+import { resolveAvatarUrl } from '../../utils/avatar'
 import { useSessionStore } from '../../stores/session'
 import type { WorkspaceKind, WorkspaceOverviewEntry } from '../../types/workspace-overview'
 
@@ -175,12 +180,20 @@ const sortedEntries = computed(() => {
 const emptyHint = computed(() => overviewError.value || '本人工作区根目录下暂无目录')
 
 /**
- * 名称列展示：个人目录用目录名；机器人通道工作区用与左侧会话栏同源的合成标签
- * （飞书群{botId}·{chatId} / 飞书私聊 / 钉钉群… / 钉钉私聊，见 formatCloudGroupLabel）。
+ * 名称列展示：个人目录用目录名；机器人通道工作区用接口名称（飞书机器人名 / 群名称），
+ * 未命中时回退与左侧会话栏同源的合成标签（飞书群{botId}·{chatId} / 飞书私聊 / 钉钉群…）。
  */
 function displayName(entry: WorkspaceOverviewEntry): string {
+  void channelLabelsVersion.value
   if (entry.kind === 'channel') return formatCloudGroupLabel(`CLOUD:${entry.path}`)
   return entry.name
+}
+
+/** 通道条目头像（飞书机器人头像/群头像）；未命中返回 undefined，不渲染图片。 */
+function displayAvatar(entry: WorkspaceOverviewEntry): string | undefined {
+  void channelLabelsVersion.value
+  if (entry.kind !== 'channel') return undefined
+  return resolveAvatarUrl(channelWorkspaceAvatarUrl(entry.path))
 }
 
 /** 群聊通道工作区：多人共享，不提供删除。 */
@@ -268,8 +281,14 @@ async function confirmDelete() {
   }
 }
 
-onMounted(load)
-onActivated(load)
+onMounted(() => {
+  // 通道工作区展示名（飞书机器人名/群名）先于总览加载，避免总览先渲染出 chatId 推导名。
+  void loadChannelWorkspaceLabels().finally(() => load())
+})
+onActivated(() => {
+  void loadChannelWorkspaceLabels()
+  void load()
+})
 </script>
 
 <style scoped>
@@ -302,6 +321,15 @@ onActivated(load)
 .ws-name {
   font-size: var(--aw-text-caption);
   color: var(--aw-ink);
+}
+
+.ws-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  object-fit: cover;
+  margin-right: 6px;
+  vertical-align: -4px;
 }
 
 .ws-git-tag {

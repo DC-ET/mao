@@ -556,6 +556,18 @@ export async function fetchWorkspaceOverview(): Promise<WorkspaceOverviewResult>
   return data ?? { entries: [], error: null }
 }
 
+/** 通道工作区展示信息（飞书私聊机器人名/头像、群聊群名/群头像）：解析不到的字段不下发，前端回退推导名/默认图标。 */
+export interface ChannelWorkspaceLabel {
+  path: string
+  name: string
+  avatar?: string
+}
+
+export async function fetchChannelWorkspaceLabels(): Promise<ChannelWorkspaceLabel[]> {
+  const { data } = await api.get('/files/channel-workspace-labels')
+  return data ?? []
+}
+
 export async function refreshWorkspaceOverview(path?: string | null): Promise<void> {
   await api.post('/files/workspace-overview/refresh', { path: path ?? null })
 }

@@ -21,7 +21,7 @@ export interface FeishuSessionAdapter {
   /**
    * 钉会话入口（群 `/new` 指针竞态防护）：会话已由 buildGroupContext 当时的指针确定，不再读新指针；
    * 但适配器的既有副作用必须保留——resolveFeishuUserId（executionUserId）、applyFeishuBotConfig（机器人热切换）、
-   * ensureFeishuSessionTitle（群名补标题）。未配置时钉会话路径回退 getOrCreateSession。
+   * 群名称刷新（feishu_chat.title 展示名）。未配置时钉会话路径回退 getOrCreateSession。
    */
   pinnedSession?(accountId: string, context: FeishuInboundContext, sessionId: number, workspace: string | null): Promise<{ id: number; workspace?: string | null; executionUserId?: number | null }>;
   /** 保存用户消息。metadata 用于标记该消息与某条队列行的关联（hydrate 判断消息是否已落库）。 */

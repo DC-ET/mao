@@ -103,6 +103,8 @@ describe('FeishuMessageService', () => {
     expect(conv.sessionId).toBe(9);
     expect(sessionFactory.create).toHaveBeenCalledOnce();
     expect(repository.saveConversation).toHaveBeenCalledWith(expect.objectContaining({ appId: '1', chatId: 'oc_group', sessionId: 9, ownerUserId: 3 }));
+    // 首次会话同样标记「等待首条消息命名」（2026-12-07 统一口径）：标题一律由首条用户消息生成。
+    expect(repository.upsertSessionChannel).toHaveBeenCalledWith(9, '1', 'oc_group', 'group', true);
   });
 
   it('creates p2p conversation keyed by prefixed identity with owner isolation', async () => {
@@ -268,8 +270,8 @@ describe('FeishuMessageService', () => {
     const service = new FeishuMessageService(repository as never, sessionFactory as never, 20, 120);
     const result = await service.createGroupSession('1', makeContext({ messageId: 'om_new' }));
     expect(result).toEqual({ sessionId: 10, created: true });
-    // 工厂以 pendingTitle 调用（标题「飞书Bot会话」+ 待命名，不取群名）。
-    expect(sessionFactory.create).toHaveBeenCalledWith('1', expect.anything(), { pendingTitle: true });
+    // 工厂建会话不再带 pendingTitle 选项：标题统一「飞书Bot会话」+ 待命名（首条消息命名）。
+    expect(sessionFactory.create).toHaveBeenCalledWith('1', expect.anything());
     // 待命名标志为 1；水位线推进到 /new 日志 id（清摘要由 switchGroupSession 单条 UPDATE 完成）。
     expect(repository.upsertSessionChannel).toHaveBeenCalledWith(10, '1', 'oc_group', 'group', true);
     expect(repository.switchGroupSession).toHaveBeenCalledWith('1', 'oc_group', 10, 55, { ownerUserId: 5, workspace: '/ws/group' });

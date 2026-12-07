@@ -69,6 +69,8 @@ export interface FeishuHandlerDeps {
   /** 飞书消息层（app-feishu-messaging）先于 harness 装配，这里只做消费。 */
   feishuMessageRepository: MysqlFeishuMessageRepository;
   feishuMessageService: FeishuMessageService;
+  /** 飞书群名称缓存（展示用）：群消息入站顺带刷新，不写会话标题。 */
+  feishuChatTitleService: { refreshInBackground(botId: string, chatId: string): void };
   getFeishuClient: FeishuClientHelper['getFeishuClient'];
   getFeishuChatTitle: FeishuClientHelper['getFeishuChatTitle'];
   sendFeishuText: FeishuClientHelper['sendFeishuText'];
@@ -104,14 +106,12 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
   const { db, cfg, ctx } = d;
 
   const {
-    feishuMessageRepository, feishuMessageService, getFeishuClient, getFeishuChatTitle, sendFeishuText,
+    feishuMessageRepository, feishuMessageService, getFeishuClient, sendFeishuText,
   } = d;
   const feishuSenderNames = new Map<string, Promise<string | null>>();
-  const { applyFeishuBotConfig, ensureFeishuSessionTitle } = createFeishuSessionHelper({
-    feishuBots: d.feishuBots, sessionService: d.sessionService, sessionRepo: d.sessionRepo, agentService: d.agentService, modelService: d.modelService, getFeishuChatTitle,
-    // 群 /new 新建的会话（待命名标志=1）：群名补标题让位给首条 @ 的 LLM 短标题。
-    isAwaitingFirstMessageTitle: async (sessionId: number) =>
-      (await feishuMessageService.findSessionChannel(sessionId))?.awaitingFirstMessageTitle === 1,
+  const { applyFeishuBotConfig, refreshFeishuChatTitle } = createFeishuSessionHelper({
+    feishuBots: d.feishuBots, sessionService: d.sessionService, sessionRepo: d.sessionRepo, agentService: d.agentService, modelService: d.modelService,
+    refreshChatTitle: (accountId: string, chatId: string) => d.feishuChatTitleService.refreshInBackground(accountId, chatId),
   });
   ctx.notifyFeishuPendingMismatch = async (pending: any) => {
     await sendFeishuText(pending.appId, pending.event, FEISHU_ECP_IDENTITY_MISMATCH_TEXT);
@@ -180,12 +180,12 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
           ? await feishuMessageService.getOrCreateGroup(accountId, context)
           : await feishuMessageService.getOrCreateP2p(accountId, context, triggerUserId);
         await applyFeishuBotConfig(conversation.sessionId, Number(accountId));
-        void ensureFeishuSessionTitle(conversation.sessionId, Number(accountId), context);
+        refreshFeishuChatTitle(accountId, context);
         return { id: conversation.sessionId, workspace: conversation.workspace ?? null, executionUserId: triggerUserId ?? null };
       },
       // 钉会话入口（群 /new 指针竞态防护）：不读新指针、不创建，但适配器副作用照跑——
-      // executionUserId 解析、机器人 Agent/模型热切换、群名补标题（R9，实现抽为 createPinnedSessionAdapter 可测）。
-      pinnedSession: createPinnedSessionAdapter({ resolveFeishuUserId, applyFeishuBotConfig, ensureFeishuSessionTitle }),
+      // executionUserId 解析、机器人 Agent/模型热切换、群名称刷新（R9，实现抽为 createPinnedSessionAdapter 可测）。
+      pinnedSession: createPinnedSessionAdapter({ resolveFeishuUserId, applyFeishuBotConfig, refreshFeishuChatTitle }),
       saveUserMessage: async (sessionId: number, content: any, metadata: any) => { await d.sessionService.saveMessage(sessionId, 'USER', content, null, null, null, 0, null, metadata ?? null); },
       updatePhase: async (sessionId: number, phase: any) => { await d.sessionService.updatePhase(sessionId, phase); },
       cleanupIncompleteTail: async (sessionId: number) => d.sessionService.cleanupIncompleteTail(sessionId),

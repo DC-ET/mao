@@ -3,7 +3,7 @@ import type { FeishuInboundContext, FeishuNormalizedMessage } from './types.js';
 import type { GroupContextSummarizer } from './group-context-summarizer.js';
 
 export interface FeishuSessionFactory {
-  /** pendingTitle=true：标题写「飞书Bot会话」并标记待命名，不取群名（群 `/new` 新会话，首条 @ 再生成短标题）。 */
+  /** 建会话（标题一律「飞书Bot会话」+ 首条用户消息命名；options.pendingTitle 已无行为差异，保留签名兼容）。 */
   create(accountId: string, context: FeishuInboundContext, options?: { pendingTitle?: boolean }): Promise<{ sessionId: number; ownerUserId: number; workspace?: string | null }>;
 }
 
@@ -184,7 +184,7 @@ export class FeishuMessageService {
       if (existing != null && !(await this.repository.hasSessionUserMessage(existing.sessionId))) {
         return { sessionId: existing.sessionId, created: false };
       }
-      const session = await this.sessionFactory.create(accountId, context, { pendingTitle: true });
+      const session = await this.sessionFactory.create(accountId, context);
       // 标记「等待首条消息命名」。失败仅告警：会话已建成，命名是体验增强，不应让创建整体报失败。
       try {
         await this.repository.upsertSessionChannel(session.sessionId, accountId, chatId, 'group', true);
@@ -448,6 +448,15 @@ export class FeishuMessageService {
     const existing = await this.repository.findGroupConversation(accountId, chatId, ownerUserId);
     if (existing != null) return existing;
     const session = await this.sessionFactory.create(accountId, context);
+    // 首次会话同样标记「等待首条消息命名」（2026-12-07 统一口径）：群/私聊标题一律由首条用户消息生成，
+    // 不再取群名；群名只用于工作区展示名（feishu_chat.title）。失败仅告警，不影响建会话。
+    try {
+      await this.repository.upsertSessionChannel(
+        session.sessionId, accountId, chatId, chatId.startsWith('p2p:') ? 'p2p' : 'group', true,
+      );
+    } catch (error) {
+      console.warn(`飞书首次会话待命名标记失败, appId=${accountId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return this.repository.saveConversation({ appId: accountId, chatId, sessionId: session.sessionId, ownerUserId: session.ownerUserId, workspace: session.workspace });
   }
 }

@@ -201,6 +201,7 @@ import {
   type ReplyQuote,
 } from '../../utils/selection-quote'
 import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
+import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { getUploadConfig } from '../../utils/storageMode'
 import { generateUUID } from '../../utils/uuid'
@@ -357,6 +358,8 @@ const canSend = computed(() => {
 })
 
 const dirName = computed(() => {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
   if (!props.workspace) return ''
   // 通道工作区（飞书群/私聊、钉钉）：任务面板分组别名优先，回落通道标签（飞书群1·oc_d1254d0）。
   // 仅 CLOUD 参与：本地目录即使恰好含 feishu-chat 段也不该被当成通道工作区。
@@ -373,6 +376,8 @@ const dirName = computed(() => {
 })
 
 const cloudIndicatorLabel = computed(() => {
+  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
+  void channelLabelsVersion.value
   if (props.executionMode === 'CLOUD') {
     const channelLabel = channelWorkspaceLabel(
       props.workspace,

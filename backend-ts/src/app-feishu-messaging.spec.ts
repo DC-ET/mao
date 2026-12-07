@@ -1,18 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { feishuSessionTitleOf } from './app-feishu-messaging.js';
+import { FEISHU_DEFAULT_SESSION_TITLE } from './app-feishu-messaging.js';
 
-describe('feishuSessionTitleOf', () => {
-  it('keeps the pending default title for group /new sessions instead of the group name (D6)', () => {
-    expect(feishuSessionTitleOf({ pendingTitle: true, isGroup: true, isThread: false, groupTitle: '项目群' })).toBe('飞书Bot会话');
-  });
-
-  it('uses the group name for normal non-thread group sessions, falling back to the default when empty', () => {
-    expect(feishuSessionTitleOf({ isGroup: true, isThread: false, groupTitle: '项目群' })).toBe('项目群');
-    expect(feishuSessionTitleOf({ isGroup: true, isThread: false, groupTitle: '' })).toBe('飞书Bot会话');
-  });
-
-  it('uses the default title for threads and p2p regardless', () => {
-    expect(feishuSessionTitleOf({ isGroup: true, isThread: true, groupTitle: '项目群' })).toBe('飞书Bot会话');
-    expect(feishuSessionTitleOf({ isGroup: false, isThread: false, groupTitle: '项目群' })).toBe('飞书Bot会话');
+describe('FEISHU_DEFAULT_SESSION_TITLE', () => {
+  it('is the placeholder title that gates first-message naming', () => {
+    // 建会话一律用该默认标题 + awaiting 标志；首条用户消息命名门禁依赖标题仍等于它。
+    expect(FEISHU_DEFAULT_SESSION_TITLE).toBe('飞书Bot会话');
   });
 });

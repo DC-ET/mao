@@ -25,6 +25,7 @@ import type { GitCommitMessageService } from './git-commit-message.service.js';
 import type { GitWriteOperationService, LocalGitActivity } from './git-write-operation.service.js';
 import type { WorkspaceWriteService } from './workspace-write.service.js';
 import type { WorkspaceOverviewService } from './workspace-overview.service.js';
+import type { ChannelWorkspaceLabel, ChannelWorkspaceLabelService } from './channel-workspace-label.service.js';
 import { hasImageFileExtension, type LocalFileFetchOutcome } from '../harness/local/local-file-fetch.service.js';
 import type { RemoteFileOp, RemoteFileProxyService } from './remote-file-proxy.service.js';
 
@@ -37,6 +38,8 @@ export interface FileRouteDeps {
   gitWriteOperationService: GitWriteOperationService;
   workspaceWriteService: WorkspaceWriteService;
   workspaceOverviewService: WorkspaceOverviewService;
+  /** 通道工作区展示名（桌面端工作区名称）：飞书私聊机器人名 / 群聊群名。未装配时接口返回空表。 */
+  channelWorkspaceLabels?: Pick<ChannelWorkspaceLabelService, 'list'>;
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18）：workspace-download 的 LOCAL 分流走它，绝不直读服务器文件系统。 */
   localFileFetchService: {
     fetch(sessionId: number, userId: number, relativePath: string, workspace: string | null | undefined): Promise<LocalFileFetchOutcome>;
@@ -613,6 +616,16 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const { entries, error } = await workspaceOverviewService.listOverview(userId);
     return sendOk(reply, { entries, error });
+  });
+
+  // 通道工作区展示名（桌面端「工作区名称」）：飞书私聊 = 机器人名称、群聊 = 群名称。
+  // 只下发解析到名称的条目；前端未命中时回退路径推导名（飞书群2·oc_xxx / 飞书私聊）。
+  app.get('/v1/files/channel-workspace-labels', async (request, reply) => {
+    const userId = requireUserId(request);
+    const labels: ChannelWorkspaceLabel[] = deps.channelWorkspaceLabels == null
+      ? []
+      : await deps.channelWorkspaceLabels.list(userId);
+    return sendOk(reply, labels);
   });
 
   // 删除确认弹层取活跃引用清单（D4③：失败信封无 data 字段，409 无法携带结构化清单，

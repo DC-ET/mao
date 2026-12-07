@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   channelGroupKey,
   channelWorkspaceLabel,
@@ -32,6 +32,7 @@ import {
   validateProjectSlug,
   workspaceTailLabel
 } from './cloud-project'
+import { channelWorkspaceDisplayName, resetChannelWorkspaceLabelsForTest, setChannelWorkspaceLabels } from './channel-labels'
 
 const cloud = (workspace: string, extra: Partial<{ projectKey: string; agentId: string; source: string }> = {}) => ({ executionMode: 'CLOUD' as const, workspace, ...extra })
 
@@ -219,9 +220,9 @@ describe('formatCloudGroupLabel', () => {
     expect(formatCloudGroupLabel('FEISHU_PRIVATE:7', { agentName: 'Coder', title: '飞书Bot会话' })).toBe('Coder')
   })
 
-  it('labels Feishu groups with Agent and workspace path, not topic session title', () => {
+  it('labels Feishu groups with workspace path, not Agent prefix or topic session title', () => {
     expect(formatCloudGroupLabel('FEISHU_GROUP:/opt/mao-data/workspace/feishu-chat/1/oc_abc', { agentName: 'Coder', title: '告警群' }))
-      .toBe('Coder:飞书群1·oc_abc')
+      .toBe('飞书群1·oc_abc')
   })
 
   it('labels embed groups with Agent name and honors aliases via resolveGroupLabel', () => {
@@ -344,14 +345,14 @@ describe('resolveGroupLabel', () => {
     ).toBe('临时工作区')
   })
 
-  it('keeps feishu group composite label as fallback', () => {
+  it('keeps feishu group path label as fallback (no Agent prefix)', () => {
     expect(
       resolveGroupLabel(
         'FEISHU_GROUP:/opt/mao-data/workspace/feishu-chat/1/oc_abc',
         {},
         { agentName: 'Coder', title: '话题标题' }
       )
-    ).toBe('Coder:飞书群1·oc_abc')
+    ).toBe('飞书群1·oc_abc')
   })
 })
 
@@ -659,5 +660,48 @@ describe('shortWorkspacePath（摘要块第二行的路径尾段）', () => {
   it('短路径原样展示，Windows 盘符路径同样只留后两级', () => {
     expect(shortWorkspacePath('/tmp/ws')).toBe('/tmp/ws')
     expect(shortWorkspacePath('D:\\work\\demo')).toBe('…/work/demo')
+  })
+})
+
+describe('通道工作区接口名称（飞书机器人名 / 群名称）', () => {
+  const groupWs = '/data/workspace/feishu-chat/2/oc_abc'
+  const privateWs = '/data/workspace/feishu-chat/2/private-7'
+
+  afterEach(() => {
+    resetChannelWorkspaceLabelsForTest()
+  })
+
+  it('群聊：名称表优先于路径推导名，且不带 Agent 前缀', () => {
+    setChannelWorkspaceLabels([{ path: groupWs, name: 'VTN研发群' }])
+    expect(formatCloudGroupLabel(`FEISHU_GROUP:${groupWs}`, { agentName: 'Coder', title: '' })).toBe('VTN研发群')
+    expect(formatCloudGroupLabel(`CLOUD:${groupWs}`)).toBe('VTN研发群')
+    expect(channelWorkspaceLabel(groupWs, undefined, '7', {})).toBe('VTN研发群')
+    expect(resolveGroupLabel(`FEISHU_GROUP:${groupWs}`, {}, { agentName: 'Coder', title: '' })).toBe('VTN研发群')
+  })
+
+  it('私聊：展示机器人名称，未命中回退 Agent 名（分组）/「飞书私聊」（芯片）', () => {
+    setChannelWorkspaceLabels([{ path: privateWs, name: '梁子' }])
+    expect(formatCloudGroupLabel('FEISHU_PRIVATE:7', { agentName: 'Coder', title: '', workspace: privateWs })).toBe('梁子')
+    expect(channelWorkspaceLabel(privateWs, 'feishu-2-private-7', '7', {})).toBe('梁子')
+    // 未命中：分组 label 保持 Agent 名兜底，工作区芯片回落「飞书私聊」。
+    expect(formatCloudGroupLabel('FEISHU_PRIVATE:7', { agentName: 'Coder', title: '', workspace: '/data/workspace/feishu-chat/2/private-8' })).toBe('Coder')
+    expect(channelWorkspaceLabel('/data/workspace/feishu-chat/2/private-8', 'feishu-2-private-8', '7', {})).toBe('飞书私聊')
+  })
+
+  it('用户重命名别名优先级最高（高于接口名称）', () => {
+    setChannelWorkspaceLabels([{ path: groupWs, name: 'VTN研发群' }])
+    expect(channelWorkspaceLabel(groupWs, undefined, '7', { [`FEISHU_GROUP:${groupWs}`]: '我的群' })).toBe('我的群')
+    expect(resolveGroupLabel(`FEISHU_GROUP:${groupWs}`, { [`FEISHU_GROUP:${groupWs}`]: '我的群' }, { agentName: 'Coder', title: '' })).toBe('我的群')
+  })
+
+  it('空名称与重复路径按覆盖语义处理，路径分隔符做归一化', () => {
+    setChannelWorkspaceLabels([
+      { path: groupWs + '/', name: '第一版' },
+      { path: groupWs, name: '最终版' },
+      { path: privateWs, name: '  ' },
+    ])
+    expect(channelWorkspaceDisplayName(groupWs)).toBe('最终版')
+    // 空名称条目不进入名称表
+    expect(channelWorkspaceDisplayName(privateWs)).toBeNull()
   })
 })
