@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "private": true,
-  "version": "0.0.543",
+  "version": "0.0.544",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
