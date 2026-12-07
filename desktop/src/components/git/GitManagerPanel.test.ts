@@ -12,6 +12,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 const state = vi.hoisted(() => ({
   status: null as any,
   loading: false,
+  files: [] as Array<{ path: string; changeType: string }>,
+  discardAllCalls: 0,
   calls: [] as string[],
   refreshReposCalls: 0,
   refreshRemoteCalls: 0,
@@ -41,7 +43,16 @@ vi.mock('element-plus', () => ({
 }))
 
 // ---- mock 子视图（断言只关心状态条按钮）----
-vi.mock('../task/GitChangeList.vue', () => ({ default: { name: 'GitChangeList', render() { return null } } }))
+vi.mock('../task/GitChangeList.vue', () => ({
+  default: {
+    name: 'GitChangeList',
+    // 面板通过模板 ref 调子组件暴露的 discardAll（确认 + 摘要流程仍在 GitChangeList 内）
+    setup(_: unknown, { expose }: any) {
+      expose({ discardAll: async () => { state.discardAllCalls += 1 } })
+      return () => null
+    },
+  },
+}))
 vi.mock('./GitHistoryView.vue', () => ({ default: { name: 'GitHistoryView', render() { return null } } }))
 vi.mock('./GitBranchesView.vue', async () => {
   const { h } = await import('vue')
@@ -78,6 +89,9 @@ vi.mock('../../composables/useGitRepos', async () => {
       selectedRepo: ref(null),
       // 仓库身份就绪（生产由 useGitRepos 计算）；缺省 true 让面板进入正常请求态
       requestReady: ref(true),
+      // loading / error 与真实 composable 同形：面板的子导航「撤销全部」判定会读它们
+      loading: ref(false),
+      error: ref(null),
       refresh: async () => { state.refreshReposCalls += 1 },
       selectRepo: (path: string) => {
         state.selectedRepoPaths.push(path)
@@ -94,7 +108,7 @@ vi.mock('../../composables/useGitStatus', async () => {
       loading: ref(state.loading),
       error: ref(null),
       status: ref(state.status),
-      files: ref([]),
+      files: ref(state.files),
       remoteLoading: ref(false),
       refreshRemote: async () => { state.refreshRemoteCalls += 1 },
       refreshWithRemoteConfirmation: async () => { state.refreshRemoteCalls += 1 },
@@ -171,6 +185,8 @@ beforeEach(() => {
   document.body.innerHTML = ''
   state.status = null
   state.loading = false
+  state.files = []
+  state.discardAllCalls = 0
   state.calls = []
   state.refreshReposCalls = 0
   state.refreshRemoteCalls = 0
@@ -411,6 +427,55 @@ describe('GitManagerPanel 摘要点仓库', () => {
     await nextTick()
     expect(state.selectedRepoPaths.at(-1)).toBe('other')
     expect(state.managerActiveView!.value).toBe('changes')
+    app.unmount()
+  })
+})
+
+// 子导航行「撤销全部」：变更视图工具栏整行与子导航「变更 N」重复，已省掉（hide-toolbar），
+// 按钮挪到子导航行右端，确认 + 摘要流程仍由 GitChangeList 内部承载。
+describe('GitManagerPanel 子导航「撤销全部」', () => {
+  const discardAllBtn = (host: HTMLElement) =>
+    host.querySelector('button.git-discard-all[aria-label="撤销全部未提交改动"]') as HTMLButtonElement | null
+
+  it('变更视图有改动：按钮出现在子导航行，点击走 GitChangeList 暴露的 discardAll', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [{ path: 'a.txt', changeType: 'MODIFIED' }]
+    const { host, app } = mountPanel()
+    const btn = discardAllBtn(host)!
+    expect(btn).toBeTruthy()
+    expect(btn.closest('.git-subnav-actions')).toBeTruthy()
+    expect(btn.disabled).toBe(false)
+    btn.click()
+    await settle()
+    expect(state.discardAllCalls).toBe(1)
+    app.unmount()
+  })
+
+  it('无改动：不出现撤销全部按钮', () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = []
+    const { host, app } = mountPanel()
+    expect(discardAllBtn(host)).toBeNull()
+    app.unmount()
+  })
+
+  it('非变更视图：不出现撤销全部按钮', () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [{ path: 'a.txt', changeType: 'MODIFIED' }]
+    state.initialManagerView = 'history'
+    const { host, app } = mountPanel()
+    expect(discardAllBtn(host)).toBeNull()
+    app.unmount()
+  })
+
+  it('读取中：按钮禁用并说明原因', () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [{ path: 'a.txt', changeType: 'MODIFIED' }]
+    state.loading = true
+    const { host, app } = mountPanel()
+    const btn = discardAllBtn(host)!
+    expect(btn.disabled).toBe(true)
+    expect(state.tooltips).toContain('正在读取 Git 状态')
     app.unmount()
   })
 })

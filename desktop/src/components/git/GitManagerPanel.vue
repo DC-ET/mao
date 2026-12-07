@@ -99,6 +99,21 @@
           @click="activeView = view.id"
         >{{ view.label }}<span v-if="view.id === 'changes' && gitFiles.length > 0" class="git-subnav-count">{{ gitFiles.length }}</span></button>
       </div>
+      <!-- 「撤销全部」原在变更视图工具栏：那行标题与上面的「变更 N」完全重复，整行已省（hide-toolbar），按钮挪到子导航行右端 -->
+      <div v-if="showDiscardAll" class="git-subnav-actions">
+        <el-tooltip :content="discardAllDisabledReason || '撤销全部未提交改动'" placement="top" :show-after="300">
+          <span>
+            <button
+              class="git-status-btn git-discard-all"
+              :disabled="!!discardAllDisabledReason"
+              aria-label="撤销全部未提交改动"
+              @click="changeListRef?.discardAll?.()"
+            >
+              <el-icon :size="14" :class="{ spinning: operation === 'discard' }"><RefreshLeft /></el-icon>
+            </button>
+          </span>
+        </el-tooltip>
+      </div>
     </div>
 
     <!-- 视图区 -->
@@ -113,6 +128,7 @@
       </div>
       <GitChangeList
         v-else-if="activeView === 'changes'"
+        ref="changeListRef"
         :files="gitFiles"
         :loading="gitLoading || reposLoading"
         :error="gitError"
@@ -131,6 +147,7 @@
         :repo-path="multiRepoMode ? selectedRepoPath : undefined"
         :provider="fileProvider"
         two-step-commit
+        hide-toolbar
         hide-refresh
         hide-sync
         :commit-message="commitDraft"
@@ -217,7 +234,7 @@
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
 import { ElMessage, ElTooltip } from 'element-plus'
-import { Download, Refresh, Upload } from '@element-plus/icons-vue'
+import { Download, Refresh, RefreshLeft, Upload } from '@element-plus/icons-vue'
 import GitChangeList from '../task/GitChangeList.vue'
 import GitHistoryView from './GitHistoryView.vue'
 import GitBranchesView from './GitBranchesView.vue'
@@ -230,7 +247,7 @@ import { useGitRepos } from '../../composables/useGitRepos'
 import { useGitStatus } from '../../composables/useGitStatus'
 import { useGitManager, type GitManagerView } from '../../composables/useGitManager'
 import { useGitOperations } from '../../composables/useGitOperations'
-import { gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
+import { gitDiscardDisabledReason, gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
 
 const props = defineProps<{
   sessionId: string
@@ -540,6 +557,33 @@ const syncState = computed<GitSyncState>(() => ({
 
 const pullDisabledReason = computed(() => gitPullDisabledReason(syncState.value))
 const pushDisabledReason = computed(() => gitPushDisabledReason(syncState.value))
+
+/**
+ * 子导航行「撤销全部」：按钮已从变更视图工具栏挪上来（工具栏整行与子导航「变更 N」重复），
+ * 确认框与摘要仍走 GitChangeList 内部流程，这里只提供禁用原因与触发入口。
+ * 只在变更视图真正渲染出列表时出现：仓库识别失败 / 仓库不可用时列表不渲染，按钮点击会静默无反应。
+ */
+const changeListRef = ref<{ discardAll: () => Promise<void> } | null>(null)
+
+const showDiscardAll = computed(
+  () =>
+    activeView.value === 'changes' &&
+    gitFiles.value.length > 0 &&
+    !(reposError.value && !reposRequestReady.value) &&
+    !selectedRepo.value?.unavailable,
+)
+
+const discardAllDisabledReason = computed(() =>
+  gitDiscardDisabledReason({
+    discarding: operation.value === 'discard',
+    committing: operation.value === 'commit-with-message',
+    generating: generatingMessage.value,
+    operation: changesOperation.value,
+    loading: gitLoading.value || reposLoading.value,
+    error: gitError.value,
+    fileCount: gitFiles.value.length,
+  }),
+)
 
 // Tab 切走再切回时 KeepAlive 保活：本地状态刷一次，再确认远端（只读状态条，不打断列表滚动）
 onActivated(() => {
@@ -922,6 +966,25 @@ onActivated(() => {
   padding: 3px;
   border-radius: 10px;
   background: var(--aw-canvas-parchment);
+  flex-shrink: 0;
+}
+
+/* 「撤销全部」：变更视图工具栏整行省掉后，按钮挂在子导航行右端（窄视口下轨道横向滚动，按钮不参与收缩） */
+.git-subnav-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+}
+
+.git-subnav-actions > span {
+  display: inline-flex;
+}
+
+.git-subnav-actions .git-discard-all:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--aw-danger) 10%, transparent);
+  color: var(--aw-danger);
 }
 
 .git-subnav-btn {

@@ -203,6 +203,37 @@ export function gitPushDisabledReason(state: GitSyncState): string {
   return ''
 }
 
+/**
+ * 「撤销全部」入口的禁用判定输入（中央 Git 管理器子导航行与 GitChangeList 工具栏共用同一口径）。
+ * 字段全部可选：调用方按自己手里的状态填空，缺省按「不满足」处理。
+ */
+export interface GitDiscardState {
+  /** 撤销进行中 */
+  discarding?: boolean
+  /** 两步提交进行中 */
+  committing?: boolean
+  /** LLM 生成提交信息中 */
+  generating?: boolean
+  /** 任意 Git 写操作在途 */
+  operation?: string | null
+  loading?: boolean
+  error?: string
+  /** 当前变更文件数：0 时没有可撤销的改动 */
+  fileCount?: number
+}
+
+/** 「撤销全部」禁用原因；返回空串表示可点。 */
+export function gitDiscardDisabledReason(state: GitDiscardState): string {
+  if (state.discarding) return '撤销进行中'
+  if (state.committing) return '提交进行中'
+  if (state.generating) return '正在生成提交信息…'
+  if (state.operation) return 'Git 操作进行中'
+  if (state.loading) return '正在读取 Git 状态'
+  if (state.error) return 'Git 状态不可用'
+  if ((state.fileCount ?? 0) === 0) return '没有可撤销的改动'
+  return ''
+}
+
 /** 收集节点下全部文件路径（目录撤销：服务端只认文件路径，目录节点本身不在变更集里）。 */
 export function collectTreeFilePaths(node: GitTreeNode, out: string[] = []): string[] {
   if (node.kind === 'file') out.push(node.file.path)

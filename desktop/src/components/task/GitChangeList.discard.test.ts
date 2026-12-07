@@ -90,4 +90,31 @@ describe('GitChangeList 撤销改动', () => {
     expect((host.querySelector('.git-discard-btn') as HTMLButtonElement).title).toBe('撤销进行中')
     app.unmount()
   })
+
+  // 中央 Git 管理器：工具栏整行与子导航「变更 N」重复，面板传 hideToolbar 省掉；
+  // 「撤销全部」按钮改挂在面板子导航行，通过 ref 调这里暴露的 discardAll（确认 + 摘要流程不复制一份）。
+  it('hideToolbar：工具栏整行不渲染，discardAll() 仍走确认并发出 discard(null, 摘要)', async () => {
+    confirm.mockResolvedValue('confirm')
+    const { host, onDiscard, app } = mount({ allowDiscard: true, hideToolbar: true })
+    expect(host.querySelector('.git-toolbar')).toBeNull()
+    expect(host.querySelector('.git-discard-all')).toBeNull()
+    // 文件行撤销按钮不受影响
+    expect(host.querySelector('.git-discard-btn')).toBeTruthy()
+    const vm = (app as any)._instance.subTree.component.exposed as { discardAll: () => Promise<void> }
+    await vm.discardAll()
+    await settle()
+    expect(confirm.mock.calls[0][0]).toContain('将撤销全部 2 个文件的未提交改动')
+    expect(onDiscard).toHaveBeenCalledWith(null, await gitDiscardDigest(['a.txt', 'shots/zhihu-home.png']))
+    app.unmount()
+  })
+
+  it('hideToolbar + 撤销进行中：discardAll() 直接返回，不弹确认也不发请求', async () => {
+    const { onDiscard, app } = mount({ allowDiscard: true, hideToolbar: true, discarding: true })
+    const vm = (app as any)._instance.subTree.component.exposed as { discardAll: () => Promise<void> }
+    await vm.discardAll()
+    await settle()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onDiscard).not.toHaveBeenCalled()
+    app.unmount()
+  })
 })

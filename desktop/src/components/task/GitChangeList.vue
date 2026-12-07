@@ -1,6 +1,7 @@
 <template>
   <div class="git-change-list">
-    <div class="git-toolbar">
+    <!-- 工具栏：中央 Git 管理器传 hideToolbar（标题与子导航「变更 N」重复，整行省掉；撤销全部由面板放到子导航行） -->
+    <div v-if="!hideToolbar" class="git-toolbar">
       <div class="git-toolbar-title">
         变更
         <span v-if="!loading" class="git-count">{{ files.length }}</span>
@@ -61,7 +62,7 @@
         <textarea
           class="git-commit-input"
           :value="commitMessage"
-          rows="3"
+          rows="2"
           placeholder="提交信息（可用右上角按钮让 LLM 生成，之后可自由编辑）"
           @input="emit('update:commit-message', ($event.target as HTMLTextAreaElement).value)"
         />
@@ -151,6 +152,7 @@ import {
   collectDirPaths,
   collectTreeFilePaths,
   gitDiscardDigest,
+  gitDiscardDisabledReason,
   gitPullDisabledReason,
   gitPushDisabledReason,
 } from '../../utils/git-manager'
@@ -184,6 +186,8 @@ const props = defineProps<{
   hideSync?: boolean
   /** 中央 Git 管理器两步提交：显示提交信息框并隐藏工具栏 ✓；侧边栏不传，保持一步提交 */
   twoStepCommit?: boolean
+  /** 中央 Git 管理器：整行工具栏不渲染（标题与子导航「变更 N」重复）；撤销全部改由面板放在子导航行 */
+  hideToolbar?: boolean
   /** 提交信息输入框内容（草稿由父级持有，切仓库 / 提交成功后清空） */
   commitMessage?: string
   /** LLM 生成提交信息中（✨ 旋转态） */
@@ -345,16 +349,17 @@ const commitWithMessageDisabledReason = computed(() => {
   return ''
 })
 
-const discardDisabledReason = computed(() => {
-  if (props.discarding) return '撤销进行中'
-  if (props.committing) return '提交进行中'
-  if (props.generating) return '正在生成提交信息…'
-  if (props.operation) return 'Git 操作进行中'
-  if (props.loading) return '正在读取 Git 状态'
-  if (props.error) return 'Git 状态不可用'
-  if (props.files.length === 0) return '没有可撤销的改动'
-  return ''
-})
+const discardDisabledReason = computed(() =>
+  gitDiscardDisabledReason({
+    discarding: props.discarding,
+    committing: props.committing,
+    generating: props.generating,
+    operation: props.operation,
+    loading: props.loading,
+    error: props.error,
+    fileCount: props.files.length,
+  }),
+)
 
 async function confirmDiscard(message: string): Promise<boolean> {
   const warning = props.agentRunning ? 'Agent 正在运行，可能仍在修改这些文件。' : ''
@@ -427,6 +432,12 @@ function toggleDir(path: string) {
   if (collapsed.has(path)) collapsed.delete(path)
   else collapsed.add(path)
 }
+
+/**
+ * 「撤销全部」按钮在中央 Git 管理器里位于子导航行（hideToolbar 时工具栏整行不渲染）：
+ * 面板通过 ref 触发这里同一套「确认 → 摘要 → discard」流程，不在面板侧复制一份。
+ */
+defineExpose({ discardAll: handleDiscardAll })
 
 // buildGitTree / collectDirPaths 已下沉至 utils/git-manager.ts（与分支对比视图共用同一树实现）。
 </script>
@@ -519,8 +530,8 @@ function toggleDir(path: string) {
 .git-commit-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--aw-divider-soft);
   flex-shrink: 0;
 }
@@ -535,8 +546,8 @@ function toggleDir(path: string) {
 .git-commit-input {
   flex: 1;
   min-width: 0;
-  min-height: 72px;
-  padding: 10px 44px 10px 12px; /* 右侧为框内右上角悬浮的 ✨ 按钮预留 */
+  min-height: 52px;
+  padding: 8px 44px 8px 12px; /* 右侧为框内右上角悬浮的 ✨ 按钮预留 */
   border: 1px solid var(--aw-hairline);
   border-radius: var(--aw-radius-md);
   background: var(--aw-surface-pearl);
@@ -602,7 +613,7 @@ function toggleDir(path: string) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 28px;
   padding: 0 14px;
   border: none;
   border-radius: var(--aw-radius-sm);
