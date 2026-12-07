@@ -2,12 +2,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type * as Lark from '@larksuiteoapi/node-sdk';
 import { replaceMentionKeys } from './event-normalizer.js';
-import { collectPostImageKeys, describeMessageText } from './message-detail.js';
+import { collectPostImageKeys, describeMessageText, FEISHU_MERGE_FORWARD_TEXT } from './message-detail.js';
 import { botSenderLabel } from './message.service.js';
 import { clipByCodePoints } from '../common/utf8.js';
 
-/** 飞书合并转发外壳的固定英文。只用于识别「日志里还没展开」，不拿它做入站分支。 */
-export const FEISHU_MERGE_FORWARD_TEXT = 'Merged and Forwarded Message';
+/** 固定英文常量的单一来源在 message-detail.ts（describeMessageText 生成占位时使用），此处 re-export 保持既有引用。 */
+export { FEISHU_MERGE_FORWARD_TEXT };
 
 const MAX_DEPTH = 3;
 const MAX_MESSAGES = 100;

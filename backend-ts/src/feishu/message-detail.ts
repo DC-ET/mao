@@ -15,6 +15,8 @@ export interface FeishuMessageDetail {
   /** post 多文件消息的全部文件（单文件消息为 null）：下载工具据此逐个下载。 */
   postFiles?: FeishuPostFileItem[] | null;
   senderId?: string | null;
+  /** 发送者类型（user/app），补拉根消息落库时用于区分人和机器人。 */
+  senderType?: string | null;
   createTime?: string | null;
 }
 
@@ -24,7 +26,7 @@ interface RawFeishuMessage {
   chat_id?: string;
   msg_type?: string;
   body?: { content?: string };
-  sender?: { id?: string };
+  sender?: { id?: string; sender_type?: string };
   create_time?: string;
 }
 
@@ -83,13 +85,19 @@ export async function fetchFeishuMessageDetail(client: Lark.Client, messageId: s
     fileName,
     postFiles: postFiles.length > 0 ? postFiles : null,
     senderId: raw.sender?.id ?? null,
+    senderType: raw.sender?.sender_type ?? null,
     createTime: raw.create_time ?? null,
   };
 }
 
+/** 飞书合并转发外壳的固定英文。只用于识别「日志里还没展开」，不拿它做入站分支。 */
+export const FEISHU_MERGE_FORWARD_TEXT = 'Merged and Forwarded Message';
+
 /** 消息类型 → 可读文本/占位符的单一实现：入站占位与引用消息预取共用，防止两套映射漂移。 */
 export function describeMessageText(msgType: string, content: Record<string, unknown>, messageId: string): string {
   if (msgType === 'text') return typeof content.text === 'string' ? content.text : '';
+  // 合并转发：未展开时保留固定英文，供 isUnexpandedMergeForwardText 识别并触发展开。
+  if (msgType === 'merge_forward') return FEISHU_MERGE_FORWARD_TEXT;
   if (msgType === 'image') return `[图片 msg=${messageId}]`;
   if (msgType === 'file') return `[文件:${typeof content.file_name === 'string' ? content.file_name : '未知文件'} msg=${messageId}]`;
   if (msgType === 'audio') return `[语音 msg=${messageId}]`;

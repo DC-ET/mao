@@ -58,6 +58,12 @@ function makeLogService(): { svc: Record<string, unknown>; rows: Map<number, Log
     releaseInboundMessage: vi.fn(async () => undefined),
     completeInboundMessage: vi.fn(async () => undefined),
     recordGroupMessage: vi.fn(async (_accountId: string, event: FeishuNormalizedMessage, isMention: boolean, options?: { enrichPending?: boolean }) => {
+      // 复刻 INSERT IGNORE：同 messageId 重复入站（迟到事件）返回已有行，不新增、不改 is_mention。
+      const existing = [...rows.values()].find((row) => row.messageId === event.messageId);
+      if (existing != null) {
+        calls.push(`record:${event.messageId}`);
+        return existing.id;
+      }
       nextId += 1;
       rows.set(nextId, {
         id: nextId, messageId: event.messageId!, msgType: event.messageType, content: event.text,
@@ -70,15 +76,33 @@ function makeLogService(): { svc: Record<string, unknown>; rows: Map<number, Log
       .filter((row) => row.enrichPending === 1)
       .sort((a, b) => a.id - b.id)
       .map((row) => ({ id: row.id, messageId: row.messageId, msgType: row.msgType }))),
+    findGroupLogIdByMessageId: vi.fn(async (_accountId: string, _chatId: string, messageId: string | null | undefined) => {
+      if (messageId == null) return null;
+      for (const row of rows.values()) if (row.messageId === messageId) return row.id;
+      return null;
+    }),
+    findGroupMessageLogState: vi.fn(async (_accountId: string, _chatId: string, messageId: string | null | undefined) => {
+      if (messageId == null) return null;
+      for (const row of rows.values()) {
+        if (row.messageId === messageId) {
+          return { id: row.id, isMention: row.isMention, msgType: row.msgType, content: row.content };
+        }
+      }
+      return null;
+    }),
+    findThreadContextWatermark: vi.fn(async () => 0),
     buildGroupContext: vi.fn(async () => {
       calls.push('context');
       const lines: string[] = [];
+      const injected: LogRow[] = [];
       for (const row of [...rows.values()].sort((a, b) => a.id - b.id)) {
         if (row.enrichPending === 1) break;
         if (row.isMention) continue;
         lines.push(`${row.messageId}:${row.content}`);
+        injected.push(row);
       }
-      return { conversation: {} as never, messages: [], prompt: lines.join('\n') };
+      // messages 与真实 buildGroupContext 一致：返回实际注入的行，供 processor 记录注入内容。
+      return { conversation: {} as never, messages: injected, prompt: lines.join('\n') };
     }),
     updateGroupMessageContent: vi.fn(async (id: number, content: string) => {
       const row = rows.get(id);
@@ -1466,5 +1490,194 @@ describe('FeishuInboundProcessor 合并窗口豁免渠道命令（D9）', () => 
     await processor.process('1', makeEvent({ messageId: 'om_tb2', text: '/stop', threadId: 'omt_1', isBotMentioned: false }));
     expect(onMessage).toHaveBeenCalledTimes(2);
     expect(onMessage.mock.calls[1][0].text).toBe('/stop');
+  });
+});
+
+describe('FeishuInboundProcessor 话题根补拉与事件乱序', () => {
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function threadProcessor(
+    onMessage: (ctx: FeishuInboundContext) => Promise<FeishuReply | null>,
+    options: ConstructorParameters<typeof FeishuInboundProcessor>[1] = {},
+  ): FeishuInboundProcessor {
+    return new FeishuInboundProcessor(makeHandler(onMessage), {
+      mergeWindowMs: 30, authorizeSender: async () => true,
+      ...options,
+    });
+  }
+
+  /** 话题内回复话题根的触发消息（parent_id === root_id）。 */
+  function threadReply(overrides: Partial<FeishuNormalizedMessage> = {}): FeishuNormalizedMessage {
+    return makeEvent({
+      messageId: 'om_reply', threadId: 'omt_1', rootId: 'om_root', parentId: 'om_root',
+      text: '@梁子 排查下这个问题', isBotMentioned: true, createTime: '1000',
+      ...overrides,
+    });
+  }
+
+  it('话题内回复触发时补拉尚未入库的话题根消息（合并转发事件迟到）', async () => {
+    const { svc, calls } = makeLogService();
+    const onMessage = vi.fn(async () => ({ text: 'ok' }));
+    const expandMergeForward = vi.fn(async () => '【合并转发，共 2 条】\n[2026-12-07 11:00] 贾海勇：压测报告打开很慢');
+    const fetchMessageDetail = vi.fn(async () => ({
+      messageId: 'om_root', msgType: 'merge_forward', text: 'Merged and Forwarded Message',
+      senderId: 'ou_other', createTime: '900',
+    }));
+    const processor = threadProcessor(onMessage, {
+      messageService: svc as never,
+      fetchMessageDetail: fetchMessageDetail as never,
+      expandMergeForward: expandMergeForward as never,
+      resolveSenderName: async () => '贾海勇',
+    });
+    await processor.process('1', threadReply());
+    await wait(120);
+    expect(fetchMessageDetail).toHaveBeenCalledWith('1', 'om_root');
+    expect(expandMergeForward).toHaveBeenCalledWith('1', 'om_root', null);
+    // 根消息先补入库、再读上下文：Agent 首轮就能拿到转发摘录。
+    const rootAt = calls.indexOf('record:om_root');
+    const contextAt = calls.indexOf('context');
+    expect(rootAt).toBeGreaterThan(-1);
+    expect(contextAt).toBeGreaterThan(rootAt);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage.mock.calls[0][0].groupContext).toContain('压测报告打开很慢');
+  });
+
+  it('根消息已入库时不再重复补拉', async () => {
+    const { svc, seed } = makeLogService();
+    seed({ id: 1, messageId: 'om_root', msgType: 'merge_forward', content: '已有摘录', enrichPending: 0, isMention: false });
+    const onMessage = vi.fn(async () => ({ text: 'ok' }));
+    const fetchMessageDetail = vi.fn(async () => null);
+    const processor = threadProcessor(onMessage, {
+      messageService: svc as never,
+      fetchMessageDetail: fetchMessageDetail as never,
+    });
+    await processor.process('1', threadReply());
+    await wait(120);
+    expect(fetchMessageDetail).not.toHaveBeenCalled();
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage.mock.calls[0][0].groupContext).toContain('已有摘录');
+  });
+
+  it('迟到到达且已注入过的根消息不再重复触发（合并转发比 @ 文本晚到）', async () => {
+    const { svc, seed } = makeLogService();
+    // 首轮补拉已把话题根（非 mention）入库，水位线覆盖它。
+    seed({ id: 1, messageId: 'om_root', msgType: 'merge_forward', content: '转发摘录', enrichPending: 0, isMention: false });
+    (svc as never as { findThreadContextWatermark: { mockResolvedValue: (v: number) => void } })
+      .findThreadContextWatermark.mockResolvedValue(1);
+    const onMessage = vi.fn(async () => ({ text: 'r' }));
+    const processor = threadProcessor(onMessage, { messageService: svc as never });
+    await processor.process('1', threadReply({ messageId: 'om_text', createTime: '2000' }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    // 卡片（话题根自身）创建时间更早、先发后到：行已是非 mention 且过水位线 → 只收尾 claim。
+    await processor.process('1', threadReply({
+      messageId: 'om_root', messageType: 'merge_forward', text: '', createTime: '900',
+    }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(svc.completeInboundMessage).toHaveBeenCalledWith('1', 'om_root');
+  });
+
+  it('迟到到达但未被注入过的消息仍触发一次（is_mention=1 的触发消息不能按水位线吞掉）', async () => {
+    const { svc } = makeLogService();
+    // 水位线即使很高，也不能证明 is_mention=1 的触发消息进过上下文。
+    (svc as never as { findThreadContextWatermark: { mockResolvedValue: (v: number) => void } })
+      .findThreadContextWatermark.mockResolvedValue(10);
+    const onMessage = vi.fn(async () => ({ text: 'r' }));
+    const processor = threadProcessor(onMessage, { messageService: svc as never });
+    await processor.process('1', threadReply({ messageId: 'om_text', createTime: '2000' }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    // 卡片行首次入库：is_mention=1，必须触发，宁可重复也不吞用户消息。
+    await processor.process('1', threadReply({
+      messageId: 'om_card', messageType: 'merge_forward', text: '', createTime: '900',
+    }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('跨用户迟到：A 的话题根已补拉注入，A 的卡片事件晚到也不再触发（B 追问场景）', async () => {
+    const { svc, seed } = makeLogService();
+    seed({ id: 1, messageId: 'om_root', msgType: 'merge_forward', content: '转发摘录', enrichPending: 0, isMention: false });
+    (svc as never as { findThreadContextWatermark: { mockResolvedValue: (v: number) => void } })
+      .findThreadContextWatermark.mockResolvedValue(1);
+    const onMessage = vi.fn(async () => ({ text: 'r' }));
+    const processor = threadProcessor(onMessage, { messageService: svc as never });
+    // B 先追问并触发（sender 不同）。
+    await processor.process('1', threadReply({ messageId: 'om_reply', senderId: 'ou_b', createTime: '2000' }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    // A 的根卡片事件晚到：行是非 mention、已过水位线，按话题判定跳过。
+    await processor.process('1', threadReply({
+      messageId: 'om_root', senderId: 'ou_a', messageType: 'merge_forward', text: '', createTime: '900',
+    }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('补拉根消息首次展开失败时，本轮用 rootPending 再补一次富化', async () => {
+    const { svc } = makeLogService();
+    const onMessage = vi.fn(async () => ({ text: 'ok' }));
+    let attempt = 0;
+    const expandMergeForward = vi.fn(async () => {
+      attempt += 1;
+      return attempt === 1 ? null : '【合并转发，共 1 条】\n[2026-12-07 11:00] 贾海勇：压测报告打开很慢';
+    });
+    const fetchMessageDetail = vi.fn(async () => ({
+      messageId: 'om_root', msgType: 'merge_forward', text: 'Merged and Forwarded Message',
+      senderId: 'ou_other', createTime: '900',
+    }));
+    const processor = threadProcessor(onMessage, {
+      messageService: svc as never,
+      fetchMessageDetail: fetchMessageDetail as never,
+      expandMergeForward: expandMergeForward as never,
+    });
+    await processor.process('1', threadReply());
+    await wait(150);
+    expect(expandMergeForward).toHaveBeenCalledTimes(2);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage.mock.calls[0][0].groupContext).toContain('压测报告打开很慢');
+  });
+
+  it('补拉与同轮重试都展开失败后，根事件晚到仍会补一轮，不让真实内容丢失', async () => {
+    const { svc } = makeLogService();
+    const onMessage = vi.fn(async () => ({ text: 'ok' }));
+    let attempt = 0;
+    const expandMergeForward = vi.fn(async () => {
+      attempt += 1;
+      return attempt <= 2 ? null : '【合并转发，共 1 条】\n[2026-12-07 11:00] 贾海勇：压测报告打开很慢';
+    });
+    const fetchMessageDetail = vi.fn(async () => ({
+      messageId: 'om_root', msgType: 'merge_forward', text: 'Merged and Forwarded Message',
+      senderId: 'ou_other', createTime: '900',
+    }));
+    const processor = threadProcessor(onMessage, {
+      messageService: svc as never,
+      fetchMessageDetail: fetchMessageDetail as never,
+      expandMergeForward: expandMergeForward as never,
+    });
+    await processor.process('1', threadReply());
+    await wait(150);
+    // 首轮补拉 + 同轮重试都失败：上下文里只有固定英文占位。
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage.mock.calls[0][0].groupContext).toContain('Merged and Forwarded Message');
+    // 根卡片事件晚到：prepare 里第三次展开成功、内容变化 → 不能被「已注入」判定吞掉。
+    await processor.process('1', threadReply({
+      messageId: 'om_root', messageType: 'merge_forward', text: '', createTime: '900',
+    }));
+    await wait(150);
+    expect(onMessage).toHaveBeenCalledTimes(2);
+    expect(onMessage.mock.calls[1][0].groupContext).toContain('压测报告打开很慢');
+  });
+
+  it('创建时间更新的消息（正常后续发言）不受迟到判定影响', async () => {
+    const { svc } = makeLogService();
+    const onMessage = vi.fn(async () => ({ text: 'r' }));
+    const processor = threadProcessor(onMessage, { messageService: svc as never });
+    await processor.process('1', threadReply({ messageId: 'om_a', createTime: '1000' }));
+    await wait(120);
+    await processor.process('1', threadReply({ messageId: 'om_b', text: '补充一句', createTime: '2000' }));
+    await wait(120);
+    expect(onMessage).toHaveBeenCalledTimes(2);
   });
 });

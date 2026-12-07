@@ -531,6 +531,11 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     }),
     expandMergeForward,
     resolveMergeWorkspace,
+    fetchMessageDetail: async (accountId: string, messageId: string) => {
+      const client = await getFeishuClient(Number(accountId));
+      if (client == null) return null;
+      return fetchFeishuMessageDetail(client, messageId);
+    },
     resolveMessageText: createResolveMessageTextHelper({ getFeishuClient }),
     resolveUserId: createResolveUserIdHelper({ feishuBinding: d.feishuBinding }),
     authorizeSender: createAuthorizeSenderHelper({ feishuBinding: d.feishuBinding, feishuMessageRepository, ecpAuth: d.ecpAuth, ecpSessionRepo: d.ecpSessionRepo }),

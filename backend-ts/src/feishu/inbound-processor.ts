@@ -1,14 +1,19 @@
 import type { FeishuInboundHandler, FeishuNormalizedMessage, FeishuInboundContext, FeishuReply, FeishuPostFileItem } from './types.js';
-import { inboundFileItems, inboundImageKeys, isInboundAttachmentOnly } from './event-normalizer.js';
+import { inboundFileItems, inboundImageKeys, isInboundAttachmentOnly, feishuCreateTimeMs } from './event-normalizer.js';
 import { groupCommandTextOf, isGroupNewSessionCommand, isNewSessionCommand, stripFeishuMentionNames } from './agent-inbound-handler.js';
 import { parseChannelCommand } from '../common/channel-command.js';
 import type { FeishuMessageService } from './message.service.js';
 import { botSenderLabel, isBotSender } from './message.service.js';
 import { describeMessageText, FEISHU_CARD_UPGRADE_FALLBACK } from './message-detail.js';
+import type { FeishuMessageDetail } from './message-detail.js';
+import { isUnexpandedMergeForwardText } from './merge-forward.js';
 import { InboundMergeWindow } from '../common/inbound-merge-window.js';
 
 /** 触发前同步补齐的待富化行上限：正常只有刚到达的一两条，上限只是防御僵死行拖慢触发。 */
 const PENDING_FLUSH_LIMIT = 10;
+
+/** 话题根补拉的等待上限：补拉只是上下文增强，飞书接口挂死不能拖住整轮触发（超时后迟到事件仍会兜底）。 */
+const ROOT_BACKFILL_TIMEOUT_MS = 8000;
 
 /** 可并入合并窗口的消息类型；其余（image/file/sticker/audio/video 等）到达即冲刷窗口后单独处理。
  *  带内嵌图片的 post 也豁免（imageKeys 非空）：媒体不跨消息合并，Agent 仍可按 msg 占位懒加载。 */
@@ -51,6 +56,8 @@ export interface FeishuInboundProcessorOptions {
   expandMergeForward?: (accountId: string, messageId: string, workspace: string | null) => Promise<string | null>;
   /** 合并转发落盘用的会话工作区。群聊按 chatId，私聊按 private-{userId}；失败返回 null。 */
   resolveMergeWorkspace?: (accountId: string, event: FeishuNormalizedMessage) => Promise<string | null> | string | null;
+  /** 按 messageId 拉取消息详情（话题根消息补拉用）。缺失时跳过补拉，行为与本改动前一致。 */
+  fetchMessageDetail?: (accountId: string, messageId: string) => Promise<FeishuMessageDetail | null>;
   /** 入站防抖合并窗口时长（ms）。0 = 关闭：消息到达即单条触发，行为与加窗之前一致。 */
   mergeWindowMs?: number;
 }
@@ -74,6 +81,8 @@ interface FeishuWindowEntry {
    *  触发前补齐待富化行时只等到此 ID 及更早的行：更晚的行属于后续触发，
    *  等它会把本批挂在后到消息的后台富化上，让后到消息的触发反超本批（合并顺序被破坏）。 */
   logId?: number;
+  /** 本批话题根补拉的待富化行快照（展开失败时为非空）：本批单独补富化，不受 pending 快照 LIMIT 影响。 */
+  rootPending?: { id: number; messageId: string; msgType: string };
 }
 
 export class FeishuInboundProcessor {
@@ -86,6 +95,17 @@ export class FeishuInboundProcessor {
 
   /** process() 入口同步分配的到达序号（跨 bot 单调即可，窗口内只比较同键条目）。 */
   private arrivalSeqCounter = 0;
+
+  /** 话题最近一次触发批次的「最新消息创建时间」（ms）：识别飞书事件乱序迟到。
+   *  key = accountId:chatId:threadId。只存内存：重启后迟到事件会正常触发一次（宁可重复不丢内容）。 */
+  private readonly lastTriggeredCreateTime = new Map<string, number>();
+
+  /** 话题根补拉的在飞行任务（accountId:chatId:rootId）：并发触发只拉一次，避免重复 API 调用与图片并发写盘。 */
+  private readonly rootBackfills = new Map<string, Promise<{ logId: number; pending: { id: number; messageId: string; msgType: string } | null } | null>>();
+
+  /** 已注入过上下文的群日志行内容（logId → content）：迟到判定用它确认「当前内容确实被 Agent 看过」，
+   *  补拉占位被展开/回填后内容会变，此时不能跳过（否则新内容只留在库里，永远进不了会话）。 */
+  private readonly injectedContentById = new Map<number, string>();
 
   /** 入站防抖合并窗口：windowMs=0 时所有消息走豁免路径单条触发，与现状恒等。 */
   private readonly window: InboundMergeWindow<FeishuWindowEntry>;
@@ -168,7 +188,89 @@ export class FeishuInboundProcessor {
       await this.flushEntries([entry]);
       return;
     }
+    // 迟到事件（创建时间早于同话题上一次触发，且已被注入过上下文）只收尾 claim，不再触发新任务：
+    // 飞书事件不保证按创建顺序投递，实测合并转发卡片会比同秒发出的 @ 文本晚 20s+ 到达。
+    if (await this.isLateInjectedMessage(entry)) {
+      await this.finishSkippedLateEntry(entry);
+      return;
+    }
     await this.window.submit(entry);
+  }
+
+  /** 迟到事件的 claim 收尾：与 flushEntries 的单条 finally 语义一致（不入窗，不会再有 flush 收尾）。 */
+  private async finishSkippedLateEntry(entry: FeishuWindowEntry): Promise<void> {
+    const messageService = this.options.messageService;
+    if (messageService == null) return;
+    try {
+      await messageService.completeInboundMessage(entry.accountId, entry.messageId);
+    } catch (error) {
+      console.warn(`飞书迟到消息 claim 收尾失败, messageId=${entry.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** 话题触发键（迟到判定按话题隔离；不含发送者：A 转发、B 追问的跨用户乱序也要能识别）。 */
+  private threadTriggerKey(entry: FeishuWindowEntry): string {
+    const event = entry.event;
+    return `${entry.accountId}:${event.chatId ?? ''}:${event.threadId ?? ''}`;
+  }
+
+  /**
+   * 迟到事件判定：话题内消息创建时间早于该话题上一次触发，且该日志行是「非触发消息」
+   * （is_mention=0，典型是补拉入库的话题根）并已不高于话题水位线时，跳过触发。
+   * - 必须 is_mention=0：触发消息自身的行是 is_mention=1，buildGroupContext 只推进水位线、
+   *   不注入正文；仅凭「logId ≤ 水位线」会把它误判成已注入，静默吞掉用户消息；
+   * - 必须已注入过：先发但事件后到、从未进过上下文的消息仍要触发一次，宁可重复也不吞内容；
+   * - 只对窗口路径生效：绑定后补投（bypassWindow）保留原语义，必须触发。
+   */
+  private async isLateInjectedMessage(entry: FeishuWindowEntry): Promise<boolean> {
+    const event = entry.event;
+    if (entry.kind !== 'trigger' || event.chatType !== 'group') return false;
+    if (event.threadId == null || event.threadId === '') return false;
+    const createdMs = feishuCreateTimeMs(event.createTime);
+    if (createdMs == null) return false;
+    const key = this.threadTriggerKey(entry);
+    const last = this.lastTriggeredCreateTime.get(key);
+    if (last == null || createdMs >= last) return false;
+    const messageService = this.options.messageService;
+    if (messageService == null || event.chatId == null) return false;
+    if (typeof messageService.findGroupMessageLogState !== 'function'
+      || typeof messageService.findThreadContextWatermark !== 'function') return false;
+    let state: { id: number; isMention: boolean; msgType: string; content: string } | null = null;
+    let watermark = 0;
+    try {
+      state = await messageService.findGroupMessageLogState(entry.accountId, event.chatId, entry.messageId);
+      if (state == null || state.isMention) return false;
+      // 合并转发仍是「未展开」占位：Agent 没拿到正文，不能跳过（宁可多触发一轮）。
+      if (state.msgType === 'merge_forward' && isUnexpandedMergeForwardText(state.content)) return false;
+      // 只有「当前内容与注入时完全一致」才说明 Agent 确实看过：补拉占位被迟到事件展开后内容会变，
+      // 水位线只记 logId，不能证明新内容进过上下文。
+      const injected = this.injectedContentById.get(state.id);
+      if (injected == null || injected !== state.content) return false;
+      watermark = await messageService.findThreadContextWatermark(entry.accountId, event.threadId);
+    } catch {
+      return false;
+    }
+    if (state.id > watermark) return false;
+    console.warn(`飞书话题消息乱序迟到，已注入过上下文，跳过重复触发, messageId=${entry.messageId}, threadId=${event.threadId}, createTime=${event.createTime}, lastTriggerCreateTime=${last}, logId=${state.id}, watermark=${watermark}`);
+    return true;
+  }
+
+  /** 记录本批触发的消息创建时间（按话题取最大值），供后续迟到事件判定。 */
+  private markTriggeredCreateTimes(entries: FeishuWindowEntry[]): void {
+    for (const entry of entries) {
+      const event = entry.event;
+      if (event.chatType !== 'group' || event.threadId == null || event.threadId === '') continue;
+      const createdMs = feishuCreateTimeMs(event.createTime);
+      if (createdMs == null) continue;
+      const key = this.threadTriggerKey(entry);
+      if (createdMs <= (this.lastTriggeredCreateTime.get(key) ?? 0)) continue;
+      // 防御性上限：话题数量本应远小于该值，超限时丢掉一半旧键，避免长跑进程内存累积。
+      if (this.lastTriggeredCreateTime.size >= 5000 && !this.lastTriggeredCreateTime.has(key)) {
+        const keys = [...this.lastTriggeredCreateTime.keys()];
+        for (const old of keys.slice(0, Math.floor(keys.length / 2))) this.lastTriggeredCreateTime.delete(old);
+      }
+      this.lastTriggeredCreateTime.set(key, createdMs);
+    }
   }
 
   /**
@@ -246,6 +348,9 @@ export class FeishuInboundProcessor {
           return null;
         }
         if (mergeForward) named = await this.persistExpandedMergeForward(accountId, logId, named);
+        // 话题内首条回复触发时主动补拉话题根消息：事件乱序（实测合并转发的 receive 事件可迟到 20s+）
+        // 会让根消息在本轮触发时还没入库，buildGroupContext 读不到用户刚转发的内容。
+        const root = await this.ensureThreadRootRecorded(accountId, named);
         const resolvedUserId = await this.options.resolveUserId?.(accountId, named);
         entry = {
           // 纯附件：只下载并交给 handler 落库，不拼群上下文、不触发任务（飞书文件与文字分两条消息）。
@@ -253,6 +358,7 @@ export class FeishuInboundProcessor {
           kind: isInboundAttachmentOnly(named) ? 'file' : 'trigger', accountId, event: named,
           senderLabel: this.options.senderLabel?.(named) ?? defaultSenderLabel(named),
           maoUserId: resolvedUserId ?? undefined, messageId, arrivalSeq, logId,
+          rootPending: root?.pending ?? undefined,
         };
         return entry;
       } catch (error) {
@@ -305,6 +411,8 @@ export class FeishuInboundProcessor {
    *  身份字段（messageId/parentId/rootId/threadId/senderLabel/maoUserId）取首条（同键同发送者本一致）；
    *  正文与 quotedContext 按到达序空行拼接；群上下文以末条 messageId 读一次（各条 prepare 时已落日志）。 */
   private async triggerMerged(entries: FeishuWindowEntry[]): Promise<void> {
+    // 记录本批消息创建时间：后续迟到事件（同话题同发送者的更早消息）据此判定是否重复触发。
+    this.markTriggeredCreateTimes(entries);
     const first = entries[0];
     const last = entries[entries.length - 1];
     const accountId = first.accountId;
@@ -356,10 +464,16 @@ export class FeishuInboundProcessor {
       // buildGroupContext 会在 enrich_pending 行处截断，本轮 prompt 完全拿不到转发摘录，
       // 而用户往往不会有下一轮触发来补（水位线未推进，内容只会原样留在日志行里）。
       // 只补齐到本批末条消息为止：更晚的行属于后续触发，等它会让本批被后到的豁免消息反超。
+      // 补拉根行是「最新」pending 行，可能被 pending 快照的 LIMIT 截掉，用 rootPending 精确并入（按 id 去重）。
       const upToLogId = entries.reduce((max, e) => Math.max(max, e.logId ?? 0), 0);
-      await this.flushPendingEnrichments(accountId, last.event, upToLogId > 0 ? upToLogId : undefined);
+      const rootPending = entries
+        .map((entry) => entry.rootPending)
+        .filter((row): row is { id: number; messageId: string; msgType: string } => row != null);
+      await this.flushPendingEnrichments(accountId, last.event, upToLogId > 0 ? upToLogId : undefined, rootPending);
       const group = await inChatOrder!.run(() =>
         messageService.buildGroupContext(accountId, { ...last.event, accountId, messageId: last.messageId, maoUserId: last.maoUserId }));
+      // 记录本批实际注入的行内容：迟到事件据此确认「当前内容确实被 Agent 看过」，内容被展开/回填后不再跳过。
+      this.rememberInjectedGroupMessages(group.messages);
       const context: FeishuInboundContext = {
         ...first.event, accountId, messageId: first.messageId, maoUserId: first.maoUserId, text,
         groupContext: group.prompt, senderLabel: first.senderLabel, quotedContext,
@@ -396,6 +510,103 @@ export class FeishuInboundProcessor {
       });
     } catch (error) {
       console.warn(`飞书话题会话预创建失败, threadId=${event.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * 话题内触发时补拉话题根消息（根尚未入库才执行）。
+   * 飞书事件不保证按创建顺序投递：用户「先转发记录、马上 @ 机器人」时，合并转发卡片的事件
+   * 可能比 @ 文本晚 20s+ 到达，首轮触发的群上下文里就完全没有转发内容。
+   * root_id 恒指向话题根，按需拉取一次即可补齐本轮上下文；失败/超时不阻断触发
+   * （最多保持改动前行为），入库后由 buildGroupContext 正常注入并推进水位线。
+   */
+  private async ensureThreadRootRecorded(
+    accountId: string, event: FeishuNormalizedMessage,
+  ): Promise<{ logId: number; pending: { id: number; messageId: string; msgType: string } | null } | null> {
+    const messageService = this.options.messageService;
+    const fetchDetail = this.options.fetchMessageDetail;
+    const rootId = event.rootId;
+    const chatId = event.chatId;
+    if (messageService == null || fetchDetail == null || rootId == null || rootId === '' || chatId == null) return null;
+    if (event.chatType !== 'group' || event.threadId == null || event.threadId === '') return null;
+    // 话题内任意触发（含显式引用话题内其他回复）：根没入库就补，首轮上下文才完整；根自身不补。
+    if (rootId === event.messageId) return null;
+    if (typeof messageService.findGroupLogIdByMessageId !== 'function') return null;
+    const key = `${accountId}:${chatId}:${rootId}`;
+    // single-flight：同话题并发触发（不同发送者各自窗口）只拉一次，避免重复 API 调用与图片并发写盘。
+    const inFlight = this.rootBackfills.get(key);
+    if (inFlight != null) return inFlight;
+    const raw = this.backfillThreadRoot(accountId, event, rootId, chatId, messageService, fetchDetail);
+    // 补拉只是上下文增强：飞书接口挂死不能拖住整轮触发（超时后迟到事件到达仍会兜底）。
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ROOT_BACKFILL_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const task = Promise.race([raw, timeout]).finally(() => {
+      if (timer != null) clearTimeout(timer);
+      if (this.rootBackfills.get(key) === task) this.rootBackfills.delete(key);
+    });
+    this.rootBackfills.set(key, task);
+    return task;
+  }
+
+  /** 补拉话题根消息的实际执行体：拉详情 → 合并转发展开 → 以非 mention 行入库，返回日志行与待富化快照。 */
+  private async backfillThreadRoot(
+    accountId: string, event: FeishuNormalizedMessage, rootId: string, chatId: string,
+    messageService: FeishuMessageService,
+    fetchDetail: NonNullable<FeishuInboundProcessorOptions['fetchMessageDetail']>,
+  ): Promise<{ logId: number; pending: { id: number; messageId: string; msgType: string } | null } | null> {
+    try {
+      const existing = await messageService.findGroupLogIdByMessageId(accountId, chatId, rootId);
+      if (existing != null) return { logId: existing, pending: null };
+      const detail = await fetchDetail(accountId, rootId);
+      if (detail == null) return null;
+      // 根消息发送者缺失时无法归属：宁可放弃补拉，也不能把提问者的身份写进根行。
+      const senderId = detail.senderId;
+      if (senderId == null) return null;
+      let senderName: string | undefined;
+      try {
+        senderName = (await this.options.resolveSenderName?.(accountId, {
+          ...event, messageId: rootId, senderId, senderUnionId: null,
+          senderType: detail.senderType ?? null, senderName: undefined,
+        })) ?? undefined;
+      } catch {
+        // 发送人姓名解析失败不影响补拉正文。
+      }
+      let text = detail.text;
+      let enrichPending = false;
+      if (detail.msgType === 'merge_forward') {
+        const excerpt = await this.mergeForwardExcerpt(accountId, event, rootId);
+        if (excerpt != null && excerpt.trim() !== '') text = excerpt;
+        // 展开失败保留固定英文并标记待富化：本批 triggerMerged 用 rootPending 精确补一次，不受快照 LIMIT 影响。
+        else enrichPending = true;
+      }
+      const logId = await this.runInChatOrder(accountId, chatId, () => messageService.recordGroupMessage(accountId, {
+        ...event,
+        accountId,
+        messageId: rootId,
+        parentId: null,
+        rootId: null,
+        senderId,
+        senderUnionId: null,
+        senderType: detail.senderType ?? null,
+        senderName: senderName ?? senderId,
+        rawEvent: undefined,
+        messageType: detail.msgType,
+        text,
+        imageKey: null,
+        imageKeys: null,
+        fileKey: detail.fileKey ?? null,
+        fileName: detail.fileName ?? null,
+        mentions: [],
+        isBotMentioned: false,
+        createTime: detail.createTime ?? null,
+      }, false, { enrichPending }));
+      return { logId, pending: enrichPending ? { id: logId, messageId: rootId, msgType: detail.msgType } : null };
+    } catch (error) {
+      console.warn(`补拉话题根消息失败, accountId=${accountId}, chatId=${chatId}, rootId=${rootId}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
     }
   }
 
@@ -502,6 +713,7 @@ export class FeishuInboundProcessor {
    *  等它的富化会把本次触发挂到后到消息上，破坏「先批后豁免」的顺序。 */
   private async flushPendingEnrichments(
     accountId: string, event: FeishuNormalizedMessage, upToLogId?: number,
+    extraRows?: Array<{ id: number; messageId: string; msgType: string }>,
   ): Promise<void> {
     const messageService = this.options.messageService;
     if (messageService == null || event.chatType !== 'group' || event.chatId == null || event.chatId === '') return;
@@ -513,8 +725,23 @@ export class FeishuInboundProcessor {
       return;
     }
     const rows = upToLogId == null ? pending : pending.filter((row) => row.id <= upToLogId);
-    for (const row of rows) {
+    // 补拉根行按 id 精确并入：SQL 先 LIMIT 后过滤，根行是最新插入的 pending 行，可能不在快照里。
+    const merged = new Map<number, { id: number; messageId: string; msgType: string }>();
+    for (const row of [...rows, ...(extraRows ?? [])]) merged.set(row.id, row);
+    for (const row of merged.values()) {
       await this.flushPendingRow(accountId, event, row);
+    }
+  }
+
+  /** 记录本批实际注入群上下文的日志行内容（有界）：迟到判定据此确认「当前内容确实被 Agent 看过」。 */
+  private rememberInjectedGroupMessages(messages: Array<{ id?: number | null; content?: string | null }>): void {
+    for (const message of messages) {
+      if (message.id == null) continue;
+      if (this.injectedContentById.size >= 2000 && !this.injectedContentById.has(Number(message.id))) {
+        const keys = [...this.injectedContentById.keys()];
+        for (const old of keys.slice(0, Math.floor(keys.length / 2))) this.injectedContentById.delete(old);
+      }
+      this.injectedContentById.set(Number(message.id), message.content ?? '');
     }
   }
 

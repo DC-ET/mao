@@ -59,6 +59,8 @@ export function normalizeFeishuEvent(input: unknown, botOpenId?: string): Feishu
       messageId,
       parentId: firstString(message.parent_id, event.parent_id) ?? null,
       rootId: firstString(message.root_id, event.root_id) ?? null,
+      // 事件不保证按创建顺序投递（实测合并转发可迟到 20s+），保留创建时间供乱序判定。
+      createTime: firstString(message.create_time, event.create_time) ?? null,
       threadId: firstString(message.thread_id, event.thread_id) ?? null,
       chatId: firstString(message.chat_id, event.chat_id) ?? null,
       chatType,
@@ -240,4 +242,15 @@ function firstString(...values: unknown[]): string | undefined {
 
 function isStrictTrue(value: unknown): boolean {
   return value === true;
+}
+
+/**
+ * 飞书 create_time → 毫秒时间戳。飞书事件与消息详情接口均为毫秒字符串；
+ * 兼容秒级来源（< 1e12 时 ×1000），非法值返回 null（调用方按「无法判定」处理，安全侧）。
+ */
+export function feishuCreateTimeMs(value: string | number | null | undefined): number | null {
+  if (value == null || value === '') return null;
+  const raw = Number(value);
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  return raw < 1_000_000_000_000 ? Math.round(raw * 1000) : raw;
 }

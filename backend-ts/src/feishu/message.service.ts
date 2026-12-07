@@ -293,6 +293,38 @@ export class FeishuMessageService {
     await this.repository.markGroupMessageEnriched(logId);
   }
 
+  /** 查询群消息日志行 ID；null 表示该消息尚未入库。话题根消息补拉据此短路。 */
+  findGroupLogIdByMessageId(accountId: string, chatId: string, messageId: string | null | undefined): Promise<number | null> {
+    return this.repository.findGroupLogIdByMessageId(accountId, chatId, messageId);
+  }
+
+  /**
+   * 群消息日志行的注入状态：id + is_mention。
+   * 迟到判定只信任「is_mention=0（非触发消息，如补拉的话题根）且已过水位线」的行——
+   * 触发消息自身的行是 is_mention=1，buildGroupContext 只推进水位线、不注入正文，
+   * 不能拿水位线证明其内容已进过上下文。
+   */
+  async findGroupMessageLogState(
+    accountId: string, chatId: string, messageId: string | null | undefined,
+  ): Promise<{ id: number; isMention: boolean; msgType: string; content: string } | null> {
+    if (messageId == null || messageId === '') return null;
+    const row = await this.repository.findGroupMessageByMessageId(accountId, chatId, messageId);
+    if (row?.id == null) return null;
+    return {
+      id: Number(row.id),
+      isMention: row.isMention === true || Number(row.isMention ?? 0) === 1,
+      msgType: row.msgType ?? 'text',
+      content: row.content ?? '',
+    };
+  }
+
+  /** 话题会话已注入到的日志水位线；无映射或查询失败返回 0（迟到判定按「未被注入过」处理，安全侧）。 */
+  async findThreadContextWatermark(accountId: string, threadId: string): Promise<number> {
+    if (threadId === '') return 0;
+    const thread = await this.repository.findThreadSession(accountId, threadId).catch(() => null);
+    return thread?.lastContextLogId ?? 0;
+  }
+
   /** 触发前同步补齐用：本群/话题仍待富化（enrich_pending=1）的行快照，按 id 升序。 */
   listPendingGroupMessages(accountId: string, chatId: string, threadId?: string | null, limit?: number): Promise<Array<{ id: number; messageId: string; msgType: string }>> {
     return this.repository.listPendingGroupMessages(accountId, chatId, threadId, limit);

@@ -1,7 +1,7 @@
 import * as Lark from '@larksuiteoapi/node-sdk';
 import { decryptAesGcm } from '../crypto/aes-gcm.js';
 import type { FeishuBotConfig } from '../config/app-config.js';
-import { normalizeFeishuEvent } from './event-normalizer.js';
+import { normalizeFeishuEvent, feishuCreateTimeMs } from './event-normalizer.js';
 import { FeishuInboundProcessor } from './inbound-processor.js';
 import type { FeishuBot, FeishuBotRepository, FeishuNormalizedMessage } from './types.js';
 
@@ -18,6 +18,9 @@ export interface FeishuBotHandleCallbacks {
 }
 
 export type FeishuBotHandleFactory = (bot: FeishuBot, callbacks?: FeishuBotHandleCallbacks) => FeishuBotHandle;
+
+/** 事件到达 - 消息创建 的延迟告警阈值：飞书事件不保证时序，合并转发实测可迟到 20s+，超阈值打 WARN 便于排查。 */
+const FEISHU_EVENT_DELAY_WARN_MS = 5000;
 
 /** Creates one SDK WebSocket connection for one enabled Feishu bot. */
 export function createFeishuBotHandle(
@@ -51,7 +54,13 @@ export function createFeishuBotHandle(
         console.warn(`飞书事件appId不匹配, id=${bot.id}, eventAppId=${event.header?.appId ?? 'null'}, botAppId=${bot.appId}`);
         return;
       }
-      console.info(`飞书收到消息, id=${bot.id}, messageId=${event.messageId ?? 'null'}, chatType=${event.chatType}, mentioned=${event.isBotMentioned}`);
+      const createTimeMs = feishuCreateTimeMs(event.createTime);
+      const delayMs = createTimeMs != null ? Math.max(0, Date.now() - createTimeMs) : null;
+      console.info(`飞书收到消息, id=${bot.id}, messageId=${event.messageId ?? 'null'}, chatType=${event.chatType}, mentioned=${event.isBotMentioned}, delayMs=${delayMs ?? 'unknown'}`);
+      // 事件延迟/乱序是合并转发「内容丢失 + 重复触发」的根因线索，超过阈值单独打 WARN 便于检索。
+      if (delayMs != null && delayMs > FEISHU_EVENT_DELAY_WARN_MS) {
+        console.warn(`飞书消息事件延迟到达, id=${bot.id}, messageId=${event.messageId ?? 'null'}, chatType=${event.chatType}, mentioned=${event.isBotMentioned}, delayMs=${delayMs}`);
+      }
       // 群聊消息带提及但未命中机器人时打印原始 mentions，便于排查 botOpenId 与事件身份形态不一致导致的漏判。
       const rawMentions = asRecord(asRecord((data as { event?: unknown }).event ?? data).message).mentions;
       if (event.chatType === 'group' && !event.isBotMentioned && Array.isArray(rawMentions) && rawMentions.length > 0) {

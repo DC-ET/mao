@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inboundFileItems, isInboundAttachmentOnly, normalizeFeishuEvent } from './event-normalizer.js';
+import { feishuCreateTimeMs, inboundFileItems, isInboundAttachmentOnly, normalizeFeishuEvent } from './event-normalizer.js';
 
 describe('normalizeFeishuEvent', () => {
   it('parses p2p text message with sender ids', () => {
@@ -586,5 +586,41 @@ describe('normalizeFeishuEvent', () => {
     expect(event).not.toBeNull();
     expect(event!.messageType).toBe('interactive');
     expect(event!.text).toBe('');
+  });
+
+  it('parses message create_time for event ordering checks', () => {
+    const event = normalizeFeishuEvent({
+      header: { app_id: 'cli_app' },
+      event: {
+        sender: { sender_id: { open_id: 'ou_user' } },
+        message: {
+          message_id: 'om_created', chat_id: 'oc_group', chat_type: 'group', message_type: 'text',
+          content: '{"text":"hi"}', create_time: '1765000000000',
+        },
+      },
+    });
+    expect(event!.createTime).toBe('1765000000000');
+  });
+
+  it('keeps createTime null when the event omits it', () => {
+    const event = normalizeFeishuEvent({
+      header: { app_id: 'cli_app' },
+      event: {
+        sender: { sender_id: { open_id: 'ou_user' } },
+        message: {
+          message_id: 'om_no_time', chat_id: 'oc_group', chat_type: 'group', message_type: 'text',
+          content: '{"text":"hi"}',
+        },
+      },
+    });
+    expect(event!.createTime).toBeNull();
+  });
+
+  it('normalizes second-level create_time and rejects invalid values', () => {
+    expect(feishuCreateTimeMs('1765000000')).toBe(1765000000000);
+    expect(feishuCreateTimeMs('1765000000000')).toBe(1765000000000);
+    expect(feishuCreateTimeMs('abc')).toBeNull();
+    expect(feishuCreateTimeMs('0')).toBeNull();
+    expect(feishuCreateTimeMs(null)).toBeNull();
   });
 });
