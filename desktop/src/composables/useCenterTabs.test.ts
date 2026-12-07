@@ -1,7 +1,7 @@
 import { nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openSideTaskTabFor, removeSessionTabsFor, resetCenterTabs, resetNewTaskTabs, useCenterTabs } from './useCenterTabs'
+import { openBrowserLiveTabFor, openSideTaskTabFor, removeSessionTabsFor, resetCenterTabs, resetNewTaskTabs, useCenterTabs } from './useCenterTabs'
 import { getClosedSideTaskIds } from '../utils/side-task-tabs'
 import { getPersistedActiveTab } from '../utils/center-active-tab'
 
@@ -910,5 +910,70 @@ describe('openDeliveryFileTab（Agent 发送文件预览页签）', () => {
     const persisted = getPersistedActiveTab(SESSION_ID)
     expect(persisted?.tabId).toBe('delivery:send-file:snap-a')
     expect(JSON.stringify(persisted)).not.toContain('token')
+  })
+})
+
+// ===== 浏览器直播 Tab 的会话绑定（2026-12-07 反馈）=====
+// 现象：在 A 会话点「浏览器」chip，会话被切到 B 会话、Tab 却没开；再切回来点一次才开。
+// 根因：点 chip 只调 hub expand（不带 sessionId），主进程用「最近活跃直播」回发，
+// App 先 router.push 再派发事件——而会话激活态要等 loadSession 的异步 GET 才切，
+// 于是 Tab 被写进了旧会话。修复：Tab 带 browserLiveSessionId，入口按显式会话落表。
+describe('浏览器直播 Tab：会话绑定', () => {
+  /** 可控会话 ref：切值后等一个 tick（useCenterTabs 的 watch 是异步同步的） */
+  async function switchTo(sessionId: ReturnType<typeof ref<string | null>>, sid: string) {
+    sessionId.value = sid
+    await nextTick()
+    await nextTick()
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    removeSessionTabsFor(SESSION_ID)
+    removeSessionTabsFor('77')
+  })
+
+  it('openBrowserLiveTabFor：Tab 落在显式会话，不依赖 currentSessionId', async () => {
+    const sessionId = ref<string | null>('77')
+    const tabs = useCenterTabs(sessionId)
+    // currentSessionId 仍停在 42（模拟 loadSession 的异步 GET 尚未返回）
+    openBrowserLiveTabFor('77', 77)
+    await nextTick()
+    // 旧会话（42）不被污染：不该凭空多出 Tab，也不该被写成激活页签
+    await switchTo(sessionId, SESSION_ID)
+    expect(tabs.tabs.value.map(t => t.id)).not.toContain('browser-live')
+    expect(getPersistedActiveTab(SESSION_ID)).toBeNull()
+    // 目标会话拿到了 Tab，且画面绑 77
+    await switchTo(sessionId, '77')
+    const tab = tabs.tabs.value.find(t => t.id === 'browser-live')
+    expect(tab?.browserLiveSessionId).toBe(77)
+    expect(tabs.activeTabId.value).toBe('browser-live')
+    expect(getPersistedActiveTab('77')?.tabId).toBe('browser-live')
+  })
+
+  it('openBrowserLiveTabFor：同会话重复打开只激活，不重复建，且可刷新绑定会话', () => {
+    openBrowserLiveTabFor('77', 77)
+    openBrowserLiveTabFor('77', 88)
+    const sessionId = ref<string | null>('77')
+    const tabs = useCenterTabs(sessionId)
+    expect(tabs.tabs.value.filter(t => t.type === 'browser_live')).toHaveLength(1)
+    expect(tabs.tabs.value.find(t => t.id === 'browser-live')?.browserLiveSessionId).toBe(88)
+    expect(tabs.activeTabId.value).toBe('browser-live')
+  })
+
+  it('openBrowserLiveTab：不传会话时保持旧语义（跟随最近活跃直播，不写绑定）', () => {
+    const tabs = setup()
+    tabs.openBrowserLiveTab()
+    const tab = tabs.tabs.value.find(t => t.id === 'browser-live')
+    expect(tab).toBeDefined()
+    expect(tab?.browserLiveSessionId).toBeUndefined()
+    expect(tabs.activeTabId.value).toBe('browser-live')
+  })
+
+  it('openBrowserLiveTab：传会话时写入绑定，并由激活态记录指向该 Tab', () => {
+    const tabs = setup()
+    tabs.openBrowserLiveTab(7)
+    expect(tabs.tabs.value.find(t => t.id === 'browser-live')?.browserLiveSessionId).toBe(7)
+    expect(getPersistedActiveTab(SESSION_ID)?.tabId).toBe('browser-live')
   })
 })

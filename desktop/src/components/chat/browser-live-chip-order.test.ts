@@ -60,4 +60,31 @@ describe('浏览器直播 chip：依赖声明顺序（TDZ 回归）', () => {
     ).toBeGreaterThan(at(sidePanel, 'const realSessionId = ref('))
     expect(watchAt).toBeGreaterThan(at(sidePanel, "const parentExecutionMode = inject<Ref<string>>('executionMode'"))
   })
+
+  // 2026-12-07 反馈：一个会话用浏览器，所有进行中的会话都亮起同一个「浏览器」入口，
+  // 点开还跟着「最近活跃直播」静默切会话。根因是 chip 用全局 hasAnyLive。
+  it('ChatPanel：chip 改会话级（本会话 isLive || 回放可用），不再用全局 hasAnyLive', () => {
+    const chipBlock = chatPanel.slice(
+      at(chatPanel, 'const sessionLive = computed('),
+      at(chatPanel, 'const otherLiveSessionId = computed'),
+    )
+    expect(chipBlock).toContain('sessions[String(sessionId.value')
+    expect(chipBlock).toContain('replayAvailability')
+    // 只断言真实调用：注释里保留 hasAnyLive 的由来说明是允许的
+    expect(chipBlock).not.toContain('browserLiveStore.hasAnyLive')
+  })
+
+  it('ChatPanel：点 chip 走注入的显式会话入口，不再经 hub expand + CustomEvent', () => {
+    const openBlock = chatPanel.slice(
+      at(chatPanel, 'function openBrowserLive()'),
+      at(chatPanel, 'async function openOtherSessionBrowserLive()'),
+    )
+    // Tab 归属本会话：显式传会话 id，不依赖「最近活跃直播」
+    expect(openBlock).toContain('openBrowserLiveTab?.(sid)')
+    expect(openBlock).not.toContain('browserLive?.expand')
+    expect(openBlock).not.toContain('browser-live-expand')
+    // 跨会话入口必须先建 Tab 再跳路由（顺序反了会重演「Tab 落错会话」竞态）
+    const otherBlock = chatPanel.slice(at(chatPanel, 'async function openOtherSessionBrowserLive()'))
+    expect(otherBlock.indexOf('openBrowserLiveTabFor(')).toBeLessThan(otherBlock.indexOf('router.push('))
+  })
 })
