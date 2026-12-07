@@ -1111,6 +1111,151 @@ describe('session store 实体/投影模型', () => {
   })
 })
 
+// 后台子代理完成通知的实时内联（2026-12-07）：执行期间整轮运行渲染成一条流式气泡，
+// 独立通知消息只能贴在气泡之后（贴底），与刷新后按落库顺序看到的中间位置不一致。
+// 通知实时插入时若独立行位置不对（spawn 在气泡内 / 找不到锚点 / 列表已被快照摘空），
+// 登记内联条目由宿主气泡按 anchorRound 渲染，独立消息行由时间线抑制；
+// 宿主气泡被 REST 逐轮消息接管后条目收回，通知行按库内原位渲染，视觉位置重合。
+describe('session store 后台子代理完成通知的实时内联', () => {
+  const noticeMeta = { childSessionId: 42, executionId: 7, status: 'COMPLETED' }
+
+  function noticeMsg(id = '901') {
+    return {
+      id,
+      role: 'assistant' as const,
+      content: '后台子代理（reviewer）已完成 · 点击查看详情',
+      createdAt: '2026-12-07 10:00:00',
+      metadata: { backgroundSubagentCompletion: { ...noticeMeta } },
+    }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('本轮 spawn（气泡内）完成的通知：独立行仍按既有规则插入，同时登记内联条目', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+    // git diff 等前两轮已落库（round_end 先于落库完成才发出）
+    store.markRoundCompleted('1', 1)
+    store.markRoundCompleted('1', 2)
+
+    store.insertPersistedAssistantMessage('1', noticeMsg())
+
+    // 找不到气泡之外的 spawn 锚点：走兜底插在气泡之前，行由内联节点代表
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', '901', streaming.id])
+    const entries = store.getLiveBackgroundNotices('1', streaming.id)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      messageId: '901',
+      hostBubbleId: streaming.id,
+      anchorRound: 2,
+    })
+    expect(entries[0].meta).toMatchObject(noticeMeta)
+    // 时间线抑制集合命中独立行，渲染层据此不再重复画卡片
+    expect(store.getLiveNoticeClaimedMessageIds('1')).toContain('901')
+  })
+
+  it('spawn 锚点是气泡之外的独立消息时，行已落在库序位置，不登记内联条目', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    store.addAssistantMessage('1', {
+      id: 'm3', role: 'assistant', content: '', createdAt: '2026-12-07 10:00:00',
+      toolCalls: [{
+        id: 'tc-1', name: 'spawn_subagent', status: 'success', isExpanded: false, argsStreaming: false,
+        result: JSON.stringify({ success: true, child_session_id: 42, status: 'RUNNING' }),
+      }],
+    })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+    store.appendDelta('1', '主线还在输出')
+    store.markRoundCompleted('1', 3)
+
+    store.insertPersistedAssistantMessage('1', noticeMsg())
+
+    // 行插在派发消息之后（气泡之前的独立消息），按库序渲染即是刷新后的位置
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', 'm3', '901', streaming.id])
+    expect(store.getLiveBackgroundNotices('1', streaming.id)).toHaveLength(0)
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+  })
+
+  it('气泡与提问之间还有已落库轮消息时，兜底行落在它们之后，同样不登记', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    store.addAssistantMessage('1', { id: 'm1', role: 'assistant', content: '上一轮回复', createdAt: '2026-12-07 10:00:00' })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+
+    store.insertPersistedAssistantMessage('1', noticeMsg())
+
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', 'm1', '901', streaming.id])
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+  })
+
+  it('markRoundCompleted 只前进不回退；round_start(1) 重置（崩溃恢复重计不吃旧高轮次）', () => {
+    const store = useSessionStore()
+    store.markRoundCompleted('1', 3)
+    store.markRoundCompleted('1', 2)
+
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+    store.insertPersistedAssistantMessage('1', noticeMsg('901'))
+    expect(store.getLiveBackgroundNotices('1', streaming.id)[0]!.anchorRound).toBe(3)
+
+    // 新执行从 1 重计：重置后登记的通知 anchor 归 0
+    store.setLiveRound('1', 1)
+    store.insertPersistedAssistantMessage('1', noticeMsg('902'))
+    const entries = store.getLiveBackgroundNotices('1', streaming.id)
+    expect(entries.map(e => e.anchorRound)).toEqual([0, 3])
+  })
+
+  it('宿主气泡被 REST 逐轮消息接管（不带 preserve 重拉）后条目收回，通知行恢复渲染', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+    store.markRoundCompleted('1', 2)
+    store.insertPersistedAssistantMessage('1', noticeMsg())
+    expect(store.getLiveNoticeClaimedMessageIds('1')).toContain('901')
+
+    // 终态 phase watcher 不带 preserve 重拉：气泡被逐轮消息整体接管
+    store.applyFetchedMessages('1', [
+      { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' },
+      { id: 'r1', role: 'assistant', content: '', createdAt: '2026-12-07 10:00:00' },
+      { id: '901', role: 'assistant', content: '后台子代理（reviewer）已完成 · 点击查看详情', createdAt: '2026-12-07 10:01:00',
+        metadata: { backgroundSubagentCompletion: { ...noticeMeta } } },
+    ])
+
+    expect(store.getLiveBackgroundNotices('1', streaming.id)).toHaveLength(0)
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+    // 通知行仍在列表里（库内原位），解除抑制后原样渲染
+    expect(store.getMessages('1').map(m => m.id)).toContain('901')
+  })
+
+  it('clearMessages 清空内联条目', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-07 09:59:00' })
+    store.ensureStreamingAssistantMessage('1')
+    store.insertPersistedAssistantMessage('1', noticeMsg())
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBeGreaterThan(0)
+
+    store.clearMessages('1')
+
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+  })
+
+  it('非后台子代理消息不登记内联条目（普通落库消息维持现状）', () => {
+    const store = useSessionStore()
+    store.addUserMessage('1', { id: 'u1', role: 'user', content: 'hi', createdAt: '2026-12-07 09:59:00' })
+    const streaming = store.ensureStreamingAssistantMessage('1')
+
+    store.insertPersistedAssistantMessage('1', {
+      id: '902', role: 'assistant', content: '普通落库消息', createdAt: '2026-12-07 10:00:00',
+    })
+
+    expect(store.getLiveNoticeClaimedMessageIds('1').size).toBe(0)
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['u1', '902', streaming.id])
+  })
+})
+
 describe('session store 边路任务待处理计数同步', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

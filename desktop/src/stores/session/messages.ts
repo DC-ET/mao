@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, ProgressNote, QueueMessage, FileChange, PendingQuestion, FeishuInboundQueueItem, QueueRunningChannel } from '../../types/chat'
+import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, LiveBackgroundNotice, ProgressNote, QueueMessage, FileChange, PendingQuestion, FeishuInboundQueueItem, QueueRunningChannel } from '../../types/chat'
 import { appendTextDelta, appendThinkingDelta as appendThinkingDeltaUtil, appendToolCallStart as appendToolCallStartUtil, discardAbortedStreamTail } from '../../utils/chatMessage'
 import { elapsedBaseMs } from '../../utils/elapsed'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
@@ -174,6 +174,13 @@ export function createMessageRuntimeModule(ctx: {
   const sessionExecutionHostId = new Map<string, string>()
   /** 当前执行的流式轮次：只用于给实时 segment 打标，供进展播报插回触发轮。 */
   const sessionLiveRound = new Map<string, number>()
+  /**
+   * 最后已完成轮次（2026-12-07）：round_end 在该轮 ASSISTANT+TOOL 落库完成后才由后端
+   * 发出，因此它是「通知落库顺序」的前端信号——后台子代理完成通知卡片的实时内联位置
+   * 取登记时刻的该值。气泡收尾（message_end / 中断）时保留，供迟到通知定位；
+   * 消息列表整体替换/清空时清除，新一轮 round_start(1) 重置（崩溃恢复轮次从 1 重计）。
+   */
+  const sessionLastCompletedRound = new Map<string, number>()
   const sessionLlmRetry = ref<Map<string, LlmRetryInfo>>(new Map())
   const sessionPendingApprovals = ref<Map<string, number>>(new Map())
   const sessionQueueMessages = ref<Map<string, QueueMessage[]>>(new Map())
@@ -213,6 +220,17 @@ export function createMessageRuntimeModule(ctx: {
    */
   const pendingNoticeMessages = ref<Map<string, ChatMessage[]>>(new Map())
 
+  /**
+   * 实时后台子代理完成通知条目（2026-12-07），按会话 → messageId → 条目。
+   *
+   * 通知本身是服务端落库的独立 assistant 消息，但执行期间整轮运行渲染成一条流式气泡，
+   * 独立消息只能插在气泡之后（贴底），与刷新后按落库顺序看到的中间位置不一致。
+   * 通知经 insertPersistedAssistantMessage 实时插入时，若存在宿主流式气泡则同时登记
+   * 条目：由气泡按 anchorRound 内联渲染卡片，独立消息行在时间线上被抑制；宿主气泡被
+   * REST 逐轮消息接管（终态/刷新）后条目收回，通知行按库内原位渲染，视觉位置重合。
+   */
+  const sessionLiveBackgroundNotices = ref<Map<string, Map<string, LiveBackgroundNotice>>>(new Map())
+
   const activeMessages = computed(() =>
     sessionMessages.value.get(getActiveSessionId() ?? '') ?? []
   )
@@ -250,6 +268,9 @@ export function createMessageRuntimeModule(ctx: {
   /** 历史窗口扩大或刷新后，把已被锚点认领的实时播报从 live 集合收回。 */
   function pruneClaimedLiveProgressNotes(sessionId: string): void {
     const sid = String(sessionId)
+    // 实时通知条目同场清理：所有「消息列表被整体/局部替换」的时机都会走到这里，
+    // 宿主气泡已不在列表（终态 REST 接管）的条目在此收回，通知行按库内原位渲染。
+    pruneDetachedLiveBackgroundNotices(sid)
     const liveKeys = sessionLiveProgressNoteKeys.value.get(sid)
     if (liveKeys == null || liveKeys.size === 0) return
     const notes = sessionProgressNotes.value.get(sid)
@@ -442,6 +463,7 @@ export function createMessageRuntimeModule(ctx: {
       streamingAssistantMessageIds.delete(sid)
       sessionExecutionHostId.delete(sid)
       sessionLiveRound.delete(sid)
+      sessionLastCompletedRound.delete(sid)
     }
     // 占位 key → 真实 sid 迁移时，用户消息随消息一起到位，暂存的通知可以补插了
     flushPendingNotices(sid)
@@ -539,6 +561,7 @@ export function createMessageRuntimeModule(ctx: {
       streamingAssistantMessageIds.delete(sid)
       sessionExecutionHostId.delete(sid)
       sessionLiveRound.delete(sid)
+      sessionLastCompletedRound.delete(sid)
     }
     // REST 历史带回本轮用户消息：暂存的通知在这里拿到锚点
     flushPendingNotices(sid)
@@ -725,10 +748,19 @@ export function createMessageRuntimeModule(ctx: {
     // 追问（subagent_followup）复用同一 child_session_id，findSpawnCallIndex 取最后一条匹配。
     const childSessionId = getBackgroundCompletion(msg)?.childSessionId
     const spawnIndex = childSessionId != null ? findSpawnCallIndex(list, childSessionId) : -1
+    // 派发锚点是气泡之外的独立消息时，行插在气泡之前、按库序渲染已是正确位置，
+    // 不需要内联接管；派发调用在气泡内部（本轮 spawn）或找不到锚点时，行只会贴在
+    // 气泡尾部/整轮之前，登记条目改由气泡按轮次边界内联渲染（2026-12-07）。
+    const hostBubbleId = streamingAssistantMessageIds.get(sid) ?? sessionExecutionHostId.get(sid) ?? null
+    const hostBubbleIndex = hostBubbleId != null
+      ? list.findIndex(m => String(m.id) === hostBubbleId)
+      : -1
+    const standaloneWellPlaced = spawnIndex >= 0 && hostBubbleIndex >= 0 && spawnIndex < hostBubbleIndex
     if (spawnIndex >= 0) {
       const next = [...list]
       next.splice(Math.max(spawnIndex + 1, lastUserIndex + 1), 0, msg)
       sessionMessages.value.set(sid, next)
+      if (!standaloneWellPlaced) registerLiveBackgroundNotice(sid, msg)
       pruneClaimedLiveProgressNotes(sid)
       return
     }
@@ -746,6 +778,18 @@ export function createMessageRuntimeModule(ctx: {
     const next = [...list]
     next.splice(insertIndex, 0, msg)
     sessionMessages.value.set(sid, next)
+    // 找不到派发锚点时行插在气泡之前：若气泡与提问之间还有「非通知」的已落库轮消息
+    //（REST 已带回、未被气泡摘除），行落在它们之后仍是库序位置，无需内联接管；
+    // 列表只有 [提问, 气泡]（快照被摘）时行会顶到整轮之上，登记条目由气泡内联。
+    // 早先登记的通知行不算：后续通知晚于它到达，仍要按当前轮次边界内联。
+    // 会话已收尾（tracked id 清掉、仅剩 execution host）时行只会追加在气泡之后贴底，
+    // 同样交给气泡内联，位置按最后已完成轮落到气泡末尾。
+    const priorRowsAreRounds = hasStreamTail
+      && list.slice(lastUserIndex + 1, streamTailIndex)
+        .some(m => m.role === 'assistant' && getBackgroundCompletion(m) == null)
+    if (!priorRowsAreRounds && hostBubbleId != null && hostBubbleIndex >= 0) {
+      registerLiveBackgroundNotice(sid, msg)
+    }
     pruneClaimedLiveProgressNotes(sid)
   }
 
@@ -773,6 +817,91 @@ export function createMessageRuntimeModule(ctx: {
     for (const msg of pending) {
       insertPersistedAssistantMessage(sid, msg)
     }
+  }
+
+  /**
+   * 通知实时插入成功后登记内联条目（2026-12-07）：执行期间整轮运行渲染成一条流式气泡，
+   * 独立通知消息只能插在气泡之后贴底，与刷新后按落库顺序的中间位置不一致。登记后由
+   * 宿主气泡按 anchorRound 内联渲染卡片，独立消息行在时间线上被抑制（ChatRoundList）。
+   *
+   * anchorRound 取登记时刻的「最后已完成轮次」——round_end 在该轮落库完成后才发出，
+   * 与服务端把通知追加在最后已落库轮之后的顺序一致；登记时冻结，不随后续轮次回填。
+   * 宿主优先当前流式气泡，message_end 后沿用 sessionExecutionHostId（与实时播报同款）；
+   * 没有宿主（会话空闲）时不登记，独立消息按库序追加本身就是正确位置。
+   */
+  function registerLiveBackgroundNotice(sessionId: string, msg: ChatMessage): void {
+    const sid = String(sessionId)
+    const meta = getBackgroundCompletion(msg)
+    if (meta == null) return
+    const hostId = streamingAssistantMessageIds.get(sid) ?? sessionExecutionHostId.get(sid) ?? null
+    if (hostId == null) return
+    const lastCompleted = sessionLastCompletedRound.get(sid)
+    const liveRound = sessionLiveRound.get(sid) ?? 0
+    const anchorRound = lastCompleted ?? (liveRound > 0 ? liveRound - 1 : 0)
+    const notices = sessionLiveBackgroundNotices.value.get(sid) ?? new Map<string, LiveBackgroundNotice>()
+    notices.set(String(msg.id), {
+      messageId: String(msg.id),
+      content: msg.content ?? '',
+      meta,
+      hostBubbleId: hostId,
+      anchorRound,
+    })
+    sessionLiveBackgroundNotices.value.set(sid, notices)
+  }
+
+  /**
+   * 收回宿主气泡已不在消息列表里的内联条目：终态/刷新后气泡被 REST 逐轮消息整体接管，
+   * 通知行按库内原位渲染（与内联位置视觉重合），条目完成使命即收回。判定用「宿主是否
+   * 存活」而非「消息是否已认领」——执行中 preserve 重拉会把通知行挪到气泡之前（快照被
+   * 摘、通知被保留），此时仍须由内联节点接管，否则卡片位置回退。
+   */
+  function pruneDetachedLiveBackgroundNotices(sessionId: string): void {
+    const sid = String(sessionId)
+    const notices = sessionLiveBackgroundNotices.value.get(sid)
+    if (notices == null || notices.size === 0) return
+    const list = sessionMessages.value.get(sid) ?? []
+    const knownIds = new Set(list.map(m => String(m.id)))
+    const next = new Map<string, LiveBackgroundNotice>()
+    for (const [key, entry] of notices) {
+      if (knownIds.has(entry.hostBubbleId)) next.set(key, entry)
+    }
+    if (next.size === notices.size) return
+    if (next.size === 0) sessionLiveBackgroundNotices.value.delete(sid)
+    else sessionLiveBackgroundNotices.value.set(sid, next)
+  }
+
+  /** 该气泡上要内联渲染的全部实时通知条目（anchorRound 升序）。 */
+  function getLiveBackgroundNotices(sessionId: string, hostMessageId: string | null | undefined): LiveBackgroundNotice[] {
+    const sid = String(sessionId)
+    const notices = sessionLiveBackgroundNotices.value.get(sid)
+    if (notices == null || notices.size === 0) return []
+    const result: LiveBackgroundNotice[] = []
+    for (const entry of notices.values()) {
+      if (hostMessageId != null && entry.hostBubbleId === String(hostMessageId)) result.push(entry)
+    }
+    return result.sort((a, b) => a.anchorRound - b.anchorRound)
+  }
+
+  /**
+   * 时间线抑制集合：条目宿主气泡仍存活时，对应通知的独立消息行由内联节点代表，
+   * 不在时间线上重复渲染。宿主已死的条目不进集合——宁可让独立消息行照常渲染，
+   * 也不能让卡片既不在气泡内、又被抑制消失。
+   */
+  function getLiveNoticeClaimedMessageIds(sessionId: string): Set<string> {
+    const sid = String(sessionId)
+    const notices = sessionLiveBackgroundNotices.value.get(sid)
+    if (notices == null || notices.size === 0) return new Set()
+    const list = sessionMessages.value.get(sid) ?? []
+    const knownIds = new Set(list.map(m => String(m.id)))
+    const claimed = new Set<string>()
+    for (const [key, entry] of notices) {
+      if (knownIds.has(entry.hostBubbleId)) claimed.add(key)
+    }
+    return claimed
+  }
+
+  function clearLiveBackgroundNotices(sessionId: string): void {
+    sessionLiveBackgroundNotices.value.delete(String(sessionId))
   }
 
   function ensureStreamingAssistantMessage(sessionId: string): ChatMessage {
@@ -840,6 +969,7 @@ export function createMessageRuntimeModule(ctx: {
       streamingAssistantMessageIds.delete(sid)
       sessionExecutionHostId.delete(sid)
       sessionLiveRound.delete(sid)
+      sessionLastCompletedRound.delete(sid)
     }
   }
 
@@ -874,6 +1004,21 @@ export function createMessageRuntimeModule(ctx: {
   function setLiveRound(sessionId: string, round: number) {
     const value = Number(round)
     if (Number.isFinite(value) && value > 0) sessionLiveRound.set(String(sessionId), value)
+    // 新一轮执行从 1 计（崩溃恢复同样重计）：重置已完成轮次，避免旧执行的高轮次垫底
+    if (Number.isFinite(value) && value <= 1) sessionLastCompletedRound.set(String(sessionId), 0)
+  }
+
+  /**
+   * round_end 到达即「该轮 ASSISTANT+TOOL 已落库」（后端 await 落库后才发 round_end），
+   * 记录下来供后台子代理完成通知卡片定位落库顺序中的轮次边界。气泡收尾不清除：
+   * message_end 后迟到的通知仍要按最后已完成轮内联。
+   */
+  function markRoundCompleted(sessionId: string, round: number) {
+    const value = Number(round)
+    if (!Number.isFinite(value) || value <= 0) return
+    const sid = String(sessionId)
+    const current = sessionLastCompletedRound.get(sid)
+    if (current == null || value > current) sessionLastCompletedRound.set(sid, value)
   }
 
   function appendDelta(sessionId: string, delta: string) {
@@ -1092,6 +1237,8 @@ export function createMessageRuntimeModule(ctx: {
     streamingAssistantMessageIds.delete(sid)
     sessionExecutionHostId.delete(sid)
     sessionLiveRound.delete(sid)
+    sessionLastCompletedRound.delete(sid)
+    clearLiveBackgroundNotices(sid)
     sessionMessages.value.delete(sid)
     sessionProgressNotes.value.delete(sid)
     sessionWsProgressNoteKeys.value.delete(sid)
@@ -1588,6 +1735,8 @@ export function createMessageRuntimeModule(ctx: {
     streamingAssistantMessageIds.delete(sid)
     sessionExecutionHostId.delete(sid)
     sessionLiveRound.delete(sid)
+    sessionLastCompletedRound.delete(sid)
+    clearLiveBackgroundNotices(sid)
     if (historyAnchored.value.has(sid)) {
       const next = new Set(historyAnchored.value)
       next.delete(sid)
@@ -1632,6 +1781,8 @@ export function createMessageRuntimeModule(ctx: {
     streamingAssistantMessageIds.clear()
     sessionExecutionHostId.clear()
     sessionLiveRound.clear()
+    sessionLastCompletedRound.clear()
+    sessionLiveBackgroundNotices.value = new Map()
     filteredToolCallIds.clear()
   }
 
@@ -1714,6 +1865,7 @@ export function createMessageRuntimeModule(ctx: {
     removeTrailingEmptyAssistant,
     removeLastUserMessage,
     setLiveRound,
+    markRoundCompleted,
     appendDelta,
     appendThinkingDelta,
     resetStreamingAssistantMessage,
@@ -1743,6 +1895,8 @@ export function createMessageRuntimeModule(ctx: {
     setProgressNotes,
     getLiveProgressNote,
     getLiveProgressNotes,
+    getLiveBackgroundNotices,
+    getLiveNoticeClaimedMessageIds,
     getLiveProgressNoteHostId,
     isProgressNoteLive,
     getProgressNotes: (sessionId: string) =>

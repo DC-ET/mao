@@ -998,6 +998,39 @@ describe('useStreamWS 后台子代理完成通知（assistant_message_saved）',
     expect(store.getMessages('9')).toHaveLength(0)
   })
 
+  // round_end 在该轮落库完成后才由后端发出：完成通知据此把内联卡片定位到落库顺序
+  // 对应的轮次边界，与刷新后 REST 历史的顺序一致（2026-12-07）。
+  it('round_end 记录已完成轮次，本轮内到达的通知按该轮边界登记内联条目', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('9')
+
+    const store = useSessionStore()
+    store.setMessages('9', [{
+      id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-11-25 09:59:00',
+    } satisfies ChatMessageLike])
+    const streaming = store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '主线输出')
+
+    const frame = (type: string, data: Record<string, unknown>) =>
+      sockets[0].onmessage?.({
+        target: sockets[0],
+        data: JSON.stringify({ type, sessionId: 9, data }),
+      })
+    frame('round_start', { round: 1 })
+    frame('round_end', { round: 1 })
+    frame('round_end', { round: 2 })
+
+    noticeFrame(notice)
+
+    const entries = store.getLiveBackgroundNotices('9', streaming.id)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ messageId: '901', hostBubbleId: streaming.id, anchorRound: 2 })
+    expect(store.getLiveNoticeClaimedMessageIds('9')).toContain('901')
+  })
+
   it('metadata 损坏（非法 JSON）时安全跳过，不抛异常', async () => {
     const { connect, subscribe } = useStreamWS()
     const pending = connect()

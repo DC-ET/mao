@@ -1159,6 +1159,9 @@ export function useStreamWS() {
         break
 
       case 'round_end':
+        // round_end 在该轮落库完成后才发出：记录「最后已完成轮次」，供后台子代理
+        // 完成通知卡片按落库顺序定位内联位置（与刷新后 REST 历史的顺序一致）
+        if (sessionId) sessionStore.markRoundCompleted(sessionId, Number(data.round))
         if (sessionId && typeof data?.executionId === 'string') {
           sessionStore.applyLiveRoundEnd(sessionId, data.executionId, Number(data.round))
         }

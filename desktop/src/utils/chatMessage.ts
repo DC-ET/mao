@@ -4,6 +4,7 @@ import {
   type Citation,
   type CompactionEvent,
   type FileChange,
+  type LiveBackgroundNotice,
   type MessageSegment,
   type ProgressNote,
   type ToolCall
@@ -256,6 +257,28 @@ export function insertProgressNoteAtRound<T extends object>(
     : -1
   const result: Array<T | { type: 'progress-note'; note: ProgressNote }> = [...segments]
   result.splice(index < 0 ? result.length : index, 0, { type: 'progress-note', note })
+  return result
+}
+
+/**
+ * 把后台子代理完成通知卡片插回它落库时所在的轮次边界（2026-12-07）：通知落库顺序是
+ * 「当时最后已落库轮之后」，anchorRound 即登记时刻的最后已完成轮（round_end 在落库后才
+ * 发出）。按 segment.round 找第一条更晚轮次插在它前面，与刷新后 REST 历史的位置一致；
+ * 没有轮次元数据（历史/重放兜底）时维持末尾展示。返回新数组，合成段不写进 message.segments。
+ */
+export function insertBackgroundNoticeAtRound<T extends object>(
+  segments: T[],
+  notice: LiveBackgroundNotice,
+): Array<T | { type: 'background-notice'; notice: LiveBackgroundNotice }> {
+  const round = Number(notice.anchorRound)
+  const index = Number.isFinite(round) && round >= 0
+    ? segments.findIndex(seg => {
+        const segmentRound = (seg as { round?: unknown }).round
+        return typeof segmentRound === 'number' && segmentRound > round
+      })
+    : -1
+  const result: Array<T | { type: 'background-notice'; notice: LiveBackgroundNotice }> = [...segments]
+  result.splice(index < 0 ? result.length : index, 0, { type: 'background-notice', notice })
   return result
 }
 

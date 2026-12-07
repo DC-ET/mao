@@ -10,34 +10,13 @@
         <span class="message-time">{{ formatDateTime(message.createdAt) }}</span>
       </div>
 
-      <!-- 后台子代理完成通知卡片 -->
-      <button
+      <!-- 后台子代理完成通知卡片：独立消息形态（执行中由流式气泡内联节点代表，
+           见 renderSegments 的 background-notice 段），两种形态共用同一组件 -->
+      <BackgroundNoticeCard
         v-if="backgroundCompletion"
-        class="bg-subagent-card"
-        :class="`bg-${backgroundCompletion.status}`"
-        @click="openBackgroundSubagent"
-      >
-        <span class="bg-subagent-dot"></span>
-        <span class="bg-subagent-label">{{ backgroundCompletionLabel }}</span>
-      </button>
-
-      <!-- 后台子代理失败/取消的原因摘要：短内容完整展示，长内容默认压成一行、展开看全文。
-           已完成态正文默认不在主会话展开，结果详情经上面卡片进入子会话查看 -->
-      <div v-if="isBackgroundNotice && backgroundNoticeFailed && message.content" class="bg-subagent-detail">
-        <MarkdownContent
-          v-if="!backgroundNoticeLong || noticeExpanded"
-          :content="message.content"
-          body-class="assistant-text markdown-body"
-        />
-        <div v-else class="bg-subagent-detail-excerpt">{{ noticeExcerptText }}</div>
-        <button
-          v-if="backgroundNoticeLong"
-          class="bg-subagent-detail-toggle"
-          @click="noticeExpanded = !noticeExpanded"
-        >
-          {{ noticeExpanded ? '收起' : '展开全部' }}
-        </button>
-      </div>
+        :meta="backgroundCompletion"
+        :content="message.content || ''"
+      />
 
       <!-- 用户消息：正常态 -->
       <div v-if="role === 'user' && !isEditing" class="message-text user-text" :class="{ collapsed: isUserLong && userCollapsed }">
@@ -146,6 +125,11 @@
             :content="seg.note.text"
             body-class="assistant-text markdown-body"
             class="progress-note-live"
+          />
+          <BackgroundNoticeCard
+            v-else-if="seg.type === 'background-notice'"
+            :meta="seg.notice.meta"
+            :content="seg.notice.content"
           />
         </template>
       </template>
@@ -322,11 +306,11 @@ import {
   type MessageSegment,
   type ToolCall
 } from '../../composables/useChat'
-import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound } from '../../utils/chatMessage'
+import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtRound } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
-import type { Citation, ProgressNote } from '../../types/chat'
+import type { Citation, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
 import { formatDateTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
@@ -347,13 +331,8 @@ import type { FeedbackReason } from '../../api'
 import { stripInternalMarkers } from '../../utils/internalMarkers'
 import { userVisibleText } from '../../utils/imageUrlAnnotation'
 import MessageEditEditor from './MessageEditEditor.vue'
-import {
-  getBackgroundCompletion,
-  isBackgroundNoticeFailed,
-  isNoticeLong,
-  noticeExcerpt,
-  type BackgroundCompletionMeta
-} from '../../utils/backgroundNotice'
+import BackgroundNoticeCard from './BackgroundNoticeCard.vue'
+import { getBackgroundCompletion, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
 
 const props = withDefaults(defineProps<{
   message: ChatMessage
@@ -461,35 +440,8 @@ const backgroundCompletion = computed<BackgroundCompletionMeta | null>(() =>
   getBackgroundCompletion(props.message)
 )
 
-const backgroundCompletionLabel = computed(() => {
-  const b = backgroundCompletion.value
-  if (!b) return ''
-  const status = b.status === 'COMPLETED' ? '已完成' : b.status === 'FAILED' ? '执行失败' : b.status === 'CANCELLED' ? '已取消' : (b.status || '已完成')
-  return `后台子代理（${b.agentType || '子代理'}）${status} · 点击查看详情`
-})
-
-const openSubagent = inject<(payload: { childSessionId: number; title?: string }) => void>('openSubagent', () => {})
-
-function openBackgroundSubagent() {
-  const b = backgroundCompletion.value
-  if (b?.childSessionId != null && openSubagent) {
-    openSubagent({ childSessionId: b.childSessionId, title: '后台子代理' })
-  }
-}
-
 /** 后台子代理完成通知：正文默认不在主会话展开，避免子代理输出打断主会话阅读流 */
 const isBackgroundNotice = computed(() => backgroundCompletion.value != null)
-
-/** 失败/取消时保留原因摘要；已完成态只留入口卡片，详情点击进子会话 */
-const backgroundNoticeFailed = computed(() =>
-  isBackgroundNoticeFailed(backgroundCompletion.value?.status)
-)
-
-const backgroundNoticeLong = computed(() => isNoticeLong(props.message.content))
-
-const noticeExcerptText = computed(() => noticeExcerpt(props.message.content))
-
-const noticeExpanded = ref(false)
 
 // report_issue（2026-11-27）：问题上报对用户隐藏，服务端已全链路过滤，此处为纵深防御
 const HIDDEN_TOOL_NAMES = new Set(['todo', 'task_list', 'task_create', 'task_update', 'task_delete', 'report_issue'])
@@ -537,6 +489,18 @@ const liveProgressNotes = computed<ProgressNote[]>(() => {
   if (!props.sessionId) return []
   if (!sessionStore.isProgressNoteLive(props.sessionId)) return []
   return sessionStore.getLiveProgressNotes(props.sessionId, props.message.id)
+})
+
+/**
+ * 本气泡上要内联渲染的后台子代理完成通知条目（2026-12-07）：执行期间通知落库在
+ * 「当时最后已完成轮」之后，独立消息只能贴在整条气泡后面；条目按 anchorRound 插回
+ * 轮次边界，与刷新后 REST 历史的位置一致。条目存在即实时（登记/收回都在 store 侧），
+ * 独立消息行由 ChatRoundList 按同一集合抑制，不会双份。
+ */
+const liveBackgroundNotices = computed<LiveBackgroundNotice[]>(() => {
+  if (role.value !== 'assistant') return []
+  if (!props.sessionId) return []
+  return sessionStore.getLiveBackgroundNotices(props.sessionId, props.message.id)
 })
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
@@ -707,7 +671,10 @@ type TimelineRenderSegment =
   | { type: 'text'; content: string; round?: number }
   | { type: 'tool-group'; toolCalls: ToolCall[]; round?: number }
   | { type: 'thinking'; content: string; round?: number }
-type RenderSegment = TimelineRenderSegment | { type: 'progress-note'; note: ProgressNote }
+type RenderSegment =
+  | TimelineRenderSegment
+  | { type: 'progress-note'; note: ProgressNote }
+  | { type: 'background-notice'; notice: LiveBackgroundNotice }
 
 const renderSegments = computed((): RenderSegment[] => {
   const segments = timelineSegments.value
@@ -750,6 +717,10 @@ const renderSegments = computed((): RenderSegment[] => {
   let rendered: RenderSegment[] = result
   for (const note of liveProgressNotes.value) {
     rendered = insertProgressNoteAtRound(rendered, note)
+  }
+  // 后台子代理完成通知卡片插回它落库时所在的轮次边界（anchorRound 冻结于到达时刻）
+  for (const notice of liveBackgroundNotices.value) {
+    rendered = insertBackgroundNoticeAtRound(rendered, notice)
   }
   return rendered
 })
@@ -1017,75 +988,6 @@ async function copyMessage() {
   font-size: var(--aw-text-fine);
   color: var(--aw-ink-muted-48);
   letter-spacing: var(--aw-tracking);
-}
-
-.bg-subagent-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-sm);
-  background: var(--aw-surface-pearl, var(--aw-canvas-parchment));
-  color: var(--aw-ink);
-  cursor: pointer;
-  font-size: var(--aw-text-fine);
-  line-height: 1.5;
-  transition: border-color 0.15s, background 0.15s;
-}
-
-.bg-subagent-card:hover {
-  border-color: var(--aw-primary);
-}
-
-.bg-subagent-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--aw-success);
-  flex-shrink: 0;
-}
-
-.bg-subagent-card.bg-FAILED .bg-subagent-dot {
-  background: var(--aw-danger);
-}
-
-.bg-subagent-card.bg-CANCELLED .bg-subagent-dot {
-  background: var(--aw-ink-muted-48);
-}
-
-.bg-subagent-detail {
-  margin-bottom: 6px;
-  color: var(--aw-body);
-  font-size: var(--aw-text-caption);
-  line-height: 2;
-  letter-spacing: var(--aw-tracking);
-  word-break: break-word;
-}
-
-.bg-subagent-detail-excerpt {
-  color: var(--aw-ink-muted-80);
-}
-
-.bg-subagent-detail-toggle {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 2px 0;
-  border: none;
-  background: none;
-  color: var(--aw-primary);
-  font-size: var(--aw-text-fine);
-  cursor: pointer;
-  line-height: 1.5;
-}
-
-.bg-subagent-detail-toggle:hover {
-  opacity: 0.7;
-}
-
-:root[data-theme="dark"] .bg-subagent-detail-toggle {
-  color: var(--aw-primary-on-dark);
 }
 
 .message-text {

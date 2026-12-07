@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -88,6 +88,50 @@ describe('insertProgressNoteAtRound', () => {
     expect(insertProgressNoteAtRound([{ type: 'text' as const, content: '旧气泡' }], note).map(seg => seg.type))
       .toEqual(['text', 'progress-note'])
     expect(insertProgressNoteAtRound([], note)).toEqual([{ type: 'progress-note', note }])
+  })
+})
+
+describe('insertBackgroundNoticeAtRound', () => {
+  const notice = (anchorRound: number): LiveBackgroundNotice => ({
+    messageId: '901',
+    content: '后台子代理（reviewer）已完成',
+    meta: { childSessionId: 42, executionId: 7, status: 'COMPLETED' },
+    hostBubbleId: 'live-1',
+    anchorRound,
+  })
+
+  it('插在 anchorRound 轮次边界：anchor 2 → 第 2 轮内容之后、第 3 轮之前（与刷新后落库顺序一致）', () => {
+    const segments = [
+      { type: 'thinking' as const, content: '第 1 轮思考', round: 1 },
+      { type: 'tool' as const, callId: 't2', round: 2 },
+      { type: 'thinking' as const, content: '第 3 轮思考', round: 3 },
+    ]
+    const rendered = insertBackgroundNoticeAtRound(segments, notice(2))
+
+    expect(rendered.map(seg => seg.type)).toEqual(['thinking', 'tool', 'background-notice', 'thinking'])
+    expect(rendered[2]).toMatchObject({ type: 'background-notice', notice: { messageId: '901' } })
+    // 合成段只进入渲染数组，不污染真实 message.segments
+    expect(segments).toHaveLength(3)
+  })
+
+  it('anchorRound 0（首轮落库前完成）插在气泡最前，后续轮次内容排在其下', () => {
+    const segments = [{ type: 'text' as const, content: '第 1 轮正文', round: 1 }]
+    expect(insertBackgroundNoticeAtRound(segments, notice(0)).map(seg => seg.type))
+      .toEqual(['background-notice', 'text'])
+  })
+
+  it('没有更晚轮次时挂在末尾（通知晚于全部已流出内容）', () => {
+    const segments = [{ type: 'tool' as const, callId: 't2', round: 2 }]
+    expect(insertBackgroundNoticeAtRound(segments, notice(2)).map(seg => seg.type))
+      .toEqual(['tool', 'background-notice'])
+  })
+
+  it('无 round 元数据（历史/重放兜底）与空时间线都落末尾', () => {
+    expect(insertBackgroundNoticeAtRound([{ type: 'text' as const, content: '旧气泡' }], notice(2)).map(seg => seg.type))
+      .toEqual(['text', 'background-notice'])
+    expect(insertBackgroundNoticeAtRound([], notice(0))).toEqual([
+      { type: 'background-notice', notice: notice(0) },
+    ])
   })
 })
 

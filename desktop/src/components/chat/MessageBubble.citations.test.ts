@@ -67,10 +67,15 @@ describe('MessageBubble citation source area (template structure)', () => {
     // 分段正文 + 无 segments 回退，两条正文渲染路径都要带上标数据
     expect(withCiteMap).toHaveLength(2)
     expect(withCiteMap.map(m => bindExp(m, 'content')).sort()).toEqual(['message.content', 'seg.content'])
-    // 后台子代理完成通知是后台事件文案，不参与引用渲染
-    const notice = findElements(ast, (el) => el.tag === 'MarkdownContent' && propExp(el, 'if') === '!backgroundNoticeLong || noticeExpanded')
-    expect(notice).toHaveLength(1)
-    expect(bindExp(notice[0], 'cite-map')).toBeNull()
+    // 后台子代理完成通知是后台事件文案，不参与引用渲染：正文已抽到 BackgroundNoticeCard
+    //（独立消息与气泡内联两种形态共用），MessageBubble 里不再有通知正文渲染分支
+    const noticeMarkdown = findElements(ast, (el) => el.tag === 'MarkdownContent' && propExp(el, 'if') === '!backgroundNoticeLong || noticeExpanded')
+    expect(noticeMarkdown).toHaveLength(0)
+    const cardSource = readFileSync(new URL('./BackgroundNoticeCard.vue', import.meta.url), 'utf8')
+    const cardAst = parse(cardSource).descriptor.template?.ast as TemplateEl | undefined
+    const cardMarkdown = findElements(cardAst, (el) => el.tag === 'MarkdownContent')
+    expect(cardMarkdown).toHaveLength(1)
+    expect(bindExp(cardMarkdown[0], 'cite-map')).toBeNull()
   })
 
   it('来源区在正文之后、FileChangePanel 之前（hoist 后顺序不变）', () => {

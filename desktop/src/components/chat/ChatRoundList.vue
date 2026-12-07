@@ -187,17 +187,17 @@
 
   <!-- 无轮次时：直接渲染所有消息 -->
   <template v-if="historyRounds.length === 0 && !activeRound">
-    <template v-for="(msg, idx) in messages" :key="msg.id">
+    <template v-for="(msg, idx) in timelineMessages" :key="msg.id">
       <MessageBubble
         :message="msg"
         :session-id="sessionId"
         :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
-        :show-time="msg.role === 'user' || (msg.role === 'assistant' && idx < messages.length - 1)"
+        :show-time="msg.role === 'user' || (msg.role === 'assistant' && idx < timelineMessages.length - 1)"
         :show-copy="showUserCopy && msg.role === 'user'"
         :hide-thinking="hideThinking"
         :hide-subagent-process="hideSubagentProcess"
-        :is-last="idx === messages.length - 1"
+        :is-last="idx === timelineMessages.length - 1"
         :can-edit="canEditMessage?.(msg) ?? false"
         :is-editing="editingMessageId === msg.id"
         @edit="$emit('edit', msg)"
@@ -232,6 +232,7 @@ import FileChangePanel from './FileChangePanel.vue'
 import ChatDeliveryBar from './ChatDeliveryBar.vue'
 import CompactionMarker from './CompactionMarker.vue'
 import ProgressNoteLine from './ProgressNoteLine.vue'
+import { useSessionStore } from '../../stores/session'
 
 const props = withDefaults(defineProps<{
   messages: ChatMessage[]
@@ -277,7 +278,22 @@ const emit = defineEmits<{
   share: []
 }>()
 
-const messagesRef = toRef(props, 'messages')
+const sessionStore = useSessionStore()
+
+/**
+ * 时间线可见消息（2026-12-07）：执行期间后台子代理完成通知由流式气泡内的内联卡片
+ * 代表（store 登记条目、宿主存活期间有效），对应独立消息行在这里抑制，避免同一张
+ * 卡片画两遍。终态/刷新后气泡被 REST 逐轮消息接管、条目收回，通知行自动恢复渲染，
+ * 位置即库内原位，与内联时视觉重合。
+ */
+const timelineMessages = computed<ChatMessage[]>(() => {
+  if (props.sessionId == null) return props.messages
+  const claimed = sessionStore.getLiveNoticeClaimedMessageIds(props.sessionId)
+  if (claimed.size === 0) return props.messages
+  return props.messages.filter(m => !claimed.has(String(m.id)))
+})
+
+const messagesRef = computed(() => timelineMessages.value)
 const sendingRef = toRef(props, 'sending')
 /** 播报锚点处的工具消息不参与相邻合并，保证播报留在对应工具调用边界。 */
 const progressNoteAnchorIds = computed(() => new Set(

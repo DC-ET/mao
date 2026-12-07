@@ -469,6 +469,43 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     expect(streaming.content).toBe('继续')
   })
 
+  // 实时内联（2026-12-07）：spawn 在气泡内的完成通知独立行贴底，登记条目后由气泡
+  // 按 anchorRound 在轮次边界内联渲染卡片，位置与刷新后 REST 历史的落库顺序一致。
+  it('spawn 在气泡内时完成通知登记内联条目：宿主为本气泡、anchor 冻结于最后已完成轮', () => {
+    const store = useSessionStore()
+    store.addUserMessage('42', { id: 'u1', role: 'user', content: '复核', createdAt: '2026-12-02 10:00:00' })
+    const streaming = store.ensureStreamingAssistantMessage('42')
+    store.appendToolCallStart('42', { tool_call_id: 'spawn-1', tool_name: 'spawn_subagent', arguments: '{}' })
+    store.updateToolCallResult('42', {
+      tool_call_id: 'spawn-1',
+      tool_name: 'spawn_subagent',
+      result: JSON.stringify({ success: true, child_session_id: 42, status: 'RUNNING' }),
+      status: 'success',
+    })
+    // reviewer 完成前，主线第 1 轮（git diff 等）已落库（round_end 先于落库完成才发出）
+    store.markRoundCompleted('42', 1)
+
+    store.insertPersistedAssistantMessage('42', {
+      id: '901',
+      role: 'assistant',
+      content: '后台子代理（worker）已完成 · 点击查看详情',
+      createdAt: '2026-12-02 10:12:00',
+      metadata: { backgroundSubagentCompletion: { childSessionId: 42, executionId: 7, status: 'COMPLETED' } },
+    })
+
+    // 独立行按既有规则插在气泡之后（贴底），由内联条目接管渲染
+    expect(store.getMessages('42').map(m => m.id)).toEqual(['u1', streaming.id, '901'])
+    const entries = store.getLiveBackgroundNotices('42', streaming.id)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      messageId: '901',
+      hostBubbleId: streaming.id,
+      anchorRound: 1,
+      meta: { childSessionId: 42, status: 'COMPLETED' },
+    })
+    expect(store.getLiveNoticeClaimedMessageIds('42')).toContain('901')
+  })
+
   it('流式气泡之后出现新的用户消息时仍另起一条气泡', () => {
     const store = useSessionStore()
     store.addUserMessage('42', { id: 'u1', role: 'user', content: '第一轮', createdAt: '2026-12-02 10:00:00' })

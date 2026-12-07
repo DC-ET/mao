@@ -191,6 +191,22 @@ export interface ProgressNote {
   createdAt?: string
 }
 
+/**
+ * 后台子代理完成通知的实时内联条目（2026-12-07）：通知本身是服务端落库的独立
+ * assistant 消息，但执行期间整轮运行渲染成一条流式气泡，独立消息只能排在气泡之后
+ * （贴底），与刷新后按落库顺序看到的中间位置不一致。条目在通知实时到达时登记，
+ * 由宿主流式气泡按 anchorRound 内联渲染，独立消息行同时被时间线抑制；
+ * 终态/刷新后气泡被 REST 逐轮消息接管，条目收回、通知行按库内原位渲染，视觉重合。
+ * anchorRound 是登记时刻「最后已完成轮次」（round_end 在该轮落库后才发出），冻结不回填。
+ */
+export interface LiveBackgroundNotice {
+  messageId: string
+  content: string
+  meta: import('../utils/backgroundNotice').BackgroundCompletionMeta
+  hostBubbleId: string
+  anchorRound: number
+}
+
 export interface QueueMessage {
   id: string
   sessionId: string
