@@ -10,6 +10,7 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 const styleCss = read('../../style.css')
 const tabBar = read('./CenterTabBar.vue')
 const messageBubble = read('../chat/MessageBubble.vue')
+const chatRoundList = read('../chat/ChatRoundList.vue')
 const toolCallCard = read('../chat/ToolCallCard.vue')
 const thinkingBlock = read('../chat/ThinkingBlock.vue')
 const chatPanel = read('../chat/ChatPanel.vue')
@@ -114,6 +115,15 @@ describe('中间主模块', () => {
     expect(ruleBlock(messageBubble, '.message-time {')).toContain('font-variant-numeric: tabular-nums')
   })
 
+  it('消息区时间戳口径统一：气泡与轮次时间都用精简格式，完整时间留在 title', () => {
+    expect(messageBubble).toContain('formatMessageTime(message.createdAt)')
+    expect(messageBubble).toContain(':title="formatDateTime(message.createdAt)"')
+    // 轮次上的「最终回复时间」此前仍是完整格式，与气泡时间同屏两种口径
+    expect(chatRoundList).toContain('formatMessageTime(round.finalReply.createdAt)')
+    expect(chatRoundList).toContain(':title="formatDateTime(round.finalReply.createdAt)"')
+    expect(chatRoundList).not.toContain('{{ formatDateTime(round.finalReply.createdAt) }}')
+  })
+
   it('工具卡运行中 / 失败态有可见指示（此前只设 border-color、没有 border-width）', () => {
     expect(ruleBlock(toolCallCard, '.tool-call-card.status-running {')).toContain('box-shadow: inset 2px 0 0')
     expect(ruleBlock(toolCallCard, '.tool-call-card.status-error {')).toContain('box-shadow: inset 2px 0 0')
@@ -159,10 +169,26 @@ describe('右侧边栏', () => {
     expect(taskInspector).not.toContain('const showTabBar')
   })
 
-  it('状态徽标是胶囊 + 圆点，空闲态可见（此前 idle 整块 display:none）', () => {
-    const badge = ruleBlock(taskInspector, '.phase-badge {')
-    expect(badge).toContain('border-radius: var(--aw-radius-pill)')
+  it('状态徽标与上下文徽标共用同一套盒度量（并排时不能大小不一）', () => {
+    const shared = ruleBlock(taskInspector, '.phase-badge,\n.context-badge {')
+    for (const decl of [
+      'height: 24px',
+      'padding: 0 10px',
+      'border-radius: var(--aw-radius-pill)',
+      'font-size: var(--aw-text-caption)',
+      'font-family: inherit',
+    ]) {
+      expect(shared, decl).toContain(decl)
+    }
+    // 各自不再单独声明字号 / 内边距 / 圆角 / 字体（此前只改了状态徽标，导致两枚大小不一）
+    const ctx = ruleBlock(taskInspector, '.context-badge {\n  color: var(--aw-ink-muted-48);')
+    for (const decl of ['font-size', 'padding', 'border-radius', 'font-family']) {
+      expect(ctx, `上下文徽标不应再单独声明 ${decl}`).not.toContain(decl)
+    }
     expect(taskInspector).toContain('.phase-badge::before')
+    // 运行态只有模板里的呼吸点，不叠一个 ::before 圆点
+    expect(ruleBlock(taskInspector, '.phase-badge.running::before {')).toContain('display: none')
+    // 空闲态仍可见（此前 idle 整块 display:none）
     expect(taskInspector).not.toContain('.phase-badge.idle {\n  display: none')
   })
 

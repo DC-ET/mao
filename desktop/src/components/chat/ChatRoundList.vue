@@ -22,8 +22,12 @@
     />
 
     <template v-if="round.collapsedSteps.length > 0">
-      <div v-if="round.finalReply" class="final-reply-time">
-        {{ formatDateTime(round.finalReply.createdAt) }}
+      <div
+        v-if="round.finalReply"
+        class="final-reply-time"
+        :title="formatDateTime(round.finalReply.createdAt)"
+      >
+        {{ formatMessageTime(round.finalReply.createdAt) }}
       </div>
 
       <div class="execution-steps-collapse">
@@ -226,7 +230,7 @@ import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/cha
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
 import { relocateNoticesAfterCollectors } from '../../utils/chatMessage'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
-import { formatDateTime } from '../../utils/datetime'
+import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { userAskExcerpt } from '../../utils/selection-quote'
 import MessageBubble from './MessageBubble.vue'
 import FileChangePanel from './FileChangePanel.vue'

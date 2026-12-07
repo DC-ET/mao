@@ -1824,17 +1824,26 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   width: calc(100% + 12px);
 }
 
-.phase-badge {
+/* 状态行两枚徽标（状态 / 上下文）共用同一套盒度量：字号、高度、内边距、圆角、字重、字体。
+   两者原本就是同一套（14px + 3px 10px + 11px 圆角），中途只改了状态徽标，导致并排时大小不一，
+   所以这里合并成一条规则，避免以后再各改各的。 */
+.phase-badge,
+.context-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--aw-text-fine);
-  font-family: inherit;
-  font-weight: 550;
-  padding: 1px 8px 1px 7px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 10px;
   border: none;
   border-radius: var(--aw-radius-pill);
+  font-family: inherit;
+  font-size: var(--aw-text-caption);
+  font-weight: 500;
+  line-height: 1;
   letter-spacing: var(--aw-tracking);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* 与左栏 .status-pill 同款：胶囊 + 5px 圆点取 currentColor */
@@ -1845,6 +1854,11 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
+}
+
+/* 运行态由模板里的 .phase-breath-dot 呼吸点承担，不再叠一个 ::before 圆点 */
+.phase-badge.running::before {
+  display: none;
 }
 
 /* 徽标是「运行轨迹」的入口（button）：主会话 / 边路 / 子代理视图均可点 */
@@ -1898,16 +1912,9 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .context-badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--aw-text-caption);
-  font-family: var(--aw-font-mono);
-  letter-spacing: var(--aw-tracking);
-  padding: 3px 10px;
-  border-radius: var(--aw-radius-md);
   color: var(--aw-ink-muted-48);
-  background: rgba(0, 0, 0, 0.04);
-  border: none;
+  background: var(--panel-hover);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
@@ -1924,7 +1931,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .context-badge.is-readonly:hover {
   color: var(--aw-ink-muted-48);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--panel-hover);
 }
 
 .inspector-tab-content::-webkit-scrollbar {
@@ -1967,28 +1974,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   filter: brightness(1.15);
 }
 
-[data-theme="dark"] .phase-badge.cancelled {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .phase-badge.idle.is-placeholder {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .context-badge {
-  color: var(--aw-ink-muted-48);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .context-badge:hover {
-  color: var(--aw-primary);
-  background: var(--aw-primary-hover);
-}
-
-[data-theme="dark"] .context-badge.is-readonly:hover {
-  color: var(--aw-ink-muted-48);
-  background: rgba(255, 255, 255, 0.06);
-}
+/* 徽标底色已全部走 --panel-* 令牌（暗色自动跟随），不再需要暗色覆盖块 */
 
 /* ===== 上下文透视抽屉 ===== */
 .context-drawer-body {
