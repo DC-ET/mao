@@ -70,11 +70,26 @@
         v-if="clientDownload.options.length > 1"
         trigger="click"
         placement="bottom-end"
+        popper-class="client-download-popper"
         @command="openClientDownload"
       >
         <div class="client-download-btn" role="button" aria-label="下载客户端">
           <el-icon :size="14"><Download /></el-icon>
           <span>下载客户端</span>
+          <svg
+            class="client-download-caret"
+            width="10"
+            height="10"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
         </div>
         <template #dropdown>
           <el-dropdown-menu>
@@ -717,43 +732,136 @@ async function handleCommand(command: string) {
   -webkit-app-region: no-drag;
 }
 
+/*
+ * 「下载客户端」是顶栏唯一的行动点：右侧图标组全是灰色图标按钮，这里用强调色胶囊
+ * 拉开层级，同时保持 28px 高度与图标按钮同一基线。
+ * 底色用 5% 强调色 + 20% 描边，而不是实心主色——实心按钮在 44px 顶栏里会过重，
+ * 抢走消息区的注意力；描边用带色 hairline，比原来的中性灰线更"有内容"。
+ */
 .client-download-btn {
-  display: flex;
+  --cd-fg: var(--aw-primary);
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  color: var(--aw-nav-text-muted);
+  padding: 0 11px 0 9px;
+  border: 1px solid var(--aw-primary-line);
+  border-radius: var(--aw-radius-pill);
+  background: var(--aw-primary-soft);
+  color: var(--cd-fg);
   font-size: var(--aw-text-fine);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: var(--aw-tracking);
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  transition:
+    color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+/* 暗色下 --aw-primary（#0066cc）压在深色导航上对比度不够，换成亮蓝档 */
+[data-theme="dark"] .client-download-btn {
+  --cd-fg: var(--aw-primary-on-dark);
 }
 
 .client-download-btn:hover {
-  color: var(--aw-nav-text);
-  border-color: var(--aw-divider);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--aw-primary-lighter);
+  border-color: color-mix(in srgb, var(--cd-fg) 40%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--cd-fg) 18%, transparent);
 }
 
-[data-theme="dark"] .client-download-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
+.client-download-btn:active {
+  background: var(--aw-primary-hover);
+  box-shadow: none;
+}
+
+.client-download-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--aw-primary-ring);
+}
+
+/* 下载箭头悬停时下沉 1px：按钮在"往下拿东西"的方向上给一点手感 */
+.client-download-btn :deep(.el-icon) {
+  transition: transform var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.client-download-btn:hover :deep(.el-icon) {
+  transform: translateY(1px);
+}
+
+/* 多平台时的小箭头：告诉用户这里能展开选架构，不是单纯的链接 */
+.client-download-caret {
+  margin-left: -1px;
+  opacity: 0.55;
+  transition: opacity var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.client-download-btn:hover .client-download-caret {
+  opacity: 0.9;
 }
 
 /* 下拉里标出与当前机器匹配的那个包（识别不到架构时不会出现） */
 .client-download-hint {
   margin-left: 8px;
-  padding: 0 6px;
-  border-radius: 999px;
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-pill);
   font-size: 11px;
-  opacity: 0.7;
-  background: rgba(0, 0, 0, 0.06);
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--aw-primary);
+  background: var(--aw-primary-lighter);
 }
 
 [data-theme="dark"] .client-download-hint {
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--aw-primary-on-dark);
+}
+
+/*
+ * 下拉面板 teleport 到 body，scoped 选择器打不到，统一用 popper-class + :global。
+ * 边框 / 圆角 / 阴影交给 popper 外层（EP 默认就画在这一层，内层菜单再画会叠成双层框），
+ * 选择器带上 .el-dropdown__popper 提到 (0,3,0)，稳压 EP 的 (0,2,0) 默认值。
+ */
+:global(.el-dropdown__popper.client-download-popper.el-popper) {
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--aw-radius-sm);
+  box-shadow: var(--aw-shadow-menu);
+  overflow: hidden;
+}
+
+:global(.el-dropdown__popper.client-download-popper .el-popper__arrow::before) {
+  border-color: var(--aw-divider);
+}
+
+/* 条目做成"标签靠左、推荐标靠右"的两栏，与按钮的胶囊语言一致 */
+:global(.client-download-popper .el-dropdown-menu) {
+  min-width: 188px;
+  padding: 5px;
+  border-radius: var(--aw-radius-sm);
+}
+
+:global(.client-download-popper .el-dropdown-menu__item) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  border-radius: var(--aw-radius-xs);
+  font-size: var(--aw-text-caption);
+  line-height: 1.4;
+  color: var(--aw-nav-text);
+}
+
+:global(.client-download-popper .el-dropdown-menu__item:not(.is-disabled):hover) {
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
+}
+
+/* 整条选择器都放 :global：外层带 scoped 属性会被写到 [data-theme]（html）上，永远匹配不到 */
+:global([data-theme="dark"] .client-download-popper .el-dropdown-menu__item:not(.is-disabled):hover) {
+  color: var(--aw-primary-on-dark);
 }
 
 .nav-user {
