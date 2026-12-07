@@ -178,6 +178,15 @@
   --panel-green: #1a7f37;
   --panel-green-soft: rgba(26, 127, 55, 0.11);
 
+  /* 文件类型色（文件树图标按扩展名着色）
+   * 与上面的 --panel-amber / -violet / -green 等语义色刻意分开：语义色表达「状态」
+   * （警告 / 危险 / 成功），这里的 --ft-* 只表达「这是哪一类文件」，两者互不借用，
+   * 避免一个 .sh 文件看起来像「警告」、一个 .json 看起来像「通过」。 */
+  --ft-doc: #3b82f6;
+  --ft-code: #0d9488;
+  --ft-script: #d97706;
+  --ft-image: #8b5cf6;
+
   /* 阴影标尺：全站只保留「卡片 / 菜单浮层 / 滚动提示」三档 */
   --aw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
   --aw-shadow-menu: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -500,6 +509,12 @@ html.android-capacitor .management-dialog .el-dialog__body {
   --panel-red-soft: rgba(248, 113, 113, 0.16);
   --panel-green: #3fb950;
   --panel-green-soft: rgba(63, 185, 80, 0.16);
+
+  /* 文件类型色（与 :root 同名令牌逐项对应，暗色整体提亮一档） */
+  --ft-doc: #60a5fa;
+  --ft-code: #2dd4bf;
+  --ft-script: #fbbf24;
+  --ft-image: #a78bfa;
 
   --aw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
   --aw-shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.28);

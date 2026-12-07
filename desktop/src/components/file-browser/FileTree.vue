@@ -14,15 +14,16 @@
         <button
           v-if="canWrite"
           type="button"
-          class="toolbar-manager"
+          class="toolbar-btn"
           aria-label="管理"
           title="管理"
           @click="emit('open-manager')"
-        ><el-icon :size="14"><Files /></el-icon><span>管理</span></button>
+        ><el-icon :size="16"><Files /></el-icon></button>
         <button
           type="button"
-          class="toolbar-refresh"
+          class="toolbar-btn"
           aria-label="刷新文件树"
+          title="刷新文件树"
           :disabled="loading"
           @click="handleRefresh"
         ><el-icon :size="16"><Refresh /></el-icon></button>
@@ -819,9 +820,24 @@ onUnmounted(() => {
 .file-tree-toolbar :deep(.el-input__wrapper) {
   min-height: 28px;
   padding: 0 8px;
+  /* 轻量输入：去掉 EP 默认的 1px 内描边，改用面板 hover 底色，与右侧两个扁平图标按钮同一套语言 */
+  background: var(--panel-hover);
+  border-radius: var(--panel-row-radius);
+  box-shadow: none;
+  transition: background var(--aw-motion-fast) ease;
 }
 
-.toolbar-refresh {
+.file-tree-toolbar :deep(.el-input__wrapper:hover) {
+  background: var(--panel-hover-strong);
+}
+
+.file-tree-toolbar :deep(.el-input__wrapper.is-focus) {
+  background: var(--panel-surface);
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
+}
+
+/* 「管理」与「刷新」统一成 28px 图标按钮（此前一个是文字按钮、一个是图标按钮，两种体量） */
+.toolbar-btn {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -838,41 +854,19 @@ onUnmounted(() => {
   transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
 }
 
-.toolbar-refresh:hover:not(:disabled) {
+.toolbar-btn:hover:not(:disabled) {
   color: var(--panel-ink);
   background: var(--panel-hover);
 }
 
-.toolbar-refresh:focus-visible,
-.toolbar-manager:focus-visible {
+.toolbar-btn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
-.toolbar-refresh:disabled {
+.toolbar-btn:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.toolbar-manager {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  font-size: var(--aw-text-fine);
-  color: var(--panel-ink-2);
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  border-radius: var(--panel-row-radius);
-  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
-}
-
-.toolbar-manager:hover {
-  color: var(--panel-ink);
-  background: var(--panel-hover);
 }
 
 .file-tree-content {

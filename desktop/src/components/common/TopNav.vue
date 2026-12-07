@@ -762,7 +762,7 @@ async function handleCommand(command: string) {
     box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-/* 暗色下 --aw-primary（#0066cc）压在深色导航上对比度不够，换成亮蓝档 */
+/* 暗色下 --aw-primary 压在深色导航上对比度不够，换成亮蓝档 */
 [data-theme="dark"] .client-download-btn {
   --cd-fg: var(--aw-primary-on-dark);
 }
