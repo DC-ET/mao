@@ -1390,6 +1390,45 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   height: 48px;
 }
 
+/* ===== 窄屏（≤768px）右侧栏紧凑 =====
+   手机上面板只有 180px：默认度量下 Git 摘要行会把「工作区干净」在词中间折成两行，
+   图标与箭头跟着错位。这里只调窄屏度量，不改结构（不做移动端布局重构）。 */
+@media (max-width: 768px) {
+  .inspector-tab-content {
+    padding: 12px;
+  }
+
+  .task-status-row {
+    gap: 6px;
+  }
+
+  .phase-badge,
+  .context-badge {
+    padding: 0 8px;
+  }
+
+  /* 分支名与状态改为上下两行，不再在词中间折断 */
+  .git-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .git-branch,
+  .git-clean,
+  .git-muted,
+  .git-stat {
+    white-space: nowrap;
+  }
+
+  /* 分支名过长时省略，不撑破面板 */
+  .git-branch {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 @media (max-width: 768px), (pointer: coarse) {
   .resize-handle {
     width: 24px;
