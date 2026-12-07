@@ -101,6 +101,8 @@ export const ErrorCode = {
   SEARCH_BUSY: { code: 3062, message: '搜索繁忙，请稍后重试' },
   /** REST PATCH/DELETE 作用于不存在（或已软删、不属于该会话）的待办。 */
   TODO_NOT_FOUND: { code: 3063, message: '待办不存在或已删除' },
+  /** 客户端发布：暂存/清单校验/落位失败（校验和不一致、文件被清单引用等）。 */
+  RELEASE_PUBLISH_FAILED: { code: 3064, message: '客户端发布校验失败' },
 
   INTERNAL_ERROR: { code: 5001, message: '服务内部错误' },
   DATABASE_ERROR: { code: 5002, message: '数据库错误' },

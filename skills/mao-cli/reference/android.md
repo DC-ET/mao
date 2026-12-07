@@ -60,6 +60,8 @@ OTA 清单与 APK 都从**当前配置的站点**获取，`downloadUrl` 支持�
 
 **私有站 OTA 口径**：私有站只托管**官方签名**的 APK 和该站自己的 `android-latest.json`；不要用私有 keystore 重新构建。Android 只允许同签名覆盖安装，签名不同会安装失败；`versionCode` 不高于已装版本同样会被系统拒绝。私有站没有 releases 目录时 OTA 返回 `not-available` 且不弹提示，不影响 App 正常使用。
 
+已签名的 APK 与 `android-latest.json` 也可通过管理后台「系统 → 客户端发布」或 `mao release upload <apk> ./android-latest.json` 发布，服务端会核对清单 `downloadUrl` 指向的 APK 是否在同批上传中（需 `release:write` 权限）。详见 [release.md](release.md)。
+
 ## 返回手势（2026-12-05 起，需配套 APK）
 
 | 页面状态 | 返回手势 / 返回键行为 |

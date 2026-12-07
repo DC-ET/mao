@@ -39,6 +39,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 任务通知邮件渠道（SMTP 配置 / 用户选邮件推送） | [reference/settings.md](reference/settings.md#邮件通知配置notifyemail0.0.318-起) |
 | Electron LOCAL、工具审批、LOCAL 附件、托盘/通知/快捷键、打包与自动更新 | [reference/electron.md](reference/electron.md) |
 | 安卓壳、远程前端、APK OTA | [reference/android.md](reference/android.md) |
+| 上传 / 列出 / 删除客户端更新包（管理后台「客户端发布」或 `mao release`） | [reference/release.md](reference/release.md) |
 | 终端对话客户端 mao-agent（含常驻本地执行端 `local --serve`） | [reference/mao-agent.md](reference/mao-agent.md) |
 | Web 页面嵌入对话浮窗（Embed SDK 接入，含管理后台内置浮窗助手） | [reference/embed-sdk.md](reference/embed-sdk.md)（设计细节见仓库 [docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md](../../docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md)；管理后台接入见 [docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md](../../docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md)） |
 | 部署/登录/LOCAL/Git/通知等 FAQ | [reference/troubleshooting.md](reference/troubleshooting.md) |
@@ -53,6 +54,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 - 管理信号哨兵：定时探测外部接口、变化触发 Agent 的 CRUD / 启停 / 轮询记录 / 试运行，以及管理端只读清单 `admin-list`（需 `signal:read`，见 [reference/signal-watcher.md](reference/signal-watcher.md)）
 - 管理工具审批规则：本人规则 CRUD / 启停 / 会话级提升，管理端只读清单 `admin-list`（见 [reference/approval-rule.md](reference/approval-rule.md)）
 - 管理 Agent 问题上报：管理端列表 / 详情 / 状态处置（需 `agent-report:read` / `agent-report:write`，见 [reference/agent-report.md](reference/agent-report.md)）
+- 发布客户端更新包：列出 / 上传 / 删除 releases 目录中的安装包与更新清单（需 `release:write`，见 [reference/release.md](reference/release.md)）
 - 每日运营摘要：本人偏好读取 / 修改 / 立即试发（见 [reference/digest.md](reference/digest.md)）
 - 管理自定义 HTTP 工具：清单 / 新建 / 编辑 / 启停 / 删除 / 试运行与调用统计（需 `http_tool:read` / `http_tool:write`，见 [reference/http-tool.md](reference/http-tool.md)）
 - 管理用量预算：全局 / 用户 / Agent 月度预算，金额或 token 口径，超额提醒或拦截（见 [reference/budget.md](reference/budget.md)）
@@ -126,6 +128,7 @@ mao auth login --username <用户名> --password <密码>
 7. 跨模块流程 → [business_process.md](business_process.md)
 8. 问"这个月谁花了多少钱 / 要不要给某用户或 Agent 装费用闸门" → 先 `model get` 看价格有没有配，再 `analytics` 看成本、`budget` 设上限（见 [budget.md](reference/budget.md)、[analytics.md](reference/analytics.md)）
 9. 配云端 Shell 环境变量 → `env`（用户 `env user`、工作区 `env workspace`、系统全局 `env system`；见 [env.md](reference/env.md)）
+10. 发布客户端更新包（桌面安装包 / OTA APK / 更新清单）→ `release upload <文件...>`；先 `release list` 看现有文件，删除用 `release remove <名> --yes`（见 [release.md](reference/release.md)）
 
 ## REST 模块文档索引
 
@@ -162,6 +165,7 @@ mao auth login --username <用户名> --password <密码>
 | 系统设置 | [reference/settings.md](reference/settings.md) |
 | 用量预算（全局 / 用户 / Agent 月度预算，超额提醒或拦截） | [reference/budget.md](reference/budget.md) |
 | Agent 问题上报（管理端） | [reference/agent-report.md](reference/agent-report.md) |
+| 客户端发布（releases 目录） | [reference/release.md](reference/release.md) |
 | 工具审批「总是允许」规则 | [reference/approval-rule.md](reference/approval-rule.md) |
 | 每日运营摘要 | [reference/digest.md](reference/digest.md) |
 | 浏览器回放 | [reference/browser-replay.md](reference/browser-replay.md) |

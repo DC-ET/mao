@@ -36,6 +36,7 @@ const signalWatcher = require('./commands/signal-watcher');
 const agentReport = require('./commands/agent-report');
 const approvalRule = require('./commands/approval-rule');
 const digest = require('./commands/digest');
+const release = require('./commands/release');
 
 const GLOBAL_HELP = `mao-cli — Mao 用户端与管理后台统一 CLI
 
@@ -89,6 +90,7 @@ const GLOBAL_HELP = `mao-cli — Mao 用户端与管理后台统一 CLI
   budget          用量预算：全局 / 用户 / Agent 月度预算的增改删查
   http-tool       自定义 HTTP 工具：管理员配置（清单 / 新建 / 编辑 / 启停 / 删除 / 试运行）与调用统计（需 http_tool:read / http_tool:write）
   agent-report    Agent 静默问题上报：管理端列表 / 详情 / 状态处置（需 agent-report:read / agent-report:write）
+  release         客户端发布：列出 / 上传 / 删除 releases 目录中的安装包与更新清单（需 release:write）
 
 环境变量:
   MAO_BASE_URL         站点地址，如 https://mao.example.com；未设置时命令会报错要求先设置（云端 shell 由后端注入）
@@ -171,6 +173,7 @@ const MODULES = {
   'agent-report': agentReport,
   'approval-rule': approvalRule,
   digest,
+  release,
 };
 
 const ADMIN_COMPAT = {

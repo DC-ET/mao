@@ -57,7 +57,7 @@
 5. 诊断：`file workspace-*`、`file workspace-git-*`
 6. 个人：`skill`、`command`、`quick-command`
 7. 集成：`scheduled-task`、`weixin`、`mcp preferences`、`digest`、`approval-rule`
-8. 管理：`user`/`role`、`model`、`skill-docs`、`mcp` 全局、`admin-session`、`runtime`、`analytics`、`audit`、`settings`、`agent-report`
+8. 管理：`user`/`role`、`model`、`skill-docs`、`mcp` 全局、`admin-session`、`runtime`、`analytics`、`audit`、`settings`、`agent-report`、`release`（客户端发布）
 
 ## 模块边界
 
@@ -67,6 +67,7 @@
 - `session`：当前用户会话；`admin-session`：全站检索，以及 `recover-failed` 列出并恢复失败会话
 - `skill`：个人 `user-skills`；`skill-docs`：全局目录；`skill-docs assign` 把技能写入指定用户的个人技能（`POST /admin/user-skills/upload`）。管理后台个人 Tab 走 `admin/user-skills`（聚合展示，并可上传到指定用户）。用户技能寻址按 SKILL.md frontmatter 名（列表展示名），目录名与 frontmatter 名不一致时也可正常查看/删除；查看/删除额外支持 `folder=<列绝对文件夹路径>` 精确寻址——同一用户存在多个 frontmatter 同名技能目录时，不传 `folder` 会返回 409 并列全部候选目录（不静默命中第一个，避免误删）
 - MCP 用户级 `mcp me-*` 只要求登录；全局 `mcp list` 需 `mcp:read`，`mcp create` 等写操作需 `mcp:write`
+- `release` 面向管理员发布客户端更新包（`release:write`）：`upload` 是先暂存后校验落位的批量操作，清单引用的安装包必须在同一批文件里；`remove` 必须显式 `--yes`，且不能删除仍被当前清单引用的文件
 
 ## 对话 vs REST 选型
 
