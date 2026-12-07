@@ -984,13 +984,28 @@ describe('TaskIndexPanel 会话头像（右键菜单）', () => {
     app.unmount()
   })
 
-  it('已设置自定义头像的会话行：磁贴渲染为图片，未设置的仍是两字关键词', async () => {
+  it('已设置自定义头像的会话行：磁贴渲染为图片，未设置的仍是关键词', async () => {
     store.sessions = [row('1'), avatarRow('2', '/uploads/old.png')]
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
     expect(rowEl(host, '2').querySelector('.avatar .avatar-photo')).toBeTruthy()
     expect(rowEl(host, '1').querySelector('.avatar .avatar-photo')).toBeNull()
+    app.unmount()
+  })
+
+  it('4 字关键词按两行渲染（每行 2 字），2 字仍是单行', async () => {
+    store.sessions = [
+      { ...row('1'), titleMark: '本地目录' },
+      { ...row('2'), titleMark: '登录' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    const four = qa(rowEl(host, '1'), '.avatar .avatar-lines > span')
+    expect(four.map(el => el.textContent?.trim())).toEqual(['本地', '目录'])
+    expect(rowEl(host, '2').querySelector('.avatar .avatar-lines')).toBeNull()
+    expect(rowEl(host, '2').querySelector('.avatar')?.textContent).toContain('登录')
     app.unmount()
   })
 })

@@ -7,6 +7,7 @@ import {
   groupKindLabel,
   resolveSidebarStatus,
   sessionAvatarText,
+  avatarMarkLines,
   compareSessionsByRecentActivity,
   sessionActivityTime,
   sessionPrimaryText,
@@ -28,11 +29,25 @@ describe('sidebarVisual', () => {
     )).toBeLessThan(0)
   })
 
-  it('会话头像用两字关键词，没有则取标题前两字', () => {
+  it('会话头像用标题关键词（2 字或 4 字），没有则取标题前两字', () => {
     expect(sessionAvatarText({ title: '排查登录超时', titleMark: '登录' })).toBe('登录')
+    expect(sessionAvatarText({ title: '排查本地目录', titleMark: '本地目录' })).toBe('本地目录')
     expect(sessionAvatarText({ title: 'ZCode领鸡蛋专用' })).toBe('ZC')
     expect(sessionAvatarText({ title: '你好' })).toBe('你好')
     expect(sessionAvatarText({ title: '' })).toBe('?')
+  })
+
+  it('关键词长度不是 2 或 4 时回退标题前两字', () => {
+    expect(sessionAvatarText({ title: '排查本地目录', titleMark: '本地目' })).toBe('排查')
+    expect(sessionAvatarText({ title: '排查本地目录', titleMark: '本地目录啊' })).toBe('排查')
+    expect(sessionAvatarText({ title: '排查本地目录', titleMark: '  ' })).toBe('排查')
+  })
+
+  it('avatarMarkLines 把 4 字关键词拆成两行，其他长度走单行', () => {
+    expect(avatarMarkLines('本地目录')).toEqual(['本地', '目录'])
+    expect(avatarMarkLines('ZYDH')).toEqual(['ZY', 'DH'])
+    expect(avatarMarkLines('登录')).toBeNull()
+    expect(avatarMarkLines('')).toBeNull()
   })
 
   it('头像字：中文首字、短拉丁前缀、长英文首字母', () => {
