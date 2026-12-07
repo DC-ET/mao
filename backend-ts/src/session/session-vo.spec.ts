@@ -194,6 +194,22 @@ describe('userMessagePreview', () => {
     expect(userMessagePreview('   ')).toBeNull();
     expect(userMessagePreview('字'.repeat(200))?.length).toBe(160);
   });
+
+  it('剥掉 IM 群聊的提示段落包装，只留用户正文', () => {
+    expect(userMessagePreview('【用户消息】\n杨佳毅：再重新部署下 desktop')).toBe('再重新部署下 desktop');
+    expect(userMessagePreview([
+      '【群内最近消息】',
+      '[11:19:59] 杨佳毅：开始开发表单技术方案',
+      '',
+      '【用户消息】',
+      '杨佳毅：把单元测试也补上',
+    ].join('\n'))).toBe('把单元测试也补上');
+  });
+
+  it('IM 包装里的【用户消息】是字面量时整段保留，不静默丢正文', () => {
+    const raw = '帮我看看这段日志\n【用户消息】\n杨佳毅：这行是日志内容';
+    expect(userMessagePreview(raw)).toBe('帮我看看这段日志 【用户消息】 杨佳毅：这行是日志内容');
+  });
 });
 
 describe('第七轮审查：userMessagePreview 160 码元切点不得切断代理对', () => {

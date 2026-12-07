@@ -3,6 +3,7 @@ import { javaLocalDateTimeString } from '../common/datetime.js';
 import { isMultimodalContentParts } from '../common/multimodal-content.js';
 import { clipByCodePoints } from '../common/utf8.js';
 import { stripImageUrlLines } from './util/image-url-annotation.js';
+import { stripPromptSectionsForDisplay } from './util/prompt-sections.js';
 import type { ContextManifest } from '../harness/core/context-manifest.js';
 import type { InFlightToolCall } from '../harness/core/in-flight-tool-registry.js';
 import { idMapGet } from '../common/request.js';
@@ -172,7 +173,8 @@ export function userMessagePreview(raw: string | null | undefined): string | nul
   const source = raw.trim();
   if (!source) return null;
   const extracted = source.startsWith('[') ? extractMultimodalPreview(source) : null;
-  const text = extracted?.text ?? source;
+  // IM 来源（飞书 / 钉钉群聊）落库的是给模型看的段落包装，副标题只显示用户正文
+  const text = stripPromptSectionsForDisplay(extracted?.text ?? source);
   const visible = stripImageUrlLines(text).replace(/\s+/g, ' ').trim();
   if (visible) {
     return visible.length > USER_MESSAGE_PREVIEW_LIMIT ? clipByCodePoints(visible, USER_MESSAGE_PREVIEW_LIMIT) : visible;

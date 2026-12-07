@@ -8,6 +8,7 @@ import { javaLocalDateTimeString } from '../common/datetime.js';
 import { isMultimodalContentParts } from '../common/multimodal-content.js';
 import { isCancelledError } from '../common/llm-cancel.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../harness/tool/user-hidden-tools.js';
+import { stripPromptSectionsForDisplay } from './util/prompt-sections.js';
 import type {
   RunTracePageVO,
   RunTraceVO,
@@ -622,7 +623,8 @@ function previewOf(content: string | null | undefined, max = 80): string {
       }
     } catch { /* 非 JSON 数组时按原文 */ }
   }
-  text = text.replace(/\s+/g, ' ').trim();
+  // IM 来源（飞书 / 钉钉群聊）落库的是给模型看的段落包装，轨迹里只显示用户正文
+  text = stripPromptSectionsForDisplay(text).replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 

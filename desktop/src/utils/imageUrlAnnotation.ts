@@ -7,6 +7,8 @@
  * 而乐观消息是用户原始正文，`user_message_saved` 帧丢失走 REST 兜底时只有剥离后才能判为同一条。
  */
 
+import { stripPromptSectionsForDisplay } from './promptSections'
+
 /**
  * 既有注入行：行首锚定 + 整行锚定，只剥服务端生成的格式，不碰用户正文。
  * 与后端 backend-ts/src/session/util/image-url-annotation.ts 逐字节一致：
@@ -28,18 +30,23 @@ export function stripImageUrlLines(text: string): string {
 const IMAGE_URL_LINE_SINGLE = /^\[图片 \d+\] \S+[ \t\r]*$/m
 
 /**
- * 用户消息的展示口径：剥离注入行后的正文。
+ * 用户消息的展示口径：剥离注入行、IM 提示段落后的正文。
  *
  * 注入行是给 Agent 的文件地址通道（存储即注入，技术方案 §5.1），对用户是噪音——
  * 落库文本带 URL 行而本地乐观消息只有正文，历史重拉后气泡会「多出一行」，看起来像
  * 消息被服务端改掉。气泡、编辑框回填、复制、添加到指令统一走这个口径；
  * 落库内容与 Agent 可见内容不变。
  *
- * 没有注入行的内容保持恒等（尾随空行不裁，BUG-5）：非桌面来源的消息此前在编辑回填、
+ * IM 来源（飞书 / 钉钉群聊）落库的是给模型看的「【群内最近消息】/【用户消息】
+ * {发送人}：」包装，见 promptSections.ts。剥段落在前、剥注入行在后：注入行拼在
+ * 用户正文末尾，先剥前缀不影响注入行的行首锚定。
+ *
+ * 没有任何可剥内容时保持恒等（尾随空行不裁，BUG-5）：非桌面来源的消息此前在编辑回填、
  * 复制里被静默改写正文，编辑重发会把尾随空行永久裁掉。
  * 比对口径不走这里：回声去重统一用 stripImageUrlLines 的恒收敛归一化。
  */
 export function userVisibleText(text: string): string {
-  if (!IMAGE_URL_LINE_SINGLE.test(text)) return text
-  return stripImageUrlLines(text)
+  const unwrapped = stripPromptSectionsForDisplay(text)
+  if (!IMAGE_URL_LINE_SINGLE.test(unwrapped)) return unwrapped
+  return stripImageUrlLines(unwrapped)
 }
