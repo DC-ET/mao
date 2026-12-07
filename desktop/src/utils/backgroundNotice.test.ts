@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage } from '../types/chat'
+import type { ChatMessage, ToolCall } from '../types/chat'
 import {
   NOTICE_COLLAPSE_CHARS,
   NOTICE_EXCERPT_CHARS,
+  findSubagentCollectorCall,
   getBackgroundCompletion,
   isBackgroundNoticeFailed,
   isNoticeLong,
   noticeExcerpt
 } from './backgroundNotice'
+
+const META = { childSessionId: 42, executionId: 7, status: 'COMPLETED', agentType: 'reviewer' }
+
+function tool(id: string, name: string, overrides: Partial<ToolCall> = {}): ToolCall {
+  return { id, name, status: 'success', isExpanded: false, argsStreaming: false, ...overrides }
+}
 
 function noticeMessage(content: string, status = 'COMPLETED'): ChatMessage {
   return {
@@ -103,5 +110,63 @@ describe('BUG-7：noticeExcerpt 码点安全截断', () => {
     const body = excerpt.replace(/…$/, '')
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(body)).toBe(false)
     expect(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false)
+  })
+})
+
+// 收集点锚定（2026-12-07）：完成卡片贴在 wait/check 行下方——主线程获知完成的位置。
+describe('findSubagentCollectorCall', () => {
+  const WAIT_RESULT = JSON.stringify({
+    completed: 1,
+    results: [{ success: true, task_id: 7, child_session_id: 42, status: 'COMPLETED', result: '结论' }],
+    timed_out: false,
+    all_completed: true,
+  })
+
+  it('wait_subagents 结果的 results[] 命中 child_session_id', () => {
+    const calls = [
+      tool('tc-1', 'shell', { result: '"ok"' }),
+      tool('tc-2', 'wait_subagents', { result: WAIT_RESULT }),
+    ]
+    expect(findSubagentCollectorCall(calls, META)).toBe('tc-2')
+  })
+
+  it('check_subagent 结果按 task_id 命中', () => {
+    const calls = [tool('tc-3', 'check_subagent', {
+      result: JSON.stringify({ task_id: 7, status: 'COMPLETED' }),
+    })]
+    expect(findSubagentCollectorCall(calls, META)).toBe('tc-3')
+  })
+
+  it('多条匹配取最后一条；别的子代理结果不误配', () => {
+    const other = JSON.stringify({ completed: 1, results: [{ task_id: 9, child_session_id: 99 }] })
+    const calls = [
+      tool('tc-1', 'wait_subagents', { result: WAIT_RESULT }),
+      tool('tc-2', 'wait_subagents', { result: other }),
+      tool('tc-3', 'wait_subagents', { result: WAIT_RESULT }),
+    ]
+    expect(findSubagentCollectorCall(calls, META)).toBe('tc-3')
+  })
+
+  it('无匹配/结果缺失/坏 JSON 时返回 null', () => {
+    expect(findSubagentCollectorCall([tool('tc-1', 'wait_subagents', { result: '{"completed":0}' })], META)).toBeNull()
+    expect(findSubagentCollectorCall([tool('tc-1', 'wait_subagents')], META)).toBeNull()
+    expect(findSubagentCollectorCall([tool('tc-1', 'wait_subagents', { result: 'not-json' })], META)).toBeNull()
+    expect(findSubagentCollectorCall(undefined, META)).toBeNull()
+  })
+
+  it('allowPending：结果未返回时预测到仍在运行的 wait 行（阻塞等待场景）', () => {
+    const calls = [
+      tool('tc-1', 'wait_subagents', { result: '{"completed":0,"results":[],"timed_out":true}' }),
+      tool('tc-2', 'wait_subagents', { status: 'running' }),
+    ]
+    expect(findSubagentCollectorCall(calls, META, { allowPending: true })).toBe('tc-2')
+    // 历史消息都是已结算调用：不给 allowPending 就不预测
+    expect(findSubagentCollectorCall(calls, META)).toBeNull()
+    // 已有结果匹配时优先结果，不预测 pending
+    const withMatch = [
+      tool('tc-1', 'wait_subagents', { result: WAIT_RESULT }),
+      tool('tc-2', 'wait_subagents', { status: 'running' }),
+    ]
+    expect(findSubagentCollectorCall(withMatch, META, { allowPending: true })).toBe('tc-1')
   })
 })

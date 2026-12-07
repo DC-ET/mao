@@ -224,6 +224,7 @@ import { computed, inject, toRef, watch, ref as vueRef } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
+import { relocateNoticesAfterCollectors } from '../../utils/chatMessage'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
 import { formatDateTime } from '../../utils/datetime'
 import { userAskExcerpt } from '../../utils/selection-quote'
@@ -281,16 +282,20 @@ const emit = defineEmits<{
 const sessionStore = useSessionStore()
 
 /**
- * 时间线可见消息（2026-12-07）：执行期间后台子代理完成通知由流式气泡内的内联卡片
- * 代表（store 登记条目、宿主存活期间有效），对应独立消息行在这里抑制，避免同一张
- * 卡片画两遍。终态/刷新后气泡被 REST 逐轮消息接管、条目收回，通知行自动恢复渲染，
- * 位置即库内原位，与内联时视觉重合。
+ * 时间线可见消息（2026-12-07）：
+ * 1. 历史重定位——完成通知消息移到「收集该子代理结果的 wait/check 消息」之后（观察点
+ *    锚定），与实时气泡的内联规则（insertBackgroundNoticeAtCall）位置一致；收集消息不在
+ *    已加载窗口时保持库内原位。
+ * 2. 实时抑制——执行期间通知由流式气泡内的内联卡片代表（store 登记条目、宿主存活期间
+ *    有效），对应独立消息行在这里抑制，避免同一张卡片画两遍；条目被收回（终态 REST
+ *    接管气泡）后自动恢复渲染，位置即重定位后的观察点。
  */
 const timelineMessages = computed<ChatMessage[]>(() => {
-  if (props.sessionId == null) return props.messages
+  const relocated = relocateNoticesAfterCollectors(props.messages)
+  if (props.sessionId == null) return relocated
   const claimed = sessionStore.getLiveNoticeClaimedMessageIds(props.sessionId)
-  if (claimed.size === 0) return props.messages
-  return props.messages.filter(m => !claimed.has(String(m.id)))
+  if (claimed.size === 0) return relocated
+  return relocated.filter(m => !claimed.has(String(m.id)))
 })
 
 const messagesRef = computed(() => timelineMessages.value)

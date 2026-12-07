@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -132,6 +132,127 @@ describe('insertBackgroundNoticeAtRound', () => {
     expect(insertBackgroundNoticeAtRound([], notice(0))).toEqual([
       { type: 'background-notice', notice: notice(0) },
     ])
+  })
+})
+
+describe('insertBackgroundNoticeAtCall', () => {
+  const notice = (id: string): LiveBackgroundNotice => ({
+    messageId: id,
+    content: '后台子代理（explorer）已完成',
+    meta: { childSessionId: 42, executionId: 7, status: 'COMPLETED' },
+    hostBubbleId: 'live-1',
+    anchorRound: 2,
+  })
+  const waitGroup = { type: 'tool-group' as const, toolCalls: [{ id: 'wait-1', name: 'wait_subagents', status: 'success' as const }] }
+
+  it('插在包含收集调用（wait 行）的 tool-group 之后', () => {
+    const segments = [
+      { type: 'text' as const, content: '等子代理给出完整证据链：', round: 3 },
+      waitGroup,
+      { type: 'thinking' as const, content: '下一轮思考', round: 4 },
+    ]
+    const rendered = insertBackgroundNoticeAtCall(segments, notice('901'), 'wait-1')
+    expect(rendered.map(seg => seg.type)).toEqual(['text', 'tool-group', 'background-notice', 'thinking'])
+    expect(rendered[2]).toMatchObject({ type: 'background-notice', notice: { messageId: '901' } })
+    expect(segments).toHaveLength(3)
+  })
+
+  it('同组后已有多条通知时按顺序追加，不互相反超', () => {
+    const segments = [waitGroup, { type: 'text' as const, content: '后续', round: 4 }]
+    let rendered = insertBackgroundNoticeAtCall(segments, notice('901'), 'wait-1')
+    rendered = insertBackgroundNoticeAtCall(rendered, notice('902'), 'wait-1')
+    expect(rendered.map(seg => (seg as { type?: string }).type))
+      .toEqual(['tool-group', 'background-notice', 'background-notice', 'text'])
+    expect(rendered[1]).toMatchObject({ notice: { messageId: '901' } })
+    expect(rendered[2]).toMatchObject({ notice: { messageId: '902' } })
+  })
+
+  it('callId 找不到时回退 anchorRound 轮次边界', () => {
+    const segments = [
+      { type: 'tool-group' as const, toolCalls: [{ id: 't2', name: 'shell', status: 'success' as const }], round: 2 },
+      { type: 'thinking' as const, content: '第 3 轮思考', round: 3 },
+    ]
+    const rendered = insertBackgroundNoticeAtCall(segments, notice('901'), 'wait-x')
+    expect(rendered.map(seg => seg.type)).toEqual(['tool-group', 'background-notice', 'thinking'])
+  })
+
+  it('callId 为空且无轮次元数据时挂末尾', () => {
+    const rendered = insertBackgroundNoticeAtCall([{ type: 'text' as const, content: '正文' }], notice('901'), null)
+    expect(rendered.map(seg => seg.type)).toEqual(['text', 'background-notice'])
+  })
+})
+
+describe('relocateNoticesAfterCollectors', () => {
+  const META = { childSessionId: 42, executionId: 7, status: 'COMPLETED' }
+  const noticeMsg = (id: string): ChatMessage => ({
+    id,
+    role: 'assistant',
+    content: '后台子代理（explorer）已完成',
+    createdAt: '2026-12-07 10:00:00',
+    metadata: { backgroundSubagentCompletion: { ...META } },
+  })
+  const waitMsg = (id: string, childSessionId = 42): ChatMessage => ({
+    id,
+    role: 'assistant',
+    content: '',
+    createdAt: '2026-12-07 10:01:00',
+    toolCalls: [{
+      id: `wait-${id}`, name: 'wait_subagents', status: 'success', isExpanded: false, argsStreaming: false,
+      result: JSON.stringify({ completed: 1, results: [{ task_id: 7, child_session_id: childSessionId }], timed_out: false }),
+    }],
+  })
+  const textMsg = (id: string): ChatMessage => ({ id, role: 'assistant', content: '主线正文', createdAt: '2026-12-07 10:02:00' })
+
+  it('阻塞等待场景：落库在 wait 轮之前的通知重定位到 wait 消息之后', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: '验证', createdAt: '2026-12-07 09:59:00' } as ChatMessage,
+      textMsg('grep'),
+      noticeMsg('901'),
+      textMsg('wait-text'),
+      waitMsg('wait-round'),
+      textMsg('final'),
+    ]
+    const relocated = relocateNoticesAfterCollectors(messages)
+    expect(relocated.map(m => m.id)).toEqual(['u1', 'grep', 'wait-text', 'wait-round', '901', 'final'])
+    // 原数组不被修改
+    expect(messages.map(m => m.id)).toContain('901')
+  })
+
+  it('没有收集点（从未 wait/check）时保持库内原位', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: '验证', createdAt: '2026-12-07 09:59:00' } as ChatMessage,
+      noticeMsg('901'),
+      textMsg('tail'),
+    ]
+    expect(relocateNoticesAfterCollectors(messages)).toBe(messages)
+  })
+
+  it('收集消息不在已加载窗口（分页）时保持原位，不丢卡片', () => {
+    const messages = [{ id: 'u1', role: 'user', content: '验证', createdAt: '2026-12-07 09:59:00' } as ChatMessage, noticeMsg('901')]
+    expect(relocateNoticesAfterCollectors(messages)).toBe(messages)
+  })
+
+  it('同一 wait 行收集多条通知时按原相对顺序排在它后面', () => {
+    const messages = [
+      { id: 'u1', role: 'user', content: '验证', createdAt: '2026-12-07 09:59:00' } as ChatMessage,
+      noticeMsg('901'),
+      noticeMsg('902'),
+      waitMsg('wait-round'),
+    ]
+    expect(relocateNoticesAfterCollectors(messages).map(m => m.id))
+      .toEqual(['u1', 'wait-round', '901', '902'])
+  })
+
+  it('别的子代理结果不误配：wait 收集的是 99 号子会话/9 号任务时 42 号通知不挪动', () => {
+    const otherChild = waitMsg('wait-round', 99)
+    // 夹具 task_id 也改成别的执行 id，避免恰好命中 executionId 造成误配
+    otherChild.toolCalls![0].result = JSON.stringify({ completed: 1, results: [{ task_id: 9, child_session_id: 99 }], timed_out: false })
+    const messages = [
+      { id: 'u1', role: 'user', content: '验证', createdAt: '2026-12-07 09:59:00' } as ChatMessage,
+      noticeMsg('901'),
+      otherChild,
+    ]
+    expect(relocateNoticesAfterCollectors(messages)).toBe(messages)
   })
 })
 

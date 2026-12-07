@@ -743,24 +743,16 @@ export function createMessageRuntimeModule(ctx: {
     }
 
     // 后台子代理完成通知优先按「派发它的那条工具调用」定位，和服务端落库顺序对齐。
-    // 只按流式气泡插是错的：子代理在后台跑，主线早就推进到后面几条消息，卡片会整批漂到
-    // 时间线顶部（用户实测：漂到第一轮思考之上），只有刷新后从 REST 历史里才归位。
     // 追问（subagent_followup）复用同一 child_session_id，findSpawnCallIndex 取最后一条匹配。
+    // 卡片最终位置由「收集结果的 wait/check 行」决定（登记条目 + 渲染期规则），独立行
+    // 只是 REST 接管前的占位副本，位置不影响观感——有宿主气泡即登记内联条目。
     const childSessionId = getBackgroundCompletion(msg)?.childSessionId
     const spawnIndex = childSessionId != null ? findSpawnCallIndex(list, childSessionId) : -1
-    // 派发锚点是气泡之外的独立消息时，行插在气泡之前、按库序渲染已是正确位置，
-    // 不需要内联接管；派发调用在气泡内部（本轮 spawn）或找不到锚点时，行只会贴在
-    // 气泡尾部/整轮之前，登记条目改由气泡按轮次边界内联渲染（2026-12-07）。
-    const hostBubbleId = streamingAssistantMessageIds.get(sid) ?? sessionExecutionHostId.get(sid) ?? null
-    const hostBubbleIndex = hostBubbleId != null
-      ? list.findIndex(m => String(m.id) === hostBubbleId)
-      : -1
-    const standaloneWellPlaced = spawnIndex >= 0 && hostBubbleIndex >= 0 && spawnIndex < hostBubbleIndex
     if (spawnIndex >= 0) {
       const next = [...list]
       next.splice(Math.max(spawnIndex + 1, lastUserIndex + 1), 0, msg)
       sessionMessages.value.set(sid, next)
-      if (!standaloneWellPlaced) registerLiveBackgroundNotice(sid, msg)
+      registerLiveBackgroundNotice(sid, msg)
       pruneClaimedLiveProgressNotes(sid)
       return
     }
@@ -778,18 +770,7 @@ export function createMessageRuntimeModule(ctx: {
     const next = [...list]
     next.splice(insertIndex, 0, msg)
     sessionMessages.value.set(sid, next)
-    // 找不到派发锚点时行插在气泡之前：若气泡与提问之间还有「非通知」的已落库轮消息
-    //（REST 已带回、未被气泡摘除），行落在它们之后仍是库序位置，无需内联接管；
-    // 列表只有 [提问, 气泡]（快照被摘）时行会顶到整轮之上，登记条目由气泡内联。
-    // 早先登记的通知行不算：后续通知晚于它到达，仍要按当前轮次边界内联。
-    // 会话已收尾（tracked id 清掉、仅剩 execution host）时行只会追加在气泡之后贴底，
-    // 同样交给气泡内联，位置按最后已完成轮落到气泡末尾。
-    const priorRowsAreRounds = hasStreamTail
-      && list.slice(lastUserIndex + 1, streamTailIndex)
-        .some(m => m.role === 'assistant' && getBackgroundCompletion(m) == null)
-    if (!priorRowsAreRounds && hostBubbleId != null && hostBubbleIndex >= 0) {
-      registerLiveBackgroundNotice(sid, msg)
-    }
+    registerLiveBackgroundNotice(sid, msg)
     pruneClaimedLiveProgressNotes(sid)
   }
 

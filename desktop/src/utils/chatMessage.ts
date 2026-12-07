@@ -10,6 +10,7 @@ import {
   type ToolCall
 } from '../types/chat'
 import { formatDateTime } from './datetime'
+import { findSubagentCollectorCall, getBackgroundCompletion } from './backgroundNotice'
 
 /** 解析工具参数（后端 arguments 为 JSON 字符串） */
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
@@ -279,6 +280,78 @@ export function insertBackgroundNoticeAtRound<T extends object>(
     : -1
   const result: Array<T | { type: 'background-notice'; notice: LiveBackgroundNotice }> = [...segments]
   result.splice(index < 0 ? result.length : index, 0, { type: 'background-notice', notice })
+  return result
+}
+
+/**
+ * 把完成通知卡片插到「收集该子代理结果的 wait/check 行」之后（2026-12-07 锚点规则）：
+ * wait/check 行是主线程获知完成的位置，卡片紧随其后（wait 行下方），与刷新后历史视图
+ * 的重定位规则（relocateNoticesAfterCollectors）一致。按 callId 找包含它的 tool-group
+ * 段插在其后；同组后已有通知段时排在其后保持多条通知的相对顺序。callId 找不到（无
+ * 收集点/被过滤）时回退 anchorRound 轮次边界，再不行挂末尾。
+ */
+export function insertBackgroundNoticeAtCall<T extends object>(
+  segments: T[],
+  notice: LiveBackgroundNotice,
+  collectorCallId: string | null | undefined,
+): Array<T | { type: 'background-notice'; notice: LiveBackgroundNotice }> {
+  const result: Array<T | { type: 'background-notice'; notice: LiveBackgroundNotice }> = [...segments]
+  if (collectorCallId) {
+    const groupIndex = result.findIndex(seg => {
+      if ((seg as { type?: unknown }).type !== 'tool-group') return false
+      const group = seg as { toolCalls?: Array<{ id?: string }> }
+      return Array.isArray(group.toolCalls) && group.toolCalls.some(tc => tc.id === collectorCallId)
+    })
+    if (groupIndex >= 0) {
+      let insertAt = groupIndex + 1
+      while (insertAt < result.length && (result[insertAt] as { type?: unknown }).type === 'background-notice') {
+        insertAt += 1
+      }
+      result.splice(insertAt, 0, { type: 'background-notice', notice })
+      return result
+    }
+  }
+  return insertBackgroundNoticeAtRound(result, notice)
+}
+
+/**
+ * 历史视图的完成通知重定位（2026-12-07 锚点规则）：通知落库顺序停在「完成时刻的最后
+ * 已落库轮」，而卡片应贴在观察点——收集该子代理结果的 wait/check 行（下方）——旁边，
+ * 否则阻塞等待场景下卡片会落在 wait 轮之前、隔着一段主线正文（用户实测反馈）。
+ * 把通知消息移到收集消息之后：实时气泡内由 MessageBubble 按同一规则内联（insert
+ * BackgroundNoticeAtCall + findSubagentCollectorCall），两条路径位置一致。收集消息不在
+ * 已加载窗口（分页）时保持原位，绝不丢卡片。返回原数组表示没有需要移动的通知。
+ */
+export function relocateNoticesAfterCollectors(messages: ChatMessage[]): ChatMessage[] {
+  const collectorOf = new Map<number, number>()
+  const pendingAfter = new Map<number, ChatMessage[]>()
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i]!
+    if (msg.role !== 'assistant') continue
+    const meta = getBackgroundCompletion(msg)
+    if (meta == null) continue
+    for (let j = i + 1; j < messages.length; j++) {
+      const calls = messages[j]!.toolCalls ?? []
+      if (calls.length > 0 && findSubagentCollectorCall(calls, meta) != null) {
+        collectorOf.set(i, j)
+        const list = pendingAfter.get(j) ?? []
+        list.push(msg)
+        pendingAfter.set(j, list)
+        break
+      }
+    }
+  }
+  if (collectorOf.size === 0) return messages
+  const result: ChatMessage[] = []
+  for (let i = 0; i < messages.length; i++) {
+    if (collectorOf.has(i)) continue
+    result.push(messages[i]!)
+    const move = pendingAfter.get(i)
+    if (move != null) {
+      result.push(...move)
+      pendingAfter.delete(i)
+    }
+  }
   return result
 }
 
