@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  UploadFilled, Download, Delete, Refresh, Document, Files, Box, FolderOpened, Grid, Menu, Sort,
+  Box, CaretBottom, CaretTop, Check, Delete, Document, Download, Files, FolderOpened,
+  Grid, List, Refresh, Sort, Upload,
 } from '@element-plus/icons-vue'
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
@@ -25,66 +26,57 @@ const canWrite = computed(() => authStore.hasPermission('release:write'))
 
 const files = ref<ReleaseFile[]>([])
 const selected = ref<string[]>([])
-const isDragover = ref(false)
-const busy = ref(false)
-const phase = ref<'idle' | 'uploading' | 'committing'>('idle')
-const progress = ref(0)
-const uploadingNames = ref<string[]>([])
-const fileInputRef = ref<HTMLInputElement | null>(null)
-const viewMode = ref<'grid' | 'list'>('grid')
-const sortMode = ref<'name' | 'time'>('name')
+const loading = ref(false)
 const loadError = ref('')
+const viewMode = ref<'grid' | 'list'>('grid')
+const sortBy = ref<'name' | 'size' | 'mtime'>('name')
+const sortOrder = ref<'asc' | 'desc'>('asc')
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 // 两阶段上传：stage 成功后保留 token，清单校验失败可补传缺失文件后重试发布
 const stagedToken = ref<string | null>(null)
-const stagedNames = ref<string[]>([])
 const lastError = ref('')
+const busy = ref(false)
+const phase = ref<'idle' | 'uploading' | 'committing'>('idle')
+const uploadIndex = ref(0)
+const uploadTotal = ref(0)
+const uploadName = ref('')
+const progress = ref(0)
 
-const allSelected = computed(() => files.value.length > 0 && selected.value.length === files.value.length)
-const someSelected = computed(() => selected.value.length > 0 && !allSelected.value)
+// 拖拽上传：dragenter/dragleave 配对计数，避免子元素反复触发
+const dragDepth = ref(0)
 
 const sortedFiles = computed(() => {
   const list = [...files.value]
-  if (sortMode.value === 'time') {
-    list.sort((a, b) => b.mtime - a.mtime)
-  } else {
-    list.sort((a, b) => a.name.localeCompare(b.name))
-  }
+  const dir = sortOrder.value === 'asc' ? 1 : -1
+  list.sort((a, b) => {
+    if (sortBy.value === 'size') return (a.size - b.size) * dir
+    if (sortBy.value === 'mtime') return (a.mtime - b.mtime) * dir
+    return a.name.localeCompare(b.name) * dir
+  })
   return list
 })
 
-const hasStaged = computed(() => stagedToken.value != null && stagedNames.value.length > 0)
+const selectedFiles = computed(() => files.value.filter((file) => selected.value.includes(file.name)))
+const allSelected = computed(() => files.value.length > 0 && selected.value.length === files.value.length)
 
-function iconOf(name: string) {
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  if (['zip', 'dmg', 'exe', 'apk'].includes(ext)) return Box
-  if (['yml', 'yaml', 'json'].includes(ext)) return Document
-  if (ext === 'blockmap') return Files
-  return FolderOpened
-}
-
-function iconClass(name: string) {
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  return ['yml', 'yaml', 'json'].includes(ext) ? 'is-manifest' : 'is-binary'
-}
-
-async function refresh() {
-  try {
-    // 拦截器成功分支直接返回 Result 信封：解构 data 即文件数组
-    const { data } = await api.get('/admin/releases')
-    files.value = (data ?? []) as ReleaseFile[]
-    loadError.value = ''
-    selected.value = selected.value.filter((name) => files.value.some((file) => file.name === name))
-  } catch (err) {
-    // 加载失败必须可见，不能伪装成「目录为空」
-    loadError.value = err instanceof Error ? err.message : '加载发布文件失败'
+const hasStaged = computed(() => stagedToken.value != null)
+const stripLabel = computed(() => {
+  if (phase.value === 'uploading') {
+    return `上传中（${uploadIndex.value}/${uploadTotal.value}）：${uploadName.value}`
   }
+  if (phase.value === 'committing') return '校验清单并发布中…'
+  return lastError.value || `已暂存，可继续拖入缺失文件后重试发布`
+})
+
+function isSelected(name: string) {
+  return selected.value.includes(name)
 }
 
-function toggle(name: string) {
-  selected.value = selected.value.includes(name)
-    ? selected.value.filter((item) => item !== name)
-    : [...selected.value, name]
+function toggleSelect(file: ReleaseFile) {
+  selected.value = isSelected(file.name)
+    ? selected.value.filter((item) => item !== file.name)
+    : [...selected.value, file.name]
 }
 
 function toggleAll() {
@@ -95,9 +87,51 @@ function clearSelection() {
   selected.value = []
 }
 
+function iconOf(name: string) {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  if (['yml', 'yaml', 'json'].includes(ext)) return Document
+  if (ext === 'blockmap') return Files
+  return Box
+}
+
+function iconClass(name: string) {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  return ['yml', 'yaml', 'json'].includes(ext) ? 'is-manifest' : 'is-binary'
+}
+
+/** 主干名突出、扩展名弱化（对齐桌面文件管理网格） */
+function nameParts(name: string) {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return { stem: name, ext: '' }
+  return { stem: name.slice(0, dot), ext: name.slice(dot) }
+}
+
+function setSort(field: 'name' | 'size' | 'mtime') {
+  if (sortBy.value === field) {
+    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortBy.value = field
+    sortOrder.value = field === 'name' ? 'asc' : 'desc'
+  }
+}
+
+async function refresh() {
+  loading.value = true
+  try {
+    // 拦截器成功分支直接返回 Result 信封：解构 data 即文件数组
+    const { data } = await api.get('/admin/releases')
+    files.value = (data ?? []) as ReleaseFile[]
+    loadError.value = ''
+    selected.value = selected.value.filter((name) => files.value.some((file) => file.name === name))
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : '加载发布文件失败'
+  } finally {
+    loading.value = false
+  }
+}
+
 function resetStaged() {
   stagedToken.value = null
-  stagedNames.value = []
   lastError.value = ''
 }
 
@@ -120,7 +154,7 @@ async function commitStaged() {
     await api.post('/admin/releases/commit', { token: stagedToken.value }, { timeout: 0, skipErrorToast: true })
     return true
   } catch (err) {
-    // 校验失败保留暂存：横幅展示原因，用户可补传后重试
+    // 校验失败保留暂存：底部条展示原因，用户可补传后重试
     lastError.value = err instanceof Error ? err.message : '发布失败'
     return false
   } finally {
@@ -129,18 +163,18 @@ async function commitStaged() {
 }
 
 async function uploadFiles(list: FileList | File[]) {
-  if (!canWrite.value || busy.value) return
   const incoming = Array.from(list)
-  if (incoming.length === 0) return
-
+  if (!canWrite.value || busy.value || incoming.length === 0) return
   busy.value = true
   phase.value = 'uploading'
+  uploadTotal.value = incoming.length
   progress.value = 0
-  uploadingNames.value = incoming.map((file) => file.name)
   let createdToken = false
   try {
     for (let i = 0; i < incoming.length; i++) {
       const file = incoming[i]!
+      uploadIndex.value = i + 1
+      uploadName.value = file.name
       const form = new FormData()
       form.append('files', file, file.name)
       const { data } = await api.post(
@@ -154,7 +188,6 @@ async function uploadFiles(list: FileList | File[]) {
         stagedToken.value = stagedData.token
         createdToken = true
       }
-      stagedNames.value = stagedData.files.map((item) => item.name)
       progress.value = Math.round(((i + 1) / incoming.length) * 100)
     }
 
@@ -165,8 +198,8 @@ async function uploadFiles(list: FileList | File[]) {
       await refresh()
     }
   } catch (err) {
-    // stage 阶段失败：若令牌是本次新建且还没有内容则直接丢弃
-    if (createdToken && stagedNames.value.length === 0) {
+    // stage 阶段失败：令牌是本次新建且还没有内容时直接丢弃
+    if (createdToken && progress.value === 0) {
       await discardStaged(true)
     }
     lastError.value = err instanceof Error ? err.message : '上传失败'
@@ -175,7 +208,9 @@ async function uploadFiles(list: FileList | File[]) {
     busy.value = false
     phase.value = 'idle'
     progress.value = 0
-    uploadingNames.value = []
+    uploadIndex.value = 0
+    uploadTotal.value = 0
+    uploadName.value = ''
   }
 }
 
@@ -191,46 +226,24 @@ async function retryCommit() {
   }
 }
 
-function onDrop(event: DragEvent) {
-  isDragover.value = false
-  if (event.dataTransfer?.files) uploadFiles(event.dataTransfer.files)
+function pickFiles() {
+  if (!canWrite.value || busy.value) return
+  fileInputRef.value?.click()
 }
 
-function onFileInputChange(event: Event) {
+function onPickFiles(event: Event) {
   const input = event.target as HTMLInputElement
   if (input.files) uploadFiles(input.files)
   input.value = ''
 }
 
-async function deleteSelected() {
-  if (!canWrite.value || selected.value.length === 0) return
-  const names = [...selected.value]
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除选中的 ${names.length} 个文件吗？\n${names.join('\n')}`,
-      '删除发布文件',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
-    const failed: string[] = []
-    for (const name of names) {
-      try {
-        await api.delete(`/admin/releases/${encodeURIComponent(name)}`, { skipErrorToast: true })
-      } catch {
-        failed.push(name)
-      }
-    }
-    if (failed.length) ElMessage.error(`部分文件删除失败：${failed.join('、')}`)
-    else ElMessage.success(`已删除 ${names.length} 个文件`)
-    clearSelection()
-    await refresh()
-  } catch {
-    // 取消
-  }
+function onDrop(event: DragEvent) {
+  dragDepth.value = 0
+  if (event.dataTransfer?.files?.length) uploadFiles(event.dataTransfer.files)
 }
 
 async function downloadSelected() {
-  for (const file of files.value) {
-    if (!selected.value.includes(file.name)) continue
+  for (const file of selectedFiles.value) {
     const anchor = document.createElement('a')
     anchor.href = file.url
     anchor.download = file.name
@@ -241,458 +254,449 @@ async function downloadSelected() {
   }
 }
 
-function switchView(mode: 'grid' | 'list') {
-  viewMode.value = mode
+async function removeSelected() {
+  if (!canWrite.value || selectedFiles.value.length === 0) return
+  const names = [...selected.value]
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除选中的 ${names.length} 个文件吗？\n${names.join('\n')}`,
+      '删除发布文件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  const failed: string[] = []
+  for (const name of names) {
+    try {
+      await api.delete(`/admin/releases/${encodeURIComponent(name)}`, { skipErrorToast: true })
+    } catch {
+      failed.push(name)
+    }
+  }
+  if (failed.length) ElMessage.error(`部分文件删除失败：${failed.join('、')}`)
+  else ElMessage.success(`已删除 ${names.length} 个文件`)
+  clearSelection()
+  await refresh()
 }
 
-function toggleSort() {
-  sortMode.value = sortMode.value === 'name' ? 'time' : 'name'
+async function openFile(file: ReleaseFile) {
+  const anchor = document.createElement('a')
+  anchor.href = file.url
+  anchor.target = '_blank'
+  anchor.rel = 'noopener'
+  anchor.click()
 }
 
 onMounted(refresh)
 </script>
 
 <template>
-  <div class="file-manager">
-    <div class="toolbar">
-      <div class="toolbar-left">
-        <el-icon class="path-icon"><FolderOpened /></el-icon>
-        <span class="path">releases /</span>
-        <span class="count">{{ files.length }} 个文件</span>
-        <span v-if="selected.length" class="selected-count">已选 {{ selected.length }} 个</span>
+  <div class="release-publish">
+    <div class="fm-header">
+      <span class="fm-title">客户端发布</span>
+      <div class="fm-header-actions">
+        <el-radio-group v-model="viewMode" size="small">
+          <el-radio-button value="grid" title="图标视图"><el-icon><Grid /></el-icon></el-radio-button>
+          <el-radio-button value="list" title="列表视图"><el-icon><List /></el-icon></el-radio-button>
+        </el-radio-group>
+        <el-dropdown trigger="click" @command="setSort">
+          <button class="fm-icon-btn" title="排序"><el-icon><Sort /></el-icon></button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="name">
+                <span>按名称</span>
+                <el-icon v-if="sortBy === 'name'" class="fm-sort-flag">
+                  <CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else />
+                </el-icon>
+              </el-dropdown-item>
+              <el-dropdown-item command="size">
+                <span>按大小</span>
+                <el-icon v-if="sortBy === 'size'" class="fm-sort-flag">
+                  <CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else />
+                </el-icon>
+              </el-dropdown-item>
+              <el-dropdown-item command="mtime">
+                <span>按修改时间</span>
+                <el-icon v-if="sortBy === 'mtime'" class="fm-sort-flag">
+                  <CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else />
+                </el-icon>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <button class="fm-icon-btn" title="刷新" :disabled="loading" @click="refresh">
+          <el-icon><Refresh /></el-icon>
+        </button>
       </div>
-      <div class="toolbar-right">
-        <el-button
-          v-if="canWrite"
-          :icon="Download"
-          :disabled="!selected.length || busy"
-          title="下载选中的文件"
-          @click="downloadSelected"
-        >下载{{ selected.length ? `(${selected.length})` : '' }}</el-button>
-        <el-button
-          v-if="canWrite"
-          type="primary"
-          :icon="UploadFilled"
-          :loading="busy"
-          @click="fileInputRef?.click()"
-        >上传文件</el-button>
-        <el-button
-          v-if="canWrite"
-          type="danger"
-          plain
-          :icon="Delete"
-          :disabled="!selected.length || busy"
-          @click="deleteSelected"
-        >删除选中</el-button>
-        <el-divider direction="vertical" />
-        <el-button-group>
-          <el-button
-            :icon="Grid"
-            :type="viewMode === 'grid' ? 'primary' : ''"
-            title="网格视图"
-            @click="switchView('grid')"
-          />
-          <el-button
-            :icon="Menu"
-            :type="viewMode === 'list' ? 'primary' : ''"
-            title="列表视图"
-            @click="switchView('list')"
-          />
-        </el-button-group>
-        <el-button
-          :icon="Sort"
-          :title="sortMode === 'name' ? '当前按名称排序，点击改为按时间' : '当前按时间排序，点击改为按名称'"
-          @click="toggleSort"
-        />
-        <el-button :icon="Refresh" title="刷新" @click="refresh" />
-      </div>
-      <input
-        ref="fileInputRef"
-        type="file"
-        multiple
-        style="display: none"
-        @change="onFileInputChange"
-      />
     </div>
-
-    <div class="subbar">
-      <el-checkbox
-        :model-value="allSelected"
-        :indeterminate="someSelected"
-        :disabled="!files.length"
-        @change="toggleAll"
-      >全选</el-checkbox>
-      <el-button v-if="selected.length" link type="primary" @click="clearSelection">取消选择</el-button>
-      <span class="hint">拖放文件到下方区域即可上传发布；点选文件后可批量下载 / 删除</span>
-      <span v-if="busy" class="upload-status">
-        {{ phase === 'uploading' ? '上传中' : '校验发布中' }} {{ progress ? `${progress}%` : '' }}
-      </span>
-    </div>
-
-    <el-alert
-      v-if="loadError"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="`加载发布文件失败：${loadError}`"
-      style="margin: 12px 16px 0"
-    />
-
-    <el-alert
-      v-if="!canWrite"
-      type="info"
-      :closable="false"
-      show-icon
-      title="当前账号没有发布客户端的权限（release:write），只能查看与下载文件"
-      style="margin: 12px 16px 0"
-    />
-
-    <el-alert
-      v-if="hasStaged"
-      class="staged-alert"
-      :type="lastError ? 'error' : 'info'"
-      :closable="false"
-      show-icon
-    >
-      <template #title>
-        <span v-if="lastError">{{ lastError }}</span>
-        <span v-else>已暂存 {{ stagedNames.length }} 个文件</span>
-      </template>
-      <div class="staged-body">
-        <div class="staged-chips">
-          <el-tag v-for="name in stagedNames" :key="name" size="small" type="info" class="staged-chip">{{ name }}</el-tag>
-        </div>
-        <div class="staged-actions">
-          <el-button size="small" type="primary" :disabled="busy" @click="retryCommit">重试发布</el-button>
-          <el-button size="small" :disabled="busy" @click="discardStaged()">放弃</el-button>
-        </div>
-      </div>
-    </el-alert>
 
     <div
-      class="file-area"
-      :class="{ 'is-dragover': isDragover, 'is-busy': busy }"
-      @dragover.prevent="isDragover = true"
-      @dragleave.prevent="isDragover = false"
+      class="fm-body"
+      :class="{ 'is-dragover': dragDepth > 0 }"
+      v-loading="loading"
+      @dragenter.prevent="dragDepth += 1"
+      @dragover.prevent
+      @dragleave.prevent="dragDepth = Math.max(0, dragDepth - 1)"
       @drop.prevent="onDrop"
     >
-      <div v-if="files.length === 0 && !busy" class="empty-area">
-        <el-icon class="empty-icon"><FolderOpened /></el-icon>
-        <div class="empty-text">当前目录为空</div>
-        <div class="empty-hint">把安装包或更新清单拖到这里即可上传发布</div>
+      <div v-if="loadError" class="fm-empty">
+        <p>加载失败：{{ loadError }}</p>
+        <button class="fm-text-btn" @click="refresh">重试</button>
       </div>
-
-      <div v-else-if="viewMode === 'grid'" class="file-grid">
-        <div
-          v-for="file in sortedFiles"
-          :key="file.name"
-          class="file-card"
-          :class="{ 'is-selected': selected.includes(file.name) }"
-          @click="canWrite && toggle(file.name)"
-        >
-          <div class="card-top">
-            <el-checkbox
-              v-if="canWrite"
-              :model-value="selected.includes(file.name)"
-              @click.stop
-              @change="toggle(file.name)"
-            />
-            <a
-              class="download-link"
-              :href="file.url"
-              target="_blank"
-              title="下载文件"
-              @click.stop
-            >
-              <el-icon><Download /></el-icon>
-            </a>
+      <div v-else-if="sortedFiles.length === 0" class="fm-empty">
+        <el-icon :size="40"><FolderOpened /></el-icon>
+        <p>空目录</p>
+        <p class="fm-empty-hint">
+          {{ canWrite ? '拖拽安装包或更新清单到此处即可上传发布' : '还没有已发布的客户端文件' }}
+        </p>
+      </div>
+      <template v-else-if="viewMode === 'grid'">
+        <div class="fm-grid">
+          <div
+            v-for="file in sortedFiles"
+            :key="file.name"
+            class="fm-grid-cell"
+            :class="{ selected: isSelected(file.name) }"
+            @click="toggleSelect(file)"
+            @dblclick="openFile(file)"
+          >
+            <span v-if="isSelected(file.name)" class="fm-grid-check"><el-icon><Check /></el-icon></span>
+            <el-icon class="fm-grid-icon" :class="iconClass(file.name)" :size="34">
+              <component :is="iconOf(file.name)" />
+            </el-icon>
+            <div class="fm-grid-name" :title="file.name">
+              <span>{{ nameParts(file.name).stem }}</span><span class="fm-grid-ext">{{ nameParts(file.name).ext }}</span>
+            </div>
+            <div class="fm-grid-meta">{{ formatSize(file.size) }} · {{ formatTime(file.mtime) }}</div>
           </div>
-          <el-icon class="file-icon" :class="iconClass(file.name)" :size="38"><component :is="iconOf(file.name)" /></el-icon>
-          <div class="file-name" :title="file.name">{{ file.name }}</div>
-          <div class="file-meta">{{ formatSize(file.size) }} · {{ formatTime(file.mtime) }}</div>
         </div>
-      </div>
-
+      </template>
       <el-table
         v-else
         :data="sortedFiles"
+        size="small"
         stripe
         style="width: 100%"
-        @row-click="(row: ReleaseFile) => canWrite && toggle(row.name)"
+        @row-click="(row: ReleaseFile) => toggleSelect(row)"
       >
-        <el-table-column width="46">
+        <el-table-column width="42">
           <template #default="{ row }">
-            <el-checkbox
-              :model-value="selected.includes(row.name)"
-              @click.stop
-              @change="toggle(row.name)"
-            />
+            <el-checkbox :model-value="isSelected(row.name)" @click.stop @change="toggleSelect(row)" />
           </template>
         </el-table-column>
         <el-table-column prop="name" label="文件名" min-width="280" show-overflow-tooltip />
-        <el-table-column label="大小" width="120">
+        <el-table-column label="大小" width="110">
           <template #default="{ row }">{{ formatSize(row.size) }}</template>
         </el-table-column>
-        <el-table-column label="更新时间" width="180">
+        <el-table-column label="更新时间" width="170">
           <template #default="{ row }">{{ formatTime(row.mtime) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="" width="90" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" tag="a" :href="row.url" target="_blank" @click.stop>下载</el-button>
             <el-button
               v-if="canWrite"
               link
               type="danger"
-              @click.stop="selected = [row.name]; deleteSelected()"
+              @click.stop="selected = [row.name]; removeSelected()"
             >删除</el-button>
           </template>
         </el-table-column>
       </el-table>
+    </div>
 
-      <div v-if="isDragover && canWrite" class="drop-overlay">
-        <el-icon class="overlay-icon"><UploadFilled /></el-icon>
-        <div class="overlay-text">松开鼠标即可上传到 releases 目录</div>
-        <div class="overlay-hint">清单引用的安装包须在同一批文件中，服务端会按 sha512 校验；校验失败可补传后重试</div>
+    <div v-if="hasStaged || busy" class="fm-upload-progress" :class="{ 'is-error': !busy && !!lastError }">
+      <div class="fm-upload-progress-head">
+        <span :title="stripLabel">{{ stripLabel }}</span>
+        <span v-if="!busy && hasStaged" class="fm-strip-actions">
+          <button class="fm-text-btn" @click="retryCommit">重试发布</button>
+          <button class="fm-text-btn" @click="discardStaged()">放弃</button>
+        </span>
       </div>
+      <el-progress
+        v-if="phase === 'uploading'"
+        :percentage="progress"
+        :stroke-width="6"
+        :show-text="false"
+      />
+    </div>
 
-      <div v-if="busy" class="busy-overlay">
-        <div class="busy-box">
-          <div class="busy-title">{{ phase === 'uploading' ? '正在上传…' : '正在校验并发布…' }}</div>
-          <div class="busy-names">{{ uploadingNames.join('、') }}</div>
-          <el-progress v-if="phase === 'uploading'" :percentage="progress" :stroke-width="6" />
-        </div>
+    <div class="fm-statusbar">
+      <span class="fm-counts">
+        共 {{ files.length }} 项
+        <template v-if="selected.length > 0"> · 已选 {{ selected.length }} 项</template>
+      </span>
+      <div class="fm-status-actions">
+        <button class="fm-text-btn" :disabled="!files.length" @click="toggleAll">
+          {{ allSelected ? '全不选' : '全选' }}
+        </button>
+        <template v-if="canWrite">
+          <button class="fm-text-btn" :disabled="busy" @click="pickFiles">
+            <el-icon><Upload /></el-icon>上传文件
+          </button>
+          <button class="fm-text-btn" :disabled="selected.length === 0 || busy" @click="removeSelected">
+            <el-icon><Delete /></el-icon>删除
+          </button>
+        </template>
+        <button class="fm-text-btn" :disabled="selected.length === 0" @click="downloadSelected">
+          <el-icon><Download /></el-icon>下载
+        </button>
       </div>
     </div>
 
-    <div class="footer-note">
-      安装包先落位、更新清单最后写入；旧版本不会自动清理。删除仍被更新清单引用的文件会被服务端拒绝。
-    </div>
+    <input ref="fileInputRef" class="fm-hidden-input" type="file" multiple @change="onPickFiles" />
   </div>
 </template>
 
 <style scoped>
-.file-manager {
+.release-publish {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 160px);
-  padding: 0 4px;
+  min-height: calc(100vh - 140px);
+  background: var(--mao-surface, #fff);
+  border: 1px solid var(--mao-border, #e4e7ed);
+  border-radius: 10px;
+  overflow: hidden;
 }
-.toolbar {
+
+.fm-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  background: var(--mao-surface, #fff);
-  border: 1px solid var(--mao-border, #e4e7ed);
-  border-radius: 10px 10px 0 0;
+  gap: 8px;
+  padding: 10px 14px 8px;
 }
-.toolbar-left,
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.path-icon {
-  font-size: 18px;
-  color: var(--mao-accent, #409eff);
-}
-.path {
-  font-size: 15px;
+
+.fm-title {
+  font-size: 14px;
   font-weight: 600;
   color: var(--mao-ink, #1f2329);
 }
-.count,
-.selected-count {
-  font-size: 12px;
-  color: var(--mao-muted, #8a9099);
-}
-.selected-count {
-  color: var(--mao-accent, #409eff);
-}
-.subbar {
+
+.fm-header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  background: var(--mao-surface, #fff);
-  border: 1px solid var(--mao-border, #e4e7ed);
-  border-top: 0;
-  font-size: 12px;
-}
-.hint {
-  color: var(--mao-muted, #8a9099);
-}
-.upload-status {
-  margin-left: auto;
-  color: var(--mao-accent, #409eff);
-}
-.staged-alert {
-  margin: 12px 16px 0;
-}
-.staged-body {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.staged-chips {
-  display: flex;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 4px;
 }
-.staged-chip {
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+
+.fm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mao-muted, #666);
+  cursor: pointer;
 }
-.staged-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
+
+.fm-icon-btn:hover:not(:disabled) {
+  background: var(--mao-canvas, #f5f5f5);
+  color: var(--mao-ink, #1f2329);
 }
-.file-area {
-  position: relative;
+
+.fm-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fm-sort-flag {
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+.fm-body {
   flex: 1;
   min-height: 320px;
-  padding: 16px;
-  overflow: auto;
-  background: var(--mao-canvas, #f7f8fa);
-  border: 1px solid var(--mao-border, #e4e7ed);
-  border-top: 0;
-  border-radius: 0 0 10px 10px;
-  transition: background 0.2s, box-shadow 0.2s;
+  overflow-y: auto;
+  position: relative;
+  transition: box-shadow 0.15s;
 }
-.file-area.is-dragover {
+
+.fm-body.is-dragover {
   box-shadow: inset 0 0 0 2px var(--mao-accent, #409eff);
 }
-.file-area.is-busy {
-  pointer-events: none;
-  opacity: 0.75;
-}
-.file-grid {
+
+/* 网格与桌面端文件管理同一套密度（110px 格 + 34px 图标 + 单行 meta） */
+.fm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: 8px;
+  padding: 12px;
+  align-content: start;
 }
-.file-card {
+
+.fm-grid-cell {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 20px 10px 14px;
+  padding: 14px 8px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  border-radius: 8px;
+  cursor: default;
+  user-select: none;
 }
-.file-card:hover {
-  background: var(--mao-surface, #fff);
+
+.fm-grid-cell:hover {
+  background: var(--mao-canvas, #f5f5f5);
 }
-.file-card.is-selected {
-  background: var(--mao-accent-bg, #ecf5ff);
+
+.fm-grid-cell.selected {
   border-color: var(--mao-accent, #409eff);
+  background: color-mix(in srgb, var(--mao-accent, #409eff) 8%, transparent);
 }
-.card-top {
+
+.fm-grid-check {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: 4px;
+  left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--mao-accent, #409eff);
+  color: #fff;
+  font-size: 11px;
+}
+
+.fm-grid-icon.is-manifest {
+  color: var(--mao-accent, #409eff);
+}
+
+.fm-grid-icon.is-binary {
+  color: var(--mao-muted, #909399);
+}
+
+.fm-grid-name {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--mao-ink, #1f2329);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-grid-ext {
+  color: var(--mao-muted, #999);
+}
+
+.fm-grid-meta {
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--mao-muted, #999);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 16px;
+  color: var(--mao-muted, #666);
+  font-size: 12px;
+}
+
+.fm-empty p {
+  margin: 0;
+}
+
+.fm-empty-hint {
+  color: var(--mao-muted, #999);
+}
+
+.fm-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--mao-border, #e0e0e0);
+  font-size: 12px;
+  color: var(--mao-ink, #1f2329);
+}
+
+.fm-upload-progress.is-error {
+  color: var(--el-color-danger, #f56c6c);
+}
+
+.fm-upload-progress-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
-.download-link {
-  color: var(--mao-muted, #8a9099);
-}
-.download-link:hover {
-  color: var(--mao-accent, #409eff);
-}
-.file-icon {
-  margin-top: 10px;
-}
-.file-icon.is-manifest {
-  color: var(--mao-accent, #409eff);
-}
-.file-icon.is-binary {
-  color: var(--mao-muted, #8a9099);
-}
-.file-name {
-  max-width: 100%;
+
+.fm-upload-progress-head > span:first-child {
+  min-width: 0;
   overflow: hidden;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--mao-ink, #1f2329);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-meta {
-  font-size: 11px;
-  color: var(--mao-muted, #8a9099);
-}
-.empty-area,
-.drop-overlay,
-.busy-overlay {
-  display: flex;
-  flex-direction: column;
+
+.fm-strip-actions {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 280px;
-  color: var(--mao-muted, #8a9099);
+  gap: 4px;
+  flex-shrink: 0;
 }
-.empty-icon,
-.overlay-icon {
-  font-size: 44px;
+
+.fm-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--mao-border, #e0e0e0);
+  font-size: 11px;
+  color: var(--mao-muted, #666);
+}
+
+.fm-counts {
+  flex-shrink: 0;
+}
+
+.fm-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.fm-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mao-muted, #666);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fm-text-btn:hover:not(:disabled) {
+  background: var(--mao-canvas, #f5f5f5);
   color: var(--mao-accent, #409eff);
 }
-.empty-text,
-.overlay-text,
-.busy-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--mao-ink, #1f2329);
+
+.fm-text-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
-.empty-hint,
-.overlay-hint {
-  font-size: 12px;
-}
-.drop-overlay,
-.busy-overlay {
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--mao-surface, #fff) 92%, transparent);
-  z-index: 2;
-}
-.drop-overlay {
-  border: 2px dashed var(--mao-accent, #409eff);
-  border-radius: 10px;
-}
-.busy-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  width: min(520px, 90%);
-}
-.busy-names {
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 1.6;
-  text-align: center;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-}
-.footer-note {
-  margin-top: 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--mao-muted, #8a9099);
+
+.fm-hidden-input {
+  display: none;
 }
 </style>
