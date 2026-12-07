@@ -19,14 +19,15 @@ const IMAGE_TITLE = '图片消息';
 
 /**
  * 关键词必须靠结构化输出拿：要求「两行纯文本」时模型常常只输出标题、或把关键词写成
- * 「图片设置」「头像丢失」这类 3~4 字词，parseTitleResponse 判不合格后整场会话退化成
- * 「标题前两字」头像（2026-12-05 排查）。JSON 对象下同一模型稳定给出恰好 2 个字。
+ * 3~4 字的长词，parseTitleResponse 判不合格后整场会话退化成「标题前两字」头像
+ * （2026-12-05 排查）。JSON 对象下同一模型稳定给出符合要求的词。
+ * 2 个字概括不精准时允许 4 个字，客户端按两行（每行 2 字）显示。
  */
 const SYSTEM_PROMPT = `你是会话标题生成器。根据用户首次消息提炼标题与关键词，只输出一个 JSON 对象。
 要求：
 - title：长度不超过15个字符，保留核心动作和对象，删除寒暄、语气词和背景赘述，跟随用户消息的主要语言，不使用“关于”“用户想要”“请求”等空泛前缀，不使用句号、问号、感叹号；
-- mark：恰好2个字，概括主题，中文用2个汉字，英文用2个大写字母，不要 3 个字或 4 个字的词；
-- 只输出 JSON，形如 {"title":"整理需求文档","mark":"需求"}，不要 Markdown 代码块、不要解释。
+- mark：会话关键词，只能是 2 个字或 4 个字。2 个字能准确概括就用 2 个字；2 个字太笼统（如“排查”“检查”“工作”）时用 4 个字，4 个字会按两行、每行 2 个字显示（如“本地目录”“头像排查”）；中文用汉字，英文用大写字母（2 个或 4 个）；不要 3 个字、5 个字或更长的词；
+- 只输出 JSON，形如 {"title":"整理需求文档","mark":"需求"} 或 {"title":"排查本地目录不显示","mark":"本地目录"}，不要 Markdown 代码块、不要解释。
 输入可能包含【群内最近消息】【引用的消息】等背景段与【用户消息】请求段：以用户消息要办的事为主提炼，背景仅用于理解语境；用户消息只是 @提及 时，从背景段里找它实际要办的任务。`;
 
 interface TitleRegistry {
@@ -305,15 +306,15 @@ export function cleanModelTitle(raw: string | null | undefined): string | null {
 /**
  * 标题模型输出解析：优先解析 JSON 对象 `{title, mark}`（当前提示词要求的形式），
  * 兼容历史的两行纯文本（第一行标题、第二行关键词）。
- * 关键词仍需恰好 2 个字：不合格就留空，由客户端按「标题前两字」兜底——不能把模型的解释行
- * 或 3~4 字词硬塞成头像字。
+ * JSON 的 mark 接受 2 个字或 4 个字；纯文本兼容路径仍只认 2 个字——第二行没有结构锚点，
+ * 「这是解释」这类 4 字说明句会被误当关键词。不合格就留空，由客户端按「标题前两字」兜底。
  */
 export function parseTitleResponse(raw: string | null | undefined): { title: string | null; titleMark: string | null } {
   if (!raw || raw.trim() === '') return { title: null, titleMark: null };
   const json = parseJsonTitle(raw);
   if (json != null) {
     const title = cleanModelTitle(typeof json.title === 'string' ? json.title : null);
-    return { title, titleMark: title ? normalizeTitleMark(pickJsonMark(json)) : null };
+    return { title, titleMark: title ? normalizeTitleMark(pickJsonMark(json), true) : null };
   }
   // 疑似 JSON（去围栏后以 { / [ 开头）却解析失败：内嵌未转义引号 / 截断 / 尾随逗号等。
   // 不得降级进纯文本分支——lines[0] 就是整段坏 JSON，cleanModelTitle 剥不掉，会被当标题落库
@@ -325,7 +326,7 @@ export function parseTitleResponse(raw: string | null | undefined): { title: str
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((item) => item.trim()).filter(Boolean);
   return {
     title: cleanModelTitle(lines[0] ?? ''),
-    titleMark: normalizeTitleMark(lines[1] ?? ''),
+    titleMark: normalizeTitleMark(lines[1] ?? '', false),
   };
 }
 
@@ -360,15 +361,20 @@ function pickJsonMark(json: Record<string, unknown>): string | null {
   return null;
 }
 
-export function normalizeTitleMark(raw: string | null | undefined): string | null {
+/**
+ * 关键词归一：2 个字（单行显示）总合法；allowFour 时 4 个字也合法（两行，每行 2 个字）。
+ * 其他长度（3、5+）一律判不合格，交给客户端「标题前两字」兜底。
+ */
+export function normalizeTitleMark(raw: string | null | undefined, allowFour = true): string | null {
   if (!raw) return null;
   const compact = raw
     .replace(/^(?:关键词|keyword)\s*[:：]\s*/i, '')
     .replace(/[\s。？！.!?，,、"'“”‘’`]/g, '');
   const chars = Array.from(compact);
-  if (chars.length !== 2) return null;
+  const validLength = chars.length === 2 || (allowFour && chars.length === 4);
+  if (!validLength) return null;
   const mark = chars.join('');
-  return /^[\p{L}\p{N}]{2}$/u.test(mark) ? mark : null;
+  return /^[\p{L}\p{N}]{2}(?:[\p{L}\p{N}]{2})?$/u.test(mark) ? mark : null;
 }
 
 function responseText(response: ChatResponse): string {

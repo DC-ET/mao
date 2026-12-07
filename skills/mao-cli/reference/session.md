@@ -156,7 +156,7 @@ mao session create --agent-id 1 --execution-mode CLOUD --workspace-mode git \
 | `--model-id` | 否 | 数字 | 模型主键 |
 | `--agent-id` | 否 | 数字 | 切换会话所属 Agent（后端先切 Agent 再切模型） |
 | `--memory-injection-disabled` | 否 | 布尔 | 关闭本会话的长期记忆注入 → `memoryInjectionDisabled` |
-| `--avatar-url` | 否 | 字符串 | 会话自定义头像：`/uploads/` 路径或 http(s) 地址（≤500 字符）→ `avatarUrl`；先用 `mao file upload --file <图片>` 上传取 URL。任务栏磁贴随之从两字关键词切换为该图 |
+| `--avatar-url` | 否 | 字符串 | 会话自定义头像：`/uploads/` 路径或 http(s) 地址（≤500 字符）→ `avatarUrl`；先用 `mao file upload --file <图片>` 上传取 URL。任务栏磁贴随之从关键词（2 个字或 4 个字）切换为该图 |
 | `--clear-avatar` | 否 | 开关 | 恢复默认磁贴 → 显式 `avatarUrl: null`；与 `--avatar-url` 互斥 |
 
 至少提供一个可选更新字段。头像字段语义与其它字段不同：不传保留原值，显式 `null`（`--clear-avatar`）才清空。
@@ -170,7 +170,7 @@ mao session update --id 12 --title '新标题' --permission-level SMART
 mao file upload --file ./avatar.png
 mao session update --id 12 --avatar-url /uploads/2026/12/avatar.png
 
-# 恢复默认头像（两字关键词磁贴）
+# 恢复默认头像（标题关键词磁贴）
 mao session update --id 12 --clear-avatar
 ```
 

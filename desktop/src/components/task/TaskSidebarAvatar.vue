@@ -1,6 +1,7 @@
 <template>
   <span class="avatar" :class="[tone, size === 'sm' ? 'sm' : '', size === 'session' ? 'session-av' : '', running ? 'is-running' : '']">
     <img v-if="imageUrl" class="avatar-photo" :src="imageUrl" alt="" />
+    <span v-else-if="!kind && markLines" class="avatar-lines"><span v-for="(line, i) in markLines" :key="i">{{ line }}</span></span>
     <template v-else-if="!kind">{{ mark }}</template>
     <span v-if="showAgentBadge" class="avatar-agent" :class="{ 'is-photo': !!agentImageUrl }" :title="agentTitle || agentMark || ''">
       <img v-if="agentImageUrl" :src="agentImageUrl" alt="" />
@@ -46,7 +47,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { GroupIconKind } from '../../utils/cloud-project'
-import { groupKindLabel, type AvatarTone } from './sidebarVisual'
+import { groupKindLabel, avatarMarkLines, type AvatarTone } from './sidebarVisual'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import weixinLogo from '../../assets/weixin-logo.png'
@@ -65,6 +66,8 @@ const props = defineProps<{
 }>()
 
 const kindTitle = computed(() => (props.kind ? groupKindLabel(props.kind) : ''))
+/** 4 字关键词折成两行（每行 2 字）；2 字返回 null，走单行。 */
+const markLines = computed(() => (props.kind ? null : avatarMarkLines(props.mark)))
 const badgeCount = computed(() => props.unreadCount ?? 0)
 const showAgentBadge = computed(() => props.size === 'session' && !!(props.agentImageUrl || props.agentMark))
 </script>

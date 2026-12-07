@@ -185,7 +185,8 @@
       />
 
       <div v-if="sessionId && !isNewTaskMode" class="side-task-entry">
-        <!-- 浏览器直播状态条（原顶栏图标迁此）：任一会话直播中，或当前会话已有历史回放时显示。
+        <!-- 浏览器直播状态条：会话级语义 —— 只在本会话直播中 / 本会话有历史回放时显示
+             （此前的全局 hasAnyLive 会让所有会话都亮起同一个入口，点开还静默切到别的会话）。
              无直播时点击落在回放列表（V202 回放入口刷新/关 Tab 后仍可达，技术方案 §5.1）。 -->
         <button
           v-if="showBrowserLiveChip"
@@ -195,7 +196,18 @@
           @click="openBrowserLive"
         >
           <!-- 圆点只在真直播中闪烁；仅回放可用（直播已结束）时置灰静止，不再误导「还在直播」 -->
-          <span class="live-dot" :class="{ idle: !browserLiveStore.hasAnyLive }" aria-hidden="true"></span>浏览器
+          <span class="live-dot" :class="{ idle: !sessionLive }" aria-hidden="true"></span>浏览器
+        </button>
+        <!-- 其他会话正在直播：可达性兜底。文案明确「其他会话」，点击会跳到那个会话再开 Tab，
+             不冒充本会话入口（避免「我没让它动会话」的困惑）。 -->
+        <button
+          v-else-if="otherLiveSessionId != null"
+          type="button"
+          class="browser-live-chip other-session"
+          title="其他会话正在使用浏览器，点击前往查看"
+          @click="openOtherSessionBrowserLive"
+        >
+          <span class="live-dot" aria-hidden="true"></span>其他会话浏览器运行中
         </button>
         <button type="button" class="side-task-btn" @click="openSideTask?.()">
           + 边路任务
@@ -269,7 +281,7 @@
 
 <script setup lang="ts">
 import { ref, computed, inject, provide, watch, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, type Ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ChatDotRound, Loading, WarningFilled } from '@element-plus/icons-vue'
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
 import { shouldShowRunIndicator } from './runIndicator'
@@ -280,7 +292,7 @@ import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessage
 import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { isElectronClient } from '../../utils/platform'
+import { openBrowserLiveTabFor } from '../../composables/useCenterTabs'
 import { cloudProjectKeyFromOptionValue, isChannelWorkspacePath } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
 import { api } from '../../api'
@@ -344,6 +356,7 @@ const sessionStore = useSessionStore()
 const browserLiveStore = useBrowserLiveStore()
 const draftStore = useDraftStore()
 const router = useRouter()
+const route = useRoute()
 const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 
 const chatInputRef = ref<InstanceType<typeof ChatInput>>()
@@ -386,28 +399,58 @@ const {
   reorderQueueMessage
 } = useChat(agentId, executionMode, newTaskModelId, permissionLevel)
 
-/** 浏览器 chip 显示条件：任一会话直播中，或当前会话已有历史回放（V202，30s 惰性探测）。
+/** 本会话是否正在直播（chip 的圆点与本会话回放入口共用）。 */
+const sessionLive = computed(() => browserLiveStore.sessions[String(sessionId.value ?? '')]?.isLive === true)
+
+/** 浏览器 chip 显示条件：本会话直播中，或本会话已有历史回放（V202，30s 惰性探测）。
+ *  会话级语义（2026-12-07）：此前是全局 hasAnyLive——任一会话直播就让所有会话都亮起同一个
+ *  入口，点开还跟着「最近活跃直播」跑到别的会话去，用户会以为自己的会话被莫名切走。
  *  必须排在 useChat() 解构之后：sessionId 由解构产出，之前的 watch({ immediate: true }) 会 TDZ 崩掉整页。 */
 const showBrowserLiveChip = computed(() => {
   const replayAvailable = browserLiveStore.replayAvailability[String(sessionId.value ?? '')]?.available === true
-  return browserLiveStore.hasAnyLive || replayAvailable
+  return sessionLive.value || replayAvailable
 })
+
+/** 其他会话正在直播的会话 id：本会话没直播时给一个文案明确的跳转入口（可达性兜底）。
+ *  优先当前画面会话（store.activeSessionId），否则取任一直播中的会话。 */
+const otherLiveSessionId = computed<number | null>(() => {
+  const self = String(sessionId.value ?? '')
+  const active = browserLiveStore.activeSessionId
+  if (active != null && String(active) !== self && browserLiveStore.sessions[String(active)]?.isLive === true) return active
+  for (const [key, s] of Object.entries(browserLiveStore.sessions)) {
+    if (key !== self && s.isLive) return Number(key)
+  }
+  return null
+})
+
 // 会话切换或直播状态翻转（直播结束 → 回放列表出现该场）都要重探可用性；
 // 翻转时 store 已把缓存置过期（checkedAt=0），重探必发真实查询
 watch([() => sessionId.value, () => browserLiveStore.sessions[String(sessionId.value ?? '')]?.isLive], ([sid]) => {
   if (sid != null && sid !== '') void browserLiveStore.ensureReplayAvailability(Number(sid), executionMode.value)
 }, { immediate: true })
-/** 打开浏览器直播视图：Electron 收起画中画开 Tab（复用放大链路）；Web 派发事件由 TaskView 开 Tab。
- *  无直播时点击 → Tab 打开后落在回放列表模式（replayBrowse 记账由 BrowserLiveView 消费）。 */
+
+/** 宿主（TaskView）注入的开 Tab 能力：按显式会话落 Tab，不读「当前激活会话」。
+ *  以前走 electronAPI.browserLive.expand() → 主进程按 hub 最近活跃直播回发 → App 先
+ *  router.push 再派发事件；而 setActiveSession 发生在 loadSession 的异步 GET 之后，
+ *  Tab 于是被写进了旧会话（用户看到「会话切走了、浏览器 Tab 没开」）。 */
+const openBrowserLiveTab = inject<((liveSessionId: number) => void) | undefined>('openBrowserLive')
+
+/** 打开本会话的浏览器直播视图：Tab 归属本会话，画面绑死本会话 id，不做会话跳转。
+ *  本会话无直播时先记一次回放入口请求 → Tab 打开后落在回放列表。 */
 function openBrowserLive() {
-  if (!browserLiveStore.hasAnyLive && sessionId.value) {
-    browserLiveStore.requestReplayBrowse(Number(sessionId.value))
-  }
-  if (isElectronClient()) {
-    ;(window as any).electronAPI?.browserLive?.expand()
-  } else {
-    window.dispatchEvent(new CustomEvent('browser-live-expand'))
-  }
+  const sid = Number(sessionId.value)
+  if (!Number.isFinite(sid) || sid <= 0) return
+  if (!sessionLive.value) browserLiveStore.requestReplayBrowse(sid)
+  openBrowserLiveTab?.(sid)
+}
+
+/** 其他会话在直播：先把 Tab 建到那个会话的状态里，再跳路由。
+ *  顺序反过来会踩同一个竞态（路由先变、会话激活态后变，Tab 落错会话）。 */
+async function openOtherSessionBrowserLive() {
+  const target = otherLiveSessionId.value
+  if (target == null) return
+  openBrowserLiveTabFor(String(target), target)
+  if (route.path !== `/tasks/${target}`) await router.push(`/tasks/${target}`)
 }
 
 /** 分享会话弹窗（与任务列表右键「分享…」共用 ShareDialog）：只分享当前会话 */

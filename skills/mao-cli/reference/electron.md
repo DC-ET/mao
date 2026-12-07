@@ -71,6 +71,8 @@ sha512 不一致或下载中断时，客户端会自动重新下载，最多 3 �
 
 也可不用终端 SCP：管理后台「系统 → 客户端发布」支持拖拽批量上传安装包与清单，服务端自动校验 sha512 并保证清单最后落位；命令行等价操作是 `mao release upload <文件...>`（需 `release:write` 权限）。详见 [release.md](release.md)。
 
+Web 端顶栏的「下载客户端」入口直接读同一目录的清单（macOS `latest-mac.yml` / Windows `latest.yml` / Linux `latest-linux.yml`），因此**某个平台要在这个入口里出现，必须把该平台的清单和安装包一起发布到 `/opt/mao-data/uploads/releases/`**：只发 mac 包时 Web 入口对 Windows 用户不可见，反之亦然。Windows 清单由 electron-builder 打出 nsis 包时自动生成（`Mao-Setup-x.y.z.exe`），尚未纳入 `publish-mac-release.sh`，需要单独上传。
+
 macOS 不把更新包交给 Squirrel。下载阶段只核对 `latest-mac.yml` 里的 sha512；重启安装或退出后，由独立脚本等进程退出，再替换当前 `.app` 并重新打开。证书更换或 ad-hoc 签名不会再导致安装失败。应用若在磁盘映像里、被系统转移到只读路径，或所在目录不可写，会提示「自动更新没有完成」，并给出当前架构的 dmg（Apple Silicon 用带 `arm64` 的包，Intel 用带 `intel` 或非 arm64 的包）。退出被取消、进程还在时当场提示；退出后重新打开仍是旧版本时再提示一次。点「下载安装包」后需退出 Mao，用包里的应用替换「应用程序」中的旧版本。Windows 仍走安装器自带的更新安装。
 
 Web 前端更新：部署 `desktop/dist` 后刷新；Electron 壳更新需用户安装新包（或走自动更新）。

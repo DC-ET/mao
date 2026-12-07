@@ -180,7 +180,6 @@ import { Opportunity, Loading, Connection } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
 import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { isElectronClient } from '../../utils/platform'
 import { useStreamWS } from '../../composables/useStreamWS'
 import { api } from '../../api'
 import { cloudProjectKeyForNewTask } from '../../utils/cloud-project'
@@ -240,17 +239,16 @@ const draftStore = useDraftStore()
 const { connect, createSideSession, sendMessage, cancel, retryExecution, subscribe, unsubscribe, sendAskUserQuestionsResult, enqueueMessage } = useStreamWS()
 const { pendingApprovals, confirmApproval } = useToolApprovals()
 const browserLiveStore = useBrowserLiveStore()
-/** 打开浏览器直播视图：Electron 收起画中画开 Tab（复用放大链路）；Web 派发事件由 TaskView 开 Tab。
+/** 宿主（TaskView）注入的开 Tab 能力：Tab 落在当前中心 Tab 区（父会话），
+ *  但画面绑死边路会话 id —— 不再靠 hub「最近活跃直播」猜。 */
+const openBrowserLiveTab = inject<((liveSessionId: number) => void) | undefined>('openBrowserLive')
+/** 打开本边路会话的浏览器直播视图：绑死本会话 id，不做会话跳转。
  *  无直播时点击 → Tab 打开后落在回放列表模式。 */
 function openBrowserLive() {
-  if (!browserLiveStore.hasAnyLive && realSessionId.value > 0) {
-    browserLiveStore.requestReplayBrowse(realSessionId.value)
-  }
-  if (isElectronClient()) {
-    ;(window as any).electronAPI?.browserLive?.expand()
-  } else {
-    window.dispatchEvent(new CustomEvent('browser-live-expand'))
-  }
+  const sid = realSessionId.value
+  if (sid <= 0) return
+  if (browserLiveStore.sessions[String(sid)]?.isLive !== true) browserLiveStore.requestReplayBrowse(sid)
+  openBrowserLiveTab?.(sid)
 }
 
 const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()

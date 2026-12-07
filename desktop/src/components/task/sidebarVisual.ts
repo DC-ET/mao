@@ -116,12 +116,24 @@ export function compareGroupsByRecentActivity<T extends { key: string; sessions:
   return a.key.localeCompare(b.key)
 }
 
+/**
+ * 会话磁贴字：优先用标题生成时落库的关键词，2 个字单行、4 个字按两行（每行 2 字）显示；
+ * 没有或不合法时回退标题前两字。
+ */
 export function sessionAvatarText(session: { title?: string | null; summary?: string | null; titleMark?: string | null }): string {
   const stored = compactMark(session.titleMark)
-  if (stored.length === 2) return stored
+  const storedLength = Array.from(stored).length
+  if (storedLength === 2 || storedLength === 4) return stored
   const title = (session.title || '').trim() || (session.summary || '').trim()
   const fromTitle = compactMark(title)
   return fromTitle.slice(0, 2) || '?'
+}
+
+/** 4 字关键词拆成两行、每行 2 字；其他长度返回 null 走单行渲染。 */
+export function avatarMarkLines(mark: string): string[] | null {
+  const chars = Array.from(mark || '')
+  if (chars.length !== 4) return null
+  return [chars.slice(0, 2).join(''), chars.slice(2).join('')]
 }
 
 function compactMark(raw?: string | null): string {
