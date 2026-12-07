@@ -21,6 +21,7 @@ import {
   isSignalGroupKey,
   sortCloudWorkspaceOptions,
   isWeixinGroupSession,
+  TEMP_WORKSPACE_GROUP_KEY,
   newTaskWorkspaceFromSession,
   newTaskWorkspacePrefill,
   normalizeGitCloneInput,
@@ -253,12 +254,19 @@ describe('groupIconKind', () => {
   it('prefers Feishu over cloud, Weixin over cloud, else cloud/folder', () => {
     expect(groupIconKind('FEISHU_GROUP:/ws/feishu-chat/1/oc_a')).toBe('feishu')
     expect(groupIconKind('CLOUD:/opt/1/projects/weixin-bot', [{ projectKey: 'weixin-bot' }])).toBe('weixin')
-    expect(groupIconKind('CLOUD:临时工作区')).toBe('cloud')
     expect(groupIconKind('CLOUD:/opt/1/projects/mao', [{ projectKey: 'mao' }])).toBe('cloud')
     expect(groupIconKind('EMBED:7')).toBe('embed')
     expect(groupIconKind(SIGNAL_GROUP_KEY)).toBe('signal')
     expect(groupIconKind('LOCAL:/Users/me/code')).toBe('folder')
     expect(groupIconKind('UNKNOWN_KEY')).toBe('folder')
+  })
+
+  // 临时工作区兜底分组必须有专用图标（沙漏），否则和普通云项目的云图标混在一起分不出。
+  it('maps the temp workspace catch-all group to the temp icon kind', () => {
+    expect(groupIconKind(TEMP_WORKSPACE_GROUP_KEY)).toBe('temp')
+    // 共享云项目的 key 不会被误判成临时工作区
+    expect(groupIconKind('CLOUD:/opt/1/projects/mao')).toBe('cloud')
+    expect(groupIconKind('LOCAL:/Users/me/code')).toBe('folder')
   })
 
   // 钉钉分组（私聊 DINGTALK_PRIVATE:{agentId} / 群聊 DINGTALK_GROUP:{workspace}）必须映射到

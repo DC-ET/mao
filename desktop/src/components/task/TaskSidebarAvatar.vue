@@ -14,6 +14,13 @@
         <template v-if="kind === 'cloud'">
           <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
         </template>
+        <template v-else-if="kind === 'temp'">
+          <!-- 沙漏：临时工作区（时效性）专用，与其他云项目/本地目录的默认图标区分 -->
+          <path d="M6.5 3.5h11M6.5 20.5h11" />
+          <path d="M8 3.5v2c0 2.7 4 3.9 4 6.5s-4 3.8-4 6.5v2" />
+          <path d="M16 3.5v2c0 2.7-4 3.9-4 6.5s4 3.8 4 6.5v2" />
+          <path d="M10.6 17.2c.5.5 2.3.5 2.8 0" />
+        </template>
         <template v-else-if="kind === 'signal'">
           <circle cx="12" cy="12" r="2.5" />
           <path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4" />

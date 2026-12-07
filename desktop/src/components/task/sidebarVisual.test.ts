@@ -49,6 +49,7 @@ describe('sidebarVisual', () => {
 
   it('分组种类文案', () => {
     expect(groupKindLabel('cloud')).toBe('云端项目')
+    expect(groupKindLabel('temp')).toBe('临时工作区')
     expect(groupKindLabel('folder')).toBe('本地目录')
     expect(groupKindLabel('signal')).toBe('信号哨兵')
     expect(groupKindLabel('fold')).toBe('折叠区')
@@ -98,5 +99,29 @@ describe('sidebarVisual', () => {
     expect(resolveSidebarStatus({ phase: 'COMPLETED' })).toBe('idle')
     expect(sidebarStatusLabel('running', 3)).toBe('3 执行中')
     expect(sidebarStatusLabel('waiting')).toBe('待审批')
+  })
+})
+describe('第七轮审查：预览与头像截断不得切断代理对（160/2 与后端 USER_MESSAGE_PREVIEW_LIMIT 同口径）', () => {
+  const bugIt = it
+  const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+  bugIt('lastUserPreviewText 160 码元切点落在 emoji 中间时不得留下孤立代理', async () => {
+    const { lastUserPreviewText } = await import('./sidebarVisual')
+    const content = 'x'.repeat(159) + '🎉' + 'y'.repeat(20)
+    const out = lastUserPreviewText(content)
+    expect(LONE.test(out)).toBe(false)
+    expect(out.length).toBeLessThanOrEqual(160)
+  })
+
+  it('sessionAvatarText 标题首字为 emoji 时不切断代理对（compactMark 按码点展开后按码元 slice，恰好保留完整 emoji）', () => {
+    const out = sessionAvatarText({ title: '🎉abc' })
+    expect(LONE.test(out)).toBe(false)
+    expect(out).toBe('🎉')
+  })
+
+  it('对照组：纯 ASCII 预览仍按 160 截断', async () => {
+    const { lastUserPreviewText } = await import('./sidebarVisual')
+    const out = lastUserPreviewText('x'.repeat(200))
+    expect(out).toBe('x'.repeat(160))
   })
 })

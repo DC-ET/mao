@@ -1,4 +1,5 @@
 import type { GroupIconKind } from '../../utils/cloud-project'
+import { clipByCodePoints } from '../../utils/clip'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 
 /** 侧栏行状态。优先级：待审批 > 待回答 > 已失败 > 执行中 > 未读 > 空闲。 */
@@ -32,6 +33,7 @@ export function avatarMark(name: string): string {
 export function groupKindLabel(kind: GroupIconKind): string {
   switch (kind) {
     case 'cloud': return '云端项目'
+    case 'temp': return '临时工作区'
     case 'folder': return '本地目录'
     case 'feishu': return '飞书渠道'
     case 'dingtalk': return '钉钉渠道'
@@ -52,7 +54,7 @@ const USER_PREVIEW_LIMIT = 160
 /** 刚发出的用户消息压成一行，给列表副标题即时用。纯图片显示「图片」。 */
 export function lastUserPreviewText(content?: string | null, hasImages = false): string {
   const visible = stripImageUrlLines(content || '').replace(/\s+/g, ' ').trim()
-  if (visible) return visible.length > USER_PREVIEW_LIMIT ? visible.slice(0, USER_PREVIEW_LIMIT) : visible
+  if (visible) return visible.length > USER_PREVIEW_LIMIT ? clipByCodePoints(visible, USER_PREVIEW_LIMIT) : visible
   return hasImages ? '图片' : ''
 }
 

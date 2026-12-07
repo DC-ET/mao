@@ -539,6 +539,8 @@
 }
 
 .task-index-panel .avatar-kind.kind-cloud { color: #3b82f6; }
+/* 临时工作区沙漏：磁贴色恰为 orange 色调，暖底配琥珀沙漏成体系；与本地目录的琥珀文件夹靠形状区分 */
+.task-index-panel .avatar-kind.kind-temp { color: #d97706; }
 .task-index-panel .avatar-kind.kind-folder { color: #d97706; }
 .task-index-panel .avatar-kind.kind-feishu,
 .task-index-panel .avatar-kind.kind-dingtalk,

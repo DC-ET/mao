@@ -14,6 +14,9 @@ export const EMBED_GROUP_PREFIX = 'EMBED:'
 /** 信号哨兵会话（source=signal）独立分组：一个用户的全部哨兵会话进同一组，与后端 SIGNAL_GROUP_KEY 对齐。 */
 export const SIGNAL_GROUP_KEY = 'SIGNAL'
 
+/** 非共享项目、非通道的临时会话全部落进同一个兜底分组。 */
+export const TEMP_WORKSPACE_GROUP_KEY = 'CLOUD:临时工作区'
+
 export function isEmbedGroupKey(key: string): boolean {
   return key.startsWith(EMBED_GROUP_PREFIX)
 }
@@ -22,8 +25,8 @@ export function isSignalGroupKey(key: string): boolean {
   return key === SIGNAL_GROUP_KEY
 }
 
-/** 分组图标类型：飞书 / 微信 / 普通云端 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口。 */
-export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'embed' | 'folder' | 'signal' | 'fold'
+/** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口。 */
+export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold'
 
 export function isFeishuGroupKey(key: string): boolean {
   return key.startsWith('FEISHU_PRIVATE:') || key.startsWith('FEISHU_GROUP:')
@@ -46,6 +49,7 @@ export function groupIconKind(
   if (isFeishuGroupKey(key)) return 'feishu'
   if (isDingtalkGroupKey(key)) return 'dingtalk'
   if (sessions?.some(isWeixinGroupSession)) return 'weixin'
+  if (key === TEMP_WORKSPACE_GROUP_KEY) return 'temp'
   if (key.startsWith('CLOUD:')) return 'cloud'
   return 'folder'
 }
@@ -293,7 +297,7 @@ export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspac
   if (isDingtalkChatWorkspace(session.workspace)) {
     return `DINGTALK_GROUP:${session.workspace}`
   }
-  return 'CLOUD:临时工作区'
+  return TEMP_WORKSPACE_GROUP_KEY
 }
 
 /** 取工作区路径末段作为展示名（兼容 Windows 反斜杠路径，如 D:\projects\aiprojects → aiprojects）。 */
@@ -317,7 +321,7 @@ export function formatCloudGroupLabel(
     const ws = key.substring('FEISHU_GROUP:'.length)
     return `${session?.agentName || '未知 Agent'}:${formatCloudGroupLabel(`CLOUD:${ws}`)}`
   }
-  if (key === 'CLOUD:临时工作区') return '临时工作区'
+  if (key === TEMP_WORKSPACE_GROUP_KEY) return '临时工作区'
   if (isEmbedGroupKey(key)) return session?.agentName || '未知 Agent'
   // 信号哨兵分组不带 agentId：固定文案，传 agentName 也不改变
   if (isSignalGroupKey(key)) return '信号哨兵'
