@@ -33,6 +33,7 @@ const uploadingNames = ref<string[]>([])
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const viewMode = ref<'grid' | 'list'>('grid')
 const sortMode = ref<'name' | 'time'>('name')
+const loadError = ref('')
 
 // 两阶段上传：stage 成功后保留 token，清单校验失败可补传缺失文件后重试发布
 const stagedToken = ref<string | null>(null)
@@ -69,11 +70,14 @@ function iconClass(name: string) {
 
 async function refresh() {
   try {
-    const res = await api.get<{ code: number; data: ReleaseFile[] }>('/admin/releases')
-    files.value = res.data.data ?? []
+    // 拦截器成功分支直接返回 Result 信封：解构 data 即文件数组
+    const { data } = await api.get('/admin/releases')
+    files.value = (data ?? []) as ReleaseFile[]
+    loadError.value = ''
     selected.value = selected.value.filter((name) => files.value.some((file) => file.name === name))
-  } catch {
-    // 拦截器已提示
+  } catch (err) {
+    // 加载失败必须可见，不能伪装成「目录为空」
+    loadError.value = err instanceof Error ? err.message : '加载发布文件失败'
   }
 }
 
@@ -139,18 +143,18 @@ async function uploadFiles(list: FileList | File[]) {
       const file = incoming[i]!
       const form = new FormData()
       form.append('files', file, file.name)
-      const staged = await api.post<{ code: number; data: StageResult }>(
+      const { data } = await api.post(
         `/admin/releases/stage${stagedToken.value ? `?token=${encodeURIComponent(stagedToken.value)}` : ''}`,
         form,
         { timeout: 0, skipErrorToast: true },
       )
-      const data = staged.data.data
-      if (!data?.token) throw new Error('服务端未返回暂存令牌')
+      const stagedData = data as StageResult | null
+      if (!stagedData?.token) throw new Error('服务端未返回暂存令牌')
       if (!stagedToken.value) {
-        stagedToken.value = data.token
+        stagedToken.value = stagedData.token
         createdToken = true
       }
-      stagedNames.value = data.files.map((item) => item.name)
+      stagedNames.value = stagedData.files.map((item) => item.name)
       progress.value = Math.round(((i + 1) / incoming.length) * 100)
     }
 
@@ -260,7 +264,6 @@ onMounted(refresh)
       <div class="toolbar-right">
         <el-button
           v-if="canWrite"
-          size="small"
           :icon="Download"
           :disabled="!selected.length || busy"
           title="下载选中的文件"
@@ -284,14 +287,12 @@ onMounted(refresh)
         <el-divider direction="vertical" />
         <el-button-group>
           <el-button
-            size="small"
             :icon="Grid"
             :type="viewMode === 'grid' ? 'primary' : ''"
             title="网格视图"
             @click="switchView('grid')"
           />
           <el-button
-            size="small"
             :icon="Menu"
             :type="viewMode === 'list' ? 'primary' : ''"
             title="列表视图"
@@ -299,12 +300,11 @@ onMounted(refresh)
           />
         </el-button-group>
         <el-button
-          size="small"
           :icon="Sort"
           :title="sortMode === 'name' ? '当前按名称排序，点击改为按时间' : '当前按时间排序，点击改为按名称'"
           @click="toggleSort"
         />
-        <el-button size="small" :icon="Refresh" title="刷新" @click="refresh" />
+        <el-button :icon="Refresh" title="刷新" @click="refresh" />
       </div>
       <input
         ref="fileInputRef"
@@ -328,6 +328,15 @@ onMounted(refresh)
         {{ phase === 'uploading' ? '上传中' : '校验发布中' }} {{ progress ? `${progress}%` : '' }}
       </span>
     </div>
+
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="`加载发布文件失败：${loadError}`"
+      style="margin: 12px 16px 0"
+    />
 
     <el-alert
       v-if="!canWrite"
