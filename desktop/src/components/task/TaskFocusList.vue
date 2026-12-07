@@ -15,6 +15,7 @@
       <template v-if="section.total > 0">
         <div class="focus-group-label">
           <span class="focus-group-name">{{ section.label }}</span>
+          <span class="focus-group-count">{{ section.total }}</span>
           <span class="focus-group-aside">
             <button
               v-if="section.key === 'unread'"
@@ -24,7 +25,6 @@
               aria-label="全标已读"
               @click="markAllUnreadRead"
             >全标已读</button>
-            <span class="focus-group-count">{{ section.total }}</span>
           </span>
         </div>
         <TaskSidebarSessionRow
