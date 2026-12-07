@@ -1470,21 +1470,6 @@ async function copyMessage() {
   align-items: center;
   gap: 2px;
   margin-top: 4px;
-  /* 桌面端 hover / 键盘聚焦时才露出操作栏：此前每条消息常驻 4~6 个图标，
-     长会话里满屏按钮噪音；触屏无可靠 hover，由下方媒体查询常驻。 */
-  opacity: 0;
-  transition: opacity var(--aw-motion-fast) ease;
-}
-
-.message-bubble:hover .message-footer,
-.message-footer:focus-within {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .message-footer {
-    opacity: 1;
-  }
 }
 
 /* 6 个操作按钮共用底座：此前 6 份样式逐字复制，改一处漏五处 */

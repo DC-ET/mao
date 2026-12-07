@@ -88,13 +88,14 @@ describe('中间主模块', () => {
     expect(tabBar).not.toContain('.tab-context-menu {\n  position: fixed')
   })
 
-  it('消息操作栏有 gap、桌面 hover 揭示、6 个按钮共用底座', () => {
+  it('消息操作栏有 gap、常驻显示、6 个按钮共用底座', () => {
     const footer = ruleBlock(messageBubble, '.message-footer {')
     expect(footer).toContain('gap: 2px')
-    expect(footer).toContain('opacity: 0')
-    expect(messageBubble).toContain('.message-bubble:hover .message-footer')
+    // 常驻显示：hover 揭示会在消息下方留一片空白（实机反馈），已回退
+    expect(footer).not.toContain('opacity')
+    expect(messageBubble).not.toContain('.message-bubble:hover .message-footer')
+    expect(messageBubble).not.toContain('@media (hover: none)')
     expect(messageBubble).toContain('.message-footer button {')
-    expect(messageBubble).toContain('@media (hover: none)')
   })
 
   it('消息操作按钮补齐 aria-label（项目规范：无文本图标按钮必须有）', () => {
