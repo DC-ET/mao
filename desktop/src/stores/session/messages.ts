@@ -72,9 +72,9 @@ function snapshotCoveredByLiveBubble(snapshot: ChatMessage, live: ChatMessage): 
   const tools = snapshot.toolCalls ?? []
   const liveIds = new Set((live.toolCalls ?? []).map(tool => tool.id).filter(id => id !== ''))
   if (tools.some(tool => tool.id === '' || !liveIds.has(tool.id))) return false
-  const text = (snapshot.content ?? '').trim()
+  const text = snapshot.content.trim()
   if (!text) return tools.length > 0
-  if (!(live.content ?? '').includes(text)) return false
+  if (!live.content.includes(text)) return false
   const images = snapshot.images ?? []
   if (images.length === 0) return true
   const liveImages = new Set(live.images ?? [])
@@ -261,7 +261,7 @@ export function createMessageRuntimeModule(ctx: {
   /** 锚点消息已进入当前历史窗口：该播报应由 ChatRoundList 的历史节点接管。 */
   function isProgressNoteClaimedByHistory(sessionId: string, note: ProgressNote): boolean {
     if (note.anchorMsgId == null) return false
-    const loadedIds = new Set((sessionMessages.value.get(sessionId) ?? []).map(m => String(m.id)))
+    const loadedIds = new Set(getMessages(sessionId).map(m => String(m.id)))
     return loadedIds.has(String(note.anchorMsgId))
   }
 
@@ -301,7 +301,7 @@ export function createMessageRuntimeModule(ctx: {
    */
   function omitCoveredLiveSnapshots(sessionId: string, liveId: string) {
     const sid = String(sessionId)
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const { messages, droppedIds } = withoutCoveredLiveSnapshots(list, liveId)
     if (droppedIds.length === 0) return
     sessionMessages.value.set(sid, messages)
@@ -488,7 +488,7 @@ export function createMessageRuntimeModule(ctx: {
     options?: { preserveStreamingAssistant?: boolean },
   ) {
     const sid = String(sessionId)
-    const local = sessionMessages.value.get(sid) ?? []
+    const local = getMessages(sid)
     const localIds = new Set(local.map(m => String(m.id)))
     const fetchedIds = new Set(messages.map(m => String(m.id)))
     const newlyFetchedUsers = messages.filter(m => m.role === 'user' && !localIds.has(String(m.id)))
@@ -569,7 +569,7 @@ export function createMessageRuntimeModule(ctx: {
 
   function prependMessages(sessionId: string, messages: ChatMessage[]) {
     const sid = String(sessionId)
-    const existing = sessionMessages.value.get(sid) ?? []
+    const existing = getMessages(sid)
     const existingIds = new Set(existing.map(m => String(m.id)))
     const older = messages.filter(m => !existingIds.has(String(m.id)))
     sessionMessages.value.set(sid, [...older, ...existing])
@@ -579,7 +579,7 @@ export function createMessageRuntimeModule(ctx: {
 
   function appendMessages(sessionId: string, messages: ChatMessage[]) {
     const sid = String(sessionId)
-    const existing = sessionMessages.value.get(sid) ?? []
+    const existing = getMessages(sid)
     const existingIds = new Set(existing.map(m => String(m.id)))
     const newer = messages.filter(m => !existingIds.has(String(m.id)))
     if (newer.length === 0) return
@@ -678,7 +678,7 @@ export function createMessageRuntimeModule(ctx: {
   function addUserMessage(sessionId: string, msg: ChatMessage, options?: { beforeLiveStream?: boolean }) {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const msgId = String(msg.id)
     if (list.some(m => String(m.id) === msgId)) return
     let next = [...list, msg]
@@ -698,7 +698,7 @@ export function createMessageRuntimeModule(ctx: {
   function addAssistantMessage(sessionId: string, msg: ChatMessage) {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     sessionMessages.value.set(sid, [...list, msg])
     pruneClaimedLiveProgressNotes(sid)
   }
@@ -725,7 +725,7 @@ export function createMessageRuntimeModule(ctx: {
   function insertPersistedAssistantMessage(sessionId: string, msg: ChatMessage) {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const msgId = String(msg.id)
     // REST 历史已带回该通知时不再插（WS 广播与 fetch 两条路径都会到）
     if (list.some(m => String(m.id) === msgId)) return
@@ -787,8 +787,8 @@ export function createMessageRuntimeModule(ctx: {
     if (pending == null || pending.length === 0) return
     pendingNoticeMessages.value.delete(sid)
     if (options?.allowTailAppend
-      && !(sessionMessages.value.get(sid) ?? []).some(m => m.role === 'user')) {
-      const list = sessionMessages.value.get(sid) ?? []
+      && !(getMessages(sid)).some(m => m.role === 'user')) {
+      const list = getMessages(sid)
       const known = new Set(list.map(m => String(m.id)))
       const fresh = pending.filter(m => !known.has(String(m.id)))
       if (fresh.length > 0) sessionMessages.value.set(sid, [...list, ...fresh])
@@ -822,7 +822,7 @@ export function createMessageRuntimeModule(ctx: {
     const notices = sessionLiveBackgroundNotices.value.get(sid) ?? new Map<string, LiveBackgroundNotice>()
     notices.set(String(msg.id), {
       messageId: String(msg.id),
-      content: msg.content ?? '',
+      content: msg.content,
       meta,
       hostBubbleId: hostId,
       anchorRound,
@@ -840,7 +840,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     const notices = sessionLiveBackgroundNotices.value.get(sid)
     if (notices == null || notices.size === 0) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const knownIds = new Set(list.map(m => String(m.id)))
     const next = new Map<string, LiveBackgroundNotice>()
     for (const [key, entry] of notices) {
@@ -872,7 +872,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     const notices = sessionLiveBackgroundNotices.value.get(sid)
     if (notices == null || notices.size === 0) return new Set()
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const knownIds = new Set(list.map(m => String(m.id)))
     const claimed = new Set<string>()
     for (const [key, entry] of notices) {
@@ -897,7 +897,7 @@ export function createMessageRuntimeModule(ctx: {
         segments: [],
       }
     }
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     // 登记的气泡不一定还在最后一条。派发和等待在同一条气泡里时，完成通知按派发位置
     // 插到它后面。只认尾部会新建一条空气泡，切回会话时订阅重放的 tool_call_start
     // 落到新气泡上，同一次调用出现两份，直到刷新。后面有新的用户消息才是新一轮。
@@ -1021,7 +1021,7 @@ export function createMessageRuntimeModule(ctx: {
 
   function resetStreamingAssistantMessage(sessionId: string) {
     const sid = String(sessionId)
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const lastMsg = list[list.length - 1]
     if (lastMsg?.role !== 'assistant'
         || streamingAssistantMessageIds.get(sid) !== String(lastMsg.id)) return
@@ -1044,7 +1044,7 @@ export function createMessageRuntimeModule(ctx: {
       // 跳过 task 工具，但在末尾 text 段追加换行，保证后续文本不与前文粘连
       const sid = String(sessionId)
       const lastMsg = ensureStreamingAssistantMessage(sid)
-      const list = sessionMessages.value.get(sid) ?? []
+      const list = getMessages(sid)
       if (lastMsg.segments?.length) {
         const lastSeg = lastMsg.segments[lastMsg.segments.length - 1]
         if (lastSeg.type === 'text') {
@@ -1072,7 +1072,7 @@ export function createMessageRuntimeModule(ctx: {
       // 已耗时），基座换算到真正的开始时刻，页面刷新/重连后不再从 0 起表
       startedAtMs: elapsedBaseMs(data.elapsed_ms)
     }, sessionLiveRound.get(sid))
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     sessionMessages.value.set(sid, [...list])
   }
 
@@ -1121,7 +1121,7 @@ export function createMessageRuntimeModule(ctx: {
     if (data.preview) call.preview = data.preview
     if (data.approval_mark) call.approvalMark = data.approval_mark
     if (data.result_truncated) call.resultTruncated = true
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     sessionMessages.value.set(sid, [...list])
   }
 
@@ -1156,7 +1156,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     const liveId = streamingAssistantMessageIds.get(sid)
     if (!liveId) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const msg = list.find(m => String(m.id) === liveId)
     if (msg) {
       for (const call of msg.toolCalls ?? []) {
@@ -1180,7 +1180,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     const liveId = streamingAssistantMessageIds.get(sid)
     if (!liveId) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     const msg = list.find(m => String(m.id) === liveId)
     if (msg?.toolCalls?.length) {
       for (const call of msg.toolCalls) {
@@ -1296,7 +1296,7 @@ export function createMessageRuntimeModule(ctx: {
   function appendMessage(sessionId: string, msg: ChatMessage) {
     const sid = String(sessionId)
     if (isHistoryAnchored(sid)) return
-    const list = sessionMessages.value.get(sid) ?? []
+    const list = getMessages(sid)
     sessionMessages.value.set(sid, [...list, msg])
     pruneClaimedLiveProgressNotes(sid)
   }

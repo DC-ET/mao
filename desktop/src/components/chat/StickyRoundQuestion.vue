@@ -41,7 +41,7 @@ const question = computed(() => {
   if (id == null) return null
   const msg = props.messages.find(m => String(m.id) === id)
   if (!msg) return null
-  const excerpt = userAskExcerpt(msg.content ?? '').trim()
+  const excerpt = userAskExcerpt(msg.content).trim()
   const fallback = msg.images?.length ? '（图片）' : '（无文字）'
   const text = excerpt.replace(/\s+/g, ' ') || fallback
   return { id, text, full: text.slice(0, 200) }

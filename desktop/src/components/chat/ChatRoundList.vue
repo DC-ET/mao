@@ -354,7 +354,7 @@ function markersInMessages(messages: ChatMessage[]): CompactionEvent[] {
 /** 分叉来源标签：该轮用户消息的时间 + 真正问题的前 12 字（回复引用和行区间片段不占这 12 字）。 */
 function forkLabelOf(round: MessageRound): string {
   const time = formatDateTime(round.userMessage.createdAt)
-  const excerpt = userAskExcerpt(round.userMessage.content ?? '').slice(0, 12)
+  const excerpt = userAskExcerpt(round.userMessage.content).slice(0, 12)
   return excerpt ? `${time} · ${excerpt}` : time
 }
 

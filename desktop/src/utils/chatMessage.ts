@@ -194,7 +194,7 @@ export function buildSegmentsFromContentAndTools(
 export function appendTextDelta(msg: ChatMessage, delta: string, round?: number) {
   if (!delta) return
   if (!msg.segments) msg.segments = []
-  msg.content = (msg.content || '') + delta
+  msg.content += delta
 
   const last = msg.segments[msg.segments.length - 1]
   if (last?.type === 'text' && last.round === round) {
@@ -395,8 +395,8 @@ export function discardAbortedStreamTail(msg: ChatMessage): void {
     if (kept[i].type === 'tool') lastToolIdx = i
   }
   msg.segments = lastToolIdx >= 0 ? kept.slice(0, lastToolIdx + 1) : []
-  msg.content = msg.segments.filter(s => s.type === 'text').map(s => s.content || '').join('')
-  const thinking = msg.segments.filter(s => s.type === 'thinking').map(s => s.content || '').join('')
+  msg.content = msg.segments.filter(s => s.type === 'text').map(s => s.content).join('')
+  const thinking = msg.segments.filter(s => s.type === 'thinking').map(s => s.content).join('')
   msg.thinkingContent = thinking || undefined
 }
 

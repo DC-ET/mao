@@ -29,7 +29,7 @@ function fileTagLength(seg: Extract<DisplaySegment, { type: 'file' }>): number {
 
 /** 队列行摘要：引用折成短标签，其余段按预算截断（与原 QueuePanel 内实现一致）。 */
 export function truncateQueueSegments(content: string): QueueTruncateResult {
-  const { quotes, segments } = splitUserMessageForDisplay(content || '')
+  const { quotes, segments } = splitUserMessageForDisplay(content)
   const out: QueueSegment[] = quotes.map(quote => ({ type: 'quote', content: summarizeQuote(quote, 24) }))
   let budget = QUEUE_DISPLAY_BUDGET
   let truncated = false
