@@ -311,9 +311,9 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
 import { HEADER_VALUE_MASK, isSensitiveHeaderKey } from '../../utils/httpTool'
 import { useAgentRelations } from '../../composables/useAgentRelations'
@@ -542,7 +542,7 @@ function buildParams(page: number, size: number): Record<string, unknown> {
 async function loadRecords(): Promise<void> {
   loading.value = true
   try {
-    const { data } = await api.get('/admin/http-tools', { params: buildParams(currentPage.value, pageSize.value) })
+    const data = await apiGet('/admin/http-tools', { params: buildParams(currentPage.value, pageSize.value) })
     records.value = data?.records || []
     total.value = data?.total || 0
   } catch {
@@ -556,7 +556,7 @@ async function loadRecords(): Promise<void> {
 async function loadStats(): Promise<void> {
   statsLoading.value = true
   try {
-    const { data } = await api.get('/admin/http-tools/stats', {
+    const data = await apiGet('/admin/http-tools/stats', {
       params: { slug: statsSlug.value.trim() || undefined }
     })
     stats.value = Array.isArray(data) ? data : []
@@ -804,7 +804,7 @@ function resetTest() {
 async function runTest() {
   testing.value = true
   try {
-    const { data } = await api.post('/admin/http-tools/test', {
+    const data = await apiPost('/admin/http-tools/test', {
       ...toPayload(testValues.value),
       toolId: testToolId.value ?? undefined,
     })

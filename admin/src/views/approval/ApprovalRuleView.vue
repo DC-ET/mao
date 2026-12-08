@@ -85,8 +85,8 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { apiGet } from '../../api'
 import { Refresh } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import type { ApprovalRuleScope, ApprovalRuleType } from '@mao/contracts'
 
 interface ApprovalRuleRow {
@@ -133,7 +133,7 @@ function formatTime(value?: string | null) {
 
 async function fetchUserOptions() {
   try {
-    const { data } = await api.get('/admin/sessions/options/users')
+    const data = await apiGet('/admin/sessions/options/users')
     userOptions.value = data || []
   } catch { /* 拦截器已提示失败 */ }
 }
@@ -147,7 +147,7 @@ async function fetchRules() {
     if (filters.value.userId != null) params.userId = filters.value.userId
     if (filters.value.ruleType) params.type = filters.value.ruleType
     if (filters.value.enabled !== undefined) params.enabled = filters.value.enabled
-    const { data } = await api.get('/admin/approval-rules', { params })
+    const data = await apiGet('/admin/approval-rules', { params })
     if (seq !== fetchSeq) return
     records.value = data?.records || []
     total.value = data?.total || 0

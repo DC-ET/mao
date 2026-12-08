@@ -57,9 +57,9 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed } from 'vue'
+import { api } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 
 const props = defineProps<{
   visible: boolean

@@ -1,8 +1,8 @@
 import { createApp, h, nextTick, type App } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCall } from '../types/chat'
-import { api } from '../../../api'
 import ToolCallCard from './ToolCallCard.vue'
+import { api } from '../../../api'
 
 vi.mock('element-plus', () => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), info: vi.fn() },

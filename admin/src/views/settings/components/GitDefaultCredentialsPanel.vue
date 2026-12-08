@@ -90,9 +90,9 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { api, apiGet } from '../../../api'
 import { View, Hide } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../../../api'
 
 interface GitDefaultCredentialItem {
   id: number
@@ -126,7 +126,7 @@ function formatDateTime(value?: string | null) {
 async function fetchList() {
   loading.value = true
   try {
-    const { data } = await api.get('/admin/git-default-credentials')
+    const data = await apiGet('/admin/git-default-credentials')
     items.value = (data ?? []) as GitDefaultCredentialItem[]
   } finally {
     loading.value = false

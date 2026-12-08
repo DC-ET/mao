@@ -226,9 +226,9 @@
  * 取数内联在视图（admin 惯例，无按域 api 模块）；纯逻辑在同目录 browserReplayFormat.ts。
  */
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import type { BrowserReplayListItem, BrowserReplayListResult } from '@mao/contracts'
-import { api } from '../../api'
 import FilterPanel from '../../components/FilterPanel.vue'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
 import BrowserReplayPlayer from '../../components/browser/BrowserReplayPlayer.vue'
@@ -326,11 +326,11 @@ async function fetchReplays() {
   loading.value = true
   try {
     const params = replayListParams(filters, currentPage.value, pageSize.value)
-    const { data } = await api.get<BrowserReplayListResult>('/admin/browser-replays', { params })
+    const data = await apiGet<BrowserReplayListResult>('/admin/browser-replays', { params })
     if (seq !== fetchReplaysSeq) return
-    records.value = data?.records || []
-    total.value = data?.total || 0
-    truncatedCandidates.value = data?.truncatedCandidates === true
+    records.value = data.records
+    total.value = data.total
+    truncatedCandidates.value = data.truncatedCandidates === true
     loadError.value = false
   } catch {
     // 拦截器已提示失败；页面侧置错误态供重试（保留筛选条件）

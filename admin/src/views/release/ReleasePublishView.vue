@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Box, CaretBottom, CaretTop, Check, Delete, Document, Download, Files, FolderOpened,
   Grid, List, Refresh, Sort, Upload,
 } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { formatSize, formatTime } from '../session/utils/file-format'
 
@@ -119,7 +119,7 @@ async function refresh() {
   loading.value = true
   try {
     // 拦截器成功分支直接返回 Result 信封：解构 data 即文件数组
-    const { data } = await api.get('/admin/releases')
+    const data = await apiGet('/admin/releases')
     files.value = (data ?? []) as ReleaseFile[]
     loadError.value = ''
     selected.value = selected.value.filter((name) => files.value.some((file) => file.name === name))
@@ -177,7 +177,7 @@ async function uploadFiles(list: FileList | File[]) {
       uploadName.value = file.name
       const form = new FormData()
       form.append('files', file, file.name)
-      const { data } = await api.post(
+      const data = await apiPost(
         `/admin/releases/stage${stagedToken.value ? `?token=${encodeURIComponent(stagedToken.value)}` : ''}`,
         form,
         { timeout: 0, skipErrorToast: true },

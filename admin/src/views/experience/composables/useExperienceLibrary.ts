@@ -1,7 +1,7 @@
 import { onActivated, reactive, ref, watch, type InjectionKey } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../../api'
+import { api, apiGet, apiPatch } from '../../../api'
 
 /**
  * 经验库管理页的状态与动作（技术方案 2026-11-13 §5.2）。
@@ -223,7 +223,7 @@ export function useExperienceLibrary() {
   async function loadOverview(): Promise<void> {
     overviewLoading.value = true
     try {
-      const { data } = await api.get<{ libraries: LibraryOverviewEntry[]; orphans: OrphanEntry[] }>(
+      const data = await apiGet<{ libraries: LibraryOverviewEntry[]; orphans: OrphanEntry[] }>(
         '/agents/experience-library/overview',
       )
       libraries.value = data.libraries
@@ -252,7 +252,7 @@ export function useExperienceLibrary() {
     }
     listLoading.value = true
     try {
-      const { data } = await api.get<DocListResponse>(
+      const data = await apiGet<DocListResponse>(
         `/agents/${selectedAgentId.value}/experience-library/docs`,
         {
           params: {
@@ -300,7 +300,7 @@ export function useExperienceLibrary() {
     const seq = ++tagSearchSeq
     tagSearching.value = true
     try {
-      const { data } = await api.get<DocListResponse>(
+      const data = await apiGet<DocListResponse>(
         `/agents/${selectedAgentId.value}/experience-library/docs`,
         { params: { page: 1, size: 1, tagSearch: query } },
       )
@@ -320,7 +320,7 @@ export function useExperienceLibrary() {
     const mode = pendingEditMode
     viewerLoading.value = true
     try {
-      const { data } = await api.get<{ fileName: string; content: string }>(
+      const data = await apiGet<{ fileName: string; content: string }>(
         `/agents/${selectedAgentId.value}/experience-library/docs/content`,
         { params: { file: fileName } },
       )
@@ -345,7 +345,7 @@ export function useExperienceLibrary() {
     const token = ++viewerToken
     viewerLoading.value = true
     try {
-      const { data } = await api.get<{ fileName: string; content: string; docCount: number }>(
+      const data = await apiGet<{ fileName: string; content: string; docCount: number }>(
         `/agents/${selectedAgentId.value}/experience-library/index`,
       )
       if (token !== viewerToken) return
@@ -617,7 +617,7 @@ export function useExperienceLibrary() {
       if (selectedAgentId.value == null) return
       toggling.value = true
       try {
-        const { data } = await api.patch<{ enabled: boolean }>(
+        const data = await apiPatch<{ enabled: boolean }>(
           `/agents/${selectedAgentId.value}/experience-library`,
           { enabled: next },
         )

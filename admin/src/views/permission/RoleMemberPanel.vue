@@ -78,8 +78,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { apiGet } from '../../api'
 import { Search } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import {
   roleMemberListParams,
   togglePageSelection,
@@ -154,7 +154,7 @@ async function fetchUsers() {
       mode: props.mode,
       roleId: props.roleId,
     })
-    const { data } = await api.get('/users', { params })
+    const data = await apiGet('/users', { params })
     if (seq !== fetchSeq) return
     users.value = data?.records || []
     total.value = data?.total || 0

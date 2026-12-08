@@ -271,10 +271,10 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onActivated, onMounted, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { formatDateTimeColumn } from '../../utils/datetime'
 import { useAuthStore } from '../../stores/auth'
@@ -361,7 +361,7 @@ function isRowSelectable(row: any) {
 
 async function fetchRolesOptions() {
   try {
-    const { data } = await api.get('/roles')
+    const data = await apiGet('/roles')
     rolesCache.value = data || []
   } catch { /* 拦截器已提示失败 */ }
 }
@@ -382,7 +382,7 @@ async function fetchUsers() {
     if (filters.authSource) params.authSource = filters.authSource
     if (filters.roleId != null) params.roleId = filters.roleId
 
-    const { data } = await api.get('/users', { params })
+    const data = await apiGet('/users', { params })
     if (seq !== fetchUsersSeq) return
     users.value = data?.records || []
     total.value = data?.total || 0
@@ -501,7 +501,7 @@ async function handleEdit(row: any) {
   if (loadingDetail.value) return
   loadingDetail.value = true
   try {
-    const { data } = await api.get(`/users/${row.id}`)
+    const data = await apiGet(`/users/${row.id}`)
     formMode.value = 'edit'
     currentUser.value = data
     formDialogVisible.value = true
@@ -545,7 +545,7 @@ async function syncDetailFromRoute(): Promise<void> {
   if (key === appliedDetailKey) return
   appliedDetailKey = key
   try {
-    const { data } = await api.get(`/users/${parsed}`)
+    const data = await apiGet(`/users/${parsed}`)
     if (!data) return
     detailUser.value = data
     detailInitialTab.value = tab

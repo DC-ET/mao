@@ -50,9 +50,9 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch } from 'vue'
+import { api } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 
 const props = defineProps<{

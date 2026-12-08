@@ -235,9 +235,9 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
+import { api, apiGet } from '../../../api'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../../api'
 import type { MemoryScope, MemorySource, MemoryStatus } from '@mao/contracts'
 import { useAuthStore } from '../../../stores/auth'
 import ResponsivePagination from '../../../components/ResponsivePagination.vue'
@@ -377,7 +377,7 @@ async function fetchList() {
   }
   loading.value = true
   try {
-    const { data } = await api.get('/admin/memory', { params: buildParams() })
+    const data = await apiGet('/admin/memory', { params: buildParams() })
     items.value = (data?.records ?? []) as MemoryManageItem[]
     total.value = data?.total ?? 0
   } finally {
@@ -440,7 +440,7 @@ const createUserOptions = ref<UserOption[]>([])
 const createUserLoading = ref(false)
 
 async function fetchUserOptions(keyword: string): Promise<UserOption[]> {
-  const { data } = await api.get('/admin/memory/users', {
+  const data = await apiGet('/admin/memory/users', {
     params: keyword.trim() !== '' ? { keyword: keyword.trim() } : {}
   })
   return (data?.records ?? []) as UserOption[]

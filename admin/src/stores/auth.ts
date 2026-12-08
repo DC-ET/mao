@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api } from '../api'
 import { invalidateAnalytics } from '../views/analytics/composables/useScopeQuery'
+import { api, apiGet, apiPost } from '../api'
 
 interface User {
   id: number
@@ -29,7 +29,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string) {
     // skipErrorToast：登录页 catch 自行提示，拦截器再弹会双重提示
-    const { data } = await api.post('/auth/admin/login', { username, password }, { skipErrorToast: true })
+    const data = await apiPost('/auth/admin/login', { username, password }, { skipErrorToast: true })
     token.value = data.accessToken
     localStorage.setItem('token', data.accessToken)
     localStorage.setItem('refreshToken', data.refreshToken)
@@ -53,7 +53,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function fetchUserInfo() {
     if (!token.value) return
-    const { data } = await api.get('/users/me')
+    const data = await apiGet('/users/me')
     user.value = data
   }
 

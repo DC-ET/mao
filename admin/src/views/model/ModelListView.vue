@@ -285,9 +285,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, onActivated, onMounted } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, CircleCloseFilled, Picture } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
@@ -400,7 +400,7 @@ async function fetchModels() {
     if (filters.isDefault !== undefined) params.isDefault = filters.isDefault
     if (filters.clientVisible !== undefined) params.clientVisible = filters.clientVisible
 
-    const { data } = await api.get('/models', { params })
+    const data = await apiGet('/models', { params })
     if (seq !== fetchModelsSeq) return
     tabStates[tab].models = data?.records || []
     tabStates[tab].total = data?.total || 0
@@ -412,7 +412,7 @@ async function fetchModels() {
 
 async function fetchProviderOptions() {
   try {
-    const { data } = await api.get('/models/providers')
+    const data = await apiGet('/models/providers')
     providerOptions.value = data || []
   } catch { /* 拦截器已提示失败 */ }
 }
@@ -424,7 +424,7 @@ function handleCreate() {
 }
 
 async function loadModelDetail(id: number) {
-  const { data } = await api.get(`/models/${id}`)
+  const data = await apiGet(`/models/${id}`)
   return data
 }
 
@@ -540,7 +540,7 @@ async function handleTest(row: any) {
   if (testingId.value != null) return
   testingId.value = row.id
   try {
-    const { data } = await api.post(`/models/${row.id}/test`)
+    const data = await apiPost(`/models/${row.id}/test`)
     testResult.value = data
     testResultVisible.value = true
   } catch {

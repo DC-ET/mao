@@ -66,8 +66,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { api, apiGet } from '../../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../../api'
 
 defineProps<{ canWrite: boolean }>()
 
@@ -124,7 +124,7 @@ const canSubmit = computed(() => {
 async function fetchRows() {
   loading.value = true
   try {
-    const { data } = await api.get('/admin/system-env-variables')
+    const data = await apiGet('/admin/system-env-variables')
     rows.value = data || []
   } catch { /* 拦截器已提示失败 */ } finally {
     loading.value = false

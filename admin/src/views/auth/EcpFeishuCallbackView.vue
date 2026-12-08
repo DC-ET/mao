@@ -6,9 +6,9 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { apiPost } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
@@ -31,7 +31,7 @@ async function completeLogin() {
     return
   }
   try {
-    const { data } = await api.post('/auth/ecp/feishu/callback', { state, code }, { skipErrorToast: true })
+    const data = await apiPost('/auth/ecp/feishu/callback', { state, code }, { skipErrorToast: true })
     authStore.token = data.accessToken
     localStorage.setItem('token', data.accessToken)
     localStorage.setItem('refreshToken', data.refreshToken)

@@ -50,8 +50,8 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { api } from '../../../api'
+import { ElMessage } from 'element-plus'
 import { useMenuStore } from '../../../stores/menu'
 import { menuGroups, type MenuGroupDef } from '../../../utils/menuNav'
 import { MENU_VISIBILITY_FIELD_ID } from '../settingsSearchCatalog'

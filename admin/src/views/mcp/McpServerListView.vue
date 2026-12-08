@@ -325,9 +325,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, onActivated, onMounted, onUnmounted } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAgentRelations } from '../../composables/useAgentRelations'
@@ -410,7 +410,7 @@ async function loadData() {
   const seq = ++loadDataSeq
   loading.value = true
   try {
-    const { data } = await api.get('/mcp-servers', {
+    const data = await apiGet('/mcp-servers', {
       params: { keyword: keyword.value || undefined, status: statusFilter.value || undefined }
     })
     if (seq !== loadDataSeq) return
@@ -571,7 +571,7 @@ async function openTest(row: any) {
   testTools.value = []
   testing.value = true
   try {
-    const { data } = await api.post(`/mcp-servers/${row.id}/test`)
+    const data = await apiPost(`/mcp-servers/${row.id}/test`)
     testTools.value = data || []
   } catch (e: any) {
     testError.value = e?.message || '连接失败'
@@ -587,7 +587,7 @@ async function openTools(row: any) {
   toolsList.value = []
   toolsLoading.value = true
   try {
-    const { data } = await api.post(`/mcp-servers/${row.id}/test`)
+    const data = await apiPost(`/mcp-servers/${row.id}/test`)
     toolsList.value = data || []
   } catch (e: any) {
     toolsError.value = e?.message || '无法获取工具清单'

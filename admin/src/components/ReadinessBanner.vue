@@ -42,9 +42,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { apiGet } from '../api'
 import { useRouter } from 'vue-router'
 import { Avatar, Close, Cpu, Key, WarningFilled } from '@element-plus/icons-vue'
-import { api } from '../api'
 import { useAuthStore } from '../stores/auth'
 import type { ReadinessVO } from '@mao/contracts'
 
@@ -70,7 +70,7 @@ const visible = computed(() => {
 
 async function fetchReadiness() {
   try {
-    const { data } = await api.get<unknown, { data: ReadinessVO }>('/readiness')
+    const data = await apiGet<ReadinessVO>('/readiness')
     readiness.value = data
   } catch {
     readiness.value = null

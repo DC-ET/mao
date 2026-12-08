@@ -149,10 +149,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { api } from '../../../api'
 import { useRouter } from 'vue-router'
 import { InfoFilled } from '@element-plus/icons-vue'
 import type { MyUsageSummary, MyUsageTrends, UsageRange } from '@mao/contracts'
-import { api } from '../../../api'
 import BaseChart from '../../../components/BaseChart.vue'
 import { CHART_PALETTE, type ChartOption } from '../../../utils/echarts'
 import { llmCallSceneLabel, modelTypeLabel } from '../../../utils/llmCallLabels'

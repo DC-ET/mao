@@ -122,10 +122,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { api, apiGet } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import { formatCost } from '../../utils/llmCallLabels'
@@ -228,7 +228,7 @@ function progressColor(row: BudgetRow): string {
 async function fetchRows() {
   loading.value = true
   try {
-    const { data } = await api.get('/admin/budgets')
+    const data = await apiGet('/admin/budgets')
     rows.value = data || []
   } catch { /* 拦截器已提示 */ } finally {
     loading.value = false

@@ -176,9 +176,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { api, apiGet, apiPost } from '../../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ContainerAdminRow, ContainerRecycleResult } from '@mao/contracts'
-import { api } from '../../../api'
 import ResponsivePagination from '../../../components/ResponsivePagination.vue'
 import { CONTAINER_AUTO_UPGRADE_FIELD_ID } from '../settingsSearchCatalog'
 import {
@@ -202,7 +202,7 @@ async function fetchAutoUpgrade() {
   // 开关值来自系统设置（settings:read）；无读权限时不请求（仅展示、不误报错）
   if (!canWriteSettings.value && !authStore.hasPermission('settings:read')) return
   try {
-    const { data } = await api.get('/system-settings')
+    const data = await apiGet('/system-settings')
     const row = (Array.isArray(data) ? data : []).find(
       (item: { settingKey?: string }) => item?.settingKey === AUTO_UPGRADE_KEY,
     )
@@ -257,7 +257,7 @@ async function fetchRows() {
   if (!canManage.value) return
   loading.value = true
   try {
-    const { data } = await api.get('/admin/containers')
+    const data = await apiGet('/admin/containers')
     rows.value = Array.isArray(data) ? data : []
     currentPage.value = clampPage(currentPage.value, filterContainerRows(rows.value, filters).length, pageSize.value)
   } catch { /* 拦截器已提示失败 */ } finally {
@@ -290,7 +290,7 @@ function formatMs(ms?: number | null): string {
 }
 
 async function callRecycle(userId: number, force: boolean, agentId?: number): Promise<ContainerRecycleResult> {
-  const { data } = await api.post(`/users/${userId}/container/recycle`, { force, agentId })
+  const data = await apiPost(`/users/${userId}/container/recycle`, { force, agentId })
   return (data ?? { userId, agentId: agentId ?? null, status: 'failed' }) as ContainerRecycleResult
 }
 

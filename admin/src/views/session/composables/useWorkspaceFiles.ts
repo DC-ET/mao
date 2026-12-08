@@ -1,6 +1,6 @@
 import { reactive, toRaw } from 'vue'
-import { api } from '../../../api'
 import { downloadBlob } from '../../../utils/download'
+import { apiGet } from '../../../api'
 
 /** 目录条目：字段与后端 DirectoryEntryDTO 对齐（DTO 暂不在 @mao/contracts，admin 侧复刻声明） */
 export interface DirectoryEntry {
@@ -221,7 +221,7 @@ export function useWorkspaceFiles() {
     state.loading = true
     state.error = null
     try {
-      const { data } = await api.get(sessionFilesPath(sessionId, 'directory', { dir: dir || undefined }), { skipErrorToast: true })
+      const data = await apiGet(sessionFilesPath(sessionId, 'directory', { dir: dir || undefined }), { skipErrorToast: true })
       state.entries = data?.entries ?? []
       state.truncated = Boolean(data?.truncated)
     } catch (e) {
@@ -265,7 +265,7 @@ export function useWorkspaceFiles() {
     }
     state.searchLoading = true
     try {
-      const { data } = await api.get(sessionFilesPath(state.sessionId!, 'search', { pattern: keyword }), { skipErrorToast: true })
+      const data = await apiGet(sessionFilesPath(state.sessionId!, 'search', { pattern: keyword }), { skipErrorToast: true })
       state.search = { pattern: keyword, entries: data?.entries ?? [], truncated: Boolean(data?.truncated) }
     } catch (e) {
       // 搜索失败清空结果，避免把上一次的关键词结果当成当前的
@@ -330,7 +330,7 @@ export function useWorkspaceFiles() {
       return
     }
     try {
-      const { data } = await api.get(sessionFilesPath(state.sessionId!, 'read', { path: relativePath }), { skipErrorToast: true })
+      const data = await apiGet(sessionFilesPath(state.sessionId!, 'read', { path: relativePath }), { skipErrorToast: true })
       if (!isCurrentPreview(preview)) return
       fillPreview({ loading: false, data: data ?? null })
     } catch (e) {

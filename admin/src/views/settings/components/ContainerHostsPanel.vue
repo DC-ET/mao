@@ -86,8 +86,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { api, apiGet } from '../../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../../api'
 import {
   containerHostEntryError,
   containerHostsSaveError,
@@ -134,11 +134,12 @@ const previewLoading = ref(false)
 async function fetchPreview() {
   previewLoading.value = true
   try {
-    const { data } = await api.get('/system-settings/container-hosts/preview')
-    // 只认数组：响应非预期为对象时（如网关/mock 返回数组），`data.entries` 会取到 Array.prototype.entries（函数），
-    // 传给 el-table 会渲染崩溃并触发全局「页面发生异常」提示。
-    previewEntries.value = Array.isArray(data?.entries) ? data.entries : []
-    previewError.value = data?.hostsFileError ?? null
+    const data = await apiGet<{ entries: PreviewEntry[]; hostsFileError?: string | null }>(
+      '/system-settings/container-hosts/preview'
+    )
+    // 契约必为数组（OD-24）：非数组属后端契约破坏，直接赋值让错误显性化，不再在组件层猜形状
+    previewEntries.value = data.entries
+    previewError.value = data.hostsFileError ?? null
   } catch { /* 拦截器已提示失败 */ } finally {
     previewLoading.value = false
   }

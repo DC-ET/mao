@@ -374,11 +374,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, reactive, nextTick, onBeforeUnmount } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import type { FormInstance, FormRules, UploadRawFile, UploadRequestOptions } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import Sortable from 'sortablejs'
 import type { AgentFeaturedTool } from '@mao/contracts'
-import { api } from '../../api'
 import { resolveAgentAvatarUrl } from '../../utils/agent-avatar'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import AgentPromptHistoryDialog from './AgentPromptHistoryDialog.vue'
@@ -943,28 +943,28 @@ async function loadOptions() {
   optionsLoadFailed.value = false
   const failed: string[] = []
   try {
-    const { data } = await api.get('/skill-docs')
+    const data = await apiGet('/skill-docs')
     skillDocs.value = data || []
   } catch {
     skillDocs.value = []
     failed.push('Skills')
   }
   try {
-    const { data: mcpData } = await api.get('/mcp-servers/enabled')
+    const mcpData = await apiGet('/mcp-servers/enabled')
     mcpServers.value = mcpData || []
   } catch {
     mcpServers.value = []
     failed.push('MCP')
   }
   try {
-    const { data: httpToolData } = await api.get('/admin/http-tools/enabled')
+    const httpToolData = await apiGet('/admin/http-tools/enabled')
     httpTools.value = httpToolData || []
   } catch {
     httpTools.value = []
     failed.push('自定义 HTTP 工具')
   }
   try {
-    const { data: modelData } = await api.get('/models/active')
+    const modelData = await apiGet('/models/active')
     models.value = modelData || []
   } catch {
     models.value = []
@@ -977,7 +977,7 @@ async function loadOptions() {
     featuredToolAvailabilityLoading.value = true
     featuredToolAvailabilityError.value = false
     try {
-      const { data: availability } = await api.get('/models/availability', { skipErrorToast: true })
+      const availability = await apiGet('/models/availability', { skipErrorToast: true })
       const imageAvailable = availability?.image?.available
       const audioAvailable = availability?.audio?.available
       if (typeof imageAvailable !== 'boolean' || typeof audioAvailable !== 'boolean') {
@@ -1009,7 +1009,7 @@ async function loadOptions() {
     // 候选来源：全站域枚举 = 用户凭据域 ∪ 系统默认域（技术方案 2026-11-12 D4，替代
     // 2026-11-06 的「当前管理员个人凭证域」口径）；接口由 agent:read 守门、仅回域名。
     // 加载失败不提示也不阻塞表单——仍可手工输入域名。
-    const { data: domainData } = await api.get('/admin/git-domains')
+    const domainData = await apiGet('/admin/git-domains')
     gitDomainOptions.value = Array.isArray(domainData?.domains)
       ? domainData.domains.map((domain: unknown) => String(domain ?? '').trim()).filter((domain: string) => domain !== '')
       : []
@@ -1044,7 +1044,7 @@ async function uploadAvatar(options: UploadRequestOptions) {
   try {
     const body = new FormData()
     body.append('file', options.file)
-    const { data } = await api.post('/agents/avatar', body, {
+    const data = await apiPost('/agents/avatar', body, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     form.avatarUrl = data.avatarUrl
@@ -1060,7 +1060,7 @@ async function handlePromptRestored() {
   const agentId = props.agentData?.id
   if (agentId) {
     try {
-      const { data } = await api.get(`/agents/${agentId}`)
+      const data = await apiGet(`/agents/${agentId}`)
       if (data?.systemPrompt) form.systemPrompt = data.systemPrompt
     } catch { /* 拦截器已提示失败；保留当前编辑内容 */ }
   }

@@ -160,9 +160,9 @@
 
 <script setup lang="ts">
 import { reactive, ref, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
+import { apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
@@ -194,7 +194,7 @@ const filters = reactive({
 
 async function fetchOptions() {
   try {
-    const { data } = await api.get('/admin/sessions/options/users')
+    const data = await apiGet('/admin/sessions/options/users')
     userOptions.value = data || []
   } catch { /* 拦截器已提示失败，吞掉避免误报页面异常 */ }
 }
@@ -246,7 +246,7 @@ async function fetchLogs() {
     if (filters.userId != null) params.userId = filters.userId
     if (dateRange.value?.[0]) params.startDate = dateRange.value[0]
     if (dateRange.value?.[1]) params.endDate = dateRange.value[1]
-    const { data } = await api.get('/audit/logs', { params })
+    const data = await apiGet('/audit/logs', { params })
     if (seq !== fetchLogsSeq) return
     logs.value = data?.records || []
     total.value = data?.total || 0
@@ -276,7 +276,7 @@ function handleSizeChange() {
 
 async function showDetail(row: any) {
   try {
-    const { data } = await api.get(`/audit/logs/${row.id}`)
+    const data = await apiGet(`/audit/logs/${row.id}`)
     currentLog.value = data
     detailVisible.value = true
   } catch { /* 拦截器已提示失败，吞掉避免误报页面异常 */ }

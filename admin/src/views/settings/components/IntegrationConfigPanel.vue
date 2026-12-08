@@ -81,8 +81,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { api, apiPost } from '../../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../../api'
 import { INTEGRATION_GROUP_CATALOG } from '../integrationFieldCatalog'
 import {
   BROWSER_REPLAY_ARCHIVE_FIELD_KEYS,
@@ -378,7 +378,7 @@ async function runTest(group: GroupDef) {
   testing.value = group.name
   try {
     const payload = group.testPayload ? group.testPayload(model) : {}
-    const { data } = await api.post(group.testApi, payload)
+    const data = await apiPost(group.testApi, payload)
     const feedback = integrationTestFeedback(data)
     if (feedback.type === 'success') {
       ElMessage.success(feedback.message)

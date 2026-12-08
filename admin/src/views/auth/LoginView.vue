@@ -60,10 +60,10 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 
 const router = useRouter()
@@ -100,7 +100,7 @@ let feishuState = ''
 onMounted(async () => {
   document.title = '登录 · Mao 管理后台'
   try {
-    const { data } = await api.get('/auth/features', { skipErrorToast: true })
+    const data = await apiGet('/auth/features', { skipErrorToast: true })
     feishuEnabled.value = Boolean(data?.feishuEnabled)
     ecpEnabled.value = Boolean(data?.ecpEnabled)
   } catch {
@@ -187,7 +187,7 @@ async function checkFeishuStatus() {
   if (!feishuState) return
   try {
     const statusPath = activeProvider.value === 'ecp' ? '/auth/ecp/feishu/status' : '/auth/feishu/status'
-    const { data } = await api.get(statusPath, { params: { state: feishuState }, skipErrorToast: true })
+    const data = await apiGet(statusPath, { params: { state: feishuState }, skipErrorToast: true })
     // PROCESSING 是回调换票中，不能停轮询，否则授权完成后页面一直停在失败文案。
     if (data.status === 'PENDING' || data.status === 'PROCESSING') {
       feishuStatusText.value = data.status === 'PROCESSING' ? '正在完成登录…' : '等待飞书确认'

@@ -120,9 +120,9 @@
  * 的 fetchBrowserReplayFrame，见 utils/replayPlayer.ts 的 httpStatusOf）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { ArrowLeft, ArrowRight, DArrowLeft, DArrowRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import type { ReplayFrameMeta, ReplayTimeline } from '@mao/contracts'
-import { api } from '../../api'
 import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
 import {
   BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT,
@@ -153,7 +153,7 @@ async function loadTimeline() {
   frameError.value = ''
   frameMissing.value = false
   try {
-    const { data } = await api.get<ReplayTimeline>(
+    const data = await apiGet<ReplayTimeline>(
       `/admin/browser-replays/${props.sessionId}/${encodeURIComponent(props.liveId)}/timeline`,
       { skipErrorToast: true } // 404（已被清理）是正常分支，不弹错误条
     )

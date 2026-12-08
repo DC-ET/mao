@@ -92,9 +92,9 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, reactive } from 'vue'
+import { api, apiGet } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import { useAuthStore } from '../../stores/auth'
 
@@ -208,7 +208,7 @@ function resetForm() {
 
 async function fetchRoles() {
   try {
-    const { data } = await api.get('/roles')
+    const data = await apiGet('/roles')
     roleOptions.value = data || []
   } catch { /* 拦截器已提示失败，角色下拉留空 */ }
 }

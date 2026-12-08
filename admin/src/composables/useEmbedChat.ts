@@ -1,8 +1,8 @@
 import { onScopeDispose, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { collectEmbedContext } from '../utils/embedContext'
+import { apiGet } from '../api'
 
 /** Mao Embed SDK（IIFE 产物 /embed/mao-chat.js）挂在 window 的最小类型声明：admin 不依赖 SDK 源码。 */
 interface MaoChatInstance {
@@ -58,7 +58,7 @@ export function useEmbedChat() {
     let agentId: number | undefined
     try {
       // skipErrorToast：开机拉配置失败不弹 toast 打扰后台操作，控制台留痕即可
-      const { data } = await api.get<{ agentId?: number }>('/embed/admin-config', { skipErrorToast: true })
+      const data = await apiGet<{ agentId?: number }>('/embed/admin-config', { skipErrorToast: true })
       agentId = data?.agentId
     } catch {
       console.warn('[mao-chat] 读取浮窗助手配置失败，本次不初始化')

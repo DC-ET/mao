@@ -213,10 +213,10 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { apiGet, apiPut } from '../../api'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
@@ -295,7 +295,7 @@ function buildParams(): Record<string, unknown> {
 
 async function fetchSummary() {
   try {
-    const { data } = await api.get('/agent-report/admin/summary')
+    const data = await apiGet('/agent-report/admin/summary')
     if (data?.byStatus) summary.value = data
   } catch {
     // 统计条失败不影响列表（接口抖动不连带白屏）
@@ -305,7 +305,7 @@ async function fetchSummary() {
 async function fetchList() {
   loading.value = true
   try {
-    const { data } = await api.get('/agent-report/admin/list', { params: buildParams() })
+    const data = await apiGet('/agent-report/admin/list', { params: buildParams() })
     items.value = data?.items ?? []
     total.value = data?.total ?? 0
   } catch {
@@ -361,7 +361,7 @@ async function openDetail(row: AgentReportItem) {
   detailLoading.value = true
   detail.value = null
   try {
-    const { data } = await api.get(`/agent-report/admin/${row.id}`)
+    const data = await apiGet(`/agent-report/admin/${row.id}`)
     detail.value = data ?? null
   } catch {
     // 拦截器已提示失败
@@ -373,7 +373,7 @@ async function openDetail(row: AgentReportItem) {
 async function handleAcknowledge(row: AgentReportItem) {
   actionSubmitting.value = true
   try {
-    const { data } = await api.put(`/agent-report/admin/${row.id}/status`, { status: 'ACKNOWLEDGED' })
+    const data = await apiPut(`/agent-report/admin/${row.id}/status`, { status: 'ACKNOWLEDGED' })
     if (detail.value?.id === row.id) detail.value = data ?? detail.value
     ElMessage.success('已确认')
     refreshAll()
@@ -399,7 +399,7 @@ async function submitStatusAction() {
   if (detail.value == null) return
   actionSubmitting.value = true
   try {
-    const { data } = await api.put(`/agent-report/admin/${detail.value.id}/status`, {
+    const data = await apiPut(`/agent-report/admin/${detail.value.id}/status`, {
       status: noteTarget.value,
       note: noteText.value.trim() || undefined,
     })

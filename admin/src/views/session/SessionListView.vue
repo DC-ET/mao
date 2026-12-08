@@ -372,9 +372,9 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, onMounted, onActivated, watch, nextTick } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 import { SESSION_SOURCE_OPTIONS, sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -556,7 +556,7 @@ async function fetchSessions() {
     // 活跃时间窗：预设档位交给后端按上海日历计算，自定义下发具体日期
     Object.assign(params, activityRangeParams(filters.activityRange, filters.activityCustomRange))
 
-    const { data } = await api.get('/admin/sessions', { params })
+    const data = await apiGet('/admin/sessions', { params })
     if (seq !== fetchSessionsSeq) return
     sessions.value = data?.records || []
     total.value = data?.total || 0
@@ -723,7 +723,7 @@ async function fetchRecoveryPreview() {
   const seq = ++fetchRecoverySeq
   recoveryLoading.value = true
   try {
-    const { data } = await api.get('/admin/sessions/recover-failed/preview', {
+    const data = await apiGet('/admin/sessions/recover-failed/preview', {
       params: { windowHours: recovery.windowHours }
     })
     if (seq !== fetchRecoverySeq) return
@@ -783,7 +783,7 @@ async function submitRecovery() {
   }
   recoverySubmitting.value = true
   try {
-    const { data } = await api.post('/admin/sessions/recover-failed/run', {
+    const data = await apiPost('/admin/sessions/recover-failed/run', {
       sessionIds: ids
     })
     const accepted = data?.accepted?.length ?? 0

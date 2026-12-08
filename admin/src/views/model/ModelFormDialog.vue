@@ -203,9 +203,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, reactive } from 'vue'
+import { api, apiGet } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 
 /** 价格上限与后端 price_input / price_output 的 DECIMAL(12,6) 值域对齐：el-input-number 的 max
@@ -283,7 +283,7 @@ const ecpEnabled = ref(false)
 
 async function loadEcpAvailability() {
   try {
-    const { data } = await api.get('/models/ecp-availability')
+    const data = await apiGet('/models/ecp-availability')
     ecpEnabled.value = !!data?.enabled
   } catch {
     // 读取失败按不可用处理（fail-closed）；拦截器已提示失败
@@ -293,7 +293,7 @@ async function loadEcpAvailability() {
 
 async function loadProviderOptions() {
   try {
-    const { data } = await api.get('/models/providers')
+    const data = await apiGet('/models/providers')
     providerOptions.value = data || []
   } catch { /* 拦截器已提示失败，仍可手动输入供应商 */ }
 }

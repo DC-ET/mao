@@ -409,11 +409,11 @@
 
 <script setup lang="ts">
 import { computed, ref, onActivated, onDeactivated, onMounted, onUnmounted, watch } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import type { SkillDepsItem, SkillDepsStatusMap } from '@mao/contracts'
-import { api } from '../../api'
 import {
   configAction,
   depsFor,
@@ -452,7 +452,7 @@ function roleGrantLines(skillName: string): string[] {
 
 async function loadRoleGrants() {
   try {
-    const { data } = await api.get('/role-skill-grants', { skipErrorToast: true })
+    const data = await apiGet('/role-skill-grants', { skipErrorToast: true })
     roleGrants.value = (Array.isArray(data) ? data : [])
       .filter((row: { skillName?: string; roleName?: string }) => typeof row?.skillName === 'string' && typeof row?.roleName === 'string')
       .map((row: { skillName: string; roleName: string; agentId?: number }) => ({
@@ -513,7 +513,7 @@ function fetchSkillDeps(fromPoll = false): Promise<void> {
   }
   skillDepsInflight = (async () => {
     try {
-      const { data } = await api.get('/admin/skill-deps/status', { skipErrorToast: true })
+      const data = await apiGet('/admin/skill-deps/status', { skipErrorToast: true })
       skillDepsStatus.value = data?.skills ?? {}
       if (hasInstalling(skillDepsStatus.value)) {
         if (skillDepsPollTimer == null) {
@@ -535,7 +535,7 @@ function fetchSkillDeps(fromPoll = false): Promise<void> {
 
 async function handleInstallDeps(skillName: string, item: SkillDepsItem) {
   try {
-    const { data } = await api.post(`/admin/skill-deps/${encodeURIComponent(skillName)}/install`)
+    const data = await apiPost(`/admin/skill-deps/${encodeURIComponent(skillName)}/install`)
     if (data?.started) {
       ElMessage.success(`${item.label}安装已启动，完成后状态会自动刷新`)
     } else {
@@ -564,7 +564,7 @@ const assignUserIds = ref<number[]>([])
 async function fetchSkillDocs() {
   loading.value = true
   try {
-    const { data } = await api.get('/skill-docs')
+    const data = await apiGet('/skill-docs')
     skillDocs.value = data || []
   } catch { /* 拦截器已提示失败，吞掉避免误报页面异常 */ } finally {
     loading.value = false
@@ -683,10 +683,10 @@ function isSkillAvailable(row: { filePath?: string; folderPath?: string }) {
 async function handleView(row: any) {
   try {
     if (activeTab.value === 'personal') {
-      const { data } = await api.get(`/admin/user-skills/${row.userId}/${encodeURIComponent(row.name)}`, { params: { folder: row.folderPath } })
+      const data = await apiGet(`/admin/user-skills/${row.userId}/${encodeURIComponent(row.name)}`, { params: { folder: row.folderPath } })
       currentDoc.value = { ...data, userId: row.userId, username: row.username, displayName: row.displayName }
     } else {
-      const { data } = await api.get(`/skill-docs/${encodeURIComponent(row.name)}`)
+      const data = await apiGet(`/skill-docs/${encodeURIComponent(row.name)}`)
       currentDoc.value = data
     }
     detailVisible.value = true
@@ -913,7 +913,7 @@ async function uploadFiles(files: File[], target: UploadTarget, options?: { busy
     }
 
     sent = true
-    const { data } = await api.post(target.kind === 'personal' ? '/admin/user-skills/upload' : '/skill-docs/upload', formData, {
+    const data = await apiPost(target.kind === 'personal' ? '/admin/user-skills/upload' : '/skill-docs/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     if (target.kind === 'personal') {

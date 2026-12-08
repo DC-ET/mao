@@ -60,7 +60,7 @@
               layout="prev, pager, next, total"
               :total="sessionsTotal"
               :page-size="TAB_PAGE_SIZE"
-              @current-change="loadSessions"
+              @current-change="() => loadTab('sessions')"
             />
           </div>
         </el-tab-pane>
@@ -98,7 +98,7 @@
               layout="prev, pager, next, total"
               :total="tasksTotal"
               :page-size="TAB_PAGE_SIZE"
-              @current-change="loadTasks"
+              @current-change="() => loadTab('tasks')"
             />
           </div>
         </el-tab-pane>
@@ -205,9 +205,9 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 // 复用全站统一的阶段文案（含 IDLE / WAITING_APPROVAL），勿在本页自造映射
@@ -270,7 +270,7 @@ async function recycleContainer() {
   }
   recycling.value = true
   try {
-    const { data } = await api.post(`/users/${props.user.id}/container/recycle`, {})
+    const data = await apiPost(`/users/${props.user.id}/container/recycle`, {})
     const status = data?.status as string | undefined
     if (status === 'rebuilt') ElMessage.success('容器已重建')
     else if (status === 'removed') ElMessage.success('残留容器已删除（后端重启后不在册），下次使用时自动按最新配置重建')
@@ -352,99 +352,66 @@ function handleOpen() {
   mcpServers.value = []
   sessionsTotal.value = 0
   tasksTotal.value = 0
-  void loadSessions()
-  void loadTasks()
-  void loadCommands()
-  void loadSkills()
-  void loadGitCredentials()
-  void loadEnvVariables()
-  void loadMcpServers()
+  void loadTab('sessions')
+  void loadTab('tasks')
+  void loadTab('commands')
+  void loadTab('skills')
+  void loadTab('git')
+  void loadTab('env')
+  void loadTab('mcp')
 }
 
-async function loadSessions() {
-  if (!props.user) return
-  loadingTabs['sessions'] = true
-  try {
-    const { data } = await api.get('/admin/sessions', {
-      params: { userId: props.user.id, page: sessionsPage.value, size: TAB_PAGE_SIZE }
+/**
+ * 七个 tab 的取数表（OD-25 表驱动）：结构统一为
+ * 「置 loadingTabs → 取数 → 赋值」；loading 的置位/复位与拦截器错误的吞掉
+ * 统一在 loadTab 里，各条目只写差异部分（URL / 参数 / 赋值目标）。
+ */
+const tabLoaders: Record<string, () => Promise<void>> = {
+  sessions: async () => {
+    const data = await apiGet('/admin/sessions', {
+      params: { userId: props.user!.id, page: sessionsPage.value, size: TAB_PAGE_SIZE }
     })
     sessions.value = data?.records || []
     sessionsTotal.value = data?.total || 0
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['sessions'] = false
-  }
-}
-
-async function loadTasks() {
-  if (!props.user) return
-  loadingTabs['tasks'] = true
-  try {
-    const { data } = await api.get('/scheduled-tasks/all', {
-      params: { userId: props.user.id, pageNum: tasksPage.value, pageSize: TAB_PAGE_SIZE }
+  },
+  tasks: async () => {
+    const data = await apiGet('/scheduled-tasks/all', {
+      params: { userId: props.user!.id, pageNum: tasksPage.value, pageSize: TAB_PAGE_SIZE }
     })
     tasks.value = data?.records || []
     tasksTotal.value = data?.total || 0
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['tasks'] = false
-  }
-}
-
-async function loadCommands() {
-  if (!props.user) return
-  loadingTabs['commands'] = true
-  try {
-    const { data } = await api.get('/admin/user-commands', { params: { userId: props.user.id } })
-    commands.value = data || []
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['commands'] = false
-  }
-}
-
-async function loadSkills() {
-  if (!props.user) return
-  loadingTabs['skills'] = true
-  try {
-    const { data } = await api.get('/admin/user-skills', { params: { userId: props.user.id } })
-    skills.value = data || []
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['skills'] = false
-  }
-}
-
-async function loadGitCredentials() {
-  if (!props.user) return
-  loadingTabs['git'] = true
-  try {
-    const { data } = await api.get(`/admin/users/${props.user.id}/git-credentials`)
-    gitCredentials.value = data || []
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['git'] = false
-  }
-}
-
-async function loadEnvVariables() {
-  if (!props.user) return
-  loadingTabs['env'] = true
-  try {
+  },
+  commands: async () => {
+    commands.value = (await apiGet('/admin/user-commands', { params: { userId: props.user!.id } })) || []
+  },
+  skills: async () => {
+    skills.value = (await apiGet('/admin/user-skills', { params: { userId: props.user!.id } })) || []
+  },
+  git: async () => {
+    gitCredentials.value = (await apiGet(`/admin/users/${props.user!.id}/git-credentials`)) || []
+  },
+  env: async () => {
     // 用户层 + 全部工作区层（只读）：合并展示，workspacePath 为空即用户全局
     const [userResp, workspaceResp] = await Promise.all([
-      api.get(`/admin/users/${props.user.id}/env-variables`),
-      api.get(`/admin/users/${props.user.id}/workspace-env-variables`)
+      apiGet(`/admin/users/${props.user!.id}/env-variables`),
+      apiGet(`/admin/users/${props.user!.id}/workspace-env-variables`)
     ])
-    envVariables.value = [...(userResp.data || []), ...(workspaceResp.data || [])]
-  } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['env'] = false
-  }
+    envVariables.value = [...(userResp || []), ...(workspaceResp || [])]
+  },
+  mcp: async () => {
+    mcpServers.value = (await apiGet(`/admin/users/${props.user!.id}/mcp-servers`)) || []
+  },
 }
 
-async function loadMcpServers() {
+async function loadTab(name: string) {
   if (!props.user) return
-  loadingTabs['mcp'] = true
+  const loader = tabLoaders[name]
+  if (!loader) return
+  loadingTabs[name] = true
   try {
-    const { data } = await api.get(`/admin/users/${props.user.id}/mcp-servers`)
-    mcpServers.value = data || []
+    await loader()
   } catch { /* 拦截器已提示失败 */ } finally {
-    loadingTabs['mcp'] = false
+    loadingTabs[name] = false
   }
 }
 
@@ -462,7 +429,7 @@ async function handleDeleteGitCredential(row: any) {
   try {
     await api.delete(`/admin/users/${props.user.id}/git-credentials/${row.id}`)
     ElMessage.success('已删除')
-    loadGitCredentials()
+    void loadTab('git')
   } catch { /* 拦截器已提示失败 */ }
 }
 

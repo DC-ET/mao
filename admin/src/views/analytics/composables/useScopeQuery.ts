@@ -1,7 +1,7 @@
 import { ref } from 'vue'
-import { api } from '../../../api'
 import type { AnalyticsQuery, AnalyticsScope } from '../types'
 import { periodKey } from './useAnalyticsPeriod'
+import { api } from '../../../api'
 
 interface CacheSlot<T = unknown> {
   data: T | null

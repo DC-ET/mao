@@ -201,7 +201,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onActivated, onMounted, onUnmounted } from 'vue'
-import { api } from '../../api'
+import { api, apiGet } from '../../api'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -306,7 +306,7 @@ async function fetchTasks() {
     } else if (filters.state === 'FINISHED') {
       params.finished = true
     }
-    const { data } = await api.get('/scheduled-tasks/all', { params })
+    const data = await apiGet('/scheduled-tasks/all', { params })
     if (seq !== fetchTasksSeq) return
     tasks.value = data.records
     total.value = data.total

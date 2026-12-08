@@ -127,10 +127,10 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { downloadBlob } from '../../utils/download'
 import { formatDateTime } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -312,7 +312,7 @@ async function showDetail(row: CallRow) {
   replayMessage.value = ''
   current.value = row
   try {
-    const { data } = await api.get(`/admin/openapi/calls/${row.id}`)
+    const data = await apiGet(`/admin/openapi/calls/${row.id}`)
     current.value = data
     const message = messageOf(data?.requestFullJson)
     if (message) replayMessage.value = message
@@ -368,7 +368,7 @@ async function handleExportCsv() {
     const rows: CallRow[] = []
     let pageNum = 1
     while (rows.length < total.value && rows.length < EXPORT_MAX_ROWS) {
-      const { data } = await api.get('/admin/openapi/calls', { params: buildParams(pageNum, EXPORT_PAGE_SIZE) })
+      const data = await apiGet('/admin/openapi/calls', { params: buildParams(pageNum, EXPORT_PAGE_SIZE) })
       const batch: CallRow[] = data?.records || []
       if (batch.length === 0) break
       rows.push(...batch)

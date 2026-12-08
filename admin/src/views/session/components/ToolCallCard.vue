@@ -123,6 +123,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { api } from '../../../api'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
@@ -138,7 +139,6 @@ import {
   Select,
 } from '@element-plus/icons-vue'
 import type { ToolCall } from '../types/chat'
-import { api } from '../../../api'
 import { copyText as copyToClipboard } from '../utils/clipboard'
 import { getToolIcon } from '../utils/toolIcons'
 import { tryParseTable } from '../utils/tool-result-table'

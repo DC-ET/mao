@@ -252,10 +252,10 @@
 
 <script setup lang="ts">
 import { reactive, ref, computed, watch, onMounted, onActivated } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import { downloadBlob } from '../../utils/download'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -481,7 +481,7 @@ async function loadRecords() {
   const seq = ++fetchSeq
   loading.value = true
   try {
-    const { data } = await api.get('/admin/llm-calls', {
+    const data = await apiGet('/admin/llm-calls', {
       params: buildFilterParams(currentPage.value, pageSize.value)
     })
     if (seq !== fetchSeq) return
@@ -534,7 +534,7 @@ async function doExportCsv() {
     const rows: any[] = []
     let pageNum = 1
     while (rows.length < total.value && rows.length < EXPORT_MAX_ROWS) {
-      const { data } = await api.get('/admin/llm-calls', {
+      const data = await apiGet('/admin/llm-calls', {
         params: buildFilterParams(pageNum, EXPORT_PAGE_SIZE)
       })
       const records: any[] = data?.records || []
@@ -578,7 +578,7 @@ async function doExportCsv() {
 async function searchModels(keyword: string) {
   modelSearching.value = true
   try {
-    const { data } = await api.get('/models', { params: { page: 1, size: 50, keyword: keyword || undefined } })
+    const data = await apiGet('/models', { params: { page: 1, size: 50, keyword: keyword || undefined } })
     modelOptions.value = data?.records || []
   } catch { /* 拦截器已提示失败 */ } finally {
     modelSearching.value = false

@@ -159,9 +159,9 @@
 
 <script setup lang="ts">
 import { computed, onActivated, reactive, ref } from 'vue'
+import { api, apiGet } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
@@ -241,7 +241,7 @@ async function loadData() {
 
 async function loadRuntimeStatus() {
   try {
-    const { data } = await api.get('/admin/feishu-bots/status')
+    const data = await apiGet('/admin/feishu-bots/status')
     const next: Record<number, FeishuBotRuntimeState> = {}
     for (const item of data || []) next[item.botId] = item
     runtimeStatusMap.value = next

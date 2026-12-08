@@ -91,9 +91,9 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import { formatDateTime } from '../../utils/datetime'
 import { execStatusLabel, execStatusTagType, missedPolicyLabel, retryIntervalLabel, retryMaxLabel } from './task-display'
@@ -128,7 +128,7 @@ watch(() => [props.modelValue, props.task?.id] as const, ([visible, taskId]) => 
 async function loadRuns(taskId: number) {
   runsLoading.value = true
   try {
-    const { data } = await api.get(`/scheduled-tasks/${taskId}/runs`, { params: { limit: 20 } })
+    const data = await apiGet(`/scheduled-tasks/${taskId}/runs`, { params: { limit: 20 } })
     runs.value = Array.isArray(data) ? data : []
   } catch {
     runs.value = []

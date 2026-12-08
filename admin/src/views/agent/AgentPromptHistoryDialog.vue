@@ -56,8 +56,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { api, apiGet } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { formatDateTimeColumn } from '../../utils/datetime'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 
@@ -91,7 +91,7 @@ async function loadVersions() {
   selected.value = null
   versions.value = []
   try {
-    const { data } = await api.get<PromptVersion[]>(`/agents/${props.agentId}/prompt-versions`)
+    const data = await apiGet<PromptVersion[]>(`/agents/${props.agentId}/prompt-versions`)
     versions.value = data
     selected.value = data[0] ?? null
   } catch {

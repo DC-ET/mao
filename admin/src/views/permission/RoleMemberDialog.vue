@@ -66,9 +66,9 @@
 
 <script setup lang="ts">
 import { h, ref, watch } from 'vue'
+import { apiDelete, apiPost } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
@@ -136,7 +136,7 @@ async function addUsers(users: RoleMemberUser[], silent = false): Promise<boolea
   submitting.value = 'add'
   const ids = users.map((u) => u.id)
   try {
-    const { data } = await api.post(`/roles/${props.role.id}/users`, { userIds: ids })
+    const data = await apiPost(`/roles/${props.role.id}/users`, { userIds: ids })
     candidateSelected.value = withoutIds(candidateSelected.value, ids)
     if (!silent) ElMessage.success(`已添加 ${data?.added ?? 0} 人`)
     await refreshBoth()
@@ -168,7 +168,7 @@ async function removeUsers(users: RoleMemberUser[]) {
   submitting.value = 'remove'
   const ids = users.map((u) => u.id)
   try {
-    const { data } = await api.delete(`/roles/${role.id}/users`, { data: { userIds: ids } })
+    const data = await apiDelete(`/roles/${role.id}/users`, { data: { userIds: ids } })
     memberSelected.value = withoutIds(memberSelected.value, ids)
     showUndo(`已移出 ${data?.removed ?? 0} 人`, users)
     await refreshBoth()

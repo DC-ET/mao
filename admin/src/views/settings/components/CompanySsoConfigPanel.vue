@@ -51,8 +51,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { api } from '../../../api'
+import { ElMessage } from 'element-plus'
 import { COMPANY_SSO_KEY, defaultCompanySsoConfig, parseCompanySsoConfig, splitAllowlist, validateCompanySsoConfig, type CompanySsoConfig } from '../companySsoConfig'
 import { SSO_FIELD_IDS } from '../settingsSearchCatalog'
 import { useServerSyncGuard } from '../useServerSyncGuard'

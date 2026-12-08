@@ -167,10 +167,10 @@
 
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onActivated, onBeforeUnmount, onDeactivated, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Download, ArrowDown, ArrowLeft } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { downloadBlob } from '../../utils/download'
 import { formatDateTime } from '../../utils/datetime'
 import { formatSize } from './utils/file-format'
@@ -423,7 +423,7 @@ async function loadMoreMessages() {
   const seq = ++latestFetchSeq
   loadingMore.value = true
   try {
-    const { data } = await api.get(`/admin/sessions/${id}/messages`, {
+    const data = await apiGet(`/admin/sessions/${id}/messages`, {
       params: {
         roundLimit: ROUND_LIMIT,
         compact: true,

@@ -120,6 +120,40 @@ function forceLogout() {
  * 需要响应头的 GET 请求（如 x-total-count 分页总数）：
  * 返回 { result, headers }，避免把 axios headers 塞进 Result 信封造成契约污染。
  */
+/**
+ * Result 信封解包系列（OD-23 收口）：拦截器成功分支返回信封本体而非 AxiosResponse，
+ * 此前调用方靠 `const data = await apiGet(...)` 的类型谎言解出 payload。
+ * apiGet 系列显式声明该语义：返回信封的 data 字段。泛型缺省 any 与旧行为一致，
+ * 后续按端点逐个补类型。注意：responseType: 'blob' 与 returnHeaders 的请求
+ * 不走这组包装（拦截器对两者返回非信封结构，仍直接用 api）。
+ */
+interface ApiEnvelope<T> { code: number; message: string; data: T }
+
+export async function apiGet<T = any>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const envelope = (await api.get(url, config)) as unknown as ApiEnvelope<T>
+  return envelope.data
+}
+
+export async function apiPost<T = any>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  const envelope = (await api.post(url, body, config)) as unknown as ApiEnvelope<T>
+  return envelope.data
+}
+
+export async function apiPut<T = any>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  const envelope = (await api.put(url, body, config)) as unknown as ApiEnvelope<T>
+  return envelope.data
+}
+
+export async function apiPatch<T = any>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  const envelope = (await api.patch(url, body, config)) as unknown as ApiEnvelope<T>
+  return envelope.data
+}
+
+export async function apiDelete<T = any>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const envelope = (await api.delete(url, config)) as unknown as ApiEnvelope<T>
+  return envelope.data
+}
+
 export async function apiGetWithHeaders<T = unknown>(
   url: string,
   config?: AxiosRequestConfig

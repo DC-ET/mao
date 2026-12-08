@@ -240,10 +240,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onActivated, reactive, ref, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { formatDateTime } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
@@ -412,7 +412,7 @@ function buildParams(): Record<string, unknown> {
 
 async function fetchAgents() {
   try {
-    const { data } = await api.get('/agents', { params: { includeDisabled: true } })
+    const data = await apiGet('/agents', { params: { includeDisabled: true } })
     agentOptions.value = (data ?? []).map((agent: { id: number; name: string }) => ({ value: agent.id, label: agent.name }))
   } catch {
     // Agent 下拉失败只影响筛选，不阻断页面其余部分
@@ -424,7 +424,7 @@ async function fetchSummary() {
   if (dateRange.value?.[0]) params.startDate = dateRange.value[0]
   if (dateRange.value?.[1]) params.endDate = dateRange.value[1]
   try {
-    const { data } = await api.get('/feedback/admin/summary', { params })
+    const data = await apiGet('/feedback/admin/summary', { params })
     summary.value = {
       total: data?.total ?? 0,
       byReason: data?.byReason ?? [],
@@ -440,7 +440,7 @@ async function fetchSummary() {
 async function fetchList() {
   loading.value = true
   try {
-    const { data } = await api.get('/feedback/admin/list', { params: buildParams() })
+    const data = await apiGet('/feedback/admin/list', { params: buildParams() })
     items.value = data?.items ?? []
     total.value = data?.total ?? 0
   } catch {

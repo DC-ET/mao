@@ -118,10 +118,10 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { apiGet } from '../../api'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import type { OnlineDeviceConnection, OnlineDevicesVo, WsClientType } from '@mao/contracts'
-import { api } from '../../api'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
 import { formatDateTime } from '../../utils/datetime'
 import { wsClientTypeLabel } from '../../utils/wsClientTypeLabels'
@@ -280,7 +280,7 @@ async function fetchVo() {
   loading.value = true
   try {
     // 轮询失败静默保留旧数据（skipErrorToast 避免每 15s 弹红条）；陈旧程度由「更新于」暴露
-    const { data } = await api.get<OnlineDevicesVo>('/statistics/online-devices', { skipErrorToast: true })
+    const data = await apiGet<OnlineDevicesVo>('/statistics/online-devices', { skipErrorToast: true })
     vo.value = data
     lastUpdated.value = new Date()
   } catch { /* 保留旧数据 */ } finally {

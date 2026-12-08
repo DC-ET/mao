@@ -228,11 +228,11 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { InfoFilled, Refresh } from '@element-plus/icons-vue'
 import type { HostStatusVo, HostTrendSample } from '@mao/contracts'
 import BaseChart from '../../components/BaseChart.vue'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { formatDateTime } from '../../utils/datetime'
 import { formatSize } from '../session/utils/file-format'
@@ -299,7 +299,7 @@ function levelClass(percent: number | null | undefined): string {
 async function fetchVo() {
   loading.value = true
   try {
-    const { data } = await api.get<HostStatusVo>('/statistics/host', { skipErrorToast: true })
+    const data = await apiGet<HostStatusVo>('/statistics/host', { skipErrorToast: true })
     vo.value = data
     lastUpdated.value = new Date()
     loadError.value = ''
@@ -314,7 +314,7 @@ async function fetchTrend() {
   if (trendInFlight) return
   trendInFlight = true
   try {
-    const { data } = await api.get<HostTrendSample>('/statistics/host/trend', { skipErrorToast: true })
+    const data = await apiGet<HostTrendSample>('/statistics/host/trend', { skipErrorToast: true })
     latestTrend.value = data
     trendPoints.value = appendHostTrend(trendPoints.value, {
       at: data.sampledAt,

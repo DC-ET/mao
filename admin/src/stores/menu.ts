@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api } from '../api'
+import { apiGet } from '../api'
 
 /**
  * 管理后台菜单可见性（部署级全局配置）：被隐藏菜单的路由路径（即 menuNav 的 index）。
@@ -17,7 +17,7 @@ export const useMenuStore = defineStore('menu', () => {
   /** fail-open：请求失败按「全部显示」处理，不阻断后台使用（也不需要红条提示）。 */
   async function fetch() {
     try {
-      const { data } = await api.get('/system-settings/menu-visibility', { skipErrorToast: true })
+      const data = await apiGet('/system-settings/menu-visibility', { skipErrorToast: true })
       const list: unknown = data?.hidden
       hidden.value = Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : []
     } catch {

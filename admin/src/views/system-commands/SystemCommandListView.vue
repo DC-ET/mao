@@ -319,9 +319,9 @@
 
 <script setup lang="ts">
 import { computed, onActivated, reactive, ref } from 'vue'
+import { api, apiGet, apiGetWithHeaders } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { api, apiGetWithHeaders } from '../../api'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
@@ -509,7 +509,7 @@ async function loadActiveTab() {
       serverTotal.value = Number.isFinite(headerTotal) ? headerTotal : (result.data || []).length
       tabStates.personal.rows = result.data || []
     } else {
-      const { data } = await api.get('/admin/system-commands')
+      const data = await apiGet('/admin/system-commands')
       if (seq !== fetchSeq) return
       tabStates.system.rows = data || []
       applyFilter()
@@ -589,7 +589,7 @@ function detailVisibility(row: CommandRow) {
 
 async function ensureRoleOptions() {
   if (roleOptions.value.length > 0) return
-  const { data } = await api.get('/admin/system-commands/role-options')
+  const data = await apiGet('/admin/system-commands/role-options')
   roleOptions.value = data || []
 }
 

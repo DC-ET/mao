@@ -210,9 +210,9 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import type { SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus, SignalWatcherWarning } from '@mao/contracts'
 import { formatSignalChangeValue, formatSignalCheckDetail } from '@mao/contracts'
 import { formatDateTime } from '../../utils/datetime'
@@ -390,7 +390,7 @@ function goSession(sessionId: number): void {
 async function ensureAgentNames(): Promise<void> {
   if (Object.keys(agentNames.value).length > 0) return
   try {
-    const { data } = await api.get('/agents', { params: { includeDisabled: true } })
+    const data = await apiGet('/agents', { params: { includeDisabled: true } })
     const map: Record<number, string> = {}
     for (const agent of (data || []) as Array<{ id?: number; name?: string }>) {
       if (agent?.id != null && agent.name) map[agent.id] = agent.name
@@ -402,7 +402,7 @@ async function ensureAgentNames(): Promise<void> {
 async function loadDetail(id: number): Promise<void> {
   detailLoading.value = true
   try {
-    const { data } = await api.get(`/admin/signal-watchers/${id}`)
+    const data = await apiGet(`/admin/signal-watchers/${id}`)
     detail.value = data || null
   } catch {
     detail.value = null
@@ -414,7 +414,7 @@ async function loadDetail(id: number): Promise<void> {
 async function loadChecks(id: number): Promise<void> {
   checksLoading.value = true
   try {
-    const { data } = await api.get(`/admin/signal-watchers/${id}/checks`, {
+    const data = await apiGet(`/admin/signal-watchers/${id}/checks`, {
       params: { page: checksPage.value, size: CHECKS_PAGE_SIZE }
     })
     checks.value = data?.records || []
@@ -488,7 +488,7 @@ function buildParams(page: number, size: number): Record<string, unknown> {
 async function loadRecords(): Promise<void> {
   loading.value = true
   try {
-    const { data } = await api.get('/admin/signal-watchers', { params: buildParams(currentPage.value, pageSize.value) })
+    const data = await apiGet('/admin/signal-watchers', { params: buildParams(currentPage.value, pageSize.value) })
     records.value = data?.records || []
     total.value = data?.total || 0
   } catch {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEffect } from 'vue'
 import axios from 'axios'
+import { api, apiGet } from '../../../api'
 
 /**
  * 会话工作区文件端点的 URL 拼接回归。

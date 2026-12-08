@@ -258,9 +258,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch, nextTick, onBeforeUnmount, onActivated, onMounted } from 'vue'
+import { api, apiGet, apiPost } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, ArrowRight } from '@element-plus/icons-vue'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import IntegrationConfigPanel from './components/IntegrationConfigPanel.vue'
 import SettingsSearchBox from './components/SettingsSearchBox.vue'
@@ -594,7 +594,7 @@ async function testJevConnection() {
   if (apiKey) payload.apiKey = apiKey
   testingJev.value = true
   try {
-    const { data } = await api.post('/system-settings/test/jev', payload)
+    const data = await apiPost('/system-settings/test/jev', payload)
     if (data?.ok) {
       ElMessage.success(data.model ? `连接成功（${data.model}）` : '连接成功')
     } else {
@@ -628,7 +628,7 @@ async function testSmtpConnection() {
   if (fromAddr) payload.fromAddr = fromAddr
   testingSmtp.value = true
   try {
-    const { data } = await api.post('/system-settings/test/smtp', payload)
+    const data = await apiPost('/system-settings/test/smtp', payload)
     if (data?.ok) {
       ElMessage.success('测试邮件已发送至你的邮箱')
     } else {
@@ -909,7 +909,7 @@ onBeforeUnmount(() => {
 
 async function fetchAgents() {
   try {
-    const { data } = await api.get('/agents', { params: { includeDisabled: true } })
+    const data = await apiGet('/agents', { params: { includeDisabled: true } })
     agents.value = data || []
   } catch {
     agents.value = []
@@ -918,7 +918,7 @@ async function fetchAgents() {
 
 async function fetchModels() {
   try {
-    const { data } = await api.get('/models/active')
+    const data = await apiGet('/models/active')
     models.value = data || []
   } catch {
     models.value = []

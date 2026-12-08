@@ -98,8 +98,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
+import { apiPost, apiPut } from '../../api'
 import { ElMessage } from 'element-plus'
-import { api } from '../../api'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import type { CronPreviewResult, ScheduledTaskRow } from './types'
 
@@ -197,7 +197,7 @@ async function fetchPreview() {
   const seq = ++previewSeq
   previewLoading.value = true
   try {
-    const { data } = await api.post<CronPreviewResult>('/scheduled-tasks/cron-preview', {
+    const data = await apiPost<CronPreviewResult>('/scheduled-tasks/cron-preview', {
       expression: form.cronExpression,
       count: 3
     })
@@ -219,7 +219,7 @@ async function handleSubmit() {
   if (!task) return
   submitting.value = true
   try {
-    const { data } = await api.put(`/scheduled-tasks/${task.id}`, {
+    const data = await apiPut(`/scheduled-tasks/${task.id}`, {
       name: form.name.trim(),
       prompt: form.prompt.trim(),
       cronExpression: form.cronExpression.trim(),

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { api } from '../api'
+import { apiGet } from '../api'
 
 /** 关联反查所需的最小 Agent 形态（GET /agents?includeDisabled=true 的行裁剪）。 */
 export interface RelatedAgent {
@@ -32,7 +32,7 @@ export function useAgentRelations() {
     const current = ++seq
     loading.value = true
     try {
-      const { data } = await api.get('/agents', { params: { includeDisabled: true } })
+      const data = await apiGet('/agents', { params: { includeDisabled: true } })
       if (current !== seq) return
       agents.value = (Array.isArray(data) ? data : [])
         .map((row: Record<string, unknown>): RelatedAgent => ({

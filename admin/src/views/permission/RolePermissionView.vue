@@ -192,10 +192,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch, onActivated, onMounted, onUnmounted } from 'vue'
+import { api, apiGet } from '../../api'
 import { onBeforeRouteLeave } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import RoleMemberDialog from './RoleMemberDialog.vue'
@@ -478,7 +478,7 @@ async function loadSkillGrants(roleId: number) {
   const seq = ++skillLoadSeq
   loadingSkills.value = true
   try {
-    const { data } = await api.get(`/roles/${roleId}/skills`)
+    const data = await apiGet(`/roles/${roleId}/skills`)
     if (seq !== skillLoadSeq || currentRole.value?.id !== roleId || dirtySkills.value) return
     skillGrants.value = (Array.isArray(data) ? data : []).map((row: SkillGrant) => ({
       skillName: row.skillName,

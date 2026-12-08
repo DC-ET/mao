@@ -222,11 +222,11 @@
 
 <script setup lang="ts">
 import { computed, ref, onActivated, onMounted, watch } from 'vue'
+import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import type { AgentFeaturedTool } from '@mao/contracts'
-import { api } from '../../api'
 import { resolveAgentAvatarUrl } from '../../utils/agent-avatar'
 import { formatDateTimeColumn } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -281,7 +281,7 @@ async function fetchAgents() {
   const seq = ++fetchAgentsSeq
   loading.value = true
   try {
-    const { data } = await api.get('/agents', {
+    const data = await apiGet('/agents', {
       params: {
         keyword: searchQuery.value,
         includeDisabled: true,
@@ -301,7 +301,7 @@ let fetchVisibilitySeq = 0
 async function fetchVisibilityAgents() {
   const seq = ++fetchVisibilitySeq
   try {
-    const { data } = await api.get('/agents', { params: { includeDisabled: true } })
+    const data = await apiGet('/agents', { params: { includeDisabled: true } })
     if (seq !== fetchVisibilitySeq) return
     visibilityAgents.value = data || []
   } catch { /* 拦截器已提示失败；保留上一次可见性判断 */ }
@@ -442,7 +442,7 @@ function handleCreate() {
 }
 
 async function loadAgentDetail(id: number) {
-  const { data } = await api.get(`/agents/${id}`)
+  const data = await apiGet(`/agents/${id}`)
   return data
 }
 

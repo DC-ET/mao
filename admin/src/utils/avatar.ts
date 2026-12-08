@@ -1,5 +1,5 @@
-import { api } from '../api'
 
+import { api } from '../api'
 /** 上传路径始终相对于 API 服务，而不是管理后台页面。 */
 export function resolveAvatarUrl(url?: string | null): string | undefined {
   if (!url) return undefined
