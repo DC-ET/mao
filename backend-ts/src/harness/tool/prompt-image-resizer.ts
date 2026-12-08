@@ -257,6 +257,7 @@ export const PromptImageResizer = {
    * 非 data URI、解码失败或压缩后未变小 → 原样返回，保证不影响消息入库。
    */
   async compressDataUriForStore(uri: string): Promise<string> {
+    // typeof 保留：IM 入站 payload 走 JS 层调用，undefined 需按「原样返回」处理（bugcheck spec 钉住）
     if (typeof uri !== 'string' || !uri.startsWith('data:image/')) return uri;
     const comma = uri.indexOf(',');
     if (comma < 0) return uri;

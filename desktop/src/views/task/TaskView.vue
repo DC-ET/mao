@@ -1537,7 +1537,8 @@ async function loadSession(sid: string) {
   try {
     const res = await api.get(`/sessions/${sid}/subagents`)
     if (gen !== loadGeneration) return
-    const subagentsData = res?.data
+    // 拦截器 resolve 的就是 envelope 对象，res 不会为空（OD-19/21 去双保险）
+    const subagentsData = res.data
     const items = Array.isArray(subagentsData)
       ? subagentsData.map((sa: {
           id: number

@@ -430,7 +430,7 @@ export class PermissionService {
  * 与 feedback 的 normalizeBatchIds 同口径——重复 id 会让「已绑定」判断与实际写入数对不上。
  */
 function normalizeBatchUserIds(ids: number[]): number[] {
-  if (!Array.isArray(ids) || ids.length === 0) {
+  if (ids.length === 0) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '用户 ID 列表不能为空');
   }
   const unique: number[] = [];

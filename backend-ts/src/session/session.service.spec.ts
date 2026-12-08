@@ -290,14 +290,16 @@ describe('SessionService archive', () => {
     expect(created.updatedAt).toContain('T');
   });
 
-  // 技术方案 2026-11-05 D5/D14：LOCAL 创建即绑定执行端设备；CLOUD 忽略；空白归 null（不可改绑的前提）。
-  it('createSession 仅 LOCAL 落目标设备两列（CLOUD 忽略、空白归 null）', async () => {
+  // 技术方案 2026-11-05 D5/D14：LOCAL 创建即绑定执行端设备；CLOUD 忽略（不可改绑的前提）。
+  // 归一化（trim / 空白归 null / 白名单）由 route 的 normalizeTargetDeviceId/Name 承担（OD-3）；
+  // service 原样落库 route 已归一化的值，内部渠道均不传设备字段（undefined → null）。
+  it('createSession 仅 LOCAL 落目标设备两列（CLOUD 忽略、未传归 null）', async () => {
     const { service, sessionRepo, agentLookup } = makeService();
     const lookup = agentLookup as unknown as { findById: (id: number) => Promise<{ id: number; enabled: number }> };
     lookup.findById = vi.fn(async () => ({ id: 5, enabled: 1 }));
 
     const local = await service.createSession(
-      7, 5, 't', 'LOCAL', '/tmp/ws', null, null, 'darwin', null, null, null, null, null, null, null, 'desktop', ' dev-a ', ' Mac A ',
+      7, 5, 't', 'LOCAL', '/tmp/ws', null, null, 'darwin', null, null, null, null, null, null, null, 'desktop', 'dev-a', 'Mac A',
     );
     expect(local.targetDeviceId).toBe('dev-a');
     expect(local.targetDeviceName).toBe('Mac A');
@@ -315,9 +317,9 @@ describe('SessionService archive', () => {
       targetDeviceId: null, targetDeviceName: null,
     }));
 
-    // 空白：视为未提供
+    // 未传：归 null
     const blank = await service.createSession(
-      7, 5, 't', 'LOCAL', '/tmp/ws', null, null, null, null, null, null, null, null, null, null, 'desktop', '   ', '   ',
+      7, 5, 't', 'LOCAL', '/tmp/ws', null, null, null, null, null, null, null, null, null, null, 'desktop', undefined, undefined,
     );
     expect(blank.targetDeviceId).toBeNull();
     expect(blank.targetDeviceName).toBeNull();

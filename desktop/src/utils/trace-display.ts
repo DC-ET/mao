@@ -252,11 +252,7 @@ function toolNode(tool: TraceTool, segmentKind: string, ordinal: number): TimeBa
 
 /** 条带 tooltip 用的工具名：优先中文展示名，退回原名（与面板工具行一致）。 */
 function toolDisplayNameForBand(name: string): string {
-  try {
-    return getToolDisplayName(name) || name;
-  } catch {
-    return name;
-  }
+  return getToolDisplayName(name) || name;
 }
 
 /** 全部节点估算起止的 min/max；全 null 返回 null（组件整体不渲染，不画空条）。 */

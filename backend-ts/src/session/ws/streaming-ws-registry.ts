@@ -465,10 +465,6 @@ export class StreamingWsRegistry {
 
   sendWithResult(userId: number, event: WsEvent): Promise<WsDeliveryResult> {
     return new Promise((resolve) => {
-      if (userId == null || event == null) {
-        resolve({ targetCount: 0, successCount: 0, failureCount: 0 });
-        return;
-      }
       // 已跟踪（等待 resultFuture）的事件一律走关键队列：等待方必须拿到确定结果，
       // 不能因普通队列满而被静默丢弃成「假成功」。
       this.enqueueItem({ userId, event, rawJson: null, target: 'ALL', resultFuture: { resolve } });
@@ -501,7 +497,6 @@ export class StreamingWsRegistry {
    */
   sendToDeviceFamily(userId: number, deviceId: string, event: WsEvent): WsDeliveryResult {
     const result: WsDeliveryResult = { targetCount: 0, successCount: 0, failureCount: 0 };
-    if (userId == null || !deviceId || event == null) return result;
     let json: string;
     try {
       json = JSON.stringify(event);
@@ -532,7 +527,6 @@ export class StreamingWsRegistry {
    */
   sendToDevice(userId: number, deviceId: string, event: WsEvent): WsDeliveryResult {
     const result: WsDeliveryResult = { targetCount: 0, successCount: 0, failureCount: 0 };
-    if (userId == null || !deviceId) return result;
     const socket = this.deviceExecutors.get(userId)?.get(deviceId);
     if (!socket) return result;
     let json: string;
@@ -579,7 +573,6 @@ export class StreamingWsRegistry {
    * 把一次正常的发送打断（2026-11-25 send_file 1GB R2）。
    */
   sendToLocalSocket(userId: number, socketId: string, event: WsEvent): boolean {
-    if (userId == null || socketId === '') return false;
     const socket = [...(this.userSessions.get(userId) ?? [])].find((candidate) => candidate.id === socketId);
     if (socket == null || socket.readyState !== WS_OPEN || !this.isConnectionAuthorized(socket)) return false;
     try {
@@ -836,7 +829,6 @@ export class StreamingWsRegistry {
   }
 
   sendRaw(userId: number, json: string): void {
-    if (userId == null || json == null) return;
     // 只入队、不立即冲刷：raw 帧沿用增量帧语义，由后续 send / 定时 drain 驱动投递，
     // 到期检查发生在 deliver 入口（与改造前一致）。
     if (this.outboundQueue.length < this.capacity) {

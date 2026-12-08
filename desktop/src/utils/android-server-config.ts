@@ -20,9 +20,6 @@ interface ServerConfigPlugin {
  */
 export function getAndroidServerConfigPlugin(): ServerConfigPlugin | null {
   if (!isAndroidCapacitor()) return null
-  try {
-    return (window as any).Capacitor?.Plugins?.ServerConfig ?? null
-  } catch {
-    return null
-  }
+  // 可选链已覆盖 Capacitor / Plugins / ServerConfig 缺失，无需 try/catch
+  return (window as any).Capacitor?.Plugins?.ServerConfig ?? null
 }

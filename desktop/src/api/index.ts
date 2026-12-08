@@ -139,15 +139,12 @@ api.interceptors.response.use(
         // skipErrorToast 对 403 同样生效：调用方按状态码自行分支（如回放 LOCAL 行归属探测），不该再弹条
         if (!originalRequest.skipErrorToast) {
           ElMessage.error(data?.message || '无权限执行该操作')
-          if (error && typeof error === 'object') {
-            toApiError(error).toastShown = true
-          }
+          // 能走到这里 error.response 已解引用，error 必为对象，守卫冗余（OD-19）
+          toApiError(error).toastShown = true
         }
       } else if (status !== 401 && !originalRequest.skipErrorToast) {
         ElMessage.error(data?.message || '请求失败')
-        if (error && typeof error === 'object') {
-          toApiError(error).toastShown = true
-        }
+        toApiError(error).toastShown = true
       }
     } else if (!originalRequest.skipErrorToast) {
       ElMessage.error('网络错误')

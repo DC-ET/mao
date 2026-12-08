@@ -432,19 +432,19 @@ describe('session and admin routes', () => {
     await fastify.close();
   });
 
-  it('GET /trace/records/call/:llmCallId 只接受正整数，其余走空态 VO', async () => {
+  it('GET /trace/records/call/:llmCallId 原样透传，非法值由 service 判定落空态 VO（OD-3）', async () => {
     const { fastify, runTraceRecordService } = await app();
     const ok = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/trace/records/call/42' });
     expect(ok.statusCode).toBe(200);
     expect(JSON.parse(ok.body).code).toBe(0);
     expect(runTraceRecordService.buildCallRecord).toHaveBeenCalledWith(1, 42);
 
-    for (const bad of ['0', '-5', 'abc', '1.5']) {
+    for (const [raw, parsed] of [['0', 0], ['-5', -5], ['abc', Number.NaN], ['1.5', 1.5]] as const) {
       vi.mocked(runTraceRecordService.buildCallRecord).mockClear();
-      const res = await fastify.inject({ method: 'GET', url: `/v1/sessions/1/trace/records/call/${bad}` });
+      const res = await fastify.inject({ method: 'GET', url: `/v1/sessions/1/trace/records/call/${raw}` });
       expect(res.statusCode).toBe(200);
       expect(JSON.parse(res.body).code).toBe(0);
-      expect(runTraceRecordService.buildCallRecord).toHaveBeenCalledWith(1, 0);
+      expect(runTraceRecordService.buildCallRecord).toHaveBeenCalledWith(1, parsed);
     }
 
     await fastify.close();
@@ -868,7 +868,8 @@ describe('session and admin routes', () => {
       method: 'POST', url: '/v1/sessions', payload: { title: 't', agentId: '9' },
     })).body);
     expect(created.data.agentName).toBe('Coder');
-    expect(vi.mocked(sessionService.createSession).mock.calls[0][1]).toBe(9);
+    // OD-3：route 原样透传 body.agentId，parseEntityId 收口到 service.createSession
+    expect(vi.mocked(sessionService.createSession).mock.calls[0][1]).toBe('9');
     const detail = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/1' })).body);
     expect(detail.data.agentName).toBe('Coder');
     await fastify.close();
@@ -1132,7 +1133,7 @@ describe('session and admin routes', () => {
 
   // 消息详情端点（技术方案 2026-10-25-run-trace-content-and-prompt §5.4）：
   // 主键直查，非法参数走空态 VO（200）；归属复用 requireSessionOwner。
-  it('GET /trace/records/message/:messageId 透传正整数 messageId；非正整数走空态（service 收到 0）', async () => {
+  it('GET /trace/records/message/:messageId 原样透传，非法值由 service 判定落空态 VO（OD-3）', async () => {
     const { fastify, runTraceRecordService } = await app();
     const ok = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/trace/records/message/55' });
     expect(ok.statusCode).toBe(200);
@@ -1140,12 +1141,12 @@ describe('session and admin routes', () => {
     expect(JSON.parse(ok.body).data.messageId).toBe(55);
     expect(runTraceRecordService.buildMessageRecord).toHaveBeenCalledWith(1, 55);
 
-    for (const bad of ['0', '-5', 'abc', '1.5']) {
+    for (const [raw, parsed] of [['0', 0], ['-5', -5], ['abc', Number.NaN], ['1.5', 1.5]] as const) {
       vi.mocked(runTraceRecordService.buildMessageRecord).mockClear();
-      const res = await fastify.inject({ method: 'GET', url: `/v1/sessions/1/trace/records/message/${bad}` });
+      const res = await fastify.inject({ method: 'GET', url: `/v1/sessions/1/trace/records/message/${raw}` });
       expect(res.statusCode).toBe(200);
       expect(JSON.parse(res.body).code).toBe(0);
-      expect(runTraceRecordService.buildMessageRecord).toHaveBeenCalledWith(1, 0);
+      expect(runTraceRecordService.buildMessageRecord).toHaveBeenCalledWith(1, parsed);
     }
 
     await fastify.close();

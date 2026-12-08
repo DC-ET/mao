@@ -359,8 +359,7 @@ function readHead(filePath: string, size: number): string {
  * INDEX.md 允许读（admin 预览）但写入/删除入口另行拒绝。
  */
 export function isValidExperienceFileName(fileName: string): boolean {
-  return typeof fileName === 'string'
-    && fileName.length > 0
+  return fileName.length > 0
     && fileName.length <= MAX_FILE_NAME_LENGTH
     && !fileName.includes('/')
     && !fileName.includes('\\')

@@ -317,7 +317,7 @@ export function buildContentPreview(
  * CAS 的 affectedRows 与「传入数量」对不上，把正常请求误判成并发冲突。
  */
 function normalizeBatchIds(ids: number[]): number[] {
-  if (!Array.isArray(ids) || ids.length === 0) {
+  if (ids.length === 0) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '反馈 ID 列表不能为空');
   }
   const unique: number[] = [];

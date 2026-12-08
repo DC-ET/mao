@@ -537,7 +537,7 @@ function realJoined(abs: string, keepSymlinkLeaf: boolean): string {
 }
 
 function assertBaseName(name: string): void {
-  if (typeof name !== 'string' || name.length === 0 || name !== name.trim()) {
+  if (name.length === 0 || name !== name.trim()) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '名称不合法');
   }
   if (name === '.' || name === '..' || name.includes('/') || name.includes('\0')) {
@@ -552,7 +552,7 @@ function existsMessage(op: 'mkdir' | 'rename' | 'move'): string {
 }
 
 export function joinRelative(dir: string, relativePath: string): string {
-  if (typeof relativePath !== 'string' || relativePath.includes('\0')) {
+  if (relativePath.includes('\0')) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '非法相对路径');
   }
   if (relativePath.startsWith('/') || relativePath.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(relativePath)) {

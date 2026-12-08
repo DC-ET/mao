@@ -67,7 +67,7 @@ function fail(message: string): never {
 /** 仅允许发布产物形态的纯文件名，彻底挡住路径穿越与隐藏文件。 */
 export function assertSafeFileName(name: string): string {
   if (
-    typeof name !== 'string' || name.length === 0 || name.length > 200
+    name.length === 0 || name.length > 200
     || name !== basename(name) || name.includes('..') || /[\\/]/.test(name)
     || name.startsWith('.') || /[\x00-\x1f\x7f]/.test(name)
   ) {
@@ -153,7 +153,7 @@ export class ReleaseService {
   }
 
   private stageDir(token: string): string {
-    if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) fail('非法暂存令牌');
+    if (!TOKEN_PATTERN.test(token)) fail('非法暂存令牌');
     const dir = join(this.stagingRoot, token);
     if (!existsSync(dir)) fail('暂存会话不存在或已过期，请重新上传');
     return dir;

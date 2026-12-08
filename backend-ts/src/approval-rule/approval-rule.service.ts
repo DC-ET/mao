@@ -219,7 +219,7 @@ export class ApprovalRuleService implements ApprovalRuleFacade {
     if (!isApprovalRuleType(ruleType)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, 'ruleType 必须是 SHELL_PREFIX / SHELL_EXACT / MCP_TOOL');
     }
-    if (typeof rawValue !== 'string' || rawValue.trim() === '') {
+    if (rawValue.trim() === '') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, 'ruleValue 不能为空');
     }
     let ruleValue: string;

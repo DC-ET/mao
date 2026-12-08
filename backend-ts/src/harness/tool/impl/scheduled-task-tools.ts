@@ -100,11 +100,10 @@ export class CreateScheduledTaskTool extends BaseTool {
       let agentId: number | null = null;
       let resolvedUserId = userId;
       if (sessionId != null) {
+        // getSession 契约：不存在即抛 SESSION_NOT_FOUND，返回即非空（OD-1）
         const current = await this.sessionService.getSession(sessionId);
-        if (current) {
-          agentId = current.agentId ?? null;
-          if (resolvedUserId == null) resolvedUserId = current.userId ?? null;
-        }
+        agentId = current.agentId ?? null;
+        if (resolvedUserId == null) resolvedUserId = current.userId ?? null;
       }
       if (agentId == null) return errorJson('无法获取当前 Agent 信息，请确保在有效会话中创建定时任务');
       if (resolvedUserId == null) return errorJson('无法获取当前用户信息');

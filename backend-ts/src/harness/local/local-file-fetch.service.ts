@@ -199,7 +199,7 @@ export class LocalFileFetchService {
 
 /** 服务端前置校验（方案 D5）：相对路径、`/` 分隔（拒反斜杠 / 绝对 / `..` / 盘符）、图片扩展名白名单。 */
 export function validateRelativeImagePath(relativePath: string): string | null {
-  if (typeof relativePath !== 'string' || relativePath.trim().length === 0) return '缺少图片路径';
+  if (relativePath.trim().length === 0) return '缺少图片路径';
   if (relativePath.length > 512) return '图片路径过长';
   if (relativePath.includes('\\')) return '图片路径不合法';
   if (relativePath.startsWith('/') || /^[a-zA-Z]:/.test(relativePath)) return '图片路径不合法';

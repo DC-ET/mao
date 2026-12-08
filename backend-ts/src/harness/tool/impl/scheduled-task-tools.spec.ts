@@ -36,10 +36,16 @@ describe('ScheduledTaskTools', () => {
     const updated = new UpdateScheduledTaskTool(scheduled as never);
     await updated.execute(JSON.stringify({ task_id: 3, once: false }), 11, 7, null);
     expect(scheduled.updateTask).toHaveBeenCalledWith(3, 7, null, null, null, null, false);
-    sessions.getSession.mockResolvedValueOnce(null);
+    // 会话缺失在生产表现为 getSession 抛 SESSION_NOT_FOUND（OD-1 契约：不存在即抛，绝不返回 null），
+    // 经工具的 try/catch 转 errorJson(message)——按生产契约桩 rejecting（原 null 桩断言的是死分支）。
+    sessions.getSession.mockRejectedValueOnce(new Error('会话不存在'));
     expect(JSON.parse(await create.execute(JSON.stringify({
       name: 'n', prompt: 'p', cron_expression: '0 0 9 * * *',
-    }), 11, 7, null)).error).toContain('Agent');
+    }), 11, 7, null)).error).toContain('会话不存在');
+    // 无会话上下文（sessionId 为空）→ 无法定位 Agent
+    expect(JSON.parse(await create.execute(JSON.stringify({
+      name: 'n', prompt: 'p', cron_expression: '0 0 9 * * *',
+    }), null, 7, null)).error).toContain('Agent');
 
     const list = new ListScheduledTasksTool(scheduled as never);
     expect(list.getName()).toBe('list_scheduled_tasks');

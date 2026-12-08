@@ -225,7 +225,7 @@ async function listWorkspaceFiles(
 
 async function runOp(request: FileOpRequest): Promise<unknown> {
   const { op, params, workspace } = request;
-  if (!workspace || typeof workspace !== 'string') {
+  if (!workspace) {
     throw new Error('缺少工作区路径');
   }
   switch (op) {

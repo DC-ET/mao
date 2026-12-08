@@ -9,9 +9,9 @@ type ListenerAction = (l: AgentEventListener) => void;
 export class CompositeAgentEventListener implements AgentEventListener {
   private readonly listeners: AgentEventListener[];
 
-  constructor(listeners: AgentEventListener[] | AgentEventListener[]) {
-    const list = Array.isArray(listeners) ? listeners : [listeners];
-    this.listeners = list.filter((l): l is AgentEventListener => l != null);
+  /** 只收数组（源码笔误并集已修正，OD-21）；单个 listener 用 of() 包一层。 */
+  constructor(listeners: AgentEventListener[]) {
+    this.listeners = listeners;
   }
 
   static of(...listeners: Array<AgentEventListener | null | undefined>): CompositeAgentEventListener {

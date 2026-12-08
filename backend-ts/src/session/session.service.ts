@@ -179,12 +179,9 @@ export class SessionService {
     const resolvedExecutionMode = executionMode != null ? executionMode : 'CLOUD';
     // LOCAL 创建即绑定执行端设备（技术方案 2026-11-05 D5/D14）：仅 LOCAL 落库，CLOUD 忽略；
     // 创建后没有任何改写这两个字段的路径（惰性认领只补 NULL 行），即「不可改绑」。
-    const resolvedTargetDeviceId = resolvedExecutionMode === 'LOCAL' && targetDeviceId != null && targetDeviceId.trim() !== ''
-      ? targetDeviceId.trim()
-      : null;
-    const resolvedTargetDeviceName = resolvedExecutionMode === 'LOCAL' && targetDeviceName != null && targetDeviceName.trim() !== ''
-      ? targetDeviceName.trim()
-      : null;
+    // 白名单/trim/长度校验由 route 的 normalizeTargetDeviceId/Name 完成；内部渠道均不传（undefined）。
+    const resolvedTargetDeviceId = resolvedExecutionMode === 'LOCAL' ? targetDeviceId ?? null : null;
+    const resolvedTargetDeviceName = resolvedExecutionMode === 'LOCAL' ? targetDeviceName ?? null : null;
     const session: Session = {
       userId,
       agentId: resolvedAgentId,
@@ -1917,7 +1914,7 @@ export class SessionService {
     await this.assertAgentSwitchable(agentId);
     await this.sessionRepo.updateFields(sessionId, { agentId });
     // 切换即预热（fire-and-forget，不阻断 PATCH；异常由监听器内部消化）
-    if (this.onAgentSwitched != null && session?.userId != null) {
+    if (this.onAgentSwitched != null && session.userId != null) {
       try {
         this.onAgentSwitched(sessionId, session.userId, agentId);
       } catch (e) {

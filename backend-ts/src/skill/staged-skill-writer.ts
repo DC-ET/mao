@@ -20,7 +20,7 @@ export function writeSkillStaged(
   skillName: string,
   files: Record<string, string>,
 ): StagedSkillWriteResult {
-  if (typeof skillName !== 'string' || skillName.length === 0
+  if (skillName.length === 0
     || skillName.startsWith('.') || skillName.includes('/') || skillName.includes('\\')
     || skillName.includes('..') || skillName.includes('\0')) {
     return { ok: false, error: `Invalid skill name: ${skillName}` };

@@ -69,7 +69,7 @@ export function truncateApprovalArguments(
   raw: string,
   limit = APPROVAL_ARGUMENTS_BROADCAST_LIMIT,
 ): { text: string; truncated: boolean } {
-  if (typeof raw !== 'string' || raw.length === 0) return { text: '', truncated: false };
+  if (raw.length === 0) return { text: '', truncated: false };
   if (Buffer.byteLength(raw, 'utf8') <= limit) return { text: raw, truncated: false };
   let bytes = 0;
   let out = '';

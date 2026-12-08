@@ -386,7 +386,7 @@ export class SystemSettingService {
     if (!setting) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '系统配置不存在');
     }
-    if (setting.editable == null || setting.editable !== 1) {
+    if (setting.editable !== 1) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '该配置仅展示，不支持在后台修改');
     }
     const next = await this.resolveNextValue(setting, value);
@@ -415,7 +415,7 @@ export class SystemSettingService {
       if (!setting) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, `系统配置不存在: ${item.key}`);
       }
-      if (setting.editable == null || setting.editable !== 1) {
+      if (setting.editable !== 1) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, `该配置仅展示，不支持在后台修改: ${item.key}`);
       }
       rows.push({ setting, next: await this.resolveNextValue(setting, item.value) });

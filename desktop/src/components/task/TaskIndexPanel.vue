@@ -1875,17 +1875,13 @@ watch(sidebarRevealKey, () => {
 
 async function refreshSessions() {
   resetFocusUnreadPins()
-  try {
-    // 三个刷新相互独立：任一失败不应中断其余刷新，也不应让调用方出现 unhandledrejection
-    const results = await Promise.allSettled([
-      sessionStore.fetchSessions(),
-      sessionStore.focusLoaded ? sessionStore.fetchFocusSessions(true) : Promise.resolve(),
-      sessionStore.archivedLoaded ? sessionStore.fetchArchivedSessions(true) : Promise.resolve(),
-    ])
-    if (results.some((r) => r.status === 'rejected')) {
-      ElMessage.error('刷新任务列表失败，请稍后重试')
-    }
-  } catch {
+  // 三个刷新相互独立：任一失败不应中断其余刷新；allSettled 永不 reject，无需 try/catch
+  const results = await Promise.allSettled([
+    sessionStore.fetchSessions(),
+    sessionStore.focusLoaded ? sessionStore.fetchFocusSessions(true) : Promise.resolve(),
+    sessionStore.archivedLoaded ? sessionStore.fetchArchivedSessions(true) : Promise.resolve(),
+  ])
+  if (results.some((r) => r.status === 'rejected')) {
     ElMessage.error('刷新任务列表失败，请稍后重试')
   }
 }

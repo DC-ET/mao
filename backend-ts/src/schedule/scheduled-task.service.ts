@@ -282,7 +282,8 @@ export function clampPreviewCount(count: number): number {
  * 保证「预览看到的触发时间」就是「实际执行时间」。非法表达式不抛异常。
  */
 export function buildCronPreview(cronExpression: string, count: number = PREVIEW_DEFAULT_COUNT): CronPreview {
-  const normalized = normalizeSpringCron(cronExpression ?? '');
+  // expression 的 string 类型由 route 校验（非 string 抛 PARAM_INVALID），这里无需兜底。
+  const normalized = normalizeSpringCron(cronExpression);
   if (normalized.length === 0) {
     return { valid: false, oneShot: false, nextFireTimes: [], message: 'cron 表达式不能为空' };
   }

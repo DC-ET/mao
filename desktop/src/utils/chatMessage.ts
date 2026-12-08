@@ -407,7 +407,7 @@ export function mapMessagesWithFileChanges(raw: Array<Record<string, unknown>>) 
   const allChanges: FileChange[] = []
   for (const msg of messages) {
     const rawMsg = rawById.get(msg.id)
-    if (rawMsg?.fileChanges && Array.isArray(rawMsg.fileChanges)) {
+    if (Array.isArray(rawMsg?.fileChanges)) {
       const changes = (rawMsg.fileChanges as Array<Record<string, unknown>>).map(fc => ({
         path: String(fc.path),
         type: fc.type as FileChange['type'],
@@ -523,7 +523,7 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
     }
 
     // Also pick up images from the API response if present
-    if (m.images && Array.isArray(m.images)) {
+    if (Array.isArray(m.images)) {
       images = m.images as string[]
     }
 

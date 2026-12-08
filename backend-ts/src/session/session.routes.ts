@@ -291,10 +291,11 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const targetDeviceId = normalizeTargetDeviceId(body.targetDeviceId);
     const targetDeviceName = normalizeTargetDeviceName(body.targetDeviceName);
     await assertOwnedSessionWorkspace(deps.pathSandbox, userId, body.executionMode, body.workspace, deps.existsSessionUnderWorkspace);
+    // agentId/modelId 由 service.createSession 统一 parseEntityId（内部渠道传原始值也走同一入口），route 不预解析。
     const session = await sessionService.createSession(
-      userId, parseEntityId(body.agentId), body.title, body.executionMode, body.workspace,
+      userId, body.agentId, body.title, body.executionMode, body.workspace,
       body.permissionLevel, body.isGit, body.platform, body.shell, body.osVersion,
-      parseEntityId(body.modelId), body.cloudProjectKey, body.workspaceMode, body.gitCloneUrl, body.gitBranch,
+      body.modelId, body.cloudProjectKey, body.workspaceMode, body.gitCloneUrl, body.gitBranch,
       body.source as SessionSource | null, targetDeviceId, targetDeviceName,
       // 客户端选择模型的可选性校验只在这里开启；内部通道（飞书/钉钉等）共用 createSession 但不受限。
       { enforceClientModel: true },
@@ -886,9 +887,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const id = pathId(request);
     await requireSessionOwner(userId, id);
     const llmCallId = Number(pathParam(request, 'llmCallId'));
-    // 非正整数（含 NaN / 小数 / 越界）走空态 VO；钳制与 service 侧校验同口径
-    const safe = Number.isSafeInteger(llmCallId) && llmCallId > 0 ? llmCallId : 0;
-    return sendOk(reply, await deps.runTraceRecordService.buildCallRecord(id, safe));
+    // NaN / 小数 / 非正整数由 service 判定并落空态 VO，route 不预钳制（OD-3）。
+    return sendOk(reply, await deps.runTraceRecordService.buildCallRecord(id, llmCallId));
   });
 
   // run 轨迹单条消息详情（技术方案 2026-10-25-run-trace-content-and-prompt §5.4）：
@@ -898,8 +898,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const id = pathId(request);
     await requireSessionOwner(userId, id);
     const messageId = Number(pathParam(request, 'messageId'));
-    const safe = Number.isSafeInteger(messageId) && messageId > 0 ? messageId : 0;
-    return sendOk(reply, await deps.runTraceRecordService.buildMessageRecord(id, safe));
+    return sendOk(reply, await deps.runTraceRecordService.buildMessageRecord(id, messageId));
   });
 
   app.get('/v1/sessions/:id/todos', async (request, reply) => {

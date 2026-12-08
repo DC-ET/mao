@@ -253,11 +253,8 @@ export class HarnessService {
     }
     let toolCallsJson: string | null = null;
     if (toolCalls && toolCalls.length > 0) {
-      try {
-        toolCallsJson = JSON.stringify(toolCalls);
-      } catch (e) {
-        harnessLog('warn', `Failed to serialize tool calls for session ${targetSessionId}`, e);
-      }
+      // 自产普通对象（LLM JSON.parse 产物，无环），stringify 不会抛
+      toolCallsJson = JSON.stringify(toolCalls);
     }
     const tokenCount = resolvedUsage?.totalTokens ?? 0;
     const modelId = context.modelConfig?.id ?? null;
@@ -485,11 +482,11 @@ export class HarnessService {
     // sessionType 即判据；微信会话 source 在建会话时写入（weixin/session.service.ts），
     // 勿与消息事件里的 source 字段混为一谈。
     const progressNoteExcluded = session.sessionType === 'SUBAGENT' || session.source === 'weixin';
+    // 端口自身已 fail-open，这里只兜「端口实现抛异常」的极端情况：按关闭处理，不阻断会话启动
+    // （播报是展示增益，不是必需品；回归 spec progressNoteConfigSurvivesPortFailure 明确钉住该容忍）。
     const progressNoteConfig = progressNoteExcluded
       ? null
       : (await this.progressNoteSettings?.loadProgressNoteConfig().catch((e) => {
-          // 端口自身已 fail-open，这里只兜「端口实现抛异常」的极端情况：按关闭处理，
-          // 不阻断会话启动（播报是展示增益，不是必需品）。
           harnessLog('warn', `[progress-note] config load threw for session ${sessionId}: ${(e as Error).message}`);
           return null;
         })) ?? null;

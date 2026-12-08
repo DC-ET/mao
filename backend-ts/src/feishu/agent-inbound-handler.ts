@@ -96,9 +96,9 @@ export function isNewSessionCommand(text: string | null | undefined): boolean {
 
 /** 剥掉正文里的 @ 展示名（飞书 text 内 @ 以 `@名称` 原文出现）；名单为空原样返回。 */
 export function stripFeishuMentionNames(text: string, names: string[] | null | undefined): string {
-  let result = text ?? '';
+  let result = text;
   for (const name of names ?? []) {
-    if (name == null || name === '') continue;
+    if (name === '') continue;
     result = result.replaceAll(`@${name}`, '');
   }
   return result.trim();
@@ -378,12 +378,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       if (await this.isBusyOrRecovering(sessionId)) return;
       if (this.options.isSessionExecuting?.(sessionId) === true) return;
       this.busy.add(sessionId);
-      let progress: FeishuCardProgress | null = null;
-      try {
-        progress = await createProgress().catch(() => null);
-      } catch {
-        progress = null;
-      }
+      const progress = await createProgress().catch(() => null);
       if (progress == null) {
         this.busy.delete(sessionId);
         this.interrupted.delete(sessionId);

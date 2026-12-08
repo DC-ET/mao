@@ -418,9 +418,6 @@ function normalizeBodyTemplate(bodyTemplate: unknown): string | null {
 }
 
 function normalizeParamsInput(params: HttpToolParamInput[]): HttpToolParam[] {
-  if (!Array.isArray(params)) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, '参数定义必须是数组');
-  }
   if (params.length > MAX_PARAMS_PER_TOOL) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, `参数最多 ${MAX_PARAMS_PER_TOOL} 个`);
   }
