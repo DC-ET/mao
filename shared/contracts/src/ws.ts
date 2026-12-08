@@ -6,6 +6,7 @@
  * 修改任何类型前先确认 desktop 与 sdk/embed 两端的序列化行为一致。
  */
 
+import type { PageToolName } from './page';
 import type { SessionShellEnv } from './shell-env';
 
 /** 客户端类型：服务端 normalizeClient 归一化后的取值 */
@@ -120,20 +121,8 @@ export interface WsAskUserQuestionsResultFrame {
 }
 
 /** 页面工具名：后端 Agent 可请求、SDK 在浏览器本地执行的受控能力。 */
-export type PageToolName =
-  | 'page_inspect'
-  | 'page_screenshot'
-  | 'page_scroll'
-  | 'page_focus'
-  | 'page_fill'
-  | 'page_select'
-  | 'page_check'
-  | 'page_uncheck'
-  | 'page_click'
-  | 'page_keyboard'
-  | 'page_wait'
-  | 'page_observe'
-  | 'page_actions';
+/** 页面工具全集：与读/写分类同源（contracts/page.ts 组合生成，OD-32 去三份手抄）。 */
+export type { PageToolName };
 
 /** 页面工具错误码：SDK 回传、后端工具原样透传给模型。 */
 export type PageToolErrorCode =
@@ -234,11 +223,13 @@ export interface WsConnectedData {
 export interface WsRunnerConnectedData {
   runner: true;
   /** 后端可收二进制帧（方案 2026-11-28 §6.1.3）：老 sidecar 为 true 才启用 meta+binary 发送。 */
+  /** @deprecated 老 sidecar 兼容面；新 sidecar 恒走二进制。计划随老 sidecar 下线移除（≥0.1.x）。 */
   binaryFrames?: true;
   /**
    * 观看槽模式（按需推流方案 §4.2）：老 sidecar 为 true 时连接后默认不持 consumer 槽，
    * 等 browser_live_suspend 驱动；缺省（旧后端回执无字段）= 恒持有观看槽（今天行为）。
    */
+  /** @deprecated 老 sidecar 兼容面；新 sidecar 不读此字段。计划随老 sidecar 下线移除（≥0.1.x）。 */
   watchGate?: true;
 }
 
@@ -370,7 +361,8 @@ export interface EmbedMessageVO {
 /** ─────────────────── 浏览器直播（browser-use 技能画中画，方案 2026-11-20 v2） ─────────────────── */
 
 /** 直播终止原因；string 兜底给旧 sidecar / 新原因前向兼容。 */
-export type BrowserLiveStopReason = 'browser_exit' | 'session_end' | 'user_stop' | 'timeout' | 'runner_exit';
+/** 'unknown' 不上线：客户端对解析不到 reason 的 stopped 帧的本地兜底态（OD-31）。 */
+export type BrowserLiveStopReason = 'browser_exit' | 'session_end' | 'user_stop' | 'timeout' | 'runner_exit' | 'unknown';
 
 export interface BrowserLiveStartedData {
   width: number;
@@ -428,7 +420,7 @@ export interface BrowserFrameMetaEventData {
 }
 
 export interface BrowserLiveStoppedData {
-  reason: BrowserLiveStopReason | string;
+  reason: BrowserLiveStopReason;
   cliSession?: string;
 }
 
@@ -512,11 +504,9 @@ export type BrowserFpsLevel = 4 | 8 | 12;
  * - 旧形态 `{ level }`：legacy 单档（旧 sidecar / 旧 preload+hub 回退通道），帧率取该档 baseIntervalMs。
  * 两形态互斥；都不合法时后端整包丢弃。自适应 QualityReporter 已随本方案删除。
  */
-export interface BrowserQualityControl {
-  level?: BrowserQualityLevel;
-  quality?: BrowserQualityLevel;
-  fps?: BrowserFpsLevel;
-}
+export type BrowserQualityControl =
+  | { quality: BrowserQualityLevel; fps: BrowserFpsLevel }
+  | { level: BrowserQualityLevel };
 
 /**
  * sidecar（runner）→ 后端：/api/ws/stream 上的独立握手帧。
@@ -538,7 +528,7 @@ export interface WsRunnerEventFrame {
 /** 后端 → runner：用户停止或会话终态。sidecar 收到后 Browser.close 并回 browser_live_stopped。 */
 export interface WsRunnerStopFrame {
   type: 'browser_live_stop';
-  data: { reason: BrowserLiveStopReason | string };
+  data: { reason: BrowserLiveStopReason };
 }
 
 /** 桌面客户端 → 后端：协作输入（后端校验属主 + 限速后原样转发 runner；方案 2026-11-27 §4）。 */

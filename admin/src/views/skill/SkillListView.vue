@@ -452,14 +452,13 @@ function roleGrantLines(skillName: string): string[] {
 
 async function loadRoleGrants() {
   try {
-    const data = await apiGet('/role-skill-grants', { skipErrorToast: true })
-    roleGrants.value = (Array.isArray(data) ? data : [])
-      .filter((row: { skillName?: string; roleName?: string }) => typeof row?.skillName === 'string' && typeof row?.roleName === 'string')
-      .map((row: { skillName: string; roleName: string; agentId?: number }) => ({
-        skillName: row.skillName,
-        roleName: row.roleName,
-        agentId: Number(row.agentId) || 0,
-      }))
+    // listAll 是 INNER JOIN 投影：roleName/skillName 由 NOT NULL 列保证（OD-22），agentId 可空
+    const data = await apiGet<Array<{ roleId: number; roleName: string; skillName: string; agentId: number | null }>>('/role-skill-grants', { skipErrorToast: true })
+    roleGrants.value = (Array.isArray(data) ? data : []).map((row) => ({
+      skillName: row.skillName,
+      roleName: row.roleName,
+      agentId: row.agentId ?? 0,
+    }))
   } catch {
     roleGrants.value = []
   }

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import type { AgentVO } from '@mao/contracts'
 import { apiGet } from '../api'
 
 /** 关联反查所需的最小 Agent 形态（GET /agents?includeDisabled=true 的行裁剪）。 */
@@ -9,12 +10,6 @@ export interface RelatedAgent {
   skillNames: string[]
   mcpServerIds: number[]
   httpToolIds: number[]
-}
-
-/** id 列表容错解析：非法 JSON / 非正整数一律剔除（与后端 parseHttpToolIds 口径一致）。 */
-function parseIdList(raw: unknown): number[] {
-  if (!Array.isArray(raw)) return []
-  return raw.filter((id): id is number => Number.isInteger(id) && (id as number) > 0)
 }
 
 /**
@@ -32,18 +27,20 @@ export function useAgentRelations() {
     const current = ++seq
     loading.value = true
     try {
-      const data = await apiGet('/agents', { params: { includeDisabled: true } })
+      // 契约收口（OD-22/32）：AgentVO 的 name/enabled 已必填，直接信任；
+      // skillNames/mcpServerIds/httpToolIds 仍可选（toVO 条件赋值），缺省回空数组。
+      const data = await apiGet<AgentVO[]>('/agents', { params: { includeDisabled: true } })
       if (current !== seq) return
       agents.value = (Array.isArray(data) ? data : [])
-        .map((row: Record<string, unknown>): RelatedAgent => ({
-          id: Number(row?.id),
-          name: typeof row?.name === 'string' ? row.name : '',
-          enabled: row?.enabled !== false,
-          skillNames: Array.isArray(row?.skillNames) ? (row.skillNames as string[]) : [],
-          mcpServerIds: parseIdList(row?.mcpServerIds),
-          httpToolIds: parseIdList(row?.httpToolIds),
+        .map((row): RelatedAgent => ({
+          id: Number(row.id),
+          name: row.name,
+          enabled: row.enabled,
+          skillNames: row.skillNames ?? [],
+          mcpServerIds: row.mcpServerIds ?? [],
+          httpToolIds: row.httpToolIds ?? [],
         }))
-        .filter((agent) => Number.isInteger(agent.id) && agent.id > 0 && agent.name !== '')
+        .filter((agent) => Number.isInteger(agent.id) && agent.id > 0)
     } catch {
       if (current === seq) agents.value = []
     } finally {

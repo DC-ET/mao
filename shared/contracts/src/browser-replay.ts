@@ -1,3 +1,5 @@
+import type { PageResult } from './pagination';
+
 // 浏览器直播回放（录制 + 回看）跨端契约（技术方案 docs/plan/2026-11/2026-11-22-browser-live-replay-technical-design.md §6）。
 // 数据源是会话 runtime 目录下的文件（.mao-browser/replay/<liveId>/），由 sidecar 采集侧录制器写入；
 // 后端 / Electron 枢纽按目录提供带归属校验的回放读取，本契约描述列表 / 时间轴 / 帧元数据。
@@ -88,11 +90,7 @@ export interface BrowserReplayListItem {
   archived?: boolean;
 }
 
-export interface BrowserReplayListResult {
-  records: BrowserReplayListItem[];
-  total: number;
-  page: number;
-  size: number;
+export interface BrowserReplayListResult extends PageResult<BrowserReplayListItem> {
   /** 候选会话/manifest 读取超过上限被截断：提示调用方缩小筛选范围。 */
   truncatedCandidates?: boolean;
 }

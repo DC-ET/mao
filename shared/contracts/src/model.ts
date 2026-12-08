@@ -1,3 +1,5 @@
+import type { PageResult } from './pagination';
+
 /**
  * 模型管理契约。
  * 注意：ModelVO 含 `apiKey` 字段，后端会原样返回（管理后台编辑模型时用于回显完整 Key）。
@@ -19,12 +21,16 @@ export type ModelAuthType = 'api_key' | 'ecp';
  */
 export type ApiProtocol = 'openai-compatible' | 'anthropic' | 'openai-responses';
 
+/** reasoning effort 合法显式值；'' = 协议默认值（high）。写入侧 DTO 用 `EffortValue | ''`（OD-30）。 */
+export type EffortValue = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface ModelVO {
   id?: number;
   name?: string;
   provider?: string | null;
+  /** 读侧保持 string：历史行可能带联合外脏值（入库原样保留），消费端按 unknown 值回落展示。 */
   apiProtocol?: string | null;
-  /** reasoning effort：none/low/medium/high/xhigh/max，空串=协议默认值（high） */
+  /** reasoning effort：none/low/medium/high/xhigh/max，空串=协议默认值（high）。读侧保持 string（历史脏值同上）。 */
   effort?: string | null;
   baseUrl?: string;
   apiKey?: string;
@@ -55,12 +61,7 @@ export interface ModelVO {
   createdAt?: string | null;
 }
 
-export interface ModelPageResult {
-  records: ModelVO[];
-  total: number;
-  page: number;
-  size: number;
-}
+export interface ModelPageResult extends PageResult<ModelVO> {}
 
 export interface ModelListFilter {
   keyword?: string | null;

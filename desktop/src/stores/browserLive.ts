@@ -377,7 +377,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       if (isElectronClient()) {
         const api = window.electronAPI?.browserLive
         if (typeof api?.qualityControl === 'function') api.qualityControl({ sessionId: sid, data: control })
-        else api?.quality?.(sid, control.level ?? 0)
+        else api?.quality?.(sid, 'level' in control ? control.level : 0)
       } else {
         qualityRequester?.(sid, control)
       }

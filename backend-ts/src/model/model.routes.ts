@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { ClientImpersonation, FeaturedModelOption } from '@mao/contracts';
+import type { ApiProtocol, ClientImpersonation, EffortValue, FeaturedModelOption } from '@mao/contracts';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { requirePermission, requireUserId, sendOk } from '../common/http-error.js';
@@ -19,8 +19,9 @@ export interface ModelRouteDeps {
 interface CreateModelRequest {
   name?: string;
   provider?: string;
-  apiProtocol?: string;
-  effort?: string;
+  // 写入侧收窄为联合（OD-30）：service 的 apiProtocol/normalizeEffort 运行时校验同口径，非法值编译期即报。
+  apiProtocol?: ApiProtocol | '';
+  effort?: EffortValue | '';
   baseUrl?: string;
   apiKey?: string;
   modelId?: string;

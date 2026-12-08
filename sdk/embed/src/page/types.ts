@@ -1,5 +1,6 @@
 /** 页面操作 SDK 的公共类型：快照、元素引用、动作与结果。 */
-import type { PageReadToolName, PageWriteToolName } from '@mao/contracts';
+import type { PageReadToolName, PageToolName, PageWriteToolName } from '@mao/contracts';
+export type { PageToolName };
 
 export type PageElementKind = 'button' | 'form-control' | 'link' | 'other';
 
@@ -107,25 +108,16 @@ export interface PageBatchResult {
   truncated?: boolean;
 }
 
-export type PageToolName =
-  | 'page_inspect'
-  | 'page_screenshot'
-  | 'page_scroll'
-  | 'page_focus'
-  | 'page_fill'
-  | 'page_select'
-  | 'page_check'
-  | 'page_uncheck'
-  | 'page_click'
-  | 'page_keyboard'
-  | 'page_wait'
-  | 'page_observe'
-  | 'page_actions';
+/** 页面工具全集：类型从 @mao/contracts 组合导入（OD-32），运行期名单用 Record 吃编译期穷尽。 */
 
-export const PAGE_TOOL_NAMES: readonly PageToolName[] = [
-  'page_inspect', 'page_screenshot', 'page_scroll', 'page_focus', 'page_fill', 'page_select',
-  'page_check', 'page_uncheck', 'page_click', 'page_keyboard', 'page_wait', 'page_observe', 'page_actions',
-];
+const PAGE_TOOL_NAME_SET: Record<PageToolName, true> = {
+  page_inspect: true, page_screenshot: true, page_scroll: true, page_focus: true,
+  page_fill: true, page_select: true, page_check: true, page_uncheck: true,
+  page_click: true, page_keyboard: true, page_wait: true, page_observe: true, page_actions: true,
+};
+
+/** 运行期全量名单：Record 键穷尽自契约联合，联合变这里立刻报错（与 PAGE_WRITE_TOOLS 同纪律）。 */
+export const PAGE_TOOL_NAMES: readonly PageToolName[] = Object.keys(PAGE_TOOL_NAME_SET) as PageToolName[];
 
 export function isPageToolName(value: string): value is PageToolName {
   return (PAGE_TOOL_NAMES as readonly string[]).includes(value);

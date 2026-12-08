@@ -32,3 +32,7 @@ export type PageWriteToolName =
   | 'page_click'
   | 'page_keyboard'
   | 'page_actions';
+
+/** 页面工具全集 = 读 ∪ 写（OD-32：三份手抄联合收敛到这一处组合）。 */
+export type PageToolName = PageReadToolName | PageWriteToolName;
+

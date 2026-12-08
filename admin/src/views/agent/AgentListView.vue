@@ -226,7 +226,7 @@ import { api, apiGet } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import type { AgentFeaturedTool } from '@mao/contracts'
+import type { AgentFeaturedTool, AgentVO } from '@mao/contracts'
 import { resolveAgentAvatarUrl } from '../../utils/agent-avatar'
 import { formatDateTimeColumn } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -388,11 +388,12 @@ function gitDomainText(domains: string[] | null | undefined): string {
   return `${domains.length} 个域`
 }
 
-function capabilitySummary(row: any): string {
-  const skills = Array.isArray(row.skillNames) ? row.skillNames.length : 0
-  const mcp = Array.isArray(row.mcpServerIds) ? row.mcpServerIds.length : 0
-  const tools = Array.isArray(row.httpToolIds) ? row.httpToolIds.length : 0
-  const featured = Array.isArray(row.featuredTools) ? row.featuredTools.length : 0
+function capabilitySummary(row: AgentVO): string {
+  // skillNames/mcpServerIds/httpToolIds 契约上可选（toVO 条件赋值），featuredTools 必填（OD-22/32）
+  const skills = row.skillNames?.length ?? 0
+  const mcp = row.mcpServerIds?.length ?? 0
+  const tools = row.httpToolIds?.length ?? 0
+  const featured = row.featuredTools.length
   const parts: string[] = []
   if (skills > 0) parts.push(`技能 ${skills}`)
   if (mcp > 0) parts.push(`MCP ${mcp}`)

@@ -11,7 +11,7 @@
 
 export type { SsoExchangeVO } from './sso';
 export type { Result } from './result';
-export type { PageQuery, PageResult } from './pagination';
+export type { PageResult } from './pagination';
 export type { NotificationChannel, TaskNotificationPreference } from './notification';
 export type {
   InboxKind,
@@ -34,7 +34,7 @@ export type { AgentReportCategory, AgentReportSeverity, AgentReportStatus } from
 export type { ContainerEntrySummary, ContainerAdminRow, ContainerRecycleStatus, ContainerRecycleResult } from './container';
 export type { ToolVO } from './tool';
 export type { UserInfoVO, LoginVO } from './user';
-export type { ModelVO, ModelPageResult, ModelListFilter, ClientImpersonation, ApiProtocol, ModelAuthType, FeaturedModelOption, FeaturedModelAvailability } from './model';
+export type { ModelVO, ModelPageResult, ModelListFilter, ClientImpersonation, ApiProtocol, EffortValue, ModelAuthType, FeaturedModelOption, FeaturedModelAvailability } from './model';
 export type { ExperienceVO, SuggestedQuestionVO, AgentVO, AgentAvatarUploadVO, AgentFeaturedTool } from './agent';
 export type { WeixinPreferenceVO, TaskPanelPreferenceState } from './preference';
 export type { OnboardingState, ReadinessVO, OnboardingCompleteInput } from './readiness';

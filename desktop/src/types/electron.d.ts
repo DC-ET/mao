@@ -1,5 +1,6 @@
 /** 浏览器直播画质档（与 @mao/contracts 同义；本声明文件保持自包含）。 */
 type BrowserQualityLevel = 0 | 1 | 2 | 3
+type BrowserFpsLevel = 4 | 8 | 12
 
 /**
  * TopNav 应用菜单动作 id（Windows/Linux 原生菜单移除后由渲染层接管）。
@@ -559,7 +560,7 @@ interface ElectronAPI {
      * 双旋钮或 {level} legacy 回退），LOCAL 直 POST / CLOUD 转请 WS，send 即忘。
      * 旧壳无此方法——renderer 据此回退 quality(level) 通道（P0-1 通道可用性范式）。
      */
-    qualityControl(payload: { sessionId: number; data: { level?: BrowserQualityLevel; quality?: BrowserQualityLevel; fps?: 4 | 8 | 12 } }): void
+    qualityControl(payload: { sessionId: number; data: { level: BrowserQualityLevel } | { quality: BrowserQualityLevel; fps: BrowserFpsLevel } }): void
     /** 协作键盘捕获（§7.1）：overlay 聚焦时屏蔽主窗菜单加速键，失焦 / 退出时恢复 */
     setCollabKeys(active: boolean): void
     /** Tab 内还原画中画 */
@@ -589,7 +590,7 @@ interface ElectronAPI {
     /** CLOUD 协作画质下行（方案 §16.1）：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_quality 帧 */
     onQualityRelay(callback: (payload: { sessionId: number; level: BrowserQualityLevel }) => void): RemoveListener
     /** CLOUD 画质/帧率控制下行（常开协作方案 2026-11-28）：主进程 → 主窗 renderer，data 为完整 control 对象 */
-    onQualityControlRelay(callback: (payload: { sessionId: number; data: { level?: BrowserQualityLevel; quality?: BrowserQualityLevel; fps?: 4 | 8 | 12 } }) => void): RemoveListener
+    onQualityControlRelay(callback: (payload: { sessionId: number; data: { level: BrowserQualityLevel } | { quality: BrowserQualityLevel; fps: BrowserFpsLevel } }) => void): RemoveListener
     /** 按需推流（方案 2026-11-28 §6.3/§6.4）：直播 Tab 观看边沿上报（主窗）；send 即忘 */
     watchSet(sessionId: number, watch: boolean): void
     /** 观看边沿下行：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_watch 帧 */

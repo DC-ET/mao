@@ -1,3 +1,5 @@
+import type { PageResult } from './pagination';
+
 /**
  * 站内收件箱契约（前后端共用，desktop 同步消费）。
  * kind 枚举封闭：表注释与 WS 关键帧之外不新增；未知 kind 一律忽略并 warn。
@@ -34,12 +36,7 @@ export interface InboxItem {
   createdAt: string;
 }
 
-export interface InboxListResult {
-  records: InboxItem[];
-  total: number;
-  page: number;
-  size: number;
-}
+export interface InboxListResult extends PageResult<InboxItem> {}
 
 export interface InboxPreference {
   taskCompletedEnabled: boolean;

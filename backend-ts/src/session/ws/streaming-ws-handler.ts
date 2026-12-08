@@ -1170,7 +1170,7 @@ export class StreamingWsHandler {
     if (!this.browserQualityRateLimiter.allow(String(sessionId))) return;
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) return;
-    if (typeof control.fps === 'number') {
+    if ('fps' in control) {
       const rate = control.fps + 4;
       this.browserFrameRateLimiters.set(sessionId, new WsRateLimiter(rate, control.fps * 2 + 4));
     } else {
