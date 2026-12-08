@@ -597,6 +597,84 @@ describe('手势窗口与尺寸驱动', () => {
   })
 })
 
+describe('到底后「回到最新」按钮必须消失', () => {
+  /** 后面还有未加载轮次的容器：canLoadNewer 恒为 true */
+  function setupWithNewer(height: number, viewport: number) {
+    let top = 0
+    const el = {
+      get scrollHeight() { return height },
+      set scrollHeight(value: number) { height = value },
+      get clientHeight() { return viewport },
+      get scrollTop() { return top },
+      set scrollTop(value: number) { top = Math.max(0, Math.min(value, Math.max(0, height - viewport))) },
+    }
+    const loadNewer = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const scroll = useChatScroll(shallowRef(el as HTMLElement), {
+      loadOlder: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      canLoadOlder: () => false,
+      loadNewer,
+      canLoadNewer: () => true,
+    })
+    return { el, loadNewer, ...scroll }
+  }
+
+  it('触摸惯性滚动落在手势窗口外、滑到底时仍复位跟随', async () => {
+    const s = setup()
+    await settledAtBottom(s)
+
+    gestureUp(s)
+    s.el.scrollTop = 800
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 手机抬手后惯性继续滚：窗口已过（250ms），这些 scroll 只带位置不带手势
+    await vi.advanceTimersByTimeAsync(320)
+    s.el.scrollTop = 1500
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(false)
+  })
+
+  it('内容不足一屏时上滑手势不点亮按钮（没有 scroll 可用来复位）', async () => {
+    const s = setup()
+    s.el.scrollHeight = 400
+    expect(s.el.clientHeight).toBe(500)
+
+    gestureUp(s)
+    expect(s.userScrolledUp.value).toBe(false)
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(false)
+  })
+
+  it('内容收缩到不足一屏（折叠执行步骤 / 队列面板收起）时复位正在显示的按钮', async () => {
+    const ro = stubResizeObserver()
+    const s = setup()
+    try {
+      await settledAtBottom(s)
+      gestureUp(s)
+      s.el.scrollTop = 800
+      s.handleScroll()
+      expect(s.userScrolledUp.value).toBe(true)
+
+      s.el.scrollHeight = 400
+      ro.trigger()
+      expect(s.userScrolledUp.value).toBe(false)
+    } finally {
+      ro.restore()
+    }
+  })
+
+  it('后面还有未加载的轮次时，滚到当前窗口底部不算到底', async () => {
+    const s = setupWithNewer(2000, 500)
+    s.loadNewer.mockImplementation(async () => false)
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.el.scrollTop = 1500
+    s.handleScroll()
+    await Promise.resolve()
+    // 当前的「底」只是已加载窗口的底，会话真正的末尾还没到，不能复位
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+})
+
 describe('内容塌陷（折叠执行步骤）', () => {
   it('步骤整段隐藏、scrollTop 被钳制到新底部：恢复跟随，不误判上滑', async () => {
     const s = setup()

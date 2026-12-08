@@ -3,6 +3,15 @@ import { scrollElementToMessage } from '../components/search/search-highlight'
 
 /** 判定「用户上滑」时离底部的像素阈值（含一点容差，避免亚像素抖动） */
 const NEAR_BOTTOM = 80
+/**
+ * 「确实到底」的容差：小于它就不再算离开底部。
+ *
+ * 与 NEAR_BOTTOM 分两档的原因：近底部（80px）只用来判定手势意图，而这里判的是
+ * 物理上已经滚到 scrollHeight 末尾——此时用户不可能是「在看历史」，跟随必须恢复。
+ * 移动端的触摸惯性滚动（fling）在抬手后还要继续派发几百毫秒 scroll，全部落在手势
+ * 窗口之外；只靠窗口内的判定会让「回到最新」按钮停在一个已经贴底的视图上。
+ */
+const AT_BOTTOM_TOLERANCE = 2
 /** scrollTop 向上移动超过该像素数才算主动上滑（容忍 1-2px 的回弹） */
 const SCROLL_UP_TOLERANCE = 2
 /**
@@ -109,10 +118,39 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     }
   }
 
+  /**
+   * 容器是否有可读的滚动区间：不足一屏、或只能滚一丁点时，不存在「上滑看历史」
+   * 这回事，跟随标记点亮与否没有可见差别。阈值取 NEAR_BOTTOM 而不是 0，避免
+   * 「内容比视口高 3px」这种实际滚不动的情形把按钮点亮后无从复位。
+   */
+  function hasScrollRange(el: HTMLElement): boolean {
+    return el.scrollHeight - el.clientHeight > NEAR_BOTTOM
+  }
+
   /** 停止跟随：手势上滑的唯一副作用，同时取消已经排队的定位帧 */
   function stopFollowing() {
+    const el = container.value
+    // 内容不足一屏：手势落在空白的滚动区间上，点了标记也永远不会再收到 scroll
+    // 把它复位（图标永久残留）。此时跟随与否没有任何可见差别，直接忽略。
+    if (el && el.clientHeight > 0 && !hasScrollRange(el)) return
     userScrolledUp.value = true
     cancelScheduledFollow()
+  }
+
+  /**
+   * 布局变化后校准「是否还在底部」：已经在底部、或内容已不足一屏时，跟随本身
+   * 没有可见差别，标记必须复位——否则「回到最新」按钮会挂在一个看得见底的视图上，
+   * 而用户没有任何滚动可做（没有 scroll 事件，标记无从复位）。
+   * 尺寸收缩（折叠工具卡、切换轮次上限、队列面板收起）走的就是这条路。
+   */
+  function reconcileFollowState() {
+    if (!userScrolledUp.value || disposed || positionFrozen) return
+    const el = container.value
+    if (!el || el.clientHeight <= 0) return
+    if (options.canLoadNewer?.()) return
+    if (!hasScrollRange(el) || distanceFromBottom(el) <= AT_BOTTOM_TOLERANCE) {
+      userScrolledUp.value = false
+    }
   }
 
   /**
@@ -372,6 +410,13 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       noteVisiblePosition(el)
       return
     }
+    // 真·贴底（与手势窗口无关）：触摸惯性滚动在抬手后仍会继续派发几百毫秒 scroll，
+    // 这些事件全部落在窗口外；只靠窗口内判定会让「回到最新」按钮停在一个已经贴底的
+    // 视图上，用户必须再多滑一下才消失。后面还有未加载的轮次时不恢复——那时的「到底」
+    // 只是当前加载窗口的底，不是会话真正的末尾。
+    if (userScrolledUp.value && distanceFromBottom(el) <= AT_BOTTOM_TOLERANCE && !options.canLoadNewer?.()) {
+      userScrolledUp.value = false
+    }
     // 只有手势窗口内的 scroll 才允许改变跟随状态；窗口外一律视为布局产物
     if (performance.now() - lastGestureAt <= GESTURE_WINDOW_MS) {
       const contentShrank = lastScrollHeight >= 0 && el.scrollHeight < lastScrollHeight - 2
@@ -469,6 +514,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       }
       // 仍冻着：等 restoreAfterActivate 先写回阅读位置，避免这一帧把人拽到底
       if (positionFrozen) return
+      reconcileFollowState()
       scheduleFollow()
     })
     observeTargets()
@@ -476,6 +522,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       mutationObserver = new MutationObserver(() => {
         // 子元素增删（新轮次 / 折叠块替换）后重新登记观察目标
         observeTargets()
+        reconcileFollowState()
         scheduleFollow()
       })
       mutationObserver.observe(el, { childList: true })
