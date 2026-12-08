@@ -1,3 +1,4 @@
+import { toApiError } from '../utils/apiError'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { normalizeImageForUpload, uploadViaTicket } from './objectStorageUpload'
@@ -44,7 +45,7 @@ export async function uploadImages(files: File[], sessionId?: string | null): Pr
       })
       urls.push(await uploadViaTicket(normalized, data))
     } catch (error) {
-      if ((error as Error & { toastShown?: boolean }).toastShown) continue
+      if (toApiError(error).toastShown) continue
       ElMessage.error(`图片 ${file.name} 上传失败`)
     }
   }

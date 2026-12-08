@@ -159,12 +159,19 @@ async function recordLocalActivity(sessionId: number, repoPath: string | undefin
   }
 }
 
+/** LOCAL 专属 provider：仅在 Electron 壳内创建；壳未注入时抛错（与原先 undefined 解引用的 TypeError 同为异常路径）。 */
+function electronApi(): ElectronAPI {
+  const api = window.electronAPI
+  if (!api) throw new Error('LOCAL Git 能力仅在桌面客户端内可用')
+  return api
+}
+
 export function createLocalGitProvider(workspace: string, sessionId: string): WorkspaceGitProvider {
   const numericSessionId = Number(sessionId)
   return {
     async getRepos() {
       try {
-        const data = await window.electronAPI.gitRepos(workspace)
+        const data = await electronApi().gitRepos(workspace)
         return {
           isRootGit: !!data?.isRootGit,
           repos: Array.isArray(data?.repos) ? data.repos : [],
@@ -176,7 +183,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
     },
     async getStatus(repoPath?: string) {
       try {
-        const data = await window.electronAPI.gitStatus(workspace, repoPath)
+        const data = await electronApi().gitStatus(workspace, repoPath)
         return normalizeStatus(data)
       } catch (e: any) {
         return emptyStatus(e?.message || '读取 Git 状态失败')
@@ -184,14 +191,14 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
     },
     async refreshStatus(repoPath?: string) {
       try {
-        return normalizeStatus(await window.electronAPI.refreshGitStatus(workspace, repoPath))
+        return normalizeStatus(await electronApi().refreshGitStatus(workspace, repoPath))
       } catch (e: any) {
         return emptyStatus(e?.message || '刷新 Git 远端状态失败')
       }
     },
     async getFileDiff(relativePath: string, repoPath?: string) {
       try {
-        const data = await window.electronAPI.gitFileDiff(workspace, repoPath, relativePath)
+        const data = await electronApi().gitFileDiff(workspace, repoPath, relativePath)
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
         return {
@@ -207,7 +214,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        const changes = await window.electronAPI.gitCommitInput(workspace, repoPath)
+        const changes = await electronApi().gitCommitInput(workspace, repoPath)
         // gitCommitInput 的失败契约是返回 { error: string }；failedOperation 只对 Error 实例
         // 保留 message，直接传字符串会被换成笼统的「Git 操作失败」，排障时看不到真实原因。
         if (changes.error) return failedOperation('commit', new Error(changes.error))
@@ -215,7 +222,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
           sessionId: numericSessionId,
           changes,
         }, { timeout: 150_000 })
-        result = await window.electronAPI.gitCommit(workspace, repoPath, data.message)
+        result = await electronApi().gitCommit(workspace, repoPath, data.message)
       } catch (e) {
         result = failedOperation('commit', e)
       }
@@ -224,7 +231,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
     },
     async generateCommitMessage(repoPath?: string) {
       // 一步提交 commit() 的前两段原样抽出：收集变更 → 后端 LLM 生成
-      const changes = await window.electronAPI.gitCommitInput(workspace, repoPath)
+      const changes = await electronApi().gitCommitInput(workspace, repoPath)
       if (changes?.error) throw new Error(changes.error)
       const { data } = await api.post('/files/git-commit-message', {
         sessionId: numericSessionId,
@@ -237,7 +244,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitCommit(workspace, repoPath, message)
+        result = await electronApi().gitCommit(workspace, repoPath, message)
       } catch (e) {
         result = failedOperation('commit', e)
       }
@@ -248,7 +255,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitPull(workspace, repoPath)
+        result = await electronApi().gitPull(workspace, repoPath)
       } catch (e) {
         result = failedOperation('pull', e)
       }
@@ -259,7 +266,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitPush(workspace, repoPath)
+        result = await electronApi().gitPush(workspace, repoPath)
       } catch (e) {
         result = failedOperation('push', e)
       }
@@ -267,11 +274,11 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       return result
     },
     async getLog(opts?: GitLogQuery, repoPath?: string) {
-      const data = await window.electronAPI.gitLog(workspace, repoPath, opts)
+      const data = await electronApi().gitLog(workspace, repoPath, opts)
       return normalizeLogEntries(unwrapIpcArray<GitLogEntry>(data))
     },
     async getCommitFiles(hash: string, repoPath?: string) {
-      const data = await window.electronAPI.gitCommitFiles(workspace, repoPath, hash)
+      const data = await electronApi().gitCommitFiles(workspace, repoPath, hash)
       if (data && typeof data === 'object' && 'error' in data && typeof (data as { error?: string }).error === 'string') {
         throw new Error((data as { error: string }).error)
       }
@@ -283,11 +290,11 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       }
     },
     async getCommitFileDiff(hash: string, relativePath: string, repoPath?: string, oldPath?: string) {
-      const data = await window.electronAPI.gitCommitFileDiff(workspace, repoPath, hash, relativePath, oldPath)
+      const data = await electronApi().gitCommitFileDiff(workspace, repoPath, hash, relativePath, oldPath)
       return normalizeDiff(data, relativePath)
     },
     async compareBranches(base: string, target: string, repoPath?: string) {
-      const data = await window.electronAPI.gitBranchCompare(workspace, repoPath, base, target)
+      const data = await electronApi().gitBranchCompare(workspace, repoPath, base, target)
       // 与 getCommitFiles 同款：数组形态走 unwrapIpcArray，对象形态在这里判 error 后抛
       if (data && typeof data === 'object' && 'error' in data && typeof (data as { error?: string }).error === 'string') {
         throw new Error((data as { error: string }).error)
@@ -302,26 +309,26 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       }
     },
     async compareBranchFileDiff(base: string, target: string, relativePath: string, repoPath?: string, oldPath?: string) {
-      const data = await window.electronAPI.gitBranchCompareFileDiff(workspace, repoPath, base, target, relativePath, oldPath)
+      const data = await electronApi().gitBranchCompareFileDiff(workspace, repoPath, base, target, relativePath, oldPath)
       return normalizeDiff(data, relativePath)
     },
     async getBranches(repoPath?: string) {
-      const data = await window.electronAPI.gitBranches(workspace, repoPath)
+      const data = await electronApi().gitBranches(workspace, repoPath)
       return unwrapIpcArray<GitBranchInfo>(data)
     },
     async getStashes(repoPath?: string) {
-      const data = await window.electronAPI.gitStashes(workspace, repoPath)
+      const data = await electronApi().gitStashes(workspace, repoPath)
       return unwrapIpcArray<GitStashEntry>(data)
     },
     async getRemotes(repoPath?: string) {
-      const data = await window.electronAPI.gitRemotes(workspace, repoPath)
+      const data = await electronApi().gitRemotes(workspace, repoPath)
       return unwrapIpcArray<GitRemoteInfo>(data)
     },
     async fetchRemote(repoPath?: string) {
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitFetch(workspace, repoPath)
+        result = await electronApi().gitFetch(workspace, repoPath)
       } catch (e) {
         result = failedOperation('fetch', e)
       }
@@ -332,7 +339,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitSwitchBranch(workspace, repoPath, branch, opts?.create === true)
+        result = await electronApi().gitSwitchBranch(workspace, repoPath, branch, opts?.create === true)
       } catch (e) {
         result = failedOperation('switch', e)
       }
@@ -343,7 +350,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitStashOp(workspace, repoPath, action, ref)
+        result = await electronApi().gitStashOp(workspace, repoPath, action, ref)
       } catch (e) {
         result = failedOperation('stash', e)
       }
@@ -354,7 +361,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await window.electronAPI.gitDiscard(workspace, repoPath, paths, expectedDigest)
+        result = await electronApi().gitDiscard(workspace, repoPath, paths, expectedDigest)
       } catch (e) {
         result = failedOperation('discard', e)
       }
@@ -658,7 +665,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
 }
 
 export function canUseLocalGit(): boolean {
-  return typeof window !== 'undefined' && !!(window as any).electronAPI?.gitStatus
+  return typeof window !== 'undefined' && !!window.electronAPI?.gitStatus
 }
 
 export function useWorkspaceGitProvider(

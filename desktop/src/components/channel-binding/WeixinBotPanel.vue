@@ -211,7 +211,7 @@ async function pollStatus() {
       params: { sessionKey: qrcodeData.value.sessionKey },
       timeout: 12000,
       skipErrorToast: true
-    } as any)
+    })
     consecutiveErrors = 0
     // confirmed 需等 confirm POST 成功后再置：失败重试期间不能误显示「绑定成功」
     if (data.status !== 'confirmed') scanStatus.value = data.status

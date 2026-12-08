@@ -131,6 +131,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Sunrise, Moon, Sunny } from '@element-plus/icons-vue'
+import { toApiError } from '../../utils/apiError'
 import type { FormInstance, FormRules, InputInstance } from 'element-plus'
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
@@ -456,7 +457,7 @@ function statusText(status: string) {
 }
 
 function showError(error: unknown, fallback: string) {
-  if ((error as { toastShown?: boolean } | undefined)?.toastShown) return
+  if (toApiError(error)?.toastShown) return
   ElMessage.error(error instanceof Error ? error.message : fallback)
 }
 

@@ -76,7 +76,7 @@ const props = withDefaults(defineProps<{
 })
 
 // 浏览器新建 LOCAL（技术方案 2026-11-17）：无 electronAPI 时只能复用已有本地工作区条目
-const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI
+const isElectron = typeof window !== 'undefined' && !!window.electronAPI
 
 const emit = defineEmits<{
   'update:cloudProjectKey': [key: string]
@@ -88,7 +88,7 @@ const emit = defineEmits<{
 }>()
 
 async function selectWorkspace() {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   if (api?.selectDirectory) {
     const dir = await api.selectDirectory()
     if (dir) emit('update:workspace', dir)

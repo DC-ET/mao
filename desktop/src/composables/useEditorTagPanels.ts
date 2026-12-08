@@ -106,7 +106,7 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
   // 否则自动弹出的面板会劫持 Enter，导致用户无法正常发送消息
   let userNavigatedPanel = false
 
-  const isElectronClient = typeof window !== 'undefined' && !!(window as any).electronAPI
+  const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
 
   // ===== 面板弹出方向（技术方案 §4.3） =====
 
@@ -183,7 +183,7 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
       return
     }
     try {
-      const result = await (window as any).electronAPI.listLocalSkills()
+      const result = await window.electronAPI?.listLocalSkills()
       localSkillItems.value = (result?.skills || []).map((s: any) => ({
         type: 'skill' as const,
         name: s.name,
@@ -279,9 +279,9 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
     filePanelLoading.value = true
     try {
       const ctx = opts.getContext()
-      const isElectron = typeof window !== 'undefined' && (window as any).electronAPI
+      const isElectron = typeof window !== 'undefined' && window.electronAPI != null
       if (ctx.executionMode === 'LOCAL' && isElectron && ctx.workspace) {
-        const result = await (window as any).electronAPI.listWorkspaceFiles(ctx.workspace, filter || undefined, 20)
+        const result = await window.electronAPI?.listWorkspaceFiles(ctx.workspace, filter || undefined, 20)
         if (seq !== fetchFilesSeq) return
         workspaceFiles.value = result || []
         fileListError.value = false

@@ -1,3 +1,4 @@
+import { toApiError } from '../utils/apiError'
 import { ref, computed, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
@@ -60,10 +61,10 @@ export type { ApprovalItem } from './approvalQueue'
 let approvalListenerSetup = false
 
 function ensureApprovalListener() {
-  if (typeof window === 'undefined' || !(window as any).electronAPI || approvalListenerSetup) return
+  if (typeof window === 'undefined' || !window.electronAPI || approvalListenerSetup) return
   approvalListenerSetup = true
 
-  ;(window as any).electronAPI.onToolApprovalRequest((data: { requestId: string; toolName: string; description: string; sessionId?: number; dangerReason?: string; approvalHint?: ApprovalHint }) => {
+  ;window.electronAPI.onToolApprovalRequest((data: { requestId: string; toolName: string; description: string; sessionId?: number; dangerReason?: string; approvalHint?: ApprovalHint }) => {
     const sid = data.sessionId != null ? String(data.sessionId) : undefined
     upsertApproval({
       requestId: data.requestId,
@@ -76,14 +77,14 @@ function ensureApprovalListener() {
     })
   })
 
-  ;(window as any).electronAPI.onToolApprovalDismiss((data: { requestId: string }) => {
+  ;window.electronAPI.onToolApprovalDismiss((data: { requestId: string }) => {
     removeApproval(data.requestId)
   })
 }
 
 /** Shared tool-approval queue for main chat and side tasks. */
 export function useToolApprovals() {
-  const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI
+  const isElectron = typeof window !== 'undefined' && !!window.electronAPI
   ensureApprovalListener()
 
   async function confirmApproval(requestId: string, approved: boolean, alwaysAllow = false) {
@@ -112,7 +113,7 @@ export function useToolApprovals() {
     if (!sessionId || !isApprovalRelaySupported()) {
       // 旧后端（connected 帧未声明 approvalRelay）或无会话的本地卡：不会等到回声，直接按本地选择放行
       markLocallyReleased(requestId)
-      await (window as any).electronAPI.respondToolApprovalRemote(requestId, approved, allowForRule)
+      await window.electronAPI?.respondToolApprovalRemote(requestId, approved, allowForRule)
       return
     }
     // 支持中继：放行只认 tool_approval_resolved 回声；期间按 §4.5-6 重发同一票
@@ -138,14 +139,14 @@ export function useToolApprovals() {
       // Electron：解锁主进程，避免 requestToolApproval() Promise 悬挂；不补发投票，
       // 避免在桌面上看 CLI 任务时一切走会话就替那次执行投出拒绝。
       if (item.requestId && isElectron) {
-        void (window as any).electronAPI.respondToolApprovalRemote(item.requestId, false, false)
+        void window.electronAPI?.respondToolApprovalRemote(item.requestId, false, false)
       }
     }
     // 已投票但一直没等到回声的项：同一触发点按拒绝兜底放行（§4.5-7）
     const drained = drainApprovalEcho((entry) => onlySessionId == null || entry.sessionId === onlySessionId)
     if (isElectron) {
       for (const requestId of drained) {
-        void (window as any).electronAPI.respondToolApprovalRemote(requestId, false, false)
+        void window.electronAPI?.respondToolApprovalRemote(requestId, false, false)
       }
     }
   }
@@ -229,7 +230,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   const startedAt = ref<string | null>(null)
   let restoreGeneration = 0
 
-  const isElectron = typeof window !== 'undefined' && (window as any).electronAPI
+  const isElectron = typeof window !== 'undefined' && window.electronAPI != null
 
   function isActivePhase(phase?: string | null) {
     return phase === 'RUNNING' || phase === 'RESUMING' || phase === 'WAITING_APPROVAL' || phase === 'CANCELLING'
@@ -464,7 +465,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       // Create session if needed
       if (!sessionId.value) {
         if (executionMode.value === 'LOCAL' && isElectron && !workspace.value) {
-          const dir = await (window as any).electronAPI.selectDirectory()
+          const dir = await window.electronAPI?.selectDirectory()
           if (dir) workspace.value = dir
           else {
             sending.value = false
@@ -473,8 +474,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         }
 
         let environmentInfo: SessionEnvironmentInfo | undefined
-        if (executionMode.value === 'LOCAL' && isElectron && (window as any).electronAPI?.getEnvironmentInfo) {
-          environmentInfo = await (window as any).electronAPI.getEnvironmentInfo(workspace.value || undefined)
+        if (executionMode.value === 'LOCAL' && isElectron && window.electronAPI?.getEnvironmentInfo) {
+          environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
         }
         // 浏览器新建 LOCAL（技术方案 2026-11-17）：设备绑定与环境快照沿用所选工作区
         // （端点条目 → 会话实体回退 → 全无则未绑定，交服务端惰性认领）；Electron 原路径不变。
@@ -626,7 +627,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         sessionStore.removeLastUserMessage?.(rollbackSessionId)
         sessionStore.fetchSession(rollbackSessionId)
       }
-      if (!(error as Error & { toastShown?: boolean }).toastShown) {
+      if (!toApiError(error).toastShown) {
         const failedBeforeSession = rollbackSessionId == null
         ElMessage.error(
           error?.response?.data?.message
@@ -673,7 +674,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       // 回滚写回发起发送的会话：等待执行期间用户可能已切到别的会话，
       // 不能摘掉当前会话尾部的气泡（可能就是它正在流式输出的那条）
       sessionStore.removeTrailingEmptyAssistant(sid)
-      if (!(error as Error & { toastShown?: boolean }).toastShown) {
+      if (!toApiError(error).toastShown) {
         ElMessage.error(
           error?.response?.data?.message
           || error?.message

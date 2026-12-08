@@ -195,7 +195,7 @@ const emit = defineEmits<{
   'update:gitChoice': [value: 'reuse' | 'clone' | null]
 }>()
 
-const isElectronClient = typeof window !== 'undefined' && !!(window as any).electronAPI
+const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
 const configVisible = ref(false)
 
 // 通道工作区（飞书/钉钉群/私聊）的展示名与任务面板分组别名保持一致：

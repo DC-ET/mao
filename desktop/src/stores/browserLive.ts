@@ -253,7 +253,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
      *  的地雷（审查 🟡2），监听闭包本就指向同一 store 实例、复位后照常工作。 */
     bindMainProcess() {
       if (ipcListenerBound || !isElectronClient()) return
-      const api = (window as any).electronAPI?.browserLive
+      const api = window.electronAPI?.browserLive
       if (!api?.onEvent) return
       ipcListenerBound = true
       api.onEvent((payload: BrowserLiveEventPayload) => this.ingest(payload))
@@ -270,9 +270,9 @@ export const useBrowserLiveStore = defineStore('browserLive', {
      */
     async syncFromSnapshot() {
       if (!isElectronClient()) return
-      const api = (window as any).electronAPI?.browserLive
+      const api = window.electronAPI?.browserLive
       if (!api?.getState) return
-      const snapshot: { activeSessionId: number | null; sessions: Record<string, BrowserLiveSessionState & { inputUnsupported?: boolean; watching?: boolean }> } | null = await api.getState()
+      const snapshot: BrowserLiveStateSnapshot | null = await api.getState()
       if (!snapshot?.sessions) return
       for (const [sessionId, s] of Object.entries(snapshot.sessions)) {
         const state = this.ensure(Number(sessionId))
@@ -340,7 +340,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       const sid = Number(sessionId)
       if (!Number.isSafeInteger(sid) || sid <= 0) return
       if (isElectronClient()) {
-        ;(window as any).electronAPI?.browserLive?.watchSet?.(sid, watching)
+        ;window.electronAPI?.browserLive?.watchSet?.(sid, watching)
         return
       }
       // Web 直发前查重：状态未变化的重复声明 no-op（后端幂等，省限速桶；重连重放已覆盖
@@ -375,7 +375,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       const sid = sessionId ?? this.activeSessionId
       if (sid == null) return
       if (isElectronClient()) {
-        const api = (window as any).electronAPI?.browserLive
+        const api = window.electronAPI?.browserLive
         if (typeof api?.qualityControl === 'function') api.qualityControl({ sessionId: sid, data: control })
         else api?.quality?.(sid, control.level ?? 0)
       } else {
@@ -391,7 +391,7 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       const sid = sessionId ?? this.activeSessionId
       if (sid == null || !data) return
       if (isElectronClient()) {
-        void (window as any).electronAPI?.browserLive?.input?.(sid, data)
+        void window.electronAPI?.browserLive?.input?.(sid, data)
           .then((r: string) => {
             if (r === 'unsupported' && !this.inputUnsupported[String(sid)]) {
               this.inputUnsupported[String(sid)] = true
@@ -408,18 +408,18 @@ export const useBrowserLiveStore = defineStore('browserLive', {
       const sid = sessionId ?? this.activeSessionId
       if (sid == null) return
       if (isElectronClient()) {
-        ;(window as any).electronAPI?.browserLive?.stop(sid)
+        ;window.electronAPI?.browserLive?.stop(sid)
       } else {
         stopRequester?.(sid)
       }
     },
     /** Tab 内「还原画中画」。 */
     restorePip() {
-      if (isElectronClient()) (window as any).electronAPI?.browserLive?.restore()
+      if (isElectronClient()) window.electronAPI?.browserLive?.restore()
     },
     /** 收起画中画（仅停止观看）：只隐藏窗口，不停浏览器；再次开播或 Tab 内还原可重新出现。 */
     hidePip() {
-      if (isElectronClient()) (window as any).electronAPI?.browserLive?.hide()
+      if (isElectronClient()) window.electronAPI?.browserLive?.hide()
     },
     /** chip 无直播时点击：直播 Tab 打开后落在回放列表模式（sessionId=null 跟随激活会话）。 */
     requestReplayBrowse(sessionId: number | null) {

@@ -1,6 +1,17 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference } from '@mao/contracts'
+
+// axios 自定义 config 字段（OD-12）：skipErrorToast / skipBusinessCodes 是本文件
+// 拦截器的内部约定，模块增强一次声明后全站无需再 cast。
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    skipErrorToast?: boolean;
+    skipBusinessCodes?: number[];
+  }
+}
+
+import { toApiError } from '../utils/apiError'
 import { apiBaseUrl } from '../utils/api-base'
 import { redirectToLogin } from '../utils/login-redirect'
 import { useAuthStore } from '../stores/auth'
@@ -63,7 +74,7 @@ api.interceptors.response.use(
     if (data.code !== 0) {
       const config = response.config as InternalAxiosRequestConfig & { skipBusinessCodes?: number[]; skipErrorToast?: boolean }
       const skipCodes = config.skipBusinessCodes
-      const err = new Error(data.message || '请求失败') as Error & { toastShown?: boolean; code?: number }
+      const err = toApiError(new Error(data.message || '请求失败'))
       err.code = data.code
       // skipErrorToast 同时覆盖 HTTP 错误与 Result 业务错误；会话搜索等调用方会自行处理繁忙 / 冲突。
       if (!config.skipErrorToast && !skipCodes?.includes(data.code)) {
@@ -129,13 +140,13 @@ api.interceptors.response.use(
         if (!originalRequest.skipErrorToast) {
           ElMessage.error(data?.message || '无权限执行该操作')
           if (error && typeof error === 'object') {
-            (error as Error & { toastShown?: boolean }).toastShown = true
+            toApiError(error).toastShown = true
           }
         }
       } else if (status !== 401 && !originalRequest.skipErrorToast) {
         ElMessage.error(data?.message || '请求失败')
         if (error && typeof error === 'object') {
-          (error as Error & { toastShown?: boolean }).toastShown = true
+          toApiError(error).toastShown = true
         }
       }
     } else if (!originalRequest.skipErrorToast) {
@@ -342,7 +353,7 @@ export async function searchSessions(keyword: string, options: SessionSearchPara
     params,
     signal: options.signal,
     skipErrorToast: true
-  } as any)
+  })
   return data ?? { items: [], truncated: false }
 }
 
@@ -495,9 +506,8 @@ export async function listMemories(params: MemoryListParams = {}): Promise<Memor
 
 /** 会话存在性探测 + 跳转前校验（仅属主可见；不存在/非本人抛业务错误）。 */
 export async function getSession(sessionId: number, options?: { skipErrorToast?: boolean }): Promise<unknown> {
-  // skipErrorToast 是内部约定字段（不在 AxiosRequestConfig 上），与本文件其它调用同一 cast 口径
   const config = options?.skipErrorToast
-    ? ({ skipErrorToast: true } as unknown as InternalAxiosRequestConfig)
+    ? { skipErrorToast: true }
     : undefined
   const { data } = await api.get(`/sessions/${sessionId}`, config)
   return data
@@ -1248,7 +1258,7 @@ export async function fetchBrowserReplayTimeline(sessionId: number | string, liv
   try {
     const { data } = await api.get(`/sessions/${sessionId}/browser-live/replays/${encodeURIComponent(liveId)}/timeline`, {
       skipErrorToast: true, // 404（场次已清理）是正常分支，不弹错误条
-    } as unknown as InternalAxiosRequestConfig)
+    })
     return (data ?? null) as ReplayTimeline | null
   } catch (e) {
     const status = (e as { response?: { status?: number } }).response?.status
@@ -1263,7 +1273,7 @@ export async function fetchBrowserReplayFrame(sessionId: number | string, liveId
     const response = await api.get(`/sessions/${sessionId}/browser-live/replays/${encodeURIComponent(liveId)}/frames/${seq}`, {
       responseType: 'arraybuffer',
       skipErrorToast: true,
-    } as unknown as InternalAxiosRequestConfig)
+    })
     const buffer = (response as { data?: ArrayBuffer }).data
     if (!buffer || buffer.byteLength === 0) return null
     return new Uint8Array(buffer)

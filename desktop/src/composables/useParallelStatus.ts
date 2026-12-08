@@ -49,7 +49,7 @@ export function titleWithPrefix(status: ParallelStatus, base = 'Mao'): string {
 
 /** Electron 桥接：无 electronAPI（Web / 安卓）返回 null，flash 整体不启用（无 web 回退分支）。 */
 function flashApi(): { flashFrame: (on: boolean) => Promise<unknown> } | null {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   return api && typeof api.flashFrame === 'function' ? api : null
 }
 

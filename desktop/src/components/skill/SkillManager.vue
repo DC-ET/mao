@@ -230,6 +230,12 @@
   </div>
 </template>
 <script setup lang="ts">
+
+/** LOCAL 技能面板仅在桌面客户端使用；壳未注入时抛错（原先以 TypeError 落进同一 catch）。 */
+function electronApi(): ElectronAPI {
+  if (!window.electronAPI) throw new Error('LOCAL 技能管理仅在桌面客户端可用')
+  return window.electronAPI
+}
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Close } from '@element-plus/icons-vue'
@@ -325,7 +331,7 @@ async function findSystemNameConflicts(files: File[]): Promise<string[]> {
   if (systemNames.size === 0) return []
   const conflicts: string[] = []
   const skillMdFiles = files.filter((file) => {
-    const relativePath = ((file as any).webkitRelativePath || file.name).replace(/\\/g, '/')
+    const relativePath = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
     return /^[^/]+\/SKILL\.md$/.test(relativePath)
   })
   for (const file of skillMdFiles) {
@@ -388,7 +394,7 @@ async function fetchLocalSkills() {
   localLoading.value = true
   localError.value = ''
   try {
-    const result = await window.electronAPI.listLocalSkills()
+    const result = await electronApi().listLocalSkills()
     if (result.error) {
       localError.value = result.error
       localSkills.value = []
@@ -427,7 +433,7 @@ async function handleViewSystem(skill: SkillDoc) {
 async function handleViewLocal(skill: LocalSkillDoc) {
   if (!isElectron) return
   try {
-    const result = await window.electronAPI.getLocalSkillDetail(skill.folderName)
+    const result = await electronApi().getLocalSkillDetail(skill.folderName)
     if ('error' in result) {
       ElMessage.error(result.error)
       return
@@ -547,7 +553,7 @@ function base64ToUint8Array(base64: string): Uint8Array {
 }
 
 async function buildFilesForLocalSkill(skill: LocalSkillDoc): Promise<File[]> {
-  const result = await window.electronAPI.readLocalSkillFiles(skill.folderName)
+  const result = await electronApi().readLocalSkillFiles(skill.folderName)
   if (result.error || !result.files?.length) {
     throw new Error(result.error || `技能「${skill.name}」未找到可上传的文件`)
   }
@@ -644,7 +650,7 @@ async function uploadFiles(files: File[], options?: { refreshLocal?: boolean; si
   let totalSize = 0
   let excludedCount = 0
   for (const file of files) {
-    const relativePath = ((file as any).webkitRelativePath || file.name).replace(/\\/g, '/')
+    const relativePath = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
     if (EXCLUDED_DIRS.some(dir => relativePath.includes(dir))) {
       excludedCount++
       continue
@@ -679,7 +685,7 @@ async function uploadFiles(files: File[], options?: { refreshLocal?: boolean; si
 
   const formData = new FormData()
   for (const file of valid) {
-    const relativePath = (file as any).webkitRelativePath || file.name
+    const relativePath = file.webkitRelativePath || file.name
     formData.append('files', file, relativePath)
   }
 

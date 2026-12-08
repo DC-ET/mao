@@ -1,3 +1,4 @@
+import { toApiError } from '../utils/apiError'
 import { ref, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { WorkspaceGitProvider } from './workspace-git-provider'
@@ -72,7 +73,7 @@ export function useGitOperations(provider: Ref<WorkspaceGitProvider | null>) {
       }
       return result
     } catch (error) {
-      const err = error as Error & { toastShown?: boolean }
+      const err = toApiError(error)
       if (!err.toastShown) ElMessage.error(err.message || 'Git 操作失败')
       return null
     } finally {

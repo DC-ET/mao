@@ -21,7 +21,7 @@ useAppStatusIndicators()
 const browserLiveStore = useBrowserLiveStore()
 browserLiveStore.bindMainProcess()
 if (isElectronClient()) {
-  ;(window as any).electronAPI?.browserLive?.onExpand?.((payload: { sessionId: number | null }) => {
+  ;window.electronAPI?.browserLive?.onExpand?.((payload: { sessionId: number | null }) => {
     // 画中画双击放大：目标会话 = 该场直播所属会话（主进程 hub 的最近活跃直播）。
     // 关键顺序：先按显式会话把 Tab 建进模块级 Tab 表，再路由（审计 2026-11-28 问题 29 的
     // 另一半：此前靠 router.push 后派发 CustomEvent，而 TaskView 未挂载时无人接、

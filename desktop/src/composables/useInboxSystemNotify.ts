@@ -60,7 +60,7 @@ export function isInboxNotifyWindowHidden(): boolean {
 }
 
 function desktopNotifyApi() {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   return api && typeof api.desktopNotify === 'function' ? api : null
 }
 
@@ -90,7 +90,7 @@ export function setupDesktopNotifyBridge(): void {
   bridgeSetup = true
 
   if (typeof api.onDesktopNotificationClick === 'function') {
-    api.onDesktopNotificationClick((payload: { itemId?: number; sessionId?: number | null }) => {
+    api.onDesktopNotificationClick((payload: { itemId?: number | null; sessionId?: number | null }) => {
       const sessionId = payload?.sessionId
       if (sessionId == null) return
       // 本次跳转已由主进程立即派发兑现：回执清除待派发队列，防止页面重载后
@@ -106,7 +106,7 @@ export function setupDesktopNotifyBridge(): void {
   // （应用刚启动点通知中心里的旧通知、窗口重建后页面加载中的点击）。
   if (typeof api.consumePendingDesktopNotificationClick === 'function') {
     void api.consumePendingDesktopNotificationClick()
-      .then((payload: { itemId?: number; sessionId?: number | null } | null) => {
+      .then((payload: { itemId?: number | null; sessionId?: number | null } | null) => {
         if (payload?.sessionId == null) return
         void openSessionFromNotification(payload.sessionId)
       })

@@ -16,7 +16,7 @@ export async function collectAgentsMdContent(
 ): Promise<string | undefined> {
   if (executionMode !== 'LOCAL' || !isElectron || !workspace) return undefined
   try {
-    const result = await (window as any).electronAPI.readAgentsMd(workspace)
+    const result = await window.electronAPI?.readAgentsMd(workspace)
     if (!result || result.error || !result.content) {
       return undefined
     }

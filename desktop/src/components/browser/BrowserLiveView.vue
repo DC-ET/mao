@@ -520,7 +520,7 @@ function releaseTouches() {
 
 /** overlay 聚焦 → 主进程屏蔽菜单加速键（Cmd+W/Q 等留给远端）；失焦 / 退出恢复。 */
 function setCollabKeys(active: boolean) {
-  if (isElectron) (window as any).electronAPI?.browserLive?.setCollabKeys?.(active)
+  if (isElectron) window.electronAPI?.browserLive?.setCollabKeys?.(active)
 }
 
 function modsOf(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): number {

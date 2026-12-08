@@ -11,7 +11,7 @@ import type { DesktopDeviceInfo } from '../types/desktop'
  */
 export function getLocalDeviceInfo(): Promise<DesktopDeviceInfo | null> {
   if (!isElectronClient()) return Promise.resolve(null)
-  const api = typeof window !== 'undefined' ? (window as any).electronAPI : null
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
   return Promise.resolve()
     .then(() => api?.getDeviceInfo?.())
     .then((info: Partial<DesktopDeviceInfo> | null | undefined): DesktopDeviceInfo | null => {

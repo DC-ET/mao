@@ -1,3 +1,4 @@
+import { toApiError } from '../utils/apiError'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
@@ -45,7 +46,7 @@ function writeConfig(): InternalAxiosRequestConfig {
 }
 
 function asError(e: unknown): Error & { code?: number; toastShown?: boolean } {
-  if (e instanceof Error) return e as Error & { code?: number; toastShown?: boolean }
+  if (e instanceof Error) return toApiError(e)
   return new Error('操作失败')
 }
 

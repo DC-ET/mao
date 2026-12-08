@@ -148,13 +148,13 @@ export async function searchLocalWorkspace(
     }
     const cur = queue.shift()!
     scanned++
-    let result: DirectoryResult
+    let result: DirectoryResult | undefined
     try {
-      result = await window.electronAPI.listDirectory(cur.abs, workspace)
+      result = await window.electronAPI?.listDirectory(cur.abs, workspace)
     } catch {
       continue
     }
-    if (result.error) continue
+    if (!result || result.error) continue
     for (const entry of result.entries ?? []) {
       if (entries.length >= maxResults) {
         truncated = true
@@ -804,7 +804,7 @@ export async function downloadDeliveryUrl(
         const opened = await openExternalUrl(ticketUrl)
         return opened ? { ok: true, url: ticketUrl } : { ok: false, error: '无法调起系统下载', url: ticketUrl }
       }
-      const electron = (window as any).electronAPI
+      const electron = window.electronAPI
       if (typeof electron?.downloadUrl === 'function') {
         await electron.downloadUrl(ticketUrl)
         return { ok: true, url: ticketUrl }

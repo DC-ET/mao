@@ -1111,7 +1111,10 @@ export function createMessageRuntimeModule(ctx: {
     }
     if (data.tool_name && (!call.name || call.name === 'tool')) call.name = data.tool_name
     call.result = data.result
-    call.status = (data.status as any) || 'success'
+    // WS 事件 status 任意字符串不进联合：仅接受已知枚举，未知值回落 success（OD-14）
+    call.status = data.status === 'pending' || data.status === 'running' || data.status === 'error'
+      ? data.status
+      : 'success'
     call.isExpanded = false
     call.argsStreaming = false
     if (data.summary) call.summary = data.summary

@@ -51,6 +51,7 @@ import {
   type SessionShareInfo,
 } from '../../api'
 import { sharePageUrl } from '../../utils/sessionShare'
+import { toApiError } from '../../utils/apiError'
 import { copyText as copyToClipboard } from '../../utils/clipboard'
 
 const props = defineProps<{
@@ -95,7 +96,7 @@ async function create() {
   } catch (e) {
     // 拦截器只对带信封的失败提示；匿名链接开关关闭（400）同样是信封错误，
     // 但网络层 / 超时不会有信封，此时补一条提示，避免"点了没反应"
-    const withToast = e as { toastShown?: boolean }
+    const withToast = toApiError(e)
     if (!withToast?.toastShown) ElMessage.error('生成分享链接失败，请稍后重试')
   } finally {
     busy.value = false

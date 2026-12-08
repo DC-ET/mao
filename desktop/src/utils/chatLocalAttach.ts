@@ -32,7 +32,7 @@ export async function copyLocalPendingFiles(
   files: LocalPendingFile[],
   sessionId: string
 ): Promise<LocalPendingFilesCopyResult> {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   const maxSizeMb = await resolveMaxSizeMb()
   const refs: string[] = []
   for (const item of files) {

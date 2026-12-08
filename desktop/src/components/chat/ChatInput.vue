@@ -298,7 +298,7 @@ const emit = defineEmits<{
 }>()
 
 const sessionStore = useSessionStore()
-const isElectronClient = typeof window !== 'undefined' && !!(window as any).electronAPI
+const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
 const isTouchDevice = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 const isMobileViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false)
 function syncMobileViewport() {
@@ -894,7 +894,7 @@ async function addPendingFile(file: File) {
 function resolveLocalFilePath(file: File): string {
   const legacyPath = (file as File & { path?: string }).path
   if (typeof legacyPath === 'string' && legacyPath) return legacyPath
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   if (api?.getPathForFile) {
     try {
       const resolved = api.getPathForFile(file)
@@ -1060,7 +1060,7 @@ async function handleSend() {
 
 function openWorkspace() {
   if (!props.workspace) return
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   if (api?.openFolder) {
     api.openFolder(props.workspace)
   } else {
@@ -1093,7 +1093,7 @@ function onLocalWorkspaceChange(workspace: string) {
 }
 
 async function selectWorkspace() {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   if (api?.selectDirectory) {
     const dir = await api.selectDirectory()
     if (dir) emit('update:workspace', dir)

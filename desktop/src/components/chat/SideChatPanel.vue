@@ -255,7 +255,7 @@ const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 
 
 const parentExecutionMode = inject<Ref<string>>('executionMode', ref('CLOUD'))
-const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI
+const isElectron = typeof window !== 'undefined' && !!window.electronAPI
 
 /** 创建入口（每轮 fork 按钮 / + 边路任务），与主会话 ChatPanel 同源于 TaskView provide */
 const openSideTask = inject<

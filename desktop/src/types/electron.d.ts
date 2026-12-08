@@ -459,7 +459,7 @@ interface ElectronAPI {
   openTerminal(folderPath: string): Promise<void>
   showItemInFolder(fullPath: string): Promise<void>
 
-  toolExecute(toolName: string, args: any, requestId: string, workspace: string, sessionId: string, needApproval: boolean, dangerReason?: string, approvalHint?: any, shellEnv?: SessionShellEnv | null): Promise<any>
+  toolExecute(toolName: string, args: any, requestId: string, workspace: string, sessionId: number, needApproval: boolean, dangerReason?: string, approvalHint?: any, shellEnv?: SessionShellEnv | null): Promise<any>
   localReadFile(args: any): Promise<any>
   /** LOCAL 二进制字节读取（技术方案 §5.2）：zip / xlsx / docx / 媒体预览取数，返回 Buffer（结构化克隆为 Uint8Array）。 */
   localReadBytes(args: { path: string }): Promise<{ bytes?: Uint8Array; size?: number; error?: string }>
@@ -530,6 +530,8 @@ interface ElectronAPI {
   getDeviceInfo(): Promise<DesktopDeviceInfo>
   desktopShortcutSet(accel: string | null): Promise<DesktopPrefsSetResult>
   onDesktopShortcutFailed(callback: (data: DesktopShortcutFailedPayload) => void): RemoveListener
+  /** 等待审批任务栏闪烁（批次 29 提案 5）：flashFrame(true) 起闪，flashFrame(false) 复位 */
+  flashFrame(on: boolean): Promise<unknown>
   onTrayNewTask(callback: () => void): RemoveListener
   onTrayOpenSession(callback: (data: { sessionId?: string; parentSessionId?: string | null; title?: string }) => void): RemoveListener
   onTrayFirstCloseHint(callback: () => void): RemoveListener
@@ -588,7 +590,17 @@ interface ElectronAPI {
     onQualityRelay(callback: (payload: { sessionId: number; level: BrowserQualityLevel }) => void): RemoveListener
     /** CLOUD 画质/帧率控制下行（常开协作方案 2026-11-28）：主进程 → 主窗 renderer，data 为完整 control 对象 */
     onQualityControlRelay(callback: (payload: { sessionId: number; data: { level?: BrowserQualityLevel; quality?: BrowserQualityLevel; fps?: 4 | 8 | 12 } }) => void): RemoveListener
+    /** 按需推流（方案 2026-11-28 §6.3/§6.4）：直播 Tab 观看边沿上报（主窗）；send 即忘 */
+    watchSet(sessionId: number, watch: boolean): void
+    /** 观看边沿下行：主进程 → 主窗 renderer，由 useStreamWS 发 browser_live_watch 帧 */
+    onWatchRelay(callback: (payload: { sessionId: number; watch: boolean }) => void): RemoveListener
   }
+
+  /** MCP — renderer 触发，主进程连接并枚举工具 */
+  mcpSync(sessionId: number, servers: Array<{ name: string; connected: boolean; tools: unknown[]; error: string | null }>): Promise<{ reports?: Array<{ name: string; connected: boolean; tools: unknown[]; error: string | null }> } | null | undefined>
+  mcpClose(sessionId: number): Promise<unknown>
+  /** LOCAL 工作区根 AGENTS.md 读取（系统提示注入用）；读取失败返回 error 字段 */
+  readAgentsMd(workspace: string): Promise<{ error?: string; content?: string } | null | undefined>
 }
 
 declare interface BrowserLiveStateSnapshot {
@@ -604,9 +616,17 @@ declare interface BrowserLiveStateSnapshot {
     source: 'local' | 'cloud'
     /** sidecar 能力协商（D6）：刷新后经 getState 快照恢复协作输入入口（评审 P2-1） */
     startedControl: boolean
+    /** 手动画质档（镜像 preload snapshot()，缺了会让 renderer 内存态被 Object.assign 抹掉） */
+    manualQuality: boolean
+    inputUnsupported: boolean
+    /** 聚合观看态随快照下发（§12.4 R4）：renderer 刷新后据此重放 CLOUD watch 声明 */
+    watching: boolean
+    /** 最近一帧 JPEG（live 时才有；二进制链路下为 Uint8Array） */
+    frame: string | Uint8Array | null
   }>
 }
 
 declare interface Window {
-  electronAPI: ElectronAPI
+  /** Electron 壳注入的桥：Web / 安卓（Capacitor）下不存在，全部调用点必须走可选链或存在性判断 */
+  electronAPI?: ElectronAPI
 }

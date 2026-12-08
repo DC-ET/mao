@@ -14,7 +14,7 @@ const NEW_TASK_QUERY = 'newTask'
 let bridgeSetup = false
 
 function shellApi() {
-  const api = (window as any).electronAPI
+  const api = window.electronAPI
   return api && typeof api.onTrayNewTask === 'function' ? api : null
 }
 
@@ -67,7 +67,7 @@ function ensureDesktopShellBridge(): void {
   }
 
   if (typeof api.onDesktopShortcutFailed === 'function') {
-    api.onDesktopShortcutFailed((payload: { accel?: string; error?: string }) => {
+    api.onDesktopShortcutFailed((payload: { accel?: string | null; error?: string }) => {
       const accel = payload?.accel ? `（${payload.accel}）` : ''
       ElMessage.error(`快捷键注册失败${accel}：${payload?.error || '可能被其他程序占用'}`)
     })

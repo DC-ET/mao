@@ -1,3 +1,4 @@
+import { toApiError } from '../utils/apiError'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { decodeBrowserFrameBinary } from '@mao/contracts'
@@ -321,7 +322,7 @@ export function useStreamWS() {
   // Listen for skill sync completion from main process (register once)
   if (!skillSyncListenerRegistered && isElectronClient()) {
     skillSyncListenerRegistered = true
-    ;(window as any).electronAPI.onSkillSyncComplete?.((data: { sessionId: number; success: boolean; error?: string }) => {
+    ;window.electronAPI?.onSkillSyncComplete?.((data: { sessionId: number; success: boolean; error?: string }) => {
       sendOrQueueSkillSyncDone(data)
     })
   }
@@ -330,7 +331,7 @@ export function useStreamWS() {
   // renderer 发 WS 帧（WS 连接在本 renderer）。幂等注册，一次即可。
   if (!browserLiveStopRelayRegistered && isElectronClient()) {
     browserLiveStopRelayRegistered = true
-    ;(window as any).electronAPI?.browserLive?.onStopRelay?.((payload: { sessionId: number }) => {
+    ;window.electronAPI?.browserLive?.onStopRelay?.((payload: { sessionId: number }) => {
       if (payload?.sessionId != null) {
         void sendReliable({ type: 'browser_live_stop', sessionId: payload.sessionId })
       }
@@ -350,7 +351,7 @@ export function useStreamWS() {
   // Electron CLOUD：主进程把输入转请本 renderer 发 WS 帧（与 stop-relay 同范式）。
   if (!browserLiveInputRelayRegistered && isElectronClient()) {
     browserLiveInputRelayRegistered = true
-    ;(window as any).electronAPI?.browserLive?.onInputRelay?.((payload: {
+    ;window.electronAPI?.browserLive?.onInputRelay?.((payload: {
       sessionId: number
       payload: { targetId: string | null; events: unknown[] }
     }) => {
@@ -374,12 +375,12 @@ export function useStreamWS() {
   //（旧壳无 onQualityControlRelay，其 quality(level) 上报走旧通道回环）。
   if (!browserLiveQualityRelayRegistered && isElectronClient()) {
     browserLiveQualityRelayRegistered = true
-    ;(window as any).electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: BrowserQualityLevel }) => {
+    ;window.electronAPI?.browserLive?.onQualityRelay?.((payload: { sessionId: number; level: BrowserQualityLevel }) => {
       if (payload?.sessionId != null) {
         send({ type: 'browser_live_quality', sessionId: payload.sessionId, data: { level: payload.level } })
       }
     })
-    ;(window as any).electronAPI?.browserLive?.onQualityControlRelay?.((payload: {
+    ;window.electronAPI?.browserLive?.onQualityControlRelay?.((payload: {
       sessionId: number
       data: BrowserQualityControl
     }) => {
@@ -402,7 +403,7 @@ export function useStreamWS() {
   // 记账先于发送：发送失败（WS 未就绪）时重连重放兜底。
   if (!browserLiveWatchRelayRegistered && isElectronClient()) {
     browserLiveWatchRelayRegistered = true
-    ;(window as any).electronAPI?.browserLive?.onWatchRelay?.((payload: { sessionId: number; watch: boolean }) => {
+    ;window.electronAPI?.browserLive?.onWatchRelay?.((payload: { sessionId: number; watch: boolean }) => {
       if (payload?.sessionId == null) return
       const watching = payload.watch === true
       useBrowserLiveStore().recordWatchIntent(payload.sessionId, watching)
@@ -516,7 +517,7 @@ export function useStreamWS() {
         // dist 部署即刻更新而 preload/主进程要等重装壳。watch 通道（watchSet 上报 +
         // onWatchRelay 转发）不完整时不得声明 watchIntent：缺省 = 旧客户端 = 后端恒推
         //（今天行为）；否则 Tab 激活的 IPC 上报落空、无人声明观看，A 层门把帧全拦 → 黑屏
-        const electronAPIAny = (window as any).electronAPI
+        const electronAPIAny = window.electronAPI
         const watchChannelReady = !electron
           || (typeof electronAPIAny?.browserLive?.watchSet === 'function'
             && typeof electronAPIAny?.browserLive?.onWatchRelay === 'function')
@@ -682,9 +683,9 @@ export function useStreamWS() {
     // 关闭已订阅会话在桌面端的 MCP 连接（stdio 子进程 / HTTP 会话）
     const mcpSessionIds = Array.from(subscribedSessionIds)
     subscribedSessionIds.clear()
-    if (mcpSessionIds.length > 0 && typeof window !== 'undefined' && (window as any).electronAPI?.mcpClose) {
+    if (mcpSessionIds.length > 0 && typeof window !== 'undefined' && window.electronAPI?.mcpClose) {
       mcpSessionIds.forEach((sid) => {
-        ;(window as any).electronAPI.mcpClose?.(Number(sid)).catch?.((err: Error) =>
+        ;window.electronAPI?.mcpClose?.(Number(sid))?.catch?.((err: Error) =>
           console.warn('[mcp-close] failed for session', sid, err?.message))
       })
     }
@@ -1036,7 +1037,7 @@ export function useStreamWS() {
   function releaseApprovalsOnTerminal(sessionId: string) {
     const drained = drainApprovalEcho((entry) => entry.sessionId === sessionId)
     if (drained.length === 0 || !isElectronClient()) return
-    const electronAPI = (window as any).electronAPI
+    const electronAPI = window.electronAPI
     for (const requestId of drained) {
       void electronAPI?.respondToolApprovalRemote?.(requestId, false, false)
     }
@@ -1290,7 +1291,7 @@ export function useStreamWS() {
             // 浏览器直播收窗（方案 2026-11-20 v2 D5）：LOCAL 会话终态 → 主进程向 sidecar
             // 发停止（Browser.close 杀浏览器 + 收窗）。CLOUD 终态由后端 runner 通道收敛。
             if (isElectronClient()) {
-              ;(window as any).electronAPI?.browserLive?.sessionEnded?.(Number(sessionId), phase)
+              ;window.electronAPI?.browserLive?.sessionEnded?.(Number(sessionId), phase)
             }
             const cb = pendingCallbacks.get(sessionId)
             if (cb) {
@@ -1652,7 +1653,7 @@ export function useStreamWS() {
           const token = getToken() || ''
           const apiBase = apiBaseUrl()
             .replace(/\/v1\/?$/, '')
-          ;(window as any).electronAPI.skillSync?.(Number(sessionId), syncUrl, token, workspace || '', apiBase)
+          ;window.electronAPI?.skillSync?.(Number(sessionId), syncUrl, token, workspace || '', apiBase)
         } else {
           console.warn('[skill-sync] cannot sync:', { sessionId, syncUrl, hasElectronAPI: isElectronClient() })
         }
@@ -1672,9 +1673,9 @@ export function useStreamWS() {
           }).catch((err: Error) => console.error('[mcp-sync] report failed:', err?.message))
         }
         if (sessionId && Array.isArray(servers) && isElectronClient()) {
-          ;(window as any).electronAPI
-            .mcpSync?.(Number(sessionId), servers)
-            .then((resp: { reports?: Array<{ name: string; connected: boolean; tools: unknown[]; error: string | null }> }) => {
+          ;window.electronAPI
+            ?.mcpSync?.(Number(sessionId), servers)
+            ?.then((resp) => {
               reportToServer(resp?.reports || [])
             })
             .catch((err: Error) => {
@@ -1704,10 +1705,10 @@ export function useStreamWS() {
       case 'tool_execute': {
         if (!sessionId || !data) break
         const { requestId, toolName, arguments: toolArgs, workspace, needApproval, dangerReason, approvalHint, env: shellEnv } = data
-        if (typeof window !== 'undefined' && (window as any).electronAPI?.toolExecute) {
-          ;(window as any).electronAPI
-            .toolExecute(toolName, toolArgs, requestId, workspace, Number(sessionId), !!needApproval, dangerReason || null, approvalHint || null, shellEnv || null)
-            .then(async (response: { requestId: string; result: string | null; error: string | null }) => {
+        if (typeof window !== 'undefined' && window.electronAPI?.toolExecute) {
+          ;window.electronAPI
+            ?.toolExecute(toolName, toolArgs, requestId, workspace, Number(sessionId), !!needApproval, dangerReason || null, approvalHint || null, shellEnv || null)
+            ?.then(async (response: { requestId: string; result: string | null; error: string | null }) => {
               if (response.error) {
                 await sendReliable({
                   type: 'tool_error',
@@ -1742,9 +1743,11 @@ export function useStreamWS() {
         // （服务端 LOCAL_ONLY 投递只发 electron/cli 连接），仍保留 electronAPI 存在性守卫。
         // fire-and-forget：routeEvent 是同步函数，20 片发送循环不得阻塞同连接后续帧。
         if (!sessionId || !data) break
-        if (typeof window === 'undefined' || !(window as any).electronAPI?.localReadWorkspaceBytes) break
+        const electronForBytes = typeof window === 'undefined' ? undefined : window.electronAPI
+        if (!electronForBytes?.localReadWorkspaceBytes) break
+        const { localReadWorkspaceBytes: readLocalBytes } = electronForBytes
         void handleLocalFileFetch(data, Number(sessionId), {
-          readBytes: (payload) => (window as any).electronAPI.localReadWorkspaceBytes(payload),
+          readBytes: (payload) => readLocalBytes(payload),
           send: sendReliable,
         })
         break
@@ -1755,12 +1758,15 @@ export function useStreamWS() {
         // open / read / close 三段。浏览器标签页不会收到该帧，保留 electronAPI 存在性守卫。
         // fire-and-forget：单片读取不得阻塞同连接后续帧。
         if (!sessionId || !data) break
-        if (typeof window === 'undefined' || !(window as any).electronAPI?.localDeliveryOpen) break
+        const { localDeliveryOpen, localDeliveryRead, localDeliveryDigest, localDeliveryClose } =
+          (typeof window === 'undefined' ? undefined : window.electronAPI) ?? {}
+        // 四段能力齐全才进入（旧壳可能缺段）：缺任一段等同无该能力，丢弃本帧
+        if (!localDeliveryOpen || !localDeliveryRead || !localDeliveryDigest || !localDeliveryClose) break
         void handleDeliveryRead(data, Number(sessionId), {
-          open: (payload) => (window as any).electronAPI.localDeliveryOpen(payload),
-          read: (payload) => (window as any).electronAPI.localDeliveryRead(payload),
-          digest: (payload) => (window as any).electronAPI.localDeliveryDigest(payload),
-          close: (payload) => (window as any).electronAPI.localDeliveryClose(payload),
+          open: (payload) => localDeliveryOpen(payload),
+          read: (payload) => localDeliveryRead(payload),
+          digest: (payload) => localDeliveryDigest(payload),
+          close: (payload) => localDeliveryClose(payload),
           send: sendReliable,
         })
         break
@@ -1862,7 +1868,7 @@ export function useStreamWS() {
           // 不做「卡片是否存在」判断，否则决策早到（卡片还没渲染）会漏；主进程无对应 pending
           // 时由早到缓冲兜住。旧后端本地放行过的 id 不再回调，避免自己挡住自己。
           if (isElectronClient() && !released) {
-            const electronAPI = (window as any).electronAPI
+            const electronAPI = window.electronAPI
             void electronAPI?.respondToolApprovalRemote?.(
               requestId,
               data.approved === true,
@@ -1912,7 +1918,7 @@ export function useStreamWS() {
           if (cb) {
             pendingCallbacks.delete(sessionId)
             // Banner already shows the error — skip ephemeral toast in useChat catch
-            const err = new Error(message) as Error & { toastShown?: boolean }
+            const err = toApiError(new Error(message))
             err.toastShown = true
             cb.reject?.(err)
           }
@@ -1969,7 +1975,7 @@ export function useStreamWS() {
       case 'browser_live_absent': {
         const payload = { sessionId: sessionId != null ? Number(sessionId) : null, type: msg.type, data }
         if (isElectronClient()) {
-          ;(window as any).electronAPI?.browserLive?.relayEvent(payload)
+          ;window.electronAPI?.browserLive?.relayEvent(payload)
         } else {
           useBrowserLiveStore().ingest(payload)
         }
@@ -1989,7 +1995,7 @@ export function useStreamWS() {
     if (!frame) return
     const payload = { sessionId: frame.sessionId, type: 'browser_frame', data: { seq: frame.seq, jpegBytes: frame.jpeg } }
     if (isElectronClient()) {
-      ;(window as any).electronAPI?.browserLive?.relayEvent(payload)
+      ;window.electronAPI?.browserLive?.relayEvent(payload)
     } else {
       useBrowserLiveStore().ingest(payload)
     }

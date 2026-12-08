@@ -227,7 +227,7 @@ export function useTerminal() {
     if (electronListenersInitialized || !isElectron) return
     electronListenersInitialized = true
 
-    window.electronAPI.terminal.onData(
+    window.electronAPI!.terminal.onData(
       ({ id, data }: { id: string; data: string }) => {
         const inst = instances.get(id)
         if (inst) {
@@ -236,7 +236,7 @@ export function useTerminal() {
       }
     )
 
-    window.electronAPI.terminal.onExit(
+    window.electronAPI!.terminal.onExit(
       ({ id }: { id: string; exitCode: number }) => {
         removeTab(id)
       }
@@ -317,7 +317,7 @@ export function useTerminal() {
   function writeInstance(id: string, inst: TerminalInstance, data: string): void {
     if (data === '') return
     if (inst.mode === 'local') {
-      window.electronAPI.terminal.write(id, data)
+      window.electronAPI!.terminal.write(id, data)
     } else {
       terminalWS.sendInput(id, data)
     }
@@ -338,7 +338,7 @@ export function useTerminal() {
       }
     }
 
-    const result = await window.electronAPI.terminal.create({
+    const result = await window.electronAPI!.terminal.create({
       cwd,
       cols: DEFAULT_COLS,
       rows: DEFAULT_ROWS,
@@ -349,10 +349,10 @@ export function useTerminal() {
 
     const dataDisposer = terminal.onData((data) => {
       const output = modifiers.applyModifiers(data)
-      if (output !== '') window.electronAPI.terminal.write(id, output)
+      if (output !== '') window.electronAPI!.terminal.write(id, output)
     })
     const resizeDisposer = terminal.onResize(({ cols, rows }) => {
-      window.electronAPI.terminal.resize(id, cols, rows)
+      window.electronAPI!.terminal.resize(id, cols, rows)
     })
 
     instances.set(id, {
@@ -658,7 +658,7 @@ export function useTerminal() {
     nextTick(() => {
       inst.fitAddon.fit()
       if (inst.mode === 'local') {
-        window.electronAPI.terminal.resize(id, inst.terminal.cols, inst.terminal.rows)
+        window.electronAPI!.terminal.resize(id, inst.terminal.cols, inst.terminal.rows)
       } else {
         terminalWS.sendResize(id, inst.terminal.cols, inst.terminal.rows)
       }
@@ -745,7 +745,7 @@ export function useTerminal() {
         }
       }
     } else if (isElectron) {
-      await window.electronAPI.terminal.kill(id)
+      await window.electronAPI!.terminal.kill(id)
     }
     removeTab(id)
   }

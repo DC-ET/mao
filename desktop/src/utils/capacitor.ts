@@ -17,7 +17,7 @@ export function isAndroidCapacitor(): boolean {
  * 返回是否成功打开（window.open 被拦截时 false）。
  */
 export async function openExternalUrl(url: string): Promise<boolean> {
-  const electronApi = (window as any).electronAPI
+  const electronApi = window.electronAPI
   if (electronApi?.openExternal) {
     await electronApi.openExternal(url)
     return true

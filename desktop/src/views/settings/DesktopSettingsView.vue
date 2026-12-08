@@ -122,7 +122,7 @@ const form = reactive<{
 })
 
 function prefsApi() {
-  return (window as any).electronAPI
+  return window.electronAPI
 }
 
 async function load() {
@@ -314,7 +314,7 @@ onMounted(() => {
     })
   }
   if (api?.onDesktopShortcutFailed) {
-    disposeShortcutFailed = api.onDesktopShortcutFailed((data: { accel?: string; error?: string }) => {
+    disposeShortcutFailed = api.onDesktopShortcutFailed((data: { accel?: string | null; error?: string }) => {
       const accel = data.accel ? `（${data.accel}）` : ''
       shortcutError.value = `注册失败${accel}：${data.error || '可能被其他程序占用'}`
     })

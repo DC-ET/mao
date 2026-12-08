@@ -12,7 +12,7 @@ export async function collectLocalUnsyncedSkills(
 ): Promise<LocalSkillReport[] | undefined> {
   if (executionMode !== 'LOCAL' || !isElectron) return undefined
   try {
-    const result = await (window as any).electronAPI.listLocalSkills()
+    const result = await window.electronAPI?.listLocalSkills()
     if (!result || result.error || !Array.isArray(result.skills) || result.skills.length === 0) {
       return undefined
     }

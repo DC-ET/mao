@@ -13,6 +13,6 @@ export function isTouchTerminal(): boolean {
   } catch {
     // 读取失败按非原生壳处理
   }
-  if ((window as any).electronAPI) return false
+  if (window.electronAPI) return false
   return window.matchMedia?.('(pointer: coarse)').matches === true
 }
