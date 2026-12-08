@@ -2,6 +2,7 @@ import { newFrameId, type RuntimeResponseFrame, type ScriptProbeFrameCredentials
 import { SCRIPT_PROBE_MAX_STDOUT_BYTES, type ScriptProbeResult } from '../../signal/script-probe.js';
 import type { ContainerEntry } from './container-registry.js';
 import type { ChannelConnection } from './runtime-channel-server.js';
+import { errorText } from '../../common/errors.js';
 
 /**
  * 宿主侧脚本探针桥（docs/plan/2026-11/2026-11-10-script-probe-container-isolation-technical-design.md §4 步骤 4）。
@@ -129,5 +130,5 @@ function toScriptProbeResult(frame: Extract<RuntimeResponseFrame, { type: 'scrip
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }

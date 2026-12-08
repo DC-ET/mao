@@ -3,6 +3,8 @@ import type { ChatMessage } from '../llm/chat-request.js';
 import type { ToolAttachment } from './tool-attachment.js';
 import { isRealUserMessage } from './compaction-service.js';
 import { harnessLog } from '../log.js';
+import { isPlainObject } from '../../common/object.js';
+import { parseJsonSafe } from '../../common/safe-json.js';
 
 /**
  * Agent 无进展工具循环止损（技术方案 2026-10-21 §4）。
@@ -127,7 +129,7 @@ export function isNoProgressExempt(call: NoProgressCall): boolean {
  */
 export function canonicalArgs(raw: string): string {
   const text = raw ?? '';
-  const parsed = parseJson(text);
+  const parsed = parseJsonSafe(text);
   if (parsed.ok) return stableStringify(parsed.value);
   return text.trim().replace(/\s+/g, ' ');
 }
@@ -302,7 +304,7 @@ function buildRoundCalls(
 }
 
 function normalizeResult(toolName: string, content: string): string {
-  const parsed = parseJson(content);
+  const parsed = parseJsonSafe(content);
   const semanticKeys = SEMANTIC_KEYS_BY_TOOL.get(toolName);
   if (semanticKeys != null) {
     // 按工具归一化（白名单）：只留语义字段，随机 id / 传输字段 / 时间推导字段全剔除
@@ -355,37 +357,26 @@ export function shortHash(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 16);
 }
 
-function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false };
-  }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function trimTrailingWhitespace(text: string): string {
   return text.replace(/\s+$/, '');
 }
 
 function isShellWaitAction(argumentsJson: string): boolean {
-  const parsed = parseJson(argumentsJson ?? '');
+  const parsed = parseJsonSafe(argumentsJson ?? '');
   if (!parsed.ok || !isPlainObject(parsed.value)) return false;
   const action = parsed.value.action;
   return action === 'await_async' || action === 'write_stdin';
 }
 
 function isIncompleteShellResult(resultContent: string): boolean {
-  const parsed = parseJson(resultContent ?? '');
+  const parsed = parseJsonSafe(resultContent ?? '');
   if (!parsed.ok || !isPlainObject(parsed.value)) return false;
   return parsed.value.completed === false;
 }
 
 function isTimedOutResult(resultContent: string): boolean {
-  const parsed = parseJson(resultContent ?? '');
+  const parsed = parseJsonSafe(resultContent ?? '');
   if (!parsed.ok || !isPlainObject(parsed.value)) return false;
   return parsed.value.timedOut === true || parsed.value.timed_out === true;
 }

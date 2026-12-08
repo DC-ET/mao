@@ -1,4 +1,5 @@
 import type { OutboundEvent } from './types.js';
+import { errorText } from '../common/errors.js';
 
 /** 出站投递显式超时（对齐 webhook-sender.ts 的 10s 做法）。 */
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -56,7 +57,7 @@ export class GenericHttpWebhookSender {
       const retryable = response.status === 429 || response.status >= 500;
       return { success: false, retryable, httpStatus: response.status, error: `目标返回 ${response.status}` };
     } catch (e) {
-      return { success: false, retryable: true, httpStatus: null, error: e instanceof Error ? e.message : String(e) };
+      return { success: false, retryable: true, httpStatus: null, error: errorText(e) };
     }
   }
 }

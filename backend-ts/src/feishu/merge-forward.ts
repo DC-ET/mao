@@ -5,6 +5,7 @@ import { replaceMentionKeys } from './event-normalizer.js';
 import { collectPostImageKeys, describeMessageText, FEISHU_MERGE_FORWARD_TEXT } from './message-detail.js';
 import { botSenderLabel } from './message.service.js';
 import { clipByCodePoints } from '../common/utf8.js';
+import { errorText } from '../common/errors.js';
 
 /** 固定英文常量的单一来源在 message-detail.ts（describeMessageText 生成占位时使用），此处 re-export 保持既有引用。 */
 export { FEISHU_MERGE_FORWARD_TEXT };
@@ -296,7 +297,7 @@ async function preloadImages(
         const path = await download(ref);
         if (path != null && path !== '') images.set(ref.imageKey, path);
       } catch (error) {
-        console.warn(`下载合并转发图片失败, child=${ref.childMessageId}, anchor=${ref.anchorMessageId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`下载合并转发图片失败, child=${ref.childMessageId}, anchor=${ref.anchorMessageId}: ${errorText(error)}`);
       }
     }));
   }
@@ -338,7 +339,7 @@ async function lookupNames(
   try {
     return await resolveUserNames([...ids]);
   } catch (error) {
-    console.warn(`展开飞书合并转发时解析发送人姓名失败, messageId=${messageId}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`展开飞书合并转发时解析发送人姓名失败, messageId=${messageId}: ${errorText(error)}`);
     return new Map();
   }
 }
@@ -367,7 +368,7 @@ async function writeMergeForwardFile(workspace: string, messageId: string, conte
     await writeFile(path, content, 'utf8');
     return path;
   } catch (error) {
-    console.warn(`合并转发全文落盘失败, messageId=${messageId}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`合并转发全文落盘失败, messageId=${messageId}: ${errorText(error)}`);
     return null;
   }
 }

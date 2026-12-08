@@ -3,6 +3,7 @@ import { hasText } from '../common/case.js';
 import { requireUserId, sendOk } from '../common/http-error.js';
 import type { AgentService } from '../agent/agent.service.js';
 import { EMBED_AGENT_ID_KEY, type SystemSettingService } from '../settings/settings.service.js';
+import { errorText } from '../common/errors.js';
 
 export interface EmbedRouteDeps {
   systemSettingService: SystemSettingService;
@@ -48,7 +49,7 @@ export async function resolveEmbedAgentId(
         return agent.id!;
       }
     } catch (e) {
-      console.warn(`Embed 助手 Agent 配置无效 (${configured})，回落默认 Agent: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`Embed 助手 Agent 配置无效 (${configured})，回落默认 Agent: ${errorText(e)}`);
     }
   }
   const fallback = await agentService.getDefaultAgent().catch(() => null);

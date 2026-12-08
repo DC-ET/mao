@@ -1,4 +1,6 @@
 import type { SessionTodo } from '../todo/entity/session-todo.js';
+import { isPlainObject } from '../../common/object.js';
+import { parseJsonSafe } from '../../common/safe-json.js';
 
 /**
  * 任务台账 `<system-notice>` 注入（技术方案 2026-11-25）。
@@ -66,20 +68,10 @@ export interface TodoNoticeFromResult {
 
 export function noticeFromTaskToolResult(toolName: string, resultContent: string): TodoNoticeFromResult | null {
   if (!TASK_TOOL_NAMES.has(toolName)) return null;
-  const parsed = parseJson(resultContent);
+  const parsed = parseJsonSafe(resultContent);
   if (!parsed.ok || !isPlainObject(parsed.value)) return null;
   if (!Array.isArray(parsed.value.todos)) return null;
   return { ok: true, notice: buildTodoStateNotice(parsed.value.todos as SessionTodo[]) };
 }
 
-function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false };
-  }
-}
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
-}

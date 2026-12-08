@@ -8,6 +8,7 @@ import { describeMessageText, FEISHU_CARD_UPGRADE_FALLBACK } from './message-det
 import type { FeishuMessageDetail } from './message-detail.js';
 import { isUnexpandedMergeForwardText } from './merge-forward.js';
 import { InboundMergeWindow } from '../common/inbound-merge-window.js';
+import { errorText } from '../common/errors.js';
 
 /** 触发前同步补齐的待富化行上限：正常只有刚到达的一两条，上限只是防御僵死行拖慢触发。 */
 const PENDING_FLUSH_LIMIT = 10;
@@ -204,7 +205,7 @@ export class FeishuInboundProcessor {
     try {
       await messageService.completeInboundMessage(entry.accountId, entry.messageId);
     } catch (error) {
-      console.warn(`飞书迟到消息 claim 收尾失败, messageId=${entry.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书迟到消息 claim 收尾失败, messageId=${entry.messageId}: ${errorText(error)}`);
     }
   }
 
@@ -367,7 +368,7 @@ export class FeishuInboundProcessor {
           try {
             await messageService.markGroupMessageEnriched(logId);
           } catch (markError) {
-            console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${markError instanceof Error ? markError.message : String(markError)}`);
+            console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${errorText(markError)}`);
           }
         }
         throw error;
@@ -400,7 +401,7 @@ export class FeishuInboundProcessor {
             if (completed) await messageService.completeInboundMessage(entry.accountId, entry.messageId);
             else await messageService.releaseInboundMessage(entry.accountId, entry.messageId);
           } catch (error) {
-            console.warn(`飞书入站 claim 收尾失败, messageId=${entry.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+            console.warn(`飞书入站 claim 收尾失败, messageId=${entry.messageId}: ${errorText(error)}`);
           }
         }
       }
@@ -509,7 +510,7 @@ export class FeishuInboundProcessor {
         ...event, accountId, messageId: entry.messageId, maoUserId: entry.maoUserId,
       });
     } catch (error) {
-      console.warn(`飞书话题会话预创建失败, threadId=${event.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书话题会话预创建失败, threadId=${event.threadId}: ${errorText(error)}`);
     }
   }
 
@@ -605,7 +606,7 @@ export class FeishuInboundProcessor {
       }, false, { enrichPending }));
       return { logId, pending: enrichPending ? { id: logId, messageId: rootId, msgType: detail.msgType } : null };
     } catch (error) {
-      console.warn(`补拉话题根消息失败, accountId=${accountId}, chatId=${chatId}, rootId=${rootId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`补拉话题根消息失败, accountId=${accountId}, chatId=${chatId}, rootId=${rootId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -673,7 +674,7 @@ export class FeishuInboundProcessor {
       const quoted = await this.options.resolveQuotedMessage(accountId, event);
       return quoted == null || quoted.trim() === '' ? undefined : quoted;
     } catch (error) {
-      console.warn(`解析飞书引用消息失败, messageId=${event.messageId}, parentId=${event.parentId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`解析飞书引用消息失败, messageId=${event.messageId}, parentId=${event.parentId}: ${errorText(error)}`);
       return undefined;
     }
   }
@@ -696,13 +697,13 @@ export class FeishuInboundProcessor {
       await this.prewarmGroupCardText(accountId, logId, event);
       if (options?.skipMergeForward !== true) await this.prewarmMergeForward(accountId, logId, event);
     } catch (error) {
-      console.warn(`飞书群消息后台富化失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书群消息后台富化失败, messageId=${event.messageId}: ${errorText(error)}`);
     } finally {
       // 无论富化成败都要放行水位线；失败时保留懒加载占位符，但不能永久卡住后续消息。
       try {
         await messageService?.markGroupMessageEnriched(logId);
       } catch (error) {
-        console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${errorText(error)}`);
       }
     }
   }
@@ -721,7 +722,7 @@ export class FeishuInboundProcessor {
     try {
       pending = await messageService.listPendingGroupMessages(accountId, event.chatId, event.threadId ?? null, PENDING_FLUSH_LIMIT);
     } catch (error) {
-      console.warn(`查询飞书待富化群消息失败, chatId=${event.chatId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`查询飞书待富化群消息失败, chatId=${event.chatId}: ${errorText(error)}`);
       return;
     }
     const rows = upToLogId == null ? pending : pending.filter((row) => row.id <= upToLogId);
@@ -763,13 +764,13 @@ export class FeishuInboundProcessor {
         await messageService?.updateGroupMessageContent(row.id, excerpt);
       }
     } catch (error) {
-      console.warn(`触发前展开飞书合并转发失败, messageId=${row.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`触发前展开飞书合并转发失败, messageId=${row.messageId}: ${errorText(error)}`);
     } finally {
       // 与后台富化一致：无论成败都放行水位线，失败时保留占位文本，不永久卡住后续消息。
       try {
         await messageService?.markGroupMessageEnriched(row.id);
       } catch (error) {
-        console.warn(`飞书群消息富化完成标记失败, logId=${row.id}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群消息富化完成标记失败, logId=${row.id}: ${errorText(error)}`);
       }
     }
   }
@@ -787,7 +788,7 @@ export class FeishuInboundProcessor {
         const path = await this.options.downloadGroupImage?.(accountId, event, imageKeys[index], index);
         if (path != null && path !== '') refs.push(`@{${path}}@`);
       } catch (error) {
-        console.warn(`飞书群图片预下载失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群图片预下载失败, messageId=${event.messageId}: ${errorText(error)}`);
       }
     }
     for (let index = 0; index < fileItems.length; index++) {
@@ -795,7 +796,7 @@ export class FeishuInboundProcessor {
         const path = await this.options.downloadGroupFile?.(accountId, event, fileItems[index], index);
         if (path != null && path !== '') refs.push(`@{${path}}@`);
       } catch (error) {
-        console.warn(`飞书群文件预下载失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群文件预下载失败, messageId=${event.messageId}: ${errorText(error)}`);
       }
     }
     if (refs.length === 0) return;
@@ -816,7 +817,7 @@ export class FeishuInboundProcessor {
         : null;
       return await this.options.expandMergeForward(accountId, messageId, workspace);
     } catch (error) {
-      console.warn(`展开飞书合并转发失败, messageId=${messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`展开飞书合并转发失败, messageId=${messageId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -840,19 +841,19 @@ export class FeishuInboundProcessor {
         await messageService?.updateGroupMessageSenderName(logId, event.senderName);
       }
     } catch (error) {
-      console.warn(`回填飞书发送人姓名失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`回填飞书发送人姓名失败, messageId=${event.messageId}: ${errorText(error)}`);
     }
     try {
       next = await this.expandMergeForwardText(accountId, event);
       if (next.text !== event.text) await messageService?.updateGroupMessageContent(logId, next.text);
     } catch (error) {
-      console.warn(`展开飞书合并转发失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`展开飞书合并转发失败, messageId=${event.messageId}: ${errorText(error)}`);
       next = event;
     } finally {
       try {
         await messageService?.markGroupMessageEnriched(logId);
       } catch (error) {
-        console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群消息富化完成标记失败, logId=${logId}: ${errorText(error)}`);
       }
     }
     return next;
@@ -879,7 +880,7 @@ export class FeishuInboundProcessor {
       if (upgraded === '' || upgraded === FEISHU_CARD_UPGRADE_FALLBACK) return;
       await this.options.messageService?.updateGroupMessageContent(logId, upgraded);
     } catch (error) {
-      console.warn(`飞书卡片文本预升级失败, messageId=${event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书卡片文本预升级失败, messageId=${event.messageId}: ${errorText(error)}`);
     }
   }
 
@@ -909,7 +910,7 @@ export class FeishuInboundProcessor {
     try {
       sentCard = await this.options.sendUnauthorizedCard?.(accountId, event) ?? false;
     } catch (error) {
-      console.warn(`飞书绑定卡片发送失败，使用文本回退: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书绑定卡片发送失败，使用文本回退: ${errorText(error)}`);
     }
     if (!sentCard) await this.sendUnauthorized(accountId, event);
   }

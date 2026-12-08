@@ -3,6 +3,7 @@ import { encryptAes128Ecb } from '../crypto/aes-gcm.js';
 import type { CdnMedia, WeixinBotConfig, WeixinChannelAccount } from './types.js';
 import { DEFAULT_CDN_BASE } from './types.js';
 import { createWeixinHttpClient, type WeixinHttpClient } from './weixin-http.js';
+import { errorText } from '../common/errors.js';
 
 const MEDIA_TYPE_IMAGE = 1;
 const MEDIA_TYPE_FILE = 3;
@@ -161,7 +162,7 @@ export class WeixinMediaUploadService {
 function isRetryableNetworkFailure(failure: unknown): boolean {
   let cause: unknown = failure;
   while (cause) {
-    const msg = cause instanceof Error ? cause.message : String(cause);
+    const msg = errorText(cause);
     const code = cause && typeof cause === 'object' && 'code' in cause ? String((cause as { code: unknown }).code) : '';
     if (
       code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'EPIPE'

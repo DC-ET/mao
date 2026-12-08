@@ -4,6 +4,7 @@ import type { MysqlOutboundDeliveryRepository, MysqlOutboundSubscriptionReposito
 import { hmacSignature } from './hmac.js';
 import type { GenericHttpWebhookSender } from './generic-webhook-sender.js';
 import { isOutboundEvent, type OutboundEvent } from './types.js';
+import { errorText } from '../common/errors.js';
 
 /** 重试退避（分钟）：1 / 5 / 25，共 3 次重试后终态 FAILED（技术方案 §5.5）。 */
 const RETRY_DELAY_MINUTES = [1, 5, 25];
@@ -134,7 +135,7 @@ export class OutboundDeliveryScheduler {
       // 抛出型失败（secret 解密抛出、发送器前置异常、回写瞬断）与 result 失败同口径收口：
       // 否则行停在 SENDING，被 recoverInterrupted 反复复位重认领且 attempt_count 永不推进，
       // 到不了 3 次重试后的 FAILED 终态与审计（技术方案 §5.5）。
-      const error = e instanceof Error ? e.message : String(e);
+      const error = errorText(e);
       try {
         const row = await this.deps.deliveryRepo.findById(deliveryId);
         if (row == null || row.subscriptionId == null) return;

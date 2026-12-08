@@ -7,6 +7,7 @@ import type { LdapSettings } from '../settings/types.js';
 import type { LoginVO, User, UserRepository, UserRoleRepository } from '../user/types.js';
 import { UserService } from '../user/user.service.js';
 import { formatNow } from './auth.service.js';
+import { errorText } from '../common/errors.js';
 
 export class LdapAuthService {
   constructor(
@@ -90,7 +91,7 @@ export class LdapAuthService {
         throw e;
       }
       console.error(`LDAP authentication failed for user: ${username}`, e);
-      throw new BusinessException(5004, `LDAP 认证失败: ${e instanceof Error ? e.message : String(e)}`);
+      throw new BusinessException(5004, `LDAP 认证失败: ${errorText(e)}`);
     }
   }
 }

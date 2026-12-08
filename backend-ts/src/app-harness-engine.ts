@@ -218,6 +218,13 @@ export interface HarnessEngineResult {
 export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineResult {
   const d = deps as any;
   const { cfg, apiPrefix, uploadDir, harnessTuning } = d;
+
+  // 飞书 Bot client 必存在获取（OD-8 去重）：Bot 不存在/未启用时统一报错文案。
+  const requireFeishuClient = async (appId: string | number): Promise<any> => {
+    const client = await d.getFeishuClient(Number(appId));
+    if (client == null) throw new Error(`飞书Bot不存在或未启用: ${appId}`);
+    return client;
+  };
   const sendDownloadTickets = d.sendDownloadTickets ?? null;
 
   // 特色工具模型统一解析器（技术方案 2026-11-27 默认模型 + Agent 指定模型）：
@@ -284,16 +291,14 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     },
     feishuMediaDownloader: {
       download: async (appId: string, messageId: string, fileKey: string, type: 'image' | 'file', maxBytes: number) => {
-        const client = await d.getFeishuClient(Number(appId));
-        if (client == null) throw new Error(`飞书Bot不存在或未启用: ${appId}`);
+        const client = await requireFeishuClient(appId);
         return downloadFeishuMediaBuffer(client, messageId, fileKey, type, maxBytes);
       },
     },
     feishuGroupMediaLookup: { findMediaByMessageId: (messageId: string) => d.feishuMessageRepository.findMediaByMessageId(messageId) } as never,
     feishuMessageDetailFetcher: {
       fetchMessageDetail: async (appId: string, messageId: string) => {
-        const client = await d.getFeishuClient(Number(appId));
-        if (client == null) throw new Error(`飞书Bot不存在或未启用: ${appId}`);
+        const client = await requireFeishuClient(appId);
         const detail = await fetchFeishuMessageDetail(client, messageId);
         return detail == null ? null : { fileKey: detail.fileKey ?? null, fileName: detail.fileName ?? null, msgType: detail.msgType, postFiles: detail.postFiles ?? null };
       },
@@ -312,16 +317,14 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
         return target;
       },
       sendImage: async (target: any, image: any, sessionId: number | null) => {
-        const client = await d.getFeishuClient(Number(target.appId));
-        if (client == null) throw new Error(`飞书Bot不存在或未启用: ${target.appId}`);
+        const client = await requireFeishuClient(target.appId);
         const messageId = await sendFeishuImage(client, target, image);
         if (messageId != null && sessionId != null && target.receiveIdType !== 'chat_id') {
           await d.feishuMessageService.recordP2pMessage(target.appId, messageId, sessionId, 'OUT');
         }
       },
       sendFile: async (target: any, fileName: string, file: any, sessionId: number | null) => {
-        const client = await d.getFeishuClient(Number(target.appId));
-        if (client == null) throw new Error(`飞书Bot不存在或未启用: ${target.appId}`);
+        const client = await requireFeishuClient(target.appId);
         const messageId = await sendFeishuFile(client, target, fileName, file);
         if (messageId != null && sessionId != null && target.receiveIdType !== 'chat_id') {
           await d.feishuMessageService.recordP2pMessage(target.appId, messageId, sessionId, 'OUT');

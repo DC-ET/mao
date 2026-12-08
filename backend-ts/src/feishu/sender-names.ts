@@ -1,3 +1,4 @@
+import { errorText } from '../common/errors.js';
 /** 合并转发里同一批人反复出现，按 50 个一批查姓名，并复用入站姓名缓存。 */
 
 const BATCH_SIZE = 50;
@@ -48,7 +49,7 @@ export async function batchResolveFeishuUserNames(
         cache?.set(id, name);
       }
     } catch (error) {
-      console.warn(`批量获取飞书发送人姓名失败, code=unknown: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`批量获取飞书发送人姓名失败, code=unknown: ${errorText(error)}`);
     }
   }
   return result;

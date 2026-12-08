@@ -28,6 +28,7 @@ import type { OpenApiCallLogCleanup } from './openapi/open-api-call-log.cleanup.
 import type { WatcherScheduler } from './signal/watcher-scheduler.js';
 import type { SignalCheckCleanup } from './signal/signal-check-cleanup.js';
 import type { EcpRenewScheduler } from './auth/ecp-renew.scheduler.js';
+import { errorText } from './common/errors.js';
 
 /** 停机时需要优雅关闭的所有组件。 */
 export interface ShutdownDeps {
@@ -100,7 +101,7 @@ export function createShutdownHandler(deps: ShutdownDeps): () => Promise<void> {
       try {
         await sessionService.markInterruptedIfActive(sessionId);
       } catch (error) {
-        console.error(`标记被中断会话失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`标记被中断会话失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     }
   };

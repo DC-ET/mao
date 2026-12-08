@@ -18,6 +18,7 @@ import {
 import type { MysqlEcpSessionRepository } from './ecp-session.repository.js';
 import type { EcpChannelCallbackOutcome } from './ecp-channel-callback-page.js';
 import type { ChannelBindOutcome } from '../channel-bind/bind-flow.js';
+import { errorText } from '../common/errors.js';
 
 const ECP_PROCESSING = 'PROCESSING';
 const STATE_EXPIRES_SECONDS = 300;
@@ -120,7 +121,7 @@ export class EcpAuthService {
       const pendingResult = await this.onAuthenticated?.(user, state!);
       return { user, pendingResult: pendingResult ?? undefined };
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       try {
         await this.stateRepo.updateByState(state!, ECP_PROCESSING, { status: ECP_FAILED, errorMessage: message });
       } catch (stateError) {
@@ -175,7 +176,7 @@ export class EcpAuthService {
       }
       return { kind: 'success', message: account };
     } catch (error) {
-      return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+      return { kind: 'failed', message: errorText(error) };
     }
   }
 

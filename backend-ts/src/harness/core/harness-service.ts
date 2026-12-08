@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { nowSql } from '../../common/datetime.js';
+import { hasText } from '../../common/case.js';
 import { AtomicBoolean } from '../atomic-boolean.js';
 import { harnessLog } from '../log.js';
 import { isPageWriteTool } from '../page-tool-kinds.js';
@@ -1114,10 +1115,6 @@ export class HarnessService {
     if (modelId != null) return this.llmModelMapper.selectById(modelId);
     return this.llmModelMapper.selectDefault ? this.llmModelMapper.selectDefault() : null;
   }
-}
-
-function hasText(value: string | null | undefined): boolean {
-  return value != null && value.trim().length > 0;
 }
 
 function applyDiffPayload(change: FileChange, diff: Record<string, unknown> | null | undefined): void {

@@ -5,6 +5,7 @@ import { crc32 } from 'node:zlib';
 import mysql from 'mysql2/promise';
 import type { AppConfig } from '../config/app-config.js';
 import { parseJdbcUrl } from '../config/app-config.js';
+import { errorText } from '../common/errors.js';
 
 const HISTORY_TABLE = 'flyway_schema_history';
 const LOCK_NAME = 'Flyway';
@@ -323,7 +324,7 @@ export async function migrateWithDb(
         nextRank += 1;
         console.info(`Flyway migrated ${migration.script}`);
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errorText(err);
         try {
           await insertHistory(db, {
             installedRank: nextRank,

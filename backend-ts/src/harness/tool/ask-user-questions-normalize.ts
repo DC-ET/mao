@@ -9,6 +9,7 @@
  * 本模块只做“解壳 + 透传”：把字符串化 JSON 一路解开到对象/数组，
  * 字段内容不增删改（保持旧行为的透传语义），客户端拿到的就是可渲染结构。
  */
+import { parseJsonSafe } from '../../common/safe-json.js';
 
 export interface AskUserQuestionsArgs {
   questions: Array<Record<string, unknown>>;
@@ -23,11 +24,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 function parseJson(raw: string): unknown | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[') && !trimmed.startsWith('"')) return null;
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return null;
-  }
+  const parsed = parseJsonSafe(trimmed);
+  return parsed.ok ? parsed.value : null;
 }
 
 /** 递归剥掉双重编码壳：JSON 字符串→parse→对象/数组。 */

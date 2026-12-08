@@ -76,6 +76,7 @@ import type { EmbedPageToolRegistry } from '../../harness/embed-page-tool-regist
 import type { McpConnectionError } from '../../harness/mcp/entity/mcp-server.js';
 import type { ApprovalHint } from '../../harness/approval/approval-hint.js';
 import type { ApprovalRequestPayload } from '../../harness/approval/approval-registry.js';
+import { errorText } from '../../common/errors.js';
 
 /**
  * LOCAL 会话执行端未连接的拒绝文案。经 WS error 帧送达前端并原样展示给用户（弹窗 / 错误横幅），
@@ -1815,7 +1816,7 @@ export class StreamingWsHandler {
       this.runningTasks.set(sessionId, future);
       return true;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       console.error(`Failed to submit agent execution for session ${sessionId}: ${message}`);
       this.executionClaims.delete(sessionId);
       this.autoConsumingSessionIds.delete(sessionId);
@@ -2097,7 +2098,7 @@ export class StreamingWsHandler {
       await this.deps.sessionService.editMessageAndTruncate(sessionId, messageId, content, images);
     } catch (e) {
       this.executionClaims.delete(sessionId);
-      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: `编辑消息失败: ${e instanceof Error ? e.message : String(e)}` }));
+      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: `编辑消息失败: ${errorText(e)}` }));
       return;
     }
     const messageContent: unknown = images.length === 0 ? content : contentParts(content, images);
@@ -2122,7 +2123,7 @@ export class StreamingWsHandler {
       this.deps.agentLoop.removeCancelFlag(sessionId);
       this.executionClaims.delete(sessionId);
       this.deps.registry.send(userId, wsEvent('error', sessionId, {
-        message: `编辑重发失败: ${e instanceof Error ? e.message : String(e)}`,
+        message: `编辑重发失败: ${errorText(e)}`,
       }));
     }
   }
@@ -2219,7 +2220,7 @@ export class StreamingWsHandler {
       try {
         await this.deps.approvalEscalationSuppressor.suppressByRequest(sessionId, requestId);
       } catch (e) {
-        console.warn(`Failed to suppress approval escalation: sessionId=${sessionId}, requestId=${requestId}, error=${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`Failed to suppress approval escalation: sessionId=${sessionId}, requestId=${requestId}, error=${errorText(e)}`);
       }
     }
   }
@@ -3481,7 +3482,7 @@ export class StreamingWsHandler {
       ]);
       return null;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       console.warn(`Skill sync failed for session ${sessionId}: ${message}`);
       return message;
     } finally {

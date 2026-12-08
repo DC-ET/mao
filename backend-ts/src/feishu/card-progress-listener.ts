@@ -6,6 +6,7 @@ import { stripCitationMarkers } from '../session/util/citation-markers.js';
 import { clipByCodePoints } from '../common/utf8.js';
 import { CARD_BODY_MAX, clipCardText } from '../common/card-text.js';
 import { formatFeishuDuration } from './progress-card.js';
+import { errorText } from '../common/errors.js';
 
 export interface FeishuCardProgress {
   /**
@@ -254,7 +255,7 @@ export class FeishuCardProgressListener implements AgentEventListener {
       await this.progress.update(status, round, trimCardText(content), tools, terminalMessageId);
       return true;
     } catch (error) {
-      console.warn(`飞书进度卡片更新失败: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书进度卡片更新失败: ${errorText(error)}`);
       return false;
     }
   }

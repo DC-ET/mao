@@ -4,6 +4,7 @@ import https from 'node:https';
 import type { Readable } from 'node:stream';
 import { signCosRequest, signObsRequest, signOssRequest } from './storage-signer.js';
 import type { CosSettings, ObsSettings, OssSettings } from '../settings/types.js';
+import { errorText } from '../common/errors.js';
 
 export type ObjectStorageProvider = 'oss' | 'cos' | 'obs';
 export type ObjectStorageConfig = OssSettings | CosSettings | ObsSettings;
@@ -34,10 +35,6 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_TIMEOUT_MS = 60_000;
 /** 必须短于 lifecycle 30 分钟租约，保证 stale 重领时没有旧请求仍在写。 */
 const PUT_DEADLINE_MS = 5 * 60_000;
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function responseError(status: number): ObjectStorageError {
   const kind = status === 404 ? 'not-found' : status === 401 || status === 403 ? 'auth' : 'response';

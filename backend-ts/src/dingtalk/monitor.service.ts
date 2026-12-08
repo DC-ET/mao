@@ -2,6 +2,7 @@ import { decryptAesGcm } from '../crypto/aes-gcm.js';
 import { normalizeDingtalkEvent } from './event-normalizer.js';
 import type { DingtalkInboundProcessor } from './inbound-processor.js';
 import type { DingtalkBot, DingtalkBotRepository } from './types.js';
+import { errorText } from '../common/errors.js';
 
 export const DINGTALK_ROBOT_TOPIC = '/v1.0/im/bot/messages/get';
 export const DINGTALK_CARD_TOPIC = '/v1.0/card/instances/callback';
@@ -270,7 +271,7 @@ export class DingtalkMonitorService {
       handle.start();
     } catch (error) {
       console.error(`启动钉钉Bot失败, id=${bot.id}`, error);
-      this.mark(bot.id, { status: 'failed', lastFailureReason: error instanceof Error ? error.message : String(error), lastFailureAt: new Date().toISOString() });
+      this.mark(bot.id, { status: 'failed', lastFailureReason: errorText(error), lastFailureAt: new Date().toISOString() });
     }
   }
 }

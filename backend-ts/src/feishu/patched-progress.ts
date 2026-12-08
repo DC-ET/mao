@@ -1,5 +1,6 @@
 import type { FeishuCardStatus, FeishuSubagentSummary } from './progress-card.js';
 import type { FeishuPendingAsk } from './ask-form-store.js';
+import { errorText } from '../common/errors.js';
 
 export interface FeishuProgressSnapshot {
   status: FeishuCardStatus;
@@ -87,7 +88,7 @@ export function createFeishuPatchedProgress(deps: {
     try {
       lastSubagents = await deps.loadSubagents();
     } catch (e) {
-      console.warn(`飞书进度卡加载运行中子代理失败: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`飞书进度卡加载运行中子代理失败: ${errorText(e)}`);
     }
     lastSubagentsAt = now();
     lastSubagentsLoaded = true;
@@ -136,7 +137,7 @@ export function createFeishuPatchedProgress(deps: {
       try {
         await deps.persistTerminal({ round, content, elapsedMs: terminalElapsedMs, messageId: terminalMessageId });
       } catch (e) {
-        console.warn(`飞书完成卡终态快照持久化失败: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`飞书完成卡终态快照持久化失败: ${errorText(e)}`);
       }
     }
     await patchCard(card);
@@ -186,7 +187,7 @@ async function patchTerminalWithRetry(
     } catch (error) {
       if (attempt >= TERMINAL_PATCH_RETRIES || !isRetryablePatchError(error)) throw error;
       const delayMs = TERMINAL_PATCH_BACKOFF_MS * 2 ** attempt;
-      console.warn(`飞书终态卡片更新失败，${delayMs}ms 后重试（第 ${attempt + 1}/${TERMINAL_PATCH_RETRIES} 次）: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书终态卡片更新失败，${delayMs}ms 后重试（第 ${attempt + 1}/${TERMINAL_PATCH_RETRIES} 次）: ${errorText(error)}`);
       await sleep(delayMs);
     }
   }

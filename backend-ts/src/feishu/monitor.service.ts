@@ -4,6 +4,7 @@ import type { FeishuBotConfig } from '../config/app-config.js';
 import { normalizeFeishuEvent, feishuCreateTimeMs } from './event-normalizer.js';
 import { FeishuInboundProcessor } from './inbound-processor.js';
 import type { FeishuBot, FeishuBotRepository, FeishuNormalizedMessage } from './types.js';
+import { errorText } from '../common/errors.js';
 
 export interface FeishuBotHandle {
   start(): void;
@@ -135,10 +136,6 @@ interface FeishuBotRuntimeState {
   lastReadyAt: string | null;
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
 
 export class FeishuMonitorService {
   private readonly active = new Map<number, { handle: FeishuBotHandle; generation: symbol; fingerprint: string; clearRetryTimer: () => void }>();
@@ -286,7 +283,7 @@ export class FeishuMonitorService {
               this.failureCounts.set(bot.id!, failureCount);
               this.markRuntimeState(bot.id!, {
                 status: 'failed',
-                lastFailureReason: error != null ? describeError(error) : '未知错误',
+                lastFailureReason: error != null ? errorText(error) : '未知错误',
                 lastFailureAt: new Date().toISOString(),
               });
               if (failureCount > this.config.longConnection.maxConsecutiveFailures) {
@@ -319,7 +316,7 @@ export class FeishuMonitorService {
           console.error(`启动飞书Bot失败, id=${bot.id}`, error);
           this.markRuntimeState(bot.id, {
             status: 'failed',
-            lastFailureReason: error instanceof Error ? error.message : String(error),
+            lastFailureReason: errorText(error),
             lastFailureAt: new Date().toISOString(),
           });
         }

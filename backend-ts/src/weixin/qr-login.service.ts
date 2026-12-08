@@ -6,6 +6,7 @@ import type { WeixinAccountRepository } from './account.repository.js';
 import type { WeixinMonitorService } from './monitor.service.js';
 import type { QrcodeResponse, QrcodeStatusResponse, WeixinBotConfig, WeixinChannelAccount } from './types.js';
 import { createWeixinHttpClient, type WeixinHttpClient } from './weixin-http.js';
+import { errorText } from '../common/errors.js';
 
 const QR_CODE_TTL_MS = 5 * 60 * 1000; // 扫码会话有效期：5 分钟
 
@@ -64,7 +65,7 @@ export class QrLoginService {
     } catch (e) {
       if (e instanceof BusinessException) throw e;
       console.error('获取微信二维码失败', e);
-      throw new BusinessException(ErrorCode.INTERNAL_ERROR, `获取二维码失败: ${e instanceof Error ? e.message : String(e)}`);
+      throw new BusinessException(ErrorCode.INTERNAL_ERROR, `获取二维码失败: ${errorText(e)}`);
     }
   }
 
@@ -105,10 +106,10 @@ export class QrLoginService {
       // 网络错误（非超时）上抛，避免前端把持续 5xx 误判为 wait 无限轮询；
       // 仅超时场景返回 wait 让前端继续等待用户扫码。
       if (isTimeoutError(e)) {
-        console.debug(`查询扫码状态超时（视为wait）: ${e instanceof Error ? e.message : String(e)}`);
+        console.debug(`查询扫码状态超时（视为wait）: ${errorText(e)}`);
         return { status: 'wait' };
       }
-      throw new BusinessException(ErrorCode.INTERNAL_ERROR, `查询扫码状态失败: ${e instanceof Error ? e.message : String(e)}`);
+      throw new BusinessException(ErrorCode.INTERNAL_ERROR, `查询扫码状态失败: ${errorText(e)}`);
     }
   }
 

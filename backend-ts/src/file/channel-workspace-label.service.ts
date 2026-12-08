@@ -1,5 +1,6 @@
 import { listVisibleChannelWorkspaceDirs } from '../harness/container/channel-workspace.js';
 import type { SessionRepository } from '../session/session.repository.js';
+import { errorText } from '../common/errors.js';
 
 /**
  * 通道工作区展示信息（桌面端工作区名称/头像）：
@@ -62,7 +63,7 @@ export class ChannelWorkspaceLabelService {
     try {
       return await this.deps.feishuBotName(botId);
     } catch (error) {
-      console.warn(`解析飞书机器人名称失败, botId=${botId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`解析飞书机器人名称失败, botId=${botId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -72,7 +73,7 @@ export class ChannelWorkspaceLabelService {
     try {
       return await this.deps.feishuBotAvatar(botId);
     } catch (error) {
-      console.warn(`解析飞书机器人头像失败, botId=${botId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`解析飞书机器人头像失败, botId=${botId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -83,7 +84,7 @@ export class ChannelWorkspaceLabelService {
       const meta = await this.deps.feishuChatMeta(botId, chatId);
       return { name: meta.title, avatar: meta.avatar };
     } catch (error) {
-      console.warn(`解析飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`解析飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${errorText(error)}`);
       return { name: null, avatar: null };
     }
   }

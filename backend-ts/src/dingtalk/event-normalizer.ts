@@ -1,4 +1,5 @@
 import type { DingtalkChatType, DingtalkNormalizedMessage } from './types.js';
+import { asRecord } from '../common/safe-json.js';
 
 /** `---`：trim 后为 3 个及以上半角连字符或全角破折号。 */
 export function isNewSessionCommand(text: string | null | undefined): boolean {
@@ -17,15 +18,15 @@ export function isUnsupportedMedia(event: Pick<DingtalkNormalizedMessage, 'msgty
 }
 
 export function normalizeDingtalkEvent(input: unknown): DingtalkNormalizedMessage | null {
-  const root = asRecord(input);
+  const root = asRecord(input) ?? {};
   const messageId = firstString(root.msgId, root.msg_id);
   const conversationId = firstString(root.conversationId, root.conversation_id);
   const chatType = normalizeChatType(firstString(root.conversationType, root.conversation_type));
   if (messageId == null || conversationId == null || chatType == null) return null;
 
   const msgtype = firstString(root.msgtype, root.msgType) ?? 'text';
-  const textNode = asRecord(root.text);
-  const contentNode = asRecord(root.content);
+  const textNode = asRecord(root.text) ?? {};
+  const contentNode = asRecord(root.content) ?? {};
   const rich = extractRich(root, contentNode);
   const rawText = firstString(textNode.content, contentNode.content, root.content, rich.text) ?? '';
   const downloadCodes = unique([
@@ -57,12 +58,12 @@ function cleanText(raw: string): string {
 }
 
 function extractRich(root: Record<string, unknown>, contentNode: Record<string, unknown>): { text: string; downloadCodes: string[] } {
-  const list = firstArray(root.richText, contentNode.richText, asRecord(root.content).richText);
+  const list = firstArray(root.richText, contentNode.richText, (asRecord(root.content) ?? {}).richText);
   if (list == null) return { text: '', downloadCodes: [] };
   const texts: string[] = [];
   const downloadCodes: string[] = [];
   for (const item of list) {
-    const node = asRecord(item);
+    const node = asRecord(item) ?? {};
     const kind = firstString(node.type, node.msgType, node.msgtype) ?? (typeof node.text === 'string' ? 'text' : '');
     if (kind === 'picture' || kind === 'image' || node.downloadCode != null || node.pictureDownloadCode != null) {
       downloadCodes.push(...codesFrom(node));
@@ -74,17 +75,17 @@ function extractRich(root: Record<string, unknown>, contentNode: Record<string, 
 }
 
 function extractQuoted(textNode: Record<string, unknown>, root: Record<string, unknown>): string | null {
-  const reply = asRecord(textNode.repliedMsg ?? root.repliedMsg ?? root.quoteMessage ?? textNode.quoteMessage);
+  const reply = asRecord(textNode.repliedMsg ?? root.repliedMsg ?? root.quoteMessage ?? textNode.quoteMessage) ?? {};
   if (Object.keys(reply).length === 0 && textNode.isReplyMsg !== true && root.isReplyMsg !== true) {
     const direct = firstString(root.quoteMessage, textNode.quoteMessage);
     return direct ?? null;
   }
-  const nested = asRecord(reply.content);
+  const nested = asRecord(reply.content) ?? {};
   const text = firstString(
     nested.text,
     typeof reply.content === 'string' ? reply.content : undefined,
     reply.text,
-    asRecord(reply.text).content,
+    (asRecord(reply.text) ?? {}).content,
   );
   return text != null && text.trim() !== '' ? text.trim() : null;
 }
@@ -104,10 +105,6 @@ function firstArray(...values: unknown[]): unknown[] | null {
     if (Array.isArray(value)) return value;
   }
   return null;
-}
-
-function asRecord(value: unknown): Record<string, any> {
-  return value != null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
 }
 
 function firstString(...values: unknown[]): string | undefined {

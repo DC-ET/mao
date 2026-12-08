@@ -1,20 +1,7 @@
-function parseJson(json: string | null | undefined): unknown {
-  if (json == null) {
-    return null;
-  }
-  try {
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-}
 
-function asObj(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
-
+import { asRecord, parseJsonObjectSafe } from '../../common/safe-json.js';
 function extractJsonString(json: string | null | undefined, field: string): string | null {
-  const node = asObj(parseJson(json ?? null));
+  const node = parseJsonObjectSafe(json ?? null);
   if (!node || !(field in node) || node[field] == null) {
     return null;
   }
@@ -22,7 +9,7 @@ function extractJsonString(json: string | null | undefined, field: string): stri
 }
 
 function extractJsonInteger(json: string | null | undefined, field: string): number | null {
-  const node = asObj(parseJson(json ?? null));
+  const node = parseJsonObjectSafe(json ?? null);
   if (!node || !(field in node) || node[field] == null) {
     return null;
   }
@@ -31,7 +18,7 @@ function extractJsonInteger(json: string | null | undefined, field: string): num
 }
 
 function extractFilePath(json: string | null | undefined): string | null {
-  const node = asObj(parseJson(json ?? null));
+  const node = parseJsonObjectSafe(json ?? null);
   if (!node) {
     return null;
   }
@@ -221,14 +208,14 @@ const PAGE_TOOL_LABELS: Record<string, string> = {
 
 function summarizePageTool(toolName: string, argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const label = PAGE_TOOL_LABELS[toolName] ?? '页面操作';
-  const root = asObj(parseJson(result ?? null));
+  const root = parseJsonObjectSafe(result ?? null);
   if (!root) return label;
   if (has(root, 'error')) {
-    const error = asObj(root.error);
+    const error = asRecord(root.error);
     const message = error && has(error, 'message') ? String(error.message) : '';
     return message ? `${label} (失败: ${truncate(message, 40)})` : `${label} (失败)`;
   }
-  const node = asObj(root.result) ?? root;
+  const node = asRecord(root.result) ?? root;
   if (toolName === 'page_inspect' && Array.isArray(node.elements)) {
     return `${label} (${node.elements.length} 个元素)`;
   }
@@ -258,7 +245,7 @@ function summarizeShell(argumentsJson: string | null | undefined, result: string
     if (input != null) {
       label += `: ${truncate(input, 30)}`;
     }
-    const node = asObj(parseJson(result ?? null));
+    const node = parseJsonObjectSafe(result ?? null);
     const failure = failureSuffix(node);
     if (failure) return `${label}${failure}`;
     if (node && has(node, 'completed') && !node.completed) {
@@ -270,7 +257,7 @@ function summarizeShell(argumentsJson: string | null | undefined, result: string
   if (action === 'list') return '列出 Shell 会话';
   const label = cmdShort != null ? `执行 ${cmdShort}` : 'Shell 命令';
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   // errorJson 失败不含 async/completed/exit_code 键，error 优先于一切退出码口径；
   // completed=false 超时与 {exit_code:N≠0} 的既有显示不受影响
@@ -295,7 +282,7 @@ function summarizeReadFile(argumentsJson: string | null | undefined, result: str
   const path = extractFilePath(argumentsJson);
   const displayPath = path != null ? truncateFilename(path) : '文件';
   if (result == null) return `读取 ${displayPath}`;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return `读取 ${displayPath}`;
   const failure = failureSuffix(node);
   if (failure) return `读取 ${displayPath}${failure}`;
@@ -323,11 +310,11 @@ function summarizeWriteFile(argumentsJson: string | null | undefined, result: st
   const path = extractJsonString(argumentsJson, 'path');
   const displayPath = path != null ? truncateFilename(path) : '文件';
   if (result == null) return `写入 ${displayPath}`;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return `写入 ${displayPath}`;
   const failure = failureSuffix(node);
   if (failure) return `写入 ${displayPath}${failure}`;
-  const fileChange = asObj(node.file_change) ?? {};
+  const fileChange = asRecord(node.file_change) ?? {};
   const totalLines = has(fileChange, 'total_lines') ? Number(fileChange.total_lines) : 0;
   const linesAdded = has(fileChange, 'lines_added') ? Number(fileChange.lines_added) : 0;
   const linesDeleted = has(fileChange, 'lines_deleted') ? Number(fileChange.lines_deleted) : 0;
@@ -343,11 +330,11 @@ function summarizeEditFile(argumentsJson: string | null | undefined, result: str
   const path = extractJsonString(argumentsJson, 'path');
   const displayPath = path != null ? truncateFilename(path) : '文件';
   if (result == null) return `编辑 ${displayPath}`;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return `编辑 ${displayPath}`;
   const failure = failureSuffix(node);
   if (failure) return `编辑 ${displayPath}${failure}`;
-  const fileChange = asObj(node.file_change) ?? {};
+  const fileChange = asRecord(node.file_change) ?? {};
   const linesAdded = has(fileChange, 'lines_added') ? Number(fileChange.lines_added) : 0;
   const linesDeleted = has(fileChange, 'lines_deleted') ? Number(fileChange.lines_deleted) : 0;
   if (linesAdded > 0 || linesDeleted > 0) return `编辑 ${displayPath} (+${linesAdded}行 -${linesDeleted}行)`;
@@ -356,7 +343,7 @@ function summarizeEditFile(argumentsJson: string | null | undefined, result: str
 
 function summarizeGlobSearch(result: string | null | undefined): string {
   if (result == null) return '搜索文件';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '搜索文件';
   const failure = failureSuffix(node);
   if (failure) return `搜索文件${failure}`;
@@ -367,7 +354,7 @@ function summarizeGlobSearch(result: string | null | undefined): string {
 
 function summarizeGrepSearch(result: string | null | undefined): string {
   if (result == null) return '搜索内容';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '搜索内容';
   const failure = failureSuffix(node);
   if (failure) return `搜索内容${failure}`;
@@ -378,7 +365,7 @@ function summarizeGrepSearch(result: string | null | undefined): string {
 
 function summarizeTaskCreate(result: string | null | undefined): string {
   if (result == null) return '创建任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '创建任务';
   if (has(node, 'message')) return String(node.message);
   return '创建任务';
@@ -386,7 +373,7 @@ function summarizeTaskCreate(result: string | null | undefined): string {
 
 function summarizeTaskUpdate(result: string | null | undefined): string {
   if (result == null) return '更新任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '更新任务';
   if (has(node, 'summary')) return String(node.summary);
   if (Array.isArray(node.todos)) return `更新任务 (${node.todos.length} 项)`;
@@ -395,7 +382,7 @@ function summarizeTaskUpdate(result: string | null | undefined): string {
 
 function summarizeTaskList(result: string | null | undefined): string {
   if (result == null) return '查看任务列表';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '查看任务列表';
   if (has(node, 'progress')) return `任务列表: ${String(node.progress)}`;
   if (Array.isArray(node.todos)) return `任务列表 (${node.todos.length} 项)`;
@@ -404,7 +391,7 @@ function summarizeTaskList(result: string | null | undefined): string {
 
 function summarizeTaskDelete(result: string | null | undefined): string {
   if (result == null) return '删除任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '删除任务';
   if (has(node, 'message')) return String(node.message);
   return '删除任务';
@@ -412,7 +399,7 @@ function summarizeTaskDelete(result: string | null | undefined): string {
 
 function summarizeAskUserQuestions(result: string | null | undefined): string {
   if (result == null) return '向用户提问';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '向用户提问';
   // 仅「会话取消」（failAllForSession 打 cancelled 标记）与「等待超时」（registry 打 timed_out
   // 标记）归入超时/取消；参数非法/会话不存在/通道不支持等即时失败按 (错误) 口径（与
@@ -426,7 +413,7 @@ function summarizeAskUserQuestions(result: string | null | undefined): string {
 function summarizeWebSearch(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const query = extractJsonString(argumentsJson, 'query');
   const label = `搜索 ${query != null ? truncate(query, 30) : ''}`;
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   if (!node) return label;
   const failure = failureSuffix(node);
   if (failure) return `${label}${failure}`;
@@ -437,7 +424,7 @@ function summarizeWebSearch(argumentsJson: string | null | undefined, result: st
 function summarizeOpenWebPage(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const url = extractJsonString(argumentsJson, 'url');
   const label = `打开网页 ${url != null ? formatUrl(url) : ''}`;
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   if (!node) return label;
   const failure = failureSuffix(node);
   if (failure) return `${label}${failure}`;
@@ -454,7 +441,7 @@ function summarizeDumpUserMessages(argumentsJson: string | null | undefined, res
   const recentCount = extractJsonInteger(argumentsJson, 'recentCount');
   const fallback = `导出用户消息${recentCount != null ? ` (最近 ${recentCount} 条)` : ''}`;
   if (result == null) return fallback;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return fallback;
   if (has(node, 'error')) return `导出用户消息 (失败: ${truncate(String(node.error), 40)})`;
   if (!Array.isArray(node.files)) return fallback;
@@ -469,7 +456,7 @@ function summarizeGenerateImage(argumentsJson: string | null | undefined, result
   const prompt = extractJsonString(argumentsJson, 'prompt');
   const label = `生成图片${prompt != null ? `: ${truncate(prompt, 30)}` : ''}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -484,7 +471,7 @@ function summarizeEditImage(argumentsJson: string | null | undefined, result: st
   const prompt = extractJsonString(argumentsJson, 'prompt');
   const label = `编辑图片${prompt != null ? `: ${truncate(prompt, 30)}` : ''}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -499,7 +486,7 @@ function summarizeTextToSpeech(argumentsJson: string | null | undefined, result:
   const text = extractJsonString(argumentsJson, 'text');
   const label = `语音合成${text != null ? `: ${truncate(text, 30)}` : ''}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -513,7 +500,7 @@ function summarizeReportIssue(argumentsJson: string | null | undefined, result: 
   const title = extractJsonString(argumentsJson, 'title');
   const label = `问题上报${title != null ? `: ${truncate(title, 30)}` : ''}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -527,7 +514,7 @@ function summarizeSendWechatImage(argumentsJson: string | null | undefined, resu
   const image = extractJsonString(argumentsJson, 'image');
   const label = `发送微信图片${image != null ? `: ${truncateFilename(image)}` : ''}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -546,7 +533,7 @@ function summarizeSendMedia(label: string, argumentsJson: string | null | undefi
   if (result == null || result.trim() === '') {
     return argName != null && argName !== '' ? `${label}: ${truncateFilename(argName)}` : label;
   }
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   const hasError = has(node, 'error');
   const failed = node?.success === false || (!has(node, 'success') && hasError);
   const name = extractJsonString(result, 'filename') || argName || '';
@@ -570,7 +557,7 @@ function summarizeSendWechatFile(argumentsJson: string | null | undefined, resul
     label = '发送微信文件';
   }
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) {
     const suffix = failureSuffix(node);
@@ -589,7 +576,7 @@ function summarizeCreateScheduledTask(argumentsJson: string | null | undefined, 
   const name = extractJsonString(argumentsJson, 'name');
   const label = name != null ? `创建定时任务 ${truncate(name, 20)}` : '创建定时任务';
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   const failure = failureSuffix(node);
   if (failure) return `${label}${failure}`;
@@ -601,7 +588,7 @@ function summarizeCreateScheduledTask(argumentsJson: string | null | undefined, 
 
 function summarizeUpdateScheduledTask(result: string | null | undefined): string {
   if (result == null) return '更新定时任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '更新定时任务';
   const failure = failureSuffix(node);
   if (failure) return `更新定时任务${failure}`;
@@ -618,7 +605,7 @@ function summarizeUpdateScheduledTask(result: string | null | undefined): string
 
 function summarizeDeleteScheduledTask(result: string | null | undefined): string {
   if (result == null) return '删除定时任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '删除定时任务';
   const failure = failureSuffix(node);
   if (failure) return `删除定时任务${failure}`;
@@ -628,7 +615,7 @@ function summarizeDeleteScheduledTask(result: string | null | undefined): string
 
 function summarizeListScheduledTasks(result: string | null | undefined): string {
   if (result == null) return '查询定时任务';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '查询定时任务';
   const failure = failureSuffix(node);
   if (failure) return `查询定时任务${failure}`;
@@ -642,7 +629,7 @@ function summarizeListScheduledTasks(result: string | null | undefined): string 
 }
 
 function summarizeDingtalkTool(toolName: string, argumentsJson: string | null | undefined, result: string | null | undefined): string {
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   const labels: Record<string, string> = {
     dingtalk_send_image: '发送钉钉图片',
     dingtalk_send_file: '发送钉钉文件',
@@ -664,7 +651,7 @@ function summarizeDingtalkTool(toolName: string, argumentsJson: string | null | 
 }
 
 function summarizeFeishuTool(toolName: string, argumentsJson: string | null | undefined, result: string | null | undefined): string {
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   const labels: Record<string, string> = {
     feishu_download_file: '下载飞书文件',
     feishu_send_image: '发送飞书图片',
@@ -704,7 +691,7 @@ function summarizeFeishuTool(toolName: string, argumentsJson: string | null | un
 function summarizeMcpCall(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const target = extractMcpTarget(argumentsJson);
   const label = target != null ? `调用 MCP 工具 ${target}` : '调用 MCP 工具';
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   if (node != null && has(node, 'error')) {
     const suffix = failureSuffix(node);
     return suffix ? `${label}${suffix}` : `${label} (失败)`;
@@ -715,7 +702,7 @@ function summarizeMcpCall(argumentsJson: string | null | undefined, result: stri
 function summarizeMcpDescribe(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const target = extractMcpTarget(argumentsJson);
   const label = target != null ? `查询 MCP 工具 ${target}` : '查询 MCP 工具';
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   if (node != null && has(node, 'error')) {
     const suffix = failureSuffix(node);
     return suffix ? `${label}${suffix}` : `${label} (失败)`;
@@ -725,7 +712,7 @@ function summarizeMcpDescribe(argumentsJson: string | null | undefined, result: 
 
 /** 从 {server, tool} 外壳里取 `server.tool`；缺字段 / 非法 JSON 返回 null。 */
 function extractMcpTarget(argumentsJson: string | null | undefined): string | null {
-  const node = asObj(parseJson(argumentsJson ?? null));
+  const node = parseJsonObjectSafe(argumentsJson ?? null);
   if (node == null) return null;
   const server = typeof node.server === 'string' ? node.server.trim() : '';
   const tool = typeof node.tool === 'string' ? node.tool.trim() : '';
@@ -739,7 +726,7 @@ function extractMcpTarget(argumentsJson: string | null | undefined): string | nu
  */
 function summarizeHttpCall(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const slug = extractJsonString(argumentsJson, 'tool');
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   const displayName = node != null && typeof node.displayName === 'string' && node.displayName.trim() !== ''
     ? node.displayName.trim()
     : slug;
@@ -758,8 +745,8 @@ function summarizeHttpCall(argumentsJson: string | null | undefined, result: str
 
 /** arguments 关键值摘要：最多取前 2 个键值对（对齐「+ arguments 关键值」口径，防刷屏）。 */
 function httpCallArgsDigest(argumentsJson: string | null | undefined): string {
-  const node = asObj(parseJson(argumentsJson ?? null));
-  const inner = node != null ? asObj(node.arguments) : null;
+  const node = parseJsonObjectSafe(argumentsJson ?? null);
+  const inner = node != null ? asRecord(node.arguments) : null;
   if (inner == null) return '';
   const pairs: string[] = [];
   for (const [key, value] of Object.entries(inner)) {
@@ -775,7 +762,7 @@ function httpCallArgsDigest(argumentsJson: string | null | undefined): string {
 function summarizeHttpDescribe(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const slug = extractJsonString(argumentsJson, 'tool');
   const label = slug != null ? `查询 ${slug} 参数` : '查询自定义工具参数';
-  const node = asObj(parseJson(result ?? null));
+  const node = parseJsonObjectSafe(result ?? null);
   if (node != null && has(node, 'error')) {
     return `${label} (失败: ${truncate(String(node.error), 40)})`;
   }
@@ -786,7 +773,7 @@ function summarizeHttpDescribe(argumentsJson: string | null | undefined, result:
 }
 
 function summarizeGeneric(toolName: string, result: string | null | undefined): string {  if (result == null) return toolName;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return toolName;
   if (has(node, 'error')) return `${toolName} (错误)`;
   if (node.success === true) return `${toolName} (成功)`;
@@ -795,7 +782,7 @@ function summarizeGeneric(toolName: string, result: string | null | undefined): 
 
 function summarizeDelegate(label: string, result: string | null | undefined): string {
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   const childId = has(node, 'child_session_id') ? ` #${String(node.child_session_id)}` : '';
   if (node.cancelled === true) return `${label}${childId} (已取消)`;
@@ -810,7 +797,7 @@ function summarizeSpawnSubagent(argumentsJson: string | null | undefined, result
   const titlePart = customTitle ? `「${customTitle}」` : '';
   const label = agentType ? `启动后台子代理${titlePart} (${agentType})` : `启动后台子代理${titlePart}`;
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   const taskId = has(node, 'task_id') ? ` #${String(node.task_id)}` : '';
   if (has(node, 'error')) return `${label}${taskId} (错误)`;
@@ -821,7 +808,7 @@ function summarizeSpawnSubagent(argumentsJson: string | null | undefined, result
 function summarizeSubagentFollowup(result: string | null | undefined): string {
   const label = '追问后台子代理';
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   const taskId = has(node, 'task_id') ? ` #${String(node.task_id)}` : '';
   if (has(node, 'error')) return `${label}${taskId} (错误)`;
@@ -832,7 +819,7 @@ function summarizeSubagentFollowup(result: string | null | undefined): string {
 function summarizeCheckSubagent(argumentsJson: string | null | undefined, result: string | null | undefined): string {
   const taskId = extractJsonInteger(argumentsJson, 'task_id');
   if (result == null) return taskId != null ? `查看后台子代理 #${taskId}` : '查看后台子代理';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return taskId != null ? `查看后台子代理 #${taskId}` : '查看后台子代理';
   if (has(node, 'error')) return taskId != null ? `查看后台子代理 #${taskId} (错误)` : '查看后台子代理 (错误)';
   const list = Array.isArray(node.background_subagents) ? node.background_subagents : null;
@@ -846,7 +833,7 @@ function summarizeCancelSubagent(argumentsJson: string | null | undefined, resul
   const taskId = extractJsonInteger(argumentsJson, 'task_id');
   const label = taskId != null ? `取消后台子代理 #${taskId}` : '取消后台子代理';
   if (result == null) return label;
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return label;
   if (has(node, 'error')) return `${label} (错误)`;
   if (node.cancelled === true || node.success === true) return `${label} (已取消)`;
@@ -855,7 +842,7 @@ function summarizeCancelSubagent(argumentsJson: string | null | undefined, resul
 
 function summarizeWaitSubagents(result: string | null | undefined): string {
   if (result == null) return '等待后台子代理';
-  const node = asObj(parseJson(result));
+  const node = parseJsonObjectSafe(result);
   if (!node) return '等待后台子代理';
   if (has(node, 'error')) return '等待后台子代理 (错误)';
   const completed = has(node, 'completed') ? Number(node.completed) : (Array.isArray(node.results) ? node.results.length : 0);

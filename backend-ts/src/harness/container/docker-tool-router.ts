@@ -5,6 +5,7 @@ import type { ContainerRegistry } from './container-registry.js';
 import type { SessionEnvelopeBuilder } from './session-envelope-builder.js';
 import { createWindowedReadStream, WINDOWED_READ_CHUNK_BYTES, WINDOWED_READ_WINDOW_SIZE } from '../streaming/windowed-pull-stream.js';
 import type { Readable } from 'node:stream';
+import { errorText } from '../../common/errors.js';
 
 /**
  * docker 模式下必须进容器执行的工具（技术方案 §5.7.1）。
@@ -150,7 +151,7 @@ export class DockerToolRouter {
       }, READ_OPEN_TIMEOUT_MS);
     } catch (e) {
       // 容器已在运行且通道已连接，10 秒不回帧基本只有一种原因：镜像里的执行端还没有该帧
-      throw new Error(`容器内执行端版本过旧，请重建容器后重试（${e instanceof Error ? e.message : String(e)}）`);
+      throw new Error(`容器内执行端版本过旧，请重建容器后重试（${errorText(e)}）`);
     }
     if (opened.type !== 'read_bytes_range_result') {
       throw new Error(`容器返回了意外的响应类型: ${opened.type}`);

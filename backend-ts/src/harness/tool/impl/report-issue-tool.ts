@@ -1,6 +1,7 @@
 import { BaseTool } from '../tool.js';
 import { asText, parseObject, toJson } from '../json.js';
 import { harnessLog } from '../../log.js';
+import { errorText } from '../../../common/errors.js';
 
 /**
  * 上报落库端口（技术方案 2026-11-27 §5.3，仿 AudioModelLookup 窄端口）：
@@ -108,7 +109,7 @@ export class ReportIssueTool extends BaseTool {
       return toJson({ received: true, duplicate: result.duplicate });
     } catch (e) {
       // 上报失败不能炸掉用户任务：吞异常、记日志、返回错误 JSON。
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       harnessLog('error', `ReportIssueTool failed: ${message}`);
       return errorJson(message, 'report_failed');
     }

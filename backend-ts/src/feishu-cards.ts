@@ -28,6 +28,7 @@ import { parseSqlTimeMs } from './app-utils.js';
 import { channelBindLink } from './channel-bind/bind-flow.js';
 import { ECP_BIND_LINK_TTL_MS, bindLinkExpiresAt } from './channel-bind/pending-binding-policy.js';
 import { randomUUID } from 'node:crypto';
+import { errorText } from './common/errors.js';
 
 /** 密码档公共依赖：账号密码登录开关 + 站点根地址（链接域来源）。 */
 export interface PasswordBindDeps {
@@ -92,7 +93,7 @@ export function createFeishuQueueCardHelper(deps: FeishuQueueCardDeps) {
         localQueuedCount = await countLocalQueue(sessionId);
       } catch (error) {
         // 只影响附加文案，不影响卡片发送。
-        console.warn(`飞书排队卡片统计本地队列失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书排队卡片统计本地队列失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     }
     const data = { msg_type: 'interactive', content: JSON.stringify(buildFeishuQueueCard(context, queueId, position, localQueuedCount)) };
@@ -215,7 +216,7 @@ export function createFeishuProgressCardHelper(deps: FeishuProgressCardDeps) {
           senderOpenId: context.senderId,
         });
       } catch (error) {
-        console.warn(`飞书进度卡片映射持久化失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书进度卡片映射持久化失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     };
     const existingMessageId = context.progressCardMessageId;
@@ -294,11 +295,11 @@ export function createFeishuRecoveryProgressHelper(deps: FeishuRecoveryProgressD
       try {
         await progress.update('RUNNING', roundOffset, '任务正在恢复执行。', []);
       } catch (error) {
-        console.warn(`飞书恢复进度卡片首次 PATCH 失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书恢复进度卡片首次 PATCH 失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       return { progress, roundOffset };
     } catch (error) {
-      console.warn(`飞书恢复进度卡片加载失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书恢复进度卡片加载失败, sessionId=${sessionId}: ${errorText(error)}`);
       return null;
     }
   };

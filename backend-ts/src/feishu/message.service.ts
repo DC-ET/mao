@@ -1,6 +1,7 @@
 import type { FeishuMessageRepository, FeishuConversation, FeishuGroupMessage } from './message.repository.js';
 import type { FeishuInboundContext, FeishuNormalizedMessage } from './types.js';
 import type { GroupContextSummarizer } from './group-context-summarizer.js';
+import { errorText } from '../common/errors.js';
 
 export interface FeishuSessionFactory {
   /** 建会话（标题一律「飞书Bot会话」+ 首条用户消息命名；options.pendingTitle 已无行为差异，保留签名兼容）。 */
@@ -63,7 +64,7 @@ export class FeishuMessageService {
       try {
         await this.repository.upsertSessionChannel(session.sessionId, accountId, chatId, 'p2p', true);
       } catch (error) {
-        console.warn(`飞书新会话待命名标记失败, sessionId=${session.sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书新会话待命名标记失败, sessionId=${session.sessionId}: ${errorText(error)}`);
       }
       return conversation;
     });
@@ -88,7 +89,7 @@ export class FeishuMessageService {
     try {
       await this.repository.recordP2pMessage(accountId, messageId, sessionId, direction);
     } catch (error) {
-      console.warn(`飞书私聊消息映射记录失败, appId=${accountId}, messageId=${messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书私聊消息映射记录失败, appId=${accountId}, messageId=${messageId}: ${errorText(error)}`);
     }
   }
 
@@ -98,7 +99,7 @@ export class FeishuMessageService {
     try {
       return await this.repository.findP2pMessageSession(accountId, messageId);
     } catch (error) {
-      console.warn(`飞书私聊消息映射查询失败, appId=${accountId}, messageId=${messageId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书私聊消息映射查询失败, appId=${accountId}, messageId=${messageId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -108,7 +109,7 @@ export class FeishuMessageService {
     try {
       return await this.repository.findSessionChannel(sessionId);
     } catch (error) {
-      console.warn(`飞书会话通道绑定查询失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书会话通道绑定查询失败, sessionId=${sessionId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -118,7 +119,7 @@ export class FeishuMessageService {
     try {
       await this.repository.clearAwaitingFirstMessageTitle(sessionId);
     } catch (error) {
-      console.warn(`清除飞书待命名标志失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`清除飞书待命名标志失败, sessionId=${sessionId}: ${errorText(error)}`);
     }
   }
 
@@ -128,7 +129,7 @@ export class FeishuMessageService {
     try {
       await this.repository.setReplyAnchor(sessionId, messageId);
     } catch (error) {
-      console.warn(`记录飞书触发消息锚点失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`记录飞书触发消息锚点失败, sessionId=${sessionId}: ${errorText(error)}`);
     }
   }
 
@@ -137,7 +138,7 @@ export class FeishuMessageService {
     try {
       await this.repository.clearReplyAnchor(sessionId);
     } catch (error) {
-      console.warn(`清除飞书触发消息锚点失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`清除飞书触发消息锚点失败, sessionId=${sessionId}: ${errorText(error)}`);
     }
   }
 
@@ -146,7 +147,7 @@ export class FeishuMessageService {
     try {
       return await this.repository.findReplyAnchorMessageId(sessionId, channel);
     } catch (error) {
-      console.warn(`查询飞书reply锚点失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`查询飞书reply锚点失败, sessionId=${sessionId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -157,7 +158,7 @@ export class FeishuMessageService {
       const rootMessageId = await this.repository.findThreadRootMessageId(sessionId);
       return rootMessageId != null && rootMessageId !== '' ? rootMessageId : null;
     } catch (error) {
-      console.warn(`查询飞书话题根消息ID失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`查询飞书话题根消息ID失败, sessionId=${sessionId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -189,7 +190,7 @@ export class FeishuMessageService {
       try {
         await this.repository.upsertSessionChannel(session.sessionId, accountId, chatId, 'group', true);
       } catch (error) {
-        console.warn(`飞书群新会话待命名标记失败, sessionId=${session.sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书群新会话待命名标记失败, sessionId=${session.sessionId}: ${errorText(error)}`);
       }
       const logId = await this.repository.findGroupLogIdByMessageId(accountId, chatId, context.messageId);
       if (logId == null) {
@@ -208,7 +209,7 @@ export class FeishuMessageService {
     try {
       return await this.repository.findThreadSession(accountId, threadId);
     } catch (error) {
-      console.warn(`飞书话题映射查询失败, appId=${accountId}, threadId=${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书话题映射查询失败, appId=${accountId}, threadId=${threadId}: ${errorText(error)}`);
       return null;
     }
   }
@@ -241,7 +242,7 @@ export class FeishuMessageService {
       try {
         await this.repository.upsertSessionChannel(session.sessionId, accountId, context.chatId!, 'group', true);
       } catch (error) {
-        console.warn(`飞书话题会话待命名标记失败, sessionId=${session.sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书话题会话待命名标记失败, sessionId=${session.sessionId}: ${errorText(error)}`);
       }
       return { sessionId: session.sessionId, rootMessageId, workspace: session.workspace };
     });
@@ -455,7 +456,7 @@ export class FeishuMessageService {
         session.sessionId, accountId, chatId, chatId.startsWith('p2p:') ? 'p2p' : 'group', true,
       );
     } catch (error) {
-      console.warn(`飞书首次会话待命名标记失败, appId=${accountId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书首次会话待命名标记失败, appId=${accountId}, chatId=${chatId}: ${errorText(error)}`);
     }
     return this.repository.saveConversation({ appId: accountId, chatId, sessionId: session.sessionId, ownerUserId: session.ownerUserId, workspace: session.workspace });
   }

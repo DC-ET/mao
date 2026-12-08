@@ -220,6 +220,7 @@ import { BrowserReplayLifecycleService } from './browser-replay/browser-replay-l
 import { ObjectStorageClient } from './upload/object-storage.client.js';
 import { isRuntimeMaintenanceActiveBackend } from './harness/core/deploy-lock.js';
 import type { ObjectStorageProvider } from './upload/object-storage.client.js';
+import { errorText } from './common/errors.js';
 
 export interface MaoApp {
   app: FastifyInstance;
@@ -992,7 +993,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 等待子代理期间父侧无 AgentLoop 事件，飞书进度卡靠它每 10s 续更一次子代理轮次。
     waitProgressNotifier: (sessionId: number) => {
       void feishuActiveProgress.refresh(sessionId).catch((error) => {
-        console.warn(`飞书进度卡等待子代理期间刷新失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书进度卡等待子代理期间刷新失败, sessionId=${sessionId}: ${errorText(error)}`);
       });
     },
   });

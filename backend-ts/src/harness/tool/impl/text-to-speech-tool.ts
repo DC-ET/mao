@@ -9,6 +9,7 @@ import type { LlmAdapter } from '../../llm/chat-request.js';
 import { normalizeModelAuthType, type LlmModel } from '../../../model/types.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../../../usage/llm-call-context.js';
 import { toStaticUploadBase } from './generate-image-tool.js';
+import { errorText } from '../../../common/errors.js';
 
 /** 单次 TTS 文本上限（产品保护值，不是上游硬限制）。 */
 export const TTS_MAX_TEXT_CHARS = 2000;
@@ -206,7 +207,7 @@ export class TextToSpeechTool extends BaseTool {
           : {}),
       });
     } catch (e) {
-      const message = maskSecret(e instanceof Error ? e.message : String(e), model?.apiKey);
+      const message = maskSecret(errorText(e), model?.apiKey);
       harnessLog('error', `TextToSpeechTool failed: ${message}`);
       return errorJson(message, 'tts_failed');
     }

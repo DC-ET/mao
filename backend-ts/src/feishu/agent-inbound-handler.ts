@@ -15,6 +15,7 @@ import { toWorkspaceRelative } from '../common/workspace-path.js';
 import { mapWithConcurrency } from '../common/concurrency.js';
 import { isActivePhase } from '../session/util/session-group-key.js';
 import { INBOUND_IMAGE_COMPRESS_CONCURRENCY, PromptImageResizer } from '../harness/tool/prompt-image-resizer.js';
+import { errorText } from '../common/errors.js';
 
 export interface FeishuSessionAdapter {
   getOrCreateSession(accountId: string, context: FeishuInboundContext): Promise<{ id: number; workspace?: string | null; executionUserId?: number | null }>;
@@ -433,7 +434,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       try {
         await progress.update('RUNNING', roundOffset, '正在重试，请稍候…', []);
       } catch (error) {
-        console.warn(`飞书重试进度卡片首次 PATCH 失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书重试进度卡片首次 PATCH 失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       executionId = randomUUID();
       await this.broadcastRunning(sessionId, executionId, null);
@@ -445,7 +446,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         retryRuntimeUserId = (await this.options.sessionService.getLastRuntimeUserId?.(sessionId)) ?? null;
       } catch (e) {
         // 读取失败回落 owner（与崩溃恢复同源语义），但留痕：否则「身份漂移」在故障时静默复现。
-        console.warn(`飞书重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`飞书重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${errorText(e)}`);
       }
       await this.options.harnessService.execute(
         sessionId, null,
@@ -664,7 +665,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
           console.info(`飞书新会话命名, sessionId=${sessionId}, title=${title}`);
         }
       } catch (error) {
-        console.warn(`飞书新会话命名失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书新会话命名失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     })();
   }
@@ -1005,13 +1006,13 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       try {
         await this.options.replyAnchor?.begin(sessionId, context.messageId);
       } catch (error) {
-        console.warn(`记录飞书触发消息锚点失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`记录飞书触发消息锚点失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       try {
         const progress = await this.options.createProgressCard?.(context, sessionId) ?? null;
         if (progress != null) cardListener = new FeishuCardProgressListener(progress, 0, this.options.cardToolTickMs);
       } catch (error) {
-        console.warn(`飞书进度卡片创建失败，继续执行 Agent: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书进度卡片创建失败，继续执行 Agent: ${errorText(error)}`);
       }
       await this.options.sessionService.updatePhase?.(sessionId, 'RUNNING');
       const metadataParts: Record<string, unknown> = {};
@@ -1062,7 +1063,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       try {
         await this.options.replyAnchor?.end(sessionId);
       } catch (error) {
-        console.warn(`清除飞书触发消息锚点失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`清除飞书触发消息锚点失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     }
   }
@@ -1222,7 +1223,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         const resolved = await this.options.resolveStreamUserId(sessionId);
         if (resolved != null) userId = resolved;
       } catch (error) {
-        console.warn(`飞书执行开始广播解析用户失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书执行开始广播解析用户失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     }
     if (userId == null) return;

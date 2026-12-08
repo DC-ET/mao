@@ -19,6 +19,7 @@ import type {
   TraceToolVO,
   UnattributedGroupVO,
 } from './session-vo.js';
+import { parseJsonObjectSafe } from '../common/safe-json.js';
 
 /**
  * run 轨迹读模型（技术方案 2026-10-09-run-trace §5.2）。
@@ -460,7 +461,7 @@ function activityToToolVO(activity: SessionActivity): TraceToolVO {
 }
 
 function parseActor(detailJson: string | null | undefined): 'user' | 'agent' | null {
-  const actor = parseJsonObject(detailJson)?.actor;
+  const actor = parseJsonObjectSafe(detailJson)?.actor;
   return actor === 'user' || actor === 'agent' ? actor : null;
 }
 
@@ -524,7 +525,7 @@ function parseToolCalls(raw: string | null | undefined): DeclaredToolCall[] {
 }
 
 function parseDetailToolCallId(detailJson: string | null | undefined): string | null {
-  const value = parseJsonObject(detailJson)?.toolCallId;
+  const value = parseJsonObjectSafe(detailJson)?.toolCallId;
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
@@ -535,25 +536,13 @@ interface ToolApprovalMarkLike {
 }
 
 function parseDetailMark(detailJson: string | null | undefined): ToolApprovalMarkLike | null {
-  const mark = parseJsonObject(detailJson)?.approvalMark;
+  const mark = parseJsonObjectSafe(detailJson)?.approvalMark;
   return mark != null && typeof mark === 'object' ? (mark as ToolApprovalMarkLike) : null;
 }
 
 function parseMetadataMark(metadata: string | null | undefined): ToolApprovalMarkLike | null {
-  const mark = parseJsonObject(metadata)?.approvalMark;
+  const mark = parseJsonObjectSafe(metadata)?.approvalMark;
   return mark != null && typeof mark === 'object' ? (mark as ToolApprovalMarkLike) : null;
-}
-
-function parseJsonObject(raw: string | null | undefined): Record<string, unknown> | null {
-  if (raw == null || raw.trim() === '') return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 /** 审批标记紧凑串，与桌面 ToolCallCard 的徽标文案保持一致。 */
@@ -565,14 +554,14 @@ function approvalMarkLabel(mark: ToolApprovalMarkLike | null): string | null {
 }
 
 function parseChildSessionId(content: string | null | undefined): number | null {
-  const node = parseJsonObject(content);
+  const node = parseJsonObjectSafe(content);
   const value = node?.child_session_id ?? node?.childSessionId;
   const id = value != null ? Number(value) : NaN;
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
 function taskLabel(argumentsJson: string | null): string | null {
-  const task = parseJsonObject(argumentsJson)?.task;
+  const task = parseJsonObjectSafe(argumentsJson)?.task;
   if (typeof task !== 'string' || task.trim() === '') return null;
   const text = task.replace(/\s+/g, ' ').trim();
   return text.length > 60 ? `${text.slice(0, 60)}…` : text;
@@ -593,7 +582,7 @@ function heuristicStatus(content: string | null | undefined): string {
 
 function extractTarget(toolName: string, argumentsJson: string | null): string | null {
   if (!toolName || !argumentsJson) return null;
-  const node = parseJsonObject(argumentsJson);
+  const node = parseJsonObjectSafe(argumentsJson);
   if (node == null) return null;
   switch (toolName.toLowerCase()) {
     case 'read_file':

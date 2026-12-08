@@ -37,6 +37,7 @@ import type { ProgressNoteConfig } from './progress-note.js';
 import type { ProgressNoteService } from './progress-note.service.js';
 import { noticeFromTaskToolResult } from './todo-state-notice.js';
 import type { InFlightToolRegistry } from './in-flight-tool-registry.js';
+import { errorText } from '../../common/errors.js';
 
 /**
  * 单次执行内「体积压缩」最多尝试次数（含成功那次）。
@@ -301,7 +302,7 @@ export class AgentLoop {
           // Node 判为 unhandledRejection（默认直接终止进程，2026-11-02 MySQL 瞬断事故）。
           const trackAfterStream = (task: unknown): void => {
             afterStream.push(Promise.resolve(task).catch((e) => {
-              harnessLog('warn', `Agent loop afterStream task failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+              harnessLog('warn', `Agent loop afterStream task failed for session ${sessionId}: ${errorText(e)}`);
             }));
           };
           const callback: StreamCallback = {
@@ -693,7 +694,7 @@ export class AgentLoop {
           })()
             // 闭包兜底：generate 内部已全捕获，这里防 buildRequest 抛漏（与 afterStream 同规）。
             .catch((e) => {
-              harnessLog('warn', `Progress note task failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+              harnessLog('warn', `Progress note task failed for session ${sessionId}: ${errorText(e)}`);
             })
             .finally(() => {
               noteInFlight = false;

@@ -7,10 +7,8 @@ import type {
   StreamChunk,
   ToolCall,
 } from './chat-request.js';
+import { isPlainObject } from '../../common/object.js';
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function serializeImageUrl(url: { url?: string } | undefined): unknown {
   if (!url) return undefined;

@@ -7,6 +7,7 @@ import { ASKPASS } from '../../file/git-write-operation.service.js';
 import type { GitTokenResolver } from '../../session/types.js';
 import { RemoteTerminal, nodePtyFactory, type PtyFactory, type RemoteTerminalInfo } from './remote-terminal.js';
 import { sanitizeInheritedEnv } from '../../common/sensitive-env.js';
+import { errorText } from '../../common/errors.js';
 
 export const DEFAULT_TERMINAL_SHELL = '/bin/bash';
 export const DEFAULT_TERMINAL_COLS = 80;
@@ -241,7 +242,7 @@ export class TerminalManager {
       this.deps.audit?.('CREATE', { terminalId, sessionId, userId }, {
         ip: params.ip,
         username: params.username,
-        errorMessage: e instanceof Error ? e.message : String(e),
+        errorMessage: errorText(e),
       });
       throw new TerminalSpawnError('终端启动失败，请检查服务器日志', e);
     }

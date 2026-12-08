@@ -70,6 +70,7 @@ import { toStoredContentJson, userMessagePreview } from './session-vo.js';
 import { buildUserContentParts } from './util/image-url-annotation.js';
 import { stripCitationMarkers } from './util/citation-markers.js';
 import { WEIXIN_PROJECT_KEY } from '../domain/types.js';
+import { errorText } from '../common/errors.js';
 
 const SEARCH_RESULT_LIMIT = USER_SEARCH_RESULT_LIMIT;
 /** dump_user_messages 的扫描批次：非真实用户消息被过滤时按此粒度继续向前翻。 */
@@ -1920,7 +1921,7 @@ export class SessionService {
       try {
         this.onAgentSwitched(sessionId, session.userId, agentId);
       } catch (e) {
-        console.warn(`agent switch prewarm trigger failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`agent switch prewarm trigger failed for session ${sessionId}: ${errorText(e)}`);
       }
     }
   }

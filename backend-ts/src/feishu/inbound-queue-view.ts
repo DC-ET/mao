@@ -10,6 +10,7 @@ import type {
   FeishuInboundQueueViewPort,
   RunningChannel,
 } from './types.js';
+import { errorText } from '../common/errors.js';
 
 const SUMMARY_MAX = 60;
 const FILE_REF_PATTERN = /@\{[^}]+\}@/g;
@@ -277,7 +278,7 @@ export function createFeishuInboundQueueView(deps: FeishuInboundQueueViewDeps): 
             try {
               await deps.patchQueueCard(row.botId, row.cardMessageId, card);
             } catch (error) {
-              console.warn(`飞书排队卡片终态 PATCH 失败（web 取消）, queueId=${queueId}, cardMessageId=${row.cardMessageId}: ${error instanceof Error ? error.message : String(error)}`);
+              console.warn(`飞书排队卡片终态 PATCH 失败（web 取消）, queueId=${queueId}, cardMessageId=${row.cardMessageId}: ${errorText(error)}`);
             }
           }
         }

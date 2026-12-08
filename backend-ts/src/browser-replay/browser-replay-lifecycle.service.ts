@@ -11,6 +11,7 @@ import { isObjectNotFound, joinObjectKey } from '../upload/object-storage.client
 import type { ReplayFrameMeta, ReplayManifest } from '@mao/contracts';
 import { LIVE_ID_PATTERN, parseReplayManifest } from './browser-replay.service.js';
 import type { BrowserReplayArchiveRecord, BrowserReplayArchiveRepository, ReplayArchiveSummaryInput } from './browser-replay-archive.repository.js';
+import { errorText } from '../common/errors.js';
 
 const DAY_MS = 86_400_000;
 const CLAIM_STALE_MS = 30 * 60_000;
@@ -308,7 +309,7 @@ export class BrowserReplayLifecycleService {
       if (!this.stopping) {
         const attempts = claimed.attempts;
         const retryMs = Math.min(60_000 * 2 ** Math.min(attempts, 10), 3_600_000);
-        await this.deps.repo.markFailed(claimed, error instanceof Error ? error.message : String(error), new Date(this.now().getTime() + retryMs));
+        await this.deps.repo.markFailed(claimed, errorText(error), new Date(this.now().getTime() + retryMs));
       }
       harnessLog('warn', `browser replay archive failed session=${item.sessionId} live=${item.liveId}; local retained`, error);
     } finally {

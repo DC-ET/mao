@@ -23,6 +23,8 @@ import { EmptyResponseExhaustedException } from './empty-response-exhausted.js';
 import { applyClientImpersonationHeaders } from './client-impersonation-headers.js';
 import { isSupported, markUnsupported, shouldDegrade } from './prompt-cache-key-support.js';
 import { createStaticOnlyAuthResolver, type LlmAuthResolver } from './llm-auth.js';
+import { isPlainObject } from '../../common/object.js';
+import { errorText } from '../../common/errors.js';
 
 const IMAGE_PLACEHOLDER = '「此处用户上传了图片」';
 
@@ -681,7 +683,7 @@ export class AnthropicLlmAdapter implements LlmAdapter {
 
   /** 统一错误对象 → 日志 message（Error 取 message，其余按字符串化）。 */
   private failureMessage(failure: unknown): string {
-    return failure instanceof Error ? failure.message : String(failure);
+    return errorText(failure);
   }
 
   private resolveRetryDelaySeconds(headers: http.IncomingHttpHeaders | null, attempt: number): number {
@@ -788,7 +790,7 @@ export class AnthropicLlmAdapter implements LlmAdapter {
       }
       break;
     }
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const message = errorText(cause);
     if (message.toLowerCase().includes('reset')) return 'connection_reset';
     return 'io_failure';
   }
@@ -1148,9 +1150,6 @@ function toNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
-}
 
 // ---------------------------------------------------------------------------
 // 图片预处理：与 OpenAiLlmAdapter 相同的占位符/下载/压缩逻辑（复制自 openai-llm-adapter.ts）

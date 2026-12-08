@@ -15,6 +15,7 @@ import type { FeishuNormalizedMessage, FeishuPostFileItem } from './feishu/types
 import type { MysqlFeishuBindingRepository } from './feishu/binding.repository.js';
 import type { MysqlFeishuMessageRepository } from './feishu/message.repository.js';
 import type { MysqlUserRepository } from './user/user.repository.js';
+import { errorText } from './common/errors.js';
 
 // ========== 纯工具函数 ==========
 
@@ -167,7 +168,7 @@ export function createFeishuMediaHelper(deps: FeishuMediaHelperDeps): FeishuMedi
       if (userId == null) return null;
       return resolveFeishuChatWorkspace(workspaceRoot, String(accountId), `private-${userId}`);
     } catch (error) {
-      console.warn(`定位合并转发工作区失败, accountId=${accountId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`定位合并转发工作区失败, accountId=${accountId}: ${errorText(error)}`);
       return null;
     }
   };
@@ -203,7 +204,7 @@ export function createFeishuMediaHelper(deps: FeishuMediaHelperDeps): FeishuMedi
         },
       });
     } catch (error) {
-      console.warn(`展开飞书合并转发失败, messageId=${messageId}, code=unknown: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`展开飞书合并转发失败, messageId=${messageId}, code=unknown: ${errorText(error)}`);
       return null;
     }
   };
@@ -220,7 +221,7 @@ export function createFeishuMediaHelper(deps: FeishuMediaHelperDeps): FeishuMedi
       if (userId == null) return null;
       return resolveFeishuChatWorkspace(workspaceRoot, String(accountId), `private-${userId}`);
     } catch (error) {
-      console.warn(`定位引用消息工作区失败, accountId=${accountId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`定位引用消息工作区失败, accountId=${accountId}: ${errorText(error)}`);
       return null;
     }
   };

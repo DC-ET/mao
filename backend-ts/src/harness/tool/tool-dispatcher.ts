@@ -31,6 +31,7 @@ import type { DockerToolRouter } from '../container/docker-tool-router.js';
 import { isDockerOnlyTool } from '../container/docker-tool-router.js';
 import type { ApprovalHint, ApprovalRuleFacade, ApprovalRuleMatchHit } from '../approval/approval-hint.js';
 import { restoreMcpCallForLocal } from '../mcp/workingset/impl/mcp-call-tool.js';
+import { errorText } from '../../common/errors.js';
 
 /**
  * 飞书进度卡上的提问表单。
@@ -239,7 +240,7 @@ export class ToolDispatcher {
       }
       return result;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       return {
         callId: invocation.callId,
         status: 'error',

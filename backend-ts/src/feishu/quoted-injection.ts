@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { errorText } from '../common/errors.js';
 
 /** 引用消息内联长度阈值：超出部分不进上下文，全文落盘供 Agent 按需读取。 */
 const INLINE_LIMIT = 500;
@@ -32,7 +33,7 @@ async function writeQuotedFile(workspace: string, parentMessageId: string, conte
     await writeFile(path, content, 'utf8');
     return path;
   } catch (error) {
-    console.warn(`引用消息全文落盘失败, parentMessageId=${parentMessageId}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`引用消息全文落盘失败, parentMessageId=${parentMessageId}: ${errorText(error)}`);
     return null;
   }
 }

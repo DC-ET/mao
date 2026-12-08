@@ -15,6 +15,7 @@ import type { Db } from '../db/db.js';
 import type { StorageMode, UploadSettings } from '../settings/types.js';
 import { ObjectStorageClient, ObjectStorageError } from '../upload/object-storage.client.js';
 import type { UploadTicketConfigs } from '../upload/upload-ticket.service.js';
+import { errorText } from '../common/errors.js';
 
 /**
  * 发送附件快照（技术方案 2026-11-24-send-file-snapshot D3/D5；2026-11-25 1GB 改造 D2/R1/R3/R5）。
@@ -233,7 +234,7 @@ export class SendFileService {
           return { ok: false, error: e.message };
         }
         harnessLog('warn', `send file snapshot stream failed tmp=${tmpPath}`, e);
-        return { ok: false, error: `附件写入失败：${errText(e)}` };
+        return { ok: false, error: `附件写入失败：${errorText(e)}` };
       }
       if (declared != null && input.verifySize === true && written !== declared) {
         return { ok: false, error: '文件在发送期间被修改，请重试' };
@@ -243,7 +244,7 @@ export class SendFileService {
         try {
           await input.verifyDigest(sha256);
         } catch (e) {
-          return { ok: false, error: errText(e) };
+          return { ok: false, error: errorText(e) };
         }
       }
       // 未知长度来源：写完后只校「仍留 1GB 余量」（写入期间可能被并发占满）；
@@ -267,7 +268,7 @@ export class SendFileService {
           renameSync(tmpPath, localPath);
         } catch (e) {
           harnessLog('warn', `send file snapshot local rename failed key=${objectKey}`, e);
-          return { ok: false, error: `附件写入失败：${errText(e)}` };
+          return { ok: false, error: `附件写入失败：${errorText(e)}` };
         }
         return await this.persist(id, input, storage, objectKey, written, captured, async () => {
           try { unlinkSync(localPath); } catch (cleanup) {
@@ -366,7 +367,7 @@ export class SendFileService {
     } catch (e) {
       harnessLog('warn', `send file snapshot row insert failed key=${objectKey}`, e);
       await rollback();
-      return { ok: false, error: `对话页保存失败：${errText(e)}` };
+      return { ok: false, error: `对话页保存失败：${errorText(e)}` };
     }
   }
 
@@ -453,7 +454,7 @@ export class SendFileService {
         await this.objectStorage.putFile(storage, await this.requireStorageConfig(storage), key, filePath, mime, size);
         return { ok: true };
       } catch (error) {
-        lastError = errText(error);
+        lastError = errorText(error);
         harnessLog('warn', `send file snapshot cloud put failed key=${key} attempt=${attempt + 1}`, lastError);
       }
     }
@@ -477,7 +478,7 @@ export class SendFileService {
       if (error instanceof ObjectStorageError && error.status === 416) {
         return { ok: false as const, error: '请求范围不可满足', status: 416, contentRange: error.contentRange ?? null };
       }
-      return { ok: false as const, error: `附件读取失败：${errText(error)}` };
+      return { ok: false as const, error: `附件读取失败：${errorText(error)}` };
     });
   }
 
@@ -498,6 +499,3 @@ export class SendFileService {
   }
 }
 
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}

@@ -1,5 +1,6 @@
 import type * as Lark from '@larksuiteoapi/node-sdk';
 import type { FeishuBot } from './types.js';
+import { errorText } from '../common/errors.js';
 
 /**
  * 飞书机器人（应用）头像：application.v6.application.get 的 avatar_url。
@@ -48,7 +49,7 @@ export class FeishuBotAvatarService {
       const avatar = (response as { data?: { app?: { avatar_url?: string } } }).data?.app?.avatar_url?.trim() ?? '';
       return avatar === '' ? null : avatar;
     } catch (error) {
-      console.warn(`获取飞书机器人头像失败, botId=${botId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`获取飞书机器人头像失败, botId=${botId}: ${errorText(error)}`);
       return null;
     }
   }

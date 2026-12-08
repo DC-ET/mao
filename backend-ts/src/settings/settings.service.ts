@@ -16,6 +16,7 @@ import type {
   NotificationTuningSettings, ObsSettings, OssSettings, SettingsRuntimeConfig, SystemSetting, SystemSettingRepository,
   TavilySettings, TerminalSettings, TinyFishSettings, UploadSettings, WebSearchConfig, WebSearchProvider,
 } from './types.js';
+import { errorText } from '../common/errors.js';
 
 export const COMPANY_SSO_CONFIG_KEY = 'auth.companySso.config';
 
@@ -362,7 +363,7 @@ export class SystemSettingService {
       cooldownRounds = await this.progressNoteCooldownRounds();
       maxPerExecution = await this.progressNoteMaxPerExecution();
     } catch (e) {
-      console.warn(`progress-note settings read failed, fall back to defaults: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`progress-note settings read failed, fall back to defaults: ${errorText(e)}`);
     }
     return enabled ? { silentRounds, cooldownRounds, maxPerExecution } : null;
   }

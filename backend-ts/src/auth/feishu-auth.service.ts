@@ -9,6 +9,7 @@ import type { FeishuOAuthSettings } from '../settings/types.js';
 import { FEISHU_APP_TOKEN_URL, FEISHU_AUTHORIZE_URL, FEISHU_TOKEN_URL, FEISHU_USER_INFO_URL } from '../settings/settings-test.service.js';
 import { formatNow, isShanghaiExpired } from './auth.service.js';
 import { buildUniqueUsername } from './username.js';
+import { errorText } from '../common/errors.js';
 
 export const FEISHU_PENDING = 'PENDING';
 export const FEISHU_SUCCESS = 'SUCCESS';
@@ -133,7 +134,7 @@ export class FeishuAuthService {
       }) !== 1) throw new BusinessException(5002, '飞书登录二维码已使用或已过期');
       return user;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       try {
         await this.stateRepo.updateByState(state!, FEISHU_PROCESSING, { status: FEISHU_FAILED, errorMessage: message });
       } catch (stateError) {
@@ -222,7 +223,7 @@ export class FeishuAuthService {
         throw e;
       }
       console.error('Feishu OAuth callback failed', e);
-      throw new BusinessException(5002, `飞书登录失败: ${e instanceof Error ? e.message : String(e)}`);
+      throw new BusinessException(5002, `飞书登录失败: ${errorText(e)}`);
     }
   }
 

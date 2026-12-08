@@ -1,5 +1,6 @@
 import type { FeishuInboundQueueRow, FeishuTaskQueuePort, FeishuCardActionPort } from './types.js';
 import type { FeishuInboundQueueRepository } from './inbound-queue.repository.js';
+import { errorText } from '../common/errors.js';
 
 /**
  * 队列变化钩子：用于向 web/桌面端推送 `inbound_queue_updated`。
@@ -25,7 +26,7 @@ export class FeishuTaskQueueService implements FeishuTaskQueuePort, FeishuCardAc
     try {
       this.hooks.onChanged?.(sessionId);
     } catch (error) {
-      console.warn(`飞书队列变化通知失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`飞书队列变化通知失败, sessionId=${sessionId}: ${errorText(error)}`);
     }
   }
 

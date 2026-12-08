@@ -2,6 +2,8 @@ import type { LlmModel } from '../domain/types.js';
 import type { Session, UserCommandLookup } from './types.js';
 import { AtomicBoolean } from '../harness/atomic-boolean.js';
 import { hasText } from '../common/case.js';
+import { isPlainObject } from '../common/object.js';
+import { parseJsonSafe } from '../common/safe-json.js';
 import { llmModelToConfig } from '../harness/deps.js';
 import type { ChatResponse, LlmAdapter } from '../harness/llm/chat-request.js';
 import { nowSql } from '../common/datetime.js';
@@ -11,6 +13,7 @@ import { TitleGenerator } from './util/title-generator.js';
 import { stripImageUrlLines } from './util/image-url-annotation.js';
 import { wsEvent } from './ws/ws-event.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../usage/llm-call-context.js';
+import { errorText } from '../common/errors.js';
 
 const TITLE_TIMEOUT_MS = 30_000;
 const NORMAL_PLACEHOLDER = '未命名会话';
@@ -342,14 +345,8 @@ function parseJsonTitle(raw: string): Record<string, unknown> | null {
   const start = body.indexOf('{');
   const end = body.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
-  try {
-    const parsed: unknown = JSON.parse(body.slice(start, end + 1));
-    return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
+  const parsed = parseJsonSafe(body.slice(start, end + 1));
+  return parsed.ok && isPlainObject(parsed.value) ? parsed.value : null;
 }
 
 /** 模型对字段名的写法不完全可控：兼容 mark / keyword / 关键词 三种常见变体。 */
@@ -404,5 +401,5 @@ function containsImage(content: unknown): boolean {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }

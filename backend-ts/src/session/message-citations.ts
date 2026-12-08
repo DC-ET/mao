@@ -1,6 +1,7 @@
 import type { Message } from './types.js';
 import type { SessionService } from './session.service.js';
 import { extractCitationMarkers } from './util/citation-markers.js';
+import { parseJsonObjectSafe } from '../common/safe-json.js';
 
 /**
  * 回复引用溯源（技术方案 docs/plan/2026-10/2026-10-12-answer-citations-technical-design.md §5.2）：
@@ -21,18 +22,6 @@ export interface CitationEntry {
   n: number;
   url: string;
   title: string;
-}
-
-function parseJson(content: string | null | undefined): Record<string, unknown> | null {
-  if (content == null || content === '') return null;
-  try {
-    const parsed = JSON.parse(content) as unknown;
-    return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 function asNonEmptyString(value: unknown): string | null {
@@ -74,7 +63,7 @@ export function buildToolNameIndex(messages: Message[]): Map<string, string> {
 
 /** 从单个 TOOL 消息内容提取来源条目；失败形态（{error}）与非目标工具返回空数组。 */
 export function extractSourcesFromToolResult(toolName: string, content: string | null | undefined): CitationEntry[] {
-  const obj = parseJson(content);
+  const obj = parseJsonObjectSafe(content);
   if (obj == null) return [];
   const out: CitationEntry[] = [];
   if (toolName === 'web_search') {
@@ -104,7 +93,7 @@ export function extractSourcesFromToolResult(toolName: string, content: string |
 export function mergeCitationsMetadata(existing: string | null | undefined, citations: CitationEntry[]): string {
   let root: Record<string, unknown> = {};
   if (existing != null && existing !== '') {
-    const parsed = parseJson(existing);
+    const parsed = parseJsonObjectSafe(existing);
     if (parsed != null) root = parsed;
   }
   root.citations = citations;

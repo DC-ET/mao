@@ -20,6 +20,7 @@ import { CrashRecoveryRunner } from './harness/core/crash-recovery-runner.js';
 import { FeishuCardProgressListener } from './feishu/card-progress-listener.js';
 import { DeployDrainWatcher } from './harness/core/deploy-drain-watcher.js';
 import { createShutdownHandler } from './app-shutdown.js';
+import { errorText } from './common/errors.js';
 
 export interface LifecycleDeps {
   app: FastifyInstance;
@@ -162,12 +163,12 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
     d.agentExecutor,
     async (sessionId: number, userId: number, phase: string) => {
       await d.scheduledService.reconcileRunsForSession(sessionId, phase).catch((error: unknown) => {
-        console.warn(`定时任务运行记录在崩溃恢复后收敛失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`定时任务运行记录在崩溃恢复后收敛失败, sessionId=${sessionId}: ${errorText(error)}`);
       });
       if (phase !== 'FAILED') {
         void d.wsHandler.autoConsumeQueue(sessionId, userId);
         await d.feishuProgressCardRepo.deleteBySessionId(sessionId).catch((error: unknown) => {
-          console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${errorText(error)}`);
         });
         await d.feishuInboundHandler.drainNextIfPending(sessionId).catch((error: unknown) => {
           console.error(`飞书崩溃恢复后队列接力消费失败, sessionId=${sessionId}`, error);

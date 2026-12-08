@@ -1,5 +1,6 @@
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import { errorText } from '../common/errors.js';
 
 /** 完整请求体 UTF-8 字节上限（MEDIUMTEXT 远大于此，避免单行过大）。 */
 export const FULL_BODY_MAX_BYTES = 64 * 1024;
@@ -23,7 +24,7 @@ export function logicalRejection(err: unknown): LogicalRejection {
       errorSummary: clip(err.message, ERROR_SUMMARY_MAX),
     };
   }
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorText(err);
   return { httpStatus: 500, errorCode: 'INTERNAL_ERROR', errorSummary: clip(message, ERROR_SUMMARY_MAX) };
 }
 

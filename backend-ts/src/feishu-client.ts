@@ -5,6 +5,7 @@ import type { MysqlFeishuBotRepository } from './feishu/feishu_bot.repository.js
 import type { FeishuNormalizedMessage } from './feishu/types.js';
 import { describeFeishuApiError, isFeishuAnchorUnavailable, wrapFeishuApiError } from './feishu/feishu-api-error.js';
 import type { SessionService } from './session/session.service.js';
+import { errorText } from './common/errors.js';
 
 // ========== 飞书客户端 ==========
 
@@ -54,7 +55,7 @@ export function createFeishuClientHelper(deps: FeishuClientDeps): FeishuClientHe
         const data = (response as { data?: { name?: string; avatar?: string } }).data;
         return { name: data?.name?.trim() ?? '', avatar: data?.avatar?.trim() ?? '' };
       } catch (error) {
-        console.warn(`获取飞书群信息失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`获取飞书群信息失败, botId=${botId}, chatId=${chatId}: ${errorText(error)}`);
         return { name: '', avatar: '' };
       }
     })();

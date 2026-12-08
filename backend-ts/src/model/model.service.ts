@@ -26,6 +26,7 @@ import {
 import { LLM_CALL_SCENES, LlmCallContext } from '../usage/llm-call-context.js';
 import { harnessLog } from '../harness/log.js';
 import type { AgentFeaturedModelBindingRepository } from '../agent/types.js';
+import { errorText } from '../common/errors.js';
 
 const TTS_TEST_TEXT = '你好，欢迎使用 Mao 语音合成测试。';
 const TTS_TEST_AUDIO = { format: 'wav' };
@@ -797,7 +798,7 @@ function contentToString(content: unknown): string {
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }
 
 export function parseWavInfo(bytes: Buffer): { sampleRate: number; durationMs: number } | null {

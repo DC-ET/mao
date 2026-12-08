@@ -10,6 +10,7 @@ import { isActivePhase } from '../session/session-vo.js';
 import { channelAssistantReply } from '../session/util/citation-markers.js';
 import type { TaskNotifySource } from '../session/task-terminal.service.js';
 import { collectMissedPoints } from './scheduled-task-missed.js';
+import { errorText } from '../common/errors.js';
 
 export interface ScheduledTask {
   id?: number;
@@ -298,7 +299,7 @@ export function buildCronPreview(cronExpression: string, count: number = PREVIEW
       valid: false,
       oneShot: false,
       nextFireTimes: [],
-      message: `无效的 cron 表达式: ${e instanceof Error ? e.message : String(e)}`,
+      message: `无效的 cron 表达式: ${errorText(e)}`,
     };
   }
 }
@@ -718,7 +719,7 @@ export class ScheduledTaskService {
                 countThisRun = true;
                 pendingRetry = (await this.finishRun(runId, 'FAILED', {
                   retryable: true,
-                  error: saveError instanceof Error ? saveError.message : String(saveError),
+                  error: errorText(saveError),
                   startedAt,
                   task,
                 })).willRetry;
@@ -779,12 +780,12 @@ export class ScheduledTaskService {
               if (executionStarted) {
                 try {
                   await this.taskTerminalService.finishExecution(task.sessionId!, userId, 'FAILED', executionId,
-                    e instanceof Error ? e.message : String(e));
+                    errorText(e));
                 } catch { /* ignore */ }
               }
               pendingRetry = (await this.finishRun(runId, 'FAILED', {
                 retryable: true,
-                error: e instanceof Error ? e.message : String(e),
+                error: errorText(e),
                 startedAt,
                 messageId,
                 task,
@@ -1018,7 +1019,7 @@ export class ScheduledTaskService {
         await this.sessionService.updatePhase(sessionId, 'IDLE');
         countThisRun = true;
         terminal = 'FAILED';
-        await this.finishRun(runId, 'FAILED', { retryable: false, error: saveError instanceof Error ? saveError.message : String(saveError), startedAt, task: latest });
+        await this.finishRun(runId, 'FAILED', { retryable: false, error: errorText(saveError), startedAt, task: latest });
         await this.markTaskResult(latest, 'FAILED');
         return;
       }
@@ -1063,10 +1064,10 @@ export class ScheduledTaskService {
       // 仅真正进入执行阶段才落会话终态（同 executeTask 的 executionStarted 守卫，L-2）
       if (executionStarted) {
         try {
-          await this.taskTerminalService.finishExecution(task.sessionId!, ownerId, 'FAILED', executionId, e instanceof Error ? e.message : String(e));
+          await this.taskTerminalService.finishExecution(task.sessionId!, ownerId, 'FAILED', executionId, errorText(e));
         } catch { /* ignore */ }
       }
-      await this.finishRun(runId, 'FAILED', { retryable: false, error: e instanceof Error ? e.message : String(e), startedAt, task });
+      await this.finishRun(runId, 'FAILED', { retryable: false, error: errorText(e), startedAt, task });
       await this.markTaskResult(task, 'FAILED');
     } finally {
       if (!countThisRun) return;
@@ -1145,7 +1146,7 @@ export class ScheduledTaskService {
       // eslint-disable-next-line no-new
       new Cron(normalizeSpringCron(cronExpression), { ...CRON_OPTIONS });
     } catch (e) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `无效的 cron 表达式: ${e instanceof Error ? e.message : String(e)}`);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `无效的 cron 表达式: ${errorText(e)}`);
     }
   }
 
@@ -1618,7 +1619,7 @@ export class ScheduledTaskService {
     if (task == null) return false;
     await this.finishRun(runId, 'FAILED', {
       retryable: true,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
       task,
     });
     return true;

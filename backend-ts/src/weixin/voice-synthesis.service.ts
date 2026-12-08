@@ -5,6 +5,7 @@ import { normalizeModelAuthType } from '../model/types.js';
 import type { WeixinBotConfig } from './types.js';
 import { WeixinVoiceTextSanitizer } from './voice-text-sanitizer.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../usage/llm-call-context.js';
+import { errorText } from '../common/errors.js';
 
 const DEFAULT_MAX_CHARS = 240;
 
@@ -90,7 +91,7 @@ export class WeixinVoiceSynthesisService {
       console.info(`微信语音回复：TTS 合成成功, textLength=${clipped.length}, audioBytes=${wavBytes.length}, model=${model.modelId}`);
       return wavBytes;
     } catch (e) {
-      console.warn(`微信语音回复：TTS 合成失败, model=${model.modelId}: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`微信语音回复：TTS 合成失败, model=${model.modelId}: ${errorText(e)}`);
       return null;
     }
   }

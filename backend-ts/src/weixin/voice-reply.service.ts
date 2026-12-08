@@ -5,6 +5,7 @@ import type { WeixinSendService } from './send.service.js';
 import type { WeixinBotConfig } from './types.js';
 import type { WeixinVoiceCodecService } from './voice-codec.service.js';
 import type { WeixinVoiceSynthesisService } from './voice-synthesis.service.js';
+import { errorText } from '../common/errors.js';
 
 const VOICE_FILE_NAME = '语音回复.mp3';
 
@@ -40,7 +41,7 @@ export class WeixinVoiceReplyService {
       console.info(`微信语音回复：${sent ? '发送成功' : '发送失败'} accountId=${accountId}, toUserId=${toUserId}, fileName=${VOICE_FILE_NAME}, mp3Bytes=${mp3Bytes.length}`);
       return sent;
     } catch (e) {
-      console.warn(`微信语音回复异常, accountId=${accountId}, toUserId=${toUserId}: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`微信语音回复异常, accountId=${accountId}, toUserId=${toUserId}: ${errorText(e)}`);
       return false;
     }
   }

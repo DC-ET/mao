@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WeixinBotConfig } from './types.js';
+import { errorText } from '../common/errors.js';
 
 const SAMPLE_RATE = 24000;
 
@@ -36,7 +37,7 @@ export class WeixinVoiceCodecService {
       console.info(`微信语音转码：WAV ${wavBytes.length} bytes → MP3 ${mp3Bytes.length} bytes`);
       return mp3Bytes;
     } catch (e) {
-      console.warn(`微信语音转码（MP3）异常: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`微信语音转码（MP3）异常: ${errorText(e)}`);
       return null;
     } finally {
       if (workDir) {
@@ -73,7 +74,7 @@ export class WeixinVoiceCodecService {
       console.info(`微信语音转码：WAV ${wavBytes.length} bytes → SILK ${silkBytes.length} bytes, playtime=${playtimeMs}ms`);
       return { silkBytes, playtimeMs };
     } catch (e) {
-      console.warn(`微信语音转码异常: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`微信语音转码异常: ${errorText(e)}`);
       return null;
     } finally {
       if (workDir) {

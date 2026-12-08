@@ -29,6 +29,7 @@ import type { LocalDeliveryFetchService } from '../../local/delivery-fetch.servi
 import { DINGTALK_FILE_EXTENSIONS } from '../../../dingtalk/send.service.js';
 import { harnessLog } from '../../log.js';
 import { ToolCancelContext } from '../tool-cancel-context.js';
+import { errorText } from '../../../common/errors.js';
 
 /**
  * 统一发送图片 / 文件（技术方案 2026-11-18-unified-send-media + 2026-11-24-send-file-snapshot）：
@@ -859,7 +860,7 @@ abstract class SendMediaToolBase extends BaseTool {
             return errorJson('当前会话不存在，无法发送');
           }
           harnessLog('warn', `send media session lookup failed sessionId=${sessionId}`, e);
-          return errorJson(e instanceof Error ? e.message : String(e));
+          return errorJson(errorText(e));
         }
         if (session == null) return errorJson('当前会话不存在，无法发送');
       }
@@ -885,7 +886,7 @@ abstract class SendMediaToolBase extends BaseTool {
             }
           } catch (e) {
             harnessLog('warn', `send ${kind} channel push bytes failed channel=${channel}`, e);
-            push = { ok: false, error: e instanceof Error ? e.message : String(e) };
+            push = { ok: false, error: errorText(e) };
           }
         }
         return combineSendRefResult(filename, channel, delivery, push);
@@ -899,7 +900,7 @@ abstract class SendMediaToolBase extends BaseTool {
         opened = await this.openSource(source, { userId, sessionId, workspace }, this.maxBytes(), session?.executionMode ?? null);
       } catch (e) {
         // 打开来源失败：还没有两侧，只有 error（§4.3）
-        return errorJson(e instanceof Error ? e.message : String(e));
+        return errorJson(errorText(e));
       }
       try {
         // 头部 64 字节用于图片魔数嗅探与空文件判定；剩余部分原样接回写入流（D2）
@@ -952,7 +953,7 @@ abstract class SendMediaToolBase extends BaseTool {
         } catch (e) {
           rest.destroy();
           harnessLog('warn', `send ${kind} snapshot failed`, e);
-          return errorJson(e instanceof Error ? e.message : String(e));
+          return errorJson(errorText(e));
         }
         if (!snapshot.ok) {
           // save 提前返回（并发闸拒绝 / 磁盘不足 / 声明超限）时来源流可能一次都没被读过，
@@ -977,7 +978,7 @@ abstract class SendMediaToolBase extends BaseTool {
               push = kind === 'image' ? await strategy.pushImage(pushInput) : await strategy.pushFile(pushInput);
             } catch (e) {
               harnessLog('warn', `send ${kind} channel push failed channel=${channel}`, e);
-              push = { ok: false, error: e instanceof Error ? e.message : String(e) };
+              push = { ok: false, error: errorText(e) };
             }
           } else if (snapshot.ok) {
             // 快照成功但没有回传字节：只可能是超过了通道上限（或空 capture 上限）
@@ -992,7 +993,7 @@ abstract class SendMediaToolBase extends BaseTool {
               push = kind === 'image' ? await strategy.pushImage(pushInput) : await strategy.pushFile(pushInput);
             } catch (e) {
               harnessLog('warn', `send ${kind} channel push bytes failed channel=${channel}`, e);
-              push = { ok: false, error: e instanceof Error ? e.message : String(e) };
+              push = { ok: false, error: errorText(e) };
             }
           }
         }
@@ -1007,7 +1008,7 @@ abstract class SendMediaToolBase extends BaseTool {
       }
     } catch (e) {
       harnessLog('warn', `send_${kind} failed`, e);
-      return errorJson(e instanceof Error ? e.message : String(e));
+      return errorJson(errorText(e));
     }
   }
 }

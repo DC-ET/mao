@@ -17,6 +17,7 @@ import type {
   CancelFlag, DingtalkHarnessService, DingtalkInboundContext, DingtalkInboundHandler,
   DingtalkInboundQueueRow, DingtalkQueuePayload, DingtalkQueueStoredContext, DingtalkReply, DingtalkTaskQueuePort,
 } from './types.js';
+import { errorText } from '../common/errors.js';
 
 export interface DingtalkSessionRef {
   id: number;
@@ -440,7 +441,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         const progress = await this.options.createProgressCard?.(context, sessionId) ?? null;
         if (progress != null) cardListener = new FeishuCardProgressListener(progress);
       } catch (error) {
-        console.warn(`钉钉进度卡片创建失败，继续执行: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`钉钉进度卡片创建失败，继续执行: ${errorText(error)}`);
       }
       await this.options.sessionService.updatePhase?.(sessionId, 'RUNNING');
       const metadataParts: Record<string, unknown> = {};
@@ -489,7 +490,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     } finally {
       if (swap && savedId != null) {
         await this.options.sessionService.replaceMessageContent?.(savedId, built.persisted).catch((error) => {
-          console.warn(`钉钉群上下文还原失败, messageId=${savedId}: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`钉钉群上下文还原失败, messageId=${savedId}: ${errorText(error)}`);
         });
       }
     }
@@ -516,7 +517,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         retryRuntimeUserId = (await this.options.sessionService.getLastRuntimeUserId?.(sessionId)) ?? null;
       } catch (e) {
         // 读取失败回落 owner（与崩溃恢复同源语义），但留痕：否则「身份漂移」在故障时静默复现。
-        console.warn(`钉钉重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`钉钉重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${errorText(e)}`);
       }
       await this.options.harnessService.execute(
         sessionId, null, CompositeAgentEventListener.of(listener, cardListener), cancelFlag, retryRuntimeUserId,
@@ -768,7 +769,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     try {
       await this.options.onReply?.(context, text, sessionId);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = errorText(error);
       console.error(`钉钉回复发送失败, messageId=${context.messageId}`, error);
       if (sessionId != null) await this.options.noteReplyFailure?.(sessionId, reason).catch(() => undefined);
     }

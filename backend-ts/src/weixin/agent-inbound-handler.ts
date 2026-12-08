@@ -14,6 +14,7 @@ import { mapWithConcurrency } from '../common/concurrency.js';
 import { INBOUND_IMAGE_COMPRESS_CONCURRENCY, PromptImageResizer } from '../harness/tool/prompt-image-resizer.js';
 import type { InboundFile, WeixinInboundHandler, WeixinInboundMessageContext, WeixinReply } from './types.js';
 import { parseChannelCommand, renderChannelSessionList, type ChannelCommand } from '../common/channel-command.js';
+import { errorText } from '../common/errors.js';
 
 const DEFAULT_IMAGE_PROMPT = '请查看这张图片';
 
@@ -382,7 +383,7 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     try {
       this.deps.shellSessionManager?.closeByConversation(sessionId);
     } catch (e) {
-      console.debug(`关闭微信会话 Shell 失败, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+      console.debug(`关闭微信会话 Shell 失败, sessionId=${sessionId}: ${errorText(e)}`);
     }
   }
 

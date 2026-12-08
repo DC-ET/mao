@@ -6,6 +6,7 @@ import type { Session } from '../session/types.js';
 import type { ChannelSessionBrief, SessionRepository } from '../session/session.repository.js';
 import type { SessionService } from '../session/session.service.js';
 import { WEIXIN_AGENT_ID_KEY, WEIXIN_MODEL_ID_KEY } from '../settings/settings.service.js';
+import { errorText } from '../common/errors.js';
 
 export interface WeixinAgentLookup {
   getAgent(id: number): Promise<Agent>;
@@ -166,7 +167,7 @@ export class WeixinSessionService {
           return agent;
         }
       } catch (e) {
-        console.warn(`微信智能体配置无效 (${configured}), 回退到默认 Agent: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`微信智能体配置无效 (${configured}), 回退到默认 Agent: ${errorText(e)}`);
       }
     }
     return this.agentService.requireDefaultAgent();
@@ -179,7 +180,7 @@ export class WeixinSessionService {
         const modelId = Number(configured!.trim());
         return (await this.modelService.getModel(modelId)).id!;
       } catch (e) {
-        console.warn(`微信模型配置无效 (${configured}), 回退到默认模型: ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`微信模型配置无效 (${configured}), 回退到默认模型: ${errorText(e)}`);
       }
     }
     const defaultModel = await this.modelService.getDefaultModel();

@@ -16,6 +16,7 @@ import { TERMINAL_AUDIT_META, type TerminalAuditRecorder } from './harness/termi
 import { truncateAuditError } from './audit/audit.interceptor.js';
 import { PtyChannelHub } from './harness/container/pty-bridge.js';
 import { harnessLog } from './harness/log.js';
+import { errorText } from './common/errors.js';
 
 // ========== 通用工具 ==========
 
@@ -266,7 +267,7 @@ export function createPersistCancelledHelper(deps: PersistCancelledDeps) {
     await sessionService.cleanupIncompleteTail(sessionId);
     await taskTerminal.finishExecution(sessionId, session.userId, 'CANCELLED', randomUUID());
     try { await feishuProgressCardRepo.deleteBySessionId(sessionId); } catch (error) {
-      console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${errorText(error)}`);
     }
     return true;
   };
@@ -295,7 +296,7 @@ export function createPlatformQueueRelay(deps: PlatformQueueRelayDeps): (session
       if (session?.userId == null) return;
       await wsHandler.autoConsumeQueue(sessionId, session.userId, { relayToIm: false });
     })().catch((error: unknown) => {
-      console.warn(`IM 队列排空后接力消费平台队列失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`IM 队列排空后接力消费平台队列失败, sessionId=${sessionId}: ${errorText(error)}`);
     });
   };
 }

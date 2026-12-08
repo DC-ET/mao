@@ -3,6 +3,7 @@ import { ErrorCode } from '../common/error-code.js';
 import { harnessLog } from '../harness/log.js';
 import { isValidSkillName } from '../harness/skill/skill-md.js';
 import type { SkillDepsItem, SkillDepsProvider, SkillDepsStatusMap } from './skill-deps.types.js';
+import { errorText } from '../common/errors.js';
 
 /** 整个 status 请求须落在 admin axios 30s 超时内。 */
 const DEFAULT_STATUS_TIMEOUT_MS = 25_000;
@@ -55,7 +56,7 @@ export class SkillDepsService {
         map[name] = { items: result.value };
         return;
       }
-      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      const reason = errorText(result.reason);
       harnessLog('warn', `[skill-deps] ${name} status failed: ${reason}`);
       map[name] = { items: this.fallbackItems(name, reason) };
     });

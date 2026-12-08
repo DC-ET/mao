@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { applyClientImpersonationHeaders } from '../llm/client-impersonation-headers.js';
 import { ImageFileSupport } from './image-file-support.js';
 import type { ChatUsage } from '../llm/chat-request.js';
+import { errorText } from '../../common/errors.js';
 
 /** 图片 API 超时：协议默认 10 分钟。 */
 export const IMAGE_API_TIMEOUT_MS = 600_000;
@@ -243,7 +244,7 @@ async function fetchWithRetry(
         signal: init.signal ?? AbortSignal.timeout(IMAGE_API_TIMEOUT_MS),
       });
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       const isTimeout = /timeout|aborted|abort/i.test(message);
       lastError = new ImageApiError(
         isTimeout ? `图片接口超时（>${IMAGE_API_TIMEOUT_MS / 60000} 分钟）` : `图片接口连接失败: ${redactSecret(message, apiKey)}`,
@@ -320,7 +321,7 @@ async function downloadUrl(
       signal: AbortSignal.timeout(IMAGE_API_TIMEOUT_MS),
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
+    const message = errorText(e);
     const isTimeout = /timeout|aborted|abort/i.test(message);
     throw new ImageApiError(
       isTimeout ? '图片下载超时' : `图片下载失败: ${redactSecret(message, apiKey)}`,
@@ -357,7 +358,7 @@ async function normalizeResponse(
   /** 计费后抛错：原样保留 code / httpStatus，只把 usage 挂上去（下载失败走这条）。 */
   const withUsage = (e: unknown): never => {
     if (e instanceof ImageApiError) throw new ImageApiError(e.message, e.errorCode, e.httpStatus, usage);
-    throw fail(e instanceof Error ? e.message : String(e), 'unknown');
+    throw fail(errorText(e), 'unknown');
   };
 
   const data = body.data;
@@ -521,6 +522,6 @@ export async function callImageEdits(
 
 export function toImageApiError(e: unknown, apiKey?: string | null): ImageApiError {
   if (e instanceof ImageApiError) return e;
-  const message = e instanceof Error ? e.message : String(e);
+  const message = errorText(e);
   return new ImageApiError(redactSecret(message, apiKey), 'unknown', null);
 }

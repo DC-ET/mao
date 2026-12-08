@@ -1,3 +1,4 @@
+import { errorText } from '../common/errors.js';
 /**
  * 飞书群元数据（名称 + 头像）存取（桌面端通道工作区展示）。
  *
@@ -65,11 +66,11 @@ export class FeishuChatTitleService {
         try {
           await this.store.saveGroupChatMeta(botId, chatId, { title, avatar });
         } catch (error) {
-          console.warn(`飞书群元数据落库失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`飞书群元数据落库失败, botId=${botId}, chatId=${chatId}: ${errorText(error)}`);
         }
         return { title: title === '' ? null : title, avatar: avatar === '' ? null : avatar };
       } catch (error) {
-        console.warn(`刷新飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`刷新飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${errorText(error)}`);
         return cached == null ? null : { title: cached.title, avatar: cached.avatar };
       } finally {
         this.inflight.delete(key);
@@ -92,7 +93,7 @@ export class FeishuChatTitleService {
     try {
       return await this.store.findGroupChatMeta(botId, chatId);
     } catch (error) {
-      console.warn(`读取飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`读取飞书群元数据失败, botId=${botId}, chatId=${chatId}: ${errorText(error)}`);
       return null;
     }
   }

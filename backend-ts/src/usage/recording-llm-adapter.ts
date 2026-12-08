@@ -11,6 +11,7 @@ import type {
 import { RequestSizeEstimator } from '../harness/core/request-size.js';
 import { snapshotCostMicros } from './cost-micros.js';
 import type { LlmCallService } from './llm-call.service.js';
+import { errorText } from '../common/errors.js';
 
 /** 与会话压缩体积触发共用同一估算器：不计 HTTP 头，避免为记账再序列化整份请求。 */
 const requestSizeEstimator = new RequestSizeEstimator();
@@ -60,10 +61,6 @@ function hasStreamOutput(chunk: StreamChunk): boolean {
   return false;
 }
 
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err);
-}
 
 export class RecordingLlmAdapter implements LlmAdapter {
   constructor(
@@ -97,7 +94,7 @@ export class RecordingLlmAdapter implements LlmAdapter {
       success = true;
       return response;
     } catch (e) {
-      error = errorMessage(e);
+      error = errorText(e);
       throw e;
     } finally {
       await this.callService.record({
@@ -144,7 +141,7 @@ export class RecordingLlmAdapter implements LlmAdapter {
         callback.onComplete(u);
       },
       onError: (t) => {
-        error = errorMessage(t);
+        error = errorText(t);
         callback.onError(t);
       },
       onStreamReset: callback.onStreamReset?.bind(callback),
@@ -158,7 +155,7 @@ export class RecordingLlmAdapter implements LlmAdapter {
       await this.delegate.stream(request, config, wrapped, cancelFlag);
       success = error == null;
     } catch (e) {
-      error = errorMessage(e);
+      error = errorText(e);
       throw e;
     } finally {
       await this.callService.record({

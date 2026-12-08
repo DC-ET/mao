@@ -2,6 +2,7 @@ import mysql from 'mysql2/promise';
 import type { QueryOptions } from 'mysql2/promise';
 import { loadConfig, parseJdbcUrl, type AppConfig } from '../config/app-config.js';
 import { toCamel, toCamelList, toSnakeRow } from '../common/case.js';
+import { errorText } from '../common/errors.js';
 
 let fulltextStopwordTable: string | null = null;
 
@@ -294,7 +295,7 @@ export class Db {
 }
 
 function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return errorText(e);
 }
 
 export function createPool(cfg: AppConfig = loadConfig()): mysql.Pool {

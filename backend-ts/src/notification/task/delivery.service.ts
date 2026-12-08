@@ -6,6 +6,7 @@ import type { MessageQueueItem, Session } from '../../domain/types.js';
 import { WEIXIN_PROJECT_KEY } from '../../domain/types.js';
 import { DeliveryStatus, type TaskNotificationDelivery } from './types.js';
 import type { TaskNotificationPreferenceService } from './preference.service.js';
+import { errorText } from '../../common/errors.js';
 
 export interface DeliveryStore {
   insert(row: TaskNotificationDelivery): Promise<number>;
@@ -91,7 +92,7 @@ export class TaskNotificationDeliveryService {
       this.metrics.created(delivery.channel!, phase);
       return delivery;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorText(e);
       if (msg.includes('Duplicate') || msg.includes('ER_DUP_ENTRY')) {
         console.info(`Task notification delivery already exists: eventKey=${eventKey}`);
         return null;
@@ -147,7 +148,7 @@ export class TaskNotificationDeliveryService {
       this.metrics.created(delivery.channel!, phase);
       return delivery;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorText(e);
       if (msg.includes('Duplicate') || msg.includes('ER_DUP_ENTRY')) {
         console.info(`Task notification delivery already exists: eventKey=${eventKey}`);
         return null;

@@ -5,6 +5,7 @@ import { LLM_CALL_SCENES, LlmCallContext } from '../../usage/llm-call-context.js
 import { AtomicBoolean } from '../atomic-boolean.js';
 import { harnessLog } from '../log.js';
 import { buildProgressNotePrompt, buildProgressNoteRequest, cleanProgressNote, PROGRESS_NOTE_TIMEOUT_MS } from './progress-note.js';
+import { errorText } from '../../common/errors.js';
 
 /**
  * 执行进展播报旁路服务（技术方案 2026-11-30 §3.3）。
@@ -101,7 +102,7 @@ export class ProgressNoteService {
           const saved = await this.activityService.recordProgressNote(sessionId, text, anchorMsgId, round);
           activityId = saved.id;
         } catch (e) {
-          harnessLog('warn', `Progress note persist failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+          harnessLog('warn', `Progress note persist failed for session ${sessionId}: ${errorText(e)}`);
         }
       }
 
@@ -115,7 +116,7 @@ export class ProgressNoteService {
       // 让下一条播报误以为这段进展已经说过了。
       return text;
     } catch (e) {
-      harnessLog('warn', `Progress note generation failed for session ${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+      harnessLog('warn', `Progress note generation failed for session ${sessionId}: ${errorText(e)}`);
       return null;
     }
   }

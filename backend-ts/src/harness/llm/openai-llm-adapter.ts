@@ -24,6 +24,7 @@ import { parseChatResponse, parseStreamChunk, parseStreamErrorEvent, parseUsageF
 import { applyClientImpersonationHeaders } from './client-impersonation-headers.js';
 import { isSupported, markUnsupported, shouldDegrade } from './prompt-cache-key-support.js';
 import { createStaticOnlyAuthResolver, type LlmAuthResolver } from './llm-auth.js';
+import { errorText } from '../../common/errors.js';
 
 const IMAGE_PLACEHOLDER = '「此处用户上传了图片」';
 
@@ -641,7 +642,7 @@ export class OpenAiLlmAdapter implements LlmAdapter {
 
   /** 统一错误对象 → 日志 message（Error 取 message，其余按字符串化）。 */
   private failureMessage(failure: unknown): string {
-    return failure instanceof Error ? failure.message : String(failure);
+    return errorText(failure);
   }
 
   private resolveRetryDelaySeconds(headers: http.IncomingHttpHeaders | null, attempt: number): number {
@@ -740,7 +741,7 @@ export class OpenAiLlmAdapter implements LlmAdapter {
       }
       break;
     }
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const message = errorText(cause);
     if (message.toLowerCase().includes('reset')) return 'connection_reset';
     return 'io_failure';
   }

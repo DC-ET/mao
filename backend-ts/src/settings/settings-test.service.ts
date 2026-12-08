@@ -3,6 +3,8 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { hasText } from '../common/case.js';
 import type { EmailSmtpSettings, LdapSettings, OssSettings } from './types.js';
+import { parseJsonObjectSafe } from '../common/safe-json.js';
+import { errorText } from '../common/errors.js';
 
 export interface LdapTestClient {
   bind(dn: string, password: string): Promise<void>;
@@ -40,7 +42,7 @@ export async function testLdapConnection(cfg: LdapSettings, clientFactory: LdapC
     const searchBase = `${cfg.userSearchBase},${cfg.baseDn}`;
     await client.search(searchBase, { scope: 'sub', filter: '(objectClass=*)', sizeLimit: 1, attributes: ['dn'] });
   } catch (e) {
-    fail(`LDAP 连接失败: ${e instanceof Error ? e.message : String(e)}`);
+    fail(`LDAP 连接失败: ${errorText(e)}`);
   } finally {
     try {
       await client.unbind();
@@ -59,7 +61,7 @@ export async function testFeishuCredentials(appId: string, appSecret: string, ht
   try {
     res = await http.postJson(FEISHU_APP_TOKEN_URL, { app_id: appId, app_secret: appSecret });
   } catch (e) {
-    fail(`飞书接口请求失败: ${e instanceof Error ? e.message : String(e)}`);
+    fail(`飞书接口请求失败: ${errorText(e)}`);
   }
   if (!res.ok) {
     fail('飞书应用凭证接口请求失败');
@@ -116,7 +118,7 @@ export async function testObjectStorageProbe(
       body: 'mao-probe',
     });
   } catch (e) {
-    fail(`${label} 连接失败: ${e instanceof Error ? e.message : String(e)}（请检查 endpoint/region 与网络连通性，浏览器直传还需 bucket CORS 放行）`);
+    fail(`${label} 连接失败: ${errorText(e)}（请检查 endpoint/region 与网络连通性，浏览器直传还需 bucket CORS 放行）`);
   }
   if (!putRes.ok) {
     fail(`${label} 预签名直传被拒绝 (HTTP ${putRes.status})：请确认 AccessKey 对 bucket 有写入权限${putRes.body ? `；响应: ${putRes.body.slice(0, 200)}` : ''}`);
@@ -160,7 +162,7 @@ export async function testPrivateStorageProbe(
       body: ARCHIVE_PROBE_CONTENT,
     });
   } catch (e) {
-    fail(`${label} 连接失败: ${e instanceof Error ? e.message : String(e)}（请检查 endpoint/region 与网络连通性）`);
+    fail(`${label} 连接失败: ${errorText(e)}（请检查 endpoint/region 与网络连通性）`);
   }
   if (!isHttp2xx(putRes.status)) {
     fail(`${label} 归档探针上传被拒绝 (HTTP ${putRes.status})：请确认 AccessKey 对 bucket 有写入权限${putRes.body ? `；响应: ${putRes.body.slice(0, 200)}` : ''}`);
@@ -173,7 +175,7 @@ export async function testPrivateStorageProbe(
     try {
       signedGetRes = await http.request(signedGetUrl, { method: 'GET' });
     } catch (e) {
-      fail(`${label} 归档探针签名读取失败: ${e instanceof Error ? e.message : String(e)}`);
+      fail(`${label} 归档探针签名读取失败: ${errorText(e)}`);
     }
     if (!isHttp2xx(signedGetRes.status) || signedGetRes.body !== ARCHIVE_PROBE_CONTENT) {
       fail(`归档凭证无读取权限或对象不可读 (HTTP ${signedGetRes.status})${signedGetRes.body !== ARCHIVE_PROBE_CONTENT ? '：探针内容校验失败' : ''}`);
@@ -185,7 +187,7 @@ export async function testPrivateStorageProbe(
     try {
       anonymousRes = await http.request(anonymousUrl, { method: 'GET' });
     } catch (e) {
-      fail(`${label} 归档前缀匿名读取检查失败: ${e instanceof Error ? e.message : String(e)}`);
+      fail(`${label} 归档前缀匿名读取检查失败: ${errorText(e)}`);
     }
     if (isHttp2xx(anonymousRes.status)) {
       fail('归档前缀可匿名读取，请改用私有 bucket 或收紧 bucket policy');
@@ -197,7 +199,7 @@ export async function testPrivateStorageProbe(
         cleanupWarning = `探针对象清理失败（HTTP ${deleteRes.status}），请手动删除 ${BROWSER_REPLAY_ARCHIVE_PROBE_KEY}`;
       }
     } catch (e) {
-      cleanupWarning = `探针对象清理失败: ${e instanceof Error ? e.message : String(e)}；请手动删除 ${BROWSER_REPLAY_ARCHIVE_PROBE_KEY}`;
+      cleanupWarning = `探针对象清理失败: ${errorText(e)}；请手动删除 ${BROWSER_REPLAY_ARCHIVE_PROBE_KEY}`;
     }
   }
   return { cleanupWarning };
@@ -322,7 +324,7 @@ export async function testJevConnection(cfg: JevTestConfig, http: JevTestHttp): 
     if (isAbortError(e)) {
       fail('Jev 接口超时，请检查端点是否可访问');
     }
-    fail(`Jev 接口请求失败: ${e instanceof Error ? e.message : String(e)}`);
+    fail(`Jev 接口请求失败: ${errorText(e)}`);
   }
 
   if (res.status === 401 || res.status === 403) {
@@ -354,24 +356,12 @@ export function defaultJevHttp(): JevTestHttp {
           signal: controller.signal,
         });
         const text = await response.text();
-        return { status: response.status, json: parseJsonObject(text), text };
+        return { status: response.status, json: parseJsonObjectSafe(text), text };
       } finally {
         clearTimeout(timer);
       }
     },
   };
-}
-
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    /* 非 JSON */
-  }
-  return null;
 }
 
 function readProbeProbability(json: Record<string, unknown> | null): number | null {

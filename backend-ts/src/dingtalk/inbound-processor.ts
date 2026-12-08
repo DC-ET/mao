@@ -3,6 +3,7 @@ import { parseChannelCommand } from '../common/channel-command.js';
 import type { DingtalkMessageService } from './message.service.js';
 import type { DingtalkInboundContext, DingtalkInboundHandler, DingtalkNormalizedMessage } from './types.js';
 import { InboundMergeWindow } from '../common/inbound-merge-window.js';
+import { errorText } from '../common/errors.js';
 
 const IDENTITY_TEXT = '当前无法识别你的钉钉身份';
 const OAUTH_MISSING_TEXT = '管理员尚未配置钉钉登录，暂时无法绑定';
@@ -151,7 +152,7 @@ export class DingtalkInboundProcessor {
             if (completed) await messageService.completeInbound(entry.accountId, entry.event.messageId);
             else await messageService.releaseInbound(entry.accountId, entry.event.messageId);
           } catch (error) {
-            console.warn(`钉钉入站 claim 收尾失败, messageId=${entry.event.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+            console.warn(`钉钉入站 claim 收尾失败, messageId=${entry.event.messageId}: ${errorText(error)}`);
           }
         }
       }

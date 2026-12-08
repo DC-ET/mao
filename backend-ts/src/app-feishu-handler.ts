@@ -61,6 +61,7 @@ import { StatisticsService, StatisticsDbStore } from './statistics/statistics.se
 import { AdminAnalyticsService, AdminAnalyticsDbStore } from './admin/admin-analytics.service.js';
 import { McpServerValidatorImpl } from './agent/mcp-validator.js';
 import { fetchFeishuMessageDetail } from './feishu/message-detail.js';
+import { errorText } from './common/errors.js';
 
 export interface FeishuHandlerDeps {
   db: Db;
@@ -321,7 +322,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     onInterruptRunning: (sessionId: number) => {
       d.agentLoop.requestCancel(sessionId);
       try { d.shellManager.closeByConversation(sessionId); } catch (error) {
-        console.debug(`关闭飞书会话 Shell 失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.debug(`关闭飞书会话 Shell 失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       d.feishuAskFormStore.clearSession(sessionId);
       d.askUserQuestionsRegistry.failAllForSession(sessionId);
@@ -366,7 +367,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
                 await writeFile(target, buffer);
                 imagePaths.push(target);
               } catch (error) {
-                console.warn(`飞书图片落盘失败（不影响直传）, bot=${botId}, messageId=${context.messageId}: ${error instanceof Error ? error.message : String(error)}`);
+                console.warn(`飞书图片落盘失败（不影响直传）, bot=${botId}, messageId=${context.messageId}: ${errorText(error)}`);
               }
             }
             imageIndex++;
@@ -420,7 +421,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
       await d.taskTerminal.finishExecution(sessionId, session.userId!, phase, executionId, failureReason);
       if (phase === 'FAILED') return;
       try { await feishuProgressCardRepo.deleteBySessionId(sessionId); } catch (error) {
-        console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`清理飞书进度卡片映射失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
     },
   });
@@ -559,7 +560,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
       let messageId: number | undefined;
       if (cardMessageId != null) {
         const snapshot = await feishuCardSnapshotRepo.findByCardMessageId(cardMessageId).catch((error: any) => {
-          console.warn(`飞书点踩查询卡片快照失败, cardMessageId=${cardMessageId}, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`飞书点踩查询卡片快照失败, cardMessageId=${cardMessageId}, sessionId=${sessionId}: ${errorText(error)}`);
           return null;
         });
         messageId = snapshot?.messageId;
@@ -593,7 +594,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
             senderOpenId: mapping.senderOpenId,
           });
         } catch (error) {
-          console.warn(`飞书重试进度卡片映射刷新失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`飞书重试进度卡片映射刷新失败, sessionId=${sessionId}: ${errorText(error)}`);
         }
         return createPatchedProgress(
           client, cardMessageId, sessionId,
@@ -611,7 +612,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     renderProgressCardByCard: (cardMessageId: string) => d.feishuActiveProgress.renderByCard(cardMessageId),
     rebuildCardFromSnapshot: async (sessionId: number, cardMessageId: string, disliked: boolean, sender: string) => {
       const snapshot = await feishuCardSnapshotRepo.findByCardMessageId(cardMessageId).catch((error: any) => {
-        console.warn(`飞书点踩查询卡片快照失败, cardMessageId=${cardMessageId}, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`飞书点踩查询卡片快照失败, cardMessageId=${cardMessageId}, sessionId=${sessionId}: ${errorText(error)}`);
         return null;
       });
       if (snapshot == null) return null;
