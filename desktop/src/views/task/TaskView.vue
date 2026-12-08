@@ -494,7 +494,7 @@ async function enrichCloudProjectsWithOverview(generation: number) {
   try {
     const result = await fetchWorkspaceOverview()
     if (generation !== newTaskModeGeneration) return
-    const byPath = new Map((result.entries ?? []).map(e => [e.path, e]))
+    const byPath = new Map(result.entries.map(e => [e.path, e]))
     newTaskCloudProjects.value = (newTaskCloudProjects.value ?? []).map(p => {
       const info = byPath.get(p.path)
       if (info == null) return p
@@ -1473,11 +1473,12 @@ async function loadSession(sid: string) {
       const effectivePhase = sessionStore.updateSessionFromSnapshot(sid, data, phaseAtRequest)
       const normalizedAgentId = String(data.agentId)
       // Set shared refs — ChatPanel reads these for useChat
+      // executionMode / permissionLevel 是 DB NOT NULL DEFAULT 列（OD-17：不再兜底）
       agentId.value = normalizedAgentId
-      executionMode.value = data.executionMode || 'CLOUD'
+      executionMode.value = data.executionMode
       currentPhase.value = effectivePhase ?? (data.phase || 'IDLE')
       projectKey.value = data.projectKey || ''
-      permissionLevel.value = data.permissionLevel || 'READ_ONLY'
+      permissionLevel.value = data.permissionLevel
       workspace.value = data.workspace || ''
       // Trigger ChatPanel watcher AFTER store and refs are updated
       sessionStore.setActiveSession(sid)

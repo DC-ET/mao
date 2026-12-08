@@ -225,7 +225,7 @@ async function load() {
     // KeepAlive 下 onMounted 与 onActivated 会叠加触发多次并发 load（切页签再触发一次）：
     // 先发的 load 后返回时，其旧快照不得覆盖更新的列表（已删目录会复活）
     if (generation !== loadGeneration) return
-    entries.value = result.entries ?? []
+    entries.value = result.entries
     overviewError.value = result.error ?? null
   } catch {
     // 拦截器已提示；总览保持旧数据

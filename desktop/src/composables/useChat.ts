@@ -265,13 +265,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       sessionStore.setFileChanges(sid, allChanges)
       // 会话消息加载后回显该会话内的点踩状态
       void loadDislikedIds(sid)
-      if (Array.isArray(data?.compactionEvents)) {
-        sessionStore.setCompactionEvents(sid, mapCompactionEvents(data.compactionEvents))
-      }
+      // mapper 自身接受 undefined | null 并对空/非数组返回 []（OD-15：守卫收敛到 mapper）
+      sessionStore.setCompactionEvents(sid, mapCompactionEvents(data?.compactionEvents))
       // 执行进展播报历史（2026-11-30 §3.7）：随首屏下发，按 id 与实时事件去重
-      if (Array.isArray(data?.progressNotes)) {
-        sessionStore.setProgressNotes(sid, mapProgressNotes(data.progressNotes))
-      }
+      sessionStore.setProgressNotes(sid, mapProgressNotes(data?.progressNotes))
       sessionStore.setMessagePageState(
         sid,
         Boolean(data?.hasMore),
@@ -624,7 +621,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         // 必须用入口捕获的会话：期间用户可能已切到别的会话，用 sessionId.value
         // 会删掉当前会话的消息、甚至销毁它正在流式输出的气泡。
         sessionStore.removeTrailingEmptyAssistant(rollbackSessionId)
-        sessionStore.removeLastUserMessage?.(rollbackSessionId)
+        sessionStore.removeLastUserMessage(rollbackSessionId)
         sessionStore.fetchSession(rollbackSessionId)
       }
       if (!toApiError(error).toastShown) {
@@ -817,8 +814,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     const imagesToSend = images === undefined ? (lastUserMsg.images ?? []) : (images ?? [])
 
     // 快照用于失败回滚：乐观截断/更新仅在连接成功后执行，失败时恢复原消息列表。
-    // 必须拷贝消息对象，updateMessageContent 会原地改 content。
-    const sidMessagesBeforeEdit = (sessionStore.getMessages(sid) ?? []).map(m => ({
+    // 必须拷贝消息对象，updateMessageContent 会原地改 content。getMessages 恒返回数组（OD-15）。
+    const sidMessagesBeforeEdit = sessionStore.getMessages(sid).map(m => ({
       ...m,
       images: m.images ? [...m.images] : m.images,
     }))

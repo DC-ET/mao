@@ -816,12 +816,9 @@ async function fetchMessages() {
       })
       sessionStore.setFileChanges(sid, allChanges)
     }
-    if (Array.isArray(data?.compactionEvents)) {
-      sessionStore.setCompactionEvents(sid, mapCompactionEvents(data.compactionEvents))
-    }
-    if (Array.isArray(data?.progressNotes)) {
-      sessionStore.setProgressNotes(sid, mapProgressNotes(data.progressNotes))
-    }
+    // mapper 自身接受 undefined | null 并对空/非数组返回 []（OD-15：守卫收敛到 mapper）
+    sessionStore.setCompactionEvents(sid, mapCompactionEvents(data?.compactionEvents))
+    sessionStore.setProgressNotes(sid, mapProgressNotes(data?.progressNotes))
     sessionStore.setMessagePageState(
       sid,
       Boolean(data?.hasMore),

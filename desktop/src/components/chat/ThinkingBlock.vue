@@ -49,7 +49,7 @@ const previewRef = ref<HTMLElement>()
 // 文本始终取末尾片段，scrollLeft 缓动跟随尾部，形成连续滑动效果。
 const PREVIEW_MAX_CHARS = 2000
 const previewText = computed(() => {
-  const t = props.thinking || ''
+  const t = props.thinking
   return t.length > PREVIEW_MAX_CHARS ? t.slice(-PREVIEW_MAX_CHARS) : t
 })
 

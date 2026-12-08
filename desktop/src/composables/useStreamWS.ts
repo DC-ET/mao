@@ -1106,9 +1106,9 @@ export function useStreamWS() {
           const clientType = data?.clientType === 'electron' || data?.clientType === 'cli'
             ? data.clientType
             : undefined
-          // 终端主机可用性（技术方案 2026-11-18 §4.5）：在线帧才带；离线帧清回 null
-          const terminalHost = typeof data?.terminalHost === 'string' ? data.terminalHost : undefined
-          sessionStore.applyDeviceStatus(deviceId, data.online, deviceName, clientType, terminalHost)
+          // terminalHost 不在此预判：store.applyDeviceStatus 的白名单校验更严（脏值保持原值，OD-16）；
+          // clientType 的枚举判断保留——它还定义下方 device_status CustomEvent 的 detail 契约
+          sessionStore.applyDeviceStatus(deviceId, data.online, deviceName, clientType, data.terminalHost)
           // 持有本地快照的组件（边路面板的来源/边路会话设备态）按需订阅。
           // clientType 缺省时不放进 detail，旧帧与离线帧的形状保持不变。
           const detail: { deviceId: string; deviceName: string | null; online: boolean; clientType?: 'electron' | 'cli' } = {
@@ -1468,7 +1468,8 @@ export function useStreamWS() {
           // 不能只判 msg_，否则会误判为远端回显、追加出重复的用户消息。
           // 两侧都剥离图片 URL 注入行再比对：广播口径是剥离后的正文，而用户正文恰好
           // 命中注入行格式时（[图片 N] <无空格串>）广播端会被误剥，逐字比对会失配。
-          const list = sessionStore.getMessages(sid) ?? []
+          // getMessages 恒返回数组（OD-15），无需兜底
+          const list = sessionStore.getMessages(sid)
           const lastUser = [...list].reverse().find(m => m.role === 'user')
           const remoteText = content.trim()
           const isLocalOptimistic = lastUser != null
@@ -1939,9 +1940,11 @@ export function useStreamWS() {
 
       case 'inbound_queue_updated': {
         if (sessionId) {
-          sessionStore.setInboundQueue(sessionId, data?.items || [])
-          sessionStore.setRunningChannel(sessionId, (data?.runningChannel as 'feishu' | 'local' | null) ?? null)
-          sessionStore.setLastRunFailed(sessionId, data?.lastRunFailed === true)
+          // 与 fetchSessionQueue 共用 readInboundQueueSnapshot 口径：缺字段/异常响应默认值不漂移（OD-15）
+          const snapshot = readInboundQueueSnapshot(data)
+          sessionStore.setInboundQueue(sessionId, snapshot.items)
+          sessionStore.setRunningChannel(sessionId, snapshot.runningChannel)
+          sessionStore.setLastRunFailed(sessionId, snapshot.lastRunFailed)
         }
         break
       }

@@ -73,7 +73,7 @@ describe('MessageBubble user message display strips injected image url lines', (
   it('footer / 复制走 displayText（assistant 仍读原始 content，不误伤）', () => {
     const footer = findElements(ast, (el) => el.tag === 'div' && (propExp(el, 'if') ?? '').startsWith('displayText'))
     expect(footer).toHaveLength(1)
-    expect(script).toContain("const displayText = computed(() => role.value === 'user' ? userText.value : (props.message.content || ''))")
+    expect(script).toContain("const displayText = computed(() => role.value === 'user' ? userText.value : props.message.content)")
     expect(script).toContain('stripCitationMarkers(stripInternalMarkers(displayText.value))')
   })
 

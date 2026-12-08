@@ -15,7 +15,7 @@
       <BackgroundNoticeCard
         v-if="backgroundCompletion"
         :meta="backgroundCompletion"
-        :content="message.content || ''"
+        :content="message.content"
       />
 
       <!-- 用户消息：正常态 -->
@@ -390,7 +390,7 @@ const emit = defineEmits<{
 }>()
 
 // Edit mode state
-const editContent = ref(userVisibleText(props.message.content || ''))
+const editContent = ref(userVisibleText(props.message.content))
 const editEditorRef = ref<InstanceType<typeof MessageEditEditor> | null>(null)
 // 编辑态被移除的图片集合：只影响本次重发载荷，历史消息与已落库图片不受影响（D2 不二次确认，tooltip 明示）
 const removedImages = ref<Set<string>>(new Set())
@@ -402,7 +402,7 @@ const quoteReplyToChat = inject<((text: string) => void) | null>('quoteReplyToCh
 
 watch(() => props.isEditing, async (editing) => {
   if (editing) {
-    editContent.value = userVisibleText(props.message.content || '')
+    editContent.value = userVisibleText(props.message.content)
     // 每次进入编辑态重置移除集合：上次编辑的选择不残留到这一次
     removedImages.value = new Set()
     await nextTick()
@@ -520,7 +520,7 @@ const llmRetry = computed(() =>
 const isToolOnly = computed(() =>
   role.value === 'assistant' &&
   visibleToolCalls.value.length > 0 &&
-  !props.message.content?.trim()
+  !props.message.content.trim()
 )
 
 // ─── 回复引用溯源（技术方案 2026-10-12）───
@@ -665,9 +665,9 @@ const timelineSegments = computed((): MessageSegment[] => {
       seg.type === 'text' || (!props.hideThinking && seg.type === 'thinking') || (seg.type === 'tool' && !!visibleToolCalls.value.find(tc => tc.id === seg.callId))
     )
   }
-  if (visibleToolCalls.value.length || props.message.content?.trim()) {
+  if (visibleToolCalls.value.length || props.message.content.trim()) {
     return buildSegmentsFromContentAndTools(
-      props.message.content || '',
+      props.message.content,
       visibleToolCalls.value
     )
   }
@@ -704,10 +704,10 @@ const renderSegments = computed((): RenderSegment[] => {
   for (const seg of segments) {
     if (seg.type === 'thinking') {
       flushToolBuffer()
-      result.push({ type: 'thinking', content: seg.content || '', ...(seg.round != null ? { round: seg.round } : {}) })
+      result.push({ type: 'thinking', content: seg.content, ...(seg.round != null ? { round: seg.round } : {}) })
     } else if (seg.type === 'text') {
       flushToolBuffer()
-      result.push({ type: 'text', content: seg.content || '', ...(seg.round != null ? { round: seg.round } : {}) })
+      result.push({ type: 'text', content: seg.content, ...(seg.round != null ? { round: seg.round } : {}) })
     } else {
       const tc = getToolCall(seg.callId)
       if (tc) {
@@ -776,10 +776,10 @@ const isUserLong = computed(() => {
  * 落库文本 part 带注入行（给 Agent 下载文件本体用），本地乐观消息只有正文，
  * 不统一口径会让历史重拉后气泡「多出一行」。气泡 / 编辑 / 复制都读这个值。
  */
-const userText = computed(() => userVisibleText(props.message.content || ''))
+const userText = computed(() => userVisibleText(props.message.content))
 
 /** footer / 复制等与角色无关的出口：用户走剥离口径，assistant 原样。 */
-const displayText = computed(() => role.value === 'user' ? userText.value : (props.message.content || ''))
+const displayText = computed(() => role.value === 'user' ? userText.value : props.message.content)
 
 const userMessageParts = computed(() => splitUserMessageForDisplay(userText.value))
 const userReplyQuotes = computed(() => role.value === 'user' ? userMessageParts.value.quotes : [])

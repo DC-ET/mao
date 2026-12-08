@@ -502,10 +502,8 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
       continue
     }
 
+    // normalizeMessageRole 只会返回三个合法角色（脏值回落 assistant），无需再过滤（OD-17）
     const role = normalizeMessageRole(String(m.role ?? 'assistant'))
-    if (role !== 'user' && role !== 'assistant' && role !== 'system') {
-      continue
-    }
 
     // Parse content: may be string or ContentPart[] (multimodal)
     const rawContent = m.content

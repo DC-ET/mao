@@ -688,9 +688,9 @@ const showContextDrawer = computed(() => !!props.sessionId && props.viewType !==
 // 见 useCenterTabs.openTraceTab。占位边路 Tab（尚无真实会话 id）不露入口。
 const showTraceEntry = computed(() => !!props.sessionId)
 
-/** 徽标点击：带上当前展示会话的 id（showTraceEntry 已保证非空，这里再收窄一次类型） */
+/** 徽标点击：带上当前展示会话的 id（模板 v-if showTraceEntry 已保证非空，OD-17：不重复防御） */
 function openTrace() {
-  if (props.sessionId) emit('open-trace', props.sessionId)
+  emit('open-trace', props.sessionId!)
 }
 
 const gitSummaryVisible = computed(() => {
@@ -1028,7 +1028,7 @@ const editInput = ref<HTMLInputElement>()
 
 function startEdit() {
   if (props.viewType === 'subagent') return
-  editingTitle.value = props.title || ''
+  editingTitle.value = props.title
   editing.value = true
   nextTick(() => {
     editInput.value?.focus()

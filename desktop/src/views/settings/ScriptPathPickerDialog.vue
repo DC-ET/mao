@@ -89,7 +89,7 @@ async function fetchProjects(): Promise<void> {
   projectsLoading.value = true
   try {
     const result = await fetchWorkspaceOverview()
-    projects.value = (result.entries ?? [])
+    projects.value = result.entries
       .filter((entry) => entry.kind === 'project')
       .map((entry) => entry.name)
   } catch {

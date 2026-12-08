@@ -63,6 +63,11 @@ function apiErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+/** DirectoryResult.workspaceRoot 组装：仅 string 透传（OD-15：6 处原样展开收敛到一处） */
+function workspaceRootField(data: { workspaceRoot?: unknown } | null | undefined): { workspaceRoot?: string } {
+  return typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}
+}
+
 export interface PreviewFileResult {
   blob?: Blob
   error?: string
@@ -304,21 +309,13 @@ export function createCloudProvider(sessionId: string): WorkspaceFileProvider {
         const { data } = await api.get('/files/workspace-directory', {
           params: { sessionId: numericSessionId, dir: relativeDir || undefined },
         })
-        // 后端字段是 mtimeMs，前端 DirectoryEntry 用 mtime；不做这层映射，
-        // 文件管理器的「修改时间」列会恒显未知、按时间排序退化成按名称。
-        const raw: CloudDirectoryEntry[] = data?.entries ?? []
+        // 后端字段是 mtimeMs，前端 DirectoryEntry 用 mtime；复用 mapCloudEntries 统一映射（OD-15），
+        // 不做这层映射文件管理器的「修改时间」列会恒显未知、按时间排序退化成按名称。
         return withRoot({
-          entries: raw.map(({ name, path, isDirectory, size, isSymlink, mtimeMs }) => ({
-            name,
-            path,
-            isDirectory,
-            size,
-            isSymlink,
-            ...(typeof mtimeMs === 'number' ? { mtime: mtimeMs } : {}),
-          })),
+          entries: mapCloudEntries(data?.entries),
           truncated: data?.truncated ?? false,
           ...(data?.readOnly === true ? { readOnly: true } : {}),
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '读取目录失败') }
@@ -353,7 +350,7 @@ export function createCloudProvider(sessionId: string): WorkspaceFileProvider {
         return withRoot({
           entries: data?.entries ?? [],
           truncated: data?.truncated ?? false,
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '搜索失败') }
@@ -427,7 +424,7 @@ export function createProjectProvider(projectKey: string): WorkspaceFileProvider
           entries: data?.entries ?? [],
           truncated: data?.truncated ?? false,
           ...(data?.readOnly === true ? { readOnly: true } : {}),
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '读取目录失败') }
@@ -462,7 +459,7 @@ export function createProjectProvider(projectKey: string): WorkspaceFileProvider
         return withRoot({
           entries: data?.entries ?? [],
           truncated: data?.truncated ?? false,
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '搜索失败') }
@@ -530,7 +527,7 @@ export function createOwnedWorkspaceProvider(root: string): WorkspaceFileProvide
           entries: mapCloudEntries(data?.entries),
           truncated: data?.truncated ?? false,
           ...(data?.readOnly === true ? { readOnly: true } : {}),
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '读取目录失败') }
@@ -560,7 +557,7 @@ export function createOwnedWorkspaceProvider(root: string): WorkspaceFileProvide
         return withRoot({
           entries: mapCloudEntries(data?.entries),
           truncated: data?.truncated ?? false,
-          ...(typeof data?.workspaceRoot === 'string' ? { workspaceRoot: data.workspaceRoot } : {}),
+          ...workspaceRootField(data),
         })
       } catch (e: any) {
         return { error: apiErrorMessage(e, '搜索失败') }
