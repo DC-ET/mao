@@ -170,7 +170,8 @@ export interface SessionMapper {
 }
 
 export interface SessionService {
-  getSession(sessionId: number): Promise<Session | null>;
+  /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
+  getSession(sessionId: number): Promise<Session>;
   getMaxMessageId(sessionId: number): Promise<number>;
   /** 最后一条 assistant 消息 id（2026-11-30 播报锚点）：没有则 null。 */
   getLastAssistantMessageId?(sessionId: number): Promise<number | null>;

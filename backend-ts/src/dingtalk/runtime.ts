@@ -272,7 +272,7 @@ export function createDingtalkRuntime(deps: {
     registry: deps.wsRegistry as never,
     isSessionExecuting: deps.isSessionExecuting,
     onQueuesDrained: deps.onQueuesDrained,
-    resolveStreamUserId: async (sessionId) => (await deps.sessionService.getSession(sessionId).catch(() => null))?.userId ?? null,
+    resolveStreamUserId: async (sessionId) => (await deps.sessionService.findSession(sessionId))?.userId ?? null,
     // 渠道控制命令（技术方案 2026-11-22 §4.4）：/stop 复用互动卡取消同一闭包；/tasks 查本渠道简报
     //（排除群聊绑定会话——群 project_key 前缀 dingtalk-chat-，D10）。
     stopRunning: stopRunningSession,
@@ -295,11 +295,11 @@ export function createDingtalkRuntime(deps: {
       },
       updatePhase: (sessionId, phase) => deps.sessionService.updatePhase(sessionId, phase),
       cleanupIncompleteTail: (sessionId) => deps.sessionService.cleanupIncompleteTail(sessionId),
-      getPhase: async (sessionId) => (await deps.sessionService.getSession(sessionId))?.phase ?? null,
+      getPhase: async (sessionId) => (await deps.sessionService.getSession(sessionId)).phase ?? null,
       // 最近一次执行的运行身份（技术方案 2026-11-04 §5.2）：重试透传。
       // 不在此吞错：读取异常交给 runRetry 的 catch 记录并回落 owner，避免「身份漂移」静默复现。
       getLastRuntimeUserId: async (sessionId) =>
-        (await deps.sessionService.getSession(sessionId))?.lastRuntimeUserId ?? null,
+        (await deps.sessionService.getSession(sessionId)).lastRuntimeUserId ?? null,
       getLatestAssistantReply: async (sessionId) => {
         const rows = await deps.sessionService.getMessages(sessionId);
         // 渠道不发桌面来源区，[^n^] 标记原样露出会像没渲染干净的模板变量，统一剥掉
@@ -527,9 +527,9 @@ export function createDingtalkRuntime(deps: {
     findProgress: (outTrackId) => progressRepo.findByOutTrackId(outTrackId),
     interruptAndDrain: (sessionId) => handler.interruptAndDrain(sessionId),
     cancelRunning: stopRunningSession,
-    getPhase: async (sessionId) => (await deps.sessionService.getSession(sessionId).catch(() => null))?.phase ?? null,
+    getPhase: async (sessionId) => (await deps.sessionService.findSession(sessionId))?.phase ?? null,
     toggleDislike: deps.feedbackService == null ? undefined : async (sessionId) => {
-      const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+      const session = await deps.sessionService.findSession(sessionId);
       if (session == null) return null;
       return deps.feedbackService!.toggleSessionDislike(session.userId, sessionId, DINGTALK_DISLIKE_SOURCE).catch(() => null);
     },
@@ -538,7 +538,7 @@ export function createDingtalkRuntime(deps: {
       if (row == null) return null;
       const cred = await credentialsOf(row.botId);
       if (cred == null) return null;
-      const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+      const session = await deps.sessionService.findSession(sessionId);
       const startedAt = parseSqlTimeMs(session?.startedAt) ?? Date.now();
       return cardProgress(cred, row.outTrackId, sessionId, row.senderUserid ?? '', startedAt);
     }),
@@ -572,7 +572,7 @@ export function createDingtalkRuntime(deps: {
   };
 
   async function pushScheduledResult(sessionId: number, text: string): Promise<void> {
-    const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+    const session = await deps.sessionService.findSession(sessionId);
     if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace)) return;
     const target = await resolveSendTarget(sessionId);
     if (target == null) {
@@ -678,7 +678,7 @@ export function createDingtalkRuntime(deps: {
       if (row == null) return null;
       const cred = await credentialsOf(row.botId);
       if (cred == null || templateOf(cred.bot) == null) return null;
-      const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+      const session = await deps.sessionService.findSession(sessionId);
       const startedAt = parseSqlTimeMs(session?.startedAt) ?? Date.now();
       const progress = cardProgress(cred, row.outTrackId, sessionId, row.senderUserid ?? '', startedAt);
       const roundOffset = await countCompletedAgentRounds(await deps.sessionService.getMessages(sessionId).catch(() => undefined));
@@ -721,7 +721,7 @@ export function createDingtalkRuntime(deps: {
   }
 
   async function persistCancelledIfActive(sessionId: number): Promise<boolean> {
-    const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+    const session = await deps.sessionService.findSession(sessionId);
     if (session == null) return false;
     if (session.phase !== 'RUNNING' && session.phase !== 'RESUMING') return false;
     await deps.sessionService.cleanupIncompleteTail(sessionId);
@@ -732,7 +732,7 @@ export function createDingtalkRuntime(deps: {
 
   async function resolveSendTarget(sessionId: number | null): Promise<DingtalkSendTarget | null> {
     if (sessionId == null) return null;
-    const session = await deps.sessionService.getSession(sessionId).catch(() => null);
+    const session = await deps.sessionService.findSession(sessionId);
     if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace)) return null;
     const parsed = parseWorkspace(session.workspace);
     const privateKey = session.projectKey?.match(/^dingtalk-(\d+)-private-(\d+)$/);

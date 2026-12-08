@@ -34,7 +34,7 @@ export class SessionHistoryLoader {
     const rawMessages = await this.sessionService.getMessagesAfterId(sessionId, boundary);
     // 快照 id 必须与持久化消息同源。孤儿 TOOL 会被归一化丢掉；若仍把原始 id 放进快照，
     // isCompletePhysicalPrefix 会因缺 id 永远拒绝压缩，边界推不过这条孤儿。
-    const normalized = MessageHistoryNormalizer.normalizeEntities(rawMessages, parseToolCallsJson) ?? rawMessages;
+    const normalized = MessageHistoryNormalizer.normalizeEntities(rawMessages, parseToolCallsJson);
     const snapshotMessageIds = normalized.map((m) => m.id!);
     const persistedMessages = normalized.map((message) => new PersistedChatMessage(
       message.id!,
@@ -49,7 +49,7 @@ export class SessionHistoryLoader {
   ): Promise<void> {
     const incremental = MessageHistoryNormalizer.normalizeChatMessages(
       history.persistedMessages.map((p) => p.chatMessage),
-    ) ?? [];
+    );
     // D6（技术方案 2026-11-04 §5.7）：归档目录保持会话归属；非归属身份执行时不注入回读提示，
     // 否则模型会去读一个当前身份不可达的路径（误导 > 收益）。
     const sameIdentity = (context.runtimeUserId ?? context.userId ?? null) === (context.userId ?? null);

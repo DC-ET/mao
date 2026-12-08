@@ -222,7 +222,7 @@ export class PromptEngine {
     const injected = this.toolMediaInjector.inject(messages, context.toolAttachments, context.modelConfig) ?? messages;
     // 补齐缺失的 tool output、把被图片注入拆开的 tool 组重新挨在 assistant 后面。
     // 否则 Responses / Chat Completions / Anthropic 都会 400，重试同一段历史会把会话卡死。
-    const normalized = MessageHistoryNormalizer.normalizeChatMessages(injected) ?? injected;
+    const normalized = MessageHistoryNormalizer.normalizeChatMessages(injected);
     // 无进展提醒（技术方案 2026-10-21 §4.4）：在归一化之后按 tool_call_id 锚点插入，
     // 只作用于请求副本——不写回 context.messages，也就不会落库、不会进压缩边界判定。
     const rendered = applyNoProgressNotices(normalized, context.noProgressNotices);

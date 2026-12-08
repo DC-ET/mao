@@ -804,6 +804,16 @@ export class SessionService {
     return session;
   }
 
+  /**
+   * 「不存在即 null」的读路径（契约收口 2026-12-08 OD-1）：IM 降级、幂等预检、
+   * 「已删即失败收口」等需要区分「会话不存在」的场景用。与 getSession（抛
+   * SESSION_NOT_FOUND）是同一份 findById 的两种契约，勿在调用方再用
+   * `.catch(() => null)` 把抛错转回 null。
+   */
+  async findSession(id: number): Promise<Session | null> {
+    return this.sessionRepo.findById(id);
+  }
+
   /** 批量取会话（软删会话不在结果内）：回放跨会话列表补标题/Agent 元数据用（技术方案 2026-11-27 §4.3）。 */
   async getSessionsByIds(ids: number[]): Promise<Session[]> {
     if (ids.length === 0) return [];
@@ -1326,7 +1336,7 @@ export class SessionService {
 
   async getMessages(sessionId: number): Promise<Message[]> {
     const messages = await this.messageRepo.listBySession(sessionId);
-    return (MessageHistoryNormalizer.normalizeEntities(messages, parseToolCallsJson) ?? messages) as Message[];
+    return MessageHistoryNormalizer.normalizeEntities(messages, parseToolCallsJson);
   }
 
   /**
@@ -1394,7 +1404,7 @@ export class SessionService {
       maxMessageId: cutMessageId,
       excludeSourceSessionId: null,
     });
-    const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
+    const messages = MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson);
     const nextBeforeMessageId = messages.length === 0 ? null : messages[0].id ?? null;
     return { messages, hasMore, nextBeforeMessageId };
   }
@@ -1455,7 +1465,7 @@ export class SessionService {
       excludeSourceSessionId,
       compactMedia,
     });
-    const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
+    const messages = MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson);
     const nextBeforeMessageId = messages.length === 0 ? null : messages[0].id ?? null;
     return { messages, hasMore, nextBeforeMessageId };
   }
@@ -1520,7 +1530,7 @@ export class SessionService {
         excludeSourceSessionId,
         compactMedia: options?.compactMedia,
       });
-      const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
+      const messages = MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson);
       const earlier = await this.messageRepo.hasMessageBefore(sessionId, aroundMessageId);
       const hasNewer = nextUserId != null;
       return {
@@ -1583,7 +1593,7 @@ export class SessionService {
       excludeSourceSessionId,
       compactMedia,
     });
-    const messages = (MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson) ?? supplemented) as Message[];
+    const messages = MessageHistoryNormalizer.normalizeEntities(supplemented, parseToolCallsJson);
     const lastUserId = pageStarts[pageStarts.length - 1].id!;
     return {
       messages,
@@ -1641,7 +1651,7 @@ export class SessionService {
   }
 
   async cleanupIncompleteTailAfterId(sessionId: number, afterMessageId: number): Promise<number> {
-    const messages = (MessageHistoryNormalizer.normalizeEntities(await this.getMessagesAfterId(sessionId, afterMessageId), parseToolCallsJson) ?? []) as Message[];
+    const messages = MessageHistoryNormalizer.normalizeEntities(await this.getMessagesAfterId(sessionId, afterMessageId), parseToolCallsJson);
     return this.cleanupIncompleteTailList(sessionId, messages);
   }
 

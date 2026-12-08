@@ -285,7 +285,7 @@ export function createFeishuRecoveryProgressHelper(deps: FeishuRecoveryProgressD
         ? { sessionId, sender: row.senderOpenId, botId: row.botId }
         : null;
       const sessionDetailUrl = await resolveFeishuSessionDetailUrl(sessionId);
-      const session = await sessionService.getSession(sessionId).catch(() => null);
+      const session = await sessionService.findSession(sessionId);
       const startedAtMs = parseSqlTimeMs(session?.startedAt) ?? Date.now();
       const progress = createPatchedProgress(client, row.cardMessageId, sessionId, cancelAction, startedAtMs, sessionDetailUrl, {
         content: '任务正在恢复执行。',

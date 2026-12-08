@@ -15,6 +15,9 @@ describe('ScheduledTaskService', () => {
   };
   const stubs = {
     getSession: vi.fn(),
+    // OD-1 契约收口：服务对「会话已删/不存在」走 findSession（不存在即 null）。
+    // 默认委托 getSession：既有用例对 getSession 的 stub（含 mockResolvedValueOnce 链）原样生效。
+    findSession: vi.fn(async (id: number) => stubs.getSession(id)),
     updatePhase: vi.fn(),
     saveMessage: vi.fn(),
     getMessages: vi.fn(),
@@ -105,6 +108,7 @@ describe('ScheduledTaskService', () => {
   it('saves scheduled prompt with trigger envelope so agent executes instead of re-creating', async () => {
     const localStubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'hello' })),
       getMessages: vi.fn(async () => []),
@@ -138,6 +142,7 @@ describe('ScheduledTaskService', () => {
   it('auto-finishes one-shot task after a single run', async () => {
     const localStubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'hello' })),
       getMessages: vi.fn(async () => []),
@@ -223,7 +228,8 @@ describe('ScheduledTaskService', () => {
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
       localStore,
-      { ...stubs, getSession: vi.fn(async () => { throw missing; }) } as never,
+      // OD-1 契约收口：会话已删由 findSession 返回 null 表达（生产中 getSession 抛 3002 不会返回 null）
+      { ...stubs, getSession: vi.fn(async () => { throw missing; }), findSession: vi.fn(async () => null) } as never,
       { enqueue: vi.fn() }, { executeFromEvent: vi.fn() }, { finishExecution: vi.fn() },
       { sendText: vi.fn() } as never,
       { findByUserId: vi.fn(async () => null) } as never,
@@ -577,7 +583,7 @@ describe('ScheduledTaskService', () => {
     const saveMessage = vi.fn();
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
-      localStore, { getSession: vi.fn(), updatePhase: vi.fn(), saveMessage, getMessages: vi.fn() } as never,
+      localStore, { getSession: vi.fn(), findSession: vi.fn(), updatePhase: vi.fn(), saveMessage, getMessages: vi.fn() } as never,
       { enqueue: vi.fn() }, { executeFromEvent: vi.fn() }, { finishExecution: vi.fn() },
       { sendText: vi.fn() } as never,
       { findByUserId: vi.fn(async () => null) } as never, { findByAccountId: vi.fn(async () => []) } as never,
@@ -609,7 +615,8 @@ describe('ScheduledTaskService', () => {
     const enqueue = vi.fn(async () => undefined);
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
-      localStore, { getSession: vi.fn(async () => ({ id: 11, phase: 'RUNNING' })), updatePhase: vi.fn(), saveMessage: vi.fn(), getMessages: vi.fn() } as never,
+      localStore, { getSession: vi.fn(async () => ({ id: 11, phase: 'RUNNING' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'RUNNING' })), updatePhase: vi.fn(), saveMessage: vi.fn(), getMessages: vi.fn() } as never,
       { enqueue }, { executeFromEvent: vi.fn() }, { finishExecution: vi.fn() },
       { sendText: vi.fn() } as never,
       { findByUserId: vi.fn(async () => null) } as never, { findByAccountId: vi.fn(async () => []) } as never,
@@ -641,7 +648,8 @@ describe('ScheduledTaskService', () => {
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
       localStore,
-      { getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })), updatePhase: vi.fn(), saveMessage: vi.fn(async () => ({ id: 88 })), getMessages: vi.fn(async () => []) } as never,
+      { getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE' })), updatePhase: vi.fn(), saveMessage: vi.fn(async () => ({ id: 88 })), getMessages: vi.fn(async () => []) } as never,
       { enqueue: vi.fn() }, { executeFromEvent: vi.fn(async () => undefined) }, { finishExecution: vi.fn() },
       { sendText: vi.fn() } as never,
       { findByUserId: vi.fn(async () => null) } as never, { findByAccountId: vi.fn(async () => []) } as never,
@@ -722,6 +730,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     };
     const stubs2 = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', sessionType: 'NORMAL', userId: 7, agentId: 5 })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', sessionType: 'NORMAL', userId: 7, agentId: 5 })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'hello' })),
       getMessages: vi.fn(async () => []),
@@ -784,6 +793,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     };
     const stubs2 = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'RUNNING', sessionType: 'NORMAL', userId: 7, agentId: 5 })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'RUNNING', sessionType: 'NORMAL', userId: 7, agentId: 5 })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(),
       getMessages: vi.fn(async () => []),
@@ -816,6 +826,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
       };
       const stubs2 = {
         getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', sessionType, userId: 7, agentId: 5 })),
+        findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', sessionType, userId: 7, agentId: 5 })),
         updatePhase: vi.fn(),
         saveMessage: vi.fn(async () => ({ id: 88 })),
         getMessages: vi.fn(async () => []),
@@ -973,6 +984,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     } as never;
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: 'done' }]),
@@ -1013,6 +1025,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     } as never;
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: '定时任务回答' }]),
@@ -1042,6 +1055,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
   it('微信回复：窗口内正常发送且不发窗口通知', async () => {
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: 'done' }]),
@@ -1078,6 +1092,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
   it('微信回复：发送失败时降级推送到 webhook', async () => {
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: '定时任务回答' }]),
@@ -1112,6 +1127,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
   it('微信回复：剥离 [^n^] 引用标记后再发送（渠道不渲染来源区）', async () => {
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'weixin-bot' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [
@@ -1147,6 +1163,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
   it('飞书结果回流：剥离 [^n^] 引用标记后再推送（渠道不渲染来源区）', async () => {
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'mao' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'mao' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [
@@ -1183,6 +1200,7 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
   it('钉钉结果回流：剥离 [^n^] 引用标记后再推送，推送失败不把任务标失败', async () => {
     const stubs = {
       getSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'dingtalk-3-private-7' })),
+      findSession: vi.fn(async () => ({ id: 11, phase: 'IDLE', projectKey: 'dingtalk-3-private-7' })),
       updatePhase: vi.fn(),
       saveMessage: vi.fn(async () => ({ id: 88, content: 'x' })),
       getMessages: vi.fn(async () => [
@@ -1245,6 +1263,9 @@ describe('ScheduledTaskService runNow（手动立即执行）', () => {
     let ran: Promise<void> | null = null;
     const localStubs = {
       getSession: vi.fn(async () => ('session' in opts
+        ? opts.session
+        : { id: 11, phase: 'IDLE', sessionType: 'MAIN', userId: 7, agentId: 5 })),
+      findSession: vi.fn(async () => ('session' in opts
         ? opts.session
         : { id: 11, phase: 'IDLE', sessionType: 'MAIN', userId: 7, agentId: 5 })),
       updatePhase: vi.fn(),
@@ -1418,10 +1439,11 @@ describe('ScheduledTaskService runNow（手动立即执行）', () => {
     await expect(svc.runNow(1, 7)).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
     expect(store.insertRun).not.toHaveBeenCalled();
 
-    // 生产契约：getSession 对已删会话抛 BusinessException(SESSION_NOT_FOUND) 而非返回 null（round1 C1）
+    // 生产契约（OD-1 契约收口后）：会话已删由 findSession 返回 null 表达；
+    // getSession 只对现存会话非空返回（原「抛 3002 两种契约」的双轨已收口为单一契约）
     const store2 = runNowStore(ACTIVE_TASK);
     const wrap2 = runNowService(store2, {});
-    wrap2.stubs.getSession.mockRejectedValue(new BusinessException(ErrorCode.SESSION_NOT_FOUND));
+    wrap2.stubs.findSession.mockResolvedValue(null);
     await expect(wrap2.svc.runNow(1, 7)).rejects.toMatchObject({
       code: ErrorCode.PARAM_INVALID.code,
       message: '绑定会话已不存在，无法执行',

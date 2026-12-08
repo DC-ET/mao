@@ -35,7 +35,8 @@ export interface TriggerDisableNotifier {
 export interface WebhookTriggerDeps {
   triggerRepo: MysqlWebhookTriggerRepository;
   sessionService: {
-    getSession(id: number): Promise<Session | null>;
+    /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
+    getSession(id: number): Promise<Session>;
   };
   agentLookup: {
     findById(id: number): Promise<{ id?: number; enabled?: number | null } | null>;
@@ -314,8 +315,9 @@ export class WebhookTriggerService {
 
   private async assertBindableSession(userId: number, sessionId: number | null, agentId: number | null): Promise<void> {
     if (sessionId == null) return;
+    // getSession 对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空），口径不变
     const session = await this.deps.sessionService.getSession(sessionId);
-    if (session == null || session.userId !== userId) {
+    if (session.userId !== userId) {
       throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
     }
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {

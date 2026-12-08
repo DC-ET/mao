@@ -14,7 +14,8 @@ export const OPEN_RUN_MESSAGE_MAX_LENGTH = 32000;
 /** 与 ScheduledTaskService.executeTask 同构的精简执行依赖（决策 2：不重构 schedule 域）。 */
 export interface OpenRunDeps {
   sessionService: {
-    getSession(id: number): Promise<Session | null>;
+    /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
+    getSession(id: number): Promise<Session>;
     updatePhase(sessionId: number, phase: string): Promise<void>;
     saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
     /**
@@ -124,9 +125,10 @@ export class OpenRunService {
 
     let session: Session;
     if (input.sessionId != null) {
+      // getSession 对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空），口径不变
       const loaded = await this.deps.sessionService.getSession(input.sessionId);
-      // 归属不匹配与不存在统一按不存在处理：不向机器身份泄露会话存在性
-      if (loaded == null || loaded.userId !== input.userId) {
+      // 归属不匹配按不存在处理：不向机器身份泄露会话存在性
+      if (loaded.userId !== input.userId) {
         throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
       }
       if (loaded.sessionType === 'SUBAGENT' || loaded.sessionType === 'SIDE_TASK') {
@@ -171,11 +173,8 @@ export class OpenRunService {
     }
 
     return withSessionLock(sessionId, async () => {
-      // 锁内重读：排队期间会话可能被并发改相位/删除
+      // 锁内重读：排队期间会话可能被并发改相位/删除（已删由 getSession 抛 SESSION_NOT_FOUND，口径不变）
       const latest = await this.deps.sessionService.getSession(sessionId);
-      if (latest == null) {
-        throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
-      }
       if (latest.agentId !== input.agentId) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '只能触发该会话所属的 Agent');
       }
@@ -203,7 +202,7 @@ export class OpenRunService {
         // 必须回读会话真实终态（照抄 executeTask 的回读逻辑）
         await this.deps.liveExecution(session, input.userId, executionId, savedMessage, startedAt, null, input.source);
         const after = await this.deps.sessionService.getSession(sessionId);
-        const actual = after?.phase;
+        const actual = after.phase;
         terminalPhase = actual === 'FAILED' || actual === 'CANCELLED' ? actual : 'COMPLETED';
       } else {
         // 兜底路径（测试/装配缺失）：显式落 COMPLETED 终态并带来源

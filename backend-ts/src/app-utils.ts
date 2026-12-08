@@ -260,7 +260,7 @@ export function createPersistCancelledHelper(deps: PersistCancelledDeps) {
   const { sessionService, taskTerminal, feishuProgressCardRepo } = deps;
 
   return async (sessionId: number): Promise<boolean> => {
-    const session = await sessionService.getSession(sessionId).catch(() => null);
+    const session = await sessionService.findSession(sessionId);
     if (session == null) return false;
     if (session.phase !== 'RUNNING' && session.phase !== 'RESUMING') return false;
     await sessionService.cleanupIncompleteTail(sessionId);
@@ -275,7 +275,8 @@ export function createPersistCancelledHelper(deps: PersistCancelledDeps) {
 // ========== 平台队列接力 ==========
 
 export interface PlatformQueueRelayDeps {
-  sessionService: { getSession(sessionId: number): Promise<{ userId?: number | null } | null> };
+  /** 「不存在即 null」读路径（OD-1 契约收口），区别于 getSession 的抛错契约。 */
+  sessionService: { findSession(sessionId: number): Promise<{ userId?: number | null } | null> };
   /** WS 侧排队消息消费入口（streaming-ws-handler 的 autoConsumeQueue）。 */
   wsHandler: { autoConsumeQueue(sessionId: number, userId: number, options?: { relayToIm?: boolean }): Promise<void> };
 }
@@ -290,7 +291,7 @@ export function createPlatformQueueRelay(deps: PlatformQueueRelayDeps): (session
   const { sessionService, wsHandler } = deps;
   return (sessionId: number): void => {
     void (async () => {
-      const session = await sessionService.getSession(sessionId).catch(() => null);
+      const session = await sessionService.findSession(sessionId);
       if (session?.userId == null) return;
       await wsHandler.autoConsumeQueue(sessionId, session.userId, { relayToIm: false });
     })().catch((error: unknown) => {

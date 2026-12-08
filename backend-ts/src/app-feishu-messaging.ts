@@ -100,7 +100,7 @@ export function assembleFeishuMessaging(deps: FeishuMessagingDeps): FeishuMessag
     cfg.feishu.bot.groupContext.maxMinutes,
     new GroupContextSummarizer(routeChatClient, async (sessionId: number) => {
       const session = await sessionService.getSession(sessionId);
-      const model = session?.modelId != null
+      const model = session.modelId != null
         ? await modelService.getModel(session.modelId).catch(() => null)
         : await modelService.getDefaultModel();
       if (model == null || model.baseUrl === '' || model.modelId === '') return null;

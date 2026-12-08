@@ -897,8 +897,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     wsRegistry as never,
     {
       // 标题查询失败降级由 service 内部处理（子会话标题查不到时回落 taskDescription）
-      userIdOf: async (sessionId) => (await sessionService.getSession(sessionId))?.userId ?? null,
-      titleOf: async (sessionId) => (await sessionService.getSession(sessionId))?.title ?? null,
+      userIdOf: async (sessionId) => (await sessionService.getSession(sessionId)).userId ?? null,
+      titleOf: async (sessionId) => (await sessionService.getSession(sessionId)).title ?? null,
     },
     // LOCAL/审批路径的 userId 兜底：复用 LocalToolSessionRegistry 的内存缓存 → session 表
     // → SUBAGENT 父会话三级回退（与 tool-dispatcher 同一路径），不新造 session 查询

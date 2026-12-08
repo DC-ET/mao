@@ -7,13 +7,18 @@ export const MISSING_TOOL_RESULT_PLACEHOLDER =
   '[系统] 该工具调用没有对应输出（执行中断或结果未保存）。请勿假定已成功；如仍需要请重试。';
 
 export const MessageHistoryNormalizer = {
-  normalizeEntities(messages: Message[] | null | undefined, parseToolCalls: (json: string) => ToolCall[]): Message[] | null | undefined {
-    if (messages == null || messages.length < 2) return messages;
+  /**
+   * 入参恒为非空数组（OD-2 契约收口）：调用方不再需要 `?? 入参` 兜底。
+   * 泛型保留调用方的元素类型（session/types.Message 与 harness/deps.Message
+   * 字段必填性不同，原先靠 `as Message[]` 掩盖）。
+   */
+  normalizeEntities<T extends Message>(messages: T[], parseToolCalls: (json: string) => ToolCall[]): T[] {
+    if (messages.length < 2) return messages;
 
     const deferredTools = collectDeferredToolMessages(messages);
     if (deferredTools.size === 0) return messages;
 
-    const normalized: Message[] = [];
+    const normalized: T[] = [];
     for (const msg of messages) {
       if (msg.role === 'TOOL') continue;
       normalized.push(msg);
@@ -27,17 +32,19 @@ export const MessageHistoryNormalizer = {
     return normalized;
   },
 
+  /** 数组本身可空（LLM adapter 在 messages 为 null 时也会调）；元素类型不可能为 null。 */
   ensureContentPresent(messages: ChatMessage[] | null | undefined): void {
     if (messages == null) return;
     for (const msg of messages) {
-      if (msg != null && msg.content == null) {
+      if (msg.content == null) {
         msg.content = '';
       }
     }
   },
 
-  normalizeChatMessages(messages: ChatMessage[] | null | undefined): ChatMessage[] | null | undefined {
-    if (messages == null || messages.length === 0) return messages;
+  /** 入参恒为非空数组（OD-2 契约收口）：调用方不再需要 `?? 入参` 兜底。 */
+  normalizeChatMessages(messages: ChatMessage[]): ChatMessage[] {
+    if (messages.length === 0) return messages;
     if (!hasToolCallsOrToolMessages(messages)) return messages;
 
     const deferredTools = new Map<string, ChatMessage>();

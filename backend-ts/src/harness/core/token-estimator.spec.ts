@@ -66,7 +66,8 @@ describe('MessageHistoryNormalizer', () => {
 
   it('normalizeChatMessagesReturnsOriginalWhenNoWorkNeeded', () => {
     const one = [{ role: 'user', content: 'hi' }];
-    expect(MessageHistoryNormalizer.normalizeChatMessages(null)).toBeNull();
+    // 入参契约已收窄为非空数组（OD-2）：不再支持 null 透传，空数组/单元素原样返回
+    expect(MessageHistoryNormalizer.normalizeChatMessages([])).toEqual([]);
     expect(MessageHistoryNormalizer.normalizeChatMessages(one)).toBe(one);
   });
 

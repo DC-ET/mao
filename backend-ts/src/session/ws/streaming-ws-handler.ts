@@ -99,7 +99,8 @@ export interface WsHandlerDeps {
     requestCompaction(sessionId: number, listener: AgentEventListener | null): Promise<boolean>;
   };
   sessionService: {
-    getSession(id: number): Promise<Session | null>;
+    /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
+    getSession(id: number): Promise<Session>;
     findOwnedMessage(sessionId: number, messageId: number): Promise<Message | null>;
     saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
     updatePhase(sessionId: number, phase: string): Promise<void>;
@@ -928,7 +929,7 @@ export class StreamingWsHandler {
     }
     try {
       const owned = await this.deps.sessionService.getSession(sessionId);
-      if (!owned || owned.userId == null || owned.userId !== metadata.userId) {
+      if (owned.userId == null || owned.userId !== metadata.userId) {
         reject('Runner session not owned');
         return;
       }
@@ -1353,16 +1354,14 @@ export class StreamingWsHandler {
     // 不能无限打库（评审 P2-4）；超限静默丢弃，等下一个令牌窗口
     if (!this.browserInputOwnerLookupLimiter.allow(String(userId))) return false;
     let session: Session | null = null;
-    let lookupFailed = false;
     try {
       session = await this.deps.sessionService.getSession(sessionId);
     } catch {
       // 瞬态查询失败（审计 2026-11-28 问题 39）：不能与「查到且非属主」归一缓存——
       // 负缓存会把正当用户的输入静默黑洞整整 60s。直接丢本批，下一批重查
-      lookupFailed = true;
+      return false;
     }
-    if (lookupFailed) return false;
-    const ok = session != null && session.userId === userId;
+    const ok = session.userId === userId;
     if (this.browserInputOwnerCache.size >= StreamingWsHandler.BROWSER_INPUT_OWNER_CACHE_MAX) {
       this.browserInputOwnerCache.clear();
     }
@@ -3211,8 +3210,8 @@ export class StreamingWsHandler {
       let phaseBlocked = true;
       try {
         const session = await this.deps.sessionService.getSession(sessionId);
-        phaseBlocked = session == null || this.isSessionActive(session.phase) || session.phase === 'FAILED';
-      } catch { /* 查询失败保守跳过，等下一次执行收尾接力 */ }
+        phaseBlocked = this.isSessionActive(session.phase) || session.phase === 'FAILED';
+      } catch { /* 查询失败 / 会话已删保守跳过，等下一次执行收尾接力 */ }
       if (phaseBlocked
         || this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)
         || this.isExternalSessionBusy(sessionId)) {
@@ -3272,7 +3271,7 @@ export class StreamingWsHandler {
         // 原位回补（语义 = 留在队列）；不得抛 BusinessException 依赖外层 catch。
         if (this.deps.budgetGate != null) {
           const session = await this.deps.sessionService.getSession(sessionId);
-          if (session != null && this.isBudgetCheckable(session.sessionType)) {
+          if (this.isBudgetCheckable(session.sessionType)) {
             const budgetBlock = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
             if (budgetBlock) {
               await this.deps.budgetGate.noticeQueueBlocked(budgetBlock, session.userId ?? null).catch((e) => {
@@ -3688,7 +3687,7 @@ export class StreamingWsHandler {
     sessionId: number, userId: number, executionId: string, reason: string, source: TaskNotifySource | null = null,
   ): Promise<'FAILED' | 'CANCELLED'> {
     const session = await this.deps.sessionService.getSession(sessionId);
-    if (session?.phase === 'CANCELLED') return 'CANCELLED';
+    if (session.phase === 'CANCELLED') return 'CANCELLED';
     if (source != null) {
       await this.deps.taskTerminalService.finishExecution(sessionId, userId, 'FAILED', executionId, reason, source);
     } else {
@@ -3701,7 +3700,7 @@ export class StreamingWsHandler {
     sessionId: number, userId: number, executionId: string, _source: TaskNotifySource | null = null,
   ): Promise<'CANCELLED'> {
     const session = await this.deps.sessionService.getSession(sessionId);
-    if (session && this.isTerminalPhase(session.phase)) return 'CANCELLED';
+    if (this.isTerminalPhase(session.phase)) return 'CANCELLED';
     await this.deps.sessionService.cleanupIncompleteTail(sessionId);
     // CANCELLED 不写收件箱，notifySource 对本终态无意义：保持 5 参调用，
     // 不因签名扩展给这一路塞无意义的 SCHEDULED
@@ -3737,14 +3736,14 @@ export class StreamingWsHandler {
   }
 
   private async requireOwnedSession(userId: number, sessionId: number): Promise<Session | null> {
-    let session: Session | null;
+    let session: Session;
     try {
       session = await this.deps.sessionService.getSession(sessionId);
     } catch {
       this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '会话不存在' }));
       return null;
     }
-    if (!session || session.userId !== userId) {
+    if (session.userId !== userId) {
       this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '无权操作该会话' }));
       return null;
     }

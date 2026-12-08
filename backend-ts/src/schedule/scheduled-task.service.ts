@@ -118,7 +118,10 @@ export interface ScheduledTaskStore {
 }
 
 export interface ScheduleSessionService {
-  getSession(id: number): Promise<Session | null>;
+  /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
+  getSession(id: number): Promise<Session>;
+  /** 「不存在即 null」读路径：停档期 / FAILED 收口 / reconcile 判「会话已删除」用。 */
+  findSession(id: number): Promise<Session | null>;
   updatePhase(sessionId: number, phase: string): Promise<void>;
   saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
   getMessages(sessionId: number): Promise<Message[]>;
@@ -641,13 +644,10 @@ export class ScheduledTaskService {
                 const begun = await this.store.beginRetry(runId);
                 if (begun == null) return;
               }
-              let session: Session;
-              try {
-                const loaded = await this.sessionService.getSession(task.sessionId!);
-                if (loaded == null) throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
-                session = loaded;
-              } catch (e) {
-                if (!(e instanceof BusinessException) || e.code !== ErrorCode.SESSION_NOT_FOUND.code) throw e;
+              // 「不存在即 null」读路径（OD-1 契约收口）：原实现是 getSession 抛
+              // SESSION_NOT_FOUND 再由 catch 转 sessionGone，语义同 findSession + 判空。
+              const loaded = await this.sessionService.findSession(task.sessionId!);
+              if (loaded == null) {
                 // 会话已删：停掉后续档期。nextFireTime 在开跑前已经推进，这里必须清掉，
                 // 否则已删会话的循环任务会每个周期再失败一次。
                 sessionGone = true;
@@ -655,6 +655,7 @@ export class ScheduledTaskService {
                 pendingRetry = (await this.finishRun(runId, 'FAILED', { retryable: false, error: '会话已删除', task })).willRetry;
                 return;
               }
+              const session = loaded;
               const phase = session.phase;
               const busy = this.isSessionBusy?.(task.sessionId!) === true || isActivePhase(phase);
               if (busy) {
@@ -732,7 +733,7 @@ export class ScheduledTaskService {
                 // 必须回读会话真实终态：FAILED/CANCELLED 时不得标 COMPLETED，
                 // 也不得把上一轮 ASSISTANT 旧回复误推给飞书/微信。
                 const after = await this.sessionService.getSession(task.sessionId!);
-                const actualPhase = after?.phase;
+                const actualPhase = after.phase;
                 if (actualPhase === 'FAILED' || actualPhase === 'CANCELLED') {
                   pendingRetry = (await this.finishRun(runId, actualPhase, {
                     retryable: actualPhase === 'FAILED',
@@ -914,16 +915,10 @@ export class ScheduledTaskService {
     let submitted = false;
     let runId: number | null = null;
     try {
-      // 会话忙预检（锁内 executeManualRun 还有复核），顺带提前暴露会话已删。
-      // getSession 生产契约对已删会话抛 BusinessException(SESSION_NOT_FOUND) 而非返回 null，
-      // 与锁内路径同口径 catch：否则用户拿到泛化 3002，下面的设计文案永不可达（round1 C1）。
-      let session: Session | null;
-      try {
-        session = await this.sessionService.getSession(task.sessionId);
-      } catch (e) {
-        if (!(e instanceof BusinessException) || e.code !== ErrorCode.SESSION_NOT_FOUND.code) throw e;
-        session = null;
-      }
+      // 会话忙预检（锁内 executeManualRun 还有复核），顺带提前暴露会话已删：
+      // 「不存在即 null」读路径（OD-1 契约收口），保持「绑定会话已不存在」的明确文案，
+      // 不退化成泛化 3002（round1 C1）。
+      const session = await this.sessionService.findSession(task.sessionId);
       if (session == null) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '绑定会话已不存在，无法执行');
       }
@@ -982,13 +977,9 @@ export class ScheduledTaskService {
       }
       latestFireCount = latest.fireCount ?? task.fireCount ?? 0;
       const sessionId = task.sessionId!;
-      let loaded: Session | null;
-      try {
-        loaded = await this.sessionService.getSession(sessionId);
-      } catch (e) {
-        if (!(e instanceof BusinessException) || e.code !== ErrorCode.SESSION_NOT_FOUND.code) throw e;
-        loaded = null;
-      }
+      // 「不存在即 null」读路径（OD-1 契约收口）：原为 getSession 抛 SESSION_NOT_FOUND 再
+      // catch 转 null，语义同 findSession + 判空。
+      const loaded = await this.sessionService.findSession(sessionId);
       if (loaded == null) {
         // 会话已删：FAILED 收口（与周期路径的差异点：不得把任务标完结）
         countThisRun = true;
@@ -1038,7 +1029,7 @@ export class ScheduledTaskService {
         // liveExecution（runExecution）内部 catch 吞掉失败/取消并落终态后正常返回，
         // 必须回读会话真实终态（同 executeTask）：FAILED/CANCELLED 时不得标 COMPLETED
         const after = await this.sessionService.getSession(sessionId);
-        const actualPhase = after?.phase;
+        const actualPhase = after.phase;
         terminal = actualPhase === 'FAILED' || actualPhase === 'CANCELLED' ? actualPhase : 'COMPLETED';
       } else {
         // 遗留/测试路径（无 liveExecution）：显式传 SCHEDULED，收件箱来源与 executeTask 同口径
@@ -1238,7 +1229,7 @@ export class ScheduledTaskService {
     let reply: string | null = null;
     try {
       const session = await this.sessionService.getSession(sessionId);
-      if (session == null || session.projectKey !== WEIXIN_PROJECT_KEY) {
+      if (session.projectKey !== WEIXIN_PROJECT_KEY) {
         return;
       }
       const account = await this.weixinAccountRepository.findByUserId(userId);
@@ -1487,12 +1478,9 @@ export class ScheduledTaskService {
 
   private async reconcileOpenRun(run: ScheduledTaskRun): Promise<void> {
     if (run.id == null) return;
-    let session: Session | null = null;
-    try {
-      session = await this.sessionService.getSession(run.sessionId);
-    } catch (e) {
-      if (!(e instanceof BusinessException) || e.code !== ErrorCode.SESSION_NOT_FOUND.code) throw e;
-    }
+    // 「不存在即 null」读路径（OD-1 契约收口）：原为 getSession 抛 SESSION_NOT_FOUND 再
+    // catch 转 null，语义同 findSession + 判空。
+    const session = await this.sessionService.findSession(run.sessionId);
     const task = await this.store.selectById(run.taskId);
     if (task == null) return;
     if (run.status === 'QUEUED') return;
@@ -1525,14 +1513,9 @@ export class ScheduledTaskService {
     });
   }
 
+  /** 会话已删/不存在（「不存在即 null」读路径，OD-1 契约收口；原为 getSession 抛错后 catch 归一 true）。 */
   private async sessionMissing(sessionId: number): Promise<boolean> {
-    try {
-      const session = await this.sessionService.getSession(sessionId);
-      return session == null;
-    } catch (e) {
-      if (e instanceof BusinessException && e.code === ErrorCode.SESSION_NOT_FOUND.code) return true;
-      throw e;
-    }
+    return (await this.sessionService.findSession(sessionId)) == null;
   }
 
   /**

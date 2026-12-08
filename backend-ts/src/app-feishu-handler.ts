@@ -170,7 +170,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     isSessionExecuting: (sessionId: number) => d.wsHandler?.hasExecutionClaim(sessionId) === true,
     onQueuesDrained: createPlatformQueueRelay({ sessionService: d.sessionService, wsHandler: d.wsHandler }),
     resolveStreamUserId: async (sessionId: number) => {
-      const session = await d.sessionService.getSession(sessionId).catch(() => null);
+      const session = await d.sessionService.findSession(sessionId);
       return session?.userId ?? null;
     },
     sessionService: {
@@ -189,11 +189,11 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
       saveUserMessage: async (sessionId: number, content: any, metadata: any) => { await d.sessionService.saveMessage(sessionId, 'USER', content, null, null, null, 0, null, metadata ?? null); },
       updatePhase: async (sessionId: number, phase: any) => { await d.sessionService.updatePhase(sessionId, phase); },
       cleanupIncompleteTail: async (sessionId: number) => d.sessionService.cleanupIncompleteTail(sessionId),
-      getPhase: async (sessionId: number) => (await d.sessionService.getSession(sessionId))?.phase ?? null,
+      getPhase: async (sessionId: number) => (await d.sessionService.getSession(sessionId)).phase ?? null,
       // 最近一次执行的运行身份（技术方案 2026-11-04 §5.2）：失败卡重试透传。
       // 不在此吞错：读取异常交给 runRetry 的 catch 记录并回落 owner，避免「身份漂移」静默复现。
       getLastRuntimeUserId: async (sessionId: number) =>
-        (await d.sessionService.getSession(sessionId))?.lastRuntimeUserId ?? null,
+        (await d.sessionService.getSession(sessionId)).lastRuntimeUserId ?? null,
       getLatestAssistantReplyWithId: async (sessionId: number) => {
         const messages = await d.sessionService.getMessages(sessionId);
         let messageId: number | null = null;
@@ -495,7 +495,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     pendingQueueNotify.clear();
     for (const sessionId of sessionIds) {
       void (async () => {
-        const session = await d.sessionService.getSession(sessionId).catch(() => null);
+        const session = await d.sessionService.findSession(sessionId);
         if (session?.userId == null) return;
         const payload = await feishuInboundQueueView
           .list({ id: sessionId, userId: session.userId, phase: session.phase ?? null }, session.userId)
@@ -554,7 +554,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     interruptAndDrain: (sessionId: number) => feishuInboundHandler.interruptAndDrain(sessionId),
     cancelRunning: stopRunningSession,
     toggleDislike: async (sessionId: number, cardMessageId: string | null) => {
-      const session = await d.sessionService.getSession(sessionId).catch(() => null);
+      const session = await d.sessionService.findSession(sessionId);
       if (session == null) return null;
       let messageId: number | undefined;
       if (cardMessageId != null) {
@@ -581,7 +581,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
         if (client == null) return null;
         const sender = mapping.senderOpenId ?? '';
         const sessionDetailUrl = await resolveFeishuSessionDetailUrl(sessionId);
-        const session = await d.sessionService.getSession(sessionId).catch(() => null);
+        const session = await d.sessionService.findSession(sessionId);
         const startedAtMs = parseSqlTimeMs(session?.startedAt) ?? Date.now();
         try {
           await feishuProgressCardRepo.upsert({

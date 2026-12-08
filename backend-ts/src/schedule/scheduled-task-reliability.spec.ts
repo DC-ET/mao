@@ -203,8 +203,14 @@ function serviceFor(store: MemoryStore, hooks?: {
   getSession?: () => Promise<unknown>;
 }) {
   const phase = { value: hooks?.phase ?? 'IDLE' };
+  // OD-1 契约收口后：getSession 对已删会话抛 SESSION_NOT_FOUND；findSession「不存在即 null」。
+  // hooks.getSession 用抛错模拟「会话已删除」时，findSession 走 null 分支（与生产 wiring 同语义）。
+  const sessionExists = hooks?.getSession == null;
   const session = {
     getSession: vi.fn(hooks?.getSession ?? (async () => ({ id: 11, phase: phase.value, sessionType: 'NORMAL', userId: 7, agentId: 5 }))),
+    findSession: vi.fn(sessionExists
+      ? (async () => ({ id: 11, phase: phase.value, sessionType: 'NORMAL', userId: 7, agentId: 5 }))
+      : (async () => null)),
     updatePhase: vi.fn(async (_id: number, next: string) => { phase.value = next; }),
     saveMessage: vi.fn(hooks?.save ?? (async () => ({ id: 88 }))),
     getMessages: vi.fn(async () => []),

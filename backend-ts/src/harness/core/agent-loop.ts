@@ -141,8 +141,7 @@ export class AgentLoop {
   private async isTerminalPhaseInDb(sessionId: number): Promise<boolean> {
     try {
       const session = await this.sessionService.getSession(sessionId);
-      const phase = session?.phase;
-      return phase === 'FAILED' || phase === 'CANCELLED';
+      return session.phase === 'FAILED' || session.phase === 'CANCELLED';
     } catch (e) {
       if (e instanceof BusinessException && e.code === ErrorCode.SESSION_NOT_FOUND.code) {
         return true;
