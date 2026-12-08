@@ -54,5 +54,11 @@ RUN mkdir -p /opt/mao/backend-ts \
   && npm install -g --no-audit --no-fund @playwright/cli@latest \
   && npm cache clean --force
 
+# CJK / emoji 字体（issue #11）：系统 Chrome 需要字体才能渲染中文，缺字体时 browser-use
+# 直播与截图中文显示为豆腐块（□）。独立末层：字体变更不失效上方 chrome / npm 层构建缓存。
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji \
+  && rm -rf /var/lib/apt/lists/*
+
 # 默认以 root 运行（决策 2：容器内 root，隔离靠挂载清单）
 CMD ["node", "/opt/mao/backend-ts/dist/harness/container/runtime-agent.js"]
