@@ -170,6 +170,22 @@ describe('buildClientDownloadInfo', () => {
     expect(buildClientDownloadInfo('win', zipOnly, null)).toBeNull()
     expect(buildClientDownloadInfo('linux', zipOnly, null)).toBeNull()
   })
+
+  it('mac 只有 zip 时不降级，返回 null（zip 是 autoUpdater 的包，不是给人装的）', () => {
+    const zipOnly = parseReleaseManifest(
+      'version: 1.0.0\nfiles:\n  - url: Mao-arm64-mac.zip\n    arch: arm64\n  - url: Mao-intel-mac.zip\n    arch: x64\n',
+    )!
+    expect(buildClientDownloadInfo('mac', zipOnly, 'arm64')).toBeNull()
+    expect(buildClientDownloadInfo('mac', zipOnly, null)).toBeNull()
+  })
+
+  it('mac 的 zip 与 dmg 同时存在时选 dmg', () => {
+    const mixed = parseReleaseManifest(
+      'version: 1.0.0\nfiles:\n  - url: Mao-arm64-mac.zip\n    arch: arm64\n  - url: Mao-arm64.dmg\n    arch: arm64\n',
+    )!
+    const info = buildClientDownloadInfo('mac', mixed, 'arm64')!
+    expect(info.options[0].url).toBe('https://mao.etarch.cn/uploads/releases/Mao-arm64.dmg')
+  })
 })
 
 describe('fetchReleaseManifest / loadClientDownload', () => {

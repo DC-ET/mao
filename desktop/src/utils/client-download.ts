@@ -174,12 +174,16 @@ function toAbsoluteUrl(base: string, url: string): string {
   return `${base.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`
 }
 
-/** 优先 dmg，其次 zip；同架构优先，无架构标注的条目作为兜底。 */
+/**
+ * 只认 .dmg：同架构优先，无架构标注的条目作为兜底。
+ *
+ * 不做 zip 降级 —— 清单里的 `-mac.zip` 是 autoUpdater 的增量包，用户拿到手要自己解压
+ * 再拖进「应用程序」，没有安装引导；宁可这个架构不出现，也不给一个体验残缺的入口。
+ */
 function pickMacFile(files: ReleaseFile[], arch: MacArch): ReleaseFile | undefined {
   const pools = [files.filter((file) => normalizeArch(file.arch) === arch), files.filter((file) => !file.arch)]
   for (const pool of pools) {
-    const hit =
-      pool.find((file) => /\.dmg$/i.test(file.url)) ?? pool.find((file) => /\.zip$/i.test(file.url))
+    const hit = pool.find((file) => /\.dmg$/i.test(file.url))
     if (hit) return hit
   }
   return undefined
