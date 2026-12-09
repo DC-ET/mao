@@ -21,6 +21,13 @@
 mao-agent：`cd agent-cli && npm ci && npm run build && npm test`；`bash scripts/agent-cli-e2e.sh`；`npm link`。
 CI：backend-ts build+test、admin/desktop build、agent-cli build+test；不跑 Playwright。
 
+## 打包与发版（客户端 Releases）
+版本号以 changelog 最新版本为准：打包前 `scripts/changelog-extract.sh sync-desktop`（勿手改 desktop/package.json；0.0.543 漏改致版本错位）。先跑 `./scripts/changelog-cut.sh` 汇合碎片。
+- macOS：`cd desktop && npm run build && npm run dist -- --x64 --arm64`。electron-builder 26 默认把 x64 产物命名为 `Mao-<v>-mac.zip/-dmg` 且 latest-mac.yml 缺 `arch` 字段：须手工改名为 `-intel-` 并逐项补 `arch: x64/arm64`（对齐 v0.0.538 口径），否则自动更新选错包。
+- 发布渠道两套、资产口径一致：① GitHub Releases——只推 tag、勿推 main（GitHub main 落后属正常），`gh release create vX.Y.Z --notes-file` 传 dmg/zip + blockmap + latest-mac.yml + APK；Windows 的 `Mao.Setup.x.exe` + `.blockmap` + `latest.yml` 由 Windows 构建机 checkout 同一 tag 补传到同一 Release。② 私有站 `/opt/mao-data/uploads/releases`——管理后台「系统 → 客户端发布」或 `mao release upload`（见 skills/mao-cli/reference/release.md），或 `scripts/publish-mac-release.sh`。
+- manifest-last：先安装包 + blockmap、最后更新清单（latest-mac.yml / latest.yml / android-latest.json）；私有站后端已内置 sha512 校验与顺序保证，管理后台校验失败可补传后重试。
+- APK：`build-apk.sh` versionCode 自增且必须大于目标站清单；OTA 发布须设 `MAO_PUBLIC_BASE_URL`。
+
 ## 架构
 五端：backend-ts（NestJS+Fastify :9080 `/api/v1/`，`Result<T>` code=0）+ admin + desktop（Electron/Web）+ android（Capacitor 远程加载用户配置服务器，首启强制填写，仅 CLOUD）+ agent-cli（mao-agent）。生产单域：桌面 `/`、管理后台 `/admin/`、API `/api/`、上传 `/uploads/`；desktop 路由勿占用这些前缀。
 领域：`src/<domain>/*.{routes,service,repository,spec}.ts`。引擎 `backend-ts/src/harness/`：AgentLoop、PromptEngine、ContextManager/CompactionService、ToolDispatcher→ToolRegistry（内置 `harness/tool/impl/`）、LlmAdapter、LocalToolExecutor（WS 委托桌面）、HarnessService、delegate/、skill/。CLOUD 服务端执行 / LOCAL Electron 执行。WS `/api/ws/stream` StreamingWsHandler。拦截器 Audit+Permission，`/v1/**` 排除 auth/ws。DB：MySQL8 + Flyway `backend-ts/db/migration/`，TS 启动执行（FLYWAY_ENABLED）。
