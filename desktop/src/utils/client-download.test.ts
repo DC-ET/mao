@@ -7,6 +7,7 @@ import {
   fetchReleaseManifest,
   loadClientDownload,
   parseReleaseManifest,
+  probeDownloadUrl,
   resetClientDownloadCache,
 } from './client-download'
 
@@ -188,6 +189,59 @@ describe('buildClientDownloadInfo', () => {
   })
 })
 
+describe('probeDownloadUrl', () => {
+  function headResponse(overrides: Record<string, unknown> = {}) {
+    return {
+      ok: true,
+      headers: { get: (name: string) => (name.toLowerCase() === 'content-length' ? '165966067' : null) },
+      ...overrides,
+    }
+  }
+
+  it('200 + 正常大小 → 存在', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => headResponse()))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(true)
+  })
+
+  it('404 → 不存在', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => headResponse({ ok: false })))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(false)
+  })
+
+  it('SPA fallback 的 200 + text/html 视为不存在', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => headResponse({
+      headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : '162') },
+    })))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(false)
+  })
+
+  it('0 字节文件视为不存在', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => headResponse({
+      headers: { get: (name: string) => (name.toLowerCase() === 'content-length' ? '0' : null) },
+    })))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(false)
+  })
+
+  it('缺 content-length 时按存在处理', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => headResponse({ headers: { get: () => null } })))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(true)
+  })
+
+  it('探活用 HEAD 而不是 GET（不下载 160MB 的包）', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: { method?: string }) => headResponse(),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await probeDownloadUrl('https://x/a.dmg')
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('HEAD')
+  })
+
+  it('网络异常 → 不存在，不冒泡', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    expect(await probeDownloadUrl('https://x/a.dmg')).toBe(false)
+  })
+})
+
 describe('fetchReleaseManifest / loadClientDownload', () => {
   it('清单 404 时返回 null', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, text: async () => '' })))
@@ -205,7 +259,11 @@ describe('fetchReleaseManifest / loadClientDownload', () => {
   })
 
   it('浏览器 + 可读清单 → 返回下载信息；结果只请求一次', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, text: async () => MAC_MANIFEST }))
+    const fetchMock = vi.fn(async (_url: string, init?: { method?: string }) => ({
+      ok: true,
+      headers: { get: (name: string) => (name.toLowerCase() === 'content-length' ? '165966067' : null) },
+      text: async () => (init?.method === 'HEAD' ? '' : MAC_MANIFEST),
+    }))
     vi.stubGlobal('fetch', fetchMock)
     stubNavigator({
       userAgent: MAC_UA,
@@ -214,9 +272,56 @@ describe('fetchReleaseManifest / loadClientDownload', () => {
     })
     const info = await loadClientDownload()
     expect(info!.platform).toBe('mac')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // 1 次清单 + 2 次探活（arm64 / intel 两个 dmg）
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls.filter((call) => call[1]?.method === 'HEAD')).toHaveLength(2)
     await loadClientDownload()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('清单能读到但 dmg 全 404 → 不显示入口（点下去就是 404 的那种）', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'HEAD') return { ok: false, headers: { get: () => null }, text: async () => '' }
+      return { ok: true, headers: { get: () => null }, text: async () => MAC_MANIFEST }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    stubNavigator({
+      userAgent: MAC_UA,
+      platform: 'MacIntel',
+      userAgentData: { getHighEntropyValues: async () => ({ architecture: 'arm' }) },
+    })
+    expect(await loadClientDownload()).toBeNull()
+  })
+
+  it('只有一个架构的 dmg 存在 → 只留那一条，推荐项失效时置空', async () => {
+    interface MockResponse { ok: boolean; headers: { get: () => string | null }; text: () => Promise<string> }
+    const fetchMock = vi.fn(async (url: string, init?: { method?: string }): Promise<MockResponse> => {
+      if (init?.method === 'HEAD') {
+        const alive = url.includes('arm64')
+        return { ok: alive, headers: { get: () => '165966067' }, text: async () => '' }
+      }
+      return { ok: true, headers: { get: () => null }, text: async () => MAC_MANIFEST }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    // 识别到 Intel，但 intel dmg 没上传
+    stubNavigator({
+      userAgent: MAC_UA,
+      platform: 'MacIntel',
+      userAgentData: { getHighEntropyValues: async () => ({ architecture: 'x86' }) },
+    })
+    const info = await loadClientDownload()
+    expect(info!.options.map((option) => option.key)).toEqual(['mac-arm64'])
+    expect(info!.preferred).toBeNull()
+  })
+
+  it('Windows 清单存在但 exe 不在 → 不显示入口', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === 'HEAD') return { ok: false, headers: { get: () => null }, text: async () => '' }
+      return { ok: true, headers: { get: () => null }, text: async () => WIN_MANIFEST }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    stubNavigator({ userAgent: WIN_UA, platform: 'Win32' })
+    expect(await loadClientDownload()).toBeNull()
   })
 
   it('移动端不发请求直接返回 null', async () => {

@@ -19,7 +19,7 @@ macOS 窗口态顶栏左侧为红绿灯留白。进入全屏后红绿灯隐藏�
 
 Windows / Linux 桌面端顶部只有系统标题栏一条：原生菜单栏已移除，顶栏最左侧的「应用菜单」接管原「Mao / 编辑 / 显示 / 窗口」菜单项（服务器设置、检查更新、撤销/复制等编辑动作、重载与开发者工具、缩放、全屏、最小化与关闭），每项右侧标注快捷键；macOS 仍使用系统菜单栏，顶栏不显示该入口。
 
-**用浏览器访问时顶栏中间区（靠右）有「下载客户端」入口**（0.0.544 起）：只在浏览器里出现，Electron 客户端与安卓壳内不显示。按钮显示与否取决于站点能否读到更新清单——读 `{站点根}/uploads/releases/` 下的 electron-builder 清单（macOS 为 `latest-mac.yml`，Windows 为 `latest.yml`，Linux 为 `latest-linux.yml`），404、超时或清单里没有对应安装包时整个入口不渲染，不给用户下不了的链接。macOS 点开是下拉二选一（「macOS（Apple 芯片）」/「macOS（Intel）」，指向各自的 `.dmg`）：Chrome / Edge 能用 Client Hints 读出真实芯片，把匹配项置顶并标「推荐」；Safari / Firefox 没有这个 API，只能由用户自己选。Windows 清单只有一种安装包，直接点即下载 `.exe`。手机浏览器（含 iPad，其 UA 与 macOS 相同、靠触点数量区分）不显示该入口。按钮只认安装包本体：macOS 取 `files[]` 里的 `.dmg`、Windows 取 `.exe`，**清单里只有 `-mac.zip`（autoUpdater 的增量包）时不降级、该平台入口直接不显示**。
+**用浏览器访问时顶栏中间区（靠右）有「下载客户端」入口**（0.0.544 起）：只在浏览器里出现，Electron 客户端与安卓壳内不显示。渲染前做两层校验，任一层不通过就不出现——**清单可读**且**安装包确实在站点上**：读 `{站点根}/uploads/releases/` 下的 electron-builder 清单（macOS 为 `latest-mac.yml`，Windows 为 `latest.yml`，Linux 为 `latest-linux.yml`），清单 404 / 超时 / 解析不出安装包条目不显示；清单通过后再对每条候选链接发一次 `HEAD` 探活（不下载整包），只为真实存在（200、非 HTML、非 0 字节）的条目出按钮，所以「清单传了、dmg / exe 没传」不会出现点了跳 404 的入口。macOS 点开是下拉二选一（「macOS（Apple 芯片）」/「macOS（Intel）」，指向各自的 `.dmg`）：Chrome / Edge 能用 Client Hints 读出真实芯片，把匹配项置顶并标「推荐」；Safari / Firefox 没有这个 API，只能由用户自己选。若只有一种架构的 dmg 实际可下，就只显示那一条，推荐标记相应取消。Windows 清单只有一种安装包，直接点即下载 `.exe`。手机浏览器（含 iPad，其 UA 与 macOS 相同、靠触点数量区分）不显示该入口。按钮只认安装包本体：macOS 取 `files[]` 里的 `.dmg`、Windows 取 `.exe`，**清单里只有 `-mac.zip`（autoUpdater 的增量包）时不降级、该平台入口直接不显示**。
 
 对话走一条长连接。断开后顶栏提示正在自动重连；连续失败或鉴权被拒时横幅变红，重连不会停。网络恢复、切回这个页面会立刻重连，握手超过 15 秒没有结果也会换一条连接。连上后横幅消失，当前会话会重新接上。不需要点重试或刷新。
 

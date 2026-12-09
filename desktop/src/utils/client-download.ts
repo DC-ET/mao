@@ -248,6 +248,47 @@ export function clientManifestUrl(platform: ClientPlatform): string {
   return `${siteBaseUrl()}/uploads/releases/${MANIFEST_BY_PLATFORM[platform]}`
 }
 
+function responseIsHtml(response: Response): boolean {
+  try {
+    return /text\/html/i.test(response.headers?.get?.('content-type') ?? '')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 探活安装包本身：清单能读到不代表文件真的在（清单一到、包还没传完，或只传了小文件）。
+ * 只校验清单会让按钮指向一个 404 链接，所以渲染前对每条候选链接做一次 HEAD。
+ *
+ * 顺带排除 SPA fallback：静态目录没配对时，缺失路径会被 `try_files ... /index.html`
+ * 回成 200 + HTML，靠 content-type 把这种"假 200"挡掉。
+ */
+export async function probeDownloadUrl(url: string): Promise<boolean> {
+  if (typeof fetch !== 'function') return false
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null
+  try {
+    const response = await fetch(url, {
+      method: 'HEAD',
+      cache: 'no-cache',
+      signal: controller?.signal,
+    })
+    if (!response.ok) return false
+    if (responseIsHtml(response)) return false
+    // content-length 缺失时按存在处理（部分静态服务对 HEAD 不回该头）
+    const lengthHeader = response.headers?.get?.('content-length')
+    if (lengthHeader != null && lengthHeader !== '') {
+      const length = Number(lengthHeader)
+      if (Number.isFinite(length) && length <= 0) return false
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 export async function fetchReleaseManifest(platform: ClientPlatform): Promise<ReleaseManifest | null> {
   if (typeof fetch !== 'function') return null
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
@@ -268,7 +309,12 @@ export async function fetchReleaseManifest(platform: ClientPlatform): Promise<Re
 
 let cachedResult: Promise<ClientDownloadInfo | null> | null = null
 
-/** 顶栏挂载时调用一次即可；结果（含「没有可下载的客户端」）在页面生命周期内缓存。 */
+/**
+ * 顶栏挂载时调用一次即可；结果（含「没有可下载的客户端」）在页面生命周期内缓存。
+ *
+ * 两层校验：清单可读 + 安装包真实存在。任一层不通过就不渲染入口——用户看到的按钮
+ * 一定点得下去，不会跳 404。
+ */
 export function loadClientDownload(): Promise<ClientDownloadInfo | null> {
   if (!cachedResult) {
     cachedResult = (async () => {
@@ -277,7 +323,17 @@ export function loadClientDownload(): Promise<ClientDownloadInfo | null> {
       const manifest = await fetchReleaseManifest(platform)
       if (!manifest) return null
       const macArch = platform === 'mac' ? await detectMacArch() : null
-      return buildClientDownloadInfo(platform, manifest, macArch)
+      const info = buildClientDownloadInfo(platform, manifest, macArch)
+      if (!info) return null
+
+      // 逐个探活；只保留确实能下的条目。全挂则整个入口不显示。
+      const alive = await Promise.all(info.options.map((option) => probeDownloadUrl(option.url)))
+      const options = info.options.filter((_, index) => alive[index])
+      if (!options.length) return null
+      const preferred = info.preferred && options.some((option) => option.key === info.preferred)
+        ? info.preferred
+        : null
+      return { ...info, options, preferred }
     })()
   }
   return cachedResult
