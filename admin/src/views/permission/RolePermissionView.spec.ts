@@ -11,14 +11,20 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn() },
 }))
 
-vi.mock('../../api', () => ({
-  api: {
+vi.mock('../../api', () => {
+  const api = {
     get: vi.fn(),
     put: vi.fn(),
     post: vi.fn(),
     delete: vi.fn(),
-  },
-}))
+  }
+  // 真实 apiGet 是 api.get 的 Result 解包层；测试里 api.get 返回 Axios 形状 { data }，这里同样解包。
+  const apiGet = vi.fn(async (url: string, config?: unknown) => {
+    const response = await api.get(url, config) as { data?: unknown } | undefined
+    return response?.data
+  })
+  return { api, apiGet }
+})
 
 const roles = [
   { id: 1, name: '大数据管理员', code: 'BIGDATA', permissionIds: [] as number[] },

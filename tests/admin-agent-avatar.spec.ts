@@ -9,6 +9,7 @@ async function setup(page: Page) {
     id: 7, name: '头像测试 Agent', description: '原始描述', systemPrompt: '原始角色定义',
     avatarUrl: '/uploads/original.png' as string | null,
     skillNames: [] as string[], mcpServerIds: [] as number[], experiences: [],
+    httpToolIds: [] as number[], featuredTools: [] as string[],
     isDefault: 1, defaultModelId: 11,
   }
   const writes: { method: string; path: string; payload: Record<string, unknown> }[] = []

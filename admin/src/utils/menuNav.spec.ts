@@ -92,7 +92,7 @@ describe('applyMenuVisibility', () => {
   })
 
   it('整组项被隐藏后该分组整组剔除', () => {
-    const filtered = applyMenuVisibility(menuGroups, ['/settings'])
+    const filtered = applyMenuVisibility(menuGroups, ['/settings', '/releases'])
     expect(filtered.map(g => g.id)).not.toContain('system')
   })
 

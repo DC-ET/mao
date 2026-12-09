@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEffect } from 'vue'
 import axios from 'axios'
-import { api, apiGet } from '../../../api'
+import { apiGet } from '../../../api'
 
 /**
  * 会话工作区文件端点的 URL 拼接回归。
@@ -18,10 +18,13 @@ import { api, apiGet } from '../../../api'
  * 路径一样会被拼上 base——「URL 以 / 开头所以 axios 会忽略 baseURL」是错的。
  */
 
-const apiGet = vi.fn(async () => ({ data: { entries: [], truncated: false } }))
+const apiGetMock = vi.hoisted(() =>
+  vi.fn(async () => ({ entries: [], truncated: false })),
+)
 
 vi.mock('../../../api', () => ({
-  api: { get: (...args: unknown[]) => apiGet(...args) },
+  api: { get: (...args: unknown[]) => apiGetMock(...args) },
+  apiGet: apiGetMock,
 }))
 
 /** 记录裸 fetch 的 URL（字节流端点：download / download-zip / preview）。 */
@@ -169,7 +172,7 @@ describe('useWorkspaceFiles 预览状态机', () => {
   it('文本预览：请求成功后 loading 置 false 并回填内容', async () => {
     const files = await loadComposable(undefined)
     await files.open(3)
-    apiGet.mockResolvedValueOnce({ data: { content: 'hello\nworld', total_lines: 2 } })
+    apiGet.mockResolvedValueOnce({ content: 'hello\nworld', total_lines: 2 })
 
     expect(files.state.preview).toBeNull()
     await files.previewFile('README.md')
@@ -264,12 +267,12 @@ describe('useWorkspaceFiles 预览状态机', () => {
     await files.open(3)
 
     apiGet.mockImplementationOnce(() => new Promise((res) => { releaseFirst = res }))
-    apiGet.mockResolvedValueOnce({ data: { content: 'second', total_lines: 1 } })
+    apiGet.mockResolvedValueOnce({ content: 'second', total_lines: 1 })
 
     const first = files.previewFile('first.md')
     const second = files.previewFile('second.md')
     await second
-    releaseFirst({ data: { content: 'FIRST', total_lines: 1 } })
+    releaseFirst({ content: 'FIRST', total_lines: 1 })
     await first
 
     expect(files.state.preview?.path).toBe('second.md')
@@ -280,7 +283,7 @@ describe('useWorkspaceFiles 预览状态机', () => {
   it('closePreview 后状态清空', async () => {
     const files = await loadComposable(undefined)
     await files.open(3)
-    apiGet.mockResolvedValueOnce({ data: { content: 'x', total_lines: 1 } })
+    apiGet.mockResolvedValueOnce({ content: 'x', total_lines: 1 })
     await files.previewFile('a.md')
     files.closePreview()
     expect(files.state.preview).toBeNull()
@@ -291,7 +294,7 @@ describe('useWorkspaceFiles 预览状态机', () => {
     // 模板永远显示「加载中…」。单测必须订阅 state.preview.loading 才能暴露。
     const files = await loadComposable(undefined)
     await files.open(3)
-    apiGet.mockResolvedValueOnce({ data: { content: 'hi', total_lines: 1 } })
+    apiGet.mockResolvedValueOnce({ content: 'hi', total_lines: 1 })
 
     const seen: Array<{ loading: boolean | undefined; hasData: boolean }> = []
     const stop = watchEffect(() => {

@@ -74,6 +74,11 @@ async function mockSidebarApi(page: Page) {
       data = { feishuEnabled: false }
     } else if (pathname.endsWith('/sessions/groups')) {
       data = GROUPS
+    } else if (pathname.endsWith('/sessions/focus')) {
+      data = {
+        active: [maoSession, signalSession],
+        done: { items: [], total: 0, hasMore: false },
+      }
     } else if (pathname.endsWith('/sessions') && url.searchParams.get('status') === 'ACTIVE') {
       data = [maoSession, signalSession]
     } else if (pathname.endsWith('/agents')) {
