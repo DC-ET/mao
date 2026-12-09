@@ -9,7 +9,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import BrowserLiveView from './BrowserLiveView.vue'
 import { useBrowserLiveStore, type BrowserLiveSessionState } from '../../stores/browserLive'
@@ -32,10 +32,15 @@ function liveState(overrides: Partial<BrowserLiveSessionState> = {}): BrowserLiv
   }
 }
 
-async function mountWithState(state: BrowserLiveSessionState): Promise<{ host: HTMLElement; errors: unknown[]; unmount: () => void }> {
+async function mountWithState(
+  state: BrowserLiveSessionState,
+  opts: { lastPongAt?: number } = {},
+): Promise<{ host: HTMLElement; errors: unknown[]; unmount: () => void }> {
   const pinia = createPinia()
   // 组件无 sessionId prop 时跟随 store.activeSessionId（与 CenterTabContainer 一致）
   const store = useBrowserLiveStore(pinia)
+  // 连接健康（方案 C）：pong 提供者是模块级注入，测试按需给出时刻
+  store.setPongAtProvider(opts.lastPongAt != null ? () => opts.lastPongAt! : null)
   store.sessions['11'] = state
   store.activeSessionId = 11
   const host = document.createElement('div')
@@ -62,6 +67,9 @@ async function mountWithState(state: BrowserLiveSessionState): Promise<{ host: H
 describe('BrowserLiveView 占位文案（2026-11-30）', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    // pong 提供者是模块级注入：每个用例从「无提供者」开始，避免串味
+    setActivePinia(createPinia())
+    useBrowserLiveStore().setPongAtProvider(null)
   })
 
   it('直播中但还没有帧：显示「直播已连接，等待画面…」，不再显示「等待 Agent 打开浏览器」', async () => {
@@ -69,6 +77,20 @@ describe('BrowserLiveView 占位文案（2026-11-30）', () => {
     expect(errors).toEqual([])
     expect(host.textContent).toContain('直播已连接，等待画面…')
     expect(host.textContent).not.toContain('等待 Agent 打开浏览器…')
+    // 静态页无帧不再误报延迟（方案 C）：无 pong 提供者时不提示
+    expect(host.textContent).not.toContain('画面延迟较高')
+    expect(host.textContent).not.toContain('连接异常，画面可能已冻结')
+    unmount()
+  })
+
+  it('WS pong 超时（方案 C）：显示「连接异常，画面可能已冻结」', async () => {
+    const { host, errors, unmount } = await mountWithState(
+      liveState({ isLive: true }),
+      { lastPongAt: Date.now() - 13_000 },
+    )
+    expect(errors).toEqual([])
+    expect(host.textContent).toContain('连接异常，画面可能已冻结')
+    expect(host.textContent).not.toContain('画面延迟较高')
     unmount()
   })
 

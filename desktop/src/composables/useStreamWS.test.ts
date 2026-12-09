@@ -111,6 +111,7 @@ Object.defineProperty(globalThis, 'window', {
 
 const { useStreamWS } = await import('./useStreamWS')
 const { useSessionStore } = await import('../stores/session')
+const { useBrowserLiveStore } = await import('../stores/browserLive')
 const { useChat } = await import('./useChat')
 const { api } = await import('../api')
 
@@ -1501,5 +1502,29 @@ describe('子代理状态帧不落主会话实体（托盘菜单 / 未读角标�
     frame(902, 'session_status', { phase: 'COMPLETED', unread: true, sessionType: 'NORMAL' })
     expect(store.getSessionEntity('902')?.phase).toBe('COMPLETED')
     expect(store.getSessionEntity('902')?.unread).toBe(true)
+  })
+})
+
+// 直播 Tab「连接异常」提示（方案 C，2026-12-09）：只认 pong——浏览器直播帧是画面
+// 变化才出，静态页无帧不能作为异常依据；pong 超过 12s 未到才判连接异常。
+describe('useStreamWS 直播连接健康（方案 C）', () => {
+  it('pong 刷新 pong 时刻；超过 12s 未 pong 才判异常', async () => {
+    vi.setSystemTime(1_000_000)
+    const { connect } = useStreamWS()
+    const store = useBrowserLiveStore()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+
+    // 连接起点 startHeartbeat 记一次，首个 pong 前不误报
+    expect(store.isTransportStale(1_000_000)).toBe(false)
+    expect(store.isTransportStale(1_012_000)).toBe(false)
+    expect(store.isTransportStale(1_012_001)).toBe(true)
+
+    // pong 到达即续命
+    vi.setSystemTime(1_020_000)
+    sockets[0].message({ type: 'pong' })
+    expect(store.isTransportStale(1_020_000)).toBe(false)
+    expect(store.isTransportStale(1_032_001)).toBe(true)
   })
 })

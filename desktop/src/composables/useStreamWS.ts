@@ -99,6 +99,12 @@ let wakeRecoveryRegistered = false
 let wakeKick: (() => void) | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let lastServerMessageAt = 0
+/**
+ * 最近一次 pong 时刻（方案 C，2026-12-09）：直播 Tab「连接异常」提示的健康依据。
+ * 不能复用 lastServerMessageAt——会话流/通知等任何服务端消息都会刷新它，直播管线
+ * 停了也看不出来；pong 只证明 WS 链路本身通，正是提示要判定的东西。
+ */
+let lastPongAt = 0
 const SERVER_SILENCE_TIMEOUT_MS = 30_000
 /**
  * 服务端鉴权失败时主动关闭连接的 reason（见 streaming-ws-registry.closeConnection）。
@@ -422,6 +428,11 @@ export function useStreamWS() {
     })
   }
 
+  // 直播连接健康（方案 C，2026-12-09）：pong 时刻注入 browserLive store，直播 Tab 的
+  // 「连接异常」提示据此判定。所有端都走本 composable（PiP 窗不实例化、也不显示提示）；
+  // 幂等覆盖注册，重连/重复调用不会叠加监听。
+  useBrowserLiveStore().setPongAtProvider(() => lastPongAt)
+
   /**
    * 当前这只 socket 仍挂着且尚未鉴权成功时，拆掉它并排下一次重连。
    * onclose 已经排过重连时，scheduleReconnect 因定时器还在而直接返回。
@@ -744,6 +755,8 @@ export function useStreamWS() {
     // Any server message proves the connection is alive; allow enough time for a delayed
     // pong when the shared outbound queue is busy with stream events.
     lastServerMessageAt = Date.now()
+    // 连接起点先记一次 pong 时刻：首个 ping/pong 往返前（最多 5s）不把新连接判成异常
+    lastPongAt = Date.now()
     // 先清理可能残留的上一代心跳定时器（旧连接迟到事件或未触发 onclose 的场景）
     stopHeartbeat()
     heartbeatTimer = setInterval(() => {
@@ -1094,6 +1107,9 @@ export function useStreamWS() {
         break
 
       case 'pong':
+        // 直播 Tab 连接健康（方案 C）：只认 pong，任何服务端消息都续命会把「直播
+        // 管线停了但会话流还在」误判为健康
+        lastPongAt = Date.now()
         break
 
       // LOCAL 执行端上下线（用户级事件，sessionId=null）：刷新会话快照里的

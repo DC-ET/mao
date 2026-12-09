@@ -158,7 +158,7 @@
         <div v-if="inputOverlayActive && ghostPos" class="ghost-cursor" :style="ghostStyle"></div>
         <!-- 只读降级提示（承接原协作按钮 tooltip 语义）：直播中但采集端不支持输入注入 -->
         <div v-if="readonlyHint" class="frame-stale-hint">{{ readonlyHint }}</div>
-        <div v-if="frameStale && variant === 'tab' && viewMode === 'live' && state?.isLive" class="frame-stale-hint">画面延迟较高</div>
+        <div v-if="connectionStale && variant === 'tab' && viewMode === 'live' && state?.isLive" class="frame-stale-hint">连接异常，画面可能已冻结</div>
         <!-- 触摸反馈（§16.2）：touchStart 涟漪——远端画面有延迟，本地需要即时确认 -->
         <div
           v-if="ripple"
@@ -415,7 +415,7 @@ const isMac = detectMacPlatform()
 const tabDeactivated = ref(false)
 const overlayRef = ref<HTMLDivElement | null>(null)
 const ghostPos = ref<{ x: number; y: number } | null>(null)
-const frameStale = ref(false)
+const connectionStale = ref(false)
 let sender: BrowserInputSender | null = null
 let lastMapped: { x: number; y: number } | null = null
 let composing = false
@@ -489,7 +489,7 @@ function teardownInputSender() {
   sender.stop() // 冲刷残留 + 全量 keyUp 释放（停止转发的全路径都要防远端卡键，R6）
   sender = null
   ghostPos.value = null
-  frameStale.value = false
+  connectionStale.value = false
   composing = false // 软键盘 v-if 摘除可能等不到 compositionend（评审 P1-1）：复位防 IME 状态卡死
   if (ghostRaf != null) { cancelAnimationFrame(ghostRaf); ghostRaf = null }
   if (rippleTimer != null) { clearTimeout(rippleTimer); rippleTimer = null; ripple.value = null }
@@ -940,21 +940,22 @@ watch(() => state.value?.frame, () => {
   if (sender) sender.updateFrameMeta(state.value?.frameMeta ?? null, lastImageSize.value)
 })
 
-// 帧延迟提示（§7.1）：直播观看中每秒评估帧龄（审计问题 34：安卓后台回前台 WS 半开时
-// 画面静默冻结、无任何提示——「假直播」比黑屏更误导）。常开协作后统一 1.5s 阈值
-//（跟手反馈敏感；最低帧率档 4fps 的正常间隔 250ms 远低于此，只有真断流才触发）
-//（immediate：刷新落在直播中时心跳也要起，否则半开断流永不提示——审计 34 同因）
+// 连接异常提示（方案 C，2026-12-09）：直播观看中每秒评估 WS pong 时刻，超过 12s 没
+// 收到 pong 才提示。旧实现看帧龄 >1.5s（审计问题 34：安卓后台回前台 WS 半开时画面
+// 静默冻结），但浏览器直播帧是 CDP「画面变化才出」——静态页本来就没有新帧，帧龄
+// 判定会把正常页面误报成「延迟较高」。pong 是 WS 链路存活的直接证据，既保留半开
+// 检测，又不会因页面静止误报；无 pong 提供者（PiP 窗 / 测试环境）不提示。
+//（immediate：刷新落在直播中时定时器也要起，否则半开断流永不提示——审计 34 同因）
 watch(() => state.value?.isLive, (isLive) => {
   if (isLive === true) {
     if (staleTimer != null) return
-    staleTimer = setInterval(() => {
-      const frameAge = Date.now() - (state.value?.lastFrameAt ?? 0)
-      frameStale.value = frameAge > 1500
-    }, 1000)
+    const evaluate = () => { connectionStale.value = store.isTransportStale() }
+    evaluate()
+    staleTimer = setInterval(evaluate, 1000)
   } else if (staleTimer != null) {
     clearInterval(staleTimer)
     staleTimer = null
-    frameStale.value = false
+    connectionStale.value = false
   }
 }, { immediate: true })
 

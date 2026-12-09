@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useBrowserLiveStore } from './browserLive'
+import { useBrowserLiveStore, LIVE_HINT_PONG_TIMEOUT_MS } from './browserLive'
 import { createBrowserReplayProvider } from '../composables/browserReplayProvider'
 import type { BrowserInputBatch, BrowserQualityControl, BrowserQualityLevel, ReplaySummary } from '@mao/contracts'
 
@@ -57,6 +57,25 @@ describe('browserLive store', () => {
     expect(store.sessions['21'].frame).toBe('second')
     expect(store.sessions['21'].lastSeq).toBe(1)
     expect(store.hasAnyLive).toBe(true)
+  })
+
+  it('连接健康（方案 C）：pong 超过 12s 未到才异常；无提供者/从未 pong 不提示', () => {
+    const store = useBrowserLiveStore()
+    const now = 1_000_000
+    try {
+      // 恰好 12s 不算超时，多 1ms 才算
+      store.setPongAtProvider(() => now - LIVE_HINT_PONG_TIMEOUT_MS)
+      expect(store.isTransportStale(now)).toBe(false)
+      expect(store.isTransportStale(now + 1)).toBe(true)
+      // 从未收到 pong（旧端 / 连接尚未建立）不提示
+      store.setPongAtProvider(() => 0)
+      expect(store.isTransportStale(now)).toBe(false)
+      // 无提供者（PiP 窗 / 测试环境）不提示
+      store.setPongAtProvider(null)
+      expect(store.isTransportStale(now + 60_000)).toBe(false)
+    } finally {
+      store.setPongAtProvider(null)
+    }
   })
 
   it('画面会话切换去抖：新会话需连续 3 帧接管；偶发/交替帧不翻转（2026-11-28）', () => {

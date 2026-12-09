@@ -125,6 +125,10 @@ git --version
 - **发布组合**：后端 restart + `desktop/dist` 覆盖 Web / 安卓端 + **重打桌面安装包**（观看聚合改了 Electron 主进程 / preload）；sidecar 随 skills 同步、仅新会话生效。
 - **降级**：任一端滞后均自动落回「恒采恒推」的旧行为——旧客户端（未声明观看能力）在场时该用户全部会话恒推；旧 sidecar（无 `watch` cap / 无 suspend 分支）恒采；互不破坏。
 
+### 浏览器直播连接异常提示（方案 C）
+
+**2026-12-09 起**：直播 Tab 画面角落的「画面延迟较高」改为按 WS 心跳判定——浏览器直播帧是 CDP「画面变化才出」，静态页本来就没有新帧，旧帧龄判定（>1.5s）会把正常页面误报成延迟；现在连续 12 秒没收到 pong 才提示「连接异常，画面可能已冻结」。pong 时刻由 `useStreamWS` 注入 browserLive store；PiP 窗 / 未注入提供者不提示。纯 renderer 改动：Web / 安卓部署 `desktop/dist` 即生效，桌面 Electron 随下一次安装包更新（无需改主进程 / preload，无需后端重启）。
+
 ### 浏览器回放对象存储归档
 
 **归档默认关闭**，是独立于附件 `upload.storageMode` 的管理员开关，仅处理 CLOUD 回放；LOCAL 录制仍留在用户设备。V218 创建 `browser_replay_archive` 索引表与设置种子，随 TS 启动自动执行，无历史回填、无新增环境变量。发布组合为后端 restart + `admin/dist` + `desktop/dist`，无需新增 Nginx location、端口、工具容器挂载或重打 APK 壳。
