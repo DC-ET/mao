@@ -29,8 +29,10 @@ export function createSessionListModule(ctx: {
   clearLlmRetry: (sessionId: string) => void
   setLlmRetry: (sessionId: string, info: any) => void
   setExecutionError: (sessionId: string, message: string) => void
+  /** 是否为已知子会话（子代理 / 边路任务）：这类 id 不得被写成主会话实体。 */
+  isChildSession?: (sid: string) => boolean
 }) {
-  const { sessionPendingApprovals: getSessionPendingApprovals, sessionPendingQuestions: getSessionPendingQuestions, sessionContextWindow: getSessionContextWindow, ctxSessionPhases: getCtxSessionPhases, viewingSideTaskId, purgeSessionRuntime, reconcileSideTaskPendingCounts, clearSideTaskUnread, setCompacting, clearLlmRetry, setLlmRetry, setExecutionError } = ctx
+  const { sessionPendingApprovals: getSessionPendingApprovals, sessionPendingQuestions: getSessionPendingQuestions, sessionContextWindow: getSessionContextWindow, ctxSessionPhases: getCtxSessionPhases, viewingSideTaskId, purgeSessionRuntime, reconcileSideTaskPendingCounts, clearSideTaskUnread, setCompacting, clearLlmRetry, setLlmRetry, setExecutionError, isChildSession } = ctx
 
   /** 只在还没有实时水位时写入。进行中的 context_window 不被列表快照盖掉。 */
   function rememberPersistedContext(session: { id?: string | number; contextTokens?: number | null; contextManifest?: Session['contextManifest'] }) {
@@ -754,6 +756,8 @@ export function createSessionListModule(ctx: {
   function updateSession(id: string, updates: Partial<Session>) {
     const sid = String(id)
     const existing = sessionEntities.value.get(sid)
+    // 子会话（子代理 / 边路任务）只存在于各自缓存：凭空补写会让托盘菜单把它当普通任务。
+    if (!existing && isChildSession?.(sid)) return
     const next = normalizeSession({ ...(existing ?? { id: sid }), ...updates, id: sid })
     if (updates.agentId != null) {
       next.agentId = normalizeId(updates.agentId)
@@ -783,6 +787,16 @@ export function createSessionListModule(ctx: {
       running: ACTIVE_PHASES.has(phase),
       ...(startedAt ? { startedAt } : {})
     })
+  }
+
+  /**
+   * 只登记实时相位，不落主会话实体。
+   * 子代理会话只存在于 subagentCache（右侧子代理列表 / 子代理 Tab），把它的相位写进
+   * sessionEntities 会凭空造出一条无标题、无 sessionType 的主会话，托盘菜单与未读角标
+   * 都会把它当成普通任务统计（托盘「未读 → 未命名会话」即此来源）。
+   */
+  function markSessionPhaseOnly(id: string, phase: TaskPhase) {
+    getCtxSessionPhases().value.set(String(id), phase)
   }
 
   /**
@@ -875,11 +889,14 @@ export function createSessionListModule(ctx: {
    * 打回空闲；实时值由 WS 事件在会话锁内登记，任何时刻都比快照新。
    * @returns 最终生效的 phase（实时值优先），供调用方同步自己的镜像（如 sending）。
    */
-  function applySnapshotPhase(id: string, phase: TaskPhase): TaskPhase {
+  function applySnapshotPhase(id: string, phase: TaskPhase, sessionType?: string | null): TaskPhase {
     const sid = String(id)
     const livePhase = getCtxSessionPhases().value.get(sid)
     if (livePhase) return livePhase
-    updateSessionPhase(sid, phase)
+    // 子会话（子代理 / 边路任务）只记相位水位，不建主会话实体：它们各自的列表与未读
+    // 都走 subagentCache / sideTaskCache，落进 sessionEntities 会污染主会话视图。
+    if (sessionType != null && sessionType !== 'NORMAL') markSessionPhaseOnly(sid, phase)
+    else updateSessionPhase(sid, phase)
     return phase
   }
 
@@ -1124,6 +1141,7 @@ export function createSessionListModule(ctx: {
     forgetLastSession,
     updateSession,
     updateSessionPhase,
+    markSessionPhaseOnly,
     applyDeviceStatus,
     updateSessionFromSnapshot,
     applySnapshotPhase,

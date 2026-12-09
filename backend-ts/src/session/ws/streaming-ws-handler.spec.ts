@@ -398,7 +398,19 @@ describe('StreamingWsHandler', () => {
 
     expect(registry.subscribe).toHaveBeenCalledWith(7, 11);
     expect(registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
-      type: 'session_snapshot', sessionId: 11, data: { phase: 'COMPLETED' },
+      type: 'session_snapshot', sessionId: 11, data: { phase: 'COMPLETED', sessionType: 'NORMAL' },
+    }));
+  });
+
+  it('subscribe snapshot carries the session type so clients can skip child sessions', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValue(7);
+    sessionService.getSession.mockResolvedValue({ ...session('CLOUD', 'RUNNING'), sessionType: 'SUBAGENT', parentSessionId: 9 });
+
+    await handler.handleTextMessage(ws, JSON.stringify({ type: 'subscribe', sessionId: 11 }));
+
+    expect(registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+      type: 'session_snapshot', sessionId: 11, data: expect.objectContaining({ sessionType: 'SUBAGENT' }),
     }));
   });
 

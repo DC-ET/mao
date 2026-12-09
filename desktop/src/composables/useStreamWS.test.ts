@@ -1435,3 +1435,71 @@ describe('useStreamWS error / 拒绝帧结算保存等待', () => {
     expect(seen).toEqual([{ sid: '11', saved: false }])
   })
 })
+
+describe('子代理状态帧不落主会话实体（托盘菜单 / 未读角标过滤）', () => {
+  const frame = (sessionId: number, type: string, data: Record<string, unknown>) =>
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({ type, sessionId, data }),
+    })
+
+  it('已知子代理的 RUNNING / COMPLETED(unread) 只更新相位水位与子代理缓存', async () => {
+    const { connect } = useStreamWS()
+    const store = useSessionStore()
+    store.setSubagents('1', [{ id: 900, title: '检查方案', phase: 'RUNNING' }])
+    const connecting = connect()
+    sockets[0].open()
+    await connecting
+
+    frame(900, 'session_status', { phase: 'RUNNING', executionId: 'e1' })
+    // 不再凭空建出一条「未命名会话」主会话实体
+    expect(store.getSessionEntity('900')).toBeUndefined()
+
+    frame(900, 'session_status', { phase: 'COMPLETED', unread: true })
+    expect(store.getSessionEntity('900')).toBeUndefined()
+    expect(store.getSessionPhase('900')).toBe('COMPLETED')
+    expect(store.getSubagents('1')[0]?.phase).toBe('COMPLETED')
+  })
+
+  it('缓存未命中时靠事件自带 sessionType 仍不建实体', async () => {
+    const { connect } = useStreamWS()
+    const store = useSessionStore()
+    const connecting = connect()
+    sockets[0].open()
+    await connecting
+
+    frame(901, 'session_status', { phase: 'RUNNING', sessionType: 'SUBAGENT' })
+    frame(901, 'session_list_update', { phase: 'COMPLETED', sessionType: 'SUBAGENT' })
+    expect(store.getSessionEntity('901')).toBeUndefined()
+    expect(store.getSessionPhase('901')).toBe('COMPLETED')
+  })
+
+  it('边路任务只更新 sideTaskCache，不在主会话实体里重复出现', async () => {
+    const { connect } = useStreamWS()
+    const store = useSessionStore()
+    store.setSideTasks('1', [{ id: 910, title: '边路在跑', phase: 'RUNNING' }])
+    const connecting = connect()
+    sockets[0].open()
+    await connecting
+
+    frame(910, 'session_status', { phase: 'COMPLETED', unread: true, sessionType: 'SIDE_TASK' })
+    expect(store.getSessionEntity('910')).toBeUndefined()
+    expect(store.getSideTasks('1')[0]?.phase).toBe('COMPLETED')
+    expect(store.getSideTasks('1')[0]?.unread).toBe(true)
+  })
+
+  it('主会话保持原口径：相位帧仍落实体并更新未读', async () => {
+    const { connect } = useStreamWS()
+    const store = useSessionStore()
+    const connecting = connect()
+    sockets[0].open()
+    await connecting
+
+    frame(902, 'session_status', { phase: 'RUNNING', sessionType: 'NORMAL' })
+    expect(store.getSessionEntity('902')?.phase).toBe('RUNNING')
+
+    frame(902, 'session_status', { phase: 'COMPLETED', unread: true, sessionType: 'NORMAL' })
+    expect(store.getSessionEntity('902')?.phase).toBe('COMPLETED')
+    expect(store.getSessionEntity('902')?.unread).toBe(true)
+  })
+})

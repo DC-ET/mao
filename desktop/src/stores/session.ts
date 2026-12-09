@@ -38,6 +38,7 @@ export const useSessionStore = defineStore('session', () => {
     clearLlmRetry: (sid) => messageRuntime.clearLlmRetry(sid),
     setLlmRetry: (sid, info) => messageRuntime.setLlmRetry(sid, info),
     setExecutionError: (sid, msg) => messageRuntime.setExecutionError(sid, msg),
+    isChildSession: (sid) => subagent.isSubagentSession(sid) || sideTask.findSideTaskRootKey(Number(sid)) != null,
   })
 
   const messageRuntime = createMessageRuntimeModule({

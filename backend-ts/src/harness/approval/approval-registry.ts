@@ -315,7 +315,13 @@ export class ApprovalRegistry {
   private async publishPhase(sessionId: number, phase: string): Promise<void> {
     const session = await this.sessionMapper.selectById(sessionId);
     if (!session?.userId) return;
-    this.streamingWsRegistry.send(session.userId, wsEvent('session_status', sessionId, { phase }));
-    this.streamingWsRegistry.send(session.userId, wsEvent('session_list_update', sessionId, { phase }));
+    this.streamingWsRegistry.send(session.userId, wsEvent('session_status', sessionId, {
+      phase,
+      sessionType: session.sessionType ?? 'NORMAL',
+    }));
+    this.streamingWsRegistry.send(session.userId, wsEvent('session_list_update', sessionId, {
+      phase,
+      sessionType: session.sessionType ?? 'NORMAL',
+    }));
   }
 }

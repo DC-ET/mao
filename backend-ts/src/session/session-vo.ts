@@ -38,6 +38,10 @@ export interface SessionVO {
   executionMode?: string | null;
   workspace?: string | null;
   source?: string | null;
+  /** 会话类型：NORMAL=主会话、SIDE_TASK=边路任务、SUBAGENT=子代理。客户端据此把子会话从主会话视图里排除。 */
+  sessionType?: string | null;
+  /** 边路 / 子代理会话的父会话 ID；主会话为 null。 */
+  parentSessionId?: number | null;
   /** LOCAL 会话绑定的执行端设备 id / 设备名快照；在线态由 enrich 层按注册表实时计算（请求时快照）。 */
   targetDeviceId?: string | null;
   targetDeviceName?: string | null;
@@ -304,6 +308,8 @@ export function toSessionVO(
     executionMode: session.executionMode,
     workspace: session.workspace,
     source: session.source ?? 'web',
+    sessionType: session.sessionType ?? 'NORMAL',
+    parentSessionId: session.parentSessionId ?? null,
     targetDeviceId: session.targetDeviceId ?? null,
     targetDeviceName: session.targetDeviceName ?? null,
     platform: session.platform,

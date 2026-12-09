@@ -141,7 +141,7 @@ export class SubAgentVisibilityService {
       try {
         await this.deps.sessionService.updatePhase(childSessionId, phase);
         if (userId != null) {
-          const data: Record<string, unknown> = { phase };
+          const data: Record<string, unknown> = { phase, sessionType: 'SUBAGENT' };
           if (executionId) data.executionId = executionId;
           this.deps.registry.send(userId, wsEvent('session_status', childSessionId, data));
         }
@@ -166,6 +166,7 @@ export class SubAgentVisibilityService {
     this.deps.registry.send(userId, wsEvent('session_status', childSessionId, {
       phase: 'RUNNING',
       executionId,
+      sessionType: childSession.sessionType ?? 'SUBAGENT',
     }));
     const wsListener = new WsStreamingEventListener(
       this.deps,

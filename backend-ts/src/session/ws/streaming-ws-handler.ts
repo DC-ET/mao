@@ -1521,6 +1521,8 @@ export class StreamingWsHandler {
     const executionId = this.currentExecutionId(sessionId);
     this.deps.registry.send(userId, wsEvent('session_snapshot', sessionId, {
       phase: s.phase === 'RESUMING' ? 'RUNNING' : s.phase,
+      // 子代理 / 边路会话类型随快照带回：客户端据此只登记相位、不落主会话实体。
+      sessionType: s.sessionType ?? 'NORMAL',
       // 会话执行中可能正处于模型思考阶段：随快照带回，前端刷新/重连后才能恢复「思考中」
       ...(active && this.deps.registry.isSessionThinking(sessionId) ? { thinking: true } : {}),
       ...(executionId ? { executionId } : {}),
@@ -1880,8 +1882,15 @@ export class StreamingWsHandler {
           return;
         }
         await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
-        this.deps.registry.send(userId, wsEvent('session_status', sessionId, { phase: 'RUNNING', executionId }));
-        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, { phase: 'RUNNING' }));
+        this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+          phase: 'RUNNING',
+          executionId,
+          sessionType: session.sessionType ?? 'NORMAL',
+        }));
+        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, {
+          phase: 'RUNNING',
+          sessionType: session.sessionType ?? 'NORMAL',
+        }));
         if (session.sessionType === 'SIDE_TASK') this.deps.treeSignalPublisher.publishIfSideTask(sessionId);
         const agent = session.agentId != null ? await this.deps.agentMapper.selectById(session.agentId) : null;
         if (session.executionMode === 'LOCAL' && agent) {
@@ -2607,7 +2616,10 @@ export class StreamingWsHandler {
       // 置为 RESUMING 状态
       await this.deps.sessionService.updatePhase(sessionId, 'RESUMING');
       phaseAdvanced = true;
-      this.deps.registry.send(userId, wsEvent('session_status', sessionId, { phase: 'RESUMING' }));
+      this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+        phase: 'RESUMING',
+        sessionType: session.sessionType ?? 'NORMAL',
+      }));
       // 分配新的 executionId
       const executionId = randomUUID();
       const cancelFlag = this.deps.agentLoop.registerCancelFlag(sessionId);
@@ -2676,8 +2688,15 @@ export class StreamingWsHandler {
           return;
         }
         await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
-        this.deps.registry.send(userId, wsEvent('session_status', sessionId, { phase: 'RUNNING', executionId }));
-        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, { phase: 'RUNNING' }));
+        this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+          phase: 'RUNNING',
+          executionId,
+          sessionType: session.sessionType ?? 'NORMAL',
+        }));
+        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, {
+          phase: 'RUNNING',
+          sessionType: session.sessionType ?? 'NORMAL',
+        }));
         if (session.sessionType === 'SIDE_TASK') this.deps.treeSignalPublisher.publishIfSideTask(sessionId);
         // 不重新同步 skills/todos — 复用已有会话上下文
         const listener = new WsStreamingEventListener(

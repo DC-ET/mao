@@ -50,6 +50,17 @@ export function createSubagentModule() {
     return subagentCache.value.get(String(parentSessionId)) ?? []
   }
 
+  /** 是否已知的子代理会话：主会话视图（列表/托盘/未读角标）据此把子会话排除掉。 */
+  function isSubagentSession(id: number | string | null | undefined): boolean {
+    if (id == null) return false
+    const sid = Number(id)
+    if (!Number.isFinite(sid)) return false
+    for (const [, list] of subagentCache.value) {
+      if (list.some(t => t.id === sid)) return true
+    }
+    return false
+  }
+
   function findSubagentChildId(
     parentSessionId: string,
     opts?: { runningOnly?: boolean; agentType?: string; task?: string }
@@ -99,6 +110,7 @@ export function createSubagentModule() {
     updateSubagentPhase,
     updateSubagentMeta,
     getSubagents,
+    isSubagentSession,
     findSubagentChildId,
     bindDelegateToolCall,
     findSubagentByToolCallId,

@@ -165,6 +165,8 @@ export class TaskTerminalService {
     // 微信/飞书/钉钉通道会话与信号哨兵会话由机器触发，终态不计未读，与 updatePhase 的 DB 写入保持一致
     const statusData: Record<string, unknown> = {
       phase,
+      // 子代理/边路会话不复用主会话视图：客户端据此避免把子会话当主会话实体落库。
+      sessionType: session.sessionType ?? 'NORMAL',
       unread: session.projectKey !== WEIXIN_PROJECT_KEY
         && !isFeishuChannelSession(session.projectKey, session.workspace)
         && !isDingtalkChannelSession(session.projectKey, session.workspace)
@@ -176,7 +178,10 @@ export class TaskTerminalService {
 
     const delivery = await this.prepareDelivery(session, phase, executionId, failureReason ?? null);
     if (ownerId != null) {
-      this.registry.send(ownerId, wsEvent('session_list_update', sessionId, { phase }));
+      this.registry.send(ownerId, wsEvent('session_list_update', sessionId, {
+        phase,
+        sessionType: session.sessionType ?? 'NORMAL',
+      }));
       void this.registry.sendWithResult(ownerId, wsEvent('session_status', sessionId, statusData)).then((result) => {
         if (delivery == null) return;
         this.notificationExecutor(async () => {

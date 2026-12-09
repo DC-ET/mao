@@ -39,6 +39,20 @@ describe('parseContextManifest', () => {
     const without = toSessionVO({ userId: 1, contextTokens: 21000 }, new Map(), new Map());
     expect(without.contextManifest).toBeNull();
   });
+
+  it('toSessionVO 透出会话类型与父会话（客户端据此过滤子代理）', () => {
+    const normal = toSessionVO({ userId: 1 }, new Map(), new Map());
+    expect(normal.sessionType).toBe('NORMAL');
+    expect(normal.parentSessionId).toBeNull();
+
+    const subagent = toSessionVO(
+      { userId: 1, sessionType: 'SUBAGENT', parentSessionId: 12 },
+      new Map(),
+      new Map(),
+    );
+    expect(subagent.sessionType).toBe('SUBAGENT');
+    expect(subagent.parentSessionId).toBe(12);
+  });
 });
 
 describe('toAdminSessionVO', () => {
