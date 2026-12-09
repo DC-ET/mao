@@ -988,9 +988,15 @@ export function useWorkspaceFileProvider(
 ) {
   return computed<WorkspaceFileProvider | null>(() => {
     if (executionMode.value === 'CLOUD') {
-      // 真实会话优先；新建态（无会话）回落已选云端项目的只读 provider
+      // 真实会话优先；新建态（无会话）按显式工作区 / 已选云端项目回落只读 provider。
       if (sessionId.value) {
         return createCloudProvider(sessionId.value)
+      }
+      // 新建态带入的显式工作区（飞书/钉钉通道群聊与私聊、总览「用于新任务」复用的目录）：
+      // 走 owned 端点族按绝对路径只读浏览，后端 resolveManagedPath 负责归属校验。
+      // 不能拿通道 projectKey 去拼 projects/{slug}——通道 key 不是项目 slug，同名项目还会串台。
+      if (workspace.value) {
+        return createOwnedWorkspaceProvider(workspace.value)
       }
       if (projectKey.value) {
         return createProjectProvider(projectKey.value)

@@ -245,6 +245,8 @@ function mountInspector(
     agentName?: string
     projectKey?: string
     workspace?: string
+    /** 新建态输入区当前选择的工作区（TaskView 在新建态清空 workspace，改用这个） */
+    newTaskWorkspace?: string
     workspaceMode?: string
     gitCloneUrl?: string
     sessionId?: string
@@ -272,6 +274,7 @@ function mountInspector(
       executionMode: opts.executionMode ?? 'CLOUD',
       workspace: opts.workspace !== undefined ? opts.workspace : '/ws',
       projectKey: opts.projectKey,
+      newTaskWorkspace: opts.newTaskWorkspace,
       workspaceMode: opts.workspaceMode,
       gitCloneUrl: opts.gitCloneUrl,
       isNewTask: opts.isNewTask,
@@ -599,5 +602,51 @@ describe('TaskInspector 不再在头部展示会话号', () => {
     m.sid.value = ''
     await flush()
     expect(m.pageText()).not.toContain('会话 #')
+  })
+})
+
+describe('TaskInspector 文件页签：新建态选中工作区即可见（2026-12-09）', () => {
+  const channelRoot = '/opt/mao-data/workspace/feishu-chat/2/oc_fb9ef40b6ff5b0c8cae6814f97c59a94'
+  const hasFileTab = (m: ReturnType<typeof mountInspector>) => m.buttonTexts().some(t => t.trim() === '文件')
+
+  it('新建态选中通道工作区：显示文件页签（此前被通道路径一律判死）', async () => {
+    const m = mountInspector([], {
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      newTaskWorkspace: channelRoot,
+      contextWindow: null,
+    })
+    await flush()
+    expect(hasFileTab(m)).toBe(true)
+  })
+
+  it('新建态选择云端项目：仍显示文件页签（project provider 既有行为）', async () => {
+    const m = mountInspector([], {
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      projectKey: 'demo',
+      contextWindow: null,
+    })
+    await flush()
+    expect(hasFileTab(m)).toBe(true)
+  })
+
+  it('新建态没有任何工作区：没有文件页签', async () => {
+    const m = mountInspector([], {
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      contextWindow: null,
+    })
+    await flush()
+    expect(hasFileTab(m)).toBe(false)
+  })
+
+  it('已有会话（含通道会话）：文件页签不受新建态条件影响', async () => {
+    const m = mountInspector([], { workspace: channelRoot })
+    await flush()
+    expect(hasFileTab(m)).toBe(true)
   })
 })

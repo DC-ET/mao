@@ -52,6 +52,32 @@ describe('useWorkspaceFileProvider 分支序', () => {
     })
   })
 
+  it('CLOUD 无会话有显式工作区：owned provider，按绝对路径浏览（通道工作区 / 用于新任务复用）', async () => {
+    mockApiGet({ entries: [{ name: 'a.txt', path: 'a.txt', isDirectory: false, size: 1, isSymlink: false }], truncated: false })
+    const root = '/opt/mao-data/workspace/feishu-chat/2/oc_fb9ef40b6ff5b0c8cae6814f97c59a94'
+    const provider = useWorkspaceFileProvider(ref('CLOUD'), ref(root), ref(''), ref(''), ref(null)).value
+    expect(provider).not.toBeNull()
+    const result = await provider!.listDirectory('')
+    expect(apiGet).toHaveBeenCalledWith('/files/owned-directory', {
+      params: { root, dir: undefined },
+    })
+    expect(result.entries?.[0].name).toBe('a.txt')
+  })
+
+  it('CLOUD 无会话同时有工作区与 projectKey：owned 优先，不把通道 key 当项目 slug 串台', async () => {
+    mockApiGet({ entries: [], truncated: false })
+    const root = '/opt/mao-data/workspace/feishu-chat/2/oc_fb9ef40b6ff5b0c8cae6814f97c59a94'
+    const provider = useWorkspaceFileProvider(
+      ref('CLOUD'), ref(root), ref(''), ref('feishu-chat-2-oc_fb9ef40b6ff5b0c8cae6814f97c59a94'), ref(null),
+    ).value
+    expect(provider).not.toBeNull()
+    await provider!.listDirectory('')
+    expect(apiGet).toHaveBeenCalledWith('/files/owned-directory', {
+      params: { root, dir: undefined },
+    })
+    expect(apiGet).not.toHaveBeenCalledWith('/files/project-directory', expect.anything())
+  })
+
   it('CLOUD 无会话无项目：null', () => {
     const provider = useWorkspaceFileProvider(ref('CLOUD'), ref(''), ref(''), ref(''), ref(null)).value
     expect(provider).toBeNull()

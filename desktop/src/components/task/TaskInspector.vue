@@ -597,11 +597,9 @@ const envVarsSessionId = computed(() => {
 })
 const showFileTreeTab = computed(() => {
   if (props.executionMode === 'CLOUD') {
-    // 新建态选中的通道工作区还没有会话：fileProvider 走 projects/{slug} 解析不到通道路径，
-    // 放行会得到空树（同名项目还会串台）。首条消息建成会话后再展示文件页签。
-    if (props.isNewTask && isChannelWorkspacePath(props.newTaskWorkspace)) return false
-    // 无会话的新建态：已选云端项目也放行——fileProvider 此时是 project 只读 provider
-    return !!props.sessionId || !!props.projectKey
+    // 有会话走会话 provider。新建态还没有会话：显式工作区（通道群聊/私聊、总览「用于新任务」
+    // 复用的目录）走 owned 只读 provider，已选云端项目走 project provider，两者都能出树。
+    return !!props.sessionId || !!props.projectKey || !!(props.isNewTask && props.newTaskWorkspace)
   }
   // LOCAL：provider 层已按「本机执行端 → 直连 IPC / 其它端 → 服务端 WS 代理」分流
   // （技术方案 2026-11-17 §4.3），无 electronAPI 环境不再抛 TypeError，保持原判据放行
