@@ -226,3 +226,49 @@
 5. 跑 §7 的测试和 desktop build。
 
 不部署。桌面发版按现有 desktop 发布流程，本方案没有后端变更。
+
+## 9. 评审补充（2026-12-09）
+
+**评审结论：需求与主方案可行。** 现状确实是新上传会 abort 旧请求，`uploadWorkspace` 也已经具备 `AbortSignal`、进度回调和 3044/3045 提示原语；改成组件外串行队列、不改后端协议 / DB / 写盘方式的方向成立。以下几点正文未覆盖完整，实施时按本节收口；若本节与前文 D2、D8、§5.6 的表述不同，以本节为准。
+
+### 9.1 队列键要按物理工作区归一，不能只按请求字段
+
+`session:{sessionId}` 与 `ws:{workspaceRoot}` 是两种请求路由身份，不一定对应两个物理工作区。总览文件管理可以打开当前会话工作区：`CenterTabContainer.vue` 已有 `tab.workspaceRoot === props.workspace` 判断，桌面手册也说明此场景下改动会同步当前会话文件树。此时 FileTree 走 sessionId、FileManagerPanel 走 workspacePath；若队列键不同，FileTree 与总览 FileManager 仍会并发 XHR、叠加 3044/3045，D2 的“同一工作区串行”在这个入口会失效。
+
+补充要求：
+
+1. 调度键与请求目标分开保存：批次保留 `target: { sessionId?, workspacePath? }`，队列调度使用规范化后的物理工作区键（如 `ws:<root>`）；客户端无法确认物理 root 时再回落 `session:<id>`。
+2. 主会话 FileTree 已有 `workspace` prop（CLOUD 下是服务端绝对路径），可作为归一来源；FileManagerPanel 会话模式可由 `CenterTabContainer` 把当前 `workspace` 作为“仅用于队列归一”的 root 传入，不能因此把现有 sessionId 请求改成 workspacePath 请求。总览模式继续使用 `workspaceRoot`。若边路 / 子会话的 workspace 归属不能由现有 props 证明，则保留 `session:<id>` 键，不要把主工作区路径误并到子会话目标。
+3. 路径归一至少处理尾部斜杠、路径分隔符和 Windows 盘符大小写；symlink / realpath 别名客户端无法可靠识别，本轮不承诺，沿用现有 `workspaceRoot === workspace` 的同一后端规范路径前提。
+4. 补队列单测：同一会话工作区从 FileTree 与总览 FileManager 入队时只有一个 active XHR；不同 root 仍分别排队。
+
+### 9.2 登出和 401 强制下线都必须清空模块队列
+
+`auth.logout()` 不是唯一的本地会话清理入口：axios 401 的 `forceRelogin()` 会直接调用 `clearLocalSession()`（`desktop/src/api/index.ts:24`）。若只在 `logout()` 里 abort，token 失效后队列循环仍可能继续发无 token 请求；失败记录和内存中的 `File` 对象还可能跨账号残留。这正是 `clearLocalSession()` 注释里反复处理的模块级状态残留问题。
+
+补充要求：
+
+- 在 `clearLocalSession()` 中动态 import 并调用 `resetAllWorkspaceUploadQueues()`：abort 当前 XHR、移除 queued 批次、清空所有终态记录、自动收起 timer 与订阅映射，并阻止旧循环再启动。放在清 token 前后均可，但要在跳登录页前；动态 import 用于避开 auth → queue → api → auth 的模块环。
+- `logout()` 经 `finally clearLocalSession()` 自动覆盖，不必再维护第二份 abort。`abortAllWorkspaceUploads()` 可保留为“中止活动 / 排队任务”的语义，但跨账号清理要用 reset，不能只 abort 而留下 failed / skipped 记录和 `File` 对象。
+- 补测试：`clearLocalSession()` / 401 路径下活动 XHR 被 abort、queued 不发送、reset 后无残留批次与文件引用。
+
+### 9.3 跨工作区并行时，全局确认框仍可能叠加
+
+D2 允许不同物理工作区并行上传，但 3044 / 3045 是异步全局弹窗。Element Plus 每次 `ElMessageBox.confirm` 都会新建实例，内部没有排队，`MessageBox.close()` 还会关闭全部实例。A 工作区的确认框打开时，B 工作区的上传响应仍可能返回并再弹一个框。§5.4 “用户无法同时开着删除确认”只覆盖用户主动点击，挡不住另一条上传循环的异步响应。
+
+二选一收口：
+
+- **推荐：保留跨 scope 传输并行，但把确认框显示全局串行。** 在 `workspace-file-write.ts` 给 `confirmForce` / `confirmOverwrite`（或 `withPrompts` 的 prompt 段）加模块级 promise 链，同一时刻只显示一个上传 / 写冲突框，后到响应等前一个框关闭。批次在获得显示权时若 signal 已 abort，则不再弹框，按 `UploadCancelledError` 结束；框已打开时不强行关闭，沿用“用户选择后、重传前检查 signal”的现有语义。XHR / sendUpload 协议不改，§6 增加该文件的提示串行化改动，并补两个上传同时收到 3045 时第二个 confirm 等待的测试。
+- 或者把 D2 收紧为全局同时只允许一个上传 XHR：所有 scope 共用活动槽，per-scope 列表只用于展示。实现更简单，也能降低服务端整包 multipart 的内存压力，但不同工作区上传会互相等待。不能维持“跨 scope 并行”同时假设全局弹窗天然不会叠加。
+
+### 9.4 进行中取消结算后刷新一次目标目录
+
+§5.8 已说明请求体收齐后服务端可能已写完部分或全部文件，abort 不回滚。正文只规定成功刷新；若取消发生在写盘阶段，文件可能已经落盘，但界面不刷新，直到用户手动刷新。
+
+补充要求：对“已经发出 XHR 的 uploading 批次”，abort 结算为 `cancelled` 后，也按该批次 `scope/dir` 触发一次合并刷新；FileManager / FileTree 复用成功刷新的目录匹配与尾随合并。排队中直接移除的批次不刷新；3044 / 3045 用户拒绝导致的 `skipped` 不强制刷新（该请求在写盘前校验阶段结束，通常无落盘）。手册仍按 §5.8 不承诺事务回滚。
+
+### 9.5 订阅响应式与刷新去重
+
+- `useWorkspaceUploadQueue(scope)` 的 scope 建议接收 `MaybeRefOrGetter<string>`；FileTree 切会话 / provider 变化时自动退订旧 scope、订阅新 scope，模块队列不随组件切换销毁。FileManagerPanel 已有 KeepAlive key 隔离，风险较低，但 composable 不应只支持静态字符串。
+- 目录匹配先规范化 `.`、`/` 和尾部斜杠，按路径段比较，避免裸 `startsWith` 把 `foo` 与 `foobar` 误判。上传文件夹到当前目录时，`dir === currentDir` 的刷新已能显示新顶层目录；拖到已有子目录时父列表不展示子目录内容，可不刷新父级。
+- FileTree 订阅同一队列成功事件后，FileManagerPanel 上传成功里的 `emit('tree-refresh')` 会经 TaskView → `FileTree.refresh()` 形成第二条刷新路径。保留队列事件作为 FileTree 刷新来源，或在父层按同一物理 scope 去重，避免一次成功同时打两套 list / restore。
