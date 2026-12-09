@@ -2,7 +2,7 @@
 // 全部为「修复后应通过」的正向断言——通过即证明修复闭环成立、无新回归；若有失败则说明存在新 bug。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 
 vi.mock('../stores/session', () => ({
   useSessionStore: () => ({
@@ -23,7 +23,7 @@ vi.stubGlobal('localStorage', {
 })
 
 const { useCenterTabs, setTabSending, removeSessionTabsFor } = await import('./useCenterTabs')
-const { readCenterSplitLayout, persistCenterSplitLayout } = await import('../utils/center-split-layout')
+const { readCenterSplitLayout } = await import('../utils/center-split-layout')
 
 beforeEach(() => {
   setActivePinia(createPinia())
