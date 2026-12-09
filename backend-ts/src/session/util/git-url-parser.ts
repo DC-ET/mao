@@ -47,6 +47,14 @@ export function extractSlug(url: string): string {
   if (path == null || path.trim().length === 0) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '无法从 Git URL 提取仓库名');
   }
+  // WHATWG URL.pathname 保留 percent-encoding（不自动解码）：中文仓库名在 URL 中形如
+  // %E4%B8%AD%E6%96%87，须显式解码（2026-12-09）。解码产物仍过 normalizeAndValidate 的
+  // 封闭字符集校验，%2F→/ %2E%2E→.. %00→NUL 等危险序列不会绕过；坏序列按格式错误拒绝。
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, 'Git URL 格式无效');
+  }
   if (path.startsWith('/')) {
     path = path.slice(1);
   }

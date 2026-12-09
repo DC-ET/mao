@@ -98,7 +98,7 @@
         <div v-if="newActive" class="pp-inline">
           <el-input
             :model-value="cloudProjectKey"
-            placeholder="工作区名（字母、数字、下划线、连字符）"
+            placeholder="工作区名（支持中文、字母、数字、下划线、连字符）"
             :size="fieldSize"
             clearable
             @update:model-value="(v: string) => emit('update:cloudProjectKey', v || '')"
@@ -329,8 +329,9 @@ const selectedProject = computed(() =>
 
 /* ---------------- 新建项目名校验（P0-3：错误出现在决策点） ---------------- */
 const nameError = computed(() => (newActive.value ? validateProjectSlug(props.cloudProjectKey) : null))
+// 重名比对按 NFC 后值（D14）：NFD 粘贴与磁盘 NFC 目录名视觉相同，需归一后再比。
 const nameDup = computed(() => {
-  const name = (props.cloudProjectKey || '').trim()
+  const name = (props.cloudProjectKey || '').trim().normalize('NFC')
   if (!name || nameError.value) return null
   return projects.value.some(p => p.name === name) ? name : null
 })

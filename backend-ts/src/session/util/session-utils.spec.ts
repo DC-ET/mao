@@ -152,6 +152,26 @@ describe('GitUrlParser', () => {
     expect(GitUrlParser.extractSlug('https://github.com/org/agent_workbench')).toBe('agent_workbench');
   });
 
+  it('extractSlugDecodesPercentEncodedChineseRepositoryName', () => {
+    // D12：自建 GitLab 中文仓库名在 URL 里是 percent-encoded，pathname 解码后过同一校验
+    expect(GitUrlParser.extractSlug('https://git.example.com/a/%E4%B8%AD%E6%96%87.git')).toBe('中文');
+  });
+
+  it('extractSlugRejectsMalformedPercentSequences', () => {
+    // decodeURIComponent 对坏序列抛 URIError → 统一按格式错误拒绝（截断/非法 hex/超界码点）
+    for (const bad of ['%E4%B8', '%ZZ', '%F4%90%80%80']) {
+      expect(() => GitUrlParser.extractSlug(`https://git.example.com/a/${bad}.git`)).toThrow(BusinessException);
+    }
+  });
+
+  it('extractSlugDecodesEncodedSlashIntoPathSegments', () => {
+    // %2F 解码成 /：成为真实路径段（b/c），末段 c 作为仓库名放行（最终仍过封闭字符集校验，
+    // 路径穿越由 / 分段天然拆解——与真实多级路径同语义，非绕过面）
+    expect(GitUrlParser.extractSlug('https://git.example.com/a/b%2Fc.git')).toBe('c');
+    // 末段本身非法时仍被拒绝
+    expect(() => GitUrlParser.extractSlug('https://git.example.com/a/c%2F..git')).toThrow(BusinessException);
+  });
+
   it('extractSlugRejectsInvalidWorkspaceNames', () => {
     expect(() => GitUrlParser.extractSlug('https://github.com/org/projects.git')).toThrow(BusinessException);
   });

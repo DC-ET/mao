@@ -135,6 +135,13 @@ describe('file routes', () => {
     // 项目目录不存在（新项目名）：空列表而非错误
     expect((await get('/v1/files/project-directory?projectKey=ghost')).data.entries).toEqual([]);
     expect((await get('/v1/files/project-search?projectKey=ghost&pattern=a')).data.entries).toEqual([]);
+    // 中文 projectKey（2026-12-09 Unicode 宽口径）：query 参数链路 happy path（目录不存在=空列表）
+    const cnKey = encodeURIComponent('我的项目');
+    expect((await get(`/v1/files/project-directory?projectKey=${cnKey}`)).data.entries).toEqual([]);
+    expect((await get(`/v1/files/project-list?projectKey=${cnKey}`)).data.files).toEqual([]);
+    expect((await get(`/v1/files/project-search?projectKey=${cnKey}&pattern=a`)).data.entries).toEqual([]);
+    // 非法中文（含路径分隔符）被 slug 校验拒绝
+    expect((await get(`/v1/files/project-directory?projectKey=${encodeURIComponent('项目/名')}`)).code).not.toBe(0);
     // 跨用户不泄漏：demo 位于用户 7 根下，用户 8 看到的是「不存在」
     const foreign = await app.inject({
       method: 'GET', url: '/v1/files/project-directory?projectKey=demo', headers: { 'x-test-user': '8' },

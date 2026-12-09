@@ -1813,8 +1813,10 @@ export class SessionService {
   }
 
   async updateProjectKey(sessionId: number, projectKey: string): Promise<void> {
+    // 与 initializeCloudWorkspace 同一口径：先校验/归一化再落库（2026-12-09，堵脏值写入）。
+    const slug = CloudWorkspaceResolver.normalizeAndValidate(projectKey);
     await this.getSession(sessionId);
-    await this.sessionRepo.updateFields(sessionId, { projectKey });
+    await this.sessionRepo.updateFields(sessionId, { projectKey: slug });
   }
 
   async updateTitle(sessionId: number, title: string): Promise<void> {

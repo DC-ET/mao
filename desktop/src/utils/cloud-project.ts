@@ -405,22 +405,29 @@ export function collectCloudProjectKeys(sessions: Session[]): string[] {  const 
 }
 
 /**
- * 工作区 slug 规则与错误文案（技术方案 2026-12-05 §4.5）：与后端
+ * 工作区 slug 规则与错误文案（2026-12-09 Unicode 宽口径）：与后端
  * `backend-ts/src/harness/safety/cloud-workspace-resolver.ts` 逐字对齐，勿单改一侧。
- * 2026-12-06 起面板文案口径统一为「工作区」，后端错误文案同步改写。
- * 不下沉 @mao/contracts：规则已定案不再演进，为一个正则新增跨端依赖不划算。
+ * 类白名单：仅 Unicode 字母/数字 + `-_`，首字符限字母或数字；u flag 下量词按码点计数。
+ * 不下沉 @mao/contracts：双份镜像 + 双端同组样例单测锁定一致（决策 D8）。
  */
-export const PROJECT_SLUG_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
+export const PROJECT_SLUG_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,63}$/u
+/** UTF-8 字节上限（与后端 SLUG_MAX_UTF8_BYTES 对齐）：兜底 4 字节字符击穿 255 字节文件名上限。 */
+export const PROJECT_SLUG_MAX_UTF8_BYTES = 128
 export const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(['projects', 'sessions'])
 
-/** 新建工作区名即时校验（技术方案 2026-12-05 P0-3）：返回错误文案，null=可用。 */
+/** 规则文案：与后端 WORKSPACE_NAME_RULE_TEXT 逐字对齐。 */
+export const PROJECT_SLUG_RULE_TEXT =
+  '工作区名称仅允许中文、字母、数字、下划线和连字符，长度 1-64 个字符（按 Unicode 码点计），必须以中文、字母或数字开头'
+/** 字节超限文案：与后端 WORKSPACE_NAME_TOO_LONG_TEXT 逐字对齐。 */
+export const PROJECT_SLUG_TOO_LONG_TEXT = '工作区名称过长：UTF-8 编码不超过 128 字节，请缩短名称'
+
+/** 新建工作区名即时校验：返回错误文案，null=可用。顺序与后端一致：trim → NFC → . / .. → 正则 → 字节 → 保留字。 */
 export function validateProjectSlug(raw: string | null | undefined): string | null {
-  const slug = (raw ?? '').trim()
+  const slug = (raw ?? '').trim().normalize('NFC')
   if (!slug) return '工作区名称不能为空'
   if (slug === '.' || slug === '..') return '工作区名称非法'
-  if (!PROJECT_SLUG_PATTERN.test(slug)) {
-    return '工作区名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
-  }
+  if (!PROJECT_SLUG_PATTERN.test(slug)) return PROJECT_SLUG_RULE_TEXT
+  if (new TextEncoder().encode(slug).length > PROJECT_SLUG_MAX_UTF8_BYTES) return PROJECT_SLUG_TOO_LONG_TEXT
   if (RESERVED_PROJECT_SLUGS.has(slug.toLowerCase())) return '工作区名称不能使用保留字: ' + slug
   return null
 }
@@ -616,6 +623,15 @@ export function extractGitRepoSlug(url: string): string | undefined {
   let path: string | undefined
   try {
     path = new URL(trimmed).pathname
+  } catch {
+    return undefined
+  }
+
+  // 与后端 GitUrlParser.extractSlug 同口径（D12）：WHATWG URL.pathname 保留 percent-encoding，
+  // 中文仓库名须显式解码后再展示/比对，否则回显 %E4%B8%AD… 且重名提示永不命中。
+  // 解码产物仅用于展示与重名预检，最终校验在后端；坏序列按解析失败处理。
+  try {
+    path = decodeURIComponent(path)
   } catch {
     return undefined
   }

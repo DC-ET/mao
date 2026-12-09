@@ -25,6 +25,8 @@ import {
   newTaskWorkspaceFromSession,
   newTaskWorkspacePrefill,
   normalizeGitCloneInput,
+  PROJECT_SLUG_RULE_TEXT,
+  PROJECT_SLUG_TOO_LONG_TEXT,
   resolveGroupLabel,
   shortWorkspacePath,
   SIGNAL_GROUP_KEY,
@@ -544,8 +546,9 @@ describe('validateHttpsGitUrl', () => {
   })
 })
 
-// 与后端 cloud-workspace-resolver.ts 的规则与 BusinessException 文案逐字对齐（2026-12-05 §4.5），
+// 与后端 cloud-workspace-resolver.ts 的规则与 BusinessException 文案逐字对齐（2026-12-09 Unicode 宽口径），
 // 改这里之前先确认后端是否同步——前端放过、后端拒绝 = 填完一整条消息才报错。
+// 样例组与后端 spec（file-change-diff-util.spec.ts CloudWorkspaceResolver describe）同源：一侧加样例另一侧同步。
 describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', () => {
   it('合法 slug 放行：字母/数字/下划线/连字符，1-64 位，字母或数字开头', () => {
     expect(validateProjectSlug('mao')).toBeNull()
@@ -553,6 +556,24 @@ describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', (
     expect(validateProjectSlug('A')).toBeNull()
     expect(validateProjectSlug('a'.repeat(64))).toBeNull()
     expect(validateProjectSlug('  mao  ')).toBeNull()
+  })
+
+  it('中文等 Unicode 放行（宽口径 D2，样例同后端）', () => {
+    expect(validateProjectSlug('我的项目')).toBeNull()
+    expect(validateProjectSlug('项目-2026')).toBeNull()
+    expect(validateProjectSlug('项目_01')).toBeNull()
+    expect(validateProjectSlug('日本語プロジェクト')).toBeNull()
+    expect(validateProjectSlug('한국어')).toBeNull()
+    expect(validateProjectSlug('Ünïcödé')).toBeNull()
+    expect(validateProjectSlug('Ａb1')).toBeNull()
+    // 字节边界（D3）：32 个 4 字节 CJK 扩展区汉字 = 128 字节恰在限内；纯中文 42 字 = 126 字节
+    expect(validateProjectSlug('𠮷'.repeat(32))).toBeNull()
+    expect(validateProjectSlug('汉'.repeat(42))).toBeNull()
+  })
+
+  it('NFC 归一化（D4）：组合序列与预组合字符同一结果', () => {
+    expect(validateProjectSlug('cafe\u0301')).toBeNull()
+    expect(validateProjectSlug('café')).toBeNull()
   })
 
   it('空与非空空白拒绝（文案同后端）', () => {
@@ -567,15 +588,33 @@ describe('validateProjectSlug（与后端 cloud-workspace-resolver 同源）', (
     expect(validateProjectSlug('..')).toBe('工作区名称非法')
   })
 
-  it('字符集/开头/长度拒绝（文案同后端）', () => {
-    const patternMsg = '工作区名称仅允许字母、数字、下划线和连字符，长度 1-64，且必须以字母或数字开头'
-    expect(validateProjectSlug('我的项目')).toBe(patternMsg)
+  it('字符集/开头/码点长度拒绝（文案内联字面量，防与后端单向漂移）', () => {
+    // 逐字字面量而非 import 常量：后端文案单独改动时这里必须同步失败（双向锁定）
+    const patternMsg = '工作区名称仅允许中文、字母、数字、下划线和连字符，长度 1-64 个字符（按 Unicode 码点计），必须以中文、字母或数字开头'
     expect(validateProjectSlug('-lead')).toBe(patternMsg)
     expect(validateProjectSlug('_lead')).toBe(patternMsg)
     expect(validateProjectSlug('a b')).toBe(patternMsg)
     expect(validateProjectSlug('mao.app')).toBe(patternMsg)
     expect(validateProjectSlug('a'.repeat(65))).toBe(patternMsg)
+    expect(validateProjectSlug('项目/名')).toBe(patternMsg)
+    expect(validateProjectSlug('a\\b')).toBe(patternMsg)
+    expect(validateProjectSlug('项目.')).toBe(patternMsg)
+    expect(validateProjectSlug('项 目')).toBe(patternMsg)
+    expect(validateProjectSlug('项\u200B目')).toBe(patternMsg)
+    expect(validateProjectSlug('项\u202E名')).toBe(patternMsg)
+    expect(validateProjectSlug('项\uFEFF目')).toBe(patternMsg)
+    expect(validateProjectSlug('项目🎉')).toBe(patternMsg)
+    expect(validateProjectSlug('项目．')).toBe(patternMsg)
+    expect(validateProjectSlug('项目＿')).toBe(patternMsg)
     expect(validateProjectSlug('')).not.toBe(patternMsg)
+    expect(PROJECT_SLUG_RULE_TEXT).toBe(patternMsg)
+  })
+
+  it('字节超限独立文案（D13/D3，内联字面量，样例同后端）', () => {
+    const tooLongMsg = '工作区名称过长：UTF-8 编码不超过 128 字节，请缩短名称'
+    expect(validateProjectSlug('𠮷'.repeat(33))).toBe(tooLongMsg)
+    expect(validateProjectSlug('汉'.repeat(43))).toBe(tooLongMsg)
+    expect(PROJECT_SLUG_TOO_LONG_TEXT).toBe(tooLongMsg)
   })
 
   it('保留字 projects/sessions（大小写不敏感，文案同后端）', () => {
@@ -590,6 +629,14 @@ describe('gitSlugCollidesWithProject（Git 重名判定，不自动降级的前�
   it('slug 与已有项目同名命中', () => {
     expect(gitSlugCollidesWithProject('https://github.com/DC-ET/mao.git', projects)).toBe(true)
     expect(gitSlugCollidesWithProject('https://github.com/DC-ET/docs-site', projects)).toBe(true)
+  })
+
+  it('percent-encoded 中文仓库名解码后与已有项目比对（与后端 D12 同口径）', () => {
+    const cn = [{ name: '中文' }]
+    // 输入原始中文与 percent-encoded 两种形态（WHATWG pathname 都会转成 %E4%B8%AD…）
+    expect(gitSlugCollidesWithProject('https://git.example.com/a/中文.git', cn)).toBe(true)
+    expect(gitSlugCollidesWithProject('https://git.example.com/a/%E4%B8%AD%E6%96%87.git', cn)).toBe(true)
+    expect(gitSlugCollidesWithProject('https://git.example.com/a/%E4%B8%AD%E6%96%87.git', projects)).toBe(false)
   })
 
   it('不同名 / 无法解析 slug / 空列表不命中', () => {

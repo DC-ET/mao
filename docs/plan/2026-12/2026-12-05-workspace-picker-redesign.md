@@ -8,7 +8,7 @@
   - [../2026-07/2026-07-01-cloud-workspace-project-design.md](../2026-07/2026-07-01-cloud-workspace-project-design.md)（`cloudProjectKey → {userId}/projects/{slug}` 原始设计）
   - [../2026-07/2026-07-03-cloud-workspace-git-init.md](../2026-07/2026-07-03-cloud-workspace-git-init.md)（`workspaceMode = existing | new | git` 三分支的来源）
   - [../2026-10/2026-10-29-workspace-overview-lifecycle-technical-design.md](../2026-10/2026-10-29-workspace-overview-lifecycle-technical-design.md)（工作区总览：枚举口径 / 删除守卫 / 「用于新任务」）
-  - ~~[../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md](../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md)~~（slug 字符集放宽草案，**已废弃**，本方案不依赖它）
+  - [../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md](../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md)（slug 字符集放宽，~~已废弃~~ **2026-12-09 重启**，本方案 §4.5 的 slug 规则行已被其取代）
 - 本方案定位：**不改后端 API、不改请求字段、不改路径结构**。只重构「工作区 chip 展开后的面板」的信息架构、术语、校验时机与移动端形态，把后端 `initializeCloudWorkspace` 的四个分支从「用户要选的模式」降级为「项目选择器的内部实现」。
 
 ---
@@ -201,7 +201,7 @@ WorkspaceChip（chip 摘要）
 
 | 校验 | 时机 | 反馈 |
 |---|---|---|
-| slug 规则 `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`、保留字 `projects`/`sessions` | 输入时（debounce 0） | 输入框下方红字「只能用字母、数字、下划线、连字符，1–64 位，以字母或数字开头」；「完成」置灰 |
+| slug 规则 Unicode 宽口径 `/^[\p{L}\p{N}][\p{L}\p{N}_-]{0,63}$/u`（2026-12-09 起取代本行旧 ASCII 正则，见 [../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md](../2026-11/2026-11-05-cloud-project-name-unicode-support-technical-design.md)）、保留字 `projects`/`sessions` | 输入时（debounce 0） | 输入框下方红字（文案与后端逐字对齐，见该方案 §4.1 文案表）；「完成」置灰 |
 | 新建项目名与已有项目重名 | 输入时 | 黄字「已存在同名项目，将直接复用其中的文件」（把 P0-1 的静默复用变成显式告知） |
 | existing 目标不存在 | 提交前（列表来自 `cloud-projects`，理论不会发生） | 兜底：提交时若后端报「工作区不存在」，面板保持打开并显示错误，不吞掉 |
 | Git URL | 输入时 | 复用既有 `validateHttpsGitUrl` / `normalizeGitCloneInput`（`cloud-project.ts:270-318`）：SSH 自动转 HTTPS 并提示「云端克隆使用『设置 → Git 凭证』中的 Access Token」；`http://`、带账号、非 22 端口 SSH 明确报错。**placeholder 改为「Git 地址（HTTPS）」**，不再宣称支持 SSH |

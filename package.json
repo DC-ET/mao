@@ -1,9 +1,9 @@
 {
   "scripts": {
-    "test": "npx playwright test --config=tests/playwright.config.ts",
-    "test:admin": "npx playwright test --config=tests/playwright.config.ts --project=admin",
-    "test:desktop": "npx playwright test --config=tests/playwright.config.ts --project=desktop",
-    "test:debug": "npx playwright test --config=tests/playwright.config.ts --debug"
+    "test": "MAO_ADMIN_PASS=${MAO_ADMIN_PASS:-admin123} npx playwright test --config=tests/playwright.config.ts",
+    "test:admin": "MAO_ADMIN_PASS=${MAO_ADMIN_PASS:-admin123} npx playwright test --config=tests/playwright.config.ts --project=admin",
+    "test:desktop": "MAO_ADMIN_PASS=${MAO_ADMIN_PASS:-admin123} npx playwright test --config=tests/playwright.config.ts --project=desktop",
+    "test:debug": "MAO_ADMIN_PASS=${MAO_ADMIN_PASS:-admin123} npx playwright test --config=tests/playwright.config.ts --debug"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

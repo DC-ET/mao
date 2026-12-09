@@ -75,7 +75,9 @@ function makeService() {
     findById: vi.fn(async () => ({ id: 9, name: 'A' })),
     findByIds: vi.fn(async () => []),
   };
-  const pathSandbox = { getWorkspaceRoot: () => useTmpDir('ws-') };
+  // 固定一次：多次调用必须返回同一根，否则 assertUnderUserSandbox 的 relative 会因根漂移误判越界
+  const workspaceRoot = useTmpDir('ws-');
+  const pathSandbox = { getWorkspaceRoot: () => workspaceRoot };
   const env = { detect: vi.fn(async () => ({ isGit: false, platform: 'darwin', shell: 'bash', osVersion: 'Darwin' })) };
   const git = { clone: vi.fn() };
   const service = new SessionService(
@@ -104,6 +106,40 @@ describe('SessionService extra', () => {
     expect(created.executionMode).toBe('CLOUD');
     expect(sessionRepo.insert).toHaveBeenCalled();
     expect(env.detect).toHaveBeenCalled();
+  });
+
+  it('createSessionWithChineseCloudProjectKeyCreatesDirectory', async () => {
+    // 设计 §7-4（D3/D4 落地验证）：中文 slug 经 NFC 归一化后建目录 + 落库
+    // 位置参数：userId, agentId, title, executionMode, workspace, permissionLevel, isGit,
+    //   platform, shellPath, osVersion, modelId, cloudProjectKey
+    const { service, sessionRepo } = makeService();
+    const created = await service.createSession(7, null, null, 'CLOUD', null, null, null, null, null, null, null, '我的项目');
+    expect(created.workspace).toContain('/projects/');
+    expect(created.workspace.endsWith('/projects/我的项目')).toBe(true);
+    expect(created.projectKey).toBe('我的项目');
+    // NFD 粘贴输入归一为 NFC 目录
+    const nfd = await service.createSession(7, null, null, 'CLOUD', null, null, null, null, null, null, null, 'cafe\u0301');
+    expect(nfd.projectKey).toBe('café');
+    expect(nfd.workspace.endsWith('/projects/café')).toBe(true);
+    expect(sessionRepo.insert).toHaveBeenCalledTimes(2);
+  });
+
+  it('updateProjectKeyValidatesAndNormalizes', async () => {
+    // 2026-12-09：updateProjectKey 与 initializeCloudWorkspace 同口径，脏值不再直落 DB
+    const { service, sessionRepo } = makeService();
+    vi.mocked(sessionRepo.findById).mockResolvedValue({
+      id: 11, userId: 7, status: 'ACTIVE', phase: 'IDLE', lastPromptTokens: 3, contextAnchorMsgId: 8,
+    });
+    await service.updateProjectKey(11, '我的项目');
+    expect(sessionRepo.updateFields).toHaveBeenCalledWith(11, { projectKey: '我的项目' });
+    // NFC 归一化后落库
+    await service.updateProjectKey(11, 'cafe\u0301');
+    expect(sessionRepo.updateFields).toHaveBeenCalledWith(11, { projectKey: 'café' });
+    // 非法值 400：路径穿越 / 空串 / 超限
+    for (const bad of ['../evil', '', 'a'.repeat(65), '项\t目']) {
+      await expect(service.updateProjectKey(11, bad)).rejects.toThrow(BusinessException);
+    }
+    expect(sessionRepo.updateFields).toHaveBeenCalledTimes(2);
   });
 
   it('createSessionLocalKeepsWorkspaceAndToggles', async () => {
