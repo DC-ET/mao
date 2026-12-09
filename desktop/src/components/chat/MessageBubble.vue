@@ -510,6 +510,17 @@ const liveBackgroundNotices = computed<LiveBackgroundNotice[]>(() => {
   return sessionStore.getLiveBackgroundNotices(props.sessionId, props.message.id)
 })
 
+/**
+ * 工具组是否按轮次拆分（2026-11-30 进展播报定位；2026-12-09 收窄）：
+ * 只有当前气泡确实要插入「实时播报」或「后台子代理完成通知」时才拆——这些节点要落在
+ * 触发轮之后，跨轮合并的大组没有可插入的边界。没有插入需求时相邻轮的工具调用合并成
+ * 一组：每轮通常只发一个 read_file / edit_file，拆开会让单调用组各占一行（单调用组
+ * 不画组头），看起来就像「工具调用不再折叠」。
+ */
+const splitToolGroupsByRound = computed(() =>
+  liveProgressNotes.value.length > 0 || liveBackgroundNotices.value.length > 0
+)
+
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
 const llmRetry = computed(() =>
   props.sessionId
@@ -711,8 +722,11 @@ const renderSegments = computed((): RenderSegment[] => {
     } else {
       const tc = getToolCall(seg.callId)
       if (tc) {
-        // 相邻工具轮之间可能没有正文/思考，按轮次拆组，播报才能插在两组之间
-        if (toolBuffer.length > 0 && toolBufferRound !== seg.round) flushToolBuffer()
+        // 相邻工具轮之间可能没有正文/思考：有播报/通知要按轮插入时才拆组，
+        // 否则跨轮合并成一组（「N次读取文件、M次编辑文件」），不把每个单调用轮拆成一行
+        if (splitToolGroupsByRound.value && toolBuffer.length > 0 && toolBufferRound !== seg.round) {
+          flushToolBuffer()
+        }
         toolBufferRound = seg.round
         toolBuffer.push(tc)
       }

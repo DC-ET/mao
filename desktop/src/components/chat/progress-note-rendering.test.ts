@@ -20,8 +20,10 @@ describe('执行进展播报渲染接线', () => {
     expect(bubble).not.toContain('v-if="liveProgressNote"')
   })
 
-  it('相邻工具按轮次拆组，避免播报插不进连续工具轮边界', () => {
-    expect(bubble).toContain('toolBufferRound !== seg.round')
+  it('相邻工具仅在有播报/通知需要按轮插入时才拆组（否则跨轮合并折叠）', () => {
+    expect(bubble).toContain('const splitToolGroupsByRound = computed(')
+    expect(bubble).toContain('liveProgressNotes.value.length > 0 || liveBackgroundNotices.value.length > 0')
+    expect(bubble).toContain('splitToolGroupsByRound.value && toolBuffer.length > 0 && toolBufferRound !== seg.round')
     expect(bubble).toContain('...(toolBufferRound != null ? { round: toolBufferRound } : {})')
   })
 
