@@ -615,17 +615,17 @@
   height: 50%;
 }
 
-/* 临时工作区头像：实色暖底 + 沙漏，「有底色」但沿用 orange 色调体系的沉稳配色、刻意压低明度/饱和度不跳色；
-   与折叠区的冷灰深底（暖↔冷）、本地目录的琥珀文件夹（沙漏↔文件夹形状）均能区分 */
+/* 临时工作区头像：暖色沉稳深底 + 白色线性沙漏，与折叠区同为「深底 + 白线」的清爽系统入口观感；
+   暖调与折叠区的冷灰深底区分身份，靠沙漏↔文件夹形状区分；深底保证白线对比清晰、不再糊成金块 */
 .task-index-panel .avatar-kind.kind-temp.is-main {
-  background: linear-gradient(145deg, #eccd97, #ddba7c);
-  color: #8f5c0d;
+  background: linear-gradient(145deg, #4a3a26, #372c1d);
+  color: #efe9dc;
   box-shadow: none;
 }
 
 [data-theme="dark"] .task-index-panel .avatar-kind.kind-temp.is-main {
-  background: linear-gradient(145deg, #46300f, #33220e);
-  color: #f2c179;
+  background: linear-gradient(145deg, #57452b, #40321e);
+  color: #f2ede2;
 }
 
 .task-index-panel .avatar-count {
