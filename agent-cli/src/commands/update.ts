@@ -58,11 +58,14 @@ export function compareVersions(a: string, b: string): number {
 }
 
 function readPkgVersion(pkgDir: string): string {
+  // 版本号是升级判断的输入：读不到就明说，不再伪造 0.0.0 让用户看到「已安装 0.0.0」（OD-28）。
   try {
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as { version?: string };
-    return pkg.version ?? '0.0.0';
-  } catch {
-    return '0.0.0';
+    if (pkg.version) return pkg.version;
+    throw new Error('version 字段缺失');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new CliError(`无法读取安装产物的版本号（${pkgDir}/package.json）：${msg}`);
   }
 }
 

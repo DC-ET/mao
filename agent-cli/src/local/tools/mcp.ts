@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { getCliVersion } from '../../util/version';
+import { getCliVersionSafe } from '../../util/version';
 
 export interface McpServerSpec {
   name: string;
@@ -167,7 +167,7 @@ async function connectStdio(server: McpServerSpec): Promise<{ conn: McpConn; too
     await rpc(conn, 'initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'mao-agent', version: getCliVersion() },
+      clientInfo: { name: 'mao-agent', version: getCliVersionSafe() },
     }, MCP_TIMEOUT_MS, server.name);
     notify(conn, 'notifications/initialized', {});
     const listed = await rpc(conn, 'tools/list', {}, MCP_TIMEOUT_MS, server.name) as Parameters<typeof mapTools>[0];
@@ -191,7 +191,7 @@ async function connectHttp(server: McpServerSpec): Promise<{ tools: McpToolDef[]
       params: {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'mao-agent', version: getCliVersion() },
+        clientInfo: { name: 'mao-agent', version: getCliVersionSafe() },
       },
     }),
   });

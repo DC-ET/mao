@@ -382,11 +382,15 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
       // footer 的 Todo / 上下文占用与 /copy 的上一回合文本都属于旧会话，必须复位。
       inkRenderer?.resetSessionMetrics();
 
-      // 9. 留痕输出：分隔行 + 最近 3 轮摘要（摘要失败不影响切换结果）
-      const recent = await loadHistory(rest, id, false).catch(() => [] as string[]);
+      // 9. 留痕输出：分隔行 + 最近 3 轮摘要（摘要失败不影响切换本身，但要留痕而非伪装「无历史」，OD-28）
+      const recent = await loadHistory(rest, id, false).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warn(`会话 #${id} 历史摘要加载失败：${msg}`);
+        return [] as string[];
+      });
       inkRenderer?.print(
         `── 已切换到会话 #${id}${next.title ? ` · ${next.title}` : ''} ──` +
-          (recent.length > 0 ? `\n${recent.join('\n')}` : ''),
+          (recent.length > 0 ? `\n${recent.join('\n')}` : '\n（历史摘要加载失败，详见上方日志）'),
       );
 
       return next;
