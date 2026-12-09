@@ -90,4 +90,5 @@ mao release remove old-package.zip --yes
 - 清单里 `sha512` 是 base64 编码的摘要（electron-builder 产物即此格式），与文件内容逐字节比对，不匹配会拒绝发布且目录不变。
 - `android-latest.json` 的 `downloadUrl` 支持绝对 URL 或相对路径，取最后一段文件名核对 APK 是否在本次上传中。
 - 暂存会话超过 6 小时未提交会由服务端自动清理；发布失败（stage 成功但 commit 失败）时 CLI 会尝试取消暂存。
+- 管理后台图形界面上传时，传输中继续选择或拖入的文件会进入同一暂存队列并顺序追加，不会中止当前请求；commit 校验落位阶段很短，该阶段会提示稍后再拖入。stage 失败后已暂存内容保留，可补传缺失文件或重试发布。
 - 所有操作自动进审计日志（objectType `admin.releases`）。

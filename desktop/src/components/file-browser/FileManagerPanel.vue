@@ -153,12 +153,61 @@
 
     <div v-if="directoryReadOnly" class="fm-hint">团队经验库只读。内容由 Agent 写入，修改请到管理后台的 Agent 经验库。</div>
 
-    <div v-if="uploadProgress" class="fm-upload-progress">
+    <div v-if="uploadBatches.length" class="fm-upload-progress">
       <div class="fm-upload-progress-head">
-        <span>{{ uploadProgress.error ? `${uploadProgress.label}：${uploadProgress.error}` : uploadProgress.label }}</span>
-        <button v-if="!uploadProgress.error" type="button" class="fm-text-btn" @click="cancelUpload">取消</button>
+        <span>{{ uploadQueueHeadLabel }}</span>
+        <div class="fm-upload-queue-actions">
+          <button
+            v-if="activeUploadBatch"
+            type="button"
+            class="fm-text-btn"
+            @click="cancelUploadBatch(activeUploadBatch.id)"
+          >取消</button>
+          <button
+            v-if="activeUploadBatch || uploadQueuedCount"
+            type="button"
+            class="fm-text-btn"
+            @click="cancelAllUploads()"
+          >全部取消</button>
+          <button
+            type="button"
+            class="fm-text-btn"
+            @click="uploadQueueExpanded = !uploadQueueExpanded"
+          >{{ uploadQueueExpanded ? '收起' : '列表' }}</button>
+        </div>
       </div>
-      <el-progress :percentage="uploadProgress.percent" :status="uploadProgress.error ? 'exception' : undefined" />
+      <el-progress v-if="activeUploadBatch" :percentage="activeUploadBatch.percent" />
+      <div v-if="uploadQueueExpanded" class="fm-upload-queue-list">
+        <div v-for="batch in uploadBatches" :key="batch.id" class="fm-upload-queue-row">
+          <span class="fm-upload-queue-name">
+            {{ batch.label }}
+            <span class="fm-upload-queue-dir">{{ batch.dir }}</span>
+          </span>
+          <span class="fm-upload-queue-status">
+            {{ uploadStatusText(batch) }}<template v-if="batch.error">：{{ batch.error }}</template>
+          </span>
+          <span class="fm-upload-queue-row-actions">
+            <button
+              v-if="batch.status === 'queued' || batch.status === 'uploading'"
+              type="button"
+              class="fm-text-btn"
+              @click="cancelUploadBatch(batch.id)"
+            >取消</button>
+            <button
+              v-if="batch.status === 'failed'"
+              type="button"
+              class="fm-text-btn"
+              @click="retryUploadBatch(batch.id)"
+            >重试</button>
+            <button
+              v-if="isTerminalUpload(batch.status)"
+              type="button"
+              class="fm-text-btn"
+              @click="dismissUploadBatch(batch.id)"
+            >关闭</button>
+          </span>
+        </div>
+      </div>
     </div>
 
     <div class="fm-statusbar">
@@ -221,7 +270,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onMounted, onUnmounted, reactive, ref, toRef } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft, ArrowRight, ArrowDown, CaretBottom, CaretTop, Delete, Document, DocumentAdd, DocumentCopy,
@@ -237,10 +286,19 @@ import {
   DRAG_PATHS_MIME, canDropTarget, canDropTargetDir, dedupeMoveSources, isValidEntryName, joinRel, parentDirOf, parseDragPaths,
 } from '../../utils/file-manager'
 import {
-  copyWorkspacePath, deleteWorkspacePath, filesFromDataTransfer, filesFromInput, isUploadCancelled, mkdirWorkspace,
-  moveWorkspacePath, renameWorkspacePath, uploadWorkspace, writeWorkspaceFile,
-  type UploadItem, type UploadProgress,
+  copyWorkspacePath, deleteWorkspacePath, filesFromDataTransfer, filesFromInput, mkdirWorkspace,
+  moveWorkspacePath, renameWorkspacePath, writeWorkspaceFile,
+  type UploadItem,
 } from '../../composables/workspace-file-write'
+import {
+  enqueueWorkspaceUpload,
+  isSameUploadDir,
+  useWorkspaceUploadQueue,
+  validateWorkspaceUploadItems,
+  workspaceUploadScope,
+  type WorkspaceUploadBatch,
+  type WorkspaceUploadEvent,
+} from '../../composables/workspace-upload-queue'
 import FileManagerGrid from './FileManagerGrid.vue'
 import FileManagerList from './FileManagerList.vue'
 import FileManagerContextMenu from './FileManagerContextMenu.vue'
@@ -250,6 +308,8 @@ const props = defineProps<{
   provider: WorkspaceFileProvider | null
   /** 工作区总览打开时的目录绝对路径。有值时读写都落在这个目录，而不是当前会话。 */
   workspaceRoot?: string
+  /** 会话文件管理对应的物理工作区根；只用于把上传队列与左侧文件树归一，不改变请求目标。 */
+  queueWorkspaceRoot?: string
 }>()
 
 const emit = defineEmits<{
@@ -286,6 +346,85 @@ function ownedRoot(): string | undefined {
 }
 const clipboardCount = computed(() => (canPaste.value ? clipboard.current?.paths.length ?? 0 : 0))
 
+const physicalUploadRoot = computed(() => props.workspaceRoot || props.queueWorkspaceRoot || undefined)
+const uploadScope = computed(() => workspaceUploadScope({
+  sessionId: numericSessionId.value,
+  workspacePath: ownedRoot(),
+  physicalRoot: physicalUploadRoot.value,
+}))
+
+let managerRefreshInFlight = false
+let managerRefreshPending = false
+async function runManagerUploadRefresh() {
+  if (managerRefreshInFlight) {
+    managerRefreshPending = true
+    return
+  }
+  managerRefreshInFlight = true
+  try {
+    await refresh()
+  } catch {
+    // 列表错误已由 useFileManager 落到错误态，不影响上传队列。
+  } finally {
+    managerRefreshInFlight = false
+    if (managerRefreshPending) {
+      managerRefreshPending = false
+      void runManagerUploadRefresh()
+    }
+  }
+}
+
+function handleUploadQueueEvent(event: WorkspaceUploadEvent) {
+  if (event.type !== 'success' && event.type !== 'cancelled-settled') return
+  if (!isSameUploadDir(event.batch.dir, currentDir.value)) return
+  void runManagerUploadRefresh()
+}
+
+const {
+  batches: uploadBatches,
+  activeBatch: activeUploadBatch,
+  queuedCount: uploadQueuedCount,
+  cancelBatch: cancelUploadBatch,
+  cancelAll: cancelAllUploads,
+  retryBatch: retryUploadBatch,
+  dismissBatch: dismissUploadBatch,
+} = useWorkspaceUploadQueue(uploadScope, { onEvent: handleUploadQueueEvent })
+const uploadQueueExpanded = ref(false)
+
+function uploadStatusText(batch: WorkspaceUploadBatch): string {
+  switch (batch.status) {
+    case 'queued': return '排队中'
+    case 'uploading': return '上传中'
+    case 'succeeded': return '已完成'
+    case 'failed': return '失败'
+    case 'skipped': return '已跳过'
+    case 'cancelled': return '已取消'
+  }
+}
+
+function isTerminalUpload(status: WorkspaceUploadBatch['status']): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'skipped' || status === 'cancelled'
+}
+
+const activeUploadLabel = computed(() => {
+  const active = activeUploadBatch.value
+  if (!active) return ''
+  const targetSuffix = !isSameUploadDir(active.dir, currentDir.value) ? `（到 ${active.dir}）` : ''
+  return `${active.label}${targetSuffix}`
+})
+
+const uploadQueueHeadLabel = computed(() => {
+  if (activeUploadBatch.value) {
+    const queuedSuffix = uploadQueuedCount.value > 0 ? ` · 还有 ${uploadQueuedCount.value} 项排队` : ''
+    return `${activeUploadLabel.value}${queuedSuffix}`
+  }
+  const failed = uploadBatches.value.find((batch) => batch.status === 'failed')
+  if (failed) return `${failed.label}：${failed.error || '上传失败'}`
+  if (uploadQueuedCount.value > 0) return `还有 ${uploadQueuedCount.value} 项排队`
+  const last = uploadBatches.value[uploadBatches.value.length - 1]
+  return last ? `${last.label} · ${uploadStatusText(last)}` : ''
+})
+
 /** 团队经验挂载点，或已经进入该库：文件管理不能改。 */
 function experienceLocked(entry: FileNode | null | undefined): boolean {
   if (directoryReadOnly.value) return true
@@ -300,9 +439,6 @@ const rootEl = ref<HTMLDivElement>()
 const fileInput = ref<HTMLInputElement>()
 const dirInput = ref<HTMLInputElement>()
 const uploadDir = ref('')
-const uploadProgress = ref<UploadProgress | null>(null)
-let uploadController: AbortController | null = null
-let uploadCancelRequested = false
 const ctxMenu = reactive<{ visible: boolean; x: number; y: number; entry: FileNode | null }>({
   visible: false, x: 0, y: 0, entry: null,
 })
@@ -314,7 +450,6 @@ const ctxWritesLocked = computed(() => {
 
 onMounted(() => rootEl.value?.focus())
 onActivated(() => rootEl.value?.focus())
-onUnmounted(() => uploadController?.abort())
 
 function selectedEntries(): FileNode[] {
   return entries.value.filter((e) => selectedList.value.includes(e.path))
@@ -579,52 +714,21 @@ function onPickFiles(e: Event) {
   void handleFiles(items, uploadDir.value)
 }
 
-function cancelUpload() {
-  uploadCancelRequested = true
-  uploadController?.abort()
-}
-
 async function handleFiles(items: UploadItem[], dir: string) {
   if (items.length === 0) return
   if (!ensureWritable()) return
-  const previous = uploadController
-  const controller = new AbortController()
-  uploadController = controller
-  uploadCancelRequested = false
-  previous?.abort()
-  uploadProgress.value = {
-    label: items.length === 1 ? items[0].relativePath : `${items.length} 个文件`,
-    percent: 0,
-    error: '',
-  }
-  let ok = false
-  let cancelled = false
-  try {
-    await uploadWorkspace(numericSessionId.value, dir, items, (p) => {
-      if (uploadController !== controller) return
-      uploadProgress.value = p
-    }, ownedRoot(), controller.signal)
-    if (uploadController !== controller) return
-    ok = true
-  } catch (e) {
-    if (uploadController !== controller) return
-    // 3044/3045 的询问面板与错误 toast 已由 withPrompts 处理
-    cancelled = isUploadCancelled(e) || controller.signal.aborted
-  } finally {
-    if (uploadController === controller) {
-      uploadProgress.value = null
-      uploadController = null
-    }
-  }
-  if (cancelled) {
-    if (uploadCancelRequested) ElMessage.info('已取消上传')
+  const validationError = await validateWorkspaceUploadItems(items)
+  if (validationError) {
+    ElMessage.warning(validationError)
     return
   }
-  if (ok) {
-    ElMessage.success('上传成功')
-    emit('tree-refresh')
-    if (dir === currentDir.value) await refresh()
-  }
+  enqueueWorkspaceUpload({
+    sessionId: numericSessionId.value,
+    ...(ownedRoot() ? { workspacePath: ownedRoot() } : {}),
+    physicalRoot: props.workspaceRoot || props.queueWorkspaceRoot || undefined,
+    dir,
+    items,
+  })
 }
 
 /* ---------- 下载 / 复制路径 / 聊天 / 定位 ---------- */
@@ -971,6 +1075,53 @@ function onSortCommand(command: { field: 'name' | 'size' | 'mtime' }) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fm-upload-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.fm-upload-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow: auto;
+}
+
+.fm-upload-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--aw-text-fine, 11px);
+}
+
+.fm-upload-queue-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-upload-queue-dir {
+  margin-left: 4px;
+  color: var(--aw-ink-muted, #666);
+}
+
+.fm-upload-queue-status {
+  flex-shrink: 0;
+  color: var(--aw-ink-muted, #666);
+}
+
+.fm-upload-queue-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .fm-statusbar {

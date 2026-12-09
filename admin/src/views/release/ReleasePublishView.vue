@@ -44,6 +44,9 @@ const uploadName = ref('')
 const uploadLoadedBytes = ref(0)
 const uploadTotalBytes = ref(0)
 const progress = ref(0)
+// 上传进行中再次选择 / 拖入的文件先排队，沿用同一个 stage token，全部传完后再 commit。
+const pendingUploadFiles = ref<File[]>([])
+let uploadWorkerRunning = false
 
 // 拖拽上传：dragenter/dragleave 配对计数，避免子元素反复触发
 const dragDepth = ref(0)
@@ -66,9 +69,13 @@ const hasStaged = computed(() => stagedToken.value != null)
 const stripLabel = computed(() => {
   if (phase.value === 'uploading') {
     const bytes = `${formatSize(uploadLoadedBytes.value)} / ${formatSize(uploadTotalBytes.value || undefined)}`
-    return `上传中（${uploadIndex.value}/${uploadTotal.value}）：${uploadName.value} · ${bytes}`
+    const queued = pendingUploadFiles.value.length > 0 ? ` · 还有 ${pendingUploadFiles.value.length} 项排队` : ''
+    return `上传中（${uploadIndex.value + 1}/${uploadTotal.value}）：${uploadName.value} · ${bytes}${queued}`
   }
   if (phase.value === 'committing') return '校验清单并发布中…'
+  if (pendingUploadFiles.value.length > 0) {
+    return `${lastError.value || '部分文件未上传成功'}；还有 ${pendingUploadFiles.value.length} 个文件待继续，重新选择或拖入文件后会接着上传`
+  }
   return lastError.value || `已暂存，可继续拖入缺失文件后重试发布`
 })
 
@@ -136,6 +143,7 @@ async function refresh() {
 function resetStaged() {
   stagedToken.value = null
   lastError.value = ''
+  pendingUploadFiles.value = []
 }
 
 async function discardStaged(silent = false) {
@@ -165,21 +173,44 @@ async function commitStaged() {
   }
 }
 
-async function uploadFiles(list: FileList | File[]) {
-  const incoming = Array.from(list)
-  if (!canWrite.value || busy.value || incoming.length === 0) return
+function enqueueUploadFiles(list: FileList | File[]) {
+  if (!canWrite.value) return
+  const incoming = Array.from(list).filter(Boolean)
+  if (incoming.length === 0) return
+  // commit 会把暂存目录原子落位并删除；发布校验通常很快，这期间不往旧 token 追加文件。
+  if (phase.value === 'committing') {
+    ElMessage.warning('正在校验并发布，请稍后再拖入文件')
+    return
+  }
+
+  pendingUploadFiles.value.push(...incoming)
+  if (uploadWorkerRunning) {
+    uploadTotal.value += incoming.length
+    return
+  }
+
+  uploadIndex.value = 0
+  uploadTotal.value = pendingUploadFiles.value.length
+  progress.value = 0
+  void processUploadQueue()
+}
+
+async function processUploadQueue() {
+  if (uploadWorkerRunning) return
+  uploadWorkerRunning = true
   busy.value = true
   phase.value = 'uploading'
-  uploadTotal.value = incoming.length
-  progress.value = 0
   let createdToken = false
+  let processedInWorker = 0
+
   try {
-    for (let i = 0; i < incoming.length; i++) {
-      const file = incoming[i]!
-      uploadIndex.value = i + 1
+    while (pendingUploadFiles.value.length > 0) {
+      const file = pendingUploadFiles.value.shift()!
+      const completedBeforeFile = uploadIndex.value
       uploadName.value = file.name
       uploadLoadedBytes.value = 0
       uploadTotalBytes.value = file.size
+
       const form = new FormData()
       form.append('files', file, file.name)
       const data = await apiPost(
@@ -193,36 +224,47 @@ async function uploadFiles(list: FileList | File[]) {
           headers: { 'Content-Type': 'multipart/form-data' },
           // 单文件可达 160MB+：按字节实时上报，进度条不能等整个文件传完才动
           onUploadProgress: (event) => {
-            if (event.total) {
+            if (event.total && uploadTotal.value > 0) {
               uploadLoadedBytes.value = event.loaded
-              progress.value = Math.round(((i + event.loaded / event.total) / incoming.length) * 100)
+              progress.value = Math.round(
+                ((completedBeforeFile + event.loaded / event.total) / uploadTotal.value) * 100,
+              )
             }
           },
         },
       )
+
       const stagedData = data as StageResult | null
       if (!stagedData?.token) throw new Error('服务端未返回暂存令牌')
       if (!stagedToken.value) {
         stagedToken.value = stagedData.token
         createdToken = true
       }
-      progress.value = Math.round(((i + 1) / incoming.length) * 100)
+
+      uploadIndex.value += 1
+      processedInWorker += 1
+      progress.value = uploadTotal.value > 0
+        ? Math.round((uploadIndex.value / uploadTotal.value) * 100)
+        : 100
     }
 
-    const ok = await commitStaged()
-    if (ok) {
-      ElMessage.success(`发布成功：${incoming.length} 个文件已落位`)
-      resetStaged()
-      await refresh()
+    if (stagedToken.value) {
+      const ok = await commitStaged()
+      if (ok) {
+        ElMessage.success(`发布成功：${processedInWorker} 个文件已落位`)
+        resetStaged()
+        await refresh()
+      }
     }
   } catch (err) {
-    // stage 阶段失败：令牌是本次新建且还没有内容时直接丢弃
+    // stage 阶段失败：令牌是本次新建且还没有内容时直接丢弃；已暂存内容保留，可补传后重试发布。
     if (createdToken && progress.value === 0) {
       await discardStaged(true)
     }
     lastError.value = err instanceof Error ? err.message : '上传失败'
     if (!hasStaged.value) ElMessage.error(lastError.value)
   } finally {
+    uploadWorkerRunning = false
     busy.value = false
     phase.value = 'idle'
     progress.value = 0
@@ -247,19 +289,19 @@ async function retryCommit() {
 }
 
 function pickFiles() {
-  if (!canWrite.value || busy.value) return
+  if (!canWrite.value || phase.value === 'committing') return
   fileInputRef.value?.click()
 }
 
 function onPickFiles(event: Event) {
   const input = event.target as HTMLInputElement
-  if (input.files) uploadFiles(input.files)
+  if (input.files) enqueueUploadFiles(input.files)
   input.value = ''
 }
 
 function onDrop(event: DragEvent) {
   dragDepth.value = 0
-  if (event.dataTransfer?.files?.length) uploadFiles(event.dataTransfer.files)
+  if (event.dataTransfer?.files?.length) enqueueUploadFiles(event.dataTransfer.files)
 }
 
 async function downloadSelected() {
@@ -426,7 +468,7 @@ onMounted(refresh)
       </el-table>
     </div>
 
-    <div v-if="hasStaged || busy" class="fm-upload-progress" :class="{ 'is-error': !busy && !!lastError }">
+    <div v-if="hasStaged || busy || lastError" class="fm-upload-progress" :class="{ 'is-error': !busy && !!lastError }">
       <div class="fm-upload-progress-head">
         <span :title="stripLabel">{{ stripLabel }}</span>
         <span v-if="!busy && hasStaged" class="fm-strip-actions">
@@ -452,7 +494,7 @@ onMounted(refresh)
           {{ allSelected ? '全不选' : '全选' }}
         </button>
         <template v-if="canWrite">
-          <button class="fm-text-btn" :disabled="busy" @click="pickFiles">
+          <button class="fm-text-btn" :disabled="phase === 'committing'" @click="pickFiles">
             <el-icon><Upload /></el-icon>上传文件
           </button>
           <button class="fm-text-btn" :disabled="selected.length === 0 || busy" @click="removeSelected">

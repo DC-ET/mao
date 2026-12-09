@@ -108,4 +108,37 @@ describe('uploadWorkspace 取消', () => {
     await expect(pending).rejects.toThrow('上传失败，请重试')
     expect(messageError).toHaveBeenCalledWith('上传失败，请重试')
   })
+
+  it('跨上传的 3045 确认框全局串行，第二个响应等待第一个关闭', async () => {
+    const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+    const rejectFirstRef: { current: ((reason?: unknown) => void) | null } = { current: null }
+    messageBoxConfirm
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirstRef.current = reject }))
+      .mockRejectedValueOnce('cancel')
+
+    const firstUpload = uploadWorkspace(1, '.', oneFile())
+    const secondUpload = uploadWorkspace(2, '.', oneFile(), undefined, '/ws/other')
+    firstUpload.catch(() => {})
+    secondUpload.catch(() => {})
+
+    expect(FakeXHR.instances).toHaveLength(2)
+    const [firstXhr, secondXhr] = FakeXHR.instances
+
+    firstXhr!.responseText = JSON.stringify({ code: 3045, message: '目标已存在' })
+    firstXhr!.onload?.()
+    await wait()
+    expect(messageBoxConfirm).toHaveBeenCalledTimes(1)
+
+    secondXhr!.responseText = JSON.stringify({ code: 3045, message: '目标已存在' })
+    secondXhr!.onload?.()
+    await wait()
+    expect(messageBoxConfirm).toHaveBeenCalledTimes(1)
+
+    rejectFirstRef.current?.('cancel')
+    await expect(firstUpload).rejects.toMatchObject({ code: 3045 })
+    await expect(secondUpload).rejects.toMatchObject({ code: 3045 })
+    expect(messageBoxConfirm).toHaveBeenCalledTimes(2)
+    expect(messageError).not.toHaveBeenCalled()
+    expect(FakeXHR.instances.filter((xhr) => xhr.sent)).toHaveLength(2)
+  })
 })

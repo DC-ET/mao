@@ -32,6 +32,11 @@ export function isUploadCancelled(error: unknown): boolean {
   return error instanceof UploadCancelledError
 }
 
+/** 用户在 3044/3045 确认框选择不强制 / 不覆盖；队列据此记 skipped，而不是失败。 */
+export function isUploadPromptSkipped(error: unknown): boolean {
+  return error instanceof Error && (error as { uploadSkipped?: boolean }).uploadSkipped === true
+}
+
 interface Flags {
   force?: boolean
   overwrite?: boolean
@@ -82,21 +87,46 @@ async function confirmOverwrite(): Promise<boolean> {
   }
 }
 
-async function withPrompts<T>(op: string, run: (flags: Flags) => Promise<T>, flags: Flags = {}): Promise<T> {
+/**
+ * Element Plus MessageBox 每次 confirm 都新建实例且没有内部队列；跨工作区并行上传时，
+ * 两个异步冲突响应可能同时弹窗。这里把冲突确认框全局串行，后到的响应等前一个框关闭。
+ * 等待期间 signal 已 abort 则不再弹框；框已打开时不强行 close，沿用重传前 signal 检查。
+ */
+let promptChain: Promise<void> = Promise.resolve()
+function serializePrompt<T>(signal: AbortSignal | undefined, prompt: () => Promise<T>): Promise<T> {
+  const run = promptChain.then(async () => {
+    if (signal?.aborted) throw new UploadCancelledError()
+    return await prompt()
+  })
+  promptChain = run.then(() => undefined, () => undefined)
+  return run
+}
+
+function markPromptSkipped(error: Error & { uploadSkipped?: boolean }) {
+  error.uploadSkipped = true
+  return error
+}
+
+async function withPrompts<T>(
+  op: string,
+  run: (flags: Flags) => Promise<T>,
+  flags: Flags = {},
+  signal?: AbortSignal,
+): Promise<T> {
   try {
     return await run(flags)
   } catch (e) {
     if (isUploadCancelled(e)) throw e
     const err = asError(e)
     if (err.code === 3044 && !flags.force) {
-      const forced = await confirmForce(err.message)
-      if (!forced) throw err
-      return withPrompts(op, run, { ...flags, force: true })
+      const forced = await serializePrompt(signal, () => confirmForce(err.message))
+      if (!forced) throw markPromptSkipped(err)
+      return withPrompts(op, run, { ...flags, force: true }, signal)
     }
     if (err.code === 3045 && OVERWRITE_OPS.has(op) && !flags.overwrite) {
-      const overwrite = await confirmOverwrite()
-      if (!overwrite) throw err
-      return withPrompts(op, run, { ...flags, overwrite: true })
+      const overwrite = await serializePrompt(signal, () => confirmOverwrite())
+      if (!overwrite) throw markPromptSkipped(err)
+      return withPrompts(op, run, { ...flags, overwrite: true }, signal)
     }
     if (err.code === 3045 || (err.code !== 3044 && !err.toastShown)) {
       ElMessage.error(err.message || '操作失败')
@@ -175,7 +205,7 @@ export function uploadWorkspace(
     // 覆盖 / 强制写入确认之后会整包重传；确认期间已取消则不再发下一次
     if (signal?.aborted) return Promise.reject(new UploadCancelledError())
     return sendUpload(sessionId, dir, items, label, flags, onProgress, workspacePath, signal)
-  })
+  }, {}, signal)
 }
 
 function sendUpload(

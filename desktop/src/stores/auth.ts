@@ -62,6 +62,14 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 清掉本地会话状态（token、WS、会话与草稿）。不调用后端，供登出与 401 强制下线共用。 */
   async function clearLocalSession() {
+    try {
+      // 动态引入：workspace-upload-queue → workspace-file-write → api → auth 形成模块环，
+      // 与 useTerminal / useCenterTabs 等清理点同样在函数内加载。
+      const { resetAllWorkspaceUploadQueues } = await import('../composables/workspace-upload-queue')
+      resetAllWorkspaceUploadQueues()
+    } catch {
+      // 队列清理失败不能阻断登出 / 401 强制下线。
+    }
     // 先把内存草稿冲进本机库，再清内存。登出不删库，同一浏览器再登录还能恢复。
     await useDraftStore().flushAll()
     token.value = null

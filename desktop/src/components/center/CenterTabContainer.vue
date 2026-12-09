@@ -44,6 +44,7 @@
         :key="`file-manager-${props.sessionId}-${activeTab.workspaceRoot ?? 'session'}`"
         :session-id="activeTab.workspaceRoot ? '' : props.sessionId"
         :workspace-root="activeTab.workspaceRoot"
+        :queue-workspace-root="workspace"
         :provider="activeProvider"
         @open-file="onOpenFile"
         @add-file-to-chat="onAddFileToChat"

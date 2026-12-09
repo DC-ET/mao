@@ -29,12 +29,17 @@
         ><el-icon :size="16"><Refresh /></el-icon></button>
         <input ref="fileInput" class="hidden-input" type="file" multiple @change="onPickFiles" />
       </div>
-      <div v-if="uploadProgress" class="upload-progress">
+      <div v-if="activeUploadBatch || uploadQueuedCount" class="upload-progress">
         <div class="upload-progress-head">
-          <span>{{ uploadProgress.error || uploadProgress.label }}</span>
-          <button v-if="!uploadProgress.error" type="button" class="upload-cancel" @click="cancelUpload">取消</button>
+          <span>{{ uploadQueueLabel }}</span>
+          <button
+            v-if="activeUploadBatch"
+            type="button"
+            class="upload-cancel"
+            @click="cancelUploadBatch(activeUploadBatch.id)"
+          >取消</button>
         </div>
-        <el-progress :percentage="uploadProgress.percent" :status="uploadProgress.error ? 'exception' : undefined" />
+        <el-progress v-if="activeUploadBatch" :percentage="activeUploadBatch.percent" />
       </div>
       <div class="file-tree-content" v-loading="loading || searching">
         <template v-if="isSearchMode">
@@ -187,12 +192,17 @@ import {
   filesFromInput,
   mkdirWorkspace,
   moveWorkspacePath,
-  isUploadCancelled,
   renameWorkspacePath,
-  uploadWorkspace,
   writeWorkspaceFile,
-  type UploadProgress,
+  type UploadItem,
 } from '../../composables/workspace-file-write'
+import {
+  enqueueWorkspaceUpload,
+  useWorkspaceUploadQueue,
+  validateWorkspaceUploadItems,
+  workspaceUploadScope,
+  type WorkspaceUploadEvent,
+} from '../../composables/workspace-upload-queue'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
 
 const props = defineProps<{
@@ -225,10 +235,6 @@ const renamePath = ref('')
 const createPath = ref<string | null>(null)
 const createKind = ref<'file' | 'dir'>('file')
 const uploadDir = ref('.')
-const uploadProgress = ref<UploadProgress | null>(null)
-let uploadController: AbortController | null = null
-let uploadCancelRequested = false
-let uploadClearTimer = 0
 const fileInput = ref<HTMLInputElement>()
 const rootCreateInput = ref<HTMLInputElement>()
 let draftBusy = false
@@ -237,6 +243,52 @@ const canOpenInFinder = computed(() => typeof window !== 'undefined' && !!window
 
 const providerRef = toRef(props, 'provider')
 const { treeData, loading, expandDir, refresh, restoreExpandedPath, findNodeByPath } = useFileBrowser(providerRef)
+
+const uploadScope = computed(() => workspaceUploadScope({
+  sessionId: numericSessionId.value,
+  physicalRoot: props.workspace || undefined,
+}))
+
+let uploadTreeRefreshInFlight = false
+let uploadTreeRefreshPending = false
+async function runUploadTreeRefresh() {
+  if (uploadTreeRefreshInFlight) {
+    uploadTreeRefreshPending = true
+    return
+  }
+  uploadTreeRefreshInFlight = true
+  try {
+    await refresh()
+  } catch {
+    // 列表错误已由 useFileBrowser 落到树占位状态，不影响上传队列。
+  } finally {
+    uploadTreeRefreshInFlight = false
+    if (uploadTreeRefreshPending) {
+      uploadTreeRefreshPending = false
+      void runUploadTreeRefresh()
+    }
+  }
+}
+
+function handleUploadQueueEvent(event: WorkspaceUploadEvent) {
+  if (event.type === 'success' || event.type === 'cancelled-settled') {
+    void runUploadTreeRefresh()
+  }
+}
+
+const {
+  activeBatch: activeUploadBatch,
+  queuedCount: uploadQueuedCount,
+  cancelBatch: cancelUploadBatch,
+} = useWorkspaceUploadQueue(uploadScope, { onEvent: handleUploadQueueEvent })
+
+const uploadQueueLabel = computed(() => {
+  if (activeUploadBatch.value) {
+    const queuedSuffix = uploadQueuedCount.value > 0 ? ` · 还有 ${uploadQueuedCount.value} 项` : ''
+    return `${activeUploadBatch.value.label}${queuedSuffix}`
+  }
+  return uploadQueuedCount.value > 0 ? `还有 ${uploadQueuedCount.value} 项排队` : ''
+})
 
 const isReady = computed(() => {
   if (props.executionMode === 'CLOUD') {
@@ -503,48 +555,19 @@ async function onPickFiles(event: Event) {
   await doUpload(uploadDir.value || '.', items)
 }
 
-function cancelUpload() {
-  uploadCancelRequested = true
-  uploadController?.abort()
-}
-
-async function doUpload(dir: string, items: { file: File; relativePath: string }[]) {
+async function doUpload(dir: string, items: UploadItem[]) {
   if (items.length === 0 || numericSessionId.value <= 0) return
-  const previous = uploadController
-  const controller = new AbortController()
-  uploadController = controller
-  uploadCancelRequested = false
-  previous?.abort()
-  window.clearTimeout(uploadClearTimer)
-  uploadProgress.value = { label: items.length === 1 ? items[0].relativePath : `${items.length} 个文件`, percent: 0, error: '' }
-  let cancelled = false
-  try {
-    await uploadWorkspace(numericSessionId.value, dir, items, (progress) => {
-      if (uploadController !== controller) return
-      uploadProgress.value = progress
-    }, undefined, controller.signal)
-    if (uploadController !== controller) return
-    await refresh()
-  } catch (e) {
-    if (uploadController !== controller) return
-    if (isUploadCancelled(e) || controller.signal.aborted) cancelled = true
-    // 失败文案留在进度条上
-  } finally {
-    if (uploadController === controller) {
-      if (cancelled) {
-        uploadProgress.value = null
-        uploadController = null
-      } else {
-        uploadClearTimer = window.setTimeout(() => {
-          if (uploadController === controller) {
-            uploadProgress.value = null
-            uploadController = null
-          }
-        }, 1600)
-      }
-    }
+  const validationError = await validateWorkspaceUploadItems(items)
+  if (validationError) {
+    ElMessage.warning(validationError)
+    return
   }
-  if (cancelled && uploadCancelRequested) ElMessage.info('已取消上传')
+  enqueueWorkspaceUpload({
+    sessionId: numericSessionId.value,
+    dir,
+    items,
+    physicalRoot: props.workspace || undefined,
+  })
 }
 
 async function handleInternalDrop(payload: { target: FileNode; paths: string[] }) {
@@ -789,8 +812,6 @@ function handleRefresh() {
 
 onUnmounted(() => {
   resetSearchState()
-  window.clearTimeout(uploadClearTimer)
-  uploadController?.abort()
 })
 </script>
 
