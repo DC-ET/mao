@@ -73,8 +73,8 @@ describe('style.css 源码守卫（等值改写与预设块的精确计数）', 
     return count
   }
 
-  it('alpha 家族 12 处全部引用 --aw-accent-rgb 三元组', () => {
-    expect(countOccurrences(css, 'rgba(var(--aw-accent-rgb)')).toBe(12)
+  it('alpha 家族 14 处全部引用 --aw-accent-rgb 三元组', () => {
+    expect(countOccurrences(css, 'rgba(var(--aw-accent-rgb)')).toBe(14)
   })
 
   it('亮/暗蓝家族字面量 rgba 残留：暗色 0 处、亮色仅 EP light-5/7/8/9 共 4 处', () => {
