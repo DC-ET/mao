@@ -97,6 +97,18 @@
 
 ## 快速开始
 
+### Docker Compose 一键自托管
+
+前置：Docker 20.10+（含 Compose v2 插件）。一条命令拉起完整实例（MySQL 8、后端、工作台、管理后台、Nginx 入口）：
+
+```bash
+git clone https://github.com/DC-ET/mao.git
+cd mao
+docker compose up -d --build
+```
+
+打开工作台 `http://<host>/` 与管理后台 `http://<host>/admin/`（初始账号 `admin` / `admin123`，登录后立即改密码并配置模型 API Key）。安全密钥首次启动自动生成并持久化在卷中；数据全部落在 named 卷，升级只需 `git pull && docker compose up -d --build`。端口 / MySQL 密码 / 外层反代 / 容器隔离等定制见 [Docker 部署说明](skills/mao-cli/reference/deploy.md#docker-compose-一键部署)。
+
 ### 本地开发
 
 环境要求：Node.js 22+、MySQL 8.x，以及编译 `node-pty` 所需的 C/C++ 工具链。详细步骤见 [安装指南](skills/mao-cli/reference/install.md)。

@@ -2,3 +2,8 @@
 # 含 DELIMITER 存储过程的迁移经 mysql 客户端执行会语法错（见 install.md）
 *.sql text eol=lf
 *.sh text eol=lf
+# Docker 部署件：compose 配置 / nginx conf / Dockerfile 保持 LF，避免镜像内解析异常
+*.yml text eol=lf
+*.conf text eol=lf
+Dockerfile* text eol=lf
+docker/** text eol=lf

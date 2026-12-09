@@ -97,6 +97,18 @@ Production uses a single domain split by path: workbench `/`, admin `/admin/`, A
 
 ## Quick start
 
+### One-command self-hosting (Docker Compose)
+
+Requirements: Docker 20.10+ with the Compose v2 plugin. One command brings up the full stack (MySQL 8, backend, workbench, admin console, Nginx entry):
+
+```bash
+git clone https://github.com/DC-ET/mao.git
+cd mao
+docker compose up -d --build
+```
+
+Open the workbench at `http://<host>/` and the admin console at `http://<host>/admin/` (initial account `admin` / `admin123` — change the password and add a model API key right away). Security secrets are auto-generated on first start and persisted in a volume; all data lives in named volumes, so upgrades are just `git pull && docker compose up -d --build`. Customization (port, MySQL password, outer reverse proxy, container isolation) is covered in the [Docker deployment notes](skills/mao-cli/reference/deploy.md#docker-compose-一键部署).
+
 ### Local development
 
 Requirements: Node.js 22+, MySQL 8.x, and a C/C++ toolchain to compile `node-pty`. Detailed steps in the [install guide](skills/mao-cli/reference/install.md).

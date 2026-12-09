@@ -53,6 +53,25 @@
 mkdir -p /opt/mao-data/{workspace,skills,userskills,uploads,send-files,users,runtime}
 ```
 
+## Docker Compose 一键部署（单机快速部署）
+
+不想手工装 Node/Nginx/MySQL 时，用仓库自带的 Compose 栈一条命令拉起完整实例（MySQL 8 + 后端 + 工作台 + 管理后台 + 入口 Nginx）。前置：Docker 20.10+（含 Compose v2 插件）。
+
+```bash
+git clone https://github.com/DC-ET/mao.git
+cd mao
+docker compose up -d --build
+```
+
+- 打开工作台 `http://<host>/`、管理后台 `http://<host>/admin/`（初始 `admin` / `admin123`，登录后立即改密码并配置模型 Key）。路由与生产 Nginx 约定一致：`/`、`/admin/`、`/api/`（含流式 WS）、`/uploads/`。
+- **安全密钥自动自举**：`JWT_SECRET` / `SETTINGS_SECRET` / `APP_GIT_CREDENTIAL_SECRET` 等由后端首次启动自动生成并持久化在 `mao-secrets` 卷，重建容器沿用；要显式指定，在仓库根 `.env`（compose 自动读取，勿提交）里设置同名变量。
+- **MySQL 不发布宿主机端口**，仅在 compose 网络内可达；密码经 `MAO_MYSQL_PASSWORD` 覆盖（默认值仅供内网通信）。
+- **HTTP 端口**经 `MAO_HTTP_PORT` 覆盖（默认 80）。外层另有反代时，把其出口 IP 追加到 `TRUSTED_PROXY_ADDRESSES`（逗号分隔；内置 Nginx 固定 IP `172.28.0.10` 已默认包含）。
+- **数据全部在 named 卷**：`mysql-data`、`mao-workspace`、`mao-skills`、`mao-userskills`、`mao-skill-views`、`mao-uploads`、`mao-send-files`、`mao-runtime`、`mao-users`、`mao-share`、`mao-secrets`（备份即备份这些卷）。`skills/`（内置技能）以只读 bind mount 跟随仓库检出。
+- **升级**：`git pull && docker compose up -d --build`——前端 dist 由一次性构建容器重新同步进卷，MySQL 数据不受影响。
+- **运行时模式**：CLOUD 默认 host 模式（Agent 在后端容器内执行）；要启用每用户容器隔离，先构建 `mao-runtime` 镜像（见下文容器隔离章节），再按该章节挂载 Docker socket 并配置 `MAO_CONTAINER_*`。
+- 服务组成：`mysql`（不发布端口）+ `backend`（后端与 Agent Harness）+ `desktop-dist` / `admin-dist`（一次性构建容器，dist 拷进卷后退出）+ `nginx`（单域名入口与静态资源）。镜像构建见 `docker/`（`backend.Dockerfile` / `desktop.Dockerfile` / `admin.Dockerfile` / `nginx.conf` / `entrypoint.sh`）；与 `Dockerfile.runtime`（容器隔离运行时镜像）相互独立。
+
 ## 一、服务器环境
 
 ```bash

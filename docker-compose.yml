@@ -1,0 +1,154 @@
+# Mao 一键自托管（Docker Compose）
+#
+# 用法：
+#   docker compose up -d --build
+#   打开 http://localhost/（或你的服务器地址），管理后台 http://<host>/admin/，
+#   初始账号 admin / admin123，登录后请立即改密码并配置模型 API Key。
+#
+# 说明：
+# - JWT_SECRET / SETTINGS_SECRET / APP_GIT_CREDENTIAL_SECRET 等安全密钥由后端
+#   首次启动自动生成并持久化在 `mao-secrets` 卷（见 docker/entrypoint.sh），
+#   重建容器不丢。要显式指定，就在同目录 .env 里设置对应变量。
+# - MySQL 未对宿主机发布端口，仅在 compose 网络内可达；密码可用 .env 里的
+#   MAO_MYSQL_PASSWORD 覆盖（默认值仅供内网通信）。
+# - HTTP 端口默认 80，可用 .env 里的 MAO_HTTP_PORT 覆盖。
+# - 外层还有一层反代时，把它的 IP 追加到 .env 的 TRUSTED_PROXY_ADDRESSES
+#   （逗号分隔；nginx 的固定 IP 172.28.0.10 已默认包含）。
+# - CLOUD 运行时默认 host 模式（Agent 在后端容器内执行）。要启用每用户
+#   Docker 容器隔离，参考 skills/mao-cli/reference/deploy.md 的容器隔离章节。
+
+name: mao
+
+services:
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MAO_MYSQL_PASSWORD:-mao-local-9f21c2}
+      MYSQL_DATABASE: mao
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks: [mao-net]
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: mao/backend:local
+    environment:
+      MAO_TS_PORT: "9080"
+      MAO_ROOT_DIR: /opt/mao
+      MAO_LOG_DIR: /opt/mao-data/logs
+      FLYWAY_ENABLED: "true"
+      MYSQL_URL: 'jdbc:mysql://mysql:3306/mao?useSSL=false&serverTimezone=Asia/Shanghai&allowMultiQueries=true&zeroDateTimeBehavior=convertToNull&useUnicode=true&characterEncoding=utf-8'
+      MYSQL_USERNAME: root
+      MYSQL_PASSWORD: ${MAO_MYSQL_PASSWORD:-mao-local-9f21c2}
+      # nginx 固定 IP；外层另有反代时在 .env 追加其 IP
+      TRUSTED_PROXY_ADDRESSES: ${TRUSTED_PROXY_ADDRESSES:-172.28.0.10}
+      WORKSPACE_ROOT: /opt/mao-data/workspace
+      SKILLS_DIR: /opt/mao-data/skills
+      USER_SKILLS_DIR: /opt/mao-data/userskills
+      SKILL_VIEWS_DIR: /opt/mao-data/skill-views
+      FILE_UPLOAD_DIR: /opt/mao-data/uploads
+      FILE_SEND_DIR: /opt/mao-data/send-files
+      MAO_RUNTIME_DIR: /opt/mao-data/runtime
+      MAO_USER_HOME_DIR: /opt/mao-data/users
+      MAO_SHARE_DIR: /opt/mao-data/share
+      MAO_SECRETS_DIR: /opt/mao-data/secrets
+    volumes:
+      # 内置技能根：仓库 skills/（builtin.json + bundled/）随检出只读挂载
+      - ./skills:/opt/mao/skills:ro
+      - mao-workspace:/opt/mao-data/workspace
+      - mao-skills:/opt/mao-data/skills
+      - mao-userskills:/opt/mao-data/userskills
+      - mao-skill-views:/opt/mao-data/skill-views
+      - mao-uploads:/opt/mao-data/uploads
+      - mao-send-files:/opt/mao-data/send-files
+      - mao-runtime:/opt/mao-data/runtime
+      - mao-users:/opt/mao-data/users
+      - mao-share:/opt/mao-data/share
+      - mao-secrets:/opt/mao-data/secrets
+      - mao-logs:/opt/mao-data/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9080/api/v1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 60
+      start_period: 90s
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [mao-net]
+    restart: unless-stopped
+
+  # 一次性构建容器：产物拷进卷后退出（nginx 挂同一卷）
+  desktop-dist:
+    build:
+      context: .
+      dockerfile: docker/desktop.Dockerfile
+    image: mao/desktop-dist:local
+    volumes:
+      - desktop-dist:/dist
+    networks: [mao-net]
+
+  admin-dist:
+    build:
+      context: .
+      dockerfile: docker/admin.Dockerfile
+    image: mao/admin-dist:local
+    volumes:
+      - admin-dist:/dist
+    networks: [mao-net]
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${MAO_HTTP_PORT:-80}:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - desktop-dist:/usr/share/nginx/desktop:ro
+      - admin-dist:/usr/share/nginx/admin:ro
+      - mao-uploads:/usr/share/nginx/uploads:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      desktop-dist:
+        condition: service_completed_successfully
+      admin-dist:
+        condition: service_completed_successfully
+    networks:
+      mao-net:
+        ipv4_address: 172.28.0.10
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  desktop-dist:
+  admin-dist:
+  mao-workspace:
+  mao-skills:
+  mao-userskills:
+  mao-skill-views:
+  mao-uploads:
+  mao-send-files:
+  mao-runtime:
+  mao-users:
+  mao-share:
+  mao-secrets:
+  mao-logs:
+
+networks:
+  mao-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
