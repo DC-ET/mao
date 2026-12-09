@@ -180,7 +180,13 @@ async function uploadFiles(list: FileList | File[]) {
       const data = await apiPost(
         `/admin/releases/stage${stagedToken.value ? `?token=${encodeURIComponent(stagedToken.value)}` : ''}`,
         form,
-        { timeout: 0, skipErrorToast: true },
+        {
+          timeout: 0,
+          skipErrorToast: true,
+          // 实例默认头是 application/json，axios 会把 FormData 序列化成 JSON（实测 files 变 {}）；
+          // 显式 multipart 让 axios 自动补 boundary，后端才能收到真正的 multipart。
+          headers: { 'Content-Type': 'multipart/form-data' },
+        },
       )
       const stagedData = data as StageResult | null
       if (!stagedData?.token) throw new Error('服务端未返回暂存令牌')

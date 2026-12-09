@@ -43,7 +43,12 @@ export function registerReleaseRoutes(app: FastifyInstance, deps: ReleaseRouteDe
       }
     } catch (err) {
       if (err instanceof BusinessException) throw err;
-      throw new BusinessException(ErrorCode.RELEASE_PUBLISH_FAILED, '上传失败：文件过大、数量超限或网络中断');
+      // 真实原因必须可见：axios 误用 json 头传 FormData、请求中断等都在 message 里
+      console.error(`[release] stage failed:`, err);
+      throw new BusinessException(
+        ErrorCode.RELEASE_PUBLISH_FAILED,
+        `上传失败：${err instanceof Error ? err.message : '未知错误'}`,
+      );
     }
     if (token == null) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有收到任何文件');
     sendOk(reply, { token, files: deps.release.listStaged(token) });

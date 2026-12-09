@@ -210,6 +210,28 @@ describe('release admin routes', () => {
     await fastify.close();
   });
 
+  it('stage 收到非业务错误时返回带真实原因的 3064', async () => {
+    const { deps, release } = makeDeps();
+    (release.stageFile as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_token: string, _name: string, body: Readable) => {
+        for await (const _chunk of body) { /* drain */ }
+        throw new Error('the request is not multipart');
+      },
+    );
+    const fastify = await app(deps);
+    const boundary = '----maotest';
+    const body = `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="a.yml"\r\n\r\nx\r\n--${boundary}--\r\n`;
+    const response = json(await fastify.inject({
+      method: 'POST',
+      url: '/v1/admin/releases/stage',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: body,
+    }));
+    expect(response.code).toBe(3064);
+    expect((response as unknown as { message: string }).message).toContain('the request is not multipart');
+    await fastify.close();
+  });
+
   it('commit 缺 token 时返回参数错误', async () => {
     const { deps } = makeDeps();
     const fastify = await app(deps);

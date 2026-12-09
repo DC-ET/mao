@@ -26,6 +26,11 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
+    // 无 body 请求移除默认 application/json：Fastify 对空 JSON body 直接 500
+    // （FST_ERR_CTP_EMPTY_JSON_BODY，曾导致所有无 body 的 DELETE 静默 500）
+    if (config.data === undefined || config.data === null) {
+      config.headers.setContentType?.(false)
+    }
     return config
   },
   (error) => {
