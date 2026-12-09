@@ -2,7 +2,9 @@
 
 > **已重启（2026-12-09）**：撤销 2026-12-05 的废弃决定，按 issue #13 第 1 条放宽 slug 字符集。两项核心决策已拍板：**宽口径**（Unicode 字母/数字 `\p{L}\p{N}` + `-_`，日文假名/韩文/西里尔等一并放行）与**双限长**（码点 ≤64 **且** UTF-8 字节 ≤128）。本文件全文按 2026-12-09 代码现状重写，旧版全链路结论经复核仍成立。注意：2026-12-06 起用户可见文案统一为「工作区」，错误文案随之改写；[2026-12-05-workspace-picker-redesign.md](../2026-12/2026-12-05-workspace-picker-redesign.md) §4.5 中的旧正则示例自本方案落地起被取代。
 
-- 状态：**已定案待实施**（原草案 2026-11-05；2026-12-05 废弃；2026-12-09 决策重启）
+> **已实施（2026-12-09，commit `77b52949`）**：方案已落地并推送 origin/main，全量回归通过。与方案的差异见 §5.1；遗留项：手工联调（§7-8~14）需在部署环境执行。
+
+- 状态：**已实施**（原草案 2026-11-05；2026-12-05 废弃；2026-12-09 决策重启并落地）
 - 日期：2026-12-09（重写）/ 2026-11-05（原稿）
 - 关联：issue #13 第 1 条（工作区名称支持中文）
 - 关联方案：
@@ -172,6 +174,19 @@ normalizeAndValidate(raw: string | null | undefined): string {
 | CHANGELOG | `changelog/unreleased/2026-12-09-workspace-name-unicode.md`（小节：后端、前端（桌面 / Web / 安卓）） |
 | mao-cli | `skills/mao-cli/SKILL.md` / `reference/desktop.md:101` 提及「可填项目名」处无需写规则细则（规则由产品文案承载）；若补写，规则文案与 §4.1 文案表同源 |
 
+### 5.1 落地差异（2026-12-09 实施 vs 方案，均已在提交 `77b52949` 中）
+
+| # | 差异 | 说明 |
+|---|---|---|
+| 1 | **新增 `GitUrlParser.extractSlug` 显式 `decodeURIComponent`** | 方案 D12 原判「`new URL().pathname` 解码后为中文，链路天然打通」是**事实错误**——WHATWG `URL.pathname` 保留 percent-encoding，中文仓库名拿到 `%E4%B8%AD…` 直接被拒。实现时补显式解码（坏序列按格式错误拒绝，解码产物仍过封闭字符集），D12 条目已同步修正；前端 `extractGitRepoSlug` 同步补齐（展示与重名提示口径一致，review P2-①） |
+| 2 | **测试文案锁定方式升级** | 双端超限文案断言从「import 常量比对」升级为「内联字面量 + 常量等值双断言」（review P2-②）：任一侧单独改文案，两侧测试同步失败，真正防单向漂移 |
+| 3 | **新增 decode 分支与 %2F 语义测试** | 方案 §7 未列；review P2-③ 补：坏 percent 序列（截断/非法 hex/超界码点）统一 400、`%2F` 解码成真实路径段（末段提取，与多级路径同语义非绕过面） |
+| 4 | **§7-4 建目录用例补齐** | `createSessionWithChineseCloudProjectKeyCreatesDirectory`：中文 slug + NFD 粘贴输入走 `createSession` 全流程建目录落库 |
+| 5 | **顺手修复（非本方案范围）** | ① 根 `package.json` 四个 test 脚本注入 `MAO_ADMIN_PASS` 默认值（settings-cards/integration 5 用例此前空密码必败）；② 收件箱「Electron 系统通知开关回填」确认为**存量产品缺陷**（视图偏好与 store 双份状态不同步），标记 `test.fixme` 待独立任务修复（tests/desktop.spec.ts 注释留排查结论） |
+| 6 | **§7-3 的 read/preview 中文用例未单列** | review P3-⑤ 确认四个只读端点同走 `resolveUserProjectWorkspace`，directory/list/search 用例已覆盖，无增量价值 |
+
+**回归结果（2026-12-09）**：backend build ✓ + 7686 tests ✓；desktop build（vue-tsc）✓ + 94 tests ✓；agent-cli ✓ 801 tests；admin build ✓；Playwright E2E 195 passed / 1 skipped(fixme，存量缺陷) / 0 failed。git 类 spec 在全量并行下偶发 5s 超时（CPU 竞争假失败），隔离重跑均通过。
+
 ## 6. 风险与回归护栏
 
 | 风险 | 护栏 |
@@ -207,7 +222,7 @@ normalizeAndValidate(raw: string | null | undefined): string {
 6. `desktop/src/utils/cloud-project.test.ts`：`validateProjectSlug` 用例与 §7-1 **共用同一组样例**（接受/拒绝/NFC/文案逐字），锁定与后端镜像一致；placeholder 文案在 `ProjectPicker.vue` 内属模板，构建验证即可。
 7. `npm run build` 通过（勿用 `npx vue-tsc --noEmit` 单文件假通过）。
 
-**手工联调（必须）**
+**手工联调（必须，待部署环境执行——2026-12-09 实施时本机无 docker/容器环境未跑）**
 
 8. 中文工作区名建会话 → 目录创建 → 容器内 `ls`/读写/Shell → 文件树/预览/搜索 → 分组标签显示中文。
 9. 容器内对中文路径文件执行 `wc -m`（计数正确）、`grep -i`（多字节匹配）——locale 回归确认。
