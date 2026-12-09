@@ -771,8 +771,12 @@ export class AgentLoop {
       const anchor = await this.sessionService.loadContextAnchor(context.sessionId);
       context.lastPromptTokens = anchor.lastPromptTokens;
       context.contextAnchorMsgId = anchor.contextAnchorMsgId;
-    } catch {
-      // ignore
+    } catch (e) {
+      // 会话已删（SESSION_NOT_FOUND）属正常态：锚点保持 0，压缩阈值按首轮处理，静默。
+      // 其它错误（DB 瞬断等）静默会让压缩阈值失效且无从排查——记 warn（每轮至多一条，
+      // 锚点加载成功后不再进此分支，不会刷屏）。
+      if (e instanceof BusinessException && e.code === ErrorCode.SESSION_NOT_FOUND.code) return;
+      harnessLog('warn', `[agent-loop] loadContextAnchor failed for session ${context.sessionId}, compaction threshold disabled this round: ${errorText(e)}`);
     }
   }
 

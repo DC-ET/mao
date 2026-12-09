@@ -1,4 +1,6 @@
 import * as Lark from '@larksuiteoapi/node-sdk';
+import { BusinessException } from './common/business-exception.js';
+import { ErrorCode } from './common/error-code.js';
 import { decryptAesGcm } from './crypto/aes-gcm.js';
 import { countCompletedAgentRounds } from './feishu/card-progress-listener.js';
 import type { MysqlFeishuBotRepository } from './feishu/feishu_bot.repository.js';
@@ -121,7 +123,12 @@ export function createFeishuRoundOffsetHelper(deps: FeishuRoundOffsetDeps) {
   return async (sessionId: number): Promise<number> => {
     try {
       return countCompletedAgentRounds(await sessionService.getMessages(sessionId));
-    } catch {
+    } catch (e) {
+      // 会话已删：偏移按 0 处理属正常态，静默；其它错误（DB 瞬断等）不该无声吞掉——
+      // 记 warn 后仍返回 0（进度卡片偏移失败不应阻断主流程，但出问题要能定位）。
+      if (!(e instanceof BusinessException && e.code === ErrorCode.SESSION_NOT_FOUND.code)) {
+        console.warn(`[feishu] round offset query failed for session ${sessionId}: ${errorText(e)}`);
+      }
       return 0;
     }
   };
