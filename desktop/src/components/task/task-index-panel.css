@@ -615,6 +615,19 @@
   height: 50%;
 }
 
+/* 临时工作区头像：实色琥珀底 + 反白沙漏，与折叠区的深底系统入口同为「有底色」的强视觉，
+   告别默认白底的弱观感；琥珀暖色保留「时效」语义，靠沙漏形状与本地目录琥珀文件夹区分 */
+.task-index-panel .avatar-kind.kind-temp.is-main {
+  background: linear-gradient(145deg, #f6a623, #e08708);
+  color: #fff;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .task-index-panel .avatar-kind.kind-temp.is-main {
+  background: linear-gradient(145deg, #f0a92a, #d07d07);
+  color: #fff;
+}
+
 .task-index-panel .avatar-count {
   position: absolute;
   top: -4px;
