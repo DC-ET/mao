@@ -41,6 +41,8 @@ const phase = ref<'idle' | 'uploading' | 'committing'>('idle')
 const uploadIndex = ref(0)
 const uploadTotal = ref(0)
 const uploadName = ref('')
+const uploadLoadedBytes = ref(0)
+const uploadTotalBytes = ref(0)
 const progress = ref(0)
 
 // 拖拽上传：dragenter/dragleave 配对计数，避免子元素反复触发
@@ -63,7 +65,8 @@ const allSelected = computed(() => files.value.length > 0 && selected.value.leng
 const hasStaged = computed(() => stagedToken.value != null)
 const stripLabel = computed(() => {
   if (phase.value === 'uploading') {
-    return `上传中（${uploadIndex.value}/${uploadTotal.value}）：${uploadName.value}`
+    const bytes = `${formatSize(uploadLoadedBytes.value)} / ${formatSize(uploadTotalBytes.value || undefined)}`
+    return `上传中（${uploadIndex.value}/${uploadTotal.value}）：${uploadName.value} · ${bytes}`
   }
   if (phase.value === 'committing') return '校验清单并发布中…'
   return lastError.value || `已暂存，可继续拖入缺失文件后重试发布`
@@ -175,6 +178,8 @@ async function uploadFiles(list: FileList | File[]) {
       const file = incoming[i]!
       uploadIndex.value = i + 1
       uploadName.value = file.name
+      uploadLoadedBytes.value = 0
+      uploadTotalBytes.value = file.size
       const form = new FormData()
       form.append('files', file, file.name)
       const data = await apiPost(
@@ -186,6 +191,13 @@ async function uploadFiles(list: FileList | File[]) {
           // 实例默认头是 application/json，axios 会把 FormData 序列化成 JSON（实测 files 变 {}）；
           // 显式 multipart 让 axios 自动补 boundary，后端才能收到真正的 multipart。
           headers: { 'Content-Type': 'multipart/form-data' },
+          // 单文件可达 160MB+：按字节实时上报，进度条不能等整个文件传完才动
+          onUploadProgress: (event) => {
+            if (event.total) {
+              uploadLoadedBytes.value = event.loaded
+              progress.value = Math.round(((i + event.loaded / event.total) / incoming.length) * 100)
+            }
+          },
         },
       )
       const stagedData = data as StageResult | null
@@ -217,6 +229,8 @@ async function uploadFiles(list: FileList | File[]) {
     uploadIndex.value = 0
     uploadTotal.value = 0
     uploadName.value = ''
+    uploadLoadedBytes.value = 0
+    uploadTotalBytes.value = 0
   }
 }
 
