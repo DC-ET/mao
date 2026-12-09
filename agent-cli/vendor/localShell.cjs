@@ -229,13 +229,18 @@ function preview(full) {
   return { text, truncated }
 }
 
+/** 等待预算上限：与后端 MAX_YIELD_MS 同口径（24h），防巨型值挂死工具轮 / setTimeout 溢出回绕。 */
+const MAX_YIELD_TIME_MS = 24 * 60 * 60 * 1000
+
 function resolveYieldTimeMs(args, defaultMs) {
-  if (args.yield_time_ms != null) return asInt(args.yield_time_ms, defaultMs)
-  if (args.timeout != null) {
+  let value = defaultMs
+  if (args.yield_time_ms != null) value = asInt(args.yield_time_ms, defaultMs)
+  else if (args.timeout != null) {
     const sec = asInt(args.timeout, 0)
-    if (sec > 0) return sec * 1000
+    if (sec > 0) value = sec * 1000
   }
-  return defaultMs
+  // 负值钳到 0：立即返回已有输出，而不是被 deadline 判定成超时
+  return Math.min(Math.max(0, value), MAX_YIELD_TIME_MS)
 }
 
 function resolveExitCode(result) {
