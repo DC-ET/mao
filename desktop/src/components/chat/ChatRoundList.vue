@@ -228,7 +228,7 @@ import { computed, inject, toRef, watch, ref as vueRef } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
-import { relocateNoticesAfterCollectors } from '../../utils/chatMessage'
+import { visibleTimelineMessages } from '../../utils/chatMessage'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
 import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { userAskExcerpt } from '../../utils/selection-quote'
@@ -286,21 +286,22 @@ const emit = defineEmits<{
 const sessionStore = useSessionStore()
 
 /**
- * 时间线可见消息（2026-12-07）：
- * 1. 历史重定位——完成通知消息移到「收集该子代理结果的 wait/check 消息」之后（观察点
- *    锚定），与实时气泡的内联规则（insertBackgroundNoticeAtCall）位置一致；收集消息不在
- *    已加载窗口时保持库内原位。
+ * 时间线可见消息（2026-12-07；2026-12-09 补完成态过滤）：
+ * 0. 完成态的后台子代理通知整条不展示——卡片只剩失败/取消，完成态留着只会变成空气泡
+ *    占位（完成信息在 spawn/wait/check 工具行里已有）。
+ * 1. 历史重定位——通知消息移到「收集该子代理结果的 wait/check 消息」之后（观察点锚定），
+ *    与实时气泡的内联规则（insertBackgroundNoticeAtCall）位置一致；收集消息不在已加载
+ *    窗口时保持库内原位。
  * 2. 实时抑制——执行期间通知由流式气泡内的内联卡片代表（store 登记条目、宿主存活期间
  *    有效），对应独立消息行在这里抑制，避免同一张卡片画两遍；条目被收回（终态 REST
- *    接管气泡）后自动恢复渲染，位置即重定位后的观察点。
+ *    接管气泡）后也不恢复：完成态的通知行已被第 0 条丢掉。
  */
-const timelineMessages = computed<ChatMessage[]>(() => {
-  const relocated = relocateNoticesAfterCollectors(props.messages)
-  if (props.sessionId == null) return relocated
-  const claimed = sessionStore.getLiveNoticeClaimedMessageIds(props.sessionId)
-  if (claimed.size === 0) return relocated
-  return relocated.filter(m => !claimed.has(String(m.id)))
-})
+const timelineMessages = computed<ChatMessage[]>(() =>
+  visibleTimelineMessages(
+    props.messages,
+    props.sessionId == null ? undefined : sessionStore.getLiveNoticeClaimedMessageIds(props.sessionId),
+  ),
+)
 
 const messagesRef = computed(() => timelineMessages.value)
 const sendingRef = toRef(props, 'sending')

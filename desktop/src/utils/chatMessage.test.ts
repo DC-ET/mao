@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -253,6 +253,43 @@ describe('relocateNoticesAfterCollectors', () => {
       otherChild,
     ]
     expect(relocateNoticesAfterCollectors(messages)).toBe(messages)
+  })
+})
+
+describe('visibleTimelineMessages', () => {
+  const noticeMsg = (id: string, status = 'COMPLETED'): ChatMessage => ({
+    id,
+    role: 'assistant',
+    content: '后台子代理（explorer）已完成',
+    createdAt: '2026-12-09 10:00:00',
+    metadata: { backgroundSubagentCompletion: { childSessionId: 42, executionId: 7, status } },
+  })
+  const userMsg = (id: string): ChatMessage => ({ id, role: 'user', content: '验证', createdAt: '2026-12-09 09:59:00' })
+  const textMsg = (id: string): ChatMessage => ({ id, role: 'assistant', content: '主线正文', createdAt: '2026-12-09 10:01:00' })
+
+  it('完成态通知整条丢掉，不留空气泡（2026-12-09 用户反馈）', () => {
+    const messages = [userMsg('u1'), noticeMsg('901'), textMsg('a1')]
+    expect(visibleTimelineMessages(messages).map(m => m.id)).toEqual(['u1', 'a1'])
+  })
+
+  it('失败/取消通知照常展示，并重定位到收集点之后', () => {
+    const wait: ChatMessage = {
+      id: 'wait-round',
+      role: 'assistant',
+      content: '',
+      createdAt: '2026-12-09 10:02:00',
+      toolCalls: [{
+        id: 'wait-1', name: 'wait_subagents', status: 'success', isExpanded: false, argsStreaming: false,
+        result: JSON.stringify({ completed: 1, results: [{ task_id: 7, child_session_id: 42 }], timed_out: false }),
+      }],
+    }
+    const messages = [userMsg('u1'), noticeMsg('901', 'FAILED'), wait]
+    expect(visibleTimelineMessages(messages).map(m => m.id)).toEqual(['u1', 'wait-round', '901'])
+  })
+
+  it('实时内联已代表的通知消息被抑制，完成态本就不会出现', () => {
+    const messages = [userMsg('u1'), noticeMsg('901', 'FAILED'), noticeMsg('902'), textMsg('a1')]
+    expect(visibleTimelineMessages(messages, new Set(['901'])).map(m => m.id)).toEqual(['u1', 'a1'])
   })
 })
 

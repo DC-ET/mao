@@ -10,7 +10,7 @@ import {
   type ToolCall
 } from '../types/chat'
 import { formatDateTime } from './datetime'
-import { findSubagentCollectorCall, getBackgroundCompletion } from './backgroundNotice'
+import { findSubagentCollectorCall, getBackgroundCompletion, isHiddenBackgroundNotice } from './backgroundNotice'
 
 /** 解析工具参数（后端 arguments 为 JSON 字符串） */
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
@@ -353,6 +353,22 @@ export function relocateNoticesAfterCollectors(messages: ChatMessage[]): ChatMes
     }
   }
   return result
+}
+
+/**
+ * 时间线可见消息（2026-12-09）：先丢掉完成态的后台子代理通知——卡片只剩失败/取消，
+ * 完成态留着只会变成一个空气泡占位（完成信息在 spawn/wait/check 工具行里已有）；
+ * 再把通知重定位到收集点之后（见 relocateNoticesAfterCollectors）。
+ * claimedMessageIds 是实时内联已经代表的通知消息 id，用于避免同屏两份。
+ */
+export function visibleTimelineMessages(
+  messages: ChatMessage[],
+  claimedMessageIds?: ReadonlySet<string>,
+): ChatMessage[] {
+  const kept = messages.filter(m => !isHiddenBackgroundNotice(m))
+  const relocated = relocateNoticesAfterCollectors(kept)
+  if (claimedMessageIds == null || claimedMessageIds.size === 0) return relocated
+  return relocated.filter(m => !claimedMessageIds.has(String(m.id)))
 }
 
 const COMPLETED_TOOL_STATUSES = new Set<ToolCall['status']>(['success', 'error'])

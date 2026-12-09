@@ -339,7 +339,7 @@ import { stripInternalMarkers } from '../../utils/internalMarkers'
 import { userVisibleText } from '../../utils/imageUrlAnnotation'
 import MessageEditEditor from './MessageEditEditor.vue'
 import BackgroundNoticeCard from './BackgroundNoticeCard.vue'
-import { findSubagentCollectorCall, getBackgroundCompletion, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
+import { findSubagentCollectorCall, getBackgroundCompletion, isBackgroundNoticeVisible, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
 
 const props = withDefaults(defineProps<{
   message: ChatMessage
@@ -507,7 +507,9 @@ const liveProgressNotes = computed<ProgressNote[]>(() => {
 const liveBackgroundNotices = computed<LiveBackgroundNotice[]>(() => {
   if (role.value !== 'assistant') return []
   if (!props.sessionId) return []
+  // 完成态的通知不内联（2026-12-09）：只剩失败/取消的卡片与原因摘要
   return sessionStore.getLiveBackgroundNotices(props.sessionId, props.message.id)
+    .filter(notice => isBackgroundNoticeVisible(notice.meta))
 })
 
 /**

@@ -1,6 +1,8 @@
 <template>
-  <!-- 后台子代理完成通知卡片：独立消息与流式气泡内联两种形态共用，保证视觉一致 -->
+  <!-- 后台子代理完成通知卡片：独立消息与流式气泡内联两种形态共用，保证视觉一致。
+       只在失败/取消时出现（2026-12-09）：完成态的卡片在主时间线里是噪音，直接不展示 -->
   <button
+    v-if="visible"
     class="bg-subagent-card"
     :class="`bg-${meta.status}`"
     @click="open"
@@ -32,7 +34,7 @@
 import { computed, inject, ref } from 'vue'
 import MarkdownContent from '../common/MarkdownContent.vue'
 import type { BackgroundCompletionMeta } from '../../utils/backgroundNotice'
-import { isBackgroundNoticeFailed, isNoticeLong, noticeExcerpt } from '../../utils/backgroundNotice'
+import { isBackgroundNoticeFailed, isBackgroundNoticeVisible, isNoticeLong, noticeExcerpt } from '../../utils/backgroundNotice'
 
 const props = defineProps<{
   /** 通知 metadata.backgroundSubagentCompletion（后端 persistCompletionNotice 写入） */
@@ -40,6 +42,9 @@ const props = defineProps<{
   /** 通知正文：完成态只作详情来源，失败/取消态折叠展示原因 */
   content: string
 }>()
+
+/** 完成态不画卡片；失败/取消才展示状态与原因摘要 */
+const visible = computed(() => isBackgroundNoticeVisible(props.meta))
 
 const label = computed(() => {
   const status = props.meta.status === 'COMPLETED' ? '已完成' : props.meta.status === 'FAILED' ? '执行失败' : props.meta.status === 'CANCELLED' ? '已取消' : (props.meta.status || '已完成')

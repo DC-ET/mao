@@ -26,6 +26,22 @@ export function isBackgroundNoticeFailed(status?: string): boolean {
   return status === 'FAILED' || status === 'CANCELLED'
 }
 
+/**
+ * 卡片是否展示（2026-12-09 用户反馈）：成功完成的通知卡片在主时间线里只是噪音——
+ * 完成状态在派发/收集它的工具行（spawn_subagent / wait_subagents / check_subagent）
+ * 里已经能看到，卡片却突兀地插在正文之间，而且几乎没人会点它进子会话。
+ * 失败/取消仍保留：卡片带的原因摘要才有诊断价值。
+ */
+export function isBackgroundNoticeVisible(meta: BackgroundCompletionMeta | null | undefined): boolean {
+  return meta != null && isBackgroundNoticeFailed(meta.status)
+}
+
+/** 时间线是否要丢掉这条消息：完成态的后台子代理通知整条不展示（不成空气泡占位） */
+export function isHiddenBackgroundNotice(message: ChatMessage): boolean {
+  const meta = getBackgroundCompletion(message)
+  return meta != null && !isBackgroundNoticeVisible(meta)
+}
+
 export function isNoticeLong(content?: string): boolean {
   return (content ?? '').length > NOTICE_COLLAPSE_CHARS
 }
