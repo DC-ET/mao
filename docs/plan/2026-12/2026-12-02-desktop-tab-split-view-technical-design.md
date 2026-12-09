@@ -1,9 +1,9 @@
 # 桌面中心 Tab 双 Pane 分屏技术方案（MVP）
 
-- 状态：待实施（2026-12-02 定稿；2026-12-09 按当前代码复核，更新拖拽载荷、上下文清单、模块级入口与全部引用）
+- 状态：待实施（2026-12-02 定稿；2026-12-09 按当前代码复核，更新拖拽载荷、上下文清单、模块级入口与全部引用；同日评审修订：流式禁移、主会话 owner 去 paneId 化、上下文覆盖简化、E2E 双流 mock spike 前置）
 - 日期：2026-12-02（复核 2026-12-09）
 - 需求来源：客户端中心 Tab 支持类似 VS Code 的左右 / 上下分屏；仅允许两个不同 Tab 分屏，不支持同一 Tab 复制双开；支持拖动 Tab 标题到新 Pane 或另一个 Pane
-- 规模：中（核心状态机、双 Pane 布局、Tab 拖拽、焦点语义与 WS 订阅生命周期改造；预计 5–8 人日）
+- 规模：中（核心状态机、双 Pane 布局、Tab 拖拽、焦点语义与 WS 订阅生命周期改造；预计 8–10 人日，WS 订阅重构与 E2E 双流 mock 是主要不确定项）
 - 关联代码（均指工作区 `mao/` 下路径，统一按「文件 + 符号」定位，不再标行号）：
   - 状态与 API：`desktop/src/types/file-browser.ts`（`Tab`、`SessionTabState`）、`desktop/src/composables/useCenterTabs.ts`（模块级 `sessionTabsMap`、`NEW_TASK_TABS_KEY`、`notifyTabsChanged`、模块级 `open*For` 入口、`useCenterTabs`）
   - 布局与拖拽：`desktop/src/components/center/CenterTabBar.vue`、`desktop/src/components/center/CenterTabContainer.vue`、`desktop/src/utils/center-tab-drag.ts`（新增）
@@ -25,12 +25,13 @@ MVP 采用“共享 Tab 集合 + 最多两个 Pane”的模型：
 5. 两个 Pane 都属于同一个父会话 / 工作区；不支持同时查看左侧任务列表中的两个不同父会话。
 6. 主会话 Tab 可以作为两个不同 Tab 之一移动，但全局仍只有一个主会话 Tab，不可复制、不可关闭。
 7. 主会话 Tab 全局唯一，分屏下仍只有一个 `ChatPanel` 实例；它继续跟随父会话，不需要按 Pane 复制会话绑定（见 §7.2 的范围修正）。
-8. WebSocket 继续使用模块级单例连接，但订阅改为按 owner 引用计数，避免一个面板卸载时误退订另一个面板共享的会话。
+8. WebSocket 继续使用模块级单例连接，但订阅改为按 owner 引用计数，避免一个面板卸载时误退订另一个面板共享的会话；主会话 owner 固定为 `main:chat`（不含 paneId），跨 Pane 移动 chat 不产生退订 / 重订抖动。
 9. 移动端和安卓 Capacitor 不开放分屏；窄桌面窗口自动收起为单 Pane。
 10. MVP 不持久化 Pane 成员和顺序；刷新后沿用现有单 Pane 恢复逻辑。仅持久化分屏方向与比例偏好。
 11. 拖拽载荷不落 `dataTransfer`：沿用 2026-11-08 排序方案的 F9 结论，跨 Pane 载荷放 `center-tab-drag.ts` 的模块级状态，`setData` 只用于让 `dragover` 判型。
 12. 模块级 Tab 入口（顶栏、画中画放大、搜索结果、会话删除等）必须显式解析目标 Pane，不允许再直接写 `state.activeTabId`。
 13. 全局去重按 `tab.id` 判定（`file:${workspaceRoot}:${filePath}` / `delivery:*` / `git-diff:*` 等），命中去重时 `gitRepoFocus.nonce`、`browserLiveSessionId` 等覆写仍生效，并连带聚焦该 Tab 所属 Pane。
+14. 流式进行中（对应面板 `sending === true`）的 Tab 禁止拖动 / 拆分 / 跨 Pane 移动：跨 Pane 移动必然 remount，会重置实例级流式状态（输入框解锁、停止按钮消失、耗时丢失）。
 
 ## 1. 需求背景与现状
 
@@ -121,6 +122,8 @@ MVP 采用“共享 Tab 集合 + 最多两个 Pane”的模型：
 | D16 | 批量关闭 | 双 Pane 下仅作用于当前 Pane，并在菜单文案中明确“此屏” | 避免误关另一 Pane 的 Tab |
 | D17 | 模块级入口 | `open*For` / `removeSessionTabsFor` / `resetNewTaskTabs` 一律显式传目标 Pane（缺省 = 当前焦点 Pane）；`state.activeTabId` 的写入点必须收敛到状态机内部 | 这些函数在 `useCenterTabs` 之外直接改模块级 Map，Pane 模型下不补规则就会写出没有归属的激活态 |
 | D18 | 去重口径 | 「已存在」只按 `tab.id` 判定，不按 path / title；命中时保留既有次要字段覆写（`gitRepoFocus`、`browserLiveSessionId`、`version`），并聚焦所属 Pane | `file:${workspaceRoot}:${filePath}` 与 `delivery:*` 让同一路径可对应多个 Tab，按 path 去重会误合并 |
+| D19 | 流式禁移 | 面板 `sending === true` 期间禁止拖动 / 拆分 / 跨 Pane 移动该 Tab（chat / side_task / subagent 均适用） | 跨 Pane 移动必然 remount（D8），`useChat` / 边路面板的 `sending / startedAt / switchingSession` 是实例级状态，remount 即丢失；与其造「移动恢复流式状态」机制，不如禁止。非流式状态（滚动位置等）D8 已声明不承诺 |
+| D20 | 主会话订阅 owner | 主会话面板 owner 固定为 `main:chat`，不含 paneId；`side:<sid>` / `subagent:<sid>` 维持带 sid | D4 下主会话 Tab 全局唯一，owner 无需 pane 维度；带 paneId 会在 chat 跨 Pane 移动时产生「退订旧 owner → 订阅新 owner」的引用计数抖动。主会话 + 边路面板共享同 sid 场景靠 owner 集合去重覆盖，不受影响 |
 
 ## 4. 状态模型与 API
 
@@ -237,6 +240,8 @@ setSplitRatio(ratio: number): void
 解析目标 Pane → 全局查找是否已存在 → 存在则跨 Pane 激活 → 不存在则创建并插入目标 Pane → 更新激活态 → notifyTabsChanged
 ```
 
+> 注意：`__new_task__` 占位键 → 真实 sid 的整包迁移（首发消息落库后）是现有代码里另一个会改写 `SessionTabState` 的路径。实施步骤 1 收敛初始化点时必须一并核实：迁移必须是「整个状态对象引用搬迁 / 经工厂重建」，不能逐字段拷贝，否则新增的 `panes / chatPaneId / orientation / ratio` 会在此处丢失。
+
 #### 关闭
 
 - `chat` 不可关闭。
@@ -250,6 +255,7 @@ setSplitRatio(ratio: number): void
 `moveTabToPane` 必须一次原子完成：
 
 1. 校验源、目标 Pane 和 Tab 存在，且源 Pane 确实是 Tab 当前归属。
+2. 校验流式守卫（D19）：被移动 Tab 对应面板 `sending === true` 时拒绝移动并返回失败（调用方保持无副作用，不弹通知）；拖拽链路在 source 校验阶段即拦截，给禁止光标。
 2. 从源 Pane 的 `tabIds` 移除。
 3. 若移动 chat，更新 `chatPaneId`。
 4. 按 `targetTabId + place` 插入目标 Pane；无目标时追加。
@@ -290,6 +296,8 @@ setSplitRatio(ratio: number): void
 | `openBrowserLiveTabFor(sessionId, liveSessionId?)` | 画中画放大入口，按 sid 写表 | 追加 `paneId?`；命中已存在 `browser-live` 时同样覆写 `browserLiveSessionId` |
 | `removeSessionTabsFor(sessionId)` / `resetCenterTabs()` | 整会话清理 | 无需改（清的是整个会话的 Pane 状态） |
 | `resetNewTaskTabs()` | 只清占位键 | 无需改 |
+
+> 占位键 → 真实 sid 的整包迁移（见 §4.4「打开」注）不属于本表入口，但同属「绕过状态机写 `sessionTabsMap`」的路径，实施时与初始化点同批收敛。
 
 `TaskView` 一侧的外部写入点还有两个，必须一起收敛：
 
@@ -367,6 +375,7 @@ paneId: CenterPaneId   // 新增，其余 props 保持不变
 - 所有分支 key 统一为 `${paneId}:${tab.id}:${tab.viewVersion ?? 0}`；`FileManagerPanel / GitManagerPanel / RunTracePanel` 现有的 `sessionId` / `workspaceRoot` 维度保留，不要用 paneId 顶掉。
 - Tab 增加可选 `viewVersion`，跨 Pane 移动时递增；`FileViewer` 现有的 `version` 语义保持不变，用于重复打开时强制刷新。
 - 跨 Pane 移动允许 remount；草稿等需要保留的状态必须进入按 sessionId 存储的状态层，不能依赖组件实例。`ChatInput` 的草稿键已经是会话维度（`s:${sid}` / `side:${sid}` / `new`），无需加 pane 维度。
+- **流式与 remount 的冲突由 D19 消解**：key 含 paneId 意味着跨 Pane 移动必然换实例，而 `useChat` / 边路面板的 `sending / startedAt / switchingSession` 是实例级状态——流式中禁止移动（D19），非流式状态丢失（滚动位置等）按 D8 不承诺。实施时不得以「移动后恢复流式状态」为由给 useChat 加绑定入参（§7.2 范围修正依然成立）。
 
 ### 5.4 单例 Tab 类型风险
 
@@ -405,6 +414,7 @@ interface CenterTabDragState {
 
 约束（与 2026-11-08 排序方案 D2 / F9 一致）：
 
+- `dragstart` 前置校验（D19）：源 Tab 对应面板 `sending === true` 时不写拖拽状态、不进入拖拽（`draggable` 同步置否，呈现禁止光标）；chat / side_task / subagent 面板均适用。
 - `dragstart`：写模块级状态 + `setData(TAB_REORDER_MIME, tabId)` + `effectAllowed = 'move'`；`dataTransfer` 里的值只用于让 `dragover` 的 `types.includes` 判型通过，读不读得到不影响业务。
 - 不写 `text/plain`，避免拖进输入框时被当成文本粘贴。
 - `dragover` 处于 protected mode，只检查 `dataTransfer.types`，从模块级状态读 `sourcePaneId` 决定「同 Pane 排序」还是「跨 Pane 移动」的视觉反馈。
@@ -432,6 +442,7 @@ interface CenterTabDragState {
 交互规则：
 
 1. 只有当前会话至少有两个不同 Tab 时才允许创建分屏。
+2. 被拖动 Tab 的面板未处于流式（D19）；流式中边缘落点不显示。
 2. 边缘触发带宽 28px；避免与 Tab 栏排序区域重叠。
 3. `dragover` 命中边缘后显示对应方向的高亮浮层。
 4. `drop` 调用 `splitPane(tabId, edge)`。
@@ -493,12 +504,12 @@ pane 为空 = pane 不拥有 chat 且 pane.tabIds.length === 0
 | 键 | 现状 | 分屏后归属 |
 |---|---|---|
 | `currentPhase` | `TaskView` ref，`ChatPanel` 直接写 | Pane 私有；`TaskView` 的 `currentPhase` 只代表焦点 Pane |
-| `syncChatState` | 回写 `workspace / agentName / todos / contextWindow / sending / pendingApprovals` | Pane 私有包装：带 `paneId` 上报，`TaskView` 只采纳焦点 Pane 的值 |
+| `syncChatState` | 回写 `workspace / agentName / todos / contextWindow / sending / pendingApprovals` | **直接采纳，不过滤**：chat 全局唯一（D4）→ 全程只有一个 `ChatPanel` 实例 → `syncChatState` 只有一个调用方，不存在「后台 Pane 覆盖检查器」的场景；且 §8.2 已将检查器投影改为先读 Store，不依赖这份回写。无需 paneId 上报 |
 | `chatFocusInput` / `chatPrefillInput` | 单例 ref | 按 Pane 存 handle，全局入口取焦点 Pane |
 | `registerChatInput` / `unregisterChatInput` | 按 tabId 注册（`'chat'` / `'side:123'`，全局唯一） | 注册表增加 `paneId` 归属，供 `withChatInput` 路由 |
 | 其余（`agentId` / `executionMode` / `permissionLevel` / 12 个 `newTask*` / `initialLoading` / `taskIndexError` / `openSideTask` / `openBrowserLive`） | `TaskView` provide | 不动，两个 Pane 共享（D3：同一父会话） |
 
-`MainChatPane.vue` 因此是个**薄壳**：持有 `paneId`，用 `provide` 覆盖上表 4 个键（外加输入注册表的 pane 归属），其余透传。它的职责是「让同一份 `ChatPanel` 知道自己属于哪一屏」，不是重建一套上下文。
+`MainChatPane.vue` 因此是个**薄壳**：持有 `paneId`，用 `provide` 覆盖上表 pane 相关键（`currentPhase` / `chatFocusInput` / `chatPrefillInput`，外加输入注册表的 pane 归属），其余透传。它的职责是「让同一份 `ChatPanel` 知道自己属于哪一屏」，不是重建一套上下文。
 
 检查器不再依赖「最后哪个聊天面板同步过全局状态」：`TaskView` 的 `inspectorTodos / inspectorContextWindow / inspectorPhase` 改为按 `inspectorTarget.sessionId` 优先读 session Store，缺省才回退焦点 Pane 的 `syncChatState` 快照。
 
@@ -542,7 +553,7 @@ pane 为空 = pane 不拥有 chat 且 pane.tabIds.length === 0
 | 草稿键 | 主会话 `s:<sessionId>` / 新建 `new`；边路 `side:<sideSessionId>` | **不变**。会话维度天然隔离 |
 | `chatFocusInput / chatPrefillInput` | 单例 ref | 改为按 Pane 存 handle |
 | `currentPhase` | `TaskView` ref | Pane 私有（紧跟本 Pane 的 chat 状态），`TaskView` 只镜像焦点 Pane |
-| compaction、progress note、streaming、LLM retry、pending question、execution error | `ChatPanel` 实例内 state | **不变**。chat 唯一 → 单实例；边路各有自己的实例 |
+| compaction、progress note、streaming、LLM retry、pending question、execution error | `ChatPanel` 实例内 state | **流式中不变（D19 禁移兜底）；非流式跨 Pane 移动允许丢失**。chat 唯一 → 平时单实例；但跨 Pane 移动会 remount（key 含 paneId），实例级状态（`sending / startedAt / switchingSession`、滚动游标）不承诺恢复——这正是 D19 在流式期间禁止移动的原因。边路面板（各有自己的 `sending`）同理适用 D19 |
 | 自动滚动与历史加载游标 | `useChatScroll` 实例内 state | **不变**，同上 |
 | `QueuePanel` 的 `sessionId` | 已支持 prop | 传绑定 sid 即可，无需 pane |
 
@@ -571,9 +582,9 @@ subscribe(sessionId: string, ownerId: string): Promise<boolean>
 unsubscribe(sessionId: string, ownerId: string): Promise<boolean>
 ```
 
-`ownerId` 示例（**同一 Pane 不会同时有两个主会话 Tab**，所以 `main:main:<sid>` 与 `main:secondary:<sid>` 在 D4 下不可能同 sid；这里的 owner 划分是为「主会话 + 边路面板 / 占位 Tab 迁移 / 将来多会话」准备的）：
+`ownerId` 示例（**主会话 owner 不含 paneId**（D20）：chat 全局唯一，若 owner 带 paneId，跨 Pane 移动 chat 会触发「退订旧 owner → 订阅新 owner」的引用计数抖动；主会话与边路面板共享同 sid 的场景靠 owner 集合去重覆盖）：
 
-- `main:<paneId>:<sessionId>`：主会话面板
+- `main:chat`：主会话面板（固定，跨 Pane 移动不变）
 - `side:<sideSessionId>`：边路任务面板
 - `subagent:<childSessionId>`：子代理面板
 
@@ -594,10 +605,10 @@ unsubscribe(sessionId: string, ownerId: string): Promise<boolean>
 2. 引用计数 `0 → 1` 时才向服务端发送 subscribe。
 3. `1 → 0` 时才发送 unsubscribe。
 4. 重连时遍历 `subscribedSessionIds`，每个 sid 只补订一次；`handleAuthenticated` 现在的实现是「`subscribedSessionIds` + 当前 activeSessionId 重建」，改造后要改为「按 `subscriptionRefCounts` 的 key 重建」，否则重连会丢掉边路面板的订阅。
-5. 发送失败不得提前提交不可恢复的计数：`subscribe` 目前先 `set` 再 `sendReliable`，引入计数后需要 pending 状态；失败时回滚计数或标记待重试，重连时补发。
+5. 发送失败不得提前提交不可恢复的计数：`subscribe` 目前先 `set` 再 `sendReliable`，实现口径统一为 **await `sendReliable`，最终失败时回滚计数**，由重连补订兜底（规则 4）；不另造 pending 状态或第二套重试队列（与规则 8 的 `sendReliable` 复用一致）。
 6. `disconnect` / 登出清理要同时清空 `subscriptionRefCounts`、`sessionOwners`、`subscribedSessionIds`；注意现有清理路径会用 `subscribedSessionIds` 关闭 Electron 端 MCP 连接，清空顺序要保留这一行为。
 7. 主面板与边路面板可能共享同一个 sid（例如边路会话与其轨迹面板、占位 Tab 迁移前后），引用计数必须覆盖这种情况；不能靠「一类面板只会开一个」来简化退订。
-8. `sendReliable` 已具备重试语义，优先复用它而不是新造一条重试队列。
+8. `sendReliable` 已具备重试语义，优先复用它而不是新造一条重试队列（与规则 5 的统一口径配套）。
 
 前端继续按帧 `sessionId` 写入 Store。Store 已按 sessionId 分 Map，面板只读取绑定 sid 的投影。
 
@@ -722,7 +733,7 @@ mao:center-split-layout:v1
 | `desktop/src/utils/center-split-layout.ts` | 新增：方向 / 比例持久化与校验 | 是 |
 | `desktop/src/components/chat/MainChatPane.vue` | 新增：薄壳宿主，只覆盖 `currentPhase / syncChatState / chatFocusInput / chatPrefillInput` | 是 |
 | `desktop/src/components/chat/ChatPanel.vue` | 按 paneId 上报 `syncChatState`、按 paneId 注册 focus handle；不改会话绑定 | 是 |
-| `desktop/src/composables/useChat.ts` | 保持全局绑定，仅补「分屏期间不得切父会话」的守卫（D9 / §7.2） | 否（守卫可选） |
+| `desktop/src/composables/useChat.ts` | 保持全局绑定，仅补「分屏期间不得切父会话」的守卫（D9 / §7.2）；不改实例级状态、不恢复流式状态（D19 禁移兜底） | 否（守卫可选） |
 | `desktop/src/composables/useStreamWS.ts` | 订阅引用计数、失败重置、重连补订、删除事件分支隐式订阅 | 是 |
 | `desktop/src/components/chat/ChatInput.vue` | 无需改（`registerKey` 已全局唯一），仅在 `TaskView` 注册表补 `paneId` 归属 | 否 |
 | `desktop/src/components/chat/SideChatPanel.vue` | 显式父会话与 paneId、订阅迁移到 owner 版 | 是 |
@@ -751,12 +762,15 @@ mao:center-split-layout:v1
 
 ### 步骤 1：状态机与纯逻辑
 
+0. **前置 spike（半天内）**：验证 `desktop-visual` 页面级 mock 能否模拟同一页面双面板同时收流（「同时流式」「滚动隔离」两条 E2E 依赖它）；mock 不通则改走连隔离后端的 desktop project（注意共享种子库、串行 worker），并在实施前确定 E2E 归属，避免写到一半发现放不进任何 project。
 1. 新增 Pane 类型与旧状态迁移函数。
 2. 改造 `useCenterTabs` 的状态读写，保持单 Pane 行为不变；**先跑现有 `useCenterTabs.test.ts` 全绿**再往下做。
-3. 实现 `splitPane / moveTabToPane / collapseToPane / closeSplit / setActivePane`。
-4. 实现按 `tab.id` 全局去重、空 Pane 自动删除与单 Pane 归一化。
-5. 给模块级 `open*For` 入口补 `paneId` 解析（§4.6）。
-6. 补齐状态机单测。
+3. 核实 `__new_task__` 占位键 → 真实 sid 的整包迁移路径（§4.4「打开」注）：确保迁移经工厂 / 整对象搬迁，不逐字段拷贝。
+4. 实现 `splitPane / moveTabToPane / collapseToPane / closeSplit / setActivePane`。
+5. 实现按 `tab.id` 全局去重、空 Pane 自动删除与单 Pane 归一化。
+6. 实现流式守卫（D19）：`moveTabToPane / splitPane` 与拖拽 source 校验接入 `sending` 检查。
+7. 给模块级 `open*For` 入口补 `paneId` 解析（§4.6）。
+8. 补齐状态机单测（含流式禁移、占位键迁移保留 Pane 状态）。
 
 ### 步骤 2：拖拽契约与布局
 
@@ -768,10 +782,10 @@ mao:center-split-layout:v1
 
 ### 步骤 3：聊天面板隔离
 
-1. 新增 `MainChatPane` 薄壳，只覆盖 `currentPhase / syncChatState / chatFocusInput / chatPrefillInput`。
-2. 改造 `ChatPanel` 按 paneId 上报与注册 handle（不改 `useChat` 会话绑定）。
+1. 新增 `MainChatPane` 薄壳，只覆盖 `currentPhase / chatFocusInput / chatPrefillInput`（`syncChatState` 直接采纳，不做 paneId 包装，见 §7.1）。
+2. 改造 `ChatPanel` 注册 handle 时带 pane 归属（不改 `useChat` 会话绑定，`syncChatState` 不改）。
 3. 改造 SideChatPanel / SubagentChatPanel 的父会话与 paneId 传递。
-4. 实现 WS 订阅引用计数，并同批改造事件分支隐式订阅、占位 Tab 迁移与 `handleAuthenticated` 重连重建。
+4. 实现 WS 订阅引用计数（主会话 owner 固定 `main:chat`，D20），并同批改造事件分支隐式订阅、占位 Tab 迁移与 `handleAuthenticated` 重连重建。
 
 ### 步骤 4：焦点语义与全局入口
 
@@ -810,6 +824,8 @@ mao:center-split-layout:v1
 13. 比例钳制与非法持久化值回退。
 14. 会话删除、登出和新建态清理；`removeSessionTabsFor / resetCenterTabs / resetNewTaskTabs` 不残留 Pane。
 15. 模块级 `open*For` 入口在双 Pane 下落到指定 Pane，不写出无归属激活态。
+16. 流式禁移（D19）：`sending === true` 时 `moveTabToPane / splitPane` 拒绝且无副作用；面板未流式时正常放行。
+17. 占位键 → 真实 sid 整包迁移后 `panes / chatPaneId / orientation / ratio` 不丢失。
 
 ### 12.2 拖拽与组件测试
 
@@ -820,7 +836,8 @@ mao:center-split-layout:v1
 3. 工作区文件拖入 MIME 与 Tab MIME 互斥、页签 handler 对文件拖拽照常冒泡。
 4. 同 Pane 排序与跨 Pane 移动使用不同分支；跨 Pane 不产生复制。
 5. chat 可拖但不可关闭、不可作为普通排序落点。
-6. 边缘落点方向判定与 28px 边界。
+6. 流式中（`sending === true`）拖动源被拦截，呈现禁止光标（D19）。
+7. 边缘落点方向判定与 28px 边界。
 7. `dragleave / dragend / window dragend` 清理高亮与模块级状态。
 8. 右键“移到另一屏”与拖拽等价。
 9. 目标 Pane 只有 chat 时，栏根空白 drop 仍接受跨 Pane 追加。
@@ -845,8 +862,9 @@ MVP 只有一个 `useChat` 实例（§7.2），原「A/B 双实例互不串扰�
 2. 退订 A 后 B 继续更新。
 3. 同 sid 两个 owner 时退订一个仍保留订阅。
 4. 最后一个 owner 退出才发送 unsubscribe。
-5. subscribe 发送失败后重连能重试，计数不提前生效。
-6. A 的 snapshot 不唤醒 B 的等待者。
+5. subscribe 发送失败（`sendReliable` 最终失败）后计数回滚，重连能补订。
+6. 跨 Pane 移动 chat 期间不产生任何 unsubscribe 帧（D20：owner 固定 `main:chat`）。
+7. A 的 snapshot 不唤醒 B 的等待者。
 7. 广播 A/B 都进入 Store，但面板读取不串。
 8. 工具执行帧只回传帧中 sid。
 9. `side_session_created / subagent_session_created / subagent_followup_created` 不再产生无 owner 的隐式订阅。
@@ -926,10 +944,13 @@ npm run test:desktop
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| 上下文只下沉一半 | `ChatPanel` 的 `inject(...)!` 漏键直接运行时报错 | 只覆盖 4 个 pane 相关键（D9 / §7.1），其余继续由 `TaskView` provide |
+| 上下文只下沉一半 | `ChatPanel` 的 `inject(...)!` 漏键直接运行时报错 | 只覆盖 pane 相关键（D9 / §7.1：`currentPhase / chatFocusInput / chatPrefillInput` + 输入注册表归属，`syncChatState` 直接采纳），其余继续由 `TaskView` provide |
 | 拖拽契约被改成 JSON + `getData` | 推翻 F9 已验收链路，`center-tab-efficiency` 的 F1/F2 断言失败 | 模块级拖拽状态承载载荷，`dataTransfer` 只判型（D7） |
 | 模块级 `open*For` 无 Pane 归属 | 顶栏 / 画中画打开的 Tab 落错屏或写出非法激活态 | D17：入口显式传 `paneId`，缺省焦点 Pane，单测覆盖 |
-| WS unsubscribe 无引用计数 | 关闭一屏导致另一屏断流 | 按 owner 引用计数，只在最后一个 owner 退出时退订 |
+| WS unsubscribe 无引用计数 | 关闭一屏导致另一屏断流 | 按 owner 引用计数，只在最后一个 owner 退出时退订；主会话 owner 固定 `main:chat`（D20），chat 跨 Pane 移动零抖动 |
+| 跨 Pane 移动 remount 重置流式状态 | 移动中的会话面板 `sending` 丢失：输入框解锁、停止按钮消失、耗时错误 | D19：`sending === true` 期间禁止拖动 / 拆分 / 移动该 Tab，拖拽 source 校验即拦截；不用「移动恢复状态」机制（§7.2 范围修正依然成立） |
+| 占位键 → 真实 sid 迁移逐字段拷贝 | 新增 `panes / chatPaneId / orientation / ratio` 在首发消息落库时丢失，运行期拿到缺 `panes` 的对象 | 步骤 1 第 3 条：迁移收敛为整对象搬迁 / 经工厂重建，并加单测（§12.1 用例 17） |
+| E2E 双流 mock 不可行 | 「同时流式」「滚动隔离」用例写到一半发现放不进任何 Playwright project | 步骤 1 第 0 条 spike 前置：先验证 `desktop-visual` 页面级 mock 能否模拟同页双流，不通则改连隔离后端的 desktop project |
 | 重连重建只按 activeSessionId | 边路面板订阅在重连后丢失 | `handleAuthenticated` 改按计数表重建（§7.6 规则 4） |
 | 跨 Pane 移动误用 closeTab | side_task 被标记关闭、回退错误 | 移动使用独立原子 API，明确禁止调用 closeTab |
 | 同 Tab 被重复打开 | 重复订阅、重复实例 | 打开 API 按 `tab.id` 全局去重，跨 Pane 激活已有 Tab（D18） |
@@ -971,9 +992,9 @@ npm run test:desktop
 2. 拖动 Tab 标题到边缘可以创建第二 Pane。
 3. 拖动 Tab 标题到另一 Pane 可以完成移动，不产生副本。
 4. 同一 Tab 在同一父会话中始终只有一个归属 Pane。
-5. 主会话 Tab 可移动但不可复制、不可关闭。
+5. 主会话 Tab 可移动但不可复制、不可关闭；流式进行中的 Tab（含边路 / 子代理）不可移动。
 6. 主会话与边路 / 子代理面板同时流式输出时，消息、草稿、滚动、发送、审批互不串扰。
-7. 关闭一屏不会导致另一屏 WS 退订。
+7. 关闭一屏不会导致另一屏 WS 退订；跨 Pane 移动 chat 不产生退订 / 重订帧（D20）。
 8. 检查器、Tab 快捷键、添加到聊天和文件打开均遵循焦点 / chat Pane 规则。
 9. 关闭最后一个 Tab、关闭分屏、窄窗口降级均不留下空 Pane 或非法状态。
 10. 安卓与 `≤768px` 保持现有单 Pane + 左侧抽屉体验。
