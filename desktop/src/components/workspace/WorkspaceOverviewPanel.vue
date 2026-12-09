@@ -91,6 +91,9 @@
             #{{ ref.id }} {{ ref.title || '未命名会话' }}（{{ ref.phase }}）
           </div>
         </el-alert>
+        <div v-if="deleteState.referencesError" class="ws-ref-error" role="alert">
+          引用清单读取失败——删除前请自行确认该目录没有进行中的会话引用
+        </div>
         <el-input
           v-model="deleteState.confirmText"
           :placeholder="`输入目录名 ${deleteState.entry.name} 以确认`"
@@ -157,6 +160,7 @@ const deleteState = reactive({
   visible: false,
   entry: null as WorkspaceOverviewEntry | null,
   references: [] as Array<{ id: number; title: string | null; phase: string | null }>,
+  referencesError: false,
   confirmText: '',
   submitting: false,
 })
@@ -249,6 +253,7 @@ async function refreshAll() {
 function openDelete(entry: WorkspaceOverviewEntry) {
   deleteState.entry = entry
   deleteState.references = []
+  deleteState.referencesError = false
   deleteState.confirmText = ''
   deleteState.visible = true
   void loadReferences(entry)
@@ -256,10 +261,11 @@ function openDelete(entry: WorkspaceOverviewEntry) {
 
 async function loadReferences(entry: WorkspaceOverviewEntry) {
   const generation = ++referencesGeneration
-  const references = await fetchWorkspaceReferences(entry.path)
+  const result = await fetchWorkspaceReferences(entry.path)
   // 弹层已重开（换了目录）或已关闭：丢弃属于旧弹层的在途响应
   if (generation !== referencesGeneration) return
-  deleteState.references = references
+  deleteState.references = result.references
+  deleteState.referencesError = !result.ok
 }
 
 async function confirmDelete() {
@@ -366,6 +372,11 @@ onActivated(() => {
 
 .ws-ref-row {
   font-size: var(--aw-text-fine);
+}
+
+.ws-ref-error {
+  font-size: var(--aw-text-caption);
+  color: var(--el-color-danger);
 }
 
 .ws-delete-input {

@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
+import { toApiError } from '../utils/apiError'
 
 export interface Agent {
   id: string
@@ -47,8 +48,13 @@ export const useAgentStore = defineStore('agent', () => {
       const { data } = await api.get(`/agents/${id}`)
       activeAgent.value = data
       return data
-    } catch {
-      return null
+    } catch (e) {
+      // 不存在（业务码 3001 / HTTP 404）吞掉返回 null；其它错误向上抛，
+      // 不再与「不存在」混为一谈（第九节 7）。拦截器对 403/500/网络错误已弹过 toast，
+      // fire-and-forget 调用方需自行 .catch 防未处理 rejection。
+      const err = toApiError(e)
+      if (err.code === 3001 || err.response?.status === 404) return null
+      throw e
     }
   }
 

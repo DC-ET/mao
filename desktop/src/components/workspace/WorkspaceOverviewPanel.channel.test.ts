@@ -102,7 +102,7 @@ describe('WorkspaceOverviewPanel 机器人通道工作区', () => {
     api.refreshOverview.mockReset()
     api.refreshOverview.mockResolvedValue(undefined)
     api.deleteWorkspace.mockResolvedValue(undefined)
-    api.fetchReferences.mockResolvedValue([])
+    api.fetchReferences.mockResolvedValue({ ok: true, references: [] })
     host = document.createElement('div')
     document.body.appendChild(host)
   })

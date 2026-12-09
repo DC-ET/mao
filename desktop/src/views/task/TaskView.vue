@@ -19,6 +19,13 @@
 
     <div class="task-container">
       <!-- 任务索引加载失败：中央错误卡（D6）——门住「静默掉进新建态」，但保留显式出口 -->
+      <div v-if="loadError && sessionIdParam" class="index-error-card" role="alert">
+        <p class="index-error-title">会话加载失败</p>
+        <p class="index-error-sub">会话可能已被删除，或网络异常</p>
+        <div class="index-error-actions">
+          <button type="button" class="index-error-btn primary" @click="retryLoadSession">重试</button>
+        </div>
+      </div>
       <div v-if="indexError && !sessionIdParam" class="index-error-card" role="alert">
         <p class="index-error-title">任务列表加载失败</p>
         <p class="index-error-sub">网络异常，请检查连接后重试</p>
@@ -209,6 +216,11 @@ const newTaskModelTouched = ref(false)
 const lastViewedSession = ref<{ agentId: string; executionMode: string; workspace?: string; cloudProjectKey?: string; permissionLevel?: string; modelId?: number } | null>(null)
 // 任务索引加载失败（静默失败可见化）：门住 isNewTaskMode 不再静默掉进「新建任务」态（D6）
 const indexError = ref(false)
+// 会话详情加载失败（第九节 8）：404 与网络错误可区分，不再静默空白页
+const loadError = ref(false)
+async function retryLoadSession() {
+  if (sessionIdParam.value) await loadSession(sessionIdParam.value)
+}
 const isNewTaskMode = computed(() => !sessionIdParam.value && !initialLoading.value && !indexError.value)
 const isExplicitNewTaskRoute = computed(() => !sessionIdParam.value && getQueryString(NEW_TASK_QUERY) === '1')
 
@@ -1454,6 +1466,7 @@ async function loadSession(sid: string) {
   newTaskAgentId.value = null
   // 深链 / 前进后退进入具体会话属于显式导航：清掉过期的索引错误门（B3）
   indexError.value = false
+  loadError.value = false
   const phaseAtRequest = sessionStore.getSessionEntity(sid)?.phase
 
   try {
@@ -1490,7 +1503,7 @@ async function loadSession(sid: string) {
       await agentStore.fetchAgent(normalizedAgentId)
       lastViewedSession.value = {
         agentId: normalizedAgentId,
-        executionMode: data.executionMode || 'CLOUD',
+        executionMode: data.executionMode,
         // 只存「新建态该预填」的工作区（LOCAL 目录 / 通道工作区），临时与其他目录不存，
         // 回落时直接赋值即可，不必再判执行模式
         workspace: newTaskWorkspaceFromSession(data) || undefined,
@@ -1502,6 +1515,9 @@ async function loadSession(sid: string) {
       sessionStore.setActiveSession(sid)
     }
   } catch {
+    // 会话加载失败可见化（第九节 8）：不再静默空白页。不提前 return——
+    // 下方的边路 Tab 恢复照跑；拦截器已对网络错误弹过 toast，这里只补页面态。
+    loadError.value = true
     sessionStore.setActiveSession(sid)
   }
 
@@ -1683,9 +1699,12 @@ async function syncNewTaskModel(agentId: string | null, explicitModelId?: number
   const stillCurrent = () => seq === modelSyncSeq
     && enteredAt === newTaskModeGeneration
     && !newTaskModelTouched.value
-  const agent = agentId
-    ? (agentStore.getAgentById(agentId) ?? await agentStore.fetchAgent(agentId))
-    : null
+  let agent: Awaited<ReturnType<typeof agentStore.fetchAgent>> | null = null
+  if (agentId) {
+    agent = agentStore.getAgentById(agentId)
+    // 缓存未命中才拉详情；非 404 失败只影响模型预填（拦截器已提示），不中断整条预填链
+    agent = agent ?? await agentStore.fetchAgent(agentId).catch(() => null)
+  }
   if (!stillCurrent()) return
   const agentModelId = agent?.defaultModelId ?? null
   const visible = explicitModelId != null ? await fetchVisibleModelIds() : new Set<number>()

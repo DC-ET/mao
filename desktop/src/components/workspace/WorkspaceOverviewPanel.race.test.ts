@@ -88,7 +88,7 @@ describe('WorkspaceOverviewPanel 竞态回归', () => {
     api.refreshOverview.mockReset()
     api.refreshOverview.mockResolvedValue(undefined)
     api.deleteWorkspace.mockResolvedValue(undefined)
-    api.fetchReferences.mockResolvedValue([])
+    api.fetchReferences.mockResolvedValue({ ok: true, references: [] })
     host = document.createElement('div')
     document.body.appendChild(host)
   })
@@ -143,8 +143,8 @@ describe('WorkspaceOverviewPanel 竞态回归', () => {
 
   it('BUG-4：先打开目录的引用请求后返回，不得覆盖后打开目录的清单', async () => {
     api.fetchOverview.mockResolvedValue({ entries: [entry('aaa'), entry('bbb')], error: null })
-    const refsA = deferred<Array<{ id: number; title: string | null; phase: string | null }>>()
-    const refsB = deferred<Array<{ id: number; title: string | null; phase: string | null }>>()
+    const refsA = deferred<{ ok: boolean; references: Array<{ id: number; title: string | null; phase: string | null }> }>()
+    const refsB = deferred<{ ok: boolean; references: Array<{ id: number; title: string | null; phase: string | null }> }>()
     api.fetchReferences.mockImplementationOnce(() => refsA.promise)
     api.fetchReferences.mockImplementationOnce(() => refsB.promise)
 
@@ -159,9 +159,9 @@ describe('WorkspaceOverviewPanel 竞态回归', () => {
     expect(api.fetchReferences).toHaveBeenCalledWith('/root/7/bbb')
 
     // B 先回来（无引用），A 后回来（有活跃会话）
-    refsB.resolve([])
+    refsB.resolve({ ok: true, references: [] })
     await flushMacro()
-    refsA.resolve([{ id: 5, title: 'A 的会话', phase: 'RUNNING' }])
+    refsA.resolve({ ok: true, references: [{ id: 5, title: 'A 的会话', phase: 'RUNNING' }] })
     await flushMacro()
 
     // B 的弹层必须保持无引用（确认按钮可点）

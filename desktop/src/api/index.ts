@@ -579,13 +579,14 @@ export async function refreshWorkspaceOverview(path?: string | null): Promise<vo
   await api.post('/files/workspace-overview/refresh', { path: path ?? null })
 }
 
-/** 删除确认弹层取活跃引用清单；路径非法时后端回 400 信封（拦截器 toast），此处返回空清单 */
-export async function fetchWorkspaceReferences(path: string): Promise<WorkspaceReference[]> {
+/** 删除确认弹层取活跃引用清单。失败返回 {ok:false}：弹层提示「读取失败」，
+ *  不再与「无引用」视觉混淆（第九节 10）。后端删除接口对进行中引用仍回 409，此处失败不会导致误删。 */
+export async function fetchWorkspaceReferences(path: string): Promise<{ ok: boolean; references: WorkspaceReference[] }> {
   try {
     const { data } = await api.get('/files/workspace-overview/references', { params: { path } })
-    return data ?? []
+    return { ok: true, references: data ?? [] }
   } catch {
-    return []
+    return { ok: false, references: [] }
   }
 }
 

@@ -11,7 +11,10 @@
     <div class="messages" ref="messagesContainer"
       @touchstart.passive="handleTouchStart" @touchmove.passive="handleTouchMove"
       @pointerdown="handlePointerDown">
-      <div v-if="displayMessages.length === 0 && !sending" class="subagent-empty">
+      <div v-if="historyLoadError" class="subagent-empty" role="alert">
+        <p>历史加载失败，最新消息仍会实时显示</p>
+      </div>
+      <div v-else-if="displayMessages.length === 0 && !sending" class="subagent-empty">
         <el-icon :size="40" class="empty-icon"><Opportunity /></el-icon>
         <p>等待子代理开始输出…</p>
       </div>
@@ -102,6 +105,8 @@ const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 const messagesContainer = ref<HTMLElement>()
 const agentType = ref(props.agentType || '')
 const historyLoaded = ref(false)
+// 历史加载失败可见化（第九节 9）：失败会被「等待子代理开始输出…」误读；实时消息不受影响
+const historyLoadError = ref(false)
 const retrying = ref(false)
 
 const sid = computed(() => String(props.childSessionId))
@@ -227,6 +232,7 @@ function shouldPreserveLiveStream(msgs: ReturnType<typeof sessionStore.getMessag
 }
 
 async function fetchMessages() {
+  historyLoadError.value = false
   try {
     const existing = sessionStore.getMessages(sid.value)
     // 首次打开必须回补历史；后续激活已有真实流式输出时才跳过，避免重复覆盖。
@@ -251,7 +257,8 @@ async function fetchMessages() {
     sessionStore.setCompactionEvents(sid.value, mapCompactionEvents(data?.compactionEvents))
     sessionStore.setProgressNotes(sid.value, mapProgressNotes(data?.progressNotes))
   } catch {
-    // ignore
+    // 不清空 displayMessages、不动 historyLoaded（它只负责「已加载则跳过重拉」，错误态单独记）
+    historyLoadError.value = true
   }
 }
 

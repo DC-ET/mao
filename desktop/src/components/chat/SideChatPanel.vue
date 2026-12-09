@@ -38,6 +38,10 @@
       </div>
 
       <!-- Fork 预览提示条：明确接下来这几条会随新任务落库，避免误以为已经在跑 -->
+      <div v-if="sideHistoryLoadError" class="fork-preview-banner" role="alert">
+        <el-icon :size="14"><Warning /></el-icon>
+        <span>历史加载失败，最新消息仍会实时显示</span>
+      </div>
       <div v-if="forkPreviewSelected" class="fork-preview-banner" role="status">
         <el-icon :size="14"><Connection /></el-icon>
         <span>Fork 预览：以下历史消息将在你发出首条消息时一并写入这条新任务</span>
@@ -176,7 +180,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, inject, provide, type Ref } from 'vue'
-import { Opportunity, Loading, Connection } from '@element-plus/icons-vue'
+import { isElectronClient } from '../../utils/platform'
+import { Opportunity, Loading, Connection, Warning } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
 import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
@@ -255,7 +260,7 @@ const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 
 
 const parentExecutionMode = inject<Ref<string>>('executionMode', ref('CLOUD'))
-const isElectron = typeof window !== 'undefined' && !!window.electronAPI
+const isElectron = isElectronClient()
 
 /** 创建入口（每轮 fork 按钮 / + 边路任务），与主会话 ChatPanel 同源于 TaskView provide */
 const openSideTask = inject<
@@ -796,7 +801,11 @@ function shouldPreserveLiveStream(msgs: ReturnType<typeof sessionStore.getMessag
   })
 }
 
+// 真实会话历史加载失败可见化（第九节 9）：错误提示与消息并存，不清 displayMessages
+const sideHistoryLoadError = ref(false)
+
 async function fetchMessages() {
+  sideHistoryLoadError.value = false
   if (!hasRealSession.value) return
   const sid = String(realSessionId.value)
   if (sessionStore.isHistoryAnchored(sid)) return
@@ -827,7 +836,8 @@ async function fetchMessages() {
     // 会话消息加载后回显该会话内的点踩状态
     void loadDislikedIds(sid)
   } catch {
-    // session might not exist yet
+    // 顶部守卫已确保只有真实会话会走到这里；不清消息，错误提示与实时消息并存
+    sideHistoryLoadError.value = true
   }
 }
 

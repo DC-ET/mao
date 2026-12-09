@@ -1048,7 +1048,7 @@ async function handleNewTaskAgentChange(id: string | null) {
   newTaskAgentId.value = id
   if (!id) return
   // 详情用于头像/描述；模型按「未手选则跟随 Agent 默认」重算（技术方案 2026-11-24 §8.2）
-  void agentStore.fetchAgent(id)
+  void agentStore.fetchAgent(id).catch(() => {}) // 失败拦截器已提示；fire-and-forget 防 unhandledrejection
   await syncNewTaskAgentModel(id)
 }
 </script>
