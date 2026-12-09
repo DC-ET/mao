@@ -120,7 +120,7 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane v-if="isElectron" name="local">
+      <el-tab-pane v-if="supportsLocalSkills" name="local">
         <template #label>
           <span>本地技能</span>
           <el-badge
@@ -264,7 +264,8 @@ interface LocalSkillDoc {
   folderPath: string
 }
 
-const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.listLocalSkills
+// 能力探测（OD-15）：只判 listLocalSkills 能力，与「是否桌面客户端」是两回事，单独命名
+const supportsLocalSkills = typeof window !== 'undefined' && !!window.electronAPI?.listLocalSkills
 
 const activeTab = ref('system')
 const loading = ref(false)
@@ -389,7 +390,7 @@ async function fetchSystemSkills() {
 }
 
 async function fetchLocalSkills() {
-  if (!isElectron) return
+  if (!supportsLocalSkills) return
 
   localLoading.value = true
   localError.value = ''
@@ -431,7 +432,7 @@ async function handleViewSystem(skill: SkillDoc) {
 }
 
 async function handleViewLocal(skill: LocalSkillDoc) {
-  if (!isElectron) return
+  if (!supportsLocalSkills) return
   try {
     const result = await electronApi().getLocalSkillDetail(skill.folderName)
     if ('error' in result) {
@@ -567,7 +568,7 @@ async function buildFilesForLocalSkill(skill: LocalSkillDoc): Promise<File[]> {
 }
 
 async function uploadLocalSkill(skill: LocalSkillDoc) {
-  if (!isElectron || uploading.value || uploadingAll.value || uploadingFolder.value) return
+  if (!supportsLocalSkills || uploading.value || uploadingAll.value || uploadingFolder.value) return
   if (hasSystemNamesake(skill)) {
     ElMessage.error(`技能「${skill.name}」与系统技能同名，禁止上传`)
     return
@@ -585,7 +586,7 @@ async function uploadLocalSkill(skill: LocalSkillDoc) {
 }
 
 async function uploadAllLocalSkills() {
-  if (!isElectron || uploading.value || uploadingAll.value) return
+  if (!supportsLocalSkills || uploading.value || uploadingAll.value) return
 
   const skills = [...pendingLocalSkills.value]
   if (skills.length === 0) return

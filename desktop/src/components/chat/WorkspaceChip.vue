@@ -136,6 +136,7 @@
 </template>
 
 <script setup lang="ts">
+import { isElectronClient as isElectronClientApi } from '../../utils/platform'
 import { ref, computed } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import {
@@ -195,7 +196,7 @@ const emit = defineEmits<{
   'update:gitChoice': [value: 'reuse' | 'clone' | null]
 }>()
 
-const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
+const isElectronClientLocal = isElectronClientApi()
 const configVisible = ref(false)
 
 // 通道工作区（飞书/钉钉群/私聊）的展示名与任务面板分组别名保持一致：
@@ -207,11 +208,11 @@ void loadPrefs()
  * 执行位置段整段显隐（技术方案 2026-12-05 §4.7，解 P1-7）：仅 Electron 可挑本地目录、
  * 浏览器/安卓需已有本地工作区条目；两者皆无时隐藏整段，不再放点不动的死按钮。
  */
-const showExecMode = computed(() => isElectronClient || props.localWorkspaces.length > 0)
+const showExecMode = computed(() => isElectronClientLocal || props.localWorkspaces.length > 0)
 
 /** LOCAL 选项的 hover 说明按端分叉：Electron 本机执行；浏览器复用已有工作区 */
 const localButtonTitle = computed(() => {
-  if (isElectronClient) return '工具在本地电脑执行'
+  if (isElectronClientLocal) return '工具在本地电脑执行'
   return '在已有本地工作区新建任务，由其绑定的设备执行'
 })
 

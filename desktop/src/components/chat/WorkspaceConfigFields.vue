@@ -47,6 +47,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { isElectronClient } from '../../utils/platform'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { workspaceTailLabel } from '../../utils/cloud-project'
 import LocalWorkspaceList from './LocalWorkspaceList.vue'
@@ -76,7 +77,7 @@ const props = withDefaults(defineProps<{
 })
 
 // 浏览器新建 LOCAL（技术方案 2026-11-17）：无 electronAPI 时只能复用已有本地工作区条目
-const isElectron = typeof window !== 'undefined' && !!window.electronAPI
+const isElectron = isElectronClient()
 
 const emit = defineEmits<{
   'update:cloudProjectKey': [key: string]

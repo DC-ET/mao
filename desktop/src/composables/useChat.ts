@@ -1,4 +1,5 @@
 import { toApiError } from '../utils/apiError'
+import { isElectronClient } from '../utils/platform'
 import { ref, computed, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
@@ -61,10 +62,12 @@ export type { ApprovalItem } from './approvalQueue'
 let approvalListenerSetup = false
 
 function ensureApprovalListener() {
-  if (typeof window === 'undefined' || !window.electronAPI || approvalListenerSetup) return
+  // isElectronClient() 是函数调用无法收窄 window.electronAPI，这里保留显式判空（函数调用口径统一，OD-15）
+  const electron = typeof window !== 'undefined' ? window.electronAPI : undefined
+  if (!electron || approvalListenerSetup) return
   approvalListenerSetup = true
 
-  ;window.electronAPI.onToolApprovalRequest((data: { requestId: string; toolName: string; description: string; sessionId?: number; dangerReason?: string; approvalHint?: ApprovalHint }) => {
+  ;electron.onToolApprovalRequest((data: { requestId: string; toolName: string; description: string; sessionId?: number; dangerReason?: string; approvalHint?: ApprovalHint }) => {
     const sid = data.sessionId != null ? String(data.sessionId) : undefined
     upsertApproval({
       requestId: data.requestId,
@@ -77,14 +80,14 @@ function ensureApprovalListener() {
     })
   })
 
-  ;window.electronAPI.onToolApprovalDismiss((data: { requestId: string }) => {
+  ;electron.onToolApprovalDismiss((data: { requestId: string }) => {
     removeApproval(data.requestId)
   })
 }
 
 /** Shared tool-approval queue for main chat and side tasks. */
 export function useToolApprovals() {
-  const isElectron = typeof window !== 'undefined' && !!window.electronAPI
+  const isElectron = isElectronClient()
   ensureApprovalListener()
 
   async function confirmApproval(requestId: string, approved: boolean, alwaysAllow = false) {
@@ -230,7 +233,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   const startedAt = ref<string | null>(null)
   let restoreGeneration = 0
 
-  const isElectron = typeof window !== 'undefined' && window.electronAPI != null
+  const isElectron = isElectronClient()
 
   function isActivePhase(phase?: string | null) {
     return phase === 'RUNNING' || phase === 'RESUMING' || phase === 'WAITING_APPROVAL' || phase === 'CANCELLING'

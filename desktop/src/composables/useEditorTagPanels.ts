@@ -1,4 +1,5 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
+import { isElectronClient } from '../utils/platform'
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { api } from '../api'
@@ -106,7 +107,7 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
   // 否则自动弹出的面板会劫持 Enter，导致用户无法正常发送消息
   let userNavigatedPanel = false
 
-  const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
+
 
   // ===== 面板弹出方向（技术方案 §4.3） =====
 
@@ -178,7 +179,7 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
   }
 
   async function ensureLocalSkillsLoaded() {
-    if (opts.getContext().executionMode !== 'LOCAL' || !isElectronClient) {
+    if (opts.getContext().executionMode !== 'LOCAL' || !isElectronClient()) {
       localSkillItems.value = []
       return
     }
@@ -279,7 +280,7 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
     filePanelLoading.value = true
     try {
       const ctx = opts.getContext()
-      const isElectron = typeof window !== 'undefined' && window.electronAPI != null
+      const isElectron = isElectronClient()
       if (ctx.executionMode === 'LOCAL' && isElectron && ctx.workspace) {
         const result = await window.electronAPI?.listWorkspaceFiles(ctx.workspace, filter || undefined, 20)
         if (seq !== fetchFilesSeq) return

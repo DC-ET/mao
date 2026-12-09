@@ -13,7 +13,7 @@
       :is-new-task="isNewTask"
       :layout="layout"
       :is-touch-device="isTouchDevice"
-      :is-electron-client="isElectronClient"
+      :is-electron-client="isElectronClientLocal"
       :execution-mode="executionMode"
       :workspace-mode="workspaceMode"
       :workspace="workspace"
@@ -169,6 +169,7 @@
 </template>
 
 <script setup lang="ts">
+import { isElectronClient as isElectronClientApi } from '../../utils/platform'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import { shouldDeferFocusToSearchJump } from '../../composables/searchJumpFocus'
@@ -298,7 +299,7 @@ const emit = defineEmits<{
 }>()
 
 const sessionStore = useSessionStore()
-const isElectronClient = typeof window !== 'undefined' && !!window.electronAPI
+const isElectronClientLocal = isElectronClientApi()
 const isTouchDevice = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 const isMobileViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false)
 function syncMobileViewport() {
@@ -539,7 +540,7 @@ const editor = useEditor({
         // 附件位已满：不能把用户粘贴的长文本丢掉，回落到普通粘贴（插入编辑器）
         ElMessage.warning('最多上传 10 个附件，超长文本已改为直接插入输入框')
       } else if (pastePlan.kind === 'convert' && typeof text === 'string') {
-        if (props.executionMode === 'LOCAL' && !isElectronClient) {
+        if (props.executionMode === 'LOCAL' && !isElectronClientLocal) {
           // 本地模式不支持附件（与 addPendingFile 同口径）：不拦截粘贴，回落普通插入
           ElMessage.warning('浏览器端暂不支持本地任务附件，请在桌面客户端添加')
         } else {
@@ -853,7 +854,7 @@ function addPendingImage(file: File) {
 /** 非图片文件暂存到待发列表，发送时再处理（CLOUD 懒上传 / LOCAL 懒拷贝，无需预先创建会话）。 */
 async function addPendingFile(file: File) {
   if (attachmentsBlocked()) return
-  if (props.executionMode === 'LOCAL' && !isElectronClient) {
+  if (props.executionMode === 'LOCAL' && !isElectronClientLocal) {
     ElMessage.warning('浏览器端暂不支持本地任务附件，请在桌面客户端添加')
     return
   }
@@ -861,7 +862,7 @@ async function addPendingFile(file: File) {
     ElMessage.warning('最多上传 10 个附件')
     return
   }
-  const isLocalMode = props.executionMode === 'LOCAL' && isElectronClient
+  const isLocalMode = props.executionMode === 'LOCAL' && isElectronClientLocal
   const entry = { file, previewUrl: '', localPath: isLocalMode ? resolveLocalFilePath(file) : '', originalFile: file }
   pendingFiles.value.push(entry)
   const removeEntry = () => {
@@ -1019,7 +1020,7 @@ function handleRefDrop(e: DragEvent) {
 
 async function handleSend() {
   if (props.disabled || !canSend.value || !editor.value) return
-  if (props.executionMode === 'LOCAL' && !isElectronClient && props.isNewTask && !props.workspace) {
+  if (props.executionMode === 'LOCAL' && !isElectronClientLocal && props.isNewTask && !props.workspace) {
     // 浏览器新建 LOCAL（技术方案 2026-11-17）：只能复用已有本地工作区；未选定工作区
     // （远程新建本地目录）不可用。已有 LOCAL 会话允许浏览器接管对话（执行端仍是绑定设备）。
     ElMessage.error('请先选择一个已有本地工作区（浏览器只能复用桌面端已创建过的目录）')
@@ -1027,7 +1028,7 @@ async function handleSend() {
   }
   // 绑定设备离线时前端先拦（技术方案 2026-11-05 §4.1-7，快照语义）；服务端发送校验仍是权威兜底。
   // 仅限浏览器：桌面端本身就是执行端，快照可能因 WS 重连/刚上线而过期，误拦会挡住自己的正常发送。
-  if (props.executionMode === 'LOCAL' && !props.isNewTask && !isElectronClient && props.targetDeviceOnline === false) {
+  if (props.executionMode === 'LOCAL' && !props.isNewTask && !isElectronClientLocal && props.targetDeviceOnline === false) {
     ElMessage.error(`设备「${props.targetDeviceName || '执行端'}」已离线，请在该设备上打开 Mao 后重试`)
     return
   }
@@ -1080,7 +1081,7 @@ function handleContinue() {
 function handleModeChange(mode: string) {
   // 浏览器切 LOCAL（技术方案 2026-11-17）：有已有本地工作区条目时放行（复用工作区新建），
   // 无条目仍拦（远程无法挑选/新建本地目录）
-  if (mode === 'LOCAL' && !isElectronClient && props.localWorkspaces.length === 0) {
+  if (mode === 'LOCAL' && !isElectronClientLocal && props.localWorkspaces.length === 0) {
     ElMessage.warning('浏览器端暂无已有本地工作区，请先在桌面客户端创建本地任务')
     return
   }
