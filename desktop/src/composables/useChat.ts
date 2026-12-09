@@ -602,7 +602,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       sessionStore.ensureStreamingAssistantMessage(sid)
 
       // Subscribe to this session's events
-      subscribe(sid)
+      // 分屏 D20：主会话 owner 固定 'main:chat'（不含 paneId），跨 Pane 移动 chat 无退订/重订抖动
+      subscribe(sid, 'main:chat')
 
 
       // Send message via WS
@@ -858,7 +859,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       // 认不出尾部是自己的气泡，会再新建一条，同一轮回复被劈成两段
       sessionStore.ensureStreamingAssistantMessage(sid)
 
-      subscribe(sid)
+      subscribe(sid, 'main:chat')
       const sent = await sendEditMessage(sid, newContent, messageId, imagesToSend, localSkills, agentsMdContent)
       if (!sent) {
         throw new Error('消息发送失败，网络连接不可用，请重试')
@@ -1038,7 +1039,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   async function runRestoreSession(sessionIdVal: string, mode: string, initialWorkspace: string | undefined, generation: number) {
     // Unsubscribe from previous session
     if (sessionId.value && sessionId.value !== sessionIdVal) {
-      unsubscribe(sessionId.value)
+      unsubscribe(sessionId.value, 'main:chat')
     }
 
     sessionId.value = sessionIdVal
@@ -1115,7 +1116,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       // WS connect failed (e.g. no token) — subscribe will be retried on reconnect
     }
     if (generation !== restoreGeneration || sessionId.value !== sessionIdVal) return
-    subscribe(sessionIdVal)
+    subscribe(sessionIdVal, 'main:chat')
 
     if (!active || !hasCompleteCache) {
       await fetchMessages({ preserveLiveStream: active })
@@ -1136,7 +1137,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
   function cleanup() {
     if (sessionId.value) {
-      unsubscribe(sessionId.value)
+      unsubscribe(sessionId.value, 'main:chat')
       // 仅清当前会话的审批；边路任务/子代理的审批挂在其他 sessionId 上，不得被面板卸载误拒
       clearPendingApprovals(sessionId.value)
     }

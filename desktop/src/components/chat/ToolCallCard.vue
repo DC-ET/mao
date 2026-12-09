@@ -236,6 +236,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, inject, type Component } from 'vue'
+import type { CenterPaneId } from '../../types/file-browser'
 import { ElMessage } from 'element-plus'
 import { Select, CloseBold, ArrowDown, CopyDocument, Avatar, MagicStick, Document, CircleClose, Scissor } from '@element-plus/icons-vue'
 import type { ToolCall } from '../../composables/useChat'
@@ -309,7 +310,9 @@ const sessionStore = useSessionStore()
 const openSubagent = inject<(payload: { childSessionId: number; title?: string }) => void>('openSubagent', () => {})
 /** 工具卡片里的文件路径（glob/grep 结果、open_web_page 完整内容文件、read/write/edit 路径行）
  *  点击后在中心区打开，CLOUD/LOCAL 分支与 FileChangePanel.handleFileClick 同口径。 */
-const { openFileTab } = useCenterTabs(computed(() => sessionStore.activeSessionId))
+// 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文跟随焦点 Pane
+const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
+const { openFileTab } = useCenterTabs(computed(() => sessionStore.activeSessionId), centerPaneId)
 
 /** 文件能否从工具卡打开：CLOUD 需有活跃会话，LOCAL 需有 workspace。渲染（路径行显隐）与点击共用同一口径。 */
 const canOpenToolFile = computed(() => {

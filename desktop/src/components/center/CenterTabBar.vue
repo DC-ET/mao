@@ -22,7 +22,7 @@
       :aria-selected="tab.id === activeTabId"
       :aria-label="tabLabel(tab)"
       tabindex="0"
-      :draggable="tab.type !== 'chat'"
+      :draggable="Boolean(sessionKey)"
       @click="$emit('activate', tab.id)"
       @keydown="onTabKeydown($event, tab)"
       @contextmenu.prevent="onContextMenu($event, tab)"
@@ -95,6 +95,15 @@
         <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-right', contextMenu.tabId!)">
           关闭右侧文件
         </div>
+        <div
+          v-if="splitActive"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="$emit('move-to-other-pane', contextMenu.tabId!)"
+        >
+          移到另一屏
+        </div>
       </div>
     </Teleport>
   </div>
@@ -103,8 +112,17 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { ChatDotRound, Document, DocumentCopy, Close, Share, TrendCharts, FolderOpened } from '@element-plus/icons-vue'
-import type { Tab } from '../../types/file-browser'
+import type { Tab, CenterPaneId } from '../../types/file-browser'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
+// 私有 reorder MIME：'application/x-mao-tab-reorder'（F9 分层，定义在 utils/center-tab-drag.ts，
+// dragover 判型查 types、drop 不读 getData；跨 Pane 载荷走模块级拖拽状态）
+import {
+  TAB_REORDER_MIME,
+  beginCenterTabDrag,
+  clearCenterTabDrag,
+  isValidCenterTabDrag,
+  readCenterTabDrag,
+} from '../../utils/center-tab-drag'
 import { fileEntriesOf, hasWorkspaceDragPayload, parseWorkspaceDrag, type WorkspaceDragEntry } from '../../utils/workspaceDrag'
 import { useAgentStore } from '../../stores/agent'
 import { resolveAgentIdentity } from '../../utils/agent-identity'
@@ -116,6 +134,12 @@ const props = defineProps<{
   /** 主会话 Tab 的 Agent 头像：有归属 Agent 时替代默认会话图标 */
   agentId?: string | null
   agentName?: string | null
+  /** 本栏所属 Pane（分屏方案 §6）：跨 Pane drop 与「移到另一屏」据此判定 */
+  paneId?: CenterPaneId
+  /** 父会话 id（新建态为空）：空时不生成跨 Pane 拖拽载荷（新建态禁用分屏，D5） */
+  sessionKey?: string
+  /** 是否处于双 Pane：右键菜单「移到另一屏」的显示条件 */
+  splitActive?: boolean
 }>()
 
 const agentStore = useAgentStore()
@@ -141,6 +165,11 @@ const emit = defineEmits<{
   'close-others': [tabId: string]
   'close-right': [tabId: string]
   reorder: [dragId: string, targetId: string, place: 'before' | 'after']
+  /** 跨 Pane 移动（分屏 §6.3）：宿主 TaskView 据载荷调 moveTabToPane；
+   *  targetTabId/place 为页签级 drop 的中点锚点（与 dragover 指示线一致），栏根/内容区落点缺省=无锚点追加 */
+  'move-to-pane': [payload: { tabId: string; fromPaneId: CenterPaneId; toPaneId: CenterPaneId; targetTabId?: string; place?: 'before' | 'after' }]
+  /** 右键「移到另一屏」（双 Pane 菜单项，与拖拽等价） */
+  'move-to-other-pane': [tabId: string]
   'workspace-file-drop': [entries: WorkspaceDragEntry[]]
 }>()
 
@@ -193,13 +222,17 @@ function onBarDrop(e: DragEvent) {
 
 // ===== 页签中键关闭与拖拽排序（私有 MIME，与工作区文件拖拽靠判型互斥）=====
 
-const TAB_REORDER_MIME = 'application/x-mao-tab-reorder'
-
-/** 拖拽中的页签 id：dragstart 写入、drop/dragend 清除。drop 阶段不依赖 getData（F9）。 */
+/**
+ * 拖拽中的页签 id（组件级镜像，兼容既有指示线/同 Pane 排序链路）：
+ * 跨 Pane 载荷本体在 center-tab-drag.ts 的模块级状态（分屏方案 §6.1，F9 契约不变）。
+ */
 const draggingTabId = ref<string | null>(null)
 
 /** 插入指示线位置：命中页签 + before/after（dragover 中点判定）。 */
 const reorderHint = ref<{ tabId: string; place: 'before' | 'after' } | null>(null)
+
+/** 跨 Pane 拖拽悬停栏根空白的高亮（目标 Pane 只有 chat 时 lastNonChatTabId 为 null 也接受，§6.3） */
+const crossPaneBarHover = ref(false)
 
 function onTabMousedown(e: MouseEvent) {
   // 中键按下即抑制浏览器默认的自动滚动指示器：默认行为在 mousedown 阶段触发，auxclick 拦不住（D1）
@@ -230,12 +263,21 @@ function onTabAuxclick(e: MouseEvent, tabId: string) {
 }
 
 function onTabDragstart(e: DragEvent, tab: Tab) {
-  if (tab.type === 'chat') return
+  // 分屏方案 §6.3：chat 的 dragstart 早退放开——chat 可拖（跨 Pane 移动，D4），
+  // 但仍不可关闭、不可作排序落点（下方 onTabDragover / onTabDrop 的 chat 早退保持，F2）。
+  // 新建态（sessionKey 为空）禁用分屏，也不生成跨 Pane 拖拽载荷（D5）。
+  if (!props.sessionKey) return
   const dt = e.dataTransfer
   if (!dt) return
-  // 只写私有 MIME，不写 text/plain：避免拖进输入框等落点被当成纯文本粘贴
+  // F9 契约分层：dataTransfer 只写私有 MIME（dragover 判型用，drop 不读 getData），
+  // 跨 Pane 载荷本体进 center-tab-drag.ts 的模块级状态（§6.1）
   dt.setData(TAB_REORDER_MIME, tab.id)
   dt.effectAllowed = 'move'
+  beginCenterTabDrag({
+    tabId: tab.id,
+    sourcePaneId: props.paneId ?? 'main',
+    sessionKey: props.sessionKey,
+  })
   draggingTabId.value = tab.id
 }
 
@@ -261,9 +303,10 @@ function onTabDragleave(e: DragEvent) {
 }
 
 function onTabDragend() {
-  // 拖拽取消 / 在无效落点松手的兜底复位（与 dragleave 双路，D5）
+  // 拖拽取消 / 在无效落点松手的兜底复位（与 dragleave 双路，D5）；模块级载荷一并清空
   draggingTabId.value = null
   reorderHint.value = null
+  clearCenterTabDrag()
 }
 
 function onTabDrop(e: DragEvent, tab: Tab) {
@@ -275,13 +318,29 @@ function onTabDrop(e: DragEvent, tab: Tab) {
   // 判型通过才命令式拦截：页签上的 drop 不再冒泡，避免栏根第二落点重复 emit
   e.preventDefault()
   e.stopPropagation()
-  const dragId = draggingTabId.value
-  if (dragId) {
-    const place = reorderHint.value?.tabId === tab.id ? reorderHint.value.place : 'after'
-    emit('reorder', dragId, tab.id, place)
+  const drag = readCenterTabDrag()
+  if (isValidCenterTabDrag(drag, props.sessionKey || '')) {
+    const dragId: string = drag.tabId
+    if (drag.sourcePaneId !== (props.paneId ?? 'main')) {
+      // 跨 Pane：页签级 drop 按 dragover 中点指示线插到该页签旁（§6.3 落点 1）——
+      // 锚点与指示线一致，不得退化为无锚点追加到末尾（BUG-3）
+      const place = reorderHint.value?.tabId === tab.id ? reorderHint.value.place : 'after'
+      emit('move-to-pane', {
+        tabId: dragId,
+        fromPaneId: drag.sourcePaneId,
+        toPaneId: props.paneId ?? 'main',
+        targetTabId: tab.id,
+        place,
+      })
+    } else {
+      // 同 Pane：现有中点排序语义不变
+      const place = reorderHint.value?.tabId === tab.id ? reorderHint.value.place : 'after'
+      emit('reorder', dragId, tab.id, place)
+    }
   }
   draggingTabId.value = null
   reorderHint.value = null
+  clearCenterTabDrag()
 }
 
 /** 末位非 chat 页签 id（栏根「移到最后」落点的插入锚点）；只剩 chat 时返回 null。 */
@@ -299,10 +358,19 @@ function onBarReorderDragover(e: DragEvent) {
   // 指针在某页签上时由 tab-item 级 handler 负责（chat 在其内早退、保持禁止光标），栏根不接管——
   // 否则冒泡上来的 dragover 会把页签级指示线覆盖成「末位 after」
   if ((e.target as HTMLElement | null)?.closest?.('.tab-item')) return
+  // 跨 Pane 拖拽：目标 Pane 只有 chat 时 lastNonChatTabId() 为 null 也要接受（§6.3），
+  // 栏根空白 = 追加到末尾（moveTabToPane 无锚点分支）
+  const drag = readCenterTabDrag()
+  if (drag && drag.sourcePaneId !== (props.paneId ?? 'main') && isValidCenterTabDrag(drag, props.sessionKey || '')) {
+    e.preventDefault()
+    if (dt) dt.dropEffect = 'move'
+    crossPaneBarHover.value = true
+    return
+  }
   const lastId = lastNonChatTabId()
   if (!lastId) return
   e.preventDefault()
-  dt.dropEffect = 'move'
+  if (dt) dt.dropEffect = 'move'
   reorderHint.value = { tabId: lastId, place: 'after' }
 }
 
@@ -311,12 +379,18 @@ function onBarReorderDrop(e: DragEvent) {
   if (!dt || !dt.types.includes(TAB_REORDER_MIME)) return
   // 页签上的 drop 由 onTabDrop 处理（chat 早退后不在此兜底，保持「chat 不可落」口径）
   if ((e.target as HTMLElement | null)?.closest?.('.tab-item')) return
-  const lastId = lastNonChatTabId()
-  if (!lastId) return
-  const dragId = draggingTabId.value
-  if (dragId) emit('reorder', dragId, lastId, 'after')
+  const drag = readCenterTabDrag()
+  if (isValidCenterTabDrag(drag, props.sessionKey || '') && drag.sourcePaneId !== (props.paneId ?? 'main')) {
+    // 跨 Pane 追加（§6.3 落点 2：目标 Pane 只有 chat 时也接受）
+    emit('move-to-pane', { tabId: drag.tabId, fromPaneId: drag.sourcePaneId, toPaneId: props.paneId ?? 'main' })
+  } else {
+    const lastId = lastNonChatTabId()
+    if (lastId && draggingTabId.value) emit('reorder', draggingTabId.value, lastId, 'after')
+  }
   draggingTabId.value = null
   reorderHint.value = null
+  crossPaneBarHover.value = false
+  clearCenterTabDrag()
   // preventDefault 已由相邻的 @drop.prevent="onBarDrop" 覆盖
 }
 

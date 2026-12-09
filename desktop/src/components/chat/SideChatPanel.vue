@@ -186,6 +186,7 @@ import { useSessionStore } from '../../stores/session'
 import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useStreamWS } from '../../composables/useStreamWS'
+import { setTabSending } from '../../composables/useCenterTabs'
 import { api } from '../../api'
 import { cloudProjectKeyForNewTask } from '../../utils/cloud-project'
 import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../../utils/chatMessage'
@@ -512,6 +513,17 @@ async function loadOlderForkPreview(): Promise<boolean> {
 }
 
 const sending = ref(false)
+// D19 流式禁移登记（分屏 §6.1）：本面板的 tabId 在 sending 变化时登记/注销进
+// useCenterTabs 的流式禁移注册表，splitPane / moveTabToPane 据此拒绝 remount 流式 Tab
+//（tabId 占位阶段是 side:-{ts}，会话落库后 updateSideTaskTab 不改 id，与注册键一致）
+// BUG-N1：immediate——挂载时会话可能已在 RUNNING（REST 快照晚到窗口期），初值登记不遗漏；
+// BUG-N2：disposed——卸载后（KeepAlive deactivate 期间 watch 仍活跃）迟到的 sending=true
+//（REST 竞态写回）不得再登记，否则全局分屏永久锁死。
+let sendingDisposed = false
+watch(sending, (isSending) => {
+  if (sendingDisposed) return
+  setTabSending(props.tabId, isSending)
+}, { immediate: true })
 /** 发送互斥：仅防双击/双 Enter 重入。与 sending（忙碌/loading）分离——执行中 sending 由 phase 置位，不能拿来拦入队。 */
 const sendInFlight = ref(false)
 const waitingForSave = ref(false)
@@ -730,7 +742,8 @@ watch(
       }
 
       realSessionId.value = newId
-      subscribe(String(newId))
+      // 分屏 §7.6：边路面板 owner 全权负责订阅生命周期（事件分支不再隐式订阅）
+      subscribe(String(newId), `side:${newId}`)
       await loadSideSessionMeta()
       // Fork 模式下后端已将主会话消息复制到边路会话，需从 REST 拉取以展示历史消息
       if (contextMode.value === 'fork') {
@@ -937,7 +950,7 @@ onMounted(async () => {
   window.addEventListener('mao:markdown-rendered', handleMarkdownRendered)
 
   if (hasRealSession.value) {
-    subscribe(String(realSessionId.value))
+    subscribe(String(realSessionId.value), `side:${realSessionId.value}`)
     await Promise.all([loadSideSessionMeta(), fetchMessages(), fetchQueue()])
     resumeFollow()
   }
@@ -959,6 +972,11 @@ onUnmounted(() => {
   pendingSendCleanup?.()
   pendingSendCleanup = null
 
+  // D19 兜底清除：卸载后注册表不得残留本面板的 sending 状态（否则 Tab 被永久锁死禁移）
+  // BUG-N2：先置 disposed 再清除，封死「清除之后 watch 迟到一次 sending=true 重新登记」的竞态
+  sendingDisposed = true
+  setTabSending(props.tabId, false)
+
   window.removeEventListener('device_status', handleDeviceStatus)
 
   const el = messagesContainer.value
@@ -969,7 +987,7 @@ onUnmounted(() => {
   disposeScroll()
 
   if (hasRealSession.value) {
-    unsubscribe(String(realSessionId.value))
+    unsubscribe(String(realSessionId.value), `side:${realSessionId.value}`)
   } else {
     sessionStore.clearMessages(placeholderCacheKey.value)
   }

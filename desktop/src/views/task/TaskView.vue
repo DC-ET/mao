@@ -34,42 +34,59 @@
           <button type="button" class="index-error-btn" @click="forceNewTask">仍要新建任务</button>
         </div>
       </div>
-      <CenterTabBar
-        v-if="tabs.length > 1"
-        :agent-id="isNewTaskMode ? null : (agentId || null)"
-        :agent-name="agentName || null"
-        :tabs="tabs"
-        :active-tab-id="activeTabId"
-        @activate="activateTab"
-        @close="closeTab"
-        @close-all="closeAllFileTabs"
-        @close-others="closeOtherTabs"
-        @close-right="closeRightTabs"
-        @reorder="reorderTab"
-        @workspace-file-drop="handleWorkspaceFileDrop"
-      />
-      <CenterTabContainer
-        :tabs="tabs"
-        :active-tab-id="activeTabId"
-        :session-id="sessionIdForTabs"
-        :file-provider="fileProvider"
-        :git-provider="gitProvider"
-        :execution-mode="executionMode"
-        :workspace="workspace"
-        :agent-running="isActiveSessionPhase(currentPhase)"
-        @open-file="handleOpenFile"
-        @add-file-to-chat="handleAddFileToChat"
-        @add-commit-to-chat="quoteReplyToChat"
-        @paths-changed="applyWorkspacePathChange"
-        @tree-refresh="refreshFileTree"
-        @locate-in-tree="revealInFileTree"
-        @open-git-diff="handleOpenGitDiff"
-        @open-commit-diff="handleOpenCommitDiff"
-        @open-branch-diff="handleOpenBranchDiff"
-        @git-changed="refreshInspectorGit"
-        @use-for-new-task="handleUseForNewTask"
-        @open-file-manager="openWorkspaceFileManagerTab"
-      />
+      <CenterPaneLayout
+        :panes="panes"
+        :active-pane-id="activePaneId"
+        :orientation="orientation"
+        :ratio="ratio"
+        :session-key="sessionIdForTabs"
+        :split-enabled="splitAvailable"
+        @focus-pane="setActivePane"
+        @ratio-change="setSplitRatio"
+        @orientation-change="setSplitOrientation"
+        @close-split="closeSplit"
+        @split="onPaneSplit"
+        @move-to-pane="onMoveToPane"
+      >
+        <template #pane="{ paneId }">
+          <CenterPane
+            :pane-id="asPaneId(paneId)"
+            :tabs="paneTabs(asPaneId(paneId))"
+            :active-tab-id="paneActiveTabId(asPaneId(paneId))"
+            :agent-id="isNewTaskMode ? null : (agentId || null)"
+            :agent-name="agentName || null"
+            :session-id="sessionIdForTabs"
+            :file-provider="fileProvider"
+            :git-provider="gitProvider"
+            :execution-mode="executionMode"
+            :workspace="workspace"
+            :agent-running="isActiveSessionPhase(currentPhase)"
+            :split-active="panes.length >= 2"
+            :session-key="sessionIdForTabs"
+            @activate="activateTab"
+            @close="closeTab"
+            @close-all="closeAllFileTabs"
+            @close-others="closeOtherTabs"
+            @close-right="closeRightTabs"
+            @reorder="reorderTab"
+            @move-to-pane="onMoveToPane"
+            @move-to-other-pane="onMoveToOtherPane"
+            @workspace-file-drop="handleWorkspaceFileDrop"
+            @open-file="handleOpenFile"
+            @add-file-to-chat="handleAddFileToChat"
+            @add-commit-to-chat="quoteReplyToChat"
+            @paths-changed="applyWorkspacePathChange"
+            @tree-refresh="refreshFileTree"
+            @locate-in-tree="revealInFileTree"
+            @open-git-diff="handleOpenGitDiff"
+            @open-commit-diff="handleOpenCommitDiff"
+            @open-branch-diff="handleOpenBranchDiff"
+            @git-changed="refreshInspectorGit"
+            @use-for-new-task="handleUseForNewTask"
+            @open-file-manager="openWorkspaceFileManagerTab"
+          />
+        </template>
+      </CenterPaneLayout>
     </div>
 
     <TaskInspector
@@ -132,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, provide, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
+import { ref, computed, provide, reactive, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAgentStore } from '../../stores/agent'
@@ -148,11 +165,15 @@ import { useWorkspaceFileProvider } from '../../composables/workspace-file-provi
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { useWorkspaceGitProvider } from '../../composables/workspace-git-provider'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
+import CenterPaneLayout from '../../components/center/CenterPaneLayout.vue'
+import CenterPane from '../../components/center/CenterPane.vue'
+import { isAndroidCapacitor } from '../../utils/capacitor'
 import type { GitChangedFile } from '../../types/git'
 import type { FileChange, SendDelivery } from '../../types/chat'
 import { deliveryKey, resolveDeliveryUrlWithToken } from '../../utils/deliveryUrl'
 import type { FileRangeQuotePayload } from '../../utils/selection-quote'
-import type { SideTaskContextMode } from '../../types/file-browser'
+import type { SideTaskContextMode, CenterPaneId } from '../../types/file-browser'
+import { setTabSending } from '../../composables/useCenterTabs'
 import type { SideTaskEntryOptions } from '../../composables/useCenterTabs'
 import type { WorkspaceDragEntry } from '../../utils/workspaceDrag'
 import { getToken } from '../../utils/auth-storage'
@@ -165,8 +186,6 @@ import { loadChannelWorkspaceLabels } from '../../utils/channel-labels'
 import TaskIndexPanel from '../../components/task/TaskIndexPanel.vue'
 import TaskInspector from '../../components/task/TaskInspector.vue'
 import type { WorkspaceOverviewEntry } from '../../types/workspace-overview'
-import CenterTabBar from '../../components/center/CenterTabBar.vue'
-import CenterTabContainer from '../../components/center/CenterTabContainer.vue'
 import OnboardingOverlay from '../../components/onboarding/OnboardingOverlay.vue'
 import ReadinessPending from '../../components/onboarding/ReadinessPending.vue'
 import { useReadinessStore } from '../../stores/readiness'
@@ -231,7 +250,6 @@ const chatTodos = ref<any[]>([])
 const chatContextWindow = ref<any>(null)
 const chatSending = ref(false)
 const chatPendingApprovals = ref<any[]>([])
-const chatFocusInput = ref<(() => void) | null>(null)
 
 // Provide shared refs for ChatPanel
 provide('agentId', agentId)
@@ -290,15 +308,15 @@ function syncChatState(state: {
   if (state.agentName !== undefined) agentName.value = state.agentName
   if (state.todos !== undefined) chatTodos.value = state.todos
   if (state.contextWindow !== undefined) chatContextWindow.value = state.contextWindow
-  if (state.sending !== undefined) chatSending.value = state.sending
+  if (state.sending !== undefined) {
+    chatSending.value = state.sending
+    // D19 流式禁移登记：chat Tab 流式中禁止 splitPane / moveTabToPane（remount 会丢实例级流式状态）
+    setTabSending('chat', state.sending)
+  }
   if (state.pendingApprovals !== undefined) chatPendingApprovals.value = state.pendingApprovals
 }
 
 provide('syncChatState', syncChatState)
-provide('chatFocusInput', chatFocusInput)
-// 向导「开始任务」把示例文案填进新建态 Composer 的通道（与 chatFocusInput 同一注入惯例）
-const chatPrefillInput = ref<((text: string) => void) | null>(null)
-provide('chatPrefillInput', chatPrefillInput)
 
 // ── 首启向导（首次成功体验）───────────────────────────────────────────────
 const readinessStore = useReadinessStore()
@@ -395,12 +413,16 @@ provide('unregisterChatInput', unregisterChatInput)
 provide('addFileToChat', handleAddFileToChat)
 
 function withChatInput(apply: (handle: ChatInputHandle) => void) {
-  const tabId = activeTabId.value
-  const handle = chatInputHandles.value[tabId]
+  // 分屏 §8.4：先取焦点 Pane 激活 Tab 的 handle（同会话内非 chat Tab 已注册的旧语义不变）
+  const handle = chatInputHandles.value[activeTabId.value]
   if (handle) {
     nextTick(() => apply(handle))
     return
   }
+  // 兜底切到 chat 所属 Pane 的 'chat' handle：只在 chatPaneId 的 Pane 内切 Tab，
+  // 且先 setActivePane（焦点跟过去，检查器 / TabBar 激活态一致）
+  const chatPane = chatPaneId.value
+  if (activePaneId.value !== chatPane) setActivePane(chatPane)
   activateTab('chat')
   nextTick(() => {
     const main = chatInputHandles.value['chat']
@@ -425,7 +447,104 @@ provide('quoteFileRangeToChat', quoteFileRangeToChat)
 
 // Center tabs
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { tabs, activeTab, activeTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
+const { tabs, activeTab, activeTabId, allTabs, hasSendingTab, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, closeSplit, setSplitOrientation, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
+
+// ===== 分屏布局接线（分屏方案 §5.2 / §6）=====
+
+/** Pane 的 TabBar 视图投影（模板函数调用，响应性来自内部 sessionTabsMap ref 读取）。 */
+function paneTabs(paneId: 'main' | 'secondary') {
+  return paneView(paneId)
+}
+
+/** 槽位插槽参数是宽 string：收窄到 CenterPaneId（布局只发 'main'/'secondary'）。 */
+function asPaneId(v: string): 'main' | 'secondary' {
+  return v === 'secondary' ? 'secondary' : 'main'
+}
+
+/**
+ * 分屏可用性（§6.2）：非安卓 Capacitor + 非新建态 + 至少两个不同 Tab + 无流式 + 非窄窗。
+ * 单 Pane 内容区四边缘落点据此开关；双 Pane 后移动不受此限（移动是收回手段）。
+ */
+const splitAvailable = computed(() => {
+  if (isAndroidCapacitor()) return false
+  if (isNewTaskMode.value) return false
+  if (hasSendingTab.value) return false
+  if (isMobileViewport.value) return false
+  const chatExists = true // chat 隐式 Tab 恒存在
+  return chatExists && allTabs.value.length >= 1
+})
+
+/** 单 Pane 边缘 drop → splitPane（§6.2；状态机内部校验 D19 / 源空，失败静默）。 */
+function onPaneSplit(payload: { tabId: string; edge: 'left' | 'right' | 'top' | 'bottom' }) {
+  splitPane(payload.tabId, payload.edge)
+}
+
+/** 跨 Pane 移动（TabBar / 内容区落点共用）：状态机内部校验归属与 D19；页签级 drop 带中点锚点。 */
+function onMoveToPane(payload: {
+  tabId: string
+  fromPaneId: 'main' | 'secondary'
+  toPaneId: 'main' | 'secondary'
+  targetTabId?: string
+  place?: 'before' | 'after'
+}) {
+  moveTabToPane(payload)
+}
+
+/** 右键「移到另一屏」：等价 moveTabToPane 到另一 Pane（无锚点追加）。 */
+function onMoveToOtherPane(tabId: string) {
+  const from = panes.value.find(p => p.tabIds.includes(tabId)) || panes.value.find(p => p.id === chatPaneId.value)
+  if (!from) return
+  const to = panes.value.find(p => p.id !== from.id)
+  if (!to) return
+  moveTabToPane({ tabId, fromPaneId: from.id, toPaneId: to.id })
+}
+
+// ===== 分屏布局偏好持久化（D14 / §9.1：仅方向与比例，Tab 成员与顺序不持久化）=====
+
+// BUG-N3：写路径不监听 [orientation, ratio] 状态投影——那会把会话切换 / 工厂初始化
+//（horizontal/0.5）也当成用户操作，覆盖已保存偏好。写点已收敛到 useCenterTabs 的
+// 用户操作出口：splitPane（落点方向 + 恢复的偏好比例）、setSplitOrientation、setSplitRatio。
+// 读路径在 useCenterTabs.splitPane：拆分时用上次偏好做比例初值（方向由落点 edge 决定，§6.2）。
+
+// 窄窗降级（§9.2）：进入窄窗（≤768px / 安卓壳）自动收起为单 Pane，不自动恢复——
+// 保留焦点 Pane 及其激活 Tab（BUG-5：写死 panes[0] 会把用户正在看的屏合并掉）。
+// 阈值抖动（拖窗口边缘反复跨界）时第二次进入不重复合并（合并已在单 Pane 态 no-op）。
+watch(isMobileViewport, (mobile) => {
+  if (mobile && panes.value.length >= 2) collapseToPane(activePaneId.value)
+})
+
+// ===== 聊天 Pane 隔离（分屏方案 §7.1：MainChatPane 覆盖 pane 相关键，宿主持注册表）=====
+
+/** pane 私有 phase 登记（§7.1）：currentPhase 只镜像焦点 Pane，后台 Pane 不打扰检查器。 */
+const paneChatPhases: Record<CenterPaneId, TaskPhase> = reactive({ main: 'IDLE', secondary: 'IDLE' })
+function reportPanePhase(paneId: CenterPaneId, phase: TaskPhase) {
+  paneChatPhases[paneId] = phase
+  if (activePaneId.value === paneId) currentPhase.value = phase
+}
+// 焦点切换时镜像源跟着切（含单 Pane 归一化后 main 唯一）
+watch(activePaneId, (paneId) => {
+  currentPhase.value = paneChatPhases[paneId] ?? 'IDLE'
+})
+
+/** chat focus / prefill handle 按 Pane 登记（§8.4 全局入口取 chatPaneId 的 handle）。 */
+const paneChatHandles = ref<Record<CenterPaneId, { focus: () => void; prefill: (text: string) => void } | null>>({ main: null, secondary: null })
+function registerPaneChatHandles(paneId: CenterPaneId, handles: { focus: () => void; prefill: (text: string) => void } | null) {
+  paneChatHandles.value = { ...paneChatHandles.value, [paneId]: handles }
+}
+provide('paneChatRegistry', {
+  reportPhase: reportPanePhase,
+  registerHandles: registerPaneChatHandles,
+  // BUG-1 焦点守卫：MainChatPane 的宿主 phase 采纳仅在本 Pane 是焦点时生效
+  isFocused: (paneId: CenterPaneId) => activePaneId.value === paneId,
+})
+
+/**
+ * 全局「聚焦 / 预填聊天输入框」通道（§8.4）：分屏后 ChatPanel 的 handle 写进
+ * paneChatHandles（按 Pane 存），原单例 ref 不再有写入方。这里把旧 provide 键
+ * 代理到 chatPaneId 的 handle——向导 / loadSession / 路由切换等全局入口无须感知 Pane。
+ */
+const chatFocusInput = computed<(() => void) | null>(() => paneChatHandles.value[chatPaneId.value]?.focus ?? null)
+const chatPrefillInput = computed<((text: string) => void) | null>(() => paneChatHandles.value[chatPaneId.value]?.prefill ?? null)
 
 // 浏览器直播 Tab 的本会话入口：ChatPanel / SideChatPanel 的 chip 直接调这里，
 // 不再绕 hub 的 activeSessionId + router.push（用户点了 A 会话却看到 B 会话画面，

@@ -1,0 +1,109 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  TAB_REORDER_MIME,
+  beginCenterTabDrag,
+  clearCenterTabDrag,
+  edgeFromPoint,
+  hasCenterTabDragPayload,
+  isValidCenterTabDrag,
+  readCenterTabDrag,
+} from './center-tab-drag'
+import { persistCenterSplitLayout, readCenterSplitLayout } from './center-split-layout'
+
+const store = new Map<string, string>()
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+  clear: () => store.clear(),
+})
+
+const RECT = { left: 100, top: 100, width: 400, height: 300 }
+
+describe('edgeFromPoint（分屏 §6.2 边缘落点）', () => {
+  it('距左边缘 28px 内命中 left', () => {
+    expect(edgeFromPoint(RECT, 115, 250, 28)).toBe('left')
+  })
+
+  it('距右边缘 28px 内命中 right', () => {
+    expect(edgeFromPoint(RECT, 490, 250, 28)).toBe('right')
+  })
+
+  it('距上 / 下边缘 28px 内命中 top / bottom', () => {
+    expect(edgeFromPoint(RECT, 300, 110, 28)).toBe('top')
+    expect(edgeFromPoint(RECT, 300, 395, 28)).toBe('bottom')
+  })
+
+  it('内容区中心不命中任何边缘', () => {
+    expect(edgeFromPoint(RECT, 300, 250, 28)).toBeNull()
+  })
+
+  it('角落点命中更近的那条边（左上角 → left）', () => {
+    expect(edgeFromPoint(RECT, 105, 105, 28)).toBe('left')
+  })
+})
+
+describe('模块级拖拽载荷（F9：drop 不读 getData）', () => {
+  beforeEach(() => {
+    clearCenterTabDrag()
+  })
+
+  it('beginCenterTabDrag 写入载荷，readCenterTabDrag 返回同载荷', () => {
+    beginCenterTabDrag({ tabId: 'file:/ws/a.ts', sourcePaneId: 'main', sessionKey: '42' })
+    const drag = readCenterTabDrag()
+    expect(drag?.tabId).toBe('file:/ws/a.ts')
+    expect(drag?.sourcePaneId).toBe('main')
+    expect(drag?.sessionKey).toBe('42')
+    expect(drag?.active).toBe(true)
+  })
+
+  it('sessionKey 不匹配时 isValidCenterTabDrag 拒绝（防陈旧载荷跨会话误用）', () => {
+    beginCenterTabDrag({ tabId: 'x', sourcePaneId: 'main', sessionKey: '42' })
+    expect(isValidCenterTabDrag(readCenterTabDrag(), '43')).toBe(false)
+    expect(isValidCenterTabDrag(readCenterTabDrag(), '42')).toBe(true)
+  })
+
+  it('clearCenterTabDrag 后 read 返回 null，校验不通过', () => {
+    beginCenterTabDrag({ tabId: 'x', sourcePaneId: 'main', sessionKey: '42' })
+    clearCenterTabDrag()
+    expect(readCenterTabDrag()).toBeNull()
+    expect(isValidCenterTabDrag(readCenterTabDrag(), '42')).toBe(false)
+  })
+
+  it('无载荷时 readCenterTabDrag 返回 null', () => {
+    expect(readCenterTabDrag()).toBeNull()
+  })
+})
+
+describe('hasCenterTabDragPayload（dragover 判型，protected mode 只查 types）', () => {
+  it('types 含 Tab MIME 即 true；工作区文件 MIME 不误判', () => {
+    expect(hasCenterTabDragPayload({ types: [TAB_REORDER_MIME] } as unknown as DataTransfer)).toBe(true)
+    expect(hasCenterTabDragPayload({ types: ['application/x-mao-entries'] } as unknown as DataTransfer)).toBe(false)
+    expect(hasCenterTabDragPayload(null)).toBe(false)
+  })
+})
+
+describe('center-split-layout 持久化（§9.1：仅方向与比例）', () => {
+  beforeEach(() => {
+    store.clear()
+  })
+
+  it('写入后读回一致', () => {
+    persistCenterSplitLayout({ orientation: 'vertical', ratio: 0.4 })
+    expect(readCenterSplitLayout()).toEqual({ v: 1, orientation: 'vertical', ratio: 0.4 })
+  })
+
+  it('比例越界钳制到 0.25–0.75', () => {
+    persistCenterSplitLayout({ orientation: 'horizontal', ratio: 0.9 })
+    expect(readCenterSplitLayout().ratio).toBe(0.75)
+  })
+
+  it('坏 JSON 回退缺省（horizontal + 0.5）', () => {
+    store.set('mao:center-split-layout:v1', '{oops')
+    expect(readCenterSplitLayout()).toEqual({ v: 1, orientation: 'horizontal', ratio: 0.5 })
+  })
+
+  it('空存储回退缺省', () => {
+    expect(readCenterSplitLayout()).toEqual({ v: 1, orientation: 'horizontal', ratio: 0.5 })
+  })
+})

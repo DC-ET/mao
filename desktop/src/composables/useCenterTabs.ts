@@ -1,8 +1,18 @@
 import { ref, computed, watch, effectScope, type Ref } from 'vue'
-import type { Tab, SessionTabState, SideTaskContextMode, SideTaskForkSource } from '../types/file-browser'
+import type {
+  Tab,
+  SessionTabState,
+  SessionCenterTabsState,
+  CenterPaneId,
+  CenterSplitOrientation,
+  CenterPaneState,
+} from '../types/file-browser'
+import { clampCenterSplitRatio } from '../types/file-browser'
+import type { SideTaskContextMode, SideTaskForkSource } from '../types/file-browser'
 import type { FileChange } from '../types/chat'
 import { getClosedSideTaskIds, markSideTaskClosed, unmarkSideTaskClosed, normalizeSideTaskTitle, type SideTaskSummary } from '../utils/side-task-tabs'
 import { getPersistedActiveTab, persistActiveTab } from '../utils/center-active-tab'
+import { persistCenterSplitLayout, readCenterSplitLayout } from '../utils/center-split-layout'
 import { retargetTabPath, type WorkspacePathChange } from '../utils/workspace-tab-paths'
 import { useSessionStore } from '../stores/session'
 
@@ -20,6 +30,25 @@ export interface SideTaskEntryOptions {
 const sessionTabsMap = ref<Map<string, SessionTabState>>(new Map())
 const currentSessionId = ref('')
 
+/**
+ * 流式禁移注册表（D19）：tab.id → sending 状态，宿主（TaskView）经返回的
+ * setTabSending 登记。模块级单例：TaskView 与各 useCenterTabs 实例生命周期不同，
+ * splitPane / moveTabToPane 必须能读到任意实例登记的状态。
+ */
+const sendingTabIds = ref<Set<string>>(new Set())
+
+/**
+ * 宿主登记面板流式状态（D19）：TaskView 经 syncChatState / SideChatPanel 等的 sending
+ * 上报写入。splitPane / moveTabToPane 据此拒绝移动流式中的 Tab（跨 Pane 移动必然
+ * remount，会丢 sending / startedAt 等实例级状态）。
+ */
+export function setTabSending(tabId: string, sending: boolean): void {
+  const next = new Set(sendingTabIds.value)
+  if (sending) next.add(tabId)
+  else next.delete(tabId)
+  sendingTabIds.value = next
+}
+
 const CHAT_TAB: Tab = { id: 'chat', type: 'chat', title: '主会话' }
 
 /**
@@ -30,31 +59,180 @@ const CHAT_TAB: Tab = { id: 'chat', type: 'chat', title: '主会话' }
  */
 const NEW_TASK_TABS_KEY = '__new_task__'
 
+// ===== Pane 状态机基础（分屏方案 §4）=====
+
+/** 主 Pane / 次 Pane 的视觉顺序不变量：panes 数组顺序 === 视觉顺序，单 Pane 恒为 main。 */
+const MAIN_PANE_ID: CenterPaneId = 'main'
+const SECONDARY_PANE_ID: CenterPaneId = 'secondary'
+
+/**
+ * 会话 Tab 状态工厂：所有 `{ tabs: [], activeTabId: 'chat' }` 字面量初始化点的唯一收敛点
+ * （§4.1）。新建态 / 无会话同样落到此工厂，保证运行期任何状态都带完整 Pane 字段。
+ */
+export function createSessionCenterTabsState(): SessionCenterTabsState {
+  return {
+    tabs: [],
+    panes: [{ id: MAIN_PANE_ID, tabIds: [], activeTabId: 'chat' }],
+    chatPaneId: MAIN_PANE_ID,
+    activePaneId: MAIN_PANE_ID,
+    orientation: 'horizontal',
+    ratio: 0.5,
+  }
+}
+
+/**
+ * 归一化：任何会话状态进入内存前过一遍（§4.1）。
+ * - 旧结构 `{ tabs, activeTabId }`（无 panes）迁移为单 Pane main 模型；
+ * - 已是新结构时修复不变量：缺失字段补默认、ratio 钳制、pane 激活态悬空回退 chat。
+ */
+/** 旧结构（改造前）：只有 tabs + activeTabId，无 Pane 字段。 */
+interface LegacySessionTabState {
+  tabs?: Tab[]
+  activeTabId?: string
+  panes?: CenterPaneState[]
+  chatPaneId?: CenterPaneId
+  activePaneId?: CenterPaneId
+  orientation?: CenterSplitOrientation
+  ratio?: number
+}
+
+export function normalizeSessionTabState(input: unknown): SessionCenterTabsState {
+  const legacy = input as Partial<LegacySessionTabState> | null
+  const tabs = Array.isArray(legacy?.tabs) ? legacy!.tabs : []
+  const rawActive = typeof legacy?.activeTabId === 'string' ? legacy!.activeTabId : 'chat'
+
+  // 已带 Pane 结构：保留原值，仅做不变量修复
+  if (legacy && Array.isArray(legacy.panes) && legacy.panes.length > 0
+    && legacy.chatPaneId && legacy.activePaneId && legacy.orientation) {
+    const panes = legacy.panes.map(p => ({
+      id: p.id,
+      tabIds: Array.isArray(p.tabIds) ? [...p.tabIds] : [],
+      activeTabId: typeof p.activeTabId === 'string' ? p.activeTabId : 'chat',
+    }))
+    const state: SessionCenterTabsState = {
+      tabs,
+      panes,
+      chatPaneId: legacy.chatPaneId,
+      activePaneId: legacy.activePaneId,
+      orientation: legacy.orientation,
+      ratio: clampCenterSplitRatio(legacy.ratio),
+    }
+    repairStateInvariants(state, tabs)
+    return state
+  }
+
+  // 旧结构迁移：全部 Tab 归入 main Pane（chat 隐式归属 main）
+  return {
+    tabs,
+    panes: [{
+      id: MAIN_PANE_ID,
+      tabIds: tabs.map(t => t.id),
+      activeTabId: rawActive,
+    }],
+    chatPaneId: MAIN_PANE_ID,
+    activePaneId: MAIN_PANE_ID,
+    orientation: 'horizontal',
+    ratio: 0.5,
+  }
+}
+
+/** 修复不变量（§4.2）：不抛错，按「能通过的最接近状态」修复。 */
+function repairStateInvariants(state: SessionCenterTabsState, tabs: Tab[]): void {
+  const validPaneIds = new Set<CenterPaneId>([MAIN_PANE_ID, SECONDARY_PANE_ID])
+  // pane 去重 + 只留合法 id；空则补 main
+  const seen = new Set<string>()
+  let panes = state.panes.filter(p => validPaneIds.has(p.id) && !seen.has(p.id) && seen.add(p.id))
+  if (panes.length === 0) panes = [{ id: MAIN_PANE_ID, tabIds: tabs.map(t => t.id), activeTabId: 'chat' }]
+  state.panes = panes
+  if (!validPaneIds.has(state.chatPaneId) || !panes.some(p => p.id === state.chatPaneId)) {
+    state.chatPaneId = panes[0].id
+  }
+  if (!validPaneIds.has(state.activePaneId) || !panes.some(p => p.id === state.activePaneId)) {
+    state.activePaneId = panes[0].id
+  }
+  if (state.orientation !== 'horizontal' && state.orientation !== 'vertical') {
+    state.orientation = 'horizontal'
+  }
+  state.ratio = clampCenterSplitRatio(state.ratio)
+  // pane 激活态悬空修复：非 chat 且不在本 pane tabIds 里 → 回退 chat（chat 不在本 pane 时再由调用方兜底）
+  for (const p of panes) {
+    if (p.activeTabId !== 'chat' && !p.tabIds.includes(p.activeTabId)) {
+      p.activeTabId = 'chat'
+    }
+  }
+  // 每个 tab 恰好归属一个 pane：多余归属清掉，无归属补到最后一个 pane
+  const owned = new Set<string>()
+  for (const p of panes) p.tabIds = p.tabIds.filter(id => {
+    if (owned.has(id)) return false
+    owned.add(id)
+    return tabs.some(t => t.id === id)
+  })
+  for (const t of tabs) {
+    if (!owned.has(t.id) && panes.length > 0) panes[panes.length - 1].tabIds.push(t.id)
+  }
+}
+
+/**
+ * 单 Pane 归一化（§4.2 不变量 10）：收敛为单 Pane 时剩余 Pane 归一化为 main，
+ * 数组顺序 = 视觉顺序，焦点与 chat 归属随之迁移。
+ */
+function normalizeToSinglePane(state: SessionCenterTabsState, keepPaneId: CenterPaneId): void {
+  const keep = state.panes.find(p => p.id === keepPaneId) || state.panes[0]
+  state.panes = [{ id: MAIN_PANE_ID, tabIds: keep.tabIds, activeTabId: keep.activeTabId }]
+  if (state.chatPaneId === keepPaneId) state.chatPaneId = MAIN_PANE_ID
+  state.activePaneId = MAIN_PANE_ID
+}
+
 /**
  * 模块级边路任务 Tab 打开函数（供顶部搜索等脱离 TaskView 上下文的入口使用）。
  * 始终按显式 parentSessionId 操作模块级单例 Map，不依赖 currentSessionId——
  * 因此不受 router.push 异步加载会话的影响；restoreSideTaskTabs 只会合并数据、不重置已激活 Tab。
  */
-export function openSideTaskTabFor(parentSessionId: string, sideSessionId: number, title: string) {
+export function openSideTaskTabFor(
+  parentSessionId: string,
+  sideSessionId: number,
+  title: string,
+  paneId?: CenterPaneId,
+) {
   if (!parentSessionId || sideSessionId <= 0) return
   // 从搜索结果重新打开：清除「用户曾关闭」记录，保证刷新后 restoreSideTaskTabs 仍能恢复该 Tab
   unmarkSideTaskClosed(parentSessionId, sideSessionId)
   const sid = String(parentSessionId)
   let state = sessionTabsMap.value.get(sid)
   if (!state) {
-    state = { tabs: [], activeTabId: 'chat' }
+    state = createSessionCenterTabsState()
     sessionTabsMap.value.set(sid, state)
   }
   const existing = state.tabs.find(t => t.type === 'side_task' && t.sideSessionId === sideSessionId)
   if (existing) {
     existing.title = normalizeSideTaskTitle(title)
-    state.activeTabId = existing.id
+    activateInPaneFor(state, paneId, existing.id)
   } else {
     const id = 'side:' + sideSessionId
+    const targetPane = resolveTargetPane(state, paneId)
     state.tabs.push({ id, type: 'side_task', title: normalizeSideTaskTitle(title), sideSessionId })
-    state.activeTabId = id
+    targetPane.tabIds.push(id)
+    activateInPaneFor(state, paneId, id)
   }
   notifyTabsChanged(sid)
+}
+
+/** 模块级写入的激活/新建统一收口（D17）：paneId 缺省 = 该会话焦点 Pane。 */
+function activateInPaneFor(state: SessionTabState, paneId: CenterPaneId | undefined, tabId: string): CenterPaneState {
+  const pane = resolveTargetPane(state, paneId)
+  pane.activeTabId = tabId
+  // 激活 chat = 转移 chat 归属到该 Pane（不变量 3/8）
+  if (tabId === 'chat') state.chatPaneId = pane.id
+  state.activePaneId = pane.id
+  return pane
+}
+
+/** 解析目标 Pane（D17）：显式 paneId 优先；缺省 = 焦点 Pane；焦点非法回退 main。 */
+function resolveTargetPane(state: SessionTabState, paneId?: CenterPaneId): CenterPaneState {
+  const byId = paneId ? state.panes.find(p => p.id === paneId) : undefined
+  if (byId) return byId
+  const focused = state.panes.find(p => p.id === state.activePaneId)
+  return focused || state.panes[0]
 }
 
 function findSideTaskTab(state: SessionTabState, sideSessionId: number) {
@@ -97,19 +275,21 @@ export function resetCenterTabs() {
  * 打开「我的工作区」总览 Tab。供顶栏等脱离 TaskView 的入口使用。
  * sessionKey 缺省用当前会话；皆空时落到新建态占位键。
  */
-export function openWorkspaceOverviewTabFor(sessionKey?: string) {
+export function openWorkspaceOverviewTabFor(sessionKey?: string, paneId?: CenterPaneId) {
   const key = sessionKey || currentSessionId.value || NEW_TASK_TABS_KEY
   let state = sessionTabsMap.value.get(key)
   if (!state) {
-    state = { tabs: [], activeTabId: 'chat' }
+    state = createSessionCenterTabsState()
     sessionTabsMap.value.set(key, state)
   }
   const existing = state.tabs.find(t => t.type === 'workspace_overview')
   if (existing) {
-    state.activeTabId = existing.id
+    activateInPaneFor(state, paneId, existing.id)
   } else {
+    const targetPane = resolveTargetPane(state, paneId)
     state.tabs.push({ id: 'workspace', type: 'workspace_overview', title: '我的工作区' })
-    state.activeTabId = 'workspace'
+    targetPane.tabIds.push('workspace')
+    activateInPaneFor(state, paneId, 'workspace')
   }
   notifyTabsChanged(key)
 }
@@ -123,12 +303,12 @@ export function openWorkspaceOverviewTabFor(sessionKey?: string) {
  * 旧会话并写脏它的激活态记录，目标会话里则没有 Tab（用户看到「会话切走了、Tab 没开」）。
  * 这里显式按 sessionId 落表，并从模块级 Map 直接取状态，不依赖任何组件实例。
  */
-export function openBrowserLiveTabFor(sessionId: string, liveSessionId?: number | null) {
+export function openBrowserLiveTabFor(sessionId: string, liveSessionId?: number | null, paneId?: CenterPaneId) {
   const sid = String(sessionId || '')
   if (!sid) return
   let state = sessionTabsMap.value.get(sid)
   if (!state) {
-    state = { tabs: [], activeTabId: 'chat' }
+    state = createSessionCenterTabsState()
     sessionTabsMap.value.set(sid, state)
   }
   // 同会话重复打开清「用户曾关闭」无意义（直播 Tab 不参与该记账），直接激活/新建
@@ -136,15 +316,17 @@ export function openBrowserLiveTabFor(sessionId: string, liveSessionId?: number 
   if (existing) {
     existing.title = '浏览器'
     if (liveSessionId != null) existing.browserLiveSessionId = liveSessionId
-    state.activeTabId = existing.id
+    activateInPaneFor(state, paneId, existing.id)
   } else {
+    const targetPane = resolveTargetPane(state, paneId)
     state.tabs.push({
       id: 'browser-live',
       type: 'browser_live',
       title: '浏览器',
       ...(liveSessionId != null ? { browserLiveSessionId: liveSessionId } : {}),
     })
-    state.activeTabId = 'browser-live'
+    targetPane.tabIds.push('browser-live')
+    activateInPaneFor(state, paneId, 'browser-live')
   }
   notifyTabsChanged(sid)
 }
@@ -178,9 +360,13 @@ function notifyTabsChanged(changedSessionId?: string, syncOnly = false) {
   const sid = changedSessionId || currentSessionId.value
   if (sid && !syncOnly) {
     const state = sessionTabsMap.value.get(sid)
-    const activeId = state?.activeTabId || 'chat'
-    const tab = state?.tabs.find(t => t.id === activeId)
-    recordActiveTabFor(sid, tab ?? CHAT_TAB)
+    if (state) {
+      // 焦点 Pane 的激活 Tab 才是「用户当前看到的 Tab」（§8.1）
+      const focusedPane = state.panes.find(p => p.id === state.activePaneId) || state.panes[0]
+      const activeId = focusedPane?.activeTabId || 'chat'
+      const tab = activeId === 'chat' ? CHAT_TAB : state.tabs.find(t => t.id === activeId)
+      recordActiveTabFor(sid, tab ?? CHAT_TAB)
+    }
   }
   // Map 内部变更不会自动触发 computed，需要替换 Map 引用
   sessionTabsMap.value = new Map(sessionTabsMap.value)
@@ -217,11 +403,12 @@ function recordActiveTabFor(sid: string, tab: Tab) {
 let sideTaskReadWatchRegistered = false
 const sideTaskReadScope = effectScope(true)
 
-/** 模块级派生：当前激活 Tab 的边路任务 ID（非 side_task Tab 返回 null）。 */
+/** 模块级派生：焦点 Pane 激活 Tab 的边路任务 ID（非 side_task Tab 返回 null）。 */
 function resolveActiveSideTaskId(): number | null {
   const state = sessionTabsMap.value.get(currentSessionId.value)
   if (!state) return null
-  const activeId = state.activeTabId || 'chat'
+  const focusedPane = state.panes.find(p => p.id === state.activePaneId) || state.panes[0]
+  const activeId = focusedPane?.activeTabId || 'chat'
   if (activeId === 'chat') return null
   const tab = state.tabs.find(t => t.id === activeId)
   return tab && tab.type === 'side_task' && tab.sideSessionId != null && tab.sideSessionId > 0
@@ -246,7 +433,7 @@ function ensureSideTaskReadWatch() {
   })
 }
 
-export function useCenterTabs(activeSessionId: Ref<string | null>) {
+export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: CenterPaneId) {
   const sessionStore = useSessionStore()
   // Sync currentSessionId with the provided ref
   watch(activeSessionId, (newId) => {
@@ -268,33 +455,344 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     const key = sid || currentSessionId.value || NEW_TASK_TABS_KEY
     let state = sessionTabsMap.value.get(key)
     if (!state) {
-      state = { tabs: [], activeTabId: 'chat' }
+      state = createSessionCenterTabsState()
       sessionTabsMap.value.set(key, state)
     }
     return state
   }
 
+  /**
+   * 本实例的「默认 Pane」：显式 paneId 的实例固定该 Pane（Pane 内组件用）；
+   * 缺省跟随会话焦点 Pane（TopNav 等全局入口用，D11）。焦点非法回退 main。
+   */
+  function resolveDefaultPane(state: SessionTabState): CenterPaneState {
+    const byId = paneId ? state.panes.find(p => p.id === paneId) : undefined
+    if (byId) return byId
+    const focused = state.panes.find(p => p.id === state.activePaneId)
+    return focused || state.panes[0]
+  }
+
+  /** 全局去重（D18）：按 tab.id 全会话查找；命中返回 Tab 与其归属 Pane。 */
+  function findTabWithPane(state: SessionTabState, tabId: string): { tab: Tab; pane: CenterPaneState } | null {
+    const tab = state.tabs.find(t => t.id === tabId)
+    if (!tab) return null
+    const pane = state.panes.find(p => p.tabIds.includes(tabId))
+      // 激活态为 chat 不影响非 chat Tab 的归属查找；找不到归属时兜底焦点 Pane
+      || state.panes.find(p => p.id === state.activePaneId)
+      || state.panes[0]
+    return { tab, pane }
+  }
+
+  /** 把「激活 tabId」落到指定 Pane；tabId === 'chat' 时同时转移 chat 归属。 */
+  function activateInPane(state: SessionTabState, targetPaneId: CenterPaneId, tabId: string): void {
+    const pane = state.panes.find(p => p.id === targetPaneId)
+    if (!pane) return
+    if (tabId === 'chat') {
+      state.chatPaneId = targetPaneId
+      pane.activeTabId = 'chat'
+    } else if (pane.tabIds.includes(tabId)) {
+      pane.activeTabId = tabId
+    }
+    state.activePaneId = targetPaneId
+  }
+
+  // ===== 派生状态（Pane 视图）=====
+
+  const panes = computed<CenterPaneState[]>(() => getSessionState().panes)
+  const activePaneId = computed<CenterPaneId>(() => getSessionState().activePaneId)
+  const chatPaneId = computed<CenterPaneId>(() => getSessionState().chatPaneId)
+  const orientation = computed<CenterSplitOrientation>(() => getSessionState().orientation)
+  const ratio = computed<number>(() => getSessionState().ratio)
+
   const tabs = computed<Tab[]>(() => {
     const state = getSessionState()
-    return [CHAT_TAB, ...state.tabs]
+    const viewPane = resolveDefaultPane(state)
+    // Pane 视图：chat 在首位（不变量 8），后跟本 Pane 的 tabIds；全局集合并未变，
+    // 这里只做展示投影——面板/编辑等写操作仍直接操作 state.tabs
+    const paneTabs = viewPane.tabIds
+      .map(id => state.tabs.find(t => t.id === id))
+      .filter((t): t is Tab => t != null)
+    return [CHAT_TAB, ...paneTabs]
   })
 
-  const activeTabId = computed({
-    get: () => getSessionState().activeTabId || 'chat',
+  /** 全局 Tab 集合（含 chat 外的全部 Tab，不分 Pane）：分屏可用性判定等宿主用。 */
+  const allTabs = computed<Tab[]>(() => getSessionState().tabs)
+
+  /** 是否有任意 Tab 处于流式（D19 注册表非空）：分屏入口 / 边缘落点据此禁用。 */
+  const hasSendingTab = computed<boolean>(() => sendingTabIds.value.size > 0)
+
+  const activeTabId = computed<string>({
+    get: () => resolveDefaultPane(getSessionState()).activeTabId || 'chat',
     set: (val: string) => {
       const state = getSessionState()
-      state.activeTabId = val
+      activateInPane(state, resolveDefaultPane(state).id, val)
       notifyTabsChanged()
     }
   })
 
-  const activeTab = computed(() => {
-    return tabs.value.find(t => t.id === activeTabId.value) || CHAT_TAB
+  const activeTab = computed<Tab>(() => {
+    const state = getSessionState()
+    const id = resolveDefaultPane(state).activeTabId || 'chat'
+    if (id === 'chat') return CHAT_TAB
+    return state.tabs.find(t => t.id === id) || CHAT_TAB
   })
 
   // 用户实际查看的边路任务：激活 side_task Tab 时清除其未读；切到其他 Tab 时记录为 null。
   // 完成事件据此判断是否标未读（不再以父会话激活推断已读）。
   ensureSideTaskReadWatch()
+
+  /**
+   * 指定 Pane 的 TabBar 视图投影（分屏 §5.3：双 Pane 时每个 Pane 独立 Tab 栏）。
+   * 形状与 `tabs` 投影一致：chat 在首位，后跟该 Pane 的 tabIds。Pane 不存在时回退焦点 Pane。
+   */
+  function paneView(target: CenterPaneId): Tab[] {
+    const state = getSessionState()
+    const pane = state.panes.find(p => p.id === target) || resolveDefaultPane(state)
+    const paneTabs = pane.tabIds
+      .map(id => state.tabs.find(t => t.id === id))
+      .filter((t): t is Tab => t != null)
+    return [CHAT_TAB, ...paneTabs]
+  }
+
+  /** 指定 Pane 的激活 Tab id（空 Pane 归一化后不会出现，兜底 'chat'）。 */
+  function paneActiveTabId(target: CenterPaneId): string {
+    const state = getSessionState()
+    const pane = state.panes.find(p => p.id === target) || resolveDefaultPane(state)
+    return pane.activeTabId || 'chat'
+  }
+
+  // ===== Pane 状态机 API（分屏方案 §4.3）=====
+
+  /** 切换焦点 Pane：只改 activePaneId，不改任何 Tab 归属（§8.1）。 */
+  function setActivePane(target: CenterPaneId): void {
+    const state = getSessionState()
+    if (!state.panes.some(p => p.id === target)) return
+    state.activePaneId = target
+    notifyTabsChanged()
+  }
+
+  /**
+   * 把 tabId 拆分到新 Pane（§6.2）：edge 决定方向与数组位置。
+   * 返回 false 表示拆分不成立（源 Pane 会变空、tab 不存在、双 Pane 已满或流式中 D19）。
+   */
+  function splitPane(tabId: string, edge: 'left' | 'right' | 'top' | 'bottom'): boolean {
+    const state = getSessionState()
+    if (state.panes.length >= 2) return false
+    const orientation: CenterSplitOrientation = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
+    const insertBefore = edge === 'left' || edge === 'top'
+    const commitSplit = (newPane: CenterPaneState, sourcePane: CenterPaneState) => {
+      if (insertBefore) {
+        const srcIdx = state.panes.indexOf(sourcePane)
+        state.panes.splice(srcIdx, 0, newPane)
+      } else {
+        state.panes.push(newPane)
+      }
+      // 不变量 11：ratio 始终表示数组第一项占比；拆分时恢复上次分屏比例偏好
+      //（D14 / §9.1「方向与比例偏好供下次分屏使用」；工具函数内部已做 0.25–0.75
+      // 钳制与无偏好回退 0.5）。方向仍由落点 edge 决定（§6.2），不读偏好。
+      state.orientation = orientation
+      state.ratio = readCenterSplitLayout().ratio
+      // BUG-N3：拆分本身也是用户操作——落点 edge 决定的新方向与恢复的偏好比例
+      // 立即写入持久化，作为该会话此后 splitRatio 调整的基线（不依赖状态投影 watch）。
+      persistCenterSplitLayout({ orientation, ratio: state.ratio })
+      state.activePaneId = newPane.id
+      notifyTabsChanged()
+    }
+
+    if (tabId === 'chat') {
+      // chat 拆分：只转移 chatPaneId，chat 不进 tabIds（不变量 1/7）
+      if (isTabIdSending('chat')) return false
+      const srcPane = state.panes.find(p => p.id === state.chatPaneId)
+      if (!srcPane) return false
+      // 源 Pane 移走 chat 后必须仍有 Tab，否则变空 → 拆分不成立（§6.2 规则 6）
+      if (srcPane.tabIds.length === 0) return false
+      const newPane: CenterPaneState = { id: SECONDARY_PANE_ID, tabIds: [], activeTabId: 'chat' }
+      state.chatPaneId = newPane.id
+      if (srcPane.activeTabId === 'chat') {
+        srcPane.activeTabId = srcPane.tabIds[srcPane.tabIds.length - 1]
+      }
+      commitSplit(newPane, srcPane)
+      return true
+    }
+
+    const found = findTabWithPane(state, tabId)
+    if (!found) return false
+    const { pane } = found
+    // 流式禁移守卫（D19）：跨 Pane 移动 / 拆分都会 remount，流式中拒绝
+    if (isTabIdSending(tabId)) return false
+    // 源 Pane 移走该 Tab 后变空（且不拥有 chat）→ 拆分不成立（§6.2 规则 6）
+    const remaining = pane.tabIds.filter(id => id !== tabId)
+    if (state.chatPaneId !== pane.id && remaining.length === 0) return false
+    const newPane: CenterPaneState = { id: SECONDARY_PANE_ID, tabIds: [tabId], activeTabId: tabId }
+    // 移除源归属
+    pane.tabIds = remaining
+    if (pane.activeTabId === tabId) {
+      pane.activeTabId = remaining.length > 0 ? remaining[remaining.length - 1] : 'chat'
+    }
+    commitSplit(newPane, pane)
+    return true
+  }
+
+  /**
+   * 跨 Pane 移动 Tab（§4.4）：一次原子完成移动 + 焦点 + 空源收敛，
+   * 只调一次 notifyTabsChanged，绝不走 closeTab（避免 side_task 误标记）。
+   * chat 移动只转移 chatPaneId（D4）。流式中拒绝（D19）。
+   */
+  function moveTabToPane(input: {
+    tabId: string
+    fromPaneId: CenterPaneId
+    toPaneId: CenterPaneId
+    targetTabId?: string
+    place?: 'before' | 'after'
+  }): boolean {
+    const state = getSessionState()
+    const from = state.panes.find(p => p.id === input.fromPaneId)
+    const to = state.panes.find(p => p.id === input.toPaneId)
+    if (!from || !to || from.id === to.id) return false
+
+    if (input.tabId === 'chat') {
+      // chat 移动：只转移 chatPaneId，chat 不进 tabIds（D4 / 不变量 7）
+      if (state.chatPaneId !== from.id) return false
+      if (isTabIdSending('chat')) return false
+      // 锚点只影响视觉（chat 在 Pane 内恒为首位，不变量 8），不进 tabIds
+      // 源 Pane 移走 chat 后变空（tabIds 已空）→ 移动后删除源 Pane
+      const srcEmptyAfter = from.tabIds.length === 0
+      state.chatPaneId = to.id
+      to.activeTabId = 'chat'
+      from.activeTabId = from.tabIds.length > 0 ? from.tabIds[from.tabIds.length - 1] : 'chat'
+      state.activePaneId = to.id
+      if (srcEmptyAfter) {
+        state.panes = state.panes.filter(p => p.id !== from.id)
+        normalizeToSinglePane(state, to.id)
+      }
+      notifyTabsChanged()
+      return true
+    }
+
+    const tab = state.tabs.find(t => t.id === input.tabId)
+    if (!tab) return false
+    // 流式禁移守卫（D19）：跨 Pane 移动必然 remount，sending 中拒绝
+    if (isTabIdSending(input.tabId)) return false
+    const fromIdx = from.tabIds.indexOf(input.tabId)
+    if (fromIdx === -1) return false
+    // 目标锚点校验：锚点必须存在于目标 Pane
+    if (input.targetTabId != null && !to.tabIds.includes(input.targetTabId)) return false
+    from.tabIds.splice(fromIdx, 1)
+    // 跨 Pane 移动必然 remount（§5.3）：递增 viewVersion 防陈旧 KeepAlive 复用
+    tab.viewVersion = (tab.viewVersion ?? 0) + 1
+    if (input.targetTabId != null) {
+      const anchorIdx = to.tabIds.indexOf(input.targetTabId)
+      to.tabIds.splice(input.place === 'before' ? anchorIdx : anchorIdx + 1, 0, input.tabId)
+    } else {
+      to.tabIds.push(input.tabId)
+    }
+    to.activeTabId = input.tabId
+    from.activeTabId = from.tabIds.length > 0
+      ? from.tabIds[Math.min(fromIdx, from.tabIds.length - 1)]
+      : 'chat'
+    state.activePaneId = to.id
+    if (from.tabIds.length === 0 && state.chatPaneId !== from.id) {
+      // 源 Pane 变空（不拥有 chat）：删除并归一化（焦点已在目标 Pane）
+      state.panes = state.panes.filter(p => p.id !== from.id)
+      normalizeToSinglePane(state, to.id)
+    }
+    notifyTabsChanged()
+    return true
+  }
+
+  /**
+   * 收敛到指定 Pane（§4.4 / §9.2）：保留该 Pane 及其激活 Tab，另一 Pane 的非 chat Tab
+   * 按原顺序追加；必要时转移 chat 归属；最终归一化为 main。不触发 markSideTaskClosed。
+   */
+  function collapseToPane(target: CenterPaneId): void {
+    const state = getSessionState()
+    if (state.panes.length < 2) return
+    const keep = state.panes.find(p => p.id === target)
+    const other = state.panes.find(p => p.id !== target)
+    if (!keep || !other) return
+    keep.tabIds.push(...other.tabIds)
+    if (state.chatPaneId === other.id) state.chatPaneId = keep.id
+    state.panes = [keep]
+    normalizeToSinglePane(state, keep.id)
+    notifyTabsChanged()
+  }
+
+  /** 关闭分屏（D13）：保留视觉第一个 Pane，第二个 Pane 的 Tab 按原顺序合并过去。 */
+  function closeSplit(): void {
+    const state = getSessionState()
+    if (state.panes.length < 2) return
+    const first = state.panes[0]
+    const second = state.panes[1]
+    first.tabIds.push(...second.tabIds)
+    if (state.chatPaneId === second.id) {
+      state.chatPaneId = first.id
+      first.activeTabId = second.activeTabId === 'chat' ? 'chat' : first.activeTabId
+    }
+    state.panes = [first]
+    normalizeToSinglePane(state, first.id)
+    notifyTabsChanged()
+  }
+
+  /** 切换布局方向（horizontal = 左右 / vertical = 上下）。 */
+  function setSplitOrientation(next: CenterSplitOrientation): void {
+    const state = getSessionState()
+    state.orientation = next === 'vertical' ? 'vertical' : 'horizontal'
+    // BUG-N3：持久化写点收敛到用户操作出口（D14 / §9.1）——方向是用户上次的选择，
+    // 供下次分屏使用；会话切换 / 工厂初始化不经过这里，不会覆盖已保存偏好。
+    persistCenterSplitLayout({ orientation: state.orientation, ratio: state.ratio })
+    notifyTabsChanged()
+  }
+
+  /** 更新分隔条比例（0.25–0.75 钳制，§4.2 不变量 9）。 */
+  function setSplitRatio(next: number): void {
+    const state = getSessionState()
+    state.ratio = clampCenterSplitRatio(next)
+    // BUG-N3：持久化写点收敛到用户操作出口——比例是用户上次拖出的偏好，
+    // 供下次分屏使用；会话切换 / 工厂初始化不经过这里，不会覆盖已保存偏好。
+    persistCenterSplitLayout({ orientation: state.orientation, ratio: state.ratio })
+    // 比例调整不落激活态记录，也无 Tab 变化，只替换 Map 引用刷新 computed
+    sessionTabsMap.value = new Map(sessionTabsMap.value)
+  }
+
+  /**
+   * Pane 内激活（§4.2 不变量 12）：所有改动「Pane 激活 Tab」的写路径的唯一出口。
+   * tabId === 'chat' 时同时转移 chat 归属到该 Pane。
+   */
+  function activateInPaneAndFocus(pane: CenterPaneId, tabId: string): void {
+    const state = getSessionState()
+    activateInPane(state, pane, tabId)
+    notifyTabsChanged()
+  }
+
+  // 流式禁移守卫（D19）：面板 sending 状态由宿主（TaskView）登记，key = tab.id。
+  // 注册表必须是模块级：TaskView 实例与各 useCenterTabs 实例生命周期不同，
+  // 实例级 ref 会让跨实例读到的 sending 状态互相看不见。
+  function isTabIdSending(tabId: string): boolean {
+    return sendingTabIds.value.has(tabId)
+  }
+
+  // ===== 打开类 API（全局去重 D18 + 默认落点焦点 Pane）=====
+
+  /**
+   * 激活已存在的 Tab：聚焦其归属 Pane 并激活该 Tab（D18 跨 Pane 激活）。
+   * 归属缺失（不变量被外力破坏）时补进默认 Pane，避免激活悬空。
+   */
+  function activateExistingTab(state: SessionTabState, tab: Tab): void {
+    let owner = state.panes.find(p => p.tabIds.includes(tab.id))
+    if (!owner) {
+      owner = resolveDefaultPane(state)
+      if (!owner.tabIds.includes(tab.id)) owner.tabIds.push(tab.id)
+    }
+    activateInPane(state, owner.id, tab.id)
+  }
+
+  /** 新建 Tab 的统一插入点：tabs 集合 + 默认 Pane 归属 + 激活（不变量 12）。 */
+  function insertNewTab(state: SessionTabState, tab: Tab): void {
+    const targetPane = resolveDefaultPane(state)
+    state.tabs.push(tab)
+    targetPane.tabIds.push(tab.id)
+    activateInPane(state, targetPane.id, tab.id)
+  }
 
   function openFileTab(filePath: string, title: string, workspaceRoot?: string) {
     const state = getSessionState()
@@ -306,14 +804,12 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     if (existing) {
       // Increment version to force remount, ensuring latest file content is loaded
       existing.version = (existing.version ?? 0) + 1
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
     const id = root ? `file:${root}:${filePath}` : 'file:' + filePath
-    const newTab: Tab = { id, type: 'file', title, filePath, version: 0, ...(root ? { workspaceRoot: root } : {}) }
-    state.tabs.push(newTab)
-    state.activeTabId = id
+    insertNewTab(state, { id, type: 'file', title, filePath, version: 0, ...(root ? { workspaceRoot: root } : {}) })
     notifyTabsChanged()
   }
 
@@ -354,11 +850,11 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
       if (delivery.fileId != null) existing.deliveryFileId = delivery.fileId
       else delete existing.deliveryFileId
       existing.version = (existing.version ?? 0) + 1
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
-    const newTab: Tab = {
+    insertNewTab(state, {
       id,
       type: 'file',
       title,
@@ -368,9 +864,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
       ...(delivery.bytes != null ? { deliveryBytes: delivery.bytes } : {}),
       ...(delivery.fileId != null ? { deliveryFileId: delivery.fileId } : {}),
       version: 0,
-    }
-    state.tabs.push(newTab)
-    state.activeTabId = id
+    })
     notifyTabsChanged()
   }
 
@@ -394,23 +888,21 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
       existing.fileChange = { ...change }
       existing.quoteRevision = quoteRevisionFor(filePath)
       existing.title = title || existing.title
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
     const fileName = filePath.split(/[/\\]/).pop() || filePath
     const tabTitle = title || (source === 'git' ? `${fileName} (Git)` : `${fileName} (变更)`)
     const id = idPrefix + filePath
-    const newTab: Tab = {
+    insertNewTab(state, {
       id,
       type: 'diff',
       title: tabTitle,
       filePath,
       fileChange: { ...change },
       quoteRevision: quoteRevisionFor(filePath),
-    }
-    state.tabs.push(newTab)
-    state.activeTabId = id
+    })
     notifyTabsChanged()
   }
 
@@ -444,19 +936,17 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
         existing.forkFrom = opts.fork ?? undefined
         existing.sourceSessionId = opts.sourceSessionId
       }
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
     const id = 'side:' + sideSessionId
-    const newTab: Tab = {
+    insertNewTab(state, {
       id, type: 'side_task', title: normalizeSideTaskTitle(title), sideSessionId,
       contextMode: opts.contextMode ?? 'none',
       ...(opts.fork ? { forkFrom: opts.fork } : {}),
       ...(opts.sourceSessionId != null ? { sourceSessionId: opts.sourceSessionId } : {}),
-    }
-    state.tabs.push(newTab)
-    state.activeTabId = id
+    })
     notifyTabsChanged()
   }
 
@@ -492,10 +982,9 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     const existing = state.tabs.find(t => t.type === 'trace' && t.id === id)
     if (existing) {
       existing.traceSessionId = target
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
     } else {
-      state.tabs.push({ id, type: 'trace', title: opts?.title || '轨迹', traceSessionId: target })
-      state.activeTabId = id
+      insertNewTab(state, { id, type: 'trace', title: opts?.title || '轨迹', traceSessionId: target })
     }
     notifyTabsChanged(key)
   }
@@ -509,12 +998,11 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     // 只认会话自己的文件管理。总览打开的是带 workspaceRoot 的另一批页签，不能被这次打开顶掉。
     const existing = state.tabs.find(t => t.id === 'file-manager')
     if (existing) {
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
-    state.tabs.push({ id: 'file-manager', type: 'file_manager', title: '文件管理' })
-    state.activeTabId = 'file-manager'
+    insertNewTab(state, { id: 'file-manager', type: 'file_manager', title: '文件管理' })
     notifyTabsChanged()
   }
 
@@ -530,17 +1018,16 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     if (existing) {
       existing.title = '浏览器'
       if (liveSessionId != null) existing.browserLiveSessionId = liveSessionId
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
-    state.tabs.push({
+    insertNewTab(state, {
       id: 'browser-live',
       type: 'browser_live',
       title: '浏览器',
       ...(liveSessionId != null ? { browserLiveSessionId: liveSessionId } : {}),
     })
-    state.activeTabId = 'browser-live'
     notifyTabsChanged()
   }
 
@@ -551,17 +1038,16 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     const id = 'fm:' + entry.path
     const existing = state.tabs.find(t => t.id === id)
     if (existing) {
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
-    state.tabs.push({
+    insertNewTab(state, {
       id,
       type: 'file_manager',
       title: `文件 · ${entry.name}`,
       workspaceRoot: entry.path,
     })
-    state.activeTabId = id
     notifyTabsChanged()
   }
 
@@ -578,12 +1064,11 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
       : undefined
     if (existing) {
       if (focus) existing.gitRepoFocus = focus
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
-    state.tabs.push({ id: 'git', type: 'git', title: 'Git', gitRepoFocus: focus })
-    state.activeTabId = 'git'
+    insertNewTab(state, { id: 'git', type: 'git', title: 'Git', gitRepoFocus: focus })
     notifyTabsChanged()
   }
 
@@ -604,19 +1089,17 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     const existing = findSubagentTab(state, childSessionId)
     if (existing) {
       existing.title = title || existing.title
-      state.activeTabId = existing.id
+      activateExistingTab(state, existing)
       notifyTabsChanged()
       return
     }
     const id = 'subagent:' + childSessionId
-    const newTab: Tab = {
+    insertNewTab(state, {
       id,
       type: 'subagent',
       title: title || '子代理',
       sideSessionId: childSessionId,
-    }
-    state.tabs.push(newTab)
-    state.activeTabId = id
+    })
     notifyTabsChanged()
   }
 
@@ -690,7 +1173,12 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
           tab.quoteRevision = quoteRevisionFor(next.path)
         }
       }
-      if (state.activeTabId === oldId) state.activeTabId = tab.id
+      // 重定向改 tab.id：激活态记录在 Pane tabIds 里也要同步改，否则激活态悬空
+      for (const pane of state.panes) {
+        const tabIdx = pane.tabIds.indexOf(oldId)
+        if (tabIdx !== -1) pane.tabIds[tabIdx] = tab.id
+        if (pane.activeTabId === oldId) pane.activeTabId = tab.id
+      }
     }
     if (closing.length === 0) {
       notifyTabsChanged()
@@ -711,15 +1199,23 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     }
 
     state.tabs.splice(idx, 1)
-
-    // If closing the active tab, switch to adjacent or chat
-    if (state.activeTabId === tabId) {
-      if (state.tabs.length > 0) {
-        const newIdx = Math.min(idx, state.tabs.length - 1)
-        state.activeTabId = state.tabs[newIdx].id
-      } else {
-        state.activeTabId = 'chat'
+    // Pane 归属同步移除；关闭的是 Pane 激活 Tab 时按现有策略回退
+    const ownerPane = state.panes.find(p => p.tabIds.includes(tabId))
+    if (ownerPane) {
+      const paneIdx = ownerPane.tabIds.indexOf(tabId)
+      ownerPane.tabIds.splice(paneIdx, 1)
+      if (ownerPane.activeTabId === tabId) {
+        ownerPane.activeTabId = ownerPane.tabIds.length > 0
+          ? ownerPane.tabIds[Math.min(paneIdx, ownerPane.tabIds.length - 1)]
+          : (state.chatPaneId === ownerPane.id ? 'chat' : '')
       }
+      // Pane 变空（不拥有 chat）：删除并归一化到剩余 Pane（焦点跟随剩余 Pane）
+      if (ownerPane.tabIds.length === 0 && state.chatPaneId !== ownerPane.id) {
+        const remaining = state.panes.filter(p => p.id !== ownerPane.id)
+        state.panes = remaining
+        normalizeToSinglePane(state, remaining[0].id)
+      }
+      // 激活 Tab 只改了 ownerPane 自己，焦点 Pane 不变
     }
     notifyTabsChanged()
   }
@@ -741,7 +1237,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     if (!parentSessionId || sideTasks.length === 0) return
     const closed = getClosedSideTaskIds(parentSessionId)
     const restoreIds = opts?.restoreIds
-    const state = sessionTabsMap.value.get(parentSessionId) ?? { tabs: [], activeTabId: 'chat' }
+    const state = sessionTabsMap.value.get(parentSessionId) ?? createSessionCenterTabsState()
     let changed = false
 
     for (const st of sideTasks) {
@@ -759,6 +1255,9 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
       }
       const newTab: Tab = { id, type: 'side_task', title: normalizeSideTaskTitle(st.title), sideSessionId: st.id }
       state.tabs.push(newTab)
+      // 还原 Tab 落到 main Pane（刷新后默认单 Pane 恢复逻辑，分屏不持久化）
+      const mainPane = state.panes[0]
+      mainPane.tabIds.push(id)
       changed = true
     }
 
@@ -780,7 +1279,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
   ) {
     if (!parentSessionId || subagents.length === 0) return
     if (!opts?.openAll) return
-    const state = sessionTabsMap.value.get(parentSessionId) ?? { tabs: [], activeTabId: 'chat' }
+    const state = sessionTabsMap.value.get(parentSessionId) ?? createSessionCenterTabsState()
     let changed = false
     for (const sa of subagents) {
       const id = 'subagent:' + sa.id
@@ -797,6 +1296,8 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
         title: sa.title || '子代理',
         sideSessionId: sa.id,
       })
+      // 还原 Tab 落到 main Pane（刷新后默认单 Pane 恢复逻辑，分屏不持久化）
+      state.panes[0].tabIds.push(id)
       changed = true
     }
     if (changed) {
@@ -823,22 +1324,39 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
     if (!persisted) return
     const state = sessionTabsMap.value.get(sid)
     if (!state) return
-    if ((state.activeTabId || 'chat') !== 'chat') return
+    const focusedPane = state.panes.find(p => p.id === state.activePaneId) || state.panes[0]
+    if (!focusedPane || (focusedPane.activeTabId || 'chat') !== 'chat') return
     const target = persisted.sideSessionId != null
       ? state.tabs.find(t => (t.type === 'side_task' || t.type === 'subagent') && t.sideSessionId === persisted.sideSessionId)
       : persisted.tabId
         ? state.tabs.find(t => t.id === persisted.tabId)
         : undefined
     if (!target) return
-    state.activeTabId = target.id
+    activateExistingTab(state, target)
     // 显式带 sid：currentSessionId 可能还没同步到 sid（loadSession 中 setActiveSession
     // 之后紧接着同步调用本函数），不传会写到错误的会话 key 上。
     notifyTabsChanged(sid)
   }
 
+  /**
+   * 激活 Tab（跟随本实例默认 Pane：显式 paneId 实例固定该 Pane，全局实例跟随焦点 Pane）。
+   * 激活非本 Pane 的 Tab 时会连带把焦点切过去（D18 跨 Pane 激活）。
+   */
   function activateTab(tabId: string) {
     const state = getSessionState()
-    state.activeTabId = tabId
+    if (tabId === 'chat') {
+      activateInPane(state, state.chatPaneId, 'chat')
+      notifyTabsChanged()
+      return
+    }
+    const found = findTabWithPane(state, tabId)
+    if (found) {
+      activateExistingTab(state, found.tab)
+    } else {
+      // tab 尚未建出（restoreActiveTab 场景的边界）：落到默认 Pane，保持旧语义不抛错
+      const pane = resolveDefaultPane(state)
+      activateInPane(state, pane.id, 'chat')
+    }
     notifyTabsChanged()
   }
 
@@ -864,40 +1382,41 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
   /** 仅关闭文件类标签（file / diff），保留边路任务 / 子代理等非文件标签。 */
   function closeAllFileTabs() {
     const state = getSessionState()
-    state.tabs = state.tabs.filter(t => t.type !== 'file' && t.type !== 'diff')
-    if (state.activeTabId !== 'chat' && !state.tabs.some(t => t.id === state.activeTabId)) {
-      state.activeTabId = state.tabs.length > 0 ? state.tabs[state.tabs.length - 1].id : 'chat'
-    }
-    notifyTabsChanged()
+    const closing = state.tabs.filter(t => t.type === 'file' || t.type === 'diff').map(t => t.id)
+    for (const id of closing) closeTab(id)
   }
 
   /**
-   * 页签重排：仅非 chat 页签（state.tabs 内 splice），同位 no-op，激活态不变。
-   * 摘除后对 targetId 重算 findIndex，消除左移 / 右移两个方向的 off-by-one。
+   * 页签重排（D16：双 Pane 下仅作用于当前 Pane 的 tabIds）：
+   * 同位 no-op，激活态不变。摘除后对 targetId 重算 findIndex，消除左移 / 右移的 off-by-one。
    */
-  function reorderTab(dragId: string, targetId: string, place: 'before' | 'after') {
+  function reorderTab(dragId: string, targetId: string, place: 'before' | 'after', paneId?: CenterPaneId) {
     if (dragId === targetId || dragId === 'chat' || targetId === 'chat') return
     const state = getSessionState()
-    const from = state.tabs.findIndex(t => t.id === dragId)
-    const targetIdx = state.tabs.findIndex(t => t.id === targetId)
+    const pane = paneId ? state.panes.find(p => p.id === paneId) || resolveDefaultPane(state) : resolveDefaultPane(state)
+    const from = pane.tabIds.indexOf(dragId)
+    const targetIdx = pane.tabIds.indexOf(targetId)
     if (from === -1 || targetIdx === -1) return
-    const [moved] = state.tabs.splice(from, 1)
-    const nextTarget = state.tabs.findIndex(t => t.id === targetId) // 摘除后重算，消除左右向 off-by-one
-    state.tabs.splice(place === 'before' ? nextTarget : nextTarget + 1, 0, moved)
+    const [moved] = pane.tabIds.splice(from, 1)
+    const nextTarget = pane.tabIds.indexOf(targetId) // 摘除后重算，消除左右向 off-by-one
+    pane.tabIds.splice(place === 'before' ? nextTarget : nextTarget + 1, 0, moved)
     notifyTabsChanged()
   }
 
   /**
    * 关闭目标页签右侧的文件类页签（跳过 side_task / subagent，与 closeOtherTabs 口径一致；
-   * 目标为 'chat' 即关闭全部非 chat——内部容错路径，chat 无右键菜单 UI 不可达）。
-   * 逐个走 closeTab，side_task 关闭标记 / 激活回退等副作用不绕过。
+   * 目标为 'chat' 即关闭本 Pane 全部非 chat——内部容错路径，chat 无右键菜单 UI 不可达）。
+   * 双 Pane 下仅作用于当前 Pane（D16）。逐个走 closeTab，副作用不绕过。
    */
-  function closeRightTabs(tabId: string) {
+  function closeRightTabs(tabId: string, paneId?: CenterPaneId) {
     const state = getSessionState()
-    const startIdx = tabId === 'chat' ? -1 : state.tabs.findIndex(t => t.id === tabId)
+    const pane = paneId ? state.panes.find(p => p.id === paneId) || resolveDefaultPane(state) : resolveDefaultPane(state)
+    const startIdx = tabId === 'chat' ? -1 : pane.tabIds.indexOf(tabId)
     if (tabId !== 'chat' && startIdx === -1) return
-    const closing = state.tabs
+    const closing = pane.tabIds
       .slice(startIdx + 1)
+      .map(id => state.tabs.find(t => t.id === id))
+      .filter((t): t is Tab => !!t)
       .filter(t => t.type !== 'side_task' && t.type !== 'subagent')
       .map(t => t.id)
     for (const id of closing) closeTab(id)
@@ -906,14 +1425,38 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
   // 与菜单文案「关闭其他文件」对齐：只关文件/diff Tab，保留边路任务与子代理 Tab。
   // 早期实现是 state.tabs = [当前 tab]，会连带关掉边路任务，且漏掉 closeTab 里的
   // markSideTaskClosed 记账，导致用户关掉的边路 Tab 在 restoreSideTaskTabs 时又冒出来。
-  function closeOtherTabs(tabId: string) {
+  // 双 Pane 下仅作用于当前 Pane 的 tabIds（D16）。
+  function closeOtherTabs(tabId: string, paneId?: CenterPaneId) {
     const state = getSessionState()
-    state.tabs = state.tabs.filter(t => t.id === tabId || (t.type !== 'file' && t.type !== 'diff'))
-    if (state.tabs.some(t => t.id === tabId)) {
-      state.activeTabId = tabId
-    } else if (state.activeTabId !== 'chat' && !state.tabs.some(t => t.id === state.activeTabId)) {
-      // 在 chat Tab 上右键「关闭其他文件」：tabId 不在 state.tabs 里，回落到 chat
-      state.activeTabId = 'chat'
+    const pane = paneId ? state.panes.find(p => p.id === paneId) || resolveDefaultPane(state) : resolveDefaultPane(state)
+    const keepIds = new Set(pane.tabIds.filter(id => {
+      if (id === tabId) return true
+      const tab = state.tabs.find(t => t.id === id)
+      return !!tab && tab.type !== 'file' && tab.type !== 'diff'
+    }))
+    // 批量关闭逐个走 closeTab（保留 side_task 记账等副作用）， Pane 范围按 D16
+    const closing = pane.tabIds.filter(id => !keepIds.has(id))
+    for (const id of closing) closeTab(id)
+    // 关闭完成后：目标 Tab 仍在时保持激活；否则 Pane 内回落。
+    // 在 chat Tab 上右键（tabId==='chat'）：Pane 激活 Tab 未被关闭时保持不动（旧语义）。
+    if (tabId !== 'chat') {
+      if (pane.tabIds.includes(tabId)) activateInPane(state, pane.id, tabId)
+      else if (pane.activeTabId === '' || !pane.tabIds.includes(pane.activeTabId) && pane.activeTabId !== 'chat') {
+        activateInPane(state, pane.id, 'chat')
+      }
+    } else {
+      const stillValid = pane.activeTabId === 'chat'
+        ? state.chatPaneId === pane.id
+        : pane.tabIds.includes(pane.activeTabId)
+      if (!stillValid) {
+        if (state.chatPaneId === pane.id) activateInPane(state, pane.id, 'chat')
+        else if (pane.tabIds.length > 0) activateInPane(state, pane.id, pane.tabIds[pane.tabIds.length - 1])
+        else {
+          // Pane 无 chat 也无 Tab（不应发生）：聚焦另一 Pane 的激活态
+          const other = state.panes.find(p => p.id !== pane.id) || state.panes[0]
+          state.activePaneId = other.id
+        }
+      }
     }
     notifyTabsChanged()
   }
@@ -928,8 +1471,25 @@ export function useCenterTabs(activeSessionId: Ref<string | null>) {
 
   return {
     tabs,
+    allTabs,
+    hasSendingTab,
+    paneView,
+    paneActiveTabId,
     activeTabId,
     activeTab,
+    panes,
+    activePaneId,
+    chatPaneId,
+    orientation,
+    ratio,
+    setActivePane,
+    splitPane,
+    moveTabToPane,
+    collapseToPane,
+    closeSplit,
+    setSplitOrientation,
+    setSplitRatio,
+    activateInPane: activateInPaneAndFocus,
     openFileTab,
     openDeliveryFileTab,
     openDiffTab,

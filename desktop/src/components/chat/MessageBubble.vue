@@ -318,6 +318,7 @@ import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
 import type { Citation, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
+import type { CenterPaneId } from '../../types/file-browser'
 import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
@@ -586,7 +587,9 @@ function openCitation(c: Citation): void {
  * - 解析不到一律阻止整页导航，绝不让 WebView 落到不存在的 SPA 路由上。
  */
 const router = useRouter()
-const { openFileTab } = useCenterTabs(computed(() => sessionStore.activeSessionId))
+// 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文跟随焦点 Pane
+const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
+const { openFileTab } = useCenterTabs(computed(() => sessionStore.activeSessionId), centerPaneId)
 const messageWorkspace = computed(() =>
   (props.sessionId ? sessionStore.getSessionEntity(props.sessionId)?.workspace : undefined)
   || sessionStore.activeSession?.workspace

@@ -36,6 +36,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { editor as MonacoEditor } from 'monaco-editor'
 import type { FileChange } from '../../types/chat'
+import type { CenterPaneId } from '../../types/file-browser'
 import { applyMonacoTheme, loadMonaco, themeName, type MonacoModule } from '../../utils/monaco-loader'
 import { monacoLangFromExtension } from '../../utils/monaco-lang'
 import { useTheme } from '../../utils/theme'
@@ -61,7 +62,9 @@ const quoteFileRangeToChat = inject<((quote: FileRangeQuotePayload) => void) | n
 
 const sessionStore = useSessionStore()
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { openFileTab } = useCenterTabs(activeSessionIdRef)
+// 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文跟随焦点 Pane
+const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
+const { openFileTab } = useCenterTabs(activeSessionIdRef, centerPaneId)
 const { isDark } = useTheme()
 
 const viewMode = ref<'preview' | 'source'>('preview')

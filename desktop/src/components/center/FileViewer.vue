@@ -209,6 +209,7 @@ import { useMonacoViewer } from '../../composables/useMonacoViewer'
 import { attachMonacoQuote } from '../../composables/useMonacoQuote'
 import { useShowInFinder } from '../../composables/useShowInFinder'
 import type { FileRangeQuotePayload } from '../../utils/selection-quote'
+import type { CenterPaneId } from '../../types/file-browser'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { isWechatBrowser } from '../../utils/user-agent'
 import MarkdownContent from '../common/MarkdownContent.vue'
@@ -243,7 +244,9 @@ const emit = defineEmits<{
 
 const sessionStore = useSessionStore()
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { openFileTab } = useCenterTabs(activeSessionIdRef)
+// 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文（全局搜索预览等）跟随焦点 Pane
+const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
+const { openFileTab } = useCenterTabs(activeSessionIdRef, centerPaneId)
 
 const { canShowInFinder, showInFinder } = useShowInFinder(
   () => props.provider,

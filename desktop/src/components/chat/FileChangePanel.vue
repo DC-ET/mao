@@ -58,6 +58,7 @@
 import { ref, computed, reactive, watch, inject, type Ref } from 'vue'
 import { Document, ArrowDown } from '@element-plus/icons-vue'
 import type { FileChange } from '../../types/chat'
+import type { CenterPaneId } from '../../types/file-browser'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { toRelativeWorkspacePath, resolveWorkspaceFilePath } from '../../utils/workspace-path'
@@ -76,7 +77,9 @@ const props = defineProps<{
 
 const sessionStore = useSessionStore()
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId)
-const { openDiffTab } = useCenterTabs(activeSessionIdRef)
+// 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文跟随焦点 Pane
+const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
+const { openDiffTab } = useCenterTabs(activeSessionIdRef, centerPaneId)
 
 const executionMode = inject<string>('executionMode', 'CLOUD')
 const canOpenInFinder = typeof window !== 'undefined' && !!window.electronAPI?.showItemInFolder

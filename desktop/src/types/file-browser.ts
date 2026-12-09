@@ -79,9 +79,58 @@ export interface Tab {
    * nonce 每次点击加一，同一个仓库再点一次也会重新选中。
    */
   gitRepoFocus?: { path: string; nonce: number }
+  /**
+   * 跨 Pane 移动时递增（分屏方案 §5.3）：KeepAlive 缓存 key 含 paneId + viewVersion，
+   * 移动必然换实例，防止复用陈旧缓存。FileViewer 的 `version` 语义不变（重复打开强制刷新）。
+   */
+  viewVersion?: number
 }
 
-export interface SessionTabState {
-  tabs: Tab[]           // file tabs + side_task tabs only (chat tab is implicit)
-  activeTabId: string   // 'chat' or file/side_task tab id
+/** 中心分屏 Pane 标识：最多两个 Pane，`main` 为视觉第一 Pane（分屏方案 §4.1）。 */
+export type CenterPaneId = 'main' | 'secondary'
+
+/** 分屏方向：horizontal = 左右、vertical = 上下（分屏方案 §4.1）。 */
+export type CenterSplitOrientation = 'horizontal' | 'vertical'
+
+export interface CenterPaneState {
+  id: CenterPaneId
+  /** 不含隐式 chat；chat 归属由 SessionCenterTabsState.chatPaneId 表达 */
+  tabIds: string[]
+  /** 'chat' 或 tabIds 中的某个 id */
+  activeTabId: string
+}
+
+/**
+ * 中心 Tab 的 Pane 模型状态（分屏方案 §4）：`tabs` 保存当前会话全部非 chat Tab 集合，
+ * Pane 只保存归属（tabIds）与顺序，双 Pane 时 `panes.length === 2` 且数组顺序 = 视觉顺序。
+ */
+export interface SessionCenterTabsState {
+  /** 当前会话的完整非 chat Tab 集合；pane.tabIds 只保存归属与顺序 */
+  tabs: Tab[]
+  panes: CenterPaneState[]
+  chatPaneId: CenterPaneId
+  activePaneId: CenterPaneId
+  orientation: CenterSplitOrientation
+  /** 第一个 Pane 占总空间的比例，范围 0.25–0.75 */
+  ratio: number
+}
+
+/**
+ * 兼容别名：改造前的旧结构只有 tabs + activeTabId。分屏改造后所有初始化点收敛到
+ * `createSessionCenterTabsState()`，内存中统一持有 SessionCenterTabsState；
+ * 类型别名保留便于逐步迁移的类型可读性。
+ */
+export type SessionTabState = SessionCenterTabsState
+
+/** 比例钳制边界（分屏方案 §4.2 不变量 9 / §9.1）。 */
+export const CENTER_SPLIT_MIN_RATIO = 0.25
+export const CENTER_SPLIT_MAX_RATIO = 0.75
+
+/** 把任意输入钳制到 0.25–0.75；非法（非有限数 / 越界）回退 0.5（§9.1）。 */
+export function clampCenterSplitRatio(ratio: unknown): number {
+  const n = typeof ratio === 'number' ? ratio : Number(ratio)
+  if (!Number.isFinite(n)) return 0.5
+  if (n < CENTER_SPLIT_MIN_RATIO) return CENTER_SPLIT_MIN_RATIO
+  if (n > CENTER_SPLIT_MAX_RATIO) return CENTER_SPLIT_MAX_RATIO
+  return n
 }

@@ -1528,3 +1528,99 @@ describe('useStreamWS 直播连接健康（方案 C）', () => {
     expect(store.isTransportStale(1_032_001)).toBe(true)
   })
 })
+
+describe('useStreamWS 订阅引用计数（分屏 §7.6）', () => {
+  async function connectedInstance() {
+    const ws = useStreamWS()
+    const pending = ws.connect()
+    sockets[0].open()
+    await pending
+    return ws
+  }
+
+  it('同一 owner 对同一 sid 幂等：重复 subscribe 只发一次 subscribe 帧', async () => {
+    const ws = await connectedInstance()
+    await ws.subscribe('9', 'main:chat')
+    await ws.subscribe('9', 'main:chat')
+    expect(sockets[0].sent.filter(m => m.type === 'subscribe' && m.sessionId === 9)).toHaveLength(1)
+  })
+
+  it('同 sid 两个 owner：退订一个不发 unsubscribe 帧，最后一个才发', async () => {
+    const ws = await connectedInstance()
+    await ws.subscribe('501', 'main:chat')
+    await ws.subscribe('501', 'side:501')
+    await ws.unsubscribe('501', 'main:chat')
+    expect(sockets[0].sent.filter(m => m.type === 'unsubscribe')).toHaveLength(0)
+    // 最后一个 owner 退出才真正退订
+    await ws.unsubscribe('501', 'side:501')
+    expect(sockets[0].sent.filter(m => m.type === 'unsubscribe' && m.sessionId === 501)).toHaveLength(1)
+  })
+
+  it('D20：chat 跨 Pane 移动期间无退订/重订抖动（owner 固定 main:chat）', async () => {
+    const ws = await connectedInstance()
+    await ws.subscribe('9', 'main:chat')
+    // 跨 Pane 移动：key 含 paneId 触发 remount，旧实例进 KeepAlive 缓存（deactivate
+    // 不 unmount，不触发退订）；新实例 setup 再 subscribe——同 owner 命中幂等分支，
+    // 引用计数不变，不产生任何 subscribe / unsubscribe 帧
+    await ws.subscribe('9', 'main:chat')
+    expect(sockets[0].sent.filter(m => m.type === 'subscribe' && m.sessionId === 9)).toHaveLength(1)
+    expect(sockets[0].sent.filter(m => m.type === 'unsubscribe')).toHaveLength(0)
+  })
+
+  it('重连后按计数表 key 补订：边路 / 子代理订阅不丢失，每个 sid 只补订一次', async () => {
+    const ws = await connectedInstance()
+    await ws.subscribe('501', 'side:501')
+    await ws.subscribe('502', 'subagent:502')
+
+    sockets[0].close()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    await expect(ws.connect()).resolves.toBeUndefined()
+
+    const subs = sockets[1].sent.filter(m => m.type === 'subscribe')
+    expect(subs.map(m => m.sessionId).sort()).toEqual([501, 502])
+    expect(sockets[1].sent.filter(m => m.type === 'unsubscribe')).toHaveLength(0)
+  })
+
+  it('subscribe 发送失败回滚计数，重连后能补订', async () => {
+    const ws = useStreamWS()
+    void ws.connect()
+    // 鉴权确认前 subscribe 不落 socket 且等待连接：让 connect 超时失败（15s）
+    sockets[0].autoAck = false
+    sockets[0].open()
+    const sub = ws.subscribe('501', 'main:chat')
+    sockets[0].close()
+    await vi.advanceTimersByTimeAsync(15_000)
+    await expect(sub).resolves.toBe(false)
+    // 计数已回滚：重连成功后按 activeSession 补订路径兜底，不残留计数
+    await vi.advanceTimersByTimeAsync(1000)
+    sockets[1].open()
+    await expect(ws.connect()).resolves.toBeUndefined()
+    // 再次订阅仍会发 subscribe 帧（计数已回滚，0→1 重新触发）
+    const ok = await ws.subscribe('501', 'main:chat')
+    expect(ok).toBe(true)
+    expect(sockets[1].sent.filter(m => m.type === 'subscribe' && m.sessionId === 501)).toHaveLength(1)
+  })
+
+  it('事件分支不再隐式订阅（side / subagent 会话创建 / 追问）', async () => {
+    await connectedInstance()
+    sockets[0].message({ type: 'side_session_created', sessionId: 1, data: { sideSessionId: 911, title: '边路' } })
+    sockets[0].message({ type: 'subagent_session_created', sessionId: 1, data: { childSessionId: 912, title: '子代理' } })
+    sockets[0].message({ type: 'subagent_followup_created', sessionId: 1, data: { childSessionId: 912 } })
+    expect(sockets[0].sent.filter(m => m.type === 'subscribe')).toHaveLength(0)
+  })
+
+  it('disconnect 清空订阅计数与 owner 集合（登出后重连不残留订阅）', async () => {
+    const ws = await connectedInstance()
+    await ws.subscribe('501', 'side:501')
+    ws.disconnect()
+    sockets.length = 0
+    const pending = ws.connect()
+    sockets[0]?.open()
+    sockets[sockets.length - 1].open()
+    await pending
+    const last = sockets[sockets.length - 1]
+    expect(last.sent.filter(m => m.type === 'subscribe' && m.sessionId === 501)).toHaveLength(0)
+  })
+})

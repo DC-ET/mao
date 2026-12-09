@@ -165,6 +165,15 @@ const suppressedStreamSessions = new Set<string>()
 // Restored on every reconnect — server subscriptions do not survive a new WS.
 const subscribedSessionIds = new Set<string>()
 
+// ===== 订阅引用计数（分屏方案 §7.6）：同一连接多面板共享 sid，退订不误伤 =====
+// - subscriptionRefCounts：sid → owner 数；0→1 才发 subscribe 帧，1→0 才发 unsubscribe 帧。
+// - sessionOwners：sid → owner 集合，同一 owner 对同一 sid 幂等（重复订阅不重复计数）。
+// - owner 口径（D20）：主会话固定 'main:chat'（不含 paneId，跨 Pane 移动 chat 不产生
+//   退订/重订抖动）；边路 'side:<sid>'；子代理 'subagent:<sid>'。
+const DEFAULT_SUB_OWNER = 'main:chat'
+const subscriptionRefCounts = new Map<string, number>()
+const sessionOwners = new Map<string, Set<string>>()
+
 export function setActiveExecution(sessionId: string, executionId: string) {
   cancelledExecutionIds.delete(sessionId)
   suppressedStreamSessions.delete(sessionId)
@@ -691,9 +700,13 @@ export function useStreamWS() {
     suppressedStreamSessions.clear()
     messageSavedCallbacks.clear()
     pendingSkillSyncDones.clear()
-    // 关闭已订阅会话在桌面端的 MCP 连接（stdio 子进程 / HTTP 会话）
+    // 关闭已订阅会话在桌面端的 MCP 连接（stdio 子进程 / HTTP 会话）。
+    // 分屏 §7.6 规则 6：disconnect / 登出清空订阅计数三集合——先按集合快照关 MCP，
+    // 再清 subscribedSessionIds 与引用计数（保留原 MCP 清理语义，行序不可换）。
     const mcpSessionIds = Array.from(subscribedSessionIds)
     subscribedSessionIds.clear()
+    subscriptionRefCounts.clear()
+    sessionOwners.clear()
     if (mcpSessionIds.length > 0 && typeof window !== 'undefined' && window.electronAPI?.mcpClose) {
       mcpSessionIds.forEach((sid) => {
         ;window.electronAPI?.mcpClose?.(Number(sid))?.catch?.((err: Error) =>
@@ -723,7 +736,9 @@ export function useStreamWS() {
     settle?.resolve()
     // Re-subscribe all tracked sessions (main + open side tasks).
     // Server-side subscriptions are tied to the previous socket and are lost on reconnect.
-    const toResubscribe = new Set(subscribedSessionIds)
+    // 分屏 §7.6 规则 4：按订阅计数表的 key 重建（不再是「已订阅集合 + 当前会话」），
+    // 否则重连会丢掉边路面板 / 子代理面板的订阅。每个 sid 只补订一次。
+    const toResubscribe = new Set<string>(subscriptionRefCounts.keys())
     if (sessionStore.activeSessionId) {
       toResubscribe.add(String(sessionStore.activeSessionId))
     }
@@ -892,22 +907,72 @@ export function useStreamWS() {
     clearActiveExecution(sessionId)
   }
 
-  async function subscribe(sessionId: string | null): Promise<boolean> {
-    if (sessionId) {
-      const sid = String(sessionId)
-      if (subscribedSessionIds.has(sid)) return true
-      subscribedSessionIds.add(sid)
-      return sendReliable({ type: 'subscribe', sessionId: Number(sid) })
+  /**
+   * 订阅会话（分屏方案 §7.6 owner 引用计数版）：
+   * - 同一 owner 对同一 sid 只计一次（sessionOwners 去重）；
+   * - 引用计数 0→1 才向服务端发 subscribe 帧；
+   * - 计数先登记、帧发送失败回滚（规则 5）：await sendReliable 最终失败时回退，
+   *   由重连补订（规则 4）兜底，不另造 pending 状态或第二套重试队列（规则 8）。
+   * ownerId 缺省 = 主会话 owner（'main:chat'，D20），兼容未迁移调用方。
+   */
+  async function subscribe(sessionId: string | null, ownerId: string = DEFAULT_SUB_OWNER): Promise<boolean> {
+    if (!sessionId) return false
+    const sid = String(sessionId)
+    let owners = sessionOwners.get(sid)
+    if (!owners) {
+      owners = new Set()
+      sessionOwners.set(sid, owners)
     }
-    return false
+    if (owners.has(ownerId)) return true
+    const count = (subscriptionRefCounts.get(sid) ?? 0) + 1
+    subscriptionRefCounts.set(sid, count)
+    owners.add(ownerId)
+    const first = count === 1
+    if (first && subscribedSessionIds.has(sid)) {
+      // 陈旧集合残留（如 disconnect 未清）：引用计数口径为准，补齐集合不发重复帧
+      return true
+    }
+    if (first) subscribedSessionIds.add(sid)
+    const sent = first ? await sendReliable({ type: 'subscribe', sessionId: Number(sid) }) : true
+    if (!sent) {
+      rollbackSubscription(sid, ownerId, first)
+      return false
+    }
+    return true
   }
 
-  async function unsubscribe(sessionId: string | null): Promise<boolean> {
-    if (sessionId) {
-      subscribedSessionIds.delete(String(sessionId))
-      return sendReliable({ type: 'unsubscribe', sessionId: Number(sessionId) })
+  /** 订阅计数回滚：sendReliable 失败时撤销本次登记（规则 5）。 */
+  function rollbackSubscription(sid: string, ownerId: string, wasFirst: boolean): void {
+    const count = (subscriptionRefCounts.get(sid) ?? 1) - 1
+    if (count <= 0) {
+      subscriptionRefCounts.delete(sid)
+      sessionOwners.delete(sid)
+      if (wasFirst) subscribedSessionIds.delete(sid)
+      return
     }
-    return false
+    subscriptionRefCounts.set(sid, count)
+    sessionOwners.get(sid)?.delete(ownerId)
+  }
+
+  /**
+   * 退订会话（owner 版）：仅当该 owner 是最后一个引用（1→0）才向服务端发 unsubscribe 帧。
+   * owner 未登记 / 已被清除时幂等返回 true（不重复退订他人共享的会话）。
+   */
+  async function unsubscribe(sessionId: string | null, ownerId: string = DEFAULT_SUB_OWNER): Promise<boolean> {
+    if (!sessionId) return false
+    const sid = String(sessionId)
+    const owners = sessionOwners.get(sid)
+    if (!owners || !owners.has(ownerId)) return true
+    const count = (subscriptionRefCounts.get(sid) ?? 1) - 1
+    owners.delete(ownerId)
+    if (count <= 0) {
+      subscriptionRefCounts.delete(sid)
+      sessionOwners.delete(sid)
+      subscribedSessionIds.delete(sid)
+      return sendReliable({ type: 'unsubscribe', sessionId: Number(sid) })
+    }
+    subscriptionRefCounts.set(sid, count)
+    return true
   }
 
   async function sendMessage(sessionId: string, content: string, eventId: string, images?: string[], localSkills?: LocalSkillReport[], agentsMdContent?: string, modelId?: number): Promise<boolean> {
@@ -1649,8 +1714,8 @@ export function useStreamWS() {
               title: data.title
             }
           }))
-          // Subscribe to the new side session for stream events
-          subscribe(String(data.sideSessionId))
+          // 分屏 §7.6：不再隐式订阅新边路会话——由 SideChatPanel 的 owner
+          //（'side:<sid>'）全权负责订阅生命周期，避免无 owner 的全局订阅。
         }
         break
 
@@ -1666,7 +1731,8 @@ export function useStreamWS() {
               toolCallId: data.toolCallId || ''
             }
           }))
-          subscribe(String(data.childSessionId))
+          // 分屏 §7.6：不再隐式订阅新子代理会话——由 SubagentChatPanel 的 owner
+          //（'subagent:<sid>'）全权负责订阅生命周期。
         }
         break
 
@@ -1676,7 +1742,8 @@ export function useStreamWS() {
         // 表现为看不到追问内容、输出接在上一回合尾部；真实 messageId 与历史拉取天然去重。
         if (sessionId && data?.childSessionId) {
           const followupChildSid = String(data.childSessionId)
-          subscribe(followupChildSid)
+          // 分屏 §7.6：不再隐式订阅追问子代理会话——面板 owner（'subagent:<sid>'）已覆盖
+          // 在面板打开的整个生命周期；面板未打开的追问会话无需流式事件。
           if (data.messageId != null) {
             sessionStore.addUserMessage(followupChildSid, {
               id: String(data.messageId),

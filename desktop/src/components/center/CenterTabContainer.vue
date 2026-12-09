@@ -1,10 +1,10 @@
 <template>
   <div class="center-tab-container">
     <KeepAlive :max="20">
-      <ChatPanel v-if="activeTabId === 'chat'" />
+      <MainChatPane v-if="activeTabId === 'chat'" :key="`${paneId}:chat:0`" :pane-id="paneId" />
       <FileViewer
         v-else-if="activeTab?.type === 'file'"
-        :key="`${activeTabId}-${activeTab?.version ?? 0}`"
+        :key="`${paneId}:${activeTabId}:${activeTab?.viewVersion ?? 0}`"
         :file-path="activeTab.filePath || ''"
         :provider="activeProvider"
         :workspace-root="activeTab.workspaceRoot"
@@ -13,14 +13,14 @@
       />
       <FileDiffViewer
         v-else-if="activeTab?.type === 'diff' && activeTab.fileChange"
-        :key="activeTabId"
+        :key="`${paneId}:${activeTabId}:${activeTab?.viewVersion ?? 0}`"
         :change="activeTab.fileChange"
         :quote-enabled="activeTabId.startsWith('diff:')"
         :quote-revision="activeTab.quoteRevision ?? 0"
       />
       <SideChatPanel
         v-else-if="activeTab?.type === 'side_task' && activeTab.sideSessionId != null"
-        :key="activeTabId"
+        :key="`${paneId}:${activeTabId}:${activeTab?.viewVersion ?? 0}`"
         :tab-id="activeTabId"
         :side-session-id="activeTab.sideSessionId"
         :context-mode="activeTab.contextMode"
@@ -30,18 +30,18 @@
       />
       <SubagentChatPanel
         v-else-if="activeTab?.type === 'subagent' && activeTab.sideSessionId != null && activeTab.sideSessionId > 0"
-        :key="activeTabId"
+        :key="`${paneId}:${activeTabId}:${activeTab?.viewVersion ?? 0}`"
         :child-session-id="activeTab.sideSessionId"
       />
       <RunTracePanel
         v-else-if="activeTab?.type === 'trace'"
-        :key="`trace-${activeTab.traceSessionId ?? props.sessionId}`"
+        :key="`trace-${activeTab.traceSessionId ?? props.sessionId}-${paneId}:${activeTab?.viewVersion ?? 0}`"
         :session-id="activeTab.traceSessionId ?? props.sessionId"
       />
       <!-- key 带会话 id：KeepAlive 下同 id 分支会跨会话复用实例，按会话分 key 让切换会话即换新面板 -->
       <FileManagerPanel
         v-else-if="activeTab?.type === 'file_manager'"
-        :key="`file-manager-${props.sessionId}-${activeTab.workspaceRoot ?? 'session'}`"
+        :key="`file-manager-${props.sessionId}-${activeTab.workspaceRoot ?? 'session'}-${paneId}:${activeTab?.viewVersion ?? 0}`"
         :session-id="activeTab.workspaceRoot ? '' : props.sessionId"
         :workspace-root="activeTab.workspaceRoot"
         :queue-workspace-root="workspace"
@@ -55,7 +55,7 @@
       <!-- key 带会话 id：同 FileManagerPanel，多会话同时开 Git Tab 时避免内部状态跨会话串扰 -->
       <GitManagerPanel
         v-else-if="activeTab?.type === 'git'"
-        :key="`git-${props.sessionId}`"
+        :key="`git-${props.sessionId}-${paneId}:${activeTab?.viewVersion ?? 0}`"
         :session-id="props.sessionId"
         :git-provider="gitProvider ?? null"
         :file-provider="fileProvider"
@@ -75,13 +75,14 @@
            缺省（旧 Tab）仍跟随「最近活跃直播」，与画中画同机制。 -->
       <BrowserLiveView
         v-else-if="activeTab?.type === 'browser_live'"
-        key="browser-live"
+        :key="`browser-live-${paneId}:${activeTab?.viewVersion ?? 0}`"
         variant="tab"
         :session-id="activeTab.browserLiveSessionId ?? null"
       />
       <!-- 我的工作区：全局资产视图，不随会话切换（key 固定） -->
       <WorkspaceOverviewPanel
         v-else-if="activeTab?.type === 'workspace_overview'"
+        :key="`workspace-overview-${paneId}:${activeTab?.viewVersion ?? 0}`"
         @use-for-new-task="emit('use-for-new-task', $event)"
         @open-file-manager="emit('open-file-manager', $event)"
       />
@@ -92,7 +93,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { createDeliveryFileProvider, createOwnedWorkspaceProvider } from '../../composables/workspace-file-provider'
-import ChatPanel from '../chat/ChatPanel.vue'
+import MainChatPane from '../chat/MainChatPane.vue'
 import FileViewer from './FileViewer.vue'
 import FileDiffViewer from './FileDiffViewer.vue'
 import SideChatPanel from '../chat/SideChatPanel.vue'
@@ -102,7 +103,7 @@ import BrowserLiveView from '../browser/BrowserLiveView.vue'
 import FileManagerPanel from '../file-browser/FileManagerPanel.vue'
 import GitManagerPanel from '../git/GitManagerPanel.vue'
 import WorkspaceOverviewPanel from '../workspace/WorkspaceOverviewPanel.vue'
-import type { Tab } from '../../types/file-browser'
+import type { Tab, CenterPaneId } from '../../types/file-browser'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import type { WorkspaceGitProvider } from '../../composables/workspace-git-provider'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
@@ -113,6 +114,8 @@ const props = defineProps<{
   tabs: Tab[]
   activeTabId: string
   sessionId: string
+  /** 本容器所属 Pane（分屏 §5.3）：分支 key 的 pane 维度，防 KeepAlive 跨 Pane 复用陈旧缓存 */
+  paneId: CenterPaneId
   fileProvider: WorkspaceFileProvider | null
   gitProvider: WorkspaceGitProvider | null
   executionMode?: string
