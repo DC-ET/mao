@@ -50,7 +50,7 @@ export class WebSearchTool extends BaseTool {
 
   protected async executeWithSession(argumentsJson: string): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const query = asText(args.query);
       if (!query || query.trim() === '') return errorJson('搜索关键词不能为空');
       const cfg = await this.getConfig();

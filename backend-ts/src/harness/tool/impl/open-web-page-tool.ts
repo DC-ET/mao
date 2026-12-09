@@ -94,7 +94,7 @@ export class OpenWebPageTool extends BaseTool {
   ): Promise<string> {
     let url: string;
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       url = asText(args.url) ?? '';
       if (!url.trim()) return errorJson('URL 不能为空', '');
     } catch (e) {

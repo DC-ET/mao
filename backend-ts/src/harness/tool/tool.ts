@@ -1,4 +1,5 @@
 import type { ToolDescriptor } from './tool-descriptor.js';
+import { parseObject } from './json.js';
 
 /**
  * Tool interface matching Java default-method overloads:
@@ -102,6 +103,21 @@ export abstract class BaseTool implements Tool {
 
   protected executeImpl(_argumentsJson: string): string | Promise<string> {
     throw new Error('execute not implemented');
+  }
+
+  /**
+   * 工具参数统一解析（OD-7）。两分支：
+   * - 空串（无参工具的常态，LLM 常传 ''）→ {}，保持「继续执行 + 各工具自己的必填检查」；
+   * - 非空但 JSON.parse 失败或不是普通对象（null / 数组 / 标量）→ 抛 Error，
+   *   由调用点既有的 try/catch 转 errorJson —— 真实原因不再被「缺少参数 X」掩盖。
+   */
+  protected parseArgsOrError(argumentsJson: string): Record<string, unknown> {
+    if (argumentsJson.trim() === '') return {};
+    const parsed = parseObject(argumentsJson);
+    if (parsed == null) {
+      throw new Error('参数 JSON 非法：应为 JSON 对象（如 {"key":"value"}），请重新生成参数');
+    }
+    return parsed;
   }
 }
 

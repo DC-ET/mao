@@ -108,7 +108,12 @@ export class DumpUserMessagesTool extends BaseTool {
     userId: number | null,
     _workspace: string | null,
   ): Promise<string> {
-    const args = parseObject(argumentsJson) ?? {};
+    let args: Record<string, unknown>;
+    try {
+      args = this.parseArgsOrError(argumentsJson);
+    } catch (e) {
+      return errorJson((e as Error).message);
+    }
     let recentCount = asIntStrict(args.recentCount, DEFAULT_RECENT_COUNT);
     if (recentCount < 1) recentCount = 1;
     if (recentCount > MAX_RECENT_COUNT) recentCount = MAX_RECENT_COUNT;

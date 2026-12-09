@@ -131,7 +131,7 @@ export class FeishuDownloadFileTool extends BaseTool implements FeishuChannelToo
 
   protected override async executeWithUser(argumentsJson: string, sessionId: number | null, userId: number | null, workspace: string | null): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const messageId = asText(args.message_id);
       const requestedFileKey = asText(args.file_key);
       if (!messageId) return errorJson('缺少必填参数: message_id');

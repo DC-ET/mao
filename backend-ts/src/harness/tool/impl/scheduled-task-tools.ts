@@ -90,7 +90,7 @@ export class CreateScheduledTaskTool extends BaseTool {
 
   protected async executeWithUser(argumentsJson: string, sessionId: number | null, userId: number | null): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const name = asText(args.name);
       const prompt = asText(args.prompt);
       const cronExpression = asText(args.cron_expression);
@@ -146,7 +146,7 @@ export class ListScheduledTasksTool extends BaseTool {
   protected async executeWithUser(argumentsJson: string, _sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
     try {
       if (userId == null) return errorJson('无法获取当前用户信息');
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const includeFinished = asBool(args.include_finished, false);
       const all = await this.scheduledTaskService.listByUser(userId);
       // 已完结任务不再触发，长期累积会挤占上下文；默认滤掉，模型需要时显式 include_finished=true。
@@ -238,7 +238,7 @@ export class UpdateScheduledTaskTool extends BaseTool {
 
   protected async executeWithUser(argumentsJson: string, _sessionId: number | null, userId: number | null): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       // Number(null)/Number('')/Number([]) 都是 0，能通过 isFinite 校验把「任务 #0」当真实任务查询，
       // 回传误导性的「任务不存在」；asIntStrict 只接受本身就是整数的 number 或纯整数字符串
       const taskId = asIntStrict(args.task_id, 0);
@@ -275,7 +275,7 @@ export class DeleteScheduledTaskTool extends BaseTool {
 
   protected async executeWithUser(argumentsJson: string, _sessionId: number | null, userId: number | null): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       // 与 update 同口径：严格整数，Number(null)/Number('') 的 0 不得当真实任务 id 查询
       const taskId = asIntStrict(args.task_id, 0);
       if (!(taskId > 0)) return errorJson('缺少必填参数: task_id');

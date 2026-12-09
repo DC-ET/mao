@@ -120,7 +120,7 @@ export class TextToSpeechTool extends BaseTool {
   ): Promise<string> {
     let model: LlmModel | null = null;
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const text = (asText(args.text) ?? '').trim();
       if (text === '') return errorJson('text 不能为空', 'invalid_text');
       const textLength = [...text].length;

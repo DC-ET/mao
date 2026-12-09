@@ -848,7 +848,7 @@ abstract class SendMediaToolBase extends BaseTool {
     const argName = this.sourceArgName();
     try {
       if (ToolCancelContext.current()?.get()) return errorJson('发送已取消');
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const source = asText(args[argName]);
       if (!source) return errorJson(`缺少必填参数: ${argName}`);
       let session: SendMediaSession | null = null;

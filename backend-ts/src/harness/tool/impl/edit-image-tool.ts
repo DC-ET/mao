@@ -202,7 +202,7 @@ export class EditImageTool extends BaseTool {
     let resolvedModelName = '';
     const started = Date.now();
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       const prompt = asText(args.prompt);
       if (!prompt || prompt.trim() === '') return errorJson('prompt 不能为空');
 

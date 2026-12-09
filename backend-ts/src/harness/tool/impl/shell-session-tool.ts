@@ -162,7 +162,7 @@ export class ShellSessionTool extends BaseTool {
     argumentsJson: string, sessionId: number | null, userId: number | null, workspace: string | null,
   ): Promise<string> {
     try {
-      const args = parseObject(argumentsJson) ?? {};
+      const args = this.parseArgsOrError(argumentsJson);
       let action = asText(args.action) ?? 'exec';
       if (action.trim() === '') action = 'exec';
       switch (action) {
