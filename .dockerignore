@@ -6,3 +6,8 @@
 **/coverage
 **/.tmp-test
 *.log
+# 密钥与本地环境文件绝不进镜像（admin/.env.production 等入库构建配置不受影响）
+.env
+backend-ts/.env
+backend-ts/.env.e2e
+*.local
