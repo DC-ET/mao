@@ -912,7 +912,8 @@ async function fetchAgents() {
     const data = await apiGet('/agents', { params: { includeDisabled: true } })
     agents.value = data || []
   } catch {
-    agents.value = []
+    // 失败保留上一次列表（拦截器已弹过错误条）：一次网络抖动不该清空下拉选项（OD-28）
+    console.warn('[settings] agent 列表加载失败，保留现有选项')
   }
 }
 
@@ -921,7 +922,7 @@ async function fetchModels() {
     const data = await apiGet('/models/active')
     models.value = data || []
   } catch {
-    models.value = []
+    console.warn('[settings] model 列表加载失败，保留现有选项')
   }
 }
 
