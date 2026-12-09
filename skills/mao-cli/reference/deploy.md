@@ -53,7 +53,7 @@
 mkdir -p /opt/mao-data/{workspace,skills,userskills,uploads,send-files,users,runtime}
 ```
 
-## Docker Compose 一键部署（单机快速部署）
+## Docker Compose 一键部署
 
 不想手工装 Node/Nginx/MySQL 时，用仓库自带的 Compose 栈一条命令拉起完整实例（MySQL 8 + 后端 + 工作台 + 管理后台 + 入口 Nginx）。前置：Docker 20.10+（含 Compose v2 插件）。
 
