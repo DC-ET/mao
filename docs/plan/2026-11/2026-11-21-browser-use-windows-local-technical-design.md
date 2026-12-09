@@ -1,7 +1,7 @@
 # browser-use 技能 Windows LOCAL 支持（技术设计）
 
 日期：2026-11-21
-状态：方案待评审
+状态：部分实施（2026-12-09 按代码核实）：M1（Windows Node 入口 + Chrome 探测）已落地；M2 收敛（删 `browser_cli.sh`、POSIX 统一 node）未做；原状态：方案待评审
 前置：`2026-11-20-browser-live-pip-technical-design.md`（v2，已落地）、`2026-11-21 Web 端观看入口`（已落地）
 
 ## 0. 背景与结论

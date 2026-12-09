@@ -1,6 +1,6 @@
 # 统一发送图片 / 文件技术方案（send_image / send_file）
 
-- 状态：已实施（2026-11-19 落地。实现评审修复：WS 装配层漏传 `localDeliveryFetch`（否则 LOCAL 发送必然 20s 超时）、LOCAL 回退判据收窄到宿主机缺文件、http(s) content-type 推导、可执行扩展名回落 `.bin`、图片字节魔数校验、微信发送返回 false 判失败、执行端拒绝目标符号链接、嵌入浮窗补投递条。原草案：2026-11-18；§3 决策为拟定口径，评审通过后定案。**2026-11-19 可行性评审：方案与需求均可行**——能力底座的全部代码事实逐条核实（工具名 `send_wechat_*` / `feishu_send_*` / `dingtalk_send_*`、dispatcher 三集合、`filterToolsForSession` 通道标记互斥、`loadSendFileBytes`、三通道上限、TOOL 消息落库 + 刷新时 `chatMessage.ts` 把 TOOL content 回填进 `toolCall.result`、`persistFinalAssistant` metadata 写 null、`localFileBytes.cjs` 校验、微信多联系人拒绝猜测）。评审补充：边路任务通道解析回落父会话、mao-agent 路由入口、中止轮次副本丢失的如实表述、副本扩展名 / mime 推导、执行端允许根收窄、LOCAL 超时文案、安全边界节，见各节「评审补充」标注）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已实施（2026-11-19 落地。实现评审修复：WS 装配层漏传 `localDeliveryFetch`（否则 LOCAL 发送必然 20s 超时）、LOCAL 回退判据收窄到宿主机缺文件、http(s) content-type 推导、可执行扩展名回落 `.bin`、图片字节魔数校验、微信发送返回 false 判失败、执行端拒绝目标符号链接、嵌入浮窗补投递条。原草案：2026-11-18；§3 决策为拟定口径，评审通过后定案。**2026-11-19 可行性评审：方案与需求均可行**——能力底座的全部代码事实逐条核实（工具名 `send_wechat_*` / `feishu_send_*` / `dingtalk_send_*`、dispatcher 三集合、`filterToolsForSession` 通道标记互斥、`loadSendFileBytes`、三通道上限、TOOL 消息落库 + 刷新时 `chatMessage.ts` 把 TOOL content 回填进 `toolCall.result`、`persistFinalAssistant` metadata 写 null、`localFileBytes.cjs` 校验、微信多联系人拒绝猜测）。评审补充：边路任务通道解析回落父会话、mao-agent 路由入口、中止轮次副本丢失的如实表述、副本扩展名 / mime 推导、执行端允许根收窄、LOCAL 超时文案、安全边界节，见各节「评审补充」标注）
 - 日期：2026-11-18
 - 修订：2026-11-18。会话类型只在创建时绑定外部通道，之后同一条会话会在网页、桌面、安卓和该 IM 里被打开。发送改为「会话记录始终留一份副本，绑定了外部通道再额外推一份」，两侧独立成败。
 - 关联方案：

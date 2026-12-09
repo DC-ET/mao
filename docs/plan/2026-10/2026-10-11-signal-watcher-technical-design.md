@@ -1,6 +1,6 @@
 # 信号哨兵（Signal Watcher）技术方案
 
-> 状态：已确认（待实施）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已确认（待实施）
 > 日期：2026-10-11
 > 上游提案：[docs/proposals/2026-10/2026-10-11-signal-watcher.md](../../proposals/2026-10/2026-10-11-signal-watcher.md)
 > 覆盖端：后端 backend-ts、桌面端 desktop、管理后台 admin

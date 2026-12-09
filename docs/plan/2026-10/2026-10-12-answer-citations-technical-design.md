@@ -1,6 +1,6 @@
 # 回复引用溯源（Answer Citations）技术方案
 
-> 状态：待评审（9 项用户决策已确认，见 §10）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（9 项用户决策已确认，见 §10）
 > 日期：2026-10-12
 > 上游提案：[docs/proposals/2026-10/2026-10-12-answer-citations.md](../../proposals/2026-10/2026-10-12-answer-citations.md)
 > 覆盖端：后端 backend-ts、桌面端 desktop。契约 shared/contracts、管理后台 admin、数据库迁移均**不改**。

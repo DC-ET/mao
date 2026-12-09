@@ -1,7 +1,7 @@
 # Playwright 技能浏览器直播（画中画）技术方案（v2 重新评估）
 
 - 日期：2026-11-21（v2 重新评估；v1 见 git 历史）
-- 状态：已评审，随本方案实施
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已评审，随本方案实施
 - 一句话：内置技能 `browser-use`（`skills/bundled/browser-use/`）保持 playwright-cli 的命令行用法完全不变，由 wrapper 透明注入 CDP 调试端口并拉起零依赖 sidecar 采集画面帧，桌面客户端以画中画窗口 + 可放大的 CenterTab 实时旁观，LOCAL / CLOUD 双模式支持。
 - 关联：`docs/plan/2026-11/2026-11-20-builtin-skills-technical-design.md`（内置技能机制，已落地 commit 74b4f000）
 

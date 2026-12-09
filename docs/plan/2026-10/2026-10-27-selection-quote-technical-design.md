@@ -1,6 +1,6 @@
 # 选区引用追问技术方案
 
-> 状态：可行，已确认（D1–D13，待实施）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：可行，已确认（D1–D13，待实施）
 > 日期：2026-10-27
 > 上游提案：[docs/proposals/2026-10/2026-10-27-selection-quote.md](../../proposals/2026-10/2026-10-27-selection-quote.md)（P3 终端选区引用已驳回；P2 按「标记外附行号 + 片段」）
 > 覆盖端：desktop；标题预处理一处在 backend-ts；admin / contracts / agent-cli / 安卓原生壳零改动

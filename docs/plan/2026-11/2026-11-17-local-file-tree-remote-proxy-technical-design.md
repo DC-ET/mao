@@ -1,6 +1,6 @@
 # 本地任务文件树远程代理技术方案（移动端 / 浏览器查看 LOCAL 会话文件）
 
-- 状态：草案（2026-11-17，待评审；2026-11-17 已按代码逐条核实并修订：事实行号校正、P1 门控与 §4.4 统一为恢复 `!!props.workspace`、D8 预检改为最终整帧 UTF-8 字节、preview/download LOCAL 拒绝改非 2xx、新增 D11 CLI 绑定设备投递、`workspace-list` 纳入分流）；**2026-11-18 已实施落地**（P0 与 P1 同一发布交付，TaskInspector 门控为过程态、未单独提交，最终态恢复 `!!props.workspace`；实施评审修复 containment 在 Windows 盘符 / UNC 工作区下头部拼接丢分隔符导致恒拒的缺陷，并补盘符 / UNC / 根目录退化用例；离线判定收敛到 sendToFileCapableDevice 全存活连接扫描）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：草案（2026-11-17，待评审；2026-11-17 已按代码逐条核实并修订：事实行号校正、P1 门控与 §4.4 统一为恢复 `!!props.workspace`、D8 预检改为最终整帧 UTF-8 字节、preview/download LOCAL 拒绝改非 2xx、新增 D11 CLI 绑定设备投递、`workspace-list` 纳入分流）；**2026-11-18 已实施落地**（P0 与 P1 同一发布交付，TaskInspector 门控为过程态、未单独提交，最终态恢复 `!!props.workspace`；实施评审修复 containment 在 Windows 盘符 / UNC 工作区下头部拼接丢分隔符导致恒拒的缺陷，并补盘符 / UNC / 根目录退化用例；离线判定收敛到 sendToFileCapableDevice 全存活连接扫描）
 - 日期：2026-11-17
 - 关联方案：
   - [2026-11-05-local-task-device-delegation-technical-design.md](./2026-11-05-local-task-device-delegation-technical-design.md)（已落地：设备身份 / 会话绑定执行端 / 定向委托。本方案是其 §2.2 明确排除、§9-3 留作独立方案的「文件树远程代理」，即该独立方案）

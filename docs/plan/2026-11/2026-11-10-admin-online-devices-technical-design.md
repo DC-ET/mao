@@ -1,6 +1,6 @@
 # 管理后台在线设备（实时 WS 连接）查看技术方案
 
-- 状态：草案（2026-11-10，待评审；待确认项见 §10）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：草案（2026-11-10，待评审；待确认项见 §10）
 - 日期：2026-11-10
 - 关联方案：
   - [2026-11-05-local-task-device-delegation-technical-design.md](./2026-11-05-local-task-device-delegation-technical-design.md)（deviceId 设备身份、`deviceExecutors` 索引与设备自报帧的由来）

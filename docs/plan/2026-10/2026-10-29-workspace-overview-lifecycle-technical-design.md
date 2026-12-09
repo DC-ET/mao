@@ -1,6 +1,6 @@
 # 工作区总览与生命周期管理技术方案
 
-- 状态：待评审（2026-10-29 依据提案 [2026-10-29-workspace-overview-lifecycle.md](../../proposals/2026-10/2026-10-29-workspace-overview-lifecycle.md) 细化；11 项决策已定案见 §3，不再开放）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（2026-10-29 依据提案 [2026-10-29-workspace-overview-lifecycle.md](../../proposals/2026-10/2026-10-29-workspace-overview-lifecycle.md) 细化；11 项决策已定案见 §3，不再开放）
 - 日期：2026-10-29
 - 能力底座：
   - [2026-10-09-workspace-file-manager-technical-design.md](2026-10-09-workspace-file-manager-technical-design.md)（文件直管 0.0.281：`WorkspaceWriteService` 沙箱与写锁协同、「物理删除 + 强确认、不做回收站」先例）

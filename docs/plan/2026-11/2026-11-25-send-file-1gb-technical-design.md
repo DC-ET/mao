@@ -1,7 +1,7 @@
 # send_file 上限放宽到 1GB 技术方案
 
 - 日期：2026-11-25
-- 状态：已定稿（2026-11-25）。对话页快照放到 1GB，改为流式落盘与流式下载；§9 R1–R10 全部采纳，不保留旧执行端兼容。§4 与 §9 冲突处以 §9 为准
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已定稿（2026-11-25）。对话页快照放到 1GB，改为流式落盘与流式下载；§9 R1–R10 全部采纳，不保留旧执行端兼容。§4 与 §9 冲突处以 §9 为准
 - 前置方案：[发送附件快照](2026-11-24-send-file-snapshot-technical-design.md)、[统一发送图片 / 文件](2026-11-18-unified-send-media-technical-design.md)、[多云对象存储](2026-11-21-object-storage-multi-cloud-technical-design.md)
 - 关联代码：`backend-ts/src/harness/tool/impl/send-media-tool.ts`、`backend-ts/src/harness/tool/impl/send-file-bytes.ts`、`backend-ts/src/harness/tool/impl/fetch-bytes.ts`、`backend-ts/src/file/send-file.service.ts`、`backend-ts/src/file/file.routes.ts`、`backend-ts/src/harness/local/delivery-fetch.service.ts`、`backend-ts/src/harness/container/runtime-channel-protocol.ts`、`backend-ts/src/harness/container/container-tool-executor.ts`、`desktop/src/composables/workspace-file-provider.ts`、`desktop/src/utils/delivery-fetch.ts`、`desktop/electron/localWorkspaceRead.cjs`、`agent-cli/src/local/file-fetch.ts`
 

@@ -1,7 +1,7 @@
 # 工作区文件预览完整度（表格 / 压缩包 / 表格文件 / 音视频）技术方案
 
 > 版本：v1.0（2026-10-26）
-> 状态：待评审（提案见 [../../proposals/2026-10/2026-10-26-workspace-file-preview.md](../../proposals/2026-10/2026-10-26-workspace-file-preview.md)；第十七批另两件见 [../proposals/README.md](../../proposals/README.md)）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（提案见 [../../proposals/2026-10/2026-10-26-workspace-file-preview.md](../../proposals/2026-10/2026-10-26-workspace-file-preview.md)；第十七批另两件见 [../proposals/README.md](../../proposals/README.md)）
 > 设计红线：**既有五种预览路径（markdown / PDF / 图片 / 文本 / 二进制）行为零变化；后端、admin、agent-cli、mao-cli 零改动零迁移；新库全部动态 chunk 不进首屏。**
 
 ## 0. 待确认决策（评审逐条定）

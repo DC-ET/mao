@@ -1,7 +1,7 @@
 # 移动端终端体验优化技术方案
 
 - 日期：2026-11-25
-- 状态：草案（2026-11-25 评审：可行；补充已并入各节，标「评审补充」）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：草案（2026-11-25 评审：可行；补充已并入各节，标「评审补充」）
 - 前置方案：[云端终端 v2](../2026-09/2026-09-03-cloud-terminal-design-v2.md)（安卓虚拟按键条与软键盘避让的来源）、[本地任务终端跨端开放](2026-11-18-local-terminal-remote-technical-design.md)（中继终端）
 - 关联代码：`desktop/src/components/terminal/TerminalPanel.vue`、`desktop/src/components/terminal/TerminalTabs.vue`、`desktop/src/composables/useTerminal.ts`、`desktop/src/composables/useTerminalWS.ts`、`desktop/src/utils/terminal-ime-guard.ts`、`desktop/src/composables/useForegroundRecovery.ts`、`desktop/src/components/common/Layout.vue`、`desktop/src/style.css`（`html.android-capacitor .terminal-*`）、`backend-ts/src/harness/terminal/remote-terminal.ts`、`backend-ts/src/harness/terminal/terminal-ws-handler.ts`
 

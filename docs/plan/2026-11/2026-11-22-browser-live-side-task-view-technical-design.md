@@ -1,7 +1,7 @@
 # 边路任务查看浏览器直播技术方案
 
 - 日期：2026-11-22
-- 状态：**已落地**（2026-11-22 实施，发版说明见 `changelog/unreleased/2026-11-22-browser-live-side-task-view.md`）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：**已落地**（2026-11-22 实施，发版说明见 `changelog/unreleased/2026-11-22-browser-live-side-task-view.md`）
 - 一句话：给边路任务面板（SideChatPanel）加会话级"浏览器"直播状态条，并把主窗直播 Tab 从"固定绑定主会话"改为"跟随最近活跃直播"，使边路任务发起的浏览器直播在 Web / 安卓端也能看到（现状只有桌面画中画能看）。
 - 关联：
   - `docs/plan/2026-11/2026-11-20-browser-live-pip-technical-design.md`（直播/画中画基础，已落地）

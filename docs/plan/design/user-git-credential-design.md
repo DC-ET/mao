@@ -1,7 +1,7 @@
 # 用户级 Git Access Token 配置 — 技术方案文档
 
 > **文档版本**：v1.0  
-> **状态**：草稿  
+> **状态**：已实施（2026-12-09 按代码核实）：V047__add_user_git_credential.sql、`user/git-token-resolver.ts`、GIT_ASKPASS 注入均已落地；本文档为 2026-07 原始设计，后续演进见 2026-11-06 agent-git-credential-scope 与 2026-11-12 system-default-git-credential；原状态：草稿
 > **作者**：-  
 > **日期**：2026-07-06  
 

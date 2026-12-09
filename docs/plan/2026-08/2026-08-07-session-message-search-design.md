@@ -1,6 +1,6 @@
 # 会话消息搜索（顶部栏搜索浮窗）技术方案 v2
 
-> 状态：待评审（已按评审意见 v1 → v2 修订）· 关联代码：`desktop/src/components/common/TopNav.vue`、`backend/.../session/`、`desktop/src/composables/useCenterTabs.ts`
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（已按评审意见 v1 → v2 修订）· 关联代码：`desktop/src/components/common/TopNav.vue`、`backend/.../session/`、`desktop/src/composables/useCenterTabs.ts`
 > 本文档只描述实现方案，不包含任何代码改动。评审通过后再进入实施。
 
 ## 1. 需求背景

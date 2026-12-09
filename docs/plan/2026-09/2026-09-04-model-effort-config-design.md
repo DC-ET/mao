@@ -1,6 +1,6 @@
 # 模型 Reasoning Effort 配置化 — 技术方案
 
-> 状态：待评审
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审
 > 日期：2026-09-04
 > 范围：backend-ts + admin + shared/contracts；不涉及 desktop / android / agent-cli
 

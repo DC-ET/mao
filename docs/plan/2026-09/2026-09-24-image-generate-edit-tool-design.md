@@ -1,6 +1,6 @@
 # 技术方案：图片生成 / 图片编辑工具改造（generate_image + edit_image）
 
-> 状态：待评审（先方案、不动代码）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（先方案、不动代码）
 > 日期：2026-09-24
 > 范围：backend-ts（`harness/tool/`、`session/util/tool-result-summarizer.ts`）；desktop / admin 展示同步；无 DB 迁移
 > 协议依据：`/private/tmp/image-generation-api.md`（2026-09-24 实测打通）；参考实现 `/private/tmp/probe-sub2api-images.mjs`

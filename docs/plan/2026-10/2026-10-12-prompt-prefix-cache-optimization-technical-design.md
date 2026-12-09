@@ -1,6 +1,6 @@
 # 提示词前缀缓存加固与可观测技术方案（评审 a/b/c/d/f/g 六项）
 
-- 状态：待实施（2026-10-12 缓存专项评审结论；本方案覆盖评审项 a、b、c、d、f、g。评审项 e（系统提示「当前日期」跨天失效）语义较重，拆到独立方案 [2026-10-12-session-date-drift-notice-technical-design.md](2026-10-12-session-date-drift-notice-technical-design.md)；评审项 h（非 harness 场景复用固定 system prompt 时也可加键）本轮不做，列入后续项。**需求方已确认三项取舍与实施顺序，见 §10**）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实施（2026-10-12 缓存专项评审结论；本方案覆盖评审项 a、b、c、d、f、g。评审项 e（系统提示「当前日期」跨天失效）语义较重，拆到独立方案 [2026-10-12-session-date-drift-notice-technical-design.md](2026-10-12-session-date-drift-notice-technical-design.md)；评审项 h（非 harness 场景复用固定 system prompt 时也可加键）本轮不做，列入后续项。**需求方已确认三项取舍与实施顺序，见 §10**）
 - 日期：2026-10-12
 - 能力底座：[../2026-08/2026-08-13-session-handoff-compaction-technical-design.md](../2026-08/2026-08-13-session-handoff-compaction-technical-design.md)（压缩请求严格前缀 + cachedTokens 观测）、0.0.2xx 的 Responses 协议 `prompt_cache_key` 修复（CHANGELOG「修复 OpenAI Responses 协议模型前缀缓存命中率随机的问题」）
 - 定位：**本次不动前缀结构本身**，只补「协议层各显其能」与「失效可归因」两件事。前者的收益是直接的（Anthropic 协议当前缓存收益为 0、默认协议丢失粘性路由），后者是把缓存从黑盒变成可运维对象。

@@ -1,6 +1,6 @@
 # 定时任务「已执行完结」状态区分方案
 
-> 状态：已确认（2026-08-03）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已确认（2026-08-03）
 > 关联代码：`backend/src/main/java/cn/etarch/mao/schedule/`、`desktop/src/components/ScheduledTaskPanel.vue`、`desktop/src/composables/useScheduledTasks.ts`、`admin/src/views/scheduled-tasks/index.vue`
 
 ## 1. 需求背景

@@ -1,7 +1,7 @@
 # Electron 主进程 `main.cjs` 拆分技术方案
 
 - 日期：2026-11-19
-- 状态：待实施（本文档不含实现）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实施（本文档不含实现）
 - 需求方：杨佳毅
 - 关联代码：`desktop/electron/main.cjs`（约 3157 行）、`desktop/electron/preload.cjs`、`desktop/electron/mainShellHarness.cjs`
 - 关联方案：[../2026-10/2026-10-26-electron-shell-completeness-technical-design.md](../2026-10/2026-10-26-electron-shell-completeness-technical-design.md)（托盘 / 通知 / 快捷键已按「纯逻辑进独立模块、IPC 留在入口」落地，本方案沿用该范式）

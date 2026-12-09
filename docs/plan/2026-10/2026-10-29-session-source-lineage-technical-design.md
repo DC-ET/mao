@@ -1,6 +1,6 @@
 # 会话来源全链路标记与筛选技术方案
 
-- 状态：待评审（2026-10-29 依据提案 [2026-10-29-session-source-lineage.md](../../proposals/2026-10/2026-10-29-session-source-lineage.md) 细化；7 项决策已定案见 §3，不再开放）
+- 状态：部分实施（2026-12-09 按代码核实）：后端来源枚举 + admin 筛选/标签已落地；桌面端来源徽标未做；原状态：待评审（2026-10-29 依据提案 [2026-10-29-session-source-lineage.md](../../proposals/2026-10/2026-10-29-session-source-lineage.md) 细化；7 项决策已定案见 §3，不再开放）
 - 日期：2026-10-29
 - 能力底座：
   - V109 `__add_session_source.sql`（`session.source` 列 + `idx_session_user_agent_source_updated` 联合索引）

@@ -1,6 +1,6 @@
 # 放开全部场景任务分组重命名 — 可行性评估
 
-> 状态：已按方案 A 实现（全部 key 可改名，含系统桶）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已按方案 A 实现（全部 key 可改名，含系统桶）
 > 日期：2026-09-28
 > 关联：`docs/plan/2026-09/2026-09-26-task-group-rename-design.md`（原方案，明确排除飞书/钉钉）、`docs/code-review/2026-09/2026-09-26-task-group-rename-review-*.md`
 > 关联代码：`desktop/src/utils/cloud-project.ts`、`desktop/src/components/task/TaskIndexPanel.vue`、`desktop/src/composables/useTaskPanelPrefs.ts`、`backend-ts/src/preference/task-panel-preference.service.ts`、`skills/mao-cli/reference/pref.md`

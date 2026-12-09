@@ -1,6 +1,6 @@
 # 运行时镜像预装 Chrome 与 lark-cli 二进制：可行性评估
 
-> 状态：评估完成；落地方案已定并已上线（2026-10-31）：**宿主机 overlay 定制层**——仅本部署生效、不改仓库、不影响开源用户（文件与操作见 §4.5）。镜像已含 Chrome 156 / lark-cli 1.0.98 / 中文字体 / playwright-cli 0.1.22 / Java 17 + Maven；容器 HOME 与 Java `user.home` 对齐（0.0.392，见 §4.5）随部署 + 容器重建生效
+> 状态：部分实施（2026-12-09 按代码核实）：Chrome / 中文字体 / playwright-cli 已入镜像；lark-cli 未预装，overlay 仅存在于宿主机；原状态：评估完成；落地方案已定并已上线（2026-10-31）：**宿主机 overlay 定制层**——仅本部署生效、不改仓库、不影响开源用户（文件与操作见 §4.5）。镜像已含 Chrome 156 / lark-cli 1.0.98 / 中文字体 / playwright-cli 0.1.22 / Java 17 + Maven；容器 HOME 与 Java `user.home` 对齐（0.0.392，见 §4.5）随部署 + 容器重建生效
 > 日期：2026-10-31
 > 关联：[2026-10-30-runtime-image-dependency-alignment-technical-design.md](2026-10-30-runtime-image-dependency-alignment-technical-design.md)（镜像依赖对齐 D1–D7；本方案是其「镜像内容扩充」的具体落点）、[2026-10-14-user-runtime-container-isolation-design.md](2026-10-14-user-runtime-container-isolation-design.md)
 > 一句话：Chrome（无头浏览器）与 lark-cli 官方二进制都不该由每个会话现下，应固化进 `mao-runtime` 镜像；实测可行，增量约 650 MB，技能侧零改动。落地形态选 overlay：上游镜像定义升级可自动继承，无需合并 diff。

@@ -1,6 +1,6 @@
 # 系统设置集成配置改造 - 技术方案
 
-> 状态：已评审（2026-08-29 与需求方逐项确认）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已评审（2026-08-29 与需求方逐项确认）
 > 关联：`backend-ts/src/settings/`、`backend-ts/src/config/app-config.ts`、`admin/src/views/settings/SystemSettingsView.vue`
 
 ---

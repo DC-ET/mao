@@ -1,7 +1,7 @@
 # 定时任务「改得动」——桌面端编辑与 Cron 即时预览技术方案
 
 > 版本：v1.0（2026-10-26）
-> 状态：待评审（§0 决策待需求方逐条确认；提案见 [../../proposals/2026-10/2026-10-26-scheduled-task-editing.md](../../proposals/2026-10/2026-10-26-scheduled-task-editing.md)，第十七批）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（§0 决策待需求方逐条确认；提案见 [../../proposals/2026-10/2026-10-26-scheduled-task-editing.md](../../proposals/2026-10/2026-10-26-scheduled-task-editing.md)，第十七批）
 > 一句话：接通后端已就绪的 PUT 全字段与 cron-preview 端点，桌面端定时任务从「只能启停删」升级为「改得动、输不错」；后端仅 cron-preview 权限门一处修正，零迁移，调度行为零变化。
 
 ## 0. 待确认决策

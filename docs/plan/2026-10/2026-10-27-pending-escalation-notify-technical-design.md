@@ -1,6 +1,6 @@
 # 待办未响应升级通知技术方案
 
-> 状态：已确认（D1–D7，待实施）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已确认（D1–D7，待实施）
 > 日期：2026-10-27
 > 上游提案：[docs/proposals/2026-10/2026-10-27-pending-escalation-notify.md](../../proposals/2026-10/2026-10-27-pending-escalation-notify.md)（P2 会话级通知开关、P3 收尾体验已驳回；本方案只覆盖原 P1）
 > 覆盖端：仅后端 backend-ts

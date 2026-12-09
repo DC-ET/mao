@@ -1,7 +1,7 @@
 # Electron 壳补完（LOCAL 附件 + 托盘 / 通知 / 快捷键 / 自启）技术方案
 
 > 版本：v1.2（2026-10-26 评审后：v1.1 修正事实错误与改动面遗漏；v1.2 按需求方决定将附件落盘从「工作区内」改为「`~/.mao/attachments/` 机器级目录」，连带删除 git exclude 链路，修订记录见 §12；**需求与方案结论：可行**）
-> 状态：待评审（§0 决策已于 2026-10-26 与需求方逐条确认：**关窗默认托盘化、附件落盘 `~/.mao/attachments/` 按 host+会话分目录（发送时懒拷贝）、通知可达边界为托盘模式闭环、快捷键默认 Alt+Shift+M**；其余四项按推荐列落定）（提案见 [../../proposals/2026-10/2026-10-25-electron-shell-completeness.md](../../proposals/2026-10/2026-10-25-electron-shell-completeness.md)，第十六批）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（§0 决策已于 2026-10-26 与需求方逐条确认：**关窗默认托盘化、附件落盘 `~/.mao/attachments/` 按 host+会话分目录（发送时懒拷贝）、通知可达边界为托盘模式闭环、快捷键默认 Alt+Shift+M**；其余四项按推荐列落定）（提案见 [../../proposals/2026-10/2026-10-25-electron-shell-completeness.md](../../proposals/2026-10/2026-10-25-electron-shell-completeness.md)，第十六批）
 
 ## 0. 待确认决策（2026-10-26 已逐条定）
 

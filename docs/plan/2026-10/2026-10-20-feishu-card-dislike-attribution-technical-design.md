@@ -1,7 +1,7 @@
 # 飞书完成卡「点踩」归属与快照重建技术方案
 
 - 日期：2026-10-20
-- 状态：决策已确认（2026-10-20 与需求方复核拍板，见 §4），待实施
+- 状态：已实施（2026-12-09 按代码核实）；原状态：决策已确认（2026-10-20 与需求方复核拍板，见 §4），待实施
 - 前置：`docs/plan/2026-09/2026-09-28-feishu-card-dislike-technical-design.md`（飞书卡片点踩，已上线）；`docs/code-review/2026-09/2026-09-28-feishu-card-dislike-review-01.md`（当年已预警「空壳卡」问题，见 §2.3）
 - 涉及端：backend-ts（唯一改动端）；admin / desktop / android / agent-cli 无代码改动
 - 文档同步：CHANGELOG.md、skills/mao-cli/reference/feedback.md（飞书点踩口径变更，见 §9.5）

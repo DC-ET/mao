@@ -1,7 +1,7 @@
 # 微信通道媒体发送工具 技术方案
 
 > 版本：v1.0（2026-08-01）
-> 状态：待评审（评审通过前不改动任何代码）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（评审通过前不改动任何代码）
 > 关联文档：`docs/weixin-bot-channel-integration-guide.md`、`docs/weixin-bot-integration-technical-design.md`
 
 ---

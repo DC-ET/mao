@@ -1,7 +1,7 @@
 # 飞书/钉钉通道「账号密码登录绑定」技术方案
 
 - 日期：2026-11-19
-- 状态：待实施（本文档不含实现）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实施（本文档不含实现）
 - 需求方：杨佳毅
 - 关联代码：`backend-ts/src/feishu/`（ecp-inbound-gate、pending-binding.repository、pending-replay）、`backend-ts/src/feishu-cards.ts`、`backend-ts/src/dingtalk/`（runtime、inbound-processor、binding.routes、pending-binding.repository）、`backend-ts/src/auth/`、`desktop/src/views/auth/LoginView.vue`、`desktop/src/router/index.ts`
 - 关联方案：钉钉绑定先例 `backend-ts/src/dingtalk/binding.routes.ts`（登录后回跳绑定）、`docs/plan/2026-05/2026-05-20-technical-design.md`（渠道绑定总体设计）

@@ -1,6 +1,6 @@
 # 负反馈闭环（Feedback → Experience）技术方案
 
-> 状态：已确认（待实施）
+> 状态：部分实施（2026-12-09 按代码核实）：反馈采集/统计/忽略已上线；「转经验」（draft/convert 端点）已整体下线，仅剩 `CONVERTED` 存量终态；原状态：已确认（待实施）
 > 日期：2026-10-11
 > 上游提案：[docs/proposals/2026-10/2026-10-11-feedback-experience-loop.md](../../proposals/2026-10/2026-10-11-feedback-experience-loop.md)
 > 覆盖端：管理后台 admin、后端 backend-ts、桌面端 desktop（无改动，见 §2.3）

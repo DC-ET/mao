@@ -1,6 +1,6 @@
 # 开放 API 技术方案：API Token + 入站 Webhook 触发器 + 出站事件订阅
 
-- 状态：技术方案，待实施（2026-10-05 可行性评审后修订：scope 授权模型与 V121 目录解耦、hook 失败统一 404、触发器默认启用等，见决策 4/5 与新增决策 9~14；同日二次评审逐条核对源码后补充：raw body 捕获、source 扩容触点清单补全、会话锁共享、响应码统一 202 等，见决策 15~16 与 §5.2/§5.3/§5.4/§5.6/§8 修订）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：技术方案，待实施（2026-10-05 可行性评审后修订：scope 授权模型与 V121 目录解耦、hook 失败统一 404、触发器默认启用等，见决策 4/5 与新增决策 9~14；同日二次评审逐条核对源码后补充：raw body 捕获、source 扩容触点清单补全、会话锁共享、响应码统一 202 等，见决策 15~16 与 §5.2/§5.3/§5.4/§5.6/§8 修订）
 - 日期：2026-10-05
 - 提案来源：[docs/proposals/2026-10/2026-10-05-open-api-webhook.md](../../proposals/2026-10/2026-10-05-open-api-webhook.md)
 - 前置阅读：schedule 域执行骨架（`scheduled-task.service.ts` executeTask）、消息队列回写机制（`message-queue.service.ts` + `streaming-ws-handler.ts` settleQueuedScheduledBinding）、task-terminal 来源标注（`task-terminal.service.ts`）、审计白名单（`audit.interceptor.ts` shouldAudit）

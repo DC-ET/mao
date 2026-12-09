@@ -1,7 +1,7 @@
 # 边路任务按轮分叉（Fork from Round）技术方案
 
 - 日期：2026-09-29
-- 状态：已与需求方达成共识，待实施
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已与需求方达成共识，待实施
 - 涉及端：backend-ts（后端）、desktop（桌面 / Web / 安卓共用 UI）
 - 不涉及：admin（管理后台）、android 原生壳、agent-cli、Electron 主进程
 - 前置文档：`docs/plan/2026-09/2026-09-27-side-task-context-mode-design.md`（Fork 主会话 = 全量复制）

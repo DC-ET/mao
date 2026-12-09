@@ -1,7 +1,7 @@
 # 飞书卡片「点踩反馈」技术方案
 
 - 日期：2026-09-28
-- 状态：已与需求方达成共识，待实施
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已与需求方达成共识，待实施
 - 前置：`docs/plan/2026-09/2026-09-27-message-dislike-feedback-technical-design.md`（桌面端点踩，已上线 0.0.208）
 - 涉及端：backend-ts（后端）、admin（管理后台展示来源）
 - 不涉及：desktop、android 原生壳、agent-cli

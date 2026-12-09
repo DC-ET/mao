@@ -1,7 +1,7 @@
 # 发送媒体活引用技术方案（send_image / send_file 去副本化）
 
 - 日期：2026-11-20
-- 状态：已确认方向（评审结论：做活引用，不做 GC）；2026-11-20 可行性评审通过，评审补充见各节标注（sdk/embed 第四端、分享页降级、错误信封、引用侧上限语义、结果合并修正）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已确认方向（评审结论：做活引用，不做 GC）；2026-11-20 可行性评审通过，评审补充见各节标注（sdk/embed 第四端、分享页降级、错误信封、引用侧上限语义、结果合并修正）
 - 前置方案：[统一发送图片 / 文件技术方案](2026-11-18-unified-send-media-technical-design.md)（下称「统一发送方案」，其 D6/D7/D8/D10、§4、§5 编号继续沿用）
 - 关联代码：`backend-ts/src/harness/tool/impl/send-media-tool.ts`、`backend-ts/src/file/`、`desktop/src/composables/workspace-file-provider.ts`、`desktop/src/components/chat/ChatDeliveryBar.vue`
 

@@ -1,7 +1,7 @@
 # 个人用量预算用户面可见性技术方案
 
 > 版本：v1.0（2026-10-26）
-> 状态：待评审（提案见 [../../proposals/2026-10/2026-10-26-user-budget-visibility.md](../../proposals/2026-10/2026-10-26-user-budget-visibility.md)，第十七批）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审（提案见 [../../proposals/2026-10/2026-10-26-user-budget-visibility.md](../../proposals/2026-10/2026-10-26-user-budget-visibility.md)，第十七批）
 > 一句话：新增只读端点 `GET /v1/me/budgets` + 桌面用量抽屉「预算」Tab + 收件箱 BUDGET_WARN 跳转，把 0.0.243 起运行在 admin 域的预算额度、当期消耗、周期重置时间翻给普通用户看；**零迁移、执行链路零改动、admin / mao-cli / agent-cli 零改动**。
 
 ## 0. 待确认决策（评审逐条定）

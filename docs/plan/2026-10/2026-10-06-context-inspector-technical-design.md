@@ -1,6 +1,6 @@
 # 上下文透视与手动治理技术方案：Context Manifest + 手动压缩 + 记忆注入可见
 
-- 状态：技术方案，待实施（2026-10-06 修订：并入可行性评审修正——read_file 截断字段、空闲压缩 claim/合成 listener、SignalBus 生命周期与消费点位置、trigger_mode 显式传参、记忆开关生效口径；见决策 7、11-14）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：技术方案，待实施（2026-10-06 修订：并入可行性评审修正——read_file 截断字段、空闲压缩 claim/合成 listener、SignalBus 生命周期与消费点位置、trigger_mode 显式传参、记忆开关生效口径；见决策 7、11-14）
 - 日期：2026-10-06
 - 提案来源：[docs/proposals/2026-10/2026-10-06-context-inspector.md](../../proposals/2026-10/2026-10-06-context-inspector.md)
 

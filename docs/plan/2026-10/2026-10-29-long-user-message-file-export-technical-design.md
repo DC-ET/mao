@@ -1,6 +1,6 @@
 # 长文本用户消息「文件化」能力 · 技术方案
 
-> 状态：已与需求方对齐，待评审
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已与需求方对齐，待评审
 > 适用代码库：`backend-ts/`（NestJS + Fastify + TypeScript）、`desktop/`（Vue 3 + TipTap + Electron/Web）+ `android/`（Capacitor 壳复用 desktop 前端）
 > 文档日期：2026-10-29
 

@@ -1,6 +1,6 @@
 # LLM 多协议 Provider Adapter（Anthropic Messages / OpenAI Responses）— 技术方案
 
-> 状态：待评审
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审
 > 日期：2026-08-28
 > 范围：backend-ts（`harness/llm/`、`model/`）+ admin 模型表单小改；不涉及 desktop / android / agent-cli / mao-cli
 > 背景：基于《Mao-Provider-Adapter 改造评估报告》的结论，由"接入仅提供 Anthropic Messages API 的渠道"这一真实需求触发

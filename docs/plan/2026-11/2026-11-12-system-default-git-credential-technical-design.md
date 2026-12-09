@@ -2,7 +2,7 @@
 
 > **文档版本**：v1.1
 > **日期**：2026-11-12
-> **状态**：已评审（同日评审结论：需求与方案均可行；v1.1 修正迁移号冲突（V193 已被同日 admin-memory-manage 占用，本期改用 V194）与 CHANGELOG 条目口径，其余为评审补充，标注「评审补充」）
+> **状态**：已实施（2026-12-09 按代码核实）：V194__system_git_credential.sql、`user/system-git-credential.service.ts`、admin `GitDefaultCredentialsPanel.vue` 均已落地，逐域兜底生效；原状态：已评审（同日评审结论：需求与方案均可行；v1.1 修正迁移号冲突（V193 已被同日 admin-memory-manage 占用，本期改用 V194）与 CHANGELOG 条目口径，其余为评审补充，标注「评审补充」）
 > **关联文档**：
 > - `docs/plan/2026-11/2026-11-06-agent-git-credential-scope-technical-design.md`（Agent 级 Git 凭据域收敛：白名单 + 全局策略）
 > - `docs/plan/design/user-git-credential-design.md`（用户级 Git Token 原始设计）

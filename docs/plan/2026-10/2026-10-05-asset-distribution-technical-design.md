@@ -1,6 +1,6 @@
 # 资产分发闭环技术方案：依赖一键补装 + URL 导入/更新检查 + 技能 Bundle
 
-- 状态：技术方案，待实施（2026-10-05 评审补充版：registry 内联策略与错误映射、fix-deps 无属主/入口校验分支、check-updates hash 基准等，见 §5、§8、§10.7–10.12）
+- 状态：部分实施（2026-12-09 按代码核实）：仅 P3 技能 Bundle 存活；P1 依赖一键补装、P2 URL 导入/检查更新随团队共享下线一并删除；原状态：技术方案，待实施（2026-10-05 评审补充版：registry 内联策略与错误映射、fix-deps 无属主/入口校验分支、check-updates hash 基准等，见 §5、§8、§10.7–10.12）
 - 日期：2026-10-05
 - 提案来源：[docs/proposals/2026-10/2026-10-05-asset-distribution.md](../../proposals/2026-10/2026-10-05-asset-distribution.md)
 - 前置：Agent 资产化已实施（0.0.236），本文所有改动建立在其产物之上（`agent-bundle.service.ts`、`shared-agent.service.ts`、V132 `shared_agent_entry`）

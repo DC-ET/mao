@@ -1,6 +1,6 @@
 # 中心 Tab 效率补完技术方案：中键关闭、拖拽排序、键盘切换、关闭右侧
 
-- 状态：待实施（2026-11-08 定稿；同日 round 1 子代理评审收敛——2 条 P0、4 条 P1、3 条 P2 与 5 处事实修正全部落入本版，报告见 `docs/code-review/2026-11/2026-11-08-center-tab-efficiency-review-round1.md`，收敛要点见 §3.3）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实施（2026-11-08 定稿；同日 round 1 子代理评审收敛——2 条 P0、4 条 P1、3 条 P2 与 5 处事实修正全部落入本版，报告见 `docs/code-review/2026-11/2026-11-08-center-tab-efficiency-review-round1.md`，收敛要点见 §3.3）
 - 日期：2026-11-08
 - 需求来源：`docs/proposals/2026-11/2026-11-08-center-tab-efficiency.md`（已立项；本文在其基础上完成定案与五处勘误，见 §3.2）
 - 规模：小-中（`useCenterTabs` 增 2 个函数 + `CenterTabBar` 拖拽/中键/菜单 + `TaskView` 接线与 keydown，约 220 行改动 + 测试；**零数据库迁移、零后端改动、零新依赖**）

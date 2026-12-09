@@ -1,6 +1,6 @@
 # mao-agent 常驻本地执行端技术方案（脱离会话常驻，服务本机任意 LOCAL 会话）
 
-- 状态：已定稿（2026-11-09；§3 决策按推荐值定案：D4-A 执行连接 last-writer-wins、D3 单一信任根、D5 远端审批 300s 超时、D7 随 daemon 一起做。均可在实现期回退，改一处即可）。同日评审补充：远端审批必须落在三个调用点上、信任根外的技能/MCP 同步保持静默、`clientType` 要在执行连接交接时重广播并进会话快照、退出时关掉全部 MCP、「总是允许」不得跨会话。二次复核补充：daemon 审批 policy 固定 TTY 位为 false、断线立刻失败等待需两个新钩子、`executorClientType` 要落 `SessionVO` 接口。详见 §4 / §6。
+- 状态：已实施（2026-12-09 按代码核实）；原状态：已定稿（2026-11-09；§3 决策按推荐值定案：D4-A 执行连接 last-writer-wins、D3 单一信任根、D5 远端审批 300s 超时、D7 随 daemon 一起做。均可在实现期回退，改一处即可）。同日评审补充：远端审批必须落在三个调用点上、信任根外的技能/MCP 同步保持静默、`clientType` 要在执行连接交接时重广播并进会话快照、退出时关掉全部 MCP、「总是允许」不得跨会话。二次复核补充：daemon 审批 policy 固定 TTY 位为 false、断线立刻失败等待需两个新钩子、`executorClientType` 要落 `SessionVO` 接口。详见 §4 / §6。
 - 日期：2026-11-09
 - 关联方案：
   - [2026-11-05-local-task-device-delegation-technical-design.md](./2026-11-05-local-task-device-delegation-technical-design.md)（设备委托：设备身份 / `target_device_id` 绑定 / 定向委托 / D1–D15，本方案全部沿用其结论，不改会话字段与路由主体）

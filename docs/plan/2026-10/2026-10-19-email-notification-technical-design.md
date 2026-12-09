@@ -1,6 +1,6 @@
 # 邮件通知渠道（Email Notification）技术方案
 
-> 状态：已确认（待实施）
+> 状态：已实施（2026-12-09 按代码核实）；原状态：已确认（待实施）
 > 2026-10-20 评审：结论「可行」，已按评审修订——微信降级白名单放行、SMTP 开关依赖、邮箱清空语义、桌面保存门禁旁路、admin 邮箱校验、测试补充，及三处事实勘误（email 无唯一约束 / desktop api 步骤 no-op / CHANGELOG 版本号）
 > 日期：2026-10-19
 > 上游提案：[docs/proposals/2026-10/2026-10-19-email-notification.md](../../proposals/2026-10/2026-10-19-email-notification.md)

@@ -1,7 +1,7 @@
 # 发送附件快照技术方案（send_image / send_file 不再随工作区失效）
 
 - 日期：2026-11-24
-- 状态：待实现（方向已定：发送时由工具自己落快照；本地目录与云存储共用带鉴权的下载接口；不挂进工具容器）。**2026-11-24 二轮评审：整体可行，补入 §9；§9.3 第 7 条（群聊属主口径）待决策后再动手。**
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实现（方向已定：发送时由工具自己落快照；本地目录与云存储共用带鉴权的下载接口；不挂进工具容器）。**2026-11-24 二轮评审：整体可行，补入 §9；§9.3 第 7 条（群聊属主口径）待决策后再动手。**
 - 前置方案：[发送媒体活引用](2026-11-20-send-media-live-reference-technical-design.md)、[统一发送图片 / 文件](2026-11-18-unified-send-media-technical-design.md)、[多云对象存储](2026-11-21-object-storage-multi-cloud-technical-design.md)
 - 关联代码：`backend-ts/src/harness/tool/impl/send-media-tool.ts`、`backend-ts/src/harness/tool/tool-dispatcher.ts`、`backend-ts/src/file/file.routes.ts`、`backend-ts/src/file/file.service.ts`、`backend-ts/src/agent/agent-avatar.ts`、`backend-ts/src/upload/storage-signer.ts`、`shared/contracts/src/delivery.ts`、`desktop/src/utils/deliveryUrl.ts`、`desktop/src/components/chat/ChatDeliveryBar.vue`
 

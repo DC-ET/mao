@@ -1,6 +1,6 @@
 # 统一 Tool Contract（Descriptor / Invocation / Result）— 技术方案
 
-> 状态：待评审
+> 状态：已实施（2026-12-09 按代码核实）；原状态：待评审
 > 日期：2026-08-29
 > 范围：backend-ts（`harness/tool/`、`harness/core/`、`harness/mcp/`、`session/ws/`）；不涉及 DB 迁移、admin、desktop、android、agent-cli
 > 背景：基于《Mao-统一Tool-Contract改造评估报告》，并结合 Provider Adapter 已落地的现状对报告结论做修订

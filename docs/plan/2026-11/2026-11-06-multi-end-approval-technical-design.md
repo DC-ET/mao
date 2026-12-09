@@ -1,6 +1,6 @@
 # LOCAL 任务多端审批技术方案（浏览器 / 移动端可审批本机工具调用）
 
-- 状态：**已评审确认**（2026-11-06 两轮复审修订：投票与放行分离、规则创建纳入认领、广播参数截断、`connected` 能力位与回声兜底，见 §11。**本轮不进入功能开发**）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：**已评审确认**（2026-11-06 两轮复审修订：投票与放行分离、规则创建纳入认领、广播参数截断、`connected` 能力位与回声兜底，见 §11。**本轮不进入功能开发**）
 - 关联方案（前置基建，已落地）：
   - [2026-11-05-local-task-device-delegation-technical-design.md](./2026-11-05-local-task-device-delegation-technical-design.md)：LOCAL 会话创建时绑定执行端设备（`session.target_device_id / target_device_name`）、`sendToDevice` 定向投递、浏览器可接管已有 LOCAL 会话的对话。**本方案完全建立在这套设备维度之上，不新增执行模式、不改委托通道。**
   - [../2026-06/2026-06-25-ask-user-questions-design.md](../2026-06/2026-06-25-ask-user-questions-design.md)：`ask_user_questions` 的跨端「广播 + 先到先得 + 订阅重放 + 取消撤卡」形态，是本方案要对齐的既有范式。

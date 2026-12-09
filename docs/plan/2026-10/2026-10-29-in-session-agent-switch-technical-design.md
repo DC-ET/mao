@@ -1,6 +1,6 @@
 # 会话内切换 Agent 技术方案
 
-- 状态：待评审（2026-10-29 依据提案 [2026-10-29-in-session-agent-switch.md](../../proposals/2026-10/2026-10-29-in-session-agent-switch.md) 细化；7 项决策已定案见 §3，不再开放）
+- 状态：部分实施（2026-12-09 按代码核实）：换 Agent 已落地（`updateSessionAgent` + `AgentSwitcher`）；P2「用其他 Agent 重开」入口未做；原状态：待评审（2026-10-29 依据提案 [2026-10-29-in-session-agent-switch.md](../../proposals/2026-10/2026-10-29-in-session-agent-switch.md) 细化；7 项决策已定案见 §3，不再开放）
 - 日期：2026-10-29
 - 能力底座：
   - V036 会话与模型解耦（`PATCH /v1/sessions/:id` 已支持 `modelId`，本方案在同一端点对称补 `agentId`）

@@ -1,6 +1,6 @@
 # 管理后台会话工作区文件浏览技术方案
 
-- 状态：待实施（2026-10-15 需求共识，7 项决策见 §4；2026-10-16 评审：需求与方案均可行，按 §11 评审记录修订后实施；评审轮不动代码）
+- 状态：已实施（2026-12-09 按代码核实）；原状态：待实施（2026-10-15 需求共识，7 项决策见 §4；2026-10-16 评审：需求与方案均可行，按 §11 评审记录修订后实施；评审轮不动代码）
 - 日期：2026-10-15
 - 能力底座：后端 `WorkspaceBrowseService` + `/v1/files/workspace-*` 端点族（[2026-10-09-workspace-file-manager-technical-design.md](2026-10-09-workspace-file-manager-technical-design.md) 已落地）、admin 会话详情页双栏布局（`admin/src/views/session/SessionDetailView.vue`）
 
