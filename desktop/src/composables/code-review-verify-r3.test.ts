@@ -22,14 +22,13 @@ vi.stubGlobal('localStorage', {
   clear: () => store.clear(),
 })
 
-const { useCenterTabs, setTabSending, removeSessionTabsFor } = await import('./useCenterTabs')
+const { useCenterTabs, removeSessionTabsFor } = await import('./useCenterTabs')
 const { readCenterSplitLayout } = await import('../utils/center-split-layout')
 
 beforeEach(() => {
   setActivePinia(createPinia())
   localStorage.clear()
   for (const sid of ['100', '200', '300']) removeSessionTabsFor(sid)
-  setTabSending('chat', false)
 })
 
 describe('第 3 轮验证：BUG-N3 修复后的持久化正向闭环', () => {
@@ -72,20 +71,12 @@ describe('第 3 轮验证：BUG-N3 修复后的持久化正向闭环', () => {
   })
 })
 
-describe('第 3 轮验证：BUG-N1/N2 修复后的登记闭环（immediate + disposed 无漏登记窗口）', () => {
-  it('卸载兜底清除只作用于自身 key，不得误伤其他 Tab 的 D19 登记', () => {
-    // 面板 A（side:55）流式中登记；面板 B 卸载兜底清除自身 key（side:66）不得误伤 A
-    setTabSending('side:55', true)
-    setTabSending('side:66', true)
-    setTabSending('side:66', false)
-    // A 仍登记：移动 side:55 必须被 D19 拒绝
+describe('第 3 轮验证：登记闭环（原 D19 注册表已删除，2026-12-10 流式禁移放开）', () => {
+  it('流式禁移已放开：移动流式边路 Tab 不再被拒绝（防 D19 回归）', () => {
     const tabs = useCenterTabs(ref<string | null>('1'))
     tabs.openSideTaskTab(55, 'A')
     tabs.openFileTab('/w/x.ts', 'x.ts')
     tabs.splitPane('chat', 'right')
-    expect(tabs.moveTabToPane({ tabId: 'side:55', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(false)
-    setTabSending('side:55', false)
-    setTabSending('side:66', false)
     expect(tabs.moveTabToPane({ tabId: 'side:55', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(true)
   })
 })

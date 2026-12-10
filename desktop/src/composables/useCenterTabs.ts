@@ -31,24 +31,13 @@ const sessionTabsMap = ref<Map<string, SessionTabState>>(new Map())
 const currentSessionId = ref('')
 
 /**
- * 流式禁移注册表（D19）：tab.id → sending 状态，宿主（TaskView）经返回的
- * setTabSending 登记。模块级单例：TaskView 与各 useCenterTabs 实例生命周期不同，
- * splitPane / moveTabToPane 必须能读到任意实例登记的状态。
+ * 流式状态不再参与分屏 / 移动判定（2026-12-10 完全放开，用户口径 1）：
+ * WS 事件走模块级单例直达 Pinia store，订阅 owner 按会话固定（D20 'main:chat'），
+ * 审批队列也是模块级（approvalQueue.ts）——流式连续性都不依赖面板实例。
+ * 跨 Pane 移动的 remount 只丢实例级 UI 状态（startedAt 计时、滚动位置），
+ * 重挂载由 useChat 会话 watcher 从 store 相位恢复 sending，机制上安全。
+ * 原 D19 流式禁移注册表已删除（2026-12-10）。
  */
-const sendingTabIds = ref<Set<string>>(new Set())
-
-/**
- * 宿主登记面板流式状态（D19）：TaskView 经 syncChatState / SideChatPanel 等的 sending
- * 上报写入。splitPane / moveTabToPane 据此拒绝移动流式中的 Tab（跨 Pane 移动必然
- * remount，会丢 sending / startedAt 等实例级状态）。
- */
-export function setTabSending(tabId: string, sending: boolean): void {
-  const next = new Set(sendingTabIds.value)
-  if (sending) next.add(tabId)
-  else next.delete(tabId)
-  sendingTabIds.value = next
-}
-
 const CHAT_TAB: Tab = { id: 'chat', type: 'chat', title: '主会话' }
 
 /**
@@ -518,9 +507,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
   /** 全局 Tab 集合（含 chat 外的全部 Tab，不分 Pane）：分屏可用性判定等宿主用。 */
   const allTabs = computed<Tab[]>(() => getSessionState().tabs)
 
-  /** 是否有任意 Tab 处于流式（D19 注册表非空）：分屏入口 / 边缘落点据此禁用。 */
-  const hasSendingTab = computed<boolean>(() => sendingTabIds.value.size > 0)
-
   const activeTabId = computed<string>({
     get: () => resolveDefaultPane(getSessionState()).activeTabId || 'chat',
     set: (val: string) => {
@@ -576,7 +562,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
 
   /**
    * 把 tabId 拆分到新 Pane（§6.2）：edge 决定方向与数组位置。
-   * 返回 false 表示拆分不成立（源 Pane 会变空、tab 不存在、双 Pane 已满或流式中 D19）。
+   * 返回 false 表示拆分不成立（源 Pane 会变空、tab 不存在或双 Pane 已满）。
    */
   function splitPane(tabId: string, edge: 'left' | 'right' | 'top' | 'bottom'): boolean {
     const state = getSessionState()
@@ -604,7 +590,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
 
     if (tabId === 'chat') {
       // chat 拆分：只转移 chatPaneId，chat 不进 tabIds（不变量 1/7）
-      if (isTabIdSending('chat')) return false
       const srcPane = state.panes.find(p => p.id === state.chatPaneId)
       if (!srcPane) return false
       // 源 Pane 移走 chat 后必须仍有 Tab，否则变空 → 拆分不成立（§6.2 规则 6）
@@ -621,8 +606,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
     const found = findTabWithPane(state, tabId)
     if (!found) return false
     const { pane } = found
-    // 流式禁移守卫（D19）：跨 Pane 移动 / 拆分都会 remount，流式中拒绝
-    if (isTabIdSending(tabId)) return false
     // 源 Pane 移走该 Tab 后变空（且不拥有 chat）→ 拆分不成立（§6.2 规则 6）
     const remaining = pane.tabIds.filter(id => id !== tabId)
     if (state.chatPaneId !== pane.id && remaining.length === 0) return false
@@ -639,7 +622,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
   /**
    * 跨 Pane 移动 Tab（§4.4）：一次原子完成移动 + 焦点 + 空源收敛，
    * 只调一次 notifyTabsChanged，绝不走 closeTab（避免 side_task 误标记）。
-   * chat 移动只转移 chatPaneId（D4）。流式中拒绝（D19）。
+   * chat 移动只转移 chatPaneId（D4）。
    */
   function moveTabToPane(input: {
     tabId: string
@@ -656,7 +639,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
     if (input.tabId === 'chat') {
       // chat 移动：只转移 chatPaneId，chat 不进 tabIds（D4 / 不变量 7）
       if (state.chatPaneId !== from.id) return false
-      if (isTabIdSending('chat')) return false
       // 锚点只影响视觉（chat 在 Pane 内恒为首位，不变量 8），不进 tabIds
       // 源 Pane 移走 chat 后变空（tabIds 已空）→ 移动后删除源 Pane
       const srcEmptyAfter = from.tabIds.length === 0
@@ -674,8 +656,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
 
     const tab = state.tabs.find(t => t.id === input.tabId)
     if (!tab) return false
-    // 流式禁移守卫（D19）：跨 Pane 移动必然 remount，sending 中拒绝
-    if (isTabIdSending(input.tabId)) return false
     const fromIdx = from.tabIds.indexOf(input.tabId)
     if (fromIdx === -1) return false
     // 目标锚点校验：锚点必须存在于目标 Pane
@@ -765,13 +745,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
     const state = getSessionState()
     activateInPane(state, pane, tabId)
     notifyTabsChanged()
-  }
-
-  // 流式禁移守卫（D19）：面板 sending 状态由宿主（TaskView）登记，key = tab.id。
-  // 注册表必须是模块级：TaskView 实例与各 useCenterTabs 实例生命周期不同，
-  // 实例级 ref 会让跨实例读到的 sending 状态互相看不见。
-  function isTabIdSending(tabId: string): boolean {
-    return sendingTabIds.value.has(tabId)
   }
 
   // ===== 打开类 API（全局去重 D18 + 默认落点焦点 Pane）=====
@@ -1475,7 +1448,6 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
   return {
     tabs,
     allTabs,
-    hasSendingTab,
     paneView,
     paneActiveTabId,
     activeTabId,

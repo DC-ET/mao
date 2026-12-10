@@ -73,7 +73,6 @@ import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivate
 import { Opportunity } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
 import { useStreamWS } from '../../composables/useStreamWS'
-import { setTabSending } from '../../composables/useCenterTabs'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useToolApprovals } from '../../composables/useChat'
 import { api } from '../../api'
@@ -126,19 +125,6 @@ const sending = computed(() => {
   const p = phase.value
   return p != null && ACTIVE_PHASES.has(p)
 })
-
-// D19 流式禁移登记（分屏 §6.1）：本面板的 tabId（subagent:<childSessionId>）随 sending
-// 变化登记/注销进 useCenterTabs 的流式禁移注册表，splitPane / moveTabToPane 据此拒绝
-// remount 流式中的子代理 Tab。注册表是模块级单例，与宿主生命周期解耦。
-// BUG-N1：immediate——挂载时会话可能已在 RUNNING，sending 初值 true 且不再变化，
-// 非 immediate watch 永不触发，导致流式 Tab 可被移动（remount 丢流式状态）。
-// BUG-N2：disposed——卸载后（KeepAlive deactivate 期间 watch 仍活跃）迟到的
-// sending=true（如 REST 竞态写回 RUNNING）不得再登记，否则全局分屏永久锁死。
-let sendingDisposed = false
-watch(sending, (isSending) => {
-  if (sendingDisposed) return
-  setTabSending(`subagent:${props.childSessionId}`, isSending)
-}, { immediate: true })
 
 const phaseLabel = computed(() => {
   switch (phase.value) {
@@ -347,10 +333,6 @@ onDeactivated(() => {
 })
 
 onUnmounted(() => {
-  // D19 兜底清除：卸载后注册表不得残留本面板的 sending 状态（否则 Tab 被永久锁死禁移）
-  // BUG-N2：先置 disposed 再清除，封死「清除之后 watch 迟到一次 sending=true 重新登记」的竞态
-  sendingDisposed = true
-  setTabSending(`subagent:${props.childSessionId}`, false)
   unsubscribe(sid.value, `subagent:${sid.value}`)
   const el = messagesContainer.value
   el?.removeEventListener('scroll', handleScroll)
