@@ -58,7 +58,7 @@ vi.stubGlobal('localStorage', {
   clear: () => store.clear(),
 })
 
-const { setTabSending, useCenterTabs } = await import('../composables/useCenterTabs')
+const { useCenterTabs } = await import('../composables/useCenterTabs')
 const { openSideTaskTabFor, removeSessionTabsFor } = await import('../composables/useCenterTabs')
 
 const SESSION_ID = '42'
@@ -67,29 +67,15 @@ beforeEach(() => {
   setActivePinia(createPinia())
   localStorage.clear()
   removeSessionTabsFor(SESSION_ID)
-  setTabSending('chat', false)
 })
 
-describe('代码审查验证：BUG-2 D19 流式禁移未覆盖边路 / 子代理 Tab', () => {
-  it('SideChatPanel 与 SubagentChatPanel 必须把自身 sending 登记进 setTabSending（D19：chat/side_task/subagent 均适用）', () => {
-    const sideSrc = readSrc('components/chat/SideChatPanel.vue')
-    const subSrc = readSrc('components/chat/SubagentChatPanel.vue')
-    // 两个面板都有实例级 sending（D19 要保护的状态），但源码中没有任何 setTabSending 调用
-    expect(sideSrc).toContain('setTabSending')
-    expect(subSrc).toContain('setTabSending')
-  })
-
-  it('D19 契约（回归）：边路 Tab（side:7）登记 sending 后 moveTabToPane 拒绝，注销后放行', () => {
+describe('流式禁移已放开（2026-12-10 用户口径 1：防 D19 回归重新引入）', () => {
+  it('流式禁移已放开：流式中的边路 Tab 同样允许跨 Pane 移动（防 D19 回归重新引入）', () => {
+    // remount 由 useChat 会话 watcher 从 store 相位恢复 sending，机制上安全（2026-12-10 用户口径 1）
     const tabs = useCenterTabs(ref<string | null>(SESSION_ID))
     openSideTaskTabFor(SESSION_ID, 7, '边路任务')
     tabs.openFileTab('/ws/a.ts', 'a.ts')
     tabs.splitPane('chat', 'right')
-    // 模拟边路面板流式中：面板经 setTabSending(props.tabId, true) 登记自身状态
-    setTabSending('side:7', true)
-    // D19 契约：流式中的 Tab 禁止跨 Pane 移动（remount 会丢实例级 sending/startedAt）
-    expect(tabs.moveTabToPane({ tabId: 'side:7', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(false)
-    // 面板退出流式（或卸载兜底清除）后恢复放行
-    setTabSending('side:7', false)
     expect(tabs.moveTabToPane({ tabId: 'side:7', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(true)
   })
 })

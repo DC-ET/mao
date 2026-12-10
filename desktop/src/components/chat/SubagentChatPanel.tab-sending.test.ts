@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 第 2 轮代码审查验证用例（docs/code-review 2026-12-09-round2 报告配套）：
 // 每个 it 复现第 1 轮修复引入的新回归，当前应失败；修复后转绿可转正为回归用例。
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 
@@ -58,7 +58,7 @@ const makeStub = (name: string) => defineComponent({
 void makeStub
 
 import SubagentChatPanel from './SubagentChatPanel.vue'
-import { setTabSending, useCenterTabs } from '../../composables/useCenterTabs'
+import { useCenterTabs } from '../../composables/useCenterTabs'
 import { useSessionStore } from '../../stores/session'
 import { readCenterSplitLayout } from '../../utils/center-split-layout'
 
@@ -83,13 +83,8 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-afterEach(() => {
-  // 注册表是模块级单例：逐用例清场（仅清本文件用到的 key）
-  for (const key of ['chat', 'subagent:77', 'subagent:78']) setTabSending(key, false)
-})
-
-describe('第 2 轮验证：BUG-N1 子代理面板挂载即 RUNNING 时 D19 未登记', () => {
-  it('挂载时子代理会话已在 RUNNING：注册表必须立即登记（打开 Tab 即应禁移），不能等第一次 phase 变化', async () => {
+describe('流式禁移已放开（2026-12-10 用户口径 1）：面板挂载 / 卸载不再影响分屏可用性', () => {
+  it('面板挂载即 RUNNING：分屏状态机不再有流式注册表，挂载/卸载不影响任何禁移判定', async () => {
     const sessionStore = useSessionStore()
     // 用户打开 Tab 前子代理就已在执行（最常见场景：主会话正在跑）
     sessionStore.updateSessionPhase('77', 'RUNNING')
@@ -97,57 +92,13 @@ describe('第 2 轮验证：BUG-N1 子代理面板挂载即 RUNNING 时 D19 未�
     const unmount = mountSubagentPanel(77)
     await nextTick()
 
-    const { ref } = await import('vue')
-    const inst = useCenterTabs(ref<string | null>('1'))
-    await nextTick()
+    const useCenterTabsMod = await import('../../composables/useCenterTabs')
 
-    // D19 契约：注册表非空（hasSendingTab）→ 分屏入口/边缘落点禁用
-    expect(inst.hasSendingTab.value).toBe(true)
-
-    unmount()
-  })
-})
-
-describe('第 2 轮验证：BUG-N2 子代理面板卸载不清 D19 登记会永久锁死分屏', () => {
-  it('挂载后进入 RUNNING 再卸载（此时仍 RUNNING）：注册表必须清空，否则全局分屏永久禁用', async () => {
-    const sessionStore = useSessionStore()
-    const sid = (await import('vue')).ref<string | null>('1')
-    const inst = useCenterTabs(sid)
-
-    const unmount = mountSubagentPanel(78)
-    await nextTick()
-    sessionStore.updateSessionPhase('78', 'RUNNING')
-    await nextTick()
-    expect(inst.hasSendingTab.value).toBe(true)
-
-    // 关闭 Tab / 切走会话 → 面板卸载；会话可能仍是 RUNNING（如后台继续跑后被关）
-    unmount()
-    await nextTick()
-    expect(inst.hasSendingTab.value).toBe(false)
-  })
-
-  it('卸载后再出现迟到 phase 写回 RUNNING（REST 竞态）：不得重新登记，否则全局分屏永久锁死', async () => {
-    const sessionStore = useSessionStore()
-    const sid = (await import('vue')).ref<string | null>('1')
-    const inst = useCenterTabs(sid)
-
-    const unmount = mountSubagentPanel(78)
-    await nextTick()
-    sessionStore.updateSessionPhase('78', 'RUNNING')
-    await nextTick()
-    expect(inst.hasSendingTab.value).toBe(true)
+    // 放开后无注册表可查：模块中不应再有 hasSendingTab 导出（防 D19 回归）
+    expect('hasSendingTab' in useCenterTabsMod).toBe(false)
+    expect('setTabSending' in useCenterTabsMod).toBe(false)
 
     unmount()
-    await nextTick()
-    expect(inst.hasSendingTab.value).toBe(false)
-
-    // KeepAlive deactivate 期间 watcher 仍活跃：卸载后迟到一次 sending 变化
-    //（如 REST 快照把 phase 写回 RUNNING）——disposed 守卫必须拦住这次登记
-    sessionStore.updateSessionPhase('78', 'IDLE')
-    await nextTick()
-    sessionStore.updateSessionPhase('78', 'RUNNING')
-    await nextTick()
-    expect(inst.hasSendingTab.value).toBe(false)
   })
 })
 

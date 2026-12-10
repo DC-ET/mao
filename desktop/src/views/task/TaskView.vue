@@ -171,7 +171,6 @@ import type { FileChange, SendDelivery } from '../../types/chat'
 import { deliveryKey, resolveDeliveryUrlWithToken } from '../../utils/deliveryUrl'
 import type { FileRangeQuotePayload } from '../../utils/selection-quote'
 import type { SideTaskContextMode, CenterPaneId } from '../../types/file-browser'
-import { setTabSending } from '../../composables/useCenterTabs'
 import type { SideTaskEntryOptions } from '../../composables/useCenterTabs'
 import type { WorkspaceDragEntry } from '../../utils/workspaceDrag'
 import { getToken } from '../../utils/auth-storage'
@@ -308,8 +307,6 @@ function syncChatState(state: {
   if (state.contextWindow !== undefined) chatContextWindow.value = state.contextWindow
   if (state.sending !== undefined) {
     chatSending.value = state.sending
-    // D19 流式禁移登记：chat Tab 流式中禁止 splitPane / moveTabToPane（remount 会丢实例级流式状态）
-    setTabSending('chat', state.sending)
   }
   if (state.pendingApprovals !== undefined) chatPendingApprovals.value = state.pendingApprovals
 }
@@ -445,7 +442,7 @@ provide('quoteFileRangeToChat', quoteFileRangeToChat)
 
 // Center tabs
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { tabs, activeTab, activeTabId, allTabs, hasSendingTab, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
+const { tabs, activeTab, activeTabId, allTabs, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
 
 // ===== 分屏布局接线（分屏方案 §5.2 / §6）=====
 
@@ -460,19 +457,20 @@ function asPaneId(v: string): 'main' | 'secondary' {
 }
 
 /**
- * 分屏可用性（§6.2）：非安卓 Capacitor + 非新建态 + 至少两个不同 Tab + 无流式 + 非窄窗。
+ * 分屏可用性（§6.2）：非安卓 Capacitor + 非新建态 + 至少两个不同 Tab + 非窄窗。
+ * 流式不再禁分屏（2026-12-10 完全放开）：流式连续性不依赖面板实例（WS 单例直达
+ * store / 订阅 owner 按会话固定 / 审批队列模块级），remount 只丢实例级 UI 状态。
  * 单 Pane 内容区四边缘落点据此开关；双 Pane 后移动不受此限（移动是收回手段）。
  */
 const splitAvailable = computed(() => {
   if (isAndroidCapacitor()) return false
   if (isNewTaskMode.value) return false
-  if (hasSendingTab.value) return false
   if (isMobileViewport.value) return false
   const chatExists = true // chat 隐式 Tab 恒存在
   return chatExists && allTabs.value.length >= 1
 })
 
-/** 单 Pane 边缘 drop → splitPane（§6.2；状态机内部校验 D19 / 源空，失败静默）。 */
+/** 单 Pane 边缘 drop → splitPane（§6.2；状态机内部校验源空 / 双 Pane 已满，失败静默）。 */
 function onPaneSplit(payload: { tabId: string; edge: 'left' | 'right' | 'top' | 'bottom' }) {
   splitPane(payload.tabId, payload.edge)
 }

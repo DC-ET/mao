@@ -5,7 +5,6 @@ import {
   openSideTaskTabFor,
   removeSessionTabsFor,
   resetNewTaskTabs,
-  setTabSending,
   useCenterTabs,
   normalizeSessionTabState,
   createSessionCenterTabsState,
@@ -41,9 +40,6 @@ beforeEach(() => {
   setActivePinia(createPinia())
   localStorage.clear()
   removeSessionTabsFor(SESSION_ID)
-  setTabSending('chat', false)
-  // D19 注册表是模块级单例，逐用例清场
-  setTabSending('__none__', false)
 })
 
 describe('Pane 状态机（分屏方案 §12.1）', () => {
@@ -153,25 +149,24 @@ describe('Pane 状态机（分屏方案 §12.1）', () => {
     expect(tabs.panes.value[0].id).toBe('main')
   })
 
-  it('流式禁移（D19）：sending 的 Tab 拒绝 split / move 且无副作用', () => {
+  it('流式中的 Tab 同样允许拆分 / 跨 Pane 移动（2026-12-10 完全放开，防 D19 回归）', () => {
     const tabs = setup()
     tabs.openFileTab('/ws/a.ts', 'a.ts')
-    setTabSending('file:/ws/a.ts', true)
-    expect(tabs.splitPane('file:/ws/a.ts', 'right')).toBe(false)
-    expect(tabs.panes.value).toHaveLength(1)
-    setTabSending('file:/ws/a.ts', false)
+    // 流式不再注册禁移：拆分 / 移动直接放行（remount 由 useChat 从 store 相位恢复 sending）
     expect(tabs.splitPane('file:/ws/a.ts', 'right')).toBe(true)
+    expect(tabs.moveTabToPane({ tabId: 'file:/ws/a.ts', fromPaneId: 'secondary', toPaneId: 'main' })).toBe(true)
   })
 
-  it('流式禁移（D19）：chat 流式中跨 Pane 移动被拒绝', () => {
+  it('流式中的 chat 同样允许跨 Pane 移动（2026-12-10 完全放开，防 D19 回归）', () => {
     const tabs = setup()
     tabs.openFileTab('/ws/a.ts', 'a.ts')
+    tabs.openFileTab('/ws/b.ts', 'b.ts')
+    // main 保留 b.ts，chat 移走后源 Pane 不空、不触发合并
     tabs.splitPane('file:/ws/a.ts', 'right')
-    setTabSending('chat', true)
-    expect(tabs.moveTabToPane({ tabId: 'chat', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(false)
-    expect(tabs.chatPaneId.value).toBe('main')
-    setTabSending('chat', false)
     expect(tabs.moveTabToPane({ tabId: 'chat', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(true)
+    expect(tabs.chatPaneId.value).toBe('secondary')
+    expect(tabs.moveTabToPane({ tabId: 'chat', fromPaneId: 'secondary', toPaneId: 'main' })).toBe(true)
+    expect(tabs.chatPaneId.value).toBe('main')
   })
 
   it('关闭激活 Tab 时 Pane 内激活态回退到相邻 Tab', () => {
