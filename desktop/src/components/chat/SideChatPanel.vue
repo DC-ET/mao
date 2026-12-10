@@ -70,18 +70,13 @@
         <span>正在整理历史对话，腾出上下文空间…</span>
       </div>
 
-      <!-- 流式输出指示器 -->
-      <div v-if="showTypingIndicator" class="typing-indicator">
-        <div class="typing-dots">
-          <span></span>
-          <span></span>
-          <span></span>
-        </div>
-        <div v-if="typingRetry?.attempt" class="typing-retry">
-          <span class="typing-retry-spinner"></span>
-          <span>上游响应异常{{ typingRetry.statusCode ? `（HTTP ${typingRetry.statusCode}）` : '' }}，正在第 {{ typingRetry.attempt }}/{{ typingRetry.maxRetries }} 次重试，{{ typingRetry.delaySeconds }} 秒后继续…</span>
-        </div>
-      </div>
+      <!-- 执行期间常驻状态行 -->
+      <RunIndicator
+        :visible="showTypingIndicator"
+        :kind="runStatus.kind"
+        :text="runStatus.text"
+        :retry="typingRetry"
+      />
 
       <!-- Agent 提问面板（边路任务） -->
       <QuestionPanel
@@ -195,7 +190,8 @@ import { collectLocalUnsyncedSkills } from '../../utils/localSkills'
 import { collectAgentsMdContent } from '../../utils/agentsMd'
 import { nowDateTime } from '../../utils/datetime'
 import { normalizeMessageRole } from '../../types/chat'
-import { shouldShowRunIndicator } from './runIndicator'
+import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import RunIndicator from './RunIndicator.vue'
 import type { QuestionAnswer } from '../../types/chat'
 import { useToolApprovals } from '../../composables/useChat'
 import { loadDislikedIds } from '../../composables/useMessageFeedback'
@@ -634,12 +630,20 @@ const sideCompacting = computed(() => {
 })
 
 /** 执行中的唯一点：流式输出和工具间隙都画在列表底部。 */
-const showTypingIndicator = computed(() => {
+const showTypingIndicator = computed(() => shouldShowRunIndicator({
+  running: sending.value,
+}))
+
+/** 执行期间常驻的状态行：running 期间恒定显示（固定高度），不再随流式/工具/间隙闪现。 */
+const runStatus = computed(() => {
   const sid = hasRealSession.value ? String(realSessionId.value) : placeholderCacheKey.value
-  return shouldShowRunIndicator({
+  return runIndicatorStatus({
     running: sending.value,
     streaming: sessionStore.isSessionStreaming(sid),
+    thinking: sessionStore.isSessionThinking(sid),
     messages: displayMessages.value,
+    pendingApprovals: sidePendingApprovals.value.length,
+    pendingQuestions: sidePendingQuestions.value.length,
   })
 })
 
@@ -1441,57 +1445,6 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
   background: var(--aw-canvas);
 }
 
-.typing-indicator {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 12px 0;
-}
-
-.typing-dots {
-  display: flex;
-  gap: 4px;
-}
-
-.typing-dots span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--aw-ink-muted-48);
-  animation: typing 1.4s infinite ease-in-out;
-}
-
-.typing-dots span:nth-child(1) { animation-delay: -0.32s; }
-.typing-dots span:nth-child(2) { animation-delay: -0.16s; }
-
-.typing-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border: 1px solid var(--aw-warning, #e6a23c);
-  border-radius: var(--aw-radius-sm, 8px);
-  background: color-mix(in srgb, var(--aw-warning, #e6a23c) 10%, transparent);
-  color: var(--aw-warning, #e6a23c);
-  font-size: var(--aw-text-caption, 12px);
-  line-height: 1.5;
-}
-
-.typing-retry-spinner {
-  width: 12px;
-  height: 12px;
-  border: 2px solid color-mix(in srgb, var(--aw-warning, #e6a23c) 30%, transparent);
-  border-top-color: var(--aw-warning, #e6a23c);
-  border-radius: 50%;
-  animation: typing-retry-spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes typing-retry-spin {
-  to { transform: rotate(360deg); }
-}
-
 .compaction-hint {
   display: flex;
   align-items: center;
@@ -1517,11 +1470,6 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
 
 @keyframes compaction-spin {
   to { transform: rotate(360deg); }
-}
-
-@keyframes typing {
-  0%, 80%, 100% { transform: scale(0.8); opacity: 0.3; }
-  40% { transform: scale(1); opacity: 1; }
 }
 
 .empty-icon {

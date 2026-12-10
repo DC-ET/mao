@@ -136,17 +136,12 @@
           @share="openShareDialog"
         />
 
-        <div v-if="showTypingIndicator" class="typing-indicator" role="status" aria-label="Agent 正在执行">
-          <div class="typing-dots">
-            <span></span>
-            <span></span>
-            <span></span>
-          </div>
-          <div v-if="typingRetry?.attempt" class="typing-retry">
-            <span class="typing-retry-spinner"></span>
-              <span>上游响应异常{{ typingRetry.statusCode ? `（HTTP ${typingRetry.statusCode}）` : '' }}，正在第 {{ typingRetry.attempt }}/{{ typingRetry.maxRetries }} 次重试，{{ typingRetry.delaySeconds }} 秒后继续…</span>
-          </div>
-        </div>
+        <RunIndicator
+          :visible="showTypingIndicator"
+          :kind="runStatus.kind"
+          :text="runStatus.text"
+          :retry="typingRetry"
+        />
         </div>
 
         <StickyRoundQuestion
@@ -278,7 +273,8 @@ import { ref, computed, inject, provide, watch, nextTick, onActivated, onDeactiv
 import { useRouter } from 'vue-router'
 import { ChatDotRound, Loading, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
-import { shouldShowRunIndicator } from './runIndicator'
+import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import RunIndicator from './RunIndicator.vue'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
@@ -665,11 +661,18 @@ const canContinue = computed(() => {
   return sessionStore.getSessionPhase(sessionId.value) === 'CANCELLED'
 })
 
-/** 执行中的唯一点：流式输出和工具间隙都画在列表底部，不再在气泡里另画一套。 */
-const showTypingIndicator = computed(() => shouldShowRunIndicator({
+/** 执行期间常驻的状态行：running 期间恒定显示（固定高度），不再随流式/工具/间隙闪现。 */
+const runStatus = computed(() => runIndicatorStatus({
   running: agentRunning.value,
   streaming: sessionStore.activeStreaming,
+  thinking: sessionStore.activeThinking,
   messages: messages.value,
+  pendingApprovals: activePendingApprovals.value.length,
+  pendingQuestions: activePendingQuestions.value.length,
+}))
+
+const showTypingIndicator = computed(() => shouldShowRunIndicator({
+  running: agentRunning.value,
   blockIdleIndicator: historyLoading.value || initializingWorkspace.value,
 }))
 
@@ -1294,62 +1297,6 @@ async function handleNewTaskAgentChange(id: string | null) {
 .older-retry-strip:hover {
   background: var(--aw-divider-soft);
   color: var(--aw-ink);
-}
-
-.typing-dots {
-  display: flex;
-  gap: 4px;
-  padding: 4px 0;
-}
-
-.typing-dots span {
-  width: 6px;
-  height: 6px;
-  background: var(--aw-ink-muted-48);
-  border-radius: 50%;
-  animation: typing 1.4s infinite ease-in-out;
-}
-
-.typing-dots span:nth-child(1) { animation-delay: -0.32s; }
-.typing-dots span:nth-child(2) { animation-delay: -0.16s; }
-
-@keyframes typing {
-  0%, 80%, 100% { transform: scale(0.8); opacity: 0.3; }
-  40% { transform: scale(1); opacity: 1; }
-}
-
-.typing-indicator {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.typing-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border: 1px solid var(--aw-warning, #e6a23c);
-  border-radius: var(--aw-radius-sm, 8px);
-  background: color-mix(in srgb, var(--aw-warning, #e6a23c) 10%, transparent);
-  color: var(--aw-warning, #e6a23c);
-  font-size: var(--aw-text-caption, 12px);
-  line-height: 1.5;
-}
-
-.typing-retry-spinner {
-  width: 12px;
-  height: 12px;
-  border: 2px solid color-mix(in srgb, var(--aw-warning, #e6a23c) 30%, transparent);
-  border-top-color: var(--aw-warning, #e6a23c);
-  border-radius: 50%;
-  animation: typing-retry-spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes typing-retry-spin {
-  to { transform: rotate(360deg); }
 }
 
 .compaction-hint {

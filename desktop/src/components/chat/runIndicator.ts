@@ -1,32 +1,76 @@
-import { normalizeMessageRole, type ChatMessage } from '../../types/chat'
+import { getToolDisplayName } from '../../utils/toolDisplay'
+import type { ChatMessage } from '../../types/chat'
 
 export interface RunIndicatorInput {
   /** 会话正在执行（phase 或 sending） */
   running: boolean
-  /** 当前有模型流式输出 */
-  streaming: boolean
-  messages: ChatMessage[]
   /**
-   * 主聊天在拉历史或初始化工作区时，不画工具间隙的三点。
-   * 流式输出不受这个开关影响：这组点原先画在气泡里，不看历史加载。
+   * 主聊天在拉历史或初始化工作区时隐藏：这两种场景自带整块 loading，
+   * 底部再画一条会重复。
    */
   blockIdleIndicator?: boolean
+  /** 当前有模型正文流式输出 */
+  streaming?: boolean
+  /** 当前处于模型思考阶段（thinking 增量） */
+  thinking?: boolean
+  messages?: ChatMessage[]
+  /** 待审批数量，> 0 时状态显示「等待你审批」 */
+  pendingApprovals?: number
+  /** 待回答提问数量，> 0 时状态显示「等待你回答」 */
+  pendingQuestions?: number
 }
 
 /**
- * 唯一的执行中三点。流式输出和工具间隙共用列表底部这一处，
- * 不再在气泡里另画一套（那套画在文件卡片之前，会和底部这套对调位置）。
- * 工具正在跑时不画：工具行自己有状态。流式输出不受这条限制，和原先气泡内的点一致。
+ * 执行期间的常驻状态行：running 期间始终渲染（容器固定高度），
+ * 不再随「流式 / 工具执行 / 间隙」切换显隐 —— 反复挂载卸载会让列表底部
+ * 高度来回变化，吸底跟随下整屏内容跟着上下跳动。
  */
 export function shouldShowRunIndicator(input: RunIndicatorInput): boolean {
-  if (!input.running) return false
-  const last = input.messages[input.messages.length - 1]
-  const lastIsAssistant = !!last && normalizeMessageRole(last.role ?? '') === 'assistant'
-  if (input.streaming) return lastIsAssistant
-  if (input.blockIdleIndicator) return false
-  if (!lastIsAssistant) return true
-  const hasRunningTool = last?.toolCalls?.some(
-    tc => tc.status === 'pending' || tc.status === 'running',
-  ) ?? false
-  return !hasRunningTool
+  return input.running && !input.blockIdleIndicator
+}
+
+export type RunIndicatorKind =
+  | 'waiting-answer'
+  | 'waiting-approval'
+  | 'tool'
+  | 'streaming'
+  | 'thinking'
+  | 'waiting-model'
+
+const KIND_TEXT: Record<Exclude<RunIndicatorKind, 'tool'>, string> = {
+  'waiting-answer': '等待你回答…',
+  'waiting-approval': '等待你审批…',
+  streaming: '正在回复…',
+  thinking: '正在思考…',
+  'waiting-model': '正在等待模型响应…',
+}
+
+export interface RunIndicatorStatus {
+  kind: RunIndicatorKind
+  text: string
+}
+
+/**
+ * 状态文案派生，优先级：需要用户动作 > 工具执行 > 模型输出 > 等待模型。
+ * 与工具行自带的转圈错开：这里表达的是「整体心跳」，工具跑时点名到具体工具。
+ */
+export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus {
+  if ((input.pendingQuestions ?? 0) > 0) {
+    return { kind: 'waiting-answer', text: KIND_TEXT['waiting-answer'] }
+  }
+  if ((input.pendingApprovals ?? 0) > 0) {
+    return { kind: 'waiting-approval', text: KIND_TEXT['waiting-approval'] }
+  }
+  const tool = lastActiveToolName(input.messages)
+  if (tool) return { kind: 'tool', text: `正在${getToolDisplayName(tool)}…` }
+  if (input.streaming) return { kind: 'streaming', text: KIND_TEXT.streaming }
+  if (input.thinking) return { kind: 'thinking', text: KIND_TEXT.thinking }
+  return { kind: 'waiting-model', text: KIND_TEXT['waiting-model'] }
+}
+
+/** 最后一条消息里正在跑的工具名（取最后一个），没有则 null */
+function lastActiveToolName(messages?: ChatMessage[]): string | null {
+  const last = messages?.[messages.length - 1]
+  const active = last?.toolCalls?.filter(tc => tc.status === 'pending' || tc.status === 'running') ?? []
+  return active[active.length - 1]?.name ?? null
 }
