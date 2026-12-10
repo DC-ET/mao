@@ -158,8 +158,12 @@ export function trapKeyAction(input: TrapKeyInput): TrapKeyAction {
 export interface CanvasPoint { x: number; y: number }
 
 /**
- * 画布坐标 → 远端视口 CSS 坐标（§7.2，DevTools ScreencastView 公式）：
- * dip = canvas / canvasSize * deviceWidth；view = dip / pageScaleFactor + scrollOffset - offset。
+ * 画布坐标 → 远端视口 CSS 坐标（§7.2，对齐 DevTools InputModel 事件注入口径）：
+ * dip = canvas / canvasSize * deviceWidth；view = dip / pageScaleFactor - offset。
+ * 不加 scrollOffset：CDP Input.dispatchMouseEvent 的 x/y 是**视口坐标**语义（实测 y 超
+ * 视口高度静默无命中），screencast metadata 的 scrollOffsetX/Y 只用于 DevTools 节点
+ * 拾取——错误累加会把滚动后页面内的每次点击都打到视口外（2026-12-10 用户实测：
+ * 滚动后画布上的按钮点击全部失效，滚动与未滚动时部分点击反而正常）。
  * 三级策略（复审修正）：meta 缺失时降级 JPEG naturalWidth（frame.width 恒 0 不可用）；
  * 连 fallback 都没有（无帧）返回 null（组件忽略该事件）。
  */
@@ -177,8 +181,8 @@ export function mapCanvasToViewport(
   let y: number
   if (m != null) {
     const scale = m.pageScaleFactor > 0 ? m.pageScaleFactor : 1
-    x = (canvasX / canvasW) * m.deviceWidth / scale + m.scrollOffsetX - m.offsetLeft
-    y = (canvasY / canvasH) * m.deviceHeight / scale + m.scrollOffsetY - m.offsetTop
+    x = (canvasX / canvasW) * m.deviceWidth / scale - m.offsetLeft
+    y = (canvasY / canvasH) * m.deviceHeight / scale - m.offsetTop
   } else if (fallback != null && fallback.width > 0 && fallback.height > 0) {
     x = (canvasX / canvasW) * fallback.width
     y = (canvasY / canvasH) * fallback.height

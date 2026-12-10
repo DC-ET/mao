@@ -25,13 +25,23 @@ const META: BrowserFrameMeta = {
 }
 
 describe('mapCanvasToViewport（§7.2 三级降级）', () => {
-  it('meta 公式：画布等比映射到视口 DIP，含缩放 / 滚动 / 滚动条留白补偿', () => {
+  it('meta 公式：画布等比映射到视口 DIP，含缩放 / 滚动条留白补偿，不含 scrollOffset', () => {
     const m: BrowserFrameMeta = {
       ...META, pageScaleFactor: 2, scrollOffsetX: 100, scrollOffsetY: 40, offsetLeft: 8, offsetTop: 4,
     }
     const p = mapCanvasToViewport(400, 300, 800, 600, m, null)
-    // dipX = 400/800*1280 = 640；x = 640/2 + 100 - 8 = 412；dipY = 300/600*720 = 360；y = 180+40-4
-    expect(p).toEqual({ x: 412, y: 216 })
+    // dipX = 400/800*1280 = 640；x = 640/2 - 8 = 312；dipY = 300/600*720 = 360；y = 180-4
+    // scrollOffset 不参与：CDP Input.dispatchMouseEvent 是视口坐标语义，加上会
+    // 把滚动后页面内的点击全部打到视口外（2026-12-10 实测回归）
+    expect(p).toEqual({ x: 312, y: 176 })
+  })
+
+  it('回归（2026-12-10）：页面滚动后点击坐标保持视口语义，不随 scrollOffset 漂移', () => {
+    // 用户场景：远端页面滚动 700px，画布中点的按钮（视口 y=466）映射后仍应为 466 附近，
+    // 而非 466+700=1166（超出视口高度，CDP 静默丢弃 → 点击失效）
+    const m: BrowserFrameMeta = { ...META, deviceWidth: 1280, deviceHeight: 1000, scrollOffsetY: 700 }
+    const p = mapCanvasToViewport(595, 466, 1280, 1000, m, null)
+    expect(p).toEqual({ x: 595, y: 466 })
   })
 
   it('命中滚动条留白（负值）按 0 处理', () => {
