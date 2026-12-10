@@ -517,14 +517,14 @@ FROM message WHERE deleted = 0;
 
 ### 前置条件
 
-1. **Docker**：生产机安装 Docker（`docker version` 可用）。容器使用默认 bridge 网络，可出网（npm/pip 安装、curl 外部 API），不对外暴露任何端口，进出只走 Unix socket。容器内 pip 源由依赖环境注入 `PIP_INDEX_URL`（腾讯云 PyPI 镜像，覆盖镜像内 aliyun 配置：aliyun 对本环境 HTTP/1.1 限速约 200KB/s，pip 装大包十分钟级；2026-11-16 起）。
-2. **运行时镜像**：构建 `mao-runtime` 镜像（Node + bash + git + coreutils + 与镜像 Node ABI 匹配的 `sharp`/`node-pty`，外加 browser-use 技能所需的系统 Chrome 与全局 `@playwright/cli`、CJK/emoji 字体 `fonts-noto-cjk` + `fonts-noto-color-emoji`——缺字体时浏览器直播/截图中文显示为豆腐块）：
+1. **Docker**：生产机安装 Docker（`docker version` 可用）。容器使用默认 bridge 网络，可出网（npm/pip 安装、curl 外部 API），不对外暴露任何端口，进出只走 Unix socket。容器内 pip 默认走镜像内置的腾讯云 PyPI 镜像（`Dockerfile.runtime` 写入 `/etc/pip.conf`：aliyun 对本环境 HTTP/1.1 限速约 200KB/s，2026-11-16 起改用腾讯源），依赖环境注入 `PIP_INDEX_URL` 可覆盖。
+2. **运行时镜像**：构建 `mao-runtime` 镜像。基础为 Node + bash + git + coreutils + 与镜像 Node ABI 匹配的 `sharp`/`node-pty`；另内置常用能力（均可用 `INSTALL_*` 构建参数关闭）：系统 Chrome 与全局 `@playwright/cli`（browser-use）、`lark-cli` 官方二进制（飞书技能）、CJK/emoji 字体 + 简体字形修正（独立 `Noto Sans CJK SC`，fontconfig 对 `zh` 优先 SC，matplotlib 默认中文字体）、Python 基础库/数据档（pyflakes、openpyxl、xlsxwriter、Pillow、requests、python-docx、pypdf、PyMySQL、pandas、matplotlib）、OpenJDK 17 + Maven。缺字体时浏览器直播/截图中文显示为豆腐块或日式字形：
 
    ```bash
    bash scripts/build-runtime-image.sh        # 产出 mao-runtime:latest
    ```
 
-   版本从 `backend-ts/package.json` 读取。**宿主机 Node 升级后必须同步重建镜像**，否则容器内读图（sharp）与终端（node-pty）静默失败。国内/内网构建机建议 `APT_MIRROR=mirrors.aliyun.com bash scripts/build-runtime-image.sh`；后端进程环境配同一个值（`backend-ts/.env`）时，Skills 页「安装依赖」触发的重建才能命中现有层缓存，否则会按缺省的 `deb.debian.org` 从 apt 层全量重建。
+   版本从 `backend-ts/package.json` 读取。**宿主机 Node 升级后必须同步重建镜像**，否则容器内读图（sharp）与终端（node-pty）静默失败。构建默认走国内源（apt 阿里云 / npm npmmirror / pip 腾讯云），海外构建机可用 `APT_MIRROR` / `NPM_REGISTRY` / `PIP_INDEX_URL` / `PIP_TRUSTED_HOST` 覆盖；Chrome / lark-cli / playwright-cli 版本分别用 `CHROME_DEB_URL` / `LARK_CLI_VERSION` / `PLAYWRIGHT_CLI_VERSION` 固定。构建测试 tag 不会改动 `mao-runtime:latest`（只有 tag 为 `latest` 或 `PROMOTE_LATEST=1` 时才同步）。后端进程环境配 `APT_MIRROR=mirrors.aliyun.com` 时，Skills 页「安装依赖」触发的重建才能命中现有层缓存。
 
    **镜像依赖集必须覆盖 `runtime-agent` 的 import 闭包**（当前为 `sharp` / `node-pty` / `@modelcontextprotocol/sdk` / `minimatch` / `yaml`）：容器只挂载宿主机 `dist`（代码），第三方包全部来自镜像的 `node_modules`。backend-ts 新增进入该闭包的 npm 包后，必须同步加进 `Dockerfile.runtime` 并重建镜像，否则容器内 agent 启动即 `ERR_MODULE_NOT_FOUND` 退出，表现为每个用户的任务等满 15 秒后报「容器运行时通道连接超时」（0.0.379 前的 `yaml` 缺失即此形态）。0.0.379 起预检会用当前 dist 在镜像里实际加载一次 agent，漏依赖会直接拒绝切换并提示重建镜像。
 3. **数据目录**：`/opt/mao-data/runtime/channels`（socket 根）与 `/opt/mao-data/deps`（持久依赖）需存在且后端进程可写（首次启动预检会校验，不满足直接启动失败，不静默降级）。

@@ -9,6 +9,14 @@
 # node_modules）。backend-ts 新增进入该闭包的 npm 包时必须同步加到这里并重建镜像，
 # 否则容器内 agent 启动即 ERR_MODULE_NOT_FOUND（表现为每用户任务连接超时）。
 #
+# 除 Agent 运行时依赖外，本镜像还固化容器内的常用能力（原为本部署 overlay，2026-12-10 反哺）：
+#   - Google Chrome（browser-use 技能 channel:chrome）
+#   - lark-cli 官方二进制（飞书技能，容器重建不再丢失）
+#   - 中文字体 + matplotlib 简体字形修正（避免渲染成日式字形/方块）
+#   - Python 基础库 / 数据档（pandas、matplotlib 等）
+#   - Java 17 + Maven（容器内 Java 构建）
+# 均可用 INSTALL_* 构建参数按需关闭。
+#
 # 构建：bash scripts/build-runtime-image.sh（自动从 backend-ts/package.json 读取版本）
 FROM node:22-bookworm-slim
 
@@ -17,9 +25,28 @@ ARG NODE_PTY_VERSION=latest
 ARG MCP_SDK_VERSION=latest
 ARG MINIMATCH_VERSION=latest
 ARG YAML_VERSION=latest
-# Debian 源：默认官方源；构建机访问 deb.debian.org 受限时传
-# --build-arg APT_MIRROR=mirrors.aliyun.com（build-runtime-image.sh 读同名环境变量）。
-ARG APT_MIRROR=deb.debian.org
+
+# ── 国内镜像源（默认国内；海外部署可覆盖为官方源）────────────────────────────
+ARG APT_MIRROR=mirrors.aliyun.com
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple/
+ARG PIP_TRUSTED_HOST=mirrors.cloud.tencent.com
+
+# ── 能力开关与版本（默认全开，保持线上容器能力）──────────────────────────────
+ARG INSTALL_CHROME=1
+ARG CHROME_DEB_URL=https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+ARG PLAYWRIGHT_CLI_VERSION=latest
+ARG INSTALL_LARK_CLI=1
+ARG LARK_CLI_VERSION=1.0.98
+ARG LARK_CLI_BASE_URL=https://registry.npmmirror.com/-/binary/lark-cli
+ARG INSTALL_PYTHON_LIBS=1
+ARG INSTALL_PYTHON_DATA=1
+ARG INSTALL_JDK=1
+ARG INSTALL_CJK_SC_FONT=1
+
+# Python 预装清单（依据 2026-11-11~17 容器内实测使用数据选定；版本锁定，升级需重建）
+ARG PYTHON_BASIC_PKGS="pyflakes==4.1.0 openpyxl==3.1.5 xlsxwriter==3.3.1 pillow==13.0.0 requests==2.34.2 python-docx==1.2.0 pypdf==7.1.0 PyMySQL==1.2.4"
+ARG PYTHON_DATA_PKGS="pandas==3.1.1 matplotlib==3.11.2"
 
 RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
   && apt-get update \
@@ -28,15 +55,15 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR
     python3 python3-pip build-essential \
   && rm -rf /var/lib/apt/lists/*
 
+# ── npm / pip 镜像（运行时容器内安装也走国内源；用户自己的 .npmrc / 项目配置仍优先）──
+RUN printf 'registry=%s\n' "${NPM_REGISTRY}" > /usr/local/lib/node_modules/npm/npmrc \
+  && npm config get registry
+RUN printf '[global]\nindex-url = %s\ntrusted-host = %s\n' "${PIP_INDEX_URL}" "${PIP_TRUSTED_HOST}" > /etc/pip.conf
+
 # 浏览器自动化（browser-use 技能 + 画中画直播，方案 2026-11-20 v2 D7）：容器内置系统 Chrome。
-# 直连 dl.google.com 拉官方 deb；构建机访问不了 Google 时可传 INSTALL_CHROME=0 跳过
-# （browser-use 技能将不可用，其余功能不受影响）。root 运行需 --no-sandbox，
-# 技能 wrapper 生成的 launch config 已注入。
-# 注意：ARG 必须声明在使用它的 RUN 之前（ARG 自声明行起生效，声明在后则 RUN 读到空值）。
-ARG INSTALL_CHROME=1
+# root 运行需 --no-sandbox，技能 wrapper 生成的 launch config 已注入。
 RUN if [ "${INSTALL_CHROME}" = "1" ]; then \
-    curl -fsSL -o /tmp/google-chrome-stable_current_amd64.deb \
-      https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+    curl -fsSL --retry 3 -o /tmp/google-chrome-stable_current_amd64.deb "${CHROME_DEB_URL}" \
     && apt-get update \
     && apt-get install -y --no-install-recommends /tmp/google-chrome-stable_current_amd64.deb \
     && rm -f /tmp/google-chrome-stable_current_amd64.deb \
@@ -50,8 +77,8 @@ RUN mkdir -p /opt/mao/backend-ts \
   && cd /opt/mao/backend-ts \
   && npm init -y >/dev/null \
   && npm pkg set type=module \
-  && npm install --no-audit --no-fund "sharp@${SHARP_VERSION}" "node-pty@${NODE_PTY_VERSION}" "@modelcontextprotocol/sdk@${MCP_SDK_VERSION}" "minimatch@${MINIMATCH_VERSION}" "yaml@${YAML_VERSION}" \
-  && npm install -g --no-audit --no-fund @playwright/cli@latest \
+  && npm install --no-audit --no-fund --registry="${NPM_REGISTRY}" "sharp@${SHARP_VERSION}" "node-pty@${NODE_PTY_VERSION}" "@modelcontextprotocol/sdk@${MCP_SDK_VERSION}" "minimatch@${MINIMATCH_VERSION}" "yaml@${YAML_VERSION}" \
+  && npm install -g --no-audit --no-fund --registry="${NPM_REGISTRY}" "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" \
   && npm cache clean --force
 
 # CJK / emoji 字体（issue #11）：系统 Chrome 需要字体才能渲染中文，缺字体时 browser-use
@@ -59,6 +86,77 @@ RUN mkdir -p /opt/mao/backend-ts \
 RUN apt-get update \
   && apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji \
   && rm -rf /var/lib/apt/lists/*
+
+# ── 简体中文字形修正（2026-12-10 反哺自部署 overlay）──────────────────────────
+# 问题：fonts-noto-cjk 的 NotoSansCJK*.ttc 内含 JP/KR/SC/TC/HK 五个 face。
+#   - fontconfig 默认 sans-serif 解析到第一个 face（JP），Chrome 截图/PDF 中文呈日式字形；
+#   - matplotlib 只扫描字体文件、不读 fontconfig，且只认 ttc 第一个 face（JP），
+#     默认 sans-serif 仍是 DejaVu Sans，中文缺字/方块。
+# 做法：从 ttc 提取 SC face 为独立 OTF（Regular/Bold），fontconfig 对 zh 语言优先 SC，
+# matplotlib 默认 sans-serif 置 "Noto Sans CJK SC" 首位。脚本无需再做字体设置。
+RUN if [ "${INSTALL_CJK_SC_FONT}" = "1" ]; then \
+      python3 -m pip install --no-cache-dir --break-system-packages fonttools \
+      && mkdir -p /usr/local/share/fonts/noto-sc \
+      && python3 -c "from fontTools.ttLib import TTCollection; pairs=[('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','Regular'),('/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','Bold')]; [next(f for f in TTCollection(p).fonts if f['name'].getDebugName(1)=='Noto Sans CJK SC').save('/usr/local/share/fonts/noto-sc/NotoSansCJKsc-%s.otf' % s) for p, s in pairs]" \
+      && python3 -m pip uninstall -y --break-system-packages fonttools \
+      && printf '%s\n' \
+           '<?xml version="1.0"?>' \
+           '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">' \
+           '<fontconfig>' \
+           '  <match target="pattern">' \
+           '    <test name="lang" compare="contains"><string>zh</string></test>' \
+           '    <test name="family"><string>sans-serif</string></test>' \
+           '    <edit name="family" mode="prepend" binding="strong"><string>Noto Sans CJK SC</string></edit>' \
+           '  </match>' \
+           '  <match target="pattern">' \
+           '    <test name="lang" compare="contains"><string>zh</string></test>' \
+           '    <test name="family"><string>serif</string></test>' \
+           '    <edit name="family" mode="prepend" binding="strong"><string>Noto Serif CJK SC</string></edit>' \
+           '  </match>' \
+           '</fontconfig>' > /etc/fonts/conf.d/69-noto-cjk-prefer-sc.conf \
+      && fc-cache -f >/dev/null 2>&1; \
+    fi
+
+# ── lark-cli 官方二进制（飞书技能；容器重建不再丢失）──────────────────────────
+# npmmirror 二进制镜像 + checksums.txt sha256 校验；PATH 入口由技能 shim 提供，此处不写 wrapper。
+RUN if [ "${INSTALL_LARK_CLI}" = "1" ]; then \
+      mkdir -p /tmp/lark && cd /tmp/lark \
+      && ARCHIVE="lark-cli-${LARK_CLI_VERSION}-linux-amd64.tar.gz" \
+      && BASE="${LARK_CLI_BASE_URL}/v${LARK_CLI_VERSION}" \
+      && curl -fsSL --retry 3 -o "${ARCHIVE}" "${BASE}/${ARCHIVE}" \
+      && curl -fsSL --retry 3 -o checksums.txt "${BASE}/checksums.txt" \
+      && grep -F "${ARCHIVE}" checksums.txt | sha256sum -c - \
+      && tar -xzf "${ARCHIVE}" \
+      && mkdir -p /usr/local/lib/lark-cli \
+      && install -m 0755 lark-cli /usr/local/lib/lark-cli/lark-cli \
+      && rm -rf /tmp/lark \
+      && /usr/local/lib/lark-cli/lark-cli --version; \
+    fi
+
+# ── Java 17 + Maven（容器内 Java 项目构建；.m2 配置与本地仓库在用户目录）─────────
+RUN if [ "${INSTALL_JDK}" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven \
+      && rm -rf /var/lib/apt/lists/* \
+      && java -version \
+      && mvn -version; \
+    fi
+
+# ── Python 基础库 / 数据档（系统级安装：所有容器直接可用，无需 PYTHONPATH）────────
+RUN if [ "${INSTALL_PYTHON_LIBS}" = "1" ]; then \
+      PKGS="${PYTHON_BASIC_PKGS}"; \
+      if [ "${INSTALL_PYTHON_DATA}" = "1" ]; then PKGS="${PKGS} ${PYTHON_DATA_PKGS}"; fi; \
+      python3 -m pip install --no-cache-dir --break-system-packages ${PKGS} \
+      && python3 -m pyflakes --version \
+      && python3 -c "import openpyxl, xlsxwriter, PIL, requests, docx, pypdf, pymysql; print('python libs OK')" \
+      && if [ "${INSTALL_PYTHON_DATA}" = "1" ]; then python3 -c "import pandas, matplotlib; print('python data libs OK:', pandas.__version__, matplotlib.__version__)"; fi; \
+    fi
+
+# matplotlib 中文字形修正依赖 matplotlib 已安装（数据档），故单独一层放在最后。
+RUN if [ "${INSTALL_CJK_SC_FONT}" = "1" ] && [ "${INSTALL_PYTHON_LIBS}" = "1" ] && [ "${INSTALL_PYTHON_DATA}" = "1" ]; then \
+      python3 -c 'import pathlib, re, matplotlib; p = pathlib.Path(matplotlib.matplotlib_fname()); t = p.read_text(); t = re.sub(r"^#?font[.]sans-serif:.*$", "font.sans-serif: Noto Sans CJK SC, DejaVu Sans, sans-serif", t, count=1, flags=re.M); p.write_text(t); print("matplotlibrc patched:", p)' \
+      && python3 -c "import matplotlib; print('default sans-serif:', matplotlib.rcParams['font.sans-serif'][:2])"; \
+    fi
 
 # 默认以 root 运行（决策 2：容器内 root，隔离靠挂载清单）
 CMD ["node", "/opt/mao/backend-ts/dist/harness/container/runtime-agent.js"]
