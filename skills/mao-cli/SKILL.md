@@ -101,7 +101,7 @@ npm install . -g   # 在本 Skill 目录执行
 |----|------|
 | 未设置 baseUrl | 两个 CLI 都不再内置默认值：`mao-agent` 首次 `login` 在 TTY 下要求输入并保存到用户配置，`mao-cli` 各联网命令直接报错并要求先设置；`logout` 仅本地清理不受影响。云端 shell / 终端与桌面 LOCAL shell 由平台自动注入 `MAO_BASE_URL`，本地请设 `MAO_BASE_URL` / `--base-url`，见 [config.md](reference/config.md#站点域名) |
 | 环境变量 | `MAO_BASE_URL`（优先）；兼容 `MAO_USER_BASE_URL`、`MAO_ADMIN_BASE_URL` |
-| 全局选项 | `--base-url`、`--token`、`--json`、`--raw`、`--timeout-ms`、`-h/--help` |
+| 全局选项 | `--base-url`、`--token`、`--json`、`--raw`、`--timeout-ms`、`-h/--help`；数字选项传空串 / 纯空白（如 `--timeout-ms=`、`--id="$EMPTY"`）按未提供处理，不报错也不变 `0`（2026-12 起） |
 | Token | `--token` > `MAO_TOKEN` > `~/.mao/auth.json` |
 | 缓存文件 | `~/.mao/auth.json`（只存 JWT，不存密码） |
 

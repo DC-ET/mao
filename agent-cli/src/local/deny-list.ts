@@ -20,7 +20,13 @@ const EXEC_PATTERNS: Array<{ id: string; re: RegExp; reason: string }> = [
 ];
 
 const SENSITIVE_PATH_PATTERNS: Array<{ id: string; re: RegExp; reason: string }> = [
-  { id: 'ssh-write', re: /(^|[^\w])(~|\$HOME|\/root|\/home\/[^/\s]+)\/\.ssh\b/, reason: '禁止操作 ~/.ssh' },
+  // ~/.ssh 的等价绝对路径全平台覆盖：Linux /root|/home、macOS /Users、
+  // Windows C:\Users（反斜杠）与 Git Bash /c/Users（正斜杠）；.ssh 前的分隔符两种斜杠都认
+  {
+    id: 'ssh-write',
+    re: /(^|[^\w])(~|\$HOME|\/root|\/home\/[^/\s]+|\/Users\/[^/\s]+|[a-z]:\\Users\\[^\\\s]+|\/(c|d|e)\/Users\/[^/\s]+)[/\\]\.ssh\b/i,
+    reason: '禁止操作 ~/.ssh',
+  },
   { id: 'etc-shadow', re: /\/etc\/(passwd|shadow|sudoers)\b/, reason: '禁止改写系统认证文件' },
 ];
 

@@ -197,13 +197,20 @@ function parseBooleanValue(spec: FlagSpec, raw: string): boolean {
   throw new CliError(`选项 --${spec.name} 是开关，不接受值「${raw}」`);
 }
 
-/** 下一个 token 是否是「另一个选项」——用于判断 value 型选项是否缺值。 */
+/**
+ * 下一个 token 是否是「另一个选项」——用于判断 value 型选项是否缺值。
+ * 未知名也要算「像 flag」：`--agent --bogus chat` 里 --bogus 是拼写错误 / 缺值，
+ * 不是用户想指定的 agent 名；吞成值会把解析期错误延后到运行期（resolveAgent 报
+ * 「找不到名为 --bogus 的 Agent」）。负数（-1）与单独 - 是合法值，不算 flag。
+ */
 function looksLikeFlag(token: string | undefined): boolean {
   if (token === undefined) return true;
   if (token === '--') return true;
   if (!token.startsWith('-') || token === '-') return false;
-  const bare = token.replace(/^--?/, '').split('=')[0];
-  return SPEC_BY_NAME.has(bare) || (token.startsWith('-') && !token.startsWith('--') && SPEC_BY_ALIAS.has(bare));
+  if (token.startsWith('--')) return true;
+  const bare = token.slice(1).split('=')[0]!;
+  // 短选项：已知别名叫 flag；未知单字母沿用旧口径不算 flag（含 -1 这类负数值）
+  return SPEC_BY_ALIAS.has(bare) || (bare.length === 1 && !/^\d/.test(bare));
 }
 
 export function parseRawArgs(argv: string[]): ParsedArgs {

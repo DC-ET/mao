@@ -1,5 +1,6 @@
 
 import { asRecord, parseJsonObjectSafe } from '../../common/safe-json.js';
+import { clipByCodePoints } from '../../common/utf8.js';
 function extractJsonString(json: string | null | undefined, field: string): string | null {
   const node = parseJsonObjectSafe(json ?? null);
   if (!node || !(field in node) || node[field] == null) {
@@ -49,7 +50,8 @@ function truncate(text: string | null | undefined, max: number): string {
   if (text.length <= max) {
     return text;
   }
-  return `${text.slice(0, max)}...`;
+  // clipByCodePoints：切点落在 emoji 代理对中间时回退，不留孤代理（落库解码变 U+FFFD）
+  return `${clipByCodePoints(text, max)}...`;
 }
 
 function formatFileSize(bytes: number): string {

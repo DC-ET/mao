@@ -17,14 +17,14 @@ import { ErrorCode } from '../common/error-code.js';
  * - 暂存目录在 uploadDir 的**同级**，不挂进 /uploads/ 静态树，避免半成品被公开下载；
  *   commit 用 rename 落位（同文件系统原子），顺序为「安装包先、更新清单最后」，
  *   复刻 scripts/publish-mac-release.sh 的 manifest-last 语义。
- * - commit 解析 latest-mac.yml / latest.yml / android-latest.json，核对被引用文件
+ * - commit 解析 latest-mac.yml / latest.yml / latest-linux.yml / android-latest.json，核对被引用文件
  *   确实在本次上传里，并按 sha512 / size 逐项比对，防止传错包或传坏文件。
  */
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 const STAGE_TTL_MS = 6 * 60 * 60 * 1000;
-const ALLOWED_EXTENSIONS = new Set(['.yml', '.yaml', '.json', '.zip', '.dmg', '.exe', '.apk', '.blockmap']);
-const MANIFEST_NAMES = new Set(['latest-mac.yml', 'latest.yml', 'android-latest.json']);
+const ALLOWED_EXTENSIONS = new Set(['.yml', '.yaml', '.json', '.zip', '.dmg', '.exe', '.apk', '.blockmap', '.deb', '.appimage', '.rpm', '.tar.gz']);
+const MANIFEST_NAMES = new Set(['latest-mac.yml', 'latest.yml', 'latest-linux.yml', 'android-latest.json']);
 const TOKEN_PATTERN = /^[a-f0-9]{32}$/i;
 
 export interface StagedFile {

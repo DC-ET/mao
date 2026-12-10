@@ -109,7 +109,12 @@ function optionalString(flags, name) {
 function optionalNumber(flags, name) {
   const value = optionalString(flags, name);
   if (value === undefined) return undefined;
-  const num = Number(value);
+  // 空串/纯空白按「未提供」处理（对齐下方 getNumber 的空串口径）：shell 里 --id="$EMPTY"、
+  // --timeout-ms= 很常见，Number('') === 0 会把缺参静默变成 0。数字链专用，不动 optionalString
+  // 的全局语义（PATCH 型字段如 --description= 传空串仍有「清空/报错」语义）。
+  const text = String(value).trim();
+  if (text === '') return undefined;
+  const num = Number(text);
   if (!Number.isFinite(num)) {
     throw createCliError(`参数 --${name} 必须是数字`);
   }
