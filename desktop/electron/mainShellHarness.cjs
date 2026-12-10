@@ -66,6 +66,8 @@ async function loadMain(options = {}) {
     quitAndInstallCalls: 0,
     dialogs: [],
     openExternal: [],
+    openPaths: [], // shell.openPath 调用记录（「在浏览器中打开」）
+    openPathError: options.openPathError || '', // 非空时模拟系统打开失败
     dialogResponse: options.dialogResponse == null ? 1 : options.dialogResponse,
     packaged: options.packaged === true,
     updaterHandlers: {},
@@ -227,6 +229,10 @@ async function loadMain(options = {}) {
       openExternal(url) {
         state.openExternal.push(url)
         return Promise.resolve()
+      },
+      openPath(target) {
+        state.openPaths.push(target)
+        return Promise.resolve(state.openPathError)
       },
     },
     dialog: {

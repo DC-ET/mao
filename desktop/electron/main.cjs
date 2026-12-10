@@ -1872,6 +1872,23 @@ ipcMain.handle('show-item-in-folder', (event, fullPath) => {
   if (fullPath) shell.showItemInFolder(fullPath)
 })
 
+/**
+ * 「在浏览器中打开」：文件预览 / 文件树右键的 HTML 入口。
+ * 只放行 .html / .htm 的绝对路径——这个通道服务的是 HTML 预览，不做通用文件打开器；
+ * shell.openPath 打开系统的默认关联程序（.html 即浏览器），同目录的样式 / 脚本 /
+ * 相对图片全部可用。返回值按「空串成功」翻译成 { ok } 方便渲染层提示。
+ */
+ipcMain.handle('open-in-browser', async (event, fullPath) => {
+  if (typeof fullPath !== 'string' || fullPath.trim() === '') {
+    return { ok: false, error: '缺少文件路径' }
+  }
+  if (!/\.html?$/i.test(fullPath)) {
+    return { ok: false, error: '仅支持在浏览器中打开 HTML 文件' }
+  }
+  const error = await shell.openPath(fullPath)
+  return error ? { ok: false, error } : { ok: true }
+})
+
 ipcMain.handle('open-terminal', (event, folderPath) => {
   if (!folderPath) return
   spawn('open', ['-a', 'Terminal', folderPath], { detached: true, stdio: 'ignore' }).unref()

@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openFolder: (folderPath) => ipcRenderer.invoke('open-folder', folderPath),
   openTerminal: (folderPath) => ipcRenderer.invoke('open-terminal', folderPath),
   showItemInFolder: (fullPath) => ipcRenderer.invoke('show-item-in-folder', fullPath),
+  openInBrowser: (fullPath) => ipcRenderer.invoke('open-in-browser', fullPath),
 
   // Tool execution via Streaming WS (called by renderer when server sends tool_execute)
   // approvalHint（V135）为第 8 参：服务端生成的「总是允许」模式提示，透传给审批卡片；旧调用缺省 null

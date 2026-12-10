@@ -141,6 +141,7 @@
       :show-copy-absolute="canCopyAbsolute"
       :is-directory="ctxMenu.node?.isDirectory ?? false"
       :show-open-in-finder="executionMode !== 'CLOUD' && canOpenInFinder"
+      :show-open-in-browser="canOpenInBrowser && ctxIsHtmlFile"
       :can-write="ctxCanWrite"
       :can-paste="clipboard.matches(numericSessionId)"
       :has-node="!!ctxMenu.node"
@@ -156,6 +157,7 @@
       @copy-absolute="handleCopyAbsolute"
       @copy-relative="handleCopyRelative"
       @open-in-finder="handleOpenInFinder"
+      @open-in-browser="handleOpenInBrowser"
       @add-to-chat="handleAddToChat"
       @download-file="handleDownloadFile"
       @download-directory="handleDownloadDirectory"
@@ -175,6 +177,7 @@ import { ref, reactive, computed, toRef, watch, onUnmounted, nextTick } from 'vu
 import { Refresh, Search, Files } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useFileBrowser } from '../../composables/useFileBrowser'
+import { isHtmlPath } from '../../composables/useOpenInBrowser'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import FileTreeNode from './FileTreeNode.vue'
 import FileTreeContextMenu from './FileTreeContextMenu.vue'
@@ -240,6 +243,20 @@ const rootCreateInput = ref<HTMLInputElement>()
 let draftBusy = false
 
 const canOpenInFinder = computed(() => typeof window !== 'undefined' && !!window.electronAPI?.showItemInFolder)
+/**
+ * 在浏览器中打开只在 LOCAL 工作区可用：文件在本机，主进程 shell.openPath 交给系统浏览器。
+ * CLOUD / 本机代理他端 LOCAL 会话的 provider 没有 localFileSystem 标记，菜单项隐藏。
+ */
+const canOpenInBrowser = computed(
+  () =>
+    typeof window !== 'undefined' &&
+    typeof window.electronAPI?.openInBrowser === 'function' &&
+    props.provider?.localFileSystem === true,
+)
+const ctxIsHtmlFile = computed(() => {
+  const node = ctxMenu.node
+  return !!node && !node.isDirectory && isHtmlPath(node.path)
+})
 
 const providerRef = toRef(props, 'provider')
 const { treeData, loading, expandDir, refresh, restoreExpandedPath, findNodeByPath } = useFileBrowser(providerRef)
@@ -351,6 +368,16 @@ function handleOpenInFinder() {
   }
   const absPath = getAbsolutePath(ctxMenu.node.path)
   window.electronAPI?.showItemInFolder?.(absPath)
+}
+
+async function handleOpenInBrowser() {
+  if (!ctxMenu.node) return
+  if (!canOpenInBrowser.value) {
+    ElMessage.info('当前环境不支持在浏览器中打开')
+    return
+  }
+  const result = await window.electronAPI?.openInBrowser?.(getAbsolutePath(ctxMenu.node.path))
+  if (result && !result.ok) ElMessage.error(result.error || '无法在浏览器中打开')
 }
 
 function handleAddToChat() {

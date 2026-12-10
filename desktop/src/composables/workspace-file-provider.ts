@@ -109,6 +109,12 @@ export interface WorkspaceFileProvider {
    * 一次）才会触发复制，根未就绪时原样返回相对路径而非拼出错误路径。
    */
   getAbsolutePath?(relativePath: string): string
+  /**
+   * 路径指向本机文件系统（只有 LOCAL 桌面 provider 为 true）。
+   * 「在浏览器中打开」等本机专属动作靠它判定：CLOUD provider 的 getAbsolutePath 返回的是
+   * 服务端路径，交给系统 shell 只会打开不存在的路径，必须挡在能力判定之外。
+   */
+  localFileSystem?: boolean
   /** 下载单个文件到本地/浏览器（CLOUD、LOCAL Electron 及投递文件预览均实现；新建态 project 不实现）。 */
   downloadFile?(relativePath: string, suggestedName: string): Promise<DownloadResult>
   /** 打包下载目录（zip）到浏览器（仅 CLOUD 模式实现）。 */
@@ -244,6 +250,7 @@ export function createLocalProvider(workspace: string): WorkspaceFileProvider {
     getAbsolutePath(relativePath: string) {
       return resolveWorkspaceFilePath(workspace, relativePath)
     },
+    localFileSystem: true,
     async downloadFile(relativePath: string, suggestedName: string): Promise<DownloadResult> {
       try {
         const api = localElectronApi()

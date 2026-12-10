@@ -459,6 +459,8 @@ interface ElectronAPI {
   openFolder(folderPath: string): Promise<void>
   openTerminal(folderPath: string): Promise<void>
   showItemInFolder(fullPath: string): Promise<void>
+  /** 在系统浏览器中打开本机 HTML 文件（仅在 LOCAL 工作区可用；主进程只放行 .html / .htm）。 */
+  openInBrowser(fullPath: string): Promise<{ ok: boolean; error?: string }>
 
   toolExecute(toolName: string, args: any, requestId: string, workspace: string, sessionId: number, needApproval: boolean, dangerReason?: string, approvalHint?: any, shellEnv?: SessionShellEnv | null): Promise<any>
   localReadFile(args: any): Promise<any>

@@ -134,6 +134,16 @@
     <!-- Content -->
     <div v-else-if="state === 'ready'" class="file-content">
       <div class="viewer-toolbar" role="toolbar" aria-label="文件操作">
+        <button
+          v-if="canOpenInBrowser"
+          type="button"
+          class="tool-btn"
+          title="在浏览器中打开"
+          aria-label="在浏览器中打开"
+          @click="handleOpenInBrowser"
+        >
+          <BrowserWindowIcon class="tool-icon" />
+        </button>
         <div v-if="hasPreviewToggle" class="view-switch" role="group" aria-label="预览与源码">
           <button
             type="button"
@@ -208,11 +218,13 @@ import { ref, computed, onMounted, onUnmounted, watch, toRef, inject } from 'vue
 import { useMonacoViewer } from '../../composables/useMonacoViewer'
 import { attachMonacoQuote } from '../../composables/useMonacoQuote'
 import { useShowInFinder } from '../../composables/useShowInFinder'
+import { useOpenInBrowser } from '../../composables/useOpenInBrowser'
 import type { FileRangeQuotePayload } from '../../utils/selection-quote'
 import type { CenterPaneId } from '../../types/file-browser'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { isWechatBrowser } from '../../utils/user-agent'
 import MarkdownContent from '../common/MarkdownContent.vue'
+import BrowserWindowIcon from '../common/BrowserWindowIcon.vue'
 import PdfViewer from './PdfViewer.vue'
 import CsvTableView from './CsvTableView.vue'
 import ArchiveBrowser from './ArchiveBrowser.vue'
@@ -252,6 +264,16 @@ const { canShowInFinder, showInFinder } = useShowInFinder(
   () => props.provider,
   () => props.filePath,
 )
+
+const { canOpenInBrowser, openInBrowser } = useOpenInBrowser(
+  () => props.provider,
+  () => props.filePath,
+)
+
+async function handleOpenInBrowser() {
+  const result = await openInBrowser()
+  if (!result.ok) ElMessage.error(result.error || '无法在浏览器中打开')
+}
 
 type LoadState = 'loading' | 'ready' | 'error' | 'binary' | 'empty' | 'image' | 'pdf' | 'csv' | 'zip' | 'xlsx' | 'docx' | 'media'
 
