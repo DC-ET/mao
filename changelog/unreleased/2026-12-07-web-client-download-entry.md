@@ -1,3 +1,0 @@
-### 前端（桌面 / Web / 安卓）
-
-- **Web 端顶栏新增「下载客户端」入口**：用浏览器访问时，顶栏中间区（靠右）出现下载按钮；Electron 客户端、安卓壳与手机浏览器（含 iPad）都不显示。渲染前做两层校验，任一层不通过就不出现——清单可读，且安装包确实在站点上。清单取 `{站点根}/uploads/releases/` 下的 electron-builder 清单（macOS `latest-mac.yml` / Windows `latest.yml` / Linux `latest-linux.yml`），404、超时（5 秒）或解析不出安装包条目不显示；清单通过后再对每条候选链接发一次 `HEAD` 探活（不下载整包），只为真实存在（200、非 HTML、非 0 字节）的条目出按钮——**清单传了但 dmg / exe 没传时，入口不会出现，不会点了跳 404**。macOS 点开是下拉二选一（Apple 芯片 / Intel），Chrome、Edge 经 Client Hints 读出真实芯片后把匹配项置顶并标「推荐」，Safari、Firefox 无此 API 则由用户自选；只有一个架构的 dmg 实际可下时只显示那一条，推荐标记相应取消。Windows 清单只有一种包，直接点即下载 `.exe`。只认安装包本体：macOS 取 `.dmg`、Windows 取 `.exe`，清单里只有 `-mac.zip`（autoUpdater 的增量包）时不降级，该平台入口直接不显示。iPadOS 的 UA 与 macOS 相同，按触点数量排除，不误弹 macOS 客户端。
