@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// 代码审查验证用例（docs/code-review 报告配套，验证后由后续 worker 决定去留）：
-// BUG-1 MainChatPane 的 hostPhase 采纳 watch 缺「仅本 Pane 是焦点时才采纳」守卫，
-// 焦点 Pane 的 phase 会经宿主镜像写进后台 Pane 的 panePhase，
+// MainChatPane 的 hostPhase 镜像回归：hostPhase 只允许在「本 Pane 是焦点」时采纳，
+// 否则焦点 Pane 的 phase 会经宿主镜像写进后台 Pane 的 panePhase，
 // 用户切焦点后 TaskView 的 currentPhase 取到被污染的 paneChatPhases[paneId]。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, inject, nextTick, reactive, ref, watch } from 'vue'
@@ -53,7 +52,7 @@ function mountPane(host: ReturnType<typeof createHost>, paneId: CenterPaneId) {
   return () => { app.unmount(); el.remove() }
 }
 
-describe('代码审查验证：MainChatPane hostPhase 镜像（BUG-1）', () => {
+describe('MainChatPane hostPhase 只由焦点 Pane 采纳', () => {
   beforeEach(() => { chatPanelPhaseRefs.length = 0 })
 
   it('焦点 Pane 流式时，后台 Pane 的 phase 不得被宿主镜像污染（切焦点后检查器应显示后台 Pane 自身状态）', async () => {

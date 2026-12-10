@@ -1,6 +1,5 @@
-// 代码审查验证用例（docs/code-review 报告配套）：
-// 每个 it 对应报告中的一个 bug，断言「设计契约要求的行为」——当前失败即证明 bug 存在；
-// 后续 worker 修复后应全部转绿，届时可转正为回归用例。
+// 中心区 Tab 跨 Pane 拖拽的落点锚点与布局持久化回归（设计 §6.3 / §9.2）。
+// 真实拖拽依赖浏览器布局，jsdom 复现不出命中区，故保留源码结构断言。
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,8 +68,8 @@ beforeEach(() => {
   removeSessionTabsFor(SESSION_ID)
 })
 
-describe('流式禁移已放开（2026-12-10 用户口径 1：防 D19 回归重新引入）', () => {
-  it('流式禁移已放开：流式中的边路 Tab 同样允许跨 Pane 移动（防 D19 回归重新引入）', () => {
+describe('流式中的边路 Tab 允许跨 Pane 移动（原 D19 注册表已删除）', () => {
+  it('流式中的边路 Tab 不被拒绝（防 D19 回归重新引入）', () => {
     // remount 由 useChat 会话 watcher 从 store 相位恢复 sending，机制上安全（2026-12-10 用户口径 1）
     const tabs = useCenterTabs(ref<string | null>(SESSION_ID))
     openSideTaskTabFor(SESSION_ID, 7, '边路任务')
@@ -80,7 +79,7 @@ describe('流式禁移已放开（2026-12-10 用户口径 1：防 D19 回归重�
   })
 })
 
-describe('代码审查验证：BUG-3 跨 Pane 页签级 drop 丢失 before/after 锚点', () => {
+describe('跨 Pane 页签级 drop 携带 before/after 锚点', () => {
   it('onTabDragover 为跨 Pane 拖拽显示中点指示线，onTabDrop 的跨 Pane 分支必须携带 targetTabId/place', () => {
     const src = readSrc('components/center/CenterTabBar.vue')
     const dragoverBody = functionBody(src, 'onTabDragover')
@@ -93,7 +92,7 @@ describe('代码审查验证：BUG-3 跨 Pane 页签级 drop 丢失 before/after
   })
 })
 
-describe('代码审查验证：BUG-4 分屏布局偏好持久化未接线（D14）', () => {
+describe('分屏布局偏好持久化已接线（D14）', () => {
   it('persistCenterSplitLayout / readCenterSplitLayout 在 src 中除自身外必须有调用方', () => {
     const files = walk(SRC).filter(f =>
       !f.endsWith('center-split-layout.ts')
@@ -107,7 +106,7 @@ describe('代码审查验证：BUG-4 分屏布局偏好持久化未接线（D14�
   })
 })
 
-describe('代码审查验证：BUG-5 窄窗自动收敛未保留焦点 Pane（§9.2）', () => {
+describe('窄窗自动收敛保留焦点 Pane（§9.2）', () => {
   it('窄窗收敛必须 collapseToPane(activePaneId)：保留焦点 Pane 及其激活 Tab', () => {
     const src = readSrc('views/task/TaskView.vue')
     expect(src).toMatch(/collapseToPane\(activePaneId\.value\)/)

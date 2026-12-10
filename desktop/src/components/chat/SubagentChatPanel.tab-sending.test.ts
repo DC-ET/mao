@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// 第 2 轮代码审查验证用例（docs/code-review 2026-12-09-round2 报告配套）：
-// 每个 it 复现第 1 轮修复引入的新回归，当前应失败；修复后转绿可转正为回归用例。
+// 子代理面板挂载/卸载与分屏可用性、会话切换与分屏偏好持久化的回归。
+// 背景：D19 流式禁移注册表已删除（2026-12-10 放开），面板实例生命周期不得再影响分屏判定。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, nextTick } from 'vue'
@@ -102,7 +102,7 @@ describe('流式禁移已放开（2026-12-10 用户口径 1）：面板挂载 / 
   })
 })
 
-describe('第 2 轮验证：BUG-N3 会话切换把分屏偏好覆盖回工厂默认', () => {
+describe('会话切换不得覆盖已保存的分屏偏好', () => {
   it('会话 A 拆分并调好 0.65 → 切到从未分屏的会话 B：已保存偏好不得被 B 的初始值(horizontal/0.5)覆盖', async () => {
     const sid = (await import('vue')).ref<string | null>('100')
     const tabs = useCenterTabs(sid)

@@ -1,5 +1,4 @@
-// 第 3 轮审查验证用例（round3 报告配套）：第 2 轮修复（N1/N2/N3）的正向闭环核验。
-// 全部为「修复后应通过」的正向断言——通过即证明修复闭环成立、无新回归；若有失败则说明存在新 bug。
+// 分屏布局偏好持久化与 Tab 跨 Pane 移动的回归（D14 / D19 相关契约）。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
@@ -31,7 +30,7 @@ beforeEach(() => {
   for (const sid of ['100', '200', '300']) removeSessionTabsFor(sid)
 })
 
-describe('第 3 轮验证：BUG-N3 修复后的持久化正向闭环', () => {
+describe('分屏偏好持久化正向闭环', () => {
   it('会话 A 调好偏好 → 切到会话 B 拆分：新拆分必须用上偏好比例（0.65），不回退 0.5', () => {
     const sid = ref<string | null>('100')
     const tabsA = useCenterTabs(sid)
@@ -71,8 +70,8 @@ describe('第 3 轮验证：BUG-N3 修复后的持久化正向闭环', () => {
   })
 })
 
-describe('第 3 轮验证：登记闭环（原 D19 注册表已删除，2026-12-10 流式禁移放开）', () => {
-  it('流式禁移已放开：移动流式边路 Tab 不再被拒绝（防 D19 回归）', () => {
+describe('流式中的 Tab 允许跨 Pane 移动（原 D19 注册表已删除）', () => {
+  it('移动流式边路 Tab 不被拒绝（防 D19 回归）', () => {
     const tabs = useCenterTabs(ref<string | null>('1'))
     tabs.openSideTaskTab(55, 'A')
     tabs.openFileTab('/w/x.ts', 'x.ts')
