@@ -50,6 +50,16 @@ export interface RunIndicatorStatus {
   text: string
 }
 
+export type RunIndicatorTone = 'gray' | 'warn'
+
+/**
+ * 色彩语义：执行全程（思考/工具/等待模型/回复/等待回答/等待审批）一律中性灰，
+ * 安静不抢戏；橙色只留给重试异常 —— 等待态用警示色会把「机器在忙」渲染成「出事了」。
+ */
+export function runIndicatorTone(_kind: RunIndicatorKind, retrying: boolean): RunIndicatorTone {
+  return retrying ? 'warn' : 'gray'
+}
+
 /**
  * 状态文案派生，优先级：需要用户动作 > 工具执行 > 模型输出 > 等待模型。
  * 与工具行自带的转圈错开：这里表达的是「整体心跳」，工具跑时点名到具体工具。

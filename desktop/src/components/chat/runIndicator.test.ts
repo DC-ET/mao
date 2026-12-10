@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import { runIndicatorStatus, runIndicatorTone, shouldShowRunIndicator } from './runIndicator'
 import { getToolDisplayName } from '../../utils/toolDisplay'
 import type { ChatMessage } from '../../types/chat'
 
@@ -62,5 +62,18 @@ describe('runIndicatorStatus', () => {
 
   it('其余间隙显示等待模型响应', () => {
     expect(runIndicatorStatus({ running: true, messages: [assistant] }).kind).toBe('waiting-model')
+  })
+})
+
+describe('runIndicatorTone', () => {
+  it('执行全程一律中性灰（含等待回答/等待审批）', () => {
+    for (const kind of ['thinking', 'tool', 'streaming', 'waiting-model', 'waiting-answer', 'waiting-approval'] as const) {
+      expect(runIndicatorTone(kind, false), kind).toBe('gray')
+    }
+  })
+
+  it('重试异常是唯一保留橙色的时刻', () => {
+    expect(runIndicatorTone('waiting-model', true)).toBe('warn')
+    expect(runIndicatorTone('thinking', true)).toBe('warn')
   })
 })

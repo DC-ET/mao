@@ -1,9 +1,12 @@
 <template>
   <Transition name="run-indicator-collapse">
     <div v-if="visible" class="run-indicator" role="status" aria-live="polite">
-      <div class="run-indicator-row" :class="[`is-${kind}`, { 'is-retry': !!retry }]">
-        <span v-if="retry" class="run-indicator-spinner" aria-hidden="true"></span>
-        <span v-else class="run-indicator-pulse mao-breath" aria-hidden="true"></span>
+      <div class="run-indicator-row" :data-tone="tone">
+        <span class="run-dots" aria-hidden="true">
+          <i></i>
+          <i></i>
+          <i></i>
+        </span>
         <span class="run-indicator-text" :title="rowText">{{ rowText }}</span>
       </div>
     </div>
@@ -13,7 +16,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { LlmRetryInfo } from '../../stores/session'
-import type { RunIndicatorKind } from './runIndicator'
+import { runIndicatorTone, type RunIndicatorKind } from './runIndicator'
 
 const props = defineProps<{
   /** 执行期间常驻为 true；结束/加载历史时淡出收起 */
@@ -30,6 +33,9 @@ const rowText = computed(() => {
   if (!r?.attempt) return props.text
   return `上游响应异常${r.statusCode ? `（HTTP ${r.statusCode}）` : ''}，正在第 ${r.attempt}/${r.maxRetries} 次重试，${r.delaySeconds} 秒后继续…`
 })
+
+/** 色彩语义（runIndicatorTone）：灰=机器在忙，蓝=等你动作，橙=重试异常 */
+const tone = computed(() => runIndicatorTone(props.kind, !!props.retry?.attempt))
 </script>
 
 <style scoped>
@@ -44,33 +50,35 @@ const rowText = computed(() => {
 .run-indicator-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   height: 28px;
   min-width: 0;
 }
 
-.run-indicator-pulse {
+/* 流光三点：波浪起伏（translateY + opacity），非生硬缩放跳动 */
+.run-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 14px;
   flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  margin-left: 3px;
-  border-radius: 50%;
-  background: var(--aw-primary, #5b7f9e);
 }
 
-.run-indicator-spinner {
-  flex-shrink: 0;
-  width: 11px;
-  height: 11px;
-  margin-left: 1px;
-  border: 2px solid color-mix(in srgb, var(--aw-warning, #e6a23c) 30%, transparent);
-  border-top-color: var(--aw-warning, #e6a23c);
+.run-dots i {
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  animation: run-indicator-spin 0.8s linear infinite;
+  background: var(--aw-ink-muted-48);
+  transition: background 0.35s ease;
+  animation: run-wave 1.35s ease-in-out infinite;
 }
 
-@keyframes run-indicator-spin {
-  to { transform: rotate(360deg); }
+.run-dots i:nth-child(2) { animation-delay: 0.16s; }
+.run-dots i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes run-wave {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.3; }
+  30%           { transform: translateY(-5px); opacity: 1; }
 }
 
 .run-indicator-text {
@@ -78,26 +86,16 @@ const rowText = computed(() => {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: var(--aw-text-caption, 12px);
+  font-size: 13px;
   line-height: 1.5;
+  letter-spacing: 0.01em;
   color: var(--aw-ink-muted-48);
+  transition: color 0.35s ease;
 }
 
-/* 等待用户动作时加重语气，与「机器还在跑」区分 */
-.run-indicator-row.is-waiting-answer .run-indicator-text,
-.run-indicator-row.is-waiting-approval .run-indicator-text {
-  color: var(--aw-primary, #5b7f9e);
-}
-
-.run-indicator-row.is-waiting-answer .run-indicator-pulse,
-.run-indicator-row.is-waiting-approval .run-indicator-pulse {
-  background: var(--aw-primary, #5b7f9e);
-}
-
-/* 重试态：spinner + 警示色文案（同行替换状态文案，行高不变） */
-.run-indicator-row.is-retry .run-indicator-text {
-  color: var(--aw-warning, #e6a23c);
-}
+/* 重试异常：全组件唯一保留橙色的时刻 */
+.run-indicator-row[data-tone="warn"] .run-dots i { background: var(--aw-warning, #ff9f0a); }
+.run-indicator-row[data-tone="warn"] .run-indicator-text { color: var(--aw-warning, #ff9f0a); }
 
 .run-indicator-collapse-enter-active {
   transition: opacity 0.2s ease, max-height 0.25s ease;
@@ -114,7 +112,7 @@ const rowText = computed(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .run-indicator-spinner {
+  .run-dots i {
     animation: none;
   }
 
