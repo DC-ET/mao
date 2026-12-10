@@ -229,6 +229,15 @@ describe('session and admin routes', () => {
     expect((await json('GET', '/v1/sessions/1/side-tasks')).body.data).toEqual([]);
     expect((await json('GET', '/v1/sessions/1/subagents')).body.data).toEqual([]);
     expect((await json('GET', '/v1/sessions/1/messages')).body.data.messages).toEqual([]);
+    // 用户端附件按需下载：compact 历史剥离 base64 后，<img> 走属主附件端点取字节（与 workspace-download 同 query token 通道）
+    const attRes = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages/22/attachments/0' });
+    expect(attRes.statusCode).toBe(200);
+    expect(attRes.headers['content-type']).toContain('image/png');
+    expect(attRes.headers['cache-control']).toContain('private');
+    expect(attRes.rawPayload.equals(Buffer.from('img'))).toBe(true);
+    expect(vi.mocked(sessionService.getMessageAttachment)).toHaveBeenCalledWith(1, 22, 0);
+    const badAtt = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages/22/attachments/-1' });
+    expect(JSON.parse(badAtt.body).code).not.toBe(0);
     expect((await json('PATCH', '/v1/sessions/1/messages/2', { content: 'x' })).body.data.content).toBe('edited');
     expect((await json('GET', '/v1/sessions/1/activities')).body.data).toEqual([]);
     expect((await json('GET', '/v1/sessions/1/todos')).body.data).toEqual([]);
@@ -645,6 +654,7 @@ describe('session and admin routes', () => {
     expect(sessionService.getMessagesByRounds).toHaveBeenCalledWith(1, 5, null, {
       aroundMessageId: null,
       afterMessageId: 100,
+      compactMedia: true,
     });
     const mixed = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?beforeMessageId=5&afterMessageId=9' });
     expect(JSON.parse(mixed.body).code).toBe(2001);

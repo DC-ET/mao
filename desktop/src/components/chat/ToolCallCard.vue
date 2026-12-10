@@ -781,6 +781,10 @@ const imagePreviewUrl = computed(() => {
   if (props.toolCall.preview?.data_uri) {
     return props.toolCall.preview.data_uri
   }
+  // compact 历史：附件 base64 已剥离，preview.url 是带 token 的属主按需下载地址（<img> 直接加载）。
+  if (props.toolCall.preview?.url) {
+    return props.toolCall.preview.url
+  }
   const r = props.toolCall.result || ''
   try {
     const obj = JSON.parse(r)

@@ -50,6 +50,7 @@ import {
   type SessionVO,
 } from './session-vo.js';
 import { filterUserHiddenToolMessages } from './util/hidden-tool-filter.js';
+import { compactUserMessagesForOwner } from './user-message-compact.js';
 import { splitFocusBuckets, type FocusBucketRow } from './util/focus-bucket.js';
 
 export interface SessionRouteDeps {
@@ -742,9 +743,16 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     if (afterMessageId != null && (beforeMessageId != null || aroundMessageId != null)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, 'afterMessageId 不能与 beforeMessageId / aroundMessageId 同时使用');
     }
-    const page = await sessionService.getMessagesByRounds(id, roundLimit, beforeMessageId, { aroundMessageId, afterMessageId });
+    const page = await sessionService.getMessagesByRounds(id, roundLimit, beforeMessageId, {
+      aroundMessageId,
+      afterMessageId,
+      // 与管理端 compact 同口径：SQL 投影先剥离前 5 个附件 data_uri，避免截图 base64 把首屏历史撑到十余 MB。
+      compactMedia: true,
+    });
+    // JS 兜底剥离第 6+ 个附件 data_uri，并为每个附件注入属主按需下载地址（不截断工具文本 / diff / 思考）。
+    const compactedMessages = compactUserMessagesForOwner(page.messages, id);
     // 用户隐藏工具（report_issue，2026-11-27 §6.3 #5）：剥掉 toolCalls 条目与 TOOL 行后再出 VO
-    const visibleMessages = filterUserHiddenToolMessages(page.messages);
+    const visibleMessages = filterUserHiddenToolMessages(compactedMessages);
     const changesByMsg = await sessionService.getFileChangesByMessageIds(id, visibleMessages.map((m) => m.id!));
     const vo: {
       messages: ReturnType<typeof toMessageVOList>;
@@ -774,6 +782,31 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
         .map(toProgressNoteVO);
     }
     return sendOk(reply, vo);
+  });
+
+  /**
+   * 用户端工具附件按需下载：历史消息列表（compactMedia）不再内联图片 base64，
+   * 桌面 / Web 展开工具卡片或渲染图片时才按附件下标请求这一张。属主校验与管理端同口径，
+   * 字节仍取自 message.metadata.attachments[index].data_uri（列表剥离不删 DB）。
+   * <img> 无法带 Authorization 头，走 query token（jwt-hook 已支持，与 /files/workspace-download 同通道）。
+   */
+  app.get('/v1/sessions/:id/messages/:messageId/attachments/:index', async (request, reply) => {
+    const userId = requireUserId(request);
+    const sessionId = pathId(request);
+    await requireSessionOwner(userId, sessionId);
+    const params = request.params as { messageId?: string; index?: string };
+    const messageId = Number(params.messageId);
+    const index = Number(params.index);
+    if (!Number.isSafeInteger(messageId) || messageId <= 0 || !Number.isSafeInteger(index) || index < 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID);
+    }
+    const attachment = await sessionService.getMessageAttachment(sessionId, messageId, index);
+    // 附件随消息写入后不再变化：允许浏览器私有缓存一天，翻页 / 切会话不重复下载。
+    return reply
+      .header('Content-Type', attachment.mime)
+      .header('Content-Length', String(attachment.bytes.length))
+      .header('Cache-Control', 'private, max-age=86400')
+      .send(attachment.bytes);
   });
 
   // 压缩摘要读取端点（技术方案 5.5）：只读 session_compaction 现值，不回填、不触发校验删除。

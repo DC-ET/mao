@@ -11,6 +11,8 @@ import {
 } from '../types/chat'
 import { formatDateTime } from './datetime'
 import { findSubagentCollectorCall, getBackgroundCompletion, isHiddenBackgroundNotice } from './backgroundNotice'
+import { getToken } from './auth-storage'
+import { apiBaseUrl } from './api-base'
 
 /** 解析工具参数（后端 arguments 为 JSON 字符串） */
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
@@ -31,6 +33,21 @@ export function parseToolArguments(raw: unknown): Record<string, unknown> | unde
   return undefined
 }
 
+/**
+ * 把后端注入的相对下载地址（`/sessions/.../attachments/0`）补成可直接用于 `<img src>` 的
+ * 完整 URL：拼 apiBase 与 query token（<img> 带不了 Authorization 头，与 workspace-download 同通道）。
+ * data:/blob:/http(s) 绝对地址原样返回；空值返回 undefined。
+ */
+function resolveApiDownloadUrl(pathOrUrl: unknown): string | undefined {
+  if (typeof pathOrUrl !== 'string' || pathOrUrl.length === 0) return undefined
+  if (/^(?:https?:|data:|blob:)/i.test(pathOrUrl)) return pathOrUrl
+  const base = apiBaseUrl().replace(/\/+$/, '')
+  const path = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`
+  const token = getToken()
+  const sep = path.includes('?') ? '&' : '?'
+  return `${base}${path}${token ? `${sep}token=${encodeURIComponent(token)}` : ''}`
+}
+
 /** 从 TOOL 消息 metadata 提取图片预览 */
 export function extractToolPreviewFromMetadata(metadata: unknown): ToolCall['preview'] | undefined {
   if (metadata == null) return undefined
@@ -38,12 +55,27 @@ export function extractToolPreviewFromMetadata(metadata: unknown): ToolCall['pre
     const root = typeof metadata === 'string' ? JSON.parse(metadata) : metadata
     const attachments = (root as { attachments?: unknown[] })?.attachments
     if (!Array.isArray(attachments) || attachments.length === 0) return undefined
-    const first = attachments[0] as { mime?: string; data_uri?: string }
-    if (!first?.data_uri) return undefined
+    const first = attachments[0] as {
+      mime?: string
+      data_uri?: string
+      downloadUrl?: string
+      url?: string
+    }
+    if (first?.data_uri) {
+      // 实时事件 / 旧载荷 / 导出文件仍是内联 base64，直接渲染
+      return {
+        media_type: 'image',
+        mime: first.mime,
+        data_uri: first.data_uri
+      }
+    }
+    // compact 历史：base64 已剥离，后端在附件上注入属主按需下载地址，渲染期补 apiBase + token。
+    const url = resolveApiDownloadUrl(first?.downloadUrl ?? first?.url)
+    if (!url) return undefined
     return {
       media_type: 'image',
-      mime: first.mime,
-      data_uri: first.data_uri
+      mime: first?.mime,
+      url
     }
   } catch {
     return undefined

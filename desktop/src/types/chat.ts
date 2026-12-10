@@ -10,6 +10,11 @@ export interface ToolCall {
     media_type?: string
     mime?: string
     data_uri?: string
+    /**
+     * compact 历史不内联 base64 时的按需下载地址（已拼 apiBase 与 query token）。
+     * 实时事件 / 旧消息仍可能直接给 data_uri，二者有其一。
+     */
+    url?: string
   }
   status: 'pending' | 'running' | 'success' | 'error'
   isExpanded: boolean

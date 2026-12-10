@@ -342,6 +342,7 @@ mao session promote-side-task --id 15 --json
 | PUT | `/v1/sessions/:id/source` | Embed SDK 惰性接管（仅允许 `embed`） |
 | GET | `/v1/sessions/:id/compaction` | 上下文压缩摘要读取 |
 | GET | `/v1/sessions/:id/fork-preview` | 分叉预览 |
+| GET | `/v1/sessions/:id/messages/:messageId/attachments/:index` | 历史消息附件字节按需下载。用户端消息列表默认 compact：剥离 `metadata.attachments[].data_uri` 内联 base64，改在同位置注入本端点 `downloadUrl`；支持 `?token=` query 供 `<img>`（与 workspace-download 同通道），属主校验、`Cache-Control: private, max-age=86400` |
 | GET | `/v1/sessions/:id/activities` | 活动流 |
 | GET | `/v1/sessions/:id/trace` | 运行轨迹汇总 |
 | GET | `/v1/sessions/:id/trace/records/tool/:toolCallId` | 轨迹-工具记录 |
