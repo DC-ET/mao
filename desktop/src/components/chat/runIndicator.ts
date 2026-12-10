@@ -84,3 +84,11 @@ function lastActiveToolName(messages?: ChatMessage[]): string | null {
   const active = last?.toolCalls?.filter(tc => tc.status === 'pending' || tc.status === 'running') ?? []
   return active[active.length - 1]?.name ?? null
 }
+
+/**
+ * 剥掉状态文案自带的结尾「…」：省略号由 RunIndicator 末尾的溶解动效点承担，
+ * 正文里再留一份静态省略号就成了两套省略号。`title` 仍用原文。
+ */
+export function stripTrailingEllipsis(text: string): string {
+  return text.replace(/…+$/, '')
+}

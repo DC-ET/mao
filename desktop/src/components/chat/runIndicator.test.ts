@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runIndicatorStatus, runIndicatorTone, shouldShowRunIndicator } from './runIndicator'
+import { runIndicatorStatus, runIndicatorTone, shouldShowRunIndicator, stripTrailingEllipsis } from './runIndicator'
 import { getToolDisplayName } from '../../utils/toolDisplay'
 import type { ChatMessage } from '../../types/chat'
 
@@ -75,5 +75,18 @@ describe('runIndicatorTone', () => {
   it('重试异常是唯一保留橙色的时刻', () => {
     expect(runIndicatorTone('waiting-model', true)).toBe('warn')
     expect(runIndicatorTone('thinking', true)).toBe('warn')
+  })
+})
+
+describe('stripTrailingEllipsis', () => {
+  it('剥掉结尾省略号，正文交给溶解动效点承担', () => {
+    expect(stripTrailingEllipsis('正在等待模型响应…')).toBe('正在等待模型响应')
+    expect(stripTrailingEllipsis('正在等待模型响应……')).toBe('正在等待模型响应')
+  })
+
+  it('只剥结尾，句中与英文省略号不动', () => {
+    expect(stripTrailingEllipsis('等待你审批…（3 项）')).toBe('等待你审批…（3 项）')
+    expect(stripTrailingEllipsis('正在读取 a...b')).toBe('正在读取 a...b')
+    expect(stripTrailingEllipsis('正在思考')).toBe('正在思考')
   })
 })
