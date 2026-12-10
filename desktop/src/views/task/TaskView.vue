@@ -58,7 +58,7 @@
             :git-provider="gitProvider"
             :execution-mode="executionMode"
             :workspace="workspace"
-            :agent-running="isActiveSessionPhase(currentPhase)"
+            :agent-running="isActiveSessionPhase(mainChatPhase)"
             :split-active="panes.length >= 2"
             :session-key="sessionIdForTabs"
             @activate="activateTab"
@@ -522,6 +522,15 @@ watch(activePaneId, (paneId) => {
   currentPhase.value = paneChatPhases[paneId] ?? 'IDLE'
 })
 
+/**
+ * 主会话真实相位：跟随 chat 实际所属 Pane（chatPaneId），而非焦点 Pane。
+ * 2026-12-10 修复：分屏后焦点切到另一屏（点非对话 Tab 或点内容区），焦点 Pane 没有
+ * chat、私有 phase 恒为 IDLE——右侧边栏状态圆点与运行态随之假死（用户反馈「冻结」）。
+ * 边栏在 chat 视角下展示的是主会话，其相位应取 chatPaneId 那一屏的 paneChatPhases。
+ * currentPhase 的焦点镜像语义保留给其他消费方（输入框、StickyRoundQuestion 等）。
+ */
+const mainChatPhase = computed<TaskPhase>(() => paneChatPhases[chatPaneId.value] ?? 'IDLE')
+
 /** chat focus / prefill handle 按 Pane 登记（§8.4 全局入口取 chatPaneId 的 handle）。 */
 const paneChatHandles = ref<Record<CenterPaneId, { focus: () => void; prefill: (text: string) => void } | null>>({ main: null, secondary: null })
 function registerPaneChatHandles(paneId: CenterPaneId, handles: { focus: () => void; prefill: (text: string) => void } | null) {
@@ -691,11 +700,13 @@ const inspectorTitle = computed(() => {
   return sessionTitle.value
 })
 
-// 右侧边栏状态：子会话优先取 phase 缓存（WS 实时），缺失回退主会话 phase
+// 右侧边栏状态：子会话优先取 phase 缓存（WS 实时），缺失回退主会话 phase。
+// chat 视角取 mainChatPhase（chatPaneId 那一屏的真实相位）：焦点 Pane 换屏时
+// currentPhase 会被非 chat 屏的 IDLE 镜像盖掉，边栏跟着假死（2026-12-10 修复）。
 const inspectorPhase = computed<TaskPhase>(() => {
-  if (inspectorViewType.value === 'chat') return currentPhase.value
+  if (inspectorViewType.value === 'chat') return mainChatPhase.value
   const sid = inspectorSubSessionId.value
-  if (sid == null) return currentPhase.value
+  if (sid == null) return mainChatPhase.value
   const phase = sessionStore.getSessionPhase(String(sid))
   if (phase) return phase
   if (inspectorViewType.value === 'side_task') {
@@ -705,7 +716,7 @@ const inspectorPhase = computed<TaskPhase>(() => {
     const item = subagents.value.find(sa => sa.id === sid)
     if (item?.phase) return item.phase
   }
-  return currentPhase.value
+  return mainChatPhase.value
 })
 
 // 右侧边栏进度：子会话取对应会话 todos，缺失回退主会话
