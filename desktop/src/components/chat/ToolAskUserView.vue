@@ -62,7 +62,7 @@ defineProps<{
   padding: 2px 0 2px 8px;
   border-left: 2px solid var(--aw-primary);
   font-size: var(--aw-text-caption);
-  color: var(--aw-text-secondary, #8e8e93);
+  color: var(--aw-ink-muted);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;

@@ -19,7 +19,7 @@ import { describe, expect, it, vi } from 'vitest';
  * 另 BUG-7：parseEntityId 只判 isFinite，0/负数/小数透传（与同文件 pathId 口径漂移）。
  *
  * 本文件每条主证已先以普通 it 实跑捕获真实失败（2026-12-06：8 failed | 9 passed），
- * 确认后转 it.fails 固化。
+ * 修复后转普通 it 固化；BUG-5 于 2026-12-10 修复（非 output 大字段改为逐字段裁剪）。
  */
 
 import { UserTaskPanelPreferenceService, TaskPanelPreferenceConflictException, isGroupRenameable } from './preference/task-panel-preference.service.js';
@@ -126,7 +126,7 @@ describe('BUG-4 别名按码元截断不得切断代理对', () => {
 });
 
 describe('BUG-5 BackgroundTaskManager.normalizeResult 合法 JSON', () => {
-  it.fails('非 output 字段体积超限时不得切出非法 JSON（源码注释承诺恒为合法 JSON）（2026-12-06 BUG-5）', async () => {
+  it('非 output 字段体积超限时不得切出非法 JSON（源码注释承诺恒为合法 JSON）（2026-12-06 BUG-5）', async () => {
     const manager = new BackgroundTaskManager({} as never, {} as never) as unknown as {
       normalizeResult(raw: string): string;
     };

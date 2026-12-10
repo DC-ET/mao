@@ -1,4 +1,4 @@
-// Bugcheck：记录详情抽屉的定位包含块（2026-10-23 审查 M-1）。
+// 记录详情抽屉的定位包含块（2026-10-23 审查 M-1，已修复）：
 //
 // RunTraceRecordDrawer.vue:184-189：
 //   .record-drawer-layer { position: absolute; inset: 0; z-index: 20; }

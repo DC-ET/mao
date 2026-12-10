@@ -250,3 +250,24 @@ describe('BUG-7：码点安全截断（docs/code-review/2026-11/2026-11-10-logic
       .not.toMatch(LONE_HIGH)
   })
 })
+
+// ===== 合并自 toolDisplay.bugcheck.test.ts =====
+// 工具参数预览必须与后端工具真实入参字段一致（backend-ts/src/harness/tool/impl）：
+// page-tools.ts 的 page_observe 入参是 { snapshotId }、page_screenshot 是 { maskSensitive, reason }，
+// open-web-page-tool.ts 的 open_web_page 入参是 { url }（required）。
+// 曾把 page_observe / page_screenshot 归到同一个 reason 分支，且通用兜底不含 url，
+// 导致这些工具卡片永远不显示参数。
+describe('工具参数预览与后端真实入参字段一致', () => {
+  it('page_observe 展示真实入参 snapshotId（不是不存在的 reason）', () => {
+    expect(getToolInputPreview('page_observe', { snapshotId: 'snap-42' })).toContain('snap-42')
+  })
+
+  it('open_web_page 展示真实入参 url', () => {
+    expect(getToolInputPreview('open_web_page', { url: 'https://example.com/guide/intro' }))
+      .toContain('https://example.com/guide/intro')
+  })
+
+  it('page_screenshot 的 reason 仍然有效（不被上面两条修复误伤）', () => {
+    expect(getToolInputPreview('page_screenshot', { reason: '确认订单页' })).toBe('确认订单页')
+  })
+})

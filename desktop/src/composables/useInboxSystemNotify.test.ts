@@ -202,6 +202,27 @@ describe('useInboxSystemNotify', () => {
     expect(isInboxKindEnabled('MYSTERY' as any, allOn)).toBe(false)
   })
 
+  it('无偏好开关的 kind 始终放行（与后端 isKindEnabled 同口径）', () => {
+    // 后端 InboxService.isKindEnabled 对这两类明确「无偏好开关，始终通知」；
+    // 桌面漏列会走 default:false，窗口失焦时这类收件箱条目不弹系统通知。
+    const allOff: InboxPreference = {
+      taskCompletedEnabled: false,
+      questionPendingEnabled: false,
+      approvalPendingEnabled: false,
+      subagentDoneEnabled: false,
+      budgetWarnEnabled: false,
+      openApiCallFailedEnabled: false,
+      systemNotifyEnabled: true,
+    }
+    // 对照组：有偏好开关的 kind 仍按偏好返回
+    expect(isInboxKindEnabled('TASK_COMPLETED', allOff)).toBe(false)
+    expect(isInboxKindEnabled('TASK_COMPLETED', { ...allOff, taskCompletedEnabled: true })).toBe(true)
+    // 微信 24h 窗口关闭属运维级事件
+    expect(isInboxKindEnabled('WEIXIN_REPLY_WINDOW_CLOSED', allOff)).toBe(true)
+    // 每日摘要不受收件箱 kind 偏好门控
+    expect(isInboxKindEnabled('DAILY_DIGEST', allOff)).toBe(true)
+  })
+
   it('窗口状态口径锁定为 document.hidden || !document.hasFocus()', () => {
     expect(isInboxNotifyWindowHidden()).toBe(false)
     hidden = true

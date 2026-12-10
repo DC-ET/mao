@@ -206,3 +206,55 @@ describe('renderWatcherPrompt', () => {
     expect(out).toContain('已截断');
   });
 });
+
+// ===== 合并自 watcher.logic.bugcheck.spec.ts =====
+
+
+describe('回归（watcher.logic）', () => {
+  describe('BUG：extractJsonPath 命中原型链成员而非抛 ProbeValueError', () => {
+    it('对象没有自有属性 toString，必须抛 ProbeValueError（当前返回 Object.prototype.toString）', () => {
+      const root = JSON.parse('{"a":1}');
+      expect(() => extractJsonPath(root, 'toString')).toThrow(ProbeValueError);
+    });
+
+    it('constructor / valueOf / hasOwnProperty / isPrototypeOf / __proto__ 同样按「段不存在」处理', () => {
+      const root = JSON.parse('{}');
+      for (const segment of ['constructor', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', '__proto__', 'toLocaleString']) {
+        expect(() => extractJsonPath(root, segment), `路径段 ${segment} 不是自有属性，应抛 ProbeValueError`).toThrow(ProbeValueError);
+      }
+    });
+
+    it('嵌套路径的中间段命中原型链同样抛错（data.constructor）', () => {
+      const root = JSON.parse('{"data":{"v":1}}');
+      expect(() => extractJsonPath(root, 'data.constructor')).toThrow(ProbeValueError);
+    });
+
+    it('computeValueHash(JSON_FIELD) 对原型链路径必须抛错，不能静默算出 sha256("")', () => {
+      const body = JSON.stringify({ a: 1 });
+      expect(() => computeValueHash({
+        compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: null, body, jsonPath: 'toString',
+      })).toThrow(ProbeValueError);
+    });
+
+    it('hash 不得退化为 sha256("")：原型链路径与「取到空串」必须可区分', () => {
+      // 若按空串计价，'toString' 路径与一个真的返回空串的字段拿到同一个哈希，
+      // 「字段消失」被伪装成一次正常取值——正是文件头注释要避免的情况。
+      const body = JSON.stringify({ a: 1 });
+      let hashForProtoPath: string | null = null;
+      try {
+        hashForProtoPath = computeValueHash({
+          compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: null, body, jsonPath: 'toString',
+        });
+      } catch {
+        hashForProtoPath = null;
+      }
+      expect(hashForProtoPath, '原型链路径必须抛错，而不是返回 sha256("")').toBeNull();
+    });
+
+    it('真实自有属性仍正常取值（修复不得误伤）', () => {
+      const root = JSON.parse('{"data":{"items":[{"price":10}]}}');
+      expect(extractJsonPath(root, 'data.items.0.price')).toBe(10);
+      expect(extractJsonPath(root, 'data')).toEqual({ items: [{ price: 10 }] });
+    });
+  });
+});

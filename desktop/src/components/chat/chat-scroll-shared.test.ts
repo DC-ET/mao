@@ -1,7 +1,10 @@
 // 回归：边路任务 / 子代理两个面板必须复用主会话的 useChatScroll，禁止再各自复制一套滚动实现。
 // 背景：两处手工复制的实现缺少 generation / 恢复期保护 / 发送即跟随等语义，长期与主会话漂移，
-// 表现为「发送消息后停在页面中部、后续流式也不再跟随」。桌面 vitest 是 node 环境、无法挂载
-// 组件，与 chat-share-entry.test.ts 同法用源码结构断言锁死契约。
+// 表现为「发送消息后停在页面中部、后续流式也不再跟随」。
+//
+// 这是「禁止重复实现」的架构守卫：行为本身由 useChatScroll.test.ts 覆盖，这里只需证明
+// 三个面板确实复用了同一份实现（而非各自又抄了一份）。滚动行为依赖真实布局，
+// jsdom 没有布局引擎，挂载也测不出跟随/贴底，故保留源码结构断言。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 

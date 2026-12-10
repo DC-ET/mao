@@ -1039,3 +1039,31 @@ describe('RunTraceService VO 增量（startedAtMs / provider / llmCallId）', ()
   });
 });
 
+// 普通 JSON 数组文本与多模态分片的权威口径见 src/testing/plain-json-array.ts
+import { MULTIMODAL_CONTENT_JSON, PLAIN_TEXT_JSON_ARRAYS } from '../testing/plain-json-array.js';
+
+describe('回归（RunTraceService 用户消息预览）', () => {
+  it('普通 JSON 数组文本按原文展示', async () => {
+    for (const raw of PLAIN_TEXT_JSON_ARRAYS) {
+      const service = makeService({
+        messages: [user(10, '2026-10-21 10:00:00', raw)],
+        calls: [],
+        activities: [],
+        events: [],
+      });
+      const page = await service.buildTrace(1, QUERY);
+      expect(page.runs[0]?.userMessagePreview, raw).toBe(raw);
+    }
+  });
+
+  it('对照：真正的多模态数组抽取文本分片', async () => {
+    const service = makeService({
+      messages: [user(10, '2026-10-21 10:00:00', MULTIMODAL_CONTENT_JSON)],
+      calls: [],
+      activities: [],
+      events: [],
+    });
+    const page = await service.buildTrace(1, QUERY);
+    expect(page.runs[0]?.userMessagePreview).toBe('看这张图');
+  });
+});

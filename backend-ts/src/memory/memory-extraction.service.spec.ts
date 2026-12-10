@@ -551,3 +551,16 @@ describe('toCandidate', () => {
     expect(toCandidate({ type: 'user', action: 'INSERT', content: '事实' })).toEqual({ scope: 'USER', content: '事实', action: 'insert', existingId: null });
   });
 });
+
+// 普通 JSON 数组文本与多模态分片的权威口径见 src/testing/plain-json-array.ts
+import { MULTIMODAL_CONTENT_JSON, expectPlainTextJsonArraysPreserved } from '../testing/plain-json-array.js';
+
+describe('回归（extractStoredText 普通 JSON 数组）', () => {
+  it('普通 JSON 数组文本按原文保留', () => {
+    expectPlainTextJsonArraysPreserved((raw) => extractStoredText(raw));
+  });
+
+  it('对照：真正的多模态数组抽取 text 分片', () => {
+    expect(extractStoredText(MULTIMODAL_CONTENT_JSON)).toBe('看这张图');
+  });
+});

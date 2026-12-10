@@ -53,4 +53,10 @@ describe('nextHunkIndex', () => {
     expect(nextHunkIndex(0, 0, 1)).toBe(-1)
     expect(nextHunkIndex(2, 0, -1)).toBe(-1)
   })
+
+  it('首次反向（未选中）循环到最后一处变更，不跳过末处', () => {
+    // 打开文件 / 切换模型后 hunkIndex=-1，第一次按「上一处变更」应落到 total-1
+    expect(nextHunkIndex(-1, 3, -1)).toBe(2)
+    expect(nextHunkIndex(-1, 2, -1)).toBe(1)
+  })
 })

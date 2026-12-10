@@ -263,7 +263,7 @@ async function copyText(text: string) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--aw-text-secondary, #8e8e93);
+  color: var(--aw-ink-muted);
 }
 
 .card-badge {

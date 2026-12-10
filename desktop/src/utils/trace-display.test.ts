@@ -488,3 +488,97 @@ describe('messageContentSummary', () => {
     expect(summary.text).toBe('[{"type":"text"')
   })
 })
+
+// ===== 合并自 trace-token.bugcheck.test.ts =====
+// token 总量口径：统一 ChatUsage 的 promptTokens 是「总输入」，已含缓存命中与缓存写入，
+// cachedTokens / cacheCreationTokens 只是分项，再加一次就会翻倍。
+describe('summarizeRuns token 总量', () => {
+  function runWithTotals(totals: Partial<RunTrace['totals']>): RunTrace {
+    return makeRun({ totals: { ...makeRun().totals, ...totals } })
+  }
+
+  it('对照组：无缓存时 prompt + completion', () => {
+    const summary = summarizeRuns([runWithTotals({ promptTokens: 100, completionTokens: 20 })])
+    expect(summary.tokens).toBe(120)
+  })
+
+  it('回归：缓存命中 token 已含在 promptTokens 内，不应再加一次', () => {
+    const summary = summarizeRuns([
+      runWithTotals({ promptTokens: 1000, completionTokens: 100, cachedTokens: 800 }),
+    ])
+    // 曾把 cachedTokens 再加一次 → 1900
+    expect(summary.tokens).toBe(1100)
+  })
+})
+
+// ===== 合并自 trace-display-keyuniqueness.bugcheck.test.ts =====
+// 条带节点 key 必须唯一：用户手动文件写入 / Git 操作这类未挂轮活动的 detailJson 没有
+// tool_call_id，name 取 summary（如「用户删除」），同类两条会撞 key → Vue 渲染错乱、
+// 锚点 id 重复导致点第二条色条定位到第一行。
+describe('runTimeNodes key 唯一性', () => {
+  it('H-1：toolCallId 为 null 的同类未挂轮工具产生重复 key', () => {
+    // 用户在会话里手动删了两个文件：detailJson 无 tool_call_id，summary 同为「用户删除」
+    const run = makeRun({
+      segments: [{
+        kind: 'current',
+        rounds: [],
+        unplacedTools: [
+          makeTool({ toolCallId: null, name: '用户删除', target: 'a.txt' }),
+          makeTool({ toolCallId: null, name: '用户删除', target: 'b.txt' }),
+        ],
+      }],
+    })
+    const nodes = runTimeNodes(run)
+    const toolNodes = nodes.filter((n) => n.kind === 'tool')
+    expect(toolNodes).toHaveLength(2)
+    // 期望：两条不同的工具行 → 两个不同的 key
+    expect(new Set(nodes.map((n) => n.key)).size).toBe(nodes.length)
+  })
+
+  it('H-1：toolCallId 为 null 的同类轮内工具同样重复（git 操作连续两次）', () => {
+    const run = makeRun({
+      segments: [{
+        kind: 'current',
+        rounds: [makeRound({
+          tools: [
+            makeTool({ toolCallId: null, name: 'Git 操作成功', target: 'main' }),
+            makeTool({ toolCallId: null, name: 'Git 操作成功', target: 'main' }),
+          ],
+        })],
+        unplacedTools: [],
+      }],
+    })
+    const keys = runTimeNodes(run).map((n) => n.key)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('未挂轮 / 轮内同类工具都不产生重复 key（toolCallId 为 null）', () => {
+    const tools = [
+      makeTool({ toolCallId: null, name: '用户删除', target: 'a.txt' }),
+      makeTool({ toolCallId: null, name: '用户删除', target: 'b.txt' }),
+    ]
+    const rowKeys = tools.map((t) => `${t.toolCallId ?? ''}|${t.target ?? ''}|${t.name}`)
+    expect(new Set(rowKeys).size).toBe(2)
+
+    // 修复前：条带 key 只有 toolCallId|name，两条同类活动撞成一个
+    const bandKeys = tools.map((t) => `tool:current:${t.toolCallId ?? t.name}`)
+    expect(new Set(bandKeys).size).toBe(1)
+
+    // 修复后：条带 key 与行锚点 key 都带 target 维度 + 段内序号，且同源
+    const fixedBandKeys = tools.map((t, i) => `tool:current:${t.toolCallId ?? ''}|${t.target ?? ''}|${t.name}|${i}`)
+    expect(new Set(fixedBandKeys).size).toBe(2)
+  })
+
+  it('既有正确性基线：toolCallId 非 null 时 key 跨段唯一', () => {
+    const run = makeRun({
+      segments: [
+        { kind: 'before_edit', rounds: [makeRound({ seq: 1 })], unplacedTools: [] },
+        { kind: 'current', rounds: [makeRound({ seq: 1 })], unplacedTools: [] },
+      ],
+    })
+    const keys = runTimeNodes(run).map((n) => n.key)
+    expect(keys).toContain('round:before_edit:1')
+    expect(keys).toContain('round:current:1')
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+})

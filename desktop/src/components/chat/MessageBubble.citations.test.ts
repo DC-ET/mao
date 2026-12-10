@@ -1,136 +1,155 @@
-// 回复引用溯源（技术方案 2026-10-12）的 MessageBubble 模板结构测试：
-// 锁死 (1) MarkdownContent 收到 cite-map 绑定，(2) 来源区在正文之后、
-// (3) FileChangePanel 仍在来源区之后（hoist 出分支不改动既有视觉顺序）。
-import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { parse } from '@vue/compiler-sfc'
+// @vitest-environment jsdom
+/**
+ * 回复引用溯源（技术方案 2026-10-12）：
+ * (1) 来源区渲染在正文之后、文件变更面板之前；(2) 条目带 data-cite-item 锚点与点击外跳；
+ * (3) 复制消息时剥掉 [^n^] 标记；(4) 外跳走统一 openExternalUrl（安卓壳 window.open 无响应）。
+ *
+ * 原先用 SFC AST 断言模板结构，改成真挂载：断言真实 DOM 顺序与点击效果。
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
 
-interface TemplateEl {
-  type: number
-  tag?: string
-  props?: Array<{
-    type: number
-    name?: string
-    arg?: { content?: string }
-    exp?: { content?: string }
-    value?: { content?: string }
-  }>
-  children?: TemplateEl[]
+const openExternalUrl = vi.fn()
+const copyText = vi.fn<(text: string) => Promise<boolean>>(async () => true)
+
+vi.mock('../../utils/capacitor', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return { ...actual, openExternalUrl: (...args: unknown[]) => openExternalUrl(...args), isAndroidCapacitor: () => false }
+})
+vi.mock('../../utils/clipboard', () => ({ copyText: (text: string) => copyText(text) }))
+vi.mock('../../utils/theme', () => ({ useTheme: () => ({ isDark: ref(false) }) }))
+vi.mock('../../utils/monaco-colorize', () => ({ colorizeCode: vi.fn(async (t: string) => t) }))
+
+import MessageBubble from './MessageBubble.vue'
+import type { ChatMessage } from '../../composables/useChat'
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
 }
 
-const ELEMENT = 1
+beforeAll(() => {
+  ;(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver ??= ResizeObserverStub
+  ;(globalThis as unknown as { requestAnimationFrame?: unknown }).requestAnimationFrame ??=
+    ((cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 16) as unknown as number)
+  ;(globalThis as unknown as { cancelAnimationFrame?: unknown }).cancelAnimationFrame ??=
+    ((id: number) => clearTimeout(id))
+})
 
-function findElements(ast: TemplateEl | null | undefined, pred: (el: TemplateEl) => boolean): TemplateEl[] {
-  if (!ast) return []
-  const out: TemplateEl[] = []
-  if (ast.type === ELEMENT && pred(ast)) out.push(ast)
-  for (const child of ast.children ?? []) out.push(...findElements(child, pred))
-  return out
+beforeEach(() => {
+  document.body.innerHTML = ''
+  setActivePinia(createPinia())
+  openExternalUrl.mockClear()
+  copyText.mockClear()
+})
+
+function citations(n: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    n: i + 1,
+    url: `https://example.com/doc-${i + 1}`,
+    title: `来源 ${i + 1}`,
+  }))
 }
 
-/** 静态属性 / 指令（`v-if` → name='if'，不带 v- 前缀）的表达式 */
-function propExp(el: TemplateEl, name: string): string | null {
-  const p = (el.props ?? []).find(p => p.name === name)
-  if (!p) return null
-  return p.exp?.content ?? p.value?.content ?? ''
+function assistantMessage(over: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: '9',
+    role: 'assistant',
+    content: '结论见 [^1^]。',
+    createdAt: '2026-12-10 10:00:00',
+    metadata: { citations: citations(2) },
+    ...over,
+  } as ChatMessage
 }
 
-/** `:prop="exp"` 绑定指令（AST name='bind'，参数在 arg） */
-function bindExp(el: TemplateEl, arg: string): string | null {
-  const p = (el.props ?? []).find(p => p.name === 'bind' && p.arg?.content === arg)
-  if (!p) return null
-  return p.exp?.content ?? ''
+async function mount(message: ChatMessage): Promise<{ host: HTMLElement; unmount: () => void }> {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({
+    render: () => h(MessageBubble as never, { message, sessionId: '1', isLast: true } as never),
+  })
+  app.use(ElementPlus)
+  app.config.warnHandler = () => {}
+  app.mount(host)
+  await nextTick()
+  await nextTick()
+  return { host, unmount: () => app.unmount() }
 }
 
-/** `@event="exp"` 监听指令（AST name='on'，参数在 arg） */
-function onExp(el: TemplateEl, event: string): string | null {
-  const p = (el.props ?? []).find(p => p.name === 'on' && p.arg?.content === event)
-  if (!p) return null
-  return p.exp?.content ?? ''
-}
-
-/** 元素是否带某个 class：静态 `class="a b"` 或 `:class="[..., 'a', ...]"` */
-function hasClass(el: TemplateEl, cls: string): boolean {
-  return (el.props ?? []).some(p =>
-    (p.name === 'class' && (p.value?.content ?? '').split(/\s+/).includes(cls))
-    || (p.name === 'bind' && p.arg?.content === 'class' && (p.exp?.content ?? '').includes(`'${cls}'`)),
-  )
-}
-
-const source = readFileSync(new URL('./MessageBubble.vue', import.meta.url), 'utf8')
-const { descriptor } = parse(source)
-const ast = descriptor.template?.ast as TemplateEl | undefined
-
-describe('MessageBubble citation source area (template structure)', () => {
-  it('渲染回复正文的 MarkdownContent 都绑定 cite-map', () => {
-    const withCiteMap = findElements(ast, (el) => el.tag === 'MarkdownContent' && bindExp(el, 'cite-map') === 'citeMap')
-    // 分段正文 + 无 segments 回退，两条正文渲染路径都要带上标数据
-    expect(withCiteMap).toHaveLength(2)
-    expect(withCiteMap.map(m => bindExp(m, 'content')).sort()).toEqual(['message.content', 'seg.content'])
-    // 后台子代理完成通知是后台事件文案，不参与引用渲染：正文已抽到 BackgroundNoticeCard
-    //（独立消息与气泡内联两种形态共用），MessageBubble 里不再有通知正文渲染分支
-    const noticeMarkdown = findElements(ast, (el) => el.tag === 'MarkdownContent' && propExp(el, 'if') === '!backgroundNoticeLong || noticeExpanded')
-    expect(noticeMarkdown).toHaveLength(0)
-    const cardSource = readFileSync(new URL('./BackgroundNoticeCard.vue', import.meta.url), 'utf8')
-    const cardAst = parse(cardSource).descriptor.template?.ast as TemplateEl | undefined
-    const cardMarkdown = findElements(cardAst, (el) => el.tag === 'MarkdownContent')
-    expect(cardMarkdown).toHaveLength(1)
-    expect(bindExp(cardMarkdown[0], 'cite-map')).toBeNull()
+describe('MessageBubble 引用来源区', () => {
+  it('来源区渲染在正文之后、文件变更面板之前', async () => {
+    const { host, unmount } = await mount(
+      assistantMessage({
+        fileChanges: [{ path: 'a.ts', kind: 'modify', additions: 1, deletions: 0 } as never],
+      }),
+    )
+    const bubble = host.querySelector('.message-bubble') as HTMLElement
+    const citationsEl = bubble.querySelector('.message-citations') as HTMLElement
+    expect(citationsEl).not.toBeNull()
+    const panel = bubble.querySelector('[class*="file-change"]') as HTMLElement
+    expect(panel).not.toBeNull()
+    // DOCUMENT_POSITION_FOLLOWING = panel 在 citations 之后
+    expect(citationsEl.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    unmount()
   })
 
-  it('来源区在正文之后、FileChangePanel 之前（hoist 后顺序不变）', () => {
-    const citations = findElements(ast, (el) => el.tag === 'div' && hasClass(el, 'message-citations'))
-    const panels = findElements(ast, (el) => el.tag === 'FileChangePanel')
-    expect(citations).toHaveLength(1)
-    expect(panels).toHaveLength(1)
-    expect(propExp(citations[0], 'if')).toBe('showCitations')
-    // 先序遍历：来源区必须早于 FileChangePanel
-    const flat: TemplateEl[] = []
-    const walk = (el: TemplateEl | null | undefined) => {
-      if (!el) return
-      if (el.type === ELEMENT) flat.push(el)
-      for (const c of el.children ?? []) walk(c)
-    }
-    walk(ast)
-    const citeIdx = flat.indexOf(citations[0])
-    const panelIdx = flat.indexOf(panels[0])
-    expect(citeIdx).toBeGreaterThanOrEqual(0)
-    expect(panelIdx).toBeGreaterThan(citeIdx)
+  it('无 citations 的助手消息不渲染来源区', async () => {
+    const { host, unmount } = await mount(assistantMessage({ metadata: {} }))
+    expect(host.querySelector('.message-citations')).toBeNull()
+    unmount()
   })
 
-  it('来源条目带 data-cite-item（上标点击滚动锚点）与点击外跳', () => {
-    const items = findElements(ast, (el) => el.tag === 'li' && hasClass(el, 'cite-item'))
-    expect(items).toHaveLength(1)
-    expect(bindExp(items[0], 'data-cite-item')).toBe('idx + 1')
-    expect(onExp(items[0], 'click')).toBe('openCitation(c)')
+  it('用户消息即便带 metadata.citations 也不渲染来源区', async () => {
+    const { host, unmount } = await mount(assistantMessage({ role: 'user' }))
+    expect(host.querySelector('.message-citations')).toBeNull()
+    unmount()
   })
 
-  it('消息根节点挂上标点击委托', () => {
-    const root = findElements(ast, (el) => el.tag === 'div' && hasClass(el, 'message-bubble'))
-    expect(root).toHaveLength(1)
-    // 根节点统一走 onMessageClick：先处理正文链接，再委托给上标点击
-    expect(onExp(root[0], 'click')).toBe('onMessageClick')
-    const start = source.indexOf('function onMessageClick')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const body = source.slice(start, source.indexOf('\n}', start))
-    expect(body).toContain('handleContentLinkClick(event)')
-    expect(body).toContain('onCitationSupClick(event)')
+  it('条目带 1 基 data-cite-item 锚点与展示序号', async () => {
+    const { host, unmount } = await mount(assistantMessage())
+    const items = host.querySelectorAll('.cite-item')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.getAttribute('data-cite-item')).toBe('1')
+    expect(items[1]!.getAttribute('data-cite-item')).toBe('2')
+    expect(items[0]!.textContent).toContain('[1]')
+    expect(items[0]!.textContent).toContain('来源 1')
+    unmount()
   })
 
-  it('复制消息时一并剥掉引用标记（剪贴板不该出现 [^n^]）', () => {
-    // 桌面 vitest 是 node 环境、无法挂载组件，用源码结构锁死组合顺序：
-    // stripInternalMarkers 之后再套 stripCitationMarkers，两层互不影响
-    const start = source.indexOf('async function copyMessage')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const body = source.slice(start, source.indexOf('</script>', start))
-    expect(body).toContain('stripCitationMarkers(stripInternalMarkers(')
+  it('点击条目经统一 openExternalUrl 外跳，不走 window.open', async () => {
+    const windowOpen = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const { host, unmount } = await mount(assistantMessage())
+    ;(host.querySelectorAll('.cite-item')[0] as HTMLElement).click()
+    await nextTick()
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/doc-1')
+    expect(windowOpen).not.toHaveBeenCalled()
+    windowOpen.mockRestore()
+    unmount()
   })
 
-  it('来源条目外跳走统一 openExternalUrl（安卓壳 window.open 无响应）', () => {
-    const start = source.indexOf('function openCitation')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const body = source.slice(start, source.indexOf('\n}', start))
-    expect(body).toContain('openExternalUrl(c.url)')
-    expect(body).not.toContain('window.open(')
+  it('≥4 条默认折叠，点击标题展开', async () => {
+    const { host, unmount } = await mount(assistantMessage({ metadata: { citations: citations(4) } }))
+    expect((host.querySelector('.cite-list') as HTMLElement).style.display).toBe('none')
+    ;(host.querySelector('.cite-toggle') as HTMLElement).click()
+    await nextTick()
+    expect((host.querySelector('.cite-list') as HTMLElement).style.display).not.toBe('none')
+    unmount()
+  })
+
+  it('复制消息时剥掉引用标记，剪贴板里不出现 [^n^]', async () => {
+    const { host, unmount } = await mount(assistantMessage())
+    const copyBtn = host.querySelector('.copy-btn') as HTMLElement
+    expect(copyBtn).not.toBeNull()
+    copyBtn.click()
+    await nextTick()
+    await nextTick()
+    expect(copyText).toHaveBeenCalledTimes(1)
+    const copied = copyText.mock.calls[0]![0]
+    expect(copied).not.toContain('[^1^]')
+    expect(copied).toContain('结论见')
+    unmount()
   })
 })

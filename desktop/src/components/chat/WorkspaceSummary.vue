@@ -54,7 +54,7 @@ defineProps<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--aw-mono);
+  font-family: var(--aw-font-mono);
   font-size: 11px;
   color: var(--aw-ink-muted-48);
 }

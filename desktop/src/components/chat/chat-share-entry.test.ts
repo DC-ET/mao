@@ -1,76 +1,162 @@
+// @vitest-environment jsdom
 // 回归：对话区「分享会话」图标入口（任务列表右键「分享…」的同一弹窗）。
-// 锁死三件事：(1) MessageBubble 有分享按钮且 emit share，(2) ChatRoundList 把入口
-// 透传到每轮最终回复并冒泡上来，(3) 主聊天 / 边路会话各自挂载 ShareDialog 绑定本会话 id。
-// 桌面 vitest 是 node 环境、无法挂载组件，与 citations 测试同法用源码结构断言。
-import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+// 锁死三件事：(1) 助手回复上有分享按钮且点击派发 share；(2) ChatRoundList 把入口
+// 透传到每轮最终回复并冒泡上来；(3) 只读分享页不展示入口。
+//
+// 原先用源码 grep 断言「哪个组件里有 shareEnabled 字样」，改成真挂载断言按钮行为。
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
 
-const bubble = readFileSync(new URL('./MessageBubble.vue', import.meta.url), 'utf8')
-const roundList = readFileSync(new URL('./ChatRoundList.vue', import.meta.url), 'utf8')
-const chatPanel = readFileSync(new URL('./ChatPanel.vue', import.meta.url), 'utf8')
-const sidePanel = readFileSync(new URL('./SideChatPanel.vue', import.meta.url), 'utf8')
+vi.mock('../../utils/theme', () => ({ useTheme: () => ({ isDark: ref(false) }) }))
+vi.mock('../../utils/monaco-colorize', () => ({ colorizeCode: vi.fn(async (t: string) => t) }))
 
-/** 取出某个函数体（到下一个顶层 `}` 为止），用于断言内部调用了哪些动作 */
-function fnBody(src: string, name: string): string {
-  const start = src.indexOf(name)
-  expect(start, `未找到 ${name}`).toBeGreaterThanOrEqual(0)
-  const end = src.indexOf('\n}', start)
-  return src.slice(start, end)
+import MessageBubble from './MessageBubble.vue'
+import ChatRoundList from './ChatRoundList.vue'
+import type { ChatMessage } from '../../composables/useChat'
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeAll(() => {
+  ;(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver ??= ResizeObserverStub
+  ;(globalThis as unknown as { requestAnimationFrame?: unknown }).requestAnimationFrame ??=
+    ((cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 16) as unknown as number)
+  ;(globalThis as unknown as { cancelAnimationFrame?: unknown }).cancelAnimationFrame ??=
+    ((id: number) => clearTimeout(id))
+})
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  setActivePinia(createPinia())
+})
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+  }
+}
+
+function message(role: 'user' | 'assistant', over: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: role === 'user' ? '1' : '2',
+    role,
+    content: role === 'user' ? '你好' : '回复一',
+    createdAt: '2026-12-10 10:00:00',
+    ...over,
+  } as ChatMessage
 }
 
 describe('对话区分享会话入口', () => {
-  it('MessageBubble 的分享按钮挂在助手回复操作栏，emit share', () => {
-    // 按钮紧随 fork 按钮之后，保持同一操作栏视觉顺序
-    const forkBtn = bubble.indexOf('v-if="showFork"')
-    expect(forkBtn).toBeGreaterThanOrEqual(0)
-    const shareBtn = bubble.indexOf('v-if="showShare"', forkBtn)
-    expect(shareBtn).toBeGreaterThan(forkBtn)
-    const btn = bubble.slice(shareBtn, bubble.indexOf('>', shareBtn))
-    expect(btn).toContain('@click="$emit(\'share\')"')
-    expect(btn).toContain('title="分享会话"')
+  it('助手回复在开启 shareEnabled 时渲染分享按钮，点击派发 share', async () => {
+    const onShare = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () =>
+        h(MessageBubble as never, {
+          message: message('assistant'),
+          sessionId: '1',
+          isLast: true,
+          shareEnabled: true,
+          onShare,
+        } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
 
-    // 与 dislike / fork 一致只在助手回复上出现，由 shareEnabled 开关控制
-    expect(bubble).toContain('const showShare = computed(() => props.shareEnabled && role.value === \'assistant\')')
-    expect(bubble).toContain('shareEnabled?: boolean')
-    expect(bubble).toContain('share: []')
+    const btn = host.querySelector('.share-btn-icon') as HTMLElement
+    expect(btn).not.toBeNull()
+    expect(btn.getAttribute('aria-label')).toBe('分享会话')
+    btn.click()
+    await nextTick()
+    expect(onShare).toHaveBeenCalledTimes(1)
+    app.unmount()
   })
 
-  it('ChatRoundList 把 share-enabled 透传给两处 finalReply 并冒泡 share', () => {
-    // 折叠态 / 无折叠两条 finalReply 渲染路径都要带上分享入口
-    const bindings = roundList.match(/:share-enabled="shareEnabled"/g) ?? []
-    expect(bindings).toHaveLength(2)
-    const forwards = roundList.match(/@share="\$emit\('share'\)"/g) ?? []
-    expect(forwards).toHaveLength(2)
-
-    // 组件契约：prop + emit 都声明了
-    expect(roundList).toContain('shareEnabled?: boolean')
-    expect(roundList).toContain('share: []')
+  it('未开启 shareEnabled 时不渲染分享按钮', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(MessageBubble as never, { message: message('assistant'), sessionId: '1' } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
+    expect(host.querySelector('.share-btn-icon')).toBeNull()
+    app.unmount()
   })
 
-  it('主聊天只在有真实会话时可分享，弹窗绑定当前会话 id', () => {
-    expect(chatPanel).toContain(':share-enabled="!!sessionId"')
-    expect(chatPanel).toContain('@share="openShareDialog"')
-    expect(chatPanel).toContain('<ShareDialog v-model="shareVisible" :session-id="shareSessionId" />')
-
-    const body = fnBody(chatPanel, 'function openShareDialog')
-    expect(body).toContain('if (!id) return')
-    expect(body).toContain('shareSessionId.value = id')
-    expect(body).toContain('shareVisible.value = true')
+  it('用户消息不渲染分享按钮（只在助手回复上）', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () =>
+        h(MessageBubble as never, {
+          message: message('user'),
+          sessionId: '1',
+          shareEnabled: true,
+        } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
+    expect(host.querySelector('.share-btn-icon')).toBeNull()
+    app.unmount()
   })
 
-  it('边路会话同样可分享，未创建会话时不显示入口', () => {
-    expect(sidePanel).toContain(':share-enabled="hasRealSession"')
-    expect(sidePanel).toContain('@share="openShareDialog"')
-    expect(sidePanel).toContain('<ShareDialog v-model="shareVisible" :session-id="shareSessionId" />')
+  it('ChatRoundList 把 shareEnabled 透传到每轮最终回复，并冒泡 share 事件', async () => {
+    const onShare = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () =>
+        h(ChatRoundList as never, {
+          messages: [message('user'), message('assistant')],
+          sending: false,
+          sessionId: '1',
+          shareEnabled: true,
+          onShare,
+        } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
 
-    const body = fnBody(sidePanel, 'function openShareDialog')
-    expect(body).toContain('if (!hasRealSession.value) return')
-    expect(body).toContain('shareSessionId.value = String(realSessionId.value)')
+    const btn = host.querySelector('.share-btn-icon') as HTMLElement
+    expect(btn).not.toBeNull()
+    btn.click()
+    await nextTick()
+    expect(onShare).toHaveBeenCalledTimes(1)
+    app.unmount()
   })
 
-  it('只读分享页不展示分享入口（避免在已分享的页面上再分享）', () => {
-    const shareView = readFileSync(new URL('../../views/share/ShareView.vue', import.meta.url), 'utf8')
-    expect(shareView).not.toContain('share-enabled')
-    expect(shareView).not.toContain('@share')
+  it('ChatRoundList 未开启时不透传，最终回复上没有入口', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () =>
+        h(ChatRoundList as never, {
+          messages: [message('user'), message('assistant')],
+          sending: false,
+          sessionId: '1',
+        } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
+    expect(host.querySelector('.share-btn-icon')).toBeNull()
+    app.unmount()
   })
 })

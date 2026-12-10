@@ -119,6 +119,14 @@ describe('parseCsv 上限与截断', () => {
     expect(truncated).toBe(false)
   })
 
+  it('恰好 CSV_MAX_ROWS 行 + 末尾拖尾空行：内容零丢失，不误报截断', () => {
+    // 末行是空行时极易被当成「还有第 5001 行」而误标 truncated，预览会假报「已截断」
+    const content = Array.from({ length: CSV_MAX_ROWS }, (_, i) => `r${i},x`).join('\n')
+    const { rows, truncated } = parseCsv(`${content}\n\n`)
+    expect(rows).toHaveLength(CSV_MAX_ROWS)
+    expect(truncated).toBe(false)
+  })
+
   it('列数触顶：截断并标记', () => {
     const cols = CSV_MAX_COLS + 20
     const header = Array.from({ length: cols }, (_, i) => `c${i}`).join(',')

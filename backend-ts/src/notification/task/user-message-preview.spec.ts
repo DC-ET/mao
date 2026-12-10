@@ -39,3 +39,16 @@ describe('userMessagePreviewOf', () => {
     expect(userMessagePreviewOf(42)).toBe('');
   });
 });
+
+// 普通 JSON 数组文本与多模态分片的权威口径见 src/testing/plain-json-array.ts
+import { MULTIMODAL_CONTENT_JSON, expectPlainTextJsonArraysPreserved } from '../../testing/plain-json-array.js';
+
+describe('回归（user-message-preview 普通 JSON 数组）', () => {
+  it('普通 JSON 数组文本按原文保留', () => {
+    expectPlainTextJsonArraysPreserved((raw) => userMessagePreviewOf(raw));
+  });
+
+  it('对照：真正的多模态数组仍抽取文本与图片占位', () => {
+    expect(userMessagePreviewOf(MULTIMODAL_CONTENT_JSON)).toBe('看这张图\n[图片]×1');
+  });
+});

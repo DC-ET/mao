@@ -271,7 +271,7 @@ function handleDigestOpenUsage() {
 }
 
 .inbox-item:hover {
-  background: var(--aw-hover-bg);
+  background: var(--aw-surface-hover);
 }
 
 .inbox-kind {
@@ -284,7 +284,7 @@ function handleDigestOpenUsage() {
   border-radius: 50%;
   font-size: 12px;
   font-weight: 600;
-  background: var(--aw-hover-bg);
+  background: var(--aw-surface-hover);
   color: var(--aw-ink-muted);
 }
 
@@ -377,7 +377,7 @@ function handleDigestOpenUsage() {
   font-size: 11px;
   font-weight: 400;
   color: var(--aw-ink-muted);
-  background: var(--aw-hover-bg);
+  background: var(--aw-surface-hover);
 }
 
 .inbox-content {

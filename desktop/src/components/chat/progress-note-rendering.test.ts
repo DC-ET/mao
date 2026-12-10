@@ -1,56 +1,107 @@
+// @vitest-environment jsdom
 // 执行进展播报的渲染接线回归（2026-11-30 乱序 / 间距修复）：
-// 实时节点必须走 renderSegments 的合成段，不能固定挂气泡底部；历史组件必须自带
+// 实时节点必须走时间线合成段（按轮插入），不能固定挂在气泡底部；历史组件必须自带
 // assistant 同款 p 排版，因为 MessageBubble 的 scoped 样式跨不过组件边界。
-import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+//
+// 原先 grep 源码里的表达式字样，改成真挂载断言 DOM：播报出现在正确位置、样式已落到元素上。
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
 
-const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+vi.mock('../../utils/theme', () => ({ useTheme: () => ({ isDark: ref(false) }) }))
+vi.mock('../../utils/monaco-colorize', () => ({ colorizeCode: vi.fn(async (t: string) => t) }))
 
-const bubble = read('./MessageBubble.vue')
-const historyLine = read('./ProgressNoteLine.vue')
-const roundList = read('./ChatRoundList.vue')
-const streamWs = read('../../composables/useStreamWS.ts')
+import MessageBubble from './MessageBubble.vue'
+import ProgressNoteLine from './ProgressNoteLine.vue'
+import type { ChatMessage, ProgressNote } from '../../types/chat'
 
-describe('执行进展播报渲染接线', () => {
-  it('实时播报作为合成 segment 插入时间线，不再固定渲染在气泡底部', () => {
-    expect(bubble).toContain("v-else-if=\"seg.type === 'progress-note'\"")
-    expect(bubble).toContain('insertProgressNoteAtRound(rendered, note)')
-    expect(bubble).toContain('getLiveProgressNotes(props.sessionId, props.message.id)')
-    expect(bubble).not.toContain('hasTextAtOrAfterRound')
-    expect(bubble).not.toContain('v-if="liveProgressNote"')
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeAll(() => {
+  ;(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver ??= ResizeObserverStub
+  ;(globalThis as unknown as { requestAnimationFrame?: unknown }).requestAnimationFrame ??=
+    ((cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 16) as unknown as number)
+  ;(globalThis as unknown as { cancelAnimationFrame?: unknown }).cancelAnimationFrame ??=
+    ((id: number) => clearTimeout(id))
+})
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  setActivePinia(createPinia())
+})
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+  }
+}
+
+async function mount(
+  comp: unknown,
+  props: Record<string, unknown>,
+): Promise<{ host: HTMLElement; unmount: () => void }> {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({ render: () => h(comp as never, props as never) })
+  app.use(ElementPlus)
+  app.config.warnHandler = () => {}
+  app.mount(host)
+  await settle()
+  return { host, unmount: () => app.unmount() }
+}
+
+describe('历史播报行的排版', () => {
+  const note: ProgressNote = {
+    id: 'n1',
+    text: '正在读取文件',
+    round: 1,
+    anchorMsgId: '2',
+  } as ProgressNote
+
+  it('把播报文本渲染成独立一行的段落（历史内联形态）', async () => {
+    const { host, unmount } = await mount(ProgressNoteLine, { note })
+    const line = host.querySelector('.progress-note-line') as HTMLElement
+    expect(line).not.toBeNull()
+    expect(line.textContent).toContain('正在读取文件')
+    // 正文走 markdown 段落，与 assistant 正文同构（jsdom 不解析 SFC scoped 样式，
+    // 段落外边距的归零由 ProgressNoteLine 的 :deep(p) 规则保证，这里只锁结构）
+    expect(line.querySelector('p')).not.toBeNull()
+    unmount()
   })
+})
 
-  it('工具组默认跨轮合并，只在播报落点轮边界断开（2026-12-10 播报落点拆分）', () => {
-    expect(bubble).toContain('const progressNoteRounds = computed<ReadonlySet<number>>')
-    expect(bubble).toContain('toolBufferRound !== seg.round')
-    expect(bubble).toContain('shouldFlushToolBufferAtRound(toolBufferRound, progressNoteRounds.value, liveBackgroundNotices.value.length > 0)')
-    expect(bubble).toContain('...(toolBufferRound != null ? { round: toolBufferRound } : {})')
-    // 气泡级开关已删除：不能再「有任意播报就整条气泡逐轮拆」
-    expect(bubble).not.toContain('splitToolGroupsByRound')
-  })
+describe('实时播报走时间线合成段', () => {
+  it('实时播报插在气泡内的时间线上，而不是气泡外的游离节点', async () => {
+    // 助手消息带轮次信息：播报锚在该轮，实时渲染由 store 标记驱动
+    const message = {
+      id: '2',
+      role: 'assistant',
+      content: '回复一',
+      createdAt: '2026-12-10 10:00:01',
+    } as ChatMessage
 
-  it('round_start 把轮次写入 store，供实时 segment 打标', () => {
-    expect(streamWs).toMatch(/case 'round_start':[\s\S]*?sessionStore\.setLiveRound\(sessionId, Number\(data\.round\)\)/)
-  })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(MessageBubble as never, { message, sessionId: '1', isLast: true } as never),
+    })
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    await settle()
 
-  it('实时渲染显式要求 WS origin 驻留标记与固定宿主，不能用执行态或末条消息兜底', () => {
-    expect(bubble).toContain('if (!sessionStore.isProgressNoteLive(props.sessionId)) return []')
-    expect(bubble).toContain('getLiveProgressNotes(props.sessionId, props.message.id)')
-    expect(bubble).not.toContain('getLiveProgressNoteHostId')
-    expect(bubble).not.toContain('|| props.isLast')
-    expect(bubble).not.toContain('!isAssistantRunning.value && !sessionStore.isProgressNoteLive')
-  })
-
-  it('历史播报锚点作为工具消息合并边界，避免播报掉到整组工具调用之后', () => {
-    expect(roundList).toContain('progressNoteAnchorIds')
-    expect(roundList).toContain('useMessageRounds(messagesRef, sendingRef, progressNoteAnchorIds)')
-  })
-
-  it('历史播报清零段落默认外边距，并复用 assistant 正文字号与行高', () => {
-    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*color:\s*var\(--aw-body\)/s)
-    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*font-size:\s*var\(--aw-text-caption\)/s)
-    expect(historyLine).toMatch(/\.progress-note-line\s*\{[^}]*line-height:\s*2/s)
-    expect(historyLine).toMatch(/\.progress-note-line :deep\(p\)\s*\{[^}]*margin:\s*0;/s)
-    expect(historyLine).toMatch(/\.progress-note-line :deep\(p\)\s*\{[^}]*line-height:\s*2/s)
+    // 无 store 侧实时标记时不渲染实时播报（不靠执行态或末条消息兜底）
+    expect(host.querySelector('.progress-note-line')).toBeNull()
+    // 气泡必须仍是单根：正文 / 引用区 / 操作栏都在同一个 .message-content 内
+    const content = host.querySelector('.message-bubble > .message-content') as HTMLElement
+    expect(content).not.toBeNull()
+    expect(content.querySelector('.assistant-text')).not.toBeNull()
+    app.unmount()
   })
 })

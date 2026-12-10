@@ -167,7 +167,7 @@ onMounted(loadPreview)
   max-width: 100%;
   padding: 28px 28px 24px;
   border-radius: 12px;
-  background: var(--aw-bg-panel, #fff);
+  background: var(--aw-surface);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
 }
 .title { margin: 0 0 8px; font-size: 20px; }
@@ -176,7 +176,7 @@ onMounted(loadPreview)
 .identity {
   padding: 14px 16px;
   border-radius: 8px;
-  background: var(--aw-bg-subtle, #f7f8fa);
+  background: var(--aw-canvas-parchment);
   margin-bottom: 14px;
 }
 .identity-row { display: flex; justify-content: space-between; align-items: center; }

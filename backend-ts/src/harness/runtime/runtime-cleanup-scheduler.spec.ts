@@ -110,3 +110,35 @@ describe('runtime cleanup scheduler（技能视图 .tmp 残留清理）', () => 
     expect(result.replayRemoved).toBe(0);
   });
 });
+
+// ===== 合并自 runtime-cleanup-scheduler.bugcheck.spec.ts =====
+import { symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+describe('回归（runtime-cleanup-scheduler）', () => {
+  describe('BUGCHECK runtime cleanup scheduler must survive entries that vanish mid-scan', () => {
+    it('does not reject when a scanned session entry cannot be stat-ed (ENOENT)', async () => {
+      const root = join(tmpdir(), `mao-runtime-cleanup-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      mkdirSync(join(root, '7'), { recursive: true });
+      // 悬空软链：statSync 跟随软链 → 目标不存在 → 抛 ENOENT
+      symlinkSync(join(root, 'does-not-exist'), join(root, '7', '5'));
+
+      const scheduler = new RuntimeCleanupScheduler(root, {
+        intervalMs: 60_000,
+        shellOutputMaxAgeDays: 7,
+        cleanupSkills: true,
+      });
+
+      let error: unknown = null;
+      try {
+        await scheduler.runCleanup();
+      } catch (e) {
+        error = e;
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+
+      expect(error).toBeNull();
+    });
+  });
+});

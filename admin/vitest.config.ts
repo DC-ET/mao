@@ -14,7 +14,6 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     include: ['src/**/*.spec.ts'],
-    // chunk-reload.spec.ts 用 node:test 编写（早于 vitest 基建，无脚本/CI 引用），排除以免 vitest 误抓
-    exclude: ['**/node_modules/**', 'src/router/chunk-reload.spec.ts'],
+    exclude: ['**/node_modules/**'],
   },
 })

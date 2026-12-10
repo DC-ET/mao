@@ -68,6 +68,20 @@ describe('convertHtmlToMarkdown 结构转换', () => {
     expect(md).toContain('| 甲 | 1 |')
   })
 
+  // 回归（2026-11-11 审查 BUG-4）：`|` 是 GFM 单元格分隔符，不转义会把一列拆成两列
+  it('GFM 表格单元格内的 `|` 转义为 `\\|`，列结构不破', async () => {
+    await ready()
+    const md = convertHtmlToMarkdown(
+      '<table><thead><tr><th>a|b</th><th>c</th></tr></thead>'
+        + '<tbody><tr><td>1|2</td><td>3</td></tr></tbody></table>',
+    )
+    expect(md).not.toBeNull()
+    expect(md!).toContain('| a\\|b | c |')
+    expect(md!).toContain('| 1\\|2 | 3 |')
+    expect(md!).not.toMatch(/a\|b/)
+    expect(md!).not.toMatch(/1\|2/)
+  })
+
   it('输出空白收敛：全空产物 → null', async () => {
     await ready()
     expect(convertHtmlToMarkdown('<img src="x">')).toBeNull()

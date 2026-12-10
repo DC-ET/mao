@@ -5,8 +5,9 @@
 //   ReferenceError: Cannot access 'sessionId' before initialization
 // 且它发生在 ChatPanel setup 里 → 整个 Vue app 挂载失败 → 桌面端整页白屏，
 // E2E 里所有「登录后 app 壳」用例全挂（49 个），而单元测试全绿——正是测试抓不到的那类。
-// 桌面 vitest 是 node 环境无法挂载组件（同目录 side-chat-send-clear / chat-share-entry 同法），
-// 故用声明顺序断言守住这个不变量。
+//
+// 这是 TDZ 声明顺序的静态不变量：真挂载 ChatPanel（1489 行、注入项过多）能复现，
+// 但成本远超收益；E2E 里「登录后 app 壳可用」已覆盖运行期后果，这里只守住顺序不退化。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 

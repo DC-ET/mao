@@ -171,3 +171,88 @@ describe('SubagentResultDeliveryService 收件箱写入（SUBAGENT_DONE / delive
     await expect(deliver(null)).resolves.toBe('DELIVERED');
   });
 });
+
+// ===== 合并自 subagent-result-delivery.service.bugcheck.spec.ts =====
+import type { FileChange } from '../../session/types.js';
+
+describe('回归（subagent-result-delivery.service）', () => {
+  const execution = {
+    id: 9,
+    parentSessionId: 1,
+    childSessionId: 2,
+    invocationType: 'BACKGROUND',
+    parentToolCallId: 'tc-1',
+    deliveryStatus: 'PENDING',
+    status: 'COMPLETED',
+    result: 'done',
+    agentType: 'worker',
+    executionStartMessageId: 400,
+  };
+
+  function fakeDb(messages: Array<Record<string, unknown>>, row: Record<string, unknown> = execution) {
+    const inserts: object[] = [];
+    const tx = {
+      async query(sql: string) {
+        if (sql.includes('FROM message')) return messages;
+        return [];
+      },
+      async queryOne(sql: string) {
+        if (sql.includes('subagent_execution')) return row;
+        if (sql.includes('FROM session')) return { id: 1, phase: 'RUNNING' };
+        return null;
+      },
+      async execute() {
+        return { affectedRows: 1 };
+      },
+      async insert(_table: string, data: object) {
+        inserts.push(data);
+        return 99;
+      },
+      async updateById() { /* noop */ },
+      async transaction(fn: (db: Db) => Promise<unknown>) {
+        return fn(tx as unknown as Db);
+      },
+    };
+    return { db: tx as unknown as Db, inserts };
+  }
+
+  describe('deliverBackground reuses notice but must still aggregate file changes (bugcheck)', () => {
+    it('copies the child file changes when recovery reuses an already-persisted notice', async () => {
+      // 崩溃窗口残留：通知消息已落库（executionId=9），delivery_status 仍为 PENDING。
+      const notice = {
+        id: 41,
+        metadata: JSON.stringify({
+          backgroundSubagentCompletion: { childSessionId: 2, executionId: 9, status: 'COMPLETED', agentType: 'worker' },
+        }),
+      };
+      const { db, inserts } = fakeDb([notice]);
+
+      const childChange: FileChange = {
+        id: 1,
+        sessionId: 2,
+        messageId: 450, // > executionStartMessageId(400)：本轮执行产生的变更
+        filePath: '/repo/src/app.ts',
+        changeType: 'MODIFIED',
+        linesAdded: 3,
+        linesDeleted: 1,
+      } as unknown as FileChange;
+      const fileChangeRepo = {
+        listBySession: vi.fn(async (sessionId: number) => (sessionId === 2 ? [childChange] : [])),
+        insert: vi.fn(async () => 77),
+      };
+
+      const service = new SubagentResultDeliveryService(db, fileChangeRepo);
+      await expect(service.deliver(9)).resolves.toBe('DELIVERED');
+
+      // 去重正确：不插第二条通知。
+      expect(inserts).toHaveLength(0);
+      // 但文件变更必须仍然聚合进父会话（幂等去重由 fileChangeCopyKey 保证）。
+      expect(fileChangeRepo.insert).toHaveBeenCalledTimes(1);
+      expect(fileChangeRepo.insert).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: 1,
+        messageId: 41,
+        filePath: '/repo/src/app.ts',
+      }));
+    });
+  });
+});

@@ -15,6 +15,20 @@ const UNFINISHED_HARD_EXPIRY_MS = 24 * 60 * 60 * 1000;
  */
 const DELIVERED_RETENTION_MS = 30 * 60 * 1000;
 
+/** 递归裁剪对象内所有字符串值：重建 JSON 后仍合法，避免末尾硬 slice 切坏结构。 */
+function clipStringValues(value: unknown, max: number): unknown {
+  if (typeof value === 'string') {
+    return value.length > max ? value.slice(0, max) + '... [truncated]' : value;
+  }
+  if (Array.isArray(value)) return value.map((item) => clipStringValues(item, max));
+  if (value != null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[key] = clipStringValues(item, max);
+    return out;
+  }
+  return value;
+}
+
 interface TaskEntry {
   sessionId: number | null;
   promise: Promise<string>;
@@ -192,6 +206,25 @@ export class BackgroundTaskManager {
         text = JSON.stringify(payload, null, 2);
         if (text.length <= MAX_RESULT_LENGTH || budget <= 0) break;
         budget = Math.floor(budget / 2);
+      }
+      // output 已收敛到 0 仍超限：其它字段过大。逐个裁剪字符串字段，保住合法 JSON；
+      // 末尾硬 slice 会把对象拦腰切断，模型拿到无法解析的片段。
+      let fieldBudget = MAX_RESULT_LENGTH - 400;
+      while (text.length > MAX_RESULT_LENGTH && fieldBudget > 0) {
+        fieldBudget = Math.floor(fieldBudget / 2);
+        text = JSON.stringify(clipStringValues(payload, fieldBudget), null, 2);
+      }
+      if (text.length > MAX_RESULT_LENGTH) {
+        // 极端情况（海量键或非字符串大数组）：退回只含标量字段的最小合法 JSON。
+        const summary: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(payload)) {
+          if (value == null || typeof value === 'number' || typeof value === 'boolean') summary[key] = value;
+          else if (typeof value === 'string') summary[key] = value.slice(0, 200);
+        }
+        summary.output = '';
+        summary.truncated = true;
+        text = JSON.stringify(summary, null, 2);
+        if (text.length > MAX_RESULT_LENGTH) text = JSON.stringify({ output: '', truncated: true });
       }
     } else {
       text = raw;
