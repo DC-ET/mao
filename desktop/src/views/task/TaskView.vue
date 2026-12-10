@@ -157,7 +157,7 @@ import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { persistedContextWindow } from '../../stores/session/context-window'
 import { useDraftStore } from '../../stores/draft'
 import { usePanelLayout } from '../../composables/usePanelLayout'
-import { resetNewTaskTabs, useCenterTabs } from '../../composables/useCenterTabs'
+import { closePaneRestoreWindow, openPaneRestoreWindow, resetNewTaskTabs, useCenterTabs } from '../../composables/useCenterTabs'
 import { getPersistedActiveTab, resolveSideTaskRestoreIds, resolveSubagentRestoreId } from '../../utils/center-active-tab'
 import { useWorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
@@ -442,7 +442,7 @@ provide('quoteFileRangeToChat', quoteFileRangeToChat)
 
 // Center tabs
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { tabs, activeTab, activeTabId, allTabs, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
+const { tabs, activeTab, activeTabId, allTabs, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyPersistedPanes, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
 
 // ===== 分屏布局接线（分屏方案 §5.2 / §6）=====
 
@@ -1649,7 +1649,30 @@ async function loadSession(sid: string) {
 
   // Restore open side task tabs (excluding user-closed ones)
   // 激活态读一次，边路任务与子代理两个还原块共用（两者都按 sideSessionId 锚定）
+  // Pane 归属还原窗口（center-pane-persistence §2 写点）：从还原链入口到
+  // applyPersistedPanes 之间置位，链上的非 syncOnly notify（restoreActiveTab /
+  // openTraceTab 命中）不会把待还原的双 Pane 记录覆盖成单 Pane 中间态；
+  // finally 保证所有 early-return（gen 过期）与异常路径都关闭窗口。
   const persistedActive = getPersistedActiveTab(sid)
+  openPaneRestoreWindow(sid)
+  try {
+    await restoreSessionTabs(sid, gen, loadGeneration, persistedActive)
+  } finally {
+    closePaneRestoreWindow(sid)
+  }
+
+  if (gen === loadGeneration) {
+    initialLoading.value = false
+  }
+}
+
+/** 还原链主体（loadSession 内联逻辑抽出，便于统一包还原窗口 try/finally）。 */
+async function restoreSessionTabs(
+  sid: string,
+  gen: number,
+  loadGeneration: number,
+  persistedActive: ReturnType<typeof getPersistedActiveTab>,
+): Promise<void> {
   try {
     // 走 store 刷新（recursive=1，并保留 agentId / 已补拉的名称）。
     // 手写 setSideTasks 会丢掉这两项。边路检查器只认列表上的绑定；
@@ -1719,9 +1742,10 @@ async function loadSession(sid: string) {
   if (gen !== loadGeneration) return
   restoreTraceTab(sid)
 
-  if (gen === loadGeneration) {
-    initialLoading.value = false
-  }
+  // Pane 归属还原（center-pane-persistence §3）：Tab 重建完成后统一套用持久化归属与焦点。
+  // 此时仍在还原窗口内（调用方 loadSession 打开，本函数返回后由其 finally 关闭），
+  // apply 内部 persistSessionCenterPanes 直接写、不受窗口抑制影响。
+  applyPersistedPanes(sid)
 }
 
 async function navigateToLatestSession(): Promise<string | null> {

@@ -92,6 +92,9 @@ export const useAuthStore = defineStore('auth', () => {
     clearAllClosedSideTasks()
     const { clearAllPersistedActiveTabs } = await import('../utils/center-active-tab')
     clearAllPersistedActiveTabs()
+    // Pane 归属记录同样按用户残留（center-pane-persistence §2 清理链）
+    const { clearAllPersistedCenterPanes } = await import('../utils/center-panes')
+    clearAllPersistedCenterPanes()
     // 任务面板偏好同样是模块级状态（别名/头像/折叠 + loaded 短路 + savedVersion）：
     // 不清会让 B 登录后直接回显 A 的偏好，后续保存还会把 A 的整表写进 B（2026-12-06 BUG-3）。
     // 动态引入：useTaskPanelPrefs 依赖 api，静态引入与 api → auth 形成模块环（同 useTerminal）。

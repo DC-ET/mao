@@ -117,7 +117,7 @@ MVP 采用“共享 Tab 集合 + 最多两个 Pane”的模型：
 | D11 | 焦点模型 | 每会话共享 `activePaneId`，所有全局入口默认跟随焦点 Pane | TopNav 等模块级入口无需感知布局细节 |
 | D12 | 添加到聊天 | 目标为唯一拥有主会话 Tab 的 Pane，并聚焦该 Pane；实现入口是 `TaskView.withChatInput`，需改为按焦点 Pane 的激活 Tab 取 handle，兜底切到 chat 所属 Pane | 文件可能在另一 Pane，但聊天目标始终明确；现有实现取不到 handle 时会 `activateTab('chat')` 到错误 Pane |
 | D13 | 关闭分屏 | 保留视觉第一个 Pane，按顺序合并第二个 Pane 的 Tab；转移主会话归属；最终归一化为 main | 行为确定，不要求用户选择保留哪一屏，并保证单 Pane 身份稳定 |
-| D14 | 持久化 | 仅持久化方向与比例；Pane 成员不持久化 | 与现有“文件类 Tab 刷新不重建”机制一致，控制 MVP 范围 |
+| D14 | 持久化 | 仅持久化方向与比例；Pane 成员不持久化（2026-12-10 修订：方向/比例仍走全局 key；Pane 归属改为按会话持久化并经 applyPersistedPanes 还原，见 §9.1.1 与 `docs/plan/2026-12/2026-12-10-center-pane-persistence-technical-design.md`） | 与现有“文件类 Tab 刷新不重建”机制一致，控制 MVP 范围 |
 | D15 | 移动降级 | 安卓 Capacitor 禁用；中心区小于 960×560 时收起分屏 | 避免双栏被侧栏、键盘和窄视口挤压到不可用 |
 | D16 | 批量关闭 | 双 Pane 下仅作用于当前 Pane，并在菜单文案中明确“此屏” | 避免误关另一 Pane 的 Tab |
 | D17 | 模块级入口 | `open*For` / `removeSessionTabsFor` / `resetNewTaskTabs` 一律显式传目标 Pane（缺省 = 当前焦点 Pane）；`state.activeTabId` 的写入点必须收敛到状态机内部 | 这些函数在 `useCenterTabs` 之外直接改模块级 Map，Pane 模型下不补规则就会写出没有归属的激活态 |
@@ -691,6 +691,10 @@ mao:center-split-layout:v1
 - 刷新后默认单 Pane，方向与比例偏好供下次分屏使用。
 - 现有 `center-active-tab.ts` 与 `PersistedActiveTab` 格式不变：`notifyTabsChanged` 继续只记录「焦点 Pane 的激活 Tab」，`recordActiveTabFor` 的占位键 / 边路锚点口径不变。
 - 登出 / 换号调用 `resetCenterTabs()` 清内存 Pane 状态；同时保留现有的 `clearAllPersistedActiveTabs()`（激活态 key 不含用户维度，不清会在换号后激活同 ID Tab）。设备级布局偏好可保留，但不包含账号数据。
+
+#### 9.1.1 Pane 归属持久化（2026-12-10 修订，取代 D14「Pane 成员不持久化」）
+
+方案 `docs/plan/2026-12/2026-12-10-center-pane-persistence-technical-design.md`：新增按会话 key `mao:center-panes:{sid}`（`center-panes.ts`），保存双 Pane 的可还原 Tab 归属（side / subagent / trace；chat 不进 tabIds，归属由 `chatPaneId` 表达）、各 Pane 激活态与焦点 Pane。刷新 / 冷启动后经 `applyPersistedPanes` 统一套用；文件类 Tab 仍不重建、不参与还原。还原链执行期间打开「还原窗口」抑制中间态落盘。`notifyTabsChanged` 非窗口期随写点收敛落盘；secondary 过滤后无 Tab 且不拥有 chat 时删 key。`removeSessionTabsFor` 删会话时同步删该 key（在 `has()` 判断之前），登出 / 换号经 `clearAllPersistedCenterPanes()` 清理。窄窗（≤768 移动断点）刷新仍收敛单屏，拉宽不自动恢复。
 
 ### 9.2 分屏可用条件
 

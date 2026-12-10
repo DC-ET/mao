@@ -12,6 +12,7 @@ import type { SideTaskContextMode, SideTaskForkSource } from '../types/file-brow
 import type { FileChange } from '../types/chat'
 import { getClosedSideTaskIds, markSideTaskClosed, unmarkSideTaskClosed, normalizeSideTaskTitle, type SideTaskSummary } from '../utils/side-task-tabs'
 import { getPersistedActiveTab, persistActiveTab } from '../utils/center-active-tab'
+import { clearPersistedCenterPanes, getPersistedCenterPanes, isRestorablePaneTabId, persistCenterPanes } from '../utils/center-panes'
 import { persistCenterSplitLayout, readCenterSplitLayout } from '../utils/center-split-layout'
 import { retargetTabPath, type WorkspacePathChange } from '../utils/workspace-tab-paths'
 import { useSessionStore } from '../stores/session'
@@ -47,6 +48,29 @@ const CHAT_TAB: Tab = { id: 'chat', type: 'chat', title: '主会话' }
  * 占位状态只在本进程生命周期内有效，会话落地后 currentSessionId 切到真实 id 即让位。
  */
 const NEW_TASK_TABS_KEY = '__new_task__'
+
+/**
+ * 还原窗口（center-pane-persistence §2 写点）：loadSession 还原链执行期间按会话 id 置位，
+ * applyPersistedPanes 完成后清除（try/finally 保证异常路径也会清除）。
+ * 窗口内该会话的 notifyTabsChanged 跳过 panes 落盘——还原链上有非 syncOnly 写点
+ * （restoreActiveTab 命中、restoreTraceTab 内 openTraceTab），不抑制会把待还原的
+ * 双 Pane 记录覆盖成单 Pane 中间态，apply 读到脏数据导致还原失效。
+ * 按会话记（Set 而非全局布尔）：路由切换不互斥，前一个 loadSession 网络在途时用户
+ * 点开会话 B，B 先 apply 完关窗；若用全局布尔，A 恢复后的中途写点不再被抑制，
+ * 会把 A 的双 Pane 记录覆盖删掉（review-r1 I1）。
+ * 激活态 recordActiveTabFor 不受影响，维持现有行为。
+ */
+const paneRestoreWindows = new Set<string>()
+
+/** 仅 TaskView.loadSession 还原链使用：进入还原链前置位（按会话 id）。 */
+export function openPaneRestoreWindow(sessionId: string): void {
+  if (sessionId) paneRestoreWindows.add(sessionId)
+}
+
+/** applyPersistedPanes 结束（无论成败）后调用：关闭该会话的还原窗口并恢复正常落盘。 */
+export function closePaneRestoreWindow(sessionId: string): void {
+  if (sessionId) paneRestoreWindows.delete(sessionId)
+}
 
 // ===== Pane 状态机基础（分屏方案 §4）=====
 
@@ -245,6 +269,8 @@ export function removeSessionTabsFor(sessionId: string) {
   // 激活态记录先清：会话已不存在，恢复时无处可跳。放在 has() 判断之前，
   // 否则「内存无 Tab 但 localStorage 有记录」的会话（如从未打开过的会话被删）会残留。
   persistActiveTab(String(sessionId), null)
+  // Pane 归属记录同样先清（同上理由，center-pane-persistence §2 清理链）
+  clearPersistedCenterPanes(String(sessionId))
   if (!sessionTabsMap.value.has(sessionId)) return
   sessionTabsMap.value.delete(sessionId)
   // Map 内部变更不会自动触发 computed，需要替换 Map 引用
@@ -355,6 +381,9 @@ function notifyTabsChanged(changedSessionId?: string, syncOnly = false) {
       const activeId = focusedPane?.activeTabId || 'chat'
       const tab = activeId === 'chat' ? CHAT_TAB : state.tabs.find(t => t.id === activeId)
       recordActiveTabFor(sid, tab ?? CHAT_TAB)
+      // Pane 归属持久化（center-pane-persistence §2）：该会话还原窗口内跳过，避免中途
+      // 写点覆盖待还原记录；占位会话与单 Pane 中间态不落盘（persistCenterPanes 内部处理）。
+      if (!paneRestoreWindows.has(sid)) persistSessionCenterPanes(sid, state)
     }
   }
   // Map 内部变更不会自动触发 computed，需要替换 Map 引用
@@ -382,6 +411,118 @@ function recordActiveTabFor(sid: string, tab: Tab) {
     return
   }
   persistActiveTab(sid, { type: tab.type, tabId: tab.id })
+}
+
+/**
+ * 把某会话的当前 Pane 归属写入 localStorage（center-pane-persistence §2 写点）。
+ * 写入前过滤：tabIds 只保留可还原 Tab（side / subagent / trace），文件类剔除；
+ * chat 不进 tabIds（不变量 1/7），归属由 chatPaneId 表达；占位边路 Tab（sideSessionId<=0）
+ * 的 id 形如 side:-{ts}，不含可还原前缀语义，按「存在于 tabs 且类型可还原」双重过滤剔除。
+ * 过滤后 secondary 无可还原 Tab 时由 persistCenterPanes 删除 key（单屏不留脏数据）。
+ */
+function persistSessionCenterPanes(sid: string, state: SessionTabState): void {
+  if (!sid || sid === NEW_TASK_TABS_KEY) return
+  const restorable = new Set(
+    state.tabs.filter(t => isRestorablePaneTabId(t.id)).map(t => t.id),
+  )
+  persistCenterPanes(sid, {
+    panes: state.panes.map(p => ({
+      id: p.id,
+      tabIds: p.tabIds.filter(id => restorable.has(id)),
+      activeTabId: restorable.has(p.activeTabId) ? p.activeTabId : 'chat',
+    })),
+    chatPaneId: state.chatPaneId,
+    activePaneId: state.activePaneId,
+  })
+}
+
+/**
+ * 刷新 / 冷启动后按持久化记录套用 Pane 归属与焦点（center-pane-persistence §3）。
+ * 必须在 restoreSideTaskTabs / restoreSubagentTabs / restoreTraceTab 之后调用：
+ * 归属映射只对本次重建出来的 Tab 生效，未重建的 id（含已关闭边路任务）被剔除；
+ * 过滤后某 Pane 为空且不拥有 chat → 收敛单屏并删除持久化记录。
+ * 生效时按持久化 activePaneId / 各 pane.activeTabId 完整落焦点（唯一收口，
+ * 不再补调 restoreActiveTab——其守卫在 apply 落焦点后必然短路）；
+ * 窄窗（≤768 移动断点）跳过，拉宽后不自动恢复分屏（§9.2 既有口径）。
+ * 返回是否套用了持久化分屏状态。
+ */
+function applyPersistedPanes(sid: string): boolean {
+  const sidStr = String(sid || '')
+  if (!sidStr || sidStr === NEW_TASK_TABS_KEY) return false
+  const persisted = getPersistedCenterPanes(sidStr)
+  if (!persisted || persisted.panes.length < 2) return false
+  // 视口守卫：窄窗（≤768 移动断点）跳过，与 §9.2 窄窗降级同口径（该口径实际实现为
+  // isMobileDevice 的 768 断点，非设计文档 D15 的 960×560；还原不比降级更宽松）。
+  // 拉宽后不自动恢复分屏（既有口径）。
+  const viewportOk = typeof window !== 'undefined' && window.innerWidth > 768
+  if (!viewportOk) return false
+  // state 缺失也要走收敛检查：[文件 | chat] 且无边路/轨迹还原时，还原链不会建出内存
+  // 状态，提前 return 会跳过收敛、留下脏记录每次刷新重试（review-r1 B1 伴生路径）。
+  let state = sessionTabsMap.value.get(sidStr)
+  if (!state) {
+    state = createSessionCenterTabsState()
+    sessionTabsMap.value.set(sidStr, state)
+  }
+
+  const ids = new Set(state.tabs.map(t => t.id))
+  // 归属以持久化记录为准；本次重建出来但不在记录中的可还原 Tab（如轨迹单例）保留在 main
+  // 中间态——否则 repairStateInvariants 会把它们补到最后一个 Pane，违背刷新前归属。
+  // 文件类 Tab（isRestorablePaneTabId=false）剔除——刷新即丢口径。
+  // 注意 chat 可能归属 secondary，main 对应的不一定是 chatPane，按 id === 'main' 定位。
+  const currentMainIds = state.panes[0]?.tabIds.filter(id => ids.has(id) && isRestorablePaneTabId(id)) ?? []
+  const persistedChatIds = persisted.panes.find(p => p.id === persisted.chatPaneId)?.tabIds.filter(id => ids.has(id)) ?? []
+  const persistedOtherIds = persisted.panes.find(p => p.id !== persisted.chatPaneId)?.tabIds.filter(id => ids.has(id)) ?? []
+  const persistedKnown = new Set([...persistedChatIds, ...persistedOtherIds])
+  const extraMainIds = currentMainIds.filter(id => !persistedKnown.has(id))
+  const chatPane: CenterPaneState = {
+    id: persisted.chatPaneId,
+    tabIds: persisted.chatPaneId === 'main' ? [...persistedChatIds, ...extraMainIds] : persistedChatIds,
+    activeTabId: 'chat',
+  }
+  const otherPane: CenterPaneState = {
+    id: persisted.panes.find(p => p.id !== persisted.chatPaneId)!.id,
+    tabIds: persisted.chatPaneId === 'secondary' ? [...persistedOtherIds, ...extraMainIds] : persistedOtherIds,
+    activeTabId: 'chat',
+  }
+  // 各 Pane 的激活态按持久化记录还原（该 Tab 已重建才落；未重建回退 chat）
+  for (const target of [chatPane, otherPane]) {
+    const p = persisted.panes.find(pp => pp.id === target.id)
+    if (p && p.activeTabId !== 'chat' && ids.has(p.activeTabId)) {
+      target.activeTabId = p.activeTabId
+    }
+  }
+  // 不拥有 chat 的 Pane 回退 'chat' 是非法态（chat 归属唯一）：回退到本 Pane 第一个 Tab
+  if (chatPane.id !== otherPane.id && otherPane.activeTabId === 'chat') {
+    otherPane.activeTabId = otherPane.tabIds[0]
+  }
+
+  // 收敛检查：任一 Pane 过滤后无 Tab 且不拥有 chat → 合并回单屏并删持久化记录。
+  // 注意：chat 可能归属 secondary 且 tabIds 为空（[side | chat] 分屏），那是合法双屏；
+  // 但 [文件 | chat] 类分屏刷新后文件 Tab 剔空，main 无 Tab 且不拥有 chat，必须收敛——
+  // 否则留下永久空屏且每次刷新重新落盘，不自愈（review-r1 B1）。
+  const emptyWithoutChat = (p: CenterPaneState) => p.tabIds.length === 0 && persisted.chatPaneId !== p.id
+  if (emptyWithoutChat(chatPane) || emptyWithoutChat(otherPane)) {
+    clearPersistedCenterPanes(sidStr)
+    return false
+  }
+
+  // panes 数组顺序 === 视觉顺序：main 在前
+  state.panes = chatPane.id === 'main' ? [chatPane, otherPane] : [otherPane, chatPane]
+  state.chatPaneId = chatPane.id
+  state.activePaneId = persisted.activePaneId
+  repairStateInvariants(state, state.tabs)
+  // 不递增 viewVersion：还原发生在刷新 / 冷启动后的全新挂载，KeepAlive 缓存为空，
+  // 归属正确（key 含 paneId）即不出现假页签；viewVersion 是跨 Pane remount 的机制。
+  persistSessionCenterPanes(sidStr, state)
+  // 焦点同步（review-r1 I2）：apply 落焦点后按还原出的焦点 Pane 激活 Tab 补一次激活态
+  // 记录，让 mao:center-active-tab:{sid} 与 panes 记录一致——否则还原链提前结束时
+  // （如并发 loadSession，见窗口按会话置位的注释）两条记录源会分叉，下次刷新读错。
+  const focusedPane = state.panes.find(p => p.id === state.activePaneId) || state.panes[0]
+  const focusedId = focusedPane?.activeTabId || 'chat'
+  const focusedTab = focusedId === 'chat' ? CHAT_TAB : state.tabs.find(t => t.id === focusedId)
+  recordActiveTabFor(sidStr, focusedTab ?? CHAT_TAB)
+  sessionTabsMap.value = new Map(sessionTabsMap.value)
+  return true
 }
 
 // 仅注册一次：激活边路任务 Tab 时清除该边路任务的未读标记（按 sideSessionId 独立已读）。
@@ -1231,7 +1372,8 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
       }
       const newTab: Tab = { id, type: 'side_task', title: normalizeSideTaskTitle(st.title), sideSessionId: st.id }
       state.tabs.push(newTab)
-      // 还原 Tab 落到 main Pane（刷新后默认单 Pane 恢复逻辑，分屏不持久化）
+      // 还原 Tab 先落到 main Pane（单 Pane 中间态）；applyPersistedPanes 随后按
+      // 持久化记录（center-pane-persistence §3）统一套用 Pane 归属与焦点
       const mainPane = state.panes[0]
       mainPane.tabIds.push(id)
       changed = true
@@ -1272,7 +1414,8 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
         title: sa.title || '子代理',
         sideSessionId: sa.id,
       })
-      // 还原 Tab 落到 main Pane（刷新后默认单 Pane 恢复逻辑，分屏不持久化）
+      // 还原 Tab 先落到 main Pane（单 Pane 中间态）；applyPersistedPanes 随后按
+      // 持久化记录（center-pane-persistence §3）统一套用 Pane 归属与焦点
       state.panes[0].tabIds.push(id)
       changed = true
     }
@@ -1489,6 +1632,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
     closeRightTabs,
     activateTab,
     restoreActiveTab,
+    applyPersistedPanes,
     removeSessionTabs,
   }
 }
