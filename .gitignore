@@ -42,6 +42,8 @@ android/android/gradle/wrapper/gradle-wrapper.jar
 
 # Runtime PID files
 *.pid
+# 蓝绿部署在 backend-ts/ 下记录的 transient unit 名（mao-server-ts-<port>.unit），运行时产物
+backend-ts/*.unit
 
 .bash_profile
 .mao
