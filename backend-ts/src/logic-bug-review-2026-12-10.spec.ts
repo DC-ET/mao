@@ -67,7 +67,7 @@ describe('2026-12-10 全仓逻辑 BUG 审查锚点（后端）', () => {
       );
       await service.stageFile(token, 'mao_0.0.543_amd64.deb', Readable.from([Buffer.from('deb-bytes', 'utf8')]));
 
-      expect(() => service.commit(token)).toThrow(/大小不一致/);
+      await expect(service.commit(token)).rejects.toThrow(/大小不一致/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

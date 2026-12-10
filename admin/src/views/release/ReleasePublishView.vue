@@ -454,15 +454,18 @@ onMounted(refresh)
         <el-table-column label="更新时间" width="170">
           <template #default="{ row }">{{ formatTime(row.mtime) }}</template>
         </el-table-column>
-        <el-table-column label="" width="90" fixed="right">
+        <el-table-column label="操作" width="112" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" tag="a" :href="row.url" target="_blank" @click.stop>下载</el-button>
-            <el-button
-              v-if="canWrite"
-              link
-              type="danger"
-              @click.stop="selected = [row.name]; removeSelected()"
-            >删除</el-button>
+            <div class="fm-row-actions">
+              <el-button link type="primary" size="small" tag="a" :href="row.url" target="_blank" @click.stop>下载</el-button>
+              <el-button
+                v-if="canWrite"
+                link
+                type="danger"
+                size="small"
+                @click.stop="selected = [row.name]; removeSelected()"
+              >删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -515,7 +518,8 @@ onMounted(refresh)
 .release-publish {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 140px);
+  height: calc(100vh - 140px);
+  min-height: 420px;
   background: var(--mao-surface, #fff);
   border: 1px solid var(--mao-border, #e4e7ed);
   border-radius: 10px;
@@ -572,7 +576,7 @@ onMounted(refresh)
 
 .fm-body {
   flex: 1;
-  min-height: 320px;
+  min-height: 0;
   overflow-y: auto;
   position: relative;
   transition: box-shadow 0.15s;
@@ -657,6 +661,25 @@ onMounted(refresh)
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 列表行内操作：下载 / 删除同一行，字重与字号比默认按钮轻一档 */
+.fm-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fm-row-actions :deep(.el-button) {
+  margin-left: 0;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.fm-row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .fm-empty {

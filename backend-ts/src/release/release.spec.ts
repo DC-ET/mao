@@ -61,7 +61,7 @@ describe('release.service', () => {
     await stage(service, token, 'latest-mac.yml',
       `version: 0.0.543\nfiles:\n  - url: Mao-0.0.543-intel-mac.zip\n    sha512: ${sha512Base64(zip)}\n    size: ${zip.length}\n    arch: x64\n`);
 
-    const result = service.commit(token);
+    const result = await service.commit(token);
     expect(result.files).toEqual(['Mao-0.0.543-intel-mac.zip', 'latest-mac.yml']);
     expect(existsSync(join(releases, 'Mao-0.0.543-intel-mac.zip'))).toBe(true);
     expect(existsSync(join(releases, 'latest-mac.yml'))).toBe(true);
@@ -75,7 +75,7 @@ describe('release.service', () => {
     await stage(service, token, 'a.zip', zip);
     await stage(service, token, 'latest.yml',
       `version: 0.0.543\nfiles:\n  - url: a.zip\n    sha512: ${sha512Base64('不同内容')}\n    size: ${zip.length}\n`);
-    expect(() => service.commit(token)).toThrow(/sha512/);
+    await expect(service.commit(token)).rejects.toThrow(/sha512/);
     expect(existsSync(join(releases, 'a.zip'))).toBe(false);
     expect(existsSync(join(releases, 'latest.yml'))).toBe(false);
     expect(service.listStaged(token)).toHaveLength(2);
@@ -86,7 +86,7 @@ describe('release.service', () => {
     const token = service.createStage();
     await stage(service, token, 'android-latest.json',
       JSON.stringify({ versionCode: 44, downloadUrl: 'https://mao.example.com/uploads/releases/mao-android-0.0.543-44.apk' }));
-    expect(() => service.commit(token)).toThrow(/未上传/);
+    await expect(service.commit(token)).rejects.toThrow(/未上传/);
     expect(existsSync(join(releases, 'android-latest.json'))).toBe(false);
   });
 
@@ -97,8 +97,31 @@ describe('release.service', () => {
     await stage(service, token, 'mao-android-0.0.543-44.apk', apk);
     await stage(service, token, 'android-latest.json',
       JSON.stringify({ versionCode: 44, downloadUrl: `https://mao.example.com/uploads/releases/mao-android-0.0.543-44.apk?v=1` }));
-    expect(service.commit(token).files).toEqual(['mao-android-0.0.543-44.apk', 'android-latest.json']);
+    expect((await service.commit(token)).files).toEqual(['mao-android-0.0.543-44.apk', 'android-latest.json']);
     expect(existsSync(join(releases, 'mao-android-0.0.543-44.apk'))).toBe(true);
+  });
+
+  it('commit：清单引用的安装包已在线且 sha512 / size 一致时，只上传清单也能发布', async () => {
+    const { service, releases } = makeService();
+    const zip = Buffer.from('already published bytes');
+    writeFileSync(join(releases, 'Mao-0.0.545-intel-mac.zip'), zip);
+    const token = service.createStage();
+    await stage(service, token, 'latest-mac.yml',
+      `version: 0.0.545\nfiles:\n  - url: Mao-0.0.545-intel-mac.zip\n    sha512: ${sha512Base64(zip)}\n    size: ${zip.length}\n`);
+
+    expect((await service.commit(token)).files).toEqual(['latest-mac.yml']);
+    expect(existsSync(join(releases, 'Mao-0.0.545-intel-mac.zip'))).toBe(true);
+  });
+
+  it('commit：已在线同名文件内容与清单不一致时仍拒绝', async () => {
+    const { service, releases } = makeService();
+    writeFileSync(join(releases, 'Mao-0.0.545-intel-mac.zip'), 'stale bytes');
+    const token = service.createStage();
+    await stage(service, token, 'latest-mac.yml',
+      `version: 0.0.545\nfiles:\n  - url: Mao-0.0.545-intel-mac.zip\n    sha512: ${sha512Base64('fresh bytes')}\n    size: ${Buffer.byteLength('fresh bytes')}\n`);
+
+    await expect(service.commit(token)).rejects.toThrow(/不一致/);
+    expect(existsSync(join(releases, 'latest-mac.yml'))).toBe(false);
   });
 
   it('commit：清单内路径穿越引用被拒绝', async () => {
@@ -106,7 +129,7 @@ describe('release.service', () => {
     const token = service.createStage();
     await stage(service, token, 'latest.yml',
       'version: 0.0.543\nfiles:\n  - url: ../../etc/passwd\n    sha512: xxx\n');
-    expect(() => service.commit(token)).toThrow(/非法文件名/);
+    await expect(service.commit(token)).rejects.toThrow(/非法文件名/);
   });
 
   it('list 返回大小、时间戳与公开 URL；remove 拒绝删除仍被清单引用的文件', async () => {

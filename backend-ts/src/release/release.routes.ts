@@ -60,7 +60,7 @@ export function registerReleaseRoutes(app: FastifyInstance, deps: ReleaseRouteDe
     if (typeof body.token !== 'string' || body.token.length === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '缺少暂存令牌 token');
     }
-    sendOk(reply, deps.release.commit(body.token));
+    sendOk(reply, await deps.release.commit(body.token));
   });
 
   app.delete('/v1/admin/releases/stage/:token', async (req, reply) => {

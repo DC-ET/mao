@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync,
-  statSync, unlinkSync, writeFileSync,
+  copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync,
+  rmSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -18,7 +18,7 @@ import { ErrorCode } from '../common/error-code.js';
  *   commit 用 rename 落位（同文件系统原子），顺序为「安装包先、更新清单最后」，
  *   复刻 scripts/publish-mac-release.sh 的 manifest-last 语义。
  * - commit 解析 latest-mac.yml / latest.yml / latest-linux.yml / android-latest.json，核对被引用文件
- *   确实在本次上传里，并按 sha512 / size 逐项比对，防止传错包或传坏文件。
+ *   在本批次暂存里，或已在发布目录且 sha512 / size 与清单一致，防止传错包或传坏文件。
  */
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
@@ -94,6 +94,13 @@ function nameFromDownloadUrl(raw: string): string {
     // 相对 URL：原样取最后一段
   }
   return decodeURIComponent(pathname.split(/[?#]/)[0]!.split('/').pop() ?? '');
+}
+
+/** 流式计算已落位文件的 sha512，避免把 160MB+ 安装包整个读进内存。 */
+async function sha512OfFile(path: string): Promise<string> {
+  const hash = createHash('sha512');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest('base64');
 }
 
 /** 解析一份更新清单，返回被引用文件与格式问题（不核对实际字节）。 */
@@ -228,12 +235,13 @@ export class ReleaseService {
 
   // ---- 提交 ----
 
-  commit(token: string): CommitResult {
+  async commit(token: string): Promise<CommitResult> {
     const dir = this.stageDir(token);
     const staged = this.listStaged(token);
     if (staged.length === 0) fail('暂存会话为空，没有需要发布的文件');
 
     const stagedMap = new Map(staged.map((file) => [file.name, file]));
+    const publishedStates = new Map<string, 'ok' | 'missing' | 'mismatch'>();
     const invalid: string[] = [];
     const missing: string[] = [];
     const mismatch: string[] = [];
@@ -251,7 +259,10 @@ export class ReleaseService {
         }
         const target = stagedMap.get(ref.url);
         if (!target) {
-          if (!missing.includes(ref.url)) missing.push(ref.url);
+          // 不在本批次里：若线上已有同名同内容文件则视为已就位，只有缺失或内容不一致才拦下。
+          const state = await this.publishedState(ref, publishedStates);
+          if (state === 'missing' && !missing.includes(ref.url)) missing.push(ref.url);
+          if (state === 'mismatch' && !mismatch.includes(ref.url)) mismatch.push(ref.url);
           continue;
         }
         if (ref.sha512 != null && ref.sha512 !== target.sha512) {
@@ -264,7 +275,7 @@ export class ReleaseService {
 
     const problems: string[] = [];
     if (invalid.length) problems.push(`清单格式错误: ${invalid.join('、')}`);
-    if (missing.length) problems.push(`清单引用但本次未上传: ${missing.join('、')}`);
+    if (missing.length) problems.push(`清单引用但未上传且线上不存在: ${missing.join('、')}`);
     if (mismatch.length) problems.push(`sha512 / 大小不一致: ${mismatch.join('、')}`);
     if (problems.length) fail(problems.join('；'));
 
@@ -283,6 +294,32 @@ export class ReleaseService {
     }
     rmSync(dir, { recursive: true, force: true });
     return { files: ordered };
+  }
+
+  /**
+   * 清单引用但不在本批次的上传文件：发布目录已有同名文件且 size / sha512 与清单一致，
+   * 视为已就位。这样安装包先分批上传、最后单独修正更新清单时不必整批重传。
+   */
+  private async publishedState(
+    ref: ManifestRef,
+    cache: Map<string, 'ok' | 'missing' | 'mismatch'>,
+  ): Promise<'ok' | 'missing' | 'mismatch'> {
+    const cached = cache.get(ref.url);
+    if (cached) return cached;
+    const path = join(this.releasesDir, ref.url);
+    let state: 'ok' | 'missing' | 'mismatch' = 'ok';
+    if (!existsSync(path)) {
+      state = 'missing';
+    } else {
+      const size = statSync(path).size;
+      if (ref.size != null && ref.size !== size) {
+        state = 'mismatch';
+      } else if (ref.sha512 != null && (await sha512OfFile(path)) !== ref.sha512) {
+        state = 'mismatch';
+      }
+    }
+    cache.set(ref.url, state);
+    return state;
   }
 
   // ---- 目录浏览 / 删除 ----
