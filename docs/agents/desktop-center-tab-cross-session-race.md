@@ -19,7 +19,7 @@
 - `Tab` 增加 `browserLiveSessionId`；`openBrowserLiveTab(liveSessionId?)` 支持显式会话；新增**模块级** `openBrowserLiveTabFor(sid, liveSessionId)`，直接从模块级 Map 取状态，不依赖组件实例与 `currentSessionId`。
 - `TaskView` 用 `provide('openBrowserLive', (liveSessionId) => openBrowserLiveTab(liveSessionId))` 把入口交给 `ChatPanel` / `SideChatPanel`，点击即在本会话建 Tab，画中画 hub 那条链路不再参与常规点击。
 - `App.vue` 的画中画放大改为**先** `openBrowserLiveTabFor(target, target)` **再** `router.push`；`TaskView` 不再监听 `browser-live-expand`（该事件的生命周期 bug 是审计问题 29 的另一半）。
-- chip 改会话级：`本会话 isLive || 本会话回放可用`；其他会话在直播时另出文案明确的「其他会话浏览器运行中」，点击先用 `openBrowserLiveTabFor` 建 Tab 再跳路由。
+- chip 改会话级：`本会话 isLive || 本会话回放可用`；其他会话在直播时本会话不再出任何提示（2026-12-10 反馈移除「其他会话浏览器运行中」入口，入口只属于当事会话）。
 - `CenterTabContainer` 把 `activeTab.browserLiveSessionId` 传给 `BrowserLiveView`，Tab 内画面不再靠「谁最近产帧」。
 
 ## 可复用的判断

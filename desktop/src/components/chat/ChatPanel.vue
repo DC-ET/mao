@@ -203,17 +203,6 @@
           <!-- 圆点只在真直播中闪烁；仅回放可用（直播已结束）时置灰静止，不再误导「还在直播」 -->
           <span class="live-dot" :class="{ idle: !sessionLive }" aria-hidden="true"></span>浏览器
         </button>
-        <!-- 其他会话正在直播：可达性兜底。文案明确「其他会话」，点击会跳到那个会话再开 Tab，
-             不冒充本会话入口（避免「我没让它动会话」的困惑）。 -->
-        <button
-          v-else-if="otherLiveSessionId != null"
-          type="button"
-          class="browser-live-chip other-session"
-          title="其他会话正在使用浏览器，点击前往查看"
-          @click="openOtherSessionBrowserLive"
-        >
-          <span class="live-dot" aria-hidden="true"></span>其他会话浏览器运行中
-        </button>
         <button type="button" class="side-task-btn" @click="openSideTask?.()">
           + 边路任务
         </button>
@@ -286,7 +275,7 @@
 
 <script setup lang="ts">
 import { ref, computed, inject, provide, watch, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, type Ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { ChatDotRound, Loading, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
 import { shouldShowRunIndicator } from './runIndicator'
@@ -297,7 +286,6 @@ import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessage
 import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { openBrowserLiveTabFor } from '../../composables/useCenterTabs'
 import { cloudProjectKeyFromOptionValue, isChannelWorkspacePath } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
 import { api } from '../../api'
@@ -360,7 +348,6 @@ const sessionStore = useSessionStore()
 const browserLiveStore = useBrowserLiveStore()
 const draftStore = useDraftStore()
 const router = useRouter()
-const route = useRoute()
 const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 
 const chatInputRef = ref<InstanceType<typeof ChatInput>>()
@@ -409,22 +396,11 @@ const sessionLive = computed(() => browserLiveStore.sessions[String(sessionId.va
 /** 浏览器 chip 显示条件：本会话直播中，或本会话已有历史回放（V202，30s 惰性探测）。
  *  会话级语义（2026-12-07）：此前是全局 hasAnyLive——任一会话直播就让所有会话都亮起同一个
  *  入口，点开还跟着「最近活跃直播」跑到别的会话去，用户会以为自己的会话被莫名切走。
+ *  其他会话在直播时，本会话不再显示任何提示（2026-12-10 反馈）。
  *  必须排在 useChat() 解构之后：sessionId 由解构产出，之前的 watch({ immediate: true }) 会 TDZ 崩掉整页。 */
 const showBrowserLiveChip = computed(() => {
   const replayAvailable = browserLiveStore.replayAvailability[String(sessionId.value ?? '')]?.available === true
   return sessionLive.value || replayAvailable
-})
-
-/** 其他会话正在直播的会话 id：本会话没直播时给一个文案明确的跳转入口（可达性兜底）。
- *  优先当前画面会话（store.activeSessionId），否则取任一直播中的会话。 */
-const otherLiveSessionId = computed<number | null>(() => {
-  const self = String(sessionId.value ?? '')
-  const active = browserLiveStore.activeSessionId
-  if (active != null && String(active) !== self && browserLiveStore.sessions[String(active)]?.isLive === true) return active
-  for (const [key, s] of Object.entries(browserLiveStore.sessions)) {
-    if (key !== self && s.isLive) return Number(key)
-  }
-  return null
 })
 
 // 会话切换或直播状态翻转（直播结束 → 回放列表出现该场）都要重探可用性；
@@ -446,15 +422,6 @@ function openBrowserLive() {
   if (!Number.isFinite(sid) || sid <= 0) return
   if (!sessionLive.value) browserLiveStore.requestReplayBrowse(sid)
   openBrowserLiveTab?.(sid)
-}
-
-/** 其他会话在直播：先把 Tab 建到那个会话的状态里，再跳路由。
- *  顺序反过来会踩同一个竞态（路由先变、会话激活态后变，Tab 落错会话）。 */
-async function openOtherSessionBrowserLive() {
-  const target = otherLiveSessionId.value
-  if (target == null) return
-  openBrowserLiveTabFor(String(target), target)
-  if (route.path !== `/tasks/${target}`) await router.push(`/tasks/${target}`)
 }
 
 /** 分享会话弹窗（与任务列表右键「分享…」共用 ShareDialog）：只分享当前会话 */

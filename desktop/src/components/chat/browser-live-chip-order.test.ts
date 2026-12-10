@@ -67,7 +67,7 @@ describe('浏览器直播 chip：依赖声明顺序（TDZ 回归）', () => {
   it('ChatPanel：chip 改会话级（本会话 isLive || 回放可用），不再用全局 hasAnyLive', () => {
     const chipBlock = chatPanel.slice(
       at(chatPanel, 'const sessionLive = computed('),
-      at(chatPanel, 'const otherLiveSessionId = computed'),
+      at(chatPanel, 'function openBrowserLive()'),
     )
     expect(chipBlock).toContain('sessions[String(sessionId.value')
     expect(chipBlock).toContain('replayAvailability')
@@ -78,14 +78,17 @@ describe('浏览器直播 chip：依赖声明顺序（TDZ 回归）', () => {
   it('ChatPanel：点 chip 走注入的显式会话入口，不再经 hub expand + CustomEvent', () => {
     const openBlock = chatPanel.slice(
       at(chatPanel, 'function openBrowserLive()'),
-      at(chatPanel, 'async function openOtherSessionBrowserLive()'),
+      at(chatPanel, '/** 分享会话弹窗'),
     )
     // Tab 归属本会话：显式传会话 id，不依赖「最近活跃直播」
     expect(openBlock).toContain('openBrowserLiveTab?.(sid)')
     expect(openBlock).not.toContain('browserLive?.expand')
     expect(openBlock).not.toContain('browser-live-expand')
-    // 跨会话入口必须先建 Tab 再跳路由（顺序反了会重演「Tab 落错会话」竞态）
-    const otherBlock = chatPanel.slice(at(chatPanel, 'async function openOtherSessionBrowserLive()'))
-    expect(otherBlock.indexOf('openBrowserLiveTabFor(')).toBeLessThan(otherBlock.indexOf('router.push('))
+  })
+
+  // 2026-12-10 反馈：别的会话在直播时，本会话不该出现「其他会话浏览器运行中」的提示。
+  it('ChatPanel：其他会话直播时不出提示，入口只属于当事会话', () => {
+    expect(chatPanel).not.toContain('其他会话浏览器运行中')
+    expect(chatPanel).not.toContain('otherLiveSessionId')
   })
 })
