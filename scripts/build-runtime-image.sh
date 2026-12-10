@@ -8,9 +8,9 @@
 # 默认走国内镜像源（apt 阿里云 / npm npmmirror / pip 腾讯云），海外构建机可覆盖：
 #   APT_MIRROR=deb.debian.org NPM_REGISTRY=https://registry.npmjs.org \
 #   PIP_INDEX_URL=https://pypi.org/simple PIP_TRUSTED_HOST=pypi.org bash scripts/build-runtime-image.sh
-# 镜像内置能力（Chrome / lark-cli / Python 库 / 数据档 / JDK / 简体中文字形）均可用
+# 镜像内置能力（Chrome / lark-cli / Python 库 / 数据档 / 简体中文字形）均可用
 # INSTALL_CHROME=0 / INSTALL_LARK_CLI=0 / INSTALL_PYTHON_LIBS=0 / INSTALL_PYTHON_DATA=0 /
-# INSTALL_JDK=0 / INSTALL_CJK_SC_FONT=0 关闭，版本可用 CHROME_DEB_URL / LARK_CLI_VERSION /
+# INSTALL_CJK_SC_FONT=0 关闭，版本可用 CHROME_DEB_URL / LARK_CLI_VERSION /
 # PLAYWRIGHT_CLI_VERSION 覆盖。只有 TAG=latest（或显式 PROMOTE_LATEST=1）时才会同步 latest tag。
 set -euo pipefail
 
@@ -44,13 +44,12 @@ LARK_CLI_VERSION="${LARK_CLI_VERSION:-1.0.98}"
 LARK_CLI_BASE_URL="${LARK_CLI_BASE_URL:-https://registry.npmmirror.com/-/binary/lark-cli}"
 INSTALL_PYTHON_LIBS="${INSTALL_PYTHON_LIBS:-1}"
 INSTALL_PYTHON_DATA="${INSTALL_PYTHON_DATA:-1}"
-INSTALL_JDK="${INSTALL_JDK:-1}"
 INSTALL_CJK_SC_FONT="${INSTALL_CJK_SC_FONT:-1}"
 
 echo "构建 ${IMAGE}:${TAG}"
 echo "  native: sharp=${SHARP_VERSION} node-pty=${NODE_PTY_VERSION} mcp-sdk=${MCP_SDK_VERSION} minimatch=${MINIMATCH_VERSION} yaml=${YAML_VERSION}"
 echo "  mirror: apt=${APT_MIRROR} npm=${NPM_REGISTRY} pip=${PIP_INDEX_URL}"
-echo "  extras: chrome=${INSTALL_CHROME} lark-cli=${INSTALL_LARK_CLI}(v${LARK_CLI_VERSION}) python-libs=${INSTALL_PYTHON_LIBS} python-data=${INSTALL_PYTHON_DATA} jdk=${INSTALL_JDK} cjk-sc=${INSTALL_CJK_SC_FONT}"
+echo "  extras: chrome=${INSTALL_CHROME} lark-cli=${INSTALL_LARK_CLI}(v${LARK_CLI_VERSION}) python-libs=${INSTALL_PYTHON_LIBS} python-data=${INSTALL_PYTHON_DATA} cjk-sc=${INSTALL_CJK_SC_FONT}"
 
 docker build \
   --build-arg SHARP_VERSION="${SHARP_VERSION}" \
@@ -70,7 +69,6 @@ docker build \
   --build-arg LARK_CLI_BASE_URL="${LARK_CLI_BASE_URL}" \
   --build-arg INSTALL_PYTHON_LIBS="${INSTALL_PYTHON_LIBS}" \
   --build-arg INSTALL_PYTHON_DATA="${INSTALL_PYTHON_DATA}" \
-  --build-arg INSTALL_JDK="${INSTALL_JDK}" \
   --build-arg INSTALL_CJK_SC_FONT="${INSTALL_CJK_SC_FONT}" \
   -f "${ROOT_DIR}/Dockerfile.runtime" \
   -t "${IMAGE}:${TAG}" \

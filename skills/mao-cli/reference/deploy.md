@@ -518,7 +518,7 @@ FROM message WHERE deleted = 0;
 ### 前置条件
 
 1. **Docker**：生产机安装 Docker（`docker version` 可用）。容器使用默认 bridge 网络，可出网（npm/pip 安装、curl 外部 API），不对外暴露任何端口，进出只走 Unix socket。容器内 pip 默认走镜像内置的腾讯云 PyPI 镜像（`Dockerfile.runtime` 写入 `/etc/pip.conf`：aliyun 对本环境 HTTP/1.1 限速约 200KB/s，2026-11-16 起改用腾讯源），依赖环境注入 `PIP_INDEX_URL` 可覆盖。
-2. **运行时镜像**：构建 `mao-runtime` 镜像。基础为 Node + bash + git + coreutils + 与镜像 Node ABI 匹配的 `sharp`/`node-pty`；另内置常用能力（均可用 `INSTALL_*` 构建参数关闭）：系统 Chrome 与全局 `@playwright/cli`（browser-use）、`lark-cli` 官方二进制（飞书技能）、CJK/emoji 字体 + 简体字形修正（独立 `Noto Sans CJK SC`，fontconfig 对 `zh` 优先 SC，matplotlib 默认中文字体）、Python 基础库/数据档（pyflakes、openpyxl、xlsxwriter、Pillow、requests、python-docx、pypdf、PyMySQL、pandas、matplotlib）、OpenJDK 17 + Maven。缺字体时浏览器直播/截图中文显示为豆腐块或日式字形：
+2. **运行时镜像**：构建 `mao-runtime` 镜像。基础为 Node + bash + git + coreutils + 与镜像 Node ABI 匹配的 `sharp`/`node-pty`；另内置常用能力（均可用 `INSTALL_*` 构建参数关闭）：系统 Chrome 与全局 `@playwright/cli`（browser-use）、`lark-cli` 官方二进制（飞书技能）、CJK/emoji 字体 + 简体字形修正（独立 `Noto Sans CJK SC`，fontconfig 对 `zh` 优先 SC，matplotlib 默认中文字体）、Python 基础库/数据档（pyflakes、openpyxl、xlsxwriter、Pillow、requests、python-docx、pypdf、PyMySQL、pandas、matplotlib）。缺字体时浏览器直播/截图中文显示为豆腐块或日式字形：
 
    ```bash
    bash scripts/build-runtime-image.sh        # 产出 mao-runtime:latest

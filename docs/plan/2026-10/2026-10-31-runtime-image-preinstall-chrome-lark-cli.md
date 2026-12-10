@@ -1,6 +1,6 @@
 # 运行时镜像预装 Chrome 与 lark-cli 二进制：可行性评估
 
-> 状态：已实施（2026-12-10）。Chrome / 中文字体 / playwright-cli 原已入镜像；2026-12-10 起 lark-cli、Python 基础库与数据档、JDK + Maven、简体字形修正也全部反哺仓库 `Dockerfile.runtime`，构建默认国内源（apt 阿里云 / npm npmmirror / pip 腾讯云），部署侧 overlay（`/data/runtime-image-ext`）退役，直接 `bash scripts/build-runtime-image.sh` 即可。原 2026-10-31 overlay 落地说明见 §4.5（历史记录）。
+> 状态：已实施（2026-12-10）。Chrome / 中文字体 / playwright-cli 原已入镜像；2026-12-10 起 lark-cli、Python 基础库与数据档、简体字形修正也全部反哺仓库 `Dockerfile.runtime`，构建默认国内源（apt 阿里云 / npm npmmirror / pip 腾讯云），部署侧 overlay（`/data/runtime-image-ext`）退役，直接 `bash scripts/build-runtime-image.sh` 即可。**JDK + Maven 未纳入本次反哺**（仍按需在容器内或另行镜像层安装）。原 2026-10-31 overlay 落地说明见 §4.5（历史记录）。
 > 日期：2026-10-31
 > 关联：[2026-10-30-runtime-image-dependency-alignment-technical-design.md](2026-10-30-runtime-image-dependency-alignment-technical-design.md)（镜像依赖对齐 D1–D7；本方案是其「镜像内容扩充」的具体落点）、[2026-10-14-user-runtime-container-isolation-design.md](2026-10-14-user-runtime-container-isolation-design.md)
 > 一句话：Chrome（无头浏览器）与 lark-cli 官方二进制都不该由每个会话现下，应固化进 `mao-runtime` 镜像；实测可行，增量约 650 MB，技能侧零改动。落地形态选 overlay：上游镜像定义升级可自动继承，无需合并 diff。

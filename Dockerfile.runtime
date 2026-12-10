@@ -14,7 +14,6 @@
 #   - lark-cli 官方二进制（飞书技能，容器重建不再丢失）
 #   - 中文字体 + matplotlib 简体字形修正（避免渲染成日式字形/方块）
 #   - Python 基础库 / 数据档（pandas、matplotlib 等）
-#   - Java 17 + Maven（容器内 Java 构建）
 # 均可用 INSTALL_* 构建参数按需关闭。
 #
 # 构建：bash scripts/build-runtime-image.sh（自动从 backend-ts/package.json 读取版本）
@@ -41,7 +40,6 @@ ARG LARK_CLI_VERSION=1.0.98
 ARG LARK_CLI_BASE_URL=https://registry.npmmirror.com/-/binary/lark-cli
 ARG INSTALL_PYTHON_LIBS=1
 ARG INSTALL_PYTHON_DATA=1
-ARG INSTALL_JDK=1
 ARG INSTALL_CJK_SC_FONT=1
 
 # Python 预装清单（依据 2026-11-11~17 容器内实测使用数据选定；版本锁定，升级需重建）
@@ -131,15 +129,6 @@ RUN if [ "${INSTALL_LARK_CLI}" = "1" ]; then \
       && install -m 0755 lark-cli /usr/local/lib/lark-cli/lark-cli \
       && rm -rf /tmp/lark \
       && /usr/local/lib/lark-cli/lark-cli --version; \
-    fi
-
-# ── Java 17 + Maven（容器内 Java 项目构建；.m2 配置与本地仓库在用户目录）─────────
-RUN if [ "${INSTALL_JDK}" = "1" ]; then \
-      apt-get update \
-      && apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven \
-      && rm -rf /var/lib/apt/lists/* \
-      && java -version \
-      && mvn -version; \
     fi
 
 # ── Python 基础库 / 数据档（系统级安装：所有容器直接可用，无需 PYTHONPATH）────────
