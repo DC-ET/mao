@@ -273,4 +273,24 @@ describe('Pane 状态机（分屏方案 §12.1）', () => {
     expect(tabs.panes.value).toHaveLength(1)
     expect(tabs.panes.value[0].id).toBe('main')
   })
+
+  it('paneView：chat 页签只出现在 chatPaneId 所属 Pane（用户实测：右侧假 chat 页签点击无效）', () => {
+    const tabs = setup()
+    tabs.openFileTab('/ws/a.ts', 'a.ts')
+    tabs.openFileTab('/ws/b.ts', 'b.ts')
+    // b 拆到右侧：main 保留 chat + a，secondary 只有 b
+    expect(tabs.splitPane('file:/ws/b.ts', 'right')).toBe(true)
+    const mainView = tabs.paneView('main')
+    const secondaryView = tabs.paneView('secondary')
+    // main（chat 归属 Pane）：chat 在首位
+    expect(mainView[0]).toMatchObject({ id: 'chat', type: 'chat' })
+    // secondary：不得渲染假 chat 页签（此前恒补导致右侧也出现「主会话」）
+    expect(secondaryView.some(t => t.type === 'chat')).toBe(false)
+    expect(secondaryView.map(t => t.id)).toEqual(['file:/ws/b.ts'])
+    // chat 移到 secondary：两屏都仍有 Tab，双 Pane 保持——main 视图不再含 chat（修复前恒补假 chat）
+    expect(tabs.moveTabToPane({ tabId: 'chat', fromPaneId: 'main', toPaneId: 'secondary' })).toBe(true)
+    expect(tabs.panes.value).toHaveLength(2)
+    expect(tabs.paneView('main').some(t => t.type === 'chat')).toBe(false)
+    expect(tabs.paneView('secondary')[0]).toMatchObject({ id: 'chat' })
+  })
 })

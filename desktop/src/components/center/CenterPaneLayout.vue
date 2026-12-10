@@ -221,6 +221,10 @@ let rafId: number | null = null
 let pendingRatio: number | null = null
 
 function onDividerPointerdown(e: PointerEvent) {
+  // 分隔条上的操作按钮（方向切换 / 关闭分屏）：pointerdown 不接管——
+  // setPointerCapture 会吞掉按钮后续的 click 合成事件（用户实测两个按钮点了没反应）。
+  // 让事件按按钮自身的 @click 走完，直接 return。
+  if ((e.target as Element | null)?.closest?.('.split-action-btn')) return
   e.preventDefault()
   const el = e.currentTarget as HTMLElement
   try { el.setPointerCapture(e.pointerId) } catch { /* 指针已释放等场景忽略 */ }

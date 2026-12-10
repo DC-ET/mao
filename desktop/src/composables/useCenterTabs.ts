@@ -544,6 +544,9 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
   /**
    * 指定 Pane 的 TabBar 视图投影（分屏 §5.3：双 Pane 时每个 Pane 独立 Tab 栏）。
    * 形状与 `tabs` 投影一致：chat 在首位，后跟该 Pane 的 tabIds。Pane 不存在时回退焦点 Pane。
+   * BUG-修复：chat 页签只渲染在 chatPaneId 所属 Pane——chat 归属唯一（D4），
+   * 给非归属 Pane 渲染假 chat 页签会得到「点了没反应」的死页签（无实例可激活），
+   * 还会经 activateTab('chat') 把 chat 归属偷偷拉回该 Pane。
    */
   function paneView(target: CenterPaneId): Tab[] {
     const state = getSessionState()
@@ -551,7 +554,7 @@ export function useCenterTabs(activeSessionId: Ref<string | null>, paneId?: Cent
     const paneTabs = pane.tabIds
       .map(id => state.tabs.find(t => t.id === id))
       .filter((t): t is Tab => t != null)
-    return [CHAT_TAB, ...paneTabs]
+    return [CHAT_TAB, ...paneTabs].filter(t => t.type !== 'chat' || state.chatPaneId === pane.id)
   }
 
   /** 指定 Pane 的激活 Tab id（空 Pane 归一化后不会出现，兜底 'chat'）。 */

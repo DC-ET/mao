@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
   TAB_REORDER_MIME,
   beginCenterTabDrag,
@@ -105,5 +106,31 @@ describe('center-split-layout 持久化（§9.1：仅方向与比例）', () => 
 
   it('空存储回退缺省', () => {
     expect(readCenterSplitLayout()).toEqual({ v: 1, orientation: 'horizontal', ratio: 0.5 })
+  })
+})
+
+describe('分隔条操作按钮（用户实测：点击无反应）', () => {
+  it('onDividerPointerdown 对 split-action-btn 早退：不 preventDefault、不 setPointerCapture，按钮 @click 可达', () => {
+    const src = readFileSync(new URL('../components/center/CenterPaneLayout.vue', import.meta.url), 'utf8')
+    const body = src.slice(
+      src.indexOf('function onDividerPointerdown'),
+      src.indexOf('\n}', src.indexOf('function onDividerPointerdown')),
+    )
+    // 按钮命中先 return（不接管指针）
+    const guard = body.indexOf("closest?.('.split-action-btn')")
+    expect(guard, 'pointerdown 缺按钮早退守卫').toBeGreaterThan(-1)
+    const prevent = body.indexOf('e.preventDefault()')
+    expect(prevent, '按钮守卫必须在 preventDefault 之前').toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(prevent)
+    // 守卫命中即 return：closest 早退必须出现在函数体 preventDefault 之前，
+    // 否则 preventDefault + pointer capture 会在按钮上先执行，吞掉后续 click 合成事件
+    expect(guard).toBeLessThan(body.indexOf('setPointerCapture', prevent))
+  })
+
+  it('两个操作按钮各自带 @click 处理器与可访问名称（a11y 约定）', () => {
+    const src = readFileSync(new URL('../components/center/CenterPaneLayout.vue', import.meta.url), 'utf8')
+    expect(src).toContain('@click="toggleOrientation"')
+    expect(src).toContain("@click=\"emit('close-split')\"")
+    expect((src.match(/class="split-action-btn"/g) ?? []).length).toBe(2)
   })
 })
