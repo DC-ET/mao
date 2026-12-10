@@ -43,8 +43,6 @@
         :split-enabled="splitAvailable"
         @focus-pane="setActivePane"
         @ratio-change="setSplitRatio"
-        @orientation-change="setSplitOrientation"
-        @close-split="closeSplit"
         @split="onPaneSplit"
         @move-to-pane="onMoveToPane"
       >
@@ -447,7 +445,7 @@ provide('quoteFileRangeToChat', quoteFileRangeToChat)
 
 // Center tabs
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId ?? '')
-const { tabs, activeTab, activeTabId, allTabs, hasSendingTab, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, closeSplit, setSplitOrientation, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
+const { tabs, activeTab, activeTabId, allTabs, hasSendingTab, panes, activePaneId, chatPaneId, orientation, ratio, setActivePane, splitPane, moveTabToPane, collapseToPane, setSplitRatio, paneView, paneActiveTabId, openFileTab, openDeliveryFileTab, openDiffTab, closeTab, closeAllFileTabs, closeOtherTabs, reorderTab, closeRightTabs, activateTab, openSideTaskTab, setSideTaskFork, openSubagentTab, openTraceTab, openFileManagerTab, openBrowserLiveTab, openWorkspaceFileManagerTab, openGitTab, updateSideTaskTab, restoreSideTaskTabs, restoreSubagentTabs, restoreTraceTab, restoreActiveTab, applyWorkspacePathChange } = useCenterTabs(activeSessionIdRef)
 
 // ===== 分屏布局接线（分屏方案 §5.2 / §6）=====
 
@@ -503,7 +501,7 @@ function onMoveToOtherPane(tabId: string) {
 
 // BUG-N3：写路径不监听 [orientation, ratio] 状态投影——那会把会话切换 / 工厂初始化
 //（horizontal/0.5）也当成用户操作，覆盖已保存偏好。写点已收敛到 useCenterTabs 的
-// 用户操作出口：splitPane（落点方向 + 恢复的偏好比例）、setSplitOrientation、setSplitRatio。
+// 用户操作出口：splitPane（落点方向 + 恢复的偏好比例）、setSplitRatio。
 // 读路径在 useCenterTabs.splitPane：拆分时用上次偏好做比例初值（方向由落点 edge 决定，§6.2）。
 
 // 窄窗降级（§9.2）：进入窄窗（≤768px / 安卓壳）自动收起为单 Pane，不自动恢复——

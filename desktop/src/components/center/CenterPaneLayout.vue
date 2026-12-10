@@ -24,28 +24,7 @@
         :aria-label="orientation === 'horizontal' ? '分屏分隔条，左右拖动调整比例' : '分屏分隔条，上下拖动调整比例'"
         @pointerdown="onDividerPointerdown"
         @keydown="onDividerKeydown"
-      >
-        <div class="split-actions">
-          <button
-            type="button"
-            class="split-action-btn"
-            :title="orientation === 'horizontal' ? '切换为上下布局' : '切换为左右布局'"
-            :aria-label="orientation === 'horizontal' ? '切换为上下布局' : '切换为左右布局'"
-            @click="toggleOrientation"
-          >
-            <el-icon :size="12"><Rank /></el-icon>
-          </button>
-          <button
-            type="button"
-            class="split-action-btn"
-            title="关闭分屏"
-            aria-label="关闭分屏"
-            @click="emit('close-split')"
-          >
-            <el-icon :size="12"><Close /></el-icon>
-          </button>
-        </div>
-      </div>
+      />
       <section
         class="center-pane-section"
         :class="{ 'is-focused': panes[1].id === activePaneId, 'is-cross-hover': crossHover === panes[1].id }"
@@ -77,7 +56,6 @@
 
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { Close, Rank } from '@element-plus/icons-vue'
 import type { CenterPaneId, CenterSplitOrientation } from '../../types/file-browser'
 import {
   TAB_REORDER_MIME,
@@ -119,8 +97,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   'focus-pane': [paneId: CenterPaneId]
   'ratio-change': [ratio: number]
-  'orientation-change': [orientation: CenterSplitOrientation]
-  'close-split': []
   /** 单 Pane 边缘 drop（§6.2）：宿主调 splitPane(tabId, edge) */
   split: [payload: { tabId: string; edge: CenterSplitEdge }]
   /** 双 Pane 内容区跨 Pane drop（§6.3 落点 3）：宿主调 moveTabToPane（无锚点追加） */
@@ -224,10 +200,6 @@ let rafId: number | null = null
 let pendingRatio: number | null = null
 
 function onDividerPointerdown(e: PointerEvent) {
-  // 分隔条上的操作按钮（方向切换 / 关闭分屏）：pointerdown 不接管——
-  // setPointerCapture 会吞掉按钮后续的 click 合成事件（用户实测两个按钮点了没反应）。
-  // 让事件按按钮自身的 @click 走完，直接 return。
-  if ((e.target as Element | null)?.closest?.('.split-action-btn')) return
   e.preventDefault()
   const el = e.currentTarget as HTMLElement
   try { el.setPointerCapture(e.pointerId) } catch { /* 指针已释放等场景忽略 */ }
@@ -290,10 +262,6 @@ function onDividerKeydown(e: KeyboardEvent) {
   }
   e.preventDefault()
   emit('ratio-change', props.ratio + delta)
-}
-
-function toggleOrientation() {
-  emit('orientation-change', props.orientation === 'horizontal' ? 'vertical' : 'horizontal')
 }
 </script>
 
@@ -381,40 +349,6 @@ function toggleOrientation() {
   bottom: -4px;
   left: 0;
   right: 0;
-}
-
-.split-actions {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  z-index: 40;
-}
-
-.center-pane-layout.vertical > .center-split-divider .split-actions {
-  flex-direction: row;
-}
-
-.split-action-btn {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--panel-line);
-  border-radius: 4px;
-  background: var(--panel-bg);
-  color: var(--panel-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.split-action-btn:hover {
-  color: var(--panel-ink);
-  background: var(--panel-hover);
 }
 
 /* 单 Pane 四边缘落点高亮（§6.2）：带宽随容器尺寸走（约 1/3 主轴），与 edgeFromPoint 的比例触发一致 */
