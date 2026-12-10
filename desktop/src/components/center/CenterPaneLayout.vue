@@ -58,7 +58,7 @@
         <slot name="pane" :pane-id="panes[1].id" />
       </section>
     </template>
-    <!-- 单 Pane：内容区四边缘 28px 落点，拖到边缘创建第二 Pane（§6.2） -->
+    <!-- 单 Pane：内容区四边缘（约 1/3 主轴宽度/高度）落点，拖到边缘创建第二 Pane（§6.2） -->
     <template v-else>
       <section
         class="center-pane-section is-single"
@@ -88,8 +88,11 @@ import {
   type CenterSplitEdge,
 } from '../../utils/center-tab-drag'
 
-/** 边缘触发带宽（§6.2）：28px。 */
-const EDGE_THRESHOLD = 28
+/**
+ * 边缘触发带宽（§6.2）：按容器主轴 1/3 比例触发（左右按宽度、上下按高度各自换算），
+ * 拖 Tab 靠近任一边即可命中，不再用固定 28px 的窄条（用户反馈触发区过小）。
+ */
+const EDGE_THRESHOLD = { ratioX: 1 / 3, ratioY: 1 / 3 }
 /** 分隔条键盘微调步长。 */
 const RATIO_KEY_STEP = 0.05
 
@@ -334,11 +337,18 @@ function toggleOrientation() {
 /* 非焦点 Pane 轻微降透明？不：内容可读性优先，仅用顶栏激活态区分焦点 */
 
 .center-split-divider {
-  flex: 0 0 6px;
+  /* 视觉 2px 细线；可拖拽热区由 ::before 扩到 10px（2026-12-10 用户反馈 6px 视觉太粗） */
+  flex: 0 0 2px;
   background: var(--panel-line);
   position: relative;
   z-index: 20;
   transition: background var(--aw-motion-fast) ease;
+}
+
+/* 透明热区：仅沿主轴外扩 4px，保证窄条上 pointer 命中依然轻松，且不遮挡 Pane 内容 */
+.center-split-divider::before {
+  content: '';
+  position: absolute;
 }
 
 .center-split-divider:hover,
@@ -349,12 +359,28 @@ function toggleOrientation() {
 
 .center-pane-layout.horizontal > .center-split-divider {
   cursor: col-resize;
-  width: 6px;
+  width: 2px;
+}
+
+/* 左右布局：热区沿横向外扩 */
+.center-pane-layout.horizontal > .center-split-divider::before {
+  left: -4px;
+  right: -4px;
+  top: 0;
+  bottom: 0;
 }
 
 .center-pane-layout.vertical > .center-split-divider {
   cursor: row-resize;
-  height: 6px;
+  height: 2px;
+}
+
+/* 上下布局：热区沿纵向外扩 */
+.center-pane-layout.vertical > .center-split-divider::before {
+  top: -4px;
+  bottom: -4px;
+  left: 0;
+  right: 0;
 }
 
 .split-actions {
@@ -391,7 +417,7 @@ function toggleOrientation() {
   background: var(--panel-hover);
 }
 
-/* 单 Pane 四边缘落点高亮（§6.2） */
+/* 单 Pane 四边缘落点高亮（§6.2）：带宽随容器尺寸走（约 1/3 主轴），与 edgeFromPoint 的比例触发一致 */
 .edge-overlay {
   position: absolute;
   z-index: 30;
@@ -403,7 +429,7 @@ function toggleOrientation() {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 28px;
+  width: 33.3%;
   border-right: 2px solid var(--aw-primary-line);
 }
 
@@ -411,7 +437,7 @@ function toggleOrientation() {
   right: 0;
   top: 0;
   bottom: 0;
-  width: 28px;
+  width: 33.3%;
   border-left: 2px solid var(--aw-primary-line);
 }
 
@@ -419,7 +445,7 @@ function toggleOrientation() {
   top: 0;
   left: 0;
   right: 0;
-  height: 28px;
+  height: 33.3%;
   border-bottom: 2px solid var(--aw-primary-line);
 }
 
@@ -427,7 +453,7 @@ function toggleOrientation() {
   bottom: 0;
   left: 0;
   right: 0;
-  height: 28px;
+  height: 33.3%;
   border-top: 2px solid var(--aw-primary-line);
 }
 

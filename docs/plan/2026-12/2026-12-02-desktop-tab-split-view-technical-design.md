@@ -354,7 +354,7 @@ CSS 要求：
 
 - 左右布局：`flex-direction: row`。
 - 上下布局：`flex-direction: column`。
-- 分隔条尺寸：左右布局宽 6px，上下布局高 6px。
+- 分隔条尺寸：视觉为 2px 细线（左右布局宽 2px，上下布局高 2px；2026-12-10 由 6px 改细），可拖拽热区由透明伪元素沿主轴外扩至约 10px。
 - Pane 必须设置 `min-width: 0; min-height: 0; overflow: hidden`。
 - 分隔条使用 `cursor: col-resize / row-resize`，拖动期间临时设置 `user-select: none`。
 - 比例更新使用 `requestAnimationFrame` 节流；`pointerup / pointercancel / blur` 必须结束拖动。
@@ -443,7 +443,7 @@ interface CenterTabDragState {
 
 1. 只有当前会话至少有两个不同 Tab 时才允许创建分屏。
 2. 被拖动 Tab 的面板未处于流式（D19）；流式中边缘落点不显示。
-2. 边缘触发带宽 28px；避免与 Tab 栏排序区域重叠。
+2. 边缘触发带宽按容器主轴 1/3 比例（左右按宽度、上下按高度各自换算；2026-12-10 由固定 28px 改为比例触发，用户反馈固定窄条触发区过小）；避免与 Tab 栏排序区域重叠。
 3. `dragover` 命中边缘后显示对应方向的高亮浮层。
 4. `drop` 调用 `splitPane(tabId, edge)`。
 5. 新 Pane 激活被拖动 Tab；源 Pane 激活剩余 Tab 或 chat。

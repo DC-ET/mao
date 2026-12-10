@@ -68,17 +68,31 @@ export interface EdgeRect {
   bottom?: number
 }
 
-/** 边缘落点判定（§6.2）：距哪条边不足 threshold 像素即返回该方向，否则 null。 */
-export function edgeFromPoint(rect: EdgeRect, x: number, y: number, threshold: number): CenterSplitEdge | null {
+/**
+ * 边缘落点判定（§6.2）：距哪条边不足 threshold 即返回该方向，否则 null。
+ * threshold 支持两种形态（2026-12-10 由固定 28px 改为比例触发，触发区随容器尺寸走）：
+ * - number：固定像素（老签名，向下兼容）。
+ * - { ratioX, ratioY }：左右方向按容器宽度比例、上下方向按容器高度比例，
+ *   换算成像素后走同一套最近边比较；角部仍命中更近的那条边。
+ */
+export function edgeFromPoint(
+  rect: EdgeRect,
+  x: number,
+  y: number,
+  threshold: number | { ratioX: number; ratioY: number },
+): CenterSplitEdge | null {
   const rightEdge = rect.right ?? rect.left + rect.width
   const bottomEdge = rect.bottom ?? rect.top + rect.height
+  // 左右方向按容器宽度换算阈值，上下方向按容器高度换算——两个轴互不干扰
+  const pxX = typeof threshold === 'number' ? threshold : threshold.ratioX * rect.width
+  const pxY = typeof threshold === 'number' ? threshold : threshold.ratioY * rect.height
   const fromLeft = x - rect.left
   const fromRightDist = rightEdge - x
   const fromTop = y - rect.top
   const fromBottomDist = bottomEdge - y
-  if (fromLeft <= threshold && fromLeft <= fromRightDist && fromLeft <= fromTop && fromLeft <= fromBottomDist) return 'left'
-  if (fromRightDist <= threshold && fromRightDist <= fromTop && fromRightDist <= fromBottomDist) return 'right'
-  if (fromTop <= threshold && fromTop <= fromBottomDist) return 'top'
-  if (fromBottomDist <= threshold) return 'bottom'
+  if (fromLeft <= pxX && fromLeft <= fromRightDist && fromLeft <= fromTop && fromLeft <= fromBottomDist) return 'left'
+  if (fromRightDist <= pxX && fromRightDist <= fromTop && fromRightDist <= fromBottomDist) return 'right'
+  if (fromTop <= pxY && fromTop <= fromBottomDist) return 'top'
+  if (fromBottomDist <= pxY) return 'bottom'
   return null
 }

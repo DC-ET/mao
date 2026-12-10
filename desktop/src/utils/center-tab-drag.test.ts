@@ -22,25 +22,54 @@ vi.stubGlobal('localStorage', {
 const RECT = { left: 100, top: 100, width: 400, height: 300 }
 
 describe('edgeFromPoint（分屏 §6.2 边缘落点）', () => {
-  it('距左边缘 28px 内命中 left', () => {
+  it('固定像素阈值：距左边缘 28px 内命中 left', () => {
     expect(edgeFromPoint(RECT, 115, 250, 28)).toBe('left')
   })
 
-  it('距右边缘 28px 内命中 right', () => {
+  it('固定像素阈值：距右边缘 28px 内命中 right', () => {
     expect(edgeFromPoint(RECT, 490, 250, 28)).toBe('right')
   })
 
-  it('距上 / 下边缘 28px 内命中 top / bottom', () => {
+  it('固定像素阈值：距上 / 下边缘 28px 内命中 top / bottom', () => {
     expect(edgeFromPoint(RECT, 300, 110, 28)).toBe('top')
     expect(edgeFromPoint(RECT, 300, 395, 28)).toBe('bottom')
   })
 
-  it('内容区中心不命中任何边缘', () => {
+  it('固定像素阈值：内容区中心不命中任何边缘', () => {
     expect(edgeFromPoint(RECT, 300, 250, 28)).toBeNull()
   })
 
-  it('角落点命中更近的那条边（左上角 → left）', () => {
+  it('固定像素阈值：角落点命中更近的那条边（左上角 → left）', () => {
     expect(edgeFromPoint(RECT, 105, 105, 28)).toBe('left')
+  })
+
+  it('比例阈值：1/3 触发带宽覆盖左 / 右 / 上 / 下（2026-12-10 由固定 28px 改为比例触发）', () => {
+    const ratio = { ratioX: 1 / 3, ratioY: 1 / 3 }
+    // 宽 400 → 左右带宽 133.3px；x=200（距左 100px）仍在 1/3 内
+    expect(edgeFromPoint(RECT, 200, 250, ratio)).toBe('left')
+    // x=400（距右 100px）命中 right
+    expect(edgeFromPoint(RECT, 400, 250, ratio)).toBe('right')
+    // 高 300 → 上下带宽 100px；y=150（距上 50px）命中 top
+    expect(edgeFromPoint(RECT, 300, 150, ratio)).toBe('top')
+    // y=350（距下 50px）命中 bottom
+    expect(edgeFromPoint(RECT, 300, 350, ratio)).toBe('bottom')
+  })
+
+  it('比例阈值：四方向交界处不命中（约容器中心）', () => {
+    expect(edgeFromPoint(RECT, 300, 250, { ratioX: 1 / 3, ratioY: 1 / 3 })).toBeNull()
+  })
+
+  it('比例阈值：角落点命中更近的那条边（左上角 → left）', () => {
+    expect(edgeFromPoint(RECT, 105, 105, { ratioX: 1 / 3, ratioY: 1 / 3 })).toBe('left')
+  })
+
+  it('比例阈值：随容器尺寸缩放（窄容器触发带变窄，不会固定 1/3 像素）', () => {
+    const narrow = { left: 0, top: 0, width: 120, height: 600 }
+    const ratio = { ratioX: 1 / 3, ratioY: 1 / 3 }
+    // 宽 120 → 左右带宽 40px：x=50 距左 50px，超出左右带；高 600 → 上下带 200px：y=50 命中 top
+    expect(edgeFromPoint(narrow, 50, 50, ratio)).toBe('top')
+    // x=30（距左 30px < 40px）命中 left
+    expect(edgeFromPoint(narrow, 30, 300, ratio)).toBe('left')
   })
 })
 
