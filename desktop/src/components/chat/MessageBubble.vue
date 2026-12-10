@@ -313,7 +313,7 @@ import {
   type MessageSegment,
   type ToolCall
 } from '../../composables/useChat'
-import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtCall } from '../../utils/chatMessage'
+import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtCall, shouldFlushToolBufferAtRound } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
@@ -514,15 +514,20 @@ const liveBackgroundNotices = computed<LiveBackgroundNotice[]>(() => {
 })
 
 /**
- * 工具组是否按轮次拆分（2026-11-30 进展播报定位；2026-12-09 收窄）：
- * 只有当前气泡确实要插入「实时播报」或「后台子代理完成通知」时才拆——这些节点要落在
- * 触发轮之后，跨轮合并的大组没有可插入的边界。没有插入需求时相邻轮的工具调用合并成
- * 一组：每轮通常只发一个 read_file / edit_file，拆开会让单调用组各占一行（单调用组
- * 不画组头），看起来就像「工具调用不再折叠」。
+ * 实时播报的落点轮集合（2026-12-10 播报落点拆分）：工具组只在「边界轮正好是播报触发轮」
+ * 处断开，其余相邻轮照常合并折叠。播报即发即忘、可能晚到，noteRounds 变化会触发
+ * renderSegments 重算——已合并的组在落点处重新断开，播报最终仍插到触发轮工具之后。
+ * 后台子代理完成通知按 wait/check 收集行锚定、无法折算成轮边界，存在时保守回到逐轮拆
+ * （见 shouldFlushToolBufferAtRound）。
  */
-const splitToolGroupsByRound = computed(() =>
-  liveProgressNotes.value.length > 0 || liveBackgroundNotices.value.length > 0
-)
+const progressNoteRounds = computed<ReadonlySet<number>>(() => {
+  const rounds = new Set<number>()
+  for (const note of liveProgressNotes.value) {
+    const round = Number(note.round)
+    if (Number.isFinite(round)) rounds.add(round)
+  }
+  return rounds
+})
 
 /** 重试状态按消息所属会话读取，避免多会话（边路/子代理）串扰 */
 const llmRetry = computed(() =>
@@ -727,9 +732,12 @@ const renderSegments = computed((): RenderSegment[] => {
     } else {
       const tc = getToolCall(seg.callId)
       if (tc) {
-        // 相邻工具轮之间可能没有正文/思考：有播报/通知要按轮插入时才拆组，
-        // 否则跨轮合并成一组（「N次读取文件、M次编辑文件」），不把每个单调用轮拆成一行
-        if (splitToolGroupsByRound.value && toolBuffer.length > 0 && toolBufferRound !== seg.round) {
+        // 相邻工具轮之间可能没有正文/思考：默认跨轮合并成一组（「N次读取文件、M次编辑
+        // 文件」，同一轮内并行调用照旧合并）；只有「跨到新轮 + 边界轮正好有实时播报要落」
+        // 才断开（或存在后台完成通知需保守逐轮拆），播报仍插在触发轮的工具之后
+        //（2026-12-10 播报落点拆分）
+        if (toolBuffer.length > 0 && toolBufferRound !== seg.round
+          && shouldFlushToolBufferAtRound(toolBufferRound, progressNoteRounds.value, liveBackgroundNotices.value.length > 0)) {
           flushToolBuffer()
         }
         toolBufferRound = seg.round

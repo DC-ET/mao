@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -49,6 +49,35 @@ describe('流式 segment 轮次标记', () => {
     const m = msg({})
     appendToolCallStart(m, tool('t1', 'running'), 15)
     expect(m.segments).toEqual([{ type: 'tool', callId: 't1', round: 15 }])
+  })
+})
+
+describe('shouldFlushToolBufferAtRound（工具组跨轮合并 / 播报落点拆分）', () => {
+  const noteRounds = new Set([6, 9])
+
+  it('无播报无通知：跨轮不断开，默认合并折叠', () => {
+    expect(shouldFlushToolBufferAtRound(6, new Set(), false)).toBe(false)
+    expect(shouldFlushToolBufferAtRound(undefined, noteRounds, false)).toBe(false)
+  })
+
+  it('边界轮正好是播报触发轮：断开，让播报插在该轮工具之后', () => {
+    expect(shouldFlushToolBufferAtRound(6, noteRounds, false)).toBe(true)
+    expect(shouldFlushToolBufferAtRound(9, noteRounds, false)).toBe(true)
+  })
+
+  it('边界轮不是落点轮（即使气泡上有播报）：不断开，相邻轮仍合并', () => {
+    expect(shouldFlushToolBufferAtRound(7, noteRounds, false)).toBe(false)
+    expect(shouldFlushToolBufferAtRound(15, noteRounds, false)).toBe(false)
+  })
+
+  it('有后台完成通知：保守逐轮拆（通知按 callId 锚定，组越细落点越准）', () => {
+    expect(shouldFlushToolBufferAtRound(7, noteRounds, true)).toBe(true)
+    expect(shouldFlushToolBufferAtRound(undefined, new Set(), true)).toBe(true)
+  })
+
+  it('边界轮未知（无 round 元数据）：不播报不拆，通知场景照拆', () => {
+    expect(shouldFlushToolBufferAtRound(undefined, noteRounds, false)).toBe(false)
+    expect(shouldFlushToolBufferAtRound(undefined, new Set(), true)).toBe(true)
   })
 })
 

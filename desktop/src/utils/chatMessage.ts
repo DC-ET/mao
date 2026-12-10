@@ -240,6 +240,24 @@ export function appendToolCallStart(msg: ChatMessage, call: ToolCall, round?: nu
 }
 
 /**
+ * 工具组在轮边界处是否断开（2026-12-10 播报落点拆分，替代 2026-12-09 的气泡级开关）：
+ * 相邻工具轮默认跨轮合并成一组——每轮通常只发一个 read_file / edit_file，逐轮拆开会让
+ * 单调用组各占一行（单调用组不画组头），看起来就像「工具调用不再折叠」。
+ * 只有边界轮（缓冲区里已累积调用的最后一轮）恰好是某条实时播报的触发轮——播报要插在
+ * 该轮工具之后——才在此断开；播报晚到时调用方依赖 computed 重算，已合并的组会在落点处
+ * 重新断开。有后台子代理完成通知时保守回到逐轮拆：通知按 wait/check 收集行（callId）
+ * 锚定，组越细落点越准，而这类条目少，折叠损失可接受。
+ */
+export function shouldFlushToolBufferAtRound(
+  boundaryRound: number | undefined,
+  noteRounds: ReadonlySet<number>,
+  hasBackgroundNotices: boolean,
+): boolean {
+  if (hasBackgroundNotices) return true
+  return boundaryRound != null && noteRounds.has(boundaryRound)
+}
+
+/**
  * 把实时播报插回它触发的轮次（2026-11-30 乱序修复）：一条流式气泡累积多轮，
  * 播报又是即发即忘、可能晚到，不能固定挂在气泡末尾。按 segment.round 找第一条
  * 更晚轮次，插在它前面；没有轮次元数据（历史/重放兜底）时维持末尾展示。

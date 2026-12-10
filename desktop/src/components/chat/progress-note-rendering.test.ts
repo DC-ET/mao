@@ -20,11 +20,13 @@ describe('执行进展播报渲染接线', () => {
     expect(bubble).not.toContain('v-if="liveProgressNote"')
   })
 
-  it('相邻工具仅在有播报/通知需要按轮插入时才拆组（否则跨轮合并折叠）', () => {
-    expect(bubble).toContain('const splitToolGroupsByRound = computed(')
-    expect(bubble).toContain('liveProgressNotes.value.length > 0 || liveBackgroundNotices.value.length > 0')
-    expect(bubble).toContain('splitToolGroupsByRound.value && toolBuffer.length > 0 && toolBufferRound !== seg.round')
+  it('工具组默认跨轮合并，只在播报落点轮边界断开（2026-12-10 播报落点拆分）', () => {
+    expect(bubble).toContain('const progressNoteRounds = computed<ReadonlySet<number>>')
+    expect(bubble).toContain('toolBufferRound !== seg.round')
+    expect(bubble).toContain('shouldFlushToolBufferAtRound(toolBufferRound, progressNoteRounds.value, liveBackgroundNotices.value.length > 0)')
     expect(bubble).toContain('...(toolBufferRound != null ? { round: toolBufferRound } : {})')
+    // 气泡级开关已删除：不能再「有任意播报就整条气泡逐轮拆」
+    expect(bubble).not.toContain('splitToolGroupsByRound')
   })
 
   it('round_start 把轮次写入 store，供实时 segment 打标', () => {
