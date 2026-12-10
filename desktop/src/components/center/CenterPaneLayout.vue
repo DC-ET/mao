@@ -5,6 +5,7 @@
       <section
         class="center-pane-section"
         :class="{ 'is-focused': panes[0].id === activePaneId, 'is-cross-hover': crossHover === panes[0].id }"
+        :style="paneFlexStyle(ratio)"
         @pointerdown="emit('focus-pane', panes[0].id)"
         @dragover="onSectionDragover($event, panes[0].id)"
         @dragleave="onSectionDragleave($event, panes[0].id)"
@@ -48,6 +49,7 @@
       <section
         class="center-pane-section"
         :class="{ 'is-focused': panes[1].id === activePaneId, 'is-cross-hover': crossHover === panes[1].id }"
+        :style="paneFlexStyle(1 - ratio)"
         @pointerdown="emit('focus-pane', panes[1].id)"
         @dragover="onSectionDragover($event, panes[1].id)"
         @dragleave="onSectionDragleave($event, panes[1].id)"
@@ -90,6 +92,15 @@ import {
 const EDGE_THRESHOLD = 28
 /** 分隔条键盘微调步长。 */
 const RATIO_KEY_STEP = 0.05
+
+/**
+ * 分屏比例落到主轴尺寸（§5.2）：flex-basis 为 0，两个 Pane 按 grow 比例分配
+ * 分隔条之外的剩余空间；左右 / 上下两种方向共用同一套 flex 写法。
+ * 缺这条尺寸规则时 Pane 作为 row 布局的主轴项目会退化到内容宽度（2026-12-10 修复）。
+ */
+function paneFlexStyle(grow: number): Record<string, string> {
+  return { flex: `${Math.round(grow * 1000) / 1000} 1 0` }
+}
 
 const props = defineProps<{
   panes: { id: CenterPaneId; tabIds: string[]; activeTabId: string }[]
@@ -298,6 +309,8 @@ function toggleOrientation() {
 }
 
 .center-pane-section {
+  /* 单 Pane 必须吃满整个中央区域：row 布局下主轴尺寸按内容收缩会把对话列压成窄栏 */
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   min-width: 0;

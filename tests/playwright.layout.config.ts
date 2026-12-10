@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test'
  */
 export default defineConfig({
   testDir: '.',
-  testMatch: /workspace-file-dialog-(height|css)\.spec\.ts$/,
+  testMatch: [/workspace-file-dialog-(height|css)\.spec\.ts$/, /center-pane-layout-width\.spec\.ts$/],
   timeout: 30_000,
   retries: 0,
   workers: 1,
