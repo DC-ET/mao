@@ -266,6 +266,7 @@ function mountInspector(
     }
   })
   const traceOpens = { value: 0, sid: '' as string }
+  const fileManagerOpens = { value: 0 }
   const Host = defineComponent({
     render: () => h(ClientInspector as never, {
       title: 'T', phase: opts.phase ?? 'COMPLETED', panelCollapsed: false, fileProvider: null,
@@ -283,6 +284,7 @@ function mountInspector(
       gitProvider: null,
       viewType: opts.viewType,
       onOpenTrace: (emittedSid: string) => { traceOpens.value++; traceOpens.sid = emittedSid },
+      onOpenManager: () => { fileManagerOpens.value++ },
     } as never),
   })
   const ops = nodeOps()
@@ -315,7 +317,15 @@ function mountInspector(
     return arr[arr.length - 1]!()
   }
   return {
-    sid, memoryIds, traceOpens,
+    sid, memoryIds, traceOpens, fileManagerOpens,
+    workspaceRow: () => findAll(el => String(el.props.class ?? '').includes('workspace-info-row'))[0] ?? null,
+    clickWorkspaceRow: () => {
+      const row = findAll(el => String(el.props.class ?? '').includes('workspace-info-row'))[0]
+      if (!row) throw new Error('workspace row not found')
+      const arr = handlers.get(row)
+      if (!arr || !arr.length) throw new Error('workspace row is not clickable')
+      return arr[arr.length - 1]!()
+    },
     clickContextBadge: () => clickWhere(el => subtreeText(el).includes('上下文'), 'context badge'),
     clickEnvVars: () => clickWhere(el => subtreeText(el).trim() === '环境变量', 'env vars entry'),
     clickStatusBadge: (label = '已完成') => clickWhere(el => subtreeText(el).includes(label), 'status badge'),
@@ -648,5 +658,43 @@ describe('TaskInspector 文件页签：新建态选中工作区即可见（2026-
     const m = mountInspector([], { workspace: channelRoot })
     await flush()
     expect(hasFileTab(m)).toBe(true)
+  })
+})
+
+describe('TaskInspector 工作区行：点击打开中央「文件管理」Tab（2026-12-11）', () => {
+  it('已有会话：工作区行可点，点击向 TaskView 发出 open-manager', async () => {
+    const m = mountInspector([])
+    await flush()
+    const row = m.workspaceRow()
+    expect(row?.props.role).toBe('button')
+    m.clickWorkspaceRow()
+    await flush()
+    expect(m.fileManagerOpens.value).toBe(1)
+  })
+
+  it('LOCAL 会话同样可点：文件管理按会话归属，不区分执行端', async () => {
+    const m = mountInspector([], { executionMode: 'LOCAL' })
+    await flush()
+    m.clickWorkspaceRow()
+    await flush()
+    expect(m.fileManagerOpens.value).toBe(1)
+  })
+
+  it('新建态没有会话 id：行仍展示当前选择，但不冒充按钮、点击不打开空页签', async () => {
+    const m = mountInspector([], {
+      isNewTask: true,
+      sessionId: '',
+      workspace: '',
+      projectKey: 'demo',
+      contextWindow: null,
+    })
+    await flush()
+    const row = m.workspaceRow()
+    expect(row).not.toBeNull()
+    expect(row?.props.role).toBeUndefined()
+    expect(row?.props.tabindex).toBeUndefined()
+    m.clickWorkspaceRow()
+    await flush()
+    expect(m.fileManagerOpens.value).toBe(0)
   })
 })

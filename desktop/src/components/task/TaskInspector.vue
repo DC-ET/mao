@@ -146,7 +146,17 @@
       <div v-if="showWorkspaceSection" class="inspector-section">
         <h4 class="section-title">工作区</h4>
         <div class="workspace-rows">
-          <div v-if="workspace || executionMode === 'CLOUD' || isNewTask" class="task-workspace-row workspace-info-row">
+          <div
+            v-if="workspace || executionMode === 'CLOUD' || isNewTask"
+            class="task-workspace-row workspace-info-row"
+            :class="{ 'is-clickable': canOpenFileManager }"
+            :role="canOpenFileManager ? 'button' : undefined"
+            :tabindex="canOpenFileManager ? 0 : undefined"
+            :title="canOpenFileManager ? '打开文件管理' : undefined"
+            @click="canOpenFileManager && openFileManager()"
+            @keydown.enter="canOpenFileManager && openFileManager()"
+            @keydown.space.prevent="canOpenFileManager && openFileManager()"
+          >
             <el-icon class="workspace-icon"><FolderOpened /></el-icon>
             <span
               class="workspace-path-wrap"
@@ -159,7 +169,7 @@
                 type="button"
                 class="workspace-copy-btn"
                 :class="{ visible: workspaceHovered }"
-                @click="copyWorkspace"
+                @click.stop="copyWorkspace"
                 title="复制路径"
                 aria-label="复制路径"
               >
@@ -605,6 +615,13 @@ const showFileTreeTab = computed(() => {
   // （技术方案 2026-11-17 §4.3），无 electronAPI 环境不再抛 TypeError，保持原判据放行
   return !!props.workspace
 })
+
+/** 工作区行 → 中央「文件管理」Tab：文件管理按会话归属，没有会话 id 时不造假页签。 */
+const canOpenFileManager = computed(() => !!props.sessionId && showFileTreeTab.value)
+
+function openFileManager() {
+  emit('open-manager')
+}
 
 const gitProviderRef = computed(() => props.gitProvider ?? null)
 const gitEnabled = computed(() => !!props.gitProvider)
@@ -1544,6 +1561,25 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .workspace-info-row .workspace-icon {
   margin-top: 2px;
+}
+
+/* 工作区行是中央「文件管理」Tab 的入口：整行可点（键盘 enter / space 同效）。
+   负边距与同区块的环境变量 / Git 摘要行对齐，悬停底色范围才一致。 */
+.workspace-info-row.is-clickable {
+  margin-inline: -6px;
+  padding: 4px 8px;
+  border-radius: var(--aw-radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.workspace-info-row.is-clickable:hover {
+  background: var(--aw-surface-hover);
+}
+
+.workspace-info-row.is-clickable:focus-visible {
+  outline: 1px solid var(--aw-accent);
+  outline-offset: -1px;
 }
 
 .workspace-action-row {
