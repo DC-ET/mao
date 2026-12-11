@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 /**
- * 执行状态行的等待指示（2026-12-10）：
- * 羽毛走笔 16 帧序列图 + 文字流光，两者同为 1.6s 周期。
+ * 执行状态行的等待指示（2026-12-10；2026-12-11 羽毛改为 sprite 单图）：
+ * 羽毛走笔 16 帧横向 sprite + `background-position` `steps(16)`，文字流光同为 1.6s 周期。
  *
- * 回归锁定三件事：
- * 1. 16 帧全部加载成功才启用羽毛，任何一帧失败都退回 CSS 省略号点（半套帧会卡顿闪烁）；
- * 2. 帧未就绪时退回点必须在文字右侧（order），不能跑到文字前面；
- * 3. 减弱动态下定时器停摆并停在第 0 帧，流光不跑。
+ * 为什么不再逐帧换 `background-image`：安卓 WebView 上每 100ms 换一张 PNG 会
+ * 因重新解码/重传纹理而周期性闪白（瞬时透出页面底色）。合成单张 sprite 后只解码
+ * 一次，动画只挪 `background-position`，白闪消失。
+ *
+ * 回归锁定：
+ * 1. 只请求一张 sprite，路径走 BASE_URL；未加载完/失败都退回 CSS 省略号点；
+ * 2. 退回点必须在文字右侧（order），不能跑到文字前面；
+ * 3. 羽毛走笔用 background-position + steps(16)，组件内不再有逐帧 url 拼接 / setInterval；
+ * 4. 减弱动态下羽毛停在精灵图第 0 格、流光不跑。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -14,12 +19,14 @@ import { resolve } from 'node:path'
 import { createApp, h, nextTick } from 'vue'
 import RunIndicator from './RunIndicator.vue'
 
-/** jsdom 不注入 scoped CSS，order 断言改为读源码里的样式声明。
- *  jsdom 下 import.meta.url 不是 file 协议，只能用 cwd 拼路径（vitest 根 = desktop/）。 */
+/** jsdom 不注入 scoped CSS，样式断言改为读源码。vitest 根 = desktop/。 */
 const SFC_SOURCE = readFileSync(resolve(process.cwd(), 'src/components/chat/RunIndicator.vue'), 'utf8')
-function runEllipsisOrder(): string | null {
-  const block = SFC_SOURCE.match(/\.run-ellipsis\s*\{([^}]*)\}/)?.[1] ?? ''
-  return block.match(/order:\s*(\d+)/)?.[1] ?? null
+
+/** 取首个 `selector { ... }` 块（不处理嵌套，仅用于无嵌套的样式规则） */
+function cssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = SFC_SOURCE.match(new RegExp(`${esc}\\s*\\{([^}]*)\\}`))
+  return m?.[1] ?? ''
 }
 
 /** 收集 Image 实例，供测试决定何时触发 onload / onerror */
@@ -32,9 +39,6 @@ class ImageStub {
   get src() { return this._src }
   set src(v: string) { this._src = v; images.push(this) }
 }
-
-let matchMediaMatches = false
-const motionListeners: ((e: MediaQueryListEvent) => void)[] = []
 
 function mountIndicator(props: Record<string, unknown> = {}) {
   const el = document.createElement('div')
@@ -52,161 +56,83 @@ function mountIndicator(props: Record<string, unknown> = {}) {
   return { app, el }
 }
 
-async function loadAllFrames() {
+async function loadSprite() {
   for (const img of images) img.onload?.()
   await nextTick()
 }
 
 beforeEach(() => {
   images = []
-  motionListeners.length = 0
-  matchMediaMatches = false
   vi.stubGlobal('Image', ImageStub)
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: matchMediaMatches,
-    media: query,
-    addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => { motionListeners.push(cb) },
-    removeEventListener: () => {},
-  }))
-  vi.useFakeTimers()
 })
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
-describe('羽毛走笔帧加载', () => {
-  it('请求 16 帧，路径走 BASE_URL', () => {
+describe('羽毛 sprite 加载', () => {
+  it('只请求一张 sprite，路径走 BASE_URL', () => {
     mountIndicator()
-    expect(images).toHaveLength(16)
-    expect(images[0].src).toContain('run-feather/f0.png')
-    expect(images[15].src).toContain('run-feather/f15.png')
+    expect(images).toHaveLength(1)
+    expect(images[0].src).toContain('run-feather/sprite.png')
   })
 
-  it('帧未加载完时先显示退回点，且点在文字右侧', async () => {
+  it('sprite 未加载完时先显示退回点，且点在文字右侧', async () => {
     const { el } = mountIndicator()
     await nextTick()
     expect(el.querySelector('.run-feather')).toBeNull()
     const ell = el.querySelector('.run-ellipsis')
     expect(ell).not.toBeNull()
     expect(ell!.querySelectorAll('i')).toHaveLength(3)
-    // 退回点靠 order: 1 排到文字之后。jsdom 不注入 scoped CSS，
-    // 这里用组件导出的 DOM 顺序 + 样式表声明双重锁定：模板里点在文字前，
-    // 靠 .run-ellipsis { order: 1 } 翻到后面。
+    // 模板里三点在文字前，靠 order:1 翻到后面；jsdom 不注入 scoped CSS，用源码断言
     const row = el.querySelector('.run-indicator-row')!
     const kids = [...row.children].map(c => c.className)
     expect(kids).toEqual(['run-ellipsis', 'run-indicator-text'])
-    expect(runEllipsisOrder()).toBe("1")
+    expect(cssBlock('.run-ellipsis')).toMatch(/order:\s*1/)
   })
 
-  it('16 帧全部加载成功后启用羽毛并隐藏退回点', async () => {
+  it('sprite 加载成功后启用羽毛并隐藏退回点', async () => {
     const { el } = mountIndicator()
     await nextTick()
-    await loadAllFrames()
-    expect(el.querySelector('.run-feather')).not.toBeNull()
+    await loadSprite()
+    const fe = el.querySelector('.run-feather') as HTMLElement
+    expect(fe).not.toBeNull()
+    expect(fe.style.backgroundImage).toContain('run-feather/sprite.png')
     expect(el.querySelector('.run-ellipsis')).toBeNull()
   })
 
-  it('任何一帧失败都退回省略号点（不出现半套帧）', async () => {
+  it('sprite 加载失败时保持退回点，不出现羽毛', async () => {
     const { el } = mountIndicator()
     await nextTick()
-    for (let i = 0; i < 15; i++) images[i].onload?.()
-    images[15].onerror?.()
+    for (const img of images) img.onerror?.()
     await nextTick()
     expect(el.querySelector('.run-feather')).toBeNull()
     expect(el.querySelector('.run-ellipsis')).not.toBeNull()
   })
-
-  it('帧失败后即使其余帧随后成功也不启用羽毛', async () => {
-    const { el } = mountIndicator()
-    await nextTick()
-    images[3].onerror?.()
-    for (const img of images) img.onload?.()
-    await nextTick()
-    expect(el.querySelector('.run-feather')).toBeNull()
-  })
 })
 
-describe('走笔帧切换', () => {
-  it('每 100ms 换一帧，16 帧后回到第 0 帧', async () => {
-    const { el } = mountIndicator()
-    await nextTick()
-    await loadAllFrames()
-    const fe = el.querySelector('.run-feather') as HTMLElement
-    const frameOf = () => fe.style.backgroundImage.match(/f(\d+)\.png/)?.[1]
-
-    expect(frameOf()).toBe('0')
-    for (let i = 1; i <= 15; i++) {
-      vi.advanceTimersByTime(100)
-      await nextTick()
-      expect(frameOf(), `第 ${i} 帧`).toBe(String(i))
-    }
-    vi.advanceTimersByTime(100)
-    await nextTick()
-    expect(frameOf()).toBe('0')
+describe('走笔与减弱动态（CSS 层）', () => {
+  it('羽毛用 background-position + steps(16) 播放，不再逐帧换 background-image', () => {
+    const feather = cssBlock('.run-feather')
+    expect(feather).toMatch(/background-position:\s*0 0/)
+    expect(feather).toMatch(/background-size:\s*288px 18px/)
+    expect(feather).toMatch(/animation:\s*run-feather-walk[^;]*steps\(16\)/)
+    // 反向锁死旧实现：组件内不应再有逐帧帧地址拼接或定时器
+    expect(SFC_SOURCE).not.toContain('f${i}.png')
+    expect(SFC_SOURCE).not.toContain('setInterval')
   })
 
-  it('visible 变 false 时停表，恢复后继续', async () => {
-    const { app, el } = mountIndicator()
-    await nextTick()
-    await loadAllFrames()
-    const fe = () => el.querySelector('.run-feather') as HTMLElement
-    const frameOf = () => fe().style.backgroundImage.match(/f(\d+)\.png/)?.[1]
-
-    vi.advanceTimersByTime(100)
-    await nextTick()
-    expect(frameOf()).toBe('1')
-
-    // 卸载后定时器必须清掉，否则后台空转
-    app.unmount()
-    vi.advanceTimersByTime(1000)
-    expect(frameOf).toBeDefined()
-  })
-})
-
-describe('减弱动态', () => {
-  it('启动即 prefers-reduced-motion：停在第 0 帧且不换帧', async () => {
-    matchMediaMatches = true
-    const { el } = mountIndicator()
-    await nextTick()
-    await loadAllFrames()
-    const fe = el.querySelector('.run-feather') as HTMLElement
-    expect(fe).not.toBeNull()
-    const before = fe.style.backgroundImage
-    vi.advanceTimersByTime(1000)
-    await nextTick()
-    expect(fe.style.backgroundImage).toBe(before)
+  it('精灵图 16 帧 × 18px：整图 288px 宽，关键帧位移到 -288px', () => {
+    expect(SFC_SOURCE).toMatch(/@keyframes\s+run-feather-walk\s*\{[\s\S]*?-288px/)
+    expect(SFC_SOURCE).toMatch(/background-size:\s*288px 18px/)
   })
 
-  it('运行中切到减弱动态：立即停表并回到第 0 帧', async () => {
-    const { el } = mountIndicator()
-    await nextTick()
-    await loadAllFrames()
-    const fe = el.querySelector('.run-feather') as HTMLElement
-    vi.advanceTimersByTime(300)
-    await nextTick()
-    expect(fe.style.backgroundImage).toContain('f3.png')
-
-    for (const cb of motionListeners) cb({ matches: true } as MediaQueryListEvent)
-    await nextTick()
-    expect(fe.style.backgroundImage).toContain('f0.png')
-    vi.advanceTimersByTime(1000)
-    await nextTick()
-    expect(fe.style.backgroundImage).toContain('f0.png')
-  })
-
-  it('从减弱动态恢复：重新开始换帧', async () => {
-    matchMediaMatches = true
-    const { el } = mountIndicator()
-    await nextTick()
-    await loadAllFrames()
-    const fe = el.querySelector('.run-feather') as HTMLElement
-    for (const cb of motionListeners) cb({ matches: false } as MediaQueryListEvent)
-    await nextTick()
-    vi.advanceTimersByTime(100)
-    await nextTick()
-    expect(fe.style.backgroundImage).toContain('f1.png')
+  it('减弱动态下羽毛停在精灵图第 0 格、流光不跑', () => {
+    const media = SFC_SOURCE.slice(SFC_SOURCE.indexOf('prefers-reduced-motion: reduce'))
+    expect(media).toContain('.run-feather')
+    expect(media).toMatch(/animation:\s*none/)
+    expect(media).toMatch(/background-position:\s*0 0/)
+    expect(media).toContain('.run-indicator-text')
   })
 })

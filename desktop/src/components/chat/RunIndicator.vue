@@ -2,12 +2,12 @@
   <Transition name="run-indicator-collapse">
     <div v-if="visible" class="run-indicator" role="status" aria-live="polite">
       <div class="run-indicator-row" :data-tone="tone">
-        <!-- 羽毛走笔：16 帧序列图，帧没加载全就退回 CSS 省略号点 -->
+        <!-- 羽毛走笔：16 帧横向 sprite，单图一次解码，动画只挪 background-position -->
         <span
-          v-if="featherReady"
+          v-if="spriteReady"
           class="run-feather"
           aria-hidden="true"
-          :style="{ backgroundImage: `url(${frameSrc(frameIndex)})` }"
+          :style="{ backgroundImage: `url(${spriteSrc})` }"
         ></span>
         <span v-else class="run-ellipsis" aria-hidden="true">
           <i></i>
@@ -21,7 +21,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import type { LlmRetryInfo } from '../../stores/session'
 import { runIndicatorTone, stripTrailingEllipsis, type RunIndicatorKind } from './runIndicator'
 
@@ -35,12 +35,10 @@ const props = defineProps<{
   retry?: LlmRetryInfo | null
 }>()
 
-/** 帧数与托盘书写动画一致（tray.cjs 的 RUN_FRAME_COUNT） */
-const FRAME_COUNT = 16
-/** 每帧 100ms = 托盘原速 80ms 的 0.8 倍，一圈 1.6s */
-const FRAME_MS = 100
+/** 走笔 16 帧 × 100ms = 1.6s，帧数与托盘书写动画一致（tray.cjs 的 RUN_FRAME_COUNT） */
+const WALK_PERIOD = '1.6s'
 /** 流光周期与羽毛一圈相同：两个运动源同周期才读得出一个节奏 */
-const SHINE_PERIOD = `${(FRAME_COUNT * FRAME_MS) / 1000}s`
+const SHINE_PERIOD = WALK_PERIOD
 
 const rowText = computed(() => {
   const r = props.retry
@@ -54,82 +52,22 @@ const bodyText = computed(() => stripTrailingEllipsis(rowText.value))
 /** 色彩语义（runIndicatorTone）：灰=机器在忙，橙=重试异常 */
 const tone = computed(() => runIndicatorTone(props.kind, !!props.retry?.attempt))
 
-const framesLoaded = ref(false)
-const frameIndex = ref(0)
-const featherReady = computed(() => framesLoaded.value)
-
-function frameSrc(i: number): string {
-  return new URL(`${import.meta.env.BASE_URL}run-feather/f${i}.png`, window.location.href).href
-}
-
-let timer: ReturnType<typeof setInterval> | null = null
-let motionQuery: MediaQueryList | null = null
-let reducedMotion = false
-
-function stopTimer() {
-  if (timer === null) return
-  clearInterval(timer)
-  timer = null
-}
-
-function startTimer() {
-  stopTimer()
-  if (!framesLoaded.value || reducedMotion) return
-  timer = setInterval(() => {
-    frameIndex.value = (frameIndex.value + 1) % FRAME_COUNT
-  }, FRAME_MS)
-}
-
-function onMotionChange(event: MediaQueryListEvent) {
-  reducedMotion = event.matches
-  // 减弱动态：停在第 0 帧（完整羽毛，无笔尖墨迹）
-  if (reducedMotion) {
-    stopTimer()
-    frameIndex.value = 0
-  } else if (props.visible) {
-    startTimer()
-  }
-}
+/**
+ * 16 帧横向拼成一张 sprite，只加载、解码一次；播放交给 CSS `steps()` 挪
+ * `background-position`。此前逐帧 `background-image` 换图在安卓 WebView 上会
+ * 因每帧重新解码/重传纹理而周期性闪白（瞬时透出页面底色），sprite 单纹理无此问题。
+ */
+const spriteSrc = new URL(`${import.meta.env.BASE_URL}run-feather/sprite.png`, window.location.href).href
+const spriteReady = ref(false)
 
 onMounted(() => {
-  motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null
-  if (motionQuery) {
-    reducedMotion = motionQuery.matches
-    motionQuery.addEventListener?.('change', onMotionChange)
+  // 单图加载失败时保持退回点，不出现半套帧
+  const img = new Image()
+  img.onload = () => {
+    spriteReady.value = true
   }
-
-  // 16 帧全部加载成功才启用羽毛；任何一帧失败都退回 CSS 省略号点，
-  // 避免半套帧导致动效卡顿或闪烁。
-  let ok = 0
-  let failed = false
-  for (let i = 0; i < FRAME_COUNT; i++) {
-    const img = new Image()
-    img.onload = () => {
-      if (failed) return
-      if (++ok === FRAME_COUNT) {
-        framesLoaded.value = true
-        if (props.visible) startTimer()
-      }
-    }
-    img.onerror = () => {
-      failed = true
-    }
-    img.src = frameSrc(i)
-  }
+  img.src = spriteSrc
 })
-
-onBeforeUnmount(() => {
-  stopTimer()
-  motionQuery?.removeEventListener?.('change', onMotionChange)
-})
-
-watch(
-  () => props.visible,
-  (visible) => {
-    if (visible) startTimer()
-    else stopTimer()
-  },
-)
 </script>
 
 <style scoped>
@@ -159,15 +97,22 @@ watch(
 }
 
 /* 羽毛走笔：18px 显示 44px 帧（2x 素材缩到 9pt），走笔差异占画布约 27%，
-   实测缩放不丢细节。帧由 JS 定时器切换（与 tray.cjs 的 setInterval 同口径）——
-   CSS 变量里的 url() 经 steps() 切换不生效，已实测。 */
+   实测缩放不丢细节。sprite 横排 16 帧（整体 288px 宽），
+   steps(16) 每 100ms 前移一格；只动 background-position，不再逐帧换图。 */
 .run-feather {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
   background-repeat: no-repeat;
-  background-position: center;
-  background-size: 18px 18px;
+  background-position: 0 0;
+  /* 288px = 16 帧 × 18px：整张 sprite 缩到 16 格宽，单帧仍是 18×18 */
+  background-size: 288px 18px;
+  animation: run-feather-walk v-bind(WALK_PERIOD) steps(16) infinite;
+}
+
+@keyframes run-feather-walk {
+  from { background-position: 0 0; }
+  to   { background-position: -288px 0; }
 }
 
 /* 文字流光：高光自左向右扫过整句后从句尾流出。
@@ -245,8 +190,13 @@ watch(
   max-height: 0;
 }
 
-/* 减弱动态：流光退化为静态文字，羽毛由 JS 停在第 0 帧 */
+/* 减弱动态：流光退化为静态文字，羽毛停在精灵图第 0 格 */
 @media (prefers-reduced-motion: reduce) {
+  .run-feather {
+    animation: none;
+    background-position: 0 0;
+  }
+
   .run-indicator-text {
     animation: none;
     background: none;
