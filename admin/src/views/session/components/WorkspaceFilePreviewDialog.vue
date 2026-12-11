@@ -185,7 +185,13 @@ async function onDownloadPath(path: string) {
   color: var(--el-text-color-secondary);
 }
 
+/* .wfp-body 是 column flex，img 默认 align-items: stretch 会被拉满容器宽度，
+   再叠加 max-height 就变成横向拉伸（竖图被压扁）。align-self: center 让图片按
+   自身宽高比缩放，只在超出 max-width / max-height 时等比收缩。 */
 .wfp-image {
+  align-self: center;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 56vh;
   border: 1px solid var(--el-border-color-lighter);
