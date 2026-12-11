@@ -79,7 +79,7 @@ describe('sidebarVisual', () => {
     expect(formatSidebarTime('2026-11-16T08:00:00', now)).toBe('11/16')
   })
 
-  it('主标题优先摘要，副标题只在两者不同时出现', () => {
+  it('主标题优先摘要，副标题始终用最近一条用户消息', () => {
     expect(sessionPrimaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('双层会话列表设计')
     expect(sessionSecondaryText({ summary: '双层会话列表设计', title: '内部标题' })).toBe('内部标题')
     expect(sessionSecondaryText({ summary: '同一个', title: '同一个' })).toBe('')
@@ -88,7 +88,9 @@ describe('sidebarVisual', () => {
       summary: '重新部署desktop',
       lastUserText: '把 desktop 重新部署一下',
     })).toBe('把 desktop 重新部署一下')
-    expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('')
+    // 标题模型超时走兜底时 title 可能就是首条消息，仍要显示副标题
+    expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('你好')
+    expect(sessionSecondaryText({ title: '提交推送', lastUserText: '提交推送' })).toBe('提交推送')
   })
 
   it('草稿预览：正文压成一行并截断，只有附件/引用时给占位文案', () => {

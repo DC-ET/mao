@@ -1,4 +1,10 @@
-const MAX_TITLE_LENGTH = 50;
+/**
+ * 本地兜底标题与标题模型输出同口径（见 session-title.service SYSTEM_PROMPT）：
+ * 一行、≤15 字符、不留句末标点。模型超时/不可用时直接拿用户消息当标题，
+ * 长句会顶上整行列表，副标题也跟着变成同一条消息。
+ */
+const MAX_TITLE_LENGTH = 15;
+const TRAILING_PUNCTUATION = /[。．.？！?!，,、；;：:]+$/u;
 const SKILL_PATTERN = /\$\{([^}]+)\}\$/g;
 const COMMAND_PATTERN = /#\{([^}]+)\}#/g;
 const FILE_REFERENCE_PATTERN = /@\{[^}]+\}@/g;
@@ -31,14 +37,19 @@ export function generate(userMessage: string | null | undefined): string | null 
   if (userMessage == null || userMessage.trim().length === 0) {
     return null;
   }
-  return truncate(userMessage.trim(), MAX_TITLE_LENGTH);
-}
-
-function truncate(text: string, maxLength: number): string {
-  if (text.length <= maxLength) {
-    return text;
+  const compacted = userMessage
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(TRAILING_PUNCTUATION, '')
+    .trim();
+  if (!compacted) {
+    return null;
   }
-  return `${text.slice(0, maxLength)}...`;
+  const chars = Array.from(compacted);
+  if (chars.length <= MAX_TITLE_LENGTH) {
+    return compacted;
+  }
+  return `${chars.slice(0, MAX_TITLE_LENGTH - 1).join('')}…`;
 }
 
 const RANGE_COLON_LINE = /^\s*第 \d+(?:-\d+)? 行：\s*$/;

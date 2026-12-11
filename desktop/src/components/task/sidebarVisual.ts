@@ -83,13 +83,13 @@ export function lastUserPreviewText(content?: string | null, hasImages = false):
 }
 
 /**
- * 副标题优先用最近一条用户消息。没有这条，或它和主标题完全一样时，
+ * 副标题始终展示最近一条用户消息；没有这条时，
  * 再在摘要和标题不同的情况下展示另一条。
  */
 export function sessionSecondaryText(session: { title?: string; summary?: string | null; lastUserText?: string | null }): string {
   const primary = sessionPrimaryText(session)
   const last = (session.lastUserText || '').replace(/\s+/g, ' ').trim()
-  if (last && last !== primary) return last
+  if (last) return last
   const title = (session.title || '').trim()
   const summary = (session.summary || '').trim()
   if (summary && title && summary !== title) return primary === summary ? title : summary
