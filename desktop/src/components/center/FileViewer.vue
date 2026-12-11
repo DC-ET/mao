@@ -201,8 +201,9 @@
           ref="monacoContainer"
           class="monaco-container"
         ></div>
-        <div v-show="!showSource" class="file-scroll" :class="{ 'svg-scroll': isSvg }" @click="handleMarkdownClick">
+        <div v-show="!showSource" class="file-scroll" :class="{ 'svg-scroll': isSvg, 'html-scroll': isHtml }" @click="handleMarkdownClick">
           <img v-if="svgBlobUrl" class="svg-preview" :src="svgBlobUrl" :alt="svgFileName" />
+          <HtmlPreview v-else-if="isHtml" :content="content" />
           <MarkdownContent v-else-if="!isSvg" :content="content" body-class="markdown-body" frontmatter-card />
         </div>
       </div>
@@ -218,7 +219,7 @@ import { ref, computed, onMounted, onUnmounted, watch, toRef, inject } from 'vue
 import { useMonacoViewer } from '../../composables/useMonacoViewer'
 import { attachMonacoQuote } from '../../composables/useMonacoQuote'
 import { useShowInFinder } from '../../composables/useShowInFinder'
-import { useOpenInBrowser } from '../../composables/useOpenInBrowser'
+import { isHtmlPath, useOpenInBrowser } from '../../composables/useOpenInBrowser'
 import type { FileRangeQuotePayload } from '../../utils/selection-quote'
 import type { CenterPaneId } from '../../types/file-browser'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
@@ -231,6 +232,7 @@ import ArchiveBrowser from './ArchiveBrowser.vue'
 import SpreadsheetView from './SpreadsheetView.vue'
 import DocxPreview from './DocxPreview.vue'
 import MediaPlayer from './MediaPlayer.vue'
+import HtmlPreview from './HtmlPreview.vue'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { useSessionStore } from '../../stores/session'
 import { useTheme } from '../../utils/theme'
@@ -311,9 +313,10 @@ const isMarkdown = computed(() => {
 })
 
 const isSvg = computed(() => isSvgPath(props.filePath))
+const isHtml = computed(() => isHtmlPath(props.filePath))
 const svgFileName = computed(() => props.filePath.split(/[/\\]/).pop() || props.filePath)
-/** Markdown，以及已经拿到完整字节的 SVG，才有预览 / 源码开关。 */
-const hasPreviewToggle = computed(() => isMarkdown.value || (isSvg.value && svgBlobUrl.value !== ''))
+/** Markdown、HTML，以及已经拿到完整字节的 SVG，才有预览 / 源码开关。 */
+const hasPreviewToggle = computed(() => isMarkdown.value || isHtml.value || (isSvg.value && svgBlobUrl.value !== ''))
 
 const showSource = computed(() => !hasPreviewToggle.value || viewMode.value === 'source')
 
@@ -800,6 +803,10 @@ onUnmounted(() => {
 .file-scroll {
   height: 100%;
   overflow: auto;
+}
+
+.file-scroll.html-scroll {
+  overflow: hidden;
 }
 
 .viewer-toolbar {

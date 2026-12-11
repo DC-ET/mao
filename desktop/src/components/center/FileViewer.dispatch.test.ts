@@ -92,6 +92,17 @@ vi.mock('./MediaPlayer.vue', () => ({
   }),
 }))
 
+const htmlPreviewProps: Array<Record<string, unknown>> = []
+vi.mock('./HtmlPreview.vue', () => ({
+  default: defineComponent({
+    props: { content: String },
+    render() {
+      htmlPreviewProps.push({ ...this.$props })
+      return h('div', { class: 'html-preview-stub' }, 'html-preview')
+    },
+  }),
+}))
+
 const pdfProps: Array<Record<string, unknown>> = []
 vi.mock('./PdfViewer.vue', () => ({
   default: defineComponent({
@@ -335,6 +346,7 @@ describe('FileViewer dispatch：新增预览格式', () => {
     spreadsheetProps.length = 0
     docxProps.length = 0
     mediaProps.length = 0
+    htmlPreviewProps.length = 0
     pdfProps.length = 0
   })
 
@@ -864,6 +876,7 @@ describe('FileViewer dispatch：既有路径不回归', () => {
     spreadsheetProps.length = 0
     docxProps.length = 0
     mediaProps.length = 0
+    htmlPreviewProps.length = 0
     pdfProps.length = 0
   })
 
@@ -897,6 +910,35 @@ describe('FileViewer dispatch：既有路径不回归', () => {
     expect(lastMonacoEnabled()).toBe(true)
   })
 
+  it('html 默认沙箱渲染：iframe 显示 srcdoc，可切到源码并启用 Monaco', async () => {
+    const html = '<!doctype html><html><head><style>body{color:red}</style></head><body><script>console.log(1)<\/script></body></html>'
+    const { provider, calls } = makeProvider({
+      readFile: async () => ({ content: html, total_lines: 1 }),
+    })
+    const root = await mountViewer('liangzi.html', provider)
+
+    expect(calls).toEqual(['readFile:liangzi.html'])
+    expect(htmlPreviewProps).toHaveLength(1)
+    expect(htmlPreviewProps[0].content).toBe(html)
+    expect(findAllByClass(root, 'html-preview-stub')).toHaveLength(1)
+    // 沙箱属性是 HtmlPreview 的静态安全边界，顺带锁定，避免后续误加 allow-same-origin。
+    const htmlPreviewSource = readFileSync(new URL('./HtmlPreview.vue', import.meta.url), 'utf8')
+    expect(htmlPreviewSource).toContain('sandbox="allow-scripts allow-popups"')
+    expect(htmlPreviewSource).toContain(':srcdoc="content"')
+    expect(lastMonacoEnabled()).toBe(false)
+    expect(findButton(root, '预览')?.props['aria-pressed']).toBe(true)
+    expect(findButton(root, '源码')?.props['aria-pressed']).toBe(false)
+
+    const onSource = findButton(root, '源码')?.props.onClick
+    expect(typeof onSource).toBe('function')
+    ;(onSource as () => void)()
+    await flush()
+
+    expect(findButton(root, '源码')?.props['aria-pressed']).toBe(true)
+    expect(findButton(root, '预览')?.props['aria-pressed']).toBe(false)
+    expect(lastMonacoEnabled()).toBe(true)
+  })
+
   it('txt 走既有 ready 路径：Monaco 启用，不进新分支（H2）', async () => {
     const { provider, calls } = makeProvider({
       readFile: async () => ({ content: 'plain text', total_lines: 1 }),
@@ -906,6 +948,7 @@ describe('FileViewer dispatch：既有路径不回归', () => {
     expect(calls).toEqual(['readFile:notes.txt'])
     expect(csvProps).toHaveLength(0)
     expect(archiveProps).toHaveLength(0)
+    expect(htmlPreviewProps).toHaveLength(0)
     expect(lastMonacoEnabled()).toBe(true)
     expect(findAllByClass(root, 'view-switch')).toHaveLength(0)
     expect(findButton(root, '自动换行')).toBeTruthy()
