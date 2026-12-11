@@ -203,13 +203,14 @@
         ></div>
         <div v-show="!showSource" class="file-scroll" :class="{ 'svg-scroll': isSvg, 'html-scroll': isHtml }" @click="handleMarkdownClick">
           <img v-if="svgBlobUrl" class="svg-preview" :src="svgBlobUrl" :alt="svgFileName" />
-          <HtmlPreview v-else-if="isHtml" :content="content" />
-          <MarkdownContent v-else-if="!isSvg" :content="content" body-class="markdown-body" frontmatter-card />
+          <HtmlPreview v-else-if="isHtml && !htmlPreviewBlock" :content="content" />
+          <MarkdownContent v-else-if="!isSvg && !isHtml" :content="content" body-class="markdown-body" frontmatter-card />
         </div>
       </div>
       <div v-if="showTruncation" class="truncation-notice">
         仅显示前 {{ SOURCE_LINE_LIMIT }} 行
       </div>
+      <div v-if="htmlPreviewNotice" class="truncation-notice html-preview-notice">{{ htmlPreviewNotice }}</div>
     </div>
   </div>
 </template>
@@ -238,6 +239,7 @@ import { useSessionStore } from '../../stores/session'
 import { useTheme } from '../../utils/theme'
 import { isExternalMarkdownLink, resolveMarkdownLink } from '../../utils/markdown-link'
 import { resolvePreviewKind, sniffContainerKind } from '../../utils/file-preview-format'
+import { htmlPreviewBlocker, type HtmlPreviewBlocker } from '../../utils/html-preview'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import { copyText } from '../../utils/clipboard'
 import { ElMessage } from 'element-plus'
@@ -315,8 +317,30 @@ const isMarkdown = computed(() => {
 const isSvg = computed(() => isSvgPath(props.filePath))
 const isHtml = computed(() => isHtmlPath(props.filePath))
 const svgFileName = computed(() => props.filePath.split(/[/\\]/).pop() || props.filePath)
-/** Markdown、HTML，以及已经拿到完整字节的 SVG，才有预览 / 源码开关。 */
-const hasPreviewToggle = computed(() => isMarkdown.value || isHtml.value || (isSvg.value && svgBlobUrl.value !== ''))
+
+/** HTML 内联预览的阻塞原因（null = 可预览）；见 utils/html-preview 的判定口径。 */
+const htmlPreviewBlock = computed<HtmlPreviewBlocker>(() =>
+  isHtml.value && state.value === 'ready' ? htmlPreviewBlocker(content.value) : null,
+)
+
+/** 不能内联预览时默认落到源码，并说明原因；LOCAL 下再指向「在浏览器中打开」。 */
+const htmlPreviewNotice = computed(() => {
+  if (!htmlPreviewBlock.value) return ''
+  const reason =
+    htmlPreviewBlock.value === 'placeholder'
+      ? '页面含未替换的构建占位符（如 %BASE_URL%），需要构建或 dev server 才能渲染'
+      : '页面引用了本地脚本 / 样式 / 图片，内联预览加载不到这些文件'
+  const hint = canOpenInBrowser.value ? '可点「在浏览器中打开」查看实际效果。' : ''
+  return `无法内联预览，已显示源码：${reason}。${hint}`
+})
+
+/** Markdown、可内联预览的 HTML，以及已经拿到完整字节的 SVG，才有预览 / 源码开关。 */
+const hasPreviewToggle = computed(
+  () =>
+    isMarkdown.value ||
+    (isHtml.value && !htmlPreviewBlock.value) ||
+    (isSvg.value && svgBlobUrl.value !== ''),
+)
 
 const showSource = computed(() => !hasPreviewToggle.value || viewMode.value === 'source')
 
@@ -1064,6 +1088,12 @@ onUnmounted(() => {
   color: var(--aw-ink-muted-48);
   border-top: 1px solid var(--aw-divider-soft);
   background: var(--aw-canvas-parchment);
+}
+
+/* 预览降级提示可能较长（含原因 + 浏览器打开指引），放开行高与换行。 */
+.html-preview-notice {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 
 /* Scrollbar */

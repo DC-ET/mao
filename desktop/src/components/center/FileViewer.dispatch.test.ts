@@ -939,6 +939,27 @@ describe('FileViewer dispatch：既有路径不回归', () => {
     expect(lastMonacoEnabled()).toBe(true)
   })
 
+  it('html 依赖本地资源或构建占位符时降级源码：无预览开关，给出原因', async () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<link rel="icon" type="image/png" href="%BASE_URL%app-icon-small.png" />',
+      '<script type="module" src="/src/main.ts"></script>',
+      '</head><body><div id="app"></div></body></html>',
+    ].join('')
+    const { provider } = makeProvider({
+      readFile: async () => ({ content: html, total_lines: 4 }),
+    })
+    const root = await mountViewer('index.html', provider)
+
+    // 不渲染 iframe，也不给「预览」开关：直接源码 + Monaco
+    expect(htmlPreviewProps).toHaveLength(0)
+    expect(findAllByClass(root, 'view-switch')).toHaveLength(0)
+    expect(findAllByClass(root, 'truncation-notice')).toHaveLength(1)
+    expect(lastMonacoEnabled()).toBe(true)
+    expect(flatText(root)).toContain('已显示源码')
+    expect(flatText(root)).toContain('构建占位符')
+  })
+
   it('txt 走既有 ready 路径：Monaco 启用，不进新分支（H2）', async () => {
     const { provider, calls } = makeProvider({
       readFile: async () => ({ content: 'plain text', total_lines: 1 }),
