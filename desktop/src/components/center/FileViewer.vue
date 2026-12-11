@@ -239,7 +239,7 @@ import { useSessionStore } from '../../stores/session'
 import { useTheme } from '../../utils/theme'
 import { isExternalMarkdownLink, resolveMarkdownLink } from '../../utils/markdown-link'
 import { resolvePreviewKind, sniffContainerKind } from '../../utils/file-preview-format'
-import { htmlPreviewBlocker, type HtmlPreviewBlocker } from '../../utils/html-preview'
+import { analyzeHtmlPreview, type HtmlPreviewAnalysis, type HtmlPreviewBlocker } from '../../utils/html-preview'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import { copyText } from '../../utils/clipboard'
 import { ElMessage } from 'element-plus'
@@ -318,20 +318,24 @@ const isSvg = computed(() => isSvgPath(props.filePath))
 const isHtml = computed(() => isHtmlPath(props.filePath))
 const svgFileName = computed(() => props.filePath.split(/[/\\]/).pop() || props.filePath)
 
-/** HTML 内联预览的阻塞原因（null = 可预览）；见 utils/html-preview 的判定口径。 */
-const htmlPreviewBlock = computed<HtmlPreviewBlocker>(() =>
-  isHtml.value && state.value === 'ready' ? htmlPreviewBlocker(content.value) : null,
+/** HTML 内联预览判定（null = 还没到可判断的状态）；见 utils/html-preview 的口径。 */
+const htmlPreviewAnalysis = computed<HtmlPreviewAnalysis | null>(() =>
+  isHtml.value && state.value === 'ready' ? analyzeHtmlPreview(content.value) : null,
 )
+const htmlPreviewBlock = computed<HtmlPreviewBlocker>(() => htmlPreviewAnalysis.value?.blocker ?? null)
 
-/** 不能内联预览时默认落到源码，并说明原因；LOCAL 下再指向「在浏览器中打开」。 */
+/** 不能预览时默认落到源码并说明原因；能预览但本地资源缺失时只给一条提示。 */
 const htmlPreviewNotice = computed(() => {
-  if (!htmlPreviewBlock.value) return ''
-  const reason =
-    htmlPreviewBlock.value === 'placeholder'
-      ? '页面含未替换的构建占位符（如 %BASE_URL%），需要构建或 dev server 才能渲染'
-      : '页面引用了本地脚本 / 样式 / 图片，内联预览加载不到这些文件'
-  const hint = canOpenInBrowser.value ? '可点「在浏览器中打开」查看实际效果。' : ''
-  return `无法内联预览，已显示源码：${reason}。${hint}`
+  const browserHint = canOpenInBrowser.value ? '可点「在浏览器中打开」查看实际效果。' : ''
+  if (htmlPreviewBlock.value) {
+    const reason =
+      htmlPreviewBlock.value === 'placeholder'
+        ? '页面含未替换的构建占位符（如 %BASE_URL%），需要构建或 dev server 才能渲染'
+        : '页面没有可显示的内联内容，只引用了本地脚本 / 样式 / 图片'
+    return `无法内联预览，已显示源码：${reason}。${browserHint}`
+  }
+  if (!htmlPreviewAnalysis.value?.degraded) return ''
+  return `部分本地脚本 / 样式 / 图片在预览中未加载，需要完整效果可切到源码。${browserHint}`
 })
 
 /** Markdown、可内联预览的 HTML，以及已经拿到完整字节的 SVG，才有预览 / 源码开关。 */

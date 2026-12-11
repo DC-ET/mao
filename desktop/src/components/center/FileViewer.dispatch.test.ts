@@ -960,6 +960,23 @@ describe('FileViewer dispatch：既有路径不回归', () => {
     expect(flatText(root)).toContain('构建占位符')
   })
 
+  it('html 有内联内容但外链本地脚本：仍走预览，只提示资源未加载', async () => {
+    const html = [
+      '<!doctype html><html><head><style>h1{color:red}</style></head>',
+      '<body><h1>演示</h1><p>纯前端 mock</p>',
+      '<script type="module" src="./mock-main.ts"></script></body></html>',
+    ].join('')
+    const { provider } = makeProvider({
+      readFile: async () => ({ content: html, total_lines: 5 }),
+    })
+    const root = await mountViewer('mock.html', provider)
+
+    expect(htmlPreviewProps).toHaveLength(1)
+    expect(findAllByClass(root, 'view-switch')).toHaveLength(1)
+    expect(lastMonacoEnabled()).toBe(false)
+    expect(flatText(root)).toContain('未加载')
+  })
+
   it('txt 走既有 ready 路径：Monaco 启用，不进新分支（H2）', async () => {
     const { provider, calls } = makeProvider({
       readFile: async () => ({ content: 'plain text', total_lines: 1 }),
