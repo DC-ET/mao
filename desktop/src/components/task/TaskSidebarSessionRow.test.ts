@@ -3,7 +3,7 @@
 // 标准分组悬停只剩归档、已归档分组只剩恢复 + 删除。聚焦列表与归档区共用本行组件，
 // 因此这里的三条用例同时覆盖三个入口。
 // @vitest-environment jsdom
-import { createApp, h, reactive } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,6 +21,13 @@ vi.mock('../../utils/avatar', () => ({ resolveAvatarUrl: (url?: string) => url ?
 import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskFocusList from './TaskFocusList.vue'
 import TaskArchivedSection from './TaskArchivedSection.vue'
+import { useDraftStore } from '../../stores/draft'
+import {
+  createMemoryDraftPersistence,
+  resetDraftPersistence,
+  setDraftPersistence,
+  type DraftMeta,
+} from '../../stores/draft-persist'
 
 const session = (id: string) => ({
   id,
@@ -56,13 +63,13 @@ function rowHandlers() {
   }
 }
 
-function mount(component: any, props: Record<string, unknown>) {
+function mount(component: any, props: Record<string, unknown>, pinia = createPinia()) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp({ render: () => h(component as any, { ...rowHandlers(), ...props } as any) })
-  app.use(createPinia())
+  app.use(pinia)
   app.mount(host)
-  return { host, app }
+  return { host, app, pinia }
 }
 
 /** 行内快捷操作按钮的 title 集合（图标按钮无可见文本，title/aria-label 是唯一语义） */
@@ -138,5 +145,85 @@ describe('TaskSidebarSessionRow 行内操作按钮', () => {
     })
     expect(actionTitles(host)).toEqual(['恢复', '删除任务'])
     app.unmount()
+  })
+})
+
+describe('TaskSidebarSessionRow 草稿预览', () => {
+  it('有本机草稿时副标题显示「草稿」标记与草稿正文，而不是最近一条消息', async () => {
+    const { host, app, pinia } = mount(TaskSidebarSessionRow, {
+      session: { ...session('1'), lastUserText: '上一条已发送' },
+      status: 'idle',
+      active: false,
+    })
+    useDraftStore(pinia).setDraft('s:1', { html: '<p>还没发</p>', text: '还没发', files: [] })
+    await nextTick()
+    const sub = host.querySelector('.row-sub') as HTMLElement
+    expect(sub.classList.contains('is-draft')).toBe(true)
+    expect(host.querySelector('.draft-tag')?.textContent).toBe('草稿')
+    expect(sub.textContent).toBe('草稿还没发')
+    app.unmount()
+  })
+
+  it('草稿清空后回退到最近一条用户消息', async () => {
+    const { host, app, pinia } = mount(TaskSidebarSessionRow, {
+      session: { ...session('1'), lastUserText: '上一条已发送' },
+      status: 'idle',
+      active: false,
+    })
+    const draftStore = useDraftStore(pinia)
+    draftStore.setDraft('s:1', { html: '<p>还没发</p>', text: '还没发', files: [] })
+    await nextTick()
+    expect(host.querySelector('.draft-tag')).toBeTruthy()
+    draftStore.clearDraft('s:1')
+    await nextTick()
+    expect(host.querySelector('.draft-tag')).toBeNull()
+    expect(host.querySelector('.row-sub')?.textContent).toBe('上一条已发送')
+    app.unmount()
+  })
+
+  it('草稿只有待发图片时显示占位文案', async () => {
+    const { host, app, pinia } = mount(TaskSidebarSessionRow, {
+      session: session('1'),
+      status: 'idle',
+      active: false,
+    })
+    useDraftStore(pinia).setDraft('s:1', {
+      html: '',
+      text: '',
+      files: [{ file: new File(['x'], 'x.png'), previewUrl: 'blob:x' }],
+    })
+    await nextTick()
+    expect(host.querySelector('.row-sub')?.textContent).toBe('草稿图片')
+    app.unmount()
+  })
+
+  it('刷新后只有落库 meta 时也能显示草稿（列表读 hydrate 的 meta）', async () => {
+    const persistence = createMemoryDraftPersistence()
+    setDraftPersistence(persistence)
+    try {
+      const meta: DraftMeta = {
+        userId: 7,
+        draftKey: 's:1',
+        html: '<p>刷新前写了一半</p>',
+        text: '刷新前写了一半',
+        quotes: [],
+        files: [],
+        updatedAt: Date.now(),
+      }
+      await persistence.writeMeta(meta, [], [])
+
+      const { host, app, pinia } = mount(TaskSidebarSessionRow, {
+        session: session('1'),
+        status: 'idle',
+        active: false,
+      })
+      await useDraftStore(pinia).hydrate(7)
+      await nextTick()
+      expect(host.querySelector('.draft-tag')?.textContent).toBe('草稿')
+      expect(host.querySelector('.row-sub')?.textContent).toBe('草稿刷新前写了一半')
+      app.unmount()
+    } finally {
+      resetDraftPersistence()
+    }
   })
 })

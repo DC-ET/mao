@@ -141,6 +141,14 @@ interface BuiltWrite {
 
 export const useDraftStore = defineStore('draft', () => {
   const drafts = ref<Map<string, DraftEntry>>(new Map())
+  /**
+   * 变更版本号：metas 是普通 Map（非响应式），列表等外部展示靠这个 ref 感知
+   * 落库草稿的新增/删除，避免把整张 Map 换成响应式结构。
+   */
+  const revision = ref(0)
+  function touch(): void {
+    revision.value++
+  }
   /** 已被显式清除的键：卸载兜底保存时跳过，防止已删会话/任务的草稿复活 */
   const clearedKeys = new Set<string>()
   /** hydrate 到的、或上一次成功落库的 meta。字节还没读进 Map 时，恢复走这里。 */
@@ -180,6 +188,7 @@ export const useDraftStore = defineStore('draft', () => {
     lastFiles.delete(key)
     blobSuppressed.delete(key)
     suppressedFp.delete(key)
+    touch()
   }
 
   function clearTimer(key: string): void {
@@ -258,6 +267,7 @@ export const useDraftStore = defineStore('draft', () => {
   function setDraft(key: string, entry: DraftEntry, mode: DraftPersistMode = 'now'): void {
     const id = String(key)
     bump(id)
+    touch()
     clearedKeys.delete(id)
     if (fileLoading.has(id) && entry.files.length === 0) {
       const meta = metas.get(id)
@@ -355,6 +365,7 @@ export const useDraftStore = defineStore('draft', () => {
     blobSuppressed.clear()
     suppressedFp.clear()
     failedWrites.clear()
+    touch()
     userId = null
   }
 
@@ -373,6 +384,8 @@ export const useDraftStore = defineStore('draft', () => {
         for (const raw of rows) {
           if (!isValidDraftMeta(raw) || raw.userId !== id) continue
           if (drafts.value.has(raw.draftKey) || fileLoading.has(raw.draftKey)) continue
+          // 登录后 hydrate 期间用户已清空的键不能复活（列表会读到 meta）
+          if (clearedKeys.has(raw.draftKey)) continue
           metas.set(raw.draftKey, {
             ...raw,
             quotes: raw.quotes.map(quote => ({ ...quote })),
@@ -383,6 +396,7 @@ export const useDraftStore = defineStore('draft', () => {
       } catch (error) {
         console.warn('[draft] hydrate failed', error)
       }
+      touch()
     })()
     hydrateInflight = run.finally(() => { hydrateInflight = null })
     return hydrateInflight
@@ -708,6 +722,7 @@ export const useDraftStore = defineStore('draft', () => {
 
   return {
     drafts,
+    revision,
     getDraft,
     getDraftMeta,
     setDraft,

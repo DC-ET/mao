@@ -980,6 +980,23 @@
   vertical-align: 0.5px;
 }
 
+/* 未发送草稿：列表副标题加「草稿」标记，文字略强于普通预览，便于和最近消息区分 */
+.task-index-panel .draft-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--sb-primary);
+  background: var(--sb-selected);
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 5px;
+  vertical-align: 0.5px;
+}
+
+.task-index-panel .row-sub.is-draft {
+  color: var(--sb-ink-2);
+}
+
 .task-index-panel .history-toggle,
 .task-index-panel .group-toggle {
   width: 100%;

@@ -51,6 +51,28 @@ export function sessionPrimaryText(session: { title?: string; summary?: string |
 }
 
 const USER_PREVIEW_LIMIT = 160
+const DRAFT_PREVIEW_LIMIT = 60
+
+/** 草稿在列表里只需要结构信息；用最小字段，避免侧栏文案依赖 draft store 类型。 */
+export interface DraftPreviewSource {
+  text?: string
+  files?: Array<{ previewUrl?: string; type?: string }>
+  quotes?: unknown[]
+}
+
+/**
+ * 会话列表副标题用的草稿预览：正文压成一行；只有待发图片/附件或引用时给占位文案。
+ * 草稿只存在本机，发送或清空后列表自动回退到最近一条用户消息。
+ */
+export function draftPreviewText(entry?: DraftPreviewSource | null): string {
+  if (!entry) return ''
+  const text = (entry.text || '').replace(/\s+/g, ' ').trim()
+  if (text) return text.length > DRAFT_PREVIEW_LIMIT ? clipByCodePoints(text, DRAFT_PREVIEW_LIMIT) : text
+  const files = entry.files ?? []
+  if (files.length > 0) return files.some(file => file.previewUrl || (file.type ?? '').startsWith('image/')) ? '图片' : '附件'
+  if ((entry.quotes?.length ?? 0) > 0) return '引用回复'
+  return ''
+}
 
 /** 刚发出的用户消息压成一行，给列表副标题即时用。纯图片显示「图片」。 */
 export function lastUserPreviewText(content?: string | null, hasImages = false): string {

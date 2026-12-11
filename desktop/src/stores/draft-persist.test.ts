@@ -148,6 +148,16 @@ describe('草稿落库调度', () => {
     expect((await persistence.loadMetas(2))[0]?.text).toBe('乙')
   })
 
+  it('hydrate 期间已显式清除的草稿不会从库里复活', async () => {
+    const persistence = createMemoryDraftPersistence()
+    setDraftPersistence(persistence)
+    await persistence.writeMeta(textMeta(1, 's:1', '已删', 1), [], [])
+    const store = useDraftStore()
+    store.clearDraftAndMark('s:1')
+    await store.hydrate(1)
+    expect(store.getDraftMeta('s:1')).toBeUndefined()
+  })
+
   it('附件指纹不变时不重写字节；标注替换会换 blob 并删掉旧的', async () => {
     const persistence = createMemoryDraftPersistence()
     setDraftPersistence(persistence)

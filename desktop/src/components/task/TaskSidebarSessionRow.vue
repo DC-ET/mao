@@ -91,8 +91,9 @@
         </span>
       </span>
       <span class="row-bottom">
-        <span class="row-sub" :class="{ 'is-empty': !secondary && !groupTag }">
-          <span v-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>{{ secondary || (groupTag ? '' : '') }}
+        <span class="row-sub" :class="{ 'is-draft': !!draftText, 'is-empty': !draftText && !secondary && !groupTag }">
+          <span v-if="draftText" class="draft-tag">草稿</span>
+          <span v-else-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>{{ draftText || secondary }}
         </span>
         <span v-if="pillLabel" class="status-pill" :class="status">{{ pillLabel }}</span>
         <span v-else-if="status === 'unread'" class="unread-dot" title="未读"></span>
@@ -106,12 +107,14 @@ import { computed } from 'vue'
 import { Check, Close, Delete, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import { useAgentStore } from '../../stores/agent'
+import { useDraftStore } from '../../stores/draft'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import {
   avatarMark,
   avatarTone,
+  draftPreviewText,
   formatSidebarTime,
   sessionActivityTime,
   sessionAvatarText,
@@ -157,10 +160,18 @@ const props = defineProps<{
 const editingTitle = defineModel<string>('editingTitle', { default: '' })
 const now = useRelativeTime()
 const agentStore = useAgentStore()
+const draftStore = useDraftStore()
 
 const rowZone = computed(() => props.zone ?? 'standard')
 const primary = computed(() => sessionPrimaryText(props.session))
 const secondary = computed(() => sessionSecondaryText(props.session))
+/** 本机草稿按主会话键隔离；打字即时反映到列表，发送/清空后自动回退 secondary。 */
+const draftText = computed(() => {
+  // revision 依赖：刷新后草稿只落在非响应式的 metas 里，靠它触发列表刷新
+  void draftStore.revision
+  const key = `s:${props.session.id}`
+  return draftPreviewText(draftStore.getDraft(key) ?? draftStore.getDraftMeta(key))
+})
 const timeText = computed(() => formatSidebarTime(sessionActivityTime(props.session), now.value))
 const agent = computed(() => agentStore.getAgentById(props.session.agentId))
 const mark = computed(() => sessionAvatarText(props.session))

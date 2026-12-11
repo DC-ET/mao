@@ -13,6 +13,7 @@ import {
   sessionPrimaryText,
   sessionSecondaryText,
   sidebarStatusLabel,
+  draftPreviewText,
 } from './sidebarVisual'
 
 describe('sidebarVisual', () => {
@@ -88,6 +89,17 @@ describe('sidebarVisual', () => {
       lastUserText: '把 desktop 重新部署一下',
     })).toBe('把 desktop 重新部署一下')
     expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('')
+  })
+
+  it('草稿预览：正文压成一行并截断，只有附件/引用时给占位文案', () => {
+    expect(draftPreviewText(null)).toBe('')
+    expect(draftPreviewText({ text: '  还没\n发出去的  草稿 ' })).toBe('还没 发出去的 草稿')
+    expect(draftPreviewText({ text: 'x'.repeat(80) })).toHaveLength(60)
+    expect(draftPreviewText({ text: '', files: [{ previewUrl: 'blob:x' }] })).toBe('图片')
+    expect(draftPreviewText({ text: '', files: [{ type: 'image/png' }] })).toBe('图片')
+    expect(draftPreviewText({ text: '', files: [{ previewUrl: '' }] })).toBe('附件')
+    expect(draftPreviewText({ text: '', files: [], quotes: [{ id: 'q1' }] })).toBe('引用回复')
+    expect(draftPreviewText({ text: '正文', files: [{ previewUrl: '' }] })).toBe('正文')
   })
 
   it('列表时间取树活跃时间，没有则回落到 updatedAt', () => {
