@@ -576,6 +576,23 @@ describe('StreamingWsHandler browser live 协作输入（方案 2026-11-27 §6�
     });
   });
 
+  it('reload 导航事件通过校验并原样转发 runner（刷新当前页，无参数载荷）', async () => {
+    const { handler, registry } = buildHandler();
+    registry.getUserId.mockImplementation((s: { id: string }) => (s.id.startsWith('r') ? null : 7));
+    const { runner, userSocket } = await setup(handler);
+    registry.sendToConnection.mockClear();
+
+    await handler.processTextMessage(userSocket, JSON.stringify({
+      type: 'browser_live_input', sessionId: 11,
+      data: { targetId: 'T1', events: [{ type: 'reload' }] },
+    }));
+    await flushMicrotasks();
+    expect(registry.sendToConnection).toHaveBeenCalledWith(runner, {
+      type: 'browser_live_input',
+      data: { targetId: 'T1', events: [{ type: 'reload' }] },
+    });
+  });
+
   it('非属主 / 不存在的会话：静默丢弃，不回错误帧、不转发', async () => {
     const foreign = buildHandler({ getSession: vi.fn(async () => session({ userId: 8 })) });
     foreign.registry.getUserId.mockReturnValue(7);

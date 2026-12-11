@@ -1423,6 +1423,11 @@ export class StreamingWsHandler {
           if (!this.isValidTouchPoints(ev.points, ev.type as string)) return null;
           if (!this.isInputMods(ev.modifiers)) return null;
           break;
+        case 'reload':
+          // 无参数导航命令（刷新当前页）：没有坐标/按键/文本载荷，在 default 之外显式
+          // 放行，否则会被当成未知类型整批丢弃。后端只做属主/限速/转发，Page.reload 由
+          // sidecar 翻译注入；旧 sidecar 不识别时在其校验处静默丢弃，不影响其他输入。
+          break;
         default:
           return null;
       }

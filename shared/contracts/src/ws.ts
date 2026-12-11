@@ -472,7 +472,15 @@ export type BrowserInputEvent =
    * touchEnd / touchCancel 的 points = 被释放/取消的触点，空数组 = 全部释放/取消
    * （语义 2026-11-28 真机 POC 实测确认）。
    */
-  | { type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel'; points: BrowserTouchPoint[]; modifiers?: number };
+  | { type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel'; points: BrowserTouchPoint[]; modifiers?: number }
+  /**
+   * 导航命令：请求刷新当前页面（无坐标 / 按键 / 文本载荷）。复用 browser_live_input
+   * 通道——属主校验、按会话限速、targetId 路由与 Electron/WS 全链路透传均现成，采集端
+   * 翻译为 CDP `Page.reload`。不能用 F5/Ctrl+R 按键模拟：Input.dispatchKeyEvent 只把
+   * 按键送进页面渲染器，触发不了浏览器进程级的刷新命令（Puppeteer/Playwright 的 reload
+   * 同样走 Page.reload）。旧采集端不识别本类型时在事件校验处整批静默丢弃，不报错。
+   */
+  | { type: 'reload' };
 
 /** 触摸点：id 为触点槽位（同一触摸交互内跨事件保持一致）。 */
 export interface BrowserTouchPoint {

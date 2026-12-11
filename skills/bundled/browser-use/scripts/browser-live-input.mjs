@@ -135,6 +135,9 @@ export function validInputBatch(data) {
         if (!validTouchPoints(e.points, e.type)) return null;
         if (!isMods(e.modifiers)) return null;
         break;
+      case 'reload':
+        // 无参数导航命令（刷新当前页）：无坐标/按键/文本可校验，显式放行；未知类型仍走 default 拒绝。
+        break;
       default:
         return null;
     }
@@ -210,6 +213,12 @@ export function inputDispatchPlan(e) {
     };
     if (e.modifiers != null) params.modifiers = e.modifiers;
     return { method: 'Input.dispatchTouchEvent', params };
+  }
+  if (e.type === 'reload') {
+    // 浏览器级刷新：不能用 F5/Ctrl+R 按键模拟（Input.dispatchKeyEvent 只进页面渲染器，
+    // 到不了浏览器进程的刷新命令），必须走 Page.reload（与 Puppeteer/Playwright 的 reload 同路）。
+    // ignoreCache:false = 普通刷新（允许缓存校验）；Page 域在该 page session 已随 screencast 可用。
+    return { method: 'Page.reload', params: { ignoreCache: false } };
   }
   return { method: 'Input.insertText', params: { text: e.text } };
 }

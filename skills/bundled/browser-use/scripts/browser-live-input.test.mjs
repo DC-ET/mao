@@ -207,6 +207,10 @@ test('注入计划：mouse 系带 modifiers，keyDown 映射 rawKeyDown', () => 
 
   const ime = inputDispatchPlan({ type: 'insertText', text: '你好' });
   assert.deepEqual(ime, { method: 'Input.insertText', params: { text: '你好' } });
+
+  // reload 是无参数导航命令：走 Page.reload（浏览器级刷新），不是 Input 按键
+  const reload = inputDispatchPlan({ type: 'reload' });
+  assert.deepEqual(reload, { method: 'Page.reload', params: { ignoreCache: false } });
 });
 
 test('注入：事件按序注入到目标页 session（输入不再驱动提帧——严格锁帧）', () => {
@@ -227,6 +231,24 @@ test('注入：事件按序注入到目标页 session（输入不再驱动提帧
   assert.equal(calls.length, 2);
   assert.ok(calls.every((c) => c.sessionId === 'SID-P1'));
   assert.equal(page.lastInputAt, undefined, 'lastInputAt 已随定向提帧率删除');
+});
+
+test('注入：reload 事件经校验放行并翻译为 Page.reload 路由到目标页', () => {
+  const page = mkPage('SID-R1');
+  const browsers = mkBrowsers({ default: { T1: page } });
+  const calls = [];
+  const applyInput = createInputApplier({
+    browsers,
+    getLastActiveFrame: () => ({ cliSession: 'default', targetId: 'T1' }),
+    cdpCall: (entry, method, params, sessionId) => calls.push({ method, params, sessionId }),
+    rateLimiter: null,
+    log: () => {},
+  });
+  // validInputBatch 对 reload 放行：若被当未知类型拒绝，applyInput 返回 0、无 CDP 调用
+  const n = applyInput({ targetId: 'T1', events: [{ type: 'reload' }] });
+  assert.equal(n, 1);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { method: 'Page.reload', params: { ignoreCache: false }, sessionId: 'SID-R1' });
 });
 
 // ---------- 画质/帧率双形态解析（常开协作方案 2026-11-28） ----------

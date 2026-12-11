@@ -2,7 +2,38 @@
   <div class="browser-live" :class="[`variant-${variant}`, { draggable: variant === 'pip' }]">
     <header class="live-header">
       <span v-if="variant === 'pip'" class="drag-spacer" aria-hidden="true"></span>
-      <span class="live-title" :title="state?.pageUrl || ''">{{ title }}</span>
+      <!-- Tab 实时模式：居中地址栏（刷新 + URL + 复制），替代旧版左上角纯文本地址；
+           PiP 小窗 / 回放 / 非实时仍走下方纯文本标题 -->
+      <div v-if="variant === 'tab' && viewMode === 'live'" class="address-bar">
+        <div class="addr-pill">
+          <el-tooltip content="刷新页面" placement="bottom" :show-after="150" :disabled="!canReload">
+            <button
+              class="addr-icon-btn"
+              type="button"
+              aria-label="刷新当前页面"
+              :disabled="!canReload"
+              @click="onReload"
+            >
+              <el-icon><RefreshRight /></el-icon>
+            </button>
+          </el-tooltip>
+          <span class="addr-url" :class="{ 'is-placeholder': !displayUrl }" :title="fullUrl || title">
+            {{ displayUrl || '等待浏览器打开…' }}
+          </span>
+          <el-tooltip content="复制地址" placement="bottom" :show-after="150" :disabled="!fullUrl">
+            <button
+              class="addr-icon-btn"
+              type="button"
+              aria-label="复制页面地址"
+              :disabled="!fullUrl"
+              @click="copyUrl"
+            >
+              <el-icon><CopyDocument /></el-icon>
+            </button>
+          </el-tooltip>
+        </div>
+      </div>
+      <span v-else class="live-title" :title="state?.pageUrl || ''">{{ title }}</span>
       <span v-if="viewMode === 'live' && state?.cliSession && state.cliSession !== 'default'" class="cli-chip">{{ state.cliSession }}</span>
       <!-- 「Agent 执行中」徽标（决策记录：做，非阻断纯提示）：Agent 的命令可能与用户输入交织 -->
       <span v-if="viewMode === 'live' && agentRunning" class="agent-badge" title="Agent 的命令可能与你的输入交织">Agent 执行中</span>
@@ -248,11 +279,12 @@
  * browserLiveStore（Electron 下由主进程枢纽扇出；Web 下由 useStreamWS 直喂）。
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import { ElIcon } from 'element-plus'
-import { Back, Close, CopyDocument, Setting, VideoPause } from '@element-plus/icons-vue'
+import { ElIcon, ElMessage } from 'element-plus'
+import { Back, Close, CopyDocument, RefreshRight, Setting, VideoPause } from '@element-plus/icons-vue'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
+import { copyText } from '../../utils/clipboard'
 import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, insertTextEvents, softBeforeInputEvents, translateKeyEvent, trapKeyAction } from '../../utils/browserLiveInput'
 import { FPS_OPTIONS, QUALITY_OPTIONS, effectiveQualityOf, loadDisplayPrefs, qualityControlOf, saveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
 import type { BrowserLiveDisplayPrefs } from '../../utils/browserLiveDisplayPrefs'
@@ -298,6 +330,45 @@ const title = computed(() => {
   } catch { /* 非 URL 原样展示（截断交给 CSS） */ }
   return url.length > 60 ? `${url.slice(0, 60)}…` : url
 })
+
+// ---------- 居中地址栏（真实浏览器观感：刷新 + URL + 复制） ----------
+/** 完整地址（复制 / tooltip 用）；无地址时为空串 */
+const fullUrl = computed(() => (state.value?.pageUrl || '').trim())
+/** 地址栏展示文本：去掉协议、保留 host+path+query；非 http(s) 原样显示，超长交给 CSS 省略号 */
+const displayUrl = computed(() => simplifyPageUrl(fullUrl.value))
+/** 刷新可用：直播中且采集端声明支持协作控制（reload 复用 input 通道与页面路由）。
+ *  旧采集端不识别 reload 时在事件校验处静默丢弃（与未知帧忽略同口径），不影响画面与其他操作。 */
+const canReload = computed(() =>
+  state.value?.isLive === true && state.value?.startedControl === true
+)
+
+function simplifyPageUrl(raw: string): string {
+  if (!raw) return ''
+  try {
+    const parsed = new URL(raw)
+    return parsed.host + (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search
+  } catch {
+    return raw
+  }
+}
+
+async function copyUrl() {
+  const url = fullUrl.value
+  if (!url) return
+  const ok = await copyText(url)
+  if (ok) ElMessage.success('页面地址已复制')
+  else ElMessage.error('复制失败，请手动选择地址复制')
+}
+
+/** 刷新远端浏览器当前页：经协作输入通道发无参数 reload 事件，采集端翻译为 CDP Page.reload
+ *  （合成 F5/Ctrl+R 到不了浏览器进程的刷新命令，必须 Page.reload）。targetId 取最新帧
+ *  meta，缺省 null 由采集端回退最近出帧页。 */
+function onReload() {
+  const sid = numericSessionId.value
+  if (sid == null || !canReload.value) return
+  const targetId = state.value?.frameMeta?.targetId ?? null
+  store.inputBrowser(sid, { targetId, events: [{ type: 'reload' }] })
+}
 
 const STOP_REASON_TEXT: Record<string, string> = {
   browser_exit: '浏览器已关闭',
@@ -1097,6 +1168,72 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   min-width: 0;
   flex: 1;
+}
+/* 居中地址栏（Tab 实时模式）：address-bar 本身是 flex:1 弹性区（承接旧 live-title 的弹簧
+   角色，把右侧 chip/操作按钮顶到最右），胶囊在可用区内居中；右侧内容保持自然宽度，空间
+   不足时胶囊收缩、URL 走省略号，绝不与按钮重叠（与真实浏览器 omnibox 同一响应式语义）。 */
+.address-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.addr-pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(460px, 100%);
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px 0 6px;
+  background: #23232c;
+  border: 1px solid #2c2c36;
+  border-radius: 12px;
+  transition: border-color 0.15s ease;
+}
+.addr-pill:hover {
+  border-color: #3d3d4c;
+}
+.addr-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1;
+  color: #d6d6e0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.addr-url.is-placeholder {
+  color: #6e6e80;
+}
+.addr-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #a8a8b8;
+  cursor: pointer;
+}
+.addr-icon-btn .el-icon {
+  font-size: 13px;
+}
+.addr-icon-btn:hover:not(:disabled) {
+  background: #2c2c36;
+  color: #e6e6eb;
+}
+.addr-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 .cli-chip {
   font-size: 10px;
