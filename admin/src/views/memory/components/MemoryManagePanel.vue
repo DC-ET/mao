@@ -151,9 +151,10 @@
       <ResponsivePagination
         class="pagination"
         v-model:currentPage="page"
-        :page-size="pageSize"
+        v-model:page-size="pageSize"
         :total="total"
         @current-change="fetchList"
+        @size-change="handleSizeChange"
       />
     </el-card>
 
@@ -383,6 +384,12 @@ async function fetchList() {
   } finally {
     loading.value = false
   }
+}
+
+/** 切换每页条数：回到第 1 页按新 pageSize 重查（page-size 是受控值，不重查就会回弹到旧条数） */
+function handleSizeChange() {
+  page.value = 1
+  void fetchList()
 }
 
 /** 筛选控件变化即查询；不满足 D5 时静默清空结果（显式提示留给查询按钮） */
