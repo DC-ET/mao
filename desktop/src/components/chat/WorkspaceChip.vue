@@ -27,8 +27,7 @@
       </template>
       <WorkspacePanel @done="configVisible = false">
         <div class="ws-config">
-          <div v-if="showExecMode" class="ws-exec-section">
-            <div class="ws-section-title">执行位置</div>
+          <div v-if="showExecMode" class="ws-exec-section" role="group" aria-label="执行位置">
             <div class="mode-seg">
               <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
                 <el-icon :size="12"><Cloudy /></el-icon> 云端
@@ -93,8 +92,7 @@
       >
         <WorkspacePanel @done="configVisible = false">
           <div class="ws-config is-mobile">
-            <div v-if="showExecMode" class="ws-exec-section">
-              <div class="ws-section-title">执行位置</div>
+            <div v-if="showExecMode" class="ws-exec-section" role="group" aria-label="执行位置">
               <div class="mode-seg">
                 <button type="button" class="mode-btn" :class="{ active: executionMode === 'CLOUD' }" @click="switchMode('CLOUD')">
                   <el-icon :size="12"><Cloudy /></el-icon> 云端
@@ -350,13 +348,6 @@ function onGitCloneUrlChange(value: string) {
 
 .ws-exec-section {
   flex: none;
-}
-
-.ws-section-title {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  font-weight: 500;
-  margin-bottom: 6px;
 }
 
 .mode-seg {
