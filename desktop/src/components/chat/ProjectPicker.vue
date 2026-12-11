@@ -1,8 +1,6 @@
 <template>
   <div class="project-picker" :class="{ 'is-mobile': isMobile }">
     <div ref="bodyRef" class="pp-body">
-      <div class="pp-title">工作区</div>
-
       <!-- 项目列表未就绪：骨架占位，不渲染任何会跳变的选项（技术方案 2026-12-05 §5.6） -->
       <template v-if="cloudProjects == null">
         <div class="pp-skeleton" aria-hidden="true"></div>
@@ -137,8 +135,6 @@
         </div>
       </template>
     </div>
-
-    <WorkspaceSummary class="pp-footer" :head="summary.head" :name="summary.name" :path="summary.path" />
   </div>
 </template>
 
@@ -157,10 +153,8 @@ import {
   findCloudProjectOption,
   groupIconKind,
   isChannelWorkspacePath,
-  shortWorkspacePath,
   sortCloudWorkspaceOptions,
   validateProjectSlug,
-  validateHttpsGitUrl,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
 import { channelLabelsVersion } from '../../utils/channel-labels'
@@ -170,13 +164,14 @@ import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import GitCloneUrlField from './GitCloneUrlField.vue'
-import WorkspaceSummary from './WorkspaceSummary.vue'
 import './workspace-picker-list.css'
 
 /**
  * 工作区选择器（技术方案 2026-12-05 §4）：列表 + 固定项「不关联工作区」+ 并排动作
- * 「新建工作区 / 从 Git 克隆」+ 行内展开 + 底栏结果摘要。居中态浮层/抽屉与 docked
+ * 「新建工作区 / 从 Git 克隆」+ 行内展开反馈。居中态浮层/抽屉与 docked
  * 配置条弹层共用，消除「多套渲染、chip 版更差」（P1-8）。列表按会话数倒序（2026-12-06）。
+ * 选中结果由列表高亮与输入区 chip 回显承载，不再设常驻底栏摘要（2026-12-11 移除，
+ * 其信息与高亮/chip/行内校验重复，且挤占弹层有限高度使列表可视行数过少）。
  *
  * 状态模型沿用现有字段（workspaceMode/cloudProjectKey/gitCloneUrl/gitBranch），
  * UI 来源由字段推导：existing → 选已有；new+名字 → 新建；new+空 → 临时；git → 克隆，
@@ -274,14 +269,6 @@ const source = computed<PickerSource>(() => {
   return props.cloudProjectKey ? 'new' : 'temp'
 })
 
-// 摘要在加载期按字段现状展示：显式预填/通道沿用不能在骨架窗口误报成「临时」
-// （§4.6 后果可见）——explicitWorkspace 只依赖 workspace/key，不依赖列表
-const effectiveSource = computed<PickerSource>(() => {
-  if (source.value !== 'loading') return source.value
-  if (explicitWorkspace.value) return 'explicit'
-  return props.cloudProjectKey ? 'new' : 'temp'
-})
-
 /**
  * 「新建工作区」表单是否展开：字段模型里 new + 空 key 与「临时」同态，UI 意图
  * （用户正在新建表单里）只能由本地状态承载，否则从临时态点「新建项目」永远
@@ -359,8 +346,6 @@ watch(source, (next, prev) => {
   if (prev === 'git' && next !== 'git') gitChoice.value = null
 })
 
-const gitUrlValid = computed(() => !props.gitCloneUrl.trim() || validateHttpsGitUrl(props.gitCloneUrl) === null)
-
 /* ---------------- 选择动作 ----------------
  * 发射顺序固定「先 mode 后 key」：上层 handleNewTaskWorkspaceModeChange 切换来源时
  * 会清空显式 workspace，若先发 key，通道条目的路径配对会被随后的 mode 切换抹掉。
@@ -398,45 +383,6 @@ function reuseExistingProject() {
   emit('update:workspaceMode', 'existing')
   emit('update:cloudProjectKey', `project:${gitSlug.value}`)
 }
-
-/* ---------------- 结果摘要（底栏两行，P0-2 解药） ---------------- */
-const summary = computed(() => {
-  if (effectiveSource.value === 'explicit') {
-    return { head: '已指定工作区', name: explicitWorkspaceLabel.value, path: shortWorkspacePath(props.workspace) }
-  }
-  switch (effectiveSource.value) {
-    case 'existing': {
-      const picked = selectedProject.value
-      if (picked) return { head: '将使用工作区', name: projectLabel(picked), path: shortWorkspacePath(picked.path) }
-      return {
-        head: '将使用工作区',
-        name: props.cloudProjectKey || '—',
-        path: props.cloudProjectKey ? `…/projects/${props.cloudProjectKey}` : '—',
-      }
-    }
-    case 'new': {
-      const name = (props.cloudProjectKey || '').trim()
-      if (!name || nameError.value) return { head: '工作区名待修正', name: '—', path: '—' }
-      return nameDup.value
-        ? { head: '将复用已有工作区', name, path: `…/projects/${name}` }
-        : { head: '将新建工作区', name, path: `…/projects/${name}` }
-    }
-    case 'temp':
-      return { head: '将使用临时工作区', name: '', path: '…/{sessionId}' }
-    case 'git': {
-      if (!gitSlug.value || !gitUrlValid.value) return { head: '将克隆 Git 仓库', name: '—', path: '—' }
-      if (gitCollides.value && gitChoice.value === null) {
-        // 与 demo ⑦ 一致：重名未选择时摘要不预告一条注定失败的路径
-        return { head: '存在同名工作区，请先选择', name: gitSlug.value, path: '—' }
-      }
-      return gitCollides.value
-        ? { head: '将克隆到工作区（目录非空，预计失败）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
-        : { head: '将克隆到工作区（浅克隆）', name: gitSlug.value, path: `…/projects/${gitSlug.value}` }
-    }
-    default:
-      return { head: '工作区', name: '—', path: '—' }
-  }
-})
 </script>
 
 <style scoped>
@@ -458,18 +404,6 @@ const summary = computed(() => {
 
 .pp-body::-webkit-scrollbar {
   display: none;
-}
-
-.pp-footer {
-  flex: none;
-  margin-top: 10px;
-}
-
-.pp-title {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-  font-weight: 500;
-  margin: 0 0 6px;
 }
 
 /* 骨架 */
