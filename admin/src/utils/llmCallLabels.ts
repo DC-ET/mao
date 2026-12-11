@@ -13,6 +13,7 @@ const SCENE_LABELS: Record<LlmCallScene, string> = {
   session_title: '会话标题',
   git_commit_message: 'Git 提交信息',
   feedback_experience_draft: '负反馈转经验',
+  jev_prefilter: 'Jev 前置决策',
   danger_assess: '危险评估',
   proxy_approve: '代理审批',
   voice_synthesis: '语音合成',

@@ -649,6 +649,12 @@ describe('ToolDispatcher', () => {
       expect(r.status).toBe('success');
       expect(r.approvalMark).toEqual({ mode: 'jev', approved: true, reason: '前置决策判定低风险（P=0.03）' });
       expect(proxyApprover.decide).not.toHaveBeenCalled();
+      expect(jev.assessRisk).toHaveBeenCalledWith(expect.objectContaining({
+        toolName: 'shell',
+        userId: 9,
+        sessionId: 7,
+        agentId: null,
+      }));
     });
 
     it('jevHighRiskHandsOffToLlm', async () => {

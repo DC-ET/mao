@@ -44,6 +44,97 @@ describe('JevRiskAssessor', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('does not record when apiKey is empty because no upstream request is attempted', async () => {
+    const record = vi.fn(async () => {});
+    const assessor = new JevRiskAssessor(settings({ apiKey: '' }), { record });
+    await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}', userId: 9, sessionId: 7 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('records a successful upstream call with usage, model and attribution', async () => {
+    fetchMock.mockResolvedValue(okResponse(0.03));
+    const record = vi.fn(async () => {});
+    const assessor = new JevRiskAssessor(settings(), { record });
+
+    const result = await assessor.assessRisk({
+      toolName: 'shell', argumentsJson: '{"command":"ls"}', userId: 9, sessionId: 7, agentId: 3,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0]![0]).toMatchObject({
+      userId: 9,
+      sessionId: 7,
+      agentId: 3,
+      configuredModel: 'jev-latest',
+      responseModel: 'jev-1.13.0',
+      usage: { promptTokens: 427, completionTokens: 22, totalTokens: 449 },
+      costMicros: null,
+      success: true,
+      errorMessage: null,
+    });
+    expect(record.mock.calls[0]![0].durationMs).toEqual(expect.any(Number));
+  });
+
+  it('records reported upstream cost in micros', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        model: 'jev-1.13.0',
+        answers: { high_risk: { type: 'noul', noul: 0.1 } },
+        usage: { input_tokens: 10, output_tokens: 2, cost: 0.000018 },
+      }),
+      text: async () => '',
+    } as unknown as Response);
+    const record = vi.fn(async () => {});
+    const assessor = new JevRiskAssessor(settings(), { record });
+
+    await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
+
+    expect(record.mock.calls[0]![0].costMicros).toBe(18);
+  });
+
+  it('records failed HTTP calls as unsuccessful without usage', async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 500,
+      text: async () => 'upstream boom',
+    } as unknown as Response);
+    const record = vi.fn(async () => {});
+    const assessor = new JevRiskAssessor(settings(), { record });
+
+    const result = await assessor.assessRisk({
+      toolName: 'shell', argumentsJson: '{}', userId: 9, sessionId: 7,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('http 500');
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0]![0]).toMatchObject({
+      userId: 9,
+      sessionId: 7,
+      agentId: null,
+      responseModel: null,
+      usage: null,
+      costMicros: null,
+      success: false,
+      errorMessage: 'http 500',
+    });
+  });
+
+  it('swallows recorder failures and still returns the JEV result', async () => {
+    fetchMock.mockResolvedValue(okResponse(0.03));
+    const record = vi.fn(async () => { throw new Error('db down'); });
+    const assessor = new JevRiskAssessor(settings(), { record });
+
+    const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
+
+    expect(result.ok).toBe(true);
+    expect(result.highRisk).toBe(false);
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
   it('marks low risk below threshold', async () => {
     fetchMock.mockResolvedValue(okResponse(0.03));
     const assessor = new JevRiskAssessor(settings());

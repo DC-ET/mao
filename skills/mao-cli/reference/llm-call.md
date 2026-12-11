@@ -23,7 +23,7 @@
 |------|------|------|------|------|
 | `--page` | 否 | 整数 | 1 | 页码 |
 | `--size` | 否 | 整数 | 20 | 每页条数（最大 100） |
-| `--scene` | 否 | 字符串 | | 场景：`agent` / `compaction` / `session_title` / `git_commit_message` / `feedback_experience_draft` / `danger_assess` / `proxy_approve` / `voice_synthesis` / `feishu_summarize` / `connectivity_test` / `memory_extract` / `image_generation` / `session_progress` / `unknown`；后端按自由串过滤不校验，新场景随版本增加 |
+| `--scene` | 否 | 字符串 | | 场景：`agent` / `compaction` / `session_title` / `git_commit_message` / `feedback_experience_draft` / `jev_prefilter` / `danger_assess` / `proxy_approve` / `voice_synthesis` / `feishu_summarize` / `connectivity_test` / `memory_extract` / `image_generation` / `session_progress` / `unknown`；后端按自由串过滤不校验，新场景随版本增加 |
 | `--success` | 否 | 布尔 | | 仅成功或失败（`false` 为纯失败，不含取消） |
 | `--cancelled` | 否 | 布尔 | | 取消筛选：`true` 只查用户取消，`false` 排除取消 |
 | `--session-id` | 否 | 整数 | | 会话 ID |

@@ -388,7 +388,7 @@ export class ToolDispatcher {
       }
       const decision = await this.shouldRequireApproval(
         approvalDescriptor, effectiveToolName, level, argumentsJson, modelConfig, sessionId,
-        executionUserId ?? userId, contextSnapshot, mcpReadOnly,
+        executionUserId ?? userId, contextSnapshot, mcpReadOnly, routeAgentId,
       );
       // PROXY 级 AI 审批拒绝：不下发执行，直接把拒绝理由作为工具错误返回给主模型
       if (decision.llmVerdict && !decision.llmVerdict.approved) {
@@ -606,6 +606,8 @@ export class ToolDispatcher {
     contextSnapshot: string | null = null,
     /** MCP annotations.readOnlyHint === true：仅让「明确只读」的工具免审，不扩大任何风险面。 */
     mcpReadOnly = false,
+    /** ToolInvocation.agentId 按轮快照；仅用于 Jev 旁路记账归因，审批 LLM 场景仍保持 agentId=null。 */
+    approvalAgentId: number | null = null,
   ): Promise<ApprovalDecision> {
     // MCP 识别：descriptor.source 优先，mcp__ 前缀保留为 fallback（缺 descriptor 的直接实现/旧名场景）
     const isMcpTool = descriptor?.source === 'mcp' || (toolName != null && toolName.startsWith(MCP_TOOL_PREFIX));
@@ -620,7 +622,9 @@ export class ToolDispatcher {
         // MCP 无 LLM 推理阶段，维持一律人工审批，不经过前置决策（只读注解也不放宽 SMART）
         if (isMcpTool) return { needApproval: true, dangerReason: 'MCP 工具调用需要用户确认' };
         // Jev 前置：低风险直接放行；高风险或未配置/失败（null）则继续走 DangerAssessor
-        const pre = await this.tryJevPrefilter(toolName, argumentsJson);
+        const pre = await this.tryJevPrefilter(toolName, argumentsJson, {
+          userId, sessionId, agentId: approvalAgentId,
+        });
         if (pre && !pre.highRisk) return { needApproval: false, dangerReason: null };
         const approvalModel = await this.resolveApprovalModel(modelConfig);
         if (approvalModel == null) {
@@ -638,7 +642,9 @@ export class ToolDispatcher {
       case 'PROXY': {
         if (toolName !== 'shell' && !isMcpTool) return { needApproval: false, dangerReason: null };
         // Jev 前置：低风险直接放行（带标记）；高风险或未配置/失败（null）则交由审批 LLM 带上下文拍板
-        const pre = await this.tryJevPrefilter(toolName, argumentsJson);
+        const pre = await this.tryJevPrefilter(toolName, argumentsJson, {
+          userId, sessionId, agentId: approvalAgentId,
+        });
         if (pre && !pre.highRisk) {
           return {
             needApproval: false,
@@ -677,10 +683,14 @@ export class ToolDispatcher {
   }
 
   /** Jev 前置决策：仅返回成功解析的结果；未配置/调用失败/响应畸形一律返回 null（降级为直接走 LLM）。 */
-  private async tryJevPrefilter(toolName: string, argumentsJson: string): Promise<JevRiskResult | null> {
+  private async tryJevPrefilter(
+    toolName: string,
+    argumentsJson: string,
+    context: { userId: number | null; sessionId: number | null; agentId: number | null },
+  ): Promise<JevRiskResult | null> {
     if (!this.jevRiskAssessor) return null;
     try {
-      const result = await this.jevRiskAssessor.assessRisk({ toolName, argumentsJson });
+      const result = await this.jevRiskAssessor.assessRisk({ toolName, argumentsJson, ...context });
       return result.ok ? result : null;
     } catch (e) {
       harnessLog('warn', `Jev prefilter threw unexpectedly, degrading to LLM: ${(e as Error).message}`);

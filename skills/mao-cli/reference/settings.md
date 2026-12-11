@@ -188,7 +188,7 @@ mao settings test smtp --smtp-host smtp.example.com --smtp-port 465 --smtp-secur
 | `approval.jev.model` | `jev-latest` | Jev 前置决策模型名；OpenRouter 通道填 `typesafe/jev-1.13` |
 | `approval.jev.apiKey` | 空（secret） | Jev 前置决策 API Key；留空则关闭前置决策，直接由审批模型推理 |
 
-Jev 前置决策：低风险工具调用直接放行（跳过审批模型推理），高风险才交审批模型；工具名与参数会发往该第三方服务，配置 apiKey 即视为开启。前置决策异常/未配置时自动降级为直接走审批模型。
+Jev 前置决策：低风险工具调用直接放行（跳过审批模型推理），高风险才交审批模型；工具名与参数会发往该第三方服务，配置 apiKey 即视为开启。前置决策异常/未配置时自动降级为直接走审批模型。实际审批链路中的 Jev 请求会以 `jev_prefilter` 场景记入 `llm_call` / 用量流水（用户、会话、Agent、tokens、成败、耗时；上游返回 `cost` 时记成本）；未配置 Key 不发请求也不记账，管理后台「测试连接」属于探测请求，不写调用流水。
 
 管理后台「审批」卡片提供「测试连接」：用当前表单（可未保存）向端点发一次只读探测，校验 API Key 与决策协议响应。留空的端点 / 模型名 / API Key 回落已存配置。等价命令：`mao settings test jev`。
 

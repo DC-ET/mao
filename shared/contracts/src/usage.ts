@@ -19,6 +19,7 @@ export type LlmCallScene =
   | 'session_title'
   | 'git_commit_message'
   | 'feedback_experience_draft'
+  | 'jev_prefilter'
   | 'danger_assess'
   | 'proxy_approve'
   | 'voice_synthesis'
