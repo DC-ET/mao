@@ -541,12 +541,12 @@ describe('ModelService', () => {
         model: 'gpt-image-2.5-flare',
         clientImpersonation: 'codex',
       }),
-      { prompt: 'a white square', n: 1, size: '1024x1024', quality: 'low' },
+      { prompt: 'a professional product photo of a glossy red ceramic mug on a wooden table, soft studio lighting, sharp focus, realistic reflections, high detail', n: 1, size: '1024x1024', quality: 'low' },
     );
     expect(result).toEqual({
       connectivity: true,
       imageTest: true,
-      imagePrompt: 'a white square',
+      imagePrompt: 'a professional product photo of a glossy red ceramic mug on a wooden table, soft studio lighting, sharp focus, realistic reflections, high detail',
       imageRevisedPrompt: 'a plain white square',
       imageData: Buffer.from('png').toString('base64'),
       imageMime: 'image/png',
@@ -587,7 +587,7 @@ describe('ModelService', () => {
     expect(llmClient.chat).not.toHaveBeenCalled();
     expect(result.connectivity).toBe(false);
     expect(result.imageTest).toBe(true);
-    expect(result.imagePrompt).toBe('a white square');
+    expect(result.imagePrompt).toBe('a professional product photo of a glossy red ceramic mug on a wooden table, soft studio lighting, sharp focus, realistic reflections, high detail');
     expect(result.error).toBe('试生成失败: upstream rejected');
     expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({
       success: false,

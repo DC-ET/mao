@@ -30,8 +30,8 @@ import { errorText } from '../common/errors.js';
 
 const TTS_TEST_TEXT = '你好，欢迎使用 Mao 语音合成测试。';
 const TTS_TEST_AUDIO = { format: 'wav' };
-/** 文生图试生成：短提示 + 低质量，验证 /images/generations，不走聊天补全。 */
-const IMAGE_PROBE_PROMPT = 'a white square';
+/** 文生图试生成：固定的简单静物提示词（覆盖色彩/材质/光影，便于肉眼判断出图质量）+ 低质量，验证 /images/generations，不走聊天补全。 */
+const IMAGE_PROBE_PROMPT = 'a professional product photo of a glossy red ceramic mug on a wooden table, soft studio lighting, sharp focus, realistic reflections, high detail';
 const IMAGE_PROBE_SIZE = '1024x1024';
 const IMAGE_PROBE_QUALITY = 'low';
 
