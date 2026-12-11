@@ -17,8 +17,8 @@ describe('TitleGenerator', () => {
   it('generateTrimsAndTruncatesLongMessages', () => {
     expect(TitleGenerator.generate('  hello world  ')).toBe('hello world');
     const title = TitleGenerator.generate('a'.repeat(60));
-    expect(title).toHaveLength(53);
-    expect(title!.endsWith('...')).toBe(true);
+    expect(title).toHaveLength(15);
+    expect(title!.endsWith('…')).toBe(true);
   });
 
   it('preprocessConvertsSoleSkillMarkerToSlashCommand', () => {

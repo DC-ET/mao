@@ -124,6 +124,10 @@ async function mockLoggedInDesktopApi(page: Page) {
       data = p.endsWith('/sessions/30/messages') ? MESSAGES_OF_SIDE_30 : { messages: [], hasMore: false, nextBeforeMessageId: null }
     } else if (/\/sessions\/\d+\/queue$/.test(p)) {
       data = []
+    } else if (/\/sessions\/\d+\/todos$/.test(p)) {
+      // TaskInspector 的 todos prop 是数组；缺省走 catch-all 返回 {} 会触发 render error，
+      // 进而中断组件更新，新建的占位 Tab 不渲染。
+      data = []
     } else if (p.endsWith('/sessions/1')) {
       data = MAIN_SESSION
     } else if (/\/sessions\/\d+$/.test(p)) {

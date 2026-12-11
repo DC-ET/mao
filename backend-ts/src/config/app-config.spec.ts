@@ -52,6 +52,7 @@ describe('cloud runtime config', () => {
   const ENV_KEYS = [
     'MAO_CLOUD_RUNTIME', 'MAO_CONTAINER_IDLE_MINUTES', 'MAO_CONTAINER_IMAGE',
     'MAO_CONTAINER_CHANNEL_DIR', 'MAO_CONTAINER_DIST_DIR',
+    'MAO_CONTAINER_MEMORY_MB', 'MAO_CONTAINER_CPUS',
   ];
 
   function withEnv(env: Record<string, string | undefined>, fn: () => void): void {
