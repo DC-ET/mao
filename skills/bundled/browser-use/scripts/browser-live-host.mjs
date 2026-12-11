@@ -27,6 +27,7 @@ import { isFramePayloadAllowed } from './browser-live-frame-policy.mjs';
 import { QUALITY_LEVELS, createInputApplier, createInputRateLimiter, resolveQualityParams } from './browser-live-input.mjs';
 import { createFocusTracker } from './browser-live-focus.mjs';
 import { createWatchSlot, createSseConsumerBridge, pickStartedReannounce } from './browser-live-watch.mjs';
+import { buildRunnerWsUrl } from './browser-live-url.mjs';
 
 // ---------- 参数 ----------
 function parseArgs(argv) {
@@ -781,7 +782,7 @@ function startLocalServer() {
   });
 }
 
-// ---------- 出口二：CLOUD WS client（/api/ws/stream + runner_auth） ----------
+// ---------- 出口二：CLOUD WS client（{contextPath}/ws/stream + runner_auth） ----------
 function startCloudClient() {
   const base = (process.env.MAO_BASE_URL ?? '').replace(/\/+$/, '');
   const token = process.env.MAO_TOKEN ?? '';
@@ -790,7 +791,9 @@ function startCloudClient() {
     exitSoon(100, 'config_missing');
     return;
   }
-  const wsUrl = `${base.replace(/^http/, 'ws')}/api/ws/stream`;
+  // MAO_BASE_URL 可能已是站点根、.../api 或 .../api/v1：统一归一再拼 WS 路径，
+  // 避免新部署（site.baseUrl 留空回落带 /api 的 upload.baseUrl）拼出 /api/api/ws/stream。
+  const wsUrl = buildRunnerWsUrl(base);
   let attempts = 0;
   const connect = () => {
     let ws;
