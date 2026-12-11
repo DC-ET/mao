@@ -36,6 +36,13 @@ const MAX_READ_LIMIT = 5000;
 const MAX_CONTENT_BYTES = 512 * 1024;
 const MAX_TEXT_PREVIEW_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_ZIP_BYTES = 1024 * 1024 * 1024;
+/** 缩略图原图上限：解码大图很吃内存，且网格里只是 160px 的占位图 */
+const THUMBNAIL_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_THUMBNAIL_SIZE = 160;
+const MAX_THUMBNAIL_SIZE = 320;
+const THUMBNAIL_MIME = 'image/webp';
+/** 缩略图内存缓存条数：一条 ~10KB，缓存到「换页/切回目录」不用重算的量级 */
+const THUMBNAIL_CACHE_MAX = 400;
 
 export interface DirectoryEntryDTO {
   name: string;
@@ -77,6 +84,12 @@ export interface DownloadResult {
   fileName: string;
 }
 
+/** 网格缩略图：统一输出 webp，前端按 blob 直接喂 <img> */
+export interface ThumbnailResult {
+  bytes: Buffer;
+  mime: string;
+}
+
 export interface ZipResult {
   zipPath: string;
   size: number;
@@ -93,6 +106,8 @@ interface ZipSourceItem {
 
 export class WorkspaceBrowseService {
   private maxZipBytes = DEFAULT_MAX_ZIP_BYTES;
+  /** 缩略图缓存：key = 绝对路径 + mtime + size + 目标边长，文件一改 key 即失效 */
+  private readonly thumbnailCache = new Map<string, ThumbnailResult>();
 
   constructor(private readonly pathSandbox: PathSandbox) {}
 
@@ -473,8 +488,9 @@ export class WorkspaceBrowseService {
     if (!lst.isFile() || lst.isSymbolicLink()) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `不是普通文件：${relativePath}`);
     }
-    if (ImageFileSupport.mimeFromPath(relativePath)) {
-      return this.readImageFile(filePath, relativePath);
+    const imageMime = previewImageMimeOf(relativePath);
+    if (imageMime) {
+      return this.readImageFile(filePath, relativePath, imageMime);
     }
     // 文本预览整文件读入内存，必须先做大小上限（与图片/PDF 路径对齐），防止大文件触发 OOM
     if (lst.size > MAX_TEXT_PREVIEW_BYTES) {
@@ -512,7 +528,7 @@ export class WorkspaceBrowseService {
     return { content, total_lines: totalLines };
   }
 
-  private async readImageFile(filePath: string, relativePath: string): Promise<FileContentDTO> {
+  private async readImageFile(filePath: string, relativePath: string, declaredMime: string): Promise<FileContentDTO> {
     let sizeBytes: number;
     try {
       sizeBytes = statSync(filePath).size;
@@ -533,7 +549,11 @@ export class WorkspaceBrowseService {
       console.warn(`Failed to read image file: ${filePath}`, e);
       throw new BusinessException(ErrorCode.INTERNAL_ERROR, '读取文件失败');
     }
-    const detectedMime = ImageFileSupport.detectMimeFromBytes(bytes);
+    // SVG 是文本格式，没有二进制魔数：按 <svg 出现判定，避免把改了扩展名的文本当图片塞给 <img>。
+    // 其余格式仍按魔数校验，防止 .png 实为可执行内容被当作图片回给浏览器。
+    const detectedMime = declaredMime === SVG_MIME
+      ? (looksLikeSvg(bytes) ? SVG_MIME : undefined)
+      : ImageFileSupport.detectMimeFromBytes(bytes);
     if (!detectedMime) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `不支持的图片格式或文件内容无效：${relativePath}`);
     }
@@ -559,6 +579,80 @@ export class WorkspaceBrowseService {
       mime: detectedMime,
       data_uri: dataUri,
     };
+  }
+
+  /**
+   * 网格缩略图：按 path + mtime + 文件大小做内存缓存，统一输出 webp（不放大）。
+   * 白名单只收位图与 SVG；解码失败抛出可读错误，由前端回落到类型图标。
+   */
+  async thumbnail(
+    sessionWorkspace: string,
+    relativePath: string | null | undefined,
+    size: number | null | undefined,
+    experienceDir?: string | null,
+  ): Promise<ThumbnailResult> {
+    if (relativePath == null || relativePath.trim().length === 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '文件路径不能为空');
+    }
+    const declaredMime = previewImageMimeOf(relativePath);
+    if (declaredMime == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '仅支持图片缩略图');
+    }
+    const filePath = this.resolvePath(relativePath, sessionWorkspace, experienceDir);
+    if (!existsSync(filePath)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `文件不存在：${relativePath}`);
+    }
+    const lst = lstatSync(filePath);
+    if (!lst.isFile() || lst.isSymbolicLink()) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `不是普通文件：${relativePath}`);
+    }
+    if (lst.size > THUMBNAIL_MAX_SOURCE_BYTES) {
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        `图片过大（${formatSize(lst.size)}），缩略图原图上限为 ${formatSize(THUMBNAIL_MAX_SOURCE_BYTES)}`,
+      );
+    }
+    const target = clampThumbnailSize(size);
+    const cacheKey = `${filePath}|${lst.mtimeMs}|${lst.size}|${target}`;
+    const cached = this.thumbnailCache.get(cacheKey);
+    if (cached != null) return cached;
+
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(filePath);
+    } catch (e) {
+      console.warn(`Failed to read image for thumbnail: ${filePath}`, e);
+      throw new BusinessException(ErrorCode.INTERNAL_ERROR, '读取文件失败');
+    }
+    const detectedMime = declaredMime === SVG_MIME
+      ? (looksLikeSvg(bytes) ? SVG_MIME : undefined)
+      : ImageFileSupport.detectMimeFromBytes(bytes);
+    if (!detectedMime) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `不支持的图片格式或文件内容无效：${relativePath}`);
+    }
+    let out: Buffer;
+    try {
+      out = await sharp(bytes, { density: 150 })
+        .rotate()
+        .resize(target, target, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 72 })
+        .toBuffer();
+    } catch (e) {
+      console.warn(`Failed to generate thumbnail: ${filePath}`, e);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `无法生成缩略图：${relativePath}`);
+    }
+    const result: ThumbnailResult = { bytes: out, mime: THUMBNAIL_MIME };
+    this.rememberThumbnail(cacheKey, result);
+    return result;
+  }
+
+  private rememberThumbnail(key: string, result: ThumbnailResult): void {
+    this.thumbnailCache.set(key, result);
+    while (this.thumbnailCache.size > THUMBNAIL_CACHE_MAX) {
+      const oldest = this.thumbnailCache.keys().next().value;
+      if (oldest == null) break;
+      this.thumbnailCache.delete(oldest);
+    }
   }
 
   private normalizeRelativeDir(relativeDir: string | null | undefined): string {
@@ -670,6 +764,41 @@ function walkFiles(dir: string, visit: (p: string, st: Stats) => void): void {
 function isStrictlyInside(child: string, dir: string): boolean {
   const rel = relative(dir, child);
   return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+const SVG_MIME = 'image/svg+xml';
+
+/**
+ * 文件管理/预览的图片白名单：比 LLM 图片入参（ImageFileSupport）宽一档——
+ * SVG 是网格里最常见的图标资源，必须能出缩略图、能按图片预览。
+ */
+const PREVIEW_IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': SVG_MIME,
+};
+
+function previewImageMimeOf(p: string | null | undefined): string | undefined {
+  if (p == null || p.trim() === '') return undefined;
+  const lower = p.toLowerCase();
+  for (const [ext, mime] of Object.entries(PREVIEW_IMAGE_MIME_BY_EXT)) {
+    if (lower.endsWith(ext)) return mime;
+  }
+  return undefined;
+}
+
+/** SVG 无二进制魔数：开头 4KB 里出现 <svg 就认（允许 XML 声明 / 注释 / BOM 在前） */
+function looksLikeSvg(bytes: Buffer): boolean {
+  const head = bytes.subarray(0, 4096).toString('utf8');
+  return /<svg[\s>]/i.test(head);
+}
+
+function clampThumbnailSize(size: number | null | undefined): number {
+  if (size == null || !Number.isFinite(size) || size <= 0) return DEFAULT_THUMBNAIL_SIZE;
+  return Math.min(Math.max(Math.round(size), 32), MAX_THUMBNAIL_SIZE);
 }
 
 /** 服务端本地时间戳：YYYYMMDD-HHmm（zip 建议文件名用） */

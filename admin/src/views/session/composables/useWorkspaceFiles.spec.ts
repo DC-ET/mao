@@ -161,8 +161,70 @@ describe('useWorkspaceFiles URL 拼接', () => {
   })
 })
 
-describe('useWorkspaceFiles 预览状态机', () => {
+describe('useWorkspaceFiles 缩略图', () => {
   beforeEach(() => {
+    apiGet.mockClear()
+    fetchCalls.length = 0
+    localStorage.clear()
+    stubFetch()
+  })
+
+  it('缩略图走字节流端点，同一文件只请求一次', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:mock')
+    const files = await loadComposable(undefined)
+    await files.open(8)
+    const pic = { name: 'a.png', path: 'parts/a.png', isDirectory: false, isSymlink: false, size: 12, mtimeMs: 1 }
+
+    await files.ensureThumbnail(pic)
+    expect(fetchCalls).toEqual(['/api/v1/admin/sessions/8/files/thumbnail?path=parts%2Fa.png&size=160'])
+    expect(files.thumbUrlOf(pic)).toBe('blob:mock')
+
+    await files.ensureThumbnail(pic)
+    expect(fetchCalls).toHaveLength(1)
+    // 目录条目永远走图标，不参与缩略图
+    expect(files.thumbUrlOf({ ...pic, isDirectory: true })).toBeUndefined()
+    create.mockRestore()
+  })
+
+  it('缩略图失败后保持类型图标且不再重试', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      fetchCalls.push(String(url))
+      return {
+        ok: true,
+        headers: { get: (name: string) => (name === 'content-disposition' ? null : 'application/json') },
+        json: async () => ({ code: 4001, message: '无法生成缩略图' }),
+        blob: async () => new Blob([]),
+      } as unknown as Response
+    }))
+    const files = await loadComposable(undefined)
+    await files.open(8)
+    const pic = { name: 'bad.png', path: 'bad.png', isDirectory: false, isSymlink: false, size: 1, mtimeMs: 1 }
+
+    await files.ensureThumbnail(pic)
+    await files.ensureThumbnail(pic)
+    expect(fetchCalls).toHaveLength(1)
+    expect(files.thumbUrlOf(pic)).toBeUndefined()
+  })
+
+  it('切目录后回收不再出现的缩略图 URL', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:mock')
+    const files = await loadComposable(undefined)
+    const pic = { name: 'a.png', path: 'parts/a.png', isDirectory: false, isSymlink: false, size: 12, mtimeMs: 1 }
+    apiGetMock.mockResolvedValueOnce({ entries: [pic], truncated: false })
+    await files.open(8)
+    await files.ensureThumbnail(pic)
+    expect(files.thumbUrlOf(pic)).toBe('blob:mock')
+
+    apiGetMock.mockResolvedValueOnce({ entries: [], truncated: false })
+    files.navigateTo('')
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:mock'))
+    expect(files.thumbUrlOf(pic)).toBeUndefined()
+    vi.restoreAllMocks()
+  })
+})
+
+describe('useWorkspaceFiles 预览状态机', () => {  beforeEach(() => {
     apiGet.mockClear()
     fetchCalls.length = 0
     localStorage.clear()

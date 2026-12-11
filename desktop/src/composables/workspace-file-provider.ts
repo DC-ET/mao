@@ -98,6 +98,12 @@ export interface WorkspaceFileProvider {
    */
   readFileBytes?(relativePath: string): Promise<ReadFileBytesResult>
   /**
+   * 图标视图的网格缩略图：返回可直接喂给 <img> 的 Blob。
+   * CLOUD 系列走服务端缩略图端点（统一 160px webp，按 path + mtime 缓存）；
+   * LOCAL 读本机图片字节交给浏览器解码；新建态 / 投递文件不实现，调用方回落类型图标。
+   */
+  readThumbnail?(relativePath: string): Promise<PreviewFileResult>
+  /**
    * 按文件名搜索工作区文件（大小写不敏感子串匹配，仅文件不含目录）。
    * 一次调用返回全部匹配，避免前端逐层拉目录造成请求风暴。
    */
@@ -251,6 +257,22 @@ export function createLocalProvider(workspace: string): WorkspaceFileProvider {
       return resolveWorkspaceFilePath(workspace, relativePath)
     },
     localFileSystem: true,
+    async readThumbnail(relativePath: string): Promise<PreviewFileResult> {
+      try {
+        const api = localElectronApi()
+        if (!api) return { error: LOCAL_FILE_UNAVAILABLE }
+        const result = await api.localReadBytes({
+          path: resolveWorkspaceFilePath(workspace, relativePath),
+        })
+        if (result.error) return { error: result.error }
+        const raw = result.bytes ? new Uint8Array(result.bytes) : new Uint8Array(0)
+        if (raw.byteLength === 0) return { error: '图片内容为空' }
+        // 本机图片没有服务端缩略图：直接交给 <img> 解码，只在格子进入视口时才读
+        return { blob: new Blob([raw as BlobPart], { type: imageMimeFromPath(relativePath) }) }
+      } catch (e: any) {
+        return { error: apiErrorMessage(e, '读取缩略图失败') }
+      }
+    },
     async downloadFile(relativePath: string, suggestedName: string): Promise<DownloadResult> {
       try {
         const api = localElectronApi()
@@ -404,6 +426,14 @@ export function createCloudProvider(sessionId: string): WorkspaceFileProvider {
         return { error: apiErrorMessage(e, '读取文件失败') }
       }
     },
+    async readThumbnail(relativePath: string): Promise<PreviewFileResult> {
+      try {
+        const url = `${API_BASE}/files/workspace-thumbnail?sessionId=${numericSessionId}&path=${encodeURIComponent(relativePath)}&size=160`
+        return await fetchThumbnailBlob(url)
+      } catch (e: any) {
+        return { error: apiErrorMessage(e, '缩略图加载失败') }
+      }
+    },
     getAbsolutePath(relativePath: string) {
       return workspaceRoot ? resolveWorkspaceFilePath(workspaceRoot, relativePath) : relativePath
     },
@@ -486,6 +516,14 @@ export function createProjectProvider(projectKey: string): WorkspaceFileProvider
         return { blob }
       } catch (e: any) {
         return { error: apiErrorMessage(e, 'PDF 预览失败') }
+      }
+    },
+    async readThumbnail(relativePath: string): Promise<PreviewFileResult> {
+      try {
+        const url = `${API_BASE}/files/project-thumbnail?projectKey=${encodeURIComponent(projectKey)}&path=${encodeURIComponent(relativePath)}&size=160`
+        return await fetchThumbnailBlob(url)
+      } catch (e: any) {
+        return { error: apiErrorMessage(e, '缩略图加载失败') }
       }
     },
     getAbsolutePath(relativePath: string) {
@@ -603,6 +641,14 @@ export function createOwnedWorkspaceProvider(root: string): WorkspaceFileProvide
         return { error: apiErrorMessage(e, '读取文件失败') }
       }
     },
+    async readThumbnail(relativePath: string): Promise<PreviewFileResult> {
+      try {
+        const url = `${API_BASE}/files/owned-thumbnail?${identity}&path=${encodeURIComponent(relativePath)}&size=160`
+        return await fetchThumbnailBlob(url)
+      } catch (e: any) {
+        return { error: apiErrorMessage(e, '缩略图加载失败') }
+      }
+    },
     getAbsolutePath(relativePath: string) {
       return resolveWorkspaceFilePath(workspaceRoot, relativePath)
     },
@@ -690,6 +736,40 @@ async function extractDownloadError(resp: Response): Promise<string> {
     // 忽略解析失败，回退通用提示
   }
   return `下载失败（HTTP ${resp.status}）`
+}
+
+/** 图片扩展名 → MIME：LOCAL 缩略图把本机字节包成 Blob 时必须带类型（SVG 尤其不能猜） */
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+}
+
+function imageMimeFromPath(p: string): string {
+  const dot = p.lastIndexOf('.')
+  const ext = dot > 0 ? p.slice(dot + 1).toLowerCase() : ''
+  return IMAGE_MIME_BY_EXT[ext] ?? 'application/octet-stream'
+}
+
+/**
+ * 拉取服务端缩略图（webp）。业务错误在本项目里是 HTTP 200 + Result JSON，
+ * 直接当 blob 交给 <img> 只会静默失败，所以先按 content-type 识别错误信封。
+ */
+async function fetchThumbnailBlob(url: string): Promise<PreviewFileResult> {
+  const resp = await authFetch(url)
+  if (!resp.ok) return { error: await extractDownloadError(resp) }
+  const contentType = resp.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    return { error: await extractDownloadError(resp) }
+  }
+  const blob = await resp.blob()
+  if (!blob || blob.size === 0) return { error: '缩略图为空' }
+  return { blob }
 }
 
 /** 会产「业务错误信封 / 错误 JSON」的投递端点（活引用 + 快照下载）。`/uploads` 静态服务不产信封。 */

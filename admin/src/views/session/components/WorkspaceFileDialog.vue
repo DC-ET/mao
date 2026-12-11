@@ -63,10 +63,17 @@
             class="wf-grid-cell"
             @click="onSearchResultClick(entry)"
           >
-            <el-icon class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`">
+            <span
+              v-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'image'"
+              class="wf-grid-thumb-box"
+              :ref="(el) => bindThumb(el, entry)"
+            >
+              <img v-if="files.thumbUrlOf(entry)" class="wf-grid-thumb-img" :src="files.thumbUrlOf(entry)" :alt="entry.name" />
+              <el-icon v-else class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`"><Picture /></el-icon>
+            </span>
+            <el-icon v-else class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`">
               <FolderOpened v-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'folder'" />
               <Link v-else-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'link'" />
-              <Picture v-else-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'image'" />
               <Document v-else />
             </el-icon>
             <span class="wf-grid-name" :title="entry.path">{{ entry.name }}</span>
@@ -106,10 +113,17 @@
               :class="{ 'is-symlink': entry.isSymlink }"
               @click="onRowClick(entry)"
             >
-              <el-icon class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`">
+              <span
+                v-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'image'"
+                class="wf-grid-thumb-box"
+                :ref="(el) => bindThumb(el, entry)"
+              >
+                <img v-if="files.thumbUrlOf(entry)" class="wf-grid-thumb-img" :src="files.thumbUrlOf(entry)" :alt="entry.name" />
+                <el-icon v-else class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`"><Picture /></el-icon>
+              </span>
+              <el-icon v-else class="wf-grid-icon" :class="`is-${iconKindOf(entry.name, entry.isDirectory, entry.isSymlink)}`">
                 <FolderOpened v-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'folder'" />
                 <Link v-else-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'link'" />
-                <Picture v-else-if="iconKindOf(entry.name, entry.isDirectory, entry.isSymlink) === 'image'" />
                 <Document v-else />
               </el-icon>
               <span class="wf-grid-name" :title="`${entry.name}${entry.isSymlink ? '（符号链接，不可进入）' : ''}`">
@@ -176,7 +190,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Document, FolderOpened, Grid, Link, List, Picture } from '@element-plus/icons-vue'
 import { formatSize, formatTime, iconKindOf } from '../utils/file-format'
@@ -209,6 +223,41 @@ const breadcrumbSegments = computed(() => {
   if (!dir) return []
   const parts = dir.split('/')
   return parts.map((name, idx) => ({ name, path: parts.slice(0, idx + 1).join('/') }))
+})
+
+/**
+ * 缩略图懒加载：格子进入视口（含 160px 预取）才请求。
+ * 目录一次最多 500 条，直接全量取缩略图会把弹窗打开变成请求风暴。
+ */
+const thumbObserver = ref<IntersectionObserver | null>(null)
+const pendingThumb = new WeakMap<Element, DirectoryEntry>()
+
+function bindThumb(el: unknown, entry: DirectoryEntry) {
+  const node = el as Element | null
+  if (node == null || entry.isDirectory || entry.isSymlink) return
+  if (files.thumbUrlOf(entry)) return
+  if (typeof IntersectionObserver === 'undefined') {
+    void files.ensureThumbnail(entry)
+    return
+  }
+  if (thumbObserver.value == null) {
+    thumbObserver.value = new IntersectionObserver((records) => {
+      for (const record of records) {
+        if (!record.isIntersecting) continue
+        const target = pendingThumb.get(record.target)
+        pendingThumb.delete(record.target)
+        thumbObserver.value?.unobserve(record.target)
+        if (target != null) void files.ensureThumbnail(target)
+      }
+    }, { rootMargin: '160px' })
+  }
+  pendingThumb.set(node, entry)
+  thumbObserver.value.observe(node)
+}
+
+onBeforeUnmount(() => {
+  thumbObserver.value?.disconnect()
+  thumbObserver.value = null
 })
 
 function onRowClick(entry: DirectoryEntry) {
@@ -438,6 +487,23 @@ function onSearchClear() {
   color: var(--el-text-color-secondary);
 }
 
+/* 缩略图与图标同高：容器定高，图片 contain 缩放，竖图不会把格子撑高 */
+.wf-grid-thumb-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+}
+
+.wf-grid-thumb-img {
+  max-width: 100%;
+  max-height: 34px;
+  object-fit: contain;
+  border-radius: 3px;
+  background: var(--el-bg-color);
+}
+
 .wf-grid-icon.is-folder {
   color: var(--el-color-primary);
 }
@@ -615,6 +681,15 @@ function onSearchClear() {
 
   .wf-grid-icon {
     font-size: 24px;
+  }
+
+  /* 窄屏缩略图同步收到图标高度 */
+  .wf-grid-thumb-box {
+    height: 28px;
+  }
+
+  .wf-grid-thumb-img {
+    max-height: 28px;
   }
 
   .wf-grid-ops {

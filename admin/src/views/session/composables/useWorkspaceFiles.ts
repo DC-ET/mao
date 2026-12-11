@@ -216,6 +216,64 @@ export function useWorkspaceFiles() {
     state.searchLoading = false
   }
 
+  /**
+   * 图标视图缩略图：key 带上 path + mtime + size，文件被覆盖后自动失效。
+   * 失败（非图片 / 超大 / 解码失败）记入 failed，保持类型图标且不再重试。
+   */
+  const thumbUrls = reactive(new Map<string, string>())
+  const thumbLoading = new Set<string>()
+  const thumbFailed = new Set<string>()
+
+  function thumbKeyOf(entry: DirectoryEntry): string {
+    return `${entry.path}|${entry.mtimeMs ?? 0}|${entry.size ?? 0}`
+  }
+
+  function thumbUrlOf(entry: DirectoryEntry): string | undefined {
+    if (entry.isDirectory || entry.isSymlink) return undefined
+    return thumbUrls.get(thumbKeyOf(entry))
+  }
+
+  async function ensureThumbnail(entry: DirectoryEntry): Promise<void> {
+    if (entry.isDirectory || entry.isSymlink) return
+    const sessionId = state.sessionId
+    if (sessionId == null) return
+    const key = thumbKeyOf(entry)
+    if (thumbUrls.has(key) || thumbLoading.has(key) || thumbFailed.has(key)) return
+    thumbLoading.add(key)
+    try {
+      const result = await fetchBytes(sessionFilesUrl(sessionId, 'thumbnail', { path: entry.path, size: 160 }))
+      if (result.blob == null || result.blob.size === 0) {
+        thumbFailed.add(key)
+        return
+      }
+      thumbUrls.set(key, URL.createObjectURL(result.blob))
+    } catch {
+      thumbFailed.add(key)
+    } finally {
+      thumbLoading.delete(key)
+    }
+  }
+
+  /** 目录/搜索列表换批后回收不再需要的 blob URL */
+  function retainThumbnails(entries: DirectoryEntry[]): void {
+    const keep = new Set(entries.map(thumbKeyOf))
+    for (const [key, url] of thumbUrls) {
+      if (keep.has(key)) continue
+      URL.revokeObjectURL(url)
+      thumbUrls.delete(key)
+    }
+    for (const key of thumbFailed) {
+      if (!keep.has(key)) thumbFailed.delete(key)
+    }
+  }
+
+  function clearThumbnails(): void {
+    for (const url of thumbUrls.values()) URL.revokeObjectURL(url)
+    thumbUrls.clear()
+    thumbLoading.clear()
+    thumbFailed.clear()
+  }
+
   async function loadDirectory(dir: string, sessionId: number = state.sessionId!) {
     state.currentDir = dir
     state.loading = true
@@ -224,6 +282,7 @@ export function useWorkspaceFiles() {
       const data = await apiGet(sessionFilesPath(sessionId, 'directory', { dir: dir || undefined }), { skipErrorToast: true })
       state.entries = data?.entries ?? []
       state.truncated = Boolean(data?.truncated)
+      retainThumbnails([...state.entries, ...(state.search?.entries ?? [])])
     } catch (e) {
       state.entries = []
       state.truncated = false
@@ -370,6 +429,7 @@ export function useWorkspaceFiles() {
   function reset() {
     closePreview()
     clearSearch()
+    clearThumbnails()
     state.sessionId = null
     state.currentDir = ''
     state.entries = []
@@ -388,6 +448,9 @@ export function useWorkspaceFiles() {
     previewFile,
     closePreview,
     toggleMarkdownView,
+    thumbUrlOf,
+    ensureThumbnail,
+    clearThumbnails,
     downloadFile,
     downloadZip,
     refresh,

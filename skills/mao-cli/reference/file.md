@@ -267,11 +267,11 @@ mao file workspace-git-diff --session-id 12 --path src/main.ts --json
 
 | 族 | 端点 | 说明 |
 |----|------|------|
-| 工作区浏览/下载 | `GET /v1/files/workspace-search`、`workspace-preview`、`workspace-download`、`workspace-download-zip`、`POST workspace-download-multi-zip` | 搜索 / 预览 / 单文件与打包下载 |
+| 工作区浏览/下载 | `GET /v1/files/workspace-search`、`workspace-preview`、`workspace-thumbnail`、`workspace-download`、`workspace-download-zip`、`POST workspace-download-multi-zip` | 搜索 / 预览 / 缩略图（160px webp）/ 单文件与打包下载 |
 | 工作区写操作（非 Git） | `POST workspace-mkdir`、`workspace-write`、`workspace-rename`、`workspace-move`、`workspace-copy`、`workspace-upload`、`DELETE workspace-delete` | 文件增删改移 |
 | 工作区总览 | `GET workspace-overview`、`GET workspace-overview/references`、`POST workspace-overview/refresh`、`DELETE workspace-overview` | 工作区概览文件 |
-| 云端项目 | `GET project-directory`、`project-read`、`project-search`、`project-preview` | 除 `project-list` 外的项目文件能力 |
-| owned 族 | `GET owned-directory|owned-read|owned-search|owned-download|owned-preview|owned-download-zip`、`POST owned-download-multi-zip` | 工作区总览文件管理 |
+| 云端项目 | `GET project-directory`、`project-read`、`project-search`、`project-preview`、`project-thumbnail` | 除 `project-list` 外的项目文件能力 |
+| owned 族 | `GET owned-directory|owned-read|owned-search|owned-download|owned-preview|owned-thumbnail|owned-download-zip`、`POST owned-download-multi-zip` | 工作区总览文件管理 |
 | 附件 | `GET /v1/files/:id/preview`、`POST /v1/files/upload-incoming`、`POST /v1/files/send-download-ticket` | 预览 / 入站上传 / 12 小时下载票据 |
 | Git 只读 | `GET workspace-git-repos`、`workspace-git-log`、`workspace-git-commit`、`workspace-git-commit-file-diff`、`workspace-git-branches`、`workspace-git-stashes`、`workspace-git-remotes`、`workspace-git-branch-compare`、`workspace-git-branch-compare-file-diff`、`POST workspace-git-activity` | 仓库 / 提交 / 分支 / stash / remote 诊断 |
 | Git 写操作 | `POST workspace-git-refresh|commit|commit-message|pull|push|fetch|switch-branch|stash|discard`、`POST git-commit-message` | **有意不覆盖**（CLI 只做只读诊断） |

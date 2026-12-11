@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { useTmpDir } from '../testing/tmp-dir.js';
 import { BusinessException } from '../common/business-exception.js';
@@ -235,6 +236,64 @@ describe('WorkspaceBrowseService', () => {
     expect(content.mime).toBe('image/png');
     expect(content.data_uri?.startsWith('data:image/png;base64,')).toBe(true);
     expect(content.total_lines).toBe(0);
+  });
+
+  it('readsSvgImageWithDataUri', async () => {
+    const dir = useTmpDir('mao-ws-svg-');
+    const workspace = join(dir, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(
+      join(workspace, 'favicon.svg'),
+      '<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0066cc"/></svg>',
+    );
+    const service = new WorkspaceBrowseService(new PathSandbox(workspace));
+    const content = await service.readFile(workspace, 'favicon.svg', 0, 5000);
+    expect(content.media_type).toBe('image');
+    expect(content.mime).toBe('image/svg+xml');
+    expect(content.data_uri?.startsWith('data:image/svg+xml;base64,')).toBe(true);
+  });
+
+  it('rejectsSvgExtensionWithNonSvgContent', async () => {
+    const dir = useTmpDir('mao-ws-svg-');
+    const workspace = join(dir, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'fake.svg'), 'just some text, no svg tag');
+    const service = new WorkspaceBrowseService(new PathSandbox(workspace));
+    await expect(service.readFile(workspace, 'fake.svg', 0, 5000)).rejects.toThrow(/不支持的图片格式/);
+    await expect(service.thumbnail(workspace, 'fake.svg', 160)).rejects.toThrow(/不支持的图片格式/);
+  });
+
+  it('generatesWebpThumbnailAndCachesByFileSignature', async () => {
+    const dir = useTmpDir('mao-ws-thumb-');
+    const workspace = join(dir, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    writeFileSync(join(workspace, 'icon.png'), png);
+    const service = new WorkspaceBrowseService(new PathSandbox(workspace));
+
+    const first = await service.thumbnail(workspace, 'icon.png', 96);
+    expect(first.mime).toBe('image/webp');
+    expect(first.bytes.length).toBeGreaterThan(0);
+
+    // 内容变更后 mtime/size 变化 → key 失效，重新生成而不是回旧缓存
+    const bigger = await sharp({ create: { width: 300, height: 120, channels: 3, background: '#ff0000' } })
+      .png().toBuffer();
+    writeFileSync(join(workspace, 'icon.png'), bigger);
+    const second = await service.thumbnail(workspace, 'icon.png', 96);
+    expect(second.bytes.length).toBeGreaterThan(0);
+    const meta = await sharp(second.bytes).metadata();
+    expect(meta.format).toBe('webp');
+    expect(meta.width).toBeLessThanOrEqual(96);
+  });
+
+  it('rejectsThumbnailForNonImagePaths', async () => {
+    const dir = useTmpDir('mao-ws-thumb-');
+    const workspace = join(dir, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'note.txt'), 'hello');
+    const service = new WorkspaceBrowseService(new PathSandbox(workspace));
+    await expect(service.thumbnail(workspace, 'note.txt', 160)).rejects.toThrow(/仅支持图片缩略图/);
+    await expect(service.thumbnail(workspace, 'missing.png', 160)).rejects.toThrow(/文件不存在/);
   });
 
   it('rejectsBinaryTextRead', async () => {

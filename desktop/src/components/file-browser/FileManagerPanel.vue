@@ -114,6 +114,7 @@
           :drop-target-path="dropTargetPath"
           :read-only="directoryReadOnly"
           :workspace-root="workspaceRoot"
+          :provider="provider"
           @open="handleOpen"
           @contextmenu="openContextMenu"
           @toggle-select="onToggleSelect"

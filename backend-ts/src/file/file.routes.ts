@@ -319,6 +319,21 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     return sendFile(reply, result.path, result.fileName, mediaType, result.size, 'attachment');
   });
 
+  app.get('/v1/files/workspace-thumbnail', async (request, reply) => {
+    const userId = requireUserId(request);
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    const path = queryOptStr(request, 'path');
+    if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    // LOCAL 工作区在用户设备上：缩略图由桌面端本地生成（Electron 读字节），服务端不代理
+    if (session.executionMode === 'LOCAL') {
+      return rejectLocalBinaryBrowse(reply, '本地任务暂不支持远程缩略图，请在桌面客户端查看');
+    }
+    const result = await workspaceBrowseService.thumbnail(
+      requireCloudWorkspace(session), path, queryOptInt(request, 'size'), experienceDirOf(session),
+    );
+    return sendThumbnail(reply, result.bytes, result.mime);
+  });
+
   app.get('/v1/files/workspace-preview', async (request, reply) => {
     const userId = requireUserId(request);
     const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
@@ -772,6 +787,18 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     return sendFile(reply, result.path, result.fileName, 'application/pdf', result.size, 'inline');
   });
 
+  app.get('/v1/files/project-thumbnail', async (request, reply) => {
+    const userId = requireUserId(request);
+    const path = queryOptStr(request, 'path');
+    if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    const projectPath = resolveUserProjectWorkspace(userId, queryOptStr(request, 'projectKey'));
+    if (!isExistingDirectory(projectPath)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '项目工作区不存在');
+    }
+    const result = await workspaceBrowseService.thumbnail(projectPath, path, queryOptInt(request, 'size'));
+    return sendThumbnail(reply, result.bytes, result.mime);
+  });
+
   // 工作区总览「文件管理」：按本人根下的目录浏览，不依赖当前会话。
   app.get('/v1/files/owned-directory', async (request, reply) => {
     const userId = requireUserId(request);
@@ -819,6 +846,15 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const root = await resolveOwnedWorkspace(userId, queryOptStr(request, 'root'));
     const result = workspaceBrowseService.readPdfFile(root, path);
     return sendFile(reply, result.path, result.fileName, 'application/pdf', result.size, 'inline');
+  });
+
+  app.get('/v1/files/owned-thumbnail', async (request, reply) => {
+    const userId = requireUserId(request);
+    const path = queryOptStr(request, 'path');
+    if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    const root = await resolveOwnedWorkspace(userId, queryOptStr(request, 'root'));
+    const result = await workspaceBrowseService.thumbnail(root, path, queryOptInt(request, 'size'));
+    return sendThumbnail(reply, result.bytes, result.mime);
   });
 
   app.get('/v1/files/owned-download-zip', async (request, reply) => {
@@ -1126,6 +1162,15 @@ function sendBuffer(
     .header('Content-Disposition', contentDisposition('attachment', fileName))
     .type(contentType)
     .header('Content-Length', String(buffer.length));
+  return reply.send(buffer);
+}
+
+/** 缩略图下发：webp + 私有缓存，不带 Content-Disposition（<img> 直接消费） */
+export function sendThumbnail(reply: FastifyReply, buffer: Buffer, contentType: string): FastifyReply {
+  reply
+    .type(contentType)
+    .header('Content-Length', String(buffer.length))
+    .header('Cache-Control', 'private, max-age=60');
   return reply.send(buffer);
 }
 

@@ -122,6 +122,15 @@ describe('admin session files routes', () => {
     expect((await get('/v1/admin/sessions/1/files/preview?path=README.md')).message).toContain('仅支持预览 .pdf');
     expect((await get('/v1/admin/sessions/1/files/preview')).code).not.toBe(0);
 
+    // thumbnail：图片 → webp；非图片 / 越界 / 缺参拒绝
+    const thumb = await app.inject({ method: 'GET', url: '/v1/admin/sessions/1/files/thumbnail?path=pic.png&size=96' });
+    expect(thumb.statusCode).toBe(200);
+    expect(thumb.headers['content-type']).toContain('image/webp');
+    expect(thumb.rawPayload.length).toBeGreaterThan(0);
+    expect((await get('/v1/admin/sessions/1/files/thumbnail?path=README.md')).message).toContain('仅支持图片缩略图');
+    expect((await get('/v1/admin/sessions/1/files/thumbnail?path=../outside.png')).code).toBe(ErrorCode.FORBIDDEN.code);
+    expect((await get('/v1/admin/sessions/1/files/thumbnail')).code).not.toBe(0);
+
     // download：attachment 流；越界拒绝
     const dl = await app.inject({ method: 'GET', url: '/v1/admin/sessions/1/files/download?path=README.md' });
     expect(dl.statusCode).toBe(200);

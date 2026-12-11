@@ -19,10 +19,18 @@
       @contextmenu.prevent.stop="$emit('contextmenu', { entry, x: $event.clientX, y: $event.clientY })"
     >
       <span v-if="isSelected(entry.path)" class="fm-grid-check"><el-icon><Check /></el-icon></span>
-      <el-icon class="fm-grid-icon" :class="`cat-${iconCategory(entry)}`">
+      <!-- 图片：格子进入视口才拉缩略图；未加载/失败回落类型图标，容器定高避免列表跳动 -->
+      <span
+        v-if="iconKind(entry) === 'image'"
+        class="fm-grid-thumb-wrap"
+        :ref="(el) => bindThumb(el as Element | null, entry)"
+      >
+        <img v-if="thumbUrl(entry)" class="fm-grid-thumb" :src="thumbUrl(entry)" :alt="entry.name" draggable="false" />
+        <el-icon v-else class="fm-grid-icon" :class="`cat-${iconCategory(entry)}`"><Picture /></el-icon>
+      </span>
+      <el-icon v-else class="fm-grid-icon" :class="`cat-${iconCategory(entry)}`">
         <FolderOpened v-if="iconKind(entry) === 'folder'" />
         <Link v-else-if="iconKind(entry) === 'link'" />
-        <Picture v-else-if="iconKind(entry) === 'image'" />
         <Document v-else />
       </el-icon>
       <input
@@ -63,11 +71,13 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Document, FolderAdd, FolderOpened, Link, Picture } from '@element-plus/icons-vue'
 import type { FileNode } from '../../types/file-browser'
 import { effectiveDragSources, fileCategoryOf, formatSize, formatTime, iconKindOf, splitFileName } from '../../utils/file-manager'
 import { setWorkspaceDragPayload } from '../../utils/workspaceDrag'
+import { useFileThumbnails } from '../../composables/useFileThumbnails'
+import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
 
 const props = defineProps<{
   entries: FileNode[]
@@ -78,6 +88,8 @@ const props = defineProps<{
   readOnly?: boolean
   /** 跨面板拖拽载荷携带的源工作区根（工作区总览打开的文件管理页签有值），供 Tab 栏落点路由 */
   workspaceRoot?: string
+  /** 缩略图取数：provider 未实现 readThumbnail 时保持类型图标 */
+  provider?: WorkspaceFileProvider | null
 }>()
 
 const emit = defineEmits<{
@@ -97,6 +109,13 @@ const renameInput = ref<HTMLInputElement | null>(null)
 const createInput = ref<HTMLInputElement>()
 const renameDone = ref(false)
 const createDone = ref(false)
+
+// 缩略图由 composable 统一管懒加载与 object URL 生命周期：
+// 目录切换（entries 换批）回收旧 URL，provider 换会话时整体失效
+const { thumbUrl, bindThumb, retain, reset } = useFileThumbnails(() => props.provider)
+watch(() => props.entries, (list) => retain(list))
+watch(() => props.provider, () => reset())
+onBeforeUnmount(() => reset())
 
 function setRenameInput(el: unknown) {
   renameInput.value = el as HTMLInputElement | null
@@ -247,6 +266,24 @@ function commitCreate(value: string) {
   color: var(--panel-muted);
 }
 
+/* 缩略图与图标同高：容器定高，图片 object-fit: contain 避免竖图/宽图撑破网格 */
+.fm-grid-thumb-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 44px;
+}
+
+.fm-grid-thumb {
+  max-width: 100%;
+  max-height: 44px;
+  object-fit: contain;
+  border-radius: 4px;
+  /* 透明 PNG / SVG 在深色底上也要能看清边界 */
+  background: var(--aw-surface, #fff);
+}
+
 /* 类型着色与侧栏文件树同源（--ft-*）：此前文件夹一律主色蓝、图片硬编码 #7c5cbf、其余全灰，
    整屏蓝文件夹互相抢眼。34px 的大图标用同一套色会偏跳，这里按 62% 与中性灰混色压一档饱和度。 */
 .fm-grid-icon.cat-dir {
@@ -330,6 +367,15 @@ function commitCreate(value: string) {
 
   .fm-grid-icon {
     font-size: 22px;
+  }
+
+  /* 手机端缩略图同步收到图标高度，避免格子被图片撑高 */
+  .fm-grid-thumb-wrap {
+    height: 30px;
+  }
+
+  .fm-grid-thumb {
+    max-height: 30px;
   }
 
   .fm-grid-check {

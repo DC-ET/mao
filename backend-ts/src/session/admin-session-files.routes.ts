@@ -5,7 +5,7 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { pathId, queryOptInt, queryOptStr } from '../common/request.js';
 import { requireRequestPermission, sendOk } from '../common/http-error.js';
-import { contentDisposition } from '../file/file.routes.js';
+import { contentDisposition, sendThumbnail } from '../file/file.routes.js';
 import type { Session } from './types.js';
 import type { SessionService } from './session.service.js';
 import { experienceDirForSession } from '../harness/experience/experience-mount-path.js';
@@ -92,6 +92,19 @@ export function registerAdminSessionFilesRoutes(app: FastifyInstance, deps: Admi
     }
     const result = workspaceBrowseService.readPdfFile(session.workspace!, path, experienceDirOf(session));
     return sendFileStream(reply, result.path, result.fileName, 'application/pdf', result.size, 'inline');
+  });
+
+  app.get('/v1/admin/sessions/:id/files/thumbnail', async (request, reply) => {
+    await requireRead(request);
+    const session = await requireBrowsableSession(pathId(request));
+    const path = queryOptStr(request, 'path');
+    if (path == null) {
+      throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    }
+    const result = await workspaceBrowseService.thumbnail(
+      session.workspace!, path, queryOptInt(request, 'size'), experienceDirOf(session),
+    );
+    return sendThumbnail(reply, result.bytes, result.mime);
   });
 
   app.get('/v1/admin/sessions/:id/files/download', async (request, reply) => {
