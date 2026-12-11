@@ -25,6 +25,7 @@ import {
 } from '../harness/tool/image-api-client.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../usage/llm-call-context.js';
 import { harnessLog } from '../harness/log.js';
+import { askDecision } from '../harness/tool/jev-decisions.client.js';
 import type { AgentFeaturedModelBindingRepository } from '../agent/types.js';
 import { errorText } from '../common/errors.js';
 
@@ -63,6 +64,22 @@ export interface ImageModelProbe {
 
 const CLIENT_IMPERSONATION_VALUES = ['none', 'codex', 'claude_code'] as const;
 const AUTH_TYPE_VALUES = ['api_key', 'ecp'] as const;
+/** 模型类型白名单：decision = Jev Decisions 协议（前置决策，不参与会话/默认兜底）。 */
+const MODEL_TYPE_VALUES = ['text', 'audio', 'image', 'decision'] as const;
+
+/** 校验并归一 model_type：null/undefined/空串表示未提供；非法值显式拒绝。 */
+function normalizeModelTypeInput(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  if (!(MODEL_TYPE_VALUES as readonly string[]).includes(trimmed)) {
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID.code,
+      `modelType 只能是 ${MODEL_TYPE_VALUES.join(' / ')} 之一`,
+    );
+  }
+  return trimmed;
+}
 
 function normalizeClientImpersonation(
   value: string | null | undefined,
@@ -220,6 +237,11 @@ export class ModelService {
      * 可选注入：精简单测不传时跳过这两步（与 modelLookup 缺省同款的精简装配口径）。
      */
     private readonly featuredModelBindings?: AgentFeaturedModelBindingRepository,
+    /**
+     * 前置决策引用查询（approval.decisionModelId）：delete/停用/改类型前的保护。
+     * 可选注入：精简单测不传时跳过引用保护。
+     */
+    private readonly decisionModelRef?: () => Promise<string | null>,
   ) {
     this.imageAuthResolver = imageProbe?.authResolver ?? createStaticOnlyAuthResolver();
     this.imageCallGenerations = imageProbe?.callGenerations ?? callImageGenerations;
@@ -239,6 +261,29 @@ export class ModelService {
         'ECP 飞书登录未启用，无法选择「ECP Token」凭证方式',
       );
     }
+  }
+
+  /**
+   * 前置决策引用保护（D-3）：被 approval.decisionModelId 选中的模型拒绝删除/停用/改类型。
+   * 读取失败按「未引用」处理并记 warn：不阻断运维，运行期 resolver 会返回 null 并降级。
+   */
+  private async assertNotReferencedByDecisionSetting(id: number): Promise<void> {
+    if (this.decisionModelRef == null) return;
+    let raw: string | null = null;
+    try {
+      raw = await this.decisionModelRef();
+    } catch (e) {
+      harnessLog('warn', `[decision-model] read approval.decisionModelId failed (id=${id}): ${(e as Error).message}`);
+      return;
+    }
+    const trimmed = (raw ?? '').trim();
+    if (trimmed === '') return;
+    const referenced = Number(trimmed);
+    if (!Number.isInteger(referenced) || referenced !== id) return;
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID.code,
+      '该模型正被系统设置选为前置决策模型，请先在系统设置中改选或清空后再操作',
+    );
   }
 
   /** 按 apiProtocol 协议 code 选择连通性测试客户端，未注册的回落默认 OpenAI 兼容客户端。 */
@@ -278,6 +323,11 @@ export class ModelService {
   /** clientVisibleOnly=true 只返回客户端可选模型（客户端选择器用）；缺省保持全量。 */
   listActiveModels(clientVisibleOnly = false): Promise<LlmModel[]> {
     return this.modelRepo.listActiveText(clientVisibleOnly);
+  }
+
+  /** 启用中的 decision 模型（系统设置「前置决策模型」下拉用）；忽略 client_visible。 */
+  listActiveDecisionModels(): Promise<LlmModel[]> {
+    return this.modelRepo.listActiveByType('decision');
   }
 
   /**
@@ -345,17 +395,28 @@ export class ModelService {
     clientVisible?: number | boolean | null,
   ): Promise<LlmModel> {
     const authTypeValue = normalizeAuthTypeInput(authType) ?? 'api_key';
-    // 客户端可选：缺省可见；0/false 显式关闭。与 isDefault 共用同一套 0/1 归一。
-    const clientVisibleValue = normalizeFlag01(clientVisible) ?? 1;
-    const isDefaultValue = normalizeFlag01(isDefault) ?? 0;
     // 最终类型/协议必须先算出来：is_default 按 model_type 作用域（2026-11-27 特色工具模型绑定），
     // 清默认与默认校验都要用到；且归一化可能抛 PARAM_INVALID，必须先于清默认（否则校验失败时旧默认已被清）。
-    const modelTypeValue = hasText(modelType) ? modelType!.trim() : 'text';
-    // 文生图只走 Images API，不保存聊天协议与推理力度（提交值一律忽略）。
-    const imageModel = modelTypeValue === 'image';
-    const apiProtocolValue = imageModel ? '' : (normalizeApiProtocol(apiProtocol) ?? '');
-    const effortValue = imageModel ? '' : (normalizeEffort(effort) ?? '');
-    // 「默认必须客户端可见」仅约束 text：image/audio 不参与客户端模型选择器。
+    const modelTypeValue = normalizeModelTypeInput(modelType) ?? 'text';
+    const decisionModel = modelTypeValue === 'decision';
+    // 客户端可选：decision 强制 1（客户端只查 text）；其余缺省可见。
+    const clientVisibleValue = decisionModel ? 1 : (normalizeFlag01(clientVisible) ?? 1);
+    // decision 不参与默认兜底（D-2），强制 0。
+    const isDefaultValue = decisionModel ? 0 : (normalizeFlag01(isDefault) ?? 0);
+    if (decisionModel && authTypeValue === 'ecp') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策模型不支持「ECP Token」凭证方式');
+    }
+    if (decisionModel && !/^https?:\/\//i.test((baseUrl ?? '').trim())) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策端点需以 http:// 或 https:// 开头');
+    }
+    if (decisionModel && !hasText(modelId)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策模型名不能为空');
+    }
+    // 文生图只走 Images API，决策只走 Decisions API：两者都不保存聊天协议与推理力度。
+    const nonChatModel = modelTypeValue === 'image' || decisionModel;
+    const apiProtocolValue = nonChatModel ? '' : (normalizeApiProtocol(apiProtocol) ?? '');
+    const effortValue = nonChatModel ? '' : (normalizeEffort(effort) ?? '');
+    // 「默认必须客户端可见」仅约束 text：image/audio/decision 不参与客户端模型选择器。
     if (modelTypeValue === 'text') {
       requireDefaultModelVisible(isDefaultValue, clientVisibleValue);
     }
@@ -374,22 +435,22 @@ export class ModelService {
       provider,
       apiProtocol: apiProtocolValue,
       effort: effortValue,
-      baseUrl,
+      baseUrl: (baseUrl ?? '').trim(),
       // api_key 列 NOT NULL：ecp 模式（或未提供 Key 的创建请求）统一写空串占位。
       apiKey: apiKey ?? '',
       modelId,
       modelType: modelTypeValue,
-      clientImpersonation: normalizeClientImpersonation(clientImpersonation) ?? 'none',
-      authType: authTypeValue,
-      supportsVision: supportsVision != null ? supportsVision : 0,
+      clientImpersonation: decisionModel ? 'none' : (normalizeClientImpersonation(clientImpersonation) ?? 'none'),
+      authType: decisionModel ? 'api_key' : authTypeValue,
+      supportsVision: decisionModel ? 0 : (supportsVision != null ? supportsVision : 0),
       isDefault: isDefaultValue,
       clientVisible: clientVisibleValue,
-      contextWindowTokens,
-      maxRequestBodyBytes: normalizeMaxRequestBodyBytes(maxRequestBodyBytes) ?? null,
-      priceInput: normalizePrice(priceInput, 'priceInput'),
-      priceCacheRead: normalizePrice(priceCacheRead, 'priceCacheRead'),
-      priceCacheWrite: normalizePrice(priceCacheWrite, 'priceCacheWrite'),
-      priceOutput: normalizePrice(priceOutput, 'priceOutput'),
+      contextWindowTokens: decisionModel ? null : contextWindowTokens,
+      maxRequestBodyBytes: decisionModel ? null : (normalizeMaxRequestBodyBytes(maxRequestBodyBytes) ?? null),
+      priceInput: decisionModel ? null : normalizePrice(priceInput, 'priceInput'),
+      priceCacheRead: decisionModel ? null : normalizePrice(priceCacheRead, 'priceCacheRead'),
+      priceCacheWrite: decisionModel ? null : normalizePrice(priceCacheWrite, 'priceCacheWrite'),
+      priceOutput: decisionModel ? null : normalizePrice(priceOutput, 'priceOutput'),
       status: 1,
     };
     await this.modelRepo.insert(model);
@@ -422,19 +483,22 @@ export class ModelService {
     clientVisible?: number | boolean | null,
   ): Promise<LlmModel> {
     const model = await this.getModel(id);
-    const nextClientVisible = normalizeFlag01(clientVisible) ?? (model.clientVisible ?? 1);
     const isDefaultValue = normalizeFlag01(isDefault);
     // 先算「最终状态」再校验/清默认：is_default 按 model_type 作用域（2026-11-27 特色工具模型绑定），
     // 顺序颠倒会在 clearDefaultFlag 之后才发现组合非法（默认标记已被别的模型抢走）。
     const prevModelType = (model.modelType ?? 'text').trim() || 'text';
-    const nextModelType = hasText(modelType) ? modelType!.trim() : prevModelType;
+    const nextModelType = normalizeModelTypeInput(modelType) ?? prevModelType;
+    const decisionModel = nextModelType === 'decision';
     const typeChanged = nextModelType !== prevModelType;
-    // image 无聊天协议（强制清空）；其它类型按提交值归一，未提交则保留原值。
-    const nextApiProtocol = nextModelType === 'image'
+    const nextClientVisible = decisionModel ? 1 : (normalizeFlag01(clientVisible) ?? (model.clientVisible ?? 1));
+    // image/decision 无聊天协议（强制清空）；其它类型按提交值归一，未提交则保留原值。
+    const nextApiProtocol = nextModelType === 'image' || decisionModel
       ? ''
       : (normalizeApiProtocol(apiProtocol) ?? (model.apiProtocol ?? ''));
     let nextIsDefault = isDefaultValue ?? (model.isDefault ?? 0);
+    if (decisionModel) nextIsDefault = 0;
     if (typeChanged) {
+      await this.assertNotReferencedByDecisionSetting(id);
       // 绑定按 id 指向本模型，类型一变绑定语义就漂了（Agent 绑图片模型却变成文本模型）。
       // 有绑定时拒绝，提示先解绑（API 层能力，UI 本就禁用类型修改）。
       const bindings = this.featuredModelBindings != null
@@ -450,20 +514,36 @@ export class ModelService {
       // 避免「文本默认模型改成图片后自动变成图片默认」。
       if (isDefaultValue == null) nextIsDefault = 0;
     }
-    // 「默认必须客户端可见」仅约束 text：image/audio 不参与客户端模型选择器。
+    // 「默认必须客户端可见」仅约束 text：image/audio/decision 不参与客户端模型选择器。
     if (nextModelType === 'text') {
       requireDefaultModelVisible(nextIsDefault, nextClientVisible);
     }
     // 协议从兼容改成不兼容且最终是默认语音模型：拒绝，保证默认语音模型始终可用。
     requireAudioDefaultCompatible(nextIsDefault, nextModelType, nextApiProtocol);
+    if (decisionModel) {
+      // 按「提交值 ?? 现有值」校验最终状态：文本模型改类型为 decision 时若未补全字段，
+      // 只校验本次提交值会放过空 endpoint/modelId（ecp 文本模型还会带空 apiKey），落成不可用决策模型。
+      const finalBaseUrl = (baseUrl != null ? baseUrl : (model.baseUrl ?? '')).trim();
+      const finalModelId = (modelId != null ? modelId : (model.modelId ?? '')).trim();
+      const finalApiKey = (apiKey != null ? apiKey : (model.apiKey ?? '')).trim();
+      if (!/^https?:\/\//i.test(finalBaseUrl)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策端点需以 http:// 或 https:// 开头');
+      }
+      if (!hasText(finalModelId)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策模型名不能为空');
+      }
+      if (!hasText(finalApiKey)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID.code, '请输入 API Key');
+      }
+    }
     if (name != null) model.name = name;
     if (provider != null) model.provider = provider;
-    if (baseUrl != null) model.baseUrl = baseUrl;
+    if (baseUrl != null) model.baseUrl = baseUrl.trim();
     if (apiKey != null) model.apiKey = apiKey;
     if (modelId != null) model.modelId = modelId;
     if (typeChanged) model.modelType = nextModelType;
-    if (nextModelType === 'image') {
-      // 文生图没有聊天协议：无论本次是否提交，都清掉已存的协议与推理力度。
+    if (nextModelType === 'image' || decisionModel) {
+      // 文生图/决策没有聊天协议：无论本次是否提交，都清掉已存的协议与推理力度。
       model.apiProtocol = '';
       model.effort = '';
     } else {
@@ -473,9 +553,18 @@ export class ModelService {
       if (effortValue != null) model.effort = effortValue;
     }
     const impersonation = normalizeClientImpersonation(clientImpersonation);
-    if (impersonation != null) model.clientImpersonation = impersonation;
+    if (decisionModel) {
+      model.clientImpersonation = 'none';
+    } else if (impersonation != null) {
+      model.clientImpersonation = impersonation;
+    }
     const authTypeValue = normalizeAuthTypeInput(authType);
-    if (authTypeValue != null) {
+    if (authTypeValue === 'ecp' && decisionModel) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策模型不支持「ECP Token」凭证方式');
+    }
+    if (decisionModel) {
+      model.authType = 'api_key';
+    } else if (authTypeValue != null) {
       // 仅在「从其它方式切到 ecp」时要求开关开启：开关关闭后仍允许编辑已是 ecp 的模型
       // （改名称/价格等），也允许切回 api_key。
       if (authTypeValue === 'ecp' && normalizeModelAuthType(model.authType) !== 'ecp') {
@@ -483,19 +572,29 @@ export class ModelService {
       }
       model.authType = authTypeValue;
     }
-    if (supportsVision != null) model.supportsVision = supportsVision;
-    if (contextWindowTokens != null) model.contextWindowTokens = contextWindowTokens;
-    const maxRequestBody = normalizeMaxRequestBodyBytes(maxRequestBodyBytes);
-    if (maxRequestBody !== undefined) model.maxRequestBodyBytes = maxRequestBody;
-    // 价格字段显式区分「未提供」（undefined=保留）与「提供为 null」（清空=不计成本）：
-    // 前端编辑表单总是回传全部价格字段，清空输入框即显式置 null。
-    if (priceInput !== undefined) model.priceInput = normalizePrice(priceInput, 'priceInput');
-    if (priceCacheRead !== undefined) model.priceCacheRead = normalizePrice(priceCacheRead, 'priceCacheRead');
-    if (priceCacheWrite !== undefined) model.priceCacheWrite = normalizePrice(priceCacheWrite, 'priceCacheWrite');
-    if (priceOutput !== undefined) model.priceOutput = normalizePrice(priceOutput, 'priceOutput');
+    if (decisionModel) {
+      model.supportsVision = 0;
+      model.contextWindowTokens = null;
+      model.maxRequestBodyBytes = null;
+      model.priceInput = null;
+      model.priceCacheRead = null;
+      model.priceCacheWrite = null;
+      model.priceOutput = null;
+    } else {
+      if (supportsVision != null) model.supportsVision = supportsVision;
+      if (contextWindowTokens != null) model.contextWindowTokens = contextWindowTokens;
+      const maxRequestBody = normalizeMaxRequestBodyBytes(maxRequestBodyBytes);
+      if (maxRequestBody !== undefined) model.maxRequestBodyBytes = maxRequestBody;
+      // 价格字段显式区分「未提供」（undefined=保留）与「提供为 null」（清空=不计成本）：
+      // 前端编辑表单总是回传全部价格字段，清空输入框即显式置 null。
+      if (priceInput !== undefined) model.priceInput = normalizePrice(priceInput, 'priceInput');
+      if (priceCacheRead !== undefined) model.priceCacheRead = normalizePrice(priceCacheRead, 'priceCacheRead');
+      if (priceCacheWrite !== undefined) model.priceCacheWrite = normalizePrice(priceCacheWrite, 'priceCacheWrite');
+      if (priceOutput !== undefined) model.priceOutput = normalizePrice(priceOutput, 'priceOutput');
+    }
     model.clientVisible = nextClientVisible;
-    // 显式设默认时只清同类型旧默认；类型变更且未显式 isDefault=1 时 nextIsDefault 已被强制归零。
-    if (isDefaultValue === 1) {
+    // 显式设默认时只清同类型旧默认；decision 不参与默认兜底，不触碰默认标记。
+    if (isDefaultValue === 1 && !decisionModel) {
       await this.modelRepo.clearDefaultFlag(nextModelType);
     }
     model.isDefault = nextIsDefault;
@@ -508,6 +607,7 @@ export class ModelService {
     if (model.isDefault != null && model.isDefault === 1) {
       throw new BusinessException(ErrorCode.MODEL_IS_DEFAULT);
     }
+    await this.assertNotReferencedByDecisionSetting(id);
     // 清理 Agent 特色工具绑定（2026-11-27），避免悬空 id；清理失败的兜底是运行时
     // findById 返回 null → 工具隐藏（fail-closed），所以这里失败不阻断删除，但优先保证清成。
     if (this.featuredModelBindings != null) {
@@ -531,6 +631,9 @@ export class ModelService {
       throw new BusinessException(ErrorCode.PARAM_INVALID.code, '状态值只能是 0 或 1');
     }
     const model = await this.getModel(id);
+    if (status === 0) {
+      await this.assertNotReferencedByDecisionSetting(id);
+    }
     // 「不能停用唯一启用模型」守卫仅约束 text（2026-11-27 特色工具模型绑定）：
     // image/audio 默认允许停用——解析器忽略停用默认并回退首个启用模型。
     if (status === 0 && model.isDefault != null && model.isDefault === 1
@@ -569,6 +672,9 @@ export class ModelService {
     }
     if ((model.modelType ?? '').trim() === 'image') {
       return this.testImageGeneration(model, startTime, actorUserId);
+    }
+    if ((model.modelType ?? '').trim() === 'decision') {
+      return this.testDecision(model, startTime);
     }
 
     try {
@@ -652,6 +758,44 @@ export class ModelService {
       };
     } catch (e) {
       return this.buildAudioTestFailure(`语音合成测试失败: ${errorMessage(e)}`, startTime);
+    }
+  }
+
+  private async testDecision(model: LlmModel, startTime: number): Promise<ModelTestResult> {
+    const fail = (error: string): ModelTestResult => ({
+      connectivity: false,
+      decisionTest: true,
+      error,
+      durationMs: Date.now() - startTime,
+    });
+    if ((model.authType ?? 'api_key') === 'ecp') {
+      return fail('决策模型不支持「ECP Token」凭证方式');
+    }
+    const endpoint = (model.baseUrl ?? '').trim();
+    const apiKey = (model.apiKey ?? '').trim();
+    const decisionModel = (model.modelId ?? '').trim();
+    if (endpoint === '') return fail('决策端点未配置');
+    if (decisionModel === '') return fail('决策模型名未配置');
+    if (apiKey === '') return fail('决策 API Key 未配置');
+    try {
+      const result = await askDecision(
+        { endpoint, model: decisionModel, apiKey },
+        {
+          key: 'probe',
+          instructions: 'Is this tool call read-only?',
+          criteria: { true: 'Read-only inspection', false: 'Any write, delete, or external side effect' },
+        },
+        { tool: 'read_file', arguments: { path: 'README.md' } },
+      );
+      return {
+        connectivity: true,
+        decisionTest: true,
+        decisionProbability: result.probability,
+        decisionModel: result.model,
+        durationMs: Date.now() - startTime,
+      };
+    } catch (e) {
+      return fail(`决策测试失败: ${errorMessage(e)}`);
     }
   }
 

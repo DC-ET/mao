@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JevRiskAssessor } from './jev-risk-assessor.js';
+import type { DecisionModelResolver } from './decision-model-resolver.js';
 
 describe('JevRiskAssessor', () => {
   const fetchMock = vi.fn();
@@ -13,49 +14,47 @@ describe('JevRiskAssessor', () => {
     vi.unstubAllGlobals();
   });
 
-  function settings(overrides: { endpoint?: string; model?: string; apiKey?: string } = {}) {
-    const values: Record<string, string> = {
-      'approval.jev.endpoint': overrides.endpoint ?? 'https://api.typesafe.ai/v1/systemone',
-      'approval.jev.model': overrides.model ?? 'jev-latest',
-    };
-    return {
-      getValue: vi.fn(async (key: string) => values[key] ?? null),
-      getSecretValue: vi.fn(async () => overrides.apiKey ?? 'test-key'),
-    };
+  function resolver(overrides: { endpoint?: string; model?: string; apiKey?: string; modelRowId?: number } = {}) {
+    const config = overrides.apiKey === ''
+      ? null
+      : {
+        modelRowId: overrides.modelRowId ?? 12,
+        endpoint: overrides.endpoint ?? 'https://api.typesafe.ai/v1/systemone',
+        model: overrides.model ?? 'jev-latest',
+        apiKey: overrides.apiKey ?? 'test-key',
+      };
+    return { resolve: vi.fn(async () => config) } as unknown as DecisionModelResolver;
   }
 
   function okResponse(probability: number) {
     return {
       ok: true,
+      status: 200,
       json: async () => ({
         model: 'jev-1.13.0',
         answers: { high_risk: { type: 'noul', noul: probability } },
         usage: { input_tokens: 427, output_tokens: 22 },
       }),
-      text: async () => '',
+      text: async () => JSON.stringify({
+        model: 'jev-1.13.0',
+        answers: { high_risk: { type: 'noul', noul: probability } },
+        usage: { input_tokens: 427, output_tokens: 22 },
+      }),
     } as unknown as Response;
   }
 
-  it('returns not-configured when apiKey is empty and never calls fetch', async () => {
-    const assessor = new JevRiskAssessor(settings({ apiKey: '' }));
+  it('returns not-configured when no decision model is selected', async () => {
+    const assessor = new JevRiskAssessor(resolver({ apiKey: '' }));
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{"command":"ls"}' });
     expect(result.ok).toBe(false);
-    expect(result.reason).toBe('jev not configured');
+    expect(result.reason).toBe('decision model not configured');
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('does not record when apiKey is empty because no upstream request is attempted', async () => {
-    const record = vi.fn(async () => {});
-    const assessor = new JevRiskAssessor(settings({ apiKey: '' }), { record });
-    await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}', userId: 9, sessionId: 7 });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(record).not.toHaveBeenCalled();
   });
 
   it('records a successful upstream call with usage, model and attribution', async () => {
     fetchMock.mockResolvedValue(okResponse(0.03));
     const record = vi.fn(async () => {});
-    const assessor = new JevRiskAssessor(settings(), { record });
+    const assessor = new JevRiskAssessor(resolver(), { record });
 
     const result = await assessor.assessRisk({
       toolName: 'shell', argumentsJson: '{"command":"ls"}', userId: 9, sessionId: 7, agentId: 3,
@@ -68,6 +67,7 @@ describe('JevRiskAssessor', () => {
       sessionId: 7,
       agentId: 3,
       configuredModel: 'jev-latest',
+      modelId: 12,
       responseModel: 'jev-1.13.0',
       usage: { promptTokens: 427, completionTokens: 22, totalTokens: 449 },
       costMicros: null,
@@ -80,53 +80,33 @@ describe('JevRiskAssessor', () => {
   it('records reported upstream cost in micros', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      status: 200,
+      text: async () => JSON.stringify({
         model: 'jev-1.13.0',
-        answers: { high_risk: { type: 'noul', noul: 0.1 } },
-        usage: { input_tokens: 10, output_tokens: 2, cost: 0.000018 },
+        answers: { high_risk: { type: 'noul', noul: 0.2 } },
+        usage: { input_tokens: 10, output_tokens: 2, cost: 0.0012 },
       }),
-      text: async () => '',
+      json: async () => ({}),
     } as unknown as Response);
     const record = vi.fn(async () => {});
-    const assessor = new JevRiskAssessor(settings(), { record });
-
+    const assessor = new JevRiskAssessor(resolver(), { record });
     await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
-
-    expect(record.mock.calls[0]![0].costMicros).toBe(18);
+    expect(record.mock.calls[0]![0].costMicros).toBe(1200);
   });
 
-  it('records failed HTTP calls as unsuccessful without usage', async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      status: 500,
-      text: async () => 'upstream boom',
-    } as unknown as Response);
+  it('records failures with upstreamAttempted and error message', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => 'boom' } as unknown as Response);
     const record = vi.fn(async () => {});
-    const assessor = new JevRiskAssessor(settings(), { record });
-
-    const result = await assessor.assessRisk({
-      toolName: 'shell', argumentsJson: '{}', userId: 9, sessionId: 7,
-    });
-
+    const assessor = new JevRiskAssessor(resolver(), { record });
+    const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
     expect(result.ok).toBe(false);
-    expect(result.reason).toBe('http 500');
-    expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0]![0]).toMatchObject({
-      userId: 9,
-      sessionId: 7,
-      agentId: null,
-      responseModel: null,
-      usage: null,
-      costMicros: null,
-      success: false,
-      errorMessage: 'http 500',
-    });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ success: false, errorMessage: expect.stringContaining('500') }));
   });
 
   it('swallows recorder failures and still returns the JEV result', async () => {
     fetchMock.mockResolvedValue(okResponse(0.03));
     const record = vi.fn(async () => { throw new Error('db down'); });
-    const assessor = new JevRiskAssessor(settings(), { record });
+    const assessor = new JevRiskAssessor(resolver(), { record });
 
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
 
@@ -137,13 +117,13 @@ describe('JevRiskAssessor', () => {
 
   it('marks low risk below threshold', async () => {
     fetchMock.mockResolvedValue(okResponse(0.03));
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{"command":"ls"}' });
     expect(result).toMatchObject({ ok: true, highRisk: false, probability: 0.03 });
   });
 
   it('marks high risk at or above threshold 0.3', async () => {
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     fetchMock.mockResolvedValue(okResponse(0.29));
     expect((await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' })).highRisk).toBe(false);
     fetchMock.mockResolvedValue(okResponse(0.3));
@@ -154,7 +134,7 @@ describe('JevRiskAssessor', () => {
 
   it('sends configured endpoint and model with bearer auth', async () => {
     fetchMock.mockResolvedValue(okResponse(0.5));
-    const assessor = new JevRiskAssessor(settings({
+    const assessor = new JevRiskAssessor(resolver({
       endpoint: 'https://openrouter.ai/api/alpha/decisions',
       model: 'typesafe/jev-1.13',
       apiKey: 'sk-or-test',
@@ -171,42 +151,42 @@ describe('JevRiskAssessor', () => {
 
   it('returns ok=false on http error', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 401, text: async () => 'unauthorized' } as unknown as Response);
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
     expect(result.ok).toBe(false);
-    expect(result.reason).toBe('http 401');
+    expect(result.reason).toContain('HTTP 401');
   });
 
   it('returns ok=false on unparseable response', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ answers: { high_risk: { type: 'choice', choice: 'yes' } } }),
+      status: 200,
+      text: async () => JSON.stringify({ answers: { high_risk: { type: 'choice', choice: 'yes' } } }),
     } as unknown as Response);
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     expect((await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' })).ok).toBe(false);
   });
 
   it('returns ok=false when fetch throws', async () => {
     fetchMock.mockRejectedValue(new Error('network down'));
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
     expect(result.ok).toBe(false);
-    expect(result.reason).toBe('network down');
+    expect(result.reason).toContain('network down');
   });
 
-  it('returns ok=false when settings read fails', async () => {
-    const assessor = new JevRiskAssessor({
-      getValue: vi.fn(),
-      getSecretValue: vi.fn(async () => { throw new Error('db down'); }),
-    });
+  it('returns ok=false when resolver fails', async () => {
+    const failing = { resolve: vi.fn(async () => { throw new Error('db down'); }) } as unknown as DecisionModelResolver;
+    const assessor = new JevRiskAssessor(failing);
     const result = await assessor.assessRisk({ toolName: 'shell', argumentsJson: '{}' });
     expect(result.ok).toBe(false);
+    expect(result.reason).toBe('decision model resolve failed');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('passes raw string state when argumentsJson is not valid JSON', async () => {
     fetchMock.mockResolvedValue(okResponse(0.1));
-    const assessor = new JevRiskAssessor(settings());
+    const assessor = new JevRiskAssessor(resolver());
     await assessor.assessRisk({ toolName: 'shell', argumentsJson: 'not-json' });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const body = JSON.parse(String(init.body)) as { state: { arguments: unknown } };

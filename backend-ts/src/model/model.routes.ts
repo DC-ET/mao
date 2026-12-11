@@ -84,13 +84,20 @@ export function registerModelRoutes(app: FastifyInstance, deps: ModelRouteDeps):
   app.get('/v1/models/active', async (request, reply) => {
     // scope=client：客户端模型选择器用，只看 client_visible = 1；
     // 不带 scope 保持全量（管理后台 Agent 默认模型/机器人配置必须能选到隐藏模型）。
+    // modelType=decision：系统设置「前置决策模型」下拉用；缺省 text 保持所有既有调用方行为。
     const scope = queryOptStr(request, 'scope');
     if (scope != null && scope !== 'client') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, "scope 仅支持 'client'");
     }
+    const modelType = queryOptStr(request, 'modelType');
+    if (modelType != null && modelType !== 'text' && modelType !== 'decision') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'modelType 仅支持 text / decision');
+    }
     const reveal = await revealApiKey(request);
-    const list = (await modelService.listActiveModels(scope === 'client')).map((m) => toVO(m, reveal));
-    return sendOk(reply, list);
+    const models = modelType === 'decision'
+      ? await modelService.listActiveDecisionModels()
+      : await modelService.listActiveModels(scope === 'client');
+    return sendOk(reply, models.map((m) => toVO(m, reveal)));
   });
 
   app.get('/v1/models/providers', async (request, reply) => {

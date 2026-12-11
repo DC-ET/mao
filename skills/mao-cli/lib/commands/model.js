@@ -14,14 +14,14 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao model list-active
+  mao model list-active [--model-type text|decision]
   mao model default
-  mao model list [--page] [--size] [--keyword] [--provider] [--status] [--model-type text|image|audio] [--supports-vision] [--is-default] [--client-visible 0|1]
+  mao model list [--page] [--size] [--keyword] [--provider] [--status] [--model-type text|image|audio|decision] [--supports-vision] [--is-default] [--client-visible 0|1]
   mao model get --id <id>
   mao model providers
   mao model ecp-availability
-  mao model create --name --provider --base-url [--api-key] --model-id [--auth-type api_key|ecp] [--model-type text|image|audio] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision 0|1] [--is-default 0|1] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
-  mao model update --id [--name] [--provider] [--base-url] [--api-key] [--model-id] [--auth-type api_key|ecp] [--model-type text|image|audio] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision] [--is-default] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
+  mao model create --name --provider --base-url [--api-key] --model-id [--auth-type api_key|ecp] [--model-type text|image|audio|decision] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision 0|1] [--is-default 0|1] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
+  mao model update --id [--name] [--provider] [--base-url] [--api-key] [--model-id] [--auth-type api_key|ecp] [--model-type text|image|audio|decision] [--api-protocol] [--effort] [--client-impersonation] [--context-window-tokens] [--max-request-body-bytes] [--supports-vision] [--is-default] [--client-visible 0|1] [--price-input <n>] [--price-cache-read <n>] [--price-cache-write <n>] [--price-output <n>]
   mao model delete --id
   mao model set-status --id --status
   mao model test --id
@@ -49,8 +49,8 @@ function modelBody(flags, { requireAll = false } = {}) {
     throw createCliError('参数 --auth-type 只能是 api_key 或 ecp');
   }
   const modelType = getString(flags, 'model-type');
-  if (modelType !== undefined && !['text', 'image', 'audio'].includes(modelType)) {
-    throw createCliError('参数 --model-type 只能是 text、image 或 audio');
+  if (modelType !== undefined && !['text', 'image', 'audio', 'decision'].includes(modelType)) {
+    throw createCliError('参数 --model-type 只能是 text、image、audio 或 decision');
   }
   if (requireAll) {
     return pickDefined({
@@ -114,7 +114,16 @@ async function handle(ctx) {
 
   switch (subcommand) {
     case 'list-active': {
-      const result = await request({ ...common, method: 'GET', path: '/models/active' });
+      const modelType = getString(flags, 'model-type') ?? 'text';
+      if (modelType !== 'text' && modelType !== 'decision') {
+        throw createCliError('参数 --model-type 只能是 text 或 decision');
+      }
+      const result = await request({
+        ...common,
+        method: 'GET',
+        path: '/models/active',
+        query: { modelType },
+      });
       outputResult(result, globals);
       return;
     }

@@ -17,11 +17,11 @@ function help() {
   mao settings test oss [--region] [--access-key-id] [--access-key-secret] [--bucket]
   mao settings test cos [--region] [--secret-id] [--secret-key] [--bucket]
   mao settings test obs [--endpoint] [--access-key-id] [--access-key-secret] [--bucket]
-  mao settings test jev [--endpoint] [--model] [--api-key]
   mao settings test smtp [--smtp-host] [--smtp-port] [--smtp-secure true|false] [--smtp-user] [--smtp-password] [--from-addr]
 
 说明:
   需 settings:read / settings:write 权限。test 系列留空参数回落已存配置，可测未保存的修改。
+  前置决策模型（decision）的测试入口在模型管理 → 决策模型的「测试决策」，不再通过 settings test 提供。
 `;
 }
 
@@ -73,7 +73,7 @@ async function run(ctx, subcommand, _rest, flags) {
     case 'test': {
       const target = _rest[0];
       if (!target || hasFlag(flags, 'help')) {
-        process.stdout.write('用法: mao settings test <ldap|feishu|oss|cos|obs|jev|smtp> [选项...]\n');
+        process.stdout.write('用法: mao settings test <ldap|feishu|oss|cos|obs|smtp> [选项...]\n');
         return;
       }
       if (target === 'ldap') {
@@ -125,15 +125,6 @@ async function run(ctx, subcommand, _rest, flags) {
         emitResult(result, { raw: ctx.raw });
         return;
       }
-      if (target === 'jev') {
-        const result = await post(ctx, '/system-settings/test/jev', pickDefined({
-          endpoint: getString(flags, 'endpoint'),
-          model: getString(flags, 'model'),
-          apiKey: getString(flags, 'api-key'),
-        }));
-        emitResult(result, { raw: ctx.raw });
-        return;
-      }
       if (target === 'smtp') {
         // 发测试信到当前管理员本人；留空参数回落已存 SMTP 配置，enabled 由后端强制 true。
         const result = await post(ctx, '/system-settings/test/smtp', pickDefined({
@@ -147,7 +138,7 @@ async function run(ctx, subcommand, _rest, flags) {
         emitResult(result, { raw: ctx.raw });
         return;
       }
-      printError(`未知 settings test 目标: ${target}（支持 ldap|feishu|oss|cos|obs|jev|smtp）`);
+      printError(`未知 settings test 目标: ${target}（支持 ldap|feishu|oss|cos|obs|smtp）`);
       process.exit(1);
     }
     default:

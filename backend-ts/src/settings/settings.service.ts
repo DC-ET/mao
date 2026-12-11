@@ -70,9 +70,8 @@ export const BROWSER_REPLAY_ARCHIVE_KEYS: readonly string[] = [
 /** shell 输出与网页全文缓存保留天数（V202 后台化存量 env 口径，默认 7；0=不清理）。 */
 export const SHELL_OUTPUT_MAX_AGE_DAYS_KEY = 'harness.cleanup.shellOutputMaxAgeDays';
 export const COMPACTION_MODEL_ID_KEY = 'compaction.modelId';
-export const JEV_ENDPOINT_KEY = 'approval.jev.endpoint';
-export const JEV_MODEL_KEY = 'approval.jev.model';
-export const JEV_API_KEY_KEY = 'approval.jev.apiKey';
+/** 前置决策模型（decision 类型，模型管理维护）；留空 = 关闭前置决策。 */
+export const APPROVAL_DECISION_MODEL_ID_KEY = 'approval.decisionModelId';
 
   /** 桌面端账号密码登录（含 LDAP）。缺省视为开启。管理后台登录不看这个开关。 */
 export const PASSWORD_LOGIN_ENABLED_KEY = 'auth.password.enabled';
@@ -1124,6 +1123,30 @@ export class SystemSettingService {
     }
     if (key === WEIXIN_AGENT_ID_KEY || key === EMBED_AGENT_ID_KEY) {
       await this.validateAgentIdSetting(key, value, key === WEIXIN_AGENT_ID_KEY ? '微信智能体' : '浮窗助手');
+      return;
+    }
+    if (key === APPROVAL_DECISION_MODEL_ID_KEY) {
+      if (!hasText(value)) {
+        return;
+      }
+      const parsed = parseLongId(value!.trim());
+      if (parsed == null || parsed <= 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '前置决策模型必须是有效的模型 ID');
+      }
+      const model = await this.modelLookup.findById(parsed);
+      if (!model || model.deleted === 1 || (model.modelType ?? '') !== 'decision'
+        || model.status !== 1 || model.authType !== 'api_key') {
+        throw new BusinessException(
+          ErrorCode.PARAM_INVALID,
+          '指定的模型不是可用的决策模型（需启用中的 decision 模型且使用 API Key 凭证）',
+        );
+      }
+      if (!hasText(model.baseUrl) || !hasText(model.modelId) || !hasText(model.apiKey)) {
+        throw new BusinessException(
+          ErrorCode.PARAM_INVALID,
+          '指定的决策模型缺少端点、模型名或 API Key，请先在模型管理中补全',
+        );
+      }
       return;
     }
     if (key === WEIXIN_MODEL_ID_KEY || key === SESSION_TITLE_MODEL_ID_KEY || key === GIT_COMMIT_MESSAGE_MODEL_ID_KEY

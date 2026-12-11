@@ -210,3 +210,57 @@ describe('model routes（客户端可选）', () => {
     expect(res.json().code).toBe(ErrorCode.UNAUTHORIZED.code);
   });
 });
+
+describe('model routes（decision 模型，2026-12-11）', () => {
+  function buildDecisionApp() {
+    const listActiveModels = vi.fn(async () => [modelFixture({ id: 1 })]);
+    const listActiveDecisionModels = vi.fn(async () => [modelFixture({
+      id: 3,
+      name: 'Jev',
+      modelType: 'decision',
+      baseUrl: 'https://api.typesafe.ai/v1/systemone',
+      modelId: 'jev-latest',
+    })]);
+    const app = Fastify();
+    app.setErrorHandler(handleError);
+    app.addHook('preHandler', (request, _reply, done) => {
+      (request as unknown as { userId: number }).userId = 9;
+      done();
+    });
+    registerModelRoutes(app, {
+      modelService: {
+        listActiveModels,
+        listActiveDecisionModels,
+      } as unknown as ModelService,
+      permissionService: { hasPermission: vi.fn(async () => true) },
+    });
+    return { app, listActiveModels, listActiveDecisionModels };
+  }
+
+  it('GET /models/active?modelType=decision 走 decision 列表并忽略 scope', async () => {
+    const { app, listActiveDecisionModels, listActiveModels } = buildDecisionApp();
+    const res = await app.inject({ method: 'GET', url: '/v1/models/active?modelType=decision&scope=client' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data[0]).toMatchObject({ id: 3, modelType: 'decision' });
+    expect(listActiveDecisionModels).toHaveBeenCalledTimes(1);
+    expect(listActiveModels).not.toHaveBeenCalled();
+  });
+
+  it('GET /models/active 缺省与 modelType=text 保持文本列表行为', async () => {
+    const { app, listActiveModels, listActiveDecisionModels } = buildDecisionApp();
+    await app.inject({ method: 'GET', url: '/v1/models/active' });
+    expect(listActiveModels).toHaveBeenLastCalledWith(false);
+
+    await app.inject({ method: 'GET', url: '/v1/models/active?modelType=text&scope=client' });
+    expect(listActiveModels).toHaveBeenLastCalledWith(true);
+    expect(listActiveDecisionModels).not.toHaveBeenCalled();
+  });
+
+  it('GET /models/active?modelType=image 返回参数错误', async () => {
+    const { app } = buildDecisionApp();
+    const res = await app.inject({ method: 'GET', url: '/v1/models/active?modelType=image' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().code).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(res.json().message).toContain('modelType 仅支持 text / decision');
+  });
+});

@@ -105,14 +105,7 @@
                       <span class="group-title">{{ section.name }}</span>
                       <div v-if="hasEditable(section.name)" class="group-actions">
                         <el-button
-                          v-if="section.name === '审批'"
-                          size="small"
-                          :loading="testingJev"
-                          :disabled="!canWrite"
-                          @click="testJevConnection"
-                        >测试连接</el-button>
-                        <el-button
-                          v-else-if="section.name === '通知与消息'"
+                          v-if="section.name === '通知与消息'"
                           size="small"
                           :loading="testingSmtp"
                           :disabled="!canWrite"
@@ -200,7 +193,12 @@
                           :placeholder="modelSelectPlaceholder(row.settingKey)"
                           style="width: 100%"
                         >
-                          <el-option v-for="model in models" :key="model.id" :label="modelLabel(model)" :value="String(model.id)" />
+                          <el-option
+                            v-for="model in modelOptionsFor(row.settingKey)"
+                            :key="model.id"
+                            :label="modelLabel(model, row.settingKey)"
+                            :value="String(model.id)"
+                          />
                         </el-select>
                         <el-input-number
                           v-else-if="isNumericKey(row.settingKey)"
@@ -282,7 +280,16 @@ const authStore = useAuthStore()
 /** 后端 PUT /system-settings/:key 需 settings:write，无权限时禁用全部写控件 */
 const canWrite = computed(() => authStore.hasPermission('settings:write'))
 
-const MODEL_SELECT_KEYS = new Set(['weixin.modelId', 'session.titleModelId', 'git.commitMessageModelId', 'approval.modelId', 'memory.extractionModelId', 'compaction.modelId'])
+/** 模型下拉 key → 数据源类型：text 取 /models/active，decision 取 /models/active?modelType=decision。 */
+const MODEL_SELECT_KEYS = new Map<string, 'text' | 'decision'>([
+  ['weixin.modelId', 'text'],
+  ['session.titleModelId', 'text'],
+  ['git.commitMessageModelId', 'text'],
+  ['approval.modelId', 'text'],
+  ['memory.extractionModelId', 'text'],
+  ['compaction.modelId', 'text'],
+  ['approval.decisionModelId', 'decision'],
+])
 /** Agent 下拉 key：weixin.agentId / embed.agentId 共用同一 el-select + agents 数据源（留空回落默认 Agent）。 */
 const AGENT_SELECT_KEYS = new Set(['weixin.agentId', 'embed.agentId'])
 const INTEGRATION_KEYS = new Set([
@@ -449,11 +456,11 @@ const containerInheritRow = computed(() => settings.value.find((item) => item.se
 const containerExtraHostsRow = computed(() => settings.value.find((item) => item.settingKey === CONTAINER_EXTRA_HOSTS_KEY))
 const agents = ref<any[]>([])
 const models = ref<any[]>([])
+const decisionModels = ref<any[]>([])
 const activeSection = ref('')
 /** 分类卡片表单编辑副本：进入/刷新时从 rows 拷贝，保存成功后回写。secret 留空 = 不修改。 */
 const plainModel = reactive<Record<string, string>>({})
 const savingKeys = ref(new Set<string>())
-const testingJev = ref(false)
 const testingSmtp = ref(false)
 /** 待清除的 secret key 集合：保存时提交空串（后端 isSecret=1 空串=显式清空），从已设置 secret 的输入框旁触发 */
 const pendingClearKeys = ref(new Set<string>())
@@ -574,39 +581,8 @@ async function saveCategory(category: string) {
   }
 }
 
-/** 用当前表单（未保存也可）探测 Jev 端点与 API Key。secret 留空则回落已存 Key。 */
-async function testJevConnection() {
-  if (!canWrite.value || testingJev.value) return
-  const endpoint = (plainModel['approval.jev.endpoint'] ?? '').trim()
-  const model = (plainModel['approval.jev.model'] ?? '').trim()
-  const apiKey = (plainModel['approval.jev.apiKey'] ?? '').trim()
-  if (endpoint && !/^https?:\/\//i.test(endpoint)) {
-    ElMessage.error('Jev 端点需以 http:// 或 https:// 开头')
-    return
-  }
-  if (pendingClearKeys.value.has('approval.jev.apiKey') && !apiKey) {
-    ElMessage.error('API Key 已标记清除，请先填写新 Key 或取消清除后再测试')
-    return
-  }
-  const payload: Record<string, string> = {}
-  if (endpoint) payload.endpoint = endpoint
-  if (model) payload.model = model
-  if (apiKey) payload.apiKey = apiKey
-  testingJev.value = true
-  try {
-    const data = await apiPost('/system-settings/test/jev', payload)
-    if (data?.ok) {
-      ElMessage.success(data.model ? `连接成功（${data.model}）` : '连接成功')
-    } else {
-      ElMessage.warning(data?.message || '连接失败')
-    }
-  } catch { /* 拦截器已提示失败 */ } finally {
-    testingJev.value = false
-  }
-}
-
 /** 用当前表单（未保存也可）探测 SMTP：host/port/secure/user/password/fromAddr 非空才作为 overrides 提交，
- * 留空项后端回落已存值；密码已标记清除且未填新值则拒绝（与 Jev 测试同口径）。 */
+ * 留空项后端回落已存值；密码已标记清除且未填新值则拒绝。 */
 async function testSmtpConnection() {
   if (!canWrite.value || testingSmtp.value) return
   const host = (plainModel[SMTP_KEYS.host] ?? '').trim()
@@ -649,13 +625,25 @@ function isSwitchOn(key: string): boolean {
   return raw === 'true' || raw === '1'
 }
 
+function modelSelectKeyType(key: string | undefined | null): 'text' | 'decision' {
+  if (!key) return 'text'
+  return MODEL_SELECT_KEYS.get(key) ?? 'text'
+}
+
 function isModelSetting(key: string | undefined | null) {
   return !!key && MODEL_SELECT_KEYS.has(key)
 }
 
-/** 标题模型留空表示跟随当前会话所用模型，其余模型项留空仍是系统默认模型。 */
+/** 按 key 类型选择模型下拉数据源：decision 走独立列表，其余沿用文本模型列表。 */
+function modelOptionsFor(key: string | undefined | null): any[] {
+  return modelSelectKeyType(key) === 'decision' ? decisionModels.value : models.value
+}
+
+/** 标题模型留空表示跟随当前会话所用模型；decision 留空关闭前置决策；其余模型项留空仍是系统默认模型。 */
 function modelSelectPlaceholder(key: string | undefined | null): string {
-  return key === 'session.titleModelId' ? '当前会话模型' : '默认模型'
+  if (key === 'session.titleModelId') return '当前会话模型'
+  if (modelSelectKeyType(key) === 'decision') return '留空关闭前置决策'
+  return '默认模型'
 }
 
 /** 邮件 SMTP 设置 key：表单值与 test/smtp overrides 的映射口径集中在此。 */
@@ -918,11 +906,22 @@ async function fetchAgents() {
 }
 
 async function fetchModels() {
-  try {
-    const data = await apiGet('/models/active')
-    models.value = data || []
-  } catch {
+  // 文本与 decision 两路并行；任一失败只保留该路旧列表（拦截器已提示失败）
+  const [textResult, decisionResult] = await Promise.allSettled([
+    apiGet('/models/active'),
+    apiGet('/models/active', { params: { modelType: 'decision' } })
+  ])
+  if (textResult.status === 'fulfilled') {
+    models.value = textResult.value || []
+  } else {
     console.warn('[settings] model 列表加载失败，保留现有选项')
+  }
+  if (decisionResult.status === 'fulfilled') {
+    decisionModels.value = [...(decisionResult.value || [])].sort((a: any, b: any) =>
+      String(a.name ?? '').localeCompare(String(b.name ?? ''), 'zh-CN')
+    )
+  } else {
+    console.warn('[settings] decision model 列表加载失败，保留现有选项')
   }
 }
 
@@ -948,7 +947,10 @@ function agentLabel(agent: any) {
   return agent.enabled === false ? `${name}（已停用）` : name
 }
 
-function modelLabel(model: any) {
+function modelLabel(model: any, key?: string | null) {
+  if (modelSelectKeyType(key) === 'decision') {
+    return model.modelId ? `${model.name}（${model.modelId}）` : model.name
+  }
   return model.isDefault ? `${model.name}（默认）` : model.name
 }
 

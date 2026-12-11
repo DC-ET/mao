@@ -9,6 +9,7 @@
     "start": "node dist/main.js",
     "start:dev": "tsx --env-file-if-exists=.env src/main.ts",
     "build": "tsc -p tsconfig.build.json && node scripts/emit-container-runtime-build.mjs",
+    "migrate:approval-decision-model": "node --env-file-if-exists=.env dist/tools/migrate-approval-decision-model.js",
     "test": "vitest run --coverage",
     "test:watch": "vitest"
   },

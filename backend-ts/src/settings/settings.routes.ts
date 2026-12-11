@@ -6,13 +6,13 @@ import { ErrorCode } from '../common/error-code.js';
 import { bodyOf, pathParam, queryOptStr } from '../common/request.js';
 import {
   COS_BUCKET_KEY, COS_REGION_KEY, COS_SECRET_ID_KEY, COS_SECRET_KEY_KEY,
-  JEV_API_KEY_KEY, JEV_ENDPOINT_KEY, JEV_MODEL_KEY, OBS_ACCESS_KEY_ID_KEY, OBS_ACCESS_KEY_SECRET_KEY,
+  OBS_ACCESS_KEY_ID_KEY, OBS_ACCESS_KEY_SECRET_KEY,
   OBS_BUCKET_KEY, OBS_ENDPOINT_KEY, OSS_ACCESS_KEY_ID_KEY, OSS_ACCESS_KEY_SECRET_KEY, OSS_BUCKET_KEY,
   OSS_REGION_KEY, type SystemSettingService,
 } from './settings.service.js';
 import { defaultFeishuHttp } from '../auth/feishu-auth.service.js';
 import {
-  defaultJevHttp, defaultLdapClientFactory, defaultStorageProbeHttp, mergeWithDefaults, testFeishuCredentials, testJevConnection, testLdapConnection, testObjectStorageProbe, testPrivateStorageProbe, testSmtpConnection,
+  defaultLdapClientFactory, defaultStorageProbeHttp, mergeWithDefaults, testFeishuCredentials, testLdapConnection, testObjectStorageProbe, testPrivateStorageProbe, testSmtpConnection,
   type EmailTestSender,
 } from './settings-test.service.js';
 import { EmailWebhookSender } from '../notification/task/email-sender.js';
@@ -278,25 +278,6 @@ export function registerSystemSettingRoutes(app: FastifyInstance, deps: SystemSe
       cleanupWarning = result.cleanupWarning;
     }
     return sendOk(reply, { ok: true, cleanupWarning });
-  });
-
-  app.post('/v1/system-settings/test/jev', async (request, reply) => {
-    const userId = requireUserId(request);
-    await requirePermission(permissionService, userId, 'settings:write');
-    // 表单留空回落已存值，可在保存前验证未落库的端点 / 模型名 / API Key
-    const overrides = bodyOf<Partial<{ endpoint: string; model: string; apiKey: string }>>(request);
-    const stored = {
-      endpoint: (await systemSettingService.getValue(JEV_ENDPOINT_KEY)) ?? '',
-      model: (await systemSettingService.getValue(JEV_MODEL_KEY)) ?? '',
-      apiKey: await systemSettingService.getSecretValue(JEV_API_KEY_KEY),
-    };
-    const merged = mergeWithDefaults({
-      endpoint: overrides.endpoint,
-      model: overrides.model,
-      apiKey: overrides.apiKey,
-    }, stored);
-    const result = await testJevConnection(merged, defaultJevHttp());
-    return sendOk(reply, { ok: true, model: result.model, probability: result.probability });
   });
 
   app.post('/v1/system-settings/test/smtp', async (request, reply) => {

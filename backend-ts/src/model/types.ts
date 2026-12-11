@@ -49,6 +49,12 @@ export interface ModelTestResult {
   error?: string | null;
   durationMs: number;
   audioTest?: boolean;
+  /** 决策模型探针：固定只读 read_file 载荷，返回 P(高风险)。 */
+  decisionTest?: boolean;
+  /** answers.probe.noul */
+  decisionProbability?: number;
+  /** 上游返回的 model */
+  decisionModel?: string;
   /** 文生图试生成：真实调用 /images/generations。 */
   imageTest?: boolean;
   /** 实际发送的探针提示词，管理后台据此回显「试生成了什么」。 */

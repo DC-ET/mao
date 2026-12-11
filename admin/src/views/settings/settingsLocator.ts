@@ -45,7 +45,7 @@ const RESULT_LIMIT_DEFAULT = 8
  * 已从设置页撤下的废弃 key。库行保留供回溯，运行时不再读取。
  * 按前缀匹配，避免同族 key 漏进分类卡片或搜索。
  */
-const RETIRED_SETTING_PREFIXES = ['oss.sts.']
+const RETIRED_SETTING_PREFIXES = ['oss.sts.', 'approval.jev.']
 
 export function isRetiredSettingKey(key: string): boolean {
   return RETIRED_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix))

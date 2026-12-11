@@ -32,7 +32,17 @@ export interface AgentLookup {
 }
 
 export interface ModelLookup {
-  findById(id: number): Promise<{ id?: number } | null>;
+  findById(id: number): Promise<{
+    id?: number;
+    modelType?: string | null;
+    status?: number | null;
+    authType?: string | null;
+    deleted?: number;
+    /** 以下三项用于 decision 模型保存前的必填校验。 */
+    baseUrl?: string | null;
+    modelId?: string | null;
+    apiKey?: string | null;
+  } | null>;
 }
 
 export interface LdapSettings {

@@ -145,6 +145,13 @@ describe('searchSettings', () => {
     expect(isRetiredSettingKey('oss.sts.roleArn')).toBe(true)
     expect(isRetiredSettingKey('oss.region')).toBe(false)
   })
+
+  it('旧 approval.jev.* 配置已退休，approval.decisionModelId 仍有效', () => {
+    expect(isRetiredSettingKey('approval.jev.endpoint')).toBe(true)
+    expect(isRetiredSettingKey('approval.jev.model')).toBe(true)
+    expect(isRetiredSettingKey('approval.jev.apiKey')).toBe(true)
+    expect(isRetiredSettingKey('approval.decisionModelId')).toBe(false)
+  })
 })
 
 describe('highlightSegments', () => {

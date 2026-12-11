@@ -20,8 +20,9 @@
               <el-radio value="text">文本模型</el-radio>
               <el-radio value="audio">语音模型</el-radio>
               <el-radio value="image">文生图</el-radio>
+              <el-radio value="decision">决策模型</el-radio>
             </el-radio-group>
-            <span v-if="!isEdit" class="form-hint-inline">语音模型用于 TTS 等音频合成，文生图用于图片生成</span>
+            <span v-if="!isEdit" class="form-hint-inline">语音模型用于 TTS 等音频合成，文生图用于图片生成；决策模型用于前置审批的快速风险预判，不参与会话选择</span>
             <span v-else class="form-hint-inline">编辑时不可切换模型类型</span>
           </el-form-item>
           <el-form-item label="名称" prop="name">
@@ -69,7 +70,7 @@
             <el-switch v-model="form.supportsVision" />
             <span class="form-hint-inline">开启后可在任务中发送图片</span>
           </el-form-item>
-          <el-form-item label="默认模型">
+          <el-form-item v-if="!isDecisionType" label="默认模型">
             <el-switch v-model="form.isDefault" :disabled="audioDefaultDisabled" />
             <span class="form-hint-inline">{{ defaultModelHint }}</span>
           </el-form-item>
@@ -81,7 +82,7 @@
           </el-form-item>
         </el-tab-pane>
         <el-tab-pane label="接入配置" name="access">
-          <el-form-item label="客户端标识">
+          <el-form-item v-if="!isDecisionType" label="客户端标识">
             <el-radio-group v-model="form.clientImpersonation">
               <el-radio value="none">None</el-radio>
               <el-radio value="codex">Codex</el-radio>
@@ -89,7 +90,7 @@
             </el-radio-group>
             <span class="form-hint-inline">调用该模型时模拟的客户端请求头</span>
           </el-form-item>
-          <el-form-item v-if="!isImageType" label="API 协议">
+          <el-form-item v-if="!isImageType && !isDecisionType" label="API 协议">
             <el-select v-model="form.apiProtocol" style="width: 100%">
               <el-option label="OpenAI 兼容（ChatCompletions）" value="openai-compatible" />
               <el-option label="Anthropic（Messages）" value="anthropic" />
@@ -113,8 +114,9 @@
               <template #append><span class="api-suffix">{{ apiProtocolSuffix }}</span></template>
             </el-input>
             <span v-if="isImageType" class="form-hint-inline">改图走同一基址下的 /images/edits。协议固定为 OpenAI Images，不使用聊天补全</span>
+            <span v-else-if="isDecisionType" class="form-hint-inline">完整端点，不追加路径；决策请求会把工具名与参数发往该第三方服务</span>
           </el-form-item>
-          <el-form-item label="凭证方式">
+          <el-form-item v-if="!isDecisionType" label="凭证方式">
             <el-radio-group v-model="form.authType">
               <el-radio value="api_key">API Key</el-radio>
               <el-radio value="ecp" :disabled="!ecpEnabled">ECP Token</el-radio>
@@ -129,7 +131,7 @@
             </span>
             <span v-else class="form-hint-inline">使用模型配置里固定的 API Key</span>
           </el-form-item>
-          <el-form-item v-if="form.authType === 'api_key'" label="API Key" prop="apiKey">
+          <el-form-item v-if="form.authType === 'api_key' || isDecisionType" label="API Key" prop="apiKey">
             <el-input v-model="form.apiKey" type="password" show-password :placeholder="isEdit ? '已回填当前 Key，可查看或修改；留空则不修改' : '请输入 API Key'" />
           </el-form-item>
           <el-form-item v-else label="API Key">
@@ -216,7 +218,7 @@ const props = withDefaults(defineProps<{
   visible: boolean
   modelData?: any | null
   mode?: 'create' | 'edit' | 'copy'
-  defaultType?: 'text' | 'audio' | 'image'
+  defaultType?: 'text' | 'audio' | 'image' | 'decision'
 }>(), {
   modelData: null,
   mode: 'create',
@@ -240,6 +242,7 @@ const submitButtonText = computed(() => (isEdit.value ? '保存' : '添加'))
 const isTextType = computed(() => form.modelType === 'text')
 const isImageType = computed(() => form.modelType === 'image')
 const isAudioType = computed(() => form.modelType === 'audio')
+const isDecisionType = computed(() => form.modelType === 'decision')
 // 语音默认模型必须 OpenAI 兼容（2026-11-27 特色工具模型绑定）：anthropic / openai-responses
 // 适配器不序列化 audio 字段，默认指向这类模型会让 TTS / 微信语音「成功但无音频」。后端有二次校验。
 const audioDefaultDisabled = computed(() => isAudioType.value && form.apiProtocol !== 'openai-compatible')
@@ -254,8 +257,10 @@ const defaultModelHint = computed(() => {
 })
 // 推理力度仅对 OpenAI 兼容 / Responses 协议的文本模型有意义，Anthropic 协议不支持该参数
 const supportsEffort = computed(() => isTextType.value && form.apiProtocol !== 'anthropic')
-// 文本/语音后缀与各 LLM 适配器拼接一致；文生图固定走 Images API，不看 apiProtocol
+// 文本/语音后缀与各 LLM 适配器拼接一致；文生图固定走 Images API，不看 apiProtocol；
+// decision 的 API 地址本身就是完整端点，不追加任何路径。
 const apiProtocolSuffix = computed(() => {
+  if (isDecisionType.value) return ''
   if (isImageType.value) return '/images/generations'
   const suffixes: Record<string, string> = {
     'openai-compatible': '/chat/completions',
@@ -332,7 +337,7 @@ const rules = computed<FormRules>(() => ({
     { required: true, message: '请输入 API 地址', trigger: 'blur' },
     { pattern: /^https?:\/\//, message: '需以 http:// 或 https:// 开头', trigger: 'blur' }
   ],
-  apiKey: isEdit.value || form.authType === 'ecp'
+  apiKey: isEdit.value || (!isDecisionType.value && form.authType === 'ecp')
     ? []
     : [{ required: true, message: '请输入 API Key', trigger: 'blur' }]
 }))
@@ -401,7 +406,7 @@ watch(() => props.visible, (val) => {
       // 供查看与复制；掩码串（****xxxx，无权限/旧数据）不回填，以免原样提交把
       // 掩码写成新密钥导致模型调用全部鉴权失败。编辑时留空 = 不修改，由后端保留原值。
       apiKey: isMaskedApiKey(props.modelData.apiKey) ? '' : props.modelData.apiKey || '',
-      authType: props.modelData.authType || 'api_key',
+      authType: props.modelData.modelType === 'decision' ? 'api_key' : props.modelData.authType || 'api_key',
       contextWindowTokens: props.modelData.contextWindowTokens || 256000,
       maxRequestBodyMb: props.modelData.maxRequestBodyBytes != null
         ? Math.round((props.modelData.maxRequestBodyBytes / 1_000_000) * 100) / 100
@@ -430,8 +435,9 @@ async function handleSubmit() {
   })
   if (!valid) return
 
-  // 防御：掩码串不应被当作新密钥提交（仅 api_key 模式需要）
-  if (form.authType !== 'ecp' && isMaskedApiKey(form.apiKey)) {
+  // 防御：掩码串不应被当作新密钥提交（仅 api_key 模式需要；decision 固定 api_key）
+  const effectiveAuthType = form.modelType === 'decision' ? 'api_key' : form.authType
+  if (effectiveAuthType !== 'ecp' && isMaskedApiKey(form.apiKey)) {
     activeTab.value = 'access'
     ElMessage.error('API Key 含掩码字符，请重新填写完整密钥')
     return
@@ -448,7 +454,7 @@ async function handleSubmit() {
       supportsVision: form.supportsVision ? 1 : 0,
       isDefault: form.isDefault ? 1 : 0
     }
-    // 语音/文生图模型不参与上下文压缩与成本核算，相关字段强制归零；
+    // 语音/文生图/决策模型不参与上下文压缩与成本核算，相关字段强制归零；
     // isDefault 自 2026-11-27 起按类型作用域（语音/图片各有默认），不再强制清零；
     // 「客户端可选」仅对文本模型有意义，非文本不提交（创建缺省可见，更新保持原值）。
     if (form.modelType !== 'text') {
@@ -460,13 +466,30 @@ async function handleSubmit() {
       payload.priceOutput = null
       delete payload.clientVisible
     }
+    // 决策模型固定 API Key、不参与默认/客户端选择，也不使用聊天协议与推理力度：
+    // 提交前统一归一（后端 create/update 两条路径会再次强制）。
+    if (form.modelType === 'decision') {
+      payload.clientImpersonation = 'none'
+      payload.contextWindowTokens = null
+      payload.supportsVision = 0
+      payload.maxRequestBodyBytes = null
+      payload.priceInput = null
+      payload.priceCacheRead = null
+      payload.priceCacheWrite = null
+      payload.priceOutput = null
+      payload.isDefault = 0
+      payload.authType = 'api_key'
+      delete payload.apiProtocol
+      delete payload.effort
+      delete payload.clientVisible
+    }
     // 文生图不使用聊天协议与推理力度，不提交这两项（后端也会强制清空）
     if (form.modelType === 'image') {
       delete payload.apiProtocol
       delete payload.effort
     }
     // ECP 模式不使用固定 Key：编辑时不提交（保留原值）；创建时提交空串占位（api_key 列 NOT NULL）。
-    if (form.authType === 'ecp') {
+    if (effectiveAuthType === 'ecp') {
       if (isEdit.value) {
         delete payload.apiKey
       } else {

@@ -69,6 +69,7 @@ docker compose up -d --build
 - **HTTP 端口**经 `MAO_HTTP_PORT` 覆盖（默认 80）。外层另有反代时，把其出口 IP 追加到 `TRUSTED_PROXY_ADDRESSES`（逗号分隔；内置 Nginx 固定 IP `172.28.0.10` 已默认包含）。
 - **数据全部在 named 卷**：`mysql-data`、`mao-workspace`、`mao-skills`、`mao-userskills`、`mao-skill-views`、`mao-uploads`、`mao-send-files`、`mao-runtime`、`mao-users`、`mao-share`、`mao-secrets`（备份即备份这些卷）。`skills/`（内置技能）以只读 bind mount 跟随仓库检出。
 - **升级**：`git pull && docker compose up -d --build`——前端 dist 由一次性构建容器重新同步进卷，MySQL 数据不受影响。
+- **前置决策模型迁移（V228 起）**：新版本接管流量后，先在 `backend-ts` 目录执行 `npm run migrate:approval-decision-model -- --dry-run` 核对端点 / 模型 / 旧配置摘要，再执行 `npm run migrate:approval-decision-model`：脚本会把旧 `approval.jev.endpoint` / `model` / `apiKey` 三行迁成一条 `decision` 类型模型，并把 `approval.decisionModelId` 指向它，随后清理旧三行。**迁移前前置决策保持关闭（仍走 LLM 审批，不会少审）**，审批功能本身不受影响；回滚用同命令加 `--rollback`（建议先加 `--dry-run`）。Docker 部署在 backend 容器内执行同命令。
 - **运行时模式**：CLOUD 默认 host 模式（Agent 在后端容器内执行）；要启用每用户容器隔离，先构建 `mao-runtime` 镜像（见下文容器隔离章节），再按该章节挂载 Docker socket 并配置 `MAO_CONTAINER_*`。
 - 服务组成：`mysql`（不发布端口）+ `backend`（后端与 Agent Harness）+ `desktop-dist` / `admin-dist`（一次性构建容器，dist 拷进卷后退出）+ `nginx`（单域名入口与静态资源）。镜像构建见 `docker/`（`backend.Dockerfile` / `desktop.Dockerfile` / `admin.Dockerfile` / `nginx.conf` / `entrypoint.sh`）；与 `Dockerfile.runtime`（容器隔离运行时镜像）相互独立。
 

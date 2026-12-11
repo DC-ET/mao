@@ -55,7 +55,7 @@ import { ResponsesChatClient } from './model/responses-chat.client.js';
 import type { LlmChatClient, LlmModelConfig } from './model/types.js';
 import { ModelService } from './model/model.service.js';
 import { MysqlSystemSettingRepository } from './settings/settings.repository.js';
-import { SystemSettingService } from './settings/settings.service.js';
+import { SystemSettingService, APPROVAL_DECISION_MODEL_ID_KEY } from './settings/settings.service.js';
 import { runSettingsBootstrap } from './settings/settings-bootstrap.js';
 import { MysqlUserCommandRepository } from './command/command.repository.js';
 import { UserCommandService } from './command/command.service.js';
@@ -117,6 +117,7 @@ import { HttpApiExecutor } from './harness/tool/impl/http-api-executor.js';
 import { DangerAssessor } from './harness/tool/danger-assessor.js';
 import { ProxyApprover } from './harness/tool/proxy-approver.js';
 import { JevRiskAssessor } from './harness/tool/jev-risk-assessor.js';
+import { DecisionModelResolver } from './harness/tool/decision-model-resolver.js';
 import { ApprovalModelResolver } from './harness/tool/approval-model-resolver.js';
 import { BudgetRepository, BudgetSpendStore } from './budget/budget.repository.js';
 import { BudgetService } from './budget/budget.service.js';
@@ -525,6 +526,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     // 特色工具模型绑定（2026-11-27）：删除模型清理 Agent 绑定、类型变更守卫。
     agentRepo,
+    // 前置决策引用保护：被 approval.decisionModelId 选中的模型拒绝删除/停用/改类型。
+    async () => (await settingRepo.findByKey(APPROVAL_DECISION_MODEL_ID_KEY))?.value ?? null,
   );
 
   const settingService = new SystemSettingService(
@@ -929,10 +932,13 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   );
   const dangerAssessor = new DangerAssessor(llmAdapter);
   const proxyApprover = new ProxyApprover(llmAdapter);
-  const jevRiskAssessor = new JevRiskAssessor({
-    getValue: (key) => settingService.getValue(key),
-    getSecretValue: (key) => settingService.getSecretValue(key),
-  }, createJevCallRecorder(llmCallService));
+  const jevRiskAssessor = new JevRiskAssessor(
+    new DecisionModelResolver(
+      (key) => settingService.getValue(key),
+      (id) => modelRepo.findById(id),
+    ),
+    createJevCallRecorder(llmCallService),
+  );
   const approvalModelResolver = new ApprovalModelResolver(
     (key) => settingService.getValue(key),
     (id) => modelRepo.findById(id),

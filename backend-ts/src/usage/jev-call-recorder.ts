@@ -23,7 +23,7 @@ export function createJevCallRecorder(llmCallService: LlmCallService): JevCallRe
         }, async () => {
           await llmCallService.record({
             modelConfig: {
-              id: undefined,
+              id: input.modelId ?? undefined,
               name: input.configuredModel ?? null,
               provider: null,
               apiProtocol: null,
