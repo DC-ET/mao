@@ -36,7 +36,7 @@
       </div>
       <div v-if="showOpenInBrowser || showOpenInFinder" class="context-menu-divider"></div>
       <div v-if="showOpenInBrowser" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('open-in-browser')">
-        <el-icon><BrowserWindowIcon /></el-icon>
+        <el-icon><BrowserIcon /></el-icon>
         <span>在浏览器中打开</span>
       </div>
       <div v-if="showOpenInFinder" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('open-in-finder')">
@@ -64,7 +64,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { DocumentCopy, FolderOpened, ChatDotRound, Download } from '@element-plus/icons-vue'
-import BrowserWindowIcon from '../common/BrowserWindowIcon.vue'
+import BrowserIcon from '../common/BrowserIcon.vue'
 
 const props = defineProps<{
   visible: boolean

@@ -142,7 +142,7 @@
           aria-label="在浏览器中打开"
           @click="handleOpenInBrowser"
         >
-          <BrowserWindowIcon class="tool-icon" />
+          <BrowserIcon class="tool-icon" />
         </button>
         <div v-if="hasPreviewToggle" class="view-switch" role="group" aria-label="预览与源码">
           <button
@@ -224,7 +224,7 @@ import type { CenterPaneId } from '../../types/file-browser'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { isWechatBrowser } from '../../utils/user-agent'
 import MarkdownContent from '../common/MarkdownContent.vue'
-import BrowserWindowIcon from '../common/BrowserWindowIcon.vue'
+import BrowserIcon from '../common/BrowserIcon.vue'
 import PdfViewer from './PdfViewer.vue'
 import CsvTableView from './CsvTableView.vue'
 import ArchiveBrowser from './ArchiveBrowser.vue'
