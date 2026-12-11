@@ -22,6 +22,76 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;')
 }
 
+/** YAML front matter 的一行。只承载 `key: value`（续行折叠进上一项），够文件预览用。 */
+export interface FrontmatterEntry {
+  key: string
+  value: string
+}
+
+/**
+ * 文件开头 `---` … `---` / `...` 形式的 YAML front matter（Jekyll/Hugo/Obsidian 那套约定，
+ * 不属于 CommonMark/GFM）。匹配后用 [1] 取内容、用整段长度切正文。
+ * 首行允许 BOM；结尾必须有换行或到文件尾，避免把正文里成对的 `---` 误配成 front matter。
+ */
+const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
+
+function unquoteFrontmatterValue(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length >= 2) {
+    const head = trimmed[0]
+    const tail = trimmed[trimmed.length - 1]
+    if ((head === '"' && tail === '"') || (head === "'" && tail === "'")) {
+      return trimmed.slice(1, -1)
+    }
+  }
+  return trimmed
+}
+
+/**
+ * 从文件开头剥离 front matter 并解析成 key/value 列表（文件预览专用）。
+ *
+ * 不是 front matter 时返回 null，原文交给 marked 照常渲染。判据是「首个非空行必须含 key:
+ * value」：以 `---` 分隔线开头的普通文稿（首行以后是正文段落、后续再出现成对 `---`）
+ * 同样能被上面的正则圈中，但正文段落没有冒号，走到这里就被否掉。
+ *
+ * YAML 边界：只认一层的 `key: value`。缩进/嵌套/`|` 多行块都不解析——这类行按续行
+ * 折叠进上一项（多行 plain scalar 的常见效果），不会吞掉正文。
+ */
+export function splitFrontmatter(source: string): { entries: FrontmatterEntry[]; body: string } | null {
+  const match = FRONTMATTER_RE.exec(source)
+  if (!match) return null
+  const entries: FrontmatterEntry[] = []
+  let firstLineSeen = false
+  for (const line of match[1].split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const colon = trimmed.indexOf(':')
+    const isEntry = colon > 0
+    if (!firstLineSeen) {
+      firstLineSeen = true
+      if (!isEntry) return null
+    }
+    if (isEntry) {
+      entries.push({ key: trimmed.slice(0, colon).trim(), value: unquoteFrontmatterValue(trimmed.slice(colon + 1)) })
+      continue
+    }
+    // 续行：折叠到上一项，不丢弃
+    if (entries.length > 0) entries[entries.length - 1].value += ` ${trimmed}`
+  }
+  if (entries.length === 0) return null
+  return { entries, body: source.slice(match[0].length) }
+}
+
+/**
+ * front matter → 元信息属性区。key/value 全部经 escapeHtml，只产出固定标签结构
+ * （dl/div/dt/dd），后续还要过 DOMPurify 统一消毒。
+ */
+function renderFrontmatterCard(entries: FrontmatterEntry[]): string {
+  const rows = entries.map(({ key, value }) =>
+    `<div class="md-fm-row"><dt class="md-fm-key">${escapeHtml(key)}</dt><dd class="md-fm-val">${escapeHtml(value)}</dd></div>`)
+  return `<div class="md-frontmatter" role="group" aria-label="文件元信息"><dl class="md-fm-list">${rows.join('')}</dl></div>`
+}
+
 /**
  * marked 默认 text renderer 的实体感知转义：`&` 仅在不是实体一部分时转义。
  * 文本 renderer 必须用它而不是 escapeHtml——全量转义会把消息里已有的
@@ -165,25 +235,43 @@ function getMarked(isDark: boolean, citeMap?: Record<number, number>): Marked {
   return instance
 }
 
+export interface RenderMarkdownOptions {
+  /** 文件预览专用：剥离开头的 YAML front matter 并渲染为元信息属性区。
+   *  对话正文不能开——正文里的 `---` 可能只是分隔线（缺省 false） */
+  frontmatterCard?: boolean
+}
+
 export async function renderMarkdown(
   text: string,
   isDark = document.documentElement.getAttribute('data-theme') === 'dark',
   citeMap?: Record<number, number>,
+  options?: RenderMarkdownOptions,
 ): Promise<string> {
   if (!text) return ''
   ensureCodeCopyDelegation()
   ensureExternalLinkDelegation()
   ensureTableCopyDelegation()
+  // YAML front matter 先剥（不剥会被 marked 解读成 hr + setext h2 的一坨标题），
+  // 卡片 HTML 与正文产物一起过统一的 DOMPurify。
+  let source = text
+  let frontmatterCardHtml = ''
+  if (options?.frontmatterCard) {
+    const frontmatter = splitFrontmatter(text)
+    if (frontmatter) {
+      source = frontmatter.body
+      frontmatterCardHtml = renderFrontmatterCard(frontmatter.entries)
+    }
+  }
   // 疑似含公式才加载 KaTeX（库 + CSS/字体独立 chunk，无公式消息零加载，G1）；
   // hint 正则是 math-extension 全部匹配形态的超集（只会多载、不会漏载），
   // 加载失败静默回落原文。注意：不能用 text.includes('$')——财务消息会整包加载 katex。
-  if (MATH_HINT_RE.test(text)) {
+  if (MATH_HINT_RE.test(source)) {
     await ensureKatex().catch(() => {})
   }
-  const result = await getMarked(isDark, citeMap).parse(text)
+  const result = source.trim() ? await getMarked(isDark, citeMap).parse(source) : ''
   if (typeof result !== 'string') return escapeHtml(text)
   // 统一消毒：防御各 renderer 之外的残留注入面
-  return DOMPurify.sanitize(result, SANITIZE_OPTIONS)
+  return DOMPurify.sanitize(frontmatterCardHtml + result, SANITIZE_OPTIONS)
 }
 
 export function renderInlineMarkdown(text: string): string {

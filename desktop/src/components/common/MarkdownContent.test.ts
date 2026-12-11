@@ -7,16 +7,21 @@ import ElementPlus from 'element-plus'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const renderControl = vi.hoisted(() => ({
-  impl: null as null | ((text: string, isDark?: boolean, citeMap?: Record<number, number>) => Promise<string>),
+  impl: null as null | ((text: string, isDark?: boolean, citeMap?: Record<number, number>, options?: { frontmatterCard?: boolean }) => Promise<string>),
 }))
 
 vi.mock('../../composables/useMarkdown', async () => {
   const actual = await vi.importActual<typeof import('../../composables/useMarkdown')>('../../composables/useMarkdown')
   return {
     ...actual,
-    renderMarkdown: (text: string, isDark?: boolean, citeMap?: Record<number, number>) => {
-      if (renderControl.impl) return renderControl.impl(text, isDark, citeMap)
-      return actual.renderMarkdown(text, isDark, citeMap)
+    renderMarkdown: (
+      text: string,
+      isDark?: boolean,
+      citeMap?: Record<number, number>,
+      options?: { frontmatterCard?: boolean },
+    ) => {
+      if (renderControl.impl) return renderControl.impl(text, isDark, citeMap, options)
+      return actual.renderMarkdown(text, isDark, citeMap, options)
     },
   }
 })
@@ -44,6 +49,7 @@ interface MountOptions {
   content: string
   streaming?: boolean
   codeBlockEnhance?: boolean
+  frontmatterCard?: boolean
 }
 
 function mount(options: MountOptions) {
@@ -56,6 +62,7 @@ function mount(options: MountOptions) {
       content: content.value,
       streaming: streaming.value,
       codeBlockEnhance: options.codeBlockEnhance ?? false,
+      frontmatterCard: options.frontmatterCard ?? false,
     }),
   })
   app.use(ElementPlus)
@@ -251,6 +258,32 @@ describe('MarkdownContent 慢渲染提示', () => {
     await nextTick()
     expect(document.querySelector('.md-render-pending')).toBeNull()
     expect(document.body.textContent).toContain('第一版')
+    mounted.destroy()
+  })
+})
+
+describe('MarkdownContent frontmatterCard', () => {
+  // 文件预览（FileViewer）传 frontmatterCard 才剥离；对话正文缺省不剥离，
+  // 否则正文里的 `---` 分隔线会被误当元信息起点。
+  const content = '---\ntitle: 演示文档\nkeywords: 元信息, 卡片\n---\n\n# 正文标题\n\n正文段落'
+
+  it('开启时渲染元信息卡片，正文不再出现 setext h2', async () => {
+    const mounted = mount({ content, frontmatterCard: true })
+    await flush()
+
+    const card = document.querySelector('.md-frontmatter')
+    expect(card).toBeTruthy()
+    expect(card!.querySelector('.md-fm-key')?.textContent).toBe('title')
+    expect(document.querySelector('.markdown-body h2')).toBeNull()
+    expect(document.querySelector('.markdown-body h1')?.textContent).toBe('正文标题')
+    mounted.destroy()
+  })
+
+  it('缺省不剥离：--- 仍按 Markdown 规范渲染', async () => {
+    const mounted = mount({ content })
+    await flush()
+
+    expect(document.querySelector('.md-frontmatter')).toBeNull()
     mounted.destroy()
   })
 })

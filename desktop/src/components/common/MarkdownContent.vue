@@ -49,11 +49,15 @@ const props = withDefaults(defineProps<{
   sessionId?: string
   /** 会话执行模式：仅作 P2 桌面直读快路径的预留开关位，LOCAL / CLOUD 都走 workspace-download */
   sessionExecutionMode?: string
+  /** 文件预览专用：把开头的 YAML front matter 剥离并渲染为元信息属性区。
+   *  缺省 false——对话正文里的 `---` 可能只是分隔线，不能全局剥离 */
+  frontmatterCard?: boolean
 }>(), {
   bodyClass: 'markdown-body',
   codeBlockEnhance: false,
   sessionId: '',
   sessionExecutionMode: '',
+  frontmatterCard: false,
 })
 
 const { isDark } = useTheme()
@@ -100,7 +104,7 @@ function closePreview() {
 }
 
 watch(
-  [() => props.content, isDark, () => props.citeMap, () => props.streaming],
+  [() => props.content, isDark, () => props.citeMap, () => props.streaming, () => props.frontmatterCard],
   async ([content, , citeMap, streaming]) => {
     const gen = ++renderGen
     // 已有上一帧 html 时继续显示旧内容，不插提示（主题切换、流式增量都走这条）
@@ -114,7 +118,7 @@ watch(
     } else if (!content || streaming) {
       hideRenderPending()
     }
-    const next = content ? await renderMarkdown(content, isDark.value, citeMap) : ''
+    const next = content ? await renderMarkdown(content, isDark.value, citeMap, { frontmatterCard: props.frontmatterCard }) : ''
     if (gen !== renderGen) return
     html.value = next
     hideRenderPending()

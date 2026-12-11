@@ -203,7 +203,7 @@
         ></div>
         <div v-show="!showSource" class="file-scroll" :class="{ 'svg-scroll': isSvg }" @click="handleMarkdownClick">
           <img v-if="svgBlobUrl" class="svg-preview" :src="svgBlobUrl" :alt="svgFileName" />
-          <MarkdownContent v-else-if="!isSvg" :content="content" body-class="markdown-body" />
+          <MarkdownContent v-else-if="!isSvg" :content="content" body-class="markdown-body" frontmatter-card />
         </div>
       </div>
       <div v-if="showTruncation" class="truncation-notice">
@@ -1002,6 +1002,52 @@ onUnmounted(() => {
   border: none;
   border-top: 1px solid var(--aw-divider-soft);
   margin: 2px 0;
+}
+
+/* 文件预览：YAML front matter 的元信息属性区。front matter 不属于 Markdown 规范，
+   useMarkdown 在渲染前剥离并转成这张卡片（对话正文里 `---` 仍是普通分隔线）。 */
+.markdown-body :deep(.md-frontmatter) {
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-canvas-parchment);
+}
+
+.markdown-body :deep(.md-fm-list) {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.markdown-body :deep(.md-fm-row) {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+
+.markdown-body :deep(.md-fm-row + .md-fm-row) {
+  border-top: 1px solid var(--aw-divider-soft);
+}
+
+.markdown-body :deep(.md-fm-key) {
+  flex: none;
+  width: 112px;
+  color: var(--aw-ink-muted-48);
+  font-family: var(--aw-font-mono);
+  font-size: var(--aw-text-fine);
+  letter-spacing: var(--aw-tracking);
+}
+
+.markdown-body :deep(.md-fm-val) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--aw-ink-muted-80);
+  font-size: var(--aw-text-caption);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
 }
 
 .truncation-notice {
