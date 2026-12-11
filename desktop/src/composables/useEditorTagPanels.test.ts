@@ -121,6 +121,35 @@ describe('slash trigger（编辑态配置）', () => {
     expect(panels.commandPanelVisible.value).toBe(false)
   })
 
+  it('每次唤起面板都重拉列表：新增指令后无需刷新页面即可见', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { skills: [], commands: [{ type: 'command', name: 'plan', description: '' }] },
+    })
+    const panels = makeEditPanels()
+    typeParagraph(editor!, '/')
+    panels.handleEditorUpdate()
+    await vi.waitFor(() => expect(panels.quickCommands.value.commands.map(c => c.name)).toEqual(['plan']))
+
+    // 面板关闭期间（模拟「指令管理」里新增），服务端名单变化
+    typeParagraph(editor!, '/&nbsp;')
+    panels.handleEditorUpdate()
+    expect(panels.commandPanelVisible.value).toBe(false)
+
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        skills: [],
+        commands: [
+          { type: 'command', name: 'plan', description: '' },
+          { type: 'command', name: 'review', description: '' },
+        ],
+      },
+    })
+    typeParagraph(editor!, '/')
+    panels.handleEditorUpdate()
+    await vi.waitFor(() => expect(panels.quickCommands.value.commands.map(c => c.name)).toEqual(['plan', 'review']))
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/quick-commands')).toHaveLength(2)
+  })
+
   it('「、」在编辑态配置下不触发（中文高频标点）', () => {
     const panels = makeEditPanels()
     typeParagraph(editor!, '、ta')
