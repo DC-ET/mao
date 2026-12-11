@@ -5,7 +5,7 @@ import { api } from '../../api'
 import { useDraftStore } from '../draft'
 import { cloudGroupKey, formatCloudGroupLabel } from '../../utils/cloud-project'
 import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusSort'
-import { clientSessionSource } from '../../utils/platform'
+import { clientSessionSource, isElectronClient } from '../../utils/platform'
 import { getLocalDeviceInfo } from '../../utils/device-info'
 import { normalizeId, normalizeSession, persistLastSession, LAST_SESSION_KEY, ACTIVE_PHASES, DEFAULT_GROUP_PREVIEW, DEFAULT_GROUP_PAGE_SIZE } from './types'
 import type { Session, SessionEnvironmentInfo, SessionGroupMeta, CloudProject, LocalWorkspaceSummary, TaskPhase } from './types'
@@ -617,8 +617,13 @@ export function createSessionListModule(ctx: {
     workspaceMode?: string,
     gitCloneUrl?: string,
     gitBranch?: string,
-    /** 浏览器创建 LOCAL 的显式设备回显（技术方案 2026-11-17）：Electron 缺省走本机设备身份。 */
-    browserLocalTarget?: { deviceId: string; deviceName: string } | null
+    /**
+     * 会话创建 payload 的执行端绑定来源：
+     * - 非 null：沿用决策已做出（deviceId 非空 = 沿用该设备；空 = 交服务端惰性认领）；
+     * - null / 缺省：无沿用数据（Electron 新目录），按本机身份处理（浏览器不传即不绑定）。
+     * 浏览器创建 LOCAL 的显式设备回显（技术方案 2026-11-17 / 2026-12-11 跨设备沿用）。
+     */
+    browserLocalTarget?: { deviceId?: string; deviceName?: string } | null
   ) {
     const payload: Record<string, unknown> = {
       agentId,
@@ -635,16 +640,23 @@ export function createSessionListModule(ctx: {
     }
     if (executionMode === 'LOCAL') {
       payload.workspace = workspace || undefined
-      // 执行端绑定（技术方案 2026-11-05 D5）：桌面端绑定本机设备身份（与 mao-agent 共用同一份
-      // 设备文件，桌面端与 CLI 谁在线都能应答技能 / MCP 同步）；浏览器创建（技术方案 2026-11-17）
-      // 显式回显所选工作区的绑定设备，缺省不传（服务端 normalize 白名单校验，创建即定不可改绑）。
-      const device = await getLocalDeviceInfo()
-      if (device) {
-        payload.targetDeviceId = device.id
-        if (device.name) payload.targetDeviceName = device.name
-      } else if (browserLocalTarget?.deviceId) {
-        payload.targetDeviceId = browserLocalTarget.deviceId
-        if (browserLocalTarget.deviceName) payload.targetDeviceName = browserLocalTarget.deviceName
+      // 执行端绑定（技术方案 2026-11-05 D5 / 2026-12-11 跨设备沿用修复）：
+      // ① 显式沿用目标优先——在 A 设备客户端选 B 设备的已有工作区，必须仍绑 B（A 上路径不存在）；
+      // ② 无沿用目标（新目录 / 纯历史未绑定工作区）时桌面端绑定本机设备身份（与 mao-agent
+      //    共用同一份设备文件）；浏览器端保持缺省不传，交服务端惰性认领
+      //    （服务端 normalize 白名单校验，创建即定不可改绑）。
+      if (browserLocalTarget != null) {
+        // 沿用决策已做出：deviceId 非空沿用该设备；为空 = 该工作区从未绑定，不传（惰性认领）
+        if (browserLocalTarget.deviceId) {
+          payload.targetDeviceId = browserLocalTarget.deviceId
+          if (browserLocalTarget.deviceName) payload.targetDeviceName = browserLocalTarget.deviceName
+        }
+      } else if (isElectronClient()) {
+        const device = await getLocalDeviceInfo()
+        if (device) {
+          payload.targetDeviceId = device.id
+          if (device.name) payload.targetDeviceName = device.name
+        }
       }
     } else if (executionMode === 'CLOUD') {
       payload.workspaceMode = workspaceMode || 'new'

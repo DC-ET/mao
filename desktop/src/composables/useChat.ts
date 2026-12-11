@@ -474,20 +474,27 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         }
 
         let environmentInfo: SessionEnvironmentInfo | undefined
-        if (executionMode.value === 'LOCAL' && isElectron && window.electronAPI?.getEnvironmentInfo) {
-          environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
-        }
-        // 浏览器新建 LOCAL（技术方案 2026-11-17）：设备绑定与环境快照沿用所选工作区
-        // （端点条目 → 会话实体回退 → 全无则未绑定，交服务端惰性认领）；Electron 原路径不变。
-        let browserLocalTarget: { deviceId: string; deviceName: string } | null = null
-        if (executionMode.value === 'LOCAL' && !isElectron) {
+        // 新建 LOCAL（技术方案 2026-11-17 / 2026-12-11 修复）：设备绑定与环境快照沿用所选
+        // 工作区（端点条目 → 会话实体回退 → 全无则未绑定，交服务端惰性认领）。
+        // Electron 与浏览器同一口径：在 A 设备客户端选 B 设备的工作区建任务，必须仍由
+        // B 设备执行（工作区路径在 A 上不存在，绑 A 必然失败）。
+        // browserLocalTarget 非 null = 沿用决策已做出（deviceId 可为空 = 该工作区从未绑定，
+        // 同样不绑本机、交惰性认领）；null = 无任何沿用数据（Electron 的新目录），
+        // 维持原行为：环境快照取本机、设备绑定本机——新目录只可能在本机。
+        let browserLocalTarget: { deviceId?: string; deviceName?: string } | null = null
+        if (executionMode.value === 'LOCAL') {
           const resolved = resolveBrowserLocalTarget(workspace.value, sessionStore.localWorkspaces, sessionStore.sessions)
           if (resolved) {
             environmentInfo = resolved.environmentInfo
-            if (resolved.deviceId) {
-              browserLocalTarget = { deviceId: resolved.deviceId, deviceName: resolved.deviceName ?? '' }
+            browserLocalTarget = {
+              deviceId: resolved.deviceId ?? undefined,
+              deviceName: resolved.deviceName ?? undefined,
             }
           }
+        }
+        if (executionMode.value === 'LOCAL' && isElectron && environmentInfo == null && window.electronAPI?.getEnvironmentInfo) {
+          // Electron 兜底：所选工作区无任何沿用数据（新目录），环境快照取本机。
+          environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
         }
 
         if (executionMode.value === 'CLOUD' && workspaceMode.value === 'git') {

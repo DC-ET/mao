@@ -508,8 +508,10 @@ describe('resolveFileRefPaths 绝对路径跳过（含 Windows 盘符）', () =>
   })
 })
 
-// 技术方案 2026-11-17：浏览器可复用已有本地工作区新建 LOCAL 任务；未选定工作区仍拦截
-describe('LOCAL 模式浏览器边界', () => {
+// 技术方案 2026-11-17：浏览器可复用已有本地工作区新建 LOCAL 任务；未选定工作区仍拦截。
+// 2026-12-11 跨设备沿用修复：Electron 端与浏览器同一口径——已有工作区沿用绑定设备，
+// 新目录（聚合条目外）仍绑本机。
+describe('LOCAL 模式新建会话的执行端绑定', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
@@ -570,7 +572,7 @@ describe('LOCAL 模式浏览器边界', () => {
     expect(ws.connect).toHaveBeenCalled()
   })
 
-  it('Electron 创建 LOCAL 回归：设备与环境仍来自本机，浏览器回显分支不影响（方案 §7-5）', async () => {
+  it('Electron 选新目录创建 LOCAL：设备与环境仍来自本机（2026-12-11 修复后口径）', async () => {
     vi.mocked(getLocalDeviceInfo).mockResolvedValueOnce({ id: 'dev-local', name: 'MY-PC', platform: 'win32' })
     // 本文件运行于 node 环境（无 window）：stub 一个带 electronAPI 的 window 使 isElectron 为真
     vi.stubGlobal('window', {
@@ -596,6 +598,78 @@ describe('LOCAL 模式浏览器边界', () => {
       expect(payload.platform).toBe('win32')
       expect(payload.shell).toBe('cmd.exe')
       expect(payload.isGit).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('Electron 选已有跨设备工作区创建 LOCAL：沿用该工作区绑定设备，不绑本机（2026-12-11 修复）', async () => {
+    vi.mocked(getLocalDeviceInfo).mockResolvedValueOnce({ id: 'dev-local', name: 'MY-PC', platform: 'darwin' })
+    vi.stubGlobal('window', {
+      electronAPI: {
+        onToolApprovalRequest: vi.fn(),
+        onToolApprovalDismiss: vi.fn(),
+        getEnvironmentInfo: async () => ({ isGit: false, platform: 'darwin', shell: '/bin/zsh', osVersion: '25' }),
+      },
+    })
+    try {
+      const sessionStore = useSessionStore()
+      // 聚合端点显示 D:\proj 是 Windows 设备（dev-win）的工作区
+      sessionStore.localWorkspaces = [{
+        workspace: 'D:\\proj', name: 'proj', sessionCount: 2, activeSessions: 2, archivedSessions: 0,
+        lastActiveAt: '2026-12-11 10:00:00',
+        targetDeviceId: 'dev-win', targetDeviceName: 'WIN-PC', targetDeviceOnline: true, executorClientType: 'electron',
+        platform: 'win32', shell: 'powershell.exe', osVersion: '11', isGit: true,
+      }]
+      const chat = useChat(ref('1'), ref('LOCAL'))
+      chat.workspace.value = 'D:\\proj'
+      await chat.sendMessage('hi')
+
+      expect(api.post).toHaveBeenCalled()
+      const [url, payload] = (vi.mocked(api.post).mock.calls[0] ?? []) as [string, Record<string, unknown>]
+      expect(url).toBe('/sessions')
+      expect(payload.workspace).toBe('D:\\proj')
+      // 绑定沿用所选工作区的设备，而不是当前 Electron 宿主
+      expect(payload.targetDeviceId).toBe('dev-win')
+      expect(payload.targetDeviceName).toBe('WIN-PC')
+      // 环境快照同样随绑定同源（Windows 工作区不会有 darwin/zsh）
+      expect(payload.platform).toBe('win32')
+      expect(payload.shell).toBe('powershell.exe')
+      expect(payload.isGit).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('Electron 选已有但从未绑定的工作区创建 LOCAL：不绑本机，交服务端惰性认领', async () => {
+    vi.mocked(getLocalDeviceInfo).mockResolvedValueOnce({ id: 'dev-local', name: 'MY-PC', platform: 'darwin' })
+    vi.stubGlobal('window', {
+      electronAPI: {
+        onToolApprovalRequest: vi.fn(),
+        onToolApprovalDismiss: vi.fn(),
+        getEnvironmentInfo: async () => ({ isGit: false, platform: 'darwin', shell: '/bin/zsh', osVersion: '25' }),
+      },
+    })
+    try {
+      const sessionStore = useSessionStore()
+      sessionStore.localWorkspaces = [{
+        workspace: '/srv/legacy', name: 'legacy', sessionCount: 1, activeSessions: 1, archivedSessions: 0,
+        lastActiveAt: '2026-12-01 10:00:00',
+        targetDeviceId: null, targetDeviceName: null, targetDeviceOnline: null, executorClientType: 'electron',
+        platform: 'linux', shell: '/bin/bash', osVersion: '22.04', isGit: false,
+      }]
+      const chat = useChat(ref('1'), ref('LOCAL'))
+      chat.workspace.value = '/srv/legacy'
+      await chat.sendMessage('hi')
+
+      expect(api.post).toHaveBeenCalled()
+      const [url, payload] = (vi.mocked(api.post).mock.calls[0] ?? []) as [string, Record<string, unknown>]
+      expect(url).toBe('/sessions')
+      expect(payload.workspace).toBe('/srv/legacy')
+      // 无沿用设备 → 不传 targetDeviceId（浏览器口径），首次发送时由执行端惰性认领
+      expect(payload.targetDeviceId).toBeUndefined()
+      expect(payload.platform).toBe('linux')
+      expect(payload.shell).toBe('/bin/bash')
     } finally {
       vi.unstubAllGlobals()
     }
