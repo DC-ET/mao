@@ -109,8 +109,29 @@
             </el-select>
             <span class="form-hint-inline">控制模型 reasoning token 预算，留空使用协议默认值</span>
           </el-form-item>
+          <el-form-item v-if="isDecisionType" label="通道预设">
+            <el-select
+              :model-value="decisionChannelPreset"
+              style="width: 100%"
+              @change="applyDecisionChannelPreset"
+            >
+              <el-option
+                v-for="(preset, key) in DECISION_CHANNEL_PRESETS"
+                :key="key"
+                :label="preset.label"
+                :value="key"
+              />
+              <el-option label="自定义" value="custom" />
+            </el-select>
+            <span class="form-hint-inline">TypeSafe Jev 与 OpenRouter Decisions 使用同一套 Jev Decisions 协议，预设只回填端点与模型名</span>
+          </el-form-item>
           <el-form-item label="API 地址" prop="baseUrl">
-            <el-input v-model="form.baseUrl" placeholder="例如: https://api.openai.com/v1">
+            <el-input
+              v-if="isDecisionType"
+              v-model="form.baseUrl"
+              placeholder="例如: https://api.typesafe.ai/v1/systemone"
+            />
+            <el-input v-else v-model="form.baseUrl" placeholder="例如: https://api.openai.com/v1">
               <template #append><span class="api-suffix">{{ apiProtocolSuffix }}</span></template>
             </el-input>
             <span v-if="isImageType" class="form-hint-inline">改图走同一基址下的 /images/edits。协议固定为 OpenAI Images，不使用聊天补全</span>
@@ -209,6 +230,12 @@ import { api, apiGet } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
+import {
+  DECISION_CHANNEL_PRESETS,
+  detectDecisionChannelPreset,
+  presetEndpointAndModel,
+  type DecisionChannelPreset,
+} from './decisionChannelPresets'
 
 /** 价格上限与后端 price_input / price_output 的 DECIMAL(12,6) 值域对齐：el-input-number 的 max
  *  会把超范围输入钳到该值本身，若取 1000000 恰好钳到唯一一个不可存的值而使保存失败。 */
@@ -243,6 +270,21 @@ const isTextType = computed(() => form.modelType === 'text')
 const isImageType = computed(() => form.modelType === 'image')
 const isAudioType = computed(() => form.modelType === 'audio')
 const isDecisionType = computed(() => form.modelType === 'decision')
+
+/**
+ * 决策模型通道预设：TypeSafe Jev / OpenRouter Decisions 使用同一套 Jev Decisions 协议，
+ * 预设只回填端点与模型名，不改变请求结构；手改端点后自动回落「自定义」。
+ */
+const decisionChannelPreset = ref<DecisionChannelPreset>('custom')
+
+function applyDecisionChannelPreset(value: string | number | boolean): void {
+  const preset: DecisionChannelPreset = value === 'typesafe' || value === 'openrouter' ? value : 'custom'
+  decisionChannelPreset.value = preset
+  const fill = presetEndpointAndModel(preset)
+  if (fill == null) return
+  form.baseUrl = fill.endpoint
+  form.modelId = fill.model
+}
 // 语音默认模型必须 OpenAI 兼容（2026-11-27 特色工具模型绑定）：anthropic / openai-responses
 // 适配器不序列化 audio 字段，默认指向这类模型会让 TTS / 微信语音「成功但无音频」。后端有二次校验。
 const audioDefaultDisabled = computed(() => isAudioType.value && form.apiProtocol !== 'openai-compatible')
@@ -364,7 +406,16 @@ function resetForm() {
     isDefault: false,
     clientVisible: true
   })
+  decisionChannelPreset.value = 'custom'
 }
+
+// decision 通道预设跟随端点变化：手填非预设端点时自动回落「自定义」。
+watch(
+  () => [form.modelType, form.baseUrl] as const,
+  ([type, baseUrl]) => {
+    decisionChannelPreset.value = type === 'decision' ? detectDecisionChannelPreset(baseUrl) : 'custom'
+  },
+)
 
 watch(() => form.modelType, (type) => {
   if (type !== 'text' && activeTab.value === 'price') activeTab.value = 'basic'
@@ -424,6 +475,9 @@ watch(() => props.visible, (val) => {
     resetForm()
   }
 
+  decisionChannelPreset.value = form.modelType === 'decision'
+    ? detectDecisionChannelPreset(form.baseUrl)
+    : 'custom'
   formRef.value?.clearValidate()
 }, { immediate: true })
 
