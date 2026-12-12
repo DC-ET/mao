@@ -1,7 +1,7 @@
 <template>
   <div v-if="showBanner" class="connection-banner" :class="{ fatal: reconnectFailed }" role="alert">
     <template v-if="reconnectFailed">
-      网络或服务端异常，正在自动重连…恢复后会自动继续，无需刷新
+      网络或登录凭据异常，正在自动重连…凭据会自动刷新，无需刷新页面
     </template>
     <template v-else>
       连接已断开，正在自动重连…重连期间发送的消息将在恢复后继续处理

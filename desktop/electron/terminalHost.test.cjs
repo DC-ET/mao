@@ -290,3 +290,29 @@ function waitFor(cond, timeoutMs = 1000) {
     tick()
   })
 }
+
+test('鉴权被拒不重置退避：open 不把 reconnectDelay 打回 1s（token 过期时的连接风暴回归）', () => {
+  const { host } = makeHost(os.tmpdir())
+  void host.connect().catch(() => {})
+  const socket = FakeWebSocket.instances.at(-1)
+  assert.equal(host.reconnectDelay, 1000)
+
+  // 握手通过但鉴权还没落定：退避不动
+  socket.emitOpen()
+  assert.equal(host.connected, true)
+  assert.equal(host.reconnectDelay, 1000)
+
+  // 服务端按 1003 拒绝鉴权：退避必须继续翻倍，否则每秒重连一次
+  socket.close(1003, 'Missing or invalid token')
+  assert.equal(host.reconnectDelay, 2000)
+  host.shutdown()
+})
+
+test('鉴权通过（connected 帧）后复位退避', () => {
+  const { host } = makeHost(os.tmpdir())
+  const socket = startConnected(host)
+  host.reconnectDelay = 16_000
+  socket.receive({ type: 'connected', userId: 7, role: 'active' })
+  assert.equal(host.reconnectDelay, 1000)
+  host.shutdown()
+})

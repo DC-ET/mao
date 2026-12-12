@@ -3,8 +3,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import type { ChatMessage } from '../types/chat'
 
+const authState = vi.hoisted(() => ({ token: 'test-token' as string | null }))
+const refreshMock = vi.hoisted(() => ({
+  refreshAccessToken: vi.fn(async () => 'refreshed-token'),
+}))
+
 vi.mock('../utils/auth-storage', () => ({
-  getToken: () => 'test-token',
+  getToken: () => authState.token,
+}))
+// 换票：默认把新 token 写回 auth-storage（真实 setTokens 的行为），供重连带上新凭据
+vi.mock('../utils/token-refresh', () => ({
+  refreshAccessToken: refreshMock.refreshAccessToken,
 }))
 vi.mock('../api', () => ({
   api: {
@@ -44,7 +53,7 @@ class FakeWebSocket {
   readyState = FakeWebSocket.CONNECTING
   onopen: (() => void) | null = null
   onmessage: ((e: { target: unknown; data: string }) => void) | null = null
-  onclose: ((e: { target: unknown }) => void) | null = null
+  onclose: ((e: { target: unknown; code?: number; reason?: string }) => void) | null = null
   onerror: (() => void) | null = null
   readonly sent: Array<Record<string, unknown>> = []
   readonly url: string
@@ -70,13 +79,20 @@ class FakeWebSocket {
     this.sent.push(JSON.parse(data))
   }
 
-  close() {
+  close(code?: number, reason?: string) {
     this.readyState = FakeWebSocket.CLOSED
-    this.onclose?.({ target: this })
+    this.onclose?.({ target: this, code, reason })
   }
 }
 
 ;(globalThis as any).WebSocket = FakeWebSocket
+
+/** 造一个可被本地解析的 JWT（只关心载荷与时序，签名是占位）。 */
+function makeJwt(claims: Record<string, unknown>): string {
+  const encode = (value: Record<string, unknown>) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}.sig`
+}
 
 // useStreamWS 通过 window 广播 side_session_created / side_session_rejected；
 // 测试跑在 node 环境，用一个最小 EventTarget 替身顶上。
@@ -128,6 +144,13 @@ beforeEach(() => {
   documentStub.visibilityState = 'hidden'
   useStreamWS().disconnect()
   sockets.length = 0
+  // 默认凭据是非 JWT 的不透明 token（不可判过期），换票实现回写新 token —— 与真实 setTokens 同口径
+  authState.token = 'test-token'
+  refreshMock.refreshAccessToken.mockReset()
+  refreshMock.refreshAccessToken.mockImplementation(async () => {
+    authState.token = 'refreshed-token'
+    return 'refreshed-token'
+  })
 })
 
 afterEach(() => {
@@ -233,6 +256,55 @@ describe('useStreamWS reconnect', () => {
     // 退避可能被前序用例抬高，封顶 30s；只要在这一档内另开连接即可
     await vi.advanceTimersByTimeAsync(30_000)
     expect(sockets.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('token 已过期时先换票再建连，不拿过期凭据去握手（重连死循环回归）', async () => {
+    authState.token = makeJwt({ exp: Math.floor(Date.now() / 1000) - 60 })
+    const { connect, connected } = useStreamWS()
+    const pending = connect()
+    // 换票是异步的：socket 在若干次微任务之后才建出来
+    for (let i = 0; i < 10 && sockets.length === 0; i++) await Promise.resolve()
+    expect(refreshMock.refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(sockets).toHaveLength(1)
+
+    sockets[0].open()
+    await pending
+    expect(connected.value).toBe(true)
+    expect(sockets[0].sent[0]).toMatchObject({ type: 'auth', token: 'refreshed-token' })
+  })
+
+  it('换票期间登出（disconnect）不再建连', async () => {
+    authState.token = makeJwt({ exp: Math.floor(Date.now() / 1000) - 60 })
+    let release: (token: string) => void = () => {}
+    refreshMock.refreshAccessToken.mockImplementation(
+      () => new Promise<string>((resolve) => { release = resolve })
+    )
+    const { connect } = useStreamWS()
+    const pending = connect()
+    useStreamWS().disconnect()
+    release('refreshed-token')
+
+    await expect(pending).rejects.toThrow(/cancelled/)
+    expect(sockets).toHaveLength(0)
+  })
+
+  it('服务端 1003 拒绝鉴权时补一次换票，退避后的重连带新 token', async () => {
+    const { connect, connected, reconnectFailed } = useStreamWS()
+    const first = connect()
+    sockets[0].open()
+    await first
+    refreshMock.refreshAccessToken.mockClear()
+
+    sockets[0].close(1003, 'Missing or invalid token')
+    expect(refreshMock.refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(connected.value).toBe(false)
+    expect(reconnectFailed.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    await expect(connect()).resolves.toBeUndefined()
+    expect(sockets[1].sent[0]).toMatchObject({ type: 'auth', token: 'refreshed-token' })
   })
 
   it('退避未到时收到 online，立刻重连，不必等满 30s', async () => {

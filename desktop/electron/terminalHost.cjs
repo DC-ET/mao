@@ -251,7 +251,9 @@ class TerminalHost {
       if (this.socket !== socket) return
       this.connected = true
       this.role = null
-      this.reconnectDelay = RECONNECT_INITIAL_MS
+      // 不在这里重置退避：握手成功只代表 TCP/HTTP upgrade 通过，鉴权是随后的 auth 首帧。
+      // 服务端按 1003 拒绝（token 过期）时若把退避打回 1s，就会变成每秒一次的连接风暴
+      //（2026-12-12 线上实测 3 小时 11195 次）。退避只在收到 connected 帧（鉴权通过）后复位。
       this.lastServerMessageAt = Date.now()
       // auth 首帧：token 不进握手 URL；terminals 带上仍活着的 id 供服务器对账（§4.9）
       socket.send(JSON.stringify({
@@ -335,6 +337,8 @@ class TerminalHost {
       case 'connected':
         this.role = frame.role === 'standby' ? 'standby' : 'active'
         this.currentUserId = Number(frame.userId) || this.currentUserId
+        // 鉴权通过才算这条连接可用：此时复位退避（open 阶段不复位，见 connect 内注释）
+        this.reconnectDelay = RECONNECT_INITIAL_MS
         this.log('info', `connected as ${this.role}`)
         return
       case 'open':

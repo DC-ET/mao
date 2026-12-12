@@ -15,6 +15,8 @@ import { lastUserPreviewText } from '../components/task/sidebarVisual'
 import { clientKind, isElectronClient } from '../utils/platform'
 import { isAndroidCapacitor } from '../utils/capacitor'
 import { apiBaseUrl, wsBaseUrl } from '../utils/api-base'
+import { refreshAccessToken } from '../utils/token-refresh'
+import { isTokenExpiring } from '../utils/token-expiry'
 import { currentPageVersion, resolveClientVersion } from '../utils/client-version'
 import { getLocalDeviceInfo } from '../utils/device-info'
 import { updateSideTaskTabTitleFor } from './useCenterTabs'
@@ -144,6 +146,11 @@ function ensureWakeRecovery() {
   })
 }
 let intentionalClose = false
+/**
+ * 主动断开的代数：换票是异步的，若期间发生登出/换号，回来的刷新结果不能再拿去建连
+ *（否则会在登出后再开一条已鉴权的连接）。disconnect() 自增，connect() 前后比对。
+ */
+let disconnectEpoch = 0
 let connectPromise: Promise<void> | null = null
 // 在途 connect() 的 settle 句柄与 socket 归属：与 connectPromise 同层级（模块级）。
 // disconnect 可能来自另一个 useStreamWS() 实例（如登出时新建实例调用），旧 socket 的
@@ -499,6 +506,14 @@ export function useStreamWS() {
     }
   }
 
+  /**
+   * 建连入口：先确认手里的 access token 不是过期的。
+   *
+   * WS 只在首帧鉴权一次，服务端不会在连接存活期间重新校验；而刷票原本只挂在 REST 401
+   * 上（api/index.ts 拦截器），应用空闲时没有任何带鉴权的请求 → 重连循环会永远带着同一张
+   * 过期 token 打服务端，被 1003 'Missing or invalid token' 拒绝，横幅常红却永远连不上
+   * （2026-12-12 线上故障）。这里在过期/将过期时先换票，失败则退回原 token 交服务端裁决。
+   */
   function connect(): Promise<void> {
     // 只有「握手 + 服务端鉴权确认」都完成才算已连接：仅 OPEN 但尚未收到 connected 帧时，
     // 业务帧会被服务端按未认证连接关闭，且此时 connectPromise 仍在途，必须继续等它。
@@ -507,10 +522,35 @@ export function useStreamWS() {
     }
     if (connectPromise) return connectPromise
 
-    const wsBase = wsBaseUrl()
-    const token = getToken()
-    if (!token) return Promise.reject(new Error('No token'))
+    const stored = getToken()
+    if (!stored) return Promise.reject(new Error('No token'))
 
+    // token 新鲜时同步建连：保持「connect() 返回即可拿到 socket」的既有调用时序
+    const epoch = disconnectEpoch
+    const opened = isTokenExpiring(stored)
+      // 换票加超时：刷新请求本身卡住（黑洞网络）不能把重连循环挂死，超时就退回原 token
+      ? withTimeout(refreshAccessToken(), 15_000)
+        .catch(() => getToken())
+        .then((fresh) => {
+          // 换票期间登出（disconnect 自增代数）：不再建连
+          if (epoch !== disconnectEpoch) throw new Error('WebSocket connection cancelled')
+          // 换票失败且本地凭据已被清空（登出/强制下线）：不再建连
+          if (!fresh) throw new Error('No token')
+          return openSocket(fresh)
+        })
+      : openSocket(stored)
+    // 同步占住在途槽位（并发 connect() 复用同一次换票 + 建连），失败时回收到位，
+    // 避免后续 connect() 拿到一张永不建连的死 Promise
+    connectPromise = opened
+    void opened.catch(() => {
+      if (connectPromise === opened) connectPromise = null
+    })
+    return opened
+  }
+
+  /** 用给定 token 建一条 socket，并等到服务端 confirmed 帧；在途引用由 connect() 维护。 */
+  function openSocket(token: string): Promise<void> {
+    const wsBase = wsBaseUrl()
     const client = clientKind()
     // token 不进握手 URL（避免被代理/日志记录），改为连接成功后的首帧 auth 消息
     const url = `${wsBase}/ws/stream?client=${client}`
@@ -569,7 +609,7 @@ export function useStreamWS() {
       })
     }
 
-    connectPromise = new Promise<void>((resolve, reject) => {
+    const opened = new Promise<void>((resolve, reject) => {
       pendingSettle = { resolve, reject, socket }
       socket.onopen = () => {
         // 已被更新的连接或 disconnect() 取代：本轮握手结果不再有效
@@ -636,6 +676,10 @@ export function useStreamWS() {
           console.warn(`[ws] authentication rejected by server: code=${event.code} reason=${event.reason}`)
           // 鉴权失败重试大概率继续失败，即时升级断线终态（D1）
           authRejected.value = true
+          // 服务端拒绝说明手里的凭据已不可用（多为 access token 过期）：本地主动换一次票，
+          // 单飞复用已有在途刷新；成功后 setTokens 会触发退避后的下一次重连带新 token。
+          // 失败静默——重连循环不能停，等 REST 401 或用户操作再收敛。
+          void refreshAccessToken().catch(() => {})
         }
         const settle = pendingSettle
         connectPromise = null
@@ -655,11 +699,12 @@ export function useStreamWS() {
       }
     })
 
-    return connectPromise
+    return opened
   }
 
   function disconnect() {
     intentionalClose = true
+    disconnectEpoch += 1
     clearHandshakeTimers()
     lastWakeAt = 0
     stopHeartbeat()
