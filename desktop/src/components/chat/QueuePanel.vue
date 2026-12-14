@@ -457,14 +457,6 @@ async function handleDelete(queueId: string) {
   color: var(--aw-ink-muted-48);
 }
 
-.inbound-cancel-btn {
-  width: auto;
-  padding: var(--aw-btn-padding);
-  color: var(--aw-danger);
-  font-size: var(--aw-text-fine);
-  white-space: nowrap;
-}
-
 .toggle-btn {
   background: none;
   border: none;
@@ -489,6 +481,7 @@ async function handleDelete(queueId: string) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 6px 8px;
   background: var(--aw-canvas);
   border-radius: var(--aw-radius-xs);
@@ -608,6 +601,21 @@ async function handleDelete(queueId: string) {
 .insert-btn:hover:not(:disabled) {
   background: var(--aw-primary-hover);
   color: var(--aw-primary-focus);
+}
+
+/* 压过 .action-btn 的 24px 方钮宽度：否则「取消排队」nowrap 会画出卡片右缘。 */
+.action-btn.inbound-cancel-btn {
+  width: auto;
+  height: var(--aw-btn-height);
+  padding: var(--aw-btn-padding);
+  color: var(--aw-danger);
+  font-size: var(--aw-text-fine);
+  white-space: nowrap;
+}
+
+.action-btn.inbound-cancel-btn:hover:not(:disabled) {
+  background: var(--aw-divider-soft);
+  color: var(--aw-danger);
 }
 
 .delete-btn:hover:not(:disabled) {
