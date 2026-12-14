@@ -201,6 +201,7 @@ import { assembleContainerRuntime } from './app-container-runtime.js';
 import { BrowserDepsService } from './browser-deps/browser-deps.service.js';
 import { SkillDepsService } from './skill-deps/skill-deps.service.js';
 import { createBrowserDepsProvider } from './skill-deps/providers/browser-deps.provider.js';
+import { createLarkDepsProvider } from './skill-deps/providers/lark-deps.provider.js';
 import { RoleSkillGrantRepository } from './permission/role-skill-grant.repository.js';
 import { RoleSkillGrantService } from './permission/role-skill-grant.service.js';
 import { assembleLlmEngine } from './app-llm-engine.js';
@@ -800,7 +801,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     image: cloudRuntimeCfg.container.image,
   });
   const skillDepsService = new SkillDepsService(
-    [createBrowserDepsProvider(browserDepsService)],
+    [createBrowserDepsProvider(browserDepsService), createLarkDepsProvider()],
     { knownSkillNames: builtinSkills.map((s) => s.name) },
   );
   skillDepsForward.target = skillDepsService;

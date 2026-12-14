@@ -1,0 +1,15 @@
+{
+  "name": "lark-cli",
+  "version": "0.1.0",
+  "description": "飞书 lark-cli 在 Mao 中的接入 Skill：提供 ECP→UAT 凭证注入入口，让 Agent 以当前用户身份操作飞书",
+  "type": "module",
+  "bin": {
+    "lark-cli": "./bin/lark-uat-shim.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
