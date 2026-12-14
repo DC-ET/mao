@@ -57,6 +57,27 @@ export function replayClock(ms: number): string {
 }
 
 /**
+ * 播放头在时间轴上的百分比（0..99.6）。按播放头时间在首尾帧之间插值，
+ * 画面静止、没有新帧时也连续前进。99.6 与密度条右端留白对齐（viewBox 1000）。空帧返回 -1。
+ */
+export function replayPlayheadPct(frames: ReplayFrameMeta[], playheadTs: number): number {
+  if (frames.length === 0) return -1
+  const t0 = frames[0].ts
+  const span = Math.max(1, frames[frames.length - 1].ts - t0)
+  const elapsed = Math.max(0, Math.min(span, playheadTs - t0))
+  return Math.min(99.6, (elapsed / span) * 99.6)
+}
+
+/** 底部秒表：播放头相对首帧 / 末帧相对首帧。落在两帧之间时按时间走，不钉在上一帧。 */
+export function replayTimeLabel(frames: ReplayFrameMeta[], playheadTs: number): string {
+  if (frames.length === 0) return '00:00 / 00:00'
+  const t0 = frames[0].ts
+  const total = frames[frames.length - 1].ts - t0
+  const elapsed = Math.max(0, Math.min(total, playheadTs - t0))
+  return `${replayClock(elapsed)} / ${replayClock(total)}`
+}
+
+/**
  * 管理端帧端点路径（技术方案 2026-11-27 §4.2）。liveId 走 `L\d+` 白名单（后端校验），
  * 这里仍 encodeURIComponent 兜底；sessionId 由后端反查归属，不接受前端传 uid。
  */

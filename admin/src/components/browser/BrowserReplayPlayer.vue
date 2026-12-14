@@ -38,7 +38,9 @@
       </div>
 
       <div class="timeline-wrap">
+        <!-- v-memo：bars 在播放期间稳定，跳过逐 tick 的密度带 diff；播放头是独立元素 -->
         <svg
+          v-memo="[bars]"
           class="replay-timeline"
           viewBox="0 0 1000 28"
           preserveAspectRatio="none"
@@ -54,10 +56,11 @@
             :y="28 - bar.h"
             width="3"
             :height="bar.h"
-            :fill="bar.seq === (frames[currentIdx]?.seq ?? -1) ? '#4da3ff' : '#3a6ea5'"
+            fill="#3a6ea5"
             :fill-opacity="bar.opacity"
           />
         </svg>
+        <div v-if="playheadPct >= 0" class="replay-playhead" :style="{ left: `${playheadPct}%` }"></div>
         <div v-if="tooltip" class="timeline-tooltip" :style="{ left: `${tooltip.x}%` }">
           {{ tooltip.text }}
         </div>
@@ -123,7 +126,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, apiGet } from '../../api'
 import { ArrowLeft, ArrowRight, DArrowLeft, DArrowRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import type { ReplayFrameMeta, ReplayTimeline } from '@mao/contracts'
-import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
+import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio, replayPlayheadPct, replayTimeLabel } from '../../utils/replayPlayer'
 import {
   BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT,
   BROWSER_REPLAY_EMPTY_TEXT,
@@ -198,7 +201,8 @@ const frameCache = new Map<number, string>()
 /** in-flight 去重：tick 与预取并发时同一 seq 只发一次请求。 */
 const frameInFlight = new Map<number, Promise<string | null>>()
 const FRAME_CACHE_LIMIT = 50
-let playheadTs = 0
+/** 播放头绝对时间。必须是 ref：静止段 currentIdx 不变，界面靠它每个 tick 刷新进度和时间。 */
+const playheadTs = ref(0)
 let lastTickAt = 0
 let tickTimer: ReturnType<typeof setInterval> | null = null
 /** 期望绘制的帧索引：图像异步加载完成时若期望已变则丢弃（与桌面端同纪律）。 */
@@ -310,7 +314,7 @@ function seek(idx: number) {
   if (frames.value.length === 0) return
   const target = Math.max(0, Math.min(frames.value.length - 1, idx))
   currentIdx.value = target
-  playheadTs = frames.value[target].ts
+  playheadTs.value = frames.value[target].ts
   void drawAt(target)
 }
 
@@ -339,14 +343,14 @@ function tick() {
   const now = Date.now()
   const list = frames.value
   if (list.length === 0) { pause(); return }
-  playheadTs += (now - lastTickAt) * speed.value
+  playheadTs.value += (now - lastTickAt) * speed.value
   lastTickAt = now
-  if (playheadTs >= list[list.length - 1].ts) {
+  if (playheadTs.value >= list[list.length - 1].ts) {
     seek(list.length - 1)
     pause()
     return
   }
-  const idx = replayAdvanceIndex(list, currentIdx.value, playheadTs)
+  const idx = replayAdvanceIndex(list, currentIdx.value, playheadTs.value)
   if (idx !== currentIdx.value) {
     currentIdx.value = idx
     void drawAt(idx)
@@ -359,6 +363,8 @@ function cycleSpeed() {
 
 /** 时间轴密度带（几何在 utils/replayPlayer，可单测）。 */
 const bars = computed(() => replayBars(frames.value))
+/** 播放头按时间插值，画面静止时也连续前进。-1 = 无可显示位置。 */
+const playheadPct = computed(() => replayPlayheadPct(frames.value, playheadTs.value))
 
 // ---------- 时间轴交互：点击 / 拖拽定位 + hover 时间点 / pageUrl ----------
 const tooltip = ref<{ x: number; text: string } | null>(null)
@@ -402,12 +408,7 @@ function onTimelineLeave() {
   tooltip.value = null
 }
 
-const timeLabel = computed(() => {
-  const list = frames.value
-  if (list.length === 0) return '00:00 / 00:00'
-  const cur = Math.max(0, currentIdx.value)
-  return `${replayClock(list[cur].ts - list[0].ts)} / ${replayClock(list[list.length - 1].ts - list[0].ts)}`
-})
+const timeLabel = computed(() => replayTimeLabel(frames.value, playheadTs.value))
 
 // 打开即拉 timeline（挂载后发起，保证 canvas 已就绪）；liveId 变化（异常复用场景）重新装载
 onMounted(() => {
@@ -515,6 +516,15 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   cursor: pointer;
   touch-action: none;
+}
+
+.replay-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #4da3ff;
+  pointer-events: none;
 }
 
 .timeline-tooltip {

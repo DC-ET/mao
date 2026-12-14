@@ -83,4 +83,59 @@ describe('BrowserLiveReplay 挂载（TDZ 回归，2026-11-28）', () => {
     app.unmount()
     host.remove()
   })
+
+  it('静止段进度和时间按播放头前进，不钉在上一帧', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const timelineMock = vi.fn(async () => ({
+      manifest: {
+        version: 1,
+        liveId: summary.liveId,
+        sessionId: 11,
+        startedAt: 0,
+        endedAt: 10_000,
+        frameCount: 2,
+        durationMs: 10_000,
+        approxBytes: 2,
+        cliSessions: [],
+        urls: [],
+        truncated: false,
+      },
+      frames: [
+        { seq: 1, ts: 0, pageUrl: 'https://e.com/a', width: 1, height: 1, bytes: 1, file: 'a.jpg' },
+        { seq: 2, ts: 10_000, pageUrl: 'https://e.com/a', width: 1, height: 1, bytes: 1, file: 'b.jpg' },
+      ],
+    }))
+    const previous = providerMock.getMockImplementation()
+    providerMock.mockImplementation(() => ({
+      list: (...args: Parameters<typeof listMock>) => listMock(...args),
+      timeline: timelineMock,
+      frame: vi.fn(async () => null),
+    }))
+    listMock.mockResolvedValue([summary])
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(BrowserLiveReplay, { sessionId: 11 }) })
+    app.use(createPinia())
+    try {
+      app.mount(host)
+      await flushMicrotasks()
+      ;(host.querySelector('.replay-item') as HTMLButtonElement).click()
+      await flushMicrotasks()
+      expect(host.textContent).toContain('00:00 / 00:10')
+
+      ;(host.querySelector('.play-btn') as HTMLButtonElement).click()
+      await vi.advanceTimersByTimeAsync(2_400)
+      await nextTick()
+
+      expect(host.textContent).toContain('00:02 / 00:10')
+      const playhead = host.querySelector('.replay-playhead') as HTMLElement
+      expect(parseFloat(playhead.style.left)).toBeGreaterThan(20)
+      expect(parseFloat(playhead.style.left)).toBeLessThan(30)
+    } finally {
+      app.unmount()
+      host.remove()
+      if (previous) providerMock.mockImplementation(previous)
+      vi.useRealTimers()
+    }
+  })
 })

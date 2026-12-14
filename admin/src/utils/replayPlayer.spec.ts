@@ -6,7 +6,9 @@ import {
   replayAdvanceIndex,
   replayBars,
   replayClock,
-  replayIndexForRatio
+  replayIndexForRatio,
+  replayPlayheadPct,
+  replayTimeLabel
 } from './replayPlayer'
 
 // 用例自 desktop/src/utils/replayPlayer.test.ts 移植（同源实现，勿只改一端）；
@@ -77,6 +79,27 @@ describe('replayClock', () => {
     expect(replayClock(0)).toBe('00:00')
     expect(replayClock(65_000)).toBe('01:05')
     expect(replayClock(-5)).toBe('00:00')
+  })
+})
+
+describe('replayPlayheadPct / replayTimeLabel（静止段按播放头时间连续前进）', () => {
+  const frames = framesOf(1_000, 11_000, 71_000)
+  it('落在帧上时与该帧时间对齐', () => {
+    expect(replayPlayheadPct(frames, 11_000)).toBeCloseTo(99.6 * (10_000 / 70_000))
+    expect(replayTimeLabel(frames, 11_000)).toBe('00:10 / 01:10')
+  })
+  it('落在两帧之间时按时间插值，不钉在上一帧', () => {
+    expect(replayPlayheadPct(frames, 41_000)).toBeCloseTo(99.6 * (40_000 / 70_000))
+    expect(replayTimeLabel(frames, 41_000)).toBe('00:40 / 01:10')
+    expect(replayTimeLabel(frames, 11_000)).not.toBe(replayTimeLabel(frames, 41_000))
+  })
+  it('越界钳到首尾；空帧无可显示位置', () => {
+    expect(replayPlayheadPct(frames, 0)).toBe(0)
+    expect(replayTimeLabel(frames, 0)).toBe('00:00 / 01:10')
+    expect(replayPlayheadPct(frames, 999_000)).toBe(99.6)
+    expect(replayTimeLabel(frames, 999_000)).toBe('01:10 / 01:10')
+    expect(replayPlayheadPct([], 0)).toBe(-1)
+    expect(replayTimeLabel([], 0)).toBe('00:00 / 00:00')
   })
 })
 

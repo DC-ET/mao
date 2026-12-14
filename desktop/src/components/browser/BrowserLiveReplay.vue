@@ -95,8 +95,9 @@
 /**
  * 浏览器直播回放（V202，技术方案 §5.2）：场次列表 + 帧级播放器。
  * 数据经 browserReplayProvider 双路分流（CLOUD axios / LOCAL 主进程 IPC）。
- * 播放按帧 ts 差推进（倍速），回放按帧索引驱动绘制——与直播的 base64 内容去重不同，
+ * 播放按帧 ts 差推进（倍速），画面按帧索引驱动绘制——与直播的 base64 内容去重不同，
  * seek/step 直接指定目标索引，绘制完成回叫对账（索引落后才补画）。
+ * 进度条和秒表跟播放头时间，画面静止、没有新帧时也连续前进。
  * 时间轴密度带 / 定位 / 推进的几何与逻辑抽在 utils/replayPlayer（纯函数，可单测）。
  */
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
@@ -107,7 +108,7 @@ import { createBrowserReplayProvider, type BrowserReplayProvider } from '../../c
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { httpStatusOf, matchInitialReplay } from '../../utils/browserReplayList'
 import { formatDateTime } from '../../utils/datetime'
-import { replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio } from '../../utils/replayPlayer'
+import { replayAdvanceIndex, replayBars, replayIndexForRatio, replayPlayheadPct, replayTimeLabel } from '../../utils/replayPlayer'
 
 const props = defineProps<{
   sessionId: number | null
@@ -213,7 +214,8 @@ const frameCache = new Map<number, Uint8Array | null>()
 /** in-flight 去重：tick 与预取并发时同一 seq 只发一次请求（评审 P2-6）。 */
 const frameInFlight = new Map<number, Promise<Uint8Array | null>>()
 const FRAME_CACHE_LIMIT = 50
-let playheadTs = 0
+/** 播放头绝对时间。必须是 ref：静止段 currentIdx 不变，界面靠它每个 tick 刷新进度和时间。 */
+const playheadTs = ref(0)
 let lastTickAt = 0
 let tickTimer: ReturnType<typeof setInterval> | null = null
 /** 期望绘制的帧索引：图像异步加载完成时若期望已变则丢弃（与直播 pendingImage 单飞同纪律） */
@@ -320,7 +322,7 @@ function seek(idx: number) {
   if (frames.value.length === 0) return
   const target = Math.max(0, Math.min(frames.value.length - 1, idx))
   currentIdx.value = target
-  playheadTs = frames.value[target].ts
+  playheadTs.value = frames.value[target].ts
   void drawAt(target)
 }
 
@@ -349,14 +351,14 @@ function tick() {
   const now = Date.now()
   const list = frames.value
   if (list.length === 0) { pause(); return }
-  playheadTs += (now - lastTickAt) * speed.value
+  playheadTs.value += (now - lastTickAt) * speed.value
   lastTickAt = now
-  if (playheadTs >= list[list.length - 1].ts) {
+  if (playheadTs.value >= list[list.length - 1].ts) {
     seek(list.length - 1)
     pause()
     return
   }
-  const idx = replayAdvanceIndex(list, currentIdx.value, playheadTs)
+  const idx = replayAdvanceIndex(list, currentIdx.value, playheadTs.value)
   if (idx !== currentIdx.value) {
     currentIdx.value = idx
     void drawAt(idx)
@@ -370,14 +372,8 @@ function cycleSpeed() {
 /** 时间轴密度带（几何在 utils/replayPlayer，可单测）。 */
 const bars = computed(() => replayBars(frames.value))
 /** 播放头（审计问题 22）：独立元素替代「高亮当前 bar」的 fill 依赖——后者把一个标量
- * 的变化放大为 O(N) 全量重渲。x 与 bar 几何同式（ts 比例），-1 = 无可显示位置 */
-const playheadPct = computed(() => {
-  const list = frames.value
-  if (list.length === 0) return -1
-  const cur = Math.max(0, Math.min(list.length - 1, currentIdx.value))
-  const span = Math.max(1, list[list.length - 1].ts - list[0].ts)
-  return (Math.min(99.6, ((list[cur].ts - list[0].ts) / span) * 99.6))
-})
+ * 的变化放大为 O(N) 全量重渲。位置按播放头时间插值，-1 = 无可显示位置 */
+const playheadPct = computed(() => replayPlayheadPct(frames.value, playheadTs.value))
 
 // ---------- 时间轴交互：点击 / 拖拽定位 + hover 时间点 / pageUrl ----------
 const tooltip = ref<{ x: number; text: string } | null>(null)
@@ -413,7 +409,7 @@ function seekLocal(idx: number) {
   if (frames.value.length === 0) return
   const target = Math.max(0, Math.min(frames.value.length - 1, idx))
   currentIdx.value = target
-  playheadTs = frames.value[target].ts
+  playheadTs.value = frames.value[target].ts
 }
 
 function onTimelinePointerMove(e: PointerEvent) {
@@ -456,12 +452,7 @@ function onTimelineLeave() {
   tooltip.value = null
 }
 
-const timeLabel = computed(() => {
-  const list = frames.value
-  if (list.length === 0) return '00:00 / 00:00'
-  const cur = Math.max(0, currentIdx.value)
-  return `${replayClock(list[cur].ts - list[0].ts)} / ${replayClock(list[list.length - 1].ts - list[0].ts)}`
-})
+const timeLabel = computed(() => replayTimeLabel(frames.value, playheadTs.value))
 
 /** 列表行点击（审计问题 21）：open 失败此前完全静默——无 loading / toast / 行内错误，
  * 用户以为点了没反应。自动打开路径有 autoOpenMissed 提示兜底，手动路径在这里补。 */

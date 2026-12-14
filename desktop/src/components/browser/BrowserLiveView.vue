@@ -35,8 +35,6 @@
       </div>
       <span v-else class="live-title" :title="state?.pageUrl || ''">{{ title }}</span>
       <span v-if="viewMode === 'live' && state?.cliSession && state.cliSession !== 'default'" class="cli-chip">{{ state.cliSession }}</span>
-      <!-- 「Agent 执行中」徽标（决策记录：做，非阻断纯提示）：Agent 的命令可能与用户输入交织 -->
-      <span v-if="viewMode === 'live' && agentRunning" class="agent-badge" title="Agent 的命令可能与你的输入交织">Agent 执行中</span>
       <span class="header-actions" :class="{ 'no-drag': variant === 'pip' }">
         <!-- 显示设置：画质/帧率两旋钮手动档。旧采集端仅支持前三档，超清回退高清；
              帧率旋钮仅在 sidecar manualQuality
@@ -282,7 +280,6 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { ElIcon, ElMessage } from 'element-plus'
 import { Back, Close, CopyDocument, RefreshRight, Setting, VideoPause } from '@element-plus/icons-vue'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { useSessionStore } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
 import { copyText } from '../../utils/clipboard'
 import { BrowserInputSender, TouchSlotAllocator, buildModifiers, detectMacPlatform, insertTextEvents, softBeforeInputEvents, translateKeyEvent, trapKeyAction } from '../../utils/browserLiveInput'
@@ -298,7 +295,6 @@ const props = withDefaults(defineProps<{
 }>(), { sessionId: null })
 
 const store = useBrowserLiveStore()
-const sessionStore = useSessionStore()
 const isElectron = isElectronClient()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const liveBodyRef = ref<HTMLDivElement | null>(null)
@@ -508,9 +504,6 @@ let rippleTimer: ReturnType<typeof setTimeout> | null = null
 const ghostTarget = { x: 0, y: 0 }
 let ghostRaf: number | null = null
 
-const agentRunning = computed(() =>
-  numericSessionId.value != null && sessionStore.getSessionPhase(String(numericSessionId.value)) === 'RUNNING'
-)
 const inputUnsupportedSession = computed(() =>
   numericSessionId.value != null && store.inputUnsupported[String(numericSessionId.value)] === true
 )
@@ -1241,14 +1234,6 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #2c2c36;
   color: #a8a8b8;
-  flex: none;
-}
-.agent-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: #2c2c36;
-  color: #d9a441;
   flex: none;
 }
 .header-actions {
