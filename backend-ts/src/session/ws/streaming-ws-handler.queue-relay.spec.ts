@@ -251,4 +251,66 @@ describe('StreamingWsHandler 跨通道队列接力（0.0.434）', () => {
     expect(call).toBe(2);
     expect(imDrain).toHaveBeenCalledWith(11);
   });
+
+  it('本地队列已空但会话仍被占住时，不接力飞书/钉钉', async () => {
+    const h = makeHarness();
+    const imDrain = vi.fn();
+    h.handler.registerImQueueDrainHandler(imDrain);
+    (h.handler as unknown as { executionClaims: Set<number> }).executionClaims.add(11);
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(imDrain).not.toHaveBeenCalled();
+  });
+
+  it('本地队列已空且 IM 侧仍在执行时，不接力', async () => {
+    const h = makeHarness();
+    const imDrain = vi.fn();
+    h.handler.registerImQueueDrainHandler(imDrain);
+    h.handler.registerExternalBusyCheck(() => true);
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(imDrain).not.toHaveBeenCalled();
+  });
+
+  it('本地队列已空但相位仍是 RUNNING / FAILED 时，不接力', async () => {
+    const h = makeHarness();
+    const imDrain = vi.fn();
+    h.handler.registerImQueueDrainHandler(imDrain);
+    h.sessionService.getSession.mockResolvedValue({ id: 11, userId: 7, phase: 'RUNNING' } as Session);
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(imDrain).not.toHaveBeenCalled();
+
+    h.sessionService.getSession.mockResolvedValue({ id: 11, userId: 7, phase: 'FAILED' } as Session);
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(imDrain).not.toHaveBeenCalled();
+  });
+
+  it('listPending 期间点了立即发送：抑制标记加上后不再把空队列接力到飞书', async () => {
+    const h = makeHarness();
+    const imDrain = vi.fn();
+    h.handler.registerImQueueDrainHandler(imDrain);
+    let resolveList!: (rows: unknown[]) => void;
+    h.messageQueueService.listPending.mockImplementation(
+      () => new Promise<unknown[]>((resolve) => { resolveList = resolve; }),
+    );
+    const pending = h.handler.autoConsumeQueue(11, 7);
+    await vi.waitFor(() => expect(resolveList).toBeTypeOf('function'));
+    (h.handler as unknown as { suppressAutoConsumeSend: Set<number> }).suppressAutoConsumeSend.add(11);
+    resolveList([]);
+    await pending;
+    expect(imDrain).not.toHaveBeenCalled();
+    expect(h.handler.hasExecutionClaim(11)).toBe(true);
+  });
+
+  it('dequeue 落空时若立即发送已占住会话，不接力飞书', async () => {
+    const h = makeHarness();
+    const imDrain = vi.fn();
+    h.handler.registerImQueueDrainHandler(imDrain);
+    h.messageQueueService.listPending.mockResolvedValue([pendingRow()]);
+    h.messageQueueService.dequeue.mockImplementation(async () => {
+      (h.handler as unknown as { suppressAutoConsumeSend: Set<number> }).suppressAutoConsumeSend.add(11);
+      (h.handler as unknown as { executionClaims: Set<number> }).executionClaims.add(11);
+      return null;
+    });
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(imDrain).not.toHaveBeenCalled();
+  });
 });

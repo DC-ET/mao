@@ -551,7 +551,12 @@ export class StreamingWsHandler {
   }
 
   hasExecutionClaim(sessionId: number): boolean {
-    return this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId);
+    // suppressAutoConsumeSend：web「立即发送」从进入处理到新执行占住 claim 之前的窗口。
+    // 飞书/钉钉/微信的 isSessionExecuting 只看本方法；漏掉这段的话，被插队打断的 IM 执行
+    // 会在 busy 清掉后立刻 drain 下一条，和正在插队的本地消息一起发出去。
+    return this.executionClaims.has(sessionId)
+      || this.runningTasks.has(sessionId)
+      || this.suppressAutoConsumeSend.has(sessionId);
   }
 
   /**
@@ -593,6 +598,30 @@ export class StreamingWsHandler {
       } catch { /* 单个检查异常不阻塞消费判定 */ }
     }
     return false;
+  }
+
+  /**
+   * 平台队列看起来空了，能否把消费权交给飞书/钉钉。
+   * await 之后必须再看一遍占位：web「立即发送」会在查询期间清掉本地队列并另起执行。
+   */
+  private async sessionIdleForImRelay(sessionId: number): Promise<boolean> {
+    if (!this.imRelayUncontended(sessionId)) return false;
+    let phaseBlocked = true;
+    try {
+      const session = await this.deps.sessionService.getSession(sessionId);
+      phaseBlocked = this.isSessionActive(session.phase) || session.phase === 'FAILED';
+    } catch {
+      return false;
+    }
+    if (phaseBlocked) return false;
+    return this.imRelayUncontended(sessionId);
+  }
+
+  private imRelayUncontended(sessionId: number): boolean {
+    if (this.suppressAutoConsumeSend.has(sessionId)) return false;
+    if (this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)) return false;
+    if (this.isExternalSessionBusy(sessionId)) return false;
+    return true;
   }
 
   private relayToImQueues(sessionId: number): void {
@@ -3212,9 +3241,15 @@ export class StreamingWsHandler {
       // 也不接力 IM 队列，避免与插队流程抢跑（插队自身收尾会继续消费）。
       if (this.suppressAutoConsumeSend.has(sessionId)) return;
       const queue = await this.deps.messageQueueService.listPending(sessionId);
+      // listPending 期间用户可能点了「立即发送」：抑制标记是在这次检查之后才加上的，
+      // 必须重判，否则会把刚被插队清掉的本地队列看成「已排空」去拉飞书/钉钉下一条。
+      if (this.suppressAutoConsumeSend.has(sessionId)) return;
       if (queue.length === 0) {
         // 平台队列排空且会话空闲：接力消费 IM 入站队列（飞书/钉钉 busy 入队的消息）。
-        if (options.relayToIm !== false) this.relayToImQueues(sessionId);
+        // 空队列分支不能跳过占位/相位复查——插队会先放掉旧执行的 claim，再另起一条。
+        if (options.relayToIm !== false && await this.sessionIdleForImRelay(sessionId)) {
+          this.relayToImQueues(sessionId);
+        }
         return;
       }
       // 先查占用再出队：若会话仍被占用则原位保留队头，
@@ -3253,7 +3288,10 @@ export class StreamingWsHandler {
         this.executionClaims.delete(sessionId);
         // 队头在 listPending 与 dequeue 之间被移除（用户取消排队 / 插队 / 跨实例消费）：
         // 按「队列已空」处理，补上 IM 接力——否则这次消费机会被浪费、IM 队列也不再被推进。
-        if (options.relayToIm !== false) this.relayToImQueues(sessionId);
+        // 插队会在这个 await 里占住会话，空结果不能无条件把飞书/钉钉下一条拉起来。
+        if (options.relayToIm !== false && await this.sessionIdleForImRelay(sessionId)) {
+          this.relayToImQueues(sessionId);
+        }
         return;
       }
       const content = head.content ?? '';
