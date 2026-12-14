@@ -929,6 +929,62 @@ describe('OpenAiLlmAdapter', () => {
     expect(server.headers[0].authorization).toBe('Bearer ecp-plain-token');
   });
 
+  it('ecp 模式：重试前重新解析凭证，续期后的第二次请求不能用旧票', async () => {
+    // 2026-12-14 会话 2450：第一次请求 60s 响应头超时期间 ECP token 被续期，
+    // 重试复用调用开始时解析的旧票 → 401 INVALID_ECP_TOKEN。
+    server = new QueueServer();
+    server.enqueueHang();
+    server.enqueueSse(
+      'data: {"id":"c","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n'
+      + 'data: {"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+      + 'data: [DONE]\n\n',
+    );
+    await server.start();
+    let resolveCount = 0;
+    const ecpAdapter = new OpenAiLlmAdapter(
+      {
+        ...DEFAULT_LLM_RETRY,
+        rateLimitMaxRetries: 1,
+        rateLimitRetryDelaySeconds: 0,
+        rateLimitMaxRetryDelaySeconds: 0,
+        callTimeoutSeconds: 0.2,
+        streamIdleTimeoutSeconds: 5,
+        httpCallTimeoutSeconds: 5,
+      },
+      { resolveApiKey: async () => `ecp-token-${++resolveCount}` },
+    );
+    const callback = new CapturingCallback();
+    await ecpAdapter.stream(request('renew-retry'), configOf(server, { authType: 'ecp' }), callback, { get: () => false });
+    expect(callback.error).toBeUndefined();
+    expect(server.requestCount).toBe(2);
+    expect(server.headers[0].authorization).toBe('Bearer ecp-token-1');
+    expect(server.headers[1].authorization).toBe('Bearer ecp-token-2');
+  });
+
+  it('ecp 模式：chat 重试前同样重新解析凭证', async () => {
+    server = new QueueServer();
+    server.enqueueHang();
+    server.enqueueJson('{"id":"ok","choices":[]}');
+    await server.start();
+    let resolveCount = 0;
+    const ecpAdapter = new OpenAiLlmAdapter(
+      {
+        ...DEFAULT_LLM_RETRY,
+        rateLimitMaxRetries: 1,
+        rateLimitRetryDelaySeconds: 0,
+        rateLimitMaxRetryDelaySeconds: 0,
+        callTimeoutSeconds: 0.2,
+        streamIdleTimeoutSeconds: 5,
+        httpCallTimeoutSeconds: 5,
+      },
+      { resolveApiKey: async () => `ecp-chat-${++resolveCount}` },
+    );
+    await ecpAdapter.chat(request('renew-chat'), configOf(server, { authType: 'ecp' }));
+    expect(server.requestCount).toBe(2);
+    expect(server.headers[0].authorization).toBe('Bearer ecp-chat-1');
+    expect(server.headers[1].authorization).toBe('Bearer ecp-chat-2');
+  });
+
   it('records a single terminal error when onError throws (agent loop semantics)', async () => {
     server = new QueueServer();
     server.enqueueJson('{"code":"INVALID_ECP_TOKEN","message":"Invalid ECP bearer token"}', 401);

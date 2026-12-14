@@ -748,6 +748,39 @@ describe('AnthropicLlmAdapter - stream', () => {
     const text = callback.chunks.map((c) => c.choices?.[0]?.delta?.content ?? '').join('');
     expect(text).toBe('重试成功');
   });
+
+  it('ecp 模式：重试前重新解析凭证，续期后的第二次请求不能用旧票', async () => {
+    // 2026-12-14 会话 2450：第一次请求响应头超时期间 ECP token 被续期，重试复用旧票 → 401。
+    server = new QueueServer();
+    server.enqueueHang();
+    server.enqueueSse(
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":2}}}\n\n'
+      + 'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n'
+      + 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}\n\n'
+      + 'data: {"type":"message_stop"}\n\n',
+    );
+    await server.start();
+    let resolveCount = 0;
+    const ecpAdapter = new AnthropicLlmAdapter(
+      {
+        ...DEFAULT_LLM_RETRY,
+        rateLimitMaxRetries: 1,
+        rateLimitRetryDelaySeconds: 0,
+        rateLimitMaxRetryDelaySeconds: 0,
+        callTimeoutSeconds: 0.2,
+        streamIdleTimeoutSeconds: 5,
+        httpCallTimeoutSeconds: 5,
+      },
+      {},
+      { resolveApiKey: async () => `ecp-token-${++resolveCount}` },
+    );
+    const callback = new CapturingCallback();
+    await ecpAdapter.stream(request('renew-retry'), configOf(server, { authType: 'ecp' }), callback, { get: () => false });
+    expect(callback.error).toBeUndefined();
+    expect(server.requestCount).toBe(2);
+    expect(server.headers[0]['x-api-key']).toBe('ecp-token-1');
+    expect(server.headers[1]['x-api-key']).toBe('ecp-token-2');
+  });
 });
 
 describe('convertMessages', () => {

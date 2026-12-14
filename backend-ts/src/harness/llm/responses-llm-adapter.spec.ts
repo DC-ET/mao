@@ -828,4 +828,36 @@ describe('ResponsesLlmAdapter - output_item.done（added 无 call_id 的网关�
     expect(() => JSON.parse(args)).not.toThrow();
     expect(args).toBe('{"q":"bj"}');
   });
+
+  it('ecp 模式：重试前重新解析凭证，续期后的第二次请求不能用旧票', async () => {
+    // 2026-12-14 会话 2450：第一次请求响应头超时期间 ECP token 被续期，重试复用旧票 → 401。
+    server = new QueueServer();
+    server.enqueueHang();
+    server.enqueueSse([
+      'data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"ok"}',
+      '',
+      'data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}',
+      '',
+    ].join('\n'));
+    await server.start();
+    let resolveCount = 0;
+    const ecpAdapter = new ResponsesLlmAdapter(
+      {
+        ...DEFAULT_LLM_RETRY,
+        rateLimitMaxRetries: 1,
+        rateLimitRetryDelaySeconds: 0,
+        rateLimitMaxRetryDelaySeconds: 0,
+        callTimeoutSeconds: 0.2,
+        streamIdleTimeoutSeconds: 5,
+        httpCallTimeoutSeconds: 5,
+      },
+      { resolveApiKey: async () => `ecp-token-${++resolveCount}` },
+    );
+    const callback = new CapturingCallback();
+    await ecpAdapter.stream(request('renew-retry'), configOf(server, { authType: 'ecp' }), callback, { get: () => false });
+    expect(callback.error).toBeUndefined();
+    expect(server.requestCount).toBe(2);
+    expect(server.headers[0].authorization).toBe('Bearer ecp-token-1');
+    expect(server.headers[1].authorization).toBe('Bearer ecp-token-2');
+  });
 });

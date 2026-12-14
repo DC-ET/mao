@@ -102,11 +102,13 @@ export class AnthropicLlmAdapter implements LlmAdapter {
     cancelFlag?: { get(): boolean } | null,
     callback?: ChatCallback | null,
   ): Promise<ChatResponse> {
-    const apiKey = await this.authResolver.resolveApiKey(config);
     let payload = await this.buildRequestBody(request, config, false);
     const totalStarted = process.hrtime.bigint();
     for (let attempt = 1; ; attempt++) {
       if (this.isCancelled(cancelFlag)) throw this.cancelledException();
+      // 每轮尝试前重新解析凭证：ECP token 在长请求（如响应头超时后重试）期间可能已被续期轮换，
+      // 复用上一次的旧票会被网关判 INVALID_ECP_TOKEN。
+      const apiKey = await this.authResolver.resolveApiKey(config);
       const attemptStarted = process.hrtime.bigint();
       try {
         const awaited = await this.awaitResponse(payload, config, false, cancelFlag, callback ?? null, config.modelId ?? '', attempt, apiKey);
@@ -179,19 +181,20 @@ export class AnthropicLlmAdapter implements LlmAdapter {
     callback: StreamCallback,
     cancelFlag?: { get(): boolean } | null,
   ): Promise<void> {
-    // 凭证解析失败不进入重试循环：onError 交给上层（agent-loop 会原样抛出并走失败收尾）。
-    let apiKey: string;
-    try {
-      apiKey = await this.authResolver.resolveApiKey(config);
-    } catch (e) {
-      callback.onError(e);
-      return;
-    }
     let payload = await this.buildRequestBody(request, config, true);
     const totalStarted = process.hrtime.bigint();
     for (let attempt = 1; ; attempt++) {
       if (this.isCancelled(cancelFlag)) {
         callback.onError(this.cancelledException());
+        return;
+      }
+      // 每轮尝试前重新解析凭证：ECP token 在长请求（如响应头超时后重试）期间可能已被续期轮换，
+      // 复用上一次的旧票会被网关判 INVALID_ECP_TOKEN（2026-12-14 会话 2450）。
+      let apiKey: string;
+      try {
+        apiKey = await this.authResolver.resolveApiKey(config);
+      } catch (e) {
+        callback.onError(e);
         return;
       }
       const attemptStarted = process.hrtime.bigint();
