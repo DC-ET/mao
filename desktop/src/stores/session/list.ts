@@ -6,6 +6,7 @@ import { useDraftStore } from '../draft'
 import { cloudGroupKey, formatCloudGroupLabel } from '../../utils/cloud-project'
 import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusSort'
 import { clientSessionSource, isElectronClient } from '../../utils/platform'
+import { useBrowserLiveStore } from '../browserLive'
 import { getLocalDeviceInfo } from '../../utils/device-info'
 import { normalizeId, normalizeSession, persistLastSession, LAST_SESSION_KEY, ACTIVE_PHASES, DEFAULT_GROUP_PREVIEW, DEFAULT_GROUP_PAGE_SIZE } from './types'
 import type { Session, SessionEnvironmentInfo, SessionGroupMeta, CloudProject, LocalWorkspaceSummary, TaskPhase } from './types'
@@ -997,6 +998,11 @@ export function createSessionListModule(ctx: {
       }
       useDraftStore().clearDraftAndMark(`s:${sid}`)
       useDraftStore().clearDraftAndMark(`side:${sid}`)
+      // 浏览器租约（方案 2026-12-14 §3.2/D7）：会话已删，显式收口其浏览器——LOCAL 由
+      // hub 直停 sidecar（运行时目录在用户本机，只有前端能停）；CLOUD 是冗余兜底（后端
+      // deleteSession 清理链已在 rmSync 前发过停止，后端对已删会话的补发帧静默处理，
+      // 见 handleBrowserLiveStop），不产生伪 error。
+      useBrowserLiveStore().stopBrowser(Number(sid))
       return true
     } catch {
       // 拦截器已提示失败；返回 false 供调用方停止后续跳转，避免删除失败仍表现为成功

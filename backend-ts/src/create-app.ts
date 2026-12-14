@@ -255,6 +255,8 @@ export interface AppContext {
   containerRuntimeActive: boolean;
   /** 浏览器回放归档生命周期：构造晚于会话服务，删除钩子延迟调用。 */
   browserReplayLifecycleServiceRef: BrowserReplayLifecycleService | null;
+  /** 流式 WS 处理器：会话删除停浏览器回调延迟解引用（租约方案 §3.2/D7）。 */
+  streamingWsHandlerRef: { stopBrowserLiveForSession(sessionId: number): void } | null;
   /** 幂等关闭 Promise：drain 监听器与 SIGTERM 可能同时触发。 */
   closing: Promise<void> | null;
 }
@@ -281,6 +283,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     mcpSyncRef: null,
     containerRuntimeActive: false,
     browserReplayLifecycleServiceRef: null,
+    streamingWsHandlerRef: null,
     closing: null,
   };
   const settingsSecret = process.env.SETTINGS_SECRET ?? '';
@@ -643,6 +646,15 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     pathSandbox, envInfo, commandService, gitOps, sessionCompactionService, sessionCompactionEventService, todoRepo,
     runtimeSessionCleanup(runtimeRoot),
+    // 浏览器租约（§3.2/D7）：删除会话先停浏览器、再清运行时目录。wsHandler 晚于本
+    // service 构造，经 ctx 延迟解引用；stopBrowserLiveForSession 自带幂等与无 runner 分支。
+    (sessionId) => {
+      try {
+        ctx.streamingWsHandlerRef?.stopBrowserLiveForSession(sessionId);
+      } catch (e) {
+        console.error(`会话删除停浏览器直播失败 sessionId=${sessionId}`, e);
+      }
+    },
     (sessionId) => {
       // 云端与中继一起关（技术方案 2026-11-18 §4.3）：某一边抛错不影响另一边
       try {
@@ -1136,10 +1148,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     invalidateSessionTimelines: (sessionId) => browserReplayInvalidators.invalidateSessionTimelines?.(sessionId),
   });
 
-  // 终态停浏览器直播（所有执行通道共用）：taskTerminal 构造早于 wsHandler，这里晚绑定——
-  // WS 执行路径原先各自调用，飞书/钉钉/开放 API 收尾漏停，浏览器与「直播中」状态会挂到
-  // sidecar 2h 上限（2026-11-30 会话 1351：任务完成、chip 绿点不灰、直播 Tab 永远等待）。
+  // 会话需主动关浏览器（删除会话）时的出口：taskTerminal 构造早于 wsHandler，晚绑定。
+  // 终态不再停浏览器（租约方案 2026-12-14 §3.2）——任务 COMPLETED/FAILED/CANCELLED 后
+  // 浏览器与登录态留给下一轮，绿点跟着真实直播（browser_live_stopped 才灭）；
+  // 钩子仅供 deleteSession 清理链（先停浏览器、再删运行时目录）使用。
   taskTerminal.setBrowserLiveStopHandler((sessionId) => wsHandler.stopBrowserLiveForSession(sessionId));
+  ctx.streamingWsHandlerRef = wsHandler;
 
   // 本地任务中继终端 + 主机连接（技术方案 2026-11-18 §4.5）：两者互相引用
   // （relay 经 host 发帧、host 经 relay 对账/回包），主机侧用 adapter 延迟解引用打破装配环。

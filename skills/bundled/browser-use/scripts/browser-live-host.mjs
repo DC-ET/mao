@@ -14,12 +14,14 @@
  * 4. 按需推流（2026-11-28 方案 §3 B 层）：watchSlot 观看槽独立于录制槽，零观看时停采
  *    （CLOUD suspend 帧驱动 / LOCAL POST /watch 驱动）；录制开启视为恒有观众。
  *
- * 生命周期：CDP 连续判死 / 收到 stop / 2h 硬上限 → 清理退出；stop 会先 Browser.close 杀浏览器。
+ * 生命周期：CDP 连续判死 / 收到 stop / 空闲租约到期 → 清理退出；stop 与空闲会先 Browser.close
+ * 杀浏览器。SIGTERM/SIGINT 与崩溃护栏同样先 doStop 再退（方案 §3.1：--idle-timeout=0 之后
+ * 任何代码可达的出口都不得留下无人管的 Chrome；SIGKILL 做不到，靠下次 open 前端口探测换新）。
  * 本进程由 wrapper 经 node spawn(detached:true) 拉起——自成进程组，逃逸 shell 工具的整组 SIGKILL。
  */
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRecorder } from './browser-live-recorder.mjs';
 import { encodeBrowserFrameBinary } from './browser-frame-binary.mjs';
@@ -51,9 +53,23 @@ const HOST_PID = path.join(LIVE_DIR, 'host.pid');
 const HOST_READY = path.join(LIVE_DIR, 'host.ready');
 const LIVE_JSON = path.join(LIVE_DIR, 'live.json');
 
-const MAX_LIFETIME_MS = 2 * 60 * 60 * 1000;   // 硬上限：2h 自杀
+const IDLE_LEASE_MS = 30 * 60 * 1000;         // 租约空闲上限（方案 2026-12-14 §3.1/D2）：无命令且无协作输入 30 分钟 → doStop
+const IDLE_LEASE_TICK_MS = 30 * 1000;         // 租约巡检周期：mtime 读取便宜，30s 粒度足够
 const CONNECT_WAIT_MS = 10 * 60 * 1000;       // 从未连上任何 CDP 端口的最长等待
 const DEAD_PROBES = 3;                        // CDP 连续判死探测次数（1s 间隔）
+const RUNNER_TOKEN_FILE = 'runner.token';     // wrapper 每条命令落盘的现签 shell JWT（§3.6/D11）
+const RUNNER_RETRY_BASE_MS = 2000;            // runner 断线重试：指数退避 2s→5min 封顶，无限次直到空闲到期或收到停止
+const RUNNER_RETRY_CAP_MS = 5 * 60 * 1000;
+
+// ---------- 租约纯函数（host.mjs 闭包不可直载，抽出来 node --test 可测） ----------
+/** 空闲租约到期判定：lastActivity 距 now 超过阈值。文件被清（mtime 缺失）时调用方按当前时间兜底，这里只算数。 */
+function leaseExpired(lastActivityMs, nowMs, thresholdMs) {
+  return Number.isFinite(lastActivityMs) && nowMs - lastActivityMs >= thresholdMs;
+}
+/** runner 断线重试的指数退避（attempts 从 0 计）：2s 翻倍至 5min 封顶。 */
+function runnerRetryDelayMs(attempts, baseMs = RUNNER_RETRY_BASE_MS, capMs = RUNNER_RETRY_CAP_MS) {
+  return Math.min(baseMs * 2 ** Math.max(0, attempts), capMs);
+}
 
 for (const d of [LIVE_DIR, CDP_DIR, path.join(LIVE_DIR, 'logs')]) mkdirSync(d, { recursive: true });
 
@@ -98,20 +114,46 @@ function cleanupFiles() {
   // wrapper 下一条命令探测端口成功即可复用同一端口重启 sidecar 无缝续播（崩溃恢复路径）
   for (const f of [HOST_PID, HOST_READY, LIVE_JSON]) { try { rmSync(f, { force: true }); } catch { /* ignore */ } }
 }
-const exitNow = (reason) => { emitStopped(reason); exitSoon(300, reason); };
+const exitNow = (reason) => { doStop(reason); };
 
 process.on('SIGTERM', () => { log('SIGTERM'); exitNow('session_end'); });
 process.on('SIGINT', () => { log('SIGINT'); exitNow('session_end'); });
 // 进程级崩溃护栏（审计 2026-11-28 问题 16）：长命进程缺最后一道兜底时，任何回调内的
-// 意外抛错都是静默消失（host.log 只有启动行，无死因）。落日志后走优雅退出，死因可查。
+// 意外抛错都是静默消失（host.log 只有启动行，无死因）。租约方案 §3.1：出口统一 doStop——
+// 崩溃路径也先尽力关浏览器（closeBrowserAndStop 内部全吞异常），不留 --idle-timeout=0 的
+// 无人管 Chrome；doStop 的 1.8s 延迟退出窗足够让 close 与广播落盘。
 process.on('uncaughtException', (e) => {
   try { log('uncaught:', e?.stack ?? String(e)); } catch { /* 日志失败不影响退出 */ }
-  exitSoon(300, 'uncaught');
+  doStop('uncaught');
 });
 process.on('unhandledRejection', (e) => {
   try { log('unhandled:', e?.stack ?? String(e)); } catch { /* ignore */ }
-  exitSoon(300, 'unhandled');
+  doStop('unhandled');
 });
+
+// ---------- 浏览器租约时钟（方案 2026-12-14 §3.1/D2） ----------
+// 只认两类活动刷新「最后活动时间」：wrapper 执行 CLI（activity mtime）与协作输入。
+// 不认画面帧——动画页、视频、转圈会一直出帧，拿来续租约会永远关不掉。
+// 粒度是 Mao 会话级（liveDir 级）：一份 activity、一个 sidecar，到期关掉本会话全部 CLI 浏览器。
+const ACTIVITY_FILE = path.join(LIVE_DIR, 'activity');
+function touchActivity() {
+  try { utimesSync(ACTIVITY_FILE, new Date(), new Date()); } catch {
+    try { writeFileSync(ACTIVITY_FILE, ''); } catch { /* 续租失败下次再试 */ }
+  }
+}
+touchActivity(); // 启动即续租：sidecar 刚起，浏览器刚被命令打开
+let leaseTimer = setInterval(() => {
+  let lastMs = Date.now();
+  try { lastMs = statSync(ACTIVITY_FILE).mtimeMs; } catch { /* 文件被清：按当前时间，等下一轮 wrapper 续租 */ }
+  // 协作输入已实时 touchActivity；这里兜底 wrapper 路径（mtime）与跨进程时钟。
+  if (leaseExpired(lastMs, Date.now(), IDLE_LEASE_MS)) {
+    log(`lease expired idle=${Math.round((Date.now() - lastMs) / 1000)}s`);
+    clearInterval(leaseTimer);
+    leaseTimer = null;
+    doStop('idle');
+  }
+}, IDLE_LEASE_TICK_MS);
+leaseTimer.unref?.();
 
 // ---------- 双宿竞争：spawner（wrapper 的 node -e）已写入 host.pid；发现他人存活则退出 ----------
 setTimeout(() => {
@@ -170,6 +212,10 @@ async function probeCdp(port) {
 
 function connectBrowser(cliSession, port) {
   if (browsers.has(cliSession)) return;
+  // 租约方案（评审 P2-3）：doStop 已请求（1.8s 退出窗）时不再收编新浏览器——cancelExit
+  // 会撤销退出定时器 + stopRequested 闩锁吞掉后续 doStop，进程带着新浏览器永生、显式
+  // 停止也杀不掉。拒绝收编；sidecar 退出后下一条命令的 wrapper 会自愈重启。
+  if (stopRequested) return;
   cancelExit(); // 浏览器重新可用（崩溃恢复 / 重开）：撤销挂起的自杀定时器
   const entry = { port, ws: null, alive: false, pages: new Map(), deadTicks: 0, stopping: false, nextId: 1 };
   browsers.set(cliSession, entry);
@@ -388,6 +434,13 @@ function killBrowserEntry(cliSession, reason) {
   for (const targetId of entry.pages.keys()) focus.remove(focusKey(cliSession, targetId));
   browsers.delete(cliSession);
   syncAllScreencasts();
+  // 租约方案 §3.1/评审 P1-2：--idle-timeout=0 之后本进程是浏览器唯一的看管者，任何
+  // 判死/摘除路径都要先尽力补发 Browser.close——典型场景：deleteSession rmSync 掉
+  // .mao-browser → CDP 目录 ENOENT → 全部条目按 browser_exit 摘除，若不补发，
+  // Chrome 永久存活无人管。浏览器已死时 CDP 调用无害失败。
+  if (!stopRequested && entry.alive) {
+    try { entry.ws?.send(JSON.stringify({ id: 999_001, method: 'Browser.close', params: {} })); } catch { /* ignore */ }
+  }
   try { entry.ws?.close(); } catch { /* ignore */ }
   removePortFileIfOwns(cliSession, entry);
   if (reason) emitStopped(reason, cliSession);
@@ -659,6 +712,8 @@ function startLocalServer() {
       // 契约上限 32 事件 × 1000 字符（JSON 转义后可超 64K 字符），256K 上限覆盖矩阵
       // 不产生 LOCAL/CLOUD 分支（评审 P2-5）；非法批静默丢弃（返回 200 与 CLOUD 口径
       // 一致——洪泛防护优先于可观测性）。旧 sidecar 无此路由 → 404，客户端按 unsupported 降级。
+      // 用户在页面上操作 = 续租（租约方案 §3.1）：先 touch 再应用。
+      touchActivity();
       let body = '';
       let oversized = false;
       req.setEncoding('utf8');
@@ -785,21 +840,38 @@ function startLocalServer() {
 // ---------- 出口二：CLOUD WS client（{contextPath}/ws/stream + runner_auth） ----------
 function startCloudClient() {
   const base = (process.env.MAO_BASE_URL ?? '').replace(/\/+$/, '');
-  const token = process.env.MAO_TOKEN ?? '';
-  if (!base || !token || !MAO_SESSION_ID) {
-    log('cloud mode missing MAO_BASE_URL/MAO_TOKEN/session -> exit');
+  if (!base || !MAO_SESSION_ID) {
+    log('cloud mode missing MAO_BASE_URL/session -> exit');
     exitSoon(100, 'config_missing');
     return;
   }
   // MAO_BASE_URL 可能已是站点根、.../api 或 .../api/v1：统一归一再拼 WS 路径，
   // 避免新部署（site.baseUrl 留空回落带 /api 的 upload.baseUrl）拼出 /api/api/ws/stream。
   const wsUrl = buildRunnerWsUrl(base);
+  // runner token（§3.6/D11）：wrapper 每条命令现签落盘 runner.token（shell JWT 2h TTL）。
+  // 租约模式下 sidecar 寿命超过单条 token，必须每次建连前重读最新值——否则 token 过期后
+  // 任意一次断线重连都会被后端拒（Invalid runner token → runner_exit → 浏览器被关），
+  // 30 分钟租约承诺不成立。文件缺失回落进程 env（兼容旧 wrapper）。
+  const readRunnerToken = () => {
+    try {
+      const raw = readFileSync(path.join(LIVE_DIR, RUNNER_TOKEN_FILE), 'utf8').trim();
+      if (raw) return raw;
+    } catch { /* 文件不存在 / 读取失败：回落 env */ }
+    return process.env.MAO_TOKEN ?? '';
+  };
   let attempts = 0;
   const connect = () => {
+    const token = readRunnerToken();
+    if (!token) {
+      log('cloud mode missing MAO_TOKEN -> exit');
+      exitSoon(300, 'config_missing');
+      return;
+    }
     let ws;
     try { ws = new WebSocket(wsUrl); } catch (e) {
+      // 构造失败（URL 畸形等）不可重试恢复：留 doStop 收口浏览器后退出
       log('ws create failed', e?.message);
-      exitSoon(300, 'runner_exit');
+      doStop('runner_exit');
       return;
     }
     ws.onopen = () => {
@@ -844,14 +916,17 @@ function startCloudClient() {
         doStop(String(msg.data?.reason ?? 'user_stop'));
       } else if (msg.type === 'browser_live_input') {
         // 协作输入（技术方案 2026-11-27 §5.1）：后端已做属主校验与限速，
-        // sidecar 再校验/限速/路由后注入 CDP
+        // sidecar 再校验/限速/路由后注入 CDP。用户在页面上操作 = 续租（§3.1）
+        touchActivity();
         applyInput(msg.data);
       } else if (msg.type === 'browser_live_quality') {
         // 协作画质反馈（§16.1）：后端已做属主校验与限速，sidecar 校验档位后切采集参数
         applyQuality(msg.data);
       } else if (msg.type === 'error') {
+        // 后端拒绝（含 runner token 过期）：不再直接自杀（§3.6/D11）——关连接走 onclose
+        // 的指数退避重读 runner.token，下一条命令落盘的新 token 会把重连带回来
         log('backend error frame', JSON.stringify(msg.data ?? {}));
-        exitSoon(300, 'runner_exit');
+        try { ws.close(); } catch { /* onclose 会跟进 */ }
       }
     };
     ws.onclose = () => {
@@ -859,20 +934,24 @@ function startCloudClient() {
       // 观看槽随连接断开一并释放：重连后由后端 connected 对齐帧按当前观看态重建（R2）。
       // 瞬断窗口内停止采集——帧本来也无法送达（sink 已清），省的是采集编码 CPU
       watchSlot.release('runner_close');
+      // 租约模式（§3.6/D11）：无限指数退避（2s 翻倍至 5min 封顶）直到空闲到期或收到停止
+      // ——后端滚动发布几分钟的窗口不应再等效「全量浏览器被关」。租约时钟仍在走：
+      // 重连失败拖满 30 分钟空闲由 doStop 收口，不产生新的永生路径。
+      const delay = runnerRetryDelayMs(attempts);
       attempts += 1;
-      if (attempts <= 3) {
-        log(`runner ws closed, retry ${attempts}/3`);
-        setTimeout(connect, 2000).unref?.();
-      } else {
-        exitSoon(300, 'runner_exit');
-      }
+      log(`runner ws closed, retry ${attempts} in ${Math.round(delay / 1000)}s`);
+      setTimeout(connect, delay).unref?.();
     };
   };
   connect();
 }
 
 // ---------- 停止：Browser.close 杀掉 CLI 拉起的浏览器 ----------
+let stopRequested = false;
 function doStop(reason) {
+  if (stopRequested) return; // 幂等：崩溃护栏与租约/停止同时触发时只关一次
+  stopRequested = true;
+  if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
   log('stop requested reason=', reason);
   for (const entry of browsers.values()) {
     entry.stopping = true;
@@ -891,6 +970,8 @@ function doStop(reason) {
     if (ownsFiles) {
       // 端口文件归属校验（审计问题 9）：内容已指向别的端口 = 换端口重启的新浏览器所有
       for (const [cliSession, entry] of [...browsers.entries()]) removePortFileIfOwns(cliSession, entry);
+      // 租约时钟随进程终止：activity 文件保留（下一次 open 的 wrapper 会 touch 续租；
+      // runner.token 同理留给新 sidecar 复用，均无陈旧风险——读到的是旧时间戳只会提前续租检查）
     }
     exitSoon(500, `stop_${reason}`);
   }, 1800).unref?.();
@@ -900,9 +981,8 @@ function doStop(reason) {
 if (MODE === 'local') startLocalServer();
 else startCloudClient();
 startPortWatcher();
-// 2h 硬上限先广播 stopped 再退出（审计问题 12）：exitSoon 不发终态事件，LOCAL 客户端
-// isLive 会卡真、画面定格无任何信号（CLOUD 有后端 5s 合成 runner_exit 兜底）
-setTimeout(() => { emitStopped('timeout_2h'); exitSoon(0, 'timeout_2h'); }, MAX_LIFETIME_MS).unref?.();
+// 旧 2h「只广播 stopped、不关浏览器」定时器已删除（租约方案 §3.1）：它与租约冲突，且会把
+// 直播状态打成已结束而 Chrome 还在。进程寿命由空闲租约（30 分钟无活动）与可控出口的 doStop 管理。
 setTimeout(() => {
   if (!connectEver) exitSoon(0, 'no_cdp_ever');
 }, CONNECT_WAIT_MS).unref?.();

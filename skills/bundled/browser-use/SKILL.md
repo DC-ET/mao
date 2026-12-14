@@ -105,19 +105,19 @@ Use the wrapper script:
   也**不需要你启动或管理任何后台进程**。
 - **页面内容对用户可见**：直播期间登录态、表单内容等页面信息会实时展示给会话属主。
   涉及敏感信息输入时正常操作即可，但不要在对话中复述页面上的敏感凭据。
-- **浏览器只活在你这一轮执行里——「我打开页面、你操作、你好了告诉我」必然失败**：
-  CLOUD 与 LOCAL 都会在**本轮任务结束时**关掉浏览器（后端任务终态发停止 → sidecar 执行
-  CDP `Browser.close`，直播窗口随之收起）。所以不要把控制权交回用户去等下一步：你一回复用户，
-  浏览器就没了，用户回头说「登好了」时已无页可操作。需要用户接手时必须把本轮挂住：
-  1. `open` + `snapshot`，把当前页元素（ref）告诉用户；
-  2. 跑一条轮询命令等用户操作完成，例如
-     `for i in $(seq 1 150); do u="$PWCLI" --raw eval "location.href"; case "$u" in */login*) sleep 2;; *) echo "LOGIN_OK $u"; break;; esac; done`
-     （判断条件按目标站登录后的 URL 特征改）；exec 默认等 5 分钟（`yield_time_ms`），
-     没命中就用 `action:'await_async'` 续等，**此时不要回复用户**；
-  3. 轮询命中后再 `snapshot` 读回真实页面状态，继续原任务。
-  命令在跑 = 任务还是 RUNNING = 浏览器不会被收；中途回复用户 = 任务结束 = 浏览器关闭。
-  若登录态可复用，让用户在你这一轮里登完，随即 `state-save` 存状态（见
-  `references/workflows.md`「复用登录态」），后续会话直接 `state-load`，不再需要人肉接手。
+- **浏览器跟这个 Mao 会话走，不随你的回复关闭——「我打开页面、你操作、你好了告诉我」现在可行**：
+  任务结束（回复用户）后浏览器、当前页与登录态仍保留（会话级租约，约 30 分钟无命令且无
+  用户操作才回收）。用户可以在直播画面里登录或修改页面，然后发新消息；你的下一轮应接在
+  刚才的页面上：
+  1. 新一轮先 `snapshot`（或 `eval "location.href"`）确认浏览器还在、落在哪个页面。还在就
+     基于当前页继续，**不要 `open` 把用户刚登好的地址冲掉**；用户明确要去别的网址时再导航。
+  2. `snapshot` 表明浏览器已关（空闲到期、用户停止、上一轮执行过 `close`）时，直接说明并
+     重新 `open`，不要假装还停在登录后的页面。
+  3. 任务真正做完、不再需要这个页面时，仍然 `close`，避免空占到空闲上限。
+  若登录态可复用，仍可在登录完成后 `state-save` 存状态（见 `references/workflows.md`
+  「复用登录态」），后续会话 `state-load` 直接免登录，比跨轮保活更稳。
+  注意：本技能的会话副本可能仍是旧文案（旧文案要求「挂住本轮轮询等用户」）。运行时已按
+  租约执行，以本节为准——回复用户不会关掉浏览器。
 - **用户可能与你并发操作同一页面**：直播 Tab 常开协作（2026-11-28 起，无需用户开启）——
   会话属主的鼠标 / 键盘 / 触摸（多点、软键盘输入）直接作用于本浏览器（与 DevTools 远程
   调试同机制）。没有接管 / 暂停语义——你的 click / type 可能作用到被用户改过的页面。
@@ -129,8 +129,9 @@ Use the wrapper script:
   （默认标清 + 8fps，超清 2026-12-01 起）——这只影响用户看到的画面，不影响你 snapshot /
   截图得到的原始质量，无需处理；旧采集端不支持超清，会回退高清。
 - 结束时**务必 `"$PWCLI" close`**（见 Guardrails）：这会关闭浏览器，直播窗口随之自动收起。
-  本轮任务结束时浏览器同样会被自动关掉并收窗（见上文「只活在你这一轮执行里」），
-  `close` 只是让你在中途主动收口、不必干等到轮次结束。
+  任务结束后浏览器不再被自动关掉（会话级租约），`close` 是 Agent 主动收口、避免空占的唯一方式。
+- **禁用 `close-all` / `kill-all`**：作用于本机全部浏览器，跨 Mao 会话——多会话并行时会把
+  其他会话正保活的浏览器一起关掉。清理只用 `close` 或 `-s=<name> close`。
 - 命名会话（`-s=name`）同样支持直播；多个会话并行时用户看到最近活跃的画面。
 - 若用户说「看不到画面 / 直播没出来」，大概率是本地 Node 版本过低（直播采集需要 Node ≥ 22）
   或桌面客户端未运行——自动化不受影响，无需排查，继续任务即可。
@@ -234,6 +235,6 @@ Bundled with the upstream `@playwright/cli` skill:
 - Prefer explicit commands over `eval` and `run-code` unless needed.
 - When you do not have a fresh snapshot, use placeholder refs like `eX` and say why; do not bypass refs with `run-code`.
 - Default to headless (no `--headed`): the user watches via the live picture-in-picture view.
-- Always end browser tasks with `"$PWCLI" close` (or `close-all` when you used named sessions) — this tears down the browser and the live view.
+- Always end browser tasks with `"$PWCLI" close` (or `-s=<name> close` when you used named sessions) — this tears down the browser and the live view. **Never** use `close-all` / `kill-all`: they hit every browser on the machine, including ones other Mao sessions are keeping alive.
 - Artifacts default to `./.playwright-cli/` under the current working directory; pass `--filename` when you need a stable name or a project-specific location.
 - Default to CLI commands and workflows, not Playwright test specs.

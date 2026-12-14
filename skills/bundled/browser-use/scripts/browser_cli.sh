@@ -78,6 +78,57 @@ if [ "$live_ready" -eq 1 ]; then
   HOST_PID_FILE="$LIVE_DIR/host.pid"
   HOST_READY_FILE="$LIVE_DIR/host.ready"
 
+  # ---- 浏览器租约（方案 2026-12-14 §3.1/§3.3/§3.6，尽力而为）：每条命令续租 + token 落盘 ----
+  touch "$LIVE_DIR/activity" 2>/dev/null || true
+  if [ -n "${MAO_TOKEN:-}" ]; then
+    printf '%s' "$MAO_TOKEN" > "$LIVE_DIR/runner.token.tmp" 2>/dev/null \
+      && chmod 600 "$LIVE_DIR/runner.token.tmp" 2>/dev/null \
+      && mv -f "$LIVE_DIR/runner.token.tmp" "$LIVE_DIR/runner.token" 2>/dev/null || true
+  fi
+  # 会话名按 Mao 会话隔开（§3.3/D5）：改写 env 与 argv 里的 -s，Agent 无感。
+  LEASE_SID="$(basename "$RUNTIME_DIR" 2>/dev/null || true)"
+  if [ -n "$LEASE_SID" ]; then
+    case "$cli_session" in
+      "" | "default") LEASED_SESSION="mao$LEASE_SID" ;;
+      *) LEASED_SESSION="mao$LEASE_SID--$cli_session" ;;
+    esac
+    export PLAYWRIGHT_CLI_SESSION="$LEASED_SESSION"
+    ARGS=()
+    prev_s=0
+    for arg in "$@"; do
+      if [ "$prev_s" -eq 1 ]; then
+        # -s 后跟位置参数 = 会话名：换改写后的名字（`-` 开头说明 -s 是无值开关，保持）
+        case "$arg" in
+          -*) ARGS+=("-s") && ARGS+=("$arg") && prev_s=0 ;;
+          *) ARGS+=("$LEASED_SESSION") && prev_s=0 ;;
+        esac
+        continue
+      fi
+      case "$arg" in
+        -s) prev_s=1 && ARGS+=("-s") ;;
+        -s=*) ARGS+=("-s=$LEASED_SESSION") ;;
+        *) ARGS+=("$arg") ;;
+      esac
+    done
+    # -s 收尾无值：会话名回落 env，上面已 export 改写后的名字，无需补参
+    set -- "${ARGS[@]}"
+    if [ "$subcommand" = "open" ]; then
+      # §3.1/D3：playwright 空闲钟关掉，租约只有 sidecar 一只。两种形态都压 0。
+      ARGS=()
+      skip_next=0
+      for arg in "$@"; do
+        if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+        case "$arg" in
+          --idle-timeout=*) ARGS+=("--idle-timeout=0") ;;
+          --idle-timeout) ARGS+=("--idle-timeout=0"); skip_next=1 ;;
+          *) ARGS+=("$arg") ;;
+        esac
+      done
+      set -- "${ARGS[@]}"
+    fi
+  fi
+  cli_session="${PLAYWRIGHT_CLI_SESSION:-default}"
+
   host_alive() {
     [ -f "$HOST_PID_FILE" ] && [ -f "$HOST_READY_FILE" ] \
       && kill -0 "$(cat "$HOST_PID_FILE" 2>/dev/null)" 2>/dev/null

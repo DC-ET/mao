@@ -369,7 +369,9 @@ function onReload() {
 const STOP_REASON_TEXT: Record<string, string> = {
   browser_exit: '浏览器已关闭',
   session_end: '任务已结束',
+  session_deleted: '会话已删除，浏览器已关闭',
   user_stop: '已手动停止浏览器',
+  idle: '浏览器空闲超时已关闭',
   timeout: '直播超时',
   runner_exit: '直播进程退出',
   live_sync: '直播已结束',

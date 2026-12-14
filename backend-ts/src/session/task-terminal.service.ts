@@ -105,12 +105,11 @@ export class TaskTerminalService {
   }
 
   /**
-   * 会话终态 → 停止该会话的浏览器直播（CLOUD runner 发 browser_live_stop → Browser.close）。
-   * setter 晚绑定（StreamingWsHandler 构造晚于本服务）。挂在 finishExecution 上覆盖所有
-   * 走该收尾路径的执行通道（WS / 飞书 / 钉钉 / 开放 API / 定时任务 / 信号哨兵）——此前
-   * 只有 WS 执行路径收尾会停浏览器，飞书会话任务完成后直播与浏览器一直挂着，客户端
-   * 绿点永不灰。注意：子代理 recovery 直接 updatePhase 的补救路径不经过本钩子（与改动
-   * 前一致，未覆盖）。
+   * 会话需主动关闭浏览器时的出口（会话删除）。终态不再停浏览器——浏览器租约挂在 Mao
+   * 会话上，任务 COMPLETED/FAILED/CANCELLED 后浏览器与登录态留给下一轮
+   * （docs/plan/2026-12/2026-12-14-browser-session-lease-technical-design.md §3.2）。
+   * setter 晚绑定（StreamingWsHandler 构造晚于本服务）。钩子保留在终态服务上，供
+   * deleteSession 清理链（先停浏览器、再删运行时目录）复用。
    */
   private browserLiveStopHandler: ((sessionId: number) => void) | null = null;
 
@@ -143,10 +142,8 @@ export class TaskTerminalService {
       await this.sessionService.updateRuntimeStatus(sessionId, null);
     }
     await this.sessionService.updatePhase(sessionId, phase);
-    // 终态即停浏览器直播（所有通道收敛点）：不依赖执行来源，飞书/钉钉/开放 API 触发的
-    // 任务完成时也要向 CLOUD runner 发 browser_live_stop，否则浏览器与「直播中」状态
-    // 会一直挂到 sidecar 2h 上限，客户端 chip 绿点永不置灰。
-    this.stopBrowserLive(sessionId);
+    // 终态不再停浏览器（租约方案 §3.2）：浏览器跟 Mao 会话走，任务结束留给下一轮；
+    // 绿点跟着真实直播，browser_live_stopped（用户停止 / 空闲到期）才灭。
     // 在途执行登记随终态清除，避免订阅快照回放已结束执行的 executionId。
     this.registry.clearSessionExecution?.(sessionId);
     await this.sessionService.markLastMessageFinished(sessionId);
@@ -214,16 +211,16 @@ export class TaskTerminalService {
   }
 
   /**
-   * 终态停浏览器直播（所有执行通道共用，见 setBrowserLiveStopHandler）：异常全吞——
-   * 停直播失败只影响画面收尾，绝不能穿出 finishExecution 影响任务完成事件链。
+   * 主动停止该会话的浏览器直播（会话删除路径；终态不走这里，见 §3.2）。异常全吞——
+   * 停直播失败只影响画面收尾，绝不能阻断删除清理链。
    */
-  private stopBrowserLive(sessionId: number): void {
+  stopBrowserLive(sessionId: number): void {
     const handler = this.browserLiveStopHandler;
     if (handler == null) return;
     try {
       handler(sessionId);
     } catch (e) {
-      console.warn(`[browser-live] stop on terminal failed: sessionId=${sessionId}, error=${(e as Error).message}`);
+      console.warn(`[browser-live] stop on session delete failed: sessionId=${sessionId}, error=${(e as Error).message}`);
     }
   }
 

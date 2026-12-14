@@ -550,33 +550,34 @@ describe('TaskTerminalService SIGNAL 通道回流', () => {
   });
 });
 
-describe('TaskTerminalService 终态停浏览器直播（所有执行通道收敛）', () => {
-  it('COMPLETED / FAILED / CANCELLED 终态各触发一次停直播（含飞书等非 WS 通道的收尾路径）', async () => {
+describe('TaskTerminalService 浏览器租约（终态不再停浏览器）', () => {
+  it('COMPLETED / FAILED / CANCELLED 终态都不触发停直播：浏览器跟 Mao 会话走，留给下一轮', async () => {
     for (const phase of ['COMPLETED', 'FAILED', 'CANCELLED'] as const) {
       const h = build();
       await h.terminal.finishExecution(11, 7, phase, 'exec-1');
-      expect(h.browserLiveStop).toHaveBeenCalledTimes(1);
-      expect(h.browserLiveStop).toHaveBeenCalledWith(11);
+      expect(h.browserLiveStop).not.toHaveBeenCalled();
     }
   });
 
-  it('已是终态会话早退：不重复触发停直播', async () => {
+  it('已是终态会话早退：同样不触发停直播', async () => {
     const h = build({ phase: 'COMPLETED' });
     await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
     expect(h.browserLiveStop).not.toHaveBeenCalled();
   });
 
-  it('停直播抛错被吞：不影响任务终态事件链（updatePhase 照常）', async () => {
-    const h = build();
-    h.browserLiveStop.mockImplementation(() => { throw new Error('runner gone'); });
-    await expect(h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
-    expect(h.sessionService.updatePhase).toHaveBeenCalledWith(11, 'COMPLETED');
-  });
-
-  it('未注入停直播钩子（旧装配顺序）时零影响', async () => {
+  it('未注入停直播钩子（旧装配顺序）时终态零影响', async () => {
     const h = build();
     h.terminal.setBrowserLiveStopHandler(null);
     await expect(h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
-    expect(h.browserLiveStop).not.toHaveBeenCalled();
+  });
+
+  it('stopBrowserLive（会话删除出口）仍透传钩子；抛错被吞不外泄', async () => {
+    const h = build();
+    h.terminal.stopBrowserLive(11);
+    expect(h.browserLiveStop).toHaveBeenCalledTimes(1);
+    expect(h.browserLiveStop).toHaveBeenCalledWith(11);
+
+    h.browserLiveStop.mockImplementation(() => { throw new Error('runner gone'); });
+    expect(() => h.terminal.stopBrowserLive(11)).not.toThrow();
   });
 });

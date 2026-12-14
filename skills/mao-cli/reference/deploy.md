@@ -118,7 +118,7 @@ git --version
 - **降级**：旧 sidecar 无 `/input` 路由时，直播 Tab 画面角落提示「采集端版本过旧，暂不支持操作」；旧 sidecar 无双旋钮能力时画质档按兼容档位生效、帧率旋钮禁用；旧客户端对新增字段（帧 `meta`、started `control` / `manualQuality`）自然忽略，互不干扰。
 - **居中地址栏与页面刷新（2026-12-11 起）**：直播 Tab 头部左上角的纯文本地址改为类似真实浏览器的居中地址栏——简化 URL（去协议、超长省略、悬停看全址）+ 一键复制 + 刷新页面；PiP 小窗与回放仍用原标题。复制是纯 renderer 能力（`navigator.clipboard` + `execCommand` 兜底）。刷新复用既有 `browser_live_input` 通道新增的无参数 `{type:'reload'}` 事件：后端在事件校验白名单显式放行，属主 / 按会话限速 / targetId 路由 / runner 转发全部复用输入链路，无新增注入面与端口；采集端 sidecar 路由到目标页翻译为 CDP `Page.reload`（普通刷新；合成 F5/Ctrl+R 经 `Input.dispatchKeyEvent` 只进页面渲染器，到不了浏览器进程的刷新命令）。**本次 Electron 主进程 / preload 零改动**（input events 整体透传、不解析事件类型），桌面端随 renderer（`desktop/dist` / OTA）更新即可、无需重打安装包；LOCAL 刷新需 browser-use 技能脚本随 skills 同步到新会话，旧 sidecar（校验拒绝未知事件）/ 旧后端（default 整批丢弃）下刷新静默无效，不影响观看与鼠标键盘协作。
 - **边界**：原生弹窗（文件选择框、HTTP Basic 认证、原生右键菜单）无法远程操作——这类交互留给 Agent 处理。
-- **协作窗口只覆盖 Agent 本轮执行期间（2026-11-29 起）**：浏览器与直播都随**本轮任务结束**收口（CLOUD：后端任务终态 → sidecar `Browser.close`；LOCAL：桌面端同构发停止）——「Agent 打开页面 → 用户登录 → 告诉 Agent 登好了 → Agent 继续」这种跨轮交接拿不到页面，Agent 一回复用户浏览器就关了。需要用户接手时，Agent 会在自己这一轮里挂住等待（轮询命令 + `await_async` 续等），用户在此期间经直播画面协作操作；登录态可复用时应让 Agent `state-save` 存一次、后续 `state-load`，不必每次人肉接手。
+- **协作窗口改为会话级租约（2026-12-14 起；原「只覆盖本轮执行期间」作废）**：任务终态不再关闭浏览器——浏览器、当前页与登录态挂在 Mao 会话上留给下一轮，「Agent 打开页面 → 用户登录 → 告诉 Agent 登好了 → 用户发『继续』」可以接回同一页面，直播 Tab 在终态后仍可看可操作。收口时机：30 分钟无命令且无协作输入由 sidecar 空闲关闭（reason `idle`，文案「浏览器空闲超时已关闭」）、用户点停止、删除会话（reason `session_deleted`）、Agent 执行 `close`、桌面应用退出。纯观看不算活动（动画 / 视频页出帧不续租）；CLI 会话名由 wrapper 强制加 `mao<sid>` 前缀，同机并发会话各自独立浏览器。旧会话技能副本（skills 未同步）仍按「挂住本轮」行事，等技能同步后以新文案为准；旧 sidecar 无 30 分钟租约，回落 CLI 约 1 小时空闲。
 
 ### 浏览器直播按需推流
 

@@ -23,6 +23,7 @@ function message(id: number, sessionId: number, content: string | null): Message
 
 function makeService(options: {
   cleanupRuntimeDir?: (userId: number, sessionId: number) => void;
+  stopSessionBrowserLive?: (sessionId: number) => void;
   onSessionDeleted?: (sessionId: number) => Promise<void> | void;
   searchLimiter?: SearchConcurrencyLimiter;
   workspaceRoot?: string;
@@ -132,6 +133,7 @@ function makeService(options: {
     sessionCompactionEventService,
     undefined,
     options.cleanupRuntimeDir,
+    options.stopSessionBrowserLive,
     undefined,
     options.onSessionDeleted,
     undefined,
@@ -495,6 +497,33 @@ describe('SessionService archive', () => {
     expect(messageRepo.logicalDeleteBySession).toHaveBeenCalledWith(11);
     expect(onSessionDeleted).toHaveBeenCalledWith(11);
     expect(cleanupRuntimeDir).toHaveBeenCalledWith(7, 11);
+  });
+
+  it('deleteSession 先停浏览器、再清运行时目录（租约 §3.2：目录先删会让 sidecar 判死退出、Chrome 无人管）', async () => {
+    const order: string[] = [];
+    const cleanupRuntimeDir = vi.fn(() => { order.push('runtime'); });
+    const stopSessionBrowserLive = vi.fn(() => { order.push('browser'); });
+    const { service, sessionRepo, txDb } = makeService({ cleanupRuntimeDir, stopSessionBrowserLive });
+    vi.mocked(sessionRepo.findById).mockResolvedValue({ id: 11, userId: 7, phase: 'IDLE' });
+    txDb.queryOne.mockImplementation(async (sql: string) => (
+      sql.includes('FROM `session`') ? { id: 11, userId: 7, phase: 'IDLE' } : null
+    ));
+    await service.deleteSession(11);
+    expect(stopSessionBrowserLive).toHaveBeenCalledWith(11);
+    expect(order).toEqual(['browser', 'runtime']);
+  });
+
+  it('deleteSession 停浏览器抛错被吞：清理链照常走完', async () => {
+    const cleanupRuntimeDir = vi.fn();
+    const stopSessionBrowserLive = vi.fn(() => { throw new Error('runner gone'); });
+    const { service, sessionRepo, txDb, messageRepo } = makeService({ cleanupRuntimeDir, stopSessionBrowserLive });
+    vi.mocked(sessionRepo.findById).mockResolvedValue({ id: 11, userId: 7, phase: 'IDLE' });
+    txDb.queryOne.mockImplementation(async (sql: string) => (
+      sql.includes('FROM `session`') ? { id: 11, userId: 7, phase: 'IDLE' } : null
+    ));
+    await service.deleteSession(11);
+    expect(cleanupRuntimeDir).toHaveBeenCalledWith(7, 11);
+    expect(messageRepo.logicalDeleteBySession).toHaveBeenCalledWith(11);
   });
 
   it('rejectsEditMessageFromOtherSession', async () => {

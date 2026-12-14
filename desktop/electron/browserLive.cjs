@@ -10,8 +10,9 @@
  * - CLOUD：帧经后端 /api/ws/stream 送达主窗 renderer（useStreamWS），再经 IPC 回灌本枢纽。
  *
  * 停止路径统一走这里：LOCAL 直接 POST sidecar /stop；CLOUD 请主窗 renderer 发
- * browser_live_stop WS 帧（WS 连接在 renderer 侧）。会话终态（LOCAL）由 renderer
- * 通知 sessionEnded，向 sidecar 发停止——任务结束自动收窗并清理浏览器。
+ * browser_live_stop WS 帧（WS 连接在 renderer 侧）。浏览器租约（方案 2026-12-14 §3.2）：
+ * 任务终态不再关浏览器——LOCAL 任务的浏览器由 sidecar 空闲到期（30 分钟）或用户停止
+ * 收口，直播 Tab 在终态后仍可看可操作。sessionEnded 只承载「会话已删除」的显式停止。
  *
  * 按需推流（方案 2026-11-28 §3/§4.4）：hub 是观看聚合的权威——观看源 = 主窗直播 Tab
  * 上报（IPC browser-live-watch-set）OR PiP 显示中（isShowing 边沿，观看会话 =
@@ -38,7 +39,6 @@ const SESSION_STATE_TTL_MS = 5 * 60_000
 const REPLAY_LIST_ALL_CAP = 2000
 /** 单次扫描枚举的会话目录上限：主进程同步 IO 不随会话总数无界增长（超限报 truncated） */
 const REPLAY_SCAN_SESSION_CAP = 2000
-const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED'])
 
 function createBrowserLiveRuntime({
   resolveSessionRuntimeDir,
@@ -818,11 +818,15 @@ function createBrowserLiveRuntime({
     try { main?.webContents?.setIgnoreMenuShortcuts?.(Boolean(active)) } catch { /* 旧版本无此 API */ }
   }
 
-  /** 会话终态（renderer 侧 session_status 透传）：LOCAL 停 sidecar（杀浏览器、收窗）。 */
+  /**
+   * 会话已删除（renderer 侧删除成功后透传）：LOCAL 停 sidecar（杀浏览器、收窗）。
+   * 浏览器租约（2026-12-14 §3.2/D7）：任务终态不再走这里；删除是最后的显式收口点——
+   * 运行时目录（含 .mao-browser）将随之清理，必须先停浏览器，否则 sidecar 判死退出
+   * 后 `--idle-timeout=0` 的 Chrome 无人管。phase 参数保留兼容旧 renderer 调用形态。
+   */
   function sessionEnded(sessionId, phase) {
     const state = sessions.get(Number(sessionId))
     if (!state) return
-    if (phase && !TERMINAL_PHASES.has(phase)) return
     if (state.source === 'local' && state.live) {
       postStop(state, sessionId)
     }

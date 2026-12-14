@@ -24,6 +24,34 @@ export function parseArgs(argv, envSession = '') {
   return { subcommand, cliSession, userConfig };
 }
 
+/**
+ * CLI 会话名按 Mao 会话隔开（租约方案 2026-12-14 §3.3/D5）：wrapper 对每条命令改写会话名，
+ * Agent 无感。`default` → `mao<sid>`；`-s=auth` → `mao<sid>--auth`。保活把同名重叠从
+ * 「一轮的几分钟」拉长到 30 分钟空闲，CLOUD 共享 OS 用户下 `default` 重名会变成两个
+ * 聊天抢同一个 Chrome。sid 缺失（运行时目录探测失败）时不改写，维持旧行为。
+ */
+export function leaseSessionName(cliSession, sid) {
+  if (!sid) return cliSession || 'default';
+  const base = cliSession && cliSession !== 'default' ? cliSession : '';
+  return base ? `mao${sid}--${base}` : `mao${sid}`;
+}
+
+/**
+ * open 的参数改写：强制 `--idle-timeout=0`（租约方案 §3.1/D3）。playwright 的空闲钟只认
+ * CLI 命令，用户登录 / 点验证码期间没有新命令，一小时后浏览器先死、sidecar 还以为租约
+ * 有效。两种形态都压 0：`--idle-timeout=N` 与 `--idle-timeout N`。返回新 argv（原数组不动）。
+ */
+export function forceIdleTimeoutZero(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--idle-timeout=')) { out.push('--idle-timeout=0'); continue; }
+    if (a === '--idle-timeout') { out.push('--idle-timeout=0'); i += 1; continue; }
+    out.push(a);
+  }
+  return out;
+}
+
 /** CLI 会话名 → 端口/配置文件名。bash 版为 `tr -c 'A-Za-z0-9._-' '_'`（按字节，中文会多替换几个 _），
  * node 版按字符替换——同一会话名在两端产物文件名不同但各自内部确定，不跨端共享。 */
 export function safeSessionName(name) {

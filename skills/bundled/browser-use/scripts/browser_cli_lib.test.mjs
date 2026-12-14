@@ -9,6 +9,8 @@ import {
   chromiumBinRelPath,
   chromiumCacheRoot,
   cliBinFromPackageJson,
+  forceIdleTimeoutZero,
+  leaseSessionName,
   parseArgs,
   safeSessionName,
   systemChromeCandidates,
@@ -164,5 +166,61 @@ describe('buildOpenConfigJson', () => {
 
   it('模板非法 JSON 抛错（入口按 config 写失败处理）', () => {
     assert.throws(() => buildOpenConfigJson('not-json', 9222, '', true, false));
+  });
+});
+
+describe('leaseSessionName（租约方案 2026-12-14 §3.3/D5：CLI 会话名按 Mao 会话隔开）', () => {
+  it('默认会话映射为 mao<sid>', () => {
+    assert.equal(leaseSessionName('default', '1351'), 'mao1351');
+    assert.equal(leaseSessionName('', '1351'), 'mao1351');
+  });
+
+  it('命名会话映射为 mao<sid>--<name>，同一会话名每次映射稳定', () => {
+    assert.equal(leaseSessionName('auth', '1351'), 'mao1351--auth');
+    assert.equal(leaseSessionName('auth', '1351'), leaseSessionName('auth', '1351'));
+    assert.equal(leaseSessionName('public', '1351'), 'mao1351--public');
+  });
+
+  it('sid 缺失（运行时目录探测失败）不改写，维持旧行为', () => {
+    assert.equal(leaseSessionName('default', ''), 'default');
+    assert.equal(leaseSessionName('auth', ''), 'auth');
+  });
+
+  it('不同 Mao 会话的同一命名会话互不冲突', () => {
+    assert.notEqual(leaseSessionName('auth', '1351'), leaseSessionName('auth', '2001'));
+  });
+});
+
+describe('forceIdleTimeoutZero（租约方案 §3.1/D3：open 强制关掉 playwright 空闲钟）', () => {
+  it('两种形态都压 0：--idle-timeout=N 与 --idle-timeout N', () => {
+    assert.deepEqual(
+      forceIdleTimeoutZero(['open', 'https://x.com', '--idle-timeout=3600000']),
+      ['open', 'https://x.com', '--idle-timeout=0'],
+    );
+    assert.deepEqual(
+      forceIdleTimeoutZero(['open', '--idle-timeout', '3600000', 'https://x.com']),
+      ['open', '--idle-timeout=0', 'https://x.com'],
+    );
+  });
+
+  it('已是 0 的参数保持不动', () => {
+    assert.deepEqual(
+      forceIdleTimeoutZero(['open', '--idle-timeout=0']),
+      ['open', '--idle-timeout=0'],
+    );
+  });
+
+  it('不含该参数时原样返回', () => {
+    assert.deepEqual(
+      forceIdleTimeoutZero(['open', 'https://x.com', '--headed']),
+      ['open', 'https://x.com', '--headed'],
+    );
+  });
+
+  it('URL 中含 idle-timeout 字样的位置参数不受影响', () => {
+    assert.deepEqual(
+      forceIdleTimeoutZero(['open', 'https://x.com/?--idle-timeout=1']),
+      ['open', 'https://x.com/?--idle-timeout=1'],
+    );
   });
 });

@@ -221,6 +221,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getState: () => ipcRenderer.invoke('browser-live-get-state'),
     relayEvent: (msg) => ipcRenderer.send('browser-live-relay', msg),
     stop: (sessionId) => ipcRenderer.send('browser-live-stop', { sessionId }),
+    // 会话已删除（租约方案 2026-12-14 §3.2）：主进程向 sidecar 发停止。任务终态不再调用
     sessionEnded: (sessionId, phase) => ipcRenderer.send('browser-live-session-ended', { sessionId, phase }),
     expand: () => ipcRenderer.send('browser-live-expand'),
     // 协作输入（技术方案 2026-11-27 §8）：高频小包逐批 invoke；'unsupported' = LOCAL 旧 sidecar

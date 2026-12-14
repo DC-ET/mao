@@ -454,7 +454,7 @@ test('browserLive hub: 画质/帧率 control 通道透传 + started.manualQualit
   }
 })
 
-test('browserLive hub: LOCAL 会话终态 → 停 sidecar', async () => {
+test('browserLive hub: 会话删除（sessionEnded）→ 停 sidecar；终态不再调用（租约方案 §3.2）', async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-bl-end-'))
   const sidecar = await startFakeSidecar()
   try {
@@ -467,14 +467,11 @@ test('browserLive hub: LOCAL 会话终态 → 停 sidecar', async () => {
     runtime.attachLocalSession(33)
     await sleep(300)
 
-    // 非终态相位不触发
+    // sessionEnded 只承载「会话已删除」的显式停止：不论相位都停（终态路径已由
+    // renderer 不再调用收口，见 useStreamWS 租约改造）
     ipc.onHandlers['browser-live-session-ended'](null, { sessionId: 33, phase: 'RUNNING' })
     await sleep(150)
-    assert.strictEqual(sidecar.stopRequests.length, 0)
-
-    ipc.onHandlers['browser-live-session-ended'](null, { sessionId: 33, phase: 'COMPLETED' })
-    await sleep(200)
-    assert.strictEqual(sidecar.stopRequests.length, 1, 'terminal phase should stop the sidecar')
+    assert.strictEqual(sidecar.stopRequests.length, 1, 'session deletion should stop the sidecar')
 
     runtime.shutdown()
   } finally {

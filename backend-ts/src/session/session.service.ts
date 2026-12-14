@@ -114,6 +114,8 @@ export class SessionService {
     private readonly todoRepo?: SessionTodoRepository,
     /** 会话删除时清理 runtime 目录（含上传的 incoming 文件）的回调，可选。 */
     private readonly cleanupRuntimeDir?: (userId: number, sessionId: number) => void,
+    /** 会话删除时停止其浏览器直播（租约方案 §3.2/D7：先停浏览器、再删运行时目录）。可选。 */
+    private readonly stopSessionBrowserLive?: (sessionId: number) => void,
     /** 会话删除时关闭其全部云端终端的回调，可选。 */
     private readonly closeSessionTerminals?: (sessionId: number) => void,
     /** 会话删除后清理绑定资源（如定时任务）。失败只记日志，不回滚已删除的会话。 */
@@ -862,6 +864,10 @@ export class SessionService {
       await cleanup('clean resources bound to session', () => this.onSessionDeleted!(id));
     }
     if (session != null) {
+      // 浏览器租约（§3.2/D7）：终态不再关浏览器，删除是最后一个显式收口点。必须先于
+      // cleanupRuntimeDir——.mao-browser 被删会触发 sidecar killBrowserEntry('browser_exit')
+      // （不发 Browser.close），叠加 --idle-timeout=0 后 Chrome 永久存活无人管。
+      await cleanup('stop session browser live', () => this.stopSessionBrowserLive?.(id));
       await cleanup('clean runtime incoming dir', () => this.cleanupRuntimeDir?.(session.userId, id));
       await cleanup('close cloud terminals', () => this.closeSessionTerminals?.(id));
       if (session.workspace != null && session.workspace.trim() !== '') {

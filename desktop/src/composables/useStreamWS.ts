@@ -1432,11 +1432,9 @@ export function useStreamWS() {
             if (phase === 'CANCELLED' || phase === 'COMPLETED' || phase === 'FAILED') {
               clearActiveExecution(sessionId)
             }
-            // 浏览器直播收窗（方案 2026-11-20 v2 D5）：LOCAL 会话终态 → 主进程向 sidecar
-            // 发停止（Browser.close 杀浏览器 + 收窗）。CLOUD 终态由后端 runner 通道收敛。
-            if (isElectronClient()) {
-              ;window.electronAPI?.browserLive?.sessionEnded?.(Number(sessionId), phase)
-            }
+            // 浏览器租约（方案 2026-12-14 §3.2）：终态不再关浏览器——任务结束后浏览器与
+            // 登录态留给下一轮，直播 Tab 保持可看可操作。LOCAL 收窗由 sidecar 空闲到期 /
+            // 用户停止触发（browser_live_stopped），不再按任务相位收口。
             const cb = pendingCallbacks.get(sessionId)
             if (cb) {
               pendingCallbacks.delete(sessionId)

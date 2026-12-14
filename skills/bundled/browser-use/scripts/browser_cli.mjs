@@ -20,7 +20,7 @@
  *   c. 末位 npx shell:true——cmd.exe 元字符下 URL 的 & / % 会破参（排障文档已记录残留风险）。
  */
 import { execSync, spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +30,8 @@ import {
   chromiumBinRelPath,
   chromiumCacheRoot,
   cliBinFromPackageJson,
+  forceIdleTimeoutZero,
+  leaseSessionName,
   parseArgs,
   safeSessionName,
   systemChromeCandidates,
@@ -116,9 +118,11 @@ function runCli(cliArgs) {
 
 // ---------- 2/3/4. live 环境准备（尽力而为） ----------
 
-const { subcommand, cliSession, userConfig } = parseArgs(process.argv.slice(2), process.env.PLAYWRIGHT_CLI_SESSION);
+const parsed = parseArgs(process.argv.slice(2), process.env.PLAYWRIGHT_CLI_SESSION);
+const subcommand = parsed.subcommand;
+const userConfig = parsed.userConfig;
 
-const cliArgs = [...process.argv.slice(2)];
+let cliArgs = [...process.argv.slice(2)];
 let liveReady = false;
 let liveDir = '';
 let runtimeDir = '';
@@ -132,6 +136,44 @@ if (subcommand && !userConfig && typeof WebSocket === 'function') { // Node >= 2
       liveReady = true;
     }
   } catch { /* 运行时目录不可用 → 纯透传 */ }
+}
+
+// ---------- 浏览器租约（方案 2026-12-14 §3.1/§3.3/§3.6，尽力而为） ----------
+// 每条命令：activity mtime 续租 + runner.token 落盘（sidecar 重连时取最新 shell JWT）。
+// 失败不影响自动化——租约与直播同为尽力而为。
+let leaseSid = '';
+if (liveReady) {
+  leaseSid = path.basename(runtimeDir);
+  try { utimesSync(path.join(liveDir, 'activity'), new Date(), new Date()); } catch {
+    try { writeFileSync(path.join(liveDir, 'activity'), ''); } catch { /* 续租失败下次再试 */ }
+  }
+  if (process.env.MAO_TOKEN) {
+    try {
+      const tokenFile = path.join(liveDir, 'runner.token.tmp');
+      writeFileSync(tokenFile, process.env.MAO_TOKEN, { mode: 0o600 });
+      renameSync(tokenFile, path.join(liveDir, 'runner.token'));
+    } catch { /* 落盘失败：sidecar 回落 env 旧值 */ }
+  }
+  // 会话名按 Mao 会话隔开（§3.3/D5）：改写 argv 里的 -s 与环境变量，Agent 无感。
+  // 端口/配置文件名沿用改写后的名字，与 sidecar 扫描的 cdp/<cliSession>.port 一致。
+  // -s 后跟位置参数 = 会话名（换成改写后的名字）；后跟 - 开头的 flag 说明 -s 是无值开关，
+  // 保持原样（会话名回落已改写的 env，与 .sh 同口径）。
+  const leased = leaseSessionName(parsed.cliSession, leaseSid);
+  process.env.PLAYWRIGHT_CLI_SESSION = leased;
+  let prevS = false;
+  for (let i = 0; i < cliArgs.length; i++) {
+    if (prevS) {
+      prevS = false;
+      if (cliArgs[i].startsWith('-')) continue; // -s 无值开关：flag 原样保留
+      cliArgs[i] = leased;
+      continue;
+    }
+    if (cliArgs[i] === '-s') { prevS = true; continue; }
+    if (cliArgs[i]?.startsWith('-s=')) cliArgs[i] = `-s=${leased}`;
+  }
+  if (subcommand === 'open') {
+    cliArgs = forceIdleTimeoutZero(cliArgs); // §3.1/D3：playwright 空闲钟关掉，租约只有 sidecar 一只
+  }
 }
 
 function sleepSync(ms) {
@@ -223,7 +265,7 @@ function noSandboxArgs() {
 }
 
 if (liveReady && subcommand === 'open') {
-  const safe = safeSessionName(cliSession);
+  const safe = safeSessionName(leaseSessionName(parsed.cliSession, leaseSid));
   const portFile = path.join(liveDir, 'cdp', `${safe}.port`);
   const cfgFile = path.join(liveDir, 'config', `${safe}.json`);
   let port = await probeCdpPort(portFile);

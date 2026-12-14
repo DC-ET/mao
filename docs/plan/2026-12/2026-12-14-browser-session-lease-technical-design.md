@@ -1,6 +1,6 @@
 # 浏览器跨轮保活：会话级租约
 
-- 状态：待评审（本文只做方案，不含实现）
+- 状态：已评审可行（2026-12-14）。评审补充：§3.6 runner token 续期、D11/D12、§3.2 删除顺序、§3.1 退出清单与租约粒度。本文只做方案，不含实现
 - 日期：2026-12-14
 - 一句话：浏览器不再随这一轮任务结束被 `Browser.close`，改为挂在 Mao 会话上的租约——人在直播里登录、再发一条「继续」时，下一轮接的是同一个页面；空闲、手动停止、会话删除和应用退出才真正关掉。
 - 关联现状（撰写时已对照当前代码，不是复述旧方案）：
@@ -54,7 +54,7 @@ sidecar 的 `doStop` 对已接入的浏览器发 `Browser.close`，约 1.8 秒�
 
 1. 一轮正常结束、失败或取消之后，该 Mao 会话的浏览器、当前页和登录态仍在；直播保持可看、可操作。
 2. 用户发「继续」后，新的一轮在同一运行时目录里执行 CLI。浏览器还在则 `snapshot` 接上，不重新 `open`。
-3. 下面这些时机仍然关掉浏览器，并让直播绿点 /「直播中」与真实进程一致：用户点「停止浏览器」、Agent 执行 `close` / `close-all`、会话删除、租约空闲到期、桌面应用退出。
+3. 下面这些时机仍然关掉浏览器，并让直播绿点 /「直播中」与真实进程一致：用户点「停止浏览器」、Agent 执行 `close`（`close-all` / `kill-all` 按 D12 在技能文案中禁用）、会话删除、租约空闲到期、桌面应用退出。
 4. 同一台机器、同一个 OS 用户下的两个 Mao 会话各用各的浏览器。CLOUD 容器里并发会话不得因为都叫 `default` 抢到同一个 Chrome。
 5. 回放按真实开关浏览器结算：跨轮等待算同一场，任务终态不切一刀。
 
@@ -95,9 +95,11 @@ sidecar 的 `doStop` 对已接入的浏览器发 `Browser.close`，约 1.8 秒�
 
 空闲阈值 **30 分钟**。到期走与用户点击停止相同的 `doStop`：`Browser.close`、广播停止、结算本场回放、sidecar 退出。
 
-`open` 由 wrapper **强制**带上 `--idle-timeout=0`（调用方自己写了也改写成 0）。playwright 那只「只看 CLI 命令」的钟关掉，避免用户登录超过一小时、期间没有新命令时浏览器先死、sidecar 还以为租约有效。sidecar 异常退出前，凡是代码走得到的出口（空闲、runner 重试耗尽、收到停止）都先 `doStop`，避免 `idle-timeout=0` 之后留下无人管的 Chrome。进程被 `SIGKILL` 时做不到这一点，残留进程靠下次 `open` 前的端口探测自然换新端口，旧进程要等操作系统回收；这一点在风险里接受，不为本方案加系统级清扫器。
+`open` 由 wrapper **强制**带上 `--idle-timeout=0`（调用方自己写了也改写成 0）。playwright 那只「只看 CLI 命令」的钟关掉，避免用户登录超过一小时、期间没有新命令时浏览器先死、sidecar 还以为租约有效。sidecar 异常退出前，凡是代码走得到的出口（空闲、runner 重试耗尽、收到停止、SIGTERM/SIGINT、uncaughtException / unhandledRejection）都先 `doStop`，避免 `idle-timeout=0` 之后留下无人管的 Chrome——现状 SIGTERM 只广播不关浏览器，容器停止 / 编排层优雅退出是最常见的 SIGTERM 来源，不补这条就是又一个永生 Chrome；崩溃护栏路径至少尽力同步发一次 `Browser.close` 再退。进程被 `SIGKILL` 时做不到这一点，残留进程靠下次 `open` 前的端口探测自然换新端口，旧进程要等操作系统回收；这一点在风险里接受，不为本方案加系统级清扫器。
 
 去掉现在的 2 小时「到点只发 stopped、不关浏览器」的定时器。它和租约冲突，也会把直播状态打成已结束而 Chrome 还在。
+
+租约粒度是 Mao 会话级（liveDir 级）：一份 `activity` 文件、一个 sidecar，到期 `doStop` 关掉该会话的**全部** CLI 会话浏览器（`default` 与 `-s=auth` 等一起）。与「租约持有者是 Mao 会话」一致，不按 CLI 会话分别计时。
 
 ### 3.2 不再因任务终态关闭
 
@@ -106,7 +108,7 @@ sidecar 的 `doStop` 对已接入的浏览器发 `Browser.close`，约 1.8 秒�
 | `COMPLETED` / `FAILED` / `CANCELLED` | CLOUD `finishExecution` 发 `session_end`；LOCAL `sessionEnded` 发 `/stop` | 不发停止。相位照常进入终态，队列、审批、流式气泡的收口不动 |
 | 用户「停止浏览器」 | `user_stop` → `Browser.close` | 不变 |
 | Agent `close` / `close-all` | Chrome 退出，sidecar 判死 | 不变 |
-| 会话删除 | 只删运行时目录里的文件，杀不到已脱离的 Chrome（今天多半已在终态被关掉，所以不明显） | 删除流程里显式停止。CLOUD：runner 还在就走现有 `stopBrowserLiveForSession`。LOCAL：桌面得知会话已删时 `postStop`。客户端不在线时，本机 sidecar 的 30 分钟空闲仍是兜底 |
+| 会话删除 | 只删运行时目录里的文件，杀不到已脱离的 Chrome（今天多半已在终态被关掉，所以不明显） | 删除流程里显式停止。CLOUD：runner 还在就走现有 `stopBrowserLiveForSession`。LOCAL：桌面得知会话已删时 `postStop`。客户端不在线时，本机 sidecar 的 30 分钟空闲仍是兜底。**顺序硬约束：停止信号必须先于运行时目录清理**——`deleteSession` 的清理链会 rmSync 运行时目录（含 `.mao-browser`），目录先没会触发 sidecar `killBrowserEntry('browser_exit')`（2s 后退出、不发 `Browser.close`），叠加 `--idle-timeout=0` 后 Chrome 从此无人管、永久存活。CLOUD 在 `deleteSession` 清理段（`session.service.ts:864-870`）最前发停止；LOCAL 前端删除成功的调用点先 `stopBrowser` 再提示完成 |
 | 桌面应用退出 | `shutdown` 对 LOCAL 同步 `POST /stop` | 不变 |
 | 30 分钟无命令且无协作输入 | 无此状态（终态已经关掉） | `doStop`，停止原因 `idle` |
 | 刷新 / 重连时会话已是终态 | 有直播缓存也下发 `browser_live_absent`，避免「关浏览器进行中」被重放成直播中 | 缓存还在就重放 `browser_live_started`。缓存表示浏览器被故意留着，不再表示「关闭指令还在路上」 |
@@ -132,6 +134,7 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 新文案的行为约定：
 
 - 浏览器跟这个 Mao 会话走。回复用户不会关掉它。用户可以在直播里登录或改页面，然后发新消息。
+- **禁用 `close-all` / `kill-all`**：这两个命令作用于 daemon 的全部浏览器（全局语义，跨 Mao 会话）。会话名已强制 `mao<sid>` 前缀，多会话并存成为常态，一条 `close-all` 会把其他 Mao 会话正合法保活的浏览器一起关掉。清理只用 `close`（自己改写后的会话名）。
 - 新一轮先 `snapshot`（或等价的「浏览器是否还开着」）。还在就基于当前页继续，不要 `open` 把用户刚登好的地址冲掉。用户明确要去别的网址时再导航。
 - `snapshot` 表明浏览器已关（空闲到期、用户停止、上一轮里执行过 `close`）时，直接说明并重新 `open`，不要假装还停在登录后的页面。
 - 任务真正做完、不再需要这个页面时，仍然 `close`，避免空占到 30 分钟。
@@ -145,6 +148,20 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 录制在 sidecar 进程活着时不因为一轮结束而结算。跨过登录等待的是同一场回放；中间画面不变的间隙本来就不出帧。真正 `doStop` 或 CDP 判死时走现有结算。回放列表里「进行中」继续表示这场还没结算且当前会话仍在直播，不用另加状态。
 
 按需推流不变：没人看且没在录时可以停采。停采不是关浏览器，也不是刷新租约。
+
+### 3.6 runner token 续期（CLOUD 租约不被 2h TTL 隐性封顶）
+
+sidecar 的 CLOUD WS 用 `MAO_TOKEN`（shell JWT，TTL 默认 **2 小时**，`app-config.ts` `shellExpiration`）做 `runner_auth`，只在被 wrapper spawn 那一刻从环境继承一次。后端在**每条命令执行前**会现签新 token 注入 shell（`shell-session-tool.ts` `injectMaoToken`），但命令刷新的 token 对已存活的 sidecar 不可见。后端重连时重新校验 token（过期即拒，`getAccessTokenMetadata` 检查 `exp`）→ 重试 3 次 × 2s 耗尽 → `runner_exit`。
+
+删掉 sidecar 自己的 2h 定时器后，这只钟以另一种形式回来：**token 过期后的任意一次断线重连都会被拒，浏览器被关**，且时机取决于网络抖动 / 后端发布的发生时刻。方案不处理它的话，CLOUD 的租约承诺实际是「sidecar 启动那条命令所签 token 的 2h 寿命」，§6 写的 30 分钟上限不成立。
+
+补法（不需要后端新增任何接口，token 本来就每条命令现签）：
+
+- wrapper 每条命令把它拿到的 `MAO_TOKEN` 原子写盘到 `<liveDir>/runner.token`（与 `activity` mtime 同一刷新点；0600，与 live.json 同权限口径）。命令在跑 = token 新鲜，自然跟随。
+- sidecar 每次建立 / 重建 WS 连接前重读该文件；`runner_auth` 用最新 token。文件缺失回落进程 env 里的旧值（兼容旧 wrapper）。
+- 断线重试从「3 次 × 2s 固定」改为指数退避（如 2s/8s/30s/2min/5min 封顶，无限次重试直到空闲到期或收到停止）——租约模式下后端发布窗口（滚动部署几分钟）不应再等效于「全量浏览器被关」；空闲时钟仍在走，重连失败拖到 30 分钟空闲后由 `doStop` 收口，不产生新的永生路径。
+
+LOCAL 无此问题（不走 runner_auth）。
 
 ## 4. 决策
 
@@ -160,6 +177,8 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 | D8 | 技能文案 | 删掉「回复即关浏览器」，改为先 snapshot 再决定是否 open | 只改生命周期、不改提示词时，模型仍会按旧文案结束轮次并在下一轮重新 open，把登录页冲掉 |
 | D9 | 回放切分 | 按浏览器进程，不按执行轮次 | 登录等待是用户要回看的那段。终态切段会把「登之前」和「登之后」拆成两场，而且登的时候往往还没有下一场的开始事件 |
 | D10 | 超时可配置 | 首版不进系统设置 | 30 分钟是产品常量。配置面要连管理端、默认值和运行中热更新，与本需求无关 |
+| D11 | runner token 过期 | wrapper 落盘现签 token，sidecar 重连前重读 + 退避重试 | shell token 2h TTL 会在 token 过期后的首次重连把浏览器关掉，30 分钟租约承诺不成立。token 每条命令现签（`injectMaoToken`），落盘即续期，后端零改动 |
+| D12 | `close-all` / `kill-all` | SKILL.md 禁用，改 `close` 自己的会话名 | daemon 全局语义 + 会话名前缀化后多浏览器并存是常态，跨会话误杀从「少见」变「必然」 |
 
 ## 5. 改动面
 
@@ -167,14 +186,17 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 
 | 位置 | 改动 |
 |---|---|
-| `backend-ts/src/session/task-terminal.service.ts` | `finishExecution` 不再调用 `stopBrowserLive`。钩子保留给删除会话等仍需主动关闭的路径 |
-| `backend-ts/src/session/ws/streaming-ws-handler.ts` | `calibrateBrowserLiveStateOnSubscribe`：终态 + 仍有直播缓存 → 重放 started。`notifyRunnerStop` 仍供删除 / 显式停止使用 |
-| `backend-ts/src/session/session.service.ts` | `deleteSession` 的清理链增加停止浏览器（runner 在则发停止） |
-| `desktop/src/composables/useStreamWS.ts` | 终态不再调用 `sessionEnded`。会话删除的前端通知若已有，补一次 `stopBrowser`；没有则在删除成功的调用点补 |
-| `desktop/electron/browserLive.cjs` | `sessionEnded` 不再因终态相位 `postStop`。`shutdown` 保持 |
-| `desktop/src/components/browser/BrowserLiveView.vue` | `idle`（及删除原因）的停止文案。终态之后工具条仍按 `isLive` 显示，不按任务相位隐藏 |
-| `skills/bundled/browser-use/scripts/browser-live-host.mjs` | 30 分钟滑动空闲；活动含协作输入与 `activity` mtime；到期和可控退出都 `doStop`；删除 2 小时只退出不关闭的定时器 |
-| `skills/bundled/browser-use/scripts/browser_cli.sh` 与 `browser_cli.mjs` | 改写 CLI 会话名；`open` 强制 `--idle-timeout=0`；每条命令更新 `activity` |
+| `backend-ts/src/session/task-terminal.service.ts` | `finishExecution` 不再调用 `stopBrowserLive`。`stopBrowserLive` 改公开，专供删除会话路径 |
+| `backend-ts/src/session/ws/streaming-ws-handler.ts` | `calibrateBrowserLiveStateOnSubscribe`：终态 + 仍有直播缓存 → 重放 started。`notifyRunnerStop` / `stopBrowserLiveForSession` 供删除使用，reason 参数化（`session_deleted`）；`handleBrowserLiveStop` 对已删会话静默（客户端删除后补发的 stop 帧不发 error） |
+| `backend-ts/src/session/session.service.ts` | `deleteSession` 的清理链**最前**（rmSync 运行时目录之前）增加停止浏览器（runner 在则发停止），顺序见 §3.2 |
+| `backend-ts/src/create-app.ts` | `SessionService` 注入 `stopSessionBrowserLive`（经 ctx 延迟解引用 wsHandler）；`taskTerminal.setBrowserLiveStopHandler` 语义改为删除出口 |
+| `desktop/src/composables/useStreamWS.ts` | 终态不再调用 `sessionEnded`。会话删除的前端通知在 `stores/session/list.ts` 的 deleteSession 成功路径补 `stopBrowser` |
+| `desktop/electron/browserLive.cjs` | `sessionEnded` 改为只承载「会话已删除」（不论相位都停，终态不再调用）。`shutdown` 保持。`scheduleStateCleanup` 由 stopped/absent 事件路径天然承接 |
+| `desktop/electron/preload.cjs` 与 `desktop/src/types/electron.d.ts` | `sessionEnded` 注释更新为删除语义（phase 改可选） |
+| `desktop/src/components/browser/BrowserLiveView.vue` | `idle`（浏览器空闲超时已关闭）与 `session_deleted`（会话已删除）的停止文案。终态之后工具条仍按 `isLive` 显示，不按任务相位隐藏 |
+| `skills/bundled/browser-use/scripts/browser-live-host.mjs` | 30 分钟滑动空闲；活动含协作输入与 `activity` mtime；到期和可控退出（含 SIGTERM/SIGINT、崩溃护栏）都 `doStop`；删除 2 小时只退出不关闭的定时器；runner token 重读 + 指数退避重试 |
+| `skills/bundled/browser-use/scripts/browser_cli.sh` 与 `browser_cli.mjs` | 改写 CLI 会话名；`open` 强制 `--idle-timeout=0`（`--idle-timeout=N` 与 `--idle-timeout N` 两形态都要压 0，两端解析口径一致）；每条命令更新 `activity` 并原子落盘 `runner.token` |
+| `skills/bundled/browser-use/scripts/browser_cli_lib.mjs` | `leaseSessionName` / `forceIdleTimeoutZero` 纯函数（.sh 与 .mjs 共用语义，node --test 可测） |
 | `skills/bundled/browser-use/SKILL.md` | §3.4 的行为约定替换现有「只活在这一轮」段落 |
 | 单测 | 见 §7。终态重放的现有用例 `subscribeReplaySkippedForTerminalSessionEvenIfStateLingers` 要改预期 |
 
@@ -186,7 +208,7 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 
 **产品。** 一轮结束后直播不收起。用户会看到页面停在原地，可以登录再发消息。绿点在浏览器还活着时保持亮，这是事实而不是「任务还在执行」。任务相位、输入框、队列不受影响，该空闲仍空闲。
 
-**资源。** 每个用过浏览器且未 `close` 的会话，在 CLOUD 或用户本机上多占一个 Chrome，上限大约是最后一次命令或按键之后 30 分钟。比「一轮结束就关」松，比「进程一直留着」紧。Agent 仍应在任务做完时 `close`。不做每用户并发浏览器配额，首版用空闲兜底。
+**资源。** 每个用过浏览器且未 `close` 的会话，在 CLOUD 或用户本机上多占一个 Chrome，上限大约是最后一次命令或按键之后 30 分钟。比「一轮结束就关」松，比「进程一直留着」紧。Agent 仍应在任务做完时 `close`。不做每用户并发浏览器配额，首版用空闲兜底。**纯观看不算活动**（帧不续租，§3.1）：用户只盯直播画面（监控页 / 长视频）超过 30 分钟不打字不点按，浏览器会被空闲关闭——这是接受的设计取舍，也是「浏览器空闲超时已关闭」文案的出处。
 
 **隔离。** 这是本方案相对现有实现的新增义务。现在终态会尽快 `Browser.close`，`default` 重名的重叠很短。保活之后必须靠 `mao<sid>` 前缀。冒烟未过则不能上线终态不关闭。
 
@@ -198,18 +220,20 @@ wrapper 对经过它的每条命令改写会话名，Agent 无感：
 
 ## 7. 测试
 
-- 后端：`finishExecution(COMPLETED|FAILED|CANCELLED)` 不向 runner 发 `browser_live_stop`。删除会话且 runner 在连接表中时仍发送。
+- 后端：`finishExecution(COMPLETED|FAILED|CANCELLED)` 不向 runner 发 `browser_live_stop`。删除会话且 runner 在连接表中时仍发送，且停止先于运行时目录清理。
 - 后端：终态会话、直播缓存仍在 → 订阅得到 `browser_live_started` 且 `replay: true`。缓存已随 `browser_live_stopped` 清掉 → `browser_live_absent`。改写 `subscribeReplaySkippedForTerminalSessionEvenIfStateLingers`。
 - sidecar：只出帧、无命令无输入，满 30 分钟调用 `Browser.close`。协作输入或 `activity` mtime 更新后续期。动画帧不续期。
-- wrapper：未写 `-s` 时传给 CLI 的会话名含本会话 id；`-s=auth` 两次命令映射稳定；`open` 的参数里空闲超时为 0。
-- 桌面：终态相位不再触发 `postStop`。`idle` 原因显示对应文案。应用退出仍发 `/stop`。
-- 双会话冒烟（合并门槛）：同一 OS 用户两个会话同时打开不同网址，页面与 cookie 互不覆盖；其中一路终态后另一路浏览器仍在。
+- sidecar：SIGTERM 与崩溃护栏路径先 `doStop` 再退。
+- sidecar：runner token 过期后的重连使用 `runner.token` 最新内容成功续上；文件缺失回落 env 旧值；指数退避在空闲到期前不放弃重连。
+- wrapper：未写 `-s` 时传给 CLI 的会话名含本会话 id；`-s=auth` 两次命令映射稳定；`open` 的参数里空闲超时为 0（两种传参形态）；每条命令 `runner.token` 被刷新。
+- 桌面：终态相位不再触发 `postStop`。`idle` 原因显示对应文案。应用退出仍发 `/stop`。删除会话时仍发 `stopBrowser`。
+- 双会话冒烟（合并门槛）：同一 OS 用户两个会话同时打开不同网址，页面与 cookie 互不覆盖；其中一路终态后另一路浏览器仍在；一侧执行 `close` 不影响另一侧。
 - 手工：打开登录页 → Agent 回复并结束 → 直播仍在 → 在页面登录 → 发送「继续」→ 新一轮 `snapshot` 看到登录后的地址。空闲超过阈值后直播结束，再发消息得到的是新浏览器。
 
 ## 8. 实施顺序
 
 1. 隔离冒烟（D5）。未过则停，先解决 daemon 键，不改终态行为。
-2. wrapper 会话名前缀、`--idle-timeout=0`、`activity` 戳；sidecar 租约与退出路径统一 `doStop`。
+2. wrapper 会话名前缀、`--idle-timeout=0`、`activity` 戳、`runner.token` 落盘；sidecar 租约、退出路径统一 `doStop`、token 重读与退避重试。
 3. 去掉终态关闭（后端 + LOCAL），改订阅校准与删除会话时的停止。
 4. 停止文案与 `SKILL.md`。
 5. §7 的自动化与一次手工登录交接。

@@ -1128,7 +1128,11 @@ export class StreamingWsHandler {
   private async handleBrowserLiveStop(userId: number, root: Record<string, unknown>): Promise<void> {
     const sessionId = this.getLong(root, 'sessionId');
     if (sessionId == null) return;
-    const session = await this.requireOwnedSession(userId, sessionId);
+    // 会话删除后客户端补发的 stop（租约方案：deleteSession 后前端 store 调 stopBrowser）：
+    // 会话已逻辑删 → getSession 抛错。静默返回，不发 error 帧——error 会让 useStreamWS 把
+    // 已删会话置 FAILED 留下 ghost 状态；浏览器停止由 deleteSession 清理链（rmSync 之前）
+    // 负责收口，这条帧只是冗余兜底。
+    const session = await this.requireOwnedSessionForLiveStop(userId, sessionId);
     if (!session) return;
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) {
@@ -1493,28 +1497,29 @@ export class StreamingWsHandler {
   }
 
   /**
-   * 会话终态（CLOUD）：通知 runner 停止直播并 Browser.close；映射等 stopped/断连收敛。
+   * 会话删除 / 显式停止时通知 runner 停止直播并 Browser.close；映射等 stopped/断连收敛。
+   * 终态不再走这里（租约方案 2026-12-14 §3.2）：任务结束不关浏览器，缓存在 = 浏览器在。
    * 不在这里清 browserLiveStates：Browser.close 生效前浏览器仍在跑，收尾期的帧仍会更新
-   * 缓存；但终态会话的订阅校准不会再重放它（改为下发 browser_live_absent 清客户端残留
-   * isLive），缓存由 stopped 回执、runner 断开（合成 runner_exit）或无 runner 分支清理。
+   * 缓存；缓存由 stopped 回执、runner 断连（合成 runner_exit）或无 runner 分支清理。
    */
-  private notifyRunnerStop(sessionId: number): void {
+  private notifyRunnerStop(sessionId: number, reason: string = 'session_end'): void {
     const runner = this.runnerSessions.get(sessionId);
     if (runner == null) {
       // 没有 runner 就不会再收到 stopped 回执：就地清理，避免陈旧缓存
       this.browserLiveStates.delete(sessionId);
       return;
     }
-    this.deps.registry.sendToConnection(runner, { type: 'browser_live_stop', data: { reason: 'session_end' } });
+    this.deps.registry.sendToConnection(runner, { type: 'browser_live_stop', data: { reason } });
   }
 
   /**
-   * 会话终态停浏览器直播（TaskTerminalService 钩子入口，覆盖 WS / 飞书 / 钉钉 / 开放 API
-   * 全部执行通道）。幂等：runner 不在时就地清缓存；重复调用只是再发一次 stop 帧。
+   * 会话删除停浏览器直播（SessionService deleteSession 清理链入口，§3.2/D7：先停浏览器、
+   * 再删运行时目录）。reason=session_deleted——用户不应在还能操作的页面上看到
+   * 「任务已结束」（§3.5）。幂等：runner 不在时就地清缓存；重复调用只是再发一次 stop 帧。
    */
-  stopBrowserLiveForSession(sessionId: number): void {
+  stopBrowserLiveForSession(sessionId: number, reason: 'session_deleted' | 'session_end' = 'session_deleted'): void {
     if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return;
-    this.notifyRunnerStop(sessionId);
+    this.notifyRunnerStop(sessionId, reason);
   }
 
   private async handleSubscribe(session: WsSocket, userId: number, root: Record<string, unknown>): Promise<void> {
@@ -1589,10 +1594,10 @@ export class StreamingWsHandler {
 
   /**
    * 订阅时的直播状态校准：
-   * - 有直播态且会话未终态 → 重放 started（replay 标记，恢复 chip / 画中画 / 停止按钮）；
-   * - 有直播态但会话已终态 → 不下发 started（Browser.close 在途，不能把收尾中的会话
-   *   重放成「直播中」），改下发 browser_live_absent：客户端可能仍持有断线/收尾前收到的
-   *   isLive，只静默 return 会让 chip 绿点与直播 Tab 永久停在「直播中」；
+   * - 有直播态 → 重放 started（replay 标记，恢复 chip / 画中画 / 停止按钮）。终态会话
+   *   同样重放：租约方案（2026-12-14 §3.2/D6）之后任务终态不再关浏览器，「缓存还在」
+   *   表示浏览器被故意留着、仍可观看可操作——缓存即事实，不再按相位兜底下发 absent。
+   *   缓存由 stopped 回执、runner 断连（合成 runner_exit）或无 runner 分支清理。
    * - 无直播态 → 下发 browser_live_absent 负向同步帧：断线期间结束的直播（错过的
    *   stopped 广播）只能靠这帧清除客户端残留的 isLive（Web/安卓后台断连典型场景），
    *   否则浏览器 chip 绿点与直播 Tab 永远停在「直播中」。从未直播的会话客户端按
@@ -1601,19 +1606,12 @@ export class StreamingWsHandler {
   private calibrateBrowserLiveStateOnSubscribe(
     socket: WsSocket,
     sessionId: number,
-    phase: string | null | undefined,
+    _phase: string | null | undefined,
   ): void {
     const clientType = this.deps.registry.getClientType(socket);
     if (clientType == null || !BROWSER_LIVE_CLIENT_TYPES.has(clientType)) return;
     const live = this.browserLiveStates.get(sessionId);
     if (live != null) {
-      if (this.isTerminalPhase(phase)) {
-        // 终态会话：不重放「直播中」，但必须负向同步——收尾（Browser.close 在途）或浏览器
-        // 一直没停下时，客户端可能仍持有 isLive：只 return 会让 chip 绿点与直播 Tab 的
-        // 「直播中」永久残留（2026-11-30 会话 1351：任务已完成、绿点不灰、Tab 永远等待）。
-        this.deps.registry.sendToConnection(socket, wsEvent('browser_live_absent', sessionId, {}));
-        return;
-      }
       this.deps.registry.sendToConnection(socket,
         wsEvent('browser_live_started', sessionId, { ...live, replay: true }));
       return;
@@ -3811,6 +3809,15 @@ export class StreamingWsHandler {
       return null;
     }
     return session;
+  }
+
+  /** 与 requireOwnedSession 同口径，但会话不存在时静默（browser_live_stop 删除后兜底帧专用）。 */
+  private async requireOwnedSessionForLiveStop(userId: number, sessionId: number): Promise<Session | null> {
+    try {
+      return await this.requireOwnedSession(userId, sessionId);
+    } catch {
+      return null;
+    }
   }
 
   private async handleAuthRefresh(session: WsSocket, root: Record<string, unknown>): Promise<void> {

@@ -545,8 +545,8 @@ interface ElectronAPI {
     relayEvent(msg: { sessionId: number | null; type: string; data?: Record<string, unknown> }): void
     /** 停止浏览器：LOCAL 主进程直停 sidecar；CLOUD 主进程转请 renderer 发 WS 帧 */
     stop(sessionId: number): void
-    /** LOCAL 会话终态：主进程向 sidecar 发停止（杀浏览器 + 收窗） */
-    sessionEnded(sessionId: number, phase: string): void
+    /** 会话已删除：主进程向 sidecar 发停止（杀浏览器 + 收窗）。终态不再调用（租约方案 2026-12-14 §3.2） */
+    sessionEnded(sessionId: number, phase?: string): void
     /** 画中画双击放大 → 主进程 hide 小窗并通知主窗开 Tab */
     expand(): void
     /**
