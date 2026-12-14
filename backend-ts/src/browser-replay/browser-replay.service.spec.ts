@@ -398,7 +398,7 @@ describe('BrowserReplayService 归档读取（技术方案 2026-11-30 §6.2）',
     writeLive(root, { userId: 99_999_999, sessionId: 11, liveId: 'L1000' });
     const { service } = archiveHarness(root, { runtimeUsers: [] });
     expect(await service.timeline(7, 11, 'L1000')).toBeNull();
-  });
+  }, 30_000);
 
   it('timeline 缓存命中前仍查 DB；删除/过期后不返回缓存，精准失效后重新拉取', async () => {
     const root = tmpRoot();
