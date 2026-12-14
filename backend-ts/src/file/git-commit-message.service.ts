@@ -2,6 +2,7 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import type { ClientImpersonation } from '@mao/contracts';
 import { AtomicBoolean } from '../harness/atomic-boolean.js';
+import { MINIMAL_REASONING_EFFORT } from '../harness/llm/chat-request.js';
 import { hasText } from '../common/case.js';
 import type { LlmModelRef, Session } from '../session/types.js';
 import { LlmUsageService } from '../usage/llm-usage.service.js';
@@ -159,7 +160,7 @@ export class GitCommitMessageService {
       tools: [],
       stream: false,
       temperature: 0.2,
-      reasoning: { effort: 'none' },
+      reasoning: { effort: MINIMAL_REASONING_EFFORT },
       thinking: { type: 'disabled' },
       enableThinking: false,
     };

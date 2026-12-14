@@ -633,7 +633,7 @@ describe('GitCommitMessageService', () => {
     );
     const request = adapter.chat.mock.calls[0][0];
     expect(request.tools).toEqual([]);
-    expect(request.reasoning).toEqual({ effort: 'none' });
+    expect(request.reasoning).toEqual({ effort: 'low' });
     expect(request.thinking).toEqual({ type: 'disabled' });
     expect(request.enableThinking).toBe(false);
     expect(request.messages).toHaveLength(2);

@@ -110,7 +110,8 @@ describe('SessionTitleService', () => {
       tools: [],
       stream: false,
       temperature: 0.2,
-      reasoning: { effort: 'none' },
+      // 旁路场景发协议最低档 low：新一代模型已移除 none，发 none 会被上游 400 拒绝
+      reasoning: { effort: 'low' },
       thinking: { type: 'disabled' },
       enableThinking: false,
     }), expect.objectContaining({ id: 3 }), expect.anything());

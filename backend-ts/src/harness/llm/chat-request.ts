@@ -2,6 +2,13 @@ export interface ChatReasoning {
   effort?: string;
 }
 
+/**
+ * 旁路场景（会话标题 / 记忆抽取 / Git 提交摘要）的 reasoning effort：这些调用只做一次
+ * 小型结构化输出，意图是「不推理」。新一代模型（如 gpt-6.3-astra）已移除 none 档、最低只到
+ * low，发 none 会被上游以 400 unsupported_value 拒绝（reasoning.effort），故统一发协议最低档 low。
+ */
+export const MINIMAL_REASONING_EFFORT = 'low';
+
 export interface ChatThinking {
   type?: string;
 }
