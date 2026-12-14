@@ -47,6 +47,8 @@
 
 **内置技能说明**：白名单 `skills/builtin.json` 点名的技能和 `skills/bundled/` 下的技能随 `git pull` 发版自动出现在管理后台「系统 Skills」（标记「内置」），无需拷贝或上传；它们不能在后台删除或覆盖。`SKILLS_DIR` 只放后台上传的系统技能——若现场部署脚本曾把仓库内技能 rsync 到 `/opt/mao-data/skills`，可以去掉这步；注意 `SKILLS_DIR` 不得指向 git 检出内的 `skills/`，重叠会拒绝启动。
 
+**本机 GUI 自动化（open-computer-use 技能）**：内置技能 `open-computer-use` 是 **LOCAL 桌面技能**，服务器侧零依赖——`ocu` 与 Node 装在用户自己的电脑上，**不进 `mao-runtime` 镜像**，也**不注册 skill-deps provider**（管理后台 Skills 页「运行依赖」列为空）。用户侧要求：`npm install -g open-computer-use`（macOS 14+ 另需给「Open Computer Use」授予辅助功能与屏幕录制权限）。注意三点：① CLOUD 容器无 GUI 不可用，而技能授权是 Agent 级、执行模式是会话级，同一 Agent 的 CLOUD 会话也会注入，靠技能内覆盖层 `mao-runtime.md` 的环境短路兜底；② 审批只到 shell 工具这一层（`READ_ONLY` / `READ_WRITE` 每条 shell 命令需人工确认，`SMART` / `PROXY` 由 AI 只看命令文本预判，`FULL` 无审批），**GUI 动作本身没有语义级审批**——`--calls` / REPL 内后续动作不再逐条确认，安全边界由技能内安全规则与用户确认承担；③ 模型看不到截图，技能按 AX 文本操作（详见技能目录 `mao-runtime.md`）。可选的 MCP 通道：把 `ocu mcp` 注册为 MCP server（管理员全局或用户个人；全局 server 还需在 Agent 的 MCP 列表里关联），stdio 的 `command` 必须填绝对路径（桌面 MCP 进程的 PATH 不是 shell 登录壳的 PATH），且图片同样不可见。
+
 首次创建数据目录：
 
 ```bash
