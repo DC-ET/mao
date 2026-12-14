@@ -974,6 +974,7 @@ registerLocalSkillsIpc(ipcMain, {
   sendToRenderer,
   getApiBaseUrl,
   resolveLocalSkillsDir,
+  formatLocalSkillsDir: (sessionId) => formatLocalRuntimePath(sessionId, 'skills'),
   getLocalAgentsSkillsDir: () => path.join(os.homedir(), '.agents', 'skills'),
 })
 

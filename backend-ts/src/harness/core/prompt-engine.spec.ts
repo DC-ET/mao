@@ -107,6 +107,33 @@ describe('PromptEngine', () => {
     expect(user).toContain('src/App.ts');
   });
 
+  it('localSkillCatalogUsesReportedExecutorDirAndOmitsPathWhenUnknown', async () => {
+    const engine = new PromptEngine(
+      { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,
+      { getWorkspaceRoot: () => '/ws' } as never,
+      RuntimeDataResolver.forTest('/tmp/rt', '/tmp/home'),
+      { getByUserIdAndName: async () => null } as never,
+      { getUserSkillDocuments: () => [] } as never,
+    );
+    const context = new AgentExecutionContext();
+    context.executionMode = 'LOCAL';
+    context.sessionId = 9;
+    context.workspace = '/Users/me/proj';
+    context.availableSkillNames = ['java'];
+
+    // 执行端上报的真实目录（桌面带 hostKey / CLI 走 agent-cli）原样拼进提示词
+    context.localSkillsDir = '~/.mao/runtime/mao.example.com/9/skills';
+    const withDir = (await engine.buildRequest(context)).messages[0].content as string;
+    expect(withDir).toContain('`~/.mao/runtime/mao.example.com/9/skills/java/SKILL.md`');
+    expect(withDir).toContain('请使用 `read_file` 工具读取下方列出的文件路径');
+
+    // 未上报时不能编造路径：宁可不给路径，也不引导 Agent 读一个必然不存在的文件
+    context.localSkillsDir = null;
+    const withoutDir = (await engine.buildRequest(context)).messages[0].content as string;
+    expect(withoutDir).not.toContain('/9/skills/java/SKILL.md');
+    expect(withoutDir).not.toContain('请使用 `read_file` 工具读取下方列出的文件路径');
+  });
+
   it('feishuChannelDoesNotInjectAskUserQuestionsHint', async () => {
     const engine = new PromptEngine(
       { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,

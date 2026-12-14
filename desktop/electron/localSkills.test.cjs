@@ -67,6 +67,7 @@ function makeLocalSkillsIpc(t, { agentsDir, skillsDir, fetchImpl }) {
     sendToRenderer: (channel, data) => notifications.push({ channel, data }),
     getApiBaseUrl: () => 'http://localhost:9080/api',
     resolveLocalSkillsDir: () => skillsDir,
+    formatLocalSkillsDir: (sessionId) => `~/.mao/runtime/mao.example.com/${sessionId}/skills`,
     getLocalAgentsSkillsDir: () => agentsDir,
     fetchImpl: fetchImpl || (async () => { throw new Error('network disabled in tests') }),
   })
@@ -142,7 +143,11 @@ test('skill-sync：注入 fetchImpl 走全链路（下载 + 解压 + 通知）�
   })
 
   return ipc.handlers['skill-sync'](null, { sessionId: 42, syncUrl: '/api/v1/skills/sync', token: 'tok' }).then((r) => {
-    assert.deepEqual(r, { success: true })
+    assert.deepEqual(r, {
+      sessionId: 42,
+      success: true,
+      localSkillsDir: '~/.mao/runtime/mao.example.com/42/skills',
+    })
     // localhost 改写为 127.0.0.1；相对 syncUrl 拼在去掉 /v1 的 origin 上
     assert.equal(fetchCalls.length, 1)
     assert.ok(fetchCalls[0].url.startsWith('http://127.0.0.1:9080/api'))
@@ -150,7 +155,11 @@ test('skill-sync：注入 fetchImpl 走全链路（下载 + 解压 + 通知）�
     assert.ok(fs.existsSync(path.join(skillsDir, 'dl', 'SKILL.md')))
 
     const done = notifications.find((n) => n.channel === 'skill-sync-complete')
-    assert.deepEqual(done.data, { sessionId: 42, success: true })
+    assert.deepEqual(done.data, {
+      sessionId: 42,
+      success: true,
+      localSkillsDir: '~/.mao/runtime/mao.example.com/42/skills',
+    })
 
     // 失败路径：ok:false → { success:false, error }，通知带 error
     return ipc.handlers['skill-sync'](null, { sessionId: 42, syncUrl: '/x' })

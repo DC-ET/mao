@@ -1,6 +1,5 @@
 import path from 'node:path';
 
-const LOCAL_RUNTIME_PREFIX = '~/.mao/runtime';
 const LOCAL_UNSYNCED_SKILLS_PREFIX = '~/.agents/skills';
 
 export class RuntimeDataResolver {
@@ -79,12 +78,12 @@ export class RuntimeDataResolver {
     return path.join(this.userHomeRoot, String(userId));
   }
 
-  formatLocalSkillsPath(sessionId: number, skillName: string): string {
-    return `${LOCAL_RUNTIME_PREFIX}/${sessionId}/skills/${skillName}/SKILL.md`;
+  formatLocalSkillsPath(localSkillsDir: string, skillName: string): string {
+    return `${localSkillsDir}/${skillName}/SKILL.md`;
   }
 
-  formatLocalSkillsDir(sessionId: number, skillName: string): string {
-    return `${LOCAL_RUNTIME_PREFIX}/${sessionId}/skills/${skillName}`;
+  formatLocalSkillsDir(localSkillsDir: string, skillName: string): string {
+    return `${localSkillsDir}/${skillName}`;
   }
 
   formatCloudSkillsPath(userId: number, sessionId: number, skillName: string): string {

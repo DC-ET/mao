@@ -91,6 +91,7 @@ function extractSkillZip(zipBuffer, skillsDir) {
  * - sendToRenderer(channel, data)：skill-sync-complete 通知
  * - getApiBaseUrl()：syncUrl 为相对路径时的默认 origin 来源
  * - resolveLocalSkillsDir(sessionId)：~/.mao/runtime/<host>/<sid>/skills
+ * - formatLocalSkillsDir(sessionId)：同一目录的 `~` 展示路径（报给服务端拼提示词）
  * - getLocalAgentsSkillsDir()：~/.agents/skills 根目录（可注入）
  * - fetchImpl：可注入（单测不发 HTTP）
  */
@@ -99,6 +100,7 @@ function registerLocalSkillsIpc(ipcMain, deps) {
     sendToRenderer,
     getApiBaseUrl,
     resolveLocalSkillsDir,
+    formatLocalSkillsDir = null,
     getLocalAgentsSkillsDir = () => path.join(os.homedir(), '.agents', 'skills'),
     fetchImpl = fetch,
   } = deps || {}
@@ -123,8 +125,11 @@ function registerLocalSkillsIpc(ipcMain, deps) {
 
       const zipBuffer = Buffer.from(await response.arrayBuffer())
       extractSkillZip(zipBuffer, skillsDir)
-      sendToRenderer('skill-sync-complete', { sessionId, success: true })
-      return { success: true }
+      // 上报给服务端的是同一目录的 `~` 展示路径：提示词据此拼 SKILL.md，不猜 hostKey。
+      const localSkillsDir = typeof formatLocalSkillsDir === 'function' ? formatLocalSkillsDir(sessionId) : null
+      const result = localSkillsDir ? { sessionId, success: true, localSkillsDir } : { sessionId, success: true }
+      sendToRenderer('skill-sync-complete', result)
+      return result
     } catch (e) {
       console.error('Skill sync failed:', e)
       sendToRenderer('skill-sync-complete', { sessionId, success: false, error: e.message })

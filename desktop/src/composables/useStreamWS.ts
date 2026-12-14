@@ -288,6 +288,8 @@ const pendingSkillSyncDones = new Map<number, {
   success: boolean
   error?: string
   syncId?: string
+  /** 执行端实际技能目录（主进程给的 `~` 展示路径）：服务端据此拼提示词 SKILL.md 路径。 */
+  localSkillsDir?: string
 }>()
 
 /**
@@ -296,7 +298,7 @@ const pendingSkillSyncDones = new Map<number, {
  */
 const activeSkillSyncIds = new Map<number, string>()
 
-function sendOrQueueSkillSyncDone(data: { sessionId: number; success: boolean; error?: string }) {
+function sendOrQueueSkillSyncDone(data: { sessionId: number; success: boolean; error?: string; localSkillsDir?: string }) {
   const payload = { ...data, syncId: activeSkillSyncIds.get(data.sessionId) }
   if (ws?.readyState === WebSocket.OPEN && connected.value) {
     ws.send(JSON.stringify({
@@ -304,7 +306,8 @@ function sendOrQueueSkillSyncDone(data: { sessionId: number; success: boolean; e
       sessionId: payload.sessionId,
       success: payload.success,
       error: payload.error,
-      syncId: payload.syncId ?? null
+      syncId: payload.syncId ?? null,
+      localSkillsDir: payload.localSkillsDir ?? null
     }))
     pendingSkillSyncDones.delete(payload.sessionId)
     activeSkillSyncIds.delete(payload.sessionId)
@@ -327,7 +330,8 @@ function flushPendingSkillSyncDones() {
       sessionId: data.sessionId,
       success: data.success,
       error: data.error,
-      syncId: data.syncId ?? null
+      syncId: data.syncId ?? null,
+      localSkillsDir: data.localSkillsDir ?? null
     }))
     activeSkillSyncIds.delete(data.sessionId)
   }

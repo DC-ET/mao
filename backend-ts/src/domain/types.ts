@@ -19,6 +19,8 @@ export interface Session {
   platform?: string | null;
   shellPath?: string | null;
   osVersion?: string | null;
+  /** LOCAL 会话执行端技能目录（客户端上报的 `~` 展示路径，提示词据此拼 SKILL.md）。 */
+  localSkillsDir?: string | null;
   /** 会话来源（web / embed / desktop / cli / android / 系统来源），派生会话继承父会话。 */
   source?: string | null;
   /** LOCAL 会话绑定的执行端设备 id（空=未绑定）。 */

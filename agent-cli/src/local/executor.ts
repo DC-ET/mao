@@ -27,6 +27,7 @@ import { handleGlobSearch, handleGrepSearch } from './tools/search';
 import { createCliShellRuntime, type LocalShellRuntime } from './tools/shell';
 import { McpManager, parseMcpToolName, type McpServerSpec } from './tools/mcp';
 import { syncSkills } from './skills';
+import { formatRuntimeDisplay } from './paths';
 
 export type ApprovalChoice = 'allow' | 'deny' | 'always';
 
@@ -786,7 +787,14 @@ export class LocalExecutor {
         baseUrl: this.opts.baseUrl,
         token: await this.opts.getToken(),
       });
-      await this.opts.ws.sendReliable({ type: 'skill_sync_done', sessionId, syncId, success: true });
+      // 执行端技能目录随同步结果上报：服务端据此拼提示词里的 SKILL.md 路径（CLI 不走桌面的 hostKey 布局）。
+      await this.opts.ws.sendReliable({
+        type: 'skill_sync_done',
+        sessionId,
+        syncId,
+        success: true,
+        localSkillsDir: formatRuntimeDisplay(sessionId, 'skills'),
+      });
     } catch (e) {
       await this.opts.ws.sendReliable({
         type: 'skill_sync_done',
