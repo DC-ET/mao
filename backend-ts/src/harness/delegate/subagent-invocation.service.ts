@@ -50,6 +50,9 @@ export class SubagentInvocationService {
         // 子代理继承父会话执行端绑定（技术方案 2026-11-05 §4.1-4）：LOCAL 子会话保持定向投递。
         targetDeviceId: parent.targetDeviceId,
         targetDeviceName: parent.targetDeviceName,
+        // 子代理不单独做技能同步：沿用父会话的执行端技能目录（同机、同 Agent 技能集），
+        // 否则 LOCAL 提示词无法给出可读的 SKILL.md 路径。
+        localSkillsDir: parent.localSkillsDir,
       };
       child.id = await tx.insert('session', child);
       const execution: SubagentExecution = {

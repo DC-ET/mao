@@ -937,6 +937,8 @@ export class SessionService {
         platform: source.platform,
         shellPath: source.shellPath,
         osVersion: source.osVersion,
+        // 边路提升后仍是同一台机器 / 同一 Agent 技能集：沿用执行端技能目录，避免提示词丢路径。
+        localSkillsDir: source.localSkillsDir,
         phase: 'IDLE',
         summary: source.summary,
         elapsedMs: 0,

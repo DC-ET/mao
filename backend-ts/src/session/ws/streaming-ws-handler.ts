@@ -2425,6 +2425,8 @@ export class StreamingWsHandler {
       permissionLevel: sidePermissionLevel(data.permissionLevel, parentSession.permissionLevel),
       modelId: resolvedModelId ?? undefined, isGit: parentSession.isGit, platform: parentSession.platform,
       shellPath: parentSession.shellPath, osVersion: parentSession.osVersion, status: 'ACTIVE',
+      // 派生会话尚未完成本轮技能同步时沿用父会话的执行端目录（同一台机器、同一 Agent 技能集）。
+      localSkillsDir: parentSession.localSkillsDir,
       parentSessionId, sessionType: 'SIDE_TASK', title: '任务',
       // 边路任务继承父会话来源：admin 按来源筛「桌面端任务」时不应漏掉整棵子树（D8）。
       source: parentSession.source,
