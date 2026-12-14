@@ -22,6 +22,11 @@ export interface Session {
   platform?: string | null;
   shellPath?: string | null;
   osVersion?: string | null;
+  /**
+   * LOCAL 会话执行端技能目录（客户端 skill_sync_done 自报的 `~` 展示路径）。
+   * 执行端布局不同（桌面带 hostKey / mao-agent 走 agent-cli），提示词只能按它拼 SKILL.md。
+   */
+  localSkillsDir?: string | null;
   phase?: string | null;
   summary?: string | null;
   startedAt?: string | null;

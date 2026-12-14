@@ -480,6 +480,7 @@ export class SessionRepository {
       platform: session.platform,
       shellPath: session.shellPath,
       osVersion: session.osVersion,
+      localSkillsDir: session.localSkillsDir,
       phase: session.phase ?? 'IDLE',
       summary: session.summary,
       startedAt: session.startedAt,
@@ -511,6 +512,18 @@ export class SessionRepository {
     const result = await this.db.execute(
       'UPDATE `session` SET target_device_id = ?, target_device_name = ? WHERE id = ? AND target_device_id IS NULL AND deleted = 0',
       [deviceId, deviceName, id],
+    );
+    return Number(result.affectedRows ?? 0);
+  }
+
+  /**
+   * 执行端技能目录（客户端 skill_sync_done 自报）：独立 UPDATE，不走通用 updateById——
+   * 通用更新按整行字段覆盖，调用方没带的 localSkillsDir 会被清成 NULL。
+   */
+  async updateLocalSkillsDir(id: number, localSkillsDir: string | null): Promise<number> {
+    const result = await this.db.execute(
+      'UPDATE `session` SET local_skills_dir = ? WHERE id = ? AND deleted = 0',
+      [localSkillsDir, id],
     );
     return Number(result.affectedRows ?? 0);
   }

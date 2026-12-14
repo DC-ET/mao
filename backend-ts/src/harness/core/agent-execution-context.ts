@@ -44,6 +44,8 @@ export class AgentExecutionContext {
   platform?: string | null;
   shellPath?: string | null;
   osVersion?: string | null;
+  /** LOCAL 执行端技能目录（客户端上报的 `~` 展示路径）：只有它知道桌面 hostKey / CLI 布局。 */
+  localSkillsDir?: string | null;
   messages: ChatMessage[] = [];
   tools: Tool[] = [];
   availableSkillNames: string[] = [];

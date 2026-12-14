@@ -288,6 +288,11 @@ export class SessionService {
     };
   }
 
+  /** 执行端技能目录落库（客户端 skill_sync_done 自报）：仅供提示词拼技能文档路径。 */
+  async updateLocalSkillsDir(sessionId: number, localSkillsDir: string | null): Promise<void> {
+    await this.sessionRepo.updateLocalSkillsDir(sessionId, localSkillsDir);
+  }
+
   /**
    * 团队经验库挂载（技术方案 2026-10-24 §3.3）：按 Agent 开关同步工作区符号链接。
    * 整体降级：挂载失败只记日志——链接缺失损失的是经验检索能力，不应阻断建会话。
@@ -938,6 +943,8 @@ export class SessionService {
         platform: source.platform,
         shellPath: source.shellPath,
         osVersion: source.osVersion,
+        // 边路提升后仍是同一台机器 / 同一 Agent 技能集：沿用执行端技能目录，避免提示词丢路径。
+        localSkillsDir: source.localSkillsDir,
         phase: 'IDLE',
         summary: source.summary,
         elapsedMs: 0,

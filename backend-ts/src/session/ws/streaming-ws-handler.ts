@@ -5,6 +5,7 @@ import type { TaskNotifySource } from '../task-terminal.service.js';
 import type { MessageQueueSource } from '../types.js';
 import { imageUrlFromPart } from '../session-vo.js';
 import { stripImageUrlLines } from '../util/image-url-annotation.js';
+import { normalizeReportedLocalSkillsDir } from '../../harness/skill/local-skills-dir.js';
 import { queueWaitMsOf } from '../../openapi/open-api-call-log.logic.js';
 
 /** 轻量读取入站帧类型：鉴权窗口排队只关心是否为 auth，解析失败按未知类型处理。 */
@@ -121,6 +122,8 @@ export interface WsHandlerDeps {
     updateContextTokens(sessionId: number, tokens: number): Promise<void>;
     /** 历史 LOCAL 会话惰性认领（技术方案 2026-11-05 D15）：条件更新，返回生效后的绑定。 */
     claimTargetDevice(sessionId: number, deviceId: string, deviceName: string | null): Promise<{ targetDeviceId: string | null; targetDeviceName: string | null } | null>;
+    /** 执行端技能目录落库（客户端 skill_sync_done 自报，提示词据此拼技能文档路径）。 */
+    updateLocalSkillsDir(sessionId: number, localSkillsDir: string | null): Promise<void>;
   };
   taskTerminalService: {
     finishExecution(sessionId: number, userId: number, phase: string, executionId: string, reason?: string, notifySource?: TaskNotifySource): Promise<void>;
@@ -2420,6 +2423,8 @@ export class StreamingWsHandler {
       permissionLevel: sidePermissionLevel(data.permissionLevel, parentSession.permissionLevel),
       modelId: resolvedModelId ?? undefined, isGit: parentSession.isGit, platform: parentSession.platform,
       shellPath: parentSession.shellPath, osVersion: parentSession.osVersion, status: 'ACTIVE',
+      // 派生会话尚未完成本轮技能同步时沿用父会话的执行端目录（同一台机器、同一 Agent 技能集）。
+      localSkillsDir: parentSession.localSkillsDir,
       parentSessionId, sessionType: 'SIDE_TASK', title: '任务',
       // 边路任务继承父会话来源：admin 按来源筛「桌面端任务」时不应漏掉整棵子树（D8）。
       source: parentSession.source,
@@ -3392,9 +3397,20 @@ export class StreamingWsHandler {
     const success = root.success !== false;
     const error = typeof root.error === 'string' ? root.error : null;
     const reportSyncId = typeof root.syncId === 'string' ? root.syncId : null;
-    console.info(`Received skill_sync_done from userId=${userId}, sessionId=${sessionId}, success=${success}, syncId=${reportSyncId ?? ''}`);
+    const localSkillsDir = normalizeReportedLocalSkillsDir(root.localSkillsDir);
+    console.info(`Received skill_sync_done from userId=${userId}, sessionId=${sessionId}, success=${success}, syncId=${reportSyncId ?? ''}, localSkillsDir=${localSkillsDir ?? ''}`);
     if (sessionId == null) return;
-    if (!(await this.requireOwnedSession(userId, sessionId))) return;
+    const owned = await this.requireOwnedSession(userId, sessionId);
+    if (!owned) return;
+    // 执行端实际技能目录（桌面带 hostKey、mao-agent 走 agent-cli）：提示词据此拼 SKILL.md。
+    // 同步成功且值变化才落库；旧客户端不报时保留上次值，不清空。落库失败不阻断同步放行（只是提示词少一条路径）。
+    if (success && localSkillsDir != null && owned.localSkillsDir !== localSkillsDir) {
+      try {
+        await this.deps.sessionService.updateLocalSkillsDir(sessionId, localSkillsDir);
+      } catch (e) {
+        console.warn(`Failed to persist local skills dir for session=${sessionId}: ${(e as Error).message}`);
+      }
+    }
     const pending = this.pendingSkillSyncs.get(sessionId);
     // L-8：按 syncId 匹配轮次——迟到的旧轮次信号不得放行新一轮技能同步（MCP 侧已用 syncId，技能侧对齐）
     if (pending && reportSyncId != null && reportSyncId === pending.syncId) {

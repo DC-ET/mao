@@ -60,6 +60,7 @@ describe('StreamingWsHandler', () => {
     getLastUserMessage: vi.fn(async () => message(3, 'USER')),
     deleteMessageById: vi.fn(async () => undefined),
     claimTargetDevice: vi.fn(async () => null),
+    updateLocalSkillsDir: vi.fn(),
   };
   const taskTerminalService = { finishExecution: vi.fn() };
   const onScheduledTaskQueueConsumed = vi.fn(async () => undefined);
@@ -1754,10 +1755,12 @@ describe('StreamingWsHandler', () => {
     // 同步帧仍按 deviceId 投给该设备下所有存活连接，桌面端可直接接手响应。
     localToolSessionRegistry.resolveTarget.mockResolvedValue({ userId: 7, deviceId: 'shared-device' });
     registry.hasDeviceConnection.mockReturnValue(false);
-    // 客户端回报完成：echo 服务端刚下发的 syncId（handleSkillSyncDone 按轮次匹配）
+    // 客户端回报完成：echo 服务端刚下发的 syncId（handleSkillSyncDone 按轮次匹配），
+    // 并上报执行端技能目录（提示词据此拼 SKILL.md）。
     registry.sendToDeviceFamily.mockImplementation((_userId: number, _deviceId: string, event: { data?: { syncId?: string } }) => {
       void handler.handleTextMessage(ws, JSON.stringify({
         type: 'skill_sync_done', sessionId: 11, success: true, syncId: event?.data?.syncId,
+        localSkillsDir: '~/.mao/runtime/mao.example.com/11/skills',
       }));
       return { targetCount: 1, successCount: 1, failureCount: 0 };
     });
@@ -1774,6 +1777,9 @@ describe('StreamingWsHandler', () => {
     );
     // 同步成功，执行继续
     expect(harnessService.executeFromEvent).toHaveBeenCalled();
+    expect(sessionService.updateLocalSkillsDir).toHaveBeenCalledWith(
+      11, '~/.mao/runtime/mao.example.com/11/skills',
+    );
     expect(taskTerminalService.finishExecution).not.toHaveBeenCalledWith(
       11, 7, 'FAILED', expect.anything(), expect.anything(),
     );
@@ -2714,6 +2720,7 @@ describe('StreamingWsHandler tool_approval.alwaysAllow（V135）', () => {
   const sessionService = {
     getSession: vi.fn(), saveMessage: vi.fn(), updatePhase: vi.fn(), markPhaseIfIn: vi.fn(async () => true), updateField: vi.fn(),
     updateModelId: vi.fn(), assertModelSelectableForAgent: vi.fn(async () => {}), getMessages: vi.fn(), editMessageAndTruncate: vi.fn(), save: vi.fn(),
+    updateLocalSkillsDir: vi.fn(),
     findOwnedMessage: vi.fn(async () => null), listSubagentSessions: vi.fn(async () => []),
     cleanupIncompleteTail: vi.fn(async () => 0), updateContextTokens: vi.fn(),
     getLastUserMessage: vi.fn(async () => null), deleteMessageById: vi.fn(async () => undefined),

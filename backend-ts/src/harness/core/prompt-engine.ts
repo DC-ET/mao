@@ -501,10 +501,19 @@ export class PromptEngine {
     if (skillNames && skillNames.length > 0) {
       const catalog = this.buildSkillCatalog(context);
       if (hasText(catalog)) {
+        const isLocal = context.executionMode?.toUpperCase() === 'LOCAL';
+        // LOCAL 路径来自执行端上报（桌面带 hostKey / CLI 走 agent-cli）：未上报时不列错路径。
+        const hasSkillFilePaths = !isLocal
+          || hasText(context.localSkillsDir)
+          || (context.localUnsyncedSkills?.length ?? 0) > 0;
         let text = '## 可用技能\n\n';
         text += '以下技能可用。每个技能都是一份知识文档，用于指导你在特定场景下高效使用工具。\n';
         text += '技能副本位于会话运行时目录（不在用户项目目录内）。\n';
-        text += '如需阅读某个技能的完整内容，请使用 `read_file` 工具读取下方列出的文件路径。\n\n';
+        if (hasSkillFilePaths) {
+          text += '如需阅读某个技能的完整内容，请使用 `read_file` 工具读取下方列出的文件路径。\n\n';
+        } else {
+          text += '\n';
+        }
         // 技能白名单是提示层约束（执行层不设防），声明须带原因与替代出口，缺任一模型遵守率明显下降
         text += '你只能使用下方明确列出的技能：不要为了寻找更多技能而列举或搜索文件系统'
           + '（如搜索 SKILL.md、列出技能目录的父目录），也不要使用从其他途径得知的技能名'
@@ -752,9 +761,9 @@ export class PromptEngine {
       if (localFolderName) {
         sb += `\n  文件：\`${this.runtimeDataResolver.formatLocalUnsyncedSkillsPath(localFolderName)}\``;
         sb += '\n  （本地未同步：该技能仅存在于用户本地电脑，仅可用于当前本地任务；若需在云端模式任务中使用，用户需先在技能管理中上传）';
-      } else if (isLocal && sessionId != null) {
-        sb += `\n  文件：\`${this.runtimeDataResolver.formatLocalSkillsPath(sessionId, name)}\``;
-      } else if (userId != null && sessionId != null) {
+      } else if (isLocal && hasText(context.localSkillsDir)) {
+        sb += `\n  文件：\`${this.runtimeDataResolver.formatLocalSkillsPath(context.localSkillsDir!, name)}\``;
+      } else if (!isLocal && userId != null && sessionId != null) {
         sb += `\n  文件：\`${this.runtimeDataResolver.formatCloudSkillsPath(userId, sessionId, name)}\``;
       }
       sb += '\n';

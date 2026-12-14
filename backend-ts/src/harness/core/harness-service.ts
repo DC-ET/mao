@@ -463,6 +463,7 @@ export class HarnessService {
     context.memories = await this.loadMemories(session, runtimeUserId);
     context.agentName = agent.name;
     context.executionMode = executionMode;
+    context.localSkillsDir = executionMode.toUpperCase() === 'LOCAL' ? session.localSkillsDir ?? null : null;
     context.permissionLevel = session.permissionLevel;
     context.workspace = session.workspace;
     const environmentInfo = await this.environmentInfoProvider.fromSessionOrDetect(session);
