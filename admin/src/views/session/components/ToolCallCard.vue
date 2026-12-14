@@ -363,7 +363,7 @@ function toggleExpand() {
 .truncated-badge { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .expand-icon { color: var(--el-text-color-secondary); font-size: 12px; transform: rotate(-90deg); transition: transform 0.2s; }
 .expand-icon.expanded { transform: rotate(0deg); }
-.tool-body { padding: 10px 5px; border-top: 1px solid var(--el-border-color-lighter); }
+.tool-body { padding: 5px 5px; }
 .tool-path-row { display: block; max-width: 100%; margin-bottom: 6px; overflow: hidden; color: var(--el-text-color-secondary); font-family: 'SF Mono', Monaco, Consolas, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .code-block-wrapper { position: relative; margin-bottom: 8px; }
 .code-block-wrapper:last-child { margin-bottom: 0; }
