@@ -150,12 +150,12 @@ describe('completePendingAfterBind', () => {
     expect(result).toBe('identity-mismatch');
   });
 
-  it('dingtalk unionIdOf only uses senderUnionId（绑定的是事件里的发送者身份）', async () => {
+  it('dingtalk：senderUnionId 缺省时回退 senderUserid（入站匹配主键）完成绑定', async () => {
     const bind = vi.fn(async () => undefined);
     const result = await completePendingAfterBind({
       state: 'st',
       bindUserId: 5,
-      claim: async () => pending(),
+      claim: async () => ({ state: 'st', event: { senderUnionId: null, senderId: 'on_1', senderUserid: 'staff_1' } }),
       unionIdOf: dingtalkUnionIdOf,
       findUserIdByUnionId: async () => null,
       bind: (userId, unionId, pendingRow) => bind(userId, unionId, pendingRow.event.senderUserid),
@@ -165,8 +165,32 @@ describe('completePendingAfterBind', () => {
       failClaimed: async () => undefined,
     });
     expect(result).toBe('replayed');
-    // unionId 取 senderUnionId，第三参取 senderUserid（钉钉 bind 的完整身份）
-    expect(bind).toHaveBeenCalledWith(5, 'on_1', 'staff_1');
+    // 事件没有 senderUnionId：unionId 回退 senderUserid，第三参仍是 senderUserid
+    expect(bind).toHaveBeenCalledWith(5, 'staff_1', 'staff_1');
+  });
+
+  it('钉钉身份完全缺失时返回 identity-missing：不写绑定、不重放，也不报绑定成功', async () => {
+    const bind = vi.fn(async () => undefined);
+    const replay = vi.fn(async () => undefined);
+    const complete = vi.fn(async () => undefined);
+    const failClaimed = vi.fn(async () => undefined);
+    const result = await completePendingAfterBind({
+      state: 'st',
+      bindUserId: 5,
+      claim: async () => ({ state: 'st', event: { senderUnionId: null, senderId: null, senderUserid: null } }),
+      unionIdOf: dingtalkUnionIdOf,
+      findUserIdByUnionId: async () => null,
+      bind,
+      replay,
+      complete,
+      release: async () => undefined,
+      failClaimed,
+    });
+    expect(result).toBe('identity-missing');
+    expect(failClaimed).toHaveBeenCalledWith('st');
+    expect(bind).not.toHaveBeenCalled();
+    expect(replay).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
   });
 });
 
@@ -177,9 +201,10 @@ describe('feishuUnionIdOf / dingtalkUnionIdOf', () => {
     expect(feishuUnionIdOf({ event: { senderUnionId: null, senderId: null } })).toBeNull();
   });
 
-  it('dingtalk：只取 senderUnionId，不回退', () => {
-    expect(dingtalkUnionIdOf({ event: { senderUnionId: 'du_x' } })).toBe('du_x');
-    expect(dingtalkUnionIdOf({ event: { senderUnionId: null } })).toBeNull();
+  it('dingtalk：优先 senderUnionId，缺省回退 senderUserid', () => {
+    expect(dingtalkUnionIdOf({ event: { senderUnionId: 'du_x', senderUserid: 'staff_1' } })).toBe('du_x');
+    expect(dingtalkUnionIdOf({ event: { senderUnionId: null, senderUserid: 'staff_1' } })).toBe('staff_1');
+    expect(dingtalkUnionIdOf({ event: { senderUnionId: null, senderUserid: null } })).toBeNull();
   });
 });
 

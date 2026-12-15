@@ -17,7 +17,7 @@ export interface ChannelPendingRow {
   };
 }
 
-export type ChannelBindOutcome = 'no-pending' | 'replayed' | 'identity-mismatch' | 'replay-failed';
+export type ChannelBindOutcome = 'no-pending' | 'replayed' | 'identity-mismatch' | 'identity-missing' | 'replay-failed';
 
 /**
  * 密码绑定链接有效期：比 OAuth 宽（用户要打字）。定义在通道无关的 pending 生命周期策略里，
@@ -44,6 +44,8 @@ export function bindOutcomeToResult(
       return { status: 'partial', message: '绑定已生效，原消息未恢复，请回 IM 重新发送一条消息', senderName };
     case 'identity-mismatch':
       return { status: 'failed', message: `该${channelLabel}身份已绑定其它 Mao 账号，未改绑`, senderName };
+    case 'identity-missing':
+      return { status: 'failed', message: `无法识别你的${channelLabel}身份，请回 IM 重新发送一条消息`, senderName };
     case 'no-pending':
       return { status: 'failed', message: '链接已失效或已使用，请回 IM 重新发送一条消息', senderName };
   }
@@ -67,24 +69,27 @@ export async function completePendingAfterBind<TPending extends ChannelPendingRo
   const pending = await params.claim(params.state);
   if (pending == null) return 'no-pending';
   const unionId = params.unionIdOf(pending);
-  if (unionId != null) {
-    const existing = await params.findUserIdByUnionId(unionId);
-    if (existing != null && existing !== params.bindUserId) {
-      await params.failClaimed(params.state);
-      try {
-        await params.notifyMismatch?.(pending);
-      } catch (error) {
-        console.error(`通道绑定身份不一致通知失败, state=${params.state}`, error);
-      }
-      return 'identity-mismatch';
-    }
+  if (unionId == null) {
+    // 身份缺失时不能静默按成功处理：绑定没有写入，用户却会看到「绑定成功」并在下次发消息时再次收到绑定卡
+    await params.failClaimed(params.state);
+    return 'identity-missing';
+  }
+  const existing = await params.findUserIdByUnionId(unionId);
+  if (existing != null && existing !== params.bindUserId) {
+    await params.failClaimed(params.state);
     try {
-      await params.bind(params.bindUserId, unionId, pending);
+      await params.notifyMismatch?.(pending);
     } catch (error) {
-      // bind 失败（如钉钉身份字段不完整）把行放回 SENT，供恢复接管或用户重发后重试，不留死锁的 CLAIMED
-      await params.release(params.state).catch(() => undefined);
-      throw error;
+      console.error(`通道绑定身份不一致通知失败, state=${params.state}`, error);
     }
+    return 'identity-mismatch';
+  }
+  try {
+    await params.bind(params.bindUserId, unionId, pending);
+  } catch (error) {
+    // bind 失败（如钉钉身份字段不完整）把行放回 SENT，供恢复接管或用户重发后重试，不留死锁的 CLAIMED
+    await params.release(params.state).catch(() => undefined);
+    throw error;
   }
   try {
     await params.replay(pending);
@@ -102,9 +107,12 @@ export function feishuUnionIdOf(pending: { event: Pick<FeishuNormalizedMessage, 
   return pending.event.senderUnionId ?? pending.event.senderId ?? null;
 }
 
-/** 钉钉发送者 unionId（入站事件经平台签名背书，密码档绑定的就是事件里的发送者身份）。 */
-export function dingtalkUnionIdOf(pending: { event: { senderUnionId?: string | null } }): string | null {
-  return pending.event.senderUnionId ?? null;
+/**
+ * 钉钉发送者 unionId：事件经常不带 senderUnionId（开放平台文档列为可选），回退到企业内 userid。
+ * 入站匹配本来就以 senderUserid 为主键，密码档绑定的是事件发送者本人，因此回退不改变身份语义。
+ */
+export function dingtalkUnionIdOf(pending: { event: { senderUnionId?: string | null; senderUserid?: string | null } }): string | null {
+  return pending.event.senderUnionId ?? pending.event.senderUserid ?? null;
 }
 
 /** 拼密码绑定链接：siteBaseUrl 去尾斜杠后接 SPA 路由（Web 端 history 模式）。 */
