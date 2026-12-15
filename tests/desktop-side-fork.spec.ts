@@ -222,9 +222,9 @@ test.describe('Desktop - side fork (任意深度)', () => {
     await end.fill('2026-10-07')
     await end.press('Enter')
     await expect(end).toHaveValue('2026-10-07')
-    await dialog.locator('.search-header h2').click()
+    // 日期面板提交后仍浮在弹窗上盖住搜索框，用 focus 收起（不经过命中测试，不会被拦截）
+    await dialog.locator('.search-input input').focus()
     await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
-    await dialog.locator('.search-input input').click()
     await dialog.locator('.search-input input').fill('关键词')
     await expect(page.locator('.search-result-item')).toHaveCount(1)
     await page.locator('.search-result-item').first().click()

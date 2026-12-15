@@ -62,7 +62,9 @@ test('移动端搜索弹窗可滚动到末条结果', async ({ page }) => {
   await start.press('Enter')
   await end.fill('2026-08-07')
   await end.press('Enter')
-  await dialog.locator('.search-input input').click()
+  // 日期面板提交后仍浮在弹窗上盖住搜索框，用 focus 收起（不经过命中测试，不会被拦截）
+  await dialog.locator('.search-input input').focus()
+  await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
   await dialog.locator('.search-input input').fill('登录')
 
   await expect(dialog.locator('.search-result-item')).toHaveCount(40)

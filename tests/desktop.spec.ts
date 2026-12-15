@@ -567,9 +567,16 @@ async function selectSearchDateRange(page: Page, from = '2026-08-01', to = '2026
   await end.fill(to)
   await end.press('Enter')
   await expect(end).toHaveValue(to)
-  await dialog.locator('.search-header h2').click()
+  // 结束日期提交后日期面板仍浮在弹窗上方、正好盖住搜索框，click 会被它拦截到超时
+  // （满负载并行时更容易命中）。这里用 focus 把焦点移回搜索框——不经过命中测试，
+  // 面板随之收起。别改用 Escape：面板未提交时按 Esc 会把刚填的区间回滚成空值，
+  // 后续搜索直接落到「请选择时间范围」。
+  const keyword = dialog.locator('.search-input input')
+  await keyword.focus()
+  await expect(keyword).toBeFocused()
   await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
-  await dialog.locator('.search-input input').click()
+  // 面板收起后补一次真实点击：focus 不经过命中测试，只有 click 能证明搜索框没被别的东西盖住
+  await keyword.click()
 }
 
 test.describe('Session Search', () => {
