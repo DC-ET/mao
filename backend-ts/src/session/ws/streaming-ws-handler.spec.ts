@@ -64,6 +64,7 @@ describe('StreamingWsHandler', () => {
   };
   const taskTerminalService = { finishExecution: vi.fn() };
   const onScheduledTaskQueueConsumed = vi.fn(async () => undefined);
+  const userAgentModelService = { resolveForUser: vi.fn(async () => null) };
   const messageQueueService = {
     listPending: vi.fn(async () => []), enqueue: vi.fn(), dequeue: vi.fn(), getById: vi.fn(),
     delete: vi.fn(), moveToIndex: vi.fn(), enqueueHead: vi.fn(async () => undefined),
@@ -113,7 +114,7 @@ describe('StreamingWsHandler', () => {
   const ws: WsSocket = { id: 'ws-1', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
 
   const handler = new StreamingWsHandler({
-    registry, titleService, harnessService, sessionService, taskTerminalService, messageQueueService,
+    registry, titleService, harnessService, sessionService, taskTerminalService, messageQueueService, userAgentModelService,
     onScheduledTaskQueueConsumed,
     localToolSessionRegistry, localFileFetchService, localDeliveryFetchService, remoteFileProxyService, askUserQuestionsRegistry, embedPageToolRegistry, treeSignalPublisher, approvalRegistry, activityService,
     activityHeartbeat, sessionTodoMapper, agentLoop, shellSessionManager, skillSyncService,
@@ -789,6 +790,35 @@ describe('StreamingWsHandler', () => {
       11, 3, '转成CAD\n\n[图片 1] https://a/b.png', ['https://a/b.png'],
     );
     expect(harnessService.executeFromEvent).toHaveBeenCalled();
+  });
+
+  it('autoConsumeQueue 消费定时任务来源前应用入队用户偏好', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValue(7);
+    const queued = {
+      id: 9, sessionId: 99, content: 'scheduled', sortOrder: 1, images: null,
+      createdAt: '2026-12-15T10:00:00', scheduledTaskId: 3, userId: 7, sourceType: null,
+    };
+    const current = { ...session('CLOUD', 'IDLE'), id: 99, modelId: 88 };
+    sessionService.getSession.mockResolvedValue(current);
+    sessionService.saveMessage.mockResolvedValue(message(100, 'USER'));
+    messageQueueService.listPending.mockResolvedValue([queued]);
+    messageQueueService.dequeue.mockResolvedValue(queued);
+    userAgentModelService.resolveForUser.mockResolvedValue(21);
+
+    try {
+      await handler.autoConsumeQueue(99, 7);
+      expect(userAgentModelService.resolveForUser).toHaveBeenCalledWith(7, 5);
+      expect(sessionService.updateModelId).toHaveBeenCalledWith(99, 21);
+    } finally {
+      // 清掉本用例的会话占位与延迟执行任务，避免污染后续共享 handler 的用例。
+      (handler as unknown as { executionClaims: Set<number> }).executionClaims.delete(99);
+      (handler as unknown as { autoConsumingSessionIds: Set<number> }).autoConsumingSessionIds.delete(99);
+      executor.tasks.length = 0;
+      messageQueueService.listPending.mockResolvedValue([]);
+      messageQueueService.dequeue.mockReset();
+      userAgentModelService.resolveForUser.mockResolvedValue(null);
+    }
   });
 
   it('queueAndToolMessagesAreRoutedToCollaborators', async () => {

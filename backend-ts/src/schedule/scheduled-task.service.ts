@@ -124,6 +124,8 @@ export interface ScheduleSessionService {
   /** 「不存在即 null」读路径：停档期 / FAILED 收口 / reconcile 判「会话已删除」用。 */
   findSession(id: number): Promise<Session | null>;
   updatePhase(sessionId: number, phase: string): Promise<void>;
+  /** 定时任务执行前注入偏好模型；可选以兼容精简测试桩。 */
+  updateModelId?(sessionId: number, modelId: number): Promise<void>;
   saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
   getMessages(sessionId: number): Promise<Message[]>;
 }
@@ -355,6 +357,8 @@ export class ScheduledTaskService {
   private weixinInboundRepository: ScheduleWeixinInboundRepo | null = null;
   /** 微信回复下行失败时的 webhook 降级推送（可选注入）。 */
   private weixinWebhookFallback: { sendFallback(userId: number | null | undefined, replyText: string): Promise<boolean> } | null = null;
+  /** 用户级 Agent 模型偏好（2026-12-15）：每轮执行前解析，未注入时保持旧行为。 */
+  private userAgentModelPreference: { resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null> } | null = null;
   constructor(
     private readonly store: ScheduledTaskStore,
     private readonly sessionService: ScheduleSessionService,
@@ -377,6 +381,25 @@ export class ScheduledTaskService {
 
   setBudgetCheck(budgetCheck: ((target: { userId: number | null; agentId: number | null }) => Promise<{ message: string } | null>) | null): void {
     this.budgetCheck = budgetCheck;
+  }
+
+  setUserAgentModelPreference(service: { resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null> } | null): void {
+    this.userAgentModelPreference = service;
+  }
+
+  /** 定时任务执行前应用用户偏好；写回失败只告警，不阻断原有调度链。 */
+  private async applyUserAgentModelPreference(session: Session, userId: number): Promise<void> {
+    if (this.userAgentModelPreference == null || session.id == null || session.agentId == null) return;
+    try {
+      const modelId = await this.userAgentModelPreference.resolveForUser(userId, session.agentId);
+      if (modelId == null || session.modelId === modelId) return;
+      if (this.sessionService.updateModelId != null) {
+        await this.sessionService.updateModelId(session.id, modelId);
+      }
+      session.modelId = modelId;
+    } catch (error) {
+      console.warn(`定时任务应用用户模型偏好失败, sessionId=${session.id}: ${errorText(error)}`);
+    }
   }
 
   setFeishuResultPusher(pusher: ScheduledFeishuResultPusher | null): void {
@@ -707,6 +730,7 @@ export class ScheduledTaskService {
                   return;
                 }
               }
+              await this.applyUserAgentModelPreference(session, userId);
               const executionStartedAt = Date.now();
               startedAt = formatDateTime(new Date(executionStartedAt));
               await this.sessionService.updatePhase(task.sessionId!, 'RUNNING');
@@ -1008,6 +1032,7 @@ export class ScheduledTaskService {
           return;
         }
       }
+      await this.applyUserAgentModelPreference(loaded, ownerId);
       const executionStartedAt = Date.now();
       startedAt = formatDateTime(new Date(executionStartedAt));
       await this.sessionService.updatePhase(sessionId, 'RUNNING');

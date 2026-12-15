@@ -128,6 +128,10 @@ export interface WsHandlerDeps {
   taskTerminalService: {
     finishExecution(sessionId: number, userId: number, phase: string, executionId: string, reason?: string, notifySource?: TaskNotifySource): Promise<void>;
   };
+  /** 用户级 Agent 模型偏好（2026-12-15）：message_queue 消费定时任务/开放接口来源时按行 userId 应用。 */
+  userAgentModelService?: {
+    resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
+  } | null;
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
@@ -3352,6 +3356,23 @@ export class StreamingWsHandler {
         // 定时任务/触发器 busy 入队来源：执行终态后按绑定回写（lastExecutionStatus / 失败计数）
         if (headSettlement != null) {
           await this.adoptQueueSettlement(sessionId, headSettlement);
+        }
+        // 无人值守排队消息（定时任务/OpenAPI/Webhook/Signal）在真正执行前按入队用户应用偏好。
+        // 不能在 executeTask/OpenRun 入队时写：等待期间其它消息可能覆盖 session.model_id。
+        if (this.deps.userAgentModelService != null && (head.scheduledTaskId != null || head.sourceType != null)) {
+          try {
+            const queuedSession = await this.deps.sessionService.getSession(sessionId);
+            const preferenceModelId = await this.deps.userAgentModelService.resolveForUser(
+              head.userId ?? queuedSession.userId ?? null,
+              queuedSession.agentId,
+            );
+            if (preferenceModelId != null && queuedSession.modelId !== preferenceModelId) {
+              await this.deps.sessionService.updateModelId(sessionId, preferenceModelId);
+            }
+          } catch (error) {
+            // 偏好只是辅助信息，读取/写回失败都不应阻断队列消费。
+            console.warn(`WS 队列应用用户模型偏好失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
         }
         await this.sendQueueUpdated(sessionId, userId);
         const messageContent: unknown = imageList.length === 0 ? content : contentParts(content, imageList);

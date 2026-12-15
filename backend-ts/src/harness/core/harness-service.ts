@@ -23,6 +23,7 @@ import type { SessionHistoryLoader } from './session-history-loader.js';
 import type { SessionCompactionOrchestrator } from './session-compaction-orchestrator.js';
 import { CompactionCancelledException, CompactionContextOverflowException, CompactionPayloadOverflowException } from './compaction-service.js';
 import { CompactionStateReloadException } from './session-compaction-orchestrator.js';
+import { resolveRuntimeUserId } from './runtime-identity.js';
 import type { ActiveContextCalculator } from './active-context-calculator.js';
 import type { ToolRegistry } from '../tool/tool-registry.js';
 import type { Tool } from '../tool/tool.js';
@@ -135,6 +136,10 @@ export class HarnessService {
      * （context.progressNote=null），行为与改造前一致。
      */
     private readonly progressNoteSettings?: { loadProgressNoteConfig(): Promise<{ silentRounds: number; cooldownRounds: number; maxPerExecution: number } | null> } | null,
+    /** 用户级 Agent 模型偏好解析（技术方案 2026-12-15）：未注入时跳过，行为与改造前一致。 */
+    private readonly userAgentModelPreference?: {
+      resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
+    } | null,
   ) {}
 
   /**
@@ -158,9 +163,7 @@ export class HarnessService {
 
   /** 运行身份（技术方案 2026-11-04 §5.2）：execution 下为本次发言者，owner 下为会话归属。 */
   private runtimeUserFor(session: Session, executionUserId?: number | null): number | null {
-    return this.runtimeIdentityMode === 'execution'
-      ? (executionUserId ?? session.userId ?? null)
-      : (session.userId ?? null);
+    return resolveRuntimeUserId(session, executionUserId, this.runtimeIdentityMode);
   }
 
   /** 运行身份落库（§5.2）：失败仅告警不阻断本轮；身份以内存值为准。 */
@@ -387,21 +390,28 @@ export class HarnessService {
     if (session == null) throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
     const agent = await this.agentMapper.selectById(session.agentId!);
     if (agent == null) throw new BusinessException(ErrorCode.AGENT_NOT_FOUND);
-    // 模型解析链：会话显式指定优先（不可解析保持报错）；未指定时 Agent 默认模型（不可解析时跳过）→ 全局默认模型
+    const executionMode = session.executionMode ?? 'CLOUD';
+    // 运行身份（技术方案 2026-11-04 §5.2）：先算身份、落库，再同步技能/构建（恢复窗口最小）。
+    // 注意必须在模型解析前算：偏好兜底需要按本轮运行身份取用户。
+    const runtimeUserId = this.runtimeUserFor(session, executionUserId);
+    // 模型解析链：会话显式指定优先（不可解析保持报错）；未指定时偏好 → Agent 默认模型（不可解析时跳过）→ 全局默认模型
     let llmModel: LlmModel | null;
     if (session.modelId != null) {
       llmModel = await this.resolveModel(session.modelId);
     } else {
-      llmModel = agent.defaultModelId != null ? await this.llmModelMapper.selectById(agent.defaultModelId) : null;
+      const preferenceModelId = this.userAgentModelPreference != null
+        ? await this.userAgentModelPreference.resolveForUser(runtimeUserId, session.agentId)
+        : null;
+      llmModel = preferenceModelId != null ? await this.resolveModel(preferenceModelId) : null;
+      if (llmModel == null) {
+        llmModel = agent.defaultModelId != null ? await this.llmModelMapper.selectById(agent.defaultModelId) : null;
+      }
       if (llmModel == null) {
         llmModel = await this.resolveModel(null);
       }
     }
     if (llmModel == null) throw new BusinessException(ErrorCode.MODEL_NOT_FOUND);
 
-    const executionMode = session.executionMode ?? 'CLOUD';
-    // 运行身份（技术方案 2026-11-04 §5.2）：先算身份、落库，再同步技能/构建（恢复窗口最小）。
-    const runtimeUserId = this.runtimeUserFor(session, executionUserId);
     await this.persistRuntimeUser(sessionId, runtimeUserId);
     // 身份段只在两侧不一致时渲染：显示名查询也只在需要时做（避免私聊/定时任务每轮多一次查库）。
     const identityMismatch = runtimeUserId != null && (session.userId ?? null) !== runtimeUserId;

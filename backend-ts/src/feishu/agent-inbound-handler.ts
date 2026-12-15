@@ -310,6 +310,10 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     threadSessionControl?: FeishuThreadSessionControl;
     /** 新会话标题生成（未配置时跳过 LLM 命名，保留默认标题）。 */
     titleGenerator?: FeishuTitleGenerator;
+    /** 每轮执行前重放机器人/用户偏好配置（技术方案 2026-12-15）：覆盖消息忙碌期间交错入队的模型覆盖。 */
+    applyBotConfig?: (sessionId: number, botId: number, executionUserId: number | null) => Promise<void>;
+    /** 失败卡重试前只重放用户偏好（无机器人上下文；技术方案 2026-12-15 §6.3）。 */
+    applyUserModelPreference?: (sessionId: number, executionUserId: number | null) => Promise<void>;
     /** 文本回复发送：成功返回飞书 message_id（供出站映射），失败返回 null（内部可抛错，由 reply 统一容错）。 */
     onReply?: (context: FeishuInboundContext, text: string, sessionId?: number) => Promise<string | null>;
     /**
@@ -442,6 +446,12 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       } catch (e) {
         // 读取失败回落 owner（与崩溃恢复同源语义），但留痕：否则「身份漂移」在故障时静默复现。
         console.warn(`飞书重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${errorText(e)}`);
+      }
+      try {
+        await this.options.applyUserModelPreference?.(sessionId, retryRuntimeUserId);
+      } catch (error) {
+        // 偏好只是辅助信息，写回失败不应阻断重试执行。
+        console.warn(`飞书重试应用用户模型偏好失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       await this.options.harnessService.execute(
         sessionId, null,
@@ -996,6 +1006,12 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     let executionId = '';
     let cardListener: FeishuCardProgressListener | null = null;
     try {
+      if (this.options.applyBotConfig != null) {
+        const botId = this.options.resolveBotId?.(context.accountId) ?? Number(context.accountId);
+        if (Number.isFinite(botId)) {
+          await this.options.applyBotConfig(sessionId, botId, executionUserId);
+        }
+      }
       // 图片/文件 reply 锚点：本轮开始记录触发消息、finally 清空。两处各自吞错——finally 里直接
       // await 一旦 reject 会顶掉 try 块的原返回值，begin 抛错则会把整轮误标 FAILED（不依赖端口实现自觉吞错）。
       try {

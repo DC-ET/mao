@@ -17,6 +17,8 @@ export interface OpenRunDeps {
     /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
     getSession(id: number): Promise<Session>;
     updatePhase(sessionId: number, phase: string): Promise<void>;
+    /** 偏好注入需要写回会话模型；可选以兼容精简测试桩。 */
+    updateModelId?(sessionId: number, modelId: number): Promise<void>;
     saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
     /**
      * 位置签名必须与 SessionService.createSession（session.service.ts:97-114）逐位一致：
@@ -55,6 +57,10 @@ export interface OpenRunDeps {
   agentLookup: {
     findById(id: number): Promise<{ id?: number; name?: string | null; enabled?: number | null } | null>;
   };
+  /** 用户级 Agent 模型偏好（2026-12-15）：新会话/复用会话都按发起用户解析。 */
+  userAgentModelService?: {
+    resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
+  } | null;
   /** WS handler 在途执行判定（hasExecutionClaim），与 schedule 域同源注入。 */
   isSessionBusy: (sessionId: number) => boolean;
   /**
@@ -183,6 +189,13 @@ export class OpenRunService {
         // 忙则排队：落 source_type + open_trigger_id 两列（类比 scheduledTaskId 回写绑定）
         await this.deps.messageQueueService.enqueue(sessionId, input.userId, message, null, null, input.source, input.triggerId ?? null, input.callLogId ?? null);
         return { sessionId, messageId: null, queued: true, terminalPhase: 'COMPLETED' as const };
+      }
+
+      // 未显式携带模型的开放触发：偏好优先于会话旧模型（复用会话时 session.model_id 往往非空）。
+      const preferenceModelId = await this.deps.userAgentModelService?.resolveForUser(input.userId, latest.agentId) ?? null;
+      if (preferenceModelId != null) {
+        await this.deps.sessionService.updateModelId?.(sessionId, preferenceModelId);
+        session.modelId = preferenceModelId;
       }
 
       const executionId = randomUUID();

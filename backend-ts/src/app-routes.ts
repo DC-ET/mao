@@ -22,6 +22,8 @@ import type { AgentSuggestedQuestionService } from './agent/agent-suggested-ques
 import type { McpServerValidatorImpl } from './agent/mcp-validator.js';
 import type { HttpToolValidatorImpl } from './http-tool/http-tool-validator.js';
 import type { ModelService } from './model/model.service.js';
+import type { UserAgentModelService } from './model/user-agent-model.service.js';
+import { registerUserAgentModelRoutes } from './model/user-agent-model.routes.js';
 import type { SystemSettingService } from './settings/settings.service.js';
 import type { UserCommandService } from './command/command.service.js';
 import type { SkillLoader } from './harness/skill/skill-loader.js';
@@ -232,6 +234,7 @@ export interface RouteDeps {
 
   // model
   modelService: ModelService;
+  userAgentModelService: UserAgentModelService;
 
   // settings
   settingService: SystemSettingService;
@@ -416,6 +419,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     sendDownloadTickets,
     mcpValidator,
     modelService,
+    userAgentModelService,
     settingService, activateContainerRuntime, runtimeModeResolver, containerHostsResolver, containerAutoUpgradeResolver, containerOps,
     skillDeps,
     commandService, commandRepo, skillLoader, skillSync, roleSkillGrantService,
@@ -480,6 +484,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       });
     });
     registerUserRoutes(api, userService, userRepo, permissionService, containerOps);
+    registerUserAgentModelRoutes(api, { userAgentModelService, permissionService, userRepo });
     if (containerOps) {
       registerAdminContainerRoutes(api, {
         containerOps,
