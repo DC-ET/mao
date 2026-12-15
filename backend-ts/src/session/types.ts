@@ -114,6 +114,10 @@ export interface MessageQueue {
   openTriggerId?: number | null;
   /** API/WEBHOOK 入队时的调用流水绑定，消费终态后回写 open_api_call_log */
   openCallLogId?: number | null;
+  /** 信号哨兵主键（技术方案 2026-12-15 §3.1）：相邻排队消息追加合并的身份依据，NULL=非哨兵入队 */
+  signalWatcherId?: number | null;
+  /** 尚未合并的单条哨兵消息的触发时间（首次合并写入正文头部后清空，仅供后端使用） */
+  signalSingleTriggeredAt?: string | null;
   deleted?: number;
   createdAt?: string | null;
   updatedAt?: string | null;

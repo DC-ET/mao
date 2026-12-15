@@ -66,7 +66,7 @@ describe('StreamingWsHandler', () => {
   const onScheduledTaskQueueConsumed = vi.fn(async () => undefined);
   const userAgentModelService = { resolveForUser: vi.fn(async () => null) };
   const messageQueueService = {
-    listPending: vi.fn(async () => []), enqueue: vi.fn(), dequeue: vi.fn(), getById: vi.fn(),
+    listPending: vi.fn(async () => []), enqueue: vi.fn(), dequeue: vi.fn(), getById: vi.fn(), takeById: vi.fn(async () => null),
     delete: vi.fn(), moveToIndex: vi.fn(), enqueueHead: vi.fn(async () => undefined),
   };
   const localToolSessionRegistry = {
@@ -123,6 +123,34 @@ describe('StreamingWsHandler', () => {
     compactionSignalBus,
   } as unknown as WsHandlerDeps);
 
+describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () => {
+  it('推送完整快照；失败只记日志不外抛', async () => {
+    await handler.refreshQueue(11, 7);
+    expect(registry.send).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'queue_updated', sessionId: 11 }));
+
+    messageQueueService.listPending.mockRejectedValueOnce(new Error('db down'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(handler.refreshQueue(11, 7)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('sessionId=11'));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('并发刷新同一会话按提交顺序执行，不并发写快照', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    messageQueueService.listPending.mockImplementation(async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return [];
+    });
+    await Promise.all([handler.refreshQueue(11, 7), handler.refreshQueue(11, 7)]);
+    expect(maxInFlight).toBe(1);
+  });
+});
+
   describe('后台子代理会话调度', () => {
     const snapshot = { sessionId: 11, revision: 37, mainState: 'IDLE', activeChildren: 2,
       unhandledResults: 0, queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true };
@@ -140,7 +168,7 @@ describe('StreamingWsHandler', () => {
         finish: vi.fn(async () => undefined), canAutoDrain: vi.fn(async () => false), snapshot: vi.fn(async () => snapshot),
       };
       const queue = { ...messageQueueService, listPending: vi.fn(async () => [row]), getById: vi.fn(async () => row),
-        dequeue: vi.fn(async () => row), delete: vi.fn(async () => true), restore: vi.fn(),
+        dequeue: vi.fn(async () => row), takeById: vi.fn(async () => ({ ...row, status: 'CLAIMED' })), delete: vi.fn(async () => true), restore: vi.fn(),
         saveClaimedMessage: vi.fn(async () => ({ id: 99 })), startClaimedMessage: vi.fn(async () => undefined) };
       const manager = { cancelAllForParent: vi.fn(), cancelForChild: vi.fn(async () => true) };
       const agentExecutor = vi.fn((fn: () => Promise<void>) => executor.submit(fn));
@@ -271,6 +299,23 @@ describe('StreamingWsHandler', () => {
       } finally { vi.useRealTimers(); }
     });
 
+    it('手动发送用锁内最新正文：预读之后提交的追加段不会漏', async () => {
+      const { h, send, queue } = setup();
+      queue.getById.mockResolvedValue({ ...row, content: '旧任务' });
+      queue.takeById.mockResolvedValue({ ...row, status: 'CLAIMED', content: '旧任务\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n追加段' });
+      await send('insert_message', { queueId: 23 });
+      await executor.runAll();
+      expect(queue.takeById).toHaveBeenCalledWith(11, 23, 'r1');
+      // 交给 Agent 的正文必须来自认领时读到的同一行，不能用预读快照
+      expect(queue.saveClaimedMessage).toHaveBeenCalledWith(11, 23, 'r1', '旧任务\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n追加段');
+      expect(registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+        type: 'queue_message_consumed',
+        data: expect.objectContaining({ content: '旧任务\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n追加段' }),
+      }));
+      expect(queue.delete).not.toHaveBeenCalled();
+      expect(h.isPromotionPending(11)).toBe(false);
+    });
+
     it('唤醒释放超时不抢占、不出队，清理提升意图', async () => {
       vi.useFakeTimers();
       try {
@@ -330,7 +375,7 @@ describe('StreamingWsHandler', () => {
         await executor.runAll();
         expect(manager.cancelAllForParent).not.toHaveBeenCalled();
         expect(dispatch.tryStart.mock.calls[1]).toEqual([11, 'MANUAL_PROMOTE']);
-        expect(queue.delete).toHaveBeenCalledExactlyOnceWith(23, 'promoted');
+        expect(queue.takeById).toHaveBeenCalledExactlyOnceWith(11, 23, 'promoted');
         expect(queue.dequeue).not.toHaveBeenCalled();
         expect(dispatch.finish.mock.calls).toEqual([[11, 'first', 'CANCELLED'], [11, 'promoted', 'COMPLETED']]);
         expect(onScheduledTaskQueueConsumed).toHaveBeenCalledExactlyOnceWith(8, 'COMPLETED');
@@ -1799,7 +1844,7 @@ describe('StreamingWsHandler', () => {
       submit.mockRestore();
     }
     // 回补队首的同时必须删掉已落库的 USER，否则下次消费会重复落库同一条消息
-    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null);
+    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
     expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 100);
   });
 
@@ -1823,7 +1868,7 @@ describe('StreamingWsHandler', () => {
     } finally {
       registry.send.mockReset();
     }
-    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null);
+    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
     expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 101);
   });
 
@@ -2627,7 +2672,8 @@ describe('StreamingWsHandler', () => {
       sessionService.saveMessage.mockResolvedValue(message(77, 'USER'));
       sessionService.deleteMessageById.mockResolvedValue(undefined);
       messageQueueService.getById.mockResolvedValue({ id: 5, sessionId: 11, status: 'PENDING', content: 'insert-me', images: null, scheduledTaskId: 9 });
-      messageQueueService.delete.mockResolvedValue(undefined);
+      // 预读只用于判断能否发起操作；认领与正文都来自锁内最新行
+      messageQueueService.takeById.mockResolvedValue({ id: 5, sessionId: 11, userId: 7, status: 'CLAIMED', content: 'insert-me', images: null, scheduledTaskId: 9 });
       messageQueueService.enqueueHead.mockResolvedValue(undefined);
       // 第一次 listPending（删行后的 sendQueueUpdated）抛 DB 异常，补偿内重试恢复
       messageQueueService.listPending.mockRejectedValueOnce(new Error('db down')).mockResolvedValue([]);
@@ -2638,7 +2684,7 @@ describe('StreamingWsHandler', () => {
       await executor.runAll();
 
       expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 77);
-      expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'insert-me', null, 9, 'SCHEDULED', null, null);
+      expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'insert-me', null, 9, 'SCHEDULED', null, null, null, null);
       expect(handler.hasExecutionClaim(11)).toBe(false);
     });
 
@@ -3044,7 +3090,7 @@ describe('StreamingWsHandler tool_approval.alwaysAllow（V135）', () => {
   };
   const taskTerminalService = { finishExecution: vi.fn() };
   const messageQueueService = {
-    listPending: vi.fn(async () => []), enqueue: vi.fn(), dequeue: vi.fn(), getById: vi.fn(),
+    listPending: vi.fn(async () => []), enqueue: vi.fn(), dequeue: vi.fn(), getById: vi.fn(), takeById: vi.fn(async () => null),
     delete: vi.fn(), moveToIndex: vi.fn(), enqueueHead: vi.fn(async () => undefined),
   };
   const localToolSessionRegistry = {

@@ -1,4 +1,4 @@
-import { sessionDispatch, type DispatchOutcome } from '../session/session-dispatch-coordinator.js';
+import { sessionDispatch, type DispatchOutcome, type SessionDispatchCoordinator } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
@@ -8,9 +8,35 @@ import type { SessionSource } from '../session/session.repository.js';
 import { withSessionLock } from '../schedule/scheduled-task.service.js';
 import { isActivePhase } from '../session/session-vo.js';
 import type { MessageQueueSource } from '../session/types.js';
+import type { SignalEnqueueMode, SignalEnqueueOutcome } from '../session/message-queue.service.js';
+import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 
-/** 开放触发支持的消息长度上限（技术方案 §5.3）。 */
-export const OPEN_RUN_MESSAGE_MAX_LENGTH = 32000;
+/**
+ * 开放触发支持的消息长度上限（技术方案 §5.3）。
+ * 常量已下沉到无依赖公共模块：队列合并需要同一上限，又不能反向依赖 openapi 域。
+ */
+export { OPEN_RUN_MESSAGE_MAX_LENGTH };
+
+/** 内部哨兵触发身份（技术方案 2026-12-15 §3.1）：只由 WatcherService 生成，外部请求体不能指定。 */
+export interface OpenRunSignal {
+  /** 稳定的哨兵主键：同名、同模板、同 Agent 都不能代替 */
+  watcherId: number;
+  /** 本次触发时间（上海时间、秒精度），仅在合并时写入正文时间头 */
+  triggeredAt: string;
+}
+
+/** 入队成功的统一结果：不启动新一轮，由原调度器继续消费。 */
+function queuedResult(sessionId: number): OpenRunResult {
+  return { sessionId, messageId: null, queued: true, terminalPhase: 'COMPLETED' };
+}
+
+/** 只有 source=SIGNAL 且身份完整的内部触发参与合并；其余一律按原逻辑入队。 */
+function normalizeSignal(signal: OpenRunSignal | null | undefined): OpenRunSignal | null {
+  if (signal == null) return null;
+  if (!Number.isInteger(signal.watcherId) || signal.watcherId <= 0) return null;
+  if (typeof signal.triggeredAt !== 'string' || signal.triggeredAt.trim() === '') return null;
+  return { watcherId: signal.watcherId, triggeredAt: signal.triggeredAt };
+}
 
 /** 与 ScheduledTaskService.executeTask 同构的精简执行依赖（决策 2：不重构 schedule 域）。 */
 export interface OpenRunDeps {
@@ -48,6 +74,11 @@ export interface OpenRunDeps {
   };
   messageQueueService: {
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<unknown>;
+    /** 哨兵专用入队（技术方案 2026-12-15 §4.1）：同事务内决定追加队尾还是另插一条。 */
+    enqueueSignal(
+      input: { sessionId: number; userId: number; content: string; watcherId: number; triggeredAt: string },
+      mode: SignalEnqueueMode,
+    ): Promise<SignalEnqueueOutcome>;
   };
   harnessService: {
     executeFromEvent(sessionId: number, executionId: string, listener: unknown): Promise<void>;
@@ -69,6 +100,11 @@ export interface OpenRunDeps {
    * 命中抛 BusinessException(BUDGET_EXCEEDED) → Result 信封 code≠0。
    */
   budgetCheck?: (target: { userId: number; agentId: number }) => Promise<{ message: string } | null>;
+  /**
+   * 队列快照刷新回调（技术方案 2026-12-15 §5）：哨兵新增或合并提交后调用一次，
+   * 由装配层接 StreamingWsHandler 的队列推送入口。失败只记录，不回滚已提交的触发。
+   */
+  onQueueChanged?: ((sessionId: number, userId: number) => Promise<void>) | null;
   /** 注入的 live WS 执行路径（createScheduledLiveExecution）；null 时走 no-op listener 兜底。 */
   liveExecution: ((session: Session, userId: number, executionId: string, savedMessage: Message, startedAt?: number, scheduledTaskId?: number | null, source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null) => Promise<void>) | null;
 }
@@ -84,6 +120,11 @@ export interface OpenRunInput {
   triggerId?: number | null;
   /** 入站调用流水 id，busy 入队后由消费侧回写终态。 */
   callLogId?: number | null;
+  /**
+   * 内部哨兵身份（技术方案 2026-12-15 §3.1）：仅有 WatcherService 传值，外部请求体不能指定。
+   * 满足 source=SIGNAL 且身份完整时才参与相邻排队消息追加合并。
+   */
+  signal?: OpenRunSignal | null;
 }
 
 export interface OpenRunResult {
@@ -179,6 +220,9 @@ export class OpenRunService {
       throw new BusinessException(ErrorCode.INTERNAL_ERROR, '会话创建失败');
     }
 
+    // 内部哨兵身份：只有 source=SIGNAL 且 WatcherService 传了完整身份才参与合并。
+    const signal = input.source === 'SIGNAL' ? normalizeSignal(input.signal) : null;
+
     return withSessionLock(sessionId, async () => {
       // 锁内重读：排队期间会话可能被并发改相位/删除（已删由 getSession 抛 SESSION_NOT_FOUND，口径不变）
       const latest = await this.deps.sessionService.getSession(sessionId);
@@ -187,12 +231,23 @@ export class OpenRunService {
       }
       const busy = this.deps.isSessionBusy(sessionId) || isActivePhase(latest.phase);
       const dispatch = sessionDispatch();
+      if (busy) {
+        // 忙则排队：哨兵命中同源队尾就追加，否则落 source_type + open_trigger_id 按原样入队。
+        return this.enqueueBusy(input, sessionId, message, signal);
+      }
+      // 已有会话且看似空闲：先看当时的队尾是否有同源触发在等（上轮刚结束、队列尚未取走的场景）。
+      // 只处理已在排队的同源消息，不改变其它来源的调度优先级；新建会话不可能命中，跳过探测。
+      // 队列接下来不会被自动消费时（失败暂停 / 调度暂停 / 子任务结果在等）也不追加：
+      // 否则这次触发会被记为成功却一直留在队列里，保持原「直接执行」口径更安全。
+      if (signal != null && input.sessionId != null && await this.queueWillDrain(dispatch, sessionId)) {
+        const probe = await this.enqueueSignal(input, sessionId, message, signal, 'onlyIfMatching');
+        if (probe !== 'miss') return queuedResult(sessionId);
+      }
       // source 由 WatcherService / 开放路由分别写死；不接受请求体指定准入级别。
-      const runId = busy ? null : await dispatch?.tryStart(sessionId, input.source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
+      const runId = await dispatch?.tryStart(sessionId, input.source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
       if (runId === null) {
-        // 忙则排队：落 source_type + open_trigger_id 两列（类比 scheduledTaskId 回写绑定）
-        await this.deps.messageQueueService.enqueue(sessionId, input.userId, message, null, null, input.source, input.triggerId ?? null, input.callLogId ?? null);
-        return { sessionId, messageId: null, queued: true, terminalPhase: 'COMPLETED' as const };
+        // 预约被拒：必须在锁内重新读取队尾（不复用上面探测的结果），一次事务完成合并或插入。
+        return this.enqueueBusy(input, sessionId, message, signal);
       }
 
       let outcome: DispatchOutcome = 'RELEASED';
@@ -204,6 +259,67 @@ export class OpenRunService {
         if (runId != null) await dispatch!.finish(sessionId, runId, outcome);
       }
     });
+  }
+
+  /**
+   * 队列接下来是否会被自动消费（技术方案 2026-12-15 §4.1 实施取舍）：与调度器 sweep 的
+   * AUTO_DRAIN 判定同源——失败暂停 / 调度暂停 / 有未处理子任务结果时不合并没有意义。
+   * 未装配调度器（精简测试桩）按「会消费」处理，保持既有行为。
+   */
+  private async queueWillDrain(
+    dispatch: SessionDispatchCoordinator | null | undefined, sessionId: number,
+  ): Promise<boolean> {
+    if (dispatch == null) return true;
+    try {
+      return await dispatch.canAutoDrain(sessionId);
+    } catch (e) {
+      // 判定失败按「不会消费」保守处理：宁可直跑一轮，也不让触发滞留在队列里。
+      console.warn(`队列自动消费判定失败, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  }
+
+  /**
+   * 入队出口：忙或预约被拒时使用。哨兵带内部身份时一次事务完成合并或插入，
+   * 否则沿用原有 enqueue（source/trigger/callLog 三列照旧落库）。
+   */
+  private async enqueueBusy(
+    input: OpenRunInput, sessionId: number, message: string, signal: OpenRunSignal | null,
+  ): Promise<OpenRunResult> {
+    if (signal == null) {
+      // 落 source_type + open_trigger_id 两列（类比 scheduledTaskId 回写绑定）
+      await this.deps.messageQueueService.enqueue(
+        sessionId, input.userId, message, null, null, input.source, input.triggerId ?? null, input.callLogId ?? null,
+      );
+      return queuedResult(sessionId);
+    }
+    await this.enqueueSignal(input, sessionId, message, signal, 'always');
+    return queuedResult(sessionId);
+  }
+
+  /** 哨兵入队：merged/inserted 已提交（提交后刷新队列快照），miss 表示未写任何数据。 */
+  private async enqueueSignal(
+    input: OpenRunInput, sessionId: number, message: string, signal: OpenRunSignal, mode: SignalEnqueueMode,
+  ): Promise<SignalEnqueueOutcome> {
+    const outcome = await this.deps.messageQueueService.enqueueSignal({
+      sessionId,
+      userId: input.userId,
+      content: message,
+      watcherId: signal.watcherId,
+      triggeredAt: signal.triggeredAt,
+    }, mode);
+    if (outcome !== 'miss') await this.notifyQueueChanged(sessionId, input.userId);
+    return outcome;
+  }
+
+  /** 队列刷新推送：失败只记录会话与错误（不打印正文），不回滚已经提交的触发。 */
+  private async notifyQueueChanged(sessionId: number, userId: number): Promise<void> {
+    if (this.deps.onQueueChanged == null) return;
+    try {
+      await this.deps.onQueueChanged(sessionId, userId);
+    } catch (e) {
+      console.warn(`队列刷新推送失败, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private async execute(input: OpenRunInput, sessionId: number, session: Session, latest: Session,

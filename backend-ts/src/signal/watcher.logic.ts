@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { clipByCodePoints } from '../common/utf8.js';
+import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 import type { SignalCompareMode } from './types.js';
 
 /**
@@ -11,8 +12,24 @@ import type { SignalCompareMode } from './types.js';
 export const DIFF_SNIPPET_MAX_CHARS = 500;
 /** JSON 路径最大段数。 */
 export const MAX_JSON_PATH_SEGMENTS = 16;
-/** 渲染后 prompt 上限（与 OPEN_RUN_MESSAGE_MAX_LENGTH 对齐）。 */
-export const WATCHER_PROMPT_MAX_LENGTH = 32000;
+/** 渲染后 prompt 上限：与 OpenRun 门禁同源（同一常量，避免两处漂移）。 */
+export const WATCHER_PROMPT_MAX_LENGTH = OPEN_RUN_MESSAGE_MAX_LENGTH;
+/** 截断标记（prompt 与 diff 片段共用文案）。 */
+const TRUNCATION_SUFFIX = '…（已截断）';
+
+/**
+ * 按 UTF-16 码元截断且不拆代理对：与 `string.length` / OpenRun 门禁同口径。
+ * 码点裁剪遇到 emoji 等星平面字符会给出 2 倍长度，不能用来保证上限。
+ */
+function clipByLength(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
+}
 
 /** 判定值不可用（探针失败 / JSON 解析失败 / 路径取不到值）。 */
 export class ProbeValueError extends Error {}
@@ -105,7 +122,7 @@ export function computeValueHash(input: ComputeValueInput): string {
 
 /** 截断（diff 单侧片段的统一口径，check 行 / watcher 行均复用此口径）。码点口径：切点不落 emoji 中间。 */
 export function truncateSnippet(text: string, max: number = DIFF_SNIPPET_MAX_CHARS): string {
-  return text.length <= max ? text : `${clipByCodePoints(text, max)}…（已截断）`;
+  return text.length <= max ? text : `${clipByCodePoints(text, max)}${TRUNCATION_SUFFIX}`;
 }
 
 function truncate(text: string, max: number): string {
@@ -148,7 +165,8 @@ export function renderWatcherPrompt(template: string, vars: RenderVars): string 
   const base = template ?? '';
   let out = base.replace(/\{(diff|url|name)\}/g, (_match, key: string) => vars[key as keyof RenderVars] ?? '');
   if (out.length > WATCHER_PROMPT_MAX_LENGTH) {
-    out = `${clipByCodePoints(out, WATCHER_PROMPT_MAX_LENGTH)}…（已截断）`;
+    // 截断标记自身也占上限：先留出它的长度，渲染结果才能稳定通过 OpenRun 门禁。
+    out = `${clipByLength(out, WATCHER_PROMPT_MAX_LENGTH - TRUNCATION_SUFFIX.length)}${TRUNCATION_SUFFIX}`;
   }
   return out;
 }

@@ -114,10 +114,48 @@ export class MessageQueueRepository {
         sourceType: item.sourceType ?? null,
         openTriggerId: item.openTriggerId ?? null,
         openCallLogId: item.openCallLogId ?? null,
+        signalWatcherId: item.signalWatcherId ?? null,
+        signalSingleTriggeredAt: item.signalSingleTriggeredAt ?? null,
         deleted: 0,
     });
     item.id = id;
     return id;
+  }
+
+  /**
+   * 合并追加专用（技术方案 2026-12-15 §4.1）：只改正文与单条时间，条件更新把并发认领、
+   * 删除、改来源挡在外面。返回受影响行数，调用方必须校验为 1，异常回滚而非再插一条。
+   */
+  async updateSignalContent(
+    id: number,
+    sessionId: number,
+    userId: number | null,
+    watcherId: number,
+    content: string,
+    signalSingleTriggeredAt: string | null,
+  ): Promise<number> {
+    const result = await this.db.execute(
+      `UPDATE message_queue SET content = ?, signal_single_triggered_at = ?
+        WHERE id = ? AND session_id = ? AND user_id <=> ? AND source_type = 'SIGNAL'
+          AND signal_watcher_id = ? AND status = 'PENDING' AND ${notDeleted()}`,
+      [content, signalSingleTriggeredAt, id, sessionId, userId, watcherId],
+    );
+    return result.affectedRows;
+  }
+
+  /**
+   * 手动发送的锁内取最新行并认领（技术方案 2026-12-15 §4.2）：先读再单独 delete 会漏掉
+   * 两步之间提交的追加段，此处读取与认领在同一行锁下完成。
+   */
+  async takeById(sessionId: number, queueId: number, runId?: string): Promise<MessageQueue | null> {
+    const item = await this.findByIdForUpdate(queueId);
+    if (!item || item.sessionId !== sessionId || item.status !== 'PENDING') return null;
+    if (runId != null) await this.claim(item, runId);
+    else {
+      item.status = 'DELETED';
+      await this.updateById(item);
+    }
+    return item;
   }
 
   async updateById(item: MessageQueue): Promise<void> {

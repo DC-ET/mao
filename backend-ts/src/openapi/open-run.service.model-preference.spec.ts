@@ -27,7 +27,7 @@ function makeHarness(options: { preferenceModelId?: number | null } = {}) {
   };
   const deps: OpenRunDeps = {
     sessionService: sessionService as unknown as OpenRunDeps['sessionService'],
-    messageQueueService: { enqueue: vi.fn(async () => undefined) },
+    messageQueueService: { enqueue: vi.fn(async () => undefined), enqueueSignal: vi.fn(async () => 'inserted' as const) },
     harnessService: { executeFromEvent: vi.fn(async () => undefined) },
     taskTerminalService: { finishExecution: vi.fn(async () => undefined) },
     agentLookup: { findById: vi.fn(async () => ({ id: 5, name: 'A', enabled: 1 })) },

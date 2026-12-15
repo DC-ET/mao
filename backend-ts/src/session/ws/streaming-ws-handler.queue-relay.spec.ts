@@ -51,7 +51,7 @@ function makeHarness() {
   };
   const messageQueueService = {
     listPending: vi.fn(async () => []), enqueue: vi.fn(async () => undefined), dequeue: vi.fn(async () => null),
-    getById: vi.fn(async () => null), delete: vi.fn(async () => undefined), enqueueHead: vi.fn(async () => undefined),
+    getById: vi.fn(async () => null), takeById: vi.fn(async () => null), delete: vi.fn(async () => undefined), enqueueHead: vi.fn(async () => undefined),
   };
   const handler = new StreamingWsHandler({
     registry,

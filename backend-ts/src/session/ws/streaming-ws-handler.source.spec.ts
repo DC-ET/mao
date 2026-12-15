@@ -52,7 +52,7 @@ function makeHarness() {
   const onOpenTriggerQueueConsumed = vi.fn(async () => undefined);
   const messageQueueService = {
     listPending: vi.fn(async () => []), enqueue: vi.fn(async () => undefined), dequeue: vi.fn(async () => null),
-    getById: vi.fn(async () => null), delete: vi.fn(async () => undefined), moveToIndex: vi.fn(async () => undefined),
+    getById: vi.fn(async () => null), takeById: vi.fn(async () => null), delete: vi.fn(async () => undefined), moveToIndex: vi.fn(async () => undefined),
     enqueueHead: vi.fn(async () => undefined),
   };
   const localToolSessionRegistry = {
@@ -157,7 +157,7 @@ describe('StreamingWsHandler source 透传（开放接口）', () => {
     await h.handler.autoConsumeQueue(11, 7);
     await new Promise((r) => setTimeout(r, 560));
     await h.executor.runAll();
-    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'hook retry', null, null, 'WEBHOOK', 9, null);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'hook retry', null, null, 'WEBHOOK', 9, null, null, null);
     expect(h.onOpenTriggerQueueConsumed).not.toHaveBeenCalled();
   });
 });

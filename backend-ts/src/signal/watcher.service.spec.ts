@@ -440,6 +440,9 @@ describe('WatcherService.runCheck', () => {
     expect(arg.userId).toBe(7);
     expect(arg.agentId).toBe(3);
     expect(arg.sessionId).toBeNull();
+    // 内部哨兵身份（技术方案 2026-12-15 §3.1）：稳定 watcherId + 秒精度触发时间，仅内部传参
+    expect(arg.signal).toMatchObject({ watcherId: 1 });
+    expect((arg.signal as { triggeredAt: string }).triggeredAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     expect(String(arg.message)).toContain('new-body');
     expect(String(arg.message)).toContain('old-body');
     expect(h.checks[0]!.changed).toBe(1);

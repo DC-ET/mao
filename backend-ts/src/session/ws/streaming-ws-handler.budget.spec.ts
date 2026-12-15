@@ -78,6 +78,7 @@ function buildHarness(options: { withBudgetGate?: boolean; checkAdmission?: () =
     enqueue: vi.fn(),
     dequeue: vi.fn(async () => null),
     getById: vi.fn(),
+    takeById: vi.fn(async () => null),
     delete: vi.fn(),
     moveToIndex: vi.fn(),
     enqueueHead: vi.fn(async () => undefined),
@@ -232,7 +233,7 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
     expect(h.noticeQueueBlocked).toHaveBeenCalledTimes(1);
     expect(h.noticeQueueBlocked).toHaveBeenCalledWith(BLOCK, 7);
     // 补偿链路：回补队首 + 推 queue_updated（无孤儿消息需删）
-    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
     expect(h.sessionService.deleteMessageById).not.toHaveBeenCalled();
     expect(h.sessionService.saveMessage).not.toHaveBeenCalled();
     const errors = errorEvents(h.registry);
@@ -254,8 +255,27 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
       return head;
     });
     await h.handler.autoConsumeQueue(11, 7);
-    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, 55, 'SCHEDULED', null, null);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, 55, 'SCHEDULED', null, null, null, null);
     expect(h.noticeQueueBlocked).toHaveBeenCalledWith(BLOCK, 7);
+  });
+
+  it('队列消费 BLOCK：哨兵行回补队首时正文、哨兵 ID 与单条时间原样带回（不重新合并）', async () => {
+    const h = buildHarness({ checkAdmission: async () => BLOCK });
+    const queued = {
+      id: 8, sessionId: 11, userId: 7, content: 'A1', sortOrder: 1, images: null,
+      sourceType: 'SIGNAL', signalWatcherId: 5, signalSingleTriggeredAt: '2026-12-15 10:00:00',
+    };
+    let pending = [queued];
+    h.messageQueueService.listPending.mockImplementation(async () => pending);
+    h.messageQueueService.dequeue.mockImplementation(async () => {
+      const head = pending[0] ?? null;
+      pending = [];
+      return head;
+    });
+    await h.handler.autoConsumeQueue(11, 7);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(
+      11, 7, 'A1', null, null, 'SIGNAL', null, null, 5, '2026-12-15 10:00:00',
+    );
   });
 
   it('队列消费 BLOCK：连续两次越线各提醒一次（收件箱按 budgetId+周期去重）', async () => {
