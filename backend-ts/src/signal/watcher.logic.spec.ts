@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ProbeValueError,
+  WATCHER_PROMPT_MAX_LENGTH,
   buildDiff,
   computeValueHash,
   extractJsonPath,
@@ -202,8 +203,16 @@ describe('renderWatcherPrompt', () => {
 
   it('truncates the rendered result beyond the message cap', () => {
     const out = renderWatcherPrompt('{diff}', { name: 'n', url: 'u', diff: 'y'.repeat(40000) });
-    expect(out.length).toBeLessThanOrEqual(32000 + 10);
-    expect(out).toContain('已截断');
+    // 截断后必须直接满足 OpenRun 门禁（不再是 32000 + 标记长度）
+    expect(out.length).toBeLessThanOrEqual(WATCHER_PROMPT_MAX_LENGTH);
+    expect(out.endsWith('…（已截断）')).toBe(true);
+  });
+
+  it('emoji 星平面字符按 UTF-16 码元截断：结果仍不超上限且不拆代理对', () => {
+    const out = renderWatcherPrompt('{diff}', { name: 'n', url: 'u', diff: '🚀'.repeat(20000) });
+    expect(out.length).toBeLessThanOrEqual(WATCHER_PROMPT_MAX_LENGTH);
+    expect(out.isWellFormed()).toBe(true);
+    expect(out.endsWith('…（已截断）')).toBe(true);
   });
 });
 

@@ -740,12 +740,16 @@ export class WatcherService {
         await this.assertSpecifiedSession(watcher.userId, fresh.specifiedSessionId, watcher.agentId);
         targetSessionId = fresh.specifiedSessionId;
       }
+      // 本次实际触发时间（上海时间、秒精度）：合并排队消息时作为正文时间头，不用消费时间。
+      const triggeredAt = formatDateTime(Date.now());
       const outcome = await this.deps.openRun.run({
         userId: watcher.userId,
         agentId: watcher.agentId,
         message: prompt,
         source: 'SIGNAL',
         sessionId: targetSessionId, // null = 新建（NEW_SESSION 或复用模式首触）
+        // 内部身份：让同一哨兵的相邻排队触发合并成一条交给 Agent（技术方案 2026-12-15）
+        signal: { watcherId: watcher.id!, triggeredAt },
       });
       sessionId = outcome.sessionId;
     } catch (e) {

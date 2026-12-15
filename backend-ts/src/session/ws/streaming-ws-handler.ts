@@ -137,12 +137,14 @@ export interface WsHandlerDeps {
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
-    enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
+    enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null, signalWatcherId?: number | null, signalSingleTriggeredAt?: string | null): Promise<void>;
     dequeue(sessionId: number, reservation?: { runId: string; headId: number }): Promise<MessageQueueItem | null>;
     saveClaimedMessage(sessionId: number, queueId: number, runId: string, content: unknown): Promise<{ id: number }>;
     startClaimedMessage(sessionId: number, runId: string): Promise<void>;
     restore(sessionId: number, queueId: number, runId: string): Promise<void>;
     getById(id: number): Promise<MessageQueueItem | null>;
+    /** 手动发送的锁内取最新正文并认领（技术方案 2026-12-15 §4.2）。 */
+    takeById(sessionId: number, queueId: number, runId?: string): Promise<MessageQueueItem | null>;
     delete(id: number, runId?: string): Promise<boolean>;
     moveToIndex(id: number, targetIndex: number): Promise<void>;
   };
@@ -562,6 +564,12 @@ export class StreamingWsHandler {
    * 收件箱来源透传也读本绑定（优先级低于 liveExecution 路径的 liveSourceBindings）。
    */
   private readonly queueSettlements = new Map<number, QueueSettlement>();
+  /**
+   * sessionId → 队列刷新串行链（技术方案 2026-12-15 §5）：并发刷新同一会话时按提交顺序执行，
+   * 避免先发起、后完成的旧快照覆盖新内容。存进来的是已吞异常的等待链（下次刷新不被上次失败传染）；
+   * 是否向上抛由入口决定：sendQueueUpdated 抛出（补偿路径依赖），refreshQueue 只记日志。
+   */
+  private readonly queueRefreshChains = new Map<number, Promise<void>>();
   /**
    * liveExecution 路径的来源绑定：sessionId → { source }（对象身份作归属判定）。
    * executePersistedUserPrompt 入口写入、runExecution finally 按归属清理。
@@ -3104,7 +3112,8 @@ export class StreamingWsHandler {
     }
   }
 
-  private async sendQueueUpdated(sessionId: number, userId: number): Promise<void> {
+  /** 队列快照推送的唯一实现：完整列表 + 调度状态（经 `sendQueueUpdated` / `refreshQueue` 串行化）。 */
+  private async pushQueueSnapshot(sessionId: number, userId: number): Promise<void> {
     const queue = await this.deps.messageQueueService.listPending(sessionId);
     const queueData: Array<Record<string, unknown>> = [];
     for (const item of queue) {
@@ -3123,6 +3132,38 @@ export class StreamingWsHandler {
       runningChannel: this.runningChannelResolver?.(sessionId) ?? null,
     }));
     await this.broadcastDispatch(sessionId);
+  }
+
+  /**
+   * 队列刷新串行链（技术方案 2026-12-15 §5）：同一会话的快照推送按发起顺序执行，
+   * 保证「先发起、后完成」的旧快照不会覆盖新内容。链自身不吞异常，由调用方决定语义。
+   */
+  private queueRefreshChain(sessionId: number, push: () => Promise<void>): Promise<void> {
+    const previous = this.queueRefreshChains.get(sessionId) ?? Promise.resolve();
+    const chain = previous.then(push);
+    const settled = chain.catch(() => undefined);
+    this.queueRefreshChains.set(sessionId, settled);
+    return chain.finally(() => {
+      if (this.queueRefreshChains.get(sessionId) === settled) this.queueRefreshChains.delete(sessionId);
+    });
+  }
+
+  /**
+   * 本地队列刷新的统一入口：所有快照推送都经同一串行链（推送失败向上抛，由调用点决定是否补偿）。
+   * 即使 ID 与排队条数没变也推送——哨兵合并只改正文，前端靠同 ID 覆盖更新。
+   */
+  private sendQueueUpdated(sessionId: number, userId: number): Promise<void> {
+    return this.queueRefreshChain(sessionId, () => this.pushQueueSnapshot(sessionId, userId));
+  }
+
+  /**
+   * 事务提交后的外部刷新入口（哨兵新增/合并）：串行 + 执行时重读最新队列；
+   * 失败只记录会话与错误（不打印正文），不回滚已提交的触发。
+   */
+  async refreshQueue(sessionId: number, userId: number): Promise<void> {
+    await this.queueRefreshChain(sessionId, () => this.pushQueueSnapshot(sessionId, userId)).catch((e) => {
+      console.warn(`队列快照推送失败, sessionId=${sessionId}: ${e instanceof Error ? e.message : String(e)}`);
+    });
   }
 
   /**
@@ -3241,8 +3282,10 @@ export class StreamingWsHandler {
         await queue.restore(sessionId, removed.id, runId);
       } else {
         const args = settlementToEnqueueArgs(queueSettlementOf(removed));
+        // 回补直接带回取出的正文、哨兵 ID 与单条时间：不重新合并、不重算触发（技术方案 §4.2）。
         await queue.enqueueHead(sessionId, removed.userId ?? userId, removed.content ?? '', removed.images ?? null,
-          args.scheduledTaskId, args.source, args.openTriggerId, args.openCallLogId);
+          args.scheduledTaskId, args.source, args.openTriggerId, args.openCallLogId,
+          removed.signalWatcherId ?? null, removed.signalSingleTriggeredAt ?? null);
       }
       await this.sendQueueUpdated(sessionId, userId);
     };
@@ -3256,13 +3299,20 @@ export class StreamingWsHandler {
       if (this.stopping.has(sessionId) || this.cancelledInserts.has(sessionId)
         || (!manual && this.suppressAutoConsumeSend.has(sessionId)) || this.isExternalSessionBusy(sessionId)) return false;
       if (manual) {
+        // 预读只用于判断能否发起操作；真正消费的正文必须来自锁内最新行（技术方案 2026-12-15 §4.2）：
+        // 预读与认领之间可能有哨兵追加提交，用旧快照会漏掉新段。
         const latest = await queue.getById(selected.id!);
         if (!latest || latest.sessionId !== sessionId || latest.status !== 'PENDING'
-          || this.cancelledInserts.has(sessionId) || await queue.delete(selected.id!, runId) === false) {
+          || this.cancelledInserts.has(sessionId)) {
           await this.sendQueueUpdated(sessionId, userId);
           return false;
         }
-        removed = latest;
+        const taken = await queue.takeById(sessionId, selected.id!, runId);
+        if (taken == null) {
+          await this.sendQueueUpdated(sessionId, userId);
+          return false;
+        }
+        removed = taken;
       } else {
         removed = runId != null ? await queue.dequeue(sessionId, { runId, headId: selected.id! }) : await queue.dequeue(sessionId);
         if (!removed) return true;

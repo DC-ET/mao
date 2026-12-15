@@ -12,8 +12,9 @@ function fixture() {
   sql.exec(`CREATE TABLE session (id INTEGER PRIMARY KEY, deleted DEFAULT 0, active_run_id, stopped_run_id,
     dispatch_revision DEFAULT 0, phase DEFAULT 'COMPLETED', started_at, last_activity_at, updated_at);
     INSERT INTO session(id,active_run_id) VALUES(1,'r1');
-    CREATE TABLE message_queue (id INTEGER PRIMARY KEY, session_id DEFAULT 1, content, sort_order,
-      status DEFAULT 'PENDING', deleted DEFAULT 0, claimed_run_id, claimed_message_id UNIQUE,
+    CREATE TABLE message_queue (id INTEGER PRIMARY KEY, session_id DEFAULT 1, user_id, content, images, sort_order,
+      status DEFAULT 'PENDING', scheduled_task_id, source_type, open_trigger_id, open_call_log_id,
+      signal_watcher_id, signal_single_triggered_at, deleted DEFAULT 0, claimed_run_id, claimed_message_id UNIQUE,
       UNIQUE(session_id,claimed_run_id));
     INSERT INTO message_queue(id,content,sort_order) VALUES(10,'重复正文',1),(20,'重复正文',2);
     CREATE TABLE message (id INTEGER PRIMARY KEY, session_id, role, content, thinking_content, tool_call_id,
@@ -35,11 +36,13 @@ function fixture() {
     },
   };
   const db = new Db({ getConnection: async () => connection } as never);
-  const queue = new MessageQueueService(new MessageQueueRepository(db));
+  const repo = new MessageQueueRepository(db);
+  const queue = new MessageQueueService(repo);
   const pending = async () => (await queue.listPending(1)).map(q => q.id);
   const visible = () => sql.prepare('SELECT id FROM message WHERE deleted=0 ORDER BY id').all().map(m => m.id);
   const recover = (runId = 'r1') => db.transaction(tx => recoverQueueClaim(tx, 1, runId));
-  return { db, queue, pending, visible, recover };
+  const rows = () => sql.prepare('SELECT * FROM message_queue ORDER BY sort_order ASC, id ASC').all();
+  return { db, repo, queue, pending, visible, recover, rows };
 }
 
 const head = { runId: 'r1', headId: 10 };
@@ -93,5 +96,67 @@ describe('持久队列认领交接', () => {
     expect(await pending()).toEqual([20]);
     expect(visible()).toEqual([1, id]);
     await expect(queue.startClaimedMessage(1, 'r2')).rejects.toThrow();
+  });
+});
+
+
+describe('哨兵排队消息追加合并（真实 SQL，技术方案 2026-12-15）', () => {
+  const signal = (content: string, triggeredAt: string) => ({
+    sessionId: 1, userId: 7, content, watcherId: 5, triggeredAt,
+  });
+
+  it('连续三次触发合并成一行：正文分段累积、单条时间清空、ID 与位置不变', async () => {
+    const { queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    await queue.enqueueSignal(signal('A1', '2026-12-15 10:00:00'), 'always');
+    expect(rows()).toHaveLength(1);
+    const first = rows()[0]!;
+    expect(first).toMatchObject({
+      content: 'A1', source_type: 'SIGNAL', signal_watcher_id: 5,
+      signal_single_triggered_at: '2026-12-15 10:00:00', sort_order: 1,
+    });
+
+    await queue.enqueueSignal(signal('A2', '2026-12-15 10:05:00'), 'always');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.id).toBe(first.id);
+    expect(rows()[0]!.content).toBe(
+      '--- 哨兵触发 2026-12-15 10:00:00 ---\nA1\n\n--- 哨兵触发 2026-12-15 10:05:00 ---\nA2',
+    );
+    expect(rows()[0]!.signal_single_triggered_at).toBeNull();
+
+    await queue.enqueueSignal(signal('A3', '2026-12-15 10:10:00'), 'always');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.content).toBe(
+      '--- 哨兵触发 2026-12-15 10:00:00 ---\nA1\n\n--- 哨兵触发 2026-12-15 10:05:00 ---\nA2'
+      + '\n\n--- 哨兵触发 2026-12-15 10:10:00 ---\nA3',
+    );
+    expect(rows()[0]!.signal_single_triggered_at).toBeNull();
+  });
+
+  it('takeById 在同一事务内取最新正文并认领；认领后的行不再接受追加更新', async () => {
+    const { db, repo, queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    await queue.enqueueSignal(signal('A1', '2026-12-15 10:00:00'), 'always');
+    await queue.enqueueSignal(signal('A2', '2026-12-15 10:05:00'), 'always');
+    const id = rows()[0]!.id as number;
+
+    const taken = await queue.takeById(1, id, 'r1');
+    expect(taken?.content).toBe('--- 哨兵触发 2026-12-15 10:00:00 ---\nA1\n\n--- 哨兵触发 2026-12-15 10:05:00 ---\nA2');
+    expect(taken?.status).toBe('CLAIMED');
+    // 条件更新被状态挡下：受影响行数为 0，调用方必须回滚而不是再插一条
+    expect(await db.transaction((tx) => repo.updateSignalContent(id, 1, 7, 5, 'x', null))).toBe(0);
+    expect(rows()[0]!.status).toBe('CLAIMED');
+  });
+
+  it('takeById 对跨会话、已认领、已删除的行返回 null', async () => {
+    const { queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    await queue.enqueueSignal(signal('A1', '2026-12-15 10:00:00'), 'always');
+    const id = rows()[0]!.id as number;
+
+    expect(await queue.takeById(2, id, 'r1')).toBeNull();
+    expect(await queue.takeById(1, 99999, 'r1')).toBeNull();
+    expect((await queue.takeById(1, id, 'r1'))?.id).toBe(id);
+    expect(await queue.takeById(1, id, 'r1')).toBeNull();
   });
 });

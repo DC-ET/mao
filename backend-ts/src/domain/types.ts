@@ -57,6 +57,10 @@ export interface MessageQueueItem {
   openTriggerId?: number | null;
   /** API/WEBHOOK 入队时的调用流水绑定 */
   openCallLogId?: number | null;
+  /** 信号哨兵主键（技术方案 2026-12-15 §3.1）：相邻排队消息追加合并的身份依据 */
+  signalWatcherId?: number | null;
+  /** 尚未合并的单条哨兵消息的触发时间（首次合并写入正文头部后清空） */
+  signalSingleTriggeredAt?: string | null;
   createdAt?: string | Date | null;
 }
 

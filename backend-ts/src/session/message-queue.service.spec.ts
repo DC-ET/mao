@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MessageQueueService } from './message-queue.service.js';
+import { MessageQueueService, mergeSignalPrompt } from './message-queue.service.js';
 import type { MessageQueueRepository } from './message-queue.repository.js';
 import type { MessageQueue } from './types.js';
+import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 
 function queue(id: number, sessionId: number, order: number, status: string): MessageQueue {
   return { id, sessionId, sortOrder: order, status };
@@ -27,6 +28,8 @@ describe('MessageQueueService', () => {
     clearPending: vi.fn(),
     findLastPendingForUpdate: vi.fn(),
     findFirstPendingForUpdate: vi.fn(),
+    updateSignalContent: vi.fn(async () => 1),
+    takeById: vi.fn(),
     transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(repo)),
   };
   const service = new MessageQueueService(repo as unknown as MessageQueueRepository);
@@ -187,5 +190,242 @@ describe('MessageQueueService', () => {
     expect(await service.getById(6)).toBe(byId);
     await service.clear(10);
     expect(repo.clearPending).toHaveBeenCalledWith(10);
+  });
+
+  // ---------- 哨兵相邻排队消息追加合并（技术方案 2026-12-15 §3 / §4） ----------
+
+  const signalInput = {
+    sessionId: 10, userId: 20, content: '检测结果：服务 A 异常。',
+    watcherId: 5, triggeredAt: '2026-12-15 10:00:00',
+  };
+
+  function signalTail(overrides: Partial<MessageQueue> = {}): MessageQueue {
+    return {
+      id: 3, sessionId: 10, userId: 20, content: '请检查服务状态并记录变化。',
+      sortOrder: 2, status: 'PENDING', sourceType: 'SIGNAL',
+      signalWatcherId: 5, signalSingleTriggeredAt: '2026-12-15 09:55:00',
+      ...overrides,
+    };
+  }
+
+  it('第一次合并：两段都加时间头，首条单条时间清空，沿用首条 ID 与位置', async () => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());
+    expect(await service.enqueueSignal(signalInput, 'always')).toBe('merged');
+    expect(vi.mocked(repo.updateSignalContent).mock.calls.at(-1)).toEqual([
+      3, 10, 20, 5,
+      '--- 哨兵触发 2026-12-15 09:55:00 ---\n请检查服务状态并记录变化。\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n检测结果：服务 A 异常。',
+      null,
+    ]);
+    expect(repo.insert).not.toHaveBeenCalled();
+    expect(repo.bumpRevision).toHaveBeenCalledWith(10);
+  });
+
+  it('后续追加：只补新段时间头与完整 prompt，不动已有段落', async () => {
+    const merged = '--- 哨兵触发 2026-12-15 09:55:00 ---\n第一段\n\n--- 哨兵触发 2026-12-15 09:59:00 ---\n第二段';
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(
+      signalTail({ content: merged, signalSingleTriggeredAt: null }),
+    );
+    expect(await service.enqueueSignal({ ...signalInput, content: '第三段' }, 'always')).toBe('merged');
+    expect(vi.mocked(repo.updateSignalContent).mock.calls.at(-1)![4])
+      .toBe(`${merged}\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n第三段`);
+  });
+
+  it.each([
+    ['不同哨兵（同名同模板也不能代替 ID）', { signalWatcherId: 6 }],
+    ['不同用户', { userId: 21 }],
+    ['非 SIGNAL 来源', { sourceType: 'API' }],
+    ['带图片的队尾', { images: '["a.png"]' }],
+    ['已认领的队尾', { status: 'CLAIMED' }],
+    ['历史行的空哨兵 ID', { signalWatcherId: null }],
+  ])('%s：不合并，另插一条带哨兵身份的单条消息', async (_label, overrides) => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail(overrides));
+    expect(await service.enqueueSignal(signalInput, 'always')).toBe('inserted');
+    expect(repo.updateSignalContent).not.toHaveBeenCalled();
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      content: signalInput.content,
+      sortOrder: 3,
+      sourceType: 'SIGNAL',
+      signalWatcherId: 5,
+      signalSingleTriggeredAt: signalInput.triggeredAt,
+    }));
+  });
+
+  it('onlyIfMatching 未命中：不写任何数据（队列与版本都不动）', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.bumpRevision).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail({ signalWatcherId: 6 }));
+    expect(await service.enqueueSignal(signalInput, 'onlyIfMatching')).toBe('miss');
+    expect(repo.insert).not.toHaveBeenCalled();
+    expect(repo.updateSignalContent).not.toHaveBeenCalled();
+    expect(repo.bumpRevision).not.toHaveBeenCalled();
+  });
+
+  it('onlyIfMatching 命中但超长：仍按队尾另插一条，记录自己的触发时间', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());
+    const long = { ...signalInput, content: 'x'.repeat(OPEN_RUN_MESSAGE_MAX_LENGTH) };
+    expect(await service.enqueueSignal(long, 'onlyIfMatching')).toBe('inserted');
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      content: long.content, signalSingleTriggeredAt: long.triggeredAt,
+    }));
+  });
+
+  it.each([
+    [OPEN_RUN_MESSAGE_MAX_LENGTH - 1, 'merged'],
+    [OPEN_RUN_MESSAGE_MAX_LENGTH, 'merged'],
+    [OPEN_RUN_MESSAGE_MAX_LENGTH + 1, 'inserted'],
+  ])('按最终拼好的字符串判长（含时间头与换行）：%i → %s', async (total, expected) => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.insert).mockClear();
+    const tail = signalTail();
+    const base = mergeSignalPrompt(tail, signalInput.triggeredAt, '').length;
+    const content = 'x'.repeat(total - base);
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(tail);
+    expect(await service.enqueueSignal({ ...signalInput, content }, 'always')).toBe(expected);
+    if (expected === 'merged') {
+      expect(vi.mocked(repo.updateSignalContent).mock.calls.at(-1)![4]!.length).toBe(total);
+    } else {
+      // 超长时原行完全不动，新提示词原样另排一条
+      expect(repo.updateSignalContent).not.toHaveBeenCalled();
+      expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ content }));
+    }
+  });
+
+  it('保留 emoji、原文自带分隔线与重复指令，不去重不改写', async () => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(
+      signalTail({ content: '--- 用户自己的分隔线 ---\n重复指令 🚀' }),
+    );
+    await service.enqueueSignal({ ...signalInput, content: '重复指令 🚀' }, 'always');
+    expect(vi.mocked(repo.updateSignalContent).mock.calls.at(-1)![4]).toBe(
+      '--- 哨兵触发 2026-12-15 09:55:00 ---\n--- 用户自己的分隔线 ---\n重复指令 🚀'
+      + '\n\n--- 哨兵触发 2026-12-15 10:00:00 ---\n重复指令 🚀',
+    );
+  });
+
+  it('条件更新受影响行数不为 1：回滚并抛出，不盲目再插一条', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());
+    vi.mocked(repo.updateSignalContent).mockResolvedValueOnce(0);
+    await expect(service.enqueueSignal(signalInput, 'always')).rejects.toThrow('队列消息已被消费或删除');
+    expect(repo.insert).not.toHaveBeenCalled();
+  });
+
+  it('enqueueHead 回补透传哨兵身份与单条时间，不重新合并', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findFirstPendingForUpdate).mockResolvedValue(queue(2, 10, 1, 'PENDING'));
+    await service.enqueueHead(10, 20, '合并后的正文', null, null, 'SIGNAL', null, null, 5, '2026-12-15 10:00:00');
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      sortOrder: 0, sourceType: 'SIGNAL', signalWatcherId: 5, signalSingleTriggeredAt: '2026-12-15 10:00:00',
+    }));
+  });
+
+  it('takeById：锁会话后取锁内最新行并认领；行不存在或预约失效返回 null', async () => {
+    const item = queue(2, 10, 1, 'PENDING');
+    vi.mocked(repo.takeById).mockResolvedValue(item);
+    expect(await service.takeById(10, 2, 'r')).toBe(item);
+    expect(repo.lockSession).toHaveBeenCalledWith(10, 'r');
+    vi.mocked(repo.takeById).mockResolvedValueOnce(null);
+    expect(await service.takeById(10, 2, 'r')).toBeNull();
+    vi.mocked(repo.lockSession).mockResolvedValueOnce(false);
+    expect(await service.takeById(10, 2, 'r')).toBeNull();
+  });
+});
+
+describe('哨兵队列合并的排序语义（技术方案 2026-12-15 §1）', () => {
+  /** 只实现 enqueueSignal 用到的仓储方法：按 sort_order, id 排序的 pending 行。 */
+  function fakeStore() {
+    const rows: MessageQueue[] = [];
+    let nextId = 1;
+    const pending = () => rows
+      .filter((r) => r.status === 'PENDING')
+      .sort((a, b) => (a.sortOrder! - b.sortOrder!) || (a.id! - b.id!));
+    const repo = {
+      lockSession: async () => true,
+      bumpRevision: async () => undefined,
+      findLastPendingForUpdate: async () => pending().at(-1) ?? null,
+      updateSignalContent: async (
+        id: number, sessionId: number, userId: number | null, watcherId: number, content: string, at: string | null,
+      ) => {
+        const row = rows.find((r) => r.id === id);
+        if (!row || row.status !== 'PENDING' || row.sessionId !== sessionId || row.userId !== userId
+          || row.sourceType !== 'SIGNAL' || row.signalWatcherId !== watcherId) return 0;
+        row.content = content;
+        row.signalSingleTriggeredAt = at;
+        return 1;
+      },
+      insert: async (item: MessageQueue) => {
+        item.id = nextId++;
+        rows.push({ ...item });
+        return item.id;
+      },
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(repo),
+    };
+    return {
+      service: new MessageQueueService(repo as unknown as MessageQueueRepository),
+      pending,
+      pushUserMessage: (content: string) => {
+        rows.push({
+          id: nextId++, sessionId: 1, userId: 7, content, sortOrder: (pending().at(-1)?.sortOrder ?? 0) + 1,
+          status: 'PENDING', sourceType: null, signalWatcherId: null,
+        });
+      },
+    };
+  }
+  const trigger = (watcherId: number, content: string, triggeredAt: string) =>
+    ({ sessionId: 1, userId: 7, content, watcherId, triggeredAt });
+
+  it('A₁、A₂、A₃：三条合并成一条，正常消费时只执行一轮', async () => {
+    const { service, pending } = fakeStore();
+    await service.enqueueSignal(trigger(5, 'A1', '10:00:00'), 'always');
+    await service.enqueueSignal(trigger(5, 'A2', '10:01:00'), 'always');
+    await service.enqueueSignal(trigger(5, 'A3', '10:02:00'), 'always');
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0]!.content).toBe(
+      '--- 哨兵触发 10:00:00 ---\nA1\n\n--- 哨兵触发 10:01:00 ---\nA2\n\n--- 哨兵触发 10:02:00 ---\nA3',
+    );
+  });
+
+  it('A₁、U、A₂：不跨越用户消息合并', async () => {
+    const { service, pending, pushUserMessage } = fakeStore();
+    await service.enqueueSignal(trigger(5, 'A1', '10:00:00'), 'always');
+    pushUserMessage('U');
+    await service.enqueueSignal(trigger(5, 'A2', '10:01:00'), 'always');
+    expect(pending().map((r) => r.content)).toEqual(['A1', 'U', 'A2']);
+  });
+
+  it('A₁、B₁、A₂、A₃：只看当前队尾，不向前找 A', async () => {
+    const { service, pending } = fakeStore();
+    await service.enqueueSignal(trigger(5, 'A1', '10:00:00'), 'always');
+    await service.enqueueSignal(trigger(6, 'B1', '10:01:00'), 'always');
+    await service.enqueueSignal(trigger(5, 'A2', '10:02:00'), 'always');
+    await service.enqueueSignal(trigger(5, 'A3', '10:03:00'), 'always');
+    expect(pending().map((r) => r.content)).toEqual([
+      'A1',
+      'B1',
+      '--- 哨兵触发 10:02:00 ---\nA2\n\n--- 哨兵触发 10:03:00 ---\nA3',
+    ]);
+    expect(pending().map((r) => r.signalWatcherId)).toEqual([5, 6, 5]);
+  });
+
+  it('A₁、A₂、A₃ 且前两次合并超长：A₂ 另起一条，A₃ 追加到 A₂', async () => {
+    const { service, pending } = fakeStore();
+    const filler = 'x'.repeat(20000);
+    await service.enqueueSignal(trigger(5, `A1${filler}`, '10:00:00'), 'always');
+    // 首次合并超过 32000 → A₂ 另起一条（记录自己的时间），原行完全不动
+    await service.enqueueSignal(trigger(5, `A2${filler}`, '10:01:00'), 'always');
+    expect(pending()).toHaveLength(2);
+    expect(pending()[1]!.content).toBe(`A2${filler}`);
+    expect(pending()[1]!.signalSingleTriggeredAt).toBe('10:01:00');
+    // 容量允许时 A₃ 追加到 A₂
+    await service.enqueueSignal(trigger(5, 'A3', '10:02:00'), 'always');
+    expect(pending()).toHaveLength(2);
+    expect(pending()[1]!.content).toBe(`--- 哨兵触发 10:01:00 ---\nA2${filler}\n\n--- 哨兵触发 10:02:00 ---\nA3`);
   });
 });
