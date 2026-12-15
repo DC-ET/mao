@@ -3,11 +3,22 @@ import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, LiveBac
 import { appendTextDelta, appendThinkingDelta as appendThinkingDeltaUtil, appendToolCallStart as appendToolCallStartUtil, discardAbortedStreamTail } from '../../utils/chatMessage'
 import { elapsedBaseMs } from '../../utils/elapsed'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
-import { nowDateTime } from '../../utils/datetime'
+import { nowDateTime, parseDateTime } from '../../utils/datetime'
 import { toRelativeWorkspacePath } from '../../utils/workspace-path'
 import { getBackgroundCompletion } from '../../utils/backgroundNotice'
 import type { TaskPhase } from './types'
 import type { LlmRetryInfo } from './types'
+
+/** REST 以最早一条 USER 为分页边界。落库 id 单调递增，不受客户端时钟偏差影响。 */
+function beforeFetchedWindow(user: ChatMessage, first: ChatMessage): boolean {
+  if (/^\d+$/.test(user.id) && /^\d+$/.test(first.id)) return BigInt(user.id) < BigInt(first.id)
+  // 仅无 id 的 user_message_saved 回显是 msg_<时间戳>_user。
+  // 本端 msg_<UUID>_user、边路及子代理的在途提问不能靠时间判旧。
+  if (!/^msg_\d+_user$/.test(user.id)) return false
+  const localAt = parseDateTime(user.createdAt)
+  const startAt = parseDateTime(first.createdAt)
+  return localAt != null && startAt != null && localAt < startAt
+}
 
 /**
  * 被中止轮次的助手气泡：服务端从不落库流中途取消的文本，这条气泡是已流出内容的
@@ -507,11 +518,21 @@ export function createMessageRuntimeModule(ctx: {
         && isOptimisticUserId(String(m.id))
         && newlyFetchedUsers.some(fetched => isOptimisticEchoOf(fetched, m))))
       : []
+    // 缓存与本页没有共同 id 时，倒序扫描不会在分页边界停下，不能把旧提问当作新增消息。
+    // 普通旧轮次由向上分页补回；有中断气泡的旧轮次要连同提问保留在页首。
+    const windowStart = firstFetchedIndex < 0 ? messages.find(m => m.role === 'user') : undefined
     const tail: ChatMessage[] = []
     let lastFetchedIndex = -1
+    let tailAfterRound = 0
     for (let i = local.length - 1; i >= 0; i--) {
       const message = local[i]
       if (fetchedIds.has(String(message.id))) { lastFetchedIndex = i; break }
+      if (windowStart && message.role === 'user' && beforeFetchedWindow(message, windowStart)) {
+        // 倒序扫描时，本轮需保留的中断回复等已在 tail 开头，连同提问移到页首。
+        const kept = tail.splice(0, tail.length - tailAfterRound)
+        if (kept.length) earlier.unshift(message, ...kept)
+        continue
+      }
       const isStreamingAssistant = message.role === 'assistant'
         && streamingAssistantMessageIds.get(sid) === String(message.id)
       const isReplacedOptimisticUser = message.role === 'user'
@@ -525,6 +546,7 @@ export function createMessageRuntimeModule(ctx: {
           || (isInterruptedAssistant(message) && !isInterruptedEcho))) {
         tail.unshift(message)
       }
+      if (message.role === 'user') tailAfterRound = tail.length
     }
     // 被中止轮次服务端不落库，带中断标记的助手气泡是已流出内容的唯一副本。尾部规则只覆盖
     // 「最后一条已落库消息」之后的范围；落在两条已落库消息之间的中断气泡（下一轮完成后再

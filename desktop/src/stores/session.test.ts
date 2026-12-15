@@ -654,6 +654,64 @@ describe('session store 实体/投影模型', () => {
     expect(store.sessions.map(s => s.id)).not.toContain('88')
   })
 
+  it('applyFetchedMessages 不把窗口外的入站回显追加到末尾，上翻后首轮只出现一次', () => {
+    const store = useSessionStore()
+    const rounds = Array.from({ length: 6 }, (_, i) => {
+      const createdAt = `2026-12-15 17:0${i}:00`
+      return [
+        { id: String(10 + 2 * i), role: 'user' as const, content: `问题${i + 1}`, createdAt },
+        { id: String(11 + 2 * i), role: 'assistant' as const, content: `回复${i + 1}`, createdAt },
+      ]
+    })
+    store.setMessages('1', rounds.flatMap((round, i) => round.map(m => ({ ...m, id: `msg_${i + 1}_${m.role}` }))))
+    const latest = rounds.slice(1).flat()
+    store.applyFetchedMessages('1', latest)
+    expect(store.getMessages('1').map(m => m.id)).toEqual(latest.map(m => m.id))
+    store.prependMessages('1', rounds[0])
+    expect(store.getMessages('1').map(m => m.id)).toEqual(rounds.flat().map(m => m.id))
+  })
+
+  it('applyFetchedMessages 无交集时按落库 ID 区分旧轮次和新消费的队列消息，不依赖端上时间', () => {
+    const store = useSessionStore()
+    store.setMessages('1', [
+      { id: '9', role: 'user', content: '旧消息', createdAt: '2026-12-15 18:00:00' },
+      { id: '10', role: 'assistant', content: '旧回复', createdAt: '' },
+      { id: '14', role: 'user', content: '队列刚消费', createdAt: '2026-12-15 16:00:00' },
+    ])
+    store.applyFetchedMessages('1', [
+      { id: '12', role: 'user', content: '最近一轮', createdAt: '2026-12-15 17:00:00' },
+      { id: '13', role: 'assistant', content: '最近回复', createdAt: '' },
+    ])
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['12', '13', '14'])
+  })
+
+  it('applyFetchedMessages 不按时间误删本端在途提问，也不丢新回显和流式回复', () => {
+    const store = useSessionStore()
+    store.setMessages('1', [
+      { id: 'msg_1_user', role: 'user', content: '旧回显', createdAt: '2026-12-15 16:00:00' },
+      { id: 'msg_2_user', role: 'user', content: '新回显', createdAt: '2026-12-15 17:01:00' },
+      { id: 'msg_local_user', role: 'user', content: '本端发送', createdAt: '2026-12-15 16:01:00' },
+    ])
+    const live = store.ensureStreamingAssistantMessage('1')
+    store.applyFetchedMessages('1', [
+      { id: '12', role: 'user', content: '本页提问', createdAt: '2026-12-15 17:00:00' },
+      { id: '13', role: 'assistant', content: '本页回复', createdAt: '2026-12-15 17:02:00' },
+    ], { preserveStreamingAssistant: true })
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['12', '13', 'msg_2_user', 'msg_local_user', live.id])
+  })
+
+  it('applyFetchedMessages 窗口外的中断回复留在原提问下，不挂到最新回复之后', () => {
+    const store = useSessionStore()
+    store.setMessages('1', [
+      { id: '9', role: 'user', content: '旧提问', createdAt: '' },
+      { id: 'msg_1_assistant', role: 'assistant', content: '半段', createdAt: '', interrupted: true },
+    ])
+    store.applyFetchedMessages('1', [
+      { id: '12', role: 'user', content: '最新提问', createdAt: '' },
+    ])
+    expect(store.getMessages('1').map(m => m.id)).toEqual(['9', 'msg_1_assistant', '12'])
+  })
+
   it('applyFetchedMessages 保留 REST 尚未返回的队列消费用户消息', () => {
     const store = useSessionStore()
     store.setMessages('1', [
