@@ -567,9 +567,12 @@ async function selectSearchDateRange(page: Page, from = '2026-08-01', to = '2026
   await end.fill(to)
   await end.press('Enter')
   await expect(end).toHaveValue(to)
-  // 日历可能向上展开并盖住标题；用 Tab 离开日期控件，提交区间并收起面板。
+  // 日历可能向上展开并盖住标题 / 搜索框；用 Tab 离开日期控件，提交区间并收起面板。
+  // 别改用 Escape：面板未提交时按 Esc 会把刚填的区间回滚成空值，后续搜索直接落到
+  // 「请选择时间范围」。
   await end.press('Tab')
   await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
+  // 面板收起后补一次真实点击：只有 click 经过命中测试，能证明搜索框没被别的东西盖住
   await dialog.locator('.search-input input').click()
 }
 
