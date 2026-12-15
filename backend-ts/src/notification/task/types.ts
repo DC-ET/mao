@@ -45,6 +45,7 @@ export interface TaskNotificationDelivery {
   channel?: string;
   webhookCiphertext?: string;
   titleSnapshot?: string;
+  userMessageSnapshot?: string | null;
   failureReason?: string | null;
   status?: string;
   attemptCount?: number;

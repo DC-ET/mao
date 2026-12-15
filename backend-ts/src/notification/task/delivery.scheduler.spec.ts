@@ -312,10 +312,10 @@ describe('WebhookDeliveryScheduler', () => {
     expect(card).not.toContain('执行失败');
   });
 
-  it('cardCarriesLatestUserMessageAndSessionDetailButton', async () => {
+  it('cardCarriesUserMessageSnapshotAndSessionDetailButton', async () => {
     const delivery = {
       id: 11, userId: 1, sessionId: 42, channel: 'FEISHU', webhookCiphertext: 'enc',
-      titleSnapshot: '任务C', terminalPhase: 'COMPLETED', status: DeliveryStatus.PENDING, attemptCount: 0,
+      titleSnapshot: '任务C', userMessageSnapshot: '帮我改一下登录页', terminalPhase: 'COMPLETED', status: DeliveryStatus.PENDING, attemptCount: 0,
     };
     const store = {
       recoverInterrupted: vi.fn(async () => undefined),
@@ -335,18 +335,51 @@ describe('WebhookDeliveryScheduler', () => {
       undefined,
       (fn: () => void) => { executed.push(fn() as unknown as Promise<void>); },
     );
-    const latestUserMessage = vi.fn(async () => '帮我改一下登录页');
     const sessionDetailUrl = vi.fn(async () => 'https://mao.example.com/tasks/42');
-    scheduler.setContextProvider({ latestUserMessage, sessionDetailUrl });
+    scheduler.setContextProvider({ sessionDetailUrl });
     await scheduler.dispatchDueDeliveries();
     await Promise.all(executed);
-    expect(latestUserMessage).toHaveBeenCalledWith(42);
     expect(sessionDetailUrl).toHaveBeenCalledWith(42);
     const card = JSON.stringify((send.mock.calls[0][1] as { card?: unknown }).card);
+    // 用户消息读行内快照：终态后 autoConsumeQueue 落库的队列下一条不得混入。
     expect(card).toContain('帮我改一下登录页');
     expect(card).toContain('会话详情');
     expect(card).toContain('https://mao.example.com/tasks/42');
     expect(card).toContain('green');
+  });
+
+  it('cardOmitsUserMessageWhenSnapshotMissing', async () => {
+    // 存量行（V230 之前）无快照：缺「用户消息」段但不阻断投递。
+    const delivery = {
+      id: 13, userId: 1, sessionId: 44, channel: 'FEISHU', webhookCiphertext: 'enc',
+      titleSnapshot: '旧任务', terminalPhase: 'COMPLETED', status: DeliveryStatus.PENDING, attemptCount: 0,
+    };
+    const store = {
+      recoverInterrupted: vi.fn(async () => undefined),
+      listDue: vi.fn(async () => [delivery]),
+      claim: vi.fn(async () => true),
+      countPending: vi.fn(async () => 0),
+      updateById: vi.fn(async () => undefined),
+      deleteHistory: vi.fn(async () => undefined),
+    };
+    const send = vi.fn(async () => webhookSuccess(200, 'ok'));
+    const executed: Promise<void>[] = [];
+    const scheduler = new WebhookDeliveryScheduler(
+      store as never,
+      { workerDelayMs: 1000, batchSize: 10, maxAttempts: 3 },
+      { decrypt: vi.fn(() => 'https://hook') } as never,
+      { get: vi.fn(() => ({ send })) } as never,
+      undefined,
+      (fn: () => void) => { executed.push(fn() as unknown as Promise<void>); },
+    );
+    scheduler.setContextProvider({ sessionDetailUrl: vi.fn(async () => null) });
+    await scheduler.dispatchDueDeliveries();
+    await Promise.all(executed);
+    expect(send).toHaveBeenCalledTimes(1);
+    const card = JSON.stringify((send.mock.calls[0][1] as { card?: unknown }).card);
+    expect(card).toContain('旧任务');
+    expect(card).not.toContain('用户消息');
+    expect(card).not.toContain('会话详情');
   });
 
   it('contextProviderFailuresDegradeWithoutBlockingDelivery', async () => {
@@ -374,19 +407,18 @@ describe('WebhookDeliveryScheduler', () => {
       (fn: () => void) => { executed.push(fn() as unknown as Promise<void>); },
     );
     scheduler.setContextProvider({
-      latestUserMessage: vi.fn(async () => { throw new Error('db down'); }),
       sessionDetailUrl: vi.fn(async () => { throw new Error('db down'); }),
     });
     try {
       await scheduler.dispatchDueDeliveries();
       await Promise.all(executed);
-      // 上下文查询失败不阻断投递：仍发出卡片，只是少用户消息段与按钮。
+      // 上下文查询失败不阻断投递：仍发出卡片，只是少按钮（用户消息读快照，无此失败路径）。
       expect(send).toHaveBeenCalledTimes(1);
       const card = JSON.stringify((send.mock.calls[0][1] as { card?: unknown }).card);
       expect(card).toContain('任务D');
       expect(card).toContain('超时');
       expect(card).not.toContain('会话详情');
-      expect(warnSpy).toHaveBeenCalledWith('任务通知读取本轮用户消息失败, sessionId=43', expect.any(Error));
+      expect(warnSpy).toHaveBeenCalledWith('任务通知生成会话详情链接失败, sessionId=43', expect.any(Error));
     } finally {
       warnSpy.mockRestore();
     }

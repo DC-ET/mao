@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PENDING_ESCALATION_DELAY_MS, TaskNotificationDeliveryService } from './delivery.service.js';
-import type { DeliveryStore, QueueLister, TaskNotificationMetrics } from './delivery.service.js';
+import type { DeliveryStore, QueueLister, TaskNotificationMetrics, TriggerMessageReader } from './delivery.service.js';
 import type { TaskNotificationPreferenceService } from './preference.service.js';
 import { WEIXIN_PROJECT_KEY } from '../../domain/types.js';
 import type { Session } from '../../domain/types.js';
@@ -10,7 +10,8 @@ describe('TaskNotificationDeliveryService', () => {
   const preferenceService = { findEnabled: vi.fn() } as unknown as TaskNotificationPreferenceService;
   const queueService: QueueLister = { listPending: vi.fn(async () => []) };
   const metrics = { created: vi.fn(), suppressedByWebSocket: vi.fn(), sent: vi.fn(), retried: vi.fn(), pending: vi.fn() } as TaskNotificationMetrics;
-  const service = new TaskNotificationDeliveryService(store, preferenceService, queueService, metrics);
+  const triggerReader: TriggerMessageReader = { getLastUserMessage: vi.fn(async () => null) };
+  const service = new TaskNotificationDeliveryService(store, preferenceService, queueService, metrics, triggerReader);
 
   function session(type: string): Session {
     return { id: 10, userId: 7, title: '任务标题', sessionType: type };
@@ -21,12 +22,48 @@ describe('TaskNotificationDeliveryService', () => {
     vi.mocked(preferenceService.findEnabled).mockResolvedValue({
       userId: 7, channel: 'FEISHU', webhookCiphertext: 'encrypted', enabled: 1,
     });
+    vi.mocked(triggerReader.getLastUserMessage).mockResolvedValue({ id: 99, sessionId: 10, role: 'USER', content: '帮我评估血缘系统' });
     const result = await service.prepare(session('NORMAL'), 'COMPLETED', 'exec-1', null);
     expect(result).not.toBeNull();
     expect(store.insert).toHaveBeenCalled();
     const inserted = vi.mocked(store.insert).mock.calls[0][0];
     expect(inserted.eventKey).toBe('10:exec-1:COMPLETED');
     expect(inserted.status).toBe('WAITING_WS');
+    expect(inserted.userMessageSnapshot).toBe('帮我评估血缘系统');
+    expect(triggerReader.getLastUserMessage).toHaveBeenCalledWith(10);
+  });
+
+  it('snapshotsUserMessageAtPrepareNotAtSend', async () => {
+    // 回归（2026-12-15）：发送时实时查「最新一条用户消息」会读到终态后 autoConsumeQueue
+    // 刚落库的队列下一条——通知里展示成待处理消息。快照必须发生在 prepare 落行时。
+    vi.mocked(store.insert).mockClear();
+    vi.mocked(queueService.listPending).mockResolvedValue([]);
+    enabledPreference();
+    vi.mocked(triggerReader.getLastUserMessage).mockResolvedValue({
+      id: 99, sessionId: 10, role: 'USER', content: '【用户消息】\n杨佳毅：评估血缘系统可行性',
+    });
+    await service.prepare(session('NORMAL'), 'COMPLETED', 'exec-snap', null);
+    const inserted = vi.mocked(store.insert).mock.calls[0][0];
+    expect(inserted.userMessageSnapshot).toBe('评估血缘系统可行性');
+    // 清理：后续用例各自设置期望值，不受本用例残留影响。
+    vi.mocked(triggerReader.getLastUserMessage).mockResolvedValue(null);
+  });
+
+  it('snapshotFailureDoesNotBlockDeliveryCreation', async () => {
+    vi.mocked(store.insert).mockClear();
+    vi.mocked(queueService.listPending).mockResolvedValue([]);
+    enabledPreference();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.mocked(triggerReader.getLastUserMessage).mockRejectedValue(new Error('db down'));
+    try {
+      const result = await service.prepare(session('NORMAL'), 'COMPLETED', 'exec-snap-fail', null);
+      expect(result).not.toBeNull();
+      expect(vi.mocked(store.insert).mock.calls[0][0].userMessageSnapshot).toBeNull();
+      expect(warnSpy).toHaveBeenCalledWith('任务通知快照本轮用户消息失败, sessionId=10', expect.any(Error));
+    } finally {
+      warnSpy.mockRestore();
+      vi.mocked(triggerReader.getLastUserMessage).mockResolvedValue(null);
+    }
   });
 
   it('excludesCancelledSubagentAndQueuedIntermediateRound', async () => {
@@ -71,6 +108,7 @@ describe('TaskNotificationDeliveryService', () => {
     expect(inserted.terminalPhase).toBe('ASK_USER');
     expect(inserted.status).toBe('PENDING');
     expect(inserted.titleSnapshot).toBe('任务标题');
+    expect(inserted.userMessageSnapshot).toBeNull();
     expect(inserted.executionId).toBe('req-uuid-1');
     expect(Math.abs(shanghaiMs(inserted.nextRetryAt!) - before)).toBeLessThan(2000);
     expect(askMetrics.created).toHaveBeenCalledWith('DINGTALK', 'ASK_USER');

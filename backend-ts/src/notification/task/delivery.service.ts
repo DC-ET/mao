@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { formatDateTime } from '../../common/json.js';
 import { hasText } from '../../common/case.js';
 import { clipByCodePoints } from '../../common/utf8.js';
-import type { MessageQueueItem, Session } from '../../domain/types.js';
+import type { Message, MessageQueueItem, Session } from '../../domain/types.js';
 import { WEIXIN_PROJECT_KEY } from '../../domain/types.js';
 import { DeliveryStatus, type TaskNotificationDelivery } from './types.js';
 import type { TaskNotificationPreferenceService } from './preference.service.js';
 import { errorText } from '../../common/errors.js';
+import { userMessagePreviewOf } from './user-message-preview.js';
 
 export interface DeliveryStore {
   insert(row: TaskNotificationDelivery): Promise<number>;
@@ -25,6 +26,15 @@ export const PENDING_ESCALATION_DELAY_MS = 3 * 60 * 1000;
 
 export interface QueueLister {
   listPending(sessionId: number): Promise<MessageQueueItem[]>;
+}
+
+/**
+ * 本轮触发用户消息的读取来源（可选注入）：prepare 落行时快照进 user_message_snapshot，
+ * 发送侧只读快照。若发送时才实时查「最新一条用户消息」，终态后 autoConsumeQueue 会立即
+ * 把队列下一条落库为新 USER 行，通知里展示的就变成待处理消息而非本轮触发消息。
+ */
+export interface TriggerMessageReader {
+  getLastUserMessage(sessionId: number): Promise<Message | null>;
 }
 
 export interface TaskNotificationMetrics {
@@ -49,6 +59,7 @@ export class TaskNotificationDeliveryService {
     private readonly preferenceService: TaskNotificationPreferenceService,
     private readonly queueService: QueueLister,
     private readonly metrics: TaskNotificationMetrics = new InMemoryTaskNotificationMetrics(),
+    private readonly triggerMessageReader?: TriggerMessageReader | null,
   ) {}
 
   async prepare(session: Session | null, phase: string, executionId: string | null, failureReason: string | null): Promise<TaskNotificationDelivery | null> {
@@ -80,6 +91,9 @@ export class TaskNotificationDeliveryService {
       channel: preference.channel!,
       webhookCiphertext: preference.webhookCiphertext!,
       titleSnapshot: this.normalizeTitle(session.title),
+      // 终态此刻快照本轮触发消息：晚于这里（runExecution finally）autoConsumeQueue 会把
+      // 队列下一条落库为新 USER 行，发送时实时查「最新」读到的就会是待处理消息。
+      userMessageSnapshot: session.id == null ? null : await this.snapshotUserMessage(session.id),
       status: DeliveryStatus.WAITING_WS,
       attemptCount: 0,
       nextRetryAt: formatDateTime(new Date(Date.now() + 10_000)),
@@ -139,6 +153,7 @@ export class TaskNotificationDeliveryService {
       channel: preference.channel!,
       webhookCiphertext: preference.webhookCiphertext!,
       titleSnapshot: this.normalizeTitle(session.title),
+      userMessageSnapshot: session.id == null ? null : await this.snapshotUserMessage(session.id),
       status: DeliveryStatus.PENDING,
       attemptCount: 0,
       nextRetryAt: formatDateTime(new Date(Date.now() + delayMs)),
@@ -235,6 +250,23 @@ export class TaskNotificationDeliveryService {
   private normalizeTitle(title: string | null | undefined): string {
     const value = !hasText(title) ? '未命名任务' : title!.trim();
     return clipByCodePoints(value, 255);
+  }
+
+  /**
+   * 读取本轮触发用户消息并截到列宽（列 VARCHAR(500)，卡片侧另有 300 字展示截断）。
+   * 读取失败不阻断通知创建：只表现为卡片缺「用户消息」段（与发送侧查询失败同口径）。
+   */
+  private async snapshotUserMessage(sessionId: number): Promise<string | null> {
+    const reader = this.triggerMessageReader;
+    if (reader == null) return null;
+    try {
+      const message = await reader.getLastUserMessage(sessionId);
+      const preview = userMessagePreviewOf(message?.content ?? null);
+      return preview !== '' ? clipByCodePoints(preview, 500) : null;
+    } catch (e) {
+      console.warn(`任务通知快照本轮用户消息失败, sessionId=${sessionId}`, e);
+      return null;
+    }
   }
 
   private truncate(value: string, maxLength: number): string {

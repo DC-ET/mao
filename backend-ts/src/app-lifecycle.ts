@@ -7,7 +7,6 @@ import type { FastifyInstance } from 'fastify';
 import { ScheduledTaskScheduler } from './schedule/scheduled-task.service.js';
 import { readActiveBackendPort, readDeployLock } from './harness/core/deploy-lock.js';
 import { WebhookDeliveryScheduler, DeliverySchedulerDbStore } from './notification/task/delivery.scheduler.js';
-import { userMessagePreviewOf } from './notification/task/user-message-preview.js';
 import { createSessionDetailUrlResolver } from './feishu/progress-card.js';
 import { OutboundDeliveryScheduler } from './openapi/outbound-delivery.scheduler.js';
 import { InboxCleanupScheduler } from './inbox/inbox.cleanup.js';
@@ -55,11 +54,10 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
   const sessionDetailUrl = createSessionDetailUrlResolver({
     getSiteBaseUrl: () => d.settingService.getSiteBaseUrl(),
   });
+  // 用户消息在 deliveryService.prepare 落行时快照（user_message_snapshot），不再提供
+  // latestUserMessage 实时查询：发送时查「最新一条」会读到终态后 autoConsumeQueue
+  // 刚落库的队列下一条，通知里展示成待处理消息而非本轮触发消息。
   deliveryScheduler.setContextProvider({
-    latestUserMessage: async (sessionId: number) => {
-      const message = await d.sessionService.getLastUserMessage(sessionId);
-      return userMessagePreviewOf(message?.content ?? null) || null;
-    },
     sessionDetailUrl: async (sessionId: number) => (await sessionDetailUrl(sessionId)) ?? null,
   });
   deliveryScheduler.start();

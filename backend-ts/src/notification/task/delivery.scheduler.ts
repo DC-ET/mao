@@ -97,11 +97,12 @@ export interface TaskNotificationProperties {
 export type TaskNotificationPropertiesSource = TaskNotificationProperties | (() => Promise<TaskNotificationProperties>);
 
 /**
- * 通知正文所需的运行时上下文（装配层注入）：本轮用户消息与会话详情深链。
+ * 通知正文所需的运行时上下文（装配层注入）：会话详情深链。
+ * 用户消息不走这里——prepare 落行时已快照进 user_message_snapshot，发送侧只读快照；
+ * 发送时实时查「最新一条」会读到终态后 autoConsumeQueue 刚落库的队列下一条（待处理消息）。
  * 取不到时对应段落/按钮不渲染，不影响通知投递。
  */
 export interface TaskNotificationContextProvider {
-  latestUserMessage(sessionId: number): Promise<string | null>;
   sessionDetailUrl(sessionId: number): Promise<string | null>;
 }
 
@@ -284,22 +285,10 @@ export class WebhookDeliveryScheduler {
     return {
       phase: phaseOfDelivery(delivery.terminalPhase),
       title: delivery.titleSnapshot ?? '未命名任务',
-      userMessage: sessionId == null ? null : await this.latestUserMessage(sessionId),
+      userMessage: delivery.userMessageSnapshot ?? null,
       failureReason: delivery.failureReason ?? null,
       sessionDetailUrl: sessionId == null ? null : await this.sessionDetailUrl(sessionId),
     };
-  }
-
-  private async latestUserMessage(sessionId: number): Promise<string | null> {
-    const provider = this.contextProvider;
-    if (provider == null) return null;
-    try {
-      const value = await provider.latestUserMessage(sessionId);
-      return value != null && hasText(value) ? value : null;
-    } catch (e) {
-      console.warn(`任务通知读取本轮用户消息失败, sessionId=${sessionId}`, e);
-      return null;
-    }
   }
 
   private async sessionDetailUrl(sessionId: number): Promise<string | null> {

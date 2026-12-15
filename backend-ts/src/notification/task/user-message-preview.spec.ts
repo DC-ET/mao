@@ -29,6 +29,17 @@ describe('userMessagePreviewOf', () => {
     expect(userMessagePreviewOf(JSON.stringify([{ type: 'text', text: wrapped }]))).toBe('汇总昨天的 GMV 并发给我');
   });
 
+  it('strips IM prompt sections and keeps only the sender body', () => {
+    // 飞书/钉钉群聊落库带段落包装（AGENTS.md：展示位统一走 stripPromptSectionsForDisplay）。
+    const wrapped = '【群内最近消息】\n张三：昨天的报告发我一份\n【引用的消息】\nQ3 汇总\n【用户消息】\n杨佳毅：评估血缘系统可行性';
+    expect(userMessagePreviewOf(wrapped)).toBe('评估血缘系统可行性');
+    // 私聊带引用：只丢段标记行，引用正文与用户正文都保留。
+    expect(userMessagePreviewOf('【引用的消息】\n昨天的结论\n继续深挖')).toBe('昨天的结论\n继续深挖');
+    // 用户正文里字面写出的「【用户消息】」不得被误剥（只认首个标记且前缀须为包装段）。
+    const literal = '看下这段日志：【用户消息】\n李四：测试';
+    expect(userMessagePreviewOf(literal)).toBe(literal);
+  });
+
   it('trims surrounding whitespace', () => {
     expect(userMessagePreviewOf('  帮我看看  \n')).toBe('帮我看看');
   });

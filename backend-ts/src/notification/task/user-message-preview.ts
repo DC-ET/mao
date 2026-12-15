@@ -1,4 +1,5 @@
 import { isMultimodalContentParts } from '../../common/multimodal-content.js';
+import { stripPromptSectionsForDisplay } from '../../session/util/prompt-sections.js';
 import type { ContentPart } from '../../domain/types.js';
 
 /** 图片 part 在预览中的占位文本，避免纯图片消息在通知里变成空白。 */
@@ -33,8 +34,10 @@ export function userMessagePreviewOf(content: unknown): string {
 }
 
 function normalizePreview(text: string): string {
-  // 统一去掉首尾空白，并剥离定时任务触发器包装（只留真实任务内容）。
-  return stripScheduledTrigger(text).trim();
+  // 剥掉 IM 入站落库的「【群内最近消息】/【引用的消息】/【用户消息】发送人：」提示段落
+  // 包装（通知属用户消息展示位，规范要求统一走 stripPromptSectionsForDisplay），再去掉
+  // 首尾空白，并剥离定时任务触发器包装（只留真实任务内容）。
+  return stripScheduledTrigger(stripPromptSectionsForDisplay(text)).trim();
 }
 
 function stripScheduledTrigger(text: string): string {
