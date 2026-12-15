@@ -1,3 +1,5 @@
+import { ImDispatch, canRelayImQueue } from './im-dispatch.js';
+import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import type { FeishuHarnessService, FeishuInboundContext, FeishuInboundHandler, FeishuNormalizedMessage, FeishuReply, CancelFlag, FeishuTaskQueuePort, FeishuQueuePayload, FeishuQueueStoredContext, FeishuInboundQueueRow } from './types.js';
 import type { StreamingWsRegistry } from '../session/ws/streaming-ws-registry.js';
@@ -237,7 +239,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
   /** 会话级互斥：序列化 busy 检查 + 执行启动的临界区，防止并发 onMessage/drainNext 竞态。 */
   private readonly mutex = new Map<number, Promise<void>>();
   /** 当前正在执行的会话集合。 */
-  private readonly busy = new Set<number>();
+  private readonly busy = new ImDispatch();
   /** 当前执行的取消标志（与 agentLoop 共享同一对象引用）。 */
   private readonly cancelFlags = new Map<number, CancelFlag>();
   /** 被按钮「立即发送」中断的会话标记，用于卡片文案区分。 */
@@ -381,28 +383,27 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     await this.withLock(sessionId, async () => {
       if (await this.isBusyOrRecovering(sessionId)) return;
       if (this.options.isSessionExecuting?.(sessionId) === true) return;
-      this.busy.add(sessionId);
-      const progress = await createProgress().catch(() => null);
+      const finish = await this.busy.reserve(sessionId, 'FRESH_USER');
+      if (finish == null) return;
+      const progress = await Promise.resolve().then(createProgress).catch(() => null);
       if (progress == null) {
-        this.busy.delete(sessionId);
         this.interrupted.delete(sessionId);
+        await finish();
         outcome = { ok: false, reason: 'NO_PROGRESS' };
         return;
       }
       outcome = { ok: true };
-      // 不阻塞锁与回调：runRetry 自己收尾 busy / cancelFlag。
-      // 成功或取消后再排空。忙标志必须先清掉，否则 drainNext 会认为本轮还在跑而直接返回。
-      void this.runRetry(sessionId, progress)
-        .then(async (phase) => {
-          this.busy.delete(sessionId);
+      // 卡片回调不等模型，后台任务持有预约直至终态处理结束。
+      void (async () => {
+        let phase: 'COMPLETED' | 'FAILED' | 'CANCELLED' = 'FAILED';
+        try {
+          phase = await this.runRetry(sessionId, progress);
+        } finally {
           this.interrupted.delete(sessionId);
-          if (phase !== 'FAILED') await this.drainNextIfPending(sessionId);
-        })
-        .catch((error) => {
-          this.busy.delete(sessionId);
-          this.interrupted.delete(sessionId);
-          console.error(`飞书重试后台执行未捕获异常, sessionId=${sessionId}`, error);
-        });
+          await finish(phase);
+        }
+        if (phase !== 'FAILED') await this.drainNextIfPending(sessionId);
+      })().catch((error) => console.error(`飞书重试后台执行未捕获异常, sessionId=${sessionId}`, error));
     });
     return outcome;
   }
@@ -453,6 +454,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         // 偏好只是辅助信息，写回失败不应阻断重试执行。
         console.warn(`飞书重试应用用户模型偏好失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
+      this.busy.started(sessionId);
       await this.options.harnessService.execute(
         sessionId, null,
         CompositeAgentEventListener.of(listener, cardListener),
@@ -804,6 +806,10 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       return null;
     }
     await this.awaitFileIngest(sessionId);
+    // 已经判忙持久化的消息重投时不能重新获得首次准入。
+    if (sessionDispatch() && context.messageId && await this.options.queueService?.hasMessage?.(
+      this.options.resolveBotId?.(context.accountId) ?? Number(context.accountId), context.messageId,
+    )) return null;
     const message = await this.buildMessage(context, session.workspace ?? null);
 
     // 忙时立即入队（不等待锁）：同一会话执行中（含崩溃恢复中的 RUNNING/RESUMING），
@@ -820,21 +826,23 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         await this.enqueueMessage(sessionId, context, message, session);
         return;
       }
-      // 与 busy.add 同一同步段复检 WS 占位：两套簿记的「检查-占位」必须是原子的，
+      // 与 reserve 同一同步段复检 WS 占位：两套簿记的「检查-占位」必须是原子的，
       // 否则 WS 恰在 isBusyOrRecovering 的 await 期间占位时会双跑。
       if (this.options.isSessionExecuting?.(sessionId) === true) {
         await this.enqueueMessage(sessionId, context, message, session);
         return;
       }
-      this.busy.add(sessionId);
-      executed = true;
-      // 时序契约：busy.add 必须先于 runExecution 内的 updatePhase(RUNNING)，否则会出现
-      // 「phase 已 RUNNING 但 busy 未置位」的窗口，让并发消息误判为空闲而直接执行。
+      const finish = await this.busy.reserve(sessionId, 'FRESH_USER');
+      if (finish == null) {
+        await this.enqueueMessage(sessionId, context, message, session);
+        return;
+      }
       try {
+        executed = true;
         phase = await this.executeDirect(sessionId, context, message, session);
       } finally {
-        this.busy.delete(sessionId);
         this.interrupted.delete(sessionId);
+        await finish(phase);
       }
     });
     // 本消息执行结束（或入队后队列需推进）时，先把忙碌期间收到的文件落库，再接力消费队列；
@@ -905,25 +913,15 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       if (this.hasPendingAttachments(sessionId)) {
         await this.persistPendingAttachments(sessionId, executionUserId);
       }
-      if (queueService == null) {
-        drainedIdle = true;
-        return null;
-      }
-      // 与 busy.add 同一同步段复检 WS 占位（同 executeWithSession 的说明），
-      // 占位提前到 claimNext 之前：WS 检查-占位若恰好插在 DB 往返期间，会看到本会话已忙而让行。
-      if (this.options.isSessionExecuting?.(sessionId) === true) return null;
-      this.busy.add(sessionId);
-      try {
-        const item = await queueService.claimNext(sessionId);
-        if (item == null) {
-          drainedIdle = true;
-          return null;
-        }
-        return await this.executeQueued(sessionId, item);
-      } finally {
-        this.busy.delete(sessionId);
-        this.interrupted.delete(sessionId);
-      }
+      const result = await this.busy.drain(sessionId, queueService,
+        () => this.options.isSessionExecuting?.(sessionId) === true,
+        async (item) => {
+          try { return await this.executeQueued(sessionId, item); }
+          finally { this.interrupted.delete(sessionId); }
+        });
+      if (result !== 'EMPTY') return result;
+      drainedIdle = await canRelayImQueue(sessionId);
+      return null;
     });
     // 仅当认领到任务且本轮执行未失败时继续接力（队列空则停止，避免无限递归；
     // 失败则停止自动消费下一条，避免基于失败上下文继续执行）。
@@ -1041,6 +1039,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       await this.broadcastRunning(sessionId, executionId, executionUserId);
       const listener = await this.options.listenerFactory?.(sessionId, context, executionId);
       if (listener == null) throw new Error('Feishu listenerFactory is required to execute a harness session');
+      this.busy.started(sessionId);
       await this.options.harnessService.execute(
         sessionId, eventId || null,
         cardListener == null ? listener : CompositeAgentEventListener.of(listener, cardListener),

@@ -173,13 +173,16 @@ describe('SessionHistoryLoader', () => {
         },
         { id: 3, role: 'TOOL', toolCallId: 'c1', content: 'ok' },
         { id: 4, role: 'TOOL', toolCallId: 'ghost', content: '残留输出' },
-        { id: 5, role: 'USER', content: '继续' },
+        { id: 5, role: 'ASSISTANT', content: 'HELD 正文', metadata: '{"backgroundSubagentCompletion":{"eventId":"99"}}' },
+        { id: 6, role: 'USER', content: '继续' },
+        { id: 7, role: 'ASSISTANT', content: 'HELD 尾卡', metadata: '{"backgroundSubagentCompletion":{}}' },
       ]),
     } as unknown as SessionService;
     const loader = new SessionHistoryLoader(sessionService, {} as ContextManager, archiveService);
     const snapshot = await loader.loadHistoryAfterBoundary(7, 0);
-    expect(snapshot.snapshotMessageIds).toEqual([1, 2, 3, 5]);
-    expect(snapshot.persistedMessages.map((message) => message.messageId)).toEqual([1, 2, 3, 5]);
+    expect(snapshot.snapshotMessageIds).toEqual([1, 2, 3, 6]);
+    expect(snapshot.persistedMessages.map((message) => message.messageId)).toEqual([1, 2, 3, 6]);
+    expect(snapshot.normalizedEntities.map(m => m.id)).toEqual([1, 2, 3, 6]);
 
     const llmAdapter = {
       stream: vi.fn(async (_request: ChatRequest, _model: unknown, callback: StreamCallback) => {
@@ -205,7 +208,9 @@ describe('SessionHistoryLoader', () => {
       { modelId: 'gpt-test', contextWindowTokens: 1000 }, config, null, null, 800,
     );
     expect(result).not.toBeNull();
-    expect(result!.newLastCompactedMessageId).toBe(5);
+    expect(result!.newLastCompactedMessageId).toBe(6);
+    expect(result!.boundaryContentSnapshot).toBe('继续');
+    expect(JSON.stringify(vi.mocked(llmAdapter.stream).mock.calls[0][0])).not.toContain('HELD');
   });
 
   it('loadHistoryRestoresReasoningContentForAssistantMessages', async () => {

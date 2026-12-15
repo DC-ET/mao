@@ -46,7 +46,7 @@ function installDomShims() {
   }
 }
 
-function mountInput(pinia: Pinia, draftKey: string) {
+function mountInput(pinia: Pinia, draftKey: string, props: Partial<InstanceType<typeof ChatInput>['$props']> = {}) {
   installDomShims()
   const el = document.createElement('div')
   document.body.appendChild(el)
@@ -54,6 +54,7 @@ function mountInput(pinia: Pinia, draftKey: string) {
   const app = createApp({
     setup() {
       return () => h(ChatInput, {
+        ...props,
         draftKey,
         ref: (value: unknown) => {
           exposed.api = value as ChatInputApi | null
@@ -83,6 +84,26 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
 
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  it('后台期间输入可用，独立按钮发出整任务停止', async () => {
+    const onStopTask = vi.fn()
+    const input = mountInput(pinia, 's:9', {
+      onStopTask,
+      dispatch: {
+        sessionId: 9, revision: 1, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
+        queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true,
+      },
+    })
+    await nextTick()
+    expect(document.body.textContent).toContain('2 个子代理正在后台执行')
+    const button = document.querySelector<HTMLButtonElement>('.dispatch-hint button')!
+    expect(button.textContent).toBe('停止整个任务')
+    button.click()
+    expect(onStopTask).toHaveBeenCalledTimes(1)
+    input.api()?.restoreContent('不要发布生产', [])
+    expect(input.api()?.getPlainText()).toBe('不要发布生产')
+    input.destroy()
   })
 
   it('离开再挂上后多行正文仍是多行', async () => {

@@ -10,9 +10,14 @@ import type { ContextManifest } from './context-manifest.js';
 import type { NoProgressNotice, NoProgressTail } from './no-progress-notice.js';
 import type { McpWorkingSet } from '../mcp/workingset/mcp-working-set.js';
 import type { CustomHttpToolCatalog } from './custom-http-tools-catalog.js';
+import { privateSubagentNotice } from './subagent-history.js';
 import { AtomicBoolean } from '../atomic-boolean.js';
 
 export class AgentExecutionContext {
+  /** 仅由外层 RESULT_WAKE 设置；真实输入顺带接收后台结果时保持关闭。 */
+  backgroundReview?: boolean;
+  /** undefined = 尚无有效决定；null = 静默；非空字符串 = 由外层持久化并发送。 */
+  backgroundReviewReply?: string | null;
   sessionId?: number | null;
   userId?: number | null;
   /** 本次外部消息触发者；群聊会话的 userId 仍保留为 owner。 */
@@ -73,6 +78,8 @@ export class AgentExecutionContext {
    */
   previousUserYmdBefore?: string | null;
   sessionSummary?: string | null;
+  /** 本次主执行的排队数快照；不读队列正文，不把未知当成 0。 */
+  backgroundQueuedCount?: number;
   ephemeralSystemMessages: ChatMessage[] = [];
   lastPromptTokens = 0;
   contextAnchorMsgId = 0;
@@ -134,13 +141,14 @@ export class AgentExecutionContext {
     this.messages.push({ role: 'user', content });
   }
 
-  addSystemMessage(content: string): void {
+  addSystemMessage(content: string, runOnly = false): void {
     // 使用 user role 避免许多模型不支持中途 system message 的问题；
     // 外裹 <system-notice> 标签帮助模型区分系统注入的通知与真实用户输入。
     const msg: ChatMessage = {
       role: 'user',
       content: `<system-notice>\n${content}\n</system-notice>`,
     };
+    if (runOnly) Object.assign(msg, { [privateSubagentNotice]: true });
     this.messages.push(msg);
     this.ephemeralSystemMessages.push(msg);
   }

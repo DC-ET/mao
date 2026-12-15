@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { SessionDispatchCoordinator } from './session/session-dispatch-coordinator.js';
 import type { AppConfig } from './config/app-config.js';
 import type { JwtService } from './crypto/jwt.service.js';
 import type { SessionService } from './session/session.service.js';
@@ -67,6 +68,7 @@ export interface WsHandlerDeps {
   activityService: ActivityService;
   activityHeartbeat: SessionActivityHeartbeat;
   todoMapper: SessionTodoMapper;
+  dispatch?: SessionDispatchCoordinator;
   backgroundSubagentManager: BackgroundSubagentManager;
   shellManager: ShellSessionManager;
   skillSync: SkillSyncService;
@@ -101,6 +103,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
   } = deps;
 
   const wsHandler = new StreamingWsHandler({
+    dispatch: deps.dispatch,
     registry: wsRegistry,
     titleService: sessionTitleService,
     harnessService,

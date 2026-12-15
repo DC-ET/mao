@@ -44,7 +44,8 @@ export class FeishuTaskQueueService implements FeishuTaskQueuePort, FeishuCardAc
   }): Promise<number> {
     try {
       const id = await this.repo.transaction(async (tx) => {
-        const maxRank = await tx.findMaxRankForUpdate(params.sessionId);
+        // 负 rank 专用于已授权的「立即发送」，普通项不得继承。
+        const maxRank = Math.max(0, await tx.findMaxRankForUpdate(params.sessionId));
         const existing = await tx.findByBotAndMessage(params.botId, params.messageId);
         if (existing != null) return existing.id;
         return tx.insert({
@@ -81,8 +82,14 @@ export class FeishuTaskQueueService implements FeishuTaskQueuePort, FeishuCardAc
     await this.repo.setCardMessageId(id, cardMessageId);
   }
 
-  async claimNext(sessionId: number): Promise<FeishuInboundQueueRow | null> {
-    const row = await this.repo.claimNextQueued(sessionId);
+  async hasMessage(botId: number, messageId: string): Promise<boolean> {
+    return (await this.repo.findByBotAndMessage(botId, messageId)) != null;
+  }
+
+  peekNext(sessionId: number) { return this.repo.peekNext(sessionId); }
+
+  async claimNext(sessionId: number, expectedId?: number): Promise<FeishuInboundQueueRow | null> {
+    const row = await this.repo.claimNextQueued(sessionId, expectedId);
     // 认领成功后该行从「排队」消失，面板需要刷新（与随后 user_message_saved 的顺序不作保证）。
     if (row != null) this.notify(sessionId);
     return row;

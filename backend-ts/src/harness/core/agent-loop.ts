@@ -6,6 +6,9 @@ import { harnessLog } from '../log.js';
 import type { AgentEventListener } from './agent-event-listener.js';
 import type { AgentExecutionContext } from './agent-execution-context.js';
 import type { ActiveContextCalculator } from './active-context-calculator.js';
+import { FINISH_BACKGROUND_REVIEW, reviewDecision } from './background-review.js';
+import { isPrivateSubagentCall, PRIVATE_SUBAGENT_RESULT, sharedToolCalls } from './subagent-history.js';
+import { SubagentResultInputs } from './subagent-result-inputs.js';
 import type { BackgroundTaskManager } from './background-task-manager.js';
 import type { BackgroundSubagentManager } from '../delegate/background-subagent-manager.js';
 import { CompactionConfig } from './compaction-config.js';
@@ -176,6 +179,12 @@ export class AgentLoop {
     persistenceCallback?: MessagePersistenceCallback | null,
   ): Promise<void> {
     let round = 0;
+    const reviewing = context.backgroundReview === true;
+    if (reviewing) {
+      context.backgroundReviewReply = undefined;
+      // 外层可能在 buildContext / 执行前压缩之后才设置唤醒模式。
+      context.preparedRequest = null;
+    }
     let emptyResponseCount = 0;
     const heartbeatSessionId = context.sessionId;
     // 长工具调用期间轮级 touch 不会触发，这里挂独立心跳，避免执行中被误判为孤儿会话。
@@ -193,11 +202,12 @@ export class AgentLoop {
       await this.ensureContextAnchorLoaded(context);
       // 无进展循环止损（技术方案 2026-10-21 §4.6）：一次执行一个 guard；用历史扫描的尾部
       // 状态 seed，让无新用户消息的崩溃恢复 / 压缩后重载继续计数，而不是从 0 重来。
+      const subagentInputs = new SubagentResultInputs(context);
       const noProgress = new NoProgressGuard(context.noProgressTail);
       // 执行进展播报（技术方案 2026-11-30 §3.2）：一次执行一个触发器；压缩不重置（播报针对的
       // 是模型行为，不是窗口内容）。context.progressNote 为 null（全局关 / 微信 / 子代理门禁）
       // 或未装配 service 时整个机制短路，连状态机都不建。
-      const progressNoteConfig: ProgressNoteConfig | null = context.progressNote?.enabled === true
+      const progressNoteConfig: ProgressNoteConfig | null = !reviewing && context.progressNote?.enabled === true
         ? {
             silentRounds: context.progressNote.silentRounds,
             cooldownRounds: context.progressNote.cooldownRounds,
@@ -252,19 +262,8 @@ export class AgentLoop {
         }
 
         const bgSubagentManager = this.backgroundSubagentManager?.();
-        const bgSubagentResults = bgSubagentManager
-          ? await bgSubagentManager.consumeResults(sessionId ?? null)
-          : {};
-        if (Object.keys(bgSubagentResults).length > 0) {
-          let sb = '<后台子代理结果>\n';
-          for (const [taskId, result] of Object.entries(bgSubagentResults)) {
-            sb += `任务 ${taskId}：${result}\n`;
-          }
-          sb += '</后台子代理结果>';
-          context.addSystemMessage(sb);
-          // 结果已注入，必须丢弃可能由上一轮 mid-loop compaction 预构建的请求，
-          // 否则本轮会命中旧请求而忽略刚注入的后台结果。
-          context.preparedRequest = null;
+        if (bgSubagentManager && sessionId != null) {
+          await subagentInputs.collect(bgSubagentManager, sessionId, round === 1);
         }
 
         const request = context.preparedRequest ?? await this.promptEngine.buildRequest(context);
@@ -278,6 +277,8 @@ export class AgentLoop {
         listener.onContextWindow?.(estimatedTokens, context.lastPromptTokens > 0 ? context.lastPromptTokens : 0, context.contextManifest);
 
         const currentRound = round;
+        let decision: string | null | undefined;
+        let validResponse = false;
         let emptyResponseEncountered = false;
         /** 本轮是否有正文说明（播报静默轮判定）：onComplete 里取，closeRound 后消费。
          *  必须在此捕获而非事后读 pendingSave——持久化块会把它清空（:487-490）。 */
@@ -309,6 +310,14 @@ export class AgentLoop {
             onChunk: (chunk: StreamChunk) => {
               const delta = chunk.choices?.[0]?.delta;
               if (!delta) return;
+              // 唤醒只在流完成后接受结构化决定；中间文本、推理、终止参数不进入展示事件。
+              if (reviewing) {
+                if (delta.reasoningContent) thinkingBuilder.push(delta.reasoningContent);
+                for (const tc of delta.toolCalls ?? []) {
+                  this.mergeToolCall(toolCalls, tc, null, emittedEarlyStarts, provisionalToolCallIds);
+                }
+                return;
+              }
               if (delta.reasoningContent) {
                 if (!thinkingActive.v) {
                   thinkingActive.v = true;
@@ -344,10 +353,16 @@ export class AgentLoop {
               // 播报口径：该轮 assistant content 去空白后非空即「有说明」（thinking 不算，IM 不展示）。
               hadNarration = content.trim() !== '';
               const thinkingContent = thinkingBuilder.length > 0 ? thinkingBuilder.join('') : null;
-              if (content !== '' || toolCalls.length > 0) {
+              if (reviewing && toolCalls.some((tc) => tc.function?.name === FINISH_BACKGROUND_REVIEW)) {
+                decision = reviewDecision(toolCalls);
+                // 终止动作不进入普通派发、历史或无进展检测。混用也不能执行其中的副作用工具。
+                toolCalls.length = 0;
+              }
+              if (decision !== undefined || content !== '' || toolCalls.length > 0) {
                 // 收到有效输出即复位计数，保证"连续 10 次空响应"语义
+                validResponse = true;
                 emptyResponseCount = 0;
-                context.addAssistantMessage(content, toolCalls, thinkingContent);
+                if (decision === undefined) context.addAssistantMessage(content, toolCalls, thinkingContent);
                 if (usage && usage.promptTokens > 0) {
                   const promptTokens = usage.promptTokens;
                   const anchorMsgId = preRequestMaxMsgId > 0 ? preRequestMaxMsgId : context.contextAnchorMsgId;
@@ -360,6 +375,7 @@ export class AgentLoop {
                   this.persistContextSnapshot(context, promptTokens);
                   listener.onContextWindow?.(promptTokens, promptTokens, context.contextManifest);
                 }
+                if (decision !== undefined) return;
                 if (toolCalls.length > 0) {
                   for (const tc of toolCalls) {
                     // 与 Java 版一致：流结束时用完整参数刷新监听器缓存。
@@ -430,6 +446,15 @@ export class AgentLoop {
             await this.llmAdapter.stream(request, context.modelConfig!, callback, cancelFlag ?? null);
           });
           await Promise.all(afterStream);
+          if (reviewing && !validResponse && !emptyResponseEncountered && !cancelFlag?.get()) {
+            throw new Error('后台检查未收到完整的模型响应');
+          }
+          if (validResponse && bgSubagentManager && sessionId != null && !cancelFlag?.get()) {
+            await subagentInputs.markSeen(bgSubagentManager, sessionId, request);
+          }
+          if (decision !== undefined && !(await this.isCancelled(context))) {
+            context.backgroundReviewReply = decision;
+          }
         } catch (e) {
           if (thinkingActive.v) {
             thinkingActive.v = false;
@@ -457,19 +482,7 @@ export class AgentLoop {
             closeRound();
             continue;
           }
-          const bgSubagentManager = this.backgroundSubagentManager?.();
-          if (bgSubagentManager?.hasRunning(sessionId ?? null) || bgSubagentManager?.hasPendingResults(sessionId ?? null)) {
-            await bgSubagentManager.waitForAll(sessionId ?? null, cancelFlag ?? null);
-            if (await this.isCancelled(context)) {
-              cancelFlag?.set(true);
-              abortRound();
-              break;
-            }
-            context.clearPendingToolCalls();
-            // 与空响应/正常轮次对齐：start/end 必须成对，否则前端回合状态错乱
-            closeRound();
-            continue;
-          }
+          // 迟到的结果由外层收尾后重新调度；纯文本终止不等待、也不再空跑模型。
           closeRound();
           // 纯文本收尾不再有下一工具轮。已回执「已排队」的手动整理必须在退出前消费，
           // 否则 finally 清信号会让这次整理既不发生、也没有失败回执。
@@ -482,7 +495,7 @@ export class AgentLoop {
 
         const toolResults: Record<string, string> = {};
         const pendingToolSaves: ToolMessageSave[] = [];
-        await this.executeToolCalls(pendingCalls, context, listener, pendingToolSaves, toolResults, cancelFlag ?? null, noProgress);
+        await this.executeToolCalls(pendingCalls, context, listener, pendingToolSaves, toolResults, cancelFlag ?? null, noProgress, subagentInputs);
         this.activityHeartbeat.touch(context.sessionId);
 
         if (await this.isCancelled(context)) {
@@ -497,7 +510,23 @@ export class AgentLoop {
           break;
         }
 
+        // DB 只存脱敏副本。若工具返回后、送模前发生压缩重载，仍须把本轮真实结果交给当前执行。
+        const privateCalls = pendingCalls.filter(isPrivateSubagentCall);
+        const liveResults = privateCalls.length ? context.messages.slice(-pendingCalls.length)
+          .filter(m => m.role === 'tool' && privateCalls.some(call => call.id === m.toolCallId)) : [];
         if (pendingSaveToolCalls && persistenceCallback) {
+          // 仅脱敏持久化副本；当前 run 的真实工具结果仍参与下一请求和送模确认。
+          const privateIds = new Set<string>();
+          pendingSaveToolCalls = sharedToolCalls(pendingSaveToolCalls, privateIds);
+          if (privateIds.size) {
+            pendingThinking = null;
+            for (const save of pendingToolSaves) {
+              if (!privateIds.has(save.toolCallId)) continue;
+              save.content = PRIVATE_SUBAGENT_RESULT;
+              save.metadataJson = null;
+              toolResults[save.toolCallId] = PRIVATE_SUBAGENT_RESULT;
+            }
+          }
           if (persistenceCallback.onSaveToolRound) {
             await Promise.resolve(persistenceCallback.onSaveToolRound(
               pendingSave, pendingThinking, pendingSaveToolCalls, pendingToolSaves,
@@ -637,6 +666,22 @@ export class AgentLoop {
         // 压缩前后都为 null 会漏掉重置，让运行时 streak 与重放结果分叉。
         if (context.noProgressEpoch !== noProgressEpochBeforeCompaction) {
           noProgress.resetFrom(context.noProgressTail);
+          if (liveResults.length) {
+            // CAS 竞争后本轮工具可能仍在窗口内；仅还原匹配的结果，已越过边界的补成完整配对。
+            const missing: ToolCall[] = [];
+            for (const call of privateCalls) {
+              const live = liveResults.find(m => m.toolCallId === call.id);
+              if (!live) continue;
+              const replay = context.messages.find(m => m.role === 'tool' && m.toolCallId === call.id);
+              if (replay) replay.content = live.content;
+              else missing.push(call);
+            }
+            if (missing.length) {
+              context.addAssistantMessage('', missing);
+              context.messages.push(...liveResults.filter(m => missing.some(call => call.id === m.toolCallId)));
+            }
+            context.preparedRequest = null;
+          }
         }
 
         // 执行进展播报触发（技术方案 2026-11-30 §3.2）：置于压缩块之后——快照优先取压缩
@@ -711,7 +756,6 @@ export class AgentLoop {
         this.compactionSignalBus?.clear(sessionId);
         this.shellSessionManager.closeByConversation(sessionId);
         this.mcpClientManager.closeSession(sessionId);
-        this.backgroundSubagentManager?.()?.clearResults(sessionId);
         this.inFlightTools?.clear(sessionId);
       }
     }
@@ -811,6 +855,7 @@ export class AgentLoop {
     toolResults: Record<string, string>,
     cancelFlag: AtomicBoolean | null,
     noProgress: NoProgressGuard,
+    subagentInputs: SubagentResultInputs,
   ): Promise<void> {
     const runOne = async (tc: ToolCall): Promise<ToolResult> => {
       const sessionId = context.sessionId;
@@ -823,10 +868,9 @@ export class AgentLoop {
       }
       try {
         // 1GB 发送（2026-11-25 R4）：本轮取消信号随工具调用下传，send_file 逐块检查
-        return await ToolCancelContext.run(
-          cancelFlag,
-          () => ToolCallContext.run(tc.id, () => Promise.resolve(this.dispatchTool(tc, context))),
-        );
+        const dispatch = () => this.dispatchTool(tc, context);
+        return await ToolCancelContext.run(cancelFlag, () => ToolCallContext.run(tc.id, () =>
+          tc.function?.name === 'wait_subagents' && tc.id ? subagentInputs.wait(tc.id, dispatch) : dispatch()));
       } finally {
         // 同步抛错 / 异步失败 / 正常返回都要注销，否则后台会一直挂着「执行中」卡片
         if (sessionId != null && tc.id) this.inFlightTools?.finish(sessionId, tc.id);
@@ -960,7 +1004,7 @@ export class AgentLoop {
   private mergeToolCall(
     existing: ToolCall[],
     delta: ToolCall,
-    listener: AgentEventListener,
+    listener: AgentEventListener | null,
     emittedEarlyStarts: Set<string>,
     provisionalIds: Set<string>,
   ): ToolCall | null {
@@ -997,7 +1041,7 @@ export class AgentLoop {
     // 占位 id 等到真实 id 写回（或流结束由 onComplete 用最终 id 下发）再通知监听器。
     if (merged?.id && merged.function?.name && !provisionalIds.has(merged.id) && !emittedEarlyStarts.has(merged.id)) {
       emittedEarlyStarts.add(merged.id);
-      listener.onToolCallStart(merged);
+      listener?.onToolCallStart(merged);
     }
     return merged ?? null;
   }

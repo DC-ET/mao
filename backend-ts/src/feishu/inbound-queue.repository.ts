@@ -55,8 +55,15 @@ export class FeishuInboundQueueRepository {
     );
   }
 
+  peekNext(sessionId: number): Promise<{ id: number; rankNo: number } | null> {
+    return this.db.queryOne(
+      "SELECT id, rank_no FROM feishu_inbound_queue WHERE session_id = ? AND status = 'QUEUED' ORDER BY rank_no, id LIMIT 1",
+      [sessionId],
+    );
+  }
+
   /** CAS: status QUEUED → RUNNING，保证只有一方认领成功。 */
-  async claimNextQueued(sessionId: number): Promise<FeishuInboundQueueRow | null> {
+  async claimNextQueued(sessionId: number, expectedId?: number): Promise<FeishuInboundQueueRow | null> {
     // L-1：CAS 失败（如与该行卡片「取消」竞态，该行已被置 CANCELLED）不能当作「队列已空」——
     // 否则后续仍 QUEUED 的消息会滞留到下一轮触发。循环重取下一条 QUEUED，直到没有可认领行。
     for (;;) {
@@ -64,7 +71,7 @@ export class FeishuInboundQueueRepository {
         "SELECT * FROM feishu_inbound_queue WHERE session_id = ? AND status = 'QUEUED' ORDER BY rank_no ASC, id ASC LIMIT 1",
         [sessionId],
       );
-      if (row == null) return null;
+      if (row == null || (expectedId != null && row.id !== expectedId)) return null;
       const result = await this.db.execute(
         'UPDATE feishu_inbound_queue SET status = ? WHERE id = ? AND status = ?',
         ['RUNNING', row.id, 'QUEUED'],
@@ -91,7 +98,7 @@ export class FeishuInboundQueueRepository {
       const minRank = await tx.findMinRankForUpdate(row.sessionId);
       const result = await tx.db.execute(
         "UPDATE feishu_inbound_queue SET rank_no = ? WHERE id = ? AND status = 'QUEUED'",
-        [minRank - 1, id],
+        [Math.min(0, minRank) - 1, id],
       );
       return { ok: result.affectedRows === 1, sessionId: row.sessionId };
     });

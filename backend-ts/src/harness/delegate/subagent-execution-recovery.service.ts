@@ -1,3 +1,6 @@
+import type { AtomicBoolean } from '../atomic-boolean.js';
+import type { ChildLease } from './subagent-execution-lease.js';
+import { background, current } from './subagent-result-ledger.js';
 import { nowSql } from '../../common/datetime.js';
 
 /** 桌面端重连 LOCAL 子代理的上限。超时后失败该子执行，避免父会话恢复被无限挂起。 */
@@ -31,48 +34,69 @@ export class SubagentExecutionRecoveryService {
     if (!['RUNNING', 'RECOVERING'].includes(execution.status ?? '')) return;
     const parent = execution.parentSessionId != null
       ? await this.sessionMapper.selectById(execution.parentSessionId) : null;
-    const child = await this.sessionMapper.selectById(execution.childSessionId);
-    if (!parent || isTerminal(parent.phase)) {
-      await this.executionMapper.updateTerminal(execution.id, {
-        status: 'CANCELLED', result: '子代理已随父会话取消', completedAt: nowSql(),
-      });
-      if (child?.id != null && !isTerminal(child.phase)) {
-        await this.sessionService.updatePhase(child.id, 'CANCELLED');
-      }
-      return;
-    }
-    if (!child) {
-      await this.fail(execution, '子代理恢复失败：原子会话不存在');
-      return;
-    }
-    const definition = this.definitionRegistry.getDefinition(execution.agentType ?? '');
-    if (!definition) {
-      await this.fail(execution, `子代理恢复失败：未知的子代理类型 ${execution.agentType ?? ''}`);
-      return;
-    }
-    // 抢占失败说明已有其他实例在恢复该 execution，或它已被交付/终结
-    if (!(await this.executionMapper.claimRecovering(execution.id))) {
+    if (!current(parent, execution)) return;
+    // 所有恢复副作用（包括失败收敛）必须排在认领之后，不能使用扫描到的旧持有者令牌。
+    if (!(await this.executionMapper.claimRecovering(execution))) {
       harnessLog('info', `subagent_recovery_skip executionId=${execution.id} reason=claim_lost`);
       return;
     }
+    const lease = this.executionMapper.keepAlive(execution);
+    try {
+      const child = await this.sessionMapper.selectById(execution.childSessionId);
+      if (!background(execution) && isTerminal(parent.phase)) {
+        const applied = await this.executionMapper.updateTerminal(execution, {
+          status: 'CANCELLED', result: '子代理已随父会话取消', completedAt: nowSql(),
+        });
+        if (applied && child?.id != null && !isTerminal(child.phase)) {
+          await this.sessionService.updatePhase(child.id, 'CANCELLED');
+        }
+        return;
+      }
+      if (!child) {
+        await this.fail(execution, '子代理恢复失败：原子会话不存在');
+        return;
+      }
+      const definition = this.definitionRegistry.getDefinition(execution.agentType ?? '');
+      if (!definition) {
+        await this.fail(execution, `子代理恢复失败：未知的子代理类型 ${execution.agentType ?? ''}`);
+        return;
+      }
+      await this.recoverOwned(execution, parent, child, definition, lease);
+    } finally {
+      lease.close();
+    }
+  }
+
+  private async recoverOwned(execution: SubagentExecution, parent: Session, child: Session,
+    definition: AgentDefinition, lease: ChildLease): Promise<void> {
+    let cancel: AtomicBoolean | undefined;
     harnessLog('info', `subagent_recovery_start executionId=${execution.id} parent=${execution.parentSessionId} child=${child.id} invocation=${execution.invocationType ?? 'legacy'}`);
     try {
+      if (execution.cancelRequested) {
+        if (await this.executionMapper.updateTerminal(execution, { status: 'CANCELLED', result: '后台子代理已取消' })) {
+          await this.sessionService.updatePhase(child.id!, 'CANCELLED');
+        }
+        return;
+      }
       const existingFinal = await this.findPersistedFinal(execution);
       if (existingFinal) {
         const status = terminalStatus(existingFinal.metadata);
-        await this.executionMapper.updateTerminal(execution.id, {
+        const applied = await this.executionMapper.updateTerminal(execution, {
           status, result: existingFinal.content ?? '(子代理未产生文本输出)',
           finalMessageId: existingFinal.id, completedAt: nowSql(),
         });
-        await this.sessionService.updatePhase(child.id!, status);
+        if (applied) await this.sessionService.updatePhase(child.id!, status);
         return;
       }
       const compaction = await this.compactionService.loadValidated(child.id!);
+      if (!await lease.check()) return;
       const boundary = this.compactionService.boundaryOf(compaction);
       await this.sessionService.cleanupIncompleteTailAfterId?.(child.id!, boundary);
       await this.sessionService.updatePhase(child.id!, 'RESUMING');
       const context = await this.buildSubContext(child, definition);
-      const cancel = this.agentLoop.registerCancelFlag(child.id!);
+      if (!await lease.check()) return;
+      cancel = this.agentLoop.registerCancelFlag(child.id!);
+      lease.bind(cancel);
       context.cancelFlag = cancel;
       if (child.executionMode?.toUpperCase() === 'LOCAL') {
         if (parent.userId != null) {
@@ -82,11 +106,13 @@ export class SubagentExecutionRecoveryService {
         const connected = await this.waitForLocal(child.id!, cancel);
         if (!connected) throw new Error('LOCAL 客户端未在恢复等待期内连接');
       }
-      const run = await this.visibilityService.executeVisible(child, context, false);
+      if (!await lease.check()) return;
+      const run = await this.visibilityService.executeVisible(child, context, cancel.get());
+      if (!await lease.check()) return;
       const collector = run.collector;
       const cancelled = cancel.get();
-      let status = cancelled ? 'CANCELLED' : collector.error ? 'FAILED' : 'COMPLETED';
-      let result = collector.getResult();
+      const status = cancelled ? 'CANCELLED' : collector.error ? 'FAILED' : 'COMPLETED';
+      let result = cancelled ? '后台子代理已取消' : collector.getResult();
       if (!result) {
         result = status === 'COMPLETED'
           ? '(子代理未产生文本输出)'
@@ -98,7 +124,7 @@ export class SubagentExecutionRecoveryService {
         );
       }
       const final = await this.findLastAssistant(child.id!, execution.executionStartMessageId ?? 0);
-      await this.executionMapper.updateTerminal(execution.id, {
+      const applied = await this.executionMapper.updateTerminal(execution, {
         status, result, finalMessageId: final?.id ?? null,
         totalRounds: context.currentRound,
         totalPromptTokens: collector.totalUsage?.promptTokens ?? 0,
@@ -106,16 +132,27 @@ export class SubagentExecutionRecoveryService {
         totalToolCalls: collector.toolCallCount,
         completedAt: nowSql(),
       });
+      if (!applied) return;
       await this.visibilityService.finishSubagent(
         child.id!, parent.userId, status, run.executionId,
         status === 'FAILED' ? result : undefined,
       );
     } catch (error) {
-      await this.fail(execution, `子代理恢复失败：${(error as Error).message}`);
-      await this.visibilityService.finishSubagent(child.id!, parent.userId, 'FAILED', '', (error as Error).message);
+      if (!await lease.check()) return;
+      if (cancel?.get()) {
+        if (await this.executionMapper.updateTerminal(execution, { status: 'CANCELLED', result: '后台子代理已取消' })) {
+          await this.sessionService.updatePhase(child.id!, 'CANCELLED');
+        }
+        return;
+      }
+      if (await this.fail(execution, `子代理恢复失败：${(error as Error).message}`)) {
+        await this.visibilityService.finishSubagent(child.id!, parent.userId, 'FAILED', '', (error as Error).message);
+      }
     } finally {
-      this.agentLoop.removeCancelFlag(child.id!);
-      this.localRegistry.removeSession?.(child.id!);
+      if (cancel && this.agentLoop.getCancelFlag(child.id!) === cancel) {
+        this.agentLoop.removeCancelFlag(child.id!);
+        this.localRegistry.removeSession?.(child.id!);
+      }
       harnessLog('info', `subagent_recovery_complete executionId=${execution.id}`);
     }
   }
@@ -158,8 +195,10 @@ export class SubagentExecutionRecoveryService {
     return false;
   }
 
-  private async fail(execution: SubagentExecution, message: string): Promise<void> {
-    if (execution.id == null) return;
+  private async fail(execution: SubagentExecution, message: string): Promise<boolean> {
+    if (!await this.executionMapper.updateTerminal(execution, {
+      status: 'FAILED', result: message, completedAt: nowSql(),
+    })) return false;
     const childId = execution.childSessionId;
     if (childId != null) {
       const existing = await this.findLastAssistant(childId, execution.executionStartMessageId ?? 0);
@@ -171,9 +210,7 @@ export class SubagentExecutionRecoveryService {
       }
       await this.sessionService.updatePhase(childId, 'FAILED');
     }
-    await this.executionMapper.updateTerminal(execution.id, {
-      status: 'FAILED', result: message, completedAt: nowSql(),
-    });
+    return true;
   }
 }
 

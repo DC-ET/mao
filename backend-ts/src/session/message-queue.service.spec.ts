@@ -9,6 +9,11 @@ function queue(id: number, sessionId: number, order: number, status: string): Me
 
 describe('MessageQueueService', () => {
   const repo = {
+    claim: vi.fn(async (item: MessageQueue) => { item.status = 'CLAIMED'; }),
+    recoverClaim: vi.fn(),
+    lockSession: vi.fn(async () => true),
+    bumpRevision: vi.fn(),
+    findByIdForUpdate: vi.fn(),
     findById: vi.fn(),
     insert: vi.fn(async (item) => {
       item.id = 99;
@@ -47,11 +52,33 @@ describe('MessageQueueService', () => {
 
   it('dequeueMarksHeadDeletedWhenPresent', async () => {
     const head = queue(2, 10, 1, 'PENDING');
-    vi.mocked(repo.findHeadPending).mockResolvedValue(head);
+    vi.mocked(repo.findFirstPendingForUpdate).mockResolvedValue(head);
     const result = await service.dequeue(10);
     expect(result).toBe(head);
     expect(head.status).toBe('DELETED');
     expect(repo.updateById).toHaveBeenCalledWith(head);
+  });
+
+  it('does not advance past a moved head or a lost reservation', async () => {
+    const head = queue(2, 10, 1, 'PENDING');
+    repo.updateById.mockClear();
+    repo.findFirstPendingForUpdate.mockResolvedValueOnce(head);
+    expect(await service.dequeue(10, { headId: 3, runId: 'r' })).toBeNull();
+    expect(repo.lockSession).toHaveBeenCalledWith(10, 'r');
+    repo.lockSession.mockResolvedValueOnce(false);
+    expect(await service.dequeue(10, { headId: 2, runId: 'r' })).toBeNull();
+    expect(repo.updateById).not.toHaveBeenCalled();
+  });
+
+  it('claims a selected row at most once and restores the same row on failed submission', async () => {
+    const item = { ...queue(2, 10, 4, 'PENDING'), userId: 7, sourceType: 'SCHEDULED', scheduledTaskId: 8 };
+    repo.findById.mockResolvedValue(item);
+    repo.findByIdForUpdate.mockResolvedValue(item);
+    expect(await service.delete(2, 'r')).toBe(true);
+    expect(await service.delete(2, 'r')).toBe(false);
+    expect(item.status).toBe('CLAIMED');
+    await service.restore(10, 2, 'r');
+    expect(repo.recoverClaim).toHaveBeenCalledWith(10, 'r');
   });
 
   it('deleteIgnoresMissingItemAndDeletesExistingItem', async () => {
@@ -62,7 +89,8 @@ describe('MessageQueueService', () => {
 
     const item = queue(2, 10, 1, 'PENDING');
     vi.mocked(repo.findById).mockResolvedValueOnce(item);
-    await service.delete(2);
+    vi.mocked(repo.findByIdForUpdate).mockResolvedValueOnce(item);
+    expect(await service.delete(2)).toBe(true);
     expect(item.status).toBe('DELETED');
     expect(repo.updateById).toHaveBeenCalledWith(item);
   });

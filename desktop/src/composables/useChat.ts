@@ -224,6 +224,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   const switchingSession = ref(false)
   const sendingSessionId = ref<string | null>(null)
   const sessionId = ref<string | null>(null)
+  const dispatch = computed(() => sessionId.value ? sessionStore.getSessionDispatch(sessionId.value) : undefined)
   const workspace = ref('')
   const cloudProjectKey = ref('')
   const workspaceMode = ref<string>('new')
@@ -595,9 +596,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         await fetchMessages({ sessionId: sid, forceLatest: true })
       }
 
-      // Add user message to store
+      // 临时 ID 同时用于匹配直发抢占失败后的入队回执（可能由其他端触发）。
+      const eventId = generateUUID()
       sessionStore.addUserMessage(sid, {
-        id: `msg_${Date.now()}_user`,
+        id: `msg_${eventId}_user`,
         role: 'user',
         content: resolvedText,
         createdAt: nowDateTime(),
@@ -615,7 +617,6 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
 
       // Send message via WS
-      const eventId = generateUUID()
       setActiveExecution(sid, eventId)
       const sent = await wsSendMessage(sid, resolvedText, eventId, imageUrls, localSkills, agentsMdContent)
       if (!sent) {
@@ -704,15 +705,17 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     // 等待消息保存确认后立即返回，解锁输入框；Agent 在后台继续执行
     // 完成后的 sending / 刷新由 phase watcher 处理
     // 超时不得当作保存成功，否则 ChatPanel 会误清空输入并表现为「发送成功」
-    const saved = await waitForMessageSaved(sid)
+    let queued = false
+    const saved = await waitForMessageSaved(sid, { onQueued: () => { queued = true } })
 
     // 保存确认后按实际 phase 同步 sending：
     // - Agent 尚未进入 RUNNING 时复位，避免误显示停止按钮
     // - 若 RUNNING 已先到达则保持 true；后续由 phase watcher 接管
     // 必须用本次发送的 sid，而非 activeSession（等待期间用户可能已切走会话）
     if (String(sessionId.value) === String(sid)) {
-      sending.value = isActivePhase(sessionStore.getSessionPhase(sid))
+      sending.value = dispatch.value ? dispatch.value.mainState !== 'IDLE' : isActivePhase(sessionStore.getSessionPhase(sid))
     }
+    if (queued) return true // 已入队，无需等待本轮执行收尾
 
     if (!saved) {
       // 服务端未确认落库（落库前拒绝：本地执行端未连接 / 会话被占用 / 预算 BLOCK 等；
@@ -744,6 +747,13 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       })
     }
     return true
+  }
+
+  async function stopTask() {
+    const sid = sessionId.value
+    if (!sid || !dispatch.value?.canStopTask || dispatch.value.mainState !== 'IDLE') return
+    // 不调用 finalizeCancelledSession：已完成的主轮次不是本次取消对象。
+    if (!await wsCancel(sid, true)) ElMessage.error('停止失败，网络连接不可用，请重试')
   }
 
   async function stopExecution() {
@@ -928,7 +938,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           fetchMessages()
         }
       }
-    } else if (phase === 'RUNNING' || phase === 'WAITING_APPROVAL') {
+    } else if ((phase === 'RUNNING' || phase === 'WAITING_APPROVAL') && dispatch.value?.mainState !== 'IDLE') {
       // Auto-sync sending state (covers queue auto-consume case)
       if (!sending.value) {
         sending.value = true
@@ -947,9 +957,16 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     }
   })
 
+  // 调度释放可先于终态 phase 到达；不让过期的执行镜像阻止新的直发。
+  watch(() => dispatch.value?.mainState, state => {
+    if (state === 'IDLE' && sendingSessionId.value === sessionId.value) sending.value = false
+  })
+
   // --- Message Queue ---
 
-  const isActive = computed(() => isActivePhase(sessionStore.activeSession?.phase))
+  const isActive = computed(() => dispatch.value
+    ? dispatch.value.mainState !== 'IDLE' || !dispatch.value.canSendNow
+    : isActivePhase(sessionStore.activeSession?.phase))
 
   const { fetchQueue, insertQueueMessage, deleteQueueMessage, reorderQueueMessage } = useChatQueue(() => sessionId.value)
 
@@ -1075,7 +1092,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     // Sync sending state with the session's actual phase
     const phase = sessionStore.activeSession?.phase
-    const active = isActivePhase(phase)
+    const active = dispatch.value ? dispatch.value.mainState !== 'IDLE' : isActivePhase(phase)
     const cachedMessages = sessionStore.getMessages(sessionIdVal)
     // 后端会向该用户所有连接广播流式事件（不按 subscribe 过滤）。
     // 未打开过的进行中会话可能只缓存了残缺的 assistant 占位（无 user 消息），
@@ -1171,6 +1188,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     sendMessageWithQueue,
     editAndResend,
     stopExecution,
+    stopTask,
+    dispatch,
     retryExecution,
     fetchMessages,
     retryHistoryLoad,

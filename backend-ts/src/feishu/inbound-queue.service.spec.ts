@@ -10,6 +10,7 @@ function repo(overrides: Partial<Record<keyof FeishuInboundQueueRepository, unkn
     findMinRankForUpdate: vi.fn(async () => 1),
     insert: vi.fn(async () => 1),
     setCardMessageId: vi.fn(async () => undefined),
+    peekNext: vi.fn(async () => null),
     claimNextQueued: vi.fn(async () => null),
     deleteById: vi.fn(async () => undefined),
     countPending: vi.fn(async () => 0),
@@ -36,6 +37,15 @@ function row(overrides: Partial<FeishuInboundQueueRow> = {}): FeishuInboundQueue
 }
 
 describe('FeishuTaskQueueService', () => {
+  it('普通入队不继承队头的手动授权，按指定 ID 认领', async () => {
+    const r = repo({ findMaxRankForUpdate: vi.fn(async () => -3) });
+    const service = new FeishuTaskQueueService(r);
+    await service.enqueue({ sessionId: 7, botId: 1, messageId: 'om_2', senderOpenId: 'ou_1', maoUserId: null, payload: '{}' });
+    expect(r.insert).toHaveBeenCalledWith(expect.objectContaining({ rankNo: 1 }));
+    await service.claimNext(7, 42);
+    expect(r.claimNextQueued).toHaveBeenCalledWith(7, 42);
+  });
+
   it('enqueues appending to rank max + 1', async () => {
     const r = repo({ findMaxRankForUpdate: vi.fn(async () => 5), findByBotAndMessage: vi.fn(async () => null), insert: vi.fn(async () => 9) });
     const service = new FeishuTaskQueueService(r);

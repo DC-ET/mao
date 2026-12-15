@@ -6,6 +6,7 @@ import { isRealUserMessage } from './compaction-service.js';
 import { isMultimodalContentParts } from '../../common/multimodal-content.js';
 import type { ContextManager } from './context-manager.js';
 import { MessageHistoryNormalizer } from './message-history-normalizer.js';
+import { PRIVATE_SUBAGENT_RESULT, sharedToolCalls } from './subagent-history.js';
 import { PersistedChatMessage } from './persisted-chat-message.js';
 import { ToolAttachmentLoader } from './tool-attachment-loader.js';
 import { scanNoProgressNotices } from './no-progress-notice.js';
@@ -34,14 +35,26 @@ export class SessionHistoryLoader {
     const rawMessages = await this.sessionService.getMessagesAfterId(sessionId, boundary);
     // 快照 id 必须与持久化消息同源。孤儿 TOOL 会被归一化丢掉；若仍把原始 id 放进快照，
     // isCompletePhysicalPrefix 会因缺 id 永远拒绝压缩，边界推不过这条孤儿。
-    const normalized = MessageHistoryNormalizer.normalizeEntities(rawMessages, parseToolCallsJson);
-    const snapshotMessageIds = normalized.map((m) => m.id!);
-    const persistedMessages = normalized.map((message) => new PersistedChatMessage(
+    // 完成卡只供 UI 展示，即使没有可领取结果（HELD / 其他主体 / 分批领取）也不能当作助手历史。
+    // 在归一化前剔除：模型、压缩边界快照和可回读归档共用同一集合，子代理结果只能经账本领取。
+    const normalized = MessageHistoryNormalizer.normalizeEntities(
+      rawMessages.filter((m) => !isBackgroundCompletionCard(m)), parseToolCallsJson);
+    const ids = new Set<string>();
+    const shared = normalized.map(m => {
+      if (m.role !== 'ASSISTANT' || !m.toolCalls) return m;
+      const calls = parseToolCallsJson(m.toolCalls);
+      const safe = sharedToolCalls(calls, ids);
+      return safe === calls ? m : { ...m, toolCalls: JSON.stringify(safe), thinkingContent: null, metadata: null };
+    }).map(m => m.role === 'TOOL' && m.toolCallId && ids.has(m.toolCallId)
+      ? { ...m, content: PRIVATE_SUBAGENT_RESULT, metadata: null, thinkingContent: null } : m);
+    const snapshotMessageIds = shared.map((m) => m.id!);
+    const persistedMessages = shared.map((message, i) => new PersistedChatMessage(
       message.id!,
-      message.content ?? '',
+      // 存量消息的原文仅用于边界 CAS，不进入模型或可回读归档。
+      normalized[i].content ?? '',
       this.toChatMessage(message),
     ));
-    return { snapshotMessageIds, normalizedEntities: normalized, persistedMessages };
+    return { snapshotMessageIds, normalizedEntities: shared, persistedMessages };
   }
 
   async applyHistory(
@@ -160,6 +173,16 @@ export class SessionHistoryLoader {
     // 崩溃恢复 / compaction 重载历史时需从持久化的 thinking_content 还原，否则后续请求 400。
     if (message.thinkingContent) msg.reasoningContent = message.thinkingContent;
     return msg;
+  }
+}
+
+function isBackgroundCompletionCard(message: Message): boolean {
+  if (message.role?.toUpperCase() !== 'ASSISTANT' || !message.metadata) return false;
+  try {
+    return JSON.parse(message.metadata)?.backgroundSubagentCompletion != null;
+  } catch {
+    // 损坏的展示卡元数据也不能让其正文进入模型。
+    return message.metadata.includes('backgroundSubagentCompletion');
   }
 }
 

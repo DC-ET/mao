@@ -442,6 +442,16 @@ export class HarnessService {
     context.sessionBaseYmd = await this.resolveSessionBaseYmd(sessionId);
     context.sessionId = sessionId;
     context.userId = session.userId;
+    // 只提供与调度快照同口径的排队数，不读取正文，也不以此快照决定队列准入。
+    if (this.db && session.sessionType !== 'SUBAGENT') {
+      try {
+        const row = await this.db.queryOne<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM message_queue WHERE session_id=? AND deleted=0 AND status='PENDING'", [sessionId]);
+        if (row?.n != null) context.backgroundQueuedCount = Number(row.n);
+      } catch (e) {
+        harnessLog('warn', `Failed to load queue count for session ${sessionId}`, e);
+      }
+    }
     // 运行身份（技术方案 2026-11-04 §5.2/§5.4）：执行期资源（技能/路径/工具/记忆）一律取它；
     // userId 保留会话归属语义（权限、审计、订阅）。
     context.runtimeUserId = runtimeUserId;

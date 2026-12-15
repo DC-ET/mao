@@ -1,9 +1,12 @@
+import type { SessionDispatchSnapshot } from '@mao/contracts'
+import { processingResultsText } from '../../utils/sessionDispatch'
 import { getToolDisplayName } from '../../utils/toolDisplay'
 import type { ChatMessage } from '../../types/chat'
 
 export interface RunIndicatorInput {
   /** 会话正在执行（phase 或 sending） */
   running: boolean
+  dispatch?: SessionDispatchSnapshot
   /**
    * 主聊天在拉历史或初始化工作区时隐藏：这两种场景自带整块 loading，
    * 底部再画一条会重复。
@@ -26,7 +29,8 @@ export interface RunIndicatorInput {
  * 高度来回变化，吸底跟随下整屏内容跟着上下跳动。
  */
 export function shouldShowRunIndicator(input: RunIndicatorInput): boolean {
-  return input.running && !input.blockIdleIndicator
+  const running = input.dispatch ? input.dispatch.mainState !== 'IDLE' : input.running
+  return running && !input.blockIdleIndicator
 }
 
 export type RunIndicatorKind =
@@ -72,9 +76,16 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
     return { kind: 'waiting-approval', text: KIND_TEXT['waiting-approval'] }
   }
   const tool = lastActiveToolName(input.messages)
+  if (input.dispatch?.mainState === 'WAITING_SUBAGENTS' || tool === 'wait_subagents') {
+    const count = input.dispatch?.activeChildren
+    return { kind: 'tool', text: count ? `正在等待 ${count} 个子代理完成` : '正在等待子代理完成' }
+  }
   if (tool) return { kind: 'tool', text: `正在${getToolDisplayName(tool)}…` }
   if (input.streaming) return { kind: 'streaming', text: KIND_TEXT.streaming }
   if (input.thinking) return { kind: 'thinking', text: KIND_TEXT.thinking }
+  if (input.dispatch?.mainState === 'RUNNING' && input.dispatch.queuePausedReason === 'WAKE_RESERVED') {
+    return { kind: 'tool', text: processingResultsText }
+  }
   return { kind: 'waiting-model', text: KIND_TEXT['waiting-model'] }
 }
 

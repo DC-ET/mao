@@ -32,6 +32,30 @@ describe('restoreSession', () => {
     vi.mocked(api.get).mockResolvedValue({ data: [] } as never)
   })
 
+  it('后台运行不占用输入，显式等待与预约才排队，停止不改写已完成主轮次', async () => {
+    const store = useSessionStore()
+    const dispatch = {
+      sessionId: 9, revision: 1, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true,
+    } as const
+    store.updateSession('9', { phase: 'COMPLETED', dispatch })
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    await chat.restoreSession('9', 'CLOUD')
+    expect(chat.isActive.value).toBe(false)
+    expect(chat.sending.value).toBe(false)
+    ws.cancel.mockResolvedValueOnce(true)
+    await chat.stopTask()
+    expect(ws.cancel).toHaveBeenCalledWith('9', true)
+    expect(store.getSessionEntity('9')?.phase).toBe('COMPLETED')
+    store.applySessionDispatch('9', { ...dispatch, revision: 2, mainState: 'WAITING_SUBAGENTS', canSendNow: false })
+    expect(chat.isActive.value).toBe(true)
+    store.applySessionDispatch('9', { ...dispatch, revision: 3, queuePausedReason: 'WAKE_RESERVED', canSendNow: false })
+    expect(chat.isActive.value).toBe(true)
+    store.applySessionDispatch('9', { ...dispatch, revision: 4, canStopTask: false })
+    await chat.stopTask()
+    expect(ws.cancel).toHaveBeenCalledTimes(1)
+  })
+
   it('等待历史消息加载完成才完成恢复', async () => {
     let resolve!: (value: any) => void
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')

@@ -1,3 +1,4 @@
+import { background } from './subagent-result-ledger.js';
 import type { SubagentExecution } from '../../session/types.js';
 import type { Session, SessionCompactionService, SessionMapper, SessionService } from '../deps.js';
 import { harnessLog } from '../log.js';
@@ -22,6 +23,12 @@ export class SubagentRecoveryCoordinator {
     const blocked = new Set<number>();
     for (const execution of candidates) {
       if (execution.parentSessionId == null) continue;
+      // 新后台执行由账本唤醒，不阻塞父 run 的独立恢复，也不借子任务恢复重跑父会话。
+      if (background(execution)) {
+        if (execution.childSessionId != null) blocked.add(execution.childSessionId);
+        if (!execution.leaseLive) this.enqueue(execution);
+        continue;
+      }
       const rows = groups.get(execution.parentSessionId) ?? [];
       rows.push(execution);
       groups.set(execution.parentSessionId, rows);
@@ -30,22 +37,43 @@ export class SubagentRecoveryCoordinator {
     }
     harnessLog('info', `subagent_recovery_scan executions=${candidates.length} parents=${groups.size}`);
     for (const [parentId, executions] of groups) {
+      if (executions.some(row => row.leaseLive)) continue;
       this.executor.submit(() => this.recoverGroup(parentId, executions, recoverParent));
     }
     return blocked;
   }
 
-  /**
-   * 只读：当前被"在途子代理执行"占用的会话（父会话 + 子会话）。
-   * 孤儿会话巡检用它排除父会话——父会话等待后台子代理时自身可能长时间没有活动，
-   * 但仍在正常运行，不能当作孤儿重跑。注意这里只读，不触发任何恢复。
-   */
+  private readonly queued = new Set<number>();
+
+  private enqueue(execution: SubagentExecution): void {
+    const id = execution.id;
+    if (id == null || this.queued.has(id)) return;
+    this.queued.add(id);
+    try {
+      this.executor.submit(async () => {
+        // 只去重排队中的任务。执行开始后由 DB 租约仲裁，失租且卡住的旧任务不能挡住补扫。
+        this.queued.delete(id);
+        try {
+          if (['RUNNING', 'RECOVERING'].includes(execution.status ?? '')) await this.recoveryService.recover(execution);
+          await this.deliveryService.deliver(id, execution);
+        } catch (err) {
+          harnessLog('error', `subagent_recovery_failed executionId=${id}`, err);
+        }
+      });
+    } catch (err) {
+      this.queued.delete(id);
+      harnessLog('warn', `subagent_recovery_deferred executionId=${id}`, err);
+    }
+  }
+
+  /** 活跃实例的孤儿巡检也补扫：重启时尚在租期内的遗留执行，过期后才能接管。 */
   async listBlockedSessionIds(): Promise<Set<number>> {
     const candidates = await this.executionMapper.listRecoveryCandidates();
     const blocked = new Set<number>();
     for (const execution of candidates) {
       if (execution.parentSessionId == null) continue;
-      blocked.add(execution.parentSessionId);
+      if (!background(execution)) blocked.add(execution.parentSessionId);
+      else if (!execution.leaseLive) this.enqueue(execution);
       if (execution.childSessionId != null) blocked.add(execution.childSessionId);
     }
     return blocked;

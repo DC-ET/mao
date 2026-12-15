@@ -1,4 +1,7 @@
+import { harnessLog } from '../../log.js';
+import { sessionDispatch } from '../../../session/session-dispatch-coordinator.js';
 import { BaseTool } from '../tool.js';
+import { waitResultReceipt } from '../wait-result-receipt.js';
 import { asInt, asIntStrict, asText, errorJson, parseObject, toJson } from '../json.js';
 import type { AtomicBoolean } from '../../atomic-boolean.js';
 import type { BackgroundSubagentManager } from '../../delegate/background-subagent-manager.js';
@@ -32,10 +35,10 @@ export class SpawnSubagentTool extends BaseTool {
       + '   派发时通过 `title` 参数提供简短可区分的标题（建议 4-12 个字概括任务，不要照抄任务指令），便于并行子代理的识别与跟踪\n'
       + '3. 不要在同一未解决线程上重复派发；并行子任务写入范围不得重叠\n'
       + '4. 代码改动优先 worker；审查用 reviewer 且不要让其改代码\n'
-      + '5. 下一步需要子代理结果时直接调用 `wait_subagents`（阻塞到全部结束或超时返回）；运行期间做不重叠的本地工作，禁止用 sleep 轮询等待\n'
+      + '5. 只有本轮必须汇总全部结果才能回答时才用 `wait_subagents`；禁止用 sleep 或查进度轮询等待\n'
       + '6. 子代理返回后先快速审查改动/结论，再集成或细化\n\n'
       + '注意：后台子代理无法与用户交互，也不能再派生后台子代理。\n'
-      + '主代理在主线完成时若仍有后台子代理运行，会自动挂起等待，无需手动等待。';
+      + '可以先答复并结束本轮，不自动等待；各结果完成后会自动送入后续请求或唤醒主代理。';
   }
   getInputSchema(): Record<string, unknown> {
     const roleList = this.definitionRegistry
@@ -89,7 +92,7 @@ export class SubagentFollowupTool extends BaseTool {
       + '使用 `subagent_followup` 对 `spawn_subagent` 返回的 `child_session_id` 发起追问。\n'
       + '如果子代理已完成或空闲，会复用其历史上下文启动一轮新的后台追问。\n'
       + '如果子代理正在运行，本次追问会作为纠偏：系统会中断当前执行，追加纠偏消息，再启动新的后台执行。\n'
-      + '`subagent_followup` 立即返回新的 `task_id`，后续使用 `check_subagent` 或 `wait_subagents` 获取结果。';
+      + '`subagent_followup` 立即返回新的 `task_id`，无需等待即可先答复结束；结果会自动送达。';
   }
   getInputSchema(): Record<string, unknown> {
     return {
@@ -199,7 +202,7 @@ export class WaitSubagentsTool extends BaseTool {
   getName(): string { return 'wait_subagents'; }
   getDescription(): string {
     return '等待当前会话全部后台子代理结束，返回汇总结果。默认最多等待 30 分钟；超时会返回当前运行状态，由主代理决定继续等待、取消或执行其他操作。'
-      + '需要子代理结果时直接调用本工具，不要用 `check_subagent` 配合固定 sleep 轮询。';
+      + '只有本轮必须汇总全部结果才能回答时才等待；超时不取消子任务，可先结束本轮。不要用 `check_subagent` 配合固定 sleep 轮询。';
   }
   getInputSchema(): Record<string, unknown> {
     return {
@@ -219,12 +222,33 @@ export class WaitSubagentsTool extends BaseTool {
     const timeoutSeconds = asInt(rawTimeoutSeconds, DEFAULT_WAIT_SUBAGENTS_TIMEOUT_SECONDS);
     if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) return errorJson('参数 timeout_seconds 必须是非负数字');
 
+    const dispatch = sessionDispatch();
+    if (!dispatch) return this.waitAndCollect(sessionId, timeoutSeconds);
+    try {
+      await dispatch.setWaiting(sessionId, true);
+    } catch (e) {
+      // 状态写入失败不阻断等待，也不能扣减同会话其他等待的计数。
+      harnessLog('warn', `Failed to register subagent wait for session ${sessionId}`, e);
+      return this.waitAndCollect(sessionId, timeoutSeconds);
+    }
+    try {
+      return await this.waitAndCollect(sessionId, timeoutSeconds);
+    } finally {
+      await dispatch.setWaiting(sessionId, false);
+    }
+  }
+
+  private async waitAndCollect(sessionId: number, timeoutSeconds: number): Promise<string> {
+    const cancelFlag = this.getCancelFlag?.(sessionId) ?? null;
     const waitResult = await this.manager.waitForAll(
       sessionId,
-      this.getCancelFlag?.(sessionId) ?? null,
+      cancelFlag,
       // 有限大数 × 1000 溢出为 Infinity 时 deadline 永不到期，工具会无限阻塞整个 agent 循环
       Math.min(timeoutSeconds * 1000, MAX_WAIT_SUBAGENTS_TIMEOUT_MS),
     );
+    if (cancelFlag?.get() || (!waitResult.completed && !waitResult.timedOut)) {
+      return toJson({ completed: 0, results: [], timed_out: false, all_completed: false });
+    }
     const results = await this.manager.consumeResults(sessionId);
     const list = Object.values(results).map((raw) => {
       try { return JSON.parse(raw) as unknown; } catch { return raw; }
@@ -238,6 +262,8 @@ export class WaitSubagentsTool extends BaseTool {
     if (waitResult.timedOut) {
       response.background_subagents = await this.manager.progress(sessionId, null);
     }
-    return toJson(response);
+    const content = toJson(response);
+    waitResultReceipt.getStore()?.(content, Object.keys(results));
+    return content;
   }
 }

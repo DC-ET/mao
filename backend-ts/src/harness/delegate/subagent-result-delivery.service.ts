@@ -1,13 +1,15 @@
 import { nowSql } from '../../common/datetime.js';
 import { MISSING_TOOL_RESULT_PLACEHOLDER } from '../core/message-history-normalizer.js';
 import type { Db } from '../../db/db.js';
-import type { FileChange, Message, Session, SubagentExecution } from '../../session/types.js';
+import { FileChangeRepository } from '../../session/session.repository.js';
+import type { FileChange, Message, SubagentExecution } from '../../session/types.js';
 import { harnessLog } from '../log.js';
 import { fileChangeCopyKey, fileChangesAfterMessage } from './file-change-copy.js';
 import { SubagentExecutionMapper } from './subagent-execution.mapper.js';
 import { SubagentRecoveryResultFactory } from './subagent-recovery-result-factory.js';
 
-const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
+import { background, current, lockParent, sameAttempt } from './subagent-result-ledger.js';
+import type { BackgroundCompletionNoticeBroadcaster } from './background-subagent-manager.js';
 
 export interface BackgroundFileChangeRepo {
   listBySession(sessionId: number): Promise<FileChange[]>;
@@ -32,12 +34,15 @@ export class SubagentResultDeliveryService {
     private readonly db: Db,
     private readonly fileChangeRepo?: BackgroundFileChangeRepo,
     private readonly inboxRecorder?: SubagentDeliveryInboxRecorder | null,
+    private readonly broadcaster?: BackgroundCompletionNoticeBroadcaster | null,
   ) {}
 
   async inferLegacyFields(execution: SubagentExecution): Promise<SubagentExecution> {
     if (execution.id == null || execution.childSessionId == null) return execution;
     if (execution.invocationType && execution.parentToolCallId) return execution;
     return this.db.transaction(async (tx) => {
+      const parent = await lockParent(tx, execution.parentSessionId!);
+      if (!current(parent, execution)) return execution;
       const mapper = new SubagentExecutionMapper(tx);
       const locked = await mapper.findByIdForUpdate(execution.id!);
       if (!locked) throw new Error(`Subagent execution ${execution.id} not found`);
@@ -49,32 +54,30 @@ export class SubagentResultDeliveryService {
     });
   }
 
-  async deliver(executionId: number): Promise<'DELIVERED' | 'SUPPRESSED' | 'SKIPPED'> {
-    return this.db.transaction(async (tx) => {
+  async deliver(executionId: number, expected?: SubagentExecution): Promise<'DELIVERED' | 'SUPPRESSED' | 'SKIPPED'> {
+    const ref = expected ?? await new SubagentExecutionMapper(this.db).findById(executionId);
+    if (!ref) return 'SKIPPED';
+    let afterCommit: (() => void) | undefined;
+    const outcome = await this.db.transaction(async (tx) => {
+      const parent = ref.parentSessionId == null ? null : await lockParent(tx, ref.parentSessionId);
       const mapper = new SubagentExecutionMapper(tx);
       let execution = await mapper.findByIdForUpdate(executionId);
-      if (!execution) throw new Error(`Subagent execution ${executionId} not found`);
-      if (execution.deliveryStatus === 'DELIVERED' || execution.deliveryStatus === 'SUPPRESSED') return 'SKIPPED';
-      if (execution.parentSessionId == null || execution.childSessionId == null) {
+      if (!execution || !sameAttempt(ref, execution) || execution.deliveryStatus !== 'PENDING'
+        || !['COMPLETED','CANCELLED','FAILED'].includes(execution.status ?? '')) return 'SKIPPED';
+      if (!current(parent, execution) || execution.childSessionId == null || execution.parentSessionId == null) {
         await mapper.updateById(executionId, { deliveryStatus: 'SUPPRESSED' });
         return 'SUPPRESSED';
       }
       const parentSessionId = execution.parentSessionId;
       const childSessionId = execution.childSessionId;
-      const parent = await tx.queryOne<Session>(
-        'SELECT * FROM session WHERE id = ? AND deleted = 0 FOR UPDATE', [parentSessionId],
-      );
-      if (!parent || TERMINAL_PHASES.has(parent.phase ?? '')) {
-        await tx.execute(
-          `UPDATE subagent_execution SET delivery_status = 'SUPPRESSED'
-           WHERE parent_session_id = ? AND delivery_status = 'PENDING'`,
-          [parentSessionId],
-        );
-        return 'SUPPRESSED';
-      }
       execution = await this.inferLocked(tx, mapper, execution);
-      if (execution.invocationType === 'BACKGROUND' || execution.invocationType === 'FOLLOWUP') {
-        return this.deliverBackground(tx, mapper, execution, parentSessionId);
+      if (background(execution)) {
+        afterCommit = await this.deliverBackground(tx, mapper, execution, parentSessionId, parent.userId);
+        return 'DELIVERED';
+      }
+      if (['COMPLETED','CANCELLED','FAILED'].includes(parent.phase ?? '')) {
+        await mapper.updateById(executionId, { deliveryStatus: 'SUPPRESSED' });
+        return 'SUPPRESSED';
       }
       const toolCallId = execution.parentToolCallId!;
       const existing = await this.findMessagePair(tx, parentSessionId, toolCallId);
@@ -135,6 +138,8 @@ export class SubagentResultDeliveryService {
       harnessLog('info', `subagent_result_delivered executionId=${executionId} parent=${execution.parentSessionId} toolCallId=${toolCallId}`);
       return 'DELIVERED';
     });
+    afterCommit?.();
+    return outcome;
   }
 
   private async deliverBackground(
@@ -142,11 +147,18 @@ export class SubagentResultDeliveryService {
     mapper: SubagentExecutionMapper,
     execution: SubagentExecution,
     parentSessionId: number,
-  ): Promise<'DELIVERED' | 'SUPPRESSED'> {
+    userId?: number | null,
+  ): Promise<() => void> {
     const summary = truncate(execution.result ?? '', 2000);
     const content = `后台子代理（${execution.agentType ?? ''}）${backgroundStatusLabel(execution.status ?? '')}：${summary}`;
+    const event = await tx.queryOne<{ id: number }>(
+      'SELECT id FROM subagent_result_event WHERE execution_id = ? AND attempt_no = ?',
+      [execution.id, execution.attemptNo ?? 1],
+    );
     const metadata = JSON.stringify({
       backgroundSubagentCompletion: {
+        eventId: event ? String(event.id) : undefined,
+        attemptNo: execution.attemptNo ?? 1,
         childSessionId: execution.childSessionId,
         executionId: execution.id,
         status: execution.status,
@@ -169,12 +181,10 @@ export class SubagentResultDeliveryService {
       sourceSessionId: execution.childSessionId,
       deleted: 0,
     });
-    // 通知去重与文件变更聚合是两件独立的事：崩溃可能发生在「通知已提交」与
-    // 「copyFileChanges 提交」之间，恢复复用已有通知时仍必须执行聚合，否则该后台
-    // 子代理本轮的文件变更永久丢失（父会话变更面板静默缺失）。幂等由 copyFileChanges
-    // 内按 fileChangeCopyKey 构建的 seen 集合保证，重复调用不会复制出重复行。
+    // 同一事务提交通知与文件聚合，不能持有父锁再从连接池借第二条连接。
     if (this.fileChangeRepo && execution.childSessionId != null) {
       await this.copyFileChanges(
+        this.fileChangeRepo instanceof FileChangeRepository ? new FileChangeRepository(tx) : this.fileChangeRepo,
         execution.childSessionId, assistantId, parentSessionId, execution.executionStartMessageId ?? null,
       );
     }
@@ -186,8 +196,18 @@ export class SubagentResultDeliveryService {
     });
     await tx.execute('UPDATE session SET updated_at = ? WHERE id = ?', [now, parentSessionId]);
     harnessLog('info', `background_subagent_result_delivered executionId=${execution.id} parent=${parentSessionId}`);
-    this.notifyInboxSubagentDone(execution, parentSessionId);
-    return 'DELIVERED';
+    return () => {
+      this.notifyInboxSubagentDone(execution, parentSessionId);
+      try {
+        this.broadcaster?.broadcastCompletionNotice(userId, {
+          sessionId: parentSessionId,
+          data: { messageId: assistantId, content, metadata, childSessionId: execution.childSessionId,
+            executionId: execution.id, status: execution.status, agentType: execution.agentType },
+        });
+      } catch (err) {
+        harnessLog('warn', `Failed to broadcast subagent notice executionId=${execution.id}`, err);
+      }
+    };
   }
 
   /**
@@ -218,13 +238,12 @@ export class SubagentResultDeliveryService {
   }
 
   private async copyFileChanges(
+    repo: BackgroundFileChangeRepo,
     childSessionId: number,
     noticeMessageId: number,
     parentSessionId: number,
     afterMessageId: number | null,
   ): Promise<void> {
-    const repo = this.fileChangeRepo;
-    if (!repo) return;
     try {
       const changes = fileChangesAfterMessage(await repo.listBySession(childSessionId), afterMessageId);
       const seen = new Set((await repo.listBySession(parentSessionId)).map(fileChangeCopyKey));
@@ -252,7 +271,8 @@ export class SubagentResultDeliveryService {
          SET delivery_status = 'SUPPRESSED',
              completed_at = CASE WHEN status IN ('RUNNING', 'RECOVERING') THEN ? ELSE completed_at END,
              status = CASE WHEN status IN ('RUNNING', 'RECOVERING') THEN 'CANCELLED' ELSE status END
-         WHERE parent_session_id = ? AND delivery_status = 'PENDING'`,
+         WHERE parent_session_id = ? AND delivery_status = 'PENDING'
+           AND (invocation_type = 'DELEGATE' OR invocation_type IS NULL)`,
         [nowSql(), parentSessionId],
       );
     });
@@ -281,8 +301,9 @@ export class SubagentResultDeliveryService {
     for (const row of rows) {
       if (row.id == null || row.metadata == null || row.metadata === '') continue;
       try {
-        const meta = JSON.parse(row.metadata) as { backgroundSubagentCompletion?: { executionId?: number } };
-        if (meta.backgroundSubagentCompletion?.executionId === execution.id) return row.id;
+        const meta = JSON.parse(row.metadata) as { backgroundSubagentCompletion?: { executionId?: number; attemptNo?: number } };
+        const notice = meta.backgroundSubagentCompletion;
+        if (notice?.executionId === execution.id && (notice?.attemptNo ?? 1) === (execution.attemptNo ?? 1)) return row.id;
       } catch {
         // 损坏的 metadata 不当作已投递通知
       }

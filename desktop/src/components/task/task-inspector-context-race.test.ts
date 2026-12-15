@@ -50,6 +50,7 @@ vi.mock('../../stores/session', () => {
   const sessions = reactive<Array<Record<string, unknown>>>([])
   return {
     useSessionStore: () => ({
+      getSessionDispatch: vi.fn(),
       sessions,
       updateSession: vi.fn((id: string, patch: Record<string, unknown>) => {
         const found = sessions.find(s => String(s.id) === id)

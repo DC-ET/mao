@@ -13,6 +13,23 @@
   transition: box-shadow 0.2s;
 }
 
+.chat-input-card .dispatch-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 0;
+  font-size: 12px;
+}
+
+.chat-input-card .dispatch-hint button {
+  flex: none;
+  color: var(--el-color-danger);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
 .chat-input-card:focus-within {
   border-color: var(--aw-primary-line);
   box-shadow: 0 0 0 3px var(--aw-primary-ring);

@@ -1,3 +1,4 @@
+import { sessionDispatch, type DispatchOutcome } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
@@ -185,45 +186,59 @@ export class OpenRunService {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '只能触发该会话所属的 Agent');
       }
       const busy = this.deps.isSessionBusy(sessionId) || isActivePhase(latest.phase);
-      if (busy) {
+      const dispatch = sessionDispatch();
+      // source 由 WatcherService / 开放路由分别写死；不接受请求体指定准入级别。
+      const runId = busy ? null : await dispatch?.tryStart(sessionId, input.source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
+      if (runId === null) {
         // 忙则排队：落 source_type + open_trigger_id 两列（类比 scheduledTaskId 回写绑定）
         await this.deps.messageQueueService.enqueue(sessionId, input.userId, message, null, null, input.source, input.triggerId ?? null, input.callLogId ?? null);
         return { sessionId, messageId: null, queued: true, terminalPhase: 'COMPLETED' as const };
       }
 
-      // 未显式携带模型的开放触发：偏好优先于会话旧模型（复用会话时 session.model_id 往往非空）。
-      const preferenceModelId = await this.deps.userAgentModelService?.resolveForUser(input.userId, latest.agentId) ?? null;
-      if (preferenceModelId != null) {
-        await this.deps.sessionService.updateModelId?.(sessionId, preferenceModelId);
-        session.modelId = preferenceModelId;
-      }
-
-      const executionId = randomUUID();
-      const startedAt = Date.now();
-      await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
-      let savedMessage: Message;
+      let outcome: DispatchOutcome = 'RELEASED';
       try {
-        savedMessage = await this.deps.sessionService.saveMessage(sessionId, 'USER', message, null, null, null, 0, null);
-      } catch (e) {
-        await this.deps.sessionService.updatePhase(sessionId, 'IDLE').catch(() => undefined);
-        throw e;
+        const result = await this.execute(input, sessionId, session, latest, () => { outcome = 'FAILED'; });
+        outcome = result.terminalPhase;
+        return result;
+      } finally {
+        if (runId != null) await dispatch!.finish(sessionId, runId, outcome);
       }
-
-      let terminalPhase: 'COMPLETED' | 'FAILED' | 'CANCELLED';
-      if (this.deps.liveExecution != null) {
-        // liveExecution（runExecution）内部吞掉失败/取消并落终态后正常返回，
-        // 必须回读会话真实终态（照抄 executeTask 的回读逻辑）
-        await this.deps.liveExecution(session, input.userId, executionId, savedMessage, startedAt, null, input.source);
-        const after = await this.deps.sessionService.getSession(sessionId);
-        const actual = after.phase;
-        terminalPhase = actual === 'FAILED' || actual === 'CANCELLED' ? actual : 'COMPLETED';
-      } else {
-        // 兜底路径（测试/装配缺失）：显式落 COMPLETED 终态并带来源
-        await this.deps.harnessService.executeFromEvent(sessionId, executionId, noopListener());
-        await this.deps.taskTerminalService.finishExecution(sessionId, input.userId, 'COMPLETED', executionId, undefined, input.source);
-        terminalPhase = 'COMPLETED';
-      }
-      return { sessionId, messageId: savedMessage.id ?? null, queued: false, terminalPhase };
     });
+  }
+
+  private async execute(input: OpenRunInput, sessionId: number, session: Session, latest: Session,
+    onStarted: () => void): Promise<OpenRunResult> {
+    // 未显式携带模型的开放触发：偏好优先于会话旧模型（复用会话时 session.model_id 往往非空）。
+    const preferenceModelId = await this.deps.userAgentModelService?.resolveForUser(input.userId, latest.agentId) ?? null;
+    if (preferenceModelId != null) {
+      await this.deps.sessionService.updateModelId?.(sessionId, preferenceModelId);
+      session.modelId = preferenceModelId;
+    }
+
+    const executionId = randomUUID();
+    const startedAt = Date.now();
+    await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
+    let savedMessage: Message;
+    try {
+      savedMessage = await this.deps.sessionService.saveMessage(sessionId, 'USER', input.message, null, null, null, 0, null);
+    } catch (e) {
+      await this.deps.sessionService.updatePhase(sessionId, 'IDLE').catch(() => undefined);
+      throw e;
+    }
+
+    onStarted();
+    let terminalPhase: 'COMPLETED' | 'FAILED' | 'CANCELLED';
+    if (this.deps.liveExecution != null) {
+      // liveExecution 内部吞掉失败/取消，回读真实终态。
+      await this.deps.liveExecution(session, input.userId, executionId, savedMessage, startedAt, null, input.source);
+      const after = await this.deps.sessionService.getSession(sessionId);
+      const actual = after.phase;
+      terminalPhase = actual === 'FAILED' || actual === 'CANCELLED' ? actual : 'COMPLETED';
+    } else {
+      await this.deps.harnessService.executeFromEvent(sessionId, executionId, noopListener());
+      await this.deps.taskTerminalService.finishExecution(sessionId, input.userId, 'COMPLETED', executionId, undefined, input.source);
+      terminalPhase = 'COMPLETED';
+    }
+    return { sessionId, messageId: savedMessage.id ?? null, queued: false, terminalPhase };
   }
 }

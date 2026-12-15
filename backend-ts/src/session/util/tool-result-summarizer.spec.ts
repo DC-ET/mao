@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { ToolResultSummarizer } from './tool-result-summarizer.js';
 
+describe('wait_subagents 摘要', () => {
+  it.each([
+    [null, '等待后台子代理'],
+    ['{"error":"bad timeout"}', '等待后台子代理 (错误)'],
+    ['{"completed":0,"all_completed":true}', '后台子代理已完成 (0 个结果)'],
+    ['{"completed":0,"all_completed":false,"timed_out":false}', '等待后台子代理 (已中断，0 个结果)'],
+    ['{"completed":1,"all_completed":false,"timed_out":true}', '等待后台子代理 (已超时，1 个结果)'],
+  ])('无参数、结果为 %s', (result, summary) => {
+    expect(ToolResultSummarizer.summarize('wait_subagents', null, result)).toBe(summary);
+  });
+});
+
 /**
  * 工具失败摘要统一（0.0.468）：15 个函数的失败摘要接上 error 原因。
  * A 类（补 error 检查）：shell（exec/write_stdin 两段）、web_search、open_web_page、定时任务 4 个；

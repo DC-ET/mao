@@ -1,0 +1,3 @@
+ALTER TABLE session
+  ADD COLUMN dispatch_kind VARCHAR(32) NULL,
+  ADD COLUMN dispatch_waiting TINYINT NOT NULL DEFAULT 0;

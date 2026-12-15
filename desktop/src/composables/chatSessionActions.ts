@@ -78,7 +78,7 @@ export async function guardUploadsBeforeSend(params: {
  */
 export function waitForMessageSaved(
   sessionId: string | (() => string | null),
-  options?: { timeoutMs?: number; signal?: AbortSignal },
+  options?: { timeoutMs?: number; signal?: AbortSignal; onQueued?: () => void },
 ): Promise<boolean> {
   const { onMessageSaved, offMessageSaved } = useStreamWS()
   const signal = options?.signal
@@ -101,7 +101,11 @@ export function waitForMessageSaved(
       const expected = typeof sessionId === 'function' ? sessionId() : sessionId
       // saved=false：服务端落库前明确拒绝（本地执行端未连接等），与超时同径返回 false，
       // 调用方解锁输入框并回滚乐观消息，但无需再等满超时。
-      if (expected != null && callbackSessionId === String(expected)) finish(saved)
+      if (expected != null && callbackSessionId === String(expected)) {
+        // 成功但没有消息 ID：直发抢占失败，已由服务端代为入队。
+        if (saved && _messageId === null) options?.onQueued?.()
+        finish(saved)
+      }
     })
 
     if (signal?.aborted) {

@@ -1,4 +1,4 @@
-import type { TerminalHostAvailability, WorkspaceChannel, WorkspaceChatType, WsTaskPhase } from '@mao/contracts'
+import type { SessionDispatchSnapshot, TerminalHostAvailability, WorkspaceChannel, WorkspaceChatType, WsTaskPhase } from '@mao/contracts'
 
 export type SessionStatus = 'ACTIVE' | 'ARCHIVED'
 
@@ -68,6 +68,7 @@ export interface LocalWorkspaceSummary {
 }
 
 export interface Session {
+  dispatch?: SessionDispatchSnapshot
   id: string
   agentId: string
   agentName: string

@@ -1,13 +1,16 @@
 <template>
-  <div v-if="visibleCount > 0" class="queue-panel">
+  <div v-if="visibleCount > 0 || (pauseReason && dispatch?.queuedCount)" class="queue-panel">
     <div class="queue-header">
-      <span class="queue-title" role="status" aria-live="polite">待发送消息 ({{ visibleCount }})</span>
+      <span class="queue-title" role="status" aria-live="polite">待发送消息 ({{ visibleCount || dispatch?.queuedCount }})</span>
       <button v-if="visibleCount > 5" class="toggle-btn" @click="expanded = !expanded">
         {{ expanded ? '收起' : '展开' }}
       </button>
     </div>
 
-    <div v-if="showBlocked" class="queue-blocked" role="status">
+    <div v-if="pauseReason" class="queue-blocked" role="status">
+      {{ queuePauseText(pauseReason) }}<span v-if="oldest"> · 最早排队：{{ oldest }}</span>
+    </div>
+    <div v-else-if="showBlocked" class="queue-blocked" role="status">
       ⚠️ 上一条任务执行失败，排队消息不会自动继续。重新发送一条消息，或点击失败卡片的「重试」后恢复。
     </div>
 
@@ -146,6 +149,8 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { VueDraggable } from 'vue-draggable-plus'
 import type { SortableEvent } from 'vue-draggable-plus'
+import { formatDateTime } from '../../utils/datetime'
+import { queuePauseText } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import type { QueueMessage } from '../../types/chat'
 import {
@@ -201,10 +206,20 @@ const lastRunFailed = computed(() => {
   return sessionStore.activeLastRunFailed
 })
 
+const dispatch = computed(() => {
+  const sid = props.sessionId ?? sessionStore.activeSessionId
+  return sid ? sessionStore.getSessionDispatch(sid) : undefined
+})
+const pauseReason = computed(() => dispatch.value?.queuePausedReason)
+const oldest = computed(() => {
+  const times = [...queueMessages.value, ...inboundMessages.value]
+    .map(item => formatDateTime(item.createdAt)).filter(Boolean)
+  return times.sort()[0]
+})
 const localCount = computed(() => queueMessages.value.length)
 const visibleCount = computed(() => visibleQueueCount(localCount.value, inboundMessages.value.length))
 /** 「下一组」：显式计算（某组为空取另一组；都非空按当前执行来源；无执行在跑则不猜）。 */
-const nextGroup = computed(() => nextQueueGroup(localCount.value, inboundMessages.value.length, runningChannel.value))
+const nextGroup = computed(() => pauseReason.value ? null : nextQueueGroup(localCount.value, inboundMessages.value.length, runningChannel.value))
 const showBlocked = computed(() => shouldShowQueueBlocked(lastRunFailed.value, visibleCount.value))
 
 /** 折叠态下飞书组只预览前 3 条（与本地组的折叠阈值一致），避免长队顶掉消息区。 */

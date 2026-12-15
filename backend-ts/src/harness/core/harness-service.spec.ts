@@ -629,7 +629,18 @@ describe('HarnessService.buildContext and execute', () => {
     expect(skillSync.getUserSkillDocuments).toHaveBeenCalledWith(67);
   });
 
-  it('身份不一致时注入执行身份显示名，身份一致时不查库', async () => {
+  it('只为主执行读取平台排队数量，不取排队消息正文', async () => {
+    const queryOne = vi.fn(async () => ({ n: 3 }));
+    const { service, sessionMapper } = makeHarness({ db: { queryOne } });
+    expect((await service.buildContext(10)).backgroundQueuedCount).toBe(3);
+    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('COUNT(*) AS n FROM message_queue'), [10]);
+    queryOne.mockClear();
+    sessionMapper.selectById.mockResolvedValue({ id: 10, sessionType: 'SUBAGENT', userId: 7, agentId: 2 });
+    expect((await service.buildContext(10)).backgroundQueuedCount).toBeUndefined();
+    expect(queryOne).not.toHaveBeenCalled();
+  });
+
+  it('身份不一致时注入执行身份显示名，身份一致时不查显示名', async () => {
     const queryOne = vi.fn(async () => ({ displayName: '杨佳毅' }));
     const { service } = makeHarness({ db: { queryOne } });
     const ctx = await service.buildContext(10, null, null, false, 67);
@@ -639,7 +650,7 @@ describe('HarnessService.buildContext and execute', () => {
     queryOne.mockClear();
     const same = await service.buildContext(10);
     expect(same.runtimeUserDisplayName).toBeNull();
-    expect(queryOne).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalledWith(expect.stringContaining('display_name'), expect.anything());
     // 查库失败只降级显示名，不影响身份本身（best-effort）。
     const failing = makeHarness({
       db: { queryOne: vi.fn(async () => { throw new Error('db down'); }) },

@@ -1,3 +1,6 @@
+import { SessionDispatchCoordinator } from './session/session-dispatch-coordinator.js';
+import { createReviewIm } from './session/background-review-im.js';
+import { BackgroundReviewRunner } from './session/background-review-runner.js';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
@@ -679,6 +682,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 会话删除后清理绑定资源：定时任务 + CLOUD MCP 快照（技术方案 §4.5 第 3 点，
     // 快照存活期是会话级，只在会话删除路径回收）。mcpSync 晚于本 service 构造，故延迟解引用。
     async (sessionId) => {
+      await backgroundSubagentManager.cancelAllForParent(sessionId).catch((error: unknown) => {
+        console.error('Failed to cancel children after session deletion', sessionId, error);
+      });
       await ctx.browserReplayLifecycleServiceRef?.deleteBySession(sessionId);
       await ctx.deleteScheduledTasksForSession?.(sessionId);
       ctx.mcpSyncRef?.clearCloudSnapshot(sessionId);
@@ -1127,7 +1133,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
 
   const openTriggerSettle: { current: ((triggerId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>) | null } = { current: null };
   const openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null } = { current: null };
+  const dispatch = new SessionDispatchCoordinator(db, backgroundSubagentManager);
   const wsHandler = assembleWsHandler({
+    dispatch,
     cfg, jwt, wsRegistry, sessionTitleService, harnessService: harness, agentLoop, compactionSignalBus, sessionService, taskTerminal,
     userAgentModelService,
     messageQueueService, embedPageToolRegistry, localToolSessions, localFileFetch, localDeliveryFetch, remoteFileProxy, askUserQuestionsRegistry,
@@ -1366,7 +1374,28 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     getProcessor: () => (ctx.pendingBindingProcessor as never) ?? null,
   });
 
+  const reviewIm = createReviewIm({ db, cfg, getFeishuClient, feishuMessageService, ecpAuth, ecpSessionRepo, weixinSend });
+  const backgroundReview = new BackgroundReviewRunner({
+    db, harness, agentLoop, runtimeIdentityMode: cfg.app.harness.runtimeIdentityMode,
+    budgetService, localToolSessions, routingMcpClient,
+    onSaved: (owner, sessionId, messageId, content, runId) => wsRegistry.send(owner, {
+      type: 'assistant_message_saved', sessionId, data: { messageId, content, metadata: { backgroundReviewRunId: runId } },
+    }),
+    ...reviewIm,
+  });
+  backgroundSubagentManager.setWakeHandler((sid: number) => dispatch.signal(sid));
+  dispatch.attach({
+    isLeader: () => ctx.closing == null && isRuntimeMaintenanceActiveBackend(cfg.app.harness.runtimeDir, cfg.server.port),
+    isPromotionPending: sid => wsHandler.isPromotionPending(sid),
+    retryDeliveries: () => reviewIm.retryDeliveries(),
+    cancel: sid => agentLoop.requestCancel(sid),
+    notify: sid => wsHandler.broadcastDispatch(sid),
+    drain: (sid, uid) => wsHandler.autoConsumeQueue(sid, uid),
+    wake: (sid, runId) => backgroundReview.run(sid, runId),
+  });
+  app.addHook('onClose', async () => dispatch.close());
   const { closeApp } = assembleLifecycle({
+    dispatch,
     app, db, cfg, ctx,
     scheduledStore, scheduledService, settingService, notifCipher, senderRegistry,
     sessionService, outboundDeliveryRepo, outboundSubscriptionRepo, auditService,

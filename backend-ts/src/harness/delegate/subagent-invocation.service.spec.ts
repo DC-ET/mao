@@ -13,7 +13,11 @@ function setup(child: Session | null = {
     commit: vi.fn().mockResolvedValue(undefined),
     rollback: vi.fn().mockResolvedValue(undefined),
     release: vi.fn(),
-    query: vi.fn().mockResolvedValue([child ? [child] : []]),
+    query: vi.fn().mockImplementation(async ({ sql, values }: { sql: string; values: number[] }) => {
+      if (sql.includes('subagent_execution')) return [[{ id: 5, childSessionId: 42, parentSessionId: 10, runtimeUserId: 7, status: 'COMPLETED' }]];
+      if (values[0] === 10) return [[parent]];
+      return [child ? [child] : []];
+    }),
     execute: vi.fn().mockResolvedValue([{ affectedRows: 1, insertId: 9001 }]),
   };
   const pool = { getConnection: vi.fn().mockResolvedValue(connection) };
@@ -21,16 +25,17 @@ function setup(child: Session | null = {
   return { connection, service };
 }
 
-const parent: Session = { id: 10, userId: 7, modelId: 3 };
+const parent = { id: 10, userId: 7, modelId: 3, activeRunId: 'run', taskEpoch: 0 };
 const clearSql = 'UPDATE session_todo SET deleted = 1 WHERE session_id = ? AND deleted = 0';
 
 describe('SubagentInvocationService 来源继承', () => {
   it('子代理会话继承父会话来源，其余继承字段不串位（D8）', async () => {
-    const { service } = setup();
-    const parentWithSource: Session = {
-      id: 10, userId: 7, modelId: 3, source: 'desktop',
+    const { service, connection } = setup();
+    const parentWithSource = {
+      ...parent, source: 'desktop',
       executionMode: 'LOCAL', workspace: '/Users/me/proj', projectKey: 'proj', permissionLevel: 'READ_WRITE',
     };
+    connection.query.mockResolvedValueOnce([[parentWithSource]]);
     const result = await service.createBackground(parentWithSource, 'worker', 'task', '子任务', 'tc-source');
     expect(result.child.source).toBe('desktop');
     expect(result.child.executionMode).toBe('LOCAL');
@@ -44,9 +49,15 @@ describe('SubagentInvocationService 来源继承', () => {
 describe('SubagentInvocationService 运行身份继承（§5.8）', () => {
   it('spawn 继承父会话当前运行身份并写入 last_runtime_user_id', async () => {
     const { service, connection } = setup();
-    const parentWithRuntime: Session = { id: 10, userId: 7, modelId: 3, lastRuntimeUserId: 67 };
+    const parentWithRuntime = { ...parent, lastRuntimeUserId: 67 };
+    connection.query.mockResolvedValueOnce([[parentWithRuntime]]);
     const result = await service.createBackground(parentWithRuntime, 'worker', 'task', '子任务', 'tc-runtime');
     expect(result.child.lastRuntimeUserId).toBe(67);
+    expect(result.execution).toMatchObject({ executionOwner: expect.any(String), recoveryToken: expect.any(String) });
+    expect(connection.execute).toHaveBeenCalledWith({
+      sql: expect.stringContaining('execution_lease_until = DATE_ADD(NOW(3)'),
+      values: [result.execution.executionOwner, result.execution.recoveryToken, result.execution.id],
+    });
     const insert = connection.execute.mock.calls.find((call) => sqlOf(call).startsWith('INSERT INTO `session`'));
     expect(insert).toBeTruthy();
     const { sql, values: params } = sqlCall(insert!);
@@ -61,9 +72,20 @@ describe('SubagentInvocationService 运行身份继承（§5.8）', () => {
     expect(result.child.lastRuntimeUserId).toBe(7);
   });
 
+  it('追问不得复用其他运行主体的子会话', async () => {
+    const { connection, service } = setup();
+    const other = { ...parent, lastRuntimeUserId: 67 };
+    connection.query.mockResolvedValueOnce([[other]]);
+    expect(await service.createFollowup(other, 42, 'reviewer', '再审查', 'tc')).toBeNull();
+    expect(connection.execute).not.toHaveBeenCalled();
+  });
+
   it('followup 按父会话当前运行身份刷新子会话', async () => {
     const { service, connection } = setup();
-    const parentWithRuntime: Session = { id: 10, userId: 7, modelId: 3, lastRuntimeUserId: 67 };
+    const parentWithRuntime = { ...parent, lastRuntimeUserId: 67 };
+    connection.query.mockResolvedValueOnce([[parentWithRuntime]]).mockResolvedValueOnce([[
+      { id: 5, childSessionId: 42, parentSessionId: 10, runtimeUserId: 67, status: 'COMPLETED' },
+    ]]);
     const result = await service.createFollowupWithOptions(parentWithRuntime, 42, 'reviewer', '再审查', 'tc-fu', null);
     expect(result?.child.lastRuntimeUserId).toBe(67);
     expect(connection.execute).toHaveBeenCalledWith({
@@ -118,6 +140,27 @@ describe('SubagentInvocationService followup todos', () => {
     expect(connection.rollback).toHaveBeenCalledOnce();
     expect(connection.commit).not.toHaveBeenCalled();
     expect(connection.release).toHaveBeenCalledOnce();
+  });
+
+  it('拒绝跨代次、过期 run 或已删除的登记，不留下子会话', async () => {
+    for (const changed of [{ taskEpoch: 2 }, { activeRunId: 'another' }, { stoppedRunId: 'run' }, { deleted: 1 }]) {
+      const { service, connection } = setup();
+      connection.query.mockResolvedValueOnce([[{ ...parent, ...changed }]]);
+      await expect(service.createBackground(parent, 'worker', 'task', '标题', 'tc')).rejects.toThrow('父任务');
+      expect(connection.execute).not.toHaveBeenCalled();
+    }
+  });
+
+  it('父锁先于追问执行行，纠偏失效与新登记共用事务', async () => {
+    const { service, connection } = setup();
+    const previous = { id: 5, parentSessionId: 10, childSessionId: 42, runtimeUserId: 7, status: 'CANCELLED', attemptNo: 3 };
+    connection.query.mockResolvedValueOnce([[parent]]).mockResolvedValueOnce([[previous]]);
+    const result = await service.createFollowupWithOptions(parent, 42, 'reviewer', 'task', 'call', '纠偏', previous);
+    expect(result?.execution).toMatchObject({ parentEpoch: 0, attemptNo: 1, runtimeUserId: 7 });
+    expect(sqlCall(connection.query.mock.calls[0]).values).toEqual([10]);
+    expect(sqlOf(connection.query.mock.calls[1])).toContain('subagent_execution');
+    expect(connection.execute).toHaveBeenCalledWith({ sql: expect.stringContaining('SUPERSEDED'), values: [5,3] });
+    expect(connection.commit).toHaveBeenCalledOnce();
   });
 
   it('does not start a new execution when todo cleanup fails', async () => {

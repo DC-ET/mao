@@ -12,6 +12,8 @@ export default defineConfig({
     },
   },
   test: {
+    // 让 RouterView 和被测组件共用 Vue 运行时，确保路由变化触发渲染。
+    server: { deps: { inline: ['vue-router'] } },
     environment: 'happy-dom',
     include: ['src/**/*.spec.ts'],
     exclude: ['**/node_modules/**'],

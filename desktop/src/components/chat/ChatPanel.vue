@@ -165,6 +165,7 @@
         </div>
 
       <QueuePanel
+        :session-id="sessionId ?? undefined"
         @edit="handleQueueEdit"
         @insert="insertQueueMessage"
         @delete="deleteQueueMessage"
@@ -221,6 +222,8 @@
       <ChatInput
         ref="chatInputRef"
         layout="docked"
+        :dispatch="dispatch"
+        @stop-task="stopTask"
         :loading="agentRunning"
         :can-continue="canContinue"
         :initializing-workspace="initializingWorkspace"
@@ -370,6 +373,8 @@ const {
   isActive,
   editAndResend,
   stopExecution,
+  dispatch,
+  stopTask,
   retryExecution,
   loadOlderMessages,
   loadNewerMessages,
@@ -650,6 +655,7 @@ function openBudgetDrawer() {
 
 const ACTIVE_PHASES: TaskPhase[] = ['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING']
 const agentRunning = computed(() => {
+  if (dispatch.value) return dispatch.value.mainState !== 'IDLE'
   const phase = sessionId.value ? sessionStore.getSessionPhase(sessionId.value) : null
   return sending.value || (phase != null && ACTIVE_PHASES.includes(phase))
 })
@@ -663,6 +669,7 @@ const canContinue = computed(() => {
 
 /** 执行期间常驻的状态行：running 期间恒定显示（固定高度），不再随流式/工具/间隙闪现。 */
 const runStatus = computed(() => runIndicatorStatus({
+  dispatch: dispatch.value,
   running: agentRunning.value,
   streaming: sessionStore.activeStreaming,
   thinking: sessionStore.activeThinking,
@@ -672,6 +679,7 @@ const runStatus = computed(() => runIndicatorStatus({
 }))
 
 const showTypingIndicator = computed(() => shouldShowRunIndicator({
+  dispatch: dispatch.value,
   running: agentRunning.value,
   blockIdleIndicator: historyLoading.value || initializingWorkspace.value,
 }))
