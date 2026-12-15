@@ -109,6 +109,7 @@ const store = reactive({
   getGroupMeta: vi.fn(() => undefined),
   isGroupLoadingMore: vi.fn(() => false),
   // 与真实 store 同口径：实体即列表投影背后的行（tree* 聚合字段经实体读取）
+  getSessionDispatch: vi.fn(),
   getSessionEntity: vi.fn((id: string) => store.sessions.find((s: any) => String(s.id) === String(id))),
   updateSessionTreeSignals: vi.fn(),
   updateSessionAvatar: vi.fn(async () => {}),
@@ -678,6 +679,26 @@ describe('TaskIndexPanel 组内排序（任务树活跃优先）', () => {
     // 1 虽旧，但边路在跑 → 活跃档前置
     expect(order(host)).toEqual(['1', '2'])
     app.unmount()
+  })
+
+  it('主轮次已完成但仍有子代理时提升并标注后台执行中', async () => {
+    store.sessions = [
+      { ...row('1', 'COMPLETED'), updatedAt: OLD },
+      { ...row('2', 'COMPLETED'), updatedAt: NEW },
+    ]
+    store.getSessionDispatch.mockImplementation((id: string) => id === '1' ? {
+      sessionId: 1, mainState: 'IDLE', activeChildren: 2, queuePausedReason: 'CHILDREN_ACTIVE',
+    } : undefined)
+    const { host, app } = mountPanel()
+    try {
+      await tick()
+      await openGroup(host)
+      expect(order(host)).toEqual(['1', '2'])
+      expect(host.textContent).toContain('后台执行中')
+    } finally {
+      app.unmount()
+      store.getSessionDispatch.mockReset()
+    }
   })
 
   it('服务端 treeRunning=true（本地无边路缓存）同样提升', async () => {

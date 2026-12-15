@@ -111,6 +111,8 @@ import { useDraftStore } from '../../stores/draft'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
+import { dispatchLabel } from '../../utils/sessionDispatch'
+import { useSessionStore } from '../../stores/session'
 import {
   avatarMark,
   avatarTone,
@@ -180,7 +182,14 @@ const agentMark = computed(() => avatarMark(agent.value?.name || props.session.a
 const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
 /** 会话自定义头像优先于关键词磁贴；智能体小徽章不受影响 */
 const sessionAvatarUrl = computed(() => resolveAvatarUrl(props.session.avatarUrl))
-const pillLabel = computed(() => sidebarStatusLabel(props.status))
+const sessionStore = useSessionStore()
+const pillLabel = computed(() => {
+  const label = sidebarStatusLabel(props.status)
+  if (props.status === 'waiting' || props.status === 'question') return label
+  const dispatch = sessionStore.getSessionDispatch(props.session.id)
+  if (props.status === 'failed' && dispatch?.queuePausedReason !== 'RECOVERY_REQUIRED') return label
+  return dispatchLabel(dispatch) || label
+})
 
 function onRowClick() {
   if (props.editing) return

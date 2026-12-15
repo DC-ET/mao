@@ -567,7 +567,8 @@ async function selectSearchDateRange(page: Page, from = '2026-08-01', to = '2026
   await end.fill(to)
   await end.press('Enter')
   await expect(end).toHaveValue(to)
-  await dialog.locator('.search-header h2').click()
+  // 日历可能向上展开并盖住标题；用 Tab 离开日期控件，提交区间并收起面板。
+  await end.press('Tab')
   await expect(page.locator('.el-picker-panel:visible')).toHaveCount(0)
   await dialog.locator('.search-input input').click()
 }

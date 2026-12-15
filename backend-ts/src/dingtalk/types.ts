@@ -122,7 +122,10 @@ export interface DingtalkTaskQueuePort {
     payload: string;
   }): Promise<{ id: number; rankNo: number | null }>;
   setOutTrackId(id: number, outTrackId: string): Promise<void>;
-  claimNext(sessionId: number): Promise<DingtalkInboundQueueRow | null>;
+  hasMessage?(botId: number, messageId: string): Promise<boolean>;
+  peekNext?(sessionId: number): Promise<{ id: number; rankNo: number } | null>;
+  discardQueued?(sessionId: number): Promise<void>;
+  claimNext(sessionId: number, expectedId?: number): Promise<DingtalkInboundQueueRow | null>;
   complete(id: number): Promise<void>;
   hasPending(sessionId: number): Promise<boolean>;
 }

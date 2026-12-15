@@ -8,6 +8,10 @@
       'layout-docked': layout === 'docked',
     }"
   >
+    <div v-if="dispatchHint || canStopTask" class="dispatch-hint" role="status">
+      <span>{{ dispatchHint }}</span>
+      <button v-if="canStopTask" type="button" @click="emit('stopTask')">停止整个任务</button>
+    </div>
     <!-- New task config bar (docked bottom layout only; centered uses chips in toolbar) -->
     <ChatNewTaskConfigBar
       :is-new-task="isNewTask"
@@ -118,7 +122,8 @@
       :permission-level="permissionLevel"
       :model-id="modelId"
       :waiting-for-save="waitingForSave"
-      :loading="loading"
+      :loading="loading || queueOnly"
+      :queue-only="queueOnly"
       :can-send="canSend"
       :initializing-workspace="initializingWorkspace"
       :can-continue="canContinue"
@@ -177,6 +182,8 @@ import { useEditor, EditorContent } from '@tiptap/vue-3'
 import { markedTextToEditorHtml } from '../../utils/editor-tags'
 import { coerceDraftHtml, resolveDraftHtml } from './draft-html'
 import StarterKit from '@tiptap/starter-kit'
+import type { SessionDispatchSnapshot } from '@mao/contracts'
+import { backgroundStatus } from '../../utils/sessionDispatch'
 import Placeholder from '@tiptap/extension-placeholder'
 import { TextSelection } from '@tiptap/pm/state'
 import { Fragment, Slice } from '@tiptap/pm/model'
@@ -216,6 +223,7 @@ import { fileEntriesOf, hasWorkspaceDragPayload, parseWorkspaceDrag } from '../.
 const props = withDefaults(defineProps<{
   disabled?: boolean
   loading?: boolean
+  dispatch?: SessionDispatchSnapshot
   initializingWorkspace?: boolean
   initializingWorkspaceLabel?: string
   workspace?: string
@@ -285,6 +293,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   send: [text: string, files: File[], pendingUploads?: LocalPendingFile[]]
   stop: []
+  stopTask: []
   continue: []
   'update:permissionLevel': [level: string]
   'update:executionMode': [mode: string]
@@ -422,10 +431,14 @@ function onGitChoiceChange(value: 'reuse' | 'clone' | null) {
   gitChoice.value = value
 }
 
+const dispatchHint = computed(() => backgroundStatus(props.dispatch))
+const canStopTask = computed(() => props.dispatch?.mainState === 'IDLE' && props.dispatch.canStopTask)
+const queueOnly = computed(() => props.dispatch?.mainState === 'IDLE' && !props.dispatch.canSendNow)
 const dynamicPlaceholder = computed(() => {
   if (props.initializingWorkspace) {
     return props.initializingWorkspaceLabel || '正在初始化工作区...'
   }
+  if (queueOnly.value) return '消息将进入队列...'
   if (props.loading) return '正在运行，消息将进入队列...'
   if (props.isNewTask) {
     // 居中态：工作区配置在 chip 内完成，placeholder 不再重复项目名/路径引导

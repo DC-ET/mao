@@ -5,6 +5,7 @@ import type { SessionService } from './session/session.service.js';
 import type { MessageQueueService } from './session/message-queue.service.js';
 import type { TaskTerminalService } from './session/task-terminal.service.js';
 import type { MysqlAgentRepository } from './agent/agent.repository.js';
+import type { UserAgentModelService } from './model/user-agent-model.service.js';
 import type { StreamingWsHandler } from './session/ws/streaming-ws-handler.js';
 import type { BudgetService } from './budget/budget.service.js';
 import type { ApiTokenService } from './openapi/api-token.service.js';
@@ -54,6 +55,7 @@ export interface OpenApiServicesDeps {
   apiTokenService: ApiTokenService;
   inboxService: InboxService;
   settingService: SystemSettingService;
+  userAgentModelService?: UserAgentModelService | null;
   openApiRateLimiter: FixedWindowRateLimiter;
   runtimeDataResolver: RuntimeDataResolver;
   notifCipher: WebhookSecretCipher;
@@ -91,7 +93,7 @@ export interface OpenApiServicesResult {
 }
 
 export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServicesResult {
-  const { db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler, budgetService, apiTokenService, inboxService, settingService, openApiRateLimiter, notifCipher, outboundSubscriptionService, holder, agentExecutor, openCallLogHolder, openTriggerSettle, openCallSettle, jwt, userRepo, ecpSessionRepo, gitTokenResolver, envVariableService, larkUatInjector, runtimeDataResolver, containerScriptProbe } = deps;
+  const { db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler, budgetService, apiTokenService, inboxService, settingService, userAgentModelService, openApiRateLimiter, notifCipher, outboundSubscriptionService, holder, agentExecutor, openCallLogHolder, openTriggerSettle, openCallSettle, jwt, userRepo, ecpSessionRepo, gitTokenResolver, envVariableService, larkUatInjector, runtimeDataResolver, containerScriptProbe } = deps;
 
   const openRunService = new OpenRunService({
     sessionService: sessionService as unknown as OpenRunDeps['sessionService'],
@@ -99,6 +101,7 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
     harnessService: { executeFromEvent: (sessionId, executionId, listener) => holder.harness!.executeFromEvent(sessionId, executionId, listener as never) },
     taskTerminalService: taskTerminal,
     agentLookup: { findById: (id: number) => agentRepo.findById(id) },
+    userAgentModelService: userAgentModelService ?? null,
     isSessionBusy: (sessionId) => wsHandler.hasCrossChannelBusy(sessionId),
     budgetCheck: async (target) => {
       const block = await budgetService.checkAdmission(target);

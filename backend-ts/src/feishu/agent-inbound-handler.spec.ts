@@ -1,3 +1,4 @@
+import * as coordinator from '../session/session-dispatch-coordinator.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentFeishuInboundHandler, isGroupNewSessionCommand, isNewSessionCommand } from './agent-inbound-handler.js';
 import type { CancelFlag, FeishuInboundContext, FeishuInboundQueueRow, FeishuTaskQueuePort } from './types.js';
@@ -56,6 +57,37 @@ function makeQueueService(overrides: Partial<FeishuTaskQueuePort> = {}): FeishuT
 }
 
 describe('AgentFeishuInboundHandler', () => {
+  it('后台工作不挡新消息；旧队列被拒时不认领、不接力，重投不升级', async () => {
+    const dispatch = {
+      tryStart: vi.fn(async (_id: number, kind: string) => kind === 'FRESH_USER' ? 'new' : null),
+      finish: vi.fn(), canAutoDrain: vi.fn(async () => false),
+    };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    try {
+      const queue = makeQueueService({
+        peekNext: async () => ({ id: 8, rankNo: 3 }),
+        hasMessage: async (_bot, id) => id === 'old',
+      });
+      const execute = vi.fn(async () => undefined);
+      const relay = vi.fn();
+      const handler = new AgentFeishuInboundHandler({
+        sessionService: makeSessionService(), harnessService: { prepareMessage: () => 'evt', execute },
+        queueService: queue, listenerFactory: async () => listener, onQueuesDrained: relay,
+      });
+      await handler.onMessage(makeContext({ messageId: 'old' }));
+      expect(dispatch.tryStart).not.toHaveBeenCalled();
+      await handler.onMessage(makeContext());
+      await vi.waitFor(() => expect(dispatch.tryStart).toHaveBeenCalledWith(7, 'AUTO_DRAIN'));
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(dispatch.finish).toHaveBeenCalledWith(7, 'new', 'COMPLETED');
+      expect(queue.claimNext).not.toHaveBeenCalled();
+      expect(relay).not.toHaveBeenCalled();
+      dispatch.tryStart.mockResolvedValueOnce(null);
+      await handler.onMessage(makeContext({ messageId: 'busy' }));
+      expect(queue.enqueue).toHaveBeenCalledTimes(1);
+      expect(dispatch.finish).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); }
+  });
   it('broadcasts user_message_saved with content to all connected clients after saving the user message', async () => {
     const sessionService = makeSessionService();
     const harness = { prepareMessage: vi.fn(() => 'exec-1'), execute: vi.fn(async () => undefined) };
@@ -585,6 +617,7 @@ describe('AgentFeishuInboundHandler', () => {
     const onExecutionFinished = vi.fn(async () => undefined);
     const updates: Array<{ status: string; content: string; messageId?: number }> = [];
     const registry = { send: vi.fn() };
+    const applyUserModelPreference = vi.fn(async () => undefined);
     const handler = new AgentFeishuInboundHandler({
       sessionService,
       harnessService: harness as never,
@@ -594,6 +627,7 @@ describe('AgentFeishuInboundHandler', () => {
       releaseCancelFlag: vi.fn(),
       listenerFactory: async () => listener,
       onExecutionFinished,
+      applyUserModelPreference,
     });
     const result = await handler.retryExecution(7, async () => ({
       update: async (status: string, _round: number, content: string, _tools: string[], messageId?: number) => {
@@ -619,6 +653,7 @@ describe('AgentFeishuInboundHandler', () => {
     // 重试以持久化运行身份续跑（技术方案 2026-11-04 §5.2）：stubContext 无发言者，
     // 透传 session.lastRuntimeUserId，避免在身份不匹配的失败轮上回落 owner。
     expect(harness.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), 67);
+    expect(applyUserModelPreference).toHaveBeenCalledWith(7, 67);
   });
 
   it('retryExecution 读取运行身份失败时回落 owner 并留痕', async () => {
@@ -798,7 +833,7 @@ describe('AgentFeishuInboundHandler', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     releaseFirst();
     await Promise.all([first, second]);
-    expect(queueService.claimNext).toHaveBeenCalledTimes(1); // 当前未配置队列行，claim 返回 null（已断言）→ 不再执行
+    await vi.waitFor(() => expect(queueService.claimNext).toHaveBeenCalledTimes(1)); // 异步接力；空队列不再执行
   });
 
   it('saves message with image content parts when media downloaded', async () => {

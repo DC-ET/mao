@@ -6,6 +6,7 @@
  * 修改任何类型前先确认 desktop 与 sdk/embed 两端的序列化行为一致。
  */
 
+import type { SessionDispatchSnapshot } from './session';
 import type { PageToolName } from './page';
 import type { SessionShellEnv } from './shell-env';
 
@@ -105,6 +106,8 @@ export interface WsSendMessageFrame {
 export interface WsCancelFrame {
   type: 'cancel';
   sessionId: number;
+  /** 主执行空闲时停止后台任务及后续唤醒。 */
+  stopTask?: boolean;
 }
 
 export interface WsToolApprovalFrame {
@@ -316,6 +319,12 @@ export interface WsServerEvent<T = unknown> {
   type: string;
   sessionId: number | null;
   data?: T;
+}
+
+export interface WsSessionDispatchUpdatedEvent extends WsServerEvent<SessionDispatchSnapshot> {
+  type: 'session_dispatch_updated';
+  sessionId: number;
+  data: SessionDispatchSnapshot;
 }
 
 /** ─────────────────── embed 使用的 REST 关键类型 ─────────────────── */

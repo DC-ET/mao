@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { SessionDispatchCoordinator } from './session/session-dispatch-coordinator.js';
 import type { AppConfig } from './config/app-config.js';
 import type { JwtService } from './crypto/jwt.service.js';
 import type { SessionService } from './session/session.service.js';
@@ -46,6 +47,7 @@ export interface WsHandlerDeps {
   compactionSignalBus: CompactionSignalBus;
   sessionService: SessionService;
   taskTerminal: TaskTerminalService;
+  userAgentModelService?: import('./model/user-agent-model.service.js').UserAgentModelService | null;
   messageQueueService: MessageQueueService;
   embedPageToolRegistry: EmbedPageToolRegistry;
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18） */
@@ -66,6 +68,7 @@ export interface WsHandlerDeps {
   activityService: ActivityService;
   activityHeartbeat: SessionActivityHeartbeat;
   todoMapper: SessionTodoMapper;
+  dispatch?: SessionDispatchCoordinator;
   backgroundSubagentManager: BackgroundSubagentManager;
   shellManager: ShellSessionManager;
   skillSync: SkillSyncService;
@@ -90,6 +93,7 @@ export interface WsHandlerDeps {
 export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
   const {
     cfg, jwt, wsRegistry, sessionTitleService, harnessService, agentLoop, compactionSignalBus, sessionService, taskTerminal,
+    userAgentModelService,
     messageQueueService, embedPageToolRegistry, localToolSessions, localFileFetch, localDeliveryFetch, remoteFileProxy, askUserQuestionsRegistry,
     treeSignalPublisher, approvalRegistry, approvalRuleService, approvalEscalationSuppressor, activityService,
     activityHeartbeat, todoMapper, backgroundSubagentManager, shellManager,
@@ -99,11 +103,13 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
   } = deps;
 
   const wsHandler = new StreamingWsHandler({
+    dispatch: deps.dispatch,
     registry: wsRegistry,
     titleService: sessionTitleService,
     harnessService,
     sessionService,
     taskTerminalService: taskTerminal,
+    userAgentModelService: userAgentModelService ?? null,
     messageQueueService,
     embedPageToolRegistry,
     localToolSessionRegistry: localToolSessions,

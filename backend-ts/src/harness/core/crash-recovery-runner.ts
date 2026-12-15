@@ -44,6 +44,16 @@ export interface RecoveryRunOutcome {
   hadExtraListeners: boolean;
 }
 
+// selectByPhase 和 selectById 都读取 session 全行；调度字段不属于通用的 harness Session 接口。
+function dispatchBlocksRecovery(session: Session): boolean {
+  // 唤醒即使租约已过期也只能由调度器处置，不能重放用户消息。
+  if ('dispatchKind' in session && session.dispatchKind === 'RESULT_WAKE') return true;
+  if (!('dispatchLeaseUntil' in session) || session.dispatchLeaseUntil == null) return false;
+  const until = session.dispatchLeaseUntil;
+  const expiry = typeof until === 'string' ? parseSqlDateTime(until) : until;
+  return expiry instanceof Date && expiry.getTime() > Date.now();
+}
+
 export class CrashRecoveryRunner {
   private deferredTimer: ReturnType<typeof setTimeout> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -321,6 +331,7 @@ export class CrashRecoveryRunner {
       session.sessionType !== 'SUBAGENT'
       && session.id != null
       && !blocked.has(session.id)
+      && !dispatchBlocksRecovery(session)
       // 本实例已在恢复中的会话：其 phase 被恢复流程置为 RUNNING，重查无法与「崩溃遗留」区分
       && !this.recovering.has(session.id)
       // 全库补扫时排除本实例正常执行中的会话：它们 phase 同样为 RUNNING，但并非崩溃遗留，
@@ -451,7 +462,7 @@ export class CrashRecoveryRunner {
         continue;
       }
       // 本实例已在执行（AgentLoop 挂了 cancel flag）或任务已在跑：防并发双跑。
-      if (this.isSessionLocallyActive?.(id) === true) {
+      if (dispatchBlocksRecovery(current) || this.isSessionLocallyActive?.(id) === true) {
         releaseClaim();
         skip('ALREADY_RUNNING');
         continue;
@@ -477,13 +488,13 @@ export class CrashRecoveryRunner {
     ) => Promise<void>,
   ): Promise<void> {
     const sessionId = session.id!;
-    let outcome: RecoveryRunOutcome;
+    let outcome: RecoveryRunOutcome | null;
     try {
       outcome = await this.runRecovery(session, sessionId, CrashRecoveryRunner.FAILED_ALLOWED_PHASES);
     } finally {
       this.recovering.delete(sessionId);
     }
-    if (onSessionFinished == null) return;
+    if (outcome == null || onSessionFinished == null) return;
     try {
       await onSessionFinished(sessionId, {
         phase: outcome.terminalPhase,
@@ -498,12 +509,14 @@ export class CrashRecoveryRunner {
     snapshot: Session,
     sessionId: number,
     allowedPhases: readonly string[] = CrashRecoveryRunner.DEFAULT_ALLOWED_PHASES,
-  ): Promise<RecoveryRunOutcome> {
+  ): Promise<RecoveryRunOutcome | null> {
     const userId = snapshot.userId ?? null;
     let extra: RecoveryExtraListener | null = null;
     // 恢复前重查当前状态：候选来自启动时（或延迟恢复的初始）快照，蓝绿排空期间
     // 会话可能已被旧实例正常收尾进入终态，直接重放会把已完成会话误判为 FAILED。
     const current = await this.sessionMapper.selectById(sessionId);
+    // 排队期间可能已切换为唤醒或续租；在 try/finally 前退出，连心跳、队列和批量终态回调也不能碰。
+    if (current != null && dispatchBlocksRecovery(current)) return null;
     if (current == null || !allowedPhases.includes(current.phase ?? '')) {
       harnessLog('info', `Skip recovery for session ${sessionId}: current phase=${current?.phase ?? 'deleted'}`);
       return { terminalPhase: 'FAILED', hadExtraListeners: false };

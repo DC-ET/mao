@@ -32,6 +32,30 @@ describe('restoreSession', () => {
     vi.mocked(api.get).mockResolvedValue({ data: [] } as never)
   })
 
+  it('后台运行不占用输入，显式等待与预约才排队，停止不改写已完成主轮次', async () => {
+    const store = useSessionStore()
+    const dispatch = {
+      sessionId: 9, revision: 1, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true,
+    } as const
+    store.updateSession('9', { phase: 'COMPLETED', dispatch })
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    await chat.restoreSession('9', 'CLOUD')
+    expect(chat.isActive.value).toBe(false)
+    expect(chat.sending.value).toBe(false)
+    ws.cancel.mockResolvedValueOnce(true)
+    await chat.stopTask()
+    expect(ws.cancel).toHaveBeenCalledWith('9', true)
+    expect(store.getSessionEntity('9')?.phase).toBe('COMPLETED')
+    store.applySessionDispatch('9', { ...dispatch, revision: 2, mainState: 'WAITING_SUBAGENTS', canSendNow: false })
+    expect(chat.isActive.value).toBe(true)
+    store.applySessionDispatch('9', { ...dispatch, revision: 3, queuePausedReason: 'WAKE_RESERVED', canSendNow: false })
+    expect(chat.isActive.value).toBe(true)
+    store.applySessionDispatch('9', { ...dispatch, revision: 4, canStopTask: false })
+    await chat.stopTask()
+    expect(ws.cancel).toHaveBeenCalledTimes(1)
+  })
+
   it('等待历史消息加载完成才完成恢复', async () => {
     let resolve!: (value: any) => void
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
@@ -277,8 +301,41 @@ describe('editAndResend', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     ws.connect.mockResolvedValue(undefined)
+    ws.pendingCallbacks.clear()
     ws.sendEditMessage.mockResolvedValue(true)
     vi.mocked(api.get).mockResolvedValue({ data: {} } as never)
+  })
+
+  it('编辑重发中切走再切回，保留编辑和流式回复，直到新等待收到终态', async () => {
+    const store = useSessionStore()
+    store.updateSession('A', { phase: 'COMPLETED' })
+    store.setActiveSession('A')
+    store.setMessages('A', [
+      { id: 'u1', role: 'user', content: '原问题', createdAt: '2026-12-15 10:00:00' },
+      { id: 'a1', role: 'assistant', content: '旧回复', createdAt: '2026-12-15 10:00:01' },
+    ])
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    const edit = chat.editAndResend('u1', '新问题')
+    await vi.waitFor(() => expect(ws.pendingCallbacks.has('A')).toBe(true))
+    store.updateSessionPhase('A', 'RUNNING')
+    store.appendDelta('A', '新回复')
+
+    await chat.restoreSession('B', 'CLOUD')
+    await chat.restoreSession('A', 'CLOUD')
+    await edit
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    expect(store.getMessages('A').map(m => m.content)).toEqual(['新问题', '新回复'])
+    expect(chat.sending.value).toBe(true)
+
+    // 再切换一次：上一次恢复留下的等待也不能把新一轮的运行态清掉。
+    await chat.restoreSession('B', 'CLOUD')
+    await chat.restoreSession('A', 'CLOUD')
+    expect(chat.sending.value).toBe(true)
+    store.appendDelta('A', '完成')
+    expect(store.getMessages('A').map(m => m.content)).toEqual(['新问题', '新回复完成'])
+    ws.pendingCallbacks.get('A').resolve()
+    await vi.waitFor(() => expect(chat.sending.value).toBe(false))
   })
 
   it('失败回滚写入编辑目标会话，不覆盖已切换的会话', async () => {
@@ -305,6 +362,7 @@ describe('editAndResend', () => {
     finishSend(false)
     await pending
 
+    expect(ElMessage.error).toHaveBeenCalledWith('消息发送失败，网络连接不可用，请重试')
     expect(store.getMessages('B').map(m => m.content)).toEqual(['B user'])
     expect(store.getMessages('A').map(m => m.content)).toEqual(['old A', 'reply A'])
   })

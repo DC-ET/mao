@@ -47,6 +47,7 @@ Most agent tools are built for individuals: they live on each person's laptop, A
 
 ## Why Mao
 
+- **Background subagents** — delegate work and keep talking. When a child finishes, the parent reviews its result before resuming the [existing queue](skills/mao-cli/reference/desktop.md#后台子代理与排队).
 - **One deployment, shared by the whole team** — centrally manage model API keys, accounts and RBAC permissions. Members are productive out of the box; their laptops need zero setup.
 - **Role-based agents** — build separate agents for engineering, ops, support and data analysis, each with its own system prompt (versioned, rollbackable), [Skill packs](skills/mao-cli/reference/skill.md), [MCP servers](skills/mao-cli/reference/mcp.md) and [HTTP tools](skills/mao-cli/reference/http-tool.md).
 - **One platform, every client** — the same agents serve Web, desktop, mobile, CLI, Feishu, DingTalk, WeChat and an embeddable chat widget for your internal apps.

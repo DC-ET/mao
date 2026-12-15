@@ -8,6 +8,7 @@ import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusS
 import { clientSessionSource, isElectronClient } from '../../utils/platform'
 import { useBrowserLiveStore } from '../browserLive'
 import { getLocalDeviceInfo } from '../../utils/device-info'
+import type { SessionDispatchSnapshot } from '@mao/contracts'
 import { normalizeId, normalizeSession, persistLastSession, LAST_SESSION_KEY, ACTIVE_PHASES, DEFAULT_GROUP_PREVIEW, DEFAULT_GROUP_PAGE_SIZE } from './types'
 import type { Session, SessionEnvironmentInfo, SessionGroupMeta, CloudProject, LocalWorkspaceSummary, TaskPhase } from './types'
 import { persistedContextWindow } from './context-window'
@@ -49,6 +50,20 @@ export function createSessionListModule(ctx: {
    * 各列表投影（standard/archived/focus）只存 ID 数组，组件通过 ID 读实体。
    */
   const sessionEntities = ref<Map<string, Session>>(new Map())
+
+  // 调度快照按会话独立于列表实体保存：订阅可能先到，子会话也不能凭空插入主列表。
+  const dispatchBySession = ref(new Map<string, SessionDispatchSnapshot>())
+
+  function getSessionDispatch(id: string) {
+    return dispatchBySession.value.get(id)
+  }
+
+  function applySessionDispatch(id: string, snapshot: SessionDispatchSnapshot) {
+    if (!snapshot || String(snapshot.sessionId) !== id || !Number.isSafeInteger(snapshot.revision)
+      || snapshot.revision <= (getSessionDispatch(id)?.revision ?? -1)) return
+    dispatchBySession.value.set(id, snapshot)
+  }
+
   /** 标准模式分组视图投影：ID 顺序 = 服务端分组预览/分页追加顺序 */
   const standardSessionIds = ref<string[]>([])
   /** 已归档区投影 */
@@ -307,6 +322,10 @@ export function createSessionListModule(ctx: {
       const sid = String(session.id)
       const normalized = normalizeSession(session)
       normalized.id = sid
+      if (normalized.dispatch) {
+        applySessionDispatch(sid, normalized.dispatch)
+        delete normalized.dispatch // 只保留带版本守卫的单一读源
+      }
       if (session.agentId != null) normalized.agentId = normalizeId(session.agentId)
       const livePhase = getCtxSessionPhases().value.get(sid)
       if (livePhase && normalized.phase !== livePhase) {
@@ -992,6 +1011,7 @@ export function createSessionListModule(ctx: {
         forgetLastSession()
       }
       // Clean up cached data
+      dispatchBySession.value.delete(sid)
       purgeSessionRuntime(sid)
       if (viewingSideTaskId.value === Number(id)) {
         viewingSideTaskId.value = null
@@ -1076,6 +1096,7 @@ export function createSessionListModule(ctx: {
   }
 
   function reset() {
+    dispatchBySession.value.clear()
     sessionEntities.value = new Map()
     standardSessionIds.value = []
     archivedSessionIds.value = []
@@ -1164,6 +1185,8 @@ export function createSessionListModule(ctx: {
     updateSessionFromSnapshot,
     applySnapshotPhase,
     getSessionPhase,
+    getSessionDispatch,
+    applySessionDispatch,
     renameSession,
     updateSessionAvatar,
     updateSessionModel,

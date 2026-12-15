@@ -1,3 +1,4 @@
+import * as coordinator from '../session/session-dispatch-coordinator.js';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { AgentWeixinInboundHandler, type AgentWeixinInboundHandlerDeps } from './agent-inbound-handler.js';
 import type { WeixinInboundMessageContext } from './types.js';
@@ -420,6 +421,26 @@ describe('AgentWeixinInboundHandler 平台队列接力（0.0.434）', () => {
       ...extra,
     } as unknown as AgentWeixinInboundHandlerDeps);
   }
+
+  it('占位被拒不取消正在执行的会话；新消息收尾后仍按后台门槛决定接力', async () => {
+    const dispatch = { tryStart: vi.fn().mockResolvedValueOnce(null).mockResolvedValue('wx'),
+      finish: vi.fn(), canAutoDrain: vi.fn(async () => false) };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    const onQueuesDrained = vi.fn();
+    const closeByConversation = vi.fn();
+    const handler = makeHandler({ onQueuesDrained, shellSessionManager: { closeByConversation } });
+    try {
+      const msg = { accountId: 'acc-1', fromUserId: 'wx-1', body: 'msg' };
+      expect((await handler.onMessage(msg))?.text).toContain('稍后再发');
+      expect(dispatch.finish).not.toHaveBeenCalled();
+      expect(closeByConversation).not.toHaveBeenCalled();
+      expect((await handler.onMessage(msg))?.text).toBe('wx-reply');
+      expect(dispatch.tryStart).toHaveBeenCalledWith(100, 'FRESH_USER');
+      expect(dispatch.finish).toHaveBeenCalledWith(100, 'wx', 'COMPLETED');
+      expect(dispatch.canAutoDrain).toHaveBeenCalledWith(100);
+      expect(onQueuesDrained).not.toHaveBeenCalled();
+    } finally { handler.shutdown(); spy.mockRestore(); }
+  });
 
   it('执行成功后接力消费平台排队消息', async () => {
     const onQueuesDrained = vi.fn();

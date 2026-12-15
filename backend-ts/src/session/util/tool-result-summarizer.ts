@@ -850,6 +850,7 @@ function summarizeWaitSubagents(result: string | null | undefined): string {
   const completed = has(node, 'completed') ? Number(node.completed) : (Array.isArray(node.results) ? node.results.length : 0);
   // 等满超时（timed_out 由 background-subagent-tools 返回）不得谎报「已完成」
   if (node.timed_out === true) return `等待后台子代理 (已超时，${completed} 个结果)`;
+  if (node.all_completed === false) return `等待后台子代理 (已中断，${completed} 个结果)`;
   return `后台子代理已完成 (${completed} 个结果)`;
 }
 

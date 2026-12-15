@@ -47,3 +47,17 @@ export interface MessageSearchResult {
  */
 export type SessionSource = 'web' | 'embed' | 'desktop' | 'cli' | 'android' | 'feishu' | 'dingtalk' | 'weixin' | 'signal' | 'openapi';
 
+/** 当前任务代次的调度状态；revision 在会话内单调递增，与单轮 phase 独立。 */
+export interface SessionDispatchSnapshot {
+  sessionId: number;
+  revision: number;
+  mainState: 'IDLE' | 'RUNNING' | 'WAITING_SUBAGENTS';
+  activeChildren: number;
+  unhandledResults: number;
+  queuePausedReason: 'CHILDREN_ACTIVE' | 'RESULTS_PENDING' | 'WAKE_RESERVED' | 'RECOVERY_REQUIRED' | null;
+  queuedCount: number;
+  /** 仅供输入区提示，最终以服务端准入回执为准。 */
+  canSendNow: boolean;
+  canStopTask: boolean;
+}
+

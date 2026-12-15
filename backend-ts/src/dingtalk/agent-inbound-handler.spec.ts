@@ -1,3 +1,4 @@
+import * as coordinator from '../session/session-dispatch-coordinator.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentDingtalkInboundHandler, contextFromQueue, NEW_SESSION_CONFIRM_TEXT } from './agent-inbound-handler.js';
 import type { DingtalkInboundContext } from './types.js';
@@ -40,6 +41,32 @@ function handler(options: Partial<ConstructorParameters<typeof AgentDingtalkInbo
 }
 
 describe('AgentDingtalkInboundHandler sessions', () => {
+  it('先占位再按 ID 认领；旧项不获准不动，空领只释放，不把立即发送授权转给下一项', async () => {
+    const dispatch = {
+      tryStart: vi.fn(async (_id: number, kind: string) => kind === 'AUTO_DRAIN' ? null : 'run'),
+      finish: vi.fn(), canAutoDrain: vi.fn(async () => false),
+    };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    try {
+      const queue = { peekNext: vi.fn(async () => ({ id: 3, rankNo: 1 })), claimNext: vi.fn(async () => null) };
+      const relay = vi.fn();
+      const { handler: inbound, execute } = handler({ queueService: queue as never, onQueuesDrained: relay });
+      await inbound.onMessage(context());
+      await vi.waitFor(() => expect(dispatch.tryStart).toHaveBeenCalledWith(20, 'AUTO_DRAIN'));
+      expect(dispatch.tryStart).toHaveBeenCalledWith(20, 'FRESH_USER');
+      expect(dispatch.finish).toHaveBeenCalledWith(20, 'run', 'COMPLETED');
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(queue.claimNext).not.toHaveBeenCalled();
+      queue.peekNext.mockResolvedValueOnce({ id: 4, rankNo: -1 });
+      await inbound.drainNextIfPending(20);
+      expect(dispatch.tryStart).toHaveBeenCalledWith(20, 'MANUAL_PROMOTE');
+      expect(dispatch.tryStart).toHaveBeenLastCalledWith(20, 'AUTO_DRAIN');
+      expect(queue.claimNext).toHaveBeenCalledTimes(1);
+      expect(queue.claimNext).toHaveBeenCalledWith(20, 4);
+      expect(dispatch.finish).toHaveBeenLastCalledWith(20, 'run', 'RELEASED');
+      expect(relay).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
   it('switches the private pointer when --- arrives and the chat is idle', async () => {
     const settleCancel = vi.fn();
     const createSession = vi.fn(async () => ({ id: 30 }));
@@ -131,7 +158,9 @@ describe('AgentDingtalkInboundHandler sessions', () => {
 
 describe('AgentDingtalkInboundHandler retry identity', () => {
   it('重试以持久化运行身份续跑（技术方案 2026-11-04 §5.2）', async () => {
+    const applyUserModelPreference = vi.fn(async () => undefined);
     const { handler: inbound, execute } = handler({
+      applyUserModelPreference,
       sessionService: {
         getPhase: async () => 'FAILED',
         cleanupIncompleteTail: async () => 0,
@@ -146,6 +175,7 @@ describe('AgentDingtalkInboundHandler retry identity', () => {
     await vi.waitFor(() => {
       expect(execute).toHaveBeenCalledWith(20, null, expect.anything(), expect.anything(), 67);
     });
+    expect(applyUserModelPreference).toHaveBeenCalledWith(20, 67);
   });
 });
 
@@ -456,5 +486,17 @@ describe('AgentDingtalkInboundHandler 渠道控制命令（2026-11-22 技术方�
     const portless = makeCommandHandler({});
     await portless.handler.onMessage(context({ chatType: 'group', text: '/stop' }));
     expect(replyTexts(portless.onReply)).toContain('此命令暂不支持。');
+  });
+});
+
+describe('AgentDingtalkInboundHandler 用户模型偏好重放', () => {
+  it('runExecution 执行前按实际发言者重放偏好配置', async () => {
+    const applyBotConfig = vi.fn(async () => undefined);
+    const { handler: inbound } = handler({
+      applyBotConfig,
+      resolveBotId: () => 3,
+    });
+    await inbound.onMessage(context({ text: '你好', maoUserId: 9 }));
+    expect(applyBotConfig).toHaveBeenCalledWith(20, 3, 9);
   });
 });

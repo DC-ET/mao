@@ -3,6 +3,7 @@ import { SubagentExecutionRecoveryService } from './subagent-execution-recovery.
 
 function harness(claimed: boolean) {
   const executionMapper = {
+    keepAlive: () => ({ close: vi.fn(), bind: vi.fn(), check: async () => true }),
     claimRecovering: vi.fn(async () => claimed),
     updateTerminal: vi.fn(async () => undefined),
   };
@@ -18,7 +19,7 @@ function harness(claimed: boolean) {
   const compactionService = { loadValidated: vi.fn(async () => null), boundaryOf: vi.fn(() => 0) };
   const definitionRegistry = { getDefinition: vi.fn(() => ({ name: 'coder' })) };
   const buildSubContext = vi.fn(async () => ({ currentRound: 0 }));
-  const agentLoop = { registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() };
+  const agentLoop = { getCancelFlag: vi.fn(), registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() };
   const visibilityService = { executeVisible: vi.fn(), finishSubagent: vi.fn(async () => undefined) };
   const localRegistry = { isConnected: vi.fn(async () => true), setTargetForSession: vi.fn(), removeSession: vi.fn() };
   const service = new SubagentExecutionRecoveryService(
@@ -26,7 +27,7 @@ function harness(claimed: boolean) {
     compactionService as never, definitionRegistry as never, buildSubContext as never,
     agentLoop as never, visibilityService as never, localRegistry as never,
   );
-  return { service, executionMapper, sessionService, buildSubContext, visibilityService };
+  return { service, executionMapper, sessionMapper, sessionService, buildSubContext, visibilityService };
 }
 
 const execution = {
@@ -35,10 +36,22 @@ const execution = {
 };
 
 describe('SubagentExecutionRecoveryService', () => {
+  it('父 COMPLETED 仍恢复后台子任务；已有终态不重跑', async () => {
+    const { service, executionMapper, sessionMapper, sessionService, buildSubContext } = harness(true);
+    sessionMapper.selectById.mockResolvedValueOnce({ id: 1, phase: 'COMPLETED', userId: 7, executionMode: 'CLOUD' });
+    sessionService.getMessagesAfterId.mockResolvedValueOnce([
+      { id: 88, role: 'ASSISTANT', createdAt: '2026-08-15 10:01:00', content: 'done' } as never,
+    ]);
+    const row = { ...execution, invocationType: 'BACKGROUND' as const, executionStartMessageId: 10 };
+    await service.recover(row);
+    expect(buildSubContext).not.toHaveBeenCalled();
+    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(row, expect.objectContaining({ status: 'COMPLETED', finalMessageId: 88 }));
+  });
+
   it('stops when another instance already claimed the execution', async () => {
     const { service, executionMapper, buildSubContext, sessionService } = harness(false);
     await service.recover(execution as never);
-    expect(executionMapper.claimRecovering).toHaveBeenCalledWith(55);
+    expect(executionMapper.claimRecovering).toHaveBeenCalledWith(execution);
     expect(buildSubContext).not.toHaveBeenCalled();
     expect(sessionService.updatePhase).not.toHaveBeenCalled();
   });
@@ -49,8 +62,24 @@ describe('SubagentExecutionRecoveryService', () => {
     expect(buildSubContext).toHaveBeenCalled();
   });
 
+  it('恢复中失租时不补消息、不写终态，释放续租器', async () => {
+    const { service, executionMapper, sessionService, visibilityService } = harness(true);
+    const lease = { close: vi.fn(), bind: vi.fn(), check: vi.fn(async () => true) };
+    executionMapper.keepAlive = () => lease;
+    visibilityService.executeVisible.mockImplementationOnce(async () => {
+      lease.check.mockResolvedValue(false);
+      return { collector: { getResult: () => null } };
+    });
+    await service.recover({ ...execution, invocationType: 'BACKGROUND' });
+    expect(visibilityService.executeVisible).toHaveBeenCalledOnce();
+    expect(lease.close).toHaveBeenCalledOnce();
+    expect(sessionService.saveMessage).not.toHaveBeenCalled();
+    expect(executionMapper.updateTerminal).not.toHaveBeenCalled();
+  });
+
   it('fails a LOCAL child when the desktop does not connect within the wait', async () => {
     const executionMapper = {
+      keepAlive: () => ({ close: vi.fn(), bind: vi.fn(), check: async () => true }),
       claimRecovering: vi.fn(async () => true),
       updateTerminal: vi.fn(async () => undefined),
     };
@@ -71,14 +100,14 @@ describe('SubagentExecutionRecoveryService', () => {
       { loadValidated: vi.fn(async () => null), boundaryOf: vi.fn(() => 0) } as never,
       { getDefinition: vi.fn(() => ({ name: 'coder' })) } as never,
       vi.fn(async () => ({ currentRound: 0 })) as never,
-      { registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() } as never,
+      { getCancelFlag: vi.fn(), registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() } as never,
       visibilityService as never,
       { isConnected: vi.fn(async () => false), setTargetForSession: vi.fn(), removeSession: vi.fn() } as never,
       0,
     );
     await service.recover(execution as never);
     expect(visibilityService.executeVisible).not.toHaveBeenCalled();
-    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(55, expect.objectContaining({
+    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(execution, expect.objectContaining({
       status: 'FAILED',
       result: '子代理恢复失败：LOCAL 客户端未在恢复等待期内连接',
     }));
@@ -86,6 +115,7 @@ describe('SubagentExecutionRecoveryService', () => {
 
   it('cancels the child session when the parent is already terminal', async () => {
     const executionMapper = {
+      keepAlive: () => ({ close: vi.fn(), bind: vi.fn(), check: async () => true }),
       claimRecovering: vi.fn(async () => true),
       updateTerminal: vi.fn(async () => true),
     };
@@ -105,8 +135,8 @@ describe('SubagentExecutionRecoveryService', () => {
       { isConnected: vi.fn(), removeSession: vi.fn() } as never,
     );
     await service.recover(execution as never);
-    expect(executionMapper.claimRecovering).not.toHaveBeenCalled();
-    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(55, expect.objectContaining({ status: 'CANCELLED' }));
+    expect(executionMapper.claimRecovering).toHaveBeenCalledWith(execution);
+    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(execution, expect.objectContaining({ status: 'CANCELLED' }));
     expect(sessionService.updatePhase).toHaveBeenCalledWith(2, 'CANCELLED');
   });
 });
@@ -117,6 +147,7 @@ describe('SubagentExecutionRecoveryService', () => {
 describe('回归（subagent-execution-recovery.service）', () => {
   function harness(messages: Array<Record<string, unknown>>) {
     const executionMapper = {
+      keepAlive: () => ({ close: vi.fn(), bind: vi.fn(), check: async () => true }),
       claimRecovering: vi.fn(async () => true),
       updateTerminal: vi.fn(async () => true),
     };
@@ -149,7 +180,7 @@ describe('回归（subagent-execution-recovery.service）', () => {
       { loadValidated: vi.fn(async () => null), boundaryOf: vi.fn(() => 0) } as never,
       { getDefinition: vi.fn(() => ({ name: 'coder' })) } as never,
       vi.fn(async () => ({ currentRound: 0 })) as never,
-      { registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() } as never,
+      { getCancelFlag: vi.fn(), registerCancelFlag: vi.fn(() => ({ get: () => false })), removeCancelFlag: vi.fn() } as never,
       visibilityService as never,
       { isConnected: vi.fn(async () => true), setTargetForSession: vi.fn(), removeSession: vi.fn() } as never,
     );
@@ -184,7 +215,7 @@ describe('回归（subagent-execution-recovery.service）', () => {
       expect(visibilityService.executeVisible).toHaveBeenCalledTimes(1);
       // 不能把上一轮尝试的结论当作本轮终态落库。
       expect(executionMapper.updateTerminal).not.toHaveBeenCalledWith(
-        55,
+        execution,
         expect.objectContaining({ result: '上一轮尝试的结论' }),
       );
     });

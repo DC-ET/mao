@@ -1,3 +1,6 @@
+import { SessionDispatchCoordinator } from './session/session-dispatch-coordinator.js';
+import { createReviewIm } from './session/background-review-im.js';
+import { BackgroundReviewRunner } from './session/background-review-runner.js';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
@@ -49,6 +52,8 @@ import { AgentSuggestedQuestionService } from './agent/agent-suggested-question.
 import { AgentService } from './agent/agent.service.js';
 import { MysqlMcpServerLookup } from './agent/mcp-validator.js';
 import { MysqlLlmModelRepository, MysqlSessionModelRepository } from './model/model.repository.js';
+import { MysqlUserAgentModelRepository } from './model/user-agent-model.repository.js';
+import { UserAgentModelService } from './model/user-agent-model.service.js';
 import { OpenAiChatClient } from './model/llm-chat.client.js';
 import { AnthropicChatClient } from './model/anthropic-chat.client.js';
 import { ResponsesChatClient } from './model/responses-chat.client.js';
@@ -544,6 +549,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     settingsSecret,
   );
+  const userAgentModelService = new UserAgentModelService(
+    new MysqlUserAgentModelRepository(db),
+    settingService,
+    agentRepo,
+    modelRepo,
+  );
   const commandRepo = new MysqlUserCommandRepository(db);
   const commandService = new UserCommandService(commandRepo);
   // 三级环境变量（技术方案 §5.6）：系统层 + 用户层 + 工作区层共用一套仓储/校验/缓存
@@ -671,6 +682,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 会话删除后清理绑定资源：定时任务 + CLOUD MCP 快照（技术方案 §4.5 第 3 点，
     // 快照存活期是会话级，只在会话删除路径回收）。mcpSync 晚于本 service 构造，故延迟解引用。
     async (sessionId) => {
+      await backgroundSubagentManager.cancelAllForParent(sessionId).catch((error: unknown) => {
+        console.error('Failed to cancel children after session deletion', sessionId, error);
+      });
       await ctx.browserReplayLifecycleServiceRef?.deleteBySession(sessionId);
       await ctx.deleteScheduledTasksForSession?.(sessionId);
       ctx.mcpSyncRef?.clearCloudSnapshot(sessionId);
@@ -1004,7 +1018,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const weixinInboundMessagesRef: { current: any } = { current: null };
   const sessionServices = assembleSessionServices({
     db, sessionService, sessionSvc, sessionMap, messageRepo, messageQueueService,
-    activityService, activityHeartbeat, todoMapper, modelRepo, llmCallRepo,
+    activityService, activityHeartbeat, todoMapper, modelRepo, llmCallRepo, userAgentModelService,
     fileChangeRepo, wsRegistry, treeSignalPublisher, inboxService, budgetService,
     deliveryService, memoryExtraction, messageCitationService, outboundSubscriptionService,
     weixinWebhookFallback, weixinSend, weixinAccounts, weixinTokens, weixinInboundMessagesRef,
@@ -1067,6 +1081,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     treeSignalPublisher, deliveryService, feishuAskMount,
     inboxService, skillLoader, skillSync, localSkills, localAgentsMd, agentRepo,
     experienceService, modelRepo, fileChangeRepo, envInfo, db, mcpSync, mcpLoadModeResolver,
+    userAgentModelService,
     activityHeartbeat, memoryService, wsRegistry,
     experienceIndexService,
     experienceMountService,
@@ -1099,7 +1114,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   );
 
   const weixinServices = assembleWeixinServices({
-    db, sessionService, sessionRepo, agentService, modelService, settingService,
+    db, sessionService, sessionRepo, agentService, modelService, settingService, userAgentModelService,
     weixinConfig, weixinAccounts, weixinTokens, weixinSend, weixinUpload, weixinMedia,
     weixinPref, harness, agentLoop, shellManager, wsRegistry, taskTerminal,
     activityService, activityHeartbeat, todoMapper, weixinWebhookFallback, llmAdapter, agentExecutor,
@@ -1118,8 +1133,11 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
 
   const openTriggerSettle: { current: ((triggerId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>) | null } = { current: null };
   const openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null } = { current: null };
+  const dispatch = new SessionDispatchCoordinator(db, backgroundSubagentManager);
   const wsHandler = assembleWsHandler({
+    dispatch,
     cfg, jwt, wsRegistry, sessionTitleService, harnessService: harness, agentLoop, compactionSignalBus, sessionService, taskTerminal,
+    userAgentModelService,
     messageQueueService, embedPageToolRegistry, localToolSessions, localFileFetch, localDeliveryFetch, remoteFileProxy, askUserQuestionsRegistry,
     treeSignalPublisher, approvalRegistry, approvalRuleService, activityService,
     approvalEscalationSuppressor: {
@@ -1202,7 +1220,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   });
   const openApiServices = assembleOpenApiServices({
     db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler,
-    budgetService, apiTokenService, inboxService, settingService, openApiRateLimiter,
+    budgetService, apiTokenService, inboxService, settingService, userAgentModelService, openApiRateLimiter,
     notifCipher, outboundSubscriptionService, holder, agentExecutor,
     openCallLogHolder, openTriggerSettle, openCallSettle,
     // 哨兵凭据占位符签发依赖（均构造于本调用点之前，时序无碍）
@@ -1220,7 +1238,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
 
   const feishuHandler = assembleFeishuHandler({
     db, cfg, ctx,
-    feishuBots, feishuBinding, userRepo, agentService, modelService, settingService,
+    feishuBots, feishuBinding, userRepo, agentService, modelService, settingService, userAgentModelService,
     sessionService, sessionRepo, wsRegistry, wsHandler, harness, agentLoop, shellManager,
     feishuMessageRepository, feishuMessageService, feishuChatTitleService, getFeishuClient, getFeishuChatTitle, sendFeishuText,
     taskTerminal, scheduledService, feedbackService, feedbackMessageLookup,
@@ -1291,7 +1309,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     httpToolService, httpApiExecutor, httpToolStatsStore,
     fileService, agentService, experienceService, experienceIndexService, suggestedQuestionService,
     mcpValidator, httpToolValidator,
-    modelService,
+    modelService, userAgentModelService,
     settingService, activateContainerRuntime, runtimeModeResolver, containerHostsResolver, containerAutoUpgradeResolver, containerOps: containerRegistry,
     skillDeps: skillDepsService,
     commandService, commandRepo, skillLoader, skillSync, roleSkillGrantService,
@@ -1356,7 +1374,28 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     getProcessor: () => (ctx.pendingBindingProcessor as never) ?? null,
   });
 
+  const reviewIm = createReviewIm({ db, cfg, getFeishuClient, feishuMessageService, ecpAuth, ecpSessionRepo, weixinSend });
+  const backgroundReview = new BackgroundReviewRunner({
+    db, harness, agentLoop, runtimeIdentityMode: cfg.app.harness.runtimeIdentityMode,
+    budgetService, localToolSessions, routingMcpClient,
+    onSaved: (owner, sessionId, messageId, content, runId) => wsRegistry.send(owner, {
+      type: 'assistant_message_saved', sessionId, data: { messageId, content, metadata: { backgroundReviewRunId: runId } },
+    }),
+    ...reviewIm,
+  });
+  backgroundSubagentManager.setWakeHandler((sid: number) => dispatch.signal(sid));
+  dispatch.attach({
+    isLeader: () => ctx.closing == null && isRuntimeMaintenanceActiveBackend(cfg.app.harness.runtimeDir, cfg.server.port),
+    isPromotionPending: sid => wsHandler.isPromotionPending(sid),
+    retryDeliveries: () => reviewIm.retryDeliveries(),
+    cancel: sid => agentLoop.requestCancel(sid),
+    notify: sid => wsHandler.broadcastDispatch(sid),
+    drain: (sid, uid) => wsHandler.autoConsumeQueue(sid, uid),
+    wake: (sid, runId) => backgroundReview.run(sid, runId),
+  });
+  app.addHook('onClose', async () => dispatch.close());
   const { closeApp } = assembleLifecycle({
+    dispatch,
     app, db, cfg, ctx,
     scheduledStore, scheduledService, settingService, notifCipher, senderRegistry,
     sessionService, outboundDeliveryRepo, outboundSubscriptionRepo, auditService,

@@ -282,7 +282,8 @@
       <div class="inspector-section">
         <div class="section-header">
           <h4 class="section-title">子代理</h4>
-          <span v-if="subagents && subagents.length > 0" class="section-count">{{ subagents.length }}</span>
+          <span v-if="dispatch?.activeChildren" class="section-count">{{ dispatch.activeChildren }} 个执行中</span>
+          <span v-else-if="subagents && subagents.length > 0" class="section-count">{{ subagents.length }}</span>
         </div>
         <SubagentList
           ref="subagentList"
@@ -489,6 +490,7 @@ import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
 import { copyText } from '../../utils/clipboard'
+import { dispatchLabel } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import { scaleSectionsToCapacity } from '../../stores/session/context-window'
 
@@ -542,6 +544,7 @@ const emit = defineEmits<{
 }>()
 
 const sessionStore = useSessionStore()
+const dispatch = computed(() => props.sessionId ? sessionStore.getSessionDispatch(props.sessionId) : undefined)
 
 /** 主会话和当前边路任务可以换智能体；子代理只读。新建会话还没有会话，只展示输入区的选择。 */
 const canSwitchAgent = computed(() =>
@@ -1065,6 +1068,8 @@ function cancelEdit() {
 }
 
 const phaseLabel = computed(() => {
+  const label = dispatchLabel(dispatch.value)
+  if (label && props.phase !== 'WAITING_APPROVAL') return label
   switch (props.phase) {
     case 'RUNNING': return '执行中'
     case 'RESUMING': return '恢复中'

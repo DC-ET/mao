@@ -44,13 +44,24 @@ export class DingtalkInboundQueueRepository {
     );
   }
 
-  async claimNextQueued(sessionId: number): Promise<DingtalkInboundQueueRow | null> {
+  async discardQueued(sessionId: number): Promise<void> {
+    await this.db.execute("DELETE FROM dingtalk_inbound_queue WHERE session_id = ? AND status = 'QUEUED'", [sessionId]);
+  }
+
+  peekNext(sessionId: number): Promise<{ id: number; rankNo: number } | null> {
+    return this.db.queryOne(
+      "SELECT id, rank_no FROM dingtalk_inbound_queue WHERE session_id = ? AND status = 'QUEUED' ORDER BY rank_no, id LIMIT 1",
+      [sessionId],
+    );
+  }
+
+  async claimNextQueued(sessionId: number, expectedId?: number): Promise<DingtalkInboundQueueRow | null> {
     for (;;) {
       const row = await this.db.queryOne<DingtalkInboundQueueRow>(
         "SELECT * FROM dingtalk_inbound_queue WHERE session_id = ? AND status = 'QUEUED' ORDER BY rank_no ASC, id ASC LIMIT 1",
         [sessionId],
       );
-      if (row == null) return null;
+      if (row == null || (expectedId != null && row.id !== expectedId)) return null;
       const result = await this.db.execute(
         'UPDATE dingtalk_inbound_queue SET status = ? WHERE id = ? AND status = ?',
         ['RUNNING', row.id, 'QUEUED'],
@@ -74,7 +85,7 @@ export class DingtalkInboundQueueRepository {
       const minRank = await tx.findMinRankForUpdate(row.sessionId);
       const result = await tx.db.execute(
         "UPDATE dingtalk_inbound_queue SET rank_no = ? WHERE id = ? AND status = 'QUEUED'",
-        [minRank - 1, id],
+        [Math.min(0, minRank) - 1, id],
       );
       return result.affectedRows === 1;
     });

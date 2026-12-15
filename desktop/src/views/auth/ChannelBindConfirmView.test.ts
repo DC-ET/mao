@@ -175,7 +175,7 @@ describe('ChannelBindConfirmView', () => {
   })
 
   it('预览成功渲染双方身份；确认后才调 complete', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m = mount()
     await flush()
     expect(captured.get).toHaveBeenCalledWith('/feishu/binding/pending', { params: { state: 'st-1' } })
@@ -186,7 +186,7 @@ describe('ChannelBindConfirmView', () => {
     expect(text).toContain('确认绑定')
     expect(text).not.toContain('将替换现有绑定')
 
-    captured.post.mockResolvedValue({ data: { code: 0, data: { status: 'success', message: '绑定成功，已开始处理你刚才的消息', senderName: '张三' } } })
+    captured.post.mockResolvedValue({ code: 0, message: 'success', data: { status: 'success', message: '绑定成功，已开始处理你刚才的消息', senderName: '张三' } })
     m.clickButton('确认绑定')
     await flush()
     expect(captured.post).toHaveBeenCalledWith('/feishu/binding/complete', { state: 'st-1' })
@@ -195,7 +195,7 @@ describe('ChannelBindConfirmView', () => {
 
   it('willRebind 时明示替换现有绑定；钉钉通道走钉钉接口', async () => {
     captured.route = { params: { state: 'st-2' }, meta: { channel: 'dingtalk' } }
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload({ willRebind: true }) } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload({ willRebind: true }) })
     const m = mount()
     await flush()
     expect(captured.get).toHaveBeenCalledWith('/dingtalk/binding/pending', { params: { state: 'st-2' } })
@@ -204,14 +204,14 @@ describe('ChannelBindConfirmView', () => {
   })
 
   it('senderName 缺失时兜底显示「飞书用户」，不渲染空', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload({ senderName: null }) } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload({ senderName: null }) })
     const m = mount()
     await flush()
     expect(m.textAll()).toContain('飞书用户')
   })
 
   it('取消不调 complete、不消费 state', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m = mount()
     await flush()
     m.clickButton('取消')
@@ -221,23 +221,23 @@ describe('ChannelBindConfirmView', () => {
   })
 
   it('complete 在途期间渲染「正在绑定…」态，响应返回后切换结果', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m = mount()
     await flush()
-    let resolvePost: (v: { data: { code: number; data: unknown } }) => void = () => {}
+    let resolvePost: (v: { code: number; message?: string; data: unknown }) => void = () => {}
     captured.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve }))
     m.clickButton('确认绑定')
     await flush()
     expect(captured.post).toHaveBeenCalledWith('/feishu/binding/complete', { state: 'st-1' })
     expect(m.textAll()).toContain('正在绑定…')
-    resolvePost({ data: { code: 0, data: { status: 'success', message: '绑定成功，已开始处理你刚才的消息', senderName: '张三' } } })
+    resolvePost({ code: 0, message: 'success', data: { status: 'success', message: '绑定成功，已开始处理你刚才的消息', senderName: '张三' } })
     await flush()
     expect(m.textAll()).toContain('绑定成功')
     expect(m.textAll()).not.toContain('正在绑定…')
   })
 
   it('业务失败（HTTP 200 + code≠0，拦截器转裸 Error）也渲染后端 message', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m = mount()
     await flush()
     captured.post.mockRejectedValue(Object.assign(new Error('该飞书身份已绑定其它 Mao 账号，未改绑'), { toastShown: true, code: 2001 }))
@@ -248,15 +248,15 @@ describe('ChannelBindConfirmView', () => {
   })
 
   it('三档结果渲染：partial 与 failed', async () => {
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m = mount()
     await flush()
-    captured.post.mockResolvedValue({ data: { code: 0, data: { status: 'partial', message: '绑定已生效，原消息未恢复，请回 IM 重新发送一条消息', senderName: '张三' } } })
+    captured.post.mockResolvedValue({ code: 0, message: 'success', data: { status: 'partial', message: '绑定已生效，原消息未恢复，请回 IM 重新发送一条消息', senderName: '张三' } })
     m.clickButton('确认绑定')
     await flush()
     expect(m.textAll()).toContain('绑定未完全成功')
 
-    captured.get.mockResolvedValue({ data: { code: 0, data: previewPayload() } })
+    captured.get.mockResolvedValue({ code: 0, message: 'success', data: previewPayload() })
     const m2 = mount()
     await flush()
     captured.post.mockRejectedValue({ response: { data: { message: '该飞书身份已绑定其它 Mao 账号，未改绑' } } })

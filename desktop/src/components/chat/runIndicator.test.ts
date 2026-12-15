@@ -38,6 +38,34 @@ describe('shouldShowRunIndicator', () => {
 })
 
 describe('runIndicatorStatus', () => {
+  it('唤醒占位执行中显示处理结果，不把工具、审批或实际输出覆盖成等待态', () => {
+    const dispatch = {
+      sessionId: 9, revision: 2, mainState: 'RUNNING', activeChildren: 0, unhandledResults: 1,
+      queuePausedReason: 'WAKE_RESERVED', queuedCount: 0, canSendNow: false, canStopTask: true,
+    } as const
+    const input = { running: true, dispatch }
+    expect(runIndicatorStatus(input).text).toBe('正在处理子代理结果')
+    expect(runIndicatorStatus({ ...input, pendingApprovals: 1 }).kind).toBe('waiting-approval')
+    expect(runIndicatorStatus({ ...input, messages: [runningTool] }).kind).toBe('tool')
+    expect(runIndicatorStatus({ ...input, streaming: true }).kind).toBe('streaming')
+    expect(runIndicatorStatus({ ...input, dispatch: { ...dispatch, queuePausedReason: null } }).kind).toBe('waiting-model')
+  })
+
+  it('等待子代理按快照或活动工具识别，单纯后台执行不转圈', () => {
+    const dispatch = {
+      sessionId: 9, revision: 1, mainState: 'WAITING_SUBAGENTS', activeChildren: 2, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: false, canStopTask: true,
+    } as const
+    expect(runIndicatorStatus({ running: true, dispatch }).text).toBe('正在等待 2 个子代理完成')
+    const messages = [msg('a', 'assistant', {
+      toolCalls: [{ ...runningTool.toolCalls![0]!, name: 'wait_subagents' }],
+    })]
+    expect(runIndicatorStatus({ running: true, messages }).text).toBe('正在等待子代理完成')
+    expect(runIndicatorStatus({ running: true, messages, dispatch: { ...dispatch, mainState: 'RUNNING' } }).text)
+      .toBe('正在等待 2 个子代理完成')
+    expect(shouldShowRunIndicator({ running: true, dispatch: { ...dispatch, mainState: 'IDLE' } })).toBe(false)
+  })
+
   it('等待用户动作优先：提问 > 审批', () => {
     expect(runIndicatorStatus({ running: true, pendingQuestions: 1, pendingApprovals: 1 }).kind).toBe('waiting-answer')
     expect(runIndicatorStatus({ running: true, pendingApprovals: 1, messages: [runningTool] }).kind).toBe('waiting-approval')

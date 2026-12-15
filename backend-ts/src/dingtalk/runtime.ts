@@ -14,6 +14,8 @@ import type { AgentLoop } from '../harness/core/agent-loop.js';
 import type { HarnessService } from '../harness/core/harness-service.js';
 import type { AgentService } from '../agent/agent.service.js';
 import type { ModelService } from '../model/model.service.js';
+import type { UserAgentModelService } from '../model/user-agent-model.service.js';
+import { resolveRuntimeUserId } from '../harness/core/runtime-identity.js';
 import type { SessionRepository } from '../session/session.repository.js';
 import type { DingtalkMediaSendSupport, DingtalkSendTarget } from '../harness/tool/impl/dingtalk-tools.js';
 import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
@@ -97,6 +99,9 @@ export function createDingtalkRuntime(deps: {
   wsRegistry: { send(userId: number, event: unknown): void };
   agentService: AgentService;
   modelService: ModelService;
+  userAgentModelService?: UserAgentModelService | null;
+  /** 运行身份模式：execution=本轮发言者（默认），owner=会话归属（MAO_RUNTIME_IDENTITY）。 */
+  runtimeIdentityMode?: 'execution' | 'owner';
   userRepo: { findById(id: number): Promise<{ id?: number; username?: string | null; status?: number | null } | null> };
   settingService: {
     getSiteBaseUrl(): Promise<string | null>;
@@ -272,6 +277,10 @@ export function createDingtalkRuntime(deps: {
     registry: deps.wsRegistry as never,
     isSessionExecuting: deps.isSessionExecuting,
     onQueuesDrained: deps.onQueuesDrained,
+    applyBotConfig: (sessionId: number, botId: number, executionUserId: number | null) =>
+      applyBotConfig(sessionId, botId, executionUserId),
+    applyUserModelPreference: (sessionId: number, executionUserId: number | null) =>
+      applyUserModelPreference(sessionId, executionUserId),
     resolveStreamUserId: async (sessionId) => (await deps.sessionService.findSession(sessionId))?.userId ?? null,
     // 渠道控制命令（技术方案 2026-11-22 §4.4）：/stop 复用互动卡取消同一闭包；/tasks 查本渠道简报
     //（排除群聊绑定会话——群 project_key 前缀 dingtalk-chat-，D10）。
@@ -282,7 +291,7 @@ export function createDingtalkRuntime(deps: {
         const owner = context.maoUserId;
         if (owner == null) throw new Error('钉钉用户未绑定');
         const conversation = await messageService.getOrCreate(accountId, context, owner);
-        await applyBotConfig(conversation.sessionId, Number(accountId));
+        await applyBotConfig(conversation.sessionId, Number(accountId), owner);
         return { id: conversation.sessionId, workspace: conversation.workspace ?? null, executionUserId: owner };
       },
       saveUserMessage: async (sessionId, content, metadata) => {
@@ -315,7 +324,7 @@ export function createDingtalkRuntime(deps: {
       createSession: async (accountId, context) => {
         if (context.maoUserId == null) throw new Error('钉钉用户未绑定');
         const conversation = await messageService.createP2pSession(accountId, context, context.maoUserId);
-        await applyBotConfig(conversation.sessionId, Number(accountId));
+        await applyBotConfig(conversation.sessionId, Number(accountId), context.maoUserId);
         return { id: conversation.sessionId };
       },
       // `/tasks <n>` 切换（技术方案 2026-11-22 D4）：归属校验口径对齐飞书引用切换——
@@ -329,7 +338,7 @@ export function createDingtalkRuntime(deps: {
         }
         const conversation = await messageService.switchP2pSession(accountId, context, targetSessionId);
         if (conversation == null) return null;
-        await applyBotConfig(conversation.sessionId, Number(accountId));
+        await applyBotConfig(conversation.sessionId, Number(accountId), context.maoUserId);
         return { id: conversation.sessionId };
       },
       finalizeNewSessionTitle: async (sessionId, title) => {
@@ -708,16 +717,35 @@ export function createDingtalkRuntime(deps: {
     hasRunningSession: (sessionId: number) => handler.hasRunningSession(sessionId),
   };
 
-  async function applyBotConfig(sessionId: number, botId: number): Promise<void> {
+  async function applyBotConfig(sessionId: number, botId: number, userId?: number | null): Promise<void> {
     const bot = await bots.findById(botId);
     if (bot == null) return;
     const session = await deps.sessionService.getSession(sessionId);
     const agent = bot.agentId != null ? await deps.agentService.getAgent(bot.agentId) : await deps.agentService.requireDefaultAgent();
-    const model = bot.modelId != null ? await deps.modelService.getModel(bot.modelId) : await deps.modelService.getDefaultModel();
+    const agentId = agent?.id ?? null;
+    const runtimeUserId = resolveRuntimeUserId(session, userId, deps.runtimeIdentityMode ?? 'execution');
+    const preferenceModelId = agentId != null && deps.userAgentModelService != null
+      ? await deps.userAgentModelService.resolveForUser(runtimeUserId, agentId)
+      : null;
+    const model = preferenceModelId != null
+      ? null
+      : bot.modelId != null ? await deps.modelService.getModel(bot.modelId) : await deps.modelService.getDefaultModel();
+    const modelId = preferenceModelId ?? model?.id ?? null;
     const fields: Record<string, unknown> = {};
     if (agent?.id != null && session.agentId !== agent.id) fields.agentId = agent.id;
-    if (session.modelId !== (model?.id ?? null)) fields.modelId = model?.id ?? null;
+    if (session.modelId !== modelId) fields.modelId = modelId;
     if (Object.keys(fields).length > 0) await deps.sessionRepo.updateFields(sessionId, fields);
+  }
+
+  /** 只应用用户模型偏好：供失败卡重试等无机器人上下文的执行路径重放。 */
+  async function applyUserModelPreference(sessionId: number, userId?: number | null): Promise<void> {
+    if (deps.userAgentModelService == null) return;
+    const session = await deps.sessionService.getSession(sessionId);
+    if (session == null || session.id == null || session.agentId == null) return;
+    const runtimeUserId = resolveRuntimeUserId(session, userId, deps.runtimeIdentityMode ?? 'execution');
+    const modelId = await deps.userAgentModelService.resolveForUser(runtimeUserId, session.agentId);
+    if (modelId == null || session.modelId === modelId) return;
+    await deps.sessionRepo.updateFields(sessionId, { modelId });
   }
 
   async function persistCancelledIfActive(sessionId: number): Promise<boolean> {

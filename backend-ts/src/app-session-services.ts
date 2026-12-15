@@ -25,6 +25,7 @@ import type { SubagentInvocationService } from './harness/delegate/subagent-invo
 import type { LocalToolSessionRegistry } from './harness/local/local-tool-session-registry.js';
 import type { FileChangeRepository } from './session/session.repository.js';
 import type { MysqlLlmModelRepository } from './model/model.repository.js';
+import type { UserAgentModelService } from './model/user-agent-model.service.js';
 import type { LlmCallRepository } from './usage/llm-call.repository.js';
 import type { HarnessService } from './harness/core/harness-service.js';
 import type { AgentLoop } from './harness/core/agent-loop.js';
@@ -49,6 +50,7 @@ export interface SessionServicesDeps {
   activityHeartbeat: SessionActivityHeartbeat;
   todoMapper: SessionTodoMapper;
   modelRepo: MysqlLlmModelRepository;
+  userAgentModelService?: UserAgentModelService | null;
   llmCallRepo: LlmCallRepository;
   fileChangeRepo: FileChangeRepository;
   wsRegistry: StreamingWsRegistry;
@@ -141,6 +143,7 @@ export function assembleSessionServices(deps: SessionServicesDeps): SessionServi
     d.weixinTokens as never,
     (fn: any) => d.agentExecutor.submit(fn),
   );
+  scheduledService.setUserAgentModelPreference(d.userAgentModelService ?? null);
   scheduledService.setFailureNotifier((input: any) => d.inboxService.recordScheduledTaskPaused(input));
   scheduledService.setWeixinInboundRepository({
     findLatestInboundAt: (accountId: any) => d.weixinInboundMessagesRef.current.findLatestInboundAt(accountId),

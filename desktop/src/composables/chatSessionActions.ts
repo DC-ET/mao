@@ -78,7 +78,7 @@ export async function guardUploadsBeforeSend(params: {
  */
 export function waitForMessageSaved(
   sessionId: string | (() => string | null),
-  options?: { timeoutMs?: number; signal?: AbortSignal },
+  options?: { timeoutMs?: number; signal?: AbortSignal; onQueued?: () => void },
 ): Promise<boolean> {
   const { onMessageSaved, offMessageSaved } = useStreamWS()
   const signal = options?.signal
@@ -101,7 +101,11 @@ export function waitForMessageSaved(
       const expected = typeof sessionId === 'function' ? sessionId() : sessionId
       // saved=false：服务端落库前明确拒绝（本地执行端未连接等），与超时同径返回 false，
       // 调用方解锁输入框并回滚乐观消息，但无需再等满超时。
-      if (expected != null && callbackSessionId === String(expected)) finish(saved)
+      if (expected != null && callbackSessionId === String(expected)) {
+        // 成功但没有消息 ID：直发抢占失败，已由服务端代为入队。
+        if (saved && _messageId === null) options?.onQueued?.()
+        finish(saved)
+      }
     })
 
     if (signal?.aborted) {
@@ -111,6 +115,13 @@ export function waitForMessageSaved(
     signal?.addEventListener('abort', onAbort, { once: true })
     timer = setTimeout(() => finish(false), options?.timeoutMs ?? 60000)
   })
+}
+
+/** 新等待接手后，旧调用方应直接退出，不再回滚消息或重置运行状态。 */
+export class SupersededWaitError extends Error {
+  constructor() {
+    super('superseded by a newer wait')
+  }
 }
 
 /**
@@ -125,8 +136,7 @@ export function awaitExecutionSettled(sessionId: string): Promise<void> {
   if (superseded) {
     // 单槽 Map：同一会话只保留最后一个等待者，旧等待者显式失败而不是永远悬挂
     pendingCallbacks.delete(sid)
-    // toastShown：调用方的 catch 会按 error.message 弹提示，这条是内部状态而非用户错误
-    superseded.reject?.(Object.assign(new Error('superseded by a newer wait'), { toastShown: true }))
+    superseded.reject?.(new SupersededWaitError())
   }
   return new Promise<void>((resolve, reject) => {
     pendingCallbacks.set(sid, { resolve, reject })

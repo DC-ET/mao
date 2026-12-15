@@ -35,6 +35,9 @@
         <router-link to="/settings/notifications" class="settings-nav-item" active-class="active">
           消息通知
         </router-link>
+        <router-link to="/settings/model-preferences" class="settings-nav-item" active-class="active">
+          模型设置
+        </router-link>
         <router-link to="/settings/memory" class="settings-nav-item" active-class="active">
           长期记忆
         </router-link>

@@ -15,6 +15,7 @@ import { test, expect, type Page } from '@playwright/test'
 
 const API = 'http://localhost:9180/api/v1'
 const SEED_COUNT = 40
+const SEED_TITLE = 'E2E 新会话回顶种子'
 
 async function login(page: Page) {
   await page.goto('/login')
@@ -24,16 +25,23 @@ async function login(page: Page) {
   await page.waitForSelector('.task-layout, .task-index-panel', { timeout: 15_000 })
 }
 
-async function seedSessions(page: Page, token: string, agentId: string, count: number): Promise<void> {
+// 部分 E2E 根目录含 /feishu-chat/，每个自动目录会被单独分组，且多个组显示同名。
+// 复用首条种子的真实目录，用种子 ID 进入详情，不依赖最近会话或同名分组的顺序。
+async function seedSessions(page: Page, token: string, agentId: string) {
   const headers = { Authorization: `Bearer ${token}` }
-  for (let i = 0; i < count; i++) {
+  const { data: sessions } = await (await page.request.get(`${API}/sessions?status=ACTIVE`, { headers })).json()
+  let seed = sessions.find((s: { title: string }) => s.title === SEED_TITLE)
+  const existing = seed ? sessions.filter((s: { workspace: string }) => s.workspace === seed.workspace).length : 0
+  for (let i = existing; i < SEED_COUNT; i++) {
     const res = await page.request.post(`${API}/sessions`, {
       headers,
-      data: { agentId, executionMode: 'CLOUD', workspaceMode: 'new', source: 'desktop' },
+      data: { agentId, executionMode: 'CLOUD', workspace: seed?.workspace, title: SEED_TITLE, source: 'desktop' },
     })
     const body = await res.json()
     expect(body?.data?.id, '种子会话创建成功').toBeTruthy()
+    seed ??= body.data
   }
+  return seed
 }
 
 test('发送新会话首条消息后左侧分组详情列表回到顶部', async ({ page }) => {
@@ -46,30 +54,19 @@ test('发送新会话首条消息后左侧分组详情列表回到顶部', async
   })).json()
   const agentId = String(agents?.data?.[0]?.id ?? 1)
 
-  // 种子会话累积容忍：分组里不足 40 条才补种
-  const groupsBody = await (await page.request.get(`${API}/sessions/groups?status=ACTIVE`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })).json()
-  const tempGroup = (groupsBody?.data?.groups ?? []).find((g: { key: string }) => g.key === 'CLOUD:临时工作区')
-  const existingTotal: number = tempGroup?.total ?? 0
-  if (existingTotal < SEED_COUNT) {
-    await seedSessions(page, token, agentId, SEED_COUNT - existingTotal)
-  }
-
-  // 打开任务面板，进入「临时工作区」分组详情（第二层）
-  await page.goto('/')
+  const seed = await seedSessions(page, token, agentId)
+  await page.goto(`/tasks/${seed.id}`)
   await expect(page.locator('.task-index-panel')).toBeVisible({ timeout: 15_000 })
-  // '/' 会自动恢复最近会话并把其所在分组推入第二层（resolveInitialRoute → reveal）：
-  // 等这条链路落定再切换目标分组，否则晚到的 reveal 会把二级页覆盖回恢复的分组
-  await expect(page.locator('.l2-title')).not.toHaveText('分组', { timeout: 15_000 })
-  await page.locator('.session-group .group-header', { hasText: '临时工作区' }).click({ force: true })
-  await expect(page.locator('.l2-title')).toHaveText('临时工作区', { timeout: 10_000 })
-  const rows = page.locator('.pane-list [data-session-id]')
+  const groupLabel = page.locator('.group-header.is-active-group .group-label')
+  await expect(groupLabel).toHaveText(/\S/)
+  const expectedTitle = /\/(feishu|dingtalk)-chat\//.test(seed.workspace) ? await groupLabel.innerText() : '临时工作区'
+  await expect(page.locator('.l2-title')).toHaveText(expectedTitle, { timeout: 10_000 })
+  const scroller = page.locator('.pane-detail .pane-list')
+  const rows = scroller.locator('[data-session-id]')
+  await expect(scroller.locator(`[data-session-id="${seed.id}"].active`)).toContainText(SEED_TITLE)
   await expect(rows.first()).toBeVisible({ timeout: 10_000 })
 
   // 真实分组是分页加载：滚到底触发 loadMore，直到行数稳定（全部加载完）
-  await page.waitForTimeout(700) // 等双层切换动画结束
-  const scroller = page.locator('.pane-list.panel-content').filter({ has: page.locator('[data-session-id]') }).first()
   let initialCount = 0
   for (let i = 0; i < 40; i++) {
     const count = await rows.count()
@@ -94,10 +91,13 @@ test('发送新会话首条消息后左侧分组详情列表回到顶部', async
   await page.keyboard.type('你好吗')
   // 用发送按钮而不是 Enter：Enter 发送在全新种子库上偶发静默不触发（预存问题，与本用例
   // 验证的 reveal 行为无关），按钮与 Enter 走同一 handleSend，能达到相同的「首条消息已发送」状态
+  const created = page.waitForResponse(res => res.url() === `${API}/sessions` && res.request().method() === 'POST')
   await page.locator('.chat-input-card .send-btn.active').click()
+  const newId = (await (await created).json()).data.id
 
-  // 会话创建后列表行数 +1（新会话置顶）
+  // 会话创建后列表行数 +1，并核对首行就是本次创建的会话。
   await expect(rows).toHaveCount(initialCount + 1, { timeout: 15_000 })
+  await expect(rows.first()).toHaveAttribute('data-session-id', String(newId))
 
   // 给 reveal / 定位链路留出稳定窗口
   await page.waitForTimeout(1500)

@@ -109,6 +109,29 @@ describe('步骤折叠块的键盘可达性', () => {
 })
 
 describe('动态状态播报', () => {
+  it('队列暂停显示最早入队时间，保留指定项操作；恢复阻断时不冒充执行中', async () => {
+    const store = useSessionStore()
+    const dispatch = {
+      sessionId: 9, revision: 1, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 2, canSendNow: true, canStopTask: true,
+    } as const
+    store.applySessionDispatch('9', dispatch)
+    store.setQueueMessages('9', ['11:00:00', '10:00:00'].map((time, i) => ({
+      id: String(i), sessionId: '9', content: '任务', createdAt: `2026-12-10 ${time}`, sortOrder: i,
+    })))
+    const { host, unmount } = await mountComp(QueuePanel, { sessionId: '9' })
+    expect(host.textContent).toContain('待发送消息 (2)')
+    expect(host.textContent).toContain('等待后台任务及结果处理完成后执行')
+    expect(host.textContent).toContain('最早排队：2026-12-10 10:00:00')
+    expect(host.querySelectorAll('button[title="立即发送"]')).toHaveLength(2)
+    expect(host.querySelectorAll('button[title="删除"]')).toHaveLength(2)
+    store.applySessionDispatch('9', { ...dispatch, revision: 2, queuePausedReason: 'RECOVERY_REQUIRED' })
+    await nextTick()
+    expect(host.textContent).toContain('需核实执行结果')
+    expect(host.textContent).not.toContain('等待后台任务')
+    unmount()
+  })
+
   it('队列标题带 role=status + aria-live=polite', async () => {
     const store = useSessionStore()
     vi.spyOn(store, 'activeQueueMessages', 'get').mockReturnValue([

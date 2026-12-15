@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Agent, ContentPart, LlmModel, LocalSkillRef, Message, MessageQueueItem, McpToolRef, Session } from '../../domain/types.js';
 import type { LocalFileFetchChunkFrame } from '../../harness/local/local-file-fetch.service.js';
 import type { TaskNotifySource } from '../task-terminal.service.js';
+import type { SessionDispatchCoordinator } from '../session-dispatch-coordinator.js';
 import type { MessageQueueSource } from '../types.js';
 import { imageUrlFromPart } from '../session-vo.js';
 import { stripImageUrlLines } from '../util/image-url-annotation.js';
@@ -86,6 +87,7 @@ import { errorText } from '../../common/errors.js';
 const LOCAL_CLIENT_OFFLINE_MESSAGE = '本地执行端未连接，请确保桌面客户端正在运行';
 
 export interface WsHandlerDeps {
+  dispatch?: SessionDispatchCoordinator;
   registry: StreamingWsRegistry;
   titleService: {
     scheduleForFirstUserMessage(sessionId: number, messageId: number | null | undefined, content: unknown): void;
@@ -128,13 +130,20 @@ export interface WsHandlerDeps {
   taskTerminalService: {
     finishExecution(sessionId: number, userId: number, phase: string, executionId: string, reason?: string, notifySource?: TaskNotifySource): Promise<void>;
   };
+  /** 用户级 Agent 模型偏好（2026-12-15）：message_queue 消费定时任务/开放接口来源时按行 userId 应用。 */
+  userAgentModelService?: {
+    resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
+  } | null;
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
     enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
-    dequeue(sessionId: number): Promise<MessageQueueItem | null>;
+    dequeue(sessionId: number, reservation?: { runId: string; headId: number }): Promise<MessageQueueItem | null>;
+    saveClaimedMessage(sessionId: number, queueId: number, runId: string, content: unknown): Promise<{ id: number }>;
+    startClaimedMessage(sessionId: number, runId: string): Promise<void>;
+    restore(sessionId: number, queueId: number, runId: string): Promise<void>;
     getById(id: number): Promise<MessageQueueItem | null>;
-    delete(id: number): Promise<void>;
+    delete(id: number, runId?: string): Promise<boolean>;
     moveToIndex(id: number, targetIndex: number): Promise<void>;
   };
   /** busy 入队的定时任务在队列真正执行完成后回写 lastExecutionStatus */
@@ -230,8 +239,9 @@ export interface WsHandlerDeps {
   compactionSignalBus?: { signal(sessionId: number): void; has(sessionId: number): boolean; consume(sessionId: number): boolean; clear(sessionId: number): void };
   backgroundSubagentManager?: {
     cancelAllForParent(parentSessionId: number): Promise<void>;
-    beginRetry(parentSessionId: number, childSessionId: number): Promise<{ ok: boolean; taskId?: number; error?: string }>;
-    completeRetry(parentSessionId: number, taskId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED'): Promise<void>;
+    cancelForChild(parentSessionId: number, childSessionId: number): Promise<boolean>;
+    beginRetry(parentSessionId: number, childSessionId: number): Promise<{ ok: boolean; taskId?: number; attemptNo?: number; error?: string }>;
+    completeRetry(parentSessionId: number, taskId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED', attemptNo?: number): Promise<void>;
     /** 子代理重试专用：构建与后台执行一致的裁剪上下文（工具/技能面）。 */
     buildRetryContext(childSessionId: number): Promise<AgentExecutionContext>;
   };
@@ -414,7 +424,20 @@ export function createScheduledLiveExecution(handler: StreamingWsHandler) {
     handler.executePersistedUserPrompt(session, userId, executionId, savedMessage, startedAt, scheduledTaskId, source);
 }
 
+/** 仅由服务端构造；出队与延迟提交之间保留同一预约，不能相信 WS data 内的占位字段。 */
+interface QueuedSend {
+  startedAt: number;
+  runId?: string;
+  rollback(): Promise<void>;
+  notifyConsumed(): void;
+}
+
+type DispatchEnd = 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'RELEASED';
+
 export class StreamingWsHandler {
+  private readonly stopping = new Set<number>();
+  private readonly finishingDispatch = new Set<number>();
+  private readonly cancelledInserts = new Set<number>();
   private readonly cancelFlags = new Map<number, { get(): boolean; set(v: boolean): void }>();
   private readonly runningTasks = new Map<number, unknown>();
   private readonly runningExecutionIds = new Map<number, string>();
@@ -499,7 +522,6 @@ export class StreamingWsHandler {
   private readonly pendingFrameMeta = new Map<number, BrowserFrameMetaEventData>();
   private readonly pendingSkillSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
   private readonly pendingMcpSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
-  private readonly autoConsumingSessionIds = new Set<number>();
   /**
    * autoConsume 函数级重入保护：并发触发（WS 收尾 / IM 收尾接力 / 崩溃恢复）只放一个进入。
    * 没有它，两个调用可能都在「listPending → 占位」窗口内判定空闲、都出队造成双执行。
@@ -524,7 +546,6 @@ export class StreamingWsHandler {
   private readonly suppressAutoConsumeSend = new Set<number>();
   /** 用户已点「停止」但 cancel flag 尚未注册（执行提交前的窗口期）的会话 → 登记时间戳；注册标志时按时间判定消费。 */
   private readonly pendingCancels = new Map<number, number>();
-  private readonly insertLocks = new Map<number, Promise<void>>();
   /**
    * 鉴权进行中的连接：首帧 auth 的账号状态校验是异步查库，期间到达的业务帧
    * （客户端 onopen 里 auth 与 subscribe 是同一 tick 连发的）必须排队，等 auth
@@ -553,12 +574,48 @@ export class StreamingWsHandler {
     this.mcpSyncTimeoutSeconds = deps.mcpSyncTimeoutSeconds ?? 60;
   }
 
+  /** 唤醒、子任务提交和 WS 自身的状态变更共用；推送失败不能影响已提交的调度决定。 */
+  public async broadcastDispatch(sid: number): Promise<void> {
+    if (!this.deps.dispatch) return;
+    try {
+      const snapshot = await this.deps.dispatch.snapshot(sid);
+      if (!snapshot) return;
+      const { userId } = await this.deps.sessionService.getSession(sid);
+      if (userId != null) this.deps.registry.send(userId, wsEvent('session_dispatch_updated', sid, { ...snapshot }));
+    } catch (e) {
+      console.warn(`Failed to broadcast dispatch snapshot for session ${sid}`, e);
+    }
+  }
+
+  /** 本地 claim 已同步取得。undefined 表示未装配；null 只表示明确拒绝。 */
+  private async reserveDispatch(sid: number, kind: 'FRESH_USER' | 'MANUAL_PROMOTE' | 'AUTO_DRAIN') {
+    const dispatch = this.deps.dispatch;
+    if (!dispatch) return undefined;
+    // tryStart / finish 提交后调度器会经 notify 回调 broadcastDispatch，避免额外读写版本。
+    return dispatch.tryStart(sid, kind);
+  }
+
+  private async finishDispatch(sid: number, runId: string, status: DispatchEnd): Promise<void> {
+    this.finishingDispatch.add(sid);
+    try {
+      await this.deps.dispatch!.finish(sid, runId, status);
+    } finally {
+      this.finishingDispatch.delete(sid);
+    }
+  }
+
+  /** 提升意图先于取消登记，直到指定项完成占位才允许自动调度竞争。 */
+  public isPromotionPending(sid: number): boolean {
+    return this.suppressAutoConsumeSend.has(sid);
+  }
+
   hasExecutionClaim(sessionId: number): boolean {
     // suppressAutoConsumeSend：web「立即发送」从进入处理到新执行占住 claim 之前的窗口。
     // 飞书/钉钉/微信的 isSessionExecuting 只看本方法；漏掉这段的话，被插队打断的 IM 执行
     // 会在 busy 清掉后立刻 drain 下一条，和正在插队的本地消息一起发出去。
     return this.executionClaims.has(sessionId)
       || this.runningTasks.has(sessionId)
+      || this.stopping.has(sessionId) || this.finishingDispatch.has(sessionId)
       || this.suppressAutoConsumeSend.has(sessionId);
   }
 
@@ -616,13 +673,12 @@ export class StreamingWsHandler {
     } catch {
       return false;
     }
-    if (phaseBlocked) return false;
+    if (phaseBlocked || (this.deps.dispatch && !await this.deps.dispatch.canAutoDrain(sessionId))) return false;
     return this.imRelayUncontended(sessionId);
   }
 
   private imRelayUncontended(sessionId: number): boolean {
-    if (this.suppressAutoConsumeSend.has(sessionId)) return false;
-    if (this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)) return false;
+    if (this.hasExecutionClaim(sessionId)) return false;
     if (this.isExternalSessionBusy(sessionId)) return false;
     return true;
   }
@@ -1569,6 +1625,7 @@ export class StreamingWsHandler {
       ...(active && this.deps.registry.isSessionThinking(sessionId) ? { thinking: true } : {}),
       ...(executionId ? { executionId } : {}),
     }));
+    await this.broadcastDispatch(sessionId);
     if (active) {
       for (const toolCall of this.deps.registry.getActiveToolCalls(sessionId)) {
         // 用户隐藏工具（report_issue，2026-11-27 §6.3 #4）：重放同样按名过滤
@@ -1634,186 +1691,110 @@ export class StreamingWsHandler {
     }
   }
 
-  private async handleSendMessage(socket: WsSocket | undefined, userId: number, root: Record<string, unknown>, clearTodos: boolean): Promise<void> {
+  private async handleSendMessage(
+    socket: WsSocket | undefined, userId: number, root: Record<string, unknown>, clearTodos: boolean, queued?: QueuedSend,
+  ): Promise<void> {
     const sessionId = this.getLong(root, 'sessionId');
     if (sessionId == null) return;
     const data = (root.data ?? {}) as Record<string, unknown>;
-    // claimAlreadyHeld=true 表示调用方（auto-consume）已在出队前占位会话，
-    // 本方法内任何未进入执行的失败出口都必须释放占位，否则会话永久卡死
-    const claimAlreadyHeld = data.executionClaimHeld === true;
-    // auto-consume / 插队路径的消息在调用本方法前已落库：校验失败回补队首时须一并删除孤儿消息，
-    // 否则下次消费会再写一条同内容 USER 消息（重复落库）。
-    const autoSavedMessageId = typeof data.autoSavedMessageId === 'number' ? data.autoSavedMessageId : null;
-    if (typeof data.content !== 'string') {
-      if (claimAlreadyHeld) this.executionClaims.delete(sessionId);
-      return;
-    }
+    if (typeof data.content !== 'string') return;
     const content = data.content;
     const eventId = typeof data.eventId === 'string' ? data.eventId : null;
     const images = Array.isArray(data.images) ? data.images.map(String) : [];
-    // 本次发送的起始时间：pendingCancels 只消费「登记时间晚于本次发送开始」的取消标记，
-    // 避免此前一次取消（当时无执行在跑）残留的标记误杀用户后续的新发送。
-    // autoConsume 必须取「占位/出队时刻」而非本方法入口：500ms 延迟窗口内的取消
-    // 登记时间早于入口，若用入口时间会被误判为陈旧标记而丢弃（M-2 回归）。
-    const autoConsumeStartedAt = typeof data.autoConsumeStartedAt === 'number' ? data.autoConsumeStartedAt : null;
-    const sendStartedAt = autoConsumeStartedAt != null ? autoConsumeStartedAt : Date.now();
-    const session = await this.requireOwnedSession(userId, sessionId);
-    if (!session) {
-      if (claimAlreadyHeld) this.executionClaims.delete(sessionId);
-      return;
-    }
-    const replacingExecution = data.replaceExecution === true;
-    // 只有「调用前已经落库」的自动消费/插队才拥有这个标记。手动 send 若无条件 delete，
-    // 会偷走 500ms 窗口里的标记，导致自动消费那次被当成普通发送再写一条同样的用户消息。
-    const ownsAutoConsume = claimAlreadyHeld && autoSavedMessageId != null;
-    const isAutoConsume = ownsAutoConsume && this.autoConsumingSessionIds.delete(sessionId);
-    /** 自动消费的消息已出队并落库，任何未进入执行的早退都必须回补队首，否则消息永不执行 */
-    const requeueIfClaimed = async () => {
-      if (!claimAlreadyHeld) return;
-      this.executionClaims.delete(sessionId);
-      // 回补即放弃本次消费：清掉来源绑定，避免下次无关执行误回写陈旧任务终态/触发器计数
-      const settlement = this.queueSettlements.get(sessionId) ?? null;
-      this.queueSettlements.delete(sessionId);
-      const requeueArgs = settlementToEnqueueArgs(settlement);
-      if (autoSavedMessageId != null) {
-        try {
-          await this.deps.sessionService.deleteMessageById(sessionId, autoSavedMessageId);
-        } catch (e) {
-          console.error(`Failed to delete orphan auto-saved message ${autoSavedMessageId} for session ${sessionId}`, e);
+    // 取消窗口从占位开始（包括自动出队的 500ms 延迟），不能让客户端伪造或跳过。
+    const sendStartedAt = queued?.startedAt ?? Date.now();
+    let runId = queued?.runId;
+    let ownsClaim = !!queued;
+    let submitted = false;
+    let cancelled = false;
+    try {
+      const session = await this.requireOwnedSession(userId, sessionId);
+      if (!session) return;
+      if (this.isBudgetCheckable(session.sessionType) && this.deps.budgetGate) {
+        const block = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        if (block) {
+          this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
+          return;
         }
-        if (settlement != null) settlement.messageId = null;
       }
-      try {
-        await this.deps.messageQueueService.enqueueHead(
-          sessionId, userId, content, images.length > 0 ? JSON.stringify(images) : null,
-          requeueArgs.scheduledTaskId, requeueArgs.source, requeueArgs.openTriggerId, requeueArgs.openCallLogId,
-        );
-        await this.sendQueueUpdated(sessionId, userId);
-      } catch (e) {
-        console.error(`Failed to re-enqueue auto-consumed message for session ${sessionId}`, e);
+      if (!queued) {
+        const busy = async () => {
+          if (!this.deps.dispatch) return this.sendSessionAlreadyRunning(userId, sessionId);
+          await this.deps.messageQueueService.enqueue(sessionId, userId, content, images.length ? JSON.stringify(images) : null);
+          this.deps.registry.send(userId, wsEvent('session_already_running', sessionId, {
+            code: 'session_already_running', queued: true, tempEventId: eventId ?? '', message: '任务正在运行，消息已排队',
+          }));
+          await this.sendQueueUpdated(sessionId, userId);
+        };
+        if (this.hasStaleExecutionClaim(sessionId)) this.releaseExecutionBookkeeping(sessionId);
+        if (this.isSessionActive(session.phase) || this.hasCrossChannelBusy(sessionId)) return await busy();
+        this.executionClaims.add(sessionId);
+        ownsClaim = true;
+        const reservation = await this.reserveDispatch(sessionId, 'FRESH_USER');
+        if (reservation === null) return await busy();
+        runId = reservation;
+        if (data.modelId != null && Number(data.modelId) !== session.modelId) {
+          const modelId = Number(data.modelId);
+          await this.deps.sessionService.updateModelId(sessionId, modelId);
+          session.modelId = modelId;
+        }
       }
-    };
-    // 预算 BLOCK 检查（技术方案 §5.7）：requireOwnedSession 之后、busy 入队/占位判定之前。
-    // 子代理/边路跟随父会话准入结论，不单独检查。消息此刻尚未落库、尚未入队。
-    // 命中时必须先走 requeueIfClaimed（自动消费路径回补队首+删孤儿消息），再发显式 error。
-    if (this.isBudgetCheckable(session.sessionType)) {
-      const budgetBlock = this.deps.budgetGate
-        ? await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null })
-        : null;
-      if (budgetBlock) {
-        if (claimAlreadyHeld) await requeueIfClaimed();
-        this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(budgetBlock)));
-        return;
+      if (images.length > 0) {
+        const model = await this.resolveSessionModel(session);
+        if (!model || model.supportsVision !== 1 || images.length > 10) {
+          const message = !model || model.supportsVision !== 1
+            ? '当前模型不支持图片输入，请切换支持视觉的模型' : '单条消息最多支持 10 张图片';
+          this.deps.registry.send(userId, wsEvent('error', sessionId, { message }));
+          return;
+        }
       }
-    }
-    if (!replacingExecution && !isAutoConsume && this.isSessionActive(session.phase)) {
-      this.sendSessionAlreadyRunning(userId, sessionId);
-      return;
-    }
-    if (data.modelId != null) {
-      const newModelId = Number(data.modelId);
-      if (newModelId !== session.modelId) {
-        await this.deps.sessionService.updateModelId(sessionId, newModelId);
-        session.modelId = newModelId;
+      if (session.executionMode === 'LOCAL') {
+        const target = await this.prepareLocalTarget(socket, session, userId);
+        if ('error' in target || !await this.deps.localToolSessionRegistry.isConnected(sessionId)) {
+          const message = 'error' in target ? target.error : LOCAL_CLIENT_OFFLINE_MESSAGE;
+          this.deps.registry.send(userId, wsEvent('error', sessionId, { message }));
+          return;
+        }
+        this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(data.localSkills));
+        this.deps.localAgentsMdRegistry.report(sessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
       }
-    }
-    if (images.length > 0) {
-      const model = await this.resolveSessionModel(session);
-      if (!model || model.supportsVision !== 1) {
-        await requeueIfClaimed();
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '当前模型不支持图片输入，请切换支持视觉的模型' }));
-        return;
-      }
-      if (images.length > 10) {
-        await requeueIfClaimed();
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '单条消息最多支持 10 张图片', }));
-        return;
-      }
-    }
-    if (!claimAlreadyHeld && this.hasStaleExecutionClaim(sessionId)) {
-      console.warn(`Clearing stale execution claim for session ${sessionId} before send`);
-      this.releaseExecutionBookkeeping(sessionId);
-    }
-    if (!claimAlreadyHeld && this.executionClaims.has(sessionId)) {
-      this.sendSessionAlreadyRunning(userId, sessionId);
-      return;
-    }
-    // 跨通道忙复检（IM 通道执行占用）：与占位同一同步段——飞书/钉钉执行刚开始、
-    // DB phase 尚未置 RUNNING 的窗口内，防止 WS 手动发送占位造成双跑。
-    if (!claimAlreadyHeld && this.isExternalSessionBusy(sessionId)) {
-      this.sendSessionAlreadyRunning(userId, sessionId);
-      return;
-    }
-    if (!claimAlreadyHeld) this.executionClaims.add(sessionId);
-    if (session.executionMode === 'LOCAL') {
-      // 历史会话惰性认领只在 WS 入站（有 socket）生效；队列消费传 undefined，不认领
-      const localTarget = await this.prepareLocalTarget(socket, session, userId);
-      if ('error' in localTarget) {
-        if (claimAlreadyHeld) await requeueIfClaimed();
-        else this.executionClaims.delete(sessionId);
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: localTarget.error }));
-        return;
-      }
-      if (!(await this.deps.localToolSessionRegistry.isConnected(sessionId))) {
-        // 手动发送的 claim 是本方法刚自行添加的：requeueIfClaimed 只回补自动消费的
-        // 消息，对手动发送 no-op。不显式释放会让该会话后续所有发送都被
-        // session_already_running 拒绝，只能重启后端恢复。
-        if (claimAlreadyHeld) await requeueIfClaimed();
-        else this.executionClaims.delete(sessionId);
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: LOCAL_CLIENT_OFFLINE_MESSAGE }));
-        return;
-      }
-      this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(data.localSkills));
-      this.deps.localAgentsMdRegistry.report(sessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
-    }
-    const messageContent: unknown = images.length === 0 ? content : contentParts(content, images);
-    if (!isAutoConsume) {
-      try {
-        const savedMessage = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
-        this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, messageContent);
+      const messageContent = images.length === 0 ? content : contentParts(content, images);
+      if (!queued) {
+        const saved = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
+        this.deps.titleService.scheduleForFirstUserMessage(sessionId, saved.id, messageContent);
         const payload = userMessagePayloadOf(messageContent);
         this.deps.registry.send(userId, wsEvent('user_message_saved', sessionId, {
-          tempEventId: eventId ?? '',
-          messageId: savedMessage.id,
-          source: 'desktop',
-          content: payload.content,
+          tempEventId: eventId ?? '', messageId: saved.id, source: 'desktop', content: payload.content,
           ...(payload.images.length > 0 ? { images: payload.images } : {}),
         }));
-      } catch (e) {
-        // M-4：claim 添加后、执行提交前的异常路径必须释放占位，否则会话永久判定 busy。
-        this.executionClaims.delete(sessionId);
-        this.pendingCancels.delete(sessionId);
-        if (claimAlreadyHeld) {
-          await requeueIfClaimed().catch((requeueErr) => {
-            console.error(`Failed to re-enqueue auto-consumed message for session ${sessionId}`, requeueErr);
-          });
-        }
-        throw e;
       }
-    }
-    const resolvedEventId = eventId && eventId.trim() !== '' ? eventId : await this.deps.harnessService.prepareMessage(sessionId, messageContent);
-    // 注册 cancel flag 前消费窗口期内到达的「停止」请求（M-2 竞态修复）：
-    // 注册完成后回调在下一个微任务执行，但此刻仍在同一同步段内，
-    // 通过注册时返回值立即消费，避免用户点「停止」后任务照常跑完。
-    const flag = this.deps.agentLoop.registerCancelFlag(sessionId);
-    if (this.takePendingCancel(sessionId, sendStartedAt, flag)) {
-      // 定时任务/触发器 busy 入队消息在此窗口被取消：同步回写终态并清映射，避免永久 QUEUED + 误回写
-      await this.settleQueuedBinding(sessionId, 'CANCELLED');
-      await this.finishCancelledSession(sessionId, userId, resolvedEventId ?? randomUUID());
-      return;
-    }
-    this.cancelFlags.set(sessionId, flag);
-    this.runningExecutionIds.set(sessionId, resolvedEventId);
-    this.deps.registry.subscribe(userId, sessionId);
-    const submittedAt = Date.now();
-    const submitted = this.submitExecution(sessionId, userId, resolvedEventId, (futureRef) =>
-      this.runExecution(session, userId, sessionId, resolvedEventId, flag, clearTodos, futureRef, { submittedAt }), requeueIfClaimed);
-    if (submitted) {
-      // 提交即推进相位：RUNNING 原本只在 runExecution 临界区内写，而 runExecution 要等
-      // 上一轮释放同会话串行锁、还可能先在执行池排队；窗口内管理后台读 DB 仍是上一轮
-      // 终态（用户「停止」后的 CANCELLED），与前端「正在执行」矛盾。
-      // CAS（入口相位 → RUNNING）保证执行已极快收敛到失败/取消时不会覆盖终态。
-      if (session.phase != null) await this.promotePhaseToRunning(sessionId, session.phase);
+      const executionId = eventId?.trim() ? eventId : await this.deps.harnessService.prepareMessage(sessionId, messageContent);
+      const flag = this.deps.agentLoop.registerCancelFlag(sessionId);
+      if (this.takePendingCancel(sessionId, sendStartedAt, flag)) {
+        // 已预约但未启动的队列项仍是旧消息，停止/插队不得把它结算掉。
+        cancelled = !queued || runId == null;
+        if (cancelled) await this.settleQueuedBinding(sessionId, 'CANCELLED');
+        await this.finishCancelledSession(sessionId, userId, executionId);
+        return;
+      }
+      this.cancelFlags.set(sessionId, flag);
+      this.runningExecutionIds.set(sessionId, executionId);
+      this.deps.registry.subscribe(userId, sessionId);
+      const submittedAt = Date.now();
+      submitted = this.submitExecution(sessionId, userId, executionId, (futureRef) =>
+        this.runExecution(session, userId, sessionId, executionId, flag, clearTodos, futureRef, { submittedAt, runId, queued }));
+      // 持久认领的相位只能和队列交接同事务推进，不能在执行池排队时提前标 RUNNING。
+      if (submitted && !queued?.runId && session.phase != null) await this.promotePhaseToRunning(sessionId, session.phase);
+    } finally {
+      // 只有提交成功才将预约交给执行体。拒绝/抛错/校验早退先补偿，再归还原 run。
+      if (ownsClaim && !submitted) {
+        try {
+          if (!cancelled) await queued?.rollback();
+        } finally {
+          this.executionClaims.delete(sessionId);
+          if (runId != null) await this.finishDispatch(sessionId, runId, 'RELEASED');
+        }
+      }
     }
   }
 
@@ -1844,7 +1825,6 @@ export class StreamingWsHandler {
     userId: number,
     executionId: string,
     run: (futureRef: { current: unknown }) => Promise<void>,
-    requeueIfClaimed?: () => Promise<void>,
   ): boolean {
     const futureRef = { current: null as unknown };
     try {
@@ -1856,13 +1836,9 @@ export class StreamingWsHandler {
       const message = errorText(e);
       console.error(`Failed to submit agent execution for session ${sessionId}: ${message}`);
       this.executionClaims.delete(sessionId);
-      this.autoConsumingSessionIds.delete(sessionId);
       this.runningExecutionIds.delete(sessionId);
       this.cancelFlags.delete(sessionId);
       this.deps.agentLoop.removeCancelFlag(sessionId);
-      void requeueIfClaimed?.().catch((requeueErr) => {
-        console.error(`Failed to re-enqueue auto-consumed message for session ${sessionId}`, requeueErr);
-      });
       this.deps.registry.send(userId, wsEvent('error', sessionId, {
         message: '服务器繁忙，请稍后重试', executionId,
       }));
@@ -1873,7 +1849,7 @@ export class StreamingWsHandler {
   private async runExecution(
     session: Session, userId: number, sessionId: number, executionId: string,
     cancelFlag: { get(): boolean; set(v: boolean): void }, clearTodos: boolean, futureRef: { current: unknown },
-    timing?: { submittedAt: number },
+    timing?: { submittedAt: number; runId?: string; queued?: QueuedSend },
   ): Promise<void> {
     // 提交 → 执行体真正开跑 → 拿到同会话串行锁，两段等待都可能很长（池排队 / 上一轮
     // 取消收尾未释放锁）。此间 DB 相位靠 promotePhaseToRunning 已推进为 RUNNING，但
@@ -1900,6 +1876,8 @@ export class StreamingWsHandler {
       // 与 queueSettlements 同口径：入口取值，finally 按归属清理，迟到旧执行体不串味。
       const boundLiveSource = this.liveSourceBindings.get(sessionId) ?? null;
       const executionSource: TaskNotifySource | null = boundLiveSource?.source ?? boundSettlement?.source ?? null;
+      const claim = timing?.queued;
+      let awaitingHandoff = claim?.runId != null;
       // 终态驱动消费门禁：FAILED 时不再自动消费队列下一条。默认 'FAILED' 保守兜底——
       // 任何遗漏赋值的分支都倾向「不消费」，宁可暂停也不错误消耗用户消息。
       let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
@@ -1916,7 +1894,15 @@ export class StreamingWsHandler {
           terminalPhase = 'CANCELLED';
           return;
         }
-        await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
+        if (claim?.runId) {
+          await this.deps.messageQueueService.startClaimedMessage(sessionId, claim.runId);
+          awaitingHandoff = false;
+          try { claim.notifyConsumed(); } catch (e) {
+            console.warn(`Failed to notify queue consumption for session ${sessionId}`, e);
+          }
+        } else {
+          await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
+        }
         this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
           phase: 'RUNNING',
           executionId,
@@ -1960,7 +1946,8 @@ export class StreamingWsHandler {
       } catch (e) {
         const message = e instanceof Error ? e.message : 'Agent 执行异常';
         this.deps.registry.send(userId, wsEvent('error', sessionId, { message, executionId }));
-        terminalPhase = await this.finishFailedSession(sessionId, userId, executionId, message, executionSource);
+        // 交接事务失败时尚未执行，不能把旧会话改为 FAILED；提交结果不明时保留 RUNNING 供续跑。
+        if (!awaitingHandoff) terminalPhase = await this.finishFailedSession(sessionId, userId, executionId, message, executionSource);
       } finally {
         listenerRef.current?.dispose();
         try {
@@ -1984,7 +1971,12 @@ export class StreamingWsHandler {
         }
         // busy 入队的带来源消息：队列真正执行到终态后按绑定回写（定时任务 lastExecutionStatus /
         // Webhook 触发器连续失败计数），避免永久停在 QUEUED / 失败计数丢失
-        if (boundSettlement != null && this.queueSettlements.get(sessionId) === boundSettlement) {
+        // 未跨越原子交接点：由协调器在释放事务内恢复认领，不能结算来源或接力。
+        if (awaitingHandoff && claim?.runId) {
+          if (this.queueSettlements.get(sessionId) === boundSettlement) this.queueSettlements.delete(sessionId);
+          await this.finishDispatch(sessionId, claim.runId, 'RELEASED');
+          await this.sendQueueUpdated(sessionId, userId);
+        } else if (boundSettlement != null && this.queueSettlements.get(sessionId) === boundSettlement) {
           await this.settleQueuedBinding(sessionId, terminalPhase);
         }
         // liveExecution 来源绑定按归属清理：值未易主才删，迟到的旧执行体
@@ -1992,7 +1984,11 @@ export class StreamingWsHandler {
         if (boundLiveSource != null && this.liveSourceBindings.get(sessionId) === boundLiveSource) {
           this.liveSourceBindings.delete(sessionId);
         }
-        if (terminalPhase !== 'FAILED') await this.autoConsumeQueue(sessionId, userId);
+        if (!awaitingHandoff && timing?.runId) await this.finishDispatch(sessionId, timing.runId, cancelFlag.get() ? 'CANCELLED' : terminalPhase);
+        // 定时任务/OpenRun 直跑由调用方归还预约，不在归还前发起接力。
+        if (this.deps.dispatch ? timing?.runId && !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
+          await this.autoConsumeQueue(sessionId, userId);
+        }
       }
     });
   }
@@ -2100,7 +2096,7 @@ export class StreamingWsHandler {
       console.warn(`Clearing stale execution claim for session ${sessionId} before edit-and-resend`);
       this.releaseExecutionBookkeeping(sessionId);
     }
-    if (this.executionClaims.has(sessionId)) {
+    if (this.hasExecutionClaim(sessionId)) {
       this.sendSessionAlreadyRunning(userId, sessionId);
       return;
     }
@@ -2111,42 +2107,31 @@ export class StreamingWsHandler {
     }
     const editStartedAt = Date.now();
     this.executionClaims.add(sessionId);
-    // 预算 BLOCK 检查（技术方案 §5.7）：占位之后、editMessageAndTruncate 之前——
-    // 早退并释放已持占位，消息不落库、不入队、原消息不被截断。
-    if (this.isBudgetCheckable(session.sessionType)) {
-      const budgetBlock = this.deps.budgetGate
-        ? await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null })
-        : null;
-      if (budgetBlock) {
-        this.executionClaims.delete(sessionId);
-        this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(budgetBlock)));
-        return;
-      }
-    }
-    if (session.executionMode === 'LOCAL') {
-      const localTarget = await this.prepareLocalTarget(socket, session, userId);
-      if ('error' in localTarget) {
-        this.executionClaims.delete(sessionId);
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: localTarget.error }));
-        return;
-      }
-      if (!(await this.deps.localToolSessionRegistry.isConnected(sessionId))) {
-        this.executionClaims.delete(sessionId);
-        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: LOCAL_CLIENT_OFFLINE_MESSAGE }));
-        return;
-      }
-      this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(root.localSkills));
-      this.deps.localAgentsMdRegistry.report(sessionId, typeof root.agentsMdContent === 'string' ? root.agentsMdContent : null);
-    }
+    let runId: string | undefined;
+    let submitted = false;
     try {
+      if (this.isBudgetCheckable(session.sessionType) && this.deps.budgetGate) {
+        const block = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        if (block) {
+          this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
+          return;
+        }
+      }
+      if (session.executionMode === 'LOCAL') {
+        const target = await this.prepareLocalTarget(socket, session, userId);
+        if ('error' in target || !await this.deps.localToolSessionRegistry.isConnected(sessionId)) {
+          const message = 'error' in target ? target.error : LOCAL_CLIENT_OFFLINE_MESSAGE;
+          this.deps.registry.send(userId, wsEvent('error', sessionId, { message }));
+          return;
+        }
+        this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(root.localSkills));
+        this.deps.localAgentsMdRegistry.report(sessionId, typeof root.agentsMdContent === 'string' ? root.agentsMdContent : null);
+      }
+      const reserved = await this.reserveDispatch(sessionId, 'FRESH_USER');
+      if (reserved === null) return this.sendSessionAlreadyRunning(userId, sessionId);
+      runId = reserved;
       await this.deps.sessionService.editMessageAndTruncate(sessionId, messageId, content, images);
-    } catch (e) {
-      this.executionClaims.delete(sessionId);
-      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: `编辑消息失败: ${errorText(e)}` }));
-      return;
-    }
-    const messageContent: unknown = images.length === 0 ? content : contentParts(content, images);
-    try {
+      const messageContent = images.length === 0 ? content : contentParts(content, images);
       const resolvedEventId = await this.deps.harnessService.prepareMessage(sessionId, messageContent);
       this.deps.registry.subscribe(userId, sessionId);
       const flag = this.deps.agentLoop.registerCancelFlag(sessionId);
@@ -2156,8 +2141,8 @@ export class StreamingWsHandler {
       }
       this.cancelFlags.set(sessionId, flag);
       this.runningExecutionIds.set(sessionId, resolvedEventId);
-      this.submitExecution(sessionId, userId, resolvedEventId, (futureRef) =>
-        this.runExecution(session, userId, sessionId, resolvedEventId, flag, true, futureRef));
+      submitted = this.submitExecution(sessionId, userId, resolvedEventId, (futureRef) =>
+        this.runExecution(session, userId, sessionId, resolvedEventId, flag, true, futureRef, { submittedAt: Date.now(), runId }));
     } catch (e) {
       // claim 添加后、执行提交前的异常路径必须释放占位，否则会话永久判定 busy。
       // submitExecution 提交被拒时已自行回滚并发事件，仅当占位仍在时才收敛，避免重复发 error。
@@ -2169,6 +2154,11 @@ export class StreamingWsHandler {
       this.deps.registry.send(userId, wsEvent('error', sessionId, {
         message: `编辑重发失败: ${errorText(e)}`,
       }));
+    } finally {
+      if (!submitted) {
+        this.executionClaims.delete(sessionId);
+        if (runId) await this.finishDispatch(sessionId, runId, 'RELEASED');
+      }
     }
   }
 
@@ -2555,7 +2545,8 @@ export class StreamingWsHandler {
     if (sideSessionId == null) return;
     if (!(await this.requireOwnedSession(userId, sideSessionId))) return;
     const executionId = this.currentExecutionId(sideSessionId) ?? '';
-    this.abortRunningExecution(sideSessionId, userId);
+    this.abortRunningExecution(sideSessionId);
+    await this.abortSubagentChildren(sideSessionId);
     await this.finishCancelledSession(sideSessionId, userId, executionId);
     // 与 handleCancel 一致：DB 终态之外必须回收内存簿记，否则边路会话的「继续」按钮
     // 会被 already_running 永久拒绝。
@@ -2592,7 +2583,7 @@ export class StreamingWsHandler {
       console.warn(`Clearing stale execution claim for session ${sessionId} before retry`);
       this.releaseExecutionBookkeeping(sessionId);
     }
-    if (this.executionClaims.has(sessionId)) {
+    if (this.hasExecutionClaim(sessionId)) {
       this.sendSessionAlreadyRunning(userId, sessionId);
       return;
     }
@@ -2606,7 +2597,20 @@ export class StreamingWsHandler {
     // beginRetry 成功后 execution 已置 RUNNING 并纳入跟踪；此后任何失败出口
     // （LOCAL 检查/提交前异常）都必须收敛回 FAILED，否则记录永久卡 RUNNING。
     let retryTaskId: number | null = null;
+    let attemptNo: number | undefined;
+    let runId: string | undefined;
+    let submitted = false;
     try {
+      if (this.isBudgetCheckable(session.sessionType)) {
+        const block = await this.deps.budgetGate?.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        if (block) {
+          this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
+          return;
+        }
+        const reserved = await this.reserveDispatch(sessionId, 'FRESH_USER');
+        if (reserved === null) return this.sendSessionAlreadyRunning(userId, sessionId);
+        runId = reserved;
+      }
       // 后台子代理会话的重试：先在子代理管理器做开始簿记（execution 置回 RUNNING 并纳入
       // 运行跟踪），否则主代理 check_subagent/wait_subagents 感知不到这次重试执行。
       if (session.sessionType === 'SUBAGENT' && session.parentSessionId != null) {
@@ -2623,6 +2627,7 @@ export class StreamingWsHandler {
           return;
         }
         retryTaskId = began.taskId ?? null;
+        attemptNo = began.attemptNo;
       }
       // 防御性订阅，确保客户端能收到流式事件
       this.deps.registry.subscribe(userId, sessionId);
@@ -2631,13 +2636,13 @@ export class StreamingWsHandler {
         const localTarget = await this.prepareLocalTarget(socket, session, userId);
         if ('error' in localTarget) {
           this.executionClaims.delete(sessionId);
-          await this.rollbackSubagentRetry(session, retryTaskId);
+          await this.rollbackSubagentRetry(session, retryTaskId, attemptNo);
           this.deps.registry.send(userId, wsEvent('error', sessionId, { message: localTarget.error }));
           return;
         }
         if (!(await this.deps.localToolSessionRegistry.isConnected(sessionId))) {
           this.executionClaims.delete(sessionId);
-          await this.rollbackSubagentRetry(session, retryTaskId);
+          await this.rollbackSubagentRetry(session, retryTaskId, attemptNo);
           this.deps.registry.send(userId, wsEvent('error', sessionId, {
             message: LOCAL_CLIENT_OFFLINE_MESSAGE,
           }));
@@ -2664,7 +2669,7 @@ export class StreamingWsHandler {
       // 重试入口此前漏接该分支，窗口内的取消会被 runRetryExecution 的 finally 抹掉、任务照跑。
       if (this.takePendingCancel(sessionId, retryStartedAt, cancelFlag)) {
         // 子代理重试已 beginRetry（execution 置 RUNNING 并纳入跟踪）：按取消收敛，避免记录卡 RUNNING。
-        await this.rollbackSubagentRetry(session, retryTaskId, 'CANCELLED');
+        await this.rollbackSubagentRetry(session, retryTaskId, attemptNo, 'CANCELLED');
         await this.finishCancelledSession(sessionId, userId, executionId);
         return;
       }
@@ -2674,8 +2679,8 @@ export class StreamingWsHandler {
       this.deps.registry.clearActiveToolCalls(sessionId);
       this.deps.registry.setSessionThinking(sessionId, false);
       this.deps.askUserQuestionsRegistry.failAllForSession(sessionId);
-      const submitted = this.submitExecution(sessionId, userId, executionId, (futureRef) =>
-        this.runRetryExecution(session, userId, sessionId, executionId, cancelFlag, futureRef, retryTaskId));
+      submitted = this.submitExecution(sessionId, userId, executionId, (futureRef) =>
+        this.runRetryExecution(session, userId, sessionId, executionId, cancelFlag, futureRef, retryTaskId, runId, attemptNo));
       if (!submitted) {
         // 线程池拒绝：submitExecution 已回滚簿记并发「服务器繁忙」事件，
         // 这里把相位收敛回进入时的终态（入口已校验 isTerminalPhase），
@@ -2683,7 +2688,7 @@ export class StreamingWsHandler {
         try {
           await this.deps.sessionService.updatePhase(sessionId, entryPhase);
         } catch { /* ignore */ }
-        await this.rollbackSubagentRetry(session, retryTaskId);
+        await this.rollbackSubagentRetry(session, retryTaskId, attemptNo);
       }
     } catch (e) {
       // claim 添加后、执行提交前的异常路径必须释放占位（同 M-4），否则会话永久判定 busy。
@@ -2698,12 +2703,17 @@ export class StreamingWsHandler {
       this.cancelFlags.delete(sessionId);
       this.runningExecutionIds.delete(sessionId);
       this.deps.agentLoop.removeCancelFlag(sessionId);
-      await this.rollbackSubagentRetry(session, retryTaskId);
+      await this.rollbackSubagentRetry(session, retryTaskId, attemptNo);
       if (this.executionClaims.delete(sessionId)) {
         console.error(`Retry execution setup failed for session ${sessionId}`, e);
         this.deps.registry.send(userId, wsEvent('error', sessionId, {
           message: e instanceof Error ? e.message : '重试执行失败',
         }));
+      }
+    } finally {
+      if (!submitted) {
+        this.executionClaims.delete(sessionId);
+        if (runId) await this.finishDispatch(sessionId, runId, 'RELEASED');
       }
     }
   }
@@ -2711,7 +2721,7 @@ export class StreamingWsHandler {
   private async runRetryExecution(
     session: Session, userId: number, sessionId: number, executionId: string,
     cancelFlag: { get(): boolean; set(v: boolean): void }, futureRef: { current: unknown },
-    retryTaskId: number | null,
+    retryTaskId: number | null, runId?: string, attemptNo?: number,
   ): Promise<void> {
     await this.withLock(this.sessionLocks, sessionId, async () => {
       let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
@@ -2786,12 +2796,15 @@ export class StreamingWsHandler {
           // 重试结束后收敛子代理 execution 记录并按需向主代理投递结果；
           // 簿记失败不影响会话终态（session.phase 已由 finishXxxSession 落库）。
           try {
-            await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, terminalPhase);
+            await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, terminalPhase, attemptNo);
           } catch (e) {
             console.error(`Failed to finalize subagent retry for task ${retryTaskId}`, e);
           }
         }
-        if (terminalPhase !== 'FAILED') await this.autoConsumeQueue(sessionId, userId);
+        if (runId) await this.finishDispatch(sessionId, runId, cancelFlag.get() ? 'CANCELLED' : terminalPhase);
+        if (this.deps.dispatch ? !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
+          await this.autoConsumeQueue(sessionId, userId);
+        }
       }
     });
   }
@@ -2800,11 +2813,12 @@ export class StreamingWsHandler {
   private async rollbackSubagentRetry(
     session: Session,
     retryTaskId: number | null,
+    attemptNo: number | undefined,
     status: 'FAILED' | 'CANCELLED' = 'FAILED',
   ): Promise<void> {
     if (retryTaskId == null || session.parentSessionId == null) return;
     try {
-      await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, status);
+      await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, status, attemptNo);
     } catch (e) {
       console.error(`Failed to roll back subagent retry for task ${retryTaskId}`, e);
     }
@@ -2825,7 +2839,6 @@ export class StreamingWsHandler {
     if (pendingCancelAt == null || pendingCancelAt < startedAt) return false;
     flag.set(true);
     this.executionClaims.delete(sessionId);
-    this.autoConsumingSessionIds.delete(sessionId);
     this.runningExecutionIds.delete(sessionId);
     this.cancelFlags.delete(sessionId);
     // 执行从未提交，取消标志必须一并摘除：AgentLoop 的取消标志集合是"本实例在途执行"的
@@ -2892,38 +2905,45 @@ export class StreamingWsHandler {
     const sessionId = this.getLong(root, 'sessionId');
     if (sessionId == null) return;
     const session = await this.requireOwnedSession(userId, sessionId);
-    if (!session) return;
-    // 用户点击停止：立刻取消该会话等待中的页面操作，不让工具挂到超时。
-    this.deps.embedPageToolRegistry.failSession(sessionId, '用户已停止任务，页面操作已取消');
-    if (!this.cancelFlags.has(sessionId) && this.deps.agentLoop.getCancelFlag?.(sessionId) == null) {
-      // 执行尚未提交（send 的模型校验/LOCAL 检查/saveMessage await 期间，或 autoConsume 的 500ms 延迟窗口）：
-      // cancel flag 尚未注册，直接 set(true) 会空转。记录待取消标记（注册标志时按时间判定消费），
-      // 同时落 CANCELLED 终态，保证 DB 状态收敛。
-      // claim 已持有但 flag 未注册的窗口同样适用：否则 send 从 await 恢复后会照常提交执行，
-      // 并把此处写入的 CANCELLED 覆盖回 RUNNING，用户的取消被静默丢弃。
-      // 注意：崩溃恢复 / 通道入站的执行不在本 handler 簿记里，但 flag 已注册在 agentLoop 上，
-      // 必须走下面的 abort 路径真正中止执行，不能落进 pendingCancels（无人消费，执行照跑）。
-      this.pendingCancels.set(sessionId, Date.now());
-      this.deps.registry.send(userId, wsEvent('cancelled', sessionId, { pending: true, executionId: this.currentExecutionId(sessionId) ?? '' }));
-      // 仅在确有在途执行时落终态：IDLE 既不在活跃集合也不在终态集合，
-      // finishExecution 会放行 IDLE→CANCELLED，把从未运行过的会话标成「已取消」。
-      const inFlight = this.executionClaims.has(sessionId)
-        || this.runningTasks.has(sessionId)
-        || this.isSessionActive(session.phase);
-      if (inFlight) {
-        await this.finishCancelledSession(sessionId, userId, this.currentExecutionId(sessionId) ?? randomUUID());
+    if (!session || this.stopping.has(sessionId)) return;
+    const stopTask = root.stopTask === true || (root.data as { stopTask?: unknown } | undefined)?.stopTask === true;
+    const flag = this.cancelFlags.get(sessionId) ?? this.deps.agentLoop.getCancelFlag?.(sessionId);
+    const running = flag != null;
+    const inFlight = running || this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)
+      || this.isSessionActive(session.phase) || this.suppressAutoConsumeSend.has(sessionId);
+    this.stopping.add(sessionId);
+    if (this.suppressAutoConsumeSend.has(sessionId)) this.cancelledInserts.add(sessionId);
+    try {
+      this.deps.embedPageToolRegistry.failSession(sessionId, '用户已停止任务，页面操作已取消');
+      const executionId = this.currentExecutionId(sessionId) ?? '';
+      if (session.sessionType === 'SUBAGENT' && session.parentSessionId != null) {
+        // 后台尝试可能仍在执行池中，尚无 flag。先持久化取消，不能用子会话 phase 代替。
+        const manager = this.deps.backgroundSubagentManager;
+        if (!manager) throw new Error('子任务取消服务不可用');
+        const accepted = await manager.cancelForChild(session.parentSessionId, sessionId);
+        if (accepted) {
+          if (flag && flag === (this.cancelFlags.get(sessionId) ?? this.deps.agentLoop.getCancelFlag?.(sessionId))) {
+            this.abortRunningExecution(sessionId);
+          }
+          this.deps.registry.send(userId, wsEvent('cancelled', sessionId, { pending: true, executionId }));
+        }
+        await this.broadcastDispatch(session.parentSessionId);
+        return;
       }
-      // 注意：此处不能回收簿记。pendingCancels 正是用来让「尚未注册取消标志」的在途提交
-      // 在恢复后自行收敛的（见 takePendingCancel），提前删掉会让取消被静默丢弃。
-      return;
+      if (running) this.abortRunningExecution(sessionId);
+      else {
+        if (inFlight || !stopTask) this.pendingCancels.set(sessionId, Date.now());
+        this.deps.registry.send(userId, wsEvent('cancelled', sessionId, { pending: inFlight || !stopTask, executionId }));
+      }
+      // 空闲时只认显式整体停止。运行中保留旧客户端 cancel 的整体取消语义。
+      if (stopTask || inFlight) await this.abortSubagentChildren(sessionId);
+      if (inFlight) await this.finishCancelledSession(sessionId, userId, executionId || randomUUID());
+      // 调度模式必须等旧执行体真正交还执行权，不能替它提前释放。
+      if (running && !this.deps.dispatch) this.releaseExecutionBookkeeping(sessionId);
+    } finally {
+      this.stopping.delete(sessionId);
+      await this.broadcastDispatch(sessionId);
     }
-    const executionId = this.currentExecutionId(sessionId) ?? '';
-    this.abortRunningExecution(sessionId, userId);
-    await this.finishCancelledSession(sessionId, userId, executionId);
-    // 取消标志已注册，执行体理论上会靠自己的 finally 回收簿记；但它可能因 LLM 流卡死
-    // 永远走不到 finally。若不在此主动回收，claim/future 会永久残留，该会话后续的发送与
-    // 重试全被 session_already_running 拒绝（只能重启服务恢复）。
-    this.releaseExecutionBookkeeping(sessionId, { future: this.runningTasks.get(sessionId) });
   }
 
   /**
@@ -3005,131 +3025,38 @@ export class StreamingWsHandler {
     const data = root.data as Record<string, unknown> | undefined;
     if (!data || data.queueId == null) return;
     const queueId = Number(data.queueId);
+    if (this.suppressAutoConsumeSend.has(sessionId) || this.stopping.has(sessionId)) return;
     this.suppressAutoConsumeSend.add(sessionId);
+    const release = () => {
+      this.suppressAutoConsumeSend.delete(sessionId);
+      this.cancelledInserts.delete(sessionId);
+    };
     try {
       this.deps.agentExecutor(async () => {
-        await this.withLock(this.insertLocks, sessionId, async () => {
-          // 早退（已消费、取消超时、会话仍占用、窗口期停止、二次校验失败）也必须摘掉抑制标记，
-          // 否则 autoConsumeQueue 会一直把这个会话的队列当成「插队进行中」而永远不消费。
-          try {
+        try {
           const item = await this.deps.messageQueueService.getById(queueId);
-          // 仅允许插队仍处于 PENDING 的队列项：已消费/已删除（status=DELETED）不得再次执行
           if (!item || item.sessionId !== sessionId || item.status !== 'PENDING') {
             await this.sendQueueUpdated(sessionId, userId);
             return;
           }
-          // 校验通过后才终止旧执行：对无效/已消费的队列消息不应误杀正在运行的任务
-          this.abortRunningExecution(sessionId, userId);
-          if (!(await this.awaitExecutionRelease(sessionId, 30_000))) {
+          // 只有有效的指定项才打断主执行。不得取消子任务、推进 epoch 或清掉原队列。
+          if (this.cancelledInserts.has(sessionId)) return;
+          const released = await this.awaitExecutionRelease(sessionId, 30_000);
+          if (this.cancelledInserts.has(sessionId)) return;
+          if (!released) {
             this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '旧任务取消超时，消息仍保留在队列中' }));
             return;
           }
-          // awaitExecutionRelease 超时返回时簿记可能仍未回收；此处与其它入口对齐做陈旧占位自愈，
-          // 否则插队消息会被已失效的 claim 挡住，队列看起来永远卡住。
-          // 刚执行过 abortRunningExecution，取消标志必然已置位，故只按标志判定即可。
-          if (this.hasStaleExecutionClaim(sessionId)) {
-            console.warn(`Clearing stale execution claim for session ${sessionId} before queue insert`);
-            this.releaseExecutionBookkeeping(sessionId);
-          }
-          if (this.executionClaims.has(sessionId)) {
-            this.sendSessionAlreadyRunning(userId, sessionId);
-            return;
-          }
-          if (this.pendingCancels.delete(sessionId)) {
-            // 窗口期内有过「停止」：不执行插队消息，保留在队列
-            this.executionClaims.delete(sessionId);
-            await this.sendQueueUpdated(sessionId, userId);
-            return;
-          }
-          // abort 等待期间该项可能已被 autoConsume 消费：二次校验 status，避免重复执行
-          {
-            const latest = await this.deps.messageQueueService.getById(queueId);
-            if (!latest || latest.status !== 'PENDING') {
-              this.executionClaims.delete(sessionId);
-              await this.sendQueueUpdated(sessionId, userId);
-              return;
-            }
-          }
-          const insertStartedAt = Date.now();
-          this.executionClaims.add(sessionId);
-          // 插队消费带来源的消息（定时任务/Webhook 触发器）：与 autoConsume 对齐，
-          // 绑定后由 runExecution finally 回写
-          const insertSettlement = queueSettlementOf(item);
-          if (insertSettlement != null) {
-            await this.adoptQueueSettlement(sessionId, insertSettlement);
-          }
-          const content = item.content ?? '';
-          let imageList: string[] = [];
-          if (item.images) {
-            try { imageList = JSON.parse(item.images) as string[]; } catch { /* ignore */ }
-          }
-          const messageContent: unknown = imageList.length === 0 ? content : contentParts(content, imageList);
-          // M-3 同源约束：落库/删队列行之后的失败必须补偿，否则表现为孤儿 USER 消息永不执行、
-          // 队列项静默丢失、定时任务永久 QUEUED。按已推进到的位置精确回滚
-          // （对照 autoConsumeQueue 的 compensate；handleSendMessage 自身的早退路径有
-          // requeueIfClaimed 自愈，能抛出到这里的都是它未覆盖的窗口）。
-          let savedMessageId: number | null = null;
-          let queueRowDeleted = false;
-          try {
-            const savedMessage = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
-            savedMessageId = savedMessage.id ?? null;
-            if (insertSettlement != null) insertSettlement.messageId = savedMessage.id ?? null;
-            await this.deps.messageQueueService.delete(queueId);
-            queueRowDeleted = true;
-            await this.sendQueueUpdated(sessionId, userId);
-            this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, messageContent);
-            const consumed: Record<string, unknown> = { messageId: String(savedMessage.id), content };
-            if (imageList.length > 0) consumed.images = imageList;
-            this.deps.registry.send(userId, wsEvent('queue_message_consumed', sessionId, consumed));
-            this.autoConsumingSessionIds.add(sessionId);
-            this.suppressAutoConsumeSend.delete(sessionId);
-            await this.handleSendMessage(undefined, userId, {
-              sessionId,
-              data: {
-                content, eventId: randomUUID(), clearTodos: false, replaceExecution: true, executionClaimHeld: true,
-                autoConsumeStartedAt: insertStartedAt,
-                images: imageList, ...(savedMessage.id != null ? { autoSavedMessageId: savedMessage.id } : {}),
-              },
-            }, false);
-          } catch (e) {
-            console.error(`Queue insert failed after claim for session ${sessionId}, compensating`, e);
-            this.autoConsumingSessionIds.delete(sessionId);
-            this.executionClaims.delete(sessionId);
-            // 清来源绑定，避免陈旧 taskId/triggerId 被下次无关执行误回写
-            this.queueSettlements.delete(sessionId);
-            if (savedMessageId != null) {
-              try {
-                await this.deps.sessionService.deleteMessageById(sessionId, savedMessageId);
-              } catch (delErr) {
-                console.error(`Failed to delete orphan inserted message ${savedMessageId} for session ${sessionId}`, delErr);
-              }
-              if (insertSettlement != null) insertSettlement.messageId = null;
-            }
-            // 队列行已删才回补队首（透传来源绑定 scheduledTaskId/source/openTriggerId）；
-            // 未删则原行仍在队列，不重复入队
-            if (queueRowDeleted) {
-              try {
-                const requeueArgs = settlementToEnqueueArgs(insertSettlement);
-                await this.deps.messageQueueService.enqueueHead(
-                  sessionId, userId, content, item.images ?? null,
-                  requeueArgs.scheduledTaskId, requeueArgs.source, requeueArgs.openTriggerId, requeueArgs.openCallLogId,
-                );
-                await this.sendQueueUpdated(sessionId, userId);
-              } catch (requeueErr) {
-                console.error(`Failed to re-enqueue inserted queue message ${queueId} for session ${sessionId}`, requeueErr);
-              }
-            }
-          }
-          } finally {
-            this.suppressAutoConsumeSend.delete(sessionId);
-          }
-        });
+          await this.consumeQueued(sessionId, userId, item, true);
+        } catch (e) {
+          console.error(`Queue insert failed for session ${sessionId}`, e);
+        } finally {
+          release();
+        }
       });
-    } catch {
-      this.suppressAutoConsumeSend.delete(sessionId);
-      this.executionClaims.delete(sessionId);
-      this.autoConsumingSessionIds.delete(sessionId);
-      this.queueSettlements.delete(sessionId);
+    } catch (e) {
+      release();
+      throw e;
     }
   }
 
@@ -3143,8 +3070,8 @@ export class StreamingWsHandler {
     const item = await this.deps.messageQueueService.getById(queueId);
     if (!item || item.sessionId !== sessionId) return;
     const pending = item.status == null || item.status === 'PENDING';
-    await this.deps.messageQueueService.delete(queueId);
-    if (pending && item.openCallLogId != null) {
+    const deleted = await this.deps.messageQueueService.delete(queueId);
+    if (deleted !== false && pending && item.openCallLogId != null) {
       try {
         await this.deps.onOpenApiCallQueueSettled?.(item.openCallLogId, 'CANCELLED', null, null);
       } catch (e) {
@@ -3195,6 +3122,7 @@ export class StreamingWsHandler {
       // 与 inbound_queue_updated 同源：前端据此决定两组队列的「下一组」徽标。
       runningChannel: this.runningChannelResolver?.(sessionId) ?? null,
     }));
+    await this.broadcastDispatch(sessionId);
   }
 
   /**
@@ -3275,66 +3203,79 @@ export class StreamingWsHandler {
         const session = await this.deps.sessionService.getSession(sessionId);
         phaseBlocked = this.isSessionActive(session.phase) || session.phase === 'FAILED';
       } catch { /* 查询失败 / 会话已删保守跳过，等下一次执行收尾接力 */ }
-      if (phaseBlocked
-        || this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)
-        || this.isExternalSessionBusy(sessionId)) {
+      if (phaseBlocked || this.hasCrossChannelBusy(sessionId)) {
         await this.sendQueueUpdated(sessionId, userId);
         return;
       }
-      // 原子占位后再出队：占位与出队之间无 await，手动 send_message 无法插队。
-      // 若不占位，出队与延迟执行之间可能被手动发送抢占，导致消息被消费却永不执行。
-      // 占位时刻即 autoConsume 取消窗口起点：saveMessage/500ms 延迟内的取消都必须被识别。
-      const autoConsumeStartedAt = Date.now();
-      this.executionClaims.add(sessionId);
-      const head = await this.deps.messageQueueService.dequeue(sessionId);
-      if (!head) {
-        this.executionClaims.delete(sessionId);
-        // 队头在 listPending 与 dequeue 之间被移除（用户取消排队 / 插队 / 跨实例消费）：
-        // 按「队列已空」处理，补上 IM 接力——否则这次消费机会被浪费、IM 队列也不再被推进。
-        // 插队会在这个 await 里占住会话，空结果不能无条件把飞书/钉钉下一条拉起来。
-        if (options.relayToIm !== false && await this.sessionIdleForImRelay(sessionId)) {
-          this.relayToImQueues(sessionId);
+      const missed = await this.consumeQueued(sessionId, userId, queue[0], false);
+      // 队头竞争失败不取下一条。只有平台确已空、预约已归还时才允许 IM 接力。
+      if (missed && options.relayToIm !== false
+        && (!this.deps.dispatch || !(await this.deps.messageQueueService.listPending(sessionId)).length)
+        && await this.sessionIdleForImRelay(sessionId)) this.relayToImQueues(sessionId);
+    } catch (e) {
+      // 查询失败不放行，也不能清掉并发发送刚取得的 claim。
+      console.error(`Failed to auto-consume queue for session ${sessionId}`, e);
+    }
+  }
+
+  /** 同一条队列消息从预约到提交只占一次执行权；返回 true 表示队头已变动。 */
+  private async consumeQueued(sessionId: number, userId: number, selected: MessageQueueItem, manual: boolean): Promise<boolean> {
+    const startedAt = Date.now();
+    const queue = this.deps.messageQueueService;
+    this.executionClaims.add(sessionId);
+    let runId: string | undefined;
+    let handedOff = false;
+    let removed: MessageQueueItem | null = null;
+    let savedMessageId: number | null = null;
+    const rollback = async () => {
+      if (!removed) return;
+      this.queueSettlements.delete(sessionId);
+      if (runId == null && savedMessageId != null) {
+        try {
+          await this.deps.sessionService.deleteMessageById(sessionId, savedMessageId);
+        } catch (e) {
+          console.error(`Failed to delete orphan auto-saved message ${savedMessageId} for session ${sessionId}`, e);
         }
-        return;
       }
+      if (runId != null && removed.id != null) {
+        await queue.restore(sessionId, removed.id, runId);
+      } else {
+        const args = settlementToEnqueueArgs(queueSettlementOf(removed));
+        await queue.enqueueHead(sessionId, removed.userId ?? userId, removed.content ?? '', removed.images ?? null,
+          args.scheduledTaskId, args.source, args.openTriggerId, args.openCallLogId);
+      }
+      await this.sendQueueUpdated(sessionId, userId);
+    };
+    try {
+      const reserved = await this.reserveDispatch(sessionId, manual ? 'MANUAL_PROMOTE' : 'AUTO_DRAIN');
+      if (reserved === null) {
+        await this.sendQueueUpdated(sessionId, userId);
+        return false;
+      }
+      runId = reserved;
+      if (this.stopping.has(sessionId) || this.cancelledInserts.has(sessionId)
+        || (!manual && this.suppressAutoConsumeSend.has(sessionId)) || this.isExternalSessionBusy(sessionId)) return false;
+      if (manual) {
+        const latest = await queue.getById(selected.id!);
+        if (!latest || latest.sessionId !== sessionId || latest.status !== 'PENDING'
+          || this.cancelledInserts.has(sessionId) || await queue.delete(selected.id!, runId) === false) {
+          await this.sendQueueUpdated(sessionId, userId);
+          return false;
+        }
+        removed = latest;
+      } else {
+        removed = runId != null ? await queue.dequeue(sessionId, { runId, headId: selected.id! }) : await queue.dequeue(sessionId);
+        if (!removed) return true;
+      }
+      const head = removed;
       const content = head.content ?? '';
       let imageList: string[] = [];
       if (head.images) {
         try { imageList = JSON.parse(head.images) as string[]; } catch { /* ignore */ }
       }
-      // M-3：dequeue 已把队列行删除，之后任一步失败都必须统一补偿——回补队首 + 删掉可能
-      // 已落库的 USER 消息，否则分别表现为消息静默丢失、无执行的孤儿消息、或下次消费重复落库。
-      let savedMessageId: number | null = null;
-      // 来源绑定在 dequeue 后立即登记：后续任一步失败由 compensate 统一回补（保源回补队首）
-      const headSettlement = queueSettlementOf(head);      const compensate = async (stage: string, error: unknown): Promise<void> => {
-        console.error(`Auto-consume failed after dequeue for session ${sessionId} at ${stage}, rolling back`, error);
-        this.executionClaims.delete(sessionId);
-        this.autoConsumingSessionIds.delete(sessionId);
-        // 回补时透传来源绑定，并清内存映射，避免绑定丢失与陈旧回写
-        this.queueSettlements.delete(sessionId);
-        if (savedMessageId != null) {
-          try {
-            await this.deps.sessionService.deleteMessageById(sessionId, savedMessageId);
-          } catch (e) {
-            console.error(`Failed to delete orphan auto-saved message ${savedMessageId} for session ${sessionId}`, e);
-          }
-          if (headSettlement != null) headSettlement.messageId = null;
-        }
-        const requeueArgs = settlementToEnqueueArgs(headSettlement);
-        try {
-          await this.deps.messageQueueService.enqueueHead(
-            sessionId, userId, content, head.images ?? null,
-            requeueArgs.scheduledTaskId, requeueArgs.source, requeueArgs.openTriggerId, requeueArgs.openCallLogId,
-          );
-          await this.sendQueueUpdated(sessionId, userId);
-        } catch (e) {
-          console.error(`Failed to re-enqueue auto-consumed message for session ${sessionId}`, e);
-        }
-      };
-      try {
-        // 预算 BLOCK 检查（技术方案 §5.7）：dequeue 取出队头之后、来源绑定登记/落库之前。
-        // 命中：显式 error + 收件箱提醒一次（去重），随后复用 compensate 链路释放占位并
-        // 原位回补（语义 = 留在队列）；不得抛 BusinessException 依赖外层 catch。
+      const headSettlement = queueSettlementOf(head);
+      {
+        // 预算阻断也通过统一回滚路径归还原项。
         if (this.deps.budgetGate != null) {
           const session = await this.deps.sessionService.getSession(sessionId);
           if (this.isBudgetCheckable(session.sessionType)) {
@@ -3343,9 +3284,8 @@ export class StreamingWsHandler {
               await this.deps.budgetGate.noticeQueueBlocked(budgetBlock, session.userId ?? null).catch((e) => {
                 console.warn(`Failed to record budget queue-blocked notice for session ${sessionId}: ${(e as Error).message}`);
               });
-              await compensate('budget_blocked', new Error(budgetBlockMessage(budgetBlock)));
               this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(budgetBlock)));
-              return;
+              return false;
             }
           }
         }
@@ -3353,37 +3293,63 @@ export class StreamingWsHandler {
         if (headSettlement != null) {
           await this.adoptQueueSettlement(sessionId, headSettlement);
         }
-        await this.sendQueueUpdated(sessionId, userId);
+        // 无人值守排队消息（定时任务/OpenAPI/Webhook/Signal）在真正执行前按入队用户应用偏好。
+        // 不能在 executeTask/OpenRun 入队时写：等待期间其它消息可能覆盖 session.model_id。
+        if (this.deps.userAgentModelService != null && (head.scheduledTaskId != null || head.sourceType != null)) {
+          try {
+            const queuedSession = await this.deps.sessionService.getSession(sessionId);
+            const preferenceModelId = await this.deps.userAgentModelService.resolveForUser(
+              head.userId ?? queuedSession.userId ?? null,
+              queuedSession.agentId,
+            );
+            if (preferenceModelId != null && queuedSession.modelId !== preferenceModelId) {
+              await this.deps.sessionService.updateModelId(sessionId, preferenceModelId);
+            }
+          } catch (error) {
+            // 偏好只是辅助信息，读取/写回失败都不应阻断队列消费。
+            console.warn(`WS 队列应用用户模型偏好失败, sessionId=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (!manual) await this.sendQueueUpdated(sessionId, userId);
         const messageContent: unknown = imageList.length === 0 ? content : contentParts(content, imageList);
-        const savedMessage = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
+        const savedMessage = runId != null
+          ? await queue.saveClaimedMessage(sessionId, head.id!, runId, messageContent)
+          : await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
         savedMessageId = savedMessage.id ?? null;
+        if (manual) await this.sendQueueUpdated(sessionId, userId);
         if (headSettlement != null) headSettlement.messageId = savedMessage.id ?? null;
-        this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, messageContent);
-        const consumed: Record<string, unknown> = { messageId: String(savedMessage.id), content };
-        if (imageList.length > 0) consumed.images = imageList;
-        this.deps.registry.send(userId, wsEvent('queue_message_consumed', sessionId, consumed));
-        this.autoConsumingSessionIds.add(sessionId);
-        this.deps.agentExecutor(async () => {
-          await new Promise((r) => setTimeout(r, 500));
-          await this.handleSendMessage(undefined, userId, {
-            sessionId,
-            data: {
-              content, eventId: randomUUID(), images: imageList, executionClaimHeld: true,
-              autoConsumeStartedAt,
-              ...(savedMessage.id != null ? { autoSavedMessageId: savedMessage.id } : {}),
-            },
-          }, true);
-        });
-      } catch (e) {
-        await compensate('post-dequeue', e);
-        return;
+        // 归还前不能向前端宣布已消费，否则同一队列项重试后会多显示一条 USER。
+        const notifyConsumed = () => {
+          this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, messageContent);
+          const consumed: Record<string, unknown> = { messageId: String(savedMessage.id), content };
+          if (imageList.length > 0) consumed.images = imageList;
+          this.deps.registry.send(userId, wsEvent('queue_message_consumed', sessionId, consumed));
+        };
+        if (runId == null) notifyConsumed();
+        const send = () => this.handleSendMessage(undefined, userId, {
+          sessionId, data: { content, eventId: randomUUID(), images: imageList },
+        }, !manual, { startedAt, runId, rollback, notifyConsumed });
+        if (manual) {
+          handedOff = true;
+          await send();
+        } else {
+          this.deps.agentExecutor(async () => {
+            await new Promise((r) => setTimeout(r, 500));
+            await send();
+          });
+          handedOff = true;
+        }
+        return false;
       }
-    } catch (e) {
-      console.error(`Failed to auto-consume queue for session ${sessionId}`, e);
-      this.executionClaims.delete(sessionId);
-      this.autoConsumingSessionIds.delete(sessionId);
-      // 映射已设置但后续异常（如 sendQueueUpdated 抛出）时清掉，避免陈旧 taskId/triggerId 被下次无关执行误回写
-      this.queueSettlements.delete(sessionId);
+    } finally {
+      if (!handedOff) {
+        try {
+          await rollback();
+        } finally {
+          this.executionClaims.delete(sessionId);
+          if (runId != null) await this.finishDispatch(sessionId, runId, 'RELEASED');
+        }
+      }
     }
   }
 
@@ -3630,7 +3596,7 @@ export class StreamingWsHandler {
     this.deps.mcpClientManager.closeSession(sessionId);
   }
 
-  private abortRunningExecution(sessionId: number, userId: number, aggressive = false): void {
+  private abortRunningExecution(sessionId: number): void {
     this.cancelFlags.get(sessionId)?.set(true);
     this.deps.agentLoop.requestCancel(sessionId);
     this.deps.shellSessionManager.closeByConversation(sessionId);
@@ -3639,10 +3605,7 @@ export class StreamingWsHandler {
     if (skillSync) skillSync.reject(new Error('会话已被取消'));
     const mcpSync = this.pendingMcpSyncs.get(sessionId);
     if (mcpSync) mcpSync.reject(new Error('会话已被取消'));
-    void aggressive;
     this.deps.askUserQuestionsRegistry.failAllForSession(sessionId);
-    void this.abortSubagentChildren(sessionId);
-    void userId;
   }
 
   /**
@@ -3666,7 +3629,6 @@ export class StreamingWsHandler {
     this.executionClaims.delete(sessionId);
     this.cancelFlags.delete(sessionId);
     this.pendingCancels.delete(sessionId);
-    this.autoConsumingSessionIds.delete(sessionId);
     this.deps.agentLoop.removeCancelFlag(sessionId);
   }
 
@@ -3682,7 +3644,7 @@ export class StreamingWsHandler {
    * 在途执行的 RUNNING 与已取消的 CANCELLED 都可能出现在这个位置。
    */
   private hasStaleExecutionClaim(sessionId: number): boolean {
-    if (!this.executionClaims.has(sessionId)) return false;
+    if (this.deps.dispatch || !this.executionClaims.has(sessionId)) return false;
     return this.cancelFlags.get(sessionId)?.get() === true;
   }
 
@@ -3729,14 +3691,25 @@ export class StreamingWsHandler {
 
   private async awaitExecutionRelease(sessionId: number, timeoutMillis: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMillis;
-    // 跨通道：IM 通道在途执行（飞书/钉钉/微信）也要等——插队流程会先 requestCancel 再调用本方法，
-    // 只等 WS 簿记会让插队执行与 IM 收尾并存，IM 迟到的 CANCELLED 可能覆盖插队执行刚写的 RUNNING。
-    while ((this.executionClaims.has(sessionId) || this.runningTasks.has(sessionId)
-      || this.isExternalSessionBusy(sessionId)) && Date.now() < deadline) {
+    // 唤醒先占 DB 槽，稍后才注册 flag；flag 注销也早于释放事务提交。
+    // 取消一次，之后只等实际交还；不能把自己的插队抑制标志算作在途执行。
+    let interrupted = false;
+    while (Date.now() < deadline && !this.cancelledInserts.has(sessionId)) {
+      if (!interrupted) {
+        if (this.cancelFlags.has(sessionId) || this.deps.agentLoop.getCancelFlag?.(sessionId) || this.isExternalSessionBusy(sessionId)) {
+          this.abortRunningExecution(sessionId);
+          interrupted = true;
+        } else if (this.executionClaims.has(sessionId)) {
+          this.pendingCancels.set(sessionId, Date.now());
+          interrupted = true;
+        }
+      }
+      const reserved = await this.deps.dispatch?.isReserved(sessionId);
+      if (!reserved && !this.executionClaims.has(sessionId) && !this.runningTasks.has(sessionId)
+        && !this.finishingDispatch.has(sessionId) && !this.isExternalSessionBusy(sessionId)) return true;
       await new Promise((r) => setTimeout(r, 100));
     }
-    return !this.executionClaims.has(sessionId) && !this.runningTasks.has(sessionId)
-      && !this.isExternalSessionBusy(sessionId);
+    return false;
   }
 
   /**

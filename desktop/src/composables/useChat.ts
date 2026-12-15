@@ -23,6 +23,7 @@ import {
   guardUploadsBeforeSend,
   waitForMessageSaved,
   awaitExecutionSettled,
+  SupersededWaitError,
   finalizeCancelledSession,
 } from './chatSessionActions'
 import { loadDislikedIds } from './useMessageFeedback'
@@ -223,6 +224,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   const switchingSession = ref(false)
   const sendingSessionId = ref<string | null>(null)
   const sessionId = ref<string | null>(null)
+  const dispatch = computed(() => sessionId.value ? sessionStore.getSessionDispatch(sessionId.value) : undefined)
   const workspace = ref('')
   const cloudProjectKey = ref('')
   const workspaceMode = ref<string>('new')
@@ -594,9 +596,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         await fetchMessages({ sessionId: sid, forceLatest: true })
       }
 
-      // Add user message to store
+      // 临时 ID 同时用于匹配直发抢占失败后的入队回执（可能由其他端触发）。
+      const eventId = generateUUID()
       sessionStore.addUserMessage(sid, {
-        id: `msg_${Date.now()}_user`,
+        id: `msg_${eventId}_user`,
         role: 'user',
         content: resolvedText,
         createdAt: nowDateTime(),
@@ -614,7 +617,6 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
 
       // Send message via WS
-      const eventId = generateUUID()
       setActiveExecution(sid, eventId)
       const sent = await wsSendMessage(sid, resolvedText, eventId, imageUrls, localSkills, agentsMdContent)
       if (!sent) {
@@ -653,9 +655,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     try {
       // Wait for completion (session_status reaches COMPLETED/FAILED)
-      await new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      })
+      await awaitExecutionSettled(sid)
 
       sending.value = false
       if (startedAt.value) {
@@ -676,6 +676,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         }
       }
     } catch (error: any) {
+      if (error instanceof SupersededWaitError) return
       sending.value = false
       initializingWorkspace.value = false
       initializingWorkspaceLabel.value = ''
@@ -704,15 +705,17 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     // 等待消息保存确认后立即返回，解锁输入框；Agent 在后台继续执行
     // 完成后的 sending / 刷新由 phase watcher 处理
     // 超时不得当作保存成功，否则 ChatPanel 会误清空输入并表现为「发送成功」
-    const saved = await waitForMessageSaved(sid)
+    let queued = false
+    const saved = await waitForMessageSaved(sid, { onQueued: () => { queued = true } })
 
     // 保存确认后按实际 phase 同步 sending：
     // - Agent 尚未进入 RUNNING 时复位，避免误显示停止按钮
     // - 若 RUNNING 已先到达则保持 true；后续由 phase watcher 接管
     // 必须用本次发送的 sid，而非 activeSession（等待期间用户可能已切走会话）
     if (String(sessionId.value) === String(sid)) {
-      sending.value = isActivePhase(sessionStore.getSessionPhase(sid))
+      sending.value = dispatch.value ? dispatch.value.mainState !== 'IDLE' : isActivePhase(sessionStore.getSessionPhase(sid))
     }
+    if (queued) return true // 已入队，无需等待本轮执行收尾
 
     if (!saved) {
       // 服务端未确认落库（落库前拒绝：本地执行端未连接 / 会话被占用 / 预算 BLOCK 等；
@@ -727,9 +730,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     // Fire-and-forget：记录本轮执行耗时（不阻塞返回）
     if (!pendingCallbacks.has(sid)) {
-      new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      }).then(() => {
+      awaitExecutionSettled(sid).then(() => {
         if (startedAt.value) {
           // 必须按本次发送的 sid 取消息：messages 绑的是活跃会话，等待期间用户可能已切走，
           // 否则耗时会写到另一个会话最后一条 assistant 上。
@@ -740,11 +741,19 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           }
           startedAt.value = null
         }
-      }).catch(() => {
+      }).catch(error => {
+        if (error instanceof SupersededWaitError) return
         startedAt.value = null
       })
     }
     return true
+  }
+
+  async function stopTask() {
+    const sid = sessionId.value
+    if (!sid || !dispatch.value?.canStopTask || dispatch.value.mainState !== 'IDLE') return
+    // 不调用 finalizeCancelledSession：已完成的主轮次不是本次取消对象。
+    if (!await wsCancel(sid, true)) ElMessage.error('停止失败，网络连接不可用，请重试')
   }
 
   async function stopExecution() {
@@ -786,7 +795,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       if (sessionId.value === sid) {
         sending.value = false
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof SupersededWaitError) return
       if (sessionId.value === sid) {
         sending.value = false
         startedAt.value = null
@@ -873,9 +883,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       }
 
       // Wait for completion
-      await new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      })
+      await awaitExecutionSettled(sid)
 
       sending.value = false
       if (startedAt.value) {
@@ -891,6 +899,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         fetchMessages({ sessionId: sid })
       }
     } catch (error: any) {
+      if (error instanceof SupersededWaitError) return
       sending.value = false
       // M-10：失败时回滚乐观编辑——恢复截断/更新前的完整消息列表。
       // 必须写回入口捕获的 sid：执行期用户可能已切到别的会话，
@@ -929,18 +938,17 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           fetchMessages()
         }
       }
-    } else if (phase === 'RUNNING' || phase === 'WAITING_APPROVAL') {
+    } else if ((phase === 'RUNNING' || phase === 'WAITING_APPROVAL') && dispatch.value?.mainState !== 'IDLE') {
       // Auto-sync sending state (covers queue auto-consume case)
       if (!sending.value) {
         sending.value = true
         startedAt.value = new Date().toISOString()
         if (sessionId.value && !pendingCallbacks.has(sessionId.value)) {
-          new Promise<void>((resolve, reject) => {
-            pendingCallbacks.set(sessionId.value!, { resolve, reject })
-          }).then(() => {
+          awaitExecutionSettled(sessionId.value).then(() => {
             sending.value = false
             startedAt.value = null
-          }).catch(() => {
+          }).catch(error => {
+            if (error instanceof SupersededWaitError) return
             sending.value = false
             startedAt.value = null
           })
@@ -949,9 +957,16 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     }
   })
 
+  // 调度释放可先于终态 phase 到达；不让过期的执行镜像阻止新的直发。
+  watch(() => dispatch.value?.mainState, state => {
+    if (state === 'IDLE' && sendingSessionId.value === sessionId.value) sending.value = false
+  })
+
   // --- Message Queue ---
 
-  const isActive = computed(() => isActivePhase(sessionStore.activeSession?.phase))
+  const isActive = computed(() => dispatch.value
+    ? dispatch.value.mainState !== 'IDLE' || !dispatch.value.canSendNow
+    : isActivePhase(sessionStore.activeSession?.phase))
 
   const { fetchQueue, insertQueueMessage, deleteQueueMessage, reorderQueueMessage } = useChatQueue(() => sessionId.value)
 
@@ -1077,7 +1092,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     // Sync sending state with the session's actual phase
     const phase = sessionStore.activeSession?.phase
-    const active = isActivePhase(phase)
+    const active = dispatch.value ? dispatch.value.mainState !== 'IDLE' : isActivePhase(phase)
     const cachedMessages = sessionStore.getMessages(sessionIdVal)
     // 后端会向该用户所有连接广播流式事件（不按 subscribe 过滤）。
     // 未打开过的进行中会话可能只缓存了残缺的 assistant 占位（无 user 消息），
@@ -1105,8 +1120,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           sendingSessionId.value = null
           startedAt.value = null
         })
-        .catch(() => {
-          if (sessionId.value !== sessionIdVal) return
+        .catch(error => {
+          if (error instanceof SupersededWaitError || sessionId.value !== sessionIdVal) return
           sending.value = false
           sendingSessionId.value = null
           startedAt.value = null
@@ -1173,6 +1188,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     sendMessageWithQueue,
     editAndResend,
     stopExecution,
+    stopTask,
+    dispatch,
     retryExecution,
     fetchMessages,
     retryHistoryLoad,

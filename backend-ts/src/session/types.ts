@@ -2,6 +2,10 @@ import type { MessageSearchGroup, MessageSearchHit, MessageSearchResult } from '
 export type { MessageSearchGroup, MessageSearchHit, MessageSearchResult };
 
 export interface Session {
+  taskEpoch?: number;
+  stoppedRunId?: string | null;
+  dispatchRevision?: number;
+  subagentHoldReason?: string | null;
   id?: number;
   userId: number;
   agentId?: number | null;
@@ -174,6 +178,14 @@ export interface SessionTodo {
 }
 
 export interface SubagentExecution {
+  parentEpoch?: number;
+  attemptNo?: number;
+  runtimeUserId?: number | null;
+  recoveryToken?: string | null;
+  executionOwner?: string | null;
+  executionLeaseUntil?: string | null;
+  leaseLive?: number;
+  cancelRequested?: number;
   id?: number;
   parentSessionId?: number | null;
   childSessionId?: number | null;
@@ -202,6 +214,7 @@ export interface SubagentExecution {
 /** 运行中子代理的轻量查询行：仅卡片展示所需字段，不读取结果正文。 */
 export interface RunningSubagentExecutionRow {
   id: number;
+  recoveryToken?: string | null;
   childSessionId: number | null;
   agentType: string | null;
   taskDescription: string | null;

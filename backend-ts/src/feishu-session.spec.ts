@@ -60,7 +60,7 @@ describe('createPinnedSessionAdapter', () => {
     const session = await pinnedSession('1', context as never, 9, '/ws/group');
     // 三步副作用缺一不可：漏掉机器人热切换/群名称刷新会让所有非话题群消息静默回归。
     expect(deps.resolveFeishuUserId).toHaveBeenCalledWith('1', context);
-    expect(deps.applyFeishuBotConfig).toHaveBeenCalledWith(9, 1);
+    expect(deps.applyFeishuBotConfig).toHaveBeenCalledWith(9, 1, 42);
     expect(deps.refreshFeishuChatTitle).toHaveBeenCalledWith('1', context);
     // 钉住值与执行身份原样返回：不读新指针，workspace 为 null 时回落 null。
     expect(session).toEqual({ id: 9, workspace: '/ws/group', executionUserId: 42 });

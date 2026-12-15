@@ -1474,6 +1474,7 @@ function openGroupFolder(group: { key: string }) {
  * 用于标准模式组内排序第一档（聚焦模式另有 sortByFocusPriority）。
  */
 function isTreeActive(session: Session): boolean {
+  if (dispatchStatus(session)) return true
   if (session.running) return true // 主任务自身活跃（原第一档，严格扩容为其子集）
   if (session.treeRunning === true) return true // 服务端聚合：树内有活跃相位
   // treeRunning === false 时服务端已判定整树无活跃相位，不信边路缓存里的残留活跃态
@@ -1554,6 +1555,13 @@ watch(groupedSessions, (groups) => {
   }
 })
 
+function dispatchStatus(session: Session): SidebarStatus | undefined {
+  const snapshot = sessionStore.getSessionDispatch(session.id)
+  if (!snapshot) return
+  if (snapshot.queuePausedReason === 'RECOVERY_REQUIRED') return 'failed'
+  if (snapshot.mainState !== 'IDLE' || snapshot.activeChildren || snapshot.unhandledResults || snapshot.queuePausedReason === 'WAKE_RESERVED') return 'running'
+}
+
 function statusOf(session: Session): SidebarStatus {
   const phaseClass = effectivePhaseClass(session)
   const unread = (!!session.unread || !!session.treeUnread || hasUnreadSideTask(session.id))
@@ -1562,8 +1570,8 @@ function statusOf(session: Session): SidebarStatus {
     phase: session.phase,
     pendingApproval: hasPendingApproval(session.id) || phaseClass === 'waiting',
     pendingQuestion: hasPendingQuestion(session.id),
-    failed: phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
-    running: phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
+    failed: dispatchStatus(session) === 'failed' || phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
+    running: dispatchStatus(session) === 'running' || phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
     unread,
   })
 }
@@ -1575,8 +1583,8 @@ function dataSectionStatus(session: Session): SidebarStatus {
     phase: session.phase,
     pendingApproval: hasPendingApproval(session.id) || phaseClass === 'waiting',
     pendingQuestion: hasPendingQuestion(session.id),
-    failed: phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
-    running: phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
+    failed: dispatchStatus(session) === 'failed' || phaseClass === 'failed' || session.phase === 'FAILED' || !!session.treeFailed,
+    running: dispatchStatus(session) === 'running' || phaseClass === 'running' || !!session.running || !!session.treeRunning || hasActiveSideTask(session.id),
     unread: !!session.unread || !!session.treeUnread || hasUnreadSideTask(session.id),
   })
 }

@@ -844,7 +844,7 @@ export class SessionService {
       if (fresh == null) {
         return;
       }
-      if (fresh.phase === 'RUNNING' || fresh.phase === 'WAITING_APPROVAL'
+      if (('activeRunId' in fresh && fresh.activeRunId) || fresh.phase === 'RUNNING' || fresh.phase === 'WAITING_APPROVAL'
         || fresh.phase === 'RESUMING' || fresh.phase === 'CANCELLING') {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '会话运行中，无法删除');
       }

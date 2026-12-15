@@ -14,6 +14,7 @@ import type { RuntimeDataResolver } from './harness/runtime/runtime-data-resolve
 import type { ModelService } from './model/model.service.js';
 import type { LlmAuthResolver } from './harness/llm/llm-auth.js';
 import type { SystemSettingService } from './settings/settings.service.js';
+import type { UserAgentModelService } from './model/user-agent-model.service.js';
 import type { FeishuMessageService } from './feishu/message.service.js';
 import type { MysqlFeishuMessageRepository } from './feishu/message.repository.js';
 import type { DockerSendBytesBridge } from './harness/container/read-bytes-bridge.js';
@@ -117,6 +118,7 @@ export interface HarnessEngineDeps {
   companySsoInjector: any;
   larkUatInjector: any;
   settingService: SystemSettingService;
+  userAgentModelService?: UserAgentModelService | null;
   runtimeResolver: RuntimeDataResolver;
   modelService: ModelService;
   /** LLM 出站凭证解析器（图片工具等 ecp 模式用）；缺省时只用模型配置的固定 Key。 */
@@ -430,6 +432,8 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     d.settingService,
     // 执行进展播报配置（2026-11-30 §3.4）：四键一次读齐 + fail-open，buildContext 快照
     d.settingService,
+    // 用户级 Agent 模型偏好（2026-12-15）：buildContext 仅在 session.model_id 为空时兜底。
+    d.userAgentModelService ?? null,
   );
   d.holder.harness = harness;
 

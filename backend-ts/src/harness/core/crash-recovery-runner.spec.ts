@@ -60,6 +60,7 @@ function makeRunner(
     removeCancelFlag: vi.fn(),
   };
   const registry = { send: vi.fn() };
+  const heartbeat = { clear: vi.fn() };
   const onExecutionFinished = vi.fn().mockResolvedValue(undefined) as (
     sessionId: number, userId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED',
   ) => Promise<void>;
@@ -71,7 +72,7 @@ function makeRunner(
     agentLoop as never,
     registry as never,
     {} as never,
-    { clear: vi.fn() } as never,
+    heartbeat as never,
     { selectBySessionId: vi.fn().mockResolvedValue([]) } as never,
     { selectById: vi.fn().mockResolvedValue(null), selectDefault: vi.fn().mockResolvedValue(null) } as never,
     runtimeDir,
@@ -79,9 +80,63 @@ function makeRunner(
     onExecutionFinished,
     undefined,
     extra,
+    undefined,
+    9081,
   );
-  return { runner, registry, taskTerminalService, harnessService, pending, onExecutionFinished, sessionService };
+  return {
+    runner, registry, taskTerminalService, harnessService, pending, onExecutionFinished, sessionService,
+    sessionMapper, session, agentLoop, heartbeat,
+  };
 }
+
+describe('CrashRecoveryRunner dispatch ownership', () => {
+  it('excludes result wakes and unexpired dispatches from startup and orphan scans', async () => {
+    const { runner, sessionMapper, session, pending } = makeRunner();
+    sessionMapper.selectByPhase.mockImplementation(async (phase: string) => phase === 'RUNNING' ? [
+      { ...session, dispatchKind: 'RESULT_WAKE', dispatchLeaseUntil: '2000-01-01 00:00:00.000' },
+      { ...session, id: 8, dispatchKind: 'FRESH_USER', dispatchLeaseUntil: '2099-01-01 00:00:00.000' },
+    ] : []);
+
+    await runner.run();
+    await runner.sweepOrphans();
+    expect(pending).toHaveLength(0);
+    expect(sessionMapper.selectById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { phase: 'RUNNING', dispatchKind: 'RESULT_WAKE', dispatchLeaseUntil: null },
+    { phase: 'RESUMING', dispatchKind: 'RESULT_WAKE', dispatchLeaseUntil: '2000-01-01 00:00:00.000' },
+    { phase: 'RUNNING', dispatchKind: 'FRESH_USER', dispatchLeaseUntil: '2099-01-01 00:00:00.000' },
+  ])('rechecks $phase/$dispatchKind before any recovery or cleanup', async dispatch => {
+    const extra = vi.fn();
+    const ctx = makeRunner(extra);
+    // 候选快照仍是普通用户执行，等到实际开跑时调度权已变更。
+    ctx.sessionMapper.selectById.mockResolvedValue({ ...ctx.session, ...dispatch });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(ctx.sessionMapper.selectById).toHaveBeenCalledWith(7);
+    expect(ctx.sessionService.cleanupIncompleteTail).not.toHaveBeenCalled();
+    expect(ctx.sessionService.updatePhase).not.toHaveBeenCalled();
+    expect(ctx.registry.send).not.toHaveBeenCalled();
+    expect(ctx.agentLoop.registerCancelFlag).not.toHaveBeenCalled();
+    expect(extra).not.toHaveBeenCalled();
+    expect(ctx.harnessService.execute).not.toHaveBeenCalled();
+    expect(ctx.taskTerminalService.finishExecution).not.toHaveBeenCalled();
+    expect(ctx.agentLoop.removeCancelFlag).not.toHaveBeenCalled();
+    expect(ctx.heartbeat.clear).not.toHaveBeenCalled();
+    expect(ctx.onExecutionFinished).not.toHaveBeenCalled();
+  });
+
+  it('still recovers ordinary executions after lease expiry', async () => {
+    const { runner, sessionMapper, session, pending, harnessService } = makeRunner();
+    const expired = { ...session, dispatchKind: 'FRESH_USER', dispatchLeaseUntil: '2000-01-01 00:00:00.000' };
+    sessionMapper.selectByPhase.mockResolvedValue([expired]);
+    sessionMapper.selectById.mockResolvedValue(expired);
+    await runner.run();
+    await Promise.all(pending);
+    expect(harnessService.execute).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('CrashRecoveryRunner.createExtraListeners', () => {
   it('composesExtraListenerWithWsListener', async () => {
@@ -919,6 +974,23 @@ describe('CrashRecoveryRunner.recoverFailedSessions', () => {
     const result = await runner.recoverFailedSessions([7]);
     expect(result).toEqual({ accepted: [], skipped: [{ id: 7, reason: 'NOT_FAILED' }] });
     expect(submitted).toHaveLength(0);
+  });
+
+  it('skips reserved sessions before submit and suppresses callbacks when a wake wins after submit', async () => {
+    const { runner, sessionMapper, submitted, onExecutionFinished, harnessService } = makeFailedRunner();
+    const onSessionFinished = vi.fn();
+    const wake = { id: 7, userId: 42, phase: 'RUNNING', dispatchKind: 'RESULT_WAKE' };
+    sessionMapper.selectById.mockResolvedValueOnce({ ...wake, phase: 'FAILED' });
+    const skipped = await runner.recoverFailedSessions([7]);
+    expect(skipped.skipped).toEqual([{ id: 7, reason: 'ALREADY_RUNNING' }]);
+    expect(submitted).toHaveLength(0);
+
+    await runner.recoverFailedSessions([7], { onSessionFinished });
+    sessionMapper.selectById.mockResolvedValueOnce(wake);
+    await submitted[0]();
+    expect(harnessService.execute).not.toHaveBeenCalled();
+    expect(onExecutionFinished).not.toHaveBeenCalled();
+    expect(onSessionFinished).not.toHaveBeenCalled();
   });
 
   it('skipsLocalModeAndLocallyActiveSessions', async () => {

@@ -1,3 +1,5 @@
+import { ImDispatch, canRelayImQueue } from '../feishu/im-dispatch.js';
+import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import { FeishuCardProgressListener, countCompletedAgentRounds, type FeishuCardProgress } from '../feishu/card-progress-listener.js';
 import { CompositeAgentEventListener } from '../harness/core/composite-agent-event-listener.js';
@@ -97,7 +99,7 @@ interface P2pOutcome {
 
 export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
   private readonly mutex = new Map<number, Promise<void>>();
-  private readonly busy = new Set<number>();
+  private readonly busy = new ImDispatch();
   private readonly cancelFlags = new Map<number, CancelFlag>();
   private readonly interrupted = new Set<number>();
   private readonly p2pChatMutex = new Map<string, Promise<void>>();
@@ -138,6 +140,10 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     onQueuesDrained?: (sessionId: number) => void;
     createQueueCard?: (context: DingtalkInboundContext, queueId: number, sessionId: number, rankNo?: number) => Promise<string | null>;
     resolveBotId?: (accountId: string) => number;
+    /** 每轮执行前重放机器人/用户偏好配置（技术方案 2026-12-15）。 */
+    applyBotConfig?: (sessionId: number, botId: number, executionUserId: number | null) => Promise<void>;
+    /** 失败卡重试前只重放用户偏好（无机器人上下文；技术方案 2026-12-15 §6.3）。 */
+    applyUserModelPreference?: (sessionId: number, executionUserId: number | null) => Promise<void>;
     /**
      * 渠道控制命令 `/stop`：终止指定会话的进行中执行（与互动卡「取消」同一服务闭包，装配层同喂两处）。
      * 返回 true=已置取消（含崩溃恢复补写终态），false=空闲。未配置时命令回「暂不支持」。
@@ -182,25 +188,27 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     let outcome: { ok: true } | { ok: false; reason: 'BUSY' | 'NOT_FAILED' | 'NO_PROGRESS' } = { ok: false, reason: 'BUSY' };
     await this.withLock(sessionId, async () => {
       if (await this.isBusyOrRecovering(sessionId)) return;
-      // 与 busy.add 同一同步段复检 WS 占位（同 executeWithSession 的说明）。
+      // 与 reserve 同一同步段复检 WS 占位（同 executeWithSession 的说明）。
       if (this.options.isSessionExecuting?.(sessionId) === true) return;
-      this.busy.add(sessionId);
-      const progress = await createProgress().catch(() => null);
+      const finish = await this.busy.reserve(sessionId, 'FRESH_USER');
+      if (finish == null) return;
+      const progress = await Promise.resolve().then(createProgress).catch(() => null);
       if (progress == null) {
-        this.busy.delete(sessionId);
+        await finish();
         outcome = { ok: false, reason: 'NO_PROGRESS' };
         return;
       }
       outcome = { ok: true };
-      void this.runRetry(sessionId, progress).then(async (phase) => {
-        this.busy.delete(sessionId);
-        this.interrupted.delete(sessionId);
+      void (async () => {
+        let phase: 'COMPLETED' | 'FAILED' | 'CANCELLED' = 'FAILED';
+        try {
+          phase = await this.runRetry(sessionId, progress);
+        } finally {
+          this.interrupted.delete(sessionId);
+          await finish(phase);
+        }
         if (phase !== 'FAILED') await this.drainNextIfPending(sessionId);
-      }).catch((error) => {
-        this.busy.delete(sessionId);
-        this.interrupted.delete(sessionId);
-        console.error(`钉钉重试后台执行未捕获异常, sessionId=${sessionId}`, error);
-      });
+      })().catch((error) => console.error(`钉钉重试后台执行未捕获异常, sessionId=${sessionId}`, error));
     });
     return outcome;
   }
@@ -379,6 +387,10 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       return null;
     }
     await this.awaitFileIngest(session.id);
+    // 已经判忙持久化的消息重投时不能重新获得首次准入。
+    if (sessionDispatch() && context.messageId && await this.options.queueService?.hasMessage?.(
+      this.options.resolveBotId?.(context.accountId) ?? Number(context.accountId), context.messageId,
+    )) return null;
     const built = await this.buildMessage(context, session.workspace ?? null);
     if (await this.isBusyOrRecovering(session.id)) {
       await this.enqueueMessage(session.id, context, built, session);
@@ -391,19 +403,23 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         await this.enqueueMessage(session.id, context, built, session);
         return;
       }
-      // 与 busy.add 同一同步段复检 WS 占位：两套簿记的「检查-占位」必须是原子的，
+      // 与 reserve 同一同步段复检 WS 占位：两套簿记的「检查-占位」必须是原子的，
       // 否则 WS 恰在 isBusyOrRecovering 的 await 期间占位时会双跑。
       if (this.options.isSessionExecuting?.(session.id) === true) {
         await this.enqueueMessage(session.id, context, built, session);
         return;
       }
-      this.busy.add(session.id);
-      executed = true;
+      const finish = await this.busy.reserve(session.id, 'FRESH_USER');
+      if (finish == null) {
+        await this.enqueueMessage(session.id, context, built, session);
+        return;
+      }
       try {
+        executed = true;
         phase = await this.executeDirect(session.id, context, built, session);
       } finally {
-        this.busy.delete(session.id);
         this.interrupted.delete(session.id);
+        await finish(phase);
       }
     });
     if (executed) {
@@ -437,6 +453,12 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     let savedId: number | null = null;
     const swap = built.persisted !== built.forModel;
     try {
+      if (this.options.applyBotConfig != null) {
+        const botId = this.options.resolveBotId?.(context.accountId) ?? Number(context.accountId);
+        if (Number.isFinite(botId)) {
+          await this.options.applyBotConfig(sessionId, botId, executionUserId);
+        }
+      }
       try {
         const progress = await this.options.createProgressCard?.(context, sessionId) ?? null;
         if (progress != null) cardListener = new FeishuCardProgressListener(progress);
@@ -459,6 +481,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       await this.broadcastRunning(sessionId, executionId, executionUserId);
       const listener = await this.options.listenerFactory?.(sessionId, context, executionId);
       if (listener == null) throw new Error('Dingtalk listenerFactory is required to execute a harness session');
+      this.busy.started(sessionId);
       await this.options.harnessService.execute(
         sessionId, eventId || null,
         cardListener == null ? listener : CompositeAgentEventListener.of(listener, cardListener),
@@ -519,6 +542,13 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         // 读取失败回落 owner（与崩溃恢复同源语义），但留痕：否则「身份漂移」在故障时静默复现。
         console.warn(`钉钉重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${errorText(e)}`);
       }
+      try {
+        await this.options.applyUserModelPreference?.(sessionId, retryRuntimeUserId);
+      } catch (error) {
+        // 偏好只是辅助信息，写回失败不应阻断重试执行。
+        console.warn(`钉钉重试应用用户模型偏好失败, sessionId=${sessionId}: ${errorText(error)}`);
+      }
+      this.busy.started(sessionId);
       await this.options.harnessService.execute(
         sessionId, null, CompositeAgentEventListener.of(listener, cardListener), cancelFlag, retryRuntimeUserId,
       );
@@ -585,25 +615,15 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     const phase = await this.withLock(sessionId, async () => {
       if (await this.isBusyOrRecovering(sessionId)) return null;
       if (this.hasPendingAttachments(sessionId)) await this.persistPendingAttachments(sessionId, executionUserId);
-      if (queueService == null) {
-        drainedIdle = true;
-        return null;
-      }
-      // 与 busy.add 同一同步段复检 WS 占位（同 executeWithSession 的说明），
-      // 占位提前到 claimNext 之前：WS 检查-占位若恰好插在 DB 往返期间，会看到本会话已忙而让行。
-      if (this.options.isSessionExecuting?.(sessionId) === true) return null;
-      this.busy.add(sessionId);
-      try {
-        const item = await queueService.claimNext(sessionId);
-        if (item == null) {
-          drainedIdle = true;
-          return null;
-        }
-        return await this.executeQueued(sessionId, item);
-      } finally {
-        this.busy.delete(sessionId);
-        this.interrupted.delete(sessionId);
-      }
+      const result = await this.busy.drain(sessionId, queueService,
+        () => this.options.isSessionExecuting?.(sessionId) === true,
+        async (item) => {
+          try { return await this.executeQueued(sessionId, item); }
+          finally { this.interrupted.delete(sessionId); }
+        });
+      if (result !== 'EMPTY') return result;
+      drainedIdle = await canRelayImQueue(sessionId);
+      return null;
     });
     if (drainedIdle) {
       // 钉钉队列排空且会话空闲：接力消费平台排队消息（定时任务/Webhook/插队），
@@ -753,6 +773,9 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
   private async dropQueued(sessionId: number): Promise<void> {
     const queue = this.options.queueService;
     if (queue == null) return;
+    // 主动放弃是丢弃而非消费，不能先把旧项认领成 RUNNING。
+    if (queue.discardQueued) return queue.discardQueued(sessionId);
+    if (sessionDispatch()) return;
     for (;;) {
       const item = await queue.claimNext(sessionId);
       if (item == null) return;

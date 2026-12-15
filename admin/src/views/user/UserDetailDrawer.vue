@@ -70,6 +70,11 @@
           <UserUsageTab :user-id="user.id" />
         </el-tab-pane>
 
+        <!-- 模型偏好（lazy：首次激活才请求；读 user:read，写操作由组件按 user:write 禁用） -->
+        <el-tab-pane v-if="canViewModels" label="模型偏好" name="models" lazy>
+          <UserAgentModelPreferences :user-id="user.id" />
+        </el-tab-pane>
+
         <!-- 定时任务 -->
         <el-tab-pane label="定时任务" name="tasks">
           <el-table :data="tasks" v-loading="loadingTabs['tasks']" size="small" stripe>
@@ -214,6 +219,7 @@ import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 import { phaseLabel } from '../../utils/labels'
 import { useAuthStore } from '../../stores/auth'
 import UserUsageTab from './components/UserUsageTab.vue'
+import UserAgentModelPreferences from './components/UserAgentModelPreferences.vue'
 import MemoryManagePanel from '../memory/components/MemoryManagePanel.vue'
 
 interface UserRow {
@@ -255,6 +261,8 @@ const canManageContainer = computed(() => authStore.hasPermission('container:man
 const canViewUsage = computed(() => authStore.hasPermission('analytics:read'))
 /** 记忆 Tab（2026-11-13 用户详情记忆管理）：读 memory:read，写操作由面板按 memory:write 控制显隐。 */
 const canViewMemory = computed(() => authStore.hasPermission('memory:read'))
+/** 模型偏好 Tab（2026-12-15 用户级 Agent 默认模型）：读 user:read，写操作由组件按 user:write 禁用。 */
+const canViewModels = computed(() => authStore.hasPermission('user:read'))
 const recycling = ref(false)
 
 async function recycleContainer() {
@@ -339,7 +347,8 @@ function handleOpen() {
   // 深链可指定 initialTab；目标 Tab 无权限（如 usage 未授 analytics:read / memory 未授 memory:read）时回落会话
   activeTab.value = props.initialTab === 'usage' && canViewUsage.value ? 'usage'
     : props.initialTab === 'memory' && canViewMemory.value ? 'memory'
-      : 'sessions'
+      : props.initialTab === 'models' && canViewModels.value ? 'models'
+        : 'sessions'
   sessionsPage.value = 1
   tasksPage.value = 1
   // 抽屉复用同一组件实例：先清空上一位用户的数据，避免加载期间透出旧明细

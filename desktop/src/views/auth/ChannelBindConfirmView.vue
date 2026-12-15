@@ -116,8 +116,9 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 async function loadPreview(): Promise<void> {
   phase.value = 'loading'
   try {
+    // 响应拦截器已把 Result 信封拆开并返回载荷本身，这里不能再取一层 .data
     const { data } = await api.get(`/${channel.value}/binding/pending`, { params: { state: state.value } })
-    preview.value = (data?.data ?? null) as ChannelBindPreview | null
+    preview.value = (data ?? null) as ChannelBindPreview | null
     if (preview.value == null) {
       failMessage.value = '未找到绑定信息'
       result.value = { status: 'failed', message: failMessage.value, senderName: null }
@@ -139,7 +140,7 @@ async function confirmBind(): Promise<void> {
   phase.value = 'binding'
   try {
     const { data } = await api.post(`/${channel.value}/binding/complete`, { state: state.value })
-    result.value = (data?.data ?? { status: 'failed', message: '绑定失败', senderName: null }) as ChannelBindResult
+    result.value = (data ?? { status: 'failed', message: '绑定失败', senderName: null }) as ChannelBindResult
   } catch (err) {
     result.value = { status: 'failed', message: extractErrorMessage(err, '绑定失败，请稍后重试'), senderName: null }
   } finally {

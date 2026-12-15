@@ -91,10 +91,10 @@ completePendingAfterBind(params: {
   release(state): Promise<void>;
   failClaimed(state): Promise<void>;
   notifyMismatch?(pending): Promise<void>;
-}): Promise<'no-pending' | 'replayed' | 'identity-mismatch' | 'replay-failed'>
+}): Promise<'no-pending' | 'replayed' | 'identity-mismatch' | 'identity-missing' | 'replay-failed'>
 ```
 
-调用方三处：ECP 回调（`create-app.ts:339`，原逻辑原样迁入）、飞书密码 complete、钉钉密码 complete。unionId 一律取待重放事件里的发送者身份（飞书 `senderUnionId ?? senderId`；钉钉 `senderUnionId`，`bind` 第三参传 `senderUserid`）。
+调用方三处：ECP 回调（`create-app.ts:339`，原逻辑原样迁入）、飞书密码 complete、钉钉密码 complete。unionId 一律取待重放事件里的发送者身份（飞书 `senderUnionId ?? senderId`；钉钉 `senderUnionId ?? senderUserid`——钉钉事件经常不带 `senderUnionId`，回退到入站匹配主键 userid；`bind` 第三参传 `senderUserid`）。待重放事件完全取不到身份时返回 `identity-missing`（置 FAILED、不重放），不得静默按成功处理。
 
 **本期不做「批量补投同发送者的其它待重放消息」**（原飞书版方案中的增强项降级为后续任务）：两侧 pending 表均无 sender 索引列，做它需要迁移；单条补投已满足本期需求，连发多条时未补投的行由启动恢复兜底（飞书已核实 `app-lifecycle.ts:113`；钉钉已核实**无** pending 启动恢复——`inbound-queue.repository` 的 `listRecoverable` 是入站队列，另一回事——用户重发一条即正常）。
 
@@ -129,7 +129,7 @@ completePendingAfterBind(params: {
 | 完成 | `POST /v1/feishu/binding/complete` body `{ state }` | `POST /v1/dingtalk/binding/complete` body `{ state }` |
 
 - **预览**（失败不落库）：返回 `{ senderName, chatType, expiresAt, currentUser, willRebind }`。按 state 查 pending 行（状态 SENT、未过期；飞书按 `created_at + PASSWORD_BIND_LINK_TTL_MS` 判断，钉钉按 `expires_at` 列）；`willRebind` = 当前账号已有其它 unionId 绑定（`bind` 改绑语义的前置明示）。
-- **完成**：调 §4.1 编排，结局映射 `replayed → success`、`replay-failed → partial`、`identity-mismatch → failed`（文案复用 `FEISHU_ECP_IDENTITY_MISMATCH_TEXT` 同口径并触发 notifyMismatch——飞书走现有 `notifyFeishuPendingMismatch`；钉钉本期通知可先落结果页文案，飞书侧通知机制平移为后续增强）、`no-pending → failed`（「链接已失效或已使用」）。响应带 `senderName`。
+- **完成**：调 §4.1 编排，结局映射 `replayed → success`、`replay-failed → partial`、`identity-mismatch → failed`（文案复用 `FEISHU_ECP_IDENTITY_MISMATCH_TEXT` 同口径并触发 notifyMismatch——飞书走现有 `notifyFeishuPendingMismatch`；钉钉本期通知可先落结果页文案，飞书侧通知机制平移为后续增强）、`identity-missing → failed`（「无法识别你的飞书/钉钉身份，请回 IM 重新发送一条消息」）、`no-pending → failed`（「链接已失效或已使用」）。响应带 `senderName`。
 - **TTL 校验在预览与 complete 两处都做**：飞书 `claim` 只查 status（SENT，或 CLAIMED 超 10 分钟可被接管恢复），**不拦 created_at 过期**；钉钉 claim 自带 `expires_at` 判断。飞书 complete 在调编排前按 `created_at + PASSWORD_BIND_LINK_TTL_MS` 复查，超期直接返回 failed——否则「预览已过期仍可 complete」。
 - 并发/幂等：`claim(state)` SENT→CLAIMED 原子更新（affectedRows 检查），重复提交返回 `no-pending`；飞书启动恢复已兜底。
 
@@ -188,6 +188,7 @@ completePendingAfterBind(params: {
 | `password.login.enabled=false`（且各 OAuth/ECP 也关） | 配置校验 `assertInteractiveLoginRemains`（`settings/settings.service.ts:796`）本就禁止这种组合，不会出现；若库被直改，回退文本不变 |
 | 链接过期/已被使用 | 预览或 complete 返回 failed「链接已过期或已使用，请回 IM 重新发送一条消息」；飞书卡「重新获取链接」照常换发，钉钉重发消息 |
 | complete 成功但补投异常 | partial 档「绑定已生效，原消息未恢复，请回 IM 重发」；state 由 `release` 置回 SENT 供恢复重试（与 ECP 一致） |
+| 待重放事件取不到发送者身份 | failed 档「无法识别你的飞书/钉钉身份，请回 IM 重新发送一条消息」，pending 置 FAILED、不重放、不写绑定（不得报成功） |
 | 用户在确认页停留过久后点确认 | 超过 TTL → failed，引导重发 |
 | 用户点取消（预览后不确认） | 不绑定不补投，state 不消费；页面「已取消」，TTL 内可返回重新确认 |
 | OAuth/ECP 已开通 | 链接生成优先级不变，密码档不触发 |

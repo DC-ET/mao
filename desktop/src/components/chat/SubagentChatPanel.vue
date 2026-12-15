@@ -56,7 +56,10 @@
         :session-id="sid"
         @retry="handleRetryExecution"
       />
-      <p class="readonly-hint">子代理由主会话委派，不可在此追问或单独停止。可在主会话点击停止以取消。</p>
+      <p class="readonly-hint">
+        子代理由主会话委派，追问请前往主会话。
+        <button v-if="sending" type="button" :disabled="phase === 'CANCELLING'" @click="cancelChild">取消此子代理</button>
+      </p>
     </div>
 
     <CommandEditDialog ref="commandEditDialogRef" />
@@ -94,7 +97,11 @@ const props = defineProps<{
 }>()
 
 const sessionStore = useSessionStore()
-const { subscribe, unsubscribe, retryExecution, sendAskUserQuestionsResult } = useStreamWS()
+const { subscribe, unsubscribe, retryExecution, sendAskUserQuestionsResult, cancel } = useStreamWS()
+
+async function cancelChild() {
+  if (!await cancel(sid.value)) ElMessage.error('取消失败，网络连接不可用，请重试')
+}
 const { pendingApprovals, confirmApproval } = useToolApprovals()
 const commandEditDialogRef = ref<InstanceType<typeof CommandEditDialog>>()
 

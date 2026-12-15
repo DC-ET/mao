@@ -289,6 +289,8 @@ function makeHarness(
     agentReportSwitch: null,
     // 执行进展播报配置（2026-11-30）：缺省 null = 未注入（机制整体关闭）
     progressNoteSettings: null,
+    // 用户级 Agent 模型偏好（2026-12-15）：缺省 null = 未注入（无偏好）
+    userAgentModelPreference: null,
     ...overrides,
   };
 
@@ -324,6 +326,7 @@ function makeHarness(
     deps.featuredToolModels ?? null,
     deps.agentReportSwitch ?? null,
     deps.progressNoteSettings ?? null,
+    deps.userAgentModelPreference ?? null,
   );
   return { service, ...deps };
 }
@@ -498,6 +501,39 @@ describe('HarnessService.buildContext and execute', () => {
     });
   });
 
+  it('modelResolutionPrefersUserPreferenceBeforeAgentDefaultWhenSessionHasNoExplicitModel', async () => {
+    const userAgentModelPreference = { resolveForUser: vi.fn(async () => 21) };
+    const { service } = makeHarness({ userAgentModelPreference });
+    service['llmModelMapper'].selectById.mockImplementation(async (id: number) =>
+      (id === 21 || id === 9 ? { ...model(), id, name: `model-${id}` } : null),
+    );
+    (service['agentMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 2, name: 'Coder', systemPrompt: 'You are a coder', defaultModelId: 9,
+    });
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: null,
+    });
+    const ctx = await service.buildContext(10, null, null, false, 67);
+    expect(userAgentModelPreference.resolveForUser).toHaveBeenCalledWith(67, 2);
+    expect(ctx.modelConfig?.id).toBe(21);
+  });
+
+  it('modelResolutionKeepsExplicitSessionModelAndSkipsPreference', async () => {
+    const userAgentModelPreference = { resolveForUser: vi.fn(async () => 21) };
+    const { service } = makeHarness({ userAgentModelPreference });
+    service['llmModelMapper'].selectById.mockImplementation(async (id: number) =>
+      ({ ...model(), id, name: `model-${id}` }),
+    );
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: 55,
+    });
+    const ctx = await service.buildContext(10, null, null, false, 67);
+    expect(userAgentModelPreference.resolveForUser).not.toHaveBeenCalled();
+    expect(ctx.modelConfig?.id).toBe(55);
+  });
+
   it('buildContextLoadsCloudSessionAndFiltersWeixinTools', async () => {
     const { service, skillSync, promptEngine, toolRegistry, sessionService } = makeHarness();
     const ctx = await service.buildContext(10);
@@ -593,7 +629,18 @@ describe('HarnessService.buildContext and execute', () => {
     expect(skillSync.getUserSkillDocuments).toHaveBeenCalledWith(67);
   });
 
-  it('身份不一致时注入执行身份显示名，身份一致时不查库', async () => {
+  it('只为主执行读取平台排队数量，不取排队消息正文', async () => {
+    const queryOne = vi.fn(async () => ({ n: 3 }));
+    const { service, sessionMapper } = makeHarness({ db: { queryOne } });
+    expect((await service.buildContext(10)).backgroundQueuedCount).toBe(3);
+    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('COUNT(*) AS n FROM message_queue'), [10]);
+    queryOne.mockClear();
+    sessionMapper.selectById.mockResolvedValue({ id: 10, sessionType: 'SUBAGENT', userId: 7, agentId: 2 });
+    expect((await service.buildContext(10)).backgroundQueuedCount).toBeUndefined();
+    expect(queryOne).not.toHaveBeenCalled();
+  });
+
+  it('身份不一致时注入执行身份显示名，身份一致时不查显示名', async () => {
     const queryOne = vi.fn(async () => ({ displayName: '杨佳毅' }));
     const { service } = makeHarness({ db: { queryOne } });
     const ctx = await service.buildContext(10, null, null, false, 67);
@@ -603,7 +650,7 @@ describe('HarnessService.buildContext and execute', () => {
     queryOne.mockClear();
     const same = await service.buildContext(10);
     expect(same.runtimeUserDisplayName).toBeNull();
-    expect(queryOne).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalledWith(expect.stringContaining('display_name'), expect.anything());
     // 查库失败只降级显示名，不影响身份本身（best-effort）。
     const failing = makeHarness({
       db: { queryOne: vi.fn(async () => { throw new Error('db down'); }) },

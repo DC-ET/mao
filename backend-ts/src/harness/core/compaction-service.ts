@@ -4,6 +4,7 @@ import { CompactionConfig } from './compaction-config.js';
 import type { PersistedChatMessage } from './persisted-chat-message.js';
 import { TokenEstimator } from './token-estimator.js';
 import { RequestSizeEstimator } from './request-size.js';
+import { sharedCompactionMessages } from './subagent-history.js';
 import { stripImagesForCompaction } from './compaction-image-stripper.js';
 import { harnessLog } from '../log.js';
 
@@ -248,7 +249,7 @@ export class CompactionService {
   }
 
   deriveRequest(source: ChatRequest, appendedUserContent: string): ChatRequest {
-    const messages: ChatMessage[] = source.messages ? [...source.messages] : [];
+    const messages = sharedCompactionMessages(source.messages ?? []);
     messages.push({ role: 'user', content: appendedUserContent });
     // 展开源请求以保留 promptCacheKey：Responses 网关按该键做上游粘性路由，
     // 丢掉后压缩请求无法打到主请求刚写过的前缀缓存分片。

@@ -1,3 +1,4 @@
+import * as coordinator from '../session/session-dispatch-coordinator.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH, OpenRunService, type OpenRunDeps } from './open-run.service.js';
@@ -61,6 +62,38 @@ function makeHarness(options: { agentEnabled?: number | null; agentFound?: boole
 }
 
 describe('OpenRunService（P1/P2 共用执行流）', () => {
+  it.each(['WEBHOOK', 'API', 'SIGNAL'] as const)('%s 准入被拒按原来源入队，不改 phase、不释放他人占位', async (source) => {
+    const dispatch = { tryStart: vi.fn(async () => null), finish: vi.fn() };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    try {
+      const h = makeHarness();
+      const result = await h.service.run({ sessionId: 11, userId: 7, agentId: 5, message: 'go', source, triggerId: 12, callLogId: 23 });
+      expect(dispatch.tryStart).toHaveBeenCalledWith(11, source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
+      expect(result.queued).toBe(true);
+      expect(h.enqueue).toHaveBeenCalledWith(11, 7, 'go', null, null, source, 12, 23);
+      expect(h.sessionService.updatePhase).not.toHaveBeenCalled();
+      expect(dispatch.finish).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  it.each(['CANCELLED', 'FAILED', 'COMPLETED', 'RELEASED'] as const)('哨兵回读终态 %s，只收尾本次 run', async (status) => {
+    const dispatch = { tryStart: vi.fn(async () => 's'), finish: vi.fn() };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    try {
+      const h = makeHarness();
+      const input = { sessionId: 11, userId: 7, agentId: 5, message: 'go', source: 'SIGNAL' as const };
+      if (status === 'RELEASED') {
+        h.sessionService.saveMessage.mockRejectedValueOnce(new Error('save'));
+        await expect(h.service.run(input)).rejects.toThrow('save');
+        expect(h.liveExecution).not.toHaveBeenCalled();
+      } else {
+        h.liveExecution.mockImplementationOnce(async () => h.sessionService.getSession.mockResolvedValue(session({ phase: status })));
+        expect((await h.service.run(input)).terminalPhase).toBe(status);
+      }
+      expect(dispatch.finish).toHaveBeenCalledTimes(1);
+      expect(dispatch.finish).toHaveBeenCalledWith(11, 's', status);
+    } finally { spy.mockRestore(); }
+  });
   it('Agent 不存在 / 停用拒绝', async () => {
     const missing = makeHarness({ agentFound: false });
     await expect(missing.service.run({ userId: 7, agentId: 5, message: 'go', source: 'API' })).rejects.toMatchObject({ code: 3001 });

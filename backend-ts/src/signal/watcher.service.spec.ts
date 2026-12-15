@@ -2313,7 +2313,7 @@ describe('WatcherService 指定执行会话（SPECIFIED_SESSION，V197）', () =
     await h.service.runCheck(1);
     expect(h.getSession).toHaveBeenCalledWith(42);
     expect(h.openRun.run).toHaveBeenCalledTimes(1);
-    expect(h.openRun.run.mock.calls[0]![0].sessionId).toBe(42);
+    expect(h.openRun.run).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 42, source: 'SIGNAL' }));
     expect(h.watchers.get(1)!.specifiedSessionId).toBe(42);
     expect(h.watchers.get(1)!.reuseSessionId).toBeNull();
     expect(h.checks[0]!.triggeredSessionId).toBe(42);

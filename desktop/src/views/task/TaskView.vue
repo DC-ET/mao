@@ -151,6 +151,7 @@ import { ref, computed, provide, reactive, onMounted, onUnmounted, watch, nextTi
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAgentStore } from '../../stores/agent'
+import { useAuthStore } from '../../stores/auth'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
@@ -187,10 +188,16 @@ import OnboardingOverlay from '../../components/onboarding/OnboardingOverlay.vue
 import ReadinessPending from '../../components/onboarding/ReadinessPending.vue'
 import { useReadinessStore } from '../../stores/readiness'
 import { decideNewTaskModel } from '../../utils/new-task-model'
+import {
+  invalidateAgentModelPreferenceCache,
+  loadAgentModelPreference,
+  preferenceModelIdFor,
+} from '../../utils/agent-model-preference'
 
 const route = useRoute()
 const router = useRouter()
 const agentStore = useAgentStore()
+const authStore = useAuthStore()
 const sessionStore = useSessionStore()
 const draftStore = useDraftStore()
 const { loadPrefs } = useTaskPanelPrefs()
@@ -967,6 +974,7 @@ function handleSideSessionCreated(e: Event) {
 onMounted(() => {
   window.addEventListener('side_session_created', handleSideSessionCreated)
   window.addEventListener('subagent_session_created', handleSubagentSessionCreated)
+  window.addEventListener('focus', handleWindowFocus)
 })
 
 // 画中画双击放大（2026-12-07）：改由 App.vue 直接走模块级 openBrowserLiveTabFor，
@@ -1466,6 +1474,8 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   const generation = ++newTaskModeGeneration
   newTaskModelTouched.value = false
   visibleModelIds = null
+  // 每次进入新建态都重拉个人偏好：刚在设置页改完模型，返回新建任务应立即生效
+  invalidateAgentModelPreferenceCache()
   // 显式进入新建任务（入口按钮 / 显式路由 / 错误卡出口）：清掉可能残留的索引错误门，
   // 否则过期的门会把用户挡在「任务列表加载失败」卡前（B3，与 D6「显式动作不挡」对齐）
   indexError.value = false
@@ -1833,8 +1843,8 @@ async function fetchVisibleModelIds(): Promise<Set<number>> {
 }
 
 /**
- * 新建态模型三级预填（技术方案 2026-11-24 §8.2）：用户手选 > Agent 默认模型 > 全局默认。
- * explicitModelId（路由带入 / 上次会话）需仍在可用集合里（客户端可见，或等于该 Agent 默认模型）才采用。
+ * 新建态模型预填（技术方案 2026-11-24 §8.2；2026-12-15 §7.2 增加个人偏好）：
+ * 用户手选 > 个人偏好（有效时）> 路由/上次会话显式值（仍可用）> Agent 默认模型 > 全局默认。
  */
 let modelSyncSeq = 0
 
@@ -1855,12 +1865,17 @@ async function syncNewTaskModel(agentId: string | null, explicitModelId?: number
     // 缓存未命中才拉详情；非 404 失败只影响模型预填（拦截器已提示），不中断整条预填链
     agent = agent ?? await agentStore.fetchAgent(agentId).catch(() => null)
   }
+  // 偏好缓存按用户维度复用；进入新建态 / 保存偏好 / 窗口聚焦时由调用方失效。
+  // 拉取失败返回空快照，按无偏好继续走 Agent 默认 → 全局默认（不阻断新建）。
+  const preference = await loadAgentModelPreference(authStore.user?.id)
   if (!stillCurrent()) return
   const agentModelId = agent?.defaultModelId ?? null
+  const preferenceModelId = preferenceModelIdFor(preference, agentId)
   const visible = explicitModelId != null ? await fetchVisibleModelIds() : new Set<number>()
   if (!stillCurrent()) return
   const decision = decideNewTaskModel({
     touched: newTaskModelTouched.value,
+    preferenceModelId,
     explicitModelId,
     agentModelId,
     visibleModelIds: visible,
@@ -1877,6 +1892,18 @@ async function syncNewTaskModel(agentId: string | null, explicitModelId?: number
 /** 切换 Agent 后重算模型（ChatPanel 调用）：未手选过就跟随新 Agent 的默认模型。 */
 async function syncNewTaskAgentModel(agentId: string | null): Promise<void> {
   await syncNewTaskModel(agentId, undefined, newTaskModeGeneration)
+}
+
+/**
+ * 窗口重新获得焦点：偏好可能已在其他端/设置页被修改或开关被管理员切换，
+ * 一律失效缓存；新建态下按服务端最新偏好轻量重算一次（`touched` 语义仍最高，
+ * 用户手选不会被覆盖）。
+ */
+function handleWindowFocus() {
+  invalidateAgentModelPreferenceCache()
+  if (isNewTaskMode.value) {
+    void syncNewTaskModel(newTaskAgentId.value, newTaskModelId.value ?? undefined, newTaskModeGeneration)
+  }
 }
 
 async function loadDefaultModel(stillCurrent?: () => boolean) {
@@ -1951,6 +1978,17 @@ watch(
   }
 )
 
+// 深链直达新建态时用户信息可能晚到：拿到 userId 后补一次偏好预填，避免永久按无偏好回落。
+watch(
+  () => authStore.user?.id,
+  (next, prev) => {
+    if (next != null && next !== prev && isNewTaskMode.value) {
+      invalidateAgentModelPreferenceCache()
+      void syncNewTaskModel(newTaskAgentId.value, newTaskModelId.value ?? undefined, newTaskModeGeneration)
+    }
+  }
+)
+
 // Session switching — single watcher avoids duplicate enterNewTaskMode on route transitions
 watch(getRouteWatchState, async (state, prev) => {
   const prevState = prev ?? { sessionId: '', explicitNewTask: false, newTaskSignature: '' }
@@ -1984,6 +2022,7 @@ watch(getRouteWatchState, async (state, prev) => {
         permissionLevel.value = previous.permissionLevel || 'READ_ONLY'
         newTaskModelTouched.value = false
         visibleModelIds = null
+        invalidateAgentModelPreferenceCache()
         newTaskModelId.value = previous.modelId
         void syncNewTaskModel(previous.agentId ?? null, previous.modelId, newTaskModeGeneration)
         // 已有本地工作区（技术方案 2026-11-17）：预填 LOCAL 时拉取，供列表 / 守卫与
@@ -2022,6 +2061,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleTabCycleKeydown)
   window.removeEventListener('side_session_created', handleSideSessionCreated)
   window.removeEventListener('subagent_session_created', handleSubagentSessionCreated)
+  window.removeEventListener('focus', handleWindowFocus)
 })
 </script>
 

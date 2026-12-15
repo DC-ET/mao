@@ -14,7 +14,8 @@ export class DingtalkTaskQueueService implements DingtalkTaskQueuePort, Dingtalk
   }): Promise<{ id: number; rankNo: number | null }> {
     try {
       return await this.repo.transaction(async (tx) => {
-        const maxRank = await tx.findMaxRankForUpdate(params.sessionId);
+        // 负 rank 专用于已授权的「立即发送」，普通项不得继承。
+        const maxRank = Math.max(0, await tx.findMaxRankForUpdate(params.sessionId));
         const existing = await tx.findByBotAndMessage(params.botId, params.messageId);
         if (existing != null) return { id: existing.id, rankNo: existing.rankNo };
         return { id: await tx.insert({
@@ -41,8 +42,16 @@ export class DingtalkTaskQueueService implements DingtalkTaskQueuePort, Dingtalk
     return this.repo.setOutTrackId(id, outTrackId);
   }
 
-  claimNext(sessionId: number): Promise<DingtalkInboundQueueRow | null> {
-    return this.repo.claimNextQueued(sessionId);
+  async hasMessage(botId: number, messageId: string): Promise<boolean> {
+    return (await this.repo.findByBotAndMessage(botId, messageId)) != null;
+  }
+
+  peekNext(sessionId: number) { return this.repo.peekNext(sessionId); }
+
+  discardQueued(sessionId: number) { return this.repo.discardQueued(sessionId); }
+
+  claimNext(sessionId: number, expectedId?: number): Promise<DingtalkInboundQueueRow | null> {
+    return this.repo.claimNextQueued(sessionId, expectedId);
   }
 
   async complete(id: number): Promise<void> {

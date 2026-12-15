@@ -65,6 +65,16 @@ describe('SubagentResultDeliveryService background delivery', () => {
     expect(updates.some((row) => row.deliveryStatus === 'DELIVERED' && row.parentAssistantMessageId === 41)).toBe(true);
   });
 
+  it('重试后前次通知不能顶替新通知，旧投递不能抢占新尝试', async () => {
+    const notice = { id: 41, metadata: JSON.stringify({ backgroundSubagentCompletion: { executionId: 9, attemptNo: 1 } }) };
+    const { db, inserts } = fakeDb([notice], { ...execution, attemptNo: 2 });
+    const service = new SubagentResultDeliveryService(db);
+    expect(await service.deliver(9, { id: 9, childSessionId: 2, parentSessionId: 1, attemptNo: 1 })).toBe('SKIPPED');
+    expect(await service.deliver(9)).toBe('DELIVERED');
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({ metadata: expect.stringContaining('"attemptNo":2') });
+  });
+
   it('inserts the completion notice when recovery is the first delivery', async () => {
     const { db, inserts } = fakeDb([]);
     const service = new SubagentResultDeliveryService(db);
