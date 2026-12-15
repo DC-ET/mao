@@ -1,89 +1,110 @@
 <template>
   <div class="side-chat-panel">
     <!-- 消息列表 -->
-    <div class="messages" ref="messagesContainer"
-      @touchstart.passive="handleTouchStart" @touchmove.passive="handleTouchMove"
-      @pointerdown="handlePointerDown">
-      <!-- LOCAL 边路会话执行端提示（技术方案 2026-11-05 §4.1-3）：当前设备即绑定执行端时组件内部不渲染 -->
-      <LocalTargetBanner
-        v-if="hasRealSession && parentExecutionMode === 'LOCAL'"
-        :execution-mode="parentExecutionMode"
-        :target-device-id="sideTargetDeviceId"
-        :target-device-name="sideTargetDeviceName"
-        :target-device-online="sideTargetDeviceOnline"
-        :executor-client-type="sideExecutorClientType"
-        :current-device-id="currentDeviceId"
-      />
-      <!-- 创建会话中 loading -->
-      <div v-if="!hasRealSession && sending && displayMessages.length === 0" class="side-chat-loading">
-        <el-icon :size="32" class="is-loading"><Loading /></el-icon>
+    <div class="messages-wrap">
+      <div class="messages" ref="messagesContainer"
+        @touchstart.passive="handleTouchStart" @touchmove.passive="handleTouchMove"
+        @pointerdown="handlePointerDown">
+        <!-- LOCAL 边路会话执行端提示（技术方案 2026-11-05 §4.1-3）：当前设备即绑定执行端时组件内部不渲染 -->
+        <LocalTargetBanner
+          v-if="hasRealSession && parentExecutionMode === 'LOCAL'"
+          :execution-mode="parentExecutionMode"
+          :target-device-id="sideTargetDeviceId"
+          :target-device-name="sideTargetDeviceName"
+          :target-device-online="sideTargetDeviceOnline"
+          :executor-client-type="sideExecutorClientType"
+          :current-device-id="currentDeviceId"
+        />
+        <!-- 创建会话中 loading -->
+        <div v-if="!hasRealSession && sending && displayMessages.length === 0" class="side-chat-loading">
+          <el-icon :size="32" class="is-loading"><Loading /></el-icon>
+        </div>
+
+        <!-- Fork 预览加载中 -->
+        <div v-else-if="forkPreviewLoading && displayMessages.length === 0" class="side-chat-loading">
+          <el-icon :size="32" class="is-loading"><Loading /></el-icon>
+        </div>
+
+        <!-- 首条消息提示 -->
+        <div v-else-if="!hasRealSession && displayMessages.length === 0 && !sending" class="side-chat-empty">
+          <template v-if="forkPreviewSelected">
+            <el-icon :size="48" class="empty-icon"><Connection /></el-icon>
+            <p>Fork 预览：下面是新任务创建时会被一同写入的历史消息</p>
+            <p class="side-chat-empty-hint">仅为预览，发出首条消息后才会真正保存</p>
+          </template>
+          <template v-else>
+            <el-icon :size="48" class="empty-icon"><Opportunity /></el-icon>
+            <p>边路任务：独立的对话通道，不影响主任务上下文</p>
+          </template>
+        </div>
+
+        <!-- Fork 预览提示条：明确接下来这几条会随新任务落库，避免误以为已经在跑 -->
+        <div v-if="sideHistoryLoadError" class="fork-preview-banner" role="alert">
+          <el-icon :size="14"><Warning /></el-icon>
+          <span>历史加载失败，最新消息仍会实时显示</span>
+        </div>
+        <div v-if="forkPreviewSelected" class="fork-preview-banner" role="status">
+          <el-icon :size="14"><Connection /></el-icon>
+          <span>Fork 预览：以下历史消息将在你发出首条消息时一并写入这条新任务</span>
+        </div>
+
+        <!-- 消息列表（轮次折叠，与主聊天一致）。
+             fork 预览态走本地 ref（不写 sessionStore）：真实会话还没创建，缓存会在会话
+             转正 / Tab 复用 / 卸载清理上与后端 fork 回来的消息抢镜。 -->
+        <ChatRoundList
+          v-if="displayMessages.length > 0"
+          :messages="displayMessages"
+          :sending="sending"
+          :session-id="hasRealSession ? String(realSessionId) : ''"
+          :compaction-events="compactionEvents"
+          :progress-notes="progressNotes"
+          :dislike-enabled="hasRealSession"
+          :fork-enabled="true"
+          :share-enabled="hasRealSession"
+          @add-to-command="(content: string) => commandEditDialogRef?.open({ content })"
+          @fork="openSideTask?.('fork', $event)"
+          @share="openShareDialog"
+        />
+
+        <div v-if="sideCompacting" class="compaction-hint" role="status">
+          <span class="compaction-spinner" aria-hidden="true"></span>
+          <span>正在整理历史对话，腾出上下文空间…</span>
+        </div>
+
+        <!-- 执行期间常驻状态行 -->
+        <RunIndicator
+          :visible="showTypingIndicator"
+          :kind="runStatus.kind"
+          :text="runStatus.text"
+          :retry="typingRetry"
+        />
+
+        <!-- Agent 提问面板（边路任务） -->
+        <QuestionPanel
+          v-if="sidePendingQuestions.length > 0"
+          :items="sidePendingQuestions"
+          @submit="submitQuestionAnswer"
+        />
       </div>
 
-      <!-- Fork 预览加载中 -->
-      <div v-else-if="forkPreviewLoading && displayMessages.length === 0" class="side-chat-loading">
-        <el-icon :size="32" class="is-loading"><Loading /></el-icon>
-      </div>
-
-      <!-- 首条消息提示 -->
-      <div v-else-if="!hasRealSession && displayMessages.length === 0 && !sending" class="side-chat-empty">
-        <template v-if="forkPreviewSelected">
-          <el-icon :size="48" class="empty-icon"><Connection /></el-icon>
-          <p>Fork 预览：下面是新任务创建时会被一同写入的历史消息</p>
-          <p class="side-chat-empty-hint">仅为预览，发出首条消息后才会真正保存</p>
-        </template>
-        <template v-else>
-          <el-icon :size="48" class="empty-icon"><Opportunity /></el-icon>
-          <p>边路任务：独立的对话通道，不影响主任务上下文</p>
-        </template>
-      </div>
-
-      <!-- Fork 预览提示条：明确接下来这几条会随新任务落库，避免误以为已经在跑 -->
-      <div v-if="sideHistoryLoadError" class="fork-preview-banner" role="alert">
-        <el-icon :size="14"><Warning /></el-icon>
-        <span>历史加载失败，最新消息仍会实时显示</span>
-      </div>
-      <div v-if="forkPreviewSelected" class="fork-preview-banner" role="status">
-        <el-icon :size="14"><Connection /></el-icon>
-        <span>Fork 预览：以下历史消息将在你发出首条消息时一并写入这条新任务</span>
-      </div>
-
-      <!-- 消息列表（轮次折叠，与主聊天一致）。
-           fork 预览态走本地 ref（不写 sessionStore）：真实会话还没创建，缓存会在会话
-           转正 / Tab 复用 / 卸载清理上与后端 fork 回来的消息抢镜。 -->
-      <ChatRoundList
-        v-if="displayMessages.length > 0"
+      <StickyRoundQuestion
+        v-if="hasRealSession && !isMobileViewport"
+        :container="messagesContainer"
         :messages="displayMessages"
-        :sending="sending"
-        :session-id="hasRealSession ? String(realSessionId) : ''"
-        :compaction-events="compactionEvents"
-        :progress-notes="progressNotes"
-        :dislike-enabled="hasRealSession"
-        :fork-enabled="true"
-        :share-enabled="hasRealSession"
-        @add-to-command="(content: string) => commandEditDialogRef?.open({ content })"
-        @fork="openSideTask?.('fork', $event)"
-        @share="openShareDialog"
+        @locate="locateMessage"
       />
-
-      <div v-if="sideCompacting" class="compaction-hint" role="status">
-        <span class="compaction-spinner" aria-hidden="true"></span>
-        <span>正在整理历史对话，腾出上下文空间…</span>
-      </div>
-
-      <!-- 执行期间常驻状态行 -->
-      <RunIndicator
-        :visible="showTypingIndicator"
-        :kind="runStatus.kind"
-        :text="runStatus.text"
-        :retry="typingRetry"
-      />
-
-      <!-- Agent 提问面板（边路任务） -->
-      <QuestionPanel
-        v-if="sidePendingQuestions.length > 0"
-        :items="sidePendingQuestions"
-        @submit="submitQuestionAnswer"
-      />
+      <!-- 回到最新：边路消息条同样隐藏滚动条，上滑后新内容在视口外生成，用户既看不到
+           位置也收不到「有更新」提示（与主会话 ChatPanel 同款，终端面板早有同款按钮）。 -->
+      <button
+        v-if="userScrolledUp"
+        type="button"
+        class="scroll-bottom-btn"
+        aria-label="回到最新"
+        title="回到最新"
+        @click="resumeFollow"
+      >
+        <el-icon :size="14"><ArrowDown /></el-icon>
+      </button>
     </div>
 
     <!-- 消息队列面板 -->
@@ -176,7 +197,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, inject, provide, type Ref } from 'vue'
 import { isElectronClient } from '../../utils/platform'
-import { Opportunity, Loading, Connection, Warning } from '@element-plus/icons-vue'
+import { Opportunity, Loading, Connection, Warning, ArrowDown } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
 import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
@@ -208,6 +229,7 @@ import type { PendingUploadFile } from '../../composables/useChat'
 import type { SideTaskContextMode } from '../../types/file-browser'
 import ChatRoundList from './ChatRoundList.vue'
 import ChatInput from './ChatInput.vue'
+import StickyRoundQuestion from './StickyRoundQuestion.vue'
 import SessionIdCaption from './SessionIdCaption.vue'
 import LocalTargetBanner from './LocalTargetBanner.vue'
 import QuestionPanel from './QuestionPanel.vue'
@@ -221,6 +243,12 @@ import { ElMessage } from 'element-plus'
 const chatInputRef = ref<InstanceType<typeof ChatInput>>()
 
 const messagesContainer = ref<HTMLElement>()
+
+/** 窄窗口隐藏吸顶问题条：与主会话 ChatPanel 同口径，浮层会压住正文 */
+const isMobileViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false)
+function syncMobileViewport() {
+  isMobileViewport.value = window.innerWidth <= 768
+}
 
 const props = defineProps<{
   tabId: string
@@ -453,7 +481,8 @@ function openShareDialog() {
   shareVisible.value = true
 }
 let prefetchAfterLocate = () => {}
-const { flashId: locateFlashId } = useMessageLocate({
+/** 吸顶问题条定位：与全局搜索跳转同构（flash 内含 pauseFollow + nextTick 滚动 + 2s 自清） */
+const { flashId: locateFlashId, flash: locateMessage } = useMessageLocate({
   sessionId: () => hasRealSession.value ? String(realSessionId.value) : null,
   container: messagesContainer,
   onLocate: () => pauseFollow(),
@@ -924,7 +953,7 @@ async function loadNewerMessages(): Promise<boolean> {
 
 // --- 自动滚动：与主聊天共用 useChatScroll（同一套手势判定与定位时序） ---
 const {
-  scrollToBottom, resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow, prefetchNewer, handleMarkdownRendered,
+  userScrolledUp, scrollToBottom, resumeFollow, restoreAfterActivate, cancelRestoreAfterActivate, pauseFollow, prefetchNewer, handleMarkdownRendered,
   handleWheel, handleTouchStart, handleTouchMove, handlePointerDown, handleKeyDown, handleScroll,
   resetScrollBaseline, dispose: disposeScroll,
 } = useChatScroll(messagesContainer, {
@@ -941,6 +970,7 @@ onMounted(async () => {
   el?.addEventListener('wheel', handleWheel, { passive: true })
   el?.addEventListener('keydown', handleKeyDown)
   window.addEventListener('mao:markdown-rendered', handleMarkdownRendered)
+  window.addEventListener('resize', syncMobileViewport, { passive: true })
 
   if (hasRealSession.value) {
     subscribe(String(realSessionId.value), `side:${realSessionId.value}`)
@@ -972,6 +1002,7 @@ onUnmounted(() => {
   el?.removeEventListener('wheel', handleWheel)
   el?.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('mao:markdown-rendered', handleMarkdownRendered)
+  window.removeEventListener('resize', syncMobileViewport)
   disposeScroll()
 
   if (hasRealSession.value) {
@@ -1314,6 +1345,46 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
   overflow: hidden;
   background: var(--aw-canvas);
   padding: 0 20px;
+}
+
+/* 吸顶问题条 / 回到最新的定位宿主：absolute 挂滚动容器 .messages 内会随内容滚走，
+   且 .side-chat-panel 祖先链无定位祖先，缺了它 absolute 会回落视口（同 ChatPanel 的 0.0.337 教训） */
+.messages-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll-bottom-btn {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 12px;
+  z-index: var(--aw-z-sticky);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-surface);
+  color: var(--panel-ink-2);
+  box-shadow: var(--aw-shadow-menu);
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
+}
+
+.scroll-bottom-btn:hover {
+  background: var(--panel-hover);
+  color: var(--panel-ink);
+}
+
+.scroll-bottom-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .messages {
