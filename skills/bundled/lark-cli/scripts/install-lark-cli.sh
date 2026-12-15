@@ -75,4 +75,5 @@ install -m 0755 "${TMP}/lark-cli" "$BIN"
 echo
 echo "==> 完成。下一步：安装本 skill 的 PATH 入口（提供 ECP→UAT 注入）"
 echo "    cd <本 skill 目录> && npm install . -g"
+echo "    若 PATH 上已有同名 lark-cli（官方 npm 包 @larksuite/cli），先 npm uninstall -g @larksuite/cli 让出名字"
 echo "    然后用 'lark-cli skills list' 验证（该命令不需要凭证）"

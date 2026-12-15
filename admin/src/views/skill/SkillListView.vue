@@ -164,18 +164,19 @@
             <el-tag v-else type="success" size="small">可用</el-tag>
           </template>
         </el-table-column>
-        <!-- 运行依赖（方案 2026-11-23 skill-runtime-deps）：按技能从 status map 数据驱动，未注册依赖的技能留空 -->
+        <!-- 运行依赖（方案 2026-11-23 skill-runtime-deps）：按技能从 status map 数据驱动，未注册依赖的技能留空；
+             全部就绪时合并为单标签（depsTags），有未就绪条目时逐条渲染便于逐项看失败原因 -->
         <el-table-column label="运行依赖" width="160">
           <template #default="{ row }">
             <span class="deps-tags">
               <el-tooltip
-                v-for="item in depsFor(skillDepsStatus, row.name) ?? []"
-                :key="item.id"
-                :content="item.detail || ''"
+                v-for="tag in depsTags(depsFor(skillDepsStatus, row.name))"
+                :key="tag.key"
+                :content="tag.tooltip || ''"
                 placement="top"
-                :disabled="!item.detail"
+                :disabled="!tag.tooltip"
               >
-                <el-tag :type="phaseTagType(item.phase)" size="small">{{ phaseText(item) }}</el-tag>
+                <el-tag :type="tag.type" size="small">{{ tag.text }}</el-tag>
               </el-tooltip>
             </span>
           </template>
@@ -322,13 +323,13 @@
             <span class="mobile-card-label">运行依赖</span>
             <span class="deps-tags">
               <el-tooltip
-                v-for="item in depsFor(skillDepsStatus, row.name)"
-                :key="item.id"
-                :content="item.detail || ''"
+                v-for="tag in depsTags(depsFor(skillDepsStatus, row.name))"
+                :key="tag.key"
+                :content="tag.tooltip || ''"
                 placement="top"
-                :disabled="!item.detail"
+                :disabled="!tag.tooltip"
               >
-                <el-tag :type="phaseTagType(item.phase)" size="small">{{ phaseText(item) }}</el-tag>
+                <el-tag :type="tag.type" size="small">{{ tag.text }}</el-tag>
               </el-tooltip>
             </span>
           </div>
@@ -417,10 +418,9 @@ import type { SkillDepsItem, SkillDepsStatusMap } from '@mao/contracts'
 import {
   configAction,
   depsFor,
+  depsTags,
   hasInstalling,
   installConfirmText,
-  phaseTagType,
-  phaseText,
   primaryInstallable,
   type ConfigActionView,
   type ConfigRouteAccess,

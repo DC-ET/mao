@@ -102,7 +102,7 @@ mao skill-docs delete --name my-skill
 | `mao skill-docs get-user --user-id 7 --name my-skill [--folder <绝对路径>]` | `GET /admin/user-skills/{userId}/{name}` | 查看指定用户技能详情 |
 | `mao skill-docs delete-user --user-id 7 --name my-skill [--folder <绝对路径>]` | `DELETE /admin/user-skills/{userId}/{name}` | 删除指定用户技能 |
 | `mao skill-docs deps-status` | `GET /admin/skill-deps/status` | 按技能名聚合的运行依赖状态（含安装进度轮询） |
-| `mao skill-docs deps-install --skill browser-use` | `POST /admin/skill-deps/{skill}/install` | 显式安装运行依赖 |
+| `mao skill-docs deps-install --skill browser-use` | `POST /admin/skill-deps/{skill}/install` | 显式安装运行依赖（等同 Skills 页按钮，但**没有**确认框：`lark-cli` 会静默 `npm uninstall -g @larksuite/cli` 让出同名 bin，谨慎使用） |
 
 ```bash
 mao skill-docs list-user --user-id 7
