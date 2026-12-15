@@ -43,6 +43,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useSessionStore } from '../stores/session'
 import {
   awaitExecutionSettled,
+  SupersededWaitError,
   finalizeCancelledSession,
   guardUploadsBeforeSend,
   waitForMessageSaved,
@@ -225,7 +226,7 @@ describe('finalizeCancelledSession / awaitExecutionSettled', () => {
   it('同一会话只保留最后一个等待者，旧等待者显式失败', async () => {
     const first = awaitExecutionSettled('30')
     const second = awaitExecutionSettled('30')
-    await expect(first).rejects.toThrow('superseded')
+    await expect(first).rejects.toBeInstanceOf(SupersededWaitError)
 
     finalizeCancelledSession('30')
     await expect(second).resolves.toBeUndefined()

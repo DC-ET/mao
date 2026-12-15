@@ -220,7 +220,7 @@ import { useForkPreview } from '../../composables/useForkPreview'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
-import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, finalizeCancelledSession } from '../../composables/chatSessionActions'
+import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, SupersededWaitError, finalizeCancelledSession } from '../../composables/chatSessionActions'
 import { LOCATE_FLASH_KEY, newestUserMessageId, useMessageLocate } from '../../composables/useMessageLocate'
 import { uploadImages } from '../../utils/imageUpload'
 import { uploadPendingFiles } from '../../utils/chatFileUpload'
@@ -1305,7 +1305,8 @@ async function handleRetryExecution() {
   // 与主会话一致：等本轮执行收敛（终态/失败）后再收敛本地忙碌态
   try {
     await awaitExecutionSettled(String(sid))
-  } catch {
+  } catch (error) {
+    if (error instanceof SupersededWaitError) return
     // 失败提示由流事件负责，这里只收敛本地状态
   }
   if (realSessionId.value === sid) sending.value = false

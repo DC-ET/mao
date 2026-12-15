@@ -277,8 +277,41 @@ describe('editAndResend', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     ws.connect.mockResolvedValue(undefined)
+    ws.pendingCallbacks.clear()
     ws.sendEditMessage.mockResolvedValue(true)
     vi.mocked(api.get).mockResolvedValue({ data: {} } as never)
+  })
+
+  it('编辑重发中切走再切回，保留编辑和流式回复，直到新等待收到终态', async () => {
+    const store = useSessionStore()
+    store.updateSession('A', { phase: 'COMPLETED' })
+    store.setActiveSession('A')
+    store.setMessages('A', [
+      { id: 'u1', role: 'user', content: '原问题', createdAt: '2026-12-15 10:00:00' },
+      { id: 'a1', role: 'assistant', content: '旧回复', createdAt: '2026-12-15 10:00:01' },
+    ])
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    const edit = chat.editAndResend('u1', '新问题')
+    await vi.waitFor(() => expect(ws.pendingCallbacks.has('A')).toBe(true))
+    store.updateSessionPhase('A', 'RUNNING')
+    store.appendDelta('A', '新回复')
+
+    await chat.restoreSession('B', 'CLOUD')
+    await chat.restoreSession('A', 'CLOUD')
+    await edit
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    expect(store.getMessages('A').map(m => m.content)).toEqual(['新问题', '新回复'])
+    expect(chat.sending.value).toBe(true)
+
+    // 再切换一次：上一次恢复留下的等待也不能把新一轮的运行态清掉。
+    await chat.restoreSession('B', 'CLOUD')
+    await chat.restoreSession('A', 'CLOUD')
+    expect(chat.sending.value).toBe(true)
+    store.appendDelta('A', '完成')
+    expect(store.getMessages('A').map(m => m.content)).toEqual(['新问题', '新回复完成'])
+    ws.pendingCallbacks.get('A').resolve()
+    await vi.waitFor(() => expect(chat.sending.value).toBe(false))
   })
 
   it('失败回滚写入编辑目标会话，不覆盖已切换的会话', async () => {
@@ -305,6 +338,7 @@ describe('editAndResend', () => {
     finishSend(false)
     await pending
 
+    expect(ElMessage.error).toHaveBeenCalledWith('消息发送失败，网络连接不可用，请重试')
     expect(store.getMessages('B').map(m => m.content)).toEqual(['B user'])
     expect(store.getMessages('A').map(m => m.content)).toEqual(['old A', 'reply A'])
   })

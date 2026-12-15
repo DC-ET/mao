@@ -113,6 +113,13 @@ export function waitForMessageSaved(
   })
 }
 
+/** 新等待接手后，旧调用方应直接退出，不再回滚消息或重置运行状态。 */
+export class SupersededWaitError extends Error {
+  constructor() {
+    super('superseded by a newer wait')
+  }
+}
+
 /**
  * 等待本轮执行收敛（终态 / 失败）。
  * 与 useStreamWS 的 pendingCallbacks 同源：主会话的停止后重试、发送后等待完成
@@ -125,8 +132,7 @@ export function awaitExecutionSettled(sessionId: string): Promise<void> {
   if (superseded) {
     // 单槽 Map：同一会话只保留最后一个等待者，旧等待者显式失败而不是永远悬挂
     pendingCallbacks.delete(sid)
-    // toastShown：调用方的 catch 会按 error.message 弹提示，这条是内部状态而非用户错误
-    superseded.reject?.(Object.assign(new Error('superseded by a newer wait'), { toastShown: true }))
+    superseded.reject?.(new SupersededWaitError())
   }
   return new Promise<void>((resolve, reject) => {
     pendingCallbacks.set(sid, { resolve, reject })

@@ -23,6 +23,7 @@ import {
   guardUploadsBeforeSend,
   waitForMessageSaved,
   awaitExecutionSettled,
+  SupersededWaitError,
   finalizeCancelledSession,
 } from './chatSessionActions'
 import { loadDislikedIds } from './useMessageFeedback'
@@ -653,9 +654,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     try {
       // Wait for completion (session_status reaches COMPLETED/FAILED)
-      await new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      })
+      await awaitExecutionSettled(sid)
 
       sending.value = false
       if (startedAt.value) {
@@ -676,6 +675,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         }
       }
     } catch (error: any) {
+      if (error instanceof SupersededWaitError) return
       sending.value = false
       initializingWorkspace.value = false
       initializingWorkspaceLabel.value = ''
@@ -727,9 +727,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
     // Fire-and-forget：记录本轮执行耗时（不阻塞返回）
     if (!pendingCallbacks.has(sid)) {
-      new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      }).then(() => {
+      awaitExecutionSettled(sid).then(() => {
         if (startedAt.value) {
           // 必须按本次发送的 sid 取消息：messages 绑的是活跃会话，等待期间用户可能已切走，
           // 否则耗时会写到另一个会话最后一条 assistant 上。
@@ -740,7 +738,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           }
           startedAt.value = null
         }
-      }).catch(() => {
+      }).catch(error => {
+        if (error instanceof SupersededWaitError) return
         startedAt.value = null
       })
     }
@@ -786,7 +785,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       if (sessionId.value === sid) {
         sending.value = false
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof SupersededWaitError) return
       if (sessionId.value === sid) {
         sending.value = false
         startedAt.value = null
@@ -873,9 +873,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       }
 
       // Wait for completion
-      await new Promise<void>((resolve, reject) => {
-        pendingCallbacks.set(sid, { resolve, reject })
-      })
+      await awaitExecutionSettled(sid)
 
       sending.value = false
       if (startedAt.value) {
@@ -891,6 +889,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         fetchMessages({ sessionId: sid })
       }
     } catch (error: any) {
+      if (error instanceof SupersededWaitError) return
       sending.value = false
       // M-10：失败时回滚乐观编辑——恢复截断/更新前的完整消息列表。
       // 必须写回入口捕获的 sid：执行期用户可能已切到别的会话，
@@ -935,12 +934,11 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         sending.value = true
         startedAt.value = new Date().toISOString()
         if (sessionId.value && !pendingCallbacks.has(sessionId.value)) {
-          new Promise<void>((resolve, reject) => {
-            pendingCallbacks.set(sessionId.value!, { resolve, reject })
-          }).then(() => {
+          awaitExecutionSettled(sessionId.value).then(() => {
             sending.value = false
             startedAt.value = null
-          }).catch(() => {
+          }).catch(error => {
+            if (error instanceof SupersededWaitError) return
             sending.value = false
             startedAt.value = null
           })
@@ -1105,8 +1103,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           sendingSessionId.value = null
           startedAt.value = null
         })
-        .catch(() => {
-          if (sessionId.value !== sessionIdVal) return
+        .catch(error => {
+          if (error instanceof SupersededWaitError || sessionId.value !== sessionIdVal) return
           sending.value = false
           sendingSessionId.value = null
           startedAt.value = null
