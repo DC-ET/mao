@@ -119,6 +119,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('../views/settings/NotificationSettingsView.vue')
           },
           {
+            path: 'model-preferences',
+            name: 'ModelPreferences',
+            component: () => import('../views/settings/ModelPreferencesView.vue')
+          },
+          {
             path: 'memory',
             name: 'Memory',
             component: () => import('../views/settings/MemoryView.vue')

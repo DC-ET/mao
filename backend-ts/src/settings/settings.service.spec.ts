@@ -571,6 +571,13 @@ describe('SystemSettingService', () => {
     await expect(service().update('harness.compaction.enabled', 'yes')).rejects.toThrow(/true 或 false/);
   });
 
+  it('userModelPreference.enabled 只接受 true/false（迁移值 true 可原样保存）', async () => {
+    vi.mocked(mapper.findByKey).mockResolvedValue(setting('userModelPreference.enabled', 'Agent 与模型', 1));
+    await expect(service().update('userModelPreference.enabled', 'yes')).rejects.toThrow(/true 或 false/);
+    await expect(service().update('userModelPreference.enabled', '1')).rejects.toThrow(/true 或 false/);
+    await expect(service().update('userModelPreference.enabled', 'true')).resolves.toBeTruthy();
+  });
+
   it('getOssConfigReturnsNullWhenUnconfigured', async () => {
     vi.mocked(mapper.findByKey).mockResolvedValue(null);
     expect(await service().getOssConfig()).toBeNull();

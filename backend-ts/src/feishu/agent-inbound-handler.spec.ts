@@ -585,6 +585,7 @@ describe('AgentFeishuInboundHandler', () => {
     const onExecutionFinished = vi.fn(async () => undefined);
     const updates: Array<{ status: string; content: string; messageId?: number }> = [];
     const registry = { send: vi.fn() };
+    const applyUserModelPreference = vi.fn(async () => undefined);
     const handler = new AgentFeishuInboundHandler({
       sessionService,
       harnessService: harness as never,
@@ -594,6 +595,7 @@ describe('AgentFeishuInboundHandler', () => {
       releaseCancelFlag: vi.fn(),
       listenerFactory: async () => listener,
       onExecutionFinished,
+      applyUserModelPreference,
     });
     const result = await handler.retryExecution(7, async () => ({
       update: async (status: string, _round: number, content: string, _tools: string[], messageId?: number) => {
@@ -619,6 +621,7 @@ describe('AgentFeishuInboundHandler', () => {
     // 重试以持久化运行身份续跑（技术方案 2026-11-04 §5.2）：stubContext 无发言者，
     // 透传 session.lastRuntimeUserId，避免在身份不匹配的失败轮上回落 owner。
     expect(harness.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), 67);
+    expect(applyUserModelPreference).toHaveBeenCalledWith(7, 67);
   });
 
   it('retryExecution 读取运行身份失败时回落 owner 并留痕', async () => {

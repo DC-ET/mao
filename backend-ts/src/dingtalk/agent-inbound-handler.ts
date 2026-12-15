@@ -138,6 +138,10 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     onQueuesDrained?: (sessionId: number) => void;
     createQueueCard?: (context: DingtalkInboundContext, queueId: number, sessionId: number, rankNo?: number) => Promise<string | null>;
     resolveBotId?: (accountId: string) => number;
+    /** 每轮执行前重放机器人/用户偏好配置（技术方案 2026-12-15）。 */
+    applyBotConfig?: (sessionId: number, botId: number, executionUserId: number | null) => Promise<void>;
+    /** 失败卡重试前只重放用户偏好（无机器人上下文；技术方案 2026-12-15 §6.3）。 */
+    applyUserModelPreference?: (sessionId: number, executionUserId: number | null) => Promise<void>;
     /**
      * 渠道控制命令 `/stop`：终止指定会话的进行中执行（与互动卡「取消」同一服务闭包，装配层同喂两处）。
      * 返回 true=已置取消（含崩溃恢复补写终态），false=空闲。未配置时命令回「暂不支持」。
@@ -437,6 +441,12 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     let savedId: number | null = null;
     const swap = built.persisted !== built.forModel;
     try {
+      if (this.options.applyBotConfig != null) {
+        const botId = this.options.resolveBotId?.(context.accountId) ?? Number(context.accountId);
+        if (Number.isFinite(botId)) {
+          await this.options.applyBotConfig(sessionId, botId, executionUserId);
+        }
+      }
       try {
         const progress = await this.options.createProgressCard?.(context, sessionId) ?? null;
         if (progress != null) cardListener = new FeishuCardProgressListener(progress);
@@ -518,6 +528,12 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       } catch (e) {
         // 读取失败回落 owner（与崩溃恢复同源语义），但留痕：否则「身份漂移」在故障时静默复现。
         console.warn(`钉钉重试读取运行身份失败，回落 owner, sessionId=${sessionId}: ${errorText(e)}`);
+      }
+      try {
+        await this.options.applyUserModelPreference?.(sessionId, retryRuntimeUserId);
+      } catch (error) {
+        // 偏好只是辅助信息，写回失败不应阻断重试执行。
+        console.warn(`钉钉重试应用用户模型偏好失败, sessionId=${sessionId}: ${errorText(error)}`);
       }
       await this.options.harnessService.execute(
         sessionId, null, CompositeAgentEventListener.of(listener, cardListener), cancelFlag, retryRuntimeUserId,

@@ -4,6 +4,7 @@ import type { SessionRepository } from './session/session.repository.js';
 import type { AgentService } from './agent/agent.service.js';
 import type { ModelService } from './model/model.service.js';
 import type { SystemSettingService } from './settings/settings.service.js';
+import type { UserAgentModelService } from './model/user-agent-model.service.js';
 import type { WeixinBotConfig } from './weixin/types.js';
 import type { WeixinAccountRepository } from './weixin/account.repository.js';
 import type { ContextTokenRepository } from './weixin/context-token.repository.js';
@@ -41,6 +42,7 @@ export interface WeixinServicesDeps {
   agentService: AgentService;
   modelService: ModelService;
   settingService: SystemSettingService;
+  userAgentModelService?: UserAgentModelService | null;
   weixinConfig: WeixinBotConfig;
   weixinAccounts: WeixinAccountRepository;
   weixinTokens: ContextTokenRepository;
@@ -75,10 +77,10 @@ export interface WeixinServicesResult {
 }
 
 export function assembleWeixinServices(deps: WeixinServicesDeps): WeixinServicesResult {
-  const { db, sessionService, sessionRepo, agentService, modelService, settingService, weixinConfig, weixinAccounts, weixinTokens, weixinSend, weixinUpload, weixinMedia, weixinPref, harness, agentLoop, shellManager, wsRegistry, taskTerminal, activityService, activityHeartbeat, todoMapper, weixinWebhookFallback, llmAdapter, agentExecutor } = deps;
+  const { db, sessionService, sessionRepo, agentService, modelService, settingService, userAgentModelService, weixinConfig, weixinAccounts, weixinTokens, weixinSend, weixinUpload, weixinMedia, weixinPref, harness, agentLoop, shellManager, wsRegistry, taskTerminal, activityService, activityHeartbeat, todoMapper, weixinWebhookFallback, llmAdapter, agentExecutor } = deps;
 
   const weixinSession = new WeixinSessionService(
-    sessionService, sessionRepo, agentService, modelService, settingService,
+    sessionService, sessionRepo, agentService, modelService, settingService, userAgentModelService ?? null,
   );
   const voiceSynthesis = new WeixinVoiceSynthesisService(modelService, llmAdapter, weixinConfig);
   const voiceCodec = new WeixinVoiceCodecService(weixinConfig);

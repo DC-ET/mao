@@ -1281,3 +1281,24 @@ export async function fetchBrowserReplayFrame(sessionId: number | string, liveId
     throw e
   }
 }
+
+// ── 用户级 Agent 默认模型偏好（/v1/users/me/agent-models；方案 2026-12-15 §6.2） ──
+
+export type { UserAgentModelItemVO, UserAgentModelListVO } from '@mao/contracts'
+import type { UserAgentModelListVO } from '@mao/contracts'
+
+/** 当前用户的 Agent 模型偏好列表（含全局开关状态、后台默认模型名）。 */
+export async function getUserAgentModels(): Promise<UserAgentModelListVO> {
+  const { data } = await api.get('/users/me/agent-models')
+  return data
+}
+
+/** 保存某个 Agent 的个人默认模型（modelId 必须为客户端可选模型）。 */
+export async function saveUserAgentModelPreference(agentId: number | string, modelId: number): Promise<void> {
+  await api.put(`/users/me/agent-models/${agentId}`, { modelId })
+}
+
+/** 清除某个 Agent 的个人默认模型（回落到后台默认）。 */
+export async function clearUserAgentModelPreference(agentId: number | string): Promise<void> {
+  await api.delete(`/users/me/agent-models/${agentId}`)
+}

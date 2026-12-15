@@ -131,7 +131,9 @@ describe('AgentDingtalkInboundHandler sessions', () => {
 
 describe('AgentDingtalkInboundHandler retry identity', () => {
   it('重试以持久化运行身份续跑（技术方案 2026-11-04 §5.2）', async () => {
+    const applyUserModelPreference = vi.fn(async () => undefined);
     const { handler: inbound, execute } = handler({
+      applyUserModelPreference,
       sessionService: {
         getPhase: async () => 'FAILED',
         cleanupIncompleteTail: async () => 0,
@@ -146,6 +148,7 @@ describe('AgentDingtalkInboundHandler retry identity', () => {
     await vi.waitFor(() => {
       expect(execute).toHaveBeenCalledWith(20, null, expect.anything(), expect.anything(), 67);
     });
+    expect(applyUserModelPreference).toHaveBeenCalledWith(20, 67);
   });
 });
 
@@ -456,5 +459,17 @@ describe('AgentDingtalkInboundHandler 渠道控制命令（2026-11-22 技术方�
     const portless = makeCommandHandler({});
     await portless.handler.onMessage(context({ chatType: 'group', text: '/stop' }));
     expect(replyTexts(portless.onReply)).toContain('此命令暂不支持。');
+  });
+});
+
+describe('AgentDingtalkInboundHandler 用户模型偏好重放', () => {
+  it('runExecution 执行前按实际发言者重放偏好配置', async () => {
+    const applyBotConfig = vi.fn(async () => undefined);
+    const { handler: inbound } = handler({
+      applyBotConfig,
+      resolveBotId: () => 3,
+    });
+    await inbound.onMessage(context({ text: '你好', maoUserId: 9 }));
+    expect(applyBotConfig).toHaveBeenCalledWith(20, 3, 9);
   });
 });

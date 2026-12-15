@@ -289,6 +289,8 @@ function makeHarness(
     agentReportSwitch: null,
     // 执行进展播报配置（2026-11-30）：缺省 null = 未注入（机制整体关闭）
     progressNoteSettings: null,
+    // 用户级 Agent 模型偏好（2026-12-15）：缺省 null = 未注入（无偏好）
+    userAgentModelPreference: null,
     ...overrides,
   };
 
@@ -324,6 +326,7 @@ function makeHarness(
     deps.featuredToolModels ?? null,
     deps.agentReportSwitch ?? null,
     deps.progressNoteSettings ?? null,
+    deps.userAgentModelPreference ?? null,
   );
   return { service, ...deps };
 }
@@ -496,6 +499,39 @@ describe('HarnessService.buildContext and execute', () => {
     await expect(service.buildContext(10)).rejects.toMatchObject({
       code: ErrorCode.MODEL_NOT_FOUND.code,
     });
+  });
+
+  it('modelResolutionPrefersUserPreferenceBeforeAgentDefaultWhenSessionHasNoExplicitModel', async () => {
+    const userAgentModelPreference = { resolveForUser: vi.fn(async () => 21) };
+    const { service } = makeHarness({ userAgentModelPreference });
+    service['llmModelMapper'].selectById.mockImplementation(async (id: number) =>
+      (id === 21 || id === 9 ? { ...model(), id, name: `model-${id}` } : null),
+    );
+    (service['agentMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 2, name: 'Coder', systemPrompt: 'You are a coder', defaultModelId: 9,
+    });
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: null,
+    });
+    const ctx = await service.buildContext(10, null, null, false, 67);
+    expect(userAgentModelPreference.resolveForUser).toHaveBeenCalledWith(67, 2);
+    expect(ctx.modelConfig?.id).toBe(21);
+  });
+
+  it('modelResolutionKeepsExplicitSessionModelAndSkipsPreference', async () => {
+    const userAgentModelPreference = { resolveForUser: vi.fn(async () => 21) };
+    const { service } = makeHarness({ userAgentModelPreference });
+    service['llmModelMapper'].selectById.mockImplementation(async (id: number) =>
+      ({ ...model(), id, name: `model-${id}` }),
+    );
+    (service['sessionMapper'].selectById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 10, userId: 7, agentId: 2, executionMode: 'CLOUD',
+      projectKey: 'proj', workspace: '/ws', permissionLevel: 'READ_WRITE', modelId: 55,
+    });
+    const ctx = await service.buildContext(10, null, null, false, 67);
+    expect(userAgentModelPreference.resolveForUser).not.toHaveBeenCalled();
+    expect(ctx.modelConfig?.id).toBe(55);
   });
 
   it('buildContextLoadsCloudSessionAndFiltersWeixinTools', async () => {

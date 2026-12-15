@@ -42,6 +42,8 @@ export const GIT_SCOPE_POLICY_KEY = 'gitToken.scopePolicy';
 /** 自定义 HTTP 工具内网放行清单（V163，CIDR JSON 数组）：环回与云元数据永拒，默认空数组=一律按私网拒绝。 */
 export const HTTP_TOOL_PRIVATE_ALLOWLIST_KEY = 'tools.http.privateAllowlist';
 export const WEIXIN_MODEL_ID_KEY = 'weixin.modelId';
+/** 用户级 Agent 模型偏好总开关（V231）：缺省/true/1 开启，false/0 关闭。 */
+export const USER_MODEL_PREFERENCE_ENABLED_KEY = 'userModelPreference.enabled';
 export const SESSION_TITLE_MODEL_ID_KEY = 'session.titleModelId';
 export const GIT_COMMIT_MESSAGE_MODEL_ID_KEY = 'git.commitMessageModelId';
 export const APPROVAL_MODEL_ID_KEY = 'approval.modelId';

@@ -49,6 +49,8 @@ import { AgentSuggestedQuestionService } from './agent/agent-suggested-question.
 import { AgentService } from './agent/agent.service.js';
 import { MysqlMcpServerLookup } from './agent/mcp-validator.js';
 import { MysqlLlmModelRepository, MysqlSessionModelRepository } from './model/model.repository.js';
+import { MysqlUserAgentModelRepository } from './model/user-agent-model.repository.js';
+import { UserAgentModelService } from './model/user-agent-model.service.js';
 import { OpenAiChatClient } from './model/llm-chat.client.js';
 import { AnthropicChatClient } from './model/anthropic-chat.client.js';
 import { ResponsesChatClient } from './model/responses-chat.client.js';
@@ -544,6 +546,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     settingsSecret,
   );
+  const userAgentModelService = new UserAgentModelService(
+    new MysqlUserAgentModelRepository(db),
+    settingService,
+    agentRepo,
+    modelRepo,
+  );
   const commandRepo = new MysqlUserCommandRepository(db);
   const commandService = new UserCommandService(commandRepo);
   // 三级环境变量（技术方案 §5.6）：系统层 + 用户层 + 工作区层共用一套仓储/校验/缓存
@@ -1004,7 +1012,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const weixinInboundMessagesRef: { current: any } = { current: null };
   const sessionServices = assembleSessionServices({
     db, sessionService, sessionSvc, sessionMap, messageRepo, messageQueueService,
-    activityService, activityHeartbeat, todoMapper, modelRepo, llmCallRepo,
+    activityService, activityHeartbeat, todoMapper, modelRepo, llmCallRepo, userAgentModelService,
     fileChangeRepo, wsRegistry, treeSignalPublisher, inboxService, budgetService,
     deliveryService, memoryExtraction, messageCitationService, outboundSubscriptionService,
     weixinWebhookFallback, weixinSend, weixinAccounts, weixinTokens, weixinInboundMessagesRef,
@@ -1067,6 +1075,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     treeSignalPublisher, deliveryService, feishuAskMount,
     inboxService, skillLoader, skillSync, localSkills, localAgentsMd, agentRepo,
     experienceService, modelRepo, fileChangeRepo, envInfo, db, mcpSync, mcpLoadModeResolver,
+    userAgentModelService,
     activityHeartbeat, memoryService, wsRegistry,
     experienceIndexService,
     experienceMountService,
@@ -1099,7 +1108,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   );
 
   const weixinServices = assembleWeixinServices({
-    db, sessionService, sessionRepo, agentService, modelService, settingService,
+    db, sessionService, sessionRepo, agentService, modelService, settingService, userAgentModelService,
     weixinConfig, weixinAccounts, weixinTokens, weixinSend, weixinUpload, weixinMedia,
     weixinPref, harness, agentLoop, shellManager, wsRegistry, taskTerminal,
     activityService, activityHeartbeat, todoMapper, weixinWebhookFallback, llmAdapter, agentExecutor,
@@ -1120,6 +1129,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null } = { current: null };
   const wsHandler = assembleWsHandler({
     cfg, jwt, wsRegistry, sessionTitleService, harnessService: harness, agentLoop, compactionSignalBus, sessionService, taskTerminal,
+    userAgentModelService,
     messageQueueService, embedPageToolRegistry, localToolSessions, localFileFetch, localDeliveryFetch, remoteFileProxy, askUserQuestionsRegistry,
     treeSignalPublisher, approvalRegistry, approvalRuleService, activityService,
     approvalEscalationSuppressor: {
@@ -1202,7 +1212,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   });
   const openApiServices = assembleOpenApiServices({
     db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler,
-    budgetService, apiTokenService, inboxService, settingService, openApiRateLimiter,
+    budgetService, apiTokenService, inboxService, settingService, userAgentModelService, openApiRateLimiter,
     notifCipher, outboundSubscriptionService, holder, agentExecutor,
     openCallLogHolder, openTriggerSettle, openCallSettle,
     // 哨兵凭据占位符签发依赖（均构造于本调用点之前，时序无碍）
@@ -1220,7 +1230,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
 
   const feishuHandler = assembleFeishuHandler({
     db, cfg, ctx,
-    feishuBots, feishuBinding, userRepo, agentService, modelService, settingService,
+    feishuBots, feishuBinding, userRepo, agentService, modelService, settingService, userAgentModelService,
     sessionService, sessionRepo, wsRegistry, wsHandler, harness, agentLoop, shellManager,
     feishuMessageRepository, feishuMessageService, feishuChatTitleService, getFeishuClient, getFeishuChatTitle, sendFeishuText,
     taskTerminal, scheduledService, feedbackService, feedbackMessageLookup,
@@ -1291,7 +1301,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     httpToolService, httpApiExecutor, httpToolStatsStore,
     fileService, agentService, experienceService, experienceIndexService, suggestedQuestionService,
     mcpValidator, httpToolValidator,
-    modelService,
+    modelService, userAgentModelService,
     settingService, activateContainerRuntime, runtimeModeResolver, containerHostsResolver, containerAutoUpgradeResolver, containerOps: containerRegistry,
     skillDeps: skillDepsService,
     commandService, commandRepo, skillLoader, skillSync, roleSkillGrantService,
