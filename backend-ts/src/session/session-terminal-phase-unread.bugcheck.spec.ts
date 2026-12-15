@@ -203,4 +203,34 @@ describe('TaskTerminalService 终态未读：DB 写入与 WS 广播一致', () =
       wsUnread: statusEvents[0]?.unread,
     }).toEqual({ dbUnread: undefined, wsUnread: false });
   });
+
+  // 回归：旧口径按 workspace 含 /feishu-chat/ 排除，整条通道工作区里的桌面端会话都不计未读，
+  // 聚焦「待查看」永远为空。现按来源判定，desktop 来源即使在飞书群工作区里也要计未读。
+  it('桌面端在飞书群工作区发起的会话：DB 与 WS 都计未读', async () => {
+    const { service, statusEvents, lastFields } = terminalHarness(sessionWith({
+      phase: 'RUNNING',
+      source: 'desktop',
+      projectKey: 'feishu-chat-2-oc_group',
+      workspace: '/opt/mao-data/workspace/feishu-chat/2/oc_group',
+    }));
+    await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
+    expect({
+      dbUnread: lastFields()?.unread,
+      wsUnread: statusEvents[0]?.unread,
+    }).toEqual({ dbUnread: 1, wsUnread: true });
+  });
+
+  it('飞书通道会话终态：DB 不写 unread、WS 广播 unread=false（两路口径一致）', async () => {
+    const { service, statusEvents, lastFields } = terminalHarness(sessionWith({
+      phase: 'RUNNING',
+      source: 'feishu',
+      projectKey: 'feishu-chat-2-oc_group',
+      workspace: '/opt/mao-data/workspace/feishu-chat/2/oc_group',
+    }));
+    await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
+    expect({
+      dbUnread: lastFields()?.unread,
+      wsUnread: statusEvents[0]?.unread,
+    }).toEqual({ dbUnread: undefined, wsUnread: false });
+  });
 });

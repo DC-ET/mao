@@ -10,6 +10,7 @@ import type { ExtractionSessionInput } from '../memory/memory-extraction.service
 import { WEIXIN_PROJECT_KEY } from '../domain/types.js';
 import { isFeishuChannelSession } from '../harness/tool/feishu-channel-tool.js';
 import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
+import { countsUnreadOnTerminal } from './util/terminal-unread.js';
 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
 
@@ -159,15 +160,12 @@ export class TaskTerminalService {
     // 不影响任务完成事件链。
     await this.buildCitations(session, phase);
 
-    // 微信/飞书/钉钉通道会话与信号哨兵会话由机器触发，终态不计未读，与 updatePhase 的 DB 写入保持一致
+    // 通道 / 哨兵来源终态不计未读，与 updatePhase 的 DB 写入共用 countsUnreadOnTerminal 口径
     const statusData: Record<string, unknown> = {
       phase,
       // 子代理/边路会话不复用主会话视图：客户端据此避免把子会话当主会话实体落库。
       sessionType: session.sessionType ?? 'NORMAL',
-      unread: session.projectKey !== WEIXIN_PROJECT_KEY
-        && !isFeishuChannelSession(session.projectKey, session.workspace)
-        && !isDingtalkChannelSession(session.projectKey, session.workspace)
-        && session.source !== 'signal',
+      unread: countsUnreadOnTerminal(session),
     };
     if (executionId != null && executionId.trim() !== '') {
       statusData.executionId = executionId;

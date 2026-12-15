@@ -39,8 +39,6 @@ import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import { channelWorkspaceProjectKey, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { ExperienceMountService } from '../harness/experience/experience-mount.service.js';
 import { fromString as permissionFromString } from './permission-level.js';
-import { isFeishuChannelSession } from '../harness/tool/feishu-channel-tool.js';
-import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
 import type { GitOperationService } from './git-operation.service.js';
 import type { SessionCompactionService } from './session-compaction.service.js';
 import type { SessionCompactionEventService } from './session-compaction-event.service.js';
@@ -69,7 +67,7 @@ import { GitUrlParser } from './util/git-url-parser.js';
 import { toStoredContentJson, userMessagePreview } from './session-vo.js';
 import { buildUserContentParts } from './util/image-url-annotation.js';
 import { stripCitationMarkers } from './util/citation-markers.js';
-import { WEIXIN_PROJECT_KEY } from '../domain/types.js';
+import { countsUnreadOnTerminal } from './util/terminal-unread.js';
 import { errorText } from '../common/errors.js';
 
 const SEARCH_RESULT_LIMIT = USER_SEARCH_RESULT_LIMIT;
@@ -1765,13 +1763,9 @@ export class SessionService {
         fields.elapsedMs = (session.elapsedMs != null ? session.elapsedMs : 0) + Math.max(0, elapsed);
         fields.startedAt = null;
       }
-      // 微信/飞书/钉钉通道会话与信号哨兵会话由机器触发，终态不计未读，
-      // 避免聚焦模式被无人工关注的会话置顶（与 WS 事件口径保持一致）
-      if (!isTerminalPhase(oldPhase) && isTerminalPhase(phase)
-        && session.projectKey !== WEIXIN_PROJECT_KEY
-        && !isFeishuChannelSession(session.projectKey, session.workspace)
-        && !isDingtalkChannelSession(session.projectKey, session.workspace)
-        && session.source !== 'signal') {
+      // 通道 / 哨兵来源终态不计未读，避免聚焦模式被无人工关注的会话置顶；
+      // 桌面端在通道工作区里发起的会话照常计未读（与 WS 事件共用 countsUnreadOnTerminal 口径）
+      if (!isTerminalPhase(oldPhase) && isTerminalPhase(phase) && countsUnreadOnTerminal(session)) {
         fields.unread = 1;
       }
     }

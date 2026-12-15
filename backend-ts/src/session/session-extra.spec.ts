@@ -237,23 +237,31 @@ describe('SessionService extra', () => {
     expect(withoutKey.projectKey).toBe('oc_abc');
   });
 
-  it('updatePhase terminal sets unread except for weixin channel sessions', async () => {
+  it('updatePhase terminal unread 按来源判定：通道 / 哨兵不计，桌面端在通道工作区也计', async () => {
     const { service, sessionRepo } = makeService();
     sessionRepo.findById.mockResolvedValue({ id: 11, userId: 7, phase: 'RUNNING', startedAt: null });
     await service.updatePhase(11, 'COMPLETED');
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(11, expect.objectContaining({ unread: 1 }));
 
+    // 微信 Bot 旧数据（未写 source，靠固定 projectKey 兜底）
     sessionRepo.findById.mockResolvedValue({ id: 12, userId: 7, phase: 'RUNNING', startedAt: null, projectKey: 'weixin-bot' });
     await service.updatePhase(12, 'COMPLETED');
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(12, expect.not.objectContaining({ unread: expect.anything() }));
 
-    sessionRepo.findById.mockResolvedValue({ id: 13, userId: 7, phase: 'RUNNING', startedAt: null, projectKey: 'feishu-1-private-2' });
+    // 飞书私聊
+    sessionRepo.findById.mockResolvedValue({ id: 13, userId: 7, phase: 'RUNNING', startedAt: null, source: 'feishu', projectKey: 'feishu-1-private-2' });
     await service.updatePhase(13, 'COMPLETED');
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(13, expect.not.objectContaining({ unread: expect.anything() }));
 
-    sessionRepo.findById.mockResolvedValue({ id: 14, userId: 7, phase: 'RUNNING', startedAt: null, projectKey: 'oc_group', workspace: '/opt/mao-data/workspace/feishu-chat/1/oc_group' });
+    // 飞书群消息触发的会话
+    sessionRepo.findById.mockResolvedValue({ id: 14, userId: 7, phase: 'RUNNING', startedAt: null, source: 'feishu', projectKey: 'oc_group', workspace: '/opt/mao-data/workspace/feishu-chat/1/oc_group' });
     await service.updatePhase(14, 'COMPLETED');
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(14, expect.not.objectContaining({ unread: expect.anything() }));
+
+    // 回归：桌面端在同一个飞书群工作区里新建的会话也要计未读，否则聚焦「待查看」永远为空
+    sessionRepo.findById.mockResolvedValue({ id: 15, userId: 7, phase: 'RUNNING', startedAt: null, source: 'desktop', projectKey: 'feishu-chat-2-oc_group', workspace: '/opt/mao-data/workspace/feishu-chat/2/oc_group' });
+    await service.updatePhase(15, 'COMPLETED');
+    expect(sessionRepo.updateFields).toHaveBeenCalledWith(15, expect.objectContaining({ unread: 1 }));
   });
 
   it('createSessionThrowsWhenAgentMissing', async () => {

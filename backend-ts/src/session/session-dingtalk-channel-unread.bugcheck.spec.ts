@@ -6,10 +6,11 @@ import type { Session } from './types.js';
 /**
  * 存在性证明：钉钉机器人渠道会话与飞书/微信一致，终态不计未读。
  *
- * updatePhase 的注释写明「微信/飞书通道会话由机器人等外部触发，终态不计未读」；
- * 钉钉同属机器人渠道（workspace 含 /dingtalk-chat/、projectKey 为
- * dingtalk-{botId}-private-{userId} 或 dingtalk-chat-{botId}-{cid}），但条件漏判，
- * 终态会写 unread=1，会话被顶到列表前面并显示红点。
+ * 口径（2026-12 起按来源判定）：source 为 feishu / dingtalk / weixin / signal，
+ * 或 projectKey 是通道私聊 / 微信 Bot 固定值时不计未读；desktop / web 等人工来源
+ * 即使在通道工作区里也照常计未读（旧口径按 workspace 含 /dingtalk-chat/ 排除，
+ * 会把整条通道工作区里的桌面端会话一并排除）。
+ * 站内收件箱仍按 workspace 排除通道会话（用户已在渠道内看到结果）。
  */
 function serviceWithSession(session: Session): {
   service: SessionService;
@@ -53,6 +54,7 @@ function runningSession(overrides: Partial<Session>): Session {
 describe('SessionService.updatePhase 通道会话未读', () => {
   it('钉钉私聊会话终态不置未读', async () => {
     const { service, lastFields } = serviceWithSession(runningSession({
+      source: 'dingtalk',
       projectKey: 'dingtalk-2-private-42',
       workspace: '/data/workspace/dingtalk-chat/2/p2p-42',
     }));
@@ -62,6 +64,7 @@ describe('SessionService.updatePhase 通道会话未读', () => {
 
   it('钉钉群聊会话终态不置未读', async () => {
     const { service, lastFields } = serviceWithSession(runningSession({
+      source: 'dingtalk',
       projectKey: 'dingtalk-chat-2-cid-abc',
       workspace: '/data/workspace/dingtalk-chat/2/cid-abc',
     }));
@@ -71,6 +74,7 @@ describe('SessionService.updatePhase 通道会话未读', () => {
 
   it('对照：普通手动会话终态仍置未读', async () => {
     const { service, lastFields } = serviceWithSession(runningSession({
+      source: 'desktop',
       projectKey: 'my-project',
       workspace: '/data/workspace/projects/my-project',
     }));
@@ -80,11 +84,23 @@ describe('SessionService.updatePhase 通道会话未读', () => {
 
   it('对照：飞书通道会话终态不置未读', async () => {
     const { service, lastFields } = serviceWithSession(runningSession({
+      source: 'feishu',
       projectKey: 'feishu-chat-2-cid-abc',
       workspace: '/data/workspace/feishu-chat/2/cid-abc',
     }));
     await service.updatePhase(1, 'COMPLETED');
     expect(lastFields()?.unread).toBeUndefined();
+  });
+
+  // 回归：桌面端在钉钉群工作区里发起的会话不再被 workspace 误判成通道会话
+  it('桌面端在钉钉群工作区发起的会话终态计未读', async () => {
+    const { service, lastFields } = serviceWithSession(runningSession({
+      source: 'desktop',
+      projectKey: 'dingtalk-chat-2-cid-abc',
+      workspace: '/data/workspace/dingtalk-chat/2/cid-abc',
+    }));
+    await service.updatePhase(1, 'COMPLETED');
+    expect(lastFields()?.unread).toBe(1);
   });
 });
 
@@ -129,6 +145,7 @@ function terminalHarness(session: Session): {
 describe('TaskTerminalService 钉钉渠道终态', () => {
   it('钉钉私聊会话的 session_status 不置 unread', async () => {
     const { service, statusEvents } = terminalHarness(runningSession({
+      source: 'dingtalk',
       projectKey: 'dingtalk-2-private-42',
       workspace: '/data/workspace/dingtalk-chat/2/p2p-42',
     }));
@@ -138,6 +155,7 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
 
   it('钉钉群聊会话不写站内收件箱', async () => {
     const { service, inboxRecords } = terminalHarness(runningSession({
+      source: 'dingtalk',
       projectKey: 'dingtalk-chat-2-cid-abc',
       workspace: '/data/workspace/dingtalk-chat/2/cid-abc',
     }));
@@ -148,6 +166,7 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
 
   it('对照：飞书会话既不置 unread 也不写收件箱', async () => {
     const { service, statusEvents, inboxRecords } = terminalHarness(runningSession({
+      source: 'feishu',
       projectKey: 'feishu-chat-2-cid-abc',
       workspace: '/data/workspace/feishu-chat/2/cid-abc',
     }));
@@ -155,5 +174,16 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(statusEvents[0]?.unread).toBe(false);
     expect(inboxRecords).toHaveLength(0);
+  });
+
+  // 回归：桌面端在钉钉群工作区发起的会话，WS 推送也必须计未读（与 DB 口径一致）
+  it('桌面端在钉钉群工作区发起的会话 session_status 置 unread', async () => {
+    const { service, statusEvents } = terminalHarness(runningSession({
+      source: 'desktop',
+      projectKey: 'dingtalk-chat-2-cid-abc',
+      workspace: '/data/workspace/dingtalk-chat/2/cid-abc',
+    }));
+    await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
+    expect(statusEvents[0]?.unread).toBe(true);
   });
 });
