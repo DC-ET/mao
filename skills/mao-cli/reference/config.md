@@ -151,6 +151,8 @@ web_search 工具支持 Tavily / TinyFish 双实现，在管理后台「系统�
 
 ### 飞书机器人通道（可选）
 
+`backend-ts/.env.example` 模板已预置 `FEISHU_BOT_ENABLED=true` 与 `APP_FEISHU_BOT_SECRET=change-me` 占位（代码默认仍为关、无密钥）：用飞书的部署只需把占位值改成随机密钥（`openssl rand -base64 32`，一经使用不可更换），不用的部署改回 `false` 即可。
+
 | 变量 | 默认 | 说明 |
 |------|------|------|
 | `FEISHU_BOT_ENABLED` | false | 飞书机器人通道总开关（需同时开启 `FEISHU_ENABLED`，绑定扫码走飞书 OAuth） |

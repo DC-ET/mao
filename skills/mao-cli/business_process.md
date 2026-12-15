@@ -19,6 +19,7 @@
 
 - [ ] 已修改默认管理员密码
 - [ ] 已配置生产环境密钥（`JWT_SECRET`、`APP_GIT_CREDENTIAL_SECRET` 等）
+- [ ] 如需飞书/钉钉机器人：后端 `.env` 已配 `APP_FEISHU_BOT_SECRET` / `APP_DINGTALK_BOT_SECRET` 及对应 `*_BOT_ENABLED=true`（Docker 部署密钥已自动生成，只需开开关），再在管理后台添加机器人并验证连通
 - [ ] 至少一个可用模型 + 默认模型
 - [ ] 已创建普通用户或接入 LDAP/飞书
 - [ ] 角色权限合理（普通用户无敏感管理权限）

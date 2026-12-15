@@ -9,6 +9,9 @@
 # - JWT_SECRET / SETTINGS_SECRET / APP_GIT_CREDENTIAL_SECRET 等安全密钥由后端
 #   首次启动自动生成并持久化在 `mao-secrets` 卷（见 docker/entrypoint.sh），
 #   重建容器不丢。要显式指定，就在同目录 .env 里设置对应变量。
+#   含飞书 / 钉钉机器人的 APP_FEISHU_BOT_SECRET / APP_DINGTALK_BOT_SECRET；
+#   用飞书或钉钉机器人时，在 .env 里设 FEISHU_BOT_ENABLED=true / DINGTALK_BOT_ENABLED=true
+#   （可连同 compose 的其他变量一起覆盖，改后 docker compose up -d 生效）。
 # - MySQL 未对宿主机发布端口，仅在 compose 网络内可达；密码可用 .env 里的
 #   MAO_MYSQL_PASSWORD 覆盖（默认值仅供内网通信）。
 # - HTTP 端口默认 80，可用 .env 里的 MAO_HTTP_PORT 覆盖。
@@ -64,6 +67,9 @@ services:
       MAO_USER_HOME_DIR: /opt/mao-data/users
       MAO_SHARE_DIR: /opt/mao-data/share
       MAO_SECRETS_DIR: /opt/mao-data/secrets
+      # 飞书 / 钉钉机器人通道开关（默认 false，不用的部署零影响；entrypoint 始终预生成加密密钥）
+      FEISHU_BOT_ENABLED: ${FEISHU_BOT_ENABLED:-false}
+      DINGTALK_BOT_ENABLED: ${DINGTALK_BOT_ENABLED:-false}
     volumes:
       # 内置技能根：仓库 skills/（builtin.json + bundled/）随检出只读挂载
       - ./skills:/opt/mao/skills:ro

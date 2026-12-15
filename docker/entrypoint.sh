@@ -32,6 +32,12 @@ gen_secret SETTINGS_SECRET
 gen_secret APP_GIT_CREDENTIAL_SECRET
 gen_secret APP_NOTIFICATION_WEBHOOK_SECRET
 gen_secret APP_MCP_SECRET
+# IM 机器人通道加密密钥：管理后台保存飞书 / 钉钉机器人 App Secret 时必需，
+# 缺失会报「后端未配置 APP_FEISHU_BOT_SECRET / APP_DINGTALK_BOT_SECRET」。
+# 与其他密钥一并自举持久化，部署完即可直接在管理后台添加机器人，无需手工补配。
+# 注意：一经使用不可更换（旧密文解不开）；两个密钥不得复用。
+gen_secret APP_FEISHU_BOT_SECRET
+gen_secret APP_DINGTALK_BOT_SECRET
 
 # 数据目录兜底（挂载卷根目录已存在，这里只建子目录，便于自定义挂载时少踩坑）
 for dir in \
