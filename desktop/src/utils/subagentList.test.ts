@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { SubagentItem } from '../stores/session/types'
 import {
   DEFAULT_SUBAGENT_PREVIEW,
-  OTHER_SUBAGENT_ROLE,
-  buildSubagentRoleFilters,
-  filterSubagentsByRole,
   formatSubagentTooltip,
   isDifferentSubagentDataset,
   sliceVisibleSubagents,
@@ -33,46 +30,6 @@ describe('subagentList utils', () => {
     ]
 
     expect(sortSubagents(items).map(i => i.id)).toEqual([3, 5, 2, 6, 1, 4, 7])
-  })
-
-  it('条目数不超过默认上限或仅有单一角色时不生成筛选条', () => {
-    const fiveMixed = [
-      makeItem({ id: 1, agentType: 'worker' }),
-      makeItem({ id: 2, agentType: 'explorer' }),
-      makeItem({ id: 3, agentType: 'reviewer' }),
-      makeItem({ id: 4, agentType: 'worker' }),
-      makeItem({ id: 5, agentType: 'explorer' }),
-    ]
-    expect(buildSubagentRoleFilters(fiveMixed)).toEqual([])
-
-    const sixSameRole = Array.from({ length: 6 }, (_, idx) =>
-      makeItem({ id: idx + 1, agentType: 'worker' }),
-    )
-    expect(buildSubagentRoleFilters(sixSameRole)).toEqual([])
-  })
-
-  it('超过 5 条且存在多角色时生成按数量降序的筛选条，无类型归入其他并排最后', () => {
-    const items: SubagentItem[] = [
-      makeItem({ id: 1, agentType: 'reviewer' }),
-      makeItem({ id: 2, agentType: 'Explorer' }),
-      makeItem({ id: 3, agentType: 'explorer' }),
-      makeItem({ id: 4, agentType: 'explorer' }),
-      makeItem({ id: 5, agentType: 'worker' }),
-      makeItem({ id: 6, agentType: 'worker' }),
-      makeItem({ id: 7, agentType: undefined }),
-    ]
-
-    expect(buildSubagentRoleFilters(items)).toEqual([
-      { key: 'ALL', label: '全部', count: 7 },
-      { key: 'explorer', label: 'explorer', count: 3 },
-      { key: 'worker', label: 'worker', count: 2 },
-      { key: 'reviewer', label: 'reviewer', count: 1 },
-      { key: OTHER_SUBAGENT_ROLE, label: '其他', count: 1 },
-    ])
-
-    expect(filterSubagentsByRole(items, 'ALL').map(i => i.id)).toEqual([1, 2, 3, 4, 5, 6, 7])
-    expect(filterSubagentsByRole(items, 'explorer').map(i => i.id)).toEqual([2, 3, 4])
-    expect(filterSubagentsByRole(items, OTHER_SUBAGENT_ROLE).map(i => i.id)).toEqual([7])
   })
 
   it('默认折展保留前 5 条；运行中超过 5 条时全部露出不隐藏活跃项', () => {

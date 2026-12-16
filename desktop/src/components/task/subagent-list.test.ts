@@ -123,7 +123,7 @@ function buildItems(): SubagentItem[] {
 }
 
 describe('SubagentList.vue 方案 A 交互', () => {
-  it('默认活跃置顶并折叠超过 5 条的历史，支持展开/收起与按角色筛选', async () => {
+  it('默认活跃置顶并折叠超过 5 条的历史，支持展开/收起', async () => {
     const tasks = ref<SubagentItem[]>(buildItems())
     const activeId = ref<number | null>(6)
     const opened: Array<{ childSessionId: number; title: string }> = []
@@ -164,24 +164,16 @@ describe('SubagentList.vue 方案 A 交互', () => {
     expect(findAllByClass(container, 'subagent-item').length).toBe(7)
     expect(textOf(findAllByClass(container, 'subagent-toggle-btn')[0])).toContain('收起')
 
-    // 按角色筛选：点 explorer（共 3 条，不足 5 条不再显示折展按钮，且隐藏重复的 role 元数据）
-    const tabs = findAllByClass(container, 'subagent-filter-tab')
-    const explorerTab = tabs.find(c => textOf(c).includes('explorer'))
-    expect(explorerTab).toBeDefined()
-    click(explorerTab!)
-    await nextTick()
+    // 不再渲染角色筛选条
+    expect(findAllByClass(container, 'subagent-filter-tab').length).toBe(0)
 
-    const filteredRows = findAllByClass(container, 'subagent-item')
-    expect(filteredRows.length).toBe(3)
-    expect(findAllByClass(container, 'subagent-toggle-btn').length).toBe(0)
-    expect(findAllByClass(container, 'subagent-type').length).toBe(0)
-
-    // 点击条目发出 open-subagent 事件
-    click(filteredRows[0])
+    // 点击条目发出 open-subagent 事件（展开后顺序：6,5,1,2,3,4,7，取 id=3）
+    const allRows = findAllByClass(container, 'subagent-item')
+    click(allRows[4])
     expect(opened).toEqual([{ childSessionId: 3, title: '调研权限隔离' }])
   })
 
-  it('同会话新增子代理保留展开态，切主会话（无重叠 ID）自动复位筛选与展开态', async () => {
+  it('同会话新增子代理保留展开态，切主会话（无重叠 ID）自动复位展开态', async () => {
     const tasks = ref<SubagentItem[]>(buildItems())
 
     const Host = defineComponent({

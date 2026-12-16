@@ -5,29 +5,6 @@
     </div>
     <template v-else>
       <div
-        v-if="roleFilters.length > 0"
-        ref="filterBarEl"
-        class="subagent-filters"
-        :class="{ 'has-more-right': hasMoreFiltersRight }"
-        role="group"
-        aria-label="按类型筛选子代理"
-        @scroll.passive="updateFilterOverflow"
-      >
-        <button
-          v-for="filter in roleFilters"
-          :key="filter.key"
-          type="button"
-          class="subagent-filter-tab"
-          :class="{ active: selectedRole === filter.key }"
-          :aria-pressed="selectedRole === filter.key"
-          @click="selectRole(filter.key)"
-        >
-          <span class="filter-label">{{ filter.label }}</span>
-          <span class="filter-count">{{ filter.count }}</span>
-        </button>
-      </div>
-
-      <div
         ref="listEl"
         class="subagent-list"
         :class="{
@@ -51,12 +28,9 @@
             <span class="subagent-phase-dot" :class="phaseClass(task.phase)" aria-hidden="true"></span>
             <span class="subagent-title">{{ task.title || '子代理' }}</span>
           </span>
-          <span
-            v-if="(task.agentType && selectedRole === 'ALL') || task.createdAt"
-            class="subagent-item-meta"
-          >
-            <span v-if="task.agentType && selectedRole === 'ALL'" class="subagent-type">{{ task.agentType }}</span>
-            <span v-if="task.agentType && selectedRole === 'ALL' && task.createdAt" class="subagent-meta-sep" aria-hidden="true">·</span>
+          <span v-if="task.agentType || task.createdAt" class="subagent-item-meta">
+            <span v-if="task.agentType" class="subagent-type">{{ task.agentType }}</span>
+            <span v-if="task.agentType && task.createdAt" class="subagent-meta-sep" aria-hidden="true">·</span>
             <span v-if="task.createdAt" class="subagent-elapsed">{{ formatRelativeTime(task.createdAt) }}</span>
           </span>
         </button>
@@ -98,8 +72,6 @@ import type { SubagentItem, TaskPhase } from '../../stores/session'
 import { useRelativeTime, formatRelativeTime } from '../../composables/useRelativeTime'
 import {
   DEFAULT_SUBAGENT_PREVIEW,
-  buildSubagentRoleFilters,
-  filterSubagentsByRole,
   formatSubagentTooltip,
   isDifferentSubagentDataset,
   sliceVisibleSubagents,
@@ -118,19 +90,14 @@ const emit = defineEmits<{
   'open-subagent': [payload: { childSessionId: number; title: string }]
 }>()
 
-const filterBarEl = ref<HTMLElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
-const selectedRole = ref<string>('ALL')
 const expanded = ref(false)
 const hasMoreAbove = ref(false)
 const hasMoreBelow = ref(false)
-const hasMoreFiltersRight = ref(false)
 
 const sortedTasks = computed(() => sortSubagents(props.tasks ?? []))
-const roleFilters = computed(() => buildSubagentRoleFilters(sortedTasks.value, DEFAULT_SUBAGENT_PREVIEW))
-const filteredTasks = computed(() => filterSubagentsByRole(sortedTasks.value, selectedRole.value))
 const sliceResult = computed(() =>
-  sliceVisibleSubagents(filteredTasks.value, expanded.value, DEFAULT_SUBAGENT_PREVIEW),
+  sliceVisibleSubagents(sortedTasks.value, expanded.value, DEFAULT_SUBAGENT_PREVIEW),
 )
 
 function phaseClass(phase: TaskPhase) {
@@ -152,13 +119,6 @@ function phaseClass(phase: TaskPhase) {
   }
 }
 
-function selectRole(roleKey: string) {
-  if (selectedRole.value === roleKey) return
-  selectedRole.value = roleKey
-  expanded.value = false
-  void nextTick(updateOverflowHint)
-}
-
 function toggleExpand() {
   expanded.value = !expanded.value
   void nextTick(() => {
@@ -169,30 +129,18 @@ function toggleExpand() {
   })
 }
 
-function updateFilterOverflow() {
-  const el = filterBarEl.value
-  hasMoreFiltersRight.value = !!el && el.scrollWidth - el.scrollLeft - el.clientWidth > 2
-}
-
 function updateOverflowHint() {
   const el = listEl.value
   const scrollable = !!el && expanded.value && sliceResult.value.canToggle
   hasMoreAbove.value = scrollable && el.scrollTop > 2
   hasMoreBelow.value = scrollable && el.scrollHeight - el.scrollTop - el.clientHeight > 2
-  updateFilterOverflow()
 }
 
 watch(
   () => (props.tasks ?? []).map(t => t.id),
   (nextIds, prevIds) => {
     if (prevIds && isDifferentSubagentDataset(prevIds, nextIds)) {
-      selectedRole.value = 'ALL'
       expanded.value = false
-    } else if (
-      selectedRole.value !== 'ALL'
-      && !roleFilters.value.some(f => f.key === selectedRole.value)
-    ) {
-      selectedRole.value = 'ALL'
     }
     void nextTick(updateOverflowHint)
   },
@@ -204,7 +152,6 @@ onMounted(() => {
   void nextTick(updateOverflowHint)
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => updateOverflowHint())
-    if (filterBarEl.value) resizeObserver.observe(filterBarEl.value)
     if (listEl.value) resizeObserver.observe(listEl.value)
   }
 })
@@ -212,13 +159,6 @@ onMounted(() => {
 onUnmounted(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
-})
-
-watch(filterBarEl, (next, prev) => {
-  if (!resizeObserver) return
-  if (prev) resizeObserver.unobserve(prev)
-  if (next) resizeObserver.observe(next)
-  void nextTick(updateFilterOverflow)
 })
 
 defineExpose({ updateOverflowHint })
@@ -235,79 +175,6 @@ defineExpose({ updateOverflowHint })
   padding: 6px 0;
   font-size: var(--aw-text-caption);
   color: var(--aw-ink-muted-48);
-}
-
-/* 单行轻量文字筛选条：永不换行堆叠，超出时横向轻滑并以右侧渐隐提示 */
-.subagent-filters {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 8px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--aw-divider-soft);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.subagent-filters::-webkit-scrollbar {
-  display: none;
-}
-
-.subagent-filters.has-more-right {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
-}
-
-.subagent-filter-tab {
-  appearance: none;
-  position: relative;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  padding: 2px 0 7px;
-  border: none;
-  background: transparent;
-  color: var(--aw-ink-muted-48);
-  font-family: inherit;
-  font-size: 11.5px;
-  letter-spacing: 0;
-  line-height: 1.3;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.15s;
-}
-
-.subagent-filter-tab:hover {
-  color: var(--aw-ink);
-}
-
-.subagent-filter-tab.active {
-  color: var(--aw-ink);
-  font-weight: 500;
-}
-
-.subagent-filter-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1.5px;
-  border-radius: 1px;
-  background: var(--aw-accent);
-}
-
-.filter-label {
-  text-transform: lowercase;
-}
-
-.filter-count {
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  font-variant-numeric: tabular-nums;
-  opacity: 0.72;
 }
 
 .subagent-list {
@@ -487,10 +354,6 @@ defineExpose({ updateOverflowHint })
 
 /* 移动端（右栏 140px）或拖窄侧栏：收紧边距与字号，把最大宽度留给标题 */
 @container (max-width: 170px) {
-  .subagent-filters {
-    gap: 8px;
-  }
-
   .subagent-list {
     margin-inline: -4px;
   }

@@ -4,15 +4,6 @@ import { clipByCodePoints } from './clip'
 /** 默认收起态展示条数；活跃子代理不受此上限约束（全部露出） */
 export const DEFAULT_SUBAGENT_PREVIEW = 5
 
-/** 无 agentType 时的归类键 */
-export const OTHER_SUBAGENT_ROLE = '__other__'
-
-export interface SubagentRoleFilter {
-  key: string
-  label: string
-  count: number
-}
-
 export interface SubagentSliceResult {
   visible: SubagentItem[]
   hiddenCount: number
@@ -26,62 +17,12 @@ function phaseSortRank(phase: TaskPhase): number {
   return 2
 }
 
-export function normalizeSubagentRole(agentType?: string): string {
-  const normalized = (agentType ?? '').trim().toLowerCase()
-  return normalized || OTHER_SUBAGENT_ROLE
-}
-
 /**
  * 排序规则：活跃中（RUNNING/RESUMING/WAITING_APPROVAL/CANCELLING）置顶，
  * 失败态次之，其余终态按原始顺序（服务端已按创建时间倒序）稳定保留。
  */
 export function sortSubagents(tasks: readonly SubagentItem[]): SubagentItem[] {
   return [...tasks].sort((a, b) => phaseSortRank(a.phase) - phaseSortRank(b.phase))
-}
-
-/**
- * 构造角色筛选胶囊：仅在条目数超过默认预览数且存在至少 2 种角色分组时返回，
- * 条目少或单一角色时返回空数组，避免给窄侧栏增加冗余控件。
- */
-export function buildSubagentRoleFilters(
-  tasks: readonly SubagentItem[],
-  previewLimit = DEFAULT_SUBAGENT_PREVIEW,
-): SubagentRoleFilter[] {
-  if (tasks.length <= previewLimit) return []
-
-  const counts = new Map<string, number>()
-  const order: string[] = []
-  for (const task of tasks) {
-    const key = normalizeSubagentRole(task.agentType)
-    if (!counts.has(key)) order.push(key)
-    counts.set(key, (counts.get(key) ?? 0) + 1)
-  }
-
-  if (counts.size < 2) return []
-
-  const namedKeys = order
-    .filter(key => key !== OTHER_SUBAGENT_ROLE)
-    .sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
-
-  const result: SubagentRoleFilter[] = [
-    { key: 'ALL', label: '全部', count: tasks.length },
-    ...namedKeys.map(key => ({ key, label: key, count: counts.get(key) ?? 0 })),
-  ]
-
-  const otherCount = counts.get(OTHER_SUBAGENT_ROLE) ?? 0
-  if (otherCount > 0) {
-    result.push({ key: OTHER_SUBAGENT_ROLE, label: '其他', count: otherCount })
-  }
-
-  return result
-}
-
-export function filterSubagentsByRole(
-  tasks: readonly SubagentItem[],
-  roleKey: string,
-): SubagentItem[] {
-  if (!roleKey || roleKey === 'ALL') return [...tasks]
-  return tasks.filter(task => normalizeSubagentRole(task.agentType) === roleKey)
 }
 
 /**
