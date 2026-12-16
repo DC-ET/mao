@@ -30,6 +30,24 @@
   cursor: pointer;
 }
 
+.chat-input-card .dispatch-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* 「继续任务」是本状态的正向出口，不能被渲染成与「停止」同色的危险操作 */
+.chat-input-card .dispatch-hint button.resume {
+  color: var(--aw-primary);
+  font-weight: 500;
+}
+
+.chat-input-card .dispatch-hint button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .chat-input-card:focus-within {
   border-color: var(--aw-primary-line);
   box-shadow: 0 0 0 3px var(--aw-primary-ring);

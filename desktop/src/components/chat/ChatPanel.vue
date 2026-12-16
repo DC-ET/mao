@@ -224,6 +224,7 @@
         layout="docked"
         :dispatch="dispatch"
         @stop-task="stopTask"
+        @resume-task="handleRetry"
         :loading="agentRunning"
         :can-continue="canContinue"
         :initializing-workspace="initializingWorkspace"

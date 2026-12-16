@@ -10,7 +10,15 @@
   >
     <div v-if="dispatchHint || canStopTask" class="dispatch-hint" role="status">
       <span>{{ dispatchHint }}</span>
-      <button v-if="canStopTask" type="button" @click="emit('stopTask')">停止整个任务</button>
+      <span class="dispatch-hint-actions">
+        <button v-if="canResumeTask" type="button" class="resume" :disabled="resumePending" @click="requestResume">继续任务</button>
+        <button
+          v-if="canStopTask"
+          type="button"
+          title="放弃本批后台结果并停止相关子代理"
+          @click="emit('stopTask')"
+        >停止并放弃后台结果</button>
+      </span>
     </div>
     <!-- New task config bar (docked bottom layout only; centered uses chips in toolbar) -->
     <ChatNewTaskConfigBar
@@ -294,6 +302,7 @@ const emit = defineEmits<{
   send: [text: string, files: File[], pendingUploads?: LocalPendingFile[]]
   stop: []
   stopTask: []
+  resumeTask: []
   continue: []
   'update:permissionLevel': [level: string]
   'update:executionMode': [mode: string]
@@ -433,6 +442,25 @@ function onGitChoiceChange(value: 'reuse' | 'clone' | null) {
 
 const dispatchHint = computed(() => backgroundStatus(props.dispatch))
 const canStopTask = computed(() => props.dispatch?.mainState === 'IDLE' && props.dispatch.canStopTask)
+/** 后台唤醒被打断：系统已保守暂停，用户可用「继续任务」接着处理未完成的后台结果。 */
+const canResumeTask = computed(() => props.dispatch?.mainState === 'IDLE'
+  && props.dispatch.queuePausedReason === 'RECOVERY_REQUIRED')
+/** 点击后先锁住，避免连点重复发起；快照离开该暂停态或超时后解锁。 */
+const resumePending = ref(false)
+let resumeTimer: ReturnType<typeof setTimeout> | null = null
+function requestResume() {
+  if (resumePending.value) return
+  resumePending.value = true
+  emit('resumeTask')
+  resumeTimer = setTimeout(() => { resumePending.value = false; resumeTimer = null }, 8000)
+}
+watch(() => props.dispatch?.queuePausedReason, reason => {
+  if (reason === 'RECOVERY_REQUIRED') return
+  resumePending.value = false
+  if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null }
+})
+onBeforeUnmount(() => { if (resumeTimer) clearTimeout(resumeTimer) })
+
 const queueOnly = computed(() => props.dispatch?.mainState === 'IDLE' && !props.dispatch.canSendNow)
 const dynamicPlaceholder = computed(() => {
   if (props.initializingWorkspace) {

@@ -178,6 +178,7 @@
         :loading="mainRunning"
         :dispatch="dispatch"
         @stop-task="stopTask"
+        @resume-task="handleRetryExecution"
         :can-continue="canContinue"
         :waiting-for-save="waitingForSave"
         :workspace="parentWorkspace"

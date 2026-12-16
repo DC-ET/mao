@@ -127,7 +127,7 @@ describe('动态状态播报', () => {
     expect(host.querySelectorAll('button[title="删除"]')).toHaveLength(2)
     store.applySessionDispatch('9', { ...dispatch, revision: 2, queuePausedReason: 'RECOVERY_REQUIRED' })
     await nextTick()
-    expect(host.textContent).toContain('需核实执行结果')
+    expect(host.textContent).toContain('需要你选择继续或停止')
     expect(host.textContent).not.toContain('等待后台任务')
     unmount()
   })

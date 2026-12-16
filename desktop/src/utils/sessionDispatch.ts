@@ -6,7 +6,7 @@ const pauseReasons: Record<PauseReason, string> = {
   CHILDREN_ACTIVE: '子代理仍在执行',
   RESULTS_PENDING: '子代理结果待处理',
   WAKE_RESERVED: processingResultsText,
-  RECOVERY_REQUIRED: '后台任务中断，需核实执行结果后重试或停止',
+  RECOVERY_REQUIRED: '后台任务中断，需要你选择继续或停止',
 }
 
 /** 暂停只约束旧队列，不代表主执行忙。 */
