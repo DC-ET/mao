@@ -105,6 +105,8 @@ interface OutboundItem {
  */
 const CRITICAL_EVENT_TYPES = new Set([
   'session_status',
+  // 决定后台恢复操作和输入区忙闲，不能在普通增量队列满时丢掉最终空闲快照。
+  'session_dispatch_updated',
   'message_end',
   'message_start',
   'error',

@@ -96,6 +96,35 @@ describe('parent dispatch admission', () => {
     expect(await service.tryStart(1, 'SCHEDULE_RETRY')).toBeTruthy();
   });
 
+  it('忽略后即便保留旧队列门禁，重连也不再提示恢复', async () => {
+    const { service, row, done, ack } = setup();
+    done(); row.dispatchPaused = 1;
+    expect(await service.snapshot(1)).toMatchObject({ queuePausedReason: 'RECOVERY_REQUIRED', canStopTask: true });
+    ack(); // stop 抑制本批未确认事件，dispatch_paused 仍为 1
+    for (let i = 0; i < 2; i++) {
+      expect(await service.snapshot(1)).toMatchObject({ mainState: 'IDLE', canSendNow: true,
+        queuePausedReason: 'QUEUE_PAUSED', queuedCount: 2, canStopTask: false });
+    }
+    expect(await service.tryStart(1, 'AUTO_DRAIN')).toBeNull();
+    const run = await service.tryStart(1, 'FRESH_USER');
+    await service.finish(1, run!, 'COMPLETED');
+    expect(await service.canAutoDrain(1)).toBe(true);
+  });
+
+  it('手动恢复在执行中不再提示恢复，失败仍可重试，成功解除暂停', async () => {
+    const { service, row, ledger, done, ack } = setup();
+    done(); row.dispatchPaused = 1;
+    const run = await service.tryStart(1, 'FRESH_USER');
+    expect(ledger.resumeHeld).toHaveBeenCalledTimes(1);
+    expect(await service.snapshot(1)).toMatchObject({ mainState: 'RUNNING', queuePausedReason: 'QUEUE_PAUSED' });
+    await service.finish(1, run!, 'FAILED');
+    expect(await service.snapshot(1)).toMatchObject({ mainState: 'IDLE', queuePausedReason: 'RECOVERY_REQUIRED' });
+    const next = await service.tryStart(1, 'FRESH_USER');
+    ack();
+    await service.finish(1, next!, 'COMPLETED');
+    expect(await service.snapshot(1)).toMatchObject({ mainState: 'IDLE', queuePausedReason: null });
+  });
+
   it('a failed review cannot schedule itself repeatedly or consume pending messages', async () => {
     const { service, done } = setup();
     done();

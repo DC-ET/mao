@@ -531,6 +531,20 @@ describe('部署重启续跑：旧 tracked 气泡不得与恢复执行的工具�
     return { id, name, status: 'success' as const, isExpanded: false, argsStreaming: false }
   }
 
+  it('续跑原文引用前次答复，重拉历史和复用流式气泡都保留旧答复', () => {
+    const store = useSessionStore()
+    const history = [
+      { id: '100', role: 'user' as const, content: '核实结果', createdAt: '2026-12-02 14:31:00' },
+      { id: '101', role: 'assistant' as const, content: '检查通过', createdAt: '2026-12-02 14:32:00' },
+    ]
+    store.setMessages('3511', history)
+    store.appendDelta('3511', '上次的结论是「检查通过」。')
+    const live = store.ensureStreamingAssistantMessage('3511')
+    expect(store.getMessages('3511').map(m => m.id)).toEqual(['100', '101', live.id])
+    store.applyFetchedMessages('3511', history, { preserveStreamingAssistant: true })
+    expect(store.getMessages('3511').map(m => m.id)).toEqual(['100', '101', live.id])
+  })
+
   it('执行中重拉历史时，去掉已被流式气泡包含的工具轮快照', () => {
     const store = useSessionStore()
     store.addUserMessage('3511', { id: 'u1', role: 'user', content: '整理成交底书', createdAt: '2026-12-02 14:31:00' })

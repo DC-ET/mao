@@ -54,7 +54,8 @@ export interface SessionDispatchSnapshot {
   mainState: 'IDLE' | 'RUNNING' | 'WAITING_SUBAGENTS';
   activeChildren: number;
   unhandledResults: number;
-  queuePausedReason: 'CHILDREN_ACTIVE' | 'RESULTS_PENDING' | 'WAKE_RESERVED' | 'RECOVERY_REQUIRED' | null;
+  /** QUEUE_PAUSED 只阻止旧消息自动出队，不表示还需要恢复后台任务。 */
+  queuePausedReason: 'CHILDREN_ACTIVE' | 'RESULTS_PENDING' | 'WAKE_RESERVED' | 'RECOVERY_REQUIRED' | 'QUEUE_PAUSED' | null;
   queuedCount: number;
   /** 仅供输入区提示，最终以服务端准入回执为准。 */
   canSendNow: boolean;

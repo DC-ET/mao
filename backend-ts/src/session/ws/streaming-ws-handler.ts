@@ -964,6 +964,12 @@ export class StreamingWsHandler {
   private async dispatch(session: WsSocket, userId: number, type: string, root: Record<string, unknown>): Promise<void> {
     switch (type) {
       case 'subscribe': await this.handleSubscribe(session, userId, root); break;
+      case 'refresh_dispatch': {
+        // 只校准快照，不重新绑定 LOCAL 设备或重放工具帧。
+        const sid = this.getLong(root, 'sessionId');
+        if (sid != null && await this.requireOwnedSession(userId, sid)) await this.broadcastDispatch(sid);
+        break;
+      }
       case 'unsubscribe': this.handleUnsubscribe(session, userId, root); break;
       case 'send_message': await this.handleSendMessage(session, userId, root, true); break;
       case 'edit_and_resend': await this.handleEditAndResend(session, userId, root); break;
@@ -2639,6 +2645,10 @@ export class StreamingWsHandler {
           this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
           return;
         }
+      }
+      // 边路任务沿用父会话预算，但有独立的调度槽、挂起结果和队列。
+      // 仅 SUBAGENT 由下面的 beginRetry / completeRetry 管理。
+      if (session.sessionType !== 'SUBAGENT') {
         const reserved = await this.reserveDispatch(sessionId, 'FRESH_USER');
         if (reserved === null) return this.sendSessionAlreadyRunning(userId, sessionId);
         runId = reserved;

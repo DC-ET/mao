@@ -1611,6 +1611,29 @@ describe('useStreamWS 订阅引用计数（分屏 §7.6）', () => {
     return ws
   }
 
+  it('边路终态未收到空闲快照时只补读调度，下一轮运行中不误清状态', async () => {
+    const ws = await connectedInstance()
+    const store = useSessionStore()
+    await ws.subscribe('9', 'side:9')
+    const socket = sockets[0]
+    const running = { sessionId: 9, revision: 5, mainState: 'RUNNING', activeChildren: 0, unhandledResults: 1,
+      queuePausedReason: 'QUEUE_PAUSED', queuedCount: 1, canSendNow: false, canStopTask: true }
+    const terminal = { type: 'session_status', sessionId: 9, data: { phase: 'COMPLETED', sessionType: 'SIDE_TASK' } }
+    socket.message({ type: 'session_dispatch_updated', sessionId: 9, data: running })
+    socket.message(terminal)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(socket.sent).toContainEqual({ type: 'refresh_dispatch', sessionId: 9 })
+    const idle = { ...running, revision: 6, mainState: 'IDLE', canSendNow: true, unhandledResults: 0, queuePausedReason: null, canStopTask: false }
+    socket.message({ type: 'session_dispatch_updated', sessionId: 9, data: idle })
+    expect(shouldShowRunIndicator({ running: true, dispatch: store.getSessionDispatch('9') })).toBe(false)
+    socket.message({ type: 'session_dispatch_updated', sessionId: 9, data: { ...running, revision: 7 } })
+    socket.message(terminal)
+    socket.message({ type: 'session_status', sessionId: 9, data: { phase: 'RUNNING', sessionType: 'SIDE_TASK', executionId: 'new' } })
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(socket.sent.filter(item => item.type === 'refresh_dispatch')).toHaveLength(1)
+    expect(store.getSessionDispatch('9')?.mainState).toBe('RUNNING')
+  })
+
   it('重连补订后只接受本会话更新版本，迟到详情及旧订阅不覆盖', async () => {
     const ws = await connectedInstance()
     const store = useSessionStore()

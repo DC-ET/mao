@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
 import type { ChatMessage } from '../types/chat'
-import { resolveForkCutPoint, useMessageRounds, type MessageRound } from './useMessageRounds'
+import { expandRoundContainingMessage, resolveForkCutPoint, useMessageRounds, type MessageRound } from './useMessageRounds'
+import { mapMessagesWithFileChanges } from '../utils/chatMessage'
 
 function message(id: string, role: ChatMessage['role'] = 'assistant'): ChatMessage {
   return { id, role, content: id, createdAt: '2026-09-29 10:00:00' }
@@ -9,6 +10,9 @@ function message(id: string, role: ChatMessage['role'] = 'assistant'): ChatMessa
 
 function round(overrides: Partial<MessageRound> & Pick<MessageRound, 'userMessage'>): MessageRound {
   return {
+    id: overrides.userMessage.id,
+    showUser: true,
+    trailingMessages: [],
     collapsedSteps: [],
     displaySteps: [],
     finalReply: null,
@@ -66,6 +70,103 @@ describe('historyRounds', () => {
     // 执行中：最后一轮就是正在跑的那轮，不进历史
     sending.value = true
     expect(historyRounds.value.map(r => r.userMessage.id)).toEqual(['u1'])
+  })
+})
+
+describe('同一提问的续跑分段', () => {
+  const user = message('1', 'user')
+  const reply = message('3')
+  const history = mapMessagesWithFileChanges([
+    { ...user },
+    {
+      id: 2, role: 'ASSISTANT', content: '我先查看',
+      toolCalls: [{ id: 'c1', name: 'send_file' }],
+      fileChanges: [{ path: 'old.ts', type: 'MODIFIED' }],
+    },
+    { role: 'TOOL', toolCallId: 'c1', content: JSON.stringify({ delivery: { kind: 'file', url: '/old.ts' } }) },
+    { ...reply },
+    {
+      id: 4, role: 'ASSISTANT', content: '', createdAt: '2026-09-29 11:00:00',
+      toolCalls: [{ id: 'c2', name: 'read_file' }],
+      fileChanges: [{ path: 'new.ts', type: 'CREATED' }],
+    },
+    { id: 5, role: 'ASSISTANT', content: '新回复', createdAt: '2026-09-29 11:00:10' },
+  ]).messages
+
+  it('等待重试首帧不激活已落库答复；普通流式正文即使已有文本也要平铺', () => {
+    const messages = ref<ChatMessage[]>(history.slice(0, 3))
+    const sending = ref(true)
+    const { activeRound, historyRounds, activeRoundMsgs } = useMessageRounds(messages, sending)
+    expect(activeRound.value).toBeNull()
+    expect(historyRounds.value[0].finalReply?.id).toBe('3')
+    messages.value.push({ ...message('msg_123_assistant'), content: '正在回答' })
+    expect(historyRounds.value).toHaveLength(1)
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['msg_123_assistant'])
+    messages.value = [user, history[1], message('msg_456_assistant')]
+    expect(historyRounds.value).toHaveLength(0)
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['2', 'msg_456_assistant'])
+  })
+
+  it('占位、工具、REST 终态沿用同一续段，折叠、文件、投递、定位和分叉互相独立', () => {
+    const messages = ref<ChatMessage[]>([
+      ...history.slice(0, 3),
+      { ...message('msg_123_assistant'), content: '', toolCalls: [], segments: [] },
+    ])
+    const sending = ref(true)
+    const { activeRound, activeRoundMsgs, historyRounds } = useMessageRounds(messages, sending)
+    expect(historyRounds.value.map(r => r.finalReply?.id)).toEqual(['3'])
+    expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['2'])
+    expect(historyRounds.value[0].fileChanges.map(f => f.path)).toEqual(['old.ts'])
+    expect(historyRounds.value[0].deliveries.map(d => d.url)).toEqual(['/old.ts'])
+    expect(activeRound.value?.finalReply).toBeNull()
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['msg_123_assistant'])
+    const continuationId = activeRound.value!.id
+    expect(continuationId).not.toBe(user.id)
+
+    messages.value = history.slice(0, -1)
+    expect(activeRound.value?.id).toBe(continuationId)
+    expect(activeRound.value?.finalReply).toBeNull()
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['4'])
+    expect(activeRound.value?.deliveries).toEqual([])
+    sending.value = false
+    expect(historyRounds.value.map(r => r.finalReply?.id)).toEqual(['3', undefined])
+    messages.value = history
+    const rounds = historyRounds.value
+    expect(rounds.map(r => r.finalReply?.id)).toEqual(['3', '5'])
+    expect(rounds.map(r => r.showUser)).toEqual([true, false])
+    expect(rounds[1].fileChanges.map(f => f.path)).toEqual(['new.ts'])
+    expect(rounds[1].durationText).toBe('10秒')
+    expect(resolveForkCutPoint(rounds, '2')).toBe('3')
+    expect(resolveForkCutPoint(rounds, '4')).toBe('5')
+    const expanded = {}
+    expect(expandRoundContainingMessage(rounds, expanded, '4')).toBe(true)
+    expect(expanded).toEqual({ [continuationId]: true })
+  })
+
+  it('实时气泡在工具后有最终正文才封段，连续续答不重复用户，下一提问重新起段', () => {
+    const messages = ref<ChatMessage[]>([
+      user,
+      { ...history[1], content: '已发送', segments: [{ type: 'tool', callId: 'c1' }, { type: 'text', content: '已发送' }] },
+      reply, message('4'), message('5', 'user'), message('6'),
+    ])
+    const { messageRounds } = useMessageRounds(messages, ref(false))
+    expect(messageRounds.value.map(r => r.finalReply?.id)).toEqual(['2', '3', '4', '6'])
+    expect(messageRounds.value.map(r => r.showUser)).toEqual([true, false, false, true])
+    expect(new Set(messageRounds.value.map(r => r.id)).size).toBe(4)
+  })
+
+  it('中断、被替换、思考、系统和失败通知不封段，末尾通知不取代答复', () => {
+    const notice = { ...message('n'), metadata: { backgroundSubagentCompletion: { status: 'FAILED' } } }
+    const messages = ref<ChatMessage[]>([
+      user, { ...message('a'), interrupted: true }, { ...message('b'), superseded: true },
+      { ...message('c'), content: '', thinkingContent: '思考' }, message('s', 'system'),
+      notice, history[1], reply, { ...notice, id: 'n2' },
+    ])
+    const { historyRounds } = useMessageRounds(messages, ref(false))
+    expect(historyRounds.value).toHaveLength(1)
+    expect(historyRounds.value[0].finalReply?.id).toBe('3')
+    expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['a', 'b', 'c', 's', 'n', '2'])
+    expect(historyRounds.value[0].trailingMessages.map(m => m.id)).toEqual(['n2'])
   })
 })
 

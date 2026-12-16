@@ -238,7 +238,7 @@ async function verify(a: Worker, b: Worker, sid: number, uid: number, tag: strin
   await assert.rejects(spawn(beforeStop), /父任务已停止|执行权已变更/);
   assert.equal(await b.dispatch.tryStart(sid, 'FRESH_USER'), null);
   await dispatch.finish(sid, resume, 'CANCELLED');
-  await blocked('RECOVERY_REQUIRED');
+  await blocked('QUEUE_PAUSED');
   const restored = await start('FRESH_USER');
   assert.deepEqual(await ledger.consume(sid), {});
   await dispatch.finish(sid, restored, 'COMPLETED');

@@ -6,6 +6,9 @@ function round(userId: string, stepId: string): MessageRound {
   const step = { id: stepId, role: 'assistant' as const, content: '中间步骤', createdAt: '' }
   const reply = { id: 'final', role: 'assistant' as const, content: '最终回复', createdAt: '' }
   return {
+    id: userId,
+    showUser: true,
+    trailingMessages: [],
     userMessage: user,
     collapsedSteps: [step],
     displaySteps: [step],

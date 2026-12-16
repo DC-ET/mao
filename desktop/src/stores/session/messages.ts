@@ -81,10 +81,13 @@ function echoesPersistedReply(local: ChatMessage[], index: number, fetched: Chat
 function snapshotCoveredByLiveBubble(snapshot: ChatMessage, live: ChatMessage): boolean {
   if (snapshot.role !== 'assistant' || getBackgroundCompletion(snapshot)) return false
   const tools = snapshot.toolCalls ?? []
+  // 续跑没有新的 user 边界。仅正文相同不能证明是同一轮快照，
+  // 否则新答复引用旧结论时会误删已完成的答复。至少要匹配一项工具调用。
+  if (!tools.length) return false
   const liveIds = new Set((live.toolCalls ?? []).map(tool => tool.id).filter(id => id !== ''))
   if (tools.some(tool => tool.id === '' || !liveIds.has(tool.id))) return false
   const text = snapshot.content.trim()
-  if (!text) return tools.length > 0
+  if (!text) return true
   if (!live.content.includes(text)) return false
   const images = snapshot.images ?? []
   if (images.length === 0) return true

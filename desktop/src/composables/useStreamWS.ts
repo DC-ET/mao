@@ -1203,6 +1203,21 @@ export function useStreamWS() {
     if (phase !== 'FAILED') sessionStore.clearExecutionError(sessionId)
   }
 
+  function reconcileTerminalDispatch(sid: string) {
+    // 终态帧先于调度释放。给正常广播留出时间，仅对仍然矛盾的已订阅会话补读一次；
+    // 不合成 IDLE，避免覆盖接力启动的新执行，也不重复 subscribe 重放工具。
+    const socket = ws
+    if (!subscribedSessionIds.has(sid) || !sessionStore.getSessionDispatch(sid)) return
+    setTimeout(() => {
+      const phase = sessionStore.getSessionPhase(sid)
+      const snapshot = sessionStore.getSessionDispatch(sid)
+      if (socket !== ws || !connected.value || !subscribedSessionIds.has(sid)
+        || !phase || !['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'].includes(phase)
+        || !snapshot || snapshot.mainState === 'IDLE') return
+      send({ type: 'refresh_dispatch', sessionId: Number(sid) })
+    }, 1000)
+  }
+
   function routeEvent(msg: any) {
     const { type, sessionId: rawSid, data } = msg
     const sessionId = rawSid != null ? String(rawSid) : null
@@ -1410,6 +1425,7 @@ export function useStreamWS() {
             }
           }
           if (terminalPhases.includes(phase)) {
+            reconcileTerminalDispatch(sessionId)
             // 终态兜底：队列项可能在本次执行中被消费/失败滞留，事件丢失时靠这里收敛。
             refreshQueue(sessionId)
             releaseApprovalsOnTerminal(sessionId)
@@ -1722,6 +1738,7 @@ export function useStreamWS() {
           sessionStore.updateSideTaskPhase(Number(sessionId), phase, startedAt)
           sessionStore.updateSubagentPhase(Number(sessionId), phase)
           if (['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'].includes(phase)) {
+            reconcileTerminalDispatch(sessionId)
             releaseApprovalsOnTerminal(sessionId)
             // 与 session_status 终态分支一致：断线期间错过结果事件的工具需要就地终结
             if (phase === 'FAILED' || phase === 'CANCELLED') {

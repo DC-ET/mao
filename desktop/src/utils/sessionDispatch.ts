@@ -6,12 +6,13 @@ const pauseReasons: Record<PauseReason, string> = {
   CHILDREN_ACTIVE: '子代理仍在执行',
   RESULTS_PENDING: '子代理结果待处理',
   WAKE_RESERVED: processingResultsText,
-  RECOVERY_REQUIRED: '后台任务中断，需要你选择继续或停止',
+  RECOVERY_REQUIRED: '后台任务中断，请核实已有结果后选择继续或忽略',
+  QUEUE_PAUSED: '排队消息已保留，可立即发送或等新一轮正常完成后自动执行',
 }
 
 /** 暂停只约束旧队列，不代表主执行忙。 */
 export function queuePauseText(reason: PauseReason): string {
-  return reason === 'RECOVERY_REQUIRED' ? pauseReasons[reason]
+  return reason === 'RECOVERY_REQUIRED' || reason === 'QUEUE_PAUSED' ? pauseReasons[reason]
     : `${pauseReasons[reason]}，等待后台任务及结果处理完成后执行`
 }
 

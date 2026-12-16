@@ -188,7 +188,11 @@ export class SessionDispatchCoordinator {
       this.db.queryOne<{ n: number }>("SELECT COUNT(*) AS n FROM message_queue WHERE session_id=? AND deleted=0 AND status='PENDING'", [sid]),
     ]);
     const busy = !!row.activeRunId || isActivePhase(row.phase);
-    const paused = counts.held || row.dispatchPaused ? 'RECOVERY_REQUIRED' as const
+    // 停止/忽略只保留旧队列的自动执行门禁。没有待处理的后台工作时，
+    // 不要让这个门禁再次邀请用户重试（普通执行失败由错误条处理）。
+    const outstanding = !!(counts.activeChildren || counts.unhandledResults);
+    const paused = counts.held || row.dispatchPaused
+      ? !busy && outstanding ? 'RECOVERY_REQUIRED' as const : 'QUEUE_PAUSED' as const
       : row.dispatchKind === 'RESULT_WAKE' ? 'WAKE_RESERVED' as const
       : counts.unhandledResults ? 'RESULTS_PENDING' as const
       : counts.activeChildren ? 'CHILDREN_ACTIVE' as const : null;
@@ -196,7 +200,7 @@ export class SessionDispatchCoordinator {
       mainState: row.dispatchWaiting ? 'WAITING_SUBAGENTS' as const : busy ? 'RUNNING' as const : 'IDLE' as const,
       activeChildren: counts.activeChildren, unhandledResults: counts.unhandledResults,
       queuePausedReason: paused, queuedCount: Number(queue?.n ?? 0), canSendNow: !busy,
-      canStopTask: busy || !!(counts.activeChildren || counts.unhandledResults) };
+      canStopTask: busy || outstanding };
   }
 
   private async renew() {

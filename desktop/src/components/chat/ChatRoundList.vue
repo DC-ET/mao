@@ -1,7 +1,8 @@
 <template>
   <!-- 历史轮次：始终折叠 -->
-  <template v-for="round in historyRounds" :key="round.userMessage.id">
+  <template v-for="round in historyRounds" :key="round.id">
     <MessageBubble
+      v-if="round.showUser"
       :message="round.userMessage"
       :session-id="sessionId"
       :readonly-links="readonlyLinks"
@@ -16,7 +17,7 @@
       @add-to-command="$emit('addToCommand', $event)"
     />
     <CompactionMarker
-      v-for="ev in markersAfter(round.userMessage.id)"
+      v-for="ev in round.showUser ? markersAfter(round.userMessage.id) : []"
       :key="'c-' + ev.id"
       :event="ev"
     />
@@ -31,11 +32,11 @@
       </div>
 
       <div class="execution-steps-collapse">
-        <button type="button" class="steps-summary" :aria-expanded="Boolean(roundsExpanded[round.userMessage.id])" @click="toggleRound(round.userMessage.id)">
-          <el-icon class="steps-expand-icon" :class="{ expanded: roundsExpanded[round.userMessage.id] }"><ArrowDown /></el-icon>
-          <span>已执行 {{ round.stepCount }} 个步骤，任务耗时 {{ round.durationText }}</span>
+        <button type="button" class="steps-summary" :aria-expanded="Boolean(roundsExpanded[round.id])" @click="toggleRound(round.id)">
+          <el-icon class="steps-expand-icon" :class="{ expanded: roundsExpanded[round.id] }"><ArrowDown /></el-icon>
+          <span>已执行 {{ round.stepCount }} 个步骤<template v-if="round.durationText">，任务耗时 {{ round.durationText }}</template></span>
         </button>
-        <div v-if="roundsExpanded[round.userMessage.id]" class="steps-detail">
+        <div v-if="roundsExpanded[round.id]" class="steps-detail">
           <template v-for="step in round.displaySteps" :key="step.id">
             <MessageBubble
               :message="step"
@@ -62,7 +63,7 @@
         </div>
       </div>
 
-      <template v-if="!roundsExpanded[round.userMessage.id]">
+      <template v-if="!roundsExpanded[round.id]">
         <CompactionMarker
           v-for="ev in markersInMessages(round.collapsedSteps)"
           :key="'c-' + ev.id"
@@ -137,11 +138,26 @@
         :note="note"
       />
     </template>
+    <template v-for="msg in round.trailingMessages" :key="msg.id">
+      <MessageBubble
+        :message="msg"
+        :session-id="sessionId"
+        :readonly-links="readonlyLinks"
+        :dislike-enabled="dislikeEnabled"
+        :show-time="true"
+        :hide-thinking="hideThinking"
+        :hide-file-changes="true"
+        :hide-subagent-process="hideSubagentProcess"
+      />
+      <CompactionMarker v-for="ev in markersAfter(msg.id)" :key="'c-' + ev.id" :event="ev" />
+      <ProgressNoteLine v-for="note in notesForMessage(msg)" :key="'pn-' + note.id" :note="note" />
+    </template>
   </template>
 
   <!-- 当前轮次：执行中平铺展示 -->
   <template v-if="activeRound">
     <MessageBubble
+      v-if="activeRound.showUser"
       :message="activeRound.userMessage"
       :session-id="sessionId"
       :readonly-links="readonlyLinks"
@@ -156,7 +172,7 @@
       @add-to-command="$emit('addToCommand', $event)"
     />
     <CompactionMarker
-      v-for="ev in markersAfter(activeRound.userMessage.id)"
+      v-for="ev in activeRound.showUser ? markersAfter(activeRound.userMessage.id) : []"
       :key="'c-' + ev.id"
       :event="ev"
     />
@@ -305,13 +321,17 @@ const timelineMessages = computed<ChatMessage[]>(() =>
 
 const messagesRef = computed(() => timelineMessages.value)
 const sendingRef = toRef(props, 'sending')
-/** 播报锚点处的工具消息不参与相邻合并，保证播报留在对应工具调用边界。 */
-const progressNoteAnchorIds = computed(() => new Set(
-  (props.progressNotes ?? [])
-    .map(note => note.anchorMsgId)
-    .filter((id): id is string => id != null)
-    .map(String),
-))
+const locateFlashId = inject(LOCATE_FLASH_KEY, vueRef<string | null>(null))
+/** 锚点不能被相邻工具吸收，否则播报/压缩标记移位，定位也找不到目标 DOM。 */
+const preservedIds = computed(() => {
+  const ids = new Set<string>()
+  for (const note of props.progressNotes ?? []) {
+    if (note.anchorMsgId != null) ids.add(String(note.anchorMsgId))
+  }
+  for (const event of props.compactionEvents ?? []) ids.add(String(event.boundaryMsgId))
+  if (locateFlashId.value) ids.add(locateFlashId.value)
+  return ids
+})
 
 const {
   roundsExpanded,
@@ -320,9 +340,8 @@ const {
   activeRound,
   activeRoundMsgs,
   toggleRound,
-} = useMessageRounds(messagesRef, sendingRef, progressNoteAnchorIds)
+} = useMessageRounds(messagesRef, sendingRef, preservedIds)
 
-const locateFlashId = inject(LOCATE_FLASH_KEY, vueRef<string | null>(null))
 watch(locateFlashId, (id) => {
   if (!id) return
   expandRoundContainingMessage(messageRounds.value, roundsExpanded.value, id)

@@ -4,7 +4,7 @@
 // 进设置页会卸载输入框。useEditor 的卸载钩子先 destroy()，之后再 saveDraft 时
 // getHTML 已经拿不到，草稿 html 退回纯文本。返回时 setContent 按 HTML 解析，换行折成空格。
 // 刷新往往来不及跑卸载钩子，读的是输入时写下的 HTML，所以换行还在。
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDraftStore } from '../../stores/draft'
@@ -118,7 +118,7 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
       },
     })
     await nextTick()
-    expect(document.body.textContent).toContain('后台任务中断，需要你选择继续或停止')
+    expect(document.body.textContent).toContain('核实已有结果后选择继续或忽略')
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dispatch-hint button')]
     expect(buttons.map(button => button.textContent)).toEqual(['继续任务', '忽略'])
     // 「继续」不能被渲染成危险操作，且是正向出口
@@ -126,10 +126,46 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
     buttons[0].click()
     expect(onResumeTask).toHaveBeenCalledTimes(1)
     expect(onStopTask).not.toHaveBeenCalled()
-    // 连点只发起一次
+    // 连点和交叉点击都只发起一次，旧操作区立即消失。
     buttons[0].click()
+    buttons[1].click()
     expect(onResumeTask).toHaveBeenCalledTimes(1)
+    expect(onStopTask).not.toHaveBeenCalled()
+    await nextTick()
+    expect(document.querySelector('.dispatch-hint button')).toBeNull()
+    expect(document.body.textContent).toContain('正在恢复任务')
+    expect(document.body.textContent).not.toContain('后台任务中断')
+    onResumeTask.mock.calls[0][0]()
+    await nextTick()
+    expect(document.querySelectorAll('.dispatch-hint button')).toHaveLength(2)
     input.destroy()
+  })
+
+  it('忽略成功后整条消失，即使旧队列仍暂停，重新打开也不再提示', async () => {
+    const onStopTask = vi.fn()
+    const onResumeTask = vi.fn()
+    const props = reactive({ onStopTask, onResumeTask, dispatch: {
+      sessionId: 9, revision: 1, mainState: 'IDLE' as const, activeChildren: 0, unhandledResults: 1,
+      queuePausedReason: 'RECOVERY_REQUIRED' as 'RECOVERY_REQUIRED' | 'QUEUE_PAUSED', queuedCount: 1, canSendNow: true, canStopTask: true,
+    } })
+    const input = mountInput(pinia, 's:9', props)
+    await nextTick()
+    const ignore = document.querySelector<HTMLButtonElement>('.dispatch-hint button.stop')!
+    ignore.click()
+    ignore.click()
+    await nextTick()
+    expect(onStopTask).toHaveBeenCalledTimes(1)
+    expect(onResumeTask).not.toHaveBeenCalled()
+    expect(document.querySelector('.dispatch-hint button')).toBeNull()
+    expect(document.body.textContent).toContain('正在忽略后台结果')
+    Object.assign(props.dispatch, { revision: 2, queuePausedReason: 'QUEUE_PAUSED', unhandledResults: 0, canStopTask: false })
+    await nextTick()
+    expect(document.querySelector('.dispatch-hint')).toBeNull()
+    input.destroy()
+    const reopened = mountInput(pinia, 's:9', props)
+    await nextTick()
+    expect(document.querySelector('.dispatch-hint')).toBeNull()
+    reopened.destroy()
   })
 
   it('离开再挂上后多行正文仍是多行', async () => {

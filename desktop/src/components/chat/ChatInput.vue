@@ -11,10 +11,14 @@
     <div
       v-if="dispatchHint || canStopTask"
       class="dispatch-hint"
-      :class="{ 'is-recovery': canResumeTask }"
+      :class="{ 'is-recovery': canResumeTask && !pendingAction }"
       role="status"
     >
-      <div v-if="dispatchHint" class="dispatch-hint-main">
+      <div v-if="pendingAction" class="dispatch-hint-main">
+        <span class="btn-spinner" aria-hidden="true"></span>
+        <span class="dispatch-hint-text">{{ pendingAction === 'resume' ? '正在恢复任务…' : '正在忽略后台结果…' }}</span>
+      </div>
+      <div v-else-if="dispatchHint" class="dispatch-hint-main">
         <span v-if="canResumeTask" class="dispatch-hint-badge" aria-hidden="true">
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
             <path d="M8 4.2v4.3" />
@@ -24,22 +28,20 @@
         <span v-else class="dispatch-hint-dot mao-breath" aria-hidden="true"></span>
         <span class="dispatch-hint-text">{{ dispatchHint }}</span>
       </div>
-      <div v-if="canResumeTask || canStopTask" class="dispatch-hint-actions">
+      <div v-if="!pendingAction && (canResumeTask || canStopTask)" class="dispatch-hint-actions">
         <button
           v-if="canResumeTask"
           type="button"
           class="resume"
-          :class="{ 'is-pending': resumePending }"
-          :disabled="resumePending"
-          @click="requestResume"
-        ><span v-if="resumePending" class="btn-spinner" aria-hidden="true"></span><svg v-else class="btn-icon" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M3 2.2c0-.6.65-.97 1.17-.66l5.6 3.3c.5.3.5 1.02 0 1.32l-5.6 3.3C3.65 9.77 3 9.4 3 8.8V2.2Z" /></svg>继续任务</button>
+          @click="requestAction('resume')"
+        ><svg class="btn-icon" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M3 2.2c0-.6.65-.97 1.17-.66l5.6 3.3c.5.3.5 1.02 0 1.32l-5.6 3.3C3.65 9.77 3 9.4 3 8.8V2.2Z" /></svg>继续任务</button>
         <button
           v-if="canStopTask"
           type="button"
           class="stop"
           :class="{ 'is-ignore': canResumeTask }"
           title="放弃本批后台结果并停止相关子代理"
-          @click="emit('stopTask')"
+          @click="requestAction('stop')"
         ><svg v-if="canResumeTask" class="btn-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg><svg v-else class="btn-icon" viewBox="0 0 12 12" width="9" height="9" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.8" /></svg>{{ canResumeTask ? '忽略' : '停止' }}</button>
       </div>
     </div>
@@ -324,8 +326,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   send: [text: string, files: File[], pendingUploads?: LocalPendingFile[]]
   stop: []
-  stopTask: []
-  resumeTask: []
+  stopTask: [onFailure: () => void]
+  resumeTask: [onFailure: () => void]
   continue: []
   'update:permissionLevel': [level: string]
   'update:executionMode': [mode: string]
@@ -468,21 +470,29 @@ const canStopTask = computed(() => props.dispatch?.mainState === 'IDLE' && props
 /** 后台唤醒被打断：系统已保守暂停，用户可用「继续任务」接着处理未完成的后台结果。 */
 const canResumeTask = computed(() => props.dispatch?.mainState === 'IDLE'
   && props.dispatch.queuePausedReason === 'RECOVERY_REQUIRED')
-/** 点击后先锁住，避免连点重复发起；快照离开该暂停态或超时后解锁。 */
-const resumePending = ref(false)
-let resumeTimer: ReturnType<typeof setTimeout> | null = null
-function requestResume() {
-  if (resumePending.value) return
-  resumePending.value = true
-  emit('resumeTask')
-  resumeTimer = setTimeout(() => { resumePending.value = false; resumeTimer = null }, 8000)
+// 两个互斥操作共用锁；不改快照，拒绝或断线后仍可重试。
+const pendingAction = ref<'resume' | 'stop' | null>(null)
+let actionTimer: ReturnType<typeof setTimeout> | undefined
+function resetAction() {
+  clearTimeout(actionTimer)
+  actionTimer = undefined
+  pendingAction.value = null
 }
-watch(() => props.dispatch?.queuePausedReason, reason => {
-  if (reason === 'RECOVERY_REQUIRED') return
-  resumePending.value = false
-  if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null }
-})
-onBeforeUnmount(() => { if (resumeTimer) clearTimeout(resumeTimer) })
+function requestAction(action: 'resume' | 'stop') {
+  if (pendingAction.value || !(action === 'resume' ? canResumeTask.value : canStopTask.value)) return
+  if (!canResumeTask.value) return emit('stopTask', () => {})
+  pendingAction.value = action
+  const timer = setTimeout(() => {
+    resetAction()
+    ElMessage.warning('暂未收到任务状态，请核实执行结果后再操作')
+  }, 20000)
+  actionTimer = timer
+  const onFailure = () => { if (actionTimer === timer) resetAction() }
+  if (action === 'resume') emit('resumeTask', onFailure)
+  else emit('stopTask', onFailure)
+}
+watch([() => props.dispatch?.sessionId, canResumeTask], resetAction)
+onBeforeUnmount(resetAction)
 
 const queueOnly = computed(() => props.dispatch?.mainState === 'IDLE' && !props.dispatch.canSendNow)
 const dynamicPlaceholder = computed(() => {

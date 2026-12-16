@@ -126,11 +126,11 @@
   outline-offset: 2px;
 }
 
-.chat-input-card .dispatch-hint button.resume .btn-spinner {
+.chat-input-card .dispatch-hint .btn-spinner {
   width: 10px;
   height: 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  border-top-color: var(--aw-on-primary);
+  border: 1.5px solid var(--aw-primary-line);
+  border-top-color: var(--aw-primary);
   border-radius: 50%;
   flex-shrink: 0;
   animation: dispatch-hint-spin 0.75s linear infinite;
@@ -211,7 +211,7 @@
     transition: none;
   }
 
-  .chat-input-card .dispatch-hint button.resume .btn-spinner {
+  .chat-input-card .dispatch-hint .btn-spinner {
     animation: none;
   }
 }

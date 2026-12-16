@@ -611,6 +611,16 @@ describe('StreamingWsRegistry.sendToClientTypes', () => {
     }
   });
 
+  it('普通队列满时保留调度终态', () => {
+    const registry = new StreamingWsRegistry(0);
+    try {
+      const send = vi.fn();
+      registry.register(mockSocket('ws-1', send), 1, 'electron');
+      registry.send(1, wsEvent('session_dispatch_updated', 11, { mainState: 'IDLE' }));
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('session_dispatch_updated'));
+    } finally { registry.shutdown(); }
+  });
+
   it('classifiesBrowserLiveWindowEventsAsCritical', () => {
     // started/stopped 走关键队列（低频、丢失会卡窗态）；browser_frame 走普通队列可丢。
     // 关键性不直接暴露：用容量 0 的普通队列验证——关键帧仍可达，普通帧被丢。

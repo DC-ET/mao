@@ -749,11 +749,14 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     return true
   }
 
-  async function stopTask() {
+  async function stopTask(onFailure?: () => void) {
     const sid = sessionId.value
-    if (!sid || !dispatch.value?.canStopTask || dispatch.value.mainState !== 'IDLE') return
+    if (!sid || !dispatch.value?.canStopTask || dispatch.value.mainState !== 'IDLE') return onFailure?.()
     // 不调用 finalizeCancelledSession：已完成的主轮次不是本次取消对象。
-    if (!await wsCancel(sid, true)) ElMessage.error('停止失败，网络连接不可用，请重试')
+    if (!await wsCancel(sid, true)) {
+      onFailure?.()
+      ElMessage.error('停止失败，网络连接不可用，请重试')
+    }
   }
 
   async function stopExecution() {
@@ -774,21 +777,19 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     finalizeCancelledSession(sid)
   }
 
-  async function retryExecution() {
+  async function retryExecution(onFailure?: () => void) {
     const sid = sessionId.value
-    if (!sid) return
+    if (!sid) return onFailure?.()
     sending.value = true
-    // 清理前端错误状态
     sessionStore.clearExecutionError(sid)
-    // 发送重试消息（宕机恢复语义）；发送失败不进入执行态
     const ok = await wsRetryExecution(sid)
     if (!ok) {
-      sending.value = false
+      if (sessionId.value === sid) sending.value = false
+      onFailure?.()
       ElMessage.error('重试失败，网络连接不可用，请重试')
       return
     }
-    // 确保 assistant 占位消息存在以便流式输出
-    sessionStore.ensureStreamingAssistantMessage(sid)
+    // 续跑没有新用户消息；等第一条实际增量再建气泡，拒绝时不挤掉旧回复。
     // 注册 pendingCallbacks：error 事件 reject 到本地 catch 复位 sending，避免幽灵运行中
     try {
       await awaitExecutionSettled(sid)
@@ -797,6 +798,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       }
     } catch (error) {
       if (error instanceof SupersededWaitError) return
+      onFailure?.()
       if (sessionId.value === sid) {
         sending.value = false
         startedAt.value = null

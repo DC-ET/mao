@@ -725,9 +725,12 @@ const executionError = computed(() => {
 const ACTIVE_PHASES = new Set(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'])
 
-async function stopTask() {
-  if (dispatch.value?.mainState !== 'IDLE' || !dispatch.value.canStopTask) return
-  if (!await cancel(String(realSessionId.value), true)) ElMessage.error('停止失败，网络连接不可用，请重试')
+async function stopTask(onFailure?: () => void) {
+  if (dispatch.value?.mainState !== 'IDLE' || !dispatch.value.canStopTask) return onFailure?.()
+  if (!await cancel(String(realSessionId.value), true)) {
+    onFailure?.()
+    ElMessage.error('停止失败，网络连接不可用，请重试')
+  }
 }
 
 const isSideActive = computed(() => {
@@ -1327,23 +1330,25 @@ async function handleStop() {
   sending.value = false
 }
 
-async function handleRetryExecution() {
+async function handleRetryExecution(onFailure?: () => void) {
   const sid = realSessionId.value
-  if (sid <= 0) return
+  if (sid <= 0) return onFailure?.()
   sending.value = true
   sessionStore.clearExecutionError(String(sid))
   const ok = await retryExecution(String(sid))
   if (!ok) {
-    sending.value = false
+    if (realSessionId.value === sid) sending.value = false
+    onFailure?.()
     ElMessage.error('重试失败，网络连接不可用，请重试')
     return
   }
-  sessionStore.ensureStreamingAssistantMessage(String(sid))
+  // 首个流式增量创建新气泡；仅发送请求不能改变历史回复的位置。
   // 与主会话一致：等本轮执行收敛（终态/失败）后再收敛本地忙碌态
   try {
     await awaitExecutionSettled(String(sid))
   } catch (error) {
     if (error instanceof SupersededWaitError) return
+    onFailure?.()
     // 失败提示由流事件负责，这里只收敛本地状态
   }
   if (realSessionId.value === sid) sending.value = false

@@ -1,10 +1,16 @@
 import { ref, computed, type Ref } from 'vue'
 import type { DeliveryRef } from '@mao/contracts'
 import { normalizeMessageRole, type ChatMessage, type FileChange, type SendDelivery, type ToolCall } from '../types/chat'
+import { getBackgroundCompletion } from '../utils/backgroundNotice'
 import { parseDateTime } from '../utils/datetime'
 
 export interface MessageRound {
+  /** 首段沿用 user id；续段以先前答复为锚，不随占位气泡被 REST 替换而变化。 */
+  id: string
+  showUser: boolean
   userMessage: ChatMessage
+  /** 段末的独立通知不是答复，也不应被收进答复之前的步骤。 */
+  trailingMessages: ChatMessage[]
   collapsedSteps: ChatMessage[]
   displaySteps: ChatMessage[]
   finalReply: ChatMessage | null
@@ -66,17 +72,38 @@ function mergeAdjacentToolMessages(
   return result
 }
 
+/** REST 工具轮是「正文 + 工具」，流式气泡则可在工具之后继续写最终正文。 */
+function isCompletedReply(message: ChatMessage): boolean {
+  if (message.interrupted || message.superseded || !message.content?.trim()) return false
+  const last = message.segments?.at(-1)
+  if (last) return last.type === 'text' && !!last.content.trim()
+  return !message.toolCalls?.length
+}
+
+interface Execution {
+  user: ChatMessage
+  previousReplyId: string | null
+  steps: ChatMessage[]
+  reply: ChatMessage | null
+  trailingMessages: ChatMessage[]
+}
+
 function buildRound(
-  user: ChatMessage,
-  steps: ChatMessage[],
-  reply: ChatMessage | null,
+  { user, previousReplyId, steps, reply, trailingMessages }: Execution,
   preserveMessageIds: ReadonlySet<string>,
 ): MessageRound {
+  // 缺少段顺序时，带工具的正文不能作为续跑边界；仅在段尾沿用原有正文展示。
+  const lastStep = steps.at(-1)
+  if (!reply && lastStep?.content?.trim() && !lastStep.segments?.length
+    && lastStep.toolCalls?.length && !lastStep.interrupted && !lastStep.superseded) {
+    reply = lastStep
+    steps.pop()
+  }
   const stepCount = steps.length
   let durationText = ''
   if (stepCount > 0) {
-    // 起点：用户消息发出时刻（服务端保存用户消息的时间，早于首个工具步骤）
-    const first = user.createdAt
+    // 续跑从本段首步计时，不能把前次执行和两次之间的等待算进去。
+    const first = previousReplyId == null ? user.createdAt : steps[0].createdAt
     // 终点：任务结束时刻（任务进入终态时后端会将最后一条消息的 updatedAt 刷新为结束时间）
     const lastMsg = reply || steps[steps.length - 1]
     const last = lastMsg.updatedAt || lastMsg.createdAt
@@ -100,18 +127,19 @@ function buildRound(
       }
     }
   }
-  const fileChanges: FileChange[] = [...steps, ...(reply ? [reply] : [])]
-    .flatMap(m => m.fileChanges || [])
-  const deliveries = collectRoundDeliveries([ ...steps, ...(reply ? [reply] : []) ])
+  const messages = [...steps, ...(reply ? [reply] : []), ...trailingMessages]
   return {
+    id: previousReplyId == null ? user.id : `${user.id}:after:${previousReplyId}`,
+    showUser: previousReplyId == null,
     userMessage: user,
+    trailingMessages,
     collapsedSteps: steps,
     displaySteps: mergeAdjacentToolMessages(steps, preserveMessageIds),
     finalReply: reply,
     stepCount,
     durationText,
-    fileChanges,
-    deliveries,
+    fileChanges: messages.flatMap(m => m.fileChanges || []),
+    deliveries: collectRoundDeliveries(messages),
   }
 }
 
@@ -200,50 +228,67 @@ export function useMessageRounds(
     const msgs = messages.value
     if (msgs.length <= 1) return []
 
-    const groups: { user: ChatMessage; assistantMsgs: ChatMessage[] }[] = []
-    let cur = -1
+    const rounds: MessageRound[] = []
+    const anchors = preserveMessageIds?.value ?? new Set<string>()
+    let current: Execution | undefined
     for (const m of msgs) {
-      if (normalizeMessageRole(m.role) === 'user') {
-        groups.push({ user: m, assistantMsgs: [] })
-        cur++
-      } else if (cur >= 0) {
-        groups[cur].assistantMsgs.push(m)
+      const role = normalizeMessageRole(m.role)
+      if (role === 'user') {
+        if (current) rounds.push(buildRound(current, anchors))
+        current = { user: m, previousReplyId: null, steps: [], reply: null, trailingMessages: [] }
+        continue
+      }
+      if (!current) continue
+
+      // 通知/系统行没有执行语义：在步骤间按原顺序折叠，跟在答复后则原位保留。
+      if (role !== 'assistant' || getBackgroundCompletion(m)) {
+        current.trailingMessages.push(m)
+        continue
+      }
+      // 已有答复后，下一条普通助手消息（包括实时空占位）才开启续段。
+      if (current.reply) {
+        rounds.push(buildRound(current, anchors))
+        current = { user: current.user, previousReplyId: current.reply.id, steps: [], reply: null, trailingMessages: [] }
+      }
+      if (current.trailingMessages.length) {
+        current.steps.push(...current.trailingMessages)
+        current.trailingMessages = []
+      }
+      if (isCompletedReply(m)) {
+        current.reply = m
+      } else if (m.toolCalls?.length && !m.interrupted) {
+        current.steps.push(m)
+      } else {
+        // 流式占位、思考或中断的唯一副本仍可展示，但不能成为分叉切点。
+        current.trailingMessages.push(m)
       }
     }
-
-    const rounds: MessageRound[] = []
-    for (const g of groups) {
-      const lastIdx = g.assistantMsgs.length - 1
-      const last = lastIdx >= 0 ? g.assistantMsgs[lastIdx] : null
-      // 末尾纯工具消息不是最终回复：它仍属于执行步骤。若误当成 finalReply，
-      // 锚在该消息上的进展播报会被渲染到折叠区外，刷新后一直停在底部。
-      const reply = last != null && !isToolOnlyMessage(last) ? last : null
-      const steps = reply != null ? g.assistantMsgs.slice(0, lastIdx) : g.assistantMsgs
-      rounds.push(buildRound(g.user, steps, reply, preserveMessageIds?.value ?? new Set()))
-    }
-
+    if (current) rounds.push(buildRound(current, anchors))
     return rounds
-  })
-
-  const historyRounds = computed(() => {
-    if (!sending.value) return messageRounds.value
-    const rounds = messageRounds.value
-    return rounds.length > 1 ? rounds.slice(0, -1) : []
   })
 
   const activeRound = computed(() => {
     if (!sending.value) return null
+    const last = messageRounds.value.at(-1)
+    // 重试发帧到首个增量之间可能还没有新气泡。数字 id 的答复已经落库，
+    // 不能仅因 sending 就把它重新摊开；本地 msg_<时间戳>_assistant 仍按流式展示。
+    if (last?.finalReply && !last.finalReply.toolCalls?.length && /^\d+$/.test(last.finalReply.id)) return null
+    return last ?? null
+  })
+
+  const historyRounds = computed(() => {
     const rounds = messageRounds.value
-    return rounds.length > 0 ? rounds[rounds.length - 1] : null
+    return activeRound.value ? rounds.slice(0, -1) : rounds
   })
 
   const activeRoundMsgs = computed(() => {
     if (!activeRound.value) return [] as ChatMessage[]
     const round = activeRound.value
-    const msgs: ChatMessage[] = []
-    if (round.displaySteps.length > 0) msgs.push(...round.displaySteps)
-    if (round.finalReply) msgs.push(round.finalReply)
-    return mergeAdjacentToolMessages(msgs, preserveMessageIds?.value ?? new Set())
+    return [
+      ...round.displaySteps,
+      ...(round.finalReply ? [round.finalReply] : []),
+      ...round.trailingMessages,
+    ]
   })
 
   function toggleRound(roundId: string) {
@@ -282,7 +327,7 @@ export function expandRoundContainingMessage(
     const inSteps = round.collapsedSteps.some((step) => String(step.id) === messageId)
       || round.displaySteps.some((step) => String(step.id) === messageId)
     if (!inSteps) continue
-    expanded[round.userMessage.id] = true
+    expanded[round.id] = true
     return true
   }
   return false

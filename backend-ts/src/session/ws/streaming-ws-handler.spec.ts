@@ -187,8 +187,8 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       return { h, dispatch, queue, send, manager, agentExecutor };
     }
 
-    function setupSide() {
-      const side: Session = { ...session('CLOUD', 'IDLE'), id: 13, sessionType: 'SIDE_TASK' };
+    function setupSide(phase = 'IDLE') {
+      const side: Session = { ...session('CLOUD', phase), id: 13, sessionType: 'SIDE_TASK' };
       const ctx = setup(side);
       const { h, dispatch, queue } = ctx;
       queue.listPending.mockResolvedValue([]);
@@ -218,6 +218,48 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         .filter(e => e.sessionId === 13 && e.type === 'session_dispatch_updated').at(-1)?.data;
       return { ...ctx, create, sendSide, lastDispatch };
     }
+
+    it.each(['COMPLETED', 'FAILED'])('边路从 %s 重试时预约，执行中订阅后仍收到最终空闲快照', async phase => {
+      const { sendSide, lastDispatch, dispatch, h } = setupSide(phase);
+      harnessService.executeFromEvent.mockImplementationOnce(async () => { await sendSide('subscribe'); });
+      await sendSide('retry_execution');
+      expect(dispatch.tryStart).toHaveBeenCalledExactlyOnceWith(13, 'FRESH_USER');
+      expect(lastDispatch()).toMatchObject({ mainState: 'RUNNING', canSendNow: false });
+      await executor.runAll();
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'COMPLETED');
+      expect(lastDispatch()).toMatchObject({ mainState: 'IDLE', canSendNow: true, revision: 3 });
+      expect(h.hasExecutionClaim(13)).toBe(false);
+      expect(sessionService.saveMessage).not.toHaveBeenCalled();
+    });
+
+    it('边路恢复失败时通知调度器挂起，不接力队列', async () => {
+      const { sendSide, dispatch, queue } = setupSide('COMPLETED');
+      harnessService.executeFromEvent.mockRejectedValueOnce(new Error('failed'));
+      await sendSide('retry_execution');
+      await executor.runAll();
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'FAILED');
+      expect(queue.listPending).not.toHaveBeenCalled();
+    });
+
+    it('边路重试调度被拒不执行，也不释放其他执行权', async () => {
+      const { sendSide, dispatch, h } = setupSide('COMPLETED');
+      dispatch.tryStart.mockResolvedValueOnce(null);
+      await sendSide('retry_execution');
+      expect(executor.tasks).toHaveLength(0);
+      expect(dispatch.finish).not.toHaveBeenCalled();
+      expect(h.hasExecutionClaim(13)).toBe(false);
+    });
+
+    it('校准调度只读本人快照，不重新订阅', async () => {
+      const { send, dispatch } = setup();
+      await send('refresh_dispatch');
+      expect(dispatch.snapshot).toHaveBeenCalledExactlyOnceWith(11);
+      expect(registry.send).toHaveBeenCalledWith(7, { type: 'session_dispatch_updated', sessionId: 11, data: snapshot });
+      sessionService.getSession.mockResolvedValueOnce({ ...session('CLOUD', 'IDLE'), userId: 8 });
+      await send('refresh_dispatch');
+      expect(dispatch.snapshot).toHaveBeenCalledTimes(1);
+      expect(registry.subscribe).not.toHaveBeenCalled();
+    });
 
     it('边路首轮运行中订阅，空队列完成后推送新版 IDLE，下一条消息直接启动', async () => {
       const { h, create, sendSide, lastDispatch, dispatch, queue } = setupSide();
