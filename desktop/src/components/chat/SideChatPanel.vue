@@ -2,7 +2,7 @@
   <div class="side-chat-panel">
     <!-- 消息列表 -->
     <div class="messages-wrap">
-      <div class="messages" ref="messagesContainer"
+      <div class="messages" ref="messagesContainer" :aria-busy="sideHistoryLoading"
         @touchstart.passive="handleTouchStart" @touchmove.passive="handleTouchMove"
         @pointerdown="handlePointerDown">
         <!-- LOCAL 边路会话执行端提示（技术方案 2026-11-05 §4.1-3）：当前设备即绑定执行端时组件内部不渲染 -->
@@ -15,8 +15,19 @@
           :executor-client-type="sideExecutorClientType"
           :current-device-id="currentDeviceId"
         />
+        <!-- 边路会话历史加载中：首次打开且本地无缓存时占位，避免白屏 -->
+        <div
+          v-if="sideHistoryLoading && displayMessages.length === 0"
+          class="side-chat-loading"
+          role="status"
+          aria-live="polite"
+        >
+          <el-icon :size="32" class="is-loading"><Loading /></el-icon>
+          <p>正在加载历史对话…</p>
+        </div>
+
         <!-- 创建会话中 loading -->
-        <div v-if="!hasRealSession && sending && displayMessages.length === 0" class="side-chat-loading">
+        <div v-else-if="!hasRealSession && sending && displayMessages.length === 0" class="side-chat-loading">
           <el-icon :size="32" class="is-loading"><Loading /></el-icon>
         </div>
 
@@ -851,6 +862,9 @@ function shouldPreserveLiveStream(msgs: ReturnType<typeof sessionStore.getMessag
 
 // 真实会话历史加载失败可见化（第九节 9）：错误提示与消息并存，不清 displayMessages
 const sideHistoryLoadError = ref(false)
+/** 真实会话历史加载态：首次打开 / 本地无缓存时显示占位，后台刷新有内容时不闪 */
+const sideHistoryLoading = ref(false)
+let sideHistoryFetchCount = 0
 
 async function fetchMessages() {
   sideHistoryLoadError.value = false
@@ -858,6 +872,8 @@ async function fetchMessages() {
   const sid = String(realSessionId.value)
   if (sessionStore.isHistoryAnchored(sid)) return
   const anchorEpoch = sessionStore.historyAnchorEpochOf(sid)
+  sideHistoryFetchCount++
+  sideHistoryLoading.value = true
   sessionStore.clearMessagePageState(sid)
   try {
     const { data } = await api.get(`/sessions/${sid}/messages`, { params: { roundLimit: 5 } })
@@ -886,6 +902,12 @@ async function fetchMessages() {
   } catch {
     // 顶部守卫已确保只有真实会话会走到这里；不清消息，错误提示与实时消息并存
     sideHistoryLoadError.value = true
+  } finally {
+    sideHistoryFetchCount--
+    if (sideHistoryFetchCount <= 0) {
+      sideHistoryFetchCount = 0
+      sideHistoryLoading.value = false
+    }
   }
 }
 
@@ -1486,8 +1508,14 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   height: 100%;
   color: var(--aw-ink-muted-48, #909399);
+}
+
+.side-chat-loading p {
+  margin: 0;
+  font-size: var(--aw-text-body);
 }
 
 .side-chat-empty {
