@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio, replayPlayheadPct, replayTimeLabel } from './replayPlayer'
+import { replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio, replayPlayheadPct, replaySeekForRatio, replayTimeLabel } from './replayPlayer'
 
 function framesOf(...ts: number[]) {
   return ts.map((ts, i) => ({ seq: i + 1, ts, pageUrl: 'https://e.com/a', width: 640, height: 480, bytes: 1, file: `f${i + 1}.jpg` }))
@@ -66,6 +66,30 @@ describe('replayIndexForRatio（点击/拖拽定位）', () => {
   })
   it('空帧返回 -1', () => {
     expect(replayIndexForRatio([], 0.5)).toBe(-1)
+  })
+})
+
+describe('replaySeekForRatio（时间轴点击落点：帧索引 + 点击点时间）', () => {
+  // 静止段场景：0s / 10s / 70s 三帧，10s→70s 之间无帧
+  const frames = framesOf(0, 10_000, 70_000)
+  it('画面命中 ts <= 目标时间的最后一帧，播放头停在点击时间', () => {
+    // 点击 40s 处（40/70 ≈ 0.571）：画面是 10s 帧，播放头在 40s（不被回吸到 10s）
+    const target = replaySeekForRatio(frames, 40_000 / 70_000)
+    expect(target.idx).toBe(1)
+    expect(Math.round(target.playheadTs)).toBe(40_000)
+  })
+  it('点击恰在帧时间上时两者一致', () => {
+    const target = replaySeekForRatio(frames, 10_000 / 70_000)
+    expect(target.idx).toBe(1)
+    expect(target.playheadTs).toBe(10_000)
+  })
+  it('两端钳制：0 对齐首帧、1 对齐末帧时间', () => {
+    expect(replaySeekForRatio(frames, 0)).toEqual({ idx: 0, playheadTs: 0 })
+    expect(replaySeekForRatio(frames, 1)).toEqual({ idx: 2, playheadTs: 70_000 })
+    expect(replaySeekForRatio(frames, -5).idx).toBe(0)
+  })
+  it('空帧返回 -1', () => {
+    expect(replaySeekForRatio([], 0.5).idx).toBe(-1)
   })
 })
 

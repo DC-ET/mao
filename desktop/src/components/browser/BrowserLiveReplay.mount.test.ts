@@ -138,4 +138,61 @@ describe('BrowserLiveReplay 挂载（TDZ 回归，2026-11-28）', () => {
       vi.useRealTimers()
     }
   })
+
+  it('时间轴点击静止段：播放头停在点击处，不被回吸到上一帧时间（2026-12-16 用户反馈）', async () => {
+    const timelineMock = vi.fn(async () => ({
+      manifest: {
+        version: 1,
+        liveId: summary.liveId,
+        sessionId: 11,
+        startedAt: 0,
+        endedAt: 10_000,
+        frameCount: 2,
+        durationMs: 10_000,
+        approxBytes: 2,
+        cliSessions: [],
+        urls: [],
+        truncated: false,
+      },
+      frames: [
+        { seq: 1, ts: 0, pageUrl: 'https://e.com/a', width: 1, height: 1, bytes: 1, file: 'a.jpg' },
+        { seq: 2, ts: 10_000, pageUrl: 'https://e.com/a', width: 1, height: 1, bytes: 1, file: 'b.jpg' },
+      ],
+    }))
+    const previous = providerMock.getMockImplementation()
+    providerMock.mockImplementation(() => ({
+      list: (...args: Parameters<typeof listMock>) => listMock(...args),
+      timeline: timelineMock,
+      frame: vi.fn(async () => null),
+    }))
+    listMock.mockResolvedValue([summary])
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(BrowserLiveReplay, { sessionId: 11 }) })
+    app.use(createPinia())
+    try {
+      app.mount(host)
+      await flushMicrotasks()
+      ;(host.querySelector('.replay-item') as HTMLButtonElement).click()
+      await flushMicrotasks()
+
+      // 点击时间轴正中（5s 处，0s→10s 两帧之间的静止段）：画面落 0s 帧，
+      // 但播放头/秒表应停在 5s，而不是回吸到上一帧的 0s
+      const svg = host.querySelector('.replay-timeline') as Element
+      svg.getBoundingClientRect = () => ({ left: 0, width: 1000, top: 0, height: 28, right: 1000, bottom: 28, x: 0, y: 0, toJSON: () => null } as DOMRect)
+      svg.setPointerCapture = () => {}
+      svg.releasePointerCapture = () => {}
+      svg.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 500 }))
+      svg.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 500 }))
+      await nextTick()
+
+      expect(host.textContent).toContain('00:05 / 00:10')
+      const playhead = host.querySelector('.replay-playhead') as HTMLElement
+      expect(parseFloat(playhead.style.left)).toBeCloseTo(49.8, 0)
+    } finally {
+      app.unmount()
+      host.remove()
+      if (previous) providerMock.mockImplementation(previous)
+    }
+  })
 })

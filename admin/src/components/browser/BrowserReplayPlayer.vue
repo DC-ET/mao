@@ -126,7 +126,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, apiGet } from '../../api'
 import { ArrowLeft, ArrowRight, DArrowLeft, DArrowRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import type { ReplayFrameMeta, ReplayTimeline } from '@mao/contracts'
-import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayIndexForRatio, replayPlayheadPct, replayTimeLabel } from '../../utils/replayPlayer'
+import { frameUrlFor, httpStatusOf, replayAdvanceIndex, replayBars, replayClock, replayPlayheadPct, replaySeekForRatio, replayTimeLabel } from '../../utils/replayPlayer'
 import {
   BROWSER_REPLAY_ARCHIVE_UNAVAILABLE_TEXT,
   BROWSER_REPLAY_EMPTY_TEXT,
@@ -310,11 +310,13 @@ async function drawAt(idx: number) {
   }
 }
 
-function seek(idx: number) {
+function seek(idx: number, playheadAt?: number) {
   if (frames.value.length === 0) return
   const target = Math.max(0, Math.min(frames.value.length - 1, idx))
   currentIdx.value = target
-  playheadTs.value = frames.value[target].ts
+  // 时间轴点击/拖拽传入点击点时间：画面落就近帧，播放头停在点击处（静止段不被回吸到
+  // 上一帧时间）；按钮步进/跳转不传，钉到目标帧时间
+  playheadTs.value = playheadAt ?? frames.value[target].ts
   void drawAt(target)
 }
 
@@ -379,22 +381,24 @@ function onTimelinePointerDown(e: PointerEvent) {
   if (frames.value.length === 0) return
   dragging = true
   ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
-  seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+  const target = replaySeekForRatio(frames.value, timelineRatio(e))
+  seek(target.idx, target.playheadTs)
 }
 
 function onTimelinePointerMove(e: PointerEvent) {
   if (dragging && frames.value.length > 0) {
-    seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+    const target = replaySeekForRatio(frames.value, timelineRatio(e))
+    seek(target.idx, target.playheadTs)
   }
-  // hover 提示：场内相对时间 + pageUrl
+  // hover 提示：场内相对时间（悬停位置的时间，非就近帧录制时间）+ pageUrl
   const list = frames.value
   if (list.length === 0) return
-  const idx = replayIndexForRatio(list, timelineRatio(e))
-  const frame = list[idx]
+  const target = replaySeekForRatio(list, timelineRatio(e))
+  const frame = list[target.idx]
   if (!frame) { tooltip.value = null; return }
   tooltip.value = {
     x: Math.max(0, Math.min(100, timelineRatio(e) * 100)),
-    text: `${replayClock(frame.ts - list[0].ts)} · ${frame.pageUrl}`,
+    text: `${replayClock(target.playheadTs - list[0].ts)} · ${frame.pageUrl}`,
   }
 }
 

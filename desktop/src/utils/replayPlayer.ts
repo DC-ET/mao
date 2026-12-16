@@ -33,16 +33,25 @@ export function replayBars(frames: ReplayFrameMeta[]): Array<{ seq: number; x: n
   return [...buckets.values()].sort((a, b) => a.x - b.x)
 }
 
-/** 时间轴点击 / 拖拽（0..1 比例）→ 命中 ts <= 目标时间的最后一帧索引。 */
-export function replayIndexForRatio(frames: ReplayFrameMeta[], ratio: number): number {
-  if (frames.length === 0) return -1
+/**
+ * 时间轴点击 / 拖拽（0..1 比例）→ 播放头落点：画面命中 ts <= 目标时间的最后一帧
+ * （帧离散，画面只能落在帧上），但播放头时间停在点击处——静止段点击不再被回吸到
+ * 上一帧的录制时间，续播从点击时间推进、到下一帧再切画面（用户反馈 2026-12-16）。
+ */
+export function replaySeekForRatio(frames: ReplayFrameMeta[], ratio: number): { idx: number; playheadTs: number } {
+  if (frames.length === 0) return { idx: -1, playheadTs: 0 }
   const clamped = Math.max(0, Math.min(1, ratio))
   const t0 = frames[0].ts
   const span = Math.max(1, frames[frames.length - 1].ts - t0)
   const targetTs = t0 + clamped * span
   let idx = 0
   while (idx + 1 < frames.length && frames[idx + 1].ts <= targetTs) idx += 1
-  return idx
+  return { idx, playheadTs: targetTs }
+}
+
+/** 时间轴点击 / 拖拽（0..1 比例）→ 命中 ts <= 目标时间的最后一帧索引。 */
+export function replayIndexForRatio(frames: ReplayFrameMeta[], ratio: number): number {
+  return replaySeekForRatio(frames, ratio).idx
 }
 
 /** 播放头推进：从 fromIdx 起，返回 ts <= playheadTs 的最后一帧索引（不回退，单调前进）。 */

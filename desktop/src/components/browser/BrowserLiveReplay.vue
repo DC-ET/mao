@@ -108,7 +108,7 @@ import { createBrowserReplayProvider, type BrowserReplayProvider } from '../../c
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { httpStatusOf, matchInitialReplay } from '../../utils/browserReplayList'
 import { formatDateTime } from '../../utils/datetime'
-import { replayAdvanceIndex, replayBars, replayIndexForRatio, replayPlayheadPct, replayTimeLabel } from '../../utils/replayPlayer'
+import { replayAdvanceIndex, replayBars, replayPlayheadPct, replaySeekForRatio, replayTimeLabel } from '../../utils/replayPlayer'
 
 const props = defineProps<{
   sessionId: number | null
@@ -318,11 +318,13 @@ async function drawAt(idx: number) {
   }
 }
 
-function seek(idx: number) {
+function seek(idx: number, playheadAt?: number) {
   if (frames.value.length === 0) return
   const target = Math.max(0, Math.min(frames.value.length - 1, idx))
   currentIdx.value = target
-  playheadTs.value = frames.value[target].ts
+  // 时间轴点击/拖拽传入点击点时间：画面落就近帧，播放头停在点击处（静止段不被回吸到
+  // 上一帧时间）；按钮步进/跳转不传，钉到目标帧时间
+  playheadTs.value = playheadAt ?? frames.value[target].ts
   void drawAt(target)
 }
 
@@ -401,15 +403,16 @@ function onTimelinePointerDown(e: PointerEvent) {
   dragWasPlaying = playing.value
   pause()
   ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
-  seekLocal(replayIndexForRatio(frames.value, timelineRatio(e)))
+  seekLocal(replaySeekForRatio(frames.value, timelineRatio(e)))
 }
 
 /** 拖拽中的轻量定位：只更新索引与播放头，不触发 drawAt / 预取（审计问题 23）。 */
-function seekLocal(idx: number) {
+function seekLocal(target: { idx: number; playheadTs: number }) {
   if (frames.value.length === 0) return
-  const target = Math.max(0, Math.min(frames.value.length - 1, idx))
-  currentIdx.value = target
-  playheadTs.value = frames.value[target].ts
+  const idx = Math.max(0, Math.min(frames.value.length - 1, target.idx))
+  currentIdx.value = idx
+  // 播放头停在点击/拖拽位置而非就近帧的录制时间（静止段不被回吸），续播按播放头推进
+  playheadTs.value = target.playheadTs
 }
 
 function onTimelinePointerMove(e: PointerEvent) {
@@ -417,24 +420,25 @@ function onTimelinePointerMove(e: PointerEvent) {
     // 拖拽中不发请求（审计问题 23）：每个经过的位置都 seek→drawAt+预取 4 帧，
     // 扫过 200 个位置 = 数百个整帧 JPEG 请求（且不取消），慢网拖死真正要播的帧、
     // frameCache 被中段帧挤出。松手才拉一次
-    seekLocal(replayIndexForRatio(frames.value, timelineRatio(e)))
+    seekLocal(replaySeekForRatio(frames.value, timelineRatio(e)))
   }
-  // hover 提示：时间点 + pageUrl（§5.2 时间轴承诺）
+  // hover 提示：时间点（悬停位置的时间，非就近帧录制时间）+ pageUrl（§5.2 时间轴承诺）
   const list = frames.value
   if (list.length === 0) return
-  const idx = replayIndexForRatio(list, timelineRatio(e))
-  const frame = list[idx]
+  const target = replaySeekForRatio(list, timelineRatio(e))
+  const frame = list[target.idx]
   if (!frame) { tooltip.value = null; return }
   tooltip.value = {
     x: Math.max(0, Math.min(100, timelineRatio(e) * 100)),
-    text: `${formatDateTime(frame.ts).slice(11)} · ${frame.pageUrl}`,
+    text: `${formatDateTime(target.playheadTs).slice(11)} · ${frame.pageUrl}`,
   }
 }
 
 function onTimelinePointerUp(e: PointerEvent) {
   if (dragging) {
-    // 松手才拉帧：此时索引已定，seek（含 drawAt + 预取）一次到位
-    seek(replayIndexForRatio(frames.value, timelineRatio(e)))
+    // 松手才拉帧：此时索引已定，seek（含 drawAt + 预取）一次到位；播放头停在点击处
+    const target = replaySeekForRatio(frames.value, timelineRatio(e))
+    seek(target.idx, target.playheadTs)
     if (dragWasPlaying) resumePlayback()
   }
   dragging = false
