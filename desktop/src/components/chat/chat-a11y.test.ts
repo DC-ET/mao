@@ -133,6 +133,14 @@ describe('动态状态播报', () => {
     expect(host.textContent).toContain('排队消息已保留')
     expect(host.textContent).not.toContain('后台任务中断')
     expect(host.textContent).not.toContain('等待后台任务')
+    store.applySessionDispatch('9', {
+      ...dispatch, revision: 4, mainState: 'RUNNING', canSendNow: false,
+      queuePausedReason: 'RESULTS_PENDING', activeChildren: 0, unhandledResults: 1,
+    })
+    await nextTick()
+    expect(host.textContent).toContain('待发送消息 (2)')
+    expect(host.textContent).not.toContain('子代理结果待处理')
+    expect(host.textContent).not.toContain('等待后台任务及结果处理完成后执行')
     unmount()
   })
 

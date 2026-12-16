@@ -7,10 +7,10 @@
       </button>
     </div>
 
-    <div v-if="pauseReason" class="queue-blocked" role="status">
-      {{ queuePauseText(pauseReason) }}<span v-if="oldest"> · 最早排队：{{ oldest }}</span>
+    <div v-if="pauseBanner" class="queue-blocked" role="status">
+      {{ pauseBanner }}<span v-if="oldest"> · 最早排队：{{ oldest }}</span>
     </div>
-    <div v-else-if="showBlocked" class="queue-blocked" role="status">
+    <div v-else-if="showBlocked && !pauseReason" class="queue-blocked" role="status">
       ⚠️ 上一条任务执行失败，排队消息不会自动继续。重新发送一条消息，或点击失败卡片的「重试」后恢复。
     </div>
 
@@ -150,7 +150,7 @@ import { ElMessageBox } from 'element-plus'
 import { VueDraggable } from 'vue-draggable-plus'
 import type { SortableEvent } from 'vue-draggable-plus'
 import { formatDateTime } from '../../utils/datetime'
-import { queuePauseText } from '../../utils/sessionDispatch'
+import { queuePauseBanner } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import type { QueueMessage } from '../../types/chat'
 import {
@@ -211,6 +211,7 @@ const dispatch = computed(() => {
   return sid ? sessionStore.getSessionDispatch(sid) : undefined
 })
 const pauseReason = computed(() => dispatch.value?.queuePausedReason)
+const pauseBanner = computed(() => queuePauseBanner(dispatch.value))
 const oldest = computed(() => {
   const times = [...queueMessages.value, ...inboundMessages.value]
     .map(item => formatDateTime(item.createdAt)).filter(Boolean)

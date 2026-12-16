@@ -16,6 +16,14 @@ export function queuePauseText(reason: PauseReason): string {
     : `${pauseReasons[reason]}，等待后台任务及结果处理完成后执行`
 }
 
+/** 主执行忙时，输入框已经说明消息会排队；后台门槛只在空闲时向排队区解释。 */
+export function queuePauseBanner(snapshot?: SessionDispatchSnapshot): string {
+  const reason = snapshot?.queuePausedReason
+  if (!reason) return ''
+  if (snapshot.mainState !== 'IDLE' && reason !== 'RECOVERY_REQUIRED' && reason !== 'QUEUE_PAUSED') return ''
+  return queuePauseText(reason)
+}
+
 export function backgroundStatus(snapshot?: SessionDispatchSnapshot): string {
   if (!snapshot || snapshot.mainState !== 'IDLE') return ''
   const { queuePausedReason, unhandledResults, activeChildren } = snapshot
