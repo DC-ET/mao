@@ -200,17 +200,21 @@ describe('同一问题的执行段', () => {
     }
   })
 
-  it('答复后通知不挤掉正文、不触发续段，失败卡片保留而完成卡片仍隐藏', async () => {
+  it('答复后通知不挤掉正文、不触发续段，只有失败卡片保留（完成/取消都隐藏）', async () => {
     const messages = roundMessages(false)
-    for (const status of ['COMPLETED', 'FAILED']) {
+    for (const status of ['COMPLETED', 'FAILED', 'CANCELLED']) {
       messages.push({
-        ...messages[1], id: status, content: '子任务通知', fileChanges: [],
-        metadata: { backgroundSubagentCompletion: { status } },
+        ...messages[1], id: status,
+        content: status === 'CANCELLED' ? '后台子代理（worker）已取消：后台子代理已取消' : '子任务通知',
+        fileChanges: [],
+        metadata: { backgroundSubagentCompletion: { status, agentType: 'worker' } },
       })
     }
     const { host, unmount } = await mount(messages)
     expect(host.querySelector('.steps-summary')).toBeNull()
     expect(host.querySelectorAll('.bg-subagent-card')).toHaveLength(1)
+    expect(host.querySelector('.bg-CANCELLED')).toBeNull()
+    expect(host.textContent).not.toContain('已取消')
     expect(before(host.querySelector('#msg-2')!, host.querySelector('.bg-FAILED')!)).toBe(true)
     unmount()
   })

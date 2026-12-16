@@ -1,6 +1,6 @@
 <template>
   <!-- 后台子代理完成通知卡片：独立消息与流式气泡内联两种形态共用，保证视觉一致。
-       只在失败/取消时出现（2026-12-09）：完成态的卡片在主时间线里是噪音，直接不展示 -->
+       只在失败时出现（2026-12-16）：完成/取消的卡片在主时间线里是噪音，直接不展示 -->
   <button
     v-if="visible"
     class="bg-subagent-card"
@@ -11,9 +11,9 @@
     <span class="bg-subagent-label">{{ label }}</span>
   </button>
 
-  <!-- 失败/取消的原因摘要：短内容完整展示，长内容默认压成一行、展开看全文。
-       已完成态正文不在主会话展开，结果详情经上面卡片进入子会话查看 -->
-  <div v-if="failed && content" class="bg-subagent-detail">
+  <!-- 失败的原因摘要：短内容完整展示，长内容默认压成一行、展开看全文。
+       完成/取消态正文不在主会话展开，结果详情经上面卡片进入子会话查看 -->
+  <div v-if="visible && content" class="bg-subagent-detail">
     <MarkdownContent
       v-if="!long || expanded"
       :content="content"
@@ -34,24 +34,19 @@
 import { computed, inject, ref } from 'vue'
 import MarkdownContent from '../common/MarkdownContent.vue'
 import type { BackgroundCompletionMeta } from '../../utils/backgroundNotice'
-import { isBackgroundNoticeFailed, isBackgroundNoticeVisible, isNoticeLong, noticeExcerpt } from '../../utils/backgroundNotice'
+import { isBackgroundNoticeVisible, isNoticeLong, noticeExcerpt } from '../../utils/backgroundNotice'
 
 const props = defineProps<{
   /** 通知 metadata.backgroundSubagentCompletion（后端 persistCompletionNotice 写入） */
   meta: BackgroundCompletionMeta
-  /** 通知正文：完成态只作详情来源，失败/取消态折叠展示原因 */
+  /** 通知正文：完成/取消态只作详情来源，失败态折叠展示原因 */
   content: string
 }>()
 
-/** 完成态不画卡片；失败/取消才展示状态与原因摘要 */
+/** 完成/取消不画卡片；只有失败才展示状态与原因摘要 */
 const visible = computed(() => isBackgroundNoticeVisible(props.meta))
 
-const label = computed(() => {
-  const status = props.meta.status === 'COMPLETED' ? '已完成' : props.meta.status === 'FAILED' ? '执行失败' : props.meta.status === 'CANCELLED' ? '已取消' : (props.meta.status || '已完成')
-  return `后台子代理（${props.meta.agentType || '子代理'}）${status} · 点击查看详情`
-})
-
-const failed = computed(() => isBackgroundNoticeFailed(props.meta.status))
+const label = computed(() => `后台子代理（${props.meta.agentType || '子代理'}）执行失败 · 点击查看详情`)
 
 const long = computed(() => isNoticeLong(props.content))
 
@@ -99,10 +94,6 @@ function open() {
 
 .bg-subagent-card.bg-FAILED .bg-subagent-dot {
   background: var(--aw-danger);
-}
-
-.bg-subagent-card.bg-CANCELLED .bg-subagent-dot {
-  background: var(--aw-ink-muted-48);
 }
 
 .bg-subagent-detail {

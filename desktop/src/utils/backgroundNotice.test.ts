@@ -5,7 +5,6 @@ import {
   NOTICE_EXCERPT_CHARS,
   findSubagentCollectorCall,
   getBackgroundCompletion,
-  isBackgroundNoticeFailed,
   isBackgroundNoticeVisible,
   isHiddenBackgroundNotice,
   isNoticeLong,
@@ -58,28 +57,17 @@ describe('getBackgroundCompletion', () => {
   })
 })
 
-describe('isBackgroundNoticeFailed', () => {
-  it('失败/取消需要展示原因摘要', () => {
-    expect(isBackgroundNoticeFailed('FAILED')).toBe(true)
-    expect(isBackgroundNoticeFailed('CANCELLED')).toBe(true)
-  })
-
-  it('完成与未知状态不展示摘要', () => {
-    expect(isBackgroundNoticeFailed('COMPLETED')).toBe(false)
-    expect(isBackgroundNoticeFailed(undefined)).toBe(false)
-    expect(isBackgroundNoticeFailed('RUNNING')).toBe(false)
-  })
-})
-
-// 完成态卡片不再展示（2026-12-09 用户反馈：卡片突兀、没人点；完成信息在工具行里已有）
+// 完成/取消卡片不再展示（2026-12-09 / 2026-12-16 用户反馈）：完成信息在工具行里已有，
+// 取消只是回显用户自己的操作；两张卡片都只是噪音，只有失败卡片带诊断价值。
 describe('isBackgroundNoticeVisible', () => {
-  it('失败/取消展示卡片：原因摘要有诊断价值', () => {
+  it('失败展示卡片：原因摘要有诊断价值', () => {
     expect(isBackgroundNoticeVisible({ status: 'FAILED' })).toBe(true)
-    expect(isBackgroundNoticeVisible({ status: 'CANCELLED' })).toBe(true)
+    expect(isBackgroundNoticeVisible({ status: 'FAILED', agentType: 'worker' })).toBe(true)
   })
 
-  it('完成态与缺 metadata 不展示', () => {
+  it('完成、取消与缺 metadata 不展示', () => {
     expect(isBackgroundNoticeVisible({ status: 'COMPLETED' })).toBe(false)
+    expect(isBackgroundNoticeVisible({ status: 'CANCELLED' })).toBe(false)
     expect(isBackgroundNoticeVisible({})).toBe(false)
     expect(isBackgroundNoticeVisible(null)).toBe(false)
     expect(isBackgroundNoticeVisible(undefined)).toBe(false)
@@ -87,14 +75,14 @@ describe('isBackgroundNoticeVisible', () => {
 })
 
 describe('isHiddenBackgroundNotice', () => {
-  it('完成态通知整条从时间线丢掉（不留空气泡）', () => {
+  it('完成/取消通知整条从时间线丢掉（不留空气泡）', () => {
     expect(isHiddenBackgroundNotice(noticeMessage('后台子代理（reviewer）已完成：ok'))).toBe(true)
     expect(isHiddenBackgroundNotice(noticeMessage('后台子代理（reviewer）已完成：ok', 'RUNNING'))).toBe(true)
+    expect(isHiddenBackgroundNotice(noticeMessage('后台子代理（worker）已取消：后台子代理已取消', 'CANCELLED'))).toBe(true)
   })
 
-  it('失败/取消通知与普通消息照常渲染', () => {
+  it('失败通知与普通消息照常渲染', () => {
     expect(isHiddenBackgroundNotice(noticeMessage('后台子代理（reviewer）执行失败：boom', 'FAILED'))).toBe(false)
-    expect(isHiddenBackgroundNotice(noticeMessage('后台子代理（reviewer）已取消', 'CANCELLED'))).toBe(false)
     expect(isHiddenBackgroundNotice({
       id: '2', role: 'assistant', content: 'hi', createdAt: '2026-09-29 10:00:00'
     })).toBe(false)

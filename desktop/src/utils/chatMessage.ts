@@ -406,9 +406,9 @@ export function relocateNoticesAfterCollectors(messages: ChatMessage[]): ChatMes
 }
 
 /**
- * 时间线可见消息（2026-12-09）：先丢掉完成态的后台子代理通知——卡片只剩失败/取消，
- * 完成态留着只会变成一个空气泡占位（完成信息在 spawn/wait/check 工具行里已有）；
- * 再把通知重定位到收集点之后（见 relocateNoticesAfterCollectors）。
+ * 时间线可见消息（2026-12-09；2026-12-16 追加取消态）：先丢掉完成/取消的后台子代理通知——
+ * 卡片只剩失败一种，其余留着只会变成一个空气泡占位（完成信息在 spawn/wait/check 工具行里
+ * 已有，取消只是回显用户自己的操作）；再把通知重定位到收集点之后（见 relocateNoticesAfterCollectors）。
  * claimedMessageIds 是实时内联已经代表的通知消息 id，用于避免同屏两份。
  */
 export function visibleTimelineMessages(

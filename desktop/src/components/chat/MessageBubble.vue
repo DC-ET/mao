@@ -508,7 +508,7 @@ const liveProgressNotes = computed<ProgressNote[]>(() => {
 const liveBackgroundNotices = computed<LiveBackgroundNotice[]>(() => {
   if (role.value !== 'assistant') return []
   if (!props.sessionId) return []
-  // 完成态的通知不内联（2026-12-09）：只剩失败/取消的卡片与原因摘要
+  // 完成/取消的通知不内联（2026-12-09 / 2026-12-16）：只剩失败的卡片与原因摘要
   return sessionStore.getLiveBackgroundNotices(props.sessionId, props.message.id)
     .filter(notice => isBackgroundNoticeVisible(notice.meta))
 })
