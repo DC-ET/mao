@@ -290,6 +290,13 @@ server {
     server_name mao.example.com;
     client_max_body_size 1024m;
 
+    # 让 .mjs 按 JavaScript 返回：pdf.js worker 等以 ES module 动态 import，
+    # nginx 默认 mime.types 未登记 mjs，会按 application/octet-stream 返回，浏览器拒绝加载导致 PDF 预览报错。
+    include /etc/nginx/mime.types;
+    types {
+        application/javascript mjs;
+    }
+
     location /api/ws/ {
         proxy_pass http://mao_backend;
         proxy_http_version 1.1;
