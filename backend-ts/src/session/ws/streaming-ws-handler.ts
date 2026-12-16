@@ -2434,47 +2434,83 @@ export class StreamingWsHandler {
     const sideSessionId = sideSession.id!;
     const sideStartedAt = Date.now();
     const clientRequestId = typeof data.clientRequestId === 'string' ? data.clientRequestId : null;
-    // Fork 复制历史可能很久，且发生在注册 cancel flag 之前。先把会话 id 交给客户端，
-    // 这段时间点的停止会进 pendingCancels；复制结束后必须消费，否则新 flag 仍是 false，任务照跑。
-    this.deps.registry.send(userId, wsEvent('side_session_created', parentSessionId, {
-      sideSessionId, title: sideSession.title, ...(clientRequestId ? { clientRequestId } : {}),
-    }));
-    // 先复制主会话历史，再落边路首问。否则首问 id 更小：无压缩时排在历史前面，
-    // 有压缩边界时会被 id > boundary 整段排除，模型看不到这次提问。
-    if (contextMode === 'fork') {
-      await this.deps.harnessService.forkParentMessages(parentSessionId, sideSessionId, forkFromMessageId);
-    }
-    const sideRunMode = contextMode === 'fork' ? 'none' : contextMode;
-    if (sideSession.executionMode === 'LOCAL') {
-      this.deps.localToolSessionRegistry.setTargetForSession(sideSessionId, userId, sideSession.targetDeviceId);
-      this.deps.localSkillRegistry.report(sideSessionId, this.parseLocalSkills(data.localSkills));
-      this.deps.localAgentsMdRegistry.report(sideSessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
-    }
-    const messageContent = images.length === 0 ? content : contentParts(content, images);
-    const savedMessage = await this.deps.sessionService.saveMessage(sideSessionId, 'USER', messageContent, null, null, null, 0, null);
-    this.deps.titleService.scheduleForFirstUserMessage(sideSessionId, savedMessage.id, messageContent);
-    const sidePayload = userMessagePayloadOf(messageContent);
-    this.deps.registry.send(userId, wsEvent('user_message_saved', sideSessionId, {
-      messageId: savedMessage.id,
-      source: 'desktop',
-      content: sidePayload.content,
-      ...(sidePayload.images.length > 0 ? { images: sidePayload.images } : {}),
-    }));
-    this.executionClaims.add(sideSessionId);
-    const flag = this.deps.agentLoop.registerCancelFlag(sideSessionId);
-    if (this.takePendingCancel(sideSessionId, sideStartedAt, flag)) {
-      await this.finishCancelledSession(sideSessionId, userId, randomUUID());
-      return;
-    }
-    this.cancelFlags.set(sideSessionId, flag);
     const sideExecutionId = randomUUID();
-    this.runningExecutionIds.set(sideSessionId, sideExecutionId);
-    let sideListener: WsStreamingEventListener | null = null;
-    const futureRef = { current: null as unknown };
+    // 在公布 id 前预约：Fork 期间的订阅也应看到忙态，其他入口不能抢在首问前执行。
+    this.executionClaims.add(sideSessionId);
+    let runId: string | undefined;
+    let submitted = false;
+    let outcome: DispatchEnd = 'FAILED';
     try {
-      const future = this.deps.agentExecutor(async () => {
-      await this.withLock(this.sessionLocks, sideSessionId, async () => {
-        let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+      const reserved = await this.reserveDispatch(sideSessionId, 'FRESH_USER').catch(e => {
+        console.error(`Failed to reserve side session ${sideSessionId}`, e);
+        return null;
+      });
+      if (reserved === null) {
+        this.deps.registry.send(userId, wsEvent('error', parentSessionId, sideRejection('边路任务暂时无法启动，请重试')));
+        return;
+      }
+      runId = reserved;
+      this.deps.registry.send(userId, wsEvent('side_session_created', parentSessionId, {
+        sideSessionId, title: sideSession.title, ...(clientRequestId ? { clientRequestId } : {}),
+      }));
+      // 先复制历史再落首问，否则首问可能被压缩边界排除。复制期间的停止由 pendingCancels 接住。
+      if (contextMode === 'fork') {
+        await this.deps.harnessService.forkParentMessages(parentSessionId, sideSessionId, forkFromMessageId);
+      }
+      const sideRunMode = contextMode === 'fork' ? 'none' : contextMode;
+      if (sideSession.executionMode === 'LOCAL') {
+        this.deps.localToolSessionRegistry.setTargetForSession(sideSessionId, userId, sideSession.targetDeviceId);
+        this.deps.localSkillRegistry.report(sideSessionId, this.parseLocalSkills(data.localSkills));
+        this.deps.localAgentsMdRegistry.report(sideSessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
+      }
+      const messageContent = images.length === 0 ? content : contentParts(content, images);
+      const savedMessage = await this.deps.sessionService.saveMessage(sideSessionId, 'USER', messageContent, null, null, null, 0, null);
+      this.deps.titleService.scheduleForFirstUserMessage(sideSessionId, savedMessage.id, messageContent);
+      const sidePayload = userMessagePayloadOf(messageContent);
+      this.deps.registry.send(userId, wsEvent('user_message_saved', sideSessionId, {
+        messageId: savedMessage.id,
+        source: 'desktop',
+        content: sidePayload.content,
+        ...(sidePayload.images.length > 0 ? { images: sidePayload.images } : {}),
+      }));
+      const flag = this.deps.agentLoop.registerCancelFlag(sideSessionId);
+      if (this.takePendingCancel(sideSessionId, sideStartedAt, flag)) {
+        outcome = 'CANCELLED';
+        await this.finishCancelledSession(sideSessionId, userId, sideExecutionId);
+        return;
+      }
+      this.cancelFlags.set(sideSessionId, flag);
+      this.runningExecutionIds.set(sideSessionId, sideExecutionId);
+      submitted = this.submitExecution(sideSessionId, userId, sideExecutionId, futureRef =>
+        this.runSideFirstMessage(sideSession, userId, sideRunMode, sideExecutionId, flag, futureRef, runId));
+      if (!submitted) {
+        const message = '服务器繁忙，请稍后重试';
+        outcome = await this.finishFailedSession(sideSessionId, userId, sideExecutionId, message);
+        this.deps.registry.send(userId, wsEvent('error', parentSessionId, { message }));
+      }
+    } catch (e) {
+      const message = errorText(e);
+      outcome = await this.finishFailedSession(sideSessionId, userId, sideExecutionId, message);
+      this.deps.registry.send(userId, wsEvent('error', sideSessionId, { message }));
+    } finally {
+      // 提交成功后只有执行体可以归还预约，取消请求不能提前释放。
+      if (!submitted) {
+        this.executionClaims.delete(sideSessionId);
+        if (runId) await this.finishDispatch(sideSessionId, runId, outcome);
+      }
+    }
+  }
+
+  private async runSideFirstMessage(
+    sideSession: Session, userId: number, sideRunMode: 'summary' | 'none', sideExecutionId: string,
+    flag: { get(): boolean; set(v: boolean): void }, futureRef: { current: unknown }, runId?: string,
+  ): Promise<void> {
+    const sideSessionId = sideSession.id!;
+    const parentSessionId = sideSession.parentSessionId!;
+    let sideListener: WsStreamingEventListener | null = null;
+    await this.withLock(this.sessionLocks, sideSessionId, async () => {
+      let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+      try {
         try {
           if (flag.get()) {
             await this.deps.taskTerminalService.finishExecution(sideSessionId, userId, 'CANCELLED', sideExecutionId);
@@ -2531,34 +2567,22 @@ export class StreamingWsHandler {
             this.deps.agentLoop.removeCancelFlag(sideSessionId);
             this.deps.activityHeartbeat.clear(sideSessionId);
           }
-          if (terminalPhase !== 'FAILED') await this.autoConsumeQueue(sideSessionId, userId);
         }
-      });
+      } finally {
+        if (runId) await this.finishDispatch(sideSessionId, runId, flag.get() ? 'CANCELLED' : terminalPhase);
+      }
+      // 与 runExecution 一致：调度模式下停止后保留队列，不能自动启动下一轮。
+      if (runId ? !flag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
+        await this.autoConsumeQueue(sideSessionId, userId);
+      }
     });
-      futureRef.current = future;
-      this.runningTasks.set(sideSessionId, future);
-    } catch {
-      this.executionClaims.delete(sideSessionId);
-      this.cancelFlags.delete(sideSessionId);
-      this.runningExecutionIds.delete(sideSessionId);
-      this.deps.agentLoop.removeCancelFlag(sideSessionId);
-      await this.finishFailedSession(sideSessionId, userId, sideExecutionId, '服务器繁忙，请稍后重试');
-      this.deps.registry.send(userId, wsEvent('error', sideSessionId, { message: '服务器繁忙，请稍后重试' }));
-      this.deps.registry.send(userId, wsEvent('error', parentSessionId, { message: '服务器繁忙，请稍后重试' }));
-    }
   }
 
   private async handleCancelSideTask(userId: number, root: Record<string, unknown>): Promise<void> {
     const sideSessionId = this.getLong(root, 'sideSessionId');
     if (sideSessionId == null) return;
-    if (!(await this.requireOwnedSession(userId, sideSessionId))) return;
-    const executionId = this.currentExecutionId(sideSessionId) ?? '';
-    this.abortRunningExecution(sideSessionId);
-    await this.abortSubagentChildren(sideSessionId);
-    await this.finishCancelledSession(sideSessionId, userId, executionId);
-    // 与 handleCancel 一致：DB 终态之外必须回收内存簿记，否则边路会话的「继续」按钮
-    // 会被 already_running 永久拒绝。
-    this.releaseExecutionBookkeeping(sideSessionId, { future: this.runningTasks.get(sideSessionId) });
+    // 与 Tab 的 cancel 共用停止逻辑：保留 Fork 期间的取消标记，等执行体真正退出再交还预约。
+    await this.handleCancel(userId, { sessionId: sideSessionId, stopTask: true });
   }
 
   /**

@@ -155,7 +155,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     const snapshot = { sessionId: 11, revision: 37, mainState: 'IDLE', activeChildren: 2,
       unhandledResults: 0, queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true };
     const row = { id: 23, status: 'PENDING', sessionId: 11, userId: 7, content: '旧任务', scheduledTaskId: 8 };
-    function setup() {
+    function setup(side?: Session) {
       vi.clearAllMocks();
       executor.tasks.length = 0;
       registry.getUserId.mockReturnValue(7);
@@ -165,7 +165,8 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       const dispatch = {
         tryStart: vi.fn(async (_sid: number, kind: string): Promise<string | null> => kind === 'AUTO_DRAIN' ? null : 'r1'),
         isReserved: vi.fn(async () => false),
-        finish: vi.fn(async () => undefined), canAutoDrain: vi.fn(async () => false), snapshot: vi.fn(async () => snapshot),
+        finish: vi.fn(async (_sid: number, _runId: string, _outcome: string) => undefined), canAutoDrain: vi.fn(async () => false),
+        snapshot: vi.fn(async (): Promise<Record<string, unknown>> => snapshot),
       };
       const queue = { ...messageQueueService, listPending: vi.fn(async () => [row]), getById: vi.fn(async () => row),
         dequeue: vi.fn(async () => row), takeById: vi.fn(async () => ({ ...row, status: 'CLAIMED' })), delete: vi.fn(async () => true), restore: vi.fn(),
@@ -173,7 +174,10 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       const manager = { cancelAllForParent: vi.fn(), cancelForChild: vi.fn(async () => true) };
       const agentExecutor = vi.fn((fn: () => Promise<void>) => executor.submit(fn));
       const h = new StreamingWsHandler({
-        registry, titleService, harnessService, sessionService, taskTerminalService, messageQueueService: queue,
+        registry, titleService, harnessService,
+        sessionService: side ? { ...sessionService, updatePhase: async (_id: number, phase: string) => { side.phase = phase; } } : sessionService,
+        taskTerminalService: side ? { finishExecution: async (_id: number, _uid: number, phase: string) => { side.phase = phase; } } : taskTerminalService,
+        messageQueueService: queue,
         localToolSessionRegistry, askUserQuestionsRegistry, embedPageToolRegistry, treeSignalPublisher, approvalRegistry,
         activityService, activityHeartbeat, sessionTodoMapper, agentLoop, shellSessionManager, skillSyncService,
         localSkillRegistry, localAgentsMdRegistry, mcpSyncService, mcpClientManager, agentMapper, llmModelMapper,
@@ -182,6 +186,111 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       const send = (type: string, data = {}) => h.handleTextMessage(ws, JSON.stringify({ type, sessionId: 11, data }));
       return { h, dispatch, queue, send, manager, agentExecutor };
     }
+
+    function setupSide() {
+      const side: Session = { ...session('CLOUD', 'IDLE'), id: 13, sessionType: 'SIDE_TASK' };
+      const ctx = setup(side);
+      const { h, dispatch, queue } = ctx;
+      queue.listPending.mockResolvedValue([]);
+      sessionService.save.mockImplementationOnce(async (s: Session) => { s.id = 13; });
+      sessionService.getSession.mockImplementation(async (id: number) => id === 13 ? side : session('CLOUD', 'IDLE'));
+      // 模拟协调器的 notify 回调；只有执行权已归还且相位已收尾，快照才会空闲。
+      let reserved = false;
+      let revision = 0;
+      dispatch.snapshot.mockImplementation(async () => {
+        const busy = reserved || side.phase === 'RUNNING';
+        return { ...snapshot, sessionId: 13, revision: ++revision, activeChildren: 0, queuedCount: 0,
+          mainState: busy ? 'RUNNING' : 'IDLE', canSendNow: !busy, canStopTask: busy, queuePausedReason: null };
+      });
+      dispatch.tryStart.mockImplementation(async sid => {
+        if (reserved) return null;
+        reserved = true;
+        await h.broadcastDispatch(sid);
+        return 'side-run';
+      });
+      dispatch.finish.mockImplementation(async (sid, runId) => {
+        if (runId === 'side-run') reserved = false;
+        await h.broadcastDispatch(sid);
+      });
+      const create = () => ctx.send('create_side_session', { content: '首问', contextMode: 'fork' });
+      const sendSide = (type: string, data = {}) => h.handleTextMessage(ws, JSON.stringify({ type, sessionId: 13, sideSessionId: 13, data }));
+      const lastDispatch = () => registry.send.mock.calls.map(([, e]) => e as WsEvent)
+        .filter(e => e.sessionId === 13 && e.type === 'session_dispatch_updated').at(-1)?.data;
+      return { ...ctx, create, sendSide, lastDispatch };
+    }
+
+    it('边路首轮运行中订阅，空队列完成后推送新版 IDLE，下一条消息直接启动', async () => {
+      const { h, create, sendSide, lastDispatch, dispatch, queue } = setupSide();
+      harnessService.executeSideFirstMessage.mockImplementationOnce(() => sendSide('subscribe'));
+      await create();
+      expect(dispatch.tryStart).toHaveBeenCalledExactlyOnceWith(13, 'FRESH_USER');
+      expect(lastDispatch()).toMatchObject({ mainState: 'RUNNING', canSendNow: false });
+      await executor.runAll();
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'COMPLETED');
+      expect(lastDispatch()).toMatchObject({ mainState: 'IDLE', canSendNow: true, revision: 3 });
+      expect(h.hasExecutionClaim(13)).toBe(false);
+      await sendSide('send_message', { content: '追问', eventId: 'next' });
+      expect(queue.enqueue).not.toHaveBeenCalled();
+      expect(executor.tasks).toHaveLength(1);
+      await executor.runAll();
+      expect(harnessService.executeFromEvent).toHaveBeenCalled();
+    });
+
+    it.each(['cancel', 'cancel_side_task'])('边路 Fork 期间 %s 不提前交还执行权，取消后不再执行', async type => {
+      const { h, create, sendSide, lastDispatch, dispatch } = setupSide();
+      harnessService.forkParentMessages.mockImplementationOnce(async () => {
+        await sendSide(type);
+        expect(dispatch.finish).not.toHaveBeenCalled();
+        expect(lastDispatch()).toMatchObject({ mainState: 'RUNNING' });
+      });
+      await create();
+      await executor.runAll();
+      expect(harnessService.executeSideFirstMessage).not.toHaveBeenCalled();
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'CANCELLED');
+      expect(h.hasExecutionClaim(13)).toBe(false);
+      expect(lastDispatch()).toMatchObject({ mainState: 'IDLE', canSendNow: true });
+    });
+
+    it('边路首轮执行中停止，退出后才释放预约，不接力队列', async () => {
+      const { create, sendSide, lastDispatch, dispatch, queue } = setupSide();
+      let duringCancel: unknown;
+      harnessService.executeSideFirstMessage.mockImplementationOnce(async () => {
+        await sendSide('cancel');
+        duringCancel = lastDispatch();
+      });
+      await create();
+      await executor.runAll();
+      expect(duringCancel).toMatchObject({ mainState: 'RUNNING', canSendNow: false });
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'CANCELLED');
+      expect(queue.listPending).not.toHaveBeenCalled();
+      expect(lastDispatch()).toMatchObject({ mainState: 'IDLE', canSendNow: true });
+    });
+
+    it('边路预约失败时拒绝创建，不启动或释放其他执行', async () => {
+      const { h, send, dispatch } = setup();
+      sessionService.save.mockImplementationOnce(async (s: Session) => { s.id = 13; });
+      dispatch.tryStart.mockResolvedValueOnce(null);
+      await send('create_side_session', { content: '首问' });
+      expect(registry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+        type: 'error', sessionId: 11, data: expect.objectContaining({ code: 'side_session_rejected' }),
+      }));
+      expect(sessionService.saveMessage).not.toHaveBeenCalled();
+      expect(h.hasExecutionClaim(13)).toBe(false);
+      expect(dispatch.finish).not.toHaveBeenCalled();
+    });
+
+    it.each(['执行失败', '执行池拒绝', 'Fork 失败'])('边路首轮%s 时归还执行权并恢复可发送', async reason => {
+      const { h, create, lastDispatch, dispatch, agentExecutor } = setupSide();
+      const error = new Error(reason);
+      if (reason === '执行池拒绝') agentExecutor.mockImplementationOnce(() => { throw error; });
+      else if (reason === 'Fork 失败') harnessService.forkParentMessages.mockRejectedValueOnce(error);
+      else harnessService.executeSideFirstMessage.mockRejectedValueOnce(error);
+      await create();
+      await executor.runAll();
+      expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(13, 'side-run', 'FAILED');
+      expect(h.hasExecutionClaim(13)).toBe(false);
+      expect(lastDispatch()).toMatchObject({ mainState: 'IDLE', canSendNow: true });
+    });
 
     it('订阅校准和队列变更都推送快照；跨用户订阅不得获取快照', async () => {
       const { send, dispatch } = setup();
