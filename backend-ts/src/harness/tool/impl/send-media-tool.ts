@@ -605,7 +605,7 @@ function toWorkspaceRelative(workspace: string, absPath: string): string | null 
 
 // ─────────────────────────── 两个新工具 ───────────────────────────
 
-const SEND_TOOL_BASE_PROMPT = '网页、桌面、安卓打开这条会话时，附件出现在该轮回复下方。这条会话若绑定了微信、飞书或钉钉，同一份内容再发给对应的用户或群。支持本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、runtime、HOME、/tmp）或 http(s) URL。发给用户的工作区文件会在发送时另存一份快照，之后修改或删除源文件不影响已经发出的附件。发送你自己 uploads 目录里已有的文件（如生成图）仍直接引用，删除原文件后附件会失效。结果含 error 时，向用户说明原因。结果里已有 delivery，或 channelStatus 为 sent 的那一侧已经完成，不要把同一份内容再发一次。通道发送失败但对话页已保存时，结果会额外带 downloadUrl 与 downloadUrlExpiresAt（原地引用的 uploads 直链则在 delivery.url，长期有效）：请把这条链接原样告诉用户（带有效期时说明「有效期内可用、请勿转发」），不要只说去网页或客户端查看；通道发送成功时不要粘贴或编造链接。';
+const SEND_TOOL_BASE_PROMPT = '网页、桌面、安卓打开这条会话时，附件出现在该轮回复下方。这条会话若绑定了微信、飞书或钉钉，同一份内容再发给对应的用户或群。支持本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、当前 Agent 共享产物目录、runtime、HOME、/tmp）或 http(s) URL。发给用户的工作区文件会在发送时另存一份快照，之后修改或删除源文件不影响已经发出的附件。发送你自己 uploads 目录里已有的文件（如生成图）仍直接引用，删除原文件后附件会失效。结果含 error 时，向用户说明原因。结果里已有 delivery，或 channelStatus 为 sent 的那一侧已经完成，不要把同一份内容再发一次。通道发送失败但对话页已保存时，结果会额外带 downloadUrl 与 downloadUrlExpiresAt（原地引用的 uploads 直链则在 delivery.url，长期有效）：请把这条链接原样告诉用户（带有效期时说明「有效期内可用、请勿转发」），不要只说去网页或客户端查看；通道发送成功时不要粘贴或编造链接。';
 
 /** LOCAL 读本机文件的执行端拉取（D10）：缺省 null（未装配时 LOCAL 本机路径直接失败）。 */
 export interface SendDeliveryFetcher {
@@ -1037,7 +1037,7 @@ export class SendImageTool extends SendMediaToolBase {
     return {
       type: 'object',
       properties: {
-        image: { type: 'string', description: '要发送的图片：本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、runtime、HOME、/tmp），或 http(s) 图片 URL' },
+        image: { type: 'string', description: '要发送的图片：本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、当前 Agent 共享产物目录、runtime、HOME、/tmp），或 http(s) 图片 URL' },
       },
       required: ['image'],
     };
@@ -1090,7 +1090,7 @@ export class SendFileTool extends SendMediaToolBase {
     return {
       type: 'object',
       properties: {
-        file: { type: 'string', description: '要发送的文件：本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、runtime、HOME、/tmp），或 http(s) URL' },
+        file: { type: 'string', description: '要发送的文件：本地文件路径（工作区相对路径，或允许集内的绝对路径：会话工作区、本人 uploads/{userId} 产物目录、当前 Agent 共享产物目录、runtime、HOME、/tmp），或 http(s) URL' },
         filename: { type: 'string', description: '可选，发送给对方或展示时使用的文件名，默认取路径 basename' },
       },
       required: ['file'],

@@ -178,6 +178,7 @@ export async function assembleContainerRuntime(deps: ContainerRuntimeDeps): Prom
     runtimeResolver,
     runtimeDir: cfg.app.harness.runtimeDir,
     uploadDir,
+    shareDir,
     // 容器键第二维（2026-11-07 复合容器方案 §5.8）：send 工具上下文无 agentId，按会话解析
     sessionAgentIdOf: async (sessionId) => {
       const session = await sessionRepo.findById(sessionId).catch(() => null);

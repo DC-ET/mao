@@ -1,38 +1,62 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTmpDir } from '../../testing/tmp-dir.js';
 import { DockerSendBytesBridge } from './read-bytes-bridge.js';
 import type { DockerToolRouter } from './docker-tool-router.js';
-import { sendToolRoundContext } from '../tool/impl/send-file-bytes.js';
+import { openSendBytesStream, sendToolRoundContext } from '../tool/impl/send-file-bytes.js';
 
 function makeBridge(uploadOriginProvider?: () => Promise<string | null>, sessionAgentIdOf?: (sessionId: number) => Promise<number | null>) {
   const base = useTmpDir('mao-bridge-');
   const uploadDir = join(base, 'uploads');
   const runtimeDir = join(base, 'runtime');
+  const shareDir = join(base, 'share');
   const openReadStream = vi.fn(async () => null);
   const bridge = new DockerSendBytesBridge({
     router: { openReadStream } as unknown as DockerToolRouter,
     runtimeResolver: { resolveUserHomeDir: (userId: number) => join(base, 'users', String(userId)) } as never,
     runtimeDir,
     uploadDir,
+    shareDir,
     // 容器键第二维（2026-11-07 复合容器方案 §5.8）：缺省按会话固定返回 agent 5
     sessionAgentIdOf: sessionAgentIdOf ?? (async () => 5),
     uploadOriginProvider,
   });
-  return { bridge, openReadStream, uploadDir, runtimeDir, base };
+  return { bridge, openReadStream, uploadDir, runtimeDir, shareDir, base };
 }
 
 describe('DockerSendBytesBridge', () => {
   it('extraRoots covers own uploads/{uid} without leaking the flat root or other users', () => {
-    const { bridge, uploadDir, runtimeDir, base } = makeBridge();
+    const { bridge, uploadDir, runtimeDir, shareDir, base } = makeBridge();
     const roots = bridge.extraRoots(7);
     expect(roots).toContain(join(uploadDir, '7'));
     expect(roots).toContain(join(runtimeDir, '7'));
     expect(roots).toContain(join(base, 'users', '7'));
+    expect(roots).toContain(shareDir);
     expect(roots).toContain('/tmp');
     // 平坦 uploads 根与其他用户子目录都不得放行
     expect(roots).not.toContain(uploadDir);
     expect(roots.some((r) => r.endsWith('/8'))).toBe(false);
+  });
+
+  it('host fallback reads files under the agent share dir (report #22)', async () => {
+    const { bridge, shareDir, base } = makeBridge();
+    const shareAgentDir = join(shareDir, 'agents', '5');
+    const workspace = join(base, 'workspace');
+    mkdirSync(shareAgentDir, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    const file = join(shareAgentDir, 'lineage-4223-preview.png');
+    writeFileSync(file, 'png-bytes');
+    // openReadStream 桩返回 null = host 用户不走容器，落到宿主机严格解析
+    const sandbox = { getEffectiveWorkspaceRoot: () => workspace } as never;
+    const opened = await openSendBytesStream(
+      file, sandbox, bridge, { userId: 7, sessionId: 11, workspace }, 1024,
+    );
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    }
+    expect(Buffer.concat(chunks).toString()).toBe('png-bytes');
   });
 
   it('extraRoots without a user only keeps /tmp', () => {

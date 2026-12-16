@@ -8,7 +8,9 @@ import type { RuntimeDataResolver } from '../runtime/runtime-data-resolver.js';
  * - 容器用户：本地路径分支经 DockerToolRouter.readBytes 向容器请求字节；
  * - host 用户：返回 null（调用方降级为宿主机严格解析本地读）。
  * extraRoots 与容器内允许根同口径（§5.5）：当前用户 runtime/HOME + /tmp +
- * uploads/{uid}（图片产物按用户隔离，generate_image/edit_image 落盘目录）。
+ * uploads/{uid}（图片产物按用户隔离，generate_image/edit_image 落盘目录）+
+ * 共享产物目录 shareDir（与宿主侧 read_file 的 PathSandbox 放行口径一致，
+ * 容器内对应 {shareDir}/agents/{agentId} 允许根）。
  */
 export class DockerSendBytesBridge implements SendBytesSupport {
   constructor(
@@ -18,6 +20,8 @@ export class DockerSendBytesBridge implements SendBytesSupport {
       runtimeDir: string;
       /** 图片产物上传根（FILE_UPLOAD_DIR）：host 模式放行本人 {uploadDir}/{userId} 子目录。 */
       uploadDir: string;
+      /** 共享产物根（MAO_SHARE_DIR）：host 模式放行，与宿主侧 read_file 的沙箱口径一致。 */
+      shareDir: string;
       /**
        * 会话 Agent id 查询（容器键第二维，2026-11-07 复合容器方案 §5.8）：send 工具的
        * 执行上下文只有 sessionId，容器路由所需的 agentId 由这里按会话解析。
@@ -162,6 +166,7 @@ export class DockerSendBytesBridge implements SendBytesSupport {
       roots.push(path.join(path.resolve(this.deps.uploadDir), String(userId)));
       const home = this.deps.runtimeResolver.resolveUserHomeDir(userId);
       if (home) roots.push(home);
+      roots.push(path.resolve(this.deps.shareDir));
     }
     return roots;
   }
