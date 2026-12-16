@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/client2.png" alt="Mao workbench" width="960" />
+  <img src="docs/assets/client3.png" alt="Mao workbench" width="960" />
 </p>
 
 <p align="center">
