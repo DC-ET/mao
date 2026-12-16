@@ -77,6 +77,21 @@ describe('runIndicatorStatus', () => {
     expect(status.text).toBe(`正在${getToolDisplayName('read_file')}…`)
   })
 
+  it('shell await_async 执行中底部状态显示「正在等待后台命令…」而非「正在执行命令…」', () => {
+    const awaitMsg = msg('a', 'assistant', {
+      toolCalls: [{
+        id: 't-await',
+        name: 'shell',
+        input: { action: 'await_async', session_id: 'sh-1', yield_time_ms: 60000 },
+        status: 'running',
+        isExpanded: false,
+        argsStreaming: false,
+      }],
+    })
+    const status = runIndicatorStatus({ running: true, messages: [user, awaitMsg] })
+    expect(status).toEqual({ kind: 'tool', text: '正在等待后台命令…' })
+  })
+
   it('工具已结束不点名工具', () => {
     expect(runIndicatorStatus({ running: true, messages: [doneTool] }).kind).toBe('waiting-model')
   })

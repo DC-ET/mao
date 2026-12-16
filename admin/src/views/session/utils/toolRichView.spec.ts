@@ -103,6 +103,52 @@ describe('buildToolRichView', () => {
     expect(buildToolRichView(call('shell', { action: 'close' }, { success: true }))).toBeNull()
     expect(buildToolRichView(call('custom_tool', { a: 1 }, { ok: true }))).toBeNull()
   })
+
+  it('shell await_async 走专属富视图（等待中 / 仍在运行 / 命中 / 完成 / 失败）', () => {
+    expect(buildToolRichView(call('shell', {
+      action: 'await_async',
+      session_id: 'sh-4147-1797414159610-4c6fa301',
+      yield_time_ms: 280000,
+    }, undefined))).toMatchObject({
+      kind: 'shell-await',
+      statusKind: 'running',
+      statusLabel: '等待中',
+      targetShort: '#4c6fa301',
+      yieldLabel: '4m40s',
+      badge: null,
+    })
+
+    expect(buildToolRichView(call('shell', {
+      action: 'await_async',
+      session_id: 'sh-4147-1797414159610-4c6fa301',
+      yield_time_ms: 280000,
+    }, {
+      exit_code: -1,
+      completed: false,
+      output: '',
+      message: "等待超时，命令仍在运行。用 action:'await_async' 继续等待。",
+    }))).toMatchObject({
+      kind: 'shell-await',
+      statusKind: 'waiting',
+      statusLabel: '仍在运行',
+      badge: null,
+      summary: '',
+    })
+
+    expect(buildToolRichView(call('shell', {
+      action: 'await_async',
+      session_id: 'sh-1',
+    }, {
+      exit_code: 0,
+      completed: true,
+      output: 'done\n',
+    }))).toMatchObject({
+      kind: 'shell-await',
+      statusKind: 'ok',
+      statusLabel: '已完成',
+      badge: { text: 'exit 0', ok: true },
+    })
+  })
 })
 
 describe('rich view parsers', () => {

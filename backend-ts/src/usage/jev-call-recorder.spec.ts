@@ -38,9 +38,19 @@ describe('createJevCallRecorder', () => {
       id: undefined,
       name: 'jev-latest',
       provider: null,
-      apiProtocol: null,
+      apiProtocol: 'jev-decisions',
       modelId: 'jev-1.13.0',
     });
+  });
+
+  it('records protocol as jev-decisions so protocol distribution does not show 未知', async () => {
+    const { record, service } = stubService();
+    await createJevCallRecorder(service).record(baseInput);
+
+    const input = record.mock.calls[0]![0];
+    // NULL 协议会被聚合 SQL 归 'unknown'（前端显示「未知」），Jev 直连 Decisions API
+    // 必须带专属协议码，与场景分布的 jev_prefilter 行对得上。
+    expect(input.modelConfig.apiProtocol).toBe('jev-decisions');
   });
 
   it('publishes user/session/agent through LlmCallContext so record can read them', async () => {

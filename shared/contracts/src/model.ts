@@ -18,8 +18,12 @@ export type ModelAuthType = 'api_key' | 'ecp';
  * API 协议 code，与 `llm_model.api_protocol` / `llm_call.protocol` 同取值。
  * 注意空串是第三种写法：存量数据用 '' 表示 OpenAI 兼容（见迁移 V091），
  * 入库原样保留，由聚合 SQL 与展示侧汉化表按此语义归一；联合内只声明显式 code。
+ *
+ * `jev-decisions` 仅出现在 llm_call.protocol（Jev 前置决策旁路记账，见
+ * backend-ts/src/usage/jev-call-recorder.ts），不是 llm_model.api_protocol 的可选值
+ * （模型服务 API_PROTOCOL_VALUES 不含它，模型表单下拉也不展示）。
  */
-export type ApiProtocol = 'openai-compatible' | 'anthropic' | 'openai-responses';
+export type ApiProtocol = 'openai-compatible' | 'anthropic' | 'openai-responses' | 'jev-decisions';
 
 /** reasoning effort 合法显式值；'' = 协议默认值（high）。写入侧 DTO 用 `EffortValue | ''`（OD-30）。 */
 export type EffortValue = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';

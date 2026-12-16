@@ -26,7 +26,9 @@ export function createJevCallRecorder(llmCallService: LlmCallService): JevCallRe
               id: input.modelId ?? undefined,
               name: input.configuredModel ?? null,
               provider: null,
-              apiProtocol: null,
+              // Jev 直连 Decisions API，协议归 'jev-decisions'：NULL 会在协议分布聚合里
+              // 归 'unknown' 显示成「未知」（与场景分布的 Jev 行对不上号）。
+              apiProtocol: 'jev-decisions',
               modelId: input.responseModel ?? input.configuredModel ?? '',
             },
             stream: false,

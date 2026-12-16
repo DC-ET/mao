@@ -169,7 +169,7 @@ const showFullResult = ref(false)
 const resultView = ref<'text' | 'table'>('text')
 
 const displaySummary = computed(() => toolCallLabel(props.toolCall))
-const toolIcon = computed(() => getToolIcon(props.toolCall.name))
+const toolIcon = computed(() => getToolIcon(props.toolCall.name, props.toolCall.input))
 const statusLabel = computed(() => ({
   pending: '等待执行',
   running: '执行中',
@@ -292,7 +292,11 @@ const richFilePath = computed(() => {
   return view && 'path' in view ? view.path : ''
 })
 const richSummary = computed(() => toolRichViewSummary(richView.value))
-const richBadge = computed(() => richView.value?.kind === 'shell' ? richView.value.badge : null)
+const richBadge = computed(() =>
+  richView.value?.kind === 'shell' || richView.value?.kind === 'shell-await'
+    ? richView.value.badge
+    : null,
+)
 
 const fullResultText = computed(() => {
   if (imagePreviewUrl.value || hasRemoteImage.value) {

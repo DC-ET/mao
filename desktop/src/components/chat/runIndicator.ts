@@ -75,12 +75,12 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
   if ((input.pendingApprovals ?? 0) > 0) {
     return { kind: 'waiting-approval', text: KIND_TEXT['waiting-approval'] }
   }
-  const tool = lastActiveToolName(input.messages)
-  if (input.dispatch?.mainState === 'WAITING_SUBAGENTS' || tool === 'wait_subagents') {
+  const tool = lastActiveTool(input.messages)
+  if (input.dispatch?.mainState === 'WAITING_SUBAGENTS' || tool?.name === 'wait_subagents') {
     const count = input.dispatch?.activeChildren
     return { kind: 'tool', text: count ? `正在等待 ${count} 个子代理完成` : '正在等待子代理完成' }
   }
-  if (tool) return { kind: 'tool', text: `正在${getToolDisplayName(tool)}…` }
+  if (tool) return { kind: 'tool', text: `正在${getToolDisplayName(tool.name, tool.input)}…` }
   if (input.streaming) return { kind: 'streaming', text: KIND_TEXT.streaming }
   if (input.thinking) return { kind: 'thinking', text: KIND_TEXT.thinking }
   if (input.dispatch?.mainState === 'RUNNING' && input.dispatch.queuePausedReason === 'WAKE_RESERVED') {
@@ -89,11 +89,12 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
   return { kind: 'waiting-model', text: KIND_TEXT['waiting-model'] }
 }
 
-/** 最后一条消息里正在跑的工具名（取最后一个），没有则 null */
-function lastActiveToolName(messages?: ChatMessage[]): string | null {
+/** 最后一条消息里正在跑的工具调用（取最后一个），没有则 null */
+function lastActiveTool(messages?: ChatMessage[]): { name: string; input?: Record<string, unknown> } | null {
   const last = messages?.[messages.length - 1]
   const active = last?.toolCalls?.filter(tc => tc.status === 'pending' || tc.status === 'running') ?? []
-  return active[active.length - 1]?.name ?? null
+  const item = active[active.length - 1]
+  return item ? { name: item.name, input: item.input } : null
 }
 
 /**

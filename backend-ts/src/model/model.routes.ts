@@ -20,7 +20,8 @@ interface CreateModelRequest {
   name?: string;
   provider?: string;
   // 写入侧收窄为联合（OD-30）：service 的 apiProtocol/normalizeEffort 运行时校验同口径，非法值编译期即报。
-  apiProtocol?: ApiProtocol | '';
+  // 'jev-decisions' 仅用于 llm_call.protocol 记账，不是模型协议，写入侧排除（见 contracts model.ts ApiProtocol 注释）。
+  apiProtocol?: Exclude<ApiProtocol, 'jev-decisions'> | '';
   effort?: EffortValue | '';
   baseUrl?: string;
   apiKey?: string;

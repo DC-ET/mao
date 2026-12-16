@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { getToolDisplayName, getToolInputPreview } from './toolDisplay'
+import {
+  formatWaitDurationMs,
+  getToolDisplayName,
+  getToolInputPreview,
+  shortShellTargetId,
+  upgradeLegacyShellAwaitSummary,
+} from './toolDisplay'
 
 const dingtalkCases = [
   { name: 'dingtalk_send_image', label: '发送钉钉图片', key: 'image', value: 'images/photo.png' },
@@ -269,5 +275,72 @@ describe('工具参数预览与后端真实入参字段一致', () => {
 
   it('page_screenshot 的 reason 仍然有效（不被上面两条修复误伤）', () => {
     expect(getToolInputPreview('page_screenshot', { reason: '确认订单页' })).toBe('确认订单页')
+  })
+})
+
+describe('shell await_async 展示名、参数预览与历史摘要升级', () => {
+  it('按 action 区分 shell 展示名', () => {
+    expect(getToolDisplayName('shell')).toBe('执行命令')
+    expect(getToolDisplayName('shell', { action: 'exec', command: 'ls' })).toBe('执行命令')
+    expect(getToolDisplayName('shell', { action: 'await_async', session_id: 'sh-1' })).toBe('等待后台命令')
+    expect(getToolDisplayName('shell', { action: 'write_stdin', input: 'y' })).toBe('写入终端输入')
+    expect(getToolDisplayName('shell', { action: 'close', session_id: 'sh-1' })).toBe('关闭 Shell 会话')
+    expect(getToolDisplayName('shell', { action: 'list' })).toBe('列出 Shell 会话')
+  })
+
+  it('格式化等待上限时长与缩短长会话 ID', () => {
+    expect(formatWaitDurationMs(500)).toBe('500ms')
+    expect(formatWaitDurationMs(5000)).toBe('5s')
+    expect(formatWaitDurationMs(60000)).toBe('1m')
+    expect(formatWaitDurationMs(280000)).toBe('4m40s')
+    expect(formatWaitDurationMs(290000)).toBe('4m50s')
+    expect(formatWaitDurationMs(5400000)).toBe('1h30m')
+    expect(formatWaitDurationMs(0)).toBe('')
+    expect(shortShellTargetId('sh-4147-1797414159610-4c6fa301')).toBe('#4c6fa301')
+    expect(shortShellTargetId('sh-1')).toBe('sh-1')
+  })
+
+  it('await_async 参数预览：等待条件 / 时长上限优先，缺省回退短会话或任务 ID', () => {
+    expect(getToolInputPreview('shell', {
+      action: 'await_async',
+      session_id: 'sh-4147-1797414159610-4c6fa301',
+      yield_time_ms: 290000,
+    })).toBe('最长 4m50s')
+    expect(getToolInputPreview('shell', {
+      action: 'await_async',
+      session_id: 'sh-1',
+      wait_for: 'Listening on',
+      yield_time_ms: 60000,
+    })).toBe('匹配「Listening on」 · 最长 1m')
+    expect(getToolInputPreview('shell', {
+      action: 'await_async',
+      session_id: 'sh-4147-1797414159610-4c6fa301',
+    })).toBe('会话 #4c6fa301')
+    expect(getToolInputPreview('shell', {
+      action: 'await_async',
+      task_id: 'bg-9',
+    })).toBe('任务 bg-9')
+  })
+
+  it('历史落库的「Shell 命令 (未完成/超时)」旧摘要按新口径升级，新摘要原样透传', () => {
+    expect(upgradeLegacyShellAwaitSummary(
+      'shell',
+      { action: 'await_async', session_id: 'sh-1' },
+      JSON.stringify({ exit_code: -1, completed: false, output: '' }),
+      'Shell 命令 (未完成/超时)',
+    )).toBe('等待后台命令 (仍在运行)')
+    expect(upgradeLegacyShellAwaitSummary(
+      'shell',
+      { action: 'await_async', session_id: 'sh-1' },
+      JSON.stringify({ exit_code: 0, completed: true, output: 'a\nb\n' }),
+      'Shell 命令 (2 行输出)',
+    )).toBe('等待后台命令 (已完成，2 行输出)')
+    // 非旧格式摘要返回 null，由调用方保留原 summary
+    expect(upgradeLegacyShellAwaitSummary(
+      'shell',
+      { action: 'await_async', session_id: 'sh-1' },
+      JSON.stringify({ exit_code: -1, completed: false, output: '' }),
+      '等待后台命令 (仍在运行)',
+    )).toBeNull()
   })
 })

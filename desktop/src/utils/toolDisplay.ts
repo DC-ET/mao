@@ -69,7 +69,97 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   http_describe: '查询自定义工具参数',
 }
 
-export function getToolDisplayName(name: string): string {
+/** 将等待时长（毫秒）格式化为紧凑文案（500ms / 30s / 1m / 4m40s / 1h30m），与后端及 elapsed 计时口径一致。 */
+export function formatWaitDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  const totalSeconds = Math.round(ms / 1000)
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes}m${seconds}s` : `${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`
+}
+
+/** 缩短长 shell 会话/任务 ID（如 sh-4147-1797414159610-4c6fa301 → #4c6fa301），短 ID 原样保留。 */
+export function shortShellTargetId(id: string): string {
+  const trimmed = id.trim()
+  if (!trimmed) return ''
+  const matched = /^sh-\d+-\d+-([a-z0-9]+)$/i.exec(trimmed)
+  if (matched) return `#${matched[1]}`
+  if (trimmed.length <= 18) return trimmed
+  const lastSegment = trimmed.split('-').pop()
+  if (lastSegment && lastSegment.length >= 4 && lastSegment.length <= 12) return `#${lastSegment}`
+  return `${clipByCodePoint(trimmed, 16)}...`
+}
+
+function countOutputLines(output: string): number {
+  if (output.length === 0) return 0
+  const lines = output.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines.length
+}
+
+/**
+ * 历史消息里已落库的 shell await_async 摘要曾走 exec 兜底（如「Shell 命令 (未完成/超时)」），
+ * 在展示层按最新口径升级，老会话回放也能呈现干净文案；非旧格式摘要原样保留。
+ */
+export function upgradeLegacyShellAwaitSummary(
+  name: string,
+  input?: Record<string, unknown> | null,
+  result?: string,
+  summary?: string,
+): string | null {
+  if (name !== 'shell' || input?.action !== 'await_async') return null
+  if (!summary || !summary.startsWith('Shell 命令')) return null
+  const label = '等待后台命令'
+  if (!result) return label
+  try {
+    const parsed = JSON.parse(result) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return label
+    const node = parsed as Record<string, unknown>
+    if (typeof node.error === 'string' && node.error.trim()) {
+      const err = node.error.length > 40 ? `${clipByCodePoint(node.error, 40)}...` : node.error
+      return `${label} (失败: ${err})`
+    }
+    const output = typeof node.output === 'string' ? node.output : ''
+    const lineCount = countOutputLines(output)
+    if (node.completed === false) {
+      if (node.matched != null) {
+        const matched = String(node.matched).trim()
+        const clipped = matched.length > 20 ? `${clipByCodePoint(matched, 20)}...` : matched
+        return clipped
+          ? `${label} (已命中「${clipped}」，仍在运行)`
+          : `${label} (已命中，仍在运行)`
+      }
+      return lineCount > 1
+        ? `${label} (仍在运行，${lineCount} 行输出)`
+        : `${label} (仍在运行)`
+    }
+    if (typeof node.exit_code === 'number' && Number.isFinite(node.exit_code)) {
+      if (node.exit_code !== 0) return `${label} (exit ${node.exit_code})`
+      return lineCount > 1 ? `${label} (已完成，${lineCount} 行输出)` : `${label} (已完成)`
+    }
+    if (node.completed === true) {
+      return lineCount > 1 ? `${label} (已完成，${lineCount} 行输出)` : `${label} (已完成)`
+    }
+    return label
+  } catch {
+    return label
+  }
+}
+
+export function getToolDisplayName(name: string, input?: Record<string, unknown> | null): string {
+  if (name === 'shell' && input) {
+    switch (input.action) {
+      case 'await_async': return '等待后台命令'
+      case 'write_stdin': return '写入终端输入'
+      case 'close': return '关闭 Shell 会话'
+      case 'list': return '列出 Shell 会话'
+    }
+  }
   const mapped = TOOL_DISPLAY_NAMES[name]
   if (mapped) return mapped
   // 全量模式 / 历史消息里的工具名是 mcp__server__tool：展示层还原为 server.tool
@@ -84,6 +174,40 @@ export function getToolDisplayName(name: string): string {
 export function getToolInputPreview(name: string, input?: Record<string, unknown> | null): string {
   if (!input) return ''
   switch (name) {
+    case 'shell': {
+      if (input.action === 'await_async') {
+        const parts: string[] = []
+        const waitFor = typeof input.wait_for === 'string' ? input.wait_for.trim() : ''
+        if (waitFor) {
+          parts.push(`匹配「${waitFor.length > 24 ? `${clipByCodePoint(waitFor, 24)}...` : waitFor}」`)
+        }
+        const yieldMs = typeof input.yield_time_ms === 'number' ? input.yield_time_ms : Number(input.yield_time_ms)
+        if (Number.isFinite(yieldMs) && yieldMs > 0) {
+          parts.push(`最长 ${formatWaitDurationMs(yieldMs)}`)
+        }
+        if (parts.length === 0) {
+          const sessionId = typeof input.session_id === 'string' ? input.session_id.trim() : ''
+          const taskId = typeof input.task_id === 'string' ? input.task_id.trim() : ''
+          if (sessionId) parts.push(`会话 ${shortShellTargetId(sessionId)}`)
+          else if (taskId) parts.push(`任务 ${shortShellTargetId(taskId)}`)
+        }
+        return parts.join(' · ')
+      }
+      if (input.action === 'write_stdin' && typeof input.input === 'string') {
+        const text = input.input
+        return text.length > 60 ? clipByCodePoint(text, 60) + '...' : text
+      }
+      if (input.action === 'close') {
+        const sessionId = typeof input.session_id === 'string' ? input.session_id.trim() : ''
+        return sessionId ? `会话 ${shortShellTargetId(sessionId)}` : ''
+      }
+      if (input.action === 'list') return ''
+      const cmd = input.command
+      if (typeof cmd === 'string') {
+        return clipByCodePoint(cmd, 60) + (cmd.length > 60 ? '...' : '')
+      }
+      return ''
+    }
     case 'mcp_call':
     case 'mcp_describe': {
       // 流式事件下发的仍是原始工具名 mcp_call，还原在展示层完成：
@@ -222,11 +346,6 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
   const cmd = input.command
   if (typeof cmd === 'string') {
     return clipByCodePoint(cmd, 60) + (cmd.length > 60 ? '...' : '')
-  }
-  // shell 复用会话时 write_stdin 的正文在 input 而不是 command（多端审批卡片摘要用）
-  if (name === 'shell' && input.action === 'write_stdin' && typeof input.input === 'string') {
-    const text = input.input
-    return text.length > 60 ? clipByCodePoint(text, 60) + '...' : text
   }
   const pattern = input.pattern
   if (typeof pattern === 'string') {

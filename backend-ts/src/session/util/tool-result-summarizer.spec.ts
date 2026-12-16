@@ -275,3 +275,43 @@ describe('tool-result-summarizer success paths unchanged', () => {
     expect(ToolResultSummarizer.summarize('mcp_describe', null, JSON.stringify({}))).toBe('查询 MCP 工具');
   });
 });
+
+describe('shell await_async 摘要', () => {
+  const baseArgs = JSON.stringify({ action: 'await_async', session_id: 'sh-4147-1797414159610-4c6fa301', yield_time_ms: 280000 });
+
+  it('执行中（result 为 null）按等待条件与时长上限生成摘要', () => {
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, null))
+      .toBe('等待后台命令 (最长 4m40s)');
+    expect(ToolResultSummarizer.summarize('shell', JSON.stringify({ action: 'await_async', session_id: 'sh-1', wait_for: 'Listening on', yield_time_ms: 60000 }), null))
+      .toBe('等待后台命令 (匹配 Listening on，最长 1m)');
+    expect(ToolResultSummarizer.summarize('shell', JSON.stringify({ action: 'await_async', session_id: 'sh-1' }), null))
+      .toBe('等待后台命令');
+  });
+
+  it('仍在运行（completed=false）：区分无新输出、多行输出与 wait_for 命中', () => {
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: -1, completed: false, output: '' })))
+      .toBe('等待后台命令 (仍在运行)');
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: -1, completed: false, output: 'line1\nline2\nline3\n' })))
+      .toBe('等待后台命令 (仍在运行，3 行输出)');
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: -1, completed: false, matched: 'Server ready', output: 'Server ready\n' })))
+      .toBe('等待后台命令 (已命中「Server ready」，仍在运行)');
+    expect(ToolResultSummarizer.summarize('shell', JSON.stringify({ action: 'await_async', task_id: 'bg-1' }), JSON.stringify({ task_id: 'bg-1', completed: false, message: '后台任务仍在执行' })))
+      .toBe('等待后台命令 (仍在运行)');
+  });
+
+  it('已完成（completed=true）：区分正常完成、多行输出与非零退出码', () => {
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: 0, completed: true, output: '' })))
+      .toBe('等待后台命令 (已完成)');
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: 0, completed: true, output: 'ok\ndone\n' })))
+      .toBe('等待后台命令 (已完成，2 行输出)');
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ exit_code: 2, completed: true, output: 'failed' })))
+      .toBe('等待后台命令 (exit 2)');
+  });
+
+  it('失败（{error}）与兜底空对象', () => {
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({ error: '会话不存在或已失效' })))
+      .toBe('等待后台命令 (失败: 会话不存在或已失效)');
+    expect(ToolResultSummarizer.summarize('shell', baseArgs, JSON.stringify({})))
+      .toBe('等待后台命令');
+  });
+});

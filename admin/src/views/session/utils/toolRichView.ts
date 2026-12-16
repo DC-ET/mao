@@ -1,5 +1,6 @@
 import type { ToolCall } from '../types/chat'
 import { buildEditDiff, type DiffBlock } from './toolDiff'
+import { formatWaitDurationMs, shortShellTargetId } from './toolDisplay'
 
 export const MAX_IMAGE_ITEMS = 9
 
@@ -46,8 +47,27 @@ export interface GrepGroup {
   rows: GrepRow[]
 }
 
+export type ShellAwaitStatusKind = 'running' | 'waiting' | 'matched' | 'ok' | 'fail'
+
+export interface ShellAwaitViewData {
+  statusKind: ShellAwaitStatusKind
+  statusLabel: string
+  targetKind: 'session' | 'task' | ''
+  targetId: string
+  targetShort: string
+  yieldLabel: string
+  waitFor: string
+  matched: string
+  output: string
+  error: string
+  emptyHint: string
+  badge: { text: string; ok: boolean } | null
+  summary: string
+}
+
 export type ToolRichView =
   | { kind: 'edit'; path: string; blocks: DiffBlock[]; summary: string }
+  | ({ kind: 'shell-await' } & ShellAwaitViewData)
   | { kind: 'shell'; command: string; label: string; output: string; error: string; badge: { text: string; ok: boolean } | null; summary: string }
   | { kind: 'read'; path: string; content: string; startLine: number; summary: string }
   | { kind: 'write'; path: string; content: string; summary: string }
@@ -229,6 +249,82 @@ export function buildToolRichView(toolCall: ToolCall, hasImagePreview = false): 
 
   if (toolCall.name === 'shell') {
     const action = textOf(input.action) || 'exec'
+    if (action === 'await_async') {
+      const sessionId = textOf(input.session_id).trim() || textOf(node?.session_id).trim()
+      const taskId = textOf(input.task_id).trim() || textOf(node?.task_id).trim()
+      const targetKind: ShellAwaitViewData['targetKind'] = sessionId ? 'session' : taskId ? 'task' : ''
+      const targetId = sessionId || taskId
+      const targetShort = targetId ? shortShellTargetId(targetId) : ''
+      const yieldRaw = typeof input.yield_time_ms === 'number' ? input.yield_time_ms : Number(input.yield_time_ms)
+      const yieldLabel = Number.isFinite(yieldRaw) && yieldRaw > 0 ? formatWaitDurationMs(yieldRaw) : ''
+      const waitFor = textOf(input.wait_for).trim()
+      const output = textOf(node?.output)
+      const error = textOf(node?.error)
+      const matched = node && node.matched != null ? String(node.matched) : ''
+      const hasMatched = node != null && 'matched' in node && node.matched != null
+      const stillRunning = node?.completed === false
+      const exitCode = numberOrNull(node?.exit_code)
+
+      let statusKind: ShellAwaitStatusKind
+      let statusLabel: string
+      let emptyHint = ''
+      let badge: { text: string; ok: boolean } | null = null
+
+      if (!node) {
+        statusKind = 'running'
+        statusLabel = '等待中'
+        emptyHint = waitFor ? '正在等待输出命中条件或命令结束…' : '正在等待后台命令输出或结束…'
+      } else if (error) {
+        statusKind = 'fail'
+        statusLabel = '等待失败'
+      } else if (stillRunning) {
+        if (hasMatched) {
+          statusKind = 'matched'
+          statusLabel = '命中条件'
+          if (!output) emptyHint = '已命中等待条件，命令仍在后台运行'
+        } else {
+          statusKind = 'waiting'
+          statusLabel = '仍在运行'
+          if (!output) emptyHint = '本轮等待期间暂无新输出，命令仍在后台运行'
+        }
+      } else if (exitCode != null && exitCode !== 0) {
+        statusKind = 'fail'
+        statusLabel = '异常退出'
+        badge = { text: `exit ${exitCode}`, ok: false }
+        if (!output) emptyHint = '命令已退出，无新增输出'
+      } else {
+        statusKind = 'ok'
+        statusLabel = '已完成'
+        badge = exitCode != null ? { text: `exit ${exitCode}`, ok: true } : null
+        if (!output) emptyHint = '命令已完成，无新增输出'
+      }
+
+      const summaryParts: string[] = []
+      if (!error && node) {
+        if (node.truncated === true) summaryParts.push('输出已截断')
+        const message = textOf(node.message).trim()
+        if (message && !message.includes('await_async') && !message.includes("action:'")) {
+          summaryParts.push(message)
+        }
+      }
+
+      return {
+        kind: 'shell-await',
+        statusKind,
+        statusLabel,
+        targetKind,
+        targetId,
+        targetShort,
+        yieldLabel,
+        waitFor,
+        matched,
+        output,
+        error,
+        emptyHint,
+        badge,
+        summary: summaryParts.join(' · '),
+      }
+    }
     const command = action === 'exec' ? textOf(input.command) : action === 'write_stdin' ? textOf(input.input) : ''
     const output = textOf(node?.output)
     const error = textOf(node?.error)

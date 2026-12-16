@@ -315,6 +315,95 @@ describe('ToolCallCard shell 富视图', () => {
   })
 })
 
+describe('ToolCallCard shell await_async 富视图', () => {
+  let mounted: ReturnType<typeof mountCard> | null = null
+  afterEach(() => { mounted?.destroy() })
+
+  it('仍在运行且无新输出：渲染专属等待卡片（非原始 JSON），过滤面向 LLM 的指引文案，历史旧摘要同步升级', async () => {
+    mounted = mountCard(makeShellCall({
+      summary: 'Shell 命令 (未完成/超时)',
+      input: {
+        action: 'await_async',
+        session_id: 'sh-4147-1797414159610-4c6fa301',
+        yield_time_ms: 280000,
+      },
+      result: JSON.stringify({
+        exit_code: -1,
+        session_id: 'sh-4147-1797414159610-4c6fa301',
+        output: '',
+        truncated: false,
+        completed: false,
+        message: "等待超时，命令仍在运行。用 action:'await_async' + session_id:'sh-4147-1797414159610-4c6fa301' 继续等待。",
+      }),
+    }))
+    await nextTick()
+
+    expect(document.querySelector('.tool-summary')?.textContent).toBe('等待后台命令 (仍在运行)')
+    expect(document.querySelector('.tool-shell-await')).toBeTruthy()
+    expect(document.querySelector('pre.result-content')).toBeNull()
+    expect(document.querySelector('.await-status-pill.waiting')?.textContent?.trim()).toBe('仍在运行')
+    expect(document.querySelector('.await-target .meta-code')?.textContent).toBe('#4c6fa301')
+    expect(document.querySelector('.await-head')?.textContent).toContain('4m40s')
+    expect(document.querySelector('.await-empty')?.textContent).toContain('暂无新输出')
+    // 不暴露 exit -1 与面向模型的 action:'await_async' 指引
+    expect(document.querySelector('.exit-badge')).toBeNull()
+    expect(document.querySelector('.diff-footer-row')?.textContent).not.toContain('await_async')
+    expect(findButton('查看原始输入输出')).toBeTruthy()
+  })
+
+  it('执行中（argsStreaming=true 且参数已解析）：标题显示「等待后台命令 · 最长 4m50s」，不再泄漏 JSON 尾串', async () => {
+    const rawArgs = '{"action": "await_async", "session_id": "sh-4147-1797414159610-4c6fa301", "yield_time_ms": 290000}'
+    mounted = mountCard(makeShellCall({
+      status: 'running',
+      argsStreaming: true,
+      argumentsText: rawArgs,
+      summary: undefined,
+      input: JSON.parse(rawArgs),
+      result: undefined,
+    }))
+    await nextTick()
+
+    expect(document.querySelector('.tool-summary')?.textContent).toBe('等待后台命令 · 最长 4m50s')
+    expect(document.querySelector('.tool-summary')?.textContent).not.toContain('session_id')
+    expect(document.querySelector('.await-status-pill.running')?.textContent?.trim()).toBe('等待中')
+    expect(document.querySelector('.pulse-dot')).toBeTruthy()
+    expect(document.querySelector('.await-empty')?.textContent).toContain('正在等待后台命令')
+  })
+
+  it('wait_for 命中与命令完成（exit 0 / 非零）及错误态', async () => {
+    mounted = mountCard(makeShellCall({
+      input: { action: 'await_async', session_id: 'sh-1', wait_for: 'Listening on', yield_time_ms: 60000 },
+      result: JSON.stringify({ exit_code: -1, completed: false, matched: 'Listening on :3000', output: 'ready\nListening on :3000\n' }),
+    }))
+    await nextTick()
+
+    expect(document.querySelector('.await-status-pill.matched')?.textContent?.trim()).toBe('命中条件')
+    expect(document.querySelector('.matched-text')?.textContent).toBe('Listening on :3000')
+    expect(document.querySelector('.cmd-output')?.textContent).toContain('Listening on :3000')
+    expect(document.querySelector('.exit-badge')).toBeNull()
+
+    mounted.destroy()
+    mounted = mountCard(makeShellCall({
+      input: { action: 'await_async', session_id: 'sh-1' },
+      result: JSON.stringify({ exit_code: 0, completed: true, output: 'build ok\n' }),
+    }))
+    await nextTick()
+    expect(document.querySelector('.await-status-pill.ok')?.textContent?.trim()).toBe('已完成')
+    expect(document.querySelector('.exit-badge.ok')?.textContent?.trim()).toBe('exit 0')
+
+    mounted.destroy()
+    mounted = mountCard(makeShellCall({
+      status: 'error',
+      input: { action: 'await_async', task_id: 'bg-9' },
+      result: JSON.stringify({ error: '后台任务不存在或已失效' }),
+    }))
+    await nextTick()
+    expect(document.querySelector('.await-status-pill.fail')?.textContent?.trim()).toBe('等待失败')
+    expect(document.querySelector('.await-target')?.textContent).toContain('任务')
+    expect(document.querySelector('.cmd-error')?.textContent).toContain('后台任务不存在或已失效')
+  })
+})
+
 describe('ToolCallCard read_file 富视图', () => {
   let mounted: ReturnType<typeof mountCard> | null = null
   afterEach(() => { mounted?.destroy() })

@@ -1,10 +1,13 @@
+import { formatWaitDurationMs, shortShellTargetId } from './toolDisplay'
+
 /**
- * 工具卡片富视图的解析层（0.0.468）：图片生成 / 问答回放 / 子代理进度三个新视图的
- * 数据解析与组装抽成纯函数，SFC computed 只做接线（与既有 8 个富视图同模式，
+ * 工具卡片富视图的解析层（0.0.468）：图片生成 / 问答回放 / 子代理进度 / shell await_async 等视图的
+ * 数据解析与组装抽成纯函数，SFC computed 只做接线（与既有富视图同模式，
  * ToolCallCard 已 1000+ 行不再内联）。形状契约见各函数注释：
  * - generate_image / edit_image 结果 {images:[{image_url,image_path,size_bytes,source,mime}],model,size,prompt}
  * - ask_user_questions 结果 {answers:[{question,selectedLabels,customInput}]}
  * - check_subagent / wait_subagents(超时分支) 的 BackgroundProgress
+ * - shell (action='await_async') 的等待参数与终端输出/状态
  */
 
 /** 图片网格单次渲染上限（3×3，长会话滚动性能护栏），超出渲染前 9 张并显示尾行提示。 */
@@ -184,4 +187,114 @@ export function parseSubagentProgressRows(node: Record<string, unknown> | null):
     })
   }
   return rows.length > 0 ? rows : null
+}
+
+export type ShellAwaitStatusKind = 'running' | 'waiting' | 'matched' | 'ok' | 'fail'
+
+export interface ShellAwaitViewData {
+  statusKind: ShellAwaitStatusKind
+  statusLabel: string
+  targetKind: 'session' | 'task' | ''
+  targetId: string
+  targetShort: string
+  yieldLabel: string
+  waitFor: string
+  matched: string
+  output: string
+  error: string
+  emptyHint: string
+  badge: { text: string; ok: boolean } | null
+  summary: string
+}
+
+/** 过滤面向模型的工具使用指引（如「用 action:'await_async' 继续等待」），避免在面向用户的底栏暴露内部协议。 */
+function isLlmAwaitInstruction(message: string): boolean {
+  return message.includes('await_async') || message.includes("action:'")
+}
+
+/**
+ * shell await_async 富视图解析：覆盖等待中（无 result）、仍在运行（completed=false）、
+ * 命中 wait_for、正常完成、非零退出及错误全形态，替代原有的原始 JSON 裸渲染。
+ */
+export function parseShellAwaitView(
+  input: Record<string, unknown> | null | undefined,
+  node: Record<string, unknown> | null,
+): ShellAwaitViewData | null {
+  if (!input || input.action !== 'await_async') return null
+  const textOf = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+  const sessionId = textOf(input.session_id).trim() || textOf(node?.session_id).trim()
+  const taskId = textOf(input.task_id).trim() || textOf(node?.task_id).trim()
+  const targetKind: ShellAwaitViewData['targetKind'] = sessionId ? 'session' : taskId ? 'task' : ''
+  const targetId = sessionId || taskId
+  const targetShort = targetId ? shortShellTargetId(targetId) : ''
+
+  const yieldRaw = typeof input.yield_time_ms === 'number' ? input.yield_time_ms : Number(input.yield_time_ms)
+  const yieldLabel = Number.isFinite(yieldRaw) && yieldRaw > 0 ? formatWaitDurationMs(yieldRaw) : ''
+  const waitFor = textOf(input.wait_for).trim()
+
+  const output = textOf(node?.output)
+  const error = textOf(node?.error)
+  const matched = node && node.matched != null ? String(node.matched) : ''
+  const hasMatched = node != null && 'matched' in node && node.matched != null
+  const stillRunning = node?.completed === false
+  const exitRaw = node?.exit_code
+  const exitCode = typeof exitRaw === 'number' && Number.isFinite(exitRaw) ? exitRaw : null
+
+  let statusKind: ShellAwaitStatusKind
+  let statusLabel: string
+  let emptyHint = ''
+  let badge: { text: string; ok: boolean } | null = null
+
+  if (!node) {
+    statusKind = 'running'
+    statusLabel = '等待中'
+    emptyHint = waitFor ? '正在等待输出命中条件或命令结束…' : '正在等待后台命令输出或结束…'
+  } else if (error) {
+    statusKind = 'fail'
+    statusLabel = '等待失败'
+  } else if (stillRunning) {
+    if (hasMatched) {
+      statusKind = 'matched'
+      statusLabel = '命中条件'
+      if (!output) emptyHint = '已命中等待条件，命令仍在后台运行'
+    } else {
+      statusKind = 'waiting'
+      statusLabel = '仍在运行'
+      if (!output) emptyHint = '本轮等待期间暂无新输出，命令仍在后台运行'
+    }
+  } else if (exitCode != null && exitCode !== 0) {
+    statusKind = 'fail'
+    statusLabel = '异常退出'
+    badge = { text: `exit ${exitCode}`, ok: false }
+    if (!output) emptyHint = '命令已退出，无新增输出'
+  } else {
+    statusKind = 'ok'
+    statusLabel = '已完成'
+    badge = exitCode != null ? { text: `exit ${exitCode}`, ok: true } : null
+    if (!output) emptyHint = '命令已完成，无新增输出'
+  }
+
+  const summaryParts: string[] = []
+  if (!error && node) {
+    if (node.truncated === true) summaryParts.push('输出已截断')
+    const message = textOf(node.message).trim()
+    if (message && !isLlmAwaitInstruction(message)) summaryParts.push(message)
+  }
+
+  return {
+    statusKind,
+    statusLabel,
+    targetKind,
+    targetId,
+    targetShort,
+    yieldLabel,
+    waitFor,
+    matched,
+    output,
+    error,
+    emptyHint,
+    badge,
+    summary: summaryParts.join(' · '),
+  }
 }

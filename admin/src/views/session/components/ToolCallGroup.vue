@@ -106,14 +106,14 @@ const groupSummary = computed(() => {
   if (tools.length === 0) return ''
   if (tools.length === 1 && tools[0].summary) return tools[0].summary
 
-  const toolCounts = new Map<string, number>()
+  const labelCounts = new Map<string, number>()
   for (const tc of tools) {
-    toolCounts.set(tc.name, (toolCounts.get(tc.name) || 0) + 1)
+    const label = getToolDisplayName(tc.name, tc.input)
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
   }
 
   const parts: string[] = []
-  for (const [name, count] of toolCounts) {
-    const displayName = getToolDisplayName(name)
+  for (const [displayName, count] of labelCounts) {
     parts.push(count > 1 ? `${count}次${displayName}` : displayName)
   }
   return parts.join('、')

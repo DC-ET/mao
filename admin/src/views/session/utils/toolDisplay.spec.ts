@@ -206,3 +206,31 @@ describe('统一发送图片 / 文件（send_image / send_file）', () => {
     expect(getToolInputPreview('send_file', {})).toBe('')
   })
 })
+
+describe('shell await_async 展示名、参数预览与旧摘要升级', () => {
+  const base = { id: 'tc-await', status: 'success', isExpanded: false } as const
+
+  it('区分 await_async 展示名并预览等待条件或时长上限', () => {
+    expect(getToolDisplayName('shell', { action: 'await_async' })).toBe('等待后台命令')
+    expect(getToolInputPreview('shell', {
+      action: 'await_async',
+      session_id: 'sh-4147-1797414159610-4c6fa301',
+      yield_time_ms: 280000,
+    })).toBe('最长 4m40s')
+    expect(toolCallLabel({
+      ...base,
+      name: 'shell',
+      input: { action: 'await_async', session_id: 'sh-4147-1797414159610-4c6fa301', yield_time_ms: 290000 },
+    })).toBe('等待后台命令 · 最长 4m50s')
+  })
+
+  it('历史「Shell 命令 (未完成/超时)」摘要按新口径升级', () => {
+    expect(toolCallLabel({
+      ...base,
+      name: 'shell',
+      summary: 'Shell 命令 (未完成/超时)',
+      input: { action: 'await_async', session_id: 'sh-1' },
+      result: JSON.stringify({ exit_code: -1, completed: false, output: '' }),
+    })).toBe('等待后台命令 (仍在运行)')
+  })
+})

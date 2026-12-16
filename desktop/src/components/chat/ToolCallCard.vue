@@ -65,6 +65,9 @@
           <!-- 富视图骨架（edit_file / shell / read_file）：默认只渲染自然形态，原始输入/输出
                 JSON 收起在同一个开关后，避免转义噪音盖住命令、输出与文件内容本身 -->
           <ToolCallDiffView v-if="editDiffView" :blocks="editDiffView.blocks" />
+          <template v-else-if="shellAwaitView">
+            <ToolShellAwaitView :view="shellAwaitView" />
+          </template>
           <template v-else-if="shellView">
             <ToolShellView
               :command="shellView.primary"
@@ -243,13 +246,14 @@ import type { ToolCall } from '../../composables/useChat'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { copyText as copyToClipboard } from '../../utils/clipboard'
-import { getToolDisplayName, getToolInputPreview } from '../../utils/toolDisplay'
+import { getToolDisplayName, getToolInputPreview, upgradeLegacyShellAwaitSummary } from '../../utils/toolDisplay'
 import { getToolIcon } from '../../utils/toolIcons'
 import { buildEditDiff } from '../../utils/toolDiff'
 import ToolCallDiffView from './ToolCallDiffView.vue'
 import ToolCallElapsed from './ToolCallElapsed.vue'
 import ToolFileContent from './ToolFileContent.vue'
 import ToolShellView from './ToolShellView.vue'
+import ToolShellAwaitView from './ToolShellAwaitView.vue'
 import ToolGlobView from './ToolGlobView.vue'
 import ToolGrepView from './ToolGrepView.vue'
 import ToolWebSearchView from './ToolWebSearchView.vue'
@@ -258,7 +262,7 @@ import ToolImageGenView from './ToolImageGenView.vue'
 import ToolAskUserView from './ToolAskUserView.vue'
 import ToolSubagentProgressView from './ToolSubagentProgressView.vue'
 import TableGrid from '../center/TableGrid.vue'
-import { parseAskUserPairs, parseImageGenItems, parseSubagentProgressRows } from '../../utils/toolRichView'
+import { parseAskUserPairs, parseImageGenItems, parseShellAwaitView, parseSubagentProgressRows } from '../../utils/toolRichView'
 import { getToolResultView, setToolResultView, toCsv, tryParseTable, type ToolResultViewMode } from '../../utils/tool-result-table'
 
 /** 工具结果 JSON 的安全解析：非 JSON / 非对象返回 null，富视图据此回退原始展示。 */
@@ -407,9 +411,17 @@ function openSubagentProcess() {
 }
 
 const displaySummary = computed(() => {
+  const upgraded = upgradeLegacyShellAwaitSummary(
+    props.toolCall.name,
+    props.toolCall.input,
+    props.toolCall.result,
+    props.toolCall.summary,
+  )
+  if (upgraded) return upgraded
   if (props.toolCall.summary) return props.toolCall.summary
-  const displayName = getToolDisplayName(props.toolCall.name)
-  if (props.toolCall.argsStreaming && !inputPreview.value) {
+  const displayName = getToolDisplayName(props.toolCall.name, props.toolCall.input)
+  const hasParsedInput = !!props.toolCall.input && Object.keys(props.toolCall.input).length > 0
+  if (props.toolCall.argsStreaming && !inputPreview.value && !hasParsedInput) {
     const raw = props.toolCall.argumentsText || ''
     if (raw) return `${displayName} · ${raw.slice(-80)}`
     return `${displayName} · 参数加载中...`
@@ -420,7 +432,7 @@ const displaySummary = computed(() => {
 
 const inputPreview = computed(() => getToolInputPreview(props.toolCall.name, props.toolCall.input))
 
-const toolIcon = computed(() => getToolIcon(props.toolCall.name))
+const toolIcon = computed(() => getToolIcon(props.toolCall.name, props.toolCall.input))
 
 const formattedInput = computed(() => {
   const input = props.toolCall.input
@@ -450,6 +462,14 @@ const editDiffView = computed(() => {
 })
 
 /**
+ * shell await_async 专属富视图：等待状态胶囊 + 短会话/任务 ID + 等待上限 + wait_for + 终端输出/空态提示。
+ */
+const shellAwaitView = computed(() => {
+  if (props.toolCall.name !== 'shell') return null
+  return parseShellAwaitView(props.toolCall.input, parseResultNode(props.toolCall.result))
+})
+
+/**
  * shell 富视图：命令（exec）/ stdin（write_stdin）+ 终端输出原文，渲染为终端会话块。
  * 多动作工具：close/list 等无命令也无输出的动作拿不到可渲染内容，返回 null 走原始 JSON。
  */
@@ -458,6 +478,7 @@ const shellView = computed(() => {
   const input = props.toolCall.input
   if (!input) return null
   const action = typeof input.action === 'string' ? input.action : 'exec'
+  if (action === 'await_async') return null
   const node = parseResultNode(props.toolCall.result)
   const primary = action === 'exec'
     ? textOf(input.command)
@@ -709,15 +730,15 @@ const subagentProgressView = computed(() => {
 })
 
 const richView = computed(() =>
-  editDiffView.value ?? shellView.value ?? fileView.value
+  editDiffView.value ?? shellAwaitView.value ?? shellView.value ?? fileView.value
   ?? writeView.value ?? globView.value ?? grepView.value ?? webSearchView.value ?? webPageView.value
   ?? imageGenView.value ?? askUserView.value ?? subagentProgressView.value)
 const richSummary = computed(() =>
-  editDiffView.value?.summary ?? shellView.value?.summary ?? fileView.value?.summary
+  editDiffView.value?.summary ?? shellAwaitView.value?.summary ?? shellView.value?.summary ?? fileView.value?.summary
   ?? writeView.value?.summary ?? globView.value?.summary ?? grepView.value?.summary
   ?? webSearchView.value?.summary ?? webPageView.value?.summary
   ?? imageGenSummary.value ?? askUserSummary.value ?? subagentSummary.value ?? '')
-const richBadge = computed(() => shellView.value?.badge ?? null)
+const richBadge = computed(() => shellAwaitView.value?.badge ?? shellView.value?.badge ?? null)
 
 /** 列表形 JSON 结果 → 表格行（首行表头）；专用视图 / 图片分支 / 形态外 / 超限一律 null（保持原文）。
  *  解析输入是 result 全文（4000 字截断只影响原文态显示，见 displayResultText），computed 随结果缓存。 */

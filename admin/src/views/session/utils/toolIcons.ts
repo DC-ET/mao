@@ -56,6 +56,7 @@ const TOOL_ICONS: Record<string, Component> = {
   list_scheduled_tasks: List,
 }
 
-export function getToolIcon(name: string): Component {
+export function getToolIcon(name: string, input?: Record<string, unknown> | null): Component {
+  if (name === 'shell' && input?.action === 'await_async') return Timer
   return TOOL_ICONS[name] ?? Tools
 }

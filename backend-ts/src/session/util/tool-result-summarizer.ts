@@ -60,6 +60,28 @@ function formatFileSize(bytes: number): string {
   return `${Math.floor(bytes / (1024 * 1024))}MB`;
 }
 
+/** 将等待时长（毫秒）格式化为紧凑文案（如 500ms / 30s / 1m / 4m40s / 1h30m），与前端耗时口径对齐。 */
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes}m${seconds}s` : `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+}
+
+/** 统计终端输出的有效行数：去掉末尾单一换行产生的空行，与 exec 口径一致。 */
+function countOutputLines(output: string): number {
+  if (output.length === 0) return 0;
+  const lines = output.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines.length;
+}
+
 function formatUrl(url: string | null | undefined): string {
   if (url == null) return '';
   return truncate(url.replace(/^https?:\/\//, ''), 40);
@@ -257,6 +279,47 @@ function summarizeShell(argumentsJson: string | null | undefined, result: string
   }
   if (action === 'close') return '关闭 Shell 会话';
   if (action === 'list') return '列出 Shell 会话';
+  if (action === 'await_async') {
+    const label = '等待后台命令';
+    const yieldTimeMs = extractJsonInteger(argumentsJson, 'yield_time_ms');
+    const waitFor = extractJsonString(argumentsJson, 'wait_for');
+    if (result == null) {
+      const hints: string[] = [];
+      if (waitFor != null && waitFor.trim() !== '') hints.push(`匹配 ${truncate(waitFor.trim(), 20)}`);
+      if (yieldTimeMs != null && yieldTimeMs > 0) hints.push(`最长 ${formatDurationMs(yieldTimeMs)}`);
+      return hints.length > 0 ? `${label} (${hints.join('，')})` : label;
+    }
+    const node = parseJsonObjectSafe(result);
+    if (!node) return label;
+    const failure = failureSuffix(node);
+    if (failure) return `${label}${failure}`;
+    const output = has(node, 'output') ? String(node.output) : '';
+    const lineCount = countOutputLines(output);
+    if (has(node, 'completed') && !node.completed) {
+      if (has(node, 'matched')) {
+        const matched = String(node.matched).trim();
+        return matched
+          ? `${label} (已命中「${truncate(matched, 20)}」，仍在运行)`
+          : `${label} (已命中，仍在运行)`;
+      }
+      return lineCount > 1
+        ? `${label} (仍在运行，${lineCount} 行输出)`
+        : `${label} (仍在运行)`;
+    }
+    if (has(node, 'exit_code')) {
+      const exitCode = Number(node.exit_code);
+      if (exitCode !== 0) return `${label} (exit ${exitCode})`;
+      return lineCount > 1
+        ? `${label} (已完成，${lineCount} 行输出)`
+        : `${label} (已完成)`;
+    }
+    if (node.completed === true) {
+      return lineCount > 1
+        ? `${label} (已完成，${lineCount} 行输出)`
+        : `${label} (已完成)`;
+    }
+    return label;
+  }
   const label = cmdShort != null ? `执行 ${cmdShort}` : 'Shell 命令';
   if (result == null) return label;
   const node = parseJsonObjectSafe(result);
@@ -273,9 +336,7 @@ function summarizeShell(argumentsJson: string | null | undefined, result: string
   if (exitCode !== 0) return `${label} (exit ${exitCode})`;
   // 结尾换行不产生空行（与 read-file-tool 的 splitLines 同口径）：终端输出几乎总以换行结尾，
   // 直接 split('\n').length 会系统性多算 1 行（a\nb\n 显示成「3 行」）。
-  const lines = output.length === 0 ? [] : output.split('\n');
-  if (lines[lines.length - 1] === '') lines.pop();
-  const lineCount = lines.length;
+  const lineCount = countOutputLines(output);
   if (lineCount > 1) return `${label} (${lineCount} 行输出)`;
   return label;
 }

@@ -17,6 +17,58 @@
       </div>
     </template>
 
+    <div v-else-if="view.kind === 'shell-await'" class="tool-shell-await">
+      <div class="await-head">
+        <span class="await-status-pill" :class="view.statusKind">
+          <span v-if="view.statusKind === 'running'" class="pulse-dot" aria-hidden="true" />
+          {{ view.statusLabel }}
+        </span>
+        <span v-if="view.targetId" class="await-meta await-target" :title="view.targetId">
+          <span class="meta-label">{{ view.targetKind === 'task' ? '任务' : '会话' }}</span>
+          <span class="meta-code">{{ view.targetShort }}</span>
+          <button
+            type="button"
+            class="target-copy-btn"
+            :title="view.targetKind === 'task' ? '复制任务 ID' : '复制会话 ID'"
+            :aria-label="view.targetKind === 'task' ? '复制任务 ID' : '复制会话 ID'"
+            @click.stop="copy(view.targetId)"
+          >
+            <el-icon :size="12"><CopyDocument /></el-icon>
+          </button>
+        </span>
+        <span v-if="view.yieldLabel" class="await-meta">
+          <span class="meta-label">等待上限</span>
+          <span class="meta-value">{{ view.yieldLabel }}</span>
+        </span>
+        <span v-if="view.waitFor" class="await-meta await-pattern" :title="view.waitFor">
+          <span class="meta-label">匹配</span>
+          <span class="meta-code">/{{ view.waitFor }}/</span>
+        </span>
+      </div>
+      <div class="await-body-wrap">
+        <div class="await-body">
+          <div v-if="view.matched" class="await-matched">
+            <span class="matched-tag">命中</span>
+            <span class="matched-text">{{ view.matched }}</span>
+          </div>
+          <div v-if="view.matched && (view.output || view.error)" class="cmd-divider" />
+          <pre v-if="view.error" class="cmd-output cmd-error">{{ view.error }}</pre>
+          <pre v-else-if="view.output" class="cmd-output">{{ view.output }}</pre>
+          <div v-else-if="view.emptyHint" class="await-empty">{{ view.emptyHint }}</div>
+        </div>
+        <button
+          v-if="view.output || view.error"
+          type="button"
+          class="copy-btn"
+          title="复制输出"
+          aria-label="复制输出"
+          @click="copy(view.output || view.error)"
+        >
+          <el-icon :size="14"><CopyDocument /></el-icon>
+        </button>
+      </div>
+    </div>
+
     <div v-else-if="view.kind === 'shell'" class="tool-shell">
       <div class="shell-scroll">
         <div v-if="view.command" class="cmd-line">
@@ -243,6 +295,31 @@ async function copy(text: string) {
 .diff-line-del .diff-sign { color: var(--el-color-danger); }
 .diff-gap { padding: 1px 0 1px 30px; color: var(--el-text-color-secondary); background: var(--el-fill-color-light); font-size: 12px; }
 .tool-shell { position: relative; margin-bottom: 8px; border: 1px solid var(--el-border-color-lighter); }
+.tool-shell-await { margin-bottom: 8px; border: 1px solid var(--el-border-color-lighter); border-radius: 4px; background: var(--el-fill-color); overflow: hidden; }
+.await-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12px; line-height: 1.4; }
+.await-status-pill { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 3px; font-weight: 600; line-height: 1.5; }
+.await-status-pill.running { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.await-status-pill.waiting { color: var(--el-color-warning); background: var(--el-color-warning-light-9); }
+.await-status-pill.matched { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.await-status-pill.ok { color: var(--el-color-success); background: var(--el-color-success-light-9); }
+.await-status-pill.fail { color: var(--el-color-danger); background: var(--el-color-danger-light-9); }
+.pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: await-pulse 1.4s ease-in-out infinite; }
+@keyframes await-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.await-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--el-text-color-regular); }
+.meta-label { flex-shrink: 0; color: var(--el-text-color-secondary); }
+.meta-value { font-variant-numeric: tabular-nums; }
+.meta-code { overflow: hidden; color: var(--el-text-color-primary); font-family: 'SF Mono', Monaco, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.await-pattern { max-width: 240px; }
+.target-copy-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--el-text-color-secondary); cursor: pointer; opacity: 0; }
+.await-head:hover .target-copy-btn, .target-copy-btn:focus-visible { opacity: 1; }
+.target-copy-btn:hover { color: var(--el-text-color-primary); background: var(--el-fill-color-light); }
+.await-body-wrap { position: relative; }
+.await-body { max-height: 280px; overflow: auto; padding: 8px 12px; font-size: 12px; line-height: 1.5; }
+.await-matched { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.matched-tag { flex-shrink: 0; padding: 0 5px; border-radius: 2px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-weight: 600; line-height: 1.5; }
+.matched-text { min-width: 0; color: var(--el-text-color-primary); font-family: 'SF Mono', Monaco, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.await-empty { color: var(--el-text-color-secondary); }
+.tool-shell-await:hover .copy-btn { opacity: 1; }
 .shell-scroll { max-height: 280px; overflow: auto; padding: 8px 12px; font-family: 'SF Mono', Monaco, Consolas, monospace; font-size: 12px; line-height: 1.5; }
 .cmd-line { display: flex; min-width: 0; }
 .cmd-prompt { flex: 0 0 1.1em; color: var(--el-text-color-secondary); user-select: none; }
