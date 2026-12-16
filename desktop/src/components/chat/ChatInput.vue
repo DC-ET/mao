@@ -8,17 +8,40 @@
       'layout-docked': layout === 'docked',
     }"
   >
-    <div v-if="dispatchHint || canStopTask" class="dispatch-hint" role="status">
-      <span>{{ dispatchHint }}</span>
-      <span class="dispatch-hint-actions">
-        <button v-if="canResumeTask" type="button" class="resume" :disabled="resumePending" @click="requestResume">继续任务</button>
+    <div
+      v-if="dispatchHint || canStopTask"
+      class="dispatch-hint"
+      :class="{ 'is-recovery': canResumeTask }"
+      role="status"
+    >
+      <div v-if="dispatchHint" class="dispatch-hint-main">
+        <span v-if="canResumeTask" class="dispatch-hint-badge" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <path d="M8 4.2v4.3" />
+            <circle cx="8" cy="11.6" r="0.8" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <span v-else class="dispatch-hint-dot mao-breath" aria-hidden="true"></span>
+        <span class="dispatch-hint-text">{{ dispatchHint }}</span>
+      </div>
+      <div v-if="canResumeTask || canStopTask" class="dispatch-hint-actions">
+        <button
+          v-if="canResumeTask"
+          type="button"
+          class="resume"
+          :class="{ 'is-pending': resumePending }"
+          :disabled="resumePending"
+          @click="requestResume"
+        ><span v-if="resumePending" class="btn-spinner" aria-hidden="true"></span><svg v-else class="btn-icon" viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M3 2.2c0-.6.65-.97 1.17-.66l5.6 3.3c.5.3.5 1.02 0 1.32l-5.6 3.3C3.65 9.77 3 9.4 3 8.8V2.2Z" /></svg>继续任务</button>
         <button
           v-if="canStopTask"
           type="button"
+          class="stop"
+          :class="{ 'is-ignore': canResumeTask }"
           title="放弃本批后台结果并停止相关子代理"
           @click="emit('stopTask')"
-        >停止并放弃后台结果</button>
-      </span>
+        ><svg v-if="canResumeTask" class="btn-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg><svg v-else class="btn-icon" viewBox="0 0 12 12" width="9" height="9" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.8" /></svg>{{ canResumeTask ? '忽略' : '停止' }}</button>
+      </div>
     </div>
     <!-- New task config bar (docked bottom layout only; centered uses chips in toolbar) -->
     <ChatNewTaskConfigBar

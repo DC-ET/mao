@@ -98,7 +98,7 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
     await nextTick()
     expect(document.body.textContent).toContain('2 个子代理正在后台执行')
     const button = document.querySelector<HTMLButtonElement>('.dispatch-hint button')!
-    expect(button.textContent).toBe('停止并放弃后台结果')
+    expect(button.textContent).toBe('停止')
     button.click()
     expect(onStopTask).toHaveBeenCalledTimes(1)
     input.api()?.restoreContent('不要发布生产', [])
@@ -106,7 +106,7 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
     input.destroy()
   })
 
-  it('后台任务中断时同时给出「继续任务」与停止两个出口', async () => {
+  it('后台任务中断时同时给出「继续任务」与「忽略」两个出口', async () => {
     const onResumeTask = vi.fn()
     const onStopTask = vi.fn()
     const input = mountInput(pinia, 's:9', {
@@ -120,7 +120,7 @@ describe('ChatInput 草稿换行在卸载后保留', () => {
     await nextTick()
     expect(document.body.textContent).toContain('后台任务中断，需要你选择继续或停止')
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dispatch-hint button')]
-    expect(buttons.map(button => button.textContent)).toEqual(['继续任务', '停止并放弃后台结果'])
+    expect(buttons.map(button => button.textContent)).toEqual(['继续任务', '忽略'])
     // 「继续」不能被渲染成危险操作，且是正向出口
     expect(buttons[0].classList.contains('resume')).toBe(true)
     buttons[0].click()

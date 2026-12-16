@@ -17,35 +17,203 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px 0;
-  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 12px 9px 16px;
+  border-radius: calc(var(--aw-radius-lg) - 1px) calc(var(--aw-radius-lg) - 1px) 0 0;
+  background: var(--panel-surface-subtle);
+  border-bottom: 1px solid var(--panel-line);
+  font-size: var(--aw-text-fine);
+  line-height: 1.4;
 }
 
-.chat-input-card .dispatch-hint button {
-  flex: none;
-  color: var(--el-color-danger);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
+.chat-input-card .dispatch-hint.is-recovery {
+  background: color-mix(in srgb, var(--panel-amber) 7%, var(--aw-canvas));
+  border-bottom-color: color-mix(in srgb, var(--panel-amber) 18%, var(--panel-line));
+}
+
+.chat-input-card .dispatch-hint-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.chat-input-card .dispatch-hint-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
+  flex-shrink: 0;
+}
+
+.chat-input-card .dispatch-hint-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aw-primary);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.chat-input-card .dispatch-hint-text {
+  color: var(--panel-ink-2);
+  font-weight: 500;
+  min-width: 0;
+}
+
+.chat-input-card .dispatch-hint.is-recovery .dispatch-hint-text {
+  color: var(--panel-ink);
 }
 
 .chat-input-card .dispatch-hint-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
   flex: none;
+  margin-left: auto;
 }
 
-/* 「继续任务」是本状态的正向出口，不能被渲染成与「停止」同色的危险操作 */
-.chat-input-card .dispatch-hint button.resume {
-  color: var(--aw-primary);
+.chat-input-card .dispatch-hint button {
+  flex: none;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 11px;
+  border-radius: var(--aw-radius-pill);
+  font-size: var(--aw-text-fine);
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--aw-motion-fast) var(--aw-ease-standard),
+    border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard),
+    opacity var(--aw-motion-fast) var(--aw-ease-standard),
+    transform 0.1s;
+}
+
+.chat-input-card .dispatch-hint button .btn-icon {
+  flex-shrink: 0;
+}
+
+.chat-input-card .dispatch-hint button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* 「继续任务」是本状态的正向主出口，使用主色实心胶囊建立第一视觉重心 */
+.chat-input-card .dispatch-hint button.resume {
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+  border: 1px solid transparent;
+  padding: 0 12px;
+}
+
+.chat-input-card .dispatch-hint button.resume:hover:not(:disabled) {
+  background: var(--aw-primary-focus);
+  box-shadow: 0 1px 4px rgba(var(--aw-accent-rgb), 0.28);
+}
+
+.chat-input-card .dispatch-hint button.resume:focus-visible {
+  outline: 2px solid var(--aw-primary);
+  outline-offset: 2px;
+}
+
+.chat-input-card .dispatch-hint button.resume .btn-spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: var(--aw-on-primary);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: dispatch-hint-spin 0.75s linear infinite;
+}
+
+@keyframes dispatch-hint-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 停止属于次要破坏性操作：默认保持克制的浅表面描边胶囊，悬停时显露危险红语义 */
+.chat-input-card .dispatch-hint button.stop {
+  background: var(--aw-canvas);
+  color: var(--panel-ink-2);
+  border: 1px solid var(--panel-line-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.chat-input-card .dispatch-hint button.stop .btn-icon {
+  color: var(--panel-red);
+  opacity: 0.85;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard), opacity var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.chat-input-card .dispatch-hint button.stop.is-ignore .btn-icon {
+  color: var(--panel-muted);
+  opacity: 1;
+}
+
+.chat-input-card .dispatch-hint button.stop:hover:not(:disabled) {
+  background: var(--panel-red-soft);
+  border-color: color-mix(in srgb, var(--panel-red) 38%, transparent);
+  color: var(--panel-red);
+  box-shadow: none;
+}
+
+.chat-input-card .dispatch-hint button.stop:hover:not(:disabled) .btn-icon {
+  color: var(--panel-red);
+  opacity: 1;
+}
+
+.chat-input-card .dispatch-hint button.stop:focus-visible {
+  outline: 2px solid var(--panel-red);
+  outline-offset: 2px;
 }
 
 .chat-input-card .dispatch-hint button:disabled {
-  opacity: 0.6;
+  opacity: 0.65;
   cursor: default;
+  transform: none;
+}
+
+[data-theme="dark"] .chat-input-card .dispatch-hint.is-recovery {
+  background: color-mix(in srgb, var(--panel-amber) 6%, var(--panel-surface-subtle));
+  border-bottom-color: color-mix(in srgb, var(--panel-amber) 16%, var(--panel-line));
+}
+
+[data-theme="dark"] .chat-input-card .dispatch-hint button.stop {
+  background: var(--panel-surface);
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .chat-input-card .dispatch-hint {
+    padding: 9px 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .chat-input-card .dispatch-hint button {
+    min-height: 30px;
+    padding: 0 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-input-card .dispatch-hint button,
+  .chat-input-card .dispatch-hint button.stop .btn-icon {
+    transition: none;
+  }
+
+  .chat-input-card .dispatch-hint button.resume .btn-spinner {
+    animation: none;
+  }
 }
 
 .chat-input-card:focus-within {
