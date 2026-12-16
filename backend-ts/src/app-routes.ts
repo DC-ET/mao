@@ -129,6 +129,10 @@ import { registerAgentExperienceLibraryRoutes } from './agent/agent-experience-l
 import type { ExperienceIndexService } from './harness/experience/experience-index.service.js';
 import { registerModelRoutes } from './model/model.routes.js';
 import { registerSystemSettingRoutes } from './settings/settings.routes.js';
+import { registerCloudApprovalRoutes } from './settings/cloud-approval.routes.js';
+import { MysqlSystemSettingRepository } from './settings/settings.repository.js';
+import { BusinessException } from './common/business-exception.js';
+import { ErrorCode } from './common/error-code.js';
 import { registerEmbedRoutes } from './embed/embed.routes.js';
 import { registerCommandRoutes } from './command/command.routes.js';
 import { registerPreferenceRoutes } from './preference/preference.routes.js';
@@ -546,6 +550,23 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       },
     });
     registerEmbedRoutes(api, { systemSettingService: settingService, agentService });
+    // 云端智能审批配置（2026-12-16 技术方案 §4.2）：settings 专用策略接口 + 用户三态接口 + 规则测试。
+    registerCloudApprovalRoutes(api, {
+      systemSettingService: settingService,
+      modelLookup: { findById: (id) => modelRepo.findById(id) },
+      userModeStore: {
+        readMode: (userId) => userRepo.readCloudApprovalMode!(userId),
+        updateMode: async (userId, mode) => {
+          const saved = await userRepo.updateCloudApprovalMode!(userId, mode);
+          if (saved == null) throw new BusinessException(ErrorCode.PARAM_INVALID, '用户不存在');
+          return saved;
+        },
+        countForceOnUsers: () => userRepo.countCloudApprovalForceOn!(),
+      },
+      permissionService,
+      settingRepo: new MysqlSystemSettingRepository(db),
+      llmCallService,
+    });
     registerCommandRoutes(api, {
       userCommandService: commandService,
       agentService,

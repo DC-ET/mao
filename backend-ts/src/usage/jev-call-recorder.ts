@@ -12,11 +12,24 @@ import type { LlmCallService } from './llm-call.service.js';
  * Jev 失败后降级审批 LLM 的主链路。
  */
 export function createJevCallRecorder(llmCallService: LlmCallService): JevCallRecorder {
+  return createSceneCallRecorder(llmCallService, LLM_CALL_SCENES.JEV_PREFILTER);
+}
+
+/**
+ * 云端审批记账适配器（2026-12-16 技术方案 §5.2）：运行时评分记 CLOUD_TOOL_APPROVAL。
+ * 与 JEV_PREFILTER 复用同一入参结构与落库口径，仅场景值不同——用量统计按场景区分，
+ * 但两者都是「真实发起的 Jev 决策请求」。
+ */
+export function createCloudApprovalCallRecorder(llmCallService: LlmCallService): JevCallRecorder {
+  return createSceneCallRecorder(llmCallService, LLM_CALL_SCENES.CLOUD_TOOL_APPROVAL);
+}
+
+function createSceneCallRecorder(llmCallService: LlmCallService, scene: string): JevCallRecorder {
   return {
     async record(input) {
       try {
         await LlmCallContext.runAsync({
-          scene: LLM_CALL_SCENES.JEV_PREFILTER,
+          scene,
           userId: input.userId,
           sessionId: input.sessionId,
           agentId: input.agentId ?? null,

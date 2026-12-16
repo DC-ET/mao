@@ -16,6 +16,8 @@ export const LLM_CALL_SCENES = {
   GIT_COMMIT_MESSAGE: 'git_commit_message',
   FEEDBACK_EXPERIENCE_DRAFT: 'feedback_experience_draft',
   JEV_PREFILTER: 'jev_prefilter',
+  CLOUD_TOOL_APPROVAL: 'cloud_tool_approval',
+  CLOUD_APPROVAL_TEST: 'cloud_approval_test',
   DANGER_ASSESS: 'danger_assess',
   PROXY_APPROVE: 'proxy_approve',
   VOICE_SYNTHESIS: 'voice_synthesis',

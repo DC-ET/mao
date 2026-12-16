@@ -242,6 +242,11 @@ export class ModelService {
      * 可选注入：精简单测不传时跳过引用保护。
      */
     private readonly decisionModelRef?: () => Promise<string | null>,
+    /**
+     * 云端审批引用查询（cloudApproval.policy.decisionModelId，2026-12-16）：同款保护。
+     * 返回 JSON 里的模型 id 字符串或 null；未注入时跳过。
+     */
+    private readonly cloudApprovalModelRef?: () => Promise<string | null>,
   ) {
     this.imageAuthResolver = imageProbe?.authResolver ?? createStaticOnlyAuthResolver();
     this.imageCallGenerations = imageProbe?.callGenerations ?? callImageGenerations;
@@ -264,26 +269,31 @@ export class ModelService {
   }
 
   /**
-   * 前置决策引用保护（D-3）：被 approval.decisionModelId 选中的模型拒绝删除/停用/改类型。
-   * 读取失败按「未引用」处理并记 warn：不阻断运维，运行期 resolver 会返回 null 并降级。
+   * 前置决策引用保护（D-3）：被 approval.decisionModelId 或 cloudApproval.policy 选中的
+   * 模型拒绝删除/停用/改类型。读取失败按「未引用」处理并记 warn：不阻断运维，
+   * 运行期 resolver 会返回 null 并降级。
    */
   private async assertNotReferencedByDecisionSetting(id: number): Promise<void> {
-    if (this.decisionModelRef == null) return;
-    let raw: string | null = null;
-    try {
-      raw = await this.decisionModelRef();
-    } catch (e) {
-      harnessLog('warn', `[decision-model] read approval.decisionModelId failed (id=${id}): ${(e as Error).message}`);
-      return;
+    const refs: Array<{ read: () => Promise<string | null>; label: string }> = [];
+    if (this.decisionModelRef != null) refs.push({ read: this.decisionModelRef, label: '前置决策模型' });
+    if (this.cloudApprovalModelRef != null) refs.push({ read: this.cloudApprovalModelRef, label: '云端智能审批' });
+    for (const ref of refs) {
+      let raw: string | null = null;
+      try {
+        raw = await ref.read();
+      } catch (e) {
+        harnessLog('warn', `[decision-model] read reference failed (id=${id}): ${(e as Error).message}`);
+        continue;
+      }
+      const trimmed = (raw ?? '').trim();
+      if (trimmed === '') continue;
+      const referenced = Number(trimmed);
+      if (!Number.isInteger(referenced) || referenced !== id) continue;
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID.code,
+        `该模型正被系统设置选为${ref.label}，请先在系统设置中改选或清空后再操作`,
+      );
     }
-    const trimmed = (raw ?? '').trim();
-    if (trimmed === '') return;
-    const referenced = Number(trimmed);
-    if (!Number.isInteger(referenced) || referenced !== id) return;
-    throw new BusinessException(
-      ErrorCode.PARAM_INVALID.code,
-      '该模型正被系统设置选为前置决策模型，请先在系统设置中改选或清空后再操作',
-    );
   }
 
   /** 按 apiProtocol 协议 code 选择连通性测试客户端，未注册的回落默认 OpenAI 兼容客户端。 */

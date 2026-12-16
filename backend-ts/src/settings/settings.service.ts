@@ -4,6 +4,7 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { hasText } from '../common/case.js';
 import { cidrOverlapsHardDeniedNet, isValidCidr, parseCidrList } from '../common/ssrf.js';
+import { normalizeCloudApprovalPolicyInput, parseCloudApprovalPolicy } from '../harness/cloud-approval/cloud-approval-policy.js';
 import {
   CONTAINER_EXTRA_HOSTS_KEY, CONTAINER_INHERIT_HOST_HOSTS_KEY, parseExtraHostsValue,
 } from '../common/container-hosts.js';
@@ -74,6 +75,8 @@ export const SHELL_OUTPUT_MAX_AGE_DAYS_KEY = 'harness.cleanup.shellOutputMaxAgeD
 export const COMPACTION_MODEL_ID_KEY = 'compaction.modelId';
 /** 前置决策模型（decision 类型，模型管理维护）；留空 = 关闭前置决策。 */
 export const APPROVAL_DECISION_MODEL_ID_KEY = 'approval.decisionModelId';
+/** 云端任务智能审批策略单键 JSON（V239）：enabled/decisionModelId/threshold/两段规则。 */
+export const CLOUD_APPROVAL_POLICY_KEY = 'cloudApproval.policy';
 
   /** 桌面端账号密码登录（含 LDAP）。缺省视为开启。管理后台登录不看这个开关。 */
 export const PASSWORD_LOGIN_ENABLED_KEY = 'auth.password.enabled';
@@ -276,6 +279,8 @@ export class SystemSettingService {
     private readonly modelLookup: ModelLookup,
     private readonly runtime: SettingsRuntimeConfig,
     private readonly secretKey = '',
+    /** 云端审批守卫端口（2026-12-16）：FORCE_ON 用户存在时禁止清空决策模型；未注入跳过。 */
+    private readonly cloudApprovalForceOnCount?: (() => Promise<number>) | null,
   ) {}
 
   async list(category?: string | null): Promise<SystemSetting[]> {
@@ -1103,6 +1108,22 @@ export class SystemSettingService {
     }
   }
 
+  /**
+   * 判断本次写入是否把云端审批策略从「有模型」变为「无模型」（清空引用）。
+   * 读取现有值失败按「未清空」处理：不阻断保存，运行期 resolver 自行降级。
+   */
+  private async cloudApprovalPolicyClearsModel(value: string | null | undefined): Promise<boolean> {
+    const nextHasModel = value != null && value.trim() !== ''
+      && parseCloudApprovalPolicy(value).decisionModelId != null;
+    if (nextHasModel) return false;
+    try {
+      const existing = await this.settingRepo.findByKey(CLOUD_APPROVAL_POLICY_KEY);
+      return existing != null && parseCloudApprovalPolicy(existing.value).decisionModelId != null;
+    } catch {
+      return false;
+    }
+  }
+
   private async validateValue(key: string, value: string | null | undefined): Promise<void> {
     if (key === ADMIN_MENU_HIDDEN_KEY) {
       this.validateAdminMenuHidden(value);
@@ -1164,6 +1185,32 @@ export class SystemSettingService {
       const model = await this.modelLookup.findById(parsed);
       if (!model) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '指定的模型不存在');
+      }
+      return;
+    }
+    if (key === CLOUD_APPROVAL_POLICY_KEY) {
+      // 整体 JSON 结构校验：通用 PUT 与云端审批专用 PUT 走同一分支，不可绕过。
+      // 空值放行（运行期 parseCloudApprovalPolicy 回落关闭态，不查模型不发请求），
+      // 但「现有策略有模型 → 新值无模型」属于清空引用，同样要过 FORCE_ON 守卫。
+      const clearsModel = await this.cloudApprovalPolicyClearsModel(value);
+      if (value != null && value.trim() !== '') {
+        try {
+          normalizeCloudApprovalPolicyInput(JSON.parse(value));
+        } catch (e) {
+          throw new BusinessException(
+            ErrorCode.PARAM_INVALID,
+            e instanceof BusinessException ? (e as BusinessException).message : `云端审批策略不合法：${(e as Error).message}`,
+          );
+        }
+      }
+      if (clearsModel && this.cloudApprovalForceOnCount) {
+        const forceOn = await this.cloudApprovalForceOnCount();
+        if (forceOn > 0) {
+          throw new BusinessException(
+            ErrorCode.PARAM_INVALID,
+            `仍有 ${forceOn} 个用户强制开启云端审批，清空决策模型前请先改回跟随或强制关闭`,
+          );
+        }
       }
       return;
     }

@@ -32,6 +32,13 @@ export interface JevDecisionResult {
   costMicros: number | null;
 }
 
+/** 评分 state：当前调用 + 可选同会话近期调用（云端审批扩展；LOCAL 前置决策不传）。 */
+export interface JevDecisionState {
+  tool: string;
+  arguments: unknown;
+  recentCalls?: Array<{ tool: string; arguments: unknown }>;
+}
+
 interface DecisionResponse {
   status: number;
   text: string;
@@ -45,7 +52,7 @@ interface DecisionResponse {
 export async function askDecision(
   cfg: JevDecisionConfig,
   question: JevDecisionQuestion,
-  state: { tool: string; arguments: unknown },
+  state: JevDecisionState,
   options?: { timeoutMs?: number; fetchImpl?: typeof fetch },
 ): Promise<JevDecisionResult> {
   const endpoint = (cfg.endpoint ?? '').trim();

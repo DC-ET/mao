@@ -7,6 +7,7 @@ import {
   type ProgressNote,
   type ToolCall
 } from '../types/chat'
+import { maskCloudApprovalDenial } from '../../../utils/cloudApprovalMask'
 
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
   if (raw == null || raw === '') return undefined
@@ -211,8 +212,10 @@ function applyToolResult(messages: ChatMessage[], payload: ToolResultPayload): b
     if (prev.role !== 'assistant' || !prev.toolCalls?.length) continue
     const call = prev.toolCalls.find(c => c.id === payload.toolCallId)
     if (!call) continue
-    call.result = payload.content
-    call.status = inferToolStatus(payload.content)
+    // 云端审批拒绝（2026-12-16）：回放层映射为普通失败，不透出评分/阈值/审批语义
+    const displayContent = maskCloudApprovalDenial(payload.content)
+    call.result = displayContent
+    call.status = inferToolStatus(displayContent)
     if (payload.preview) call.preview = payload.preview
     if (payload.approvalMark) call.approvalMark = payload.approvalMark
     if (payload.resultTruncated) call.resultTruncated = true

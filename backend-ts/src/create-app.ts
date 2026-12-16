@@ -60,7 +60,7 @@ import { ResponsesChatClient } from './model/responses-chat.client.js';
 import type { LlmChatClient, LlmModelConfig } from './model/types.js';
 import { ModelService } from './model/model.service.js';
 import { MysqlSystemSettingRepository } from './settings/settings.repository.js';
-import { SystemSettingService, APPROVAL_DECISION_MODEL_ID_KEY } from './settings/settings.service.js';
+import { SystemSettingService, APPROVAL_DECISION_MODEL_ID_KEY, CLOUD_APPROVAL_POLICY_KEY } from './settings/settings.service.js';
 import { runSettingsBootstrap } from './settings/settings-bootstrap.js';
 import { MysqlUserCommandRepository } from './command/command.repository.js';
 import { UserCommandService } from './command/command.service.js';
@@ -170,6 +170,7 @@ import { LlmCallRepository } from './usage/llm-call.repository.js';
 import { LlmCallService } from './usage/llm-call.service.js';
 import { createImageCallRecorder } from './usage/image-call-recorder.js';
 import { createJevCallRecorder } from './usage/jev-call-recorder.js';
+import { CloudApprovalUserRepository } from './harness/cloud-approval/cloud-approval-user-repository.js';
 import { RecordingLlmChatClient } from './usage/recording-llm-chat-client.js';
 import { MysqlFeishuBindingRepository } from './feishu/binding.repository.js';
 import { FeishuInboundProcessor } from './feishu/inbound-processor.js';
@@ -537,6 +538,19 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     agentRepo,
     // 前置决策引用保护：被 approval.decisionModelId 选中的模型拒绝删除/停用/改类型。
     async () => (await settingRepo.findByKey(APPROVAL_DECISION_MODEL_ID_KEY))?.value ?? null,
+    // 云端审批引用保护（2026-12-16）：cloudApproval.policy.decisionModelId 同款守卫；
+    // enabled=false 时无运行期引用，但保存的模型 id 仍是显式配置，保留保护（先改设置再动模型）。
+    async () => {
+      const raw = (await settingRepo.findByKey(CLOUD_APPROVAL_POLICY_KEY))?.value ?? null;
+      if (raw == null || raw.trim() === '') return null;
+      try {
+        const parsed = JSON.parse(raw) as { decisionModelId?: unknown };
+        const id = parsed.decisionModelId;
+        return (typeof id === 'number' && Number.isInteger(id) && id > 0) ? String(id) : null;
+      } catch {
+        return null;
+      }
+    },
   );
 
   const settingService = new SystemSettingService(
@@ -548,6 +562,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       skillsDir: cfg.app.harness.skillsDir,
     },
     settingsSecret,
+    // 云端审批守卫（P1-2）：FORCE_ON 用户存在时禁止清空决策模型；update/updateBatch/专用 PUT 同闸
+    () => userRepo.countCloudApprovalForceOn(),
   );
   const userAgentModelService = new UserAgentModelService(
     new MysqlUserAgentModelRepository(db),
@@ -635,6 +651,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     { getValue: (key) => settingService.getValue(key) },
     { getUserId: async (sessionId) => (await sessionRepo.findById(sessionId))?.userId ?? null },
   );
+  // 云端审批用户归属（2026-12-16）：harness 装配时注入 ToolDispatcher 的 CloudApprovalGate。
+  const cloudApprovalUserRepo = new CloudApprovalUserRepository(db);
   // 会话级工作区规则快照（V153）：只依赖 db，必须早于 sessionService 构造——
   // onSessionDeleted 钩子在下面就要直接引用它（技术方案 §4.6 评审补充）。
   const workspaceRulesSnapshotRepo = new WorkspaceRulesSnapshotRepository(db);
@@ -1078,6 +1096,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     activeContext, orchestrator, tokenEstimator, compactionModelResolver,
     localToolExecutor, dangerAssessor, proxyApprover, jevRiskAssessor, approvalModelResolver,
     approvalRuleService, dockerRouter, approvalRegistry, askUserQuestionsRegistry, inFlightToolRegistry,
+    cloudApprovalUserRepo,
     treeSignalPublisher, deliveryService, feishuAskMount,
     inboxService, skillLoader, skillSync, localSkills, localAgentsMd, agentRepo,
     experienceService, modelRepo, fileChangeRepo, envInfo, db, mcpSync, mcpLoadModeResolver,

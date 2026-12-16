@@ -14,6 +14,8 @@ const SCENE_LABELS: Record<LlmCallScene, string> = {
   git_commit_message: 'Git 提交信息',
   feedback_experience_draft: '负反馈转经验',
   jev_prefilter: 'Jev 前置决策',
+  cloud_tool_approval: '云端审批评估',
+  cloud_approval_test: '云端审批测试',
   danger_assess: '危险评估',
   proxy_approve: '代理审批',
   voice_synthesis: '语音合成',

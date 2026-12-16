@@ -115,8 +115,38 @@ export class MysqlUserRepository implements UserRepository {
       feishuUserId: user.feishuUserId,
       status: user.status,
       runtimeMode: user.runtimeMode ?? null,
+      cloudApprovalMode: user.cloudApprovalMode ?? null,
       lastLoginAt: user.lastLoginAt,
     });
+  }
+
+  /**
+   * 云端审批三态（V239）专用读写：只动 cloud_approval_mode 一列，不触发邮箱查重 /
+   * 身份锁等全行更新逻辑。返回更新后的归一化值；用户不存在或已删除返回 null。
+   */
+  async updateCloudApprovalMode(id: number, mode: string): Promise<string | null> {
+    const result = await this.db.execute(
+      'UPDATE `user` SET cloud_approval_mode = ? WHERE id = ? AND deleted = 0',
+      [mode, id],
+    );
+    if (result.affectedRows === 0) return null;
+    return mode;
+  }
+
+  async readCloudApprovalMode(id: number): Promise<string | null> {
+    const row = await this.db.queryOne<{ cloud_approval_mode: string | null }>(
+      `SELECT cloud_approval_mode FROM \`user\` WHERE id = ? AND ${notDeleted()}`,
+      [id],
+    );
+    return row?.cloud_approval_mode ?? 'INHERIT';
+  }
+
+  /** 全局关时清空决策模型的前置检查：强制开启云端审批的用户数。 */
+  async countCloudApprovalForceOn(): Promise<number> {
+    const row = await this.db.queryOne<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM \`user\` WHERE cloud_approval_mode = 'FORCE_ON' AND ${notDeleted()}`,
+    );
+    return row?.n ?? 0;
   }
 
   async updateFields(id: number, fields: Record<string, unknown>): Promise<void> {

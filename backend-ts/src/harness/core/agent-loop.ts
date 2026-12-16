@@ -30,6 +30,9 @@ import type { ToolDispatcher } from '../tool/tool-dispatcher.js';
 import { ToolImageResultProcessor } from '../tool/tool-image-result-processor.js';
 import { toolResultMeta, type ToolApprovalMark, type ToolResult } from '../tool/tool-result.js';
 import { buildApprovalContextSnapshot } from '../tool/approval-context-snapshot.js';
+import { collectRecentApprovalCalls } from '../cloud-approval/recent-approval-calls.js';
+import { CLOUD_APPROVAL_DENIED_CODE } from '../cloud-approval/cloud-approval-gate.js';
+import { maskCloudApprovalDenial } from '../../session/util/cloud-approval-mask.js';
 import { ToolResultSummarizer } from '../../session/util/tool-result-summarizer.js';
 import type { Tool } from '../tool/tool.js';
 import type { ShellSessionManager } from '../shell/shell-session-manager.js';
@@ -885,8 +888,9 @@ export class AgentLoop {
       this.observeTodoStateNotice(tc, rawResult, context);
       const toolSave = this.processToolResult(rawResult, tc, context, result.approvalMark);
       if (cancelFlag?.get()) return;
+      // 摘要基于脱敏文本（P1-1）：评分/阈值只留在工具消息原文里，模型上下文仍读原文
       tc.summary = ToolResultSummarizer.summarize(
-        tc.function?.name ?? '', tc.function?.arguments ?? '', toolSave.content,
+        tc.function?.name ?? '', tc.function?.arguments ?? '', maskCloudApprovalDenial(toolSave.content),
       ) ?? undefined;
       if (tc.id) toolResults[tc.id] = rawResult;
       context.addToolResult(tc.id!, toolSave.content);
@@ -906,7 +910,7 @@ export class AgentLoop {
       this.observeTodoStateNotice(tc, rawResult, context);
       const toolSave = this.processToolResult(rawResult, tc, context, result.approvalMark);
       tc.summary = ToolResultSummarizer.summarize(
-        tc.function?.name ?? '', tc.function?.arguments ?? '', toolSave.content,
+        tc.function?.name ?? '', tc.function?.arguments ?? '', maskCloudApprovalDenial(toolSave.content),
       ) ?? undefined;
       if (tc.id) toolResults[tc.id] = rawResult;
       context.addToolResult(tc.id!, toolSave.content);
@@ -975,7 +979,7 @@ export class AgentLoop {
         errorMessage: 'tool not allowed',
       };
     }
-    return this.toolDispatcher.dispatchInvocation({
+    const result = await this.toolDispatcher.dispatchInvocation({
       callId: tc.id ?? '',
       toolName,
       argumentsJson,
@@ -993,7 +997,32 @@ export class AgentLoop {
       // LOCAL 一律构建快照（而非仅 PROXY 时）：dispatcher 每次从 DB 重读最新级别，
       // 用户执行中切换到 PROXY 时 context 里的级别可能是旧值
       contextSnapshot: context.executionMode === 'LOCAL' ? buildApprovalContextSnapshot(context.messages) : null,
+      // 云端审批（2026-12-16）：CLOUD 模式才携带历史与拒绝键；LOCAL 分支内 gate 不运行，传了也多余
+      recentCalls: context.executionMode === 'LOCAL'
+        ? null
+        : this.recentApprovalCallsFor(context, tc.id ?? ''),
+      deniedApprovalKeys: context.executionMode === 'LOCAL' ? null : context.cloudDeniedApprovalKeys,
     });
+    // 拒绝记录（精确短路）：本执行内同参重试不再评分。识别云端审批拒绝码（含黑名单
+    // 拒绝——同码入集合无害：gate 里黑名单检查先于短路，重试仍返回黑名单错误）。
+    if (context.executionMode !== 'LOCAL' && isCloudApprovalDenial(result.content)) {
+      context.cloudDeniedApprovalKeys.add(`${toolName}\u0000${argumentsJson}`);
+    }
+    return result;
+  }
+
+  /**
+   * 同会话最近 5 次需审批调用（懒构建一次；技术方案 §3.1）。
+   * excludeIds 传整批待执行 + 当前调用 ID——整批 toolCalls 已先落 assistant 消息，
+   * 不排除会自引用本批尚未执行的调用。
+   */
+  private recentApprovalCallsFor(context: AgentExecutionContext, currentCallId: string) {
+    if (context.cloudApprovalRecentCache == null) {
+      const excludeIds = new Set<string>((context.pendingToolCalls ?? []).map((c) => c.id ?? ''));
+      if (currentCallId !== '') excludeIds.add(currentCallId);
+      context.cloudApprovalRecentCache = collectRecentApprovalCalls(context.messages, excludeIds);
+    }
+    return context.cloudApprovalRecentCache;
   }
 
   private isToolAllowed(toolName: string, context: AgentExecutionContext): boolean {
@@ -1115,6 +1144,17 @@ function sniffResultTruncated(rawResult: string): boolean {
     const parsed = JSON.parse(rawResult) as unknown;
     return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
       && (parsed as Record<string, unknown>).truncated === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 云端审批拒绝识别：结果 JSON 带 CLOUD_APPROVAL_DENIED_CODE 即命中（黑名单同码，但黑名单不经 Jev 且 gate 前置返回，同码入集合无副作用）。 */
+function isCloudApprovalDenial(rawResult: string): boolean {
+  try {
+    const parsed = JSON.parse(rawResult) as unknown;
+    return parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)
+      && (parsed as Record<string, unknown>).code === CLOUD_APPROVAL_DENIED_CODE;
   } catch {
     return false;
   }

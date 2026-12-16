@@ -30,4 +30,11 @@ export interface ToolInvocation {
   sessionTools: Tool[] | null;
   /** 「替我审批」的上下文快照（用户指令 + 工具调用轨迹）；仅 LOCAL 模式构建，其余为 null。 */
   contextSnapshot?: string | null;
+  /**
+   * 云端审批（2026-12-16）：同会话最近 5 次需审批调用（懒构建；免审/关闭/LOCAL 时 null）。
+   * 只读名称与参数，不含结果与对话正文。
+   */
+  recentCalls?: Array<{ tool: string; arguments: unknown }> | null;
+  /** 本次执行内已被云端审批拒绝过的 (tool, argumentsJson) 精确键；命中即短路不再评分。 */
+  deniedApprovalKeys?: ReadonlySet<string> | null;
 }

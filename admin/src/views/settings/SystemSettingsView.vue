@@ -68,6 +68,10 @@
                 v-else-if="section.kind === 'shell-env'"
                 :can-write="canWrite"
               />
+              <CloudApprovalConfigPanel
+                v-else-if="section.kind === 'cloud-approval'"
+                :can-write="canWrite"
+              />
               <ContainerHostsPanel
                 v-else-if="section.kind === 'container-hosts'"
                 :can-write="canWrite"
@@ -266,6 +270,7 @@ import { INTEGRATION_GROUP_CATALOG } from './integrationFieldCatalog'
 import { buildSettingsLocatorFields, isRetiredSettingKey, settingFieldId, type SearchHit } from './settingsLocator'
 import { PANEL_LOCATOR_FIELDS, SECTION_KEYWORDS } from './settingsSearchCatalog'
 import CompanySsoConfigPanel from './components/CompanySsoConfigPanel.vue'
+import CloudApprovalConfigPanel from './components/CloudApprovalConfigPanel.vue'
 import EcpConfigPanel from './components/EcpConfigPanel.vue'
 import MenuVisibilityPanel from './components/MenuVisibilityPanel.vue'
 import ShellEnvVarsPanel from './components/ShellEnvVarsPanel.vue'
@@ -339,7 +344,7 @@ const INTEGRATION_LABELS: Record<string, string> = {
 }
 
 /** 目录分组声明：右侧卡片渲染顺序与目录一致。integration=集成配置组，category=后端 system_setting 分类；后端新增的未声明分类兜底归入「其他」。 */
-const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' | 'ecp' | 'menu-visibility' | 'shell-env' | 'container-hosts' | 'container-rebuild' | 'git-default-credentials' | 'integration' | 'category'; name: string }> }> = [
+const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' | 'ecp' | 'menu-visibility' | 'shell-env' | 'container-hosts' | 'container-rebuild' | 'git-default-credentials' | 'integration' | 'category' | 'cloud-approval'; name: string }> }> = [
   {
     label: '登录认证',
     sections: [
@@ -393,6 +398,8 @@ const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' |
       // 三级环境变量：系统层变量 + 注入总开关（category 承载 shell.envVars.enabled）
       { kind: 'shell-env', name: 'shell-env' },
       { kind: 'category', name: 'Shell 环境' },
+      // 云端智能审批（2026-12-16 技术方案）：独立面板渲染，不在 category 键值行里
+      { kind: 'cloud-approval', name: 'cloud-approval' },
       { kind: 'category', name: '审批' },
       // 自定义 HTTP 工具：内网放行清单 + 单用户启用上限
       { kind: 'category', name: '自定义 HTTP 工具' },
@@ -446,6 +453,8 @@ const BROWSER_DEPS_STATUS_KEY = 'browser_deps.status'
 const SPECIAL_KEYS = new Set([
   ...INTEGRATION_KEYS, COMPANY_SSO_KEY, ECP_CONFIG_KEY, CONTAINER_INHERIT_KEY, CONTAINER_EXTRA_HOSTS_KEY,
   CONTAINER_AUTO_UPGRADE_KEY, ADMIN_MENU_HIDDEN_KEY, BROWSER_DEPS_STATUS_KEY,
+  // 云端审批策略：专属面板渲染（2026-12-16），不进「审批」通用键值卡（P2-8）
+  'cloudApproval.policy',
 ])
 
 /** 不进通用分类卡片：专属面板已覆盖，或整行已从设置页撤下（如废弃的 oss.sts.*）。 */
@@ -711,7 +720,7 @@ const settingsByCategory = computed(() => {
 interface TocSection {
   id: string
   label: string
-  kind: 'company-sso' | 'ecp' | 'menu-visibility' | 'shell-env' | 'container-hosts' | 'container-rebuild' | 'git-default-credentials' | 'integration' | 'category'
+  kind: 'company-sso' | 'ecp' | 'menu-visibility' | 'shell-env' | 'container-hosts' | 'container-rebuild' | 'git-default-credentials' | 'integration' | 'category' | 'cloud-approval'
   name: string
 }
 

@@ -11,6 +11,11 @@ export interface User {
   status?: number | null;
   /** 用户级运行时模式覆盖（技术方案 §5.12）：'docker' / 'host' / null=跟随全局。 */
   runtimeMode?: string | null;
+  /**
+   * 云端智能审批三态覆盖（V239，2026-12-16 技术方案）：
+   * INHERIT 跟随全局 / FORCE_ON 强制开启 / FORCE_OFF 强制关闭。仅管理接口写入。
+   */
+  cloudApprovalMode?: string | null;
   lastLoginAt?: string | null;
   deleted?: number;
   createdAt?: string | null;
@@ -65,6 +70,10 @@ export interface UserRepository {
   insert(user: User): Promise<number>;
   updateById(user: User): Promise<void>;
   updateFields(id: number, fields: Record<string, unknown>): Promise<void>;
+  /** 云端审批三态（V239）：单列写，返回归一化值；用户不存在/已删返回 null。 */
+  updateCloudApprovalMode?(id: number, mode: string): Promise<string | null>;
+  readCloudApprovalMode?(id: number): Promise<string | null>;
+  countCloudApprovalForceOn?(): Promise<number>;
   selectPage(page: number, size: number, keyword?: string, status?: number | null, authSource?: string | null, roleId?: number | null, excludeRoleId?: number | null): Promise<{ records: User[]; total: number }>;
 }
 

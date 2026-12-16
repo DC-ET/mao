@@ -1,6 +1,7 @@
 import type { AgentEventListener, ProgressNote } from '../harness/core/agent-event-listener.js';
 import type { ChatUsage, ToolCall } from '../harness/llm/chat-request.js';
 import { ToolResultSummarizer } from '../session/util/tool-result-summarizer.js';
+import { maskCloudApprovalDenial } from '../session/util/cloud-approval-mask.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../harness/tool/user-hidden-tools.js';
 import { stripCitationMarkers } from '../session/util/citation-markers.js';
 import { clipByCodePoints } from '../common/utf8.js';
@@ -155,11 +156,13 @@ export class FeishuCardProgressListener implements AgentEventListener {
     const tool = this.tools.get(toolCallId);
     if (tool == null) {
       // 乱序兜底：结果先于 start 到达的 entry 没有起表时刻，不参与计时。
-      this.tools.set(toolCallId, { name: `工具 ${toolCallId}`, argumentsJson: null, summary: clipByCodePoints(result.replace(/\s+/g, ' ').trim(), 240), startedAtMs: null });
+      // 云端审批拒绝（2026-12-16）：飞书卡片摘要同样基于脱敏文本，不透出评分/阈值
+      this.tools.set(toolCallId, { name: `工具 ${toolCallId}`, argumentsJson: null, summary: clipByCodePoints(maskCloudApprovalDenial(result).replace(/\s+/g, ' ').trim(), 240), startedAtMs: null });
       return;
     }
-    tool.summary = ToolResultSummarizer.summarize(tool.name, tool.argumentsJson, result)
-      ?? clipByCodePoints(result.replace(/\s+/g, ' ').trim(), 240);
+    const displayResult = maskCloudApprovalDenial(result);
+    tool.summary = ToolResultSummarizer.summarize(tool.name, tool.argumentsJson, displayResult)
+      ?? clipByCodePoints(displayResult.replace(/\s+/g, ' ').trim(), 240);
     // 最后一个在途工具结束即停刷新；模型思考阶段卡片静止是既有行为。
     if (!this.hasRunningTool()) this.stopTicker();
   }

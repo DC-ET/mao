@@ -186,6 +186,15 @@ mao settings test smtp --smtp-host smtp.example.com --smtp-port 465 --smtp-secur
 
 Jev 前置决策：由系统设置选中的 `decision` 模型发起——低风险工具调用直接放行（跳过审批模型推理），高风险才交审批模型；工具名与参数会发往该决策模型对应的第三方服务。前置决策异常/未配置时仍自动降级为直接走审批模型。决策模型的维护与连通性测试在「模型管理 → 决策模型」的「测试决策」，系统设置页不再提供测试按钮；测试探针只发送固定的只读载荷，不写调用流水。实际审批链路中的决策请求会以 `jev_prefilter` 场景记入 `llm_call` / 用量流水（用户、会话、Agent、tokens、成败、耗时；上游返回 `cost` 时记成本），并记录 `model_id` 归属到所选 decision 模型；未配置模型不发请求也不记账。
 
+## 云端智能审批（`cloudApproval.policy`，2026-12-16 起）
+
+管理后台「系统设置 → 工具与终端 → 云端智能审批」独立面板，**全局默认关闭**。云端（CLOUD）任务的必审工具调用（shell.exec / write_stdin、MCP 实际调用、浏览器 page_* 等）执行前由决策模型评分，危险评分达到阈值（默认 80 分）即拒绝本次调用并提示 Agent 改用安全方案；只读文件工具、write_file / edit_file、shell 的 await_async / list / close、ask_user_questions 与子代理等待协调工具免审。评分数据为工具名与参数（可能含口令），发往所选决策模型端点，请选择可信端点。
+
+- 故障可用性：单次评分 3 秒超时；连续失败 3 次熔断 60 秒，期间与模型不可用时均**放行**（降级不是低风险判定），原有权限、沙箱与 shell 黑名单限制不变。
+- 用户三态：用户管理中可为每个用户设置「跟随全局 / 强制开启 / 强制关闭」（`GET/PUT /v1/users/:id/cloud-approval`）；强制开启覆盖全局关闭。仍有强制开启用户时清空决策模型会被拒绝。
+- 接口：策略 `GET/PUT /v1/cloud-approval/policy`（settings:read/write）；规则测试 `POST /v1/cloud-approval/test`（settings:write，内置 12 案例批测，用草稿评分、不执行工具、不连样例业务系统，记 `cloud_approval_test` 场景流水）。
+- 拒绝只针对本次调用；Agent 拿到分数、阈值与改用安全方案的提示继续任务。客户端各处（实时事件、摘要、回放、飞书卡片）把拒绝显示为普通工具失败，评分与阈值只在内部工具消息里。实际评分请求以 `cloud_tool_approval` 场景记入 `llm_call`。
+
 ## 上下文压缩模型（`compaction.modelId`，0.0.243 起）
 
 管理后台「系统设置 → Agent 与模型」，即时生效（每次压缩前读取，无需重启）。

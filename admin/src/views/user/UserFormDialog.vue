@@ -80,6 +80,14 @@
           <el-option label="宿主机（host）" value="host" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="isEdit" label="云端智能审批">
+        <el-select v-model="form.cloudApprovalMode" style="width: 100%">
+          <el-option label="跟随全局" value="INHERIT" />
+          <el-option label="强制开启" value="FORCE_ON" />
+          <el-option label="强制关闭" value="FORCE_OFF" />
+        </el-select>
+        <div class="form-hint">全局关闭时强制开启的用户仍会审批；需先在「系统设置 → 云端智能审批」配置决策模型。</div>
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="$emit('update:visible', false)">取消</el-button>
@@ -135,7 +143,8 @@ const form = reactive({
   confirmPassword: '',
   roleIds: [] as number[],
   enabled: true,
-  runtimeMode: '' as string
+  runtimeMode: '' as string,
+  cloudApprovalMode: 'INHERIT' as string
 })
 
 const passwordPattern = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/
@@ -202,7 +211,8 @@ function resetForm() {
     confirmPassword: '',
     roleIds: [] as number[],
     enabled: true,
-    runtimeMode: ''
+    runtimeMode: '',
+    cloudApprovalMode: 'INHERIT'
   })
 }
 
@@ -229,7 +239,8 @@ watch(() => props.visible, async (val) => {
       // 三态口径与后端一致：status=NULL（未设置）是活跃账号，开关必须落「启用」，
       // 否则打开未设置用户的编辑框再保存会静默把 status 写成 0（真禁用）。
       enabled: props.userData.status !== 0,
-      runtimeMode: props.userData.runtimeMode || ''
+      runtimeMode: props.userData.runtimeMode || '',
+      cloudApprovalMode: props.userData.cloudApprovalMode || 'INHERIT'
     })
   } else {
     resetForm()
@@ -255,7 +266,8 @@ async function handleSubmit() {
         email: form.email,
         roleIds: form.roleIds,
         status,
-        runtimeMode: form.runtimeMode === '' ? null : form.runtimeMode
+        runtimeMode: form.runtimeMode === '' ? null : form.runtimeMode,
+        cloudApprovalMode: form.cloudApprovalMode
       })
       ElMessage.success('用户更新成功')
     } else {
@@ -278,3 +290,13 @@ async function handleSubmit() {
   }
 }
 </script>
+
+<style scoped>
+.form-hint {
+  width: 100%;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+</style>

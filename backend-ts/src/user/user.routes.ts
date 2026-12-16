@@ -103,10 +103,22 @@ export function registerUserRoutes(
       roleIds?: number[];
       status?: number;
       runtimeMode?: string | null;
+      cloudApprovalMode?: string;
     }>(request);
+    if (body.cloudApprovalMode != null) {
+      // 云端审批三态（V239）：仅接受枚举值；非法值在这里拒绝，不进 service 通用更新
+      if (!['INHERIT', 'FORCE_ON', 'FORCE_OFF'].includes(body.cloudApprovalMode.trim().toUpperCase())) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'cloudApprovalMode 仅支持 INHERIT / FORCE_ON / FORCE_OFF');
+      }
+    }
     const user = await userService.updateUser(
       pathId(request), body.displayName, body.email, body.roleIds, body.status, userId, body.runtimeMode,
     );
+    if (body.cloudApprovalMode != null) {
+      // 主资料成功后再写三态（P2-1）：避免 updateUser 抛错时三态已改的半截更新。
+      const updated = await userRepo.updateCloudApprovalMode!(pathId(request), body.cloudApprovalMode.trim().toUpperCase());
+      if (updated == null) throw new BusinessException(ErrorCode.PARAM_INVALID, '用户不存在');
+    }
     const roles = await userService.getUserRoles(user.id!);
     return sendOk(reply, toUserVO(user, roles));
   });
@@ -169,6 +181,7 @@ function toUserVO(user: User, roles: Array<{ id?: number; name: string }>) {
     avatarUrl: user.avatarUrl,
     status: user.status,
     runtimeMode: user.runtimeMode ?? null,
+    cloudApprovalMode: user.cloudApprovalMode ?? 'INHERIT',
     authSource: UserService.resolveAuthSource(user),
     roleIds: roles.map((r) => r.id),
     roleNames: roles.map((r) => r.name),

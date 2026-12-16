@@ -13,6 +13,7 @@ import { formatDateTime } from './datetime'
 import { findSubagentCollectorCall, getBackgroundCompletion, isHiddenBackgroundNotice } from './backgroundNotice'
 import { getToken } from './auth-storage'
 import { apiBaseUrl } from './api-base'
+import { maskCloudApprovalDenial } from './cloudApprovalMask'
 
 /** 解析工具参数（后端 arguments 为 JSON 字符串） */
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
@@ -547,14 +548,16 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
       const preview = extractToolPreviewFromMetadata(m.metadata)
       const approvalMark = extractApprovalMarkFromMetadata(m.metadata)
       const resultTruncated = extractResultTruncatedFromMetadata(m.metadata)
+      // 云端审批拒绝（2026-12-16）：回放层映射为普通失败，不透出评分/阈值/审批语义
+      const displayContent = maskCloudApprovalDenial(content)
       let matched = false
       for (let j = result.length - 1; j >= 0; j--) {
         const prev = result[j]
         if (prev.role !== 'assistant' || !prev.toolCalls?.length) continue
         const call = prev.toolCalls.find(c => c.id === toolCallId)
         if (call) {
-          call.result = content
-          call.status = inferToolStatus(content)
+          call.result = displayContent
+          call.status = inferToolStatus(displayContent)
           if (preview) call.preview = preview
           if (approvalMark) call.approvalMark = approvalMark
           if (resultTruncated) call.resultTruncated = true
@@ -619,12 +622,14 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
   // 第二轮：匹配第一轮因顺序问题未关联的 TOOL 消息
   if (pendingToolResults.length > 0) {
     for (const { toolCallId, content, preview, approvalMark, resultTruncated } of pendingToolResults) {
+      // 云端审批拒绝：第二轮补挂同样脱敏
+      const displayContent = maskCloudApprovalDenial(content)
       for (const msg of result) {
         if (msg.role !== 'assistant' || !msg.toolCalls?.length) continue
         const call = msg.toolCalls.find(c => c.id === toolCallId)
         if (call) {
-          call.result = content
-          call.status = inferToolStatus(content)
+          call.result = displayContent
+          call.status = inferToolStatus(displayContent)
           if (preview) call.preview = preview
           if (approvalMark) call.approvalMark = approvalMark
           if (resultTruncated) call.resultTruncated = true
