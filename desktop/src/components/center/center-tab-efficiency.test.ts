@@ -269,6 +269,12 @@ describe('CenterTabBar 源码级断言', () => {
     expect(tabBarSrc).toContain('onBarDrop($event)')
     expect(tabBarSrc).toContain("emit('workspace-file-drop', entries)")
   })
+
+  it('边路任务与子代理页签各自使用专属图标组件（不再共用 ChatDotRound）', () => {
+    expect(tabBarSrc).toContain(`<SideTaskIcon v-else-if="tab.type === 'side_task'"`)
+    expect(tabBarSrc).toContain(`<SubagentIcon v-else-if="tab.type === 'subagent'"`)
+    expect(tabBarSrc).not.toContain(`tab.type === 'chat' || tab.type === 'side_task' || tab.type === 'subagent'`)
+  })
 })
 
 describe('TaskView / TopNav 源码级断言', () => {

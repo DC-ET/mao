@@ -41,7 +41,9 @@
         :size="18"
         class="tab-icon tab-agent-avatar"
       />
-      <el-icon v-else-if="tab.type === 'chat' || tab.type === 'side_task' || tab.type === 'subagent'" class="tab-icon"><ChatDotRound /></el-icon>
+      <el-icon v-else-if="tab.type === 'chat'" class="tab-icon"><ChatDotRound /></el-icon>
+      <SideTaskIcon v-else-if="tab.type === 'side_task'" class="tab-icon tab-icon-side-task" />
+      <SubagentIcon v-else-if="tab.type === 'subagent'" class="tab-icon tab-icon-subagent" />
       <el-icon v-else-if="tab.type === 'diff'" class="tab-icon"><DocumentCopy /></el-icon>
       <el-icon v-else-if="tab.type === 'trace'" class="tab-icon"><TrendCharts /></el-icon>
       <svg v-else-if="tab.type === 'browser_live'" class="tab-icon chrome-mark" viewBox="0 0 24 24" aria-hidden="true">
@@ -127,6 +129,8 @@ import { fileEntriesOf, hasWorkspaceDragPayload, parseWorkspaceDrag, type Worksp
 import { useAgentStore } from '../../stores/agent'
 import { resolveAgentIdentity } from '../../utils/agent-identity'
 import AgentAvatar from '../agent/AgentAvatar.vue'
+import SideTaskIcon from '../common/SideTaskIcon.vue'
+import SubagentIcon from '../common/SubagentIcon.vue'
 
 const props = defineProps<{
   tabs: Tab[]
@@ -557,6 +561,28 @@ onUnmounted(() => {
 .tab-icon {
   font-size: 14px;
   flex-shrink: 0;
+}
+
+.tab-icon-side-task,
+.tab-icon-subagent {
+  font-size: 15px;
+  opacity: 0.78;
+  transition: opacity var(--aw-motion-fast) ease;
+}
+
+.tab-icon-side-task {
+  color: var(--tab-side-task);
+}
+
+.tab-icon-subagent {
+  color: var(--tab-subagent);
+}
+
+.tab-item:hover .tab-icon-side-task,
+.tab-item.active .tab-icon-side-task,
+.tab-item:hover .tab-icon-subagent,
+.tab-item.active .tab-icon-subagent {
+  opacity: 1;
 }
 
 .chrome-mark {
