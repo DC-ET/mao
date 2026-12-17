@@ -20,13 +20,19 @@ describe('isScreenFillingWindow', () => {
 })
 
 describe('reserveMacTrafficLightInset', () => {
-  it('macOS 窗口态留白，全屏不留', () => {
-    expect(reserveMacTrafficLightInset(true, false)).toBe(true)
-    expect(reserveMacTrafficLightInset(true, true)).toBe(false)
+  it('macOS Electron 窗口态留白，全屏不留', () => {
+    expect(reserveMacTrafficLightInset(true, false, true)).toBe(true)
+    expect(reserveMacTrafficLightInset(true, true, true)).toBe(false)
+  })
+
+  it('macOS Web 浏览器不留白（红绿灯不在页面内容区）', () => {
+    expect(reserveMacTrafficLightInset(true, false, false)).toBe(false)
+    expect(reserveMacTrafficLightInset(true, true, false)).toBe(false)
   })
 
   it('非 macOS 不留白', () => {
-    expect(reserveMacTrafficLightInset(false, false)).toBe(false)
-    expect(reserveMacTrafficLightInset(false, true)).toBe(false)
+    expect(reserveMacTrafficLightInset(false, false, true)).toBe(false)
+    expect(reserveMacTrafficLightInset(false, true, true)).toBe(false)
+    expect(reserveMacTrafficLightInset(false, false, false)).toBe(false)
   })
 })

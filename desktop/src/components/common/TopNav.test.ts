@@ -21,4 +21,9 @@ describe('TopNav 设置页顶栏行为（源码级回归）', () => {
     expect(settingsViewSrc).not.toContain('settings-back')
     expect(settingsViewSrc).not.toContain('返回工作台')
   })
+
+  it('顶栏红绿灯留白仅对 macOS Electron 生效，Web 浏览器透传 isElectronClient 靠左显示', () => {
+    expect(topNavSrc).toContain('const isElectron = isElectronClient()')
+    expect(topNavSrc).toContain('shouldReserveMacTrafficLightInset(isMacPlatform, screenFilling.value, isElectron)')
+  })
 })

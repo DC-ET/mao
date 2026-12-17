@@ -276,11 +276,15 @@ import CommandPalette from '../palette/CommandPalette.vue'
 import ShortcutHelpDialog from '../palette/ShortcutHelpDialog.vue'
 import type { CommandHostActions } from '../../composables/useCommandRegistry'
 
-// macOS 窗口态红绿灯盖住左上角，需要预留；全屏后系统收起红绿灯，按钮贴左（与移动端一致）。
+// macOS Electron 窗口态（hiddenInset）红绿灯盖住内容区左上角，需要预留；
+// Web 浏览器或全屏态左上角无红绿灯，按钮贴左（与非 macOS / 移动端一致）。
 // 原生全屏不走 Fullscreen API，用内容区是否铺满整屏判断。
 const isMacPlatform = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || '')
+const isElectron = isElectronClient()
 const screenFilling = ref(readScreenFillingWindow())
-const reserveTrafficLightInset = computed(() => shouldReserveMacTrafficLightInset(isMacPlatform, screenFilling.value))
+const reserveTrafficLightInset = computed(() =>
+  shouldReserveMacTrafficLightInset(isMacPlatform, screenFilling.value, isElectron)
+)
 
 function syncScreenFilling() {
   screenFilling.value = readScreenFillingWindow()
@@ -644,7 +648,7 @@ async function handleCommand(command: string) {
   -webkit-app-region: no-drag;
 }
 
-/* 仅 macOS 窗口态为红绿灯预留；全屏时去掉 is-mac，按钮贴左 */
+/* 仅 macOS Electron 窗口态为红绿灯预留；Web 浏览器与全屏态去掉 is-mac，按钮贴左 */
 .nav-left.is-mac {
   padding-left: 78px;
 }
