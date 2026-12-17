@@ -94,14 +94,15 @@ bin 也叫 `lark-cli`，和本技能的 shim 抢同一个名字：npm 遇到同�
 ### 验证
 
 ```bash
-lark-cli --version      # lark-cli version 1.0.98
+lark-cli --version      # lark-cli version 1.0.101
 lark-cli skills list    # 应列出 28 个领域文档，不需要凭证
 ```
 
 ## 版本升级
 
 ```bash
-LARK_CLI_VERSION=1.0.97 bash scripts/install-lark-cli.sh
+bash scripts/install-lark-cli.sh
+# 要装其它版本再覆盖：LARK_CLI_VERSION=<版本> bash scripts/install-lark-cli.sh
 ```
 
 脚本检测到已装版本与目标不同会自动替换。

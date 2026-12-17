@@ -7,7 +7,7 @@
 # 这样 Agent 直接调用 `lark-cli` 就能自动带上用户级 UAT。
 set -euo pipefail
 
-VERSION="${LARK_CLI_VERSION:-1.0.98}"
+VERSION="${LARK_CLI_VERSION:-1.0.101}"
 LIB_DIR="${LARK_CLI_LIB_DIR:-/usr/local/lib/lark-cli}"
 BIN="${LIB_DIR}/lark-cli"
 ARCH="$(uname -m)"
