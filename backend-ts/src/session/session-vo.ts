@@ -98,6 +98,8 @@ export interface AdminSessionVO {
   userName?: string;
   agentId?: number | null;
   agentName?: string;
+  /** 所属 Agent 头像。只在查到 Agent 时出现；无图为 null，前端回落名称首字。 */
+  agentAvatarUrl?: string | null;
   title?: string | null;
   status?: string | null;
   executionMode?: string | null;
@@ -376,7 +378,7 @@ export function toSessionVO(
 export function toAdminSessionVO(
   session: Session,
   userMap: Map<number, { displayName?: string | null; username: string }>,
-  agentMap: Map<number, { name: string; defaultModelId?: number | null }>,
+  agentMap: Map<number, { name: string; defaultModelId?: number | null; avatarUrl?: string | null }>,
   modelMap: Map<number, LlmModelRef>,
   matchSnippet?: string | null,
 ): AdminSessionVO {
@@ -415,6 +417,7 @@ export function toAdminSessionVO(
     const agent = idMapGet(agentMap, session.agentId);
     if (agent) {
       vo.agentName = agent.name;
+      vo.agentAvatarUrl = agent.avatarUrl ?? null;
     }
   }
   let model: LlmModelRef | null | undefined = idMapGet(modelMap, session.modelId);

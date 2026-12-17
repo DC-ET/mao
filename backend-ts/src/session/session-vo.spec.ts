@@ -89,6 +89,27 @@ describe('toAdminSessionVO', () => {
     expect(subagent.sessionType).toBe('SUBAGENT');
   });
 
+  it('透出 Agent 头像，没有 Agent 时不带该字段', () => {
+    const withAvatar = toAdminSessionVO(
+      { userId: 1, agentId: 3 },
+      new Map(),
+      new Map([[3, { name: '梁子', avatarUrl: '/uploads/a.png' }]]),
+      new Map(),
+    );
+    expect(withAvatar.agentName).toBe('梁子');
+    expect(withAvatar.agentAvatarUrl).toBe('/uploads/a.png');
+
+    const noPhoto = toAdminSessionVO(
+      { userId: 1, agentId: 3 },
+      new Map(),
+      new Map([[3, { name: '梁子', avatarUrl: null }]]),
+      new Map(),
+    );
+    expect(noPhoto.agentAvatarUrl).toBeNull();
+
+    expect(toAdminSessionVO({ userId: 1 }, new Map(), new Map(), new Map()).agentAvatarUrl).toBeUndefined();
+  });
+
   it('从上下文快照带出当前请求体，旧快照没有该字段时为 null', () => {
     const withBytes = toAdminSessionVO({
       userId: 1,

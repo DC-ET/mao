@@ -128,27 +128,24 @@
         </el-table-column>
         <el-table-column prop="userName" label="用户" width="120" show-overflow-tooltip />
         <el-table-column prop="agentName" label="Agent" width="120" show-overflow-tooltip />
-        <el-table-column label="类型" width="90">
+        <el-table-column label="类型" width="72" align="center">
           <template #default="{ row }">
-            <el-tooltip :content="sessionTypeTip(row)" placement="top">
-              <el-tag :type="sessionTypeTag(row.sessionType).type" size="small">
-                {{ sessionTypeTag(row.sessionType).label }}
-              </el-tag>
-            </el-tooltip>
+            <SessionTypeMark
+              :session-type="row.sessionType"
+              :parent-session-id="row.parentSessionId"
+              :agent-name="row.agentName"
+              :agent-avatar-url="row.agentAvatarUrl"
+            />
           </template>
         </el-table-column>
-        <el-table-column prop="executionMode" label="执行模式" width="100">
+        <el-table-column label="执行模式" width="96" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.executionMode === 'CLOUD' ? 'primary' : 'warning'" size="small">
-              {{ executionModeLabel(row.executionMode) }}
-            </el-tag>
+            <ExecutionModeIcon :mode="row.executionMode" />
           </template>
         </el-table-column>
-        <el-table-column prop="source" label="来源" width="100">
+        <el-table-column label="来源" width="72" align="center">
           <template #default="{ row }">
-            <el-tag :type="sessionSourceTagType(row.source)" size="small">
-              {{ sessionSourceLabel(row.source) }}
-            </el-tag>
+            <SessionSourceIcon :source="row.source" />
           </template>
         </el-table-column>
         <el-table-column prop="phase" label="任务阶段" width="120">
@@ -211,21 +208,20 @@
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">模式</span>
-            <el-tag :type="row.executionMode === 'CLOUD' ? 'primary' : 'warning'" size="small">
-              {{ executionModeLabel(row.executionMode) }}
-            </el-tag>
+            <ExecutionModeIcon :mode="row.executionMode" />
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">来源</span>
-            <el-tag :type="sessionSourceTagType(row.source)" size="small">
-              {{ sessionSourceLabel(row.source) }}
-            </el-tag>
+            <SessionSourceIcon :source="row.source" />
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">类型</span>
-            <el-tag :type="sessionTypeTag(row.sessionType).type" size="small">
-              {{ sessionTypeTag(row.sessionType).label }}
-            </el-tag>
+            <SessionTypeMark
+              :session-type="row.sessionType"
+              :parent-session-id="row.parentSessionId"
+              :agent-name="row.agentName"
+              :agent-avatar-url="row.agentAvatarUrl"
+            />
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">Token</span>
@@ -376,7 +372,10 @@ import { api, apiGet, apiPost } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
-import { SESSION_SOURCE_OPTIONS, sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
+import { SESSION_SOURCE_OPTIONS } from '../../utils/sessionSourceLabels'
+import SessionTypeMark from './components/SessionTypeMark.vue'
+import ExecutionModeIcon from './components/ExecutionModeIcon.vue'
+import SessionSourceIcon from './components/SessionSourceIcon.vue'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
@@ -398,9 +397,7 @@ import {
   PHASE_OPTIONS,
   SEARCH_SCOPE_OPTIONS,
   SESSION_STATUS_OPTIONS,
-  executionModeLabel,
-  phaseLabel,
-  sessionTypeTag
+  phaseLabel
 } from '../../utils/labels'
 
 const route = useRoute()
@@ -523,14 +520,6 @@ function phaseTagType(phase: string, pendingQuestionCount?: number): 'primary' |
     case 'CANCELLED': return 'warning'
     default: return 'info'
   }
-}
-
-/** 悬停说明来源：有父会话 ID 时指回父会话，否则解释这类会话怎么来的。 */
-function sessionTypeTip(row: { sessionType?: string | null; parentSessionId?: number | null }): string {
-  if (row.parentSessionId != null) return `父会话 #${row.parentSessionId}`
-  if (row.sessionType === 'SIDE_TASK') return '由主会话拉起的边路任务'
-  if (row.sessionType === 'SUBAGENT') return '由主会话委派的子代理'
-  return '用户直接发起的主会话'
 }
 
 let fetchSessionsSeq = 0

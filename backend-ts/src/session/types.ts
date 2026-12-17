@@ -231,6 +231,8 @@ export interface RunningSubagentExecutionRow {
 export interface AgentRef {
   id: number;
   name: string;
+  /** 头像相对路径；管理端会话列表的主会话图标用它，缺省回落名称首字 */
+  avatarUrl?: string | null;
   skillNames?: string | null;
   /** Agent 默认模型 ID：会话未显式选模型时的优先回退 */
   defaultModelId?: number | null;
