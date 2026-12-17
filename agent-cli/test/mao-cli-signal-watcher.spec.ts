@@ -296,6 +296,15 @@ describe('mao signal-watcher 失败与缺参', () => {
     await expect(run('create', { ...base, interval: '1.5' })).rejects.toThrow(/--interval 需为 1~1440/);
   });
 
+  it('create 脚本哨兵接受 1 分钟间隔，拒绝 0', async () => {
+    const base = {
+      name: 'n', 'agent-id': '1', 'probe-type': 'SCRIPT', 'script-path': 'proj/check.sh', prompt: 'p',
+    };
+    const { calls } = await run('create', { ...base, interval: '1' });
+    expect(calls[0]?.body).toMatchObject({ probeType: 'SCRIPT', intervalMinutes: 1 });
+    await expect(run('create', { ...base, interval: '0' })).rejects.toThrow(/--interval 需为 1~1440/);
+  });
+
   it('create JSON_FIELD 必须带 json-path', async () => {
     await expect(run('create', {
       name: 'n', 'agent-id': '1', url: 'https://api.example.com/x', prompt: 'p', 'compare-mode': 'JSON_FIELD',

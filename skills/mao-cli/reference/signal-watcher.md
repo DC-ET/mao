@@ -23,7 +23,7 @@
 | 频次上限 | 同一哨兵每小时最多 4 次触发；**超出仍照常触发**，仅在轮询记录上打 `TRIGGER_RATE_LIMITED` warning，不计失败（决策 7） |
 | 自动停用 | 连续失败 5 次自动停用（`DISABLED`），并在收件箱推送「哨兵已停用」；停用后只能用户手动重新启用。探针失败、判定失败、凭据解密失败，以及变化已发生但触发 Agent 失败（预算拦截、Agent 停用、会话创建失败）都计入连续失败 |
 | 失败退避 | `间隔 × min(2^连续失败次数, 32)` 分钟，任一次成功后清零 |
-| 数量 / 间隔 | 每用户哨兵数量**无上限**（0.0.361 取消原 20 个限制）；间隔 1~1440 分钟（整数），脚本哨兵下限 5 分钟 |
+| 数量 / 间隔 | 每用户哨兵数量**无上限**（0.0.361 取消原 20 个限制）；间隔 1~1440 分钟（整数），HTTP 与脚本哨兵下限都是 1 分钟 |
 | 基线重置 | 编辑 url / method / headers / body / compareMode / jsonPath / probeType / scriptPath 会重置基线（下次轮询只建基线不触发）并清空 `lastCheckedAt`，下一轮扫描即可重建基线；改名称、间隔、提示词、脚本超时不影响基线 |
 | 保留天数 | 轮询记录保留 `signal.checkRetentionDays` 天（默认 90，管理后台可改） |
 | 敏感数据 | 请求头与请求体整体 AES-GCM 加密（密钥 `APP_SIGNAL_SECRET`），列表 / 详情回显时敏感请求头打码为 `******`，body 只回长度 |
@@ -68,7 +68,7 @@
 
 `--probe-type` 选 HTTP（默认，请求接口）或 SCRIPT（执行项目工作区里的 Shell 脚本）。HTTP 必填 `--url`，SCRIPT 必填 `--script-path`；两侧字段互斥，显式传了 `--probe-type` 时非生效侧的字段在本地丢弃并打提示（不静默）。未传 `--probe-type` 时全部下发，由后端按库内类型忽略非生效侧字段。
 
-HTTP 侧可选 `--method`（默认 GET）、`--headers`（JSON 对象或 `[{key,value}]` 数组）、`--body` / `--body-file`；SCRIPT 侧可选 `--timeout-seconds`（默认 60）。共用可选 `--interval`（HTTP 1~1440 / SCRIPT 5~1440，默认 30）、`--compare-mode`（默认 HASH；SCRIPT 仅 HASH / JSON_FIELD）、`--json-path`、`--trigger-mode`（**create 缺省**：有 `--session-id` 或 `MAO_SESSION_ID` → SPECIFIED_SESSION，否则 NEW_SESSION）、`--session-id`（正整数或 `current`，见下文「指定执行会话」）、`--copy-from`。
+HTTP 侧可选 `--method`（默认 GET）、`--headers`（JSON 对象或 `[{key,value}]` 数组）、`--body` / `--body-file`；SCRIPT 侧可选 `--timeout-seconds`（默认 60）。共用可选 `--interval`（1~1440，默认 30）、`--compare-mode`（默认 HASH；SCRIPT 仅 HASH / JSON_FIELD）、`--json-path`、`--trigger-mode`（**create 缺省**：有 `--session-id` 或 `MAO_SESSION_ID` → SPECIFIED_SESSION，否则 NEW_SESSION）、`--session-id`（正整数或 `current`，见下文「指定执行会话」）、`--copy-from`。
 
 ```bash
 # 新建 HTTP 哨兵：每 15 分钟探测库存接口，按 JSON 字段判定，变化时新建会话交给 Agent
@@ -99,7 +99,7 @@ mao signal-watcher checks --id 12 --page 1 --size 20
 mao signal-watcher test --id 12
 ```
 
-update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--body ''`、`--json-path ''` 是显式清空。回显中掩码为 `******` 的敏感请求头可原样回传，后端只对本次下发的键用库内原值替换，不会把掩码当凭据落库。create 时 GET 带 `--body`、POST 缺请求体、间隔越界、JSON_FIELD 缺 `--json-path`、禁改请求头（host 等）、URL 非 http/https 或内嵌凭据，均在本地直接报错，请求不会发出。脚本哨兵对应的本地拦截：`--probe-type SCRIPT` 缺 `--script-path`、`--script-path` 为空 / 含 `..` 段、`--interval` 小于 5、`--compare-mode STATUS_CODE`、`--timeout-seconds` 越界（5~300）。绝对路径不在本地拦截（归属由服务端 realpath + isUnder 校验）。
+update 为部分更新：未传的字段保持原值；`--headers '{}'`、`--body ''`、`--json-path ''` 是显式清空。回显中掩码为 `******` 的敏感请求头可原样回传，后端只对本次下发的键用库内原值替换，不会把掩码当凭据落库。create 时 GET 带 `--body`、POST 缺请求体、间隔越界、JSON_FIELD 缺 `--json-path`、禁改请求头（host 等）、URL 非 http/https 或内嵌凭据，均在本地直接报错，请求不会发出。脚本哨兵对应的本地拦截：`--probe-type SCRIPT` 缺 `--script-path`、`--script-path` 为空 / 含 `..` 段、`--interval` 小于 1、`--compare-mode STATUS_CODE`、`--timeout-seconds` 越界（5~300）。绝对路径不在本地拦截（归属由服务端 realpath + isUnder 校验）。
 
 脚本路径的**存在性、≤256KB、属主边界**由服务端校验（保存与执行前各一次），本地只做格式校验。`--script-path` 支持两种写法：
 

@@ -1676,12 +1676,12 @@ describe('SCRIPT 哨兵（V189）', () => {
     expect(row.body).toBeNull();
   });
 
-  it('create：校验矩阵（STATUS_CODE/间隔<5/.. 段/绝对路径/文件不存在/超大小）', async () => {
+  it('create：校验矩阵（STATUS_CODE/间隔<1/.. 段/绝对路径/文件不存在/超大小）', async () => {
     const h = harness({ scriptProbe: scriptProbeResult, scriptProjectsRoot: projectsRoot });
     writeUserScript(7, 'ops/sentinels/disk.sh', 'echo ok\n');
     const cases: Array<{ input: Partial<WatcherInput>; message: string }> = [
       { input: { compareMode: 'STATUS_CODE' }, message: 'HASH/JSON_FIELD' },
-      { input: { intervalMinutes: 1 }, message: '5~1440' },
+      { input: { intervalMinutes: 0 }, message: '1~1440' },
       { input: { scriptPath: 'ops/../other/check.sh' }, message: '..' },
       { input: { scriptPath: '/etc/passwd' }, message: '越出项目工作区' },
       { input: { scriptPath: 'ops/sentinels/missing.sh' }, message: '脚本文件不存在' },
@@ -1692,6 +1692,8 @@ describe('SCRIPT 哨兵（V189）', () => {
     // 超大小：256KB 上限
     writeUserScript(7, 'ops/sentinels/big.sh', 'x'.repeat(256 * 1024 + 1));
     await expect(h.service.create(7, scriptInput({ scriptPath: 'ops/sentinels/big.sh' }))).rejects.toThrow('过大');
+    const accepted = await h.service.create(7, scriptInput({ name: '一分钟', intervalMinutes: 1 }));
+    expect(accepted.intervalMinutes).toBe(1);
   });
 
   it('create：接受本人 projects 根内绝对路径并归一化为相对路径落库', async () => {

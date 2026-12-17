@@ -45,7 +45,7 @@ const HELP = `用法:
   --headers         请求头 JSON：对象（{"Authorization":"Bearer x"}）或 [{key,value}] 数组；最多 20 个，
                     host / content-length / transfer-encoding / connection 不允许覆盖
   --body            请求体文本（POST 用，上限 64KB）；--body-file 从文件读取，二者二选一
-  --interval        轮询间隔分钟：HTTP 为 1~1440，SCRIPT 为 5~1440，默认 30
+  --interval        轮询间隔分钟，1~1440，默认 30
   --compare-mode    判定模式：HASH（默认，整体内容哈希）/ JSON_FIELD（按 --json-path 提取）/ STATUS_CODE（HTTP 状态码）
                     SCRIPT 仅支持 HASH / JSON_FIELD
   --json-path       JSON_FIELD 的点分提取路径，支持数组下标，如 data.list.0.price
@@ -92,8 +92,8 @@ const WHITELISTED_PLACEHOLDER_RE = /^\{\{(MAO_TOKEN|ECP_TOKEN)\}\}$/;
 const MAX_BODY_BYTES = 64 * 1024;
 const MIN_INTERVAL_MINUTES = 1;
 const MAX_INTERVAL_MINUTES = 1440;
-/** 脚本哨兵轮询间隔下限：脚本最长 300s，更小的间隔会被单飞持续跳过（后端 SCRIPT_PROBE_MIN_INTERVAL_MINUTES）。 */
-const SCRIPT_MIN_INTERVAL_MINUTES = 5;
+/** 脚本哨兵轮询间隔下限，与 HTTP 相同（后端 SCRIPT_PROBE_MIN_INTERVAL_MINUTES）。 */
+const SCRIPT_MIN_INTERVAL_MINUTES = 1;
 const DEFAULT_INTERVAL_MINUTES = 30;
 const MAX_NAME_LENGTH = 128;
 const MAX_PROMPT_LENGTH = 2000;
@@ -369,7 +369,6 @@ function validate(patch, { creating }) {
     throw createCliError(`请求体过长（上限 ${MAX_BODY_BYTES / 1024}KB）`);
   }
   if (patch.intervalMinutes !== undefined) {
-    // 脚本哨兵间隔下限 5 分钟（脚本最长 300s，更小的间隔会被单飞持续跳过）
     const minInterval = patch.probeType === 'SCRIPT' ? SCRIPT_MIN_INTERVAL_MINUTES : MIN_INTERVAL_MINUTES;
     if (!Number.isInteger(patch.intervalMinutes)
       || patch.intervalMinutes < minInterval

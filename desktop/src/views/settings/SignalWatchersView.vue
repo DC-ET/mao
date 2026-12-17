@@ -196,10 +196,8 @@
           </el-form-item>
         </template>
         <el-form-item label="轮询间隔" required>
-          <el-input-number v-model="form.intervalMinutes" :min="form.probeType === 'SCRIPT' ? 5 : 1" :max="1440" :step="1" />
-          <span class="field-hint">
-            {{ form.probeType === 'SCRIPT' ? '分钟，5~1440（脚本最长执行 300 秒）。' : '分钟，1~1440。' }}失败后按倍数退避重试。
-          </span>
+          <el-input-number v-model="form.intervalMinutes" :min="1" :max="1440" :step="1" />
+          <span class="field-hint">分钟，1~1440。失败后按倍数退避重试。</span>
         </el-form-item>
         <el-form-item label="判定模式" required>
           <el-radio-group v-model="form.compareMode">
@@ -547,15 +545,9 @@ function applyScriptPath(scriptPath: string): void {
   form.scriptPath = scriptPath
 }
 
-/**
- * 切换探针类型：归一另一侧的非法残留值——SCRIPT 不支持 STATUS_CODE（exit code 是成败
- * 语义不是判定输入），间隔下限 5 分钟（脚本最长 300 秒）。切回 HTTP 不动 interval（≥5 也合法）。
- */
+/** 切换探针类型：SCRIPT 不支持 STATUS_CODE（exit code 是成败语义，不是判定输入）。间隔两侧都是 1~1440。 */
 function handleProbeTypeChange(value: SignalProbeType): void {
-  if (value === 'SCRIPT') {
-    if (form.compareMode === 'STATUS_CODE') form.compareMode = 'HASH'
-    if (form.intervalMinutes < 5) form.intervalMinutes = 5
-  }
+  if (value === 'SCRIPT' && form.compareMode === 'STATUS_CODE') form.compareMode = 'HASH'
 }
 
 const checksVisible = ref(false)

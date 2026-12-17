@@ -55,8 +55,8 @@ export const SCRIPT_PROBE_DEFAULT_TIMEOUT_SECONDS = 60;
 /** 脚本超时可配范围（秒）。 */
 export const SCRIPT_PROBE_MIN_TIMEOUT_SECONDS = 5;
 export const SCRIPT_PROBE_MAX_TIMEOUT_SECONDS = 300;
-/** 脚本哨兵轮询间隔下限（分钟）：脚本最长 300s，更小的间隔会被单飞持续跳过。 */
-export const SCRIPT_PROBE_MIN_INTERVAL_MINUTES = 5;
+/** 脚本哨兵轮询间隔下限（分钟），与 HTTP 哨兵相同。 */
+export const SCRIPT_PROBE_MIN_INTERVAL_MINUTES = 1;
 /** 脚本文件大小上限（保存与执行双侧校验）。 */
 export const SCRIPT_PROBE_MAX_FILE_BYTES = 256 * 1024;
 
@@ -1252,7 +1252,6 @@ export class WatcherService {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '请求体过长（上限 64KB）');
     }
     const intervalMinutes = Number(input.intervalMinutes);
-    // 脚本哨兵间隔下限 5 分钟（技术方案 §3.1）：脚本最长 300s，更小的间隔会被单飞持续跳过。
     const minInterval = probeType === 'SCRIPT' ? SCRIPT_PROBE_MIN_INTERVAL_MINUTES : WATCHER_MIN_INTERVAL_MINUTES;
     if (!Number.isInteger(intervalMinutes) || intervalMinutes < minInterval || intervalMinutes > WATCHER_MAX_INTERVAL_MINUTES) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `轮询间隔需为 ${minInterval}~${WATCHER_MAX_INTERVAL_MINUTES} 的整数分钟`);
