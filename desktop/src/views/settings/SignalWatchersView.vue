@@ -35,21 +35,21 @@
             </div>
             <div class="item-actions">
               <el-tooltip content="立即测试探针" :show-after="300">
-                <button class="action-btn" :disabled="testingId === watcher.id" @click="runTest(watcher)">
+                <button class="action-btn" aria-label="立即测试探针" :disabled="testingId === watcher.id" @click="runTest(watcher)">
                   <el-icon :size="14"><Aim /></el-icon>
                 </button>
               </el-tooltip>
               <el-tooltip content="复制（预填新建，敏感请求头与请求体自动继承）" :show-after="300">
-                <button class="action-btn" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
+                <button class="action-btn" aria-label="复制哨兵" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
               </el-tooltip>
               <el-tooltip content="轮询记录" :show-after="300">
-                <button class="action-btn" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
+                <button class="action-btn" aria-label="查看轮询记录" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
               </el-tooltip>
               <el-tooltip content="编辑" :show-after="300">
-                <button class="action-btn" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
+                <button class="action-btn" aria-label="编辑哨兵" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
               </el-tooltip>
               <el-tooltip :content="watcher.status === 'PAUSED' ? '启用' : '暂停'" :show-after="300">
-                <button class="action-btn" @click="toggleStatus(watcher)">
+                <button class="action-btn" :aria-label="watcher.status === 'PAUSED' ? '启用哨兵' : '暂停哨兵'" @click="toggleStatus(watcher)">
                   <el-icon :size="14"><VideoPlay v-if="watcher.status !== 'ACTIVE'" /><VideoPause v-else /></el-icon>
                 </button>
               </el-tooltip>
@@ -62,19 +62,28 @@
           </div>
           <div class="item-meta">
             <span class="mono url-text">{{ targetText(watcher) }}</span>
-            <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
-            <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
-            <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
-            <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
-              执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
-            </span>
-            <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
-            <span v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
-              class="last-change-text">
-              {{ lastChangeText(watcher) }}
-            </span>
-            <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
-            <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
+            <div class="item-meta-inline">
+              <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
+              <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
+              <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
+              <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
+                执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
+              </span>
+            </div>
+            <div class="item-meta-inline">
+              <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
+              <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
+              <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
+            </div>
+            <div
+              v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
+              class="last-change-preview"
+              @click="openChecks(watcher)"
+            >
+              <span class="last-change-tag">最近变化</span>
+              <span class="last-change-summary" :title="lastChangeSummary(watcher)">{{ lastChangeSummary(watcher) }}</span>
+              <button type="button" class="last-change-link" @click.stop="openChecks(watcher)">查看对比</button>
+            </div>
           </div>
         </div>
       </div>
@@ -275,68 +284,16 @@
     </el-dialog>
 
     <!-- ── 轮询记录 ─────────────────────────────────────────────── -->
-    <!--
-      抽屉宽度必须随视口收缩：固定 560px 在 393px 安卓窄屏下左边缘落在 left=-167，
-      表格前两列（时间 / 状态码）被整体推出屏幕，用户只能看到右侧几列。
-      与 EnvVarsDrawer / UsageDrawer / InboxDrawer 同一口径：min(560px, 100vw - 32px)。
-    -->
-    <el-drawer v-model="checksVisible" title="轮询记录" size="min(560px, calc(100vw - 32px))">
-      <div v-if="checksLoading" class="empty-state">加载中...</div>
-      <div v-else-if="checks.rows.length === 0" class="empty-state">暂无轮询记录</div>
-      <template v-else>
-        <!--
-          列宽按「手机上放得下前四列」定：抽屉内容区在 393px 视口实测只有 321px
-          （抽屉 = min(560, 100vw - 32) = 361，减两侧 20px padding）。
-          时间 128 + 状态码 56 + 结果 60 + 耗时 68 = 312px，全部落在这 321px 内，
-          手机上一屏能看到时间 / 状态码 / 结果 / 耗时这四列关键信息；
-          「触发/告警」「详情」两列靠表格自身横向滚动查看（表头与表体由 EP 同步）。
-          列宽必须在模板里声明：EP 的 table-layout:fixed 以 col 属性为准，
-          CSS 覆盖 col 宽度无效（实测 scrollWidth 不变）。
-        -->
-        <el-table :data="checks.rows" size="small">
-          <el-table-column label="时间" width="128">
-            <template #default="{ row }">{{ row.checkedAt ? formatTime(row.checkedAt) : '-' }}</template>
-          </el-table-column>
-          <el-table-column label="状态码" width="56">
-            <template #default="{ row }">{{ checkStatusText(row) }}</template>
-          </el-table-column>
-          <el-table-column label="结果" width="60">
-            <template #default="{ row }">
-              <span v-if="row.error" class="badge badge-danger">失败</span>
-              <span v-else-if="row.changed === 1" class="badge badge-warn">变化</span>
-              <span v-else class="badge badge-ok">未变</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="耗时" width="68">
-            <template #default="{ row }">{{ row.durationMs != null ? `${row.durationMs}ms` : '-' }}</template>
-          </el-table-column>
-          <el-table-column label="触发/告警" min-width="120" show-overflow-tooltip>
-            <template #default="{ row }">
-              <a v-if="row.triggeredSessionId" class="session-link" @click="openSession(row.triggeredSessionId)">
-                会话 #{{ row.triggeredSessionId }}
-              </a>
-              <span v-if="row.warning" class="warn-text">{{ warningLabel(row.warning) }}</span>
-              <span v-if="!row.triggeredSessionId && !row.warning">-</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="详情" min-width="140" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span :class="{ 'error-text': row.error }" class="detail-text">{{ checkDetailText(row) }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div class="pager">
-          <el-pagination
-            :current-page="checksPage"
-            :page-size="20"
-            :total="checks.total"
-            layout="prev, pager, next"
-            small
-            @current-change="(page: number) => { checksPage = page; void fetchChecks() }"
-          />
-        </div>
-      </template>
-    </el-drawer>
+    <SignalCheckDrawer
+      v-model="checksVisible"
+      :watcher="checksWatcher"
+      :checks="checks"
+      :loading="checksLoading"
+      :page="checksPage"
+      @page-change="(page: number) => { checksPage = page; void fetchChecks() }"
+      @refresh="fetchChecks"
+      @open-session="openSession"
+    />
 
     <!-- ── 立即测试结果 ─────────────────────────────────────────── -->
     <el-dialog v-model="testVisible" title="探针测试结果" width="min(520px, calc(100vw - 32px))" class="signal-dialog">
@@ -387,8 +344,7 @@ import {
   type SignalTriggerMode,
   type SignalWatcherStatus
 } from '../../api'
-import type { SignalWatcherWarning } from '@mao/contracts'
-import { formatSignalChangeValue, formatSignalCheckDetail } from '@mao/contracts'
+import { computeSignalDiff } from '@mao/contracts'
 import {
   DISABLE_AFTER_FAILURES,
   PROBE_TYPE_LABELS,
@@ -400,6 +356,7 @@ import {
 } from './signal-watcher-form'
 import type { SignalProbeType } from '../../api'
 import ScriptPathPickerDialog from './ScriptPathPickerDialog.vue'
+import SignalCheckDrawer from './SignalCheckDrawer.vue'
 import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
 
 const router = useRouter()
@@ -567,10 +524,6 @@ const COMPARE_MODE_LABELS: Record<SignalCompareMode, string> = {
   STATUS_CODE: '状态码'
 }
 
-const WARNING_LABELS: Record<SignalWatcherWarning, string> = {
-  TRIGGER_RATE_LIMITED: '触发频次超限'
-}
-
 function statusLabel(status: SignalWatcherStatus): string {
   if (status === 'ACTIVE') return '运行中'
   if (status === 'PAUSED') return '已暂停'
@@ -602,54 +555,18 @@ function targetText(watcher: SignalWatcherView): string {
     : `${watcher.method} ${watcher.url}`
 }
 
-/** 轮询记录「状态码」列：脚本探针显示退出码，HTTP 显示状态码。 */
-function checkStatusText(row: { httpStatus: number | null; exitCode: number | null }): string {
-  if (row.httpStatus != null) return String(row.httpStatus)
-  if (row.exitCode != null) return `exit ${row.exitCode}`
-  return '-'
-}
-
-function warningLabel(warning: SignalWatcherWarning): string {
-  return WARNING_LABELS[warning] ?? warning
-}
-
 function formatTime(value: string | null): string {
   if (!value) return '-'
   return value.replace('T', ' ').slice(0, 16)
 }
 
-/** 列表卡「上次变化：旧 → 新」一句（§5.8，数据源 V184；从未变化 / 已重置基线时整句不渲染，见模板 v-if）。 */
-function lastChangeText(watcher: SignalWatcherView): string {
-  return formatSignalChangeValue({
-    compareMode: watcher.compareMode,
-    oldText: watcher.lastChangeOldSnippet,
-    newText: watcher.lastChangeNewSnippet,
-    jsonPath: watcher.jsonPath,
-  })
-}
-
-function watcherCompareMode(): SignalCompareMode {
-  return checksWatcher.value?.compareMode ?? 'HASH'
-}
-
-function checksJsonPath(): string | null {
-  return checksWatcher.value?.jsonPath ?? null
-}
-
-/**
- * checks「详情」列文案（§5.5：三态 + NULL 回落，与 admin 同口径）。
- * formatSignalCheckDetail 已含「触发失败」附新旧值对的第二行，此处不再重复追加。
- * 注：多行文本在单元格内由 pre-wrap 呈现。
- */
-function checkDetailText(row: { changed: number; error: string | null; oldValueSnippet: string | null; newValueSnippet: string | null }): string {
-  return formatSignalCheckDetail({
-    compareMode: watcherCompareMode(),
-    changed: row.changed,
-    error: row.error,
-    oldValueSnippet: row.oldValueSnippet,
-    newValueSnippet: row.newValueSnippet,
-    jsonPath: checksJsonPath(),
-  })
+/** 列表卡「最近变化」紧凑摘要：短值直接显示 旧→新，长文本提取差异首条变动。 */
+function lastChangeSummary(watcher: SignalWatcherView): string {
+  const diff = computeSignalDiff(watcher.lastChangeOldSnippet, watcher.lastChangeNewSnippet)
+  if (watcher.compareMode === 'JSON_FIELD' && watcher.jsonPath) {
+    return `${watcher.jsonPath}: ${diff.summaryText}`
+  }
+  return diff.summaryText
 }
 
 async function fetchWatchers(): Promise<void> {
@@ -1040,10 +957,73 @@ onMounted(() => {
 .item-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
   margin-top: 6px;
   font-size: 12px;
   color: var(--aw-ink-muted);
+}
+
+.item-meta-inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.last-change-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--aw-divider-soft);
+  border-left: 3px solid var(--panel-amber);
+  background: var(--aw-surface-hover);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.last-change-preview:hover {
+  border-color: var(--aw-hairline);
+  border-left-color: var(--panel-amber);
+}
+
+.last-change-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.last-change-summary {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--aw-font-mono);
+  font-size: 11.5px;
+  color: var(--aw-ink-muted-64);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.last-change-link {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--aw-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.last-change-link:hover {
+  text-decoration: underline;
 }
 
 .item-meta .mono,
@@ -1236,31 +1216,6 @@ onMounted(() => {
   cursor: not-allowed;
 }
 
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
-}
-
-/*
-  窄屏：`prev, pager, next` 一串在轮询记录多的时候会超出抽屉内容区（同 UsageDetailTab
-  实测：393px 手机上内容区仅 321px）。改为左对齐 + 容器内横向滚动，页码再多也点得到，
-  不会把分页条推出屏幕。桌面端保持右对齐。
-*/
-@media (max-width: 768px) {
-  .pager {
-    justify-content: flex-start;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-
-  .pager::-webkit-scrollbar {
-    display: none;
-  }
-}
-
 .session-link {
   color: var(--aw-primary);
   cursor: pointer;
@@ -1268,28 +1223,6 @@ onMounted(() => {
 
 .session-link:hover {
   text-decoration: underline;
-}
-
-.warn-text {
-  display: block;
-  font-size: 11px;
-  color: #d97706;
-}
-
-.error-text {
-  font-size: 12px;
-  color: var(--aw-ink-muted);
-  word-break: break-all;
-}
-
-.detail-text {
-  display: block;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.last-change-text {
-  word-break: break-all;
 }
 
 .test-body {
