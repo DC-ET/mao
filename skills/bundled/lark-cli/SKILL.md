@@ -125,5 +125,6 @@ lark-cli sheets +read --spreadsheet-token <token> --range "Sheet1!A1:D10"
 | `strict mode is "user"` | 命令用了 `--as bot`；本接入不支持 bot 身份 |
 | `error.type=permission`（缺 scope） | 该飞书应用未申请对应权限，需在开放平台补权限并重新授权 |
 | `blocked by env: ... APP_ID is set but no app secret` | shim 未注入 UAT，检查 ECP 会话票是否有效 |
+| `lark-cli sheets +cells-set` / `+csv-put` 写旧版文档内嵌电子表格报 `50502 Internal Server Error` | 飞书 `sheet_ai` 写入接口（`/open-apis/sheet_ai/v2/.../tools/invoke_write`）对该类旧表不兼容（同一张表读接口正常、稳定 v2 写接口正常）。旧版 wiki/doc 内嵌表的 token 若是 `<spreadsheetToken>_<sheetId>` 形式，先拆出 spreadsheet token 与 sheet_id，改用稳定 v2 接口写：`lark-cli api POST /open-apis/sheets/v2/spreadsheets/<spreadsheetToken>/values_batch_update --data '{"valueRange":{"range":"<sheetId>!A1:F57","values":[[...]]}}'` |
 
 详细机制、缓存策略与边界条件见 [reference/auth.md](reference/auth.md)。
