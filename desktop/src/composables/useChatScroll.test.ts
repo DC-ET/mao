@@ -776,3 +776,138 @@ describe('历史定位窗口向后翻页', () => {
     expect(s.userScrolledUp.value).toBe(true)
   })
 })
+
+/**
+ * 视口顶上那条的文档坐标是 contentY，滚到 scrollTop 后它在视口里的位置是 contentY - scrollTop。
+ * 上方插入内容只增加 contentY；锚点补偿应该把 scrollTop 加上同样的量。
+ */
+function setupPinned() {
+  let scrollTop = 40
+  let scrollHeight = 2000
+  const clientHeight = 500
+  let contentY = 48
+  // 执行端提示条排在消息前面，上拉插入不会推动它。锚点必须落到后面那条消息上。
+  const chrome = {
+    isConnected: true,
+    classList: { contains: (name: string) => name === 'local-target-banner' },
+    getBoundingClientRect() {
+      return { top: 0, bottom: 32, left: 0, right: 0, width: 0, height: 32, x: 0, y: 0, toJSON() { return {} } }
+    },
+  }
+  const anchor = {
+    isConnected: true,
+    getBoundingClientRect() {
+      const top = contentY - scrollTop
+      return { top, bottom: top + 180, left: 0, right: 0, width: 0, height: 180, x: 0, y: top, toJSON() { return {} } }
+    },
+  }
+  const el = {
+    children: [chrome, anchor],
+    contains(node: unknown) { return node === anchor },
+    getBoundingClientRect() {
+      return { top: 0, bottom: clientHeight, left: 0, right: 0, width: 0, height: clientHeight, x: 0, y: 0, toJSON() { return {} } }
+    },
+    get scrollHeight() { return scrollHeight },
+    set scrollHeight(value: number) { scrollHeight = value },
+    clientHeight,
+    get scrollTop() { return scrollTop },
+    set scrollTop(value: number) {
+      scrollTop = Math.max(0, Math.min(value, scrollHeight - clientHeight))
+    },
+  }
+  const loadOlder = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+  const scroll = useChatScroll(shallowRef(el as unknown as HTMLElement), { loadOlder, canLoadOlder: () => true })
+  return {
+    el,
+    loadOlder,
+    growAbove(px: number) {
+      contentY += px
+      scrollHeight += px
+    },
+    ...scroll,
+  }
+}
+
+describe('上拉历史后正文异步撑高仍停在原处', () => {
+  it('Markdown 和高亮把上方撑高后，视口仍停在翻页前那一条', async () => {
+    const ro = stubResizeObserver()
+    try {
+      const s = setupPinned()
+      await nextTick()
+      s.handleWheel({ deltaY: -1 } as WheelEvent)
+      s.loadOlder.mockImplementation(async () => {
+        s.growAbove(120)
+        return true
+      })
+      s.handleScroll()
+      await frame()
+      // 空壳先插入：先补这一截，人还看着原来的那条
+      expect(s.el.scrollTop).toBe(160)
+
+      s.growAbove(900)
+      s.handleMarkdownRendered()
+      expect(s.el.scrollTop).toBe(1060)
+
+      // 图片再把上方撑高，ResizeObserver 同样拉回
+      s.growAbove(300)
+      ro.trigger()
+      expect(s.el.scrollTop).toBe(1360)
+
+      // 接缝下方变高不动阅读位置
+      s.el.scrollHeight += 400
+      s.handleMarkdownRendered()
+      expect(s.el.scrollTop).toBe(1360)
+    } finally {
+      ro.restore()
+    }
+  })
+
+  it('仍停在接缝附近时，中间的小幅滚动会保留，随后的撑高按新位置补', async () => {
+    const s = setupPinned()
+    await nextTick()
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.loadOlder.mockImplementation(async () => {
+      s.growAbove(120)
+      return true
+    })
+    s.handleScroll()
+    await frame()
+    expect(s.el.scrollTop).toBe(160)
+
+    s.handleWheel({ deltaY: -5 } as WheelEvent)
+    s.el.scrollTop = 140
+    s.handleScroll()
+    s.growAbove(500)
+    s.handleMarkdownRendered()
+    expect(s.el.scrollTop).toBe(640)
+  })
+
+  it('滚回更新的消息后，上方再撑高不再拽动视口', async () => {
+    const s = setupPinned()
+    await nextTick()
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.loadOlder.mockImplementation(async () => {
+      s.growAbove(120)
+      return true
+    })
+    s.handleScroll()
+    await frame()
+
+    s.handleWheel({ deltaY: 30 } as WheelEvent)
+    s.el.scrollTop = 400
+    s.handleScroll()
+    s.growAbove(900)
+    s.handleMarkdownRendered()
+    expect(s.el.scrollTop).toBe(400)
+  })
+
+  it('这一页没加载到内容时不改位置', async () => {
+    const s = setupPinned()
+    await nextTick()
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.loadOlder.mockResolvedValue(false)
+    s.handleScroll()
+    await frame()
+    expect(s.el.scrollTop).toBe(40)
+  })
+})

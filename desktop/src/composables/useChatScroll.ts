@@ -34,6 +34,7 @@ const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
  * - 用户手势（滚轮上滑、触摸下拉、键盘上翻、滚动条拖拽）→ 停止跟随；
  * - 用户手势结束时已回到近底部 → 恢复跟随；
  * - 显式动作（发送消息、点「回到最新」）→ resumeFollow()；
+ * - 向上翻历史 → 记下视口顶上那一条；新内容插到它上面、以及正文随后撑高时，把 scrollTop 拉回来，停在这一页的末尾；
  * - 切回 Tab → restoreAfterActivate()：离开前正在跟随则贴底，已上滑则写回离开时的位置。
  *   基准和 scrollTop 只在仍处于这次切回时才写；onDeactivated 调用 cancelRestoreAfterActivate() 作废已排队的写回。
  *
@@ -76,6 +77,139 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   // 上次 scroll 事件的 scrollTop / scrollHeight，仅用于手势窗口内的方向判定
   let lastScrollTop = -1
   let lastScrollHeight = -1
+  /**
+   * 上拉加载的锚点：加载前视口顶上那条。新消息插在它上面，Markdown / 图片随后把上方撑高时，
+   * 按它相对视口的偏移把 scrollTop 拉回来。只补 scrollHeight 差会在正文还是空壳时就算完，
+   * 视口就停在新一页的第一条。
+   */
+  let prependPin: { node: HTMLElement; offset: number } | null = null
+
+  function releasePrependPin() {
+    prependPin = null
+  }
+
+  function anchorViewportOffset(el: HTMLElement, node: HTMLElement): number | null {
+    if (typeof el.getBoundingClientRect !== 'function' || typeof node.getBoundingClientRect !== 'function') return null
+    return node.getBoundingClientRect().top - el.getBoundingClientRect().top
+  }
+
+  function pinConnected(el: HTMLElement, node: HTMLElement): boolean {
+    if (node.isConnected === false) return false
+    return typeof el.contains !== 'function' || el.contains(node)
+  }
+
+  /**
+   * 这些节点排在轮次列表前面，上拉插入的历史不会把它往下推。
+   * 锚在它们身上的话，正文撑高后视口仍停在新一页的第一条。
+   */
+  const PREPEND_CHROME = new Set([
+    'local-target-banner',
+    'history-loading',
+    'older-retry-strip',
+    'empty-state',
+    'workspace-init-state',
+    'history-error-state',
+    'fork-preview-banner',
+    'side-chat-loading',
+    'side-chat-empty',
+  ])
+
+  function isPrependChrome(node: Element): boolean {
+    const classList = (node as HTMLElement).classList
+    if (!classList) return false
+    for (const name of PREPEND_CHROME) {
+      if (classList.contains(name)) return true
+    }
+    return false
+  }
+
+  /** 记下当前视口顶上的那条消息。已有锚点时不换，避免加载过程中把锚改到新一页的第一条。 */
+  function pinPrependAnchor(el: HTMLElement) {
+    if (prependPin) return
+    if (typeof el.getBoundingClientRect !== 'function' || !el.children?.length) return
+    const rootTop = el.getBoundingClientRect().top
+    for (const child of Array.from(el.children)) {
+      const node = child as HTMLElement
+      if (isPrependChrome(node) || typeof node.getBoundingClientRect !== 'function') continue
+      const rect = node.getBoundingClientRect()
+      if (rect.bottom > rootTop + 1) {
+        prependPin = { node, offset: rect.top - rootTop }
+        return
+      }
+    }
+  }
+
+  /**
+   * 把锚点拉回记下的视口偏移。返回 true 表示锚点仍有效（含已经对齐），
+   * 调用方不得再按整段 scrollHeight 差补一次，否则上方撑高会被算两遍。
+   */
+  function restorePrependPin(): boolean {
+    const pin = prependPin
+    const el = container.value
+    if (!pin || !el || disposed || positionFrozen || el.clientHeight <= 0) return false
+    if (!userScrolledUp.value) {
+      releasePrependPin()
+      return false
+    }
+    if (!pinConnected(el, pin.node)) {
+      releasePrependPin()
+      return false
+    }
+    const offset = anchorViewportOffset(el, pin.node)
+    if (offset == null) return false
+    const delta = offset - pin.offset
+    if (Math.abs(delta) <= 1) return true
+    programmatic = true
+    el.scrollTop += delta
+    syncBaseline(el)
+    if (el.clientHeight > 0) savedScrollTop = el.scrollTop
+    requestAnimationFrame(() => {
+      if (!disposed) programmatic = false
+    })
+    return true
+  }
+
+  /** 没有锚点节点时（测试桩 / 视口里还没有子元素）退回按高度差补一次。 */
+  function compensateOlderLoad(el: HTMLElement, oldTop: number, oldHeight: number) {
+    if (disposed || positionFrozen || !userScrolledUp.value) {
+      if (!userScrolledUp.value) releasePrependPin()
+      return
+    }
+    if (prependPin && restorePrependPin()) return
+    const nextTop = oldTop + el.scrollHeight - oldHeight
+    if (Math.abs(nextTop - el.scrollTop) <= 1) {
+      syncBaseline(el)
+      return
+    }
+    programmatic = true
+    el.scrollTop = nextTop
+    syncBaseline(el)
+    if (el.clientHeight > 0) savedScrollTop = el.scrollTop
+    requestAnimationFrame(() => {
+      if (!disposed) programmatic = false
+    })
+  }
+
+  /**
+   * 用户自己滚了：接受新的阅读位置。锚点滚到视口上方说明已经回到更新的消息，放开锚点，
+   * 免得之后的图片加载再把人拽回去。scrollTop 没变的 scroll 是布局产物，不能在这里吃掉撑高。
+   */
+  function trackPrependPinOnScroll(el: HTMLElement) {
+    const pin = prependPin
+    if (!pin) return
+    if (!pinConnected(el, pin.node)) {
+      releasePrependPin()
+      return
+    }
+    const moved = lastScrollTop >= 0 ? el.scrollTop - lastScrollTop : 0
+    if (Math.abs(moved) <= 1) return
+    const offset = anchorViewportOffset(el, pin.node)
+    if (offset == null || offset < -80) {
+      releasePrependPin()
+      return
+    }
+    pin.offset -= moved
+  }
 
   function clearTimer() {
     clearTimeout(timer)
@@ -218,6 +352,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
    * 用户要看最新内容，不能因为历史上一次（可能是布局引起的）误判继续停在原处。
    */
   function resumeFollow() {
+    releasePrependPin()
     userScrolledUp.value = false
     positionFrozen = false
     scrollToBottom()
@@ -281,6 +416,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     savedScrollTop = 0
     positionFrozen = false
     touchY = undefined
+    releasePrependPin()
     cancelScheduledFollow()
     return generation
   }
@@ -302,6 +438,8 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   }
 
   function handleMarkdownRendered() {
+    // 上拉历史的正文在这一拍才有高度。先把接缝拉回来，再决定要不要跟随底部。
+    restorePrependPin()
     // 高亮/Markdown 可能晚于恢复窗口完成；尺寸变化本身由 ResizeObserver 兜底，
     // 这里只补一次调度（重复调用会被 scheduleFollow 合并）。
     scheduleFollow()
@@ -410,6 +548,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       noteVisiblePosition(el)
       return
     }
+    trackPrependPinOnScroll(el)
     // 真·贴底（与手势窗口无关）：触摸惯性滚动在抬手后仍会继续派发几百毫秒 scroll，
     // 这些事件全部落在窗口外；只靠窗口内判定会让「回到最新」按钮停在一个已经贴底的
     // 视图上，用户必须再多滑一下才消失。后面还有未加载的轮次时不恢复——那时的「到底」
@@ -449,12 +588,15 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     const current = generation
     const oldHeight = el.scrollHeight
     const oldTop = el.scrollTop
+    pinPrependAnchor(el)
     void options.loadOlder().then(async loaded => {
       await nextTick()
-      if (!loaded || disposed || current !== generation || !userScrolledUp.value || container.value !== el) return
-      el.scrollTop = oldTop + el.scrollHeight - oldHeight
-      // 同步基准：追加历史后位置是「保持」而非「上滑」
-      syncBaseline(el)
+      if (!loaded || disposed || current !== generation || !userScrolledUp.value || container.value !== el) {
+        // 人已经离开历史阅读才放开。失败或重复触发的空返回留着锚点，正文晚到仍能拉回。
+        if (current === generation && !userScrolledUp.value) releasePrependPin()
+        return
+      }
+      compensateOlderLoad(el, oldTop, oldHeight)
     })
   }
 
@@ -468,6 +610,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     lastScrollHeight = -1
     savedScrollTop = 0
     positionFrozen = false
+    releasePrependPin()
     cancelScheduledFollow()
   }
 
@@ -514,6 +657,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       }
       // 仍冻着：等 restoreAfterActivate 先写回阅读位置，避免这一帧把人拽到底
       if (positionFrozen) return
+      restorePrependPin()
       reconcileFollowState()
       scheduleFollow()
     })
@@ -522,6 +666,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       mutationObserver = new MutationObserver(() => {
         // 子元素增删（新轮次 / 折叠块替换）后重新登记观察目标
         observeTargets()
+        restorePrependPin()
         reconcileFollowState()
         scheduleFollow()
       })
@@ -537,6 +682,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   }
 
   watch(container, () => {
+    releasePrependPin()
     bindObservers()
     resetScrollBaseline()
   }, { flush: 'post', immediate: true })
