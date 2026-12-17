@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as coordinator from '../session/session-dispatch-coordinator.js';
-import { ScheduledTaskService, type ScheduledTaskStore } from './scheduled-task.service.js';
+import { ScheduledTaskService, withSessionLock, type ScheduledTaskStore } from './scheduled-task.service.js';
 
 function setup() {
   const dispatch = { tryStart: vi.fn().mockResolvedValue('parent'), finish: vi.fn() };
@@ -71,5 +71,32 @@ describe('ScheduledTaskService 统一准入', () => {
     await h.done();
     expect(h.session.saveMessage).not.toHaveBeenCalled();
     expect(h.dispatch.finish).toHaveBeenCalledWith(11, 'parent', 'RELEASED');
+  });
+
+  it.each([true, false])('liveExecution 执行期间已释放会话锁（manual=%s）', async (manual) => {
+    const h = setup();
+    let releaseLive!: () => void;
+    const liveGate = new Promise<void>((resolve) => { releaseLive = resolve; });
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    h.live.mockImplementationOnce(async () => {
+      markEntered();
+      await liveGate;
+    });
+    if (manual) await h.svc.runNow(1, 7);
+    else await h.svc.executeTask(h.task);
+    await entered;
+    try {
+      // 准入已完成、Agent 仍在执行：此时会话锁必须已释放，同会话的哨兵/开放触发
+      // 才能进准入判定并入队，而不是卡在等锁上（会话 4147 故障根因）。
+      const acquired = await Promise.race([
+        withSessionLock(11, async () => 'acquired' as const),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+      ]);
+      expect(acquired).toBe('acquired');
+    } finally {
+      releaseLive();
+    }
+    await h.done();
   });
 });

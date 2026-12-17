@@ -311,10 +311,15 @@ export function buildCronPreview(cronExpression: string, count: number = PREVIEW
 const sessionLocks = new Map<number, Promise<void>>();
 
 /**
- * 会话级串行锁（导出共享：开放接口 OpenRunService 与定时任务同锁串行，
+ * 获取会话级串行锁的释放函数（导出共享：开放接口 OpenRunService 与定时任务同锁串行，
  * 见技术方案决策 16——第三执行入口自建新锁会让 check-then-act 窗口只剩 busy 双检兜底）。
+ *
+ * 调度类长任务（定时任务 / 开放触发）只用它包「读状态 → 判忙 → 预约/入队 → 落 USER 消息」
+ * 这段准入临界区；进入 Agent 执行前必须释放，执行期互斥由 dispatch 的 run 占位
+ * （active_run_id）与 phase=RUNNING 保证。锁若跨整段执行，同会话的哨兵/开放触发
+ * 会被卡在等锁上，既不入队也不报错。
  */
-export async function withSessionLock<T>(sessionId: number, fn: () => Promise<T>): Promise<T> {
+export async function acquireSessionLock(sessionId: number): Promise<() => void> {
   const prev = sessionLocks.get(sessionId) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((r) => { release = r; });
@@ -323,20 +328,34 @@ export async function withSessionLock<T>(sessionId: number, fn: () => Promise<T>
   const chained = prev.then(() => current, () => current);
   sessionLocks.set(sessionId, chained);
   await prev;
-  try {
-    return await fn();
-  } finally {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
     release();
     if (sessionLocks.get(sessionId) === chained) {
       sessionLocks.delete(sessionId);
     }
+  };
+}
+
+/** 会话级串行锁（底层复用 acquireSessionLock）。 */
+export async function withSessionLock<T>(sessionId: number, fn: () => Promise<T>): Promise<T> {
+  const release = await acquireSessionLock(sessionId);
+  try {
+    return await fn();
+  } finally {
+    release();
   }
 }
 
-/** cron 档期/试跑的运行记录与父会话占位是两件事；仅锁内复核后预约，
- * 在运行记录和渠道回流收尾之后释放（包括早退、写库异常）。 */
+/**
+ * 准入临界区锁：只覆盖复核 / 预约 / 落库，不覆盖 Agent 执行。
+ * finish（dispatch 释放占位）在整轮结束后的 finally 里执行，不在锁内。
+ */
 class ScheduledAdmission {
   private readonly dispatch = sessionDispatch();
+  private releaseAdmissionLockFn: (() => void) | null = null;
   private runId?: string | null;
   outcome: DispatchOutcome = 'RELEASED';
 
@@ -349,12 +368,21 @@ class ScheduledAdmission {
     return this.runId != null;
   }
 
-  static run(sessionId: number, fn: (admission: ScheduledAdmission) => Promise<void>): Promise<void> {
-    return withSessionLock(sessionId, async () => {
-      const admission = new ScheduledAdmission(sessionId);
-      try { await fn(admission); }
-      finally { await admission.finish(); }
-    });
+  /** 结束准入临界区：进入 Agent 执行前调用；幂等，finally 再调一次兜底。 */
+  releaseAdmissionLock(): void {
+    this.releaseAdmissionLockFn?.();
+    this.releaseAdmissionLockFn = null;
+  }
+
+  static async run(sessionId: number, fn: (admission: ScheduledAdmission) => Promise<void>): Promise<void> {
+    const admission = new ScheduledAdmission(sessionId);
+    admission.releaseAdmissionLockFn = await acquireSessionLock(sessionId);
+    try {
+      await fn(admission);
+    } finally {
+      admission.releaseAdmissionLock();
+      await admission.finish();
+    }
   }
 
   private async finish(): Promise<void> {
@@ -783,6 +811,9 @@ export class ScheduledTaskService {
               }
               messageId = savedMessage?.id ?? null;
               if (runId != null && messageId != null) await this.store.updateRun?.({ id: runId, messageId });
+              // 准入完成（已占位 + 已落 USER 消息）：先放会话锁再进入长执行，
+              // 否则同会话的哨兵/开放触发会被挡在锁外不入队也不报错。
+              admission.releaseAdmissionLock();
               admission.outcome = 'FAILED';
               if (this.liveExecution != null) {
                 await this.liveExecution(session, userId, executionId, savedMessage, executionStartedAt, task.id ?? null);
@@ -1084,6 +1115,8 @@ export class ScheduledTaskService {
       }
       const messageId = savedMessage?.id ?? null;
       if (runId != null && messageId != null) await this.store.updateRun?.({ id: runId, messageId });
+      // 同周期路径：准入完成后先放锁再进入长执行。
+      admission.releaseAdmissionLock();
       admission.outcome = 'FAILED';
       if (this.liveExecution != null) {
         await this.liveExecution(loaded, ownerId, executionId, savedMessage, executionStartedAt, task.id ?? null, 'SCHEDULED');

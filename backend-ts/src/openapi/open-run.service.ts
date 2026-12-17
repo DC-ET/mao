@@ -5,7 +5,7 @@ import { ErrorCode } from '../common/error-code.js';
 import type { Message, Session } from '../domain/types.js';
 import type { TaskNotifySource } from '../session/task-terminal.service.js';
 import type { SessionSource } from '../session/session.repository.js';
-import { withSessionLock } from '../schedule/scheduled-task.service.js';
+import { acquireSessionLock } from '../schedule/scheduled-task.service.js';
 import { isActivePhase } from '../session/session-vo.js';
 import type { MessageQueueSource } from '../session/types.js';
 import type { SignalEnqueueMode, SignalEnqueueOutcome } from '../session/message-queue.service.js';
@@ -96,7 +96,7 @@ export interface OpenRunDeps {
   /** WS handler 在途执行判定（hasExecutionClaim），与 schedule 域同源注入。 */
   isSessionBusy: (sessionId: number) => boolean;
   /**
-   * 用量预算 BLOCK 闸门（技术方案 §5.7，可选注入）：withSessionLock 之前检查，
+   * 用量预算 BLOCK 闸门（技术方案 §5.7，可选注入）：会话锁之前检查，
    * 命中抛 BusinessException(BUDGET_EXCEEDED) → Result 信封 code≠0。
    */
   budgetCheck?: (target: { userId: number; agentId: number }) => Promise<{ message: string } | null>;
@@ -145,7 +145,7 @@ function noopListener(): Record<string, () => void> {
 /**
  * 开放接口统一触发执行流：API Token（P1）与入站 Webhook 触发器（P2）共用。
  * 与 ScheduledTaskService.executeTask 精简同构——无 cron 档期推进/在飞守卫/IM 回流，
- * 会话锁复用 schedule 域导出的 withSessionLock（决策 16）。
+ * 会话锁复用 schedule 域导出的 acquireSessionLock（决策 16），且只覆盖准入临界区。
  */
 export class OpenRunService {
   constructor(private readonly deps: OpenRunDeps) {}
@@ -163,7 +163,7 @@ export class OpenRunService {
     if (agent.enabled === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 已停用，无法触发');
     }
-    // 预算 BLOCK 在会话创建/复用与 withSessionLock 之前：拒绝时不留下孤儿空会话（技术方案 §5.7）
+    // 预算 BLOCK 在会话创建/复用与准入锁之前：拒绝时不留下孤儿空会话（技术方案 §5.7）
     if (this.deps.budgetCheck != null) {
       const blocked = await this.deps.budgetCheck({ userId: input.userId, agentId: input.agentId });
       if (blocked != null) {
@@ -223,42 +223,53 @@ export class OpenRunService {
     // 内部哨兵身份：只有 source=SIGNAL 且 WatcherService 传了完整身份才参与合并。
     const signal = input.source === 'SIGNAL' ? normalizeSignal(input.signal) : null;
 
-    return withSessionLock(sessionId, async () => {
-      // 锁内重读：排队期间会话可能被并发改相位/删除（已删由 getSession 抛 SESSION_NOT_FOUND，口径不变）
-      const latest = await this.deps.sessionService.getSession(sessionId);
-      if (latest.agentId !== input.agentId) {
-        throw new BusinessException(ErrorCode.PARAM_INVALID, '只能触发该会话所属的 Agent');
-      }
-      const busy = this.deps.isSessionBusy(sessionId) || isActivePhase(latest.phase);
-      const dispatch = sessionDispatch();
-      if (busy) {
-        // 忙则排队：哨兵命中同源队尾就追加，否则落 source_type + open_trigger_id 按原样入队。
-        return this.enqueueBusy(input, sessionId, message, signal);
-      }
-      // 已有会话且看似空闲：先看当时的队尾是否有同源触发在等（上轮刚结束、队列尚未取走的场景）。
-      // 只处理已在排队的同源消息，不改变其它来源的调度优先级；新建会话不可能命中，跳过探测。
-      // 队列接下来不会被自动消费时（失败暂停 / 调度暂停 / 子任务结果在等）也不追加：
-      // 否则这次触发会被记为成功却一直留在队列里，保持原「直接执行」口径更安全。
-      if (signal != null && input.sessionId != null && await this.queueWillDrain(dispatch, sessionId)) {
-        const probe = await this.enqueueSignal(input, sessionId, message, signal, 'onlyIfMatching');
-        if (probe !== 'miss') return queuedResult(sessionId);
-      }
-      // source 由 WatcherService / 开放路由分别写死；不接受请求体指定准入级别。
-      const runId = await dispatch?.tryStart(sessionId, input.source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
-      if (runId === null) {
-        // 预约被拒：必须在锁内重新读取队尾（不复用上面探测的结果），一次事务完成合并或插入。
-        return this.enqueueBusy(input, sessionId, message, signal);
-      }
-
-      let outcome: DispatchOutcome = 'RELEASED';
+    const dispatch = sessionDispatch();
+    // undefined = 未装配 dispatch（精简桩），与原始逻辑一致：不做预约直接执行。
+    let runId: string | null | undefined;
+    let outcome: DispatchOutcome = 'RELEASED';
+    let prepared: PreparedExecution | null = null;
+    try {
+      // 会话锁只包准入临界区（读状态 → 判忙 → 入队/预约 → 落 USER 消息并置 RUNNING）。
+      // 锁不能覆盖 liveExecution：定时任务/开放触发的同会话执行会长时间持锁时，
+      // 哨兵触发会卡在等锁上，既不入队也不报错（会话 4147 故障根因）。
+      const releaseLock = await acquireSessionLock(sessionId);
       try {
-        const result = await this.execute(input, sessionId, session, latest, () => { outcome = 'FAILED'; });
-        outcome = result.terminalPhase;
-        return result;
+        // 锁内重读：排队期间会话可能被并发改相位/删除（已删由 getSession 抛 SESSION_NOT_FOUND，口径不变）
+        const latest = await this.deps.sessionService.getSession(sessionId);
+        if (latest.agentId !== input.agentId) {
+          throw new BusinessException(ErrorCode.PARAM_INVALID, '只能触发该会话所属的 Agent');
+        }
+        const busy = this.deps.isSessionBusy(sessionId) || isActivePhase(latest.phase);
+        if (busy) {
+          // 忙则排队：哨兵命中同源队尾就追加，否则落 source_type + open_trigger_id 按原样入队。
+          return await this.enqueueBusy(input, sessionId, message, signal);
+        }
+        // 已有会话且看似空闲：先看当时的队尾是否有同源触发在等（上轮刚结束、队列尚未取走的场景）。
+        // 只处理已在排队的同源消息，不改变其它来源的调度优先级；新建会话不可能命中，跳过探测。
+        // 队列接下来不会被自动消费时（失败暂停 / 调度暂停 / 子任务结果在等）也不追加：
+        // 否则这次触发会被记为成功却一直留在队列里，保持原「直接执行」口径更安全。
+        if (signal != null && input.sessionId != null && await this.queueWillDrain(dispatch, sessionId)) {
+          const probe = await this.enqueueSignal(input, sessionId, message, signal, 'onlyIfMatching');
+          if (probe !== 'miss') return queuedResult(sessionId);
+        }
+        // source 由 WatcherService / 开放路由分别写死；不接受请求体指定准入级别。
+        runId = await dispatch?.tryStart(sessionId, input.source === 'SIGNAL' ? 'FRESH_SIGNAL' : 'OTHER');
+        if (runId === null) {
+          // 预约被拒：必须在锁内重新读取队尾（不复用上面探测的结果），一次事务完成合并或插入。
+          return await this.enqueueBusy(input, sessionId, message, signal);
+        }
+        prepared = await this.prepareExecution(input, sessionId, session, latest);
       } finally {
-        if (runId != null) await dispatch!.finish(sessionId, runId, outcome);
+        releaseLock();
       }
-    });
+      // 准入完成（已占 run 占位 + 已落 USER 消息）：进入长执行前释放会话锁。
+      outcome = 'FAILED';
+      const result = await this.completeExecution(input, sessionId, session, prepared!);
+      outcome = result.terminalPhase;
+      return result;
+    } finally {
+      if (runId != null) await dispatch!.finish(sessionId, runId, outcome);
+    }
   }
 
   /**
@@ -322,8 +333,9 @@ export class OpenRunService {
     }
   }
 
-  private async execute(input: OpenRunInput, sessionId: number, session: Session, latest: Session,
-    onStarted: () => void): Promise<OpenRunResult> {
+  /** 准入段（锁内）：接收模型偏好、置 RUNNING 并落 USER 消息。 */
+  private async prepareExecution(input: OpenRunInput, sessionId: number, session: Session, latest: Session):
+    Promise<PreparedExecution> {
     // 未显式携带模型的开放触发：偏好优先于会话旧模型（复用会话时 session.model_id 往往非空）。
     const preferenceModelId = await this.deps.userAgentModelService?.resolveForUser(input.userId, latest.agentId) ?? null;
     if (preferenceModelId != null) {
@@ -341,8 +353,14 @@ export class OpenRunService {
       await this.deps.sessionService.updatePhase(sessionId, 'IDLE').catch(() => undefined);
       throw e;
     }
+    return { executionId, startedAt, savedMessage };
+  }
 
-    onStarted();
+  /** 执行段（会话锁外）：跑 Agent 并回读真实终态。 */
+  private async completeExecution(
+    input: OpenRunInput, sessionId: number, session: Session, prepared: PreparedExecution,
+  ): Promise<OpenRunResult> {
+    const { executionId, startedAt, savedMessage } = prepared;
     let terminalPhase: 'COMPLETED' | 'FAILED' | 'CANCELLED';
     if (this.deps.liveExecution != null) {
       // liveExecution 内部吞掉失败/取消，回读真实终态。
@@ -357,4 +375,10 @@ export class OpenRunService {
     }
     return { sessionId, messageId: savedMessage.id ?? null, queued: false, terminalPhase };
   }
+}
+
+interface PreparedExecution {
+  executionId: string;
+  startedAt: number;
+  savedMessage: Message;
 }
