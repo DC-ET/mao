@@ -98,6 +98,7 @@ function makeService(options: {
     logicalDeleteAfter: vi.fn(),
     updateById: vi.fn(),
     selectLastUserMessage: vi.fn(),
+    selectLatestUserMessagePreviews: vi.fn(async () => []),
     selectRecentUserMessages: vi.fn(async () => []),
     selectValidBoundaryMessage: vi.fn(),
   } as unknown as MessageRepository;
@@ -201,6 +202,75 @@ describe('SessionService archive', () => {
     expect(result.get(10)).toHaveLength(1);
     expect(result.has(11)).toBe(false);
     expect(sessionRepo.listDescendantSideTasksByRoots).toHaveBeenCalledWith([10, 11]);
+  });
+
+  it('listLastUserMessagePreviews prefers the later own side-task message', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValue([
+      { sessionId: 10, messageId: 3, content: '补齐 需要我提供什么信息吗？', createdAt: '2026-12-17 09:00:00', sourceSessionId: null },
+      { sessionId: 20, messageId: 9, content: '发布', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+      { sessionId: 21, messageId: 8, content: '更早的边路', createdAt: '2026-12-17 08:00:00', sourceSessionId: null },
+    ]);
+    const map = await service.listLastUserMessagePreviews([10], new Map([
+      [10, [{ id: 20, sessionType: 'SIDE_TASK' }, { id: 21, sessionType: 'SIDE_TASK' }]],
+    ]));
+    expect(map.get(10)).toBe('发布');
+    expect(messageRepo.selectLatestUserMessagePreviews).toHaveBeenCalledWith([10, 20, 21]);
+  });
+
+  it('listLastUserMessagePreviews keeps the main message when it is newer', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValue([
+      { sessionId: 10, messageId: 12, content: '主会话后问的', createdAt: '2026-12-17 10:00:00', sourceSessionId: null },
+      { sessionId: 20, messageId: 9, content: '发布', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+    ]);
+    const map = await service.listLastUserMessagePreviews([10], new Map([
+      [10, [{ id: 20, sessionType: 'SIDE_TASK' }]],
+    ]));
+    expect(map.get(10)).toBe('主会话后问的');
+  });
+
+  it('listLastUserMessagePreviews ignores fork copies and same-second ties go to the higher id', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValueOnce([
+      { sessionId: 10, messageId: 3, content: '主会话问题', createdAt: '2026-12-17 09:00:00', sourceSessionId: null },
+      { sessionId: 20, messageId: 30, content: '复制来的旧问题', createdAt: '2026-12-17 11:00:00', sourceSessionId: 10 },
+    ]);
+    const copied = await service.listLastUserMessagePreviews([10], new Map([
+      [10, [{ id: 20, sessionType: 'SIDE_TASK' }]],
+    ]));
+    expect(copied.get(10)).toBe('主会话问题');
+
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValueOnce([
+      { sessionId: 10, messageId: 4, content: '主会话', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+      { sessionId: 20, messageId: 5, content: '边路同一秒', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+    ]);
+    const tied = await service.listLastUserMessagePreviews([10], new Map([
+      [10, [{ id: 20, sessionType: 'SIDE_TASK' }]],
+    ]));
+    expect(tied.get(10)).toBe('边路同一秒');
+  });
+
+  it('listLastUserMessagePreviews keeps promoted main history even when the copy is marked with a source', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValue([
+      { sessionId: 10, messageId: 40, content: '提升上来的用户消息', createdAt: '2026-12-17 11:00:00', sourceSessionId: 99 },
+      { sessionId: 20, messageId: 9, content: '发布', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+    ]);
+    const map = await service.listLastUserMessagePreviews([10], new Map([
+      [10, [{ id: 20, sessionType: 'SIDE_TASK' }]],
+    ]));
+    expect(map.get(10)).toBe('提升上来的用户消息');
+  });
+
+  it('listLastUserMessagePreviews without descendants stays on each main session', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestUserMessagePreviews).mockResolvedValue([
+      { sessionId: 10, messageId: 3, content: '只看主会话', createdAt: '2026-12-17 09:00:00', sourceSessionId: null },
+    ]);
+    const map = await service.listLastUserMessagePreviews([10]);
+    expect(map.get(10)).toBe('只看主会话');
+    expect(messageRepo.selectLatestUserMessagePreviews).toHaveBeenCalledWith([10]);
   });
 
   it('promotesSideTaskToNormalSessionAndCopiesMessages', async () => {

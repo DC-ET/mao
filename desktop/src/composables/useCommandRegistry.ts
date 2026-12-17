@@ -77,8 +77,8 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{ path: string; title: string; keywords?
   { path: '/settings/skills', title: 'Skills 技能', keywords: '技能,skill' },
   { path: '/settings/commands', title: '我的指令', keywords: '指令,模板' },
   { path: '/settings/scheduled-tasks', title: '定时任务', keywords: '定时,cron,计划' },
-  { path: '/settings/open-api', title: '开放接口', keywords: 'api,token,webhook' },
-  { path: '/settings/signal-watchers', title: '信号哨兵', keywords: '哨兵,信号,监控' }
+  { path: '/settings/signal-watchers', title: '信号哨兵', keywords: '哨兵,信号,监控' },
+  { path: '/settings/open-api', title: '开放接口', keywords: 'api,token,webhook' }
 ]
 
 const THEME_MODES: ReadonlyArray<{ mode: ThemeMode; title: string; keywords: string }> = [

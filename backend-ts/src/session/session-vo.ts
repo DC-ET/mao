@@ -59,7 +59,10 @@ export interface SessionVO {
   startedAt?: string | null;
   phase?: string;
   summary?: string | null;
-  /** 最近一条用户消息的一行预览。空则客户端不展示这条副标题。 */
+  /**
+   * 主会话与全部未归档后代边路任务里，时间最晚的一条用户自己发的消息预览。
+   * 分叉复制进边路任务的历史不算。空则客户端不展示这条副标题。
+   */
   lastUserText?: string | null;
   /**
    * 主会话与全部未归档后代边路任务里最晚的活跃时间（last_activity_at，缺省 updated_at）。

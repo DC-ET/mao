@@ -74,6 +74,104 @@ export function draftPreviewText(entry?: DraftPreviewSource | null): string {
   return ''
 }
 
+/**
+ * 列表副标题落在根主会话行上。边路任务 id 先反查根，查不到就用传入的 id。
+ * 占位 tab、非数字 id 原样返回。
+ */
+export function sessionListRowId(
+  sessionId: string | number | null | undefined,
+  findRoot: (id: number) => string | null,
+): string {
+  const id = sessionId == null ? '' : String(sessionId)
+  const numeric = Number(id)
+  if (!Number.isInteger(numeric) || numeric <= 0) return id
+  return findRoot(numeric) ?? id
+}
+
+/** 把刚出现的用户消息写到会话列表副标题。边路任务写回它所属的根主会话。 */
+export function applySessionListUserPreview(
+  sessionId: string | number | null | undefined,
+  content: string | null | undefined,
+  hasImages: boolean,
+  deps: {
+    findSideTaskRootKey: (id: number) => string | null
+    updateSession: (id: string, updates: { lastUserText: string }) => void
+  },
+): void {
+  const preview = lastUserPreviewText(content, hasImages)
+  if (!preview) return
+  const rowId = sessionListRowId(sessionId, deps.findSideTaskRootKey)
+  if (!rowId) return
+  deps.updateSession(rowId, { lastUserText: preview })
+}
+
+interface PreviewFrame {
+  preview: string
+  /** 这次写入之前，列表上实际显示的副标题。 */
+  before: string | null
+}
+
+interface PreviewClaimDeps {
+  findSideTaskRootKey: (id: number) => string | null
+  updateSession: (id: string, updates: { lastUserText: string | null }) => void
+  readPreview: (rowId: string) => string | null | undefined
+}
+
+/**
+ * 同一条主会话行上可能有多个边路面板同时乐观写入。
+ * 按写入顺序叠在一起：失败只撤掉自己这次；上面还有更新的写入时不动显示。
+ */
+const previewClaims = new Map<string, PreviewFrame[]>()
+
+export interface SessionListPreviewClaim {
+  rollback(): void
+  commit(): void
+}
+
+/** 乐观写入副标题，并返回这次发送专属的回滚 / 确认。空预览是空操作。 */
+export function claimSessionListUserPreview(
+  sessionId: string | number | null | undefined,
+  content: string | null | undefined,
+  hasImages: boolean,
+  deps: PreviewClaimDeps,
+): SessionListPreviewClaim {
+  const preview = lastUserPreviewText(content, hasImages)
+  const rowId = sessionListRowId(sessionId, deps.findSideTaskRootKey)
+  const noop = { rollback() {}, commit() {} }
+  if (!preview || !rowId) return noop
+  const stack = previewClaims.get(rowId) ?? []
+  const frame: PreviewFrame = { preview, before: deps.readPreview(rowId) ?? null }
+  stack.push(frame)
+  previewClaims.set(rowId, stack)
+  deps.updateSession(rowId, { lastUserText: preview })
+  let settled = false
+  const settle = (mode: 'rollback' | 'commit') => {
+    if (settled) return
+    settled = true
+    const frames = previewClaims.get(rowId)
+    if (!frames) return
+    const index = frames.indexOf(frame)
+    if (index < 0) return
+    const wasTop = index === frames.length - 1
+    frames.splice(index, 1)
+    if (mode === 'rollback' && !wasTop) {
+      for (let cursor = index; cursor < frames.length; cursor++) {
+        const later = frames[cursor]
+        if (later != null && later.before === frame.preview) later.before = frame.before
+      }
+    }
+    if (frames.length === 0 || (mode === 'commit' && wasTop)) previewClaims.delete(rowId)
+    if (mode !== 'rollback' || !wasTop) return
+    if ((deps.readPreview(rowId) ?? null) !== frame.preview) return
+    const next = frames[frames.length - 1]
+    deps.updateSession(rowId, { lastUserText: next ? next.preview : frame.before })
+  }
+  return {
+    rollback() { settle('rollback') },
+    commit() { settle('commit') },
+  }
+}
+
 /** 刚发出的用户消息压成一行，给列表副标题即时用。纯图片显示「图片」。 */
 export function lastUserPreviewText(content?: string | null, hasImages = false): string {
   // IM 来源（飞书 / 钉钉群聊）落库的是给模型看的段落包装，副标题只显示用户正文

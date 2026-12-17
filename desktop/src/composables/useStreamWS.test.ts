@@ -455,6 +455,41 @@ describe('useStreamWS user_message_saved', () => {
     expect(users[1].id).toBe('99')
   })
 
+  it('边路任务的用户消息写回根主会话副标题，不另建主会话', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('1')
+
+    const sessionStore = useSessionStore()
+    sessionStore.updateSession('1', { id: '1', title: '大数据血缘系统', executionMode: 'CLOUD', lastUserText: '补齐 需要我提供什么信息吗？' })
+    sessionStore.setSideTasks('1', [{ id: 501, title: '发布', phase: 'COMPLETED' }])
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({
+        type: 'user_message_saved',
+        sessionId: 501,
+        data: { content: '发布', messageId: 77 },
+      }),
+    })
+
+    expect(sessionStore.getSessionEntity('1')?.lastUserText).toBe('发布')
+    expect(sessionStore.getSessionEntity('501')).toBeUndefined()
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({
+        type: 'queue_message_consumed',
+        sessionId: 501,
+        data: { content: '接着发', messageId: 78 },
+      }),
+    })
+    expect(sessionStore.getSessionEntity('1')?.lastUserText).toBe('接着发')
+    expect(sessionStore.getSessionEntity('501')).toBeUndefined()
+  })
+
   it('连续两组提问按到达顺序保留，后到的不清空先到的', async () => {
     const { connect, subscribe } = useStreamWS()
     const pending = connect()

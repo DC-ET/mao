@@ -1611,29 +1611,53 @@ export class MessageRepository {
   }
 
   /**
-   * 列表副标题：每个会话取最近一条用户消息正文前缀。
+   * 列表副标题：每个会话取 id 最大的一条用户消息（正文前缀、时间、是否分叉复制）。
    * 按会话各自 LIMIT 1，走 (session_id, deleted, id)，避免窗口函数扫完长会话。
+   * 边路任务是否「自己发过言」由调用方看 source_session_id：分叉复制在自己的用户消息之前插入，
+   * 最近一条仍是复制品就说明这条边路还没有自己的用户消息，不必再往前扫。
    */
-  async selectLatestUserMessagePreviews(sessionIds: number[]): Promise<Array<{ sessionId: number; content: string | null }>> {
+  async selectLatestUserMessagePreviews(sessionIds: number[]): Promise<LatestUserMessagePreviewRow[]> {
     const unique = [...new Set(sessionIds.filter((id) => Number.isInteger(id) && id > 0))];
     if (unique.length === 0) return [];
-    const out: Array<{ sessionId: number; content: string | null }> = [];
+    const out: LatestUserMessagePreviewRow[] = [];
     const chunkSize = 40;
-    const branchSql = `SELECT m.session_id AS sessionId, LEFT(m.content, 1024) AS content
+    const branchSql = `SELECT m.session_id AS sessionId, m.id AS messageId, LEFT(m.content, 1024) AS content,
+         m.created_at AS createdAt, m.source_session_id AS sourceSessionId
        FROM message m
        WHERE m.session_id = ? AND ${notDeleted('m')} AND m.role = 'USER'
        ORDER BY m.id DESC
        LIMIT 1`;
     for (let i = 0; i < unique.length; i += chunkSize) {
       const chunk = unique.slice(i, i + chunkSize);
-      const rows = await this.db.query<{ sessionId: number; content: string | null }>(
-        `SELECT sessionId, content FROM (${chunk.map(() => `(${branchSql})`).join(' UNION ALL ')}) t`,
+      const rows = await this.db.query<LatestUserMessagePreviewRow>(
+        `SELECT sessionId, messageId, content, createdAt, sourceSessionId
+         FROM (${chunk.map(() => `(${branchSql})`).join(' UNION ALL ')}) t`,
         chunk,
       );
-      out.push(...rows);
+      out.push(...rows.map(normalizePreviewRow));
     }
     return out;
   }
+}
+
+export interface LatestUserMessagePreviewRow {
+  sessionId: number;
+  messageId: number;
+  content: string | null;
+  createdAt: string | null;
+  /** 分叉复制来的消息指向来源会话；用户自己发的为 null。 */
+  sourceSessionId: number | null;
+}
+
+function normalizePreviewRow(row: LatestUserMessagePreviewRow): LatestUserMessagePreviewRow {
+  const source = row.sourceSessionId as unknown;
+  return {
+    sessionId: num(row.sessionId),
+    messageId: num(row.messageId),
+    content: row.content ?? null,
+    createdAt: row.createdAt ?? null,
+    sourceSessionId: source == null || source === '' ? null : num(source),
+  };
 }
 
 /** 管理端关键词召回的消息过滤条件：软删 + 角色口径 + 创建时间窗（窗口可单边/不限）。 */

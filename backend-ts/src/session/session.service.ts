@@ -558,14 +558,64 @@ export class SessionService {
     return this.sessionRepo.listDescendantSideTasksByRoots(rootIds);
   }
 
-  /** 会话列表副标题：每个会话最近一条用户消息的一行预览。 */
-  async listLastUserMessagePreviews(sessionIds: number[]): Promise<Map<number, string>> {
-    const rows = await this.messageRepo.selectLatestUserMessagePreviews(sessionIds);
-    const map = new Map<number, string>();
+  /**
+   * 会话列表副标题。
+   * 只传主会话时，各自取最近一条用户消息。
+   * 传入未归档后代边路任务时，在主会话和这些边路任务之间取时间最晚的一条。
+   * 主会话不过滤 source_session_id：普通主会话的用户消息本来就是自己发的；
+   * 边路提升成主会话后，复制进来的历史都会带上来源 id，那就是这条主会话的正文。
+   * 只有边路任务丢掉分叉复制。复制发生在边路自己发言之前，最近一条仍是复制品，
+   * 就说明这条边路还没有自己的用户消息。
+   */
+  async listLastUserMessagePreviews(
+    sessionIds: number[],
+    descendantsByRoot: Map<number, Session[]> = new Map(),
+  ): Promise<Map<number, string>> {
+    const roots = [...new Set(sessionIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (roots.length === 0) return new Map();
+    const rootSet = new Set(roots);
+    const sideToRoot = new Map<number, number>();
+    for (const [rootId, list] of descendantsByRoot) {
+      if (!rootSet.has(rootId)) continue;
+      for (const side of list) {
+        const id = side.id;
+        if (id == null || rootSet.has(id) || sideToRoot.has(id)) continue;
+        sideToRoot.set(id, rootId);
+      }
+    }
+    const rows = await this.messageRepo.selectLatestUserMessagePreviews([...roots, ...sideToRoot.keys()]);
+    const bySession = new Map<number, UserPreviewCandidate>();
     for (const row of rows) {
       const text = userMessagePreview(row.content);
       if (!text) continue;
-      map.set(Number(row.sessionId), text);
+      bySession.set(row.sessionId, {
+        messageId: row.messageId,
+        createdAt: row.createdAt,
+        sourceSessionId: row.sourceSessionId,
+        text,
+      });
+    }
+    const map = new Map<number, string>();
+    const sidesByRoot = new Map<number, number[]>();
+    for (const [sideId, rootId] of sideToRoot) {
+      const list = sidesByRoot.get(rootId) ?? [];
+      list.push(sideId);
+      sidesByRoot.set(rootId, list);
+    }
+    for (const rootId of roots) {
+      const candidates: UserPreviewCandidate[] = [];
+      const main = bySession.get(rootId);
+      if (main) candidates.push(main);
+      for (const sideId of sidesByRoot.get(rootId) ?? []) {
+        const side = bySession.get(sideId);
+        if (side == null || side.sourceSessionId != null) continue;
+        candidates.push(side);
+      }
+      let best: UserPreviewCandidate | undefined;
+      for (const item of candidates) {
+        if (best == null || isNewerUserPreview(item, best)) best = item;
+      }
+      if (best) map.set(rootId, best.text);
     }
     return map;
   }
@@ -2200,4 +2250,19 @@ function parseAttachmentDataUri(
   if (match == null) return null;
   const mime = typeof item.mime === 'string' && item.mime.trim() !== '' ? item.mime.trim() : match[1];
   return { mime, bytes: Buffer.from(match[2], 'base64') };
+}
+
+interface UserPreviewCandidate {
+  messageId: number;
+  createdAt: string | null;
+  sourceSessionId: number | null;
+  text: string;
+}
+
+/** 用户消息时间倒序；同一秒再按消息 id。没有时间的排在有时间的后面。 */
+function isNewerUserPreview(next: UserPreviewCandidate, current: UserPreviewCandidate): boolean {
+  const a = javaLocalDateTimeString(next.createdAt) ?? '';
+  const b = javaLocalDateTimeString(current.createdAt) ?? '';
+  if (a !== b) return a > b;
+  return next.messageId > current.messageId;
 }

@@ -14,6 +14,9 @@ import {
   sessionSecondaryText,
   sidebarStatusLabel,
   draftPreviewText,
+  sessionListRowId,
+  applySessionListUserPreview,
+  claimSessionListUserPreview,
 } from './sidebarVisual'
 
 describe('sidebarVisual', () => {
@@ -91,6 +94,63 @@ describe('sidebarVisual', () => {
     // 标题模型超时走兜底时 title 可能就是首条消息，仍要显示副标题
     expect(sessionSecondaryText({ title: '你好', summary: '你好', lastUserText: '你好' })).toBe('你好')
     expect(sessionSecondaryText({ title: '提交推送', lastUserText: '提交推送' })).toBe('提交推送')
+  })
+
+  it('边路任务的列表副标题写回根主会话', () => {
+    expect(sessionListRowId(20, (id) => (id === 20 ? '1' : null))).toBe('1')
+    expect(sessionListRowId(10, () => null)).toBe('10')
+    expect(sessionListRowId('tab-1', () => '1')).toBe('tab-1')
+    const updates: Array<{ id: string; text: string }> = []
+    const deps = {
+      findSideTaskRootKey: (id: number) => (id === 20 ? '1' : null),
+      updateSession: (id: string, patch: { lastUserText: string }) => updates.push({ id, text: patch.lastUserText }),
+    }
+    applySessionListUserPreview(20, '发布', false, deps)
+    applySessionListUserPreview(20, '   ', false, deps)
+    expect(updates).toEqual([{ id: '1', text: '发布' }])
+  })
+
+  it('两条边路同时写副标题时，先失败的那条不会盖掉后写入的', () => {
+    let text: string | null = '旧'
+    const deps = {
+      findSideTaskRootKey: () => '1' as string | null,
+      readPreview: () => text,
+      updateSession: (_id: string, patch: { lastUserText: string | null }) => { text = patch.lastUserText },
+    }
+    const first = claimSessionListUserPreview(20, '先发', false, deps)
+    const second = claimSessionListUserPreview(21, '后发', false, deps)
+    expect(text).toBe('后发')
+    first.rollback()
+    expect(text).toBe('后发')
+    second.rollback()
+    expect(text).toBe('旧')
+  })
+
+  it('副标题已被别的写入换掉时，失败回滚不再改它', () => {
+    let text: string | null = '旧'
+    const deps = {
+      findSideTaskRootKey: () => '1' as string | null,
+      readPreview: () => text,
+      updateSession: (_id: string, patch: { lastUserText: string | null }) => { text = patch.lastUserText },
+    }
+    const claim = claimSessionListUserPreview(20, '边路', false, deps)
+    text = '主会话刚发的'
+    claim.rollback()
+    expect(text).toBe('主会话刚发的')
+  })
+
+  it('发送成功后，更早一次失败不会把副标题退回到成功之前', () => {
+    let text: string | null = '旧'
+    const deps = {
+      findSideTaskRootKey: () => '1' as string | null,
+      readPreview: () => text,
+      updateSession: (_id: string, patch: { lastUserText: string | null }) => { text = patch.lastUserText },
+    }
+    const first = claimSessionListUserPreview(20, '先发', false, deps)
+    const second = claimSessionListUserPreview(21, '后发', false, deps)
+    second.commit()
+    first.rollback()
+    expect(text).toBe('后发')
   })
 
   it('草稿预览：正文压成一行并截断，只有附件/引用时给占位文案', () => {

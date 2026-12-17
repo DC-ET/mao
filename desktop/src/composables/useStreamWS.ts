@@ -11,7 +11,7 @@ import { getToken } from '../utils/auth-storage'
 import { nowDateTime } from '../utils/datetime'
 import { mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
 import { stripImageUrlLines } from '../utils/imageUrlAnnotation'
-import { lastUserPreviewText } from '../components/task/sidebarVisual'
+import { applySessionListUserPreview } from '../components/task/sidebarVisual'
 import { clientKind, isElectronClient } from '../utils/platform'
 import { isAndroidCapacitor } from '../utils/capacitor'
 import { apiBaseUrl, wsBaseUrl } from '../utils/api-base'
@@ -1644,8 +1644,10 @@ export function useStreamWS() {
           const sid = sessionId
           const content = typeof data?.content === 'string' ? data.content : ''
           const images = Array.isArray(data?.images) && data.images.length > 0 ? data.images as string[] : undefined
-          const savedPreview = lastUserPreviewText(content, (images?.length ?? 0) > 0)
-          if (savedPreview) sessionStore.updateSession(sid, { lastUserText: savedPreview })
+          applySessionListUserPreview(sid, content, (images?.length ?? 0) > 0, {
+            findSideTaskRootKey: (id) => sessionStore.findSideTaskRootKey(id),
+            updateSession: (id, updates) => sessionStore.updateSession(id, updates),
+          })
           const remoteMsgId = data?.messageId != null ? String(data.messageId) : null
           const hasRemoteEcho = content !== '' || (images != null && images.length > 0)
 
@@ -2164,8 +2166,10 @@ export function useStreamWS() {
             createdAt: nowDateTime(),
             images: queuedImages
           })
-          const queuedPreview = lastUserPreviewText(queuedText, (queuedImages?.length ?? 0) > 0)
-          if (queuedPreview) sessionStore.updateSession(sessionId, { lastUserText: queuedPreview })
+          applySessionListUserPreview(sessionId, queuedText, (queuedImages?.length ?? 0) > 0, {
+            findSideTaskRootKey: (id) => sessionStore.findSideTaskRootKey(id),
+            updateSession: (id, updates) => sessionStore.updateSession(id, updates),
+          })
           sessionStore.ensureStreamingAssistantMessage(sessionId)
           refreshQueue(sessionId)
         }

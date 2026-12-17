@@ -208,6 +208,26 @@ describe('MessageRepository', () => {
     ]);
   });
 
+  it('selectLatestUserMessagePreviews takes one user row per session with time and fork source', async () => {
+    const db = mockDb(null, [
+      { sessionId: '20', messageId: '9', content: '发布', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+      { sessionId: '10', messageId: '3', content: '主会话', createdAt: '2026-12-17 09:00:00', sourceSessionId: '10' },
+    ]);
+    const repo = new MessageRepository(db as never);
+    await expect(repo.selectLatestUserMessagePreviews([])).resolves.toEqual([]);
+    await expect(repo.selectLatestUserMessagePreviews([10, 20, 10])).resolves.toEqual([
+      { sessionId: 20, messageId: 9, content: '发布', createdAt: '2026-12-17 09:45:00', sourceSessionId: null },
+      { sessionId: 10, messageId: 3, content: '主会话', createdAt: '2026-12-17 09:00:00', sourceSessionId: 10 },
+    ]);
+    const sql = String(db.query.mock.calls.at(-1)?.[0]);
+    expect(sql).toContain('ORDER BY m.id DESC');
+    expect(sql).toContain('LIMIT 1');
+    expect(sql).toContain('m.created_at AS createdAt');
+    expect(sql).toContain('m.source_session_id AS sourceSessionId');
+    expect(sql).toContain("m.role = 'USER'");
+    expect(db.query.mock.calls.at(-1)?.[1]).toEqual([10, 20]);
+  });
+
   it('selectUserSearchHits uses bounded UNION branches with two USER hits and an 8192-char prefix', async () => {
     const db = mockDb(null, [
       { sessionId: '31', messageId: '9', role: 'USER', content: '新登录', createdAt: '2026-10-07 10:00:00' },
