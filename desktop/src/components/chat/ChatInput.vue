@@ -208,7 +208,7 @@
 
 <script setup lang="ts">
 import { isElectronClient as isElectronClientApi } from '../../utils/platform'
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, nextTick, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import { shouldDeferFocusToSearchJump } from '../../composables/searchJumpFocus'
 import { useEditor, EditorContent } from '@tiptap/vue-3'
@@ -375,6 +375,35 @@ const fileLoadHint = ref(false)
 let fileLoadHintTimer: ReturnType<typeof setTimeout> | null = null
 /** setContent 会同步触发 onUpdate。恢复过程中编辑器状态还没对齐，先别把半成品写进草稿。 */
 let restoringDraft = false
+
+// ===== 兜底保存守卫（分屏双实例缺陷 2026-12-17-sent-message-still-shows-draft-tag）=====
+// 分屏/跨 Pane 移动后 KeepAlive 缓存出第二个 ChatInput，两实例共用同一草稿键。
+// 旧实例「切键保存 / 卸载兜底保存」若不设防，会把早已被新实例发送清空的文本写回草稿槽位，
+// 列表副标题随之重新挂上「草稿」。守卫两层，缺一不可：
+// 1. dirty：本实例从上次 restore/clear 之后真实产生过内容（用户输入或程序化填充）。
+//    restore 的 setContent 会同步触发 onUpdate，所以置位必须避开 restoringDraft 窗口。
+// 2. observedGenerations：本实例最后观察到的各键写入版本号（setDraft/clearDraft/rekey 推进）。
+//    dirty 只能证明「我编辑过」，挡不住「我编辑之后别人也动过这个键」（另一实例输入覆盖、
+//    发送清空）。兜底保存前比对版本号，别人动过就放弃——同键槽位以最新写入者为准。
+/** 本实例最后观察到的草稿键写入版本号 */
+const observedGenerations = new Map<string, number>()
+/** 本实例在当前编辑器内容基础上是否真实产生过内容 */
+let dirty = false
+function observeDraftGeneration(key: string | null | undefined): void {
+  if (key) observedGenerations.set(String(key), draftStore.getDraftGeneration(key))
+}
+/** 别的实例 / 发送清空在本实例上次观察后写入过该键 */
+function observedGenerationStale(key: string | null | undefined): boolean {
+  if (!key) return false
+  const id = String(key)
+  return (observedGenerations.get(id) ?? 0) !== draftStore.getDraftGeneration(id)
+}
+/** 兜底保存（切键 / 卸载）：未经用户在本实例确认的静默写入，双重设防（见上）。 */
+function saveFallback(key: string | null | undefined): void {
+  if (!dirty || observedGenerationStale(key)) return
+  persistEditor('now', key)
+}
+
 const replyQuotes = ref<ReplyQuote[]>([])
 const draggingFile = ref(false)
 const editorContent = ref('')
@@ -707,6 +736,8 @@ const editor = useEditor({
   },
   onUpdate: ({ editor: ed }) => {
     editorContent.value = ed.getText({ blockSeparator: '\n' })
+    // setContent（restoreDraft）也会同步走到这里，恢复期间不算用户编辑
+    if (!restoringDraft) dirty = true
     panels.handleEditorUpdate()
     // 停在当前会话刷新时，卸载钩子经常来不及跑。文字进内存后由 store 防抖落库。
     persistEditor('debounce')
@@ -752,13 +783,17 @@ function persistEditor(mode: 'debounce' | 'now', key: string | null | undefined 
   if (restoringDraft) return
   if (!key || draftStore.isCleared(key)) return
   draftStore.setDraft(key, buildCurrentDraft(key), mode)
+  // 记下自己刚写出的版本号：之后比对才能发现「别人也写过了」
+  observeDraftGeneration(key)
 }
 
 /** 将当前输入内容写入草稿槽位；key 为空或已被显式清除时跳过 */
 function saveDraft(key?: string | null) {
   persistEditor('now', key)
 }
-saveDraftBeforeEditorDestroy = () => saveDraft(props.draftKey)
+// 兜底保存走 saveFallback：KeepAlive 缓存的旧实例（分屏/跨 Pane 移动）未经本实例确认的
+// 内容不得写回草稿槽位，否则把已发送清空的文本重新写回（2026-12-17 缺陷）。
+saveDraftBeforeEditorDestroy = () => saveFallback(props.draftKey)
 
 /**
  * 恢复指定键的草稿；无草稿则清空编辑器与待发列表。
@@ -768,6 +803,7 @@ function restoreDraft(key?: string | null) {
   if (!editor.value) return
   restoringDraft = true
   let textOnlyKey: string | null = null
+  let restoredNonEmpty = false
   try {
     const d = key ? draftStore.getDraft(key) : undefined
     if (d) {
@@ -776,6 +812,7 @@ function restoreDraft(key?: string | null) {
       // 浅拷贝隔离 store 快照：移除待发文件时的 splice/revoke 不影响草稿槽位
       pendingFiles.value = d.files.map((item) => ({ ...item }))
       replyQuotes.value = (d.quotes ?? []).map(quote => ({ ...quote }))
+      restoredNonEmpty = d.text.trim().length > 0 || d.files.length > 0 || (d.quotes ?? []).length > 0
     } else {
       const meta = key ? draftStore.getDraftMeta(key) : undefined
       if (meta && key) {
@@ -785,6 +822,7 @@ function restoreDraft(key?: string | null) {
         replyQuotes.value = (meta.quotes ?? []).map(quote => ({ ...quote }))
         editor.value.commands.setContent(coerceDraftHtml(meta.html || '', meta.text || ''))
         editorContent.value = meta.text
+        restoredNonEmpty = meta.text.trim().length > 0 || meta.files.length > 0 || meta.quotes.length > 0
         if (meta.files.length > 0) void recoverDraftFiles(key, token)
         else textOnlyKey = key
       } else {
@@ -797,7 +835,13 @@ function restoreDraft(key?: string | null) {
   } finally {
     restoringDraft = false
   }
+  // 恢复出的内容算 dirty（见下），并以此刻库内状态为观察基线。
+  dirty = restoredNonEmpty
   if (textOnlyKey) draftStore.setDraft(textOnlyKey, buildCurrentDraft(textOnlyKey), 'now')
+  // 观察基线 = 恢复后（含 textOnlyKey 的规范化补写）。恢复出的真实内容是编辑器可见态，
+  // 切键 / 卸载时兜底保存把它写回是安全的（与库内一致）；纯文本草稿的换行 html 就靠
+  // 这次写回落库（2026-08 换行修复），所以恢复非空时 dirty 置位而不是复位。
+  observeDraftGeneration(key)
   refreshFileQuoteStale()
 }
 
@@ -829,12 +873,17 @@ async function recoverDraftFiles(key: string, token: number) {
 
 watch(() => props.draftKey, (newKey, oldKey) => {
   // 先按 filesLoading 把文字写上（附件列表仍沿用 meta），再取消这次字节回填。
-  saveDraft(oldKey)
+  // 兜底保存走 saveFallback 双重设防：停用的缓存实例（KeepAlive）没再编辑过、
+  // 或编辑后键已被别的实例/发送清空动过时，不写回旧文本。
+  saveFallback(oldKey)
   if (oldKey) {
     draftStore.cancelFileLoad(oldKey)
     draftStore.deactivateDraftKey(oldKey)
   }
-  if (newKey) draftStore.activateDraftKey(newKey)
+  if (newKey) {
+    draftStore.activateDraftKey(newKey)
+    observeDraftGeneration(newKey)
+  }
   restoreDraft(newKey)
 })
 
@@ -1201,6 +1250,8 @@ function insertText(text: string) {
     ed.chain().focus().insertContent(text).run()
   }
   editorContent.value = ed.getText({ blockSeparator: '\n' })
+  // 程序化填充也是真实内容：切键 / 卸载时允许兜底保存
+  dirty = true
 }
 
 watch(() => props.disabled, (disabled) => {
@@ -1325,14 +1376,34 @@ function clearInput() {
   pendingFiles.value = []
   // 发送成功清空输入时同步清除对应草稿
   if (props.draftKey) draftStore.clearDraft(props.draftKey)
+  // 清空后以「键已被发送清空」为新基准：dirty 复位、版本号对齐（clearDraft 推进了 generation），
+  // 停用缓存实例的兜底保存不得再把旧文本写回该键
+  dirty = false
+  observeDraftGeneration(props.draftKey)
 }
 
 onMounted(() => {
-  if (props.draftKey) draftStore.activateDraftKey(props.draftKey)
+  if (props.draftKey) {
+    draftStore.activateDraftKey(props.draftKey)
+    // restoreDraft 内部会对齐，这里兜底：draftKey 恰好为 null 的挂载（无会话过渡期）
+    observeDraftGeneration(props.draftKey)
+  }
   registerChatInput(props.registerKey, { insertFileReference, addReplyQuote, insertFileRangeQuote })
   restoreDraft(props.draftKey)
 })
 
+// KeepAlive 缓存的分屏实例重新激活时，以库内最新状态为基准恢复：停用期间同键草稿可能
+// 已被活跃实例改写或随发送清空，不恢复会露出陈旧编辑器内容。onMounted 的首次挂载也会
+// 触发一次 activated，用 activatedOnce 跳过。
+const activatedOnce = ref(false)
+onActivated(() => {
+  if (!activatedOnce.value) {
+    activatedOnce.value = true
+    return
+  }
+  dirty = false
+  restoreDraft(props.draftKey)
+})
 /** 输入框是否有未发送内容（文本或附件），供队列消息撤回前检查草稿冲突。 */
 function hasDraft(): boolean {
   return editorContent.value.trim().length > 0 || pendingFiles.value.length > 0 || replyQuotes.value.length > 0
@@ -1358,6 +1429,11 @@ function restoreContent(
       addPendingFile(file)
     }
   }
+  // 撤回回填 / 失败回填是真实待发内容：切键 / 卸载时允许兜底保存。
+  // addPendingImage/addPendingFile 内部的 saveDraft 已对齐版本号；文本部分走 setContent
+  // 不触发 onUpdate，这里显式置位并记账。
+  dirty = true
+  observeDraftGeneration(props.draftKey)
 }
 
 defineExpose({ focusInput, insertFileReference, clearInput, getPlainText, hasDraft, restoreContent, insertText })

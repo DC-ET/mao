@@ -3,7 +3,7 @@
 > 发现时间：2026-12-17 17:44
 > 现象载体：桌面端 / Web / 安卓共用聊天 UI（`desktop/`）；现场会话 `#4322`（模型切换兼容报错）
 > 严重程度：低（仅列表展示错误：已发送并已开始执行的消息，左侧副标题仍带「草稿」标记；不影响消息落库、执行与重发）
-> 当前状态：根因已定位，**未修复**（组件级已复现）
+> 当前状态：**已修复**（dirty + 写入版本号双重守卫 + KeepAlive 重激活恢复；回归单测 `ChatInput.dual-instance-draft.test.ts`）
 > 现场截图：https://ai-agent-mao.obs.cn-east-3.myhuaweicloud.com/uploads/2/1797501169845_image.png
 
 ---
@@ -103,6 +103,11 @@ keyA.value = 's:2'                  // 切走会话：A 的 draftKey 变化 → 
   - **保存确认超时 60s 按失败处理**：`waitForMessageSaved` 超时保留草稿，若服务端实际已落库会出现同样观感（已知既有机制，见 `docs/code-review/2026-08/2026-08-22-code-review-01.md:44`）。
 
 ## 7. 修复建议
+
+> **落地记录（2026-12-17）**：已按方案 A 增强 实现，比文档多一层保护——仅 dirty 挡不住主场景（旧实例 A 的 dirty 在发送前就是 true：用户先在 A 里打的字），故再加「写入版本号比对」：
+> - `draft.ts`：`getDraftGeneration(key)` 暴露 store 内部 `generation` 计数（`setDraft`/`clearDraft`/`rekey` 推进）。
+> - `ChatInput.vue`：`dirty`（`onUpdate` 避开 `restoringDraft` 置位；`restoreDraft`/`clearInput` 复位）+ `observedGenerations`（本实例观察的各键版本号）；切键 `saveDraft(oldKey)` 与 `onBeforeUnmount` 的兜底保存改走 `saveFallback`（dirty + 版本号双守卫）；`onActivated` 重新 `restoreDraft`（首次挂载触发的 activated 跳过）；程序化填充（`restoreContent`/`insertText`）置 dirty。
+> - 回归单测：`ChatInput.dual-instance-draft.test.ts`（5 条：切键写回、卸载写回、覆盖新草稿、正常流不丢草稿、KeepAlive 重激活恢复；修复前 3 条失败、修复后全过）。
 
 **方案 A（推荐）：ChatInput 记录「脏」标记，兜底保存只在用户于本实例真实编辑过时才写**
 

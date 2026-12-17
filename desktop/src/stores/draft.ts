@@ -219,6 +219,11 @@ export const useDraftStore = defineStore('draft', () => {
     return fileLoading.has(String(key))
   }
 
+  /** 键的写入版本号：setDraft / clearDraft / rekey 都会推进。兜底保存用它发现别的实例或发送清空已动过该键。 */
+  function getDraftGeneration(key: string): number {
+    return generation.get(String(key)) ?? 0
+  }
+
   function isCurrentLoad(key: string, token: number): boolean {
     return fileLoading.has(String(key)) && loadTokens.get(String(key)) === token
   }
@@ -732,6 +737,7 @@ export const useDraftStore = defineStore('draft', () => {
     rekey,
     reset,
     isCleared,
+    getDraftGeneration,
     hydrate,
     flushAll,
     isFileLoading,
