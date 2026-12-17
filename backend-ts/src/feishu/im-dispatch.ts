@@ -2,6 +2,14 @@ import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
 
 type Phase = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
+/** 执行收尾交给调度器的相位。RELEASED 只释放占用，不把任务收成完成、失败或取消。 */
+export type ImSettlePhase = Phase | 'RELEASED';
+
+/** COMPLETED / CANCELLED 继续消费下一条；FAILED 与部署排空的 RELEASED 停住。 */
+export function continuesImQueue(phase: string | null | undefined): boolean {
+  return phase === 'COMPLETED' || phase === 'CANCELLED';
+}
+
 interface ImQueue<Row> {
   // 只读探测，既避免空队列反复预约，也用于精确绑定「立即发送」授权。
   peekNext?(sessionId: number): Promise<{ id: number; rankNo: number } | null>;
@@ -34,14 +42,17 @@ export class ImDispatch {
     } finally {
       if (dispatch != null && runId == null) this.active.delete(sessionId);
     }
-    return async (phase: Phase = 'FAILED') => {
+    return async (phase: ImSettlePhase = 'FAILED') => {
       this.active.delete(sessionId);
-      if (runId != null) await dispatch!.finish(sessionId, runId, state.started ? phase : 'RELEASED');
+      if (runId != null) {
+        const outcome = state.started && phase !== 'RELEASED' ? phase : 'RELEASED';
+        await dispatch!.finish(sessionId, runId, outcome);
+      }
     };
   }
 
   async drain<Row>(sessionId: number, queue: ImQueue<Row> | undefined, executing: (() => boolean),
-    execute: (item: Row) => Promise<Phase>): Promise<Phase | 'EMPTY' | null> {
+    execute: (item: Row) => Promise<ImSettlePhase>): Promise<ImSettlePhase | 'EMPTY' | null> {
     if (queue == null) return 'EMPTY';
     const dispatch = sessionDispatch();
     let missedId: number | undefined;
@@ -53,7 +64,7 @@ export class ImDispatch {
       // 负排序号仅由卡片鉴权后的 jumpToFront 写入。普通入队永远是正数。
       const finish = await this.reserve(sessionId, head && head.rankNo < 0 ? 'MANUAL_PROMOTE' : 'AUTO_DRAIN');
       if (finish == null) return null;
-      let phase: Phase = 'FAILED';
+      let phase: ImSettlePhase = 'FAILED';
       try {
         const row = head ? await queue.claimNext(sessionId, head.id) : await queue.claimNext(sessionId);
         // 指定行被取消/换头时不能把授权转交下一条。释放后重新仲裁。

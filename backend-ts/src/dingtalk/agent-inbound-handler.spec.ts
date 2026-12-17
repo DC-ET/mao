@@ -67,6 +67,38 @@ describe('AgentDingtalkInboundHandler sessions', () => {
       expect(relay).not.toHaveBeenCalled();
     } finally { spy.mockRestore(); }
   });
+
+  it('部署排空停循环时不改卡片、不收终态', async () => {
+    let phase = 'IDLE';
+    const execute = vi.fn(async () => { phase = 'RESUMING'; });
+    const onExecutionFinished = vi.fn(async () => undefined);
+    const afterDelivery = vi.fn(async () => undefined);
+    const onReply = vi.fn(async () => undefined);
+    const updates: string[] = [];
+    const { handler: inbound } = handler({
+      sessionService: {
+        getOrCreateSession: async () => ({ id: 20, workspace: '/ws', executionUserId: 9 }),
+        saveUserMessage: async () => 11,
+        getLatestAssistantReply: async () => '回复',
+        updatePhase: async () => undefined,
+        getPhase: async () => phase,
+      },
+      harnessService: { prepareMessage: () => 'evt', execute },
+      createCancelFlag: () => ({ get: () => phase === 'RESUMING', set: () => undefined }),
+      createProgressCard: async () => ({
+        update: async (status: string) => { updates.push(status); },
+      }),
+      onExecutionFinished,
+      afterDelivery,
+      onReply,
+    });
+    await inbound.onMessage(context());
+    expect(execute).toHaveBeenCalled();
+    expect(onExecutionFinished).not.toHaveBeenCalled();
+    expect(afterDelivery).not.toHaveBeenCalled();
+    expect(onReply).not.toHaveBeenCalled();
+    expect(updates).not.toContain('CANCELLED');
+  });
   it('switches the private pointer when --- arrives and the chat is idle', async () => {
     const settleCancel = vi.fn();
     const createSession = vi.fn(async () => ({ id: 30 }));

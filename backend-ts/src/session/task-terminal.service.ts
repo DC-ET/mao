@@ -136,6 +136,15 @@ export class TaskTerminalService {
       );
       return;
     }
+    // 蓝绿排空先把仍在执行的会话标成 RESUMING，再复用取消标记停循环。
+    // 循环退出时各入口会按用户取消收成 CANCELLED / COMPLETED / FAILED；这里必须让路，
+    // 否则新实例看不到 RESUMING，任务不会续跑。
+    if (previous.phase === 'RESUMING') {
+      console.info(
+        `Ignoring terminal transition for draining session: sessionId=${sessionId}, to=${phase}`,
+      );
+      return;
+    }
     // FAILED 时将错误信息持久化到 runtimeStatusJson，刷新后前端可恢复
     if (phase === 'FAILED' && failureReason != null && failureReason.trim().length > 0) {
       await this.sessionService.updateRuntimeStatus(sessionId, { executionError: failureReason });

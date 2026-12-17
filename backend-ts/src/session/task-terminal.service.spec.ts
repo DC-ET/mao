@@ -141,6 +141,19 @@ describe('TaskTerminalService memory extraction dispatch', () => {
     expect(extraction.extractForSession).toHaveBeenCalledTimes(1);
   });
 
+  it('部署排空的 RESUMING 会话不接受终态覆盖', async () => {
+    for (const phase of ['COMPLETED', 'FAILED', 'CANCELLED'] as const) {
+      const h = build({ phase: 'RESUMING' });
+      await h.terminal.finishExecution(11, 7, phase, 'exec-1', phase === 'FAILED' ? 'boom' : undefined);
+      expect(h.sessionService.updatePhase).not.toHaveBeenCalled();
+      expect(h.sessionService.updateRuntimeStatus).not.toHaveBeenCalled();
+      expect(h.sessionService.markLastMessageFinished).not.toHaveBeenCalled();
+      expect(h.memoryJobs).toHaveLength(0);
+      await flush(h);
+      expect(h.inbox.recordTaskTerminal).not.toHaveBeenCalled();
+    }
+  });
+
   it('doesNotDispatchOnAlreadyTerminalSession', async () => {
     const h = build({ phase: 'COMPLETED' });
     await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');

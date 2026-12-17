@@ -1,4 +1,5 @@
-import { ImDispatch, canRelayImQueue } from './im-dispatch.js';
+import { ImDispatch, canRelayImQueue, continuesImQueue, type ImSettlePhase } from './im-dispatch.js';
+import { isDeployResumingPhase } from '../harness/core/deploy-interrupt.js';
 import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import type { FeishuHarnessService, FeishuInboundContext, FeishuInboundHandler, FeishuNormalizedMessage, FeishuReply, CancelFlag, FeishuTaskQueuePort, FeishuQueuePayload, FeishuQueueStoredContext, FeishuInboundQueueRow } from './types.js';
@@ -395,26 +396,26 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       outcome = { ok: true };
       // 卡片回调不等模型，后台任务持有预约直至终态处理结束。
       void (async () => {
-        let phase: 'COMPLETED' | 'FAILED' | 'CANCELLED' = 'FAILED';
+        let phase: ImSettlePhase = 'FAILED';
         try {
           phase = await this.runRetry(sessionId, progress);
         } finally {
           this.interrupted.delete(sessionId);
           await finish(phase);
         }
-        if (phase !== 'FAILED') await this.drainNextIfPending(sessionId);
+        if (continuesImQueue(phase)) await this.drainNextIfPending(sessionId);
       })().catch((error) => console.error(`飞书重试后台执行未捕获异常, sessionId=${sessionId}`, error));
     });
     return outcome;
   }
 
   /** 重试执行主体：不 saveUserMessage / prepareMessage，直接 execute 续跑历史。 */
-  private async runRetry(sessionId: number, progress: FeishuCardProgress): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  private async runRetry(sessionId: number, progress: FeishuCardProgress): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
     let executionId = '';
     let cardListener: FeishuCardProgressListener | null = null;
-    let outcome: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+    let outcome: ImSettlePhase = 'FAILED';
     const stubContext = {
       accountId: '0', chatType: 'unknown', chatId: null, senderId: null, senderUnionId: null,
       messageId: null, senderType: 'user', messageType: 'text', text: '', mentions: [],
@@ -462,6 +463,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         retryRuntimeUserId,
       );
       if (cancelFlag.get()) {
+        if (await this.isDeployResuming(sessionId)) return 'RELEASED';
         const wasInterrupted = this.interrupted.has(sessionId);
         await this.options.sessionService.cleanupIncompleteTail?.(sessionId);
         await cardListener.cancel(wasInterrupted);
@@ -820,7 +822,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     }
     // 空闲路径：加锁 + 双重校验后执行；执行期间持有锁，保证 claim 语义与消息保序。
     let executed = false;
-    let phase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+    let phase: ImSettlePhase = 'FAILED';
     await this.withLock(sessionId, async () => {
       if (await this.isBusyOrRecovering(sessionId)) {
         await this.enqueueMessage(sessionId, context, message, session);
@@ -850,7 +852,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     // 但附件落库与上一轮成败无关，FAILED 也必须落，否则用户发的文件只留在内存里、
     // 后续提问在会话历史中看不到文件路径。
     if (executed) {
-      void this.flushAttachmentsAndDrain(sessionId, session.executionUserId ?? context.maoUserId ?? null, phase !== 'FAILED')
+      void this.flushAttachmentsAndDrain(sessionId, session.executionUserId ?? context.maoUserId ?? null, continuesImQueue(phase))
         .catch((error) => {
           console.error(`飞书队列消费接力异常, sessionId=${sessionId}`, error);
         });
@@ -870,11 +872,12 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
   private async executeDirect(
     sessionId: number, context: FeishuInboundContext, message: unknown,
     session: { id: number; executionUserId?: number | null },
-  ): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  ): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
     try {
       const result = await this.runExecution(sessionId, context, message, session.executionUserId ?? context.maoUserId ?? null, cancelFlag);
+      if (result.deployResume) return 'RELEASED';
       // 回复发送失败不影响执行终态：任务已完成，队列仍应按 result.phase 决策是否接力。
       if (result.text) {
         await this.replyTerminalFallback(context, result.text, result.phase, sessionId, result.round);
@@ -925,7 +928,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     });
     // 仅当认领到任务且本轮执行未失败时继续接力（队列空则停止，避免无限递归；
     // 失败则停止自动消费下一条，避免基于失败上下文继续执行）。
-    if (phase != null && phase !== 'FAILED') {
+    if (continuesImQueue(phase)) {
       void this.drainNext(sessionId).catch((error) => {
         console.error(`飞书队列消费接力异常, sessionId=${sessionId}`, error);
       });
@@ -945,6 +948,13 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     }
   }
 
+  /** 排空已把本会话标成 RESUMING。停循环即可，不改卡片、不落取消终态。 */
+  private isDeployResuming(sessionId: number): Promise<boolean> {
+    const read = this.options.sessionService.getPhase;
+    if (read == null) return Promise.resolve(false);
+    return isDeployResumingPhase(read, sessionId);
+  }
+
   /** 判断会话是否繁忙（内存 busy、WS 侧执行占用、或 DB phase 活跃——口径与 isActivePhase 统一，含崩溃恢复中）。 */
   private async isBusyOrRecovering(sessionId: number): Promise<boolean> {
     if (this.busy.has(sessionId)) return true;
@@ -957,14 +967,18 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
     return isActivePhase(phase);
   }
 
-  private async executeQueued(sessionId: number, row: FeishuInboundQueueRow): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  private async executeQueued(sessionId: number, row: FeishuInboundQueueRow): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
-    let phase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+    let phase: ImSettlePhase = 'FAILED';
     try {
       // reconstructFromQueue 内 JSON.parse 可能抛错：必须置于 try 内，确保 finally 清理队列行。
       const { context, message } = reconstructFromQueue(row);
       const result = await this.runExecution(sessionId, context, message, row.maoUserId, cancelFlag, row);
+      if (result.deployResume) {
+        phase = 'RELEASED';
+        return phase;
+      }
       phase = result.phase;
       // 回复发送失败不影响执行终态：queueRow 仍会清理，且不把执行成功误判为 FAILED 而暂停队列。
       if (result.text) {
@@ -1000,7 +1014,7 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
   private async runExecution(
     sessionId: number, context: FeishuInboundContext, message: unknown,
     executionUserId: number | null, cancelFlag: CancelFlag, queueRow?: FeishuInboundQueueRow | null,
-  ): Promise<{ text: string | null; phase: 'COMPLETED' | 'CANCELLED' | 'FAILED'; round: number | undefined }> {
+  ): Promise<{ text: string | null; phase: 'COMPLETED' | 'CANCELLED' | 'FAILED'; round: number | undefined; deployResume?: boolean }> {
     let executionId = '';
     let cardListener: FeishuCardProgressListener | null = null;
     try {
@@ -1047,6 +1061,9 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
         executionUserId,
       );
       if (cancelFlag.get()) {
+        if (await this.isDeployResuming(sessionId)) {
+          return { text: null, phase: 'CANCELLED', round: cardListener?.currentRound, deployResume: true };
+        }
         const wasInterrupted = this.interrupted.has(sessionId);
         await this.options.sessionService.cleanupIncompleteTail?.(sessionId);
         await cardListener?.cancel(wasInterrupted);

@@ -529,6 +529,39 @@ describe('AgentFeishuInboundHandler', () => {
     expect(onExecutionFinished).toHaveBeenCalledWith(7, expect.anything(), 'e', 'CANCELLED');
   });
 
+  it('部署排空停循环时不改进度卡、不发已取消、不收终态', async () => {
+    let phase: string | null = null;
+    const sessionService = makeSessionService({
+      getPhase: vi.fn(async () => phase),
+      cleanupIncompleteTail: vi.fn(async () => 0),
+    });
+    const flag = makeFlag();
+    const harness = {
+      prepareMessage: vi.fn(() => 'e'),
+      execute: vi.fn(async () => { phase = 'RESUMING'; flag.set(true); }),
+    };
+    const updates: Array<{ status: string; content: string }> = [];
+    const onReply = vi.fn(async (): Promise<string | null> => null);
+    const onExecutionFinished = vi.fn(async () => undefined);
+    const handler = new AgentFeishuInboundHandler({
+      sessionService,
+      harnessService: harness as never,
+      createCancelFlag: () => flag,
+      createProgressCard: vi.fn(async () => ({
+        update: async (status: string, _round: number, content: string) => {
+          updates.push({ status, content });
+        },
+      })),
+      listenerFactory: async () => listener,
+      onReply,
+      onExecutionFinished,
+    });
+    await handler.onMessage(makeContext());
+    expect(onExecutionFinished).not.toHaveBeenCalled();
+    expect(onReply).not.toHaveBeenCalled();
+    expect(updates.some((item) => item.status === 'CANCELLED')).toBe(false);
+  });
+
   it('progress cancel shows 任务已取消 not 被下一条指令中断', async () => {
     const sessionService = makeSessionService({
       cleanupIncompleteTail: vi.fn(async () => 1),

@@ -47,6 +47,7 @@ function makeRunner(
     cleanupIncompleteTail: vi.fn().mockResolvedValue(0),
     updatePhase: vi.fn().mockResolvedValue(undefined),
     getMessages: vi.fn().mockResolvedValue([]),
+    getSession: vi.fn(async () => session),
     extractVisibleText: (content: string | null) => content,
   };
   const taskTerminalService = { finishExecution: vi.fn().mockResolvedValue(undefined) };
@@ -245,6 +246,18 @@ describe('CrashRecoveryRunner.createExtraListeners', () => {
     await Promise.all(pending);
     expect(cancel).toHaveBeenCalled();
     expect(taskTerminalService.finishExecution).toHaveBeenCalledWith(7, 42, 'CANCELLED', expect.any(String));
+  });
+
+  it('部署排空的 RESUMING 不改卡片、不落取消、不走终态回调', async () => {
+    const cancel = vi.fn().mockResolvedValue(true);
+    const extra: RecoveryExtraListener = { onContentDelta: () => {}, onError: () => {}, cancel };
+    const ctx = makeRunner(async () => extra, { cancelled: true });
+    ctx.sessionService.getSession.mockResolvedValue({ ...ctx.session, phase: 'RESUMING' });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(ctx.taskTerminalService.finishExecution).not.toHaveBeenCalled();
+    expect(ctx.onExecutionFinished).not.toHaveBeenCalled();
   });
 
   it('onExecutionFinishedReceivesPhaseFailedWhenRecoveryFails', async () => {

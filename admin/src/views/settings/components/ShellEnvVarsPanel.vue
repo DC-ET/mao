@@ -116,9 +116,11 @@ async function saveEnabled(next: string | number | boolean) {
     ElMessage.success(value === 'true' ? '已开启环境变量注入' : '已关闭环境变量注入')
   } catch {
     enabled.value = previous
+    return
   } finally {
     savingEnabled.value = false
   }
+  await fetchRows()
 }
 
 interface SystemEnvRow {

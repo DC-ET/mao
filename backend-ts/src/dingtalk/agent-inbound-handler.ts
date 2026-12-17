@@ -1,4 +1,5 @@
-import { ImDispatch, canRelayImQueue } from '../feishu/im-dispatch.js';
+import { ImDispatch, canRelayImQueue, continuesImQueue, type ImSettlePhase } from '../feishu/im-dispatch.js';
+import { isDeployResumingPhase } from '../harness/core/deploy-interrupt.js';
 import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
 import { randomUUID } from 'node:crypto';
 import { FeishuCardProgressListener, countCompletedAgentRounds, type FeishuCardProgress } from '../feishu/card-progress-listener.js';
@@ -200,14 +201,14 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       }
       outcome = { ok: true };
       void (async () => {
-        let phase: 'COMPLETED' | 'FAILED' | 'CANCELLED' = 'FAILED';
+        let phase: ImSettlePhase = 'FAILED';
         try {
           phase = await this.runRetry(sessionId, progress);
         } finally {
           this.interrupted.delete(sessionId);
           await finish(phase);
         }
-        if (phase !== 'FAILED') await this.drainNextIfPending(sessionId);
+        if (continuesImQueue(phase)) await this.drainNextIfPending(sessionId);
       })().catch((error) => console.error(`钉钉重试后台执行未捕获异常, sessionId=${sessionId}`, error));
     });
     return outcome;
@@ -397,7 +398,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       return null;
     }
     let executed = false;
-    let phase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
+    let phase: ImSettlePhase = 'FAILED';
     await this.withLock(session.id, async () => {
       if (await this.isBusyOrRecovering(session.id)) {
         await this.enqueueMessage(session.id, context, built, session);
@@ -423,7 +424,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       }
     });
     if (executed) {
-      void this.flushAttachmentsAndDrain(session.id, session.executionUserId ?? context.maoUserId ?? null, phase !== 'FAILED')
+      void this.flushAttachmentsAndDrain(session.id, session.executionUserId ?? context.maoUserId ?? null, continuesImQueue(phase))
         .catch((error) => console.error(`钉钉队列消费接力异常, sessionId=${session.id}`, error));
     }
     return null;
@@ -431,11 +432,12 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
 
   private async executeDirect(
     sessionId: number, context: DingtalkInboundContext, built: BuiltMessage, session: DingtalkSessionRef,
-  ): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  ): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
     try {
       const result = await this.runExecution(sessionId, context, built, session.executionUserId ?? context.maoUserId ?? null, cancelFlag);
+      if (result.deployResume) return 'RELEASED';
       if (result.text) await this.reply(context, result.text, sessionId);
       await this.options.afterDelivery?.(sessionId, result.phase);
       return result.phase;
@@ -447,7 +449,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
   private async runExecution(
     sessionId: number, context: DingtalkInboundContext, built: BuiltMessage,
     executionUserId: number | null, cancelFlag: CancelFlag, queueRow?: DingtalkInboundQueueRow | null,
-  ): Promise<{ text: string | null; phase: 'COMPLETED' | 'CANCELLED' | 'FAILED' }> {
+  ): Promise<{ text: string | null; phase: 'COMPLETED' | 'CANCELLED' | 'FAILED'; deployResume?: boolean }> {
     let executionId = '';
     let cardListener: FeishuCardProgressListener | null = null;
     let savedId: number | null = null;
@@ -488,6 +490,9 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         cancelFlag, executionUserId,
       );
       if (cancelFlag.get()) {
+        if (await this.isDeployResuming(sessionId)) {
+          return { text: null, phase: 'CANCELLED', deployResume: true };
+        }
         const wasInterrupted = this.interrupted.has(sessionId);
         await this.options.sessionService.cleanupIncompleteTail?.(sessionId);
         const cancelled = await cardListener?.cancel(wasInterrupted);
@@ -519,7 +524,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     }
   }
 
-  private async runRetry(sessionId: number, progress: FeishuCardProgress): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  private async runRetry(sessionId: number, progress: FeishuCardProgress): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
     let cardListener: FeishuCardProgressListener | null = null;
@@ -553,6 +558,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
         sessionId, null, CompositeAgentEventListener.of(listener, cardListener), cancelFlag, retryRuntimeUserId,
       );
       if (cancelFlag.get()) {
+        if (await this.isDeployResuming(sessionId)) return 'RELEASED';
         await this.options.sessionService.cleanupIncompleteTail?.(sessionId);
         const cancelled = await cardListener.cancel(this.interrupted.has(sessionId));
         await this.options.onExecutionFinished?.(sessionId, stub, executionId, 'CANCELLED');
@@ -608,7 +614,7 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
     else await this.reply(context, '当前任务执行中，你的消息已排队等待处理。', sessionId);
   }
 
-  private async drainNext(sessionId: number, executionUserId: number | null): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED' | null> {
+  private async drainNext(sessionId: number, executionUserId: number | null): Promise<ImSettlePhase | null> {
     const queueService = this.options.queueService;
     // 本次排空链确认「队列为空且会话空闲」时置位：链尾接力消费平台排队消息（message_queue）。
     let drainedIdle = false;
@@ -659,20 +665,21 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       return;
     }
     const phase = await this.drainNext(sessionId, executionUserId);
-    if (phase != null && phase !== 'FAILED') {
+    if (continuesImQueue(phase)) {
       void this.drainNext(sessionId, executionUserId).then((next) => {
-        if (next != null && next !== 'FAILED') void this.flushAttachmentsAndDrain(sessionId, executionUserId);
+        if (continuesImQueue(next)) void this.flushAttachmentsAndDrain(sessionId, executionUserId);
       }).catch((error) => console.error(`钉钉队列消费接力异常, sessionId=${sessionId}`, error));
     }
   }
 
-  private async executeQueued(sessionId: number, row: DingtalkInboundQueueRow): Promise<'COMPLETED' | 'CANCELLED' | 'FAILED'> {
+  private async executeQueued(sessionId: number, row: DingtalkInboundQueueRow): Promise<ImSettlePhase> {
     const cancelFlag = this.options.createCancelFlag?.(sessionId) ?? NOOP_CANCEL_FLAG;
     this.cancelFlags.set(sessionId, cancelFlag);
     try {
       const payload = JSON.parse(row.payload) as DingtalkQueuePayload;
       const context = contextFromQueue(payload, row);
       const result = await this.runExecution(sessionId, context, { persisted: payload.persisted, forModel: payload.forModel }, row.maoUserId, cancelFlag, row);
+      if (result.deployResume) return 'RELEASED';
       if (result.text) await this.reply(context, result.text, sessionId);
       await this.options.afterDelivery?.(sessionId, result.phase);
       return result.phase;
@@ -684,6 +691,13 @@ export class AgentDingtalkInboundHandler implements DingtalkInboundHandler {
       this.removeCancelFlag(sessionId, cancelFlag);
       await this.options.queueService?.complete(row.id).catch((error) => console.error(`钉钉队列行清理失败, queueId=${row.id}`, error));
     }
+  }
+
+  /** 排空已把本会话标成 RESUMING。停循环即可，不改卡片、不落取消终态。 */
+  private isDeployResuming(sessionId: number): Promise<boolean> {
+    const read = this.options.sessionService.getPhase;
+    if (read == null) return Promise.resolve(false);
+    return isDeployResumingPhase(read, sessionId);
   }
 
   private async isBusyOrRecovering(sessionId: number): Promise<boolean> {

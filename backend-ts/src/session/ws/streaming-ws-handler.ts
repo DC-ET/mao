@@ -8,6 +8,7 @@ import { imageUrlFromPart } from '../session-vo.js';
 import { stripImageUrlLines } from '../util/image-url-annotation.js';
 import { normalizeReportedLocalSkillsDir } from '../../harness/skill/local-skills-dir.js';
 import { queueWaitMsOf } from '../../openapi/open-api-call-log.logic.js';
+import { isDeployResumingPhase } from '../../harness/core/deploy-interrupt.js';
 
 /** 轻量读取入站帧类型：鉴权窗口排队只关心是否为 auth，解析失败按未知类型处理。 */
 function peekFrameType(payload: string): string | null {
@@ -1986,10 +1987,14 @@ export class StreamingWsHandler {
         // busy 入队的带来源消息：队列真正执行到终态后按绑定回写（定时任务 lastExecutionStatus /
         // Webhook 触发器连续失败计数），避免永久停在 QUEUED / 失败计数丢失
         // 未跨越原子交接点：由协调器在释放事务内恢复认领，不能结算来源或接力。
+        // 部署排空复用了取消标记，但相位已是 RESUMING：只释放调度，不把定时任务记成取消。
+        const deployResume = cancelFlag.get() && await this.isDeployResuming(sessionId);
         if (awaitingHandoff && claim?.runId) {
           if (this.queueSettlements.get(sessionId) === boundSettlement) this.queueSettlements.delete(sessionId);
           await this.finishDispatch(sessionId, claim.runId, 'RELEASED');
           await this.sendQueueUpdated(sessionId, userId);
+        } else if (deployResume) {
+          if (this.queueSettlements.get(sessionId) === boundSettlement) this.queueSettlements.delete(sessionId);
         } else if (boundSettlement != null && this.queueSettlements.get(sessionId) === boundSettlement) {
           await this.settleQueuedBinding(sessionId, terminalPhase);
         }
@@ -1998,9 +2003,15 @@ export class StreamingWsHandler {
         if (boundLiveSource != null && this.liveSourceBindings.get(sessionId) === boundLiveSource) {
           this.liveSourceBindings.delete(sessionId);
         }
-        if (!awaitingHandoff && timing?.runId) await this.finishDispatch(sessionId, timing.runId, cancelFlag.get() ? 'CANCELLED' : terminalPhase);
+        if (!awaitingHandoff && timing?.runId) {
+          await this.finishDispatch(
+            sessionId, timing.runId,
+            deployResume ? 'RELEASED' : cancelFlag.get() ? 'CANCELLED' : terminalPhase,
+          );
+        }
         // 定时任务/OpenRun 直跑由调用方归还预约，不在归还前发起接力。
-        if (this.deps.dispatch ? timing?.runId && !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
+        // 排空中的旧实例不再接力消费，避免在拆通道前又开一轮。
+        if (!deployResume && (this.deps.dispatch ? timing?.runId && !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED')) {
           await this.autoConsumeQueue(sessionId, userId);
         }
       }
@@ -2575,11 +2586,18 @@ export class StreamingWsHandler {
           }
         }
       } finally {
-        if (runId) await this.finishDispatch(sideSessionId, runId, flag.get() ? 'CANCELLED' : terminalPhase);
-      }
-      // 与 runExecution 一致：调度模式下停止后保留队列，不能自动启动下一轮。
-      if (runId ? !flag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
-        await this.autoConsumeQueue(sideSessionId, userId);
+        const deployResume = flag.get() && await this.isDeployResuming(sideSessionId);
+        if (runId) {
+          await this.finishDispatch(
+            sideSessionId, runId,
+            deployResume ? 'RELEASED' : flag.get() ? 'CANCELLED' : terminalPhase,
+          );
+        }
+        // 与 runExecution 一致：调度模式下停止后保留队列，不能自动启动下一轮。
+        // 排空中不再接力。变量留在本 finally 内，避免外层读到未赋值。
+        if (!deployResume && (runId ? !flag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED')) {
+          await this.autoConsumeQueue(sideSessionId, userId);
+        }
       }
     });
   }
@@ -2834,17 +2852,24 @@ export class StreamingWsHandler {
           this.deps.agentLoop.removeCancelFlag(sessionId);
           this.deps.activityHeartbeat.clear(sessionId);
         }
-        if (retryTaskId != null && session.parentSessionId != null) {
+        const deployResume = cancelFlag.get() && await this.isDeployResuming(sessionId);
+        if (!deployResume && retryTaskId != null && session.parentSessionId != null) {
           // 重试结束后收敛子代理 execution 记录并按需向主代理投递结果；
           // 簿记失败不影响会话终态（session.phase 已由 finishXxxSession 落库）。
+          // 排空中断不把重试记成取消，留给新实例按 RESUMING 续跑。
           try {
             await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, terminalPhase, attemptNo);
           } catch (e) {
             console.error(`Failed to finalize subagent retry for task ${retryTaskId}`, e);
           }
         }
-        if (runId) await this.finishDispatch(sessionId, runId, cancelFlag.get() ? 'CANCELLED' : terminalPhase);
-        if (this.deps.dispatch ? !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED') {
+        if (runId) {
+          await this.finishDispatch(
+            sessionId, runId,
+            deployResume ? 'RELEASED' : cancelFlag.get() ? 'CANCELLED' : terminalPhase,
+          );
+        }
+        if (!deployResume && (this.deps.dispatch ? !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED')) {
           await this.autoConsumeQueue(sessionId, userId);
         }
       }
@@ -3828,6 +3853,14 @@ export class StreamingWsHandler {
       await this.deps.taskTerminalService.finishExecution(sessionId, userId, 'FAILED', executionId, reason);
     }
     return 'FAILED';
+  }
+
+  /** 排空已把会话标成 RESUMING。取消标记只停循环，调度按释放处理。 */
+  private isDeployResuming(sessionId: number): Promise<boolean> {
+    return isDeployResumingPhase(
+      async (id) => (await this.deps.sessionService.getSession(id))?.phase,
+      sessionId,
+    );
   }
 
   private async finishCancelledSession(

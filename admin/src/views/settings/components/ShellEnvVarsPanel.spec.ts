@@ -75,10 +75,14 @@ describe('Shell 环境变量卡片', () => {
     expect(card?.querySelectorAll('.env-switch')).toHaveLength(1)
     expect(root.querySelector('.env-switch')?.getAttribute('data-on')).toBe('1')
 
+    const listedBeforeToggle = vi.mocked(apiGet).mock.calls.length
+    expect(listedBeforeToggle).toBeGreaterThan(0)
+
     root.querySelector<HTMLButtonElement>('.env-switch')?.click()
-    await nextTick()
-    await Promise.resolve()
-    expect(api.put).toHaveBeenCalledWith('/system-settings/shell.envVars.enabled', { value: 'false' })
-    expect(apiGet).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/system-settings/shell.envVars.enabled', { value: 'false' })
+      expect(vi.mocked(apiGet).mock.calls.length).toBe(listedBeforeToggle + 1)
+    })
+    expect(vi.mocked(apiGet).mock.calls.at(-1)?.[0]).toBe('/admin/system-env-variables')
   })
 })
