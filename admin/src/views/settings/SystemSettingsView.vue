@@ -21,13 +21,13 @@
             <div v-for="group in tocGroups" :key="group.label" class="toc-group">
               <div
                 class="toc-group-header"
-                :class="{ expanded: expandedGroup === group.label }"
+                :class="{ expanded: isGroupExpanded(group.label) }"
                 @click="toggleGroup(group.label)"
               >
                 <el-icon class="toc-chevron"><ArrowRight /></el-icon>
                 <span>{{ group.label }}</span>
               </div>
-              <div v-if="expandedGroup === group.label" class="toc-group-items">
+              <div v-if="isGroupExpanded(group.label)" class="toc-group-items">
                 <div
                   v-for="item in group.sections"
                   :key="item.id"
@@ -67,6 +67,7 @@
               <ShellEnvVarsPanel
                 v-else-if="section.kind === 'shell-env'"
                 :can-write="canWrite"
+                :enabled-row="shellEnvEnabledRow"
               />
               <CloudApprovalConfigPanel
                 v-else-if="section.kind === 'cloud-approval'"
@@ -395,9 +396,8 @@ const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' |
       { kind: 'integration', name: 'harness-webpage' },
       { kind: 'integration', name: 'harness-shell' },
       { kind: 'integration', name: 'terminal' },
-      // 三级环境变量：系统层变量 + 注入总开关（category 承载 shell.envVars.enabled）
+      // 三级环境变量：系统变量列表与注入总开关 shell.envVars.enabled 同一张卡片
       { kind: 'shell-env', name: 'shell-env' },
-      { kind: 'category', name: 'Shell 环境' },
       // 云端智能审批（2026-12-16 技术方案）：独立面板渲染，不在 category 键值行里
       { kind: 'cloud-approval', name: 'cloud-approval' },
       { kind: 'category', name: '审批' },
@@ -450,9 +450,11 @@ const ADMIN_MENU_HIDDEN_KEY = 'admin.menu.hidden'
  *  设置页没有它的专属面板，故整行排除——否则「运行环境」分类卡片会把它渲染成一行只读 JSON，
  *  对人零信息量，还会被设置搜索收录成死条目（搜到但页面上没有对应控件）。 */
 const BROWSER_DEPS_STATUS_KEY = 'browser_deps.status'
+/** 环境变量注入总开关：与系统变量列表同卡，不单独占「Shell 环境」分类。 */
+const SHELL_ENV_VARS_ENABLED_KEY = 'shell.envVars.enabled'
 const SPECIAL_KEYS = new Set([
   ...INTEGRATION_KEYS, COMPANY_SSO_KEY, ECP_CONFIG_KEY, CONTAINER_INHERIT_KEY, CONTAINER_EXTRA_HOSTS_KEY,
-  CONTAINER_AUTO_UPGRADE_KEY, ADMIN_MENU_HIDDEN_KEY, BROWSER_DEPS_STATUS_KEY,
+  CONTAINER_AUTO_UPGRADE_KEY, ADMIN_MENU_HIDDEN_KEY, BROWSER_DEPS_STATUS_KEY, SHELL_ENV_VARS_ENABLED_KEY,
   // 云端审批策略：专属面板渲染（2026-12-16），不进「审批」通用键值卡（P2-8）
   'cloudApproval.policy',
 ])
@@ -463,6 +465,7 @@ function excludedFromCategoryCard(key: string): boolean {
 }
 const containerInheritRow = computed(() => settings.value.find((item) => item.settingKey === CONTAINER_INHERIT_KEY))
 const containerExtraHostsRow = computed(() => settings.value.find((item) => item.settingKey === CONTAINER_EXTRA_HOSTS_KEY))
+const shellEnvEnabledRow = computed(() => settings.value.find((item) => item.settingKey === SHELL_ENV_VARS_ENABLED_KEY))
 const agents = ref<any[]>([])
 const models = ref<any[]>([])
 const decisionModels = ref<any[]>([])
@@ -769,7 +772,9 @@ const tocGroups = computed<TocGroup[]>(() => {
                       ? '容器管理'
                       : decl.kind === 'git-default-credentials'
                         ? 'Git 默认凭证'
-                        : decl.name,
+                        : decl.kind === 'cloud-approval'
+                          ? '云端智能审批'
+                          : decl.name,
       })
     }
     if (sections.length > 0) groups.push({ label: group.label, sections })
@@ -806,21 +811,31 @@ const locatorFields = computed(() =>
 
 const firstIntegrationName = computed(() => toc.value.find((section) => section.kind === 'integration')?.name ?? '')
 
-/** 手风琴：当前展开的分组 label。默认仅显示分组标题，滚动时自动跟随当前所在分组展开。 */
-const expandedGroup = ref('')
+/** 已展开的分组 label。各组独立展开/收起；滚动或搜索定位只补开当前组，不收起其他组。 */
+const expandedGroups = ref<string[]>([])
+
+function isGroupExpanded(label: string) {
+  return expandedGroups.value.includes(label)
+}
 
 function toggleGroup(label: string) {
-  expandedGroup.value = expandedGroup.value === label ? '' : label
+  expandedGroups.value = isGroupExpanded(label)
+    ? expandedGroups.value.filter((item) => item !== label)
+    : [...expandedGroups.value, label]
+}
+
+/** 补开一组。已展开时返回 false，避免滚动跟随把已经打开的组再滚一次。 */
+function expandGroup(label: string) {
+  if (label === '' || isGroupExpanded(label)) return false
+  expandedGroups.value = [...expandedGroups.value, label]
+  return true
 }
 
 /** 横盘高亮所在分组后自动展开该组（组内条目随之显示，高亮项滚入目录可视区）。 */
 watch(
   () => tocGroups.value.find((group) => group.sections.some((section) => section.id === activeSection.value))?.label ?? '',
   (label) => {
-    if (label !== '' && expandedGroup.value !== label) {
-      expandedGroup.value = label
-      ensureActiveItemVisible()
-    }
+    if (expandGroup(label)) ensureActiveItemVisible()
   }
 )
 
@@ -841,8 +856,8 @@ function ensureActiveItemVisible() {
 watch(
   () => tocGroups.value.length,
   (count) => {
-    if (count > 0 && expandedGroup.value === '' && activeSection.value === '') {
-      expandedGroup.value = tocGroups.value[0]!.label
+    if (count > 0 && expandedGroups.value.length === 0 && activeSection.value === '') {
+      expandedGroups.value = [tocGroups.value[0]!.label]
     }
   },
   { immediate: true }
@@ -861,7 +876,7 @@ let flashTimer = 0
 function locateSetting(hit: SearchHit) {
   activeSection.value = hit.sectionId
   const group = tocGroups.value.find((item) => item.sections.some((section) => section.id === hit.sectionId))
-  if (group) expandedGroup.value = group.label
+  if (group) expandGroup(group.label)
   locateLockUntil = Date.now() + 900
   nextTick(() => {
     const el = document.getElementById(hit.fieldId)
@@ -1069,7 +1084,7 @@ onActivated(() => {
   letter-spacing: 0.5px;
 }
 
-/* 手风琴目录：默认只显示分组标题行，展开的组内条目挂在分组自己的导轨线上，边界清晰 */
+/* 分组目录：默认只显示分组标题行，展开的组内条目挂在分组自己的导轨线上，边界清晰 */
 .toc-list {
   display: flex;
   flex-direction: column;

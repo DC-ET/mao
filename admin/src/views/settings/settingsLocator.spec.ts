@@ -109,6 +109,26 @@ describe('searchSettings', () => {
     })
   })
 
+  it('注入总开关定位到 Shell 环境变量卡片，不落到 Shell 环境分类', () => {
+    const indexedSwitch = buildSettingsLocatorFields({
+      rows: [{
+        settingKey: 'shell.envVars.enabled',
+        category: 'Shell 环境',
+        description: '环境变量注入总开关（关闭后三层变量全部不注入，仅保留平台内置凭据）',
+      }],
+      integrationGroups: [],
+      panelFields: PANEL_LOCATOR_FIELDS,
+      coveredKeys: new Set(['shell.envVars.enabled']),
+    })
+    const { hits } = searchSettings(indexedSwitch, sections, 'shell.envVars.enabled')
+    expect(hits.some((hit) => hit.sectionId === 'setting-cat-Shell 环境')).toBe(false)
+    expect(hits[0]).toMatchObject({
+      section: 'Shell 环境变量',
+      key: 'shell.envVars.enabled',
+      fieldId: 'setting-field-shell.envVars.enabled',
+    })
+  })
+
   it('已被专属面板覆盖的 key 不再指向分类卡片', () => {
     const { hits } = searchSettings(indexed, sections, '容器自动升级')
     expect(hits.some((hit) => hit.section === '运行环境')).toBe(false)

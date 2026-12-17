@@ -283,11 +283,11 @@ CLI：`mao http-tool list|enabled|stats|create|update|delete|set-enabled|test`�
 - **文件与存储**：上传（存储模式 local/oss/cos/obs、访问前缀、单文件大小上限）、阿里云 OSS / 腾讯云 COS / 华为云 OBS 对象存储（预签名直传，凭证 AES 加密、一键探针测试；详见 [settings.md](settings.md#图片附件存储模式uploadstoragemode)）
 - **Agent 引擎**：Agent 运行（0.0.88 迁入，线程池与 WS 超时重启生效）、LLM 超时与重试、上下文压缩（Harness 调参 0.0.89 迁入，保存后重启后端生效）
 - **模型任务**：会话（`session.titleModelId` 标题生成，留空使用当前会话所用模型：会话已选模型，否则 Agent 默认模型，再否则系统默认模型）、代码（`git.commitMessageModelId` Git 提交信息，留空使用系统默认模型）、Git 默认凭证（按域名托管系统默认 Token，列表只显示前 4 位和后 4 位，留空表示不修改）、记忆（`memory.extractionModelId` 记忆自动抽取，留空使用系统默认模型）
-- **工具与终端**：网络工具（Tavily / TinyFish 搜索实现切换与各自 API Key，0.0.83 新增双实现）、网页抓取、Shell 会话、云端终端、审批（审批模型与前置决策模型下拉；决策模型在「模型管理 → 决策模型」维护与「测试决策」，系统设置页不再有 Jev 测试按钮）、自定义 HTTP 工具（`tools.http.privateAllowlist` 内网放行 CIDR 清单，见 [http-tool.md](http-tool.md)）、Shell 环境变量（系统级变量与总开关 `shell.envVars.enabled`，变量 CRUD 见 [env.md](env.md)）
+- **工具与终端**：网络工具（Tavily / TinyFish 搜索实现切换与各自 API Key，0.0.83 新增双实现）、网页抓取、Shell 会话、云端终端、Shell 环境变量（同一张卡片：系统级变量列表与注入总开关 `shell.envVars.enabled`，拨动即保存，见 [env.md](env.md)）、云端智能审批（目录名即卡片名；全局默认关闭，见 [settings.md](settings.md)）、审批（审批模型与前置决策模型下拉；决策模型在「模型管理 → 决策模型」维护与「测试决策」，系统设置页不再有 Jev 测试按钮）、自定义 HTTP 工具（`tools.http.privateAllowlist` 内网放行 CIDR 清单，见 [http-tool.md](http-tool.md)）
 - **通知与消息**：任务通知（0.0.88 迁入，即时生效）、微信（`weixin.agentId` / `weixin.modelId` 微信通道 Agent 与模型）
 - **平台与运维**：分享（匿名分享链接开关）、审计（日志保留天数）、运行环境（工作区与 Skill 目录，只读展示）、容器管理（用户列显示「显示名称」，没有则显示用户名；Agent 列显示 Agent 名称；用户或 Agent 已删除时回落 `#ID`。列表可按关键词、状态、在册、忙碌筛选，并在本地分页；有筛选时「重建全部」只处理筛选结果的全部页，不只处理当前页）、菜单可见性（`admin.menu.hidden`，部署级隐藏不用的功能菜单；隐藏不影响访问权限，「系统设置」不可隐藏，详见「左侧菜单」）
 
-读写需 `settings:read` / `settings:write` 权限。页面左侧目录按上述分两级展示（默认折叠为分组标题行，点击分组或滚动到该组内容时自动展开），可快速跳转分组；滚动右侧配置时目录固定不跟随页面滚走。不知道某一项在哪一组时，用标题栏里的搜索：按中文名称、说明或配置 key（如「空闲超时」「smtp」「harness.shell」）匹配，结果标出「分组 / 卡片」，回车或点击后滚到该项并高亮。同名配置（例如 Shell 会话的「空闲超时」和云端终端的「空闲回收」）靠这条路径区分。CLI：`mao settings list|set`（见 [settings.md](settings.md)）。
+读写需 `settings:read` / `settings:write` 权限。页面左侧目录按上述分两级展示（默认折叠为分组标题行，点击分组或滚动到该组内容时自动展开；已展开的分组互不影响，展开另一组不会把其他组收起），可快速跳转分组；滚动右侧配置时目录固定不跟随页面滚走。不知道某一项在哪一组时，用标题栏里的搜索：按中文名称、说明或配置 key（如「空闲超时」「smtp」「harness.shell」）匹配，结果标出「分组 / 卡片」，回车或点击后滚到该项并高亮。同名配置（例如 Shell 会话的「空闲超时」和云端终端的「空闲回收」）靠这条路径区分。CLI：`mao settings list|set`（见 [settings.md](settings.md)）。
 
 ## 浮窗助手（0.0.298 起）
 

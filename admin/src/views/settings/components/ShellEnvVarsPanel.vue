@@ -16,6 +16,17 @@
         class="config-tip"
       />
 
+      <div :id="SHELL_ENV_ENABLED_FIELD_ID" class="setting-field injection-switch">
+        <div class="switch-label">环境变量注入总开关（关闭后三层变量全部不注入，仅保留平台内置凭据）</div>
+        <el-switch
+          :model-value="enabled"
+          :disabled="!canWrite || savingEnabled"
+          :loading="savingEnabled"
+          @change="saveEnabled"
+        />
+        <div class="field-hint">shell.envVars.enabled</div>
+      </div>
+
       <el-table :data="rows" v-loading="loading" size="small" stripe>
         <template #empty><el-empty description="暂无系统环境变量" :image-size="48" /></template>
         <el-table-column prop="envKey" label="变量名" min-width="180" show-overflow-tooltip />
@@ -65,11 +76,50 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, apiGet } from '../../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { SHELL_ENV_ENABLED_FIELD_ID } from '../settingsSearchCatalog'
 
-defineProps<{ canWrite: boolean }>()
+const props = defineProps<{
+  canWrite: boolean
+  enabledRow?: { value?: string | null } | null
+}>()
+
+const SHELL_ENV_VARS_ENABLED_KEY = 'shell.envVars.enabled'
+const enabled = ref(true)
+const savingEnabled = ref(false)
+
+/** 与后端 shellEnvVarsEnabled 同口径：缺省或非 false/0 视为开启。 */
+function isInjectionEnabled(raw: string | null | undefined): boolean {
+  const value = String(raw ?? '').trim().toLowerCase()
+  return value !== 'false' && value !== '0'
+}
+
+watch(
+  () => props.enabledRow?.value,
+  (value) => {
+    if (savingEnabled.value) return
+    enabled.value = isInjectionEnabled(value)
+  },
+  { immediate: true },
+)
+
+async function saveEnabled(next: string | number | boolean) {
+  if (!props.canWrite || savingEnabled.value) return
+  const value = next === true || next === 'true' || next === 1 || next === '1' ? 'true' : 'false'
+  const previous = enabled.value
+  enabled.value = value === 'true'
+  savingEnabled.value = true
+  try {
+    await api.put(`/system-settings/${SHELL_ENV_VARS_ENABLED_KEY}`, { value })
+    ElMessage.success(value === 'true' ? '已开启环境变量注入' : '已关闭环境变量注入')
+  } catch {
+    enabled.value = previous
+  } finally {
+    savingEnabled.value = false
+  }
+}
 
 interface SystemEnvRow {
   id: number
@@ -206,4 +256,11 @@ onMounted(() => {
 .group-header { display: flex; align-items: center; justify-content: space-between; }
 .group-title { font-weight: 600; }
 .config-tip { margin-bottom: 12px; }
+.injection-switch {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--mao-border);
+}
+.switch-label { font-size: 13px; line-height: 1.5; margin-bottom: 8px; }
+.field-hint { font-size: 12px; color: var(--mao-muted); line-height: 1.4; margin-top: 2px; }
 </style>
