@@ -143,9 +143,11 @@
             <ExecutionModeIcon :mode="row.executionMode" />
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="72" align="center">
+        <el-table-column prop="source" label="来源" width="100">
           <template #default="{ row }">
-            <SessionSourceIcon :source="row.source" />
+            <el-tag :type="sessionSourceTagType(row.source)" size="small">
+              {{ sessionSourceLabel(row.source) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="phase" label="任务阶段" width="120">
@@ -212,7 +214,9 @@
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">来源</span>
-            <SessionSourceIcon :source="row.source" />
+            <el-tag :type="sessionSourceTagType(row.source)" size="small">
+              {{ sessionSourceLabel(row.source) }}
+            </el-tag>
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">类型</span>
@@ -372,10 +376,9 @@ import { api, apiGet, apiPost } from '../../api'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
-import { SESSION_SOURCE_OPTIONS } from '../../utils/sessionSourceLabels'
+import { SESSION_SOURCE_OPTIONS, sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
 import SessionTypeMark from './components/SessionTypeMark.vue'
 import ExecutionModeIcon from './components/ExecutionModeIcon.vue'
-import SessionSourceIcon from './components/SessionSourceIcon.vue'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { useAuthStore } from '../../stores/auth'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'

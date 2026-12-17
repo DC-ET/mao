@@ -41,7 +41,7 @@
 
 **活跃时间窗（0.0.460 起）**：会话按 `last_activity_at`、关键词消息按 `created_at` 在同一窗口内过滤。非关键词列表默认最近 7 天，也可用 `1d`/`3d`/`7d`/`30d`/`90d`/`all`；管理后台关键词表单默认最近 7 天，可改选任意历史区间。为了限制数据库扫描，关键词搜索只接受 1～7 个自然日：直接调用 API / CLI 时须用 `--date-from/--date-to` 显式传递完整区间（`--range all`、30d、90d 或缺少完整日期会被拒绝）。窗口按北京时间（Asia/Shanghai）日历日切分，起止日均包含；`last_activity_at` 为空的存量会话在带时间窗时不可见（非关键词 `--range all` 可见）。
 
-关键词会同时匹配标题、摘要与消息正文。消息正文默认只搜对话双方（`USER`/`ASSISTANT`），命中片段 `matchSnippet` 同口径——工具输出、读到的文件内容、`ls` 文件名不再把会话顶上来；要反查工具输出里的词时加 `--search-scope all`（等同旧口径，含 `TOOL`/`SYSTEM`）。记录带 `sessionType`（`NORMAL`/`SIDE_TASK`/`SUBAGENT`）与 `parentSessionId`，以及所属 Agent 的 `agentAvatarUrl`（无图为 `null`，未查到 Agent 时缺省）。管理后台列表「类型 / 执行模式 / 来源」三列用图标：主会话显示 Agent 头像（无图时用名称首字），边路任务与子代理用客户端同款图标；执行模式用云朵（云端）和显示器（本地）；来源用渠道商标与对应入口图标。悬停看到中文说明，`parentSessionId` 非空时带上父会话编号。详情页仍用文字标签。
+关键词会同时匹配标题、摘要与消息正文。消息正文默认只搜对话双方（`USER`/`ASSISTANT`），命中片段 `matchSnippet` 同口径——工具输出、读到的文件内容、`ls` 文件名不再把会话顶上来；要反查工具输出里的词时加 `--search-scope all`（等同旧口径，含 `TOOL`/`SYSTEM`）。记录带 `sessionType`（`NORMAL`/`SIDE_TASK`/`SUBAGENT`）与 `parentSessionId`，以及所属 Agent 的 `agentAvatarUrl`（无图为 `null`，未查到 Agent 时缺省）。管理后台列表「类型」「执行模式」用图标：主会话显示 Agent 头像（无图时用名称首字），边路任务与子代理用客户端同款图标；执行模式用云朵（云端）和显示器（本地）。悬停看到中文说明，`parentSessionId` 非空时带上父会话编号。来源列和详情页仍用文字标签。
 
 **消息命中有约 60 秒缓存**：同一关键词 + 搜索范围 + 时间窗的「哪些会话的消息命中」结果在后端进程内缓存 60 秒（翻页、重复搜索直接复用），这段时间内新写入的消息不会让新会话出现在结果里，等缓存过期后再搜即可；标题 / 摘要匹配不受缓存影响。命中会话超过 2000 个时退回逐会话检索；管理端搜索 SQL 带 3 秒服务端执行上限，并与用户搜索共用并发闸门，超时直接提示搜索繁忙，不会降级成全历史扫描。此时请缩小时间窗或换更具体的关键词。
 
@@ -181,7 +181,7 @@ mao admin-session recover-failed run --session-ids 431,473
 
 列表记录与详情 VO 均含 `pendingQuestionCount`：当前等待用户回答的提问数量（内存态，此时 `phase` 仍为 `RUNNING`）。`phase=RUNNING` 且该值大于 0 表示会话正在等用户答复，管理后台「任务阶段」显示为「等待回复」。
 
-列表记录与详情 VO 均含 `sessionType` 与 `parentSessionId`：`sessionType` 取 `NORMAL`（主会话，缺省同）/`SIDE_TASK`（边路任务）/`SUBAGENT`（子代理）；`parentSessionId` 为边路 / 子代理会话的父会话 ID，主会话为 `null`。列表另含 `agentAvatarUrl`（查到 Agent 时出现，无图为 `null`），供「类型」列的主会话头像使用。管理后台列表这三列以及「执行模式」「来源」以图标展示，悬停为中文说明；详情页仍是文字标签。
+列表记录与详情 VO 均含 `sessionType` 与 `parentSessionId`：`sessionType` 取 `NORMAL`（主会话，缺省同）/`SIDE_TASK`（边路任务）/`SUBAGENT`（子代理）；`parentSessionId` 为边路 / 子代理会话的父会话 ID，主会话为 `null`。列表另含 `agentAvatarUrl`（查到 Agent 时出现，无图为 `null`），供「类型」列的主会话头像使用。管理后台列表「类型」「执行模式」以图标展示，悬停为中文说明；「来源」和详情页仍是文字标签。
 
 列表记录与详情 VO 均含 `failureReason`：`phase=FAILED` 时的失败原因（后端在终态落库的 `executionError`），非失败态为 `null`。管理后台列表的「失败」标签悬浮展示、详情页「会话信息」展示完整文本；移动端列表限 3 行预览。
 

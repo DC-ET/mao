@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import ElementPlus from 'element-plus'
 import SessionTypeMark from './SessionTypeMark.vue'
 import ExecutionModeIcon from './ExecutionModeIcon.vue'
-import SessionSourceIcon from './SessionSourceIcon.vue'
 
 const mounted: Array<{ app: App; root: HTMLElement }> = []
 
@@ -40,21 +39,14 @@ describe('会话列表图标', () => {
     expect(sub.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('由主会话委派的子代理')
   })
 
-  it('执行模式用云朵和显示器，来源能区分 Web 与飞书', async () => {
+  it('执行模式用云朵和显示器', async () => {
     const cloud = mount(ExecutionModeIcon, { mode: 'CLOUD' })
     const local = mount(ExecutionModeIcon, { mode: 'LOCAL' })
-    const web = mount(SessionSourceIcon, { source: 'web' })
-    const feishu = mount(SessionSourceIcon, { source: 'feishu' })
     await nextTick()
 
     expect(cloud.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('云端')
     expect(cloud.querySelector('.mode-cloud')).not.toBeNull()
     expect(local.querySelector('.mode-local')).not.toBeNull()
-    expect(web.querySelector('.tone-web')).not.toBeNull()
-    expect(web.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Web')
-    const logo = feishu.querySelector('img')
-    expect(logo).not.toBeNull()
-    expect(logo?.getAttribute('src')).toContain('feishu')
-    expect(feishu.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('飞书')
+    expect(local.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('本地')
   })
 })

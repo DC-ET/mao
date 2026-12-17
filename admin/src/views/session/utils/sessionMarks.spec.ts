@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionSource } from '@mao/contracts'
 import {
-  SESSION_SOURCE_GLYPHS,
   agentInitial,
   executionModeKind,
   executionModeTip,
-  sessionSourceGlyph,
   sessionTypeKind,
   sessionTypeTip,
 } from './sessionMarks'
@@ -50,19 +47,5 @@ describe('executionModeKind', () => {
     expect(executionModeTip('CLOUD')).toBe('云端')
     expect(executionModeTip('LOCAL')).toBe('本地')
     expect(executionModeTip(null)).toBe('-')
-  })
-})
-
-describe('sessionSourceGlyph', () => {
-  it('覆盖全部来源，缺省当 Web，未知来源不编造图标', () => {
-    const sources: SessionSource[] = [
-      'web', 'embed', 'desktop', 'cli', 'android', 'feishu', 'dingtalk', 'weixin', 'signal', 'openapi',
-    ]
-    for (const source of sources) {
-      expect(sessionSourceGlyph(source)).toBe(SESSION_SOURCE_GLYPHS[source])
-    }
-    expect(sessionSourceGlyph(null)).toBe('web')
-    expect(sessionSourceGlyph('')).toBe('web')
-    expect(sessionSourceGlyph('fax')).toBeNull()
   })
 })
