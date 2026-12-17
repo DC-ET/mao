@@ -122,25 +122,27 @@
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="title" label="标题" min-width="200">
           <template #default="{ row }">
-            <div>{{ row.title || '-' }}</div>
-            <div v-if="row.matchSnippet" class="match-snippet" :title="row.matchSnippet">命中消息：{{ row.matchSnippet }}</div>
+            <div class="title-cell">
+              <ExecutionModeIcon :mode="row.executionMode" />
+              <div class="title-body">
+                <div class="title-text">{{ row.title || '-' }}</div>
+                <div v-if="row.matchSnippet" class="match-snippet" :title="row.matchSnippet">命中消息：{{ row.matchSnippet }}</div>
+              </div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column prop="userName" label="用户" width="120" show-overflow-tooltip />
-        <el-table-column prop="agentName" label="Agent" width="120" show-overflow-tooltip />
-        <el-table-column label="类型" width="72" align="center">
+        <el-table-column label="Agent" width="160">
           <template #default="{ row }">
-            <SessionTypeMark
-              :session-type="row.sessionType"
-              :parent-session-id="row.parentSessionId"
-              :agent-name="row.agentName"
-              :agent-avatar-url="row.agentAvatarUrl"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="执行模式" width="96" align="center">
-          <template #default="{ row }">
-            <ExecutionModeIcon :mode="row.executionMode" />
+            <div class="agent-cell">
+              <SessionTypeMark
+                :session-type="row.sessionType"
+                :parent-session-id="row.parentSessionId"
+                :agent-name="row.agentName"
+                :agent-avatar-url="row.agentAvatarUrl"
+              />
+              <span class="agent-name" :title="row.agentName || undefined">{{ row.agentName || '-' }}</span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column prop="source" label="来源" width="100">
@@ -189,6 +191,7 @@
       <div v-else class="mobile-card-list">
         <el-card v-for="row in sessions" :key="row.id" shadow="hover">
           <div class="mobile-card-head">
+            <ExecutionModeIcon :mode="row.executionMode" />
             <span class="mobile-card-title">{{ row.title || '-' }}</span>
             <el-tag :type="phaseTagType(row.phase, row.pendingQuestionCount)" size="small">{{ phaseLabel(row.phase, row.pendingQuestionCount) }}</el-tag>
           </div>
@@ -206,26 +209,21 @@
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">Agent</span>
-            <span>{{ row.agentName || '-' }}</span>
-          </div>
-          <div class="mobile-card-row">
-            <span class="mobile-card-label">模式</span>
-            <ExecutionModeIcon :mode="row.executionMode" />
+            <span class="agent-cell">
+              <SessionTypeMark
+                :session-type="row.sessionType"
+                :parent-session-id="row.parentSessionId"
+                :agent-name="row.agentName"
+                :agent-avatar-url="row.agentAvatarUrl"
+              />
+              <span class="agent-name">{{ row.agentName || '-' }}</span>
+            </span>
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">来源</span>
             <el-tag :type="sessionSourceTagType(row.source)" size="small">
               {{ sessionSourceLabel(row.source) }}
             </el-tag>
-          </div>
-          <div class="mobile-card-row">
-            <span class="mobile-card-label">类型</span>
-            <SessionTypeMark
-              :session-type="row.sessionType"
-              :parent-session-id="row.parentSessionId"
-              :agent-name="row.agentName"
-              :agent-avatar-url="row.agentAvatarUrl"
-            />
           </div>
           <div class="mobile-card-row">
             <span class="mobile-card-label">Token</span>
@@ -870,6 +868,38 @@ onActivated(() => {
 .disabled-btn-wrap {
   display: inline-flex;
   margin: 0;
+}
+
+.title-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.title-text {
+  line-height: 24px;
+}
+
+.agent-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .match-snippet {
