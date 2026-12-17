@@ -1885,12 +1885,15 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   color: var(--aw-primary);
 }
 
-/* 工作区「环境变量」整行入口按钮：重置 button 默认样式，沿用 .workspace-action-row 视觉 */
+/* 工作区「环境变量」整行入口按钮：重置 button 默认样式，沿用 .workspace-action-row 视觉。
+   浏览器给 button 的默认字号是 13.333px，不继承正文。图标是 1em，漏掉 font-size
+   时齿轮会比同列文件夹（正文 17px）小一圈。 */
 .env-vars-entry {
   appearance: none;
   border: none;
   background: transparent;
   font-family: inherit;
+  font-size: inherit;
   width: calc(100% + 12px);
 }
 
