@@ -114,6 +114,8 @@ function harness(options: {
     enabledFor(userId: number): Promise<boolean>;
     execute(input: { userId: number; agentId: number; scriptPath: string; timeoutSeconds: number; env: Record<string, string>; credentials?: unknown }): Promise<ScriptProbeResult>;
   };
+  /** 触发等待上限 ms（超时用例注入短值）。 */
+  triggerTimeoutMs?: number;
 } = {}): Harness {
   const watchers = new Map<number, SignalWatcher>();
   const initial = options.watcher ?? watcher();
@@ -265,6 +267,7 @@ function harness(options: {
     larkUatProvider: options.larkUatProvider,
     baseUrlProvider: options.baseUrlProvider,
     containerScriptProbe: options.containerScriptProbe as never,
+    triggerTimeoutMs: options.triggerTimeoutMs,
   });
 
   return { service, watchers, sessions, checks, probeExecute, scriptProbeExecute, scriptProjectsRoot: options.scriptProjectsRoot ?? null, openRun, notify, markChecked, recordFailure, getSession, nextCheckId };
@@ -550,6 +553,28 @@ describe('WatcherService.runCheck', () => {
   // 回归：触发失败曾只调 recordFailure 而不传 checkId，另起一行 check——
   // 同一次轮询落「changed=1,error=null」与「changed=0,error=预算」两行自相矛盾的记录。
   // 且基线 hash 不推进，目标值不变时下一轮再次判为「变化」并重新发起 Agent 运行。
+  it('触发等待超时：落 error、推进基线并结束本次轮询（不占死单飞）', async () => {
+    const h = harness({
+      watcher: watcher({ lastValueHash: 'oldhash', lastValueSnippet: 'old-body' }),
+      probe: () => probeResult({ body: 'new-body', bodyBytes: Buffer.from('new-body', 'utf8') }),
+      triggerTimeoutMs: 20,
+    });
+    // 模拟触发卡在等会话锁：openRun 永不返回
+    h.openRun.run.mockImplementation(() => new Promise(() => undefined));
+    await h.service.runCheck(1);
+    expect(h.checks).toHaveLength(1);
+    expect(h.checks[0]!.changed).toBe(1);
+    expect(h.checks[0]!.triggeredSessionId).toBeNull();
+    expect(h.checks[0]!.error).toContain('触发等待超时');
+    expect(h.recordFailure).toHaveBeenCalledTimes(1);
+    // 基线推进，释放单飞后再轮询同值不会重复触发
+    expect(h.watchers.get(1)!.lastValueHash).toBe(sha256('new-body'));
+    await h.service.runCheck(1);
+    expect(h.openRun.run).toHaveBeenCalledTimes(1);
+    expect(h.checks).toHaveLength(2);
+    expect(h.checks[1]!.changed).toBe(0);
+  });
+
   it('reuses the check row and advances the baseline when the trigger fails', async () => {
     const h = harness({
       watcher: watcher({

@@ -5,7 +5,7 @@ import { ErrorCode } from '../common/error-code.js';
 import { formatDateTime } from '../common/json.js';
 import { ASKPASS, gitTokenEnvKey } from '../common/git-askpass.js';
 import { isReservedEnvKey } from '../common/sensitive-env.js';
-import type { OpenRunService } from '../openapi/open-run.service.js';
+import type { OpenRunInput, OpenRunResult, OpenRunService } from '../openapi/open-run.service.js';
 import type { SignalWatcher, SignalWatcherCheck, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from './types.js';
 import { isScriptCompareMode, isSignalCompareMode, isSignalProbeType, isSignalTriggerMode, isSignalWatcherStatus, SIGNAL_PROBE_METHODS, WATCHER_WARNING_TRIGGER_RATE_LIMITED } from './types.js';
 import type { MysqlSignalWatcherRepository, MysqlSignalCheckRepository } from './signal.repository.js';
@@ -40,6 +40,12 @@ export const WATCHER_MAX_INTERVAL_MINUTES = 1440;
 export const WATCHER_RECENT_CHECKS = 50;
 /** 立即测试端点返回的响应体样本长度。 */
 export const WATCHER_TEST_SAMPLE_CHARS = 200;
+/**
+ * 单次触发（openRun.run）的最长等待时间：从触发调用到拿到准入结论（直跑/入队）。
+ * 有界兜底，防止等会话锁/下游异常时哨兵单飞被一条记录永久占住、后续轮询全被吞。
+ * 超时按触发失败落 error、推进基线并释放单飞标记。
+ */
+export const WATCHER_TRIGGER_TIMEOUT_MS = 60_000;
 /** 立即测试端点脚本探针的 stdout 样本长度（技术方案 §4 步骤 4.2 定案 500 字）。 */
 export const SCRIPT_PROBE_TEST_SAMPLE_CHARS = 500;
 
@@ -131,6 +137,8 @@ export interface WatcherServiceDeps {
   larkUatProvider?: (userId: number) => Promise<{ appId: string; uat: string } | null>;
   /** 站点地址（装配传 settingService.getSiteBaseUrl），注入 MAO_BASE_URL。 */
   baseUrlProvider?: () => Promise<string | null>;
+  /** 单次触发等待上限 ms（测试可注入短值；缺省 WATCHER_TRIGGER_TIMEOUT_MS）。 */
+  triggerTimeoutMs?: number;
 }
 
 /** 新建 / 编辑的入参（请求头与 body 为明文，服务层负责加密）。 */
@@ -706,6 +714,8 @@ export class WatcherService {
     // 后者在「指针刚被判失效并清库」时仍是旧 id，拿它判断会让新会话永不回写，
     // 复用模式在指针失效一次后退化成每次新建。
     let effectiveReuseId: number | null = null;
+    let targetSessionId: number | null = null;
+    const triggerStartedAt = Date.now();
     try {
       const prompt = renderWatcherPrompt(watcher.promptTemplate, {
         // {url} 占位符（V189）：脚本哨兵渲染脚本路径（判定对象），HTTP 哨兵渲染探测地址
@@ -723,7 +733,6 @@ export class WatcherService {
       // - REUSE_SESSION（技术方案 2026-10-27 §3.2.3）：指针失效清指针走新建，不计连败；
       // - SPECIFIED_SESSION（技术方案 2026-11-17 §4.3.6）：失效**不降级新建**，抛具体原因
       //   判触发失败计连败——静默改道会重新制造「触发结果用户不可感知」这个原始问题。
-      let targetSessionId: number | null = null;
       if (fresh.triggerMode === 'REUSE_SESSION') {
         let reuseId = fresh.reuseSessionId;
         if (reuseId != null && !(await this.isReusableSession(watcher, reuseId))) {
@@ -737,12 +746,12 @@ export class WatcherService {
           throw new BusinessException(ErrorCode.PARAM_INVALID, '指定会话模式未配置执行会话，请在设置中重新选择');
         }
         // 失效即失败：BusinessException 落入下方 catch → markCheckError + recordFailure 既有口径
-        await this.assertSpecifiedSession(watcher.userId, fresh.specifiedSessionId, watcher.agentId);
         targetSessionId = fresh.specifiedSessionId;
+        await this.assertSpecifiedSession(watcher.userId, fresh.specifiedSessionId, watcher.agentId);
       }
       // 本次实际触发时间（上海时间、秒精度）：合并排队消息时作为正文时间头，不用消费时间。
       const triggeredAt = formatDateTime(Date.now());
-      const outcome = await this.deps.openRun.run({
+      const outcome = await this.runTrigger({
         userId: watcher.userId,
         agentId: watcher.agentId,
         message: prompt,
@@ -752,8 +761,16 @@ export class WatcherService {
         signal: { watcherId: watcher.id!, triggeredAt },
       });
       sessionId = outcome.sessionId;
+      harnessLog(
+        'info',
+        `[signal] trigger ${outcome.queued ? 'queued' : 'started'} watcherId=${watcher.id} mode=${fresh.triggerMode} sessionId=${sessionId} elapsedMs=${Date.now() - triggerStartedAt}`,
+      );
     } catch (e) {
       failure = e;
+      harnessLog(
+        'warn',
+        `[signal] trigger failed watcherId=${watcher.id} targetSessionId=${targetSessionId ?? 'new'} elapsedMs=${Date.now() - triggerStartedAt}: ${errorMessage(e)}`,
+      );
     }
 
     if (sessionId != null) {
@@ -807,6 +824,29 @@ export class WatcherService {
   }
 
   // ── 内部 ─────────────────────────────────────────────────────────────────
+
+  /**
+   * 触发调用加等待上限：准入（含等会话锁）必须在有限时间内给出结论。
+   * 超时抛普通 Error，走既有触发失败路径（markCheckError + 基线推进 + 计连败退避），
+   * 同时让 runCheck 尽快返回、释放调度器的 inFlight 单飞标记。
+   */
+  private async runTrigger(input: OpenRunInput): Promise<OpenRunResult> {
+    const timeoutMs = this.deps.triggerTimeoutMs ?? WATCHER_TRIGGER_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        this.deps.openRun.run(input),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`触发等待超时：${Math.round(timeoutMs / 1000)} 秒内未完成会话准入`));
+          }, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer != null) clearTimeout(timer);
+    }
+  }
 
   /**
    * 按属主运行模式执行脚本。Docker 模式进容器；host 模式或未装配容器桥时在后端宿主执行。

@@ -2,6 +2,7 @@ import * as coordinator from '../session/session-dispatch-coordinator.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH, OpenRunService, type OpenRunDeps } from './open-run.service.js';
+import { withSessionLock } from '../schedule/scheduled-task.service.js';
 import type { Message, Session } from '../domain/types.js';
 
 function session(overrides: Partial<Session> = {}): Session {
@@ -367,6 +368,36 @@ describe('哨兵相邻排队消息追加合并（技术方案 2026-12-15）', ()
       await h.service.run({ userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'API', signal });
       expect(h.enqueueSignal).not.toHaveBeenCalled();
       expect(h.enqueue).toHaveBeenCalledTimes(2);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('准入结束后释放会话锁：liveExecution 执行期间同会话其他准入不被阻塞', async () => {
+    const { dispatch, spy } = mockDispatch(async () => 'r1');
+    try {
+      const h = makeHarness();
+      h.enqueueSignal.mockResolvedValue('miss');
+      let releaseLive!: () => void;
+      const liveGate = new Promise<void>((resolve) => { releaseLive = resolve; });
+      let markEntered!: () => void;
+      const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+      h.liveExecution.mockImplementationOnce(async () => {
+        markEntered();
+        await liveGate;
+      });
+      const running = h.service.run({ userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal });
+      await entered;
+      try {
+        const acquired = await Promise.race([
+          withSessionLock(11, async () => 'acquired' as const),
+          new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+        ]);
+        expect(acquired).toBe('acquired');
+      } finally {
+        releaseLive();
+      }
+      const result = await running;
+      expect(result.queued).toBe(false);
+      expect(dispatch.finish).toHaveBeenCalledWith(11, 'r1', 'COMPLETED');
     } finally { spy.mockRestore(); }
   });
 
