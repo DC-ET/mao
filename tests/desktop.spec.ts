@@ -733,9 +733,21 @@ test.describe('Desktop - Settings entry', () => {
     await page.getByRole('button', { name: '用户菜单' }).click()
     await page.getByRole('menuitem', { name: '设置' }).click()
     await expect(page.locator('.settings-layout')).toBeVisible({ timeout: 10_000 })
-    // 设置页内齿轮入口隐藏，避免设置页顶栏重复一个进入设置页的图标
+    // 设置页内隐藏仅工作台有效的入口：齿轮、左侧面板、右侧面板
     await expect(page.locator('.settings-toggle')).toHaveCount(0)
+    await expect(page.locator('[aria-label="左侧面板"]')).toHaveCount(0)
+    await expect(page.locator('[aria-label="右侧面板"]')).toHaveCount(0)
+    // 「返回工作台」移至顶栏左侧，侧边栏不再重复出现
+    const backBtn = page.locator('.top-nav .nav-back-btn')
+    await expect(backBtn).toBeVisible()
+    await expect(backBtn).toContainText('返回工作台')
+    await expect(page.locator('.settings-sidebar .settings-back')).toHaveCount(0)
     await expect(page.locator('.settings-title')).toHaveText('设置')
+    // 点击顶栏「返回工作台」回到工作台并恢复面板图标
+    await backBtn.click()
+    await expect(page.getByRole('heading', { name: '今天想完成什么？' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[aria-label="左侧面板"]')).toBeVisible()
+    await expect(page.locator('[aria-label="右侧面板"]')).toBeVisible()
   })
 
   test('should open settings from top-nav gear icon left of avatar', async ({ page }) => {

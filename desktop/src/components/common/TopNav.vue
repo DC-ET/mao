@@ -46,12 +46,17 @@
           </div>
         </el-tooltip>
         -->
-        <el-tooltip v-if="isSettingsRoute" content="返回工作台" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-          <div class="theme-toggle" role="button" aria-label="返回工作台" @click="goBackFromSettings">
-            <el-icon :size="16"><ArrowLeft /></el-icon>
-          </div>
-        </el-tooltip>
-        <el-tooltip content="左侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
+        <button
+          v-if="isSettingsRoute"
+          type="button"
+          class="nav-back-btn"
+          aria-label="返回工作台"
+          @click="goBackFromSettings"
+        >
+          <el-icon :size="14"><ArrowLeft /></el-icon>
+          <span>返回工作台</span>
+        </button>
+        <el-tooltip v-if="!isSettingsRoute" content="左侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
           <div class="theme-toggle" role="button" aria-label="左侧面板" @click="toggleLeft">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
@@ -116,7 +121,7 @@
       </div>
     </div>
     <div class="nav-right">
-      <el-tooltip content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
+      <el-tooltip v-if="!isSettingsRoute" content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
         <div class="theme-toggle" role="button" aria-label="右侧面板" @click="toggleRight">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
@@ -677,6 +682,51 @@ async function handleCommand(command: string) {
   gap: 5px;
   -webkit-app-region: no-drag;
   margin-right: 5px;
+}
+
+.nav-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  border: none;
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--aw-nav-text-muted);
+  font-size: var(--aw-text-fine);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: var(--aw-tracking);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s, background 0.15s;
+}
+
+@media (pointer: coarse) {
+  .nav-back-btn::before {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+
+.nav-back-btn:hover {
+  color: var(--aw-nav-text);
+  background: rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="dark"] .nav-back-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nav-back-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 .nav-links {

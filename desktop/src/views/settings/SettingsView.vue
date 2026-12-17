@@ -1,10 +1,6 @@
 <template>
   <div class="settings-layout">
     <aside class="settings-sidebar">
-      <button class="settings-back" @click="goBack">
-        <el-icon :size="14"><ArrowLeft /></el-icon>
-        返回工作台
-      </button>
       <h2 class="settings-title">设置</h2>
       <nav class="settings-nav">
         <router-link to="/settings/profile" class="settings-nav-item" active-class="active">
@@ -77,23 +73,12 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowLeft } from '@element-plus/icons-vue'
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { useSessionStore } from '../../stores/session'
-import { goBackToWorkbench } from '../../utils/workbench-nav'
 import { isElectronClient } from '../../utils/platform'
 import { getAndroidServerConfigPlugin } from '../../utils/android-server-config'
 
-const sessionStore = useSessionStore()
-const router = useRouter()
 const showServerNav = computed(() => isElectronClient() || !!getAndroidServerConfigPlugin())
 const showDesktopNav = computed(() => isElectronClient())
-
-function goBack() {
-  const active = sessionStore.activeSession
-  goBackToWorkbench(router, active?.id ?? sessionStore.sessions[0]?.id)
-}
 </script>
 
 <style scoped>
@@ -109,26 +94,6 @@ function goBack() {
   padding: 24px 16px;
   border-right: 1px solid var(--aw-divider-soft);
   background: var(--aw-surface);
-}
-
-.settings-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 0 16px 4px;
-  padding: 4px 8px;
-  border: none;
-  border-radius: var(--aw-radius-xs);
-  background: transparent;
-  color: var(--aw-ink-muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s;
-}
-
-.settings-back:hover {
-  color: var(--aw-ink);
-  background: var(--aw-surface-hover);
 }
 
 .settings-title {
@@ -185,10 +150,6 @@ function goBack() {
     padding: 14px 16px 10px;
     border-right: 0;
     border-bottom: 1px solid var(--aw-divider-soft);
-  }
-
-  .settings-back {
-    margin: 0 0 10px;
   }
 
   .settings-title {
