@@ -19,6 +19,24 @@
       />
 
       <!-- 用户消息：正常态 -->
+      <!-- 群上下文折叠块（技术方案 2026-12-17）：IM 群聊触发带入的【群内最近消息】展示。
+           放在 .user-text 之前、气泡外，避免被 user-text 的 line-clamp 截断；
+           只读分享页不渲染（群上下文含他人消息，不暴露给匿名访问者）。 -->
+      <div v-if="imContextVisible" class="im-context-block">
+        <button
+          type="button"
+          class="im-context-toggle"
+          :aria-expanded="imContextExpanded"
+          :aria-controls="imContextPanelId"
+          title="查看本次触发带入的群内消息（不含更早轮次已带入的上下文）"
+          aria-label="查看本次触发带入的群内消息（不含更早轮次已带入的上下文）"
+          @click="toggleImContext"
+        >
+          <span class="im-context-toggle-label">群内消息</span>
+          <span class="im-context-toggle-state">{{ imContextExpanded ? '收起' : '展开' }}</span>
+        </button>
+        <div v-if="imContextExpanded" :id="imContextPanelId" class="im-context-panel">{{ imSections.groupContext }}</div>
+      </div>
       <div v-if="role === 'user' && !isEditing" class="message-text user-text" :class="{ collapsed: isUserLong && userCollapsed }">
         <div v-if="message.images && message.images.length > 0 && !isEditing" class="message-images">
           <el-image
@@ -338,6 +356,7 @@ import {
 import type { FeedbackReason } from '../../api'
 import { stripInternalMarkers } from '../../utils/internalMarkers'
 import { userVisibleText } from '../../utils/imageUrlAnnotation'
+import { splitPromptSections } from '../../utils/promptSections'
 import MessageEditEditor from './MessageEditEditor.vue'
 import BackgroundNoticeCard from './BackgroundNoticeCard.vue'
 import { findSubagentCollectorCall, getBackgroundCompletion, isBackgroundNoticeVisible, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
@@ -808,6 +827,62 @@ const userText = computed(() => userVisibleText(props.message.content))
 /** footer / 复制等与角色无关的出口：用户走剥离口径，assistant 原样。 */
 const displayText = computed(() => role.value === 'user' ? userText.value : props.message.content)
 
+// ─── IM 群上下文折叠块（技术方案 2026-12-17）───
+
+/**
+ * 落库文本的 IM 段落切分：折叠块读 groupContext，正文口径仍走 userVisibleText，
+ * 两者同源于 splitPromptSections（stripPromptSectionsForDisplay 的委托实现）。
+ * 非 user 角色直接给空切分（不解析 assistant 正文，也不触发下面的 watch 转移）。
+ */
+const imSections = computed(() =>
+  role.value === 'user'
+    ? splitPromptSections(props.message.content)
+    : { groupContext: null, quoted: null, body: '' },
+)
+
+/**
+ * 群上下文折叠块默认展开态状态机（方案 §4.2）：
+ * - auto：groupContext 已存在、按当时正文判定的默认态快照，用户尚未手动操作；
+ *   groupContext 变化时按新正文重算。
+ * - manual：用户点击后的终态，后续 content 变化不再覆盖。
+ */
+type ImContextExpandState = { kind: 'auto'; expanded: boolean } | { kind: 'manual'; expanded: boolean }
+const imContextState = ref<ImContextExpandState>({ kind: 'auto', expanded: false })
+
+/** 正文只由 @ 提及与空白构成（或纯空白）：裸 @ 触发、真正需求在群上下文里，默认展开。 */
+function isBareMentionBody(body: string): boolean {
+  if (body.trim() === '') return true
+  return /^(@[^\s]+)(\s+@[^\s]+)*\s*$/.test(body)
+}
+
+watch(
+  () => imSections.value.groupContext,
+  (groupContext) => {
+    if (groupContext == null) {
+      // 编辑重发原地改写 content 后包装段消失：重置回干净 auto 快照，不复活旧展开态。
+      imContextState.value = { kind: 'auto', expanded: false }
+      return
+    }
+    if (imContextState.value.kind === 'manual') return
+    imContextState.value = { kind: 'auto', expanded: isBareMentionBody(imSections.value.body) }
+  },
+  { immediate: true },
+)
+
+function toggleImContext() {
+  imContextState.value = { kind: 'manual', expanded: !imContextExpanded.value }
+}
+
+const imContextVisible = computed(() =>
+  role.value === 'user'
+  && !props.readonlyLinks
+  && !props.isEditing
+  && imSections.value.groupContext != null
+)
+const imContextExpanded = computed(() => imContextState.value.expanded)
+/** 内容块 id 由消息 id 派生保证唯一（aria-controls 引用）。 */
+const imContextPanelId = computed(() => `im-context-panel-${String(props.message.id)}`)
+
 const userMessageParts = computed(() => splitUserMessageForDisplay(userText.value))
 const userReplyQuotes = computed(() => role.value === 'user' ? userMessageParts.value.quotes : [])
 const userParsedSegments = computed(() => {
@@ -1111,6 +1186,60 @@ async function copyMessage() {
 
 :root[data-theme="dark"] .user-collapse-toggle {
   color: var(--aw-primary-on-dark);
+}
+
+/* IM 群上下文折叠块（技术方案 2026-12-17）：与用户气泡同侧右对齐，独立于 .user-text
+   之外（不进 line-clamp 折叠），样式复用既有变量，深浅色主题自动跟随。 */
+.im-context-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.im-context-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: var(--panel-muted);
+  font-size: var(--aw-text-fine);
+  cursor: pointer;
+  border-radius: var(--aw-radius-xs);
+  line-height: 1.5;
+}
+
+.im-context-toggle:hover {
+  color: var(--aw-ink);
+}
+
+.im-context-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
+}
+
+.im-context-toggle-label {
+  font-weight: 500;
+}
+
+.im-context-panel {
+  width: 100%;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 10px;
+  border-left: 2px solid var(--panel-line-strong);
+  border-radius: var(--aw-radius-xs);
+  background: var(--aw-canvas-parchment);
+  color: var(--panel-muted);
+  font-size: var(--aw-text-fine);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .assistant-text {

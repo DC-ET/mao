@@ -471,6 +471,9 @@ export function sortBySessionsDesc<T>(
   countOf: (item: T) => number | null,
   nameOf: (item: T) => string,
 ): T[] {
+  // 防御非数组入参：上游一旦传了畸形载荷（如把对象当数组缓存），[...list] 的
+  // TypeError 会在渲染期抛出、中断整棵组件树（新建态中央区空白）。排序降级为原样返回。
+  if (!Array.isArray(list)) return []
   return [...list].sort((a, b) => {
     const ca = countOf(a)
     const cb = countOf(b)

@@ -23,6 +23,8 @@ const CONTRACT_SCENES = [
   'git_commit_message',
   'feedback_experience_draft',
   'jev_prefilter',
+  'cloud_tool_approval',
+  'cloud_approval_test',
   'danger_assess',
   'proxy_approve',
   'voice_synthesis',

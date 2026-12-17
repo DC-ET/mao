@@ -740,7 +740,9 @@ export function createSessionListModule(ctx: {
         // 请求在途期间登出/换号：不缓存、不返回上一账号的数据
         return []
       }
-      cloudProjectsCache.value = (data || []) as CloudProject[]
+      // 必须是数组：非数组载荷（旧后端 / 异常响应）落进缓存会一路传到 ProjectPicker 的
+      // 排序 computed，[...非数组] 抛 TypeError 中断新建态整棵渲染树（中央区空白）。
+      cloudProjectsCache.value = (Array.isArray(data) ? data : []) as CloudProject[]
     } catch {
       return []
     }

@@ -214,4 +214,21 @@ test.describe('Desktop - IM 入站消息的展示口径', () => {
     await expect(wrappedBubble).not.toContainText('【群内最近消息】')
     await expect(wrappedBubble).not.toContainText('杨佳毅：')
   })
+
+  test('带群上下文的用户消息在气泡上方出现「群内消息」折叠入口（技术方案 2026-12-17）', async ({ page }) => {
+    await mockApi(page)
+    await openChatPanel(page)
+
+    const wrappedBubble = page.locator('.message-bubble.user', { hasText: '把单元测试也补上' })
+    await expect(wrappedBubble).toHaveCount(1)
+    // 折叠入口存在且默认收起（该 mock 正文有实质内容，不满足裸 @ 展开条件）
+    const toggle = wrappedBubble.locator('.im-context-toggle')
+    await expect(toggle).toBeVisible()
+    await expect(toggle).toContainText('群内消息')
+    await expect(toggle).toContainText('展开')
+    // 点击展开后内容为 mock 里的群上下文原文，气泡正文仍不含包装段
+    await toggle.click()
+    await expect(wrappedBubble.locator('.im-context-panel')).toContainText('讨论1')
+    await expect(wrappedBubble).not.toContainText('【群内最近消息】')
+  })
 })
