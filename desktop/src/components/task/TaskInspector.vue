@@ -37,7 +37,6 @@
         @keydown="onTabKeydown"
       >
         Git
-        <span v-if="gitFiles.length > 0" class="tab-count">{{ gitFiles.length }}</span>
       </button>
     </div>
 
@@ -1309,18 +1308,6 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .inspector-tab:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--aw-primary-ring);
-}
-
-.tab-count {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: var(--aw-radius-pill);
-  background: var(--panel-hover-strong);
-  color: var(--panel-muted);
-  font-size: var(--aw-text-micro);
-  font-weight: 600;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
 }
 
 .inspector-tab-content {
