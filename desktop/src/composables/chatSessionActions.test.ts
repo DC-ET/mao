@@ -29,6 +29,9 @@ const ws = vi.hoisted(() => {
     insertMessage: vi.fn(async () => true),
     deleteQueueMessage: vi.fn(async () => true),
     reorderQueueMessage: vi.fn(async () => true),
+    connect: vi.fn(async () => {}),
+    subscribe: vi.fn(async () => true),
+    sendEditMessage: vi.fn(async () => true),
   }
 })
 
@@ -47,7 +50,11 @@ import {
   finalizeCancelledSession,
   guardUploadsBeforeSend,
   waitForMessageSaved,
+  canEditUserMessage,
+  editAndResendMessage,
+  type EditAndResendParams,
 } from './chatSessionActions'
+import type { ChatMessage } from '../types/chat'
 import { useChatQueue } from './useChatQueue'
 
 /** 取出当前注册的 user_message_saved 回调（每次只发一条） */
@@ -274,5 +281,140 @@ describe('useChatQueue', () => {
     const queue = useChatQueue(() => '30', () => input)
     await queue.handleQueueEdit({ id: 'q1', content: '原文', images: [] } as never)
     expect(input.restoreContent).not.toHaveBeenCalled()
+  })
+})
+
+describe('canEditUserMessage（主会话 / 边路共用的编辑判据）', () => {
+  const user = (id: string): ChatMessage => ({ id, role: 'user', content: id, createdAt: '2026-12-18 10:00:00' })
+  const assistant = (id: string): ChatMessage => ({ id, role: 'assistant', content: id, createdAt: '2026-12-18 10:00:01' })
+
+  it('最后一条用户消息可编辑（即使它后面已有助手回复）', () => {
+    const msgs = [user('u1'), assistant('a1'), user('u2'), assistant('a2')]
+    expect(canEditUserMessage(msgs, msgs[2], false)).toBe(true)
+  })
+
+  it('非最后一条用户消息不可编辑', () => {
+    const msgs = [user('u1'), assistant('a1'), user('u2')]
+    expect(canEditUserMessage(msgs, msgs[0], false)).toBe(false)
+  })
+
+  it('助手消息不可编辑', () => {
+    const msgs = [user('u1'), assistant('a1')]
+    expect(canEditUserMessage(msgs, msgs[1], false)).toBe(false)
+  })
+
+  it('会话执行中一律不可编辑', () => {
+    const msgs = [user('u1'), assistant('a1')]
+    expect(canEditUserMessage(msgs, msgs[0], true)).toBe(false)
+  })
+})
+
+describe('editAndResendMessage（主会话 / 边路共用的编辑重发动作）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    ws.pendingCallbacks.clear()
+    ws.connect.mockResolvedValue(undefined)
+    ws.subscribe.mockResolvedValue(true)
+    ws.sendEditMessage.mockResolvedValue(true)
+  })
+
+  function seedEditable(): ReturnType<typeof useSessionStore> {
+    const store = useSessionStore()
+    store.setMessages('11', [
+      { id: '100', role: 'user', content: '旧问题', createdAt: '2026-12-18 10:00:00' },
+      { id: '201', role: 'assistant', content: '旧回复', createdAt: '2026-12-18 10:00:05' },
+    ])
+    return store
+  }
+
+  function baseParams(overrides: Partial<EditAndResendParams> = {}) {
+    const setRunning = vi.fn()
+    const onSettled = vi.fn(async () => {})
+    const onRollback = vi.fn()
+    const params: EditAndResendParams = {
+      sessionId: '11',
+      messageId: '100',
+      newContent: '新问题',
+      executionMode: 'CLOUD',
+      workspace: '',
+      isElectron: false,
+      subscribeOwner: 'side:11',
+      isRunning: () => false,
+      setRunning,
+      isStillCurrent: () => true,
+      onSettled,
+      onRollback,
+      ...overrides,
+    }
+    return { params, setRunning, onSettled, onRollback }
+  }
+
+  it('乐观截断改写并注册流式占位，终态到达后复位忙碌态并收尾', async () => {
+    const store = seedEditable()
+    const { params, setRunning, onSettled } = baseParams()
+    const pending = editAndResendMessage(params)
+    await vi.waitFor(() => expect(ws.sendEditMessage).toHaveBeenCalled())
+
+    // 乐观更新：旧回复被截断、问题内容已改写、尾部追加流式占位气泡
+    const during = store.getMessages('11')
+    expect(during.map(m => m.role)).toEqual(['user', 'assistant'])
+    expect(during[0].content).toBe('新问题')
+    expect(during[1].content).toBe('')
+    expect(ws.subscribe).toHaveBeenCalledWith('11', 'side:11')
+    expect(ws.sendEditMessage).toHaveBeenCalledWith('11', '新问题', '100', [], undefined, undefined)
+    expect(setRunning).toHaveBeenCalledWith(true)
+
+    // 服务端进入终态：唤醒等待者
+    await vi.waitFor(() => expect(ws.pendingCallbacks.has('11')).toBe(true))
+    ;(ws.pendingCallbacks.get('11') as { resolve?: () => void }).resolve?.()
+    await pending
+    expect(setRunning).toHaveBeenLastCalledWith(false)
+    expect(onSettled).toHaveBeenCalledWith('11')
+  })
+
+  it('发送失败：回滚编辑前快照、提示错误并走失败收尾', async () => {
+    const store = seedEditable()
+    ws.sendEditMessage.mockResolvedValueOnce(false)
+    const { params, setRunning, onSettled, onRollback } = baseParams()
+    await editAndResendMessage(params)
+
+    expect(store.getMessages('11').map(m => m.content)).toEqual(['旧问题', '旧回复'])
+    expect(setRunning).toHaveBeenLastCalledWith(false)
+    expect(el.error).toHaveBeenCalledWith('消息发送失败，网络连接不可用，请重试')
+    expect(onRollback).toHaveBeenCalledWith('11')
+    expect(onSettled).not.toHaveBeenCalled()
+  })
+
+  it('非最后一条用户消息：提示并短路，不动消息、不置忙碌', async () => {
+    const store = seedEditable()
+    const { params, setRunning } = baseParams({ messageId: '201' })
+    await editAndResendMessage(params)
+
+    expect(el.warning).toHaveBeenCalledWith('只能编辑最后一条用户消息')
+    expect(setRunning).not.toHaveBeenCalled()
+    expect(ws.sendEditMessage).not.toHaveBeenCalled()
+    expect(store.getMessages('11')).toHaveLength(2)
+  })
+
+  it('会话执行中不可编辑', async () => {
+    const { params, setRunning } = baseParams({ isRunning: () => true })
+    await editAndResendMessage(params)
+
+    expect(el.warning).toHaveBeenCalledWith('会话正在执行中，无法编辑')
+    expect(setRunning).not.toHaveBeenCalled()
+    expect(ws.sendEditMessage).not.toHaveBeenCalled()
+  })
+
+  it('连接后会话被切走：复位忙碌态并退出，不做乐观改写', async () => {
+    const store = seedEditable()
+    const onAborted = vi.fn()
+    const { params, setRunning } = baseParams({ isStillCurrent: () => false, onAborted })
+    await editAndResendMessage(params)
+
+    expect(setRunning).toHaveBeenLastCalledWith(false)
+    expect(onAborted).toHaveBeenCalled()
+    expect(ws.sendEditMessage).not.toHaveBeenCalled()
+    expect(store.getMessages('11').map(m => m.content)).toEqual(['旧问题', '旧回复'])
   })
 })

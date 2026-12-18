@@ -25,6 +25,7 @@ import {
   awaitExecutionSettled,
   SupersededWaitError,
   finalizeCancelledSession,
+  editAndResendMessage,
 } from './chatSessionActions'
 import { loadDislikedIds } from './useMessageFeedback'
 import { collectLocalUnsyncedSkills } from '../utils/localSkills'
@@ -210,7 +211,7 @@ function isBusinessRejection(e: unknown): boolean {
 
 export function useChat(agentId: Ref<string>, executionMode: Ref<string>, selectedModelId?: Ref<number | undefined>, permissionLevel?: Ref<string>) {
   const sessionStore = useSessionStore()
-  const { connect, subscribe, unsubscribe, sendMessage: wsSendMessage, sendEditMessage, cancel: wsCancel, retryExecution: wsRetryExecution, sendAskUserQuestionsResult, enqueueMessage: wsEnqueueMessage, pendingCallbacks, setActiveExecution } = useStreamWS()
+  const { connect, subscribe, unsubscribe, sendMessage: wsSendMessage, cancel: wsCancel, retryExecution: wsRetryExecution, sendAskUserQuestionsResult, enqueueMessage: wsEnqueueMessage, pendingCallbacks, setActiveExecution } = useStreamWS()
   const { pendingApprovals, confirmApproval, clearPendingApprovals } = useToolApprovals()
 
   const sending = ref(false)
@@ -819,99 +820,43 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     const sid = sessionId.value
     if (!sid || !requireCurrentSession(sid)) return
 
-    // 校验状态
-    if (sending.value) {
-      ElMessage.warning('会话正在执行中，无法编辑')
-      return
-    }
-
-    sessionStore.clearExecutionError(sid)
-
-    // 校验是否是最后一条用户消息
-    const msgs = sessionStore.getMessages(sid)
-    const lastUserMsg = [...msgs].reverse().find(m => m.role === 'user')
-    if (!lastUserMsg || String(lastUserMsg.id) !== String(messageId)) {
-      ElMessage.warning('只能编辑最后一条用户消息')
-      return
-    }
-
-    // 三态 images（D5）：undefined = 未显式传图，保留原消息图片；null 与 [] 同义（显式清空）
-    const imagesToSend = images === undefined ? (lastUserMsg.images ?? []) : (images ?? [])
-
-    // 快照用于失败回滚：乐观截断/更新仅在连接成功后执行，失败时恢复原消息列表。
-    // 必须拷贝消息对象，updateMessageContent 会原地改 content。getMessages 恒返回数组（OD-15）。
-    const sidMessagesBeforeEdit = sessionStore.getMessages(sid).map(m => ({
-      ...m,
-      images: m.images ? [...m.images] : m.images,
-    }))
-
-    sending.value = true
-    startedAt.value = new Date().toISOString()
-
-    try {
-      // Ensure WS connection is established
-      await connect()
-
-      // 通过 WS 发送编辑请求（先收集本地技能/AGENTS.md 再做乐观更新：
-      // 收集期间会话可能被切走，乐观更新先行会让截断/改写无法回滚）
-      const localSkills = await collectLocalUnsyncedSkills(executionMode.value, isElectron)
-      const agentsMdContent = await collectAgentsMdContent(workspace.value, executionMode.value, isElectron)
-      if (!requireCurrentSession(sid)) {
-        sending.value = false
+    // 乐观截断 / 改写 / 回滚与 ws 发送走 chatSessionActions.editAndResendMessage（边路任务同一实现），
+    // 这里只提供主会话自己的忙碌态、会话守卫与成功收尾
+    await editAndResendMessage({
+      sessionId: sid,
+      messageId,
+      newContent,
+      images,
+      executionMode: executionMode.value,
+      workspace: workspace.value,
+      isElectron,
+      subscribeOwner: 'main:chat',
+      isRunning: () => sending.value,
+      setRunning: (running) => {
+        sending.value = running
+      },
+      isStillCurrent: () => requireCurrentSession(sid),
+      onStarted: () => {
+        startedAt.value = new Date().toISOString()
+      },
+      onAborted: () => {
         startedAt.value = null
-        return
-      }
-
-      // 连接成功后乐观更新：截断后续消息，更新编辑内容。
-      // images 显式传入（含 []）必须原样写回——[] 表示移除全部图片，不能回落成
-      // undefined（updateMessageContent 对 undefined 是「不动图片」，气泡会一直显示已移除的原图）
-      sessionStore.truncateMessagesAfter(sid, messageId)
-      sessionStore.updateMessageContent(
-        sid,
-        messageId,
-        newContent,
-        images === undefined
-          ? (imagesToSend.length > 0 ? imagesToSend : undefined)
-          : imagesToSend
-      )
-
-      // 注册空 assistant 占位气泡：与 prepareAndSendMessage 同口径。必须走
-      // ensureStreamingAssistantMessage 写进流式注册表，否则首个 content_delta
-      // 认不出尾部是自己的气泡，会再新建一条，同一轮回复被劈成两段
-      sessionStore.ensureStreamingAssistantMessage(sid)
-
-      subscribe(sid, 'main:chat')
-      const sent = await sendEditMessage(sid, newContent, messageId, imagesToSend, localSkills, agentsMdContent)
-      if (!sent) {
-        throw new Error('消息发送失败，网络连接不可用，请重试')
-      }
-
-      // Wait for completion
-      await awaitExecutionSettled(sid)
-
-      sending.value = false
-      if (startedAt.value) {
-        const sidMsgs = sessionStore.getMessages(sid)
-        const lastMsg = sidMsgs[sidMsgs.length - 1]
-        if (lastMsg && lastMsg.role === 'assistant') {
-          lastMsg.durationMs = Date.now() - new Date(startedAt.value).getTime()
+      },
+      onSettled: (targetSid) => {
+        if (startedAt.value) {
+          const sidMsgs = sessionStore.getMessages(targetSid)
+          const lastMsg = sidMsgs[sidMsgs.length - 1]
+          if (lastMsg && lastMsg.role === 'assistant') {
+            lastMsg.durationMs = Date.now() - new Date(startedAt.value).getTime()
+          }
+          startedAt.value = null
         }
-        startedAt.value = null
-      }
-      sessionStore.fetchSession(sid)
-      if (sessionStore.getQueueMessages(sid).length === 0) {
-        fetchMessages({ sessionId: sid })
-      }
-    } catch (error: any) {
-      if (error instanceof SupersededWaitError) return
-      sending.value = false
-      // M-10：失败时回滚乐观编辑——恢复截断/更新前的完整消息列表。
-      // 必须写回入口捕获的 sid：执行期用户可能已切到别的会话，
-      // 用 sessionId.value 会把当前会话的消息整表换成编辑目标会话的快照。
-      sessionStore.setMessages(sid, sidMessagesBeforeEdit)
-      ElMessage.error(error?.message || '编辑重新发送失败')
-      sessionStore.fetchSession(sid)
-    }
+        sessionStore.fetchSession(targetSid)
+        if (sessionStore.getQueueMessages(targetSid).length === 0) {
+          fetchMessages({ sessionId: targetSid })
+        }
+      },
+    })
   }
 
   // Watch phase changes for state sync.

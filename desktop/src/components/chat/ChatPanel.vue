@@ -277,6 +277,7 @@ import { ref, computed, inject, provide, watch, nextTick, onActivated, onDeactiv
 import { useRouter } from 'vue-router'
 import { ChatDotRound, Loading, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
+import { canEditUserMessage } from '../../composables/chatSessionActions'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
 import RunIndicator from './RunIndicator.vue'
 import { useChatScroll } from '../../composables/useChatScroll'
@@ -752,11 +753,7 @@ onUnmounted(() => {
 const editingMessageId = ref<string | null>(null)
 
 function canEditMessage(msg: ChatMessage): boolean {
-  if (agentRunning.value) return false
-  if (normalizeMessageRole(msg.role) !== 'user') return false
-  const msgs = messages.value
-  const lastUserMsg = [...msgs].reverse().find(m => normalizeMessageRole(m.role) === 'user')
-  return lastUserMsg?.id === msg.id
+  return canEditUserMessage(messages.value, msg, agentRunning.value)
 }
 
 function startEdit(msg: ChatMessage) {

@@ -67,11 +67,16 @@
           :messages="displayMessages"
           :sending="mainRunning"
           :session-id="hasRealSession ? String(realSessionId) : ''"
+          :editing-message-id="editingMessageId"
+          :can-edit-message="canEditMessage"
           :compaction-events="compactionEvents"
           :progress-notes="progressNotes"
           :dislike-enabled="hasRealSession"
           :fork-enabled="true"
           :share-enabled="hasRealSession"
+          @edit="startEdit"
+          @cancel-edit="cancelEdit"
+          @confirm-edit="confirmEdit"
           @add-to-command="(content: string) => commandEditDialogRef?.open({ content })"
           @fork="openSideTask?.('fork', $event)"
           @share="openShareDialog"
@@ -228,14 +233,14 @@ import { claimSessionListUserPreview, type SessionListPreviewClaim } from '../ta
 import { normalizeMessageRole } from '../../types/chat'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
 import RunIndicator from './RunIndicator.vue'
-import type { QuestionAnswer } from '../../types/chat'
+import type { ChatMessage, QuestionAnswer } from '../../types/chat'
 import { useToolApprovals } from '../../composables/useChat'
 import { loadDislikedIds } from '../../composables/useMessageFeedback'
 import { useForkPreview } from '../../composables/useForkPreview'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
-import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, SupersededWaitError, finalizeCancelledSession } from '../../composables/chatSessionActions'
+import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, SupersededWaitError, finalizeCancelledSession, editAndResendMessage, canEditUserMessage } from '../../composables/chatSessionActions'
 import { LOCATE_FLASH_KEY, newestUserMessageId, useMessageLocate } from '../../composables/useMessageLocate'
 import { uploadImages } from '../../utils/imageUpload'
 import { uploadPendingFiles } from '../../utils/chatFileUpload'
@@ -1379,6 +1384,68 @@ async function submitQuestionAnswer(requestId: string, answers: QuestionAnswer[]
   const ok = await sendAskUserQuestionsResult(String(realSessionId.value), requestId, answers)
   done(ok)
   // Keep the panel until the server confirms completion with ask_user_questions_cancelled.
+}
+
+// --- 编辑重发（主会话 / 边路任务同一实现：判据 canEditUserMessage + 动作 editAndResendMessage） ---
+
+const editingMessageId = ref<string | null>(null)
+
+/** 边路忙碌判据：sending（在途/入队窗口）、派发态与激活相位任一为真都不能编辑 */
+const sideEditingBlocked = computed(() => sending.value || mainRunning.value || isSideActive.value)
+
+function canEditMessage(msg: ChatMessage): boolean {
+  if (!hasRealSession.value) return false
+  return canEditUserMessage(displayMessages.value, msg, sideEditingBlocked.value)
+}
+
+function startEdit(msg: ChatMessage) {
+  editingMessageId.value = msg.id
+}
+
+function cancelEdit() {
+  editingMessageId.value = null
+}
+
+async function confirmEdit(messageId: string, newContent: string, images: string[]) {
+  editingMessageId.value = null
+  userScrolledUp.value = false
+  await editAndResend(messageId, newContent, images)
+  nextTick(scrollToBottom)
+}
+
+async function editAndResend(messageId: string, newContent: string, images?: string[] | null) {
+  const sid = realSessionId.value
+  if (!(sid > 0)) return
+  const sidText = String(sid)
+  await editAndResendMessage({
+    sessionId: sidText,
+    messageId,
+    newContent,
+    images,
+    executionMode: parentExecutionMode.value,
+    workspace: parentWorkspace.value,
+    isElectron,
+    subscribeOwner: `side:${sidText}`,
+    isRunning: () => sideEditingBlocked.value,
+    setRunning: (running) => {
+      sending.value = running
+    },
+    isStillCurrent: () => {
+      if (hasRealSession.value && String(realSessionId.value) === sidText) return true
+      ElMessage.warning('会话已切换，请重新发送')
+      return false
+    },
+    onSettled: async (targetSid) => {
+      await loadSideSessionMeta()
+      if (String(realSessionId.value) === targetSid && sessionStore.getQueueMessages(targetSid).length === 0) {
+        await fetchMessages()
+      }
+    },
+    onRollback: async () => {
+      // 边路会话不在主列表实体里，拉详情同步设备 / 派发态 / 相位（与 onSettled 同一收尾入口）
+      await loadSideSessionMeta()
+    },
+  })
 }
 
 // --- 消息队列操作 ---

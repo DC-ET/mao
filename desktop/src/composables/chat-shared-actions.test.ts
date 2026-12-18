@@ -42,4 +42,14 @@ describe('会话动作共用同一实现', () => {
     // 旧的裸 return 防线已删除（失败时既无提示也无二次确认）
     expect(sidePanel).not.toContain('if (files.length > 0 && imageUrls.length === 0) {')
   })
+
+  it('主会话与边路共用编辑重发判据与动作，不各写一份', () => {
+    expect(chatPanel).toContain('canEditUserMessage(')
+    expect(sidePanel).toContain('canEditUserMessage(')
+    expect(useChat).toContain('editAndResendMessage({')
+    expect(sidePanel).toContain('editAndResendMessage({')
+    for (const [name, src] of [['useChat', useChat], ...PANELS] as Array<[string, string]>) {
+      expect(src, `${name} 不应再自带 editAndResendMessage 实现`).not.toContain('async function editAndResendMessage(')
+    }
+  })
 })

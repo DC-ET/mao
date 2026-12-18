@@ -3,6 +3,9 @@ import { api } from '../api'
 import { useSessionStore } from '../stores/session'
 import { useStreamWS } from './useStreamWS'
 import { readInboundQueueSnapshot } from '../utils/queue-view'
+import { collectLocalUnsyncedSkills } from '../utils/localSkills'
+import { collectAgentsMdContent } from '../utils/agentsMd'
+import { normalizeMessageRole, type ChatMessage } from '../types/chat'
 
 /** 拉取会话待发送队列（取消后的状态回填等场景只有 sessionId，没有输入框上下文） */
 export async function fetchSessionQueue(sessionId: string): Promise<void> {
@@ -172,4 +175,145 @@ export function finalizeCancelledSession(sessionId: string): void {
   }
 
   void fetchSessionQueue(sid)
+}
+
+/**
+ * 能否编辑某条消息（主会话 / 边路任务同一判据）：
+ * 仅最后一条用户消息可编辑，且会话不在执行中。
+ */
+export function canEditUserMessage(messages: ChatMessage[], msg: ChatMessage, running: boolean): boolean {
+  if (running) return false
+  if (normalizeMessageRole(msg.role) !== 'user') return false
+  const lastUserMsg = [...messages].reverse().find(m => normalizeMessageRole(m.role) === 'user')
+  return lastUserMsg?.id === msg.id
+}
+
+/** 编辑重发（主会话 / 边路任务共用）的调用方挂钩：各自维护忙碌态、会话守卫与收尾。 */
+export interface EditAndResendParams {
+  /** 真实会话 id（消息已落库） */
+  sessionId: string
+  messageId: string
+  newContent: string
+  /** 三态（D5）：undefined = 沿用原消息图片；数组（含空数组）= 显式指定本次重发的图片集合 */
+  images?: string[] | null
+  executionMode: string
+  workspace: string
+  isElectron: boolean
+  /** WS 订阅 owner：主会话 'main:chat'，边路 `side:${sid}` */
+  subscribeOwner: string
+  isRunning: () => boolean
+  /** 忙碌态开关（主会话写 useChat.sending，边路写面板 sending） */
+  setRunning: (running: boolean) => void
+  /**
+   * 连接 / 收集本地技能后再次确认会话仍是当前目标（切走时返回 false）。
+   * 返回 false 时本动作复位忙碌态并退出，提示由调用方在回调里给出。
+   */
+  isStillCurrent: () => boolean
+  /** 校验通过、开始连接前回调（主会话用于记 startedAt 算耗时） */
+  onStarted?: () => void
+  /** 因会话切走提前退出（未改任何数据）时的清理（主会话用于清 startedAt） */
+  onAborted?: () => void
+  /** 执行收敛、忙碌态复位后的成功收尾；缺省只补拉会话详情 */
+  onSettled?: (sessionId: string) => void | Promise<void>
+  /** 失败回滚后的会话补拉；缺省 sessionStore.fetchSession */
+  onRollback?: (sessionId: string) => void | Promise<unknown>
+}
+
+/**
+ * 编辑最后一条用户消息并重新发送（主会话 useChat 与边路任务 SideChatPanel 共用同一实现）。
+ *
+ * 顺序约定（都是踩过的坑）：
+ * - connect / 收集本地技能在乐观更新之前，收集期间会话可能被切走，乐观更新先行就无法回滚；
+ * - 乐观截断/改写后必须走 ensureStreamingAssistantMessage 注册占位气泡，否则首包 delta 会另起一条；
+ * - sendEditMessage 成功后才注册 awaitExecutionSettled，终态到达才会让等待收敛；
+ * - 失败回滚必须写回入口捕获的 sid（M-10：期间用户可能切到别的会话）。
+ */
+export async function editAndResendMessage(params: EditAndResendParams): Promise<void> {
+  const sessionStore = useSessionStore()
+  const { connect, subscribe, sendEditMessage } = useStreamWS()
+  const sid = String(params.sessionId)
+  if (!sid) return
+
+  if (params.isRunning()) {
+    ElMessage.warning('会话正在执行中，无法编辑')
+    return
+  }
+
+  sessionStore.clearExecutionError(sid)
+
+  // 校验是否是最后一条用户消息
+  const msgs = sessionStore.getMessages(sid)
+  const lastUserMsg = [...msgs].reverse().find(m => m.role === 'user')
+  if (!lastUserMsg || String(lastUserMsg.id) !== String(params.messageId)) {
+    ElMessage.warning('只能编辑最后一条用户消息')
+    return
+  }
+
+  // 三态 images（D5）：undefined = 未显式传图，保留原消息图片；null 与 [] 同义（显式清空）
+  const imagesToSend = params.images === undefined ? (lastUserMsg.images ?? []) : (params.images ?? [])
+
+  // 快照用于失败回滚：乐观截断/更新仅在连接成功后执行，失败时恢复原消息列表。
+  // 必须拷贝消息对象，updateMessageContent 会原地改 content。getMessages 恒返回数组（OD-15）。
+  const sidMessagesBeforeEdit = sessionStore.getMessages(sid).map(m => ({
+    ...m,
+    images: m.images ? [...m.images] : m.images,
+  }))
+
+  params.setRunning(true)
+  params.onStarted?.()
+
+  try {
+    // Ensure WS connection is established
+    await connect()
+
+    // 通过 WS 发送编辑请求（先收集本地技能/AGENTS.md 再做乐观更新）
+    const localSkills = await collectLocalUnsyncedSkills(params.executionMode, params.isElectron)
+    const agentsMdContent = await collectAgentsMdContent(params.workspace, params.executionMode, params.isElectron)
+    if (!params.isStillCurrent()) {
+      params.setRunning(false)
+      params.onAborted?.()
+      return
+    }
+
+    // 连接成功后乐观更新：截断后续消息，更新编辑内容。
+    // images 显式传入（含 []）必须原样写回——[] 表示移除全部图片，不能回落成
+    // undefined（updateMessageContent 对 undefined 是「不动图片」，气泡会一直显示已移除的原图）
+    sessionStore.truncateMessagesAfter(sid, params.messageId)
+    sessionStore.updateMessageContent(
+      sid,
+      params.messageId,
+      params.newContent,
+      params.images === undefined
+        ? (imagesToSend.length > 0 ? imagesToSend : undefined)
+        : imagesToSend
+    )
+
+    // 注册空 assistant 占位气泡：与 prepareAndSendMessage 同口径。必须走
+    // ensureStreamingAssistantMessage 写进流式注册表，否则首个 content_delta
+    // 认不出尾部是自己的气泡，会再新建一条，同一轮回复被劈成两段
+    sessionStore.ensureStreamingAssistantMessage(sid)
+
+    void subscribe(sid, params.subscribeOwner)
+    const sent = await sendEditMessage(sid, params.newContent, params.messageId, imagesToSend, localSkills, agentsMdContent)
+    if (!sent) {
+      throw new Error('消息发送失败，网络连接不可用，请重试')
+    }
+
+    // Wait for completion
+    await awaitExecutionSettled(sid)
+
+    params.setRunning(false)
+    if (params.onSettled) await params.onSettled(sid)
+    else sessionStore.fetchSession(sid)
+  } catch (error: any) {
+    if (error instanceof SupersededWaitError) return
+    params.setRunning(false)
+    // M-10：失败时回滚乐观编辑——恢复截断/更新前的完整消息列表。
+    // 必须写回入口捕获的 sid：执行期用户可能已切到别的会话，
+    // 用当前会话会把目标会话的消息整表换成编辑目标会话的快照。
+    sessionStore.setMessages(sid, sidMessagesBeforeEdit)
+    ElMessage.error(error?.message || '编辑重新发送失败')
+    if (params.onRollback) await params.onRollback(sid)
+    else sessionStore.fetchSession(sid)
+  }
 }
