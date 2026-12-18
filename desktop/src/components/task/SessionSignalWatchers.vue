@@ -380,7 +380,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
 .watcher-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 550;
   line-height: 1.35;
   color: var(--panel-ink);
