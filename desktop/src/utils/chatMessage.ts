@@ -608,7 +608,11 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
       images = m.images as string[]
     }
 
-    const toolCalls = filterTaskTools(normalizeToolCallsList(m.toolCalls))
+    const rawToolCalls = normalizeToolCallsList(m.toolCalls)
+    const toolCalls = filterTaskTools(rawToolCalls)
+    // 正文若伴随过被隐藏的内部工具（task_*/report_issue），过滤后只剩正文、末尾是 text，
+    // 会被轮次分段误判成「最终答复」而错误封段；记下「原本带隐藏工具」供分段判定（仅展示期）。
+    const hadHiddenToolCalls = rawToolCalls.length !== toolCalls.length
 
     // Skip assistant messages that are empty (e.g. task_* tool-only messages)
     if (role === 'assistant' && !content.trim() && toolCalls.length === 0) continue
@@ -629,6 +633,7 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
       images: images.length > 0 ? images : undefined,
       toolCalls,
       segments,
+      hadHiddenToolCalls: hadHiddenToolCalls || undefined,
       metadata: parseMessageMetadata(m.metadata)
     })
   }

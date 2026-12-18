@@ -142,6 +142,13 @@ export interface ChatMessage {
    * 仅展示期使用：不落库、不进协议。
    */
   absorbedToolMsgIds?: string[]
+  /**
+   * 该消息原本携带过被隐藏的内部工具（task_* / report_issue，见 chatMessage 的
+   * filterTaskTools 与 messages 的 appendToolCallStart）。这些工具不展示，过滤后消息可能
+   * 只剩正文、末尾是 text 段；若不记住这一点，轮次分段会把它误判成「最终答复」而从一个
+   * 连续任务的中间劈开。仅展示期使用：不落库、不进协议。
+   */
+  hadHiddenToolCalls?: boolean
 }
 
 export interface TodoItem {

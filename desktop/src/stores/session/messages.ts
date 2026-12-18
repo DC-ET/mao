@@ -1069,6 +1069,8 @@ export function createMessageRuntimeModule(ctx: {
       // 跳过 task 工具，但在末尾 text 段追加换行，保证后续文本不与前文粘连
       const sid = String(sessionId)
       const lastMsg = ensureStreamingAssistantMessage(sid)
+      // 记下「本条气泡原本带隐藏工具」：分段时不能把它只凭末尾 text 当成最终答复。
+      lastMsg.hadHiddenToolCalls = true
       const list = getMessages(sid)
       if (lastMsg.segments?.length) {
         const lastSeg = lastMsg.segments[lastMsg.segments.length - 1]
@@ -1120,6 +1122,7 @@ export function createMessageRuntimeModule(ctx: {
       // tool_call_start 被跳过（如 task 工具），不创建新的 tool call
       if (filteredToolCallIds.has(data.tool_call_id)) {
         filteredToolCallIds.delete(data.tool_call_id)
+        lastMsg.hadHiddenToolCalls = true
         return
       }
       call = {

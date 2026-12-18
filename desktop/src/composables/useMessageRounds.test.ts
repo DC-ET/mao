@@ -277,3 +277,42 @@ describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2�
     expect(historyRounds.value[0].displaySteps[1].mergedSourceIds ?? []).toEqual([])
   })
 })
+
+describe('隐藏内部工具（task_*/report_issue）不误封段', () => {
+  it('中途「正文 + 只有 task_update」不封段，与后续步骤合并为单块，最终答复在末尾', () => {
+    // 还原线上会话 4442：17:44 那条「Flyway…开始动手」正文只带 task_update，
+    // 过滤后只剩正文，曾被误判成最终答复，把一个连续任务劈成两块。
+    const list = mapMessagesWithFileChanges([
+      { id: 1, role: 'USER', content: '补索引并放开到90天，改完提交推送', createdAt: '2026-12-18 17:43:11' },
+      { id: 2, role: 'ASSISTANT', content: '', createdAt: '2026-12-18 17:43:41', toolCalls: [{ id: 'c1', name: 'read_file' }] },
+      { role: 'TOOL', toolCallId: 'c1', content: '{}' },
+      { id: 3, role: 'ASSISTANT', content: 'Flyway 机制已确认……最大版本是 V240。开始动手。', createdAt: '2026-12-18 17:44:26', toolCalls: [{ id: 't1', name: 'task_update' }] },
+      { role: 'TOOL', toolCallId: 't1', content: '{"ok":true}' },
+      { id: 4, role: 'ASSISTANT', content: '', createdAt: '2026-12-18 17:44:42', toolCalls: [{ id: 'c2', name: 'edit_file' }] },
+      { role: 'TOOL', toolCallId: 'c2', content: '{}' },
+      { id: 5, role: 'ASSISTANT', content: '已完成，提交并推送。', createdAt: '2026-12-18 17:52:37' },
+    ]).messages
+
+    // 映射阶段就记住「原本带隐藏工具」，供分段判定
+    expect(list.find(m => m.id === '3')?.hadHiddenToolCalls).toBe(true)
+
+    const { messageRounds } = useMessageRounds(ref(list), ref(false))
+    expect(messageRounds.value).toHaveLength(1)
+    expect(messageRounds.value[0].finalReply?.id).toBe('5')
+    expect(messageRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['2', '3', '4'])
+  })
+
+  it('末条本身带 task_update 仍作为最终答复，不被降级进折叠步骤', () => {
+    const list = mapMessagesWithFileChanges([
+      { id: 1, role: 'USER', content: '做一件事', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'ASSISTANT', content: '', createdAt: '2026-12-18 10:00:10', toolCalls: [{ id: 'c1', name: 'read_file' }] },
+      { role: 'TOOL', toolCallId: 'c1', content: '{}' },
+      { id: 3, role: 'ASSISTANT', content: '都做完了。', createdAt: '2026-12-18 10:00:20', toolCalls: [{ id: 't1', name: 'task_update' }] },
+      { role: 'TOOL', toolCallId: 't1', content: '{"ok":true}' },
+    ]).messages
+
+    const { messageRounds } = useMessageRounds(ref(list), ref(false))
+    expect(messageRounds.value).toHaveLength(1)
+    expect(messageRounds.value[0].finalReply?.id).toBe('3')
+  })
+})

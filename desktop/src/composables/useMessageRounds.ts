@@ -80,8 +80,12 @@ function mergeAdjacentToolMessages(
 }
 
 /** REST 工具轮是「正文 + 工具」，流式气泡则可在工具之后继续写最终正文。 */
-function isCompletedReply(message: ChatMessage): boolean {
+function isCompletedReply(message: ChatMessage, isLastAssistantInTurn: boolean): boolean {
   if (message.interrupted || message.superseded || !message.content?.trim()) return false
+  // 正文曾伴随被隐藏的内部工具（task_*/report_issue）时，过滤后只剩正文、末尾是 text，
+  // 照常封段会把一个连续任务从中间劈成两个回复块。只有它确实是本回合最后一条助手消息
+  // （真正收尾）时才允许当最终答复。
+  if (message.hadHiddenToolCalls && !isLastAssistantInTurn) return false
   const last = message.segments?.at(-1)
   if (last) return last.type === 'text' && !!last.content.trim()
   return !message.toolCalls?.length
@@ -256,6 +260,22 @@ export function useMessageRounds(
 
     const rounds: MessageRound[] = []
     const anchors = preserveMessageIds?.value ?? new Set<string>()
+    // 每个回合（相邻两条 user 之间）最后一条「真正助手」消息的 id：仅它才可能在带隐藏
+    // 工具（task_*/report_issue）时被判为最终答复，避免连续任务被从中间劈开。
+    const lastAssistantInTurn = new Set<string>()
+    {
+      let candidate: ChatMessage | null = null
+      for (const m of msgs) {
+        const role = normalizeMessageRole(m.role)
+        if (role === 'user') {
+          if (candidate) lastAssistantInTurn.add(String(candidate.id))
+          candidate = null
+        } else if (role === 'assistant' && !getBackgroundCompletion(m)) {
+          candidate = m
+        }
+      }
+      if (candidate) lastAssistantInTurn.add(String(candidate.id))
+    }
     let current: Execution | undefined
     for (const m of msgs) {
       const role = normalizeMessageRole(m.role)
@@ -280,9 +300,11 @@ export function useMessageRounds(
         current.steps.push(...current.trailingMessages)
         current.trailingMessages = []
       }
-      if (isCompletedReply(m)) {
+      if (isCompletedReply(m, lastAssistantInTurn.has(String(m.id)))) {
         current.reply = m
-      } else if (m.toolCalls?.length && !m.interrupted) {
+      } else if ((m.toolCalls?.length && !m.interrupted)
+        || (m.hadHiddenToolCalls && !!m.content?.trim())) {
+        // 带过隐藏内部工具、过滤后只剩正文的中间消息按步骤折叠，不能当答复劈段。
         current.steps.push(m)
       } else {
         // 流式占位、思考或中断的唯一副本仍可展示，但不能成为分叉切点。
