@@ -6,7 +6,6 @@ import { harnessLog } from '../log.js';
 import type { AgentEventListener } from './agent-event-listener.js';
 import type { AgentExecutionContext } from './agent-execution-context.js';
 import type { ActiveContextCalculator } from './active-context-calculator.js';
-import { FINISH_BACKGROUND_REVIEW, reviewDecision } from './background-review.js';
 import { isPrivateSubagentCall, PRIVATE_SUBAGENT_RESULT, sharedToolCalls } from './subagent-history.js';
 import { SubagentResultInputs } from './subagent-result-inputs.js';
 import type { BackgroundTaskManager } from './background-task-manager.js';
@@ -185,6 +184,8 @@ export class AgentLoop {
     const reviewing = context.backgroundReview === true;
     if (reviewing) {
       context.backgroundReviewReply = undefined;
+      context.backgroundReviewThinking = null;
+      context.backgroundReviewHasToolRounds = false;
       // 外层可能在 buildContext / 执行前压缩之后才设置唤醒模式。
       context.preparedRequest = null;
     }
@@ -280,7 +281,7 @@ export class AgentLoop {
         listener.onContextWindow?.(estimatedTokens, context.lastPromptTokens > 0 ? context.lastPromptTokens : 0, context.contextManifest);
 
         const currentRound = round;
-        let decision: string | null | undefined;
+        let reviewFinalReply: { content: string; thinkingContent: string | null } | undefined;
         let validResponse = false;
         let emptyResponseEncountered = false;
         /** 本轮是否有正文说明（播报静默轮判定）：onComplete 里取，closeRound 后消费。
@@ -313,14 +314,6 @@ export class AgentLoop {
             onChunk: (chunk: StreamChunk) => {
               const delta = chunk.choices?.[0]?.delta;
               if (!delta) return;
-              // 唤醒只在流完成后接受结构化决定；中间文本、推理、终止参数不进入展示事件。
-              if (reviewing) {
-                if (delta.reasoningContent) thinkingBuilder.push(delta.reasoningContent);
-                for (const tc of delta.toolCalls ?? []) {
-                  this.mergeToolCall(toolCalls, tc, null, emittedEarlyStarts, provisionalToolCallIds);
-                }
-                return;
-              }
               if (delta.reasoningContent) {
                 if (!thinkingActive.v) {
                   thinkingActive.v = true;
@@ -356,16 +349,13 @@ export class AgentLoop {
               // 播报口径：该轮 assistant content 去空白后非空即「有说明」（thinking 不算，IM 不展示）。
               hadNarration = content.trim() !== '';
               const thinkingContent = thinkingBuilder.length > 0 ? thinkingBuilder.join('') : null;
-              if (reviewing && toolCalls.some((tc) => tc.function?.name === FINISH_BACKGROUND_REVIEW)) {
-                decision = reviewDecision(toolCalls);
-                // 终止动作不进入普通派发、历史或无进展检测。混用也不能执行其中的副作用工具。
-                toolCalls.length = 0;
-              }
-              if (decision !== undefined || content !== '' || toolCalls.length > 0) {
+              // 后台唤醒要求非空自然语言收尾：纯空白且无工具调用按空响应退避重试，不再作为静默成功。
+              const hasValidOutput = toolCalls.length > 0 || (reviewing ? content.trim() !== '' : content !== '');
+              if (hasValidOutput) {
                 // 收到有效输出即复位计数，保证"连续 10 次空响应"语义
                 validResponse = true;
                 emptyResponseCount = 0;
-                if (decision === undefined) context.addAssistantMessage(content, toolCalls, thinkingContent);
+                context.addAssistantMessage(content, toolCalls, thinkingContent);
                 if (usage && usage.promptTokens > 0) {
                   const promptTokens = usage.promptTokens;
                   const anchorMsgId = preRequestMaxMsgId > 0 ? preRequestMaxMsgId : context.contextAnchorMsgId;
@@ -378,7 +368,6 @@ export class AgentLoop {
                   this.persistContextSnapshot(context, promptTokens);
                   listener.onContextWindow?.(promptTokens, promptTokens, context.contextManifest);
                 }
-                if (decision !== undefined) return;
                 if (toolCalls.length > 0) {
                   for (const tc of toolCalls) {
                     // 与 Java 版一致：流结束时用完整参数刷新监听器缓存。
@@ -387,8 +376,13 @@ export class AgentLoop {
                   }
                   context.pendingToolCalls = toolCalls;
                 }
-                if (toolCalls.length === 0 && persistenceCallback) {
-                  trackAfterStream(persistenceCallback.onSaveAssistantMessage(content, thinkingContent, toolCalls, usage));
+                if (toolCalls.length === 0) {
+                  if (reviewing) {
+                    // 后台唤醒的最终自然语言回复由外层事务连同触发来源元数据、IM 投递队列与终态原子落库。
+                    reviewFinalReply = { content, thinkingContent };
+                  } else if (persistenceCallback) {
+                    trackAfterStream(persistenceCallback.onSaveAssistantMessage(content, thinkingContent, toolCalls, usage));
+                  }
                 } else {
                   pendingSave = content;
                   pendingThinking = thinkingContent;
@@ -455,8 +449,9 @@ export class AgentLoop {
           if (validResponse && bgSubagentManager && sessionId != null && !cancelFlag?.get()) {
             await subagentInputs.markSeen(bgSubagentManager, sessionId, request);
           }
-          if (decision !== undefined && !(await this.isCancelled(context))) {
-            context.backgroundReviewReply = decision;
+          if (reviewFinalReply !== undefined && !(await this.isCancelled(context))) {
+            context.backgroundReviewReply = reviewFinalReply.content;
+            context.backgroundReviewThinking = reviewFinalReply.thinkingContent;
           }
         } catch (e) {
           if (thinkingActive.v) {
@@ -545,6 +540,7 @@ export class AgentLoop {
               ));
             }
           }
+          if (reviewing) context.backgroundReviewHasToolRounds = true;
           pendingSave = null;
           pendingThinking = null;
           pendingSaveUsage = null;

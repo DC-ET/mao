@@ -1048,6 +1048,63 @@ describe('useStreamWS 后台子代理完成通知（assistant_message_saved）',
     expect(store.getMessages('9').filter(m => m.id === '901')).toHaveLength(1)
   })
 
+  it('后台子代理唤醒主代理回复实时插入并保留 triggerSource 元数据与思考内容，带工具轮时触发刷新事件', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('9')
+
+    const store = useSessionStore()
+    store.setExecutionError('9', '旧错误')
+    store.setMessages('9', [
+      { id: 'u1', role: 'user', content: '不要发布', createdAt: '2026-12-18 14:39:00' } satisfies ChatMessageLike,
+      { id: 'a1', role: 'assistant', content: '已收到。', createdAt: '2026-12-18 14:39:05' } satisfies ChatMessageLike,
+    ])
+    const events: CustomEvent[] = []
+    const onSaved = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onSaved)
+    try {
+      noticeFrame({
+        messageId: 950,
+        content: '发现一个需要确认的风险：是否允许进入下一阶段？',
+        thinkingContent: '先比对了风险清单',
+        hasToolRounds: true,
+        metadata: {
+          backgroundReviewRunId: 'run-wake-1',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-wake-1',
+            subagents: [
+              { eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' },
+            ],
+          },
+        },
+      })
+      const msgs = store.getMessages('9')
+      expect(msgs).toHaveLength(3)
+      expect(msgs[2]).toMatchObject({
+        id: '950',
+        role: 'assistant',
+        content: '发现一个需要确认的风险：是否允许进入下一阶段？',
+        thinkingContent: '先比对了风险清单',
+        metadata: {
+          backgroundReviewRunId: 'run-wake-1',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-wake-1',
+            subagents: [{ eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' }],
+          },
+        },
+      })
+      expect(store.sessionExecutionErrors.get('9')).toBeUndefined()
+      expect(events).toHaveLength(1)
+      expect(events[0].detail).toEqual({ sessionId: '9', messageId: '950', hasToolRounds: true })
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onSaved)
+    }
+  })
+
   // 回归（用户截图反馈）：4 张后台子代理完成卡片出现在时间线最前面，提问被挤到回复下面。
   // 触发路径：用户先发出提问（会话跑起来），再打开/刷新这个会话的标签页（边路任务 Tab 最常见），
   // 本地缓存是空的，fetchMessages 还没回来；后端又把流式事件广播给该用户所有连接（不按

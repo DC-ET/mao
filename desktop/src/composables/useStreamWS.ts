@@ -1690,16 +1690,21 @@ export function useStreamWS() {
       }
 
       case 'assistant_message_saved': {
-        // 后台子代理完成通知：消息由服务端直接落库（不经本端发送链路），
-        // 若不实时插入，用户盯屏期间看不到卡片，只有刷新后 REST 历史才补出来。
+        // 后台子代理完成通知与子代理唤醒主代理回复：消息由服务端直接落库（不经本端发送链路），
+        // 若不实时插入，用户盯屏期间看不到卡片/回复，只有刷新后 REST 历史才补出来。
         // messageId 为空（极端失败）时不插入：无 id 的气泡会在下次 fetchMessages 时变成
         // 无法去重的重复条目；此时靠会话终态的重拉兜底。
         if (sessionId && data?.messageId != null) {
           const noticeId = String(data.messageId)
           const metadata = parseNoticeMetadata(data.metadata)
-          // 子代理完成卡与主代理异步汇报都是服务端直接落库的消息。
-          if ((metadata?.backgroundSubagentCompletion != null || metadata?.backgroundReviewRunId != null)
+          const isWakeupReply = metadata?.triggerSource != null || metadata?.backgroundReviewRunId != null
+          // 子代理完成卡与主代理异步唤醒回复都是服务端直接落库的消息。
+          if ((metadata?.backgroundSubagentCompletion != null || isWakeupReply)
             && !sessionStore.getMessages(sessionId).some(m => String(m.id) === noticeId)) {
+            const content = typeof data.content === 'string' ? data.content : ''
+            const thinkingContent = typeof data.thinkingContent === 'string' && data.thinkingContent
+              ? data.thinkingContent
+              : undefined
             // 插在本轮提问之后、流式气泡之前：通知到达时主线往往还在流式输出，append 到
             // 尾部会让下一个 delta 新建空气泡，把同一轮回复劈成两段；提问还没落地时
             // （广播不按 subscribe 过滤，进行中会话被打开就会这样）store 会先暂存，
@@ -1707,10 +1712,19 @@ export function useStreamWS() {
             sessionStore.insertPersistedAssistantMessage(sessionId, {
               id: noticeId,
               role: 'assistant',
-              content: typeof data.content === 'string' ? data.content : '',
+              content,
+              ...(thinkingContent ? { thinkingContent } : {}),
               createdAt: nowDateTime(),
               metadata
             })
+            if (isWakeupReply) {
+              sessionStore.clearExecutionError(sessionId)
+              if (data.hasToolRounds === true && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('mao:background-review-saved', {
+                  detail: { sessionId, messageId: noticeId, hasToolRounds: true },
+                }))
+              }
+            }
           }
         }
         break

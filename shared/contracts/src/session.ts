@@ -62,3 +62,30 @@ export interface SessionDispatchSnapshot {
   canStopTask: boolean;
 }
 
+/** 消息触发来源类型（跨端契约；后续扩展新来源时直接扩充联合类型） */
+export type MessageTriggerSourceType = 'subagent_result_wakeup';
+
+/** 单条已回传并被本轮主代理处理的子代理来源项 */
+export interface SubagentResultTriggerItem {
+  /** subagent_result_event.id（用于追踪与去重） */
+  eventId?: number;
+  /** subagent_execution.id */
+  executionId: number;
+  /** 子代理会话 ID（前端非只读视图可点击进入详情） */
+  childSessionId: number | null;
+  /** 服务端生成的可展示子代理名称 */
+  name: string;
+  /** 子代理终态（COMPLETED / FAILED / CANCELLED） */
+  outcome?: string;
+}
+
+/** 后台子代理结果回传唤醒主代理的触发来源元数据（持久化于 ASSISTANT message.metadata.triggerSource） */
+export interface SubagentResultWakeupTrigger {
+  type: 'subagent_result_wakeup';
+  runId: string;
+  subagents: SubagentResultTriggerItem[];
+}
+
+export type MessageTriggerSource = SubagentResultWakeupTrigger;
+
+

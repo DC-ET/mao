@@ -378,6 +378,7 @@ const {
   dispatch,
   stopTask,
   retryExecution,
+  fetchMessages,
   loadOlderMessages,
   loadNewerMessages,
   retryHistoryLoad,
@@ -643,6 +644,13 @@ function handleBudgetBlocked(e: Event) {
   budgetBlocked.value = true
 }
 
+function handleBackgroundReviewSaved(e: Event) {
+  const detail = (e as CustomEvent<{ sessionId?: number | string; hasToolRounds?: boolean }>).detail
+  if (!detail?.hasToolRounds) return
+  if (detail.sessionId == null || String(detail.sessionId) !== String(sessionId.value ?? '')) return
+  void fetchMessages()
+}
+
 watch(executionError, (v) => {
   if (!v) budgetBlocked.value = false
 })
@@ -714,6 +722,7 @@ watch(messagesContainer, (el, oldEl) => {
 onMounted(async () => {
   window.addEventListener('mao:markdown-rendered', handleMarkdownRendered)
   window.addEventListener('budget_blocked', handleBudgetBlocked)
+  window.addEventListener('mao:background-review-saved', handleBackgroundReviewSaved)
   window.addEventListener('resize', syncMobileViewport, { passive: true })
   window.visualViewport?.addEventListener('resize', syncKeyboardOpen, { passive: true })
   syncKeyboardOpen()
@@ -743,6 +752,7 @@ onUnmounted(() => {
   // 恢复期可能注册的渲染监听与收尾定时器一并清理
   window.removeEventListener('mao:markdown-rendered', handleMarkdownRendered)
   window.removeEventListener('budget_blocked', handleBudgetBlocked)
+  window.removeEventListener('mao:background-review-saved', handleBackgroundReviewSaved)
   window.removeEventListener('resize', syncMobileViewport)
   window.visualViewport?.removeEventListener('resize', syncKeyboardOpen)
   disposeScroll()

@@ -118,7 +118,7 @@ const parentQuery = `SELECT s.user_id,s.project_key,s.task_epoch,s.phase FROM se
   WHERE s.id=? AND s.source=? AND s.last_runtime_user_id=? AND s.deleted=0 AND s.status='ACTIVE'
     AND s.dispatch_paused=0 AND s.subagent_hold_reason IS NULL AND s.phase IN ('IDLE','RUNNING','COMPLETED')`;
 
-/** 只在模型执行前固定原授权。静默决定、预算拒绝等从未入队，不参与巡检。 */
+/** 只在模型执行前固定原授权。预算拒绝等未生成回复的 run 从未入队，不参与巡检。 */
 async function authorize(tx: Db, t: ReviewTarget): Promise<boolean> {
   const { sessionId, runId, runtimeUserId, source } = t;
   const parent = await tx.queryOne<Parent>(`${parentQuery}

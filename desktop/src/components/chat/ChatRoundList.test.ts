@@ -241,3 +241,173 @@ describe('执行进展播报随步骤折叠', () => {
     unmount()
   })
 })
+
+describe('子代理结果回传自动唤醒分隔提示', () => {
+  it('单子代理回传唤醒：在上一轮回复后、唤醒回复前展示系统分隔条并支持点击跳转', async () => {
+    const openSubagent = vi.fn()
+    const messages: ChatMessage[] = [
+      { id: '1', role: 'user', content: '请不要发布生产', createdAt: '2026-12-18 14:39:00' },
+      { id: '2', role: 'assistant', content: '收到，已记录纠偏要求。', createdAt: '2026-12-18 14:39:05' },
+      {
+        id: '3',
+        role: 'assistant',
+        content: '发现一个需要确认的风险：是否允许进入下一阶段？',
+        createdAt: '2026-12-18 14:42:00',
+        metadata: {
+          backgroundReviewRunId: 'run-a',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-a',
+            subagents: [
+              { eventId: 1, executionId: 11, childSessionId: 501, name: '验收风险检查', outcome: 'COMPLETED' },
+            ],
+          },
+        },
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(ChatRoundList as never, { messages, sending: false, sessionId: '1' } as never),
+    })
+    app.provide(LOCATE_FLASH_KEY, ref<string | null>(null))
+    app.provide('openSubagent', openSubagent)
+    app.use(ElementPlus)
+    app.config.warnHandler = () => {}
+    app.mount(host)
+    for (let i = 0; i < 6; i++) {
+      await nextTick()
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    try {
+      const dividers = host.querySelectorAll('.subagent-wakeup-divider')
+      expect(dividers).toHaveLength(1)
+      expect(dividers[0]!.textContent).toContain('子代理「验收风险检查」已回传结果')
+      expect(dividers[0]!.textContent).toContain('自动唤醒主代理')
+      expect(before(host.querySelector('#msg-2')!, dividers[0]!)).toBe(true)
+      expect(before(dividers[0]!, host.querySelector('#msg-3')!)).toBe(true)
+
+      const link = dividers[0]!.querySelector<HTMLButtonElement>('.subagent-wakeup-link')
+      expect(link).not.toBeNull()
+      link!.click()
+      expect(openSubagent).toHaveBeenCalledWith({ childSessionId: 501, title: '验收风险检查' })
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('同轮多子代理合并为一条分隔条；不同轮次分别展示各自触发分隔条', async () => {
+    const messages: ChatMessage[] = [
+      { id: '1', role: 'user', content: '开始任务', createdAt: '2026-12-18 14:30:00' },
+      { id: '2', role: 'assistant', content: '已派发子代理。', createdAt: '2026-12-18 14:30:05' },
+      {
+        id: '3',
+        role: 'assistant',
+        content: '两项结果已汇总完成。',
+        createdAt: '2026-12-18 14:35:00',
+        metadata: {
+          backgroundReviewRunId: 'run-1',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-1',
+            subagents: [
+              { eventId: 1, executionId: 1, childSessionId: 601, name: '风险检查', outcome: 'COMPLETED' },
+              { eventId: 2, executionId: 2, childSessionId: 602, name: '资料整理', outcome: 'COMPLETED' },
+            ],
+          },
+        },
+      },
+      {
+        id: '4',
+        role: 'assistant',
+        content: '主代理已检查：无需处理，当前无遗留工作。',
+        createdAt: '2026-12-18 14:40:00',
+        metadata: {
+          backgroundReviewRunId: 'run-2',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-2',
+            subagents: [
+              { eventId: 3, executionId: 3, childSessionId: 603, name: '回归核对', outcome: 'COMPLETED' },
+            ],
+          },
+        },
+      },
+    ]
+    const { host, unmount } = await mount(messages, { hideSubagentProcess: true })
+    try {
+      const dividers = host.querySelectorAll('.subagent-wakeup-divider')
+      expect(dividers).toHaveLength(2)
+      expect(dividers[0]!.textContent).toContain('子代理「风险检查」「资料整理」已回传结果')
+      expect(dividers[1]!.textContent).toContain('子代理「回归核对」已回传结果')
+      // 只读分享页隐藏子代理过程入口，名称渲染为纯文本而非按钮
+      expect(host.querySelector('.subagent-wakeup-link')).toBeNull()
+      expect(before(dividers[0]!, host.querySelector('#msg-3')!)).toBe(true)
+      expect(before(host.querySelector('#msg-3')!, dividers[1]!)).toBe(true)
+      expect(before(dividers[1]!, host.querySelector('#msg-4')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('带折叠工具步骤的唤醒回复：分隔条位于折叠步骤与最终回复之前', async () => {
+    const messages: ChatMessage[] = [
+      { id: '1', role: 'user', content: '纠偏', createdAt: '2026-12-18 14:39:00' },
+      { id: '2', role: 'assistant', content: '已收到。', createdAt: '2026-12-18 14:39:05' },
+      {
+        id: '3',
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-18 14:42:00',
+        toolCalls: [{ id: 'tc1', name: 'read_file', input: { path: 'a.ts' }, status: 'success', result: 'ok', isExpanded: false, argsStreaming: false }],
+      },
+      {
+        id: '4',
+        role: 'assistant',
+        content: '核查完毕，无需额外动作。',
+        createdAt: '2026-12-18 14:42:05',
+        metadata: {
+          backgroundReviewRunId: 'run-3',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-3',
+            subagents: [{ eventId: 9, executionId: 9, childSessionId: 701, name: '验收资料整理', outcome: 'COMPLETED' }],
+          },
+        },
+      },
+    ]
+    const { host, unmount } = await mount(messages)
+    try {
+      const divider = host.querySelector('.subagent-wakeup-divider') as HTMLElement
+      const steps = host.querySelector('.execution-steps-collapse') as HTMLElement
+      const reply = host.querySelector('#msg-4') as HTMLElement
+      expect(divider).not.toBeNull()
+      expect(steps).not.toBeNull()
+      expect(before(divider, steps)).toBe(true)
+      expect(before(steps, reply)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('普通用户消息、定时任务、信号哨兵及旧消息无元数据时不展示子代理唤醒分隔条', async () => {
+    const messages: ChatMessage[] = [
+      { id: '1', role: 'user', content: '【定时任务】每日检查', createdAt: '2026-12-18 10:00:00' },
+      { id: '2', role: 'assistant', content: '子代理已返回结果，检查正常。', createdAt: '2026-12-18 10:00:05' },
+      { id: '3', role: 'user', content: '【信号哨兵】价格变化', createdAt: '2026-12-18 11:00:00' },
+      {
+        id: '4',
+        role: 'assistant',
+        content: '已处理旧历史消息。',
+        createdAt: '2026-12-18 11:00:05',
+        metadata: { backgroundReviewRunId: 'legacy-without-trigger-source' },
+      },
+    ]
+    const { host, unmount } = await mount(messages)
+    try {
+      expect(host.querySelectorAll('.subagent-wakeup-divider')).toHaveLength(0)
+    } finally {
+      unmount()
+    }
+  })
+})

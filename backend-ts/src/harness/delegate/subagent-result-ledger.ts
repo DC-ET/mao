@@ -1,4 +1,6 @@
+import type { SubagentResultTriggerItem } from '@mao/contracts';
 import { assignLease, executionOwner } from './subagent-execution-lease.js';
+import { loadSeenSubagentTriggers } from '../core/background-review.js';
 import { nowSql } from '../../common/datetime.js';
 import type { Db } from '../../db/db.js';
 import type { SubagentExecution } from '../../session/types.js';
@@ -141,6 +143,20 @@ export class SubagentResultLedger {
       await tx.execute(`UPDATE subagent_result_event SET seen_at = NOW(3)
         WHERE parent_session_id = ? AND parent_epoch = ? AND claimed_run_id = ? AND state = 'CLAIMED'
           AND id IN (${unique.map(() => '?')})`, [sid, p.taskEpoch, p.activeRunId, ...unique]);
+    });
+  }
+
+  /** 查询当前 run 已送模的子代理结果来源（用于失败重试等路径补齐触发来源元数据）。 */
+  async listSeenTriggers(sid: number, runId: string): Promise<SubagentResultTriggerItem[]> {
+    const p = await this.db.queryOne<Parent>('SELECT * FROM session WHERE id = ? AND deleted = 0', [sid]);
+    if (!p || p.activeRunId !== runId) return [];
+    const runtimeUserId = p.lastRuntimeUserId ?? p.userId;
+    if (runtimeUserId == null) return [];
+    return loadSeenSubagentTriggers(this.db, {
+      parentSessionId: sid,
+      parentEpoch: p.taskEpoch ?? 0,
+      runtimeUserId,
+      runId,
     });
   }
 

@@ -2,6 +2,11 @@ import type { Db } from '../db/db.js';
 import type { AgentLoop } from '../harness/core/agent-loop.js';
 import type { HarnessService } from '../harness/core/harness-service.js';
 import type { AgentExecutionContext } from '../harness/core/agent-execution-context.js';
+import {
+  buildSubagentWakeupMetadata,
+  loadSeenSubagentTriggers,
+  type SubagentWakeupMessageMetadata,
+} from '../harness/core/background-review.js';
 import { NoopAgentEventListener } from '../harness/core/agent-event-listener.js';
 import { resolveRuntimeUserId, type RuntimeIdentityMode } from '../harness/core/runtime-identity.js';
 import { harnessLog } from '../harness/log.js';
@@ -19,6 +24,24 @@ export interface ReviewTarget {
   source: 'feishu' | 'dingtalk' | 'weixin';
 }
 
+export interface BackgroundReviewSavedEvent {
+  owner: number;
+  sessionId: number;
+  messageId: number;
+  content: string;
+  thinkingContent?: string | null;
+  metadata: SubagentWakeupMessageMetadata;
+  hasToolRounds?: boolean;
+}
+
+export interface BackgroundReviewFailedEvent {
+  owner: number;
+  sessionId: number;
+  message: string;
+  runId: string;
+  sessionType: string;
+}
+
 export interface BackgroundReviewDeps {
   db: Db;
   harness: Pick<HarnessService, 'buildContext' | 'executePrepared'>;
@@ -27,7 +50,8 @@ export interface BackgroundReviewDeps {
   budgetService: { checkAdmission(target: { userId: number; agentId: number }): Promise<unknown | null> };
   localToolSessions: { isConnected(sid: number): Promise<boolean> };
   routingMcpClient: { closeSession(sid: number): Promise<void> };
-  onSaved?(owner: number, sid: number, messageId: number, content: string, runId: string): void;
+  onSaved?(event: BackgroundReviewSavedEvent): void;
+  onFailed?(event: BackgroundReviewFailedEvent): void;
   /** 仅允许原会话/话题及原主体。不得从最近一条入站消息推断收件人。 */
   authorizeIm(target: ReviewTarget): Promise<boolean>;
   /** 仅写待投递记录，与可见回复、模型决定共用同一事务。 */
@@ -51,6 +75,7 @@ export class BackgroundReviewRunner {
     let started = false;
     let stage = 'authorization';
     let outcome: ReviewOutcome = 'FAILED';
+    let failureReason: string | null = null;
     try {
       // 已保存、尚未 finishRun 的同一 run 重入：只补外层确认，绝不再发一遍。
       if (await db.queryOne(`SELECT id FROM session_activity WHERE session_id=? AND type='background_review'
@@ -96,7 +121,10 @@ export class BackgroundReviewRunner {
         if (context.sessionId !== sid || context.userId !== parent.userId || context.runtimeUserId !== uid
           || context.agentId !== parent.agentId || context.executionMode !== mode
           || context.permissionLevel !== parent.permissionLevel || context.workspace !== parent.workspace
-          || (parent.modelId != null && context.modelConfig?.id !== parent.modelId)) return 'FAILED';
+          || (parent.modelId != null && context.modelConfig?.id !== parent.modelId)) {
+          failureReason = '会话配置在执行前发生变化，后台子代理结果处理已中止，请重试';
+          return 'FAILED';
+        }
         context.executionUserId = uid;
         context.backgroundReview = true;
         context.preparedRequest = null;
@@ -111,9 +139,15 @@ export class BackgroundReviewRunner {
       }
       if (flag.get()) return 'CANCELLED';
       const text = context.backgroundReviewReply;
-      if (text === undefined || (text !== null && !text.trim())) return 'FAILED';
+      if (typeof text !== 'string' || !text.trim()) {
+        failureReason = '主代理处理子代理结果未生成有效回复，请重试';
+        return 'FAILED';
+      }
       stage = 'persist';
-      if (target && text !== null && !await this.deps.authorizeIm(target)) return 'FAILED';
+      if (target && !await this.deps.authorizeIm(target)) {
+        failureReason = '通道授权已变更，后台回复未发送，请检查后重试';
+        return 'FAILED';
+      }
       const saved = await this.persist(parent, context, text, beforeRound, target);
       if (!saved) {
         flag.set(true);
@@ -121,27 +155,59 @@ export class BackgroundReviewRunner {
       }
       started = false;
       outcome = 'COMPLETED';
-      if (text !== null && saved.messageId != null) {
-        try { this.deps.onSaved?.(parent.userId, sid, saved.messageId, text, runId); }
-        catch { harnessLog('warn', `background_review_broadcast_failed session=${sid}`); }
+      try {
+        this.deps.onSaved?.({
+          owner: parent.userId,
+          sessionId: sid,
+          messageId: saved.messageId,
+          content: text,
+          thinkingContent: context.backgroundReviewThinking ?? null,
+          metadata: saved.metadata,
+          hasToolRounds: context.backgroundReviewHasToolRounds === true,
+        });
+      } catch {
+        harnessLog('warn', `background_review_broadcast_failed session=${sid}`);
       }
-      if (target && text !== null && saved.messageId != null) {
+      if (target) {
         stage = 'delivery';
         await this.deps.deliverIm({ ...target, messageId: saved.messageId, text: stripCitationMarkers(text) });
       }
       return outcome;
-    } catch {
+    } catch (err) {
+      if (!failureReason && err instanceof Error && err.message.trim()) {
+        failureReason = err.message.trim();
+      }
       // 决定已持久化后，网络异常不可变成一次新的模型执行。不记录正文/渠道凭据。
       harnessLog('warn', `background_review_error session=${sid} run=${runId} stage=${stage}`);
       return flag.get() && started ? 'CANCELLED' : outcome;
     } finally {
       if (agentLoop.getCancelFlag(sid) === flag) agentLoop.removeCancelFlag(sid);
       if (started) {
-        await db.execute(`UPDATE session SET phase=?, started_at=NULL, last_activity_at=NOW(3)
+        const cancelled = flag.get();
+        const reason = failureReason ?? '后台子代理结果处理失败，请重试';
+        const runtimeStatusJson = cancelled
+          ? null
+          : JSON.stringify({ executionError: reason, failedKind: 'background_review' });
+        const cleaned = await db.execute(`UPDATE session SET phase=?, started_at=NULL, last_activity_at=NOW(3),
+          runtime_status_json=?
           WHERE id=? AND active_run_id=? AND task_epoch=? AND deleted=0 AND phase IN ('RUNNING','WAITING_APPROVAL')`,
-        [flag.get() ? 'CANCELLED' : 'FAILED', sid, runId, parent.taskEpoch]).catch(() => {
+        [cancelled ? 'CANCELLED' : 'FAILED', runtimeStatusJson, sid, runId, parent.taskEpoch]).catch(() => {
           harnessLog('error', `background_review_cleanup_failed session=${sid} run=${runId}`);
+          return null;
         });
+        if (!cancelled && cleaned?.affectedRows && parent.userId != null) {
+          try {
+            this.deps.onFailed?.({
+              owner: parent.userId,
+              sessionId: sid,
+              message: reason,
+              runId,
+              sessionType: parent.sessionType ?? 'NORMAL',
+            });
+          } catch {
+            harnessLog('warn', `background_review_failure_broadcast_failed session=${sid}`);
+          }
+        }
       }
     }
   }
@@ -173,35 +239,49 @@ export class BackgroundReviewRunner {
     [parent.agentId, parent.userId, parent.id, parent.taskEpoch, uid, parent.modelId ?? null, parent.modelId ?? null]);
   }
 
-  /** 终止动作没有普通工具回执；将决定与可见答复原子保存，不走会置未读/发任务通知的通用终态服务。 */
-  private persist(parent: Parent, context: AgentExecutionContext, text: string | null, beforeRound: number,
+  /** 将最终自然语言答复、触发来源元数据与 IM 待投递原子保存，不走会置未读/发任务通知的通用终态服务。 */
+  private persist(parent: Parent, context: AgentExecutionContext, text: string, beforeRound: number,
     target: ReviewTarget | null) {
     const sid = parent.id!;
     const runId = parent.activeRunId;
     return this.deps.db.transaction(async tx => {
       if (!await this.stillCurrent(tx, parent, true) || context.cancelFlag?.get()) return null;
-      const seen = await tx.queryOne(`SELECT id FROM subagent_result_event WHERE parent_session_id=? AND parent_epoch=?
-        AND runtime_user_id=? AND state='CLAIMED' AND claimed_run_id=? AND seen_at IS NOT NULL LIMIT 1`,
-      [sid, parent.taskEpoch, context.runtimeUserId, runId]);
-      if (!seen) throw new Error('No reviewed result');
-      const messageId = text === null ? null : await new MessageRepository(tx).insert({
-        sessionId: sid, role: 'ASSISTANT', content: text, modelId: context.modelConfig?.id,
-        tokenCount: context.totalUsage.totalTokens - beforeRound, metadata: JSON.stringify({ backgroundReviewRunId: runId }),
+      const subagents = await loadSeenSubagentTriggers(tx, {
+        parentSessionId: sid,
+        parentEpoch: parent.taskEpoch ?? 0,
+        runtimeUserId: context.runtimeUserId!,
+        runId,
       });
-      if (target && messageId != null && text !== null) {
+      if (!subagents.length) throw new Error('No reviewed result');
+      const metadata = buildSubagentWakeupMetadata(runId, subagents);
+      const messageId = await new MessageRepository(tx).insert({
+        sessionId: sid,
+        role: 'ASSISTANT',
+        content: text,
+        thinkingContent: context.backgroundReviewThinking ?? null,
+        modelId: context.modelConfig?.id,
+        tokenCount: context.totalUsage.totalTokens - beforeRound,
+        metadata: JSON.stringify(metadata),
+      });
+      if (target) {
         await this.deps.enqueueIm(tx, { ...target, messageId, text: stripCitationMarkers(text) });
       }
       await new SessionActivityRepository(tx).insert({
         sessionId: sid, type: 'background_review', target: runId, status: 'SUCCESS',
-        summary: text === null ? 'silent' : 'reply',
-        detailJson: JSON.stringify({ messageId, usage: context.totalUsage, runtimeUserId: context.runtimeUserId }),
+        summary: 'reply',
+        detailJson: JSON.stringify({
+          messageId,
+          usage: context.totalUsage,
+          runtimeUserId: context.runtimeUserId,
+          triggerSource: metadata.triggerSource,
+        }),
       });
-      const changed = await tx.execute(`UPDATE session SET phase='COMPLETED',
+      const changed = await tx.execute(`UPDATE session SET phase='COMPLETED', runtime_status_json=NULL,
         elapsed_ms=COALESCE(elapsed_ms,0)+GREATEST(0,TIMESTAMPDIFF(MICROSECOND,started_at,NOW(3)) DIV 1000),
         started_at=NULL, last_activity_at=NOW(3), updated_at=NOW(3)
         WHERE id=? AND active_run_id=? AND task_epoch=? AND dispatch_lease_until>NOW(3)`, [sid, runId, parent.taskEpoch]);
       if (!changed.affectedRows || context.cancelFlag?.get()) throw new Error('Review cancelled');
-      return { messageId };
+      return { messageId, metadata };
     });
   }
 }

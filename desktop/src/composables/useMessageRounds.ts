@@ -1,7 +1,8 @@
 import { ref, computed, type Ref } from 'vue'
-import type { DeliveryRef } from '@mao/contracts'
+import type { DeliveryRef, SubagentResultWakeupTrigger } from '@mao/contracts'
 import { normalizeMessageRole, type ChatMessage, type FileChange, type SendDelivery, type ToolCall } from '../types/chat'
 import { getBackgroundCompletion } from '../utils/backgroundNotice'
+import { getSubagentWakeupTrigger } from '../utils/messageTriggerSource'
 import { parseDateTime } from '../utils/datetime'
 
 export interface MessageRound {
@@ -9,6 +10,8 @@ export interface MessageRound {
   id: string
   showUser: boolean
   userMessage: ChatMessage
+  /** 子代理结果回传自动唤醒主代理时的服务端触发来源（仅来自 message.metadata.triggerSource） */
+  triggerSource?: SubagentResultWakeupTrigger | null
   /** 段末的独立通知不是答复，也不应被收进答复之前的步骤。 */
   trailingMessages: ChatMessage[]
   collapsedSteps: ChatMessage[]
@@ -128,10 +131,15 @@ function buildRound(
     }
   }
   const messages = [...steps, ...(reply ? [reply] : []), ...trailingMessages]
+  const triggerSource = getSubagentWakeupTrigger(reply)
+    ?? steps.map(getSubagentWakeupTrigger).find((item): item is SubagentResultWakeupTrigger => item != null)
+    ?? trailingMessages.map(getSubagentWakeupTrigger).find((item): item is SubagentResultWakeupTrigger => item != null)
+    ?? null
   return {
     id: previousReplyId == null ? user.id : `${user.id}:after:${previousReplyId}`,
     showUser: previousReplyId == null,
     userMessage: user,
+    triggerSource,
     trailingMessages,
     collapsedSteps: steps,
     displaySteps: mergeAdjacentToolMessages(steps, preserveMessageIds),

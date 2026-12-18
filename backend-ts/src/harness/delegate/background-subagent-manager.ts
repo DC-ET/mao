@@ -101,6 +101,7 @@ export class BackgroundSubagentManager {
   pendingWake(sid: number, tx?: Db): Promise<boolean> { return this.ledger.pendingWake(sid, tx); }
   listWakeable(): Promise<number[]> { return this.ledger.listWakeable(); }
   markResultsSeen(sid: number, ids: string[]): Promise<void> { return this.ledger.markSeen(sid, ids); }
+  listSeenTriggers(sid: number, runId: string) { return this.ledger.listSeenTriggers(sid, runId); }
   finishRun(sid: number, status: Outcome | 'RELEASED', tx?: Db, runId?: string): Promise<void> {
     return this.ledger.finish(sid, status, tx, runId);
   }

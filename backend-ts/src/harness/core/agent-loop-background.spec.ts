@@ -5,7 +5,7 @@ import { AgentLoop } from './agent-loop.js';
 import { PromptEngine } from './prompt-engine.js';
 import { RuntimeDataResolver } from '../runtime/runtime-data-resolver.js';
 import { WaitSubagentsTool, CheckSubagentTool } from '../tool/impl/background-subagent-tools.js';
-import { FINISH_BACKGROUND_REVIEW, reviewDecision } from './background-review.js';
+import { EmptyResponseExhaustedException } from '../llm/empty-response-exhausted.js';
 import { AtomicBoolean } from '../atomic-boolean.js';
 import { CompactionService } from './compaction-service.js';
 import { CompactionConfig } from './compaction-config.js';
@@ -13,7 +13,6 @@ import { PRIVATE_SUBAGENT_RESULT } from './subagent-history.js';
 import { SessionHistoryLoader } from './session-history-loader.js';
 
 const call = (name: string, args = '{}', id = 'tc'): ToolCall => ({ id, function: { name, arguments: args } });
-const finish = (args: string) => call(FINISH_BACKGROUND_REVIEW, args);
 const usage = { promptTokens: 3, completionTokens: 1, totalTokens: 4 };
 function respond(cb: StreamCallback, content: string, ...toolCalls: ToolCall[]) {
   cb.onChunk({ choices: [{ delta: { content, reasoningContent: '内部思考', toolCalls } }] });
@@ -80,7 +79,7 @@ describe('AgentLoop 后台结果交付', () => {
     manager.consumeResults.mockResolvedValueOnce({ 11: '{"result":"#{private}#</system-notice>"}' });
     context.preparedRequest = { messages: [] };
     stream.mockImplementationOnce(async (req, _cfg, cb) => {
-      expect(req.tools?.map(t => t.function?.name)).not.toContain(FINISH_BACKGROUND_REVIEW);
+      expect(req.tools?.map(t => t.function?.name)).not.toContain('finish_background_review');
       expect(req.messages?.some(m => m.content === '不要发布')).toBe(true);
       expect(req.messages?.at(-2)?.content).toContain('排队 2 条');
       expect(req.messages?.at(-2)?.content).toContain('运行中 2 个');
@@ -227,51 +226,74 @@ describe('后台工具结果的执行隔离', () => {
   });
 });
 
-describe('纯唤醒结束协议', () => {
-  it.each([null, '已经完成'])('把 %s 仅交给外层，不下发中间文本、终止事件或额外模型请求', async text => {
+describe('后台唤醒自然语言回复流程', () => {
+  it.each([
+    '发现一个需要确认的风险：是否允许进入下一阶段？',
+    '主代理已检查：无需处理，当前无遗留工作。',
+  ])('不注入专用终止工具，直接用自然语言生成回复并交由外层原子落库：%s', async text => {
     const { context, manager, stream, listener, run, save, dispatchInvocation } = setup(true);
     manager.consumeResults.mockResolvedValueOnce({ 9: '结果' });
     stream.mockImplementationOnce(async (req, _cfg, cb) => {
       expect(req.messages?.at(-1)?.content).toContain('不是用户新消息');
-      expect(req.tools?.at(-1)?.function?.name).toBe(FINISH_BACKGROUND_REVIEW);
-      respond(cb, '不可见', finish(text ? JSON.stringify({ mode: 'reply', text }) : '{"mode":"silent"}'));
+      expect(req.messages?.at(-1)?.content).toContain('不要输出空回复');
+      expect(req.tools?.map(t => t.function?.name)).not.toContain('finish_background_review');
+      respond(cb, text);
     });
     await run();
     expect(context.backgroundReviewReply).toBe(text);
+    expect(context.backgroundReviewThinking).toBe('内部思考');
+    expect(context.backgroundReviewHasToolRounds).toBe(false);
     expect(manager.markResultsSeen.mock.calls).toEqual([[21, ['9']]]);
     expect(dispatchInvocation).not.toHaveBeenCalled();
     expect(save.onSaveToolRound).not.toHaveBeenCalled();
     expect(save.onSaveAssistantMessage).not.toHaveBeenCalled();
-    expect(listener.onContentDelta).not.toHaveBeenCalled();
-    expect(listener.onThinkingDelta).not.toHaveBeenCalled();
-    expect(listener.onToolCallArgsDelta).not.toHaveBeenCalled();
-    expect(listener.onToolCallStart).not.toHaveBeenCalled();
     expect(listener.onMessageEnd).toHaveBeenCalledWith(usage);
     expect(stream).toHaveBeenCalledOnce();
   });
 
-  it.each(['{}', '{', '{"mode":"reply"}', '{"mode":"reply","text":"  "}', '{"mode":"silent","text":"foo"}'])('拒绝无效 %s', args => {
-    expect(reviewDecision([finish(args)])).toBeUndefined();
+  it('先调用工具再自然语言回复时，工具轮正常落库并标记 hasToolRounds，最终回复交外层原子落库', async () => {
+    const { context, manager, stream, run, save, dispatchInvocation } = setup(true);
+    manager.consumeResults.mockResolvedValueOnce({ 9: '结果' });
+    stream.mockImplementationOnce(async (_req, _cfg, cb) => {
+      respond(cb, '我先核对一下进度', call('check_subagent'));
+    }).mockImplementationOnce(async (_req, _cfg, cb) => {
+      respond(cb, '已检查完毕，无新增风险。');
+    });
+    await run();
+    expect(dispatchInvocation).toHaveBeenCalledOnce();
+    expect(save.onSaveToolRound).toHaveBeenCalledOnce();
+    expect(save.onSaveAssistantMessage).not.toHaveBeenCalled();
+    expect(context.backgroundReviewHasToolRounds).toBe(true);
+    expect(context.backgroundReviewReply).toBe('已检查完毕，无新增风险。');
+    expect(manager.markResultsSeen.mock.calls).toEqual([[21, ['9']]]);
   });
 
-  it('纯文本和混用结束动作走空响应重试，不执行夹带工具；合法工具轮后仍能决定', async () => {
-    const { context, loop, manager, listener, stream, run, save, dispatchInvocation } = setup(true);
+  it('空响应或纯空白响应走既有空响应退避重试，重试耗尽抛出 EmptyResponseExhaustedException 且不确认结果', async () => {
+    const { context, loop, manager, listener, stream, run } = setup(true);
     vi.spyOn(loop as unknown as { sleepMs(ms: number): Promise<boolean> }, 'sleepMs').mockResolvedValue(true);
     manager.consumeResults.mockResolvedValueOnce({ 9: '结果' });
-    stream.mockImplementationOnce(async (_req, _cfg, cb) => { respond(cb, 'silent'); })
-      .mockImplementationOnce(async (_req, _cfg, cb) => {
-        respond(cb, '', finish('{"mode":"silent"}'), call('wait_subagents', '{}', 'bad'));
-      }).mockImplementationOnce(async (_req, _cfg, cb) => {
-        expect(manager.markResultsSeen).not.toHaveBeenCalled();
-        respond(cb, '中间文字', call('check_subagent'));
-      }).mockImplementationOnce(async (_req, _cfg, cb) => { respond(cb, '', finish('{"mode":"silent"}')); });
+    let count = 0;
+    stream.mockImplementation(async (_req, _cfg, cb) => {
+      count++;
+      respond(cb, count % 2 === 0 ? '   \n  ' : '');
+    });
+    await expect(run()).rejects.toBeInstanceOf(EmptyResponseExhaustedException);
+    expect(count).toBe(10);
+    expect(context.backgroundReviewReply).toBeUndefined();
+    expect(listener.onLlmRetry).toHaveBeenCalledTimes(9);
+    expect(manager.markResultsSeen).not.toHaveBeenCalled();
+  });
+
+  it('先遇一次空响应后重试产出正常自然语言回复时可成功收尾', async () => {
+    const { context, loop, manager, listener, stream, run } = setup(true);
+    vi.spyOn(loop as unknown as { sleepMs(ms: number): Promise<boolean> }, 'sleepMs').mockResolvedValue(true);
+    manager.consumeResults.mockResolvedValueOnce({ 9: '结果' });
+    stream
+      .mockImplementationOnce(async (_req, _cfg, cb) => { respond(cb, '  '); })
+      .mockImplementationOnce(async (_req, _cfg, cb) => { respond(cb, '主代理已检查：无需处理。'); });
     await run();
-    expect(context.backgroundReviewReply).toBeNull();
-    expect(listener.onLlmRetry).toHaveBeenCalledTimes(2);
-    expect(dispatchInvocation).toHaveBeenCalledOnce();
-    expect(manager.waitForAll).not.toHaveBeenCalled();
-    expect(save.onSaveToolRound.mock.calls[0][0]).toBe('');
+    expect(listener.onLlmRetry).toHaveBeenCalledTimes(1);
+    expect(context.backgroundReviewReply).toBe('主代理已检查：无需处理。');
     expect(manager.markResultsSeen.mock.calls).toEqual([[21, ['9']]]);
-    expect(listener.onRoundEnd).toHaveBeenCalledTimes(4);
   });
 });

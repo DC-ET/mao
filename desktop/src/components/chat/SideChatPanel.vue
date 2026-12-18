@@ -1037,12 +1037,20 @@ const {
 })
 prefetchAfterLocate = prefetchNewer
 
+function handleBackgroundReviewSaved(e: Event) {
+  const detail = (e as CustomEvent<{ sessionId?: number | string; hasToolRounds?: boolean }>).detail
+  if (!detail?.hasToolRounds || !hasRealSession.value) return
+  if (detail.sessionId == null || String(detail.sessionId) !== String(realSessionId.value)) return
+  void fetchMessages()
+}
+
 onMounted(async () => {
   const el = messagesContainer.value
   el?.addEventListener('scroll', handleScroll, { passive: true })
   el?.addEventListener('wheel', handleWheel, { passive: true })
   el?.addEventListener('keydown', handleKeyDown)
   window.addEventListener('mao:markdown-rendered', handleMarkdownRendered)
+  window.addEventListener('mao:background-review-saved', handleBackgroundReviewSaved)
   window.addEventListener('resize', syncMobileViewport, { passive: true })
 
   if (hasRealSession.value) {
@@ -1075,6 +1083,7 @@ onUnmounted(() => {
   el?.removeEventListener('wheel', handleWheel)
   el?.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('mao:markdown-rendered', handleMarkdownRendered)
+  window.removeEventListener('mao:background-review-saved', handleBackgroundReviewSaved)
   window.removeEventListener('resize', syncMobileViewport)
   disposeScroll()
 

@@ -1397,9 +1397,22 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const backgroundReview = new BackgroundReviewRunner({
     db, harness, agentLoop, runtimeIdentityMode: cfg.app.harness.runtimeIdentityMode,
     budgetService, localToolSessions, routingMcpClient,
-    onSaved: (owner, sessionId, messageId, content, runId) => wsRegistry.send(owner, {
-      type: 'assistant_message_saved', sessionId, data: { messageId, content, metadata: { backgroundReviewRunId: runId } },
+    onSaved: ({ owner, sessionId, messageId, content, thinkingContent, metadata, hasToolRounds }) => wsRegistry.send(owner, {
+      type: 'assistant_message_saved',
+      sessionId,
+      data: {
+        messageId,
+        content,
+        ...(thinkingContent ? { thinkingContent } : {}),
+        metadata,
+        ...(hasToolRounds ? { hasToolRounds: true } : {}),
+      },
     }),
+    onFailed: ({ owner, sessionId, message, sessionType }) => {
+      wsRegistry.send(owner, { type: 'error', sessionId, data: { message } });
+      wsRegistry.send(owner, { type: 'session_status', sessionId, data: { phase: 'FAILED', sessionType } });
+      wsRegistry.send(owner, { type: 'session_list_update', sessionId, data: { phase: 'FAILED', sessionType } });
+    },
     ...reviewIm,
   });
   backgroundSubagentManager.setWakeHandler((sid: number) => dispatch.signal(sid));

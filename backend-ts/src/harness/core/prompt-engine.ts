@@ -18,7 +18,7 @@ import { applyDateChangeNotices, formatChineseWeekday } from './session-date-not
 import { applyNoProgressNotices, wrapNotice } from './no-progress-notice.js';
 import { ToolMediaInjector } from './tool-media-injector.js';
 import { TokenEstimator } from './token-estimator.js';
-import { backgroundReviewAction, BACKGROUND_REVIEW_NOTICE } from './background-review.js';
+import { BACKGROUND_REVIEW_NOTICE } from './background-review.js';
 import { RequestSizeEstimator } from './request-size.js';
 import { CompactionConfig } from './compaction-config.js';
 import { buildHandoffUserContent } from './compaction-service.js';
@@ -236,7 +236,6 @@ export class PromptEngine {
     const tools = this.buildToolDefinitions(context);
     if (context.backgroundReview) {
       rendered.push({ role: 'user', content: wrapNotice(BACKGROUND_REVIEW_NOTICE) });
-      tools.push(backgroundReviewAction);
     }
     const request: ChatRequest = {
       messages: rendered,

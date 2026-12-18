@@ -27,6 +27,8 @@ export interface Session {
   targetDeviceId?: string | null;
   /** 执行端设备名快照（hostname）。 */
   targetDeviceName?: string | null;
+  /** 运行期状态快照 JSON（executionError / failedKind / compacting / llmRetry 等）。 */
+  runtimeStatusJson?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -39,6 +41,7 @@ export interface Message {
   toolCalls?: string | null;
   tokenCount?: number | null;
   modelId?: number | null;
+  metadata?: string | null;
   createdAt?: string | null;
 }
 

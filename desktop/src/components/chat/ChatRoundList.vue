@@ -22,6 +22,12 @@
       :event="ev"
     />
 
+    <SubagentWakeupDivider
+      v-if="round.triggerSource"
+      :trigger="round.triggerSource"
+      :hide-subagent-process="hideSubagentProcess"
+    />
+
     <template v-if="round.collapsedSteps.length > 0">
       <div
         v-if="round.finalReply"
@@ -176,6 +182,11 @@
       :key="'c-' + ev.id"
       :event="ev"
     />
+    <SubagentWakeupDivider
+      v-if="activeRound.triggerSource"
+      :trigger="activeRound.triggerSource"
+      :hide-subagent-process="hideSubagentProcess"
+    />
     <template v-for="msg in activeRoundMsgs" :key="msg.id">
       <MessageBubble
         :message="msg"
@@ -208,6 +219,11 @@
   <!-- 无轮次时：直接渲染所有消息 -->
   <template v-if="historyRounds.length === 0 && !activeRound">
     <template v-for="(msg, idx) in timelineMessages" :key="msg.id">
+      <SubagentWakeupDivider
+        v-if="getSubagentWakeupTrigger(msg)"
+        :trigger="getSubagentWakeupTrigger(msg)!"
+        :hide-subagent-process="hideSubagentProcess"
+      />
       <MessageBubble
         :message="msg"
         :session-id="sessionId"
@@ -245,6 +261,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
 import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
 import { visibleTimelineMessages } from '../../utils/chatMessage'
+import { getSubagentWakeupTrigger } from '../../utils/messageTriggerSource'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
 import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { userAskExcerpt } from '../../utils/selection-quote'
@@ -253,6 +270,7 @@ import FileChangePanel from './FileChangePanel.vue'
 import ChatDeliveryBar from './ChatDeliveryBar.vue'
 import CompactionMarker from './CompactionMarker.vue'
 import ProgressNoteLine from './ProgressNoteLine.vue'
+import SubagentWakeupDivider from './SubagentWakeupDivider.vue'
 import { useSessionStore } from '../../stores/session'
 
 const props = withDefaults(defineProps<{

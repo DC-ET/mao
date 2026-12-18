@@ -16,8 +16,15 @@ import { AtomicBoolean } from '../atomic-boolean.js';
 export class AgentExecutionContext {
   /** 仅由外层 RESULT_WAKE 设置；真实输入顺带接收后台结果时保持关闭。 */
   backgroundReview?: boolean;
-  /** undefined = 尚无有效决定；null = 静默；非空字符串 = 由外层持久化并发送。 */
-  backgroundReviewReply?: string | null;
+  /**
+   * 后台唤醒最终自然语言回复（非空字符串），由外层在事务内连同触发来源元数据、
+   * IM 待投递记录与 session_activity 原子落库。已移除 null 静默成功路径。
+   */
+  backgroundReviewReply?: string;
+  /** 后台唤醒最终回复对应的思考内容（可选）。 */
+  backgroundReviewThinking?: string | null;
+  /** 后台唤醒期间是否已落库过中间工具轮（供外层通知前端按需补拉折叠步骤）。 */
+  backgroundReviewHasToolRounds?: boolean;
   sessionId?: number | null;
   userId?: number | null;
   /** 本次外部消息触发者；群聊会话的 userId 仍保留为 owner。 */

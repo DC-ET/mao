@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { SubagentResultTriggerItem } from '@mao/contracts';
 import type { Agent, ContentPart, LlmModel, LocalSkillRef, Message, MessageQueueItem, McpToolRef, Session } from '../../domain/types.js';
+import { buildSubagentWakeupMetadata } from '../../harness/core/background-review.js';
 import type { LocalFileFetchChunkFrame } from '../../harness/local/local-file-fetch.service.js';
 import type { TaskNotifySource } from '../task-terminal.service.js';
 import type { SessionDispatchCoordinator } from '../session-dispatch-coordinator.js';
@@ -122,6 +124,8 @@ export interface WsHandlerDeps {
     save(session: Session): Promise<void>;
     listSubagentSessions(parentId: number): Promise<Session[]>;
     cleanupIncompleteTail(sessionId: number): Promise<number>;
+    findLastAssistantMessage?(sessionId: number): Promise<Message | null>;
+    updateMessageMetadata?(messageId: number, metadata: string | null): Promise<void>;
     updateContextTokens(sessionId: number, tokens: number): Promise<void>;
     /** 历史 LOCAL 会话惰性认领（技术方案 2026-11-05 D15）：条件更新，返回生效后的绑定。 */
     claimTargetDevice(sessionId: number, deviceId: string, deviceName: string | null): Promise<{ targetDeviceId: string | null; targetDeviceName: string | null } | null>;
@@ -247,6 +251,7 @@ export interface WsHandlerDeps {
     completeRetry(parentSessionId: number, taskId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED', attemptNo?: number): Promise<void>;
     /** 子代理重试专用：构建与后台执行一致的裁剪上下文（工具/技能面）。 */
     buildRetryContext(childSessionId: number): Promise<AgentExecutionContext>;
+    listSeenTriggers?(parentSessionId: number, runId: string): Promise<SubagentResultTriggerItem[]>;
   };
   shellSessionManager: { closeByConversation(sessionId: number): void };
   skillSyncService: {
@@ -2739,8 +2744,9 @@ export class StreamingWsHandler {
       this.deps.registry.clearActiveToolCalls(sessionId);
       this.deps.registry.setSessionThinking(sessionId, false);
       this.deps.askUserQuestionsRegistry.failAllForSession(sessionId);
+      const isBackgroundReviewRetry = isBackgroundReviewFailure(session.runtimeStatusJson);
       submitted = this.submitExecution(sessionId, userId, executionId, (futureRef) =>
-        this.runRetryExecution(session, userId, sessionId, executionId, cancelFlag, futureRef, retryTaskId, runId, attemptNo));
+        this.runRetryExecution(session, userId, sessionId, executionId, cancelFlag, futureRef, retryTaskId, runId, attemptNo, isBackgroundReviewRetry));
       if (!submitted) {
         // 线程池拒绝：submitExecution 已回滚簿记并发「服务器繁忙」事件，
         // 这里把相位收敛回进入时的终态（入口已校验 isTerminalPhase），
@@ -2782,6 +2788,7 @@ export class StreamingWsHandler {
     session: Session, userId: number, sessionId: number, executionId: string,
     cancelFlag: { get(): boolean; set(v: boolean): void }, futureRef: { current: unknown },
     retryTaskId: number | null, runId?: string, attemptNo?: number,
+    isBackgroundReviewRetry = false,
   ): Promise<void> {
     await this.withLock(this.sessionLocks, sessionId, async () => {
       let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
@@ -2826,6 +2833,9 @@ export class StreamingWsHandler {
           await this.finishCancelledSession(sessionId, userId, executionId);
           terminalPhase = 'CANCELLED';
         } else {
+          if (isBackgroundReviewRetry && runId) {
+            await this.attachBackgroundReviewTriggerMetadata(sessionId, runId);
+          }
           terminalPhase = await this.finishCompletedSession(sessionId, userId, executionId);
         }
       } catch (e) {
@@ -4089,6 +4099,33 @@ export class StreamingWsHandler {
     return new Set((raw as string[]).map((item) => item.trim()));
   }
 
+  /** 后台唤醒失败后经重试完成时，把本 run 实际送模的子代理来源补挂到最终 ASSISTANT 消息 metadata。 */
+  private async attachBackgroundReviewTriggerMetadata(sessionId: number, runId: string): Promise<void> {
+    const listTriggers = this.deps.backgroundSubagentManager?.listSeenTriggers;
+    const findLast = this.deps.sessionService.findLastAssistantMessage;
+    const updateMeta = this.deps.sessionService.updateMessageMetadata;
+    if (!listTriggers || !findLast || !updateMeta) return;
+    try {
+      const subagents = await listTriggers.call(this.deps.backgroundSubagentManager, sessionId, runId);
+      if (subagents.length === 0) return;
+      const last = await findLast.call(this.deps.sessionService, sessionId);
+      if (last?.id == null) return;
+      let existing: Record<string, unknown> = {};
+      if (last.metadata) {
+        try {
+          const parsed = JSON.parse(last.metadata);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            existing = parsed as Record<string, unknown>;
+          }
+        } catch { /* ignore malformed metadata */ }
+      }
+      const next = { ...existing, ...buildSubagentWakeupMetadata(runId, subagents) };
+      await updateMeta.call(this.deps.sessionService, last.id, JSON.stringify(next));
+    } catch (e) {
+      console.warn(`Failed to attach background review trigger metadata for session ${sessionId}`, e);
+    }
+  }
+
   private async withLock(map: Map<number, Promise<void>>, id: number, fn: () => Promise<void>): Promise<void> {
     const prev = map.get(id) ?? Promise.resolve();
     let release!: () => void;
@@ -4100,6 +4137,15 @@ export class StreamingWsHandler {
     } finally {
       release();
     }
+  }
+}
+
+function isBackgroundReviewFailure(runtimeStatusJson: string | null | undefined): boolean {
+  if (!runtimeStatusJson) return false;
+  try {
+    return (JSON.parse(runtimeStatusJson) as { failedKind?: unknown } | null)?.failedKind === 'background_review';
+  } catch {
+    return false;
   }
 }
 
