@@ -4,6 +4,8 @@
     ref="rootEl"
     :class="['message-bubble', role, { 'tool-only': isToolOnly, 'message-locate-flash': flashing }]"
     @click="onMessageClick"
+    @mouseover="onMessageMouseOver"
+    @mouseout="onMessageMouseOut"
   >
     <div class="message-content">
       <div v-if="showTime" class="message-time-top">
@@ -170,29 +172,12 @@
       </template>
 
       <!-- 引用来源区（回复引用溯源）：正文之后、文件变更之前；≥4 条默认折叠 -->
-      <div v-if="showCitations" class="message-citations">
-        <button class="cite-toggle" @click="citationsExpanded = !(citationsExpanded ?? citationsAutoExpanded)">
-          <span class="cite-toggle-label">来源 {{ citations.length }}</span>
-          <span class="cite-toggle-icon">{{ (citationsExpanded ?? citationsAutoExpanded) ? '收起' : '展开' }}</span>
-        </button>
-        <ol v-show="citationsExpanded ?? citationsAutoExpanded" class="cite-list">
-          <li
-            v-for="(c, idx) in citations"
-            :key="c.n"
-            class="cite-item"
-            :data-cite-item="idx + 1"
-            role="button"
-            tabindex="0"
-            @click="openCitation(c)"
-            @keydown.enter.prevent="openCitation(c)"
-            @keydown.space.prevent="openCitation(c)"
-          >
-            <span class="cite-index">[{{ idx + 1 }}]</span>
-            <span class="cite-title">{{ citationDisplayTitle(c) }}</span>
-            <span v-if="citationDomain(c)" class="cite-domain">{{ citationDomain(c) }}</span>
-          </li>
-        </ol>
-      </div>
+      <MessageCitations
+        v-if="showCitations"
+        ref="citationsRef"
+        :citations="citations"
+        @hover-citation="onCitationCardHover"
+      />
 
       <FileChangePanel
         v-if="!hideFileChanges && message.fileChanges && message.fileChanges.length > 0"
@@ -359,6 +344,7 @@ import { userVisibleText } from '../../utils/imageUrlAnnotation'
 import { splitPromptSections } from '../../utils/promptSections'
 import MessageEditEditor from './MessageEditEditor.vue'
 import BackgroundNoticeCard from './BackgroundNoticeCard.vue'
+import MessageCitations from './MessageCitations.vue'
 import { findSubagentCollectorCall, getBackgroundCompletion, isBackgroundNoticeVisible, type BackgroundCompletionMeta } from '../../utils/backgroundNotice'
 
 const props = withDefaults(defineProps<{
@@ -576,32 +562,29 @@ const showCitations = computed(() =>
   role.value === 'assistant' && citations.value.length > 0 && !isBackgroundNotice.value
 )
 
-/** ≥4 条默认折叠；null = 未手动操作，跟随自动态（metadata 异步到达也能正确） */
-const citationsAutoExpanded = computed(() => citations.value.length < 4)
-const citationsExpanded = ref<boolean | null>(null)
+const citationsRef = ref<InstanceType<typeof MessageCitations> | null>(null)
 
-/** 来源条目标题：缺失时回落域名 + 路径 */
-function citationDisplayTitle(c: Citation): string {
-  if (c.title.trim() !== '') return c.title
-  try {
-    const u = new URL(c.url)
-    return u.hostname + (u.pathname === '/' ? '' : u.pathname)
-  } catch {
-    return c.url
-  }
+/** 悬停/聚焦来源卡片时反向联动高亮正文对应上标 */
+function onCitationCardHover(displayIndex: number | null): void {
+  const root = rootEl.value
+  if (!root) return
+  root.querySelectorAll('.cite-ref.cite-ref-linked').forEach((el) => {
+    el.classList.remove('cite-ref-linked')
+  })
+  if (displayIndex == null) return
+  root.querySelectorAll(`.cite-ref[data-cite="${displayIndex}"]`).forEach((el) => {
+    el.classList.add('cite-ref-linked')
+  })
 }
 
-function citationDomain(c: Citation): string {
-  try {
-    return new URL(c.url).hostname
-  } catch {
-    return ''
-  }
+function onMessageMouseOver(event: MouseEvent): void {
+  if (!showCitations.value) return
+  citationsRef.value?.handleSupMouseOver(event)
 }
 
-/** 外跳系统浏览器：安卓 Capacitor 壳的 WebView 不支持多窗口，裸 window.open 点击无响应 */
-function openCitation(c: Citation): void {
-  void openExternalUrl(c.url)
+function onMessageMouseOut(event: MouseEvent): void {
+  if (!showCitations.value) return
+  citationsRef.value?.handleSupMouseOut(event)
 }
 
 /**
@@ -679,21 +662,15 @@ function onMessageClick(event: MouseEvent): void {
   onCitationSupClick(event)
 }
 
-/** 上标点击（事件委托）：滚动到本消息来源区对应条目并高亮，与消息定位闪烁同范式 */
-let citeFlashTimer: ReturnType<typeof setTimeout> | null = null
+/** 上标点击（事件委托）：必要时自动展开来源区，再滚动到对应卡片并脉冲高亮 */
 function onCitationSupClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null
   const sup = target?.closest('.cite-ref') as HTMLElement | null
   if (sup == null) return
-  const k = sup.getAttribute('data-cite')
-  if (k == null) return
-  const root = sup.closest('.message-bubble')
-  const item = root?.querySelector(`[data-cite-item="${k}"]`) as HTMLElement | null
-  if (item == null) return
-  item.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  item.classList.add('cite-item-flash')
-  if (citeFlashTimer) clearTimeout(citeFlashTimer)
-  citeFlashTimer = setTimeout(() => { item.classList.remove('cite-item-flash') }, 1600)
+  const raw = sup.getAttribute('data-cite')
+  const displayIndex = raw ? Number(raw) : NaN
+  if (!Number.isInteger(displayIndex)) return
+  void citationsRef.value?.focusCitation(displayIndex)
 }
 
 const timelineSegments = computed((): MessageSegment[] => {
@@ -1473,118 +1450,42 @@ async function copyMessage() {
   margin-top: 6px;
 }
 
-/* ─── 回复引用溯源（技术方案 2026-10-12）─── */
-
-.message-citations {
-  margin-top: 6px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-sm);
-  background: var(--aw-canvas-parchment);
-  overflow: hidden;
-}
-
-.cite-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 10px;
-  border: none;
-  background: none;
-  color: var(--aw-ink-muted-80);
-  font-size: var(--aw-text-fine);
-  line-height: 1.5;
-  cursor: pointer;
-}
-
-.cite-toggle:hover {
-  color: var(--aw-ink);
-}
-
-.cite-toggle-label {
-  font-weight: 500;
-}
-
-.cite-toggle-icon {
-  color: var(--aw-primary);
-}
-
-.cite-list {
-  margin: 0;
-  padding: 2px 10px 8px 10px;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cite-item {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: var(--aw-radius-xs);
-  font-size: var(--aw-text-fine);
-  line-height: 1.6;
-  color: var(--aw-ink-muted-80);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.cite-item:hover {
-  background: color-mix(in srgb, var(--aw-primary) 8%, transparent);
-  color: var(--aw-ink);
-}
-
-.cite-index {
-  font-family: var(--aw-font-mono);
-  color: var(--aw-primary);
-  flex-shrink: 0;
-}
-
-.cite-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cite-domain {
-  flex-shrink: 0;
-  color: var(--aw-ink-muted-48);
-  font-size: var(--aw-text-fine);
-}
-
-.cite-item-flash {
-  animation: cite-item-flash 1.6s ease;
-}
-
-@keyframes cite-item-flash {
-  0%, 40% { background: rgba(var(--aw-accent-rgb), 0.14); }
-  100% { background: transparent; }
-}
+/* ─── 回复引用溯源：正文内联上标（来源区卡片样式已内聚至 MessageCitations.vue）─── */
 
 .markdown-body :deep(.cite-ref) {
-  display: inline-block;
-  min-width: 14px;
-  margin: 0 1px;
-  padding: 0 3px;
-  border-radius: var(--aw-radius-xs);
-  background: color-mix(in srgb, var(--aw-primary) 12%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  margin: 0 2px;
+  padding: 0 4px;
+  border-radius: var(--aw-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--aw-primary) 22%, transparent);
+  background: var(--aw-primary-lighter);
   color: var(--aw-primary);
   font-size: 10px;
-  line-height: 1.5;
+  font-weight: 600;
+  line-height: 1;
   text-align: center;
   cursor: pointer;
   vertical-align: super;
   font-family: var(--aw-font-mono);
-  transition: background 0.15s;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
-.markdown-body :deep(.cite-ref:hover) {
-  background: color-mix(in srgb, var(--aw-primary) 25%, transparent);
+.markdown-body :deep(.cite-ref:hover),
+.markdown-body :deep(.cite-ref.cite-ref-linked) {
+  background: var(--aw-primary);
+  border-color: var(--aw-primary);
+  color: var(--aw-on-primary);
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
+}
+
+.markdown-body :deep(.cite-ref:active) {
+  transform: scale(0.94);
 }
 
 .message-bubble.user .file-attachments {

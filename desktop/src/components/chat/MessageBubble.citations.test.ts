@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * 回复引用溯源（技术方案 2026-10-12）：
- * (1) 来源区渲染在正文之后、文件变更面板之前；(2) 条目带 data-cite-item 锚点与点击外跳；
- * (3) 复制消息时剥掉 [^n^] 标记；(4) 外跳走统一 openExternalUrl（安卓壳 window.open 无响应）。
- *
- * 原先用 SFC AST 断言模板结构，改成真挂载：断言真实 DOM 顺序与点击效果。
+ * 回复引用溯源（技术方案 2026-10-12；UI/交互重设计）：
+ * (1) 来源区渲染在正文之后、文件变更面板之前；(2) 条目带 data-cite-item 锚点、序号微章与点击外跳；
+ * (3) 复制单条来源链接不触发外跳且无障碍可命名；(4) ≥4 条默认折叠并展示去重域名预览；
+ * (5) 折叠态点击正文上标自动展开来源区并脉冲高亮；(6) 悬停正文上标弹出预览浮层且可一键打开；
+ * (7) 悬停来源卡片反向高亮正文对应上标；(8) 复制消息剥掉 [^n^] 标记。
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -46,10 +46,15 @@ beforeEach(() => {
   copyText.mockClear()
 })
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 function citations(n: number) {
+  const hosts = ['news.qq.com', 'www.163.com', 'github.com', 'example.org', 'zh.wikipedia.org']
   return Array.from({ length: n }, (_, i) => ({
     n: i + 1,
-    url: `https://example.com/doc-${i + 1}`,
+    url: `https://${hosts[i % hosts.length]}/doc-${i + 1}`,
     title: `来源 ${i + 1}`,
   }))
 }
@@ -65,6 +70,13 @@ function assistantMessage(over: Partial<ChatMessage> = {}): ChatMessage {
   } as ChatMessage
 }
 
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+  }
+}
+
 async function mount(message: ChatMessage): Promise<{ host: HTMLElement; unmount: () => void }> {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -74,8 +86,7 @@ async function mount(message: ChatMessage): Promise<{ host: HTMLElement; unmount
   app.use(ElementPlus)
   app.config.warnHandler = () => {}
   app.mount(host)
-  await nextTick()
-  await nextTick()
+  await settle()
   return { host, unmount: () => app.unmount() }
 }
 
@@ -108,14 +119,16 @@ describe('MessageBubble 引用来源区', () => {
     unmount()
   })
 
-  it('条目带 1 基 data-cite-item 锚点与展示序号', async () => {
+  it('条目带 1 基 data-cite-item 锚点、序号微章、去 www 域名与标题', async () => {
     const { host, unmount } = await mount(assistantMessage())
     const items = host.querySelectorAll('.cite-item')
     expect(items).toHaveLength(2)
     expect(items[0]!.getAttribute('data-cite-item')).toBe('1')
     expect(items[1]!.getAttribute('data-cite-item')).toBe('2')
-    expect(items[0]!.textContent).toContain('[1]')
-    expect(items[0]!.textContent).toContain('来源 1')
+    expect(items[0]!.querySelector('.cite-index')?.textContent?.trim()).toBe('1')
+    expect(items[0]!.querySelector('.cite-title')?.textContent?.trim()).toBe('来源 1')
+    expect(items[0]!.querySelector('.cite-domain')?.textContent?.trim()).toBe('news.qq.com')
+    expect(items[1]!.querySelector('.cite-domain')?.textContent?.trim()).toBe('163.com')
     unmount()
   })
 
@@ -124,18 +137,103 @@ describe('MessageBubble 引用来源区', () => {
     const { host, unmount } = await mount(assistantMessage())
     ;(host.querySelectorAll('.cite-item')[0] as HTMLElement).click()
     await nextTick()
-    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/doc-1')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://news.qq.com/doc-1')
     expect(windowOpen).not.toHaveBeenCalled()
     windowOpen.mockRestore()
     unmount()
   })
 
-  it('≥4 条默认折叠，点击标题展开', async () => {
-    const { host, unmount } = await mount(assistantMessage({ metadata: { citations: citations(4) } }))
-    expect((host.querySelector('.cite-list') as HTMLElement).style.display).toBe('none')
-    ;(host.querySelector('.cite-toggle') as HTMLElement).click()
+  it('点击条目复制链接按钮只复制 URL 不触发外跳，且带可访问名称', async () => {
+    const { host, unmount } = await mount(assistantMessage())
+    const copyBtn = host.querySelector('.cite-copy-btn') as HTMLButtonElement
+    expect(copyBtn).not.toBeNull()
+    expect(copyBtn.getAttribute('aria-label')).toBe('复制链接')
+    expect(copyBtn.getAttribute('title')).toBe('复制链接')
+
+    copyBtn.click()
     await nextTick()
-    expect((host.querySelector('.cite-list') as HTMLElement).style.display).not.toBe('none')
+    await nextTick()
+
+    expect(copyText).toHaveBeenCalledWith('https://news.qq.com/doc-1')
+    expect(openExternalUrl).not.toHaveBeenCalled()
+    expect(copyBtn.classList.contains('copied')).toBe(true)
+    expect(copyBtn.getAttribute('aria-label')).toBe('已复制链接')
+    unmount()
+  })
+
+  it('≥4 条默认折叠并展示去重域名预览，点击胶囊展开后隐藏预览', async () => {
+    const { host, unmount } = await mount(assistantMessage({ metadata: { citations: citations(4) } }))
+    const toggle = host.querySelector('.cite-toggle') as HTMLButtonElement
+    const list = host.querySelector('.cite-list') as HTMLElement
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(list.style.display).toBe('none')
+    expect(host.querySelector('.cite-preview-text')?.textContent).toContain('news.qq.com、163.com +2')
+
+    toggle.click()
+    await nextTick()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(list.style.display).not.toBe('none')
+    expect(host.querySelector('.cite-preview-text')).toBeNull()
+    unmount()
+  })
+
+  it('折叠态点击正文上标会自动展开来源区并高亮对应卡片', async () => {
+    const { host, unmount } = await mount(
+      assistantMessage({
+        content: '结论见 [^2^]。',
+        metadata: { citations: citations(4) },
+      }),
+    )
+    const list = host.querySelector('.cite-list') as HTMLElement
+    expect(list.style.display).toBe('none')
+
+    const sup = host.querySelector('.cite-ref[data-cite="2"]') as HTMLElement
+    expect(sup).not.toBeNull()
+    sup.click()
+    await nextTick()
+    await nextTick()
+
+    expect(list.style.display).not.toBe('none')
+    const item = host.querySelector('[data-cite-item="2"]') as HTMLElement
+    expect(item.classList.contains('cite-item-flash')).toBe(true)
+    unmount()
+  })
+
+  it('悬停正文上标弹出预览浮层，点击浮层打开外链并关闭浮层', async () => {
+    const { host, unmount } = await mount(assistantMessage())
+    const sup = host.querySelector('.cite-ref[data-cite="1"]') as HTMLElement
+    expect(sup).not.toBeNull()
+
+    vi.useFakeTimers()
+    sup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(150)
+    await nextTick()
+
+    const hoverCard = document.body.querySelector('.cite-hover-card') as HTMLElement
+    expect(hoverCard).not.toBeNull()
+    expect(hoverCard.textContent).toContain('来源 1')
+    expect(hoverCard.textContent).toContain('news.qq.com')
+
+    hoverCard.click()
+    await nextTick()
+    expect(openExternalUrl).toHaveBeenCalledWith('https://news.qq.com/doc-1')
+    expect(document.body.querySelector('.cite-hover-card')).toBeNull()
+    unmount()
+  })
+
+  it('悬停来源卡片时反向联动高亮正文对应上标，移出后取消', async () => {
+    const { host, unmount } = await mount(assistantMessage())
+    const sup = host.querySelector('.cite-ref[data-cite="1"]') as HTMLElement
+    const item = host.querySelector('[data-cite-item="1"]') as HTMLElement
+    expect(sup).not.toBeNull()
+
+    item.dispatchEvent(new MouseEvent('mouseenter'))
+    await nextTick()
+    expect(sup.classList.contains('cite-ref-linked')).toBe(true)
+
+    item.dispatchEvent(new MouseEvent('mouseleave'))
+    await nextTick()
+    expect(sup.classList.contains('cite-ref-linked')).toBe(false)
     unmount()
   })
 
