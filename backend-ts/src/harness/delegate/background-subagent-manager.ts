@@ -335,8 +335,7 @@ export class BackgroundSubagentManager {
     const excluded = new Set([...BACKGROUND_SUBAGENT_TOOLS, ...SUBAGENT_EXCLUDED_TOOLS, ...(definition.excludedToolNames ?? [])]);
     const allowed = definition.allowedToolNames;
     ctx.tools = ctx.tools.filter(t => !excluded.has(t.getName()) && (!allowed?.length || allowed.includes(t.getName())));
-    ctx.availableSkillNames = [];
-    ctx.availableSkillDocs.clear();
+    // 技能目录/文档随上下文继承（buildContext 已按运行身份与 Agent 过滤），子代理与主代理能力一致，勿清空。
     ctx.preparedRequest = null;
     return ctx;
   }

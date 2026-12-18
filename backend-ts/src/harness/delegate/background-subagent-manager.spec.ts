@@ -90,6 +90,16 @@ describe('BackgroundSubagentManager.buildSubContext', () => {
     expect(subCtx.tools.map(tool => tool.getName())).toEqual(['read_file']);
   });
 
+  it('继承父会话技能清单与文档，不清空（与主代理能力一致）', async () => {
+    const ctx = new AgentExecutionContext();
+    ctx.availableSkillNames = ['mao-cli'];
+    ctx.availableSkillDocs.set('mao-cli', { name: 'mao-cli', description: '产品知识库' });
+    const manager = buildManager({}, [], { harnessService: () => ({ buildContext: async () => ctx }) });
+    const subCtx = await manager.buildSubContext({ id: 42 }, { name: 'default', description: '默认' });
+    expect(subCtx.availableSkillNames).toEqual(['mao-cli']);
+    expect(subCtx.availableSkillDocs.get('mao-cli')?.description).toBe('产品知识库');
+  });
+
   it('优先 child 运行身份，缺失回落父运行身份而非 owner', async () => {
     const buildContext = vi.fn(async () => new AgentExecutionContext());
     const manager = buildManager({}, [], { harnessService: () => ({ buildContext }),
