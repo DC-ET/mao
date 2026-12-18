@@ -562,7 +562,7 @@ FROM message WHERE deleted = 0;
 | `MAO_CLOUD_RUNTIME` | `host` | 部署缺省值：`docker` 为容器模式。管理后台「系统设置 → 运行环境 → 用户运行时模式」优先，后台未配置 / 值非法时回落此值 |
 | `MAO_CONTAINER_IDLE_MINUTES` | `60` | 空闲回收阈值。**必须大于管理后台「系统设置」的 shell 会话空闲超时（默认 30）**：容器先停会把容器内全部 shell 会话与后台任务杀掉 |
 | `MAO_CONTAINER_MAX_LIFETIME_HOURS` | `72` | 强制重建阈值 |
-| `MAO_CONTAINER_MEMORY_MB` / `MAO_CONTAINER_CPUS` / `MAO_CONTAINER_PIDS_LIMIT` | 2048 / 2 / 512 | 单容器资源上限 |
+| `MAO_CONTAINER_MEMORY_MB` / `MAO_CONTAINER_CPUS` / `MAO_CONTAINER_PIDS_LIMIT` | 2048 / 2 / 512 | 单容器资源上限。容器内 `NODE_OPTIONS=--max-old-space-size` 自动设为内存上限的 3/4（如 8192→6144），并统一 `--ulimit core=0` 禁写 core dump（避免 V8 OOM abort 时 apport 把 2~3.5GB core 写进宿主系统盘） |
 | `MAO_CONTAINER_IMAGE` | `mao-runtime:latest` | 运行时镜像 |
 | `MAO_CONTAINER_CHANNEL_DIR` | `/opt/mao-data/runtime/channels` | socket 根目录（每用户子目录） |
 | `MAO_CONTAINER_DEPS_DIR` | `/opt/mao-data/deps` | 持久依赖目录（npm -g / pip 安装位置，容器重建不丢） |

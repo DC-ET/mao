@@ -905,6 +905,13 @@ export class ContainerRegistry {
       '--label', `mao.user=${userId}`,
       '--label', `mao.agent=${agentId}`,
       '--memory', `${c.memoryMb}m`,
+      // V8 默认堆上限约为容器内存的一半（4096m → 2096MB），vtn-int-h5 这类 MPA 构建会
+      // 「JavaScript heap out of memory」V8 abort（SIGABRT）；显式放到内存上限的 3/4
+      // （8192m → 6144MB），剩下 1/4 留给 native/系统，避免反过来被内核 cgroup OOM kill
+      '-e', `NODE_OPTIONS=--max-old-space-size=${Math.floor(c.memoryMb * 0.75)}`,
+      // 禁止写 core dump：V8 abort 时宿主 apport 会把 2~3.5GB core 写到系统盘
+      // /var/lib/apport/coredump（apport 收到 core limit=0 即不落盘），避免打满根分区
+      '--ulimit', 'core=0',
       '--cpus', String(c.cpus),
       '--pids-limit', String(c.pidsLimit),
       '--network', c.network,
