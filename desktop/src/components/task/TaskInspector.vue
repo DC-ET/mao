@@ -2226,6 +2226,11 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   margin-top: 2px;
 }
 
+/* 行是顶对齐（路径可换行）。箭头 12px、首行行高 18px，下移半差才落在文字正中 */
+.workspace-info-row .workspace-chevron {
+  margin-top: 3px;
+}
+
 .workspace-info-row.is-clickable {
   margin-inline: -6px;
   padding: 5px 8px;
