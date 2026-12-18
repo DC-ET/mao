@@ -232,6 +232,7 @@ import { nowDateTime } from '../../utils/datetime'
 import { claimSessionListUserPreview, type SessionListPreviewClaim } from '../task/sidebarVisual'
 import { normalizeMessageRole } from '../../types/chat'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import { shouldSyncSendingFromSideMeta } from './sideMetaSending'
 import RunIndicator from './RunIndicator.vue'
 import type { ChatMessage, QuestionAnswer } from '../../types/chat'
 import { useToolApprovals } from '../../composables/useChat'
@@ -743,6 +744,16 @@ const executionError = computed(() => {
 const ACTIVE_PHASES = new Set(['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'])
 const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'])
 
+/**
+ * 本地发送 / 重试 / 编辑重发开始的代数。
+ * 相位帧到达时不推进：那一轮已经写进实时相位，详情补拉应继续按相位回写 sending。
+ */
+let localSideSendEpoch = 0
+
+function claimLocalSideSend() {
+  localSideSendEpoch += 1
+}
+
 async function stopTask(onFailure?: () => void) {
   if (dispatch.value?.mainState !== 'IDLE' || !dispatch.value.canStopTask) return onFailure?.()
   if (!await cancel(String(realSessionId.value), true)) {
@@ -825,6 +836,7 @@ watch(
 async function loadSideSessionMeta() {
   if (!hasRealSession.value) return
   const sid = realSessionId.value
+  const sendEpochAtRequest = localSideSendEpoch
   const rootKey = sessionStore.findSideTaskRootKey(sid)
   const agentAtRequest = rootKey
     ? sessionStore.getSideTasks(rootKey).find(t => t.id === sid)?.agentId
@@ -861,7 +873,11 @@ async function loadSideSessionMeta() {
       // 补拉可能读到执行启动前的旧 phase（IDLE）：WS 已登记实时 phase 时不得回退，
       // 否则刚开始运行的边路任务会被打回空闲态（徽标与圆点一起消失）。
       const effectivePhase = sessionStore.applySnapshotPhase(String(sid), data.phase, data?.sessionType)
-      sending.value = ACTIVE_PHASES.has(effectivePhase)
+      const phaseActive = ACTIVE_PHASES.has(effectivePhase)
+      // 请求发出后本地又开始了新一轮：终态快照不能把 sending 打回 false（相位帧可能还没到）
+      if (shouldSyncSendingFromSideMeta(sendEpochAtRequest, localSideSendEpoch, sending.value, phaseActive)) {
+        sending.value = phaseActive
+      }
     }
   } catch {
     // ignore
@@ -1157,6 +1173,8 @@ async function handleChatSend(text: string, files: File[], pendingUploads?: Pend
     }
 
     // 非执行中发送/首发：置忙碌。成功后由 phase 终态/watcher 收敛 sending；失败路径自行复位。
+    // 先记代数再置位：进行中的详情补拉不能用上一轮终态把这次发送清掉。
+    claimLocalSideSend()
     sending.value = true
     busyClaimed = true
     const releaseBusy = () => {
@@ -1355,6 +1373,7 @@ async function handleStop() {
 async function handleRetryExecution(onFailure?: () => void) {
   const sid = realSessionId.value
   if (sid <= 0) return onFailure?.()
+  claimLocalSideSend()
   sending.value = true
   sessionStore.clearExecutionError(String(sid))
   const ok = await retryExecution(String(sid))
@@ -1428,6 +1447,7 @@ async function editAndResend(messageId: string, newContent: string, images?: str
     subscribeOwner: `side:${sidText}`,
     isRunning: () => sideEditingBlocked.value,
     setRunning: (running) => {
+      if (running) claimLocalSideSend()
       sending.value = running
     },
     isStillCurrent: () => {
