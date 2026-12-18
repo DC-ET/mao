@@ -132,29 +132,65 @@
 
             <el-tooltip
               v-if="showContextDrawer"
-              :content="contextDisplay ? contextTooltip : '查看上下文详情'"
+              :content="contextDisplay ? `上下文占用 ${contextTooltip}，点击查看详情` : '查看上下文详情'"
               placement="top"
               :show-after="300"
             >
-              <button type="button" class="context-badge" :class="contextBadgeToneClass" @click="openContextDrawer">
-                <span class="context-badge-label">{{ contextDisplay ? `上下文 ${contextDisplay}` : '上下文' }}</span>
-                <span v-if="waterLevelPct != null" class="ctx-micro-track" aria-hidden="true">
-                  <span class="ctx-micro-fill" :class="`is-${waterTone}`" :style="{ width: Math.max(4, waterLevelPct) + '%' }"></span>
-                </span>
+              <button
+                type="button"
+                class="context-badge"
+                :class="contextBadgeToneClass"
+                :aria-label="contextDisplay ? `上下文占用 ${contextDisplay}，查看详情` : '查看上下文详情'"
+                @click="openContextDrawer"
+              >
+                <svg class="ctx-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle class="ctx-ring-track" cx="8" cy="8" r="5.5" stroke-width="2" />
+                  <circle
+                    v-if="waterLevelPct && waterLevelPct > 0"
+                    class="ctx-ring-fill"
+                    :class="`is-${waterTone}`"
+                    cx="8"
+                    cy="8"
+                    r="5.5"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    :stroke-dasharray="CONTEXT_RING_CIRCUMFERENCE"
+                    :stroke-dashoffset="contextRingDashOffset"
+                    transform="rotate(-90 8 8)"
+                  />
+                </svg>
+                <span class="context-badge-label">{{ contextDisplay || '0%' }}</span>
               </button>
             </el-tooltip>
             <!-- 子代理：只读占用百分比，不提供上下文详情抽屉 -->
             <el-tooltip
               v-else-if="showSubagentContextBadge"
-              :content="contextTooltip"
+              :content="`上下文占用 ${contextTooltip}`"
               placement="top"
               :show-after="300"
             >
-              <span class="context-badge is-readonly" :class="contextBadgeToneClass">
-                <span class="context-badge-label">{{ `上下文 ${contextDisplay}` }}</span>
-                <span v-if="waterLevelPct != null" class="ctx-micro-track" aria-hidden="true">
-                  <span class="ctx-micro-fill" :class="`is-${waterTone}`" :style="{ width: Math.max(4, waterLevelPct) + '%' }"></span>
-                </span>
+              <span
+                class="context-badge is-readonly"
+                :class="contextBadgeToneClass"
+                :aria-label="`上下文占用 ${contextDisplay}`"
+              >
+                <svg class="ctx-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle class="ctx-ring-track" cx="8" cy="8" r="5.5" stroke-width="2" />
+                  <circle
+                    v-if="waterLevelPct && waterLevelPct > 0"
+                    class="ctx-ring-fill"
+                    :class="`is-${waterTone}`"
+                    cx="8"
+                    cy="8"
+                    r="5.5"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    :stroke-dasharray="CONTEXT_RING_CIRCUMFERENCE"
+                    :stroke-dashoffset="contextRingDashOffset"
+                    transform="rotate(-90 8 8)"
+                  />
+                </svg>
+                <span class="context-badge-label">{{ contextDisplay }}</span>
               </span>
             </el-tooltip>
             <!-- 新建会话尚无水位：占位 0%，没有会话可开抽屉 -->
@@ -164,7 +200,12 @@
               placement="top"
               :show-after="300"
             >
-              <span class="context-badge is-readonly">上下文 0%</span>
+              <span class="context-badge is-readonly" aria-label="上下文占用 0%">
+                <svg class="ctx-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle class="ctx-ring-track" cx="8" cy="8" r="5.5" stroke-width="2" />
+                </svg>
+                <span class="context-badge-label">0%</span>
+              </span>
             </el-tooltip>
           </div>
         </section>
@@ -328,8 +369,8 @@
           </div>
         </section>
 
-        <!-- 3. 进度卡（全部完成时自动折叠为紧凑进度条，1 键展开看明细） -->
-        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('todos') }">
+        <!-- 3. 进度卡（为 0 时隐藏；全部完成时自动折叠为紧凑进度条，1 键展开看明细） -->
+        <section v-if="todos && todos.length > 0" class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('todos') }">
           <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('todos') }">
             <div class="disclosure-head">
               <button
@@ -343,10 +384,9 @@
                   <path d="M5.5 8.15L7.25 9.9L10.7 6.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
                 <span class="section-title">进度</span>
-                <span v-if="todoProgressSummary" class="section-count" :class="isAllTodosDone ? 'tone-green' : 'tone-primary'">
+                <span class="section-count" :class="isAllTodosDone ? 'tone-green' : 'tone-primary'">
                   {{ todoProgressSummary }}
                 </span>
-                <span v-else class="section-count tone-muted">0</span>
               </button>
               <button
                 type="button"
@@ -360,7 +400,7 @@
                 </svg>
               </button>
             </div>
-            <div v-if="todos && todos.length > 0" class="card-progress-track" aria-hidden="true">
+            <div class="card-progress-track" aria-hidden="true">
               <div class="card-progress-fill" :class="{ 'is-done': isAllTodosDone }" :style="{ width: todoProgressPercent + '%' }"></div>
             </div>
             <div v-show="isSectionOpen('todos')" class="disclosure-body">
@@ -370,10 +410,10 @@
           </div>
         </section>
 
-        <!-- 4. 自动化组合卡（当前会话关联的定时任务 + 信号哨兵） -->
-        <section v-if="showAutomationSections" class="inspector-card disclosure-card disclosure-group-card">
+        <!-- 4. 自动化组合卡（当前会话关联的定时任务 + 信号哨兵；均为 0 时隐藏，非 0 时默认折叠） -->
+        <section v-if="showAutomationCard" class="inspector-card disclosure-card disclosure-group-card">
           <!-- 4a. 定时任务 -->
-          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('scheduled') }">
+          <div v-if="showScheduledSection" class="disclosure-section" :class="{ 'is-open': isSectionOpen('scheduled') }">
             <div class="disclosure-head">
               <button
                 type="button"
@@ -389,7 +429,6 @@
                 <span v-if="scheduledSummary.pillText" class="section-count" :class="`tone-${scheduledSummary.pillTone}`">
                   {{ scheduledSummary.pillText }}
                 </span>
-                <span v-else class="section-count tone-muted">0</span>
               </button>
               <div class="disclosure-head-actions">
                 <button
@@ -438,10 +477,10 @@
             </div>
           </div>
 
-          <div class="group-divider" aria-hidden="true"></div>
+          <div v-if="showScheduledSection && showWatchersSection" class="group-divider" aria-hidden="true"></div>
 
           <!-- 4b. 信号哨兵 -->
-          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('watchers') }">
+          <div v-if="showWatchersSection" class="disclosure-section" :class="{ 'is-open': isSectionOpen('watchers') }">
             <div class="disclosure-head">
               <button
                 type="button"
@@ -465,7 +504,6 @@
                 <span v-if="watchersSummary.pillText" class="section-count" :class="`tone-${watchersSummary.pillTone}`">
                   {{ watchersSummary.pillText }}
                 </span>
-                <span v-else class="section-count tone-muted">0</span>
               </button>
               <div class="disclosure-head-actions">
                 <button
@@ -930,6 +968,17 @@ const {
 const scheduledSummary = computed(() => summarizeScheduledTasks(scheduledTasks.value))
 const watchersSummary = computed(() => summarizeSignalWatchers(signalWatchers.value))
 
+/** 为 0 时隐藏对应自动化分区，保持检查器精炼；两个都为 0 时整卡不渲染。 */
+const showScheduledSection = computed(() =>
+  showAutomationSections.value && scheduledTasks.value.length > 0,
+)
+const showWatchersSection = computed(() =>
+  showAutomationSections.value && signalWatchers.value.length > 0,
+)
+const showAutomationCard = computed(() =>
+  showScheduledSection.value || showWatchersSection.value,
+)
+
 function openScheduledTasksSettings() {
   void router.push('/settings/scheduled-tasks')
 }
@@ -977,12 +1026,12 @@ const manualSectionOverrides = reactive<Partial<Record<SectionKey, boolean>>>({}
 function defaultSectionOpen(key: SectionKey): boolean {
   switch (key) {
     case 'todos':
-      // 有进行中/待办项时默认展开；全完成（如 66/66）或空时折叠为紧凑进度条，把首屏空间留给自动化与边路任务
+      // 有进行中/待办项时默认展开；全完成（如 66/66）时折叠为紧凑进度条，把首屏空间留给边路任务与子代理
       return hasActiveTodos.value
     case 'scheduled':
-      return scheduledTasks.value.length > 0
     case 'watchers':
-      return signalWatchers.value.length > 0
+      // 定时任务 / 信号哨兵非 0 时默认折叠，避免撑长侧栏，头部胶囊已直观展示运行态摘要
+      return false
     case 'sideTasks':
       return (props.sideTasks?.length ?? 0) > 0
     case 'subagents':
@@ -1229,6 +1278,15 @@ function tokensPct(tokens: number): number | null {
   return Math.min(100, Math.round((tokens / w) * 100))
 }
 const waterLevelPct = computed(() => tokensPct(contextTokens.value))
+
+/** 上下文环形图周长（r = 5.5 -> 2πr ≈ 34.5575） */
+const CONTEXT_RING_CIRCUMFERENCE = +(2 * Math.PI * 5.5).toFixed(2)
+const contextRingDashOffset = computed(() => {
+  const pct = waterLevelPct.value
+  if (pct == null || pct <= 0) return CONTEXT_RING_CIRCUMFERENCE
+  const clamped = Math.max(4, Math.min(100, pct))
+  return +(CONTEXT_RING_CIRCUMFERENCE * (1 - clamped / 100)).toFixed(2)
+})
 
 const waterTone = computed(() => {
   const pct = waterLevelPct.value
@@ -2040,25 +2098,22 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   background: var(--panel-hover);
 }
 
-.ctx-micro-track {
-  width: 22px;
-  height: 3.5px;
-  border-radius: var(--aw-radius-pill);
-  background: color-mix(in srgb, currentColor 18%, transparent);
-  overflow: hidden;
+.ctx-ring {
   flex-shrink: 0;
-}
-
-.ctx-micro-fill {
   display: block;
-  height: 100%;
-  border-radius: var(--aw-radius-pill);
-  transition: width 0.25s ease;
 }
 
-.ctx-micro-fill.is-calm { background: var(--aw-primary); }
-.ctx-micro-fill.is-warn { background: var(--panel-amber); }
-.ctx-micro-fill.is-alert { background: var(--panel-red); }
+.ctx-ring-track {
+  stroke: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.ctx-ring-fill {
+  transition: stroke-dashoffset 0.25s ease, stroke 0.2s ease;
+}
+
+.ctx-ring-fill.is-calm { stroke: var(--aw-primary); }
+.ctx-ring-fill.is-warn { stroke: var(--panel-amber); }
+.ctx-ring-fill.is-alert { stroke: var(--panel-red); }
 
 /* ===== 2. 环境配置卡（智能体 + 工作区） ===== */
 .env-card {
@@ -2754,10 +2809,6 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   .phase-badge,
   .context-badge {
     padding: 0 7px;
-  }
-
-  .ctx-micro-track {
-    display: none;
   }
 
   .git-summary {

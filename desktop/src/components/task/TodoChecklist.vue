@@ -23,7 +23,7 @@
           :class="`status-${item.status}`"
         >
           <span class="todo-icon" aria-hidden="true">
-            <el-icon v-if="item.status === 'completed'" :size="13" class="icon-done"><Select /></el-icon>
+            <el-icon v-if="item.status === 'completed'" :size="12" class="icon-done"><Select /></el-icon>
             <span v-else-if="item.status === 'in_progress'" class="icon-active"></span>
             <span v-else class="icon-pending"></span>
           </span>
@@ -205,14 +205,15 @@ defineExpose({ revealFocus })
 }
 
 .todo-item {
+  position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  font-size: var(--aw-text-caption);
-  line-height: 1.4;
+  gap: 6px;
+  font-size: var(--aw-text-fine);
+  line-height: 1.48;
   color: var(--aw-ink-muted-80);
   letter-spacing: var(--aw-tracking);
-  padding: 5px 8px;
+  padding: 4.5px 8px 4.5px 9px;
   border-radius: var(--aw-radius-sm);
   transition: background-color 0.15s ease;
 }
@@ -226,9 +227,9 @@ defineExpose({ revealFocus })
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
-  margin-top: 3px;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
 }
 
 .icon-done {
@@ -237,17 +238,17 @@ defineExpose({ revealFocus })
 }
 
 .icon-active {
-  width: 8px;
-  height: 8px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   background: var(--aw-accent);
   animation: pulse 1.5s infinite ease-in-out;
 }
 
 .icon-pending {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--aw-hairline);
+  width: 10.5px;
+  height: 10.5px;
+  border: 1.4px solid var(--aw-hairline);
   border-radius: 50%;
   display: inline-block;
 }
@@ -259,10 +260,20 @@ defineExpose({ revealFocus })
   overflow-wrap: anywhere;
 }
 
-/* 进行中：淡主色底 + 左侧细竖条，不抢眼但焦点明确 */
+/* 进行中：淡主色底 + 左侧内嵌圆角细竖条，聚焦但不生硬 */
 .status-in_progress {
   background: var(--aw-primary-soft);
-  box-shadow: inset 2.5px 0 0 var(--aw-accent);
+}
+
+.status-in_progress::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--aw-accent);
 }
 
 .status-in_progress .todo-content {
