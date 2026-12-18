@@ -288,7 +288,8 @@ export class TaskTerminalService {
    * - SIDE_TASK：侧任务面板未读徽标已承载（SIDE_TASK 可被提升为 parentSessionId=null
    *   的主会话，用 parentSessionId 判定会漏判，故必须读 sessionType）；
    * - CANCELLED：取消多由用户自己发起，无通知价值；
-   * - 微信/飞书/钉钉通道会话：由机器人触发，没有「用户等着看站内」的语义；
+   * - 微信/飞书/钉钉通道会话（source 为 weixin / feishu / dingtalk）：由机器人触发，
+   *   没有「用户等着看站内」的语义。通道工作区里由客户端新建的会话 source 不是这三项，仍写入；
    * - 未知用户：notification.user_id NOT NULL。
    *
    * 异常全吞：收件箱是补充通知，绝不能影响任务完成事件链。
@@ -306,8 +307,8 @@ export class TaskTerminalService {
     if (phase !== 'COMPLETED' && phase !== 'FAILED') return;
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') return;
     if (session.projectKey === WEIXIN_PROJECT_KEY) return;
-    if (isFeishuChannelSession(session.projectKey, session.workspace)) return;
-    if (isDingtalkChannelSession(session.projectKey, session.workspace)) return;
+    if (isFeishuChannelSession(session.projectKey, session.workspace, session.source)) return;
+    if (isDingtalkChannelSession(session.projectKey, session.workspace, session.source)) return;
     if (ownerId == null) return;
     const sessionId = session.id;
     if (sessionId == null) return;

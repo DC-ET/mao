@@ -59,6 +59,8 @@ export interface SendMediaSession {
   workspace?: string | null;
   projectKey?: string | null;
   parentSessionId?: number | null;
+  /** 会话来源。有值时通道判定以它为准，不再把通道工作区里的客户端会话当成已绑定飞书 / 钉钉。 */
+  source?: string | null;
 }
 
 export interface SendMediaSessionLookup {
@@ -260,9 +262,10 @@ export function mimeForSendCopy(ext: string, bytes: Buffer, declared?: string | 
 export function detectSendChannel(session: SendMediaSession | null | undefined): SendChannel {
   const projectKey = session?.projectKey ?? null;
   const workspace = session?.workspace ?? null;
+  const source = session?.source;
   if (projectKey === WEIXIN_PROJECT_KEY) return 'wechat';
-  if (isDingtalkChannelSession(projectKey, workspace)) return 'dingtalk';
-  if (isFeishuChannelSession(projectKey, workspace)) return 'feishu';
+  if (isDingtalkChannelSession(projectKey, workspace, source)) return 'dingtalk';
+  if (isFeishuChannelSession(projectKey, workspace, source)) return 'feishu';
   return 'chat';
 }
 

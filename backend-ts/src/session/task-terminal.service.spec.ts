@@ -231,11 +231,30 @@ describe('TaskTerminalService 收件箱写入', () => {
     await flush(weixin);
     expect(weixin.inbox.recordTaskTerminal).not.toHaveBeenCalled();
 
-    // 飞书会话：projectKey 以 feishu- 开头即飞书通道
-    const feishu = build({ projectKey: 'feishu-1-private-7' });
+    const feishu = build({ source: 'feishu', projectKey: 'feishu-1-private-7' });
     await feishu.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
     await flush(feishu);
     expect(feishu.inbox.recordTaskTerminal).not.toHaveBeenCalled();
+  });
+
+  it('客户端在飞书 / 钉钉私聊工作区新建的会话仍写收件箱', async () => {
+    const web = build({
+      source: 'web',
+      projectKey: 'feishu-2-private-51',
+      workspace: '/opt/mao-data/workspace/feishu-chat/2/private-51',
+    });
+    await web.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
+    await flush(web);
+    expect(web.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
+
+    const desktop = build({
+      source: 'desktop',
+      projectKey: 'dingtalk-2-private-9',
+      workspace: '/opt/mao-data/workspace/dingtalk-chat/2/p2p-9',
+    });
+    await desktop.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
+    await flush(desktop);
+    expect(desktop.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
   });
 
   it('未知用户（session.userId 为空且调用方未传）不写', async () => {

@@ -582,7 +582,7 @@ export function createDingtalkRuntime(deps: {
 
   async function pushScheduledResult(sessionId: number, text: string): Promise<void> {
     const session = await deps.sessionService.findSession(sessionId);
-    if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace)) return;
+    if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace, session.source)) return;
     const target = await resolveSendTarget(sessionId);
     if (target == null) {
       console.warn(`定时任务钉钉回复跳过：无法解析发送目标, sessionId=${sessionId}`);
@@ -761,7 +761,7 @@ export function createDingtalkRuntime(deps: {
   async function resolveSendTarget(sessionId: number | null): Promise<DingtalkSendTarget | null> {
     if (sessionId == null) return null;
     const session = await deps.sessionService.findSession(sessionId);
-    if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace)) return null;
+    if (session == null || !isDingtalkChannelSession(session.projectKey, session.workspace, session.source)) return null;
     const parsed = parseWorkspace(session.workspace);
     const privateKey = session.projectKey?.match(/^dingtalk-(\d+)-private-(\d+)$/);
     const botId = privateKey != null ? Number(privateKey[1]) : Number(parsed?.botId);

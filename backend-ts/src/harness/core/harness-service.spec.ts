@@ -90,6 +90,52 @@ describe('HarnessService.filterToolsForSession', () => {
     expect(names(feishu)).not.toContain('dingtalk_send_image');
   });
 
+  it('clientSessionInChannelWorkspaceKeepsAskUserQuestions', () => {
+    const list = [
+      ...tools('ask_user_questions', 'read_file'),
+      fakeTool('feishu_send_file', false, true),
+      fakeTool('dingtalk_send_image', false, false, true),
+    ];
+    const webFeishu = HarnessService.filterToolsForSession(
+      list,
+      'feishu-2-private-51',
+      '/opt/mao-data/workspace/feishu-chat/2/private-51',
+      'web',
+    );
+    expect(names(webFeishu)).toContain('ask_user_questions');
+    expect(names(webFeishu)).toContain('read_file');
+    expect(names(webFeishu)).not.toContain('feishu_send_file');
+    expect(names(webFeishu)).not.toContain('dingtalk_send_image');
+    expect(names(webFeishu)).not.toContain('send_wechat_image');
+
+    const desktopDingtalk = HarnessService.filterToolsForSession(
+      list,
+      'dingtalk-2-private-9',
+      '/opt/mao-data/workspace/dingtalk-chat/2/p2p-9',
+      'desktop',
+    );
+    expect(names(desktopDingtalk)).toContain('ask_user_questions');
+    expect(names(desktopDingtalk)).not.toContain('dingtalk_send_image');
+    expect(names(desktopDingtalk)).not.toContain('feishu_send_file');
+  });
+
+  it('channelSourceWinsOverOrdinaryProjectKey', () => {
+    const list = [
+      ...tools('ask_user_questions', 'read_file'),
+      fakeTool('feishu_send_file', false, true),
+      fakeTool('dingtalk_send_image', false, false, true),
+    ];
+    const feishu = HarnessService.filterToolsForSession(list, 'my-project', '/ws/my-project', 'feishu');
+    expect(names(feishu)).not.toContain('ask_user_questions');
+    expect(names(feishu)).toContain('feishu_send_file');
+    expect(names(feishu)).not.toContain('dingtalk_send_image');
+
+    const dingtalk = HarnessService.filterToolsForSession(list, 'my-project', '/ws/my-project', 'dingtalk');
+    expect(names(dingtalk)).not.toContain('ask_user_questions');
+    expect(names(dingtalk)).toContain('dingtalk_send_image');
+    expect(names(dingtalk)).not.toContain('feishu_send_file');
+  });
+
   it('nullProjectKeyBehavesAsNonWeixinChannel', () => {
     const filtered = HarnessService.filterToolsForSession(tools('ask_user_questions'), null);
     expect(names(filtered)).toContain('ask_user_questions');

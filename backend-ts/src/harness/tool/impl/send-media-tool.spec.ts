@@ -1048,6 +1048,11 @@ describe('combineSendResult / 纯函数', () => {
     expect(detectSendChannel({ workspace: '/root/feishu-chat/1/x' })).toBe('feishu');
     expect(detectSendChannel({ projectKey: null, workspace: '/ws' })).toBe('chat');
     expect(detectSendChannel(null)).toBe('chat');
+    // 有 source 时以它为准：通道工作区里的客户端会话不是已绑定通道
+    expect(detectSendChannel({ source: 'web', workspace: '/root/feishu-chat/1/x', projectKey: 'feishu-1-private-2' })).toBe('chat');
+    expect(detectSendChannel({ source: 'desktop', projectKey: 'dingtalk-1-private-2', workspace: '/root/dingtalk-chat/1/p2p-2' })).toBe('chat');
+    expect(detectSendChannel({ source: 'feishu', projectKey: 'my-project', workspace: '/ws' })).toBe('feishu');
+    expect(detectSendChannel({ source: 'dingtalk', projectKey: 'my-project', workspace: '/ws' })).toBe('dingtalk');
   });
 
   it('basenameOfSource：路径 / URL 尾段，空回落来源本身', () => {

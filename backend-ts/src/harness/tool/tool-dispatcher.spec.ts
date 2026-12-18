@@ -301,7 +301,7 @@ describe('ToolDispatcher', () => {
     localToolSessionRegistry.getUserIdForSession.mockResolvedValue(9);
     streamingWsRegistry.hasConnection.mockReturnValue(true);
     sessionMapper.selectById.mockResolvedValue({
-      userId: 9, title: '飞书任务', projectKey: 'feishu-1-private-9', workspace: '/ws/feishu-1-private-9',
+      userId: 9, source: 'feishu', title: '飞书任务', projectKey: 'feishu-1-private-9', workspace: '/ws/feishu-1-private-9',
     });
     const result = await feishu.dispatch(
       'ask_user_questions',
@@ -322,11 +322,34 @@ describe('ToolDispatcher', () => {
     localToolSessionRegistry.getUserIdForSession.mockResolvedValue(9);
     streamingWsRegistry.hasConnection.mockReturnValue(false);
     sessionMapper.selectById.mockResolvedValue({
-      userId: 9, projectKey: 'oc_group', workspace: '/data/workspace/feishu-chat/1/oc_group',
+      userId: 9, source: 'feishu', projectKey: 'oc_group', workspace: '/data/workspace/feishu-chat/1/oc_group',
     });
     const result = await feishu.dispatch('ask_user_questions', '{"questions":[{"question":"q"}]}', 'CLOUD', 7, 'workspace');
     expect(JSON.parse(result)).toEqual({ error: '当前通道不支持向用户提问，请在回复中直接说明' });
     expect(askUserQuestionsRegistry.register).not.toHaveBeenCalled();
+  });
+
+  it('webSessionInFeishuWorkspaceStillAsksTheUser', async () => {
+    const feishuAsk = feishuAskMount({ hasRunningProgress: () => true });
+    const feishu = dispatcherWithFeishu(feishuAsk);
+    localToolSessionRegistry.getUserIdForSession.mockResolvedValue(9);
+    streamingWsRegistry.hasConnection.mockReturnValue(true);
+    sessionMapper.selectById.mockResolvedValue({
+      userId: 9,
+      source: 'web',
+      projectKey: 'feishu-2-private-51',
+      workspace: '/opt/mao-data/workspace/feishu-chat/2/private-51',
+    });
+    askUserQuestionsRegistry.register.mockReturnValue('req-web');
+    askUserQuestionsRegistry.waitForAnswer.mockResolvedValue({ answered: true, cancelled: false, resultJson: '{"answers":[]}' });
+    const result = await feishu.dispatch(
+      'ask_user_questions',
+      '{"questions":[{"question":"选哪个？","options":[{"label":"甲"}],"multiSelect":false}]}',
+      'CLOUD', 7, 'workspace',
+    );
+    expect(result).toBe('{"answers":[]}');
+    expect(askUserQuestionsRegistry.register).toHaveBeenCalled();
+    expect(feishuAsk.mount).not.toHaveBeenCalled();
   });
 
   it('nonFeishuSessionStillPreparesTheOfflineWebhookWhenFeishuMountIsWired', async () => {

@@ -11,6 +11,9 @@ describe('countsUnreadOnTerminal', () => {
   it('人工来源即使在通道工作区里也计未读', () => {
     for (const source of ['desktop', 'web', 'cli', 'android', 'embed', 'openapi', 'mobile']) {
       expect(countsUnreadOnTerminal({ source, projectKey: 'feishu-chat-2-oc_group' }), `source=${source}`).toBe(true);
+      // 私聊 projectKey 与机器人私聊同形，有 source 时不再按 key 排除
+      expect(countsUnreadOnTerminal({ source, projectKey: 'feishu-2-private-51' }), `private source=${source}`).toBe(true);
+      expect(countsUnreadOnTerminal({ source, projectKey: 'dingtalk-2-private-9' }), `dingtalk source=${source}`).toBe(true);
     }
   });
 

@@ -3,7 +3,7 @@
 > 发现时间：2026-12-18 10:42（agent 问题上报 #27）
 > 现象载体：所有客户端在飞书通道工作区新建的会话（web / desktop / android，`source ≠ feishu`）；现场会话 `#4378`
 > 严重程度：中（系统提示词误导 + `send_image` / `send_file` 返回「飞书发送失败」；快照仍保存在对话页，不影响消息落库与执行。另有 `ask_user_questions` 被屏蔽、任务终态 inbox 记录被跳过等连带影响）
-> 当前状态：**待修复**（根因已定位，修复方案见第 6 节）
+> 当前状态：**已修复**（有 `session.source` 时以它判定飞书 / 钉钉通道会话；未传 source 的调用仍按 projectKey / workspace 兜底。记忆侧 `isRobotChannelProjectKey` 未改）
 
 ---
 

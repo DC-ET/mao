@@ -524,7 +524,7 @@ export class ToolDispatcher {
     // 飞书会话屏蔽提问（工具列表已滤掉，这里兜底拦截历史/幻觉调用，避免再次挂起任务）
     if (sessionId != null) {
       session ??= await this.sessionMapper.selectById(sessionId);
-      if (isFeishuChannelSession(session?.projectKey, session?.workspace)) {
+      if (isFeishuChannelSession(session?.projectKey, session?.workspace, session?.source)) {
         return JSON.stringify({ error: '当前通道不支持向用户提问，请在回复中直接说明' });
       }
     }
@@ -532,7 +532,7 @@ export class ToolDispatcher {
       session = await this.sessionMapper.selectById(sessionId);
     }
     const feishuChannel = this.feishuAsk != null && sessionId != null
-      && isFeishuChannelSession(session?.projectKey, session?.workspace);
+      && isFeishuChannelSession(session?.projectKey, session?.workspace, session?.source);
     const userOnline = this.streamingWsRegistry.hasConnection(userId);
     let questions: Array<Record<string, unknown>> = [];
     let metadata: Record<string, unknown> | null = null;

@@ -31,6 +31,11 @@ export class AgentExecutionContext {
   runtimeUserDisplayName?: string | null;
   agentId?: number | null;
   projectKey?: string | null;
+  /**
+   * 会话来源（session.source）。飞书 / 钉钉通道判定以它为准：入站会话是 feishu / dingtalk，
+   * 客户端在通道工作区新建的会话仍是 web / desktop / android。
+   */
+  source?: string | null;
   systemPrompt?: string | null;
   experiences: string[] = [];
   /**

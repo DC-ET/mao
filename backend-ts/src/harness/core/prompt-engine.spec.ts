@@ -181,6 +181,35 @@ describe('PromptEngine', () => {
     expect(system).toContain('本地未同步');
   });
 
+  it('channelMediaHintsFollowSessionSourceNotWorkspace', async () => {
+    const engine = new PromptEngine(
+      { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,
+      { getWorkspaceRoot: () => '/ws' } as never,
+      RuntimeDataResolver.forTest('/tmp/rt', '/tmp/home'),
+      { getByUserIdAndName: async () => null } as never,
+      { getUserSkillDocuments: () => [] } as never,
+    );
+    const systemOf = async (source: string, projectKey: string, workspace: string) => {
+      const context = new AgentExecutionContext();
+      context.source = source;
+      context.projectKey = projectKey;
+      context.workspace = workspace;
+      context.executionMode = 'CLOUD';
+      context.tools = [tool('send_image')];
+      return (await engine.buildRequest(context)).messages[0].content as string;
+    };
+    const webInFeishu = await systemOf('web', 'feishu-2-private-51', '/opt/mao-data/workspace/feishu-chat/2/private-51');
+    expect(webInFeishu).toContain('当前会话没有绑定外部通道');
+    expect(webInFeishu).not.toContain('绑定了飞书');
+    const feishu = await systemOf('feishu', 'feishu-2-private-51', '/opt/mao-data/workspace/feishu-chat/2/private-51');
+    expect(feishu).toContain('绑定了飞书');
+    const desktopInDingtalk = await systemOf('desktop', 'dingtalk-2-private-9', '/opt/mao-data/workspace/dingtalk-chat/2/p2p-9');
+    expect(desktopInDingtalk).toContain('当前会话没有绑定外部通道');
+    expect(desktopInDingtalk).not.toContain('绑定了钉钉');
+    const dingtalk = await systemOf('dingtalk', 'my-project', '/ws/my-project');
+    expect(dingtalk).toContain('绑定了钉钉');
+  });
+
   it('names the LOCAL shell-tool host from platform and leaves CLOUD unchanged', async () => {
     const engine = new PromptEngine(
       { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,

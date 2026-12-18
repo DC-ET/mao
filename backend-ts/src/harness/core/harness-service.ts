@@ -458,6 +458,9 @@ export class HarnessService {
     context.runtimeUserDisplayName = runtimeUserDisplayName;
     context.agentId = agent.id;
     context.projectKey = session.projectKey;
+    // 通道判定的事实源（与 progressNoteExcluded 读 session.source 同一行会话）。
+    // 客户端在飞书 / 钉钉工作区新建的会话 source 不是 feishu / dingtalk。
+    context.source = session.source ?? null;
     context.systemPrompt = agent.systemPrompt;
     context.experiences = await this.experienceService.listEnabledContents(agent.id!);
     // 团队经验库路标（技术方案 2026-10-24 §3.6）：仅 Agent 开关启用且 CLOUD 会话注入。
@@ -525,7 +528,9 @@ export class HarnessService {
     context.lastPromptTokens = anchor.lastPromptTokens;
     context.contextAnchorMsgId = anchor.contextAnchorMsgId;
 
-    let sessionTools = HarnessService.filterToolsForSession(this.toolRegistry.getAllTools(), session.projectKey, session.workspace);
+    let sessionTools = HarnessService.filterToolsForSession(
+      this.toolRegistry.getAllTools(), session.projectKey, session.workspace, session.source,
+    );
     // 页面工具按读 / 写分别门控（口径见 shared/contracts/src/page.ts）：
     // 读类（inspect/observe/screenshot/wait）只要绑定了 embed 页面连接就提供，不受开关控制；
     // 写/操作类还要求该连接声明了页面能力（page.enabled，缺省 false）。
@@ -823,17 +828,22 @@ export class HarnessService {
     return this.promptEngine.buildRequest(context);
   }
 
-  static filterToolsForSession(tools: Tool[], projectKey: string | null | undefined, workspace?: string | null): Tool[] {
+  static filterToolsForSession(
+    tools: Tool[],
+    projectKey: string | null | undefined,
+    workspace?: string | null,
+    source?: string | null,
+  ): Tool[] {
     const result = [...tools];
     if (projectKey === WEIXIN_PROJECT_KEY) {
       return result.filter((t) => t.getName() !== ASK_USER_QUESTIONS && !isFeishuChannelTool(t) && !isDingtalkChannelTool(t));
     }
-    // 钉钉会话不提供提问，也不暴露飞书 / 微信通道工具。
-    if (isDingtalkChannelSession(projectKey, workspace)) {
+    // 钉钉会话不提供提问，也不暴露飞书 / 微信通道工具。有 source 时只认 dingtalk。
+    if (isDingtalkChannelSession(projectKey, workspace, source)) {
       return result.filter((t) => t.getName() !== ASK_USER_QUESTIONS && !isWeixinChannelTool(t) && !isFeishuChannelTool(t));
     }
     // 飞书会话屏蔽 ask_user_questions：进度卡表单作答易把任务挂起，体验差。微信与钉钉通道工具不暴露。
-    if (isFeishuChannelSession(projectKey, workspace)) {
+    if (isFeishuChannelSession(projectKey, workspace, source)) {
       return result.filter((t) => t.getName() !== ASK_USER_QUESTIONS && !isWeixinChannelTool(t) && !isDingtalkChannelTool(t));
     }
     return result.filter((t) => !isWeixinChannelTool(t) && !isFeishuChannelTool(t) && !isDingtalkChannelTool(t));

@@ -6,11 +6,10 @@ import type { Session } from './types.js';
 /**
  * 存在性证明：钉钉机器人渠道会话与飞书/微信一致，终态不计未读。
  *
- * 口径（2026-12 起按来源判定）：source 为 feishu / dingtalk / weixin / signal，
- * 或 projectKey 是通道私聊 / 微信 Bot 固定值时不计未读；desktop / web 等人工来源
- * 即使在通道工作区里也照常计未读（旧口径按 workspace 含 /dingtalk-chat/ 排除，
- * 会把整条通道工作区里的桌面端会话一并排除）。
- * 站内收件箱仍按 workspace 排除通道会话（用户已在渠道内看到结果）。
+ * 口径（2026-12 起按来源判定）：source 为 feishu / dingtalk / weixin / signal 不计未读；
+ * desktop / web 等人工来源即使在通道工作区里（含私聊 projectKey）也照常计未读。
+ * projectKey 兜底只留给没写 source 的历史行。
+ * 站内收件箱同样只排除 source 为飞书 / 钉钉 / 微信的通道会话。
  */
 function serviceWithSession(session: Session): {
   service: SessionService;
@@ -177,6 +176,18 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
   });
 
   // 回归：桌面端在钉钉群工作区发起的会话，WS 推送也必须计未读（与 DB 口径一致）
+  it('桌面端在钉钉私聊工作区发起的会话计未读并写收件箱', async () => {
+    const { service, statusEvents, inboxRecords } = terminalHarness(runningSession({
+      source: 'desktop',
+      projectKey: 'dingtalk-2-private-42',
+      workspace: '/data/workspace/dingtalk-chat/2/p2p-42',
+    }));
+    await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statusEvents[0]?.unread).toBe(true);
+    expect(inboxRecords).toHaveLength(1);
+  });
+
   it('桌面端在钉钉群工作区发起的会话 session_status 置 unread', async () => {
     const { service, statusEvents } = terminalHarness(runningSession({
       source: 'desktop',

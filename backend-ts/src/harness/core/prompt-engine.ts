@@ -900,12 +900,12 @@ export class PromptEngine {
 - 当前会话绑定了微信：微信侧仅支持 PNG/JPG/JPEG/GIF/WebP，大小不超过 20MB（文件同为 20MB）。
 - 不符合微信限制时对话里仍能看到，微信不会收到；不要改用其他方式重发。`;
     }
-    if (isDingtalkChannelSession(context.projectKey, context.workspace)) {
+    if (isDingtalkChannelSession(context.projectKey, context.workspace, context.source)) {
       return `${base}
 - 当前会话绑定了钉钉：图片仅支持 PNG/JPG/JPEG/GIF/BMP 且不超过 20MB；文件扩展名仅 xlsx/pdf/zip/rar/doc/docx 且不超过 20MB。
 - 不符合钉钉限制时对话里仍能看到，钉钉不会收到；不要改用其他方式重发。`;
     }
-    if (isFeishuChannelSession(context.projectKey, context.workspace)) {
+    if (isFeishuChannelSession(context.projectKey, context.workspace, context.source)) {
       return `${base}
 - 当前会话绑定了飞书：图片仅支持 PNG/JPG/JPEG/GIF/WebP 且不超过 10MB，文件不超过 30MB。
 - 不符合飞书限制时对话里仍能看到，飞书不会收到；不要改用其他方式重发。`;

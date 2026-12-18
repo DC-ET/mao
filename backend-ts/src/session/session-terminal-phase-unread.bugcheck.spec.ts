@@ -220,6 +220,20 @@ describe('TaskTerminalService 终态未读：DB 写入与 WS 广播一致', () =
     }).toEqual({ dbUnread: 1, wsUnread: true });
   });
 
+  it('Web 在飞书私聊工作区发起的会话：DB 与 WS 都计未读', async () => {
+    const { service, statusEvents, lastFields } = terminalHarness(sessionWith({
+      phase: 'RUNNING',
+      source: 'web',
+      projectKey: 'feishu-2-private-51',
+      workspace: '/opt/mao-data/workspace/feishu-chat/2/private-51',
+    }));
+    await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
+    expect({
+      dbUnread: lastFields()?.unread,
+      wsUnread: statusEvents[0]?.unread,
+    }).toEqual({ dbUnread: 1, wsUnread: true });
+  });
+
   it('飞书通道会话终态：DB 不写 unread、WS 广播 unread=false（两路口径一致）', async () => {
     const { service, statusEvents, lastFields } = terminalHarness(sessionWith({
       phase: 'RUNNING',
