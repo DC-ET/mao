@@ -9,6 +9,7 @@ import {
   ADMIN_MATCHED_SESSION_LIMIT,
   ADMIN_SEARCH_SQL_TIMEOUT_MS,
   SEARCH_KEYWORD_MAX_LENGTH,
+  USER_SEARCH_DAYS,
   USER_SEARCH_RESULT_LIMIT,
   buildSnippet,
   escapeLike,
@@ -689,7 +690,7 @@ export class SessionService {
     const trimmedKeyword = keyword != null ? keyword.trim() : '';
     const scope = normalizeMessageScope(messageScope);
     if (trimmedKeyword.length > 0 && ((options.dateFrom?.trim() ?? '') === '' || (options.dateTo?.trim() ?? '') === '')) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '关键词搜索请选择不超过 7 天的时间范围');
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${USER_SEARCH_DAYS} 天的时间范围`);
     }
     const requestedActivityWindow = resolveActivityWindow(options);
     const activityWindow = trimmedKeyword.length > 0

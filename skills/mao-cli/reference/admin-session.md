@@ -39,7 +39,7 @@
 
 列表按最后活动时间倒序（`last_activity_at DESC, id DESC`；从未产生活动的会话排在末尾，0.0.380 起）。
 
-**活跃时间窗（0.0.460 起）**：会话按 `last_activity_at`、关键词消息按 `created_at` 在同一窗口内过滤。非关键词列表默认最近 7 天，也可用 `1d`/`3d`/`7d`/`30d`/`90d`/`all`；管理后台关键词表单默认最近 7 天，可改选任意历史区间。为了限制数据库扫描，关键词搜索只接受 1～7 个自然日：直接调用 API / CLI 时须用 `--date-from/--date-to` 显式传递完整区间（`--range all`、30d、90d 或缺少完整日期会被拒绝）。窗口按北京时间（Asia/Shanghai）日历日切分，起止日均包含；`last_activity_at` 为空的存量会话在带时间窗时不可见（非关键词 `--range all` 可见）。
+**活跃时间窗（0.0.460 起）**：会话按 `last_activity_at`、关键词消息按 `created_at` 在同一窗口内过滤。非关键词列表默认最近 7 天，也可用 `1d`/`3d`/`7d`/`30d`/`90d`/`all`；管理后台关键词表单默认最近 7 天，可改选任意历史区间。为了限制数据库扫描，关键词搜索单次只接受 1～90 个自然日（含首尾）：直接调用 API / CLI 时须用 `--date-from/--date-to` 显式传递完整区间（`--range all`、30d、90d 或缺少完整日期会被拒绝）。窗口按北京时间（Asia/Shanghai）日历日切分，起止日均包含；`last_activity_at` 为空的存量会话在带时间窗时不可见（非关键词 `--range all` 可见）。
 
 关键词会同时匹配标题、摘要与消息正文。消息正文默认只搜对话双方（`USER`/`ASSISTANT`），命中片段 `matchSnippet` 同口径——工具输出、读到的文件内容、`ls` 文件名不再把会话顶上来；要反查工具输出里的词时加 `--search-scope all`（等同旧口径，含 `TOOL`/`SYSTEM`）。记录带 `sessionType`（`NORMAL`/`SIDE_TASK`/`SUBAGENT`）与 `parentSessionId`，以及所属 Agent 的 `agentAvatarUrl`（无图为 `null`，未查到 Agent 时缺省）。管理后台列表不再单列「类型」「执行模式」：类型图标作为 Agent 名称的前缀（主会话是 Agent 头像，无图时用名称首字；边路任务与子代理用客户端同款图标），执行模式图标作为标题前缀（云朵=云端，显示器=本地）。悬停看到中文说明，`parentSessionId` 非空时带上父会话编号。来源列和详情页仍用文字标签。
 

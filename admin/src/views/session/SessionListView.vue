@@ -107,7 +107,7 @@
       </el-form>
       <el-alert
         v-if="hasKeyword"
-        :title="keywordRangeReady ? KEYWORD_ACTIVITY_RANGE_HINT : '请先选择完整、有效的起止日期（最多7个自然日，含首尾），再执行关键词查询'"
+        :title="keywordRangeReady ? KEYWORD_ACTIVITY_RANGE_HINT : '请先选择完整、有效的起止日期（最多90个自然日，含首尾），再执行关键词查询'"
         :type="keywordRangeReady ? 'info' : 'warning'"
         :closable="false"
         show-icon
@@ -460,7 +460,7 @@ watch(() => filters.keyword, ensureKeywordActivityRange, { flush: 'sync' })
 // 覆盖 URL 还原、清空日期与外部改值；合法历史短区间原样保留。
 watch(() => filters.activityCustomRange, clearInvalidKeywordActivityRange, { flush: 'sync', deep: true })
 
-/** 仅禁用未来日期，以及相对已选另一端点超出 7 个自然日的日期；不限制历史起点。 */
+/** 仅禁用未来日期，以及相对已选另一端点超出 90 个自然日的日期；不限制历史起点。 */
 function isKeywordCustomDateDisabled(date: Date): boolean {
   if (!hasKeyword.value) return false
   const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`

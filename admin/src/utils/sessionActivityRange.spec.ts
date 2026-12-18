@@ -39,9 +39,9 @@ describe('session activity range', () => {
     expect(activityRangeParams('CUSTOM', ['', ''])).toEqual({})
   })
 
-  it('requires complete custom dates and allows arbitrary history up to 7 inclusive days', () => {
+  it('requires complete custom dates and allows arbitrary history up to 90 inclusive days', () => {
     const now = new Date('2026-11-30T02:00:00Z')
-    expect(KEYWORD_ACTIVITY_MAX_DAYS).toBe(7)
+    expect(KEYWORD_ACTIVITY_MAX_DAYS).toBe(90)
     expect(isCustomRangeAllowedForKeyword(null, now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['', ''], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', ''], now)).toBe(false)
@@ -49,7 +49,8 @@ describe('session activity range', () => {
     expect(isCustomRangeAllowedForKeyword(['2020-01-01', '2020-01-07'], now)).toBe(true)
     expect(isCustomRangeAllowedForKeyword(['2026-11-24', '2026-11-30'], now)).toBe(true)
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-30'], now)).toBe(true)
-    expect(isCustomRangeAllowedForKeyword(['2020-01-01', '2020-01-08'], now)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-09-02', '2026-11-30'], now)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2020-01-01', '2020-03-31'], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-12-01'], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-01'], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-02-30', '2026-11-30'], now)).toBe(false)
