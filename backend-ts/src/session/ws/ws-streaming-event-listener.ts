@@ -207,7 +207,8 @@ export class WsStreamingEventListener implements AgentEventListener {
   onCompactionStart(type: string, messageCount: number, estimatedTokens: number): void {
     const data = { type, messageCount, estimatedTokens };
     this.send('compaction_start', data);
-    this.persistRuntimeStatus({ compacting: data });
+    // 清掉上一轮模型调用留下的等待/重试，只保留本次压缩。压缩自己的等待会随后再写入。
+    this.persistRuntimeStatus({ compacting: data, llmWaiting: null, llmRetry: null });
   }
   onCompactionEnd(type: string, summaryTokens: number, savedTokens: number, durationMs: number): void {
     this.send('compaction_end', { type, summaryTokens, savedTokens, durationMs });
@@ -242,7 +243,8 @@ export class WsStreamingEventListener implements AgentEventListener {
   onLlmWaiting(phase: string, elapsedSeconds: number): void {
     const payload = { phase, elapsedSeconds };
     this.send('llm_waiting', payload);
-    this.persistRuntimeStatus({ llmWaiting: payload });
+    // 等待与重试互斥，但不得整列盖掉 compacting 等其它瞬态字段。
+    this.persistRuntimeStatus({ llmWaiting: payload, llmRetry: null });
   }  onLlmStreamReset(): void {
     this.dispose();
     this.toolCallInfo.clear();
@@ -253,7 +255,7 @@ export class WsStreamingEventListener implements AgentEventListener {
     const payload: Record<string, unknown> = { reason, attempt, maxRetries, delaySeconds };
     if (statusCode != null) payload.statusCode = statusCode;
     this.send('llm_retry', payload);
-    this.persistRuntimeStatus({ llmRetry: payload });
+    this.persistRuntimeStatus({ llmRetry: payload, llmWaiting: null });
   }  onToolCallArgsDelta(toolCallId: string, argumentsDelta: string): void {
     const info = this.toolCallInfo.get(toolCallId);
     if (info) info[1] = argumentsDelta;

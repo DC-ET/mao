@@ -100,6 +100,13 @@ describe('TaskTerminalService memory extraction dispatch', () => {
     const h = build();
     await h.terminal.finishExecution(11, 7, 'FAILED', 'exec-1', 'boom');
     await h.terminal.finishExecution(11, 7, 'CANCELLED', 'exec-1');
+    expect(h.sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(1, 11, {
+      executionError: 'boom',
+      compacting: null,
+      llmWaiting: null,
+      llmRetry: null,
+    });
+    expect(h.sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(2, 11, null);
     expect(h.memoryJobs).toHaveLength(0);
     expect(h.extraction.extractForSession).not.toHaveBeenCalled();
   });

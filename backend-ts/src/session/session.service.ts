@@ -131,6 +131,9 @@ export class SessionService {
   /** 同一会话的 context token / manifest 写入按调用顺序串行，避免并发 UPDATE 把旧快照写回去。 */
   private readonly contextTokenWrites = new Map<number, Promise<void>>();
 
+  /** 同一会话的 runtime_status 读改写按调用顺序串行，避免后写整列盖掉先写的瞬态字段。 */
+  private readonly runtimeStatusWrites = new Map<number, Promise<void>>();
+
   /** 管理端关键词召回缓存（键含搜索范围与时间窗，见 resolveAdminKeywordSessions）。 */
   private readonly adminKeywordCache = new Map<string, AdminKeywordCacheEntry>();
 
@@ -2001,10 +2004,56 @@ export class SessionService {
     }
   }
 
+  /**
+   * 持久化会话瞬态状态（压缩中 / 模型等待 / 重试 / 失败原因）。
+   * 传对象时与当前列浅合并：值为 null 的键删除，其余键覆盖，未出现的键保留。
+   * 传 null、或合并后没有任何键时清空整列。压缩结束、本轮结束、出错、非失败终态依赖清空。
+   */
   async updateRuntimeStatus(sessionId: number, runtimeStatus: unknown | null): Promise<void> {
-    await this.sessionRepo.updateFields(sessionId, {
-      runtimeStatusJson: runtimeStatus == null ? null : JSON.stringify(runtimeStatus),
+    const prev = this.runtimeStatusWrites.get(sessionId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(async () => {
+      const runtimeStatusJson = runtimeStatus == null
+        ? null
+        : await this.mergeRuntimeStatusJson(sessionId, runtimeStatus);
+      await this.sessionRepo.updateFields(sessionId, { runtimeStatusJson });
     });
+    const tracked = run.then(() => undefined, () => undefined);
+    this.runtimeStatusWrites.set(sessionId, tracked);
+    try {
+      await run;
+    } finally {
+      if (this.runtimeStatusWrites.get(sessionId) === tracked) {
+        this.runtimeStatusWrites.delete(sessionId);
+      }
+    }
+  }
+
+  /** 读当前列并浅合并。损坏或非对象快照视为空对象，避免一次坏数据挡住后续瞬态。 */
+  private async mergeRuntimeStatusJson(sessionId: number, patch: unknown): Promise<string | null> {
+    const current = await this.readRuntimeStatusObject(sessionId);
+    if (patch == null || typeof patch !== 'object' || Array.isArray(patch)) {
+      return JSON.stringify(patch);
+    }
+    const merged: Record<string, unknown> = { ...current };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete merged[key];
+      else merged[key] = value;
+    }
+    return Object.keys(merged).length === 0 ? null : JSON.stringify(merged);
+  }
+
+  private async readRuntimeStatusObject(sessionId: number): Promise<Record<string, unknown>> {
+    const raw = (await this.sessionRepo.findById(sessionId))?.runtimeStatusJson;
+    if (raw == null || raw.trim() === '') return {};
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // 损坏的快照当空对象。
+    }
+    return {};
   }
 
   async updateContextAnchor(sessionId: number, lastPromptTokens: number, contextAnchorMsgId: number): Promise<void> {

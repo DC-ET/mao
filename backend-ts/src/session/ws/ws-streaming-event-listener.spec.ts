@@ -14,7 +14,10 @@ function makeListener() {
   const activityService = { record: vi.fn(async () => ({ id: 42 })) };
   const activityHeartbeat = { touch: vi.fn() };
   const sessionTodoMapper = { selectBySessionId: vi.fn(async () => [{ id: 1, content: 'todo', status: 'pending' }]) };
-  const sessionService = { updateContextTokens: vi.fn(async () => undefined) };
+  const sessionService = {
+    updateContextTokens: vi.fn(async () => undefined),
+    updateRuntimeStatus: vi.fn(async () => undefined),
+  };
   const listener = new WsStreamingEventListener(
     { registry, activityService, activityHeartbeat, sessionTodoMapper, sessionService } as never,
     11, 7, 'exec-1', true,
@@ -68,6 +71,32 @@ describe('WsStreamingEventListener', () => {
     expect(registry.setSessionThinking).toHaveBeenCalledWith(11, true);
     listener.onThinkingEnd();
     expect(registry.setSessionThinking).toHaveBeenLastCalledWith(11, false);
+  });
+
+  it('keeps compaction when persisting llm waiting or retry', () => {
+    const { listener, sessionService } = makeListener();
+    listener.onCompactionStart('session', 4, 100);
+    listener.onLlmWaiting('stream_data', 2);
+    listener.onLlmRetry('rate', 429, 1, 3, 2);
+    listener.onCompactionEnd('session', 10, 20, 30);
+    listener.onMessageEnd({ promptTokens: 1, completionTokens: 2, totalTokens: 3 });
+    listener.onError(new Error('boom'));
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(1, 11, {
+      compacting: { type: 'session', messageCount: 4, estimatedTokens: 100 },
+      llmWaiting: null,
+      llmRetry: null,
+    });
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(2, 11, {
+      llmWaiting: { phase: 'stream_data', elapsedSeconds: 2 },
+      llmRetry: null,
+    });
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(3, 11, {
+      llmRetry: { reason: 'rate', statusCode: 429, attempt: 1, maxRetries: 3, delaySeconds: 2 },
+      llmWaiting: null,
+    });
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(4, 11, null);
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(5, 11, null);
+    expect(sessionService.updateRuntimeStatus).toHaveBeenNthCalledWith(6, 11, null);
   });
 
   it('registers the current session execution id on construction for reconnect snapshots', () => {

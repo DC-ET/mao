@@ -1611,6 +1611,50 @@ describe('SessionService 客户端模型可选（技术方案 2026-11-24 §6.3�
     expect(modelLookup.findById).not.toHaveBeenCalled();
   });
 
+  it('updateRuntimeStatus 合并瞬态字段，null 清空，同会话按调用顺序串行', async () => {
+    const { service, sessionRepo } = makeService();
+    let stored: string | null = null;
+    vi.mocked(sessionRepo.findById).mockImplementation(async () => ({ id: 11, runtimeStatusJson: stored } as never));
+    let releaseFirst: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let writes = 0;
+    vi.mocked(sessionRepo.updateFields).mockImplementation(async (_id, fields) => {
+      writes += 1;
+      if (writes === 1) await firstGate;
+      stored = (fields.runtimeStatusJson as string | null) ?? null;
+      return 1;
+    });
+
+    const compacting = { type: 'session', messageCount: 8, estimatedTokens: 1000 };
+    const first = service.updateRuntimeStatus(11, { compacting });
+    const waiting = { phase: 'stream_data', elapsedSeconds: 2 };
+    const second = service.updateRuntimeStatus(11, { llmWaiting: waiting, llmRetry: null });
+    for (let i = 0; i < 10 && writes < 1; i++) await Promise.resolve();
+    expect(writes).toBe(1);
+    releaseFirst();
+    await first;
+    await second;
+    expect(JSON.parse(stored!)).toEqual({ compacting, llmWaiting: waiting });
+
+    await service.updateRuntimeStatus(11, {
+      llmRetry: { reason: 'rate', attempt: 1, maxRetries: 3, delaySeconds: 2 },
+      llmWaiting: null,
+    });
+    expect(JSON.parse(stored!)).toEqual({
+      compacting,
+      llmRetry: { reason: 'rate', attempt: 1, maxRetries: 3, delaySeconds: 2 },
+    });
+
+    stored = 'not-json';
+    await service.updateRuntimeStatus(11, { llmWaiting: waiting });
+    expect(JSON.parse(stored!)).toEqual({ llmWaiting: waiting });
+
+    await service.updateRuntimeStatus(11, { llmWaiting: null });
+    expect(stored).toBeNull();
+    await service.updateRuntimeStatus(11, null);
+    expect(stored).toBeNull();
+  });
+
   it('updateModelId：不可见非默认拒绝；Agent 默认模型放行', async () => {
     const { service, sessionRepo, agentLookup, modelLookup } = makeService();
     vi.mocked(sessionRepo.findById).mockResolvedValue({ id: 11, userId: 7, agentId: AGENT_ID, status: 'ACTIVE' } as never);

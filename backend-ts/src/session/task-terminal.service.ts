@@ -145,9 +145,15 @@ export class TaskTerminalService {
       );
       return;
     }
-    // FAILED 时将错误信息持久化到 runtimeStatusJson，刷新后前端可恢复
+    // FAILED 时将错误信息持久化到 runtimeStatusJson，刷新后前端可恢复。
+    // 合并语义下必须显式删掉压缩/等待/重试，否则失败后重跑、相位回到 RUNNING 时会把上一轮的整理提示带回来。
     if (phase === 'FAILED' && failureReason != null && failureReason.trim().length > 0) {
-      await this.sessionService.updateRuntimeStatus(sessionId, { executionError: failureReason });
+      await this.sessionService.updateRuntimeStatus(sessionId, {
+        executionError: failureReason,
+        compacting: null,
+        llmWaiting: null,
+        llmRetry: null,
+      });
     } else {
       await this.sessionService.updateRuntimeStatus(sessionId, null);
     }
