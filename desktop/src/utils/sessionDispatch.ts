@@ -10,18 +10,22 @@ const pauseReasons: Record<PauseReason, string> = {
   QUEUE_PAUSED: '排队消息已保留，可立即发送或等新一轮正常完成后自动执行',
 }
 
+/**
+ * 子代理仍在执行、结果未处理、正在消化结果时，排队区不解释原因。
+ * 只有需要人工处理，或队列被显式保留时才出横幅。
+ */
+const silentQueuePauseReasons = new Set<PauseReason>(['CHILDREN_ACTIVE', 'RESULTS_PENDING', 'WAKE_RESERVED'])
+
 /** 暂停只约束旧队列，不代表主执行忙。 */
 export function queuePauseText(reason: PauseReason): string {
-  return reason === 'RECOVERY_REQUIRED' || reason === 'QUEUE_PAUSED' ? pauseReasons[reason]
-    : `${pauseReasons[reason]}，等待后台任务及结果处理完成后执行`
+  if (silentQueuePauseReasons.has(reason)) return ''
+  return pauseReasons[reason]
 }
 
-/** 主执行忙时，输入框已经说明消息会排队；后台门槛只在空闲时向排队区解释。 */
+/** 排队区不展示「等待后台任务及结果处理完成后执行」，与主会话是否空闲无关。 */
 export function queuePauseBanner(snapshot?: SessionDispatchSnapshot): string {
   const reason = snapshot?.queuePausedReason
-  if (!reason) return ''
-  if (snapshot.mainState !== 'IDLE' && reason !== 'RECOVERY_REQUIRED' && reason !== 'QUEUE_PAUSED') return ''
-  return queuePauseText(reason)
+  return reason ? queuePauseText(reason) : ''
 }
 
 export function backgroundStatus(snapshot?: SessionDispatchSnapshot): string {

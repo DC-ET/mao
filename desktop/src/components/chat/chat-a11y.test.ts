@@ -109,7 +109,7 @@ describe('步骤折叠块的键盘可达性', () => {
 })
 
 describe('动态状态播报', () => {
-  it('队列暂停显示最早入队时间，保留指定项操作；恢复阻断时不冒充执行中', async () => {
+  it('子代理等待不显示排队说明；恢复阻断仍提示并保留指定项操作', async () => {
     const store = useSessionStore()
     const dispatch = {
       sessionId: 9, revision: 1, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
@@ -121,26 +121,35 @@ describe('动态状态播报', () => {
     })))
     const { host, unmount } = await mountComp(QueuePanel, { sessionId: '9' })
     expect(host.textContent).toContain('待发送消息 (2)')
-    expect(host.textContent).toContain('等待后台任务及结果处理完成后执行')
-    expect(host.textContent).toContain('最早排队：2026-12-10 10:00:00')
+    expect(host.textContent).not.toContain('子代理仍在执行')
+    expect(host.textContent).not.toContain('等待后台任务及结果处理完成后执行')
+    expect(host.textContent).not.toContain('最早排队')
     expect(host.querySelectorAll('button[title="立即发送"]')).toHaveLength(2)
     expect(host.querySelectorAll('button[title="删除"]')).toHaveLength(2)
-    store.applySessionDispatch('9', { ...dispatch, revision: 2, queuePausedReason: 'RECOVERY_REQUIRED' })
+    store.applySessionDispatch('9', { ...dispatch, revision: 2, mainState: 'RUNNING', canSendNow: false })
+    await nextTick()
+    expect(host.textContent).not.toContain('等待后台任务及结果处理完成后执行')
+    store.applySessionDispatch('9', {
+      ...dispatch, revision: 3, mainState: 'IDLE', queuePausedReason: 'RESULTS_PENDING', activeChildren: 0, unhandledResults: 1,
+    })
+    await nextTick()
+    expect(host.textContent).not.toContain('子代理结果待处理')
+    expect(host.textContent).not.toContain('最早排队')
+    store.applySessionDispatch('9', {
+      ...dispatch, revision: 4, mainState: 'WAITING_SUBAGENTS', queuePausedReason: 'WAKE_RESERVED', activeChildren: 0, unhandledResults: 0,
+    })
+    await nextTick()
+    expect(host.textContent).not.toContain('正在处理子代理结果')
+    expect(host.textContent).not.toContain('等待后台任务及结果处理完成后执行')
+    store.applySessionDispatch('9', { ...dispatch, revision: 5, queuePausedReason: 'RECOVERY_REQUIRED' })
     await nextTick()
     expect(host.textContent).toContain('核实已有结果后选择继续或忽略')
-    store.applySessionDispatch('9', { ...dispatch, revision: 3, activeChildren: 0, canStopTask: false, queuePausedReason: 'QUEUE_PAUSED' })
+    expect(host.textContent).toContain('最早排队：2026-12-10 10:00:00')
+    store.applySessionDispatch('9', { ...dispatch, revision: 6, activeChildren: 0, canStopTask: false, queuePausedReason: 'QUEUE_PAUSED' })
     await nextTick()
     expect(host.textContent).toContain('排队消息已保留')
     expect(host.textContent).not.toContain('后台任务中断')
     expect(host.textContent).not.toContain('等待后台任务')
-    store.applySessionDispatch('9', {
-      ...dispatch, revision: 4, mainState: 'RUNNING', canSendNow: false,
-      queuePausedReason: 'RESULTS_PENDING', activeChildren: 0, unhandledResults: 1,
-    })
-    await nextTick()
-    expect(host.textContent).toContain('待发送消息 (2)')
-    expect(host.textContent).not.toContain('子代理结果待处理')
-    expect(host.textContent).not.toContain('等待后台任务及结果处理完成后执行')
     unmount()
   })
 
