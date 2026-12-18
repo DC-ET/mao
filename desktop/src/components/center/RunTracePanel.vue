@@ -1,13 +1,88 @@
 <template>
   <div class="run-trace-panel">
-    <div class="trace-toolbar">
-      <div class="trace-toolbar-title">
-        <el-icon :size="14"><TrendCharts /></el-icon>
-        <span>运行轨迹</span>
+    <!-- 顶栏：标题 + 快速筛选 + 阈值/导出/刷新操作 -->
+    <header class="trace-toolbar">
+      <div class="trace-toolbar-left">
+        <div class="trace-toolbar-title">
+          <span class="title-icon-wrap">
+            <el-icon :size="14"><TrendCharts /></el-icon>
+          </span>
+          <span>运行轨迹</span>
+        </div>
+        <div v-if="runs.length > 0" class="trace-filter-group" role="group" aria-label="任务筛选">
+          <button
+            type="button"
+            class="filter-pill"
+            :class="{ active: filterMode === 'all' }"
+            @click="filterMode = 'all'"
+          >全部 {{ runs.length }}</button>
+          <button
+            type="button"
+            class="filter-pill"
+            :class="{ active: filterMode === 'attention', 'has-issue': attentionRunCount > 0 }"
+            @click="filterMode = 'attention'"
+          >
+            需关注
+            <span v-if="attentionRunCount > 0" class="filter-count">{{ attentionRunCount }}</span>
+          </button>
+        </div>
       </div>
+
       <div class="trace-toolbar-actions">
+        <button
+          v-if="filteredRuns.length > 0"
+          type="button"
+          class="trace-btn trace-btn-ghost"
+          :title="allExpanded ? '全部折叠' : '全部展开'"
+          @click="toggleExpandAll"
+        >{{ allExpanded ? '全部折叠' : '全部展开' }}</button>
+
+        <button
+          type="button"
+          class="trace-btn"
+          :class="{ active: showThresholds }"
+          title="设置慢调用与高成本告警阈值"
+          @click="showThresholds = !showThresholds"
+        >
+          <svg class="btn-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            <circle cx="5.5" cy="4.5" r="1.5" fill="var(--panel-surface)" stroke="currentColor" stroke-width="1.35" />
+            <circle cx="10.5" cy="8" r="1.5" fill="var(--panel-surface)" stroke="currentColor" stroke-width="1.35" />
+            <circle cx="6.5" cy="11.5" r="1.5" fill="var(--panel-surface)" stroke="currentColor" stroke-width="1.35" />
+          </svg>
+          <span>阈值</span>
+          <span class="threshold-summary">{{ formatMs(slowMsInput) }} / {{ expensiveCostInput }}元</span>
+        </button>
+
+        <el-tooltip
+          content="并行执行的工具耗时互相重叠，逐项相加会大于墙钟；墙钟取最早的开始到最晚的结束。工具按 tool_call_id 归轮；缺 id 的历史行按 created_at 归轮，时间戳完全相同时不猜轮，单独列为「未挂到轮」。"
+          placement="bottom"
+          :show-after="250"
+        >
+          <button type="button" class="trace-icon-btn" aria-label="统计口径说明" title="统计口径说明">
+            <el-icon :size="14"><InfoFilled /></el-icon>
+          </button>
+        </el-tooltip>
+
+        <div class="export-group" role="group" aria-label="导出轨迹">
+          <button type="button" class="trace-btn export-btn" :disabled="exporting" title="导出完整 JSON 轨迹" @click="exportJson">JSON</button>
+          <button type="button" class="trace-btn export-btn" :disabled="exporting" title="导出 CSV 表格" @click="exportCsv">CSV</button>
+        </div>
+
+        <button type="button" class="trace-btn trace-btn-primary" :disabled="loading" title="重新加载运行轨迹" @click="reload">
+          <svg class="btn-svg" :class="{ spinning: loading }" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13 8a5 5 0 1 1-1.2-3.25M13 3v2.5h-2.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>刷新</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 折叠式阈值配置条：避免输入框挤占主工具栏或被抽屉裁切 -->
+    <div v-if="showThresholds" class="threshold-bar">
+      <div class="threshold-bar-inner">
         <label class="threshold-field" title="模型调用耗时达到该值记「慢」">
-          <span>慢 ≥</span>
+          <span class="threshold-label">慢调用 ≥</span>
           <el-input-number
             v-model="slowMsInput"
             :min="1000"
@@ -17,10 +92,10 @@
             size="small"
             @change="applyThresholds"
           />
-          <span>ms</span>
+          <span class="threshold-unit">ms</span>
         </label>
         <label class="threshold-field" title="模型调用成本达到该值记「贵」；模型未配置价格时不算贵">
-          <span>贵 ≥</span>
+          <span class="threshold-label">高成本 ≥</span>
           <el-input-number
             v-model="expensiveCostInput"
             :min="0.001"
@@ -31,253 +106,390 @@
             size="small"
             @change="applyThresholds"
           />
-          <span>元</span>
+          <span class="threshold-unit">元</span>
         </label>
-        <el-tooltip
-          content="并行执行的工具耗时互相重叠，逐项相加会大于墙钟；墙钟取最早的开始到最晚的结束。工具按 tool_call_id 归轮；缺 id 的历史行按 created_at 归轮，时间戳完全相同时不猜轮，单独列为「未挂到轮」。"
-          placement="bottom"
-          :show-after="300"
-        >
-          <el-icon class="hint-icon" :size="14"><InfoFilled /></el-icon>
-        </el-tooltip>
-        <button type="button" class="trace-btn" :disabled="exporting" @click="exportJson">JSON</button>
-        <button type="button" class="trace-btn" :disabled="exporting" @click="exportCsv">CSV</button>
-        <button type="button" class="trace-btn" :disabled="loading" @click="reload">刷新</button>
+        <button
+          v-if="hasCustomThresholds"
+          type="button"
+          class="threshold-reset-btn"
+          @click="resetThresholds"
+        >恢复默认</button>
       </div>
     </div>
 
     <div class="trace-scroll">
-      <!-- L0 会话总览：先回答「整体怎么样」，再下钻到单个 run -->
-      <div v-if="runs.length > 0" class="trace-overview">
-        <div class="overview-line">
-          <span class="overview-count">最近 {{ runs.length }} 次任务</span>
-          <span class="overview-ok">{{ traceSummary.ok }} 成功</span>
-          <span v-if="traceSummary.error > 0" class="overview-error">{{ traceSummary.error }} 失败</span>
-          <span v-if="traceSummary.interrupted > 0" class="overview-interrupted">{{ traceSummary.interrupted }} 中断</span>
-        </div>
-        <div class="overview-metrics">
-          <span>总耗时 {{ formatMs(traceSummary.wallClockMs) }}</span>
-          <span>{{ formatTokens(traceSummary.tokens) }} tokens</span>
-          <span v-if="traceSummary.costMicros != null">总成本 {{ formatCost(traceSummary.costMicros) }}</span>
-          <span v-if="toolRate != null">工具成功率 {{ toolRate }}%</span>
-        </div>
-      </div>
-
-      <!-- 执行中的临时态：REST 要等工具 / 轮结束才有行，这里用 tool_call_start 本地走表 -->
-      <div v-if="liveRound || liveTools.length > 0" class="live-card">
-        <div class="live-head">
-          <span class="live-dot mao-breath"></span>
-          <span class="live-title">执行中</span>
-          <span v-if="liveRound" class="live-round">第 {{ liveRound.round }} 轮</span>
-          <span v-if="liveRound?.inModelCall" class="live-phase">模型调用中</span>
-        </div>
-        <div v-for="tool in liveTools" :key="tool.toolCallId" class="live-tool">
-          <span class="live-tool-name">{{ toolDisplayName(tool.name) }}</span>
-          <span class="live-tool-elapsed">{{ formatElapsed(tool.startedAt) }}</span>
-        </div>
-      </div>
-
-      <div v-if="loading && runs.length === 0" class="trace-empty">加载中…</div>
-      <div v-else-if="runs.length === 0 && unattributed == null" class="trace-empty">暂无轨迹</div>
-
-      <div
-        v-for="run in runs"
-        :key="run.runId"
-        class="run-card"
-        :class="`severity-${runSeverity(run)}`"
-      >
-        <button type="button" class="run-summary" @click="toggleRun(run.runId)">
-          <el-icon class="run-caret" :size="12">
-            <ArrowRight v-if="!isExpanded(run.runId)" />
-            <ArrowDown v-else />
-          </el-icon>
-          <span v-if="formatClock(run.startedAt)" class="run-clock" :title="run.startedAt ?? ''">{{ formatClock(run.startedAt) }}</span>
-          <span class="run-status" :class="`status-${runStatus(run)}`" :title="RUN_STATUS_META[runStatus(run)].label">
-            <el-icon :size="13">
-              <CircleCheck v-if="runStatus(run) === 'ok'" />
-              <CircleClose v-else-if="runStatus(run) === 'error'" />
-              <WarningFilled v-else />
-            </el-icon>
-          </span>
-          <!-- 消息预览不带自己的点击入口：整行（含任务名）只做展开 / 收起切换；
-               完整原文入口在展开区顶部「查看原文」（预览曾独占点击并把 toggle 拦掉） -->
-          <span class="run-preview">{{ run.userMessagePreview || '(空消息)' }}</span>
-          <span class="run-metrics">
-            <span>耗时 {{ formatMs(run.totals.wallClockMs) }}</span>
-            <span>{{ formatTokens(tokenTotal(run)) }} tokens</span>
-          </span>
-          <span class="run-badges">
-            <span v-for="badge in runAttentionBadges(run)" :key="badge.label" class="run-badge" :class="`badge-${badge.tone}`">{{ badge.label }}</span>
-          </span>
-        </button>
-
-        <div v-if="isExpanded(run.runId)" class="run-detail">
-          <!-- 时间概览条带：run 展开区顶部，与该 run 时间域对齐；点击色条定位到对应行 -->
-          <RunTraceTimeBand
-            :run="run"
-            :active-run-key="activeBandKey"
-            @locate="(key: string) => locateNode(run.runId, key)"
-          />
-          <!-- 消息原文入口：run 锚点 id 就是 runId，按主键直查该条用户消息。
-               常驻可见——摘要行的点击已让位给展开切换，这里是唯一入口 -->
-          <div class="run-origin-row">
-            <button
-              type="button"
-              class="run-origin-btn"
-              title="查看该任务的用户消息完整原文"
-              @click="openMessageRecord(run.runId)"
-            >查看原文</button>
+      <div class="trace-container">
+        <!-- L0 会话总览：先回答「整体怎么样」，再下钻到单个 run -->
+        <section v-if="runs.length > 0" class="trace-overview">
+          <div class="overview-head">
+            <span class="overview-count">最近 {{ runs.length }} 次任务</span>
+            <div class="overview-status-pills">
+              <span class="status-pill pill-ok"><i class="pill-dot" />{{ traceSummary.ok }} 成功</span>
+              <span v-if="traceSummary.error > 0" class="status-pill pill-error"><i class="pill-dot" />{{ traceSummary.error }} 失败</span>
+              <span v-if="traceSummary.interrupted > 0" class="status-pill pill-interrupted"><i class="pill-dot" />{{ traceSummary.interrupted }} 中断</span>
+            </div>
           </div>
-          <div v-for="segment in run.segments" :key="segment.kind" class="trace-segment">
-            <div class="segment-label">{{ segment.kind === 'before_edit' ? '编辑前' : '当前' }}</div>
-            <div v-for="round in segment.rounds" :key="`${segment.kind}-${round.seq}`" :id="rowAnchorId(run.runId, 'round', roundAnchorKey(segment.kind, round.seq))" class="round-row">
-              <div class="round-head">
-                <span class="round-seq">#{{ round.seq }}</span>
-                <span class="round-model">{{ round.modelName ?? '未知模型' }}</span>
-                <span v-if="round.provider" class="round-provider" :title="`模型提供方 ${round.provider}`">{{ round.provider }}</span>
-                <span class="round-scene">{{ llmCallSceneLabel(round.scene) }}</span>
-                <span class="round-metrics">
-                  <span>{{ formatMs(round.durationMs) }}</span>
-                  <span v-if="decodingMs(round) != null" title="解码耗时 = 总耗时 − 首字耗时">解码 {{ formatMs(decodingMs(round)) }}</span>
-                  <span v-if="throughput(round) != null" title="吞吐量 = 输出 tokens ÷ 解码耗时">{{ formatThroughput(round) }}</span>
-                  <span v-if="round.firstTokenMs != null">首字 {{ formatMs(round.firstTokenMs) }}</span>
-                  <span>{{ formatTokens(tokenTotalOfRound(round)) }} tokens</span>
-                  <span v-if="round.costMicros != null">成本 {{ formatCost(round.costMicros) }}</span>
-                </span>
-                <span class="round-badges">
-                  <span v-if="round.interrupted" class="run-badge badge-warn">中断</span>
-                  <span v-else-if="!round.success" class="run-badge badge-danger">失败</span>
-                  <span v-if="round.retryCount > 0" class="run-badge badge-warn">重试 {{ round.retryCount }}</span>
-                  <span v-if="round.slow" class="run-badge badge-info">慢</span>
-                  <span v-if="round.expensive" class="run-badge badge-info">贵</span>
-                  <button
-                    v-if="round.llmCallId != null"
-                    type="button"
-                    class="row-detail-btn"
-                    title="查看本轮请求元信息与工具清单"
-                    @click="openCallRecord(round.llmCallId)"
-                  >详情</button>
-                </span>
+          <div class="overview-kpis">
+            <div class="kpi-item">
+              <span class="kpi-label">总耗时</span>
+              <span class="kpi-value">{{ formatMs(traceSummary.wallClockMs) }}</span>
+              <span class="kpi-sub">均 {{ formatMs(Math.round(traceSummary.wallClockMs / runs.length)) }} / 次</span>
+            </div>
+            <div class="kpi-item">
+              <span class="kpi-label">Token 消耗</span>
+              <span class="kpi-value">{{ formatTokens(traceSummary.tokens) }} <em class="kpi-unit">tokens</em></span>
+              <span class="kpi-sub">{{ totalRoundCount }} 轮模型调用</span>
+            </div>
+            <div v-if="traceSummary.costMicros != null" class="kpi-item">
+              <span class="kpi-label">总成本</span>
+              <span class="kpi-value">{{ formatCost(traceSummary.costMicros) }} <em class="kpi-unit">元</em></span>
+              <span class="kpi-sub">均 {{ formatCost(Math.round(traceSummary.costMicros / runs.length)) }} 元 / 次</span>
+            </div>
+            <div v-if="toolRate != null" class="kpi-item">
+              <span class="kpi-label">工具成功率</span>
+              <span class="kpi-value" :class="{ 'kpi-warn': toolRate < 100 }">{{ toolRate }}%</span>
+              <div class="kpi-bar-row">
+                <div class="kpi-mini-bar">
+                  <span class="kpi-mini-fill" :class="{ warn: toolRate < 100 }" :style="{ width: `${toolRate}%` }" />
+                </div>
+                <span class="kpi-sub">{{ traceSummary.toolSuccess }}/{{ traceSummary.toolSuccess + traceSummary.toolError }}</span>
               </div>
-              <div v-if="round.errorMessage" class="round-error">{{ round.errorMessage }}</div>
-              <div v-for="tool in round.tools" :key="toolRowKey(run, tool)" :id="rowAnchorId(run.runId, 'tool', toolRowAnchor(run, tool))" class="tool-row">
-                <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
-                  {{ tool.status === 'ERROR' ? '✕' : '✓' }}
+            </div>
+          </div>
+        </section>
+
+        <!-- 执行中的临时态：REST 要等工具 / 轮结束才有行，这里用 tool_call_start 本地走表 -->
+        <section v-if="liveRound || liveTools.length > 0" class="live-card">
+          <div class="live-head">
+            <span class="live-dot mao-breath"></span>
+            <span class="live-title">执行中</span>
+            <span v-if="liveRound" class="live-round">第 {{ liveRound.round }} 轮</span>
+            <span v-if="liveRound?.inModelCall" class="live-phase">模型调用中…</span>
+          </div>
+          <div v-if="liveTools.length > 0" class="live-tools">
+            <div v-for="tool in liveTools" :key="tool.toolCallId" class="live-tool">
+              <span class="live-tool-name">{{ toolDisplayName(tool.name) }}</span>
+              <span class="live-tool-elapsed">{{ formatElapsed(tool.startedAt) }}</span>
+            </div>
+          </div>
+        </section>
+
+        <div v-if="loading && runs.length === 0" class="trace-empty">
+          <div class="empty-title">加载运行轨迹中…</div>
+        </div>
+        <div v-else-if="runs.length === 0 && unattributed == null" class="trace-empty">
+          <div class="empty-title">暂无轨迹</div>
+          <div class="empty-desc">会话中产生模型调用或工具执行后，将在此按任务展示完整执行轨迹</div>
+        </div>
+        <div v-else-if="filteredRuns.length === 0 && filterMode === 'attention'" class="trace-empty">
+          <div class="empty-title">没有需要特别关注的任务</div>
+          <div class="empty-desc">当前已加载的 {{ runs.length }} 次任务均未触发失败、中断、重试、慢调用或高成本告警</div>
+          <button type="button" class="trace-btn empty-action" @click="filterMode = 'all'">查看全部任务</button>
+        </div>
+
+        <div class="runs-list">
+          <article
+            v-for="run in filteredRuns"
+            :key="run.runId"
+            class="run-card"
+            :class="[`severity-${runSeverity(run)}`, { expanded: isExpanded(run.runId) }]"
+          >
+            <button type="button" class="run-summary" @click="toggleRun(run.runId)">
+              <span class="run-caret" :class="{ open: isExpanded(run.runId) }">
+                <el-icon :size="12">
+                  <ArrowRight v-if="!isExpanded(run.runId)" />
+                  <ArrowDown v-else />
+                </el-icon>
+              </span>
+              <span class="run-status" :class="`status-${runStatus(run)}`" :title="RUN_STATUS_META[runStatus(run)].label">
+                <el-icon :size="13">
+                  <CircleCheck v-if="runStatus(run) === 'ok'" />
+                  <CircleClose v-else-if="runStatus(run) === 'error'" />
+                  <WarningFilled v-else />
+                </el-icon>
+              </span>
+              <span v-if="formatClock(run.startedAt)" class="run-clock" :title="run.startedAt ?? ''">{{ formatClock(run.startedAt) }}</span>
+              <!-- 消息预览不带自己的点击入口：整行（含任务名）只做展开 / 收起切换；
+                   完整原文入口在展开区顶部「查看原文」（预览曾独占点击并把 toggle 拦掉） -->
+              <span class="run-preview" :title="displayPreview(run.userMessagePreview)">{{ displayPreview(run.userMessagePreview) || '(空消息)' }}</span>
+
+              <span class="run-summary-right">
+                <span v-if="runAttentionBadges(run).length > 0" class="run-badges">
+                  <span v-for="badge in runAttentionBadges(run)" :key="badge.label" class="run-badge" :class="`badge-${badge.tone}`">{{ badge.label }}</span>
                 </span>
-                <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
-                <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
-                <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
-                <span v-if="tool.approvalMark" class="tool-approval">{{ tool.approvalMark }}</span>
-                <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
+                <span class="run-counts" :title="`${runRoundCount(run)} 轮模型调用，${runToolCount(run)} 次工具执行`">
+                  {{ runRoundCount(run) }} 轮<template v-if="runToolCount(run) > 0"> · {{ runToolCount(run) }} 工具</template>
+                </span>
+                <span class="run-metrics">
+                  <span class="metric-chip">耗时 {{ formatMs(run.totals.wallClockMs) }}</span>
+                  <span class="metric-chip">{{ formatTokens(tokenTotal(run)) }} tokens</span>
+                </span>
+              </span>
+            </button>
+
+            <div v-if="isExpanded(run.runId)" class="run-detail">
+              <!-- 时间概览条带：run 展开区顶部（第一个元素子节点），与该 run 时间域对齐；点击色条定位到对应行 -->
+              <RunTraceTimeBand
+                :run="run"
+                :active-run-key="activeBandKey"
+                @locate="(key: string) => locateNode(run.runId, key)"
+              />
+
+              <!-- 消息原文入口 + 任务级细分指标 -->
+              <div class="run-origin-row">
+                <div class="run-detail-stats">
+                  <span class="detail-stat">输入 <b>{{ formatTokens(run.totals.promptTokens) }}</b></span>
+                  <span class="detail-stat">输出 <b>{{ formatTokens(run.totals.completionTokens) }}</b></span>
+                  <span v-if="runCacheHitRate(run) != null" class="detail-stat stat-cache">缓存命中 <b>{{ runCacheHitRate(run) }}%</b></span>
+                  <span v-if="run.totals.costMicros != null" class="detail-stat">成本 <b>{{ formatCost(run.totals.costMicros) }} 元</b></span>
+                </div>
                 <button
-                  v-if="tool.toolCallId"
                   type="button"
-                  class="row-detail-btn"
-                  title="查看本次调用的参数与结果"
-                  @click="openToolRecord(tool.toolCallId)"
-                >详情</button>
+                  class="run-origin-btn"
+                  title="查看该任务的用户消息完整原文"
+                  @click="openMessageRecord(run.runId)"
+                >
+                  <svg class="origin-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 3.5h9a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3.5 13.5v-2h0a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                  </svg>
+                  <span>查看原文</span>
+                </button>
+              </div>
+
+              <div v-for="segment in run.segments" :key="segment.kind" class="trace-segment">
+                <div v-if="run.segments.length > 1" class="segment-label segment-pill">
+                  {{ segment.kind === 'before_edit' ? '编辑前' : '当前' }}
+                </div>
+                <div v-else-if="segment.rounds.length > 0" class="segment-label">
+                  执行轮次（{{ segment.rounds.length }}）
+                </div>
+
+                <div class="rounds-list">
+                  <div
+                    v-for="round in segment.rounds"
+                    :key="`${segment.kind}-${round.seq}`"
+                    :id="rowAnchorId(run.runId, 'round', roundAnchorKey(segment.kind, round.seq))"
+                    class="round-row"
+                    :class="{
+                      'round-is-error': !round.success && !round.interrupted,
+                      'round-is-warn': round.interrupted || round.retryCount > 0,
+                      'round-clickable': round.llmCallId != null,
+                    }"
+                  >
+                    <div
+                      class="round-head"
+                      @click="round.llmCallId != null ? openCallRecord(round.llmCallId) : undefined"
+                    >
+                      <div class="round-head-main">
+                        <span class="round-seq">#{{ round.seq }}</span>
+                        <span class="round-model">{{ round.modelName ?? '未知模型' }}</span>
+                        <span v-if="round.provider" class="round-provider" :title="`模型提供方 ${round.provider}`">{{ round.provider }}</span>
+                        <span class="round-scene">{{ llmCallSceneLabel(round.scene) }}</span>
+                        <span class="round-badges">
+                          <span v-if="round.interrupted" class="run-badge badge-warn">中断</span>
+                          <span v-else-if="!round.success" class="run-badge badge-danger">失败</span>
+                          <span v-if="round.retryCount > 0" class="run-badge badge-warn">重试 {{ round.retryCount }}</span>
+                          <span v-if="round.slow" class="run-badge badge-info">慢</span>
+                          <span v-if="round.expensive" class="run-badge badge-info">贵</span>
+                        </span>
+                      </div>
+                      <div class="round-head-right">
+                        <span class="round-duration">{{ formatMs(round.durationMs) }}</span>
+                        <button
+                          v-if="round.llmCallId != null"
+                          type="button"
+                          class="row-detail-btn"
+                          title="查看本轮回复、工具与请求构成"
+                          @click="openCallRecord(round.llmCallId, $event)"
+                        >详情</button>
+                      </div>
+                    </div>
+
+                    <div class="round-metrics">
+                      <span v-if="round.firstTokenMs != null" class="rm-item">
+                        <span class="rm-label">首字</span>
+                        <span class="rm-val">{{ formatMs(round.firstTokenMs) }}</span>
+                      </span>
+                      <span v-if="decodingMs(round) != null" class="rm-item" title="解码耗时 = 总耗时 − 首字耗时">
+                        <span class="rm-label">解码</span>
+                        <span class="rm-val">{{ formatMs(decodingMs(round)) }}</span>
+                      </span>
+                      <span v-if="throughput(round) != null" class="rm-item" title="吞吐量 = 输出 tokens ÷ 解码耗时">
+                        <span class="rm-val">{{ formatThroughput(round) }}</span>
+                      </span>
+                      <span class="rm-item" :title="`输入 ${round.promptTokens.toLocaleString('zh-CN')} / 输出 ${round.completionTokens.toLocaleString('zh-CN')} / 缓存读 ${round.cachedTokens.toLocaleString('zh-CN')}`">
+                        <span class="rm-val">{{ formatTokens(tokenTotalOfRound(round)) }} tokens</span>
+                      </span>
+                      <span v-if="roundCacheRate(round) != null" class="rm-item rm-cache" title="缓存读 tokens ÷ 输入 tokens">
+                        <span class="rm-label">缓存</span>
+                        <span class="rm-val">{{ roundCacheRate(round) }}%</span>
+                      </span>
+                      <span v-if="round.costMicros != null" class="rm-item">
+                        <span class="rm-label">成本</span>
+                        <span class="rm-val">{{ formatCost(round.costMicros) }}</span>
+                      </span>
+                    </div>
+
+                    <div v-if="round.errorMessage" class="round-error">{{ round.errorMessage }}</div>
+
+                    <div v-if="round.tools.length > 0" class="round-tools-list">
+                      <div
+                        v-for="tool in round.tools"
+                        :key="toolRowKey(run, tool)"
+                        :id="rowAnchorId(run.runId, 'tool', toolRowAnchor(run, tool))"
+                        class="tool-row"
+                        :class="{ 'tool-clickable': tool.toolCallId != null, 'tool-is-error': tool.status === 'ERROR' }"
+                        @click="tool.toolCallId ? openToolRecord(tool.toolCallId) : undefined"
+                      >
+                        <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
+                          {{ tool.status === 'ERROR' ? '✕' : '✓' }}
+                        </span>
+                        <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
+                        <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
+                        <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
+                        <span v-if="tool.approvalMark" class="tool-approval">{{ tool.approvalMark }}</span>
+                        <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
+                        <button
+                          v-if="tool.toolCallId"
+                          type="button"
+                          class="row-detail-btn"
+                          title="查看本次调用的参数与结果"
+                          @click="openToolRecord(tool.toolCallId, $event)"
+                        >详情</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-if="segment.unplacedTools.length > 0" class="unplaced-tools">
+                  <div class="unplaced-label">未挂到轮（{{ segment.unplacedTools.length }}）</div>
+                  <div class="unplaced-list">
+                    <div
+                      v-for="tool in segment.unplacedTools"
+                      :key="toolRowKey(run, tool)"
+                      :id="rowAnchorId(run.runId, 'tool', toolRowAnchor(run, tool))"
+                      class="tool-row"
+                      :class="{ 'tool-clickable': tool.toolCallId != null, 'tool-is-error': tool.status === 'ERROR' }"
+                      @click="tool.toolCallId ? openToolRecord(tool.toolCallId) : undefined"
+                    >
+                      <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
+                        {{ tool.status === 'ERROR' ? '✕' : '✓' }}
+                      </span>
+                      <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
+                      <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
+                      <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
+                      <span v-if="tool.approvalMark" class="tool-approval">{{ tool.approvalMark }}</span>
+                      <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
+                      <button
+                        v-if="tool.toolCallId"
+                        type="button"
+                        class="row-detail-btn"
+                        title="查看本次调用的参数与结果"
+                        @click="openToolRecord(tool.toolCallId, $event)"
+                      >详情</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="run.sideCalls.length > 0" class="aux-section side-calls">
+                <div class="segment-label">旁路调用（{{ run.sideCalls.length }}）</div>
+                <div class="aux-list">
+                  <div v-for="(side, idx) in run.sideCalls" :key="idx" :id="rowAnchorId(run.runId, 'side', idx)" class="side-row">
+                    <span class="side-scene">{{ llmCallSceneLabel(side.scene) }}</span>
+                    <span class="side-model">{{ side.modelName ?? '未知模型' }}</span>
+                    <span class="side-metrics">
+                      <span>{{ formatMs(side.durationMs) }}</span>
+                      <span>{{ formatTokens(tokenTotalOfSide(side)) }} tokens</span>
+                      <span v-if="side.costMicros != null">成本 {{ formatCost(side.costMicros) }}</span>
+                    </span>
+                    <span v-if="!side.success" class="run-badge badge-danger">失败</span>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="run.subagentLinks.length > 0" class="aux-section subagent-links">
+                <div class="segment-label">子代理（{{ run.subagentLinks.length }}）</div>
+                <div class="aux-list">
+                  <div v-for="link in run.subagentLinks" :key="link.sessionId" class="subagent-link">
+                    <span class="subagent-title" :title="link.title ?? ''">{{ link.title || `会话 ${link.sessionId}` }}</span>
+                    <span class="subagent-id">#{{ link.sessionId }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="run.markers.length > 0" class="aux-section markers">
+                <div class="aux-list">
+                  <div v-for="marker in run.markers" :key="marker.atMessageId" class="marker-row">
+                    <span class="marker-label">上下文压缩</span>
+                    <span class="marker-detail" :title="marker.detail">{{ marker.detail }}</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div v-if="segment.unplacedTools.length > 0" class="unplaced-tools">
-              <div class="unplaced-label">未挂到轮</div>
-              <div v-for="tool in segment.unplacedTools" :key="toolRowKey(run, tool)" :id="rowAnchorId(run.runId, 'tool', toolRowAnchor(run, tool))" class="tool-row">
-                <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
-                  {{ tool.status === 'ERROR' ? '✕' : '✓' }}
-                </span>
-                <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
-                <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
-                <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
-                <span v-if="tool.approvalMark" class="tool-approval">{{ tool.approvalMark }}</span>
-                <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
-                <button
-                  v-if="tool.toolCallId"
-                  type="button"
-                  class="row-detail-btn"
-                  title="查看本次调用的参数与结果"
-                  @click="openToolRecord(tool.toolCallId)"
-                >详情</button>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="run.sideCalls.length > 0" class="side-calls">
-            <div class="segment-label">旁路调用</div>
-            <div v-for="(side, idx) in run.sideCalls" :key="idx" :id="rowAnchorId(run.runId, 'side', idx)" class="side-row">
-              <span class="side-scene">{{ llmCallSceneLabel(side.scene) }}</span>
-              <span class="side-model">{{ side.modelName ?? '未知模型' }}</span>
-              <span class="side-metrics">
-                <span>{{ formatMs(side.durationMs) }}</span>
-                <span>{{ formatTokens(tokenTotalOfSide(side)) }} tokens</span>
-                <span v-if="side.costMicros != null">成本 {{ formatCost(side.costMicros) }}</span>
-              </span>
-              <span v-if="!side.success" class="run-badge badge-danger">失败</span>
-            </div>
-          </div>
-
-          <div v-if="run.subagentLinks.length > 0" class="subagent-links">
-            <div class="segment-label">子代理</div>
-            <div v-for="link in run.subagentLinks" :key="link.sessionId" class="subagent-link">
-              <span class="subagent-title" :title="link.title ?? ''">{{ link.title || `会话 ${link.sessionId}` }}</span>
-              <span class="subagent-id">#{{ link.sessionId }}</span>
-            </div>
-          </div>
-
-          <div v-if="run.markers.length > 0" class="markers">
-            <div v-for="marker in run.markers" :key="marker.atMessageId" class="marker-row">
-              <span class="marker-label">上下文压缩</span>
-              <span class="marker-detail" :title="marker.detail">{{ marker.detail }}</span>
-            </div>
-          </div>
+          </article>
         </div>
-      </div>
 
-      <!-- 未归属组只在第一页、列表末尾：没有用户消息或早于首条用户消息的调用 / 活动 -->
-      <div v-if="unattributed != null" class="unattributed-card">
-        <button type="button" class="run-summary" @click="unattributedExpanded = !unattributedExpanded">
-          <el-icon class="run-caret" :size="12">
-            <ArrowRight v-if="!unattributedExpanded" />
-            <ArrowDown v-else />
-          </el-icon>
-          <span class="run-preview">未归属（{{ unattributed.count }}）</span>
-          <span class="run-metrics">
-            <span v-if="unattributed.startedAt">{{ unattributed.startedAt }}</span>
-            <span v-if="unattributed.endedAt">→ {{ unattributed.endedAt }}</span>
-          </span>
-        </button>
-        <div v-if="unattributedExpanded" class="run-detail">
-          <div v-for="round in unattributed.rounds" :key="round.seq" class="round-row">
-            <div class="round-head">
-              <span class="round-seq">#{{ round.seq }}</span>
-              <span class="round-model">{{ round.modelName ?? '未知模型' }}</span>
-              <span class="round-scene">{{ llmCallSceneLabel(round.scene) }}</span>
-              <span class="round-metrics">
-                <span>{{ formatMs(round.durationMs) }}</span>
-                <span>{{ formatTokens(tokenTotalOfRound(round)) }} tokens</span>
-              </span>
-              <span class="round-badges">
-                <span v-if="round.interrupted" class="run-badge badge-warn">中断</span>
-                <span v-else-if="!round.success" class="run-badge badge-danger">失败</span>
-                <span v-if="round.retryCount > 0" class="run-badge badge-warn">重试 {{ round.retryCount }}</span>
-              </span>
-            </div>
-            <div v-if="round.errorMessage" class="round-error">{{ round.errorMessage }}</div>
-          </div>
-          <div v-for="(tool, toolIndex) in unattributed.tools" :key="`${toolKey(tool)}|${toolIndex}`" class="tool-row">
-            <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
-              {{ tool.status === 'ERROR' ? '✕' : '✓' }}
+        <!-- 未归属组只在第一页、列表末尾：没有用户消息或早于首条用户消息的调用 / 活动 -->
+        <div v-if="unattributed != null" class="unattributed-card">
+          <button type="button" class="run-summary" @click="unattributedExpanded = !unattributedExpanded">
+            <span class="run-caret">
+              <el-icon :size="12">
+                <ArrowRight v-if="!unattributedExpanded" />
+                <ArrowDown v-else />
+              </el-icon>
             </span>
-            <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
-            <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
-            <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
-            <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
+            <span class="run-preview">未归属（{{ unattributed.count }}）</span>
+            <span class="run-metrics">
+              <span v-if="unattributed.startedAt">{{ unattributed.startedAt }}</span>
+              <span v-if="unattributed.endedAt">→ {{ unattributed.endedAt }}</span>
+            </span>
+          </button>
+          <div v-if="unattributedExpanded" class="run-detail">
+            <div class="rounds-list">
+              <div v-for="round in unattributed.rounds" :key="round.seq" class="round-row">
+                <div class="round-head">
+                  <div class="round-head-main">
+                    <span class="round-seq">#{{ round.seq }}</span>
+                    <span class="round-model">{{ round.modelName ?? '未知模型' }}</span>
+                    <span class="round-scene">{{ llmCallSceneLabel(round.scene) }}</span>
+                    <span class="round-badges">
+                      <span v-if="round.interrupted" class="run-badge badge-warn">中断</span>
+                      <span v-else-if="!round.success" class="run-badge badge-danger">失败</span>
+                      <span v-if="round.retryCount > 0" class="run-badge badge-warn">重试 {{ round.retryCount }}</span>
+                    </span>
+                  </div>
+                  <div class="round-head-right">
+                    <span class="round-duration">{{ formatMs(round.durationMs) }}</span>
+                  </div>
+                </div>
+                <div class="round-metrics">
+                  <span class="rm-item">
+                    <span class="rm-val">{{ formatTokens(tokenTotalOfRound(round)) }} tokens</span>
+                  </span>
+                </div>
+                <div v-if="round.errorMessage" class="round-error">{{ round.errorMessage }}</div>
+              </div>
+            </div>
+            <div v-if="unattributed.tools.length > 0" class="unplaced-list">
+              <div v-for="(tool, toolIndex) in unattributed.tools" :key="`${toolKey(tool)}|${toolIndex}`" class="tool-row">
+                <span class="tool-status" :class="tool.status === 'ERROR' ? 'tool-error' : 'tool-ok'">
+                  {{ tool.status === 'ERROR' ? '✕' : '✓' }}
+                </span>
+                <span v-if="tool.actor === 'user'" class="tool-actor" title="用户手动操作">用户</span>
+                <span class="tool-name">{{ toolDisplayName(tool.name) }}</span>
+                <span v-if="tool.target" class="tool-target" :title="tool.target">{{ tool.target }}</span>
+                <span class="tool-duration">{{ tool.durationMs == null ? '—' : formatMs(tool.durationMs) }}</span>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div v-if="hasMore" class="load-more">
-        <button type="button" class="trace-btn" :disabled="loading" @click="loadMore">
-          {{ loading ? '加载中…' : '加载更多' }}
-        </button>
+        <div v-if="hasMore" class="load-more">
+          <button type="button" class="load-more-btn" :disabled="loading" @click="loadMore">
+            {{ loading ? '加载中…' : '加载更多历史任务' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -288,6 +500,7 @@
       v-if="drawerTarget != null"
       :session-id="props.sessionId"
       :target="drawerTarget"
+      :can-back="drawerStack.length > 1"
       @close="closeDrawer"
       @open-tool="openToolRecordFromDrawer"
     />
@@ -302,6 +515,7 @@ import { api } from '../../api'
 import { useSessionStore } from '../../stores/session'
 import { getToolDisplayName } from '../../utils/toolDisplay'
 import { llmCallSceneLabel } from '../../utils/llmCallLabels'
+import { stripPromptSectionsForDisplay } from '../../utils/promptSections'
 import { downloadTraceCsv, downloadTraceJson } from '../../utils/trace-export'
 import {
   decodingMs, formatClock, formatTokens, RUN_STATUS_META, runAttentionBadges, runStatus, summarizeRuns,
@@ -309,6 +523,7 @@ import {
 } from '../../utils/trace-display'
 import RunTraceTimeBand from './RunTraceTimeBand.vue'
 import RunTraceRecordDrawer from './RunTraceRecordDrawer.vue'
+import { DEFAULT_TRACE_THRESHOLDS } from '../../types/trace'
 import type { RunTrace, RunTracePage, TraceRound, TraceSideCall, TraceTool, UnattributedGroup } from '../../types/trace'
 import type { TraceDrawerTarget } from '../../types/trace'
 
@@ -332,6 +547,22 @@ const loading = computed(() => sessionStore.isTraceLoading(props.sessionId))
 /** L0 会话总览：先回答「整体怎么样」，再下钻到单个 run */
 const traceSummary = computed(() => summarizeRuns(runs.value))
 const toolRate = computed(() => toolSuccessRate(traceSummary.value))
+const totalRoundCount = computed(() =>
+  runs.value.reduce((acc, run) => acc + runRoundCount(run), 0),
+)
+
+/** 快速筛选：全部 vs 需关注（失败 / 中断 / 重试 / 慢 / 贵） */
+const filterMode = ref<'all' | 'attention'>('all')
+const showThresholds = ref(false)
+
+function isAttentionRun(run: RunTrace): boolean {
+  return runSeverity(run) !== 'none'
+}
+
+const attentionRunCount = computed(() => runs.value.filter(isAttentionRun).length)
+const filteredRuns = computed(() =>
+  filterMode.value === 'attention' ? runs.value.filter(isAttentionRun) : runs.value,
+)
 
 const expandedRuns = ref<Set<number>>(new Set())
 const unattributedExpanded = ref(false)
@@ -339,12 +570,29 @@ const exporting = ref(false)
 /** 已加载的页数：执行结束后按同样页数重拉，避免把用户翻出来的历史页丢掉 */
 const loadedPages = ref(1)
 
+const allExpanded = computed(() =>
+  filteredRuns.value.length > 0 && filteredRuns.value.every((r) => expandedRuns.value.has(r.runId)),
+)
+
+function toggleExpandAll() {
+  if (allExpanded.value) {
+    expandedRuns.value = new Set()
+  } else {
+    expandedRuns.value = new Set(filteredRuns.value.map((r) => r.runId))
+  }
+}
+
 const slowMsInput = ref(sessionStore.traceThresholds.slowMs)
 const expensiveCostInput = ref(sessionStore.traceThresholds.expensiveCost)
 watch(() => sessionStore.traceThresholds, (value) => {
   slowMsInput.value = value.slowMs
   expensiveCostInput.value = value.expensiveCost
 }, { deep: true })
+
+const hasCustomThresholds = computed(() =>
+  slowMsInput.value !== DEFAULT_TRACE_THRESHOLDS.slowMs
+  || expensiveCostInput.value !== DEFAULT_TRACE_THRESHOLDS.expensiveCost,
+)
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
@@ -363,6 +611,12 @@ function applyThresholds() {
     expensiveCost: clampCost(expensiveCostInput.value, COST_MIN, COST_MAX),
   })
   void reload()
+}
+
+function resetThresholds() {
+  slowMsInput.value = DEFAULT_TRACE_THRESHOLDS.slowMs
+  expensiveCostInput.value = DEFAULT_TRACE_THRESHOLDS.expensiveCost
+  applyThresholds()
 }
 
 async function fetchTracePage(beforeRunId: number | null, limit: number): Promise<RunTracePage> {
@@ -439,6 +693,7 @@ onMounted(() => {
 // 只触发 props 变化，必须自己重拉，否则显示的是上一个会话的轨迹
 watch(() => props.sessionId, () => {
   loadedPages.value = 1
+  filterMode.value = 'all'
   void loadFirstPage()
 })
 
@@ -484,6 +739,11 @@ function formatElapsed(startedAt: number): string {
 }
 
 // ===== 展示格式化 =====
+function displayPreview(raw: string): string {
+  if (!raw) return ''
+  return stripPromptSectionsForDisplay(raw).trim()
+}
+
 function formatMs(ms: number | null | undefined): string {
   if (ms == null || ms < 0) return '—'
   if (ms < 1000) return `${Math.round(ms)}ms`
@@ -509,6 +769,28 @@ function tokenTotalOfRound(round: TraceRound): number {
 
 function tokenTotalOfSide(side: TraceSideCall): number {
   return side.promptTokens + side.completionTokens
+}
+
+function runRoundCount(run: RunTrace): number {
+  return run.segments.reduce((acc, s) => acc + s.rounds.length, 0)
+}
+
+function runToolCount(run: RunTrace): number {
+  return run.segments.reduce(
+    (acc, s) => acc + s.unplacedTools.length + s.rounds.reduce((rAcc, r) => rAcc + r.tools.length, 0),
+    0,
+  )
+}
+
+function runCacheHitRate(run: RunTrace): number | null {
+  const { promptTokens, cachedTokens } = run.totals
+  if (promptTokens <= 0 || cachedTokens <= 0) return null
+  return Math.min(100, Math.round((cachedTokens / promptTokens) * 100))
+}
+
+function roundCacheRate(round: TraceRound): number | null {
+  if (round.promptTokens <= 0 || round.cachedTokens <= 0) return null
+  return Math.min(100, Math.round((round.cachedTokens / round.promptTokens) * 100))
 }
 
 function toolDisplayName(name: string): string {
@@ -603,11 +885,13 @@ async function locateNode(runId: number, key: string) {
 const drawerStack = ref<TraceDrawerTarget[]>([])
 const drawerTarget = computed(() => drawerStack.value.at(-1) ?? null)
 
-function openToolRecord(toolCallId: string) {
+function openToolRecord(toolCallId: string, event?: Event) {
+  event?.stopPropagation()
   drawerStack.value = [{ kind: 'tool', toolCallId }]
 }
 
-function openCallRecord(llmCallId: number) {
+function openCallRecord(llmCallId: number, event?: Event) {
+  event?.stopPropagation()
   drawerStack.value = [{ kind: 'call', llmCallId }]
 }
 
@@ -701,80 +985,131 @@ async function exportCsv() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--aw-canvas);
+  background: var(--panel-bg);
   /* 记录详情抽屉 .record-drawer-layer 是 position: absolute，需要定位祖先做包含块；
      否则包含块回落到初始包含块（视口），遮罩会铺满整个屏幕、抽屉右边缘贴屏幕右边。 */
   position: relative;
 }
 
+/* ===== 顶部工具栏 ===== */
 .trace-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--aw-space-xs);
-  padding: var(--aw-space-xxs) var(--aw-space-xs);
-  border-bottom: 1px solid var(--aw-divider-soft);
+  gap: 10px;
+  padding: 10px 18px;
+  background: var(--panel-surface);
+  border-bottom: 1px solid var(--panel-line);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.trace-toolbar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .trace-toolbar-title {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--panel-ink);
+}
+
+.title-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--aw-primary-soft);
+  color: var(--aw-primary);
+}
+
+.trace-filter-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-line);
+  gap: 2px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--panel-muted);
+  font-family: var(--aw-font-text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+.filter-pill:hover:not(.active) {
+  color: var(--panel-ink);
+}
+
+.filter-pill.active {
+  color: var(--panel-ink);
+  background: var(--panel-surface);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.filter-count {
+  font-family: var(--aw-font-mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
 }
 
 .trace-toolbar-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--aw-space-xxs);
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.threshold-field {
+.trace-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-48);
-}
-
-.threshold-field :deep(.el-input-number) {
-  width: 76px;
-}
-
-.threshold-field :deep(.el-input__wrapper) {
-  padding: 1px 6px;
-}
-
-.threshold-field :deep(.el-input__inner) {
-  font-size: var(--aw-text-fine);
-  text-align: right;
-}
-
-.hint-icon {
-  color: var(--aw-ink-muted-40);
-  cursor: help;
-}
-
-.trace-btn {
-  font-size: var(--aw-text-fine);
+  gap: 5px;
+  font-size: 12px;
   font-family: var(--aw-font-text);
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
-  border-radius: var(--aw-radius-xs);
-  border: 1px solid var(--aw-hairline);
-  background: var(--aw-surface);
-  color: var(--aw-ink-muted-64);
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-line);
+  background: var(--panel-surface);
+  color: var(--panel-ink-2);
   cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  transition: color 0.14s, background 0.14s, border-color 0.14s;
 }
 
 .trace-btn:hover:not(:disabled) {
   color: var(--aw-primary);
   border-color: var(--aw-primary-line);
-  background: var(--aw-primary-hover);
+  background: var(--aw-primary-soft);
+}
+
+.trace-btn.active {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
 }
 
 .trace-btn:disabled {
@@ -782,40 +1117,357 @@ async function exportCsv() {
   cursor: default;
 }
 
+.trace-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--panel-muted);
+}
+
+.trace-btn-ghost:hover:not(:disabled) {
+  color: var(--panel-ink);
+  border-color: transparent;
+  background: var(--panel-hover);
+}
+
+.trace-btn-primary {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
+}
+
+.trace-btn-primary:hover:not(:disabled) {
+  background: var(--aw-primary-hover);
+}
+
+.threshold-summary {
+  font-family: var(--aw-font-mono);
+  font-size: 11px;
+  color: var(--panel-muted);
+}
+
+.btn-svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.btn-svg.spinning {
+  animation: trace-spin 0.9s linear infinite;
+}
+
+@keyframes trace-spin {
+  to { transform: rotate(360deg); }
+}
+
+.trace-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--panel-muted);
+  cursor: help;
+  transition: color 0.14s, background 0.14s;
+}
+
+.trace-icon-btn:hover {
+  color: var(--panel-ink);
+  background: var(--panel-hover);
+}
+
+.export-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.export-group .export-btn {
+  border-radius: 0;
+  font-family: var(--aw-font-mono);
+  font-size: 11px;
+  padding: 0 8px;
+}
+
+.export-group .export-btn:first-child {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.export-group .export-btn:last-child {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+  margin-left: -1px;
+}
+
+/* ===== 折叠式阈值栏 ===== */
+.threshold-bar {
+  background: var(--panel-surface-subtle);
+  border-bottom: 1px solid var(--panel-line);
+  padding: 8px 18px;
+  flex-shrink: 0;
+}
+
+.threshold-bar-inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.threshold-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--panel-ink-2);
+}
+
+.threshold-label {
+  color: var(--panel-muted);
+}
+
+.threshold-unit {
+  font-family: var(--aw-font-mono);
+  font-size: 11.5px;
+  color: var(--panel-muted);
+}
+
+.threshold-field :deep(.el-input-number) {
+  width: 84px;
+}
+
+.threshold-field :deep(.el-input__wrapper) {
+  padding: 1px 8px;
+  border-radius: 6px;
+}
+
+.threshold-field :deep(.el-input__inner) {
+  font-family: var(--aw-font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+.threshold-reset-btn {
+  font-size: 11.5px;
+  font-family: var(--aw-font-text);
+  border: none;
+  background: transparent;
+  color: var(--aw-primary);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.threshold-reset-btn:hover {
+  background: var(--aw-primary-soft);
+}
+
+/* ===== 主滚动容器 ===== */
 .trace-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--aw-space-xxs);
+  padding: 14px 18px 24px;
+}
+
+.trace-container {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .trace-empty {
-  padding: var(--aw-space-md);
+  padding: 48px 20px;
   text-align: center;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-40);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.empty-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--panel-ink-2);
+}
+
+.empty-desc {
+  font-size: 12px;
+  color: var(--panel-muted);
+}
+
+.empty-action {
+  margin-top: 8px;
+}
+
+/* ===== L0 会话总览看板 ===== */
+.trace-overview {
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  box-shadow: var(--aw-shadow-card);
+  overflow: hidden;
+}
+
+.overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--panel-line);
+  background: var(--panel-surface-subtle);
+}
+
+.overview-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--panel-ink);
+}
+
+.overview-status-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--aw-radius-pill);
+}
+
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill-ok {
+  color: var(--panel-green);
+  background: var(--panel-green-soft);
+}
+
+.pill-error {
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
+}
+
+.pill-interrupted {
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+}
+
+.overview-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border-right: 1px solid var(--panel-line);
+}
+
+.kpi-item:last-child {
+  border-right: none;
+}
+
+.kpi-label {
+  font-size: 11.5px;
+  color: var(--panel-muted);
+}
+
+.kpi-value {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--panel-ink);
+  line-height: 1.25;
+}
+
+.kpi-value.kpi-warn {
+  color: var(--panel-amber);
+}
+
+.kpi-unit {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--panel-muted);
+}
+
+.kpi-sub {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--panel-muted-light);
+}
+
+.kpi-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kpi-mini-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-bg);
+  overflow: hidden;
+}
+
+.kpi-mini-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-green);
+}
+
+.kpi-mini-fill.warn {
+  background: var(--panel-amber);
 }
 
 /* ===== 执行中临时态 ===== */
 .live-card {
   border: 1px solid var(--aw-primary-line);
   background: var(--aw-primary-soft);
-  border-radius: var(--aw-radius-sm);
-  padding: var(--aw-space-xxs) var(--aw-space-xs);
-  margin-bottom: var(--aw-space-xxs);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .live-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--aw-text-fine);
+  gap: 8px;
+  font-size: 12.5px;
   color: var(--aw-primary);
 }
 
 .live-dot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--aw-primary);
 }
@@ -824,337 +1476,543 @@ async function exportCsv() {
   font-weight: 600;
 }
 
+.live-round {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-surface);
+  color: var(--aw-primary);
+  font-weight: 500;
+}
+
 .live-phase {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
+  font-size: 12px;
+}
+
+.live-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .live-tool {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--aw-space-xs);
-  padding: 2px 0 2px 12px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--panel-surface);
+  border: 1px solid var(--aw-primary-line);
+  font-size: 12px;
+  color: var(--panel-ink-2);
 }
 
 .live-tool-elapsed {
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--aw-primary);
 }
 
-/* ===== L0 会话总览 ===== */
-.trace-overview {
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-sm);
-  background: var(--aw-surface);
-  padding: var(--aw-space-xxs) var(--aw-space-xs);
-  margin-bottom: var(--aw-space-xxs);
+/* ===== run 列表与卡片 ===== */
+.runs-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
 }
 
-.overview-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
-}
-
-.overview-count {
-  font-weight: 600;
-  color: var(--aw-ink);
-}
-
-.overview-error {
-  color: var(--aw-danger);
-}
-
-.overview-interrupted {
-  color: var(--aw-status-waiting);
-}
-
-.overview-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--aw-space-xxs);
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-}
-
-/* ===== run 摘要条 ===== */
 .run-card {
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-sm);
-  margin-bottom: var(--aw-space-xxs);
-  background: var(--aw-surface);
+  position: relative;
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  background: var(--panel-surface);
+  box-shadow: var(--aw-shadow-card);
   overflow: hidden;
+  transition: border-color 0.16s, box-shadow 0.16s;
 }
 
+.run-card:hover {
+  border-color: var(--panel-line-strong);
+}
+
+.run-card.expanded {
+  border-color: var(--panel-line-strong);
+}
+
+/* 左侧 3px 状态强调条，替代刺眼的整框红黄描边 */
 .run-card.severity-error {
-  border-color: var(--aw-danger);
+  border-left: 3px solid var(--panel-red);
 }
 
 .run-card.severity-warn {
-  border-color: var(--aw-warning);
+  border-left: 3px solid var(--panel-amber);
 }
 
 .run-card.severity-info {
-  border-color: var(--aw-hairline);
+  border-left: 3px solid var(--aw-primary);
 }
 
 .run-summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
-  padding: 6px var(--aw-space-xxs);
+  padding: 11px 14px;
   border: none;
   background: transparent;
   cursor: pointer;
   text-align: left;
   font-family: var(--aw-font-text);
+  transition: background 0.14s;
 }
 
 .run-summary:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
+}
+
+.run-card.expanded > .run-summary {
+  background: var(--panel-surface-subtle);
 }
 
 .run-caret {
-  color: var(--aw-ink-muted-40);
-  flex-shrink: 0;
-}
-
-.run-preview {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 消息原文入口：展开区常驻小按钮（抽屉的唯一入口，不能只悬停可见），
-   配色与下钻按钮同系但默认可见、带淡描边 */
-.run-origin-row {
-  display: flex;
-  justify-content: flex-end;
-  padding: 2px 0;
-}
-
-.run-origin-btn {
-  flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  font-family: var(--aw-font-text);
-  height: 16px;
-  padding: 0 5px;
-  border-radius: var(--aw-radius-xs);
-  border: 1px solid var(--aw-divider-soft);
-  background: transparent;
-  color: var(--aw-ink-muted-40);
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-}
-
-.run-origin-btn:hover {
-  color: var(--aw-primary);
-  border-color: var(--aw-primary-line);
-  background: var(--aw-primary-hover);
-}
-
-.run-metrics {
   display: inline-flex;
   align-items: center;
-  gap: var(--aw-space-xxs);
+  justify-content: center;
+  color: var(--panel-muted-light);
   flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  font-family: var(--aw-font-mono);
-  color: var(--aw-ink-muted-48);
-}
-
-.run-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.run-badge {
-  font-size: var(--aw-text-micro);
-  padding: 1px 5px;
-  border-radius: var(--aw-radius-xs);
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.badge-neutral {
-  color: var(--aw-ink-muted-64);
-  background: rgba(0, 0, 0, 0.05);
-}
-
-.badge-danger {
-  color: var(--aw-danger);
-  background: var(--aw-diff-del-bg);
-}
-
-.badge-warn {
-  color: var(--aw-status-waiting);
-  background: var(--aw-status-waiting-bg);
-}
-
-.badge-info {
-  color: var(--aw-diff-info);
-  background: var(--aw-diff-info-bg);
-}
-
-/* 时间锚点与结果状态：正常 run 只剩灰时间 + 绿勾，异常才被看见 */
-.run-clock {
-  flex-shrink: 0;
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
+  width: 16px;
 }
 
 .run-status {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
 }
 
 .run-status.status-ok {
-  color: var(--aw-success);
+  color: var(--panel-green);
+  background: var(--panel-green-soft);
 }
 
 .run-status.status-error {
-  color: var(--aw-danger);
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
 }
 
 .run-status.status-interrupted {
-  color: var(--aw-status-waiting);
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+}
+
+.run-clock {
+  flex-shrink: 0;
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--panel-muted);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--panel-bg);
+}
+
+.run-preview {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--panel-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.run-counts {
+  font-size: 11.5px;
+  color: var(--panel-muted-light);
+  white-space: nowrap;
+}
+
+.run-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-muted);
+}
+
+.metric-chip {
+  white-space: nowrap;
+}
+
+.run-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.run-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.badge-neutral {
+  color: var(--panel-muted);
+  background: var(--panel-bg);
+}
+
+.badge-danger {
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
+}
+
+.badge-warn {
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+}
+
+.badge-info {
+  color: var(--aw-primary);
+  background: var(--aw-primary-soft);
 }
 
 /* ===== 展开明细 ===== */
 .run-detail {
-  border-top: 1px solid var(--aw-divider-soft);
-  padding: var(--aw-space-xxs);
+  border-top: 1px solid var(--panel-line);
+  padding: 12px 14px 14px;
+  background: var(--panel-bg);
+}
+
+.run-origin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+}
+
+.run-detail-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--panel-muted);
+}
+
+.detail-stat b {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--panel-ink-2);
+  margin-left: 2px;
+}
+
+.detail-stat.stat-cache b {
+  color: var(--panel-green);
+}
+
+.run-origin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-family: var(--aw-font-text);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-line);
+  background: var(--panel-surface-subtle);
+  color: var(--panel-ink-2);
+  cursor: pointer;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
+}
+
+.run-origin-btn:hover {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
+}
+
+.origin-svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 .trace-segment + .trace-segment {
-  margin-top: var(--aw-space-xxs);
+  margin-top: 12px;
 }
 
 .segment-label {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
-  padding: 2px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--panel-muted);
+  padding: 2px 2px 6px;
+}
+
+.segment-label.segment-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  margin-bottom: 6px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  color: var(--panel-ink-2);
+}
+
+.rounds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .round-row {
-  padding: 3px 0 3px 6px;
-  border-left: 2px solid var(--aw-divider-soft);
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.round-row.round-clickable:hover {
+  border-color: var(--panel-line-strong);
+}
+
+.round-row.round-is-error {
+  border-left: 3px solid var(--panel-red);
+}
+
+.round-row.round-is-warn {
+  border-left: 3px solid var(--panel-amber);
 }
 
 .round-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.round-clickable .round-head {
+  cursor: pointer;
+}
+
+.round-head-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   flex-wrap: wrap;
-  font-size: var(--aw-text-fine);
+  min-width: 0;
 }
 
 .round-seq {
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink-muted-48);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--aw-primary-soft);
+  color: var(--aw-primary);
+  flex-shrink: 0;
 }
 
 .round-model {
-  color: var(--aw-ink);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--panel-ink);
 }
 
-/* provider 徽标：小号中性色，跟在模型名后，不抢轮次行的主信息 */
 .round-provider {
   flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  padding: 0 4px;
-  border-radius: var(--aw-radius-xs);
-  line-height: 1.5;
-  color: var(--aw-ink-muted-64);
-  background: rgba(0, 0, 0, 0.05);
-}
-
-[data-theme="dark"] .round-provider {
-  background: rgba(255, 255, 255, 0.08);
+  font-family: var(--aw-font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  line-height: 1.45;
+  color: var(--panel-muted);
+  background: var(--panel-bg);
 }
 
 .round-scene {
-  color: var(--aw-ink-muted-40);
-}
-
-.round-metrics {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--aw-space-xxs);
-  font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--panel-line);
+  color: var(--panel-muted);
+  line-height: 1.4;
 }
 
 .round-badges {
   display: inline-flex;
-  gap: 3px;
+  align-items: center;
+  gap: 4px;
+}
+
+.round-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.round-duration {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--panel-ink);
+}
+
+.round-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+  padding-left: 2px;
+  font-size: 11.5px;
+}
+
+.rm-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.rm-label {
+  color: var(--panel-muted-light);
+}
+
+.rm-val {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-muted);
+}
+
+.rm-item.rm-cache .rm-val {
+  color: var(--panel-green);
 }
 
 .round-error {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-danger);
-  padding: 2px 0 2px 6px;
-  word-break: break-all;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--panel-red-soft);
+  font-family: var(--aw-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--panel-red);
+  word-break: break-word;
+}
+
+/* ===== 轮内工具列表 ===== */
+.round-tools-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--panel-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .tool-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 1px 0 1px 14px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--panel-ink-2);
+  background: var(--panel-surface-subtle);
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.tool-row.tool-clickable {
+  cursor: pointer;
+}
+
+.tool-row.tool-clickable:hover {
+  background: var(--panel-hover);
+}
+
+.tool-row.tool-is-error {
+  background: var(--panel-red-soft);
 }
 
 .tool-status {
   flex-shrink: 0;
-  width: 12px;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .tool-status.tool-ok {
-  color: var(--aw-success);
+  color: var(--panel-green);
+  background: var(--panel-green-soft);
 }
 
 .tool-status.tool-error {
-  color: var(--aw-danger);
+  color: var(--panel-red);
+  background: rgba(220, 38, 38, 0.18);
 }
 
 .tool-name {
   flex-shrink: 0;
+  font-weight: 500;
+  color: var(--panel-ink);
 }
 
 .tool-actor {
   flex-shrink: 0;
-  font-size: var(--aw-text-micro);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
   color: var(--aw-primary);
+  background: var(--aw-primary-soft);
 }
 
 .tool-target {
   flex: 1;
   min-width: 0;
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
+  font-size: 11px;
+  color: var(--panel-muted);
+  background: var(--aw-surface-code);
+  padding: 1px 6px;
+  border-radius: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1162,43 +2020,43 @@ async function exportCsv() {
 
 .tool-approval {
   flex-shrink: 0;
-  font-size: var(--aw-text-micro);
-  color: var(--aw-status-waiting);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
 }
 
 .tool-duration {
   flex-shrink: 0;
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--panel-muted);
 }
 
-/* 下钻入口：默认极淡，悬停/聚焦才显形——轨迹行以摘要为主，不该被一排按钮稀释 */
+/* 详情按钮默认温和可见（不再 opacity:0 隐藏导致用户找不到入口） */
 .row-detail-btn {
   flex-shrink: 0;
-  font-size: var(--aw-text-micro);
+  font-size: 11px;
   font-family: var(--aw-font-text);
-  height: 16px;
-  padding: 0 5px;
-  border-radius: var(--aw-radius-xs);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--aw-ink-muted-40);
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--panel-line);
+  background: var(--panel-surface);
+  color: var(--panel-muted);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
 }
 
-.round-row:hover .row-detail-btn,
+.round-row:hover > .round-head .row-detail-btn,
 .tool-row:hover .row-detail-btn,
+.row-detail-btn:hover,
 .row-detail-btn:focus-visible {
-  opacity: 1;
-}
-
-.row-detail-btn:hover {
   color: var(--aw-primary);
   border-color: var(--aw-primary-line);
-  background: var(--aw-primary-hover);
+  background: var(--aw-primary-soft);
 }
 
 /* 条带点击定位的高亮：1.2s 后由 JS 移除，不靠 transition 残留 */
@@ -1207,60 +2065,90 @@ async function exportCsv() {
 }
 
 @keyframes row-locate-flash {
-  0%, 60% { background: var(--aw-primary-soft); }
-  100% { background: transparent; }
+  0%, 55% {
+    background: var(--aw-primary-lighter);
+    border-color: var(--aw-primary-line);
+  }
+  100% {
+    background: var(--panel-surface);
+  }
 }
 
 .unplaced-tools {
-  margin: 2px 0 2px 6px;
-  padding-left: 6px;
-  border-left: 2px dashed var(--aw-hairline);
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-surface);
+  border: 1px dashed var(--panel-line-strong);
 }
 
 .unplaced-label {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
-  padding: 2px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--panel-muted);
+  margin-bottom: 6px;
 }
 
-.side-calls,
-.subagent-links,
-.markers {
-  margin-top: var(--aw-space-xxs);
+.unplaced-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.side-row {
+/* ===== 旁路 / 子代理 / 压缩标记 ===== */
+.aux-section {
+  margin-top: 10px;
+}
+
+.aux-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.side-row,
+.subagent-link,
+.marker-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 1px 0 1px 6px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  font-size: 12px;
+  color: var(--panel-ink-2);
+}
+
+.side-scene {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--panel-violet-soft);
+  color: var(--panel-violet);
+  font-weight: 500;
 }
 
 .side-model {
-  color: var(--aw-ink);
+  font-weight: 500;
+  color: var(--panel-ink);
 }
 
 .side-metrics {
+  margin-left: auto;
   display: inline-flex;
-  gap: var(--aw-space-xxs);
+  gap: 10px;
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-}
-
-.subagent-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 0 1px 6px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--panel-muted);
 }
 
 .subagent-title {
-  max-width: 60%;
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--panel-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1268,57 +2156,88 @@ async function exportCsv() {
 
 .subagent-id {
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
-}
-
-.marker-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 0 1px 6px;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  font-size: 11px;
+  color: var(--panel-muted);
 }
 
 .marker-label {
-  color: var(--aw-diff-info);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 4px;
+  color: var(--aw-primary);
+  background: var(--aw-primary-soft);
 }
 
 .marker-detail {
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
+  font-size: 11.5px;
+  color: var(--panel-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .unattributed-card {
-  border: 1px dashed var(--aw-hairline);
-  border-radius: var(--aw-radius-sm);
-  margin-bottom: var(--aw-space-xxs);
-  background: var(--aw-surface-pearl);
+  border: 1px dashed var(--panel-line-strong);
+  border-radius: 10px;
+  background: var(--panel-surface);
   overflow: hidden;
 }
 
 .load-more {
   display: flex;
   justify-content: center;
-  padding: var(--aw-space-xxs) 0 var(--aw-space-xs);
+  padding: 6px 0 12px;
 }
 
-/* Dark mode */
-[data-theme="dark"] .run-card,
-[data-theme="dark"] .unattributed-card {
-  background: var(--aw-surface-pearl);
+.load-more-btn {
+  font-size: 12px;
+  font-family: var(--aw-font-text);
+  height: 32px;
+  padding: 0 20px;
+  border-radius: var(--aw-radius-pill);
+  border: 1px solid var(--panel-line);
+  background: var(--panel-surface);
+  color: var(--panel-ink-2);
+  cursor: pointer;
+  box-shadow: var(--aw-shadow-card);
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
 }
 
-[data-theme="dark"] .badge-neutral {
-  background: rgba(255, 255, 255, 0.08);
+.load-more-btn:hover:not(:disabled) {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
 }
 
-[data-theme="dark"] .run-summary:hover {
-  background: rgba(255, 255, 255, 0.06);
+.load-more-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 窄屏自适应 */
+@media (max-width: 768px) {
+  .trace-toolbar {
+    padding: 8px 12px;
+  }
+
+  .trace-scroll {
+    padding: 10px 12px 20px;
+  }
+
+  .run-counts,
+  .threshold-summary {
+    display: none;
+  }
+
+  .overview-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kpi-item {
+    border-bottom: 1px solid var(--panel-line);
+  }
 }
 </style>

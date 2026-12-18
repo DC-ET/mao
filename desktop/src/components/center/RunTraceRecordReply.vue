@@ -7,7 +7,8 @@
       >
         <button type="button" class="thinking-header" @click="toggleThinking(message.messageId)">
           <span class="thinking-caret" :class="{ expanded: expandedThinking.has(message.messageId) }">▸</span>
-          <span class="thinking-label">思考 {{ message.thinkingContent!.length }} 字</span>
+          <span class="thinking-label">思考过程</span>
+          <span class="thinking-count">{{ message.thinkingContent!.length.toLocaleString('zh-CN') }} 字</span>
         </button>
         <pre v-if="expandedThinking.has(message.messageId)" class="thinking-body">{{ message.thinkingContent }}</pre>
       </div>
@@ -57,47 +58,49 @@ function toggleThinking(messageId: number) {
 .round-reply {
   display: flex;
   flex-direction: column;
-  gap: var(--aw-space-xxs);
+  gap: 14px;
 }
 
 .reply-message {
   display: flex;
   flex-direction: column;
-  gap: var(--aw-space-xxs);
+  gap: 10px;
 }
 
 .reply-message + .reply-message {
-  border-top: 1px solid var(--aw-divider-soft);
-  padding-top: var(--aw-space-xxs);
+  border-top: 1px solid var(--panel-line);
+  padding-top: 14px;
 }
 
 .reply-thinking {
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  background: var(--panel-surface-subtle);
   overflow: hidden;
 }
 
 .thinking-header {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
-  padding: 3px 6px;
+  padding: 8px 12px;
   border: none;
-  background: var(--aw-surface-pearl);
+  background: transparent;
   cursor: pointer;
   font-family: var(--aw-font-text);
   text-align: left;
+  transition: background 0.14s;
 }
 
 .thinking-header:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
 .thinking-caret {
-  color: var(--aw-ink-muted-40);
-  font-size: 10px;
-  transition: transform 0.15s;
+  color: var(--panel-muted);
+  font-size: 11px;
+  transition: transform 0.16s var(--aw-ease-standard);
 }
 
 .thinking-caret.expanded {
@@ -105,33 +108,52 @@ function toggleThinking(messageId: number) {
 }
 
 .thinking-label {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-64);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--panel-ink-2);
+}
+
+.thinking-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-muted-light);
 }
 
 .thinking-body {
   margin: 0;
-  padding: var(--aw-space-xxs) 6px;
-  border-top: 1px solid var(--aw-divider-soft);
+  padding: 10px 12px;
+  border-top: 1px solid var(--panel-line);
+  background: var(--aw-surface-code);
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  line-height: 1.5;
-  color: var(--aw-ink-muted-64);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--panel-ink-2);
   white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 320px;
+  word-break: break-word;
+  max-height: 360px;
   overflow: auto;
 }
 
 .reply-content {
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--panel-ink);
   word-break: break-word;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-line);
+  background: var(--panel-surface-subtle);
 }
 
 .reply-empty {
-  color: var(--aw-ink-muted-40);
-  font-size: var(--aw-text-micro);
-  padding: 2px 0;
+  color: var(--panel-muted);
+  font-size: 12.5px;
+  padding: 16px 12px;
+  text-align: center;
+  background: var(--panel-surface-subtle);
+  border: 1px dashed var(--panel-line);
+  border-radius: 8px;
 }
 </style>

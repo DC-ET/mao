@@ -2,10 +2,36 @@
   <div class="record-drawer-layer">
     <!-- 遮罩只挡面板内：抽屉的 sessionId 上下文严格属于轨迹面板自身 -->
     <div class="record-drawer-mask" @click="emit('close')" />
-    <aside class="record-drawer" role="dialog" aria-modal="true">
+    <aside class="record-drawer" role="dialog" aria-modal="true" :aria-label="title">
       <header class="drawer-head">
-        <span class="drawer-title">{{ title }}</span>
-        <button type="button" class="drawer-close" title="关闭（Esc）" @click="emit('close')">×</button>
+        <div class="drawer-head-left">
+          <button
+            v-if="canBack"
+            type="button"
+            class="drawer-back"
+            title="返回上一级详情（Esc）"
+            aria-label="返回上一级详情"
+            @click="emit('close')"
+          >
+            <svg viewBox="0 0 16 16" fill="none" class="head-svg" aria-hidden="true">
+              <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>返回</span>
+          </button>
+          <span class="drawer-kind-pill" :class="`kind-${props.target.kind}`">{{ kindLabel }}</span>
+          <span class="drawer-title">{{ title }}</span>
+        </div>
+        <button
+          type="button"
+          class="drawer-close"
+          title="关闭（Esc）"
+          aria-label="关闭详情抽屉"
+          @click="emit('close')"
+        >
+          <svg viewBox="0 0 16 16" fill="none" class="head-svg" aria-hidden="true">
+            <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
       </header>
 
       <div v-if="loading" class="drawer-body drawer-state">加载中…</div>
@@ -14,6 +40,10 @@
 
       <!-- 工具记录：参数 / 结果 / 计时与元信息 / 请求构成 -->
       <template v-else-if="record.kind === 'tool'">
+        <div v-if="record.data.toolName" class="drawer-subhead">
+          <span class="subhead-name">{{ toolDisplayName(record.data.toolName) }}</span>
+          <span class="subhead-code">{{ record.data.toolName }}</span>
+        </div>
         <nav class="drawer-tabs">
           <button
             v-for="tab in TOOL_TABS"
@@ -33,11 +63,11 @@
           </template>
           <template v-else-if="activeTab === '计时与元信息'">
             <CallMetaTable v-if="record.data.call != null" :call="record.data.call" />
-            <div v-else class="drawer-state">未配对到模型调用记录</div>
+            <div v-else class="drawer-state-box">未配对到模型调用记录</div>
           </template>
           <template v-else>
             <RunTraceCallPrompt v-if="record.data.call != null" :call="record.data.call" />
-            <div v-else class="drawer-state">未配对到模型调用记录</div>
+            <div v-else class="drawer-state-box">未配对到模型调用记录</div>
           </template>
         </div>
       </template>
@@ -55,10 +85,12 @@
           <!-- 多模态：合并文本分片为主展示，原始分片数组收进折叠详情 -->
           <template v-if="messageSummary.multimodal">
             <pre v-if="messageSummary.text !== ''" class="message-pre">{{ messageSummary.text }}</pre>
-            <div v-else class="drawer-state">该消息无文本分片</div>
+            <div v-else class="drawer-state-box">该消息无文本分片</div>
             <details class="message-raw">
               <summary class="message-raw-summary">多模态原文 JSON</summary>
-              <JsonText :raw="record.data.content" empty-text="无原文" />
+              <div class="message-raw-body">
+                <JsonText :raw="record.data.content" empty-text="无原文" />
+              </div>
             </details>
           </template>
           <!-- 普通文本：合法 JSON（任务负载等）给格式化切换，纯文本原样 -->
@@ -68,6 +100,11 @@
 
       <!-- 轮次记录：回复 / 工具 / 计时与元信息 / 请求构成 -->
       <template v-else-if="record.data.call != null">
+        <div class="drawer-subhead">
+          <span class="subhead-name">{{ record.data.call.modelName ?? '未知模型' }}</span>
+          <span v-if="record.data.call.provider" class="subhead-code">{{ record.data.call.provider }}</span>
+          <span class="subhead-stat">{{ formatMs(record.data.call.durationMs) }}</span>
+        </div>
         <nav class="drawer-tabs">
           <button
             v-for="tab in CALL_TABS"
@@ -81,7 +118,7 @@
         <div class="drawer-body">
           <template v-if="activeTab === '回复'">
             <RunTraceRecordReply v-if="record.data.messages.length > 0" :messages="record.data.messages" />
-            <div v-else class="drawer-state">{{ replyEmptyText }}</div>
+            <div v-else class="drawer-state-box">{{ replyEmptyText }}</div>
           </template>
           <template v-else-if="activeTab === '工具'">
             <div v-if="record.data.tools.length > 0" class="round-tools">
@@ -93,11 +130,16 @@
                 class="round-tool-row"
                 @click="emit('open-tool', tool.toolCallId)"
               >
-                <span class="round-tool-name">{{ toolDisplayName(tool.name) }}</span>
-                <span v-if="tool.target" class="round-tool-target" :title="tool.target">{{ tool.target }}</span>
+                <div class="round-tool-info">
+                  <span class="round-tool-name">{{ toolDisplayName(tool.name) }}</span>
+                  <span v-if="tool.target" class="round-tool-target" :title="tool.target">{{ tool.target }}</span>
+                </div>
+                <svg viewBox="0 0 16 16" fill="none" class="round-tool-arrow" aria-hidden="true">
+                  <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
             </div>
-            <div v-else class="drawer-state">本轮没有工具调用</div>
+            <div v-else class="drawer-state-box">本轮没有工具调用</div>
           </template>
           <template v-else-if="activeTab === '计时与元信息'">
             <CallMetaTable :call="record.data.call" />
@@ -143,6 +185,8 @@ import RunTraceRecordReply from './RunTraceRecordReply.vue'
 const props = defineProps<{
   sessionId: string
   target: TraceDrawerTarget
+  /** 抽屉栈深度 > 1（例如从轮次详情下钻到工具详情）时展示返回按钮 */
+  canBack?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -168,6 +212,12 @@ const recordKey = computed(() => {
   if (props.target.kind === 'tool') return `tool:${props.target.toolCallId}`
   if (props.target.kind === 'call') return `call:${props.target.llmCallId}`
   return `message:${props.target.messageId}`
+})
+
+const kindLabel = computed(() => {
+  if (props.target.kind === 'tool') return '工具'
+  if (props.target.kind === 'call') return '轮次'
+  return '消息'
 })
 
 const title = computed(() => {
@@ -251,6 +301,14 @@ function toolDisplayName(name: string): string {
   return getToolDisplayName(name)
 }
 
+function formatMs(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`
+  const minutes = Math.floor(ms / 60_000)
+  const seconds = Math.round((ms % 60_000) / 1000)
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
 /* ===== 消息抽屉展示 ===== */
 
 const messageSummary = computed(() =>
@@ -295,7 +353,14 @@ const replyEmptyText = computed(() => {
 .record-drawer-mask {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.18);
+  background: rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(1.5px);
+  animation: mask-fade-in 0.16s ease-out;
+}
+
+@keyframes mask-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .record-drawer {
@@ -303,62 +368,190 @@ const replyEmptyText = computed(() => {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 380px;
-  max-width: 90%;
+  width: clamp(440px, 56%, 720px);
+  max-width: 92%;
   display: flex;
   flex-direction: column;
-  background: var(--aw-surface);
-  border-left: 1px solid var(--aw-hairline);
-  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.12);
+  background: var(--panel-surface);
+  border-left: 1px solid var(--panel-line);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.12);
+  animation: drawer-slide-in 0.2s var(--aw-ease-panel);
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0.6;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--aw-space-xxs);
-  padding: var(--aw-space-xxs) var(--aw-space-xs);
-  border-bottom: 1px solid var(--aw-divider-soft);
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--panel-line);
+  flex-shrink: 0;
+}
+
+.drawer-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drawer-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  border: 1px solid var(--panel-line);
+  border-radius: 6px;
+  background: var(--panel-surface-subtle);
+  color: var(--panel-ink-2);
+  font-size: 11.5px;
+  font-family: var(--aw-font-text);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
+}
+
+.drawer-back:hover {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
+}
+
+.drawer-kind-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  line-height: 1.4;
+}
+
+.drawer-kind-pill.kind-call {
+  color: var(--aw-primary);
+  background: var(--aw-primary-soft);
+}
+
+.drawer-kind-pill.kind-tool {
+  color: var(--ft-code);
+  background: rgba(13, 148, 136, 0.10);
+}
+
+.drawer-kind-pill.kind-message {
+  color: var(--panel-violet);
+  background: var(--panel-violet-soft);
 }
 
 .drawer-title {
-  font-size: var(--aw-text-fine);
+  font-size: 13.5px;
   font-weight: 600;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   border: none;
   background: transparent;
-  font-size: 16px;
-  line-height: 1;
-  color: var(--aw-ink-muted-40);
+  color: var(--panel-muted);
   cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--aw-radius-xs);
+  border-radius: 6px;
+  flex-shrink: 0;
+  transition: color 0.14s, background 0.14s;
 }
 
 .drawer-close:hover {
-  color: var(--aw-ink);
-  background: var(--aw-surface-hover);
+  color: var(--panel-ink);
+  background: var(--panel-hover);
+}
+
+.head-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.drawer-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--panel-surface-subtle);
+  border-bottom: 1px solid var(--panel-line);
+  flex-shrink: 0;
+}
+
+.subhead-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--panel-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subhead-code {
+  font-size: 11px;
+  font-family: var(--aw-font-mono);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--panel-bg);
+  color: var(--panel-muted);
+  flex-shrink: 0;
+}
+
+.subhead-stat {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-muted);
+  flex-shrink: 0;
 }
 
 .drawer-tabs {
   display: flex;
-  gap: 2px;
-  padding: var(--aw-space-xxs) var(--aw-space-xs) 0;
-  border-bottom: 1px solid var(--aw-divider-soft);
+  align-items: center;
+  gap: 4px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--panel-line);
+  background: var(--panel-surface);
+  flex-shrink: 0;
 }
 
 .drawer-tab {
-  font-size: var(--aw-text-fine);
+  position: relative;
+  font-size: 12.5px;
   font-family: var(--aw-font-text);
-  padding: 3px 8px;
+  font-weight: 500;
+  padding: 9px 10px;
   border: none;
   border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
   background: transparent;
-  color: var(--aw-ink-muted-64);
+  color: var(--panel-muted);
   cursor: pointer;
+  transition: color 0.14s, border-color 0.14s;
+}
+
+.drawer-tab:hover {
+  color: var(--panel-ink);
 }
 
 .drawer-tab.active {
@@ -370,133 +563,191 @@ const replyEmptyText = computed(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--aw-space-xxs) var(--aw-space-xs);
-  font-size: var(--aw-text-fine);
+  padding: 16px;
+  font-size: 12.5px;
 }
 
 .drawer-state {
-  color: var(--aw-ink-muted-40);
-  padding: var(--aw-space-xs) 0;
+  color: var(--panel-muted);
+  padding: 36px 16px;
+  text-align: center;
+}
+
+.drawer-state-box {
+  color: var(--panel-muted);
+  font-size: 12.5px;
+  padding: 24px 12px;
+  text-align: center;
+  background: var(--panel-surface-subtle);
+  border: 1px dashed var(--panel-line);
+  border-radius: 8px;
 }
 
 .drawer-error {
-  color: var(--aw-danger);
+  color: var(--panel-red);
 }
 
 /* ===== 消息抽屉 ===== */
 .message-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: var(--aw-space-xxs);
-  border-bottom: 1px solid var(--aw-divider-soft);
-  margin-bottom: var(--aw-space-xxs);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--panel-surface-subtle);
+  border: 1px solid var(--panel-line);
+  margin-bottom: 12px;
 }
 
 .message-role {
-  font-size: var(--aw-text-micro);
+  font-size: 12px;
   font-weight: 600;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
 }
 
 .message-edited {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-status-waiting);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-pill);
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
 }
 
 .message-attachments {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-diff-info);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-pill);
+  color: var(--aw-primary);
+  background: var(--aw-primary-soft);
 }
 
 .message-tokens {
-  font-size: var(--aw-text-micro);
+  font-size: 11.5px;
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink-muted-40);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-muted);
   margin-left: auto;
 }
 
 .message-pre {
   margin: 0;
-  padding: var(--aw-space-xxs);
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-surface-pearl);
+  padding: 12px 14px;
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  background: var(--panel-surface-subtle);
   font-family: var(--aw-font-text);
-  font-size: var(--aw-text-fine);
-  line-height: 1.6;
-  color: var(--aw-ink);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--panel-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .message-raw {
-  margin-top: var(--aw-space-xxs);
+  margin-top: 12px;
 }
 
 .message-raw-summary {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
+  font-size: 12px;
+  color: var(--panel-muted);
   cursor: pointer;
   user-select: none;
+  padding: 4px 0;
 }
 
-/* ===== 轮次抽屉 ===== */
+.message-raw-summary:hover {
+  color: var(--panel-ink);
+}
+
+.message-raw-body {
+  margin-top: 8px;
+}
+
+/* ===== 轮次抽屉：工具列表 ===== */
 .round-tools {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 8px;
 }
 
 .round-tools-label {
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
-  padding-bottom: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--panel-muted);
 }
 
 .round-tool-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
-  padding: 2px 4px;
-  border: none;
-  border-radius: var(--aw-radius-xs);
-  background: transparent;
+  padding: 10px 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  background: var(--panel-surface-subtle);
   cursor: pointer;
   text-align: left;
   font-family: var(--aw-font-text);
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-64);
+  transition: border-color 0.14s, background 0.14s, transform 0.14s;
 }
 
 .round-tool-row:hover {
-  background: var(--aw-primary-hover);
-  color: var(--aw-primary);
+  border-color: var(--aw-primary-line);
+  background: var(--aw-primary-soft);
+}
+
+.round-tool-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
 }
 
 .round-tool-name {
-  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--panel-ink);
+}
+
+.round-tool-row:hover .round-tool-name {
+  color: var(--aw-primary);
 }
 
 .round-tool-target {
-  flex: 1;
-  min-width: 0;
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
+  font-size: 11.5px;
+  color: var(--panel-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.round-tool-arrow {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--panel-muted-light);
+  transition: transform 0.14s, color 0.14s;
+}
+
+.round-tool-row:hover .round-tool-arrow {
+  color: var(--aw-primary);
+  transform: translateX(2px);
+}
+
 /* Dark mode */
 [data-theme="dark"] .record-drawer {
-  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.4);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.48);
 }
 
 [data-theme="dark"] .record-drawer-mask {
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.48);
+}
+
+[data-theme="dark"] .drawer-kind-pill.kind-tool {
+  background: rgba(45, 212, 191, 0.14);
 }
 </style>

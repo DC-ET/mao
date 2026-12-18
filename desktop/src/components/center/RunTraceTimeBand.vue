@@ -1,43 +1,76 @@
 <template>
   <div v-if="timeWindow != null" class="trace-time-band">
-    <svg
-      class="band-svg"
-      viewBox="0 0 100 34"
-      preserveAspectRatio="none"
-      role="img"
-      aria-label="run 时间概览"
-      @mouseleave="hideTip"
-    >
-      <!-- 时间刻度行：横轴取节点估算起止的 min/max（不用墙钟，墙钟是跨度不是右端点） -->
-      <line class="band-axis" x1="0" y1="0.5" x2="100" y2="0.5" vector-effect="non-scaling-stroke" />
-      <template v-for="node in drawable" :key="node.key">
-        <rect
-          v-for="(seg, idx) in geometryOf(node)"
-          :key="`${node.key}-${idx}`"
-          class="band-bar"
-          :class="[`bar-${node.kind}`, `bar-${node.status}`, { 'bar-decode': seg.part === 'decode', 'bar-active': isActive(node) }]"
-          :x="seg.x"
-          :y="laneY(node)"
-          :width="Math.max(seg.width, 0.4)"
-          :height="LANE_H"
-          @mouseenter="showTip(node, $event)"
-          @click="emit('locate', node.key)"
-        />
-      </template>
-    </svg>
-    <div class="band-legend">
-      <span class="legend-item"><i class="dot dot-round" />轮次</span>
-      <span class="legend-item"><i class="dot dot-tool" />工具</span>
-      <span class="legend-item"><i class="dot dot-side" />旁路</span>
-      <span v-if="skipped > 0" class="legend-skipped" :title="skippedHint">{{ skipped }} 项起止不可估算未画</span>
+    <div class="band-head">
+      <div class="band-head-left">
+        <span class="band-title">执行时间轴</span>
+        <span class="band-span">{{ spanLabel }}</span>
+      </div>
+      <div class="band-legend">
+        <span class="legend-item"><i class="dot dot-round" />轮次</span>
+        <span class="legend-item"><i class="dot dot-tool" />工具</span>
+        <span class="legend-item"><i class="dot dot-side" />旁路</span>
+        <span v-if="skipped > 0" class="legend-skipped" :title="skippedHint">{{ skipped }} 项起止不可估算未画</span>
+      </div>
     </div>
-    <!-- 自绘 tooltip：SVG 内定位文字会被 preserveAspectRatio 拉伸，用像素容器更可控 -->
-    <div v-if="tip != null" class="band-tip" :style="tipStyle">
-      <div class="tip-title">{{ tip.node.label }}</div>
-      <div class="tip-row">起 估算 {{ tip.start }}</div>
-      <div class="tip-row">止 估算 {{ tip.end }}</div>
-      <div class="tip-row">耗时 {{ tip.duration }}</div>
-      <div v-if="tip.decode" class="tip-row">首字 {{ tip.decode }}</div>
+
+    <div class="band-grid">
+      <div class="band-lanes-label" aria-hidden="true">
+        <span>轮次</span>
+        <span>工具</span>
+        <span>旁路</span>
+      </div>
+      <div class="band-canvas">
+        <svg
+          class="band-svg"
+          viewBox="0 0 100 56"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="run 时间概览"
+          @mouseleave="hideTip"
+        >
+          <!-- 泳道底轨与四分刻度线（不挂 .band-bar，不干扰色条节点计数与交互） -->
+          <rect class="band-lane-bg" x="0" :y="laneYByIndex(0)" width="100" :height="LANE_H" />
+          <rect class="band-lane-bg" x="0" :y="laneYByIndex(1)" width="100" :height="LANE_H" />
+          <rect class="band-lane-bg" x="0" :y="laneYByIndex(2)" width="100" :height="LANE_H" />
+          <line class="band-grid-line" x1="25" y1="0" x2="25" y2="56" vector-effect="non-scaling-stroke" />
+          <line class="band-grid-line" x1="50" y1="0" x2="50" y2="56" vector-effect="non-scaling-stroke" />
+          <line class="band-grid-line" x1="75" y1="0" x2="75" y2="56" vector-effect="non-scaling-stroke" />
+          <!-- 时间刻度顶线：横轴取节点估算起止的 min/max（不用墙钟，墙钟是跨度不是右端点） -->
+          <line class="band-axis" x1="0" y1="0.5" x2="100" y2="0.5" vector-effect="non-scaling-stroke" />
+          <template v-for="node in drawable" :key="node.key">
+            <rect
+              v-for="(seg, idx) in geometryOf(node)"
+              :key="`${node.key}-${idx}`"
+              class="band-bar"
+              :class="[`bar-${node.kind}`, `bar-${node.status}`, { 'bar-decode': seg.part === 'decode', 'bar-active': isActive(node) }]"
+              :x="seg.x"
+              :y="laneY(node)"
+              :width="Math.max(seg.width, 0.5)"
+              :height="LANE_H"
+              @mouseenter="showTip(node, $event)"
+              @click="emit('locate', node.key)"
+            />
+          </template>
+        </svg>
+        <div class="band-ruler" aria-hidden="true">
+          <span>0ms</span>
+          <span>{{ midSpanLabel }}</span>
+          <span>{{ spanLabel }}</span>
+        </div>
+        <!-- 自绘 tooltip：SVG 内定位文字会被 preserveAspectRatio 拉伸，用像素容器更可控 -->
+        <div v-if="tip != null" class="band-tip" :style="tipStyle">
+          <div class="tip-title">
+            <i class="tip-dot" :class="[`dot-${tip.node.kind}`, `dot-status-${tip.node.status}`]" />
+            <span>{{ tip.node.label }}</span>
+          </div>
+          <div class="tip-rows">
+            <div class="tip-row"><span class="tip-key">起 估算</span><span class="tip-val">{{ tip.start }}</span></div>
+            <div class="tip-row"><span class="tip-key">止 估算</span><span class="tip-val">{{ tip.end }}</span></div>
+            <div class="tip-row"><span class="tip-key">耗时</span><span class="tip-val tip-strong">{{ tip.duration }}</span></div>
+            <div v-if="tip.decode" class="tip-row"><span class="tip-key">首字</span><span class="tip-val">{{ tip.decode }}</span></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -66,15 +99,23 @@ const emit = defineEmits<{
   locate: [key: string]
 }>()
 
-const LANE_H = 8
-const LANE_GAP = 3
-const AXIS_H = 2
+const LANE_H = 12
+const LANE_GAP = 6
+const AXIS_H = 4
 
 const nodes = computed(() => runTimeNodes(props.run))
 const timeWindow = computed(() => runTimeWindow(nodes.value))
 const drawable = computed(() => nodes.value.filter((n) => n.startedAtMs != null && n.durationMs != null))
 const skipped = computed(() => nodes.value.length - drawable.value.length)
 const skippedHint = '这些行的 created_at 或 duration_ms 缺失：历史行 / 未回填行为空，按「不猜」口径不投影。'
+
+const spanMs = computed(() => {
+  if (timeWindow.value == null) return 0
+  return Math.max(0, timeWindow.value.endMs - timeWindow.value.startMs)
+})
+
+const spanLabel = computed(() => fmtMs(spanMs.value))
+const midSpanLabel = computed(() => fmtMs(spanMs.value / 2))
 
 function geometryOf(node: TimeBandNode) {
   if (timeWindow.value == null) return []
@@ -83,8 +124,12 @@ function geometryOf(node: TimeBandNode) {
   return geo.segments ?? [{ x: geo.x, width: geo.width, part: 'ttft' as const }]
 }
 
+function laneYByIndex(index: number): number {
+  return AXIS_H + index * (LANE_H + LANE_GAP)
+}
+
 function laneY(node: TimeBandNode): number {
-  return AXIS_H + TIME_BAND_LANES[node.kind] * (LANE_H + LANE_GAP)
+  return laneYByIndex(TIME_BAND_LANES[node.kind])
 }
 
 /** 高亮判定：activeRunKey 形如 `${runId}|${key}`，只点亮本 run 的那一条。
@@ -143,9 +188,9 @@ function showTip(node: TimeBandNode, event: MouseEvent) {
       end: fmtClock(node.startedAtMs + node.durationMs),
       duration: fmtMs(node.durationMs),
       decode: node.firstTokenMs != null && node.firstTokenMs > 0 && node.firstTokenMs < node.durationMs
-        ? `首字 ${fmtMs(node.firstTokenMs)}`
+        ? fmtMs(node.firstTokenMs)
         : null,
-      left: rect != null ? Math.min(Math.max(clientX - rect.left + 10, 4), Math.max(rect.width - 190, 4)) : 4,
+      left: rect != null ? Math.min(Math.max(clientX - rect.left + 10, 4), Math.max(rect.width - 210, 4)) : 4,
     }
   }, 300)
 }
@@ -170,24 +215,142 @@ onUnmounted(() => {
 <style scoped>
 .trace-time-band {
   position: relative;
-  margin-bottom: var(--aw-space-xxs);
-  padding: 2px 0 0;
+  margin-bottom: 10px;
+  padding: 10px 12px 8px;
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  background: var(--panel-surface);
+}
+
+.band-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.band-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.band-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--panel-ink-2);
+}
+
+.band-span {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--panel-bg);
+  color: var(--panel-muted);
+}
+
+.band-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--panel-muted);
+  flex-wrap: wrap;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.dot-round {
+  background: var(--aw-primary);
+}
+
+.dot-tool {
+  background: var(--ft-code);
+}
+
+.dot-side {
+  background: var(--panel-violet);
+}
+
+.legend-skipped {
+  font-size: 10.5px;
+  color: var(--panel-muted-light);
+  cursor: help;
+}
+
+.band-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.band-lanes-label {
+  width: 30px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 3px;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 12px;
+  color: var(--panel-muted-light);
+  text-align: right;
+  user-select: none;
+}
+
+.band-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
 }
 
 .band-svg {
   display: block;
   width: 100%;
-  height: 36px;
+  height: 56px;
+  border-radius: 4px;
+  overflow: visible;
+}
+
+.band-lane-bg {
+  fill: var(--panel-surface-subtle);
+}
+
+.band-grid-line {
+  stroke: var(--panel-line);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.7;
 }
 
 .band-axis {
-  stroke: var(--aw-hairline);
+  stroke: var(--panel-line);
   stroke-width: 1;
 }
 
-/* 色条基色：轮次主色、工具中性、旁路弱化；深浅两段区分首字与解码 */
+/* 色条基色：轮次主色、工具青绿、旁路紫罗兰；深浅两段区分首字与解码 */
 .band-bar {
   cursor: pointer;
+  transition: opacity 0.14s, filter 0.14s;
+}
+
+.band-bar:hover {
+  filter: brightness(1.08);
 }
 
 .band-bar.bar-round {
@@ -195,11 +358,11 @@ onUnmounted(() => {
 }
 
 .band-bar.bar-tool {
-  fill: var(--aw-ink-muted-40);
+  fill: var(--ft-code);
 }
 
 .band-bar.bar-side {
-  fill: var(--aw-diff-info);
+  fill: var(--panel-violet);
 }
 
 .band-bar.bar-error {
@@ -210,87 +373,97 @@ onUnmounted(() => {
   fill: var(--aw-warning);
 }
 
-/* 解码段同色 55% 透明：与首字段连续，但一眼能看出「等首字花了多久」 */
+/* 解码段同色 45% 透明：与首字段连续，一眼看出「等首字 vs 流式解码」 */
 .band-bar.bar-decode {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
-/* 当前定位节点：白色描边把色条从泳道里拎出来（不靠改色，避免与状态色冲突） */
+/* 当前定位节点：高对比描边把色条从泳道里拎出来 */
 .band-bar.bar-active {
-  stroke: var(--aw-ink);
-  stroke-width: 1;
+  stroke: var(--panel-ink);
+  stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
 
-.band-legend {
+.band-ruler {
   display: flex;
-  align-items: center;
-  gap: var(--aw-space-xxs);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-40);
-  padding-top: 2px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
-  display: inline-block;
-}
-
-.dot-round {
-  background: var(--aw-primary);
-}
-
-.dot-tool {
-  background: var(--aw-ink-muted-40);
-}
-
-.dot-side {
-  background: var(--aw-diff-info);
-}
-
-.legend-skipped {
-  margin-left: auto;
-  cursor: help;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--panel-muted-light);
+  user-select: none;
 }
 
 .band-tip {
   position: absolute;
-  top: 38px;
-  z-index: 5;
-  min-width: 150px;
-  max-width: 220px;
-  padding: var(--aw-space-xxs) 6px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-surface);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-64);
+  top: 60px;
+  z-index: 8;
+  min-width: 184px;
+  max-width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-line-strong);
+  border-radius: 8px;
+  background: var(--panel-surface);
+  box-shadow: var(--aw-shadow-menu);
+  font-size: 11px;
+  color: var(--panel-ink-2);
   pointer-events: none;
 }
 
 .tip-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 600;
-  color: var(--aw-ink);
-  padding-bottom: 2px;
+  color: var(--panel-ink);
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--panel-line);
   word-break: break-all;
 }
 
+.tip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tip-dot.dot-status-error {
+  background: var(--aw-danger);
+}
+
+.tip-dot.dot-status-interrupted {
+  background: var(--aw-warning);
+}
+
+.tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .tip-row {
-  font-family: var(--aw-font-mono);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   white-space: nowrap;
 }
 
-/* Dark mode */
-[data-theme="dark"] .band-tip {
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+.tip-key {
+  color: var(--panel-muted);
+}
+
+.tip-val {
+  font-family: var(--aw-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-ink);
+}
+
+.tip-val.tip-strong {
+  font-weight: 600;
 }
 </style>
