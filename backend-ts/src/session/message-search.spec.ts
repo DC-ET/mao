@@ -49,9 +49,12 @@ describe('user search parameters', () => {
     });
   });
 
-  it('rejects eight inclusive days even when only one day beyond the limit', () => {
-    expect(calendarDaysInclusive('2026-10-01', '2026-10-08')).toBe(8);
-    expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-10-08' }))
+  it('accepts a ninety-day inclusive range and rejects ninety-one days', () => {
+    expect(calendarDaysInclusive('2026-10-01', '2026-12-29')).toBe(90);
+    expect(normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-12-29' }))
+      .toEqual({ agentId: null, sessionType: null, dateFrom: '2026-10-01', dateTo: '2026-12-29' });
+    expect(calendarDaysInclusive('2026-10-01', '2026-12-30')).toBe(91);
+    expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-12-30' }))
       .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
   });
 
@@ -88,8 +91,8 @@ describe('user search parameters', () => {
 });
 
 describe('admin keyword search windows', () => {
-  it('accepts an explicit arbitrary historical range of at most seven days', () => {
-    const window = { from: '2026-01-01 00:00:00', toExclusive: '2026-01-08 00:00:00' };
+  it('accepts an explicit arbitrary historical range of at most ninety days', () => {
+    const window = { from: '2026-01-01 00:00:00', toExclusive: '2026-04-01 00:00:00' };
     expect(validateKeywordSearchWindow(window)).toBe(window);
     expect(validateKeywordSearchWindow({ from: '2026-01-01 00:00:00', toExclusive: '2026-01-02 00:00:00' }))
       .toEqual({ from: '2026-01-01 00:00:00', toExclusive: '2026-01-02 00:00:00' });
@@ -99,7 +102,7 @@ describe('admin keyword search windows', () => {
     null,
     { from: null, toExclusive: '2026-01-08 00:00:00' },
     { from: '2026-01-01 00:00:00', toExclusive: null },
-    { from: '2026-01-01 00:00:00', toExclusive: '2026-01-09 00:00:00' },
+    { from: '2026-01-01 00:00:00', toExclusive: '2026-04-02 00:00:00' },
     { from: '2026-01-01 00:00:00', toExclusive: '2026-01-01 00:00:00' },
   ])('rejects unbounded, overlong or empty keyword window %j', (window) => {
     expect(() => validateKeywordSearchWindow(window))

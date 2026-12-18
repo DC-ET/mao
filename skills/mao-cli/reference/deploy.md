@@ -514,7 +514,7 @@ ss -tlnp | grep 9080
 
 ## 全文检索索引（V146）
 
-> 当前会话搜索已改为「默认最近 7 天、可改选任意历史区间且单次最多 7 个自然日 + 最多 100 个候选会话 + 有界 LIKE」，不再执行 FULLTEXT，也不再因全文失败降级重扫。V146 索引作为历史迁移保留，不在运行时删除；`SEARCH_FULLTEXT_ENABLED` 已不影响会话搜索。
+> 当前会话搜索已改为「默认最近 7 天、可改选任意历史区间且单次最多 90 个自然日 + 最多 100 个候选会话 + 有界 LIKE」，不再执行 FULLTEXT，也不再因全文失败降级重扫。V146 索引作为历史迁移保留，不在运行时删除；`SEARCH_FULLTEXT_ENABLED` 已不影响会话搜索。V241 起新增覆盖索引 `idx_message_session_deleted_role_created (session_id, deleted, role, created_at)`，让时间窗与「只 USER」真正落到索引上；该索引在约 200 万行 / 9GB 的 `message` 表上做在线 DDL（`ALGORITHM=INPLACE, LOCK=NONE`，不阻塞读写），首次包含 V241 的发版会在启动迁移中建索引，健康检查等待时长需相应放宽。
 
 首次包含 V146 的后端发版会在启动迁移里给 `message.content` 建 ngram 全文索引。MySQL 建这个索引时会挡住整表写入（读不受影响），而且新进程要等索引建完才开始监听端口。
 

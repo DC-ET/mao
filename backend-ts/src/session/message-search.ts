@@ -2,7 +2,7 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 
 export const SEARCH_KEYWORD_MAX_LENGTH = 100;
-export const USER_SEARCH_DAYS = 7;
+export const USER_SEARCH_DAYS = 90;
 export const USER_SEARCH_SESSION_LIMIT = 100;
 export const USER_SEARCH_RESULT_LIMIT = 20;
 export const USER_SEARCH_HITS_PER_SESSION = 2;
@@ -93,7 +93,7 @@ export function normalizeUserSearchParams(input: {
   const rawFrom = input.dateFrom?.trim() ?? '';
   const rawTo = input.dateTo?.trim() ?? '';
   if (rawFrom === '' || rawTo === '') {
-    throw new BusinessException(ErrorCode.PARAM_MISSING, '请选择时间范围（最多 7 个自然日）');
+    throw new BusinessException(ErrorCode.PARAM_MISSING, `请选择时间范围（最多 ${USER_SEARCH_DAYS} 个自然日）`);
   }
   const dateFrom = parseCalendarDate(rawFrom);
   const dateTo = parseCalendarDate(rawTo);
@@ -204,7 +204,7 @@ export function resolveActivityWindow(input: {
   };
 }
 
-/** 用户会话搜索窗口：任意历史区间，但必须显式且不超过 7 个自然日。 */
+/** 用户会话搜索窗口：任意历史区间，但必须显式且不超过 USER_SEARCH_DAYS 个自然日。 */
 export function resolveUserSearchWindow(dateFrom: string, dateTo: string): ActivityWindow {
   return {
     from: `${dateFrom} 00:00:00`,
@@ -213,12 +213,12 @@ export function resolveUserSearchWindow(dateFrom: string, dateTo: string): Activ
 }
 
 /**
- * 管理端关键词正文搜索窗口：允许任意历史，但必须是有完整边界且不超过 7 天的显式区间。
+ * 管理端关键词正文搜索窗口：允许任意历史，但必须是有完整边界且不超过 USER_SEARCH_DAYS 天的显式区间。
  * 非关键词列表仍可使用 ALL/90D；关键词不能借列表筛选绕过正文扫描预算。
  */
 export function validateKeywordSearchWindow(requested: ActivityWindow | null): ActivityWindow {
   if (requested?.from == null || requested.toExclusive == null) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, '关键词搜索请选择不超过 7 天的时间范围');
+    throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${USER_SEARCH_DAYS} 天的时间范围`);
   }
   const fromDay = requested.from.slice(0, 10);
   const toDay = requested.toExclusive.slice(0, 10);

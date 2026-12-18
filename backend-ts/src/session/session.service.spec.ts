@@ -1342,10 +1342,10 @@ describe('SessionService embed source', () => {
     expect(messageRepo.selectFirstMatchingMessages).not.toHaveBeenCalled();
   });
 
-  it('admin list rejects keyword windows longer than seven days or missing a boundary', async () => {
+  it('admin list rejects keyword windows longer than ninety days or missing a boundary', async () => {
     const { service, sessionRepo, messageRepo } = makeService();
     for (const options of [
-      { dateFrom: '2026-01-01', dateTo: '2026-01-08' },
+      { dateFrom: '2026-01-01', dateTo: '2026-04-01' },
       { dateFrom: '2026-01-01' },
       { dateTo: '2026-01-08' },
     ]) {
@@ -1356,7 +1356,7 @@ describe('SessionService embed source', () => {
     expect(messageRepo.selectSessionIdsByContentLike).not.toHaveBeenCalled();
   });
 
-  it('admin list accepts an explicit historical seven-day keyword window', async () => {
+  it('admin list accepts an explicit historical keyword window', async () => {
     const { service, sessionRepo, messageRepo } = makeService();
     vi.mocked(sessionRepo.selectPage).mockResolvedValue({ records: [], total: 0 });
     await service.listSessionsForAdmin(1, 10, null, null, null, null, 'P单', null, null, null, {

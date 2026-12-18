@@ -330,7 +330,7 @@ export async function testMyMcpServer(id: number): Promise<McpToolItem[]> {
 export interface SessionSearchParams {
   /** 起始日期（YYYY-MM-DD），与 dateTo 共同必填。 */
   dateFrom: string
-  /** 结束日期（YYYY-MM-DD），含首尾最多 7 个自然日。 */
+  /** 结束日期（YYYY-MM-DD），含首尾最多 90 个自然日。 */
   dateTo: string
   agentId?: number | null
   sessionType?: 'NORMAL' | 'SIDE_TASK' | null

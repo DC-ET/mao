@@ -403,7 +403,7 @@ const router = useRouter()
 
 /** GET /v1/agents 列表项（后端 Agent DTO：enabled 为 1/0 数字，使用侧列表默认不返回停用项）。 */
 interface AgentOption { id: number; name: string | null; enabled?: number | boolean | null }
-/** `/v1/sessions/search` 在必填的任意历史区间内搜索用户消息（最多 7 个自然日，含首尾），分组结果用来选会话。 */
+/** `/v1/sessions/search` 在必填的任意历史区间内搜索用户消息（最多 90 个自然日，含首尾），分组结果用来选会话。 */
 interface SessionOption { id: number; title?: string | null }
 
 const tokens = ref<ApiTokenView[]>([])
@@ -437,7 +437,7 @@ const tokenForm = ref({ name: '', scopes: ['open:run'] as string[] })
 const triggerForm = ref<{ name: string; agentId: number | null; sessionId: number | null }>({ name: '', agentId: null, sessionId: null })
 const sessionSearchPlaceholder = computed(() => {
   if (triggerForm.value.agentId == null) return '请先选择 Agent，再搜索用户消息'
-  if (sessionSearchDateRange.value == null) return '请选择日期范围（最多 7 个自然日）'
+  if (sessionSearchDateRange.value == null) return '请选择日期范围（最多 90 个自然日）'
   return '输入关键词搜索用户消息'
 })
 const subscriptionForm = ref({ event: 'task.completed', targetUrl: '' })
@@ -532,7 +532,7 @@ function clearSessionSearchOptions(): void {
 
 function onSessionSearchDateChange(): void {
   if (sessionSearchDateRange.value != null && validSessionSearchDateRange() == null) {
-    ElMessage.warning('日期范围最多 7 个自然日（含首尾）')
+    ElMessage.warning('日期范围最多 90 个自然日（含首尾）')
     sessionSearchDateRange.value = null
   }
   clearSessionSearchOptions()

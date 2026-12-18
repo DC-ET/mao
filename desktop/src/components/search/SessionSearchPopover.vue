@@ -27,7 +27,7 @@
         <div class="search-header">
           <div>
             <h2>搜索会话</h2>
-            <p>默认最近 7 天，可改选任意历史区间（最多 7 个自然日），搜索用户消息（最多 100 个会话）</p>
+            <p>默认最近 7 天，可改选任意历史区间（最多 90 个自然日），搜索用户消息（最多 100 个会话）</p>
           </div>
           <button class="search-close" type="button" aria-label="关闭搜索" @click="isOpen = false">
             <el-icon :size="18"><Close /></el-icon>
@@ -255,8 +255,8 @@ function submitSearch() {
     truncated.value = false
     activeIndex.value = 0
     errorTip.value = dateRange.value == null
-      ? '请选择时间范围（最多 7 个自然日）'
-      : '时间范围不能超过 7 个自然日'
+      ? '请选择时间范围（最多 90 个自然日）'
+      : '时间范围不能超过 90 个自然日'
     status.value = 'error'
     return
   }
@@ -282,8 +282,8 @@ function scheduleSearch() {
     truncated.value = false
     activeIndex.value = 0
     errorTip.value = dateRange.value == null
-      ? '请选择时间范围（最多 7 个自然日）'
-      : '时间范围不能超过 7 个自然日'
+      ? '请选择时间范围（最多 90 个自然日）'
+      : '时间范围不能超过 90 个自然日'
     status.value = 'error'
     return
   }
