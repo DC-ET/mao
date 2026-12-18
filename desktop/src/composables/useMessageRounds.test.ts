@@ -240,6 +240,26 @@ describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2�
     expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['a1', 'a2'])
   })
 
+  it('折叠时把被吸收的工具结果消息 id 上卷到存活消息', () => {
+    const a1 = toolRound('a1', 'c1')
+    a1.absorbedToolMsgIds = ['t1']
+    const a2 = toolRound('a2', 'c2')
+    a2.absorbedToolMsgIds = ['t2', 't3']
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-09-29 10:00:00' } as ChatMessage,
+      a1,
+      a2,
+      { id: 'a4', role: 'assistant', content: '查完了', createdAt: '2026-09-29 10:05:00' } as ChatMessage,
+    ])
+    const { activeRoundMsgs } = useMessageRounds(messages, ref(true))
+
+    expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['a1', 'a4'])
+    expect(activeRoundMsgs.value[0].mergedSourceIds).toEqual(['a2'])
+    expect(activeRoundMsgs.value[0].absorbedToolMsgIds).toEqual(['t1', 't2', 't3'])
+    // 上卷写在折叠副本上，不改原始消息
+    expect(a1.absorbedToolMsgIds).toEqual(['t1'])
+  })
+
   it('播报锚点阻止相邻工具消息跨边界合并，播报留在对应工具调用中间', () => {
     const messages = ref<ChatMessage[]>([
       { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-09-29 10:00:00' } as ChatMessage,

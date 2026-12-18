@@ -131,9 +131,17 @@ export interface ChatMessage {
    * 展示期合并来源（useMessageRounds.mergeAdjacentToolMessages）：相邻的纯工具助手消息被
    * 折叠进前一条时，被折叠消息的 id 记录在这里。执行进展播报的锚点可能就是其中某一条
    * （连续纯工具轮正是播报主场景），历史内联按它把播报挂到这条存活消息之后。
+   * 压缩分隔线同样要认这些 id：边界若正好是被折叠的那条助手消息，仍应画在存活气泡之后。
    * 仅展示期使用：不落库、不进协议。
    */
   mergedSourceIds?: string[]
+  /**
+   * 被合并进本条助手气泡的工具结果消息 id（mapApiMessagesToChat）。
+   * 聊天区不单独渲染 TOOL 行，而上下文压缩的边界大多落在最后一条工具结果上；
+   * 分隔线按这些 id 挂回所属助手气泡。相邻工具轮折叠时随 mergedSourceIds 一起上卷。
+   * 仅展示期使用：不落库、不进协议。
+   */
+  absorbedToolMsgIds?: string[]
 }
 
 export interface TodoItem {

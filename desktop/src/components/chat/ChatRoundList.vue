@@ -17,7 +17,7 @@
       @add-to-command="$emit('addToCommand', $event)"
     />
     <CompactionMarker
-      v-for="ev in round.showUser ? markersAfter(round.userMessage.id) : []"
+      v-for="ev in round.showUser ? markersAfter(round.userMessage) : []"
       :key="'c-' + ev.id"
       :event="ev"
     />
@@ -56,7 +56,7 @@
               :hide-subagent-process="hideSubagentProcess"
             />
             <CompactionMarker
-              v-for="ev in markersAfter(step.id)"
+              v-for="ev in markersAfter(step)"
               :key="'c-' + ev.id"
               :event="ev"
             />
@@ -100,7 +100,7 @@
       <!-- 压缩分隔线标记轮次边界：必须排在本轮回复与它的文件变更之后，
            插在中间会把一条回复和它自己的变更割开，读起来像分隔线属于下面那块面板。 -->
       <CompactionMarker
-        v-for="ev in markersAfter(round.finalReply?.id)"
+        v-for="ev in markersAfter(round.finalReply)"
         :key="'c-' + ev.id"
         :event="ev"
       />
@@ -134,7 +134,7 @@
         mode="history"
       />
       <CompactionMarker
-        v-for="ev in markersAfter(round.finalReply?.id)"
+        v-for="ev in markersAfter(round.finalReply)"
         :key="'c-' + ev.id"
         :event="ev"
       />
@@ -155,7 +155,7 @@
         :hide-file-changes="true"
         :hide-subagent-process="hideSubagentProcess"
       />
-      <CompactionMarker v-for="ev in markersAfter(msg.id)" :key="'c-' + ev.id" :event="ev" />
+      <CompactionMarker v-for="ev in markersAfter(msg)" :key="'c-' + ev.id" :event="ev" />
       <ProgressNoteLine v-for="note in notesForMessage(msg)" :key="'pn-' + note.id" :note="note" />
     </template>
   </template>
@@ -178,7 +178,7 @@
       @add-to-command="$emit('addToCommand', $event)"
     />
     <CompactionMarker
-      v-for="ev in activeRound.showUser ? markersAfter(activeRound.userMessage.id) : []"
+      v-for="ev in activeRound.showUser ? markersAfter(activeRound.userMessage) : []"
       :key="'c-' + ev.id"
       :event="ev"
     />
@@ -201,7 +201,7 @@
         :is-last="msg === activeRoundMsgs[activeRoundMsgs.length - 1]"
       />
       <CompactionMarker
-        v-for="ev in markersAfter(msg.id)"
+        v-for="ev in markersAfter(msg)"
         :key="'c-' + ev.id"
         :event="ev"
       />
@@ -242,7 +242,7 @@
         @add-to-command="$emit('addToCommand', $event)"
       />
       <CompactionMarker
-        v-for="ev in markersAfter(msg.id)"
+        v-for="ev in markersAfter(msg)"
         :key="'c-' + ev.id"
         :event="ev"
       />
@@ -340,13 +340,28 @@ const timelineMessages = computed<ChatMessage[]>(() =>
 const messagesRef = computed(() => timelineMessages.value)
 const sendingRef = toRef(props, 'sending')
 const locateFlashId = inject(LOCATE_FLASH_KEY, vueRef<string | null>(null))
-/** 锚点不能被相邻工具吸收，否则播报/压缩标记移位，定位也找不到目标 DOM。 */
+/**
+ * 锚点不能被相邻工具吸收，否则播报/压缩标记移位，定位也找不到目标 DOM。
+ * 压缩边界经常是 TOOL 行 id，聊天区没有这条消息；改为保护吸收了这条工具结果的助手气泡。
+ */
 const preservedIds = computed(() => {
   const ids = new Set<string>()
   for (const note of props.progressNotes ?? []) {
     if (note.anchorMsgId != null) ids.add(String(note.anchorMsgId))
   }
-  for (const event of props.compactionEvents ?? []) ids.add(String(event.boundaryMsgId))
+  const boundaries = new Set<string>()
+  for (const event of props.compactionEvents ?? []) {
+    const boundary = String(event.boundaryMsgId)
+    boundaries.add(boundary)
+    ids.add(boundary)
+  }
+  if (boundaries.size > 0) {
+    for (const message of timelineMessages.value) {
+      if (message.absorbedToolMsgIds?.some(id => boundaries.has(id))) {
+        ids.add(String(message.id))
+      }
+    }
+  }
   if (locateFlashId.value) ids.add(locateFlashId.value)
   return ids
 })
@@ -365,10 +380,22 @@ watch(locateFlashId, (id) => {
   expandRoundContainingMessage(messageRounds.value, roundsExpanded.value, id)
 }, { flush: 'pre' })
 
-function markersAfter(messageId?: string | number | null): CompactionEvent[] {
-  if (messageId == null) return []
-  const id = String(messageId)
-  return (props.compactionEvents ?? []).filter(ev => String(ev.boundaryMsgId) === id)
+/**
+ * 一条可见气泡代表的消息 id：自身、被折叠进来的助手消息、被吸收的工具结果。
+ * 压缩 boundaryMsgId 三者都可能是，只认气泡 id 会把绝大多数执行中压缩画丢。
+ */
+function anchorIdsOf(message: ChatMessage): string[] {
+  return [
+    String(message.id),
+    ...(message.mergedSourceIds ?? []),
+    ...(message.absorbedToolMsgIds ?? []),
+  ]
+}
+
+function markersAfter(message?: ChatMessage | null): CompactionEvent[] {
+  if (message == null) return []
+  const ids = new Set(anchorIdsOf(message))
+  return (props.compactionEvents ?? []).filter(ev => ids.has(String(ev.boundaryMsgId)))
 }
 
 /**
@@ -385,7 +412,10 @@ function notesForMessage(message?: ChatMessage | null): ProgressNote[] {
 }
 
 function markersInMessages(messages: ChatMessage[]): CompactionEvent[] {
-  const ids = new Set(messages.map(m => String(m.id)))
+  const ids = new Set<string>()
+  for (const message of messages) {
+    for (const id of anchorIdsOf(message)) ids.add(id)
+  }
   return (props.compactionEvents ?? []).filter(ev => ids.has(String(ev.boundaryMsgId)))
 }
 

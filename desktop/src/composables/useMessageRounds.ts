@@ -69,7 +69,11 @@ function mergeAdjacentToolMessages(
     previous.updatedAt = message.updatedAt || message.createdAt
     // 被折叠掉的 assistant 消息 id 记在存活消息上（仅展示期）：执行进展播报的锚点可能是
     // 其中某一条，历史内联要按它把播报挂到这条存活消息之后（连续纯工具轮正是播报主场景）。
+    // 压缩分隔线同理：被折叠消息吸收的工具结果 id 也要上卷，否则边界落在这些 TOOL 行上时画不出来。
     previous.mergedSourceIds = [...(previous.mergedSourceIds ?? []), String(message.id)]
+    if (message.absorbedToolMsgIds?.length) {
+      previous.absorbedToolMsgIds = [...(previous.absorbedToolMsgIds ?? []), ...message.absorbedToolMsgIds]
+    }
   }
 
   return result

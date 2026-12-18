@@ -431,6 +431,36 @@ describe('backend truncation in history', () => {
     expect(call?.status).toBe('error')
   })
 
+  it('mapApiMessagesToChat 把工具结果消息 id 记在所属助手上', () => {
+    const chat = mapApiMessagesToChat([
+      { id: 2, role: 'assistant', content: '', toolCalls: [
+        { id: 'c1', function: { name: 'read_file', arguments: '{}' } },
+        { id: 'c2', function: { name: 'read_file', arguments: '{}' } },
+      ] },
+      { id: 3, role: 'tool', toolCallId: 'c1', content: 'a' },
+      { id: 4, role: 'tool', toolCallId: 'c2', content: 'b' },
+    ])
+    expect(chat).toHaveLength(1)
+    expect(chat[0].absorbedToolMsgIds).toEqual(['3', '4'])
+  })
+
+  it('工具结果排在助手前面时，补挂后仍记下消息 id', () => {
+    const chat = mapApiMessagesToChat([
+      { id: 9, role: 'tool', toolCallId: 'tc1', content: 'ok' },
+      { id: 8, role: 'assistant', content: '', toolCalls: [{ id: 'tc1', function: { name: 'read_file', arguments: '{}' } }] },
+    ])
+    expect(chat[0].id).toBe('8')
+    expect(chat[0].absorbedToolMsgIds).toEqual(['9'])
+  })
+
+  it('没有消息 id 的工具结果不写入 absorbedToolMsgIds', () => {
+    const chat = mapApiMessagesToChat([
+      { id: 2, role: 'assistant', content: '', toolCalls: [{ id: 'tc1', function: { name: 'read_file', arguments: '{}' } }] },
+      { role: 'tool', toolCallId: 'tc1', content: 'ok' },
+    ])
+    expect(chat[0].absorbedToolMsgIds).toBeUndefined()
+  })
+
   it('mapApiMessagesToChat leaves non-truncated tool calls unset', () => {
     const chat = mapApiMessagesToChat([
       { role: 'assistant', content: '', toolCalls: [{ id: 'tc2', function: { name: 'read_file', arguments: '{}' } }] },

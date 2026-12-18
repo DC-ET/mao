@@ -16,6 +16,7 @@ vi.mock('../../utils/monaco-colorize', () => ({ colorizeCode: vi.fn(async (t: st
 
 import ChatRoundList from './ChatRoundList.vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
+import { mapMessagesWithFileChanges } from '../../utils/chatMessage'
 
 class ResizeObserverStub {
   observe() {}
@@ -59,10 +60,10 @@ function roundMessages(withTools: boolean): ChatMessage[] {
 }
 
 /** 分隔线锚在该轮最终回复上：boundaryMsgId = 回复 id */
-const compaction = (boundaryMsgId: string): CompactionEvent =>
+const compaction = (boundaryMsgId: string, triggerMode = 'request_start'): CompactionEvent =>
   ({
     id: `cp-${boundaryMsgId}`,
-    triggerMode: 'request_start',
+    triggerMode,
     prevBoundaryMsgId: '',
     boundaryMsgId,
     compactedMessageCount: 3,
@@ -217,6 +218,106 @@ describe('同一问题的执行段', () => {
     expect(host.textContent).not.toContain('已取消')
     expect(before(host.querySelector('#msg-2')!, host.querySelector('.bg-FAILED')!)).toBe(true)
     unmount()
+  })
+})
+
+describe('压缩分隔线认可见消息，而不是原始 TOOL 行', () => {
+  function history(raw: Array<Record<string, unknown>>): ChatMessage[] {
+    return mapMessagesWithFileChanges(raw).messages
+  }
+
+  it('边界是工具结果时，分隔线出现在所属助手步骤上', async () => {
+    const messages = history([
+      { id: 1, role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'assistant', content: '', createdAt: '2026-12-18 10:00:01', toolCalls: [{ id: 'c1', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 3, role: 'tool', toolCallId: 'c1', content: 'file body' },
+      { id: 4, role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:00:02' },
+    ])
+    expect(messages.find(m => m.id === '2')?.absorbedToolMsgIds).toEqual(['3'])
+    const { host, unmount } = await mount(messages, {
+      compactionEvents: [compaction('3', 'mid_loop')],
+    })
+    try {
+      const marker = host.querySelector('.compaction-marker')
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(1)
+      expect(marker?.textContent).toContain('执行中整理上下文')
+      expect(before(marker!, host.querySelector('#msg-4')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('连续工具轮里，分隔线留在吸收了该工具结果的那一步之后', async () => {
+    const messages = history([
+      { id: 1, role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'assistant', content: '', createdAt: '2026-12-18 10:00:01', toolCalls: [{ id: 'c1', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 3, role: 'tool', toolCallId: 'c1', content: 'a' },
+      { id: 4, role: 'assistant', content: '', createdAt: '2026-12-18 10:00:02', toolCalls: [{ id: 'c2', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 5, role: 'tool', toolCallId: 'c2', content: 'b' },
+      { id: 6, role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:00:03' },
+    ])
+    const { host, unmount } = await mount(messages, {
+      compactionEvents: [compaction('5', 'mid_loop')],
+    })
+    try {
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(1)
+      const summary = host.querySelector('.steps-summary') as HTMLButtonElement
+      summary.click()
+      await nextTick()
+      expect(host.querySelector('#msg-2')).not.toBeNull()
+      expect(host.querySelector('#msg-4')).not.toBeNull()
+      const marker = host.querySelector('.compaction-marker')!
+      expect(before(host.querySelector('#msg-2')!, host.querySelector('#msg-4')!)).toBe(true)
+      expect(before(host.querySelector('#msg-4')!, marker)).toBe(true)
+      expect(before(marker, host.querySelector('#msg-6')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('边界助手消息已被折叠时，仍挂在存活气泡上', async () => {
+    const messages: ChatMessage[] = [
+      { id: '1', role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      {
+        id: '10',
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-18 10:00:01',
+        toolCalls: [{ id: 'c10', name: 'read_file', input: {}, status: 'success', isExpanded: false, argsStreaming: false }],
+        segments: [{ type: 'tool', callId: 'c10' }],
+        mergedSourceIds: ['11'],
+      },
+      { id: '12', role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:00:02' },
+    ]
+    const { host, unmount } = await mount(messages, {
+      compactionEvents: [compaction('11', 'mid_loop')],
+    })
+    try {
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(1)
+      expect(host.querySelector('.compaction-marker')?.textContent).toContain('执行中整理上下文')
+      expect(before(host.querySelector('.compaction-marker')!, host.querySelector('#msg-12')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('边界是用户消息时，分隔线仍在该用户气泡之后', async () => {
+    const messages = history([
+      { id: 1, role: 'user', content: '你好', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'assistant', content: '你好', createdAt: '2026-12-18 10:00:01' },
+    ])
+    const { host, unmount } = await mount(messages, {
+      compactionEvents: [compaction('1', 'request_start')],
+    })
+    try {
+      const marker = host.querySelector('.compaction-marker')!
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(1)
+      expect(marker.textContent).toContain('回复前整理上下文')
+      expect(before(host.querySelector('#msg-1')!, marker)).toBe(true)
+      expect(before(marker, host.querySelector('#msg-2')!)).toBe(true)
+    } finally {
+      unmount()
+    }
   })
 })
 
