@@ -35,7 +35,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/v1/signal-watchers` | 我的哨兵列表（脱敏） |
+| GET | `/v1/signal-watchers` | 我的哨兵列表（脱敏）；支持可选 `?sessionId=<id>` 过滤指定会话关联的哨兵（包含指定该会话、复用到该会话或历史上触发过该会话的哨兵） |
 | POST | `/v1/signal-watchers` | 新建；body 支持 `triggerMode`（`NEW_SESSION` 默认 / `REUSE_SESSION` / `SPECIFIED_SESSION`）、`specifiedSessionId`（指定模式必填，服务端校验归属）与 `copyFrom`（源哨兵 id，敏感请求头与请求体由后端从源行解密继承，前端不接触明文） |
 | GET | `/v1/signal-watchers/:id` | 详情（脱敏） |
 | PUT | `/v1/signal-watchers/:id` | 编辑；命中判定字段则重置基线 |
@@ -56,7 +56,7 @@
 
 | 命令 | 端点 |
 |------|------|
-| `mao signal-watcher list` | GET `/v1/signal-watchers` |
+| `mao signal-watcher list [--session-id N]` | GET `/v1/signal-watchers` |
 | `mao signal-watcher get --id <id>` | GET `/v1/signal-watchers/:id` |
 | `mao signal-watcher create ...` | POST `/v1/signal-watchers` |
 | `mao signal-watcher update --id <id> ...` | PUT `/v1/signal-watchers/:id` |

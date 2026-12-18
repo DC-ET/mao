@@ -30,6 +30,15 @@ export function registerScheduledTaskRoutes(app: FastifyInstance, deps: Schedule
 
   app.get('/v1/scheduled-tasks', async (req, reply) => {
     const userId = requireUserId(req, deps.jwt);
+    const rawSessionId = queryOptStr(req, 'sessionId');
+    if (rawSessionId != null) {
+      const sessionId = Number(rawSessionId);
+      if (!Number.isInteger(sessionId) || sessionId <= 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'sessionId 必须为正整数');
+      }
+      sendJson(reply, 200, ok(await deps.service.listByUserAndSession(userId, sessionId)));
+      return;
+    }
     sendJson(reply, 200, ok(await deps.service.listByUser(userId)));
   });
 

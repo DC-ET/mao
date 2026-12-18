@@ -13,7 +13,7 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao scheduled-task list
+  mao scheduled-task list [--session-id <会话 id>]
   mao scheduled-task list-all [--page-num] [--page-size] [--keyword] [--user-id] [--agent-id] [--status ACTIVE|PAUSED] [--finished true|false]
   mao scheduled-task get --id <id>
   mao scheduled-task update --id <id> [--name] [--prompt] [--cron-expression] [--status ACTIVE|PAUSED] [--retry-max 0-5] [--retry-interval-minutes 1-60] [--missed-policy RUN_ONCE|SKIP] [--once true|false]
@@ -46,7 +46,12 @@ async function handle(ctx) {
 
   switch (subcommand) {
     case 'list': {
-      const result = await request({ ...common, method: 'GET', path: '/scheduled-tasks' });
+      const sessionId = optionalNumber(flags, 'session-id');
+      if (sessionId !== undefined && (!Number.isInteger(sessionId) || sessionId <= 0)) {
+        throw createCliError(`参数 --session-id 必须为正整数，收到: ${sessionId}`);
+      }
+      const query = sessionId !== undefined ? { sessionId } : undefined;
+      const result = await request({ ...common, method: 'GET', path: '/scheduled-tasks', query });
       outputResult(result, globals);
       return;
     }

@@ -35,12 +35,19 @@
 
 ### 用途
 
-列出当前用户的定时任务，按创建时间倒序（含已完结任务：`GET /scheduled-tasks` 不过滤 `finished`；Agent 内置工具 `list_scheduled_tasks` 默认只列未完结，传 `include_finished=true` 才与本命令等价）。
+列出当前用户的定时任务，按创建时间倒序（含已完结任务：`GET /scheduled-tasks` 不过滤 `finished`；Agent 内置工具 `list_scheduled_tasks` 默认只列未完结，传 `include_finished=true` 才与本命令等价）。传入 `--session-id <id>`（对应查询参数 `?sessionId=<id>`）时仅返回绑定到指定会话的定时任务。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 默认 | 含义 |
+|------|------|------|------|------|
+| `--session-id` | 否 | 正整数 | - | 按绑定的会话 ID 过滤 |
 
 ### 示例
 
 ```bash
 mao scheduled-task list --json
+mao scheduled-task list --session-id 4038 --json
 ```
 
 ---

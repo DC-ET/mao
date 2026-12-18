@@ -1,369 +1,634 @@
 <template>
   <div ref="panelEl" class="task-inspector" :class="{ collapsed: panelCollapsed }" :style="panelStyle">
     <template v-if="!panelCollapsed">
-    <div class="resize-handle" @mousedown="onResizeStart" @touchstart.prevent="onResizeStart"></div>
+      <div class="resize-handle" @mousedown="onResizeStart" @touchstart.prevent="onResizeStart"></div>
 
-    <!-- 页签栏常驻：此前只有一个页签时整条栏隐藏，切到有文件/Git 的会话时内容区顶部高度
-         会跳变。分段控件范式与中央 Git 管理器一致（浅灰轨道 + 选中浮起白卡）。 -->
-    <div class="inspector-tabs" role="tablist" aria-label="任务面板">
-      <button
-        class="inspector-tab"
-        :class="{ active: inspectorActiveTab === 'workspace' }"
-        role="tab"
-        :aria-selected="inspectorActiveTab === 'workspace'"
-        @click="inspectorActiveTab = 'workspace'"
-        @keydown="onTabKeydown"
-      >
-        任务
-      </button>
-      <button
-        v-if="showFileTreeTab"
-        class="inspector-tab"
-        :class="{ active: inspectorActiveTab === 'filetree' }"
-        role="tab"
-        :aria-selected="inspectorActiveTab === 'filetree'"
-        @click="inspectorActiveTab = 'filetree'"
-        @keydown="onTabKeydown"
-      >
-        文件
-      </button>
-      <button
-        v-if="showGitTab"
-        class="inspector-tab"
-        :class="{ active: inspectorActiveTab === 'git' }"
-        role="tab"
-        :aria-selected="inspectorActiveTab === 'git'"
-        @click="inspectorActiveTab = 'git'"
-        @keydown="onTabKeydown"
-      >
-        Git
-      </button>
-    </div>
+      <!-- 顶部吸顶分段页签栏：带图标与 Git 变更实时徽标，滚动时透出轻阴影 -->
+      <div class="inspector-header" :class="{ 'is-scrolled': isWorkspaceScrolled && inspectorActiveTab === 'workspace' }">
+        <div class="inspector-tabs" role="tablist" aria-label="任务面板">
+          <button
+            class="inspector-tab"
+            :class="{ active: inspectorActiveTab === 'workspace' }"
+            role="tab"
+            :aria-selected="inspectorActiveTab === 'workspace'"
+            @click="inspectorActiveTab = 'workspace'"
+            @keydown="onTabKeydown"
+          >
+            <svg class="tab-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="9" y="2.25" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="2.25" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="9" y="9" width="4.75" height="4.75" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+            </svg>
+            <span>任务</span>
+          </button>
+          <button
+            v-if="showFileTreeTab"
+            class="inspector-tab"
+            :class="{ active: inspectorActiveTab === 'filetree' }"
+            role="tab"
+            :aria-selected="inspectorActiveTab === 'filetree'"
+            @click="inspectorActiveTab = 'filetree'"
+            @keydown="onTabKeydown"
+          >
+            <svg class="tab-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.25 4.5A1.5 1.5 0 0 1 3.75 3h2.6l1.3 1.4h4.6a1.5 1.5 0 0 1 1.5 1.5v5.6a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5V4.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            </svg>
+            <span>文件</span>
+          </button>
+          <button
+            v-if="showGitTab"
+            class="inspector-tab"
+            :class="{ active: inspectorActiveTab === 'git' }"
+            role="tab"
+            :aria-selected="inspectorActiveTab === 'git'"
+            @click="inspectorActiveTab = 'git'"
+            @keydown="onTabKeydown"
+          >
+            <svg class="tab-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="4.5" cy="3.75" r="1.5" stroke="currentColor" stroke-width="1.35" />
+              <circle cx="4.5" cy="12.25" r="1.5" stroke="currentColor" stroke-width="1.35" />
+              <circle cx="11.5" cy="6.25" r="1.5" stroke="currentColor" stroke-width="1.35" />
+              <path d="M4.5 5.25v5.5M11.5 7.75c0 2-1.2 2.75-3.2 2.75H4.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+            <span>Git</span>
+            <span v-if="gitTabBadgeCount > 0" class="tab-badge">{{ gitTabBadgeCount > 99 ? '99+' : gitTabBadgeCount }}</span>
+          </button>
+        </div>
+      </div>
 
-    <div v-show="inspectorActiveTab === 'workspace'" class="inspector-tab-content">
-      <div class="inspector-section task-info-section">
-        <div class="task-info-top">
-          <div class="task-title-group">
-            <input
-              v-if="editing"
-              ref="editInput"
-              v-model="editingTitle"
-              class="task-title-input"
-              @keydown.enter="confirmEdit"
-              @keydown.escape="cancelEdit"
-              @blur="confirmEdit"
-            />
-            <div v-else class="task-title-row">
-              <h3
-                class="task-title"
-                :class="{ readonly: viewType === 'subagent' }"
-                :role="viewType === 'subagent' ? undefined : 'button'"
-                :tabindex="viewType === 'subagent' ? undefined : 0"
-                :title="viewType === 'subagent' ? undefined : '点击修改标题'"
-                @click="startEdit"
-                @keydown.enter.prevent="startEdit"
-                @keydown.space.prevent="startEdit"
-              >{{ displayTitle }}</h3>
+      <!-- 主任务视图：柔和灰底 + 清晰浮起白卡 + 智能折叠分区 -->
+      <div
+        v-show="inspectorActiveTab === 'workspace'"
+        ref="workspaceScrollEl"
+        class="inspector-tab-content workspace-scroll"
+        @scroll.passive="onWorkspaceScroll"
+      >
+        <!-- 1. 任务概览卡（标题 + 运行状态 / 上下文水位） -->
+        <section class="inspector-card hero-card">
+          <div class="task-info-top">
+            <div class="task-title-group">
+              <input
+                v-if="editing"
+                ref="editInput"
+                v-model="editingTitle"
+                class="task-title-input"
+                @keydown.enter="confirmEdit"
+                @keydown.escape="cancelEdit"
+                @blur="confirmEdit"
+              />
+              <div v-else class="task-title-row">
+                <h3
+                  class="task-title"
+                  :class="{ readonly: viewType === 'subagent' }"
+                  :role="viewType === 'subagent' ? undefined : 'button'"
+                  :tabindex="viewType === 'subagent' ? undefined : 0"
+                  :title="viewType === 'subagent' ? undefined : '点击修改标题'"
+                  @click="startEdit"
+                  @keydown.enter.prevent="startEdit"
+                  @keydown.space.prevent="startEdit"
+                >
+                  <span class="task-title-text">{{ displayTitle }}</span>
+                  <svg
+                    v-if="viewType !== 'subagent'"
+                    class="task-title-edit-cue"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path d="M11.35 2.4a1.45 1.45 0 0 1 2.05 2.05L5.7 12.15 2.75 13l.85-2.95 7.75-7.65Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                  </svg>
+                </h3>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="task-status-row">
-          <el-tooltip
-            v-if="showTraceEntry"
-            content="查看任务运行轨迹"
-            placement="top"
-            :show-after="300"
-          >
-            <button
-              type="button"
-              class="phase-badge phase-badge-action"
-              :class="phaseClass"
-              @click="openTrace"
+
+          <div class="task-status-row">
+            <el-tooltip
+              v-if="showTraceEntry"
+              content="查看任务运行轨迹"
+              placement="top"
+              :show-after="300"
             >
+              <button
+                type="button"
+                class="phase-badge phase-badge-action"
+                :class="phaseClass"
+                @click="openTrace"
+              >
+                <span v-if="phase === 'RUNNING'" class="phase-breath-dot mao-breath"></span>
+                <span>{{ phaseLabel }}</span>
+                <svg class="badge-cue" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </el-tooltip>
+            <span v-else class="phase-badge" :class="[phaseClass, { 'is-placeholder': showIdlePlaceholder }]">
               <span v-if="phase === 'RUNNING'" class="phase-breath-dot mao-breath"></span>
               {{ phaseLabel }}
-            </button>
-          </el-tooltip>
-          <span v-else class="phase-badge" :class="[phaseClass, { 'is-placeholder': showIdlePlaceholder }]">
-            <span v-if="phase === 'RUNNING'" class="phase-breath-dot mao-breath"></span>
-            {{ phaseLabel }}
-          </span>
-          <el-tooltip
-            v-if="showContextDrawer"
-            :content="contextDisplay ? contextTooltip : '查看上下文详情'"
-            placement="top"
-            :show-after="300"
-          >
-            <button type="button" class="context-badge" @click="openContextDrawer">
-              {{ contextDisplay ? `上下文 ${contextDisplay}` : '上下文' }}
-            </button>
-          </el-tooltip>
-          <!-- 子代理：只读占用百分比，不提供上下文详情抽屉 -->
-          <el-tooltip
-            v-else-if="showSubagentContextBadge"
-            :content="contextTooltip"
-            placement="top"
-            :show-after="300"
-          >
-            <span class="context-badge is-readonly">{{ `上下文 ${contextDisplay}` }}</span>
-          </el-tooltip>
-          <!-- 新建会话尚无水位：占位 0%，没有会话可开抽屉 -->
-          <el-tooltip
-            v-else-if="showNewTaskContextBadge"
-            content="尚未开始，上下文占用为 0"
-            placement="top"
-            :show-after="300"
-          >
-            <span class="context-badge is-readonly">上下文 0%</span>
-          </el-tooltip>
-        </div>
-      </div>
+            </span>
 
-      <div v-if="agentId || agentName" class="inspector-section agent-section">
-        <h4 class="section-title">智能体</h4>
-        <AgentSwitcher
-          v-if="canSwitchAgent"
-          :agent-id="agentId"
-          @select="id => emit('select-agent', id)"
-        >
-          <AgentBadge
-            :agent-id="agentId || null"
-            :agent-name="agentName"
-            size="lg"
-            show-description
-          />
-        </AgentSwitcher>
-        <AgentBadge
-          v-else
-          :agent-id="agentId || null"
-          :agent-name="agentName"
-          size="lg"
-          show-description
-        />
-      </div>
-
-      <div v-if="showWorkspaceSection" class="inspector-section">
-        <h4 class="section-title">工作区</h4>
-        <div class="workspace-rows">
-          <div
-            v-if="workspace || executionMode === 'CLOUD' || isNewTask"
-            class="task-workspace-row workspace-info-row"
-            :class="{ 'is-clickable': canOpenFileManager }"
-            :role="canOpenFileManager ? 'button' : undefined"
-            :tabindex="canOpenFileManager ? 0 : undefined"
-            :title="canOpenFileManager ? '打开文件管理' : undefined"
-            @click="canOpenFileManager && openFileManager()"
-            @keydown.enter="canOpenFileManager && openFileManager()"
-            @keydown.space.prevent="canOpenFileManager && openFileManager()"
-          >
-            <el-icon class="workspace-icon"><FolderOpened /></el-icon>
-            <span
-              class="workspace-path-wrap"
-              @mouseenter="workspaceHovered = true"
-              @mouseleave="workspaceHovered = false"
+            <el-tooltip
+              v-if="showContextDrawer"
+              :content="contextDisplay ? contextTooltip : '查看上下文详情'"
+              placement="top"
+              :show-after="300"
             >
-              <span class="workspace-path" :class="{ 'is-cloud': executionMode === 'CLOUD' }">{{ workspaceLabel }}</span>
-              <button
-                v-if="executionMode !== 'CLOUD' && workspace"
-                type="button"
-                class="workspace-copy-btn"
-                :class="{ visible: workspaceHovered }"
-                @click.stop="copyWorkspace"
-                title="复制路径"
-                aria-label="复制路径"
-              >
-                <el-icon :size="12"><DocumentCopy /></el-icon>
+              <button type="button" class="context-badge" :class="contextBadgeToneClass" @click="openContextDrawer">
+                <span class="context-badge-label">{{ contextDisplay ? `上下文 ${contextDisplay}` : '上下文' }}</span>
+                <span v-if="waterLevelPct != null" class="ctx-micro-track" aria-hidden="true">
+                  <span class="ctx-micro-fill" :class="`is-${waterTone}`" :style="{ width: Math.max(4, waterLevelPct) + '%' }"></span>
+                </span>
               </button>
-            </span>
-          </div>
-          <button
-            v-if="showEnvVarsEntry"
-            type="button"
-            class="task-workspace-row workspace-action-row env-vars-row env-vars-entry"
-            @click="envDrawerVisible = true"
-          >
-            <el-icon class="workspace-icon"><Setting /></el-icon>
-            <span class="workspace-action-label">环境变量</span>
-            <svg class="workspace-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <div
-            v-if="gitSummaryVisible"
-            class="task-workspace-row workspace-action-row git-summary-row"
-            :class="{ 'is-multi-list': multiRepoMode && changedRepos.length > 0 }"
-            role="button"
-            tabindex="0"
-            title="打开 Git 管理器"
-            @click="openGitManager"
-            @keydown.enter="openGitManager"
-          >
-            <el-icon class="workspace-icon"><Share /></el-icon>
-            <span class="git-summary">
-              <template v-if="multiRepoMode">
-                <template v-if="changedRepos.length > 0">
-                  <button
-                    v-for="repo in changedRepos"
-                    :key="repo.path"
-                    class="git-repo-item"
-                    :title="`在 Git 管理器中查看 ${repo.name} 的变更`"
-                    @click.stop="handleRepoClick(repo.path)"
-                  >
-                    <span class="git-repo-name">{{ repo.name }}</span>
-                    <span class="git-repo-meta">
-                      <span class="git-repo-branch">{{ repo.branch || 'HEAD' }}</span>
-                      <span class="git-stat git-repo-stat">
-                        <span class="git-add">+{{ repo.insertions }}</span>
-                        <span class="git-del">-{{ repo.deletions }}</span>
-                      </span>
-                    </span>
-                  </button>
-                </template>
-                <span v-else-if="reposLoading" class="git-muted">检测 Git…</span>
-                <span v-else-if="unavailableRepos.length > 0" class="git-muted">{{ repos.length }} 个仓库 · {{ unavailableRepos.length }} 个不可用</span>
-                <span v-else class="git-clean">{{ repos.length }} 个仓库 · 全部干净</span>
-                <span v-if="unavailableRepos.length > 0 && changedRepos.length > 0" class="git-unavailable-note">{{ unavailableRepos.length }} 个仓库状态不可用</span>
-              </template>
-              <template v-else>
-                <template v-if="gitStatus?.isGit">
-                  <span class="git-branch">{{ gitStatus.branch || 'HEAD' }}</span>
-                  <span v-if="gitStatus.changedFileCount === 0" class="git-clean">工作区干净</span>
-                  <span v-else class="git-stat">
-                    <span class="git-add">+{{ gitStatus.insertions }}</span>
-                    <span class="git-del">-{{ gitStatus.deletions }}</span>
-                  </span>
-                </template>
-                <span v-else-if="gitLoading" class="git-muted">检测 Git…</span>
-                <span v-else-if="gitError || reposError" class="git-muted">Git 状态不可用</span>
-              </template>
-            </span>
-            <svg
-              v-if="!(multiRepoMode && changedRepos.length > 0)"
-              class="workspace-chevron"
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              fill="none"
-              aria-hidden="true"
+            </el-tooltip>
+            <!-- 子代理：只读占用百分比，不提供上下文详情抽屉 -->
+            <el-tooltip
+              v-else-if="showSubagentContextBadge"
+              :content="contextTooltip"
+              placement="top"
+              :show-after="300"
             >
-              <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+              <span class="context-badge is-readonly" :class="contextBadgeToneClass">
+                <span class="context-badge-label">{{ `上下文 ${contextDisplay}` }}</span>
+                <span v-if="waterLevelPct != null" class="ctx-micro-track" aria-hidden="true">
+                  <span class="ctx-micro-fill" :class="`is-${waterTone}`" :style="{ width: Math.max(4, waterLevelPct) + '%' }"></span>
+                </span>
+              </span>
+            </el-tooltip>
+            <!-- 新建会话尚无水位：占位 0%，没有会话可开抽屉 -->
+            <el-tooltip
+              v-else-if="showNewTaskContextBadge"
+              content="尚未开始，上下文占用为 0"
+              placement="top"
+              :show-after="300"
+            >
+              <span class="context-badge is-readonly">上下文 0%</span>
+            </el-tooltip>
           </div>
-        </div>
+        </section>
+
+        <!-- 2. 环境配置卡（智能体 + 工作区一体化分组） -->
+        <section v-if="agentId || agentName || showWorkspaceSection" class="inspector-card env-card">
+          <div v-if="agentId || agentName" class="env-block agent-section">
+            <div class="card-eyebrow-row">
+              <h4 class="card-eyebrow">智能体</h4>
+              <span v-if="canSwitchAgent" class="eyebrow-hint">点击切换</span>
+            </div>
+            <AgentSwitcher
+              v-if="canSwitchAgent"
+              :agent-id="agentId"
+              @select="id => emit('select-agent', id)"
+            >
+              <div class="agent-switch-content">
+                <AgentBadge
+                  :agent-id="agentId || null"
+                  :agent-name="agentName"
+                  size="lg"
+                  show-description
+                />
+                <svg class="workspace-chevron agent-switch-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+            </AgentSwitcher>
+            <AgentBadge
+              v-else
+              :agent-id="agentId || null"
+              :agent-name="agentName"
+              size="lg"
+              show-description
+            />
+          </div>
+
+          <div v-if="(agentId || agentName) && showWorkspaceSection" class="env-divider" aria-hidden="true"></div>
+
+          <div v-if="showWorkspaceSection" class="env-block">
+            <h4 class="card-eyebrow">工作区</h4>
+            <div class="workspace-rows">
+              <div
+                v-if="workspace || executionMode === 'CLOUD' || isNewTask"
+                class="task-workspace-row workspace-info-row"
+                :class="{ 'is-clickable': canOpenFileManager }"
+                :role="canOpenFileManager ? 'button' : undefined"
+                :tabindex="canOpenFileManager ? 0 : undefined"
+                :title="canOpenFileManager ? '打开文件管理' : undefined"
+                @click="canOpenFileManager && openFileManager()"
+                @keydown.enter="canOpenFileManager && openFileManager()"
+                @keydown.space.prevent="canOpenFileManager && openFileManager()"
+              >
+                <el-icon class="workspace-icon"><FolderOpened /></el-icon>
+                <span
+                  class="workspace-path-wrap"
+                  @mouseenter="workspaceHovered = true"
+                  @mouseleave="workspaceHovered = false"
+                >
+                  <span class="workspace-path" :class="{ 'is-cloud': executionMode === 'CLOUD' }">{{ workspaceLabel }}</span>
+                  <button
+                    v-if="executionMode !== 'CLOUD' && workspace"
+                    type="button"
+                    class="workspace-copy-btn"
+                    :class="{ visible: workspaceHovered }"
+                    @click.stop="copyWorkspace"
+                    title="复制路径"
+                    aria-label="复制路径"
+                  >
+                    <el-icon :size="12"><DocumentCopy /></el-icon>
+                  </button>
+                </span>
+                <svg
+                  v-if="canOpenFileManager"
+                  class="workspace-chevron"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+
+              <button
+                v-if="showEnvVarsEntry"
+                type="button"
+                class="task-workspace-row workspace-action-row env-vars-row env-vars-entry"
+                @click="envDrawerVisible = true"
+              >
+                <el-icon class="workspace-icon"><Setting /></el-icon>
+                <span class="workspace-action-label">环境变量</span>
+                <svg class="workspace-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+
+              <div
+                v-if="gitSummaryVisible"
+                class="task-workspace-row workspace-action-row git-summary-row"
+                :class="{ 'is-multi-list': multiRepoMode && changedRepos.length > 0 }"
+                role="button"
+                tabindex="0"
+                title="打开 Git 管理器"
+                @click="openGitManager"
+                @keydown.enter="openGitManager"
+              >
+                <el-icon class="workspace-icon"><Share /></el-icon>
+                <span class="git-summary">
+                  <template v-if="multiRepoMode">
+                    <template v-if="changedRepos.length > 0">
+                      <button
+                        v-for="repo in changedRepos"
+                        :key="repo.path"
+                        class="git-repo-item"
+                        :title="`在 Git 管理器中查看 ${repo.name} 的变更`"
+                        @click.stop="handleRepoClick(repo.path)"
+                      >
+                        <span class="git-repo-name">{{ repo.name }}</span>
+                        <span class="git-repo-meta">
+                          <span class="git-repo-branch">{{ repo.branch || 'HEAD' }}</span>
+                          <span class="git-stat git-repo-stat">
+                            <span class="git-add">+{{ repo.insertions }}</span>
+                            <span class="git-del">-{{ repo.deletions }}</span>
+                          </span>
+                        </span>
+                      </button>
+                    </template>
+                    <span v-else-if="reposLoading" class="git-muted">检测 Git…</span>
+                    <span v-else-if="unavailableRepos.length > 0" class="git-muted">{{ repos.length }} 个仓库 · {{ unavailableRepos.length }} 个不可用</span>
+                    <span v-else class="git-clean">{{ repos.length }} 个仓库 · 全部干净</span>
+                    <span v-if="unavailableRepos.length > 0 && changedRepos.length > 0" class="git-unavailable-note">{{ unavailableRepos.length }} 个仓库状态不可用</span>
+                  </template>
+                  <template v-else>
+                    <template v-if="gitStatus?.isGit">
+                      <span class="git-branch">{{ gitStatus.branch || 'HEAD' }}</span>
+                      <span v-if="gitStatus.changedFileCount === 0" class="git-clean">工作区干净</span>
+                      <span v-else class="git-stat">
+                        <span class="git-add">+{{ gitStatus.insertions }}</span>
+                        <span class="git-del">-{{ gitStatus.deletions }}</span>
+                      </span>
+                    </template>
+                    <span v-else-if="gitLoading" class="git-muted">检测 Git…</span>
+                    <span v-else-if="gitError || reposError" class="git-muted">Git 状态不可用</span>
+                  </template>
+                </span>
+                <svg
+                  v-if="!(multiRepoMode && changedRepos.length > 0)"
+                  class="workspace-chevron"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. 进度卡（全部完成时自动折叠为紧凑进度条，1 键展开看明细） -->
+        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('todos') }">
+          <div class="disclosure-head">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              :aria-expanded="isSectionOpen('todos')"
+              @click="toggleSection('todos')"
+            >
+              <svg class="section-icon" :class="{ 'is-accent': hasActiveTodos, 'is-success': isAllTodosDone }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.35" />
+                <path d="M5.5 8.15L7.25 9.9L10.7 6.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="section-title">进度</span>
+              <span v-if="todoProgressSummary" class="section-count" :class="isAllTodosDone ? 'tone-green' : 'tone-primary'">
+                {{ todoProgressSummary }}
+              </span>
+              <span v-else class="section-count tone-muted">0</span>
+              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('todos') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+          <div v-if="todos && todos.length > 0" class="card-progress-track" aria-hidden="true">
+            <div class="card-progress-fill" :class="{ 'is-done': isAllTodosDone }" :style="{ width: todoProgressPercent + '%' }"></div>
+          </div>
+          <div v-show="isSectionOpen('todos')" class="disclosure-body">
+            <!-- 按会话重建，切换任务 / 边路任务 / 子代理时重置列表滚动位置 -->
+            <TodoChecklist ref="todoChecklist" :key="sessionId" :todos="todos" hide-progress-bar />
+          </div>
+        </section>
+
+        <!-- 4. 当前会话关联的定时任务 -->
+        <section v-if="showAutomationSections" class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('scheduled') }">
+          <div class="disclosure-head">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              :aria-expanded="isSectionOpen('scheduled')"
+              @click="toggleSection('scheduled')"
+            >
+              <svg class="section-icon" :class="scheduledSummary.active > 0 ? 'is-success' : ''" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8.5" r="5.25" stroke="currentColor" stroke-width="1.35" />
+                <path d="M8 5.75V8.75L10.1 9.95M6 2h4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="section-title">定时任务</span>
+              <span v-if="scheduledSummary.pillText" class="section-count" :class="`tone-${scheduledSummary.pillTone}`">
+                {{ scheduledSummary.pillText }}
+              </span>
+              <span v-else class="section-count tone-muted">0</span>
+              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('scheduled') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div class="disclosure-head-actions">
+              <button
+                type="button"
+                class="head-micro-icon"
+                :disabled="scheduledLoading"
+                aria-label="刷新关联定时任务"
+                title="刷新定时任务"
+                @click.stop="refreshScheduledTasks"
+              >
+                <el-icon :size="12" :class="{ 'is-spinning': scheduledLoading }"><Refresh /></el-icon>
+              </button>
+              <button
+                type="button"
+                class="head-micro-icon"
+                aria-label="前往定时任务管理"
+                title="前往定时任务管理"
+                @click.stop="openScheduledTasksSettings"
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div v-show="isSectionOpen('scheduled')" class="disclosure-body">
+            <SessionScheduledTasks
+              :tasks="scheduledTasks"
+              :loading="scheduledLoading"
+              :error="scheduledError"
+              @refresh="refreshScheduledTasks"
+              @task-updated="applyScheduledTaskUpdate"
+              @manage="openScheduledTasksSettings"
+            />
+          </div>
+        </section>
+
+        <!-- 5. 当前会话关联的信号哨兵 -->
+        <section v-if="showAutomationSections" class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('watchers') }">
+          <div class="disclosure-head">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              :aria-expanded="isSectionOpen('watchers')"
+              @click="toggleSection('watchers')"
+            >
+              <svg
+                class="section-icon"
+                :class="watchersSummary.disabled > 0 ? 'is-danger' : (watchersSummary.active > 0 ? 'is-success' : '')"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+                <path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+              <span class="section-title">信号哨兵</span>
+              <span v-if="watchersSummary.pillText" class="section-count" :class="`tone-${watchersSummary.pillTone}`">
+                {{ watchersSummary.pillText }}
+              </span>
+              <span v-else class="section-count tone-muted">0</span>
+              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('watchers') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div class="disclosure-head-actions">
+              <button
+                type="button"
+                class="head-micro-icon"
+                :disabled="watchersLoading"
+                aria-label="刷新关联信号哨兵"
+                title="刷新信号哨兵"
+                @click.stop="refreshSignalWatchers"
+              >
+                <el-icon :size="12" :class="{ 'is-spinning': watchersLoading }"><Refresh /></el-icon>
+              </button>
+              <button
+                type="button"
+                class="head-micro-icon"
+                aria-label="前往信号哨兵管理"
+                title="前往信号哨兵管理"
+                @click.stop="openSignalWatchersSettings"
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div v-show="isSectionOpen('watchers')" class="disclosure-body">
+            <SessionSignalWatchers
+              :watchers="signalWatchers"
+              :session-id="numericSessionId"
+              :loading="watchersLoading"
+              :error="watchersError"
+              @refresh="refreshSignalWatchers"
+              @watcher-updated="applySignalWatcherUpdate"
+              @manage="openSignalWatchersSettings"
+              @open-session="openSessionById"
+            />
+          </div>
+        </section>
+
+        <!-- 6. 边路任务 -->
+        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('sideTasks') }">
+          <div class="disclosure-head">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              :aria-expanded="isSectionOpen('sideTasks')"
+              @click="toggleSection('sideTasks')"
+            >
+              <svg class="section-icon" :class="{ 'is-teal': hasRunningSideTask }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="4.25" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                <circle cx="4.25" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                <circle cx="11.75" cy="6.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                <path d="M4.25 4.9v6.2M4.25 6.5h6.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+              <span class="section-title">边路任务</span>
+              <span v-if="sideTasks && sideTasks.length > 0" class="section-count" :class="hasRunningSideTask ? 'tone-primary' : 'tone-muted'">
+                {{ sideTasks.length }}
+              </span>
+              <span v-else class="section-count tone-muted">0</span>
+              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('sideTasks') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+          <div v-show="isSectionOpen('sideTasks')" class="disclosure-body">
+            <SideTaskList
+              ref="sideTaskList"
+              :tasks="sideTasks"
+              :list-mode="listMode"
+              :active-id="activeSideTaskId"
+              @open-side-task="handleOpenSideTask"
+              @edit-title="handleEditSideTaskTitle"
+              @delete-side-task="handleDeleteSideTask"
+              @promote-side-task="handlePromoteSideTask"
+            />
+          </div>
+        </section>
+
+        <!-- 7. 子代理 -->
+        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('subagents') }">
+          <div class="disclosure-head">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              :aria-expanded="isSectionOpen('subagents')"
+              @click="toggleSection('subagents')"
+            >
+              <svg class="section-icon" :class="{ 'is-violet': Boolean(dispatch?.activeChildren) }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2.25 9.6 6.4 13.75 8 9.6 9.6 8 13.75 6.4 9.6 2.25 8 6.4 6.4 8 2.25Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+              </svg>
+              <span class="section-title">子代理</span>
+              <span v-if="dispatch?.activeChildren" class="section-count tone-violet">{{ dispatch.activeChildren }} 个执行中</span>
+              <span v-else-if="subagents && subagents.length > 0" class="section-count tone-muted">{{ subagents.length }}</span>
+              <span v-else class="section-count tone-muted">0</span>
+              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('subagents') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+          <div v-show="isSectionOpen('subagents')" class="disclosure-body">
+            <SubagentList
+              ref="subagentList"
+              :tasks="subagents"
+              :active-id="activeSubagentId"
+              @open-subagent="handleOpenSubagent"
+            />
+          </div>
+        </section>
       </div>
 
-      <div class="inspector-section">
-        <div class="section-header">
-          <h4 class="section-title">进度</h4>
-          <span v-if="todoProgressSummary" class="section-count">{{ todoProgressSummary }}</span>
-        </div>
-        <!-- 按会话重建，切换任务 / 边路任务 / 子代理时重置列表滚动位置 -->
-        <TodoChecklist ref="todoChecklist" :key="sessionId" :todos="todos" />
-      </div>
-
-      <div class="inspector-section">
-        <div class="section-header">
-          <h4 class="section-title">边路任务</h4>
-          <span v-if="sideTasks && sideTasks.length > 0" class="section-count">{{ sideTasks.length }}</span>
-        </div>
-        <SideTaskList
-          ref="sideTaskList"
-          :tasks="sideTasks"
-          :list-mode="listMode"
-          :active-id="activeSideTaskId"
-          @open-side-task="handleOpenSideTask"
-          @edit-title="handleEditSideTaskTitle"
-          @delete-side-task="handleDeleteSideTask"
-          @promote-side-task="handlePromoteSideTask"
+      <!-- 文件树页签 -->
+      <div v-if="showFileTreeTab && inspectorActiveTab === 'filetree'" class="inspector-tab-content file-tree-tab">
+        <FileTree
+          ref="fileTree"
+          :workspace="workspace || ''"
+          :execution-mode="executionMode"
+          :provider="fileProvider"
+          :session-id="sessionId"
+          @open-file="handleOpenFile"
+          @add-file-to-chat="$emit('add-file-to-chat', $event)"
+          @paths-changed="$emit('paths-changed', $event)"
+          @open-manager="$emit('open-manager')"
         />
       </div>
 
-      <div class="inspector-section">
-        <div class="section-header">
-          <h4 class="section-title">子代理</h4>
-          <span v-if="dispatch?.activeChildren" class="section-count">{{ dispatch.activeChildren }} 个执行中</span>
-          <span v-else-if="subagents && subagents.length > 0" class="section-count">{{ subagents.length }}</span>
-        </div>
-        <SubagentList
-          ref="subagentList"
-          :tasks="subagents"
-          :active-id="activeSubagentId"
-          @open-subagent="handleOpenSubagent"
-        />
-      </div>
-    </div>
-
-    <div v-if="showFileTreeTab && inspectorActiveTab === 'filetree'" class="inspector-tab-content file-tree-tab">
-      <FileTree
-        ref="fileTree"
-        :workspace="workspace || ''"
-        :execution-mode="executionMode"
-        :provider="fileProvider"
-        :session-id="sessionId"
-        @open-file="handleOpenFile"
-        @add-file-to-chat="$emit('add-file-to-chat', $event)"
-        @paths-changed="$emit('paths-changed', $event)"
-        @open-manager="$emit('open-manager')"
-      />
-    </div>
-
-    <div v-if="showGitTab && inspectorActiveTab === 'git'" class="inspector-tab-content git-tab">
-      <div v-if="multiRepoMode" class="git-repo-select-row">
-        <el-select
-          :model-value="selectedRepoPath"
-          class="git-repo-select"
-          popper-class="git-repo-select-popper"
-          placeholder="搜索或选择仓库"
-          filterable
-          :reserve-keyword="false"
-          size="small"
-          @update:model-value="handleRepoSelect"
-        >
-          <el-option
-            v-for="repo in repos"
-            :key="repo.path"
-            :label="`${repo.name} · ${repo.branch || 'HEAD'}`"
-            :value="repo.path"
+      <!-- Git 变更页签 -->
+      <div v-if="showGitTab && inspectorActiveTab === 'git'" class="inspector-tab-content git-tab">
+        <div v-if="multiRepoMode" class="git-repo-select-row">
+          <el-select
+            :model-value="selectedRepoPath"
+            class="git-repo-select"
+            popper-class="git-repo-select-popper"
+            placeholder="搜索或选择仓库"
+            filterable
+            :reserve-keyword="false"
+            size="small"
+            @update:model-value="handleRepoSelect"
           >
-            <span class="git-repo-option-name">{{ repo.name }}</span>
-            <span class="git-repo-option-branch">{{ repo.branch || 'HEAD' }}</span>
-          </el-option>
-        </el-select>
+            <el-option
+              v-for="repo in repos"
+              :key="repo.path"
+              :label="`${repo.name} · ${repo.branch || 'HEAD'}`"
+              :value="repo.path"
+            >
+              <span class="git-repo-option-name">{{ repo.name }}</span>
+              <span class="git-repo-option-branch">{{ repo.branch || 'HEAD' }}</span>
+            </el-option>
+          </el-select>
+        </div>
+        <div v-if="selectedRepo?.unavailable" class="git-state">
+          <p>该仓库 Git 状态不可用</p>
+          <button class="git-retry" @click="() => refreshAll()">重试</button>
+        </div>
+        <GitChangeList
+          v-else
+          :files="gitFiles"
+          :loading="gitLoading"
+          :error="gitError"
+          :has-remote="gitStatus?.hasRemote"
+          :has-head="gitStatus?.hasHead"
+          :detached-head="gitStatus?.detachedHead"
+          :upstream="gitStatus?.upstream"
+          :remote-status-available="gitStatus?.remoteStatusAvailable"
+          :remote-status-error="gitStatus?.remoteStatusError"
+          :ahead-count="gitStatus?.aheadCount"
+          :behind-count="gitStatus?.behindCount"
+          :has-commits-to-push="gitStatus?.hasCommitsToPush"
+          :operation="gitOperationDisplay"
+          :execution-mode="executionMode"
+          :workspace="workspace"
+          :repo-path="multiRepoMode ? selectedRepoPath : undefined"
+          :provider="fileProvider"
+          :show-expand="true"
+          @refresh="refreshAll"
+          @commit="confirmSidebarCommit"
+          @pull="runGitOperation('pull')"
+          @push="runGitOperation('push')"
+          @open-diff="handleOpenGitDiff"
+          @add-file-to-chat="$emit('add-file-to-chat', $event)"
+          @expand="$emit('open-git')"
+        />
       </div>
-      <div v-if="selectedRepo?.unavailable" class="git-state">
-        <p>该仓库 Git 状态不可用</p>
-        <button class="git-retry" @click="() => refreshAll()">重试</button>
-      </div>
-      <GitChangeList
-        v-else
-        :files="gitFiles"
-        :loading="gitLoading"
-        :error="gitError"
-        :has-remote="gitStatus?.hasRemote"
-        :has-head="gitStatus?.hasHead"
-        :detached-head="gitStatus?.detachedHead"
-        :upstream="gitStatus?.upstream"
-        :remote-status-available="gitStatus?.remoteStatusAvailable"
-        :remote-status-error="gitStatus?.remoteStatusError"
-        :ahead-count="gitStatus?.aheadCount"
-        :behind-count="gitStatus?.behindCount"
-        :has-commits-to-push="gitStatus?.hasCommitsToPush"
-        :operation="gitOperationDisplay"
-        :execution-mode="executionMode"
-        :workspace="workspace"
-        :repo-path="multiRepoMode ? selectedRepoPath : undefined"
-        :provider="fileProvider"
-        :show-expand="true"
-        @refresh="refreshAll"
-        @commit="confirmSidebarCommit"
-        @pull="runGitOperation('pull')"
-        @push="runGitOperation('push')"
-        @open-diff="handleOpenGitDiff"
-        @add-file-to-chat="$emit('add-file-to-chat', $event)"
-        @expand="$emit('open-git')"
-      />
-    </div>
-
     </template>
 
     <EnvVarsDrawer v-model="envDrawerVisible" :session-id="envVarsSessionId" :workspace="workspace || ''" />
@@ -460,14 +725,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
-import { FolderOpened, DocumentCopy, Share, Setting } from '@element-plus/icons-vue'
+import { ref, reactive, computed, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
+import { FolderOpened, DocumentCopy, Share, Setting, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import TodoChecklist from './TodoChecklist.vue'
 import AgentBadge from '../agent/AgentBadge.vue'
 import AgentSwitcher from '../chat/AgentSwitcher.vue'
 import SideTaskList from './SideTaskList.vue'
 import SubagentList from './SubagentList.vue'
+import SessionScheduledTasks from './SessionScheduledTasks.vue'
+import SessionSignalWatchers from './SessionSignalWatchers.vue'
 import GitChangeList from './GitChangeList.vue'
 import EnvVarsDrawer from '../chat/EnvVarsDrawer.vue'
 import FileTree from '../file-browser/FileTree.vue'
@@ -481,6 +749,7 @@ import { useGitRepos } from '../../composables/useGitRepos'
 import { useGitOperations } from '../../composables/useGitOperations'
 import { useModelContext } from '../../composables/useModelContext'
 import { useStreamWS } from '../../composables/useStreamWS'
+import { useSessionAutomation } from '../../composables/useSessionAutomation'
 import { getSessionCompaction } from '../../api'
 import type { SessionCompactionSummary } from '../../api'
 import type { GitChangedFile, GitOperationType } from '../../types/git'
@@ -492,6 +761,7 @@ import { copyText } from '../../utils/clipboard'
 import { dispatchLabel } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import { scaleSectionsToCapacity } from '../../stores/session/context-window'
+import { summarizeScheduledTasks, summarizeSignalWatchers } from '../../utils/sessionAutomation'
 
 const props = defineProps<{
   todos?: TodoItem[]
@@ -542,6 +812,7 @@ const emit = defineEmits<{
   'select-agent': [agentId: string]
 }>()
 
+const router = useRouter()
 const sessionStore = useSessionStore()
 const dispatch = computed(() => props.sessionId ? sessionStore.getSessionDispatch(props.sessionId) : undefined)
 
@@ -563,19 +834,133 @@ const { maxTokens } = useModelContext(currentModelId)
 
 const inspectorActiveTab = ref<'workspace' | 'filetree' | 'git'>('workspace')
 const contextDrawerOpen = ref(false)
-/** 进度列表的自动跟随入口（页签切回任务时重算，见下方 watch）。 */
+const workspaceScrollEl = ref<HTMLElement | null>(null)
+const isWorkspaceScrolled = ref(false)
+
+function onWorkspaceScroll() {
+  isWorkspaceScrolled.value = (workspaceScrollEl.value?.scrollTop ?? 0) > 4
+}
+
+/** 进度列表的自动跟随入口（页签切回任务或展开时重算）。 */
 const todoChecklist = ref<{ revealFocus: () => void } | null>(null)
-/** 边路任务列表的溢出渐隐重算入口（页签切回任务时重算）。 */
+/** 边路任务列表的溢出渐隐重算入口。 */
 const sideTaskList = ref<{ updateOverflowHint: () => void } | null>(null)
-/** 子代理列表的溢出渐隐重算入口（页签切回任务时重算）。 */
+/** 子代理列表的溢出渐隐重算入口。 */
 const subagentList = ref<{ updateOverflowHint: () => void } | null>(null)
 
-/** 进度标题旁摘要：与边路任务 / 子代理同款计数风格 */
+// ===== 当前会话关联的定时任务与信号哨兵 =====
+const numericSessionId = computed<number | null>(() => {
+  const sid = props.sessionId
+  if (sid == null || sid === '') return null
+  const n = Number(sid)
+  return Number.isInteger(n) && n > 0 ? n : null
+})
+
+/** 新建态无会话 id，子代理无自身定时任务/哨兵绑定，均不展示自动化卡片。 */
+const showAutomationSections = computed(() =>
+  !props.isNewTask && numericSessionId.value != null && props.viewType !== 'subagent',
+)
+
+const {
+  scheduledTasks,
+  signalWatchers,
+  scheduledLoading,
+  watchersLoading,
+  scheduledError,
+  watchersError,
+  refreshAll: refreshAutomation,
+  refreshScheduledTasks,
+  refreshSignalWatchers,
+  applyScheduledTaskUpdate,
+  applySignalWatcherUpdate,
+} = useSessionAutomation(numericSessionId, showAutomationSections)
+
+const scheduledSummary = computed(() => summarizeScheduledTasks(scheduledTasks.value))
+const watchersSummary = computed(() => summarizeSignalWatchers(signalWatchers.value))
+
+function openScheduledTasksSettings() {
+  void router.push('/settings/scheduled-tasks')
+}
+
+function openSignalWatchersSettings() {
+  void router.push('/settings/signal-watchers')
+}
+
+function openSessionById(sid: number) {
+  void router.push(`/tasks/${sid}`)
+}
+
+// ===== 进度摘要与状态 =====
 const todoProgressSummary = computed(() => {
   const list = props.todos
   if (!list || list.length === 0) return ''
   const done = list.filter(t => t.status === 'completed').length
   return done === list.length ? `${done}/${list.length} 已完成` : `${done}/${list.length}`
+})
+
+const todoProgressPercent = computed(() => {
+  const list = props.todos
+  if (!list || list.length === 0) return 0
+  const done = list.filter(t => t.status === 'completed').length
+  return Math.round((done / list.length) * 100)
+})
+
+const hasActiveTodos = computed(() =>
+  (props.todos ?? []).some(t => t.status === 'in_progress' || t.status === 'pending'),
+)
+
+const isAllTodosDone = computed(() =>
+  (props.todos?.length ?? 0) > 0 && !hasActiveTodos.value,
+)
+
+const hasRunningSideTask = computed(() =>
+  (props.sideTasks ?? []).some(t => ['RUNNING', 'RESUMING', 'WAITING_APPROVAL'].includes(t.phase)),
+)
+
+// ===== 智能折叠状态管理 =====
+type SectionKey = 'todos' | 'scheduled' | 'watchers' | 'sideTasks' | 'subagents'
+/** 用户在本会话中手动点过的折展覆写；切换会话时重置，让每个会话回到最合理的默认视图。 */
+const manualSectionOverrides = reactive<Partial<Record<SectionKey, boolean>>>({})
+
+function defaultSectionOpen(key: SectionKey): boolean {
+  switch (key) {
+    case 'todos':
+      // 有进行中/待办项时默认展开；全完成（如 66/66）或空时折叠为紧凑进度条，把首屏空间留给自动化与边路任务
+      return hasActiveTodos.value
+    case 'scheduled':
+      return scheduledTasks.value.length > 0
+    case 'watchers':
+      return signalWatchers.value.length > 0
+    case 'sideTasks':
+      return (props.sideTasks?.length ?? 0) > 0
+    case 'subagents':
+      return (props.subagents?.length ?? 0) > 0
+  }
+}
+
+function isSectionOpen(key: SectionKey): boolean {
+  const manual = manualSectionOverrides[key]
+  if (manual !== undefined) return manual
+  return defaultSectionOpen(key)
+}
+
+function toggleSection(key: SectionKey) {
+  const next = !isSectionOpen(key)
+  manualSectionOverrides[key] = next
+  if (next) {
+    void nextTick(() => {
+      if (key === 'todos') todoChecklist.value?.revealFocus()
+      if (key === 'sideTasks') sideTaskList.value?.updateOverflowHint()
+      if (key === 'subagents') subagentList.value?.updateOverflowHint()
+    })
+  }
+}
+
+watch(() => props.sessionId, () => {
+  for (const key of Object.keys(manualSectionOverrides) as SectionKey[]) {
+    delete manualSectionOverrides[key]
+  }
+  isWorkspaceScrolled.value = false
 })
 
 /** 当前中心区正在查看的边路任务会话 ID（仅 side_task 视图有效，供边路任务列表高亮选中态）。 */
@@ -593,7 +978,6 @@ const activeSubagentId = computed<number | null>(() => {
 })
 
 // 环境变量入口：仅 CLOUD 会话（LOCAL 用本机环境，不注入）且有会话 id 时可查看/维护。
-// effective-env 按会话归属鉴权，占位态（新建任务 / 占位边路 Tab）拿不到 id，不露入口。
 const showEnvVarsEntry = computed(() => props.executionMode === 'CLOUD' && !!props.sessionId)
 
 /** 新建会话没有工作区路径、也没有环境变量入口，仍要展示输入区当前选择。 */
@@ -607,14 +991,11 @@ const envVarsSessionId = computed(() => {
   const n = Number(sid)
   return Number.isFinite(n) ? n : null
 })
+
 const showFileTreeTab = computed(() => {
   if (props.executionMode === 'CLOUD') {
-    // 有会话走会话 provider。新建态还没有会话：显式工作区（通道群聊/私聊、总览「用于新任务」
-    // 复用的目录）走 owned 只读 provider，已选云端项目走 project provider，两者都能出树。
     return !!props.sessionId || !!props.projectKey || !!(props.isNewTask && props.newTaskWorkspace)
   }
-  // LOCAL：provider 层已按「本机执行端 → 直连 IPC / 其它端 → 服务端 WS 代理」分流
-  // （技术方案 2026-11-17 §4.3），无 electronAPI 环境不再抛 TypeError，保持原判据放行
   return !!props.workspace
 })
 
@@ -643,13 +1024,6 @@ const {
   selectRepo,
 } = useGitRepos(gitProviderRef)
 
-// 多仓库模式下按选中仓库包装 provider（单仓库直接透传）。
-// 用展开继承保留 WorkspaceGitProvider 全量方法，只覆写与选中仓库相关的几个，
-// 避免手写子集随接口扩展漏项（编译期不再报缺方法）。
-//
-// 仓库身份未就绪时返回 null（= 不发任何请求）：provider 刚换时 useGitRepos 会同步清空
-// 仓库列表，此时若照旧发请求就不带 repoPath，落到工作区根目录——多仓库工作区根目录
-// 不是 git 仓库，后端直接报「当前工作区不是 Git 仓库」并弹全局错误。
 const statusProviderRef = computed<WorkspaceGitProvider | null>(() => {
   const p = gitProviderRef.value
   if (!p) return null
@@ -678,8 +1052,6 @@ const {
   refreshRemote: refreshGitRemote,
 } = useGitStatus(statusProviderRef, { enabled: gitEnabled })
 
-// 切换仓库（statusProviderRef 变化）时立即清空旧仓库文件列表：
-// 避免窗口期「新 repoPath + 旧文件路径」打开 diff 导致内容错位，并让列表显示加载占位
 watch(statusProviderRef, () => {
   gitFiles.value = []
 })
@@ -688,24 +1060,23 @@ const showGitTab = computed(() => {
   if (!props.gitProvider) return false
   if (multiRepoMode.value) return true
   if (gitStatus.value?.isGit) return true
-  // Confirmed non-git: never show, even during a refresh
   if (gitStatus.value && !gitStatus.value.isGit) return false
-  // 仓库识别中（provider 刚换、仓库列表还在扫）不判负：否则 Tab 会先消失再出现。
-  // 此时 statusProviderRef 为 null，gitLoading 不会置位，只能看仓库扫描态。
   if (reposLoading.value) return true
-  // Only show while the initial probe is in flight (status still unknown)
   return gitLoading.value
 })
 
-// 上下文详情抽屉：任何有会话 id 的可检视对象都能打开（水位/构成/记忆/手动治理随该会话）
+/** Git 页签角标计数：多仓库显示有变更的仓库数，单仓库显示变更文件数。 */
+const gitTabBadgeCount = computed(() => {
+  if (multiRepoMode.value) return changedRepos.value.length
+  return gitStatus.value?.changedFileCount ?? 0
+})
+
+// 上下文详情抽屉：任何有会话 id 的可检视对象都能打开（子代理除外）
 const showContextDrawer = computed(() => !!props.sessionId && props.viewType !== 'subagent')
 
-// 轨迹入口：任何有会话 id 的可检视对象都能打开——徽标本身就是「执行中 / 已完成 / 失败」
-// 这些 run 状态的照面处。主会话用单例 Tab id 'trace'，边路 / 子代理按 'trace:{sid}' 并存，
-// 见 useCenterTabs.openTraceTab。占位边路 Tab（尚无真实会话 id）不露入口。
+// 轨迹入口：任何有会话 id 的可检视对象都能打开
 const showTraceEntry = computed(() => !!props.sessionId)
 
-/** 徽标点击：带上当前展示会话的 id（模板 v-if showTraceEntry 已保证非空，OD-17：不重复防御） */
 function openTrace() {
   emit('open-trace', props.sessionId!)
 }
@@ -714,15 +1085,12 @@ const gitSummaryVisible = computed(() => {
   if (!props.gitProvider) return false
   if (multiRepoMode.value) return true
   if (gitStatus.value?.isGit) return true
-  // 仓库识别中：status 尚未读取（statusProviderRef 为 null），不能据此判负
   if (reposLoading.value) return true
   if (gitLoading.value && gitStatus.value === null) return true
-  // 仓库发现 / 状态读取失败时给出可见提示，避免 Git 信息静默消失
   if (reposError.value || gitError.value) return true
   return false
 })
 
-/** 手动刷新 / 任务阶段结束自动刷新：先刷仓库列表与选中项，再刷选中仓库状态。 */
 async function refreshAll(remote = true) {
   await refreshRepos()
   if (gitEnabled.value) {
@@ -731,11 +1099,8 @@ async function refreshAll(remote = true) {
   }
 }
 
-// 写操作的运行态与 toast 文案与中央 Git 管理器 Tab 共用同一 composable（文案不漂移）；
-// 刷新时机留在本组件：侧边栏刷新仓库列表 + 选中仓库状态
 const { operation: gitOperation, run: runGitOperationBase } = useGitOperations(statusProviderRef)
 
-// 侧边栏只有一步提交 / 拉取 / 推送三种在途态；commit-with-message 仅中央 Tab 两步提交使用
 const gitOperationDisplay = computed<GitOperationType | null>(() =>
   gitOperation.value === 'commit' || gitOperation.value === 'pull' || gitOperation.value === 'push'
     ? gitOperation.value
@@ -746,8 +1111,6 @@ function runGitOperation(operation: 'commit' | 'pull' | 'push') {
   void runGitOperationBase(operation).then(() => refreshAll())
 }
 
-/** 侧栏一步提交此前是裸 ✓ 直接提交全部改动（提交信息由后端 LLM 生成），既无确认也无提示；
- *  中央 Git 管理器是两步提交（输入 / 生成提交信息后再提交）。这里补一次确认，避免误触。 */
 async function confirmSidebarCommit() {
   const count = gitFiles.value.length
   if (count === 0) return
@@ -763,7 +1126,6 @@ async function confirmSidebarCommit() {
   runGitOperation('commit')
 }
 
-/** 页签键盘导航：左右方向键在页签间移动焦点（tablist 约定）。 */
 function onTabKeydown(e: KeyboardEvent) {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
   const items = Array.from(panelEl.value?.querySelectorAll<HTMLElement>('.inspector-tab') ?? [])
@@ -779,17 +1141,14 @@ function handleRepoSelect(path: string) {
 }
 
 function handleRepoClick(path: string) {
-  // 与摘要行图标同一目的地：中央 Git 管理器，并选中被点的仓库。
-  // 不切右侧边栏 Git 页（仓库已删除时由管理器侧 selectRepo 忽略，避免切到对不上的仓库）。
   emit('open-git', path)
 }
 
-/** 摘要行 / Git 页签工具栏的「展开」入口：打开会话内的中央 Git 管理器 Tab（单例） */
 function openGitManager() {
   emit('open-git')
 }
 
-// ===== 上下文透视抽屉（技术方案 5.2 / 5.3 / 5.5） =====
+// ===== 上下文透视抽屉 =====
 const streamWS = useStreamWS()
 
 function openContextDrawer() {
@@ -798,7 +1157,6 @@ function openContextDrawer() {
 
 const contextManifest = computed(() => props.contextWindow?.manifest ?? null)
 const sectionStats = computed(() => contextManifest.value?.sections ?? [])
-/** 请求体体积（技术方案 2026-10-22）：与压缩触发同源，随 manifest 下发。 */
 const requestBytes = computed(() => contextManifest.value?.requestBytes ?? null)
 const payloadLimitBytes = computed(() => contextManifest.value?.payloadLimitBytes ?? 0)
 function formatPayloadBytes(bytes: number): string {
@@ -807,7 +1165,6 @@ function formatPayloadBytes(bytes: number): string {
   return mb >= 10 ? `${mb.toFixed(1)} MB` : `${mb.toFixed(2)} MB`
 }
 
-// 占比分母优先取 manifest 生效窗口，回退模型窗口 / contextWindow.maxTokens
 const effectiveWindowTokens = computed<number | null>(() =>
   contextManifest.value?.estimatedWindowTokens
   ?? maxTokens.value
@@ -821,7 +1178,6 @@ function tokensPct(tokens: number): number | null {
 }
 const waterLevelPct = computed(() => tokensPct(contextTokens.value))
 
-// 水位色调：<60% 常规，60–85% 提示，>85% 告警（与截图的三段式语义一致）
 const waterTone = computed(() => {
   const pct = waterLevelPct.value
   if (pct == null) return 'calm'
@@ -830,7 +1186,13 @@ const waterTone = computed(() => {
   return 'calm'
 })
 
-// 容量摘要：20.2万/26万（79%）口径，取分段着色时的两种数字的折中：估算/窗口 + 百分比
+const contextBadgeToneClass = computed(() => {
+  if (waterLevelPct.value == null) return ''
+  if (waterTone.value === 'alert') return 'tone-alert'
+  if (waterTone.value === 'warn') return 'tone-warn'
+  return ''
+})
+
 const capacitySummary = computed(() => {
   const pct = waterLevelPct.value
   const used = contextTokens.value
@@ -839,14 +1201,12 @@ const capacitySummary = computed(() => {
   return `${formatTokenCompact(used)}/${formatTokenCompact(window)}（${pct}%）`
 })
 
-// 构成行：按 token 从大到小。占比是四舍五入后的整数，同为 0% / 1% 时不能用来排序。
 type SectionRow = {
   key: string
   label: string
   tokens: number
   count?: number
   pct: number | null
-  /** 色阶档位：0/1/2 取主色三档，3 取弱化色 */
   rank: number
 }
 const sectionRows = computed<SectionRow[]>(() => {
@@ -864,7 +1224,6 @@ const sectionRows = computed<SectionRow[]>(() => {
   return rows
 })
 
-// 手动整理上下文
 const isRunning = computed(() =>
   ['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'].includes(props.phase),
 )
@@ -879,12 +1238,10 @@ async function handleCompactNow() {
   } catch {
     ElMessage.error('发送整理请求失败')
   } finally {
-    // 去抖防连点（服务端 signal 幂等，重复点击不叠加）；终态由 compaction_start/end 事件驱动
     setTimeout(() => { compactSubmitting.value = false }, 800)
   }
 }
 
-// 上次压缩摘要：折叠面板懒加载
 const summaryPanelOpen = ref(false)
 const summaryLoaded = ref(false)
 const summaryLoading = ref(false)
@@ -918,6 +1275,8 @@ watch(() => props.sessionId, () => {
   summaryLoaded.value = false
   summaryLoading.value = false
   compactionSummary.value = null
+  contextDrawerOpen.value = false
+  envDrawerVisible.value = false
 })
 
 watch([showFileTreeTab, showGitTab], () => {
@@ -929,15 +1288,8 @@ watch([showFileTreeTab, showGitTab], () => {
   }
 })
 
-// 切换会话后关闭抽屉：内容属于被切换走的会话，继续开着会让治理动作打到错误会话上
-watch(() => props.sessionId, () => {
-  contextDrawerOpen.value = false
-  envDrawerVisible.value = false
-})
-
 watch(inspectorActiveTab, (tab) => {
   if (tab === 'workspace') {
-    // 文件 / Git 页签隐藏期间列表尺寸为 0，切回任务页签时重新跟随当前任务并重算渐隐。
     void nextTick(() => {
       todoChecklist.value?.revealFocus()
       sideTaskList.value?.updateOverflowHint()
@@ -945,7 +1297,6 @@ watch(inspectorActiveTab, (tab) => {
     })
   }
   if (tab === 'git') {
-    // 方案5：切 Tab 只刷新选中仓库明细，不重复扫描仓库列表（挂载/手动/阶段结束才全量）
     if (gitEnabled.value) void refreshGit()
   }
 })
@@ -954,14 +1305,14 @@ const ACTIVE_GIT_REFRESH_PHASES = new Set(['RUNNING', 'RESUMING', 'WAITING_APPRO
 const TERMINAL_GIT_REFRESH_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'])
 
 watch(() => props.phase, (phase, oldPhase) => {
-  if (!oldPhase || !props.gitProvider) return
+  if (!oldPhase) return
   if (ACTIVE_GIT_REFRESH_PHASES.has(oldPhase) && TERMINAL_GIT_REFRESH_PHASES.has(phase)) {
-    void refreshAll(false)
+    if (props.gitProvider) void refreshAll(false)
+    // 本轮运行可能经工具创建/修改了定时任务或信号哨兵，回合收敛后同步刷新
+    if (showAutomationSections.value) void refreshAutomation()
   }
 })
 
-// Side tasks share the main session's workspace — when one of them finishes,
-// the git status may have changed even though the main session phase hasn't.
 watch(
   () => (props.sideTasks ?? []).map((t) => `${t.id}:${t.phase}`).join('|'),
   (_sig, oldSig) => {
@@ -985,7 +1336,6 @@ function handleOpenFile(payload: { path: string; title: string }) {
   emit('open-file', payload)
 }
 
-/** FileTree 经 defineExpose 暴露的能力（文件管理器的定位 / 刷新入口） */
 interface FileTreeInstance {
   reveal(relPath: string): Promise<void>
   refresh(): void
@@ -993,10 +1343,6 @@ interface FileTreeInstance {
 
 const fileTree = ref<FileTreeInstance | null>(null)
 
-/**
- * 文件管理器的「在文件树中显示」：文件树 Tab 未激活时它尚未挂载，
- * 先切回文件 Tab 再定位，保证目标可见。
- */
 async function revealInFileTree(relPath: string) {
   if (!showFileTreeTab.value) return
   if (inspectorActiveTab.value !== 'filetree') inspectorActiveTab.value = 'filetree'
@@ -1008,7 +1354,6 @@ function refreshFileTree() {
   fileTree.value?.refresh()
 }
 
-/** Git 管理器写操作后同步摘要。本地状态即可反映新分支与增删行数，不必再 fetch（管理器自己会确认远端）。 */
 function refreshGitStatus() {
   void refreshAll(false)
 }
@@ -1094,31 +1439,22 @@ const phaseClass = computed(() => {
   }
 })
 
-/** 已有会话的空闲态继续隐藏徽标（尚无 run，没有轨迹可点）。新建会话要露出「空闲」占位。 */
 const showIdlePlaceholder = computed(() => !!props.isNewTask && phaseClass.value === 'idle')
 
 const displayTitle = computed(() => props.title || '新任务')
 
-// 通道工作区展示名与任务面板分组共用 groupAliases：用户在分组上重命名后，
-// 右侧边栏 / 输入区芯片 / 新建下拉必须同步显示，避免回落到 chatId 推导名。
 const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
 const workspaceLabel = computed(() => {
-  // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
   void channelLabelsVersion.value
-  // 新建态 TaskView 会把 workspace 清空（避免文件 provider 使用未建目录），通道标签改用
-  // 输入区当前选择 newTaskWorkspace；LOCAL 路径不参与通道别名，防止本地同名目录误判。
   const labelWorkspace = props.isNewTask ? (props.newTaskWorkspace || props.workspace) : props.workspace
   if (props.executionMode === 'CLOUD') {
-    // 边路任务视图的 workspace 属于主会话，私聊分组 key 必须用主会话 Agent；
-    // 新建态则用当前选中的 newTaskAgentId（由 inspectorAgentId 传入）。
     const channelAgentId = props.isNewTask ? props.agentId : (props.workspaceAgentId || props.agentId)
     const channelLabel = channelWorkspaceLabel(labelWorkspace, props.projectKey, channelAgentId, groupAliases.value)
     if (channelLabel) return channelLabel
   }
   if (props.isNewTask) {
-    // 与输入区工作区芯片同一口径：选中哪个就显示哪个。
     if (props.executionMode === 'LOCAL') {
       if (!props.workspace) return '选择目录'
       const parts = props.workspace.replace(/\\/g, '/').split('/').filter(Boolean)
@@ -1140,7 +1476,6 @@ const workspaceLabel = computed(() => {
     }) || '工作区'
   }
   if (props.executionMode === 'CLOUD') {
-    // 话题多会话下 sessionTitle 是话题标题而非群名，工作区标签不读会话标题。
     return cloudWorkspaceIndicator(props.executionMode, props.workspace, props.projectKey)
   }
   return props.workspace || ''
@@ -1162,8 +1497,6 @@ function formatTokenCompact(value: number): string {
 
 const contextTokens = computed(() => {
   if (!props.contextWindow) return 0
-  // estimated = 服务端活跃上下文（锚点 + 模型 prompt token）；actual = 最近一次真实 prompt_tokens。
-  // 取较大值，避免增量阶段被偏小的 stale actual 压住占比。构成明细向这个数分摊，不反过来改容量。
   const estimated = props.contextWindow.estimated || 0
   const actual = props.contextWindow.actual || 0
   const tokens = Math.max(estimated, actual)
@@ -1180,7 +1513,6 @@ const contextDisplay = computed(() => {
   if (contextPercentage.value !== null) {
     return `${Math.round(contextPercentage.value)}%`
   }
-  // Fallback: show only tokens if maxTokens is not available
   return formatTokenCompact(contextTokens.value)
 })
 
@@ -1192,11 +1524,6 @@ const contextTooltip = computed(() => {
   return formatTokenCompact(contextTokens.value)
 })
 
-/**
- * 子代理只读徽标：恢复 0.0.244 之前的展示口径——有自身上下文水位才显示，
- * 但不提供抽屉入口（手动整理 / 记忆注入只对主会话与边路任务开放）。
- * 不能复用 showContextDrawer：那个条件专门排除了子代理。
- */
 const showSubagentContextBadge = computed(
   () => props.viewType === 'subagent' && !!props.sessionId && !!contextDisplay.value,
 )
@@ -1206,7 +1533,7 @@ const showNewTaskContextBadge = computed(() => !!props.isNewTask && props.viewTy
 const panelEl = ref<HTMLElement | null>(null)
 const panelWidth = ref<number | null>(null)
 const MIN_WIDTH = 200
-const MAX_WIDTH = 480
+const MAX_WIDTH = 520
 
 const panelStyle = computed(() => {
   const style: Record<string, string> = { minWidth: `${MIN_WIDTH}px` }
@@ -1223,7 +1550,7 @@ function getClientX(e: MouseEvent | TouchEvent): number {
 function onResizeStart(e: MouseEvent | TouchEvent) {
   e.preventDefault()
   const startX = getClientX(e)
-  const startWidth = panelWidth.value ?? (panelEl.value?.offsetWidth ?? 280)
+  const startWidth = panelWidth.value ?? (panelEl.value?.offsetWidth ?? 292)
 
   function onMove(ev: MouseEvent | TouchEvent) {
     const newWidth = startWidth - (getClientX(ev) - startX)
@@ -1249,13 +1576,17 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 </script>
 
 <style scoped>
+/* ============================================
+   右侧检查器：与左栏（--panel-bg）对称收框，
+   内容区用轻浮白卡（--panel-surface）+ 智能折展分区。
+   ============================================ */
 .task-inspector {
   position: relative;
-  width: var(--aw-inspector-width, 280px);
+  width: var(--aw-inspector-width, 292px);
   flex-shrink: 0;
-  border-left: 1px solid var(--aw-divider-soft);
+  border-left: 1px solid var(--panel-line);
   overflow: hidden;
-  background: var(--aw-canvas);
+  background: var(--panel-bg);
   display: flex;
   flex-direction: column;
 }
@@ -1264,14 +1595,58 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   display: none;
 }
 
+/* 拖拽把手完全落在面板内侧，不再被 overflow:hidden 裁掉一半 */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: var(--aw-z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 1px;
+}
+
+.resize-handle::before {
+  content: '';
+  width: 2px;
+  height: 36px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.15s ease, height 0.15s ease;
+}
+
+.resize-handle:hover::before,
+.resize-handle:active::before {
+  background: var(--aw-primary);
+  height: 56px;
+}
+
+/* ===== 顶部吸顶分段页签栏 ===== */
+.inspector-header {
+  flex-shrink: 0;
+  padding: 8px 10px;
+  background: var(--panel-bg);
+  border-bottom: 1px solid transparent;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+  z-index: 2;
+}
+
+.inspector-header.is-scrolled {
+  border-bottom-color: var(--panel-line);
+  box-shadow: var(--aw-shadow-scroll);
+}
+
 .inspector-tabs {
   display: flex;
   gap: 2px;
-  margin: 8px 12px 4px;
   padding: 3px;
-  border-radius: var(--aw-radius-sm);
-  background: var(--panel-bg);
-  flex-shrink: 0;
+  border-radius: 9px;
+  background: var(--panel-hover);
 }
 
 .inspector-tab {
@@ -1279,24 +1654,23 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   font-family: inherit;
   font-size: var(--aw-text-fine);
   font-weight: 500;
   color: var(--panel-muted);
   background: transparent;
   border: none;
-  border-radius: var(--panel-row-radius);
+  border-radius: 6.5px;
   cursor: pointer;
-  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease, box-shadow var(--aw-motion-fast) ease;
   white-space: nowrap;
 }
 
 .inspector-tab:hover {
   color: var(--panel-ink);
-  background: var(--panel-hover);
 }
 
 .inspector-tab.active {
@@ -1310,11 +1684,48 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
+.tab-icon {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.inspector-tab.active .tab-icon {
+  opacity: 1;
+  color: var(--aw-primary);
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* ===== 内容滚动区 ===== */
 .inspector-tab-content {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
   scrollbar-width: none;
+}
+
+.inspector-tab-content::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 18px;
 }
 
 .inspector-tab-content.file-tree-tab,
@@ -1323,152 +1734,28 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  background: var(--panel-surface);
 }
 
-.inspector-section {
-  margin-bottom: 20px;
+/* ===== 统一浮起卡片基础层 ===== */
+.inspector-card {
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  box-shadow: var(--aw-shadow-card);
 }
 
-.section-header {
+/* ===== 1. Hero 概览卡 ===== */
+.hero-card {
+  padding: 12px 12px 11px;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.section-header .section-title {
-  margin: 0;
-}
-
-/* 计数统一为灰底胶囊（此前是裸等宽文字，与左栏 .count-pill、Git 工具条胶囊并存成 4 种） */
-.section-count {
-  padding: 1px 6.5px;
-  border-radius: var(--aw-radius-pill);
-  background: var(--panel-hover);
-  color: var(--panel-muted);
-  font-size: var(--aw-text-micro);
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-}
-
-/* 分区标题与左栏分组标签同口径：12px/600 + muted，做三级信息降级。
-   此前是 14px/600 + uppercase + 正字距——uppercase 对中文无效，是从英文设计稿抄来的残留。 */
-.section-title {
-  margin: 0 0 8px;
-  font-size: var(--aw-text-fine);
-  font-weight: 600;
-  color: var(--panel-muted);
-}
-
-/* 右栏宽度有限：描述允许两行，避免被单行省略截得看不出差异 */
-.agent-section :deep(.agent-badge-desc) {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-}
-
-/* 把手左半（-8px）落在父级 overflow:hidden 之外被裁掉，实际可拖区只剩 8px；
-   改为整体落在面板内侧，握把贴左缘。 */
-.resize-handle {
-  position: absolute;
-  top: 0;
-  left: -8px;
-  width: 16px;
-  height: 100%;
-  cursor: col-resize;
-  touch-action: none;
-  z-index: var(--aw-z-sticky);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.resize-handle::before {
-  content: '';
-  width: 2px;
-  height: 32px;
-  border-radius: 1px;
-  background: var(--aw-hairline);
-  transition: background 0.15s, height 0.15s;
-}
-
-.resize-handle:hover::before,
-.resize-handle:active::before {
-  background: var(--aw-primary);
-  height: 48px;
-}
-
-/* ===== 窄屏（≤768px）右侧栏紧凑 =====
-   手机上面板只有 180px：默认度量下 Git 摘要行会把「工作区干净」在词中间折成两行，
-   图标与箭头跟着错位。这里只调窄屏度量，不改结构（不做移动端布局重构）。 */
-@media (max-width: 768px) {
-  .inspector-tab-content {
-    padding: 12px;
-  }
-
-  .task-status-row {
-    gap: 6px;
-  }
-
-  .phase-badge,
-  .context-badge {
-    padding: 0 8px;
-  }
-
-  /* 分支名与状态改为上下两行，不再在词中间折断 */
-  .git-summary {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-  }
-
-  .git-branch,
-  .git-clean,
-  .git-muted,
-  .git-stat {
-    white-space: nowrap;
-  }
-
-  /* 分支名过长时省略，不撑破面板 */
-  .git-branch {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-@media (max-width: 768px), (pointer: coarse) {
-  .resize-handle {
-    width: 44px;
-    left: -22px;
-  }
-
-  .resize-handle::before {
-    width: 6px;
-    height: 56px;
-    border-radius: 3px;
-  }
-
-  .resize-handle:hover::before,
-  .resize-handle:active::before {
-    width: 8px;
-    height: 72px;
-  }
-}
-
-.task-info-section {
-  border-bottom: 1px solid var(--aw-divider-soft);
-  padding-bottom: 12px;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .task-info-top {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 8px;
 }
 
 .task-title-group {
@@ -1479,25 +1766,46 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .task-title-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
   min-width: 0;
 }
 
 .task-title {
-  margin: 0;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: calc(100% + 8px);
   font-family: var(--aw-font-display);
-  font-size: var(--aw-text-body);
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.38;
   color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
   word-break: break-word;
   cursor: pointer;
-  border-radius: var(--aw-radius-xs);
+  border-radius: 6px;
   transition: background var(--aw-motion-fast) ease;
+}
+
+.task-title-text {
+  min-width: 0;
+}
+
+.task-title-edit-cue {
+  flex-shrink: 0;
+  color: var(--panel-muted-light);
+  opacity: 0;
+  transition: opacity var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
 }
 
 .task-title:not(.readonly):hover {
   background: var(--panel-hover);
+}
+
+.task-title:not(.readonly):hover .task-title-edit-cue {
+  opacity: 0.9;
+  color: var(--panel-muted);
 }
 
 .task-title:not(.readonly):focus-visible {
@@ -1513,13 +1821,14 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   width: 100%;
   margin: 0;
   font-family: var(--aw-font-display);
-  font-size: var(--aw-text-body);
+  font-size: 15px;
   font-weight: 600;
-  color: var(--aw-ink);
+  line-height: 1.38;
+  color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
-  background: var(--aw-surface-pearl);
+  background: var(--panel-surface-subtle);
   border: 1px solid var(--aw-primary);
-  border-radius: var(--aw-radius-xs);
+  border-radius: 6px;
   padding: 2px 6px;
   outline: none;
   box-sizing: border-box;
@@ -1528,15 +1837,250 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .task-status-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
+/* 状态 / 上下文双徽标 */
+.phase-badge,
+.context-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--aw-radius-pill);
+  font-family: inherit;
+  font-size: var(--aw-text-fine);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: var(--aw-tracking);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.phase-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.phase-badge.running::before {
+  display: none;
+}
+
+.phase-badge-action {
+  cursor: pointer;
+  transition: filter var(--aw-motion-fast) ease;
+}
+
+.phase-badge-action:hover {
+  filter: brightness(0.95);
+}
+
+.badge-cue {
+  opacity: 0.55;
+  margin-left: -1px;
+  transition: transform var(--aw-motion-fast) ease, opacity var(--aw-motion-fast) ease;
+}
+
+.phase-badge-action:hover .badge-cue {
+  opacity: 1;
+  transform: translateX(1px);
+}
+
+.phase-badge.running {
+  color: var(--aw-primary);
+  background: var(--aw-primary-hover);
+}
+
+.phase-badge.waiting {
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+}
+
+.phase-badge.completed {
+  color: var(--panel-green);
+  background: var(--panel-green-soft);
+}
+
+.phase-badge.failed {
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
+}
+
+.phase-badge.cancelled {
+  color: var(--panel-muted);
+  background: var(--panel-hover);
+}
+
+.phase-badge.idle {
+  display: none;
+}
+
+.phase-badge.idle.is-placeholder {
+  display: inline-flex;
+  color: var(--panel-muted);
+  background: var(--panel-hover);
+}
+
+.phase-breath-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.context-badge {
+  color: var(--panel-muted);
+  background: var(--panel-hover);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color var(--aw-motion-fast) ease, background var(--aw-motion-fast) ease;
+}
+
+.context-badge:hover {
+  color: var(--aw-primary);
+  background: var(--aw-primary-hover);
+}
+
+.context-badge.tone-warn {
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
+}
+
+.context-badge.tone-alert {
+  color: var(--panel-red);
+  background: var(--panel-red-soft);
+}
+
+.context-badge.is-readonly {
+  cursor: default;
+}
+
+.context-badge.is-readonly:hover {
+  color: var(--panel-muted);
+  background: var(--panel-hover);
+}
+
+.ctx-micro-track {
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ctx-micro-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.25s ease;
+}
+
+.ctx-micro-fill.is-calm { background: var(--aw-primary); }
+.ctx-micro-fill.is-warn { background: var(--panel-amber); }
+.ctx-micro-fill.is-alert { background: var(--panel-red); }
+
+/* ===== 2. 环境配置卡（智能体 + 工作区） ===== */
+.env-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.env-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.env-divider {
+  height: 1px;
+  background: var(--panel-line);
+  margin-inline: -12px;
+}
+
+.card-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.card-eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--panel-muted);
+  line-height: 1.3;
+}
+
+.eyebrow-hint {
+  font-size: 10.5px;
+  color: var(--panel-muted-light);
+  opacity: 0;
+  transition: opacity var(--aw-motion-fast) ease;
+}
+
+.agent-section:hover .eyebrow-hint {
+  opacity: 1;
+}
+
+.agent-switch-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.agent-switch-content :deep(.agent-badge) {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-switch-chevron {
+  opacity: 0.45;
+  transition: opacity var(--aw-motion-fast) ease, transform var(--aw-motion-fast) ease;
+}
+
+.agent-section:hover .agent-switch-chevron {
+  opacity: 0.9;
+  transform: translateX(1px);
+}
+
+.agent-section :deep(.agent-switch-trigger) {
+  margin-inline: -6px;
+  width: calc(100% + 12px);
+  padding: 4px 6px;
+  border-radius: 7px;
+}
+
+.agent-section :deep(.agent-switch-trigger:hover) {
+  background: var(--panel-hover);
+}
+
+.agent-section :deep(.agent-badge-desc) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+
+/* 工作区行 */
 .workspace-rows {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .task-workspace-row {
@@ -1548,25 +2092,23 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .workspace-info-row {
   align-items: flex-start;
-  padding: 4px 2px;
+  padding: 5px 2px;
 }
 
 .workspace-info-row .workspace-icon {
   margin-top: 2px;
 }
 
-/* 工作区行是中央「文件管理」Tab 的入口：整行可点（键盘 enter / space 同效）。
-   负边距与同区块的环境变量 / Git 摘要行对齐，悬停底色范围才一致。 */
 .workspace-info-row.is-clickable {
   margin-inline: -6px;
-  padding: 4px 8px;
-  border-radius: var(--aw-radius-sm);
+  padding: 5px 8px;
+  border-radius: 7px;
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color var(--aw-motion-fast) ease;
 }
 
 .workspace-info-row.is-clickable:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
 .workspace-info-row.is-clickable:focus-visible {
@@ -1577,13 +2119,13 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .workspace-action-row {
   margin-inline: -6px;
   padding: 5px 8px;
-  border-radius: var(--aw-radius-sm);
+  border-radius: 7px;
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color var(--aw-motion-fast) ease;
 }
 
 .workspace-action-row:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
 .workspace-action-row.is-multi-list {
@@ -1595,7 +2137,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .task-workspace-row .workspace-icon {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   flex-shrink: 0;
 }
 
@@ -1603,44 +2145,52 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   flex: 1;
   min-width: 0;
   text-align: left;
-  font-size: var(--aw-text-caption);
+  font-size: 13px;
   line-height: 18px;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
 }
 
 .workspace-chevron {
   flex-shrink: 0;
-  color: var(--aw-ink-muted-40);
-  transition: color 0.15s, transform 0.15s;
+  color: var(--panel-muted-light);
+  transition: color var(--aw-motion-fast) ease, transform var(--aw-motion-fast) ease;
 }
 
-.workspace-action-row:hover .workspace-chevron {
-  color: var(--aw-ink-muted-64);
+.workspace-action-row:hover .workspace-chevron,
+.workspace-info-row.is-clickable:hover .workspace-chevron {
+  color: var(--panel-muted);
   transform: translateX(1px);
 }
 
 .workspace-path-wrap {
   position: relative;
-  display: inline;
+  flex: 1;
   min-width: 0;
   line-height: 18px;
 }
 
 .task-workspace-row .workspace-path {
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   font-family: var(--aw-font-mono);
-  font-size: 13px;
-  /* 与同区块的 Git 摘要 / 环境变量入口同基准（全局 1.47≈20.6px 会让四行文字两种行高） */
+  font-size: 12.5px;
   line-height: 18px;
   word-break: break-all;
 }
 
-/* 云端项目 / 通道名称多为中文与标识混排，用正文字体更柔和自然 */
 .task-workspace-row .workspace-path.is-cloud {
   font-family: inherit;
-  font-size: var(--aw-text-caption);
+  font-size: 13px;
   letter-spacing: var(--aw-tracking);
+}
+
+.env-vars-entry {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  width: calc(100% + 12px);
 }
 
 .git-summary {
@@ -1648,13 +2198,12 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   flex: 1;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  font-size: var(--aw-text-caption);
+  font-size: 13px;
   line-height: 18px;
 }
 
-/* 摘要行是中央 Git 管理器 Tab 的入口：整行可点（键盘 enter 同效） */
 .git-summary-row {
   cursor: pointer;
 }
@@ -1675,7 +2224,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   background: transparent;
   padding: 1px 0;
   cursor: pointer;
-  font-size: var(--aw-text-caption);
+  font-size: 12.5px;
   line-height: 18px;
   width: 100%;
   text-align: left;
@@ -1691,7 +2240,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink);
+  color: var(--panel-ink);
 }
 
 .git-repo-meta {
@@ -1707,31 +2256,203 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
-.git-repo-count,
 .git-repo-stat {
   flex-shrink: 0;
   margin-left: auto;
 }
 
-.git-repo-count {
-  font-family: var(--aw-font-mono);
-  color: var(--aw-ink-muted-48);
-}
-
 .git-unavailable-note {
   width: 100%;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
+  font-size: var(--aw-text-fine);
 }
 
+/* ===== 3~7. 可折展活动卡片（进度 / 定时任务 / 信号哨兵 / 边路任务 / 子代理） ===== */
+.disclosure-card {
+  overflow: hidden;
+}
+
+.disclosure-head {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.disclosure-toggle {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--panel-ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--aw-motion-fast) ease;
+}
+
+.disclosure-toggle:hover {
+  background: var(--panel-hover);
+}
+
+.disclosure-toggle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
+}
+
+.section-icon {
+  flex-shrink: 0;
+  color: var(--panel-muted);
+}
+
+.section-icon.is-accent { color: var(--aw-primary); }
+.section-icon.is-success { color: var(--panel-green); }
+.section-icon.is-danger { color: var(--panel-red); }
+.section-icon.is-teal { color: var(--tab-side-task); }
+.section-icon.is-violet { color: var(--tab-subagent); }
+
+.section-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--panel-ink);
+  white-space: nowrap;
+}
+
+.section-count {
+  padding: 1px 6.5px;
+  border-radius: var(--aw-radius-pill);
+  font-size: 10.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.section-count.tone-muted {
+  background: var(--panel-hover);
+  color: var(--panel-muted);
+}
+
+.section-count.tone-primary {
+  background: var(--aw-primary-lighter);
+  color: var(--aw-primary);
+}
+
+.section-count.tone-green {
+  background: var(--panel-green-soft);
+  color: var(--panel-green);
+}
+
+.section-count.tone-amber {
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
+}
+
+.section-count.tone-red {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+}
+
+.section-count.tone-violet {
+  background: var(--panel-violet-soft);
+  color: var(--panel-violet);
+}
+
+.disclosure-chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--panel-muted-light);
+  transition: transform 0.16s ease, color var(--aw-motion-fast) ease;
+}
+
+.disclosure-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+.disclosure-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  flex-shrink: 0;
+}
+
+.head-micro-icon {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--panel-muted);
+  cursor: pointer;
+  transition: background-color var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
+}
+
+.head-micro-icon:hover:not(:disabled) {
+  background: var(--panel-hover);
+  color: var(--panel-ink);
+}
+
+.head-micro-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.card-progress-track {
+  height: 2.5px;
+  margin: 0 10px 8px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-hover);
+  overflow: hidden;
+}
+
+.card-progress-fill {
+  height: 100%;
+  border-radius: var(--aw-radius-pill);
+  background: var(--aw-primary);
+  transition: width 0.3s ease;
+}
+
+.card-progress-fill.is-done {
+  background: var(--panel-green);
+}
+
+.disclosure-body {
+  padding: 2px 10px 10px;
+}
+
+.is-spinning {
+  animation: inspector-spin 0.9s linear infinite;
+}
+
+@keyframes inspector-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ===== Git 页签与工作区辅助样式 ===== */
 .git-repo-select-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--aw-divider-soft);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--panel-line);
   flex-shrink: 0;
 }
 
@@ -1822,7 +2543,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .git-branch {
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   word-break: break-all;
 }
 
@@ -1836,13 +2557,13 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .git-del { color: var(--aw-diff-del); }
 .git-clean,
 .git-muted {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .git-state {
   padding: 24px 16px;
   text-align: center;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   font-size: var(--aw-text-caption);
 }
 
@@ -1859,8 +2580,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .workspace-copy-btn {
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
+  width: 22px;
+  height: 22px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -1868,7 +2589,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   border: none;
   background: transparent;
   border-radius: var(--aw-radius-xs);
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s, background 0.15s, color 0.15s;
@@ -1881,137 +2602,11 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .workspace-copy-btn:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--panel-hover);
   color: var(--aw-primary);
 }
 
-/* 工作区「环境变量」整行入口按钮：重置 button 默认样式，沿用 .workspace-action-row 视觉。
-   浏览器给 button 的默认字号是 13.333px，不继承正文。图标是 1em，漏掉 font-size
-   时齿轮会比同列文件夹（正文 17px）小一圈。 */
-.env-vars-entry {
-  appearance: none;
-  border: none;
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
-  width: calc(100% + 12px);
-}
-
-/* 状态行两枚徽标（状态 / 上下文）共用同一套盒度量：字号、高度、内边距、圆角、字重、字体。
-   两者原本就是同一套（14px + 3px 10px + 11px 圆角），中途只改了状态徽标，导致并排时大小不一，
-   所以这里合并成一条规则，避免以后再各改各的。 */
-.phase-badge,
-.context-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--aw-radius-pill);
-  font-family: inherit;
-  font-size: var(--aw-text-caption);
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: var(--aw-tracking);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* 与左栏 .status-pill 同款：胶囊 + 5px 圆点取 currentColor */
-.phase-badge::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
-/* 运行态由模板里的 .phase-breath-dot 呼吸点承担，不再叠一个 ::before 圆点 */
-.phase-badge.running::before {
-  display: none;
-}
-
-/* 徽标是「运行轨迹」的入口（button）：主会话 / 边路 / 子代理视图均可点 */
-.phase-badge-action {
-  cursor: pointer;
-  transition: filter 0.15s;
-}
-
-.phase-badge-action:hover {
-  filter: brightness(0.95);
-}
-
-.phase-badge.running {
-  color: var(--aw-primary);
-  background: var(--aw-primary-hover);
-}
-
-.phase-badge.waiting {
-  color: var(--panel-amber);
-  background: var(--panel-amber-soft);
-}
-
-.phase-badge.completed {
-  color: var(--panel-green);
-  background: var(--panel-green-soft);
-}
-
-.phase-badge.failed {
-  color: var(--panel-red);
-  background: var(--panel-red-soft);
-}
-
-.phase-badge.cancelled {
-  color: var(--panel-muted);
-  background: var(--panel-hover);
-}
-
-/* 空闲态此前 display:none，「空」与「空闲」不可区分；现在显示为灰胶囊 */
-.phase-badge.idle,
-.phase-badge.idle.is-placeholder {
-  display: inline-flex;
-  color: var(--panel-muted);
-  background: var(--panel-hover);
-}
-
-.phase-breath-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.context-badge {
-  color: var(--aw-ink-muted-48);
-  background: var(--panel-hover);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s;
-}
-
-.context-badge:hover {
-  color: var(--aw-primary);
-  background: var(--aw-primary-hover);
-}
-
-/* 子代理只读徽标：可看占比，不可点开详情 */
-.context-badge.is-readonly {
-  cursor: default;
-}
-
-.context-badge.is-readonly:hover {
-  color: var(--aw-ink-muted-48);
-  background: var(--panel-hover);
-}
-
-.inspector-tab-content::-webkit-scrollbar {
-  display: none;
-}
-
-/* 文件树、Git 变更列表在子组件里滚动，同样不显示滚动条 */
+/* 文件树、Git 变更列表在子组件里滚动，隐藏滚动条 */
 .file-tree-tab :deep(.file-tree-content),
 .git-tab :deep(.git-tree) {
   scrollbar-width: none;
@@ -2022,32 +2617,66 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   display: none;
 }
 
-[data-theme="dark"] .task-inspector {
-  background: var(--aw-canvas);
-}
-
-[data-theme="dark"] .git-repo-select-row {
-  border-bottom-color: var(--aw-hairline);
-}
-
-[data-theme="dark"] .inspector-tabs {
-  border-bottom-color: var(--aw-hairline);
-}
-
-[data-theme="dark"] .task-info-section {
-  border-bottom-color: var(--aw-hairline);
-}
-
-[data-theme="dark"] .workspace-copy-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--aw-primary);
-}
-
 [data-theme="dark"] .phase-badge-action:hover {
   filter: brightness(1.15);
 }
 
-/* 徽标底色已全部走 --panel-* 令牌（暗色自动跟随），不再需要暗色覆盖块 */
+/* ===== 窄屏（≤768px）右侧栏紧凑 ===== */
+@media (max-width: 768px) {
+  .workspace-scroll {
+    padding: 2px 8px 14px;
+    gap: 6px;
+  }
+
+  .hero-card,
+  .env-card {
+    padding: 9px 10px;
+  }
+
+  .task-status-row {
+    gap: 5px;
+  }
+
+  .phase-badge,
+  .context-badge {
+    padding: 0 7px;
+  }
+
+  .ctx-micro-track {
+    display: none;
+  }
+
+  .git-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .git-branch,
+  .git-clean,
+  .git-muted,
+  .git-stat {
+    white-space: nowrap;
+  }
+
+  .git-branch {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .resize-handle {
+    width: 24px;
+  }
+
+  .resize-handle::before {
+    width: 4px;
+    height: 48px;
+    border-radius: 2px;
+  }
+}
 
 /* ===== 上下文透视抽屉 ===== */
 .context-drawer-body {
@@ -2093,7 +2722,6 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   font-size: 12px;
   color: var(--aw-ink-muted-48, #9ca3af);
 }
-/* --- 容量条：上方一行数值 + 一条粗轨道（三段式色调） --- */
 .ctx-capacity-head {
   display: flex;
   align-items: baseline;
@@ -2119,21 +2747,14 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   border-radius: 4px;
   transition: width 0.25s ease, background 0.25s ease;
 }
-.ctx-track-fill.is-calm {
-  background: var(--aw-primary, #0066cc);
-}
-.ctx-track-fill.is-warn {
-  background: var(--aw-warning, #ff9f0a);
-}
-.ctx-track-fill.is-alert {
-  background: var(--aw-danger, #ff3b30);
-}
+.ctx-track-fill.is-calm { background: var(--aw-primary, #0066cc); }
+.ctx-track-fill.is-warn { background: var(--aw-warning, #ff9f0a); }
+.ctx-track-fill.is-alert { background: var(--aw-danger, #ff3b30); }
 .ctx-capacity-foot {
   font-size: 11px;
   color: var(--aw-ink-muted-40, #999);
   line-height: 1.5;
 }
-/* --- 构成：圆点 + 标签 + 占比/token，紧凑行 --- */
 .ctx-sections {
   display: flex;
   flex-direction: column;
@@ -2249,16 +2870,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   color: var(--aw-ink, #1f2937);
 }
 
-[data-theme="dark"] .ctx-block-title {
-  color: var(--aw-ink, #e5e7eb);
-}
-[data-theme="dark"] .ctx-capacity-value {
-  color: var(--aw-ink-muted-64, #a1a1a6);
-}
-[data-theme="dark"] .ctx-section-label {
-  color: var(--aw-ink, #e5e7eb);
-}
-[data-theme="dark"] .ctx-summary-text {
-  color: var(--aw-ink, #e5e7eb);
-}
+[data-theme="dark"] .ctx-block-title { color: var(--aw-ink, #e5e7eb); }
+[data-theme="dark"] .ctx-capacity-value { color: var(--aw-ink-muted-64, #a1a1a6); }
+[data-theme="dark"] .ctx-section-label { color: var(--aw-ink, #e5e7eb); }
+[data-theme="dark"] .ctx-summary-text { color: var(--aw-ink, #e5e7eb); }
 </style>

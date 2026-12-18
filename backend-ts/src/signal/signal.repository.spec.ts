@@ -231,4 +231,16 @@ describe('回归（signal.repository）', () => {
       expect(scan!.params).toEqual(['2026-10-14 10:00:00']);
     });
   });
+
+  describe('listByUserAndSession 会话关联查询', () => {
+    it('同时覆盖 specified_session_id / reuse_session_id / triggered_session_id 三种关联', async () => {
+      const h = capture();
+      await h.repo.listByUserAndSession(7, 42);
+      const q = h.calls.find((c) => c.sql.includes('specified_session_id = ?'));
+      expect(q).toBeDefined();
+      expect(q!.sql).toContain('reuse_session_id = ?');
+      expect(q!.sql).toContain('triggered_session_id = ?');
+      expect(q!.params).toEqual([7, 42, 42, 42]);
+    });
+  });
 });

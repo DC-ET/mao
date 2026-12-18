@@ -406,3 +406,25 @@ describe('POST/PUT /v1/signal-watchers 指定执行会话（V197）', () => {
     expect((res.json() as { data: { specifiedSessionId: number | null } }).data.specifiedSessionId).toBe(42);
   });
 });
+
+describe('GET /v1/signal-watchers?sessionId= 会话关联筛选', () => {
+  it('按 sessionId 筛选指定会话与复用会话哨兵', async () => {
+    const h = makeHarness(
+      watcher({ id: 1, name: '指定42', triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42 }),
+      [
+        watcher({ id: 2, name: '复用42', triggerMode: 'REUSE_SESSION', reuseSessionId: 42 }),
+        watcher({ id: 3, name: '其他会话', triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 99 }),
+      ],
+    );
+    const res = await h.app.inject({ method: 'GET', url: '/v1/signal-watchers?sessionId=42' });
+    expect(res.statusCode).toBe(200);
+    const data = (res.json() as { data: Array<{ id: number; name: string }> }).data;
+    expect(data.map((w) => w.id)).toEqual([1, 2]);
+  });
+
+  it('sessionId 非正整数时拒绝并返回参数错误', async () => {
+    const h = makeHarness(watcher());
+    const res = await h.app.inject({ method: 'GET', url: '/v1/signal-watchers?sessionId=abc' });
+    expect(failureOf(res).message).toContain('sessionId 必须为正整数');
+  });
+});

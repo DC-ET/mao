@@ -4,7 +4,7 @@
       暂无任务清单
     </div>
     <template v-else>
-      <div class="todo-progress-bar" aria-hidden="true">
+      <div v-if="!hideProgressBar" class="todo-progress-bar" aria-hidden="true">
         <div class="todo-progress-fill" :style="{ width: progressPercent + '%' }"></div>
       </div>
       <div
@@ -42,6 +42,7 @@ import { focusScrollDelta } from '../../utils/todoScroll'
 
 const props = defineProps<{
   todos?: TodoItem[]
+  hideProgressBar?: boolean
 }>()
 
 const listEl = ref<HTMLElement | null>(null)

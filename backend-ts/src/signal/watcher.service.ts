@@ -249,6 +249,15 @@ export class WatcherService {
     return rows.map((row) => this.toView(row));
   }
 
+  async listBySession(userId: number, sessionId: number): Promise<SignalWatcherView[]> {
+    const rows = typeof this.deps.watcherRepo.listByUserAndSession === 'function'
+      ? await this.deps.watcherRepo.listByUserAndSession(userId, sessionId)
+      : (await this.deps.watcherRepo.listByUser(userId)).filter(
+          (row) => row.specifiedSessionId === sessionId || row.reuseSessionId === sessionId,
+        );
+    return rows.map((row) => this.toView(row));
+  }
+
   async get(userId: number, id: number): Promise<SignalWatcherView> {
     const row = await this.requireOwned(userId, id);
     return this.toView(row);

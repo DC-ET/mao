@@ -1093,9 +1093,74 @@ export interface SignalWatcherInput {
   copyFrom?: number
 }
 
-export async function listSignalWatchers(): Promise<SignalWatcherView[]> {
-  const { data } = await api.get('/signal-watchers')
+export async function listSignalWatchers(params?: { sessionId?: number }): Promise<SignalWatcherView[]> {
+  const { data } = await api.get('/signal-watchers', params?.sessionId != null ? { params: { sessionId: params.sessionId } } : undefined)
   return data ?? []
+}
+
+export interface SessionScheduledTaskView {
+  id: number
+  userId: number
+  agentId: number
+  sessionId: number
+  name: string
+  prompt: string
+  cronExpression: string
+  status: string
+  once?: number | null
+  lastFireTime: string | null
+  lastExecutionStatus: string | null
+  nextFireTime: string | null
+  fireCount: number
+  finished: number
+  finishedAt: string | null
+  consecutiveFailures?: number
+  retryMax?: number
+  retryIntervalMinutes?: number
+  missedPolicy?: string | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface SessionScheduledTaskRunView {
+  id: number
+  taskId: number
+  fireTime: string
+  attempt: number
+  status: string
+  sessionId: number
+  durationMs: number | null
+  costMicros: number | null
+  errorSummary: string | null
+  nextRetryAt: string | null
+}
+
+/** 查询当前用户定时任务；传 sessionId 时仅返回绑定到该会话的任务（前端亦按 sessionId 兜底过滤）。 */
+export async function listScheduledTasks(params?: { sessionId?: number }): Promise<SessionScheduledTaskView[]> {
+  const { data } = await api.get(
+    '/scheduled-tasks',
+    params?.sessionId != null ? { params: { sessionId: params.sessionId } } : undefined,
+  )
+  const list: SessionScheduledTaskView[] = Array.isArray(data) ? data : []
+  if (params?.sessionId != null) {
+    return list.filter((t) => Number(t.sessionId) === params.sessionId)
+  }
+  return list
+}
+
+export async function setScheduledTaskStatus(id: number, status: 'ACTIVE' | 'PAUSED'): Promise<SessionScheduledTaskView> {
+  const { data } = await api.put(`/scheduled-tasks/${id}`, { status })
+  return data
+}
+
+export async function runScheduledTaskNow(id: number): Promise<unknown> {
+  const { data } = await api.post(`/scheduled-tasks/${id}/run`)
+  return data
+}
+
+export async function listScheduledTaskRuns(id: number, limit = 10): Promise<SessionScheduledTaskRunView[]> {
+  const { data } = await api.get(`/scheduled-tasks/${id}/runs`, { params: { limit } })
+  return Array.isArray(data) ? data : []
 }
 
 export async function createSignalWatcher(payload: SignalWatcherInput): Promise<SignalWatcherView> {

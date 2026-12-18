@@ -13,7 +13,7 @@ const { request } = require('../http');
 const { outputResult } = require('../output');
 
 const HELP = `用法:
-  mao signal-watcher list
+  mao signal-watcher list [--session-id <会话 id>]
   mao signal-watcher admin-list [--page N] [--size N] [--status ACTIVE|PAUSED|DISABLED] [--user-id N] [--compare-mode HASH|JSON_FIELD|STATUS_CODE]
   mao signal-watcher admin-get --id <id>                          # 管理端只读详情（signal:read）
   mao signal-watcher admin-checks --id <id> [--page N] [--size N] # 管理端轮询记录（signal:read）
@@ -446,7 +446,12 @@ async function handle(ctx) {
 
   switch (subcommand) {
     case 'list': {
-      const result = await request({ ...common, method: 'GET', path: '/signal-watchers' });
+      const sessionId = optionalNumber(flags, 'session-id');
+      if (sessionId !== undefined && (!Number.isInteger(sessionId) || sessionId <= 0)) {
+        throw createCliError(`参数 --session-id 必须为正整数，收到: ${sessionId}`);
+      }
+      const query = sessionId !== undefined ? { sessionId } : undefined;
+      const result = await request({ ...common, method: 'GET', path: '/signal-watchers', query });
       outputResult(result, globals);
       return;
     }

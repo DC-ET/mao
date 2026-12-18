@@ -62,6 +62,21 @@ export class MysqlSignalWatcherRepository {
     );
   }
 
+  /** 按会话查询关联的本人哨兵：显式指定 / 复用指针命中 / 历史触发记录命中（含 NEW_SESSION）。 */
+  listByUserAndSession(userId: number, sessionId: number): Promise<SignalWatcher[]> {
+    return this.db.query<SignalWatcher>(
+      `SELECT * FROM signal_watcher
+       WHERE user_id = ?
+         AND (
+           specified_session_id = ?
+           OR reuse_session_id = ?
+           OR id IN (SELECT DISTINCT watcher_id FROM signal_watcher_check WHERE triggered_session_id = ?)
+         )
+       ORDER BY id DESC`,
+      [userId, sessionId, sessionId, sessionId],
+    );
+  }
+
   /** 管理后台分页（可按状态/属主/判定模式筛选）。 */
   async listForAdmin(
     page: number,

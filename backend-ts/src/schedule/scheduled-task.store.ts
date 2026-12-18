@@ -35,6 +35,13 @@ export class ScheduledTaskDbStore implements ScheduledTaskStore {
     );
   }
 
+  listByUserAndSession(userId: number, sessionId: number): Promise<ScheduledTask[]> {
+    return this.db.query(
+      `SELECT * FROM scheduled_task WHERE user_id = ? AND session_id = ? AND ${notDeleted()} ORDER BY created_at DESC`,
+      [userId, sessionId],
+    );
+  }
+
   private buildListAllWhere(filter: ScheduledTaskListFilter = {}): { whereSql: string; params: unknown[] } {
     const clauses = [notDeleted()];
     const params: unknown[] = [];

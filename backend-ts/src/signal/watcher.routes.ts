@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { sendOk } from '../common/http-error.js';
-import { bodyOf, pathId, queryInt } from '../common/request.js';
+import { bodyOf, pathId, queryInt, queryOptStr } from '../common/request.js';
 import { requireJwtIdentity } from '../openapi/access.js';
 import type { WatcherService, WatcherInput } from './watcher.service.js';
 
@@ -96,6 +96,14 @@ export interface WatcherRouteDeps {
 export function registerSignalWatcherRoutes(app: FastifyInstance, deps: WatcherRouteDeps): void {
   app.get('/v1/signal-watchers', async (req, reply) => {
     const userId = requireJwtIdentity(req);
+    const rawSessionId = queryOptStr(req, 'sessionId');
+    if (rawSessionId != null) {
+      const sessionId = Number(rawSessionId);
+      if (!Number.isInteger(sessionId) || sessionId <= 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'sessionId 必须为正整数');
+      }
+      return sendOk(reply, await deps.service.listBySession(userId, sessionId));
+    }
     return sendOk(reply, await deps.service.list(userId));
   });
 

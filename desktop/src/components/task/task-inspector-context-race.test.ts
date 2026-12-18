@@ -29,6 +29,8 @@ const summaryDeferreds = new Map<string, Deferred>()
 const summaryCallSids: string[] = []
 const memoryDeferreds: Deferred[] = []
 const memoryCallCount = { value: 0 }
+const scheduledTasksMock = ref<Array<Record<string, unknown>>>([])
+const signalWatchersMock = ref<Array<Record<string, unknown>>>([])
 
 vi.mock('../../api', () => ({
   getSessionCompaction: async (sid: number | string) => {
@@ -44,6 +46,8 @@ vi.mock('../../api', () => ({
     return d.promise
   },
   setSessionMemoryInjectionDisabled: async () => undefined,
+  listScheduledTasks: async () => scheduledTasksMock.value,
+  listSignalWatchers: async () => signalWatchersMock.value,
 }))
 
 vi.mock('../../stores/session', () => {
@@ -140,6 +144,30 @@ vi.mock('../chat/AgentSwitcher.vue', async () => {
 vi.mock('./TodoChecklist.vue', () => ({ default: { render: () => null } }))
 vi.mock('./SideTaskList.vue', () => ({ default: { render: () => null } }))
 vi.mock('./SubagentList.vue', () => ({ default: { render: () => null } }))
+vi.mock('./SessionScheduledTasks.vue', async () => {
+  const { defineComponent: def, h: hn } = await import('vue')
+  return {
+    default: def({
+      name: 'SessionScheduledTasksStub',
+      props: { tasks: { type: Array, default: () => [] } },
+      render() {
+        return hn('div', { class: 'scheduled-tasks-stub' }, `SCHED-COUNT:${this.tasks.length}`)
+      },
+    }),
+  }
+})
+vi.mock('./SessionSignalWatchers.vue', async () => {
+  const { defineComponent: def, h: hn } = await import('vue')
+  return {
+    default: def({
+      name: 'SessionSignalWatchersStub',
+      props: { watchers: { type: Array, default: () => [] } },
+      render() {
+        return hn('div', { class: 'signal-watchers-stub' }, `WATCHER-COUNT:${this.watchers.length}`)
+      },
+    }),
+  }
+})
 vi.mock('./GitChangeList.vue', () => ({ default: { render: () => null } }))
 vi.mock('../file-browser/FileTree.vue', () => ({ default: { render: () => null } }))
 
@@ -182,7 +210,7 @@ function nodeOps() {
   return {
     createElement,
     createText,
-    createComment: (t: string) => createText(t),
+    createComment: () => createText(''),
     setText: (n: StubNode, t: string) => { if ('text' in n) n.text = String(t) },
     setElementText: (el: StubEl, t: string) => { el.children = [{ text: String(t), parent: el }] },
     insert: (child: StubNode, parent: StubEl, anchor?: StubNode | null) => {
@@ -346,6 +374,8 @@ beforeEach(() => {
   summaryDeferreds.clear()
   memoryDeferreds.length = 0
   memoryCallCount.value = 0
+  scheduledTasksMock.value = []
+  signalWatchersMock.value = []
 })
 
 describe('TaskInspector 上下文详情抽屉：会话切换清理/竞态（round3 复现）', () => {
@@ -697,5 +727,39 @@ describe('TaskInspector 工作区行：点击打开中央「文件管理」Tab�
     m.clickWorkspaceRow()
     await flush()
     expect(m.fileManagerOpens.value).toBe(0)
+  })
+})
+
+describe('TaskInspector 关联定时任务与信号哨兵专区', () => {
+  it('普通会话展示定时任务与信号哨兵卡片并渲染状态汇总胶囊', async () => {
+    scheduledTasksMock.value = [
+      { id: 1, sessionId: 11, name: '日报', status: 'ACTIVE', finished: 0 },
+      { id: 2, sessionId: 11, name: '周报', status: 'PAUSED', finished: 0 },
+    ]
+    signalWatchersMock.value = [
+      { id: 10, name: '仓库监听', status: 'ACTIVE', triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 11 },
+    ]
+    const m = mountInspector([], { viewType: 'chat' })
+    await flush()
+
+    const text = m.pageText()
+    expect(text).toContain('定时任务')
+    expect(text).toContain('1/2 启用')
+    expect(text).toContain('SCHED-COUNT:2')
+    expect(text).toContain('信号哨兵')
+    expect(text).toContain('1 监控')
+    expect(text).toContain('WATCHER-COUNT:1')
+  })
+
+  it('新建态与子代理视图不展示定时任务和信号哨兵卡片', async () => {
+    const newTask = mountInspector([], { isNewTask: true, sessionId: '', contextWindow: null })
+    await flush()
+    expect(newTask.pageText()).not.toContain('定时任务')
+    expect(newTask.pageText()).not.toContain('信号哨兵')
+
+    const sub = mountInspector([], { viewType: 'subagent' })
+    await flush()
+    expect(sub.pageText()).not.toContain('定时任务')
+    expect(sub.pageText()).not.toContain('信号哨兵')
   })
 })

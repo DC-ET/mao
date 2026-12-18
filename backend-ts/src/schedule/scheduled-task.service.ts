@@ -92,6 +92,7 @@ export interface ScheduledTaskStore {
   deleteById(id: number): Promise<void>;
   selectById(id: number): Promise<ScheduledTask | null>;
   listByUser(userId: number): Promise<ScheduledTask[]>;
+  listByUserAndSession?(userId: number, sessionId: number): Promise<ScheduledTask[]>;
   listAll(pageNum: number, pageSize: number, filter?: ScheduledTaskListFilter): Promise<{ records: ScheduledTask[]; total: number }>;
   listDue(now: string): Promise<ScheduledTask[]>;
   /** 以下运行记录方法由 DbStore 实现。单测里的窄 fake 可以不提供，服务会跳过运行记录。 */
@@ -615,6 +616,14 @@ export class ScheduledTaskService {
 
   listByUser(userId: number): Promise<ScheduledTask[]> {
     return this.store.listByUser(userId);
+  }
+
+  async listByUserAndSession(userId: number, sessionId: number): Promise<ScheduledTask[]> {
+    if (this.store.listByUserAndSession) {
+      return this.store.listByUserAndSession(userId, sessionId);
+    }
+    const all = await this.store.listByUser(userId);
+    return all.filter((task) => Number(task.sessionId) === sessionId);
   }
 
   async listAll(pageNum: number, pageSize: number, filter?: ScheduledTaskListFilter): Promise<MpPage<ScheduledTask>> {
