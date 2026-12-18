@@ -375,6 +375,7 @@ function handleSaved(updated: ScheduledTask) {
 }
 
 .sched-card {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;

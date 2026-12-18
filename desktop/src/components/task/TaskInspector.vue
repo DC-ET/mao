@@ -330,229 +330,281 @@
 
         <!-- 3. 进度卡（全部完成时自动折叠为紧凑进度条，1 键展开看明细） -->
         <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('todos') }">
-          <div class="disclosure-head">
-            <button
-              type="button"
-              class="disclosure-toggle"
-              :aria-expanded="isSectionOpen('todos')"
-              @click="toggleSection('todos')"
-            >
-              <svg class="section-icon" :class="{ 'is-accent': hasActiveTodos, 'is-success': isAllTodosDone }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.35" />
-                <path d="M5.5 8.15L7.25 9.9L10.7 6.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span class="section-title">进度</span>
-              <span v-if="todoProgressSummary" class="section-count" :class="isAllTodosDone ? 'tone-green' : 'tone-primary'">
-                {{ todoProgressSummary }}
-              </span>
-              <span v-else class="section-count tone-muted">0</span>
-              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('todos') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </div>
-          <div v-if="todos && todos.length > 0" class="card-progress-track" aria-hidden="true">
-            <div class="card-progress-fill" :class="{ 'is-done': isAllTodosDone }" :style="{ width: todoProgressPercent + '%' }"></div>
-          </div>
-          <div v-show="isSectionOpen('todos')" class="disclosure-body">
-            <!-- 按会话重建，切换任务 / 边路任务 / 子代理时重置列表滚动位置 -->
-            <TodoChecklist ref="todoChecklist" :key="sessionId" :todos="todos" hide-progress-bar />
-          </div>
-        </section>
-
-        <!-- 4. 当前会话关联的定时任务 -->
-        <section v-if="showAutomationSections" class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('scheduled') }">
-          <div class="disclosure-head">
-            <button
-              type="button"
-              class="disclosure-toggle"
-              :aria-expanded="isSectionOpen('scheduled')"
-              @click="toggleSection('scheduled')"
-            >
-              <svg class="section-icon" :class="scheduledSummary.active > 0 ? 'is-success' : ''" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8.5" r="5.25" stroke="currentColor" stroke-width="1.35" />
-                <path d="M8 5.75V8.75L10.1 9.95M6 2h4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span class="section-title">定时任务</span>
-              <span v-if="scheduledSummary.pillText" class="section-count" :class="`tone-${scheduledSummary.pillTone}`">
-                {{ scheduledSummary.pillText }}
-              </span>
-              <span v-else class="section-count tone-muted">0</span>
-              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('scheduled') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <div class="disclosure-head-actions">
+          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('todos') }">
+            <div class="disclosure-head">
               <button
                 type="button"
-                class="head-micro-icon"
-                :disabled="scheduledLoading"
-                aria-label="刷新关联定时任务"
-                title="刷新定时任务"
-                @click.stop="refreshScheduledTasks"
+                class="disclosure-toggle"
+                :aria-expanded="isSectionOpen('todos')"
+                @click="toggleSection('todos')"
               >
-                <el-icon :size="12" :class="{ 'is-spinning': scheduledLoading }"><Refresh /></el-icon>
-              </button>
-              <button
-                type="button"
-                class="head-micro-icon"
-                aria-label="前往定时任务管理"
-                title="前往定时任务管理"
-                @click.stop="openScheduledTasksSettings"
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                <svg class="section-icon" :class="{ 'is-accent': hasActiveTodos, 'is-success': isAllTodosDone }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.35" />
+                  <path d="M5.5 8.15L7.25 9.9L10.7 6.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
+                <span class="section-title">进度</span>
+                <span v-if="todoProgressSummary" class="section-count" :class="isAllTodosDone ? 'tone-green' : 'tone-primary'">
+                  {{ todoProgressSummary }}
+                </span>
+                <span v-else class="section-count tone-muted">0</span>
               </button>
-            </div>
-          </div>
-          <div v-show="isSectionOpen('scheduled')" class="disclosure-body">
-            <SessionScheduledTasks
-              :tasks="scheduledTasks"
-              :loading="scheduledLoading"
-              :error="scheduledError"
-              @refresh="refreshScheduledTasks"
-              @task-updated="applyScheduledTaskUpdate"
-              @manage="openScheduledTasksSettings"
-            />
-          </div>
-        </section>
-
-        <!-- 5. 当前会话关联的信号哨兵 -->
-        <section v-if="showAutomationSections" class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('watchers') }">
-          <div class="disclosure-head">
-            <button
-              type="button"
-              class="disclosure-toggle"
-              :aria-expanded="isSectionOpen('watchers')"
-              @click="toggleSection('watchers')"
-            >
-              <svg
-                class="section-icon"
-                :class="watchersSummary.disabled > 0 ? 'is-danger' : (watchersSummary.active > 0 ? 'is-success' : '')"
-                width="14"
-                height="14"
-                viewBox="0 0 16 16"
-                fill="none"
+              <button
+                type="button"
+                class="disclosure-chevron-btn"
                 aria-hidden="true"
+                tabindex="-1"
+                @click="toggleSection('todos')"
               >
-                <circle cx="8" cy="8" r="1.5" fill="currentColor" />
-                <path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-              </svg>
-              <span class="section-title">信号哨兵</span>
-              <span v-if="watchersSummary.pillText" class="section-count" :class="`tone-${watchersSummary.pillTone}`">
-                {{ watchersSummary.pillText }}
-              </span>
-              <span v-else class="section-count tone-muted">0</span>
-              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('watchers') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <div class="disclosure-head-actions">
-              <button
-                type="button"
-                class="head-micro-icon"
-                :disabled="watchersLoading"
-                aria-label="刷新关联信号哨兵"
-                title="刷新信号哨兵"
-                @click.stop="refreshSignalWatchers"
-              >
-                <el-icon :size="12" :class="{ 'is-spinning': watchersLoading }"><Refresh /></el-icon>
-              </button>
-              <button
-                type="button"
-                class="head-micro-icon"
-                aria-label="前往信号哨兵管理"
-                title="前往信号哨兵管理"
-                @click.stop="openSignalWatchersSettings"
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('todos') }" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
             </div>
-          </div>
-          <div v-show="isSectionOpen('watchers')" class="disclosure-body">
-            <SessionSignalWatchers
-              :watchers="signalWatchers"
-              :session-id="numericSessionId"
-              :loading="watchersLoading"
-              :error="watchersError"
-              @refresh="refreshSignalWatchers"
-              @watcher-updated="applySignalWatcherUpdate"
-              @manage="openSignalWatchersSettings"
-              @open-session="openSessionById"
-            />
+            <div v-if="todos && todos.length > 0" class="card-progress-track" aria-hidden="true">
+              <div class="card-progress-fill" :class="{ 'is-done': isAllTodosDone }" :style="{ width: todoProgressPercent + '%' }"></div>
+            </div>
+            <div v-show="isSectionOpen('todos')" class="disclosure-body">
+              <!-- 按会话重建，切换任务 / 边路任务 / 子代理时重置列表滚动位置 -->
+              <TodoChecklist ref="todoChecklist" :key="sessionId" :todos="todos" hide-progress-bar />
+            </div>
           </div>
         </section>
 
-        <!-- 6. 边路任务 -->
-        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('sideTasks') }">
-          <div class="disclosure-head">
-            <button
-              type="button"
-              class="disclosure-toggle"
-              :aria-expanded="isSectionOpen('sideTasks')"
-              @click="toggleSection('sideTasks')"
-            >
-              <svg class="section-icon" :class="{ 'is-teal': hasRunningSideTask }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="4.25" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
-                <circle cx="4.25" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
-                <circle cx="11.75" cy="6.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
-                <path d="M4.25 4.9v6.2M4.25 6.5h6.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-              </svg>
-              <span class="section-title">边路任务</span>
-              <span v-if="sideTasks && sideTasks.length > 0" class="section-count" :class="hasRunningSideTask ? 'tone-primary' : 'tone-muted'">
-                {{ sideTasks.length }}
-              </span>
-              <span v-else class="section-count tone-muted">0</span>
-              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('sideTasks') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
+        <!-- 4. 自动化组合卡（当前会话关联的定时任务 + 信号哨兵） -->
+        <section v-if="showAutomationSections" class="inspector-card disclosure-card disclosure-group-card">
+          <!-- 4a. 定时任务 -->
+          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('scheduled') }">
+            <div class="disclosure-head">
+              <button
+                type="button"
+                class="disclosure-toggle"
+                :aria-expanded="isSectionOpen('scheduled')"
+                @click="toggleSection('scheduled')"
+              >
+                <svg class="section-icon" :class="scheduledSummary.active > 0 ? 'is-success' : ''" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8.5" r="5.25" stroke="currentColor" stroke-width="1.35" />
+                  <path d="M8 5.75V8.75L10.1 9.95M6 2h4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="section-title">定时任务</span>
+                <span v-if="scheduledSummary.pillText" class="section-count" :class="`tone-${scheduledSummary.pillTone}`">
+                  {{ scheduledSummary.pillText }}
+                </span>
+                <span v-else class="section-count tone-muted">0</span>
+              </button>
+              <div class="disclosure-head-actions">
+                <button
+                  type="button"
+                  class="head-micro-icon"
+                  :disabled="scheduledLoading"
+                  aria-label="刷新关联定时任务"
+                  title="刷新定时任务"
+                  @click.stop="refreshScheduledTasks"
+                >
+                  <el-icon :size="12" :class="{ 'is-spinning': scheduledLoading }"><Refresh /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="head-micro-icon"
+                  aria-label="前往定时任务管理"
+                  title="前往定时任务管理"
+                  @click.stop="openScheduledTasksSettings"
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="disclosure-chevron-btn"
+                aria-hidden="true"
+                tabindex="-1"
+                @click="toggleSection('scheduled')"
+              >
+                <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('scheduled') }" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div v-show="isSectionOpen('scheduled')" class="disclosure-body">
+              <SessionScheduledTasks
+                :tasks="scheduledTasks"
+                :loading="scheduledLoading"
+                :error="scheduledError"
+                @refresh="refreshScheduledTasks"
+                @task-updated="applyScheduledTaskUpdate"
+                @manage="openScheduledTasksSettings"
+              />
+            </div>
           </div>
-          <div v-show="isSectionOpen('sideTasks')" class="disclosure-body">
-            <SideTaskList
-              ref="sideTaskList"
-              :tasks="sideTasks"
-              :list-mode="listMode"
-              :active-id="activeSideTaskId"
-              @open-side-task="handleOpenSideTask"
-              @edit-title="handleEditSideTaskTitle"
-              @delete-side-task="handleDeleteSideTask"
-              @promote-side-task="handlePromoteSideTask"
-            />
+
+          <div class="group-divider" aria-hidden="true"></div>
+
+          <!-- 4b. 信号哨兵 -->
+          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('watchers') }">
+            <div class="disclosure-head">
+              <button
+                type="button"
+                class="disclosure-toggle"
+                :aria-expanded="isSectionOpen('watchers')"
+                @click="toggleSection('watchers')"
+              >
+                <svg
+                  class="section-icon"
+                  :class="watchersSummary.disabled > 0 ? 'is-danger' : (watchersSummary.active > 0 ? 'is-success' : '')"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+                  <path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
+                <span class="section-title">信号哨兵</span>
+                <span v-if="watchersSummary.pillText" class="section-count" :class="`tone-${watchersSummary.pillTone}`">
+                  {{ watchersSummary.pillText }}
+                </span>
+                <span v-else class="section-count tone-muted">0</span>
+              </button>
+              <div class="disclosure-head-actions">
+                <button
+                  type="button"
+                  class="head-micro-icon"
+                  :disabled="watchersLoading"
+                  aria-label="刷新关联信号哨兵"
+                  title="刷新信号哨兵"
+                  @click.stop="refreshSignalWatchers"
+                >
+                  <el-icon :size="12" :class="{ 'is-spinning': watchersLoading }"><Refresh /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="head-micro-icon"
+                  aria-label="前往信号哨兵管理"
+                  title="前往信号哨兵管理"
+                  @click.stop="openSignalWatchersSettings"
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M4 8L8 4M8 4H4.75M8 4V7.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="disclosure-chevron-btn"
+                aria-hidden="true"
+                tabindex="-1"
+                @click="toggleSection('watchers')"
+              >
+                <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('watchers') }" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div v-show="isSectionOpen('watchers')" class="disclosure-body">
+              <SessionSignalWatchers
+                :watchers="signalWatchers"
+                :session-id="numericSessionId"
+                :loading="watchersLoading"
+                :error="watchersError"
+                @refresh="refreshSignalWatchers"
+                @watcher-updated="applySignalWatcherUpdate"
+                @manage="openSignalWatchersSettings"
+                @open-session="openSessionById"
+              />
+            </div>
           </div>
         </section>
 
-        <!-- 7. 子代理 -->
-        <section class="inspector-card disclosure-card" :class="{ 'is-open': isSectionOpen('subagents') }">
-          <div class="disclosure-head">
-            <button
-              type="button"
-              class="disclosure-toggle"
-              :aria-expanded="isSectionOpen('subagents')"
-              @click="toggleSection('subagents')"
-            >
-              <svg class="section-icon" :class="{ 'is-violet': Boolean(dispatch?.activeChildren) }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 2.25 9.6 6.4 13.75 8 9.6 9.6 8 13.75 6.4 9.6 2.25 8 6.4 6.4 8 2.25Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
-              </svg>
-              <span class="section-title">子代理</span>
-              <span v-if="dispatch?.activeChildren" class="section-count tone-violet">{{ dispatch.activeChildren }} 个执行中</span>
-              <span v-else-if="subagents && subagents.length > 0" class="section-count tone-muted">{{ subagents.length }}</span>
-              <span v-else class="section-count tone-muted">0</span>
-              <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('subagents') }" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
+        <!-- 5. 衍生任务组合卡（边路任务 + 子代理） -->
+        <section class="inspector-card disclosure-card disclosure-group-card">
+          <!-- 5a. 边路任务 -->
+          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('sideTasks') }">
+            <div class="disclosure-head">
+              <button
+                type="button"
+                class="disclosure-toggle"
+                :aria-expanded="isSectionOpen('sideTasks')"
+                @click="toggleSection('sideTasks')"
+              >
+                <svg class="section-icon" :class="{ 'is-teal': hasRunningSideTask }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="4.25" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                  <circle cx="4.25" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                  <circle cx="11.75" cy="6.5" r="1.4" stroke="currentColor" stroke-width="1.3" />
+                  <path d="M4.25 4.9v6.2M4.25 6.5h6.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
+                <span class="section-title">边路任务</span>
+                <span v-if="sideTasks && sideTasks.length > 0" class="section-count" :class="hasRunningSideTask ? 'tone-primary' : 'tone-muted'">
+                  {{ sideTasks.length }}
+                </span>
+                <span v-else class="section-count tone-muted">0</span>
+              </button>
+              <button
+                type="button"
+                class="disclosure-chevron-btn"
+                aria-hidden="true"
+                tabindex="-1"
+                @click="toggleSection('sideTasks')"
+              >
+                <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('sideTasks') }" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div v-show="isSectionOpen('sideTasks')" class="disclosure-body">
+              <SideTaskList
+                ref="sideTaskList"
+                :tasks="sideTasks"
+                :list-mode="listMode"
+                :active-id="activeSideTaskId"
+                @open-side-task="handleOpenSideTask"
+                @edit-title="handleEditSideTaskTitle"
+                @delete-side-task="handleDeleteSideTask"
+                @promote-side-task="handlePromoteSideTask"
+              />
+            </div>
           </div>
-          <div v-show="isSectionOpen('subagents')" class="disclosure-body">
-            <SubagentList
-              ref="subagentList"
-              :tasks="subagents"
-              :active-id="activeSubagentId"
-              @open-subagent="handleOpenSubagent"
-            />
+
+          <div class="group-divider" aria-hidden="true"></div>
+
+          <!-- 5b. 子代理 -->
+          <div class="disclosure-section" :class="{ 'is-open': isSectionOpen('subagents') }">
+            <div class="disclosure-head">
+              <button
+                type="button"
+                class="disclosure-toggle"
+                :aria-expanded="isSectionOpen('subagents')"
+                @click="toggleSection('subagents')"
+              >
+                <svg class="section-icon" :class="{ 'is-violet': Boolean(dispatch?.activeChildren) }" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 2.25 9.6 6.4 13.75 8 9.6 9.6 8 13.75 6.4 9.6 2.25 8 6.4 6.4 8 2.25Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+                </svg>
+                <span class="section-title">子代理</span>
+                <span v-if="dispatch?.activeChildren" class="section-count tone-violet">{{ dispatch.activeChildren }} 个执行中</span>
+                <span v-else-if="subagents && subagents.length > 0" class="section-count tone-muted">{{ subagents.length }}</span>
+                <span v-else class="section-count tone-muted">0</span>
+              </button>
+              <button
+                type="button"
+                class="disclosure-chevron-btn"
+                aria-hidden="true"
+                tabindex="-1"
+                @click="toggleSection('subagents')"
+              >
+                <svg class="disclosure-chevron" :class="{ rotated: isSectionOpen('subagents') }" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div v-show="isSectionOpen('subagents')" class="disclosure-body">
+              <SubagentList
+                ref="subagentList"
+                :tasks="subagents"
+                :active-id="activeSubagentId"
+                @open-subagent="handleOpenSubagent"
+              />
+            </div>
           </div>
         </section>
       </div>
@@ -1713,12 +1765,31 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 /* ===== 内容滚动区 ===== */
 .inspector-tab-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.inspector-tab-content:hover {
+  scrollbar-color: var(--panel-line-strong) transparent;
 }
 
 .inspector-tab-content::-webkit-scrollbar {
-  display: none;
+  width: 4px;
+}
+
+.inspector-tab-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.inspector-tab-content::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 99px;
+}
+
+.inspector-tab-content:hover::-webkit-scrollbar-thumb {
+  background: var(--panel-line-strong);
 }
 
 .workspace-scroll {
@@ -1739,6 +1810,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 /* ===== 统一浮起卡片基础层 ===== */
 .inspector-card {
+  flex-shrink: 0;
   background: var(--panel-surface);
   border: 1px solid var(--panel-line);
   border-radius: 10px;
@@ -1969,9 +2041,9 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .ctx-micro-track {
-  width: 24px;
-  height: 4px;
-  border-radius: 2px;
+  width: 22px;
+  height: 3.5px;
+  border-radius: var(--aw-radius-pill);
   background: color-mix(in srgb, currentColor 18%, transparent);
   overflow: hidden;
   flex-shrink: 0;
@@ -1980,7 +2052,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .ctx-micro-fill {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--aw-radius-pill);
   transition: width 0.25s ease;
 }
 
@@ -2270,15 +2342,33 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   font-size: var(--aw-text-fine);
 }
 
-/* ===== 3~7. 可折展活动卡片（进度 / 定时任务 / 信号哨兵 / 边路任务 / 子代理） ===== */
+/* ===== 3~5. 可折展活动卡片（进度 / 自动化组合 / 衍生任务组合） ===== */
 .disclosure-card {
   overflow: hidden;
+}
+
+.disclosure-section {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.group-divider {
+  height: 1px;
+  background: var(--panel-line);
+  flex-shrink: 0;
 }
 
 .disclosure-head {
   display: flex;
   align-items: center;
   min-height: 36px;
+  flex-shrink: 0;
+  transition: background-color var(--aw-motion-fast) ease;
+}
+
+.disclosure-head:hover {
+  background: var(--panel-hover);
 }
 
 .disclosure-toggle {
@@ -2289,18 +2379,14 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
-  padding: 8px 10px;
+  min-height: 36px;
+  padding: 7px 4px 7px 11px;
   border: none;
   background: transparent;
   color: var(--panel-ink);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--aw-motion-fast) ease;
-}
-
-.disclosure-toggle:hover {
-  background: var(--panel-hover);
 }
 
 .disclosure-toggle:focus-visible {
@@ -2369,10 +2455,27 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   color: var(--panel-violet);
 }
 
-.disclosure-chevron {
-  margin-left: auto;
-  flex-shrink: 0;
+.disclosure-chevron-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: 36px;
+  padding: 0 8px 0 2px;
+  border: none;
+  background: transparent;
   color: var(--panel-muted-light);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.disclosure-head:hover .disclosure-chevron-btn {
+  color: var(--panel-muted);
+}
+
+.disclosure-chevron {
+  flex-shrink: 0;
   transition: transform 0.16s ease, color var(--aw-motion-fast) ease;
 }
 
@@ -2383,9 +2486,18 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .disclosure-head-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 6px;
+  gap: 1px;
   flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--aw-motion-fast) ease;
+}
+
+.disclosure-section.is-open .disclosure-head-actions,
+.disclosure-head:hover .disclosure-head-actions,
+.disclosure-head:focus-within .disclosure-head-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .head-micro-icon {
@@ -2393,8 +2505,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: none;
   border-radius: 6px;
@@ -2405,7 +2517,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .head-micro-icon:hover:not(:disabled) {
-  background: var(--panel-hover);
+  background: color-mix(in srgb, var(--panel-ink) 8%, transparent);
   color: var(--panel-ink);
 }
 
@@ -2415,11 +2527,12 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .card-progress-track {
-  height: 2.5px;
-  margin: 0 10px 8px;
+  height: 3px;
+  margin: 0 11px 9px;
   border-radius: var(--aw-radius-pill);
   background: var(--panel-hover);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .card-progress-fill {
@@ -2435,6 +2548,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .disclosure-body {
   padding: 2px 10px 10px;
+  flex-shrink: 0;
 }
 
 .is-spinning {

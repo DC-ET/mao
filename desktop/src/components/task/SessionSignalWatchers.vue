@@ -340,6 +340,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
 }
 
 .watcher-card {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
