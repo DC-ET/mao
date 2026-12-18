@@ -225,6 +225,20 @@ function extractDelivery(call: ToolCall): SendDelivery | null {
   }
 }
 
+function isPersistedId(id: string | number | null | undefined): boolean {
+  return id != null && /^\d+$/.test(String(id))
+}
+
+/** 临时流式气泡还在这一轮里时，不能把它收成历史折叠。 */
+function roundHasLiveMessage(round: MessageRound): boolean {
+  const messages = [
+    ...round.collapsedSteps,
+    ...round.trailingMessages,
+    ...(round.finalReply ? [round.finalReply] : []),
+  ]
+  return messages.some(message => !isPersistedId(message.id))
+}
+
 export function useMessageRounds(
   messages: Ref<ChatMessage[]>,
   sending: Ref<boolean>,
@@ -278,10 +292,13 @@ export function useMessageRounds(
   const activeRound = computed(() => {
     if (!sending.value) return null
     const last = messageRounds.value.at(-1)
-    // 重试发帧到首个增量之间可能还没有新气泡。数字 id 的答复已经落库，
-    // 不能仅因 sending 就把它重新摊开；本地 msg_<时间戳>_assistant 仍按流式展示。
-    if (last?.finalReply && !last.finalReply.toolCalls?.length && /^\d+$/.test(last.finalReply.id)) return null
-    return last ?? null
+    if (!last) return null
+    // 主代理这一轮的最终回复已经落库，且没有仍在流式的临时气泡：执行过程要折叠。
+    // sending 在后台子代理还在跑、显式等待子代理、结果唤醒占位时仍可能为 true，
+    // 不能因此把已经写完的主代理过程继续平铺，直到子代理也结束。
+    // 本地 msg_<时间戳>_assistant 或答复之后又起了新的流式气泡，仍按执行中展示。
+    if (last.finalReply && isPersistedId(last.finalReply.id) && !roundHasLiveMessage(last)) return null
+    return last
   })
 
   const historyRounds = computed(() => {

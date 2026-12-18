@@ -233,6 +233,7 @@ import { claimSessionListUserPreview, type SessionListPreviewClaim } from '../ta
 import { normalizeMessageRole } from '../../types/chat'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
 import { shouldSyncSendingFromSideMeta } from './sideMetaSending'
+import { shouldRefetchMessagesAfterTurn } from '../../utils/sessionDispatch'
 import RunIndicator from './RunIndicator.vue'
 import type { ChatMessage, QuestionAnswer } from '../../types/chat'
 import { useToolApprovals } from '../../composables/useChat'
@@ -781,7 +782,8 @@ watch(
     if (TERMINAL_PHASES.has(phase)) {
       sending.value = false
       if (hasRealSession.value && prevPhase && ACTIVE_PHASES.has(prevPhase)) {
-        if (sessionStore.getQueueMessages(String(realSessionId.value)).length === 0) {
+        const sid = String(realSessionId.value)
+        if (shouldRefetchMessagesAfterTurn(sessionStore.getQueueMessages(sid).length, sessionStore.getSessionDispatch(sid))) {
           fetchMessages()
         }
       }
@@ -1466,7 +1468,10 @@ async function editAndResend(messageId: string, newContent: string, images?: str
     },
     onSettled: async (targetSid) => {
       await loadSideSessionMeta()
-      if (String(realSessionId.value) === targetSid && sessionStore.getQueueMessages(targetSid).length === 0) {
+      if (String(realSessionId.value) === targetSid && shouldRefetchMessagesAfterTurn(
+        sessionStore.getQueueMessages(targetSid).length,
+        sessionStore.getSessionDispatch(targetSid),
+      )) {
         await fetchMessages()
       }
     },

@@ -107,6 +107,36 @@ describe('同一提问的续跑分段', () => {
     expect(activeRoundMsgs.value.map(m => m.id)).toEqual(['2', 'msg_456_assistant'])
   })
 
+  it('主代理回复已落库后，sending 仍为 true（子代理还在跑）也折叠；流式续写不折叠', () => {
+    const tool = { id: 'c1', name: 'shell', status: 'success' as const, isExpanded: false, argsStreaming: false }
+    const messages = ref<ChatMessage[]>([
+      { id: '10', role: 'user', content: '口令', createdAt: '2026-12-18 16:57:00' },
+      {
+        id: '11', role: 'assistant', content: '', createdAt: '2026-12-18 16:57:01',
+        toolCalls: [tool],
+        segments: [{ type: 'tool', callId: 'c1' }],
+      },
+      {
+        id: '12', role: 'assistant', content: '已记住口令', createdAt: '2026-12-18 16:57:10',
+        toolCalls: [{ ...tool, id: 'c2' }],
+        segments: [{ type: 'tool', callId: 'c2' }, { type: 'text', content: '已记住口令' }],
+      },
+    ])
+    const sending = ref(true)
+    const { activeRound, historyRounds } = useMessageRounds(messages, sending)
+    expect(activeRound.value).toBeNull()
+    expect(historyRounds.value).toHaveLength(1)
+    expect(historyRounds.value[0].finalReply?.id).toBe('12')
+    expect(historyRounds.value[0].collapsedSteps.map(step => step.id)).toEqual(['11'])
+
+    messages.value = [
+      ...messages.value,
+      { id: 'msg_999_assistant', role: 'assistant', content: '', createdAt: '2026-12-18 16:58:00', toolCalls: [], segments: [] },
+    ]
+    expect(activeRound.value?.finalReply).toBeNull()
+    expect(historyRounds.value.map(round => round.finalReply?.id)).toEqual(['12'])
+  })
+
   it('占位、工具、REST 终态沿用同一续段，折叠、文件、投递、定位和分叉互相独立', () => {
     const messages = ref<ChatMessage[]>([
       ...history.slice(0, 3),

@@ -34,6 +34,7 @@ import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } fro
 import { newestUserMessageId } from './useMessageLocate'
 import { applySessionListUserPreview } from '../components/task/sidebarVisual'
 import { normalizeMessageRole, type QuestionAnswer } from '../types/chat'
+import { shouldRefetchMessagesAfterTurn } from '../utils/sessionDispatch'
 
 export type {
   ChatMessage,
@@ -671,10 +672,11 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       // Refresh session to pick up server-generated title/summary
       if (sessionId.value) {
         sessionStore.fetchSession(sessionId.value)
-        // Re-fetch messages so that the API-structured messages replace the
-        // live-streamed single-message, enabling round-based collapse in UI.
-        // Skip when the queue will auto-consume next — REST 会与刚写入的用户消息竞态。
-        if (sessionStore.getQueueMessages(sessionId.value).length === 0) {
+        // 重拉消息，把单条流式气泡换成可折叠的分步历史。队列即将自动消费时不拉。
+        if (shouldRefetchMessagesAfterTurn(
+          sessionStore.getQueueMessages(sessionId.value).length,
+          sessionStore.getSessionDispatch(sessionId.value),
+        )) {
           fetchMessages()
         }
       }
@@ -852,7 +854,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
           startedAt.value = null
         }
         sessionStore.fetchSession(targetSid)
-        if (sessionStore.getQueueMessages(targetSid).length === 0) {
+        if (shouldRefetchMessagesAfterTurn(
+          sessionStore.getQueueMessages(targetSid).length,
+          sessionStore.getSessionDispatch(targetSid),
+        )) {
           fetchMessages({ sessionId: targetSid })
         }
       },
@@ -883,7 +888,10 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       }
       if (sessionId.value) {
         sessionStore.fetchSession(sessionId.value)
-        if (sessionStore.getQueueMessages(sessionId.value).length === 0) {
+        if (shouldRefetchMessagesAfterTurn(
+          sessionStore.getQueueMessages(sessionId.value).length,
+          sessionStore.getSessionDispatch(sessionId.value),
+        )) {
           fetchMessages()
         }
       }

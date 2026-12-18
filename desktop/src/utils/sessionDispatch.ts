@@ -22,6 +22,19 @@ export function queuePauseText(reason: PauseReason): string {
   return pauseReasons[reason]
 }
 
+/**
+ * 主代理终态后是否重拉消息，把单条流式气泡换成可折叠的分步历史。
+ * 队列为空就拉。队列里还有消息时，只有主代理已经空闲且队列被暂停（后台子代理、结果未处理等，不会马上自动消费）才拉。
+ * 队列即将自动消费时不拉，避免 REST 和刚写入的下一条用户消息竞态。
+ */
+export function shouldRefetchMessagesAfterTurn(
+  queueLength: number,
+  snapshot?: SessionDispatchSnapshot | null,
+): boolean {
+  if (queueLength <= 0) return true
+  return snapshot?.mainState === 'IDLE' && snapshot.queuePausedReason != null
+}
+
 /** 排队区不展示「等待后台任务及结果处理完成后执行」，与主会话是否空闲无关。 */
 export function queuePauseBanner(snapshot?: SessionDispatchSnapshot): string {
   const reason = snapshot?.queuePausedReason
