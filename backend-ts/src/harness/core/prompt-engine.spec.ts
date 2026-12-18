@@ -597,6 +597,24 @@ describe('PromptEngine experience library', () => {
     expect(nextSection).toBeGreaterThan(start);
     expect(sysWithout).toBe(sysWith.slice(0, start) + sysWith.slice(nextSection + 1));
   });
+
+  it('leaves a blank line before the next section heading', async () => {
+    const workspace = useTmpDir('pe-gap-');
+    writeFileSync(join(workspace, 'AGENTS.md'), '# 工作区\n');
+    const ctx = context({
+      workspace,
+      projectKey: 'feishu-2-private-9',
+      userId: 2,
+      sessionId: 3442,
+      experienceLibrary: { agentId: 1 },
+      tools: [tool('read_file'), tool('send_image')],
+      sessionBaseYmd: '2026-12-18',
+    });
+    const system = (await engine().buildRequest(ctx)).messages[0].content as string;
+    expect(system).toContain('敏感信息。\n\n## 工作环境');
+    expect(system).toContain('自己写只会重复。\n\n## 用户上传的文件');
+    expect(system).toContain('不要改用其他方式重发。\n\n## 工作区规则');
+  });
 });
 
 describe('PromptEngine context manifest', () => {
@@ -735,9 +753,11 @@ describe('PromptEngine context manifest', () => {
 
     const est = new TokenEstimator();
     const sum = manifest.sections.reduce((acc, s) => acc + s.tokens, 0);
-    // handoff 与 messages 口径重叠，仅在无摘要时严格相等
+    // handoff 与 messages 口径重叠，仅在无摘要时严格相等。
+    // 分节各自 floor((bytes+3)/4) 再相加，和整段拼接再估算最多差几个 token；
+    // 分节补结尾空行会再挪一次字节边界。
     const water = est.estimateRequestTokens(request);
-    expect(Math.abs(sum - water)).toBeLessThanOrEqual(4);
+    expect(Math.abs(sum - water)).toBeLessThanOrEqual(5);
   });
 
   it('section token sum ≈ system prompt estimate within per-section tolerance', async () => {

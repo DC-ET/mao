@@ -568,6 +568,11 @@ export class PromptEngine {
         sections.push({ key: 'workspace-rules', label: '工作区规则', text: rulesText });
       }
     }
+    // 分节直接拼接。标题要单独成段，上一节必须以空行结束；漏掉时下一节的 ## 会贴在上一段末尾。
+    for (const section of sections) {
+      if (section.text.endsWith('\n\n')) continue;
+      section.text += section.text.endsWith('\n') ? '\n' : '\n\n';
+    }
     return sections;
   }
 
