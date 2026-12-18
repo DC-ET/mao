@@ -110,4 +110,29 @@ describe('useSessionAutomation 会话自动化加载与竞态保护', () => {
     expect(state.scheduledTasks.value).toEqual([])
     expect(state.signalWatchers.value).toEqual([])
   })
+
+  it('排除已完结（finished=1）的定时任务，更新为完结时立即移除', async () => {
+    const sid = ref<number | null>(44)
+    const enabled = ref(true)
+    const state = useSessionAutomation(sid, enabled)
+
+    schedDeferreds.get(44)!.resolve([
+      { id: 1, sessionId: 44, name: '一次性已完结', status: 'ACTIVE', finished: 1 } as SessionScheduledTaskView,
+      { id: 2, sessionId: 44, name: '周期启用中', status: 'ACTIVE', finished: 0 } as SessionScheduledTaskView,
+      { id: 3, sessionId: 44, name: '暂停中', status: 'PAUSED', finished: 0 } as SessionScheduledTaskView,
+    ])
+    watcherDeferreds.get(44)!.resolve([])
+    await flush()
+
+    expect(state.scheduledTasks.value.map((t) => t.id)).toEqual([2, 3])
+
+    state.applyScheduledTaskUpdate({
+      id: 2,
+      sessionId: 44,
+      name: '周期启用中',
+      status: 'ACTIVE',
+      finished: 1,
+    } as SessionScheduledTaskView)
+    expect(state.scheduledTasks.value.map((t) => t.id)).toEqual([3])
+  })
 })

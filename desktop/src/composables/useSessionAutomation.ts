@@ -5,6 +5,7 @@ import {
   type SessionScheduledTaskView,
   type SignalWatcherView,
 } from '../api'
+import { filterUnfinishedScheduledTasks, isScheduledTaskFinished } from '../utils/sessionAutomation'
 
 export interface UseSessionAutomationResult {
   scheduledTasks: Ref<SessionScheduledTaskView[]>
@@ -53,7 +54,7 @@ export function useSessionAutomation(
     try {
       const rows = await listScheduledTasks({ sessionId: sid })
       if (gen !== scheduledGen) return
-      scheduledTasks.value = rows
+      scheduledTasks.value = filterUnfinishedScheduledTasks(rows)
     } catch {
       if (gen !== scheduledGen) return
       scheduledError.value = true
@@ -91,7 +92,7 @@ export function useSessionAutomation(
 
   function applyScheduledTaskUpdate(updated: SessionScheduledTaskView) {
     const sid = sessionId.value
-    if (sid != null && Number(updated.sessionId) !== sid) {
+    if ((sid != null && Number(updated.sessionId) !== sid) || isScheduledTaskFinished(updated)) {
       scheduledTasks.value = scheduledTasks.value.filter((t) => t.id !== updated.id)
       return
     }

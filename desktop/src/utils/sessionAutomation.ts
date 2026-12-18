@@ -49,6 +49,18 @@ export function resolveWatcherSessionRelation(
   return 'triggered'
 }
 
+/** 判断定时任务是否已完结（后端以 1/0 存储）。 */
+export function isScheduledTaskFinished(task: Pick<SessionScheduledTaskView, 'finished'>): boolean {
+  return Number(task.finished) === 1
+}
+
+/** 排除已完结的定时任务（右侧检查器只关注仍生效或暂停中的任务）。 */
+export function filterUnfinishedScheduledTasks<T extends Pick<SessionScheduledTaskView, 'finished'>>(
+  tasks: readonly T[],
+): T[] {
+  return tasks.filter((t) => !isScheduledTaskFinished(t))
+}
+
 /** 定时任务排序：启用中 > 已暂停 > 已完结；同档按最近下次触发时间升序 / id 降序。 */
 export function sortSessionScheduledTasks<T extends Pick<SessionScheduledTaskView, 'id' | 'finished' | 'status' | 'nextFireTime'>>(
   tasks: readonly T[],

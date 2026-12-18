@@ -759,8 +759,10 @@ describe('TaskInspector 关联定时任务与信号哨兵专区', () => {
     expect(m.disclosureToggle('信号哨兵')?.props['aria-expanded']).toBe(false)
   })
 
-  it('定时任务、信号哨兵或进度为 0 时隐藏对应卡片', async () => {
-    scheduledTasksMock.value = []
+  it('定时任务、信号哨兵或进度为 0（或仅含已完结定时任务）时隐藏对应卡片', async () => {
+    scheduledTasksMock.value = [
+      { id: 9, sessionId: 11, name: '已完成的一次性提醒', status: 'ACTIVE', finished: 1 },
+    ]
     signalWatchersMock.value = []
     const m = mountInspector([], { viewType: 'chat' })
     await flush()
