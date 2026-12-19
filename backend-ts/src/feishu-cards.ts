@@ -130,6 +130,7 @@ export function createPatchedProgressHelper(deps: PatchedProgressDeps) {
     sessionDetailUrl?: string,
     seed?: { round?: number; content?: string },
     botId?: number,
+    triggerLabel?: string,
   ): FeishuCardProgress => {
     const gate: { progress: FeishuProgressHandle | null } = { progress: null };
     const progress = createFeishuPatchedProgress({
@@ -147,7 +148,7 @@ export function createPatchedProgressHelper(deps: PatchedProgressDeps) {
         await client.im.v1.message.patch({ path: { message_id: cardMessageId }, data: { content: JSON.stringify(card) } });
       },
       buildCard: ({ status, round, content, tools, subagents, pendingAsks, elapsedMs, disliked }) => buildFeishuProgressCard(
-        status, round, content, tools, cancelAction ?? undefined, elapsedMs, sessionDetailUrl, pendingAsks, disliked, subagents,
+        status, round, content, tools, cancelAction ?? undefined, elapsedMs, sessionDetailUrl, pendingAsks, disliked, subagents, triggerLabel,
       ),
       loadSubagents: async () => {
         const running = await backgroundSubagentManager.listRunning(sessionId);
@@ -195,13 +196,16 @@ export interface FeishuProgressCardDeps {
     sessionDetailUrl?: string,
     seed?: { round?: number; content?: string },
     botId?: number,
+    triggerLabel?: string,
   ) => FeishuCardProgress;
+  /** 进度卡映射 upsert 可携带触发元数据（方案 V242）：入站路径不传保持旧行为。 */
+  persistProgressMeta?: (row: { sessionId: number; executionId?: string | null; triggerKind?: string | null; triggerLabel?: string | null }) => void;
 }
 
 export function createFeishuProgressCardHelper(deps: FeishuProgressCardDeps) {
-  const { getFeishuClient, feishuMessageService, feishuProgressCardRepo, resolveFeishuSessionDetailUrl, createPatchedProgress } = deps;
+  const { getFeishuClient, feishuMessageService, feishuProgressCardRepo, resolveFeishuSessionDetailUrl, createPatchedProgress, persistProgressMeta } = deps;
 
-  return async (context: FeishuInboundContext, sessionId: number): Promise<FeishuCardProgress | null> => {
+  return async (context: FeishuInboundContext, sessionId: number, triggerMeta?: { executionId?: string; triggerLabel?: string }): Promise<FeishuCardProgress | null> => {
     const botId = Number(context.accountId);
     const client = await getFeishuClient(botId);
     if (client == null) return null;
@@ -214,6 +218,9 @@ export function createFeishuProgressCardHelper(deps: FeishuProgressCardDeps) {
           chatType: context.chatType,
           chatId: context.chatId,
           senderOpenId: context.senderId,
+          executionId: triggerMeta?.executionId ?? null,
+          triggerKind: triggerMeta?.executionId != null ? 'TRIGGER' : null,
+          triggerLabel: triggerMeta?.triggerLabel ?? null,
         });
       } catch (error) {
         console.warn(`飞书进度卡片映射持久化失败, sessionId=${sessionId}: ${errorText(error)}`);
@@ -227,9 +234,9 @@ export function createFeishuProgressCardHelper(deps: FeishuProgressCardDeps) {
       await persistCard(existingMessageId);
       return createPatchedProgress(client, existingMessageId, sessionId, cancelAction, startedAtMs, sessionDetailUrl, {
         content: '任务已接收，正在准备执行。',
-      }, botId);
+      }, botId, triggerMeta?.triggerLabel);
     }
-    const card = buildFeishuProgressCard('RUNNING', 0, '任务已接收，正在准备执行。', [], cancelAction, undefined, sessionDetailUrl);
+    const card = buildFeishuProgressCard('RUNNING', 0, '任务已接收，正在准备执行。', [], cancelAction, undefined, sessionDetailUrl, undefined, false, [], triggerMeta?.triggerLabel);
     const data = { msg_type: 'interactive', content: JSON.stringify(card) };
     const response = await (context.chatType === 'group' && context.messageId != null
       ? client.im.v1.message.reply({ path: { message_id: context.messageId }, data })
@@ -243,7 +250,7 @@ export function createFeishuProgressCardHelper(deps: FeishuProgressCardDeps) {
     if (context.chatType === 'p2p') await feishuMessageService.recordP2pMessage(String(botId), messageId, sessionId, 'OUT');
     return createPatchedProgress(client, messageId, sessionId, cancelAction, startedAtMs, sessionDetailUrl, {
       content: '任务已接收，正在准备执行。',
-    }, botId);
+    }, botId, triggerMeta?.triggerLabel);
   };
 }
 

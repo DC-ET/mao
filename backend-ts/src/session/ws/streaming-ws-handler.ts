@@ -11,6 +11,8 @@ import { stripImageUrlLines } from '../util/image-url-annotation.js';
 import { normalizeReportedLocalSkillsDir } from '../../harness/skill/local-skills-dir.js';
 import { queueWaitMsOf } from '../../openapi/open-api-call-log.logic.js';
 import { isDeployResumingPhase } from '../../harness/core/deploy-interrupt.js';
+import { CompositeAgentEventListener } from '../../harness/core/composite-agent-event-listener.js';
+import { channelAssistantReply } from '../util/citation-markers.js';
 
 /** 轻量读取入站帧类型：鉴权窗口排队只关心是否为 auth，解析失败按未知类型处理。 */
 function peekFrameType(payload: string): string | null {
@@ -82,6 +84,11 @@ import type { McpConnectionError } from '../../harness/mcp/entity/mcp-server.js'
 import type { ApprovalHint } from '../../harness/approval/approval-hint.js';
 import type { ApprovalRequestPayload } from '../../harness/approval/approval-registry.js';
 import { errorText } from '../../common/errors.js';
+import type {
+  ProgressTerminalOutcome,
+  TriggeredProgressHandle,
+  TriggeredRunContext,
+} from '../channel-run-progress.js';
 
 /**
  * LOCAL 会话执行端未连接的拒绝文案。经 WS error 帧送达前端并原样展示给用户（弹窗 / 错误横幅），
@@ -135,6 +142,17 @@ export interface WsHandlerDeps {
   taskTerminalService: {
     finishExecution(sessionId: number, userId: number, phase: string, executionId: string, reason?: string, notifySource?: TaskNotifySource): Promise<void>;
   };
+  /**
+   * 触发任务通道进度卡服务（方案 2026-12-19，可选注入）：定时任务/信号哨兵/子代理回传
+   * 三类触发在真正开跑时建卡。未装配（单测/精简桩）时完全走旧路径。
+   */
+  triggeredRunProgress?: {
+    begin(ctx: TriggeredRunContext): Promise<TriggeredProgressHandle | null>;
+    complete(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, finalText: string, messageId?: number): Promise<ProgressTerminalOutcome>;
+    fail(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, reason: string): Promise<ProgressTerminalOutcome>;
+    cancel(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, interrupted?: boolean): Promise<ProgressTerminalOutcome>;
+    disposeHandle(channel: 'feishu' | 'dingtalk', sessionId: number, executionId: string): void;
+  } | null;
   /** 用户级 Agent 模型偏好（2026-12-15）：message_queue 消费定时任务/开放接口来源时按行 userId 应用。 */
   userAgentModelService?: {
     resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
@@ -378,6 +396,8 @@ interface QueueSettlement {
   triggerId: number | null;
   /** 入站调用流水绑定（API/WEBHOOK 入队时非空） */
   callLogId: number | null;
+  /** 信号哨兵绑定（source=SIGNAL 时非空）：触发进度卡来源名称解析用（V242）。 */
+  signalWatcherId: number | null;
   /** 入队到开始消费的毫秒数；时间戳解析失败为 null */
   queueWaitMs: number | null;
   /** 消费时落库的用户消息；补偿删消息后清空 */
@@ -388,7 +408,7 @@ interface QueueSettlement {
 type QueuedSource = 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL';
 
 /** 队列行 → settlement：V133 前的存量行 source_type 为 NULL，按 scheduledTaskId 回退为 SCHEDULED。 */
-function queueSettlementOf(row: { sourceType?: string | null; scheduledTaskId?: number | null; openTriggerId?: number | null; openCallLogId?: number | null; createdAt?: string | Date | null }): QueueSettlement | null {
+function queueSettlementOf(row: { sourceType?: string | null; scheduledTaskId?: number | null; openTriggerId?: number | null; openCallLogId?: number | null; signalWatcherId?: number | null; createdAt?: string | Date | null }): QueueSettlement | null {
   const source: QueuedSource | null = row.sourceType === 'SCHEDULED' || row.sourceType === 'WEBHOOK' || row.sourceType === 'API'
     || row.sourceType === 'SIGNAL'
     ? row.sourceType
@@ -400,6 +420,7 @@ function queueSettlementOf(row: { sourceType?: string | null; scheduledTaskId?: 
     taskId: resolved === 'SCHEDULED' ? (row.scheduledTaskId ?? null) : null,
     triggerId: resolved === 'WEBHOOK' ? (row.openTriggerId ?? null) : null,
     callLogId: row.openCallLogId ?? null,
+    signalWatcherId: resolved === 'SIGNAL' ? (row.signalWatcherId ?? null) : null,
     queueWaitMs: queueWaitMsOf(row.createdAt),
     messageId: null,
   };
@@ -428,8 +449,19 @@ export function createScheduledLiveExecution(handler: StreamingWsHandler) {
     startedAt?: number,
     scheduledTaskId?: number | null,
     source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null,
+    triggerMeta?: LiveTriggerMeta | null,
   ): Promise<void> =>
-    handler.executePersistedUserPrompt(session, userId, executionId, savedMessage, startedAt, scheduledTaskId, source);
+    handler.executePersistedUserPrompt(session, userId, executionId, savedMessage, startedAt, scheduledTaskId, source, triggerMeta);
+}
+
+/**
+ * 触发元数据（方案 2026-12-19 §4.1）：liveExecution 直跑路径的触发标识。
+ * kind 取 source 同值（SCHEDULED/SIGNAL）；refId=任务/哨兵主键，用于来源名称解析。
+ * WEBHOOK/API 不在本方案范围（不建触发卡），由调用方显式排除。
+ */
+export interface LiveTriggerMeta {
+  kind: 'SCHEDULED' | 'SIGNAL';
+  refId: number | null;
 }
 
 /** 仅由服务端构造；出队与延迟提交之间保留同一预约，不能相信 WS data 内的占位字段。 */
@@ -1870,6 +1902,7 @@ export class StreamingWsHandler {
     session: Session, userId: number, sessionId: number, executionId: string,
     cancelFlag: { get(): boolean; set(v: boolean): void }, clearTodos: boolean, futureRef: { current: unknown },
     timing?: { submittedAt: number; runId?: string; queued?: QueuedSend },
+    triggerMeta?: LiveTriggerMeta | null,
   ): Promise<void> {
     // 提交 → 执行体真正开跑 → 拿到同会话串行锁，两段等待都可能很长（池排队 / 上一轮
     // 取消收尾未释放锁）。此间 DB 相位靠 promotePhaseToRunning 已推进为 RUNNING，但
@@ -1896,13 +1929,23 @@ export class StreamingWsHandler {
       // 与 queueSettlements 同口径：入口取值，finally 按归属清理，迟到旧执行体不串味。
       const boundLiveSource = this.liveSourceBindings.get(sessionId) ?? null;
       const executionSource: TaskNotifySource | null = boundLiveSource?.source ?? boundSettlement?.source ?? null;
+      // 触发进度卡上下文（方案 2026-12-19 §5.1）：直跑 triggerMeta 或队列 settlement
+      // （SCHEDULED/SIGNAL）任一命中即建卡；WEBHOOK/API 与普通消息不建卡。
+      const progressCtx = await this.resolveTriggerContext(session, userId, executionId, triggerMeta, boundSettlement);
       const claim = timing?.queued;
       let awaitingHandoff = claim?.runId != null;
       // 终态驱动消费门禁：FAILED 时不再自动消费队列下一条。默认 'FAILED' 保守兜底——
       // 任何遗漏赋值的分支都倾向「不消费」，宁可暂停也不错误消耗用户消息。
       let terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED' = 'FAILED';
       const listenerRef: { current: WsStreamingEventListener | null } = { current: null };
+      // 触发进度卡句柄：begin 成功才有（通道不可用/建卡失败为 null，执行照常走旧收尾）。
+      let progressHandle: TriggeredProgressHandle | null = null;
       try {
+        // 触发卡建卡（方案 §4.2）：写入 RUNNING、取得执行权之后、executeFromEvent 之前。
+        // 建卡失败不阻塞执行；终态由账本决定走卡片收口还是旧结果推送。
+        if (progressCtx != null) {
+          progressHandle = await this.beginTriggerCard(progressCtx);
+        }
         // 入口取消复查：取消发生在提交后、池真正开跑前的排队窗口时，不得覆盖 CANCELLED
         // 并白做同步/MCP 连接。与 runRetryExecution 一致放在 try 内提前退出：finally 的
         // 收敛职责（簿记按归属回收、定时任务绑定回写、autoConsumeQueue 消费队列下一条）
@@ -1956,7 +1999,12 @@ export class StreamingWsHandler {
           sessionId, userId, executionId, await this.resolveSupportsVision(session),
         );
         listenerRef.current = listener;
-        await this.deps.harnessService.executeFromEvent(sessionId, executionId, listener, cancelFlag);
+        // 触发卡挂载（方案 §5.1.2）：Composite 双写 WS 事件与卡片更新；无卡沿用原 listener。
+        await this.deps.harnessService.executeFromEvent(
+          sessionId, executionId,
+          progressHandle != null ? CompositeAgentEventListener.of(listener, progressHandle.listener) : listener,
+          cancelFlag,
+        );
         if (cancelFlag.get()) {
           await this.finishCancelledSession(sessionId, userId, executionId, executionSource);
           terminalPhase = 'CANCELLED';
@@ -1969,6 +2017,16 @@ export class StreamingWsHandler {
         // 交接事务失败时尚未执行，不能把旧会话改为 FAILED；提交结果不明时保留 RUNNING 供续跑。
         if (!awaitingHandoff) terminalPhase = await this.finishFailedSession(sessionId, userId, executionId, message, executionSource);
       } finally {
+        // 触发卡终态收口（方案 §5.1.3）：卡片承担可见结果时，ScheduledTaskService 的旧结果
+        // 推送经 claimFinalFallback 去重跳过（SCHEDULED/SIGNAL 的 pusher 出口已接账本）。
+        if (progressHandle != null && progressCtx != null && !awaitingHandoff) {
+          await this.finishTriggerCard(progressCtx, progressHandle, terminalPhase);
+        } else if (progressHandle != null && progressCtx != null) {
+          // 交接窗口（startClaimedMessage 失败等）执行未真正开始：不收口终态，但必须回收
+          // 进程内句柄（listener ticker 会持续 PATCH 卡片为「执行中」，评审 P2-6）。
+          // 账本行由 recover() 兜底收敛（RUNNING 孤儿 → FALLBACK_REQUIRED）。
+          this.deps.triggeredRunProgress?.disposeHandle(progressHandle.channel, progressCtx.sessionId, progressCtx.executionId);
+        }
         listenerRef.current?.dispose();
         try {
           this.releaseSessionExecutionResources(sessionId);
@@ -2041,6 +2099,7 @@ export class StreamingWsHandler {
     startedAt?: number,
     scheduledTaskId?: number | null,
     source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null,
+    triggerMeta?: LiveTriggerMeta | null,
   ): Promise<void> {
     const sessionId = session.id!;
     this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, savedMessage.content ?? '');
@@ -2077,6 +2136,11 @@ export class StreamingWsHandler {
       if (sourceBinding != null && this.liveSourceBindings.get(sessionId) === sourceBinding) {
         this.liveSourceBindings.delete(sessionId);
       }
+      // 触发卡同样要收口：取消发生在建卡前的窗口时，账本行转 CANCELLED（无卡则账本也被清理）。
+      if (triggerMeta != null) {
+        await this.deps.triggeredRunProgress?.cancel({ sessionId, executionId, source: 'feishu' }).catch(() => undefined);
+        await this.deps.triggeredRunProgress?.cancel({ sessionId, executionId, source: 'dingtalk' }).catch(() => undefined);
+      }
       // busy 入队的簿记同样要在本早退分支收敛：漏掉会让定时任务 lastExecutionStatus
       // 永久停在 QUEUED，且残留绑定可能被下一次执行 stale 回写。
       await this.settleQueuedBinding(sessionId, 'CANCELLED');
@@ -2086,10 +2150,106 @@ export class StreamingWsHandler {
     this.runningExecutionIds.set(sessionId, executionId);
     if (!this.executionClaims.has(sessionId)) this.executionClaims.add(sessionId);
     const futureRef = { current: null as unknown };
-    const run = this.runExecution(session, userId, sessionId, executionId, flag, false, futureRef);
+    const run = this.runExecution(session, userId, sessionId, executionId, flag, false, futureRef, undefined, triggerMeta ?? null);
     futureRef.current = run;
     this.runningTasks.set(sessionId, run);
     await run;
+  }
+
+  // ── 触发任务通道进度卡（方案 2026-12-19）──────────────────────────────────
+
+  /**
+   * 从直跑 triggerMeta 或队列 settlement 解析触发上下文（§5.1.1）。
+   * 返回 null：非触发执行 / WEBHOOK、API 来源（不在本方案范围）/ 服务未装配。
+   * 不从 savedMessage.content 文本头解析来源（方案 §4.1 明令禁止）。
+   */
+  private async resolveTriggerContext(
+    session: Session, userId: number, executionId: string,
+    triggerMeta: LiveTriggerMeta | null | undefined, settlement: QueueSettlement | null,
+  ): Promise<TriggeredRunContext | null> {
+    const progress = this.deps.triggeredRunProgress;
+    if (progress == null) return null;
+    const sid = session.id;
+    if (sid == null) return null;
+    const sessionUserId = session.userId ?? userId;
+    if (triggerMeta != null && (triggerMeta.kind === 'SCHEDULED' || triggerMeta.kind === 'SIGNAL')) {
+      return {
+        sessionId: sid, executionId, userId: sessionUserId, runtimeUserId: userId,
+        source: 'feishu', trigger: { kind: triggerMeta.kind, refId: triggerMeta.refId, names: await this.resolveTriggerNames(triggerMeta.kind, triggerMeta.refId) },
+      };
+    }
+    if (settlement != null && (settlement.source === 'SCHEDULED' || settlement.source === 'SIGNAL')) {
+      const kind = settlement.source === 'SCHEDULED' ? 'SCHEDULED' : 'SIGNAL';
+      const refId = settlement.source === 'SCHEDULED' ? settlement.taskId : settlement.signalWatcherId;
+      return {
+        sessionId: sid, executionId, userId: sessionUserId, runtimeUserId: userId,
+        source: 'feishu', trigger: { kind, refId, names: await this.resolveTriggerNames(kind, refId) },
+      };
+    }
+    return null;
+  }
+
+  /** 触发名称解析挂载点：装配层注入（定时任务名/哨兵名按 refId 回查 DB）。 */
+  setTriggerNameResolver(resolver: ((kind: 'SCHEDULED' | 'SIGNAL', refId: number | null) => Promise<string[]>) | null): void {
+    this.triggerNameResolver = resolver;
+  }
+
+  private triggerNameResolver: ((kind: 'SCHEDULED' | 'SIGNAL', refId: number | null) => Promise<string[]>) | null = null;
+
+  /** 名称查询失败/未装配时返回空数组：展示退化为通用文案（「定时任务触发」等），不阻塞执行。 */
+  private async resolveTriggerNames(kind: 'SCHEDULED' | 'SIGNAL', refId: number | null): Promise<string[]> {
+    if (refId == null || this.triggerNameResolver == null) return [];
+    try {
+      return await this.triggerNameResolver(kind, refId);
+    } catch (e) {
+      console.warn(`触发来源名称解析失败, kind=${kind} refId=${refId}: ${errorText(e)}`);
+      return [];
+    }
+  }
+
+  /**
+   * 触发卡建卡：对每个通道 adapter 依次尝试，首个成功即用（一会话一卡）。
+   * 名称解析按 trigger.refId 由适配层/进度服务读取；缺失时用通用文案，不阻塞执行。
+   */
+  private async beginTriggerCard(ctx: TriggeredRunContext): Promise<TriggeredProgressHandle | null> {
+    const progress = this.deps.triggeredRunProgress;
+    if (progress == null) return null;
+    // 触发上下文未绑定通道（source 字段对两通道都成立）：依次尝试飞书/钉钉，
+    // 由 adapter 的 resolveTarget 判定本会话属于哪个通道（非本通道返回 null）。
+    for (const source of ['feishu', 'dingtalk'] as const) {
+      try {
+        const handle = await progress.begin({ ...ctx, source });
+        if (handle != null) return handle;
+      } catch (e) {
+        console.warn(`触发进度卡 begin 失败, sessionId=${ctx.sessionId} channel=${source}: ${errorText(e)}`);
+      }
+    }
+    return null;
+  }
+
+  /** 触发卡终态：complete/fail/cancel + 账本记录；卡片失败自动转 FALLBACK_REQUIRED。 */
+  private async finishTriggerCard(
+    ctx: TriggeredRunContext, handle: TriggeredProgressHandle, terminalPhase: 'COMPLETED' | 'CANCELLED' | 'FAILED',
+  ): Promise<void> {
+    const progress = this.deps.triggeredRunProgress;
+    if (progress == null) return;
+    const endpoint = { sessionId: ctx.sessionId, executionId: ctx.executionId, source: handle.channel };
+    try {
+      if (terminalPhase === 'COMPLETED') {
+        // 终态正文取最后一条 ASSISTANT 回复（与旧结果推送同源口径）；拿不到时卡片只更新状态行。
+        const messages = await this.deps.sessionService.getMessages(ctx.sessionId);
+        const reply = channelAssistantReply(messages, '');
+        await progress.complete(endpoint, reply.trim(), undefined);
+      } else if (terminalPhase === 'CANCELLED') {
+        await progress.cancel(endpoint);
+      } else {
+        await progress.fail(endpoint, '任务执行失败');
+      }
+    } catch (e) {
+      console.warn(`触发进度卡终态更新异常, sessionId=${ctx.sessionId} channel=${handle.channel}: ${errorText(e)}`);
+    } finally {
+      progress.disposeHandle(handle.channel, ctx.sessionId, ctx.executionId);
+    }
   }
 
   private async handleEditAndResend(socket: WsSocket | undefined, userId: number, root: Record<string, unknown>): Promise<void> {

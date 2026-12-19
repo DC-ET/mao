@@ -1152,11 +1152,15 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
 
   const openTriggerSettle: { current: ((triggerId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>) | null } = { current: null };
   const openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null } = { current: null };
+  // 触发进度卡服务 ref（方案 2026-12-19）：ChannelRunProgressService 在飞书 handler 装配中
+  // 创建（晚于 wsHandler），经本 ref 晚绑定注入 runExecution / BackgroundReviewRunner / 结果推送。
+  const triggeredRunProgressRef: { current: import('./session/channel-run-progress.js').ChannelRunProgressService | null } = { current: null };
   const dispatch = new SessionDispatchCoordinator(db, backgroundSubagentManager);
   const wsHandler = assembleWsHandler({
     dispatch,
     cfg, jwt, wsRegistry, sessionTitleService, harnessService: harness, agentLoop, compactionSignalBus, sessionService, taskTerminal,
     userAgentModelService,
+    triggeredRunProgress: triggeredRunProgressRef,
     messageQueueService, embedPageToolRegistry, localToolSessions, localFileFetch, localDeliveryFetch, remoteFileProxy, askUserQuestionsRegistry,
     treeSignalPublisher, approvalRegistry, approvalRuleService, activityService,
     approvalEscalationSuppressor: {
@@ -1269,7 +1273,38 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 队列卡片「另有 M 条本地排队」计数（feishu-cards helper 注入）
     messageQueueService,
   });
-  const { feishuInboundHandler, feishuInboundProcessor, feishuCardActionService, feishuMonitor, dingtalk, feishuTaskQueue, feishuInboundQueueView, feishuProgressCardRepo, createFeishuRecoveryProgress, analyticsService, statisticsService, adminAnalytics, httpToolStatsStore, mcpValidator } = feishuHandler;
+  const { feishuInboundHandler, feishuInboundProcessor, feishuCardActionService, feishuMonitor, dingtalk, feishuTaskQueue, feishuInboundQueueView, feishuProgressCardRepo, createFeishuRecoveryProgress, channelRunProgress, analyticsService, statisticsService, adminAnalytics, httpToolStatsStore, mcpValidator } = feishuHandler;
+
+  // 触发进度卡（方案 2026-12-19）：服务在此就绪，晚绑定接线。
+  triggeredRunProgressRef.current = channelRunProgress;
+  // 结果推送去重（方案 §5.2）：定时任务/哨兵的旧推送出口按账本状态 CAS。pusher 只有
+  // sessionId（无 executionId），用「会话最新账本行」判定——同会话执行串行，最新行即本次执行。
+  scheduledService.setProgressResultDeduper((sessionId, channel) =>
+    channelRunProgress.claimFinalFallbackBySession(sessionId, channel));
+  // 兜底发送回调（§9.1 FALLBACK_REQUIRED 到期）：必须走 bypass 出口——claim 已把账本置
+  // FALLBACK_SENDING，若走带闸门的 pushFinalReplyIfApplicable 会被 defer 自我拦截（评审 P0-1）。
+  channelRunProgress.setFallbackSender({
+    send: async (sessionId, _channel) => scheduledService.pushFinalReplyIfApplicableBypassingProgressDedup(sessionId),
+    targetHash: async (sessionId, channel) => {
+      const adapter = channelRunProgress.adapterOf(channel);
+      if (adapter == null) return null;
+      // 指纹仅依赖（channel, sessionId, botId）：会话绑定不可变，按 adapter 当前目标重算。
+      return adapter.resolveTargetHash({
+        sessionId, executionId: '', userId: 0, runtimeUserId: 0, source: channel,
+        trigger: { kind: 'SCHEDULED', refId: null },
+      });
+    },
+  });
+  // 触发来源名称解析（§4.1）：按 refId 回查 DB，不解析提示词文本头。缺失/失败用通用文案。
+  wsHandler.setTriggerNameResolver(async (kind, refId) => {
+    if (refId == null) return [];
+    if (kind === 'SCHEDULED') {
+      const task = await scheduledStore.selectById(refId);
+      return task?.name != null && String(task.name).trim() !== '' ? [String(task.name).trim()] : [];
+    }
+    const watcher = await signalWatcherRepo.findById(refId);
+    return watcher?.name != null && String(watcher.name).trim() !== '' ? [String(watcher.name).trim()] : [];
+  });
 
   // 跨通道队列接力（0.0.434）：IM（飞书/钉钉/微信）执行收尾且队列排空后消费平台排队消息
   // （message_queue：定时任务/Webhook/插队）；WS 侧执行收尾且平台队列排空后消费 IM 入站队列。
@@ -1413,6 +1448,16 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       wsRegistry.send(owner, { type: 'session_status', sessionId, data: { phase: 'FAILED', sessionType } });
       wsRegistry.send(owner, { type: 'session_list_update', sessionId, data: { phase: 'FAILED', sessionType } });
     },
+    // 触发进度卡（方案 2026-12-19 §5.3）：后台唤醒建卡 + 终态收口。begin 返回 null 时
+    // runner 内部走旧 deliverIm 路径；卡片终态成功时跳过文本兜底（不双发）。
+    progressBegin: (ctx) => channelRunProgress.begin(ctx),
+    progressTerminal: (phase, ctx, text, messageId) => {
+      if (phase === 'COMPLETED') return channelRunProgress.complete(ctx, text ?? '', messageId);
+      if (phase === 'FAILED') return channelRunProgress.fail(ctx, text ?? '后台子代理结果处理失败');
+      return channelRunProgress.cancel(ctx);
+    },
+    // 文本兜底送达后推进账本终态（评审 P1-4）：防止恢复扫描对 FALLBACK_REQUIRED 行重推。
+    progressSettleFallback: (ctx) => channelRunProgress.settleFallbackSent(ctx.sessionId, ctx.executionId, ctx.source),
     ...reviewIm,
   });
   backgroundSubagentManager.setWakeHandler((sid: number) => dispatch.signal(sid));
@@ -1429,6 +1474,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const { closeApp } = assembleLifecycle({
     dispatch,
     app, db, cfg, ctx,
+    channelRunProgress,
     scheduledStore, scheduledService, settingService, notifCipher, senderRegistry,
     sessionService, outboundDeliveryRepo, outboundSubscriptionRepo, auditService,
     genericWebhookSender,

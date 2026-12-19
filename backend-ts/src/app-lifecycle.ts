@@ -126,6 +126,10 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
   }
   void Promise.resolve(d.dingtalk?.recoverPendingBindings?.())
     .catch((error: unknown) => console.error('恢复钉钉待绑定消息失败', error));
+  // 触发进度卡恢复扫描（方案 2026-12-19 §9.1）：启动 + 周期。只补可见状态，不重跑模型。
+  if (d.channelRunProgress != null) {
+    d.channelRunProgress.startRecovery();
+  }
   d.shellManager.startCleanup();
   d.terminalManager.startCleanup();
   // 中继终端与云端终端同参回收（技术方案 2026-11-18 D8）；生命周期 deps 是宽 any，缺省时跳过

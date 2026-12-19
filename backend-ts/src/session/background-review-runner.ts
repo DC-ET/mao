@@ -8,12 +8,18 @@ import {
   type SubagentWakeupMessageMetadata,
 } from '../harness/core/background-review.js';
 import { NoopAgentEventListener } from '../harness/core/agent-event-listener.js';
+import { CompositeAgentEventListener } from '../harness/core/composite-agent-event-listener.js';
 import { resolveRuntimeUserId, type RuntimeIdentityMode } from '../harness/core/runtime-identity.js';
 import { harnessLog } from '../harness/log.js';
 import { MessageRepository } from './session.repository.js';
 import { SessionActivityRepository } from './activity.repository.js';
 import type { Session } from './types.js';
 import { stripCitationMarkers } from './util/citation-markers.js';
+import type {
+  ProgressTerminalOutcome,
+  TriggeredProgressHandle,
+  TriggeredRunContext,
+} from './channel-run-progress.js';
 
 export type ReviewOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 type Parent = Session & { activeRunId: string; dispatchPaused: number };
@@ -58,11 +64,52 @@ export interface BackgroundReviewDeps {
   enqueueIm(tx: Db, reply: ReviewTarget & { messageId: number; text: string }): Promise<void>;
   /** 按 runId + 原目标幂等投递；失败由渠道重试，不得重新执行模型。 */
   deliverIm(reply: ReviewTarget & { messageId: number; text: string }): Promise<void>;
+  /**
+   * 进度卡已呈现最终结果时把 delivery 行收敛为 SENT（评审 P0-2）：persist 事务已把行置
+   * PENDING，跳过 deliverIm 会留下 30s 后重发的待投递记录。按 (sessionId, runId) 定位。
+   */
+  markDeliverySent?(reply: ReviewTarget & { messageId: number }): Promise<void>;
+  /**
+   * 触发进度卡（方案 2026-12-19 §5.3，可选注入）：authorizeIm 通过后、执行前建卡。
+   * 返回 null（通道不可用/建卡失败）时走旧 deliverIm 路径，等于旧逻辑。
+   */
+  progressBegin?(ctx: TriggeredRunContext): Promise<TriggeredProgressHandle | null>;
+  /** 进度卡终态收口：卡片承担结果返回 cardOwnsResult=true（调用方跳过 deliverIm）。 */
+  progressTerminal?(phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', ctx: {
+    sessionId: number; executionId: string; source: 'feishu' | 'dingtalk';
+  }, text?: string, messageId?: number): Promise<ProgressTerminalOutcome>;
+  /**
+   * 文本兜底成功后推进账本终态（评审 P1-4）：卡片终态失败（账本 FALLBACK_REQUIRED）但
+   * deliverIm 已送达同一条结果时调用，防止恢复扫描再 claim 重推。
+   */
+  progressSettleFallback?(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }): Promise<void>;
 }
 
 /** 只执行已预约的 RESULT_WAKE。领取/标记由 AgentLoop 做，确认/释放由调度器做。 */
 export class BackgroundReviewRunner {
   constructor(private readonly deps: BackgroundReviewDeps) {}
+
+  /** 本 run 已领取结果的子代理名称（展示用，方案 §4.2）：去重、失败退化为空（通用文案）。 */
+  private static async loadNames(db: Db, sid: number, epoch: number, uid: number, runId: string): Promise<string[]> {
+    try {
+      const rows = await db.query<{ child_title: string | null; task_description: string | null }>(
+        `SELECT cs.title AS child_title, e.task_description FROM subagent_result_event r
+         LEFT JOIN subagent_execution e ON e.id=r.execution_id AND e.parent_session_id=r.parent_session_id
+         LEFT JOIN session cs ON cs.id=r.child_session_id
+         WHERE r.parent_session_id=? AND r.parent_epoch=? AND r.runtime_user_id=? AND r.state='CLAIMED'
+           AND r.claimed_run_id=? LIMIT 20`,
+        [sid, epoch, uid, runId],
+      );
+      const names = new Set<string>();
+      for (const row of rows) {
+        const name = String(row.child_title ?? row.task_description ?? '').trim();
+        if (name !== '') names.add(name);
+      }
+      return [...names];
+    } catch {
+      return [];
+    }
+  }
 
   async run(sid: number, runId: string): Promise<ReviewOutcome> {
     const { db, agentLoop, harness, budgetService, localToolSessions } = this.deps;
@@ -76,6 +123,9 @@ export class BackgroundReviewRunner {
     let stage = 'authorization';
     let outcome: ReviewOutcome = 'FAILED';
     let failureReason: string | null = null;
+    // 触发进度卡（声明在 try 外：catch/finally 收口也依赖）。begin 成功才有句柄。
+    let progressHandle: TriggeredProgressHandle | null = null;
+    let progressSource: 'feishu' | 'dingtalk' | null = null;
     try {
       // 已保存、尚未 finishRun 的同一 run 重入：只补外层确认，绝不再发一遍。
       if (await db.queryOne(`SELECT id FROM session_activity WHERE session_id=? AND type='background_review'
@@ -96,6 +146,29 @@ export class BackgroundReviewRunner {
       if (mode === 'LOCAL' && !await localToolSessions.isConnected(sid)) return 'FAILED';
       if (flag.get()) return 'CANCELLED';
 
+      // 触发进度卡（方案 §5.3.2）：授权通过、进入执行前建卡；begin 返回 null（通道不可用
+      // /建卡失败/已 CARD_FINAL）走旧 deliverIm 路径。仅 feishu/dingtalk；weixin 不建卡。
+      let progressNames: string[] = [];
+      if (target && (source === 'feishu' || source === 'dingtalk') && this.deps.progressBegin != null) {
+        progressNames = await BackgroundReviewRunner.loadNames(db, sid, parent.taskEpoch ?? 0, uid, runId);
+        for (const candidate of ['feishu', 'dingtalk'] as const) {
+          if (candidate !== source) continue;
+          try {
+            const handle = await this.deps.progressBegin({
+              sessionId: sid, executionId: runId, userId: parent.userId, runtimeUserId: uid,
+              source: candidate, trigger: { kind: 'BACKGROUND_REVIEW', refId: runId, names: progressNames },
+            });
+            if (handle != null) {
+              progressHandle = handle;
+              progressSource = candidate;
+              break;
+            }
+          } catch (e) {
+            harnessLog('warn', `background_review_progress_begin_failed session=${sid} run=${runId} channel=${candidate}`);
+          }
+        }
+      }
+
       // 审批等现有路径依赖 RUNNING。只推进本次持有者的相位，不申请/释放执行权。
       const changed = await db.execute(`UPDATE session SET phase='RUNNING', started_at=NOW(3), last_activity_at=NOW(3)
         WHERE id=? AND active_run_id=? AND task_epoch=? AND deleted=0 AND dispatch_paused=0
@@ -104,7 +177,11 @@ export class BackgroundReviewRunner {
       if (!changed.affectedRows) return 'CANCELLED';
       started = true;
       stage = 'context';
-      const listener = new NoopAgentEventListener();
+      const noopListener = new NoopAgentEventListener();
+      // 触发卡 listener 挂载（方案 §5.3）：Composite 双写；无卡时保持 Noop。
+      const listener = progressHandle != null
+        ? CompositeAgentEventListener.of(noopListener, progressHandle.listener)
+        : noopListener;
       const context = await harness.buildContext(sid, listener, flag, false, uid);
       let executed = false;
       let beforeRound = 0;
@@ -170,7 +247,27 @@ export class BackgroundReviewRunner {
       }
       if (target) {
         stage = 'delivery';
+        // 触发卡接管终态（方案 §5.3.3）：进度卡在 authorizeIm 建卡成功时，终态先更新卡片，
+        // 成功（cardOwnsResult）则跳过 deliverIm 文本兜底；卡片失败走旧文本投递。
+        if (progressHandle != null && progressSource != null && this.deps.progressTerminal != null) {
+          try {
+            const terminal = await this.deps.progressTerminal('COMPLETED',
+              { sessionId: sid, executionId: runId, source: progressSource }, stripCitationMarkers(text), saved.messageId);
+            if (terminal.cardOwnsResult) {
+              // 卡片已呈现结果：delivery 行仍停留 persist 事务写入的 PENDING，30s 后
+              // retryDeliveries 会把同一文本再发一遍（评审 P0-2）——必须显式收敛为 SENT。
+              await this.deps.markDeliverySent?.({ ...target, messageId: saved.messageId });
+              return outcome;
+            }
+          } catch (e) {
+            harnessLog('warn', `background_review_progress_terminal_failed session=${sid} run=${runId}`);
+          }
+        }
         await this.deps.deliverIm({ ...target, messageId: saved.messageId, text: stripCitationMarkers(text) });
+        // 文本兜底已送达同一条结果：推进账本终态，防止恢复扫描对 FALLBACK_REQUIRED 行重推（评审 P1-4）。
+        if (progressSource != null && this.deps.progressSettleFallback != null) {
+          await this.deps.progressSettleFallback({ sessionId: sid, executionId: runId, source: progressSource }).catch(() => undefined);
+        }
       }
       return outcome;
     } catch (err) {
@@ -179,8 +276,22 @@ export class BackgroundReviewRunner {
       }
       // 决定已持久化后，网络异常不可变成一次新的模型执行。不记录正文/渠道凭据。
       harnessLog('warn', `background_review_error session=${sid} run=${runId} stage=${stage}`);
+      // 执行异常收口（方案 §5.3.5）：卡片 FAILED，不产生 PENDING 最终投递。
+      if (progressHandle != null && progressSource != null && this.deps.progressTerminal != null) {
+        await this.deps.progressTerminal('FAILED',
+          { sessionId: sid, executionId: runId, source: progressSource }, failureReason ?? undefined)
+          .catch(() => undefined);
+        progressHandle = null;
+      }
       return flag.get() && started ? 'CANCELLED' : outcome;
     } finally {
+      // 取消分支收口：卡片 CANCELLED。
+      if (progressHandle != null && progressSource != null && this.deps.progressTerminal != null) {
+        await this.deps.progressTerminal('CANCELLED',
+          { sessionId: sid, executionId: runId, source: progressSource })
+          .catch(() => undefined);
+        progressHandle = null;
+      }
       if (agentLoop.getCancelFlag(sid) === flag) agentLoop.removeCancelFlag(sid);
       if (started) {
         const cancelled = flag.get();

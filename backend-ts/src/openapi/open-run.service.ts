@@ -113,7 +113,7 @@ export interface OpenRunDeps {
    */
   onQueueChanged?: ((sessionId: number, userId: number) => Promise<void>) | null;
   /** 注入的 live WS 执行路径（createScheduledLiveExecution）；null 时走 no-op listener 兜底。 */
-  liveExecution: ((session: Session, userId: number, executionId: string, savedMessage: Message, startedAt?: number, scheduledTaskId?: number | null, source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null) => Promise<void>) | null;
+  liveExecution: ((session: Session, userId: number, executionId: string, savedMessage: Message, startedAt?: number, scheduledTaskId?: number | null, source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null, triggerMeta?: { kind: 'SCHEDULED' | 'SIGNAL'; refId: number | null } | null) => Promise<void>) | null;
 }
 
 export interface OpenRunInput {
@@ -401,7 +401,10 @@ export class OpenRunService {
     let terminalPhase: 'COMPLETED' | 'FAILED' | 'CANCELLED';
     if (this.deps.liveExecution != null) {
       // liveExecution 内部吞掉失败/取消，回读真实终态。
-      await this.deps.liveExecution(session, input.userId, executionId, savedMessage, startedAt, null, input.source);
+      // 哨兵触发透传 watcherId（方案 2026-12-19 §4.1）：触发卡据此展示「信号哨兵「名称」触发」。
+      const signal = input.source === 'SIGNAL' ? normalizeSignal(input.signal) : null;
+      await this.deps.liveExecution(session, input.userId, executionId, savedMessage, startedAt, null, input.source,
+        input.source === 'SIGNAL' ? { kind: 'SIGNAL', refId: signal?.watcherId ?? null } : null);
       const after = await this.deps.sessionService.getSession(sessionId);
       const actual = after.phase;
       terminalPhase = actual === 'FAILED' || actual === 'CANCELLED' ? actual : 'COMPLETED';
