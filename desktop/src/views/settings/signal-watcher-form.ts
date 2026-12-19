@@ -30,13 +30,21 @@ export interface SignalWatcherForm {
   triggerMode: SignalTriggerMode
   /** 指定执行会话 id（仅 SPECIFIED_SESSION 模式消费；null=未选择）。 */
   specifiedSessionId: number | null
+  /**
+   * 连续失败自动停用阈值（V243）：null=关闭（开关关），1~100=开启。
+   * 表单里由「自动暂停开关 + 次数输入」组合表达。
+   */
+  autoPauseThreshold: number | null
 }
 
 /** 服务端打码值（与后端 SECRET_MASK 一致）。 */
 export const SIGNAL_SECRET_MASK = '******'
 
-/** 连续失败自动停用阈值（与后端 WATCHER_DISABLE_AFTER_FAILURES 对齐）。 */
-export const DISABLE_AFTER_FAILURES = 5
+/**
+ * 连续失败自动停用阈值的默认建议值（V243）：表单开启开关时预填，
+ * 范围校验（1~100）与后端 SIGNAL_AUTO_PAUSE_THRESHOLD_* 同口径。
+ */
+export const DEFAULT_AUTO_PAUSE_THRESHOLD = 5
 
 /** 探针类型中文名（契约联合穷尽，漏一项编译期报错）。 */
 export const PROBE_TYPE_LABELS: Record<SignalProbeType, string> = {
@@ -108,7 +116,8 @@ export function copyFormFromView(watcher: SignalWatcherView): SignalWatcherForm 
     scriptPath: watcher.scriptPath ?? '',
     scriptTimeoutSeconds: watcher.scriptTimeoutSeconds ?? null,
     triggerMode: watcher.triggerMode ?? 'NEW_SESSION',
-    specifiedSessionId: watcher.specifiedSessionId ?? null
+    specifiedSessionId: watcher.specifiedSessionId ?? null,
+    autoPauseThreshold: watcher.autoPauseThreshold ?? null
   }
 }
 
@@ -179,6 +188,9 @@ export function buildWatcherPayload(
     ...(form.triggerMode === 'SPECIFIED_SESSION' && form.specifiedSessionId != null
       ? { specifiedSessionId: form.specifiedSessionId }
       : {}),
+    // 自动停用阈值（V243）：开关表达三态——关闭下发 null（显式关闭），开启下发 1~100。
+    // 恒权威下发（表单 radio/开关即全量意图），后端对同值幂等。
+    autoPauseThreshold: form.autoPauseThreshold,
     ...(copyFrom != null ? { copyFrom } : {})
   }
 }

@@ -22,6 +22,7 @@ function form(partial: Partial<SignalWatcherForm> = {}): SignalWatcherForm {
     scriptTimeoutSeconds: null,
     triggerMode: 'NEW_SESSION',
     specifiedSessionId: null,
+    autoPauseThreshold: null,
     ...partial
   }
 }
@@ -254,13 +255,33 @@ describe('脚本探针载荷（V189）', () => {
     expect(payload.scriptPath).toBe('')
   })
 
+  it('V243 autoPauseThreshold：关闭下发 null（显式关闭），开启下发 1~100 正整数', () => {
+    expect(buildWatcherPayload(form({ autoPauseThreshold: null }), true).autoPauseThreshold).toBeNull()
+    expect(buildWatcherPayload(form({ autoPauseThreshold: 5 }), true).autoPauseThreshold).toBe(5)
+  })
+
+  it('copyFormFromView 继承自动停用阈值', () => {
+    const view = {
+      id: 12, name: 'w', agentId: 7, url: 'https://e.com', method: 'GET', headers: {},
+      hasBody: false, bodyLength: 0, intervalMinutes: 15, compareMode: 'HASH' as const,
+      jsonPath: null, promptTemplate: 'p', probeType: 'HTTP' as const, scriptPath: null,
+      scriptTimeoutSeconds: null, status: 'ACTIVE' as const, triggerMode: 'NEW_SESSION' as const,
+      reuseSessionId: null, specifiedSessionId: null, autoPauseThreshold: 9,
+      lastValueHash: null, lastValueSnippet: null, lastChangeOldSnippet: null,
+      lastChangeNewSnippet: null, lastCheckedAt: null, lastChangedAt: null,
+      consecutiveFailures: 0, createdAt: null
+    }
+    expect(copyFormFromView(view).autoPauseThreshold).toBe(9)
+  })
+
   it('copyFormFromView 回显脚本字段', () => {
     const copied = copyFormFromView({
       id: 3, name: '磁盘', agentId: 7, url: '', method: 'GET', headers: {}, hasBody: false,
       bodyLength: 0, intervalMinutes: 10, compareMode: 'JSON_FIELD', jsonPath: 'free',
       promptTemplate: 'p', probeType: 'SCRIPT', scriptPath: 'ops/sentinels/disk.sh',
       scriptTimeoutSeconds: 45, status: 'ACTIVE', triggerMode: 'NEW_SESSION',
-      reuseSessionId: null, specifiedSessionId: null, lastValueHash: null, lastValueSnippet: null,
+      reuseSessionId: null, specifiedSessionId: null, autoPauseThreshold: null,
+      lastValueHash: null, lastValueSnippet: null,
       lastChangeOldSnippet: null, lastChangeNewSnippet: null, lastCheckedAt: null,
       lastChangedAt: null, consecutiveFailures: 0, createdAt: null
     })
@@ -314,6 +335,7 @@ describe('copyFormFromView 复制预填', () => {
       triggerMode: 'REUSE_SESSION' as const,
       reuseSessionId: 42,
       specifiedSessionId: null,
+      autoPauseThreshold: null,
       lastValueHash: null,
       lastValueSnippet: null,
       lastChangeOldSnippet: null,
@@ -361,7 +383,7 @@ describe('copyFormFromView 复制预填', () => {
       compareMode: 'HASH' as const, jsonPath: null, promptTemplate: 'p',
       probeType: 'HTTP' as const, scriptPath: null, scriptTimeoutSeconds: null,
       status: 'ACTIVE' as const, triggerMode: 'SPECIFIED_SESSION' as const,
-      reuseSessionId: null, specifiedSessionId: 88,
+      reuseSessionId: null, specifiedSessionId: 88, autoPauseThreshold: null,
       lastValueHash: null, lastValueSnippet: null, lastChangeOldSnippet: null,
       lastChangeNewSnippet: null, lastCheckedAt: null, lastChangedAt: null,
       consecutiveFailures: 0, createdAt: null

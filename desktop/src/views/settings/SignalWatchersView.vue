@@ -13,7 +13,7 @@
         <div>
           <h2 class="card-title">哨兵列表</h2>
           <p class="card-desc">
-            连续失败 {{ DISABLE_AFTER_FAILURES }} 次会自动停用并站内通知；停用后需手动重新启用。
+            连续失败自动暂停默认关闭（每个哨兵可在表单单独开启并配置阈值）；开启后达到阈值会自动停用并发起排查会话、站内通知，停用后需手动重新启用。
             触发方式为「复用会话」时会持续累积上下文，适合需要记住上次结论的场景。
           </p>
         </div>
@@ -74,6 +74,7 @@
               <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
               <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
               <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
+              <span>{{ autoPauseText(watcher.autoPauseThreshold) }}</span>
             </div>
             <div
               v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
@@ -263,6 +264,30 @@
           </el-select>
           <span class="field-hint">仅列出所选 Agent 在日期区间内的主会话，按用户消息搜索；触发运行在该会话内进行，飞书/钉钉通道会话的回复会推回聊天。</span>
         </el-form-item>
+        <el-form-item label="失败自动暂停">
+          <div class="auto-pause-control">
+            <el-switch
+              v-model="autoPauseEnabled"
+              aria-label="连续失败自动暂停开关"
+            />
+            <el-input-number
+              v-if="autoPauseEnabled"
+              v-model="autoPauseThresholdInput"
+              :min="SIGNAL_AUTO_PAUSE_THRESHOLD_MIN"
+              :max="SIGNAL_AUTO_PAUSE_THRESHOLD_MAX"
+              :step="1"
+              :precision="0"
+              controls-position="right"
+              style="width: 140px"
+              aria-label="连续失败自动暂停阈值"
+            />
+            <span v-if="autoPauseEnabled" class="field-hint auto-pause-hint">次连续失败后自动停用</span>
+          </div>
+          <span class="field-hint">
+            关闭时无论连续失败多少次都继续轮询（失败退避会自动拉长间隔）；开启后达到阈值即自动停用，
+            停用时沿用本哨兵的会话目标发起一次排查会话，并站内通知。
+          </span>
+        </el-form-item>
         <el-form-item label="提示词模板" required>
           <el-input
             v-model="form.promptTemplate"
@@ -344,9 +369,9 @@ import {
   type SignalTriggerMode,
   type SignalWatcherStatus
 } from '../../api'
-import { computeSignalDiff } from '@mao/contracts'
+import { computeSignalDiff, SIGNAL_AUTO_PAUSE_THRESHOLD_MAX, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN } from '@mao/contracts'
 import {
-  DISABLE_AFTER_FAILURES,
+  DEFAULT_AUTO_PAUSE_THRESHOLD,
   PROBE_TYPE_LABELS,
   TRIGGER_MODE_LABELS,
   buildWatcherPayload,
@@ -397,7 +422,8 @@ const form = reactive({
   scriptPath: '',
   scriptTimeoutSeconds: null as number | null,
   triggerMode: 'NEW_SESSION' as SignalTriggerMode,
-  specifiedSessionId: null as number | null
+  specifiedSessionId: null as number | null,
+  autoPauseThreshold: null as number | null
 })
 
 /** 指定会话下拉选项（/v1/sessions/search，必填历史区间内搜索用户消息 + agentId 过滤）。 */
@@ -606,6 +632,7 @@ function resetForm(): void {
   form.scriptTimeoutSeconds = null
   form.triggerMode = 'NEW_SESSION'
   form.specifiedSessionId = null
+  form.autoPauseThreshold = null
   specifiedSessionOwnerAgentId = null
   sessionSearchDateRange.value = defaultSessionSearchRange()
   clearSessionSearchOptions()
@@ -666,6 +693,7 @@ function openEditDialog(watcher: SignalWatcherView): void {
   form.scriptTimeoutSeconds = watcher.scriptTimeoutSeconds ?? null
   form.triggerMode = watcher.triggerMode ?? 'NEW_SESSION'
   form.specifiedSessionId = watcher.specifiedSessionId ?? null
+  form.autoPauseThreshold = watcher.autoPauseThreshold ?? null
   specifiedSessionOwnerAgentId = form.agentId
   sessionOptions.value = watcher.specifiedSessionId != null
     ? [{ id: watcher.specifiedSessionId, title: `#${watcher.specifiedSessionId}` }]
@@ -724,6 +752,28 @@ const bodyPlaceholder = computed(() => {
   return 'POST 方法必填，上限 64KB'
 })
 
+/**
+ * 自动暂停开关与阈值输入的桥接（V243）：开关开时预填建议阈值 5，
+ * 关闭时表单值归 null。阈值输入直接绑定 form.autoPauseThreshold（null=关）。
+ */
+const autoPauseEnabled = computed({
+  get: () => form.autoPauseThreshold != null,
+  set: (on: boolean) => {
+    form.autoPauseThreshold = on ? DEFAULT_AUTO_PAUSE_THRESHOLD : null
+  }
+})
+const autoPauseThresholdInput = computed({
+  get: () => form.autoPauseThreshold ?? DEFAULT_AUTO_PAUSE_THRESHOLD,
+  set: (v: number | null) => {
+    form.autoPauseThreshold = v
+  }
+})
+
+/** 列表卡展示：关闭显示「不自动暂停」，开启显示阈值。 */
+function autoPauseText(threshold: number | null): string {
+  return threshold != null ? `连败 ${threshold} 次自动暂停` : '不自动暂停'
+}
+
 const canSubmit = computed(() => {
   if (form.name.trim() === '' || form.agentId == null) return false
   if (form.probeType === 'SCRIPT') {
@@ -737,6 +787,13 @@ const canSubmit = computed(() => {
   if (form.promptTemplate.trim() === '') return false
   // 指定会话模式必须已选择执行会话（服务端 normalizeInput 也会拦，这里给表单即时反馈）
   if (form.triggerMode === 'SPECIFIED_SESSION' && form.specifiedSessionId == null) return false
+  // 自动停用阈值开启时必须为 1~100 整数（服务端同口径校验兜底）
+  if (form.autoPauseThreshold != null
+    && (!Number.isInteger(form.autoPauseThreshold)
+    || form.autoPauseThreshold < SIGNAL_AUTO_PAUSE_THRESHOLD_MIN
+    || form.autoPauseThreshold > SIGNAL_AUTO_PAUSE_THRESHOLD_MAX)) {
+    return false
+  }
   return true
 })
 
@@ -1187,6 +1244,18 @@ onMounted(() => {
   margin-left: 0;
   margin-top: 2px;
   line-height: 1.5;
+}
+
+/* 失败自动暂停：开关 + 阈值输入横排 */
+.auto-pause-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.auto-pause-hint {
+  margin-left: 0;
 }
 
 .dialog-btn {

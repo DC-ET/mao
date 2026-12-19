@@ -25,6 +25,25 @@ function parseSpecifiedSessionId(raw: unknown): number | null {
   throw new BusinessException(ErrorCode.PARAM_INVALID, 'specifiedSessionId 必须为正整数或 null');
 }
 
+/**
+ * 自动停用阈值解析（V243）三态：键缺省 undefined（编辑沿用库值）、显式 null（关闭）、
+ * 数值（1~100 校验在 service.normalizeInput）。此处只拦非数字的垃圾值。
+ */
+function parseAutoPauseThreshold(body: Record<string, unknown>): number | null | undefined {
+  if (!('autoPauseThreshold' in body)) return undefined;
+  const raw = body.autoPauseThreshold;
+  if (raw == null) return null;
+  // 布尔不收：Number(true) 会静默归一成 1 落库，语义漂移（与 parseSpecifiedSessionId 同口径收紧）
+  if (typeof raw === 'boolean') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, 'autoPauseThreshold 必须为 1~100 的整数或 null');
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, 'autoPauseThreshold 必须为 1~100 的整数或 null');
+  }
+  return n;
+}
+
 /** 请求体 → WatcherInput（字段缺省时由 service 的合并逻辑补）。导出供路由层回归测试使用。 */
 export function toInput(body: Record<string, unknown>): Partial<WatcherInput> {
   // headers 与 body/jsonPath 统一口径：请求体里没带这个键就是「未下发」（undefined），
@@ -86,6 +105,9 @@ export function toInput(body: Record<string, unknown>): Partial<WatcherInput> {
     // 复制源哨兵 id（仅 create 消费）：敏感请求头/body 由后端从源行解密继承。
     // reuseSessionId 刻意不解析——指针系统维护，防伪造指向他人生效中的会话。
     copyFrom,
+    // 自动停用阈值（V243）三态与 specifiedSessionId 同口径：键未下发=未下发（编辑沿用库值），
+    // 键存在且 null=显式关闭，数值=开启（范围校验在 service 层）。
+    autoPauseThreshold: parseAutoPauseThreshold(body),
   };
 }
 
