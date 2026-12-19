@@ -155,7 +155,10 @@ test('隔离库验证高频词、100 候选上限、USER-only 与每会话 2 条
     expect(perSession.data.items[0]!.hitCount).toBe(2)
     expect(perSession.data.items[0]!.hits).toHaveLength(2)
 
-    const tooLong = await search(request, token, 'hot_kw', DATE_FROM, '2026-08-08')
+    // V241 上限已放开到 90 天：8 天区间合法，须用 91 天区间才触发拒绝
+    const withinCap = await search(request, token, 'hot_kw', DATE_FROM, '2026-08-08')
+    expect(withinCap.code).toBe(0)
+    const tooLong = await search(request, token, 'hot_kw', DATE_FROM, '2026-10-31')
     expect(tooLong.code).not.toBe(0)
 
     const missingDates = await request.get(`${API}/admin/sessions`, {

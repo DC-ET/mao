@@ -39,6 +39,32 @@ export function defaultSessionSearchRange(now: Date = new Date()): [string, stri
   return [shiftDay(today, -6), today]
 }
 
+/** 快捷区间定义：days 为含今天的自然日跨度（1 = 仅今日），与 SESSION_SEARCH_MAX_DAYS 上限自洽。 */
+export interface SessionSearchPresetRange {
+  key: string
+  label: string
+  days: number
+}
+
+/** 快捷选择区间（今日/昨日/近3/7/30/90天），顺序即展示顺序。 */
+export const SESSION_SEARCH_PRESET_RANGES: readonly SessionSearchPresetRange[] = [
+  { key: 'today', label: '今日', days: 1 },
+  { key: 'yesterday', label: '昨日', days: 1 },
+  { key: 'last3', label: '近 3 天', days: 3 },
+  { key: 'last7', label: '近 7 天', days: 7 },
+  { key: 'last30', label: '近 30 天', days: 30 },
+  { key: 'last90', label: '近 90 天', days: SESSION_SEARCH_MAX_DAYS },
+] as const
+
+/** 由快捷 key 解析出具体区间；未知 key 返回 null。「昨日」是平移一天的独立窗口。 */
+export function presetSessionSearchRange(key: string, now: Date = new Date()): [string, string] | null {
+  const preset = SESSION_SEARCH_PRESET_RANGES.find((item) => item.key === key)
+  if (preset == null) return null
+  const today = shanghaiToday(now)
+  if (preset.key === 'yesterday') return [shiftDay(today, -1), shiftDay(today, -1)]
+  return [shiftDay(today, -(preset.days - 1)), today]
+}
+
 /** 完整、真实、顺序正确且含首尾不超过 SESSION_SEARCH_MAX_DAYS 个自然日。 */
 export function isValidSessionSearchRange(
   range: [string, string] | null,

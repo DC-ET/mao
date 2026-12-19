@@ -79,6 +79,16 @@
             <button type="button" :class="{ on: sessionType === 'SIDE_TASK' }" @click="setSessionType('SIDE_TASK')">边路</button>
           </div>
         </div>
+        <div class="search-presets" role="group" aria-label="快捷时间范围">
+          <button
+            v-for="preset in presetRanges"
+            :key="preset.key"
+            type="button"
+            class="search-preset"
+            :class="{ on: activePresetKey === preset.key }"
+            @click="applyPresetRange(preset.key)"
+          >{{ preset.label }}</button>
+        </div>
         <template v-if="status !== 'idle'">
           <div class="search-summary">
             <div class="search-summary-main">
@@ -135,7 +145,7 @@ import { useSessionStore, type TaskPhase } from '../../stores/session'
 import { openSideTaskTabFor } from '../../composables/useCenterTabs'
 import { beginSearchJumpFocusWindow, endSearchJumpFocusWindow, registerSearchJumpFocusTarget } from '../../composables/searchJumpFocus'
 import { highlightParts } from './search-highlight'
-import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
+import { defaultSessionSearchRange, isValidSessionSearchRange, presetSessionSearchRange, SESSION_SEARCH_PRESET_RANGES } from '../../utils/sessionSearchRange'
 
 const sessionStore = useSessionStore()
 const router = useRouter()
@@ -247,6 +257,26 @@ function onFilterChange() {
 
 function setSessionType(value: '' | 'NORMAL' | 'SIDE_TASK') {
   sessionType.value = value
+  onFilterChange()
+}
+
+const presetRanges = SESSION_SEARCH_PRESET_RANGES
+
+/** 当前 dateRange 命中的快捷区间 key（实时算，用户手改日期面板后高亮自动跟随/消失）。 */
+const activePresetKey = computed(() => {
+  const range = dateRange.value
+  if (range == null) return ''
+  for (const preset of presetRanges) {
+    const target = presetSessionSearchRange(preset.key)
+    if (target != null && target[0] === range[0] && target[1] === range[1]) return preset.key
+  }
+  return ''
+})
+
+function applyPresetRange(key: string) {
+  const range = presetSessionSearchRange(key)
+  if (range == null) return
+  dateRange.value = range
   onFilterChange()
 }
 
@@ -707,6 +737,37 @@ defineExpose({ toggle, open: openSearch })
   color: var(--aw-ink);
 }
 
+.session-search-dialog .search-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.session-search-dialog .search-preset {
+  border: 1px solid var(--aw-border);
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--aw-ink-muted-80);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.session-search-dialog .search-preset:hover {
+  color: var(--aw-ink);
+  border-color: var(--aw-ink-muted-48);
+}
+
+.session-search-dialog .search-preset.on {
+  border-color: var(--aw-primary, var(--el-color-primary));
+  color: var(--aw-primary, var(--el-color-primary));
+  background: color-mix(in srgb, var(--aw-primary, var(--el-color-primary)) 10%, transparent);
+}
+
 .session-search-dialog .search-group-head,
 .session-search-dialog .search-result-item {
   width: 100%;
@@ -839,6 +900,12 @@ defineExpose({ toggle, open: openSearch })
   .session-search-dialog .search-type button {
     flex: 1;
     padding: 9px 10px;
+    font-size: 13px;
+  }
+
+  /* 快捷区间 chips：触屏加大命中面积 */
+  .session-search-dialog .search-preset {
+    padding: 7px 14px;
     font-size: 13px;
   }
 }
