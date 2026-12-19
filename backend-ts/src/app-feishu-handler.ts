@@ -56,6 +56,8 @@ import { inboundFileItems, inboundImageKeys } from './feishu/event-normalizer.js
 import { chatFilesDirOf, resolveChatFileTarget } from './feishu/chat-files.js';
 import { parseSqlTimeMs } from './app-utils.js';
 import { createDingtalkRuntime } from './dingtalk/runtime.js';
+import { ChannelRunProgressService } from './session/channel-run-progress.js';
+import { FeishuRunProgressAdapter } from './feishu/run-progress-adapter.js';
 import { FeishuMonitorService } from './feishu/monitor.service.js';
 import { AnalyticsService, AnalyticsDbStore } from './analytics/analytics.service.js';
 import { StatisticsService, StatisticsDbStore } from './statistics/statistics.service.js';
@@ -97,6 +99,7 @@ export interface FeishuHandlerResult {
   feishuInboundQueueView: FeishuInboundQueueViewPort;
   feishuProgressCardRepo: MysqlFeishuProgressCardRepository;
   createFeishuRecoveryProgress: any;
+  channelRunProgress: ChannelRunProgressService;
   analyticsService: AnalyticsService;
   statisticsService: StatisticsService;
   adminAnalytics: AdminAnalyticsService;
@@ -563,6 +566,11 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     interrupt: (sessionId: number) => feishuInboundHandler.interrupt(sessionId),
     interruptAndDrain: (sessionId: number) => feishuInboundHandler.interruptAndDrain(sessionId),
     cancelRunning: stopRunningSession,
+    // 旧卡防护（方案 2026-12-19）：活跃映射查询，取消/重试回调先核对卡归属。
+    findActiveCard: async (sessionId: number) => {
+      const row = await feishuProgressCardRepo.findBySessionId(sessionId).catch(() => null);
+      return row?.cardMessageId ?? null;
+    },
     toggleDislike: async (sessionId: number, cardMessageId: string | null) => {
       const session = await d.sessionService.findSession(sessionId);
       if (session == null) return null;
@@ -693,6 +701,22 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
   const httpToolStatsStore = new AdminAnalyticsDbStore(db);
   const mcpValidator = new McpServerValidatorImpl(d.mcpServerLookup);
 
+  // 触发任务通道进度卡（方案 2026-12-19）：账本服务 + 双通道 adapter 在此装配。
+  // 兜底发送回调与目标重算由 create-app 晚绑定注入（pusher 在两域装配完成后才齐备）。
+  const channelRunProgress = new ChannelRunProgressService(db, null, { recoverIntervalMs: 60_000 });
+  const feishuRunProgressAdapter = new FeishuRunProgressAdapter({
+    db,
+    getFeishuClient,
+    feishuMessageService,
+    createPatchedProgress,
+    upsertProgressCard: (row) => feishuProgressCardRepo.upsert(row),
+    deleteProgressCard: (sessionId) => feishuProgressCardRepo.deleteBySessionId(sessionId),
+    sessionDetailUrl: resolveFeishuSessionDetailUrl,
+  });
+  const dingtalkRunProgressAdapter = dingtalk.createRunProgressAdapter(db);
+  channelRunProgress.registerAdapter(feishuRunProgressAdapter);
+  if (dingtalkRunProgressAdapter != null) channelRunProgress.registerAdapter(dingtalkRunProgressAdapter);
+
   return {
     feishuInboundHandler,
     feishuInboundProcessor,
@@ -703,6 +727,7 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     feishuInboundQueueView,
     feishuProgressCardRepo,
     createFeishuRecoveryProgress,
+    channelRunProgress,
     analyticsService,
     statisticsService,
     adminAnalytics,

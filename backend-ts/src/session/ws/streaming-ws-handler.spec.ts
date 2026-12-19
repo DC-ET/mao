@@ -2205,11 +2205,11 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
 
     const spy = vi.spyOn(handler, 'executePersistedUserPrompt');
     const live = createScheduledLiveExecution(handler);
-    expect(live.length).toBe(7); // 形参表与 ScheduledLiveExecution 对齐，防止回归成漏参 lambda
+    expect(live.length).toBe(8); // 形参表与 ScheduledLiveExecution 对齐（V242 增 triggerMeta 第 8 参）
 
     await live(session('CLOUD', 'IDLE'), 7, 'sched-5', { id: 94, content: '定时任务' }, undefined, 55);
     expect(spy).toHaveBeenCalledWith(
-      session('CLOUD', 'IDLE'), 7, 'sched-5', { id: 94, content: '定时任务' }, undefined, 55, undefined,
+      session('CLOUD', 'IDLE'), 7, 'sched-5', { id: 94, content: '定时任务' }, undefined, 55, undefined, undefined,
     );
 
     await executor.runAll();

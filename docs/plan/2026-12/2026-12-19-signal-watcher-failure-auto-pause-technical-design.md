@@ -25,7 +25,7 @@
 | `autoPauseThreshold = NULL`（默认，关闭） | 失败只累加计数、按现有公式退避；哨兵保持 `ACTIVE`，永不自动停用。失败次数多了退避封顶 `32 × 间隔`，不会无限高频探测 |
 | 开启阈值 `N`，失败次数未达 `N` | 与现状一致：写失败轮询记录、累加失败、退避 |
 | 开启阈值 `N`，本次失败后累计达到 `N`（含超过） | 同一次原子更新把状态置 `DISABLED`；随后发起一次排查会话（见 §4），并写带结果的站内信 |
-| 已开启阈值但改大阈值 | 后续失败按新阈值判定（阈值在库内实时比较，不用探针前读到的旧快照） |
+| 已开启阈值但改大阈值 | 后续失败按新阈值判定（阈值在库内实时比较，不用探针前读到的旧快照）；失败数已达新阈值时下一次失败即停用 |
 | 阈值关闭期间失败数已超过后来才开启的阈值 | 下一次失败原子更新时直接达到条件并停用（不追溯、不主动扫描） |
 | 排查会话启动失败（预算拦截、Agent 停用、指定会话失效等） | 哨兵保持 `DISABLED`，不重新启用、不自动重试；原因写入 `WATCHER_DISABLED` 站内信兜底并记日志 |
 
@@ -40,7 +40,7 @@
 ### 3.1 字段与存储
 
 - 契约 `shared/contracts/src/signal.ts` 增加哨兵配置字段 `autoPauseThreshold: number | null`（`SignalWatcherView` / 前端 API 类型同步；无需新增联合枚举）。
-- 新增 Flyway 迁移（按实施时最大编号 +1，当前参考 `V242`，若与忙时行为方案同时实施则用同一批顺序编号）：
+- 新增 Flyway 迁移（按实施时最大编号 +1；`V242` 已被触发进度卡占用，实际实施编号 `V243`）：
   ```sql
   ALTER TABLE signal_watcher
     ADD COLUMN auto_pause_threshold INT NULL DEFAULT NULL
@@ -66,7 +66,7 @@ SET consecutive_failures = consecutive_failures + 1,
 WHERE id = ? AND status = 'ACTIVE'
 ```
 
-MySQL 的 `SET` 从左到右求值，第一项已经把 `consecutive_failures` 加成新值，因此判断直接与阈值比较（沿用原「多算一次」注释的防坑口径）。`WHERE status = 'ACTIVE'` 保证返回行此前一定是活动状态：只要返回行 `status === 'DISABLED'`，就是本次失败的停用转换。`watcher.service.ts` 的 `recordFailure` 据此判断：转换时进入 §4 的停用后续流程，否则维持原逻辑。
+MySQL 的 `SET` 从左到右求值，第一项已经把 `consecutive_failures` 加成新值，因此判断直接与阈值比较（沿用原「多算一次」注释的防坑口径）。`WHERE status = 'ACTIVE'` 保证返回行此前一定是活动状态：只要返回行 `status === 'DISABLED'`，就是本次失败的停用转换（`auto_pause_threshold IS NULL` 时 `IF` 恒取原值，返回行必为 `ACTIVE`，不会误判）。`watcher.service.ts` 的 `recordFailure` 据此判断：转换时进入 §4 的停用后续流程，否则维持原逻辑。仓储签名去掉 `threshold` 后，`signal.repository.spec.ts` 的「recordFailure 停用阈值（BUG-I 回归）」用例需重写为按 `auto_pause_threshold` 列判定的等价回归（第 5 次失败转换、第 4 次不转换、非 ACTIVE 行不转换），勿直接删除。
 
 ## 4. 停用后续流程
 
@@ -83,9 +83,11 @@ MySQL 的 `SET` 从左到右求值，第一项已经把 `consecutive_failures` �
 - **忙时行为**：取停用后重读行的 `busyMode`，按 [忙时行为方案](./2026-12-19-signal-watcher-busy-behavior-technical-design.md) 走同一路由：会话忙时 `QUEUE` 则入队，`INTERRUPT` 则插队打断即时开跑；会话空闲直接执行。若忙时行为方案尚未实施，则按现有路径（空闲直跑、忙则入队）运行。
 - **不参与合并**：内部 `signal` 增加 `kind: 'CHECK'`（普通变化触发为 `'CHANGE'` / 缺省）；`kind === 'CHECK'` 时跳过空闲同源队尾探测，排队路径使用不合并的插入分支（不写 `signal_watcher_id` 合并身份或显式 `mergeable=false`，其判定条件排除 CHECK），插队路径仍带 `signalInterrupt` 标记走队首插入。这样同一哨兵的 CHECK 消息不会和排队的变化触发拼成一条，恢复回补时也只是普通待执行项。
 - **触发身份与记录**：OpenRun 仍做原有归属/Agent/会话校验与预算闸门（`budgetCheck`）；来源记 `SIGNAL`，不新增来源枚举或准入分支。不写 `signal_watcher_check` 行、不计每小时限流、不动 `lastValueHash` / 基线 / 失败计数。OpenRun 返回的 `sessionId` 仅用于本次站内信与日志，不写回 check 表。
-- **准入回执**：OpenRun 需要能区分「已准入」与「准入失败」而不必等整轮执行结束。`OpenRunInput` 增加仅内部构造使用的可选回调 `onAdmitted?: (sessionId: number) => void`：直跑路径在落 USER 消息后、进入长执行前调用一次；入队/插队路径在队列提交并启动消费后调用一次；执行失败/取消不回退为启动失败（执行本身走既有终态）。回调异常只记日志。
+- **准入回执**：`OpenRunResult.queued` 只说明「已入队待消费」，且直跑路径是 `openRun.run` 内联整轮执行完才返回——两种路径都无法在「落 USER 消息、进入长执行前」给出结论，现有返回值不满足「拿到准入结论就发站内信」的需求。`OpenRunInput` 增加仅内部构造使用的可选回调 `onAdmitted?: (sessionId: number) => void`：直跑路径在会话锁释放、`prepareExecution` 完成后、`completeExecution` 进入长执行前调用一次；入队路径（忙则排队 / 预约被拒）在队列提交并启动消费后调用一次；执行失败/取消不回退为启动失败（执行本身走既有终态）。回调异常只记日志、不影响触发结果。
 
-`runCheck` 不等待整个排查会话跑完：停用转换后异步发起检查触发，用与普通触发相同的准入等待上限（`WATCHER_TRIGGER_TIMEOUT_MS`，60 秒）包装「是否拿到准入结论」，不阻塞哨兵调度器的单飞标记与后续到期扫描。
+`runCheck` 不等待整个排查会话跑完：停用转换后异步发起检查触发（fire-and-forget，异常全部兜在 `runCheck` 内不上抛调度器），用与普通触发相同的准入等待上限（`WATCHER_TRIGGER_TIMEOUT_MS`，60 秒）包装「是否拿到准入结论」，不阻塞哨兵调度器的单飞标记与后续到期扫描。
+
+注意：现有 `runTrigger` 的 60 秒包装语义是「超时即抛异常、走触发失败路径」；排查触发超时（60 秒内未拿到 `onAdmitted` 回调）不得误判为「准入失败」后重试或改判，只按 §4.3 的「未能启动」口径写站内信兜底。实现上应把 `onAdmitted` 回调与超时包装成 `Promise<{ sessionId } | { error }>` 风格的准入结论源，而不是复用 `runTrigger` 的「结果即终态」返回值——直跑路径 `openRun.run` 要等整轮执行完才 resolve，直接 await 它会卡满整轮。
 
 ### 4.2 排查提示词
 
@@ -106,23 +108,23 @@ MySQL 的 `SET` 从左到右求值，第一项已经把 `consecutive_failures` �
 请检查目标接口/脚本是否可达、鉴权或凭据是否过期、返回内容/脚本输出是否异常，给出原因判断和修复建议。不要自动修改哨兵配置或重新启用哨兵，等待用户决定。
 ```
 
-最近失败记录取 `checkRepo.listByWatcher(watcherId, 1, 10)` 中 `error IS NOT NULL` 的行（或等价仓储查询），按时间倒序，包含本轮刚写入的失败行。提示词首行即会话标题来源，新建会话时用户能在会话列表直接看到「信号哨兵「xxx」连续失败已自动停用」类标题。
+最近失败记录取 `checkRepo.listByWatcher(watcherId, 1, 10)` 中 `error IS NOT NULL` 的行（或等价仓储查询），按时间倒序，包含本轮刚写入的失败行。若不足 10 条则只列现有条数（如阈值 2 的哨兵首次停用只有 2 条），列表为空时写「无历史失败记录」。提示词首行即会话标题来源，新建会话时用户能在会话列表直接看到「信号哨兵「xxx」连续失败已自动停用」类标题。提示词长度受 `OPEN_RUN_MESSAGE_MAX_LENGTH` 约束，拼接前按该上限截断失败记录条数（超出截断而非报错）。
 
 ### 4.3 站内信兜底
 
-`WatcherDisableNotifier.notifyWatcherDisabled` 与 `InboxService.recordWatcherDisabled` 扩展入参：`threshold: number`、`sessionId: number | null`、`checkError: string | null`（`kind` 仍为 `WATCHER_DISABLED`，`tail` 含时间戳保持可重复通知）：
+`WatcherDisableNotifier.notifyWatcherDisabled` 与 `InboxService.recordWatcherDisabled` 扩展入参：`threshold: number | null`（关闭自动停用的旧版后端不会走到停用流程，通知必然伴随阈值开启，但契约上仍允许 null 以兼容未来只发停用不带排查的场景）、`sessionId: number | null`、`checkError: string | null`（`kind` 仍为 `WATCHER_DISABLED`，`tail` 含时间戳保持可重复通知；`sessionId` 写入收件箱条目，payload 同步带上供非跳转场景使用）：
 
 - 排查会话准入成功：`title` 为 `信号哨兵已自动暂停：{name}`，`content` 为 `连续失败 {failures} 次（阈值 {threshold}），已自动暂停；已发起排查会话 #{sessionId}`，并把 `sessionId` 写入收件箱条目，桌面端可点击跳到该会话；
 - 准入失败或 60 秒超时：`content` 为 `连续失败 {failures} 次（阈值 {threshold}），已自动暂停；排查会话未能启动：{原因}`，`sessionId` 为 `null`。
 
-站内信在拿到准入结论（成功 / 失败 / 超时）后写入，且仅在准入结论链上写一次。等待期间用户仍能在哨兵列表直接看到状态已变为 `DISABLED`（现有状态展示），不会出现「状态已停、通知没来却完全无感」的窗口。
+站内信在拿到准入结论（成功 / 失败 / 超时）后写入，且仅在准入结论链上写一次。等待期间用户仍能在哨兵列表直接看到状态已变为 `DISABLED`（现有状态展示），不会出现「状态已停、通知没来却完全无感」的窗口。桌面端 `InboxDrawer.vue` 已按 `item.sessionId` 通用跳转会话（`openSession`），本方案不新增前端跳转逻辑，只需确认 `WATCHER_DISABLED` 条目走同一分支即可。
 
 ## 5. 界面与 CLI
 
 - 桌面端 `desktop/src/views/settings/signal-watcher-form.ts`：`SignalWatcherForm` 增加 `autoPauseThreshold: number | null`；表单用「连续失败自动暂停」开关（默认关）+ 开启后显示次数输入（1~100，默认建议提示 5）；关闭时提交 `null`，开启时提交正整数。`copyFormFromView` 继承源值；`SignalWatchersView.vue` 列表/详情展示当前阈值（关闭不展示或显示「不自动暂停」）。
 - 管理后台 `admin/src/views/signal/SignalWatcherListView.vue` 详情只读增加「连续失败自动暂停」展示（关闭 / N 次）。
 - CLI `skills/mao-cli/lib/commands/signal-watcher.js`：`create` / `update` 增加 `--auto-pause-threshold <1-100|off>`（`off` 显式下发 `null` 关闭；update 未传不下发沿用库值），本地做范围校验。`skills/mao-cli/reference/signal-watcher.md` 同步说明默认关闭与新行为。
-- 收件箱前端如需对已有 `WATCHER_DISABLED` 展示会话链接，确认 `sessionId` 字段已负责跳转；文案中的「自动暂停」与新标题一致即可。
+- 收件箱跳转：`WATCHER_DISABLED` 条目复用 `InboxDrawer.vue` 现有 `sessionId` 跳转分支，无需改前端；标题文案「信号哨兵已自动暂停：{name}」与 §4.3 一致。
 - `DEPLOY.md` 补充新迁移列说明；新增 `changelog/unreleased/2026-12-19-signal-watcher-failure-auto-pause.md`（后端 / 前端 / 终端 CLI 三节）。
 
 ## 6. 验证计划
@@ -141,3 +143,4 @@ MySQL 的 `SET` 从左到右求值，第一项已经把 `consecutive_failures` �
 - 迁移新列带默认 `NULL`，旧版后端忽略该列；上线后行为变化是「默认不再自动停用」，属明确约定的新默认；用户要旧行为需自己给哨兵配置阈值 5。无需数据回填。
 - 回退时把代码切回旧版即可恢复固定 5 次停用判定；已停在 `DISABLED` 的哨兵与已产生的排查会话、站内信不受影响，用户重新启用走原有流程。
 - 风险与限制：排查会话依赖用户当前预算与 Agent 可用性，启动失败时只通过站内信兜底；服务在停用与异步启动/通知之间重启可能丢失这一次排查与站内信（哨兵列表仍显示 `DISABLED`），不引入持久化重试队列；排查提示词不含凭据明文，不自动修复或重启哨兵。
+- 测试适配提示：`watcher.service.spec.ts` 现有的假 `recordFailure` 按 `WATCHER_DISABLE_AFTER_FAILURES` 判定停用，需同步改为按 `auto_pause_threshold` 判定；`watcher.logic.spec.ts` / `watcher.routes.spec.ts` 中引用该常量的断言一并调整。`notifyDisabled` 改为异步链后，相关单测需等待准入结论再断言通知内容（微任务 flush 或注入短超时），勿用同步断言导致假失败。
