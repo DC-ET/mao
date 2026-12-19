@@ -1,7 +1,7 @@
 # 飞书/钉钉触发类任务进度卡片技术方案
 
 - 日期：2026-12-19
-- 状态：待评审，本文只做设计，不含实现或发布
+- 状态：已评审（2026-12-19，结论：需求与技术方案均可行；评审中核对代码补入 5 处现状断点/约束，见 §4.1、§4.2、§4.2、§4.4、§5.1 中标注「现状断点/约束」的条目）。本文只做设计，不含实现或发布
 - 需求文档：[飞书与钉钉触发类任务从开始展示进度卡片需求](../../requirements/2026-12-19-feishu-dingtalk-triggered-progress-card-requirements.md)
 - 关联方案：[异步子代理唤醒](../../plan/2026-12/2026-12-15-async-subagent-wakeup-technical-design.md)、[子代理结果回传页面反馈](../../requirements/2026-12-18-subagent-result-wakeup-feedback-requirements.md)
 
@@ -34,6 +34,7 @@
 ### 2.2 缺口
 
 1. `runExecution` 仅对用户入站路径创建了通道进度卡；定时任务/信号哨兵只走 WS 事件监听，没有创建通道卡片。
+   - 注意：`executePersistedUserPrompt` 同时服务用户入站与 live 执行两条路径，普通用户消息路径内已有 `createFeishuProgressCard` / 钉钉 `createProgress`；接入点必须区分「本次执行是否带 TriggeredRunContext」，带则走 `progressService.begin` 且**跳过**原入站建卡逻辑，避免同一执行双卡。
 2. 定时任务终态后走 `ScheduledTaskService.pushFinalReplyIfApplicable`；信号哨兵走 `TaskTerminalService.pushSignalChannelReply → pushFinalReply`；后台唤醒走 `background-review-im`。三处都只处理最终结果，且是独立去重逻辑，没有“进度卡已呈现最终结果”的共享事实。
 3. `feishu_progress_card` / `dingtalk_progress_card` 只有 `session_id` 唯一映射，未绑定 `executionId/runId`，无法识别迟到事件或恢复时区分旧执行；传给通道的结果卡没有统一执行账本。
 4. 定时任务/信号哨兵的排队行虽然有 `source_type`、`scheduled_task_id`、`signal_watcher_id` 等字段，但 live 执行入口没有把完整触发元数据传到进度卡服务。
@@ -117,12 +118,16 @@ interface ChannelProgressHandle {
   }
   ```
 - 定时任务 `ScheduledTaskService` 在 `executeTask` / 忙时入队解码路径都已有 `task.id` 与任务名；首次执行透传 `scheduledTaskId` 和名称，队列消费时从 `message_queue.scheduled_task_id` 读取并回查任务名。信号哨兵从 `OpenRunService` 的 `signal.watcherId` 和 watcher 名称读取；`WatcherService` 传给 `runInput.signal` 已包含 `watcherId`，补充 watcher name（或由 progress service 按 id 查询，二者择一，统一走 DB 查询避免提示词解析）。
+- 现状断点（SIGNAL 直跑）：`OpenRunService` 直跑调用 `liveExecution(session, userId, executionId, savedMessage, startedAt, null, input.source)`（open-run.service.ts），watcherId 目前**未透传**；须在该调用点把 `signal.watcherId` 作为 `LiveTriggerMeta.refId` 一并传出，否则哨兵直跑只有 kind 没有名称。
 - 队列执行：`message_queue` 现有 `source_type`、`scheduled_task_id`、`signal_watcher_id`、`open_trigger_id` 字段是触发元数据来源；在 `runExecution` 的入参增加 `triggerContext`（由 `executePersistedUserPrompt` / 自动消费队列入参透传），**不能从 `savedMessage.content` 的文本头解析来源**。旧队列行缺字段时退化为无来源行（不建卡或仅按 source 建普通卡），不影响执行。
+  - 现状断点（队列消费元数据传递）：自动消费队列当前只经 `adoptQueueSettlement` 把 `scheduledTaskId/source/openTriggerId/openCallLogId` 写入 `queueSettlements`（V133 口径，`signal_watcher_id` **不在 settlement 中**，`queueSettlementOf` 未读取该列）；`executePersistedUserPrompt` 只接收 `scheduledTaskId`/`source` 两个标量。须扩展 `QueueSettlement` 增加 `signalWatcherId`，并把 `runExecution` → `executePersistedUserPrompt` 的 `triggerContext` 从 settlement 构造（而不是继续加位置参数）。
+  - 现状断点（WEBHOOK/API 来源）：队列 settlement 的 `source_type` 还可能是 `WEBHOOK`/`API`（开放触发器）。本次三类触发不含这两种，`triggerContext` 构造时须显式排除，不建触发卡、保持现有收件箱来源徽标行为。
 - `TriggeredRunContext.names` 为空时显示「定时任务触发」「信号哨兵触发」，不阻塞执行。
 
 ### 4.2 子代理结果回传（BackgroundReviewRunner）
 
 - `BackgroundReviewRunner` 在 `authorizeIm` 通过后、`harness.executePrepared` 前调用 `progress.begin({... executionId: runId, trigger: { kind: 'BACKGROUND_REVIEW', names: subagentNames, label } })`。
+- 现状断点（重试路径）：失败后台唤醒重试走 `runRetryExecution`（带 `retryTaskId`/attemptNo），同样使用 `NoopAgentEventListener` 且终态仍经 `background-review-im`；重试成功时不得为同一 runId 重复建卡——账本 `UNIQUE(channel, session_id, execution_id)` 已按 runId 挡住，但须明确重试路径也调用 `progress.begin` 并处理「账本行已存在且已 `CARD_FINAL`」的情形（直接复用旧终态卡，不重复投递）。
 - 子代理名称从本次唤醒对应 `subagent_result_event` 已声明的 `childSessionId` / 子代理标题读取；如果结果被合并，收集该 run 已领取结果对应的名称，去重后展示，例如「子代理「风险检查」「资料整理」结果回传触发」；读取失败用「子代理结果回传触发」。
 - 初卡可在结果正式领取前一并展示通用来源，随后 progress 更新为完整名称；不能在领取前读取未授权的历史子代理结果正文，名称查询仅限当前 run 的待处理/已领取事件。
 
@@ -221,6 +226,7 @@ interface ProgressHandle {
   - `SCHEDULED`：「定时任务「{任务名}」触发」，名称缺失为「定时任务触发」；
   - `SIGNAL`：「信号哨兵「{名称}」触发」，缺失为「信号哨兵触发」；
   - `BACKGROUND_REVIEW`：一个结果「子代理「{名称}」结果回传触发」，多个结果「子代理「{A}」「{B}」结果回传触发」，名称缺失为「N 个子代理结果回传触发」。
+- 监听器改造约束（现状核对）：`FeishuCardProgressListener` 构造依赖 `FeishuCardProgress` 接口（progress 更新句柄）而非通道 SDK，跨通道复用成立；但「触发来源行」是卡片内容的一部分，listener 只产出 `update(state, content, tools, round)`，**来源行必须由 adapter 注入卡片 body 构建层**（飞书 `buildFeishuProgressCard` / 钉钉 `progressCardParams`），不能改 listener 的更新签名，否则普通用户消息路径的卡也会带上来源行。
 
 ## 7. 持久化与数据模型
 
