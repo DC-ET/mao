@@ -5,6 +5,11 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import {
+  SIGNAL_AUTO_PAUSE_THRESHOLD_MAX as CONTRACT_AUTO_PAUSE_MAX,
+  SIGNAL_AUTO_PAUSE_THRESHOLD_MIN as CONTRACT_AUTO_PAUSE_MIN,
+} from '@mao/contracts';
+import { SIGNAL_AUTO_PAUSE_THRESHOLD_MAX, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN } from './types.js';
 import type { SignalWatcher, SignalWatcherCheck } from './types.js';
 import type { MysqlSignalCheckRepository, MysqlSignalWatcherRepository } from './signal.repository.js';
 import { SignalSecretCipher } from './signal-cipher.js';
@@ -2785,5 +2790,16 @@ describe('回归（watcher.service）', () => {
       expect(h.markChecked).toHaveBeenCalledTimes(1);
       expect(h.checks[0]!.error).toBeNull();
     });
+  });
+});
+
+/**
+ * V243 阈值常量两端对拍：后端运行时用本地常量（后端跑 `node dist/main.js` 不能从
+ * `@mao/contracts` 导入值），前端表单用 contracts 常量；改任一侧必须同步。
+ */
+describe('SIGNAL_AUTO_PAUSE_THRESHOLD 常量与 @mao/contracts 对拍', () => {
+  it('最小/最大值与 contracts 一致', () => {
+    expect(SIGNAL_AUTO_PAUSE_THRESHOLD_MIN).toBe(CONTRACT_AUTO_PAUSE_MIN);
+    expect(SIGNAL_AUTO_PAUSE_THRESHOLD_MAX).toBe(CONTRACT_AUTO_PAUSE_MAX);
   });
 });

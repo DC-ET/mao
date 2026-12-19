@@ -137,5 +137,15 @@ export function isSignalWatcherStatus(value: unknown): value is SignalWatcherSta
 /** 非失败告警码：触发频次超限（决策 7——照常触发，仅标记）。 */
 export const WATCHER_WARNING_TRIGGER_RATE_LIMITED = 'TRIGGER_RATE_LIMITED' satisfies SignalWatcherWarning;
 
+/**
+ * 连续失败自动停用阈值范围（V243）：1~100 的正整数；NULL=关闭。
+ *
+ * 后端运行时常量（事实源）：后端跑 `node dist/main.js`，`@mao/contracts` 是 TS 源包、
+ * 值导入会在运行期解析失败（见 browser-frame-binary.ts 的同款说明），故后端本地持有；
+ * 前端消费的同名常量在 `shared/contracts/src/signal.ts`，两面以 watcher.service.spec.ts 对拍防漂移。
+ */
+export const SIGNAL_AUTO_PAUSE_THRESHOLD_MIN = 1;
+export const SIGNAL_AUTO_PAUSE_THRESHOLD_MAX = 100;
+
 /** 探针方法白名单。 */
 export const SIGNAL_PROBE_METHODS: readonly string[] = ['GET', 'POST'];

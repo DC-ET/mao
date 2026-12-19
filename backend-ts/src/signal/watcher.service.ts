@@ -8,8 +8,17 @@ import { isReservedEnvKey } from '../common/sensitive-env.js';
 import type { OpenRunInput, OpenRunResult, OpenRunService } from '../openapi/open-run.service.js';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 import type { SignalWatcher, SignalWatcherCheck, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from './types.js';
-import { isScriptCompareMode, isSignalCompareMode, isSignalProbeType, isSignalTriggerMode, isSignalWatcherStatus, SIGNAL_PROBE_METHODS, WATCHER_WARNING_TRIGGER_RATE_LIMITED } from './types.js';
-import { SIGNAL_AUTO_PAUSE_THRESHOLD_MAX, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN } from '@mao/contracts';
+import {
+  isScriptCompareMode,
+  isSignalCompareMode,
+  isSignalProbeType,
+  isSignalTriggerMode,
+  isSignalWatcherStatus,
+  SIGNAL_AUTO_PAUSE_THRESHOLD_MAX,
+  SIGNAL_AUTO_PAUSE_THRESHOLD_MIN,
+  SIGNAL_PROBE_METHODS,
+  WATCHER_WARNING_TRIGGER_RATE_LIMITED,
+} from './types.js';
 import type { MysqlSignalWatcherRepository, MysqlSignalCheckRepository } from './signal.repository.js';
 import type { SignalSecretCipher } from './signal-cipher.js';
 import { assertProbeHeaders, assertProbeUrl, isSensitiveProbeHeader, maskProbeHeaders, SECRET_MASK } from './probe-validate.js';
