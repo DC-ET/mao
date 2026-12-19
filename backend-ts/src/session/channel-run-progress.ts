@@ -241,10 +241,12 @@ export class ChannelRunProgressService {
     const adapter = this.adapters.get(ctx.source);
     if (adapter == null) return null;
     const key = progressKey(ctx.source, ctx.sessionId, ctx.executionId);
-    const label = triggerLabelOf(ctx.trigger);
+    // trigger_label 列为 VARCHAR(255)，多子代理名拼接可能超长：入库前截断，避免 ER_DATA_TOO_LONG 静默建卡失败。
+    const label = triggerLabelOf(ctx.trigger).slice(0, 255);
     const existing = await this.findRow(ctx.source, ctx.sessionId, ctx.executionId);
     // 同一执行重入（重试已 CARD_FINAL 等）：不重复建卡，返回 null 让调用方走旧收尾口径。
-    if (existing != null && TERMINAL_CARD_STATES.has(existing.state)) return null;
+    // FALLBACK_SENT 表示旧文本已兜底送达，同 executionId 重入也不得重置重建（否则旧文本+新卡双发，评审 P2-3）。
+    if (existing != null && (TERMINAL_CARD_STATES.has(existing.state) || existing.state === 'FALLBACK_SENT')) return null;
     let targetHash: string | null = null;
     try {
       targetHash = await adapter.resolveTargetHash(ctx);
@@ -266,11 +268,11 @@ export class ChannelRunProgressService {
           state: 'CREATING',
           startedAt: new Date(),
         });
-      } else if (existing.state === 'CREATING' || existing.state === 'FALLBACK_REQUIRED' || existing.state === 'FALLBACK_SENT') {
-        // 重试/重入复用本执行已有行：回到 CREATING 等待建卡结果。
+      } else if (existing.state === 'CREATING' || existing.state === 'FALLBACK_REQUIRED') {
+        // 重试/重入复用本执行已有行：回到 CREATING 等待建卡结果。FALLBACK_SENT 已在上方按终态返回 null，不重置。
         await this.db.execute(
           `UPDATE channel_run_progress SET state='CREATING', trigger_label=?, error=NULL, finished_at=NULL
-           WHERE id=? AND state IN ('CREATING','FALLBACK_REQUIRED','FALLBACK_SENT')`,
+           WHERE id=? AND state IN ('CREATING','FALLBACK_REQUIRED')`,
           [label, existing.id],
         );
       } else {

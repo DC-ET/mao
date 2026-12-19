@@ -222,8 +222,10 @@ export class FeishuCardActionService {
     if (operatorOpenId == null || operatorOpenId !== action.sender) {
       return { toast: { type: 'error', content: '仅消息发送者可操作' } };
     }
-    // 旧卡防护（方案 2026-12-19 §6.2）：被点卡片不再是该会话当前活跃映射时不得操作新任务。
-    if (!await this.isCurrentActiveCard(action.sessionId)) {
+    // 旧卡防护（方案 2026-12-19 §6.2/§9.2）：被点卡片不再是该会话当前活跃映射时不得操作新任务。
+    // cardMessageId 取被点卡片身份（与重试路径同款）；缺 id 时 isCurrentActiveCard 恒为 true，不传则防护空转。
+    const cancelCardMessageId = event.context?.open_message_id ?? event.open_message_id;
+    if (!await this.isCurrentActiveCard(action.sessionId, cancelCardMessageId)) {
       return { toast: { type: 'info', content: '任务已更新，此卡片已失效' } };
     }
     console.info(`飞书进度卡取消任务, sessionId=${action.sessionId}`);

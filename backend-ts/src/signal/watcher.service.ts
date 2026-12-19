@@ -29,12 +29,6 @@ import {
   valueTextForDiff,
 } from './watcher.logic.js';
 
-/**
- * 旧固定停用阈值（V243 已废弃）：停用阈值改为每哨兵独立的 auto_pause_threshold
- * （默认 NULL=关闭），此常量不再参与运行判定。保留导出仅为存量测试引用，随测试
- * 重写一并清理。
- */
-export const WATCHER_DISABLE_AFTER_FAILURES = 5;
 /** 触发频次上限：同一哨兵每小时最多 4 次（决策 7）。 */
 export const WATCHER_MAX_TRIGGERS_PER_HOUR = 4;
 /** 退避倍率上限（决策 10）。 */

@@ -285,11 +285,20 @@ export class BackgroundReviewRunner {
       }
       return flag.get() && started ? 'CANCELLED' : outcome;
     } finally {
-      // 取消分支收口：卡片 CANCELLED。
+      // 卡片终态按实际出口收口（评审 P2-6）：取消→CANCELLED；非 throw 的 FAILED 早退
+      // （配置变化/空回复/授权变更：failureReason 已置、flag 未置）→FAILED；成功已在 try 内
+      // 收口为 CARD_FINAL，不再补发 CANCELLED（账本非 RUNNING 时 terminal 本就空转，仅多一次错误语义调用）。
+      // throw 异常分支由 catch 发 FAILED 并置空 progressHandle，不会走到这里。
       if (progressHandle != null && progressSource != null && this.deps.progressTerminal != null) {
-        await this.deps.progressTerminal('CANCELLED',
-          { sessionId: sid, executionId: runId, source: progressSource })
-          .catch(() => undefined);
+        if (flag.get()) {
+          await this.deps.progressTerminal('CANCELLED',
+            { sessionId: sid, executionId: runId, source: progressSource })
+            .catch(() => undefined);
+        } else if (failureReason) {
+          await this.deps.progressTerminal('FAILED',
+            { sessionId: sid, executionId: runId, source: progressSource }, failureReason)
+            .catch(() => undefined);
+        }
         progressHandle = null;
       }
       if (agentLoop.getCancelFlag(sid) === flag) agentLoop.removeCancelFlag(sid);
