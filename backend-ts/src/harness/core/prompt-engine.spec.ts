@@ -1709,3 +1709,46 @@ describe('PromptEngine 任务台账 notice 注入（技术方案 2026-11-25 §3.
   });
 });
 
+
+describe('PromptEngine 恢复续跑中断告知（技术方案 2026-12-19 §4.2）', () => {
+  function makeNoticeEngine() {
+    return new PromptEngine(
+      { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,
+      { getWorkspaceRoot: () => '/ws' } as never,
+      RuntimeDataResolver.forTest('/tmp/rt', '/tmp/home'),
+      { getByUserIdAndName: async () => null } as never,
+      { getUserSkillDocuments: () => [] } as never,
+    );
+  }
+
+  function noticeContext(messages: AgentExecutionContext['messages']): AgentExecutionContext {
+    const context = new AgentExecutionContext();
+    context.sessionId = 9;
+    context.executionMode = 'CLOUD';
+    context.messages = messages;
+    return context;
+  }
+
+  it('interruptionNotice 非空时作为 user 消息追加在请求尾部（<system-notice> 包裹）且消费即清', async () => {
+    const engine = makeNoticeEngine();
+    const context = noticeContext([{ role: 'user', content: '继续' }]);
+    context.interruptionNotice = '恢复续跑告知';
+    const request = await engine.buildRequest(context);
+    const last = request.messages[request.messages.length - 1];
+    expect(last.role).toBe('user');
+    expect(last.content).toBe('<system-notice>\n恢复续跑告知\n</system-notice>');
+    // 消费即清：仅恢复后首次请求注入
+    expect(context.interruptionNotice).toBeNull();
+    const second = await engine.buildRequest(context);
+    expect(second.messages[second.messages.length - 1].content).toBe('继续');
+    // 不写回 context.messages、不落库
+    expect(context.messages.some((m) => typeof m.content === 'string' && m.content.includes('恢复续跑告知'))).toBe(false);
+  });
+
+  it('interruptionNotice 为 null 时不追加消息', async () => {
+    const engine = makeNoticeEngine();
+    const context = noticeContext([{ role: 'user', content: '普通问题' }]);
+    const request = await engine.buildRequest(context);
+    expect(request.messages[request.messages.length - 1].content).toBe('普通问题');
+  });
+});

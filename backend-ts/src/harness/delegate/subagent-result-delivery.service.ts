@@ -1,5 +1,5 @@
 import { nowSql } from '../../common/datetime.js';
-import { MISSING_TOOL_RESULT_PLACEHOLDER } from '../core/message-history-normalizer.js';
+import { isMissingToolResultContent } from '../core/message-history-normalizer.js';
 import type { Db } from '../../db/db.js';
 import { FileChangeRepository } from '../../session/session.repository.js';
 import type { FileChange, Message, SubagentExecution } from '../../session/types.js';
@@ -330,8 +330,9 @@ export class SubagentResultDeliveryService {
         // Damaged assistant rows are removed below before reconstruction.
       }
     }
-    // 占位不是真实输出。替换时只动这一条 TOOL，不拆整条助手消息。
-    const placeholder = tool != null && tool.content === MISSING_TOOL_RESULT_PLACEHOLDER;
+    // 占位不是真实输出（技术方案 2026-12-19 §3.2.3：占位现带工具名，按前缀判定，不再比对整串）。
+    // 替换时只动这一条 TOOL，不拆整条助手消息。
+    const placeholder = tool != null && isMissingToolResultContent(tool.content);
     return { assistant, tool, complete: assistant != null && tool != null && !placeholder };
   }
 

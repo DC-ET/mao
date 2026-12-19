@@ -393,7 +393,9 @@ describe('SessionService extra', () => {
 
     messageRepo.listBySession.mockResolvedValue([
       { id: 1, role: 'USER', content: 'q' },
-      { id: 2, role: 'ASSISTANT', content: 'a', toolCalls: JSON.stringify([{ id: 'tc1' }, { id: 'tc2' }]) },
+      { id: 2, role: 'ASSISTANT', content: 'a', toolCalls: JSON.stringify([
+        { id: 'tc1', function: { name: 'shell' } }, { id: 'tc2', function: { name: 'read_file' } },
+      ]) },
       { id: 3, role: 'TOOL', content: 'ok', toolCallId: 'tc1' },
       { id: 4, role: 'USER', content: 'continue' },
     ]);
@@ -401,6 +403,11 @@ describe('SessionService extra', () => {
     expect(messageRepo.insert).toHaveBeenCalledWith(expect.objectContaining({
       role: 'TOOL', toolCallId: 'tc2',
     }));
+    // 占位带工具名（技术方案 2026-12-19 §3.2.3）：toolCalls JSON 内含 function.name
+    const inserted = messageRepo.insert.mock.calls.map((c) => c[0] as { toolCallId?: string; content?: string });
+    const tc2 = inserted.find((m) => m.toolCallId === 'tc2');
+    expect(tc2?.content).toContain('工具 ');
+    expect(tc2?.content).toContain('没有对应输出');
     expect(messageRepo.logicalDeleteById).not.toHaveBeenCalled();
     messageRepo.selectMessagesAfterId.mockResolvedValue([]);
     expect(await service.cleanupIncompleteTailAfterId(11, 0)).toBe(0);

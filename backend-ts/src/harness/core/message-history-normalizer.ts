@@ -6,6 +6,25 @@ import { harnessLog } from '../log.js';
 export const MISSING_TOOL_RESULT_PLACEHOLDER =
   '[系统] 该工具调用没有对应输出（执行中断或结果未保存）。请勿假定已成功；如仍需要请重试。';
 
+/**
+ * 落库占位文案（技术方案 2026-12-19 §3.2.3）：带工具名（解析失败回落通用文案）、不带参数
+ * （参数可能含凭据；参数原文已在 ASSISTANT.toolCalls 承载）。与取消占位共用同一落库形态。
+ */
+export function missingToolResultText(toolName: string | null): string {
+  const tool = toolName ? `工具 ${toolName} 的调用` : '该工具调用';
+  return `[系统] ${tool}没有对应输出（执行被服务重启中断或结果未保存）。请勿假定已成功；如仍需要请先核实实际状态再决定是否重试。`;
+}
+
+/**
+ * 判断 TOOL 行内容是否为系统补写的占位（技术方案 2026-12-19 §3.2.3）：占位现带工具名，
+ * 按前缀与通用文案两种形态判定。旧数据（无工具名的原文案）同样命中。
+ */
+export function isMissingToolResultContent(content: string | null | undefined): boolean {
+  if (!content) return false;
+  return content === MISSING_TOOL_RESULT_PLACEHOLDER || content.startsWith('[系统] ') && content.includes('没有对应输出')
+    || content.includes('已被用户主动停止，未产生结果');
+}
+
 export const MessageHistoryNormalizer = {
   /**
    * 入参恒为非空数组（OD-2 契约收口）：调用方不再需要 `?? 入参` 兜底。

@@ -147,6 +147,12 @@ export class AgentExecutionContext {
    * 覆盖，台账删空置 null）；PromptEngine.buildRequest 在请求尾部追加，不改本字段。
    */
   todoStateNotice: string | null = null;
+  /**
+   * 恢复续跑中断告知（技术方案 2026-12-19 §4）：恢复执行（崩溃恢复/批量失败恢复/子代理父会话
+   * 恢复）首次 LLM 请求注入一次的 notice，解释历史中「没有对应输出」占位的含义并约束非幂等
+   * 操作先核实再重试。只注入请求副本、不落库、不进压缩边界判定；消费即清（buildRequest）。
+   */
+  interruptionNotice?: string | null = null;
   agentsMdContent?: string | null;
   /**
    * 云端审批（2026-12-16）：本次执行内已被拒绝的 (toolName, argumentsJson) 精确键。

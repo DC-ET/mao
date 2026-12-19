@@ -1562,3 +1562,98 @@ describe('HarnessService featured tools（Agent 配置 ∩ 模型可用性）', 
     );
   });
 });
+
+// 工具轮两段式落库（技术方案 2026-12-19 §6.1）：回调装配、事务②幂等/回写/降级、取消占位。
+describe('HarnessService 两段式落库与取消占位（技术方案 2026-12-19）', () => {
+  function makePersistHarness(db: unknown) {
+    const h = makeHarness({ db });
+    h.sessionService.saveAssistantRound = vi.fn(async () => 101);
+    h.sessionService.updateAssistantToolCalls = vi.fn(async () => undefined);
+    h.sessionService.upsertToolResult = vi.fn(async () => 55);
+    h.sessionService.saveCancelPlaceholders = vi.fn(async () => undefined);
+    return h;
+  }
+
+  const toolCalls = [{ id: 'call-1', type: 'function', function: { name: 'shell', arguments: '{}' } }];
+  const toolSaves = [{ toolCallId: 'call-1', content: '{"ok":true}', metadataJson: null }];
+
+  it('createPersistenceCallback 装配两段式回调（db 存在时）', () => {
+    const h = makePersistHarness({ transaction: vi.fn() });
+    const cb = h.service.createPersistenceCallback(10, new AgentExecutionContext());
+    expect(cb.onSaveAssistantRound).toBeTypeOf('function');
+    expect(cb.onSaveToolResults).toBeTypeOf('function');
+    expect(cb.onSaveCancelPlaceholders).toBeTypeOf('function');
+    expect(cb.onSaveToolRound).toBeTypeOf('function');
+  });
+
+  it('事务①落 ASSISTANT 行：content/thinking/toolCalls/tokenCount/modelId', async () => {
+    const h = makePersistHarness({ transaction: vi.fn() });
+    const ctx = new AgentExecutionContext();
+    ctx.modelConfig = { id: 3 } as never;
+    const cb = h.service.createPersistenceCallback(10, ctx);
+    await cb.onSaveAssistantRound!('hi', 'think', toolCalls as never, { totalTokens: 88 } as never);
+    expect(h.sessionService.saveAssistantRound).toHaveBeenCalledWith(10, 'hi', 'think', JSON.stringify(toolCalls), 88, 3);
+  });
+
+  it('事务②：回写带 summary 的 toolCalls + 幂等 upsert TOOL + DELIVERED + file changes', async () => {
+    const execute = vi.fn(async () => ({ affectedRows: 1 }));
+    const h = makePersistHarness({
+      query: vi.fn(async () => [{ id: 9, parentToolCallId: 'call-1' }]),
+      execute,
+    });
+    h.service['saveFileChanges'] = vi.fn(async () => undefined);
+    const ctx = new AgentExecutionContext();
+    const cb = h.service.createPersistenceCallback(10, ctx);
+    const withSummary = [{ ...toolCalls[0], summary: '执行 pwd' }];
+    await cb.onSaveToolResults!(101, withSummary as never, toolSaves as never, { 'call-1': '{"ok":true}' }, new Set());
+
+    expect(h.sessionService.updateAssistantToolCalls).toHaveBeenCalledWith(10, 101, JSON.stringify(withSummary));
+    expect(h.sessionService.upsertToolResult).toHaveBeenCalledWith(10, 'call-1', '{"ok":true}', null);
+    // subagent DELIVERED：查 PENDING 行后置 DELIVERED
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('delivery_status = \'DELIVERED\''), expect.anything());
+    expect(h.service['saveFileChanges']).toHaveBeenCalledWith(101, 10, withSummary, { 'call-1': '{"ok":true}' });
+  });
+
+  it('事务②私有子代理调用：TOOL content 与 metadata 覆写为 PRIVATE_SUBAGENT_RESULT', async () => {
+    const h = makePersistHarness({ query: vi.fn(async () => []), execute: vi.fn(async () => ({ affectedRows: 0 })) });
+    const ctx = new AgentExecutionContext();
+    const cb = h.service.createPersistenceCallback(10, ctx);
+    const privateCalls = [{ id: 'call-1', type: 'function', function: { name: 'wait_subagents', arguments: '{}' } }];
+    await cb.onSaveToolResults!(101, privateCalls as never, toolSaves as never, {}, new Set(['call-1']));
+    const arg = h.sessionService.upsertToolResult.mock.calls[0];
+    expect(arg[2]).toContain('后台子代理查询记录');
+    expect(arg[3]).toBeNull();
+  });
+
+  it('取消占位：文案按 stoppedByUser 两档 + 只带工具名', async () => {
+    const h = makePersistHarness(null);
+    const ctx = new AgentExecutionContext();
+    const cb = h.service.createPersistenceCallback(10, ctx);
+    await cb.onSaveCancelPlaceholders!([{ toolCallId: 'call-1', toolName: 'shell' }], true);
+    const [session, ids, stopped, textOf] = h.sessionService.saveCancelPlaceholders.mock.calls[0];
+    expect(session).toBe(10);
+    expect(ids).toEqual(['call-1']);
+    expect(stopped).toBe(true);
+    expect(textOf('call-1')).toContain('已被用户主动停止');
+    expect(textOf('call-1')).toContain('shell');
+    expect(textOf('call-1')).not.toContain('{"command"');
+
+    await cb.onSaveCancelPlaceholders!([{ toolCallId: 'call-2', toolName: null }], false);
+    expect(h.sessionService.saveCancelPlaceholders.mock.calls[1][2]).toBe(false);
+    expect(h.sessionService.saveCancelPlaceholders.mock.calls[1][3]('call-2')).toContain('没有对应输出');
+    expect(h.sessionService.saveCancelPlaceholders.mock.calls[1][3]('call-2')).not.toContain('已被用户');
+  });
+
+  it('execute 带 resumedAfterInterrupt 时 context.interruptionNotice 置为中断告知', async () => {
+    const h = makePersistHarness(null);
+    await h.service.execute(10, null, {} as never, new AtomicBoolean(), null, { resumedAfterInterrupt: true });
+    const ctx = h.agentLoop.execute.mock.calls[0][0] as AgentExecutionContext;
+    expect(ctx.interruptionNotice).toContain('恢复续跑');
+    expect(ctx.interruptionNotice).toContain('非幂等');
+    expect(ctx.interruptionNotice).not.toContain('本次执行是服务中断后的恢复续跑');
+
+    await h.service.execute(10, null, {} as never, new AtomicBoolean());
+    const ctx2 = h.agentLoop.execute.mock.calls[1][0] as AgentExecutionContext;
+    expect(ctx2.interruptionNotice).toBeNull();
+  });
+});

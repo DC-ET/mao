@@ -146,7 +146,8 @@ describe('CrashRecoveryRunner.createExtraListeners', () => {
     await runner.run();
     await Promise.all(pending);
     // 恢复的是同一次执行（§5.8）：按持久化运行身份续跑，不回落 owner。
-    expect(harnessService.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), 67);
+    // resumedAfterInterrupt（技术方案 2026-12-19 §4.2-5）：恢复续跑统一注入中断告知。
+    expect(harnessService.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), 67, { resumedAfterInterrupt: true });
     const listener = harnessService.execute.mock.calls[0][2] as CompositeAgentEventListener;
     expect(listener).toBeInstanceOf(CompositeAgentEventListener);
     const inner = (listener as unknown as { listeners: AgentEventListener[] }).listeners;
@@ -159,7 +160,7 @@ describe('CrashRecoveryRunner.createExtraListeners', () => {
     await runner.run();
     await Promise.all(pending);
     // 存量行（未写入 last_runtime_user_id）回落 null → execute 按 owner 续跑。
-    expect(harnessService.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), null);
+    expect(harnessService.execute).toHaveBeenCalledWith(7, null, expect.anything(), expect.anything(), null, { resumedAfterInterrupt: true });
   });
 
   it('nullExtraKeepsBareWsListener', async () => {

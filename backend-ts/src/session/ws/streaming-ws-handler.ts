@@ -238,7 +238,7 @@ export interface WsHandlerDeps {
   agentLoop: {
     registerCancelFlag(sessionId: number): { get(): boolean; set(v: boolean): void };
     removeCancelFlag(sessionId: number): void;
-    requestCancel(sessionId: number): void;
+    requestCancel(sessionId: number, reason?: 'USER' | 'DRAIN'): void;
     /** 查询本实例在途执行的取消标志（含崩溃恢复/通道入站注册的），用于区分「执行未提交」与「执行在 handler 簿记外运行」。 */
     getCancelFlag?(sessionId: number): { get(): boolean; set(v: boolean): void } | undefined;
   };
@@ -3717,7 +3717,8 @@ export class StreamingWsHandler {
 
   private abortRunningExecution(sessionId: number): void {
     this.cancelFlags.get(sessionId)?.set(true);
-    this.deps.agentLoop.requestCancel(sessionId);
+    // USER 原因（技术方案 2026-12-19 §3.2.1-4）：取消占位文案写「已被用户主动停止」。
+    this.deps.agentLoop.requestCancel(sessionId, 'USER');
     this.deps.shellSessionManager.closeByConversation(sessionId);
     this.deps.localToolSessionRegistry.failAllForSession(sessionId);
     const skillSync = this.pendingSkillSyncs.get(sessionId);

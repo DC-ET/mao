@@ -1067,6 +1067,23 @@ export class MessageRepository {
     });
   }
 
+  /** 两段式落库·事务②回写：只改 toolCalls JSON（带 summary 的最终副本），不动 id/时间。 */
+  async updateToolCallsById(sessionId: number, messageId: number, toolCallsJson: string): Promise<void> {
+    await this.db.execute(
+      'UPDATE `message` SET `tool_calls` = ? WHERE `id` = ? AND `session_id` = ? AND `deleted` = 0',
+      [toolCallsJson, messageId, sessionId],
+    );
+  }
+
+  /** 事务②幂等 upsert 的 UPDATE 分支：覆盖占位/残留 TOOL 行的 content 与 metadata。 */
+  async updateToolResultById(messageId: number, content: string, metadataJson: string | null): Promise<void> {
+    await this.db.updateById('message', messageId, {
+      content,
+      metadata: metadataJson,
+      updatedAt: nowSql(),
+    });
+  }
+
   listBySession(sessionId: number): Promise<Message[]> {
     return this.db.query<Message>(
       `SELECT * FROM \`message\` WHERE session_id = ? AND ${notDeleted()} ORDER BY created_at ASC, id ASC`,

@@ -233,6 +233,13 @@ export class PromptEngine {
     if (context.todoStateNotice != null) {
       rendered.push({ role: 'user', content: wrapNotice(context.todoStateNotice) });
     }
+    // 恢复续跑中断告知（技术方案 2026-12-19 §4.2）：请求尾部追加、消费即清——仅恢复后
+    // 首次请求出现，压缩重建的 preparedRequest 不再注入。通知是「本次执行」的元信息，
+    // 不写回 context.messages、不落库，与 todoStateNotice 同族同口径。
+    if (context.interruptionNotice != null) {
+      rendered.push({ role: 'user', content: wrapNotice(context.interruptionNotice) });
+      context.interruptionNotice = null;
+    }
     const tools = this.buildToolDefinitions(context);
     if (context.backgroundReview) {
       rendered.push({ role: 'user', content: wrapNotice(BACKGROUND_REVIEW_NOTICE) });

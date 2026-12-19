@@ -12,7 +12,20 @@ import type {
   ActivityService,
 } from '../deps.js';
 import type { AgentEventListener } from './agent-event-listener.js';
-import { AgentLoop, type MessagePersistenceCallback, type ToolMessageSave } from './agent-loop.js';
+import { AgentLoop, type MessagePersistenceCallback, type ToolMessageSave, cancelPlaceholderText } from './agent-loop.js';
+import { PRIVATE_SUBAGENT_RESULT } from './subagent-history.js';
+
+/**
+ * 恢复续跑中断告知文案（技术方案 2026-12-19 §4.2-4）：条件式表述（不断言「是服务中断」），
+ * 因为接入点 runRecovery 同时收口批量失败恢复（管理员手动重试）与子代理父会话恢复。
+ */
+export const INTERRUPT_RESUME_NOTICE = [
+  '系统提示：本次执行是一次恢复续跑，此前同一任务可能经历过执行中断（服务重启、排空或失败后重试）。',
+  '历史中若出现「没有对应输出」的工具调用占位，说明该调用在结果保存前被打断，实际执行状态未知；',
+  '此前发起的 shell 会话与后台任务均已失效，无法续读其输出。',
+  '对重启服务、部署、发送消息、写入数据等非幂等操作，必须先核实当前实际状态',
+  '（进程是否已在运行、数据是否已写入、消息是否已发出），再决定是否重试；禁止仅凭任务目标直接重发。',
+].join('');
 import type { Db } from '../../db/db.js';
 import { AgentExecutionContext } from './agent-execution-context.js';
 import { CompactionConfig } from './compaction-config.js';
@@ -203,11 +216,16 @@ export class HarnessService {
   async execute(
     sessionId: number, _userContent: string | null, listener: AgentEventListener, cancelFlag?: AtomicBoolean | null,
     executionUserId?: number | null,
+    /** 恢复续跑标志（技术方案 2026-12-19 §4.2-3）：true 时首轮请求注入中断告知。 */
+    opts?: { resumedAfterInterrupt?: boolean },
   ): Promise<void> {
     // 运行身份由 buildContext 计算并落库（技术方案 2026-11-04 §5.2）：把本次发言者透传进去，
     // 先落身份再同步技能/构建，崩溃恢复窗口最小。
     const context = await this.buildContext(sessionId, listener, cancelFlag, false, executionUserId ?? null);
     if (executionUserId != null) context.executionUserId = executionUserId;
+    if (opts?.resumedAfterInterrupt === true) {
+      context.interruptionNotice = INTERRUPT_RESUME_NOTICE;
+    }
     const persistenceCallback = this.createPersistenceCallback(sessionId, context);
     try {
       await this.agentLoop.execute(context, listener, persistenceCallback);
@@ -235,6 +253,21 @@ export class HarnessService {
       ) => this.persistToolRound(
         targetSessionId, context, content, thinkingContent, toolCalls, toolMessages, toolResults, usage,
       ) : undefined,
+      // 两段式落库（技术方案 2026-12-19 §3.2.2）：事务①先落 ASSISTANT，事务②幂等 upsert TOOL
+      // 并回写带 summary 的 toolCalls JSON。事务①失败（返回 null）时 loop 自动降级走 onSaveToolRound。
+      onSaveAssistantRound: this.db && this.sessionService.saveAssistantRound ? (
+        content, thinkingContent, toolCalls, usage,
+      ) => this.persistAssistantRound(
+        targetSessionId, context, content, thinkingContent, toolCalls, usage,
+      ) : undefined,
+      onSaveToolResults: this.db && this.sessionService.upsertToolResult ? (
+        assistantId, toolCalls, toolMessages, toolResults, privateIds,
+      ) => this.persistToolResults(
+        targetSessionId, context, assistantId, toolCalls, toolMessages, toolResults, privateIds,
+      ) : undefined,
+      onSaveCancelPlaceholders: this.sessionService.saveCancelPlaceholders ? (
+        toolCallIds, stoppedByUser,
+      ) => this.persistCancelPlaceholders(targetSessionId, toolCallIds, stoppedByUser) : undefined,
     };
   }
 
@@ -301,6 +334,102 @@ export class HarnessService {
       await tx.execute('UPDATE session SET updated_at = ? WHERE id = ?', [nowSql(), targetSessionId]);
       return { id };
     });
+  }
+
+  /**
+   * 两段式·事务①（技术方案 2026-12-19 §3.2.2-1）：工具执行前仅 insert ASSISTANT(toolCalls) 行。
+   * 此刻 toolCalls 无 summary；异常向上抛给 loop（loop 降级并继续执行），本方法不吞错。
+   */
+  private async persistAssistantRound(
+    targetSessionId: number,
+    context: AgentExecutionContext,
+    content: string | null | undefined,
+    thinkingContent: string | null | undefined,
+    toolCalls: ToolCall[],
+    usage?: ChatUsage,
+  ): Promise<number> {
+    const toolCallsJson = JSON.stringify(toolCalls);
+    return this.sessionService.saveAssistantRound!(
+      targetSessionId, content ?? null, thinkingContent ?? null, toolCallsJson,
+      usage?.totalTokens ?? 0, context.modelConfig?.id ?? null,
+    );
+  }
+
+  /**
+   * 两段式·事务②（技术方案 2026-12-19 §3.2.2-1/2）：回写带 summary 的 toolCalls JSON +
+   * 幂等 upsert 全部 TOOL 行 + subagent DELIVERED 标记 + file changes。TOOL 逐条独立写入，
+   * 同 toolCallId 已有行（占位符/压缩重载竞态残留）则 UPDATE 覆盖，防双行。
+   */
+  private async persistToolResults(
+    targetSessionId: number,
+    context: AgentExecutionContext,
+    assistantId: number,
+    toolCalls: ToolCall[],
+    toolMessages: ToolMessageSave[],
+    toolResults: Record<string, string>,
+    privateIds: Set<string>,
+  ): Promise<void> {
+    const toolCallsJson = JSON.stringify(toolCalls);
+    await this.sessionService.updateAssistantToolCalls!(targetSessionId, assistantId, toolCallsJson);
+    const toolCallIds = toolCalls.map((call) => call.id).filter((id): id is string => Boolean(id));
+    const toolMessageIds = new Map<string, number>();
+    for (const tool of toolMessages) {
+      const content = privateIds.has(tool.toolCallId) ? PRIVATE_SUBAGENT_RESULT : tool.content;
+      const metadata = privateIds.has(tool.toolCallId) ? null : tool.metadataJson;
+      const id = await this.sessionService.upsertToolResult!(targetSessionId, tool.toolCallId, content, metadata);
+      toolMessageIds.set(tool.toolCallId, id);
+    }
+    await this.markSubagentDelivered(targetSessionId, assistantId, toolCallIds, toolMessageIds);
+    if (Object.keys(toolResults).length > 0) {
+      await this.saveFileChanges(assistantId, targetSessionId, toolCalls, toolResults);
+    }
+  }
+
+  /** subagent 结果账本 PENDING→DELIVERED（自 persistToolRound 搬移，事务②内执行）。 */
+  private async markSubagentDelivered(
+    targetSessionId: number,
+    assistantId: number,
+    toolCallIds: string[],
+    toolMessageIds: Map<string, number>,
+  ): Promise<void> {
+    if (!this.db || toolCallIds.length === 0) return;
+    const placeholders = toolCallIds.map(() => '?').join(',');
+    const rows = await this.db.query<{ id: number; parentToolCallId: string }>(
+      `SELECT id, parent_tool_call_id FROM subagent_execution
+       WHERE parent_session_id = ? AND delivery_status = 'PENDING'
+         AND invocation_type = 'DELEGATE'
+         AND parent_tool_call_id IN (${placeholders})`,
+      [targetSessionId, ...toolCallIds],
+    );
+    const now = nowSql();
+    for (const execution of rows) {
+      const toolMessageId = toolMessageIds.get(execution.parentToolCallId);
+      if (toolMessageId == null) continue;
+      await this.db.execute(
+        `UPDATE subagent_execution SET delivery_status = 'DELIVERED',
+         parent_result_delivered_at = ?, parent_assistant_message_id = ?, parent_tool_message_id = ?
+         WHERE id = ? AND delivery_status = 'PENDING' AND invocation_type = 'DELEGATE'`,
+        [now, assistantId, toolMessageId, execution.id],
+      );
+    }
+    await this.db.execute('UPDATE session SET updated_at = ? WHERE id = ?', [nowSql(), targetSessionId]);
+  }
+
+  /** 取消占位补写（技术方案 2026-12-19 §3.2.1-4）：文案与 agent-loop 取消分支同源两档。 */
+  private async persistCancelPlaceholders(
+    targetSessionId: number,
+    toolCallIds: Array<{ toolCallId: string; toolName: string | null }>,
+    stoppedByUser: boolean,
+  ): Promise<void> {
+    await this.sessionService.saveCancelPlaceholders!(
+      targetSessionId,
+      toolCallIds.map((item) => item.toolCallId),
+      stoppedByUser,
+      (id) => cancelPlaceholderText(
+        toolCallIds.find((item) => item.toolCallId === id)?.toolName ?? null,
+        stoppedByUser,
+      ),
+    );
   }
 
   private async persistToolRound(

@@ -431,7 +431,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         agentLoop.getCancelFlag.mockReturnValueOnce(agentLoop.registerCancelFlag());
         await vi.advanceTimersByTimeAsync(300);
         await h.autoConsumeQueue(11, 7);
-        expect(agentLoop.requestCancel).toHaveBeenCalledExactlyOnceWith(11);
+        expect(agentLoop.requestCancel).toHaveBeenCalledExactlyOnceWith(11, 'USER');
         expect(manager.cancelAllForParent).not.toHaveBeenCalled();
         expect(dispatch.tryStart).not.toHaveBeenCalled();
         expect(queue.delete).not.toHaveBeenCalled();
@@ -518,7 +518,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         const first = executor.tasks.shift()!;
         const promotion = executor.tasks.shift()!();
         await vi.advanceTimersByTimeAsync(0);
-        expect(agentLoop.requestCancel).toHaveBeenCalledWith(11);
+        expect(agentLoop.requestCancel).toHaveBeenCalledWith(11, 'USER');
         expect(queue.delete).not.toHaveBeenCalled();
         await first();
         await vi.advanceTimersByTimeAsync(100);
@@ -927,7 +927,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
 
     // 恢复执行不在 handler.cancelFlags 簿记里，但 flag 已注册在 agentLoop：必须真正中止执行，
     // 不能落进 pendingCancels（无人消费，执行照跑）。
-    expect(agentLoop.requestCancel).toHaveBeenCalledWith(11);
+    expect(agentLoop.requestCancel).toHaveBeenCalledWith(11, 'USER');
     expect(taskTerminalService.finishExecution).toHaveBeenCalledWith(11, 7, 'CANCELLED', 'exec-recovered');
   });
 

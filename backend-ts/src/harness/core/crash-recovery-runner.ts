@@ -567,9 +567,12 @@ export class CrashRecoveryRunner {
       this.notifyClient(userId, sessionId, 'RUNNING', executionId, session.sessionType);
       const executionListener = extra == null ? listener as never : CompositeAgentEventListener.of(listener, extra);
       // 恢复的是同一次执行（技术方案 2026-11-04 §5.8）：按持久化的运行身份续跑，缺失回落 owner。
+      // resumedAfterInterrupt（技术方案 2026-12-19 §4.2-5）：崩溃恢复 / 批量失败恢复 / 子代理
+      // 父会话恢复三场景全部经 runRecovery 收口，首轮请求统一注入中断告知。
       await this.harnessService.execute(
         sessionId, null, executionListener as never, cancelFlag,
         session.lastRuntimeUserId ?? null,
+        { resumedAfterInterrupt: true },
       );
       if (cancelFlag.get()) {
         deployResume = await isDeployResumingPhase(

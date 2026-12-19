@@ -32,7 +32,7 @@ export { buildSnippet, indexOfIgnoreCase };
 import { collectEntityIds, parseEntityId } from '../common/request.js';
 import { isMultimodalContentParts } from '../common/multimodal-content.js';
 import type { EnvironmentInfoProvider } from '../harness/core/environment-info.js';
-import { MessageHistoryNormalizer, MISSING_TOOL_RESULT_PLACEHOLDER } from '../harness/core/message-history-normalizer.js';
+import { MessageHistoryNormalizer, missingToolResultText } from '../harness/core/message-history-normalizer.js';
 import { isRealUserMessage } from '../harness/core/compaction-service.js';
 import type { ChatMessage } from '../harness/llm/chat-request.js';
 import { CloudWorkspaceResolver } from '../harness/safety/cloud-workspace-resolver.js';
@@ -1367,8 +1367,7 @@ export class SessionService {
     tokenCount: number | null,
     modelId: number | null,
     metadata?: string | null,
-  ): Promise<Message> {
-    const message: Message = {
+  ): Promise<Message> {    const message: Message = {
       sessionId,
       role,
       thinkingContent,
@@ -1395,6 +1394,86 @@ export class SessionService {
       await this.sessionRepo.updateFields(sessionId, { updatedAt: nowSql() });
     }
     return message;
+  }
+
+  /**
+   * 工具轮两段式落库·事务①（技术方案 2026-12-19 §3.2.2-1）：仅 insert ASSISTANT(toolCalls) 行。
+   * 返回消息 id 供事务②回写与取消路径定位。
+   */
+  async saveAssistantRound(
+    sessionId: number,
+    content: string | null,
+    thinkingContent: string | null,
+    toolCallsJson: string | null,
+    tokenCount: number,
+    modelId: number | null,
+  ): Promise<number> {
+    const message: Message = {
+      sessionId,
+      role: 'ASSISTANT',
+      thinkingContent,
+      toolCallId: null,
+      toolCalls: toolCallsJson,
+      tokenCount,
+      modelId,
+      metadata: null,
+    };
+    if (content != null) message.content = content;
+    return this.messageRepo.insert(message);
+  }
+
+  /**
+   * 工具轮两段式落库·事务②的 ASSISTANT 回写：UPDATE toolCalls JSON（带 summary 的最终副本）。
+   * 只在事务①与事务②之间该行未被改动时有意义；行不存在（中途被清理）时静默跳过。
+   */
+  async updateAssistantToolCalls(sessionId: number, messageId: number, toolCallsJson: string): Promise<void> {
+    await this.messageRepo.updateToolCallsById(sessionId, messageId, toolCallsJson);
+  }
+
+  /**
+   * 事务② TOOL 行幂等 upsert（技术方案 2026-12-19 §3.2.2-2）：同 toolCallId 已有 TOOL 行
+   * （只可能是占位符或上次中断残留——压缩重载竞态产物）则 UPDATE content/metadata 覆盖，
+   * 否则 INSERT。返回消息 id（UPDATE 命中时返回既有行 id）。
+   */
+  async upsertToolResult(
+    sessionId: number,
+    toolCallId: string,
+    content: string,
+    metadataJson: string | null,
+  ): Promise<number> {
+    const existing = await this.messageRepo.selectToolMessageByCallId(sessionId, toolCallId);
+    if (existing?.id != null) {
+      await this.messageRepo.updateToolResultById(existing.id, content, metadataJson);
+      return existing.id;
+    }
+    const message: Message = {
+      sessionId,
+      role: 'TOOL',
+      thinkingContent: null,
+      toolCallId,
+      toolCalls: null,
+      tokenCount: 0,
+      modelId: null,
+      metadata: metadataJson,
+      content,
+    };
+    return this.messageRepo.insert(message);
+  }
+
+  /**
+   * 取消占位补写（技术方案 2026-12-19 §3.2.1-4）：为「事务①已落但工具未完成」的 toolCallId
+   * 补 TOOL 占位行。调用方（agent-loop 取消分支）已按内存态过滤出无结果的 id；此处再按 DB
+   * 口径防一次双写（与 cleanupIncompleteTail 的 foundIds 单一事实源对齐）。
+   */
+  async saveCancelPlaceholders(sessionId: number, toolCallIds: string[], stoppedByUser: boolean, textOf: (toolCallId: string) => string): Promise<void> {
+    for (const id of toolCallIds) {
+      const existing = await this.messageRepo.selectToolMessageByCallId(sessionId, id);
+      if (existing != null) continue;
+      await this.saveMessage(sessionId, 'TOOL', textOf(id), null, id, null, 0, null);
+    }
+    if (stoppedByUser) {
+      console.info(`Session ${sessionId}: cancel placeholders saved for ${toolCallIds.length} tool call(s) (user stopped)`);
+    }
   }
 
   async getMessages(sessionId: number): Promise<Message[]> {
@@ -1724,7 +1803,9 @@ export class SessionService {
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
       if (msg.role !== 'ASSISTANT' || msg.toolCalls == null || msg.toolCalls.length === 0) continue;
-      const expectedIds = extractToolCallIds(msg.toolCalls);
+      // id→工具名映射（技术方案 2026-12-19 §3.2.3）：占位符带工具名，解析失败回落原文案。
+      const callNames = extractToolCallNames(msg.toolCalls);
+      const expectedIds = new Set(callNames.keys());
       if (expectedIds.size === 0) continue;
       const foundIds = new Set<string>();
       for (let j = i + 1; j < messages.length; j++) {
@@ -1737,7 +1818,7 @@ export class SessionService {
       }
       for (const id of expectedIds) {
         if (foundIds.has(id)) continue;
-        await this.saveMessage(sessionId, 'TOOL', MISSING_TOOL_RESULT_PLACEHOLDER, null, id, null, 0, null);
+        await this.saveMessage(sessionId, 'TOOL', missingToolResultText(callNames.get(id) ?? null), null, id, null, 0, null);
         filled++;
       }
     }
@@ -2203,20 +2284,30 @@ function groupFileChanges(changes: FileChange[]): Map<number, FileChange[]> {
 }
 
 function extractToolCallIds(toolCallsJson: string): Set<string> {
-  const ids = new Set<string>();
+  return new Set([...extractToolCallNames(toolCallsJson).keys()]);
+}
+
+/**
+ * 解析 toolCalls JSON 的 id→function.name 映射（技术方案 2026-12-19 §3.2.3）：占位符带工具名
+ * 让恢复后的 Agent 与用户看到「哪个工具没有输出」。解析失败/缺名时该 id 映射到 null（占位回落通用文案）。
+ */
+function extractToolCallNames(toolCallsJson: string | null | undefined): Map<string, string | null> {
+  const map = new Map<string, string | null>();
+  if (!toolCallsJson) return map;
   try {
     const array = JSON.parse(toolCallsJson) as unknown;
     if (Array.isArray(array)) {
       for (const tc of array) {
         if (tc && typeof tc === 'object' && 'id' in tc && (tc as { id?: unknown }).id != null) {
-          ids.add(String((tc as { id: unknown }).id));
+          const name = (tc as { function?: { name?: unknown } }).function?.name;
+          map.set(String((tc as { id: unknown }).id), typeof name === 'string' && name ? name : null);
         }
       }
     }
   } catch (e) {
     console.warn(`Failed to parse tool_calls JSON for tail cleanup: ${(e as Error).message}`);
   }
-  return ids;
+  return map;
 }
 
 function buildEditContent(text: string | null, images: string[] | null): string | null {

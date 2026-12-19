@@ -4,7 +4,7 @@ import { interruptDrainingExecutions, isDeployResumingPhase } from './deploy-int
 describe('interruptDrainingExecutions', () => {
   it('只取消成功标成中断的会话，并等到循环退出', async () => {
     const marked = new Set<number>();
-    const cancelled: number[] = [];
+    const cancelled: Array<[number, string | undefined]> = [];
     let active = [1, 3];
     let clock = 0;
     const result = await interruptDrainingExecutions({
@@ -14,8 +14,8 @@ describe('interruptDrainingExecutions', () => {
         marked.add(sessionId);
         return true;
       },
-      requestCancel: (sessionId) => {
-        cancelled.push(sessionId);
+      requestCancel: (sessionId, reason) => {
+        cancelled.push([sessionId, reason]);
         active = active.filter((id) => id !== sessionId);
       },
       stillActive: () => active,
@@ -24,7 +24,8 @@ describe('interruptDrainingExecutions', () => {
       sleep: async (ms) => { clock += ms; },
     });
     expect(result).toEqual([1, 3]);
-    expect(cancelled).toEqual([1, 3]);
+    // 排空取消走 DRAIN 原因（技术方案 2026-12-19 §3.2.1-4）：恢复占位用通用中断文案
+    expect(cancelled).toEqual([[1, 'DRAIN'], [3, 'DRAIN']]);
     expect(marked.has(2)).toBe(false);
     expect(clock).toBe(0);
   });
