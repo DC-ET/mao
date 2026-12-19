@@ -48,8 +48,25 @@ async function mockSearchApi(page: Page): Promise<void> {
   })
 }
 
-test('移动端搜索弹窗可滚动到末条结果', async ({ page }) => {
+test('移动端日期面板为单月模式且不横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
+  await mockSearchApi(page)
+  await page.goto('/')
+  await page.locator('.search-toggle').first().click()
+
+  const dialog = page.locator('.session-search-dialog')
+  await expect(dialog.locator('.search-input input')).toBeFocused()
+  await dialog.locator('.search-filter-date').click()
+  const panel = page.locator('.el-picker-panel').first()
+  await expect(panel).toBeVisible()
+  const box = await panel.boundingBox()
+  expect(box).not.toBeNull()
+  // 单月面板必须完整落在视口内：双月 646px 会在手机上撑出横向滚动并把弹窗顶出屏幕
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(375)
+})
+
+test('移动端搜索弹窗可滚动到末条结果', async ({ page }) => {  await page.setViewportSize({ width: 375, height: 812 })
   await mockSearchApi(page)
   await page.goto('/')
   await page.locator('.search-toggle').first().click()

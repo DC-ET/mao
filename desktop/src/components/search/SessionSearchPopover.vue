@@ -63,6 +63,8 @@
           <el-date-picker
             v-model="dateRange"
             class="search-filter search-filter-date"
+            popper-class="session-search-date-popper"
+            :single-panel="isCompactViewport"
             type="daterange"
             value-format="YYYY-MM-DD"
             range-separator="至"
@@ -180,6 +182,17 @@ function visibleHits(group: MessageSearchGroup): VisibleHit[] {
     .map((row, index) => ({ ...row, flatIndex: index }))
     .filter((row) => row.group.sessionId === group.sessionId)
     .map((row) => ({ hit: row.hit, flatIndex: row.flatIndex }))
+}
+
+// 移动断点口径同 composables/usePanelLayout.ts 的 isMobileDevice()；窄视口日期面板用单月模式，
+// 否则 646px 双月面板在手机上必横向溢出并顶飞弹窗（2026-12-18）
+const isCompactViewport = ref(window.innerWidth <= 768)
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', updateCompactViewport)
+  onUnmounted(() => window.removeEventListener('resize', updateCompactViewport))
+}
+function updateCompactViewport() {
+  isCompactViewport.value = window.innerWidth <= 768
 }
 
 function invalidatePending() {
@@ -795,5 +808,56 @@ defineExpose({ toggle, open: openSearch })
     max-height: none;
     overflow: visible;
   }
+
+  /* 标题/内边距紧凑化：小屏上给筛选区留出更多可视空间 */
+  .session-search-dialog .el-dialog__header {
+    padding: 16px 16px 10px;
+  }
+
+  .session-search-dialog .el-dialog__body {
+    padding: 0 16px 16px;
+  }
+
+  .session-search-dialog .search-header {
+    gap: 12px;
+  }
+
+  .session-search-dialog .search-header h2 {
+    font-size: 17px;
+  }
+
+  /* 筛选控件独占一行自适应拉伸，不与触发器挤在一行 */
+  .session-search-dialog .search-filter,
+  .session-search-dialog .search-filter-date {
+    width: 100%;
+  }
+
+  .session-search-dialog .search-type {
+    width: 100%;
+  }
+
+  .session-search-dialog .search-type button {
+    flex: 1;
+    padding: 9px 10px;
+    font-size: 13px;
+  }
 }
+
+/* 会话搜索日期面板：单月模式（single-panel）下兜底宽度，防任何外层缩放/视口比 322px 还窄 */
+.session-search-date-popper.el-picker__popper {
+  max-width: calc(100vw - 24px);
+}
+
+.session-search-date-popper .el-date-range-picker.single-panel {
+  width: min(322px, calc(100vw - 24px));
+}
+
+.session-search-date-popper .el-date-range-picker.single-panel .el-picker-panel__body {
+  min-width: 0;
+}
+
+.session-search-date-popper .el-date-range-picker.single-panel .el-picker-panel__content {
+  width: min(292px, calc(100vw - 54px));
+}
+
 </style>
