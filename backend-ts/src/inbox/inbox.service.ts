@@ -163,20 +163,38 @@ export class InboxService {
    * WATCHER_DISABLED：信号哨兵连续失败自动停用通知（signal 域）。
    * 无偏好开关（始终通知——停用是运维级事件，必须让属主知道）；
    * tail 带时间戳保证每次停用事件都可重复通知（dedup_key 唯一性）。
+   * V243：排查会话准入成功时带 sessionId（收件箱可点击跳转），
+   * 失败/超时时 checkError 写进正文兜底；threshold 为开启的阈值。
    */
   async recordWatcherDisabled(input: {
     userId: number;
     watcherId: number;
     watcherName: string;
     failures: number;
+    threshold: number | null;
+    sessionId: number | null;
+    checkError: string | null;
   }): Promise<void> {
+    const thresholdPart = input.threshold != null ? `（阈值 ${input.threshold}）` : '';
+    const tailPart = input.sessionId != null
+      ? `已发起排查会话 #${input.sessionId}`
+      : input.checkError != null
+        ? `排查会话未能启动：${input.checkError}`
+        : '请检查目标地址可达性后重新启用';
     await this.record({
       userId: input.userId,
       kind: 'WATCHER_DISABLED',
-      title: `信号哨兵已自动停用：${input.watcherName}`,
-      content: `连续失败 ${input.failures} 次，已自动停用；请检查目标地址可达性后重新启用`,
-      sessionId: null,
-      payload: { watcherId: input.watcherId, watcherName: input.watcherName, failures: input.failures },
+      title: `信号哨兵已自动暂停：${input.watcherName}`,
+      content: `连续失败 ${input.failures} 次${thresholdPart}，已自动暂停；${tailPart}`,
+      sessionId: input.sessionId,
+      payload: {
+        watcherId: input.watcherId,
+        watcherName: input.watcherName,
+        failures: input.failures,
+        threshold: input.threshold,
+        checkSessionId: input.sessionId,
+        checkError: input.checkError,
+      },
       tail: `${input.watcherId}:${Date.now()}`,
     });
   }

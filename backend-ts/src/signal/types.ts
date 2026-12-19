@@ -51,6 +51,11 @@ export interface SignalWatcher {
   reuseSessionId: number | null;
   /** SPECIFIED_SESSION 模式的执行会话 id（用户/Agent 指定，保存时校验；NULL=未指定）。 */
   specifiedSessionId: number | null;
+  /**
+   * 连续失败自动停用阈值（V243）：1~100 的正整数；NULL=关闭（默认，永不自动停用）。
+   * 达阈值时由 recordFailure 的条件更新原子置 DISABLED。
+   */
+  autoPauseThreshold: number | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }

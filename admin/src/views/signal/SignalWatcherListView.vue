@@ -139,6 +139,9 @@
             <el-descriptions-item label="连续失败">
               <span :class="{ 'fail-text': detail.consecutiveFailures > 0 }">{{ detail.consecutiveFailures }}</span>
             </el-descriptions-item>
+            <el-descriptions-item label="失败自动暂停">
+              {{ detail.autoPauseThreshold != null ? `连续失败 ${detail.autoPauseThreshold} 次` : '关闭' }}
+            </el-descriptions-item>
             <el-descriptions-item label="上次轮询">{{ formatDateTime(detail.lastCheckedAt) }}</el-descriptions-item>
             <el-descriptions-item label="上次变化">{{ formatDateTime(detail.lastChangedAt) }}</el-descriptions-item>
             <el-descriptions-item label="最近判定值">{{ detail.lastValueHash?.slice(0, 12) || '-' }}</el-descriptions-item>
@@ -237,6 +240,8 @@ interface WatcherDetail extends WatcherRow {
   lastValueHash: string | null
   reuseSessionId: number | null
   specifiedSessionId: number | null
+  /** 连续失败自动停用阈值（V243）：null=关闭。 */
+  autoPauseThreshold: number | null
 }
 
 const statusOptions: readonly SignalWatcherStatus[] = ['ACTIVE', 'PAUSED', 'DISABLED']

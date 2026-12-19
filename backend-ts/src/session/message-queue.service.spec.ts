@@ -266,6 +266,30 @@ describe('MessageQueueService', () => {
     expect(repo.bumpRevision).not.toHaveBeenCalled();
   });
 
+  it('CHECK 排查触发（V243）：可合并队尾也恒独立插入，不拼接', async () => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());
+    expect(await service.enqueueSignal({ ...signalInput, kind: 'CHECK' }, 'always')).toBe('inserted');
+    expect(repo.updateSignalContent).not.toHaveBeenCalled();
+    // CHECK 不写合并身份：双向不可合并，恢复回补也保持 null（方案 §4.1）
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      content: signalInput.content,
+      sourceType: 'SIGNAL',
+      signalWatcherId: null,
+      signalSingleTriggeredAt: null,
+    }));
+  });
+
+  it('CHECK 排查触发走 onlyIfMatching：即使命中同源队尾也返回 miss 不写入', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());
+    expect(await service.enqueueSignal({ ...signalInput, kind: 'CHECK' }, 'onlyIfMatching')).toBe('miss');
+    expect(repo.insert).not.toHaveBeenCalled();
+    expect(repo.updateSignalContent).not.toHaveBeenCalled();
+  });
+
   it('onlyIfMatching 命中但超长：仍按队尾另插一条，记录自己的触发时间', async () => {
     vi.mocked(repo.insert).mockClear();
     vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail());

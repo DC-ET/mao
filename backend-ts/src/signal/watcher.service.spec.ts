@@ -13,7 +13,6 @@ import type { ScriptProbeResult } from './script-probe.js';
 import { ScriptProbeInfrastructureError } from '../harness/container/container-script-probe.js';
 import type { WatcherCredentialResolver } from './watcher-credential-resolver.js';
 import {
-  WATCHER_DISABLE_AFTER_FAILURES,
   WATCHER_MAX_TRIGGERS_PER_HOUR,
   WatcherService,
   type WatcherDisableNotifier,
@@ -30,6 +29,9 @@ function sha256(text: string): string {
 function makeCipher(): SignalSecretCipher {
   return new SignalSecretCipher(SECRET);
 }
+
+/** V243 前的固定停用阈值（用例按旧行为构造场景时引用；不再来自生产代码）。 */
+const WATCHER_DISABLE_AFTER_FAILURES = 5;
 
 function watcher(overrides: Partial<SignalWatcher> = {}): SignalWatcher {
   return {
@@ -55,6 +57,8 @@ function watcher(overrides: Partial<SignalWatcher> = {}): SignalWatcher {
     consecutiveFailures: 0,
     triggerMode: 'NEW_SESSION',
     reuseSessionId: null,
+    specifiedSessionId: null,
+    autoPauseThreshold: null,
     createdAt: null,
     updatedAt: null,
     ...overrides,
@@ -133,7 +137,14 @@ function harness(options: {
   );
   // openRun.run 回显入参 sessionId（真实语义：显式传 = 在该会话执行，null = 新建会话）；
   // 新建分支恒 42，既有 REUSE 指针回写用例依赖该值。
-  const openRun = { run: vi.fn(async (input?: { sessionId?: number | null }) => ({ sessionId: input?.sessionId ?? 42, messageId: 1, queued: false, terminalPhase: 'COMPLETED' as const })) };
+  // 真实 OpenRun 在准入完成（落 USER 消息、进入长执行前）调用 onAdmitted（V243）：
+  // mock 同步调用以模拟该结论源，排查触发即可立即拿到准入结论。
+  const openRun = {
+    run: vi.fn(async (input?: { sessionId?: number | null; onAdmitted?: (sessionId: number) => void }) => {
+      input?.onAdmitted?.(input.sessionId ?? 42);
+      return { sessionId: input?.sessionId ?? 42, messageId: 1, queued: false, terminalPhase: 'COMPLETED' as const };
+    }),
+  };
   // 复用指针预检：读不到返回 null（等同会话已删）
   const getSession = options.getSession
     ? vi.fn(options.getSession)
@@ -153,13 +164,15 @@ function harness(options: {
   });
   // 真实 recordFailure 是「单条 UPDATE 后重新读行」：失败状态放在独立槽位，
   // 且绝不改调用方持有的更新前快照（否则「是否刚从 ACTIVE 变 DISABLED」判定失效）。
+  // V243：停用判定用行内 autoPauseThreshold（null=关闭，永不自动停用）。
   const failureState = new Map<number, { consecutiveFailures: number; status: string }>();
-  const recordFailure = vi.fn(async (id: number, _backoff: number, _threshold: number) => {
+  const recordFailure = vi.fn(async (id: number, _backoff: number) => {
     const snapshot = watchers.get(id);
     if (snapshot == null || snapshot.status !== 'ACTIVE') return null;
     const prev = failureState.get(id) ?? { consecutiveFailures: snapshot.consecutiveFailures, status: snapshot.status };
     const consecutiveFailures = prev.consecutiveFailures + 1;
-    const status = consecutiveFailures >= WATCHER_DISABLE_AFTER_FAILURES ? 'DISABLED' : 'ACTIVE';
+    const threshold = snapshot.autoPauseThreshold;
+    const status = threshold != null && consecutiveFailures >= threshold ? 'DISABLED' : 'ACTIVE';
     failureState.set(id, { consecutiveFailures, status });
     return { ...snapshot, consecutiveFailures, status };
   });
@@ -320,6 +333,38 @@ describe('WatcherService CRUD', () => {
     await expect(h.service.create(7, { ...baseInput, method: 'DELETE' })).rejects.toThrow(/GET\/POST/);
     await expect(h.service.create(7, { ...baseInput, method: 'POST', body: null })).rejects.toThrow(/请求体/);
     await expect(h.service.create(7, { ...baseInput, name: '' })).rejects.toThrow(/名称/);
+  });
+
+  it('V243 autoPauseThreshold：三态校验、新建默认关闭、编辑未下发沿用', async () => {
+    const h = harness();
+    // 新建缺省 = NULL（关闭）
+    const created = await h.service.create(7, baseInput);
+    expect(created.autoPauseThreshold).toBeNull();
+    // 新建显式开启
+    const opened = await h.service.create(7, { ...baseInput, name: 'w2', autoPauseThreshold: 3 });
+    expect(opened.autoPauseThreshold).toBe(3);
+    // 非法值拒绝：0 / 负数 / 小数 / 越界
+    await expect(h.service.create(7, { ...baseInput, name: 'w3', autoPauseThreshold: 0 })).rejects.toThrow(/自动停用阈值/);
+    await expect(h.service.create(7, { ...baseInput, name: 'w3', autoPauseThreshold: -1 })).rejects.toThrow(/自动停用阈值/);
+    await expect(h.service.create(7, { ...baseInput, name: 'w3', autoPauseThreshold: 1.5 })).rejects.toThrow(/自动停用阈值/);
+    await expect(h.service.create(7, { ...baseInput, name: 'w3', autoPauseThreshold: 101 })).rejects.toThrow(/自动停用阈值/);
+    // 编辑未下发沿用库值；显式 null 关闭；显式数值覆盖
+    await h.service.update(7, opened.id, {});
+    expect(h.watchers.get(opened.id)!.autoPauseThreshold).toBe(3);
+    await h.service.update(7, opened.id, { autoPauseThreshold: null });
+    expect(h.watchers.get(opened.id)!.autoPauseThreshold).toBeNull();
+    await h.service.update(7, opened.id, { autoPauseThreshold: 10 });
+    expect(h.watchers.get(opened.id)!.autoPauseThreshold).toBe(10);
+  });
+
+  it('V243 copyFrom 继承自动停用阈值', async () => {
+    const h = harness();
+    const source = await h.service.create(7, { ...baseInput, headers: { Authorization: 'Bearer t' }, autoPauseThreshold: 7 });
+    const copied = await h.service.create(7, { ...baseInput, name: '副本', copyFrom: source.id });
+    expect(copied.autoPauseThreshold).toBe(7);
+    // 显式下发覆盖继承
+    const copied2 = await h.service.create(7, { ...baseInput, name: '副本2', copyFrom: source.id, autoPauseThreshold: null });
+    expect(copied2.autoPauseThreshold).toBeNull();
   });
 
   it('resets the baseline when a compare-affecting field changes', async () => {
@@ -494,17 +539,28 @@ describe('WatcherService.runCheck', () => {
 
   it('notifies once when the failure threshold disables the watcher', async () => {
     const h = harness({
-      watcher: watcher({ consecutiveFailures: WATCHER_DISABLE_AFTER_FAILURES - 1 }),
+      watcher: watcher({ autoPauseThreshold: 5, consecutiveFailures: 4 }),
       probe: () => probeResult({ ok: false, error: 'timeout' }),
     });
     await h.service.runCheck(1);
     expect(h.notify).toHaveBeenCalledTimes(1);
-    expect(h.notify.mock.calls[0]![0]).toMatchObject({ watcherId: 1, failures: WATCHER_DISABLE_AFTER_FAILURES });
+    expect(h.notify.mock.calls[0]![0]).toMatchObject({ watcherId: 1, failures: 5, threshold: 5, sessionId: 42, checkError: null });
+  });
+
+  it('V243 阈值关闭时永不自动停用：失败只累加计数并退避，不发站内信', async () => {
+    const h = harness({
+      watcher: watcher({ autoPauseThreshold: null, consecutiveFailures: 100 }),
+      probe: () => probeResult({ ok: false, error: 'timeout' }),
+    });
+    await h.service.runCheck(1);
+    expect(h.recordFailure).toHaveBeenCalledTimes(1);
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.openRun.run).not.toHaveBeenCalled();
   });
 
   it('does not notify before the threshold is reached', async () => {
     const h = harness({
-      watcher: watcher({ consecutiveFailures: WATCHER_DISABLE_AFTER_FAILURES - 2 }),
+      watcher: watcher({ autoPauseThreshold: 5, consecutiveFailures: 3 }),
       probe: () => probeResult({ ok: false, error: 'timeout' }),
     });
     await h.service.runCheck(1);
@@ -1393,6 +1449,122 @@ describe('WatcherService.create 复制继承（copyFrom）', () => {
   });
 });
 
+describe('V243 达阈值自动停用后续流程（排查会话 + 站内信）', () => {
+  /** 构造一个第 N 次失败后达阈值的哨兵（阈值 5，已累积 4 次失败）。 */
+  function thresholdHarness(overrides: Partial<Parameters<typeof watcher>[0]> = {}) {
+    return harness({
+      watcher: watcher({ autoPauseThreshold: 5, consecutiveFailures: 4, ...overrides }),
+      probe: () => probeResult({ ok: false, error: 'timeout' }),
+    });
+  }
+
+  it('停用后发起排查会话：source=SIGNAL、kind=CHECK、消息含失败原因与哨兵信息，站内信带 sessionId', async () => {
+    const h = thresholdHarness();
+    h.checks.push({
+      id: 900, watcherId: 1, checkedAt: '2026-12-19 09:00:00', httpStatus: null, exitCode: null,
+      valueHash: null, oldValueSnippet: null, newValueSnippet: null, changed: 0,
+      triggeredSessionId: null, error: 'connect ECONNREFUSED', durationMs: 100, warning: null,
+    } as SignalWatcherCheck);
+    await h.service.runCheck(1);
+    // 排查触发：独立于普通变化触发（本轮探针失败不触发普通触发）
+    expect(h.openRun.run).toHaveBeenCalledTimes(1);
+    const arg = h.openRun.run.mock.calls[0]![0] as Record<string, unknown>;
+    expect(arg.source).toBe('SIGNAL');
+    expect((arg.signal as { kind: string }).kind).toBe('CHECK');
+    expect((arg.signal as { watcherId: number }).watcherId).toBe(1);
+    const promptText = String(arg.message);
+    // 失败次数以库内最新行为准（真实 DB 行已含本次累加；fake 槽位语义差异不断言具体数字）
+    expect(promptText).toMatch(/连续失败 \d+ 次（自动停用阈值 5），已自动停用/);
+    expect(promptText).toContain('connect ECONNREFUSED');
+    expect(promptText).toContain('不要自动修改哨兵配置或重新启用哨兵');
+    // 站内信：准入成功（mock openRun 同步调用 onAdmitted），带会话 id
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify.mock.calls[0]![0]).toMatchObject({ watcherId: 1, failures: 5, threshold: 5, sessionId: 42, checkError: null });
+    // 排查触发不写本轮 check 行的 triggeredSessionId（本轮行是探针失败行）
+    expect(h.checks.every((c) => c.triggeredSessionId === null)).toBe(true);
+  });
+
+  it('REUSE_SESSION：指针有效沿用；新建的排查会话回写复用指针', async () => {
+    // 指针已建（42）：排查触发复用它，不回写
+    const reuse = thresholdHarness({ triggerMode: 'REUSE_SESSION', reuseSessionId: 42 });
+    await reuse.service.runCheck(1);
+    expect(reuse.openRun.run.mock.calls[0]![0].sessionId).toBe(42);
+    expect(reuse.notify.mock.calls[0]![0].sessionId).toBe(42);
+    expect(reuse.watchers.get(1)!.reuseSessionId).toBe(42);
+
+    // 指针未建：走新建（mock 回 42），准入成功后回写指针
+    const fresh = thresholdHarness({ triggerMode: 'REUSE_SESSION', reuseSessionId: null });
+    await fresh.service.runCheck(1);
+    expect(fresh.openRun.run.mock.calls[0]![0].sessionId).toBeNull();
+    expect(fresh.notify.mock.calls[0]![0].sessionId).toBe(42);
+    expect(fresh.watchers.get(1)!.reuseSessionId).toBe(42);
+  });
+
+  it('SPECIFIED_SESSION：失效不降级新建，按「未能启动」口径写站内信', async () => {
+    const h = thresholdHarness({
+      triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42,
+      // 会话已删：assertSpecifiedSession 抛 SESSION_NOT_FOUND（getSession 生产契约）
+    });
+    h.getSession.mockImplementation(async () => {
+      throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
+    });
+    await h.service.runCheck(1);
+    expect(h.openRun.run).not.toHaveBeenCalled();
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify.mock.calls[0]![0]).toMatchObject({ watcherId: 1, threshold: 5, sessionId: null });
+    expect(String(h.notify.mock.calls[0]![0].checkError)).not.toBe('');
+  });
+
+  it('准入失败（openRun 抛异常）：哨兵保持 DISABLED、不重试，原因写站内信', async () => {
+    const h = thresholdHarness();
+    h.openRun.run.mockRejectedValueOnce(new BusinessException(ErrorCode.BUDGET_EXCEEDED, '预算不足'));
+    await h.service.runCheck(1);
+    expect(h.openRun.run).toHaveBeenCalledTimes(1); // 不重试
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify.mock.calls[0]![0]).toMatchObject({ sessionId: null });
+    expect(String(h.notify.mock.calls[0]![0].checkError)).toContain('预算不足');
+    // 停用状态在 fake 的独立槽位（真实 DB 落行）：不发通知二次、不复活即等价于保持 DISABLED
+    expect(h.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('准入等待超时：按「未能启动」写站内信，不判失败重试', async () => {
+    const h = harness({
+      watcher: watcher({ autoPauseThreshold: 5, consecutiveFailures: 4 }),
+      probe: () => probeResult({ ok: false, error: 'timeout' }),
+      triggerTimeoutMs: 20, // 注入短超时，避免用例等满 60 秒
+    });
+    h.openRun.run.mockImplementationOnce(async () => {
+      // openRun 永不回调 onAdmitted（模拟等会话锁）：promise 永不 resolve，
+      // 由 runTriggerForAdmission 的超时包装给出结论
+      await new Promise(() => undefined);
+    });
+    await h.service.runCheck(1);
+    expect(h.openRun.run).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify.mock.calls[0]![0]).toMatchObject({ sessionId: null, threshold: 5 });
+    expect(String(h.notify.mock.calls[0]![0].checkError)).toContain('超时');
+  });
+
+  it('阈值关闭（NULL）：失败只累加计数，不发起排查会话、不发站内信', async () => {
+    const h = harness({
+      watcher: watcher({ autoPauseThreshold: null, consecutiveFailures: 100 }),
+      probe: () => probeResult({ ok: false, error: 'timeout' }),
+    });
+    await h.service.runCheck(1);
+    expect(h.openRun.run).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.watchers.get(1)!.status).toBe('ACTIVE');
+  });
+
+  it('排查触发不写轮询记录、不占每小时限流（仅有本轮探针失败一行）', async () => {
+    const h = thresholdHarness();
+    await h.service.runCheck(1);
+    // 方案 §4.1「不写 signal_watcher_check 行」：诊断触发落 USER 消息但不产生新 check 行
+    expect(h.checks).toHaveLength(1);
+    expect(h.checks[0]!.triggeredSessionId).toBeNull();
+  });
+});
+
 describe('WatcherService 管理后台只读', () => {
   it('getForAdmin 跨用户返回脱敏详情 + userId', async () => {
     const h = harness();
@@ -1814,9 +1986,9 @@ describe('SCRIPT 哨兵（V189）', () => {
     expect(h.checks[0]!.error).toContain('脚本文件不存在');
   });
 
-  it('runCheck：非零退出连续 5 次自动停用并发通知', async () => {
+  it('runCheck：非零退出连续 5 次自动停用并发通知（阈值 5）', async () => {
     const h = harness({
-      watcher: scriptWatcher({ lastValueHash: sha256('base') }),
+      watcher: scriptWatcher({ lastValueHash: sha256('base'), autoPauseThreshold: 5 }),
       scriptProbe: () => scriptProbeResult({ ok: false, exitCode: 2, stdout: null, stdoutBytes: null, error: 'boom' }),
       scriptProjectsRoot: projectsRoot,
     });
@@ -2414,7 +2586,7 @@ describe('WatcherService 指定执行会话（SPECIFIED_SESSION，V197）', () =
   it('失效计连败后：改绑有效会话 + DISABLED→ACTIVE 重新启用清零并重建基线（既有口径回归）', async () => {
     let deleted = true;
     const h = harness({
-      watcher: watcher({ triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42 }),
+      watcher: watcher({ triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42, autoPauseThreshold: 5 }),
       getSession: async (id) => {
         if (id === 42 && deleted) throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
         return { id, userId: 7, sessionType: null, executionMode: 'CLOUD', agentId: 3 };
@@ -2476,6 +2648,8 @@ describe('回归（watcher.service）', () => {
       consecutiveFailures: 0,
       triggerMode: 'NEW_SESSION',
       reuseSessionId: null,
+      specifiedSessionId: null,
+      autoPauseThreshold: null,
       createdAt: null,
       updatedAt: null,
       ...overrides,
@@ -2516,12 +2690,14 @@ describe('回归（watcher.service）', () => {
       if (patch.resetFailures !== false && row.consecutiveFailures === patch.consecutiveFailures) row.consecutiveFailures = 0;
     });
     // 与真实 SQL 语义一致：失败状态放独立槽位，不改调用方持有的更新前快照。
-    const recordFailure = vi.fn(async (id: number, _backoff: number, _threshold: number) => {
+    // V243：停用判定用行内 autoPauseThreshold（null=关闭），与生产 SQL 同口径。
+    const recordFailure = vi.fn(async (id: number, _backoff: number) => {
       const snapshot = watchers.get(id);
       if (snapshot == null || snapshot.status !== 'ACTIVE') return null;
       const prev = failureState.get(id) ?? { consecutiveFailures: snapshot.consecutiveFailures, status: snapshot.status };
       const consecutiveFailures = prev.consecutiveFailures + 1;
-      const status = consecutiveFailures >= WATCHER_DISABLE_AFTER_FAILURES ? 'DISABLED' : 'ACTIVE';
+      const threshold = snapshot.autoPauseThreshold;
+      const status = threshold != null && consecutiveFailures >= threshold ? 'DISABLED' : 'ACTIVE';
       failureState.set(id, { consecutiveFailures, status });
       return { ...snapshot, consecutiveFailures, status };
     });

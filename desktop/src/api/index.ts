@@ -1010,6 +1010,8 @@ export interface SignalWatcherView {
   reuseSessionId: number | null
   /** SPECIFIED_SESSION 模式的执行会话 id（只读；保存时服务端已校验归属）。 */
   specifiedSessionId: number | null
+  /** 连续失败自动停用阈值（V243）：null=关闭（永不自动停用）。 */
+  autoPauseThreshold: number | null
   lastValueHash: string | null
   /** 上次判定内容片段（透出：失败行「上次正常值」用；失败不覆盖它）。 */
   lastValueSnippet: string | null
@@ -1086,6 +1088,11 @@ export interface SignalWatcherInput {
    * `null` = 清空。非指定模式不下发（服务端单侧归空清列）。
    */
   specifiedSessionId?: number | null
+  /**
+   * 连续失败自动停用阈值（V243，1~100）：省略该键 = 服务端保留原值，
+   * `null` = 关闭（永不自动停用）。新建缺省 = 关闭。
+   */
+  autoPauseThreshold?: number | null
   /**
    * 复制源哨兵 id（仅新建生效）：敏感请求头与请求体由后端从源行解密继承，
    * 前端不下发明文。reuseSessionId 刻意不在入参里——指针系统维护。

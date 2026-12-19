@@ -6,8 +6,10 @@ import { formatDateTime } from '../common/json.js';
 import { ASKPASS, gitTokenEnvKey } from '../common/git-askpass.js';
 import { isReservedEnvKey } from '../common/sensitive-env.js';
 import type { OpenRunInput, OpenRunResult, OpenRunService } from '../openapi/open-run.service.js';
+import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 import type { SignalWatcher, SignalWatcherCheck, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from './types.js';
 import { isScriptCompareMode, isSignalCompareMode, isSignalProbeType, isSignalTriggerMode, isSignalWatcherStatus, SIGNAL_PROBE_METHODS, WATCHER_WARNING_TRIGGER_RATE_LIMITED } from './types.js';
+import { SIGNAL_AUTO_PAUSE_THRESHOLD_MAX, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN } from '@mao/contracts';
 import type { MysqlSignalWatcherRepository, MysqlSignalCheckRepository } from './signal.repository.js';
 import type { SignalSecretCipher } from './signal-cipher.js';
 import { assertProbeHeaders, assertProbeUrl, isSensitiveProbeHeader, maskProbeHeaders, SECRET_MASK } from './probe-validate.js';
@@ -27,7 +29,11 @@ import {
   valueTextForDiff,
 } from './watcher.logic.js';
 
-/** 连续失败自动停用阈值（决策 8，与 openapi/webhook-trigger 的 5 次对齐）。 */
+/**
+ * 旧固定停用阈值（V243 已废弃）：停用阈值改为每哨兵独立的 auto_pause_threshold
+ * （默认 NULL=关闭），此常量不再参与运行判定。保留导出仅为存量测试引用，随测试
+ * 重写一并清理。
+ */
 export const WATCHER_DISABLE_AFTER_FAILURES = 5;
 /** 触发频次上限：同一哨兵每小时最多 4 次（决策 7）。 */
 export const WATCHER_MAX_TRIGGERS_PER_HOUR = 4;
@@ -60,6 +66,17 @@ export const SCRIPT_PROBE_MIN_INTERVAL_MINUTES = 1;
 /** 脚本文件大小上限（保存与执行双侧校验）。 */
 export const SCRIPT_PROBE_MAX_FILE_BYTES = 256 * 1024;
 
+/**
+ * 排查触发的 OpenRun 入参（V243）：signal.kind='CHECK' 标记不参与合并与空闲队尾探测、
+ * onAdmitted 准入回调拿「落 USER 消息后、长执行前」的结论（两者均为内部构造，
+ * REST 请求体不可指定）。kind 已是 OpenRunSignal 的成员，这里只收窄语义。
+ */
+export interface DiagnosisOpenRunInput extends Omit<OpenRunInput, 'signal' | 'onAdmitted'> {
+  signal: OpenRunInput['signal'] & { kind: 'CHECK' };
+  /** 准入回调：直跑在进入长执行前、入队/插队在队列提交并启动消费后各调用一次。 */
+  onAdmitted?: (sessionId: number) => void;
+}
+
 /** 哨兵停用通知（收件箱 WATCHER_DISABLED kind），装配层适配 InboxService。 */
 export interface WatcherDisableNotifier {
   notifyWatcherDisabled(input: {
@@ -67,6 +84,12 @@ export interface WatcherDisableNotifier {
     watcherId: number;
     watcherName: string;
     failures: number;
+    /** 自动停用阈值（V243）；null=旧口径无阈值（契约兼容保留）。 */
+    threshold: number | null;
+    /** 排查会话 id：准入成功带会话（收件箱可点击跳转），失败/超时为 null。 */
+    sessionId: number | null;
+    /** 排查会话未能启动的原因；成功准入为 null。 */
+    checkError: string | null;
   }): Promise<void>;
 }
 
@@ -87,6 +110,11 @@ export interface WatcherServiceDeps {
   cipher: SignalSecretCipher;
   openRun: OpenRunService;
   disableNotifier?: WatcherDisableNotifier | null;
+  /**
+   * Agent 名称查询（V243 排查提示词用）：可选，未装配（单测）时提示词回退 agentId。
+   * 生产装配传与 openRun 同源的 agentLookup（只需 findById → {id, name}）。
+   */
+  agentLookup?: { findById(id: number): Promise<{ id?: number; name?: string | null } | null> } | null;
   /**
    * 会话读取（复用指针有效性预检用；装配传 sessionService.getSession）。
    * 生产实现在会话不存在时抛 BusinessException(SESSION_NOT_FOUND) 而非返回 null，
@@ -168,6 +196,11 @@ export interface WatcherInput {
   scriptPath?: string | null;
   /** 脚本超时秒数（V189，仅 SCRIPT）：undefined=未下发，null=回到默认 60s。 */
   scriptTimeoutSeconds?: number | null;
+  /**
+   * 连续失败自动停用阈值（V243）：undefined=未下发（编辑沿用库值），null=显式关闭，
+   * 正整数=开启。范围校验（1~100）在 normalizeInput。
+   */
+  autoPauseThreshold?: number | null;
   /** 复制源哨兵 id（仅 create 生效）：敏感请求头与 body 从源行解密继承。 */
   copyFrom?: number | null;
 }
@@ -202,6 +235,8 @@ export interface SignalWatcherView {
   reuseSessionId: number | null;
   /** SPECIFIED_SESSION 模式的执行会话 id（只读展示；保存时已校验归属）。 */
   specifiedSessionId: number | null;
+  /** 连续失败自动停用阈值（V243）：null=关闭（不展示或显示「不自动暂停」）。 */
+  autoPauseThreshold: number | null;
   /**
    * 上次判定内容片段（透出供失败行「上次正常值」用；失败不覆盖它，见 D4）。
    * 注：此处是 watcher 行的「当前最新值」，不是某一历史 check 行的旧值。
@@ -314,6 +349,8 @@ export class WatcherService {
       reuseSessionId: null,
       // 指定会话随归一化值落库（非指定模式 normalizeInput 已归空；指定模式上方已校验）。
       specifiedSessionId: normalized.specifiedSessionId,
+      // 自动停用阈值（V243）：新建缺省 NULL=关闭（normalizeInput 校验后的值）。
+      autoPauseThreshold: normalized.autoPauseThreshold ?? null,
     });
     return this.get(userId, id);
   }
@@ -349,6 +386,8 @@ export class WatcherService {
       probeType: input.probeType ?? existing.probeType,
       scriptPath: input.scriptPath !== undefined ? input.scriptPath : existing.scriptPath,
       scriptTimeoutSeconds: input.scriptTimeoutSeconds !== undefined ? input.scriptTimeoutSeconds : existing.scriptTimeoutSeconds,
+      // 自动停用阈值（V243）三态合并：未下发沿用库值，显式下发（含 null）才覆盖
+      autoPauseThreshold: input.autoPauseThreshold !== undefined ? input.autoPauseThreshold : existing.autoPauseThreshold,
     };
     const normalized = this.normalizeInput(merged, legacyHeaderValues);
     // 脚本哨兵：编辑后仍需脚本文件校验（路径可能被改、文件可能已删）；绝对路径同样归一化后落库。
@@ -396,6 +435,10 @@ export class WatcherService {
         : null,
       // 指定会话随归一化值写回：非指定模式恒 null（切模式即自动清列），指定模式为已校验值。
       specifiedSessionId: normalized.specifiedSessionId,
+      // 自动停用阈值（V243）：显式下发（含 null）才覆盖，未下发沿用库值。
+      autoPauseThreshold: normalized.autoPauseThreshold !== undefined
+        ? normalized.autoPauseThreshold
+        : existing.autoPauseThreshold,
     };
     if (resetBaseline) {
       patch.lastValueHash = null;
@@ -936,14 +979,16 @@ export class WatcherService {
       warning: null,
     });
     const backoffMinutes = watcher.intervalMinutes * Math.min(2 ** watcher.consecutiveFailures, BACKOFF_MAX_FACTOR);
-    const updated = await this.deps.watcherRepo.recordFailure(watcher.id, backoffMinutes, WATCHER_DISABLE_AFTER_FAILURES);
+    const updated = await this.deps.watcherRepo.recordFailure(watcher.id, backoffMinutes);
     // 更新不到（行已被删 / 已非 ACTIVE）：删掉刚写的孤儿 check 行
     if (updated == null) {
       await this.deps.checkRepo.remove(checkId).catch(() => undefined);
       return;
     }
+    // 停用转换（V243）：条件更新从 ACTIVE 置成 DISABLED 的那一次才触发排查会话与站内信，
+    // 天然一次——阈值关闭时 IF 恒取原值，返回行必为 ACTIVE，不会误入此分支。
     if (updated.status === 'DISABLED' && watcher.status === 'ACTIVE') {
-      await this.notifyDisabled(updated);
+      await this.onAutoDisabled(updated);
     }
   }
 
@@ -951,17 +996,165 @@ export class WatcherService {
     await this.deps.checkRepo.markError(checkId, errorMessage(error).slice(0, 500));
   }
 
-  private async notifyDisabled(watcher: SignalWatcher): Promise<void> {
+  /**
+   * 达阈值自动停用（V243）的收尾：沿用哨兵自己的会话目标发起一次排查会话，
+   * 拿到准入结论后写 WATCHER_DISABLED 站内信（成功带会话 id，失败/超时带原因）。
+   * 排查触发不占限流、不写 check 行、不动基线与失败计数；异常不上抛（调度器契约），
+   * 启动失败不重试、不复活哨兵，原因进站内信兜底。
+   */
+  private async onAutoDisabled(watcher: SignalWatcher): Promise<void> {
     if (watcher.id == null) return;
+    let sessionId: number | null = null;
+    let checkError: string | null = null;
+    try {
+      sessionId = await this.startDiagnosisSession(watcher);
+    } catch (e) {
+      checkError = errorMessage(e);
+      harnessLog('warn', `[signal] diagnosis trigger failed watcherId=${watcher.id}: ${checkError}`);
+    }
     try {
       await this.deps.disableNotifier?.notifyWatcherDisabled({
         userId: watcher.userId,
         watcherId: watcher.id,
         watcherName: watcher.name,
-        failures: watcher.consecutiveFailures,
+        failures: Number(watcher.consecutiveFailures ?? 0),
+        threshold: watcher.autoPauseThreshold ?? null,
+        sessionId,
+        checkError,
       });
     } catch (e) {
       console.warn(`[signal] failed to notify watcher disabled, id=${watcher.id}: ${errorMessage(e)}`);
+    }
+  }
+
+  /**
+   * 发起排查会话（技术方案 2026-12-19 §4.1）：复用哨兵会话目标（NEW/REUSE/SPECIFIED）
+   * 构造 source=SIGNAL 的检查触发。返回准入成功的会话 id；准入失败/超时抛异常。
+   * 不等待整轮执行结束（fire-and-forget 的准入结论源，见 onAdmitted 包装）。
+   */
+  private async startDiagnosisSession(watcher: SignalWatcher): Promise<number> {
+    // 停用后复读行（触发期间用户可能改配置）：会话目标与失败计数以库内最新值为准
+    const fresh = await this.deps.watcherRepo.findById(watcher.id!);
+    if (fresh == null) {
+      throw new Error('哨兵已被删除，无法发起排查会话');
+    }
+    let targetSessionId: number | null = null;
+    if (fresh.triggerMode === 'REUSE_SESSION') {
+      let reuseId = fresh.reuseSessionId;
+      if (reuseId != null && !(await this.isReusableSession(fresh, reuseId))) {
+        // 指针失效清库按新建处理（与日常触发同口径），准入成功后回写新指针
+        reuseId = null;
+        await this.deps.watcherRepo.update(fresh.id!, fresh.userId, { reuseSessionId: null });
+      }
+      targetSessionId = reuseId;
+    } else if (fresh.triggerMode === 'SPECIFIED_SESSION') {
+      if (fresh.specifiedSessionId == null) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '指定会话模式未配置执行会话，排查会话未能启动');
+      }
+      // 指定会话失效不降级新建（与日常触发不静默改道同口径），直接判「未能启动」
+      await this.assertSpecifiedSession(fresh.userId, fresh.specifiedSessionId, fresh.agentId);
+      targetSessionId = fresh.specifiedSessionId;
+    }
+    const prompt = await this.renderDiagnosisPrompt(fresh);
+    const triggeredAt = formatDateTime(Date.now());
+    const conclusion = await this.runTriggerForAdmission({
+      userId: fresh.userId,
+      agentId: fresh.agentId,
+      message: prompt,
+      source: 'SIGNAL',
+      sessionId: targetSessionId, // null = 新建（NEW_SESSION 或复用模式指针失效）
+      // 内部身份带 kind：CHECK 排除在合并与空闲队尾探测之外（排查消息独立成条）
+      signal: { watcherId: fresh.id!, triggeredAt, kind: 'CHECK' },
+      onAdmitted: (admittedSessionId: number) => {
+        // 复用模式新建的排查会话回写指针（与日常触发同口径）；失败只告警不影响准入结论
+        if (fresh.triggerMode === 'REUSE_SESSION' && targetSessionId == null) {
+          this.deps.watcherRepo.update(fresh.id!, fresh.userId, { reuseSessionId: admittedSessionId })
+            .catch((e: unknown) => console.warn(`[signal] failed to persist reuse session pointer after diagnosis, watcherId=${fresh.id}: ${errorMessage(e)}`));
+        }
+      },
+    });
+    return conclusion;
+  }
+
+  /**
+   * 排查提示词（技术方案 2026-12-19 §4.2）：固定模板，不读取/不解密请求头与请求体明文。
+   * 最近失败记录取 checkRepo 中 error 非空的行（时间倒序，含本轮），列表为空写「无历史失败记录」；
+   * 总长受 OPEN_RUN_MESSAGE_MAX_LENGTH 约束，超限时按条截断。
+   */
+  private async renderDiagnosisPrompt(watcher: SignalWatcher): Promise<string> {
+    const checks = await this.deps.checkRepo.listByWatcher(watcher.id!, 1, 10);
+    const failures = checks.filter((c) => c.error != null);
+    const agent = await this.deps.agentLookup?.findById(watcher.agentId).catch(() => null);
+    const lines: string[] = [];
+    for (const f of failures) {
+      const code = f.httpStatus != null ? `HTTP ${f.httpStatus}` : f.exitCode != null ? `exit ${f.exitCode}` : '未知来源';
+      lines.push(`- ${f.checkedAt ?? '未知时间'} / ${code} / ${(f.error ?? '').slice(0, 200)}`);
+    }
+    const failureList = lines.length > 0 ? lines.join('\n') : '- 无历史失败记录';
+    const base = [
+      `信号哨兵「${watcher.name}」连续失败 ${Number(watcher.consecutiveFailures ?? 0)} 次（自动停用阈值 ${watcher.autoPauseThreshold ?? '未配置'}），已自动停用，请排查原因并汇报。`,
+      '',
+      '哨兵信息：',
+      `- ID：${watcher.id}`,
+      `- Agent：${agent?.name ?? agent?.id ?? watcher.agentId}`,
+      `- 探针：${watcher.probeType === 'SCRIPT' ? `脚本 ${watcher.scriptPath ?? '未知'}` : `${watcher.method} ${watcher.url}`}`,
+      `- 轮询间隔：${watcher.intervalMinutes} 分钟`,
+      '',
+      '最近失败记录（时间 / 状态码或退出码 / 错误摘要）：',
+      failureList,
+      '',
+      '请检查目标接口/脚本是否可达、鉴权或凭据是否过期、返回内容/脚本输出是否异常，给出原因判断和修复建议。不要自动修改哨兵配置或重新启用哨兵，等待用户决定。',
+    ].join('\n');
+    // 排查提示词超长按条截断失败记录而非报错（message 长度上限与开放触发同源）
+    if (base.length <= OPEN_RUN_MESSAGE_MAX_LENGTH) return base;
+    const trimmed = base.split('\n');
+    const headCount = 9; // 模板固定行数（失败列表前）
+    const tailCount = 2; // 模板固定行数（失败列表后空行 + 要求段）
+    const budget = OPEN_RUN_MESSAGE_MAX_LENGTH - (base.length - failureList.length);
+    const kept: string[] = [];
+    let used = 0;
+    for (const line of lines) {
+      if (used + line.length + 1 > budget) break;
+      kept.push(line);
+      used += line.length + 1;
+    }
+    return [...trimmed.slice(0, headCount), ...(kept.length > 0 ? kept : ['- 失败记录过长已截断']), ...trimmed.slice(trimmed.length - tailCount)].join('\n');
+  }
+
+  /**
+   * 排查触发的准入结论源（技术方案 2026-12-19 §4.1）：包装 runTrigger 的 60 秒上限，
+   * 但结论来自 onAdmitted 回调而非 openRun 返回值——直跑路径 openRun.run 要等整轮
+   * 执行完才 resolve，直接 await 它会卡满整轮；超时不判失败不重试，抛异常由
+   * onAutoDisabled 按「未能启动」口径写站内信。
+   */
+  private async runTriggerForAdmission(input: DiagnosisOpenRunInput): Promise<number> {
+    const timeoutMs = this.deps.triggerTimeoutMs ?? WATCHER_TRIGGER_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const wrapped: DiagnosisOpenRunInput = {
+          ...input,
+          onAdmitted: (sessionId: number) => {
+            try {
+              input.onAdmitted?.(sessionId);
+            } catch (e) {
+              console.warn(`[signal] onAdmitted callback failed: ${errorMessage(e)}`);
+            }
+            resolve(sessionId);
+          },
+        };
+        // openRun 本身不许抛进 promise 链外层：异常/超时都只 reject 本 promise，执行继续在后台
+        this.deps.openRun.run(wrapped).catch((e: unknown) => {
+          // 已 resolve（准入成功）后执行阶段的异常不影响结论；未准入的异常按启动失败处理
+          reject(e);
+        });
+        timer = setTimeout(() => {
+          reject(new Error(`排查会话准入等待超时：${Math.round(timeoutMs / 1000)} 秒内未完成会话准入`));
+        }, timeoutMs);
+        timer.unref?.();
+      });
+    } finally {
+      if (timer != null) clearTimeout(timer);
     }
   }
 
@@ -1224,6 +1417,8 @@ export class WatcherService {
     scriptTimeoutSeconds: number | null;
     triggerMode: SignalTriggerMode;
     specifiedSessionId: number | null;
+    /** undefined=未下发（编辑沿用库值），null=关闭，1~100=开启。 */
+    autoPauseThreshold?: number | null;
   } {
     const name = (input.name ?? '').trim();
     if (name.length === 0 || name.length > 128) {
@@ -1316,6 +1511,23 @@ export class WatcherService {
       }
       specifiedSessionId = raw;
     }
+    // 自动停用阈值（V243）：undefined=未下发（编辑沿用库值，normalize 不产出该键），
+    // null=关闭，正整数限 1~100。0/负数/小数/越界一律拒绝，避免「0=每次失败都停」这类误解。
+    let autoPauseThreshold: number | null | undefined;
+    if (input.autoPauseThreshold !== undefined) {
+      if (input.autoPauseThreshold == null) {
+        autoPauseThreshold = null;
+      } else {
+        const raw = Number(input.autoPauseThreshold);
+        if (!Number.isInteger(raw) || raw < SIGNAL_AUTO_PAUSE_THRESHOLD_MIN || raw > SIGNAL_AUTO_PAUSE_THRESHOLD_MAX) {
+          throw new BusinessException(
+            ErrorCode.PARAM_INVALID,
+            `自动停用阈值需为 ${SIGNAL_AUTO_PAUSE_THRESHOLD_MIN}~${SIGNAL_AUTO_PAUSE_THRESHOLD_MAX} 的整数`,
+          );
+        }
+        autoPauseThreshold = raw;
+      }
+    }
     return {
       name,
       agentId: input.agentId,
@@ -1332,6 +1544,7 @@ export class WatcherService {
       scriptTimeoutSeconds,
       triggerMode,
       specifiedSessionId,
+      autoPauseThreshold,
     };
   }
 
@@ -1361,6 +1574,7 @@ export class WatcherService {
    *   键在源行不存在（用户改了键名）→ 抛「请求头 X 需要填写新的值」，强制重填；
    * - body 未下发（undefined）且方法为 POST → 继承源行解密 body
    *   （源行无 body 时继承 null，由 normalizeInput 的 POST 必填校验拦住）；
+   * - autoPauseThreshold 未下发 → 继承源行值（与其它非敏感配置同口径）；
    * - 其余字段（含 triggerMode）随请求体原样下发，reuseSessionId 不继承（create 置空）。
    */
   private async applyCopyInheritance(userId: number, input: WatcherInput): Promise<{ input: WatcherInput; legacyHeaderValues: ReadonlySet<string> }> {
@@ -1375,9 +1589,12 @@ export class WatcherService {
     if (body === undefined && (input.method ?? 'GET').trim().toUpperCase() === 'POST') {
       body = this.decryptBody(source.body);
     }
+    const autoPauseThreshold = input.autoPauseThreshold !== undefined
+      ? input.autoPauseThreshold
+      : source.autoPauseThreshold ?? null;
     // 源行存量值全部豁免 D4（review round 1）：源哨兵头里的旧 `{{...}}` 字面量
     // 随复制继承落到副本，副本落库的仍是同样的字面量，执行态与源哨兵一致（原样直发）。
-    return { input: { ...input, headers, body }, legacyHeaderValues: new Set(Object.values(storedHeaders)) };
+    return { input: { ...input, headers, body, autoPauseThreshold }, legacyHeaderValues: new Set(Object.values(storedHeaders)) };
   }
 
   /**
@@ -1562,6 +1779,7 @@ export class WatcherService {
       triggerMode: row.triggerMode,
       reuseSessionId: row.reuseSessionId ?? null,
       specifiedSessionId: row.specifiedSessionId ?? null,
+      autoPauseThreshold: row.autoPauseThreshold ?? null,
       lastValueSnippet: row.lastValueSnippet ?? null,
       lastChangeOldSnippet: row.lastChangeOldSnippet ?? null,
       lastChangeNewSnippet: row.lastChangeNewSnippet ?? null,
