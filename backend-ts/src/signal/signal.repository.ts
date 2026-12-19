@@ -40,6 +40,7 @@ export class MysqlSignalWatcherRepository {
       triggerMode: watcher.triggerMode,
       reuseSessionId: watcher.reuseSessionId,
       specifiedSessionId: watcher.specifiedSessionId,
+      autoPauseThreshold: watcher.autoPauseThreshold,
     });
   }
 
@@ -139,6 +140,7 @@ export class MysqlSignalWatcherRepository {
     if (patch.triggerMode !== undefined) row.triggerMode = patch.triggerMode;
     if (patch.reuseSessionId !== undefined) row.reuseSessionId = patch.reuseSessionId;
     if (patch.specifiedSessionId !== undefined) row.specifiedSessionId = patch.specifiedSessionId;
+    if (patch.autoPauseThreshold !== undefined) row.autoPauseThreshold = patch.autoPauseThreshold;
     const keys = Object.keys(row);
     if (keys.length === 0) return Promise.resolve(false);
     return this.updateByIds(id, userId, row);
@@ -243,19 +245,6 @@ export class MysqlSignalWatcherRepository {
   }
 
   /**
-   * 失败累加 + 退避推进 + 达阈值自动停用（单条条件更新）。
-   * 退避分钟数 = interval_minutes * min(2^failures, 32)，由调用方算好传入。
-   *
-   * 退避时刻必须与成功路径（markChecked 的 `last_checked_at = ?`）同源：都用 Node 时钟算好再传参。
-   * 混用 `DATE_ADD(NOW(), INTERVAL ? MINUTE)` 会在 DB 会话时区 ≠ 应用时区时整体漂移
-   * （落后 → 退避被旁路、约每 30s 重试；超前 → 一次失败后静默停摆），
-   * 而 listDue 的到期比较用的正是调用方传入的 Node 时钟。
-   *
-   * 停用判定必须用「累加后的当前值」：MySQL 的 SET 从左到右求值，第一个赋值
-   * 已把 consecutive_failures 加成新值，因此这里直接与阈值比即可。
-   * 若写成 `consecutive_failures + 1 >= ?`，等于多算一次，实际第 4 次失败就停用（BUG-I）。
-   */
-  /**
    * 基础设施失败（容器未就绪 / 版本待升级 / 通道超时）推进下一次检查时刻。
    * 不改 consecutive_failures、哈希和状态：这类失败不是脚本本身的问题，不计连败、不停用。
    * 写成当前时刻后，到期条件至少再隔一个 interval_minutes，避免 30 秒扫描打满 Docker。
@@ -268,15 +257,26 @@ export class MysqlSignalWatcherRepository {
     return result.affectedRows === 1;
   }
 
-  async recordFailure(id: number, backoffMinutes: number, threshold: number): Promise<SignalWatcher | null> {
+  /**
+   * 记一次失败：累加连败、推进 last_checked_at、按库内阈值原子判定停用（V243）。
+   *
+   * 阈值直接与库内 `auto_pause_threshold` 列比较（不用探针开始前的旧快照）：
+   * MySQL 的 SET 从左到右求值，第一项已把 consecutive_failures 加成新值，因此
+   * 判断用加成后的值——沿用原「多算一次」注释的防坑口径。
+   * `auto_pause_threshold IS NULL` 时 IF 恒取原值，永不自动停用。
+   * WHERE status='ACTIVE' 保证返回行此前一定是活动状态：返回行 status='DISABLED'
+   * 即本次失败的停用转换（唯一触发点）；行被删或已非 ACTIVE 返回 null。
+   */
+  async recordFailure(id: number, backoffMinutes: number): Promise<SignalWatcher | null> {
     const backoffUntil = ts(Date.now() + backoffMinutes * 60_000);
     const result = await this.db.execute(
       `UPDATE signal_watcher
        SET consecutive_failures = consecutive_failures + 1,
            last_checked_at = ?,
-           status = IF(consecutive_failures >= ?, 'DISABLED', status)
+           status = IF(auto_pause_threshold IS NOT NULL AND consecutive_failures >= auto_pause_threshold,
+                       'DISABLED', status)
        WHERE id = ? AND status = 'ACTIVE'`,
-      [backoffUntil, threshold, id],
+      [backoffUntil, id],
     );
     if (result.affectedRows !== 1) return null;
     return this.findById(id);

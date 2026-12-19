@@ -63,6 +63,8 @@ const HELP = `用法:
                     写成会话 / 通道工作区等根外绝对路径报「越出项目工作区」；
                     不含 .. 段；stdout 作为判定值，退出码非 0 记一次失败（SCRIPT 必填）
   --timeout-seconds SCRIPT 探针超时秒数，5~300 的整数，默认 60
+  --auto-pause-threshold 连续失败自动停用阈值（V243），1~100 的整数或 off（显式关闭）；默认 off（新建即关闭）。
+                    开启后连续失败达阈值会自动停用：沿用该哨兵的会话目标发起一次排查会话并站内通知
 
 update 的部分更新口径（与后端一致）:
   未传的字段保持原值；显式传空即清空：--headers '{}' 清空请求头、--body '' 清空请求体、--json-path '' 清空提取路径。
@@ -71,7 +73,8 @@ update 的部分更新口径（与后端一致）:
   回显中被掩码为 ****** 的敏感请求头原样回传是安全的：后端只对本次下发的键用库内原值替换，不会把掩码当凭据落库。
 
 其他:
-  status    只接受 ACTIVE/PAUSED；连续失败被自动停用（DISABLED）后用 --status ACTIVE 重新启用（清零失败计数并重置基线）
+  status    只接受 ACTIVE/PAUSED；达到自动停用阈值（--auto-pause-threshold，默认关闭）被置 DISABLED 后
+            用 --status ACTIVE 重新启用（清零失败计数并重置基线）
   checks    轮询记录分页，page 默认 1，size 默认 20、上限 100
   test      立即执行一次探针并返回判定预览：不触发会话、不写库、不动基线
   delete    删除哨兵并级联删除轮询记录；已产生的会话不删
@@ -101,6 +104,9 @@ const MAX_CHECK_PAGE_SIZE = 100;
 /** 脚本超时可配范围（秒），与后端 SCRIPT_PROBE_MIN/MAX_TIMEOUT_SECONDS 对齐。 */
 const SCRIPT_MIN_TIMEOUT_SECONDS = 5;
 const SCRIPT_MAX_TIMEOUT_SECONDS = 300;
+/** 连续失败自动停用阈值范围（V243），与后端 SIGNAL_AUTO_PAUSE_THRESHOLD_MIN/MAX 对齐。 */
+const AUTO_PAUSE_THRESHOLD_MIN = 1;
+const AUTO_PAUSE_THRESHOLD_MAX = 100;
 
 function requireId(flags, name, label) {
   const value = optionalNumber(flags, name);
@@ -282,6 +288,21 @@ function collectFields(flags) {
   if (timeoutSeconds !== undefined) {
     if (effectiveType === 'HTTP') drop('--timeout-seconds');
     else patch.scriptTimeoutSeconds = timeoutSeconds;
+  }
+  // 自动停用阈值（V243）：--auto-pause-threshold <1-100|off>。off 显式下发 null 关闭；
+  // 未传不下发（编辑沿用库值）。
+  const autoPauseRaw = getFlag(flags, 'auto-pause-threshold');
+  if (autoPauseRaw !== undefined) {
+    const normalized = String(autoPauseRaw).trim().toLowerCase();
+    if (normalized === 'off') {
+      patch.autoPauseThreshold = null;
+    } else {
+      const n = Number(normalized);
+      if (!Number.isInteger(n) || n < AUTO_PAUSE_THRESHOLD_MIN || n > AUTO_PAUSE_THRESHOLD_MAX) {
+        throw createCliError(`--auto-pause-threshold 需为 ${AUTO_PAUSE_THRESHOLD_MIN}~${AUTO_PAUSE_THRESHOLD_MAX} 的整数或 off`);
+      }
+      patch.autoPauseThreshold = n;
+    }
   }
   // 未显式传 --probe-type 时不知道库内是哪种类型，无法判断该丢哪一侧，全部下发交给后端
   // （后端按自身类型忽略非生效侧字段）；显式传了才在本地丢弃并提示，避免「以为切了类型
@@ -575,4 +596,4 @@ async function handle(ctx) {
   }
 }
 
-module.exports = { handle, HELP };
+module.exports = { handle, HELP, collectFields, validate };

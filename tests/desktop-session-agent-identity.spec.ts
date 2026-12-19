@@ -99,7 +99,7 @@ test.describe('Desktop - 会话 Agent 身份可见性', () => {
 
     // 右栏「智能体」独立分区
     const agentSection = page.locator('.agent-section')
-    await expect(agentSection.locator('.section-title')).toHaveText('智能体')
+    await expect(agentSection.locator('.card-eyebrow')).toHaveText('智能体')
     await expect(agentSection.locator('.agent-badge-name')).toHaveText(AGENT_NAME)
     await expect(agentSection.locator('.agent-badge-desc')).toHaveText(AGENT_DESC)
 

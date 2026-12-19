@@ -15,7 +15,6 @@ import {
   type ScheduledTask,
 } from './schedule/scheduled-task.service.js';
 import {
-  WATCHER_DISABLE_AFTER_FAILURES,
   WatcherService,
 } from './signal/watcher.service.js';
 import { SignalSecretCipher } from './signal/signal-cipher.js';
@@ -167,6 +166,9 @@ function fakeStoreForCreate(): { store: never } {
 // ────────────────────────────────────────────────────────────────────────────
 // BUG-5 信号哨兵「触发失败」分支先把连败清零再 +1 → 连败永远停在 1
 // ────────────────────────────────────────────────────────────────────────────
+/** V243 前的固定停用阈值（BUG-5 场景按阈值 5 构造；不再来自生产代码）。 */
+const WATCHER_DISABLE_AFTER_FAILURES = 5;
+
 interface SignalHarness {
   service: WatcherService;
   row: SignalWatcher;
@@ -203,6 +205,8 @@ function makeSignalHarness(overrides: Partial<SignalWatcher> = {}): SignalHarnes
     consecutiveFailures: 0,
     triggerMode: 'NEW_SESSION',
     reuseSessionId: null,
+    specifiedSessionId: null,
+    autoPauseThreshold: 5,
     createdAt: null,
     updatedAt: null,
     ...overrides,
@@ -227,10 +231,13 @@ function makeSignalHarness(overrides: Partial<SignalWatcher> = {}): SignalHarnes
         row.consecutiveFailures = 0;
       }
     }),
-    recordFailure: vi.fn(async (_id: number, _backoffMinutes: number, threshold: number) => {
+    recordFailure: vi.fn(async (_id: number, _backoffMinutes: number) => {
       if (row.status !== 'ACTIVE') return null;
       row.consecutiveFailures += 1;
-      if (row.consecutiveFailures >= threshold) row.status = 'DISABLED';
+      // V243：停用判定用行内阈值（null=关闭）
+      if (row.autoPauseThreshold != null && row.consecutiveFailures >= row.autoPauseThreshold) {
+        row.status = 'DISABLED';
+      }
       return { ...row };
     }),
     update: vi.fn(async (_id: number, _userId: number, patch: Partial<SignalWatcher>) => {

@@ -37,6 +37,13 @@ export type SignalTriggerMode = 'NEW_SESSION' | 'REUSE_SESSION' | 'SPECIFIED_SES
 export type SignalWatcherWarning = 'TRIGGER_RATE_LIMITED';
 
 /**
+ * 连续失败自动停用阈值范围（V243）：1~100 的正整数；表单/CLI 校验同此口径。
+ * 存储为 number | null（null=关闭，永不自动停用）。
+ */
+export const SIGNAL_AUTO_PAUSE_THRESHOLD_MIN = 1;
+export const SIGNAL_AUTO_PAUSE_THRESHOLD_MAX = 100;
+
+/**
  * diff 片段单侧截断字数（后端 `DIFF_SNIPPET_MAX_CHARS` 的展示侧复刻）。
  * 触发 prompt 的 {diff} 与轮询记录里落库的 old/new 片段共用此口径（500 字）。
  */

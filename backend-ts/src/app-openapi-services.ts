@@ -161,6 +161,8 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
     checkRepo: signalCheckRepo,
     cipher: signalCipher,
     openRun: openRunService,
+    // 排查提示词的 Agent 名称（V243）：与 openRun 同源的 agentRepo lookup
+    agentLookup: { findById: (id: number) => agentRepo.findById(id) },
     // 脚本探针（V189）：存储根 = {workspaceRoot}/{userId}/projects，HOME = 属主运行时目录
     scriptProjectsRoot: (userId) => resolve(cfg.app.harness.workspaceRoot, String(userId), 'projects'),
     scriptUserHome: (userId) => runtimeDataResolver.resolveUserHomeDir(userId),

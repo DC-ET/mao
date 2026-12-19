@@ -18,6 +18,12 @@ export interface SignalQueueInput {
   watcherId: number;
   /** 本次触发时间（上海时间、秒精度），仅在合并时作为正文时间头 */
   triggeredAt: string;
+  /**
+   * 触发种类（V243）：缺省/'CHANGE'=普通变化触发（可合并）；'CHECK'=自动停用排查触发，
+   * 恒独立成条（kind 不落库，独立成条靠插入分支不写 signal_watcher_id 合并身份保证：
+   * 合并判定要求双方都有身份，身份缺失的行双向不可合并，恢复回补也保持 null）。
+   */
+  kind?: 'CHANGE' | 'CHECK';
 }
 
 /** 合并后的段首时间头：单条排队保持原文，第一次合并才把两段时间都写进正文。 */
@@ -33,7 +39,9 @@ function isMergeableSignalTail(tail: MessageQueue, input: SignalQueueInput): boo
     && tail.signalWatcherId === input.watcherId
     && tail.userId != null
     && tail.userId === input.userId
-    && (tail.images == null || tail.images === '');
+    && (tail.images == null || tail.images === '')
+    // 排查触发（CHECK，V243）不参与合并：独立成条，也不与排队的变化触发拼接
+    && input.kind !== 'CHECK';
 }
 
 /**
@@ -109,6 +117,9 @@ export class MessageQueueService {
         return 'miss';
       }
       // 队列仍按 max(sort_order)+1 追加，与通用 enqueue 同口径。
+      // CHECK 排查触发（V243）不写 signal_watcher_id 合并身份：排队中或恢复回补后
+      // 都不可被后续变化触发合并、也不会吞并别条（合并判定要求双方身份相同且非空）。
+      const isCheck = input.kind === 'CHECK';
       await tx.insert({
         sessionId: input.sessionId,
         userId: input.userId,
@@ -120,8 +131,8 @@ export class MessageQueueService {
         sourceType: 'SIGNAL',
         openTriggerId: null,
         openCallLogId: null,
-        signalWatcherId: input.watcherId,
-        signalSingleTriggeredAt: input.triggeredAt,
+        signalWatcherId: isCheck ? null : input.watcherId,
+        signalSingleTriggeredAt: isCheck ? null : input.triggeredAt,
       });
       await tx.bumpRevision(input.sessionId);
       return 'inserted';

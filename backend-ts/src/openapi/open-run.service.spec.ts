@@ -285,7 +285,7 @@ describe('哨兵相邻排队消息追加合并（技术方案 2026-12-15）', ()
       const result = await h.service.run({ userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal });
       expect(result).toEqual({ sessionId: 11, messageId: null, queued: true, terminalPhase: 'COMPLETED' });
       expect(h.enqueueSignal).toHaveBeenCalledWith(
-        { sessionId: 11, userId: 7, content: 'go', watcherId: 5, triggeredAt }, 'always',
+        { sessionId: 11, userId: 7, content: 'go', watcherId: 5, triggeredAt, kind: 'CHANGE' }, 'always',
       );
       // 忙时根本不申请调度，通用 enqueue 也不参与（哨兵走专用入队）
       expect(dispatch.tryStart).not.toHaveBeenCalled();
@@ -412,6 +412,91 @@ describe('哨兵相邻排队消息追加合并（技术方案 2026-12-15）', ()
         const result = await h.service.run({ userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal });
         expect(result.queued).toBe(true);
       } finally { warn.mockRestore(); }
+    } finally { spy.mockRestore(); }
+  });
+});
+
+describe('onAdmitted 准入回调与 CHECK 排查触发（V243）', () => {
+  const triggeredAt = '2026-12-19 10:00:00';
+
+  function mockDispatch(tryStart: () => Promise<string | null>, canAutoDrain = true) {
+    const dispatch = { tryStart: vi.fn(tryStart), finish: vi.fn(async () => undefined), canAutoDrain: vi.fn(async () => canAutoDrain) };
+    return { dispatch, spy: vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never) };
+  }
+
+  it('直跑路径：准入完成（锁释放、长执行前）调用一次 onAdmitted', async () => {
+    const { dispatch, spy } = mockDispatch(async () => 'r1');
+    try {
+      const h = makeHarness();
+      h.enqueueSignal.mockResolvedValue('miss'); // 空闲探测未命中：走直跑
+      const onAdmitted = vi.fn();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt }, onAdmitted,
+      });
+      expect(result.queued).toBe(false);
+      expect(onAdmitted).toHaveBeenCalledTimes(1);
+      expect(onAdmitted).toHaveBeenCalledWith(11);
+      expect(h.sessionService.saveMessage).toHaveBeenCalledTimes(1);
+      expect(h.liveExecution).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('忙时入队路径：队列提交并刷新快照后调用一次 onAdmitted', async () => {
+    const { spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      const onAdmitted = vi.fn();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt }, onAdmitted,
+      });
+      expect(result.queued).toBe(true);
+      expect(onAdmitted).toHaveBeenCalledTimes(1);
+      expect(onAdmitted).toHaveBeenCalledWith(11);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('准入失败（预算拦截）：不调用 onAdmitted', async () => {
+    const h = makeHarness({ budgetCheck: async () => ({ message: '预算不足' }) });
+    const onAdmitted = vi.fn();
+    await expect(h.service.run({
+      userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL',
+      signal: { watcherId: 5, triggeredAt }, onAdmitted,
+    })).rejects.toMatchObject({ code: 3041 });
+    expect(onAdmitted).not.toHaveBeenCalled();
+  });
+
+  it('CHECK 触发空闲时不探测同源队尾：直接 tryStart 执行新一轮', async () => {
+    const { dispatch, spy } = mockDispatch(async () => 'r1');
+    try {
+      const h = makeHarness();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: '排查', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt, kind: 'CHECK' },
+      });
+      expect(result.queued).toBe(false);
+      // CHANGE 触发同场景会先 enqueueSignal(onlyIfMatching)；CHECK 必须跳过
+      expect(h.enqueueSignal).not.toHaveBeenCalled();
+      expect(dispatch.tryStart).toHaveBeenCalledWith(11, 'FRESH_SIGNAL');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('CHECK 触发忙时不合并恒独立插入', async () => {
+    const { spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: '排查', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt, kind: 'CHECK' },
+      });
+      expect(result.queued).toBe(true);
+      // kind 必须透传到队列层（P0 回归）：CHECK 靠它被插入分支识别为「不写合并身份」
+      expect(h.enqueueSignal).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 11, content: '排查', watcherId: 5, triggeredAt, kind: 'CHECK' }), 'always',
+      );
     } finally { spy.mockRestore(); }
   });
 });
