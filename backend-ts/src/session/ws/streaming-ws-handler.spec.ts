@@ -467,6 +467,101 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       expect(h.isPromotionPending(11)).toBe(false);
     });
 
+    it('interruptQueued 消费插队项：manual 认领并启动执行', async () => {
+      const { h, dispatch, queue } = setup();
+      queue.getById.mockResolvedValue({ ...row, signalInterrupt: 1 });
+      queue.takeById.mockResolvedValue({ ...row, status: 'CLAIMED', signalInterrupt: 1 });
+      h.interruptQueued(11, 7, 23);
+      await executor.runAll();
+      expect(dispatch.tryStart).toHaveBeenCalledWith(11, 'MANUAL_PROMOTE');
+      expect(queue.takeById).toHaveBeenCalledWith(11, 23, 'r1');
+      expect(queue.saveClaimedMessage).toHaveBeenCalledWith(11, 23, 'r1', '旧任务');
+      expect(h.hasExecutionClaim(11)).toBe(false);
+      expect(h.isPromotionPending(11)).toBe(false);
+    });
+
+    it('interruptQueued 前置校验 signalInterrupt=1：普通队列行不打断不消费', async () => {
+      const { h, queue } = setup();
+      queue.getById.mockResolvedValue({ ...row, signalInterrupt: 0 });
+      h.interruptQueued(11, 7, 23);
+      await executor.runAll();
+      expect(queue.takeById).not.toHaveBeenCalled();
+      expect(queue.listPending).toHaveBeenCalled();
+      expect(h.isPromotionPending(11)).toBe(false);
+    });
+
+    it('interruptQueued 同步置抑制：并发第二次直接返回不重复提交', () => {
+      const { h } = setup();
+      h.interruptQueued(11, 7, 23);
+      h.interruptQueued(11, 7, 24);
+      expect(executor.tasks).toHaveLength(1);
+      expect(h.isPromotionPending(11)).toBe(true);
+    });
+
+    it('interruptQueued 打断原因记为 SIGNAL（不写用户主动停止）', async () => {
+      vi.useFakeTimers();
+      try {
+        const { h, dispatch, queue } = setup();
+        queue.getById.mockResolvedValue({ ...row, signalInterrupt: 1 });
+        dispatch.isReserved.mockResolvedValue(true);
+        h.interruptQueued(11, 7, 23);
+        const promotion = executor.tasks.shift()!();
+        await vi.advanceTimersByTimeAsync(0);
+        agentLoop.getCancelFlag.mockReturnValueOnce(agentLoop.registerCancelFlag());
+        await vi.advanceTimersByTimeAsync(300);
+        expect(agentLoop.requestCancel).toHaveBeenCalledExactlyOnceWith(11, 'SIGNAL');
+        dispatch.isReserved.mockResolvedValue(false);
+        await vi.advanceTimersByTimeAsync(100);
+        await promotion;
+        expect(queue.takeById).toHaveBeenCalledWith(11, 23, 'r1');
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('interruptQueued 消费最早的插队项：后到触发不越过仍在队首的先前插队项', async () => {
+      const { h, queue } = setup();
+      const first = { ...row, id: 23, signalInterrupt: 1, content: '先前插队' };
+      const second = { ...row, id: 24, signalInterrupt: 1, content: '后来插队' };
+      queue.listPending.mockResolvedValue([first, second]);
+      queue.getById.mockImplementation(async (id: number) => (id === 23 ? first : second));
+      queue.takeById.mockImplementation(async (_sid: number, id: number) => ({
+        ...(id === 23 ? first : second), status: 'CLAIMED',
+      }));
+      h.interruptQueued(11, 7, 24);
+      await executor.runAll();
+      expect(queue.takeById).toHaveBeenCalledWith(11, 23, 'r1');
+      expect(queue.takeById).not.toHaveBeenCalledWith(11, 24, 'r1');
+      expect(queue.saveClaimedMessage).toHaveBeenCalledWith(11, 23, 'r1', '先前插队');
+    });
+
+    it('interruptQueued 等待交还超时：不消费、不发 error 帧、消息留在队首', async () => {
+      vi.useFakeTimers();
+      try {
+        const { h, dispatch, queue } = setup();
+        queue.getById.mockResolvedValue({ ...row, signalInterrupt: 1 });
+        dispatch.isReserved.mockResolvedValue(true);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+          h.interruptQueued(11, 7, 23);
+          const task = executor.tasks.shift()!();
+          await vi.advanceTimersByTimeAsync(30_100);
+          await task;
+          expect(queue.takeById).not.toHaveBeenCalled();
+          expect(registry.send).not.toHaveBeenCalledWith(7, expect.objectContaining({ type: 'error' }));
+          expect(h.isPromotionPending(11)).toBe(false);
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('消息保留在队首'));
+        } finally { warn.mockRestore(); }
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('interruptQueued 与用户立即发送并发：抑制标记保证只有一方进入打断窗口', async () => {
+      const { h, send, queue } = setup();
+      queue.getById.mockResolvedValue({ ...row, signalInterrupt: 1 });
+      h.interruptQueued(11, 7, 23);
+      await send('insert_message', { queueId: 24 });
+      expect(executor.tasks).toHaveLength(1);
+      expect(h.isPromotionPending(11)).toBe(true);
+    });
+
     it('唤醒释放超时不抢占、不出队，清理提升意图', async () => {
       vi.useFakeTimers();
       try {
@@ -1995,7 +2090,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       submit.mockRestore();
     }
     // 回补队首的同时必须删掉已落库的 USER，否则下次消费会重复落库同一条消息
-    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
+    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null, 0);
     expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 100);
   });
 
@@ -2019,7 +2114,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     } finally {
       registry.send.mockReset();
     }
-    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
+    expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null, 0);
     expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 101);
   });
 
@@ -2835,7 +2930,37 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       await executor.runAll();
 
       expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 77);
-      expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'insert-me', null, 9, 'SCHEDULED', null, null, null, null);
+      expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, 'insert-me', null, 9, 'SCHEDULED', null, null, null, null, 0);
+      expect(handler.hasExecutionClaim(11)).toBe(false);
+    });
+
+    it('interruptQueued compensates preserving signalInterrupt flag when failure lands after take', async () => {
+      vi.clearAllMocks();
+      executor.tasks.length = 0;
+      registry.getUserId.mockReturnValue(7);
+      sessionService.getSession.mockResolvedValue(session('CLOUD', 'COMPLETED'));
+      sessionService.saveMessage.mockResolvedValue(message(78, 'USER'));
+      sessionService.deleteMessageById.mockResolvedValue(undefined);
+      const queued = {
+        id: 6, sessionId: 11, userId: 7, status: 'PENDING', content: '插队', images: null,
+        sourceType: 'SIGNAL', signalWatcherId: 5, signalSingleTriggeredAt: '2026-12-19 10:00:00', signalInterrupt: 1,
+      };
+      messageQueueService.getById.mockResolvedValue(queued);
+      messageQueueService.takeById.mockResolvedValue({ ...queued, status: 'CLAIMED' });
+      messageQueueService.enqueueHead.mockResolvedValue(undefined);
+      // 第一次 listPending（解析最早插队项）正常返回；第二次（认领后的队列刷新）抛 DB 异常触发补偿
+      messageQueueService.listPending
+        .mockResolvedValueOnce([queued])
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockResolvedValue([]);
+
+      handler.interruptQueued(11, 7, 6);
+      await executor.runAll();
+
+      expect(sessionService.deleteMessageById).toHaveBeenCalledWith(11, 78);
+      expect(messageQueueService.enqueueHead).toHaveBeenCalledWith(
+        11, 7, '插队', null, null, 'SIGNAL', null, null, 5, '2026-12-19 10:00:00', 1,
+      );
       expect(handler.hasExecutionClaim(11)).toBe(false);
     });
 

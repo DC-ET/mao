@@ -115,6 +115,7 @@
             <el-descriptions-item label="探针类型">{{ probeTypeLabel(detail.probeType) }}</el-descriptions-item>
             <el-descriptions-item label="判定模式">{{ compareModeLabel(detail.compareMode) }}</el-descriptions-item>
             <el-descriptions-item label="触发方式">{{ triggerModeLabel(detail.triggerMode) }}</el-descriptions-item>
+            <el-descriptions-item label="忙时行为">{{ busyModeLabel(detail.busyMode) }}</el-descriptions-item>
             <el-descriptions-item label="探测地址" :span="isMobile ? 1 : 2">
               <code class="probe-url">{{ probeTargetText(detail) }}</code>
             </el-descriptions-item>
@@ -191,7 +192,7 @@ import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { apiGet } from '../../api'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
-import type { SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from '@mao/contracts'
+import type { SignalBusyMode, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from '@mao/contracts'
 import { formatSignalChangeValue } from '@mao/contracts'
 import { formatDateTime } from '../../utils/datetime'
 import { useBreakpoint } from '../../composables/useBreakpoint'
@@ -242,6 +243,8 @@ interface WatcherDetail extends WatcherRow {
   specifiedSessionId: number | null
   /** 连续失败自动停用阈值（V243）：null=关闭。 */
   autoPauseThreshold: number | null
+  /** 忙时行为（V244）：QUEUE=排队 / INTERRUPT=插队纠偏。 */
+  busyMode: SignalBusyMode
 }
 
 const statusOptions: readonly SignalWatcherStatus[] = ['ACTIVE', 'PAUSED', 'DISABLED']
@@ -263,6 +266,11 @@ const TRIGGER_MODE_LABELS: Record<SignalTriggerMode, string> = {
   NEW_SESSION: '每次新建会话',
   REUSE_SESSION: '复用会话',
   SPECIFIED_SESSION: '指定会话'
+}
+
+const BUSY_MODE_LABELS: Record<SignalBusyMode, string> = {
+  QUEUE: '排队',
+  INTERRUPT: '插队纠偏'
 }
 
 const STATUS_TAGS: Record<SignalWatcherStatus, 'success' | 'warning' | 'danger'> = {
@@ -414,6 +422,10 @@ function probeTargetText(row: { probeType?: SignalProbeType; scriptPath?: string
 
 function triggerModeLabel(mode: SignalTriggerMode): string {
   return TRIGGER_MODE_LABELS[mode] ?? mode
+}
+
+function busyModeLabel(mode: SignalBusyMode | null | undefined): string {
+  return BUSY_MODE_LABELS[mode ?? 'QUEUE'] ?? mode ?? 'QUEUE'
 }
 
 function statusTagType(status: SignalWatcherStatus): 'success' | 'warning' | 'danger' | 'info' {

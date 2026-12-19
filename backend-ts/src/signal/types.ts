@@ -1,4 +1,5 @@
 import type {
+  SignalBusyMode,
   SignalCompareMode,
   SignalProbeType,
   SignalTriggerMode,
@@ -52,6 +53,11 @@ export interface SignalWatcher {
   /** SPECIFIED_SESSION 模式的执行会话 id（用户/Agent 指定，保存时校验；NULL=未指定）。 */
   specifiedSessionId: number | null;
   /**
+   * 忙时行为（V244）：QUEUE=排队（默认）/ INTERRUPT=插队纠偏。
+   * 仅 REUSE_SESSION / SPECIFIED_SESSION 可配；NEW_SESSION 恒为 QUEUE。
+   */
+  busyMode: SignalBusyMode;
+  /**
    * 连续失败自动停用阈值（V243）：1~100 的正整数；NULL=关闭（默认，永不自动停用）。
    * 达阈值时由 recordFailure 的条件更新原子置 DISABLED。
    */
@@ -93,6 +99,9 @@ export type { SignalWatcherStatus };
 /** 触发方式（V174/V197）：每次新建会话 / 复用本哨兵自己的会话 / 指定执行会话。 */
 export type { SignalTriggerMode };
 
+/** 忙时行为（V244）：排队等待 / 插队纠偏。 */
+export type { SignalBusyMode };
+
 export const SIGNAL_COMPARE_MODES = ['HASH', 'JSON_FIELD', 'STATUS_CODE'] as const satisfies readonly SignalCompareMode[];
 
 export function isSignalCompareMode(value: unknown): value is SignalCompareMode {
@@ -126,6 +135,19 @@ void _triggerModeExhaustive;
 
 export function isSignalTriggerMode(value: unknown): value is SignalTriggerMode {
   return typeof value === 'string' && (SIGNAL_TRIGGER_MODES as readonly string[]).includes(value);
+}
+
+/** 忙时行为闭集（V244）：QUEUE / INTERRUPT。 */
+export const SIGNAL_BUSY_MODES = ['QUEUE', 'INTERRUPT'] as const satisfies readonly SignalBusyMode[];
+export type SignalBusyModeValue = (typeof SIGNAL_BUSY_MODES)[number];
+
+/** 契约里的每种忙时行为都必须在本闭集有对应值：编译期即失败（对齐触发方式闭集范式）。 */
+type _AssertBusyModeExhaustive = Exclude<SignalBusyMode, SignalBusyModeValue> extends never ? true : never;
+const _busyModeExhaustive: _AssertBusyModeExhaustive = true;
+void _busyModeExhaustive;
+
+export function isSignalBusyMode(value: unknown): value is SignalBusyMode {
+  return typeof value === 'string' && (SIGNAL_BUSY_MODES as readonly string[]).includes(value);
 }
 
 export const SIGNAL_WATCHER_STATUSES = ['ACTIVE', 'PAUSED', 'DISABLED'] as const satisfies readonly SignalWatcherStatus[];

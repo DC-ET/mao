@@ -980,8 +980,8 @@ export async function fetchMyBudgets(): Promise<MyBudgetsVO> {
 
 // ── 信号哨兵（/v1/signal-watchers）─────────────────────────────────────────
 
-export type { SignalCompareMode, SignalTriggerMode, SignalWatcherStatus, SignalProbeType } from '@mao/contracts'
-import type { SignalCompareMode, SignalTriggerMode, SignalWatcherStatus, SignalProbeType } from '@mao/contracts'
+export type { SignalCompareMode, SignalTriggerMode, SignalBusyMode, SignalWatcherStatus, SignalProbeType } from '@mao/contracts'
+import type { SignalBusyMode, SignalCompareMode, SignalTriggerMode, SignalWatcherStatus, SignalProbeType } from '@mao/contracts'
 
 export interface SignalWatcherView {
   id: number
@@ -1006,6 +1006,8 @@ export interface SignalWatcherView {
   status: SignalWatcherStatus
   /** 触发方式：NEW_SESSION=每次新建会话，REUSE_SESSION=复用自己的会话，SPECIFIED_SESSION=指定执行会话。 */
   triggerMode: SignalTriggerMode
+  /** 忙时行为（V244）：QUEUE=排队（默认），INTERRUPT=插队纠偏；NEW_SESSION 恒为 QUEUE。 */
+  busyMode: SignalBusyMode
   /** REUSE_SESSION 模式当前复用的会话 id（只读；指针由系统维护，不接受提交）。 */
   reuseSessionId: number | null
   /** SPECIFIED_SESSION 模式的执行会话 id（只读；保存时服务端已校验归属）。 */
@@ -1083,6 +1085,11 @@ export interface SignalWatcherInput {
   scriptTimeoutSeconds?: number | null
   /** 触发方式；缺省 = NEW_SESSION（保持现状语义）。 */
   triggerMode?: SignalTriggerMode
+  /**
+   * 忙时行为（V244）：QUEUE=排队（默认），INTERRUPT=插队纠偏（仅 REUSE_SESSION /
+   * SPECIFIED_SESSION 可配；NEW_SESSION 提交 INTERRUPT 会被服务端拒绝）。
+   */
+  busyMode?: SignalBusyMode
   /**
    * 指定执行会话 id（仅 SPECIFIED_SESSION 模式下发）：省略该键 = 服务端保留原值，
    * `null` = 清空。非指定模式不下发（服务端单侧归空清列）。

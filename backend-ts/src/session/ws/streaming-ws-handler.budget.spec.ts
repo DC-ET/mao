@@ -233,7 +233,7 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
     expect(h.noticeQueueBlocked).toHaveBeenCalledTimes(1);
     expect(h.noticeQueueBlocked).toHaveBeenCalledWith(BLOCK, 7);
     // 补偿链路：回补队首 + 推 queue_updated（无孤儿消息需删）
-    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, null, null, null, null, null, null, 0);
     expect(h.sessionService.deleteMessageById).not.toHaveBeenCalled();
     expect(h.sessionService.saveMessage).not.toHaveBeenCalled();
     const errors = errorEvents(h.registry);
@@ -255,7 +255,7 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
       return head;
     });
     await h.handler.autoConsumeQueue(11, 7);
-    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, 55, 'SCHEDULED', null, null, null, null);
+    expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(11, 7, '#{next}#', null, 55, 'SCHEDULED', null, null, null, null, 0);
     expect(h.noticeQueueBlocked).toHaveBeenCalledWith(BLOCK, 7);
   });
 
@@ -274,7 +274,7 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
     });
     await h.handler.autoConsumeQueue(11, 7);
     expect(h.messageQueueService.enqueueHead).toHaveBeenCalledWith(
-      11, 7, 'A1', null, null, 'SIGNAL', null, null, 5, '2026-12-15 10:00:00',
+      11, 7, 'A1', null, null, 'SIGNAL', null, null, 5, '2026-12-15 10:00:00', 0,
     );
   });
 

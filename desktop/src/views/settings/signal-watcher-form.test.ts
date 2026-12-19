@@ -21,6 +21,7 @@ function form(partial: Partial<SignalWatcherForm> = {}): SignalWatcherForm {
     scriptPath: '',
     scriptTimeoutSeconds: null,
     triggerMode: 'NEW_SESSION',
+    busyMode: 'QUEUE',
     specifiedSessionId: null,
     autoPauseThreshold: null,
     ...partial
@@ -260,12 +261,24 @@ describe('脚本探针载荷（V189）', () => {
     expect(buildWatcherPayload(form({ autoPauseThreshold: 5 }), true).autoPauseThreshold).toBe(5)
   })
 
+  it('V244 busyMode：复用/指定模式下发所选值，NEW_SESSION 恒下发 QUEUE', () => {
+    expect(buildWatcherPayload(form({ triggerMode: 'REUSE_SESSION', busyMode: 'INTERRUPT' }), true).busyMode)
+      .toBe('INTERRUPT')
+    expect(buildWatcherPayload(form({ triggerMode: 'SPECIFIED_SESSION', busyMode: 'INTERRUPT' }), true).busyMode)
+      .toBe('INTERRUPT')
+    expect(buildWatcherPayload(form({ triggerMode: 'NEW_SESSION', busyMode: 'INTERRUPT' }), true).busyMode)
+      .toBe('QUEUE')
+    expect(buildWatcherPayload(form({ triggerMode: 'REUSE_SESSION', busyMode: 'QUEUE' }), true).busyMode)
+      .toBe('QUEUE')
+  })
+
   it('copyFormFromView 继承自动停用阈值', () => {
     const view = {
       id: 12, name: 'w', agentId: 7, url: 'https://e.com', method: 'GET', headers: {},
       hasBody: false, bodyLength: 0, intervalMinutes: 15, compareMode: 'HASH' as const,
       jsonPath: null, promptTemplate: 'p', probeType: 'HTTP' as const, scriptPath: null,
       scriptTimeoutSeconds: null, status: 'ACTIVE' as const, triggerMode: 'NEW_SESSION' as const,
+      busyMode: 'QUEUE' as const,
       reuseSessionId: null, specifiedSessionId: null, autoPauseThreshold: 9,
       lastValueHash: null, lastValueSnippet: null, lastChangeOldSnippet: null,
       lastChangeNewSnippet: null, lastCheckedAt: null, lastChangedAt: null,
@@ -280,6 +293,7 @@ describe('脚本探针载荷（V189）', () => {
       bodyLength: 0, intervalMinutes: 10, compareMode: 'JSON_FIELD', jsonPath: 'free',
       promptTemplate: 'p', probeType: 'SCRIPT', scriptPath: 'ops/sentinels/disk.sh',
       scriptTimeoutSeconds: 45, status: 'ACTIVE', triggerMode: 'NEW_SESSION',
+      busyMode: 'QUEUE',
       reuseSessionId: null, specifiedSessionId: null, autoPauseThreshold: null,
       lastValueHash: null, lastValueSnippet: null,
       lastChangeOldSnippet: null, lastChangeNewSnippet: null, lastCheckedAt: null,
@@ -333,6 +347,7 @@ describe('copyFormFromView 复制预填', () => {
       scriptTimeoutSeconds: null,
       status: 'ACTIVE' as const,
       triggerMode: 'REUSE_SESSION' as const,
+      busyMode: 'INTERRUPT' as const,
       reuseSessionId: 42,
       specifiedSessionId: null,
       autoPauseThreshold: null,
@@ -354,6 +369,7 @@ describe('copyFormFromView 复制预填', () => {
     expect(copied.compareMode).toBe('HASH')
     expect(copied.promptTemplate).toBe('值变了 {diff}')
     expect(copied.triggerMode).toBe('REUSE_SESSION')
+    expect(copied.busyMode).toBe('INTERRUPT')
     // 敏感头是掩码行：留空即沿用源行原值；body 无明文可预填
     expect(copied.headers).toEqual([
       { key: 'Authorization', value: '', masked: true },
@@ -383,6 +399,7 @@ describe('copyFormFromView 复制预填', () => {
       compareMode: 'HASH' as const, jsonPath: null, promptTemplate: 'p',
       probeType: 'HTTP' as const, scriptPath: null, scriptTimeoutSeconds: null,
       status: 'ACTIVE' as const, triggerMode: 'SPECIFIED_SESSION' as const,
+      busyMode: 'QUEUE' as const,
       reuseSessionId: null, specifiedSessionId: 88, autoPauseThreshold: null,
       lastValueHash: null, lastValueSnippet: null, lastChangeOldSnippet: null,
       lastChangeNewSnippet: null, lastCheckedAt: null, lastChangedAt: null,

@@ -14,7 +14,7 @@ function fixture() {
     INSERT INTO session(id,active_run_id) VALUES(1,'r1');
     CREATE TABLE message_queue (id INTEGER PRIMARY KEY, session_id DEFAULT 1, user_id, content, images, sort_order,
       status DEFAULT 'PENDING', scheduled_task_id, source_type, open_trigger_id, open_call_log_id,
-      signal_watcher_id, signal_single_triggered_at, deleted DEFAULT 0, claimed_run_id, claimed_message_id UNIQUE,
+      signal_watcher_id, signal_single_triggered_at, signal_interrupt DEFAULT 0, deleted DEFAULT 0, claimed_run_id, claimed_message_id UNIQUE,
       UNIQUE(session_id,claimed_run_id));
     INSERT INTO message_queue(id,content,sort_order) VALUES(10,'重复正文',1),(20,'重复正文',2);
     CREATE TABLE message (id INTEGER PRIMARY KEY, session_id, role, content, thinking_content, tool_call_id,
@@ -158,5 +158,61 @@ describe('哨兵排队消息追加合并（真实 SQL，技术方案 2026-12-15�
     expect(await queue.takeById(1, 99999, 'r1')).toBeNull();
     expect((await queue.takeById(1, id, 'r1'))?.id).toBe(id);
     expect(await queue.takeById(1, id, 'r1')).toBeNull();
+  });
+});
+
+describe('哨兵插队入队（真实 SQL，V244）', () => {
+  const signal = (content: string, triggeredAt: string) => ({
+    sessionId: 1, userId: 7, content, watcherId: 5, triggeredAt,
+  });
+
+  it('插队到队首/插队带末尾，普通消息顺序不变且 sort_order 重排为 1..n', async () => {
+    const { queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    await queue.enqueue(1, 7, 'U1', null);
+    await queue.enqueue(1, 7, 'U2', null);
+    const { queueId: i1 } = await queue.enqueueSignalInterrupt(signal('I1', '2026-12-19 10:00:00'));
+    expect(rows().map((r) => r.content)).toEqual(['I1', 'U1', 'U2']);
+    expect(rows().map((r) => r.sort_order)).toEqual([1, 2, 3]);
+    expect(rows()[0]).toMatchObject({
+      id: i1, signal_interrupt: 1, source_type: 'SIGNAL', signal_watcher_id: 5,
+      signal_single_triggered_at: '2026-12-19 10:00:00',
+    });
+    const { queueId: i2 } = await queue.enqueueSignalInterrupt(signal('I2', '2026-12-19 10:01:00'));
+    expect(rows().map((r) => r.content)).toEqual(['I1', 'I2', 'U1', 'U2']);
+    expect(rows().map((r) => r.sort_order)).toEqual([1, 2, 3, 4]);
+    expect(rows()[1]!.id).toBe(i2);
+  });
+
+  it('插队行不被合并更新命中（条件 SQL 兜底）', async () => {
+    const { db, repo, queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    const { queueId } = await queue.enqueueSignalInterrupt(signal('I1', '2026-12-19 10:00:00'));
+    expect(await db.transaction((tx) => repo.updateSignalContent(queueId, 1, 7, 5, 'x', null))).toBe(0);
+    expect(rows()[0]!.content).toBe('I1');
+  });
+
+  it('回补队首保留插队标记与哨兵身份（enqueueHead）', async () => {
+    const { queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    await queue.enqueue(1, 7, 'U1', null);
+    await queue.enqueueHead(1, 7, 'I1', null, null, 'SIGNAL', null, null, 5, '2026-12-19 10:00:00', 1);
+    expect(rows()[0]).toMatchObject({
+      content: 'I1', signal_interrupt: 1, signal_watcher_id: 5, signal_single_triggered_at: '2026-12-19 10:00:00',
+    });
+    expect(rows()[1]!.content).toBe('U1');
+  });
+
+  it('认领后回滚恢复原行：保留插队标记与哨兵身份', async () => {
+    const { queue, rows } = fixture();
+    sql.exec('DELETE FROM message_queue');
+    const { queueId } = await queue.enqueueSignalInterrupt(signal('I1', '2026-12-19 10:00:00'));
+    expect(await queue.delete(queueId, 'r1')).toBe(true);
+    await queue.saveClaimedMessage(1, queueId, 'r1', 'I1');
+    await queue.restore(1, queueId, 'r1');
+    expect(rows().find((r) => r.id === queueId)).toMatchObject({
+      status: 'PENDING', content: 'I1', signal_interrupt: 1, signal_watcher_id: 5,
+      signal_single_triggered_at: '2026-12-19 10:00:00',
+    });
   });
 });

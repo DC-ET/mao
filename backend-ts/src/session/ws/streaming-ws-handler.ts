@@ -161,7 +161,7 @@ export interface WsHandlerDeps {
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
-    enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null, signalWatcherId?: number | null, signalSingleTriggeredAt?: string | null): Promise<void>;
+    enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null, signalWatcherId?: number | null, signalSingleTriggeredAt?: string | null, signalInterrupt?: number | null): Promise<void>;
     dequeue(sessionId: number, reservation?: { runId: string; headId: number }): Promise<MessageQueueItem | null>;
     saveClaimedMessage(sessionId: number, queueId: number, runId: string, content: unknown): Promise<{ id: number }>;
     startClaimedMessage(sessionId: number, runId: string): Promise<void>;
@@ -3263,6 +3263,39 @@ export class StreamingWsHandler {
     const data = root.data as Record<string, unknown> | undefined;
     if (!data || data.queueId == null) return;
     const queueId = Number(data.queueId);
+    this.submitQueuedImmediately(sessionId, userId, queueId, {
+      reportTimeoutError: true,
+      cancelReason: 'USER',
+      rethrowSync: true,
+    });
+  }
+
+  /**
+   * 内部入口（V244）：哨兵插队纠偏。对队首的插队队列项执行「打断当前主执行并立即消费」，
+   * 复用立即发送的边界与 30 秒等待窗口。同步完成抑制标记与异步提交；前置校验在任务内复核
+   * signalInterrupt=1，失败/超时只记日志，消息保留在队首由队列后续消费。
+   * 不做 requireOwnedSession：OpenRun 已校验会话归属，内部入口没有用户连接可发错误帧。
+   */
+  interruptQueued(sessionId: number, userId: number, queueId: number): void {
+    this.submitQueuedImmediately(sessionId, userId, queueId, {
+      requireSignalInterrupt: true,
+      reportTimeoutError: false,
+      cancelReason: 'SIGNAL',
+      rethrowSync: false,
+    });
+  }
+
+  /**
+   * 提交「立即消费指定队列项」任务（V244 抽取）：必须同步完成 suppressAutoConsumeSend /
+   * stopping 判断与标记（标记放到异步任务里，旧执行收尾可能先自动消费掉队首插队项），
+   * 再异步提交 agentExecutor。同步抛错（线程池满）释放标记后按调用方口径上抛或只记日志。
+   */
+  private submitQueuedImmediately(
+    sessionId: number,
+    userId: number,
+    queueId: number,
+    opts: { requireSignalInterrupt?: boolean; reportTimeoutError: boolean; cancelReason: CancelReason; rethrowSync: boolean },
+  ): void {
     if (this.suppressAutoConsumeSend.has(sessionId) || this.stopping.has(sessionId)) return;
     this.suppressAutoConsumeSend.add(sessionId);
     const release = () => {
@@ -3272,20 +3305,7 @@ export class StreamingWsHandler {
     try {
       this.deps.agentExecutor(async () => {
         try {
-          const item = await this.deps.messageQueueService.getById(queueId);
-          if (!item || item.sessionId !== sessionId || item.status !== 'PENDING') {
-            await this.sendQueueUpdated(sessionId, userId);
-            return;
-          }
-          // 只有有效的指定项才打断主执行。不得取消子任务、推进 epoch 或清掉原队列。
-          if (this.cancelledInserts.has(sessionId)) return;
-          const released = await this.awaitExecutionRelease(sessionId, 30_000);
-          if (this.cancelledInserts.has(sessionId)) return;
-          if (!released) {
-            this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '旧任务取消超时，消息仍保留在队列中' }));
-            return;
-          }
-          await this.consumeQueued(sessionId, userId, item, true);
+          await this.runQueuedImmediately(sessionId, userId, queueId, opts);
         } catch (e) {
           console.error(`Queue insert failed for session ${sessionId}`, e);
         } finally {
@@ -3294,8 +3314,49 @@ export class StreamingWsHandler {
       });
     } catch (e) {
       release();
-      throw e;
+      if (opts.rethrowSync) throw e;
+      console.warn(`队列插队提交失败, sessionId=${sessionId}, queueId=${queueId}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /**
+   * 立即消费指定队列项（V244 抽取，WS insert_message 与哨兵 interruptQueued 共用）：
+   * 预读校验 → 等待主执行交还（取消原因按调用方透传）→ 手动认领并消费。
+   * requireSignalInterrupt 仅内部插队入口开启；用户立即发送消费的是普通队列行，不要求该标记。
+   */
+  private async runQueuedImmediately(
+    sessionId: number,
+    userId: number,
+    queueId: number,
+    opts: { requireSignalInterrupt?: boolean; reportTimeoutError: boolean; cancelReason: CancelReason },
+  ): Promise<void> {
+    let item = await this.deps.messageQueueService.getById(queueId);
+    const requireInterrupt = opts.requireSignalInterrupt === true;
+    if (!item || item.sessionId !== sessionId || item.status !== 'PENDING'
+      || (requireInterrupt && (item.signalInterrupt ?? 0) !== 1)) {
+      await this.sendQueueUpdated(sessionId, userId);
+      return;
+    }
+    if (requireInterrupt) {
+      // 后到的插队触发不能越过仍在队首的先前插队项（§5.3 到达顺序）：本次唤醒改为消费
+      // 最早的插队行，本次触发的行留在插队带，等下一轮唤醒/自动消费按序取走。
+      const pending = await this.deps.messageQueueService.listPending(sessionId);
+      const earliest = pending.find((row) => (row.signalInterrupt ?? 0) === 1);
+      if (earliest?.id != null && earliest.id !== queueId) item = earliest;
+    }
+    // 只有有效的指定项才打断主执行。不得取消子任务、推进 epoch 或清掉原队列。
+    if (this.cancelledInserts.has(sessionId)) return;
+    const released = await this.awaitExecutionRelease(sessionId, 30_000, opts.cancelReason);
+    if (this.cancelledInserts.has(sessionId)) return;
+    if (!released) {
+      if (opts.reportTimeoutError) {
+        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '旧任务取消超时，消息仍保留在队列中' }));
+      } else {
+        console.warn(`队列插队打断等待超时，消息保留在队首, sessionId=${sessionId}, queueId=${queueId}`);
+      }
+      return;
+    }
+    await this.consumeQueued(sessionId, userId, item, true);
   }
 
   private async handleDeleteQueueMessage(userId: number, root: Record<string, unknown>): Promise<void> {
@@ -3512,10 +3573,10 @@ export class StreamingWsHandler {
         await queue.restore(sessionId, removed.id, runId);
       } else {
         const args = settlementToEnqueueArgs(queueSettlementOf(removed));
-        // 回补直接带回取出的正文、哨兵 ID 与单条时间：不重新合并、不重算触发（技术方案 §4.2）。
+        // 回补直接带回取出的正文、哨兵 ID、单条时间与插队标记：不重新合并、不重算触发（技术方案 §4.2 / V244）。
         await queue.enqueueHead(sessionId, removed.userId ?? userId, removed.content ?? '', removed.images ?? null,
           args.scheduledTaskId, args.source, args.openTriggerId, args.openCallLogId,
-          removed.signalWatcherId ?? null, removed.signalSingleTriggeredAt ?? null);
+          removed.signalWatcherId ?? null, removed.signalSingleTriggeredAt ?? null, removed.signalInterrupt ?? 0);
       }
       await this.sendQueueUpdated(sessionId, userId);
     };
@@ -3876,10 +3937,11 @@ export class StreamingWsHandler {
     this.deps.mcpClientManager.closeSession(sessionId);
   }
 
-  private abortRunningExecution(sessionId: number): void {
+  private abortRunningExecution(sessionId: number, reason: CancelReason = 'USER'): void {
     this.cancelFlags.get(sessionId)?.set(true);
-    // USER 原因（技术方案 2026-12-19 §3.2.1-4）：取消占位文案写「已被用户主动停止」。
-    this.deps.agentLoop.requestCancel(sessionId, 'USER');
+    // USER 原因（技术方案 2026-12-19 §3.2.1-4）：取消占位文案写「已被用户主动停止」；
+    // 信号哨兵插队传 SIGNAL（V244），走通用中断文案，不谎称用户主动停止。
+    this.deps.agentLoop.requestCancel(sessionId, reason);
     this.deps.shellSessionManager.closeByConversation(sessionId);
     this.deps.localToolSessionRegistry.failAllForSession(sessionId);
     const skillSync = this.pendingSkillSyncs.get(sessionId);
@@ -3970,7 +4032,9 @@ export class StreamingWsHandler {
     this.deps.registry.send(userId, wsEvent('session_already_running', sessionId, data));
   }
 
-  private async awaitExecutionRelease(sessionId: number, timeoutMillis: number): Promise<boolean> {
+  private async awaitExecutionRelease(
+    sessionId: number, timeoutMillis: number, reason: CancelReason = 'USER',
+  ): Promise<boolean> {
     const deadline = Date.now() + timeoutMillis;
     // 唤醒先占 DB 槽，稍后才注册 flag；flag 注销也早于释放事务提交。
     // 取消一次，之后只等实际交还；不能把自己的插队抑制标志算作在途执行。
@@ -3978,7 +4042,7 @@ export class StreamingWsHandler {
     while (Date.now() < deadline && !this.cancelledInserts.has(sessionId)) {
       if (!interrupted) {
         if (this.cancelFlags.has(sessionId) || this.deps.agentLoop.getCancelFlag?.(sessionId) || this.isExternalSessionBusy(sessionId)) {
-          this.abortRunningExecution(sessionId);
+          this.abortRunningExecution(sessionId, reason);
           interrupted = true;
         } else if (this.executionClaims.has(sessionId)) {
           this.pendingCancels.set(sessionId, Date.now());

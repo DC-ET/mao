@@ -23,7 +23,8 @@ const HELP = `用法:
   mao signal-watcher create --name <名称> --agent-id <Agent id> --prompt-template <提示词> --probe-type SCRIPT
       --script-path <项目slug/子路径> [--timeout-seconds <秒>]
   mao signal-watcher create ... [--interval <分钟>] [--compare-mode HASH|JSON_FIELD|STATUS_CODE] [--json-path <点分路径>]
-      [--trigger-mode NEW_SESSION|REUSE_SESSION|SPECIFIED_SESSION] [--session-id <执行会话 id>] [--copy-from <源哨兵 id>]
+      [--trigger-mode NEW_SESSION|REUSE_SESSION|SPECIFIED_SESSION] [--busy-mode QUEUE|INTERRUPT]
+      [--session-id <执行会话 id>] [--copy-from <源哨兵 id>]
   mao signal-watcher update --id <id> [create 的可选字段；只提交显式传入的字段，未传的保持原值]
   mao signal-watcher delete --id <id>
   mao signal-watcher status --id <id> --status ACTIVE|PAUSED
@@ -53,6 +54,10 @@ const HELP = `用法:
                     SPECIFIED_SESSION（在 --session-id 指定的会话中执行）。
                     create 未显式传时：有 --session-id 或 MAO_SESSION_ID（会话 shell / 终端自动注入）→
                     SPECIFIED_SESSION + 该会话；否则 NEW_SESSION
+  --busy-mode       目标会话正在执行任务时的行为（V244）：QUEUE（默认，排队等待）/
+                    INTERRUPT（插队纠偏：打断当前主执行，本次触发立即作为下一轮运行，原任务不自动续跑）。
+                    仅 REUSE_SESSION / SPECIFIED_SESSION 可配；NEW_SESSION 传 INTERRUPT 会被拒绝。
+                    开启自动停用后，连续失败触发的排查会话也沿用此设置（插队会打断当前任务）
   --session-id      SPECIFIED_SESSION 模式的执行会话 id：正整数或 current（读 MAO_SESSION_ID）；单传（不带
                     --trigger-mode）隐含指定模式。会话必须属于本人、为主会话且云端执行；会话被删/归档后触发判失败计连败，不自动降级
   --copy-from       复制源哨兵 id：未显式修改的敏感请求头与请求体由后端从源行解密继承，CLI 不接触明文；
@@ -86,6 +91,7 @@ const COMPARE_MODES = new Set(['HASH', 'JSON_FIELD', 'STATUS_CODE']);
 /** 脚本哨兵不开放 STATUS_CODE：exit code 是成败语义，不是变化判定输入（后端 types.ts SCRIPT_COMPARE_MODES）。 */
 const SCRIPT_COMPARE_MODES = new Set(['HASH', 'JSON_FIELD']);
 const TRIGGER_MODES = new Set(['NEW_SESSION', 'REUSE_SESSION', 'SPECIFIED_SESSION']);
+const BUSY_MODES = new Set(['QUEUE', 'INTERRUPT']);
 const SET_STATUSES = new Set(['ACTIVE', 'PAUSED']);
 const ADMIN_STATUSES = new Set(['ACTIVE', 'PAUSED', 'DISABLED']);
 const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
@@ -127,6 +133,13 @@ function optionalChoice(flags, name, allowed) {
     throw createCliError(`参数 --${name} 必须是 ${[...allowed].join(' / ')}，收到: ${raw}`);
   }
   return normalized;
+}
+
+/** 忙时行为组合校验（V244）：NEW_SESSION 每次新建空会话，恒为排队，INTERRUPT 直接拒。 */
+function assertBusyModeCompatible(triggerMode, busyMode) {
+  if (busyMode === 'INTERRUPT' && triggerMode === 'NEW_SESSION') {
+    throw createCliError('--busy-mode INTERRUPT 不支持 NEW_SESSION 触发（每次新建会话恒为排队，可改用 --trigger-mode REUSE_SESSION / SPECIFIED_SESSION）');
+  }
 }
 
 /** --headers：对象或 [{key,value}] 数组 → Record<string,string>；规则与后端 assertProbeHeaders 对齐。 */
@@ -276,6 +289,9 @@ function collectFields(flags) {
     patch.specifiedSessionId = sessionId;
     if (patch.triggerMode === undefined) patch.triggerMode = 'SPECIFIED_SESSION';
   }
+  // 忙时行为（V244）：--busy-mode QUEUE|INTERRUPT，本地白名单校验；未传不下发（编辑沿用库值）。
+  const busyMode = optionalChoice(flags, 'busy-mode', BUSY_MODES);
+  if (busyMode !== undefined) patch.busyMode = busyMode;
   const copyFrom = optionalNumber(flags, 'copy-from');
   if (copyFrom !== undefined) patch.copyFrom = copyFrom;
   // 脚本侧字段（V189）
@@ -352,6 +368,9 @@ function validate(patch, { creating }) {
     }
     patch.specifiedSessionId = envSessionId;
   }
+  // 忙时行为组合校验（V244）：NEW_SESSION 每次新建空会话，恒为排队，显式 INTERRUPT 本地拦下。
+  // update 未传 --trigger-mode 时不知道库内触发方式，由后端 normalizeInput 判非法组合。
+  assertBusyModeCompatible(patch.triggerMode, patch.busyMode);
   if (patch.url !== undefined) {
     const raw = patch.url.trim();
     if (raw === '') {
@@ -532,6 +551,8 @@ async function handle(ctx) {
         triggerMode: patch.triggerMode ?? (autoSessionId != null ? 'SPECIFIED_SESSION' : 'NEW_SESSION'),
         ...(autoSessionId != null ? { specifiedSessionId: autoSessionId } : {}),
       };
+      // 默认触发方式回落为 NEW_SESSION 时同样不允许 INTERRUPT（validate 只看到显式值）
+      assertBusyModeCompatible(body.triggerMode, body.busyMode);
       let result;
       try {
         result = await request({ ...common, method: 'POST', path: '/signal-watchers', body });
@@ -551,7 +572,7 @@ async function handle(ctx) {
       const id = requireId(flags, 'id', '哨兵 ID');
       const patch = validate(collectFields(flags), { creating: false });
       if (Object.keys(patch).length === 0) {
-        throw createCliError('update 至少需要一个待修改字段（--name / --agent-id / --url / --method / --headers / --body / --interval / --compare-mode / --json-path / --prompt-template / --trigger-mode / --session-id）');
+        throw createCliError('update 至少需要一个待修改字段（--name / --agent-id / --url / --method / --headers / --body / --interval / --compare-mode / --json-path / --prompt-template / --trigger-mode / --busy-mode / --session-id）');
       }
       const result = await request({ ...common, method: 'PUT', path: `/signal-watchers/${id}`, body: patch });
       outputResult(result, globals);
@@ -596,4 +617,4 @@ async function handle(ctx) {
   }
 }
 
-module.exports = { handle, HELP, collectFields, validate };
+module.exports = { handle, HELP, collectFields, validate, assertBusyModeCompatible };

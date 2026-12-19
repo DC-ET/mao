@@ -33,6 +33,14 @@ export type SignalWatcherStatus = 'ACTIVE' | 'PAUSED' | 'DISABLED';
  */
 export type SignalTriggerMode = 'NEW_SESSION' | 'REUSE_SESSION' | 'SPECIFIED_SESSION';
 
+/**
+ * 忙时行为（V244）：目标会话正在执行长任务时，本次触发怎么办。
+ * QUEUE=排队等待（默认，保持现状）；INTERRUPT=插队纠偏——打断当前主执行，本次触发作为
+ * 下一轮立即运行，原队列顺序不动、被打断的原任务不自动续跑。仅 REUSE_SESSION /
+ * SPECIFIED_SESSION 可配；NEW_SESSION 每次新建会话，恒为 QUEUE。
+ */
+export type SignalBusyMode = 'QUEUE' | 'INTERRUPT';
+
 /** 轮询记录里的非失败告警码：触发频次超限（照常触发，仅标记）。 */
 export type SignalWatcherWarning = 'TRIGGER_RATE_LIMITED';
 

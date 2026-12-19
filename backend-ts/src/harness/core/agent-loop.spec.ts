@@ -2055,6 +2055,34 @@ describe('AgentLoop', () => {
       agentLoop.removeCancelFlag(11);
     });
 
+    it('执行中取消（SIGNAL 插队）：占位为通用中断文案，不写用户字样', async () => {
+      const ctx = context();
+      ctx.tools = [namedTool('shell')];
+      const p = twoPhasePersistence();
+      agentLoop.registerCancelFlag(11);
+      promptEngine.buildRequest.mockResolvedValue({ messages: [], stream: true });
+      backgroundTaskManager.consumeCompletedResults.mockReturnValue({});
+      stubActiveContext(5);
+      // 哨兵插队打断（V244）：requestCancel 带 SIGNAL 原因，不得谎称用户主动停止
+      toolDispatcher.dispatchInvocation.mockImplementation(async () => {
+        agentLoop.requestCancel(11, 'SIGNAL');
+        return toolResult('{"ok":true}');
+      });
+      llmAdapter.stream.mockImplementationOnce(async (_r: unknown, _c: unknown, callback: StreamCallback) => {
+        callback.onChunk(toolChunk({ id: 'call-1', function: { name: 'shell', arguments: '{"command":"pwd"}' } }));
+        callback.onComplete({ promptTokens: 3, completionTokens: 2, totalTokens: 5 });
+      });
+
+      await agentLoop.execute(ctx, listener(), p);
+
+      expect(p.onSaveCancelPlaceholders).toHaveBeenCalledTimes(1);
+      expect(p.onSaveCancelPlaceholders.mock.calls[0][1]).toBe(false);
+      expect(ctx.messages.some((m) => m.role === 'tool' && m.content.includes('执行被中断或结果未保存'))).toBe(true);
+      expect(JSON.stringify(ctx.messages)).not.toContain('已被用户主动停止');
+      expect(p.onSaveToolResults).not.toHaveBeenCalled();
+      agentLoop.removeCancelFlag(11);
+    });
+
     it('工具全部完成后取消信号才到：真实结果正常落库，不补「未产生结果」占位', async () => {
       const ctx = context();
       ctx.tools = [namedTool('shell')];

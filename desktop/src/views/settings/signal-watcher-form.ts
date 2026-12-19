@@ -1,4 +1,4 @@
-import type { SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherInput, SignalWatcherView } from '../../api'
+import type { SignalBusyMode, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherInput, SignalWatcherView } from '../../api'
 
 /** 编辑对话框里的请求头行（服务端打码过的值单独标记）。 */
 export interface HeaderPair {
@@ -28,6 +28,8 @@ export interface SignalWatcherForm {
   scriptTimeoutSeconds: number | null
   /** 触发方式：每次新建会话 / 复用自己的会话 / 指定执行会话。 */
   triggerMode: SignalTriggerMode
+  /** 忙时行为（V244）：会话忙时排队或插队纠偏；仅复用/指定模式可配。 */
+  busyMode: SignalBusyMode
   /** 指定执行会话 id（仅 SPECIFIED_SESSION 模式消费；null=未选择）。 */
   specifiedSessionId: number | null
   /**
@@ -57,6 +59,12 @@ export const TRIGGER_MODE_LABELS: Record<SignalTriggerMode, string> = {
   NEW_SESSION: '每次新建会话',
   REUSE_SESSION: '复用会话',
   SPECIFIED_SESSION: '指定会话'
+}
+
+/** 忙时行为中文名（契约联合穷尽，漏一项编译期报错）。 */
+export const BUSY_MODE_LABELS: Record<SignalBusyMode, string> = {
+  QUEUE: '排队',
+  INTERRUPT: '插队纠偏'
 }
 
 /**
@@ -116,6 +124,7 @@ export function copyFormFromView(watcher: SignalWatcherView): SignalWatcherForm 
     scriptPath: watcher.scriptPath ?? '',
     scriptTimeoutSeconds: watcher.scriptTimeoutSeconds ?? null,
     triggerMode: watcher.triggerMode ?? 'NEW_SESSION',
+    busyMode: watcher.busyMode ?? 'QUEUE',
     specifiedSessionId: watcher.specifiedSessionId ?? null,
     autoPauseThreshold: watcher.autoPauseThreshold ?? null
   }
@@ -183,6 +192,9 @@ export function buildWatcherPayload(
     // 触发方式由 radio 权威下发：编辑态回显的就是原值，未动等于不动；
     // 后端对同值幂等（复用模式同值不清指针）。
     triggerMode: form.triggerMode,
+    // 忙时行为（V244）恒权威下发：NEW_SESSION 恒为 QUEUE（服务端拒绝 INTERRUPT 组合），
+    // 隐藏该选项后表单残留的 INTERRUPT 也不能被提交。
+    busyMode: form.triggerMode === 'NEW_SESSION' ? 'QUEUE' : form.busyMode,
     // 指定会话仅在指定模式且已选择时下发；其它模式不下发——服务端 normalizeInput 单侧归空，
     // 切走模式时自动清列，前端无需发 null。
     ...(form.triggerMode === 'SPECIFIED_SESSION' && form.specifiedSessionId != null

@@ -44,6 +44,21 @@ function parseAutoPauseThreshold(body: Record<string, unknown>): number | null |
   return n;
 }
 
+/**
+ * 忙时行为解析（V244）三态：键缺省或 null → 未下发（编辑沿用库值）；
+ * 字符串 → 原样透传（normalizeInput 再 trim/大写并白名单校验）；其它类型直接拒绝。
+ * 不能照抄 triggerMode 的 typeof 透传——数字/布尔会被静默当成未下发。
+ */
+function parseBusyMode(body: Record<string, unknown>): string | undefined {
+  if (!('busyMode' in body)) return undefined;
+  const raw = body.busyMode;
+  if (raw == null) return undefined;
+  if (typeof raw !== 'string') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '忙时行为仅支持 QUEUE/INTERRUPT');
+  }
+  return raw;
+}
+
 /** 请求体 → WatcherInput（字段缺省时由 service 的合并逻辑补）。导出供路由层回归测试使用。 */
 export function toInput(body: Record<string, unknown>): Partial<WatcherInput> {
   // headers 与 body/jsonPath 统一口径：请求体里没带这个键就是「未下发」（undefined），
@@ -95,6 +110,7 @@ export function toInput(body: Record<string, unknown>): Partial<WatcherInput> {
     jsonPath: 'jsonPath' in body ? (typeof body.jsonPath === 'string' ? body.jsonPath : null) : undefined,
     promptTemplate: typeof body.promptTemplate === 'string' ? body.promptTemplate : undefined,
     triggerMode: typeof body.triggerMode === 'string' ? body.triggerMode : undefined,
+    busyMode: parseBusyMode(body),
     // 指定会话（V197）与 scriptPath 同口径：键未下发=未下发（编辑沿用库值），键存在且
     // null=显式清空，正整数=指定。reuseSessionId 仍刻意不解析（指针系统维护，防伪造指向
     // 他人生效中的会话）；指定会话走本字段，归属/有效性由服务层 assertSpecifiedSession 校验。

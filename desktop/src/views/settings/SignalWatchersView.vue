@@ -32,6 +32,9 @@
               <span class="badge badge-muted">{{ probeTypeLabel(watcher.probeType) }}</span>
               <span class="badge badge-muted">{{ compareModeLabel(watcher.compareMode) }}</span>
               <span class="badge badge-muted">{{ triggerModeLabel(watcher.triggerMode) }}</span>
+              <span v-if="watcher.triggerMode !== 'NEW_SESSION' && watcher.busyMode === 'INTERRUPT'" class="badge badge-muted">
+                {{ busyModeLabel(watcher.busyMode) }}
+              </span>
             </div>
             <div class="item-actions">
               <el-tooltip content="立即测试探针" :show-after="300">
@@ -220,7 +223,7 @@
           <el-input v-model="form.jsonPath" placeholder="例如 data.list.0.price 或 $.data.price" />
         </el-form-item>
         <el-form-item label="触发方式" required>
-          <el-radio-group v-model="form.triggerMode">
+          <el-radio-group v-model="form.triggerMode" @change="onTriggerModeChange">
             <el-radio value="NEW_SESSION">每次新建会话</el-radio>
             <el-radio value="REUSE_SESSION">复用会话</el-radio>
             <el-radio value="SPECIFIED_SESSION">指定会话</el-radio>
@@ -229,6 +232,17 @@
             「复用会话」首次触发自动创建本哨兵自己的会话，之后每次变化都接着聊；
             切到「每次新建」再切回即可重置。会话被删或更换 Agent 后会自动重建。
             「指定会话」在所选会话中执行，会话被删或归档后触发会失败并计入连续失败。
+          </span>
+        </el-form-item>
+        <el-form-item v-if="form.triggerMode !== 'NEW_SESSION'" label="会话忙时">
+          <el-radio-group v-model="form.busyMode">
+            <el-radio value="QUEUE">排队</el-radio>
+            <el-radio value="INTERRUPT">插队纠偏</el-radio>
+          </el-radio-group>
+          <span class="field-hint">
+            目标会话正在执行任务时：排队等待当前任务结束；插队纠偏会打断当前主执行，
+            让本次触发立即作为下一轮运行（原队列顺序不变，被打断的原任务不自动续跑）。
+            开启「失败自动暂停」后，连续失败触发的排查会话也沿用此设置。
           </span>
         </el-form-item>
         <el-form-item v-if="form.triggerMode === 'SPECIFIED_SESSION'" label="执行会话" required>
@@ -368,10 +382,12 @@ import {
   type SignalWatcherTestResult,
   type SignalCompareMode,
   type SignalTriggerMode,
+  type SignalBusyMode,
   type SignalWatcherStatus
 } from '../../api'
 import { computeSignalDiff, SIGNAL_AUTO_PAUSE_THRESHOLD_MAX, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN } from '@mao/contracts'
 import {
+  BUSY_MODE_LABELS,
   DEFAULT_AUTO_PAUSE_THRESHOLD,
   PROBE_TYPE_LABELS,
   TRIGGER_MODE_LABELS,
@@ -423,6 +439,7 @@ const form = reactive({
   scriptPath: '',
   scriptTimeoutSeconds: null as number | null,
   triggerMode: 'NEW_SESSION' as SignalTriggerMode,
+  busyMode: 'QUEUE' as SignalBusyMode,
   specifiedSessionId: null as number | null,
   autoPauseThreshold: null as number | null
 })
@@ -571,6 +588,15 @@ function triggerModeLabel(mode: SignalTriggerMode): string {
   return TRIGGER_MODE_LABELS[mode] ?? mode
 }
 
+function busyModeLabel(mode: SignalBusyMode): string {
+  return BUSY_MODE_LABELS[mode] ?? mode
+}
+
+/** 触发方式切到「每次新建会话」时把忙时行为归回排队（隐藏项不残留插队配置）。 */
+function onTriggerModeChange(): void {
+  if (form.triggerMode === 'NEW_SESSION') form.busyMode = 'QUEUE'
+}
+
 function probeTypeLabel(type: SignalProbeType): string {
   return PROBE_TYPE_LABELS[type] ?? type
 }
@@ -632,6 +658,7 @@ function resetForm(): void {
   form.scriptPath = ''
   form.scriptTimeoutSeconds = null
   form.triggerMode = 'NEW_SESSION'
+  form.busyMode = 'QUEUE'
   form.specifiedSessionId = null
   form.autoPauseThreshold = null
   specifiedSessionOwnerAgentId = null
@@ -693,6 +720,7 @@ function openEditDialog(watcher: SignalWatcherView): void {
   form.scriptPath = watcher.scriptPath ?? ''
   form.scriptTimeoutSeconds = watcher.scriptTimeoutSeconds ?? null
   form.triggerMode = watcher.triggerMode ?? 'NEW_SESSION'
+  form.busyMode = watcher.busyMode ?? 'QUEUE'
   form.specifiedSessionId = watcher.specifiedSessionId ?? null
   form.autoPauseThreshold = watcher.autoPauseThreshold ?? null
   specifiedSessionOwnerAgentId = form.agentId

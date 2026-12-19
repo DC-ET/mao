@@ -188,6 +188,16 @@ describe('toInput 键存在性判定', () => {
   it('autoPauseThreshold 非数字垃圾值拒绝（范围校验在 service 层）', () => {
     expect(() => toInput({ autoPauseThreshold: 'abc' })).toThrow(/autoPauseThreshold 必须为/);
   });
+
+  it('busyMode 三态与类型校验（V244）：缺省/null 未下发、字符串透传、其它类型拒绝', () => {
+    expect(toInput({}).busyMode).toBeUndefined();
+    expect(toInput({ busyMode: null }).busyMode).toBeUndefined();
+    expect(toInput({ busyMode: 'QUEUE' }).busyMode).toBe('QUEUE');
+    expect(toInput({ busyMode: 'interrupt' }).busyMode).toBe('interrupt');
+    expect(() => toInput({ busyMode: 123 })).toThrow(/忙时行为仅支持 QUEUE\/INTERRUPT/);
+    expect(() => toInput({ busyMode: true })).toThrow(/忙时行为仅支持 QUEUE\/INTERRUPT/);
+    expect(() => toInput({ busyMode: { mode: 'QUEUE' } })).toThrow(/忙时行为仅支持 QUEUE\/INTERRUPT/);
+  });
 });
 
 /** 仓库约定：业务失败返回 HTTP 200，错误码/原因在响应体上。 */

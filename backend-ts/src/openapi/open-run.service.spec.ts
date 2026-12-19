@@ -27,6 +27,8 @@ interface Harness {
   };
   enqueue: ReturnType<typeof vi.fn>;
   enqueueSignal: ReturnType<typeof vi.fn>;
+  enqueueSignalInterrupt: ReturnType<typeof vi.fn>;
+  interruptQueued: ReturnType<typeof vi.fn>;
   onQueueChanged: ReturnType<typeof vi.fn>;
   finishExecution: ReturnType<typeof vi.fn>;
   liveExecution: ReturnType<typeof vi.fn>;
@@ -34,7 +36,13 @@ interface Harness {
   budgetCheck: ReturnType<typeof vi.fn>;
 }
 
-function makeHarness(options: { agentEnabled?: number | null; agentFound?: boolean; budgetCheck?: () => Promise<{ message: string } | null> } = {}): Harness {
+function makeHarness(options: {
+  agentEnabled?: number | null;
+  agentFound?: boolean;
+  budgetCheck?: () => Promise<{ message: string } | null>;
+  withoutInterruptEnqueue?: boolean;
+  withoutInterruptQueued?: boolean;
+} = {}): Harness {
   const sessionService = {
     getSession: vi.fn(async () => session()),
     updatePhase: vi.fn(async () => undefined),
@@ -49,14 +57,21 @@ function makeHarness(options: { agentEnabled?: number | null; agentFound?: boole
   };
   const enqueue = vi.fn(async () => undefined);
   const enqueueSignal = vi.fn(async () => 'inserted' as const);
+  const enqueueSignalInterrupt = vi.fn(async () => ({ queueId: 77 }));
+  const interruptQueued = vi.fn();
   const onQueueChanged = vi.fn(async () => undefined);
   const finishExecution = vi.fn(async () => undefined);
   const liveExecution = vi.fn(async () => undefined);
   const budgetCheck = vi.fn(options.budgetCheck ?? (async () => null));
   const deps: OpenRunDeps = {
     sessionService: sessionService as unknown as OpenRunDeps['sessionService'],
-    messageQueueService: { enqueue, enqueueSignal },
+    messageQueueService: {
+      enqueue,
+      enqueueSignal,
+      ...(options.withoutInterruptEnqueue ? {} : { enqueueSignalInterrupt }),
+    },
     onQueueChanged,
+    ...(options.withoutInterruptQueued ? {} : { interruptQueued }),
     harnessService: { executeFromEvent: vi.fn(async () => undefined) },
     taskTerminalService: { finishExecution },
     agentLookup: { findById: vi.fn(async () => (options.agentFound === false ? null : { id: 5, name: 'A', enabled: options.agentEnabled ?? 1 })) },
@@ -65,8 +80,9 @@ function makeHarness(options: { agentEnabled?: number | null; agentFound?: boole
     budgetCheck,
   };
   return {
-    service: new OpenRunService(deps), sessionService, enqueue, enqueueSignal, onQueueChanged,
-    finishExecution, liveExecution, isSessionBusy: deps.isSessionBusy as unknown as Harness['isSessionBusy'], budgetCheck,
+    service: new OpenRunService(deps), sessionService, enqueue, enqueueSignal, enqueueSignalInterrupt, interruptQueued,
+    onQueueChanged, finishExecution, liveExecution,
+    isSessionBusy: deps.isSessionBusy as unknown as Harness['isSessionBusy'], budgetCheck,
   };
 }
 
@@ -497,6 +513,154 @@ describe('onAdmitted 准入回调与 CHECK 排查触发（V243）', () => {
       expect(h.enqueueSignal).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 11, content: '排查', watcherId: 5, triggeredAt, kind: 'CHECK' }), 'always',
       );
+    } finally { spy.mockRestore(); }
+  });
+});
+
+describe('哨兵忙时行为：插队纠偏（V244）', () => {
+  const triggeredAt = '2026-12-19 10:00:00';
+  const interruptSignal = { watcherId: 5, triggeredAt, busyMode: 'INTERRUPT' as const };
+
+  function mockDispatch(tryStart: () => Promise<string | null>, canAutoDrain = true) {
+    const dispatch = { tryStart: vi.fn(tryStart), finish: vi.fn(async () => undefined), canAutoDrain: vi.fn(async () => canAutoDrain) };
+    return { dispatch, spy: vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never) };
+  }
+
+  it('空闲时不探测同源队尾：跳过 onlyIfMatching 直接执行新一轮', async () => {
+    const { dispatch, spy } = mockDispatch(async () => 'r1');
+    try {
+      const h = makeHarness();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal: interruptSignal,
+      });
+      expect(result.queued).toBe(false);
+      expect(h.enqueueSignal).not.toHaveBeenCalled();
+      expect(h.enqueueSignalInterrupt).not.toHaveBeenCalled();
+      expect(dispatch.tryStart).toHaveBeenCalledWith(11, 'FRESH_SIGNAL');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('忙时插队入队：插队提交后刷新快照、调用准入回调并启动打断，立即返回 queued=true', async () => {
+    const { dispatch, spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      const onAdmitted = vi.fn();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL',
+        signal: interruptSignal, onAdmitted,
+      });
+      expect(result).toEqual({ sessionId: 11, messageId: null, queued: true, terminalPhase: 'COMPLETED' });
+      expect(h.enqueueSignalInterrupt).toHaveBeenCalledWith({
+        sessionId: 11, userId: 7, content: 'go', watcherId: 5, triggeredAt, kind: 'CHANGE',
+      });
+      expect(h.enqueueSignal).not.toHaveBeenCalled();
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(dispatch.tryStart).not.toHaveBeenCalled();
+      expect(h.onQueueChanged).toHaveBeenCalledWith(11, 7);
+      expect(onAdmitted).toHaveBeenCalledTimes(1);
+      expect(onAdmitted).toHaveBeenCalledWith(11);
+      expect(h.interruptQueued).toHaveBeenCalledWith(11, 7, 77);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('预约 tryStart 被拒：按忙碌走插队入队', async () => {
+    const { dispatch, spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal: interruptSignal,
+      });
+      expect(result.queued).toBe(true);
+      expect(dispatch.tryStart).toHaveBeenCalledWith(11, 'FRESH_SIGNAL');
+      expect(h.enqueueSignalInterrupt).toHaveBeenCalledTimes(1);
+      expect(h.interruptQueued).toHaveBeenCalledWith(11, 7, 77);
+      expect(h.enqueueSignal).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('CHECK 排查触发 + INTERRUPT：kind 透传插队入队，准入回调与打断照常', async () => {
+    const { spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      const onAdmitted = vi.fn();
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: '排查', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt, kind: 'CHECK', busyMode: 'INTERRUPT' }, onAdmitted,
+      });
+      expect(result.queued).toBe(true);
+      expect(h.enqueueSignalInterrupt).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '排查', kind: 'CHECK' }),
+      );
+      expect(onAdmitted).toHaveBeenCalledWith(11);
+      expect(h.interruptQueued).toHaveBeenCalledWith(11, 7, 77);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('未装配 enqueueSignalInterrupt：降级为按排队入队，不启动打断', async () => {
+    const { spy } = mockDispatch(async () => null);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const h = makeHarness({ withoutInterruptEnqueue: true });
+      h.isSessionBusy.mockReturnValue(true);
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal: interruptSignal,
+      });
+      expect(result.queued).toBe(true);
+      expect(h.enqueueSignal).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 11, content: 'go', watcherId: 5, triggeredAt, kind: 'CHANGE' }), 'always',
+      );
+      expect(h.interruptQueued).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); spy.mockRestore(); }
+  });
+
+  it('interruptQueued 缺失：只记日志，触发仍成功、消息留在队首', async () => {
+    const { spy } = mockDispatch(async () => null);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const h = makeHarness({ withoutInterruptQueued: true });
+      h.isSessionBusy.mockReturnValue(true);
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal: interruptSignal,
+      });
+      expect(result.queued).toBe(true);
+      expect(h.enqueueSignalInterrupt).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); spy.mockRestore(); }
+  });
+
+  it('interruptQueued 同步抛错：只记日志，不判触发失败、消息不丢', async () => {
+    const { spy } = mockDispatch(async () => null);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      h.interruptQueued.mockImplementation(() => { throw new Error('pool full'); });
+      const result = await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL', signal: interruptSignal,
+      });
+      expect(result.queued).toBe(true);
+      expect(h.enqueueSignalInterrupt).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); spy.mockRestore(); }
+  });
+
+  it('非法 busyMode 归一为 QUEUE：按原排队合并路径处理，不丢整条哨兵身份', async () => {
+    const { spy } = mockDispatch(async () => null);
+    try {
+      const h = makeHarness();
+      h.isSessionBusy.mockReturnValue(true);
+      await h.service.run({
+        userId: 7, agentId: 5, message: 'go', sessionId: 11, source: 'SIGNAL',
+        signal: { watcherId: 5, triggeredAt, busyMode: 'BOGUS' as never },
+      });
+      expect(h.enqueueSignal).toHaveBeenCalledWith(
+        expect.objectContaining({ watcherId: 5, triggeredAt, kind: 'CHANGE' }), 'always',
+      );
+      expect(h.enqueueSignalInterrupt).not.toHaveBeenCalled();
+      expect(h.interruptQueued).not.toHaveBeenCalled();
     } finally { spy.mockRestore(); }
   });
 });

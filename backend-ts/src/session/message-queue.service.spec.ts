@@ -350,6 +350,40 @@ describe('MessageQueueService', () => {
     }));
   });
 
+  it('enqueueHead 回补透传插队标记（缺省 0）', async () => {
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findFirstPendingForUpdate).mockResolvedValue(queue(2, 10, 1, 'PENDING'));
+    await service.enqueueHead(10, 20, '插队正文', null, null, 'SIGNAL', null, null, 5, '2026-12-15 10:00:00', 1);
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ signalInterrupt: 1 }));
+    vi.mocked(repo.insert).mockClear();
+    await service.enqueueHead(10, 20, '普通正文', null);
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ signalInterrupt: 0 }));
+  });
+
+  it('插队行（signalInterrupt=1）不参与同源合并', async () => {
+    vi.mocked(repo.updateSignalContent).mockClear();
+    vi.mocked(repo.insert).mockClear();
+    vi.mocked(repo.findLastPendingForUpdate).mockResolvedValue(signalTail({ signalInterrupt: 1 }));
+    expect(await service.enqueueSignal(signalInput, 'always')).toBe('inserted');
+    expect(repo.updateSignalContent).not.toHaveBeenCalled();
+  });
+
+  it('enqueueSignalInterrupt 遇到死锁有限重试并成功', async () => {
+    const deadlock = Object.assign(new Error('Deadlock'), { code: 'ER_LOCK_DEADLOCK' });
+    vi.mocked(repo.transaction).mockClear();
+    vi.mocked(repo.transaction).mockImplementationOnce(async () => { throw deadlock; });
+    vi.mocked(repo.listPendingForUpdate).mockResolvedValue([]);
+    vi.mocked(repo.insert).mockClear();
+    const result = await service.enqueueSignalInterrupt({
+      sessionId: 10, userId: 20, content: '插队', watcherId: 5, triggeredAt: '2026-12-19 10:00:00',
+    });
+    expect(result).toEqual({ queueId: 99 });
+    expect(repo.transaction).toHaveBeenCalledTimes(2);
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      sortOrder: 1, signalInterrupt: 1, sourceType: 'SIGNAL', signalWatcherId: 5,
+    }));
+  });
+
   it('takeById：锁会话后取锁内最新行并认领；行不存在或预约失效返回 null', async () => {
     const item = queue(2, 10, 1, 'PENDING');
     vi.mocked(repo.takeById).mockResolvedValue(item);
@@ -374,12 +408,21 @@ describe('哨兵队列合并的排序语义（技术方案 2026-12-15 §1）', (
       lockSession: async () => true,
       bumpRevision: async () => undefined,
       findLastPendingForUpdate: async () => pending().at(-1) ?? null,
+      listPendingForUpdate: async () => pending(),
+      updateById: async (item: MessageQueue) => {
+        const row = rows.find((r) => r.id === item.id);
+        if (!row) return;
+        row.content = item.content;
+        row.images = item.images;
+        row.sortOrder = item.sortOrder;
+        row.status = item.status;
+      },
       updateSignalContent: async (
         id: number, sessionId: number, userId: number | null, watcherId: number, content: string, at: string | null,
       ) => {
         const row = rows.find((r) => r.id === id);
         if (!row || row.status !== 'PENDING' || row.sessionId !== sessionId || row.userId !== userId
-          || row.sourceType !== 'SIGNAL' || row.signalWatcherId !== watcherId) return 0;
+          || row.sourceType !== 'SIGNAL' || row.signalWatcherId !== watcherId || (row.signalInterrupt ?? 0) !== 0) return 0;
         row.content = content;
         row.signalSingleTriggeredAt = at;
         return 1;
@@ -451,5 +494,57 @@ describe('哨兵队列合并的排序语义（技术方案 2026-12-15 §1）', (
     await service.enqueueSignal(trigger(5, 'A3', '10:02:00'), 'always');
     expect(pending()).toHaveLength(2);
     expect(pending()[1]!.content).toBe(`--- 哨兵触发 10:01:00 ---\nA2${filler}\n\n--- 哨兵触发 10:02:00 ---\nA3`);
+  });
+
+  it('插队入队：插到队首（普通消息之前）并全量重排 sort_order', async () => {
+    const { service, pending, pushUserMessage } = fakeStore();
+    pushUserMessage('U1');
+    pushUserMessage('U2');
+    const { queueId } = await service.enqueueSignalInterrupt(trigger(5, 'I1', '10:00:00'));
+    expect(queueId).toBeGreaterThan(0);
+    expect(pending().map((r) => r.content)).toEqual(['I1', 'U1', 'U2']);
+    expect(pending().map((r) => r.sortOrder)).toEqual([1, 2, 3]);
+    expect(pending()[0]).toMatchObject({
+      sourceType: 'SIGNAL', signalWatcherId: 5, signalSingleTriggeredAt: '10:00:00', signalInterrupt: 1,
+    });
+  });
+
+  it('两条插队按到达顺序排在普通队列之前；已有插队带时新项接在带末尾', async () => {
+    const { service, pending, pushUserMessage } = fakeStore();
+    pushUserMessage('U1');
+    await service.enqueueSignalInterrupt(trigger(5, 'I1', '10:00:00'));
+    pushUserMessage('U2');
+    await service.enqueueSignalInterrupt(trigger(6, 'I2', '10:01:00'));
+    expect(pending().map((r) => r.content)).toEqual(['I1', 'I2', 'U1', 'U2']);
+    expect(pending().map((r) => r.sortOrder)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('插队行不参与同源合并：后续 QUEUE 触发另插一条在普通队尾', async () => {
+    const { service, pending } = fakeStore();
+    await service.enqueueSignalInterrupt(trigger(5, 'I1', '10:00:00'));
+    await service.enqueueSignal(trigger(5, 'A1', '10:01:00'), 'always');
+    expect(pending().map((r) => r.content)).toEqual(['I1', 'A1']);
+    expect(pending().map((r) => r.signalInterrupt ?? 0)).toEqual([1, 0]);
+  });
+
+  it('CHECK 插队不写合并身份（与 enqueueSignal 同口径）', async () => {
+    const { service, pending } = fakeStore();
+    await service.enqueueSignalInterrupt({ ...trigger(5, '排查', '10:00:00'), kind: 'CHECK' });
+    expect(pending()[0]).toMatchObject({
+      signalInterrupt: 1, signalWatcherId: null, signalSingleTriggeredAt: null,
+    });
+  });
+
+  it('插队带被拖动打散后：新插队项仍插到队首（第一条普通消息之前）', async () => {
+    const { service, pending, pushUserMessage } = fakeStore();
+    pushUserMessage('U1');
+    await service.enqueueSignalInterrupt(trigger(5, 'I1', '10:00:00'));
+    // 模拟用户把 U1 拖到 I1 前面（[U1, I1]）
+    const [i1, u1] = pending();
+    i1!.sortOrder = 2;
+    u1!.sortOrder = 1;
+    await service.enqueueSignalInterrupt(trigger(6, 'I2', '10:01:00'));
+    expect(pending().map((r) => r.content)).toEqual(['I2', 'U1', 'I1']);
+    expect(pending().map((r) => r.sortOrder)).toEqual([1, 2, 3]);
   });
 });

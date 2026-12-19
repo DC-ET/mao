@@ -23,7 +23,7 @@ export type {
 export type { CommandVisibility, QuickCommandItem, QuickCommandsVO } from './command';
 export type { LlmCallScene } from './usage';
 export type { UsageRange, UsageDateRange, UsageWindow, TrendGranularity, LlmCallSummaryRow, LlmCallModelAggRow, LlmCallSceneAggRow, LlmCallAgentAggRow, LlmCallTrendRow, MyUsageSummary, MyUsageTrends } from './usage';
-export type { SignalCompareMode, SignalWatcherStatus, SignalTriggerMode, SignalWatcherWarning, SignalWhenChangeInput, SignalCheckDetailInput, SignalProbeType } from './signal';
+export type { SignalCompareMode, SignalWatcherStatus, SignalTriggerMode, SignalBusyMode, SignalWatcherWarning, SignalWhenChangeInput, SignalCheckDetailInput, SignalProbeType } from './signal';
 export { SIGNAL_SNIPPET_MAX_CHARS, truncateSignalSnippet, formatSignalChangeValue, formatSignalCheckDetail, SIGNAL_AUTO_PAUSE_THRESHOLD_MIN, SIGNAL_AUTO_PAUSE_THRESHOLD_MAX } from './signal';
 export type { StrippedSnippet, DiffInlineSegment, DiffLine, CollapsedDiffEntry, SignalDiffResult } from './signal-diff';
 export { stripSignalTruncation, tryPrettySignalJson, computeInlineDiffPair, collapseDiffLines, computeSignalDiff } from './signal-diff';

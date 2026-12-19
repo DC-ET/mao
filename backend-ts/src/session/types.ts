@@ -118,6 +118,8 @@ export interface MessageQueue {
   signalWatcherId?: number | null;
   /** 尚未合并的单条哨兵消息的触发时间（首次合并写入正文头部后清空，仅供后端使用） */
   signalSingleTriggeredAt?: string | null;
+  /** 插队哨兵消息标记（V244）：1=队首插队、不参与同源合并；内部字段，不暴露 REST/WS/CLI */
+  signalInterrupt?: number | null;
   deleted?: number;
   createdAt?: string | null;
   updatedAt?: string | null;

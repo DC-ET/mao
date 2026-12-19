@@ -61,6 +61,7 @@ function watcher(overrides: Partial<SignalWatcher> = {}): SignalWatcher {
     lastChangedAt: null,
     consecutiveFailures: 0,
     triggerMode: 'NEW_SESSION',
+    busyMode: 'QUEUE',
     reuseSessionId: null,
     specifiedSessionId: null,
     autoPauseThreshold: null,
@@ -372,6 +373,85 @@ describe('WatcherService CRUD', () => {
     expect(copied2.autoPauseThreshold).toBeNull();
   });
 
+  it('V244 busyMode：默认 QUEUE、白名单校验、NEW_SESSION 拒绝 INTERRUPT、编辑沿用与切新建归位', async () => {
+    const h = harness();
+    const created = await h.service.create(7, baseInput);
+    expect(created.busyMode).toBe('QUEUE');
+    expect(h.watchers.get(created.id)!.busyMode).toBe('QUEUE');
+    // 复用/指定模式可显式 INTERRUPT（大小写不敏感）
+    const reuse = await h.service.create(7, { ...baseInput, name: 'w2', triggerMode: 'REUSE_SESSION', busyMode: 'interrupt' });
+    expect(reuse.busyMode).toBe('INTERRUPT');
+    expect(h.watchers.get(reuse.id)!.busyMode).toBe('INTERRUPT');
+    const specified = await h.service.create(7, {
+      ...baseInput, name: 'w3', triggerMode: 'SPECIFIED_SESSION', specifiedSessionId: 42, busyMode: 'INTERRUPT',
+    });
+    expect(specified.busyMode).toBe('INTERRUPT');
+    // 非法值拒绝
+    await expect(h.service.create(7, { ...baseInput, name: 'w4', busyMode: 'BOGUS' })).rejects.toThrow(/忙时行为/);
+    await expect(h.service.create(7, { ...baseInput, name: 'w4', busyMode: '' })).rejects.toThrow(/忙时行为/);
+    // 新建会话模式显式 INTERRUPT 拒绝；显式 QUEUE 允许
+    await expect(h.service.create(7, { ...baseInput, name: 'w4', triggerMode: 'NEW_SESSION', busyMode: 'INTERRUPT' }))
+      .rejects.toThrow(/每次新建会话模式不支持忙时插队/);
+    const queue = await h.service.create(7, { ...baseInput, name: 'w5', triggerMode: 'NEW_SESSION', busyMode: 'QUEUE' });
+    expect(queue.busyMode).toBe('QUEUE');
+    // 编辑未下发沿用库值
+    await h.service.update(7, reuse.id, { name: 'renamed' });
+    expect(h.watchers.get(reuse.id)!.busyMode).toBe('INTERRUPT');
+    // 切到 NEW_SESSION 且未下发 busyMode：自动归 QUEUE
+    await h.service.update(7, reuse.id, { triggerMode: 'NEW_SESSION' });
+    expect(h.watchers.get(reuse.id)!.busyMode).toBe('QUEUE');
+    // 显式 INTERRUPT + NEW_SESSION 拒绝
+    await expect(h.service.update(7, reuse.id, { busyMode: 'INTERRUPT' })).rejects.toThrow(/每次新建会话模式不支持忙时插队/);
+  });
+
+  it('V244 copyFrom 继承忙时行为：目标非新建模式才继承，新建/未传触发方式落 QUEUE', async () => {
+    const h = harness();
+    const source = await h.service.create(7, {
+      ...baseInput, headers: { Authorization: 'Bearer t' }, triggerMode: 'REUSE_SESSION', busyMode: 'INTERRUPT',
+    });
+    // 显式复用模式：继承源 busyMode
+    const copied = await h.service.create(7, { ...baseInput, name: '副本', copyFrom: source.id, triggerMode: 'REUSE_SESSION' });
+    expect(copied.busyMode).toBe('INTERRUPT');
+    // 未传 triggerMode（默认 NEW_SESSION）：不继承，落 QUEUE
+    const copiedNew = await h.service.create(7, { ...baseInput, name: '副本2', copyFrom: source.id });
+    expect(copiedNew.busyMode).toBe('QUEUE');
+    // 小写 new_session 同样不继承
+    const copiedLower = await h.service.create(7, { ...baseInput, name: '副本3', copyFrom: source.id, triggerMode: 'new_session' });
+    expect(copiedLower.busyMode).toBe('QUEUE');
+    // 显式下发覆盖继承
+    const copiedExplicit = await h.service.create(7, {
+      ...baseInput, name: '副本4', copyFrom: source.id, triggerMode: 'REUSE_SESSION', busyMode: 'QUEUE',
+    });
+    expect(copiedExplicit.busyMode).toBe('QUEUE');
+  });
+
+  it('V244 只改 busyMode 不重置判定基线', async () => {
+    const h = harness({
+      watcher: watcher({
+        lastValueHash: 'abc', lastChangedAt: '2026-12-19 10:00:00', triggerMode: 'REUSE_SESSION', busyMode: 'QUEUE',
+      }),
+    });
+    await h.service.update(7, 1, { busyMode: 'INTERRUPT' });
+    const row = h.watchers.get(1)!;
+    expect(row.busyMode).toBe('INTERRUPT');
+    expect(row.lastValueHash).toBe('abc');
+    expect(row.lastChangedAt).toBe('2026-12-19 10:00:00');
+  });
+
+  it('V244 存量非法组合（NEW_SESSION + INTERRUPT）触发时按 QUEUE 生效、视图归一', async () => {
+    const h = harness({
+      watcher: watcher({
+        lastValueHash: 'different', triggerMode: 'NEW_SESSION', busyMode: 'INTERRUPT',
+      }),
+      probe: () => probeResult({ body: 'new-body', bodyBytes: Buffer.from('new-body', 'utf8') }),
+    });
+    const view = await h.service.get(7, 1);
+    expect(view.busyMode).toBe('QUEUE');
+    await h.service.runCheck(1);
+    const arg = h.openRun.run.mock.calls[0]![0] as { signal: { busyMode?: string } };
+    expect(arg.signal.busyMode).toBe('QUEUE');
+  });
+
   it('resets the baseline when a compare-affecting field changes', async () => {
     const h = harness({ watcher: watcher({ lastValueHash: 'abc', lastChangedAt: '2026-10-11 10:00:00' }) });
     await h.service.update(7, 1, { url: 'https://example.com/api2' });
@@ -494,7 +574,7 @@ describe('WatcherService.runCheck', () => {
     expect(arg.agentId).toBe(3);
     expect(arg.sessionId).toBeNull();
     // 内部哨兵身份（技术方案 2026-12-15 §3.1）：稳定 watcherId + 秒精度触发时间，仅内部传参
-    expect(arg.signal).toMatchObject({ watcherId: 1 });
+    expect(arg.signal).toMatchObject({ watcherId: 1, busyMode: 'QUEUE' });
     expect((arg.signal as { triggeredAt: string }).triggeredAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     expect(String(arg.message)).toContain('new-body');
     expect(String(arg.message)).toContain('old-body');
@@ -503,6 +583,22 @@ describe('WatcherService.runCheck', () => {
     expect(h.watchers.get(1)!.lastValueHash)
       .toBe(sha256('new-body'));
     expect(h.watchers.get(1)!.lastChangedAt).toBeTruthy();
+  });
+
+  it('V244 runCheck 透传探针后重读的 busyMode（在途编辑立即生效）', async () => {
+    const h = harness({
+      watcher: watcher({
+        lastValueHash: 'different', triggerMode: 'REUSE_SESSION', reuseSessionId: 42, busyMode: 'QUEUE',
+      }),
+      probe: () => {
+        // 探针在途期间用户把忙时行为改成 INTERRUPT：触发必须按新值走
+        h.watchers.get(1)!.busyMode = 'INTERRUPT';
+        return probeResult({ body: 'new-body', bodyBytes: Buffer.from('new-body', 'utf8') });
+      },
+    });
+    await h.service.runCheck(1);
+    const arg = h.openRun.run.mock.calls[0]![0] as { signal: { busyMode?: string } };
+    expect(arg.signal.busyMode).toBe('INTERRUPT');
   });
 
   it('does nothing when the row is gone or not ACTIVE', async () => {
@@ -1487,6 +1583,14 @@ describe('V243 达阈值自动停用后续流程（排查会话 + 站内信）',
     expect(h.notify.mock.calls[0]![0]).toMatchObject({ watcherId: 1, failures: 5, threshold: 5, sessionId: 42, checkError: null });
     // 排查触发不写本轮 check 行的 triggeredSessionId（本轮行是探针失败行）
     expect(h.checks.every((c) => c.triggeredSessionId === null)).toBe(true);
+  });
+
+  it('V244 排查触发沿用哨兵忙时行为（INTERRUPT 随 signal 透传）', async () => {
+    const h = thresholdHarness({ triggerMode: 'REUSE_SESSION', reuseSessionId: 42, busyMode: 'INTERRUPT' });
+    await h.service.runCheck(1);
+    const arg = h.openRun.run.mock.calls[0]![0] as { signal: { kind: string; busyMode?: string } };
+    expect(arg.signal.kind).toBe('CHECK');
+    expect(arg.signal.busyMode).toBe('INTERRUPT');
   });
 
   it('REUSE_SESSION：指针有效沿用；新建的排查会话回写复用指针', async () => {

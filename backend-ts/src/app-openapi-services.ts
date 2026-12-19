@@ -105,6 +105,8 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
     isSessionBusy: (sessionId) => wsHandler.hasCrossChannelBusy(sessionId),
     // 哨兵排队消息新增/合并提交后的队列刷新（技术方案 2026-12-15 §5）：复用 WS 的完整快照推送
     onQueueChanged: (sessionId, userId) => wsHandler.refreshQueue(sessionId, userId),
+    // 插队纠偏（V244）：消息插到队首后启动打断/消费流程（同步返回，内部只做标记与异步提交）
+    interruptQueued: (sessionId, userId, queueId) => wsHandler.interruptQueued(sessionId, userId, queueId),
     budgetCheck: async (target) => {
       const block = await budgetService.checkAdmission(target);
       return block == null ? null : { message: budgetBlockMessage(block) };

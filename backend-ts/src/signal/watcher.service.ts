@@ -7,9 +7,10 @@ import { ASKPASS, gitTokenEnvKey } from '../common/git-askpass.js';
 import { isReservedEnvKey } from '../common/sensitive-env.js';
 import type { OpenRunInput, OpenRunResult, OpenRunService } from '../openapi/open-run.service.js';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
-import type { SignalWatcher, SignalWatcherCheck, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from './types.js';
+import type { SignalWatcher, SignalWatcherCheck, SignalBusyMode, SignalCompareMode, SignalProbeType, SignalTriggerMode, SignalWatcherStatus } from './types.js';
 import {
   isScriptCompareMode,
+  isSignalBusyMode,
   isSignalCompareMode,
   isSignalProbeType,
   isSignalTriggerMode,
@@ -189,6 +190,11 @@ export interface WatcherInput {
   /** 触发方式（原始字符串，normalizeInput 白名单校验）；缺省=NEW_SESSION。 */
   triggerMode?: string;
   /**
+   * 忙时行为（V244，原始字符串）：undefined=未下发（新建落 QUEUE，编辑沿用库值），
+   * QUEUE/INTERRUPT（大小写不敏感，normalizeInput 白名单校验）。NEW_SESSION 显式 INTERRUPT 拒绝。
+   */
+  busyMode?: string;
+  /**
    * 指定执行会话 id（仅 SPECIFIED_SESSION 模式消费）：undefined=未下发（编辑沿用库值），
    * null=显式清空，正整数=指定。非指定模式时由 normalizeInput 单侧归空（防双字段语义漂移）。
    */
@@ -234,6 +240,8 @@ export interface SignalWatcherView {
   lastChangedAt: string | null;
   consecutiveFailures: number;
   triggerMode: SignalTriggerMode;
+  /** 忙时行为（V244）：QUEUE=排队（默认）/ INTERRUPT=插队纠偏；NEW_SESSION 恒为 QUEUE。 */
+  busyMode: SignalBusyMode;
   /** REUSE_SESSION 模式当前复用的会话 id（只读展示；指针系统维护，不接受提交）。 */
   reuseSessionId: number | null;
   /** SPECIFIED_SESSION 模式的执行会话 id（只读展示；保存时已校验归属）。 */
@@ -352,6 +360,8 @@ export class WatcherService {
       reuseSessionId: null,
       // 指定会话随归一化值落库（非指定模式 normalizeInput 已归空；指定模式上方已校验）。
       specifiedSessionId: normalized.specifiedSessionId,
+      // 忙时行为（V244）：新建缺省 QUEUE；NEW_SESSION 已由 normalizeInput 拒绝 INTERRUPT。
+      busyMode: normalized.busyMode ?? 'QUEUE',
       // 自动停用阈值（V243）：新建缺省 NULL=关闭（normalizeInput 校验后的值）。
       autoPauseThreshold: normalized.autoPauseThreshold ?? null,
     });
@@ -382,6 +392,9 @@ export class WatcherService {
       jsonPath: input.jsonPath !== undefined ? input.jsonPath : existing.jsonPath,
       promptTemplate: input.promptTemplate ?? existing.promptTemplate,
       triggerMode: input.triggerMode ?? existing.triggerMode,
+      // 忙时行为（V244）：只透传本次显式下发值，不并库值——normalizeInput 要靠它区分
+      // 「显式 INTERRUPT」与「未下发沿用」；未下发时下方 patch 按最终 triggerMode 兜底。
+      busyMode: input.busyMode,
       // 指定会话三态合并（与 scriptPath 同口径）：未下发沿用库值，显式下发（含 null）才覆盖。
       // 非指定模式由 normalizeInput 单侧归空；指定模式在 normalize 后统一校验（含 agentId 变更场景）。
       specifiedSessionId: input.specifiedSessionId !== undefined ? input.specifiedSessionId : existing.specifiedSessionId ?? null,
@@ -429,6 +442,9 @@ export class WatcherService {
       scriptPath: normalized.scriptPath,
       scriptTimeoutSeconds: normalized.scriptTimeoutSeconds,
       triggerMode: normalized.triggerMode,
+      // 忙时行为（V244）：显式下发才覆盖；未下发沿用库值，但切到 NEW_SESSION 时自动归 QUEUE。
+      busyMode: normalized.busyMode
+        ?? (normalized.triggerMode === 'NEW_SESSION' ? 'QUEUE' : existing.busyMode ?? 'QUEUE'),
       // 复用指针维护（D8 模型 B：指针系统维护，用户不选会话）：
       // - 切出复用模式（含从复用切到新建）→ 清指针；「REUSE → NEW → REUSE」往返即手动重置入口；
       // - agentId 变更 → 旧指针指向的会话属于旧 Agent，openRun 会以「只能触发该会话所属的
@@ -812,8 +828,9 @@ export class WatcherService {
         message: prompt,
         source: 'SIGNAL',
         sessionId: targetSessionId, // null = 新建（NEW_SESSION 或复用模式首触）
-        // 内部身份：让同一哨兵的相邻排队触发合并成一条交给 Agent（技术方案 2026-12-15）
-        signal: { watcherId: watcher.id!, triggeredAt },
+        // 内部身份：让同一哨兵的相邻排队触发合并成一条交给 Agent（技术方案 2026-12-15）；
+        // 忙时行为（V244）随身份传递，探针在途期间的编辑立即生效（与 triggerMode 同口径）。
+        signal: { watcherId: watcher.id!, triggeredAt, busyMode: effectiveBusyMode(fresh) },
       });
       sessionId = outcome.sessionId;
       harnessLog(
@@ -1066,8 +1083,9 @@ export class WatcherService {
       message: prompt,
       source: 'SIGNAL',
       sessionId: targetSessionId, // null = 新建（NEW_SESSION 或复用模式指针失效）
-      // 内部身份带 kind：CHECK 排除在合并与空闲队尾探测之外（排查消息独立成条）
-      signal: { watcherId: fresh.id!, triggeredAt, kind: 'CHECK' },
+      // 内部身份带 kind：CHECK 排除在合并与空闲队尾探测之外（排查消息独立成条）；
+      // 忙时行为（V244）同样随身份传递，排查触发沿用哨兵的忙时配置。
+      signal: { watcherId: fresh.id!, triggeredAt, kind: 'CHECK', busyMode: effectiveBusyMode(fresh) },
       onAdmitted: (admittedSessionId: number) => {
         // 复用模式新建的排查会话回写指针（与日常触发同口径）；失败只告警不影响准入结论
         if (fresh.triggerMode === 'REUSE_SESSION' && targetSessionId == null) {
@@ -1420,6 +1438,8 @@ export class WatcherService {
     scriptTimeoutSeconds: number | null;
     triggerMode: SignalTriggerMode;
     specifiedSessionId: number | null;
+    /** undefined=未下发（新建落 QUEUE，编辑沿用库值）；QUEUE/INTERRUPT=显式下发。 */
+    busyMode?: SignalBusyMode;
     /** undefined=未下发（编辑沿用库值），null=关闭，1~100=开启。 */
     autoPauseThreshold?: number | null;
   } {
@@ -1514,6 +1534,19 @@ export class WatcherService {
       }
       specifiedSessionId = raw;
     }
+    // 忙时行为（V244）：undefined=未下发（新建落 QUEUE / 编辑沿用库值），白名单 QUEUE/INTERRUPT。
+    // 最终 triggerMode 为 NEW_SESSION 时显式 INTERRUPT 拒绝（每次新建空会话无忙时冲突）。
+    let busyMode: SignalBusyMode | undefined;
+    if (input.busyMode !== undefined) {
+      const raw = input.busyMode.trim().toUpperCase();
+      if (!isSignalBusyMode(raw)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '忙时行为仅支持 QUEUE/INTERRUPT');
+      }
+      if (triggerMode === 'NEW_SESSION' && raw === 'INTERRUPT') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '每次新建会话模式不支持忙时插队（busyMode 仅支持 QUEUE）');
+      }
+      busyMode = raw;
+    }
     // 自动停用阈值（V243）：undefined=未下发（编辑沿用库值，normalize 不产出该键），
     // null=关闭，正整数限 1~100。0/负数/小数/越界一律拒绝，避免「0=每次失败都停」这类误解。
     let autoPauseThreshold: number | null | undefined;
@@ -1547,6 +1580,7 @@ export class WatcherService {
       scriptTimeoutSeconds,
       triggerMode,
       specifiedSessionId,
+      busyMode,
       autoPauseThreshold,
     };
   }
@@ -1577,7 +1611,8 @@ export class WatcherService {
    *   键在源行不存在（用户改了键名）→ 抛「请求头 X 需要填写新的值」，强制重填；
    * - body 未下发（undefined）且方法为 POST → 继承源行解密 body
    *   （源行无 body 时继承 null，由 normalizeInput 的 POST 必填校验拦住）；
-   * - autoPauseThreshold 未下发 → 继承源行值（与其它非敏感配置同口径）；
+   * - autoPauseThreshold / busyMode 未下发 → 继承源行值（与其它非敏感配置同口径；
+   *   busyMode 在最终 triggerMode 为 NEW_SESSION 时不继承，避免非法组合）；
    * - 其余字段（含 triggerMode）随请求体原样下发，reuseSessionId 不继承（create 置空）。
    */
   private async applyCopyInheritance(userId: number, input: WatcherInput): Promise<{ input: WatcherInput; legacyHeaderValues: ReadonlySet<string> }> {
@@ -1595,9 +1630,16 @@ export class WatcherService {
     const autoPauseThreshold = input.autoPauseThreshold !== undefined
       ? input.autoPauseThreshold
       : source.autoPauseThreshold ?? null;
+    // 忙时行为（V244）：未下发时继承源行值（与 autoPauseThreshold 同口径）；但最终
+    // triggerMode 为 NEW_SESSION 时不继承（否则「只传 copyFrom、不传 triggerMode」或小写
+    // new_session 会继承出 INTERRUPT + NEW_SESSION 的非法组合）。
+    const effectiveTriggerMode = (input.triggerMode ?? 'NEW_SESSION').trim().toUpperCase();
+    const busyMode = input.busyMode !== undefined
+      ? input.busyMode
+      : (effectiveTriggerMode === 'NEW_SESSION' ? undefined : source.busyMode);
     // 源行存量值全部豁免 D4（review round 1）：源哨兵头里的旧 `{{...}}` 字面量
     // 随复制继承落到副本，副本落库的仍是同样的字面量，执行态与源哨兵一致（原样直发）。
-    return { input: { ...input, headers, body, autoPauseThreshold }, legacyHeaderValues: new Set(Object.values(storedHeaders)) };
+    return { input: { ...input, headers, body, autoPauseThreshold, busyMode }, legacyHeaderValues: new Set(Object.values(storedHeaders)) };
   }
 
   /**
@@ -1780,6 +1822,7 @@ export class WatcherService {
       lastChangedAt: row.lastChangedAt,
       consecutiveFailures: Number(row.consecutiveFailures ?? 0),
       triggerMode: row.triggerMode,
+      busyMode: effectiveBusyMode(row),
       reuseSessionId: row.reuseSessionId ?? null,
       specifiedSessionId: row.specifiedSessionId ?? null,
       autoPauseThreshold: row.autoPauseThreshold ?? null,
@@ -1803,6 +1846,12 @@ function canonicalHeaders(headers: Record<string, string> | null): Record<string
 }
 
 /** 库内原文 → 用于与入参比对的原始值（判定字段是否变化）。 */
+function effectiveBusyMode(row: Pick<SignalWatcher, 'triggerMode' | 'busyMode'>): SignalBusyMode {
+  // NEW_SESSION 恒为 QUEUE：防御存量/外部改库留下的非法组合（API 写入已保证不产生）。
+  if (row.triggerMode === 'NEW_SESSION') return 'QUEUE';
+  return row.busyMode ?? 'QUEUE';
+}
+
 function existingRaw(existing: SignalWatcher, field: keyof WatcherInput, service: WatcherService): unknown {
   switch (field) {
     case 'url': return existing.url;

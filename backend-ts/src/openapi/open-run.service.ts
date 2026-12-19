@@ -8,7 +8,8 @@ import type { SessionSource } from '../session/session.repository.js';
 import { acquireSessionLock } from '../schedule/scheduled-task.service.js';
 import { isActivePhase } from '../session/session-vo.js';
 import type { MessageQueueSource } from '../session/types.js';
-import type { SignalEnqueueMode, SignalEnqueueOutcome } from '../session/message-queue.service.js';
+import type { SignalBusyMode } from '@mao/contracts';
+import type { SignalEnqueueMode, SignalEnqueueOutcome, SignalQueueInput } from '../session/message-queue.service.js';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
 
 /**
@@ -28,6 +29,11 @@ export interface OpenRunSignal {
    * 'CHECK'=自动停用后的排查触发——独立成条，不参与合并、不探测队尾。
    */
   kind?: 'CHANGE' | 'CHECK';
+  /**
+   * 忙时行为（V244）：缺省/'QUEUE'=排队等待；'INTERRUPT'=插队纠偏（队首插入并打断当前主执行）。
+   * 非法值归一为 QUEUE，不影响整条身份的有效性。
+   */
+  busyMode?: SignalBusyMode;
 }
 
 /** 入队成功的统一结果：不启动新一轮，由原调度器继续消费。 */
@@ -42,7 +48,9 @@ function normalizeSignal(signal: OpenRunSignal | null | undefined): OpenRunSigna
   if (typeof signal.triggeredAt !== 'string' || signal.triggeredAt.trim() === '') return null;
   // kind 缺省归一为 'CHANGE'（普通变化触发）；CHECK 排查触发原样保留
   const kind = signal.kind === 'CHECK' ? 'CHECK' : 'CHANGE';
-  return { watcherId: signal.watcherId, triggeredAt: signal.triggeredAt, kind };
+  // 忙时行为白名单归一：只有显式 INTERRUPT 保留，其余一律 QUEUE；不得因非法值把整条 signal 判 null
+  const busyMode: SignalBusyMode = signal.busyMode === 'INTERRUPT' ? 'INTERRUPT' : 'QUEUE';
+  return { watcherId: signal.watcherId, triggeredAt: signal.triggeredAt, kind, busyMode };
 }
 
 /** 与 ScheduledTaskService.executeTask 同构的精简执行依赖（决策 2：不重构 schedule 域）。 */
@@ -83,9 +91,14 @@ export interface OpenRunDeps {
     enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<unknown>;
     /** 哨兵专用入队（技术方案 2026-12-15 §4.1）：同事务内决定追加队尾还是另插一条。 */
     enqueueSignal(
-      input: { sessionId: number; userId: number; content: string; watcherId: number; triggeredAt: string; kind?: 'CHANGE' | 'CHECK' },
+      input: SignalQueueInput,
       mode: SignalEnqueueMode,
     ): Promise<SignalEnqueueOutcome>;
+    /**
+     * 哨兵插队入队（V244）：插到插队带末尾/普通消息之前并重排 sort_order，返回队列项 id。
+     * 可选以兼容精简测试桩；缺失时 OpenRun 降级为按排队处理。
+     */
+    enqueueSignalInterrupt?(input: SignalQueueInput): Promise<{ queueId: number }>;
   };
   harnessService: {
     executeFromEvent(sessionId: number, executionId: string, listener: unknown): Promise<void>;
@@ -112,6 +125,11 @@ export interface OpenRunDeps {
    * 由装配层接 StreamingWsHandler 的队列推送入口。失败只记录，不回滚已提交的触发。
    */
   onQueueChanged?: ((sessionId: number, userId: number) => Promise<void>) | null;
+  /**
+   * 插队纠偏启动回调（V244）：消息插到队首后调用，装配层接 StreamingWsHandler.interruptQueued。
+   * 只做内存标记与异步提交，必须同步返回；缺失或抛错只记日志，消息留在队首由队列消费。
+   */
+  interruptQueued?: (sessionId: number, userId: number, queueId: number) => void;
   /** 注入的 live WS 执行路径（createScheduledLiveExecution）；null 时走 no-op listener 兜底。 */
   liveExecution: ((session: Session, userId: number, executionId: string, savedMessage: Message, startedAt?: number, scheduledTaskId?: number | null, source?: 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIGNAL' | null, triggerMeta?: { kind: 'SCHEDULED' | 'SIGNAL'; refId: number | null } | null) => Promise<void>) | null;
 }
@@ -275,8 +293,10 @@ export class OpenRunService {
         // 只处理已在排队的同源消息，不改变其它来源的调度优先级；新建会话不可能命中，跳过探测。
         // 队列接下来不会被自动消费时（失败暂停 / 调度暂停 / 子任务结果在等）也不追加：
         // 否则这次触发会被记为成功却一直留在队列里，保持原「直接执行」口径更安全。
-        // CHECK（排查触发）跳过同源队尾探测，独立成条直跑。
-        if (signal != null && !isCheck && input.sessionId != null && await this.queueWillDrain(dispatch, sessionId)) {
+        // CHECK（排查触发）跳过同源队尾探测，独立成条直跑；
+        // INTERRUPT（V244 插队纠偏）同样跳过探测：空闲时直接执行新一轮，不并入旧排队消息。
+        if (signal != null && !isCheck && signal.busyMode !== 'INTERRUPT' && input.sessionId != null
+          && await this.queueWillDrain(dispatch, sessionId)) {
           const probe = await this.enqueueSignal(input, sessionId, message, signal, 'onlyIfMatching');
           if (probe !== 'miss') {
             admitOnce(sessionId);
@@ -338,8 +358,52 @@ export class OpenRunService {
       admitOnce(sessionId);
       return queuedResult(sessionId);
     }
+    // 插队纠偏（V244）：会话忙或预约被拒时把消息插到队首并启动打断流程
+    if (signal.busyMode === 'INTERRUPT') {
+      return this.enqueueInterrupt(input, sessionId, message, signal, admitOnce);
+    }
     await this.enqueueSignal(input, sessionId, message, signal, 'always');
     admitOnce(sessionId);
+    return queuedResult(sessionId);
+  }
+
+  /**
+   * 插队纠偏入队（V244）：消息插到队首（插队带末尾/普通消息之前），提交后刷新队列快照、
+   * 调用准入回调，再同步启动打断流程并立即返回（不在 60 秒窗口里等旧任务收尾）。
+   * `enqueueSignalInterrupt` 缺失（精简测试桩）降级为按排队处理；打断启动抛错只记日志，
+   * 消息已留在队首由队列后续消费，不判触发失败、不丢消息。
+   */
+  private async enqueueInterrupt(
+    input: OpenRunInput, sessionId: number, message: string, signal: OpenRunSignal, admitOnce: (id: number) => void,
+  ): Promise<OpenRunResult> {
+    const queue = this.deps.messageQueueService;
+    if (queue.enqueueSignalInterrupt == null) {
+      console.warn(`哨兵插队入队未装配，降级为排队, sessionId=${sessionId}, watcherId=${signal.watcherId}`);
+      await this.enqueueSignal(input, sessionId, message, signal, 'always');
+      admitOnce(sessionId);
+      return queuedResult(sessionId);
+    }
+    const { queueId } = await queue.enqueueSignalInterrupt({
+      sessionId,
+      userId: input.userId,
+      content: message,
+      watcherId: signal.watcherId,
+      triggeredAt: signal.triggeredAt,
+      // kind 必须透传：队列层用它把 CHECK 排查触发排除在合并身份之外（V243）
+      kind: signal.kind,
+    });
+    await this.notifyQueueChanged(sessionId, input.userId);
+    // admitOnce 不能漏：排查触发只认 onAdmitted，漏调会让排查会话 60 秒后误判「未能启动」
+    admitOnce(sessionId);
+    if (this.deps.interruptQueued == null) {
+      console.warn(`哨兵插队打断未装配，消息留在队首由队列消费, sessionId=${sessionId}, queueId=${queueId}`);
+      return queuedResult(sessionId);
+    }
+    try {
+      this.deps.interruptQueued(sessionId, input.userId, queueId);
+    } catch (e) {
+      console.warn(`哨兵插队打断启动失败, sessionId=${sessionId}, queueId=${queueId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
     return queuedResult(sessionId);
   }
 

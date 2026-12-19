@@ -40,6 +40,7 @@ export class MysqlSignalWatcherRepository {
       triggerMode: watcher.triggerMode,
       reuseSessionId: watcher.reuseSessionId,
       specifiedSessionId: watcher.specifiedSessionId,
+      busyMode: watcher.busyMode,
       autoPauseThreshold: watcher.autoPauseThreshold,
     });
   }
@@ -140,6 +141,7 @@ export class MysqlSignalWatcherRepository {
     if (patch.triggerMode !== undefined) row.triggerMode = patch.triggerMode;
     if (patch.reuseSessionId !== undefined) row.reuseSessionId = patch.reuseSessionId;
     if (patch.specifiedSessionId !== undefined) row.specifiedSessionId = patch.specifiedSessionId;
+    if (patch.busyMode !== undefined) row.busyMode = patch.busyMode;
     if (patch.autoPauseThreshold !== undefined) row.autoPauseThreshold = patch.autoPauseThreshold;
     const keys = Object.keys(row);
     if (keys.length === 0) return Promise.resolve(false);

@@ -121,8 +121,11 @@ export interface ToolMessageSave {
   resultTruncated?: boolean;
 }
 
-/** 取消原因：USER=用户主动停止（占位文案写「已被用户停止」）；DRAIN=排空/停机（通用中断文案）。 */
-export type CancelReason = 'USER' | 'DRAIN';
+/**
+ * 取消原因：USER=用户主动停止（占位文案写「已被用户停止」）；DRAIN=排空/停机（通用中断文案）；
+ * SIGNAL=信号哨兵插队打断（V244，同样走通用中断文案，不谎称用户主动停止）。
+ */
+export type CancelReason = 'USER' | 'DRAIN' | 'SIGNAL';
 
 export class AgentLoop {
   private readonly cancelFlags = new Map<number, AtomicBoolean>();
