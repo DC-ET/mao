@@ -401,6 +401,8 @@ describe('ScheduledTaskService', () => {
     expect(live).toHaveBeenCalledWith(
       expect.objectContaining({ id: 11 }), 7, expect.any(String), expect.objectContaining({ id: 88 }),
       expect.any(Number), 1,
+      // 第 7/8 参（V242）：source 未传 + 触发进度卡元数据（SCHEDULED refId=任务 id）。
+      undefined, { kind: 'SCHEDULED', refId: 1 },
     );
     expect(harness.executeFromEvent).not.toHaveBeenCalled();
     expect(terminal.finishExecution).not.toHaveBeenCalled();

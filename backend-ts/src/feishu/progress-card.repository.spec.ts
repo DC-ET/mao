@@ -18,7 +18,8 @@ describe('MysqlFeishuProgressCardRepository', () => {
     });
     expect(db.execute).toHaveBeenCalledWith(
       expect.stringContaining('ON DUPLICATE KEY UPDATE'),
-      [7, 3, 'om_card_1', 'group', 'oc_chat', 'ou_sender'],
+      // V242：新增 execution_id / trigger_kind / trigger_label 三列（入站路径/旧数据为 null）。
+      [7, 3, 'om_card_1', 'group', 'oc_chat', 'ou_sender', null, null, null],
     );
   });
 

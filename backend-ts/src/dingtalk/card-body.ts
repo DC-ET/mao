@@ -45,8 +45,15 @@ export function progressCardParams(input: {
   senderUserid: string;
   /** 完成卡点踩态：true 时「👎 不满意」按钮文案翻转为「已点踩 · 再点取消」（飞书同款 toggle）。 */
   disliked?: boolean;
+  /**
+   * 触发来源行（方案 2026-12-19 §6.4）：仅系统触发路径传入，拼接在状态行之前作为正文首行；
+   * 纯文本拼接，不改模板变量协议。普通用户消息卡不传。
+   */
+  triggerLabel?: string;
 }): Record<string, string> {
   const sections: string[] = [statusLineOf(input.status, input.round, input.elapsedMs)];
+  const triggerLabel = input.triggerLabel?.trim() ?? '';
+  if (triggerLabel !== '') sections.splice(1, 0, triggerLabel);
   const detail = input.detail?.trim() ?? '';
   if (detail !== '') sections.push(detail);
   const tools = (input.tools ?? []).filter((tool) => tool.trim() !== '');

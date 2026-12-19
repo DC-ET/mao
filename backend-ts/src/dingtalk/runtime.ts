@@ -44,6 +44,7 @@ import { dingtalkAuthorizeUrl, exchangeUserAccessToken, fetchUnionId, fetchUseri
 import { MysqlDingtalkPendingBindingRepository } from './pending-binding.repository.js';
 import { DINGTALK_DISLIKE_SOURCE } from '../feedback/feedback.repository.js';
 import { MysqlDingtalkProgressCardRepository } from './progress-card.repository.js';
+import { DingtalkRunProgressAdapter } from './run-progress-adapter.js';
 import { deliverScheduledDingtalkReply } from './scheduled-result.js';
 import { bindingCardParam, fileMessageParam, imageMessageParam, sendDingtalkMarkdown, sendDingtalkMessage, type DingtalkSendTarget as OutboundTarget } from './send.service.js';
 import { PASSWORD_BIND_LINK_TTL_MS } from '../channel-bind/bind-flow.js';
@@ -80,6 +81,8 @@ export interface DingtalkRuntime {
   hasRunningSession(sessionId: number): boolean;
   /** 定时任务 / 无进度卡的恢复终态：把最终回复推回原钉钉会话。非钉钉会话直接返回。 */
   pushScheduledResult(sessionId: number, text: string): Promise<void>;
+  /** 触发进度卡钉钉适配器工厂（方案 2026-12-19）：复用运行时内部凭据/模板/映射依赖。 */
+  createRunProgressAdapter(db: Db): DingtalkRunProgressAdapter;
 }
 
 type StreamCtor = new (options: { clientId: string; clientSecret: string; keepAlive?: boolean }) => DingtalkStreamClient;
@@ -617,6 +620,16 @@ export function createDingtalkRuntime(deps: {
   return {
     mediaSend,
     pushScheduledResult,
+    /** 触发进度卡钉钉适配器工厂（方案 2026-12-19 §6.3）：内部凭据/模板/映射复用，装配层直接拿成品。 */
+    createRunProgressAdapter: (db: Db) => new DingtalkRunProgressAdapter({
+      db,
+      fetchImpl,
+      credentialsOf,
+      tokenOf: (bot, secret) => tokens.getAccessToken(bot.clientId, secret),
+      templateOf,
+      upsertProgressCard: (row) => progressRepo.upsert(row),
+      sessionDetailUrl: (sessionId) => sessionDetailUrl(sessionId),
+    }),
     registerRoutes(app) {
       registerDingtalkBotRoutes(app, {
         repository: bots,

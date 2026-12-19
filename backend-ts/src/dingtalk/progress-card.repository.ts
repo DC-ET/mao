@@ -7,6 +7,10 @@ export interface DingtalkProgressCardRow {
   chatType: string;
   conversationId: string | null;
   senderUserid: string | null;
+  /** 建卡执行的 executionId（V242）；入站路径/旧数据为 null。 */
+  executionId?: string | null;
+  triggerKind?: string | null;
+  triggerLabel?: string | null;
 }
 
 export function mapProgressCardRow(row: Record<string, unknown>): DingtalkProgressCardRow | null {
@@ -31,11 +35,13 @@ export class MysqlDingtalkProgressCardRepository {
 
   async upsert(row: DingtalkProgressCardRow): Promise<void> {
     await this.db.execute(
-      `INSERT INTO dingtalk_progress_card (session_id, bot_id, out_track_id, chat_type, conversation_id, sender_userid)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO dingtalk_progress_card (session_id, bot_id, out_track_id, chat_type, conversation_id, sender_userid, execution_id, trigger_kind, trigger_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE bot_id = VALUES(bot_id), out_track_id = VALUES(out_track_id),
-         chat_type = VALUES(chat_type), conversation_id = VALUES(conversation_id), sender_userid = VALUES(sender_userid)`,
-      [row.sessionId, row.botId, row.outTrackId, row.chatType, row.conversationId, row.senderUserid],
+         chat_type = VALUES(chat_type), conversation_id = VALUES(conversation_id), sender_userid = VALUES(sender_userid),
+         execution_id = VALUES(execution_id), trigger_kind = VALUES(trigger_kind), trigger_label = VALUES(trigger_label)`,
+      [row.sessionId, row.botId, row.outTrackId, row.chatType, row.conversationId, row.senderUserid,
+        row.executionId ?? null, row.triggerKind ?? null, row.triggerLabel ?? null],
     );
   }
 
