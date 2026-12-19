@@ -1367,7 +1367,8 @@ export class SessionService {
     tokenCount: number | null,
     modelId: number | null,
     metadata?: string | null,
-  ): Promise<Message> {    const message: Message = {
+  ): Promise<Message> {
+    const message: Message = {
       sessionId,
       role,
       thinkingContent,

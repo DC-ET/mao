@@ -1626,9 +1626,13 @@ describe('HarnessService 两段式落库与取消占位（技术方案 2026-12-1
   });
 
   it('取消占位：文案按 stoppedByUser 两档 + 只带工具名', async () => {
-    const h = makePersistHarness(null);
+    // db 需 truthy：onSaveCancelPlaceholders 与另外两个回调一样带 this.db 门控（无 db 时
+    // 事务①不可能成功、assistantRoundId 恒 null，loop 不会调到占位回调）。占位落库走
+    // sessionService.saveCancelPlaceholders mock，不直接使用 db 连接。
+    const h = makePersistHarness({});
     const ctx = new AgentExecutionContext();
     const cb = h.service.createPersistenceCallback(10, ctx);
+    expect(cb.onSaveCancelPlaceholders).toBeTypeOf('function');
     await cb.onSaveCancelPlaceholders!([{ toolCallId: 'call-1', toolName: 'shell' }], true);
     const [session, ids, stopped, textOf] = h.sessionService.saveCancelPlaceholders.mock.calls[0];
     expect(session).toBe(10);

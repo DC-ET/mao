@@ -11,6 +11,7 @@ import { stripImageUrlLines } from '../util/image-url-annotation.js';
 import { normalizeReportedLocalSkillsDir } from '../../harness/skill/local-skills-dir.js';
 import { queueWaitMsOf } from '../../openapi/open-api-call-log.logic.js';
 import { isDeployResumingPhase } from '../../harness/core/deploy-interrupt.js';
+import type { CancelReason } from '../../harness/core/agent-loop.js';
 import { CompositeAgentEventListener } from '../../harness/core/composite-agent-event-listener.js';
 import { channelAssistantReply } from '../util/citation-markers.js';
 
@@ -256,7 +257,7 @@ export interface WsHandlerDeps {
   agentLoop: {
     registerCancelFlag(sessionId: number): { get(): boolean; set(v: boolean): void };
     removeCancelFlag(sessionId: number): void;
-    requestCancel(sessionId: number, reason?: 'USER' | 'DRAIN'): void;
+    requestCancel(sessionId: number, reason?: CancelReason): void;
     /** 查询本实例在途执行的取消标志（含崩溃恢复/通道入站注册的），用于区分「执行未提交」与「执行在 handler 簿记外运行」。 */
     getCancelFlag?(sessionId: number): { get(): boolean; set(v: boolean): void } | undefined;
   };

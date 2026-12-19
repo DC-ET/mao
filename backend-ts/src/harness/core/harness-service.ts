@@ -265,7 +265,9 @@ export class HarnessService {
       ) => this.persistToolResults(
         targetSessionId, context, assistantId, toolCalls, toolMessages, toolResults, privateIds,
       ) : undefined,
-      onSaveCancelPlaceholders: this.sessionService.saveCancelPlaceholders ? (
+      // db 门控与另外两个回调一致：db 为 null（无库装配）时事务①不会成功、assistantRoundId 恒 null，
+      // loop 也不会调到本回调；这里再显式收窄，避免无库环境误装配。
+      onSaveCancelPlaceholders: this.db && this.sessionService.saveCancelPlaceholders ? (
         toolCallIds, stoppedByUser,
       ) => this.persistCancelPlaceholders(targetSessionId, toolCallIds, stoppedByUser) : undefined,
     };
@@ -359,6 +361,14 @@ export class HarnessService {
    * 两段式·事务②（技术方案 2026-12-19 §3.2.2-1/2）：回写带 summary 的 toolCalls JSON +
    * 幂等 upsert 全部 TOOL 行 + subagent DELIVERED 标记 + file changes。TOOL 逐条独立写入，
    * 同 toolCallId 已有行（占位符/压缩重载竞态残留）则 UPDATE 覆盖，防双行。
+   *
+   * 原子性说明（评审 2026-12-19 P1-3）：与旧 persistToolRound 的单 db.transaction 不同，
+   * 这里是逐条自动提交（updateAssistantToolCalls → upsertToolResult 循环 → markSubagentDelivered），
+   * 不再持有行锁/FOR UPDATE。刻意接受以换取 upsert 幂等与压缩重载竞态下的覆盖语义。部分失败
+   * （某条 upsert/DELIVERED 抛错）会使 execute reject、会话 FAILED，但可自愈：恢复执行前
+   * runRecovery 统一 cleanupIncompleteTail 给缺的 TOOL 补占位、已有行 foundIds 命中跳过，
+   * PENDING subagent 由 subagent-recovery-coordinator 重投（DELIVERED 的 CAS UPDATE
+   * `WHERE delivery_status='PENDING'` 保证不双投）；saveFileChanges 本就在旧事务外，非本次回归。
    */
   private async persistToolResults(
     targetSessionId: number,

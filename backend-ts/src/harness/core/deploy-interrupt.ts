@@ -1,3 +1,5 @@
+import type { CancelReason } from './agent-loop.js';
+
 /** 拆通道前留给在途循环退出的时间。模型流约 50ms 看到取消标记；长工具在通道关闭后失败返回，结果不再落库。 */
 export const DRAIN_CANCEL_WAIT_MS = 5_000;
 
@@ -6,7 +8,7 @@ export interface InterruptDrainingExecutionsOpts {
   /** 仅当会话仍是 RUNNING / RESUMING 时返回 true。没标上的不取消。 */
   markInterrupted: (sessionId: number) => Promise<boolean>;
   /** 排空取消走 DRAIN 原因（技术方案 2026-12-19 §3.2.1-4）：恢复占位用通用中断文案，不写「用户已取消」。 */
-  requestCancel: (sessionId: number, reason?: 'USER' | 'DRAIN') => void;
+  requestCancel: (sessionId: number, reason?: CancelReason) => void;
   stillActive: () => number[];
   waitMs?: number;
   sleep?: (ms: number) => Promise<void>;

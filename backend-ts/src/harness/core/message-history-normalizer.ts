@@ -16,13 +16,17 @@ export function missingToolResultText(toolName: string | null): string {
 }
 
 /**
- * 判断 TOOL 行内容是否为系统补写的占位（技术方案 2026-12-19 §3.2.3）：占位现带工具名，
- * 按前缀与通用文案两种形态判定。旧数据（无工具名的原文案）同样命中。
+ * 判断 TOOL 行内容是否为系统补写的占位（技术方案 2026-12-19 §3.2.3）：占位现带工具名。
+ * 按「行首 [系统] + 已知占位句式」锚定判定，避免真实工具输出（如 read_file 读到含旧占位
+ * 文案的日志）正文里出现同一句就被误判；旧数据（无工具名的原文案）与用户停止档同样命中。
  */
+const MISSING_OUTPUT_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|该工具调用)没有对应输出/;
+const USER_STOPPED_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|工具调用)已被用户主动停止，未产生结果/;
+
 export function isMissingToolResultContent(content: string | null | undefined): boolean {
   if (!content) return false;
-  return content === MISSING_TOOL_RESULT_PLACEHOLDER || content.startsWith('[系统] ') && content.includes('没有对应输出')
-    || content.includes('已被用户主动停止，未产生结果');
+  if (content === MISSING_TOOL_RESULT_PLACEHOLDER) return true;
+  return MISSING_OUTPUT_PLACEHOLDER_RE.test(content) || USER_STOPPED_PLACEHOLDER_RE.test(content);
 }
 
 export const MessageHistoryNormalizer = {
