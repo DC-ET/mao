@@ -105,6 +105,11 @@ async function handleItemClick(item: InboxItem) {
     window.dispatchEvent(new CustomEvent('open_usage_drawer', { detail: { tab: 'budget' } }))
     return
   }
+  // 哨兵自动停用但排查会话未能启动/超时：正文已含失败原因，本就没有可跳转的会话，
+  // 不再弹「该通知没有关联会话」的死端警告（评审 P2-3）；上面 markRead 已完成已读收敛。
+  if (item.kind === 'WATCHER_DISABLED' && item.sessionId == null) {
+    return
+  }
   if (item.sessionId == null) {
     ElMessage.warning('该通知没有关联会话')
     return

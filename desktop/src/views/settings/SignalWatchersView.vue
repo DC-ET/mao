@@ -269,6 +269,7 @@
             <el-switch
               v-model="autoPauseEnabled"
               aria-label="连续失败自动暂停开关"
+              @change="onAutoPauseToggle"
             />
             <el-input-number
               v-if="autoPauseEnabled"
@@ -753,19 +754,31 @@ const bodyPlaceholder = computed(() => {
 })
 
 /**
- * 自动暂停开关与阈值输入的桥接（V243）：开关开时预填建议阈值 5，
- * 关闭时表单值归 null。阈值输入直接绑定 form.autoPauseThreshold（null=关）。
+ * 自动暂停开关为独立本地态（V243）：不能从 form.autoPauseThreshold != null 派生——
+ * 否则清空数字输入（threshold 临时为 null）会立刻把开关派生为关、v-if 移除输入框（评审 P2-2）。
+ * 仅在对话框打开（新建/编辑/复制回填）后按阈值同步一次；开关切换由 onAutoPauseToggle 处理默认值与清空。
  */
-const autoPauseEnabled = computed({
-  get: () => form.autoPauseThreshold != null,
-  set: (on: boolean) => {
-    form.autoPauseThreshold = on ? DEFAULT_AUTO_PAUSE_THRESHOLD : null
-  }
+const autoPauseEnabled = ref(false)
+function syncAutoPauseEnabled(): void {
+  autoPauseEnabled.value = form.autoPauseThreshold != null
+}
+function onAutoPauseToggle(on: boolean | string | number): void {
+  const enabled = Boolean(on)
+  autoPauseEnabled.value = enabled
+  form.autoPauseThreshold = enabled
+    ? (form.autoPauseThreshold ?? DEFAULT_AUTO_PAUSE_THRESHOLD)
+    : null
+}
+// 三个打开入口（create/edit/copy）都在同步回填后把 dialogVisible 置 true；watch 在同一轮 flush
+// 读到最终阈值并初始化开关。程序化改 ref 不触发 el-switch 的 change，故不会用默认值覆盖回填。
+watch(dialogVisible, (visible) => {
+  if (visible) syncAutoPauseEnabled()
 })
-const autoPauseThresholdInput = computed({
-  get: () => form.autoPauseThreshold ?? DEFAULT_AUTO_PAUSE_THRESHOLD,
-  set: (v: number | null) => {
-    form.autoPauseThreshold = v
+const autoPauseThresholdInput = computed<number | null>({
+  get: () => form.autoPauseThreshold,
+  set: (v) => {
+    // 清空时 el-input-number 给 null/undefined：归一为 null，但不关闭开关（enabled 是独立本地态）。
+    form.autoPauseThreshold = v ?? null
   }
 })
 
@@ -787,6 +800,8 @@ const canSubmit = computed(() => {
   if (form.promptTemplate.trim() === '') return false
   // 指定会话模式必须已选择执行会话（服务端 normalizeInput 也会拦，这里给表单即时反馈）
   if (form.triggerMode === 'SPECIFIED_SESSION' && form.specifiedSessionId == null) return false
+  // 开关开着但数字被清空：需填回阈值或关掉开关，避免提交 null（=关）却显示开启的不一致
+  if (autoPauseEnabled.value && form.autoPauseThreshold == null) return false
   // 自动停用阈值开启时必须为 1~100 整数（服务端同口径校验兜底）
   if (form.autoPauseThreshold != null
     && (!Number.isInteger(form.autoPauseThreshold)
