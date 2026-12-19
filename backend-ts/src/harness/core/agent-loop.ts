@@ -109,7 +109,7 @@ export interface MessagePersistenceCallback {
 export function cancelPlaceholderText(toolName: string | null, stoppedByUser: boolean): string {
   const tool = toolName ? `工具 ${toolName} 的调用` : '工具调用';
   return stoppedByUser
-    ? `[系统] ${tool}已被用户主动停止，未产生结果。请勿假定已成功；是否继续由用户决定。`
+    ? `[系统] ${tool}已被用户主动停止（执行中止，结果可能未及保存或状态未知）。请勿假定已成功；是否继续由用户决定。`
     : `[系统] ${tool}没有对应输出（执行被中断或结果未保存）。请勿假定已成功；如仍需要请先核实实际状态再决定是否重试。`;
 }
 
@@ -622,8 +622,9 @@ export class AgentLoop {
               assistantRoundId, pendingSaveToolCalls, pendingToolSaves,
               toolResults, privateIds,
             ));
-          } else if (persistenceCallback.onSaveToolRound) {
-            // 降级/兼容口径（§3.2.2-2）：事务①未落（失败或回调未装配）时回退整轮单事务。
+          } else if (persistenceCallback.onSaveToolRound && assistantRoundId == null) {
+            // 降级/兼容口径（§3.2.2-2）：仅事务①未落（assistantRoundId=null：失败或回调未装配）时
+            // 回退整轮单事务；assistantRoundId 已落却缺 onSaveToolResults 的残缺装配不回退旧整轮，避免双 ASSISTANT。
             await Promise.resolve(persistenceCallback.onSaveToolRound(
               pendingSave, pendingThinking, pendingSaveToolCalls, pendingToolSaves,
               toolResults, pendingSaveUsage ?? undefined,

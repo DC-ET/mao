@@ -103,7 +103,7 @@ export function createShutdownHandler(deps: ShutdownDeps): () => Promise<void> {
     const marked = await interruptDrainingExecutions({
       sessionIds: interrupted,
       markInterrupted: (sessionId) => sessionService.markInterruptedIfActive(sessionId),
-      requestCancel: (sessionId) => agentLoop.requestCancel(sessionId),
+      requestCancel: (sessionId, reason) => agentLoop.requestCancel(sessionId, reason),
       stillActive: () => listInFlightSessionIds(),
       onMarkError: (sessionId, error) => {
         console.error(`标记被中断会话失败, sessionId=${sessionId}: ${errorText(error)}`);

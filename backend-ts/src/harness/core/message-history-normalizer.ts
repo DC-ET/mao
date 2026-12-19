@@ -20,8 +20,12 @@ export function missingToolResultText(toolName: string | null): string {
  * 按「行首 [系统] + 已知占位句式」锚定判定，避免真实工具输出（如 read_file 读到含旧占位
  * 文案的日志）正文里出现同一句就被误判；旧数据（无工具名的原文案）与用户停止档同样命中。
  */
-const MISSING_OUTPUT_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|该工具调用)没有对应输出/;
-const USER_STOPPED_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|工具调用)已被用户主动停止，未产生结果/;
+// 裸「工具调用」备选：agent-loop 的 cancelPlaceholderText(null 名) 用裸「工具调用没有对应输出」，
+// 与 normalizer 的「该工具调用」回落不同，需一并命中（评审 P2-2）。
+const MISSING_OUTPUT_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|该工具调用|工具调用)没有对应输出/;
+// USER 档新旧两版措辞都要识别：旧版「…已被用户主动停止，未产生结果」；新版软化绝对化表述为
+// 「…已被用户主动停止（执行中止，结果可能未及保存或状态未知）」（评审 P1-1：取消竞态窄窗口下工具可能已完成）。
+const USER_STOPPED_PLACEHOLDER_RE = /^\[系统\] (?:工具 .+ 的调用|工具调用)已被用户主动停止(?:，未产生结果|（执行中止，)/;
 
 export function isMissingToolResultContent(content: string | null | undefined): boolean {
   if (!content) return false;
