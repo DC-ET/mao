@@ -1285,12 +1285,14 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // FALLBACK_SENDING，若走带闸门的 pushFinalReplyIfApplicable 会被 defer 自我拦截（评审 P0-1）。
   channelRunProgress.setFallbackSender({
     send: async (sessionId, _channel) => scheduledService.pushFinalReplyIfApplicableBypassingProgressDedup(sessionId),
-    targetHash: async (sessionId, channel) => {
+    targetHash: async (sessionId, channel, ownerUserId) => {
       const adapter = channelRunProgress.adapterOf(channel);
       if (adapter == null) return null;
-      // 指纹仅依赖（channel, sessionId, botId）：会话绑定不可变，按 adapter 当前目标重算。
+      // 指纹仅依赖（channel, sessionId, botId），但解析目标要按账本行属主查通道绑定：
+      // 写死 userId=0 时钉钉私聊查不到绑定 → 误判漂移、兜底文本被静默拦截（评审 P0）。
+      const userId = ownerUserId ?? 0;
       return adapter.resolveTargetHash({
-        sessionId, executionId: '', userId: 0, runtimeUserId: 0, source: channel,
+        sessionId, executionId: '', userId, runtimeUserId: userId, source: channel,
         trigger: { kind: 'SCHEDULED', refId: null },
       });
     },

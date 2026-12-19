@@ -131,8 +131,12 @@ export interface ProgressTerminalOutcome {
 /** 旧结果推送回退发送回调：由装配层注入（最终文本推送 + 目标重算），失败可重试。 */
 export interface ProgressFallbackSender {
   send(sessionId: number, channel: ProgressChannel): Promise<void>;
-  /** 重算目标指纹；与建卡时不一致返回 false，防止改绑后把结果推到旧目标。 */
-  targetHash(sessionId: number, channel: ProgressChannel): Promise<string | null>;
+  /**
+   * 重算目标指纹；解析不到目标或与建卡指纹不一致时返回 null/不匹配，防止改绑后把结果推到旧目标。
+   * ownerUserId 为账本行属主（建卡时的 ctx.userId）：通道按属主查绑定，重算必须透传，
+   * 不能用占位 0——钉钉私聊会查不到绑定而误判目标漂移，把兜底文本静默拦截（评审 P0）。
+   */
+  targetHash(sessionId: number, channel: ProgressChannel, ownerUserId?: number | null): Promise<string | null>;
 }
 
 /** 无限回退防护：兜底最多重试次数，超过直接 FAIL_OUT 并告警。 */
@@ -354,7 +358,7 @@ export class ChannelRunProgressService {
     // 兜底前重算目标指纹：改绑后不得把结果推回旧目标（方案 §8）。
     let hash: string | null = null;
     try {
-      hash = await this.fallbackSender.targetHash(sessionId, channel);
+      hash = await this.fallbackSender.targetHash(sessionId, channel, row.ownerUserId);
     } catch (e) {
       console.warn(`触发进度卡兜底目标重算失败, sessionId=${sessionId} channel=${channel}: ${errorText(e)}`);
     }

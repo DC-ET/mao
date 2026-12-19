@@ -187,6 +187,33 @@ describe('触发任务通道进度卡账本', () => {
     expect(sent).toBe(0);
   });
 
+  it('兜底重算透传账本行属主：钉钉私聊不再因 userId=0 误判漂移而吞掉文本（评审 P0）', async () => {
+    const expectedHash = progressTargetHash(3, 1, 'dingtalk');
+    let sent = 0;
+    const targetHashCalls: Array<{ ownerUserId?: number | null }> = [];
+    const { service } = fixture({
+      send: async () => { sent += 1; },
+      // 模拟真实 create-app→钉钉 adapter：重算拿不到属主（0/undefined）时私聊查不到绑定 → null；
+      // 透传账本行真实属主时才能解析出与建卡一致的指纹。
+      targetHash: async (_sessionId, _channel, ownerUserId) => {
+        targetHashCalls.push({ ownerUserId });
+        if (!ownerUserId) return null;
+        return expectedHash;
+      },
+    });
+    service.registerAdapter({
+      channel: 'dingtalk',
+      resolveTargetHash: async () => expectedHash,
+      create: async () => handle('dingtalk', 'dt_1', { ok: false }),
+    });
+    await service.begin({ ...ctx, source: 'dingtalk' });
+    await service.complete({ sessionId: 1, executionId: 'exec-1', source: 'dingtalk' }, 'done');
+    // 修复前：targetHash 只收到 (sid, channel)，ownerUserId 为 undefined → null → released 且不发送。
+    await expect(service.claimFinalFallback(1, 'exec-1', 'dingtalk')).resolves.toBe('sent');
+    expect(sent).toBe(1);
+    expect(targetHashCalls[0]?.ownerUserId).toBe(ctx.userId);
+  });
+
   it('claimFinalFallbackBySession：会话最新行判定；无账本行 passthrough', async () => {
     const { service } = fixture();
     expect(await service.claimFinalFallbackBySession(42, 'feishu')).toBe('passthrough');
