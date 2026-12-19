@@ -65,6 +65,11 @@ export interface BackgroundReviewDeps {
   /** 按 runId + 原目标幂等投递；失败由渠道重试，不得重新执行模型。 */
   deliverIm(reply: ReviewTarget & { messageId: number; text: string }): Promise<void>;
   /**
+   * 进度卡已呈现最终结果时把 delivery 行收敛为 SENT（评审 P0-2）：persist 事务已把行置
+   * PENDING，跳过 deliverIm 会留下 30s 后重发的待投递记录。按 (sessionId, runId) 定位。
+   */
+  markDeliverySent?(reply: ReviewTarget & { messageId: number }): Promise<void>;
+  /**
    * 触发进度卡（方案 2026-12-19 §5.3，可选注入）：authorizeIm 通过后、执行前建卡。
    * 返回 null（通道不可用/建卡失败）时走旧 deliverIm 路径，等于旧逻辑。
    */
@@ -73,6 +78,11 @@ export interface BackgroundReviewDeps {
   progressTerminal?(phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', ctx: {
     sessionId: number; executionId: string; source: 'feishu' | 'dingtalk';
   }, text?: string, messageId?: number): Promise<ProgressTerminalOutcome>;
+  /**
+   * 文本兜底成功后推进账本终态（评审 P1-4）：卡片终态失败（账本 FALLBACK_REQUIRED）但
+   * deliverIm 已送达同一条结果时调用，防止恢复扫描再 claim 重推。
+   */
+  progressSettleFallback?(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }): Promise<void>;
 }
 
 /** 只执行已预约的 RESULT_WAKE。领取/标记由 AgentLoop 做，确认/释放由调度器做。 */
@@ -239,12 +249,14 @@ export class BackgroundReviewRunner {
         stage = 'delivery';
         // 触发卡接管终态（方案 §5.3.3）：进度卡在 authorizeIm 建卡成功时，终态先更新卡片，
         // 成功（cardOwnsResult）则跳过 deliverIm 文本兜底；卡片失败走旧文本投递。
-        // enqueueIm 已把 delivery 置 PENDING，deliverIm 幂等，双路径收敛于文本兜底。
         if (progressHandle != null && progressSource != null && this.deps.progressTerminal != null) {
           try {
             const terminal = await this.deps.progressTerminal('COMPLETED',
               { sessionId: sid, executionId: runId, source: progressSource }, stripCitationMarkers(text), saved.messageId);
             if (terminal.cardOwnsResult) {
+              // 卡片已呈现结果：delivery 行仍停留 persist 事务写入的 PENDING，30s 后
+              // retryDeliveries 会把同一文本再发一遍（评审 P0-2）——必须显式收敛为 SENT。
+              await this.deps.markDeliverySent?.({ ...target, messageId: saved.messageId });
               return outcome;
             }
           } catch (e) {
@@ -252,6 +264,10 @@ export class BackgroundReviewRunner {
           }
         }
         await this.deps.deliverIm({ ...target, messageId: saved.messageId, text: stripCitationMarkers(text) });
+        // 文本兜底已送达同一条结果：推进账本终态，防止恢复扫描对 FALLBACK_REQUIRED 行重推（评审 P1-4）。
+        if (progressSource != null && this.deps.progressSettleFallback != null) {
+          await this.deps.progressSettleFallback({ sessionId: sid, executionId: runId, source: progressSource }).catch(() => undefined);
+        }
       }
       return outcome;
     } catch (err) {

@@ -14,6 +14,7 @@ import { buildFeishuProgressCard } from './progress-card.js';
 import { errorText } from '../common/errors.js';
 import {
   progressTargetHash,
+  triggerLabelOf,
   type ChannelProgressAdapter,
   type TriggeredProgressHandle,
   type TriggeredRunContext,
@@ -83,6 +84,7 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     if (chatId.trim() === '') return null;
     let receiveIdType: FeishuTargetRoute['receiveIdType'];
     let receiveId: string;
+    let senderUnionId = '';
     if (channel.chatType === 'p2p') {
       if (chatId.startsWith('p2p:union:')) {
         receiveIdType = 'union_id';
@@ -97,14 +99,22 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
         [ctx.userId],
       ).catch(() => null);
       if (binding?.unionId != null && receiveIdType === 'union_id' && binding.unionId !== receiveId) return null;
+      // 取消/重试按钮鉴权主体：原绑定 union（方案 §6.2「senderOpenId 从原绑定用户解析」）。
+      senderUnionId = String(binding?.unionId ?? '').trim();
     } else {
       receiveIdType = 'chat_id';
       receiveId = chatId;
+      // 群聊按会话归属用户解析绑定：缺失时取消/重试按钮退化（sender 为空不渲染），不阻塞建卡。
+      const binding = await this.deps.db.queryOne<{ unionId: string }>(
+        'SELECT union_id AS unionId FROM feishu_binding WHERE user_id=? AND deleted=0 LIMIT 1',
+        [ctx.userId],
+      ).catch(() => null);
+      senderUnionId = String(binding?.unionId ?? '').trim();
     }
     const threadRootMessageId = channel.chatType === 'group'
       ? await this.deps.feishuMessageService.findThreadRootMessageId(ctx.sessionId).catch(() => null)
       : null;
-    return { botId, appId: channel.appId, chatType: channel.chatType, receiveId, receiveIdType, threadRootMessageId, senderUnionId: '' };
+    return { botId, appId: channel.appId, chatType: channel.chatType, receiveId, receiveIdType, threadRootMessageId, senderUnionId };
   }
 
   async resolveTargetHash(ctx: TriggeredRunContext): Promise<string | null> {
@@ -122,7 +132,7 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     if (target == null) return null;
     const client = await this.deps.getFeishuClient(target.botId);
     if (client == null) return null;
-    const label = labelOf(ctx);
+    const label = triggerLabelOf(ctx.trigger);
     const cancelAction = { sessionId: ctx.sessionId, sender: target.senderUnionId, botId: target.botId };
     const startedAtMs = Date.now();
     const sessionDetailUrl = await this.deps.sessionDetailUrl?.(ctx.sessionId).catch(() => undefined);
@@ -169,6 +179,7 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     return {
       channel: this.channel,
       cardId: cardMessageId,
+      botId: target.botId,
       listener,
       complete: (text, messageId) => listener.complete(text, messageId),
       fail: (reason) => listener.fail(reason),
@@ -181,17 +192,3 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
   }
 }
 
-function labelOf(ctx: TriggeredRunContext): string {
-  const names = (ctx.trigger.names ?? []).map((name) => name.trim()).filter((name) => name !== '');
-  switch (ctx.trigger.kind) {
-    case 'SCHEDULED':
-      return names.length > 0 ? `定时任务「${names[0]}」触发` : '定时任务触发';
-    case 'SIGNAL':
-      return names.length > 0 ? `信号哨兵「${names[0]}」触发` : '信号哨兵触发';
-    case 'BACKGROUND_REVIEW': {
-      if (names.length === 1) return `子代理「${names[0]}」结果回传触发`;
-      if (names.length > 1) return `子代理${names.map((name) => `「${name}」`).join('')}结果回传触发`;
-      return '子代理结果回传触发';
-    }
-  }
-}

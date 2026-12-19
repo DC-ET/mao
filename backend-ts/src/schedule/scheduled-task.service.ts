@@ -473,8 +473,8 @@ export class ScheduledTaskService {
 
   /**
    * 触发进度卡结果推送去重闸门（方案 2026-12-19 §5.2）：装配层注入 ChannelRunProgressService
-   * 的 claimFinalFallback。卡片已呈现终态（CARD_FINAL）时本服务的结果推送直接跳过；
-   * 兜底待发（FALLBACK_REQUIRED）时由闸门 CAS 接管后放行。
+   * 的 claimFinalFallbackBySession。skip/defer/sent/released（卡片已呈现结果、终态收口进行中、
+   * 或目标漂移）跳过推送；passthrough（无账本行）按原路径发送。
    */
   setProgressResultDeduper(deduper: ((sessionId: number, channel: 'feishu' | 'dingtalk') => Promise<'skip' | 'sent' | 'defer' | 'passthrough' | 'released'>) | null): void {
     this.progressResultDeduper = deduper;
@@ -1448,12 +1448,13 @@ export class ScheduledTaskService {
     sessionId: number,
     pusher: ((sessionId: number, text: string) => Promise<void>) | null,
     channel: string,
+    bypassProgressDedup = false,
   ): Promise<void> {
     if (pusher == null) return;
-    if (this.progressResultDeduper != null && (channel === 'Feishu' || channel === 'DingTalk')) {
+    if (!bypassProgressDedup && this.progressResultDeduper != null && (channel === 'Feishu' || channel === 'DingTalk')) {
       try {
         const verdict = await this.progressResultDeduper(sessionId, channel === 'Feishu' ? 'feishu' : 'dingtalk');
-        if (verdict === 'skip' || verdict === 'defer' || verdict === 'released') return;
+        if (verdict === 'skip' || verdict === 'defer' || verdict === 'sent' || verdict === 'released') return;
       } catch (e) {
         // 去重闸门异常按原路径推送（闸门缺失不能吞掉结果），只告警。
         console.warn(`触发进度卡结果去重判定失败, sessionId=${sessionId} channel=${channel}: ${errorText(e)}`);
@@ -1473,10 +1474,19 @@ export class ScheduledTaskService {
    * 会话终态后把最终 ASSISTANT 回复推回原渠道会话（无渠道卡片映射时的降级推送，
    * 技术方案 2026-11-06 §4.8）：复用定时任务的结果回流链路。飞书、钉钉各自的
    * pusher 对非本渠道会话直接返回。推送失败仅记日志，调用方无需处理。
+   * 本出口自带触发卡去重闸门；进度卡服务的兜底回调（FALLBACK_REQUIRED 恢复扫描）
+   * 应改走 {@link pushFinalReplyIfApplicableBypassingProgressDedup}，否则会被本闸门
+   * 的 FALLBACK_SENDING defer 状态自我拦截、结果静默丢失（评审 P0-1）。
    */
   async pushFinalReplyIfApplicable(sessionId: number): Promise<void> {
     await this.sendFeishuReplyIfApplicable(sessionId);
     await this.sendDingtalkReplyIfApplicable(sessionId);
+  }
+
+  /** 跳过触发卡去重闸门的最终推送：仅限进度卡服务自身的兜底发送回调调用。 */
+  async pushFinalReplyIfApplicableBypassingProgressDedup(sessionId: number): Promise<void> {
+    await this.pushChannelResult(sessionId, this.feishuResultPusher, 'Feishu', true);
+    await this.pushChannelResult(sessionId, this.dingtalkResultPusher, 'DingTalk', true);
   }
 
   /**

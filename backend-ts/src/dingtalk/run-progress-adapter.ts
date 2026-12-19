@@ -14,6 +14,7 @@ import { FeishuCardProgressListener, type FeishuCardProgress } from '../feishu/c
 import { errorText } from '../common/errors.js';
 import {
   progressTargetHash,
+  triggerLabelOf,
   type ChannelProgressAdapter,
   type TriggeredProgressHandle,
   type TriggeredRunContext,
@@ -67,7 +68,13 @@ export class DingtalkRunProgressAdapter implements ChannelProgressAdapter {
     if (chat.chatType === 'group') {
       const conversationId = String(chat.conversationId ?? '').trim();
       if (conversationId === '') return null;
-      return { botId: Number(chat.botId), chatType: 'group', conversationId, userId: null, robotCode: cred.bot.robotCode };
+      // 群聊按钮鉴权主体：会话归属用户的钉钉 userid（方案 §6.3「senderUserid 取原授权用户」）。
+      // 缺失时 sender 为空、取消/重试按钮退化，不阻塞建卡（投递目标仍按 conversation 定位）。
+      const groupBinding = await this.deps.db.queryOne<{ userid: string }>(
+        'SELECT userid FROM dingtalk_binding WHERE user_id=? AND deleted=0 AND userid IS NOT NULL LIMIT 1',
+        [ctx.userId],
+      ).catch(() => null);
+      return { botId: Number(chat.botId), chatType: 'group', conversationId, userId: String(groupBinding?.userid ?? '').trim() || null, robotCode: cred.bot.robotCode };
     }
     // p2p：绑定仍是可变指针，校验绑定有效且 bot 未停用（credentialOf 已含 enabled 校验）。
     const binding = await this.deps.db.queryOne<{ userid: string }>(
@@ -94,7 +101,7 @@ export class DingtalkRunProgressAdapter implements ChannelProgressAdapter {
     if (target == null) return null;
     const cred = await this.deps.credentialsOf(target.botId);
     if (cred == null) return null;
-    const label = labelOf(ctx);
+    const label = triggerLabelOf(ctx.trigger);
     const sender = target.userId ?? '';
     const sessionUrl = (await this.deps.sessionDetailUrl?.(ctx.sessionId).catch(() => undefined)) ?? '';
     const startedAt = Date.now();
@@ -146,6 +153,7 @@ export class DingtalkRunProgressAdapter implements ChannelProgressAdapter {
     return {
       channel: this.channel,
       cardId: outTrackId,
+      botId: target.botId,
       listener,
       complete: (text, messageId) => listener.complete(text, messageId),
       fail: (reason) => listener.fail(reason),
@@ -155,17 +163,3 @@ export class DingtalkRunProgressAdapter implements ChannelProgressAdapter {
   }
 }
 
-function labelOf(ctx: TriggeredRunContext): string {
-  const names = (ctx.trigger.names ?? []).map((name) => name.trim()).filter((name) => name !== '');
-  switch (ctx.trigger.kind) {
-    case 'SCHEDULED':
-      return names.length > 0 ? `定时任务「${names[0]}」触发` : '定时任务触发';
-    case 'SIGNAL':
-      return names.length > 0 ? `信号哨兵「${names[0]}」触发` : '信号哨兵触发';
-    case 'BACKGROUND_REVIEW': {
-      if (names.length === 1) return `子代理「${names[0]}」结果回传触发`;
-      if (names.length > 1) return `子代理${names.map((name) => `「${name}」`).join('')}结果回传触发`;
-      return '子代理结果回传触发';
-    }
-  }
-}

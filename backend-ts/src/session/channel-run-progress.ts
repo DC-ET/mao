@@ -32,16 +32,6 @@ export type ChannelRunProgressState =
 
 const TERMINAL_CARD_STATES = new Set<ChannelRunProgressState>(['CARD_FINAL', 'FAILED', 'CANCELLED']);
 
-/** 卡片已承担可见结果（CARD_FINAL），旧结果推送必须跳过；其余状态允许原推送路径接手。 */
-export function progressCardOwnsFinalResult(state: ChannelRunProgressState | null | undefined): boolean {
-  return state === 'CARD_FINAL';
-}
-
-/** 旧结果推送可以接手兜底的状态：兜底待发 / 兜底发送中 / 卡片终态失败或取消。 */
-export function progressFallbackAllowed(state: ChannelRunProgressState | null | undefined): boolean {
-  return state != null && !TERMINAL_CARD_STATES.has(state) && state !== 'RUNNING' && state !== 'CREATING';
-}
-
 /** 触发元数据：三类触发各自的展示名与引用 id。 */
 export interface TriggerMeta {
   kind: TriggerKind;
@@ -99,6 +89,8 @@ export interface ChannelProgressAdapter {
 export interface TriggeredProgressHandle {
   channel: ProgressChannel;
   cardId: string;
+  /** 发卡 bot 主键（账本 bot_id 列）；适配器未提供时为 null。 */
+  botId?: number | null;
   listener: AgentEventListener;
   /** 正常完成：卡片更新为 COMPLETED（含最终回复）时返回 true。 */
   complete(finalText: string, messageId?: number): Promise<boolean>;
@@ -219,26 +211,22 @@ export class ChannelRunProgressService {
     this.fallbackSender = sender;
   }
 
+  /**
+   * 卡片外路径已成功送达同一条结果（如 BackgroundReviewRunner 的 deliverIm 文本兜底）时，
+   * 把账本行推进到终态，防止恢复扫描再 claim 重推（双发防护）。
+   * 仅挂起态（CREATING/RUNNING/FALLBACK_*）生效；CARD_FINAL/FAILED/CANCELLED 不动。
+   */
+  async settleFallbackSent(sessionId: number, executionId: string, channel: ProgressChannel): Promise<void> {
+    await this.db.execute(
+      `UPDATE channel_run_progress SET state='FALLBACK_SENT', finished_at=NOW(3)
+       WHERE channel=? AND session_id=? AND execution_id=?
+         AND state IN ('CREATING','RUNNING','FALLBACK_REQUIRED','FALLBACK_SENDING')`,
+      [channel, sessionId, executionId],
+    ).catch((e) => console.warn(`触发进度卡账本终态推进失败, sessionId=${sessionId}: ${errorText(e)}`));
+  }
+
   adapterOf(channel: ProgressChannel): ChannelProgressAdapter | null {
     return this.adapters.get(channel) ?? null;
-  }
-
-  /** 会话当前账本状态（终态回退去重读点）。 */
-  async stateOf(sessionId: number, channel: ProgressChannel, executionId: string): Promise<ChannelRunProgressState | null> {
-    const raw = await this.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM channel_run_progress WHERE channel=? AND session_id=? AND execution_id=? LIMIT 1',
-      [channel, sessionId, executionId],
-    );
-    return rowOf(raw)?.state ?? null;
-  }
-
-  /** 会话最新一条账本行（回调鉴权 / 恢复用）。 */
-  async latestForSession(sessionId: number): Promise<ChannelRunProgressRow | null> {
-    const raw = await this.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM channel_run_progress WHERE session_id=? ORDER BY id DESC LIMIT 1',
-      [sessionId],
-    );
-    return rowOf(raw);
   }
 
   /**
@@ -294,7 +282,7 @@ export class ChannelRunProgressService {
       this.handles.set(key, handle);
       await this.db.execute(
         `UPDATE channel_run_progress SET state='RUNNING', card_id=?, bot_id=? WHERE channel=? AND session_id=? AND execution_id=?`,
-        [handle.cardId, ctx.runtimeUserId > 0 ? ctx.runtimeUserId : null, ctx.source, ctx.sessionId, ctx.executionId],
+        [handle.cardId, handle.botId ?? null, ctx.source, ctx.sessionId, ctx.executionId],
       );
       return handle;
     } catch (e) {
@@ -420,7 +408,11 @@ export class ChannelRunProgressService {
       // 长任务（> RUNNING_STALE_MS）但会话仍在 RUNNING 相位：不是孤儿，跳过等终态。
       const sessionPhase = await this.db.queryOne<{ phase: string }>(
         'SELECT phase FROM session WHERE id=? LIMIT 1', [row.sessionId],
-      ).catch(() => null);
+      ).catch((e) => {
+        // 查询异常保守跳过（评审 P2-8）：误标活跃执行的账本会让卡片永久停在「执行中」。
+        console.warn(`触发进度卡恢复会话相位查询失败, sessionId=${row.sessionId}: ${errorText(e)}`);
+        return { phase: 'RUNNING' };
+      });
       if (sessionPhase?.phase === 'RUNNING' || sessionPhase?.phase === 'RESUMING' || sessionPhase?.phase === 'WAITING_APPROVAL') continue;
       await this.db.execute(
         `UPDATE channel_run_progress SET state='FALLBACK_REQUIRED', error='执行中断，卡片未收口' WHERE id=? AND state='RUNNING'`,

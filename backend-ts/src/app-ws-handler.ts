@@ -120,7 +120,6 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
           complete: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, text: string, messageId?: number) => deps.triggeredRunProgress!.current?.complete(ctx, text, messageId) ?? Promise.resolve({ cardOwnsResult: false }),
           fail: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, reason: string) => deps.triggeredRunProgress!.current?.fail(ctx, reason) ?? Promise.resolve({ cardOwnsResult: false }),
           cancel: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, interrupted?: boolean) => deps.triggeredRunProgress!.current?.cancel(ctx, interrupted) ?? Promise.resolve({ cardOwnsResult: false }),
-          claimFinalFallback: (sessionId: number, executionId: string | null | undefined, channel: 'feishu' | 'dingtalk') => deps.triggeredRunProgress!.current?.claimFinalFallback(sessionId, executionId, channel) ?? Promise.resolve('passthrough' as const),
           disposeHandle: (channel: 'feishu' | 'dingtalk', sessionId: number, executionId: string) => deps.triggeredRunProgress!.current?.disposeHandle(channel, sessionId, executionId),
         },
     messageQueueService,

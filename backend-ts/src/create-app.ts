@@ -1281,9 +1281,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // sessionId（无 executionId），用「会话最新账本行」判定——同会话执行串行，最新行即本次执行。
   scheduledService.setProgressResultDeduper((sessionId, channel) =>
     channelRunProgress.claimFinalFallbackBySession(sessionId, channel));
-  // 兜底发送回调（§9.1 FALLBACK_REQUIRED 到期）：SCHEDULED/SIGNAL 的最终回复推回原通道。
+  // 兜底发送回调（§9.1 FALLBACK_REQUIRED 到期）：必须走 bypass 出口——claim 已把账本置
+  // FALLBACK_SENDING，若走带闸门的 pushFinalReplyIfApplicable 会被 defer 自我拦截（评审 P0-1）。
   channelRunProgress.setFallbackSender({
-    send: async (sessionId, _channel) => scheduledService.pushFinalReplyIfApplicable(sessionId),
+    send: async (sessionId, _channel) => scheduledService.pushFinalReplyIfApplicableBypassingProgressDedup(sessionId),
     targetHash: async (sessionId, channel) => {
       const adapter = channelRunProgress.adapterOf(channel);
       if (adapter == null) return null;
@@ -1455,6 +1456,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       if (phase === 'FAILED') return channelRunProgress.fail(ctx, text ?? '后台子代理结果处理失败');
       return channelRunProgress.cancel(ctx);
     },
+    // 文本兜底送达后推进账本终态（评审 P1-4）：防止恢复扫描对 FALLBACK_REQUIRED 行重推。
+    progressSettleFallback: (ctx) => channelRunProgress.settleFallbackSent(ctx.sessionId, ctx.executionId, ctx.source),
     ...reviewIm,
   });
   backgroundSubagentManager.setWakeHandler((sid: number) => dispatch.signal(sid));

@@ -151,8 +151,6 @@ export interface WsHandlerDeps {
     complete(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, finalText: string, messageId?: number): Promise<ProgressTerminalOutcome>;
     fail(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, reason: string): Promise<ProgressTerminalOutcome>;
     cancel(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, interrupted?: boolean): Promise<ProgressTerminalOutcome>;
-    /** 结果推送去重闸门（§5.2）：skip/defer 时调用方跳过旧推送。 */
-    claimFinalFallback(sessionId: number, executionId: string | null | undefined, channel: 'feishu' | 'dingtalk'): Promise<'skip' | 'sent' | 'defer' | 'passthrough' | 'released'>;
     disposeHandle(channel: 'feishu' | 'dingtalk', sessionId: number, executionId: string): void;
   } | null;
   /** 用户级 Agent 模型偏好（2026-12-15）：message_queue 消费定时任务/开放接口来源时按行 userId 应用。 */
@@ -2023,6 +2021,11 @@ export class StreamingWsHandler {
         // 推送经 claimFinalFallback 去重跳过（SCHEDULED/SIGNAL 的 pusher 出口已接账本）。
         if (progressHandle != null && progressCtx != null && !awaitingHandoff) {
           await this.finishTriggerCard(progressCtx, progressHandle, terminalPhase);
+        } else if (progressHandle != null && progressCtx != null) {
+          // 交接窗口（startClaimedMessage 失败等）执行未真正开始：不收口终态，但必须回收
+          // 进程内句柄（listener ticker 会持续 PATCH 卡片为「执行中」，评审 P2-6）。
+          // 账本行由 recover() 兜底收敛（RUNNING 孤儿 → FALLBACK_REQUIRED）。
+          this.deps.triggeredRunProgress?.disposeHandle(progressHandle.channel, progressCtx.sessionId, progressCtx.executionId);
         }
         listenerRef.current?.dispose();
         try {

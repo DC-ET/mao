@@ -31,7 +31,8 @@ function fixture(fallback?: ConstructorParameters<typeof ChannelRunProgressServi
     next_retry_at TEXT NULL,
     started_at TEXT NOT NULL DEFAULT (datetime('now')),
     finished_at TEXT NULL
-  )`);
+  );
+  CREATE TABLE session (id INTEGER PRIMARY KEY, phase TEXT DEFAULT 'IDLE');`);
   function prepare({ sql: query, values }: { sql: string; values: unknown[] }) {
     // MySQL `INTERVAL ? SECOND` → SQLite 偏移占位：日期对比改为 started_at 上的字符串函数。
     const intervalInlined = query.replace(
@@ -221,5 +222,35 @@ describe('触发来源展示文案', () => {
     expect(triggerLabelOf({ kind: 'BACKGROUND_REVIEW', names: ['风险检查'] })).toBe('子代理「风险检查」结果回传触发');
     expect(triggerLabelOf({ kind: 'BACKGROUND_REVIEW', names: ['风险检查', '资料整理'] })).toBe('子代理「风险检查」「资料整理」结果回传触发');
     expect(triggerLabelOf({ kind: 'BACKGROUND_REVIEW' })).toBe('子代理结果回传触发');
+  });
+});
+
+describe('评审修复回归', () => {
+  it('settleFallbackSent：把挂起态行推进 FALLBACK_SENT；终态行不动', async () => {
+    const { service, state } = fixture();
+    service.registerAdapter({ channel: 'feishu', resolveTargetHash: async () => 'h1', create: async () => handle('feishu', 'om_1', { ok: false }) });
+    await service.begin(ctx);
+    await service.complete({ sessionId: 1, executionId: 'exec-1', source: 'feishu' }, 'done');
+    expect(state()).toBe('FALLBACK_REQUIRED');
+    await service.settleFallbackSent(1, 'exec-1', 'feishu');
+    expect(state()).toBe('FALLBACK_SENT');
+
+    // 终态行（CANCELLED）不被改写
+    const cancelled = fixture();
+    cancelled.service.registerAdapter({ channel: 'feishu', resolveTargetHash: async () => 'h1', create: async () => handle() });
+    await cancelled.service.begin(ctx);
+    await cancelled.service.cancel({ sessionId: 1, executionId: 'exec-1', source: 'feishu' });
+    await cancelled.service.settleFallbackSent(1, 'exec-1', 'feishu');
+    expect(cancelled.state()).toBe('CANCELLED');
+  });
+
+  it('handle.botId 写入账本 bot_id 列（评审 P1-5）', async () => {
+    const { service, rows } = fixture();
+    service.registerAdapter({
+      channel: 'feishu', resolveTargetHash: async () => 'h1',
+      create: async () => ({ ...handle(), botId: 42 }),
+    });
+    await service.begin(ctx);
+    expect(Number((rows()[0] as { bot_id: number }).bot_id)).toBe(42);
   });
 });
