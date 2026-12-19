@@ -82,6 +82,8 @@ export interface WsHandlerDeps {
   agentExecutor: ReturnType<typeof createAgentExecutor>;
   budgetService: BudgetService;
   scheduledService: ScheduledTaskService;
+  /** 触发进度卡服务（方案 2026-12-19，可选）：飞书 handler 装配晚于 WS handler，故经 ref 晚绑定。 */
+  triggeredRunProgress?: { current: import('./session/channel-run-progress.js').ChannelRunProgressService | null };
   openTriggerSettle: { current: ((triggerId: number, status: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>) | null };
   openCallSettle: { current: ((callLogId: number, phase: 'COMPLETED' | 'FAILED' | 'CANCELLED', queueWaitMs: number | null, messageId: number | null) => Promise<void>) | null };
   /** 会话 shell 环境包（技术方案 2026-12-04）：桌面内嵌终端按需拉取，与 tool_execute 帧同源。 */
@@ -110,6 +112,17 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     sessionService,
     taskTerminalService: taskTerminal,
     userAgentModelService: userAgentModelService ?? null,
+    // 触发进度卡（方案 2026-12-19）：装配顺序晚于本构造，经 ref 晚绑定读取。
+    triggeredRunProgress: deps.triggeredRunProgress == null
+      ? null
+      : {
+          begin: (ctx: import('./session/channel-run-progress.js').TriggeredRunContext) => deps.triggeredRunProgress!.current?.begin(ctx) ?? Promise.resolve(null),
+          complete: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, text: string, messageId?: number) => deps.triggeredRunProgress!.current?.complete(ctx, text, messageId) ?? Promise.resolve({ cardOwnsResult: false }),
+          fail: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, reason: string) => deps.triggeredRunProgress!.current?.fail(ctx, reason) ?? Promise.resolve({ cardOwnsResult: false }),
+          cancel: (ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }, interrupted?: boolean) => deps.triggeredRunProgress!.current?.cancel(ctx, interrupted) ?? Promise.resolve({ cardOwnsResult: false }),
+          claimFinalFallback: (sessionId: number, executionId: string | null | undefined, channel: 'feishu' | 'dingtalk') => deps.triggeredRunProgress!.current?.claimFinalFallback(sessionId, executionId, channel) ?? Promise.resolve('passthrough' as const),
+          disposeHandle: (channel: 'feishu' | 'dingtalk', sessionId: number, executionId: string) => deps.triggeredRunProgress!.current?.disposeHandle(channel, sessionId, executionId),
+        },
     messageQueueService,
     embedPageToolRegistry,
     localToolSessionRegistry: localToolSessions,

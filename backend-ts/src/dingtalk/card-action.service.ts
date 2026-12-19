@@ -78,6 +78,15 @@ export class DingtalkCardActionService {
   ): Promise<DingtalkCardDecision> {
     const sender = params.senderUserid || progress.senderUserid || '';
     if (sender === '' || userId !== sender) return { response: cardCallbackResponse(null, SENDER_ONLY) };
+    // 旧卡防护（方案 2026-12-19 §6.3）：findProgress 按 outTrackId 反查活跃映射（session_id
+    // 唯一），终态删除/新卡覆盖后旧 outTrackId 查不到行 —— 上游 decide 已过滤，此处只拦
+    // 「行存在但会话归属变化」的漂移形态。取消/重试前再核一次。
+    if (actionId === 'retry' || actionId === 'cancel') {
+      const activeRow = await this.options.findProgress(progress.outTrackId).catch(() => null);
+      if (activeRow == null || activeRow.sessionId !== progress.sessionId) {
+        return { response: cardCallbackResponse(null, '任务已更新，此卡片已失效') };
+      }
+    }
     const sessionUrl = await this.options.sessionDetailUrl?.(progress.sessionId).catch(() => undefined);
     if (actionId === 'retry') {
       const retry = this.options.retryFailed;

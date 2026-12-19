@@ -1,7 +1,7 @@
 # 飞书/钉钉触发类任务进度卡片技术方案
 
 - 日期：2026-12-19
-- 状态：已评审（2026-12-19，结论：需求与技术方案均可行；评审中核对代码补入 5 处现状断点/约束，见 §4.1、§4.2、§4.2、§4.4、§5.1 中标注「现状断点/约束」的条目）。本文只做设计，不含实现或发布
+- 状态：已实现（2026-12-19，feat/triggered-progress-card 分支；前序评审补入的现状断点已随实施落地）。实施与设计差异：① 旧结果推送出口只有 sessionId（无 executionId），去重闸门按「会话最新账本行」判定（同会话执行串行，`claimFinalFallbackBySession`）；② 触发来源名称经装配层注入的 `setTriggerNameResolver` 按 refId 回查 DB；③ 钉钉适配器由 runtime 暴露 `createRunProgressAdapter` 工厂复用内部凭据/模板依赖；④ 重试沿用失败卡原卡与现有 retry 链路，未新增独立账本分支。本文不含发布
 - 需求文档：[飞书与钉钉触发类任务从开始展示进度卡片需求](../../requirements/2026-12-19-feishu-dingtalk-triggered-progress-card-requirements.md)
 - 关联方案：[异步子代理唤醒](../../plan/2026-12/2026-12-15-async-subagent-wakeup-technical-design.md)、[子代理结果回传页面反馈](../../requirements/2026-12-18-subagent-result-wakeup-feedback-requirements.md)
 

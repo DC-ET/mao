@@ -172,18 +172,23 @@ function sessionDetailButton(sessionDetailUrl: string): Record<string, unknown> 
  * @param disliked 完成卡点踩态；COMPLETED 且 action != null 时渲染点踩按钮，true 为红色「已点踩 · 再点取消」。
  * @param pendingAsks 执行中尚未提交的提问。终态忽略。每组一个 form，放在工具摘要下方、取消按钮上方。
  * @param subagents 运行中的后台子代理；仅执行中渲染，放在正文下方、本轮工具上方。
+ * @param triggerLabel 触发来源行（方案 2026-12-19 §6.4）：仅系统触发路径传入，放在状态行之后、
+ *                     正文之前；普通用户消息卡不传（undefined 不渲染，模板兼容）。
  */
 export function buildFeishuProgressCard(
   status: FeishuCardStatus, round: number, content: string, tools: string[],
   action?: FeishuProgressCancelAction, elapsedMs?: number, sessionDetailUrl?: string,
   pendingAsks?: FeishuPendingAsk[], disliked = false,
   subagents: FeishuSubagentSummary[] = [],
+  triggerLabel?: string,
 ): Record<string, unknown> {
   const waiting = status === 'RUNNING' && pendingAsks != null && pendingAsks.length > 0;
   const visibleTools = waiting ? tools.filter((tool) => !isAskUserQuestionsToolLine(tool)) : tools;
+  const sourceLine = triggerLabel?.trim() ?? '';
   const sections: Array<Record<string, unknown>> = [
     { tag: 'markdown', content: statusLineOf(status, round, elapsedMs, waiting), text_align: 'left', text_size: 'normal_v2' },
   ];
+  if (sourceLine !== '') sections.push({ tag: 'markdown', content: `ℹ️ ${sanitizeInlineTitle(sourceLine)}`, text_align: 'left', text_size: 'normal_v2' });
   if (waiting) {
     sections.push({ tag: 'markdown', content: waitingHint(pendingAsks.length), text_align: 'left', text_size: 'normal_v2' });
   }

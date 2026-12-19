@@ -84,6 +84,8 @@ export class FeishuCardActionService {
     queuePort: FeishuCardActionPort;
     /** 中断当前会话执行（设置取消标志 + 关闭 shell）。 */
     interrupt: (sessionId: number) => void;
+    /** 活跃进度卡映射查询（方案 2026-12-19 旧卡防护）：返回当前 card_message_id，无活跃行返回 null。 */
+    findActiveCard?: (sessionId: number) => Promise<string | null>;
     /** 中断后批量推进队列（含「中断未命中时兜底消费」与「命中后立即接力」）。 */
     interruptAndDrain?: (sessionId: number) => void;
     /** 取消会话当前执行中的任务（进度卡「取消任务」按钮）；返回 false 表示当前无在执行任务。 */
@@ -220,6 +222,10 @@ export class FeishuCardActionService {
     if (operatorOpenId == null || operatorOpenId !== action.sender) {
       return { toast: { type: 'error', content: '仅消息发送者可操作' } };
     }
+    // 旧卡防护（方案 2026-12-19 §6.2）：被点卡片不再是该会话当前活跃映射时不得操作新任务。
+    if (!await this.isCurrentActiveCard(action.sessionId)) {
+      return { toast: { type: 'info', content: '任务已更新，此卡片已失效' } };
+    }
     console.info(`飞书进度卡取消任务, sessionId=${action.sessionId}`);
     // 先清表单，再让取消把挂起的提问唤醒。随后的进度更新读到的是空列表。
     this.options.askForms?.clearSession(action.sessionId);
@@ -287,6 +293,10 @@ export class FeishuCardActionService {
     }
     const cardMessageId = event.context?.open_message_id ?? event.open_message_id;
     if (cardMessageId == null) return undefined;
+    // 旧卡防护（方案 2026-12-19 §6.2）：被点卡片不是当前活跃映射时不得触发新重试。
+    if (await this.isCurrentActiveCard(action.sessionId, cardMessageId) === false) {
+      return { toast: { type: 'info', content: '任务已更新，此卡片已失效' } };
+    }
     const retryFailed = this.options.retryFailed;
     if (retryFailed == null) return { toast: { type: 'info', content: '重试功能不可用' } };
     const result = await retryFailed(action.sessionId, cardMessageId);
@@ -346,6 +356,24 @@ export class FeishuCardActionService {
       console.warn(`飞书提问提交后通知客户端失败, sessionId=${action.sessionId}, requestId=${action.requestId}`, error);
     }
     return { toast: { type: 'success', content: '已提交' }, card: { type: 'raw', data: card } };
+  }
+
+  /**
+   * 旧卡防护（方案 2026-12-19 §6.2/§9.2）：活跃映射仍指向本会话（可选核对卡片 id）。
+   * 映射在终态后删除：找不到行视为「无活跃任务」，允许取消按钮走「该任务已结束」分支，
+   * 但重试必须卡 id 精确匹配 —— 防旧失败卡对已开启的新任务发起重试。
+   */
+  private async isCurrentActiveCard(sessionId: number, cardMessageId?: string): Promise<boolean> {
+    const lookup = this.options.findActiveCard;
+    if (lookup == null) return true; // 未装配映射查询（精简桩）：保持原行为
+    try {
+      const row = await lookup(sessionId);
+      if (row == null) return cardMessageId == null;
+      if (cardMessageId == null) return true;
+      return row === cardMessageId;
+    } catch {
+      return true; // 查询异常不误伤：放行走原鉴权路径
+    }
   }
 
   private currentProgressCard(sessionId: number, sender: string): Record<string, unknown> {

@@ -8,6 +8,10 @@ export interface FeishuProgressCardRow {
   chatType: string;
   chatId: string | null;
   senderOpenId: string | null;
+  /** 建卡执行的 executionId（V242）；入站路径/旧数据为 null。 */
+  executionId?: string | null;
+  triggerKind?: string | null;
+  triggerLabel?: string | null;
 }
 
 export interface FeishuProgressCardRepository {
@@ -46,11 +50,13 @@ export class MysqlFeishuProgressCardRepository implements FeishuProgressCardRepo
 
   async upsert(row: FeishuProgressCardRow): Promise<void> {
     await this.db.execute(
-      `INSERT INTO feishu_progress_card (session_id, bot_id, card_message_id, chat_type, chat_id, sender_open_id)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO feishu_progress_card (session_id, bot_id, card_message_id, chat_type, chat_id, sender_open_id, execution_id, trigger_kind, trigger_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE bot_id = VALUES(bot_id), card_message_id = VALUES(card_message_id),
-         chat_type = VALUES(chat_type), chat_id = VALUES(chat_id), sender_open_id = VALUES(sender_open_id)`,
-      [row.sessionId, row.botId, row.cardMessageId, row.chatType, row.chatId, row.senderOpenId],
+         chat_type = VALUES(chat_type), chat_id = VALUES(chat_id), sender_open_id = VALUES(sender_open_id),
+         execution_id = VALUES(execution_id), trigger_kind = VALUES(trigger_kind), trigger_label = VALUES(trigger_label)`,
+      [row.sessionId, row.botId, row.cardMessageId, row.chatType, row.chatId, row.senderOpenId,
+        row.executionId ?? null, row.triggerKind ?? null, row.triggerLabel ?? null],
     );
   }
 
