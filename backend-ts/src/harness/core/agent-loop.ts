@@ -121,11 +121,6 @@ export interface ToolMessageSave {
   resultTruncated?: boolean;
 }
 
-/** 本轮内该 toolCall 是否已有结果（内存口径：消息历史已有 TOOL 行）。 */
-function toolCallResultsExist(context: AgentExecutionContext, toolCallId: string): boolean {
-  return context.messages.some(m => m.role === 'tool' && m.toolCallId === toolCallId);
-}
-
 /** 取消原因：USER=用户主动停止（占位文案写「已被用户停止」）；DRAIN=排空/停机（通用中断文案）。 */
 export type CancelReason = 'USER' | 'DRAIN';
 
@@ -574,16 +569,33 @@ export class AgentLoop {
         await this.executeToolCalls(pendingCalls, context, listener, pendingToolSaves, toolResults, cancelFlag ?? null, noProgress, subagentInputs);
         this.activityHeartbeat.touch(context.sessionId);
 
+        let cancelAfterPersist = false;
         if (await this.isCancelled(context)) {
           cancelFlag?.set(true);
-          await this.rollbackIncompleteRound(context, pendingSaveToolCalls, persistenceCallback, assistantRoundId);
-          pendingSave = null;
-          pendingThinking = null;
-          pendingSaveUsage = null;
-          pendingSaveToolCalls = null;
-          context.clearPendingToolCalls();
-          abortRound();
-          break;
+          // 取消竞态窗口：工具已全部执行完、真实结果已进 pendingToolSaves，取消信号在
+          // executeToolCalls 返回后才到（isCancelled 内含 DB 相位查询，窗口非空）。此时结果真实
+          // 存在，按方案 §3.2.1-4「已有结果的轮不回滚不补占位」：走正常事务②落库，落完即停，
+          // 绝不写「未产生结果」占位——否则会把已成功的非幂等操作误标为未执行，诱发恢复后重复执行。
+          const completedIds = new Set(pendingToolSaves.map((s) => s.toolCallId));
+          // 用 pendingCalls（context.pendingToolCalls，类型确定）而非 pendingSaveToolCalls——
+          // 后者在 stream 回调闭包内赋值，TS 控制流会把外层局部窄化成 null，?? [] 推断为 never[]。
+          const allCalls: ToolCall[] = pendingCalls ?? [];
+          const allCompleted = allCalls.length > 0
+            && allCalls.every((tc) => tc.id != null && completedIds.has(tc.id));
+          if (allCompleted && persistenceCallback && pendingSaveToolCalls) {
+            cancelAfterPersist = true;
+          } else {
+            // 中断在结果产生前（常见：长工具执行中被用户停止/排空）：内存回滚 + 事务①行保留 +
+            // 无结果 id 补取消占位（completedIds 内的 id 已有真实结果，不补占位）。
+            await this.rollbackIncompleteRound(context, pendingSaveToolCalls, persistenceCallback, assistantRoundId, completedIds);
+            pendingSave = null;
+            pendingThinking = null;
+            pendingSaveUsage = null;
+            pendingSaveToolCalls = null;
+            context.clearPendingToolCalls();
+            abortRound();
+            break;
+          }
         }
 
         // DB 只存脱敏副本。若工具返回后、送模前发生压缩重载，仍须把本轮真实结果交给当前执行。
@@ -637,6 +649,18 @@ export class AgentLoop {
               toolSave.toolCallId, toolSave.content, toolSave.metadataJson,
             ));
           }
+        }
+
+        if (cancelAfterPersist) {
+          // 取消信号在工具全部完成后才到：结果已随事务②/降级口径真实落库，不回滚、不补占位，
+          // 取消只停止后续轮次（与 no-progress 已持久化后的取消收尾同口径）。
+          pendingSave = null;
+          pendingThinking = null;
+          pendingSaveUsage = null;
+          pendingSaveToolCalls = null;
+          context.clearPendingToolCalls();
+          abortRound();
+          break;
         }
 
         context.clearPendingToolCalls();
@@ -931,6 +955,7 @@ export class AgentLoop {
     toolCalls: ToolCall[] | null,
     persistenceCallback: MessagePersistenceCallback | null | undefined,
     assistantRoundId: number | null,
+    completedIds: Set<string>,
   ): Promise<void> {
     if (!toolCalls?.length) return;
     const toolCallIds = new Set(toolCalls.map((tc) => tc.id).filter((id): id is string => id != null));
@@ -948,8 +973,10 @@ export class AgentLoop {
       && assistantMsg && assistantMsg.toolCalls?.length) {
       const reason = this.getCancelReason(context.sessionId);
       const stoppedByUser = reason === 'USER';
+      // 只补「本轮没有真实结果」的 id（completedIds 来自 pendingToolSaves 内存口径）；
+      // 已有结果的工具不补「未产生结果」占位，避免把成功操作误标为未执行。
       const pendingIds = toolCalls
-        .filter((tc) => tc.id != null && !toolCallResultsExist(context, tc.id))
+        .filter((tc) => tc.id != null && !completedIds.has(tc.id))
         .map((tc) => ({ toolCallId: tc.id as string, toolName: tc.function?.name ?? null }));
       if (pendingIds.length > 0) {
         try {
