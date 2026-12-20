@@ -46,7 +46,9 @@
           @click.stop
           @blur="onEditBlur()"
         />
-        <span v-else class="row-title session-title">{{ primary }}</span>
+        <span v-else class="row-title session-title">
+          <span v-for="(part, index) in primaryParts" :key="index" :class="{ 'filter-hit': part.hit }">{{ part.text }}</span>
+        </span>
         <span class="row-top-right">
           <span class="row-time">{{ timeText }}</span>
           <span v-if="showActions && !selecting" class="row-quick-actions session-item-actions">
@@ -91,10 +93,18 @@
         </span>
       </span>
       <span class="row-bottom">
-        <span class="row-sub" :class="{ 'is-draft': !!draftText, 'is-empty': !draftText && !secondary && !groupTag }">
-          <span v-if="draftText" class="draft-tag">草稿</span>
-          <span v-else-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>{{ draftText || secondary }}
+        <span class="row-sub" :class="{ 'is-draft': !!draftText && !filterSnippet, 'is-empty': !draftText && !filterSnippet && !secondary && !groupTag }">
+          <template v-if="filterSnippet">
+            <span v-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>
+            <span class="filter-snippet"><span v-for="(part, index) in secondaryParts" :key="index" :class="{ 'filter-hit': part.hit }">{{ part.text }}</span></span>
+          </template>
+          <template v-else>
+            <span v-if="draftText" class="draft-tag">草稿</span>
+            <span v-else-if="groupTag" class="focus-workspace-tag">{{ groupTag }}</span>{{ draftText || secondary }}
+          </template>
         </span>
+        <!-- 混排列表（列表过滤结果）里给已归档行打标签；已归档区内每行都是，调用方不传 -->
+        <span v-if="showArchivedTag && session.status === 'ARCHIVED'" class="archived-tag">已归档</span>
         <span v-if="pillLabel" class="status-pill" :class="status">{{ pillLabel }}</span>
         <span v-else-if="status === 'unread'" class="unread-dot" title="未读"></span>
       </span>
@@ -106,10 +116,12 @@
 import { computed } from 'vue'
 import { Check, Close, Delete, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
+import type { ListFilterMatch } from '../../stores/session/listFilter'
 import { useAgentStore } from '../../stores/agent'
 import { useDraftStore } from '../../stores/draft'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { resolveAvatarUrl } from '../../utils/avatar'
+import { listFilterParts } from '../../utils/taskListFilter'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import { dispatchLabel } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
@@ -117,6 +129,8 @@ import {
   avatarMark,
   avatarTone,
   draftPreviewText,
+  filterPrimaryText,
+  filterSnippetText,
   formatSidebarTime,
   sessionActivityTime,
   sessionAvatarText,
@@ -141,6 +155,11 @@ const props = defineProps<{
   showActions?: boolean
   groupTag?: string
   zone?: 'standard' | 'archived'
+  /** 列表过滤（技术方案 2026-12-20）：关键词与匹配信息，缺省 = 普通行不高亮 */
+  filterKeyword?: string
+  filter?: ListFilterMatch
+  /** 已归档行与正常行混排时打「已归档」标签（已归档区自身不传） */
+  showArchivedTag?: boolean
   toggleSelect: (session: Session) => void
   openContextMenu: (e: MouseEvent, session: Session, zone: 'standard' | 'archived') => void
   onEditKeydown: (e: KeyboardEvent) => void
@@ -165,8 +184,13 @@ const agentStore = useAgentStore()
 const draftStore = useDraftStore()
 
 const rowZone = computed(() => props.zone ?? 'standard')
-const primary = computed(() => sessionPrimaryText(props.session))
+const primary = computed(() => filterKeyword.value ? filterPrimaryText(props.session, filterKeyword.value) : sessionPrimaryText(props.session))
 const secondary = computed(() => sessionSecondaryText(props.session))
+const filterKeyword = computed(() => props.filterKeyword ?? '')
+/** 正文命中的一行摘要：有值时副标题换成它（清洗后的展示文本），否则沿用原副标题。 */
+const filterSnippet = computed(() => filterSnippetText(props.filter?.snippet))
+const primaryParts = computed(() => listFilterParts(primary.value, filterKeyword.value))
+const secondaryParts = computed(() => listFilterParts(filterSnippet.value || secondary.value, filterKeyword.value))
 /** 本机草稿按主会话键隔离；打字即时反映到列表，发送/清空后自动回退 secondary。 */
 const draftText = computed(() => {
   // revision 依赖：刷新后草稿只落在非响应式的 metas 里，靠它触发列表刷新

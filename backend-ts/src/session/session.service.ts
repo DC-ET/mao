@@ -8,9 +8,10 @@ import {
   ADMIN_KEYWORD_CACHE_TTL_MS,
   ADMIN_MATCHED_SESSION_LIMIT,
   ADMIN_SEARCH_SQL_TIMEOUT_MS,
+  DEFAULT_SESSION_SEARCH_LIMITS,
   SEARCH_KEYWORD_MAX_LENGTH,
-  USER_SEARCH_DAYS,
-  USER_SEARCH_RESULT_LIMIT,
+  USER_SEARCH_BATCH_SIZE,
+  USER_SEARCH_MIN_BATCH_BUDGET_MS,
   buildSnippet,
   escapeLike,
   indexOfIgnoreCase,
@@ -20,11 +21,18 @@ import {
   normalizeMessageScope,
   normalizeUserSearchParams,
   resolveActivityWindow,
+  resolveRecentDaysWindow,
   resolveUserSearchWindow,
   type ActivityWindow,
   type MessageSearchScope,
+  type SessionSearchRuntimeLimits,
 } from './message-search.js';
-import type { ChannelSessionBrief, MessageSearchHitRow, UserMessageSearchFilter } from './session.repository.js';
+import type {
+  ChannelSessionBrief,
+  MessageSearchHitRow,
+  UserSearchCandidateFilter,
+  UserSearchSessionRow,
+} from './session.repository.js';
 import { SearchConcurrencyLimiter } from './search-concurrency-limiter.js';
 import type { Db } from '../db/db.js';
 
@@ -63,15 +71,15 @@ import type {
   SessionTodo,
   UserCommandLookup,
 } from './types.js';
-import { SessionGroupKey, ACTIVE_PHASE_SQL_LIST } from './util/session-group-key.js';
+import { SessionGroupKey, ACTIVE_PHASE_SQL_LIST, type GroupFilterSql } from './util/session-group-key.js';
 import { GitUrlParser } from './util/git-url-parser.js';
 import { toStoredContentJson, userMessagePreview } from './session-vo.js';
 import { buildUserContentParts } from './util/image-url-annotation.js';
 import { stripCitationMarkers } from './util/citation-markers.js';
+import { stripPromptSectionsForDisplay } from './util/prompt-sections.js';
 import { countsUnreadOnTerminal } from './util/terminal-unread.js';
 import { errorText } from '../common/errors.js';
 
-const SEARCH_RESULT_LIMIT = USER_SEARCH_RESULT_LIMIT;
 /** dump_user_messages 的扫描批次：非真实用户消息被过滤时按此粒度继续向前翻。 */
 const RECENT_USER_MESSAGE_SCAN_BATCH = 50;
 /** 写入会话工作区的 runtime 临时目录/文件前缀，会话删除时一并清理。 */
@@ -84,6 +92,18 @@ interface AdminKeywordCacheEntry {
   at: number;
 }
 
+/** 正文扫描结果：rows 供搜索面板直接组装结果，matchedIds / snippets 供列表过滤。 */
+interface ContentScanResult {
+  rows: UserSearchSessionRow[];
+  matchedIds: number[];
+  /** 会话 id → 最近一条命中消息的正文前缀（仅 withSnippet 时填充）。 */
+  snippets: Map<number, string | null>;
+  /** 正文实际覆盖的候选会话数。 */
+  covered: number;
+  /** false = 没扫完（时间预算耗尽或某批超时），已扫到的命中仍然有效。 */
+  complete: boolean;
+}
+
 /** 管理端会话列表的「活跃时间」窗口选项，语义见 resolveActivityWindow。 */
 export interface AdminSessionListOptions {
   /** 'ALL' = 不限时间；'1D' / '3D' / '7D' / '30D' / '90D' = 最近 N 天（含今天）；缺省 = 最近 7 天 */
@@ -94,9 +114,26 @@ export interface AdminSessionListOptions {
   dateTo?: string | null;
 }
 
-export class SessionService {
-  static readonly SEARCH_RESULT_LIMIT = SEARCH_RESULT_LIMIT;
+/**
+ * 列表过滤的匹配信息（技术方案 2026-12-20 §5.3）：标题通道命中完整，正文通道受扫描上限与时间预算约束。
+ */
+export interface SessionFilterMatch {
+  titleHit: boolean;
+  /** 正文命中时：该会话最近一条命中的用户消息片段；仅标题命中时为 null。 */
+  snippet: string | null;
+}
 
+export interface SessionFilterResult {
+  /** 命中的主会话 id（ACTIVE + ARCHIVED），最近活跃倒序。 */
+  ids: number[];
+  matches: Map<number, SessionFilterMatch>;
+  /** 正文没扫完：候选超扫描上限 / 超出时间预算 / 并发闸门拒绝。 */
+  partial: boolean;
+  /** 正文实际覆盖的候选会话数。 */
+  scannedSessions: number;
+}
+
+export class SessionService {
   constructor(
     private readonly sessionRepo: SessionRepository,
     private readonly messageRepo: MessageRepository,
@@ -127,7 +164,17 @@ export class SessionService {
     private readonly onSessionLogicalDeleted?: (sessionId: number, tx: Db) => Promise<void>,
     /** 搜索并发闸门；测试可注入更小上限验证快速失败。 */
     private readonly searchLimiter: SearchConcurrencyLimiter = new SearchConcurrencyLimiter(),
+    /**
+     * 会话搜索阈值读取（system_setting「会话搜索」卡片，V245）：每次搜索现读，管理员改完即生效。
+     * 装配时传 `() => settingService.getSessionSearchLimits()`；缺省（单测）回落代码默认值。
+     */
+    private readonly searchLimits?: () => Promise<SessionSearchRuntimeLimits>,
   ) {}
+
+  /** 会话搜索阈值：每次搜索现读；路由层经 /v1/sessions/search-limits 透出给客户端做校验与文案。 */
+  async getSearchLimits(): Promise<SessionSearchRuntimeLimits> {
+    return this.searchLimits ? this.searchLimits() : DEFAULT_SESSION_SEARCH_LIMITS;
+  }
 
   /** 同一会话的 context token / manifest 写入按调用顺序串行，避免并发 UPDATE 把旧快照写回去。 */
   private readonly contextTokenWrites = new Map<number, Promise<void>>();
@@ -689,12 +736,14 @@ export class SessionService {
     const params: unknown[] = [];
     const trimmedKeyword = keyword != null ? keyword.trim() : '';
     const scope = normalizeMessageScope(messageScope);
+    // 关键词搜索才读阈值（每次现读 system_setting）；非关键词浏览不必多查五行
+    const limits = trimmedKeyword.length > 0 ? await this.getSearchLimits() : null;
     if (trimmedKeyword.length > 0 && ((options.dateFrom?.trim() ?? '') === '' || (options.dateTo?.trim() ?? '') === '')) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${USER_SEARCH_DAYS} 天的时间范围`);
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${limits!.maxDays} 天的时间范围`);
     }
     const requestedActivityWindow = resolveActivityWindow(options);
     const activityWindow = trimmedKeyword.length > 0
-      ? validateKeywordSearchWindow(requestedActivityWindow)
+      ? validateKeywordSearchWindow(requestedActivityWindow, limits!.maxDays)
       : requestedActivityWindow;
     if (activityWindow?.from != null) {
       clauses.push('last_activity_at >= ?');
@@ -744,6 +793,7 @@ export class SessionService {
       const matchedIds = await this.withSearchBudget(
         `admin:${userId ?? 'all'}`,
         () => this.resolveAdminKeywordSessions(trimmedKeyword, escapedKeyword, scope, activityWindow),
+        limits,
       );
       if (matchedIds == null) {
         // 命中会话过多（一次性列举超限）：退回逐会话 EXISTS，宁可慢也不丢命中
@@ -777,6 +827,7 @@ export class SessionService {
       ? await this.withSearchBudget(
         `admin:${userId ?? 'all'}`,
         () => this.loadAdminMatchSnippets(result.records, trimmedKeyword, scope, activityWindow),
+        limits,
       )
       : {};
     return { ...result, current: page, size, matchSnippets };
@@ -847,7 +898,7 @@ export class SessionService {
     );
     const matchSnippets: Record<number, string> = {};
     for (const hit of hits) {
-      const snippet = this.searchSnippet(hit.content ?? null, keyword);
+      const snippet = this.searchSnippet(hit.content ?? null, keyword, undefined, hit.role);
       if (snippet != null) matchSnippets[hit.sessionId] = snippet;
     }
     return matchSnippets;
@@ -1104,18 +1155,223 @@ export class SessionService {
     if (trimmed.length > SEARCH_KEYWORD_MAX_LENGTH) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `搜索关键词不能超过 ${SEARCH_KEYWORD_MAX_LENGTH} 个字符`);
     }
-    const params = normalizeUserSearchParams(raw);
+    // 阈值每次现读（system_setting「会话搜索」）：管理员改完下一次搜索即生效
+    const limits = await this.getSearchLimits();
+    const params = normalizeUserSearchParams(raw, limits.maxDays);
     const window = resolveUserSearchWindow(params.dateFrom, params.dateTo);
-    return this.withSearchBudget(`user:${userId}`, () => this.executeUserSearch(userId, trimmed, params, window));
+    return this.withSearchBudget(
+      `user:${userId}`,
+      () => this.executeUserSearch(userId, trimmed, params, window, limits),
+      limits,
+    );
   }
 
-  private async withSearchBudget<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  /**
+   * 列表过滤（技术方案 2026-12-20 §5.3）：标题通道（title / summary）完整、不限时间、不进并发闸门；
+   * 正文通道只扫范围内最近活跃的 scanSessions 个主会话，受时间预算约束。两个通道取并集。
+   * groupKey 有值 = 工作区范围（正文不限时间）；没有 = 全部工作区（正文只搜最近 maxDays 天活跃的任务）。
+   */
+  async filterSessions(
+    userId: number,
+    keyword: string | null | undefined,
+    groupKey?: string | null,
+  ): Promise<SessionFilterResult> {
+    if (keyword == null || keyword.trim().length === 0) {
+      throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少搜索关键词');
+    }
+    const trimmed = keyword.trim();
+    if (trimmed.length > SEARCH_KEYWORD_MAX_LENGTH) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `搜索关键词不能超过 ${SEARCH_KEYWORD_MAX_LENGTH} 个字符`);
+    }
+    const limits = await this.getSearchLimits();
+    const escapedKeyword = escapeLike(trimmed);
+    const normalizedGroupKey = groupKey != null && groupKey.trim().length > 0 ? groupKey : null;
+    const scoped = normalizedGroupKey != null;
+    let group: GroupFilterSql = { clauses: [], params: [] };
+    if (normalizedGroupKey != null) {
+      try {
+        group = SessionGroupKey.applyFilter(normalizedGroupKey);
+      } catch (e) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, (e as Error).message);
+      }
+    }
+    // 列表一行代表一个主会话：边路 / 子代理会话不参与（边路消息仍可经搜索面板搜到）
+    const scopeClauses: string[] = ['user_id = ?', "session_type NOT IN ('SUBAGENT','SIDE_TASK')", ...group.clauses];
+    const scopeParams: unknown[] = [userId, ...group.params];
+    const orderSql = 'ORDER BY last_activity_at DESC, id DESC';
+    const likePattern = `%${escapedKeyword}%`;
+
+    // 标题通道：一条廉价 LIKE，完整覆盖该范围内的全部主会话（含已归档）
+    const titleIds = await this.sessionRepo.selectSessionIds(
+      [...scopeClauses, "(title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\')"].join(' AND '),
+      [...scopeParams, likePattern, likePattern],
+      orderSql,
+    );
+    const matches = new Map<number, SessionFilterMatch>();
+    for (const id of titleIds) matches.set(id, { titleHit: true, snippet: null });
+
+    // 正文通道：候选 = 范围内最近活跃的主会话，全部工作区时限定在最近 maxDays 天
+    const contentWindow = scoped ? { from: null, toExclusive: null } : resolveRecentDaysWindow(limits.maxDays);
+    const candidateClauses = [...scopeClauses];
+    const candidateParams = [...scopeParams];
+    if (!scoped) {
+      candidateClauses.push('last_activity_at >= ?', 'last_activity_at < ?');
+      candidateParams.push(contentWindow.from, contentWindow.toExclusive);
+    }
+    const candidateRows = await this.sessionRepo.selectSessionIds(
+      candidateClauses.join(' AND '),
+      candidateParams,
+      orderSql,
+      limits.scanSessions + 1,
+    );
+    const candidateIds = candidateRows.slice(0, limits.scanSessions);
+    let partial = candidateRows.length > limits.scanSessions;
+    let scannedSessions = 0;
+    if (candidateIds.length > 0) {
+      try {
+        const scan = await this.withSearchBudget(
+          `user:${userId}`,
+          () => this.scanUserContentMatches({
+            userId,
+            escapedKeyword,
+            candidateIds,
+            createdFrom: contentWindow.from,
+            createdToExclusive: contentWindow.toExclusive,
+            limits,
+            withSnippet: true,
+          }),
+          limits,
+        );
+        scannedSessions = scan.covered;
+        if (!scan.complete) partial = true;
+        for (const id of scan.matchedIds) {
+          const snippet = this.searchSnippet(scan.snippets.get(id) ?? null, trimmed, [trimmed]);
+          // 可见文本里找不到关键词（多模态假命中）：不算正文命中
+          if (snippet == null) continue;
+          matches.set(id, { titleHit: matches.get(id)?.titleHit ?? false, snippet });
+        }
+      } catch (err) {
+        // 并发闸门拒绝：标题命中照常返回，只把正文标成没扫完（scannedSessions 保持 0）
+        if (err instanceof BusinessException && err.code === ErrorCode.SEARCH_BUSY.code) partial = true;
+        else throw err;
+      }
+    }
+
+    const unionIds = [...matches.keys()];
+    if (unionIds.length === 0) return { ids: [], matches, partial, scannedSessions };
+    const placeholders = unionIds.map(() => '?').join(', ');
+    // 再排一次：正文命中与标题命中各自有序，合并后按最近活跃统一排序
+    const ids = await this.sessionRepo.selectSessionIds(
+      `user_id = ? AND id IN (${placeholders})`,
+      [userId, ...unionIds],
+      orderSql,
+    );
+    return { ids, matches, partial, scannedSessions };
+  }
+
+  private async withSearchBudget<T>(key: string, fn: () => Promise<T>, limits?: SessionSearchRuntimeLimits | null): Promise<T> {
     try {
-      return await this.searchLimiter.run(key, fn);
+      return await this.searchLimiter.run(key, fn, limits ? this.limiterOverride(limits) : undefined);
     } catch (err) {
       if (isSearchTimeoutError(err)) throw new BusinessException(ErrorCode.SEARCH_BUSY);
       throw err;
     }
+  }
+
+  /**
+   * 并发闸门的覆盖上限：只有装配了阈值读取（生产）才覆盖闸门的构造值，
+   * 单测注入的小闸门（new SearchConcurrencyLimiter(1, 1)）保持有效。
+   */
+  private limiterOverride(limits: SessionSearchRuntimeLimits): { globalLimit: number; perKeyLimit: number } {
+    return this.searchLimits
+      ? { globalLimit: limits.concurrencyGlobal, perKeyLimit: limits.concurrencyPerUser }
+      : { globalLimit: this.searchLimiter.globalLimit, perKeyLimit: this.searchLimiter.perKeyLimit };
+  }
+
+  /**
+   * 正文扫描执行器（搜索面板与列表过滤共用，技术方案 2026-12-20 §5.2）：候选由近到远分批匹配，
+   * 整体受 timeoutMs 时间预算约束——每条 SQL 的服务端时限取剩余预算，某批超时就地停下，
+   * 不重试、不换路径，已完成批次的命中全部保留。并发闸门由调用方包在外面。
+   */
+  private async scanUserContentMatches(input: {
+    userId: number;
+    escapedKeyword: string;
+    candidateIds: number[];
+    createdFrom: string | null;
+    createdToExclusive: string | null;
+    limits: SessionSearchRuntimeLimits;
+    /** 列表过滤只要每会话最近一条命中的正文前缀；搜索面板要会话行、随后另取示例。 */
+    withSnippet?: boolean;
+  }): Promise<ContentScanResult> {
+    const result: ContentScanResult = { rows: [], matchedIds: [], snippets: new Map(), covered: 0, complete: true };
+    const deadline = Date.now() + input.limits.timeoutMs;
+    for (let start = 0; start < input.candidateIds.length; start += USER_SEARCH_BATCH_SIZE) {
+      const remaining = deadline - Date.now();
+      if (remaining < USER_SEARCH_MIN_BATCH_BUDGET_MS) {
+        result.complete = false;
+        break;
+      }
+      const batch = {
+        userId: input.userId,
+        candidateIds: input.candidateIds.slice(start, start + USER_SEARCH_BATCH_SIZE),
+        escapedKeyword: input.escapedKeyword,
+        createdFrom: input.createdFrom,
+        createdToExclusive: input.createdToExclusive,
+        timeoutMs: remaining,
+      };
+      try {
+        if (input.withSnippet) {
+          for (const row of await this.sessionRepo.selectContentMatchesWithSnippet(batch)) {
+            result.matchedIds.push(row.sessionId);
+            result.snippets.set(row.sessionId, row.hitContent);
+          }
+        } else {
+          for (const row of await this.sessionRepo.selectContentMatchedSessions(batch)) {
+            result.rows.push(row);
+            result.matchedIds.push(row.sessionId);
+          }
+        }
+      } catch (err) {
+        if (isSearchTimeoutError(err)) {
+          result.complete = false;
+          break;
+        }
+        throw err;
+      }
+      result.covered += batch.candidateIds.length;
+    }
+    return result;
+  }
+
+  /**
+   * 搜索面板的命中示例：每批 100 个会话一条 UNION ALL，另有一份与扫描等长的时间预算
+   * （扫描阶段可能把预算用满，不能让「命中了却一条示例都取不到」）。超时即停，取到多少算多少。
+   */
+  private async loadUserSearchHits(
+    sessionIds: number[],
+    escapedKeyword: string,
+    window: ActivityWindow,
+    limits: SessionSearchRuntimeLimits,
+  ): Promise<{ rawHits: MessageSearchHitRow[]; complete: boolean }> {
+    const rawHits: MessageSearchHitRow[] = [];
+    const deadline = Date.now() + limits.timeoutMs;
+    for (let start = 0; start < sessionIds.length; start += USER_SEARCH_BATCH_SIZE) {
+      const remaining = deadline - Date.now();
+      if (remaining < USER_SEARCH_MIN_BATCH_BUDGET_MS) return { rawHits, complete: false };
+      try {
+        rawHits.push(...await this.messageRepo.selectUserSearchHits(
+          sessionIds.slice(start, start + USER_SEARCH_BATCH_SIZE),
+          escapedKeyword,
+          window.from!,
+          window.toExclusive!,
+          remaining,
+        ));
+      } catch (err) {
+        if (isSearchTimeoutError(err)) return { rawHits, complete: false };
+        throw err;
+      }
+    }
+    return { rawHits, complete: true };
   }
 
   private async executeUserSearch(
@@ -1123,22 +1379,29 @@ export class SessionService {
     keyword: string,
     params: { agentId: number | null; sessionType: 'NORMAL' | 'SIDE_TASK' | null; dateFrom: string; dateTo: string },
     window: ActivityWindow,
+    limits: SessionSearchRuntimeLimits,
   ): Promise<MessageSearchResult> {
-    const filter: UserMessageSearchFilter = {
+    const escapedKeyword = escapeLike(keyword);
+    const candidates = await this.sessionRepo.selectUserSearchCandidates({
       userId,
-      escapedKeyword: escapeLike(keyword),
       agentId: params.agentId,
       sessionType: params.sessionType,
       activeFrom: window.from!,
       activeToExclusive: window.toExclusive!,
-      createdFrom: window.from!,
-      createdToExclusive: window.toExclusive!,
-    };
-    const { sessions: rows, candidateLimitReached } = await this.sessionRepo.selectUserSearchSessions(filter);
-    const truncated = candidateLimitReached || rows.length > SEARCH_RESULT_LIMIT;
-    const pageRows = rows.slice(0, SEARCH_RESULT_LIMIT);
-    if (pageRows.length === 0) return { items: [], truncated };
-    const sessions: Session[] = pageRows.map((row) => ({
+    }, limits.scanSessions, limits.timeoutMs);
+    const scan = await this.scanUserContentMatches({
+      userId,
+      escapedKeyword,
+      candidateIds: candidates.ids,
+      createdFrom: window.from,
+      createdToExclusive: window.toExclusive,
+      limits,
+    });
+    // 候选被扫描上限截断，或时间预算内没扫完：命中的照常返回，但要告诉调用方结果不全
+    let truncated = candidates.limitReached || !scan.complete;
+    const rows = scan.rows;
+    if (rows.length === 0) return { items: [], truncated };
+    const sessions: Session[] = rows.map((row) => ({
       id: row.sessionId,
       userId,
       title: row.title,
@@ -1150,12 +1413,8 @@ export class SessionService {
       agentId: row.agentId,
     }));
     const ids = sessions.map((session) => session.id!);
-    const rawHits = await this.messageRepo.selectUserSearchHits(
-      ids,
-      filter.escapedKeyword,
-      filter.createdFrom,
-      filter.createdToExclusive,
-    );
+    const { rawHits, complete: hitsComplete } = await this.loadUserSearchHits(ids, escapedKeyword, window, limits);
+    if (!hitsComplete) truncated = true;
     const hitsBySession = new Map<number, MessageSearchHitRow[]>();
     for (const hit of rawHits) {
       const listHits = hitsBySession.get(hit.sessionId) ?? [];
@@ -1179,6 +1438,7 @@ export class SessionService {
           createdAt: javaLocalDateTimeString(hit.createdAt),
         });
       }
+      // 示例没取到（预算耗尽）或只有多模态假命中的会话本次不返回；前者已置 truncated
       if (hits.length === 0) continue;
       const agent = session.agentId != null ? agentMap.get(session.agentId) : undefined;
       items.push({
@@ -1250,14 +1510,34 @@ export class SessionService {
   }
 
   /**
-   * 搜索片段：优先用剥掉引用标记的正文建；建不出来时（典型是关键词本身含 `[^n^]`
-   * 字面量，剥标文本里找不到词）回退用未剥标的可见文本建。否则整条命中会被丢弃，
-   * 而 total 仍按 SQL 计数，桌面会出现「找到 N 个相关会话」却列不出东西。
+   * 搜索片段（桌面搜索浮层 / 左侧任务列表过滤 / admin 会话列表共用），三层来源依次回退：
+   *
+   * 1. 剥掉 IM 提示段落包装后的用户正文。飞书 / 钉钉入站的用户消息落库带
+   *    「【群内最近消息】/【引用的消息】/【用户消息】\n发送人：」包装，片段窗口会往前多取
+   *    上下文，关键词靠近正文开头时正好切到包装尾部；展示层的剥离只认整条消息的开头，
+   *    剥不掉这段残片（会显示成「…【用户消息】 张三：登录回调…」）。
+   * 2. 剥掉引用标记的可见文本。第 1 层找不到词时用（典型是关键词只在包装里，比如按
+   *    发送人名字搜），命中语义不变；非用户消息（助手 / 工具）里的同名标记是正文的字面量，
+   *    不剥，直接走这一层。
+   * 3. 未剥标的可见文本：关键词本身含 `[^n^]` 字面量时剥标文本里找不到词，否则整条命中
+   *    会被丢弃，而 total 仍按 SQL 计数，桌面会出现「找到 N 个相关会话」却列不出东西。
    */
-  private searchSnippet(content: string | null, keyword: string | null, extraTerms?: string[]): string | null {
+  private searchSnippet(
+    content: string | null,
+    keyword: string | null,
+    extraTerms?: string[],
+    role?: string | null,
+  ): string | null {
+    const visible = this.extractVisibleText(content);
+    const body = role != null && role !== 'USER' ? visible : stripPromptSectionsForDisplay(visible ?? '');
+    if (visible != null && body !== visible) {
+      // 进到这个分支时 visible 非空，body 也非空（role 非 USER 时就是 visible），类型上收窄不了
+      const snippet = buildSnippet(stripCitationMarkers(body ?? ''), keyword, extraTerms);
+      if (snippet != null) return snippet;
+    }
     const snippet = buildSnippet(this.snippetSourceText(content), keyword, extraTerms);
     if (snippet != null) return snippet;
-    return buildSnippet(this.extractVisibleText(content), keyword, extraTerms);
+    return buildSnippet(visible, keyword, extraTerms);
   }
 
   extractVisibleText(content: string | null): string | null {

@@ -449,6 +449,48 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     return sendOk(reply, result);
   });
 
+  /**
+   * 会话搜索阈值（技术方案 2026-12-20 §5.4）：只透出客户端做校验与文案需要的两项，
+   * 不暴露超时与并发。仅要求登录——桌面端普通用户也要按它限制日期范围；
+   * 放在 /v1/sessions 下而非 /v1/system-settings 下，避免每次读取都留一条审计记录。
+   */
+  app.get('/v1/sessions/search-limits', async (request, reply) => {
+    requireUserId(request);
+    const limits = await sessionService.getSearchLimits();
+    return sendOk(reply, { maxDays: limits.maxDays, scanSessions: limits.scanSessions });
+  });
+
+  /**
+   * 左侧任务栏列表内过滤（技术方案 2026-12-20 §5.3）：返回命中的完整会话行（与列表接口同一套富化）
+   * 加逐会话的匹配信息。groupKey 有值 = 只搜该工作区，没有 = 全部工作区。
+   */
+  app.get('/v1/sessions/filter', async (request, reply) => {
+    const userId = requireUserId(request);
+    const keyword = queryOptStr(request, 'keyword');
+    const groupKey = queryOptStr(request, 'groupKey');
+    const result = await sessionService.filterSessions(userId, keyword, groupKey);
+    if (result.ids.length === 0) {
+      return sendOk(reply, { items: [], matches: {}, partial: result.partial, scannedSessions: result.scannedSessions });
+    }
+    const sessions = await sessionService.listSessionsByIds(result.ids);
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    const ordered = result.ids
+      .map((id) => byId.get(id))
+      .filter((session): session is Session => session != null);
+    const vos = await enrichSessions(ordered);
+    const matches: Record<string, { titleHit: boolean; snippet: string | null }> = {};
+    for (const vo of vos) {
+      const match = result.matches.get(Number(vo.id));
+      if (match != null) matches[String(vo.id)] = { titleHit: match.titleHit, snippet: match.snippet };
+    }
+    return sendOk(reply, {
+      items: vos,
+      matches,
+      partial: result.partial,
+      scannedSessions: result.scannedSessions,
+    });
+  });
+
   app.get('/v1/sessions/dashboard', async (request, reply) => {
     const userId = requireUserId(request);
     const grouped = await sessionService.listSessionsForDashboard(userId);

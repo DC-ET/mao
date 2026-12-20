@@ -51,6 +51,13 @@ export function createSessionListModule(ctx: {
    */
   const sessionEntities = ref<Map<string, Session>>(new Map())
 
+  /**
+   * 列表过滤结果的旁路实体表：只服务过滤结果行的渲染，不进主实体表。
+   * 主实体表是「updateSession 深链注入」的门槛（!existing = 从未被本地感知），
+   * 过滤结果若混入会让深链注入永久失效，还会污染托盘菜单的会话遍历。
+   */
+  const filterEntities = ref<Map<string, Session>>(new Map())
+
   // 调度快照按会话独立于列表实体保存：订阅可能先到，子会话也不能凭空插入主列表。
   const dispatchBySession = ref(new Map<string, SessionDispatchSnapshot>())
 
@@ -150,8 +157,9 @@ export function createSessionListModule(ctx: {
    * 标准分组列表的整体重建代次：fetchSessions **重建真正落地**时 +1（请求失败不重建、
    * 代次不动）。「展开更多」是分页追加，其 offset 以发起时刻的组 loadedCount 为准——
    * 只要期间发生过一次重建（无论重建是在它发起前已在飞、还是发起后才开始），该 offset
-   * 一律过期，响应到达时比对代次不符即整条丢弃，不并入、不覆盖组元数据。改过滤词、
-   * 手动刷新、恢复归档都会重建；请求失败不重建，在飞的合法分页不受影响。
+   * 一律过期，响应到达时比对代次不符即整条丢弃，不并入、不覆盖组元数据。手动刷新、
+   * 恢复归档都会重建；请求失败不重建，在飞的合法分页不受影响。列表过滤不在此列：
+   * 命中结果不进标准投影（只进过滤旁路表，见 ensureFilterEntities），不重建、不动代次。
    * 与之互补：归档 / 删除 / 新建走 bumpGroupMetaForSession 增量改 loadedCount（不重建、
    * 不动代次），由 loadMoreInGroup 响应回来时复核该组 loadedCount 是否变过一并兜底。
    */
@@ -215,7 +223,7 @@ export function createSessionListModule(ctx: {
     // offset 必须以「服务端该分组已返回条数」为准，不能从本地投影反推：
     // 深链注入（updateSession）会把预览外的会话 unshift 进投影，使 offset 偏大漏会话。
     const offset = meta?.loadedCount ?? 0
-    // 请求发起时的重建代次：期间发生过 fetchSessions（改过滤词 / 手动刷新 / 恢复归档）
+    // 请求发起时的重建代次：期间发生过 fetchSessions（手动刷新 / 恢复归档）
     // 则本响应过期，整条丢弃，不并入、不覆盖组元数据
     const epoch = standardListEpoch
     // 请求发起时该分组的已加载窗口条数：归档 / 删除 / 新建走 bumpGroupMetaForSession
@@ -335,6 +343,28 @@ export function createSessionListModule(ctx: {
       next.set(sid, normalized)
     }
     sessionEntities.value = next
+  }
+
+  /**
+   * 列表过滤结果入库（旁路表）：只补过滤表里没有的会话（分组预览之外、其他工作区、已归档）。
+   * 已有实体（主表或旁路表）保留——WS 维护的实时状态与排序用的活跃时间不被搜索快照覆盖；
+   * 不动任何列表投影与主实体表，过滤结果由组件按命中 id 从两张表合并渲染。
+   */
+  function ensureFilterEntities(list: readonly Session[]) {
+    const missing = list.filter((session) => session.id != null
+      && !filterEntities.value.has(String(session.id))
+      && !sessionEntities.value.has(String(session.id)))
+    if (missing.length === 0) return
+    const next = new Map(filterEntities.value)
+    for (const session of missing) {
+      next.set(String(session.id), normalizeSession(session))
+    }
+    filterEntities.value = next
+  }
+
+  /** 按 id 读取过滤旁路实体（不存在返回 undefined）。 */
+  function findFilterEntity(id: string): Session | undefined {
+    return filterEntities.value.get(String(id))
   }
 
   /** 按 id 读取会话实体（不存在返回 undefined）。 */
@@ -1160,6 +1190,8 @@ export function createSessionListModule(ctx: {
     getGroupMeta,
     isGroupLoadingMore,
     upsertSessionEntity,
+    ensureFilterEntities,
+    findFilterEntity,
     getSessionEntity,
     updateSessionTreeSignals,
     isArchiving,

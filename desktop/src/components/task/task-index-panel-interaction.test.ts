@@ -51,17 +51,37 @@ vi.hoisted(() => {
 
 // ---- mock 重子组件（局部 import 优先于全局注册，必须 mock 模块）----
 vi.mock('./TaskFocusList.vue', () => ({ default: { name: 'TaskFocusList', render() { return null } } }))
-vi.mock('./TaskArchivedSection.vue', () => ({
-  default: {
-    name: 'TaskArchivedSection',
-    props: ['archiveCollapsed', 'archivedCount', 'archiveLoaded', 'archivedLoading', 'archivedSessions'],
-    setup(props: Record<string, any>) {
-      archivedSectionSpy.latest = props
-      return () => null
+vi.mock('./TaskArchivedSection.vue', async () => {
+  const { onUnmounted } = await import('vue')
+  return {
+    default: {
+      name: 'TaskArchivedSection',
+      props: ['archiveCollapsed', 'archivedCount', 'archiveLoaded', 'archiveLoading', 'archivedSessions'],
+      setup(props: Record<string, any>) {
+        archivedSectionSpy.latest = props
+        // 卸载即清空：latest 为 null 才能断言「归档区当前没有渲染」（如列表过滤态）
+        onUnmounted(() => { archivedSectionSpy.latest = null })
+        return () => null
+      },
     },
-  },
-}))
+  }
+})
 vi.mock('./ShareDialog.vue', () => ({ default: { name: 'ShareDialog', render() { return null } } }))
+
+// ---- 列表过滤：api 只替换两个搜索接口（stores/session/listFilter 的依赖），其余保持真实 ----
+const { filterSessionsSpy } = vi.hoisted(() => ({
+  filterSessionsSpy: vi.fn(async (_keyword: string, _options?: unknown): Promise<any> => ({
+    items: [], matches: {}, partial: false, scannedSessions: 0,
+  })),
+}))
+vi.mock('../../api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api')>()
+  return {
+    ...actual,
+    filterSessions: filterSessionsSpy,
+    fetchSessionSearchLimits: async () => ({ maxDays: 90, scanSessions: 500 }),
+  }
+})
 
 // ---- mock element-plus（消息组件；TaskContextMenu 用真实组件，不 mock）----
 const messageSuccess = vi.fn()
@@ -110,7 +130,10 @@ const store = reactive({
   isGroupLoadingMore: vi.fn(() => false),
   // 与真实 store 同口径：实体即列表投影背后的行（tree* 聚合字段经实体读取）
   getSessionDispatch: vi.fn(),
+  /** 列表过滤补进旁路表、但不在标准投影里的会话（真实 store 落在 filterEntities，不进 sessionEntities） */
+  filterEntities: new Map<string, any>(),
   getSessionEntity: vi.fn((id: string) => store.sessions.find((s: any) => String(s.id) === String(id))),
+  findFilterEntity: vi.fn((id: string) => store.filterEntities.get(String(id))),
   updateSessionTreeSignals: vi.fn(),
   updateSessionAvatar: vi.fn(async () => {}),
   isArchiving: vi.fn(() => false),
@@ -160,6 +183,36 @@ vi.mock('../../utils/imageUpload', () => ({ uploadImages: vi.fn(async () => ['/u
 import { createApp } from 'vue'
 import TaskIndexPanel from './TaskIndexPanel.vue'
 import { uploadImages } from '../../utils/imageUpload'
+import { createSessionListFilterModule } from '../../stores/session/listFilter'
+
+const filterSessionsMock = filterSessionsSpy
+
+/** 过滤结果补行的口径：主实体表与旁路表都没有才补（与真实 ensureFilterEntities 一致） */
+function findEntity(id: string) {
+  return store.sessions.find((s: any) => String(s.id) === String(id)) ?? store.filterEntities.get(String(id))
+}
+
+// 列表过滤域用真实模块（防抖 / 竞态 / 状态机都在被测范围），只有网络层是 mock；
+// 字段名与真实 store 一致（stores/session.ts 的导出）
+const listFilter = createSessionListFilterModule({
+  ensureFilterEntities: (list) => {
+    for (const session of list) {
+      if (findEntity(String(session.id)) == null) store.filterEntities.set(String(session.id), session)
+    }
+  },
+})
+Object.assign(store, {
+  listFilterKeyword: listFilter.keyword,
+  listFilterStatus: listFilter.status,
+  listFilterIds: listFilter.ids,
+  listFilterMatches: listFilter.matches,
+  listFilterPartial: listFilter.partial,
+  listFilterScannedSessions: listFilter.scannedSessions,
+  listFilterActive: listFilter.active,
+  setListFilterKeyword: listFilter.setKeyword,
+  runListFilterNow: listFilter.runNow,
+  clearListFilter: listFilter.clear,
+})
 
 function mountPanel(
   listMode: 'standard' | 'focus' | 'folded' = 'standard',
@@ -234,6 +287,12 @@ beforeEach(() => {
   setGroupAvatarSpy.mockClear()
   store.updateSessionAvatar.mockClear()
   vi.mocked(uploadImages).mockClear()
+  // 列表过滤：每个用例从「无关键词、无结果」起步，网络层回到「空结果」
+  listFilter.clear()
+  store.filterEntities = new Map()
+  store.getSessionEntity.mockImplementation(findEntity)
+  filterSessionsMock.mockReset()
+  filterSessionsMock.mockImplementation(async () => ({ items: [], matches: {}, partial: false, scannedSessions: 0 }))
 })
 
 describe('TaskIndexPanel 多选批量归档交互', () => {
@@ -1360,6 +1419,257 @@ describe('折叠区（folded）交互', () => {
     await tick()
     expect(onListMode).not.toHaveBeenCalled()
     expect(q(host, '.pane-detail .session-item')).toBeTruthy()
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
+  const localRow = (id: string, overrides: Record<string, unknown> = {}) =>
+    ({ ...row(id), executionMode: 'LOCAL', workspace: '/tmp/workspace', ...overrides })
+  const searchInput = (host: HTMLElement, pane = '.pane-detail') =>
+    q(host, `${pane} .list-search-input`) as HTMLInputElement | null
+  const detailIds = (host: HTMLElement) =>
+    qa(host, '.pane-detail .session-item').map((el) => el.getAttribute('data-session-id'))
+
+  async function typeKeyword(input: HTMLInputElement, value: string) {
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+  }
+
+  /** 进入 /tmp/workspace 第二层并输入关键词（防抖尚未触发） */
+  async function mountGroupWithKeyword(keyword = '登录') {
+    store.sessions = [localRow('1'), localRow('2')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    const input = searchInput(host)!
+    await typeKeyword(input, keyword)
+    return { host, app, input }
+  }
+
+  it('搜索框出现在聚焦第一层与工作区第二层；工作区总览与折叠页第一层不放', async () => {
+    store.sessions = [localRow('1')]
+    const a = mountPanel()
+    await tick()
+    expect(q(a.host, '.list-search')).toBeNull()
+    await openGroup(a.host)
+    expect(q(a.host, '.pane-detail .list-search')).toBeTruthy()
+    // 图标 + 输入框：占位文案兼作无障碍名称
+    expect(searchInput(a.host)!.getAttribute('aria-label')).toBe('搜索本工作区的任务')
+    a.app.unmount()
+
+    const b = mountPanel('focus')
+    await tick()
+    expect(searchInput(b.host, '.pane-groups')).toBeTruthy()
+    expect(searchInput(b.host, '.pane-groups')!.getAttribute('aria-label')).toBe('搜索所有工作区的任务')
+    b.app.unmount()
+
+    foldedGroupsRef.current = new Set(['LOCAL:/tmp/workspace'])
+    const c = mountPanel('folded')
+    await tick()
+    expect(q(c.host, '.list-search')).toBeNull()
+    // 从折叠页进入的第二层同样是工作区任务列表，照常可搜（方案 §2.3 口径 c）
+    await openGroup(c.host)
+    expect(searchInput(c.host)).toBeTruthy()
+    expect(searchInput(c.host)!.getAttribute('aria-label')).toBe('搜索本工作区的任务')
+    c.app.unmount()
+  })
+
+  it('边打边搜：300ms 防抖，只搜本工作区（请求带当前分组）；回车跳过防抖立即搜索', async () => {
+    const { app, input } = await mountGroupWithKeyword()
+    expect(filterSessionsMock).not.toHaveBeenCalled()
+    await tick(350)
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+    expect(filterSessionsMock.mock.calls[0]![0]).toBe('登录')
+    expect(filterSessionsMock.mock.calls[0]![1]).toMatchObject({ groupKey: 'LOCAL:/tmp/workspace' })
+
+    await typeKeyword(input, '登录失败')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await tick()
+    // 回车立即搜索，并取消还没触发的防抖请求（不会再发第三次）
+    expect(filterSessionsMock).toHaveBeenCalledTimes(2)
+    expect(filterSessionsMock.mock.calls[1]![0]).toBe('登录失败')
+    await tick(350)
+    expect(filterSessionsMock).toHaveBeenCalledTimes(2)
+    app.unmount()
+  })
+
+  it('输入法组合期间不发请求（拼音字母不是关键词），组合结束才算一次输入', async () => {
+    const { app, input } = await mountGroupWithKeyword('')
+    input.dispatchEvent(new Event('compositionstart'))
+    await typeKeyword(input, 'deng')
+    await tick(350)
+    expect(filterSessionsMock).not.toHaveBeenCalled()
+
+    input.value = '登录'
+    input.dispatchEvent(new Event('compositionend'))
+    await tick(350)
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+    expect(filterSessionsMock.mock.calls[0]![0]).toBe('登录')
+    app.unmount()
+  })
+
+  it('结果原地替换列表：标题高亮、正文命中显示清洗后的摘要、已归档打标签可恢复；多选入口与已归档区隐藏', async () => {
+    filterSessionsMock.mockImplementation(async () => ({
+      items: [
+        { ...localRow('7'), title: '登录问题', summary: '登录问题' },
+        { ...localRow('8'), title: '旧登录', summary: '旧登录', status: 'ARCHIVED' },
+        { ...localRow('9'), title: '端口排查', summary: '端口排查' },
+      ],
+      matches: {
+        7: { titleHit: true },
+        8: { titleHit: true },
+        9: { titleHit: false, snippet: '【用户消息】\n张三：登录一直失败，帮我看看' },
+      },
+      partial: false,
+      scannedSessions: 3,
+    }))
+    archivedSectionSpy.latest = null
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+
+    // 列表原本的两行被结果替换；命中项里本地没有的会话也能渲染
+    expect([...detailIds(host)].sort()).toEqual(['7', '8', '9'])
+    // 标题命中：关键词高亮
+    expect(qa(rowEl(host, '7'), '.session-title .filter-hit').map((el) => el.textContent)).toEqual(['登录'])
+    // 正文命中：副标题换成命中摘要，剥掉 IM 段落包装与发送人前缀，关键词高亮
+    const snippet = rowEl(host, '9').querySelector('.filter-snippet')!
+    expect(snippet.textContent).toContain('登录一直失败')
+    expect(snippet.textContent).not.toContain('张三')
+    expect(qa(rowEl(host, '9'), '.filter-hit').map((el) => el.textContent)).toEqual(['登录'])
+    // 已归档命中项：打标签，行内操作是「恢复」而不是「归档」
+    expect(rowEl(host, '8').querySelector('.archived-tag')!.textContent).toBe('已归档')
+    expect(rowEl(host, '8').querySelector('.action-restore')).toBeTruthy()
+    expect(rowEl(host, '8').querySelector('.action-archive')).toBeNull()
+    // 与多选、已归档区互斥
+    expect(q(host, '.select-toggle-btn')).toBeNull()
+    expect(archivedSectionSpy.latest).toBeNull()
+    expect(q(host, '.filter-result-count')!.textContent).toContain('匹配 3 个')
+    app.unmount()
+  })
+
+  it('Esc 先清空关键词并停在分组；再按一次才返回分组列表', async () => {
+    const { host, app, input } = await mountGroupWithKeyword()
+    await tick(350)
+    expect(input.value).toBe('登录')
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await tick()
+    expect(input.value).toBe('')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    // 清空不触发新请求
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    app.unmount()
+  })
+
+  it('离开当前范围即清空关键词：返回分组列表后再进入，是完整列表而不是过滤结果', async () => {
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+    q(host, '.pane-detail .back-pill-btn')!.click()
+    await tick()
+    await openGroup(host)
+    expect(searchInput(host)!.value).toBe('')
+    expect([...detailIds(host)].sort()).toEqual(['1', '2'])
+    app.unmount()
+  })
+
+  it('点清空按钮恢复完整列表', async () => {
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+    expect(q(host, '.pane-detail .session-item')).toBeNull()
+    ;(q(host, '.pane-detail .list-search-clear') as HTMLElement).click()
+    await tick()
+    expect(searchInput(host)!.value).toBe('')
+    expect([...detailIds(host)].sort()).toEqual(['1', '2'])
+    app.unmount()
+  })
+
+  it('聚焦模式搜全部工作区（不带分组），并说明正文的时间范围；正文没扫完时提示结果可能不全', async () => {
+    filterSessionsMock.mockImplementation(async () => ({
+      items: [{ ...row('7'), title: '登录问题', summary: '登录问题', executionMode: 'LOCAL', workspace: '/tmp/ws-a' }],
+      matches: { 7: { titleHit: true } },
+      partial: true,
+      scannedSessions: 120,
+    }))
+    const { host, app } = mountPanel('focus')
+    await tick()
+    await typeKeyword(searchInput(host, '.pane-groups')!, '登录')
+    await tick(350)
+    expect(filterSessionsMock.mock.calls[0]![1]).toMatchObject({ groupKey: null })
+    expect(qa(host, '.pane-groups .session-item').map((el) => el.getAttribute('data-session-id'))).toEqual(['7'])
+    expect(host.textContent).toContain('标题不限时间，消息正文限最近 90 天')
+    expect(q(host, '.filter-result-hint')!.textContent).toContain('最近活跃的 120 个任务')
+    app.unmount()
+  })
+
+  it('空结果给范围提示；请求失败给重试入口，重试重新发请求', async () => {
+    const { host, app, input } = await mountGroupWithKeyword()
+    await tick(350)
+    const pane = q(host, '.pane-detail')!
+    expect(pane.textContent).toContain('没有匹配的任务')
+
+    filterSessionsMock.mockRejectedValueOnce(new Error('network'))
+    await typeKeyword(input, '登录失败')
+    await tick(350)
+    expect(q(host, '.pane-detail')!.textContent).toContain('搜索失败')
+
+    ;(q(host, '.pane-detail .retry-btn') as HTMLElement).click()
+    await tick()
+    expect(filterSessionsMock).toHaveBeenCalledTimes(3)
+    app.unmount()
+  })
+
+  it('过滤态下切到不在结果里的会话（深链 / 顶部搜索跳转）：先清空过滤，再按原流程展示', async () => {
+    filterSessionsMock.mockImplementation(async () => ({
+      items: [{ ...localRow('7') }],
+      matches: { 7: { titleHit: true } },
+      partial: false,
+      scannedSessions: 1,
+    }))
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+    expect(detailIds(host)).toEqual(['7'])
+
+    store.activeSessionId = '2'
+    await tick()
+    expect(searchInput(host)!.value).toBe('')
+    expect([...detailIds(host)].sort()).toEqual(['1', '2'])
+    app.unmount()
+  })
+
+  it('点结果行打开会话，过滤态保持（目标就在结果里，不清空）', async () => {
+    filterSessionsMock.mockImplementation(async () => ({
+      items: [{ ...localRow('7') }],
+      matches: { 7: { titleHit: true } },
+      partial: false,
+      scannedSessions: 1,
+    }))
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+
+    rowEl(host, '7').click()
+    await tick()
+    expect(routerPush).toHaveBeenCalledWith('/tasks/7')
+    store.activeSessionId = '7'
+    await tick()
+    expect(searchInput(host)!.value).toBe('登录')
+    expect(detailIds(host)).toEqual(['7'])
+    app.unmount()
+  })
+
+  it('手动刷新后用当前范围重跑过滤', async () => {
+    const { host, app } = await mountGroupWithKeyword()
+    await tick(350)
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+
+    ;(qa(host, '.pane-detail .header-actions button').find((b) => b.getAttribute('aria-label') === '刷新当前分组'))!.click()
+    await tick()
+    expect(filterSessionsMock).toHaveBeenCalledTimes(2)
+    expect(filterSessionsMock.mock.calls[1]![1]).toMatchObject({ groupKey: 'LOCAL:/tmp/workspace' })
     app.unmount()
   })
 })

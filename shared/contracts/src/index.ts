@@ -48,6 +48,8 @@ export type {
   MessageSearchGroup,
   MessageSearchHit,
   MessageSearchResult,
+  SessionSearchLimits,
+  SessionFilterMatch,
   SessionSource,
   SessionDispatchSnapshot,
   MessageTriggerSourceType,

@@ -2,15 +2,100 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 
 export const SEARCH_KEYWORD_MAX_LENGTH = 100;
-export const USER_SEARCH_DAYS = 90;
-export const USER_SEARCH_SESSION_LIMIT = 100;
-export const USER_SEARCH_RESULT_LIMIT = 20;
 export const USER_SEARCH_HITS_PER_SESSION = 2;
 export const USER_SEARCH_CONTENT_PREFIX_CHARS = 8192;
-export const USER_SEARCH_SQL_TIMEOUT_MS = 1500;
+/** 正文扫描每批候选会话数：候选按最近活跃排序后分批入库，单条 SQL 的扫描面有上界。 */
+export const USER_SEARCH_BATCH_SIZE = 100;
+/** 时间预算下限：剩余不足这个数就不再发起下一批（毫秒）。 */
+export const USER_SEARCH_MIN_BATCH_BUDGET_MS = 50;
 export const ADMIN_SEARCH_SQL_TIMEOUT_MS = 3000;
 export const SNIPPET_CONTEXT_CHARS = 80;
 export const SNIPPET_MAX_LENGTH = 200;
+
+/**
+ * 会话搜索阈值（system_setting「会话搜索」卡片，V245）。搜索面板、列表过滤、管理端关键词搜索
+ * 在每次请求时现读，管理员改完下一次搜索即生效。默认值与取值范围只有下面这一张表：
+ * 管理后台输入限制、保存校验、读取夹取都以它为准。
+ */
+export interface SessionSearchRuntimeLimits {
+  /** 正文搜索可选的时间范围上限（自然日）。 */
+  maxDays: number;
+  /** 正文扫描覆盖的最近活跃会话数上限。 */
+  scanSessions: number;
+  /** 单次搜索扫正文的总时限（毫秒）。 */
+  timeoutMs: number;
+  /** 并发闸门：每个用户同时在途的搜索数上限。 */
+  concurrencyPerUser: number;
+  /** 并发闸门：全进程同时在途的搜索数上限（读取时已保证不小于 concurrencyPerUser）。 */
+  concurrencyGlobal: number;
+}
+
+export type SessionSearchLimitField = keyof SessionSearchRuntimeLimits;
+
+export interface SessionSearchLimitRule {
+  key: string;
+  label: string;
+  fallback: number;
+  min: number;
+  max: number;
+}
+
+export const SESSION_SEARCH_LIMIT_RULES: Readonly<Record<SessionSearchLimitField, SessionSearchLimitRule>> = {
+  maxDays: { key: 'session.searchMaxDays', label: '时间范围上限', fallback: 90, min: 1, max: 3650 },
+  scanSessions: { key: 'session.searchScanSessions', label: '正文扫描会话数上限', fallback: 500, min: 1, max: 5000 },
+  timeoutMs: { key: 'session.searchTimeoutMs', label: '查询超时', fallback: 1500, min: 200, max: 10000 },
+  concurrencyPerUser: { key: 'session.searchConcurrencyPerUser', label: '每人并发上限', fallback: 3, min: 1, max: 20 },
+  concurrencyGlobal: { key: 'session.searchConcurrencyGlobal', label: '全局并发上限', fallback: 5, min: 1, max: 50 },
+};
+
+/** 按 key 反查阈值字段：保存校验按 setting_key 进入。 */
+export function sessionSearchLimitFieldByKey(key: string): SessionSearchLimitField | null {
+  for (const field of Object.keys(SESSION_SEARCH_LIMIT_RULES) as SessionSearchLimitField[]) {
+    if (SESSION_SEARCH_LIMIT_RULES[field].key === key) return field;
+  }
+  return null;
+}
+
+/** 配置值是取值范围内的整数时返回它，否则返回 null（缺行、空串、非法值都走这里，由调用方决定回落还是报错）。 */
+export function parseSessionSearchLimit(field: SessionSearchLimitField, raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === '') return null;
+  const rule = SESSION_SEARCH_LIMIT_RULES[field];
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= rule.min && value <= rule.max ? value : null;
+}
+
+/** 保存校验：非空值必须是取值范围内的整数。空值放行，读取侧回落默认值。 */
+export function validateSessionSearchLimitValue(field: SessionSearchLimitField, value: string | null | undefined): void {
+  if (value == null || value.trim() === '') return;
+  if (parseSessionSearchLimit(field, value) == null) {
+    const rule = SESSION_SEARCH_LIMIT_RULES[field];
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID,
+      `${rule.label}必须为 ${rule.min}-${rule.max} 之间的整数`,
+    );
+  }
+}
+
+/**
+ * 由 system_setting 原始值得到生效阈值：缺行 / 空值 / 非法值 / 越界一律回落默认值（不夹取）。
+ * 全局并发小于每人并发时按每人并发生效，否则「每人 3、全局 2」会让同一用户的第三个请求被全局闸门误拒。
+ */
+export function resolveSessionSearchLimits(
+  raw: Partial<Record<SessionSearchLimitField, string | null | undefined>>,
+): SessionSearchRuntimeLimits {
+  const pick = (field: SessionSearchLimitField): number =>
+    parseSessionSearchLimit(field, raw[field]) ?? SESSION_SEARCH_LIMIT_RULES[field].fallback;
+  const concurrencyPerUser = pick('concurrencyPerUser');
+  return {
+    maxDays: pick('maxDays'),
+    scanSessions: pick('scanSessions'),
+    timeoutMs: pick('timeoutMs'),
+    concurrencyPerUser,
+    concurrencyGlobal: Math.max(pick('concurrencyGlobal'), concurrencyPerUser),
+  };
+}
+
+export const DEFAULT_SESSION_SEARCH_LIMITS: Readonly<SessionSearchRuntimeLimits> = resolveSessionSearchLimits({});
 
 export interface UserSearchParams {
   agentId: number | null;
@@ -74,12 +159,16 @@ export function calendarDaysInclusive(from: string, to: string): number {
   return Math.round((toMs - fromMs) / 86_400_000) + 1;
 }
 
-export function normalizeUserSearchParams(input: {
-  agentId?: number | null;
-  dateFrom?: string | null;
-  dateTo?: string | null;
-  sessionType?: string | null;
-}): UserSearchParams {
+/** maxDays：时间范围上限（自然日），来自系统设置；校验与报错文案都按它算。 */
+export function normalizeUserSearchParams(
+  input: {
+    agentId?: number | null;
+    dateFrom?: string | null;
+    dateTo?: string | null;
+    sessionType?: string | null;
+  },
+  maxDays: number = DEFAULT_SESSION_SEARCH_LIMITS.maxDays,
+): UserSearchParams {
   if (input.agentId != null && (!Number.isInteger(input.agentId) || input.agentId <= 0)) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, 'Agent 不合法');
   }
@@ -93,7 +182,7 @@ export function normalizeUserSearchParams(input: {
   const rawFrom = input.dateFrom?.trim() ?? '';
   const rawTo = input.dateTo?.trim() ?? '';
   if (rawFrom === '' || rawTo === '') {
-    throw new BusinessException(ErrorCode.PARAM_MISSING, `请选择时间范围（最多 ${USER_SEARCH_DAYS} 个自然日）`);
+    throw new BusinessException(ErrorCode.PARAM_MISSING, `请选择时间范围（最多 ${maxDays} 个自然日）`);
   }
   const dateFrom = parseCalendarDate(rawFrom);
   const dateTo = parseCalendarDate(rawTo);
@@ -103,8 +192,8 @@ export function normalizeUserSearchParams(input: {
   if (dateFrom > dateTo) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, '开始日期不能晚于结束日期');
   }
-  if (calendarDaysInclusive(dateFrom, dateTo) > USER_SEARCH_DAYS) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, `时间范围不能超过 ${USER_SEARCH_DAYS} 个自然日`);
+  if (calendarDaysInclusive(dateFrom, dateTo) > maxDays) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, `时间范围不能超过 ${maxDays} 个自然日`);
   }
   return { agentId: input.agentId ?? null, sessionType, dateFrom, dateTo };
 }
@@ -204,7 +293,7 @@ export function resolveActivityWindow(input: {
   };
 }
 
-/** 用户会话搜索窗口：任意历史区间，但必须显式且不超过 USER_SEARCH_DAYS 个自然日。 */
+/** 用户会话搜索窗口：任意历史区间，但必须显式且不超过系统设置的时间范围上限（个自然日）。 */
 export function resolveUserSearchWindow(dateFrom: string, dateTo: string): ActivityWindow {
   return {
     from: `${dateFrom} 00:00:00`,
@@ -212,20 +301,33 @@ export function resolveUserSearchWindow(dateFrom: string, dateTo: string): Activ
   };
 }
 
+/** 最近 N 个自然日（含今天）的窗口，按上海日历切分：列表过滤不带日期选择器，固定用这一档。 */
+export function resolveRecentDaysWindow(days: number, now: Date = new Date()): ActivityWindow {
+  const today = shanghaiYmd(now);
+  return {
+    from: `${shiftCalendarDay(today, -(days - 1))} 00:00:00`,
+    toExclusive: nextCalendarDayStart(today),
+  };
+}
+
 /**
- * 管理端关键词正文搜索窗口：允许任意历史，但必须是有完整边界且不超过 USER_SEARCH_DAYS 天的显式区间。
+ * 管理端关键词正文搜索窗口：允许任意历史，但必须是有完整边界且不超过时间范围上限（个自然日）的显式区间。
  * 非关键词列表仍可使用 ALL/90D；关键词不能借列表筛选绕过正文扫描预算。
+ * maxDays 来自系统设置，默认 90。
  */
-export function validateKeywordSearchWindow(requested: ActivityWindow | null): ActivityWindow {
+export function validateKeywordSearchWindow(
+  requested: ActivityWindow | null,
+  maxDays: number = DEFAULT_SESSION_SEARCH_LIMITS.maxDays,
+): ActivityWindow {
   if (requested?.from == null || requested.toExclusive == null) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${USER_SEARCH_DAYS} 天的时间范围`);
+    throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索请选择不超过 ${maxDays} 天的时间范围`);
   }
   const fromDay = requested.from.slice(0, 10);
   const toDay = requested.toExclusive.slice(0, 10);
   const previousDay = shiftCalendarDay(toDay, -1);
   const days = calendarDaysInclusive(fromDay, previousDay);
-  if (days < 1 || days > USER_SEARCH_DAYS) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索时间范围不能超过 ${USER_SEARCH_DAYS} 个自然日`);
+  if (days < 1 || days > maxDays) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, `关键词搜索时间范围不能超过 ${maxDays} 个自然日`);
   }
   return requested;
 }

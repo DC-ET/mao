@@ -248,7 +248,7 @@
         <el-form-item v-if="form.triggerMode === 'SPECIFIED_SESSION'" label="执行会话" required>
           <!--
             会话下拉数据源 /v1/sessions/search（与 Webhook 触发器「绑定会话」同接口）：
-            日期范围默认最近 7 天，可改选任意历史区间且最多 90 个自然日（含首尾）；清空日期后不发请求并清空候选。
+            日期范围默认最近 7 天，可改选任意历史区间，跨度上限取系统设置「会话搜索」（含首尾）；清空日期后不发请求并清空候选。
             keyword 必填（空关键词后端直接报错）；agentId 过滤保证候选会话属于当前所选 Agent。
             LOCAL/归档会话漏选由服务端保存校验拦截。
           -->
@@ -399,7 +399,8 @@ import {
 import type { SignalProbeType } from '../../api'
 import ScriptPathPickerDialog from './ScriptPathPickerDialog.vue'
 import SignalCheckDrawer from './SignalCheckDrawer.vue'
-import { defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
+import { DEFAULT_SESSION_SEARCH_MAX_DAYS, defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
+import { getSessionSearchLimits } from '../../utils/sessionSearchLimits'
 
 const router = useRouter()
 
@@ -449,16 +450,19 @@ interface SessionOption { id: number; title: string }
 const sessionOptions = ref<SessionOption[]>([])
 /** 会话搜索日期范围仅用于远程检索，不随哨兵保存；默认最近 7 天，可改选任意历史短区间。 */
 const sessionSearchDateRange = ref<[string, string] | null>(defaultSessionSearchRange())
+/** 日期跨度上限（系统设置「会话搜索」）：取不到时为缺省值，不影响搜索 */
+const sessionSearchMaxDays = ref(DEFAULT_SESSION_SEARCH_MAX_DAYS)
+void getSessionSearchLimits().then((limits) => { sessionSearchMaxDays.value = limits.maxDays })
 const sessionSearchPlaceholder = computed(() => {
   if (form.agentId == null) return '请先选择 Agent，再搜索用户消息'
-  if (sessionSearchDateRange.value == null) return '请选择日期范围（最多 90 个自然日）'
+  if (sessionSearchDateRange.value == null) return `请选择日期范围（最多 ${sessionSearchMaxDays.value} 个自然日）`
   return '输入关键词搜索用户消息'
 })
 const sessionSearching = ref(false)
 let sessionSearchAbort: AbortController | null = null
 
 function validSessionSearchDateRange(range = sessionSearchDateRange.value): [string, string] | null {
-  return isValidSessionSearchRange(range) ? range : null
+  return isValidSessionSearchRange(range, sessionSearchMaxDays.value) ? range : null
 }
 
 function clearSessionSearchOptions(): void {
@@ -470,7 +474,7 @@ function clearSessionSearchOptions(): void {
 
 function onSessionSearchDateChange(): void {
   if (sessionSearchDateRange.value != null && validSessionSearchDateRange() == null) {
-    ElMessage.warning('日期范围最多 90 个自然日（含首尾）')
+    ElMessage.warning(`日期范围最多 ${sessionSearchMaxDays.value} 个自然日（含首尾）`)
     sessionSearchDateRange.value = null
   }
   clearSessionSearchOptions()
@@ -481,7 +485,7 @@ function onSessionSearchDateChange(): void {
 
 /**
  * 会话远程搜索（Webhook 触发器「绑定会话」同款交互）。/v1/sessions/search 要求必填日期范围，
- * 默认最近 7 天，可改选任意历史区间且最多 90 个自然日（含首尾）；未选日期、未选 Agent 或空关键词都不发请求并清空选项。
+ * 默认最近 7 天，可改选任意历史区间，跨度上限取系统设置「会话搜索」（含首尾）；未选日期、未选 Agent 或空关键词都不发请求并清空选项。
  */
 async function searchSessionOptions(keyword: string): Promise<void> {
   const kw = keyword.trim()

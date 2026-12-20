@@ -53,85 +53,156 @@ describe('SessionRepository', () => {
     const page = await repo.selectPage(1, 20, 'user_id=?', [1], 'ORDER BY id');
     expect(page.records).toEqual([{ id: 7 }]);
     db.query.mockResolvedValueOnce([{ id: 7 }]).mockResolvedValueOnce([]);
-    await repo.selectUserSearchSessions({
-      userId: 1, escapedKeyword: 'kw', agentId: null, sessionType: null,
+    await repo.selectUserSearchCandidates({
+      userId: 1, agentId: null, sessionType: null,
       activeFrom: '2026-10-01 00:00:00', activeToExclusive: '2026-10-08 00:00:00',
-      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-08 00:00:00',
-    });
+    }, 500, 1500);
     expect(db.query).toHaveBeenCalled();
   });
 
-  it('selectUserSearchSessions bounds USER-only candidates with indexed activity and safe SQL', async () => {
-    const db = mockDb();
-    db.query.mockResolvedValueOnce([{ id: '31' }]).mockResolvedValueOnce([{
-      sessionId: '31', title: '命中', sessionType: 'NORMAL', parentSessionId: null,
-      updatedAt: '2026-10-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: '9',
-    }]);
+  const candidateFilter = {
+    userId: 7, agentId: 9, sessionType: 'NORMAL' as const,
+    activeFrom: '2026-10-01 00:00:00', activeToExclusive: '2026-10-08 00:00:00',
+  };
+  const matchedRow = {
+    sessionId: '31', title: '命中', sessionType: 'NORMAL', parentSessionId: null,
+    updatedAt: '2026-10-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: '9',
+  };
+  const matchedSession = {
+    sessionId: 31, title: '命中', sessionType: 'NORMAL', parentSessionId: null,
+    updatedAt: '2026-10-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9,
+  };
+
+  it('selectUserSearchCandidates bounds USER-only candidates with indexed activity and safe SQL', async () => {
+    const db = mockDb(null, [{ id: '31' }]);
     const repo = new SessionRepository(db as never);
-    const filter = {
-      userId: 7, escapedKeyword: '100\\%', agentId: 9, sessionType: 'NORMAL' as const,
-      activeFrom: '2026-10-01 00:00:00', activeToExclusive: '2026-10-08 00:00:00',
-      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-08 00:00:00',
-    };
-    await expect(repo.selectUserSearchSessions(filter)).resolves.toEqual({
-      candidateLimitReached: false,
-      sessions: [{
-        sessionId: 31, title: '命中', sessionType: 'NORMAL', parentSessionId: null,
-        updatedAt: '2026-10-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9,
-      }],
+    // 多取 1 个只为判断是否触顶：候选 SQL 的 LIMIT = scanSessions + 1
+    await expect(repo.selectUserSearchCandidates(candidateFilter, 500, 1500)).resolves.toEqual({
+      ids: [31], limitReached: false,
     });
     const [candidateSql, candidateParams] = db.query.mock.calls[0] as [string, unknown[]];
     expect(candidateSql).toContain('MAX_EXECUTION_TIME(1500)');
-    expect(candidateSql).toContain('LIMIT 101');
+    expect(candidateSql).toContain('LIMIT 501');
     expect(candidateSql).toContain("session_type IN ('NORMAL', 'SIDE_TASK')");
     expect(candidateSql).toContain('last_activity_at >= ? AND last_activity_at < ?');
     expect(candidateSql).toContain('p.user_id = session.user_id');
     expect(candidateSql).toContain('ORDER BY last_activity_at DESC, id DESC');
-    expect(candidateParams).toEqual([7, filter.activeFrom, filter.activeToExclusive, 9, 'NORMAL']);
-    const [sql, params] = db.query.mock.calls[1] as [string, unknown[]];
-    expect(sql).toContain('MAX_EXECUTION_TIME(1500)');
-    expect(sql).toContain('s.id IN (?)');
-    expect(sql).toContain('LIMIT ?');
-    expect(sql).toContain("m.role = 'USER'");
-    expect(sql).toContain('m.created_at >= ? AND m.created_at < ?');
-    expect(sql).toContain("m.content LIKE CONCAT('%', ?, '%') ESCAPE");
-    expect(sql).toContain('ORDER BY s.last_activity_at DESC, s.id DESC');
-    for (const forbidden of ['MATCH', 'AGAINST', 'COUNT', 'GROUP BY', 'OFFSET', 'ROW_NUMBER']) {
-      expect(sql.toUpperCase()).not.toContain(forbidden);
-    }
-    expect(params).toEqual([
-      7, 31, filter.createdFrom, filter.createdToExclusive, '100\\%', 21,
-    ]);
+    expect(candidateParams).toEqual([7, candidateFilter.activeFrom, candidateFilter.activeToExclusive, 9, 'NORMAL']);
   });
 
-  it('selectUserSearchSessions reports candidate overflow without scanning the 101st session', async () => {
+  it('selectUserSearchCandidates reports candidate overflow without keeping the 501st session', async () => {
     const db = mockDb();
-    db.query.mockResolvedValueOnce(Array.from({ length: 101 }, (_, index) => ({ id: index + 1 })))
-      .mockResolvedValueOnce([]);
+    db.query.mockResolvedValueOnce(Array.from({ length: 501 }, (_, index) => ({ id: index + 1 })));
     const repo = new SessionRepository(db as never);
-    const result = await repo.selectUserSearchSessions({
-      userId: 7, escapedKeyword: 'kw', agentId: null, sessionType: null,
+    const result = await repo.selectUserSearchCandidates({
+      userId: 7, agentId: null, sessionType: null,
       activeFrom: '2026-10-01 00:00:00', activeToExclusive: '2026-10-02 00:00:00',
-      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-02 00:00:00',
-    });
-    expect(result).toEqual({ sessions: [], candidateLimitReached: true });
-    const params = db.query.mock.calls[1][1] as unknown[];
-    expect(params.slice(1, 101)).toEqual(Array.from({ length: 100 }, (_, index) => index + 1));
-    expect(params.slice(1, 101)).not.toContain(101);
+    }, 500, 1500);
+    expect(result.limitReached).toBe(true);
+    expect(result.ids).toHaveLength(500);
+    expect(result.ids).not.toContain(501);
   });
 
-  it('selectUserSearchSessions omits optional agent and type predicates when absent', async () => {
+  it('selectUserSearchCandidates omits optional agent and type predicates when absent', async () => {
     const db = mockDb();
     const repo = new SessionRepository(db as never);
-    await repo.selectUserSearchSessions({
-      userId: 7, escapedKeyword: 'kw', agentId: null, sessionType: null,
+    await repo.selectUserSearchCandidates({
+      userId: 7, agentId: null, sessionType: null,
       activeFrom: '2026-10-01 00:00:00', activeToExclusive: '2026-10-02 00:00:00',
-      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-02 00:00:00',
-    });
+    }, 500, 1500);
     const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
     expect(sql).not.toContain('agent_id = ?');
     expect(sql).not.toContain('session_type = ?');
     expect(params).toEqual([7, '2026-10-01 00:00:00', '2026-10-02 00:00:00']);
+  });
+
+  it('selectContentMatchedSessions matches USER messages per candidate batch without a result cap', async () => {
+    const db = mockDb(null, [matchedRow]);
+    const repo = new SessionRepository(db as never);
+    const input = {
+      userId: 7, candidateIds: [31], escapedKeyword: '100\\%',
+      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-08 00:00:00', timeoutMs: 1200,
+    };
+    await expect(repo.selectContentMatchedSessions(input)).resolves.toEqual([matchedSession]);
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    // 时限取调用方给的剩余预算；一批最多 100 个候选，命中多少返回多少，不再 LIMIT 21
+    expect(sql).toContain('MAX_EXECUTION_TIME(1200)');
+    expect(sql).toContain('s.id IN (?)');
+    expect(sql).not.toContain('LIMIT');
+    expect(sql).toContain("m.role = 'USER'");
+    expect(sql).toContain('m.deleted = 0');
+    expect(sql).toContain('m.created_at >= ? AND m.created_at < ?');
+    expect(sql).toContain("m.content LIKE CONCAT('%', ?, '%') ESCAPE");
+    expect(sql).toContain('ORDER BY s.last_activity_at DESC, s.id DESC');
+    for (const forbidden of ['MATCH', 'AGAINST', 'COUNT', 'GROUP BY', 'OFFSET']) {
+      expect(sql.toUpperCase()).not.toContain(forbidden);
+    }
+    expect(params).toEqual([7, 31, input.createdFrom, input.createdToExclusive, '100\\%']);
+  });
+
+  it('selectContentMatchedSessions / WithSnippet skip the database for an empty batch and allow an open time window', async () => {
+    const db = mockDb();
+    const repo = new SessionRepository(db as never);
+    const input = { userId: 7, candidateIds: [], escapedKeyword: 'kw', createdFrom: null, createdToExclusive: null, timeoutMs: 1500 };
+    await expect(repo.selectContentMatchedSessions(input)).resolves.toEqual([]);
+    await expect(repo.selectContentMatchesWithSnippet(input)).resolves.toEqual([]);
+    expect(db.query).not.toHaveBeenCalled();
+
+    // 工作区范围的列表过滤不限时间：两个边界为空 = 不拼消息时间窗
+    await repo.selectContentMatchedSessions({ ...input, candidateIds: [31] });
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).not.toContain('m.created_at');
+    expect(params).toEqual([7, 31, 'kw']);
+  });
+
+  it('selectContentMatchesWithSnippet returns the latest matching USER message per session with an 8192-char prefix', async () => {
+    const db = mockDb(null, [{ sessionId: '31', hitContent: '登录一直失败' }]);
+    const repo = new SessionRepository(db as never);
+    await expect(repo.selectContentMatchesWithSnippet({
+      userId: 7, candidateIds: [31, 32], escapedKeyword: '登\\%录',
+      createdFrom: '2026-10-01 00:00:00', createdToExclusive: '2026-10-08 00:00:00', timeoutMs: 900,
+    })).resolves.toEqual([{ sessionId: 31, hitContent: '登录一直失败' }]);
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('MAX_EXECUTION_TIME(900)');
+    // 每个会话只取最近一条命中：窗口函数按会话分区、消息 id 倒序
+    expect(sql).toContain('ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id DESC)');
+    expect(sql).toContain('WHERE t.rn = 1');
+    expect(sql).toContain('LEFT(m.content, 8192)');
+    expect(sql).toContain("m.role = 'USER'");
+    expect(sql).toContain('m.deleted = 0');
+    expect(sql).toContain('m.created_at >= ? AND m.created_at < ?');
+    expect(sql).toContain("m.content LIKE CONCAT('%', ?, '%') ESCAPE");
+    expect(sql).toContain('s.user_id = ? AND s.deleted = 0');
+    for (const forbidden of ['MATCH', 'AGAINST', 'COUNT', 'GROUP BY', 'OFFSET', 'LIMIT']) {
+      expect(sql.toUpperCase()).not.toContain(forbidden);
+    }
+    expect(params).toEqual([
+      7, 31, 32, '2026-10-01 00:00:00', '2026-10-08 00:00:00', '登\\%录',
+    ]);
+  });
+
+  it('selectSessionIds appends the soft-delete guard and only emits LIMIT when asked', async () => {
+    const db = mockDb(null, [{ id: '12' }, { id: 7 }]);
+    const repo = new SessionRepository(db as never);
+    const whereSql = 'user_id = ? AND (title LIKE ? ESCAPE \'\\\\\' OR summary LIKE ? ESCAPE \'\\\\\')';
+    await expect(repo.selectSessionIds(whereSql, [7, '%a%', '%a%'], 'ORDER BY last_activity_at DESC, id DESC', 3))
+      .resolves.toEqual([12, 7]);
+    const [limitedSql, limitedParams] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(limitedSql).toBe(
+      "SELECT id FROM `session` WHERE user_id = ? AND (title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\') AND deleted = 0 ORDER BY last_activity_at DESC, id DESC LIMIT 3",
+    );
+    expect(limitedParams).toEqual([7, '%a%', '%a%']);
+
+    // 标题通道要完整结果：不传 limit 就不带 LIMIT
+    await repo.selectSessionIds(whereSql, [7, '%a%', '%a%'], 'ORDER BY last_activity_at DESC, id DESC');
+    expect(String(db.query.mock.calls[1][0])).not.toContain('LIMIT');
+    // 非有限数（NaN / Infinity）按「不限」处理，不会拼出 LIMIT NaN 这类非法语句；小数向下取整、最小 1
+    await repo.selectSessionIds('user_id = ?', [7], 'ORDER BY id', Number.NaN);
+    expect(String(db.query.mock.calls[2][0])).not.toContain('LIMIT');
+    await repo.selectSessionIds('user_id = ?', [7], 'ORDER BY id', 2.7);
+    expect(String(db.query.mock.calls[3][0])).toContain('LIMIT 2');
+    await repo.selectSessionIds('user_id = ?', [7], 'ORDER BY id', 0);
+    expect(String(db.query.mock.calls[4][0])).toContain('LIMIT 1');
   });
 
   it('insert 落列：未声明来源落 web，客户端自报值原样落库', async () => {
@@ -286,6 +357,9 @@ describe('MessageRepository', () => {
     expect(sql).toContain('m.created_at < ?');
     // 窗口参数在占位符顺序上位于会话 id 之前
     expect(params).toEqual(['2026-10-31 00:00:00', '2026-11-07 00:00:00', 3, 4, 'k']);
+    // 带回 role：片段只在用户消息上剥 IM 提示段落包装
+    expect(sql).toContain('t.role AS role');
+    expect(sql).toContain('m.role AS role');
     // 单边窗口只拼一侧
     await repo.selectFirstMatchingMessages([3], 'k', 'CONVERSATION', null, '2026-11-07 00:00:00');
     const oneSided = db.query.mock.calls.at(-1) as [string, unknown[]];

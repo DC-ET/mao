@@ -3,15 +3,21 @@ import { ErrorCode } from '../common/error-code.js';
 import {
   buildSnippet,
   calendarDaysInclusive,
+  DEFAULT_SESSION_SEARCH_LIMITS,
   escapeLike,
   isSearchTimeoutError,
   normalizeMessageScope,
   normalizeUserSearchParams,
   resolveActivityWindow,
+  resolveRecentDaysWindow,
+  resolveSessionSearchLimits,
   resolveUserSearchWindow,
+  SESSION_SEARCH_LIMIT_RULES,
+  sessionSearchLimitFieldByKey,
   shanghaiYmd,
   shiftCalendarDay,
   validateKeywordSearchWindow,
+  validateSessionSearchLimitValue,
 } from './message-search.js';
 
 describe('user search parameters', () => {
@@ -56,6 +62,18 @@ describe('user search parameters', () => {
     expect(calendarDaysInclusive('2026-10-01', '2026-12-30')).toBe(91);
     expect(() => normalizeUserSearchParams({ dateFrom: '2026-10-01', dateTo: '2026-12-30' }))
       .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+  });
+
+  it('applies a configured day cap instead of the default ninety days', () => {
+    const thirtyDays = { dateFrom: '2026-10-01', dateTo: '2026-10-30' };
+    const thirtyOneDays = { dateFrom: '2026-10-01', dateTo: '2026-10-31' };
+    expect(normalizeUserSearchParams(thirtyDays, 30)).toEqual({ agentId: null, sessionType: null, ...thirtyDays });
+    expect(() => normalizeUserSearchParams(thirtyOneDays, 30))
+      .toThrow('时间范围不能超过 30 个自然日');
+    // 缺省上限仍是 90：31 天在默认口径下合法
+    expect(normalizeUserSearchParams(thirtyOneDays).dateTo).toBe('2026-10-31');
+    expect(() => normalizeUserSearchParams({ dateFrom: ' ', dateTo: '2026-10-07' }, 14))
+      .toThrow('请选择时间范围（最多 14 个自然日）');
   });
 
   it.each([
@@ -107,6 +125,82 @@ describe('admin keyword search windows', () => {
   ])('rejects unbounded, overlong or empty keyword window %j', (window) => {
     expect(() => validateKeywordSearchWindow(window))
       .toThrow(expect.objectContaining({ code: ErrorCode.PARAM_INVALID.code }));
+  });
+
+  it('follows a configured day cap in both directions', () => {
+    const quarter = { from: '2026-01-01 00:00:00', toExclusive: '2026-04-01 00:00:00' };
+    // 管理员调小：91 天的窗口被拒，报错文案带当前上限
+    expect(() => validateKeywordSearchWindow(quarter, 30)).toThrow('关键词搜索时间范围不能超过 30 个自然日');
+    // 管理员调大：91 天的窗口通过
+    expect(validateKeywordSearchWindow(quarter, 180)).toBe(quarter);
+    expect(() => validateKeywordSearchWindow({ from: null, toExclusive: null }, 180))
+      .toThrow('关键词搜索请选择不超过 180 天的时间范围');
+  });
+});
+
+describe('session search limits（V245「会话搜索」卡片）', () => {
+  it('falls back to the previous hard-coded defaults when nothing is configured', () => {
+    expect(DEFAULT_SESSION_SEARCH_LIMITS).toEqual({
+      maxDays: 90,
+      scanSessions: 500,
+      timeoutMs: 1500,
+      concurrencyPerUser: 3,
+      concurrencyGlobal: 5,
+    });
+    expect(resolveSessionSearchLimits({})).toEqual(DEFAULT_SESSION_SEARCH_LIMITS);
+    expect(resolveSessionSearchLimits({
+      maxDays: '', scanSessions: null, timeoutMs: 'abc', concurrencyPerUser: undefined, concurrencyGlobal: '1.5',
+    })).toEqual(DEFAULT_SESSION_SEARCH_LIMITS);
+  });
+
+  it('takes configured values that are inside their range', () => {
+    expect(resolveSessionSearchLimits({
+      maxDays: '180', scanSessions: '1000', timeoutMs: '3000', concurrencyPerUser: '2', concurrencyGlobal: '8',
+    })).toEqual({ maxDays: 180, scanSessions: 1000, timeoutMs: 3000, concurrencyPerUser: 2, concurrencyGlobal: 8 });
+  });
+
+  it('falls back per field on out-of-range or malformed values', () => {
+    expect(resolveSessionSearchLimits({ maxDays: '0', scanSessions: '5001', timeoutMs: '199', concurrencyGlobal: '51' }))
+      .toEqual(DEFAULT_SESSION_SEARCH_LIMITS);
+    expect(resolveSessionSearchLimits({ maxDays: ' 30 ' })).toMatchObject({ maxDays: 30 });
+  });
+
+  it('never lets the global concurrency drop below the per-user limit', () => {
+    expect(resolveSessionSearchLimits({ concurrencyPerUser: '6', concurrencyGlobal: '2' }))
+      .toMatchObject({ concurrencyPerUser: 6, concurrencyGlobal: 6 });
+    expect(resolveSessionSearchLimits({ concurrencyPerUser: '1', concurrencyGlobal: '20' }))
+      .toMatchObject({ concurrencyPerUser: 1, concurrencyGlobal: 20 });
+  });
+
+  it('maps every setting key back to its field and rejects the rest', () => {
+    expect(sessionSearchLimitFieldByKey('session.searchMaxDays')).toBe('maxDays');
+    expect(sessionSearchLimitFieldByKey('session.searchScanSessions')).toBe('scanSessions');
+    expect(sessionSearchLimitFieldByKey('session.searchTimeoutMs')).toBe('timeoutMs');
+    expect(sessionSearchLimitFieldByKey('session.searchConcurrencyPerUser')).toBe('concurrencyPerUser');
+    expect(sessionSearchLimitFieldByKey('session.searchConcurrencyGlobal')).toBe('concurrencyGlobal');
+    expect(sessionSearchLimitFieldByKey('signal.checkRetentionDays')).toBeNull();
+  });
+
+  it('validates saved values against the range and lets blanks through', () => {
+    for (const [field, rule] of Object.entries(SESSION_SEARCH_LIMIT_RULES) as Array<[keyof typeof SESSION_SEARCH_LIMIT_RULES, { min: number; max: number; label: string }]>) {
+      expect(() => validateSessionSearchLimitValue(field, String(rule.min))).not.toThrow();
+      expect(() => validateSessionSearchLimitValue(field, String(rule.max))).not.toThrow();
+      expect(() => validateSessionSearchLimitValue(field, '')).not.toThrow();
+      expect(() => validateSessionSearchLimitValue(field, null)).not.toThrow();
+      for (const bad of [String(rule.min - 1), String(rule.max + 1), '1.5', 'abc', '-3']) {
+        expect(() => validateSessionSearchLimitValue(field, bad))
+          .toThrow(`${rule.label}必须为 ${rule.min}-${rule.max} 之间的整数`);
+      }
+    }
+  });
+
+  it('resolves the recent-days window on the Shanghai calendar', () => {
+    // 固定「当前时刻」= 上海 2026-11-06 10:00
+    const now = new Date('2026-11-06T02:00:00Z');
+    expect(resolveRecentDaysWindow(7, now)).toEqual({ from: '2026-10-31 00:00:00', toExclusive: '2026-11-07 00:00:00' });
+    expect(resolveRecentDaysWindow(1, now)).toEqual({ from: '2026-11-06 00:00:00', toExclusive: '2026-11-07 00:00:00' });
+    // 2026-11-06T16:30Z = 上海 2026-11-07 00:30
+    expect(resolveRecentDaysWindow(3, new Date('2026-11-06T16:30:00Z')).from).toBe('2026-11-05 00:00:00');
   });
 });
 

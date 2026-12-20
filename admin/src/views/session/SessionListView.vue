@@ -107,7 +107,7 @@
       </el-form>
       <el-alert
         v-if="hasKeyword"
-        :title="keywordRangeReady ? KEYWORD_ACTIVITY_RANGE_HINT : '请先选择完整、有效的起止日期（最多90个自然日，含首尾），再执行关键词查询'"
+        :title="keywordRangeReady ? keywordRangeHint : `请先选择完整、有效的起止日期（最多${keywordMaxDays}个自然日，含首尾），再执行关键词查询`"
         :type="keywordRangeReady ? 'info' : 'warning'"
         :closable="false"
         show-icon
@@ -388,8 +388,8 @@ import {
   defaultCustomRange,
   isActivityRangeValue,
   isCustomRangeAllowedForKeyword,
+  keywordActivityRangeHint,
   KEYWORD_ACTIVITY_MAX_DAYS,
-  KEYWORD_ACTIVITY_RANGE_HINT,
   shanghaiToday,
   shiftDate
 } from '../../utils/sessionActivityRange'
@@ -427,15 +427,27 @@ const filters = reactive({
 })
 
 const hasKeyword = computed(() => filters.keyword.trim().length > 0)
+/** 关键词搜索的天数上限：由系统设置决定（后端 session.searchMaxDays），读不到时沿用默认 90。 */
+const keywordMaxDays = ref(KEYWORD_ACTIVITY_MAX_DAYS)
+const keywordRangeHint = computed(() => keywordActivityRangeHint(keywordMaxDays.value))
 const keywordRangeReady = computed(() =>
-  !hasKeyword.value || isCustomRangeAllowedForKeyword(filters.activityCustomRange)
+  !hasKeyword.value || isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)
 )
+
+async function loadSearchLimits(): Promise<void> {
+  try {
+    const data = await apiGet('/sessions/search-limits', { skipErrorToast: true })
+    if (data && Number.isInteger(data.maxDays) && data.maxDays > 0) keywordMaxDays.value = data.maxDays
+  } catch {
+    // 旧后端 / 断网：沿用默认上限，越界区间由后端兜底拒绝
+  }
+}
 
 /** 关键词首次输入或 URL 还原时预填最近 7 天；已有合法历史短区间原样保留。 */
 function ensureKeywordActivityRange(): void {
   if (!hasKeyword.value) return
   filters.activityRange = 'CUSTOM'
-  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange)) {
+  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)) {
     filters.activityCustomRange = defaultCustomRange()
   }
 }
@@ -444,7 +456,7 @@ function ensureKeywordActivityRange(): void {
 function clearInvalidKeywordActivityRange(): void {
   if (!hasKeyword.value) return
   filters.activityRange = 'CUSTOM'
-  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange)) {
+  if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)) {
     filters.activityCustomRange = null
   }
 }
@@ -460,14 +472,14 @@ watch(() => filters.keyword, ensureKeywordActivityRange, { flush: 'sync' })
 // 覆盖 URL 还原、清空日期与外部改值；合法历史短区间原样保留。
 watch(() => filters.activityCustomRange, clearInvalidKeywordActivityRange, { flush: 'sync', deep: true })
 
-/** 仅禁用未来日期，以及相对已选另一端点超出 90 个自然日的日期；不限制历史起点。 */
+/** 仅禁用未来日期，以及相对已选另一端点超出上限（默认 90 个自然日）的日期；不限制历史起点。 */
 function isKeywordCustomDateDisabled(date: Date): boolean {
   if (!hasKeyword.value) return false
   const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
   if (ymd > shanghaiToday()) return true
   const [from, to] = filters.activityCustomRange ?? []
-  if (from && (ymd < from || ymd > shiftDate(from, KEYWORD_ACTIVITY_MAX_DAYS - 1))) return true
-  if (to && (ymd > to || ymd < shiftDate(to, -(KEYWORD_ACTIVITY_MAX_DAYS - 1)))) return true
+  if (from && (ymd < from || ymd > shiftDate(from, keywordMaxDays.value - 1))) return true
+  if (to && (ymd > to || ymd < shiftDate(to, -(keywordMaxDays.value - 1)))) return true
   return false
 }
 
@@ -800,6 +812,7 @@ onMounted(() => {
   applyRouteQuery()
   fetchSessions()
   fetchOptions()
+  void loadSearchLimits()
 })
 
 // 组件被 keep-alive 缓存时，query 变化不会重建页面。

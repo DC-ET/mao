@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { createSessionListModule } from './session/list'
+import { createSessionListFilterModule } from './session/listFilter'
 import { createMessageRuntimeModule } from './session/messages'
 import { createSideTaskModule } from './session/sideTask'
 import { createSubagentModule } from './session/subagent'
@@ -46,8 +47,14 @@ export const useSessionStore = defineStore('session', () => {
     syncSideTaskPendingCount: sideTask.syncSideTaskPendingCount,
   })
 
+  /** 左侧任务列表过滤（关键词 → 命中会话）：命中结果里本地没有的会话补进过滤旁路表。 */
+  const listFilter = createSessionListFilterModule({
+    ensureFilterEntities: list.ensureFilterEntities,
+  })
+
   function reset() {
     list.reset()
+    listFilter.clear()
     messageRuntime.reset()
     sideTask.reset()
     subagent.reset()
@@ -58,6 +65,17 @@ export const useSessionStore = defineStore('session', () => {
   return {
     // list domain
     ...list,
+    // list filter domain（关键词 / 结果独立于各列表投影）
+    listFilterKeyword: listFilter.keyword,
+    listFilterStatus: listFilter.status,
+    listFilterIds: listFilter.ids,
+    listFilterMatches: listFilter.matches,
+    listFilterPartial: listFilter.partial,
+    listFilterScannedSessions: listFilter.scannedSessions,
+    listFilterActive: listFilter.active,
+    setListFilterKeyword: listFilter.setKeyword,
+    runListFilterNow: listFilter.runNow,
+    clearListFilter: listFilter.clear,
     // message runtime domain
     ...messageRuntime,
     // sideTask domain

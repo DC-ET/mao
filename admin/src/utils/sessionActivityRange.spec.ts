@@ -6,6 +6,7 @@ import {
   isActivityRangeValue,
   isCustomRangeAllowedForKeyword,
   KEYWORD_ACTIVITY_MAX_DAYS,
+  keywordActivityRangeHint,
   shanghaiToday,
   shiftDate
 } from './sessionActivityRange'
@@ -54,6 +55,26 @@ describe('session activity range', () => {
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-12-01'], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-01'], now)).toBe(false)
     expect(isCustomRangeAllowedForKeyword(['2026-02-30', '2026-11-30'], now)).toBe(false)
+  })
+
+  it('follows a configured day cap instead of the default ninety days', () => {
+    const now = new Date('2026-11-30T02:00:00Z')
+    // 管理员调小到 30：91 天照旧拒绝，31 天也被拒绝，30 天通过
+    expect(isCustomRangeAllowedForKeyword(['2026-10-31', '2026-11-30'], now, 30)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-01', '2026-11-30'], now, 30)).toBe(true)
+    // 管理员调大到 180：91 天通过
+    expect(isCustomRangeAllowedForKeyword(['2026-09-02', '2026-11-30'], now, 180)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2026-06-04', '2026-11-30'], now, 180)).toBe(true)
+    expect(isCustomRangeAllowedForKeyword(['2026-06-03', '2026-11-30'], now, 180)).toBe(false)
+    // 上限变化不影响「不晚于今天」「起止有序」两条
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-12-01'], now, 180)).toBe(false)
+    expect(isCustomRangeAllowedForKeyword(['2026-11-30', '2026-11-01'], now, 180)).toBe(false)
+  })
+
+  it('renders the keyword range hint with the given day cap', () => {
+    expect(keywordActivityRangeHint()).toContain('单次最多 90 个自然日')
+    expect(keywordActivityRangeHint(180)).toContain('单次最多 180 个自然日')
+    expect(keywordActivityRangeHint(180)).not.toContain('90')
   })
 
   it('computes the default custom range as the last 7 shanghai calendar days', () => {

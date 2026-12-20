@@ -1287,3 +1287,88 @@ describe('SystemSettingService 浏览器回放归档（技术方案 2026-11-30�
     await expect(service().update('oss.bucket', '')).rejects.toThrow(/Bucket/);
   });
 });
+
+describe('SystemSettingService 会话搜索阈值（V245「会话搜索」卡片）', () => {
+  const mapper: SystemSettingRepository = {
+    list: vi.fn(),
+    findByKey: vi.fn(),
+    updateById: vi.fn(),
+    transaction: vi.fn(async (fn: (repo: SystemSettingRepository) => Promise<unknown>) => fn(mapper)),
+  };
+  const agentLookup: AgentLookup = { findById: vi.fn() };
+  const modelLookup: ModelLookup = { findById: vi.fn() };
+  const runtime = { workspaceRoot: '/workspace', skillsDir: '/skills' };
+  const service = () => new SystemSettingService(mapper, agentLookup, modelLookup, { ...runtime });
+  const row = (settingKey: string, value: string | null): SystemSetting => ({
+    id: 1, settingKey, value, category: '会话搜索', editable: 1,
+  });
+
+  beforeEach(() => {
+    vi.mocked(mapper.findByKey).mockReset();
+    vi.mocked(mapper.updateById).mockReset();
+  });
+
+  it('getSessionSearchLimits 每次按 key 现读五行，缺行回落默认值', async () => {
+    vi.mocked(mapper.findByKey).mockResolvedValue(null);
+    expect(await service().getSessionSearchLimits()).toEqual({
+      maxDays: 90, scanSessions: 500, timeoutMs: 1500, concurrencyPerUser: 3, concurrencyGlobal: 5,
+    });
+    expect(mapper.findByKey).toHaveBeenCalledTimes(5);
+
+    vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => ({
+      'session.searchMaxDays': row(key, '180'),
+      'session.searchScanSessions': row(key, '1000'),
+      'session.searchTimeoutMs': row(key, '3000'),
+      'session.searchConcurrencyPerUser': row(key, '6'),
+      'session.searchConcurrencyGlobal': row(key, '2'),
+    })[key] ?? null);
+    expect(await service().getSessionSearchLimits()).toEqual({
+      maxDays: 180, scanSessions: 1000, timeoutMs: 3000, concurrencyPerUser: 6, concurrencyGlobal: 6,
+    });
+  });
+
+  it('getSessionSearchLimits 对越界 / 非法值逐项回落默认', async () => {
+    vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => ({
+      'session.searchMaxDays': row(key, '9999'),
+      'session.searchScanSessions': row(key, 'abc'),
+      'session.searchTimeoutMs': row(key, ''),
+      'session.searchConcurrencyPerUser': row(key, '4'),
+      'session.searchConcurrencyGlobal': row(key, '9'),
+    })[key] ?? null);
+    expect(await service().getSessionSearchLimits()).toEqual({
+      maxDays: 90, scanSessions: 500, timeoutMs: 1500, concurrencyPerUser: 4, concurrencyGlobal: 9,
+    });
+  });
+
+  it.each([
+    ['session.searchMaxDays', '0'], ['session.searchMaxDays', '3651'],
+    ['session.searchScanSessions', '5001'],
+    ['session.searchTimeoutMs', '199'], ['session.searchTimeoutMs', '10001'],
+    ['session.searchConcurrencyPerUser', '0'], ['session.searchConcurrencyPerUser', '21'],
+    ['session.searchConcurrencyGlobal', '51'], ['session.searchConcurrencyGlobal', '2.5'],
+  ])('update 拒绝越界值 %s=%s', async (key, value) => {
+    vi.mocked(mapper.findByKey).mockResolvedValue(row(key, '90'));
+    await expect(service().update(key, value)).rejects.toThrow(/必须为 \d+-\d+ 之间的整数/);
+    expect(mapper.updateById).not.toHaveBeenCalled();
+  });
+
+  it('update 接受区间内的值与空值（空值 = 回落默认）', async () => {
+    for (const [key, value] of [
+      ['session.searchMaxDays', '3650'], ['session.searchScanSessions', '1'], ['session.searchTimeoutMs', '200'],
+      ['session.searchConcurrencyPerUser', '20'], ['session.searchConcurrencyGlobal', '50'], ['session.searchMaxDays', ''],
+    ]) {
+      vi.mocked(mapper.findByKey).mockResolvedValue(row(key, '90'));
+      await expect(service().update(key, value)).resolves.toBeDefined();
+    }
+    expect(mapper.updateById).toHaveBeenCalledTimes(6);
+  });
+
+  it('updateBatch 对五个键同样拦截越界值并整体失败', async () => {
+    vi.mocked(mapper.findByKey).mockImplementation(async (key: string) => row(key, '90'));
+    await expect(service().updateBatch([
+      { key: 'session.searchMaxDays', value: '30' },
+      { key: 'session.searchTimeoutMs', value: '99999' },
+    ])).rejects.toThrow(/之间的整数/);
+    expect(mapper.updateById).not.toHaveBeenCalled();
+  });
+});

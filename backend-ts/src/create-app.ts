@@ -717,6 +717,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       browserReplayInvalidators.invalidateSession?.(sessionId);
       browserReplayInvalidators.invalidateSessionTimelines?.(sessionId);
     },
+    // 并发闸门用默认构造；会话搜索阈值每次搜索现读 system_setting（V245「会话搜索」卡片）
+    undefined,
+    () => settingService.getSessionSearchLimits(),
   );
   const sessionSvc = sessionService as never;
   const sessionMap = sessionRepo as never;

@@ -61,6 +61,36 @@ describe('SearchConcurrencyLimiter', () => {
     await expect(Promise.all(others)).resolves.toEqual(['other:8', 'other:9']);
   });
 
+  it('uses the per-call limits from settings instead of the constructor defaults', async () => {
+    const limiter = new SearchConcurrencyLimiter();
+    const tight = { globalLimit: 1, perKeyLimit: 1 };
+    const gate = deferred();
+    const running = limiter.run('user:7', async () => { await gate.promise; return 'first'; }, tight);
+    const rejected = vi.fn(async () => 'nope');
+    await expect(limiter.run('user:8', rejected, tight)).rejects.toMatchObject({ code: ErrorCode.SEARCH_BUSY.code });
+    expect(rejected).not.toHaveBeenCalled();
+    gate.resolve();
+    await expect(running).resolves.toBe('first');
+    // 不传 limits 的调用回到构造默认值（5 / 3）
+    const gates = [deferred(), deferred(), deferred()];
+    const defaults = gates.map((gate, index) => limiter.run('user:9', async () => { await gate.promise; return index; }));
+    const fourth = vi.fn(async () => 'nope');
+    await expect(limiter.run('user:9', fourth)).rejects.toMatchObject({ code: ErrorCode.SEARCH_BUSY.code });
+    for (const gate of gates) gate.resolve();
+    await expect(Promise.all(defaults)).resolves.toEqual([0, 1, 2]);
+  });
+
+  it('lets a raised per-call limit admit more searches than the constructor allows', async () => {
+    const limiter = new SearchConcurrencyLimiter(1, 1);
+    const roomy = { globalLimit: 4, perKeyLimit: 2 };
+    const gates = [deferred(), deferred()];
+    const running = gates.map((gate, index) => limiter.run('user:7', async () => { await gate.promise; return index; }, roomy));
+    const third = vi.fn(async () => 'nope');
+    await expect(limiter.run('user:7', third, roomy)).rejects.toMatchObject({ code: ErrorCode.SEARCH_BUSY.code });
+    for (const gate of gates) gate.resolve();
+    await expect(Promise.all(running)).resolves.toEqual([0, 1]);
+  });
+
   it('rejects a concurrent search for the same key without invoking it', async () => {
     const limiter = new SearchConcurrencyLimiter(3, 1);
     const gate = deferred();

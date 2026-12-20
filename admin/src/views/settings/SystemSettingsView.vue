@@ -309,6 +309,9 @@ const INTEGRATION_KEYS = new Set([
   'cos.region', 'cos.secretId', 'cos.secretKey', 'cos.bucket',
   'obs.endpoint', 'obs.accessKeyId', 'obs.accessKeySecret', 'obs.bucket',
   'agent.threadPoolSize', 'agent.threadPoolMax', 'agent.threadPoolQueue', 'ws.idleTimeoutMs',
+  // 会话搜索阈值（V245）：五个数值项走 IntegrationConfigPanel 的带上限数字输入
+  'session.searchMaxDays', 'session.searchScanSessions', 'session.searchTimeoutMs',
+  'session.searchConcurrencyPerUser', 'session.searchConcurrencyGlobal',
   'notify.workerDelayMs', 'notify.batchSize', 'notify.maxAttempts',
   'harness.compaction.enabled', 'harness.compaction.contextWindowTokens', 'harness.compaction.triggerRatio', 'harness.compaction.triggerPayloadBytes', 'harness.compaction.maxSummaryTokens', 'harness.compaction.loopMidwayCompact',
   'harness.llm.rateLimitMaxRetries', 'harness.llm.rateLimitRetryDelaySeconds', 'harness.llm.rateLimitMaxRetryDelaySeconds', 'harness.llm.callTimeoutSeconds', 'harness.llm.httpCallTimeoutSeconds', 'harness.llm.streamIdleTimeoutSeconds',
@@ -336,6 +339,7 @@ const INTEGRATION_LABELS: Record<string, string> = {
   agent: 'Agent 运行',
   'harness-llm': 'LLM 超时与重试',
   'harness-compaction': '上下文压缩',
+  'session-search': '会话搜索',
   tools: '网络工具',
   'harness-webpage': '网页抓取',
   'harness-shell': 'Shell 会话',
@@ -382,6 +386,8 @@ const TOC_GROUPS: Array<{ label: string; sections: Array<{ kind: 'company-sso' |
     label: '模型任务',
     sections: [
       { kind: 'category', name: '会话' },
+      // 会话搜索阈值（V245）：时间范围 / 扫描会话数 / 超时 / 并发上限，保存后即时生效
+      { kind: 'integration', name: 'session-search' },
       { kind: 'category', name: '代码' },
       // 系统默认 Git 凭据（技术方案 2026-11-12）：不属于 system_setting 行，独立面板渲染
       { kind: 'git-default-credentials', name: 'git-default-credentials' },

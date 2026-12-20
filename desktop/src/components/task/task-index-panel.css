@@ -1189,3 +1189,119 @@
     flex: 1 1 100%;
   }
 }
+
+/* ─── 列表过滤（技术方案 2026-12-20）：搜索框 / 结果区 / 命中高亮 ─── */
+.task-index-panel .list-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin: -3px 12px 10px;
+  border: 1px solid var(--sb-line-strong);
+  border-radius: 8px;
+  background: var(--sb-surface);
+  box-shadow: var(--sb-shadow-btn);
+}
+
+.task-index-panel .list-search:hover {
+  border-color: var(--sb-muted-light);
+}
+
+.task-index-panel .list-search:focus-within {
+  border-color: var(--sb-primary);
+}
+
+.task-index-panel .list-search-icon {
+  position: absolute;
+  left: 9px;
+  display: flex;
+  color: var(--sb-muted-light);
+  pointer-events: none;
+}
+
+.task-index-panel .list-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 28px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--sb-ink);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.task-index-panel .list-search-input::placeholder {
+  color: var(--sb-muted-light);
+}
+
+.task-index-panel .list-search-clear {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sb-muted);
+  cursor: pointer;
+}
+
+.task-index-panel .list-search-clear:hover {
+  background: var(--sb-hover);
+  color: var(--sb-ink);
+}
+
+.task-index-panel .filter-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 8px 14px 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--sb-muted);
+}
+
+.task-index-panel .filter-result-tip {
+  color: var(--sb-muted-light);
+}
+
+.task-index-panel .filter-result-hint {
+  margin: 6px 8px 2px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--sb-amber-soft);
+  color: var(--sb-amber);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.task-index-panel .filter-result-state {
+  gap: 6px;
+}
+
+/* 命中片段只上色不加粗：CJK 字体 600 档会让行内字重跳档（同 .session-title 注释） */
+.task-index-panel .filter-hit {
+  color: var(--sb-primary);
+  background: rgba(var(--aw-accent-rgb), 0.12);
+  border-radius: 3px;
+}
+
+.task-index-panel .filter-snippet {
+  color: var(--sb-ink-2);
+}
+
+.task-index-panel .archived-tag {
+  display: inline-block;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--sb-muted);
+  background: var(--sb-hover);
+  padding: 0 5px;
+  border-radius: 4px;
+}

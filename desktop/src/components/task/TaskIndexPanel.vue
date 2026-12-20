@@ -81,6 +81,18 @@
                 <span class="new-session-label">新会话</span>
               </button>
             </div>
+
+            <!-- 列表过滤搜索框：只在聚焦第一层出现（工作区总览 / 折叠页第一层不放） -->
+            <TaskListSearchBox
+              v-if="showL1ListSearch"
+              :model-value="listFilterInput"
+              :placeholder="listFilterPlaceholderText"
+              :loading="listFilterStatus === 'loading'"
+              @update:model-value="onListFilterInput"
+              @submit="onListFilterSubmit"
+              @clear="onListFilterClear"
+              @escape="onListFilterEscape"
+            />
           </div>
 
           <div ref="l1ListEl" class="pane-list panel-content" @scroll="onL1Scroll">
@@ -109,7 +121,46 @@
               />
             </template>
             <template v-else>
+              <TaskFilterResultList
+                v-if="listFilterActive"
+                :sessions="listFilterSessions"
+                :keyword="sessionStore.listFilterKeyword"
+                :matches="sessionStore.listFilterMatches"
+                :status="listFilterStatus"
+                :partial="sessionStore.listFilterPartial"
+                :scanned-sessions="sessionStore.listFilterScannedSessions"
+                :scope-note="listFilterScopeNoteText"
+                :empty-tip="listFilterEmptyTip"
+                group-tag
+                :active-session-id="activeSessionId"
+                :context-menu-session-id="contextMenu.visible ? contextMenu.sessionId : null"
+                :context-menu-zone="contextMenu.visible ? contextMenu.zone : null"
+                :confirming-delete-id="confirmingDeleteId"
+                :confirming-archive-id="confirmingArchiveId"
+                :editing-session-id="editingSessionId"
+                v-model:editing-title="editingTitle"
+                :show-item-actions="showItemActions"
+                :workspace-label="workspaceLabel"
+                :status-of="statusOf"
+                :select-session="selectSession"
+                :open-context-menu="openContextMenu"
+                :on-edit-keydown="onEditKeydown"
+                :on-edit-blur="onEditBlur"
+                :confirm-delete="confirmDelete"
+                :cancel-delete="cancelDelete"
+                :confirm-archive="confirmArchive"
+                :cancel-archive="cancelArchive"
+                :is-deleting="isDeleting"
+                :confirm-edit="confirmEdit"
+                :cancel-edit="cancelEdit"
+                :start-archive="startArchive"
+                :start-delete="startDelete"
+                :do-unarchive="doUnarchive"
+                :is-archiving="isArchiving"
+                :retry="onListFilterSubmit"
+              />
               <TaskFocusList
+                v-else
                 :focus-loading="focusLoading"
                 :focus-error="focusError"
                 :attention-sessions="focusBuckets.attention"
@@ -145,7 +196,7 @@
               />
             </template>
             <TaskArchivedSection
-              v-if="listMode !== 'folded'"
+              v-if="listMode !== 'folded' && !listFilterActive"
               :archive-collapsed="archiveCollapsed"
               :archived-count="archivedCount"
               :archive-loaded="archivedLoaded"
@@ -214,7 +265,7 @@
                   <el-icon :size="15"><FolderOpened /></el-icon>
                 </button>
                 <button
-                  v-if="listMode !== 'focus'"
+                  v-if="listMode !== 'focus' && !listFilterActive"
                   class="icon-btn refresh-btn select-toggle-btn"
                   :class="{ active: selecting }"
                   type="button"
@@ -264,6 +315,18 @@
               </button>
             </div>
 
+            <!-- 列表过滤搜索框：工作区第二层（本工作区内）；折叠页第一层不放，其第二层照常可搜 -->
+            <TaskListSearchBox
+              v-if="showL2ListSearch"
+              :model-value="listFilterInput"
+              :placeholder="listFilterPlaceholderText"
+              :loading="listFilterStatus === 'loading'"
+              @update:model-value="onListFilterInput"
+              @submit="onListFilterSubmit"
+              @clear="onListFilterClear"
+              @escape="onListFilterEscape"
+            />
+
             <div v-if="selecting" class="select-action-bar select-bar">
               <span class="select-count select-bar-count">已选 {{ selectedCount }} 项</span>
               <button
@@ -277,7 +340,43 @@
           </div>
 
           <div ref="l2ListEl" class="pane-list panel-content" @scroll="onL2Scroll">
-            <div v-if="viewingGroup && visibleGroupSessions.length === 0" class="empty-state">
+            <TaskFilterResultList
+              v-if="listFilterActive"
+              :sessions="listFilterSessions"
+              :keyword="sessionStore.listFilterKeyword"
+              :matches="sessionStore.listFilterMatches"
+              :status="listFilterStatus"
+              :partial="sessionStore.listFilterPartial"
+              :scanned-sessions="sessionStore.listFilterScannedSessions"
+              :scope-note="listFilterScopeNoteText"
+              :empty-tip="listFilterEmptyTip"
+              :active-session-id="activeSessionId"
+              :context-menu-session-id="contextMenu.visible ? contextMenu.sessionId : null"
+              :context-menu-zone="contextMenu.visible ? contextMenu.zone : null"
+              :confirming-delete-id="confirmingDeleteId"
+              :confirming-archive-id="confirmingArchiveId"
+              :editing-session-id="editingSessionId"
+              v-model:editing-title="editingTitle"
+              :show-item-actions="showItemActions"
+              :status-of="statusOf"
+              :select-session="selectSession"
+              :open-context-menu="openContextMenu"
+              :on-edit-keydown="onEditKeydown"
+              :on-edit-blur="onEditBlur"
+              :confirm-delete="confirmDelete"
+              :cancel-delete="cancelDelete"
+              :confirm-archive="confirmArchive"
+              :cancel-archive="cancelArchive"
+              :is-deleting="isDeleting"
+              :confirm-edit="confirmEdit"
+              :cancel-edit="cancelEdit"
+              :start-archive="startArchive"
+              :start-delete="startDelete"
+              :do-unarchive="doUnarchive"
+              :is-archiving="isArchiving"
+              :retry="onListFilterSubmit"
+            />
+            <div v-else-if="viewingGroup && visibleGroupSessions.length === 0" class="empty-state">
               <div class="empty-icon">
                 <el-icon :size="20"><ChatLineRound /></el-icon>
               </div>
@@ -399,6 +498,8 @@ import { sortSessionsInGroup } from '../../utils/taskGroupSort'
 import { sessionToFocusCandidate, sortByFocusPriority, isHistoryEligible, retainFocusUnreadOrder } from '../../utils/focusSort'
 import TaskSessionGroupList from './TaskSessionGroupList.vue'
 import TaskFocusList from './TaskFocusList.vue'
+import TaskFilterResultList from './TaskFilterResultList.vue'
+import TaskListSearchBox from './TaskListSearchBox.vue'
 import TaskArchivedSection from './TaskArchivedSection.vue'
 import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
@@ -410,6 +511,9 @@ import { resolveAvatarUrl } from '../../utils/avatar'
 import { uploadImages } from '../../utils/imageUpload'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 import { isAndroidCapacitor } from '../../utils/capacitor'
+import { DEFAULT_SESSION_SEARCH_LIMITS, getSessionSearchLimits } from '../../utils/sessionSearchLimits'
+import { isListFilterVisible, listFilterPlaceholder, listFilterScopeNote } from '../../utils/taskListFilter'
+import type { ListFilterScope } from '../../stores/session/listFilter'
 
 const props = defineProps<{
   collapsed: boolean
@@ -478,6 +582,8 @@ const batchArchiving = ref(false)
 const selectedCount = computed(() => selectedIds.value.size)
 
 function enterSelectMode() {
+  // 与列表过滤互斥：过滤结果是跨页的命中集合，不是「当前列表」，不能拿来做批量归档
+  sessionStore.clearListFilter()
   selecting.value = true
   selectedIds.value = new Set()
 }
@@ -979,8 +1085,7 @@ async function deleteSessionViaDialog(sessionId: string) {
     return
   }
   // 选择态下删掉的正是已勾选的行：同步剔除勾选集。否则计数虚高，再点批量归档会把
-  // 已删除会话传给 store，被 targets 过滤计成「跳过」，toast 口径莫名（与 applyFilter
-  // 清空勾选同源的同步，只是删除路径也要做）
+  // 已删除会话传给 store，被 targets 过滤计成「跳过」，toast 口径莫名
   if (selecting.value) {
     const next = new Set(selectedIds.value)
     next.delete(String(sessionId))
@@ -1074,6 +1179,11 @@ function stepBackWithinPanel(): boolean {
   if (contextMenu.visible || groupContextMenu.visible) {
     closeContextMenu()
     closeGroupContextMenu()
+    return true
+  }
+  // 列表过滤态：先清空关键词（停在当前范围），再按一次才离开这一层
+  if (listFilterActive.value) {
+    sessionStore.clearListFilter()
     return true
   }
   // 行内编辑态：Esc 不做面板动作，返回手势同样吞掉，等编辑自己收尾
@@ -1326,7 +1436,7 @@ function locateActiveSession() {
     }
   }
   skipGroupRevealForSession = null
-  void revealActiveSession(targetId)
+  void revealActiveSession(targetId, true)
 }
 
 /**
@@ -1346,11 +1456,25 @@ async function ensureFocusDoneLoaded(id: string, token: number): Promise<boolean
   return focusBuckets.value.done.some((s) => String(s.id) === target)
 }
 
-async function revealActiveSession(id: string | null) {
+async function revealActiveSession(id: string | null, navigation = false) {
   const token = ++revealToken
   if (!id || props.collapsed) return
   await nextTick()
   if (token !== revealToken) return
+
+  // 列表过滤态：目标行就在结果里（含已归档命中项）→ 留在当前范围只滚动定位；
+  // 不在结果里（深链 / 顶部搜索跳转 / 新建会话）→ 先清空关键词再走原定位流程（定位即查看）。
+  // 清词只对明确导航生效：watcher 还会被收合 / inGroup / 归档翻转触发（sidebarRevealKey），
+  // 那些不是导航，目标不在结果里时应保持关键词不动，否则侧栏抽屉一开合关键词就没了。
+  if (listFilterActive.value) {
+    const rowId = listFilterRowId(id)
+    if (rowId != null && sessionStore.listFilterIds.includes(rowId)) {
+      scrollSessionIntoView(rowId)
+      return
+    }
+    if (!navigation) return
+    sessionStore.clearListFilter()
+  }
 
   if (props.listMode === 'focus') {
     if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
@@ -1413,6 +1537,14 @@ async function revealArchivedSession(id: string, token: number) {
   await nextTick()
   if (token !== revealToken) return
   scrollSessionIntoView(id)
+}
+
+/** 过滤结果里一行对应主会话：边路任务 id 先反查根，查不到就用传入的 id。 */
+function listFilterRowId(id: string): string | null {
+  const entity = sessionStore.getSessionEntity(id)
+  return entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
+    ? String(entity.parentSessionId)
+    : id
 }
 
 function scrollSessionIntoView(sessionId: string) {
@@ -1555,6 +1687,86 @@ watch(groupedSessions, (groups) => {
   }
 })
 
+// --- 列表过滤（技术方案 2026-12-20 §5.6）：聚焦第一层搜全部工作区，标准第二层只搜本工作区 ---
+const listFilterActive = computed(() => sessionStore.listFilterActive)
+const listFilterStatus = computed(() => sessionStore.listFilterStatus)
+/** 聚焦第一层的搜索框（标准模式第一层 / 折叠页不放搜索） */
+const showL1ListSearch = computed(() => props.listMode === 'focus')
+/** 工作区第二层的搜索框（标准模式与折叠页进入的第二层都可搜） */
+const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
+/** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天） */
+const listFilterScoped = computed(() => props.listMode !== 'focus' && isDetail.value)
+const listFilterScope = computed<ListFilterScope>(() => ({
+  groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
+}))
+const listFilterMaxDays = ref(DEFAULT_SESSION_SEARCH_LIMITS.maxDays)
+const listFilterPlaceholderText = computed(() => listFilterPlaceholder(listFilterScoped.value))
+const listFilterScopeNoteText = computed(() => listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
+const listFilterEmptyTip = computed(() =>
+  listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`)
+/** 输入框的值；关键词被别处清空（返回 / 定位 / 多选）时回写 */
+const listFilterInput = ref('')
+/** 过滤结果行：按命中 id 取实体（主实体表优先，过滤旁路表兜底）。工作区内沿用组内排序，聚焦按最近活跃倒序。 */
+const listFilterSessions = computed<Session[]>(() => {
+  const sessions = sessionStore.listFilterIds
+    .map((id) => sessionStore.getSessionEntity(id) ?? sessionStore.findFilterEntity(id))
+    .filter((s): s is Session => !!s)
+  if (!listFilterScoped.value) return [...sessions].sort(compareSessionsByRecentActivity)
+  const treeActiveIds = new Set<string>()
+  for (const s of sessions) {
+    if (isTreeActive(s)) treeActiveIds.add(String(s.id))
+  }
+  return sortSessionsInGroup(sessions, treeActiveIds)
+})
+
+async function loadListFilterLimits() {
+  listFilterMaxDays.value = (await getSessionSearchLimits()).maxDays
+}
+
+watch([showL1ListSearch, showL2ListSearch], ([l1, l2]) => {
+  if (l1 || l2) void loadListFilterLimits()
+}, { immediate: true })
+
+watch(() => sessionStore.listFilterKeyword, (value) => {
+  if (value !== listFilterInput.value) listFilterInput.value = value
+})
+
+// 搜索范围由「模式 + 所在工作区」决定；离开当前范围即清空关键词（侧栏是滑动轨道，
+// 工作区第二层去聚焦必经总览，「切到聚焦保留」到不了，见方案 §2.3 待确认 a）
+watch([() => props.listMode, viewingGroupKey], ([mode, key], prev) => {
+  if (!listFilterActive.value || prev == null) return
+  if (mode !== prev[0] || key !== prev[1]) sessionStore.clearListFilter()
+})
+
+// 结果区替换列表后回到顶部：上一次结果滚过的位置对新结果没有意义
+watch(() => sessionStore.listFilterIds, () => {
+  void nextTick(() => {
+    const el = listFilterScoped.value ? l2ListEl.value : l1ListEl.value
+    if (el) el.scrollTop = 0
+  })
+})
+
+function onListFilterInput(value: string) {
+  listFilterInput.value = value
+  sessionStore.setListFilterKeyword(value, listFilterScope.value)
+}
+
+function onListFilterSubmit() {
+  sessionStore.runListFilterNow(listFilterScope.value)
+}
+
+function onListFilterClear() {
+  listFilterInput.value = ''
+  sessionStore.clearListFilter()
+}
+
+function onListFilterEscape(e: KeyboardEvent) {
+  // 有关键词时这一下 Esc 只清空关键词、停在当前范围；不再向上冒泡触发「返回」
+  if (!listFilterActive.value) return
+  e.stopPropagation()
+  sessionStore.clearListFilter()
+}
+
 function dispatchStatus(session: Session): SidebarStatus | undefined {
   const snapshot = sessionStore.getSessionDispatch(session.id)
   if (!snapshot) return
@@ -1655,7 +1867,7 @@ const focusDoneTotalView = computed(() => {
 
 /** 滚近底部或首屏没装满时，向服务端要下一页已完成任务。 */
 async function fillVisibleDone() {
-  if (props.listMode !== 'focus') return
+  if (props.listMode !== 'focus' || listFilterActive.value) return
   const el = l1ListEl.value
   if (!el || props.collapsed || el.clientHeight <= 0) return
   if (!sessionStore.focusDoneHasMore || sessionStore.focusDoneLoading) return
@@ -1857,6 +2069,8 @@ function onEditKeydown(e: KeyboardEvent) {
     confirmEdit()
   } else if (e.key === 'Escape') {
     e.preventDefault()
+    // 重命名输入的 Esc 不冒泡成全局回退：全局链里过滤态清词优先于行内编辑（stepBackWithinPanel）
+    e.stopPropagation()
     cancelEdit()
   }
 }
@@ -1881,6 +2095,12 @@ watch(sidebarRevealKey, () => {
   void revealActiveSession(activeSessionId.value)
 })
 
+// 会话切换是明确导航（深链 / 通知 / 搜索跳转 / 点行）：过滤态下目标不在结果里时清词再定位。
+// sidebarRevealKey 同样含会话 id，会再触发一次非导航 reveal——revealToken 令后到者生效，滚动幂等。
+watch(activeSessionId, (id, prev) => {
+  if (id && id !== prev) void revealActiveSession(id, true)
+})
+
 async function refreshSessions() {
   resetFocusUnreadPins()
   // 三个刷新相互独立：任一失败不应中断其余刷新；allSettled 永不 reject，无需 try/catch
@@ -1892,6 +2112,8 @@ async function refreshSessions() {
   if (results.some((r) => r.status === 'rejected')) {
     ElMessage.error('刷新任务列表失败，请稍后重试')
   }
+  // 过滤态下结果也要跟着刷新（期间可能新建 / 归档 / 改名）；用刷新后的当前范围
+  if (listFilterActive.value) sessionStore.runListFilterNow(listFilterScope.value)
 }
 
 function onL1Scroll(e: Event) {
@@ -1921,6 +2143,8 @@ async function fillVisibleGroup() {
   const el = l2ListEl.value
   const group = viewingGroup.value
   if (!el || !group || props.collapsed || el.clientHeight <= 0) return
+  // 过滤态下这一屏渲染的是过滤结果，量它的高度会把整个底层分组串行拉完还看不见（对齐 fillVisibleDone）
+  if (listFilterActive.value) return
   const meta = sessionStore.getGroupMeta(group.key)
   if (!meta?.hasMore || sessionStore.isGroupLoadingMore(group.key)) return
   if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) return

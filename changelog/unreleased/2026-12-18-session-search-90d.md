@@ -1,6 +1,6 @@
 ### 后端
 
-- **会话搜索窗口上限从 7 天放开到 90 天**：`GET /v1/sessions/search`（桌面顶栏 Ctrl/Cmd+K）与管理后台会话关键词搜索的单次可选区间上限提升到 90 个自然日（含首尾），默认仍为最近 7 天。新增覆盖索引 `idx_message_session_deleted_role_created (session_id, deleted, role, created_at)`（迁移 V241），让「时间窗 + 只 USER」真正落到索引上——此前仅命中 `(session_id, deleted, id)`，会把候选会话的整段全部角色消息读出来再过滤，`created_at` 时间窗形同虚设；新索引把单会话扫描收敛到窗口内的用户消息，重用户放宽到 90 天后扫描量可控。并发闸门、1.5s 服务端超时、100 候选会话上限保持不变。
+- **会话搜索窗口上限从 7 天放开到 90 天**：`GET /v1/sessions/search`（桌面顶栏 Ctrl/Cmd+K）与管理后台会话关键词搜索的单次可选区间上限提升到 90 个自然日（含首尾），默认仍为最近 7 天。新增覆盖索引 `idx_message_session_deleted_role_created (session_id, deleted, role, created_at)`（迁移 V241），让「时间窗 + 只 USER」真正落到索引上——此前仅命中 `(session_id, deleted, id)`，会把候选会话的整段全部角色消息读出来再过滤，`created_at` 时间窗形同虚设；新索引把单会话扫描收敛到窗口内的用户消息，重用户放宽到 90 天后扫描量可控。并发闸门与服务端超时保持不变；候选会话上限随后改为系统设置「会话搜索」（缺省 500，见「左侧任务列表支持按关键词过滤」）。
 
 ### 前端（桌面 / Web / 安卓）
 

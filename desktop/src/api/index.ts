@@ -1,6 +1,6 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
-import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference } from '@mao/contracts'
+import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference, SessionFilterMatch, SessionSearchLimits } from '@mao/contracts'
 
 // axios 自定义 config 字段（OD-12）：skipErrorToast / skipBusinessCodes 是本文件
 // 拦截器的内部约定，模块增强一次声明后全站无需再 cast。
@@ -19,6 +19,7 @@ import { getToken } from '../utils/auth-storage'
 import { refreshAccessToken } from '../utils/token-refresh'
 import type { MessageSearchResult } from '../types/chat'
 import type { WorkspaceOverviewResult, WorkspaceReference } from '../types/workspace-overview'
+import type { Session } from '../stores/session/types'
 
 /** 强制下线：动态引入 router（避免模块加载期创建路由，破坏 Node 环境单测）。 */
 async function forceRelogin(): Promise<void> {
@@ -330,7 +331,7 @@ export async function testMyMcpServer(id: number): Promise<McpToolItem[]> {
 export interface SessionSearchParams {
   /** 起始日期（YYYY-MM-DD），与 dateTo 共同必填。 */
   dateFrom: string
-  /** 结束日期（YYYY-MM-DD），含首尾最多 90 个自然日。 */
+  /** 结束日期（YYYY-MM-DD），与 dateFrom 含首尾，跨度上限取系统设置「会话搜索」（缺省 90 个自然日）。 */
   dateTo: string
   agentId?: number | null
   sessionType?: 'NORMAL' | 'SIDE_TASK' | null
@@ -352,6 +353,40 @@ export async function searchSessions(keyword: string, options: SessionSearchPara
     skipErrorToast: true
   })
   return data ?? { items: [], truncated: false }
+}
+
+export type { SessionFilterMatch, SessionSearchLimits }
+
+/** 当前生效的会话搜索阈值（系统设置「会话搜索」）；取不到时由调用方回落缺省值。 */
+export async function fetchSessionSearchLimits(): Promise<SessionSearchLimits> {
+  const { data } = await api.get('/sessions/search-limits', { skipErrorToast: true })
+  return data
+}
+
+export interface SessionFilterResult {
+  /** 命中的主会话（含已归档），按最近活跃倒序 */
+  items: Session[]
+  /** 会话 id → 匹配信息 */
+  matches: Record<string, SessionFilterMatch>
+  /** 正文没扫完（超出扫描上限或超时）：结果可能不全 */
+  partial: boolean
+  /** 本次正文扫描实际覆盖的会话数 */
+  scannedSessions: number
+}
+
+/** 左侧任务列表过滤：标题或用户消息正文命中关键词的主会话。groupKey 为空 = 全部工作区。 */
+export async function filterSessions(
+  keyword: string,
+  options: { groupKey?: string | null; signal?: AbortSignal } = {},
+): Promise<SessionFilterResult> {
+  const params: Record<string, unknown> = { keyword }
+  if (options.groupKey) params.groupKey = options.groupKey
+  const { data } = await api.get('/sessions/filter', {
+    params,
+    signal: options.signal,
+    skipErrorToast: true,
+  })
+  return data ?? { items: [], matches: {}, partial: false, scannedSessions: 0 }
 }
 
 // ─── 站内收件箱 ───

@@ -27,7 +27,7 @@
         <div class="search-header">
           <div>
             <h2>搜索会话</h2>
-            <p>默认最近 7 天，可改选任意历史区间（最多 90 个自然日），搜索用户消息（最多 100 个会话）</p>
+            <p>默认最近 7 天，可改选任意历史区间（最多 {{ searchMaxDays }} 个自然日），搜索你发过的消息</p>
           </div>
           <button class="search-close" type="button" aria-label="关闭搜索" @click="isOpen = false">
             <el-icon :size="18"><Close /></el-icon>
@@ -92,8 +92,9 @@
         <template v-if="status !== 'idle'">
           <div class="search-summary">
             <div class="search-summary-main">
-              <span>{{ status === 'loading' ? '搜索中…' : status === 'results' ? `${truncated ? '显示' : '找到'} ${results.length} 个相关会话` : status === 'empty' ? '找到 0 个相关会话' : '搜索结果' }}</span>
-              <span v-if="truncated" class="search-truncated">结果已截断</span>
+              <span>{{ status === 'loading' ? '搜索中…' : status === 'results' ? `找到 ${results.length} 个相关会话` : status === 'empty' ? '找到 0 个相关会话' : '搜索结果' }}</span>
+              <!-- 正文没扫完（超出扫描上限或超时）：如实提示，不把「没搜到」读成「不存在」 -->
+              <span v-if="truncated" class="search-truncated" :title="truncatedTip">结果可能不全</span>
             </div>
             <span class="search-shortcuts"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>Enter</kbd> 打开 <kbd>Esc</kbd> 关闭</span>
           </div>
@@ -145,7 +146,8 @@ import { useSessionStore, type TaskPhase } from '../../stores/session'
 import { openSideTaskTabFor } from '../../composables/useCenterTabs'
 import { beginSearchJumpFocusWindow, endSearchJumpFocusWindow, registerSearchJumpFocusTarget } from '../../composables/searchJumpFocus'
 import { highlightParts } from './search-highlight'
-import { defaultSessionSearchRange, isValidSessionSearchRange, presetSessionSearchRange, SESSION_SEARCH_PRESET_RANGES } from '../../utils/sessionSearchRange'
+import { DEFAULT_SESSION_SEARCH_MAX_DAYS, defaultSessionSearchRange, isValidSessionSearchRange, presetSessionSearchRange, sessionSearchPresetRanges } from '../../utils/sessionSearchRange'
+import { getSessionSearchLimits } from '../../utils/sessionSearchLimits'
 
 const sessionStore = useSessionStore()
 const router = useRouter()
@@ -162,6 +164,10 @@ const dateRange = ref<[string, string] | null>(defaultSessionSearchRange())
 const errorTip = ref('')
 const sessionType = ref<'' | 'NORMAL' | 'SIDE_TASK'>('')
 const agents = ref<Array<{ id: number; name: string | null }>>([])
+/** 可选历史区间上限（系统设置「会话搜索」，每次打开面板现取；取不到时为缺省值） */
+const searchMaxDays = ref(DEFAULT_SESSION_SEARCH_MAX_DAYS)
+/** truncated 没带实际扫描数（超时 / 闸门拒绝都可能），只能给通用原因，不编造具体覆盖面 */
+const truncatedTip = computed(() => '消息正文检查有会话数上限或超时限制，扫不完时结果可能不全')
 type SearchStatus = 'idle' | 'loading' | 'empty' | 'error' | 'results'
 const status = ref<SearchStatus>('idle')
 const isOpen = ref(false)
@@ -234,6 +240,16 @@ function onOpened() {
   dateRange.value = defaultSessionSearchRange()
   nextTick(() => inputRef.value?.focus())
   void loadAgents()
+  void loadSearchLimits()
+}
+
+async function loadSearchLimits() {
+  const limits = await getSessionSearchLimits()
+  searchMaxDays.value = limits.maxDays
+  // 上限被管理员调小于默认区间时把已选区间收窄到上限档，避免默认区间直接非法
+  if (dateRange.value != null && !isValidSessionSearchRange(dateRange.value, limits.maxDays)) {
+    dateRange.value = defaultSessionSearchRange(limits.maxDays)
+  }
 }
 
 function onClosed() {
@@ -260,28 +276,31 @@ function setSessionType(value: '' | 'NORMAL' | 'SIDE_TASK') {
   onFilterChange()
 }
 
-const presetRanges = SESSION_SEARCH_PRESET_RANGES
+const presetRanges = computed(() => sessionSearchPresetRanges(searchMaxDays.value))
+const rangeErrorTip = computed(() => (dateRange.value == null
+  ? `请选择时间范围（最多 ${searchMaxDays.value} 个自然日）`
+  : `时间范围不能超过 ${searchMaxDays.value} 个自然日`))
 
 /** 当前 dateRange 命中的快捷区间 key（实时算，用户手改日期面板后高亮自动跟随/消失）。 */
 const activePresetKey = computed(() => {
   const range = dateRange.value
   if (range == null) return ''
-  for (const preset of presetRanges) {
-    const target = presetSessionSearchRange(preset.key)
+  for (const preset of presetRanges.value) {
+    const target = presetSessionSearchRange(preset.key, new Date(), searchMaxDays.value)
     if (target != null && target[0] === range[0] && target[1] === range[1]) return preset.key
   }
   return ''
 })
 
 function applyPresetRange(key: string) {
-  const range = presetSessionSearchRange(key)
+  const range = presetSessionSearchRange(key, new Date(), searchMaxDays.value)
   if (range == null) return
   dateRange.value = range
   onFilterChange()
 }
 
 function validDateRange(): [string, string] | null {
-  return isValidSessionSearchRange(dateRange.value) ? dateRange.value : null
+  return isValidSessionSearchRange(dateRange.value, searchMaxDays.value) ? dateRange.value : null
 }
 
 function submitSearch() {
@@ -297,9 +316,7 @@ function submitSearch() {
     results.value = []
     truncated.value = false
     activeIndex.value = 0
-    errorTip.value = dateRange.value == null
-      ? '请选择时间范围（最多 90 个自然日）'
-      : '时间范围不能超过 90 个自然日'
+    errorTip.value = rangeErrorTip.value
     status.value = 'error'
     return
   }
@@ -324,9 +341,7 @@ function scheduleSearch() {
     results.value = []
     truncated.value = false
     activeIndex.value = 0
-    errorTip.value = dateRange.value == null
-      ? '请选择时间范围（最多 90 个自然日）'
-      : '时间范围不能超过 90 个自然日'
+    errorTip.value = rangeErrorTip.value
     status.value = 'error'
     return
   }

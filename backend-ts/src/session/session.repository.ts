@@ -5,11 +5,9 @@ import { toSnakeRow } from '../common/case.js';
 import { nowSql } from '../common/datetime.js';
 import {
   ADMIN_SEARCH_SQL_TIMEOUT_MS,
+  DEFAULT_SESSION_SEARCH_LIMITS,
   USER_SEARCH_CONTENT_PREFIX_CHARS,
   USER_SEARCH_HITS_PER_SESSION,
-  USER_SEARCH_RESULT_LIMIT,
-  USER_SEARCH_SESSION_LIMIT,
-  USER_SEARCH_SQL_TIMEOUT_MS,
   escapeLike,
   messageRoleClause,
 } from './message-search.js';
@@ -68,17 +66,23 @@ export interface ChannelSessionBrief {
   updatedAt: string | null;
 }
 
-export interface UserMessageSearchFilter {
+/** 用户搜索的候选会话过滤：时间窗内最近活跃的会话，可按 Agent / 会话类型收窄。 */
+export interface UserSearchCandidateFilter {
   userId: number;
-  escapedKeyword: string;
   agentId: number | null;
   sessionType: 'NORMAL' | 'SIDE_TASK' | null;
   activeFrom: string;
   activeToExclusive: string;
-  createdFrom: string;
-  createdToExclusive: string;
 }
 
+export interface UserSearchCandidateBatch {
+  /** 最近活跃倒序的候选 id，已截到扫描上限。 */
+  ids: number[];
+  /** 时间窗内的候选会话数超过扫描上限：超出部分不参与正文匹配。 */
+  limitReached: boolean;
+}
+
+/** 正文命中的会话行：搜索面板组装结果需要的几个列，随命中查询一并带回，不再回表。 */
 export interface UserSearchSessionRow {
   sessionId: number;
   title: string | null;
@@ -90,10 +94,22 @@ export interface UserSearchSessionRow {
   agentId: number | null;
 }
 
-export interface UserSearchSessionBatch {
-  sessions: UserSearchSessionRow[];
-  /** 候选会话超过 100 个；第 101 个仅用于判断截断，不参与消息匹配。 */
-  candidateLimitReached: boolean;
+/** 一批候选会话的正文匹配条件。 */
+export interface ContentMatchInput {
+  userId: number;
+  candidateIds: number[];
+  escapedKeyword: string;
+  /** 消息创建时间窗；任一边界为 null 表示该侧不限。 */
+  createdFrom: string | null;
+  createdToExclusive: string | null;
+  /** 本条 SQL 的服务端执行时限（毫秒），调用方按剩余预算给。 */
+  timeoutMs: number;
+}
+
+/** 列表过滤的正文命中：每个会话最近一条命中的 USER 消息正文前缀。 */
+export interface ContentMatchWithSnippetRow {
+  sessionId: number;
+  hitContent: string | null;
 }
 
 export interface MessageSearchHitRow {
@@ -644,6 +660,19 @@ export class SessionRepository {
   }
 
   /**
+   * 按 WHERE 条件取会话 id（自动补 deleted = 0），不读整行。
+   * 列表过滤的标题通道与候选选取用：标题命中要完整返回，候选只要最近活跃的前 N 个。
+   */
+  selectSessionIds(whereSql: string, params: unknown[], orderSql: string, limit?: number | null): Promise<number[]> {
+    // 限额只接受有限正数：NaN / 负数不能拼进 SQL（NaN 会拼出 `LIMIT NaN` 的非法语句）
+    const rows = limit != null && Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : null;
+    const limitSql = rows != null ? ` LIMIT ${rows}` : '';
+    return this.db
+      .query<{ id: number | string }>(`SELECT id FROM \`session\` WHERE ${whereSql} AND ${notDeleted()} ${orderSql}${limitSql}`, params)
+      .then((rows) => rows.map((row) => num(row.id)));
+  }
+
+  /**
    * 聚焦模式分桶用的轻量投影（技术方案 2026-12-05）：只取分桶与排序需要的列。
    * 全量 ACTIVE 会话不再整行读出（context_manifest_json / steps_json 等 TEXT 字段
    * 与分桶无关），618 条历史任务也不会把首包撑大。
@@ -785,11 +814,16 @@ export class SessionRepository {
   }
 
   /**
-   * 有界用户消息搜索：先取最近活跃的 101 个候选 id 判断是否超过 100 上限，
-   * 再只对前 100 个候选做 USER 消息 EXISTS 匹配。第 101 个候选不参与消息扫描。
+   * 用户搜索的候选会话：时间窗内最近活跃的至多 scanSessions 个（多取 1 个判断是否触顶）。
+   * 候选只查 id；正文匹配由调用方分批交给 selectContentMatchedSessions / selectContentMatchesWithSnippet。
    * 不做 GROUP BY / COUNT / OFFSET，也不使用 FULLTEXT，避免中间结果集撑爆 MySQL。
    */
-  async selectUserSearchSessions(filter: UserMessageSearchFilter): Promise<UserSearchSessionBatch> {
+  async selectUserSearchCandidates(
+    filter: UserSearchCandidateFilter,
+    scanSessions: number,
+    timeoutMs: number,
+  ): Promise<UserSearchCandidateBatch> {
+    const limit = Math.max(1, Math.trunc(scanSessions));
     const candidateParams: unknown[] = [filter.userId, filter.activeFrom, filter.activeToExclusive];
     const candidateFilters: string[] = [];
     if (filter.agentId != null) {
@@ -802,7 +836,7 @@ export class SessionRepository {
     }
     const extraCandidateFilters = candidateFilters.length > 0 ? `AND ${candidateFilters.join(' AND ')}` : '';
     const candidates = await this.db.query<{ id: number | string }>(
-      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */ id
+      `SELECT /*+ MAX_EXECUTION_TIME(${timeoutMs}) */ id
        FROM session
        WHERE user_id = ? AND deleted = 0
          AND session_type IN ('NORMAL', 'SIDE_TASK')
@@ -815,55 +849,73 @@ export class SessionRepository {
              AND p.deleted = 0
          ))
        ORDER BY last_activity_at DESC, id DESC
-       LIMIT ${USER_SEARCH_SESSION_LIMIT + 1}`,
+       LIMIT ${limit + 1}`,
       candidateParams,
     );
-    const candidateLimitReached = candidates.length > USER_SEARCH_SESSION_LIMIT;
-    const candidateIds = candidates.slice(0, USER_SEARCH_SESSION_LIMIT).map((row) => num(row.id));
-    if (candidateIds.length === 0) return { sessions: [], candidateLimitReached };
+    return {
+      limitReached: candidates.length > limit,
+      ids: candidates.slice(0, limit).map((row) => num(row.id)),
+    };
+  }
 
-    const placeholders = candidateIds.map(() => '?').join(', ');
-    const params: unknown[] = [
-      filter.userId,
-      ...candidateIds,
-      filter.createdFrom,
-      filter.createdToExclusive,
-      filter.escapedKeyword,
-      USER_SEARCH_RESULT_LIMIT + 1,
-    ];
+  /**
+   * 一批候选会话里正文命中的会话行，最近活跃倒序。
+   * 只看 USER 消息；走覆盖索引 (session_id, deleted, role, created_at)（V241），
+   * 扫描面 = 这批会话在时间窗内的用户消息。不设 LIMIT：一批最多 100 个候选，命中多少返回多少。
+   */
+  async selectContentMatchedSessions(input: ContentMatchInput): Promise<UserSearchSessionRow[]> {
+    if (input.candidateIds.length === 0) return [];
+    const match = userContentMatchSql(input);
+    const placeholders = input.candidateIds.map(() => '?').join(', ');
     const rows = await this.db.query<UserSearchSessionRow>(
-      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */
+      `SELECT /*+ MAX_EXECUTION_TIME(${input.timeoutMs}) */
          s.id AS sessionId, s.title AS title, s.session_type AS sessionType,
          s.parent_session_id AS parentSessionId, s.updated_at AS updatedAt,
          s.phase AS phase, s.status AS status, s.agent_id AS agentId
        FROM session s
        WHERE s.user_id = ? AND s.deleted = 0
          AND s.id IN (${placeholders})
-         AND EXISTS (
-           SELECT 1 FROM message m
-           WHERE m.session_id = s.id
-             AND m.deleted = 0
-             AND m.role = 'USER'
-             AND m.created_at >= ? AND m.created_at < ?
-             AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'
-         )
-       ORDER BY s.last_activity_at DESC, s.id DESC
-       LIMIT ?`,
-      params,
+         AND EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND ${match.whereSql})
+       ORDER BY s.last_activity_at DESC, s.id DESC`,
+      [input.userId, ...input.candidateIds, ...match.params],
     );
-    return {
-      candidateLimitReached,
-      sessions: rows.map((row) => ({
-        sessionId: num(row.sessionId),
-        title: row.title ?? null,
-        sessionType: row.sessionType ?? null,
-        parentSessionId: row.parentSessionId == null ? null : num(row.parentSessionId),
-        updatedAt: row.updatedAt ?? null,
-        phase: row.phase ?? null,
-        status: row.status ?? null,
-        agentId: row.agentId == null ? null : num(row.agentId),
-      })),
-    };
+    return rows.map((row) => ({
+      sessionId: num(row.sessionId),
+      title: row.title ?? null,
+      sessionType: row.sessionType ?? null,
+      parentSessionId: row.parentSessionId == null ? null : num(row.parentSessionId),
+      updatedAt: row.updatedAt ?? null,
+      phase: row.phase ?? null,
+      status: row.status ?? null,
+      agentId: row.agentId == null ? null : num(row.agentId),
+    }));
+  }
+
+  /**
+   * 同 selectContentMatchedSessions，但只回会话 id 与最近一条命中消息的正文前缀
+   * （列表过滤只需要一行摘要，省掉第二轮取示例）。一次扫描同时完成「判断命中」和「取最近命中」：
+   * 窗口函数只物化命中的 USER 消息行，不是会话的全部消息。
+   */
+  async selectContentMatchesWithSnippet(input: ContentMatchInput): Promise<ContentMatchWithSnippetRow[]> {
+    if (input.candidateIds.length === 0) return [];
+    const match = userContentMatchSql(input);
+    const placeholders = input.candidateIds.map(() => '?').join(', ');
+    const rows = await this.db.query<{ sessionId: number | string; hitContent: string | null }>(
+      `SELECT /*+ MAX_EXECUTION_TIME(${input.timeoutMs}) */ t.sessionId, t.hitContent
+       FROM (
+         SELECT m.session_id AS sessionId,
+                LEFT(m.content, ${USER_SEARCH_CONTENT_PREFIX_CHARS}) AS hitContent,
+                ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id DESC) AS rn
+         FROM message m
+         JOIN session s ON s.id = m.session_id
+         WHERE s.user_id = ? AND s.deleted = 0
+           AND s.id IN (${placeholders})
+           AND ${match.whereSql}
+       ) t
+       WHERE t.rn = 1`,
+      [input.userId, ...input.candidateIds, ...match.params],
+    );
+    return rows.map((row) => ({ sessionId: num(row.sessionId), hitContent: row.hitContent ?? null }));
   }
 
   /**
@@ -1511,7 +1563,7 @@ export class MessageRepository {
     messageScope: MessageSearchScope = 'CONVERSATION',
     createdFrom: string | null = null,
     createdToExclusive: string | null = null,
-  ): Promise<Array<{ sessionId: number; content: string | null }>> {
+  ): Promise<Array<{ sessionId: number; content: string | null; role: string | null }>> {
     if (sessionIds.length === 0) {
       return Promise.resolve([]);
     }
@@ -1526,10 +1578,11 @@ export class MessageRepository {
       windowSql += ' AND m.created_at < ?';
       windowParams.push(createdToExclusive);
     }
-    return this.db.query<{ sessionId: number; content: string | null }>(
-      `SELECT /*+ MAX_EXECUTION_TIME(${ADMIN_SEARCH_SQL_TIMEOUT_MS}) */ t.sessionId AS sessionId, t.content AS content
+    return this.db.query<{ sessionId: number; content: string | null; role: string | null }>(
+      // 带回 role：片段只在用户消息上剥 IM 提示段落包装（session.service.ts searchSnippet）
+      `SELECT /*+ MAX_EXECUTION_TIME(${ADMIN_SEARCH_SQL_TIMEOUT_MS}) */ t.sessionId AS sessionId, t.content AS content, t.role AS role
        FROM (
-         SELECT m.session_id AS sessionId, m.content AS content,
+         SELECT m.session_id AS sessionId, m.content AS content, m.role AS role,
                 ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id ASC) AS rn
          FROM message m
          WHERE m.deleted = 0${messageRoleClause(messageScope)}${windowSql}
@@ -1602,6 +1655,7 @@ export class MessageRepository {
     escapedKeyword: string,
     createdFrom: string,
     createdToExclusive: string,
+    timeoutMs: number = DEFAULT_SESSION_SEARCH_LIMITS.timeoutMs,
   ): Promise<MessageSearchHitRow[]> {
     if (sessionIds.length === 0) return [];
     const branchSql = `SELECT
@@ -1619,7 +1673,7 @@ export class MessageRepository {
     const params: unknown[] = [];
     for (const sessionId of sessionIds) params.push(sessionId, createdFrom, createdToExclusive, escapedKeyword);
     const rows = await this.db.query<MessageSearchHitRow>(
-      `SELECT /*+ MAX_EXECUTION_TIME(${USER_SEARCH_SQL_TIMEOUT_MS}) */ sessionId, messageId, role, content, createdAt
+      `SELECT /*+ MAX_EXECUTION_TIME(${timeoutMs}) */ sessionId, messageId, role, content, createdAt
        FROM (${sessionIds.map(() => `(${branchSql})`).join(' UNION ALL ')}) t
        ORDER BY t.sessionId, t.messageId DESC`,
       params,
@@ -1693,6 +1747,30 @@ function contentMatchWhere(
     whereSql += ' AND m.created_at < ?';
     params.push(createdToExclusive);
   }
+  return { whereSql, params };
+}
+
+/**
+ * 用户搜索的正文命中条件（不含前导 AND）：软删 + 只看 USER + 可选创建时间窗 + 字面量 LIKE。
+ * 候选会话与列表过滤共用，保证两条路径的「命中」是同一个定义。
+ */
+function userContentMatchSql(input: {
+  escapedKeyword: string;
+  createdFrom: string | null;
+  createdToExclusive: string | null;
+}): { whereSql: string; params: unknown[] } {
+  let whereSql = "m.deleted = 0 AND m.role = 'USER'";
+  const params: unknown[] = [];
+  if (input.createdFrom != null) {
+    whereSql += ' AND m.created_at >= ?';
+    params.push(input.createdFrom);
+  }
+  if (input.createdToExclusive != null) {
+    whereSql += ' AND m.created_at < ?';
+    params.push(input.createdToExclusive);
+  }
+  whereSql += " AND m.content LIKE CONCAT('%', ?, '%') ESCAPE '\\\\'";
+  params.push(input.escapedKeyword);
   return { whereSql, params };
 }
 

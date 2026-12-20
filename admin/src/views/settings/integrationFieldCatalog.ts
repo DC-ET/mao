@@ -182,6 +182,21 @@ export const INTEGRATION_GROUP_CATALOG: IntegrationGroupSpec[] = [
     ],
   },
   {
+    name: 'session-search',
+    title: '会话搜索',
+    keys: [
+      'session.searchMaxDays', 'session.searchScanSessions', 'session.searchTimeoutMs',
+      'session.searchConcurrencyPerUser', 'session.searchConcurrencyGlobal',
+    ],
+    fields: [
+      { key: 'session.searchMaxDays', label: '时间范围上限 (天)', type: 'number', min: 1, max: 3650, hint: '默认 90。搜索面板可选区间的上限；聚焦模式列表过滤与管理后台关键词搜索的窗口上限同为该值。保存后即时生效。' },
+      { key: 'session.searchScanSessions', label: '正文扫描会话数上限', type: 'number', min: 1, max: 5000, hint: '默认 500。单次搜索最多覆盖最近活跃的多少个会话，搜索面板与列表过滤共用；调大更全但更费数据库。保存后即时生效。' },
+      { key: 'session.searchTimeoutMs', label: '查询超时 (ms)', type: 'number', min: 200, max: 10000, hint: '默认 1500。单次搜索扫正文的总时限，超出即停下并返回已扫到的结果（界面提示「结果可能不全」）。保存后即时生效。' },
+      { key: 'session.searchConcurrencyPerUser', label: '每人并发上限', type: 'number', min: 1, max: 20, hint: '默认 3。同一用户同时在途的搜索数，超出直接提示搜索繁忙。保存后即时生效。' },
+      { key: 'session.searchConcurrencyGlobal', label: '全局并发上限', type: 'number', min: 1, max: 50, hint: '默认 5。全进程同时在途的搜索数；小于每人上限时按每人上限生效。多实例部署时每实例独立计数。保存后即时生效。' },
+    ],
+  },
+  {
     name: 'notify',
     title: '任务通知',
     keys: ['notify.workerDelayMs', 'notify.batchSize', 'notify.maxAttempts'],

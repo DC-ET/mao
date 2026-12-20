@@ -14,6 +14,8 @@ import {
   sessionSecondaryText,
   sidebarStatusLabel,
   draftPreviewText,
+  filterPrimaryText,
+  filterSnippetText,
   sessionListRowId,
   applySessionListUserPreview,
   claimSessionListUserPreview,
@@ -212,5 +214,25 @@ describe('第七轮审查：预览与头像截断不得切断代理对（160/2 �
     const { lastUserPreviewText } = await import('./sidebarVisual')
     const out = lastUserPreviewText('x'.repeat(200))
     expect(out).toBe('x'.repeat(160))
+  })
+})
+
+describe('列表过滤的行文本（技术方案 2026-12-20）', () => {
+  it('filterPrimaryText：关键词只命中标题时把标题换到主文本位，命中摘要或都没命中时保持原主文本', () => {
+    const session = { title: '登录排查', summary: '一句话总结' }
+    expect(filterPrimaryText(session, '')).toBe('一句话总结')
+    expect(filterPrimaryText(session, '登录')).toBe('登录排查')
+    expect(filterPrimaryText(session, '总结')).toBe('一句话总结')
+    expect(filterPrimaryText(session, '不存在')).toBe('一句话总结')
+    // 忽略大小写
+    expect(filterPrimaryText({ title: 'Fix Login', summary: 'summary' }, 'login')).toBe('Fix Login')
+    // 摘要与标题都命中时优先摘要（与原主文本一致）
+    expect(filterPrimaryText({ title: '登录甲', summary: '登录乙' }, '登录')).toBe('登录乙')
+  })
+
+  it('filterSnippetText：剥掉 IM 段落包装与发送人前缀，压成一行', () => {
+    expect(filterSnippetText(null)).toBe('')
+    expect(filterSnippetText('【用户消息】\n张三：登录一直\n失败')).toBe('登录一直 失败')
+    expect(filterSnippetText('登录一直失败')).toBe('登录一直失败')
   })
 })

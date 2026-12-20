@@ -12,6 +12,13 @@ import {
   CONTAINER_AUTO_UPGRADE_SETTING_KEY, isContainerAutoUpgradeValueValid,
 } from '../common/container-auto-upgrade.js';
 import { decryptAesGcm, encryptAesGcmNonNull } from '../crypto/aes-gcm.js';
+import {
+  SESSION_SEARCH_LIMIT_RULES,
+  resolveSessionSearchLimits,
+  sessionSearchLimitFieldByKey,
+  validateSessionSearchLimitValue,
+  type SessionSearchRuntimeLimits,
+} from '../session/message-search.js';
 import type {
   AgentLookup, AgentRuntimeSettings, BrowserReplayArchiveConfig, BrowserReplayArchiveProvider, CosSettings, DingtalkOauthSettings, EmailSmtpSettings, FeishuOAuthSettings, HarnessTuningSettings, LdapSettings, ModelLookup,
   NotificationTuningSettings, ObsSettings, OssSettings, SettingsRuntimeConfig, SystemSetting, SystemSettingRepository,
@@ -1009,6 +1016,22 @@ export class SystemSettingService {
     return Number.isInteger(n) && n > 0 ? n : 90;
   }
 
+  /**
+   * 会话搜索阈值（V245「会话搜索」卡片）：每次搜索现读、不缓存，管理员改完下一次搜索即生效。
+   * 缺行 / 空值 / 非法值 / 越界一律回落默认值，不夹取（口径见 message-search.ts 的 SESSION_SEARCH_LIMIT_RULES）。
+   */
+  async getSessionSearchLimits(): Promise<SessionSearchRuntimeLimits> {
+    const rules = SESSION_SEARCH_LIMIT_RULES;
+    const [maxDays, scanSessions, timeoutMs, concurrencyPerUser, concurrencyGlobal] = await Promise.all([
+      this.getOpt(rules.maxDays.key),
+      this.getOpt(rules.scanSessions.key),
+      this.getOpt(rules.timeoutMs.key),
+      this.getOpt(rules.concurrencyPerUser.key),
+      this.getOpt(rules.concurrencyGlobal.key),
+    ]);
+    return resolveSessionSearchLimits({ maxDays, scanSessions, timeoutMs, concurrencyPerUser, concurrencyGlobal });
+  }
+
   /** 浏览器直播录制开关（browserLive.recordEnabled，V202；默认关）。 */
   async getBrowserLiveRecordEnabled(): Promise<boolean> {
     return this.getBool(BROWSER_LIVE_RECORD_ENABLED_KEY);
@@ -1215,6 +1238,13 @@ export class SystemSettingService {
       return;
     }
     if (!hasText(value)) {
+      return;
+    }
+    // 会话搜索五个阈值带取值区间（V245）：直接调 API / CLI 写入也要拦住越界值，不能只靠后台输入框。
+    // 必须排在下面的 *Days / *TimeoutMs 后缀规则之前——那条只校验正整数。
+    const searchLimitField = sessionSearchLimitFieldByKey(key);
+    if (searchLimitField != null) {
+      validateSessionSearchLimitValue(searchLimitField, value);
       return;
     }
     // 回放本地 TTL 是唯一允许保存 0 的 *Days 键；不能批量放宽其它 TTL。

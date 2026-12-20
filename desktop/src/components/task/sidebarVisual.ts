@@ -50,6 +50,20 @@ export function sessionPrimaryText(session: { title?: string; summary?: string |
   return text || '新任务'
 }
 
+/**
+ * 列表过滤行的主文本（技术方案 2026-12-20 §5.7）：关键词为空走原逻辑；否则在摘要、
+ * 标题里取第一个包含关键词的（忽略大小写），都没有则回落原主文本——关键词只命中标题时，
+ * 原逻辑显示的是摘要，命中处看不到高亮。
+ */
+export function filterPrimaryText(session: { title?: string; summary?: string | null }, keyword: string): string {
+  const needle = keyword.trim().toLowerCase()
+  const summary = (session.summary || '').trim()
+  const title = (session.title || '').trim()
+  if (needle && summary.toLowerCase().includes(needle)) return summary
+  if (needle && title.toLowerCase().includes(needle)) return title
+  return sessionPrimaryText(session)
+}
+
 const USER_PREVIEW_LIMIT = 160
 const DRAFT_PREVIEW_LIMIT = 60
 
@@ -178,6 +192,14 @@ export function lastUserPreviewText(content?: string | null, hasImages = false):
   const visible = stripImageUrlLines(stripPromptSectionsForDisplay(content || '')).replace(/\s+/g, ' ').trim()
   if (visible) return visible.length > USER_PREVIEW_LIMIT ? clipByCodePoints(visible, USER_PREVIEW_LIMIT) : visible
   return hasImages ? '图片' : ''
+}
+
+/**
+ * 列表过滤的正文命中摘要（技术方案 2026-12-20）：服务端已围绕关键词截取，
+ * 这里只做展示清洗（提示词段落包装 / 图片标注行）与一行限长，口径同副标题。
+ */
+export function filterSnippetText(snippet?: string | null): string {
+  return lastUserPreviewText(snippet)
 }
 
 /**

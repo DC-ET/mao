@@ -22,22 +22,29 @@ export const ACTIVITY_RANGE_OPTIONS: Array<{ value: ActivityRangeValue; label: s
 /** 默认档位对应的天数，用于「自定义」切过来时的初始区间。 */
 const DEFAULT_ACTIVITY_DAYS = 7
 
-export const KEYWORD_ACTIVITY_RANGE_HINT = '关键词搜索默认最近 7 天，可改选任意历史区间，单次最多 90 个自然日（含首尾）；查看无时间限制的历史请清空关键词'
-
-/** 关键词搜索必须使用自定义区间，最长 90 个自然日（含首尾），不限制起始日期。 */
+/**
+ * 关键词搜索天数上限的默认值：读不到系统设置（旧后端 / 断网）时回落。
+ * 真实上限由后端 system_setting 的 session.searchMaxDays 决定，经 GET /sessions/search-limits 下发。
+ */
 export const KEYWORD_ACTIVITY_MAX_DAYS = 90
 
-/** 完整、合法、不晚于今天，且含首尾不超过 90 个自然日；空区间不能用于关键词请求。 */
+/** 关键词搜索的时间范围提示；maxDays 取当前生效的上限。 */
+export function keywordActivityRangeHint(maxDays: number = KEYWORD_ACTIVITY_MAX_DAYS): string {
+  return `关键词搜索默认最近 7 天，可改选任意历史区间，单次最多 ${maxDays} 个自然日（含首尾）；查看无时间限制的历史请清空关键词`
+}
+
+/** 关键词搜索必须使用自定义区间，最长 maxDays 个自然日（含首尾，默认 90），不限制起始日期。 */
 export function isCustomRangeAllowedForKeyword(
   customRange: [string, string] | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  maxDays: number = KEYWORD_ACTIVITY_MAX_DAYS
 ): boolean {
   if (!customRange) return false
   const [from, to] = customRange
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return false
   // 同时拦住 2026-02-30 这类格式合法但真实日期不存在的输入。
   if (shiftDate(from, 0) !== from || shiftDate(to, 0) !== to) return false
-  return from <= to && to <= shanghaiToday(now) && shiftDate(from, KEYWORD_ACTIVITY_MAX_DAYS - 1) >= to
+  return from <= to && to <= shanghaiToday(now) && shiftDate(from, maxDays - 1) >= to
 }
 
 export function isActivityRangeValue(value: string): value is ActivityRangeValue {

@@ -30,13 +30,11 @@ function makeService() {
     transaction: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn(txDb)),
     listSideTasks: vi.fn(async () => []),
     lockActiveSessionById: vi.fn(async () => 11),
-    selectUserSearchSessions: vi.fn(async () => ({
-      candidateLimitReached: false,
-      sessions: [{
-        sessionId: 11, title: 't', sessionType: 'NORMAL', parentSessionId: null,
-        updatedAt: '2026-08-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9,
-      }],
-    })),
+    selectUserSearchCandidates: vi.fn(async () => ({ ids: [11], limitReached: false })),
+    selectContentMatchedSessions: vi.fn(async () => ([{
+      sessionId: 11, title: 't', sessionType: 'NORMAL', parentSessionId: null,
+      updatedAt: '2026-08-07 10:00:00', phase: 'IDLE', status: 'ACTIVE', agentId: 9,
+    }])),
     selectByIds: vi.fn(async () => [{ id: 11, title: 't', sessionType: 'NORMAL', agentId: 9, updatedAt: '2026-01-01 00:00:00' }]),
     markPhaseIfIn: vi.fn(async () => 1),
   };
@@ -308,10 +306,12 @@ describe('SessionService extra', () => {
     const hits = await service.searchMessages(7, 'keyword', range);
     expect(hits).toEqual({ items: [expect.any(Object)], truncated: false });
     expect(hits.items[0].hits[0].snippet).toBeTruthy();
-    expect(sessionRepo.selectUserSearchSessions).toHaveBeenCalledWith(expect.objectContaining({
+    expect(sessionRepo.selectContentMatchedSessions).toHaveBeenCalledWith(expect.objectContaining({
       userId: 7, escapedKeyword: 'keyword', createdFrom: '2026-08-01 00:00:00', createdToExclusive: '2026-08-08 00:00:00',
     }));
-    expect(messageRepo.selectUserSearchHits).toHaveBeenCalledWith([11], 'keyword', '2026-08-01 00:00:00', '2026-08-08 00:00:00');
+    expect(messageRepo.selectUserSearchHits).toHaveBeenCalledWith(
+      [11], 'keyword', '2026-08-01 00:00:00', '2026-08-08 00:00:00', expect.any(Number),
+    );
     await expect(service.searchMessages(7, '', range)).rejects.toBeInstanceOf(BusinessException);
     await expect(service.searchMessages(7, 'keyword')).rejects.toMatchObject({ code: ErrorCode.PARAM_MISSING.code });
     expect(service.extractVisibleText(null)).toBeNull();
