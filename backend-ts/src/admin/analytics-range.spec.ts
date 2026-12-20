@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { addDaysYmd } from '../common/json.js';
 import { parseAnalyticsRange, resolveAnalyticsRange } from './analytics-range.js';
 
 // 固定 today 让窗口断言稳定：2026-10-29 是周四，2026-11-01 是周日。
@@ -35,10 +36,10 @@ describe('resolveAnalyticsRange', () => {
   });
 
   it('上周：完整 7 天，结束日为上周末日', () => {
-    // 上周一 2026-10-19 距周四 10 天，窗口 = 10-19 ~ 10-25
-    expect(resolveAnalyticsRange('lastWeek', undefined, THU)).toEqual({ days: 7, endOffset: 10 });
-    // 周日看上周一 10-19 距 13 天，窗口同样是 10-19 ~ 10-25
-    expect(resolveAnalyticsRange('lastWeek', undefined, '2026-11-01')).toEqual({ days: 7, endOffset: 13 });
+    // 周四视角：上周日 2026-10-25 距今天 4 天，窗口 = 10-19 ~ 10-25。
+    expect(resolveAnalyticsRange('lastWeek', undefined, THU)).toEqual({ days: 7, endOffset: 4 });
+    // 周日视角：本周一为 10-26，上周日为 10-25，距 11-01 为 7 天，窗口同样是 10-19 ~ 10-25。
+    expect(resolveAnalyticsRange('lastWeek', undefined, '2026-11-01')).toEqual({ days: 7, endOffset: 7 });
   });
 
   it('本月：1 日至今', () => {
@@ -73,21 +74,30 @@ describe('resolveAnalyticsRange', () => {
     expect(resolveAnalyticsRange('custom', { start: '2026-10-15', end: '2026-10-01' }, THU)).toBeNull();
   });
 
-  it('窗口自洽：按 days/endOffset 反推的起止日覆盖目标区间', () => {
-    // 与 resolveWindows 同一算法：结束日 = today − endOffset，起点 = 结束日 − (days − 1)
-    const cases: Array<[Parameters<typeof resolveAnalyticsRange>[0], string]> = [
-      ['week', THU],
-      ['lastWeek', THU],
-      ['month', THU],
-      ['lastMonth', THU],
-      ['lastMonth', '2026-03-31'],
-      ['lastMonth', '2027-01-10'],
+  it('窗口自洽：按 days/endOffset 反推的起止日与日历周期一致', () => {
+    // 与 resolveWindows/buildRange 同一算法：结束日 = today − endOffset，起点 = 结束日 − (days − 1)。
+    const cases: Array<{
+      range: Parameters<typeof resolveAnalyticsRange>[0];
+      today: string;
+      start: string;
+      end: string;
+    }> = [
+      { range: 'week', today: THU, start: '2026-10-26', end: '2026-10-29' },
+      { range: 'lastWeek', today: THU, start: '2026-10-19', end: '2026-10-25' },
+      { range: 'month', today: THU, start: '2026-10-01', end: '2026-10-29' },
+      { range: 'lastMonth', today: THU, start: '2026-09-01', end: '2026-09-30' },
+      { range: 'lastMonth', today: '2026-03-31', start: '2026-02-01', end: '2026-02-28' },
+      { range: 'lastMonth', today: '2027-01-10', start: '2026-12-01', end: '2026-12-31' },
     ];
-    for (const [range, today] of cases) {
-      const { days, endOffset } = resolveAnalyticsRange(range, undefined, today)!;
-      expect(days).toBeGreaterThan(0);
-      expect(endOffset).toBeGreaterThanOrEqual(0);
-      expect(endOffset).toBeLessThanOrEqual(365);
+    for (const { range, today, start, end } of cases) {
+      const window = resolveAnalyticsRange(range, undefined, today)!;
+      expect(window.days).toBeGreaterThan(0);
+      expect(window.endOffset).toBeGreaterThanOrEqual(0);
+      expect(window.endOffset).toBeLessThanOrEqual(365);
+
+      const resolvedEnd = addDaysYmd(today, -window.endOffset);
+      const resolvedStart = addDaysYmd(resolvedEnd, -(window.days - 1));
+      expect({ start: resolvedStart, end: resolvedEnd }).toEqual({ start, end });
     }
   });
 });

@@ -225,7 +225,7 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
         .map((key) => {
           const value = (inner as Record<string, unknown>)[key]
           const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
-          return `${key}=${text.length > 20 ? `${text.slice(0, 20)}...` : text}`
+          return `${key}=${text.length > 20 ? `${clipByCodePoint(text, 20)}...` : text}`
         })
         .join(', ')
       return `${tool}(${summary}${keys.length > 3 ? ', ...' : ''})`
@@ -275,7 +275,7 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
       return `${actions.length} 个动作`
     }
     case 'page_fill':
-      return typeof input.value === 'string' ? `值: ${input.value.slice(0, 40)}` : ''
+      return typeof input.value === 'string' ? `值: ${clipByCodePoint(input.value, 40)}` : ''
     case 'page_select':
       return typeof input.value === 'string' ? `选项: ${input.value}` : ''
     case 'page_keyboard':
@@ -297,14 +297,14 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
   }
   const cmd = input.command
   if (typeof cmd === 'string') {
-    return cmd.slice(0, 60) + (cmd.length > 60 ? '...' : '')
+    return clipByCodePoint(cmd, 60) + (cmd.length > 60 ? '...' : '')
   }
   const pattern = input.pattern
   if (typeof pattern === 'string') {
     const searchPath = input.path
     const suffix = (typeof searchPath === 'string' && searchPath) ? ` in ${searchPath}` : ''
     const text = `${pattern}${suffix}`
-    return text.length > 60 ? text.slice(0, 60) + '...' : text
+    return text.length > 60 ? clipByCodePoint(text, 60) + '...' : text
   }
   const path = input.path ?? input.file_path
   if (typeof path === 'string') return path
@@ -322,7 +322,7 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
     const prefix = typeof agentType === 'string' && agentType ? `${agentType}: ` : ''
     const body = title || (typeof task === 'string' ? task : '')
     const text = prefix + body
-    return text.length > 60 ? text.slice(0, 60) + '...' : text
+    return text.length > 60 ? clipByCodePoint(text, 60) + '...' : text
   }
   return ''
 }

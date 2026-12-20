@@ -68,12 +68,28 @@ async function handle(ctx) {
       }
 
       log('校验清单并发布...');
-      const committed = await request({
-        ...common,
-        method: 'POST',
-        path: '/admin/releases/commit',
-        body: { token },
-      });
+      let committed;
+      try {
+        committed = await request({
+          ...common,
+          method: 'POST',
+          path: '/admin/releases/commit',
+          body: { token },
+        });
+      } catch (commitError) {
+        if (token) {
+          try {
+            await request({
+              ...common,
+              method: 'DELETE',
+              path: `/admin/releases/stage/${encodeURIComponent(token)}`,
+            });
+          } catch {
+            // 取消暂存失败不能掩盖原始发布错误；服务端 TTL 仍会清理暂存目录。
+          }
+        }
+        throw commitError;
+      }
       outputResult(committed, globals);
       return;
     }

@@ -107,6 +107,18 @@ function failureSuffix(node: Record<string, unknown> | null): string {
   return ` (失败: ${truncate(error, 40)})`;
 }
 
+/**
+ * 工具分发器/权限守卫的异常结果不是 JSON，而是 `Tool execution failed: ...` 纯文本。
+ * 返回 null 表示不是这类失败；返回字符串（可能为空）表示识别到纯文本工具失败。
+ */
+function extractPlainToolFailure(result: string | null | undefined): string | null {
+  if (result == null) return null;
+  const text = result.trim();
+  const prefix = 'Tool execution failed:';
+  if (!text.startsWith(prefix)) return null;
+  return text.slice(prefix.length).trim();
+}
+
 export function summarize(toolName: string | null | undefined, argumentsJson: string | null | undefined, result: string | null | undefined): string | null {
   if (toolName == null) {
     return null;
@@ -597,9 +609,19 @@ function summarizeSendMedia(label: string, argumentsJson: string | null | undefi
     return argName != null && argName !== '' ? `${label}: ${truncateFilename(argName)}` : label;
   }
   const node = parseJsonObjectSafe(result);
+  const name = extractJsonString(result, 'filename') || argName || '';
+  if (node == null) {
+    const plainFailure = extractPlainToolFailure(result);
+    if (plainFailure !== null) {
+      return plainFailure
+        ? `${label}: ${name} (失败: ${truncate(plainFailure, 40)})`
+        : `${label}: ${name} (失败)`;
+    }
+    // 非 JSON 且不是已知失败文本时也不能误报成功；只保留名称/参数名。
+    return name ? `${label}: ${name}` : label;
+  }
   const hasError = has(node, 'error');
   const failed = node?.success === false || (!has(node, 'success') && hasError);
-  const name = extractJsonString(result, 'filename') || argName || '';
   if (failed) {
     const reason = hasError && node != null ? String(node.error) : '';
     return reason ? `${label}: ${name} (失败: ${reason})` : `${label}: ${name} (失败)`;

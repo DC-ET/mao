@@ -129,3 +129,42 @@ test('release upload 收到业务错误时抛出（code !== 0）', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('release upload commit 失败后尽力取消暂存，再抛出原错误', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-cli-release-'));
+  const file = path.join(dir, 'a.zip');
+  fs.writeFileSync(file, 'x');
+
+  const { server, baseUrl, calls } = await startServer((method, url) => {
+    if (method === 'POST' && url.includes('/stage')) {
+      return { code: 0, message: 'ok', data: { token: 'tok-cancel', files: [] } };
+    }
+    if (method === 'POST' && url.includes('/commit')) {
+      return { code: 3064, message: 'sha512 mismatch', data: null };
+    }
+    if (method === 'DELETE' && url.includes('/admin/releases/stage/tok-cancel')) {
+      return { code: 0, message: 'ok', data: { canceled: true } };
+    }
+    return { code: 404, message: 'not found' };
+  });
+
+  try {
+    await assert.rejects(
+      release.handle({ subcommand: 'upload', rest: [file], flags: {}, globals: globals(baseUrl) }),
+      /sha512 mismatch|3064/,
+    );
+
+    const stageIndex = calls.findIndex((c) => c.method === 'POST' && c.url.includes('/stage'));
+    const commitIndex = calls.findIndex((c) => c.method === 'POST' && c.url.includes('/commit'));
+    const cancelIndex = calls.findIndex(
+      (c) => c.method === 'DELETE' && c.url.includes('/admin/releases/stage/tok-cancel'),
+    );
+
+    assert.ok(stageIndex >= 0, '应先 stage 文件');
+    assert.ok(commitIndex > stageIndex, 'stage 后应 commit');
+    assert.ok(cancelIndex > commitIndex, 'commit 失败后应取消暂存');
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -79,8 +79,11 @@ export function resolveAnalyticsRange(
       return { days: 1, endOffset: 1 };
     case 'week':
       return { days: daysBetween(weekStartYmd(today), today) + 1, endOffset: 0 };
-    case 'lastWeek':
-      return { days: 7, endOffset: daysBetween(addDaysYmd(weekStartYmd(today), -7), today) };
+    case 'lastWeek': {
+      // 窗口约定的 endOffset 是「周期结束日 → 今天」，因此锚定上周日而不是上周一。
+      const lastSunday = addDaysYmd(weekStartYmd(today), -1);
+      return { days: 7, endOffset: daysBetween(lastSunday, today) };
+    }
     case 'month':
       return { days: Number(today.slice(8, 10)), endOffset: 0 };
     case 'lastMonth': {

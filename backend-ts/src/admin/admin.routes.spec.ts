@@ -40,7 +40,7 @@ describe('admin analytics range param', () => {
     // 本周 = 周一 10-26 起 4 天；上周 = 10-19 ~ 10-25；本月 = 1 日至今 29 天；上月 = 9 月整月
     for (const [query, expected] of [
       ['range=week', [4, 0]],
-      ['range=lastWeek', [7, 10]],
+      ['range=lastWeek', [7, 4]],
       ['range=month', [29, 0]],
       ['range=lastMonth', [30, 29]],
       ['range=today', [1, 0]],

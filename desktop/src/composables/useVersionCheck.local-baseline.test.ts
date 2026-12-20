@@ -68,6 +68,16 @@ function storedVersion(): string | null {
 }
 
 describe('页面版本检查的本地基线语义', () => {
+  it('currentVersion 初始化时解析 JSON 基线，不暴露原始存储字符串', async () => {
+    store.set(STORAGE_KEY, JSON.stringify({ version: '1.0.0', buildTime: 'build-0' }))
+
+    const { useVersionCheck } = await import('./useVersionCheck')
+    const vc = useVersionCheck()
+
+    expect(vc.currentVersion.value).toBe('1.0.0')
+    expect(storedVersion()).toBe('1.0.0')
+  })
+
   it('轮询不得把「本地版本基线」改写成尚未安装的远端版本', async () => {
     // 首次检查：以远端版本为基线（本窗口运行的代码就是该版本）
     const first = await pollOnce()

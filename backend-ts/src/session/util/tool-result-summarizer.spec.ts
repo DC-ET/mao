@@ -145,6 +145,20 @@ describe('tool-result-summarizer failure suffix (B 类: 裸 (失败) → 带原�
     expect(ToolResultSummarizer.summarize('send_file', null, null)).toBe('发送文件');
   });
 
+  it('send_image / send_file 非 JSON 工具异常文本按失败处理，不误报成功', () => {
+    expect(ToolResultSummarizer.summarize(
+      'send_file',
+      JSON.stringify({ file: '/tmp/report.pdf' }),
+      'Tool execution failed: boom',
+    )).toBe('发送文件: /tmp/report.pdf (失败: boom)');
+
+    expect(ToolResultSummarizer.summarize(
+      'send_image',
+      JSON.stringify({ image: 'images/a.png' }),
+      "Tool execution failed: 工具 'send_image' 不在当前允许的工具集内",
+    )).toBe("发送图片: images/a.png (失败: 工具 'send_image' 不在当前允许的工具集内)");
+  });
+
   it('feishu 三工具失败带原因；success=false 无 error 兜底裸 (失败)', () => {
     for (const toolName of ['feishu_download_file', 'feishu_send_image', 'feishu_send_file'] as const) {
       const labels: Record<string, string> = {

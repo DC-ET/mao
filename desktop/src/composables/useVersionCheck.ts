@@ -27,7 +27,7 @@ function getAndroidPlugin(): any {
 }
 
 const hasUpdate = ref(false)
-const currentVersion = ref<string | null>(localStorage.getItem(STORAGE_KEY))
+const currentVersion = ref<string | null>(readStoredVersion()?.version ?? null)
 const newVersion = ref<string | null>(null)
 const appUpdateStatus = ref<AppUpdateStatus>('idle')
 const appUpdateAvailable = ref(false)
