@@ -82,9 +82,6 @@ vi.mock('../../composables/useGitRepos', () => ({
     refresh: vi.fn(), selectRepo: vi.fn(),
   }),
 }))
-vi.mock('../../composables/useModelContext', () => ({
-  useModelContext: () => ({ maxTokens: ref(200000) }),
-}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 vi.mock('element-plus', () => ({
@@ -432,6 +429,15 @@ describe('TaskInspector 上下文入口：徽标开抽屉，无顶层页签（0.
     // 容量保持模型水位 max(estimated=100, actual=50)，不改成构成原始估算 1234。
     expect(m.pageText()).toContain('100/200.00k（0%）')
     expect(m.pageText()).not.toContain('1.2k')
+  })
+
+  // 回归 0.0.546：徽标百分比与环改用同一后端权威分母（上下文清单 estimatedWindowTokens），
+  // 不再另发 GET /models/:id。修复前无模型窗口时这里会退化为 formatTokenCompact(100)="100"。
+  it('主会话徽标：有上下文清单时按清单窗口显示百分比，不退化成 token 数', async () => {
+    const m = mountInspector([])
+    await flush()
+    const label = subtreeText(m.contextBadgeEls()[0]!)
+    expect(label.trim()).toBe('0%')
   })
 
   it('切换会话后抽屉自动关闭，必须重新点击徽标才会再展示', async () => {

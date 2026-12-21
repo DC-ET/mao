@@ -836,7 +836,6 @@ import type { WorkspaceGitProvider } from '../../composables/workspace-git-provi
 import { useGitStatus } from '../../composables/useGitStatus'
 import { useGitRepos } from '../../composables/useGitRepos'
 import { useGitOperations } from '../../composables/useGitOperations'
-import { useModelContext } from '../../composables/useModelContext'
 import { useStreamWS } from '../../composables/useStreamWS'
 import { useSessionAutomation } from '../../composables/useSessionAutomation'
 import { getSessionCompaction } from '../../api'
@@ -871,8 +870,6 @@ const props = defineProps<{
   contextWindow?: ContextWindowInfo | null
   /** 当前展示对象：chat=主会话 / side_task=边路任务 / subagent=子代理 */
   viewType?: 'chat' | 'side_task' | 'subagent'
-  /** 当前展示会话的模型 id（上下文占比分母优先使用，缺失回退主会话模型） */
-  modelId?: number
   /** 新建会话：尚无会话 id，状态 / 上下文 / 智能体 / 工作区用输入区的当前选择占位 */
   isNewTask?: boolean
   /** 新建态输入区当前选择的工作区（CLOUD 下 workspace prop 为空，通道标签需要它才能解析） */
@@ -909,17 +906,6 @@ const dispatch = computed(() => props.sessionId ? sessionStore.getSessionDispatc
 const canSwitchAgent = computed(() =>
   !props.isNewTask && (props.viewType === 'chat' || props.viewType === 'side_task') && !!props.agentId,
 )
-
-// Get current session's modelId — 子会话场景优先使用 TaskView 传入的 modelId
-const currentModelId = computed(() => {
-  if (props.modelId != null) return props.modelId
-  if (!props.sessionId) return undefined
-  const session = sessionStore.sessions.find(s => String(s.id) === String(props.sessionId))
-  return session?.modelId
-})
-
-// Get model's max context window tokens
-const { maxTokens } = useModelContext(currentModelId)
 
 const inspectorActiveTab = ref<'workspace' | 'filetree' | 'git'>('workspace')
 const contextDrawerOpen = ref(false)
@@ -1259,11 +1245,10 @@ function formatPayloadBytes(bytes: number): string {
   return mb >= 10 ? `${mb.toFixed(1)} MB` : `${mb.toFixed(2)} MB`
 }
 
+// 上下文窗口分母的唯一来源：后端每轮按「生效窗口」算好、随上下文清单下发的 estimatedWindowTokens。
+// 环和百分比都只读这一个值，避免另起 GET /models/:id 读取带来的竞态、modelId 解析失败与口径不一致。
 const effectiveWindowTokens = computed<number | null>(() =>
-  contextManifest.value?.estimatedWindowTokens
-  ?? maxTokens.value
-  ?? props.contextWindow?.maxTokens
-  ?? null,
+  contextManifest.value?.estimatedWindowTokens ?? null,
 )
 function tokensPct(tokens: number): number | null {
   const w = effectiveWindowTokens.value
@@ -1607,8 +1592,9 @@ const contextTokens = computed(() => {
 })
 
 const contextPercentage = computed(() => {
-  if (!contextTokens.value || !maxTokens.value) return null
-  return (contextTokens.value / maxTokens.value) * 100
+  const window = effectiveWindowTokens.value
+  if (!contextTokens.value || !window) return null
+  return (contextTokens.value / window) * 100
 })
 
 const contextDisplay = computed(() => {
@@ -1621,8 +1607,9 @@ const contextDisplay = computed(() => {
 
 const contextTooltip = computed(() => {
   if (!contextTokens.value) return ''
-  if (maxTokens.value) {
-    return `${formatTokenCompact(contextTokens.value)}/${formatTokenCompact(maxTokens.value)}`
+  const window = effectiveWindowTokens.value
+  if (window) {
+    return `${formatTokenCompact(contextTokens.value)}/${formatTokenCompact(window)}`
   }
   return formatTokenCompact(contextTokens.value)
 })

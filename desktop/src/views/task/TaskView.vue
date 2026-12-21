@@ -105,7 +105,6 @@
       :panel-collapsed="rightCollapsed"
       :context-window="inspectorContextWindow"
       :view-type="inspectorViewType"
-      :model-id="inspectorModelId"
       :is-new-task="isNewTaskMode"
       :new-task-workspace="newTaskWorkspace"
       :workspace-agent-id="agentId"
@@ -768,18 +767,6 @@ const inspectorAgentName = computed(() => {
     return item?.agentName || ''
   }
   return agentName.value
-})
-
-// 右侧边栏模型：子会话优先使用自己的 modelId，避免上下文是否已回填影响模型解析。
-const inspectorModelId = computed<number | undefined>(() => {
-  if (isNewTaskMode.value) return newTaskModelId.value
-  if (inspectorViewType.value === 'chat') return undefined
-  const sid = inspectorSubSessionId.value
-  if (sid == null) return undefined
-  if (inspectorViewType.value === 'side_task') {
-    return sideTasks.value.find(t => t.id === sid)?.modelId ?? sessionStore.activeSession?.modelId
-  }
-  return subagents.value.find(sa => sa.id === sid)?.modelId ?? sessionStore.activeSession?.modelId
 })
 
 /**
