@@ -422,23 +422,111 @@ describe('AgentWeixinInboundHandler 平台队列接力（0.0.434）', () => {
     } as unknown as AgentWeixinInboundHandlerDeps);
   }
 
-  it('占位被拒不取消正在执行的会话；新消息收尾后仍按后台门槛决定接力', async () => {
+  it('忙时打断占位执行并重新准入（纠偏取代）；收尾仍按后台门槛决定接力', async () => {
     const dispatch = { tryStart: vi.fn().mockResolvedValueOnce(null).mockResolvedValue('wx'),
-      finish: vi.fn(), canAutoDrain: vi.fn(async () => false) };
+      isReserved: vi.fn(async () => false), finish: vi.fn(), canAutoDrain: vi.fn(async () => false) };
     const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
     const onQueuesDrained = vi.fn();
     const closeByConversation = vi.fn();
     const handler = makeHandler({ onQueuesDrained, shellSessionManager: { closeByConversation } });
     try {
       const msg = { accountId: 'acc-1', fromUserId: 'wx-1', body: 'msg' };
-      expect((await handler.onMessage(msg))?.text).toContain('稍后再发');
-      expect(dispatch.finish).not.toHaveBeenCalled();
-      expect(closeByConversation).not.toHaveBeenCalled();
+      // 占位被拒后纠偏取代：先打断在跑执行（关闭 Shell），重新准入后正常执行并回复。
       expect((await handler.onMessage(msg))?.text).toBe('wx-reply');
+      expect(closeByConversation).toHaveBeenCalled();
       expect(dispatch.tryStart).toHaveBeenCalledWith(100, 'FRESH_USER');
       expect(dispatch.finish).toHaveBeenCalledWith(100, 'wx', 'COMPLETED');
       expect(dispatch.canAutoDrain).toHaveBeenCalledWith(100);
       expect(onQueuesDrained).not.toHaveBeenCalled();
+    } finally { handler.shutdown(); spy.mockRestore(); }
+  });
+
+  it('忙时纠偏等待超时仍按忙提示拒绝（消息不落库）', async () => {
+    const dispatch = { tryStart: vi.fn(async () => null), isReserved: vi.fn(async () => true),
+      finish: vi.fn(), canAutoDrain: vi.fn(async () => false) };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    const execute = vi.fn(async () => undefined);
+    const closeByConversation = vi.fn();
+    const handler = makeHandler({
+      harnessService: { prepareMessage: vi.fn(async () => 'exec-1'), execute },
+      shellSessionManager: { closeByConversation }, busyInterruptWaitMs: 30,
+    });
+    try {
+      const reply = await handler.onMessage({ accountId: 'acc-1', fromUserId: 'wx-1', body: 'msg' });
+      expect(reply?.text).toBe('当前会话仍在执行，请稍后再发。');
+      expect(execute).not.toHaveBeenCalled();
+      expect(dispatch.finish).not.toHaveBeenCalled();
+    } finally { handler.shutdown(); spy.mockRestore(); }
+  });
+
+  it('纠偏取代本渠道上一条执行：仅最新一条回复，旧执行以取消收尾', async () => {
+    const stack: AtomicBoolean[] = [];
+    let firstFlag: AtomicBoolean | null = null;
+    let released = false;
+    let tryStartCalls = 0;
+    const dispatch = {
+      tryStart: vi.fn(async () => {
+        tryStartCalls++;
+        if (tryStartCalls === 1) return 'wx-1';
+        return released ? 'wx-2' : null;
+      }),
+      isReserved: vi.fn(async () => !released),
+      finish: vi.fn(async (_sid: number, runId: string) => { if (runId === 'wx-1') released = true; }),
+      canAutoDrain: vi.fn(async () => true),
+    };
+    const spy = vi.spyOn(coordinator, 'sessionDispatch').mockReturnValue(dispatch as never);
+    const deleteMessageById = vi.fn(async () => undefined);
+    const harnessService = {
+      prepareMessage: vi.fn(async () => 'exec'),
+      execute: vi.fn(async (_sid: number, _eid: string | null, _l: unknown, flag: AtomicBoolean) => {
+        if (flag === firstFlag) {
+          // 第一条消息执行中被纠偏打断：旗标置位后立即返回（等价于循环检查点取消）。
+          const deadline = Date.now() + 5000;
+          while (!flag.get() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+        }
+      }),
+    };
+    const agentLoop = {
+      registerCancelFlag: vi.fn(() => { const f = new AtomicBoolean(false); stack.push(f); firstFlag ??= f; return f; }),
+      getCancelFlag: vi.fn(() => stack[stack.length - 1]),
+      requestCancel: vi.fn(),
+      removeCancelFlag: vi.fn(() => { stack.pop(); }),
+    };
+    const sessionService = {
+      saveMessage: vi.fn(async () => ({ id: 10, content: 'msg' })),
+      updatePhase: vi.fn(),
+      getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: 'latest-reply' }]),
+      cleanupIncompleteTail: vi.fn(async () => 0),
+      updateContextTokens: vi.fn(),
+      deleteMessageById,
+      getSession: vi.fn(async () => ({ phase: 'COMPLETED' })),
+    };
+    const handler = new AgentWeixinInboundHandler({
+      weixinSessionService: { getOrCreateWeixinSession: vi.fn(async () => ({ id: 100, userId: 1 })) },
+      harnessService,
+      sessionService,
+      accountRepository: { findByAccountId: vi.fn(async () => ({ userId: 1 })) },
+      agentLoop,
+      shellSessionManager: { closeByConversation: vi.fn() },
+      registry: { send: vi.fn() },
+      taskTerminalService: { finishExecution: vi.fn() },
+      activityService: { record: vi.fn(async () => ({ id: 1 })) },
+      activityHeartbeat: { touch: vi.fn() },
+      sessionTodoMapper: { deleteBySessionId: vi.fn(), selectBySessionId: vi.fn(async () => []) },
+      modelService: { getModel: vi.fn(async () => ({ supportsVision: 0 })) },
+      weixinFileStorageService: { saveFile: vi.fn() },
+    } as unknown as AgentWeixinInboundHandlerDeps);
+    try {
+      const first = handler.onMessage({ accountId: 'acc-1', fromUserId: 'wx-1', body: 'msg-1' } as WeixinInboundMessageContext);
+      // 第一条消息先拿到准入槽并注册执行旗标（runAgent 800ms 安静窗后开跑）。
+      await vi.waitFor(() => expect(stack.length).toBe(1));
+      const second = handler.onMessage({ accountId: 'acc-1', fromUserId: 'wx-1', body: 'msg-2' } as WeixinInboundMessageContext);
+      expect(await first).toBeNull();
+      expect((await second)?.text).toBe('latest-reply');
+      expect(dispatch.finish).toHaveBeenCalledWith(100, 'wx-1', 'CANCELLED');
+      expect(dispatch.finish).toHaveBeenCalledWith(100, 'wx-2', 'COMPLETED');
+      // 执行中的旧消息保留在历史（只打断执行，不回滚消息）。
+      expect(deleteMessageById).not.toHaveBeenCalled();
     } finally { handler.shutdown(); spy.mockRestore(); }
   });
 

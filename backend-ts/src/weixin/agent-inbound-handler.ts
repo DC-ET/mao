@@ -1,4 +1,4 @@
-import { sessionDispatch } from '../session/session-dispatch-coordinator.js';
+import { sessionDispatch, type SessionDispatchCoordinator } from '../session/session-dispatch-coordinator.js';
 import { isDeployResumingPhase } from '../harness/core/deploy-interrupt.js';
 import type { ContentPart, Message, Session } from '../domain/types.js';
 import { isActivePhase } from '../session/session-vo.js';
@@ -64,6 +64,12 @@ const FOREIGN_LOOP_WAIT_MS = 60_000;
  * 旗标消失后还要安静超过这段延迟，才算 finally 已经开始消费或明确放弃。
  */
 const FOREIGN_LOOP_QUIET_MS = 800;
+/**
+ * 忙时纠偏取代等待旧执行交还执行权的窗口（同 V244 信号哨兵「插队纠偏」30 秒口径）。
+ * 超时仍未拿到准入槽则放弃打断，回退为「请稍后再发」提示。
+ */
+const BUSY_INTERRUPT_WAIT_MS = 30_000;
+const BUSY_INTERRUPT_POLL_MS = 150;
 
 type CancelFlag = { get(): boolean; set(v: boolean): void };
 
@@ -100,6 +106,8 @@ export interface AgentWeixinInboundHandlerDeps {
    * 微信入站必须等它收尾（waitForForeignLoop）并在占位前复检——两套执行簿记互不可见。
    */
   isSessionExecuting?: (sessionId: number) => boolean;
+  /** 忙时纠偏取代的等待窗口上限（毫秒）；仅测试缩窗用，缺省 30 秒。 */
+  busyInterruptWaitMs?: number;
 }
 
 export function appendDownloadErrorNotice(body: string | null | undefined, failedNames: string[] | null | undefined): string {
@@ -123,12 +131,15 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
   private onQueuesDrained: ((sessionId: number) => void) | null = null;
   /** 跨通道忙判定（WS 侧执行占用）；装配层在 wsHandler 就绪后 set 注入。 */
   private isSessionExecuting: ((sessionId: number) => boolean) | null = null;
+  /** 忙时纠偏取代等待窗口（可经 deps 缩窗，测试用）。 */
+  private readonly busyInterruptWaitMs: number;
   private stopped = false;
 
   constructor(private readonly deps: Partial<AgentWeixinInboundHandlerDeps> = {}) {
     this.agentExecutor = deps.agentExecutor ?? ((fn) => { void fn(); });
     this.onQueuesDrained = deps.onQueuesDrained ?? null;
     this.isSessionExecuting = deps.isSessionExecuting ?? null;
+    this.busyInterruptWaitMs = deps.busyInterruptWaitMs ?? BUSY_INTERRUPT_WAIT_MS;
   }
 
   /** 装配层在 wsHandler 就绪后注入平台队列接力出口（微信装配顺序早于 wsHandler）。 */
@@ -176,7 +187,8 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     if (command.kind !== 'NONE') {
       return this.handleChannelCommand(session, userId, command);
     }
-    // 协调器在场时普通新消息不能取消其他入口（包括结果唤醒）的有效 run。
+    // 准入先行：协调器在场时 tryStart 抢槽，忙则走下方纠偏取代；协调器缺席沿用
+    // 「bump generation + 直接打断」的旧路径（runAgent 内的 waitForForeignLoop 负责等待）。
     const generation = dispatch == null ? this.nextGeneration(sessionId) : null;
     if (dispatch == null) this.abortRunningExecution(sessionId, userId);
 
@@ -200,8 +212,15 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     }
 
     const messageContent = await this.buildMessageContent(context, savedFilePaths, savedImagePaths, session.workspace ?? null);
-    const runId = await dispatch?.tryStart(sessionId, 'FRESH_USER');
-    if (runId === null) return { text: '当前会话仍在执行，请稍后再发。' };
+    let runId: string | null | undefined = dispatch == null
+      ? undefined
+      : await dispatch.tryStart(sessionId, 'FRESH_USER');
+    if (dispatch != null && runId === null) {
+      // 忙时纠偏取代（changelog 2026/08：连发消息取代语义）：打断在跑执行，等它交还执行权后
+      // 重新准入，仅最新一条消息执行并回复。此时尚未 saveMessage，超时拒绝不产生孤立 USER。
+      runId = await this.interruptBusyForReplace(sessionId, userId, dispatch);
+      if (runId === null) return { text: '当前会话仍在执行，请稍后再发。' };
+    }
     const state: { phase: 'RELEASED' | 'COMPLETED' | 'CANCELLED' | 'FAILED' } = { phase: 'RELEASED' };
     try {
       // 拒绝的消息不能覆盖正在运行的会话的微信收件人。
@@ -281,6 +300,32 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     }
   }
 
+  /**
+   * 忙时纠偏取代（恢复 0.0.4xx 微信连发取代语义，打断口径同 V244 信号哨兵「插队纠偏」）：
+   * 置取消旗标打断当前主执行（本渠道上一条、桌面/WS 循环或结果唤醒 run），等执行权交还
+   * （协调器槽位释放 + WS 占位清空）后重新准入。被取消的旧执行由其属主 handler 收尾，
+   * 结果唤醒已认领的未处理结果由 ledger 重置为 PENDING，收尾后重判重醒不丢失；
+   * 后台子代理子任务不在打断范围（同 V244）。每轮迭代重复 abort 以覆盖「打断时旗标尚未
+   * 注册」的启动占位窗口；超时仍未拿到槽位则放弃打断，由调用方按忙提示拒绝。
+   */
+  private async interruptBusyForReplace(
+    sessionId: number, userId: number, dispatch: SessionDispatchCoordinator,
+  ): Promise<string | null> {
+    this.nextGeneration(sessionId);
+    const deadline = Date.now() + this.busyInterruptWaitMs;
+    while (!this.stopped && Date.now() < deadline) {
+      this.abortRunningExecution(sessionId, userId);
+      if (!(await dispatch.isReserved(sessionId)) && this.isSessionExecuting?.(sessionId) !== true) {
+        const runId = await dispatch.tryStart(sessionId, 'FRESH_USER');
+        if (runId !== null) return runId;
+        // 槽位刚释放即被其他入口抢占：继续循环对新占用者重新打断（最新一条微信消息仍然取胜）。
+      }
+      await new Promise((resolve) => setTimeout(resolve, BUSY_INTERRUPT_POLL_MS));
+    }
+    console.warn(`微信忙时纠偏等待旧执行交还执行权超时, sessionId=${sessionId}`);
+    return null;
+  }
+
   private async runAgent(
     session: Session,
     userId: number,
@@ -298,7 +343,7 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
         await this.rollbackSupersededUserMessage(sessionId, savedMessageId);
         return null;
       }
-      const released = await this.waitForForeignLoop(sessionId);
+      const released = await this.waitForForeignLoop(sessionId, generation);
       if (this.stopped || !this.isCurrentGeneration(sessionId, generation)) {
         await this.rollbackSupersededUserMessage(sessionId, savedMessageId);
         return null;
@@ -394,8 +439,10 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     const loopFlag = this.deps.agentLoop?.getCancelFlag?.(sessionId);
     const flag = local ?? loopFlag;
     if (flag != null) {
+      // 忙时纠偏会反复 abort（覆盖旗标未注册的启动窗口）：只在 false→true 的沿上广播一次。
+      const firstCancel = !flag.get();
       flag.set(true);
-      this.deps.registry?.send(userId, wsEvent('session_status', sessionId, { phase: 'CANCELLING' }));
+      if (firstCancel) this.deps.registry?.send(userId, wsEvent('session_status', sessionId, { phase: 'CANCELLING' }));
     }
     // 桌面端循环持有的是 AgentLoop 上那把旗标，不在本 handler 的 Map 里。
     // 必须在 registerCancelFlag 换旗之前先置位，否则旧循环看不到取消。
@@ -413,7 +460,7 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
    * 代理循环从 execute 返回时就会摘掉旗标，阶段改写和 500ms 队列自动消费都在这之后。
    * 所以「Map 里没有旗标」不算退出：阶段仍活跃、读阶段失败、或刚空闲但还没过安静窗口，都不开跑。
    */
-  private async waitForForeignLoop(sessionId: number): Promise<boolean> {
+  private async waitForForeignLoop(sessionId: number, generation: number): Promise<boolean> {
     const loop = this.deps.agentLoop;
     if (loop?.getCancelFlag == null) return true;
     const own = this.cancelFlags.get(sessionId);
@@ -427,7 +474,8 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     const deadline = Date.now() + FOREIGN_LOOP_WAIT_MS;
     let quietSince: number | null = null;
     while (Date.now() < deadline) {
-      if (this.stopped) return false;
+      // 已被更新的微信消息取代（忙时纠偏）：立即让位，不再等外部循环。
+      if (this.stopped || !this.isCurrentGeneration(sessionId, generation)) return false;
       const current = loop.getCancelFlag(sessionId);
       const phase = await this.readPhase(sessionId);
       // 仍有别人的旗标、阶段仍活跃、或 WS 侧执行占位（含 autoConsume 的 500ms 启动窗口）：
