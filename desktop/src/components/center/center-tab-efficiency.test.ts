@@ -275,6 +275,27 @@ describe('CenterTabBar 源码级断言', () => {
     expect(tabBarSrc).toContain(`<SubagentIcon v-else-if="tab.type === 'subagent'"`)
     expect(tabBarSrc).not.toContain(`tab.type === 'chat' || tab.type === 'side_task' || tab.type === 'subagent'`)
   })
+
+  it('待处理角标：前缀图标包在 tab-icon-wrap 内且角标判定/文案走 sessionPendingSignals', () => {
+    // 图标包一层定位容器，角标点叠在容器右上角（覆盖 chat 头像 / side_task / subagent 等全部前缀）
+    expect(tabBarSrc).toContain('class="tab-icon-wrap"')
+    expect(tabBarSrc).toContain('v-if="pendingKindOf(tab)"')
+    expect(tabBarSrc).toContain(':class="pendingKindOf(tab)"')
+    // 判定与左侧任务栏同源（sessionPendingSignals.tabPendingKind），不内联手写
+    expect(tabBarSrc).toContain("import { tabPendingKind } from '../../utils/sessionPendingSignals'")
+    expect(tabBarSrc).toContain('return tabPendingKind(sessionStore, tab, props.sessionKey)')
+    // 图标无可见文本：title 与 aria-label 由 pendingKindTitle 提供
+    expect(tabBarSrc).toContain(':title="pendingKindTitle(tab)"')
+    expect(tabBarSrc).toContain(':aria-label="tabAriaLabel(tab)"')
+  })
+
+  it('待处理角标样式：两色与左侧任务栏 status-pill 同色板，激活态描边随底色切换', () => {
+    expect(tabBarSrc).toContain('.tab-pending-dot.approval')
+    expect(tabBarSrc).toContain('.tab-pending-dot.question')
+    expect(tabBarSrc).toContain('background: var(--panel-amber)')
+    expect(tabBarSrc).toContain('background: var(--panel-violet)')
+    expect(tabBarSrc).toContain('.tab-item.active .tab-pending-dot')
+  })
 })
 
 describe('TaskView / TopNav 源码级断言', () => {

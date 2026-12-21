@@ -512,6 +512,7 @@ import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismis
 import { isAndroidCapacitor } from '../../utils/capacitor'
 import { DEFAULT_SESSION_SEARCH_LIMITS, getSessionSearchLimits } from '../../utils/sessionSearchLimits'
 import { isListFilterVisible, listFilterPlaceholder, listFilterScopeNote } from '../../utils/taskListFilter'
+import { hasTreePendingApproval, hasTreePendingQuestion } from '../../utils/sessionPendingSignals'
 import type { ListFilterScope } from '../../stores/session/listFilter'
 
 const props = defineProps<{
@@ -2196,29 +2197,11 @@ function leaveGroup() {
 }
 
 function hasPendingApproval(sessionId: string): boolean {
-  const sid = String(sessionId)
-  if ((sessionStore.sessionPendingApprovals?.get(sid) ?? 0) > 0) return true
-  const session = sessionStore.getSessionEntity(sid)
-  // 服务端聚合兜底：实时 Map 仅存内存，刷新后只有列表 VO 的 tree 字段能恢复橙点
-  if ((session?.treePendingApprovalCount ?? session?.pendingApprovalCount ?? 0) > 0) return true
-  return sessionStore.getSideTasks(sid).some(
-    t => (sessionStore.sessionPendingApprovals?.get(String(t.id)) ?? 0) > 0
-      || (t.pendingApprovalCount ?? 0) > 0
-  )
+  return hasTreePendingApproval(sessionStore, sessionId)
 }
 
 function hasPendingQuestion(sessionId: string): boolean {
-  const sid = String(sessionId)
-  if ((sessionStore.sessionPendingQuestions?.get(sid)?.length ?? 0) > 0) return true
-  const session = sessionStore.getSessionEntity(sid)
-  if ((session?.treePendingQuestionCount ?? session?.pendingQuestionCount ?? 0) > 0) return true
-  // 边路任务的提问事件 sessionId 是边路会话 id，实时记录在边路 id 名下，需聚合到父任务；
-  // 边路 VO 计数与聚焦排序同源（sideTaskToFocusCandidate），覆盖断线期间提问、重连后经
-  // side-tasks 端点刷新进缓存而实时表与父会话 tree 字段均滞后的场景
-  return sessionStore.getSideTasks(sid).some(
-    t => (sessionStore.sessionPendingQuestions?.get(String(t.id))?.length ?? 0) > 0
-      || (t.pendingQuestionCount ?? 0) > 0
-  )
+  return hasTreePendingQuestion(sessionStore, sessionId)
 }
 </script>
 

@@ -20,7 +20,7 @@
       }"
       role="tab"
       :aria-selected="tab.id === activeTabId"
-      :aria-label="tabLabel(tab)"
+      :aria-label="tabAriaLabel(tab)"
       tabindex="0"
       :draggable="Boolean(sessionKey)"
       @click="$emit('activate', tab.id)"
@@ -34,28 +34,41 @@
       @dragend="onTabDragend"
       @drop="onTabDrop($event, tab)"
     >
-      <AgentAvatar
-        v-if="tab.type === 'chat' && agentIdentity.id"
-        :name="agentIdentity.name"
-        :avatar-url="agentIdentity.avatarUrl"
-        :size="18"
-        class="tab-icon tab-agent-avatar"
-      />
-      <el-icon v-else-if="tab.type === 'chat'" class="tab-icon"><ChatDotRound /></el-icon>
-      <SideTaskIcon v-else-if="tab.type === 'side_task'" class="tab-icon tab-icon-side-task" />
-      <SubagentIcon v-else-if="tab.type === 'subagent'" class="tab-icon tab-icon-subagent" />
-      <el-icon v-else-if="tab.type === 'diff'" class="tab-icon"><DocumentCopy /></el-icon>
-      <el-icon v-else-if="tab.type === 'trace'" class="tab-icon"><TrendCharts /></el-icon>
-      <svg v-else-if="tab.type === 'browser_live'" class="tab-icon chrome-mark" viewBox="0 0 24 24" aria-hidden="true">
-        <path fill="#EA4335" d="M12 12 2.47 6.5A11 11 0 0 1 21.53 6.5Z" />
-        <path fill="#FBBC05" d="M12 12 21.53 6.5A11 11 0 0 1 12 23Z" />
-        <path fill="#34A853" d="M12 12 12 23A11 11 0 0 1 2.47 6.5Z" />
-        <circle cx="12" cy="12" r="6" fill="#fff" />
-        <circle cx="12" cy="12" r="3.8" fill="#4285F4" />
-      </svg>
-      <el-icon v-else-if="tab.type === 'git'" class="tab-icon"><Share /></el-icon>
-      <el-icon v-else-if="tab.type === 'workspace_overview'" class="tab-icon"><FolderOpened /></el-icon>
-      <el-icon v-else class="tab-icon"><Document /></el-icon>
+      <span
+        class="tab-icon-wrap"
+        :title="pendingKindTitle(tab)"
+        :aria-label="pendingKindTitle(tab)"
+      >
+        <AgentAvatar
+          v-if="tab.type === 'chat' && agentIdentity.id"
+          :name="agentIdentity.name"
+          :avatar-url="agentIdentity.avatarUrl"
+          :size="18"
+          class="tab-icon tab-agent-avatar"
+        />
+        <el-icon v-else-if="tab.type === 'chat'" class="tab-icon"><ChatDotRound /></el-icon>
+        <SideTaskIcon v-else-if="tab.type === 'side_task'" class="tab-icon tab-icon-side-task" />
+        <SubagentIcon v-else-if="tab.type === 'subagent'" class="tab-icon tab-icon-subagent" />
+        <el-icon v-else-if="tab.type === 'diff'" class="tab-icon"><DocumentCopy /></el-icon>
+        <el-icon v-else-if="tab.type === 'trace'" class="tab-icon"><TrendCharts /></el-icon>
+        <svg v-else-if="tab.type === 'browser_live'" class="tab-icon chrome-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#EA4335" d="M12 12 2.47 6.5A11 11 0 0 1 21.53 6.5Z" />
+          <path fill="#FBBC05" d="M12 12 21.53 6.5A11 11 0 0 1 12 23Z" />
+          <path fill="#34A853" d="M12 12 12 23A11 11 0 0 1 2.47 6.5Z" />
+          <circle cx="12" cy="12" r="6" fill="#fff" />
+          <circle cx="12" cy="12" r="3.8" fill="#4285F4" />
+        </svg>
+        <el-icon v-else-if="tab.type === 'git'" class="tab-icon"><Share /></el-icon>
+        <el-icon v-else-if="tab.type === 'workspace_overview'" class="tab-icon"><FolderOpened /></el-icon>
+        <el-icon v-else class="tab-icon"><Document /></el-icon>
+        <!-- 待审批（橙）/ 待回答（紫）角标：与左侧任务栏 status-pill 同色板，审批优先 -->
+        <span
+          v-if="pendingKindOf(tab)"
+          class="tab-pending-dot"
+          :class="pendingKindOf(tab)"
+          aria-hidden="true"
+        ></span>
+      </span>
       <el-tooltip v-if="tab.filePath" :content="tab.filePath" placement="bottom" :show-after="300">
         <span class="tab-title">{{ tabLabel(tab) }}</span>
       </el-tooltip>
@@ -127,6 +140,8 @@ import {
 } from '../../utils/center-tab-drag'
 import { fileEntriesOf, hasWorkspaceDragPayload, parseWorkspaceDrag, type WorkspaceDragEntry } from '../../utils/workspaceDrag'
 import { useAgentStore } from '../../stores/agent'
+import { useSessionStore } from '../../stores/session'
+import { tabPendingKind } from '../../utils/sessionPendingSignals'
 import { resolveAgentIdentity } from '../../utils/agent-identity'
 import AgentAvatar from '../agent/AgentAvatar.vue'
 import SideTaskIcon from '../common/SideTaskIcon.vue'
@@ -147,10 +162,31 @@ const props = defineProps<{
 }>()
 
 const agentStore = useAgentStore()
+const sessionStore = useSessionStore()
 
 /** 浏览器直播页签固定展示「浏览器」；已打开的旧页签内存里仍是「浏览器直播」，这里直接盖掉。 */
 function tabLabel(tab: Tab): string {
   return tab.type === 'browser_live' ? '浏览器' : tab.title
+}
+
+// ===== 待处理角标（待审批橙 / 待回答紫）：判定与左侧任务栏同源（sessionPendingSignals）=====
+
+/** 该页签的待处理信号种类；无会话归属或无信号返回 null（模板 v-if 与 class 双用）。 */
+function pendingKindOf(tab: Tab): 'approval' | 'question' | null {
+  return tabPendingKind(sessionStore, tab, props.sessionKey)
+}
+
+/** 角标的悬停提示与读屏文案（图标无可见文本，规范要求 aria 与行为一致）。 */
+function pendingKindTitle(tab: Tab): string | undefined {
+  const kind = pendingKindOf(tab)
+  return kind === 'approval' ? '有待审批' : kind === 'question' ? '有待回答' : undefined
+}
+
+/** tabLabel 供 :aria-label 使用：有角标时把状态词拼进页签名（见 aria-label 绑定）。 */
+function tabAriaLabel(tab: Tab): string {
+  const kind = pendingKindOf(tab)
+  const suffix = kind === 'approval' ? '（有待审批）' : kind === 'question' ? '（有待回答）' : ''
+  return tabLabel(tab) + suffix
 }
 
 const agentIdentity = computed(() =>
@@ -556,6 +592,50 @@ onUnmounted(() => {
   left: auto;
   height: auto;
   right: -1px;
+}
+
+.tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* 待审批（橙）/ 待回答（紫）角标：色板与左侧任务栏 status-pill.waiting/.question 一致；
+   底色描边保证激活（白底）与非激活（暖灰底）页签上均可辨。 */
+.tab-pending-dot {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--panel-bg);
+}
+
+.tab-pending-dot.approval {
+  background: var(--panel-amber);
+}
+
+.tab-pending-dot.question {
+  background: var(--panel-violet);
+}
+
+.tab-item.active .tab-pending-dot {
+  box-shadow: 0 0 0 2px var(--panel-surface);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab-pending-dot {
+    animation: tab-pending-breath 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes tab-pending-breath {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .tab-icon {
