@@ -229,6 +229,16 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
     );
     return Number(row?.cnt ?? 0);
   }
+
+  async listModelIdsByType(modelType: string): Promise<string[]> {
+    const rows = await this.db.query<{ modelId: string | null }>(
+      `SELECT DISTINCT model_id AS modelId FROM llm_model WHERE model_type = ? AND ${notDeleted()}`,
+      [modelType],
+    );
+    return rows
+      .map((row) => (row.modelId ?? '').trim())
+      .filter((id) => id !== '');
+  }
 }
 
 export class MysqlSessionModelRepository implements SessionModelRepository {

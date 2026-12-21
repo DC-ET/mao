@@ -551,6 +551,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
         return null;
       }
     },
+    // 拉取模型列表（管理后台模型表单）：ECP 凭证方式解析当前管理员本人的 ECP Token。
+    { authResolver: llmAuthResolver },
   );
 
   const settingService = new SystemSettingService(

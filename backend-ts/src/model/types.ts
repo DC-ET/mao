@@ -1,6 +1,6 @@
-import type { ClientImpersonation, ModelAuthType, ModelVO, ModelPageResult, ModelListFilter } from '@mao/contracts';
+import type { ClientImpersonation, ModelAuthType, ModelVO, ModelPageResult, ModelListFilter, RemoteModelItem, RemoteModelListResult } from '@mao/contracts';
 import type { ChatUsage } from '../harness/llm/chat-request.js';
-export type { ClientImpersonation, ModelAuthType, ModelVO, ModelPageResult, ModelListFilter };
+export type { ClientImpersonation, ModelAuthType, ModelVO, ModelPageResult, ModelListFilter, RemoteModelItem, RemoteModelListResult };
 
 export interface LlmModel {
   id?: number;
@@ -112,6 +112,8 @@ export interface LlmModelRepository {
   countActiveTextExcept(id: number): Promise<number>;
   /** 启用且可用的 text 模型数（api_key 非空或 auth_type='ecp'；readiness 就绪判定，口径同 findDefault）。 */
   countEnabledWithApiKey(): Promise<number>;
+  /** 某类型下全部未删除模型的 model_id（管理后台拉取模型列表时标记「已存在」用）。 */
+  listModelIdsByType(modelType: string): Promise<string[]>;
 }
 
 export interface SessionModelRepository {

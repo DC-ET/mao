@@ -12,8 +12,10 @@ import type {
   LlmModelRepository,
   ModelListFilter,
   ModelTestResult,
+  RemoteModelListResult,
   SessionModelRepository,
 } from './types.js';
+import { fetchRemoteModelList, type RemoteModelListFetchParams } from './remote-model-list.js';
 import { createStaticOnlyAuthResolver, type LlmAuthResolver } from '../harness/llm/llm-auth.js';
 import {
   callImageGenerations,
@@ -60,6 +62,12 @@ export interface ImageModelProbe {
     quality?: string;
   }) => Promise<ImageApiResult>;
   recorder?: ImageProbeRecorder | null;
+}
+
+/** 管理后台「拉取模型列表」依赖；缺省用固定 Key 解析器 + 真实 GET {baseUrl}/models。 */
+export interface RemoteModelListProbe {
+  authResolver?: LlmAuthResolver;
+  fetchModels?: (params: RemoteModelListFetchParams) => Promise<string[]>;
 }
 
 const CLIENT_IMPERSONATION_VALUES = ['none', 'codex', 'claude_code'] as const;
@@ -247,15 +255,21 @@ export class ModelService {
      * 返回 JSON 里的模型 id 字符串或 null；未注入时跳过。
      */
     private readonly cloudApprovalModelRef?: () => Promise<string | null>,
+    /** 拉取远程模型列表依赖（管理后台模型表单）；未注入时使用固定 Key 解析器与真实请求。 */
+    remoteModelList?: RemoteModelListProbe,
   ) {
     this.imageAuthResolver = imageProbe?.authResolver ?? createStaticOnlyAuthResolver();
     this.imageCallGenerations = imageProbe?.callGenerations ?? callImageGenerations;
     this.imageRecorder = imageProbe?.recorder ?? null;
+    this.remoteListAuthResolver = remoteModelList?.authResolver ?? createStaticOnlyAuthResolver();
+    this.remoteListFetch = remoteModelList?.fetchModels ?? fetchRemoteModelList;
   }
 
   private readonly imageAuthResolver: LlmAuthResolver;
   private readonly imageCallGenerations: NonNullable<ImageModelProbe['callGenerations']>;
   private readonly imageRecorder: ImageProbeRecorder | null;
+  private readonly remoteListAuthResolver: LlmAuthResolver;
+  private readonly remoteListFetch: (params: RemoteModelListFetchParams) => Promise<string[]>;
 
   /** ecp 凭证方式要求系统已启用 ECP 飞书登录。 */
   private async requireEcpEnabled(): Promise<void> {
@@ -378,6 +392,66 @@ export class ModelService {
       throw new BusinessException(ErrorCode.MODEL_NOT_FOUND);
     }
     return model;
+  }
+
+  /**
+   * 管理后台「拉取模型列表」：用表单当前的地址 / Key（编辑时 Key 留空回落到库中已存 Key，
+   * ECP 凭证方式解析当前管理员本人的 ECP Token）向供应商 GET {baseUrl}/models，
+   * 返回去重排序后的模型标识，并按同类型配置标记「已存在」。决策模型不支持。
+   */
+  async fetchRemoteModels(
+    input: {
+      baseUrl?: string | null;
+      apiProtocol?: string | null;
+      modelType?: string | null;
+      apiKey?: string | null;
+      authType?: string | null;
+      clientImpersonation?: string | null;
+      existingModelId?: number | null;
+    },
+    actorUserId: number,
+  ): Promise<RemoteModelListResult> {
+    const modelType = normalizeModelTypeInput(input.modelType) ?? 'text';
+    if (modelType === 'decision') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '决策模型不支持拉取模型列表');
+    }
+    const baseUrl = (input.baseUrl ?? '').trim();
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, '请先填写正确的 API 地址（以 http:// 或 https:// 开头）');
+    }
+    const apiProtocol = modelType === 'image' ? '' : (normalizeApiProtocol(input.apiProtocol) ?? '');
+    const authType = normalizeAuthTypeInput(input.authType) ?? 'api_key';
+    const existing = input.existingModelId != null
+      ? await this.modelRepo.findById(input.existingModelId)
+      : null;
+    let apiKey = (input.apiKey ?? '').trim();
+    if (authType === 'ecp') {
+      apiKey = await this.remoteListAuthResolver.resolveApiKey(
+        { id: existing?.id, modelId: existing?.modelId, apiKey: '', authType: 'ecp' },
+        actorUserId,
+      );
+    } else if (apiKey === '') {
+      const stored = (existing?.apiKey ?? '').trim();
+      if (stored === '' || stored.startsWith('****')) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID.code, '请先填写 API Key');
+      }
+      apiKey = stored;
+    } else if (apiKey.startsWith('****')) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID.code, 'API Key 含掩码字符，请重新填写完整密钥');
+    }
+    const ids = await this.remoteListFetch({
+      baseUrl,
+      apiProtocol,
+      apiKey,
+      clientImpersonation: normalizeClientImpersonation(input.clientImpersonation) ?? 'none',
+    });
+    const existingIds = new Set(await this.modelRepo.listModelIdsByType(modelType));
+    const currentModelId = (existing?.modelId ?? '').trim();
+    if (currentModelId !== '') existingIds.delete(currentModelId);
+    const models = [...ids]
+      .sort((a, b) => a.localeCompare(b))
+      .map((id) => ({ id, existing: existingIds.has(id) }));
+    return { models, total: models.length };
   }
 
   async createModel(

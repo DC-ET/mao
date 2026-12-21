@@ -14,7 +14,7 @@ import { stripImageUrlLines } from '../utils/imageUrlAnnotation'
 import { applySessionListUserPreview } from '../components/task/sidebarVisual'
 import { clientKind, isElectronClient } from '../utils/platform'
 import { isAndroidCapacitor } from '../utils/capacitor'
-import { apiBaseUrl, wsBaseUrl } from '../utils/api-base'
+import { wsBaseUrl } from '../utils/api-base'
 import { refreshAccessToken } from '../utils/token-refresh'
 import { isTokenExpiring } from '../utils/token-expiry'
 import { currentPageVersion, resolveClientVersion } from '../utils/client-version'
@@ -374,8 +374,10 @@ function flushPendingSkillSyncDones() {
  * WS 状态，run 的换票 / 401 重试 / 在途去重在 skillSyncRunner（依赖注入、可单测）。
  */
 const skillSyncRunner = createSkillSyncRunner({
-  skillSync: (sessionId, syncUrl, token, workspace, apiBase) =>
-    window.electronAPI?.skillSync?.(sessionId, syncUrl, token, workspace, apiBase),
+  skillSync: (sessionId, syncUrl, token, workspace, apiBase) => {
+    const invoke = window.electronAPI?.skillSync
+    return invoke ? invoke(sessionId, syncUrl, token, workspace, apiBase) : Promise.resolve(undefined)
+  },
   report: (payload) => sendOrQueueSkillSyncDone(payload),
 })
 
