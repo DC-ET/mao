@@ -135,6 +135,7 @@
             :user-message="turn.user"
             :system-message="turn.systemMessage"
             :assistant-messages="turn.assistants"
+            :trigger-label="turn.triggerLabel"
             :session-id="sessionInfo?.id ?? route.params.id"
             :workspace="sessionInfo?.workspace"
             :is-last-turn="index === messageTurns.length - 1"
@@ -178,6 +179,7 @@ import { executionModeLabel, phaseLabel, sessionTypeTag } from '../../utils/labe
 import { sessionSourceLabel, sessionSourceTagType } from '../../utils/sessionSourceLabels'
 import { useBreakpoint } from '../../composables/useBreakpoint'
 import { mapApiMessagesToChat, mapCompactionEvents, mapProgressNotes } from './utils/chatMessage'
+import { buildMessageTurns, type MessageTurn } from './utils/messageTurns'
 import { mergeLatestPage } from './utils/messagePageMerge'
 import type { ChatMessage, CompactionEvent, ProgressNote } from './types/chat'
 import MessageGroup from './components/MessageGroup.vue'
@@ -326,38 +328,7 @@ const mobileInfoSummary = computed(() => {
   return [info.userName, info.agentName, phaseLabel(info.phase, info.pendingQuestionCount)].filter(Boolean).join(' · ')
 })
 
-interface MessageTurn {
-  key: string
-  user: ChatMessage | null
-  systemMessage?: ChatMessage
-  assistants: ChatMessage[]
-}
-
-const messageTurns = computed((): MessageTurn[] => {
-  const turns: MessageTurn[] = []
-  let currentTurn: MessageTurn | null = null
-  let orphanSeq = 0
-
-  for (const msg of messages.value) {
-    if (msg.role === 'user') {
-      currentTurn = { key: `user-${msg.id}`, user: msg, assistants: [] }
-      turns.push(currentTurn)
-    } else if (msg.role === 'system') {
-      turns.push({ key: `system-${msg.id}`, user: null, systemMessage: msg, assistants: [] })
-      currentTurn = null
-    } else if (msg.role === 'assistant') {
-      // Orphan assistants (no preceding user) still render for admin diagnostics.
-      if (!currentTurn) {
-        orphanSeq += 1
-        currentTurn = { key: `orphan-${orphanSeq}-${msg.id}`, user: null, assistants: [] }
-        turns.push(currentTurn)
-      }
-      currentTurn.assistants.push(msg)
-    }
-  }
-
-  return turns
-})
+const messageTurns = computed((): MessageTurn[] => buildMessageTurns(messages.value))
 
 const dialogueTurnCount = computed(() => messageTurns.value.filter(turn => turn.user != null || turn.assistants.length > 0).length)
 

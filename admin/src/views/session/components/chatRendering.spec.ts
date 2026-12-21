@@ -199,8 +199,18 @@ describe('MessageGroup round rendering', () => {
     expect(activeTools?.compareDocumentPosition(note!)! & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('renders citations, deliveries and assistant images below the reply', async () => {
+  it('renders the trigger source instead of an orphan hint for subagent wakeup turns', async () => {
     const container = mount(MessageGroup, {
+      userMessage: null,
+      triggerLabel: '子代理「监控归档任务#560」结果回传触发',
+      assistantMessages: [assistant('reply', { content: '已检查后台监控结果' })]
+    })
+    await nextTick()
+    expect(container.querySelector('.trigger-hint')?.textContent).toContain('子代理「监控归档任务#560」结果回传触发')
+    expect(container.querySelector('.orphan-hint')).toBeNull()
+  })
+
+  it('renders citations, deliveries and assistant images below the reply', async () => {    const container = mount(MessageGroup, {
       userMessage: user,
       assistantMessages: [
         toolMessage('a1', 'send'),

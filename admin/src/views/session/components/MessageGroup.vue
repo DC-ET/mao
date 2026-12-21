@@ -32,6 +32,14 @@
         <div class="system-text">{{ systemMessage.content }}</div>
       </div>
     </div>
+    <div v-else-if="triggerLabel" class="message-item trigger">
+      <div class="message-content">
+        <div class="trigger-hint">
+          <span class="trigger-dot">●</span>
+          <span>{{ triggerLabel }}</span>
+        </div>
+      </div>
+    </div>
     <div v-else class="orphan-hint">无对应用户消息</div>
     <template v-if="userMessage">
       <CompactionMarker v-for="event in markersAfter(userMessage.id)" :key="`c-${event.id}`" :event="event" />
@@ -237,6 +245,8 @@ const props = withDefaults(defineProps<{
   userMessage: ChatMessage | null
   systemMessage?: ChatMessage | null
   assistantMessages: ChatMessage[]
+  /** 无 USER 的系统触发轮来源（如子代理结果回传），替代孤儿提示。 */
+  triggerLabel?: string
   progressNotes?: ProgressNote[]
   compactionEvents?: CompactionEvent[]
   /** 调用方已构建轮次时可传入，避免再次合并。 */
@@ -310,8 +320,11 @@ const noteAnchorIds = computed(() => new Set(
 
 /** 单轮组件也走同一纯轮次算法；孤儿助手消息使用空用户占位以保留原有诊断。 */
 const localRounds = computed(() => {
+  const firstAssistant = props.assistantMessages[0]
   const user = props.userMessage ?? {
-    id: '__orphan__', role: 'user' as const, content: '', createdAt: ''
+    id: '__orphan__', role: 'user' as const, content: '',
+    // 无 USER 的触发轮用首条助手消息时间作为起算点，让「任务耗时」仍可展示。
+    createdAt: firstAssistant?.createdAt ?? ''
   }
   return buildMessageRounds([user, ...props.assistantMessages], phaseActive.value, noteAnchorIds.value)
 })
@@ -478,6 +491,28 @@ watch(() => props.userMessage?.content, async () => {
   margin-bottom: 8px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.message-item.trigger .message-content {
+  max-width: 100%;
+}
+
+.trigger-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-left: 3px solid var(--el-color-primary);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.trigger-dot {
+  font-size: 8px;
 }
 
 .message-item {
