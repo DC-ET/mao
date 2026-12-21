@@ -91,6 +91,28 @@ function isCompletedReply(message: ChatMessage, isLastAssistantInTurn: boolean):
   return !message.toolCalls?.length
 }
 
+/** 末尾是否有尚未落库、值得展示的回复正文（区分「半段回复」与「工具轮聚合气泡」）。 */
+function hasTrailingReplyText(message: ChatMessage): boolean {
+  if (!message.content?.trim()) return false
+  const last = message.segments?.at(-1)
+  if (!last) return true
+  return last.type === 'text' && !!last.content.trim()
+}
+
+/**
+ * 单条消息代表的执行步骤数。
+ * 历史 REST 每轮一条 ASSISTANT 消息（无 round，计 1）；实时流式把整次执行合并成一条
+ * 气泡，segments 上带 round，按去重后的轮次数计，避免整段执行折叠成「1 个步骤」。
+ */
+function stepUnitsOf(message: ChatMessage): number {
+  const rounds = new Set<number>()
+  for (const segment of message.segments ?? []) {
+    const round = Number(segment.round)
+    if (Number.isInteger(round) && round > 0) rounds.add(round)
+  }
+  return rounds.size > 0 ? rounds.size : 1
+}
+
 interface Execution {
   user: ChatMessage
   previousReplyId: string | null
@@ -110,7 +132,7 @@ function buildRound(
     reply = lastStep
     steps.pop()
   }
-  const stepCount = steps.length
+  const stepCount = steps.reduce((total, step) => total + stepUnitsOf(step), 0)
   let durationText = ''
   if (stepCount > 0) {
     // 续跑从本段首步计时，不能把前次执行和两次之间的等待算进去。
@@ -302,9 +324,10 @@ export function useMessageRounds(
       }
       if (isCompletedReply(m, lastAssistantInTurn.has(String(m.id)))) {
         current.reply = m
-      } else if ((m.toolCalls?.length && !m.interrupted)
+      } else if ((m.toolCalls?.length && (!m.interrupted || !hasTrailingReplyText(m)))
         || (m.hadHiddenToolCalls && !!m.content?.trim())) {
         // 带过隐藏内部工具、过滤后只剩正文的中间消息按步骤折叠，不能当答复劈段。
+        // 被中止的工具聚合气泡（末尾不是未落库正文）同样按步骤折叠，不整条平铺。
         current.steps.push(m)
       } else {
         // 流式占位、思考或中断的唯一副本仍可展示，但不能成为分叉切点。

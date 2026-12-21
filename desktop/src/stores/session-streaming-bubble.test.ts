@@ -76,6 +76,59 @@ describe('桌面消息 store 流式气泡生命周期', () => {
     expect(msgs[1].content).toContain('快速排序')
   })
 
+  it('message_end 先到、CANCELLED 后到：仍能把流式气泡标为中断并终结在途工具', () => {
+    const store = useSessionStore()
+    store.setMessages('9', [{
+      id: '100', role: 'user', content: '整理方案', createdAt: '2026-12-21 16:06:00',
+    }])
+    store.ensureStreamingAssistantMessage('9')
+    store.appendToolCallStart('9', { tool_call_id: 't1', tool_name: 'shell', arguments: '{}' })
+    // AgentLoop 取消收尾先发 message_end（清掉流式注册），随后才发 session_status(CANCELLED)
+    store.markMessageComplete('9', {})
+    store.finishInterruptedStreamingMessage('9', '执行已被中止')
+
+    const bubble = store.getMessages('9')[1]!
+    expect(bubble.interrupted).toBe(true)
+    expect(bubble.toolCalls?.[0]?.status).toBe('error')
+    // 新执行接管（RUNNING 换 executionId）时补 superseded，REST 重拉后整条替换不重复
+    store.discardStaleStreamingBubble('9')
+    expect(bubble.superseded).toBe(true)
+  })
+
+  it('message_end 后 CANCELLED 的半段正文气泡保留 interrupted、不标 superseded', () => {
+    const store = useSessionStore()
+    store.setMessages('9', [{
+      id: '100', role: 'user', content: '写个快排', createdAt: '2026-12-21 16:06:00',
+    }])
+    store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '好的，这是快速排序实现：')
+    store.markMessageComplete('9', {})
+    store.finishInterruptedStreamingMessage('9', '执行已被中止')
+    // 新执行接管也不能把带半段正文的唯一副本标成 superseded
+    store.discardStaleStreamingBubble('9')
+
+    const bubble = store.getMessages('9')[1]!
+    expect(bubble.interrupted).toBe(true)
+    expect(bubble.superseded).toBeUndefined()
+    expect(bubble.content).toContain('快速排序')
+  })
+
+  it('正常 COMPLETED 清掉暂存登记后，下一次取消不会误伤上一轮已完成气泡', () => {
+    const store = useSessionStore()
+    store.setMessages('9', [{
+      id: '100', role: 'user', content: '你好', createdAt: '2026-12-21 16:06:00',
+    }])
+    store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '完整回复')
+    store.markMessageComplete('9', {})
+    store.clearFinishedStreamingMessage('9')
+    store.finishInterruptedStreamingMessage('9', '执行已被中止')
+
+    const bubble = store.getMessages('9')[1]!
+    expect(bubble.interrupted).toBeUndefined()
+    expect(bubble.superseded).toBeUndefined()
+  })
+
   it('对照组：正常完成后终态重拉按 REST 覆盖（现有行为不回退）', () => {
     const store = useSessionStore()
     store.setMessages('8', [{

@@ -200,6 +200,88 @@ describe('同一提问的续跑分段', () => {
   })
 })
 
+describe('实时流式气泡的步骤计数与中断归类', () => {
+  function liveBubble(rounds: number[], overrides: Partial<ChatMessage> = {}): ChatMessage {
+    return {
+      id: 'msg_123_assistant',
+      role: 'assistant',
+      content: '',
+      createdAt: '2026-12-21 16:06:00',
+      toolCalls: rounds.map((round) => ({
+        id: `c${round}`,
+        name: 'shell',
+        status: 'success' as const,
+        isExpanded: false,
+        argsStreaming: false,
+      })),
+      segments: rounds.map((round) => ({ type: 'tool' as const, callId: `c${round}`, round })),
+      ...overrides,
+    }
+  }
+
+  it('整次执行合并成一条流式气泡时按 segments 轮次去重计步骤，不再按消息条数算 1', () => {
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '做方案', createdAt: '2026-12-21 16:06:00' },
+      liveBubble([1, 2, 3], { interrupted: true, superseded: true }),
+      { id: 'u2', role: 'user', content: '你在干嘛？', createdAt: '2026-12-21 16:43:00' },
+      { id: 'msg_456_assistant', role: 'assistant', content: '', createdAt: '2026-12-21 16:43:10', toolCalls: [], segments: [] },
+    ])
+    const { historyRounds } = useMessageRounds(messages, ref(true))
+
+    expect(historyRounds.value).toHaveLength(1)
+    expect(historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['msg_123_assistant'])
+    expect(historyRounds.value[0].stepCount).toBe(3)
+    // 展示层仍是一条气泡（展开后里面是 3 轮工具），折叠标题按轮次数展示
+    expect(historyRounds.value[0].displaySteps).toHaveLength(1)
+  })
+
+  it('被中止且末尾是工具段的聚合气泡归入步骤；末尾是半段正文时保留为 trailing', () => {
+    const toolTail = liveBubble([1, 2], { interrupted: true })
+    const textTail = liveBubble([1, 2], {
+      id: 'msg_789_assistant',
+      interrupted: true,
+      content: '半段回复',
+      segments: [
+        { type: 'tool', callId: 'c1', round: 1 },
+        { type: 'text', content: '半段回复', round: 2 },
+      ],
+    })
+    const toolMessages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-12-21 16:06:00' },
+      toolTail,
+      { id: 'u2', role: 'user', content: '继续', createdAt: '2026-12-21 16:10:00' },
+    ])
+    const toolRounds = useMessageRounds(toolMessages, ref(false))
+    expect(toolRounds.historyRounds.value[0].collapsedSteps.map(m => m.id)).toEqual(['msg_123_assistant'])
+    expect(toolRounds.historyRounds.value[0].stepCount).toBe(2)
+
+    const textMessages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '写个快排', createdAt: '2026-12-21 16:06:00' },
+      textTail,
+      { id: 'u2', role: 'user', content: '你在干嘛？', createdAt: '2026-12-21 16:10:00' },
+    ])
+    const textRounds = useMessageRounds(textMessages, ref(false))
+    expect(textRounds.historyRounds.value[0].collapsedSteps).toHaveLength(0)
+    expect(textRounds.historyRounds.value[0].trailingMessages.map(m => m.id)).toEqual(['msg_789_assistant'])
+  })
+
+  it('REST 逐轮消息没有 round 时仍每条计 1 步', () => {
+    const step = (id: string, callId: string): ChatMessage => ({
+      id, role: 'assistant', content: '', createdAt: '2026-12-21 16:06:00',
+      toolCalls: [{ id: callId, name: 'read_file', status: 'success', isExpanded: false, argsStreaming: false }],
+      segments: [{ type: 'tool', callId }],
+    })
+    const messages = ref<ChatMessage[]>([
+      { id: 'u1', role: 'user', content: '查一下', createdAt: '2026-12-21 16:06:00' },
+      step('a1', 'c1'),
+      step('a2', 'c2'),
+      { id: 'a3', role: 'assistant', content: '查完了', createdAt: '2026-12-21 16:06:10' },
+    ])
+    const { historyRounds } = useMessageRounds(messages, ref(false))
+    expect(historyRounds.value[0].stepCount).toBe(2)
+  })
+})
+
 describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2）', () => {
   /** 纯工具助手消息：无正文、无思考、带工具调用——正是播报触发的轮次形态 */
   function toolRound(id: string, callId: string): ChatMessage {

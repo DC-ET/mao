@@ -1503,6 +1503,8 @@ export function useStreamWS() {
               // 会复用上一执行的气泡，旧播报的高轮次会把新轮次持续压在它上面。
               sessionStore.markMessageComplete(sessionId, {})
             }
+            // 正常终态清掉 message_end 暂存的气泡登记，避免下一次执行误把它当刚中断的气泡。
+            sessionStore.clearFinishedStreamingMessage(sessionId)
             sessionStore.setStreaming(sessionId, false)
             sessionStore.setThinking(sessionId, false)
             sessionStore.setCompacting(sessionId, false)
@@ -1824,6 +1826,7 @@ export function useStreamWS() {
                 phase === 'CANCELLED' ? '执行已被中止' : '执行失败中断'
               )
             }
+            sessionStore.clearFinishedStreamingMessage(sessionId)
             sessionStore.setStreaming(sessionId, false)
             sessionStore.setThinking(sessionId, false)
             sessionStore.setCompacting(sessionId, false)
