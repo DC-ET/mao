@@ -473,8 +473,34 @@ export class StreamingWsRegistry {
     });
   }
 
-  sendToLocalClients(userId: number, event: WsEvent): void {
-    this.enqueue(userId, event, 'LOCAL_ONLY');
+  /**
+   * 用户级广播到所有本地执行连接（同步直发，不走增量队列，返回投递结果）。
+   *
+   * 用途与 sendToDeviceFamily 同类：技能 / MCP 同步这类「必须有人响应」的帧——
+   * 走异步增量队列会吞掉 send 异常（假成功），让等待方空等到超时；
+   * 同步直发才能像定向路径一样用 successCount 判空立即失败。
+   */
+  sendToLocalClients(userId: number, event: WsEvent): WsDeliveryResult {
+    const result: WsDeliveryResult = { targetCount: 0, successCount: 0, failureCount: 0 };
+    let json: string;
+    try {
+      json = JSON.stringify(event);
+    } catch {
+      return result;
+    }
+    for (const session of this.userSessions.get(userId) ?? []) {
+      if (session.readyState !== WS_OPEN) continue;
+      if (!this.isConnectionAuthorized(session)) continue;
+      if (!LOCAL_CAPABLE_CLIENTS.has(this.sessionToClientType.get(session.id) ?? '')) continue;
+      result.targetCount++;
+      try {
+        session.send(json);
+        result.successCount++;
+      } catch {
+        result.failureCount++;
+      }
+    }
+    return result;
   }
 
   /**

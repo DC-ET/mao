@@ -41,7 +41,7 @@ describe('StreamingWsHandler', () => {
     closeConnection: vi.fn((socket: WsSocket, reason: string) => socket.close(1003, reason)),
     getUserId: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
     register: vi.fn(), unregister: vi.fn(), hasLocalClientConnection: vi.fn(),
-    sendToLocalClients: vi.fn(), sendToDevice: vi.fn(() => ({ targetCount: 0, successCount: 0, failureCount: 0 })), hasDeviceConnection: vi.fn(() => false), getDeviceExecutorSocket: vi.fn(() => null), getDeviceId: vi.fn(() => null), getDeviceInfo: vi.fn(() => null), getDevice: vi.fn(() => null), getOnlineDeviceIds: vi.fn(() => []), getActiveToolCalls: vi.fn(() => []), clearActiveToolCalls: vi.fn(),
+    sendToLocalClients: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })), sendToDevice: vi.fn(() => ({ targetCount: 0, successCount: 0, failureCount: 0 })), hasDeviceConnection: vi.fn(() => false), getDeviceExecutorSocket: vi.fn(() => null), getDeviceId: vi.fn(() => null), getDeviceInfo: vi.fn(() => null), getDevice: vi.fn(() => null), getOnlineDeviceIds: vi.fn(() => []), getActiveToolCalls: vi.fn(() => []), clearActiveToolCalls: vi.fn(),
     sendToDeviceFamily: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })),
     isSessionThinking: vi.fn(() => false), setSessionThinking: vi.fn(),
     getSessionExecution: vi.fn(() => undefined), setSessionExecution: vi.fn(), clearSessionExecution: vi.fn(),
@@ -98,7 +98,7 @@ describe('StreamingWsHandler', () => {
     getCancelFlag: vi.fn((): { get(): boolean; set(v: boolean): void } | undefined => undefined),
   };
   const shellSessionManager = { closeByConversation: vi.fn() };
-  const skillSyncService = { syncToSession: vi.fn(), getRemovedSkillNames: vi.fn(() => []) };
+  const skillSyncService = { syncToSession: vi.fn(), getRemovedSkillNames: vi.fn(() => []), recordLocalSyncDispatched: vi.fn(), takeLocalSyncDispatchedAt: vi.fn(() => null) };
   const localSkillRegistry = { report: vi.fn(), clear: vi.fn() };
   const localAgentsMdRegistry = { report: vi.fn(), clear: vi.fn() };
   const mcpSyncService = {
@@ -2326,6 +2326,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     // 本会话未绑定设备（targetDeviceId 为空），走用户级本地广播回退路径。
     registry.sendToLocalClients.mockImplementationOnce(() => {
       void handler.handleTextMessage(ws, JSON.stringify({ type: 'skill_sync_done', sessionId: 11, success: true }));
+      return { targetCount: 1, successCount: 1, failureCount: 0 };
     });
 
     await handler.handleTextMessage(ws, JSON.stringify({
@@ -2502,6 +2503,56 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     );
     registry.hasLocalClientConnection.mockReset();
     localToolSessionRegistry.isConnected.mockReset();
+  });
+
+  it('resendsPendingSkillSyncAfterReconnectOnlyForSameUserAndDevice', async () => {
+    // 重连补发（技能同步可靠性方案 §4.2）：下发瞬间旧连接半开丢帧，客户端重连鉴权成功后
+    // 用同一 syncId 重发原帧；只有 userId + deviceId 同时匹配的本地执行连接会收到，
+    // 他用户连接即使伪造相同 deviceId 也收不到（deviceId 来自可复制的 device.json）。
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+    const pending = {
+      syncId: 'sync-replay-1', userId: 7, deviceId: 'dev-1',
+      event: { type: 'skill_sync_required', sessionId: 11, data: { syncId: 'sync-replay-1', syncUrl: '/v1/skills/sync-package?sessionId=11' } },
+      dispatchedAt: Date.now(), resolve: vi.fn(), reject: vi.fn(),
+    };
+    const pendings = (handler as unknown as { pendingSkillSyncs: Map<number, typeof pending> }).pendingSkillSyncs;
+    pendings.set(11, pending);
+    try {
+      const reconnected: WsSocket = { id: 'ws-replay', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+      await handler.handleTextMessage(reconnected, JSON.stringify({
+        type: 'auth', token: 'valid.jwt.token', client: 'electron',
+        device: { id: 'dev-1', name: 'MyMac', platform: 'darwin' },
+      }));
+      expect(registry.sendToConnection).toHaveBeenCalledWith(reconnected, pending.event);
+
+      // 他用户的连接：即使自报相同 deviceId 也不补发（防跨用户泄漏 sessionId/workspace）
+      registry.getUserId.mockReturnValueOnce(null).mockReturnValue(8);
+      jwtService.getAccessTokenMetadata.mockReturnValue({ userId: 8, expiresAt: Date.now() + 60_000 });
+      registry.sendToConnection.mockClear();
+      const foreign: WsSocket = { id: 'ws-foreign', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+      await handler.handleTextMessage(foreign, JSON.stringify({
+        type: 'auth', token: 'valid.jwt.token', client: 'electron',
+        device: { id: 'dev-1', name: 'Other', platform: 'linux' },
+      }));
+      expect(registry.sendToConnection).not.toHaveBeenCalledWith(foreign, pending.event);
+
+      // 浏览器连接（非本地执行端）：不补发
+      registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+      jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+      registry.sendToConnection.mockClear();
+      const browser: WsSocket = { id: 'ws-browser', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+      await handler.handleTextMessage(browser, JSON.stringify({
+        type: 'auth', token: 'valid.jwt.token', client: 'browser',
+        device: { id: 'dev-1', name: 'MyMac', platform: 'darwin' },
+      }));
+      expect(registry.sendToConnection).not.toHaveBeenCalledWith(browser, pending.event);
+    } finally {
+      pendings.delete(11);
+      registry.hasDeviceConnection.mockReset();
+      registry.hasDeviceConnection.mockReturnValue(false);
+    }
   });
 
   describe('retry_execution for SUBAGENT sessions', () => {
@@ -3347,7 +3398,7 @@ describe('StreamingWsHandler tool_approval.alwaysAllow（V135）', () => {
     closeConnection: vi.fn((socket: WsSocket, reason: string) => socket.close(1003, reason)),
     getUserId: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn(),
     register: vi.fn(), unregister: vi.fn(), hasLocalClientConnection: vi.fn(),
-    sendToLocalClients: vi.fn(), sendToDevice: vi.fn(() => ({ targetCount: 0, successCount: 0, failureCount: 0 })), hasDeviceConnection: vi.fn(() => false), getDeviceExecutorSocket: vi.fn(() => null), getDeviceId: vi.fn(() => null), getDeviceInfo: vi.fn(() => null), getDevice: vi.fn(() => null), getOnlineDeviceIds: vi.fn(() => []), getActiveToolCalls: vi.fn(() => []), clearActiveToolCalls: vi.fn(),
+    sendToLocalClients: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })), sendToDevice: vi.fn(() => ({ targetCount: 0, successCount: 0, failureCount: 0 })), hasDeviceConnection: vi.fn(() => false), getDeviceExecutorSocket: vi.fn(() => null), getDeviceId: vi.fn(() => null), getDeviceInfo: vi.fn(() => null), getDevice: vi.fn(() => null), getOnlineDeviceIds: vi.fn(() => []), getActiveToolCalls: vi.fn(() => []), clearActiveToolCalls: vi.fn(),
     sendToDeviceFamily: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })),
     isSessionThinking: vi.fn(() => false), setSessionThinking: vi.fn(),
     getClientType: vi.fn(() => 'browser'), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
@@ -3389,7 +3440,7 @@ describe('StreamingWsHandler tool_approval.alwaysAllow（V135）', () => {
     removeCancelFlag: vi.fn(), requestCancel: vi.fn(),
   };
   const shellSessionManager = { closeByConversation: vi.fn() };
-  const skillSyncService = { syncToSession: vi.fn(), getRemovedSkillNames: vi.fn(() => []) };
+  const skillSyncService = { syncToSession: vi.fn(), getRemovedSkillNames: vi.fn(() => []), recordLocalSyncDispatched: vi.fn(), takeLocalSyncDispatchedAt: vi.fn(() => null) };
   const localSkillRegistry = { report: vi.fn(), clear: vi.fn() };
   const localAgentsMdRegistry = { report: vi.fn(), clear: vi.fn() };
   const mcpSyncService = { loadAgentServers: vi.fn(async () => []), buildSyncPayload: vi.fn(() => ({})), clearSession: vi.fn(), resolveServerIdByName: vi.fn(), recordReport: vi.fn() };

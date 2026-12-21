@@ -111,29 +111,54 @@ function registerLocalSkillsIpc(ipcMain, deps) {
       sendToRenderer('skill-sync-complete', { sessionId, success: false, error: err })
       return { success: false, error: err }
     }
+    const startedAt = Date.now()
     try {
       const skillsDir = resolveLocalSkillsDir(sessionId)
 
       const origin = resolveSkillSyncBaseUrl(apiBase, getApiBaseUrl)
       const fullUrl = preferIpv4Loopback(/^https?:\/\//.test(syncUrl) ? syncUrl : `${origin}${syncUrl}`)
       const headers = token ? { 'Authorization': `Bearer ${token}` } : {}
+      // 结构化失败（技能同步可靠性方案 §4.1）：失败至少带 HTTP 状态码与失败阶段，
+      // renderer 据此做 401 换票重试；stage/downloadMs/extractMs 供服务端定位慢在哪一步。
+      const downloadStartedAt = Date.now()
       const response = await fetchImpl(fullUrl, { method: 'POST', headers })
+      const downloadMs = Date.now() - downloadStartedAt
       if (!response.ok) {
         const body = await response.text().catch(() => '')
-        throw new Error(`Skill sync download failed: ${response.status} ${response.statusText} - ${body}`)
+        const fail = {
+          sessionId,
+          success: false,
+          status: response.status,
+          stage: 'download',
+          downloadMs,
+          error: `Skill sync download failed: ${response.status} ${response.statusText} - ${body}`,
+        }
+        sendToRenderer('skill-sync-complete', fail)
+        return fail
       }
 
       const zipBuffer = Buffer.from(await response.arrayBuffer())
+      const extractStartedAt = Date.now()
       extractSkillZip(zipBuffer, skillsDir)
+      const extractMs = Date.now() - extractStartedAt
       // 上报给服务端的是同一目录的 `~` 展示路径：提示词据此拼 SKILL.md，不猜 hostKey。
       const localSkillsDir = typeof formatLocalSkillsDir === 'function' ? formatLocalSkillsDir(sessionId) : null
-      const result = localSkillsDir ? { sessionId, success: true, localSkillsDir } : { sessionId, success: true }
+      const result = { sessionId, success: true, downloadMs, extractMs, durationMs: Date.now() - startedAt }
+      if (localSkillsDir) result.localSkillsDir = localSkillsDir
       sendToRenderer('skill-sync-complete', result)
       return result
     } catch (e) {
       console.error('Skill sync failed:', e)
-      sendToRenderer('skill-sync-complete', { sessionId, success: false, error: e.message })
-      return { success: false, error: e.message }
+      const fail = {
+        sessionId,
+        success: false,
+        status: null,
+        stage: /^Skill sync download failed/.test(e.message) ? 'download' : 'extract',
+        durationMs: Date.now() - startedAt,
+        error: e.message,
+      }
+      sendToRenderer('skill-sync-complete', fail)
+      return fail
     }
   })
 

@@ -26,12 +26,14 @@
 
 ## 待评审
 
-_当前无待评审提案。_
+| 提案 | 批次 | 说明 |
+|---|---|---|
 
 ## 已立项
 
 | 提案 | 批次 | 说明 |
 |---|---|---|
+| [LOCAL 技能同步可靠性优化](2026-12/2026-12-21-skill-sync-resilience.md) | 32 | 已实施（2026-12-21）：凭据过期自愈、长连接闪断补发、投递判定与观测性；方案细节见提案 §4 |
 | [IM 渠道控制命令补完](2026-11/2026-11-22-im-channel-control-commands.md) | 31 | 技术方案：[docs/plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md](../plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md) |
 | [中心 Tab 效率补完](2026-11/2026-11-08-center-tab-efficiency.md) | 25 | 技术方案：[docs/plan/2026-11/2026-11-08-center-tab-efficiency-technical-design.md](../plan/2026-11/2026-11-08-center-tab-efficiency-technical-design.md) |
 | [消息代码块折叠与换行](2026-11/2026-11-08-message-code-block-polish.md) | 26 | 技术方案：[docs/plan/2026-11/2026-11-08-message-code-block-polish-technical-design.md](../plan/2026-11/2026-11-08-message-code-block-polish-technical-design.md) |
@@ -197,3 +199,4 @@ _当前无待评审提案。_
 | 29 | 2026-11-11 | 文件联动、渲染补完、命令面板动态组、审批键盘流、并行状态可见性 |
 | 30 | 2026-11-20 | 登录会话与设备治理、IM 审批闭环、工作区内容搜索 |
 | 31 | 2026-11-22 | IM 渠道控制命令、任务产出总览、Agent 能力详情卡 |
+| 32 | 2026-12-21 | LOCAL 技能同步可靠性（凭据过期自愈、闪断补发） |

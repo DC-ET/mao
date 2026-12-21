@@ -229,6 +229,12 @@ export function registerSkillSyncRoutes(app: FastifyInstance, deps: Pick<SkillRo
     if (agent == null) {
       throw new BusinessException(ErrorCode.AGENT_NOT_FOUND);
     }
+    // LOCAL 同步耗时观测（技能同步可靠性方案 §4.3）：下发 → 客户端发起下载的延迟。
+    // 无记录（观测缺失/旧轮次残留）时不打误导性数字，只在有时刻时记一条。
+    const dispatchedAt = deps.skillSyncService.takeLocalSyncDispatchedAt(sessionId);
+    if (dispatchedAt != null) {
+      console.info(`Skill sync package requested for session=${sessionId}, userId=${userId}, serverWaitMs=${Date.now() - dispatchedAt}`);
+    }
     const stream = new PassThrough();
     const writing = deps.skillSyncService.writeSyncZip(agent, sessionId, stream, session.userId);
     reply

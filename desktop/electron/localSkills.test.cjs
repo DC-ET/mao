@@ -143,11 +143,13 @@ test('skill-sync：注入 fetchImpl 走全链路（下载 + 解压 + 通知）�
   })
 
   return ipc.handlers['skill-sync'](null, { sessionId: 42, syncUrl: '/api/v1/skills/sync', token: 'tok' }).then((r) => {
-    assert.deepEqual(r, {
-      sessionId: 42,
-      success: true,
-      localSkillsDir: '~/.mao/runtime/mao.example.com/42/skills',
-    })
+    assert.equal(r.sessionId, 42)
+    assert.equal(r.success, true)
+    assert.equal(r.localSkillsDir, '~/.mao/runtime/mao.example.com/42/skills')
+    // 阶段耗时（观测用）：成功路径也带 downloadMs / extractMs / durationMs
+    assert.ok(Number.isFinite(r.downloadMs))
+    assert.ok(Number.isFinite(r.extractMs))
+    assert.ok(Number.isFinite(r.durationMs))
     // localhost 改写为 127.0.0.1；相对 syncUrl 拼在去掉 /v1 的 origin 上
     assert.equal(fetchCalls.length, 1)
     assert.ok(fetchCalls[0].url.startsWith('http://127.0.0.1:9080/api'))
@@ -155,19 +157,42 @@ test('skill-sync：注入 fetchImpl 走全链路（下载 + 解压 + 通知）�
     assert.ok(fs.existsSync(path.join(skillsDir, 'dl', 'SKILL.md')))
 
     const done = notifications.find((n) => n.channel === 'skill-sync-complete')
-    assert.deepEqual(done.data, {
-      sessionId: 42,
-      success: true,
-      localSkillsDir: '~/.mao/runtime/mao.example.com/42/skills',
-    })
+    assert.equal(done.data.success, true)
+    assert.equal(done.data.localSkillsDir, '~/.mao/runtime/mao.example.com/42/skills')
+    assert.ok(Number.isFinite(done.data.durationMs))
 
-    // 失败路径：ok:false → { success:false, error }，通知带 error
+    // 失败路径：ok:false → { success:false, status, stage:'download', downloadMs, error }，通知带 error
     return ipc.handlers['skill-sync'](null, { sessionId: 42, syncUrl: '/x' })
   }).then((r) => {
     assert.equal(r.success, false)
+    assert.equal(r.status, 500)
+    assert.equal(r.stage, 'download')
+    assert.ok(Number.isFinite(r.downloadMs))
     assert.ok(r.error.includes('Skill sync download failed'))
     const last = notifications[notifications.length - 1]
     assert.equal(last.data.success, false)
+    assert.equal(last.data.status, 500)
+  })
+})
+
+test('skill-sync：401 结构化失败（renderer 据此换票重试），error 仍含服务端 body', (t) => {
+  const dir = withTmpdir(t, 'auth401')
+  const { ipc, notifications } = makeLocalSkillsIpc(t, {
+    agentsDir: dir,
+    skillsDir: dir,
+    fetchImpl: async () => ({ ok: false, status: 401, statusText: 'Unauthorized', text: async () => '{"code":401}' }),
+  })
+
+  return ipc.handlers['skill-sync'](null, { sessionId: 7, syncUrl: '/x', token: 'stale' }).then((r) => {
+    // 结构化失败：renderer 按 status===401 触发 refreshAccessToken + 重试一次（useStreamWS）
+    assert.deepEqual(
+      { success: r.success, status: r.status, stage: r.stage, sessionId: r.sessionId },
+      { success: false, status: 401, stage: 'download', sessionId: 7 },
+    )
+    assert.ok(r.error.includes('401'))
+    const last = notifications[notifications.length - 1]
+    assert.equal(last.data.status, 401)
+    assert.equal(last.data.stage, 'download')
   })
 })
 

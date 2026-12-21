@@ -75,7 +75,8 @@ import type { BrowserFrameMetaEventData, BrowserFpsLevel, BrowserQualityControl,
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
 import { decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
-import { wsEvent } from './ws-event.js';
+import { wsEvent, type WsEvent } from './ws-event.js';
+import { LOCAL_CAPABLE_CLIENTS } from './streaming-ws-registry.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../../harness/tool/user-hidden-tools.js';
 import { WsRateLimiter } from './ws-rate-limiter.js';
 import { isActivePhase } from '../session-vo.js';
@@ -276,6 +277,8 @@ export interface WsHandlerDeps {
   skillSyncService: {
     syncToSession(agent: Agent, userId: number, sessionId: number): Promise<{ failed: string[] }>;
     getRemovedSkillNames(agent: Agent, userId: number, sessionId: number): Promise<string[]>;
+    recordLocalSyncDispatched(sessionId: number, dispatchedAt: number): void;
+    takeLocalSyncDispatchedAt(sessionId: number): number | null;
   };
   localSkillRegistry: {
     report(sessionId: number, skills: LocalSkillRef[]): void;
@@ -561,7 +564,19 @@ export class StreamingWsHandler {
    * 同生共死，避免孤儿 meta 让旧帧元数据「复活」。随 started / stopped / runner 断开清理。
    */
   private readonly pendingFrameMeta = new Map<number, BrowserFrameMetaEventData>();
-  private readonly pendingSkillSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
+  private readonly pendingSkillSyncs = new Map<number, {
+    syncId: string;
+    /** 会话归属用户：补发帧必须 userId+deviceId 同时匹配，防他用户伪造 deviceId 收到他人会话帧。 */
+    userId: number;
+    /** 下发时的目标设备；null = 未绑定设备的用户级广播（重连补发按广播口径处理）。 */
+    deviceId: string | null;
+    /** 下发时的原始 skill_sync_required 帧：重连补发直接重发，不重新构造。 */
+    event: WsEvent;
+    /** 服务端下发时刻：done 到达时算「服务端已等待」观测。 */
+    dispatchedAt: number;
+    resolve: () => void;
+    reject: (e: Error) => void;
+  }>();
   private readonly pendingMcpSyncs = new Map<number, { syncId: string; resolve: () => void; reject: (e: Error) => void }>();
   /**
    * autoConsume 函数级重入保护：并发触发（WS 收尾 / IM 收尾接力 / 崩溃恢复）只放一个进入。
@@ -974,6 +989,16 @@ export class StreamingWsHandler {
         session,
         wsEvent('connected', null, { userId: metadata.userId, approvalRelay: true }),
       );
+      // 重连补发（技能同步可靠性方案 §4.2）：本地执行端连接在鉴权完成、register 生效后，
+      // 若存在 userId + deviceId 同时匹配、仍 pending 的技能同步（下发时旧连接半开丢帧），
+      // 用同一 syncId 重发原帧。客户端按 syncId 幂等去重；不重置 60 秒计时（防闪断续命）。
+      if (device != null && LOCAL_CAPABLE_CLIENTS.has(clientType ?? '')) {
+        for (const [sessionId, pending] of this.pendingSkillSyncs) {
+          if (pending.userId !== metadata.userId || pending.deviceId !== device.id) continue;
+          console.info(`Resending pending skill_sync_required after reconnect for session=${sessionId}, userId=${metadata.userId}, deviceId=${device.id}, syncId=${pending.syncId}`);
+          this.deps.registry.sendToConnection(session, pending.event);
+        }
+      }
       // 执行端上线广播：桌面端/mao-agent 连上后，其他端（安卓/浏览器）的横幅由
       // 「不在线」实时转回在线态；非本地能力客户端自报设备不构成执行连接，不广播。
       if (device != null && !deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, device.id)) {
@@ -3705,7 +3730,9 @@ export class StreamingWsHandler {
     const error = typeof root.error === 'string' ? root.error : null;
     const reportSyncId = typeof root.syncId === 'string' ? root.syncId : null;
     const localSkillsDir = normalizeReportedLocalSkillsDir(root.localSkillsDir);
-    console.info(`Received skill_sync_done from userId=${userId}, sessionId=${sessionId}, success=${success}, syncId=${reportSyncId ?? ''}, localSkillsDir=${localSkillsDir ?? ''}`);
+    const durationMs = typeof root.durationMs === 'number' && Number.isFinite(root.durationMs) ? root.durationMs : null;
+    const stage = typeof root.stage === 'string' && root.stage.trim() !== '' ? root.stage.trim() : null;
+    console.info(`Received skill_sync_done from userId=${userId}, sessionId=${sessionId}, success=${success}, syncId=${reportSyncId ?? ''}, localSkillsDir=${localSkillsDir ?? ''}, durationMs=${durationMs ?? ''}, stage=${stage ?? ''}`);
     if (sessionId == null) return;
     const owned = await this.requireOwnedSession(userId, sessionId);
     if (!owned) return;
@@ -3727,8 +3754,11 @@ export class StreamingWsHandler {
       // 无法判定属于哪一轮同步，但客户端确实回过信号：立即以真实原因结束本轮，
       // 否则会空等到 60s 超时并报出误导性的「超时」（真实原因是客户端版本过旧）。
       pending.reject(new Error('客户端未回带技能同步标识 syncId，请升级桌面端或 mao-agent 后重试'));
+    } else if (success && reportSyncId != null && reportSyncId !== pending?.syncId) {
+      // 迟到的成功回执（超时后才到 / 旧轮次）：可检索记录，作为 60 秒阈值调整依据；不放行已失败会话。
+      console.warn(`Late skill_sync_done success for session=${sessionId}, syncId=${reportSyncId}, durationMs=${durationMs ?? ''} (no matching pending sync)`);
     } else {
-      console.warn(`No pending skill sync for session=${sessionId}`);
+      console.warn(`No pending skill sync for session=${sessionId}, syncId=${reportSyncId ?? ''}, success=${success}`);
     }
   }
 
@@ -3827,9 +3857,6 @@ export class StreamingWsHandler {
     const removed = await this.deps.skillSyncService.getRemovedSkillNames(agent, userId, sessionId);
     console.info(`Syncing skills to client for session=${sessionId}, userId=${userId}, syncUrl=${syncUrl}, workspace=${session.workspace ?? ''}, removed=${JSON.stringify(removed)}`);
     const syncId = randomUUID();
-    const done = new Promise<void>((resolve, reject) => {
-      this.pendingSkillSyncs.set(sessionId, { syncId, resolve, reject });
-    });
     const skillSyncEvent = wsEvent('skill_sync_required', sessionId, {
       syncUrl, removed, workspace: session.workspace ?? '', syncId,
     });
@@ -3837,6 +3864,11 @@ export class StreamingWsHandler {
     // 入参 session 可能还是旧 NULL，直接按快照判断会误走广播。
     const targetDeviceId = (await this.deps.localToolSessionRegistry.resolveTarget(sessionId))?.deviceId
       ?? session.targetDeviceId ?? null;
+    const dispatchedAt = Date.now();
+    this.deps.skillSyncService.recordLocalSyncDispatched(sessionId, dispatchedAt);
+    const done = new Promise<void>((resolve, reject) => {
+      this.pendingSkillSyncs.set(sessionId, { syncId, userId, deviceId: targetDeviceId, event: skillSyncEvent, dispatchedAt, resolve, reject });
+    });
     // 本地执行端广播：只按 deviceId 定向会把「同机另一个本地客户端」排除在外，
     // 而桌面端与 mao-agent 虽然共用 ~/.mao/agent-cli/device.json 拿到同一个 deviceId，
     // 但它们是两条独立 WS 连接——mao-agent 退出后它的连接可能仍在（半死状态：活着但
@@ -3846,12 +3878,13 @@ export class StreamingWsHandler {
     if (targetDeviceId != null && targetDeviceId !== '') {
       delivery = this.deps.registry.sendToDeviceFamily(userId, targetDeviceId, skillSyncEvent);
     } else {
-      // 未绑定设备的旧会话：退回用户级广播（改造前行为）
-      this.deps.registry.sendToLocalClients(userId, skillSyncEvent);
-      delivery = { targetCount: 1, successCount: 1, failureCount: 0 };
+      // 未绑定设备的旧会话：退回用户级广播（改造前行为）。同步直发不走增量队列，
+      // 才能像定向路径一样拿到投递结果判空（异步队列的 send 异常会被吞成假成功空等 60s）。
+      delivery = this.deps.registry.sendToLocalClients(userId, skillSyncEvent);
     }
-    if (delivery.targetCount === 0) {
-      // 一个可投递的 local 连接都没有：不等 60s，直接把真实原因返回给会话失败路径。
+    if (delivery.targetCount === 0 || delivery.successCount === 0) {
+      // 没有可投递的 local 连接、或所有目标 send 都抛错（半开/失效连接）：
+      // 不等 60s，直接把真实原因返回给会话失败路径。
       this.pendingSkillSyncs.delete(sessionId);
       return '没有可用的本地执行端连接（桌面端 / mao-agent 未连接或已掉线）';
     }

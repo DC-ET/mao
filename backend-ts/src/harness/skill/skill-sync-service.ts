@@ -20,6 +20,8 @@ const EMPTY_GRANTS: SystemSkillGrantLookup = { namesFor: async () => [] };
 
 export class SkillSyncService {
   private readonly syncState = new Map<string, Map<string, number>>();
+  /** sessionId → 服务端下发 skill_sync_required 的时刻（LOCAL 同步耗时观测，容量截断防泄漏）。 */
+  private readonly localSyncDispatches = new Map<number, number>();
 
   constructor(
     private readonly skillLoader: SkillLoader,
@@ -125,6 +127,26 @@ export class SkillSyncService {
 
   getUserSkillNames(userId: number): string[] {
     return Object.keys(this.loadUserSkillDocs(userId));
+  }
+
+  /**
+   * LOCAL 技能同步耗时观测：WS handler 下发 skill_sync_required 时记时刻，
+   * /v1/skills/sync-package 到达时取出算 elapsed（取出即删，不跨轮污染）。
+   * 容量截断：正常同 sessionId 覆盖写，不会膨胀；兜底防异常会话堆积。
+   */
+  recordLocalSyncDispatched(sessionId: number, dispatchedAt: number): void {
+    if (this.localSyncDispatches.size >= 1000) {
+      const oldest = this.localSyncDispatches.keys().next().value;
+      if (oldest != null) this.localSyncDispatches.delete(oldest);
+    }
+    this.localSyncDispatches.set(sessionId, dispatchedAt);
+  }
+
+  /** 取出并删除该会话的下发时刻；无记录返回 null（旧客户端 / 观测缺失时不误报）。 */
+  takeLocalSyncDispatchedAt(sessionId: number): number | null {
+    const at = this.localSyncDispatches.get(sessionId);
+    this.localSyncDispatches.delete(sessionId);
+    return at ?? null;
   }
 
   /** Skills previously synced to this session that are no longer on the agent/user. */

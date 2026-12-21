@@ -149,6 +149,28 @@ describe('StreamingWsRegistry', () => {
     expect(result.successCount).toBe(0);
   });
 
+  it('sendToLocalClients delivers synchronously and reports per-connection results', async () => {
+    // 技能 / MCP 同步这类「必须有人响应」的帧走同步直发：调用方要用返回值判空立即失败，
+    // 走异步增量队列会吞掉 send 异常成假成功，等待方空等到超时。
+    const send = vi.fn();
+    const broken = mockSocket('ws-broken', () => { throw new Error('closed'); });
+    registry.register(mockSocket('ws-electron', send), 3, 'electron');
+    registry.register(broken, 3, 'cli');
+
+    const result = registry.sendToLocalClients(3, wsEvent('skill_sync_required', 10, { syncId: 's-1' }));
+    expect(result.targetCount).toBe(2);
+    expect(result.successCount).toBe(1);
+    expect(result.failureCount).toBe(1);
+    expect(send).toHaveBeenCalled();
+
+    // 浏览器连接不参与本地执行广播
+    const browserSend = vi.fn();
+    registry.register(mockSocket('ws-browser', browserSend), 3, 'browser');
+    const scoped = registry.sendToLocalClients(3, wsEvent('skill_sync_required', 10, {}));
+    expect(scoped.targetCount).toBe(2);
+    expect(browserSend).not.toHaveBeenCalled();
+  });
+
   it('treats cli as a distinct client type and a local executor', async () => {
     const send = vi.fn();
     const session = mockSocket('ws-cli', send);
