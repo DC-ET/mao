@@ -151,6 +151,19 @@
           </svg>
           <span class="context-menu-label">归档</span>
         </div>
+        <div
+          v-if="menuSelectMultiple && !selectMode"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuSelectMultiple()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="1.5" />
+            <path d="M5.15 8.15 7.05 10.05 10.9 5.9" />
+          </svg>
+          <span class="context-menu-label">多选归档</span>
+        </div>
         <div class="context-menu-divider" role="separator"></div>
         <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="menuDelete">
           <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -289,6 +302,8 @@ const props = defineProps<{
   }
   /** 多选选择模式：单条「归档」入口禁用，避免与批量操作条混用 */
   selectMode?: boolean
+  /** 工作区会话列表才传入：进入多选归档。聚焦 / 过滤 / 已在多选中不传 */
+  menuSelectMultiple?: () => void
   menuArchive: () => void
   menuUnarchive: () => void
   menuEditTitle: () => void

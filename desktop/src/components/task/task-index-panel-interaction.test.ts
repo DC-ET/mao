@@ -259,6 +259,21 @@ const menuItem = (text: string) =>
   Array.from(document.querySelectorAll('.task-context-menu .context-menu-item'))
     .find(el => el.textContent?.trim() === text) as HTMLElement | undefined
 
+/** 从会话右键菜单进入多选归档（头部对勾入口已移除） */
+async function enterSelectViaMenu(host: HTMLElement, sessionId?: string) {
+  if (!q(host, '.sidebar-track')!.classList.contains('is-detail')) await openGroup(host)
+  const row = sessionId
+    ? rowEl(host, sessionId)
+    : (qa(host, '.pane-detail .session-item')[0] as HTMLElement | undefined)
+  if (!row) throw new Error('没有可右键的会话行')
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  await tick()
+  const item = menuItem('多选归档')
+  if (!item) throw new Error('右键菜单没有「多选归档」')
+  item.click()
+  await tick()
+}
+
 beforeEach(() => {
   document.body.innerHTML = ''
   mockPanelWidth = 280
@@ -297,10 +312,12 @@ beforeEach(() => {
 
 describe('TaskIndexPanel 多选批量归档交互', () => {
   it('进入选择态渲染列表上方的操作条；Esc 退出', async () => {
+    store.sessions = [row('1')]
     const { host, app } = mountPanel()
-    expect(q(host, '.select-action-bar')).toBeNull()
-    q(host, '.select-toggle-btn')!.click()
     await tick()
+    expect(q(host, '.select-action-bar')).toBeNull()
+    expect(q(host, '.select-toggle-btn')).toBeNull()
+    await enterSelectViaMenu(host, '1')
     expect(q(host, '.select-action-bar')).toBeTruthy()
     expect(q(host, '.select-count')!.textContent).toContain('已选 0')
 
@@ -316,8 +333,29 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
   })
 
   it('聚焦模式没有多选入口（决策 4：仅标准模式）', async () => {
+    store.sessions = [row('1')]
     const { host, app } = mountPanel('focus')
+    await tick()
     expect(q(host, '.select-toggle-btn')).toBeNull()
+    expect(q(host, '.pane-detail .header-actions')).toBeTruthy()
+    app.unmount()
+  })
+
+  it('工作区会话列表头部不再放多选图标；右键「多选归档」进入选择态', async () => {
+    store.sessions = [row('1'), row('2')]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    expect(q(host, '.select-toggle-btn')).toBeNull()
+    expect(qa(host, '.pane-detail .header-actions button').some((b) => b.getAttribute('aria-label') === '多选归档')).toBe(false)
+
+    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    expect(menuItem('多选归档')).toBeTruthy()
+    menuItem('多选归档')!.click()
+    await tick()
+    expect(q(host, '.select-action-bar')).toBeTruthy()
+    expect(qa(host, '.session-select-checkbox').length).toBe(2)
     app.unmount()
   })
 
@@ -328,8 +366,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     await openGroup(host)
     expect(qa(host, '.pane-detail .session-item').length).toBe(3)
 
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     // 选择态：行首是复选框
     expect(qa(host, '.session-select-checkbox').length).toBe(3)
     // 运行中（RUNNING）不可选
@@ -371,8 +408,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').click()
     rowEl(host, '2').click()
     await tick()
@@ -396,8 +432,7 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').click()
     await tick()
     ;(q(host, '.select-archive-btn') as HTMLElement).click()
@@ -415,10 +450,10 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
+    expect(menuItem('多选归档')).toBeUndefined()
     const archiveItem = menuItem('归档')
     expect(archiveItem).toBeTruthy()
     expect(archiveItem!.className).toContain('disabled')
@@ -517,6 +552,100 @@ describe('TaskIndexPanel 新建会话入口', () => {
   })
 })
 
+describe('TaskIndexPanel 工作区会话列表的聚焦入口', () => {
+  function mountLive(initial: 'standard' | 'folded' = 'standard') {
+    const listMode = ref<'standard' | 'focus' | 'folded'>(initial)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        return () => h(TaskIndexPanel as any, {
+          collapsed: false,
+          listMode: listMode.value,
+          'onUpdate:listMode': (mode: 'standard' | 'focus' | 'folded') => { listMode.value = mode },
+          onToggle: () => {},
+          onNewTask: () => {},
+          onNewTaskFromGroup: () => {},
+        })
+      },
+    })
+    app.use(createPinia())
+    app.mount(host)
+    return { host, app, listMode }
+  }
+
+  it('会话列表头部有聚焦铃铛，点击后直接进入聚焦列表', async () => {
+    store.sessions = [row('1', 'RUNNING')]
+    const { host, app, listMode } = mountLive()
+    await tick()
+    expect(q(host, '.pane-groups .l2-focus-btn')).toBeNull()
+    await openGroup(host)
+
+    const btn = q(host, '.pane-detail .l2-focus-btn')!
+    expect(btn).toBeTruthy()
+    expect(btn.getAttribute('aria-label')).toBe('聚焦模式：查看所有待处理与运行中任务')
+    expect(btn.querySelector('.btn-dot')).toBeTruthy()
+    const headerIcons = qa(host, '.pane-detail .header-actions button')
+    expect(headerIcons[0]).toBe(btn)
+
+    btn.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(q(host, '.pane-title')!.textContent).toBe('聚焦')
+    expect(store.fetchFocusSessions).toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('从会话列表进入聚焦后再返回，停在工作区总览', async () => {
+    store.sessions = [row('1')]
+    store.activeSessionId = '1'
+    const { host, app, listMode } = mountLive()
+    await tick()
+    await openGroup(host)
+    q(host, '.pane-detail .l2-focus-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+
+    q(host, '.pane-groups .back-pill-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('standard')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(q(host, '.pane-title')!.textContent).toBe('工作区')
+    app.unmount()
+  })
+
+  it('折叠区里的工作区会话列表同样能直接进入聚焦', async () => {
+    store.sessions = [{ ...row('1'), workspace: '/opt/mao-data/workspace/1/projects/a' }]
+    foldedGroupsRef.current = new Set(['CLOUD:/opt/mao-data/workspace/1/projects/a'])
+    const { host, app, listMode } = mountLive('folded')
+    await tick()
+    await openGroup(host)
+    expect(q(host, '.pane-detail .l2-focus-btn')).toBeTruthy()
+
+    q(host, '.pane-detail .l2-focus-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    expect(q(host, '.pane-title')!.textContent).toBe('聚焦')
+    app.unmount()
+  })
+
+  it('多选中点聚焦入口：退出多选并进入聚焦', async () => {
+    store.sessions = [row('1'), row('2')]
+    const { host, app, listMode } = mountLive()
+    await tick()
+    await openGroup(host)
+    await enterSelectViaMenu(host, '1')
+    expect(q(host, '.select-action-bar')).toBeTruthy()
+
+    q(host, '.pane-detail .l2-focus-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    expect(q(host, '.select-action-bar')).toBeNull()
+    app.unmount()
+  })
+})
+
 describe('TaskIndexPanel 分组「+」新建任务的工作区沿用', () => {
   const feishuRow = (id: string) => ({
     ...row(id),
@@ -580,8 +709,7 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
 
@@ -625,8 +753,7 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    q(host, '.select-toggle-btn')!.click()
-    await tick()
+    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').click()
     rowEl(host, '2').click()
     rowEl(host, '3').click()
@@ -936,9 +1063,10 @@ describe('TaskIndexPanel 右键菜单视觉与目标行锚定', () => {
     expect(rowEl(host, '1').classList.contains('is-context-target')).toBe(false)
     const menu = document.querySelector('.task-context-menu')
     expect(menu).toBeTruthy()
-    // 分享/导出 | 编辑/更换头像/归档 | 删除 -> 2 条分割线；无自定义头像时不渲染「恢复默认头像」
+    // 分享/导出 | 编辑/更换头像/归档/多选归档 | 删除 -> 2 条分割线；无自定义头像时不渲染「恢复默认头像」
     expect(menu!.querySelectorAll('.context-menu-divider')).toHaveLength(2)
-    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(6)
+    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(7)
+    expect(menuItem('多选归档')).toBeTruthy()
 
     document.body.click()
     await tick()
@@ -1542,7 +1670,11 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     expect(rowEl(host, '8').querySelector('.action-restore')).toBeTruthy()
     expect(rowEl(host, '8').querySelector('.action-archive')).toBeNull()
     // 与多选、已归档区互斥
-    expect(q(host, '.select-toggle-btn')).toBeNull()
+    rowEl(host, '7').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    expect(menuItem('多选归档')).toBeUndefined()
+    document.body.click()
+    await tick()
     expect(archivedSectionSpy.latest).toBeNull()
     expect(q(host, '.filter-result-count')!.textContent).toContain('匹配 3 个')
     app.unmount()
@@ -1574,6 +1706,39 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     await openGroup(host)
     expect(searchInput(host)!.value).toBe('')
     expect([...detailIds(host)].sort()).toEqual(['1', '2'])
+    app.unmount()
+  })
+
+  it('从会话列表点聚焦入口：关键词清空，聚焦层按全部工作区搜索', async () => {
+    store.sessions = [localRow('1'), localRow('2')]
+    const listMode = ref<'standard' | 'focus'>('standard')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        return () => h(TaskIndexPanel as any, {
+          collapsed: false,
+          listMode: listMode.value,
+          'onUpdate:listMode': (mode: 'standard' | 'focus') => { listMode.value = mode },
+          onToggle: () => {},
+          onNewTask: () => {},
+          onNewTaskFromGroup: () => {},
+        })
+      },
+    })
+    app.use(createPinia())
+    app.mount(host)
+    await tick()
+    await openGroup(host)
+    await typeKeyword(searchInput(host)!, '登录')
+    await tick(350)
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+
+    q(host, '.pane-detail .l2-focus-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    expect(searchInput(host, '.pane-groups')!.value).toBe('')
+    expect(q(host, '.pane-title')!.textContent).toBe('聚焦')
     app.unmount()
   })
 

@@ -255,6 +255,16 @@
               </div>
               <div class="header-actions">
                 <button
+                  class="icon-btn refresh-btn l2-focus-btn"
+                  type="button"
+                  title="聚焦模式：查看所有待处理与运行中任务"
+                  aria-label="聚焦模式：查看所有待处理与运行中任务"
+                  @click="enterFocus"
+                >
+                  <el-icon :size="16"><Bell /></el-icon>
+                  <i v-if="showFocusDot" class="btn-dot"></i>
+                </button>
+                <button
                   v-if="showLocalTools"
                   class="icon-btn refresh-btn"
                   type="button"
@@ -263,18 +273,6 @@
                   @click="viewingGroup && openGroupFolder(viewingGroup)"
                 >
                   <el-icon :size="15"><FolderOpened /></el-icon>
-                </button>
-                <button
-                  v-if="listMode !== 'focus' && !listFilterActive"
-                  class="icon-btn refresh-btn select-toggle-btn"
-                  :class="{ active: selecting }"
-                  type="button"
-                  title="多选归档"
-                  aria-label="多选归档"
-                  :aria-pressed="selecting"
-                  @click="selecting ? exitSelectMode() : enterSelectMode()"
-                >
-                  <el-icon :size="15"><Check /></el-icon>
                 </button>
                 <button
                   class="icon-btn refresh-btn"
@@ -434,6 +432,7 @@
       :context-menu="contextMenu"
       :group-context-menu="groupContextMenu"
       :select-mode="selecting"
+      :menu-select-multiple="showSelectMultipleMenu ? menuSelectMultiple : undefined"
       :menu-archive="menuArchive"
       :menu-unarchive="menuUnarchive"
       :menu-edit-title="menuEditTitle"
@@ -482,7 +481,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, Check, ChatLineRound, ArrowLeft, FolderOpened, Aim } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -693,12 +692,19 @@ const focusMainSessions = computed(() => {
   return focusedSessions.value.filter(s => !historyIds.has(String(s.id)))
 })
 
+function enterFocus() {
+  if (props.listMode === 'focus') return
+  // 从工作区会话列表直接进聚焦：先离开当前分组，轨道滑回第一层聚焦列表。
+  viewingGroupKey.value = null
+  emit('update:listMode', 'focus')
+}
+
 function toggleListMode() {
   if (props.listMode === 'focus') {
     exitFocus()
     return
   }
-  emit('update:listMode', 'focus')
+  enterFocus()
 }
 
 function exitFocus() {
@@ -760,6 +766,11 @@ function openContextMenu(e: MouseEvent, session: Session, zone: 'standard' | 'ar
 
 function closeContextMenu() {
   contextMenu.visible = false
+}
+
+function menuSelectMultiple() {
+  closeContextMenu()
+  enterSelectMode()
 }
 
 function menuArchive() {
@@ -1696,6 +1707,10 @@ const showL1ListSearch = computed(() => props.listMode === 'focus')
 const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
 /** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天） */
 const listFilterScoped = computed(() => props.listMode !== 'focus' && isDetail.value)
+/** 多选归档只在工作区会话列表提供：聚焦、过滤结果、已在多选中都不出入口。 */
+const showSelectMultipleMenu = computed(() =>
+  props.listMode !== 'focus' && isDetail.value && !listFilterActive.value && !selecting.value,
+)
 const listFilterScope = computed<ListFilterScope>(() => ({
   groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
 }))
@@ -1731,8 +1746,8 @@ watch(() => sessionStore.listFilterKeyword, (value) => {
   if (value !== listFilterInput.value) listFilterInput.value = value
 })
 
-// 搜索范围由「模式 + 所在工作区」决定；离开当前范围即清空关键词（侧栏是滑动轨道，
-// 工作区第二层去聚焦必经总览，「切到聚焦保留」到不了，见方案 §2.3 待确认 a）
+// 搜索范围由「模式 + 所在工作区」决定；离开当前范围即清空关键词
+// （返回总览、进入别的工作区、从会话列表切到聚焦都算离开当前范围）
 watch([() => props.listMode, viewingGroupKey], ([mode, key], prev) => {
   if (!listFilterActive.value || prev == null) return
   if (mode !== prev[0] || key !== prev[1]) sessionStore.clearListFilter()

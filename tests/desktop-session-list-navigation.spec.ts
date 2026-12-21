@@ -150,7 +150,8 @@ test.describe('Desktop - 多选批量归档', () => {
     await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
     await expect(page.locator('.pane-detail .session-item')).toHaveCount(3)
 
-    await page.locator('.select-toggle-btn').click()
+    await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click({ button: 'right' })
+    await page.locator('.task-context-menu .context-menu-item', { hasText: '多选归档' }).click()
     await expect(page.locator('.select-action-bar')).toBeVisible()
 
     // 运行中的会话复选框禁用（与 archiveSessions 的 targets 过滤同口径）
@@ -191,7 +192,8 @@ test.describe('Desktop - 多选批量归档', () => {
     await mockApi(page, { archived })
     await openTaskPanel(page)
 
-    await page.locator('.select-toggle-btn').click()
+    await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click({ button: 'right' })
+    await page.locator('.task-context-menu .context-menu-item', { hasText: '多选归档' }).click()
     await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click()
     await page.locator('.select-archive-btn').click()
     // 点「取消」：不发起任何归档请求，选择态保留
