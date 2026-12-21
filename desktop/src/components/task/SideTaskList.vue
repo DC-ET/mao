@@ -593,8 +593,8 @@ defineExpose({ updateOverflowHint })
 }
 
 .side-task-empty {
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-48);
+  font-size: var(--panel-text-sub);
+  color: var(--panel-muted);
   padding: 6px 0;
 }
 
@@ -637,7 +637,7 @@ defineExpose({ updateOverflowHint })
   align-items: stretch;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: var(--aw-radius-sm);
+  border-radius: var(--panel-item-radius);
   cursor: pointer;
   transition: background-color var(--aw-motion-fast) ease;
 }
@@ -651,18 +651,20 @@ defineExpose({ updateOverflowHint })
   box-shadow: inset 0 0 0 2px var(--aw-primary-ring);
 }
 
+/* 选中态与左栏任务行同口径：--panel-selected 淡主色底 + 主色标题，不加粗不描边 */
 .side-task-item.active {
-  background: var(--aw-primary-soft);
+  background: var(--panel-selected);
 }
 
 .side-task-item.active .side-task-title {
-  color: var(--aw-accent);
-  font-weight: 500;
+  color: var(--panel-primary);
 }
 
+/* 编辑 / 待确认删除：与 hover 同档的淡底。原先亮色用 --aw-surface-pearl、暗色另写一条
+   rgba(255,255,255,0.06) 覆写，后者正是 --panel-hover 的暗色值，收口后一条规则覆盖两档。 */
 .side-task-item.editing,
 .side-task-item.confirming-delete {
-  background: var(--aw-surface-pearl);
+  background: var(--panel-hover);
 }
 
 .side-task-item-main {
@@ -678,24 +680,26 @@ defineExpose({ updateOverflowHint })
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--aw-ink-muted-48);
+  background: var(--panel-muted-light);
 }
 
 .side-task-phase-dot.running {
-  background: var(--aw-accent);
+  background: var(--panel-primary);
 }
 
-.side-task-phase-dot.waiting { background: var(--aw-status-waiting); }
-.side-task-phase-dot.completed { background: var(--aw-status-success); }
-.side-task-phase-dot.failed { background: var(--aw-status-danger); }
-.side-task-phase-dot.idle { background: var(--aw-ink-muted-48); }
+.side-task-phase-dot.waiting { background: var(--panel-amber); }
+.side-task-phase-dot.completed { background: var(--panel-green); }
+.side-task-phase-dot.failed { background: var(--panel-red); }
+.side-task-phase-dot.idle { background: var(--panel-muted-light); }
 
 .side-task-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--panel-text-title);
+  /* 与左栏任务行同字重（500）：选中不再单独加粗，避免整列跳档 */
+  font-weight: 500;
   line-height: 1.38;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -705,12 +709,13 @@ defineExpose({ updateOverflowHint })
 .side-task-title-input {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--panel-text-title);
+  font-weight: 500;
   line-height: 1.38;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
-  background: var(--aw-surface);
-  border: 1px solid var(--aw-accent);
+  background: var(--panel-hover);
+  border: 1px solid var(--panel-primary);
   border-radius: var(--aw-radius-xs);
   padding: 1px 6px;
   outline: none;
@@ -724,13 +729,13 @@ defineExpose({ updateOverflowHint })
   width: 100%;
   padding-left: 13px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--panel-text-sub);
   line-height: 1.25;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .side-task-item-meta.danger {
-  color: var(--aw-danger);
+  color: var(--panel-red);
 }
 
 .side-task-elapsed {
@@ -755,11 +760,11 @@ defineExpose({ updateOverflowHint })
   width: 22px;
   height: 22px;
   border: none;
-  background: var(--aw-canvas-parchment);
+  background: var(--panel-bg);
   border-radius: var(--aw-radius-xs);
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s;
-  color: var(--aw-ink-muted-48);
+  transition: background-color var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
+  color: var(--panel-muted);
 }
 
 .action-btn:disabled {
@@ -768,26 +773,26 @@ defineExpose({ updateOverflowHint })
 }
 
 .action-confirm {
-  background: rgba(255, 59, 48, 0.12);
-  color: var(--aw-danger);
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
 }
 
 .action-confirm:hover {
-  background: rgba(255, 59, 48, 0.2);
+  background: color-mix(in srgb, var(--panel-red) 20%, transparent);
 }
 
 .action-confirm-edit {
-  background: var(--aw-primary-soft);
-  color: var(--aw-accent);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
 }
 
 .action-confirm-edit:hover {
-  background: var(--aw-primary-lighter);
+  background: color-mix(in srgb, var(--panel-primary) 16%, transparent);
 }
 
 .action-cancel:hover {
-  background: var(--aw-surface-hover);
-  color: var(--aw-ink);
+  background: var(--panel-hover);
+  color: var(--panel-ink);
 }
 
 .side-task-toggle-btn {
@@ -800,20 +805,20 @@ defineExpose({ updateOverflowHint })
   margin-top: 4px;
   padding: 5px 8px;
   border: none;
-  border-radius: var(--aw-radius-sm);
+  border-radius: var(--panel-item-radius);
   background: transparent;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   line-height: 1.3;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s;
+  transition: background-color var(--aw-motion-fast) ease, color var(--aw-motion-fast) ease;
 }
 
 .side-task-toggle-btn:hover {
-  background: var(--aw-surface-hover);
-  color: var(--aw-ink);
+  background: var(--panel-hover);
+  color: var(--panel-ink);
 }
 
 .side-task-toggle-chevron {
@@ -848,16 +853,6 @@ defineExpose({ updateOverflowHint })
     padding-left: 12px;
     font-size: 10.5px;
   }
-}
-
-[data-theme="dark"] .side-task-item.editing,
-[data-theme="dark"] .side-task-item.confirming-delete {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme="dark"] .side-task-title-input {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--aw-accent);
 }
 </style>
 

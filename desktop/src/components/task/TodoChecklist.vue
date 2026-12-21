@@ -150,22 +150,22 @@ defineExpose({ revealFocus })
 }
 
 .todo-empty {
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
+  font-size: var(--panel-text-sub);
+  color: var(--panel-muted);
   padding: 6px 0;
 }
 
 .todo-progress-bar {
   height: 3px;
   margin-bottom: 8px;
-  background: var(--aw-divider-soft);
+  background: var(--panel-line);
   border-radius: var(--aw-radius-pill);
   overflow: hidden;
 }
 
 .todo-progress-fill {
   height: 100%;
-  background: var(--aw-success);
+  background: var(--panel-green);
   border-radius: var(--aw-radius-pill);
   transition: width 0.3s ease;
 }
@@ -209,17 +209,17 @@ defineExpose({ revealFocus })
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   line-height: 1.48;
-  color: var(--aw-ink-muted-80);
+  color: var(--panel-ink-2);
   letter-spacing: var(--aw-tracking);
   padding: 4.5px 8px 4.5px 9px;
-  border-radius: var(--aw-radius-sm);
-  transition: background-color 0.15s ease;
+  border-radius: var(--panel-item-radius);
+  transition: background-color var(--aw-motion-fast) ease;
 }
 
 .todo-item:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
 .todo-icon {
@@ -233,7 +233,7 @@ defineExpose({ revealFocus })
 }
 
 .icon-done {
-  color: var(--aw-success);
+  color: var(--panel-green);
   opacity: 0.78;
 }
 
@@ -241,14 +241,14 @@ defineExpose({ revealFocus })
   width: 6.5px;
   height: 6.5px;
   border-radius: 50%;
-  background: var(--aw-accent);
+  background: var(--panel-primary);
   animation: pulse 1.5s infinite ease-in-out;
 }
 
 .icon-pending {
   width: 10.5px;
   height: 10.5px;
-  border: 1.4px solid var(--aw-hairline);
+  border: 1.4px solid var(--panel-line-strong);
   border-radius: 50%;
   display: inline-block;
 }
@@ -262,7 +262,7 @@ defineExpose({ revealFocus })
 
 /* 进行中：淡主色底 + 左侧内嵌圆角细竖条，聚焦但不生硬 */
 .status-in_progress {
-  background: var(--aw-primary-soft);
+  background: var(--panel-selected);
 }
 
 .status-in_progress::before {
@@ -273,21 +273,21 @@ defineExpose({ revealFocus })
   bottom: 5px;
   width: 2.5px;
   border-radius: 2px;
-  background: var(--aw-accent);
+  background: var(--panel-primary);
 }
 
 .status-in_progress .todo-content {
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   font-weight: 500;
 }
 
 /* 已完成：去删除线，靠轻灰文字 + 柔化绿勾区分层级 */
 .status-completed .todo-content {
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .status-pending .todo-content {
-  color: var(--aw-ink-muted-80);
+  color: var(--panel-ink-2);
 }
 
 @keyframes pulse {

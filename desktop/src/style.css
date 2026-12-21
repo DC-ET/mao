@@ -151,10 +151,11 @@
   --aw-btn-padding: 5px 11px;
 
   /* ============================================
-     面板语义层 —— 中间主模块 / 右侧边栏共用
-     取值与左侧任务栏 --sb-*（components/task/task-index-panel.css）逐项同源，
-     让「表面 / hover / 选中 / 分割线 / 语义色」在三栏是同一套语义，
-     不再出现同语义 3~8 种实现。规则里只引用语义名，不写十六进制；
+     面板语义层 —— 左侧任务栏 / 中间主模块 / 右侧边栏共用
+     这一层是三栏唯一的定义处：左栏原先自持一套 --sb-*（亮/暗各一份拷贝，
+     与本层逐项同值却各存一处，改一边另一边不跟着走），已改为直接引用本层；
+     右栏子组件原先绕过语义层直接用裸 --aw-*（--aw-surface-hover / --aw-primary-soft /
+     --aw-ink-muted-48 …），也已收回本层。规则里只引用语义名，不写十六进制；
      暗色在 [data-theme="dark"] 块整体覆写同一批令牌。
      ============================================ */
   --panel-bg: #f5f5f7;
@@ -163,6 +164,17 @@
   --panel-hover: rgba(0, 0, 0, 0.045);
   --panel-hover-strong: rgba(0, 0, 0, 0.075);
   --panel-selected: rgba(var(--aw-accent-rgb), 0.09);
+  /* 面板里的「主色」一律走 --aw-accent 而非 --aw-primary：后者只在 html[data-accent]
+     预设块里被覆写，[data-theme="dark"] 默认档没覆写它，暗色下仍是 #0066cc，
+     落在 --panel-surface (#252529) 上对比度约 2.3:1，主色文字发闷；
+     --aw-accent 亮/暗/各预设档都有对应值。左右栏此前一个用 accent 一个用 primary，
+     暗色下两栏主色不一致，统一到这一条。 */
+  --panel-primary: var(--aw-accent);
+  /* 主色淡底 / 主色描边：左栏此前散落 rgba(var(--aw-accent-rgb), 0.1 / 0.12) 裸值，
+     右栏用 --aw-primary-soft(0.05) / -hover(0.08) / -lighter(0.10) / -line(0.20)，
+     同一语义四套写法。收口成两条，规则里只引用语义名。 */
+  --panel-primary-soft: rgba(var(--aw-accent-rgb), 0.10);
+  --panel-primary-line: rgba(var(--aw-accent-rgb), 0.20);
   --panel-ink: #1d1d1f;
   --panel-ink-2: #3a3a3c;
   --panel-muted: #6e6e73;
@@ -219,6 +231,19 @@
   --panel-row-height: 26px;
   --panel-row-radius: 6px;
   --panel-row-indent: 12px;
+
+  /* 列表条目圆角：左栏任务行（10px）与右栏子代理 / 边路任务 / 待办行共用。
+     右栏此前用 --aw-radius-sm(8px)，与左栏差 2px。 */
+  --panel-item-radius: 10px;
+
+  /* 面板字阶：左右栏同角色同字号（此前左 13.5 / 12 / 11.5 / 11、右 12.5 / 11 / 10.5
+     各写各的，右栏整体小一档）。取值以左栏为准，右栏同角色向它靠拢；
+     三档字号缩放在下方与 --aw-text-* 同块覆写，左右栏一起缩放
+     （此前左栏用字面量、不吃 data-font-scale，右栏一半吃一半不吃）。 */
+  --panel-text-title: 13.5px;
+  --panel-text-sub: 12px;
+  --panel-text-meta: 11.5px;
+  --panel-text-micro: 11px;
 }
 
 /* ============================================
@@ -492,13 +517,16 @@ html.android-capacitor .management-dialog .el-dialog__body {
   --aw-terminal-bg: #26262a;
   --aw-terminal-header-bg: #26262a;
 
-  /* 面板语义层（与 :root 同名令牌逐项对应，取值同左侧任务栏暗色档） */
+  /* 面板语义层（与 :root 同名令牌逐项对应，暗色整体覆写） */
   --panel-bg: #1c1c1f;
   --panel-surface: #252529;
   --panel-surface-subtle: #202024;
   --panel-hover: rgba(255, 255, 255, 0.06);
   --panel-hover-strong: rgba(255, 255, 255, 0.10);
   --panel-selected: rgba(var(--aw-accent-rgb), 0.16);
+  /* 暗色下淡底要更实才看得见：与 --aw-primary-lighter / -line 的暗色档同值 */
+  --panel-primary-soft: rgba(var(--aw-accent-rgb), 0.18);
+  --panel-primary-line: rgba(var(--aw-accent-rgb), 0.32);
   --panel-ink: #f5f5f7;
   --panel-ink-2: #d1d1d6;
   --panel-muted: #98989f;
@@ -661,6 +689,11 @@ html[data-font-scale='small'] {
   --aw-text-caption: 13px;
   --aw-text-fine: 11px;
   --aw-text-micro: 10px;
+  /* 面板字阶同档缩放：左栏此前用字面量、不吃字号设置，右栏一半吃一半不吃 */
+  --panel-text-title: 12.5px;
+  --panel-text-sub: 11.5px;
+  --panel-text-meta: 11px;
+  --panel-text-micro: 10.5px;
   --el-font-size-base: 12px;
   --el-font-size-small: 11px;
   --el-font-size-extra-small: 11px;
@@ -671,6 +704,10 @@ html[data-font-scale='large'] {
   --aw-text-caption: 15px;
   --aw-text-fine: 13px;
   --aw-text-micro: 11px;
+  --panel-text-title: 14.5px;
+  --panel-text-sub: 13px;
+  --panel-text-meta: 12.5px;
+  --panel-text-micro: 12px;
   --el-font-size-base: 14px;
   --el-font-size-small: 13px;
   --el-font-size-extra-small: 13px;

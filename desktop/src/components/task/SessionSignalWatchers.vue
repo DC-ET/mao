@@ -300,7 +300,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 2px;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   color: var(--panel-muted);
 }
 
@@ -321,16 +321,16 @@ async function toggleStatus(watcher: SignalWatcherView) {
   border: none;
   border-radius: var(--aw-radius-xs);
   background: transparent;
-  color: var(--aw-primary);
+  color: var(--panel-primary);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--aw-motion-fast) ease;
 }
 
 .auto-link-btn:hover {
-  background: var(--aw-primary-soft);
+  background: var(--panel-primary-soft);
 }
 
 .auto-list {
@@ -380,7 +380,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
 .watcher-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--panel-text-title);
   font-weight: 550;
   line-height: 1.35;
   color: var(--panel-ink);
@@ -393,7 +393,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: var(--aw-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   font-weight: 500;
   line-height: 15px;
   white-space: nowrap;
@@ -425,14 +425,14 @@ async function toggleStatus(watcher: SignalWatcherView) {
 .meta-chip {
   padding: 1px 5.5px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   line-height: 15px;
   white-space: nowrap;
 }
 
 .relation-tag.rel-specified {
-  color: var(--aw-primary);
-  background: var(--aw-primary-lighter);
+  color: var(--panel-primary);
+  background: var(--panel-primary-soft);
   font-weight: 500;
 }
 
@@ -461,7 +461,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
 
 .watcher-target code {
   font-family: var(--aw-font-mono);
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   color: var(--panel-ink-2);
 }
 
@@ -470,7 +470,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   line-height: 1.3;
   color: var(--panel-muted);
   font-variant-numeric: tabular-nums;
@@ -486,7 +486,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   border-radius: 4px;
   background: var(--panel-red-soft);
   color: var(--panel-red);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   font-weight: 500;
 }
 
@@ -503,7 +503,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   background: var(--panel-surface);
   color: var(--panel-ink-2);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
@@ -511,16 +511,16 @@ async function toggleStatus(watcher: SignalWatcherView) {
 }
 
 .change-preview-btn:hover {
-  border-color: var(--aw-primary-line);
-  background: var(--aw-primary-soft);
+  border-color: var(--panel-primary-line);
+  background: var(--panel-primary-soft);
 }
 
 .change-preview-label {
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 3px;
-  background: var(--aw-primary-lighter);
-  color: var(--aw-primary);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
   font-size: 10px;
   font-weight: 600;
 }
@@ -532,7 +532,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--aw-font-mono);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
 }
 
 .watcher-actions {
@@ -556,7 +556,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
   background: transparent;
   color: var(--panel-muted);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--panel-text-meta);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -575,7 +575,7 @@ async function toggleStatus(watcher: SignalWatcherView) {
 }
 
 .micro-btn-primary:hover:not(:disabled) {
-  color: var(--aw-primary);
-  background: var(--aw-primary-soft);
+  color: var(--panel-primary);
+  background: var(--panel-primary-soft);
 }
 </style>

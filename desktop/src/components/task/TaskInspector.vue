@@ -1725,7 +1725,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .resize-handle:hover::before,
 .resize-handle:active::before {
-  background: var(--aw-primary);
+  background: var(--panel-primary);
   height: 56px;
 }
 
@@ -1761,7 +1761,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   height: 26px;
   padding: 0 7px;
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   font-weight: 500;
   color: var(--panel-muted);
   background: transparent;
@@ -1794,37 +1794,22 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .inspector-tab.active .tab-icon {
   opacity: 1;
-  color: var(--aw-primary);
+  color: var(--panel-primary);
 }
 
 /* ===== 内容滚动区 ===== */
+/* 与左栏任务列表、本面板的文件 / Git 页签同口径：完全隐藏滚动条，不占位
+   （侧栏本来就窄，常驻滑块会吃掉内容宽度），滚动位置由 .inspector-header.is-scrolled
+   的头部阴影表达。此前这里是 thin + hover 显形 4px 滑块，与其余三处相反。 */
 .inspector-tab-content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.inspector-tab-content:hover {
-  scrollbar-color: var(--panel-line-strong) transparent;
+  scrollbar-width: none;
 }
 
 .inspector-tab-content::-webkit-scrollbar {
-  width: 4px;
-}
-
-.inspector-tab-content::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.inspector-tab-content::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 99px;
-}
-
-.inspector-tab-content:hover::-webkit-scrollbar-thumb {
-  background: var(--panel-line-strong);
+  display: none;
 }
 
 .workspace-scroll {
@@ -1934,7 +1919,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   color: var(--panel-ink);
   letter-spacing: var(--aw-tracking);
   background: var(--panel-surface-subtle);
-  border: 1px solid var(--aw-primary);
+  border: 1px solid var(--panel-primary);
   border-radius: 6px;
   padding: 2px 6px;
   outline: none;
@@ -1960,7 +1945,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   border: none;
   border-radius: var(--aw-radius-pill);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-micro);
   font-weight: 500;
   line-height: 1;
   letter-spacing: var(--aw-tracking);
@@ -2002,8 +1987,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .phase-badge.running {
-  color: var(--aw-primary);
-  background: var(--aw-primary-hover);
+  color: var(--panel-primary);
+  background: var(--panel-primary-soft);
 }
 
 .phase-badge.waiting {
@@ -2052,8 +2037,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .context-badge:hover {
-  color: var(--aw-primary);
-  background: var(--aw-primary-hover);
+  color: var(--panel-primary);
+  background: var(--panel-primary-soft);
 }
 
 .context-badge.tone-warn {
@@ -2088,7 +2073,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   transition: stroke-dashoffset 0.25s ease, stroke 0.2s ease;
 }
 
-.ctx-ring-fill.is-calm { stroke: var(--aw-primary); }
+.ctx-ring-fill.is-calm { stroke: var(--panel-primary); }
 .ctx-ring-fill.is-warn { stroke: var(--panel-amber); }
 .ctx-ring-fill.is-alert { stroke: var(--panel-red); }
 
@@ -2121,14 +2106,14 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .card-eyebrow {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   font-weight: 600;
   color: var(--panel-muted);
   line-height: 1.3;
 }
 
 .eyebrow-hint {
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   color: var(--panel-muted-light);
   opacity: 0;
   transition: opacity var(--aw-motion-fast) ease;
@@ -2221,7 +2206,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .workspace-info-row.is-clickable:focus-visible {
-  outline: 1px solid var(--aw-accent);
+  outline: 1px solid var(--panel-primary);
   outline-offset: -1px;
 }
 
@@ -2319,7 +2304,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .git-summary-row:focus-visible,
 .env-vars-entry:focus-visible {
-  outline: 1px solid var(--aw-accent);
+  outline: 1px solid var(--panel-primary);
   outline-offset: -1px;
 }
 
@@ -2340,7 +2325,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .git-repo-item:hover .git-repo-name {
-  color: var(--aw-primary);
+  color: var(--panel-primary);
 }
 
 .git-repo-name {
@@ -2376,7 +2361,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .git-unavailable-note {
   width: 100%;
   color: var(--panel-muted);
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
 }
 
 /* ===== 3~5. 可折展活动卡片（进度 / 自动化组合 / 衍生任务组合） ===== */
@@ -2436,7 +2421,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   color: var(--panel-muted);
 }
 
-.section-icon.is-accent { color: var(--aw-primary); }
+.section-icon.is-accent { color: var(--panel-primary); }
 .section-icon.is-success { color: var(--panel-green); }
 .section-icon.is-danger { color: var(--panel-red); }
 .section-icon.is-teal { color: var(--tab-side-task); }
@@ -2453,7 +2438,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .section-count {
   padding: 1px 6.5px;
   border-radius: var(--aw-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   line-height: 15px;
@@ -2468,8 +2453,8 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .section-count.tone-primary {
-  background: var(--aw-primary-lighter);
-  color: var(--aw-primary);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
 }
 
 .section-count.tone-green {
@@ -2575,7 +2560,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .card-progress-fill {
   height: 100%;
   border-radius: var(--aw-radius-pill);
-  background: var(--aw-primary);
+  background: var(--panel-primary);
   transition: width 0.3s ease;
 }
 
@@ -2616,30 +2601,30 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   min-height: 30px;
   padding: 2px 9px 2px 10px;
   border-radius: var(--aw-radius-sm);
-  background: var(--aw-surface-pearl);
-  box-shadow: 0 0 0 1px var(--aw-hairline) inset;
+  background: var(--panel-surface-subtle);
+  box-shadow: 0 0 0 1px var(--panel-line-strong) inset;
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 
 .git-repo-select :deep(.el-select__wrapper:hover) {
-  background: var(--aw-surface);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--aw-primary) 35%, var(--aw-hairline)) inset;
+  background: var(--panel-surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--panel-primary) 35%, var(--panel-line-strong)) inset;
 }
 
 .git-repo-select :deep(.el-select__wrapper.is-focused) {
-  background: var(--aw-surface);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-primary) 22%, transparent),
-              0 0 0 1px var(--aw-primary) inset;
+  background: var(--panel-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--panel-primary) 22%, transparent),
+              0 0 0 1px var(--panel-primary) inset;
 }
 
 .git-repo-select :deep(.el-select__selected-item),
 .git-repo-select :deep(.el-select__input) {
   font-family: var(--aw-font-mono);
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
 }
 
 :global(.git-repo-select-popper.el-select__popper) {
-  border: 1px solid var(--aw-hairline);
+  border: 1px solid var(--panel-line-strong);
   border-radius: var(--aw-radius-md);
   box-shadow: var(--aw-shadow-product);
   overflow: hidden;
@@ -2656,16 +2641,16 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   height: 32px;
   padding: 0 9px;
   border-radius: 7px;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
 }
 
 :global(.git-repo-select-popper .el-select-dropdown__item.is-hovering) {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
 :global(.git-repo-select-popper .el-select-dropdown__item.is-selected) {
-  background: var(--aw-primary-lighter);
-  color: var(--aw-primary);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
 }
 
 :global(.git-repo-option-name) {
@@ -2674,7 +2659,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--aw-font-mono);
-  color: var(--aw-ink);
+  color: var(--panel-ink);
 }
 
 :global(.git-repo-option-branch) {
@@ -2683,13 +2668,13 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   font-family: var(--aw-font-mono);
 }
 
 :global(.git-repo-select-popper .el-select-dropdown__item.is-selected .git-repo-option-name),
 :global(.git-repo-select-popper .el-select-dropdown__item.is-selected .git-repo-option-branch) {
-  color: var(--aw-primary);
+  color: var(--panel-primary);
 }
 
 .git-branch {
@@ -2725,7 +2710,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .git-retry {
   border: none;
   background: transparent;
-  color: var(--aw-primary);
+  color: var(--panel-primary);
   cursor: pointer;
   font-size: var(--aw-text-caption);
 }
@@ -2754,7 +2739,7 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 
 .workspace-copy-btn:hover {
   background: var(--panel-hover);
-  color: var(--aw-primary);
+  color: var(--panel-primary);
 }
 
 /* 文件树、Git 变更列表在子组件里滚动，隐藏滚动条 */
