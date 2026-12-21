@@ -41,7 +41,16 @@
             </el-select>
           </el-form-item>
           <el-form-item label="模型标识" prop="modelId">
-            <el-input v-model="form.modelId" placeholder="例如: gpt-4o, mimo-v2.5-tts" />
+            <div class="model-id-row">
+              <el-input v-model="form.modelId" placeholder="例如: gpt-4o, mimo-v2.5-tts" />
+              <el-button
+                v-if="!isDecisionType"
+                :loading="remoteListLoading"
+                @click="handleFetchRemoteModels"
+              >
+                拉取模型列表
+              </el-button>
+            </div>
           </el-form-item>
           <el-form-item v-if="isTextType" label="上下文窗口">
             <el-input-number
@@ -222,13 +231,48 @@
       </el-button>
     </template>
   </ResponsiveDialog>
+
+  <el-dialog
+    v-model="remoteListDialogVisible"
+    title="选择模型"
+    width="480px"
+    append-to-body
+    :close-on-click-modal="false"
+  >
+    <div class="remote-list-toolbar">
+      <el-input
+        v-model="remoteListKeyword"
+        clearable
+        placeholder="搜索模型标识"
+      />
+      <el-button :loading="remoteListLoading" @click="handleFetchRemoteModels">刷新</el-button>
+    </div>
+    <div v-if="remoteListError" class="remote-list-tip remote-list-error">{{ remoteListError }}</div>
+    <div v-else-if="remoteListLoading" class="remote-list-tip">正在拉取模型列表…</div>
+    <div v-else-if="filteredRemoteModels.length === 0" class="remote-list-tip">
+      {{ remoteListModels.length === 0 ? '供应商未返回模型' : '没有匹配的模型' }}
+    </div>
+    <div v-else class="remote-list-items">
+      <div
+        v-for="item in filteredRemoteModels"
+        :key="item.id"
+        class="remote-list-item"
+        :class="{ selected: item.id === form.modelId }"
+        @click="selectRemoteModel(item.id)"
+      >
+        <span class="remote-list-id">{{ item.id }}</span>
+        <el-tag v-if="item.existing" size="small" type="info">已存在</el-tag>
+      </div>
+    </div>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, reactive } from 'vue'
-import { api, apiGet } from '../../api'
+import { api, apiGet, apiPost } from '../../api'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
+import type { RemoteModelListResult } from '@mao/contracts'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import {
   DECISION_CHANNEL_PRESETS,
@@ -315,6 +359,66 @@ const submitting = ref(false)
 const formRef = ref<FormInstance>()
 const providerOptions = ref<string[]>([])
 const activeTab = ref<'basic' | 'access' | 'price'>('basic')
+
+// 拉取模型列表：候选来自供应商 GET {baseUrl}/models，单选回填「模型标识」。
+const remoteListDialogVisible = ref(false)
+const remoteListLoading = ref(false)
+const remoteListError = ref('')
+const remoteListKeyword = ref('')
+const remoteListModels = ref<RemoteModelListResult['models']>([])
+
+const filteredRemoteModels = computed(() => {
+  const keyword = remoteListKeyword.value.trim().toLowerCase()
+  if (!keyword) return remoteListModels.value
+  return remoteListModels.value.filter((item) => item.id.toLowerCase().includes(keyword))
+})
+
+async function handleFetchRemoteModels() {
+  const baseUrl = form.baseUrl.trim()
+  if (!baseUrl) {
+    activeTab.value = 'access'
+    ElMessage.warning('请先在「接入配置」填写 API 地址')
+    return
+  }
+  const effectiveAuthType = isDecisionType.value ? 'api_key' : form.authType
+  const existingModelId = isEdit.value ? props.modelData?.id : undefined
+  if (effectiveAuthType !== 'ecp' && !form.apiKey.trim() && existingModelId == null) {
+    activeTab.value = 'access'
+    ElMessage.warning('请先在「接入配置」填写 API Key')
+    return
+  }
+  if (!remoteListDialogVisible.value) {
+    remoteListKeyword.value = ''
+    remoteListModels.value = []
+  }
+  remoteListDialogVisible.value = true
+  remoteListLoading.value = true
+  remoteListError.value = ''
+  try {
+    const result = await apiPost<RemoteModelListResult>('/models/remote-list', {
+      baseUrl,
+      apiProtocol: isImageType.value ? '' : form.apiProtocol,
+      modelType: form.modelType,
+      apiKey: effectiveAuthType === 'ecp' ? '' : form.apiKey,
+      authType: effectiveAuthType,
+      clientImpersonation: form.clientImpersonation,
+      existingModelId
+    }, { skipErrorToast: true })
+    remoteListModels.value = result?.models ?? []
+  } catch (e) {
+    const responseMessage = (e as { response?: { data?: { message?: string } } })?.response?.data?.message
+    remoteListError.value = responseMessage || (e as Error)?.message || '拉取模型列表失败'
+    remoteListModels.value = []
+  } finally {
+    remoteListLoading.value = false
+  }
+}
+
+function selectRemoteModel(modelId: string) {
+  form.modelId = modelId
+  remoteListDialogVisible.value = false
+  formRef.value?.clearValidate('modelId')
+}
 
 const FIELD_TAB: Record<string, 'basic' | 'access' | 'price'> = {
   modelType: 'basic',
@@ -442,6 +546,10 @@ watch(audioDefaultDisabled, (disabled) => {
 watch(() => props.visible, (val) => {
   if (!val) return
   activeTab.value = 'basic'
+  remoteListDialogVisible.value = false
+  remoteListModels.value = []
+  remoteListError.value = ''
+  remoteListKeyword.value = ''
   void loadEcpAvailability()
   if (props.modelData) {
     Object.assign(form, {
@@ -576,5 +684,57 @@ async function handleSubmit() {
 }
 .api-suffix {
   font-family: monospace;
+}
+.model-id-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.model-id-row .el-input {
+  flex: 1;
+}
+.remote-list-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.remote-list-toolbar .el-input {
+  flex: 1;
+}
+.remote-list-tip {
+  padding: 28px 0;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.remote-list-error {
+  color: var(--el-color-danger);
+  word-break: break-word;
+}
+.remote-list-items {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+.remote-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-family: monospace;
+  font-size: 13px;
+}
+.remote-list-item:hover {
+  background: var(--el-fill-color-light);
+}
+.remote-list-item.selected {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.remote-list-id {
+  word-break: break-all;
 }
 </style>

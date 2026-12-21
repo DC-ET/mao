@@ -78,6 +78,19 @@ export interface ModelListFilter {
   clientVisible?: number | null;
 }
 
+/** 管理后台「拉取模型列表」候选项：id 为上游模型标识。 */ 
+export interface RemoteModelItem {
+  id: string;
+  /** 系统中是否已有同类型、同模型标识的配置（编辑当前模型时不计自身）。 */ 
+  existing: boolean;
+}
+
+/** POST /v1/models/remote-list 的返回体。 */ 
+export interface RemoteModelListResult {
+  models: RemoteModelItem[];
+  total: number;
+}
+
 /** 特色工具模型候选项（2026-11-27 特色工具模型绑定）：只含启用、未软删、协议兼容（audio）的模型。 */
 export interface FeaturedModelOption {
   id: number;

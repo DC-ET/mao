@@ -46,6 +46,17 @@ interface UpdateStatusRequest {
   status?: number;
 }
 
+interface RemoteModelListRequest {
+  baseUrl?: string;
+  apiProtocol?: string;
+  modelType?: string;
+  apiKey?: string;
+  authType?: string;
+  clientImpersonation?: string;
+  /** 编辑已有模型时传入：Key 留空则用库中已存 Key，并避免把当前模型自身标成「已存在」。 */
+  existingModelId?: number | null;
+}
+
 export function registerModelRoutes(app: FastifyInstance, deps: ModelRouteDeps): void {
   const { modelService, permissionService } = deps;
 
@@ -141,6 +152,23 @@ export function registerModelRoutes(app: FastifyInstance, deps: ModelRouteDeps):
     const reveal = await revealApiKey(request);
     const model = await modelService.getDefaultModel();
     return sendOk(reply, model != null ? toVO(model, reveal) : undefined);
+  });
+
+  // 管理后台模型表单「拉取模型列表」：用表单当前地址/Key 向上游 GET /models。
+  app.post('/v1/models/remote-list', async (request, reply) => {
+    const userId = requireUserId(request);
+    await requirePermission(permissionService, userId, 'model:write');
+    const body = bodyOf<RemoteModelListRequest>(request);
+    const result = await modelService.fetchRemoteModels({
+      baseUrl: body.baseUrl,
+      apiProtocol: body.apiProtocol,
+      modelType: body.modelType,
+      apiKey: body.apiKey,
+      authType: body.authType,
+      clientImpersonation: body.clientImpersonation,
+      existingModelId: body.existingModelId,
+    }, userId);
+    return sendOk(reply, result);
   });
 
   app.get('/v1/models/:id', async (request, reply) => {

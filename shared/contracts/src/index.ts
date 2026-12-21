@@ -36,7 +36,7 @@ export type { AgentReportCategory, AgentReportSeverity, AgentReportStatus } from
 export type { ContainerEntrySummary, ContainerAdminRow, ContainerRecycleStatus, ContainerRecycleResult } from './container';
 export type { ToolVO } from './tool';
 export type { UserInfoVO, LoginVO } from './user';
-export type { ModelVO, ModelPageResult, ModelListFilter, ClientImpersonation, ApiProtocol, EffortValue, ModelAuthType, FeaturedModelOption, FeaturedModelAvailability } from './model';
+export type { ModelVO, ModelPageResult, ModelListFilter, ClientImpersonation, ApiProtocol, EffortValue, ModelAuthType, FeaturedModelOption, FeaturedModelAvailability, RemoteModelItem, RemoteModelListResult } from './model';
 export type { UserAgentModelItemVO, UserAgentModelListVO } from './user-agent-model';
 export type { ExperienceVO, SuggestedQuestionVO, AgentVO, AgentAvatarUploadVO, AgentFeaturedTool } from './agent';
 export type { WeixinPreferenceVO, TaskPanelPreferenceState } from './preference';
