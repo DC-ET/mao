@@ -3,7 +3,7 @@
     <template v-if="!panelCollapsed">
       <div class="resize-handle" @mousedown="onResizeStart" @touchstart.prevent="onResizeStart"></div>
 
-      <!-- 顶部吸顶分段页签栏：带图标与 Git 变更实时徽标，滚动时透出轻阴影 -->
+      <!-- 顶部吸顶分段页签栏：带图标，滚动时透出轻阴影 -->
       <div class="inspector-header" :class="{ 'is-scrolled': isWorkspaceScrolled && inspectorActiveTab === 'workspace' }">
         <div class="inspector-tabs" role="tablist" aria-label="任务面板">
           <button
@@ -52,7 +52,6 @@
               <path d="M4.5 5.25v5.5M11.5 7.75c0 2-1.2 2.75-3.2 2.75H4.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
             </svg>
             <span>Git</span>
-            <span v-if="gitTabBadgeCount > 0" class="tab-badge">{{ gitTabBadgeCount > 99 ? '99+' : gitTabBadgeCount }}</span>
           </button>
         </div>
       </div>
@@ -1166,12 +1165,6 @@ const showGitTab = computed(() => {
   return gitLoading.value
 })
 
-/** Git 页签角标计数：多仓库显示有变更的仓库数，单仓库显示变更文件数。 */
-const gitTabBadgeCount = computed(() => {
-  if (multiRepoMode.value) return changedRepos.value.length
-  return gitStatus.value?.changedFileCount ?? 0
-})
-
 // 上下文详情抽屉：任何有会话 id 的可检视对象都能打开（子代理除外）
 const showContextDrawer = computed(() => !!props.sessionId && props.viewType !== 'subagent')
 
@@ -1802,22 +1795,6 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 .inspector-tab.active .tab-icon {
   opacity: 1;
   color: var(--aw-primary);
-}
-
-.tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--aw-radius-pill);
-  background: var(--aw-primary-lighter);
-  color: var(--aw-primary);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
 }
 
 /* ===== 内容滚动区 ===== */

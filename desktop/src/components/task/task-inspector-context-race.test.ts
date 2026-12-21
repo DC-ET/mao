@@ -791,3 +791,11 @@ describe('TaskInspector 关联定时任务与信号哨兵专区', () => {
     expect(sub.pageText()).not.toContain('信号哨兵')
   })
 })
+
+describe('TaskInspector Git 页签', () => {
+  it('只显示 Git 文字，不带变更数量徽标', () => {
+    const src = readFileSync(new URL('./TaskInspector.vue', import.meta.url), 'utf8')
+    expect(src).not.toContain('gitTabBadgeCount')
+    expect(src).not.toContain('class="tab-badge"')
+  })
+})
