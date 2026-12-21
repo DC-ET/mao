@@ -1,7 +1,7 @@
 <template>
   <!-- 会话执行端提示（技术方案 2026-11-05 §4.1-3）：LOCAL 会话且当前设备不是绑定执行端时，
        在消息列表顶部提示执行端状态；当前设备即绑定设备时完全不渲染（无信息量）。
-       两态同款柔和实底细条（历史锚点条语言：无边框、8px 圆角、吸顶），仅文字颜色区分：
+       两态同款柔和实底胶囊（按文案宽度收缩、无边框、吸顶），仅文字颜色区分：
        warning 橙（未登记 / 他端离线）、info 绿（绑定他端在线）。 -->
   <div
     v-if="visible"
@@ -64,7 +64,7 @@ const bannerText = computed(() => {
 </script>
 
 <style scoped>
-/* 两态同款柔和实底细条（历史锚点条语言）：无边框、8px 圆角、吸顶；
+/* 两态同款柔和实底胶囊：按文案宽度收缩、无边框、吸顶；
    严重度 / 语义仅由文字颜色区分——warning 橙、info 绿（主题无关令牌）。 */
 .local-target-banner {
   position: sticky;
@@ -73,9 +73,11 @@ const bannerText = computed(() => {
   display: flex;
   align-items: center;
   gap: 5px;
+  width: fit-content;
+  max-width: 100%;
   margin: 0 0 10px;
-  padding: 5px 10px;
-  border-radius: var(--aw-radius-sm);
+  padding: 4px 12px;
+  border-radius: var(--aw-radius-pill);
   background: var(--aw-surface-hover);
   font-size: var(--aw-text-fine);
   line-height: 1.5;
@@ -94,6 +96,7 @@ const bannerText = computed(() => {
 }
 
 .local-target-banner .banner-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
