@@ -173,8 +173,8 @@ defineExpose({ updateOverflowHint })
 
 .subagent-empty {
   padding: 6px 0;
-  font-size: var(--aw-text-fine);
-  color: var(--aw-ink-muted-48);
+  font-size: var(--panel-text-sub);
+  color: var(--panel-muted);
 }
 
 .subagent-list {
@@ -223,26 +223,26 @@ defineExpose({ updateOverflowHint })
   align-items: stretch;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: var(--aw-radius-sm);
+  border-radius: var(--panel-item-radius);
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color var(--aw-motion-fast) ease;
 }
 
 .subagent-item:hover {
-  background: var(--aw-surface-hover);
+  background: var(--panel-hover);
 }
 
+/* 选中态与左栏任务行同口径：--panel-selected 淡主色底 + 主色标题，不加粗不描边 */
 .subagent-item.active {
-  background: var(--aw-primary-soft);
+  background: var(--panel-selected);
 }
 
 .subagent-item.active .subagent-title {
-  color: var(--aw-accent);
-  font-weight: 500;
+  color: var(--panel-primary);
 }
 
 .subagent-item:focus-visible {
-  outline: 1px solid var(--aw-accent);
+  outline: 1px solid var(--panel-primary);
   outline-offset: -1px;
 }
 
@@ -259,25 +259,27 @@ defineExpose({ updateOverflowHint })
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--aw-ink-muted-48);
+  background: var(--panel-muted-light);
 }
 
 .subagent-phase-dot.running {
-  background: var(--aw-accent);
+  background: var(--panel-primary);
 }
 
-.subagent-phase-dot.waiting { background: var(--aw-status-waiting); }
-.subagent-phase-dot.completed { background: var(--aw-status-success); }
-.subagent-phase-dot.failed { background: var(--aw-status-danger); }
+.subagent-phase-dot.waiting { background: var(--panel-amber); }
+.subagent-phase-dot.completed { background: var(--panel-green); }
+.subagent-phase-dot.failed { background: var(--panel-red); }
 .subagent-phase-dot.cancelled,
-.subagent-phase-dot.idle { background: var(--aw-ink-muted-48); }
+.subagent-phase-dot.idle { background: var(--panel-muted-light); }
 
 .subagent-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--panel-text-title);
+  /* 与左栏任务行同字重（500）：选中不再单独加粗，避免整列跳档 */
+  font-weight: 500;
   line-height: 1.38;
-  color: var(--aw-ink);
+  color: var(--panel-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -292,9 +294,9 @@ defineExpose({ updateOverflowHint })
   width: 100%;
   padding-left: 13px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--panel-text-sub);
   line-height: 1.25;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
 }
 
 .subagent-type {
@@ -327,11 +329,11 @@ defineExpose({ updateOverflowHint })
   margin-top: 4px;
   padding: 5px 8px;
   border: none;
-  border-radius: var(--aw-radius-sm);
+  border-radius: var(--panel-item-radius);
   background: transparent;
-  color: var(--aw-ink-muted-48);
+  color: var(--panel-muted);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   line-height: 1.3;
   white-space: nowrap;
   cursor: pointer;
@@ -339,8 +341,8 @@ defineExpose({ updateOverflowHint })
 }
 
 .subagent-toggle-btn:hover {
-  background: var(--aw-surface-hover);
-  color: var(--aw-ink);
+  background: var(--panel-hover);
+  color: var(--panel-ink);
 }
 
 .subagent-toggle-chevron {

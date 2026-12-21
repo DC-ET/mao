@@ -335,7 +335,7 @@ function handleSaved(updated: ScheduledTask) {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 2px;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   color: var(--panel-muted);
 }
 
@@ -356,16 +356,16 @@ function handleSaved(updated: ScheduledTask) {
   border: none;
   border-radius: var(--aw-radius-xs);
   background: transparent;
-  color: var(--aw-primary);
+  color: var(--panel-primary);
   font-family: inherit;
-  font-size: var(--aw-text-fine);
+  font-size: var(--panel-text-sub);
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--aw-motion-fast) ease;
 }
 
 .auto-link-btn:hover {
-  background: var(--aw-primary-soft);
+  background: var(--panel-primary-soft);
 }
 
 .auto-list {
@@ -422,7 +422,7 @@ function handleSaved(updated: ScheduledTask) {
 .sched-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--panel-text-title);
   font-weight: 550;
   line-height: 1.35;
   color: var(--panel-ink);
@@ -435,7 +435,7 @@ function handleSaved(updated: ScheduledTask) {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: var(--aw-radius-pill);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   font-weight: 500;
   line-height: 15px;
   white-space: nowrap;
@@ -461,7 +461,7 @@ function handleSaved(updated: ScheduledTask) {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   line-height: 1.3;
 }
 
@@ -471,7 +471,7 @@ function handleSaved(updated: ScheduledTask) {
   background: var(--panel-hover);
   color: var(--panel-ink-2);
   font-family: var(--aw-font-mono);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -489,7 +489,7 @@ function handleSaved(updated: ScheduledTask) {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   line-height: 1.3;
 }
 
@@ -502,7 +502,7 @@ function handleSaved(updated: ScheduledTask) {
 .exec-skipped,
 .exec-missed { color: var(--panel-amber); }
 .exec-running,
-.exec-queued { color: var(--aw-primary); }
+.exec-queued { color: var(--panel-primary); }
 .exec-cancelled { color: var(--panel-muted); }
 
 .telemetry-muted {
@@ -515,7 +515,7 @@ function handleSaved(updated: ScheduledTask) {
   border-radius: 4px;
   background: var(--panel-red-soft);
   color: var(--panel-red);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
   font-weight: 500;
 }
 
@@ -540,7 +540,7 @@ function handleSaved(updated: ScheduledTask) {
   background: transparent;
   color: var(--panel-muted);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--panel-text-meta);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -559,8 +559,8 @@ function handleSaved(updated: ScheduledTask) {
 }
 
 .micro-btn-primary:hover:not(:disabled) {
-  color: var(--aw-primary);
-  background: var(--aw-primary-soft);
+  color: var(--panel-primary);
+  background: var(--panel-primary-soft);
 }
 
 .micro-btn-icon {
@@ -570,8 +570,8 @@ function handleSaved(updated: ScheduledTask) {
 }
 
 .micro-btn-icon.active {
-  background: var(--aw-primary-soft);
-  color: var(--aw-primary);
+  background: var(--panel-selected);
+  color: var(--panel-primary);
 }
 
 .sched-detail {
@@ -587,7 +587,7 @@ function handleSaved(updated: ScheduledTask) {
   border-radius: 6px;
   background: var(--panel-surface);
   border: 1px solid var(--panel-line);
-  font-size: 11.5px;
+  font-size: var(--panel-text-meta);
   line-height: 1.45;
   color: var(--panel-ink-2);
   display: -webkit-box;
@@ -601,7 +601,7 @@ function handleSaved(updated: ScheduledTask) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   font-weight: 600;
   color: var(--panel-muted);
 }
@@ -627,7 +627,7 @@ function handleSaved(updated: ScheduledTask) {
 }
 
 .detail-empty {
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   color: var(--panel-muted);
   padding: 2px 0;
 }
@@ -646,7 +646,7 @@ function handleSaved(updated: ScheduledTask) {
   padding: 3px 5px;
   border-radius: 5px;
   background: var(--panel-surface);
-  font-size: 11px;
+  font-size: var(--panel-text-meta);
   line-height: 1.3;
 }
 
@@ -671,7 +671,7 @@ function handleSaved(updated: ScheduledTask) {
   margin-left: auto;
   color: var(--panel-muted);
   font-family: var(--aw-font-mono);
-  font-size: 10.5px;
+  font-size: var(--panel-text-micro);
 }
 
 .run-err {
