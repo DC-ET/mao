@@ -111,6 +111,10 @@ export class SubagentExecutionRecoveryService {
       if (!await lease.check()) return;
       const collector = run.collector;
       const cancelled = cancel.get();
+      // 蓝绿排空复用取消标记停循环（DRAIN）：中断语义由下一轮恢复还原，台账不得落终态，
+      // 否则 recover 只认 RUNNING/RECOVERING，恢复链路永久跳过（2026-12-21 部署排空事故）。
+      // 保持 RECOVERING，租约关闭失效后由恢复协调器重新入队。
+      if (cancelled && this.agentLoop.getCancelReason(child.id!) === 'DRAIN') return;
       const status = cancelled ? 'CANCELLED' : collector.error ? 'FAILED' : 'COMPLETED';
       let result = cancelled ? '后台子代理已取消' : collector.getResult();
       if (!result) {
@@ -140,6 +144,7 @@ export class SubagentExecutionRecoveryService {
     } catch (error) {
       if (!await lease.check()) return;
       if (cancel?.get()) {
+        if (this.agentLoop.getCancelReason(child.id!) === 'DRAIN') return;
         if (await this.executionMapper.updateTerminal(execution, { status: 'CANCELLED', result: '后台子代理已取消' })) {
           await this.sessionService.updatePhase(child.id!, 'CANCELLED');
         }

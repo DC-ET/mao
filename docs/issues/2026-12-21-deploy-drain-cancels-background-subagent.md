@@ -3,7 +3,7 @@
 > 发现时间：2026-12-21 23:11（用户反馈「部署后主会话说子代理被取消」）
 > 现象载体：后台子代理执行 `#832`（父会话 `#3837`「查看大表清理方案」→ 子会话 `#4522`「监控归档任务#564」，agent_type=worker，invocation_type=BACKGROUND）；触发部署的会话 `#564`「重新部署下 mao」
 > 严重程度：中（后台子代理被误判为取消，运行约 2 小时的工作丢失，父会话收到「已取消」通知；主会话自身可正常续跑。不破坏数据，但长任务在部署窗口会被打断且无法自动恢复）
-> 当前状态：**未修复**（本文仅记录现象、根因与修复建议）
+> 当前状态：**已修复**（2026-12-22：采纳建议 2 的「取消原因」变体——不动 `ledger.terminal()` 的相位守卫（恢复续跑本身持有 `RESUMING` 相位，相位守卫会误伤），改在 `runBackground()` 与 `recoverOwned()` 的取消出口按 `AgentLoop.getCancelReason(childId)==='DRAIN'` 跳过终态写入与投递，台账保持 `RUNNING`/`RECOVERING` 待新实例按租约接管；WS 重试路径原有 `deployResume` 守卫不变。回归测试见 `background-subagent-manager.spec.ts`、`subagent-execution-recovery.service.spec.ts`）
 
 ---
 

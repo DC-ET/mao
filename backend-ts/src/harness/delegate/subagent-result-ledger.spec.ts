@@ -54,7 +54,8 @@ function fixture() {
   const recordSubagentDone = vi.fn();
   const broadcastCompletionNotice = vi.fn();
   const finishSubagent = vi.fn();
-  const loop = { getCancelFlag: vi.fn(), registerCancelFlag: () => new AtomicBoolean(), removeCancelFlag: vi.fn() };
+  const loop = { getCancelFlag: vi.fn(), registerCancelFlag: () => new AtomicBoolean(),
+    getCancelReason: vi.fn(() => undefined), removeCancelFlag: vi.fn() };
   const submit = vi.fn();
   const executeVisible = vi.fn(async () => ({ executionId: 'worker-run' }));
   const deps = {

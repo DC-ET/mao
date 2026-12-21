@@ -221,3 +221,85 @@ describe('回归（subagent-execution-recovery.service）', () => {
     });
   });
 });
+
+describe('SubagentExecutionRecoveryService 排空中断', () => {
+  const execution = {
+    id: 55, parentSessionId: 1, childSessionId: 2, status: 'RUNNING',
+    invocationType: 'BACKGROUND', agentType: 'coder', startedAt: '2026-12-21 21:13:56',
+  };
+
+  function drainHarness(cancelReason: string | undefined, flag: { value: boolean }) {
+    const cancelFlag = { get: () => flag.value, set: (v: boolean) => { flag.value = v; } };
+    const agentLoop = {
+      registerCancelFlag: vi.fn(() => cancelFlag),
+      getCancelFlag: vi.fn(() => cancelFlag),
+      getCancelReason: vi.fn(() => cancelReason),
+      removeCancelFlag: vi.fn(),
+    };
+    const executionMapper = {
+      keepAlive: () => ({ close: vi.fn(), bind: vi.fn(), check: vi.fn(async () => true) }),
+      claimRecovering: vi.fn(async () => true),
+      updateTerminal: vi.fn(async () => true),
+    };
+    const sessionMapper = {
+      selectById: vi.fn(async (id: number) => ({ id, phase: 'RUNNING', userId: 7, executionMode: 'CLOUD' })),
+    };
+    const sessionService = {
+      updatePhase: vi.fn(async () => undefined),
+      getMessagesAfterId: vi.fn(async () => []),
+      saveMessage: vi.fn(async () => undefined),
+      cleanupIncompleteTailAfterId: vi.fn(async () => undefined),
+    };
+    const visibilityService = {
+      executeVisible: vi.fn(async () => ({ collector: { getResult: () => null }, executionId: 'run-1' })),
+      finishSubagent: vi.fn(async () => undefined),
+    };
+    const service = new SubagentExecutionRecoveryService(
+      executionMapper as never, sessionMapper as never, sessionService as never,
+      { loadValidated: vi.fn(async () => null), boundaryOf: vi.fn(() => 0) } as never,
+      { getDefinition: vi.fn(() => ({ name: 'coder' })) } as never,
+      vi.fn(async () => ({ currentRound: 0 })) as never,
+      agentLoop as never, visibilityService as never,
+      { isConnected: vi.fn(async () => true), setTargetForSession: vi.fn(), removeSession: vi.fn() } as never,
+    );
+    return { service, executionMapper, sessionService, visibilityService };
+  }
+
+  it('恢复执行中遭遇 DRAIN 排空：不落终态、不收相位，留给下一轮恢复', async () => {
+    const { service, executionMapper, sessionService, visibilityService } = drainHarness('DRAIN', { value: false });
+    visibilityService.executeVisible.mockImplementationOnce(async (_child, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      return { collector: { getResult: () => null }, executionId: 'run-1' };
+    });
+    await service.recover(execution as never);
+    expect(visibilityService.executeVisible).toHaveBeenCalledOnce();
+    expect(executionMapper.updateTerminal).not.toHaveBeenCalled();
+    expect(visibilityService.finishSubagent).not.toHaveBeenCalled();
+    expect(sessionService.updatePhase).not.toHaveBeenCalledWith(2, 'CANCELLED');
+  });
+
+  it('恢复执行中异常且为 DRAIN 排空：不落 CANCELLED 终态', async () => {
+    const { service, executionMapper, visibilityService } = drainHarness('DRAIN', { value: false });
+    // 排空先置位取消标志，通道拆除随后令执行抛错——走 recoverOwned 的 catch 分支。
+    visibilityService.executeVisible.mockImplementationOnce(async (_child, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      throw new Error('channel closed');
+    });
+    await service.recover(execution as never);
+    expect(executionMapper.updateTerminal).not.toHaveBeenCalled();
+  });
+
+  it('恢复执行中被用户取消（非 DRAIN）：仍按取消落终态', async () => {
+    const { service, executionMapper, sessionService, visibilityService } = drainHarness('USER', { value: false });
+    visibilityService.executeVisible.mockImplementationOnce(async (_child, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      return { collector: { getResult: () => null }, executionId: 'run-1' };
+    });
+    await service.recover(execution as never);
+    expect(executionMapper.updateTerminal).toHaveBeenCalledWith(execution, expect.objectContaining({
+      status: 'CANCELLED', result: '后台子代理已取消',
+    }));
+    // 恢复续跑的收相位走 finishSubagent，而非直接 updatePhase。
+    expect(visibilityService.finishSubagent).toHaveBeenCalledWith(2, 7, 'CANCELLED', 'run-1', undefined);
+  });
+});

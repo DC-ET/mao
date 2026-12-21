@@ -148,3 +148,96 @@ describe('BackgroundSubagentManager.spawn child title', () => {
     expect(createBackground).toHaveBeenCalledWith({ id: 1 }, 'worker', '短任务', expected, 'tc');
   });
 });
+
+describe('BackgroundSubagentManager.runBackground 停机排空', () => {
+  const row = { id: 7, parentSessionId: 1, childSessionId: 42, parentEpoch: 0, attemptNo: 1,
+    invocationType: 'BACKGROUND', recoveryToken: 'tok', agentType: 'worker' } as never;
+  const child = { id: 42, parentSessionId: 1 } as never;
+
+  function drainHarness(cancelReason: string | undefined, flag: { value: boolean }) {
+    const cancelFlag = { get: () => flag.value, set: (v: boolean) => { flag.value = v; } };
+    const agentLoop = {
+      registerCancelFlag: vi.fn(() => cancelFlag),
+      getCancelFlag: vi.fn(() => cancelFlag),
+      getCancelReason: vi.fn(() => cancelReason),
+      removeCancelFlag: vi.fn(),
+    };
+    const updateTerminal = vi.fn(async () => false);
+    const saveMessage = vi.fn(async () => undefined);
+    const executeVisible = vi.fn(async () => ({ executionId: 'run-1' }));
+    const manager = new BackgroundSubagentManager({
+      sessionMapper: { selectById: async () => ({ id: 1, deleted: 0, taskEpoch: 0, userId: 7 }) },
+      agentLoop: () => agentLoop,
+      harnessService: () => ({ buildContext: async () => new AgentExecutionContext() }),
+      sessionService: { saveMessage },
+      subagentExecutionMapper: { updateTerminal },
+      visibilityService: { executeVisible },
+      localToolSessionRegistry: { removeSession: vi.fn() },
+      agentExecutor: { submit: vi.fn() },
+    } as never);
+    const lease = { check: vi.fn(async () => true), bind: vi.fn(), close: vi.fn() };
+    const runBackground = (manager as unknown as {
+      runBackground(row: unknown, child: unknown, definition: unknown, lease: unknown): Promise<void>;
+    }).runBackground.bind(manager);
+    return { runBackground, updateTerminal, executeVisible, saveMessage, lease };
+  }
+
+  it('起跑前被 DRAIN 排空：不落 CANCELLED 终态，台账保持 RUNNING 待恢复', async () => {
+    const { runBackground, updateTerminal, lease } = drainHarness('DRAIN', { value: true });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(updateTerminal).not.toHaveBeenCalled();
+  });
+
+  it('执行中被 DRAIN 排空：不落终态、不补占位消息、不投递', async () => {
+    const { runBackground, updateTerminal, executeVisible, saveMessage, lease } = drainHarness('DRAIN', { value: false });
+    executeVisible.mockImplementationOnce(async (_c, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      return { executionId: 'run-1' };
+    });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(executeVisible).toHaveBeenCalledOnce();
+    expect(updateTerminal).not.toHaveBeenCalled();
+    expect(saveMessage).not.toHaveBeenCalled();
+  });
+
+  it('用户主动取消（无 DRAIN 原因）仍按取消落终态', async () => {
+    const { runBackground, updateTerminal, executeVisible, lease } = drainHarness(undefined, { value: false });
+    executeVisible.mockImplementationOnce(async (_c, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      return { executionId: 'run-1' };
+    });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(updateTerminal).toHaveBeenCalledWith(row, expect.objectContaining({
+      status: 'CANCELLED', result: '后台子代理已取消',
+    }));
+  });
+
+  it('用户主动取消（reason=USER）同样按取消落终态', async () => {
+    const { runBackground, updateTerminal, executeVisible, lease } = drainHarness('USER', { value: false });
+    executeVisible.mockImplementationOnce(async (_c, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      return { executionId: 'run-1' };
+    });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(updateTerminal).toHaveBeenCalledWith(row, expect.objectContaining({
+      status: 'CANCELLED', result: '后台子代理已取消',
+    }));
+  });
+
+  it('执行异常且为 DRAIN 排空：不落 FAILED 终态，留给新实例恢复', async () => {
+    const { runBackground, updateTerminal, executeVisible, lease } = drainHarness('DRAIN', { value: false });
+    // 排空先置位取消标志，通道拆除随后令执行抛错——走 catch 分支。
+    executeVisible.mockImplementationOnce(async (_c, ctx) => {
+      (ctx as { cancelFlag: { set(v: boolean): void } }).cancelFlag.set(true);
+      throw new Error('channel closed');
+    });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(updateTerminal).not.toHaveBeenCalled();
+  });
+
+  it('正常完成不受影响，仍落 COMPLETED 终态', async () => {
+    const { runBackground, updateTerminal, lease } = drainHarness(undefined, { value: false });
+    await runBackground(row, child, { name: 'worker' }, lease);
+    expect(updateTerminal).toHaveBeenCalledWith(row, expect.objectContaining({ status: 'COMPLETED' }));
+  });
+});
