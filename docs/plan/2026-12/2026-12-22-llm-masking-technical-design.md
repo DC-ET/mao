@@ -244,7 +244,7 @@ finish/reset:
 - 未生效时直通（引用透传，零拷贝零延迟）。
 - 事件记录含 `scene`（取自 `LlmCallContext`）、`durationMs`（掩码+还原耗时）、`hitsJson`、`maskedCount/restoredCount/unresolvedCount`。
 
-### 4.8 数据模型与迁移（`V251__llm_masking.sql`，两张表一并建）
+### 4.8 数据模型与迁移（`V252__llm_masking.sql`，两张表一并建；V251 已被主线 `message_session_created_index` 占用，实施时以 main 最新迁移号顺延为准）
 
 ```sql
 CREATE TABLE IF NOT EXISTS user_masking_preference (
@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS masking_event (
 1. `feat(masking): 契约与规则引擎`——`shared/contracts/src/masking.ts` + `backend-ts/src/masking/{rules,validators}.ts` + 单测（含 CJK 用例）。
 2. `feat(masking): 占位符存储与掩码/还原核心`——`placeholder.ts`/`store.ts`/`mask.ts`/`restore.ts` + 单测（round-trip、变体、kept 键）。
 3. `feat(masking): 流式还原会话`——`StreamRestoreSession` 尾部持有 + 跨 chunk 单测。
-4. `feat(db): V251 迁移与偏好/事件仓储`——迁移 SQL + repository + 单测。
+4. `feat(db): V252 迁移与偏好/事件仓储`——迁移 SQL + repository + 单测。
 5. `feat(masking): 装饰器与装配`——`MaskingLlmAdapter`/`MaskingLlmChatClient`/`masking.service.ts` + `app-llm-engine.ts`、`create-app.ts` 接线 + 集成单测（假 delegate 捕获请求、回放分片占位符流）。
 6. `feat(masking): REST API`——routes + 权限 + spec。
 7. `feat(desktop): 设置-隐私页`——视图/路由/api client/汉化表。
@@ -338,7 +338,7 @@ CREATE TABLE IF NOT EXISTS masking_event (
 | backend 引擎 | `backend-ts/src/masking/rules.ts`、`validators.ts`、`placeholder.ts`、`store.ts`、`mask.ts`、`restore.ts`、`stream-restore-session.ts`（均新增） |
 | backend 装配 | `backend-ts/src/masking/masking-llm-adapter.ts`、`masking-llm-chat-client.ts`、`masking.service.ts`（新增）；`backend-ts/src/app-llm-engine.ts`、`backend-ts/src/create-app.ts`（改装配） |
 | backend 存储/API | `backend-ts/src/masking/preference.repository.ts`、`event.repository.ts`、`masking.routes.ts`、`masking-admin.routes.ts`（新增）；`backend-ts/src/settings/types.ts`、`settings.service.ts`（加 `masking.enabled`） |
-| DB | `backend-ts/db/migration/V251__llm_masking.sql` |
+| DB | `backend-ts/db/migration/V252__llm_masking.sql` |
 | desktop | `src/views/settings/PrivacyMaskingView.vue`、`src/views/settings/SettingsView.vue`（导航）、`src/router/index.ts`、`src/api/masking.ts`、`src/utils/maskingLabels.ts` |
 | admin | `src/views/settings/`（脱敏卡片）、`src/views/masking/MaskingEventView.vue`、`src/router/index.ts`、`src/utils/maskingLabels.ts` |
 | 文档 | `README.md`、`DEPLOY.md`、`changelog/unreleased/2026-12-xx-llm-masking.md`、`skills/mao-cli/`（feature 说明） |
@@ -363,7 +363,7 @@ CREATE TABLE IF NOT EXISTS masking_event (
 
 ## 8. 迁移、文档与发布
 
-- 迁移 V251 随启动自动执行（`FLYWAY_ENABLED`），纯新增表，无存量数据变更。
+- 迁移 V252 随启动自动执行（`FLYWAY_ENABLED`），纯新增表，无存量数据变更。
 - `changelog/unreleased/2026-12-xx-llm-masking.md`：后端/前端（桌面/Web/安卓）/管理后台三小节。
 - `README.md` 功能简介 + `DEPLOY.md`（`SETTINGS_SECRET` 为既有必配，无新环境变量；可选运维开关说明）。
 - `skills/mao-cli/`：新增 masking 偏好与事件 API 说明（用户/运维问答口径）。
