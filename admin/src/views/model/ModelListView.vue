@@ -392,6 +392,7 @@ function protocolIconPath(row: any): string {
 function protocolLabel(row: any): string {
   if (isDecisionModel(row)) return 'Jev Decisions 协议'
   if (isImageModel(row)) return 'OpenAI Images'
+  if (String(row?.apiProtocol ?? '').trim() === 'openai-speech') return 'OpenAI 专用 TTS（/audio/speech）协议'
   return isAnthropicProtocol(row) ? 'Anthropic（Messages）协议' : 'OpenAI 兼容（ChatCompletions）协议'
 }
 

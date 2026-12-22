@@ -55,6 +55,7 @@ import { MysqlLlmModelRepository, MysqlSessionModelRepository } from './model/mo
 import { MysqlUserAgentModelRepository } from './model/user-agent-model.repository.js';
 import { UserAgentModelService } from './model/user-agent-model.service.js';
 import { OpenAiChatClient } from './model/llm-chat.client.js';
+import { OpenAiSpeechChatClient } from './harness/llm/openai-speech-llm-adapter.js';
 import { AnthropicChatClient } from './model/anthropic-chat.client.js';
 import { ResponsesChatClient } from './model/responses-chat.client.js';
 import type { LlmChatClient, LlmModelConfig } from './model/types.js';
@@ -513,9 +514,21 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     new ResponsesChatClient({ timeoutMs: harnessTuning.llm.callTimeoutSeconds * 1000, authResolver: llmAuthResolver }),
     llmCallService,
   );
+  const speechChatClient = new RecordingLlmChatClient(
+    new OpenAiSpeechChatClient({
+      rateLimitMaxRetries: harnessTuning.llm.rateLimitMaxRetries,
+      rateLimitRetryDelaySeconds: harnessTuning.llm.rateLimitRetryDelaySeconds,
+      rateLimitMaxRetryDelaySeconds: harnessTuning.llm.rateLimitMaxRetryDelaySeconds,
+      callTimeoutSeconds: harnessTuning.llm.callTimeoutSeconds,
+      httpCallTimeoutSeconds: harnessTuning.llm.httpCallTimeoutSeconds,
+      streamIdleTimeoutSeconds: harnessTuning.llm.streamIdleTimeoutSeconds,
+    }, llmAuthResolver),
+    llmCallService,
+  );
   const llmChatClients = new Map<string, LlmChatClient>([
     ['anthropic', anthropicChatClient],
     ['openai-responses', responsesChatClient],
+    ['openai-speech', speechChatClient],
   ]);
   /** 连通性测试、飞书溢出摘要等非流式链路共用的按 apiProtocol 协议路由（与 LlmAdapterFacade 同策略）。 */
   const routeChatClient = (config: LlmModelConfig): LlmChatClient => {

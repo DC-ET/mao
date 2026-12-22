@@ -6,7 +6,9 @@ import { LlmCallContext } from '../usage/llm-call-context.js';
 import { ModelService } from './model.service.js';
 import type {
   LlmChatClient,
+  LlmChatRequest,
   LlmModel,
+  LlmModelConfig,
   LlmModelRepository,
   SessionModelRepository,
 } from './types.js';
@@ -1110,5 +1112,228 @@ describe('ModelService 特色工具模型默认（2026-11-27 默认模型 + Agen
     vi.mocked(repo.findById).mockResolvedValue(featuredModel({ id: 3 }));
     await service.deleteModel(3);
     expect(repo.deleteById).toHaveBeenCalledWith(3);
+  });
+});
+
+describe('ModelService 语音生成双协议（2026-12-22）', () => {
+  function makeRepo(): LlmModelRepository {
+    return {
+      selectPage: vi.fn(),
+      listProviders: vi.fn(),
+      listActiveText: vi.fn(async () => []),
+      findFirstActiveByType: vi.fn(async () => null),
+      findFirstActiveAudioModel: vi.fn(async () => null),
+      findDefaultByType: vi.fn(async () => null),
+      listActiveByType: vi.fn(async () => []),
+      findDefault: vi.fn(async () => null),
+      findById: vi.fn(async () => null),
+      insert: vi.fn(async (m) => {
+        m.id = m.id ?? 1;
+        return m.id;
+      }),
+      updateById: vi.fn(async () => undefined),
+      deleteById: vi.fn(async () => undefined),
+      clearDefaultFlag: vi.fn(async () => undefined),
+      countActiveTextExcept: vi.fn(async () => 1),
+      countEnabledWithApiKey: vi.fn(async () => 1),
+      listModelIdsByType: vi.fn(async () => []),
+    };
+  }
+
+  function ttsModel(overrides: Partial<LlmModel> = {}): LlmModel {
+    return {
+      id: 1,
+      name: 'tts',
+      provider: 'openai',
+      baseUrl: 'https://api.example.test/v1',
+      apiKey: 'sk-test-secret',
+      modelId: 'tts-1',
+      modelType: 'audio',
+      apiProtocol: 'openai-speech',
+      ttsVoice: '',
+      isDefault: 0,
+      status: 1,
+      ...overrides,
+    };
+  }
+
+  function createModel(
+    service: ModelService,
+    overrides: {
+      modelType?: string | null;
+      apiProtocol?: string | null;
+      ttsVoice?: string | null;
+      isDefault?: number;
+    } = {},
+  ) {
+    return service.createModel(
+      'tts', 'openai', 'https://api.example.test/v1', 'sk-test-secret', 'tts-1',
+      0, overrides.isDefault ?? 0, null, overrides.modelType === undefined ? 'audio' : overrides.modelType,
+      'none', overrides.apiProtocol === undefined ? 'openai-speech' : overrides.apiProtocol, null,
+      null, null, null, null, undefined, undefined, undefined, overrides.ttsVoice,
+    );
+  }
+
+  it('createModel：仅 audio + openai-speech 保存 ttsVoice，其余组合强制空串', async () => {
+    const repo = makeRepo();
+    const service = new ModelService(repo, { reassignModelId: vi.fn() }, { chat: vi.fn() });
+
+    const speech = await createModel(service, { ttsVoice: '  nova  ' });
+    expect(speech.apiProtocol).toBe('openai-speech');
+    expect(speech.ttsVoice).toBe('nova');
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({
+      apiProtocol: 'openai-speech', ttsVoice: 'nova',
+    }));
+
+    const compatible = await createModel(service, { apiProtocol: 'openai-compatible', ttsVoice: 'nova' });
+    expect(compatible.apiProtocol).toBe('');
+    expect(compatible.ttsVoice).toBe('');
+
+    const textSpeech = createModel(service, { modelType: 'text', apiProtocol: 'openai-speech' });
+    await expect(textSpeech).rejects.toThrow(/仅语音模型/);
+  });
+
+  it('createModel：ttsVoice 64 字符边界与默认语音守卫放行 openai-speech', async () => {
+    const repo = makeRepo();
+    const service = new ModelService(repo, { reassignModelId: vi.fn() }, { chat: vi.fn() });
+    const exact = await createModel(service, { ttsVoice: 'a'.repeat(64), isDefault: 1 });
+    expect(exact.ttsVoice).toBe('a'.repeat(64));
+    expect(repo.clearDefaultFlag).toHaveBeenCalledWith('audio');
+    await expect(createModel(service, { ttsVoice: 'a'.repeat(65) }))
+      .rejects.toThrow(/语音音色最多 64 个字符/);
+  });
+
+  it('updateModel：语音音色覆盖/保留/协议切换清空与类型校验', async () => {
+    const repo = makeRepo();
+    const service = new ModelService(repo, { reassignModelId: vi.fn() }, { chat: vi.fn() });
+    const existing = ttsModel({ ttsVoice: 'nova' });
+    vi.mocked(repo.findById).mockResolvedValue(existing);
+    const update = (apiProtocol: string | null, ttsVoice: string | null | undefined, isDefault: number | null = null) =>
+      service.updateModel(
+        1, null, null, null, null, null, null, isDefault, null, null, null, apiProtocol, null,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, ttsVoice,
+      );
+
+    await update(null, undefined);
+    expect(existing.ttsVoice).toBe('nova');
+
+    await update(null, ' echo ');
+    expect(existing.ttsVoice).toBe('echo');
+
+    await update('openai-compatible', null);
+    expect(existing.apiProtocol).toBe('');
+    expect(existing.ttsVoice).toBe('');
+
+    vi.mocked(repo.findById).mockResolvedValue(ttsModel({ modelType: 'text', apiProtocol: '' }));
+    await expect(update('openai-speech', 'nova')).rejects.toThrow(/仅语音模型/);
+
+    vi.mocked(repo.findById).mockResolvedValue(ttsModel());
+    await expect(update(null, 'a'.repeat(65))).rejects.toThrow(/最多 64/);
+
+    vi.mocked(repo.findById).mockResolvedValue(ttsModel({ apiProtocol: '', ttsVoice: '' }));
+    await update('openai-speech', 'nova', 1);
+    expect(repo.clearDefaultFlag).toHaveBeenCalledWith('audio');
+  });
+
+  it('fetchRemoteModels：语音模型接受 openai-speech，非语音拒绝', async () => {
+    const repo = makeRepo();
+    const fetchModels = vi.fn(async () => ['tts-1']);
+    const service = new ModelService(
+      repo, { reassignModelId: vi.fn() }, { chat: vi.fn() }, undefined, undefined, undefined,
+      undefined, undefined, undefined, { fetchModels },
+    );
+    const result = await service.fetchRemoteModels({
+      baseUrl: 'https://api.example.test/v1',
+      apiProtocol: 'openai-speech',
+      modelType: 'audio',
+      apiKey: 'sk-test',
+    }, 1);
+    expect(result.models).toEqual([{ id: 'tts-1', existing: false }]);
+    expect(fetchModels).toHaveBeenCalledWith(expect.objectContaining({ apiProtocol: 'openai-speech' }));
+    await expect(service.fetchRemoteModels({
+      baseUrl: 'https://api.example.test/v1',
+      apiProtocol: 'openai-speech',
+      modelType: 'text',
+      apiKey: 'sk-test',
+    }, 1)).rejects.toThrow(/仅语音模型/);
+  });
+
+  it('非 audio（image/decision）提交 openai-speech 一律拒绝；image 其它协议仍忽略', async () => {
+    const repo = makeRepo();
+    const service = new ModelService(
+      repo, { reassignModelId: vi.fn() }, { chat: vi.fn() }, undefined, undefined, undefined,
+      undefined, undefined, undefined, { fetchModels: vi.fn(async () => []) },
+    );
+    await expect(createModel(service, { modelType: 'image', apiProtocol: 'openai-speech' }))
+      .rejects.toThrow(/仅语音模型/);
+    await expect(createModel(service, { modelType: 'decision', apiProtocol: 'openai-speech' }))
+      .rejects.toThrow(/仅语音模型/);
+    expect(repo.insert).not.toHaveBeenCalled();
+
+    const ignored = await createModel(service, { modelType: 'image', apiProtocol: 'anthropic' });
+    expect(ignored.apiProtocol).toBe('');
+
+    vi.mocked(repo.findById).mockResolvedValue(ttsModel({ modelType: 'image', apiProtocol: '' }));
+    await expect(service.updateModel(
+      1, null, null, null, null, null, null, null, null, null, null, 'openai-speech', null,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    )).rejects.toThrow(/仅语音模型/);
+
+    await expect(service.fetchRemoteModels({
+      baseUrl: 'https://api.example.test/v1',
+      apiProtocol: 'openai-speech',
+      modelType: 'image',
+      apiKey: 'sk-test',
+    }, 1)).rejects.toThrow(/仅语音模型/);
+  });
+
+  it('updateModel：audio+openai-speech 改类型为 text 且未提交协议时回落 OpenAI 兼容并清空音色', async () => {
+    const repo = makeRepo();
+    const service = new ModelService(repo, { reassignModelId: vi.fn() }, { chat: vi.fn() });
+    const existing = ttsModel({ modelType: 'audio', apiProtocol: 'openai-speech', ttsVoice: 'nova' });
+    vi.mocked(repo.findById).mockResolvedValue(existing);
+    const updated = await service.updateModel(
+      1, null, null, null, null, null, null, null, null, 'text', null, null, null,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    );
+    expect(updated.modelType).toBe('text');
+    expect(updated.apiProtocol).toBe('');
+    expect(updated.ttsVoice).toBe('');
+  });
+
+  it('testConnectivity：openai-speech 路由到专用客户端并透传 ttsVoice', async () => {
+    const repo = makeRepo();
+    const defaultClient: LlmChatClient = { chat: vi.fn() };
+    const speechChat = vi.fn(async (_request: LlmChatRequest, _config: LlmModelConfig) => ({
+      choices: [{
+        message: {
+          role: 'assistant',
+          audio: { data: Buffer.from('audio-bytes').toString('base64'), format: 'wav' },
+        },
+      }],
+    }));
+    const speechClient: LlmChatClient = { chat: speechChat };
+    const service = new ModelService(
+      repo, { reassignModelId: vi.fn() }, defaultClient,
+      new Map([['openai-speech', speechClient]]),
+    );
+    vi.mocked(repo.findById).mockResolvedValue(ttsModel({ ttsVoice: 'nova' }));
+    const result = await service.testConnectivity(1, 7);
+    expect(result.connectivity).toBe(true);
+    expect(result.audioTest).toBe(true);
+    expect(result.audioFormat).toBe('wav');
+    expect(defaultClient.chat).not.toHaveBeenCalled();
+    expect(speechClient.chat).toHaveBeenCalledWith(
+      {
+        messages: [{ role: 'assistant', content: '你好，欢迎使用 Mao 语音合成测试。' }],
+        audio: { format: 'wav' },
+      },
+      expect.objectContaining({ apiProtocol: 'openai-speech', ttsVoice: 'nova' }),
+    );
+
+    speechChat.mockRejectedValue(new Error('upstream 400'));
+    const failed = await service.testConnectivity(1, 7);
+    expect(failed.connectivity).toBe(false);
+    expect(failed.error).toContain('语音合成测试失败: upstream 400');
   });
 });

@@ -141,21 +141,79 @@ function requireDefaultModelVisible(isDefault: number, clientVisible: number): v
   }
 }
 
+/** 运行时支持的语音协议：'' / openai-compatible（Chat 音频输出）与 openai-speech（专用 TTS）。 */
+function isSupportedAudioProtocol(apiProtocol: string): boolean {
+  return apiProtocol === '' || apiProtocol === 'openai-compatible' || apiProtocol === 'openai-speech';
+}
+
 /**
- * 语音默认模型必须 OpenAI 兼容（2026-11-27 特色工具模型绑定）：anthropic / openai-responses
- * 适配器不序列化 audio 字段，默认指向这类模型会让所有未绑定 Agent 的 TTS / 微信语音
- * 「成功但无音频」。apiProtocol 已归一：'' = OpenAI 兼容。
+ * 语音默认模型必须 OpenAI 兼容或 OpenAI 专用 TTS（2026-11-27 特色工具模型绑定 /
+ * 2026-12-22 语音生成双协议）：anthropic / openai-responses 适配器不序列化 audio 字段，
+ * 默认指向这类模型会让所有未绑定 Agent 的 TTS / 微信语音「成功但无音频」。
+ * apiProtocol 已归一：'' = OpenAI 兼容。
  */
 function requireAudioDefaultCompatible(isDefault: number, modelType: string, apiProtocol: string): void {
-  if (isDefault === 1 && modelType === 'audio' && apiProtocol !== '') {
+  if (isDefault === 1 && modelType === 'audio' && !isSupportedAudioProtocol(apiProtocol)) {
     throw new BusinessException(
       ErrorCode.PARAM_INVALID.code,
-      '语音默认模型必须使用 OpenAI 兼容协议',
+      '语音默认模型必须使用 OpenAI 兼容或 OpenAI 专用 TTS 协议',
     );
   }
 }
 
-const API_PROTOCOL_VALUES = ['', 'openai-compatible', 'anthropic', 'openai-responses'] as const;
+/** openai-speech 仅允许 modelType=audio（2026-12-22 语音生成双协议 D3）。 */
+function requireSpeechProtocolAudioOnly(modelType: string, apiProtocol: string): void {
+  if (modelType !== 'audio' && apiProtocol === 'openai-speech') {
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID.code,
+      '仅语音模型（modelType=audio）支持 OpenAI 专用 TTS 协议（openai-speech）',
+    );
+  }
+}
+
+/**
+ * 提交值原始校验：image / decision 等非聊天协议类型在归一时会把 apiProtocol 强制置空，
+ * 只看归一后的值会漏掉「非 audio 显式提交 openai-speech」的拒绝（验收要求 PARAM_INVALID）。
+ */
+function rejectSubmittedSpeechForNonAudio(
+  modelType: string,
+  submittedApiProtocol: string | null | undefined,
+): void {
+  if (
+    modelType !== 'audio'
+    && typeof submittedApiProtocol === 'string'
+    && submittedApiProtocol.trim() === 'openai-speech'
+  ) {
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID.code,
+      '仅语音模型（modelType=audio）支持 OpenAI 专用 TTS 协议（openai-speech）',
+    );
+  }
+}
+
+const TTS_VOICE_MAX_CHARS = 64;
+
+/**
+ * 语音音色归一（2026-12-22 语音生成双协议 D4）：
+ * undefined=未提供（更新时保持原值）；null=清空；字符串 trim 后按码点长度 ≤64。
+ */
+function normalizeTtsVoice(value: string | null | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return '';
+  if (typeof value !== 'string') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID.code, '语音音色必须是字符串');
+  }
+  const trimmed = value.trim();
+  if ([...trimmed].length > TTS_VOICE_MAX_CHARS) {
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID.code,
+      `语音音色最多 ${TTS_VOICE_MAX_CHARS} 个字符`,
+    );
+  }
+  return trimmed;
+}
+
+const API_PROTOCOL_VALUES = ['', 'openai-compatible', 'anthropic', 'openai-responses', 'openai-speech'] as const;
 
 /** 校验并归一 API 协议：openai-compatible 与空串都归一为 ''（OpenAI 兼容）；null/undefined 表示未提供。 */
 function normalizeApiProtocol(value: string | null | undefined): string | null {
@@ -367,13 +425,13 @@ export class ModelService {
     return (await this.modelRepo.findDefaultByType('image')) ?? this.modelRepo.findFirstActiveByType('image');
   }
 
-  /** 按类型取默认模型（is_default=1 且启用；audio 额外要求协议兼容）；无默认返回 null。 */
+  /** 按类型取默认模型（is_default=1 且启用；audio 额外要求 OpenAI 兼容 / 专用 TTS 协议兼容）；无默认返回 null。 */
   getDefaultModelByType(type: 'text' | 'image' | 'audio'): Promise<LlmModel | null> {
     if (type === 'text') return this.modelRepo.findDefault();
     return this.modelRepo.findDefaultByType(type);
   }
 
-  /** Agent 表单候选（2026-11-27）：启用、未软删的同类型模型（audio 仅 OpenAI 兼容），id ASC。 */
+  /** Agent 表单候选（2026-11-27）：启用、未软删的同类型模型（audio 仅 OpenAI 兼容 / OpenAI 专用 TTS），id ASC。 */
   async listFeaturedModelOptions(): Promise<{ image: LlmModel[]; audio: LlmModel[] }> {
     const [image, audio] = await Promise.all([
       this.modelRepo.listActiveByType('image'),
@@ -419,7 +477,9 @@ export class ModelService {
     if (!/^https?:\/\//i.test(baseUrl)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID.code, '请先填写正确的 API 地址（以 http:// 或 https:// 开头）');
     }
+    rejectSubmittedSpeechForNonAudio(modelType, input.apiProtocol);
     const apiProtocol = modelType === 'image' ? '' : (normalizeApiProtocol(input.apiProtocol) ?? '');
+    requireSpeechProtocolAudioOnly(modelType, apiProtocol);
     const authType = normalizeAuthTypeInput(input.authType) ?? 'api_key';
     const existing = input.existingModelId != null
       ? await this.modelRepo.findById(input.existingModelId)
@@ -477,11 +537,14 @@ export class ModelService {
     authType?: string | null,
     /** 客户端可选：缺省 1（可见）；0/false=仅管理端可配置。 */
     clientVisible?: number | boolean | null,
+    /** 语音音色：仅 audio + openai-speech 保存；其余组合强制空串。 */
+    ttsVoice?: string | null,
   ): Promise<LlmModel> {
     const authTypeValue = normalizeAuthTypeInput(authType) ?? 'api_key';
     // 最终类型/协议必须先算出来：is_default 按 model_type 作用域（2026-11-27 特色工具模型绑定），
     // 清默认与默认校验都要用到；且归一化可能抛 PARAM_INVALID，必须先于清默认（否则校验失败时旧默认已被清）。
     const modelTypeValue = normalizeModelTypeInput(modelType) ?? 'text';
+    rejectSubmittedSpeechForNonAudio(modelTypeValue, apiProtocol);
     const decisionModel = modelTypeValue === 'decision';
     // 客户端可选：decision 强制 1（客户端只查 text）；其余缺省可见。
     const clientVisibleValue = decisionModel ? 1 : (normalizeFlag01(clientVisible) ?? 1);
@@ -499,7 +562,10 @@ export class ModelService {
     // 文生图只走 Images API，决策只走 Decisions API：两者都不保存聊天协议与推理力度。
     const nonChatModel = modelTypeValue === 'image' || decisionModel;
     const apiProtocolValue = nonChatModel ? '' : (normalizeApiProtocol(apiProtocol) ?? '');
+    requireSpeechProtocolAudioOnly(modelTypeValue, apiProtocolValue);
     const effortValue = nonChatModel ? '' : (normalizeEffort(effort) ?? '');
+    const isSpeechAudio = modelTypeValue === 'audio' && apiProtocolValue === 'openai-speech';
+    const ttsVoiceValue = isSpeechAudio ? (normalizeTtsVoice(ttsVoice) ?? '') : '';
     // 「默认必须客户端可见」仅约束 text：image/audio/decision 不参与客户端模型选择器。
     if (modelTypeValue === 'text') {
       requireDefaultModelVisible(isDefaultValue, clientVisibleValue);
@@ -519,6 +585,7 @@ export class ModelService {
       provider,
       apiProtocol: apiProtocolValue,
       effort: effortValue,
+      ttsVoice: ttsVoiceValue,
       baseUrl: (baseUrl ?? '').trim(),
       // api_key 列 NOT NULL：ecp 模式（或未提供 Key 的创建请求）统一写空串占位。
       apiKey: apiKey ?? '',
@@ -565,6 +632,8 @@ export class ModelService {
     authType?: string | null,
     /** 客户端可选：未提供=保持原值；0/false=仅管理端可配置。 */
     clientVisible?: number | boolean | null,
+    /** 语音音色：仅最终为 audio + openai-speech 时生效；其余组合强制清空。 */
+    ttsVoice?: string | null,
   ): Promise<LlmModel> {
     const model = await this.getModel(id);
     const isDefaultValue = normalizeFlag01(isDefault);
@@ -572,13 +641,20 @@ export class ModelService {
     // 顺序颠倒会在 clearDefaultFlag 之后才发现组合非法（默认标记已被别的模型抢走）。
     const prevModelType = (model.modelType ?? 'text').trim() || 'text';
     const nextModelType = normalizeModelTypeInput(modelType) ?? prevModelType;
+    rejectSubmittedSpeechForNonAudio(nextModelType, apiProtocol);
     const decisionModel = nextModelType === 'decision';
     const typeChanged = nextModelType !== prevModelType;
     const nextClientVisible = decisionModel ? 1 : (normalizeFlag01(clientVisible) ?? (model.clientVisible ?? 1));
     // image/decision 无聊天协议（强制清空）；其它类型按提交值归一，未提交则保留原值。
+    // 语音专用 TTS 模型改为非 audio 且未显式提交协议时，原 openai-speech 不再适用，回落 OpenAI 兼容。
+    const previousApiProtocol = model.apiProtocol ?? '';
     const nextApiProtocol = nextModelType === 'image' || decisionModel
       ? ''
-      : (normalizeApiProtocol(apiProtocol) ?? (model.apiProtocol ?? ''));
+      : (normalizeApiProtocol(apiProtocol)
+          ?? ((typeChanged && nextModelType !== 'audio' && previousApiProtocol.trim() === 'openai-speech')
+            ? ''
+            : previousApiProtocol));
+    requireSpeechProtocolAudioOnly(nextModelType, nextApiProtocol);
     let nextIsDefault = isDefaultValue ?? (model.isDefault ?? 0);
     if (decisionModel) nextIsDefault = 0;
     if (typeChanged) {
@@ -631,10 +707,20 @@ export class ModelService {
       model.apiProtocol = '';
       model.effort = '';
     } else {
-      // 协议值已在上方按最终类型归一过（nextApiProtocol），这里只在显式提交时回写。
-      if (apiProtocol != null) model.apiProtocol = nextApiProtocol;
+      // 协议值已在上方按最终类型归一过（nextApiProtocol）；改为非 audio 类型时同步回写
+      // （如 audio+openai-speech 改为 text 未提交协议时回落 OpenAI 兼容），其余只在显式提交时回写。
+      if (apiProtocol != null || (typeChanged && nextModelType !== 'audio')) {
+        model.apiProtocol = nextApiProtocol;
+      }
       const effortValue = normalizeEffort(effort);
       if (effortValue != null) model.effort = effortValue;
+    }
+    // 音色只对 audio + openai-speech 生效：提交值覆盖/未提交保留；其余组合强制清空。
+    if (nextModelType === 'audio' && nextApiProtocol === 'openai-speech') {
+      const ttsVoiceValue = normalizeTtsVoice(ttsVoice);
+      if (ttsVoiceValue !== undefined) model.ttsVoice = ttsVoiceValue;
+    } else {
+      model.ttsVoice = '';
     }
     const impersonation = normalizeClientImpersonation(clientImpersonation);
     if (decisionModel) {
@@ -744,6 +830,7 @@ export class ModelService {
       name: model.name,
       provider: model.provider,
       apiProtocol: model.apiProtocol,
+      ttsVoice: model.ttsVoice ?? undefined,
       baseUrl: model.baseUrl,
       apiKey: model.apiKey,
       modelId: model.modelId,

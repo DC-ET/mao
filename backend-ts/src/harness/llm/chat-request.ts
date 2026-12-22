@@ -152,6 +152,8 @@ export interface LlmModelConfig {
   apiProtocol?: string;
   /** reasoning effort：none/low/medium/high/xhigh/max，缺失/空串=协议默认值（high） */
   effort?: string;
+  /** 语音音色（仅 openai-speech 适配器读取；空/缺省=alloy）。 */
+  ttsVoice?: string | null;
   baseUrl?: string;
   apiKey?: string;
   modelId?: string;

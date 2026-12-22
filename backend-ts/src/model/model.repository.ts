@@ -79,7 +79,8 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
   }
 
   /**
-   * 语音模型专用查询（技术方案 2026-11-27 §5.3.1）：只认 OpenAI 兼容协议。
+   * 语音模型专用查询（技术方案 2026-11-27 §5.3.1 / 2026-12-22 语音生成双协议）：
+   * 只认 OpenAI 兼容（Chat 音频输出）与 openai-speech（专用 TTS）协议。
    * Anthropic / Responses 适配器不序列化 audio，配了也「成功但无音频」；
    * id 最小但协议不兼容时跳过，继续取下一条可用行。
    */
@@ -88,7 +89,7 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
       `SELECT * FROM llm_model
        WHERE status = 1
          AND model_type = 'audio'
-         AND (api_protocol IS NULL OR api_protocol = '' OR api_protocol = 'openai-compatible')
+         AND (api_protocol IS NULL OR api_protocol = '' OR api_protocol = 'openai-compatible' OR api_protocol = 'openai-speech')
          AND ${notDeleted()}
        ORDER BY id ASC
        LIMIT 1`,
@@ -97,7 +98,7 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
 
   /** audio 的协议兼容过滤片段（默认查询 / 候选列表共用，口径同 findFirstActiveAudioModel）。 */
   private static readonly AUDIO_PROTOCOL_SQL =
-    ` AND (api_protocol IS NULL OR api_protocol = '' OR api_protocol = 'openai-compatible')`;
+    ` AND (api_protocol IS NULL OR api_protocol = '' OR api_protocol = 'openai-compatible' OR api_protocol = 'openai-speech')`;
 
   findDefaultByType(modelType: string): Promise<LlmModel | null> {
     const audioFilter = modelType === 'audio' ? MysqlLlmModelRepository.AUDIO_PROTOCOL_SQL : '';
@@ -148,6 +149,7 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
       provider: model.provider,
       apiProtocol: model.apiProtocol,
       effort: model.effort,
+      ttsVoice: model.ttsVoice ?? '',
       baseUrl: model.baseUrl,
       apiKey: model.apiKey,
       modelId: model.modelId,
@@ -179,6 +181,7 @@ export class MysqlLlmModelRepository implements LlmModelRepository {
       provider: model.provider,
       apiProtocol: model.apiProtocol,
       effort: model.effort,
+      ttsVoice: model.ttsVoice ?? '',
       baseUrl: model.baseUrl,
       apiKey: model.apiKey,
       modelId: model.modelId,

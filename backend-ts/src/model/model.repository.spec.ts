@@ -51,6 +51,19 @@ describe('MysqlLlmModelRepository', () => {
     }));
   });
 
+  it('persists ttsVoice on insert/update and defaults to empty string', async () => {
+    const db = { insert: vi.fn(async () => 5), updateById: vi.fn() };
+    const repo = new MysqlLlmModelRepository(db as unknown as Db);
+    await repo.insert(model({ ttsVoice: 'nova' }));
+    expect(db.insert).toHaveBeenCalledWith('llm_model', expect.objectContaining({ ttsVoice: 'nova' }));
+    await repo.insert(model());
+    expect(db.insert).toHaveBeenLastCalledWith('llm_model', expect.objectContaining({ ttsVoice: '' }));
+    await repo.updateById(model({ id: 5, ttsVoice: 'echo' }));
+    expect(db.updateById).toHaveBeenCalledWith('llm_model', 5, expect.objectContaining({ ttsVoice: 'echo' }));
+    await repo.updateById(model({ id: 5, ttsVoice: null }));
+    expect(db.updateById).toHaveBeenLastCalledWith('llm_model', 5, expect.objectContaining({ ttsVoice: '' }));
+  });
+
   it('findFirstActiveAudioModel only accepts OpenAI-compatible protocols', async () => {
     const row = model({ id: 9, modelType: 'audio', apiProtocol: 'openai-compatible' });
     const db = { queryOne: vi.fn(async () => row) };
@@ -60,6 +73,7 @@ describe('MysqlLlmModelRepository', () => {
     expect(sql).toContain("model_type = 'audio'");
     expect(sql).toContain('api_protocol IS NULL');
     expect(sql).toContain("api_protocol = 'openai-compatible'");
+    expect(sql).toContain("api_protocol = 'openai-speech'");
     expect(sql).toContain('deleted = 0');
     expect(sql).toContain('ORDER BY id ASC');
   });
@@ -84,6 +98,7 @@ describe('MysqlLlmModelRepository', () => {
     sql = String(db.queryOne.mock.calls[0]?.[0]);
     params = db.queryOne.mock.calls[0]?.[1] as unknown[];
     expect(sql).toContain("api_protocol = 'openai-compatible'");
+    expect(sql).toContain("api_protocol = 'openai-speech'");
     expect(params).toEqual(['audio']);
   });
 
@@ -109,6 +124,7 @@ describe('MysqlLlmModelRepository', () => {
     expect(sql).toContain('model_type = ?');
     expect(sql).toContain('ORDER BY id ASC');
     expect(sql).toContain("api_protocol = 'openai-compatible'");
+    expect(sql).toContain("api_protocol = 'openai-speech'");
     expect(params).toEqual(['audio']);
   });
 });

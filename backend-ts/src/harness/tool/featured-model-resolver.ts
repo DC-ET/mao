@@ -23,11 +23,11 @@ export interface FeaturedModelAgent {
 /** resolver 依赖的模型查询端口（MysqlLlmModelRepository 天然满足）。 */
 export interface FeaturedModelModelLookup {
   findById(id: number): Promise<LlmModel | null>;
-  /** 类型默认：is_default=1 且启用、未软删；audio 额外要求 OpenAI 兼容协议。 */
+  /** 类型默认：is_default=1 且启用、未软删；audio 额外要求 OpenAI 兼容或 OpenAI 专用 TTS 协议。 */
   findDefaultByType(modelType: string): Promise<LlmModel | null>;
   /** 首个启用兜底（改造前行为）。 */
   findFirstActiveByType(modelType: string): Promise<LlmModel | null>;
-  /** 首个启用且 OpenAI 兼容的语音模型兜底（改造前行为）。 */
+  /** 首个启用且协议受支持的语音模型兜底（OpenAI 兼容 / OpenAI 专用 TTS）。 */
   findFirstActiveAudioModel(): Promise<LlmModel | null>;
 }
 
@@ -45,10 +45,10 @@ export interface FeaturedModelResolver {
   resolveAudioModelForAgent(agentId: number | null): Promise<LlmModel | null>;
 }
 
-/** OpenAI 兼容语音模型判定（与 MysqlLlmModelRepository 的 audio 协议过滤同口径）。 */
-function isOpenAiCompatibleAudio(model: LlmModel): boolean {
+/** 受支持的语音模型协议判定（与 MysqlLlmModelRepository 的 audio 协议过滤同口径）。 */
+function isSupportedAudioProtocol(model: LlmModel): boolean {
   const protocol = (model.apiProtocol ?? '').trim();
-  return protocol === '' || protocol === 'openai-compatible';
+  return protocol === '' || protocol === 'openai-compatible' || protocol === 'openai-speech';
 }
 
 export class DefaultFeaturedModelResolver implements FeaturedModelResolver {
@@ -99,7 +99,7 @@ export class DefaultFeaturedModelResolver implements FeaturedModelResolver {
       const usable = model != null
         && model.status === 1
         && (model.modelType ?? null) === kind
-        && (kind !== 'audio' || isOpenAiCompatibleAudio(model));
+        && (kind !== 'audio' || isSupportedAudioProtocol(model));
       if (!usable) {
         harnessLog('warn', `[featured-model] kind=${kind} bound=${boundId} 绑定模型不可用（停用/删除/类型或协议不匹配），对应能力本会话不可用`);
         return null;

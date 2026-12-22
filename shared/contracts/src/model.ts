@@ -19,11 +19,12 @@ export type ModelAuthType = 'api_key' | 'ecp';
  * 注意空串是第三种写法：存量数据用 '' 表示 OpenAI 兼容（见迁移 V091），
  * 入库原样保留，由聚合 SQL 与展示侧汉化表按此语义归一；联合内只声明显式 code。
  *
+ * `openai-speech` 仅用于 `model_type=audio` 的 OpenAI 专用 TTS（POST /audio/speech）。
  * `jev-decisions` 仅出现在 llm_call.protocol（Jev 前置决策旁路记账，见
  * backend-ts/src/usage/jev-call-recorder.ts），不是 llm_model.api_protocol 的可选值
  * （模型服务 API_PROTOCOL_VALUES 不含它，模型表单下拉也不展示）。
  */
-export type ApiProtocol = 'openai-compatible' | 'anthropic' | 'openai-responses' | 'jev-decisions';
+export type ApiProtocol = 'openai-compatible' | 'anthropic' | 'openai-responses' | 'openai-speech' | 'jev-decisions';
 
 /** reasoning effort 合法显式值；'' = 协议默认值（high）。写入侧 DTO 用 `EffortValue | ''`（OD-30）。 */
 export type EffortValue = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -36,6 +37,8 @@ export interface ModelVO {
   apiProtocol?: string | null;
   /** reasoning effort：none/low/medium/high/xhigh/max，空串=协议默认值（high）。读侧保持 string（历史脏值同上）。 */
   effort?: string | null;
+  /** 语音音色（仅 model_type=audio 且 api_protocol=openai-speech 生效；空串=alloy 默认）。 */
+  ttsVoice?: string | null;
   baseUrl?: string;
   apiKey?: string;
   modelId?: string;

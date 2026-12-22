@@ -1,5 +1,5 @@
 import { execFile as execFileCb } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, unlinkSync } from 'node:fs';
 import { delimiter, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -160,7 +160,7 @@ async function vacateOfficialNpmBin(
     // 这是我们自己的残留（不是宿主机全局包，不涉及卸载），清掉即可自愈。
     if (linkTarget.endsWith(SHIM_BASENAME)) {
       if (dryRun) return; // 预检只读
-      rmSync(entry, { force: true });
+      unlinkEntry(entry);
       harnessLog('warn', `[lark-deps] 清理指向已删除技能副本的悬空 shim 软链：${entry} → ${linkTarget}`);
       return;
     }
@@ -184,7 +184,7 @@ async function vacateOfficialNpmBin(
   // 指向别处的则说明不是这个包占的，交给管理员。
   const leftover = readLinkTarget(entry);
   if (leftover != null && isOfficialPackagePath(leftover) && !existsSync(entry)) {
-    rmSync(entry, { force: true });
+    unlinkEntry(entry);
     harnessLog('warn', `[lark-deps] 清理 ${OFFICIAL_NPM_PACKAGE} 卸载后残留的悬空软链：${entry}`);
     return;
   }
@@ -223,6 +223,18 @@ function readLinkTarget(entry: string): string | null {
     return readlinkSync(entry);
   } catch {
     return null;
+  }
+}
+
+/**
+ * 删除软链入口。不用 `rmSync({ force: true })`：Node 24 上对悬空软链 `stat` 失败后
+ * 会被 force 吞掉而不真正 unlink，导致后续 npm install 仍报 EEXIST。
+ */
+function unlinkEntry(entry: string): void {
+  try {
+    unlinkSync(entry);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
 }
 

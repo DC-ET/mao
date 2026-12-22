@@ -11,6 +11,7 @@ describe('llmCallProtocolLabel', () => {
     expect(llmCallProtocolLabel('openai-compatible')).toBe('OpenAI 兼容')
     expect(llmCallProtocolLabel('anthropic')).toBe('Anthropic')
     expect(llmCallProtocolLabel('openai-responses')).toBe('OpenAI Responses')
+    expect(llmCallProtocolLabel('openai-speech')).toBe('OpenAI 专用 TTS')
     expect(llmCallProtocolLabel('jev-decisions')).toBe('Jev Decisions')
     expect(llmCallProtocolLabel('unknown')).toBe('未知')
   })

@@ -86,6 +86,7 @@ export interface LlmModel {
   provider?: string | null;
   apiProtocol?: string | null;
   effort?: string | null;
+  ttsVoice?: string | null;
   baseUrl?: string | null;
   apiKey?: string | null;
   modelId?: string | null;
@@ -379,6 +380,7 @@ export function llmModelToConfig(model: LlmModel): LlmModelConfig {
     provider: model.provider ?? undefined,
     apiProtocol: model.apiProtocol ?? undefined,
     effort: model.effort ?? undefined,
+    ttsVoice: model.ttsVoice ?? undefined,
     baseUrl: model.baseUrl ?? undefined,
     apiKey: model.apiKey ?? undefined,
     modelId: model.modelId ?? undefined,

@@ -308,8 +308,8 @@ export class AgentService {
   }
 
   /**
-   * 特色工具模型绑定校验（2026-11-27）：模型必须存在（未软删）、类型匹配；
-   * audio 额外要求 OpenAI 兼容协议（anthropic / openai-responses 不序列化 audio，配了也「成功但无音频」）。
+   * 特色工具模型绑定校验（2026-11-27 / 2026-12-22 语音生成双协议）：模型必须存在（未软删）、类型匹配；
+   * audio 额外要求 OpenAI 兼容或 OpenAI 专用 TTS 协议（anthropic / openai-responses 不序列化 audio，配了也「成功但无音频」）。
    * 不校验 status：允许先绑定后停用，运行时解析为不可用（fail-closed），表单提示「已绑定模型不可用」。
    */
   private async requireFeaturedModel(
@@ -328,8 +328,8 @@ export class AgentService {
     }
     if (expectedType === 'audio') {
       const protocol = (model.apiProtocol ?? '').trim();
-      if (protocol !== '' && protocol !== 'openai-compatible') {
-        throw new BusinessException(ErrorCode.PARAM_INVALID, '语音模型协议需为 OpenAI 兼容');
+      if (protocol !== '' && protocol !== 'openai-compatible' && protocol !== 'openai-speech') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '语音模型协议需为 OpenAI 兼容或 OpenAI 专用 TTS');
       }
     }
   }

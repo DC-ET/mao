@@ -30,6 +30,7 @@ function makeLookup() {
       if (id === 14) return model(14, { modelType: 'audio', apiProtocol: 'anthropic' });
       if (id === 15) return model(15, { modelType: 'text' });
       if (id === 16) return model(16, { modelType: 'audio' });
+      if (id === 17) return model(17, { modelType: 'audio', apiProtocol: 'openai-speech' });
       return null; // 已删除 / 不存在
     }),
     findDefaultByType: vi.fn(async (type: string) =>
@@ -79,6 +80,12 @@ describe('DefaultFeaturedModelResolver（2026-11-27 默认模型 + Agent 指定�
     expect(await resolver.resolveAudioModel({ audioModelId: 14 })).toBeNull();
     // 图片绑定到 audio 位 → 类型不匹配
     expect(await resolver.resolveAudioModel({ audioModelId: 12 })).toBeNull();
+  });
+
+  it('audio 绑定 openai-speech 协议放行（语音生成双协议）', async () => {
+    const { modelLookup, agentLookup } = makeLookup();
+    const resolver = new DefaultFeaturedModelResolver(modelLookup, agentLookup);
+    expect((await resolver.resolveAudioModel({ audioModelId: 17 }))?.id).toBe(17);
   });
 
   it('未绑定 → 显式默认；无默认 → 首个启用兜底', async () => {
