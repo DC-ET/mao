@@ -2,8 +2,8 @@
 
 > 编制日期：2026-12-22
 > 关联问题：`docs/issues/2026-12-22-query-inactivity-timeout.md`（根因初查报告）
-> 状态：**P0 已实施（仅代码，未部署）**；P1 / P2 待评审（本提案初版仅只读排查与方案设计）
-> P0 实施记录见 §8
+> 状态：**P0 已实施（仅代码，未部署）；P1-2 下线 FULLTEXT 索引已实施（迁移 V249，未部署）**；其余 P1 / P2 待评审
+> 实施记录见 §8
 > 范围：`backend-ts` 访问 `workbench_mao` 的慢查询、连接池饱和、大表 DDL 风险、表结构与索引、应用层错误处理
 
 ---
@@ -125,7 +125,7 @@
 - **预期收益**：消除同类全站卡死，避免「一次部署把在途会话全判死」。
 - **验证**：模拟大表 DDL 流程（预演库）观察阻塞；上线 checklist 中增加「大表 DDL 确认」项。
 
-### P1-2 评估下线 `message` 的 FULLTEXT 索引
+### P1-2 评估下线 `message` 的 FULLTEXT 索引（已实施：V249，见 §8）
 
 - **问题**：`ft_message_content (content) WITH PARSER ngram` 的辅助文件约 11.6GB（超过表本身 11G）；全仓库 `backend-ts/src` **没有任何 `MATCH(...) AGAINST(...)` 查询**（`app-config.ts` 的 `SEARCH_FULLTEXT_ENABLED` 开关实际未参与查询，搜索走 `LIKE` + 时间窗）。它给每次 `INSERT/UPDATE content` 带来 ngram 分词与索引维护的写放大，并让 DDL/导出更慢。
 - **方案**：
@@ -217,4 +217,6 @@
 
 验证（本地，未部署）：`npm run build` 通过；`npm test` 全量通过（614 个测试文件 / 8392 用例，另有 1 文件 18 用例既有跳过）。新增/调整用例：`session.repository.spec.ts`、`feishu/pending-binding.repository.spec.ts`、`dingtalk/pending-binding.repository.spec.ts`、`feishu/agent-inbound-handler.spec.ts`、`dingtalk/agent-inbound-handler.spec.ts`。
 
-部署注意（待执行）：V246 在 `message`（177 万行 / 9GB）上 `ADD INDEX`，参照 §2.3 P1-1 先规划低峰窗口并监控；V247 / V248 为小表 DDL，无风险。部署后按 §6 复验 EXPLAIN 与 `slow.log` / 连接池告警。
+**P1-2 落地（2026-12-22）**：核对后端/前端/脚本无任何 `MATCH(...) AGAINST(...)` 查询、库内无视图/例程/触发器/事件依赖、慢日志无 AGAINST 查询后，新增条件化迁移 `backend-ts/db/migration/V249__drop_message_fulltext_index.sql`（`DROP INDEX ft_message_content`，可重入），回收约 12GB FTS 辅助表并去掉每次写 `content` 的 ngram 分词开销；同步更新 `skills/mao-cli/reference/deploy.md` 与 changelog 碎片。
+
+部署注意（待执行）：V246 在 `message`（177 万行 / 9GB）上 `ADD INDEX`，参照 §2.3 P1-1 先规划低峰窗口并监控；V249 在 `message` 上 `DROP INDEX`（短暂排他 MDL + 删除约 12GB FTS 辅助表文件），同样低峰执行；V247 / V248 为小表 DDL，无风险。部署后按 §6 复验 EXPLAIN 与 `slow.log` / 连接池告警。
