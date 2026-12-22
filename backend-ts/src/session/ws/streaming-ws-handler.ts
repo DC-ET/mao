@@ -2001,7 +2001,7 @@ export class StreamingWsHandler {
           phase: 'RUNNING',
           sessionType: session.sessionType ?? 'NORMAL',
         }));
-        if (session.sessionType === 'SIDE_TASK') this.deps.treeSignalPublisher.publishIfSideTask(sessionId);
+        this.publishTreeSignalsOnRunning(session, sessionId);
         const agent = session.agentId != null ? await this.deps.agentMapper.selectById(session.agentId) : null;
         if (session.executionMode === 'LOCAL' && agent) {
           const syncFailure = await this.syncSkillsToClient(userId, sessionId, session, agent);
@@ -2970,6 +2970,17 @@ export class StreamingWsHandler {
     }
   }
 
+  /**
+   * 执行进入 RUNNING 时重发任务树聚合信号。
+   * 主会话必须发：上一轮失败时终态发布的 treeFailed=true 会一直残留到下一次终态，
+   * 重试 / 新一轮开跑后左侧任务卡片仍显示「已失败」。边路任务经根主会话聚合发布；
+   * 子代理不单独发（树信号以根会话为键，子代理 id 发出去无人消费）。
+   */
+  private publishTreeSignalsOnRunning(session: Session, sessionId: number): void {
+    if (session.sessionType === 'SUBAGENT') return;
+    void Promise.resolve(this.deps.treeSignalPublisher.publishForSession(sessionId));
+  }
+
   private async runRetryExecution(
     session: Session, userId: number, sessionId: number, executionId: string,
     cancelFlag: { get(): boolean; set(v: boolean): void }, futureRef: { current: unknown },
@@ -2997,7 +3008,7 @@ export class StreamingWsHandler {
           phase: 'RUNNING',
           sessionType: session.sessionType ?? 'NORMAL',
         }));
-        if (session.sessionType === 'SIDE_TASK') this.deps.treeSignalPublisher.publishIfSideTask(sessionId);
+        this.publishTreeSignalsOnRunning(session, sessionId);
         // 不重新同步 skills/todos — 复用已有会话上下文
         const listener = new WsStreamingEventListener(
           { registry: this.deps.registry, activityService: this.deps.activityService, activityHeartbeat: this.deps.activityHeartbeat, sessionTodoMapper: this.deps.sessionTodoMapper, sessionService: this.deps.sessionService },

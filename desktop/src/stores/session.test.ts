@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useSessionStore } from './session'
 import { api } from '../api'
+import { hasOwnPendingQuestion } from '../utils/sessionPendingSignals'
 
 vi.mock('../api', () => ({
   api: {
@@ -613,6 +614,37 @@ describe('session store 实体/投影模型', () => {
 
     expect(store.getSessionEntity('1')?.treePendingApprovalCount).toBe(1)
     expect(store.getSessionEntity('1')?.treeFailed).toBe(true)
+  })
+
+  it('失败后重试进入 RUNNING：清掉上一轮遗留的 treeFailed', () => {
+    const store = useSessionStore()
+    store.updateSession('1', makeSession('1', { phase: 'FAILED', running: false, treeFailed: true }))
+
+    store.updateSessionPhase('1', 'RUNNING')
+
+    expect(store.getSessionEntity('1')?.treeFailed).toBe(false)
+    expect(store.getSessionEntity('1')?.phase).toBe('RUNNING')
+  })
+
+  it('非失败态进入 RUNNING 不动 treeFailed（子树失败仍由 tree 信号表达）', () => {
+    const store = useSessionStore()
+    store.updateSession('1', makeSession('1', { phase: 'RUNNING', running: true, treeFailed: true }))
+
+    store.updateSessionPhase('1', 'RUNNING')
+
+    expect(store.getSessionEntity('1')?.treeFailed).toBe(true)
+  })
+
+  it('tree 聚合归零信号清掉主会话实体自身残留的 pendingQuestionCount / pendingApprovalCount', () => {
+    const store = useSessionStore()
+    store.updateSession('1', makeSession('1', { pendingQuestionCount: 1, pendingApprovalCount: 1 }))
+
+    store.updateSessionTreeSignals('1', { treePendingQuestionCount: 0 })
+    expect(store.getSessionEntity('1')?.pendingQuestionCount).toBe(0)
+    expect(store.getSessionEntity('1')?.pendingApprovalCount).toBe(1)
+
+    store.updateSessionTreeSignals('1', { treePendingApprovalCount: 0 })
+    expect(store.getSessionEntity('1')?.pendingApprovalCount).toBe(0)
   })
 
   it('tree* 信号更新后 focusedSessions 自动重排（无需手动维护 ID 顺序）', async () => {
@@ -1513,6 +1545,32 @@ describe('session store 边路任务待处理计数同步', () => {
 
     expect(store.getSideTasks('1')[0].pendingQuestionCount).toBe(0)
     expect(store.getSideTasks('1')[0].pendingApprovalCount).toBe(0)
+  })
+
+  it('主会话回答提问后复位实体自身 pendingQuestionCount（Tab / 卡片角标随之熄灭）', () => {
+    const store = useSessionStore()
+    store.updateSession('1', makeSession('1', { pendingQuestionCount: 0 }))
+
+    store.appendAskQuestion('1', { requestId: 'r-main', questions: [] })
+    expect(store.getSessionEntity('1')?.pendingQuestionCount).toBe(1)
+
+    store.removeAskQuestion('1', 'r-main')
+    expect(store.getSessionEntity('1')?.pendingQuestionCount).toBe(0)
+    expect(hasOwnPendingQuestion(store, '1')).toBe(false)
+  })
+
+  it('clearAskQuestions（终态/停止）清零主会话实体自身 pendingQuestionCount', () => {
+    const store = useSessionStore()
+    store.updateSession('1', makeSession('1', { pendingQuestionCount: 1 }))
+
+    store.clearAskQuestions('1')
+    expect(store.getSessionEntity('1')?.pendingQuestionCount).toBe(0)
+  })
+
+  it('子会话的实时提问计数不会凭空写出主会话实体', () => {
+    const store = useSessionStore()
+    store.appendAskQuestion('77', { requestId: 'r-sub', questions: [] })
+    expect(store.getSessionEntity('77')).toBeUndefined()
   })
 
   it('边路任务列表记下自己的 agentId，刷新时保留已有名称且不碰到其他条', async () => {

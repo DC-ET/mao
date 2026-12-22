@@ -28,7 +28,7 @@ describe('ToolDispatcher', () => {
   const mcpTool = mockTool('mcp__filesystem__write_file');
   const ttsTool = mockTool('text_to_speech');
   const scheduledTools = [
-    'create_scheduled_task', 'update_scheduled_task', 'list_scheduled_tasks', 'delete_scheduled_task',
+    'create_scheduled_task', 'update_scheduled_task', 'list_scheduled_tasks', 'get_scheduled_task', 'delete_scheduled_task',
   ].map(mockTool);
   const registry = new ToolRegistry([serverTool, cloudTool, mcpTool, ttsTool, ...scheduledTools]);
   const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };

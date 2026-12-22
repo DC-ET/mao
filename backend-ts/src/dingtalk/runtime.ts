@@ -280,6 +280,8 @@ export function createDingtalkRuntime(deps: {
     registry: deps.wsRegistry as never,
     isSessionExecuting: deps.isSessionExecuting,
     onQueuesDrained: deps.onQueuesDrained,
+    // 待绑定补投的用户消息落库后登记幂等标记，恢复巡检据此跳过重复执行。
+    markPendingBindingReplayed: (state: string, messageId: number) => pending.markReplayed(state, messageId),
     applyBotConfig: (sessionId: number, botId: number, executionUserId: number | null) =>
       applyBotConfig(sessionId, botId, executionUserId),
     applyUserModelPreference: (sessionId: number, executionUserId: number | null) =>

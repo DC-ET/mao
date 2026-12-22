@@ -46,6 +46,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   update_scheduled_task: '更新定时任务',
   delete_scheduled_task: '删除定时任务',
   list_scheduled_tasks: '查询定时任务',
+  get_scheduled_task: '查询定时任务详情',
   page_inspect: '查看页面元素',
   page_observe: '观察页面变化',
   page_screenshot: '截取页面截图',
@@ -270,6 +271,10 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
     case 'list_scheduled_tasks':
       // 后端默认只列未完结任务；只有显式看历史时才展示这一入参（与 desktop 同口径）
       return input.include_finished === true ? '含已完结' : ''
+    case 'get_scheduled_task': {
+      const taskId = input.task_id
+      return typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? `任务 #${taskId}` : ''
+    }
     case 'page_actions': {
       const actions = Array.isArray(input.actions) ? input.actions : []
       return `${actions.length} 个动作`

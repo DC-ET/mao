@@ -330,6 +330,23 @@ describe('AgentDingtalkInboundHandler 队列上下文透传（一卡到底，批
   });
 });
 
+describe('AgentDingtalkInboundHandler 待绑定补投幂等标记', () => {
+  it('补投的用户消息落库后登记幂等标记（state + messageId）', async () => {
+    const markPendingBindingReplayed = vi.fn(async () => undefined);
+    const { handler: inbound, saveUserMessage } = handler({ markPendingBindingReplayed });
+    await inbound.onMessage(context({ pendingBindingState: 'st-1' }));
+    expect(saveUserMessage).toHaveBeenCalled();
+    expect(markPendingBindingReplayed).toHaveBeenCalledWith('st-1', 11);
+  });
+
+  it('普通消息（无 pendingBindingState）不登记补投幂等标记', async () => {
+    const markPendingBindingReplayed = vi.fn(async () => undefined);
+    const { handler: inbound } = handler({ markPendingBindingReplayed });
+    await inbound.onMessage(context());
+    expect(markPendingBindingReplayed).not.toHaveBeenCalled();
+  });
+});
+
 describe('AgentDingtalkInboundHandler 渠道控制命令（2026-11-22 技术方案）', () => {
   interface Brief { id: number; title: string | null; phase: string | null; updatedAt: string | null; }
 

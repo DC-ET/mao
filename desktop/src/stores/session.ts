@@ -45,6 +45,7 @@ export const useSessionStore = defineStore('session', () => {
   const messageRuntime = createMessageRuntimeModule({
     getActiveSessionId: () => list.activeSessionId.value,
     syncSideTaskPendingCount: sideTask.syncSideTaskPendingCount,
+    syncSessionPendingCount: list.syncSessionPendingCount,
   })
 
   /** 左侧任务列表过滤（关键词 → 命中会话）：命中结果里本地没有的会话补进过滤旁路表。 */

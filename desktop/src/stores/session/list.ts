@@ -390,8 +390,27 @@ export function createSessionListModule(ctx: {
       ...(signals.treeUnread != null ? { treeUnread: signals.treeUnread } : {}),
       ...(signals.treeRunning != null ? { treeRunning: signals.treeRunning } : {}),
       ...(signals.treeFailed != null ? { treeFailed: signals.treeFailed } : {}),
+      // 树聚合归零是权威信号：树内已无待审批/待回答，实体自身的 VO 计数一并清零
+      // （覆盖回答在别端完成 / 断线期间处理导致自身字段残留、角标不熄的情况）。
+      ...(signals.treePendingApprovalCount === 0 && entity.pendingApprovalCount ? { pendingApprovalCount: 0 } : {}),
+      ...(signals.treePendingQuestionCount === 0 && entity.pendingQuestionCount ? { pendingQuestionCount: 0 } : {}),
     })
     reconcileSideTaskPendingCounts(sid, signals.treePendingApprovalCount, signals.treePendingQuestionCount)
+  }
+
+  /** 实时待处理计数回写会话实体自身字段（pendingApprovalCount / pendingQuestionCount）。
+   *  只更新已存在的实体：子会话 / 未加载会话不凭空造出主会话行。
+   *  该字段有两个写入源（实时事件计数 / 服务端 VO 列表快照），实时侧可能短暂低于 VO
+   *  （事件漏收）；订阅/重连会重放 pending，列表刷新也会以树聚合归零信号纠正。 */
+  function syncSessionPendingCount(
+    sessionId: string,
+    field: 'pendingApprovalCount' | 'pendingQuestionCount',
+    count: number,
+  ) {
+    const sid = String(sessionId)
+    const entity = sessionEntities.value.get(sid)
+    if (!entity || entity[field] === count) return
+    upsertSessionEntity({ ...entity, [field]: count })
   }
 
   function isArchiving(id: string): boolean {
@@ -845,11 +864,21 @@ export function createSessionListModule(ctx: {
   }
 
   function updateSessionPhase(id: string, phase: TaskPhase, startedAt?: string) {
-    getCtxSessionPhases().value.set(String(id), phase)
+    const sid = String(id)
+    getCtxSessionPhases().value.set(sid, phase)
+    const existing = sessionEntities.value.get(sid)
+    // 重试 / 新一轮从上一轮失败进入执行中：上一轮终态下发的 treeFailed 先清掉，
+    // 否则侧栏「已失败」优先级高于「执行中」，会一直显示残留失败直到下一次终态。
+    // 主会话的 send / retry 两条入口后端都会重发 session_tree_status 按当前相位重算
+    // （子树确有失败会再置回 true）；其它入口（IM / OpenAPI 等）不重发，按「主会话在跑
+    // 就先显示执行中」口径，待下一次终态发布纠正。
+    const clearStaleTreeFailed = (phase === 'RUNNING' || phase === 'RESUMING')
+      && existing?.phase === 'FAILED' && !!existing.treeFailed
     updateSession(id, {
       phase,
       running: ACTIVE_PHASES.has(phase),
-      ...(startedAt ? { startedAt } : {})
+      ...(startedAt ? { startedAt } : {}),
+      ...(clearStaleTreeFailed ? { treeFailed: false } : {}),
     })
   }
 
@@ -1194,6 +1223,7 @@ export function createSessionListModule(ctx: {
     findFilterEntity,
     getSessionEntity,
     updateSessionTreeSignals,
+    syncSessionPendingCount,
     isArchiving,
     isDeleting,
     archiveSession,

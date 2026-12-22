@@ -2607,6 +2607,8 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       expect(manager.buildRetryContext).toHaveBeenCalledWith(11);
       expect(harnessService.executePrepared).toHaveBeenCalled();
       expect(manager.completeRetry).toHaveBeenCalledWith(10, 55, 'COMPLETED', 2);
+      // 子代理重试不单独发布树信号：树聚合以根主会话为键，子代理 id 发出去无人消费
+      expect(treeSignalPublisher.publishForSession).not.toHaveBeenCalled();
     });
 
     it('marks FAILED when retry execution throws', async () => {
@@ -3044,6 +3046,26 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
 
       expect(harnessService.executeFromEvent).toHaveBeenCalled();
       expect(sessionService.updatePhase).toHaveBeenCalledWith(11, 'RESUMING');
+    });
+
+    it('retry on a normal session republishes the tree signal so stale treeFailed is cleared', async () => {
+      vi.clearAllMocks();
+      executor.tasks.length = 0;
+      (handler as unknown as { releaseExecutionBookkeeping: (id: number) => void }).releaseExecutionBookkeeping(11);
+      registry.getUserId.mockReturnValue(7);
+      sessionService.updatePhase.mockReset();
+      sessionService.updatePhase.mockResolvedValue(undefined);
+      sessionService.getSession.mockResolvedValue(session('CLOUD', 'FAILED'));
+      sessionService.saveMessage.mockResolvedValue(message(99, 'USER'));
+      harnessService.prepareMessage.mockResolvedValue('e-retry-tree');
+      harnessService.executeFromEvent.mockResolvedValue(undefined);
+      messageQueueService.listPending.mockResolvedValue([]);
+
+      await handler.handleTextMessage(ws, JSON.stringify({ type: 'retry_execution', sessionId: 11 }));
+      await executor.runAll();
+
+      expect(sessionService.updatePhase).toHaveBeenCalledWith(11, 'RUNNING');
+      expect(treeSignalPublisher.publishForSession).toHaveBeenCalledWith(11);
     });
 
     it('retry still refuses while a live execution is in flight', async () => {

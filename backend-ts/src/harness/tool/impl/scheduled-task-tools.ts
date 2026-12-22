@@ -132,7 +132,7 @@ export class ListScheduledTasksTool extends BaseTool {
     private readonly getSignalWatcherService?: SignalWatcherServiceRef,
   ) { super(); }
   getName(): string { return 'list_scheduled_tasks'; }
-  getDescription(): string { return '列出当前用户的定时任务，默认不含已完结（finished=1）任务，需要查看历史完结任务时传 include_finished=true；同时返回本人信号哨兵概要（最多 20 条、字段截断），便于判断高频检测类需求是否已由哨兵承接。'; }
+  getDescription(): string { return '列出当前用户的定时任务，默认不含已完结（finished=1）任务，需要查看历史完结任务时传 include_finished=true；同时返回本人信号哨兵概要（最多 20 条、字段截断），便于判断高频检测类需求是否已由哨兵承接。列表不含任务 prompt（控制上下文体积），查看某个任务的完整内容用 get_scheduled_task。'; }
   getInputSchema(): Record<string, unknown> {
     return {
       type: 'object',
@@ -150,7 +150,7 @@ export class ListScheduledTasksTool extends BaseTool {
       const includeFinished = asBool(args.include_finished, false);
       const all = await this.scheduledTaskService.listByUser(userId);
       // 已完结任务不再触发，长期累积会挤占上下文；默认滤掉，模型需要时显式 include_finished=true。
-      const tasks = includeFinished ? all : all.filter((task) => Number(task.finished) !== 1);
+      const tasks = (includeFinished ? all : all.filter((task) => Number(task.finished) !== 1)).map(stripListNoise);
       const payload: Record<string, unknown> = { tasks, total: tasks.length };
       if (!includeFinished) {
         const hidden = all.length - tasks.length;
@@ -209,6 +209,51 @@ export class ListScheduledTasksTool extends BaseTool {
       };
     } catch (e) {
       return { items: [], total: 0, truncated: false, error: (e as Error).message ?? '信号哨兵列表读取失败' };
+    }
+  }
+}
+
+/**
+ * 列表条目瘦身（D4 同思路）：prompt 是体积大头（TEXT 无上限）且对「有哪些任务」没有
+ * 决策价值；userId 与 deleted 是每条相同的冗余。需要 prompt 时按 id 走 get_scheduled_task。
+ */
+const LIST_NOISE_KEYS = new Set(['prompt', 'userId', 'deleted']);
+
+function stripListNoise(task: ScheduledTask): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(task)) {
+    if (LIST_NOISE_KEYS.has(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+export class GetScheduledTaskTool extends BaseTool {
+  constructor(private readonly scheduledTaskService: ScheduledTaskService) { super(); }
+  getName(): string { return 'get_scheduled_task'; }
+  getDescription(): string { return '查看当前用户某一个定时任务的完整详情（含触发时执行的 prompt）。list_scheduled_tasks 只返回概要、不含 prompt，需要确认任务具体做什么、或修改前核对内容时按 id 用本工具查询。'; }
+  getInputSchema(): Record<string, unknown> {
+    return {
+      type: 'object',
+      properties: {
+        task_id: { type: 'integer', description: '定时任务 ID，来自 list_scheduled_tasks 返回的 tasks[].id。' },
+      },
+      required: ['task_id'],
+    };
+  }
+  getOutputSchema(): Record<string, unknown> { return { type: 'object' }; }
+
+  protected async executeWithUser(argumentsJson: string, _sessionId: number | null, userId: number | null, _workspace: string | null): Promise<string> {
+    try {
+      const args = this.parseArgsOrError(argumentsJson);
+      // 与 update/delete 同口径：严格整数，Number(null)/Number('') 的 0 不得当真实任务 id 查询
+      const taskId = asIntStrict(args.task_id, 0);
+      if (!(taskId > 0)) return errorJson('缺少必填参数: task_id');
+      if (userId == null) return errorJson('无法获取当前用户信息');
+      const task = await this.scheduledTaskService.getTaskForUser(taskId, userId);
+      return toJson({ task });
+    } catch (e) {
+      return errorJson((e as Error).message);
     }
   }
 }

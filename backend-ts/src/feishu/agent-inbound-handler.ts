@@ -28,8 +28,8 @@ export interface FeishuSessionAdapter {
    * 群名称刷新（feishu_chat.title 展示名）。未配置时钉会话路径回退 getOrCreateSession。
    */
   pinnedSession?(accountId: string, context: FeishuInboundContext, sessionId: number, workspace: string | null): Promise<{ id: number; workspace?: string | null; executionUserId?: number | null }>;
-  /** 保存用户消息。metadata 用于标记该消息与某条队列行的关联（hydrate 判断消息是否已落库）。 */
-  saveUserMessage(sessionId: number, content: unknown, metadata?: string | null): Promise<void>;
+  /** 保存用户消息，返回落库消息 id（供待绑定补投登记幂等标记）。metadata 用于标记该消息与某条队列行的关联（hydrate 判断消息是否已落库）。 */
+  saveUserMessage(sessionId: number, content: unknown, metadata?: string | null): Promise<number | void>;
   /**
    * 终态回复连同其消息 ID 一次取出（同一批消息，文本与 id 同源）：
    * 文本即卡片正文口径（channelAssistantReply，取最后一条 ASSISTANT，不论 content 是否为空）；
@@ -336,6 +336,11 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       begin(sessionId: number, messageId: string | null | undefined): Promise<void>;
       end(sessionId: number): Promise<void>;
     };
+    /**
+     * 待绑定补投的用户消息落库后登记幂等标记（消息 id 记到待绑定行），恢复巡检据此跳过重复执行。
+     * 未配置时跳过；内部吞错，不阻断本轮执行（登记失败最多让恢复多看一次 message）。
+     */
+    markPendingBindingReplayed?: (state: string, messageId: number) => Promise<void>;
   }) {}
 
   authorizeDirectMessage(): boolean { return true; }
@@ -1045,7 +1050,14 @@ export class AgentFeishuInboundHandler implements FeishuInboundHandler {
       }
       const metadata = Object.keys(metadataParts).length > 0 ? JSON.stringify(metadataParts) : null;
       const messageForEcho = message;
-      await this.options.sessionService.saveUserMessage(sessionId, message, metadata);
+      const saved = await this.options.sessionService.saveUserMessage(sessionId, message, metadata);
+      if (context.pendingBindingState != null && context.pendingBindingState !== '' && typeof saved === 'number') {
+        try {
+          await this.options.markPendingBindingReplayed?.(context.pendingBindingState, saved);
+        } catch (error) {
+          console.warn(`飞书记录待绑定补投幂等标记失败, sessionId=${sessionId}: ${errorText(error)}`);
+        }
+      }
       this.echoUserMessageSaved(sessionId, executionUserId, messageForEcho);
       const eventId = await this.options.harnessService.prepareMessage(sessionId, message);
       executionId = eventId || '';

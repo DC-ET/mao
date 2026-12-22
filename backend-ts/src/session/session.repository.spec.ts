@@ -421,7 +421,9 @@ describe('MessageRepository', () => {
     expect(sql).toContain("role = 'ASSISTANT'");
     expect(sql).toContain('deleted = 0');
     expect(sql).toContain('JSON_CONTAINS(tool_calls, JSON_OBJECT(\'id\', ?))');
-    expect(sql).toContain('ORDER BY id ASC');
+    // JSON_CONTAINS 走不了索引：按 created_at, id 排序才能用上 (session_id, deleted, role, created_at) 提前结束，
+    // 用 ORDER BY id 会让优化器倒序扫 PRIMARY（百万行级表全表扫描）。
+    expect(sql).toContain('ORDER BY created_at ASC, id ASC');
     expect(params).toEqual([3, 'call_1']);
 
     // JSON_CONTAINS 不解释 LIKE 通配符：% / _ / \ 原样传参，不会误配
@@ -445,6 +447,8 @@ describe('MessageRepository', () => {
     expect(sql).toContain("role = 'TOOL'");
     expect(sql).toContain('tool_call_id = ?');
     expect(sql).toContain('deleted = 0');
+    // 走 idx_message_session_deleted_role_toolcall（末尾隐含主键 id），ORDER BY id ASC 不再扫全表
+    expect(sql).toContain('ORDER BY id ASC');
     expect(params).toEqual([3, 'call_1']);
   });
 

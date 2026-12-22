@@ -168,6 +168,9 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
   const feishuInboundHandler = new AgentFeishuInboundHandler({
     registry: d.wsRegistry,
     cardToolTickMs: cfg.feishu.bot.cardToolTickMs,
+    // 待绑定补投的用户消息落库后登记幂等标记，恢复巡检据此跳过重复执行。
+    markPendingBindingReplayed: (state: string, messageId: number) =>
+      d.pendingBindingMessages.markReplayed(state, messageId),
     // 每轮执行前重放机器人/用户偏好配置（技术方案 2026-12-15）。
     applyBotConfig: (sessionId: number, botId: number, executionUserId: number | null) =>
       applyFeishuBotConfig(sessionId, botId, executionUserId),
@@ -199,7 +202,10 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
       // 钉会话入口（群 /new 指针竞态防护）：不读新指针、不创建，但适配器副作用照跑——
       // executionUserId 解析、机器人 Agent/模型热切换、群名称刷新（R9，实现抽为 createPinnedSessionAdapter 可测）。
       pinnedSession: createPinnedSessionAdapter({ resolveFeishuUserId, applyFeishuBotConfig, refreshFeishuChatTitle }),
-      saveUserMessage: async (sessionId: number, content: any, metadata: any) => { await d.sessionService.saveMessage(sessionId, 'USER', content, null, null, null, 0, null, metadata ?? null); },
+      saveUserMessage: async (sessionId: number, content: any, metadata: any) => {
+        const saved = await d.sessionService.saveMessage(sessionId, 'USER', content, null, null, null, 0, null, metadata ?? null);
+        return saved.id;
+      },
       updatePhase: async (sessionId: number, phase: any) => { await d.sessionService.updatePhase(sessionId, phase); },
       cleanupIncompleteTail: async (sessionId: number) => d.sessionService.cleanupIncompleteTail(sessionId),
       getPhase: async (sessionId: number) => (await d.sessionService.getSession(sessionId)).phase ?? null,

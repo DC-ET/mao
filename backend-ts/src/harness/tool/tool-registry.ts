@@ -46,7 +46,7 @@ import { ReportIssueTool, type AgentReportSink } from './impl/report-issue-tool.
 import type { LlmAdapter } from '../llm/chat-request.js';
 import { TaskCreateTool, TaskDeleteTool, TaskListTool, TaskUpdateTool } from './impl/task-tools.js';
 import {
-  CreateScheduledTaskTool, DeleteScheduledTaskTool, ListScheduledTasksTool, UpdateScheduledTaskTool,
+  CreateScheduledTaskTool, DeleteScheduledTaskTool, GetScheduledTaskTool, ListScheduledTasksTool, UpdateScheduledTaskTool,
   type SignalWatcherServiceRef,
 } from './impl/scheduled-task-tools.js';
 import { FeishuDownloadFileTool } from './impl/feishu-tools.js';
@@ -219,6 +219,7 @@ export function createDefaultToolRegistry(deps: DefaultToolRegistryDeps): ToolRe
     new TaskDeleteTool(deps.sessionTodoMapper),
     new CreateScheduledTaskTool(deps.scheduledTaskService, deps.sessionService),
     new ListScheduledTasksTool(deps.scheduledTaskService, deps.getSignalWatcherService),
+    new GetScheduledTaskTool(deps.scheduledTaskService),
     new UpdateScheduledTaskTool(deps.scheduledTaskService),
     new DeleteScheduledTaskTool(deps.scheduledTaskService),
     // Agent 静默问题上报（2026-11-27）：同 getSignalWatcherService 晚绑定口径条件注册；可用性开关在 HarnessService 门控。
