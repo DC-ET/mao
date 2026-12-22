@@ -305,15 +305,15 @@ function onDividerKeydown(e: KeyboardEvent) {
 /* 非焦点 Pane 轻微降透明？不：内容可读性优先，仅用顶栏激活态区分焦点 */
 
 .center-split-divider {
-  /* 视觉 2px 细线；可拖拽热区由 ::before 扩到 10px（2026-12-10 用户反馈 6px 视觉太粗） */
-  flex: 0 0 2px;
+  /* 视觉 1px 细线；可拖拽热区由 ::before 扩到约 11px（2026-12-22 用户反馈 2px 仍偏粗） */
+  flex: 0 0 1px;
   background: var(--panel-line);
   position: relative;
   z-index: 20;
   transition: background var(--aw-motion-fast) ease;
 }
 
-/* 透明热区：仅沿主轴外扩 4px，保证窄条上 pointer 命中依然轻松，且不遮挡 Pane 内容 */
+/* 透明热区：仅沿主轴外扩 5px，保证 1px 细线上 pointer 命中依然轻松，且不遮挡 Pane 内容 */
 .center-split-divider::before {
   content: '';
   position: absolute;
@@ -327,26 +327,26 @@ function onDividerKeydown(e: KeyboardEvent) {
 
 .center-pane-layout.horizontal > .center-split-divider {
   cursor: col-resize;
-  width: 2px;
+  width: 1px;
 }
 
 /* 左右布局：热区沿横向外扩 */
 .center-pane-layout.horizontal > .center-split-divider::before {
-  left: -4px;
-  right: -4px;
+  left: -5px;
+  right: -5px;
   top: 0;
   bottom: 0;
 }
 
 .center-pane-layout.vertical > .center-split-divider {
   cursor: row-resize;
-  height: 2px;
+  height: 1px;
 }
 
 /* 上下布局：热区沿纵向外扩 */
 .center-pane-layout.vertical > .center-split-divider::before {
-  top: -4px;
-  bottom: -4px;
+  top: -5px;
+  bottom: -5px;
   left: 0;
   right: 0;
 }
