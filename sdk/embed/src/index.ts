@@ -1,8 +1,8 @@
 import type { MaoChatInitOptions, MaoChatInstance } from './types';
 import { EmbedController, createUiState, mountApp, type UiState } from './controller';
-import { applyTheme } from './ui/theme';
+import { createThemeRuntime } from './ui/theme';
 
-export type { MaoChatInitOptions, MaoChatInstance, MaoChatEvent, MaoChatPageOptions } from './types';
+export type { MaoChatInitOptions, MaoChatInstance, MaoChatEvent, MaoChatPageOptions, MaoChatTheme, MaoChatThemeMode } from './types';
 export type {
   PageSnapshot, PageElement, PageAction, PageActionResult, PageScreenshot,
   PageAuthorizationLevel, PageConfirmRequest, PageActionLogEntry, PageObserveResult, PageBatchResult,
@@ -45,18 +45,20 @@ function createInstance(options: MaoChatInitOptions): MaoChatInstance {
 
   const ui = createUiState(options);
   const { cleanup, root, host } = mountApp(ui);
-  // 主题主色：内联覆写 .mao-root 的 --mao-primary（规则内默认值优先级高于 host 继承）。
-  // 同时按主色亮度派生前景色/描边，浅色主色（白、浅黄）下文字才不会消失。
-  if (options.theme?.primary) {
-    applyTheme(root, options.theme.primary);
-  }
+  // 主题：把 .mao-root 的 data-theme 解析为 light/dark（mode=auto 跟随系统并监听变化），
+  // 并在宿主传 theme.primary 时按当前明暗内联派生前景色/文字色/描边；监听随实例销毁一起清理。
+  const themeRuntime = createThemeRuntime(root, options.theme);
+  const cleanupAll = () => {
+    themeRuntime.destroy();
+    cleanup();
+  };
   const controller = new EmbedController(options, ui, (event) => {
     try {
       options.onEvent?.(event);
     } catch {
       /* 宿主回调异常不阻断 SDK */
     }
-  }, cleanup, host);
+  }, cleanupAll, host);
   // 页面加载即预取 Agent 详情：入口按钮先展示配置的头像与名称，不必等用户点开浮窗
   controller.prefetchLauncherIdentity();
   const instance: EmbeddedInstance = {
@@ -95,6 +97,7 @@ function createInstance(options: MaoChatInitOptions): MaoChatInstance {
         maskSensitive: opts?.maskSensitive, reason: opts?.reason, sessionId: controller.store.sessionId(),
       });
     },
+    setThemeMode: (mode) => themeRuntime.setMode(mode),
     destroy: () => {
       controller.destroy();
       window.__maoChatInstance = undefined;

@@ -5,6 +5,8 @@
 .mao-root {
   /* 必须是首条声明：重置会清掉写在它之前的自定义属性 */
   all: initial;
+  /* 让 Shadow DOM 内滚动条与原生控件跟随明暗（须在 all: initial 之后声明） */
+  color-scheme: light;
 
   /* 品牌主色：theme.primary 经内联 style 覆写本变量（勿加 !important，勿移到 :host） */
   --mao-primary: #0066cc;
@@ -44,6 +46,23 @@
   --mao-shadow-launcher: 0 6px 16px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.08);
   --mao-shadow-launcher-hover: 0 10px 24px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.1);
   --mao-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.05);
+  --mao-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.10);
+
+  /* 语义令牌（亮色取各规则里原有的字面量；暗色在 .mao-root[data-theme='dark'] 覆写） */
+  --mao-hover: rgba(0, 0, 0, 0.05);
+  --mao-hover-strong: rgba(0, 0, 0, 0.09);
+  --mao-fill-subtle: rgba(0, 0, 0, 0.045);
+  --mao-fill-faint: rgba(0, 0, 0, 0.03);
+  --mao-code-inline-bg: rgba(0, 0, 0, 0.055);
+  --mao-code-bg: #1d1d1f;
+  --mao-code-text: #e8e8ed;
+  --mao-copy-btn-bg: rgba(255, 255, 255, 0.75);
+  --mao-success-soft: rgba(36, 138, 61, 0.12);
+  --mao-danger-line: rgba(215, 0, 21, 0.22);
+  --mao-warning: #b25000;
+  --mao-warning-soft: rgba(255, 149, 0, 0.14);
+  --mao-online-ring: rgba(52, 199, 89, 0.18);
+  --mao-on-danger: #ffffff;
   --mao-z: 2147483000;
 
   --mao-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
@@ -57,6 +76,54 @@
   letter-spacing: -0.1px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* 暗色主题：.mao-root 的 data-theme 由 ui/theme.ts 的主题运行时写出（light/dark 始终显式）。
+   取值对齐 Mao 桌面端暗色档（画布 #1c1c1e、面板 #26262a、主文字 #d0d0d4）；
+   主色派生静态回退对应默认主色 #0066cc（与 deriveTheme('#0066cc', true) 一致，单测比对防漂移）。 */
+.mao-root[data-theme='dark'] {
+  color-scheme: dark;
+  --mao-on-primary: #ffffff;
+  --mao-primary-ink: #5296dc;
+  --mao-primary-edge: transparent;
+  --mao-primary-hover: #247bd3;
+  --mao-primary-soft: rgba(82, 150, 220, 0.09);
+  --mao-primary-soft-strong: rgba(82, 150, 220, 0.18);
+  --mao-focus-ring: rgba(82, 150, 220, 0.22);
+
+  --mao-bg: #1c1c1e;
+  --mao-panel: #26262a;
+  --mao-sunken: #222226;
+  --mao-border: rgba(255, 255, 255, 0.10);
+  --mao-border-strong: rgba(255, 255, 255, 0.40);
+  --mao-text: #d0d0d4;
+  --mao-text-secondary: #b0b0b5;
+  --mao-text-tertiary: #8e8e93;
+  --mao-danger: #ff6b63;
+  --mao-danger-soft: rgba(248, 81, 73, 0.14);
+  --mao-success: #3fb950;
+  --mao-online: #34c759;
+
+  --mao-hover: rgba(255, 255, 255, 0.06);
+  --mao-hover-strong: rgba(255, 255, 255, 0.10);
+  --mao-fill-subtle: rgba(255, 255, 255, 0.055);
+  --mao-fill-faint: rgba(255, 255, 255, 0.035);
+  --mao-code-inline-bg: rgba(255, 255, 255, 0.08);
+  --mao-code-bg: #2c2c32;
+  --mao-code-text: #e8e8ed;
+  --mao-copy-btn-bg: rgba(255, 255, 255, 0.14);
+  --mao-success-soft: rgba(63, 185, 80, 0.16);
+  --mao-danger-line: rgba(255, 107, 99, 0.32);
+  --mao-warning: #ffb340;
+  --mao-warning-soft: rgba(255, 159, 10, 0.18);
+  --mao-online-ring: rgba(52, 199, 89, 0.28);
+  --mao-on-danger: #1d1d1f;
+
+  --mao-shadow: 0 16px 48px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.30);
+  --mao-shadow-launcher: 0 6px 16px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+  --mao-shadow-launcher-hover: 0 10px 24px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.30);
+  --mao-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --mao-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 /* 宿主 box-sizing 不继承进 Shadow DOM，统一按 border-box 计算（宽度/内边距不再互相挤） */
@@ -219,7 +286,7 @@
 }
 .mao-panel__conn--on {
   background: var(--mao-online);
-  box-shadow: 0 0 0 2.5px rgba(52, 199, 89, 0.18);
+  box-shadow: 0 0 0 2.5px var(--mao-online-ring);
 }
 .mao-panel__btn {
   border: none;
@@ -236,8 +303,8 @@
   flex-shrink: 0;
   transition: background 0.15s ease, color 0.15s ease;
 }
-.mao-panel__btn:hover { background: rgba(0, 0, 0, 0.05); color: var(--mao-text); }
-.mao-panel__btn:active { background: rgba(0, 0, 0, 0.09); }
+.mao-panel__btn:hover { background: var(--mao-hover); color: var(--mao-text); }
+.mao-panel__btn:active { background: var(--mao-hover-strong); }
 .mao-panel__btn:focus-visible { outline: 2px solid var(--mao-primary-ink); outline-offset: -2px; }
 .mao-panel__btn svg { width: 17px; height: 17px; fill: currentColor; }
 .mao-panel__btn:disabled { opacity: 0.3; cursor: not-allowed; background: transparent; }
@@ -348,7 +415,7 @@
 .mao-msg__bubble--error {
   padding: 9px 12px;
   background: var(--mao-danger-soft);
-  box-shadow: inset 0 0 0 1px rgba(215, 0, 21, 0.22);
+  box-shadow: inset 0 0 0 1px var(--mao-danger-line);
 }
 
 /* ── markdown ──
@@ -374,8 +441,8 @@
 .mao-msg__md a:hover { text-decoration: underline; }
 .mao-msg__md pre {
   margin: 6px 0;
-  background: #1d1d1f;
-  color: #e8e8ed;
+  background: var(--mao-code-bg);
+  color: var(--mao-code-text);
   padding: 9px 11px;
   border-radius: var(--mao-radius-md);
   overflow-x: auto;
@@ -387,7 +454,7 @@
   font-size: 0.9em;
 }
 .mao-msg__md :not(pre) > code {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--mao-code-inline-bg);
   padding: 1.5px 5px;
   border-radius: var(--mao-radius-xs);
 }
@@ -398,7 +465,7 @@
 }
 .mao-msg__md th,
 .mao-msg__md td { border: 1px solid var(--mao-border); padding: 4px 8px; text-align: left; }
-.mao-msg__md th { background: rgba(0, 0, 0, 0.03); font-weight: 600; }
+.mao-msg__md th { background: var(--mao-fill-faint); font-weight: 600; }
 .mao-msg__md blockquote {
   margin: 6px 0;
   padding: 1px 11px;
@@ -428,7 +495,7 @@
   width: 14px;
   height: 14px;
   border: 2px solid var(--mao-border);
-  border-top-color: var(--mao-primary);
+  border-top-color: var(--mao-primary-ink);
   border-radius: 50%;
   animation: mao-spin 0.8s linear infinite;
   flex-shrink: 0;
@@ -443,7 +510,7 @@
   padding: 6px 12px;
   border: 0;
   border-radius: var(--mao-radius-xs);
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   color: var(--mao-text-tertiary);
   font: inherit;
   font-size: 11px;
@@ -454,7 +521,7 @@
   text-align: left;
 }
 .mao-steps:hover {
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--mao-hover-strong);
   color: var(--mao-text);
 }
 .mao-steps:focus-visible {
@@ -509,7 +576,7 @@
   max-width: 100%;
   padding: 5px 10px;
   border-radius: 8px;
-  background: var(--mao-panel, rgba(127, 127, 127, 0.1));
+  background: var(--mao-panel);
   color: var(--mao-text, inherit);
   font-size: 12px;
   text-decoration: none;
@@ -609,7 +676,7 @@
 .mao-banner--error {
   background: var(--mao-danger-soft);
   color: var(--mao-danger);
-  box-shadow: inset 0 0 0 1px rgba(215, 0, 21, 0.16);
+  box-shadow: inset 0 0 0 1px var(--mao-danger-line);
 }
 .mao-banner--info {
   background: var(--mao-primary-soft);
@@ -629,7 +696,7 @@
   font-size: 11px;
   transition: background 0.15s ease;
 }
-.mao-banner__retry:hover { background: rgba(0, 0, 0, 0.06); }
+.mao-banner__retry:hover { background: var(--mao-hover); }
 
 /* ── question card ── */
 .mao-card {
@@ -906,7 +973,7 @@
 .mao-composer__send svg { width: 18px; height: 18px; }
 .mao-composer__stop {
   background: var(--mao-danger);
-  color: #fff;
+  color: var(--mao-on-danger);
   cursor: pointer;
 }
 .mao-composer__stop:hover { background: color-mix(in srgb, var(--mao-danger) 85%, #000); transform: scale(1.05); }
@@ -962,7 +1029,7 @@
   border-radius: var(--mao-radius-md);
   border: 1px solid var(--mao-border);
   background: var(--mao-bg);
-  box-shadow: var(--mao-shadow-card), 0 8px 24px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--mao-shadow-card), var(--mao-shadow-menu);
 }
 .mao-auth__option {
   display: flex;
@@ -1044,12 +1111,12 @@
 }
 .mao-suggested__item:hover,
 .mao-suggested__item:focus-visible {
-  border-color: var(--mao-primary);
+  border-color: var(--mao-primary-ink);
   background: var(--mao-primary-soft);
   outline: none;
 }
 .mao-suggested__item:active {
-  border-color: var(--mao-primary);
+  border-color: var(--mao-primary-ink);
 }
 
 /* 窄屏（手机）触控尺寸：只放大点击目标，不改布局与字号。
@@ -1081,7 +1148,8 @@
 }
 
 /* 主色派生量按 --mao-primary 实时重算：宿主传任意 theme.primary 时 hover/浅底/聚焦环同步变化。
-   放在文件末尾，覆盖 .mao-root 里的静态回退值（不支持 color-mix 的浏览器保留回退）。 */
+   必须位于上面的 .mao-root 与 .mao-root[data-theme='dark'] 令牌块之后：同特异性选择器依赖源码顺序胜出
+   （不支持 color-mix 的浏览器保留静态回退值）。 */
 @supports (color: color-mix(in srgb, red, blue)) {
   .mao-root {
     --mao-primary-hover: color-mix(in srgb, var(--mao-primary) 88%, #000);
@@ -1089,6 +1157,17 @@
     --mao-primary-soft: color-mix(in srgb, var(--mao-primary-ink) 9%, transparent);
     --mao-primary-soft-strong: color-mix(in srgb, var(--mao-primary-ink) 18%, transparent);
     --mao-focus-ring: color-mix(in srgb, var(--mao-primary-ink) 22%, transparent);
+  }
+  /* 暗色块（特异性 0,2,0）会压住上面 .mao-root 的派生量；同特异性后置覆写回来。
+     暗色下 hover 改为向白提亮（向黑压暗会融进暗面板）。 */
+  .mao-root[data-theme='dark'] {
+    --mao-primary-hover: color-mix(in srgb, var(--mao-primary) 86%, #fff);
+    --mao-primary-soft: color-mix(in srgb, var(--mao-primary-ink) 9%, transparent);
+    --mao-primary-soft-strong: color-mix(in srgb, var(--mao-primary-ink) 18%, transparent);
+    --mao-focus-ring: color-mix(in srgb, var(--mao-primary-ink) 22%, transparent);
+  }
+  .mao-root[data-theme='dark'] .mao-composer__stop:hover {
+    background: color-mix(in srgb, var(--mao-danger) 85%, #fff);
   }
 }
 
@@ -1107,14 +1186,14 @@
 /* ── 页面操作面板（授权、确认、日志、停止） ── */
 .mao-page { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .mao-page__chip { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: var(--mao-radius-pill); border: 1px solid var(--mao-border-strong); background: var(--mao-bg); color: var(--mao-text); cursor: pointer; }
-.mao-page__chip:hover { border-color: var(--mao-primary); color: var(--mao-primary-ink); }
-.mao-page__chip--strong { border-color: var(--mao-primary); color: var(--mao-primary-ink); background: var(--mao-primary-soft); }
+.mao-page__chip:hover { border-color: var(--mao-primary-ink); color: var(--mao-primary-ink); }
+.mao-page__chip--strong { border-color: var(--mao-primary-ink); color: var(--mao-primary-ink); background: var(--mao-primary-soft); }
 .mao-page__confirm { border: 1px solid var(--mao-border-strong); border-radius: var(--mao-radius-md); background: var(--mao-bg); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--mao-shadow-card); }
 .mao-page__confirm-head { display: flex; align-items: center; gap: 6px; }
 .mao-page__confirm-title { font-size: 13px; font-weight: 600; }
 .mao-page__risk { font-size: 11px; padding: 1px 6px; border-radius: var(--mao-radius-xs); background: var(--mao-primary-soft-strong); color: var(--mao-primary-ink); }
 .mao-page__risk[data-risk='high'] { background: var(--mao-danger-soft); color: var(--mao-danger); }
-.mao-page__risk[data-risk='sensitive'] { background: rgba(255, 149, 0, 0.14); color: #b25000; }
+.mao-page__risk[data-risk='sensitive'] { background: var(--mao-warning-soft); color: var(--mao-warning); }
 .mao-page__confirm-text { margin: 0; font-size: 13px; }
 .mao-page__confirm-target { margin: 0; font-size: 12px; color: var(--mao-text-secondary); }
 .mao-page__confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -1136,7 +1215,7 @@
   z-index: 3;
   display: flex;
   flex-direction: column;
-  background: var(--mao-bg, #fff);
+  background: var(--mao-bg);
   animation: mao-msg-in 0.18s ease-out;
 }
 .mao-history__head {
@@ -1156,14 +1235,14 @@
   margin: 0 14px 8px;
   padding: 9px 12px;
   border-radius: var(--mao-radius-sm, 8px);
-  border: 1px dashed var(--mao-border, rgba(0, 0, 0, 0.14));
-  color: var(--mao-primary, #1a73e8);
+  border: 1px dashed var(--mao-border);
+  color: var(--mao-primary-ink);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
 }
-.mao-history__new:hover { background: var(--mao-hover, rgba(0, 0, 0, 0.04)); }
+.mao-history__new:hover { background: var(--mao-hover); }
 .mao-history__new svg { width: 16px; height: 16px; fill: currentColor; }
 .mao-history__list {
   flex: 1;
@@ -1185,10 +1264,10 @@
   cursor: pointer;
   user-select: none;
 }
-.mao-history__item:hover { background: var(--mao-hover, rgba(0, 0, 0, 0.05)); }
+.mao-history__item:hover { background: var(--mao-hover); }
 .mao-history__item--active {
-  background: var(--mao-primary, #1a73e8);
-  color: var(--mao-on-primary, #fff);
+  background: var(--mao-primary);
+  color: var(--mao-on-primary);
 }
 .mao-history__item-title {
   flex: 1;
@@ -1209,9 +1288,9 @@
   font-size: 12px;
   opacity: 0.7;
 }
-.mao-history__error { color: var(--mao-danger, #d93025); opacity: 0.9; }
+.mao-history__error { color: var(--mao-danger); opacity: 0.9; }
 .mao-history__more { cursor: pointer; }
-.mao-panel__btn--on { color: var(--mao-primary, #1a73e8); }
+.mao-panel__btn--on { color: var(--mao-primary-ink); }
 
 /* ── 执行过程组件样式（ThinkingRow / ToolCallElapsed / ToolCallRow / ToolCallGroup / MaoIcon）──
    SDK 全部样式集中在本文件（mountApp 注入 Shadow DOM），组件不带 <style> 块。
@@ -1247,11 +1326,11 @@
 }
 
 .mao-think__header:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--mao-hover);
 }
 
 .mao-think__header:focus-visible {
-  outline: 2px solid var(--mao-primary);
+  outline: 2px solid var(--mao-primary-ink);
   outline-offset: -2px;
 }
 
@@ -1349,11 +1428,11 @@
 }
 
 .mao-toolrow__header:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--mao-hover);
 }
 
 .mao-toolrow__header:focus-visible {
-  outline: 2px solid var(--mao-primary);
+  outline: 2px solid var(--mao-primary-ink);
   outline-offset: -2px;
 }
 
@@ -1415,7 +1494,7 @@
 .mao-code-block__pre {
   margin: 0;
   padding: 7px 9px;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
   overflow-x: auto;
   max-height: 200px;
@@ -1443,7 +1522,7 @@
   justify-content: center;
   border: none;
   border-radius: var(--mao-radius-xs);
-  background: rgba(255, 255, 255, 0.75);
+  background: var(--mao-copy-btn-bg);
   color: var(--mao-text-tertiary);
   cursor: pointer;
   opacity: 0;
@@ -1469,7 +1548,7 @@
 }
 
 .mao-toolrow__thumb:focus-visible {
-  outline: 2px solid var(--mao-primary);
+  outline: 2px solid var(--mao-primary-ink);
   outline-offset: 2px;
   border-radius: var(--mao-radius-sm);
 }
@@ -1514,7 +1593,7 @@
 
 .mao-badge--ok {
   color: var(--mao-success);
-  background: rgba(36, 138, 61, 0.12);
+  background: var(--mao-success-soft);
 }
 
 .mao-badge--fail {
@@ -1540,7 +1619,7 @@
 /* diff */
 .mao-diff {
   padding: 5px 0;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
   overflow-x: auto;
   max-height: 320px;
@@ -1569,7 +1648,7 @@
 }
 
 .mao-diff__line--add {
-  background: rgba(36, 138, 61, 0.14);
+  background: var(--mao-success-soft);
 }
 
 .mao-diff__line--add .mao-diff__sign {
@@ -1577,7 +1656,7 @@
 }
 
 .mao-diff__line--del {
-  background: rgba(215, 0, 21, 0.12);
+  background: var(--mao-danger-soft);
 }
 
 .mao-diff__line--del .mao-diff__sign {
@@ -1587,14 +1666,14 @@
 .mao-diff__gap {
   padding: 1px 0 1px 20px;
   color: var(--mao-text-tertiary);
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--mao-fill-faint);
   font-size: 10.5px;
 }
 
 /* shell 终端块 */
 .mao-shell {
   position: relative;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
 }
 
@@ -1659,7 +1738,7 @@
 
 /* 文件内容（行号槽） */
 .mao-file {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
   overflow: hidden;
 }
@@ -1682,7 +1761,7 @@
   user-select: none;
   position: sticky;
   left: 0;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
 }
 
 .mao-file__no {
@@ -1705,7 +1784,7 @@
 
 /* glob/grep 命中列表 */
 .mao-hits {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
   padding: 5px 9px;
   max-height: 240px;
@@ -1793,7 +1872,7 @@ a.mao-web__title:hover {
 .mao-webpage__content {
   margin: 6px 0 0;
   padding: 7px 9px;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--mao-fill-subtle);
   border-radius: var(--mao-radius-sm);
   max-height: 240px;
   overflow: auto;
@@ -1828,11 +1907,11 @@ a.mao-web__title:hover {
 }
 
 .mao-toolgroup__header:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--mao-hover);
 }
 
 .mao-toolgroup__header:focus-visible {
-  outline: 2px solid var(--mao-primary);
+  outline: 2px solid var(--mao-primary-ink);
   outline-offset: -2px;
 }
 

@@ -3,9 +3,16 @@ import type {
   PageAction, PageActionResult, PageAuthorizationLevel, PageScreenshot, PageSnapshot, ScreenshotRenderer,
 } from './page';
 
-/** 主题：目前只支持主色，hover/浅底/聚焦环由 SDK 自动派生。 */
+/** 主题明暗：light 固定浅色；dark 固定暗色；auto 跟随系统 prefers-color-scheme 并实时响应。 */
+export type MaoChatThemeMode = 'light' | 'dark' | 'auto';
+
+/**
+ * 主题配置：主色 + 明暗模式。
+ * primary 的 hover/浅底/聚焦环由 SDK 自动派生；mode 缺省 'auto'（跟随系统）。
+ */
 export interface MaoChatTheme {
   primary?: string;
+  mode?: MaoChatThemeMode;
 }
 
 /**
@@ -84,6 +91,8 @@ export interface MaoChatInstance {
   setPageAuthorization(level: PageAuthorizationLevel): void;
   /** 截取当前视口截图（读能力，不受 page.enabled 控制）；page.enabled 关闭时强制遮罩敏感区域。 */
   capturePageScreenshot(options?: { maskSensitive?: boolean; reason?: string }): Promise<PageScreenshot>;
+  /** 运行时切换主题明暗：仅当前实例有效，不持久化；非法值忽略；销毁后调用为空操作。 */
+  setThemeMode(mode: MaoChatThemeMode): void;
   destroy(): void;
 }
 

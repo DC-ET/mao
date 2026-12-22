@@ -311,7 +311,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | `--mao-on-primary` `#ffffff` 对默认主色底 `#0066cc` | — | 5.57（对主色底） |
 | `--mao-on-danger` `#1d1d1f` 对 `--mao-danger` `#ff6b63` | 6.04（对危险底） | — |
 
-口径说明：AA 门槛适用于本次新增/修改的暗色档与暗色主色派生。亮色档现值保持不动（例如亮色第三级文字 `#8e8e93` 对白底约 3.26:1，属既有设计，不在本次改动范围）；`--mao-border` 发丝分隔线沿用亮色「安静分隔」层级，不套 3:1；承担状态识别与控件边界的 `--mao-border-strong`、焦点轮廓（`--mao-primary-ink`）、选中态主色底白字均 ≥ 3:1。
+口径说明：AA 门槛适用于本次新增/修改的暗色档与暗色主色派生。亮色档现值保持不动（例如亮色第三级文字 `#8e8e93` 对白底约 3.26:1，属既有设计，不在本次改动范围）；`--mao-border` 发丝分隔线沿用亮色「安静分隔」层级，不套 3:1；承担状态识别与控件边界的 `--mao-border-strong`、焦点轮廓（`--mao-primary-ink`）、选中态主色底白字均 ≥ 3:1。hover 叠加面（`--mao-hover` / `--mao-hover-strong` 叠在面板上）内的第三级小字（`#8e8e93` 约 3.4–3.9:1）同样不套 4.5:1，属既有层级口径，后续若把 tertiary 用于长文本再提亮。
 
 ### 4.5 硬编码颜色收编清单
 

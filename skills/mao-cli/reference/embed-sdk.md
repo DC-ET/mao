@@ -15,14 +15,14 @@
     getToken: () => fetch('/your-backend/embed-token').then(r => r.json()).then(d => d.accessToken),
     context: () => ({ page: location.pathname, orderId: window.__orderId }),
     position: 'right',              // 可选：'right' | 'left'
-    theme: { primary: '#0066cc' },  // 可选：仅主色，默认与 Mao 桌面端一致
+    theme: { primary: '#0066cc', mode: 'auto' }, // 可选：主色 + 明暗模式；mode: 'light' | 'dark' | 'auto'，缺省 auto 跟随系统
     launcher: { visible: true },    // 可选：false 时隐藏自带按钮，用 chat.open() 打开
     onEvent: (e) => console.log(e), // 可选：phase / error / unread
   });
 </script>
 ```
 
-实例方法：`open()` / `close()` / `toggle()` / `newSession()` / `setContext(ctx)` / `destroy()`；页面相关：`inspectPage()` / `capturePageScreenshot({ maskSensitive?, reason? })`（读，始终可用）、`executePageAction(action, snapshotId?)` / `getPageAuthorization()` / `setPageAuthorization(level)`（写侧，`page.enabled` 关闭时分别为 `page_operation_disabled` / 固定 `per_action` / 空操作）。重复 `init()` 会先销毁旧实例（单实例约束）。
+实例方法：`open()` / `close()` / `toggle()` / `newSession()` / `setContext(ctx)` / `setThemeMode(mode)` / `destroy()`（`setThemeMode` 仅当前实例有效、不持久化，重新 `init()` 仍按 `options.theme.mode`）；页面相关：`inspectPage()` / `capturePageScreenshot({ maskSensitive?, reason? })`（读，始终可用）、`executePageAction(action, snapshotId?)` / `getPageAuthorization()` / `setPageAuthorization(level)`（写侧，`page.enabled` 关闭时分别为 `page_operation_disabled` / 固定 `per_action` / 空操作）。重复 `init()` 会先销毁旧实例（单实例约束）。
 
 ## 管理后台浮窗助手（内置宿主）
 
@@ -33,9 +33,9 @@ Mao 自己的管理后台是 Embed SDK 的第一个「自家宿主」：`admin/i
 - **页面上下文**：只采集路由结构性信息（`route.name` / `path` / `params` / `query` + `document.title`，见 `admin/src/utils/embedContext.ts`），**禁止采集表格数据行与表单值**；Agent 需要页面内容时用读类 `page_*` 工具（`page_inspect` / `page_observe` / `page_screenshot`）自行获取——读类工具不受 `page.enabled` 开关控制，始终可用。
 - **页面操作**：写/操作类工具 SDK 缺省关闭，admin 作为自家宿主在初始化时显式传 `page: { enabled: true }` 开启；授权 `per_action`（每个写操作前在浮窗确认），`full` 完全授权只能由用户在浮窗内显式授予。
 - **登出联动**：登出 / token 失效 / Layout 卸载时销毁 SDK 实例，入口与 Shadow DOM host 一并移除。
-- **部署顺序**：产物由 desktop 部署提供，**必须先部署 desktop 再部署 admin**；反序则浮窗不出现（控制台 warn，不影响后台其他功能），补齐 desktop 后刷新恢复。
+- **部署顺序**：产物由 desktop 部署提供，**必须先部署 desktop 再部署 admin**；反序则浮窗不出现（控制台 warn，不影响后台其他功能），补齐 desktop 后刷新恢复。主题锁定（`theme: { mode: 'light' }`）在 admin 侧，需随 admin 一起部署；推荐先（或同批）部署 admin，避免 desktop 先上、旧 admin 尚未传 `mode` 的窗口内，系统暗色环境下浮窗短暂跟随变暗。
 - **本地开发**：admin dev（:5200）需同时运行 desktop dev server（:5201）——`admin/vite.config.ts` 已把 `/embed` 代理到 :5201，`/api` 代理开了 `ws: true`（SDK 的 WS 走同源升级）。
-- **已知限制**：浮窗 z-index 极高会覆盖 `el-dialog` / `el-drawer`（默认收起不遮挡）；主题不跟随 admin；切换 `embed.agentId` 后浮窗历史不再显示旧 Agent 的会话（SDK 历史按 agentId 过滤，会话本身在「会话管理」可见）。
+- **已知限制**：浮窗 z-index 极高会覆盖 `el-dialog` / `el-drawer`（默认收起不遮挡）；admin 无暗色主题，初始化显式传 `theme: { mode: 'light' }` 锁定浅色（不跟随 admin 也不跟随系统）；切换 `embed.agentId` 后浮窗历史不再显示旧 Agent 的会话（SDK 历史按 agentId 过滤，会话本身在「会话管理」可见）。
 
 设计文档：仓库 `docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md`。
 
@@ -154,7 +154,7 @@ Agent 在 Shell 里可以直接用 `$COMPANY_SSO_TOKEN` 调用宿主业务接口
 | 入口定位 | 鼠标/触摸直接拖动，移动超过 6px 才视为拖动，松手吸附最近的左右边缘，不误触打开。站点 localStorage 的 `mao_embed_launcher_position` 仅记录边缘和相对高度，刷新恢复、窗口及可视视口变化时自动修正；存储不可用时只保留当次位置。未调整遵循 `position`，浮窗选择上下较宽裕一侧展开；`launcher.visible: false` 不应用拖动定位。清除该 key 后重新初始化可恢复配置默认位置 |
 | 入口标识 | 页面加载即预取 Agent 详情（与首次打开共用同一请求，打开后不重复拉取）：浮窗标题与入口朗读使用管理后台配置的 Agent 名称（未配置时为「Mao 助手」）；已配置头像时入口在打开前就展示该头像、并与浮窗标题同源，上传路径按 `serverUrl` 解析；未配置时使用 Mao 品牌图标（深色圆盘 + 金色羽毛，`sdk/embed/src/assets/launcher-icon.png`，由 `desktop/public/embed/sdk_icon_256.png` 修剪周边空白与投影后作为位图内联进产物，不产生额外请求）。图标解析完成前入口按钮暂不渲染（不会先出现品牌图标再换头像）；成功结果（头像 + 名称）按 Mao 服务地址与 Agent 缓存到站点 localStorage，后续页面加载首屏直接展示、不等网络；超时 1.2 秒按无头像兜底、拿到结果后仍会更新。预取失败静默回退品牌图标、不写错误横幅，首次打开仍会重试；`launcher.visible: false` 不预取。公司 SSO 模式下预取会在页面加载时触发换票（不打开浮窗的页面同样会换票并按既有 TTL 续期），WS 连接仍为懒连接（首次展开才建立）。入口按钮 42px（窄屏 39px），图标满铺按钮随之同比缩小；保留运行环、未读红点、键盘聚焦与状态朗读 |
 | 推荐问题 | Agent 详情含 `suggestedQuestions` 时，新会话空白态在提示文案下方竖排展示（最多 5 条、按后台排序）；点击填入输入框并聚焦，由用户确认后手动发送，不自动发出。发送首条消息后隐藏，「新对话」后重新出现；未配置或拉取失败时不渲染该区块，与未上线该功能时一致 |
-| 视觉与主题 | 设计语言对齐 Mao 桌面端：默认主色 `#0066cc`、发丝描边、分层阴影、8/10/14/16px 圆角阶梯。`theme.primary` 只需给一个色值（`#rgb`/`#rrggbb`/`rgb()`/颜色关键字均可），hover 色 / 浅底色 / 聚焦环由 `color-mix` 自动派生（老浏览器落回静态默认值）；传白色、浅黄等高亮度主色时会按 WCAG 亮度自动换成深色文字并补描边，文字不会消失；动效在 `prefers-reduced-motion: reduce` 下自动关闭。暗色模式暂未支持 |
+| 视觉与主题 | 设计语言对齐 Mao 桌面端：默认主色 `#0066cc`、发丝描边、分层阴影、8/10/14/16px 圆角阶梯。`theme.primary` 只需给一个色值（`#rgb`/`#rrggbb`/`rgb()`/颜色关键字均可），hover 色 / 浅底色 / 聚焦环由 `color-mix` 自动派生（老浏览器落回静态默认值）；传白色、浅黄等高亮度主色时会按 WCAG 亮度自动换成深色文字并补描边，文字不会消失；动效在 `prefers-reduced-motion: reduce` 下自动关闭。`theme.mode` 支持 `light`（固定浅色）/ `dark`（固定暗色）/ `auto`（跟随系统 `prefers-color-scheme` 并实时切换，**缺省**）：未传 `theme.mode` 的宿主在系统暗色下浮窗会变暗，需固定浅色请显式传 `mode: 'light'`；运行时可用 `chat.setThemeMode(mode)` 切换（仅当前实例、不持久化）。暗色档对齐 Mao 桌面端暗色令牌（画布 `#1c1c1e` / 面板 `#26262a`），暗色下 `theme.primary` 的文字/描边派生按暗底重算（默认 `#0066cc` 的 ink 提亮为 `#5296dc`），正文对比度 ≥ 4.5:1；`auto` 只跟随系统，不监听宿主 DOM 主题（宿主自切主题请调 `setThemeMode`） |
 | 移动端 | 浮窗高度按 `100dvh` 计算（手机地址栏不顶出底部）；窄屏（≤480px）下选项放大到触控推荐尺寸，布局与字号不变；浮窗入口按钮随桌面端同比缩小为 39px |
 | 全局污染 | 只挂 `window.MaoChat` 与 `window.__maoChatInstance` |
 | 桌面端可见 | SDK 建的会话在 desktop 会话列表可见、可继续；双端同时发送时另一端收到"该任务仍在运行"提示 |
@@ -178,6 +178,8 @@ Agent 在 Shell 里可以直接用 `$COMPANY_SSO_TOKEN` 调用宿主业务接口
 | 现象 | 排查 |
 |------|------|
 | 浮窗不出现 | 控制台看 `MaoChat.init` 是否抛错（`serverUrl` / `agentId` 必填，`getToken` 与 `auth` 必须二选一）；确认脚本已加载 |
+| 宿主是暗色但浮窗仍是白的 | 检查是否传了 `theme: { mode: 'light' }`（会固定浅色）；要跟随系统请用缺省的 `auto` 或 `mode: 'dark'`，并确认加载的是新版产物（旧版不识别 `theme.mode`，升级后刷新即可） |
+| 宿主是浅色但浮窗跟着系统变暗 | `theme.mode` 缺省 `auto` 跟随系统；宿主自切明暗时请显式传 `mode: 'light'`/`'dark'`，或在切主题时调 `chat.setThemeMode(mode)` |
 | 标题栏一直是「连接中…」、指示灯不亮 | 尚未鉴权成功：检查 `getToken()` 是否返回有效 token、CSP 是否放行 `wss:`（此状态下仍可输入，发送会先重连） |
 | 横幅"登录凭据已失效" | 服务端以 `close(1003)` 拒绝了 token；重新鉴权成功后横幅会自动消失 |
 | 横幅"无法连接到助手服务" | WS 连不上（域名 / 证书 / CSP / 网络）；原始错误可从 `onEvent` 的 `error` 事件取到 |

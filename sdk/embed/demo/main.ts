@@ -72,20 +72,36 @@ function pageContext(): Record<string, unknown> {
   return { page: 'user-list', totalRows: 128, filter: 'active' };
 }
 
+type ThemeMode = 'light' | 'dark' | 'auto';
+
+/** 当前实例：主题三档切换控件经 setThemeMode 直接作用于它（无需重建浮窗） */
+let chat: { setThemeMode(mode: ThemeMode): void } | null = null;
+
 function boot(): void {
   const mao = window.MaoChat;
   if (!mao) return;
-  mao.init({
+  chat = mao.init({
     serverUrl: config.serverUrl,
     agentId: config.agentId,
     getToken: fetchEmbedToken,
     context: pageContext,
-    theme: { primary: '#4f6ef7' },
+    // mode 缺省 auto：宿主系统暗色时浮窗直接走暗色；这里显式写出示例值便于验证
+    theme: { primary: '#4f6ef7', mode: 'auto' },
     position: 'right',
     // 页面操作总开关演示：勾选框切换后写回配置并刷新，验证两态行为。
     // SDK 已改为缺省关闭，demo 显式按勾选框声明，默认勾选以继续演示页面操作。
     page: { enabled: config.pageEnabled === true },
     onEvent: (e: unknown) => console.info('[mao-embed event]', e),
+  });
+}
+
+/** 主题三档切换控件：调实例 setThemeMode，即时生效（不持久化，刷新回到 init 的 mode） */
+function bindThemeSwitch(): void {
+  const select = document.getElementById('theme-mode') as HTMLSelectElement | null;
+  if (!select) return;
+  select.value = 'auto';
+  select.addEventListener('change', () => {
+    chat?.setThemeMode(select.value as ThemeMode);
   });
 }
 
@@ -117,4 +133,5 @@ document.querySelectorAll<HTMLAnchorElement>('.nav a').forEach((a) => {
 });
 
 bindPageToggle();
+bindThemeSwitch();
 boot();

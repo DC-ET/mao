@@ -11,7 +11,10 @@ vi.mock('./controller', () => ({
     };
   }),
 }));
-vi.mock('./ui/theme', () => ({ applyTheme: vi.fn() }));
+vi.mock('./ui/theme', () => ({
+  applyTheme: vi.fn(),
+  createThemeRuntime: vi.fn(() => ({ setMode: vi.fn(), destroy: vi.fn() })),
+}));
 
 const base = () => ({ serverUrl: 'https://mao.example.test', agentId: 9, auth: { type: 'company-sso' as const, getSsoToken: async () => 'sso', checkUrl: 'https://portal.example.net/sso/check' } });
 beforeEach(() => { window.__maoChatInstance?.destroy(); window.__maoChatInstance = undefined; });
