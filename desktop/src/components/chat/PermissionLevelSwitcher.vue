@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowDown, View, Edit, MagicStick, Avatar, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, View, Edit, MagicStick, Avatar, Unlock } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 
 const levels = ['READ_ONLY', 'READ_WRITE', 'SMART', 'PROXY', 'FULL'] as const
@@ -56,7 +56,7 @@ const levelIcons: Record<string, Component> = {
   READ_WRITE: Edit,
   SMART: MagicStick,
   PROXY: Avatar,
-  FULL: WarningFilled
+  FULL: Unlock
 }
 
 const levelDescriptions: Record<string, string> = {
