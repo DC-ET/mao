@@ -2,6 +2,7 @@
 
 - 日期：2026-12-21
 - 状态：已定稿（待实施）
+- 评审：2026-12-22 可行，已按评审意见修正并补齐（见 §8）
 - 关联提案：[docs/proposals/2026-12/2026-12-21-scheduled-task-manual-create.md](../../proposals/2026-12/2026-12-21-scheduled-task-manual-create.md)
 - 关联代码：
   - `backend-ts/src/schedule/scheduled-task.routes.ts`
@@ -51,11 +52,11 @@
 | 编辑对话框 | 标题固定「编辑定时任务」；`task` 为空时 `resetForm()` 直接 return，提交只走 `updateTask` | `desktop/src/components/ScheduledTaskEditDialog.vue:4`、`:129-132`、`:191-193`、`:275-290` |
 | 会话检查器「定时任务」分区 | 只读列表 + 编辑 / 启停 / 立即执行；且定时任务为 0 时整个分区不渲染（空态实际不可达） | `desktop/src/components/task/SessionScheduledTasks.vue:13-16`；`TaskInspector.vue:948-979` |
 | 用户 REST | 只有 `GET/PUT/DELETE`、`POST :id/run` 与 `POST cron-preview`，**无创建端点** | `backend-ts/src/schedule/scheduled-task.routes.ts:31-157` |
-| 服务层 | `createTask(userId, agentId, sessionId, name, prompt, cronExpression, once?, reliability?)` 已有完整校验（名称 / 提示词长度、Cron 解析、`nextFireTime`、`once` 自动判定、可靠性参数范围） | `backend-ts/src/schedule/scheduled-task.service.ts:512-536`、`:1841-1862` |
+| 服务层 | `createTask(userId, agentId, sessionId, name, prompt, cronExpression, once?, reliability?)` 已有完整校验（名称 / 提示词长度、Cron 解析、`nextFireTime`、`once` 自动判定、可靠性参数范围） | `backend-ts/src/schedule/scheduled-task.service.ts:517-541`、`:1851-1872` |
 | Agent 工具 | 唯一创建入口；`sessionId` 取当前会话，推导 `agentId` / `userId`；未做会话类型 / 归档 / 执行模式校验 | `backend-ts/src/harness/tool/impl/scheduled-task-tools.ts:17-125` |
 | CLI | `scheduled-task create` 明确抛「暂不支持」；文档写明「用户 REST API 暂未暴露创建」；`preview` 也缺失 | `skills/mao-cli/lib/commands/scheduled-task.js:172-173`、`skills/mao-cli/reference/scheduled-task.md:13` |
 | 会话查询 | `GET /v1/sessions` 默认返回本人 `ACTIVE` 主会话（SQL 已排除 `SUBAGENT` / `SIDE_TASK`），支持 `keyword` 按标题模糊匹配，返回 `title`、`summary`、`agentName`、`executionMode` 等 | `backend-ts/src/session/session.routes.ts:563-610`；`session.service.ts:573-590`；`session-vo.ts:301-370` |
-| 校验先例 | 信号哨兵「指定会话」校验：存在、本人、主会话、非 LOCAL、Agent 一致、非归档 | `backend-ts/src/signal/watcher.service.ts:1677-1713` |
+| 校验先例 | 信号哨兵「指定会话」校验：存在、本人、主会话、非 LOCAL、Agent 一致、非归档 | `backend-ts/src/signal/watcher.service.ts:1684-1713` |
 | 定时任务执行 | 只认 `session_id` 执行（无「无会话」形态），触发时向绑定会话入队消息；LOCAL 会话需要设备在线才能执行 | `backend-ts/src/schedule/scheduled-task.service.ts:715` 起 |
 
 ### 1.2 为什么补手动入口
@@ -108,6 +109,8 @@
 | 可靠性字段越界（如 `retryMax=9`） | 后端拒绝（与编辑 / 工具同文案），不落库 |
 | `mao scheduled-task create ...` | 返回新任务 JSON；`list` 可见；`--session-id current` 在会话 shell 中可用；缺 `--session-id` 本地报错 |
 | `mao scheduled-task preview --expression "0 0 9 * * ?"` | 打印预览结果（`valid` / `oneShot` / `nextFireTimes` / `message`）；非法表达式返回 `valid:false`，不抛 CLI 错误 |
+| 新建弹窗关闭后再次打开（或编辑后切新建） | 表单、一次性开关、会话选择、预览区全部复位；不出现残留「校验中…」；会话下拉重新加载首屏 |
+| 请求体夹带 `userId` / `agentId` / `status` 等额外字段 | 服务端一律忽略：归属取 JWT 用户、`agentId` 取所选会话、`status` 固定 `ACTIVE` |
 | 回归 | 既有编辑 / 启停 / 立即执行 / 删除 / 运行记录、Agent 工具创建、`cron-preview`、任务检查器全部不变；`cd backend-ts && npm test`、`cd desktop && npm run build`、`cd skills/mao-cli && npm test` 通过 |
 
 ## 3. 技术选型
@@ -140,7 +143,7 @@
     sessionService,
   });
   ```
-- 既有直接构造 `registerScheduledTaskRoutes` 的测试（如 `backend-ts/src/permission/admin-permission-gates.spec.ts:179,198`）补齐 `sessionService` stub，避免类型 / 运行期缺参。
+- 既有直接构造 `registerScheduledTaskRoutes` 的测试（`backend-ts/src/permission/admin-permission-gates.spec.ts` 共三处：`:179`、`:198`、`:221`，第三处是 cron-preview 用例）补齐 `sessionService` stub，避免类型 / 运行期缺参（`sessionService` 为必填 deps，对象字面量缺字段会直接 tsc 失败）。
 
 #### 4.1.2 请求体与校验顺序
 
@@ -156,6 +159,8 @@
 | `retryMax` | 否 | 整数 number | 未传或 `null` 视为未提供；传了必须为 number（路由校验类型），范围 0–5 与整数性由 `reliabilityPatch` 拒绝 |
 | `retryIntervalMinutes` | 否 | 整数 number | 未传或 `null` 视为未提供；传了必须为 number，范围 1–60 与整数性由 `reliabilityPatch` 拒绝 |
 | `missedPolicy` | 否 | string | 未传或 `null` 视为未提供；传了必须为字符串，取值 `RUN_ONCE` / `SKIP` 由 `reliabilityPatch` 拒绝 |
+
+- 白名单读取：只读取上表 8 个字段，请求体里的其它字段（`userId` / `agentId` / `status` / `id` / `finished` / `fireCount` 等）一律忽略，不接受客户端指定——归属与快照字段全部由服务端推导（`userId` 来自 JWT、`agentId` 取所选会话、`status` 固定 `ACTIVE`）。
 
 处理顺序（保证失败不落库）：
 
@@ -179,9 +184,9 @@
    ```
    - 不检查 `executionMode`（D1 允许 LOCAL）；不检查会话 `phase` / 运行状态（与 Agent 工具一致，忙碌时会由调度器排队）。
    - 用 `=== 'SUBAGENT' || === 'SIDE_TASK'` 拒绝而不是 `!== 'NORMAL'`，与哨兵 `watcher.service.ts:1701` 口径一致，兼容历史缺失 `sessionType` 的行（默认视为主会话）。
-4. 组装可靠性参数：仅把请求中实际出现的 `retryMax` / `retryIntervalMinutes` / `missedPolicy` 放进 `reliability` 对象；`Object.keys(reliability).length > 0` 时以第 8 参传入 `createTask`，否则按 7 参调用（与 `scheduled-task-tools.ts:111-112` 一致）。
-5. 调用 `deps.service.createTask(userId, session.agentId, sessionId, name, prompt, cronExpression, once, reliability?)`；其内部完成全部业务校验并 `store.insert`。
-6. 回读完整行：`createTask` 返回的是内存构造对象，不含数据库默认回填的 `finished` / `createdAt` / `updatedAt` / `lastFireTime` / `lastExecutionStatus` 等字段；调用 `const full = await deps.service.getById(task.id!)`，以 `sendJson(reply, 200, ok(full ?? task))` 返回，保证响应与 `GET /v1/scheduled-tasks` 列表行完全同形（桌面端 `useScheduledTasks` 会直接把返回行插入列表并依赖 `finished` 等字段）。
+4. 组装可靠性参数：仅把请求中实际出现的 `retryMax` / `retryIntervalMinutes` / `missedPolicy` 放进 `reliability` 对象；`Object.keys(reliability).length > 0` 时以第 8 参传入 `createTask`，否则按 7 参调用（与 `scheduled-task-tools.ts:111-112` 一致）。未传的字段落库走表默认值（`retry_max=2` / `retry_interval_minutes=5` / `missed_policy='RUN_ONCE'`、`consecutive_failures=0`），`createTask` 的内存对象里没有这些值，必须靠第 6 步回读拿全。
+5. 调用 `deps.service.createTask(userId, session.agentId, sessionId, name, prompt, cronExpression, once, reliability?)`；其内部完成全部业务校验并 `store.insert`；`agentId` 是创建时会话的 `session.agentId` 快照（与 Agent 工具一致，后续会话换 Agent 不回写任务）。
+6. 回读完整行：`createTask` 返回的是内存构造对象，不含数据库默认回填的 `finished` / `createdAt` / `updatedAt` / `lastFireTime` / `lastExecutionStatus` 以及未显式传的可靠性三字段；调用 `const full = await deps.service.getById(task.id!)`（`store.selectById` 走 `SELECT *`，与 `listByUser` 的列表行同源），以 `sendJson(reply, 200, ok(full ?? task))` 返回，保证响应与 `GET /v1/scheduled-tasks` 列表行完全同形（桌面端 `useScheduledTasks` 会直接把返回行插入列表并依赖 `finished` 等字段）。
 7. 权限：不调用 `hasPermission`；任何登录用户只能为本人创建（`userId` 来自 JWT，请求体不接受 `userId` / `agentId`）。`scheduled-task:write` 的跨用户语义保持不变。
 
 #### 4.1.3 错误行为
@@ -227,7 +232,15 @@ export async function listScheduledTaskSessionOptions(keyword?: string): Promise
     params: keyword != null && keyword.trim() !== '' ? { keyword: keyword.trim() } : undefined,
     skipErrorToast: true,
   })
-  const list = Array.isArray(data) ? data : []
+  /** GET /v1/sessions 返回 SessionVO[]（Result 已被拦截器解包，{ data } 即数组）。 */
+  const list = (Array.isArray(data) ? data : []) as Array<{
+    id?: number | null
+    title?: string | null
+    sessionType?: string | null
+    agentId?: number | null
+    agentName?: string | null
+    executionMode?: string | null
+  }>
   return list
     .filter((s) => (s.sessionType ?? 'NORMAL') === 'NORMAL' && s.agentId != null)
     .map((s) => ({
@@ -240,7 +253,8 @@ export async function listScheduledTaskSessionOptions(keyword?: string): Promise
 }
 ```
 
-- 错误提示：创建走协议既有 axios 拦截器（失败自动 toast），对话框保持打开；会话选项查询用 `skipErrorToast: true`，由对话框内联显示「会话加载失败，点击重试」。
+- 接口口径（已核对代码）：`GET /v1/sessions` 的 `baseSessionListQuery`（`session.service.ts:573-597`）固定 `user_id = ? AND session_type NOT IN ('SUBAGENT', 'SIDE_TASK')`，未传 `status` 时只取 `status = 'ACTIVE'`；`keyword` 按 `title LIKE ?` 模糊匹配。VO 字段来自 `toSessionVO`（`session-vo.ts:301-360`，`sessionType` 缺省补 `'NORMAL'`、`agentName` 由 agent 表补、`executionMode` 直出）。本接口无分页且桌面侧边栏（`desktop/src/stores/session/list.ts:235`）已在用同一默认调用，会话很多时首屏一次拉全量属已知取舍（见 §7）。
+- 错误提示：创建走协议既有 axios 拦截器（失败自动 toast），对话框保持打开；会话选项查询用 `skipErrorToast: true`（axios 模块增强已声明该字段，`api/index.ts:7-13`），由对话框内联显示「会话加载失败，点击重试」。
 - 不修改 `SessionScheduledTaskView` 的既有字段。
 
 #### 4.2.2 `desktop/src/composables/useScheduledTasks.ts`
@@ -260,6 +274,7 @@ export async function listScheduledTaskSessionOptions(keyword?: string): Promise
   ```
 - 因为 `tasks` 是模块级共享 ref，设置页的 `enabledTasks` 会同步出现新任务；无需再额外 `fetchTasks()`。
 - 在 composable 返回对象中补 `createTask`。
+- **测试坑**：`desktop/src/composables/useScheduledTasks.test.ts` 现有 `vi.mock('../api', () => ({ api: {...} }))` 工厂只导出 `api`；`useScheduledTasks.ts` 新增具名导入 `createScheduledTask` 后，mock 模块里没有这个导出，调用会 `TypeError: createScheduledTask is not a function`。需在同一工厂补 `createScheduledTask: vi.fn(async () => ({ code: 0, data: {} }))`，用例里 `import { createScheduledTask } from '../api'` 并用 `vi.mocked(createScheduledTask).mockResolvedValueOnce(...)`（或改为 composable 内直接 `api.post('/scheduled-tasks', payload)`，与 `toggleStatus` / `runNow` 现有写法一致；二选一，推荐保留 api 层封装）。
 
 ### 4.3 桌面端：`ScheduledTaskEditDialog.vue` 新建态
 
@@ -268,10 +283,33 @@ export async function listScheduledTaskSessionOptions(keyword?: string): Promise
 - `const isCreate = computed(() => props.task == null)`；`props` 维持 `{ modelValue: boolean; task: ScheduledTask | null }`，不新增 `defaultSessionId`（会话检查器入口不做，D2）。
 - 对话框标题：`isCreate ? '新建定时任务' : '编辑定时任务'`。
 - `finished-alert` 只在 `!isCreate && finished` 时渲染。
-- 打开时（`watch(() => props.modelValue)`）：
+- 打开 / 关闭时（`watch(() => props.modelValue)`，新建态与编辑态显式分流，不依赖 `resetForm` 的空 task 早退）：
+  ```ts
+  watch(() => props.modelValue, (open) => {
+    if (open) {
+      if (isCreate.value) {
+        resetCreateForm()
+        void loadSessions('')
+        return
+      }
+      resetForm()
+      void refreshDetail()
+      void fetchPreview()
+      return
+    }
+    cancelPreview()
+    cancelSessionSearch()
+  })
+  onUnmounted(() => { cancelPreview(); cancelSessionSearch() })
+  ```
   - 编辑态：保持现状（`resetForm()` 用 `props.task` 填表 → `refreshDetail()` 拉详情 → `fetchPreview()`）。
-  - 新建态：`resetCreateForm()`：把 `form` 重置为默认值（名称 / Cron / 提示词空串，`once=false`，`retryMax=DEFAULT_RETRY_MAX`，`retryIntervalMinutes=DEFAULT_RETRY_INTERVAL_MINUTES`，`missedPolicy='RUN_ONCE'`），`selectedSessionId=null`，`initialCron=''`，`onceTouched=false`，`finished=0`，`advancedOpen=false`，`preview=null`，作废在途预览（`previewSeq++`），清空会话选项错误态，并加载会话选项（空关键词首屏，允许直接看到最近会话）；**不调用** `refreshDetail()`；不调用 `fetchPreview()`（Cron 为空时预览区显示「请输入 Cron 表达式」）。
-- `resetForm()` 当前 `if (!task) return` 的行为改为显式分支 `if (isCreate.value) { resetCreateForm(); return }`，编辑路径不动。
+  - 新建态：`resetCreateForm()` 做全套复位并加载会话首屏：
+    - `form` 重置为默认值（名称 / Cron / 提示词空串，`once=false`，`retryMax=DEFAULT_RETRY_MAX`，`retryIntervalMinutes=DEFAULT_RETRY_INTERVAL_MINUTES`，`missedPolicy='RUN_ONCE'`）；
+    - `selectedSessionId=null`、`initialCron=''`、`onceTouched=false`、`finished=0`、`advancedOpen=false`；
+    - `preview=null`、**`previewLoading=false`**、`previewSeq++`、`cancelPreview()`：上一轮在途 `fetchPreview()` 被代次作废后不会执行 `finally` 里的 `previewLoading=false`（`finally` 只在 `seq === previewSeq` 时复位），必须在这里显式清掉，否则重开新建对话框可能永远显示「校验中…」；
+    - 会话搜索状态复位：`cancelSessionSearch()`、`sessionOptions=[]`、`sessionsLoading=false`、`sessionsError=false`、`sessionsSeq++`（作废在途的会话列表回包）；
+    - 之后由 watch 调 `loadSessions('')` 拉空关键词首屏；**不调用** `refreshDetail()`；不调用 `fetchPreview()`（Cron 为空时预览区显示「请输入 Cron 表达式」）。
+- `resetForm()` 保留 `if (!props.task) return` 防御，但打开分支已在 watch 里分流，新建态不再走 `resetForm()`。
 - `canSubmit`：
   - 编辑态：`!submitting && canSubmitEdit(form, preview)`（不变）。
   - 新建态：`!submitting && canSubmitCreate(form, preview, selectedSessionId)`，其中 `canSubmitCreate` = `canSubmitEdit(form, preview) && Number.isInteger(sessionId) && sessionId > 0`。
@@ -301,9 +339,11 @@ export async function listScheduledTaskSessionOptions(keyword?: string): Promise
 - 使用 Element Plus `el-select`：`v-model="selectedSessionId"`、`filterable`、`remote`、`remote-method="searchSessions"`、`clearable`、`loading="sessionsLoading"`、`placeholder="搜索并选择执行会话"`，宽度 100%。
 - 数据加载：
   - 打开新建对话框时立即调用 `listScheduledTaskSessionOptions()`（空关键词）加载首屏；
-  - 输入关键词时 300ms 防抖调用同一函数（在途响应按请求序号丢弃，避免旧结果覆盖新结果）；
-  - 当前已选项即使不在新结果里，也保留在下拉选项中，确保回显标签不丢；选项 label 形如 `{title} · {agentName ?? 'Agent #' + agentId}`，LOCAL 会话追加「本地会话」标签。
-  - 无结果时显示「没有匹配的会话」；加载失败时在表单项下方显示「会话加载失败」+ 重试按钮，不阻断其它字段填写。
+  - 输入关键词时 `searchSessions(keyword)` 300ms 防抖调用同一函数；关键词清空或全空白时按空关键词重拉首屏（用户清空搜索框后能看到完整列表）；
+  - 并发与竞态：用请求代次 `sessionsSeq`（发请求时 `++`、回包时比对）丢弃在途旧响应；`sessionsLoading=false` 只在匹配当前代次时收尾，`resetCreateForm` 里显式复位（同 `previewLoading` 的坑）；防抖定时器由 `cancelSessionSearch()` 清理，关闭对话框与 `onUnmounted` 都要调；
+  - 当前已选项即使不在新结果里，也保留在下拉选项中，确保回显标签不丢；`el-option` 用 `:value="option.id"`（number）+ `:label="sessionOptionLabel(option)"`，label 形如 `{title} · {agentName ?? 'Agent #' + agentId}`，LOCAL 会话追加「本地会话」标签；
+  - `selectedSessionId` 类型 `number | null`，`clearable` 清空后回到 `null`（`canSubmitCreate` 随之禁用保存）。
+  - 无结果时显示「没有匹配的会话」（`el-select` 的 `no-data-text` 或空状态插槽）；加载失败时在表单项下方显示「会话加载失败」+ 重试按钮（重试按当前关键词重发），不阻断其它字段填写。
 - 选中 LOCAL 会话（`executionMode === 'LOCAL'`）时，在下方显示提示文案：「本地会话仅在对应设备在线时执行；设备离线时任务会等待或失败。」（D1）。
 - 选项已由 API 过滤：本人 `ACTIVE` 主会话且 `agentId != null`；已归档 / 子代理 / 边路任务不会出现在下拉里；如果保存前会话被删除或归档，由后端校验返回可读错误，对话框保持打开。
 - 新建态不提供「更换已有任务的会话」；编辑态不渲染此表单项（D10）。
@@ -387,6 +427,7 @@ export function buildCreatePayload(
   - 新建成功（触发时 `editingTask.value == null`）：`activeTab.value = 'enabled'`；成功 toast 已由对话框发出，这里不重复提示。
   - 编辑成功：保持现有「完结任务被重新激活时按启停切标签并 `ElMessage.info`」逻辑不变。
   - 新任务行已由共享 `tasks`（4.2.2）插入到列表顶部，不额外调用 `fetchTasks()`（与编辑保存后只替换单行一致）。
+  - **时序约束**：对话框必须保持「先 `emit('saved', created)`、再 `visible.value = false`」的顺序；`visible` 变 false 才会经 `dialogVisible` setter 清空 `editingTask`，若调换顺序面板会把新建误判成编辑（或给 `saved` 事件补 `isCreate` 第二参显式区分，实现时二选一并写清）。
 - 样式：`.panel-header` 改为 flex；`.panel-header h3` 的 `margin-bottom` 由头部间距接管，避免按钮与标题错位。
 
 #### 4.4.2 明确不改的桌面文件
@@ -471,7 +512,7 @@ export function buildCreatePayload(
 
 - 输出：两者都走 `outputResult(result, globals)`，`--json` / `--raw` 等全局 flag 与其它子命令一致；不打印额外提示。
 - 错误：本地参数错误走 `createCliError`（退出码非 0）；服务端业务错误由 `request` 既有处理输出；`preview` 的 `valid:false` 不是错误响应，仍按成功输出。
-- 测试：新增 `skills/mao-cli/test/scheduled-task-create-preview.test.js`，用 `node:test` 覆盖 `buildCreateBody`（必填缺失、`--session-id current` 读取 `MAO_SESSION_ID`、`--once` 布尔、可靠性范围与 `missed-policy` 归一化、不传不出现字段）、`buildPreviewBody`（必填、`--count` 边界 1/10/越界）。
+- 测试：新增 `skills/mao-cli/test/scheduled-task-create-preview.test.js`，用 `node:test` 覆盖 `buildCreateBody`（必填缺失、`--session-id current` 读取 `MAO_SESSION_ID`、`--once` 布尔、可靠性范围与 `missed-policy` 归一化、不传不出现字段）、`buildPreviewBody`（必填、`--count` 边界 1/10/越界）；测试里临时设置 `process.env.MAO_SESSION_ID` 的用例须在 `try/finally` 或 `t.after` 中还原，避免污染同进程其他用例。文件名与 `test/*.test.js` glob 一致。
 
 ### 4.6 文档与发布碎片
 
@@ -499,7 +540,7 @@ export function buildCreatePayload(
    - 新增 `POST /v1/scheduled-tasks`（§4.1.2），含 body 类型校验、会话可执行性校验、`createTask` 调用与 `ok(task)` 返回；
    - 把可复用的 body 解析 / 会话校验写成文件内小函数，保持路由处理函数简洁。
 2. `backend-ts/src/app-routes.ts:776`：注册 deps 传入 `sessionService`。
-3. 更新 `backend-ts/src/permission/admin-permission-gates.spec.ts` 中两处 `registerScheduledTaskRoutes` 构造，补 `sessionService` stub。
+3. 更新 `backend-ts/src/permission/admin-permission-gates.spec.ts` 中三处 `registerScheduledTaskRoutes` 构造（`:179`、`:198`、`:221`），补 `sessionService` stub（`{ findSession: vi.fn() } as never`）。
 4. 新增 `backend-ts/src/schedule/scheduled-task.routes.spec.ts`（Vitest + Fastify inject，mock `service.createTask` 与 `sessionService.findSession`）：
    - 成功创建：断言 `createTask` 入参 `(userId, session.agentId, sessionId, name, prompt, cron, once, reliability?)`，并断言调用 `getById(task.id)` 后返回完整行 `ok(full)`；`getById` 返回 null 时回退 `ok(task)`；
    - 不传可靠性字段时第 8 参不传 / 传空对象时行为与工具一致（按实现断言调用参数）；
@@ -512,13 +553,14 @@ export function buildCreatePayload(
 ### 阶段二：桌面端（约 0.75 人日）
 
 5. `desktop/src/api/index.ts`：新增 `ScheduledTaskCreatePayload`、`createScheduledTask`、`ScheduledTaskSessionOption`、`listScheduledTaskSessionOptions`（§4.2.1）。
-6. `desktop/src/composables/useScheduledTasks.ts`：新增 `createTask`（§4.2.2）并加入返回对象；在 `useScheduledTasks.test.ts` 增加「创建成功后返回任务并插入共享列表顶部 / 失败返回 null 且不改列表」用例（沿用现有 `vi.mock('../api')` 方式）。
+6. `desktop/src/composables/useScheduledTasks.ts`：新增 `createTask`（§4.2.2）并加入返回对象；在 `useScheduledTasks.test.ts` 增加「创建成功后返回任务并插入共享列表顶部 / 失败返回 null 且不改列表」用例——现有 `vi.mock('../api', () => ({ api: {...} }))` 工厂需同步补 `createScheduledTask: vi.fn(...)` 导出（见 §4.2.2 测试坑）。
 7. `desktop/src/utils/scheduledTaskEdit.ts`：新增 `CRON_PRESETS`、`ScheduledTaskCreateFields`、`canSubmitCreate`、`buildCreatePayload`（§4.3.3 / §4.3.4）；同步扩充 `scheduledTaskEdit.test.ts`。
 8. `desktop/src/components/ScheduledTaskEditDialog.vue`：
-   - 两态标题 / 告警显隐 / `resetCreateForm` / 打开时分支；
-   - 新建态「执行会话」选择器（远程搜索 + 防抖 + 在途取消 + LOCAL 提示 + 加载失败重试）；
+   - 两态标题 / 告警显隐 / `resetCreateForm` / 打开时 `watch` 分支（编辑态与新建态显式分流，关闭与卸载清理两套定时器）；
+   - `resetCreateForm` 复位 `previewLoading=false`、会话搜索状态（`sessionOptions` / `sessionsLoading` / `sessionsError` / `sessionsSeq++` / `cancelSessionSearch()`）；
+   - 新建态「执行会话」选择器（远程搜索 + 300ms 防抖 + 空关键词重拉首屏 + 在途取消 + LOCAL 提示 + 加载失败重试 + 保留已选项）；
    - 预设 chips（两态）+ 点击立即预览；
-   - `canSubmit` 与 `handleSubmit` 分支（§4.3.1）。
+   - `canSubmit` 与 `handleSubmit` 分支（§4.3.1），保持先 `emit('saved')` 再 `visible=false`。
 9. `desktop/src/components/ScheduledTaskPanel.vue`：页头按钮、`dialogVisible` + `editingTask` 改造、`onSaved` 新建切「启用中」（§4.4.1）。
 10. 自检：`cd desktop && npm run build` 与 `cd desktop && npm run test:unit`；手动检查新建 / 编辑两态、预设、LOCAL 提示、错误提示、创建后列表与标签切换、编辑态回归。
 
@@ -547,16 +589,16 @@ export function buildCreatePayload(
 - [ ] `backend-ts/src/schedule/scheduled-task.routes.ts`：deps 加 `sessionService`；新增 `POST /v1/scheduled-tasks`；body 类型校验 + 会话校验（D1：允许 LOCAL，拒绝非主会话 / 已归档 / 无 Agent / 非本人 / 不存在）+ 调 `service.createTask`。
 - [ ] `backend-ts/src/app-routes.ts`：`registerScheduledTaskRoutes` 传入 `sessionService`。
 - [ ] `backend-ts/src/schedule/scheduled-task.routes.spec.ts`（新增）：创建成功、会话各类非法、body 非法、可靠性透传、不落库。
-- [ ] `backend-ts/src/permission/admin-permission-gates.spec.ts`：补 `sessionService` stub（不改原有权限断言）。
+- [ ] `backend-ts/src/permission/admin-permission-gates.spec.ts`：三处（`:179` / `:198` / `:221`）补 `sessionService` stub（不改原有权限断言）。
 - [ ] `desktop/src/api/index.ts`：`ScheduledTaskCreatePayload`、`createScheduledTask`、`ScheduledTaskSessionOption`、`listScheduledTaskSessionOptions`。
 - [ ] `desktop/src/composables/useScheduledTasks.ts`：`createTask`（成功后插入共享 `tasks` 顶部，失败返回 null）并导出。
 - [ ] `desktop/src/utils/scheduledTaskEdit.ts`：`CRON_PRESETS`、`ScheduledTaskCreateFields`、`canSubmitCreate`、`buildCreatePayload`。
-- [ ] `desktop/src/components/ScheduledTaskEditDialog.vue`：新建 / 编辑两态；执行会话选择器（仅新建态，支持搜索、LOCAL 提示、默认不选）；5 个预设 chips（两态）；新建提交分支；编辑路径原样保留。
+- [ ] `desktop/src/components/ScheduledTaskEditDialog.vue`：新建 / 编辑两态（`watch` 显式分流、`resetCreateForm` 复位 `previewLoading` 与会话搜索状态、关闭 / 卸载清理定时器）；执行会话选择器（仅新建态，支持搜索 + 空关键词重拉 + 防抖 + 在途取消 + LOCAL 提示 + 默认不选）；5 个预设 chips（两态）；新建提交分支（先 `emit('saved')` 再关闭）；编辑路径原样保留。
 - [ ] `desktop/src/components/ScheduledTaskPanel.vue`：页头「新建定时任务」按钮；对话框可见态与 `task` 传参改造；新建成功切「启用中」标签；既有操作回归。
 - [ ] `skills/mao-cli/lib/commands/scheduled-task.js`：`buildCreateBody` / `buildPreviewBody`、`create` / `preview` 分支、HELP 更新、导出纯函数。
 - [ ] `skills/mao-cli/lib/cli.js`：命令摘要更新。
 - [ ] `skills/mao-cli/test/scheduled-task-create-preview.test.js`（新增）。
-- [ ] `desktop/src/utils/scheduledTaskEdit.test.ts`、`desktop/src/composables/useScheduledTasks.test.ts`：新增用例。
+- [ ] `desktop/src/utils/scheduledTaskEdit.test.ts`、`desktop/src/composables/useScheduledTasks.test.ts`：新增用例（后者需在现有 `vi.mock('../api')` 工厂补 `createScheduledTask` 导出）。
 
 ### 6.2 文档与发布
 
@@ -591,9 +633,38 @@ export function buildCreatePayload(
 | 新建态改动影响编辑态 | 既有编辑 / 重新激活 / 详情竞态回归 | `isCreate` 分支严格隔离；编辑态提交、`refreshDetail`、`resetForm` 原逻辑保留；靠既有 dialog 相关单测与手动回归兜底 |
 | `ScheduledTaskPanel.vue` 打开新建时 `task` 为 null 与「关闭即清空」时序 | 新建态误触发编辑逻辑或串态 | 用独立 `dialogVisible` + `editingTask`；`onSaved` 在清空前判定新建 / 编辑；收起时清空 `editingTask` |
 | `/v1/sessions` 返回会话数量较多 | 会话下拉首屏较慢 | 打开时加载一次空关键词，输入走 300ms 防抖 + 服务端 `keyword` 标题过滤；在途请求按序号丢弃；加载失败可重试，不阻断填写 |
+| 新建态重开后残留预览 / 会话搜索在途状态 | 出现过期「校验中…」或旧关键词结果覆盖新结果 | `resetCreateForm` 显式 `previewLoading=false` 并 `previewSeq++`，会话搜索 `sessionsSeq++` + `sessionsLoading=false`；关闭 / 卸载调 `cancelPreview()` 与 `cancelSessionSearch()` |
 | CLI `--session-id current` 在裸终端无 `MAO_SESSION_ID` | 创建失败 | 复用 `requireSessionId` 既有的明确报错，提示显式传数字 id |
 | 没有数据库迁移 / 数据变更 | 无 | 回退只需撤掉新增按钮、新建分支、POST 路由与 CLI 子命令；已创建任务按现有编辑 / 删除能力处理，不影响调度器与存量数据 |
 
 工作量预估：约 2 人日（后端 0.5 + 桌面端 0.75 + CLI / 文档 0.5 + 联调验证 0.25）。
 
+## 8. 评审记录（2026-12-22）
 
+### 8.1 结论
+
+- **需求可行**：定时任务链路目前只缺手动创建入口；补齐后与信号哨兵的「新建 / 编辑」表单能力对齐，不改调度、重试、错过补偿、立即执行、自动暂停与运行记录任何语义，不做数据库迁移，复用 `ScheduledTaskService.createTask` 既有校验，影响面可控。
+- **技术方案可行**：已按当前代码逐项核对关键假设：
+  - `createTask`（`scheduled-task.service.ts:517-541`）的校验覆盖名称 / 提示词 / Cron / `nextFireTime` / `once` / 可靠性；返回的是内存对象、不含 DB 默认列，`getById` 走 `SELECT *` 与列表行同源 → §4.1.2 第 6 步回读成立且必要；
+  - `findSession`（`session.service.ts:921`）是「不存在即 null」读路径，`findById` 已过滤逻辑删除；`Session` 类型含 `sessionType` / `status` / `agentId` / `executionMode`；
+  - `GET /v1/sessions` 的 `baseSessionListQuery`（`session.service.ts:573-597`）固定排除 `SUBAGENT` / `SIDE_TASK`，未传 `status` 只取 `ACTIVE`，`keyword` 按 `title LIKE ?`；`toSessionVO`（`session-vo.ts:301-360`）返回 `sessionType`（缺省 `NORMAL`）/ `agentId` / `agentName` / `executionMode` → 会话选择器无需新端点；
+  - axios 拦截器返回 `{ code, message, data }` 且 `skipErrorToast` 已有模块增强声明（`api/index.ts:7-13`），`const { data } = await api.get(...)` 的写法与现有 `listScheduledTasks` 一致；
+  - CLI `requireSessionId`（`args.js:159`）已支持 `current` 读 `MAO_SESSION_ID`，`request` 支持 POST JSON body，`outputResult` / `--json` 行为不变；`reference/scheduled-task.md` 的「模块职责 / 明确不包含 / 命令选择 / Cron 预览（REST）/ 返回字段」章节均存在。
+
+### 8.2 本次修正与补充（已写回正文）
+
+1. §4.1.1 / §5.3 / §6.1：`admin-permission-gates.spec.ts` 实际有**三处** `registerScheduledTaskRoutes` 构造（`:179`、`:198`、`:221`，第三处是 cron-preview 用例），原写「两处」；`sessionService` 为必填 deps，三处都要补 stub，否则 tsc 直接失败。
+2. §4.1.2：补白名单字段读取（请求体夹带的 `userId` / `agentId` / `status` / `id` 等一律忽略）、未传可靠性字段走 DB 默认值（回读是拿全字段的唯一途径）、`agentId` 为创建时会话快照。
+3. §4.2.1：补 `listScheduledTaskSessionOptions` 的原始行类型与接口口径说明（无分页、默认 ACTIVE 主会话、`keyword` 走 `title LIKE`）。
+4. §4.2.2 / §5.6 / §6.1：`useScheduledTasks.test.ts` 现有 `vi.mock('../api', () => ({ api: {...} }))` 工厂只导出 `api`；`useScheduledTasks.ts` 新增具名导入 `createScheduledTask` 后必须在工厂补导出，否则用例报 `createScheduledTask is not a function`。
+5. §4.3.1：把打开分支写为显式代码（新建态不调 `refreshDetail()` / `fetchPreview()`）；`resetCreateForm` 补 `previewLoading=false`（被代次作废的在途 `fetchPreview` 不会执行 `finally` 复位，否则重开可能卡在「校验中…」）、会话搜索代次 / 状态复位、`cancelPreview` + `cancelSessionSearch`（关闭与 `onUnmounted` 都清理）。
+6. §4.3.2：补清空关键词重拉首屏、`sessionsSeq` 代次丢弃旧回包、`el-option` 的 `:value` / `:label` 映射、`selectedSessionId` 清空回 `null`。
+7. §4.4.1：补 `emit('saved', created)` 先于 `visible.value = false` 的时序约束（否则面板经 `dialogVisible` setter 清空 `editingTask` 后会把新建误判为编辑）。
+8. §4.5.2：CLI 单测改动 `process.env.MAO_SESSION_ID` 须在 `try/finally` 或 `t.after` 还原，避免污染同进程用例。
+9. 行号订正：`scheduled-task.service.ts:512-536 / 1841-1862` → `517-541 / 1851-1872`；`watcher.service.ts:1677-1713` → `1684-1713`。
+10. §2.3 验收口径补两项（弹窗重开复位、请求体夹带字段被忽略）；§7 风险表补「新建态重开后残留 loading / 在途回包」风险与对策。
+
+### 8.3 未改动但需知晓的边界
+
+- 允许 LOCAL 会话是既定产品决策（D1）：调度侧对 LOCAL 无额外拦截，触发后沿既有消息队列等设备消费，设备长期离线时任务会等待 / 失败；提示文案已在 §4.3.2 记录。
+- Agent 工具 `create_scheduled_task` 仍不做会话类型 / 归档校验（D1 明确本次只收紧新端点），两入口校验口径差异按 §2.2 保留，后续如需统一另立需求。
