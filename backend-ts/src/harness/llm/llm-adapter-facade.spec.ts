@@ -32,6 +32,16 @@ describe('LlmAdapterFacade', () => {
     await expect(withResponses.chat({ messages: [] }, config('openai-responses'))).resolves.toMatchObject({ id: 'responses' });
   });
 
+  it('openai-speech 路由到注册的语音协议适配器', async () => {
+    const speech = fakeAdapter('speech');
+    const withSpeech = new LlmAdapterFacade(
+      new Map([['openai-speech', speech]]),
+      openai,
+    );
+    await expect(withSpeech.chat({ messages: [] }, config('openai-speech'))).resolves.toMatchObject({ id: 'speech' });
+    await expect(withSpeech.chat({ messages: [] }, config(' OpenAI-Speech '))).resolves.toMatchObject({ id: 'speech' });
+  });
+
   it('大小写与首尾空白归一后路由', async () => {
     await expect(facade.chat({ messages: [] }, config(' Anthropic '))).resolves.toMatchObject({ id: 'anthropic' });
     await expect(facade.chat({ messages: [] }, config('ANTHROPIC'))).resolves.toMatchObject({ id: 'anthropic' });

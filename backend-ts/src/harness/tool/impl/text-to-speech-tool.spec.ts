@@ -191,4 +191,103 @@ describe('TextToSpeechTool', () => {
     const result = JSON.parse(await tool.execute(JSON.stringify({ text: 'hello' }), 11, 7, null));
     expect(result.error_code).toBe('write_failed');
   });
+
+  it('supports openai-speech models: passes ttsVoice and tool voice/speed into request.audio', async () => {
+    const seen: Array<{ request: ChatRequest; config: LlmModelConfig }> = [];
+    const chat = vi.fn(async (request: ChatRequest, config: LlmModelConfig) => {
+      seen.push({ request, config });
+      return { choices: [{ message: { audio: { data: WAV_BYTES.toString('base64'), format: 'wav' } } }] };
+    });
+    const { tool } = makeTool({
+      model: audioModel({ apiProtocol: 'openai-speech', ttsVoice: 'shimmer' }),
+      chat,
+    });
+    const result = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: 'nova', speed: 1.5 }), 11, 7, null));
+    expect(result.error).toBeUndefined();
+    expect(seen[0].request.audio).toEqual({ format: 'wav', voice: 'nova', speed: 1.5 });
+    expect(seen[0].config.ttsVoice).toBe('shimmer');
+    expect(seen[0].config.apiProtocol).toBe('openai-speech');
+
+    // 不传 voice/speed 时保持最小 audio 形态，模型音色经 config 透传
+    const second = JSON.parse(await tool.execute(JSON.stringify({ text: '你好' }), 11, 7, null));
+    expect(second.error).toBeUndefined();
+    expect(seen[1].request.audio).toEqual({ format: 'wav' });
+    expect(seen[1].config.ttsVoice).toBe('shimmer');
+  });
+
+  it('passes explicit voice to OpenAI-compatible models; empty voice is treated as omitted', async () => {
+    const seen: Array<ChatRequest> = [];
+    const chat = vi.fn(async (request: ChatRequest) => {
+      seen.push(request);
+      return { choices: [{ message: { audio: { data: WAV_BYTES.toString('base64'), format: 'wav' } } }] };
+    });
+    const { tool } = makeTool({ chat });
+    const withVoice = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: ' nova ' }), 11, 7, null));
+    expect(withVoice.error).toBeUndefined();
+    expect(seen[0].audio).toEqual({ format: 'wav', voice: 'nova' });
+    const blankVoice = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: '   ' }), 11, 7, null));
+    expect(blankVoice.error).toBeUndefined();
+    expect(seen[1].audio).toEqual({ format: 'wav' });
+  });
+
+  it('rejects speed on OpenAI-compatible models with unsupported_speed without calling adapter', async () => {
+    const { tool, chat } = makeTool();
+    const result = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: 1.2 }), 11, 7, null));
+    expect(result.error_code).toBe('unsupported_speed');
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('validates voice/speed args: invalid_voice / invalid_speed', async () => {
+    const { tool, chat } = makeTool({ model: audioModel({ apiProtocol: 'openai-speech' }) });
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: 123 }), 11, 7, null)).error_code)
+      .toBe('invalid_voice');
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: 'x'.repeat(65) }), 11, 7, null)).error_code)
+      .toBe('invalid_voice');
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: 'abc' }), 11, 7, null)).error_code)
+      .toBe('invalid_speed');
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: 0.2 }), 11, 7, null)).error_code)
+      .toBe('invalid_speed');
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: 4.1 }), 11, 7, null)).error_code)
+      .toBe('invalid_speed');
+    expect(JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: 'Infinity' }), 11, 7, null)).error_code)
+      .toBe('invalid_speed');
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('accepts numeric string speed for openai-speech', async () => {
+    const seen: Array<ChatRequest> = [];
+    const chat = vi.fn(async (request: ChatRequest) => {
+      seen.push(request);
+      return { choices: [{ message: { audio: { data: WAV_BYTES.toString('base64'), format: 'wav' } } }] };
+    });
+    const { tool } = makeTool({ model: audioModel({ apiProtocol: 'openai-speech' }), chat });
+    const result = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', speed: '2' }), 11, 7, null));
+    expect(result.error).toBeUndefined();
+    expect(seen[0].audio).toEqual({ format: 'wav', speed: 2 });
+  });
+
+  it('rejects unsupported audio protocols with updated message', async () => {
+    const { tool, chat } = makeTool({ model: audioModel({ apiProtocol: 'openai-responses' }) });
+    const result = JSON.parse(await tool.execute(JSON.stringify({ text: '你好' }), 11, 7, null));
+    expect(result.error_code).toBe('unsupported_protocol');
+    expect(result.error).toContain('OpenAI 专用 TTS');
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('accepts 64-char voice and treats null/blank voice as omitted', async () => {
+    const seen: Array<ChatRequest> = [];
+    const chat = vi.fn(async (request: ChatRequest) => {
+      seen.push(request);
+      return { choices: [{ message: { audio: { data: WAV_BYTES.toString('base64'), format: 'wav' } } }] };
+    });
+    const { tool } = makeTool({ model: audioModel({ apiProtocol: 'openai-speech' }), chat });
+    const voice64 = 'v'.repeat(64);
+    const ok = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: voice64 }), 11, 7, null));
+    expect(ok.error).toBeUndefined();
+    expect(seen[0].audio).toEqual({ format: 'wav', voice: voice64 });
+
+    const nullVoice = JSON.parse(await tool.execute(JSON.stringify({ text: '你好', voice: null }), 11, 7, null));
+    expect(nullVoice.error).toBeUndefined();
+    expect(seen[1].audio).toEqual({ format: 'wav' });
+  });
 });

@@ -4,7 +4,7 @@
 
 只读查询服务端已注册的内置工具名称与描述。不执行工具。
 
-> `/v1/tools` 是全局目录，不代表每个 Agent 都能调用：`generate_image` / `edit_image` 需该 Agent 启用「图片生成」特色工具且存在启用的图像模型；`text_to_speech` 需启用「语音合成」且存在 OpenAI 兼容的音频模型。未启用或无可用模型时，工具不会出现在该 Agent 的会话工具集中。
+> `/v1/tools` 是全局目录，不代表每个 Agent 都能调用：`generate_image` / `edit_image` 需该 Agent 启用「图片生成」特色工具且存在启用的图像模型；`text_to_speech` 需启用「语音合成」且存在 OpenAI 兼容（Chat 音频输出）或 OpenAI 专用 TTS（`openai-speech`）的音频模型。未启用或无可用模型时，工具不会出现在该 Agent 的会话工具集中。
 >
 > 实际使用的模型（2026-11-27 起）：Agent 指定模型 → 该类型默认模型 → 首个启用模型。Agent 可在管理后台绑定具体图片 / 语音模型；绑定模型被停用 / 删除 / 类型或协议不匹配时**不回退默认**，对应工具在该 Agent 会话中直接不可用（fail-closed）。微信语音回复只跟随全局语音默认模型，不看 Agent 绑定。
 
@@ -56,6 +56,16 @@ mao tool list --json
 ```bash
 mao tool get --name bash
 ```
+
+## 语音合成工具：text_to_speech（2026-12-22 语音生成双协议）
+
+由 Agent 调用，不是 `mao tool` 的执行命令。
+
+- 输入：`text`（必填，最多 2000 字）、`voice`（可选音色名，字符串，trim 后最长 64 字符，如 alloy / nova / Cherry；空串视为未传）、`speed`（可选语速，0.25~4 的有限数字，不传默认 1.0）。
+- 音色优先级：工具显式 `voice` > 模型 `ttsVoice` > `alloy`。`voice` 对两种语音协议都生效（写入 `request.audio.voice`：`openai-compatible` 原样透传，`openai-speech` 映射到请求体 `voice`）；模型级 `ttsVoice` 仅 `openai-speech` 适配器读取，`openai-compatible` 不自动注入。
+- `speed` 仅 `openai-speech` 支持：写入请求体 `speed`（不传不发送）；对 `openai-compatible` 模型显式传 `speed` 返回 `unsupported_speed` 且不发请求。
+- 参数/协议错误码：`invalid_text`、`text_too_long`、`invalid_voice`、`invalid_speed`、`unsupported_speed`、`unsupported_protocol`（协议需为 OpenAI 兼容或 OpenAI 专用 TTS）、`invalid_model_config`、`no_model`、`empty_audio`、`write_failed`、`tts_failed`。
+- 结果字段不变：`audio_url`、`audio_path`、`format`、`size_bytes`、`model`、`text_length`（音频超过 20MB 时附 `warning`）；需要把音频直接发给用户时把 `audio_path` 作为 `send_file` 的 file 参数。`openai-speech` 的 `llm_call` 流水 token 记 0、不产生成本（按字符计费，响应无 usage）。
 
 ## 对话内搜索：grep_search（CLOUD）
 

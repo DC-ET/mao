@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1996,7 +1996,7 @@ describe('SCRIPT 哨兵（V189）', () => {
       await expect(h.service.create(7, scriptInput({ scriptPath: join(realpathSync(projectsRoot), 'other.sh') })))
         .rejects.toThrow('越出项目工作区');
     } finally {
-      rmSync(linkRoot, { force: true });
+      unlinkSync(linkRoot);
     }
   });
 
@@ -2190,7 +2190,7 @@ describe('SCRIPT 哨兵（V189）', () => {
       // 安全校验不受影响：软链逃逸仍被拦截（另见既有逃逸用例）
       expect(h.watchers.get(1)!.lastValueHash).toBe(sha256('100'));
     } finally {
-      rmSync(linkRoot, { force: true });
+      unlinkSync(linkRoot);
     }
   });
 

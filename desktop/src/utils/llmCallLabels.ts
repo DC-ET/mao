@@ -46,6 +46,7 @@ const PROTOCOL_LABELS: Record<ApiProtocol | 'unknown', string> = {
   'openai-compatible': 'OpenAI 兼容',
   anthropic: 'Anthropic',
   'openai-responses': 'OpenAI Responses',
+  'openai-speech': 'OpenAI 专用 TTS',
   'jev-decisions': 'Jev Decisions',
   unknown: '未知',
 }

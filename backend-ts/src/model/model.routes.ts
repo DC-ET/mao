@@ -23,6 +23,8 @@ interface CreateModelRequest {
   // 'jev-decisions' 仅用于 llm_call.protocol 记账，不是模型协议，写入侧排除（见 contracts model.ts ApiProtocol 注释）。
   apiProtocol?: Exclude<ApiProtocol, 'jev-decisions'> | '';
   effort?: EffortValue | '';
+  /** 语音音色（仅 audio + openai-speech 生效；空串=alloy）。 */
+  ttsVoice?: string | null;
   baseUrl?: string;
   apiKey?: string;
   modelId?: string;
@@ -199,6 +201,7 @@ export function registerModelRoutes(app: FastifyInstance, deps: ModelRouteDeps):
       body.maxRequestBodyBytes,
       body.authType,
       body.clientVisible,
+      body.ttsVoice,
     );
     return sendOk(reply, toVO(model, true));
   });
@@ -227,6 +230,7 @@ export function registerModelRoutes(app: FastifyInstance, deps: ModelRouteDeps):
       body.maxRequestBodyBytes,
       body.authType,
       body.clientVisible,
+      body.ttsVoice,
     );
     return sendOk(reply, toVO(model, true));
   });
@@ -266,6 +270,7 @@ function toVO(entity: LlmModel, revealApiKey: boolean): ModelVO {
     provider: entity.provider,
     apiProtocol: entity.apiProtocol,
     effort: entity.effort,
+    ttsVoice: entity.ttsVoice ?? '',
     baseUrl: entity.baseUrl,
     // ecp 模式不含固定 Key 语义：无论 reveal 与否都返回空串，避免管理员误读为仍在使用的 Key。
     apiKey: authType === 'ecp' ? '' : (revealApiKey ? entity.apiKey : maskApiKey(entity.apiKey)),

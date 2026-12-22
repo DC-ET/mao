@@ -14,6 +14,7 @@ import type { MysqlLlmModelRepository } from './model/model.repository.js';
 import type { LlmAdapter } from './harness/llm/chat-request.js';
 
 import { OpenAiLlmAdapter } from './harness/llm/openai-llm-adapter.js';
+import { OpenAiSpeechLlmAdapter } from './harness/llm/openai-speech-llm-adapter.js';
 import { AnthropicLlmAdapter } from './harness/llm/anthropic-llm-adapter.js';
 import { ResponsesLlmAdapter } from './harness/llm/responses-llm-adapter.js';
 import { LlmAdapterFacade } from './harness/llm/llm-adapter-facade.js';
@@ -98,11 +99,20 @@ export function assembleLlmEngine(deps: LlmEngineDeps): LlmEngineResult {
     httpCallTimeoutSeconds: harnessTuning.llm.httpCallTimeoutSeconds,
     streamIdleTimeoutSeconds: harnessTuning.llm.streamIdleTimeoutSeconds,
   }, authResolver);
+  const speechLlmAdapter = new OpenAiSpeechLlmAdapter({
+    rateLimitMaxRetries: harnessTuning.llm.rateLimitMaxRetries,
+    rateLimitRetryDelaySeconds: harnessTuning.llm.rateLimitRetryDelaySeconds,
+    rateLimitMaxRetryDelaySeconds: harnessTuning.llm.rateLimitMaxRetryDelaySeconds,
+    callTimeoutSeconds: harnessTuning.llm.callTimeoutSeconds,
+    httpCallTimeoutSeconds: harnessTuning.llm.httpCallTimeoutSeconds,
+    streamIdleTimeoutSeconds: harnessTuning.llm.streamIdleTimeoutSeconds,
+  }, authResolver);
   const llmAdapter = new RecordingLlmAdapter(
     new LlmAdapterFacade(
       new Map<string, LlmAdapter>([
         ['anthropic', anthropicLlmAdapter],
         ['openai-responses', responsesLlmAdapter],
+        ['openai-speech', speechLlmAdapter],
       ]),
       openAiLlmAdapter,
     ),

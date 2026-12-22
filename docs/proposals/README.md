@@ -31,12 +31,12 @@
 | [定时任务手动创建](2026-12/2026-12-21-scheduled-task-manual-create.md) | 33 | 桌面端与 CLI 补齐创建入口（POST 创建端点 + 常用频率预设 + 会话检查器入口） |
 | [会话用量与成本可见](2026-12/2026-12-21-session-usage-visibility.md) | 33 | 检查器「本会话用量」卡 + 用量明细按会话筛选与深链 |
 | [Embed SDK 暗色模式](2026-12/2026-12-21-embed-sdk-dark-theme.md) | 33 | `theme.mode` 三档与暗色令牌，默认仍为浅色 |
-| [语音生成双协议](2026-12/2026-12-22-tts-dual-protocol.md) | 34 | 语音模型支持 OpenAI 专用 TTS（/audio/speech）与 Chat 音频输出两套协议，默认后者 |
 
 ## 已立项
 
 | 提案 | 批次 | 说明 |
 |---|---|---|
+| [语音生成双协议](2026-12/2026-12-22-tts-dual-protocol.md) | 34 | 技术方案：[docs/plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md](../plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md) |
 | [LOCAL 技能同步可靠性优化](2026-12/2026-12-21-skill-sync-resilience.md) | 32 | 已实施（2026-12-21）：凭据过期自愈、长连接闪断补发、投递判定与观测性；方案细节见提案 §4 |
 | [IM 渠道控制命令补完](2026-11/2026-11-22-im-channel-control-commands.md) | 31 | 技术方案：[docs/plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md](../plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md) |
 | [中心 Tab 效率补完](2026-11/2026-11-08-center-tab-efficiency.md) | 25 | 技术方案：[docs/plan/2026-11/2026-11-08-center-tab-efficiency-technical-design.md](../plan/2026-11/2026-11-08-center-tab-efficiency-technical-design.md) |

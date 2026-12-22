@@ -9,6 +9,8 @@ export interface LlmModel {
   apiProtocol?: string | null;
   /** reasoning effort：none/low/medium/high/xhigh/max，空串=协议默认值（high） */
   effort?: string | null;
+  /** 语音音色（仅 audio + openai-speech 生效；空串=alloy 默认）。 */
+  ttsVoice?: string | null;
   baseUrl: string;
   apiKey: string;
   modelId: string;
@@ -86,19 +88,20 @@ export interface LlmModelRepository {
   listActiveText(clientVisibleOnly?: boolean): Promise<LlmModel[]>;
   findFirstActiveByType(modelType: string): Promise<LlmModel | null>;
   /**
-   * 首个启用的 OpenAI 兼容语音模型（技术方案 2026-11-27 §5.3.1）。
+   * 首个启用的受支持语音模型（技术方案 2026-11-27 §5.3.1 / 2026-12-22 语音生成双协议）：
+   * 允许 OpenAI 兼容（Chat 音频输出）与 openai-speech（专用 TTS）。
    * 跳过 api_protocol=anthropic / openai-responses：这两类适配器不序列化 audio 字段，
    * 调用会「成功但没有音频」，必须 fail-closed。
    */
   findFirstActiveAudioModel(): Promise<LlmModel | null>;
   /**
    * 按类型的默认模型（2026-11-27 特色工具模型绑定）：is_default=1 且启用、未软删；
-   * audio 额外要求 OpenAI 兼容协议（与 findFirstActiveAudioModel 同口径，防脏数据默认「成功但无音频」）。
+   * audio 额外要求 OpenAI 兼容或 OpenAI 专用 TTS 协议（与 findFirstActiveAudioModel 同口径，防脏数据默认「成功但无音频」）。
    */
   findDefaultByType(modelType: string): Promise<LlmModel | null>;
   /**
    * 启用、未软删的同类型模型，id ASC（Agent 表单候选）；
-   * audio 同样只含 OpenAI 兼容协议——协议不兼容的语音模型不允许被绑定。
+   * audio 同样只含 OpenAI 兼容 / OpenAI 专用 TTS 协议——协议不兼容的语音模型不允许被绑定。
    */
   listActiveByType(modelType: string): Promise<LlmModel[]>;
   findDefault(): Promise<LlmModel | null>;
@@ -153,6 +156,7 @@ export interface LlmModelConfig {
   provider?: string | null;
   apiProtocol?: string | null;
   effort?: string | null;
+  ttsVoice?: string | null;
   baseUrl: string;
   apiKey: string;
   modelId: string;

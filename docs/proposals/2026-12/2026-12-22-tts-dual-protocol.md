@@ -2,7 +2,7 @@
 
 > Mao 目前只支持一套语音生成协议：把文本塞进 `/v1/chat/completions` 的 messages、带 `audio: {format}` 参数、从 `choices[0].message.audio.data` 读 base64 音频。这套「Chat 音频输出」口径能覆盖 qwen-omni 等网关模型，但接不了两类主流供给：OpenAI 官方 TTS（`gpt-4o-mini-tts` / `tts-1`，只提供 `/v1/audio/speech`），以及只暴露专用 TTS 端点的网关——实测 WorkBuddy TTS 经 Magpie 网关的 `/v1/audio/speech` 可用（200，16kHz WAV），而 Mao 用 `/v1/chat/completions` 打它必报 `400 model [workbuddy-tts] service info not found`，协议层面不匹配。本提案给语音模型（model_type=audio）引入协议可选：新增 `openai-speech`（专用 TTS，`POST /audio/speech`）协议适配器，管理后台配置语音模型时可在「OpenAI 兼容（Chat 音频输出）」与「OpenAI 专用 TTS（/audio/speech）」间选择，默认仍是前者，存量模型零变化。
 
-- 状态：待评审
+- 状态：已立项（技术方案：[2026-12-22-tts-dual-protocol-technical-design.md](../../plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md)）
 - 日期：2026-12-22
 - 提案总览见 [docs/proposals/README.md](../README.md)
 - 规模：中小（约 2-3 人日；1 迁移 V246；backend-ts + admin + contracts；desktop 仅汉化表补一项）

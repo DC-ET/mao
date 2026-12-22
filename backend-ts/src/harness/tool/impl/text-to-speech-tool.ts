@@ -15,6 +15,10 @@ import { errorText } from '../../../common/errors.js';
 export const TTS_MAX_TEXT_CHARS = 2000;
 /** 微信 / 钉钉通道单文件上限（20MB）：超出时提前提示，避免「已生成但发不出去」。 */
 export const TTS_CHANNEL_WARN_BYTES = 20 * 1024 * 1024;
+/** 工具入参 voice 上限（与 llm_model.tts_voice VARCHAR(64) 同口径）。 */
+export const TTS_VOICE_MAX_CHARS = 64;
+export const TTS_SPEED_MIN = 0.25;
+export const TTS_SPEED_MAX = 4;
 
 /**
  * 语音模型解析端口（2026-11-27 默认模型 + Agent 指定模型）：按 agentId 解析
@@ -48,6 +52,36 @@ function errorJson(message: string, errorCode: string): string {
   return toJson({ error: message, error_code: errorCode });
 }
 
+type ArgResult<T> = { value: T } | { error: string };
+
+/** voice 入参校验：缺省/null/空串视为未传；非字符串或 trim 后码点长度 >64 返回 invalid_voice。 */
+function parseVoiceArg(raw: unknown): ArgResult<string | undefined> {
+  if (raw === undefined || raw === null) return { value: undefined };
+  if (typeof raw !== 'string') {
+    return { error: errorJson('voice 必须为字符串', 'invalid_voice') };
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '') return { value: undefined };
+  if ([...trimmed].length > TTS_VOICE_MAX_CHARS) {
+    return { error: errorJson(`voice 过长（最多 ${TTS_VOICE_MAX_CHARS} 个字符）`, 'invalid_voice') };
+  }
+  return { value: trimmed };
+}
+
+/** speed 入参校验：缺省/null 视为未传；接受 number 或可转有限数的字符串，要求 0.25~4。 */
+function parseSpeedArg(raw: unknown): ArgResult<number | undefined> {
+  if (raw === undefined || raw === null) return { value: undefined };
+  const num = typeof raw === 'number'
+    ? raw
+    : typeof raw === 'string' && raw.trim() !== ''
+      ? Number(raw)
+      : Number.NaN;
+  if (!Number.isFinite(num) || num < TTS_SPEED_MIN || num > TTS_SPEED_MAX) {
+    return { error: errorJson(`speed 必须为 ${TTS_SPEED_MIN}~${TTS_SPEED_MAX} 之间的有限数字`, 'invalid_speed') };
+  }
+  return { value: num };
+}
+
 function maskSecret(message: string, secret: string | null | undefined): string {
   let masked = message;
   if (secret != null && secret !== '') masked = masked.split(secret).join('***');
@@ -78,6 +112,7 @@ export class TextToSpeechTool extends BaseTool {
     return '将文字合成为语音（TTS）。基于后台配置的语音模型（model_type=audio）生成音频（默认 WAV），'
       + '返回访问 URL 与本地保存路径。适合朗读、配音、语音回复；text 请使用适合朗读的纯文本，'
       + `单次最多 ${TTS_MAX_TEXT_CHARS} 字，超长请分段调用。`
+      + '可选参数：voice 指定音色（不传时用模型配置音色或 alloy）；speed 指定语速 0.25~4（仅 OpenAI 专用 TTS 协议支持，不传默认 1.0）。'
       + '需要把音频直接发给用户时，将 audio_path 的值作为 send_file 的 file 参数传入。'
       + '仅当 Agent 启用了「语音合成」特色工具且后台存在可用语音模型时才会出现。';
   }
@@ -90,6 +125,17 @@ export class TextToSpeechTool extends BaseTool {
           type: 'string',
           description: `要朗读的文本，最多 ${TTS_MAX_TEXT_CHARS} 字`,
           maxLength: TTS_MAX_TEXT_CHARS,
+        },
+        voice: {
+          type: 'string',
+          description: '可选音色名（如 alloy、nova、Cherry），不传使用模型配置音色或 alloy（默认）',
+          maxLength: TTS_VOICE_MAX_CHARS,
+        },
+        speed: {
+          type: 'number',
+          description: '可选语速（0.25~4，仅 OpenAI 专用 TTS 协议支持；不传默认 1.0）',
+          minimum: TTS_SPEED_MIN,
+          maximum: TTS_SPEED_MAX,
         },
       },
       required: ['text'],
@@ -127,20 +173,32 @@ export class TextToSpeechTool extends BaseTool {
       if (textLength > TTS_MAX_TEXT_CHARS) {
         return errorJson(`text 过长（最多 ${TTS_MAX_TEXT_CHARS} 字），请分段调用`, 'text_too_long');
       }
+      const voiceResult = parseVoiceArg(args.voice);
+      if ('error' in voiceResult) return voiceResult.error;
+      const speedResult = parseSpeedArg(args.speed);
+      if ('error' in speedResult) return speedResult.error;
+      const voice = voiceResult.value;
+      const speed = speedResult.value;
 
       model = await this.modelLookup.findAudioModel(agentId);
       if (model == null) {
-        return errorJson('没有可用的语音模型（未配置 OpenAI 兼容的默认模型，或当前 Agent 绑定的模型不可用）', 'no_model');
+        return errorJson('没有可用的语音模型（未配置 OpenAI 兼容或 OpenAI 专用 TTS 的默认模型，或当前 Agent 绑定的模型不可用）', 'no_model');
       }
       const apiProtocol = (model.apiProtocol ?? '').trim();
-      if (apiProtocol !== '' && apiProtocol !== 'openai-compatible') {
-        return errorJson(`语音模型协议需为 OpenAI 兼容（当前 ${apiProtocol}），否则 audio 字段不会发送`, 'unsupported_protocol');
+      if (apiProtocol !== '' && apiProtocol !== 'openai-compatible' && apiProtocol !== 'openai-speech') {
+        return errorJson(`语音模型协议需为 OpenAI 兼容或 OpenAI 专用 TTS（当前 ${apiProtocol}）`, 'unsupported_protocol');
+      }
+      if (speed !== undefined && apiProtocol !== 'openai-speech') {
+        return errorJson('speed 仅支持 OpenAI 专用 TTS 协议（openai-speech）', 'unsupported_speed');
       }
       const baseUrl = (model.baseUrl ?? '').trim();
       const modelId = (model.modelId ?? '').trim();
       if (baseUrl === '' || modelId === '') {
         return errorJson('语音模型未配置 base_url / model_id', 'invalid_model_config');
       }
+      const audioParams: Record<string, unknown> = { format: 'wav' };
+      if (voice !== undefined) audioParams.voice = voice;
+      if (speed !== undefined) audioParams.speed = speed;
 
       const response = await LlmCallContext.runAsync({
         scene: LLM_CALL_SCENES.VOICE_SYNTHESIS,
@@ -150,13 +208,14 @@ export class TextToSpeechTool extends BaseTool {
       }, async () => this.llmAdapter.chat(
         {
           messages: [{ role: 'assistant', content: text }],
-          audio: { format: 'wav' },
+          audio: audioParams,
         },
         {
           id: model!.id,
           name: model!.name,
           provider: model!.provider ?? undefined,
           apiProtocol: model!.apiProtocol ?? undefined,
+          ttsVoice: model!.ttsVoice ?? undefined,
           baseUrl,
           apiKey: model!.apiKey,
           modelId,

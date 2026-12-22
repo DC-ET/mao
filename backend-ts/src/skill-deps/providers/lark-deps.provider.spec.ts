@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +25,14 @@ function makeTempFile(name: string, content = ''): string {
   const file = join(makeTempDir(), name);
   writeFileSync(file, content);
   return file;
+}
+
+/** 测试清理：软链（含悬空软链）必须 unlink，Node 24 的 rmSync({force}) 删不掉悬空软链。 */
+function removeEntry(entry: string): void {
+  const stat = lstatSync(entry, { throwIfNoEntry: false });
+  if (stat == null) return;
+  if (stat.isSymbolicLink()) unlinkSync(entry);
+  else rmSync(entry, { recursive: true, force: true });
 }
 
 /** 带 scripts/install-lark-cli.sh 的技能目录（默认安装链第一步要求它存在）。 */
@@ -78,7 +86,7 @@ function npmProvider(
         // 注意真实 npm 会留下**空**的 `@larksuite/` scope 目录（实测），只删包目录。
         if (existsSync(join(env.prefix, 'lib/node_modules/@larksuite/cli/package.json'))) {
           rmSync(join(env.prefix, 'lib/node_modules/@larksuite/cli'), { recursive: true, force: true });
-          rmSync(env.entry, { force: true });
+          removeEntry(env.entry);
         }
         return { ok: true, output: 'removed 1 package' };
       }
@@ -97,7 +105,7 @@ function npmProvider(
           })();
           if (!own) return { ok: false, output: 'npm error code EEXIST' };
         }
-        rmSync(env.entry, { force: true });
+        removeEntry(env.entry);
         symlinkSync(env.shimTarget, env.entry);
         return { ok: true, output: 'added 1 package' };
       }
@@ -282,7 +290,7 @@ describe('createLarkDepsProvider', () => {
         if (cmd === 'npm' && args[0] === 'prefix') return { ok: true, output: env.prefix };
         if (cmd === 'npm' && args[0] === 'uninstall') {
           rmSync(join(env.prefix, 'lib/node_modules/@larksuite/cli'), { recursive: true, force: true });
-          rmSync(env.entry, { force: true });
+          removeEntry(env.entry);
           return { ok: true, output: 'removed 1 package' };
         }
         if (cmd === 'npm' && args[0] === 'install') return { ok: true, output: 'added 1 package' };
@@ -298,7 +306,7 @@ describe('createLarkDepsProvider', () => {
 
   it('已是本技能 shim 时不卸载官方包（不做无谓的破坏性动作）', async () => {
     const env = installOfficialPackage();
-    rmSync(env.entry, { force: true });
+    removeEntry(env.entry);
     symlinkSync(env.shimTarget, env.entry);
 
     const onUninstall = vi.fn();
@@ -316,7 +324,7 @@ describe('createLarkDepsProvider', () => {
   it('官方包装着但入口被换成实体 wrapper → 不卸载，失败原因指向「实体文件」', async () => {
     // 这是最危险的一条：真 npm uninstall 会连 bin 一起删，包括被换成实体文件的同名入口。
     const env = installOfficialPackage();
-    rmSync(env.entry, { force: true });
+    removeEntry(env.entry);
     writeFileSync(env.entry, '#!/bin/sh\necho custom wrapper\n');
 
     const onUninstall = vi.fn();
@@ -474,7 +482,7 @@ describe('createLarkDepsProvider', () => {
           if (cmd === 'npm' && args[0] === 'prefix') return { ok: true, output: env.prefix };
           if (cmd === 'npm' && args[0] === 'uninstall') {
             rmSync(join(env.prefix, 'lib/node_modules/@larksuite/cli'), { recursive: true, force: true });
-            rmSync(env.entry, { force: true });
+            removeEntry(env.entry);
             return { ok: true, output: 'removed 1 package' };
           }
           if (cmd === 'npm' && args[0] === 'install') {

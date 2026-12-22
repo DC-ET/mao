@@ -277,6 +277,7 @@ describe('AgentService', () => {
         if (id === 12) return { id: 12, status: 1, modelType: 'image', apiProtocol: '' };
         if (id === 5) return { id: 5, status: 1, modelType: 'audio', apiProtocol: '' };
         if (id === 6) return { id: 6, status: 1, modelType: 'audio', apiProtocol: 'anthropic' };
+        if (id === 7) return { id: 7, status: 1, modelType: 'audio', apiProtocol: 'openai-speech' };
         if (id === 9) return { id: 9, status: 1, modelType: 'text', apiProtocol: '' };
         if (id === 13) return { id: 13, status: 0, modelType: 'image', apiProtocol: '' };
         return null;
@@ -328,6 +329,14 @@ describe('AgentService', () => {
       ).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
       expect(agentRepo.insert).not.toHaveBeenCalled();
       expect(agentRepo.updateById).not.toHaveBeenCalled();
+    });
+
+    it('create/update：允许绑定 openai-speech 语音模型（语音生成双协议）', async () => {
+      const created = await serviceWithLookup.createAgent(
+        7, 'a', null, 'p', null, null, null, null, null, 0, null,
+        undefined, undefined, undefined, undefined, undefined, undefined, 7,
+      );
+      expect(created.audioModelId).toBe(7);
     });
 
     it('允许绑定停用模型（保存不报错，运行时 fail-closed）', async () => {

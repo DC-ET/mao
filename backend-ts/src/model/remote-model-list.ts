@@ -5,7 +5,7 @@ import { applyClientImpersonationHeaders } from '../harness/llm/client-impersona
 
 export interface RemoteModelListFetchParams {
   baseUrl: string;
-  /** 归一后的协议 code：'' / openai-compatible / anthropic / openai-responses。 */
+  /** 归一后的协议 code：'' / openai-compatible / anthropic / openai-responses / openai-speech。 */
   apiProtocol: string;
   apiKey: string;
   clientImpersonation?: ClientImpersonation | null;

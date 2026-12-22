@@ -101,10 +101,17 @@
           </el-form-item>
           <el-form-item v-if="!isImageType && !isDecisionType" label="API 协议">
             <el-select v-model="form.apiProtocol" style="width: 100%">
-              <el-option label="OpenAI 兼容（ChatCompletions）" value="openai-compatible" />
-              <el-option label="Anthropic（Messages）" value="anthropic" />
-              <el-option label="OpenAI（Responses）" value="openai-responses" />
+              <el-option
+                v-for="option in protocolOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
             </el-select>
+          </el-form-item>
+          <el-form-item v-if="showsTtsVoice(form.modelType, form.apiProtocol)" label="语音音色">
+            <el-input v-model="form.ttsVoice" maxlength="64" placeholder="alloy（默认）" />
+            <span class="form-hint-inline">OpenAI 专用 TTS 的音色名，如 alloy / nova / shimmer 或网关自定义音色；留空使用 alloy</span>
           </el-form-item>
           <el-form-item v-if="supportsEffort" label="推理力度">
             <el-select v-model="form.effort" style="width: 100%">
@@ -275,6 +282,12 @@ import { ElMessage } from 'element-plus'
 import type { RemoteModelListResult } from '@mao/contracts'
 import ResponsiveDialog from '../../components/ResponsiveDialog.vue'
 import {
+  audioDefaultDisabled as resolveAudioDefaultDisabled,
+  apiProtocolSuffix as resolveApiProtocolSuffix,
+  protocolOptionsFor,
+  showsTtsVoice,
+} from './modelProtocol'
+import {
   DECISION_CHANNEL_PRESETS,
   detectDecisionChannelPreset,
   presetEndpointAndModel,
@@ -329,32 +342,25 @@ function applyDecisionChannelPreset(value: string | number | boolean): void {
   form.baseUrl = fill.endpoint
   form.modelId = fill.model
 }
-// 语音默认模型必须 OpenAI 兼容（2026-11-27 特色工具模型绑定）：anthropic / openai-responses
-// 适配器不序列化 audio 字段，默认指向这类模型会让 TTS / 微信语音「成功但无音频」。后端有二次校验。
-const audioDefaultDisabled = computed(() => isAudioType.value && form.apiProtocol !== 'openai-compatible')
+// 语音默认模型必须 OpenAI 兼容或 OpenAI 专用 TTS（2026-11-27 特色工具模型绑定 / 2026-12-22 语音生成双协议）：
+// anthropic / openai-responses 适配器不序列化 audio 字段，默认指向这类模型会让 TTS / 微信语音「成功但无音频」。后端有二次校验。
+const audioDefaultDisabled = computed(() => resolveAudioDefaultDisabled(form.modelType, form.apiProtocol))
 const defaultModelHint = computed(() => {
   if (isImageType.value) return '未指定图片模型的 Agent 使用此模型生成 / 编辑图片'
   if (isAudioType.value) {
     return audioDefaultDisabled.value
-      ? '语音默认模型必须使用 OpenAI 兼容协议（当前协议不可设为默认）'
+      ? '语音默认模型必须使用 OpenAI 兼容或 OpenAI 专用 TTS 协议（当前协议不可设为默认）'
       : '未指定语音模型的 Agent 与微信语音回复使用此模型'
   }
   return '新会话默认使用此模型'
 })
 // 推理力度仅对 OpenAI 兼容 / Responses 协议的文本模型有意义，Anthropic 协议不支持该参数
 const supportsEffort = computed(() => isTextType.value && form.apiProtocol !== 'anthropic')
+// 协议选项：audio 仅 OpenAI 兼容（Chat 音频输出）/ OpenAI 专用 TTS，text 保持原三项。
+const protocolOptions = computed(() => protocolOptionsFor(form.modelType))
 // 文本/语音后缀与各 LLM 适配器拼接一致；文生图固定走 Images API，不看 apiProtocol；
 // decision 的 API 地址本身就是完整端点，不追加任何路径。
-const apiProtocolSuffix = computed(() => {
-  if (isDecisionType.value) return ''
-  if (isImageType.value) return '/images/generations'
-  const suffixes: Record<string, string> = {
-    'openai-compatible': '/chat/completions',
-    anthropic: '/messages',
-    'openai-responses': '/responses'
-  }
-  return suffixes[form.apiProtocol] ?? ''
-})
+const apiProtocolSuffix = computed(() => resolveApiProtocolSuffix(form.modelType, form.apiProtocol))
 const submitting = ref(false)
 const formRef = ref<FormInstance>()
 const providerOptions = ref<string[]>([])
@@ -460,6 +466,7 @@ const form = reactive({
   provider: '',
   apiProtocol: 'openai-compatible',
   effort: '',
+  ttsVoice: '',
   modelId: '',
   clientImpersonation: 'none',
   baseUrl: '',
@@ -495,6 +502,7 @@ function resetForm() {
     provider: '',
     apiProtocol: 'openai-compatible',
     effort: '',
+    ttsVoice: '',
     modelId: '',
     clientImpersonation: 'none',
     baseUrl: '',
@@ -523,6 +531,13 @@ watch(
 
 watch(() => form.modelType, (type) => {
   if (type !== 'text' && activeTab.value === 'price') activeTab.value = 'basic'
+  // 新建时切换类型：当前协议不在新类型可选范围内时回到默认 OpenAI 兼容（编辑时类型不可切换）。
+  if (!isEdit.value) {
+    const options = protocolOptionsFor(type)
+    if (options.length > 0 && !options.some((option) => option.value === form.apiProtocol)) {
+      form.apiProtocol = 'openai-compatible'
+    }
+  }
 })
 
 // 默认模型必须对客户端可见（后端 §6.3 D4，仅文本模型；image/audio 不参与客户端选择器）：
@@ -539,7 +554,7 @@ watch(() => form.isDefault, (isDefault) => {
 watch(audioDefaultDisabled, (disabled) => {
   if (disabled && form.isDefault) {
     form.isDefault = false
-    ElMessage.warning('语音默认模型必须使用 OpenAI 兼容协议，已自动取消默认')
+    ElMessage.warning('语音默认模型必须使用 OpenAI 兼容或 OpenAI 专用 TTS 协议，已自动取消默认')
   }
 })
 
@@ -558,6 +573,7 @@ watch(() => props.visible, (val) => {
       provider: props.modelData.provider || '',
       apiProtocol: props.modelData.apiProtocol || 'openai-compatible',
       effort: props.modelData.effort || '',
+      ttsVoice: props.modelData.ttsVoice || '',
       modelId: props.modelData.modelId || '',
       clientImpersonation: props.modelData.clientImpersonation || 'none',
       baseUrl: props.modelData.baseUrl || '',
@@ -616,6 +632,8 @@ async function handleSubmit() {
       supportsVision: form.supportsVision ? 1 : 0,
       isDefault: form.isDefault ? 1 : 0
     }
+    // 语音音色仅 audio + openai-speech 提交；协议切回 OpenAI 兼容后落空串（后端同口径清空）。
+    payload.ttsVoice = isAudioType.value && form.apiProtocol === 'openai-speech' ? form.ttsVoice.trim() : ''
     // 语音/文生图/决策模型不参与上下文压缩与成本核算，相关字段强制归零；
     // isDefault 自 2026-11-27 起按类型作用域（语音/图片各有默认），不再强制清零；
     // 「客户端可选」仅对文本模型有意义，非文本不提交（创建缺省可见，更新保持原值）。
