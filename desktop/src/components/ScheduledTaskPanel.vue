@@ -2,6 +2,7 @@
   <div class="scheduled-task-panel">
     <div class="panel-header">
       <h3>定时任务</h3>
+      <el-button type="primary" size="small" @click="openCreate">新建定时任务</el-button>
     </div>
 
     <div v-if="loading" class="panel-loading">
@@ -114,7 +115,7 @@
       </div>
     </template>
 
-    <ScheduledTaskEditDialog v-model="editVisible" :task="editingTask" @saved="onSaved" />
+    <ScheduledTaskEditDialog v-model="dialogVisible" :task="editingTask" @saved="onSaved" />
   </div>
 </template>
 
@@ -148,23 +149,35 @@ const openRuns = reactive<Record<number, boolean>>({})
 const router = useRouter()
 const sessionStore = useSessionStore()
 
-/** 编辑中的任务：非空即对话框打开（v-model 收起时置空）。 */
+/** 对话框可见态与编辑中的任务分开管理：editingTask 为 null 即新建态（不能再用它推导可见性）。 */
+const dialogOpen = ref(false)
 const editingTask = ref<ScheduledTask | null>(null)
-const editVisible = computed({
-  get: () => editingTask.value != null,
+const dialogVisible = computed({
+  get: () => dialogOpen.value,
   set: (value: boolean) => {
+    dialogOpen.value = value
     if (!value) editingTask.value = null
   },
 })
 
-function openEdit(task: ScheduledTask) {
-  editingTask.value = task
+function openCreate() {
+  editingTask.value = null
+  dialogOpen.value = true
 }
 
-/** 保存成功：完结任务被重新激活时按启停切到「启用中」或「已暂停」，否则用户看不到它了。 */
+function openEdit(task: ScheduledTask) {
+  editingTask.value = task
+  dialogOpen.value = true
+}
+
+/** 保存成功：新建时切到「启用中」看新任务；编辑时完结任务被重新激活则按启停切换。 */
 function onSaved(updated: ScheduledTask) {
   const before = editingTask.value
-  if (before == null || !reactivatedAfterSave(before, updated)) return
+  if (before == null) {
+    activeTab.value = 'enabled'
+    return
+  }
+  if (!reactivatedAfterSave(before, updated)) return
   const feedback = reactivationFeedback(updated)
   activeTab.value = feedback.tab
   ElMessage.info(feedback.message)
@@ -182,7 +195,10 @@ async function onToggle(task: ScheduledTask) {
 
 /** 删除前先收起编辑对话框：任务没了还开着编辑框会对着已删除 id 保存（技术方案 §7 C13）。 */
 async function removeTask(id: number) {
-  if (editingTask.value?.id === id) editingTask.value = null
+  if (editingTask.value?.id === id) {
+    dialogOpen.value = false
+    editingTask.value = null
+  }
   await deleteTask(id)
 }
 
@@ -230,8 +246,15 @@ onMounted(fetchTasks)
   overflow-y: auto;
 }
 
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
 .panel-header h3 {
-  margin: 0 0 16px 0;
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
   color: var(--aw-ink);

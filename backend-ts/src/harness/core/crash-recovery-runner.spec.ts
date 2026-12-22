@@ -47,6 +47,7 @@ function makeRunner(
     cleanupIncompleteTail: vi.fn().mockResolvedValue(0),
     updatePhase: vi.fn().mockResolvedValue(undefined),
     getMessages: vi.fn().mockResolvedValue([]),
+    getLatestAssistantMessages: vi.fn().mockResolvedValue([]),
     getSession: vi.fn(async () => session),
     extractVisibleText: (content: string | null) => content,
   };
@@ -184,8 +185,7 @@ describe('CrashRecoveryRunner.createExtraListeners', () => {
     const complete = vi.fn().mockResolvedValue(true);
     const extra: RecoveryExtraListener = { onContentDelta: () => {}, onError: () => {}, complete };
     const { runner, taskTerminalService, pending, sessionService } = makeRunner(async () => extra);
-    sessionService.getMessages.mockResolvedValue([
-      { role: 'USER', content: '请继续' },
+    sessionService.getLatestAssistantMessages.mockResolvedValue([
       { role: 'ASSISTANT', content: '最终回复' },
     ]);
     await runner.run();
@@ -208,8 +208,7 @@ describe('CrashRecoveryRunner.createExtraListeners', () => {
     const complete = vi.fn().mockResolvedValue(true);
     const extra: RecoveryExtraListener = { onContentDelta: () => {}, onError: () => {}, complete };
     const { runner, pending, sessionService } = makeRunner(async () => extra);
-    sessionService.getMessages.mockResolvedValue([
-      { role: 'USER', content: '截止时间是几号' },
+    sessionService.getLatestAssistantMessages.mockResolvedValue([
       { role: 'ASSISTANT', content: '截止时间是 11 月 30 日[^1^]，详见通知[^2^]。' },
     ]);
     await runner.run();
@@ -938,6 +937,7 @@ describe('CrashRecoveryRunner.recoverFailedSessions', () => {
       cleanupIncompleteTail: vi.fn().mockResolvedValue(0),
       updatePhase: vi.fn().mockResolvedValue(undefined),
       getMessages: vi.fn().mockResolvedValue([]),
+      getLatestAssistantMessages: vi.fn().mockResolvedValue([]),
       extractVisibleText: (content: string | null) => content,
     };
     const taskTerminalService = { finishExecution: vi.fn().mockResolvedValue(undefined) };

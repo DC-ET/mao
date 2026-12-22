@@ -27,20 +27,55 @@ export class SessionActivityRepository {
   }
 
   /**
-   * run 轨迹用：会话全部活动行（id 升序）。
-   * 归属以 tool_call_id 配现存消息为准，异步插入可能晚于下一条用户消息，
-   * 因此不能按 created_at 窗口裁剪；行数随会话规模增长，P1 接受整表拉取。
+   * run 轨迹用：会话在 [startAtInclusive, endAtExclusive) 时间窗内的活动行。
+   * 窗口由本页 run 的时间范围决定（两端传 null 表示该侧开放），走
+   * idx_session_created（session_id, created_at，InnoDB 末尾隐含主键 id）顺序扫描，
+   * 不再把长会话的全部活动行与 detail_json 拉进内存。
    */
-  selectBySessionAll(sessionId: number): Promise<SessionActivity[]> {
+  selectBySessionWindow(
+    sessionId: number,
+    startAtInclusive: string | null,
+    endAtExclusive: string | null,
+  ): Promise<SessionActivity[]> {
+    const conditions: string[] = [];
+    const params: unknown[] = [sessionId];
+    if (startAtInclusive != null) {
+      conditions.push('created_at >= ?');
+      params.push(startAtInclusive);
+    }
+    if (endAtExclusive != null) {
+      conditions.push('created_at < ?');
+      params.push(endAtExclusive);
+    }
+    const where = conditions.length === 0 ? '' : ` AND ${conditions.join(' AND ')}`;
     return this.db.query<SessionActivity>(
-      `SELECT * FROM session_activity WHERE session_id = ? ORDER BY id ASC`,
-      [sessionId],
+      `SELECT * FROM session_activity WHERE session_id = ?${where} ORDER BY created_at ASC, id ASC`,
+      params,
+    );
+  }
+
+  /**
+   * run 轨迹用：按 detail_json.toolCallId 精确取迟到插入的活动行。
+   * 工具活动是异步落库的，created_at 可能晚到下一页甚至更晚、落进别的 run 时间窗；
+   * 只对本页声明但未在时间窗内出现的 tool_call_id 补查，避免整会话拉取。
+   */
+  selectBySessionAndToolCallIds(
+    sessionId: number,
+    toolCallIds: string[],
+  ): Promise<SessionActivity[]> {
+    if (toolCallIds.length === 0) return Promise.resolve([]);
+    return this.db.query<SessionActivity>(
+      `SELECT a.* FROM session_activity a
+       JOIN JSON_TABLE(CAST(? AS JSON), '$[*]' COLUMNS (call_id VARCHAR(255) PATH '$')) wanted
+         ON JSON_UNQUOTE(JSON_EXTRACT(a.detail_json, '$.toolCallId')) = wanted.call_id
+       WHERE a.session_id = ? ORDER BY a.created_at ASC, a.id ASC`,
+      [JSON.stringify(toolCallIds), sessionId],
     );
   }
 
   /**
    * 按类型取会话活动行（2026-11-30 播报历史 §3.7）：id 倒序取最近 limit 条。
-   * 与 selectBySessionAll 的区别是带 type 过滤与 limit——播报按执行次数累积，
+   * 与轨迹时间窗查询的区别是带 type 过滤与 limit——播报按执行次数累积，
    * 消息首屏只要最近一批；不混入工具活动行。
    */
   selectBySessionAndType(sessionId: number, type: string, limit: number): Promise<SessionActivity[]> {

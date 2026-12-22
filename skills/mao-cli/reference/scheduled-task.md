@@ -2,7 +2,7 @@
 
 ## 模块职责
 
-查询、维护和手动试跑定时任务：列表、详情、更新名称/提示词/cron/状态/一次性开关、立即执行、删除。默认仅操作当前用户任务；持 `scheduled-task:read` 的管理端可跨用户查看（`list-all` / 详情），持 `scheduled-task:write` 的管理端可跨用户更新/删除/启停/立即执行。
+查询、维护和手动试跑定时任务：列表、详情、创建、更新名称/提示词/cron/状态/一次性开关、Cron 预览、立即执行、删除。默认仅操作当前用户任务；持 `scheduled-task:read` 的管理端可跨用户查看（`list-all` / 详情），持 `scheduled-task:write` 的管理端可跨用户更新/删除/启停/立即执行。
 
 任务名称上限 200 字符，提示词上限 10000 字符，均不允许为空（服务端校验，超限返回参数错误）。
 
@@ -10,7 +10,7 @@
 
 ## 明确不包含
 
-当前用户 REST API 暂未暴露创建定时任务端点；创建入口是 Agent 内置工具 `create_scheduled_task`。本 CLI 的 `scheduled-task create` 会直接报错提示边界。
+创建入口有两类：Agent 内置工具 `create_scheduled_task` 与 `mao scheduled-task create`（桌面端「设置 → 定时任务」也可手动新建）；两者共用 `ScheduledTaskService.createTask` 校验。
 
 `create_scheduled_task` 仅响应用户直接表达的定时处理需求；Agent 不得在自身任务执行中擅自创建（任务结束后仍会循环）。执行期内的轮询/检查走 Shell，不走定时任务。
 
@@ -25,6 +25,8 @@
 | 列出任务 | `scheduled-task list` |
 | 全量列表（跨用户） | `scheduled-task list-all` |
 | 查看详情 | `scheduled-task get` |
+| 创建任务 | `scheduled-task create` |
+| 预览 Cron | `scheduled-task preview` |
 | 更新任务 | `scheduled-task update` |
 | 立即试跑一次 | `scheduled-task run` |
 | 删除任务 | `scheduled-task delete` |
@@ -96,6 +98,62 @@ mao scheduled-task list-all --keyword 报告 --finished false
 ```bash
 mao scheduled-task get --id 3 --json
 ```
+
+---
+
+## 命令：mao scheduled-task create
+
+### 用途
+
+为本人创建定时任务（`POST /scheduled-tasks`），绑定到所选执行会话，任务 `agentId` 由会话推导、创建即 `ACTIVE`。与 Agent 内置工具 `create_scheduled_task` 共用同一套校验（名称 / 提示词长度、Cron 解析与下次触发时间、一次性判定、可靠性参数范围）。归属取登录用户，不需要 `scheduled-task:write`。
+
+会话校验：所选会话必须归当前用户、为未归档主会话（拒绝子代理 `SUBAGENT` / 边路任务 `SIDE_TASK`）、且 `agentId` 非空；允许 `LOCAL` 会话，但设备离线时任务会等待或失败。他人会话与不存在的会话统一返回「指定的会话不存在」。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 默认 | 含义 |
+|------|------|------|------|------|
+| `--session-id` | 是 | 正整数或 `current` | - | 执行会话 ID；`current` 读取 `MAO_SESSION_ID`（Mao 会话 shell 自动注入），裸终端需显式传数字 |
+| `--name` | 是 | 字符串 | - | 任务名称，≤200 字符 |
+| `--prompt` | 是 | 字符串 | - | 触发时 Agent 执行的任务本体，≤10000 字符 |
+| `--cron-expression` | 是 | 字符串 | - | Spring cron 表达式（6 位秒 分 时 日 月 周；标准 5 位也接受） |
+| `--once` | 否 | 布尔 `true`/`false`/`1`/`0` | - | 一次性任务开关；不传由服务端按 Cron 形态自动判定 |
+| `--retry-max` | 否 | 数字 | 2 | 失败后再试几次（不含首次），0–5 |
+| `--retry-interval-minutes` | 否 | 数字 | 5 | 固定重试间隔（分钟），1–60 |
+| `--missed-policy` | 否 | 字符串 | `RUN_ONCE` | `RUN_ONCE` 补最近一次错过，`SKIP` 只记录不补（大小写不敏感） |
+
+### 示例
+
+```bash
+mao scheduled-task create --session-id 4038 --name '每日汇总' --prompt '汇总昨天的销售数据' --cron-expression '0 0 9 * * ?'
+mao scheduled-task create --session-id current --name '工作日巡检' --prompt '检查昨日任务失败项' --cron-expression '0 0 9 * * MON-FRI' --json
+```
+
+返回新建任务的完整行（与 `list` 列表行同形，含 `finished: 0`、`createdAt`、`nextFireTime` 等）。请求体字段：`{ sessionId, name, prompt, cronExpression, once?, retryMax?, retryIntervalMinutes?, missedPolicy? }`；`userId` / `agentId` / `status` 由服务端推导，传了也会被忽略。
+
+---
+
+## 命令：mao scheduled-task preview
+
+### 用途
+
+预览 Cron 表达式的未来触发时间（`POST /scheduled-tasks/cron-preview`，登录即可，无额外权限码）。与调度器同源（croner 解析 + Asia/Shanghai），预览看到的触发时间就是实际执行时间。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 默认 | 含义 |
+|------|------|------|------|------|
+| `--expression` | 是 | 字符串 | - | Spring cron 表达式 |
+| `--count` | 否 | 数字 | 3 | 返回的未来触发次数，1–10 |
+
+### 示例
+
+```bash
+mao scheduled-task preview --expression '0 0 9 * * ?'
+mao scheduled-task preview --expression '0 0 9 * * ?' --count 5 --json
+```
+
+返回 `{ valid, oneShot, nextFireTimes[], message }`：非法表达式以正常响应返回 `valid: false` 与 `message`，CLI 不当作命令失败（退出码 0）。
 
 ---
 
@@ -211,10 +269,10 @@ mao scheduled-task run --id 3 --json
 
 - `valid=false` 时带 `message`（该接口用正常响应对表达式的错误，方便编辑过程中反复预览）；`count` 取值 1..10。
 - `nextFireTimes` 与调度器同源（同一 croner 解析 + Asia/Shanghai），即预览看到的触发时间就是实际执行时间。
-- 管理后台定时任务「编辑」弹窗已内置该预览；CLI 暂未提供 `scheduled-task preview` 子命令。
+- 管理后台定时任务「编辑」弹窗、桌面端新建/编辑对话框与 `mao scheduled-task preview` 均复用该接口。
 
 ## 返回字段
 
-常见字段：`id`、`userId`、`agentId`、`sessionId`、`name`、`prompt`、`cronExpression`、`status`、`lastFireTime`、`lastExecutionStatus`、`nextFireTime`、`fireCount`、`createdAt`、`updatedAt`。
+常见字段：`id`、`userId`、`agentId`、`sessionId`、`name`、`prompt`、`cronExpression`、`status`、`once`、`lastFireTime`、`lastExecutionStatus`、`nextFireTime`、`fireCount`、`finished`、`finishedAt`、`consecutiveFailures`、`retryMax`、`retryIntervalMinutes`、`missedPolicy`、`createdAt`、`updatedAt`。
 
 执行状态取值：任务 `status` 为 `ACTIVE` / `PAUSED`；运行记录与 `lastExecutionStatus` 为 `RUNNING` / `QUEUED` / `COMPLETED` / `FAILED` / `CANCELLED` / `MISSED`。前端（桌面与管理后台）对这几个值都有汉化，出现其它值会原样展示。

@@ -7,12 +7,15 @@ import { queryInt, queryOptBool, queryOptInt, queryOptStr } from '../common/requ
 import type { JwtService } from '../crypto/jwt.service.js';
 import type { PermissionService } from '../permission/permission.service.js';
 import { BusinessException } from '../common/business-exception.js';
-import type { ScheduledTaskService } from './scheduled-task.service.js';
+import type { ScheduledTask, ScheduledTaskService } from './scheduled-task.service.js';
+import type { SessionService } from '../session/session.service.js';
 
 export interface ScheduledTaskRouteDeps {
   jwt: JwtService;
   service: ScheduledTaskService;
   permission?: PermissionService;
+  /** 创建任务时校验所选执行会话（只读「不存在即 null」路径）。 */
+  sessionService: Pick<SessionService, 'findSession'>;
 }
 
 /** 读门槛：跨用户列表/详情/预览。 */
@@ -27,6 +30,112 @@ export function registerScheduledTaskRoutes(app: FastifyInstance, deps: Schedule
   async function hasPermission(userId: number, code: string): Promise<boolean> {
     return deps.permission ? await deps.permission.hasPermission(userId, code) : false;
   }
+
+  /**
+   * 创建请求体白名单解析：只读 8 个字段，其余（userId / agentId / status / id 等）一律忽略。
+   * 名称 / 提示词 / Cron / 可靠性范围等业务校验仍交给 service.createTask，不复制第二套规则。
+   */
+  function parseCreateTaskBody(raw: unknown): {
+    sessionId: number;
+    name: string;
+    prompt: string;
+    cronExpression: string;
+    once?: boolean;
+    reliability: { retryMax?: number; retryIntervalMinutes?: number; missedPolicy?: string };
+  } {
+    const body = (raw != null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+    if (typeof body.sessionId !== 'number' || !Number.isInteger(body.sessionId) || body.sessionId <= 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'sessionId 必须为正整数');
+    }
+    if (typeof body.name !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'name 必须为字符串');
+    }
+    if (typeof body.prompt !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'prompt 必须为字符串');
+    }
+    if (typeof body.cronExpression !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'cronExpression 必须为字符串');
+    }
+    let once: boolean | undefined;
+    if (body.once != null) {
+      if (typeof body.once !== 'boolean') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'once 必须为布尔值');
+      }
+      once = body.once;
+    }
+    const reliability: { retryMax?: number; retryIntervalMinutes?: number; missedPolicy?: string } = {};
+    if (body.retryMax != null) {
+      if (typeof body.retryMax !== 'number') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'retryMax 必须为数字');
+      }
+      reliability.retryMax = body.retryMax;
+    }
+    if (body.retryIntervalMinutes != null) {
+      if (typeof body.retryIntervalMinutes !== 'number') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'retryIntervalMinutes 必须为数字');
+      }
+      reliability.retryIntervalMinutes = body.retryIntervalMinutes;
+    }
+    if (body.missedPolicy != null) {
+      if (typeof body.missedPolicy !== 'string') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'missedPolicy 必须为字符串');
+      }
+      reliability.missedPolicy = body.missedPolicy;
+    }
+    return { sessionId: body.sessionId, name: body.name, prompt: body.prompt, cronExpression: body.cronExpression, once, reliability };
+  }
+
+  /**
+   * 会话可执行性校验（D1）：本人、未归档主会话、agentId 非空；允许 LOCAL（设备在线时执行）。
+   * 归属不匹配与不存在统一按「指定的会话不存在」，不泄露会话存在性。
+   */
+  async function requireCreatableSession(sessionId: number, userId: number): Promise<{ agentId: number }> {
+    const session = await deps.sessionService.findSession(sessionId);
+    if (session == null || session.userId !== userId) {
+      throw new BusinessException(ErrorCode.SESSION_NOT_FOUND, '指定的会话不存在');
+    }
+    if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '定时任务仅支持主会话');
+    }
+    if (session.status === 'ARCHIVED') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '定时任务不支持绑定已归档会话，请先恢复或重新选择');
+    }
+    if (session.agentId == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '所选会话未绑定智能体，无法创建定时任务');
+    }
+    return { agentId: session.agentId };
+  }
+
+  // 登录用户为本人创建定时任务：归属取 JWT，agentId 取所选会话，创建即 ACTIVE。
+  // 不要求 scheduled-task:write（该权限只用于跨用户编辑 / 启停 / 删除 / 立即执行）。
+  app.post('/v1/scheduled-tasks', async (req, reply) => {
+    const userId = requireUserId(req, deps.jwt);
+    const payload = parseCreateTaskBody(req.body);
+    const { agentId } = await requireCreatableSession(payload.sessionId, userId);
+    const hasReliability = Object.keys(payload.reliability).length > 0;
+    const task = hasReliability
+      ? await deps.service.createTask(
+        userId, agentId, payload.sessionId, payload.name, payload.prompt, payload.cronExpression, payload.once, payload.reliability,
+      )
+      : await deps.service.createTask(
+        userId, agentId, payload.sessionId, payload.name, payload.prompt, payload.cronExpression, payload.once,
+      );
+    // createTask 返回的是内存构造对象，不含 DB 默认回填的 finished / createdAt / 可靠性默认值等；
+    // 回读一次拿到与 GET /v1/scheduled-tasks 列表行同形的完整行。
+    // 回读失败不能把「已创建成功」渲染成失败（否则用户会重试产生重复任务）：null / 异常一律回退内存对象。
+    let full: ScheduledTask | null = null;
+    if (task.id != null) {
+      try {
+        full = await deps.service.getById(task.id);
+        if (full == null) {
+          console.warn(`定时任务已创建但回读为空，回退内存对象: id=${task.id}`);
+        }
+      } catch (error) {
+        console.warn(`定时任务已创建但回读失败，回退内存对象: id=${task.id}`, error);
+      }
+    }
+    sendJson(reply, 200, ok(full ?? task));
+  });
 
   app.get('/v1/scheduled-tasks', async (req, reply) => {
     const userId = requireUserId(req, deps.jwt);

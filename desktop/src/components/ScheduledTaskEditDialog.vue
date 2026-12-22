@@ -1,13 +1,16 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="编辑定时任务"
+    :title="isCreate ? '新建定时任务' : '编辑定时任务'"
     width="min(520px, calc(100vw - 32px))"
     class="scheduled-task-edit-dialog management-dialog"
     append-to-body
+    :show-close="!submitting"
+    :close-on-click-modal="!submitting"
+    :close-on-press-escape="!submitting"
   >
     <el-alert
-      v-if="finished"
+      v-if="!isCreate && finished"
       type="warning"
       :closable="false"
       show-icon
@@ -17,6 +20,34 @@
     />
 
     <el-form :model="form" label-position="top">
+      <el-form-item v-if="isCreate" label="执行会话" required>
+        <el-select
+          v-model="selectedSessionId"
+          class="session-select"
+          filterable
+          remote
+          remote-show-suffix
+          clearable
+          no-data-text="没有匹配的会话"
+          :remote-method="searchSessions"
+          :loading="sessionsLoading"
+          placeholder="搜索并选择执行会话"
+          @change="onSessionChange"
+        >
+          <el-option
+            v-for="option in sessionSelectOptions"
+            :key="option.id"
+            :value="option.id"
+            :label="sessionOptionLabel(option)"
+          />
+        </el-select>
+        <div v-if="sessionsError" class="form-hint form-error">
+          会话加载失败
+          <button type="button" class="link-btn" @click="retrySessions">重试</button>
+        </div>
+        <div v-if="selectedLocalSession" class="form-warn">本地会话仅在对应设备在线时执行；设备离线时任务会等待或失败。</div>
+      </el-form-item>
+
       <el-form-item label="任务名称" required>
         <el-input v-model="form.name" maxlength="200" show-word-limit placeholder="任务名称" />
       </el-form-item>
@@ -27,6 +58,19 @@
           placeholder="秒 分 时 日 月 周，如 0 0 9 * * ?"
           @input="onCronInput"
         />
+        <div class="preset-row">
+          <button
+            v-for="preset in CRON_PRESETS"
+            :key="preset.cron"
+            type="button"
+            class="preset-chip"
+            :class="{ 'is-active': form.cronExpression.trim() === preset.cron }"
+            :aria-pressed="form.cronExpression.trim() === preset.cron"
+            @click="applyPreset(preset)"
+          >
+            {{ preset.label }}
+          </button>
+        </div>
         <div class="form-hint">
           6 位 Spring 表达式：每天早上 9 点 <code>0 0 9 * * ?</code>；每 30 分钟 <code>0 */30 * * * ?</code>；每周一 10 点
           <code>0 0 10 * * MON</code>；固定「月 + 日」算一次性，如 8 月 15 日 8 点 <code>0 0 8 15 8 ?</code>。
@@ -93,9 +137,9 @@
     </el-form>
 
     <template #footer>
-      <button class="dialog-btn dialog-btn-cancel" @click="visible = false">取消</button>
+      <button class="dialog-btn dialog-btn-cancel" :disabled="submitting" @click="visible = false">取消</button>
       <button class="dialog-btn dialog-btn-confirm" :disabled="!canSubmit" @click="handleSubmit">
-        {{ submitting ? '保存中…' : (finished ? '保存并重新激活' : '保存') }}
+        {{ submitting ? '保存中…' : (isCreate ? '保存' : (finished ? '保存并重新激活' : '保存')) }}
       </button>
     </template>
   </el-dialog>
@@ -104,27 +148,32 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api } from '../api'
+import { api, listScheduledTaskSessionOptions, type ScheduledTaskSessionOption } from '../api'
 import { useScheduledTasks } from '../composables/useScheduledTasks'
 import type { ScheduledTask } from '../composables/useScheduledTasks'
 import {
+  buildCreatePayload,
   buildEditForm,
   buildUpdatePayload,
+  canSubmitCreate,
   canSubmitEdit,
   cronLocalError,
   detailResponseApplies,
   onceMismatchWarning,
   resolveOnceAfterPreview,
+  CRON_PRESETS,
   DEFAULT_RETRY_INTERVAL_MINUTES,
   DEFAULT_RETRY_MAX,
   MAX_RETRY_INTERVAL_MINUTES,
   MAX_RETRY_MAX,
   MIN_RETRY_INTERVAL_MINUTES,
+  type CronPreset,
   type CronPreviewResult,
   type ScheduledTaskEditFields,
 } from '../utils/scheduledTaskEdit'
 
 const PREVIEW_DEBOUNCE_MS = 400
+const SESSION_SEARCH_DEBOUNCE_MS = 300
 
 const props = defineProps<{
   modelValue: boolean
@@ -136,12 +185,15 @@ const emit = defineEmits<{
   (e: 'saved', updated: ScheduledTask): void
 }>()
 
-const { fetchTaskDetail, updateTask, formatNextFire } = useScheduledTasks()
+const { fetchTaskDetail, updateTask, createTask, formatNextFire } = useScheduledTasks()
 
 const visible = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
+
+/** task 为 null 即新建态（设置页「新建定时任务」入口；会话检查器入口始终传 task）。 */
+const isCreate = computed(() => props.task == null)
 
 const form = reactive<ScheduledTaskEditFields>({
   name: '',
@@ -164,29 +216,62 @@ const initialCron = ref('')
 const finished = ref(0)
 const advancedOpen = ref(false)
 
+/** 新建态：执行会话选择（仅新建态渲染）。 */
+const selectedSessionId = ref<number | null>(null)
+const selectedSessionOption = ref<ScheduledTaskSessionOption | null>(null)
+const sessionOptions = ref<ScheduledTaskSessionOption[]>([])
+const sessionsLoading = ref(false)
+const sessionsError = ref(false)
+let sessionsTimer: ReturnType<typeof setTimeout> | null = null
+/** 会话列表请求代次：丢弃旧关键词 / 重开弹窗后的在途旧回包。 */
+let sessionsSeq = 0
+let currentSessionKeyword = ''
+
 let previewTimer: ReturnType<typeof setTimeout> | null = null
 /** 预览请求代次：丢弃过期回包（防抖期间连输 / 重开弹窗时的旧响应覆盖新状态） */
 let previewSeq = 0
 
 const localCronError = computed(() => cronLocalError(form.cronExpression))
 
+/** 混合当前已选项，保证换了关键词后已选标签不丢。 */
+const sessionSelectOptions = computed<ScheduledTaskSessionOption[]>(() => {
+  const selected = selectedSessionOption.value
+  if (selected == null || sessionOptions.value.some((o) => o.id === selected.id)) {
+    return sessionOptions.value
+  }
+  return [selected, ...sessionOptions.value]
+})
+
+const selectedLocalSession = computed(() => selectedSessionOption.value?.executionMode === 'LOCAL')
+
 const canSubmit = computed(() =>
-  !submitting.value && canSubmitEdit(form, preview.value)
+  !submitting.value && (isCreate.value
+    ? canSubmitCreate(form, preview.value, selectedSessionId.value)
+    : canSubmitEdit(form, preview.value)),
 )
 
 const onceMismatch = computed(() => onceMismatchWarning(form, preview.value, initialCron.value))
 
 watch(() => props.modelValue, (open) => {
   if (open) {
+    if (isCreate.value) {
+      resetCreateForm()
+      loadSessions('')
+      return
+    }
     resetForm()
     void refreshDetail()
     void fetchPreview()
-  } else {
-    cancelPreview()
+    return
   }
+  cancelPreview()
+  cancelSessionSearch()
 })
 
-onUnmounted(cancelPreview)
+onUnmounted(() => {
+  cancelPreview()
+  cancelSessionSearch()
+})
 
 function resetForm() {
   const task = props.task
@@ -198,6 +283,99 @@ function resetForm() {
   advancedOpen.value = false
   preview.value = null
   previewSeq++
+}
+
+/** 新建态复位：表单 / 预览 / 会话选择与在途请求全部重置，避免重开串态或卡在「校验中…」。 */
+function resetCreateForm() {
+  Object.assign(form, {
+    name: '',
+    cronExpression: '',
+    prompt: '',
+    once: false,
+    retryMax: DEFAULT_RETRY_MAX,
+    retryIntervalMinutes: DEFAULT_RETRY_INTERVAL_MINUTES,
+    missedPolicy: 'RUN_ONCE',
+  })
+  selectedSessionId.value = null
+  selectedSessionOption.value = null
+  initialCron.value = ''
+  onceTouched.value = false
+  finished.value = 0
+  advancedOpen.value = false
+  preview.value = null
+  // 作废的在途预览回包不会走 finally 复位 loading，这里必须显式清掉
+  previewLoading.value = false
+  previewSeq++
+  cancelPreview()
+  cancelSessionSearch()
+  sessionsSeq++
+  sessionOptions.value = []
+  sessionsLoading.value = false
+  sessionsError.value = false
+  currentSessionKeyword = ''
+}
+
+function cancelSessionSearch() {
+  if (sessionsTimer) {
+    clearTimeout(sessionsTimer)
+    sessionsTimer = null
+  }
+}
+
+/** 远程搜索会话（300ms 防抖；空关键词重拉首屏）。 */
+function searchSessions(keyword: string) {
+  cancelSessionSearch()
+  sessionsTimer = setTimeout(() => {
+    sessionsTimer = null
+    loadSessions(keyword)
+  }, SESSION_SEARCH_DEBOUNCE_MS)
+}
+
+function loadSessions(keyword: string) {
+  currentSessionKeyword = keyword
+  const seq = ++sessionsSeq
+  sessionsLoading.value = true
+  sessionsError.value = false
+  void listScheduledTaskSessionOptions(keyword)
+    .then((list) => {
+      if (seq !== sessionsSeq) return
+      sessionOptions.value = list
+    })
+    .catch(() => {
+      if (seq !== sessionsSeq) return
+      sessionsError.value = true
+    })
+    .finally(() => {
+      if (seq === sessionsSeq) sessionsLoading.value = false
+    })
+}
+
+function retrySessions() {
+  loadSessions(currentSessionKeyword)
+}
+
+function sessionOptionLabel(option: ScheduledTaskSessionOption): string {
+  const agent = option.agentName != null && option.agentName.trim() !== ''
+    ? option.agentName
+    : `Agent #${option.agentId ?? '-'}`
+  const local = option.executionMode === 'LOCAL' ? '（本地会话）' : ''
+  return `${option.title} · ${agent} · #${option.id}${local}`
+}
+
+function onSessionChange(value: number | null) {
+  if (value == null) {
+    selectedSessionOption.value = null
+    return
+  }
+  const found = sessionSelectOptions.value.find((o) => o.id === value)
+  selectedSessionOption.value = found ?? null
+}
+
+/** 常用频率预设：只改 Cron 并立即预览（不走 400ms 防抖）；once 跟随由 fetchPreview 既有规则处理。 */
+function applyPreset(preset: CronPreset) {
+  form.cronExpression = preset.cron
+  cancelPreview()
+  void fetchPreview()
 }
 
 /**
@@ -273,10 +451,19 @@ async function fetchPreview() {
 }
 
 async function handleSubmit() {
-  const task = props.task
-  if (!task || !canSubmit.value) return
+  if (!canSubmit.value) return
   submitting.value = true
   try {
+    if (isCreate.value) {
+      const created = await createTask(buildCreatePayload(form, selectedSessionId.value!))
+      if (created == null) return // 拦截器已 toast，对话框保持打开、表单不动
+      ElMessage.success(created.nextFireTime ? `已创建，下次触发 ${formatNextFire(created.nextFireTime)}` : '已创建')
+      emit('saved', created)
+      visible.value = false
+      return
+    }
+    const task = props.task
+    if (!task) return
     // updateTask 内部已吞异常并返回 null（拦截器负责 toast）：失败时对话框保持打开、表单不动
     const updated = await updateTask(task.id, buildUpdatePayload(form))
     if (updated == null) return
@@ -306,6 +493,53 @@ async function handleSubmit() {
   background: var(--el-fill-color-light);
   padding: 0 4px;
   border-radius: 4px;
+}
+
+.form-error {
+  color: var(--aw-danger);
+}
+
+.link-btn {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.session-select {
+  width: 100%;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.preset-chip {
+  padding: 2px 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--aw-ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.preset-chip:hover {
+  color: var(--aw-ink);
+  border-color: var(--aw-ink-muted);
+}
+
+.preset-chip.is-active {
+  color: var(--aw-primary);
+  border-color: var(--aw-primary);
+  background: var(--el-color-primary-light-9);
 }
 
 .preview-loading,
@@ -377,9 +611,14 @@ async function handleSubmit() {
   border: 1px solid var(--aw-hairline);
 }
 
-.dialog-btn-cancel:hover {
+.dialog-btn-cancel:hover:not(:disabled) {
   color: var(--aw-ink);
   border-color: var(--aw-ink-muted);
+}
+
+.dialog-btn-cancel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .dialog-btn-confirm {

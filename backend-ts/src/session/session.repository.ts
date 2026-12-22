@@ -1136,6 +1136,7 @@ export class MessageRepository {
     });
   }
 
+  /** 排序走 idx_message_session_deleted_created_id (session_id, deleted, created_at, id)，不再 filesort。 */
   listBySession(sessionId: number): Promise<Message[]> {
     return this.db.query<Message>(
       `SELECT * FROM \`message\` WHERE session_id = ? AND ${notDeleted()} ORDER BY created_at ASC, id ASC`,
@@ -1148,6 +1149,24 @@ export class MessageRepository {
       `SELECT * FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND id > ? ORDER BY id ASC`,
       [sessionId, afterMessageId],
     );
+  }
+
+  /**
+   * 最近若干条现存消息（按 id 升序返回，仅取尾部占位清理需要的轻列）。
+   * 给 cleanupIncompleteTail 用：只修尾部不完整工具输出，不再 listBySession 全量加载
+   * （长期单会话数万条时每次取消/失败都要读整个会话）；倒序 LIMIT 走 idx_message_session_deleted_id。
+   */
+  async selectRecentMessagesForTailCleanup(
+    sessionId: number,
+    limit: number,
+  ): Promise<Array<Pick<Message, 'id' | 'role' | 'toolCalls' | 'toolCallId'>>> {
+    const capped = Math.max(1, Math.min(limit, 1000));
+    const rows = await this.db.query<Pick<Message, 'id' | 'role' | 'toolCalls' | 'toolCallId'>>(
+      `SELECT id, role, tool_calls, tool_call_id FROM \`message\` WHERE session_id = ? AND ${notDeleted()}
+        ORDER BY id DESC LIMIT ?`,
+      [sessionId, capped],
+    );
+    return rows.reverse();
   }
 
   /**
@@ -1293,14 +1312,26 @@ export class MessageRepository {
   }
 
   /**
-   * 会话全部现存用户消息的时钟戳（run 轨迹用）：一条查询供翻页外的全局判定复用——
-   * run 时间窗上界（下一条更新的用户消息 created_at）、编辑重发的「编辑前」切点、
-   * 以及第一页的「未归属」边界，都不按页各查一遍。
+   * 会话全部现存用户消息的时钟戳（定时任务 run 窗口汇总等辅助路径用）。
+   * run 轨迹已改为按页只查锚点相邻边界（selectFirstUserStamp / selectNextUserStamp），
+   * 不再调用本方法，避免长会话每次翻页都拉全量用户消息时间戳。
    */
   selectUserStamps(sessionId: number): Promise<Array<Pick<Message, 'id' | 'createdAt' | 'updatedAt'>>> {
     return this.db.query<Pick<Message, 'id' | 'createdAt' | 'updatedAt'>>(
       `SELECT id, created_at, updated_at FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND role = 'USER' ORDER BY id ASC`,
       [sessionId],
+    );
+  }
+
+  /** 严格晚于 afterId 的下一条现存用户消息时钟戳（本页最上方 run 的时间窗上界）。 */
+  selectNextUserStamp(
+    sessionId: number,
+    afterId: number,
+  ): Promise<Pick<Message, 'id' | 'createdAt'> | null> {
+    return this.db.queryOne<Pick<Message, 'id' | 'createdAt'>>(
+      `SELECT id, created_at AS createdAt FROM \`message\`
+       WHERE session_id = ? AND ${notDeleted()} AND role = 'USER' AND id > ? ORDER BY id ASC LIMIT 1`,
+      [sessionId, afterId],
     );
   }
 
@@ -1316,7 +1347,8 @@ export class MessageRepository {
    * 下界取本轮调用的结束时刻——本轮助手消息在工具跑完后才落库，必然晚于该时刻；上一轮
    * 助手消息则必然早于本轮调用开始，因此不会混入。上界取下一轮 agent 调用的结束时刻，
    * 排除下一轮助手消息。窗口下推 SQL，避免抽屉每次点开都全量 JSON.parse 会话消息。
-   * 任一侧传 null 表示该侧开放；两侧都 null 保持全会话扫描（run-trace.service 的归属判定用）。
+   * 任一侧传 null 表示该侧开放；record 详情抽屉按窗口传入。run 轨迹的跨页归属判定
+   * 已改为只匹配候选 tool_call_id（selectDeclaredToolCallIds），不再全量扫描本列表。
    * DATETIME(3) 的字典序与时间序一致，可直接比。
    */
   selectAssistantToolCalls(
@@ -1342,6 +1374,25 @@ export class MessageRepository {
        WHERE session_id = ? AND ${notDeleted()} AND role = 'ASSISTANT' AND tool_calls IS NOT NULL${where} ORDER BY id ASC`,
       params,
     );
+  }
+
+  /**
+   * run 轨迹跨页守卫：给定的 tool_call_id 里，哪些被本会话现存助手消息声明过。
+   * 只对候选活动里对不上本页消息的 id 精确匹配，DB 内展开 JSON 后仅返回命中的 id，
+   * 不再把全会话助手消息的 tool_calls JSON 全量拉回 Node 解析。
+   */
+  async selectDeclaredToolCallIds(sessionId: number, toolCallIds: string[]): Promise<string[]> {
+    if (toolCallIds.length === 0) return [];
+    const rows = await this.db.query<{ id: string }>(
+      `SELECT DISTINCT jt.id AS id
+       FROM \`message\` m
+       JOIN JSON_TABLE(m.tool_calls, '$[*]' COLUMNS (id VARCHAR(255) PATH '$.id')) jt
+       JOIN JSON_TABLE(CAST(? AS JSON), '$[*]' COLUMNS (call_id VARCHAR(255) PATH '$')) wanted
+         ON wanted.call_id = jt.id
+       WHERE m.session_id = ? AND ${notDeleted()} AND m.role = 'ASSISTANT' AND m.tool_calls IS NOT NULL`,
+      [JSON.stringify(toolCallIds), sessionId],
+    );
+    return rows.map((row) => row.id);
   }
 
   /**
@@ -1549,6 +1600,33 @@ export class MessageRepository {
          AND content IS NOT NULL AND content <> '' AND ${notDeleted()}
        ORDER BY id DESC LIMIT 1`,
       [sessionId],
+    );
+  }
+
+  /**
+   * 最近一条 ASSISTANT 消息（仅 id + 正文，单条）：渠道终态回复/卡片只要最后一条回复时用它，
+   * 不要 listBySession 全量加载长会话（3 万条会话 ≈ 100MB、秒级）。
+   *
+   * 排序必须用 created_at, id 而不是 id：与 idx_message_session_deleted_role_created
+   * (session_id, deleted, role, created_at；InnoDB 末尾隐含主键 id) 同序倒扫，取到第一条即停；
+   * `ORDER BY id DESC LIMIT 1` 会被优化器改成倒扫 PRIMARY，跨会话扫全表直到命中。
+   * 口径与 channelAssistantReply 一致：取最后一条 ASSISTANT，不看正文是否为空。
+   */
+  selectLatestAssistantMessage(sessionId: number): Promise<Pick<Message, 'id' | 'content'> | null> {
+    return this.db.queryOne<Pick<Message, 'id' | 'content'>>(
+      `SELECT id, content FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND role = 'ASSISTANT'
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [sessionId],
+    );
+  }
+
+  /** 最近若干条 ASSISTANT 消息（新→旧，仅 id + 正文）：崩溃恢复取最后一条有可见正文的回复，避免全量加载。 */
+  selectLatestAssistantMessages(sessionId: number, limit: number): Promise<Array<Pick<Message, 'id' | 'content'>>> {
+    const capped = Math.max(1, Math.min(limit, 100));
+    return this.db.query<Pick<Message, 'id' | 'content'>>(
+      `SELECT id, content FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND role = 'ASSISTANT'
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
+      [sessionId, capped],
     );
   }
 

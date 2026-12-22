@@ -104,6 +104,29 @@ describe('Db timeouts', () => {
     expect(conn.release).not.toHaveBeenCalled();
   });
 
+  it('insertMany chunked multi-row inserts with snake_case columns', async () => {
+    const conn = fakeConnection();
+    const db = new Db(poolOf(conn), { acquireTimeoutMs: 0, queryTimeoutMs: 0 });
+
+    await db.insertMany('message_file_change', [
+      { messageId: 1, sessionId: 2 },
+      { messageId: 3, sessionId: 4 },
+      { messageId: 5, sessionId: 6 },
+    ], 2);
+
+    expect(conn.execute).toHaveBeenCalledTimes(2);
+    expect(conn.execute).toHaveBeenNthCalledWith(1, {
+      sql: 'INSERT INTO `message_file_change` (`message_id`, `session_id`) VALUES (?, ?), (?, ?)',
+      values: [1, 2, 3, 4],
+    });
+    expect(conn.execute).toHaveBeenNthCalledWith(2, {
+      sql: 'INSERT INTO `message_file_change` (`message_id`, `session_id`) VALUES (?, ?)',
+      values: [5, 6],
+    });
+    await db.insertMany('message_file_change', []);
+    expect(conn.execute).toHaveBeenCalledTimes(2);
+  });
+
   it('destroys the connection on fatal errors', async () => {
     const fatal = Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true });
     const conn = fakeConnection({ query: vi.fn().mockRejectedValue(fatal) });

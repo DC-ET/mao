@@ -180,6 +180,7 @@ describe('admin permission gates', () => {
       jwt: jwt as never,
       service: { listAll, listByUser } as never,
       permission: { hasPermission: async (_userId: number, code: string) => code === 'session:read' } as never,
+      sessionService: { findSession: vi.fn(async () => null) } as never,
     });
     const blocked = JSON.parse((await denied.inject({
       method: 'GET', url: '/v1/scheduled-tasks/all', headers: { authorization: 'Bearer t' },
@@ -199,6 +200,7 @@ describe('admin permission gates', () => {
       jwt: jwt as never,
       service: { listAll, listByUser } as never,
       permission: { hasPermission: async (_userId: number, code: string) => code === 'scheduled-task:read' } as never,
+      sessionService: { findSession: vi.fn(async () => null) } as never,
     });
     const ok = JSON.parse((await allowed.inject({
       method: 'GET', url: '/v1/scheduled-tasks/all', headers: { authorization: 'Bearer t' },
@@ -222,6 +224,7 @@ describe('admin permission gates', () => {
       jwt: jwt as never,
       service: { previewCron } as never,
       permission: { hasPermission: async () => false } as never,
+      sessionService: { findSession: vi.fn(async () => null) } as never,
     });
     const ok = JSON.parse((await app.inject({
       method: 'POST', url: '/v1/scheduled-tasks/cron-preview',

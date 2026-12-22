@@ -113,6 +113,45 @@ export function buildUpdatePayload(form: ScheduledTaskEditFields): ScheduledTask
   }
 }
 
+/** 常用频率预设：点击只写 form.cronExpression 并触发既有 cron-preview，不引入第二套解析。 */
+export interface CronPreset {
+  label: string
+  cron: string
+}
+
+export const CRON_PRESETS: CronPreset[] = [
+  { label: '每天 9 点', cron: '0 0 9 * * ?' },
+  { label: '工作日 9 点', cron: '0 0 9 * * MON-FRI' },
+  { label: '每周一 10 点', cron: '0 0 10 * * MON' },
+  { label: '每月 1 号 9 点', cron: '0 0 9 1 * ?' },
+  { label: '每 30 分钟', cron: '0 */30 * * * ?' },
+]
+
+/** 新建载荷形状：编辑字段 + sessionId（不含 status / agentId / userId）。 */
+export interface ScheduledTaskCreateFields extends ScheduledTaskEditFields {
+  sessionId: number
+}
+
+/** 新建可提交判定：会话已选 + 名称 / 提示词非空 + 本地 Cron 合法 + 预览通过。 */
+export function canSubmitCreate(
+  form: ScheduledTaskEditFields,
+  preview: CronPreviewResult | null,
+  sessionId: number | null,
+): boolean {
+  return Number.isInteger(sessionId) && (sessionId as number) > 0 && canSubmitEdit(form, preview)
+}
+
+/** 新建保存载荷：字段 trim 规则与 buildUpdatePayload 一致，额外带 sessionId，不带 status。 */
+export function buildCreatePayload(
+  form: ScheduledTaskEditFields,
+  sessionId: number,
+): ScheduledTaskCreateFields {
+  return {
+    sessionId,
+    ...buildUpdatePayload(form),
+  }
+}
+
 export interface ReliabilitySummary {
   retryText: string
   retryDefault: boolean

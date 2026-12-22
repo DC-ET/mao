@@ -1146,45 +1146,61 @@ export class HarnessService {
   ): Promise<void> {
     if (!this.db) throw new Error('Database is required for fork parent messages');
     await this.db.transaction(async (tx) => {
-      // 1. 复制消息（维护 messageIdMap: 旧 ID → 新 ID）
-      const messages = forkFromMessageId == null
-        ? await tx.query<Message>(
-            `SELECT * FROM \`message\` WHERE session_id = ? AND deleted = 0 ORDER BY created_at ASC, id ASC`,
-            [parentSessionId],
-          )
-        : await tx.query<Message>(
-            `SELECT * FROM \`message\` WHERE session_id = ? AND deleted = 0 AND id <= ? ORDER BY created_at ASC, id ASC`,
-            [parentSessionId, forkFromMessageId],
+      // 1. 复制消息：服务端 INSERT ... SELECT 一次搬运内容，网络只回传旧/新 id 做映射，
+      //    避免长会话数万条逐条 insert 与整段正文往返（消息按 created_at, id 顺序插入，
+      //    新表自增 id 顺序与源顺序一致）。
+      const cutSql = forkFromMessageId == null ? '' : ' AND id <= ?';
+      const sourceParams: unknown[] = forkFromMessageId == null
+        ? [parentSessionId]
+        : [parentSessionId, forkFromMessageId];
+      const oldMessages = await tx.query<{ id: number }>(
+        `SELECT id FROM \`message\` WHERE session_id = ? AND deleted = 0${cutSql} ORDER BY created_at ASC, id ASC`,
+        sourceParams,
+      );
+      const targetMax = await tx.queryOne<{ maxId: number }>(
+        `SELECT COALESCE(MAX(id), 0) AS maxId FROM \`message\` WHERE session_id = ?`,
+        [sideSessionId],
+      );
+      if (oldMessages.length > 0) {
+        await tx.execute(
+          `INSERT INTO \`message\` (
+             session_id, role, content, thinking_content, tool_call_id, tool_calls,
+             token_count, model_id, metadata, source_session_id, created_at, deleted
+           )
+           SELECT ?, role, content, thinking_content, tool_call_id, tool_calls,
+             token_count, model_id, metadata, ?, created_at, 0
+           FROM \`message\` WHERE session_id = ? AND deleted = 0${cutSql}
+           ORDER BY created_at ASC, id ASC`,
+          [sideSessionId, parentSessionId, ...sourceParams],
+        );
+      }
+      const newMessages = oldMessages.length === 0
+        ? []
+        : await tx.query<{ id: number }>(
+            `SELECT id FROM \`message\` WHERE session_id = ? AND deleted = 0 AND id > ? ORDER BY id ASC`,
+            [sideSessionId, Number(targetMax?.maxId ?? 0)],
           );
+      if (newMessages.length !== oldMessages.length) {
+        throw new Error(
+          `forkParentMessages: copied message count mismatch (source=${oldMessages.length}, copied=${newMessages.length})`,
+        );
+      }
       const messageIdMap = new Map<number, number>();
-      for (const m of messages) {
-        const newId = await tx.insert('message', {
-          sessionId: sideSessionId,
-          role: m.role,
-          content: m.content,
-          thinkingContent: m.thinkingContent,
-          toolCallId: m.toolCallId,
-          toolCalls: m.toolCalls,
-          tokenCount: m.tokenCount,
-          modelId: m.modelId,
-          metadata: m.metadata,
-          sourceSessionId: parentSessionId,
-          createdAt: m.createdAt,
-          deleted: 0,
-        });
-        if (m.id != null) messageIdMap.set(m.id, newId);
+      for (let i = 0; i < oldMessages.length; i++) {
+        messageIdMap.set(oldMessages[i].id, newMessages[i].id);
       }
 
-      // 2. 复制 file_change（通过 messageIdMap 重映射 messageId）
+      // 2. 复制 file_change（通过 messageIdMap 重映射 messageId），批量写入
       const fileChanges = await tx.query<FileChange>(
         `SELECT * FROM message_file_change WHERE session_id = ? ORDER BY id ASC`,
         [parentSessionId],
       );
+      const copiedFileChanges: Record<string, unknown>[] = [];
       for (const change of fileChanges) {
         if (change.messageId == null) continue;
         const mappedMessageId = messageIdMap.get(change.messageId);
         if (mappedMessageId == null) continue;
-        await tx.insert('message_file_change', {
+        copiedFileChanges.push({
           messageId: mappedMessageId,
           sessionId: sideSessionId,
           filePath: (change as { filePath?: string }).filePath ?? change.path,
@@ -1198,6 +1214,9 @@ export class HarnessService {
           patchTruncated: change.patchTruncated == null ? null : change.patchTruncated ? 1 : 0,
           diffUnavailableReason: change.diffUnavailableReason,
         });
+      }
+      if (copiedFileChanges.length > 0) {
+        await tx.insertMany('message_file_change', copiedFileChanges);
       }
 
       // 3. 复制压缩状态：压缩记录与压缩事件同进同退。

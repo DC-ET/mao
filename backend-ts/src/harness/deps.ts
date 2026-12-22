@@ -209,6 +209,8 @@ export interface SessionService {
   /** beforeId 之前最近的一条现存用户消息：跨天 `<date-change>` 提示的比较参照。 */
   getPreviousUserStamp?(sessionId: number, beforeId: number): Promise<Pick<Message, 'id' | 'createdAt'> | null>;
   getMessages?(sessionId: number): Promise<Message[]>;
+  /** 最近若干条 ASSISTANT 消息（新→旧，仅 id + 正文）：崩溃恢复取最后一条有可见正文的回复，避免全量加载。 */
+  getLatestAssistantMessages?(sessionId: number, limit: number): Promise<Array<Pick<Message, 'id' | 'content'>>>;
   /** 从（可能是多模态 JSON 的）消息 content 中提取可见文本，供摘要等场景使用。 */
   extractVisibleText?(content: string | null): string | null;
   cleanupIncompleteTail(sessionId: number): Promise<number>;

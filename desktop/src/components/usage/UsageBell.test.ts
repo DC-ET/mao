@@ -7,7 +7,7 @@ import * as Vue from 'vue'
 import { h, nextTick, defineComponent, createRenderer } from 'vue'
 
 const captured = vi.hoisted(() => ({
-  drawerProps: [] as Array<{ modelValue?: boolean; openRequest?: { tab: string; nonce: number } | null }>,
+  drawerProps: [] as Array<{ modelValue?: boolean; openRequest?: { tab: string; nonce: number; sessionId?: number } | null }>,
 }))
 
 vi.mock('vue', async (importOriginal) => {
@@ -18,8 +18,10 @@ vi.mock('vue', async (importOriginal) => {
   }
 })
 
-// window 在 node 环境不存在：用 EventTarget 顶替（组件挂载时 addEventListener）
-const windowTarget = new EventTarget()
+// window 在 node 环境不存在：用 EventTarget 顶替（组件挂载时 addEventListener）。
+// 每条用例挂载前换一个全新 target，旧 target 连同上面的监听器一起被丢弃 ——
+// 用例内多次 mount 也不会累积监听器（不需要 unmount，避免假渲染器卸载路径的死循环）。
+let windowTarget = new EventTarget()
 vi.stubGlobal('window', windowTarget)
 
 vi.mock('../../composables/usePanelLayout', () => ({
@@ -30,7 +32,7 @@ vi.mock('./UsageDrawer.vue', () => ({
   default: {
     name: 'UsageDrawerStub',
     props: { modelValue: Boolean, openRequest: Object },
-    render(this: { modelValue?: boolean; openRequest?: { tab: string; nonce: number } | null }) {
+    render(this: { modelValue?: boolean; openRequest?: { tab: string; nonce: number; sessionId?: number } | null }) {
       captured.drawerProps.push({ modelValue: this.modelValue, openRequest: this.openRequest })
       return h('div', { class: 'drawer-stub' })
     },
@@ -74,7 +76,9 @@ function nodeOps() {
       setText: (n: StubNode, t: string) => { if ('text' in n) n.text = String(t) },
       setElementText: (el: StubEl, t: string) => { el.children = [{ text: String(t), parent: el }] },
       insert: (child: StubNode, parent: StubEl) => { child.parent = parent; parent.children.push(child) },
-      remove: (child: StubNode) => {
+      remove: (child: StubNode | null) => {
+        // 卸载阶段 Vue 可能以空节点调用 remove：容忍 null，避免 afterEach unmount 崩在这里
+        if (!child) return
         const p = child.parent
         if (p && !('text' in p)) {
           const i = p.children.indexOf(child)
@@ -98,6 +102,8 @@ async function flush(rounds = 8) {
 }
 
 function mount() {
+  windowTarget = new EventTarget()
+  vi.stubGlobal('window', windowTarget)
   const { ops } = nodeOps()
   const { createApp } = createRenderer(ops as never)
   const root = ops.createElement('root')
@@ -110,7 +116,7 @@ function mount() {
   if (errors.length) throw errors[0]
 }
 
-function dispatch(detail?: { tab?: string }) {
+function dispatch(detail?: { tab?: string; sessionId?: number }) {
   windowTarget.dispatchEvent(new CustomEvent('open_usage_drawer', { detail }))
 }
 
@@ -141,5 +147,74 @@ describe('UsageBell open_usage_drawer 事件', () => {
     const last = captured.drawerProps[captured.drawerProps.length - 1]
     expect(last.modelValue).toBe(true)
     expect(last.openRequest).toBeNull()
+  })
+})
+
+describe('UsageBell 深链带 sessionId', () => {
+  it('{ tab: detail, sessionId: 7 } → openRequest 带 tab + sessionId，nonce 递增', async () => {
+    captured.drawerProps.length = 0
+    mount()
+    await flush()
+    dispatch({ tab: 'detail', sessionId: 7 })
+    await flush()
+    expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
+      .toEqual({ tab: 'detail', nonce: 1, sessionId: 7 })
+  })
+
+  it('只带 sessionId（无 tab）→ 隐含明细 Tab', async () => {
+    captured.drawerProps.length = 0
+    mount()
+    await flush()
+    dispatch({ sessionId: 42 })
+    await flush()
+    expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
+      .toEqual({ tab: 'detail', nonce: 1, sessionId: 42 })
+  })
+
+  it('sessionId 优先于 tab：{ tab: budget, sessionId: 7 } → 仍打开明细', async () => {
+    captured.drawerProps.length = 0
+    mount()
+    await flush()
+    dispatch({ tab: 'budget', sessionId: 7 })
+    await flush()
+    expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
+      .toEqual({ tab: 'detail', nonce: 1, sessionId: 7 })
+  })
+
+  it('非法 sessionId → 忽略会话，按原 tab 行为（0 / -1 / 1.5 / 字符串）', async () => {
+    for (const sessionId of [0, -1, 1.5, '7' as unknown as number]) {
+      captured.drawerProps.length = 0
+      mount()
+      await flush()
+      dispatch({ tab: 'budget', sessionId })
+      await flush()
+      expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
+        .toEqual({ tab: 'budget', nonce: 1 })
+    }
+  })
+
+  it('非法 sessionId 且无 tab → 只开抽屉，不改 openRequest', async () => {
+    for (const sessionId of [0, -1, 1.5, '7' as unknown as number]) {
+      captured.drawerProps.length = 0
+      mount()
+      await flush()
+      dispatch({ sessionId })
+      await flush()
+      const last = captured.drawerProps[captured.drawerProps.length - 1]!
+      expect(last.modelValue).toBe(true)
+      expect(last.openRequest).toBeNull()
+    }
+  })
+
+  it('同一会话连续两次深链 → nonce 自增（再次应用不会因同值被 watch 吞掉）', async () => {
+    captured.drawerProps.length = 0
+    mount()
+    await flush()
+    dispatch({ sessionId: 7 })
+    await flush()
+    dispatch({ sessionId: 7 })
+    await flush()
+    expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
+      .toEqual({ tab: 'detail', nonce: 2, sessionId: 7 })
   })
 })

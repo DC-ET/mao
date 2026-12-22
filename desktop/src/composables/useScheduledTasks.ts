@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
-import { api } from '../api'
+import { api, createScheduledTask } from '../api'
+import type { ScheduledTaskCreatePayload } from '../api'
 import type { ScheduledTaskEditFields } from '../utils/scheduledTaskEdit'
 
 export interface ScheduledTask {
@@ -201,6 +202,22 @@ export function useScheduledTasks() {
     }
   }
 
+  /**
+   * 新建定时任务（设置页新建对话框）。成功后把返回的完整行插入共享列表顶部，
+   * 设置页的 enabledTasks 随之刷新；失败返回 null（拦截器已 toast）。
+   */
+  async function createTask(payload: ScheduledTaskCreatePayload): Promise<ScheduledTask | null> {
+    try {
+      const created = await createScheduledTask(payload)
+      const task = created as ScheduledTask
+      tasks.value = [task, ...tasks.value.filter((t) => t.id !== task.id)]
+      return task
+    } catch {
+      // interceptor handles toast
+      return null
+    }
+  }
+
   function formatNextFire(time: string | null): string {
     if (!time) return '-'
     try {
@@ -289,6 +306,7 @@ export function useScheduledTasks() {
     deleteTask,
     fetchTaskDetail,
     updateTask,
+    createTask,
     formatNextFire,
     formatFinishedAt,
     statusLabel,

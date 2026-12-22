@@ -130,6 +130,8 @@ export interface ScheduleSessionService {
   updateModelId?(sessionId: number, modelId: number): Promise<void>;
   saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
   getMessages(sessionId: number): Promise<Message[]>;
+  /** 最近一条 ASSISTANT 回复文本（单条查询；未提供时回落 getMessages）。 */
+  getLatestAssistantReply?(sessionId: number, fallback: string): Promise<string>;
 }
 
 export interface ScheduleMessageQueueService {
@@ -1351,6 +1353,14 @@ export class ScheduledTaskService {
     await this.store.updateById({ id: task.id, lastExecutionStatus: status });
   }
 
+  /** 最近一条 ASSISTANT 回复文本：优先单条查询（长会话不再全量加载），端口未提供时回落 getMessages。 */
+  private async latestAssistantReplyText(sessionId: number, fallback: string): Promise<string> {
+    if (this.sessionService.getLatestAssistantReply != null) {
+      return this.sessionService.getLatestAssistantReply(sessionId, fallback);
+    }
+    return channelAssistantReply(await this.sessionService.getMessages(sessionId), fallback);
+  }
+
   private async sendWeixinReplyIfApplicable(sessionId: number, userId: number): Promise<void> {
     // reply 提升到 try 外：catch 里也要把它降级推到 webhook。
     let reply: string | null = null;
@@ -1363,9 +1373,8 @@ export class ScheduledTaskService {
       if (account == null || !account.accountId) {
         return;
       }
-      const messages = await this.sessionService.getMessages(sessionId);
-      // 渠道不渲染来源区，[^n^] 标记原样推送会像没渲染干净的模板变量（与微信入口同口径）
-      reply = channelAssistantReply(messages, '抱歉，暂时无法生成回复。');
+      // 渠道不渲染来源区，[^n^] 标记在 getLatestAssistantReply 内统一剥掉；单条查询，不加载整个会话
+      reply = await this.latestAssistantReplyText(sessionId, '抱歉，暂时无法生成回复。');
       if (!reply || reply.trim() === '') {
         return;
       }
@@ -1471,8 +1480,7 @@ export class ScheduledTaskService {
       }
     }
     try {
-      const messages = await this.sessionService.getMessages(sessionId);
-      const reply = channelAssistantReply(messages, '抱歉，暂时无法生成回复。');
+      const reply = await this.latestAssistantReplyText(sessionId, '抱歉，暂时无法生成回复。');
       if (!reply || reply.trim() === '') return;
       await pusher(sessionId, reply);
     } catch (e) {

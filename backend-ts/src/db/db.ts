@@ -123,6 +123,21 @@ export class Db {
     return Number(result.insertId);
   }
 
+  /** 多行批量插入（按 chunkSize 分条语句，事务内同样生效）；空数组直接跳过。 */
+  async insertMany(table: string, rows: object[], chunkSize = 200): Promise<void> {
+    if (rows.length === 0) return;
+    const size = Math.max(1, chunkSize);
+    for (let start = 0; start < rows.length; start += size) {
+      const chunk = rows.slice(start, start + size).map((row) => toSnakeRow(row as Record<string, unknown>));
+      const keys = Object.keys(chunk[0]);
+      const sql = `INSERT INTO \`${table}\` (${keys.map((k) => `\`${k}\``).join(', ')}) VALUES ${chunk
+        .map(() => `(${keys.map(() => '?').join(', ')})`)
+        .join(', ')}`;
+      const params = chunk.flatMap((row) => keys.map((k) => row[k]));
+      await this.execute(sql, params);
+    }
+  }
+
   async updateById(table: string, id: number, data: object): Promise<void> {
     const row = toSnakeRow(data as Record<string, unknown>);
     const keys = Object.keys(row);

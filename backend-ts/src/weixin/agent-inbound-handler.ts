@@ -51,6 +51,8 @@ export interface WeixinHandlerSessionService {
   saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
   updatePhase(sessionId: number, phase: string): Promise<void>;
   getMessages(sessionId: number): Promise<Message[]>;
+  /** 最近一条 ASSISTANT 回复文本（单条查询；未提供时回落 getMessages）。 */
+  getLatestAssistantReply?(sessionId: number, fallback: string): Promise<string>;
   cleanupIncompleteTail(sessionId: number): Promise<number>;
   updateContextTokens(sessionId: number, tokens: number): Promise<void>;
   /** 按会话范围回滚单条消息（消息被更新消息取代时清理孤立 USER，可选）。 */
@@ -395,9 +397,8 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
           return null;
         }
         await this.deps.taskTerminalService!.finishExecution(sessionId, userId, 'COMPLETED', executionId);
-        const messages = await this.deps.sessionService!.getMessages(sessionId);
         state.phase = 'COMPLETED';
-        return { text: this.getLatestAssistantReply(messages) };
+        return { text: await this.latestAssistantReplyText(sessionId) };
       } catch (e) {
         if (cancelFlag.get() || !this.isCurrentGeneration(sessionId, generation)) {
           if (cancelFlag.get() && this.isCurrentGeneration(sessionId, generation) && await this.isDeployResuming(sessionId)) {
@@ -713,6 +714,15 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
   private async getUserIdFromAccountId(accountId: string): Promise<number | null> {
     const account = await this.deps.accountRepository!.findByAccountId(accountId);
     return account?.userId ?? null;
+  }
+
+  /** 最近一条 ASSISTANT 回复文本：优先单条查询（长会话不再全量加载），端口未提供时回落 getMessages。 */
+  private async latestAssistantReplyText(sessionId: number): Promise<string> {
+    const svc = this.deps.sessionService!;
+    const fallback = '抱歉，暂时无法生成回复。';
+    return svc.getLatestAssistantReply != null
+      ? svc.getLatestAssistantReply(sessionId, fallback)
+      : this.getLatestAssistantReply(await svc.getMessages(sessionId));
   }
 
   private getLatestAssistantReply(messages: Message[] | null | undefined): string {

@@ -31,6 +31,14 @@ vi.mock('../../api', () => ({
   },
 }))
 
+// 组件只从 element-plus 导入 ElMessage：warning 要能被断言（同 InboxDrawer.test.ts 套路）。
+const warnings: string[] = []
+vi.mock('element-plus', () => ({
+  ElMessage: {
+    warning: (message: string) => { warnings.push(message) },
+  },
+}))
+
 import UsageFilterBar from './UsageFilterBar.vue'
 import { EMPTY_USAGE_FILTERS, type UsageFilters } from './types'
 
@@ -79,6 +87,35 @@ const ElSelect = defineComponent({
   },
 })
 const ElOption = { props: ['value', 'label'], render() { return h('option') } }
+/**
+ * el-input 替身：无 DOM 环境没有真实输入框，测试通过 handle 驱动文本与事件回放
+ * （`setValue` = 输入 / v-model 更新，`fire('change')` = 失焦或回车提交，
+ * `fire('clear')` = 点可清除图标，`fire('enter')` = @keyup.enter）。
+ */
+interface InputHandle {
+  setValue: (value: string) => void
+  fire: (event: 'change' | 'clear' | 'enter') => void
+  value: () => string
+}
+const inputHandles: InputHandle[] = []
+const ElInput = defineComponent({
+  name: 'ElInputStub',
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue', 'change', 'clear', 'keyup'],
+  setup(props, { emit }) {
+    inputHandles.push({
+      setValue: (value) => emit('update:modelValue', value),
+      fire: (event) => {
+        if (event === 'change') emit('change', props.modelValue)
+        else if (event === 'clear') emit('clear')
+        // @keyup.enter 在模板里带 withKeys 包装，必须给带 key 的事件对象才放行
+        else emit('keyup', { key: 'Enter' })
+      },
+      value: () => String(props.modelValue ?? ''),
+    })
+    return () => h('div', { class: 'el-input-stub', 'data-value': String(props.modelValue ?? '') })
+  },
+})
 const ElButton = defineComponent({
   props: { type: String, size: String, text: Boolean },
   render() {
@@ -97,10 +134,12 @@ type StubNode = StubEl | { text: string; parent: StubEl | null }
 
 function nodeOps() {
   const handlers = new Map<StubEl, Array<(e?: unknown) => unknown>>()
+  const mousedownHandlers = new Map<StubEl, Array<(e?: unknown) => unknown>>()
   const createElement = (tag: string): StubEl => ({ tag, children: [], parent: null, props: {} })
   const createText = (text: string): StubNode => ({ text, parent: null })
   return {
     handlers,
+    mousedownHandlers,
     ops: {
       createElement,
       createText,
@@ -128,15 +167,17 @@ function nodeOps() {
       insertStaticContent: () => [createElement('static-start'), createElement('static-end')] as [StubEl, StubEl],
       patchProp: (el: StubEl, key: string, _prev: unknown, next: unknown) => {
         el.props[key] = next
+        // 按钮上同时挂了 @mousedown.prevent 与 @click：两类事件分开收集，
+        // 否则点击辅助函数会取到 mousedown 包装（它的 preventDefault 需要真实事件对象）。
+        const target = key === 'onMousedown' ? mousedownHandlers : key === 'onClick' ? handlers : null
+        if (!target) return
         // attrs 回退与显式 prop 同名时 Vue 会把 onClick 合并成函数数组，两种形态都要收
-        if (/^onClick/.test(key)) {
-          const fns = Array.isArray(next) ? next : [next]
-          for (const fn of fns) {
-            if (typeof fn === 'function') {
-              const arr = handlers.get(el) ?? []
-              arr.push(fn as (e?: unknown) => unknown)
-              handlers.set(el, arr)
-            }
+        const fns = Array.isArray(next) ? next : [next]
+        for (const fn of fns) {
+          if (typeof fn === 'function') {
+            const arr = target.get(el) ?? []
+            arr.push(fn as (e?: unknown) => unknown)
+            target.set(el, arr)
           }
         }
       },
@@ -160,7 +201,7 @@ function subtreeText(el: StubEl): string {
 
 const FilterBarPanel = {
   ...(UsageFilterBar as object),
-  components: { 'el-form': ElForm, ElForm, 'el-form-item': ElFormItem, ElFormItem, 'el-select': ElSelect, ElSelect, 'el-option': ElOption, ElOption, 'el-button': ElButton, ElButton },
+  components: { 'el-form': ElForm, ElForm, 'el-form-item': ElFormItem, ElFormItem, 'el-select': ElSelect, ElSelect, 'el-option': ElOption, ElOption, 'el-button': ElButton, ElButton, 'el-input': ElInput, ElInput },
   render: clientRender,
 }
 
@@ -169,17 +210,20 @@ interface Emission {
   value?: UsageFilters
 }
 
-function mount() {
+function mount(initial: Partial<UsageFilters> = {}) {
   const emissions: Emission[] = []
-  const filters = ref<UsageFilters>({ ...EMPTY_USAGE_FILTERS })
+  const filters = ref<UsageFilters>({ ...EMPTY_USAGE_FILTERS, ...initial })
+  const syncKey = ref(0)
+  inputHandles.length = 0
   const Host = defineComponent({
     render: () => h(FilterBarPanel as never, {
       modelValue: filters.value,
+      sessionSyncKey: syncKey.value,
       'onUpdate:modelValue': (v: UsageFilters) => { emissions.push({ type: 'update', value: v }); filters.value = v },
       onSearch: () => { emissions.push({ type: 'search' }) },
     } as never),
   })
-  const { ops, handlers } = nodeOps()
+  const { ops, handlers, mousedownHandlers } = nodeOps()
   const { createApp } = createRenderer(ops as never)
   const root = ops.createElement('root')
   const app = createApp(Host)
@@ -208,17 +252,35 @@ function mount() {
     if (!arr || !arr.length) throw new Error(`no click handler on: ${label}`)
     return arr[arr.length - 1]!()
   }
+  /** 触发按钮的 mousedown，返回是否调用了 preventDefault（= 阻止输入框失焦）。 */
+  const mousedownOn = (label: string): boolean => {
+    const hit = findAll(el => el.tag === 'button' && subtreeText(el).includes(label))[0]
+    if (!hit) throw new Error(`button not found: ${label}`)
+    const arr = mousedownHandlers.get(hit)
+    if (!arr || !arr.length) return false
+    let prevented = false
+    for (const fn of arr) fn({ preventDefault: () => { prevented = true } })
+    return prevented
+  }
   return {
     emissions,
     filters,
+    type: (value: string) => inputHandles[0]!.setValue(value),
+    fire: (event: 'change' | 'clear' | 'enter') => inputHandles[0]!.fire(event),
+    inputValue: () => inputHandles[0]!.value(),
+    bumpSyncKey: () => { syncKey.value += 1 },
     optionTexts: () => findAll(el => String(el.props.class ?? '').includes('el-option-stub')).map(el => subtreeText(el)),
     clickOption: (label: string) => clickButton(el => subtreeText(el) === label, `option ${label}`),
+    clickQuery: () => clickButton(el => subtreeText(el).includes('查询'), '查询'),
     clickReset: () => clickButton(el => subtreeText(el).includes('重置'), '重置'),
+    mousedownQuery: () => mousedownOn('查询'),
+    mousedownReset: () => mousedownOn('重置'),
   }
 }
 
 beforeEach(() => {
   apiCalls.length = 0
+  warnings.length = 0
 })
 
 describe('UsageFilterBar 模型筛选', () => {
@@ -273,5 +335,204 @@ describe('UsageFilterBar 模型筛选', () => {
     const last = m.emissions[m.emissions.length - 2]
     expect(last).toEqual({ type: 'update', value: { ...EMPTY_USAGE_FILTERS } })
     expect(m.emissions[m.emissions.length - 1]).toEqual({ type: 'search' })
+  })
+})
+
+describe('UsageFilterBar 会话筛选', () => {
+  it('挂载时父组件已带 sessionId（深链首挂载）→ 输入框首屏即回显', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    expect(m.inputValue()).toBe('42')
+  })
+
+  it('输入合法会话 ID 后失焦 → 合并出 sessionId 并触发一次查询', async () => {
+    const m = mount()
+    await flush()
+    m.type('123')
+    m.fire('change')
+    await flush()
+    expect(m.emissions).toEqual([
+      { type: 'update', value: { ...EMPTY_USAGE_FILTERS, sessionId: 123 } },
+      { type: 'search' },
+    ])
+    expect(m.filters.value.sessionId).toBe(123)
+  })
+
+  it('@change 与 @keyup.enter 同时到达时不重复查询', async () => {
+    const m = mount()
+    await flush()
+    m.type('123')
+    m.fire('change')
+    await flush()
+    m.fire('enter')
+    await flush()
+    // 只有第一次提交落地：一次 update + 一次 search
+    expect(m.emissions.map((e) => e.type)).toEqual(['update', 'search'])
+  })
+
+  it('非法输入 → 提示、不发查询，输入框回显当前已生效值', async () => {
+    const m = mount()
+    await flush()
+    m.type('abc')
+    m.fire('change')
+    await flush()
+    expect(warnings).toEqual(['请输入正整数会话 ID'])
+    expect(m.emissions).toEqual([])
+    expect(m.inputValue()).toBe('')
+  })
+
+  it('非法输入时已有生效筛选 → 回显生效值而不是用户刚敲的内容', async () => {
+    const m = mount({ sessionId: 7 })
+    await flush()
+    m.type('1.5')
+    m.fire('change')
+    await flush()
+    expect(warnings).toHaveLength(1)
+    expect(m.emissions).toEqual([])
+    expect(m.inputValue()).toBe('7')
+  })
+
+  it('纯空格 → 按清空处理（不提示、不发多余查询）', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    m.type('   ')
+    m.fire('change')
+    await flush()
+    expect(warnings).toEqual([])
+    expect(m.emissions).toEqual([
+      { type: 'update', value: { ...EMPTY_USAGE_FILTERS } },
+      { type: 'search' },
+    ])
+    expect(m.inputValue()).toBe('')
+  })
+
+  it('全角数字与前导零归一化后生效，回显半角无前导零', async () => {
+    const m = mount()
+    await flush()
+    m.type('０４２')
+    m.fire('change')
+    await flush()
+    expect(m.filters.value.sessionId).toBe(42)
+    expect(m.inputValue()).toBe('42')
+
+    m.type('000042')
+    m.fire('change')
+    await flush()
+    // 与已生效值相同：不重复查询
+    expect(m.emissions.map((e) => e.type)).toEqual(['update', 'search'])
+    expect(m.inputValue()).toBe('42')
+  })
+
+  it('点清除图标 → 清空会话筛选并查询', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    m.fire('clear')
+    await flush()
+    expect(m.emissions).toEqual([
+      { type: 'update', value: { ...EMPTY_USAGE_FILTERS } },
+      { type: 'search' },
+    ])
+    expect(m.inputValue()).toBe('')
+  })
+
+  it('原本没有会话筛选时点清除 → 不产生任何请求', async () => {
+    const m = mount()
+    await flush()
+    m.fire('clear')
+    await flush()
+    expect(m.emissions).toEqual([])
+  })
+
+  it('点「查询」带未提交的合法值 → 先 update 再只发一次查询', async () => {
+    const m = mount()
+    await flush()
+    m.type('9')
+    m.clickQuery()
+    await flush()
+    expect(m.emissions.map((e) => e.type)).toEqual(['update', 'search'])
+    expect(m.emissions[0]!.value!.sessionId).toBe(9)
+  })
+
+  it('点「查询」带非法值 → 提示后按当前已生效筛选查询', async () => {
+    const m = mount({ sessionId: 3 })
+    await flush()
+    m.type('-1')
+    m.clickQuery()
+    await flush()
+    expect(warnings).toEqual(['请输入正整数会话 ID'])
+    expect(m.emissions.map((e) => e.type)).toEqual(['search'])
+    expect(m.inputValue()).toBe('3')
+  })
+
+  it('点「重置」→ 会话与其他筛选一起清空，输入框清空', async () => {
+    const m = mount({ sessionId: 42, scene: 'chat' })
+    await flush()
+    m.clickReset()
+    await flush()
+    expect(m.emissions).toEqual([
+      { type: 'update', value: { ...EMPTY_USAGE_FILTERS } },
+      { type: 'search' },
+    ])
+    expect(m.inputValue()).toBe('')
+  })
+
+  it('输入非法值后点「重置」→ 直接清空，不弹告警、只发一次查询（按钮阻止失焦）', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    m.type('abc')
+    m.clickReset()
+    await flush()
+    expect(warnings).toEqual([])
+    expect(m.emissions.map((e) => e.type)).toEqual(['update', 'search'])
+    expect(m.inputValue()).toBe('')
+  })
+
+  it('查询 / 重置按钮阻止 mousedown 默认行为（否则失焦会先提交一次，导致双发）', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    m.type('9')
+    expect(m.mousedownQuery()).toBe(true)
+    expect(m.mousedownReset()).toBe(true)
+    // 阻止失焦后，点击只由按钮自己提交：一次 update + 一次 search
+    m.clickQuery()
+    await flush()
+    expect(m.emissions.map((e) => e.type)).toEqual(['update', 'search'])
+  })
+
+  it('父组件原地合并（同一 reactive 对象改属性）→ 输入框也随之回显', async () => {
+    const m = mount()
+    await flush()
+    // 生产路径就是原地合并（UsageDetailTab.applyFilters），不是整体换对象
+    Object.assign(m.filters.value, { sessionId: 88 })
+    await flush()
+    expect(m.inputValue()).toBe('88')
+  })
+
+  it('sessionSyncKey 变化 → 把未提交的输入拉回当前生效值（同会话重复深链）', async () => {
+    const m = mount({ sessionId: 42 })
+    await flush()
+    m.type('999')
+    await flush()
+    expect(m.inputValue()).toBe('999')
+
+    m.bumpSyncKey()
+    await flush()
+    expect(m.inputValue()).toBe('42')
+    // 只同步文本，不产生查询
+    expect(m.emissions).toEqual([])
+  })
+
+  it('父组件从外部改 sessionId（深链覆盖 / 清筛选）→ 输入框同步回显', async () => {
+    const m = mount()
+    await flush()
+    expect(m.inputValue()).toBe('')
+
+    m.filters.value = { ...EMPTY_USAGE_FILTERS, sessionId: 77 }
+    await flush()
+    expect(m.inputValue()).toBe('77')
+
+    m.filters.value = { ...EMPTY_USAGE_FILTERS }
+    await flush()
+    expect(m.inputValue()).toBe('')
   })
 })

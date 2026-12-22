@@ -76,6 +76,20 @@ function activity(id: number, over: Partial<SessionActivity> = {}): SessionActiv
 }
 
 function makeService(fixture: Fixture) {
+  const userStamps = fixture.messages
+    .filter((m) => m.role === 'USER')
+    .map((m) => ({ id: m.id, createdAt: m.createdAt ?? null, updatedAt: m.updatedAt ?? null }))
+    .sort((a, b) => a.id - b.id);
+  const sessionDeclaredIds = new Set<string>();
+  for (const m of fixture.messages) {
+    if (m.role !== 'ASSISTANT' || m.toolCalls == null || m.deleted === 1) continue;
+    try {
+      const parsed = JSON.parse(m.toolCalls) as Array<{ id?: unknown }>;
+      for (const entry of parsed) {
+        if (typeof entry?.id === 'string' && entry.id !== '') sessionDeclaredIds.add(entry.id);
+      }
+    } catch { /* invalid fixture toolCalls ignored */ }
+  }
   const messageRepo = {
     findById: vi.fn(async (id: number) => {
       const row = fixture.messages.find((m) => m.id === id && m.deleted !== 1);
@@ -94,20 +108,12 @@ function makeService(fixture: Fixture) {
         .filter((m) => m.deleted !== 1 && m.id >= startId && (beforeId == null || m.id < beforeId))
         .sort((a, b) => a.id - b.id);
     }),
-    selectUserStamps: vi.fn(async () =>
-      fixture.messages
-        .filter((m) => m.role === 'USER')
-        .map((m) => ({ id: m.id, createdAt: m.createdAt ?? null, updatedAt: m.updatedAt ?? null }))
-        .sort((a, b) => a.id - b.id),
-    ),
-    // 全会话助手消息声明的 tool_call_id（迟到活动跨页归属判定用）。
-    // 与 SQL 同口径过滤 deleted：软删的声明消息不在索引里，编辑截断的旧工具才走时间窗兜底
-    selectAssistantToolCalls: vi.fn(async () =>
-      fixture.messages
-        .filter((m) => m.role === 'ASSISTANT' && m.toolCalls != null && m.deleted !== 1)
-        .map((m) => ({ id: m.id, toolCalls: m.toolCalls }))
-        .sort((a, b) => a.id - b.id),
-    ),
+    selectFirstUserStamp: vi.fn(async () => userStamps[0] ?? null),
+    selectNextUserStamp: vi.fn(async (_sid: number, afterId: number) =>
+      userStamps.find((stamp) => stamp.id > afterId) ?? null),
+    // 只对候选未匹配 id 精确回查会话现存助手消息声明。软删声明不进索引（与 SQL 同口径）。
+    selectDeclaredToolCallIds: vi.fn(async (_sid: number, ids: string[]) =>
+      ids.filter((id) => sessionDeclaredIds.has(id))),
   } as unknown as MessageRepository;
   const llmCallRepo = {
     selectBySessionWindow: vi.fn(async (_sid: number, startAt: string | null, endAt: string | null) => {
@@ -116,8 +122,30 @@ function makeService(fixture: Fixture) {
         .sort((a, b) => ((a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : (a.createdAt ?? '') > (b.createdAt ?? '') ? 1 : a.id - b.id));
     }),
   } as unknown as LlmCallRepository;
+  const activityToolCallId = (item: SessionActivity): string | null => {
+    if (item.detailJson == null) return null;
+    try {
+      const value = (JSON.parse(item.detailJson) as { toolCallId?: unknown }).toolCallId;
+      return typeof value === 'string' && value !== '' ? value : null;
+    } catch {
+      return null;
+    }
+  };
   const activityRepo = {
-    selectBySessionAll: vi.fn(async () => [...fixture.activities].sort((a, b) => a.id - b.id)),
+    selectBySessionWindow: vi.fn(async (_sid: number, startAt: string | null, endAt: string | null) =>
+      fixture.activities
+        .filter((a) => (startAt == null || (a.createdAt != null && a.createdAt >= startAt))
+          && (endAt == null || (a.createdAt != null && a.createdAt < endAt)))
+        .sort((a, b) => a.id - b.id)),
+    selectBySessionAndToolCallIds: vi.fn(async (_sid: number, ids: string[]) => {
+      const wanted = new Set(ids);
+      return fixture.activities
+        .filter((a) => {
+          const callId = activityToolCallId(a);
+          return callId != null && wanted.has(callId);
+        })
+        .sort((a, b) => a.id - b.id);
+    }),
   } as unknown as SessionActivityRepository;
   const compactionEventRepo = {
     selectBySessionId: vi.fn(async () => fixture.events),

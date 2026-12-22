@@ -21,7 +21,6 @@ import type { DingtalkMediaSendSupport, DingtalkSendTarget } from '../harness/to
 import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
 import type { SessionService } from '../session/session.service.js';
 import { toStoredContentJson } from '../session/session-vo.js';
-import { channelAssistantReply } from '../session/util/citation-markers.js';
 import { WsStreamingEventListener } from '../session/ws/ws-streaming-event-listener.js';
 import { registerDingtalkBotRoutes } from './admin.routes.js';
 import { AgentDingtalkInboundHandler } from './agent-inbound-handler.js';
@@ -314,11 +313,9 @@ export function createDingtalkRuntime(deps: {
       // 不在此吞错：读取异常交给 runRetry 的 catch 记录并回落 owner，避免「身份漂移」静默复现。
       getLastRuntimeUserId: async (sessionId) =>
         (await deps.sessionService.getSession(sessionId)).lastRuntimeUserId ?? null,
-      getLatestAssistantReply: async (sessionId) => {
-        const rows = await deps.sessionService.getMessages(sessionId);
-        // 渠道不发桌面来源区，[^n^] 标记原样露出会像没渲染干净的模板变量，统一剥掉
-        return channelAssistantReply(rows, '抱歉，暂时无法生成回复。');
-      },
+      // 渠道不发桌面来源区，[^n^] 标记在 getLatestAssistantReply 内统一剥掉；单条查询，不加载整个会话
+      getLatestAssistantReply: (sessionId) =>
+        deps.sessionService.getLatestAssistantReply(sessionId, '抱歉，暂时无法生成回复。'),
       getMessages: (sessionId) => deps.sessionService.getMessages(sessionId),
     },
     p2pSessionControl: {

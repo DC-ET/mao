@@ -773,7 +773,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
         })),
       },
     });
-    registerScheduledTaskRoutes(api, { service: scheduledService, jwt, permission: permissionService });
+    registerScheduledTaskRoutes(api, { service: scheduledService, jwt, permission: permissionService, sessionService });
     registerOpenApiRoutes(api, {
       apiPrefix,
       openRun: openRunService,

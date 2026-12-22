@@ -219,4 +219,13 @@
 
 **P1-2 落地（2026-12-22）**：核对后端/前端/脚本无任何 `MATCH(...) AGAINST(...)` 查询、库内无视图/例程/触发器/事件依赖、慢日志无 AGAINST 查询后，新增条件化迁移 `backend-ts/db/migration/V249__drop_message_fulltext_index.sql`（`DROP INDEX ft_message_content`，可重入），回收约 12GB FTS 辅助表并去掉每次写 `content` 的 ngram 分词开销；同步更新 `skills/mao-cli/reference/deploy.md` 与 changelog 碎片。
 
-部署注意（待执行）：V246 在 `message`（177 万行 / 9GB）上 `ADD INDEX`，参照 §2.3 P1-1 先规划低峰窗口并监控；V249 在 `message` 上 `DROP INDEX`（短暂排他 MDL + 删除约 12GB FTS 辅助表文件），同样低峰执行；V247 / V248 为小表 DDL，无风险。部署后按 §6 复验 EXPLAIN 与 `slow.log` / 连接池告警。
+部署注意（待执行）：V246 在 `message`（177 万行 / 9GB）上 `ADD INDEX`，参照 §2.3 P1-1 先规划低峰窗口并监控；V249 在 `message` 上 `DROP INDEX`（短暂排他 MDL + 删除约 12GB FTS 辅助表文件），同样低峰执行；V247 / V248 为小表 DDL，无风险；V251 在 `message` 上 `ADD INDEX`（会话排序索引，与原 V250 冲突已顺延为 V251），同样低峰执行。部署后按 §6 复验 EXPLAIN 与 `slow.log` / 连接池告警。
+
+---
+
+## 9. P1 实施记录（2026-12-22，仅代码、未部署）
+
+- **尾清理局部化**：`MessageRepository.selectRecentMessagesForTailCleanup(sessionId, limit)`（按 `session_id, deleted, id` 倒序取最近 200 条轻列），`cleanupIncompleteTail` 不再 `listBySession` 全量加载；`CleanupIncompleteTailList` 参数收窄为轻列。
+- **V251 会话排序索引**：`V251__message_session_created_index.sql` 条件化新增 `idx_message_session_deleted_created_id (session_id, deleted, created_at, id)`（V250 已被 TTS 语音迁移占用）；已同步 `/data/ops/mao-db-migrate/apply-p0-ddl.sh` 与定时任务 254（检查项含 `message.idx_message_session_deleted_created_id=1`）。
+- **run 轨迹有界化**：`RunTraceService.buildTrace` 仅查本页锚点相邻边界（`selectFirstUserStamp` / `selectNextUserStamp`）、本页时间窗活动（`SessionActivityRepository.selectBySessionWindow`）与首条用户消息前未归属活动；本页声明的 tool_call_id 在时间窗外精确补查（`selectBySessionAndToolCallIds`），跨页守卫只查候选未匹配 id（`selectDeclaredToolCallIds`，`JSON_TABLE` 库内过滤）；`selectBySessionAll` 已移除。
+- **fork / promote 批量复制**：`forkParentMessages`、`promoteSideTaskToMainSession` 消息改为服务端 `INSERT ... SELECT` + 旧/新 id 顺序映射，`message_file_change` 改为 `Db.insertMany` 分块多行写入；保持事务、软删与压缩边界重映射语义。
