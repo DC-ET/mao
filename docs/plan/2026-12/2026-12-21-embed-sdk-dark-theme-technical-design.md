@@ -1,7 +1,7 @@
 # Embed SDK 暗色模式与主题跟随技术方案
 
-> 状态：设计定稿，待实施（本文只做设计，不含实现）
-> 日期：2026-12-21
+> 状态：已实施并合入 `main`（2026-12-22，`main@e89970ad`；实现 commit `17b18a20`，已通过代码 review 与全量测试回归）
+> 日期：2026-12-21（设计）/ 2026-12-22（实施）
 > 基线：`main@c3eb792b`（2026-12-22 复核）。行号按 `main@318e2ff5` 实测；`318e2ff5..c3eb792b` 只改过 `sdk/embed/src/ui/toolDisplay.ts` 与产物，`style.css` / `index.ts` / `theme.ts` 未变，行号仍然成立
 > 来源提案：[2026-12-21-embed-sdk-dark-theme.md](../../proposals/2026-12/2026-12-21-embed-sdk-dark-theme.md)
 > 范围：`sdk/embed`、产物 `desktop/public/embed/*.js`、`admin/src/composables/useEmbedChat.ts`（仅显式传主题模式）、`sdk/embed/demo`、文档与 changelog。不涉及 `backend-ts`、`android`、数据库、`shared/contracts`。
