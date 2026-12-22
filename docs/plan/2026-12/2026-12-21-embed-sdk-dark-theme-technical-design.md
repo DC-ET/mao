@@ -2,7 +2,7 @@
 
 > 状态：设计定稿，待实施（本文只做设计，不含实现）
 > 日期：2026-12-21
-> 基线：`main@318e2ff5`（本文行号均为 2026-12-21 在该提交实测）
+> 基线：`main@c3eb792b`（2026-12-22 复核）。行号按 `main@318e2ff5` 实测；`318e2ff5..c3eb792b` 只改过 `sdk/embed/src/ui/toolDisplay.ts` 与产物，`style.css` / `index.ts` / `theme.ts` 未变，行号仍然成立
 > 来源提案：[2026-12-21-embed-sdk-dark-theme.md](../../proposals/2026-12/2026-12-21-embed-sdk-dark-theme.md)
 > 范围：`sdk/embed`、产物 `desktop/public/embed/*.js`、`admin/src/composables/useEmbedChat.ts`（仅显式传主题模式）、`sdk/embed/demo`、文档与 changelog。不涉及 `backend-ts`、`android`、数据库、`shared/contracts`。
 
@@ -33,7 +33,7 @@
 
 Embed SDK（`sdk/embed`，产物 `desktop/public/embed/mao-chat.js`）是给内部 Web 系统右下角嵌入的浮窗助手。它目前只有浅色一套令牌：`theme` 只接受 `primary` 一个色值，文档明写「暗色模式暂未支持」。宿主是暗色后台时，浮窗是一整块白底，观感割裂。
 
-SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定义属性上，具备「加一套暗色映射 + 一个模式开关」的结构条件，不需要动任何对话、WS、页面操作、历史或附件逻辑。本方案在保持亮色档像素不变的前提下补齐暗色令牌、主题模式解析（含 `auto` 实时跟随系统与运行时切换）和主色暗色派生。
+SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定义属性上，具备「加一套暗色映射 + 一个模式开关」的结构条件，不需要动任何对话、WS、页面操作、历史或附件逻辑。本方案在保持亮色档观感不变（唯一例外见 §4.5「亮色差异豁免」）的前提下补齐暗色令牌、主题模式解析（含 `auto` 实时跟随系统与运行时切换）和主色暗色派生。
 
 ### 1.1 现状证据（2026-12-21 核对代码）
 
@@ -57,7 +57,7 @@ SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定�
 ### 1.2 需要注意的存量事实
 
 - 现有 `style.css` 有两处引用了**未定义**的 `--mao-hover`（只带 fallback，`:1166`、`:1188`），暗色下 fallback 的 `rgba(0,0,0,0.05)` 几乎不可见；本次把 `--mao-hover` 正式定义为双主题令牌。
-- `:1160`（历史「新对话」）、`:1214`（标题栏按钮激活态）把 `--mao-primary` 直接当**文字色**，`:431/:1047/:1052` 当描边、`:1254/:1356/:1472/:1835` 当焦点轮廓；默认 `#0066cc` 对暗面板对比度仅 2.71:1，暗色下这些位置必须改用 `--mao-primary-ink`（暗色派生为 `#5296dc`，4.89:1）。
+- `:1160`（历史「新对话」）、`:1214`（标题栏按钮激活态）把 `--mao-primary` 直接当**文字色**，`:431/:1047/:1052` 当描边、`:1254/:1356/:1472/:1835` 当焦点轮廓；默认 `#0066cc` 对暗面板对比度仅 2.71:1，暗色下这些位置必须改用 `--mao-primary-ink`（暗色派生为 `#5296dc`，4.85:1）。
 - `applyTheme` 目前只在 `primaryEdge` 非空时写入 `--mao-primary-edge`；模式来回切换时内联值会残留，暗色运行时要显式写回 `transparent`。
 
 ## 2. 需求描述
@@ -67,7 +67,7 @@ SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定�
 1. **配置项**：`MaoChatTheme` 新增 `mode?: 'light' | 'dark' | 'auto'`，缺省 `auto`。`light` 固定浅色、`dark` 固定暗色、`auto` 按 `window.matchMedia('(prefers-color-scheme: dark)')` 解析并监听 `change` 实时切换。运行期非法 `mode` 值按 `auto` 处理（不抛错）。只传 `primary` 不传 `mode` 同样按缺省 `auto`。导出 `MaoChatThemeMode` 类型（ESM 与 `.d.ts` 可用）。
 2. **渲染范围**：解析结果写到 Shadow DOM 内 `.mao-root` 的 `data-theme="light" | "dark"`，不写宿主 `document.documentElement`、不注入宿主样式。暗色覆盖浮窗全部界面：launcher、面板标题栏、消息气泡、思考行、工具卡与富视图（shell / diff / 文件 / grep / web / 搜索）、输入区（含附件 chip、引用 chip、授权下拉、确认卡、动作日志）、历史面板、追问卡、页面操作面板、页面授权切换、页面高亮层、图片 lightbox、复制按钮。
 3. **暗色令牌**：`.mao-root[data-theme='dark']` 覆写同一批基础令牌，并补齐新语义令牌（hover / 填充底 / 警告 / 代码块 / 阴影 / 描边等，见 §4.4）；同时设置 `color-scheme: dark`。颜色基准对齐桌面端暗色档；对比度满足 WCAG AA（正文 ≥ 4.5:1，控件边界与焦点环 ≥ 3:1）。
-4. **硬编码颜色收编**：`style.css` 的 73 处字面量按 §4.5 清单逐项处理；装饰性固定值（lightbox 遮罩与关闭按钮、launcher 渐变与红点描边、mask-image）保留为固定值并在暗色下确认可读。
+4. **硬编码颜色收编**：`style.css` 的 73 处字面量按 §4.5 清单逐项处理；装饰性固定值（lightbox 遮罩与关闭按钮、launcher 渐变与红点描边、mask-image）与页面高亮描边（`:1129`）保留为固定值并在暗色下确认可读；停止按钮图标（`:909`）改用新增的 `--mao-on-danger`（暗色深墨，避免白图标压珊瑚红底仅 2.79:1）。
 5. **主色暗色派生**：`deriveTheme(primary, dark = false)`；亮色分支返回值与现状逐字节一致。暗色下 `primaryInk` 对暗面板对比度不足时朝白提亮到 ≥ 4.5，`primaryEdge` 对过暗主色补 `rgba(255, 255, 255, 0.18)`，`onPrimary` 沿用按主色底对比度选白/深墨的规则。不新增 `theme.primaryInk` 配置。默认主色 `#0066cc` 暗色默认派生值固化在 CSS 暗色块（`--mao-primary-ink: #5296dc` 等），与 `deriveTheme('#0066cc', true)` 的计算结果一致，并有单测对齐。
 6. **运行时切换**：`MaoChatInstance` 新增 `setThemeMode(mode: MaoChatThemeMode): void`。合法值立即生效；从 `auto` 切走时移除系统监听，切回 `auto` 时重新挂接并立即按当前系统值同步；非法值 no-op；实例已销毁后调用 no-op；只影响当前实例，不写 localStorage，重新 `init()` 仍按 `options.theme.mode`。
 7. **生命周期**：`auto` 的 `change` 监听只挂在 `MediaQueryList` 上；`destroy()`、重复 `init()` 销毁旧实例时移除监听，无泄漏。不新增宿主 `document` 监听、DOM 节点或样式。
@@ -84,7 +84,7 @@ SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定�
 - 不持久化 `setThemeMode` 的选择，不跨标签页 / 跨会话同步主题状态。
 - 不改任何对话、WS、会话历史、附件、页面操作、鉴权、安全边界、版本上报逻辑。
 - 不改布局、尺寸、间距、圆角、字体与交互；不添加主题切换过渡动画（切换即时生效）。
-- 不改亮色档任何现有颜色值：新增令牌在亮色取原字面量，亮色渲染结果保持不变；`applyTheme` 对 `primaryEdge` 为空的场景改写成显式 `transparent` 仅为避免跨模式残留，计算值与现状相同。
+- 亮色视觉保持不变（非逐字节）：新增令牌在亮色取原字面量；精确差异只有 §4.5「亮色差异豁免」列出的两类——6 处原有 alpha 归并进同一令牌的 ≤0.06 微差，以及主色当文字/描边/焦点环改用 `--mao-primary-ink` 后对「宿主传浅主色」场景的亮色可读性修正（未传 `theme.primary` 或主色本身达标时亮色数值完全一致）。`applyTheme` 对 `primaryEdge` 为空的场景改写成显式 `transparent` 仅为避免跨模式残留，计算值与现状相同。
 - 不改 `backend-ts`、`admin` 业务代码（仅 `useEmbedChat.ts` 主题参数与类型）、`android`、`shared/contracts`、数据库、部署脚本与 CI。
 - 不覆盖、删除或重命名历史版本产物副本。
 - 不支持 `prefers-contrast`、`forced-colors` / 高对比度模式特化；`matchMedia` 缺失时 `auto` 按浅色处理，不做更复杂降级。
@@ -106,7 +106,7 @@ SDK 的样式全部收在 Shadow DOM 内 `.mao-root` 的一组 `--mao-*` 自定�
 - **系统监听**：`window.matchMedia('(prefers-color-scheme: dark)')`；`addEventListener('change', …)`，不支持时回退 `addListener`（与 `desktop/src/utils/theme.ts:46-58` 同一做法）。只在 `mode === 'auto'` 期间挂监听。
 - **主色派生**：复用 `theme.ts` 现有 `parseColor` / `luminance` / `contrast` 纯函数，新增 `lightenForText` 与暗色分支；不引入依赖、不改色值解析策略。
 - **派生量 CSS**：沿用 `@supports (color: color-mix(...))` 块；暗色下 `--mao-primary-hover` 改为向白混合，静态回退值在暗色块给出。
-- **构建**：沿用 `vite lib` IIFE + `vite-plugin-css-injected-by-js`，不新增依赖，预算 200KB gzip（当前产物 390,192 B / gzip 126,025 B，余量充足）。
+- **构建**：沿用 `vite lib` IIFE + `vite-plugin-css-injected-by-js`，不新增依赖，预算 200KB gzip（当前产物 396,773 B / gzip 127,921 B，余量充足）。
 
 ## 4. 详细设计
 
@@ -133,7 +133,7 @@ export interface MaoChatInstance {
 }
 ```
 
-`index.ts` 的 `export type` 补 `MaoChatTheme`、`MaoChatThemeMode`（与 `MaoChatInitOptions` 同处导出，ESM 与 `.d.ts` 均可见）。
+`index.ts` 的 `export type` 补 `MaoChatTheme`、`MaoChatThemeMode`（与 `MaoChatInitOptions` 同处导出，供 TS 源码消费与 `window.MaoChat` 类型声明引用）。注意：`sdk/embed` 是 private 包，构建只产 IIFE `dist/mao-chat.js`（`vue-tsc --noEmit`，不生成 `.d.ts`；`package.json` 的 `types` 字段现无实际产物），不要把它当成可发版 ESM 包描述。
 
 运行时输入规则（全部写死，不留歧义）：
 
@@ -195,6 +195,7 @@ instance.setThemeMode = (mode) => themeRuntime.setMode(mode);
 
 ```ts
 const DARK_SURFACE_RGB: Rgb = [38, 38, 42];   // #26262a：暗色面板/主内容表面，作为对比度基准底
+const DARK_SURFACE_LUM = luminance(DARK_SURFACE_RGB);  // ≈ 0.0197，供 contrast() 使用
 const DARK_EDGE_CONTRAST_THRESHOLD = 1.6;     // 主色与暗面板对比低于此值视为「融进背景」，补浅色描边
 ```
 
@@ -236,7 +237,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 
 ### 4.4 暗色令牌与对比度
 
-令牌写在 `.mao-root[data-theme='dark'] { … }`，与 `.mao-root` 亮色块同批同名；亮色块保持现有值不动。`color-scheme` 同步：`.mao-root { color-scheme: light; }`、`.mao-root[data-theme='dark'] { color-scheme: dark; }`（让 Shadow DOM 内滚动条与原生控件跟随明暗）。
+令牌写在 `.mao-root[data-theme='dark'] { … }`，与 `.mao-root` 亮色块同批同名；亮色块保持现有值不动。`color-scheme` 同步：`.mao-root { color-scheme: light; }`、`.mao-root[data-theme='dark'] { color-scheme: dark; }`（让 Shadow DOM 内滚动条与原生控件跟随明暗）。`.mao-root` 里这条必须写在 `all: initial` **之后**（`all: initial` 是首条声明，会重置它之前的所有属性）。
 
 基础令牌（暗色取值对齐桌面端暗色档）：
 
@@ -260,7 +261,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | `--mao-shadow-card` | `0 2px 8px rgba(0, 0, 0, 0.05)` | `0 2px 8px rgba(0, 0, 0, 0.25)` |
 | `--mao-shadow-menu`（新增） | `0 8px 24px rgba(0, 0, 0, 0.10)` | `0 8px 24px rgba(0, 0, 0, 0.45)` |
 
-新增语义令牌（亮色取现有字面量，保证亮色像素不变）：
+新增语义令牌（亮色取现有字面量；个别位置归并进同一令牌后亮色 alpha 微差见 §4.5「亮色差异豁免」）：
 
 | 令牌 | 亮色 | 暗色 | 用途 |
 |------|------|------|------|
@@ -277,6 +278,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | `--mao-warning` | `#b25000` | `#ffb340` | 敏感风险徽标文字 |
 | `--mao-warning-soft` | `rgba(255, 149, 0, 0.14)` | `rgba(255, 159, 10, 0.18)` | 敏感风险徽标底 |
 | `--mao-online-ring` | `rgba(52, 199, 89, 0.18)` | `rgba(52, 199, 89, 0.28)` | 在线指示灯外环 |
+| `--mao-on-danger` | `#ffffff` | `#1d1d1f` | 危险底上的前景（停止按钮图标）：亮色白字对 `#d70015` 5.38:1；暗色 `--mao-danger` `#ff6b63` 上白字仅 2.79:1（不足非文本 3:1），改深墨对 `#ff6b63` 6.04:1；hover 混合后为 `#ff817a`，深墨 6.95:1 仍达标 |
 
 主色派生变量（暗色块静态回退 + `@supports` 覆盖）：
 
@@ -305,8 +307,9 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | `--mao-danger` `#ff6b63` | 5.41 | 6.11 |
 | `--mao-success` `#3fb950` | 5.93 | 6.70 |
 | `--mao-warning` `#ffb340` | 8.45 | 9.54 |
-| 默认 `--mao-primary-ink` `#5296dc` | 4.89 | 5.52 |
+| 默认 `--mao-primary-ink` `#5296dc` | 4.85 | 5.47 |
 | `--mao-on-primary` `#ffffff` 对默认主色底 `#0066cc` | — | 5.57（对主色底） |
+| `--mao-on-danger` `#1d1d1f` 对 `--mao-danger` `#ff6b63` | 6.04（对危险底） | — |
 
 口径说明：AA 门槛适用于本次新增/修改的暗色档与暗色主色派生。亮色档现值保持不动（例如亮色第三级文字 `#8e8e93` 对白底约 3.26:1，属既有设计，不在本次改动范围）；`--mao-border` 发丝分隔线沿用亮色「安静分隔」层级，不套 3:1；承担状态识别与控件边界的 `--mao-border-strong`、焦点轮廓（`--mao-primary-ink`）、选中态主色底白字均 ≥ 3:1。
 
@@ -326,11 +329,28 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | 错误 / 成功 / 警告 / 在线 | `:351` `:612` → `--mao-danger-line`；`:1580` → `--mao-danger-soft`；`:1517` `:1572` → `--mao-success-soft`；`:1117` → `--mao-warning-soft` + `--mao-warning`；`:222` → `--mao-online-ring` | 新增状态令牌 |
 | 历史面板未定义令牌与 fallback | `:1139` `:1159` `:1160` `:1166` `:1188` `:1190` `:1191` `:1212` `:1214` | `--mao-hover` 正式定义；去掉对未定义令牌的黑色 fallback；主色文字改 `--mao-primary-ink`；其余只保留令牌引用 |
 | 浮层阴影 | `:965` | `var(--mao-shadow-menu)`（`--mao-shadow-card, var(--mao-shadow-menu)`） |
+| 停止按钮图标 | `:909` `color: #fff` | `var(--mao-on-danger)`（新增令牌：亮色 `#ffffff` 不变，暗色 `#1d1d1f`；白字对暗色 `--mao-danger` `#ff6b63` 仅 2.79:1，低于非文本 3:1） |
 | 停止按钮 hover | `:912` | `@supports` 内追加 `.mao-root[data-theme='dark'] .mao-composer__stop:hover { background: color-mix(in srgb, var(--mao-danger) 85%, #fff); }`（暗色向白混合） |
+| 投递条 fallback | `:512` `var(--mao-panel, rgba(127, 127, 127, 0.1))` | 删 fallback 改为 `var(--mao-panel)`（`--mao-panel` 在 `.mao-root` 恒定定义，fallback 永不生效，视觉不变）；否则 grep 复核仍会命中该字面量 |
+| 页面高亮描边 | `:1129` `border: 2px solid var(--mao-primary)` | **按设计保留**：高亮层叠在宿主页面上（不是浮窗表面），颜色随宿主传入的主色，与浮窗明暗无关，不做收编 |
 | 基础令牌定义 | `:10-46` | 保持亮色值；暗色值写在 `.mao-root[data-theme='dark']` |
 | 装饰性固定值 | `:78` `:128` `:546` `:565` `:566` `:572` `:573` `:1286-1287` | 保留不动，验收时目视确认 |
 
-收编完成后 `style.css` 的组件规则不再出现字面量颜色（仅令牌块与上述固定装饰值保留）；实现完成后用 `grep -nE '#[0-9a-fA-F]{3,8}|rgba?\('` 复核逐项归类。
+收编完成后 `style.css` 的组件规则不再出现字面量颜色（仅令牌块、上述固定装饰值与 `@supports` 内 color-mix 的混色参数 `#000`/`#fff` 保留）；实现完成后用 `grep -nE '#[0-9a-fA-F]{3,8}|rgba?\('` 复核逐项归类。
+
+**亮色差异豁免（§2.2「亮色不变」的精确边界，实现与验收以此为准）**
+
+新增令牌的亮色取值按原字面量，但下列位置原值本就互不相同，归并进同一令牌后亮色有肉眼不可辨的 alpha 微差；实现时不必额外拆令牌，按此表豁免即可：
+
+| 位置 | 现状（亮色） | 收编后（亮色） | 差 |
+|------|--------------|----------------|-----|
+| `:457` 步骤条 hover | `rgba(0, 0, 0, 0.08)` | `--mao-hover-strong` `rgba(0, 0, 0, 0.09)` | +0.01 |
+| `:632` 横幅重试 hover | `rgba(0, 0, 0, 0.06)` | `--mao-hover` `rgba(0, 0, 0, 0.05)` | −0.01 |
+| `:612` 错误横幅内描边 | `rgba(215, 0, 21, 0.16)` | `--mao-danger-line` `rgba(215, 0, 21, 0.22)` | +0.06 |
+| `:1166` 历史「新对话」hover | 未定义令牌的 fallback `rgba(0, 0, 0, 0.04)`（实际生效） | `--mao-hover` `rgba(0, 0, 0, 0.05)` | +0.01 |
+| `:1572` diff 新增行底 | `rgba(36, 138, 61, 0.14)` | `--mao-success-soft` `rgba(36, 138, 61, 0.12)` | −0.02 |
+| `:1580` diff 删除行底 | `rgba(215, 0, 21, 0.12)` | `--mao-danger-soft` `rgba(215, 0, 21, 0.08)` | −0.04 |
+| `:431` `:1047` `:1052` `:1110` `:1111` `:1160` `:1214` `:1254` `:1356` `:1472` `:1835` | `var(--mao-primary)` 当文字 / 描边 / 焦点环 | `var(--mao-primary-ink)` | 未传 `theme.primary` 或主色本身达标（对白底 ≥ 4.5）时亮色取值不变；宿主传浅主色时亮色下变为可读的派生 ink（既有缺陷修正，不是回归） |
 
 ### 4.6 测试设计
 
@@ -338,17 +358,18 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
   - 现有亮色用例原样通过（返回值逐字节不变的门）。
   - `deriveTheme(primary, true)`：`#0066cc` → `onPrimary #fff`、`primaryInk rgb(82, 150, 220)`、`primaryEdge null`；`#ffffff` → 深墨字 `#1d1d1f` + 白 ink（15:1 原样）+ 无描边；`#000000` → 白字 + 提亮到 `rgb(151, 151, 151)`（对 `#26262a` ≥ 4.5）+ 浅色描边；`#ffe680` → 深墨字、ink 原样；非法值 → null。
   - 不变量：任意可解析主色在 `dark=true` 下 `primaryInk` 对 `#26262a` 对比度 ≥ 4.5（含若干边界色）。
-  - CSS 对齐：读取 `style.css` 文本，校验暗色块 `--mao-primary-ink` 的默认值等于 `deriveTheme('#0066cc', true)` 计算结果（防止 JS 推导与 CSS 回退漂移）。
+  - CSS 对齐：读取 `style.css` 文本，校验暗色块 `--mao-primary-ink` 的默认值等于 `deriveTheme('#0066cc', true)` 计算结果（防止 JS 推导与 CSS 回退漂移）。**注意两边表示形式不同**（CSS 写 `#5296dc`，JS 返回 `rgb(82, 150, 220)`），比较前须各自用 `parseColor` 归一化成 `Rgb` 再断言相等；顺带断言暗色块存在 `--mao-on-danger` 且 `--mao-primary-soft` / `--mao-focus-ring` 的静态回退与 ink `#5296dc` 配套。
 - **`ui/theme-runtime.spec.ts`（新增）**
   - 用 `vi.spyOn(window, 'matchMedia')` 提供可控的 `matches` 与监听器收集器（happy-dom 原生支持 `matchMedia`）。
   - 缺省（不传 `theme`）按 `auto`：`matches=true` → `root.dataset.theme === 'dark'`，`false` → `'light'`。
+  - `window.matchMedia` 缺失（返回 undefined）时：`auto` 解析为 `'light'` 且不抛错、不挂监听（验证 `typeof window.matchMedia === 'function'` 的兜底分支）。
   - `light` / `dark` 固定模式不挂 `change` 监听；`auto` 挂一个，触发 `change` 后属性实时切换。
   - `setMode('light')` 后监听被移除、系统变化不再影响属性；`setMode('auto')` 重新挂接并立即按当前系统值同步。
   - 非法 `mode`（init 与 `setMode`）行为符合 §4.1 表；`destroy()` 移除监听且幂等，销毁后 `setMode` 不生效。
   - 传 `primary` 时模式切换会重算内联 `--mao-primary-ink` / `--mao-primary-edge`（含 dark→light 清回 `transparent`）；不传时 `root.style` 不出现 `--mao-primary*` 内联值。
   - 不写 `document.documentElement` 的 `data-theme` 或样式。
 - **既有 UI 测试**：全部保持通过（无 DOM 结构与文案改动）。
-- **手工验收**：`cd sdk/embed && npm run dev`，用 demo 三档切换 + 系统深浅切换，按 §2.1 第 2 条的组件清单逐个面板走查；重点看暗色下代码块、diff、页面高亮、授权下拉、历史面板激活行与白色/深色主色测试（demo 可临时改 `theme.primary`）。
+- **手工验收**：`cd sdk/embed && npm run dev`，用 demo 三档切换 + 系统深浅切换，按 §2.1 第 2 条的组件清单逐个面板走查；重点看暗色下代码块、diff、页面高亮、授权下拉、历史面板激活行、停止按钮图标（深墨压珊瑚红底，不能是白图标）与白色/深色主色测试（demo 可临时改 `theme.primary`）。
 
 ## 5. 实现步骤
 
@@ -365,8 +386,8 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
    - 新增 `ui/theme-runtime.spec.ts`，覆盖 §4.6 全部行为。
    - 验证：`cd sdk/embed && npm test`。
 3. **样式令牌与收编**
-   - `style.css`：加 `color-scheme`、`.mao-root[data-theme='dark']` 暗色块（基础令牌 + 新语义令牌 + 主色静态回退）、`@supports` 块末尾追加暗色 color-mix 覆写、按 §4.5 清单收编硬编码颜色。
-   - 验证：`grep -nE '#[0-9a-fA-F]{3,8}|rgba?\('` 复核只剩令牌块与固定装饰值；进入第 4 步后在 demo 目视走查。
+   - `style.css`：加 `color-scheme`（写在 `all: initial` 之后）、`.mao-root[data-theme='dark']` 暗色块（基础令牌 + 新语义令牌含 `--mao-on-danger` + 主色静态回退）、`@supports` 块末尾追加暗色 color-mix 覆写、按 §4.5 清单收编硬编码颜色（含 `:909` 停止按钮改 `var(--mao-on-danger)`、`:512` 去掉 fallback；`:1129` 高亮描边保留；亮色 alpha 微差按 §4.5 豁免表，不额外拆令牌）。
+   - 验证：`grep -nE '#[0-9a-fA-F]{3,8}|rgba?\('` 复核只剩令牌块、固定装饰值与 `@supports` 内 color-mix 混色参数；进入第 4 步后在 demo 目视走查。
 4. **宿主与 demo**
    - `admin/src/composables/useEmbedChat.ts`：本地类型补 `theme?: { mode?: 'light' | 'dark' | 'auto' }`，`init` 显式传 `theme: { mode: 'light' }`。
    - `sdk/embed/demo/main.ts` / `demo/index.html`：加 light / dark / auto 三档控件，切换时调用实例 `setThemeMode`；初始化示例写 `theme: { mode: 'auto' }`（如需验证主色派生可保留现有 `primary: '#4f6ef7'`）。
@@ -418,13 +439,13 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | 体积预算 | `cd sdk/embed && npm run size` | `dist/mao-chat.js` gzip ≤ 200KB |
 | 产物一致 | `sha256sum sdk/embed/dist/mao-chat.js desktop/public/embed/mao-chat.js desktop/public/embed/mao-chat.v0.3.5.js` | 三个哈希相同（等价 CI `embed-sdk` job） |
 | admin 构建 | `cd admin && npm run build` | 通过（本地类型声明兼容 `theme`） |
-| 硬编码复核 | 见 §4.5 的 `grep -nE` 复核命令 | 仅令牌块 `:5-…` 与 §4.4 固定装饰值；组件规则无字面量颜色 |
+| 硬编码复核 | 见 §4.5 的 `grep -nE` 复核命令 | 仅令牌块 `:5-…`、§4.4 固定装饰值与 `@supports` 内 color-mix 的 `#000`/`#fff` 混色参数；组件规则无字面量颜色（`:512` fallback 已删、`:909` 已令牌化；`:1129` 的非字面量 `var(--mao-primary)` 按设计保留） |
 | 手工走查 | `cd sdk/embed && npm run dev` + 系统深浅切换 + demo 三档 | §7 验收表逐项通过 |
 
 ### 6.3 上线注意
 
 - **产物随 desktop 部署**：`desktop` 构建的 `prebuild`（`desktop/scripts/sync-embed-sdk.cjs`）只同步 `desktop/public/embed/` 已提交产物，上线只需常规部署 desktop（含 `/embed/`）；本次无后端、无数据库迁移。
-- **admin 需同步部署**：`useEmbedChat.ts` 的显式 `mode: 'light'` 改动要重新构建部署 admin 才生效。旧 SDK 不识别 `theme.mode`（忽略未知字段），所以 admin 先部署也安全；desktop 先部署而 admin 尚未部署的窗口内，admin 浮窗在系统暗色下会短暂跟随变暗，随后 admin 部署即恢复固定浅色。
+- **admin 需同步部署，推荐先 admin 再 desktop（或同批）**：`useEmbedChat.ts` 的显式 `mode: 'light'` 改动要重新构建部署 admin 才生效。旧 SDK 不识别 `theme.mode`（忽略未知字段，也不会误触发主色派生），所以先部署 admin 完全安全；若 desktop 先上而 admin 未部署，窗口内 admin 浮窗在系统暗色下会短暂跟随变暗，admin 部署后即恢复固定浅色。
 - **版本副本**：`mao-chat.v0.3.5.js` 为新增文件，nginx 长缓存安全；`mao-chat.js` 为 latest，刷新即取新内容。已通过版本 URL 锁定 `v0.3.4` 的宿主行为不变。
 
 ### 6.4 回退
@@ -436,7 +457,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 
 | 场景 | 期望 |
 |------|------|
-| 不传 `theme`，系统浅色 | 与现状完全一致的浅色（默认 `auto` 解析为 light） |
+| 不传 `theme`，系统浅色 | 与现状一致的浅色（默认 `auto` 解析为 light）；差异仅 §4.5「亮色差异豁免」所列 alpha ≤0.06 微差 |
 | 不传 `theme`，系统暗色 | 浮窗全部件走暗色令牌，文字与背景对比度满足 §4.4 AA 表；不出现局部白块 |
 | `theme: { mode: 'light' }`，系统暗色 | 固定浅色，与现状一致 |
 | `theme: { mode: 'dark' }`，系统浅色 | 固定暗色 |
@@ -444,6 +465,7 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | `setThemeMode('dark' / 'light' / 'auto')` | 立即生效；切离 `auto` 后系统切换不再影响；切回 `auto` 立即按当前系统值同步；非法值 no-op；销毁后 no-op |
 | `theme: { mode: 'dark', primary: '#ffffff' }` / `#000000` / 默认蓝 | 主色前景/文字/描边按暗底对比度派生，无白字白底或低对比；`#ffffff` 有深墨前景，`#000000` 有浅色描边，`#0066cc` 的 ink 为 `#5296dc` |
 | 暗色下逐组件检查 | launcher、面板、消息气泡、思考行、工具卡与富视图、输入区、历史面板、页面操作面板/授权下拉/确认卡/高亮层、追问卡、lightbox、复制按钮均正确；代码块/diff/表格/引用可读 |
+| 暗色下停止按钮 | 图标用 `--mao-on-danger` 深墨压 `--mao-danger` 珊瑚红底（6.04:1），hover 仍达标；不是白图标压红底（2.79:1） |
 | `destroy()` / 重复 `init()` | `auto` 监听移除，无泄漏、无重复监听；新实例按自己的 `theme.mode` 生效 |
 | 管理后台内置浮窗 | 任何系统设置下固定浅色（显式 `mode: 'light'`） |
 | 构建与预算 | `sdk/embed` 单测与 `npm run build` 通过；`npm run size` ≤ 200KB gzip；admin 构建通过 |
@@ -458,7 +480,8 @@ root.style.setProperty('--mao-primary-edge', derived.primaryEdge ?? 'transparent
 | 暗色下遗漏硬编码亮色（局部白块） | §4.5 逐行清单收编 + grep 复核 + demo 按 §7 组件清单逐项走查 |
 | 内联派生变量跨模式残留（如浅色描边没清掉） | `applyTheme` 对 `primaryEdge=null` 显式写 `transparent`；runtime 在模式切换/系统变化时重算；单测覆盖 dark→light |
 | `auto` 监听泄漏 / 多次 init 叠加 | 监听归 `createThemeRuntime` 独占且同时最多一个；随 `cleanupAll` 进控制器销毁链路；`theme-runtime.spec.ts` 断言监听增删与销毁幂等 |
-| 亮色回归 | `deriveTheme` 亮色分支返回值逐字节不变（默认 `dark=false`），现有 `theme.spec.ts` 为门禁；新增令牌亮色取原字面量；`applyTheme` 唯一差别是显式 `transparent`（计算值相同） |
+| 亮色回归 | `deriveTheme` 亮色分支返回值逐字节不变（默认 `dark=false`），现有 `theme.spec.ts` 为门禁；新增令牌亮色取原字面量；`applyTheme` 唯一差别是显式 `transparent`（计算值相同）；已知且接受的亮色微差与主色 ink 修正见 §4.5「亮色差异豁免」，验收不得按「逐字节不变」卡 |
+| 暗色危险底白字对比不足 | 暗色 `--mao-danger` `#ff6b63` 配白字仅 2.79:1（< 3:1）：新增 `--mao-on-danger`（暗色 `#1d1d1f`，6.04:1），`:909` 停止按钮图标改用它；验收表有专项条目 |
 | 暗色对比度不达标 | 令牌值已按 §4.4 预算（面板/画布双基准）；单测对派生 ink 断言 ≥4.5；实现后逐项复核表中数值 |
 | CSS 特异性导致暗色 color-mix 被静态值压住 | `@supports` 块末尾显式追加 `.mao-root[data-theme='dark']` 覆写（同特异性、后置）；分别验证支持/不支持 `color-mix` 的回退 |
 | 忘记重建产物导致 CI 失败 | 实现步骤 5 固化复制命令；提交前本地跑 `sha256sum` 三方比对；产物与源码同一提交 |
