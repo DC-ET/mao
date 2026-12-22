@@ -12,9 +12,12 @@ vi.mock('../api', () => ({
     put: vi.fn(async () => ({ code: 0, data: {} })),
     delete: vi.fn(async () => ({ code: 0, data: {} })),
   },
+  createScheduledTask: vi.fn(async () => {
+    throw new Error('createScheduledTask mock 未在本用例设置')
+  }),
 }))
 
-import { api } from '../api'
+import { api, createScheduledTask } from '../api'
 import {
   reactivationFeedback,
   scheduledTaskBucket,
@@ -244,5 +247,40 @@ describe('useScheduledTasks.runNow', () => {
     release()
     await expect(first).resolves.toBe(true)
     expect(runningIds.value.has(1)).toBe(false)
+  })
+})
+
+describe('useScheduledTasks.createTask', () => {
+  it('创建成功后返回任务并插入共享列表顶部（去重同 id）', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ code: 0, data: [BASE_TASK, OTHER_TASK] } as never)
+    const created: ScheduledTask = { ...BASE_TASK, id: 3, name: '新任务', status: 'ACTIVE', finished: 0 }
+    vi.mocked(createScheduledTask).mockResolvedValueOnce(created as never)
+    const { fetchTasks, createTask, tasks } = useScheduledTasks()
+    await fetchTasks()
+
+    const payload = {
+      sessionId: 3, name: '新任务', prompt: '任务本体', cronExpression: '0 0 9 * * ?',
+      once: false, retryMax: 2, retryIntervalMinutes: 5, missedPolicy: 'RUN_ONCE' as const,
+    }
+    const result = await createTask(payload)
+
+    expect(result).toEqual(created)
+    expect(createScheduledTask).toHaveBeenCalledWith(payload)
+    expect(tasks.value.map((t) => t.id)).toEqual([3, 1, 2])
+  })
+
+  it('创建失败返回 null 且不改动列表', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ code: 0, data: [BASE_TASK, OTHER_TASK] } as never)
+    vi.mocked(createScheduledTask).mockRejectedValueOnce(new Error('创建失败'))
+    const { fetchTasks, createTask, tasks } = useScheduledTasks()
+    await fetchTasks()
+    const before = tasks.value
+
+    const result = await createTask({
+      sessionId: 3, name: '新任务', prompt: '任务本体', cronExpression: '0 0 9 * * ?',
+    })
+
+    expect(result).toBeNull()
+    expect(tasks.value).toBe(before)
   })
 })

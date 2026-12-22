@@ -1197,6 +1197,58 @@ export async function listScheduledTasks(params?: { sessionId?: number }): Promi
   return list
 }
 
+/** 新建定时任务请求体：归属取 JWT，agentId 由所选会话推导，不接收 status。 */
+export interface ScheduledTaskCreatePayload {
+  sessionId: number
+  name: string
+  prompt: string
+  cronExpression: string
+  once?: boolean
+  retryMax?: number
+  retryIntervalMinutes?: number
+  missedPolicy?: 'RUN_ONCE' | 'SKIP'
+}
+
+/** 新建定时任务：POST /scheduled-tasks，返回新任务（与列表行同形）。 */
+export async function createScheduledTask(payload: ScheduledTaskCreatePayload): Promise<SessionScheduledTaskView> {
+  const { data } = await api.post('/scheduled-tasks', payload)
+  return data
+}
+
+/** 新建对话框的执行会话选项：GET /sessions?keyword=，默认仅返回本人 ACTIVE 主会话。 */
+export interface ScheduledTaskSessionOption {
+  id: number
+  title: string
+  agentId: number | null
+  agentName: string | null
+  executionMode: string | null
+}
+
+export async function listScheduledTaskSessionOptions(keyword?: string): Promise<ScheduledTaskSessionOption[]> {
+  const { data } = await api.get('/sessions', {
+    params: keyword != null && keyword.trim() !== '' ? { keyword: keyword.trim() } : undefined,
+    skipErrorToast: true,
+  })
+  // GET /v1/sessions 返回 SessionVO[]（Result 已被拦截器解包，{ data } 即数组）。
+  const list = (Array.isArray(data) ? data : []) as Array<{
+    id?: number | null
+    title?: string | null
+    sessionType?: string | null
+    agentId?: number | null
+    agentName?: string | null
+    executionMode?: string | null
+  }>
+  return list
+    .filter((s) => (s.sessionType ?? 'NORMAL') === 'NORMAL' && s.agentId != null)
+    .map((s) => ({
+      id: Number(s.id),
+      title: String(s.title ?? '').trim() || '未命名会话',
+      agentId: Number(s.agentId),
+      agentName: s.agentName ?? null,
+      executionMode: s.executionMode ?? null,
+    }))
+}
+
 export async function setScheduledTaskStatus(id: number, status: 'ACTIVE' | 'PAUSED'): Promise<SessionScheduledTaskView> {
   const { data } = await api.put(`/scheduled-tasks/${id}`, { status })
   return data

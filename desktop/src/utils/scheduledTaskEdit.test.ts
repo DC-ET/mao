@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildCreatePayload,
   buildEditForm,
   buildUpdatePayload,
+  canSubmitCreate,
   canSubmitEdit,
   cronLocalError,
   detailResponseApplies,
@@ -9,6 +11,7 @@ import {
   reactivatedAfterSave,
   resolveOnceAfterPreview,
   summarizeReliability,
+  CRON_PRESETS,
   type CronPreviewResult,
   type ScheduledTaskEditFields,
 } from './scheduledTaskEdit'
@@ -208,5 +211,61 @@ describe('summarizeReliability', () => {
     expect(s.retryDefault).toBe(true)
     expect(s.intervalDefault).toBe(true)
     expect(s.missedDefault).toBe(true)
+  })
+})
+
+describe('CRON_PRESETS', () => {
+  it('固定 5 个常用频率预设，Cron 文案与后端可解析形态一致', () => {
+    expect(CRON_PRESETS.map((p) => p.label)).toEqual([
+      '每天 9 点', '工作日 9 点', '每周一 10 点', '每月 1 号 9 点', '每 30 分钟',
+    ])
+    expect(CRON_PRESETS.map((p) => p.cron)).toEqual([
+      '0 0 9 * * ?', '0 0 9 * * MON-FRI', '0 0 10 * * MON', '0 0 9 1 * ?', '0 */30 * * * ?',
+    ])
+    for (const preset of CRON_PRESETS) {
+      expect(preset.cron.trim().split(/\s+/).length).toBe(6)
+    }
+  })
+})
+
+describe('canSubmitCreate', () => {
+  it('会话已选 + 表单与预览合法才可提交', () => {
+    expect(canSubmitCreate(form(), preview(), 12)).toBe(true)
+  })
+
+  it('未选会话 / 会话非法不可提交', () => {
+    expect(canSubmitCreate(form(), preview(), null)).toBe(false)
+    expect(canSubmitCreate(form(), preview(), 0)).toBe(false)
+    expect(canSubmitCreate(form(), preview(), 1.5)).toBe(false)
+  })
+
+  it('表单或预览不合法不可提交', () => {
+    expect(canSubmitCreate(form({ name: '  ' }), preview(), 12)).toBe(false)
+    expect(canSubmitCreate(form({ prompt: '  ' }), preview(), 12)).toBe(false)
+    expect(canSubmitCreate(form({ cronExpression: 'bad cron' }), preview({ valid: false }), 12)).toBe(false)
+    expect(canSubmitCreate(form(), null, 12)).toBe(false)
+  })
+})
+
+describe('buildCreatePayload', () => {
+  it('字段 trim 同 buildUpdatePayload，额外带 sessionId，且不含 status', () => {
+    const payload = buildCreatePayload(form({
+      name: '  每日汇总  ',
+      cronExpression: ' 0 0 9 * * ? ',
+      prompt: '  汇总昨天的销售数据  ',
+      retryMax: 3,
+      missedPolicy: 'SKIP',
+    }), 12)
+    expect(payload).toEqual({
+      sessionId: 12,
+      name: '每日汇总',
+      cronExpression: '0 0 9 * * ?',
+      prompt: '汇总昨天的销售数据',
+      once: false,
+      retryMax: 3,
+      retryIntervalMinutes: 5,
+      missedPolicy: 'SKIP',
+    })
+    expect(Object.prototype.hasOwnProperty.call(payload, 'status')).toBe(false)
   })
 })
