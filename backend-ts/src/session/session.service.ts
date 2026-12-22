@@ -84,6 +84,8 @@ import { errorText } from '../common/errors.js';
 const RECENT_USER_MESSAGE_SCAN_BATCH = 50;
 /** 写入会话工作区的 runtime 临时目录/文件前缀，会话删除时一并清理。 */
 const RUNTIME_WORKSPACE_PREFIX = 'mao-runtime-';
+/** cleanupIncompleteTail 只扫最近这么多条：不完整工具输出只会在尾部，避免长会话每次全量加载。 */
+const INCOMPLETE_TAIL_SCAN_LIMIT = 200;
 
 /** 管理端关键词召回缓存条目：ids 为 LIKE 复核后的命中会话，truncated 表示命中过多、已退回 EXISTS 口径。 */
 interface AdminKeywordCacheEntry {
@@ -1066,31 +1068,46 @@ export class SessionService {
       await txSessionRepo.insert(target);
       const targetId = target.id!;
 
-      const messages = await txMessageRepo.listBySession(sideSessionId);
+      // 消息服务端 INSERT ... SELECT 一次搬运（按 created_at, id 顺序，目标新会话空表；
+      // 新自增 id 与源顺序一致，用两份 id 列表按位置建立 old→new 映射）。
+      const oldMessages = await tx.query<{ id: number }>(
+        `SELECT id FROM \`message\` WHERE session_id = ? AND deleted = 0 ORDER BY created_at ASC, id ASC`,
+        [sideSessionId],
+      );
+      if (oldMessages.length > 0) {
+        await tx.execute(
+          `INSERT INTO \`message\` (
+             session_id, role, content, thinking_content, tool_call_id, tool_calls,
+             token_count, model_id, metadata, source_session_id, deleted
+           )
+           SELECT ?, role, content, thinking_content, tool_call_id, tool_calls,
+             token_count, model_id, metadata, COALESCE(source_session_id, ?), 0
+           FROM \`message\` WHERE session_id = ? AND deleted = 0
+           ORDER BY created_at ASC, id ASC`,
+          [targetId, sideSessionId, sideSessionId],
+        );
+      }
+      const newMessages = oldMessages.length === 0
+        ? []
+        : await tx.query<{ id: number }>(
+            `SELECT id FROM \`message\` WHERE session_id = ? AND deleted = 0 ORDER BY id ASC`,
+            [targetId],
+          );
+      if (newMessages.length !== oldMessages.length) {
+        throw new BusinessException(ErrorCode.INTERNAL_ERROR, '边路任务消息复制数量不一致，请重试');
+      }
       const messageIdMap = new Map<number, number>();
-      for (const m of messages) {
-        const copy: Message = {
-          sessionId: targetId,
-          role: m.role,
-          content: m.content,
-          thinkingContent: m.thinkingContent,
-          toolCallId: m.toolCallId,
-          toolCalls: m.toolCalls,
-          tokenCount: m.tokenCount,
-          modelId: m.modelId,
-          metadata: m.metadata,
-          sourceSessionId: m.sourceSessionId ?? sideSessionId,
-        };
-        await txMessageRepo.insert(copy);
-        if (m.id != null && copy.id != null) messageIdMap.set(m.id, copy.id);
+      for (let i = 0; i < oldMessages.length; i++) {
+        messageIdMap.set(oldMessages[i].id, newMessages[i].id);
       }
 
       const fileChanges = await txFileChangeRepo.listBySession(sideSessionId);
+      const copiedFileChanges: FileChange[] = [];
       for (const change of fileChanges) {
         if (change.messageId == null) continue;
         const mappedMessageId = messageIdMap.get(change.messageId);
         if (mappedMessageId == null) continue;
-        await txFileChangeRepo.insert({
+        copiedFileChanges.push({
           messageId: mappedMessageId,
           sessionId: targetId,
           filePath: change.filePath,
@@ -1104,6 +1121,9 @@ export class SessionService {
           patchTruncated: change.patchTruncated,
           diffUnavailableReason: change.diffUnavailableReason,
         });
+      }
+      if (copiedFileChanges.length > 0) {
+        await tx.insertMany('message_file_change', copiedFileChanges);
       }
 
       if (this.todoRepo != null) {
@@ -1781,6 +1801,35 @@ export class SessionService {
     return this.messageRepo.selectLastAssistantMessage(sessionId);
   }
 
+  /**
+   * 最近一条 ASSISTANT 消息（id + 正文，单条）。渠道终态回传/卡片只要最后一条回复时用它，
+   * 不要 getMessages 全量加载长会话。口径与 channelAssistantReply 一致：不看正文是否为空。
+   */
+  getLatestAssistantMessage(sessionId: number): Promise<Pick<Message, 'id' | 'content'> | null> {
+    return this.messageRepo.selectLatestAssistantMessage(sessionId);
+  }
+
+  /** 最近若干条 ASSISTANT 消息（新→旧，仅 id + 正文）：崩溃恢复取最后一条有可见正文的回复，避免全量加载。 */
+  getLatestAssistantMessages(sessionId: number, limit = 20): Promise<Array<Pick<Message, 'id' | 'content'>>> {
+    return this.messageRepo.selectLatestAssistantMessages(sessionId, limit);
+  }
+
+  /** 渠道终态回复文本：最近一条 ASSISTANT 正文去引用角标；无 ASSISTANT 消息时回退 fallback（channelAssistantReply 同口径）。 */
+  async getLatestAssistantReply(sessionId: number, fallback: string): Promise<string> {
+    const last = await this.getLatestAssistantMessage(sessionId);
+    return last == null ? fallback : stripCitationMarkers(last.content ?? '');
+  }
+
+  /** 带消息 id 的终态回复（飞书完成卡按卡归属绑定终态消息用）。 */
+  async getLatestAssistantReplyWithId(
+    sessionId: number,
+    fallback: string,
+  ): Promise<{ text: string; messageId: number | null }> {
+    const last = await this.getLatestAssistantMessage(sessionId);
+    if (last == null) return { text: fallback, messageId: null };
+    return { text: stripCitationMarkers(last.content ?? ''), messageId: last.id ?? null };
+  }
+
   getMessagesAfterId(sessionId: number, afterMessageId: number | null): Promise<Message[]> {
     const boundary = afterMessageId != null ? afterMessageId : 0;
     return this.messageRepo.selectMessagesAfterId(sessionId, boundary);
@@ -2069,8 +2118,13 @@ export class SessionService {
     return attachment;
   }
 
+  /**
+   * 补写缺失的工具输出占位（取消/失败/重试后收尾）。只扫最近 INCOMPLETE_TAIL_SCAN_LIMIT 条消息，
+   * 不再 getMessages 全量加载长会话（3 万条会话约 100MB、秒级）；不完整输出只在尾部。
+   */
   async cleanupIncompleteTail(sessionId: number): Promise<number> {
-    return this.cleanupIncompleteTailList(sessionId, await this.getMessages(sessionId));
+    const messages = await this.messageRepo.selectRecentMessagesForTailCleanup(sessionId, INCOMPLETE_TAIL_SCAN_LIMIT);
+    return this.cleanupIncompleteTailList(sessionId, messages);
   }
 
   async cleanupIncompleteTailAfterId(sessionId: number, afterMessageId: number): Promise<number> {
@@ -2078,7 +2132,10 @@ export class SessionService {
     return this.cleanupIncompleteTailList(sessionId, messages);
   }
 
-  private async cleanupIncompleteTailList(sessionId: number, messages: Message[]): Promise<number> {
+  private async cleanupIncompleteTailList(
+    sessionId: number,
+    messages: ReadonlyArray<Pick<Message, 'id' | 'role' | 'toolCalls' | 'toolCallId'>>,
+  ): Promise<number> {
     if (messages.length === 0) return 0;
     let filled = 0;
     for (let i = 0; i < messages.length; i++) {

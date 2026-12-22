@@ -59,6 +59,7 @@ function makeService(options: {
       return [];
     }),
     execute: vi.fn(async () => ({ affectedRows: 1 })),
+    insertMany: vi.fn(async () => undefined),
   };
   let txMessageId = 199;
   const sessionRepo = {
@@ -107,6 +108,8 @@ function makeService(options: {
     selectLatestUserMessagePreviews: vi.fn(async () => []),
     selectRecentUserMessages: vi.fn(async () => []),
     selectValidBoundaryMessage: vi.fn(),
+    selectLatestAssistantMessage: vi.fn(async () => null),
+    selectLatestAssistantMessages: vi.fn(async () => []),
   } as unknown as MessageRepository;
   const agentLookup = {
     findById: vi.fn(async () => null),
@@ -307,6 +310,43 @@ describe('SessionService archive', () => {
     // 提升继承源会话来源（D8），其余字段不串位（projectKey / 模式在上面已断言）
     expect(promoted.source).toBe('desktop');
     expect(sessionRepo.transaction).toHaveBeenCalled();
+  });
+
+  it('promoteSideTaskToMainSession 批量复制消息并按旧新 id 映射 file_change', async () => {
+    const { service, sessionRepo, txDb } = makeService();
+    vi.mocked(sessionRepo.findById).mockResolvedValue({
+      id: 20,
+      userId: 7,
+      title: '边路检查',
+      sessionType: 'SIDE_TASK',
+      phase: 'COMPLETED',
+      executionMode: 'CLOUD',
+      workspace: '/tmp/w',
+    });
+    vi.mocked(sessionRepo.list).mockResolvedValue([]);
+    txDb.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM `message`')) {
+        // 源 id 按 created_at,id 查；目标 id 按 id 查（新会话只有本次复制的行）
+        return sql.includes('ORDER BY created_at ASC, id ASC')
+          ? [{ id: 11 }, { id: 12 }]
+          : [{ id: 801 }, { id: 802 }];
+      }
+      if (sql.includes('message_file_change')) {
+        return [{ id: 1, messageId: 12, sessionId: 20, filePath: 'a.ts', changeType: 'MODIFIED' }];
+      }
+      if (sql.includes('session_todo')) return [];
+      return [];
+    });
+
+    await service.promoteSideTaskToMainSession(20, 7);
+
+    expect(txDb.execute).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO `message`'),
+      [99, 20, 20],
+    );
+    expect(txDb.insertMany).toHaveBeenCalledWith('message_file_change', [
+      expect.objectContaining({ messageId: 802, sessionId: 99, filePath: 'a.ts' }),
+    ]);
   });
 
   it('createSession 落列：未传 source 落 web，传 cli 落 cli', async () => {
@@ -2029,5 +2069,31 @@ describe('SessionService 客户端模型可选（技术方案 2026-11-24 §6.3�
 
     await service.updateModelId(11, AGENT_DEFAULT_MODEL);
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(11, { modelId: AGENT_DEFAULT_MODEL });
+  });
+});
+
+describe('SessionService 最近一条 ASSISTANT 回复（渠道终态单条查询）', () => {
+  it('getLatestAssistantReply 走单条查询并去引用角标，不调用 getMessages', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestAssistantMessage).mockResolvedValue({ id: 12, content: '结论[^1^]，详见通知[^2^]。' });
+    expect(await service.getLatestAssistantReply(7, 'fallback')).toBe('结论，详见通知。');
+    expect(messageRepo.selectLatestAssistantMessage).toHaveBeenCalledWith(7);
+    expect(messageRepo.listBySession).not.toHaveBeenCalled();
+  });
+
+  it('getLatestAssistantReply 无 ASSISTANT 消息时回退 fallback；正文为空串时不回退（与 channelAssistantReply 同口径）', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestAssistantMessage).mockResolvedValue(null);
+    expect(await service.getLatestAssistantReply(7, 'fallback')).toBe('fallback');
+    vi.mocked(messageRepo.selectLatestAssistantMessage).mockResolvedValue({ id: 13, content: '' });
+    expect(await service.getLatestAssistantReply(7, 'fallback')).toBe('');
+  });
+
+  it('getLatestAssistantReplyWithId 返回最后一条 ASSISTANT 的 id 与正文；无消息时 id 为 null', async () => {
+    const { service, messageRepo } = makeService();
+    vi.mocked(messageRepo.selectLatestAssistantMessage).mockResolvedValue({ id: 12, content: '回复[^1^]' });
+    expect(await service.getLatestAssistantReplyWithId(7, 'fallback')).toEqual({ text: '回复', messageId: 12 });
+    vi.mocked(messageRepo.selectLatestAssistantMessage).mockResolvedValue(null);
+    expect(await service.getLatestAssistantReplyWithId(7, 'fallback')).toEqual({ text: 'fallback', messageId: null });
   });
 });

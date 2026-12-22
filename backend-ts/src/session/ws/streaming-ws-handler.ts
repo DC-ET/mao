@@ -127,6 +127,8 @@ export interface WsHandlerDeps {
     /** 客户端选模型的可选性校验（技术方案 2026-11-24 §6.3）：边路会话的 modelId 是客户端参数，不经 createSession。 */
     assertModelSelectableForAgent(modelId: number, agentId: number | null): Promise<void>;
     getMessages(sessionId: number): Promise<Message[]>;
+    /** 最近一条 ASSISTANT 回复文本（单条查询；未提供时回落 getMessages）。 */
+    getLatestAssistantReply?(sessionId: number, fallback: string): Promise<string>;
     getLastUserMessage(sessionId: number): Promise<Message | null>;
     editMessageAndTruncate(sessionId: number, messageId: number, content: string, images: string[]): Promise<Message>;
     deleteMessageById(sessionId: number, messageId: number): Promise<void>;
@@ -2263,8 +2265,10 @@ export class StreamingWsHandler {
     try {
       if (terminalPhase === 'COMPLETED') {
         // 终态正文取最后一条 ASSISTANT 回复（与旧结果推送同源口径）；拿不到时卡片只更新状态行。
-        const messages = await this.deps.sessionService.getMessages(ctx.sessionId);
-        const reply = channelAssistantReply(messages, '');
+        // 优先单条查询，长会话不再全量加载；测试桩未提供该能力时回落 getMessages。
+        const reply = this.deps.sessionService.getLatestAssistantReply != null
+          ? await this.deps.sessionService.getLatestAssistantReply(ctx.sessionId, '')
+          : channelAssistantReply(await this.deps.sessionService.getMessages(ctx.sessionId), '');
         await progress.complete(endpoint, reply.trim(), undefined);
       } else if (terminalPhase === 'CANCELLED') {
         await progress.cancel(endpoint);

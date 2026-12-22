@@ -34,7 +34,6 @@ import { createQueuePositionHelper } from './app-utils.js';
 import { createPersistCancelledHelper } from './app-utils.js';
 import { createPlatformQueueRelay } from './app-utils.js';
 import { AgentFeishuInboundHandler } from './feishu/agent-inbound-handler.js';
-import { channelAssistantReply } from './session/util/citation-markers.js';
 import { wsEvent } from './session/ws/ws-event.js';
 import { WsStreamingEventListener } from './session/ws/ws-streaming-event-listener.js';
 import { buildFeishuProgressCard } from './feishu/progress-card.js';
@@ -213,17 +212,8 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
       // 不在此吞错：读取异常交给 runRetry 的 catch 记录并回落 owner，避免「身份漂移」静默复现。
       getLastRuntimeUserId: async (sessionId: number) =>
         (await d.sessionService.getSession(sessionId)).lastRuntimeUserId ?? null,
-      getLatestAssistantReplyWithId: async (sessionId: number) => {
-        const messages = await d.sessionService.getMessages(sessionId);
-        let messageId: number | null = null;
-        for (let i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].role === 'ASSISTANT') {
-            messageId = messages[i].id ?? null;
-            break;
-          }
-        }
-        return { text: channelAssistantReply(messages, '抱歉，暂时无法生成回复。'), messageId };
-      },
+      getLatestAssistantReplyWithId: (sessionId: number) =>
+        d.sessionService.getLatestAssistantReplyWithId(sessionId, '抱歉，暂时无法生成回复。'),
       getMessages: async (sessionId: number) => d.sessionService.getMessages(sessionId),
     },
     // 群 `/new` 新会话控制：切换在 message.service 的 chat 级锁内完成（含原子 UPDATE）。

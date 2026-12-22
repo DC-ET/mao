@@ -377,7 +377,7 @@ function makeHarness(
   return { service, ...deps };
 }
 
-/** forkParentMessages 用的假事务：按 SQL 关键字返回行，并记录全部 insert。 */
+/** forkParentMessages 用的假事务：按 SQL 关键字返回行，并记录 insert / 批量复制调用。 */
 function fakeTx(rows: {
   messages?: Array<Record<string, unknown>>;
   fileChanges?: unknown[];
@@ -385,27 +385,48 @@ function fakeTx(rows: {
   events?: unknown[];
 }) {
   const inserts: Array<{ table: string; values: Record<string, unknown> }> = [];
+  const messageCopies: Array<{ sql: string; params: unknown[] }> = [];
   let nextId = 500;
+  let copiedMessageIds: number[] = [];
   const tx = {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       if (sql.includes('session_compaction_event')) return rows.events ?? [];
       if (sql.includes('message_file_change')) return rows.fileChanges ?? [];
       if (sql.includes('FROM `message`')) {
+        if (sql.includes('id > ?') && sql.includes('ORDER BY id ASC')) {
+          return copiedMessageIds.map((id) => ({ id }));
+        }
         const cut = params.length > 1 ? Number(params[1]) : null;
-        return cut == null ? rows.messages ?? [] : (rows.messages ?? []).filter((m) => Number(m.id) <= cut);
+        return (rows.messages ?? [])
+          .filter((m) => cut == null || Number(m.id) <= cut)
+          .map((m) => ({ id: Number(m.id) }));
       }
       return [];
     }),
     queryOne: vi.fn(async (sql: string) => {
       if (sql.includes('FROM session_compaction')) return rows.compaction ?? null;
+      if (sql.includes('MAX(id)')) return { maxId: 0 };
       return null;
+    }),
+    execute: vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('INSERT INTO `message`')) {
+        messageCopies.push({ sql, params });
+        const cut = sql.includes('id <= ?') ? Number(params[3]) : null;
+        const source = (rows.messages ?? []).filter((m) => cut == null || Number(m.id) <= cut);
+        copiedMessageIds = source.map(() => nextId++);
+        return { affectedRows: source.length };
+      }
+      return { affectedRows: 1 };
     }),
     insert: vi.fn(async (table: string, values: Record<string, unknown>) => {
       inserts.push({ table, values });
       return nextId++;
     }),
+    insertMany: vi.fn(async (table: string, valuesList: Array<Record<string, unknown>>) => {
+      for (const values of valuesList) inserts.push({ table, values });
+    }),
   };
-  return { tx, inserts };
+  return { tx, inserts, messageCopies };
 }
 
 describe('HarnessService.buildContext and execute', () => {
@@ -1255,7 +1276,7 @@ describe('HarnessService.forkParentMessages', () => {
   }
 
   it('copiesEverythingWhenNoCutPoint', async () => {
-    const { tx, inserts } = fakeTx({
+    const { tx, inserts, messageCopies } = fakeTx({
       messages: messagesWith([1, 2, 3, 4]),
       fileChanges: [{ id: 1, messageId: 2, sessionId: 1, path: 'a.ts', type: 'CREATED' }],
       compaction: { id: 1, sessionId: 1, summaryText: 'sum', lastCompactedMsgId: 2, compactCount: 1 },
@@ -1267,8 +1288,12 @@ describe('HarnessService.forkParentMessages', () => {
     await service.forkParentMessages(1, 10, null);
 
     expect(tx.query.mock.calls[0][0]).not.toContain('id <= ?');
-    expect(inserts.filter((i) => i.table === 'message')).toHaveLength(4);
-    expect(inserts.filter((i) => i.table === 'message').every((i) => i.values.sourceSessionId === 1)).toBe(true);
+    // 消息走服务端 INSERT ... SELECT 批量复制，不再逐条 INSERT
+    expect(messageCopies).toHaveLength(1);
+    expect(messageCopies[0].sql).toContain('INSERT INTO `message`');
+    expect(messageCopies[0].sql).toContain('source_session_id');
+    expect(messageCopies[0].params).toEqual([10, 1, 1]);
+    expect(inserts.filter((i) => i.table === 'message')).toHaveLength(0);
     expect(inserts.filter((i) => i.table === 'message_file_change')).toHaveLength(1);
     // file_change 的 messageId 被重映射到新 ID
     expect(inserts.find((i) => i.table === 'message_file_change')!.values.messageId).not.toBe(2);
@@ -1282,7 +1307,7 @@ describe('HarnessService.forkParentMessages', () => {
   });
 
   it('truncatesAndRemapsCompactionWhenCutPastBoundary', async () => {
-    const { tx, inserts } = fakeTx({
+    const { tx, inserts, messageCopies } = fakeTx({
       messages: messagesWith([1, 2, 3, 4, 5]),
       compaction: { id: 1, sessionId: 1, summaryText: 'sum', lastCompactedMsgId: 2, compactCount: 3 },
       events: [
@@ -1296,8 +1321,9 @@ describe('HarnessService.forkParentMessages', () => {
 
     expect(tx.query.mock.calls[0][0]).toContain('id <= ?');
     expect(tx.query.mock.calls[0][1]).toEqual([1, 4]);
-    expect(inserts.filter((i) => i.table === 'message')).toHaveLength(4);
-    expect(inserts.filter((i) => i.table === 'message').map((i) => i.values.content)).toEqual(['m1', 'm2', 'm3', 'm4']);
+    expect(messageCopies).toHaveLength(1);
+    expect(messageCopies[0].sql).toContain('id <= ?');
+    expect(messageCopies[0].params).toEqual([10, 1, 1, 4]);
     // 压缩记录仍在（边界 2 被复制过来了）；事件只保留 boundary <= 切点 的行，5 被跳过
     expect(inserts.filter((i) => i.table === 'session_compaction')).toHaveLength(1);
     const events = inserts.filter((i) => i.table === 'session_compaction_event');
@@ -1307,7 +1333,7 @@ describe('HarnessService.forkParentMessages', () => {
   });
 
   it('skipsCompactionWhenCutBeforeBoundary', async () => {
-    const { tx, inserts } = fakeTx({
+    const { tx, inserts, messageCopies } = fakeTx({
       messages: messagesWith([1, 2, 3, 4, 5]),
       compaction: { id: 1, sessionId: 1, summaryText: 'sum', lastCompactedMsgId: 3, compactCount: 2 },
       events: [
@@ -1317,16 +1343,17 @@ describe('HarnessService.forkParentMessages', () => {
     const { service } = makeHarness({ db: { transaction: vi.fn(async (fn: (t: unknown) => unknown) => fn(tx)) } });
     await service.forkParentMessages(1, 10, 2);
 
-    expect(inserts.filter((i) => i.table === 'message')).toHaveLength(2);
+    expect(messageCopies).toHaveLength(1);
+    expect(messageCopies[0].params).toEqual([10, 1, 1, 2]);
     expect(inserts.filter((i) => i.table === 'session_compaction')).toHaveLength(0);
     expect(inserts.filter((i) => i.table === 'session_compaction_event')).toHaveLength(0);
   });
 
   it('keepsRawHistoryWhenNoCompactionRecord', async () => {
-    const { tx, inserts } = fakeTx({ messages: messagesWith([1, 2]) });
+    const { tx, inserts, messageCopies } = fakeTx({ messages: messagesWith([1, 2]) });
     const { service } = makeHarness({ db: { transaction: vi.fn(async (fn: (t: unknown) => unknown) => fn(tx)) } });
     await service.forkParentMessages(1, 10, null);
-    expect(inserts.filter((i) => i.table === 'message')).toHaveLength(2);
+    expect(messageCopies).toHaveLength(1);
     expect(inserts.filter((i) => i.table === 'session_compaction')).toHaveLength(0);
   });
 });

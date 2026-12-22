@@ -411,6 +411,36 @@ describe('MessageRepository', () => {
     expect(params).toEqual([3, 12]);
   });
 
+  it('selectNextUserStamp takes the next USER stamp after the id (run trace page upper bound)', async () => {
+    const db = mockDb({ id: 15, createdAt: '2026-10-13 08:05:00' }, []);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectNextUserStamp(3, 12)).toEqual({ id: 15, createdAt: '2026-10-13 08:05:00' });
+    const [sql, params] = db.queryOne.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain("role = 'USER'");
+    expect(sql).toContain('deleted = 0');
+    expect(sql).toContain('id > ?');
+    expect(sql).toContain('ORDER BY id ASC');
+    expect(sql).toContain('LIMIT 1');
+    expect(params).toEqual([3, 12]);
+    db.queryOne.mockResolvedValueOnce(null);
+    expect(await repo.selectNextUserStamp(3, 12)).toBeNull();
+  });
+
+  it('selectDeclaredToolCallIds matches only wanted ids via JSON_TABLE without pulling full tool_calls', async () => {
+    const db = mockDb(null, [{ id: 'tc1' }, { id: 'tc2' }]);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectDeclaredToolCallIds(3, ['tc1', 'tc2'])).toEqual(['tc1', 'tc2']);
+    const [sql, params] = db.query.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain('JSON_TABLE(m.tool_calls');
+    expect(sql).toContain("m.role = 'ASSISTANT'");
+    expect(sql).toContain('m.tool_calls IS NOT NULL');
+    expect(sql).toContain('DISTINCT');
+    expect(params).toEqual([JSON.stringify(['tc1', 'tc2']), 3]);
+    db.query.mockClear();
+    expect(await repo.selectDeclaredToolCallIds(3, [])).toEqual([]);
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
   // 记录详情下钻（技术方案 2026-10-22-run-trace-deep-dive §5.3）：按 tool_call_id 反查。
   // tool_calls 是 MySQL JSON 列，取出来是 `"id": "call_x"`（带空格），用 JSON_CONTAINS 精确匹配。
   it('selectAssistantByToolCallId matches the declaring assistant message via JSON_CONTAINS', async () => {
@@ -437,6 +467,48 @@ describe('MessageRepository', () => {
     expect(await repo.selectAssistantByToolCallId(3, '')).toBeNull();
     expect(await repo.selectToolMessageByCallId(3, '')).toBeNull();
     expect(db.queryOne).not.toHaveBeenCalled();
+  });
+
+  it('selectRecentMessagesForTailCleanup 倒序 LIMIT 取尾部轻列后翻回正序，limit 钳到 1~1000', async () => {
+    const db = mockDb(null, [
+      { id: 9, role: 'USER', toolCalls: null, toolCallId: null },
+      { id: 8, role: 'ASSISTANT', toolCalls: '[]', toolCallId: null },
+    ]);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectRecentMessagesForTailCleanup(3, 5000)).toEqual([
+      { id: 8, role: 'ASSISTANT', toolCalls: '[]', toolCallId: null },
+      { id: 9, role: 'USER', toolCalls: null, toolCallId: null },
+    ]);
+    const [sql, params] = db.query.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain('SELECT id, role, tool_calls, tool_call_id FROM `message`');
+    expect(sql).toContain('deleted = 0');
+    expect(sql).toContain('ORDER BY id DESC LIMIT ?');
+    expect(params).toEqual([3, 1000]);
+  });
+
+  it('selectLatestAssistantMessage 单条取最近回复，按 created_at, id 倒序（避免倒扫 PRIMARY）', async () => {
+    const db = mockDb({ id: 12, content: '最新回复' }, []);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectLatestAssistantMessage(3)).toEqual({ id: 12, content: '最新回复' });
+    const [sql, params] = db.queryOne.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain("role = 'ASSISTANT'");
+    expect(sql).toContain('deleted = 0');
+    expect(sql).toContain('ORDER BY created_at DESC, id DESC');
+    expect(sql).toContain('LIMIT 1');
+    expect(sql).not.toContain('SELECT *');
+    expect(params).toEqual([3]);
+  });
+
+  it('selectLatestAssistantMessages 倒序取最近若干条 ASSISTANT，limit 钳到 1~100', async () => {
+    const db = mockDb(null, [{ id: 9, content: '最近' }, { id: 8, content: '更早' }]);
+    const repo = new MessageRepository(db as never);
+    expect(await repo.selectLatestAssistantMessages(3, 500)).toEqual([{ id: 9, content: '最近' }, { id: 8, content: '更早' }]);
+    const [sql, params] = db.query.mock.calls.at(-1) as [string, unknown[]];
+    expect(sql).toContain("role = 'ASSISTANT'");
+    expect(sql).toContain('ORDER BY created_at DESC, id DESC');
+    expect(params).toEqual([3, 100]);
+    await repo.selectLatestAssistantMessages(3, 0);
+    expect(db.query.mock.calls.at(-1)?.[1]).toEqual([3, 1]);
   });
 
   it('selectToolMessageByCallId takes the TOOL row by exact tool_call_id', async () => {

@@ -62,10 +62,35 @@ export function expensiveCostToMicros(cost: number): number {
   return Math.round(bounded * 1_000_000);
 }
 
-interface UserStamp {
-  id: number;
-  createdAt: string | null;
-  updatedAt: string | null;
+/** 多个 run 时间窗 [lower, upper) 的并集外边界；任一侧任一窗开放则该侧开放。 */
+function activityWindowBounds(windows: Array<{ lower: string | null; upper: string | null }>): {
+  lower: string | null;
+  upper: string | null;
+} {
+  let lower: string | null = null;
+  let upper: string | null = null;
+  let lowerOpen = false;
+  let upperOpen = false;
+  for (const window of windows) {
+    if (window.lower == null) lowerOpen = true;
+    else if (lower == null || window.lower < lower) lower = window.lower;
+    if (window.upper == null) upperOpen = true;
+    else if (upper == null || window.upper > upper) upper = window.upper;
+  }
+  return { lower: lowerOpen ? null : lower, upper: upperOpen ? null : upper };
+}
+
+/** 合并多路活动查询结果，按主键升序（与旧全会话查询的 id ASC 顺序一致）并去重。 */
+function mergeActivities(...lists: SessionActivity[][]): SessionActivity[] {
+  const byId = new Map<number, SessionActivity>();
+  const rest: SessionActivity[] = [];
+  for (const list of lists) {
+    for (const activity of list) {
+      if (activity.id != null) byId.set(activity.id, activity);
+      else rest.push(activity);
+    }
+  }
+  return [...byId.values(), ...rest].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
 }
 
 /** 一条助手消息声明的工具调用（tool_calls 数组元素）。 */
@@ -112,38 +137,73 @@ export class RunTraceService {
       return { runs: [], hasMore: false, unattributed: null };
     }
 
-    // 全局用户消息时钟戳：run 时间窗上界、编辑切点、未归属边界共用，不按页各查一遍
-    const userStamps = await this.messageRepo.selectUserStamps(sessionId);
-    const stampById = new Map<number, UserStamp>();
-    for (const stamp of userStamps) {
-      if (stamp.id != null) stampById.set(stamp.id, { id: stamp.id, createdAt: stamp.createdAt ?? null, updatedAt: stamp.updatedAt ?? null });
-    }
-    const ascendingIds = [...stampById.keys()].sort((a, b) => a - b);
-    const firstUserCreatedAt = ascendingIds.length > 0 ? stampById.get(ascendingIds[0])?.createdAt ?? null : null;
-
     if (pageAnchors.length === 0) {
-      // 会话没有任何用户消息：全部调用与活动进未归属
-      const calls = await this.llmCallRepo.selectBySessionWindow(sessionId, null, null);
-      const activities = await this.activityRepo.selectBySessionAll(sessionId);
+      // 会话没有任何用户消息：全部调用与活动进未归属（无用户消息通常不存在长会话）
+      const [calls, activities] = await Promise.all([
+        this.llmCallRepo.selectBySessionWindow(sessionId, null, null),
+        this.activityRepo.selectBySessionWindow(sessionId, null, null),
+      ]);
       return { runs: [], hasMore: false, unattributed: buildUnattributed(calls, activities, query) };
     }
 
-    const activities = await this.activityRepo.selectBySessionAll(sessionId);
-    const compactionEvents = await this.compactionEventRepo.selectBySessionId(sessionId);
+    const firstPage = query.beforeRunId == null;
+    const ascendingAnchors = [...pageAnchors].sort((a, b) => a.id! - b.id!);
+    // 本页最上方 run 的时间窗上界是它的下一条现存用户消息（第一页最新 run 上界开放）；
+    // 第一页的未归属边界只查会话首条用户消息，不再拉全量用户消息时间戳。
+    const [topBoundary, firstUserStamp] = await Promise.all([
+      firstPage
+        ? Promise.resolve(null)
+        : this.messageRepo.selectNextUserStamp(sessionId, ascendingAnchors[ascendingAnchors.length - 1].id!),
+      firstPage ? this.messageRepo.selectFirstUserStamp(sessionId) : Promise.resolve(null),
+    ]);
+    const firstUserCreatedAt = firstUserStamp?.createdAt ?? null;
 
-    // 每个 run 的消息主干与时间窗 LLM 调用（窗口互不相交，并行取）
-    const runInputs: RunInput[] = await Promise.all(pageAnchors.map(async (anchor) => {
-      const upperId = nextIdAbove(ascendingIds, anchor.id!);
-      const upperCreatedAt = upperId != null ? stampById.get(upperId)?.createdAt ?? null : null;
-      const [messages, calls] = await Promise.all([
-        this.messageRepo.selectRange(sessionId, anchor.id!, upperId),
-        this.llmCallRepo.selectBySessionWindow(sessionId, anchor.createdAt ?? null, upperCreatedAt),
-      ]);
-      return { anchor, upperId, upperCreatedAt, messages, calls };
-    }));
+    // 页内相邻用户消息即每个 run 的排他上界；最上方一条用 topBoundary。
+    const upperById = new Map<number, { upperId: number | null; upperCreatedAt: string | null }>();
+    ascendingAnchors.forEach((anchor, index) => {
+      const next = index + 1 < ascendingAnchors.length ? ascendingAnchors[index + 1] : topBoundary;
+      upperById.set(anchor.id!, { upperId: next?.id ?? null, upperCreatedAt: next?.createdAt ?? null });
+    });
+    const activityBounds = activityWindowBounds(
+      pageAnchors.map((anchor) => ({
+        lower: anchor.createdAt ?? null,
+        upper: upperById.get(anchor.id!)?.upperCreatedAt ?? null,
+      })),
+    );
+
+    // 每个 run 的消息主干 / 时间窗 LLM 调用、本页时间窗活动、第一页未归属活动并行取
+    const [runInputs, windowActivities, beforeFirstActivities] = await Promise.all([
+      Promise.all(pageAnchors.map(async (anchor) => {
+        const runBounds = upperById.get(anchor.id!)!;
+        const [messages, calls] = await Promise.all([
+          this.messageRepo.selectRange(sessionId, anchor.id!, runBounds.upperId),
+          this.llmCallRepo.selectBySessionWindow(sessionId, anchor.createdAt ?? null, runBounds.upperCreatedAt),
+        ]);
+        return { anchor, upperId: runBounds.upperId, upperCreatedAt: runBounds.upperCreatedAt, messages, calls };
+      })),
+      this.activityRepo.selectBySessionWindow(sessionId, activityBounds.lower, activityBounds.upper),
+      firstPage && firstUserCreatedAt != null
+        ? this.activityRepo.selectBySessionWindow(sessionId, null, firstUserCreatedAt)
+        : Promise.resolve([] as SessionActivity[]),
+    ]);
 
     // 消息索引：tool_call_id -> 声明它的助手消息 / 工具消息（只索引本页 run 的现存消息）
     const { declByCallId, toolMessageByCallId } = indexRunMessages(runInputs);
+
+    // 迟到活动兜底：本页消息声明、但 created_at 落在本页时间窗之外的 tool_call_id 精确补查
+    const loadedActivities = mergeActivities(windowActivities, beforeFirstActivities);
+    const loadedCallIds = new Set<string>();
+    for (const activity of loadedActivities) {
+      const callId = parseDetailToolCallId(activity.detailJson);
+      if (callId != null) loadedCallIds.add(callId);
+    }
+    const missingDeclaredCallIds = [...declByCallId.keys()].filter((callId) => !loadedCallIds.has(callId));
+    const lateActivities = missingDeclaredCallIds.length > 0
+      ? await this.activityRepo.selectBySessionAndToolCallIds(sessionId, missingDeclaredCallIds)
+      : [];
+    const activities = mergeActivities(loadedActivities, lateActivities);
+
+    const compactionEvents = await this.compactionEventRepo.selectBySessionId(sessionId);
 
     // 活动归属：有 tool_call_id 且对得上本页现存消息 → 按消息归（即使 created_at 落在窗外）；
     // 对得上全会话消息但声明消息不在本页 → 归属另一个 run，本页不出现；
@@ -153,14 +213,14 @@ export class RunTraceService {
       activities,
       runInputs,
       declByCallId,
-      { firstPage: query.beforeRunId == null, firstUserCreatedAt },
+      { firstPage, firstUserCreatedAt },
     );
 
     const runs = runInputs.map((input, runIndex) =>
       this.buildRun(input, activitiesByRun[runIndex], compactionEvents, toolMessageByCallId, activityByCallId, query),
     );
 
-    const unattributed = query.beforeRunId == null
+    const unattributed = firstPage
       ? buildUnattributed(
         await this.llmCallRepo.selectBySessionWindow(sessionId, null, firstUserCreatedAt),
         unattributedActivities,
@@ -169,16 +229,6 @@ export class RunTraceService {
       : null;
 
     return { runs, hasMore, unattributed };
-  }
-
-  /** 全会话现存助手消息声明的 tool_call_id：迟到活动据此判断归属 run 是否在本页（一次查询，惰性）。 */
-  private async sessionDeclaredCallIds(sessionId: number): Promise<Set<string>> {
-    const rows = await this.messageRepo.selectAssistantToolCalls(sessionId);
-    const ids = new Set<string>();
-    for (const row of rows) {
-      for (const call of parseToolCalls(row.toolCalls)) ids.add(call.id);
-    }
-    return ids;
   }
 
   /**
@@ -198,10 +248,19 @@ export class RunTraceService {
     activityByCallId: Map<string, SessionActivity>;
     unattributedActivities: SessionActivity[];
   }> {
+    // 跨页守卫只查候选活动里对不上本页消息的 tool_call_id（有界返回，不全量解析工具声明）
+    const unmatchedCallIds = new Set<string>();
+    for (const activity of activities) {
+      const toolCallId = parseDetailToolCallId(activity.detailJson);
+      if (toolCallId != null && !declByCallId.has(toolCallId)) unmatchedCallIds.add(toolCallId);
+    }
+    const declaredElsewhere = unmatchedCallIds.size > 0
+      ? new Set(await this.messageRepo.selectDeclaredToolCallIds(sessionId, [...unmatchedCallIds]))
+      : new Set<string>();
+
     const activityByCallId = new Map<string, SessionActivity>();
     const activitiesByRun: SessionActivity[][] = runInputs.map(() => []);
     const unattributedActivities: SessionActivity[] = [];
-    let sessionDeclaredCallIds: Set<string> | null = null;
     for (const activity of activities) {
       const toolCallId = parseDetailToolCallId(activity.detailJson);
       if (toolCallId != null) {
@@ -214,8 +273,7 @@ export class RunTraceService {
         // 迟到插入：created_at 已落进别的 run 时间窗，但 tool_call_id 对准的助手消息
         // 属于另一个 run。按时间窗兜底会让它在两组各出现一次、成败重复计数，
         // 因此直接不出现（定位到归属 run 时才按消息正确归属）。
-        sessionDeclaredCallIds ??= await this.sessionDeclaredCallIds(sessionId);
-        if (sessionDeclaredCallIds.has(toolCallId)) continue;
+        if (declaredElsewhere.has(toolCallId)) continue;
       }
       const runIndex = findRunIndexByTime(runInputs, activity.createdAt ?? null);
       if (runIndex >= 0) {
@@ -615,14 +673,6 @@ function previewOf(content: string | null | undefined, max = 80): string {
   // IM 来源（飞书 / 钉钉群聊）落库的是给模型看的段落包装，轨迹里只显示用户正文
   text = stripPromptSectionsForDisplay(text).replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max)}…` : text;
-}
-
-/** 下一个更大的现存用户消息 id（排他上界）；没有则 null（上界开放）。 */
-function nextIdAbove(ascendingIds: number[], id: number): number | null {
-  for (const candidate of ascendingIds) {
-    if (candidate > id) return candidate;
-  }
-  return null;
 }
 
 /**

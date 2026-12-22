@@ -63,6 +63,7 @@ function makeService() {
     selectLastUserMessage: vi.fn(async () => null),
     selectFirstUserStamp: vi.fn(async () => null),
     selectPreviousUserStamp: vi.fn(async () => null),
+    selectRecentMessagesForTailCleanup: vi.fn(async () => []),
   };
   const fileChangeRepo = {
     listBySession: vi.fn(async () => []),
@@ -399,7 +400,19 @@ describe('SessionService extra', () => {
       { id: 3, role: 'TOOL', content: 'ok', toolCallId: 'tc1' },
       { id: 4, role: 'USER', content: 'continue' },
     ]);
+    // cleanupIncompleteTail 只取尾部轻列（不倒全量 listBySession）
+    messageRepo.listBySession.mockClear();
+    messageRepo.selectRecentMessagesForTailCleanup.mockResolvedValue([
+      { id: 1, role: 'USER' },
+      { id: 2, role: 'ASSISTANT', toolCalls: JSON.stringify([
+        { id: 'tc1', function: { name: 'shell' } }, { id: 'tc2', function: { name: 'read_file' } },
+      ]) },
+      { id: 3, role: 'TOOL', toolCallId: 'tc1' },
+      { id: 4, role: 'USER' },
+    ]);
     expect(await service.cleanupIncompleteTail(11)).toBeGreaterThan(0);
+    expect(messageRepo.selectRecentMessagesForTailCleanup).toHaveBeenCalledWith(11, 200);
+    expect(messageRepo.listBySession).not.toHaveBeenCalled();
     expect(messageRepo.insert).toHaveBeenCalledWith(expect.objectContaining({
       role: 'TOOL', toolCallId: 'tc2',
     }));

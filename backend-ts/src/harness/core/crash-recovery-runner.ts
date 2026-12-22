@@ -655,10 +655,9 @@ export class CrashRecoveryRunner {
   }
 
   private async latestAssistantReply(sessionId: number): Promise<string> {
-    const messages = await this.sessionService.getMessages?.(sessionId) ?? [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (message.role !== 'ASSISTANT') continue;
+    // 只取最近 20 条 ASSISTANT（新→旧）：长会话上万条时不再全量加载，找最后一条有可见正文的回复。
+    const messages = await this.sessionService.getLatestAssistantMessages?.(sessionId, 20) ?? [];
+    for (const message of messages) {
       const text = this.sessionService.extractVisibleText?.(message.content ?? null) ?? message.content;
       if (text != null && text.trim() !== '') {
         // 渠道卡片不渲染来源区，[^n^] 标记原样露出会像没渲染干净的模板变量（与正常终态的
