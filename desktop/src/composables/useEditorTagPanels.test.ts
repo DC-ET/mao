@@ -406,6 +406,55 @@ describe('keyboard layering', () => {
     expect(panels.handleEditorKeyDown(null, keyEvent('Enter'))).toBe(true)
     expect(onEnter).toHaveBeenCalledTimes(2)
   })
+
+  // 唯一匹配回填（用户诉求：面板只剩一条时不必先按方向键）
+  function makeAutoPanels(singleMatch: () => boolean) {
+    editor = makeEditor()
+    const quickHandle = { ...panelHandle(), singleMatch: vi.fn(singleMatch) }
+    const onEnter = vi.fn()
+    const panels = useEditorTagPanels({
+      editorRef: shallowRef(editor),
+      quickCommandPanelRef: ref<EditorPanelHandle | undefined>(quickHandle),
+      fileReferencePanelRef: ref<EditorPanelHandle | undefined>(panelHandle()),
+      getContext: () => ({ ...CLOUD_CTX }),
+      autoComplete: true,
+      onEnter,
+    })
+    return { panels, quickHandle, onEnter }
+  }
+
+  it('自动补全且未浏览、面板报唯一匹配时：Enter 回填，不发送', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { skills: [{ type: 'skill', name: 'run_plan_goal', description: '' }], commands: [] } })
+    const { panels, quickHandle, onEnter } = makeAutoPanels(() => true)
+    typeParagraph(editor!, 'run')
+    panels.handleEditorUpdate()
+    await vi.waitFor(() => expect(panels.commandPanelVisible.value).toBe(true))
+    expect(panels.handleEditorKeyDown(null, keyEvent('Enter'))).toBe(true)
+    expect(quickHandle.confirmSelection).toHaveBeenCalledTimes(1)
+    expect(onEnter).not.toHaveBeenCalled()
+  })
+
+  it('未浏览但面板报非唯一匹配时：Enter 仍发送（不抢消息发送）', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { skills: [{ type: 'skill', name: 'run_plan_goal', description: '' }], commands: [] } })
+    const { panels, quickHandle, onEnter } = makeAutoPanels(() => false)
+    typeParagraph(editor!, 'run')
+    panels.handleEditorUpdate()
+    await vi.waitFor(() => expect(panels.commandPanelVisible.value).toBe(true))
+    expect(panels.handleEditorKeyDown(null, keyEvent('Enter'))).toBe(true)
+    expect(quickHandle.confirmSelection).not.toHaveBeenCalled()
+    expect(onEnter).toHaveBeenCalledTimes(1)
+  })
+
+  it('唯一匹配 + IME 组合态：Enter 仍放行（确认候选字，不回填不发送）', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { skills: [{ type: 'skill', name: 'run_plan_goal', description: '' }], commands: [] } })
+    const { panels, quickHandle, onEnter } = makeAutoPanels(() => true)
+    typeParagraph(editor!, 'run')
+    panels.handleEditorUpdate()
+    await vi.waitFor(() => expect(panels.commandPanelVisible.value).toBe(true))
+    expect(panels.handleEditorKeyDown(null, keyEvent('Enter', { isComposing: true }))).toBe(false)
+    expect(quickHandle.confirmSelection).not.toHaveBeenCalled()
+    expect(onEnter).not.toHaveBeenCalled()
+  })
 })
 
 // ── 自动补全（autoComplete=true，ChatInput 配置） ──

@@ -57,6 +57,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import type { QuickCommand } from '../../types/quick-command'
+import { isSingleNamePrefixMatch } from '../../utils/quick-command-match'
 
 const props = defineProps<{
   visible: boolean
@@ -134,6 +135,15 @@ function confirmSelection() {
   if (item) selectItem(item)
 }
 
+/**
+ * 列表是否只剩「一个名称前缀命中项」：自动补全面板未浏览时 Enter 据此回填（ChatInput 的唯一匹配规则）。
+ * 必须同时要求名称以过滤词开头——面板本身按「名称或描述 includes」过滤，只靠描述命中的单条
+ * （正文里出现 run / review 这类常见词）不应抢 Enter，否则又回到劫持发送的老问题。
+ */
+function singleMatch(): boolean {
+  return isSingleNamePrefixMatch(filteredItems.value, props.filter)
+}
+
 function scrollToSelected() {
   nextTick(() => {
     const panel = rootRef.value
@@ -144,7 +154,7 @@ function scrollToSelected() {
   })
 }
 
-defineExpose({ moveUp, moveDown, confirmSelection })
+defineExpose({ moveUp, moveDown, confirmSelection, singleMatch })
 </script>
 
 <style scoped>

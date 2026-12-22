@@ -40,6 +40,7 @@
 | 共享载体 | 新建 composable `desktop/src/composables/useEditorTagPanels.ts`，ChatInput 与 MessageEditEditor 共用 | 检测/插入/加载/键盘逻辑单一来源，避免双份漂移（editor-tags.ts 抽取先例）；两个面板组件本就只服务输入场景 |
 | 两端差异参数化 | `slashTriggers`（ChatInput `['/','、']`；编辑态 `['/']`）、`autoComplete`（ChatInput `true`；编辑态 `false`）、`onEnter`/`onEscape` 回落、`anchorEl`（翻转测量锚点） | 差异全部收敛为入参，composable 内不出现「当前是不是编辑态」分支 |
 | 编辑态 Enter 语义 | 面板开时 Enter **恒确认选中**（不传 `onEnter`） | 编辑态没有「发送」概念；显式 `/` 唤起即明确意图，与 ChatInput `detectSlashTrigger` 置 `userNavigatedPanel=true`（:907）同口径 |
+| ChatInput 唯一匹配 Enter 回填（2026-12-22 追加） | 自动补全弹出且用户未浏览时，若面板只剩一个「名称前缀命中项」→ Enter 确认选中回填；否则维持原发送语义 | 反馈：面板已定位到唯一指令（输入 `run` → `run_plan_goal`）却把前缀发出去，反直觉。判据由面板 `singleMatch()` 提供（`utils/quick-command-match.ts`，仅名称前缀命中、描述命中的单条不算），保留 F5「自动弹面板不劫持 Enter」的主体语义 |
 | 面板定位 | 面板组件加 `placement: 'top'｜'bottom'`；宿主测量「编辑器上沿 → 最近滚动祖先上沿」距离 < 328px（320 max-height + 8px 边距）时翻转向下；composable 在面板打开后 `nextTick` 计算 | 短会话场景向上弹出必被 `.messages` 裁掉；`teleport + fixed` 需补滚动监听且丢失「面板跟随锚点」特性，否决 |
 | ChatInput 定位 | 不传 `anchorEl` → `placement` 恒 `'top'` | 主输入框宿主在滚动容器外，无裁剪问题；主链路零行为变化 |
 | 确认出口 | 不变：MessageEditEditor 继续 emit `getText({ blockSeparator: '\n' })`（:67-70） | chip 的 `renderText` 还原标记，载荷与 textarea 时代逐字节一致；后端/WS/乐观截断/失败回滚零改动 |

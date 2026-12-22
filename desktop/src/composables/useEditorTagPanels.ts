@@ -25,6 +25,11 @@ export interface EditorPanelHandle {
   moveUp(): void
   moveDown(): void
   confirmSelection(): void
+  /**
+   * 列表是否只剩一个「名称前缀命中项」（仅 QuickCommandPanel 提供）。
+   * 自动补全面板未浏览时 Enter 的回填判据；不提供则按原逻辑走发送。
+   */
+  singleMatch?(): boolean
 }
 
 export interface EditorTagPanelContext {
@@ -558,6 +563,13 @@ export function useEditorTagPanels(opts: EditorTagPanelsOptions) {
         // 记忆当前词与 Esc 关闭语义一致：同一词继续输入不再自动弹出。
         // 发送/换行的最终裁决经 onEnter 交回调用方（触屏裁决见 ChatInput；编辑态不传 → 回落换行）
         if (!userNavigatedPanel) {
+          // 例外：列表只剩一个名称前缀命中项（用户打到 `run` → 唯一 `run_plan_goal`）时 Enter 回填，
+          // 不必先按方向键。判据由面板给（含「只靠描述命中不算」），仍属用户此刻的唯一指向。
+          if (quickCommandPanelRef.value?.singleMatch?.()) {
+            event.preventDefault()
+            quickCommandPanelRef.value.confirmSelection()
+            return true
+          }
           if (panelAutoOpened.value) dismissedWord = currentFilterWord
           closePanel()
           if (!opts.onEnter) return false
