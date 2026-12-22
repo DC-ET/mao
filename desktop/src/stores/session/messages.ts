@@ -161,8 +161,19 @@ function findSpawnCallIndex(list: ChatMessage[], childSessionId: number): number
 export function createMessageRuntimeModule(ctx: {
   getActiveSessionId: () => string | null
   syncSideTaskPendingCount: (sessionId: string, field: 'pendingApprovalCount' | 'pendingQuestionCount', count: number) => void
+  syncSessionPendingCount: (sessionId: string, field: 'pendingApprovalCount' | 'pendingQuestionCount', count: number) => void
 }) {
-  const { getActiveSessionId, syncSideTaskPendingCount } = ctx
+  const { getActiveSessionId, syncSideTaskPendingCount, syncSessionPendingCount } = ctx
+
+  /** 实时待处理计数回写：边路任务缓存 + 会话实体自身字段（主会话 Tab / 卡片角标读该字段）。 */
+  function syncPendingCount(
+    sessionId: string,
+    field: 'pendingApprovalCount' | 'pendingQuestionCount',
+    count: number,
+  ) {
+    syncSideTaskPendingCount(sessionId, field, count)
+    syncSessionPendingCount(sessionId, field, count)
+  }
 
   // Multi-session message cache — keyed by sessionId
   const sessionMessages = ref<Map<string, ChatMessage[]>>(new Map())
@@ -1580,7 +1591,7 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     const current = sessionPendingApprovals.value.get(sid) ?? 0
     sessionPendingApprovals.value.set(sid, current + 1)
-    syncSideTaskPendingCount(sid, 'pendingApprovalCount', current + 1)
+    syncPendingCount(sid, 'pendingApprovalCount', current + 1)
   }
 
   function decrementPendingApproval(sessionId: string) {
@@ -1593,7 +1604,7 @@ export function createMessageRuntimeModule(ctx: {
     } else {
       sessionPendingApprovals.value.delete(sid)
     }
-    syncSideTaskPendingCount(sid, 'pendingApprovalCount', next)
+    syncPendingCount(sid, 'pendingApprovalCount', next)
   }
 
   // --- Queue message actions ---
@@ -1731,7 +1742,7 @@ export function createMessageRuntimeModule(ctx: {
     if (!list.some(q => q.requestId === question.requestId)) {
       list.push(question)
       sessionPendingQuestions.value.set(sid, [...list])
-      syncSideTaskPendingCount(sid, 'pendingQuestionCount', list.length)
+      syncPendingCount(sid, 'pendingQuestionCount', list.length)
     }
   }
 
@@ -1742,12 +1753,12 @@ export function createMessageRuntimeModule(ctx: {
     const next = list.filter(q => q.requestId !== requestId)
     sessionPendingQuestions.value.set(sid, next)
     // 仅在客户端确实追踪该会话的提问时才回写计数，避免迟到的取消事件误清仍待回答的 VO 计数
-    syncSideTaskPendingCount(sid, 'pendingQuestionCount', next.length)
+    syncPendingCount(sid, 'pendingQuestionCount', next.length)
   }
 
   function clearAskQuestions(sessionId: string) {
     sessionPendingQuestions.value.delete(String(sessionId))
-    syncSideTaskPendingCount(String(sessionId), 'pendingQuestionCount', 0)
+    syncPendingCount(String(sessionId), 'pendingQuestionCount', 0)
   }
 
   function setExecutionError(sessionId: string, message: string) {

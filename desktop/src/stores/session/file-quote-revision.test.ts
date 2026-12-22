@@ -11,6 +11,7 @@ describe('file quote revision', () => {
     const runtime = createMessageRuntimeModule({
       getActiveSessionId: () => '1',
       syncSideTaskPendingCount: () => {},
+      syncSessionPendingCount: () => {},
     })
     runtime.appendFileChange('1', change('src/a.py'), '/ws')
     runtime.appendFileChange('1', change('src/a.py'), '/ws')

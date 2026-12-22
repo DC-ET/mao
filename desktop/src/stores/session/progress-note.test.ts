@@ -13,6 +13,7 @@ function makeStore() {
   return createMessageRuntimeModule({
     getActiveSessionId: () => '11',
     syncSideTaskPendingCount: () => {},
+    syncSessionPendingCount: () => {},
   })
 }
 
