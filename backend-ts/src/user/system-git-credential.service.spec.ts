@@ -119,10 +119,19 @@ describe('SystemGitCredentialService', () => {
     expect(sql).toContain('SELECT domain FROM system_git_credential ORDER BY domain ASC');
   });
 
-  it('加密输出可用同密钥 decryptAesCbc 还原（与用户凭据同口径；错误密钥解密失败）', async () => {
+  it('加密输出可用同密钥 decryptAesCbc 还原（与用户凭据同口径；错误密钥不能还原原文）', async () => {
     const svc = new SystemGitCredentialService(mockDb() as never, SECRET);
     const created = await svc.create('git.acg.team', 'tok-roundtrip', null);
     expect(decryptAesCbc(created.accessToken, SECRET)).toBe('tok-roundtrip');
-    expect(() => decryptAesCbc(created.accessToken, 'other-secret')).toThrow(BusinessException);
+    // AES-CBC 无认证标签：错误密钥多数会因 PKCS 填充失败抛错，偶发填充碰巧合法时仍会吐出乱码。
+    let wrongKeyPlain: string | undefined;
+    try {
+      wrongKeyPlain = decryptAesCbc(created.accessToken, 'other-secret');
+    } catch (e) {
+      expect(e).toBeInstanceOf(BusinessException);
+    }
+    if (wrongKeyPlain !== undefined) {
+      expect(wrongKeyPlain).not.toBe('tok-roundtrip');
+    }
   });
 });
