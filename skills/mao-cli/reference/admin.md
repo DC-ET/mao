@@ -215,7 +215,7 @@ CLI：`mao audit ...`（见 [audit.md](audit.md)）。
 - **用户 / Agent**：横向排行（Token 排行条尾用 K/M/B）+ 明细表（含调用次数/失败与成本，Token 为完整值；用户侧 Token 明细 / 排行 / 模型页占比均与调用/成本同源，取 `llm_call` 口径，0.0.440 起；明细按 Token 倒序截断，0.0.458 起），可下钻会话列表与调用流水
 - **会话**：窗口 phase 分布 + 会话类型与执行模式 + 实时运行态 + 调用质量面板（首字/总耗时/吞吐 p50/p95）+ 失败切片 Top（模型/场景）
 
-本页阶段分布只统计窗口内创建的会话；失败会话可点链接下钻会话列表（阶段=FAILED）。环比色约定：红=上升、绿=下降。
+本页阶段分布只统计窗口内创建的会话（created_at 口径）；「失败」数按窗口内发生失败统计（落 FAILED 时写入的最近活动时间，老会话当天失败也计入），当前相位快照语义不变：失败后重跑成功会计入完成侧。失败会话可点链接下钻会话列表（阶段=FAILED）。环比色约定：红=上升、绿=下降。
 
 CLI：`mao analytics overview|trends|models|users|agents|sessions` 与各 Tab 对应；旧版一页聚合仍可用 `mao analytics summary --days 7|30|90`（今日 `--days 1`，昨日 `--days 1 --end-offset 1`）。详见 [analytics.md](analytics.md)。
 

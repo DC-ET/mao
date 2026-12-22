@@ -20,6 +20,7 @@ function makeService(overrides: {
     selectExecutionModeCounts: vi.fn(async () => [{ key: 'CLOUD', count: 5 }]),
     countActiveUsers: vi.fn(async () => 1),
     countSessions: vi.fn(async () => 5),
+    countFailedSessions: vi.fn(async () => 0),
     sumMessages: vi.fn(async () => ({ count: 0, tokens: 0 })),
     sumUsageTokens: vi.fn(async () => 0),
     selectLlmCallQualitySummary: vi.fn(async () => ({

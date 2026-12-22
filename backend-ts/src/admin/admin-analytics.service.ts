@@ -171,6 +171,8 @@ export interface AdminAnalyticsStore {
   selectDailyUsageStats(range: AnalyticsRange, granularity?: TrendGranularity): Promise<DailyUsageRow[]>;
   selectLivePhaseCounts(): Promise<PhaseCountRow[]>;
   selectPhaseCounts(range: AnalyticsRange): Promise<PhaseCountRow[]>;
+  /** 窗口内「发生失败」的会话数：时间代理与口径取舍见 AdminAnalyticsDbStore.countFailedSessions 注释。 */
+  countFailedSessions(range: AnalyticsRange): Promise<number>;
   selectSessionCountsByAgent(range: AnalyticsRange): Promise<GroupSessionRow[]>;
   selectMessageStatsByAgent(range: AnalyticsRange): Promise<GroupMessageRow[]>;
   selectSessionCountsByUser(range: AnalyticsRange): Promise<GroupSessionRow[]>;
@@ -267,6 +269,26 @@ export class AdminAnalyticsDbStore implements AdminAnalyticsStore {
        GROUP BY COALESCE(phase, 'IDLE')`,
       [range.startAt, range.endAtExclusive],
     );
+  }
+
+  /**
+   * 窗口结果「失败」口径：phase=FAILED 且 last_activity_at 落在窗口内。
+   *
+   * 不按 created_at 过滤：失败常发生在会话创建数天/数月后（定时任务固定复用创建时的同一个会话），
+   * 按 created_at 会把「今天失败的会话」漏计成 0。选 last_activity_at 而非 updated_at 做失败时间代理：
+   * 落 FAILED 的相位写入（updatePhase / markPhaseIfIn）都同步刷新 last_activity_at，失败后无运行态活动
+   * （touchLastActivity 仅作用于 RUNNING/RESUMING），故该值即进入 FAILED 的时刻；且列上有
+   * idx_session_last_activity 支撑范围扫描。updated_at 无 ON UPDATE、仅 saveMessage/改标题等路径显式刷新，
+   * 改名等无关操作会把老失败会话误带入本窗口。
+   * 「当前 phase 快照」语义保持不变：失败后重跑成功 → phase=COMPLETED，计入完成侧、不再计入失败。
+   * created_at 口径的相位分布（会话结构图、新增会话构成）仍由 selectPhaseCounts 承担。
+   */
+  async countFailedSessions(range: AnalyticsRange): Promise<number> {
+    const row = await this.db.queryOne<{ c: number }>(
+      'SELECT COUNT(*) AS c FROM session WHERE phase = \'FAILED\' AND last_activity_at >= ? AND last_activity_at < ? AND deleted = 0',
+      [range.startAt, range.endAtExclusive],
+    );
+    return Number(row?.c ?? 0);
   }
 
   selectSessionCountsByAgent(range: AnalyticsRange): Promise<GroupSessionRow[]> {
@@ -720,6 +742,7 @@ export class AdminAnalyticsService {
       baseOverview,
       livePhaseRows,
       periodPhaseRows,
+      failedInWindow,
       trends,
       activeUsers,
       previousTotals,
@@ -730,6 +753,7 @@ export class AdminAnalyticsService {
       this.statisticsService.getOverview(),
       this.store.selectLivePhaseCounts(),
       this.store.selectPhaseCounts(range),
+      this.store.countFailedSessions(range),
       this.trends(range),
       this.store.countActiveUsers(range),
       this.previousTotals(previous),
@@ -754,7 +778,8 @@ export class AdminAnalyticsService {
         ...sumTrends(trends),
         activeUsers,
         completedSessions: periodPhases.get('COMPLETED') ?? 0,
-        failedSessions: periodPhases.get('FAILED') ?? 0,
+        // 失败按「窗口内发生失败」口径（countFailedSessions），与 created_at 口径的 phase 分布不同源
+        failedSessions: failedInWindow,
       },
       previousTotals,
       trends,
@@ -774,15 +799,17 @@ export class AdminAnalyticsService {
   ): Promise<Record<string, unknown>> {
     const { range, previous } = this.resolveWindows(days, endOffset);
     const callOpts = { excludeConnectivity: opts?.excludeConnectivity !== false };
-    const [baseOverview, livePhaseRows, periodPhaseRows, trends, activeUsers, previousTotals, quality] = await Promise.all([
-      this.statisticsService.getOverview(),
-      this.store.selectLivePhaseCounts(),
-      this.store.selectPhaseCounts(range),
-      this.trends(range, callOpts),
-      this.store.countActiveUsers(range),
-      this.previousTotals(previous, callOpts),
-      this.store.selectLlmCallQualitySummary(range, callOpts),
-    ]);
+    const [baseOverview, livePhaseRows, periodPhaseRows, failedInWindow, trends, activeUsers, previousTotals, quality] =
+      await Promise.all([
+        this.statisticsService.getOverview(),
+        this.store.selectLivePhaseCounts(),
+        this.store.selectPhaseCounts(range),
+        this.store.countFailedSessions(range),
+        this.trends(range, callOpts),
+        this.store.countActiveUsers(range),
+        this.previousTotals(previous, callOpts),
+        this.store.selectLlmCallQualitySummary(range, callOpts),
+      ]);
 
     const livePhases = phaseMap(livePhaseRows);
     const periodPhases = phaseMap(periodPhaseRows);
@@ -793,7 +820,8 @@ export class AdminAnalyticsService {
       totalTokens: quality.callTokens,
       activeUsers,
       completedSessions: periodPhases.get('COMPLETED') ?? 0,
-      failedSessions: periodPhases.get('FAILED') ?? 0,
+      // 失败按「窗口内发生失败」口径（countFailedSessions），与 created_at 口径的 phase 分布不同源
+      failedSessions: failedInWindow,
       promptTokens: quality.promptTokens,
       cachedTokens: quality.cachedTokens,
       cacheHitRate: qualitySummaryFields(quality).cacheHitRate,
@@ -829,19 +857,21 @@ export class AdminAnalyticsService {
     const { range, previous } = this.resolveWindows(days, endOffset);
     const granularity: TrendGranularity = opts?.granularity === 'hour' ? 'hour' : 'day';
     const callOpts = { excludeConnectivity: opts?.excludeConnectivity !== false };
-    const [trends, activeUsers, previousTotals, quality, prevQuality] = await Promise.all([
+    const [trends, activeUsers, previousTotals, quality, prevQuality, failedInWindow] = await Promise.all([
       this.trends(range, { ...callOpts, granularity }),
       this.store.countActiveUsers(range),
       this.previousTotals(previous, callOpts),
       this.store.selectLlmCallQualitySummary(range, callOpts),
       this.store.selectLlmCallQualitySummary(previous, callOpts),
+      this.store.countFailedSessions(range),
     ]);
     const periodPhases = phaseMap(await this.store.selectPhaseCounts(range));
     const periodTotals = {
       ...sumTrends(trends),
       activeUsers,
       completedSessions: periodPhases.get('COMPLETED') ?? 0,
-      failedSessions: periodPhases.get('FAILED') ?? 0,
+      // 失败按「窗口内发生失败」口径（countFailedSessions），与 created_at 口径的 phase 分布不同源
+      failedSessions: failedInWindow,
       callCount: quality.callCount,
       callFailCount: quality.failCount,
       callCancelledCount: quality.cancelledCount,
@@ -956,21 +986,25 @@ export class AdminAnalyticsService {
   ): Promise<Record<string, unknown>> {
     const { range, previous } = this.resolveWindows(days, endOffset);
     const callOpts = { excludeConnectivity: opts?.excludeConnectivity !== false };
-    const [phaseRows, liveRows, typeRows, modeRows, activeUsers, previousTotals, quality] = await Promise.all([
-      this.store.selectPhaseCounts(range),
-      this.store.selectLivePhaseCounts(),
-      this.store.selectSessionTypeCounts(range),
-      this.store.selectExecutionModeCounts(range),
-      this.store.countActiveUsers(range),
-      this.previousTotals(previous, callOpts),
-      this.store.selectLlmCallQualitySummary(range, callOpts),
-    ]);
+    const [phaseRows, liveRows, typeRows, modeRows, activeUsers, previousTotals, quality, failedInWindow] =
+      await Promise.all([
+        this.store.selectPhaseCounts(range),
+        this.store.selectLivePhaseCounts(),
+        this.store.selectSessionTypeCounts(range),
+        this.store.selectExecutionModeCounts(range),
+        this.store.countActiveUsers(range),
+        this.previousTotals(previous, callOpts),
+        this.store.selectLlmCallQualitySummary(range, callOpts),
+        this.store.countFailedSessions(range),
+      ]);
     const latency = await this.latencyPercentiles(range, callOpts);
     const failTop = await this.failTopSlices(range, callOpts);
     const periodPhases = phaseMap(phaseRows);
     const livePhases = phaseMap(liveRows);
     const completedSessions = periodPhases.get('COMPLETED') ?? 0;
-    const failedSessions = periodPhases.get('FAILED') ?? 0;
+    // 失败按「窗口内发生失败」口径（countFailedSessions）；sessions/completedSessions 仍是
+    // created_at 口径（= 本页相位分布之和），失败率分子分母跨口径仅为近似提示
+    const failedSessions = failedInWindow;
     const sessions = [...periodPhases.values()].reduce((sum, count) => sum + count, 0);
     return {
       period: this.periodMeta(range, previous),

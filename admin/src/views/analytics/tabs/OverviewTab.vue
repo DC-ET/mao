@@ -74,7 +74,7 @@
           </div>
 
           <div class="live-block">
-            <div class="live-block-label">窗口结果 · 随统计周期</div>
+            <div class="live-block-label">窗口结果 · 随统计周期 · 失败按最近活动时间</div>
             <div class="live-grid live-grid--3">
               <div
                 v-for="item in liveWindow"
@@ -258,7 +258,9 @@ const liveWindow = computed<LiveItem[]>(() => {
       tone: 'done',
       path: '/analytics?tab=sessions'
     },
-    { label: '失败', value: fromPhase('FAILED'), tone: 'fail', path: '/sessions?phase=FAILED' },
+    // 失败与已完成不同源：按「窗口内发生失败」计数（时间代理 last_activity_at，老会话当天失败也计入）；
+    // phaseDistribution 是 created_at 口径（窗口内创建的会话当前相位），FAILED 值不能代表当天发生的失败
+    { label: '失败', value: totals.value.failedSessions, tone: 'fail', path: '/sessions?phase=FAILED' },
     { label: '已取消', value: fromPhase('CANCELLED'), tone: 'muted', path: undefined }
   ]
 })

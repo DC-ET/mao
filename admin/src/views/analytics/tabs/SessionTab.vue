@@ -52,7 +52,7 @@
       <template #header>
         <div class="card-header">
           <span>运行态与结局</span>
-          <span class="card-hint">实时 phase 快照 + 窗口完成/失败</span>
+          <span class="card-hint">实时 phase 快照 + 窗口完成/失败（失败按最近活动时间）</span>
         </div>
       </template>
       <div class="live-grid">

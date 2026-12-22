@@ -29,6 +29,8 @@ function buildStore() {
       { phase: 'COMPLETED', count: 5 },
       { phase: 'FAILED', count: 2 },
     ]),
+    // 默认与 selectPhaseCounts 的 FAILED=2 对齐，保证既有 periodTotals 断言成立
+    countFailedSessions: vi.fn(async () => 2),
     selectDailySessionCounts: vi.fn(async () => [{ day: today, count: 4 }]),
     selectDailyMessageStats: vi.fn(async () => [{ day: today, count: 8, tokens: 800 }]),
     selectDailyUsageStats: vi.fn(async () => [{ day: today, totalTokens: 200, callCount: 3 }]),
@@ -261,6 +263,26 @@ describe('AdminAnalyticsService', () => {
     expect(store.listModelsOrderByCreatedDesc).not.toHaveBeenCalled();
     expect(store.listUsers).not.toHaveBeenCalled();
     expect(store.listAgents).not.toHaveBeenCalled();
+  });
+
+  it('overviewFailedSessionsUseFailureWindowNotCreatedWindow', async () => {
+    const statistics = { getOverview: vi.fn(async () => ({})) };
+    const store = buildStore();
+    // 口径回归：老会话当天失败（created_at 在窗口外）也要计入。
+    // selectPhaseCounts(FAILED)=2 是 created_at 口径的相位分布；countFailedSessions=7 是失败窗口口径
+    store.countFailedSessions = vi.fn(async () => 7);
+    const service = new AdminAnalyticsService(statistics as never, store as never);
+
+    const result = (await service.overview(7)) as Record<string, any>;
+
+    expect(result.periodTotals).toMatchObject({ completedSessions: 5, failedSessions: 7 });
+    // 相位分布仍是 created_at 口径（会话结构图 / 新增会话构成依赖它），与失败计数不同源
+    expect(result.phaseDistribution).toEqual(expect.arrayContaining([
+      expect.objectContaining({ phase: 'FAILED', count: 2 }),
+    ]));
+    // 洞察文案使用失败窗口口径：7/(5+7) ≈ 58.3% 触发 warn
+    expect(result.insights.some((item: any) => String(item.text).includes('失败 7 / 已结局 12'))).toBe(true);
+    expect(store.countFailedSessions).toHaveBeenCalledTimes(1);
   });
 
   it('overviewEmptyWindowProducesTeachingInsight', async () => {
