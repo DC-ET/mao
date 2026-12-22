@@ -22,7 +22,7 @@
 | D10 | 响应兼容 | 支持标准二进制音频（`audio/*`）与网关 base64 JSON 变体（`{audio:{data}}` / `{data}` / `{b64_json}`，兼容 data URI 前缀）；错误体脱敏透传 |
 | D11 | 失败与回退 | 不做跨协议自动回退；429/5xx 沿用 `OpenAiLlmAdapter` 同款重试与超时配置；`stream()` 抛 `unsupported_protocol` |
 | D12 | 用量口径 | `llm_call` 照常落记录（scene、protocol、耗时、成功/失败），token 记 0、成本不产生（未配价时 `cost_micros` 为 NULL，聚合忽略）；文档注明该协议按字符计费、响应无 usage |
-| D13 | 默认与存量 | 新建 audio 模型默认协议仍为 `openai-compatible`；存量零迁移，仅 V246 增加 `tts_voice` 列（默认空串） |
+| D13 | 默认与存量 | 新建 audio 模型默认协议仍为 `openai-compatible`；存量零迁移，仅 V250 增加 `tts_voice` 列（默认空串） |
 | D14 | 门禁放行范围 | 默认语音模型、Agent 绑定语音模型、无默认时首个启用语音模型兜底，三条解析路径全链路放行 `openai-speech` |
 | D15 | 工具 voice schema | 自由字符串 + 描述给示例，仅做 trim 与长度 ≤64 校验；`speed` 声明为 number（0.25~4），不传默认 1.0 |
 
@@ -60,7 +60,7 @@
 | P2 | 新增 `OpenAiSpeechLlmAdapter`（实现 `LlmAdapter`）：请求 `POST {baseUrl}/audio/speech`，映射 `{model,input,voice,response_format,speed?}`，兼容二进制与 base64 JSON 响应，统一包装为现有 audio 响应形态；`stream()` 抛 `unsupported_protocol`；接入 `LlmAdapterFacade` | D2、D10、D11 |
 | P3 | 连通性测试装配：为 `create-app.ts` 的 `llmChatClients` 注册 `openai-speech` 客户端；三处调用方配置构造与 `llmModelToConfig` 透传 `ttsVoice` | D2、D14 |
 | P4 | 门禁全链路放行 `openai-speech`：默认语音模型守卫、Agent 绑定校验、特色工具解析判定、仓储 SQL（`findFirstActiveAudioModel` / `AUDIO_PROTOCOL_SQL`）、`text_to_speech` 工具协议门禁 | D14 |
-| P5 | 模型 `tts_voice` 全链路：V246 迁移加列；`LlmModel` / 仓储 / `ModelService` / 路由 DTO / `ModelVO` 读写透传；仅 audio + `openai-speech` 保存，空=alloy，长度 ≤64 | D4、D8、D13 |
+| P5 | 模型 `tts_voice` 全链路：V250 迁移加列；`LlmModel` / 仓储 / `ModelService` / 路由 DTO / `ModelVO` 读写透传；仅 audio + `openai-speech` 保存，空=alloy，长度 ≤64 | D4、D8、D13 |
 | P6 | 管理后台语音模型表单：协议选项收窄为两项、后缀 `/audio/speech` 随协议切换、默认开关与提示同步、`tts_voice` 输入框仅 speech 显示 | D3、D4 |
 | P7 | `text_to_speech` 工具新增 `voice` / `speed` 入参：schema、校验、错误码、写入 `request.audio`；speech 适配器按「工具 voice > 模型 tts_voice > alloy」解析 | D5、D6、D7、D9、D15 |
 | P8 | 文档与变更说明：`changelog/unreleased/2026-12-22-tts-dual-protocol.md`；同步 `skills/mao-cli/reference/` 的 `model.md`、`admin.md`、`tool.md`、`llm-call.md` | D12 |
@@ -122,7 +122,7 @@
 - **配置透传 `ttsVoice`**：`harness/llm/chat-request.ts` 与 `model/types.ts` 两份 `LlmModelConfig` 都补 `ttsVoice?: string | null`；`llmModelToConfig` 与三处调用方配置构造补一行透传。
 - **音色优先级单点实现**：`speechVoice = nonEmpty(request.audio.voice) ?? nonEmpty(config.ttsVoice) ?? 'alloy'`；模型级 `ttsVoice` 只由 speech 适配器读取，`openai-compatible` 的 OpenAI 适配器不感知。
 - **工具参数走既有 `request.audio` 通道**：`ChatRequest.audio` 是 `Record<string, unknown>`，工具把显式传入的 `voice` / `speed` 放进 `audio`；chat 协议原样序列化，speech 适配器读取并映射，避免给 `ChatRequest` 新增专用字段与影响其它适配器。
-- **迁移仅加列**：V246 `ALTER TABLE llm_model ADD COLUMN tts_voice VARCHAR(64) NOT NULL DEFAULT ''`，无数据回填；存量行默认空串即 alloy 默认行为。
+- **迁移仅加列**：V250 `ALTER TABLE llm_model ADD COLUMN tts_voice VARCHAR(64) NOT NULL DEFAULT ''`，无数据回填；存量行默认空串即 alloy 默认行为。
 - **非 speech 清空音色**：后端 `model.service` 对非 `audio + openai-speech` 组合统一把 `tts_voice` 归一为 `''`，避免协议切换后残留无效配置。
 - **表单逻辑抽纯函数**：admin 把协议选项、后缀、默认开关、音色显隐抽到 `admin/src/views/model/modelProtocol.ts`，在 `modelProtocol.spec.ts` 用 admin 既有 vitest 覆盖。
 
@@ -190,9 +190,9 @@
 
 说明：`model.service` 写入侧仅新增「非 audio 配 `openai-speech` 拒绝」；audio 配 `anthropic` / `openai-responses` 的存量写入不收紧，运行时仍被上述门禁拒绝，管理后台表单不再提供这两个选项。
 
-### 4.5 数据模型与迁移（V246）
+### 4.5 数据模型与迁移（V250）
 
-`backend-ts/db/migration/V246__llm_model_tts_voice.sql`：
+`backend-ts/db/migration/V250__llm_model_tts_voice.sql`：
 
 ```sql
 -- 模型新增语音音色配置（技术方案 2026-12-22 语音生成双协议 §4.5）。
@@ -263,7 +263,7 @@ ALTER TABLE `llm_model`
 ## 5. 实现步骤
 
 1. **契约与枚举**：`shared/contracts/src/model.ts` 增加 `openai-speech` 与 `ModelVO.ttsVoice`；两端 `llmCallLabels.ts` 补「OpenAI 专用 TTS」。先跑两端 tsc/build 确认 `Record` 穷尽通过。
-2. **数据层**：新增 V246 迁移；`model/types.ts`、`model.repository.ts`、`model.service.ts`、`model.routes.ts` 打通 `tts_voice` 读写、协议归一、类型校验与音色清理；补 service / repository 单测。
+2. **数据层**：新增 V250 迁移；`model/types.ts`、`model.repository.ts`、`model.service.ts`、`model.routes.ts` 打通 `tts_voice` 读写、协议归一、类型校验与音色清理；补 service / repository 单测。
 3. **协议适配器**：新增 `openai-speech-llm-adapter.ts` 及 `openai-speech-llm-adapter.spec.ts`（请求映射、二进制/JSON 响应、voice/speed、鉴权、重试、错误脱敏、stream 抛错）；补 `llm-adapter-facade.spec.ts` 路由用例。
 4. **装配与透传**：`app-llm-engine.ts` 注册 facade；`create-app.ts` 注册 `llmChatClients`；两份 `LlmModelConfig`、`llmModelToConfig` 与三处调用方配置补 `ttsVoice`；补 `model.service.spec.ts` 连通性测试断言。
 5. **门禁放行**：按 §4.4 五处修改（含提案漏列的 `agent.service.ts`）；补 `featured-model-resolver.spec.ts`、`agent.service.spec.ts`、`model.repository.spec.ts` 与 `text-to-speech-tool.spec.ts` 门禁用例。
@@ -280,7 +280,7 @@ ALTER TABLE `llm_model`
 |---|---|---|
 | `shared/contracts/src/model.ts` | `ApiProtocol` 加 `openai-speech`；`ModelVO` 加 `ttsVoice` | backend/admin/desktop tsc |
 | `admin/src/utils/llmCallLabels.ts`、`desktop/src/utils/llmCallLabels.ts` | `PROTOCOL_LABELS` 加 `openai-speech: 'OpenAI 专用 TTS'` | 两端 build；既有 label 单测补一项 |
-| `backend-ts/db/migration/V246__llm_model_tts_voice.sql`（新） | `llm_model` 加 `tts_voice VARCHAR(64) NOT NULL DEFAULT ''` | 启动迁移 / 单测 |
+| `backend-ts/db/migration/V250__llm_model_tts_voice.sql`（新） | `llm_model` 加 `tts_voice VARCHAR(64) NOT NULL DEFAULT ''` | 启动迁移 / 单测 |
 | `backend-ts/src/harness/llm/openai-speech-llm-adapter.ts`（新） | speech 适配器 + `LlmChatClient` 薄委托支持 | 新增 `openai-speech-llm-adapter.spec.ts` |
 | `backend-ts/src/harness/llm/chat-request.ts` | `LlmModelConfig` 加 `ttsVoice?: string` | tsc |
 | `backend-ts/src/model/types.ts` | `LlmModel` / `LlmModelConfig` 加 `ttsVoice?: string \| null` | tsc |
@@ -335,7 +335,7 @@ cd desktop && npm run build > /tmp/tts-desktop-build.log 2>&1; echo exit=$?
 
 ## 8. 迁移、文档与发布
 
-- 迁移 V246 随后端启动由 `FLYWAY_ENABLED` 执行，只加列、带默认值、无回填，可重复部署无数据风险。
+- 迁移 V250 随后端启动由 `FLYWAY_ENABLED` 执行，只加列、带默认值、无回填，可重复部署无数据风险。
 - 上线顺序无强依赖：后端（迁移 + 适配器 + 门禁）与 admin 构建可同版本发布；未配置 `openai-speech` 模型时存量行为与旧版完全一致，可随时回滚后端与 admin。
 - CHANGELOG 碎片 `changelog/unreleased/2026-12-22-tts-dual-protocol.md`：
   - 后端：语音模型支持 OpenAI 专用 TTS 协议（`/audio/speech`）、`tts_voice` 配置与全链路门禁放行；`text_to_speech` 支持 `voice` / `speed` 入参；用量记录口径说明。
