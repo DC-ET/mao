@@ -205,7 +205,6 @@ defineExpose({ revealFocus })
 }
 
 .todo-item {
-  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -260,20 +259,9 @@ defineExpose({ revealFocus })
   overflow-wrap: anywhere;
 }
 
-/* 进行中：淡主色底 + 左侧内嵌圆角细竖条，聚焦但不生硬 */
+/* 进行中：淡主色底，配合脉冲圆点聚焦即可 */
 .status-in_progress {
   background: var(--panel-selected);
-}
-
-.status-in_progress::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 5px;
-  bottom: 5px;
-  width: 2.5px;
-  border-radius: 2px;
-  background: var(--panel-primary);
 }
 
 .status-in_progress .todo-content {
