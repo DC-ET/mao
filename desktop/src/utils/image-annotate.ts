@@ -4,6 +4,8 @@
  * 操作栈重放模型：ops 逐条重放到标注层 canvas，底层原图 canvas 只读不写——撤销 = 栈弹出 +
  * 清层重放，零原图损伤；导出 = 底图 + 标注层合并为 PNG。马赛克从底图 getImageData 取块均值
  * 填充到标注层（同源 objectURL 无 taint 风险，防御性 try/catch 见函数内）。
+ * 裁剪同样进操作栈（tool: 'crop'，记录源位图坐标系下的可见区域），标注坐标始终是源位图坐标：
+ * 重放时按当前裁剪区域平移绘制，撤销裁剪即恢复上一区域，裁剪外的标注仍保留在栈里。
  * 全部不依赖对话框组件，ctx 可用 stub 单测（仓库无 canvas 测试先例，jsdom getContext 返回 null）。
  */
 
@@ -13,11 +15,24 @@ export const MOSAIC_DEFAULT_RADIUS = 10
 export const ANNOTATE_FONT_SIZE = 16
 /** 图片导入尺寸上限：任一边超过则等比缩放（与常见上传上限一致）。 */
 export const MAX_ANNOTATE_EDGE = 4096
+/** 裁剪框最小边长（源位图像素）。 */
+export const CROP_MIN_SIZE = 8
 
 export type AnnotateTool = 'pen' | 'rect' | 'arrow' | 'text' | 'mosaic'
 
+/** 裁剪区域（源位图坐标系，整数像素）。 */
+export interface CropRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 裁剪框拖拽手柄：四角 + 四边中点。 */
+export type CropHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
 export interface AnnotateOp {
-  tool: AnnotateTool
+  tool: AnnotateTool | 'crop'
   color: string
   width: number
   /** pen / mosaic：笔迹点序列 */
@@ -34,6 +49,8 @@ export interface AnnotateOp {
   fontSize?: number
   /** mosaic：笔刷半径（px，方块边长之半） */
   radius?: number
+  /** crop：裁剪后的可见区域（源位图坐标，绝对位置） */
+  crop?: CropRect
 }
 
 /** 导入尺寸适配：小图原样、大图等比压到上限内（最少 1px）。 */
@@ -97,6 +114,73 @@ export function canvasPointFromClient(
     x: Math.min(bw - 1, Math.max(0, x)),
     y: Math.min(bh - 1, Math.max(0, y)),
   }
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+/** 把裁剪矩形收进 bounds：取整、越界夹回、至少保留 1px。 */
+export function clampCropRect(rect: CropRect, bounds: CropRect): CropRect {
+  const bx0 = Math.round(bounds.x)
+  const by0 = Math.round(bounds.y)
+  const bx1 = bx0 + Math.max(1, Math.round(bounds.width))
+  const by1 = by0 + Math.max(1, Math.round(bounds.height))
+  const x0 = clampNumber(Math.round(rect.x), bx0, bx1 - 1)
+  const y0 = clampNumber(Math.round(rect.y), by0, by1 - 1)
+  const x1 = clampNumber(Math.round(rect.x + rect.width), x0 + 1, bx1)
+  const y1 = clampNumber(Math.round(rect.y + rect.height), y0 + 1, by1)
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+/** 操作栈重放到最后得到的可见区域；没有裁剪操作时返回完整图。 */
+export function cropRectFromOps(ops: AnnotateOp[], full: CropRect): CropRect {
+  let current = full
+  for (const op of ops) {
+    if (op.tool === 'crop' && op.crop) current = op.crop
+  }
+  return current
+}
+
+/**
+ * 裁剪框拖拽结果：move 平移（夹在画布内），手柄按方向伸缩（不小于 minSize，不越过对边）。
+ * 输入输出均为当前视图位图坐标（0..bounds.width / height）。
+ */
+export function adjustCropDraft(
+  start: CropRect,
+  mode: 'move' | CropHandle,
+  dx: number,
+  dy: number,
+  bounds: { width: number; height: number },
+  minSize = CROP_MIN_SIZE,
+): CropRect {
+  const bw = Math.max(1, Math.round(bounds.width))
+  const bh = Math.max(1, Math.round(bounds.height))
+  const width = Math.max(1, Math.min(bw, Math.round(start.width)))
+  const height = Math.max(1, Math.min(bh, Math.round(start.height)))
+  const sx = clampNumber(Math.round(start.x), 0, bw - width)
+  const sy = clampNumber(Math.round(start.y), 0, bh - height)
+  const mdx = Math.round(dx)
+  const mdy = Math.round(dy)
+  if (mode === 'move') {
+    return {
+      x: clampNumber(sx + mdx, 0, bw - width),
+      y: clampNumber(sy + mdy, 0, bh - height),
+      width,
+      height,
+    }
+  }
+  const minW = Math.min(Math.max(1, Math.round(minSize)), width)
+  const minH = Math.min(Math.max(1, Math.round(minSize)), height)
+  let left = sx
+  let top = sy
+  let right = sx + width
+  let bottom = sy + height
+  if (mode.includes('w')) left = clampNumber(left + mdx, 0, right - minW)
+  if (mode.includes('e')) right = clampNumber(right + mdx, left + minW, bw)
+  if (mode.includes('n')) top = clampNumber(top + mdy, 0, bottom - minH)
+  if (mode.includes('s')) bottom = clampNumber(bottom + mdy, top + minH, bh)
+  return { x: left, y: top, width: right - left, height: bottom - top }
 }
 
 export function drawOp(ctx: CanvasRenderingContext2D, op: AnnotateOp): void {
@@ -200,6 +284,7 @@ export function applyMosaic(baseCtx: CanvasRenderingContext2D, ctx: CanvasRender
 export function redrawOps(baseCtx: CanvasRenderingContext2D, ctx: CanvasRenderingContext2D, ops: AnnotateOp[]): void {
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
   for (const op of ops) {
+    if (op.tool === 'crop') continue
     if (op.tool === 'mosaic') applyMosaic(baseCtx, ctx, op)
     else drawOp(ctx, op)
   }

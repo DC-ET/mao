@@ -18,8 +18,8 @@
             :key="def.tool"
             type="button"
             class="annotator-tool-btn is-icon"
-            :class="{ active: tool === def.tool }"
-            :aria-pressed="tool === def.tool"
+            :class="{ active: !cropping && tool === def.tool }"
+            :aria-pressed="!cropping && tool === def.tool"
             :aria-label="def.label"
             :title="def.label"
             @click="selectTool(def.tool)"
@@ -50,12 +50,37 @@
           </button>
           <button
             type="button"
+            class="annotator-tool-btn is-icon"
+            :class="{ active: cropping }"
+            :aria-pressed="cropping"
+            aria-label="裁剪"
+            title="裁剪"
+            @click="toggleCrop"
+          >
+            <svg class="annotator-tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.5 3v14.5H21" />
+                <path d="M3 6.5h14.5V21" />
+              </g>
+            </svg>
+          </button>
+          <button
+            type="button"
             class="annotator-tool-btn"
             :aria-label="`撤销（剩 ${ops.length} 步）`"
             :title="`撤销（剩 ${ops.length} 步）`"
             :disabled="ops.length === 0"
             @click="undo"
           >撤销</button>
+          <template v-if="cropping">
+            <button
+              type="button"
+              class="annotator-tool-btn is-primary"
+              :disabled="cropApplyDisabled"
+              @click="applyCrop"
+            >应用裁剪</button>
+            <button type="button" class="annotator-tool-btn" @click="cancelCrop">取消裁剪</button>
+          </template>
         </div>
       </div>
     </template>
@@ -90,12 +115,30 @@
           @keydown.esc.stop.prevent="cancelText"
           @blur="onTextBlur"
         />
+        <div
+          v-if="cropping && cropDraft"
+          class="annotator-crop-overlay"
+          @pointerdown="onCropPointerDown"
+          @pointermove="onCropPointerMove"
+          @pointerup="onCropPointerUp"
+          @pointercancel="onCropPointerUp"
+        >
+          <div class="annotator-crop-box" :style="cropBoxStyle">
+            <span
+              v-for="h in CROP_HANDLES"
+              :key="h"
+              class="annotator-crop-handle"
+              :class="`is-${h}`"
+              :data-handle="h"
+            ></span>
+          </div>
+        </div>
       </div>
     </div>
 
     <template #footer>
       <div class="annotator-footer">
-        <span class="annotator-hint">标注只影响本次发送的图片副本，原图保留可再次标注</span>
+        <span class="annotator-hint">{{ cropping ? '拖动裁剪框或边角调整范围，点「应用裁剪」生效' : '标注只影响本次发送的图片副本，原图保留可再次标注' }}</span>
         <div class="annotator-actions">
           <el-button :disabled="exporting" @click="$emit('update:visible', false)">取消</el-button>
           <el-button type="primary" :loading="exporting" @click="confirmExport">确认标注</el-button>
@@ -111,15 +154,21 @@ import { ElMessage } from 'element-plus'
 import {
   ANNOTATE_COLOR,
   ANNOTATE_LINE_WIDTH,
+  CROP_MIN_SIZE,
   MOSAIC_DEFAULT_RADIUS,
+  adjustCropDraft,
   annotateTextFontSize,
   applyMosaic,
   canvasPointFromClient,
+  clampCropRect,
+  cropRectFromOps,
   drawOp,
   fitDisplaySize,
   fitImageSize,
   type AnnotateOp,
   type AnnotateTool,
+  type CropHandle,
+  type CropRect,
 } from '../../utils/image-annotate'
 
 const props = defineProps<{ file: File }>()
@@ -136,10 +185,16 @@ const TOOL_DEFS: Array<{ tool: AnnotateTool; label: string }> = [
   { tool: 'text', label: '文字' },
   { tool: 'mosaic', label: '马赛克' },
 ]
+const CROP_HANDLES: CropHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
 const tool = ref<AnnotateTool>('pen')
 const ops = ref<AnnotateOp[]>([])
-const size = ref({ width: 0, height: 0 })
+/** 源位图尺寸（fitImageSize 后），裁剪坐标的参照系。 */
+const sourceSize = ref({ width: 0, height: 0 })
+/** 当前可见区域（源位图坐标）。 */
+const crop = ref<CropRect>({ x: 0, y: 0, width: 0, height: 0 })
+/** 当前视图位图尺寸（= crop 的宽高）。 */
+const size = computed(() => ({ width: crop.value.width, height: crop.value.height }))
 /** CSS 显示盒子。位图保持原图分辨率，屏幕上整图缩进视口。 */
 const display = ref({ width: 0, height: 0 })
 const viewportEl = ref<HTMLElement>()
@@ -149,13 +204,26 @@ const textDraft = ref<{ x: number; y: number } | null>(null)
 const textValue = ref('')
 const textInputEl = ref<HTMLInputElement>()
 const exporting = ref(false)
+// 裁剪模式：覆盖在画布上的选区（当前视图位图坐标）
+const cropping = ref(false)
+const cropDraft = ref<CropRect | null>(null)
 // 落点这一下的 mousedown 会把焦点抢回对话框，空输入随 blur 被清掉，看起来像点了没反应。这段手势内忽略 blur。
 let suppressTextBlur = false
 let textBlurRestore = false
 let resizeObserver: ResizeObserver | null = null
 let imageUrl: string | null = null
+// 源位图（完整、只读）：裁剪只是换一个可见区域，标注坐标始终落在源位图上
+let sourceCanvasEl: HTMLCanvasElement | null = null
+let sourceCtx: CanvasRenderingContext2D | null = null
 // 在途笔画：pen/mosaic 累积 points，rect/arrow 记起止；pointerup 落栈
 let drawing: { points?: Array<{ x: number; y: number }>; x0?: number; y0?: number; x1?: number; y1?: number; stamped?: number } | null = null
+let cropGesture: {
+  mode: 'move' | 'resize' | 'new'
+  handle?: CropHandle
+  start: { x: number; y: number }
+  startDraft: CropRect
+  bounds: { width: number; height: number }
+} | null = null
 // 已提交 ops 的离屏快照（commit/undo/切工具时重建）：preview 每帧只叠在途 op，成本 O(1)
 let committed: HTMLCanvasElement | null = null
 let committedCtx: CanvasRenderingContext2D | null = null
@@ -167,15 +235,31 @@ const textInputStyle = computed(() => {
   if (!draft || size.value.width <= 0 || display.value.width <= 0) return {}
   const sx = display.value.width / size.value.width
   const sy = display.value.height / size.value.height
-  const left = draft.x * sx
+  const left = (draft.x - crop.value.x) * sx
   const bitmapFont = annotateTextFontSize(size.value.width, display.value.width)
   return {
     left: `${left}px`,
-    top: `${draft.y * sy}px`,
+    top: `${(draft.y - crop.value.y) * sy}px`,
     maxWidth: `${Math.max(64, display.value.width - left)}px`,
     fontSize: `${Math.max(16, bitmapFont * sx)}px`,
     color: ANNOTATE_COLOR,
   }
+})
+const cropBoxStyle = computed(() => {
+  const draft = cropDraft.value
+  if (!draft || size.value.width <= 0 || display.value.width <= 0) return {}
+  const sx = display.value.width / size.value.width
+  const sy = display.value.height / size.value.height
+  return {
+    left: `${draft.x * sx}px`,
+    top: `${draft.y * sy}px`,
+    width: `${draft.width * sx}px`,
+    height: `${draft.height * sy}px`,
+  }
+})
+const cropApplyDisabled = computed(() => {
+  const draft = cropDraft.value
+  return !draft || isFullViewDraft(draft)
 })
 
 /** 视口内容盒（去掉 padding），供整图适配。对话框动画未结束时可能是 0。 */
@@ -205,10 +289,26 @@ function bindViewportObserver() {
   resizeObserver.observe(vp)
 }
 
-const baseCtx = () => baseCanvas.value?.getContext('2d') ?? null
 const drawCtx = () => drawCanvas.value?.getContext('2d') ?? null
 
-/** 加载原图绘入底层画布（>4096 边等比缩放）；blob 同源无 taint，绘制完成即回收 objectURL。 */
+function fullCrop(): CropRect {
+  return { x: 0, y: 0, width: sourceSize.value.width, height: sourceSize.value.height }
+}
+
+function isFullViewDraft(draft: CropRect): boolean {
+  return draft.x === 0 && draft.y === 0 && draft.width === size.value.width && draft.height === size.value.height
+}
+
+/** 把源位图按当前裁剪区域绘入可见底层画布。 */
+function renderBase() {
+  const bc = baseCanvas.value?.getContext('2d')
+  if (!bc || !sourceCanvasEl) return
+  const c = crop.value
+  bc.clearRect(0, 0, bc.canvas.width, bc.canvas.height)
+  bc.drawImage(sourceCanvasEl, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height)
+}
+
+/** 加载原图绘入只读源画布（>4096 边等比缩放）；blob 同源无 taint，绘制完成即回收 objectURL。 */
 async function init() {
   imageUrl = URL.createObjectURL(props.file)
   const img = new Image()
@@ -223,14 +323,25 @@ async function init() {
     emit('update:visible', false)
     return
   }
-  size.value = fitImageSize(img.naturalWidth, img.naturalHeight)
+  const fitted = fitImageSize(img.naturalWidth, img.naturalHeight)
+  sourceSize.value = fitted
+  const sc = document.createElement('canvas')
+  sc.width = fitted.width
+  sc.height = fitted.height
+  sourceCtx = sc.getContext('2d')
+  sourceCtx?.drawImage(img, 0, 0, fitted.width, fitted.height)
+  sourceCanvasEl = sc
+  crop.value = fullCrop()
   ops.value = []
+  cropping.value = false
+  cropDraft.value = null
+  cropGesture = null
   bindViewportObserver()
   await nextTick()
   updateDisplaySize()
   // 首帧页眉/页脚换行后视口会变矮，再量一次，避免底栏被挤出屏幕
   requestAnimationFrame(() => updateDisplaySize())
-  baseCtx()?.drawImage(img, 0, 0, size.value.width, size.value.height)
+  renderBase()
   committed = document.createElement('canvas')
   committed.width = size.value.width
   committed.height = size.value.height
@@ -246,6 +357,7 @@ onBeforeUnmount(() => {
 })
 
 function selectTool(next: AnnotateTool) {
+  if (cropping.value) cancelCrop()
   tool.value = next
   // 切工具丢弃在途笔画（半截矩形/箭头没有意义）
   drawing = null
@@ -255,30 +367,165 @@ function selectTool(next: AnnotateTool) {
 
 function undo() {
   if (ops.value.length === 0) return
-  ops.value.pop()
+  if (cropping.value) cancelCrop()
+  const popped = ops.value.pop()
+  if (popped?.tool === 'crop') {
+    crop.value = cropRectFromOps(ops.value, fullCrop())
+    void syncViewAfterCrop()
+    return
+  }
   rebuildCommitted()
   preview()
 }
 
-/** 已提交 ops 重放进离屏快照（马赛克只读底图、逐点幂等，重放确定性由单测锁定）。 */
+/** 已提交 ops 重放进离屏快照（马赛克只读源位图、逐点幂等，重放确定性由单测锁定）。 */
 function rebuildCommitted() {
-  const bc = baseCtx()
-  if (!committed || !committedCtx || !bc) return
-  committedCtx.clearRect(0, 0, committed.width, committed.height)
+  if (!committed || !committedCtx || !sourceCtx) return
+  const w = size.value.width
+  const h = size.value.height
+  if (committed.width !== w || committed.height !== h) {
+    committed.width = w
+    committed.height = h
+  }
+  committedCtx.setTransform(1, 0, 0, 1, 0, 0)
+  committedCtx.clearRect(0, 0, w, h)
+  // 标注坐标是源位图坐标，按当前裁剪区域平移后落到视图画布上
+  committedCtx.setTransform(1, 0, 0, 1, -crop.value.x, -crop.value.y)
   for (const op of ops.value) {
-    if (op.tool === 'mosaic') applyMosaic(bc, committedCtx, op)
+    if (op.tool === 'crop') continue
+    if (op.tool === 'mosaic') applyMosaic(sourceCtx, committedCtx, op)
     else drawOp(committedCtx, op)
   }
+  committedCtx.setTransform(1, 0, 0, 1, 0, 0)
+}
+
+/** 裁剪区域变化后同步尺寸、底图、标注快照与显示层。 */
+async function syncViewAfterCrop() {
+  updateDisplaySize()
+  await nextTick()
+  renderBase()
+  rebuildCommitted()
+  preview()
+}
+
+function toggleCrop() {
+  if (exporting.value || size.value.width <= 0) return
+  if (cropping.value) {
+    cancelCrop()
+    return
+  }
+  commitText()
+  drawing = null
+  cropping.value = true
+  cropDraft.value = { x: 0, y: 0, width: size.value.width, height: size.value.height }
+  rebuildCommitted()
+  preview()
+}
+
+function cancelCrop() {
+  cropping.value = false
+  cropDraft.value = null
+  cropGesture = null
+}
+
+async function applyCrop() {
+  const draft = cropDraft.value
+  if (!draft) return
+  if (draft.width < 1 || draft.height < 1) {
+    cancelCrop()
+    return
+  }
+  const cur = crop.value
+  const next = clampCropRect(
+    { x: cur.x + draft.x, y: cur.y + draft.y, width: draft.width, height: draft.height },
+    cur,
+  )
+  if (next.x === cur.x && next.y === cur.y && next.width === cur.width && next.height === cur.height) {
+    cancelCrop()
+    return
+  }
+  ops.value.push({ tool: 'crop', crop: next, color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH })
+  crop.value = next
+  cancelCrop()
+  await syncViewAfterCrop()
 }
 
 function canvasPoint(e: PointerEvent): { x: number; y: number } {
   const canvas = drawCanvas.value!
   const rect = canvas.getBoundingClientRect()
-  return canvasPointFromClient(e.clientX, e.clientY, rect, { width: canvas.width, height: canvas.height })
+  const p = canvasPointFromClient(e.clientX, e.clientY, rect, { width: canvas.width, height: canvas.height })
+  return { x: p.x + crop.value.x, y: p.y + crop.value.y }
+}
+
+/** 指针坐标换算成当前视图位图坐标（裁剪选区用，允许贴到右/下边缘）。 */
+function viewPoint(e: PointerEvent): { x: number; y: number } {
+  const canvas = drawCanvas.value
+  if (!canvas) return { x: 0, y: 0 }
+  const rect = canvas.getBoundingClientRect()
+  const sx = rect.width > 0 ? canvas.width / rect.width : 1
+  const sy = rect.height > 0 ? canvas.height / rect.height : 1
+  return {
+    x: Math.min(size.value.width, Math.max(0, Math.round((e.clientX - rect.left) * sx))),
+    y: Math.min(size.value.height, Math.max(0, Math.round((e.clientY - rect.top) * sy))),
+  }
+}
+
+function onCropPointerDown(e: PointerEvent) {
+  if (exporting.value) return
+  const draft = cropDraft.value
+  if (!draft) return
+  e.preventDefault()
+  const p = viewPoint(e)
+  const handle = (e.target as HTMLElement | null)?.dataset?.handle as CropHandle | undefined
+  const bounds = { width: size.value.width, height: size.value.height }
+  let mode: 'move' | 'resize' | 'new'
+  if (handle) mode = 'resize'
+  else if (
+    !isFullViewDraft(draft)
+    && p.x >= draft.x && p.x <= draft.x + draft.width
+    && p.y >= draft.y && p.y <= draft.y + draft.height
+  ) mode = 'move'
+  else mode = 'new'
+  cropGesture = { mode, handle, start: p, startDraft: { ...draft }, bounds }
+  if (mode === 'new') cropDraft.value = { x: p.x, y: p.y, width: 0, height: 0 }
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+}
+
+function onCropPointerMove(e: PointerEvent) {
+  const g = cropGesture
+  if (!g) return
+  const p = viewPoint(e)
+  if (g.mode === 'new') {
+    cropDraft.value = {
+      x: Math.min(g.start.x, p.x),
+      y: Math.min(g.start.y, p.y),
+      width: Math.abs(p.x - g.start.x),
+      height: Math.abs(p.y - g.start.y),
+    }
+    return
+  }
+  const dx = p.x - g.start.x
+  const dy = p.y - g.start.y
+  cropDraft.value = g.mode === 'move'
+    ? adjustCropDraft(g.startDraft, 'move', dx, dy, g.bounds)
+    : adjustCropDraft(g.startDraft, g.handle!, dx, dy, g.bounds)
+}
+
+function onCropPointerUp() {
+  const g = cropGesture
+  if (!g) return
+  cropGesture = null
+  if (g.mode !== 'new') return
+  const draft = cropDraft.value
+  const minW = Math.min(CROP_MIN_SIZE, g.bounds.width)
+  const minH = Math.min(CROP_MIN_SIZE, g.bounds.height)
+  if (!draft || draft.width < minW || draft.height < minH) {
+    cropDraft.value = g.startDraft
+  }
 }
 
 function onPointerDown(e: PointerEvent) {
-  if (exporting.value) return
+  if (exporting.value || cropping.value) return
   const p = canvasPoint(e)
   if (tool.value === 'text') {
     // 输入框常驻 DOM，才能在这次点击里同步 focus（手机要靠用户手势唤起键盘）。
@@ -302,13 +549,15 @@ function onPointerMove(e: PointerEvent) {
     drawing.points.push(p)
     if (tool.value === 'mosaic') {
       // 马赛克增量盖章（只盖新点，避免整笔逐帧重跑全部 getImageData 的 O(n²)）
-      const bc = baseCtx()
+      const sc = sourceCtx
       const dc = drawCtx()
-      if (!bc || !dc) return
+      if (!sc || !dc) return
       const stamped = drawing.stamped ?? 0
+      dc.setTransform(1, 0, 0, 1, -crop.value.x, -crop.value.y)
       for (let i = stamped; i < drawing.points.length; i++) {
-        applyMosaic(bc, dc, { tool: 'mosaic', color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH, points: [drawing.points[i]], radius: MOSAIC_DEFAULT_RADIUS })
+        applyMosaic(sc, dc, { tool: 'mosaic', color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH, points: [drawing.points[i]], radius: MOSAIC_DEFAULT_RADIUS })
       }
+      dc.setTransform(1, 0, 0, 1, 0, 0)
       drawing.stamped = drawing.points.length
       return
     }
@@ -342,11 +591,16 @@ function opFromDrawing(): AnnotateOp {
 function preview() {
   const dc = drawCtx()
   if (!dc || !committed) return
+  dc.setTransform(1, 0, 0, 1, 0, 0)
   dc.clearRect(0, 0, dc.canvas.width, dc.canvas.height)
   dc.drawImage(committed, 0, 0)
   if (drawing) {
     const op = opFromDrawing()
-    if (op.tool !== 'mosaic') drawOp(dc, op)
+    if (op.tool !== 'mosaic') {
+      dc.setTransform(1, 0, 0, 1, -crop.value.x, -crop.value.y)
+      drawOp(dc, op)
+      dc.setTransform(1, 0, 0, 1, 0, 0)
+    }
   }
 }
 
@@ -413,13 +667,16 @@ async function confirmExport() {
   if (exporting.value) return
   exporting.value = true
   try {
+    // 裁剪模式下调确认：把当前选区当作裁剪结果一起导出
+    if (cropping.value) await applyCrop()
     // 文字输入未落笔时先提交（避免丢字）
     commitText()
     const out = document.createElement('canvas')
     out.width = size.value.width
     out.height = size.value.height
     const octx = out.getContext('2d')!
-    octx.drawImage(baseCanvas.value!, 0, 0)
+    const c = crop.value
+    octx.drawImage(sourceCanvasEl!, c.x, c.y, c.width, c.height, 0, 0, out.width, out.height)
     octx.drawImage(drawCanvas.value!, 0, 0)
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('导出失败')
@@ -501,6 +758,17 @@ async function confirmExport() {
   cursor: not-allowed;
 }
 
+.annotator-tool-btn.is-primary {
+  border-color: var(--aw-primary);
+  background: var(--aw-primary);
+  color: #fff;
+}
+
+.annotator-tool-btn.is-primary:hover {
+  color: #fff;
+  filter: brightness(1.06);
+}
+
 .annotator-viewport {
   flex: 1 1 auto;
   min-height: 0;
@@ -557,6 +825,85 @@ async function confirmExport() {
 .annotator-text-input.is-open {
   opacity: 1;
   pointer-events: auto;
+}
+
+.annotator-crop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.annotator-crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+  cursor: move;
+}
+
+.annotator-crop-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  border-radius: 2px;
+}
+
+.annotator-crop-handle.is-nw {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+
+.annotator-crop-handle.is-n {
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+
+.annotator-crop-handle.is-ne {
+  right: 0;
+  top: 0;
+  cursor: nesw-resize;
+}
+
+.annotator-crop-handle.is-e {
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+
+.annotator-crop-handle.is-se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.annotator-crop-handle.is-s {
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+
+.annotator-crop-handle.is-sw {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
+}
+
+.annotator-crop-handle.is-w {
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: ew-resize;
 }
 
 .annotator-footer {
@@ -624,6 +971,11 @@ async function confirmExport() {
 
   .annotator-tool-btn:not(.is-icon) {
     min-height: 40px;
+  }
+
+  .annotator-crop-handle {
+    width: 22px;
+    height: 22px;
   }
 }
 </style>

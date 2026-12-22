@@ -5,7 +5,10 @@ import {
   applyMosaic,
   drawOp,
   annotateTextFontSize,
+  adjustCropDraft,
   canvasPointFromClient,
+  clampCropRect,
+  cropRectFromOps,
   fitDisplaySize,
   fitImageSize,
   redrawOps,
@@ -94,6 +97,15 @@ describe('drawOp', () => {
     drawOp(ctx, { tool: 'text', color: ANNOTATE_COLOR, width: 3, x: 1, y: 1, text: '' })
     expect(ctx.fillText).not.toHaveBeenCalled()
   })
+
+  it('crop 不是绘制操作：不产生任何绘制调用', () => {
+    const ctx = makeCtx()
+    drawOp(ctx, { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: { x: 1, y: 2, width: 30, height: 20 } })
+    expect(ctx.stroke).not.toHaveBeenCalled()
+    expect(ctx.strokeRect).not.toHaveBeenCalled()
+    expect(ctx.fillRect).not.toHaveBeenCalled()
+    expect(ctx.fillText).not.toHaveBeenCalled()
+  })
 })
 
 describe('applyMosaic', () => {
@@ -169,6 +181,19 @@ describe('redrawOps（撤销的重放原语）', () => {
       expect((a[key] as ReturnType<typeof vi.fn>).mock.calls).toEqual((b[key] as ReturnType<typeof vi.fn>).mock.calls)
     }
   })
+
+  it('裁剪操作不绘制，标注照常重放', () => {
+    const ctx = makeCtx()
+    const baseCtx = makeCtx({ imageData: () => [10, 20, 30, 255] })
+    redrawOps(baseCtx, ctx, [
+      { tool: 'pen', color: ANNOTATE_COLOR, width: 3, points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] },
+      { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: { x: 0, y: 0, width: 50, height: 40 } },
+      { tool: 'rect', color: ANNOTATE_COLOR, width: 3, x0: 1, y0: 1, x1: 9, y1: 9 },
+    ])
+    expect(ctx.stroke).toHaveBeenCalledTimes(1)
+    expect(ctx.strokeRect).toHaveBeenCalledTimes(1)
+    expect(ctx.fillRect).not.toHaveBeenCalled()
+  })
 })
 
 describe('fitImageSize', () => {
@@ -233,5 +258,110 @@ describe('canvasPointFromClient', () => {
   it('越出画布的点夹在位图边缘', () => {
     expect(canvasPointFromClient(0, 500, { left: 10, top: 10, width: 100, height: 50 }, { width: 100, height: 50 }))
       .toEqual({ x: 0, y: 49 })
+  })
+})
+
+describe('clampCropRect', () => {
+  const bounds = { x: 0, y: 0, width: 100, height: 80 }
+
+  it('完全在范围内时原样保留', () => {
+    expect(clampCropRect({ x: 10, y: 10, width: 20, height: 30 }, bounds))
+      .toEqual({ x: 10, y: 10, width: 20, height: 30 })
+  })
+
+  it('越出左上边界时夹回 0，尺寸随之收缩', () => {
+    expect(clampCropRect({ x: -10, y: -5, width: 50, height: 40 }, bounds))
+      .toEqual({ x: 0, y: 0, width: 40, height: 35 })
+  })
+
+  it('越出右下边界时裁到边界', () => {
+    expect(clampCropRect({ x: 80, y: 70, width: 50, height: 50 }, bounds))
+      .toEqual({ x: 80, y: 70, width: 20, height: 10 })
+  })
+
+  it('完全在范围外时兜底为边界上的 1px', () => {
+    expect(clampCropRect({ x: 200, y: 200, width: 20, height: 20 }, bounds))
+      .toEqual({ x: 99, y: 79, width: 1, height: 1 })
+  })
+
+  it('支持带偏移的 bounds（已有裁剪再裁）', () => {
+    expect(clampCropRect({ x: 250, y: 120, width: 100, height: 100 }, { x: 100, y: 50, width: 200, height: 100 }))
+      .toEqual({ x: 250, y: 120, width: 50, height: 30 })
+  })
+
+  it('小数取整', () => {
+    expect(clampCropRect({ x: 10.4, y: 10.6, width: 20.4, height: 30.6 }, bounds))
+      .toEqual({ x: 10, y: 11, width: 21, height: 30 })
+  })
+})
+
+describe('cropRectFromOps', () => {
+  const full = { x: 0, y: 0, width: 200, height: 100 }
+
+  it('没有裁剪操作时返回完整图', () => {
+    expect(cropRectFromOps([penOp], full)).toEqual(full)
+  })
+
+  it('多次裁剪取最后一次，标注操作不影响结果', () => {
+    const ops: AnnotateOp[] = [
+      { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: { x: 10, y: 10, width: 100, height: 60 } },
+      penOp,
+      { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: { x: 20, y: 5, width: 50, height: 40 } },
+      { tool: 'rect', color: ANNOTATE_COLOR, width: 3, x0: 0, y0: 0, x1: 5, y1: 5 },
+    ]
+    expect(cropRectFromOps(ops, full)).toEqual({ x: 20, y: 5, width: 50, height: 40 })
+  })
+
+  it('撤销掉最后的裁剪后回到上一次裁剪区域', () => {
+    const first = { x: 10, y: 10, width: 100, height: 60 }
+    const ops: AnnotateOp[] = [
+      { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: first },
+      { tool: 'crop', color: ANNOTATE_COLOR, width: 3, crop: { x: 20, y: 5, width: 50, height: 40 } },
+    ]
+    expect(cropRectFromOps(ops.slice(0, -1), full)).toEqual(first)
+    expect(cropRectFromOps([], full)).toEqual(full)
+  })
+})
+
+describe('adjustCropDraft', () => {
+  const bounds = { width: 100, height: 80 }
+  const start = { x: 10, y: 10, width: 40, height: 30 }
+
+  it('move 平移并夹在画布内', () => {
+    expect(adjustCropDraft(start, 'move', 20, 10, bounds)).toEqual({ x: 30, y: 20, width: 40, height: 30 })
+    expect(adjustCropDraft(start, 'move', 1000, -1000, bounds)).toEqual({ x: 60, y: 0, width: 40, height: 30 })
+    expect(adjustCropDraft(start, 'move', -1000, 1000, bounds)).toEqual({ x: 0, y: 50, width: 40, height: 30 })
+  })
+
+  it('角手柄同时调整两条边', () => {
+    expect(adjustCropDraft(start, 'se', 20, 10, bounds)).toEqual({ x: 10, y: 10, width: 60, height: 40 })
+    expect(adjustCropDraft(start, 'nw', 5, 5, bounds)).toEqual({ x: 15, y: 15, width: 35, height: 25 })
+    expect(adjustCropDraft(start, 'ne', 5, 5, bounds)).toEqual({ x: 10, y: 15, width: 45, height: 25 })
+    expect(adjustCropDraft(start, 'sw', 5, 5, bounds)).toEqual({ x: 15, y: 10, width: 35, height: 35 })
+  })
+
+  it('边手柄只调整对应方向', () => {
+    expect(adjustCropDraft(start, 'e', 20, 999, bounds)).toEqual({ x: 10, y: 10, width: 60, height: 30 })
+    expect(adjustCropDraft(start, 's', 999, 20, bounds)).toEqual({ x: 10, y: 10, width: 40, height: 50 })
+    expect(adjustCropDraft(start, 'w', 5, 999, bounds)).toEqual({ x: 15, y: 10, width: 35, height: 30 })
+    expect(adjustCropDraft(start, 'n', 999, 5, bounds)).toEqual({ x: 10, y: 15, width: 40, height: 25 })
+  })
+
+  it('缩到最小时停住，不越过对边（不翻转）', () => {
+    expect(adjustCropDraft(start, 'e', -1000, 0, bounds)).toEqual({ x: 10, y: 10, width: 8, height: 30 })
+    expect(adjustCropDraft(start, 'w', 1000, 0, bounds)).toEqual({ x: 42, y: 10, width: 8, height: 30 })
+    expect(adjustCropDraft(start, 's', 0, -1000, bounds)).toEqual({ x: 10, y: 10, width: 40, height: 8 })
+    expect(adjustCropDraft(start, 'n', 0, 1000, bounds)).toEqual({ x: 10, y: 32, width: 40, height: 8 })
+    expect(adjustCropDraft(start, 'nw', 1000, 1000, bounds)).toEqual({ x: 42, y: 32, width: 8, height: 8 })
+  })
+
+  it('放大不超过画布边界', () => {
+    expect(adjustCropDraft(start, 'se', 1000, 1000, bounds)).toEqual({ x: 10, y: 10, width: 90, height: 70 })
+    expect(adjustCropDraft(start, 'nw', -1000, -1000, bounds)).toEqual({ x: 0, y: 0, width: 50, height: 40 })
+  })
+
+  it('小图 bounds 小于默认最小尺寸时以画布为下限', () => {
+    expect(adjustCropDraft({ x: 0, y: 0, width: 5, height: 4 }, 'e', -100, 0, { width: 5, height: 4 }))
+      .toEqual({ x: 0, y: 0, width: 5, height: 4 })
   })
 })
