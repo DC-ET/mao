@@ -111,6 +111,36 @@ describe('AgentFeishuInboundHandler', () => {
     }));
   });
 
+  it('待绑定补投的用户消息落库后登记幂等标记（state + messageId）', async () => {
+    const sessionService = makeSessionService({ saveUserMessage: vi.fn(async () => 99) });
+    const harness = { prepareMessage: vi.fn(() => 'exec-pending'), execute: vi.fn(async () => undefined) };
+    const markPendingBindingReplayed = vi.fn(async () => undefined);
+    const handler = new AgentFeishuInboundHandler({
+      sessionService,
+      harnessService: harness as never,
+      createCancelFlag: makeFlag,
+      listenerFactory: async () => listener,
+      markPendingBindingReplayed,
+    });
+    await handler.onMessage(makeContext({ pendingBindingState: 'st-1' }));
+    expect(markPendingBindingReplayed).toHaveBeenCalledWith('st-1', 99);
+  });
+
+  it('普通消息（无 pendingBindingState）不登记补投幂等标记', async () => {
+    const sessionService = makeSessionService({ saveUserMessage: vi.fn(async () => 99) });
+    const harness = { prepareMessage: vi.fn(() => 'exec-normal'), execute: vi.fn(async () => undefined) };
+    const markPendingBindingReplayed = vi.fn(async () => undefined);
+    const handler = new AgentFeishuInboundHandler({
+      sessionService,
+      harnessService: harness as never,
+      createCancelFlag: makeFlag,
+      listenerFactory: async () => listener,
+      markPendingBindingReplayed,
+    });
+    await handler.onMessage(makeContext());
+    expect(markPendingBindingReplayed).not.toHaveBeenCalled();
+  });
+
   it('broadcasts RUNNING with the new executionId to the session owner before the harness starts', async () => {
     const sessionService = makeSessionService();
     const order: string[] = [];

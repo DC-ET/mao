@@ -1350,12 +1350,17 @@ export class MessageRepository {
    * 不能按紧凑 JSON 的 `"id":"call_x"` 做 LIKE；用 JSON_CONTAINS 精确匹配对象，
    * 既不依赖 JSON 文本格式，也不受 LIKE 通配符影响。
    * 单次点开抽屉才查，session_id 过滤后行数可控；同 id 多条时取最早一条。
+   *
+   * 排序必须用 created_at, id 而不是 id：JSON_CONTAINS 走不了索引，`ORDER BY id ... LIMIT 1`
+   * 会让优化器为免排序改倒序扫 PRIMARY（message 百万行级时实测扫 177 万行/十余秒）；
+   * `created_at, id` 与 idx_message_session_deleted_role_created（session_id, deleted, role,
+   * created_at；InnoDB 末尾隐含主键 id）同序，只扫本会话的 ASSISTANT 行即可提前结束。
    */
   selectAssistantByToolCallId(sessionId: number, toolCallId: string): Promise<Message | null> {
     if (toolCallId === '') return Promise.resolve(null);
     return this.db.queryOne<Message>(
       `SELECT * FROM \`message\` WHERE session_id = ? AND ${notDeleted()} AND role = 'ASSISTANT'
-        AND JSON_CONTAINS(tool_calls, JSON_OBJECT('id', ?)) ORDER BY id ASC LIMIT 1`,
+        AND JSON_CONTAINS(tool_calls, JSON_OBJECT('id', ?)) ORDER BY created_at ASC, id ASC LIMIT 1`,
       [sessionId, toolCallId],
     );
   }
@@ -1363,6 +1368,9 @@ export class MessageRepository {
   /**
    * 按 tool_call_id 取 TOOL 行（运行轨迹记录详情下钻用）。
    * 与 selectToolMessagesByCallIds 的区别：单条精确取，不带消息 id 上界。
+   *
+   * 走 idx_message_session_deleted_role_toolcall（session_id, deleted, role, tool_call_id；
+   * 末尾隐含主键 id），等值前缀全部命中后 `ORDER BY id` 直接按索引顺序取首条，不再全表扫。
    */
   selectToolMessageByCallId(sessionId: number, toolCallId: string): Promise<Message | null> {
     if (toolCallId === '') return Promise.resolve(null);
