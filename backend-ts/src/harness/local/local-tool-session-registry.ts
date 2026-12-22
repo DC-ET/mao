@@ -20,6 +20,11 @@ export interface PendingLocalToolRequest {
   future: Promise<string>;
   resolve: (v: string) => void;
   /**
+   * 执行端「已接手」表态（无审批请求收到空 tool_approval）时 resolve；与 future（最终结果）独立，
+   * 只用于让 LocalToolExecutor 的 ack 兜底窗口放行、转入总超时等待。未登记的请求为 undefined。
+   */
+  ackFuture?: Promise<void>;
+  /**
    * 是否定向投递给绑定设备（true = 该设备的回包具有权威性；false = 用户级广播，
    * 多个执行端都可能响应，错误回包要与成功回包竞争）。
    */
@@ -42,7 +47,12 @@ export interface LocalToolTarget {
 export class LocalToolSessionRegistry {
   private readonly sessionToUser = new Map<number, number>();
   private readonly sessionToDevice = new Map<number, string | null>();
-  private readonly pendingRequests = new Map<number, Map<string, { resolve: (v: string) => void; socket: { id: string } | null }>>();
+  private readonly pendingRequests = new Map<number, Map<string, {
+    resolve: (v: string) => void;
+    socket: { id: string } | null;
+    /** 执行端已接手（空 tool_approval）：唤醒 ackFuture，不结束请求本身。 */
+    ack: () => void;
+  }>>();
 
   /**
    * 会话 shell 环境包（技术方案 2026-12-04）：派发 `tool_execute` 时随帧下发，
@@ -327,6 +337,8 @@ export class LocalToolSessionRegistry {
     const requestId = randomUUID();
     let resolve!: (v: string) => void;
     const future = new Promise<string>((r) => { resolve = r; });
+    let resolveAck!: () => void;
+    const ackFuture = new Promise<void>((r) => { resolveAck = r; });
     // 记录请求实际下发到的连接（定向投递时为当前执行连接）：连接断开时只失败它收到的请求；
     // 同设备其它连接上在途的请求不受影响（执行连接可能已交接给新连接，见 failAllForSocket）。
     const dispatchedSocket = targetSocketId != null
@@ -340,7 +352,7 @@ export class LocalToolSessionRegistry {
         map = new Map();
         this.pendingRequests.set(sessionId, map);
       }
-      map.set(requestId, { resolve, socket: dispatchedSocket });
+      map.set(requestId, { resolve, socket: dispatchedSocket, ack: resolveAck });
     }
     const event = wsEvent(eventType, sessionId, buildPayload(requestId));
     let delivered = true;
@@ -372,7 +384,19 @@ export class LocalToolSessionRegistry {
         directed: false,
       };
     }
-    return { requestId, future, resolve, directed: deviceId != null };
+    return { requestId, future, resolve, directed: deviceId != null, ackFuture };
+  }
+
+  /**
+   * 执行端「已接手」表态（无审批请求收到空 tool_approval）：只唤醒 ackFuture，不结束请求本身。
+   * 命中 pending 返回 true；迟到 / 已完成的请求返回 false，由调用方按原逻辑收敛。
+   */
+  ackToolRequest(sessionId: number | null, requestId: string | null): boolean {
+    if (sessionId == null || requestId == null) return false;
+    const entry = this.pendingRequests.get(sessionId)?.get(requestId);
+    if (!entry) return false;
+    entry.ack();
+    return true;
   }
 
   completeToolRequest(sessionId: number, requestId: string, result: string): void {

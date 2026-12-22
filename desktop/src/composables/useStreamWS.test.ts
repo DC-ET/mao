@@ -1871,3 +1871,51 @@ describe('useStreamWS 订阅引用计数（分屏 §7.6）', () => {
     expect(last.sent.filter(m => m.type === 'subscribe' && m.sessionId === 501)).toHaveLength(0)
   })
 })
+
+describe('useStreamWS tool_execute 接手表态（ack）', () => {
+  async function connectedInstance() {
+    const ws = useStreamWS()
+    const pending = ws.connect()
+    sockets[0].open()
+    await pending
+    return ws
+  }
+
+  it('无审批 tool_execute 先回空 tool_approval ack，再等 IPC 结果回 tool_result', async () => {
+    await connectedInstance()
+    const toolExecute = vi.fn(async () => ({ requestId: 'req-ack', result: '{"ok":true}', error: null }))
+    ;(window as any).electronAPI = { toolExecute }
+    try {
+      sockets[0].message({
+        type: 'tool_execute',
+        sessionId: 13,
+        data: { requestId: 'req-ack', toolName: 'shell', arguments: '{}', workspace: '/w', needApproval: false },
+      })
+      const acks = sockets[0].sent.filter(m => m.type === 'tool_approval' && m.requestId === 'req-ack')
+      expect(acks).toHaveLength(1)
+      expect('approved' in acks[0]).toBe(false)
+      expect(toolExecute).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sockets[0].sent.some(m => m.type === 'tool_result' && m.requestId === 'req-ack')).toBe(true)
+    } finally {
+      delete (window as any).electronAPI
+    }
+  })
+
+  it('需审批 tool_execute 不发空表态（空表态会被服务端当作无人决策摘卡）', async () => {
+    await connectedInstance()
+    const toolExecute = vi.fn(async () => ({ requestId: 'req-ap', result: '{}', error: null }))
+    ;(window as any).electronAPI = { toolExecute }
+    try {
+      sockets[0].message({
+        type: 'tool_execute',
+        sessionId: 13,
+        data: { requestId: 'req-ap', toolName: 'shell', arguments: '{}', workspace: '/w', needApproval: true },
+      })
+      expect(sockets[0].sent.some(m => m.type === 'tool_approval' && m.requestId === 'req-ap')).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+    } finally {
+      delete (window as any).electronAPI
+    }
+  })
+})

@@ -71,7 +71,7 @@ describe('StreamingWsHandler', () => {
   };
   const localToolSessionRegistry = {
     setTargetForSession: vi.fn(), resolveTarget: vi.fn(async () => null), isConnected: vi.fn(), failAllForSession: vi.fn(), failAllForUser: vi.fn(), failAllForDevice: vi.fn(), failAllForSocket: vi.fn(),
-    completeToolRequest: vi.fn(), completeToolRequestError: vi.fn(),
+    completeToolRequest: vi.fn(), completeToolRequestError: vi.fn(), ackToolRequest: vi.fn(() => false),
   };
   const localFileFetchService = { handleChunk: vi.fn() };
   const localDeliveryFetchService = { handleResult: vi.fn() };
@@ -1426,6 +1426,18 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     expect(approvalRegistry.unregister).toHaveBeenCalledWith(11, 'req', { approved: true, alwaysAllow: false });
     expect(treeSignalPublisher.publishForSession).toHaveBeenCalledWith(11);
     expect(askUserQuestionsRegistry.complete).toHaveBeenCalledWith(11, 'q', '{"answers":[{"id":"a"}]}');
+  });
+
+  it('emptyToolApprovalAcksPendingLocalRequestWithoutTouchingApproval', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValue(7);
+    sessionService.getSession.mockResolvedValue(session('LOCAL', 'RUNNING'));
+    approvalRegistry.has.mockReturnValueOnce(false);
+    localToolSessionRegistry.ackToolRequest.mockReturnValueOnce(true);
+    await handler.handleTextMessage(ws, JSON.stringify({ type: 'tool_approval', sessionId: 11, requestId: 'req-ack' }));
+    expect(localToolSessionRegistry.ackToolRequest).toHaveBeenCalledWith(11, 'req-ack');
+    expect(approvalRegistry.unregister).not.toHaveBeenCalled();
+    expect(treeSignalPublisher.publishForSession).not.toHaveBeenCalled();
   });
 
   it('fileOpResultCompletesPendingRequestWithOwnershipCheck', async () => {

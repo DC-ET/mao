@@ -99,7 +99,7 @@ describe('handleWriteLocalTextFile（dump_user_messages 的 LOCAL 落盘）', ()
 });
 
 describe('LocalExecutor 执行 write_local_text_file（无审批落盘）', () => {
-  it('按 tool_result 回传路径：先落盘、后回包，且不产生审批帧', async () => {
+  it('按 tool_result 回传路径：先落盘、后回包，只发空表态 ack 不产生审批投票帧', async () => {
     const { LocalExecutor } = await import('../src/local/executor');
     const sent: Array<Record<string, unknown>> = [];
     const exec = new LocalExecutor({
@@ -137,7 +137,9 @@ describe('LocalExecutor 执行 write_local_text_file（无审批落盘）', () =
       },
     });
 
-    expect(sent.some((m) => m.type === 'tool_approval')).toBe(false);
+    // 无审批请求只回一条空表态 ack（不带 approved），不产生审批投票帧
+    expect(sent.some((m) => m.type === 'tool_approval' && 'approved' in m)).toBe(false);
+    expect(sent.filter((m) => m.type === 'tool_approval')).toHaveLength(1);
     const resultMsg = sent.find((m) => m.type === 'tool_result') as { result: string };
     expect(JSON.parse(resultMsg.result)).toEqual({
       success: true,

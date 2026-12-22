@@ -1985,6 +1985,12 @@ export function useStreamWS() {
         if (!sessionId || !data) break
         const { requestId, toolName, arguments: toolArgs, workspace, needApproval, dangerReason, approvalHint, env: shellEnv } = data
         if (typeof window !== 'undefined' && window.electronAPI?.toolExecute) {
+          // 无需审批的请求先回一条空 tool_approval 作为「执行端已接手」ack：服务端据此关闭
+          // 60 秒 ack 窗口，长命令可正常等满总超时（900s）。需审批的请求不能发——
+          // 空表态会被服务端当作无人决策直接摘掉审批卡。
+          if (requestId && !needApproval) {
+            void sendReliable({ type: 'tool_approval', sessionId: Number(sessionId), requestId })
+          }
           ;window.electronAPI
             ?.toolExecute(toolName, toolArgs, requestId, workspace, Number(sessionId), !!needApproval, dangerReason || null, approvalHint || null, shellEnv || null)
             ?.then(async (response: { requestId: string; result: string | null; error: string | null }) => {

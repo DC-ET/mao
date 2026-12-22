@@ -1,7 +1,7 @@
 import { harnessLog } from '../log.js';
 import type { ApprovalRegistry } from '../approval/approval-registry.js';
 import type { SessionTreeSignalPublisher } from '../approval/session-tree-signal-publisher.js';
-import type { LocalToolSessionRegistry } from './local-tool-session-registry.js';
+import type { LocalToolSessionRegistry, PendingLocalToolRequest } from './local-tool-session-registry.js';
 import { LOCAL_CLIENT_OFFLINE_TOOL_ERROR } from './local-tool-session-registry.js';
 import type { ApprovalHint } from '../approval/approval-hint.js';
 
@@ -68,7 +68,7 @@ export class LocalToolExecutor {
       harnessLog('warn', `No local client connected for session ${sessionId}`);
       return JSON.stringify({ error: LOCAL_CLIENT_OFFLINE_TOOL_ERROR });
     }
-    let pending: { requestId: string | null; future: Promise<string> } | null = null;
+    let pending: PendingLocalToolRequest | null = null;
     let approvalRegistered = false;
     let escalation: ApprovalEscalationDelivery | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,14 +82,19 @@ export class LocalToolExecutor {
       // 投递即失败（该设备当前没有可写连接）已在 registry 侧回错误 future，无需再等。
       if (pending.requestId != null && !needApproval) {
         // 无审批请求的 ack 兜底：桌面端/mao-agent 收到 tool_execute 后会先回一条
-        // tool_approval（无需审批时是空表态）或直接执行。半死连接（readyState=OPEN
-        // 但 LocalExecutor 不处理该会话）时两者都不会来，此前要干等满 timeoutSeconds
-        // （默认 900s）才返回。这里给一个远小于超时预算的 ack 窗口，超时即判通道失效。
-        // 与总超时定时器同起跑并取更早触发者，ack 只可能让结果来得更快，绝不会拖过总预算。
-        const ackPromise = new Promise<'ack'>((resolve) => {
-          ackTimer = setTimeout(() => { ackTimedOut = true; resolve('ack'); }, this.ackWindowSeconds * 1000);
+        // tool_approval（无需审批时是空表态，经 registry.ackToolRequest 唤醒 ackFuture）。
+        // 半死连接（readyState=OPEN 但 LocalExecutor 不处理该会话）既不会回空表态也不会回结果，
+        // 此前要干等满 timeoutSeconds（默认 900s）才返回。这里给一个远小于超时预算的
+        // ack 窗口，超时即判通道失效；窗口内拿到 ack 或结果都算「执行端已接手」，
+        // 之后照常走总超时竞速（默认 900s）。
+        const ackPromise = new Promise<'timeout'>((resolve) => {
+          ackTimer = setTimeout(() => { ackTimedOut = true; resolve('timeout'); }, this.ackWindowSeconds * 1000);
         });
-        await Promise.race([pending.future.then(() => 'ack' as const), ackPromise]);
+        await Promise.race([
+          pending.future.then(() => 'done' as const),
+          ...(pending.ackFuture ? [pending.ackFuture.then(() => 'ack' as const)] : []),
+          ackPromise,
+        ]);
         if (ackTimedOut && pending.requestId != null) {
           const msg = `本地执行端未响应（${this.ackWindowSeconds} 秒内无回应），已停止等待。请确认桌面客户端正在运行且未在后台被挂起，然后重试。`;
           this.failPending(sessionId, pending, msg);

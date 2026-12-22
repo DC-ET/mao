@@ -451,6 +451,12 @@ export class LocalExecutor {
     const shellPrompts = delegatedToShell && (shellAction === 'exec' || shellAction === 'write_stdin');
     this.approvalSessions.set(requestId, sessionId);
     try {
+      // 无审批请求先回一条空 tool_approval 作为「执行端已接手」ack：
+      // 服务端据此关闭 60 秒 ack 窗口，长命令可正常等满总超时（900s）。
+      // 需审批的请求不能发：空表态会被服务端当成无人决策直接摘卡。
+      if (!needApproval) {
+        await this.opts.ws.sendReliable({ type: 'tool_approval', sessionId, requestId });
+      }
       if (decision.action === 'ask' && !delegatedToShell) {
         const localChoice = await this.ask(req, decision.reason);
         const choice = await this.finalizeApproval(sessionId, requestId, localChoice);

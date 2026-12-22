@@ -47,6 +47,37 @@ describe('LocalToolSessionRegistry', () => {
     expect(await errorPending.future).toContain("bad 'thing'");
   });
 
+  it('ackToolRequestResolvesAckFutureWithoutCompletingTheRequest', async () => {
+    const wsRegistry = {
+      hasLocalClientConnection: vi.fn().mockReturnValue(true),
+      sendToLocalClients: vi.fn(),
+    } as unknown as StreamingWsRegistry;
+    const registry = new LocalToolSessionRegistry(wsRegistry, { selectById: vi.fn() } as unknown as SessionMapper);
+    registry.setTargetForSession(10, 7);
+
+    const pending = await registry.sendToolRequest(10, 'shell', '{}', '/repo', false, null);
+    expect(pending.ackFuture).toBeDefined();
+    let acked = false;
+    let resultSettled = false;
+    void pending.ackFuture!.then(() => { acked = true; });
+    void pending.future.then(() => { resultSettled = true; });
+
+    // 未知 requestId / 错会话 / 空参数不命中
+    expect(registry.ackToolRequest(10, 'missing')).toBe(false);
+    expect(registry.ackToolRequest(999, pending.requestId!)).toBe(false);
+    expect(registry.ackToolRequest(null, pending.requestId!)).toBe(false);
+
+    expect(registry.ackToolRequest(10, pending.requestId!)).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(acked).toBe(true);
+    // ack 只是「执行端已接手」，不结束请求：future 仍等最终结果
+    expect(resultSettled).toBe(false);
+    registry.completeToolRequest(10, pending.requestId!, '{"ok":true}');
+    expect(await pending.future).toBe('{"ok":true}');
+    // 已完成的请求再 ack 不命中
+    expect(registry.ackToolRequest(10, pending.requestId!)).toBe(false);
+  });
+
   it('timeoutFailsOnlyMatchingRequestLeavingSiblingPending', async () => {
     const wsRegistry = {
       hasLocalClientConnection: vi.fn().mockReturnValue(true),

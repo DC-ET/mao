@@ -309,6 +309,31 @@ describe('LocalExecutor', () => {
     expect(denied).toBe(true);
   });
 
+  it('无审批 tool_execute 先回空 tool_approval 接手表态，再回 tool_result', async () => {
+    vi.spyOn(trust, 'isWorkspaceTrusted').mockReturnValue(true);
+    const sent: Array<Record<string, unknown>> = [];
+    const exec = new LocalExecutor({
+      ws: {
+        sendReliable: async (p: object) => { sent.push(p as Record<string, unknown>); return true; },
+      } as unknown as WsClient,
+      getToken: async () => null,
+      baseUrl: 'https://mao.example.com/api',
+      workspace: os.tmpdir(),
+      policy: policy(),
+    });
+    await exec.handleEvent({
+      type: 'tool_execute',
+      sessionId: 7,
+      data: { requestId: 'r-ack', toolName: 'not_a_tool', arguments: '{}', workspace: os.tmpdir(), needApproval: false },
+    });
+    const types = sent.map((m) => m.type);
+    expect(types.indexOf('tool_approval')).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf('tool_approval')).toBeLessThan(types.indexOf('tool_result'));
+    const ack = sent.find((m) => m.type === 'tool_approval')!;
+    // 空表态：不带 approved，服务端只把它当「执行端已接手」ack
+    expect('approved' in ack).toBe(false);
+  });
+
   it('rejects malformed tool arguments instead of running with {}', async () => {
     vi.spyOn(trust, 'isWorkspaceTrusted').mockReturnValue(true);
     const sent: object[] = [];

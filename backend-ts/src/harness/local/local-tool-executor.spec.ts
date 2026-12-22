@@ -75,6 +75,26 @@ describe('LocalToolExecutor', () => {
     expect(registry.completeToolRequestError).not.toHaveBeenCalled();
   });
 
+  it('ackWithinWindowLetsResultArriveAfterTheAckWindow', async () => {
+    vi.clearAllMocks();
+    let resolveAck!: () => void;
+    const ackFuture = new Promise<void>((r) => { resolveAck = r; });
+    let resolveResult!: (v: string) => void;
+    const future = new Promise<string>((r) => { resolveResult = r; });
+    const registry = {
+      isConnected: vi.fn().mockResolvedValue(true),
+      sendToolRequest: vi.fn().mockResolvedValue({ requestId: 'req-ack', future, ackFuture }),
+      completeToolRequestError: vi.fn(),
+    } as unknown as LocalToolSessionRegistry;
+    // ack 窗口 1s、总超时 900s：100ms 时执行端回空表态 ack，1.2s 后才回结果（晚于 ack 窗口）
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, null, 1);
+    const pending = exec.execute(7, 'shell', '{}', 'workspace', false, null);
+    setTimeout(() => resolveAck(), 100);
+    setTimeout(() => resolveResult('{"ok":true}'), 1200);
+    await expect(pending).resolves.toBe('{"ok":true}');
+    expect(registry.completeToolRequestError).not.toHaveBeenCalled();
+  });
+
   it('returnsToolResultWhenRegistryFutureCompletes', async () => {
     const registry = {
       isConnected: vi.fn().mockResolvedValue(true),

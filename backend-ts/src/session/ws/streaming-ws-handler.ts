@@ -193,6 +193,8 @@ export interface WsHandlerDeps {
     failAllForSocket(socket: { id: string } | null | undefined): void;
     completeToolRequest(sessionId: number, requestId: string, result: string): void;
     completeToolRequestError(sessionId: number, requestId: string, error: string): void;
+    /** 无审批请求的「执行端已接手」空表态（空 tool_approval）：唤醒 ack 窗口，不结束请求。 */
+    ackToolRequest?(sessionId: number | null, requestId: string | null): boolean;
   };
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18）：file_fetch_result 分片拼装。 */
   localFileFetchService: {
@@ -2442,6 +2444,12 @@ export class StreamingWsHandler {
     // 必须带接收者调用：ApprovalRegistry.has 依赖 this.pending，解构后调用会抛错
     // （异常被 processTextMessage 兜底 catch 吞掉，表现为投票全部无声失效）。
     if (this.deps.approvalRegistry.has?.(sessionId, requestId) === false) {
+      // 无审批请求（needApproval=false）的「执行端已接手」空表态：唤醒本地 pending 的 ackFuture，
+      // 让 LocalToolExecutor 的 60 秒 ack 窗口放行，长命令照常等满总超时（900s）。
+      // 带 approved 的迟到投票不走这里，仍按近期结果补发回声。
+      if (approved == null && this.deps.localToolSessionRegistry.ackToolRequest?.(sessionId, requestId) === true) {
+        return;
+      }
       // 已认领 / 已超时：可能是客户端在重发投票，命中近期结果就给这个连接补一次回声
       this.resendRecentResolution(socket, sessionId, requestId);
       return;
