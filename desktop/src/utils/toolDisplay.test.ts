@@ -227,6 +227,14 @@ describe('getToolInputPreview 子代理与定时任务/微信补全（0.0.468）
     expect(getToolInputPreview('list_scheduled_tasks', { include_finished: true })).toBe('含已完结')
     expect(getToolInputPreview('wait_subagents', { timeout_seconds: 60 })).toBe('')
   })
+
+  it('get_scheduled_task 中文名与任务 #id 预览（列表已瘦身不含 prompt，详情按 id 查）', () => {
+    expect(getToolDisplayName('get_scheduled_task')).toBe('查询定时任务详情')
+    expect(getToolInputPreview('get_scheduled_task', { task_id: 3 })).toBe('任务 #3')
+    expect(getToolInputPreview('get_scheduled_task', { task_id: 0 })).toBe('')
+    expect(getToolInputPreview('get_scheduled_task', { task_id: '3' })).toBe('')
+    expect(getToolInputPreview('get_scheduled_task', {})).toBe('')
+  })
 })
 
 describe('BUG-7：码点安全截断（docs/code-review/2026-11/2026-11-10-logic-bug-audit-01.md）', () => {

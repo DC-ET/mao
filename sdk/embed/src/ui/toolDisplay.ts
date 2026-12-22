@@ -49,6 +49,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   update_scheduled_task: '更新定时任务',
   delete_scheduled_task: '删除定时任务',
   list_scheduled_tasks: '查询定时任务',
+  get_scheduled_task: '查询定时任务详情',
   page_inspect: '查看页面元素',
   page_observe: '观察页面变化',
   page_screenshot: '截取页面截图',
@@ -131,6 +132,10 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
       return typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? `任务 #${taskId}` : '';
     }
     case 'delete_scheduled_task': {
+      const taskId = input.task_id;
+      return typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? `任务 #${taskId}` : '';
+    }
+    case 'get_scheduled_task': {
       const taskId = input.task_id;
       return typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? `任务 #${taskId}` : '';
     }

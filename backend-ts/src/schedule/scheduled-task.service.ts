@@ -653,6 +653,11 @@ export class ScheduledTaskService {
     return this.store.selectById(taskId);
   }
 
+  /** 带归属校验的详情查询：任务不存在或非本人任务均抛错（get_scheduled_task 工具用）。 */
+  async getTaskForUser(taskId: number, userId: number): Promise<ScheduledTask> {
+    return this.getTaskOwnedByUser(taskId, userId);
+  }
+
   async listRuns(taskId: number, userId: number, limit: number, opts?: { allowNonOwner?: boolean }): Promise<ScheduledTaskRun[]> {
     await this.getTaskOwnedByUser(taskId, userId, opts?.allowNonOwner);
     if (this.store.listRuns == null) return [];

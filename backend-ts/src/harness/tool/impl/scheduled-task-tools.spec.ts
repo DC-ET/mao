@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  CreateScheduledTaskTool, DeleteScheduledTaskTool, ListScheduledTasksTool, UpdateScheduledTaskTool,
+  CreateScheduledTaskTool, DeleteScheduledTaskTool, GetScheduledTaskTool, ListScheduledTasksTool, UpdateScheduledTaskTool,
 } from './scheduled-task-tools.js';
 
 describe('ScheduledTaskTools', () => {
   const scheduled = {
     createTask: vi.fn(async () => ({ id: 3, name: 'n', cronExpression: '0 0 9 * * *', nextFireTime: 't', sessionId: 11 })),
     listByUser: vi.fn(async () => [{ id: 3, name: 'n' }]),
+    getTaskForUser: vi.fn(async () => ({ id: 3, name: 'n', prompt: 'p' })),
     updateTask: vi.fn(async () => ({ id: 3, name: 'n2' })),
     deleteTask: vi.fn(),
   };
@@ -51,6 +52,13 @@ describe('ScheduledTaskTools', () => {
     expect(list.getName()).toBe('list_scheduled_tasks');
     expect(JSON.parse(await list.execute('{}', 11, 7, null)).total).toBe(1);
     expect(JSON.parse(await list.execute('{}', null, null, null)).error).toContain('用户');
+
+    const get = new GetScheduledTaskTool(scheduled as never);
+    expect(get.getName()).toBe('get_scheduled_task');
+    expect(JSON.parse(await get.execute(JSON.stringify({ task_id: 3 }), 11, 7, null)).task.id).toBe(3);
+    expect(JSON.parse(await get.execute('{}', 11, 7, null)).error).toContain('task_id');
+    expect(JSON.parse(await get.execute(JSON.stringify({ task_id: 0 }), 11, 7, null)).error).toContain('task_id');
+    expect(JSON.parse(await get.execute(JSON.stringify({ task_id: 3 }), 11, null, null)).error).toContain('用户');
 
     const update = new UpdateScheduledTaskTool(scheduled as never);
     expect(update.getName()).toBe('update_scheduled_task');
@@ -144,5 +152,42 @@ describe('ScheduledTaskTools', () => {
     expect(noServiceOut.signal_watchers).toBeUndefined();
     expect(noServiceOut.signal_watchers_total).toBeUndefined();
     expect(noServiceOut.signal_watchers_error).toBeUndefined();
+  });
+
+  it('list_scheduled_tasks 列表瘦身：不含 prompt/userId/deleted，get_scheduled_task 才返回完整详情', async () => {
+    const listByUser = vi.fn(async () => [
+      {
+        id: 1, userId: 7, agentId: 5, sessionId: 11, name: '日报', prompt: '很长的任务提示词'.repeat(50),
+        cronExpression: '0 0 9 * * *', status: 'ACTIVE', once: 0, fireCount: 3, finished: 0, deleted: 0,
+      },
+    ]);
+    const list = new ListScheduledTasksTool({ listByUser } as never);
+    const out = JSON.parse(await list.execute('{}', 11, 7, null));
+    expect(out.tasks).toHaveLength(1);
+    expect(out.tasks[0].name).toBe('日报');
+    expect(out.tasks[0].cronExpression).toBe('0 0 9 * * *');
+    expect(out.tasks[0].prompt).toBeUndefined();
+    expect(out.tasks[0].userId).toBeUndefined();
+    expect(out.tasks[0].deleted).toBeUndefined();
+
+    // include_finished=true 同样瘦身（体积治理不因看历史而破功）
+    const allOut = JSON.parse(await list.execute(JSON.stringify({ include_finished: true }), 11, 7, null));
+    expect(allOut.tasks[0].prompt).toBeUndefined();
+  });
+
+  it('get_scheduled_task 返回完整任务（含 prompt），归属校验走服务层异常', async () => {
+    const task = { id: 3, name: '日报', prompt: '生成日报', cronExpression: '0 0 9 * * *' };
+    const getTaskForUser = vi.fn(async () => task);
+    // 归属校验由服务层 getTaskForUser 抛错，经工具 try/catch 转 errorJson（与 update/delete 同口径）
+    const denied = new GetScheduledTaskTool({ getTaskForUser: vi.fn(async () => { throw new Error('无权操作该定时任务'); }) } as never);
+    const deniedOut = JSON.parse(await denied.execute(JSON.stringify({ task_id: 3 }), 11, 7, null));
+    expect(deniedOut.error).toContain('无权操作');
+    expect(JSON.parse(await new GetScheduledTaskTool({ getTaskForUser } as never).execute(JSON.stringify({ task_id: 3 }), 11, 7, null))).toEqual({ task });
+    expect(getTaskForUser).toHaveBeenCalledWith(3, 7);
+    // 非整数 / 缺参 / 无用户上下文 → errorJson
+    const get = new GetScheduledTaskTool({ getTaskForUser } as never);
+    expect(JSON.parse(await get.execute(JSON.stringify({ task_id: 'abc' }), 11, 7, null)).error).toContain('task_id');
+    expect(JSON.parse(await get.execute('not-json', 11, 7, null)).error).toBeTruthy();
+    expect(JSON.parse(await get.execute(JSON.stringify({ task_id: 3 }), 11, null, null)).error).toContain('用户');
   });
 });

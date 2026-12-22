@@ -47,6 +47,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   update_scheduled_task: '更新定时任务',
   delete_scheduled_task: '删除定时任务',
   list_scheduled_tasks: '查询定时任务',
+  get_scheduled_task: '查询定时任务详情',
   // 已移除的工具（2026-12 哨兵入口收敛）：映射仅用于历史消息渲染，勿当作现存工具
   create_signal_watcher: '创建信号哨兵',
   list_signal_watchers: '查询信号哨兵',
@@ -258,6 +259,10 @@ export function getToolInputPreview(name: string, input?: Record<string, unknown
     case 'list_scheduled_tasks':
       // 后端默认只列未完结任务；只有显式看历史时才展示这一入参
       return input.include_finished === true ? '含已完结' : ''
+    case 'get_scheduled_task': {
+      const taskId = input.task_id
+      return typeof taskId === 'number' && Number.isInteger(taskId) && taskId > 0 ? `任务 #${taskId}` : ''
+    }
     case 'update_scheduled_task': {
       const name = input.name
       if (typeof name === 'string' && name.trim()) return name.length > 30 ? clipByCodePoint(name, 30) + '...' : name

@@ -129,6 +129,10 @@ describe('getToolInputPreview', () => {
     expect(getToolInputPreview('list_scheduled_tasks', {})).toBe('')
     expect(getToolInputPreview('list_scheduled_tasks', { include_finished: false })).toBe('')
     expect(getToolInputPreview('list_scheduled_tasks', { include_finished: true })).toBe('含已完结')
+    expect(getToolDisplayName('get_scheduled_task')).toBe('查询定时任务详情')
+    expect(getToolInputPreview('get_scheduled_task', { task_id: 3 })).toBe('任务 #3')
+    expect(getToolInputPreview('get_scheduled_task', { task_id: 0 })).toBe('')
+    expect(getToolInputPreview('get_scheduled_task', {})).toBe('')
   })
 
   it.each([

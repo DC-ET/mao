@@ -71,7 +71,7 @@ const MCP_TOOL_PREFIX = 'mcp__';
 const MCP_CALL = 'mcp_call';
 const SERVER_ONLY_TOOLS = new Set([
   'task_create', 'task_update', 'task_list', 'task_delete',
-  'create_scheduled_task', 'update_scheduled_task', 'list_scheduled_tasks', 'delete_scheduled_task',
+  'create_scheduled_task', 'update_scheduled_task', 'list_scheduled_tasks', 'get_scheduled_task', 'delete_scheduled_task',
   'spawn_subagent', 'subagent_followup', 'check_subagent', 'cancel_subagent', 'wait_subagents',
   'web_search', 'open_web_page', 'generate_image', 'edit_image',
   // 语音合成（技术方案 2026-11-27 §5.4.4）：模型凭证与 uploadDir 都在服务端，LOCAL 也不下发。

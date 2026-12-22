@@ -54,6 +54,7 @@ const TOOL_ICONS: Record<string, Component> = {
   update_scheduled_task: Timer,
   delete_scheduled_task: Delete,
   list_scheduled_tasks: List,
+  get_scheduled_task: Document,
 }
 
 export function getToolIcon(name: string, input?: Record<string, unknown> | null): Component {

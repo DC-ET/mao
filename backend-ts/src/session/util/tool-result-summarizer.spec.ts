@@ -242,6 +242,11 @@ describe('tool-result-summarizer success paths unchanged', () => {
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ total: 2, finished_hidden: 0 }))).toBe('定时任务列表 (2 个)');
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, JSON.stringify({ total: 2, finished_hidden: 5 }))).toBe('定时任务列表 (2 个，另 5 个已完结)');
     expect(ToolResultSummarizer.summarize('list_scheduled_tasks', null, null)).toBe('查询定时任务');
+    // get_scheduled_task：取 task.name；无 name / 失败走各自回落
+    expect(ToolResultSummarizer.summarize('get_scheduled_task', null, JSON.stringify({ task: { id: 3, name: '日报生成' } }))).toBe('查询定时任务详情 日报生成');
+    expect(ToolResultSummarizer.summarize('get_scheduled_task', null, JSON.stringify({ task: { id: 3 } }))).toBe('查询定时任务详情');
+    expect(ToolResultSummarizer.summarize('get_scheduled_task', null, JSON.stringify({ error: '定时任务不存在' }))).toBe('查询定时任务详情 (失败: 定时任务不存在)');
+    expect(ToolResultSummarizer.summarize('get_scheduled_task', null, null)).toBe('查询定时任务详情');
   });
 
   it('图片两工具: N 张/空 images/无 prompt', () => {

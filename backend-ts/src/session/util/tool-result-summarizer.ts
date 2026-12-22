@@ -207,6 +207,8 @@ export function summarize(toolName: string | null | undefined, argumentsJson: st
       return summarizeDeleteScheduledTask(result);
     case 'list_scheduled_tasks':
       return summarizeListScheduledTasks(result);
+    case 'get_scheduled_task':
+      return summarizeGetScheduledTask(result);
     case 'page_inspect':
     case 'page_observe':
     case 'page_screenshot':
@@ -696,6 +698,18 @@ function summarizeDeleteScheduledTask(result: string | null | undefined): string
   if (failure) return `删除定时任务${failure}`;
   if (has(node, 'message')) return String(node.message);
   return '删除定时任务';
+}
+
+/** get_scheduled_task 结果形如 { task: { id, name, prompt, ... } }，摘要取任务名。 */
+function summarizeGetScheduledTask(result: string | null | undefined): string {
+  if (result == null) return '查询定时任务详情';
+  const node = parseJsonObjectSafe(result);
+  if (!node) return '查询定时任务详情';
+  const failure = failureSuffix(node);
+  if (failure) return `查询定时任务详情${failure}`;
+  const task = asRecord(node.task);
+  if (task && has(task, 'name')) return `查询定时任务详情 ${truncate(String(task.name), 20)}`;
+  return '查询定时任务详情';
 }
 
 function summarizeListScheduledTasks(result: string | null | undefined): string {
