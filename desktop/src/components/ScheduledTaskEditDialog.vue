@@ -38,7 +38,7 @@
         <template v-else-if="preview && preview.valid">
           <div class="preview-times">
             <span v-for="(time, index) in preview.nextFireTimes" :key="time" class="preview-time">
-              {{ index + 1 }}. {{ time }}
+              {{ preview.nextFireTimes.length > 1 ? `${index + 1}. ` : '' }}{{ time }}
             </span>
             <span class="preview-tz">（北京时间）</span>
             <el-tag v-if="preview.oneShot" type="warning" size="small">一次性任务</el-tag>

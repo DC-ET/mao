@@ -704,6 +704,9 @@ describe('ScheduledTaskService', () => {
     expect(oneShot.valid).toBe(true);
     expect(oneShot.oneShot).toBe(true);
     expect(oneShot.nextFireTimes[0]).toMatch(/^\d{4}-08-15 08:00:00$/);
+    // 一次性形态只返回 1 个触发点：开关开启时任务触发一次即完结，后续年份对任务永不发生
+    expect(oneShot.nextFireTimes).toHaveLength(1);
+    expect(service.previewCron('0 30 10 29 12 *').nextFireTimes).toHaveLength(1);
   });
 
   it('reports invalid cron without throwing and clamps the preview count', () => {

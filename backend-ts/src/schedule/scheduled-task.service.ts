@@ -205,6 +205,10 @@ export interface CronPreview {
   valid: boolean;
   /** 是否一次性任务（按 cron 形态判定，与创建/更新时的判定同源）。 */
   oneShot: boolean;
+  /**
+   * 未来触发时间列表（北京时间）。一次性形态只含 1 条：开关开启时任务触发一次即完结，
+   * 后续年份的触发点对任务永不发生，多列只会让人误以为会触发多次。
+   */
   nextFireTimes: string[];
   message: string | null;
 }
@@ -296,7 +300,8 @@ export function buildCronPreview(cronExpression: string, count: number = PREVIEW
   const oneShot = isOneShotCron(normalized);
   try {
     const cron = new Cron(normalized, { ...CRON_OPTIONS });
-    const runs = cron.nextRuns(clampPreviewCount(count));
+    // 一次性形态只算 1 个触发点：开关开启时任务触发一次即完结，多列只是理论触发点
+    const runs = cron.nextRuns(oneShot ? 1 : clampPreviewCount(count));
     if (runs.length === 0) {
       return { valid: false, oneShot, nextFireTimes: [], message: '该表达式没有可计算的下次触发时间' };
     }
