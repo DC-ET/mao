@@ -128,11 +128,29 @@ async function openTaskPanel(page: Page) {
   await expect(page.locator('.task-index-panel')).toBeVisible({ timeout: 15_000 })
   // '/' 会自动恢复最近会话（resolveInitialRoute → navigateToLatestSession）并推开其所在分组的二级页
   await expect(page.locator('.pane-detail .session-item')).toHaveCount(3, { timeout: 15_000 })
+  // 恢复流程还会 revealActiveSession（滚动定位 + 关闭已打开的浮层）。等活跃行落定再交互，
+  // 否则右键菜单会被随后这次 reveal 关掉（表现为「菜单一闪而过」）。
+  await expect(page.locator('.pane-detail .session-item.active')).toHaveCount(1, { timeout: 15_000 })
+}
+
+/**
+ * 进入工作区分组二级页（多选归档的右键入口只在这里出现）。
+ * 先回第一层再点分组头：直接依赖自动恢复落到的二级页会踩到「reveal 关掉刚打开的菜单」的时序。
+ */
+async function openWorkspaceGroupDetail(page: Page) {
+  await page.locator('.pane-header--detail .back-pill-btn').click()
+  await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
+  await expect(page.locator('.pane-detail .session-item')).toHaveCount(3)
 }
 
 async function openChatPanel(page: Page) {
   await page.goto(`/tasks/${SESSION_ID}`)
-  await expect(page.locator('.chat-panel')).toBeVisible({ timeout: 15_000 })
+  // 直达会话页先等应用壳挂载：会话数据未就绪时路由守卫可能把地址改回 '/'，
+  // .chat-panel 就再也不会出现（2026-12-22 全量回归出现过一次，重试即过）。壳就绪后
+  // 若地址已被改走，再直达一次；两次都失败才是真问题。
+  await expect(page.locator('.top-nav')).toBeVisible({ timeout: 20_000 })
+  if (!/\/tasks\/\d+/.test(page.url())) await page.goto(`/tasks/${SESSION_ID}`)
+  await expect(page.locator('.chat-panel')).toBeVisible({ timeout: 20_000 })
 }
 
 test.describe('Desktop - 多选批量归档', () => {
@@ -191,6 +209,8 @@ test.describe('Desktop - 多选批量归档', () => {
     const archived = new Set<string>()
     await mockApi(page, { archived })
     await openTaskPanel(page)
+    // 多选归档入口只在工作区会话列表（未聚焦）提供，且要避开恢复流程的 reveal 时序
+    await openWorkspaceGroupDetail(page)
 
     await page.locator('.pane-detail .session-item', { hasText: '重构登录流程' }).click({ button: 'right' })
     await page.locator('.task-context-menu .context-menu-item', { hasText: '多选归档' }).click()
