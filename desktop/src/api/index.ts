@@ -988,7 +988,7 @@ export async function fetchMyUsageTrends(
   return data
 }
 
-/** 我的调用明细（分页；场景 / 模型 / 成败筛选，后端 /v1/llm-calls/me 均已支持）。 */
+/** 我的调用明细（分页；场景 / 模型 / 成败 / 会话筛选，后端 /v1/llm-calls/me 均已支持）。 */
 export async function fetchMyLlmCalls(params: {
   page?: number
   size?: number
@@ -997,6 +997,8 @@ export async function fetchMyLlmCalls(params: {
   success?: boolean
   /** 取消筛选（第三态）：true = 只要取消，false = 排除取消 */
   cancelled?: boolean
+  /** 会话筛选：正整数会话 ID，后端按 JWT 当前用户 + session_id 过滤 */
+  sessionId?: number
 }): Promise<{ records: MyLlmCallRecord[]; total: number; page: number; size: number }> {
   const { data } = await api.get('/llm-calls/me', { params })
   return data

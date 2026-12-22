@@ -51,7 +51,7 @@
         <UsageTrendTab :range="range" :date-range="dateRange" :refresh-key="refreshKey" />
       </el-tab-pane>
       <el-tab-pane label="明细" name="detail">
-        <UsageDetailTab :refresh-key="refreshKey" @close="visible = false" />
+        <UsageDetailTab :refresh-key="refreshKey" :session-request="sessionRequest" @close="visible = false" />
       </el-tab-pane>
       <!--
         预算 Tab 固定月度，不消费 range/dateRange（决策 7：两种周期语义混用比没有更糟）；
@@ -70,6 +70,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { fetchMyUsageSummary } from '../../api'
 import type { MyUsageSummary, UsageDateRange, UsageRange } from '@mao/contracts'
 import { defaultCustomDateRange, usageDateRange } from './usage-range'
+import { isPositiveSessionId } from './session-id'
 import PeriodPicker from './PeriodPicker.vue'
 import UsageOverviewTab from './UsageOverviewTab.vue'
 import UsageTrendTab from './UsageTrendTab.vue'
@@ -79,10 +80,11 @@ import UsageBudgetTab from './UsageBudgetTab.vue'
 const props = defineProps<{
   modelValue: boolean
   /**
-   * 跨组件打开请求（收件箱 BUDGET_WARN 跳转 / P3 横幅跳转）：带目标 Tab + nonce。
+   * 跨组件打开请求（收件箱 BUDGET_WARN 跳转 / P3 横幅跳转 / 带会话的深链）：带目标 Tab + nonce。
    * nonce 自增保证连续两次同 Tab 跳转都触发（Vue watch 浅比较不认同值对象，C8）。
+   * `sessionId` 可选：带正整数时由明细 Tab 覆盖式应用「仅该会话」。
    */
-  openRequest?: { tab: UsageTab; nonce: number } | null
+  openRequest?: { tab: UsageTab; nonce: number; sessionId?: number } | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
@@ -97,6 +99,8 @@ const range = ref<UsageRange>('today')
 export type UsageTab = 'overview' | 'trend' | 'detail' | 'budget'
 
 const activeTab = ref<UsageTab>('overview')
+/** 深链会话请求：由带 sessionId 的 openRequest 派生，透传给明细 Tab（nonce 变化即重新应用）。 */
+const sessionRequest = ref<{ sessionId: number; nonce: number } | null>(null)
 const summary = ref<MyUsageSummary | null>(null)
 const summaryLoading = ref(false)
 const refreshing = ref(false)
@@ -129,9 +133,14 @@ watch([visible, activeTab, range, dateRange], ([open, tab]) => {
   if (open && tab === 'overview') void fetchSummary()
 })
 
-/** 跨组件打开请求：按 detail.tab 切 Tab（openRequest 由 UsageBell 持有 nonce，同值也触发）。 */
+/** 跨组件打开请求：按 detail.tab 切 Tab；带 sessionId 时同时交给明细 Tab 覆盖式应用（openRequest 由 UsageBell 持有 nonce，同值也触发）。 */
 watch(() => props.openRequest, (req) => {
   if (req?.tab) activeTab.value = req.tab
+  // 防御纵深：openRequest 是对外 prop，未来若有调用方绕过 UsageBell 直接传 0 / 1.5 / 字符串，
+  // 这里再收口一次（后端的 queryOptInt 会把小数截断、把非数字当未传）。
+  if (isPositiveSessionId(req?.sessionId)) {
+    sessionRequest.value = { sessionId: req.sessionId, nonce: req.nonce }
+  }
 })
 
 /** 弹层里选中的预设周期：直接切换，自定义区间在内存里留着，切回来还是用户选过的那一段。 */

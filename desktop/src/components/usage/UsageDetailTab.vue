@@ -1,6 +1,11 @@
 <template>
   <div class="usage-detail">
-    <UsageFilterBar v-model="filters" @search="handleSearch" />
+    <UsageFilterBar
+      :model-value="filters"
+      :session-sync-key="sessionSyncKey"
+      @update:model-value="applyFilters"
+      @search="handleSearch"
+    />
 
     <UsageRecordTable :records="records" :loading="loading" @go-session="goSession" />
 
@@ -37,6 +42,8 @@ import { EMPTY_USAGE_FILTERS, type UsageFilters } from './types'
 const props = defineProps<{
   /** 抽屉「刷新」按钮令牌：变化即重拉当前页 */
   refreshKey?: number
+  /** 深链打开请求：每次 nonce 变化都重新应用覆盖式会话筛选并重查 */
+  sessionRequest?: { sessionId: number; nonce: number } | null
 }>()
 
 const emit = defineEmits<{
@@ -49,7 +56,25 @@ const records = ref<MyLlmCallRecord[]>([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(10)
-const filters = reactive<UsageFilters>({ ...EMPTY_USAGE_FILTERS })
+const filters = reactive<UsageFilters>({
+  ...EMPTY_USAGE_FILTERS,
+  sessionId: props.sessionRequest?.sessionId,
+})
+
+/** 会话文本同步令牌：深链覆盖筛选时自增，让筛选栏把输入框拉回当前生效值（含同会话重复深链）。 */
+const sessionSyncKey = ref(0)
+
+/**
+ * 筛选状态更新入口：把筛选栏 emit 出的新对象**原地合并**回同一个 reactive 实例。
+ *
+ * 不能用 `v-model="filters"`：`<script setup>` 里它绑 const reactive 会被编译器改写成
+ * setup-let，emit 出来的普通对象一旦整体赋值，filters 就不是响应式代理了 —— 此后
+ * 子组件 `watch(() => props.modelValue.sessionId)` 与三个下拉的 computed 都会失去依赖，
+ * 深链覆盖筛选时输入框与下拉都不回显。
+ */
+function applyFilters(next: UsageFilters) {
+  Object.assign(filters, next)
+}
 
 /**
  * 窄屏（≤768px）标志：跟随视口宽度，避免抽屉内容区放不下一整条分页。
@@ -76,6 +101,7 @@ async function fetchRecords() {
       modelId: filters.modelId,
       success: filters.success,
       cancelled: filters.cancelled,
+      sessionId: filters.sessionId,
     })
     if (seq !== fetchSeq) return
     records.value = data?.records || []
@@ -103,6 +129,21 @@ function goSession(sessionId: number) {
 
 onMounted(fetchRecords)
 watch(() => props.refreshKey, fetchRecords)
+
+/**
+ * 深链请求：覆盖式应用「仅该会话」，回第 1 页重查。
+ *
+ * 不带 immediate —— 首次挂载已在 filters 初值里消费 sessionRequest，避免重复请求；
+ * UsageDrawer 每次收到带 sessionId 的 openRequest 都会生成新对象（nonce 自增），
+ * 同一会话重复深链也会再次应用。
+ */
+watch(() => props.sessionRequest, (req) => {
+  if (!req) return
+  applyFilters({ ...EMPTY_USAGE_FILTERS, sessionId: req.sessionId })
+  sessionSyncKey.value += 1
+  currentPage.value = 1
+  void fetchRecords()
+})
 </script>
 
 <style scoped>

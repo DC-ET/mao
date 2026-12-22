@@ -62,8 +62,10 @@ describe('预算 BLOCK 横幅跳转契约（0.0.355 P3）', () => {
   it('点击行动按钮派发 open_usage_drawer 且 detail.tab === budget（与收件箱同一入口）', () => {
     const open = fnBody(chatPanel, 'function openBudgetDrawer')
     expect(open).toContain("new CustomEvent('open_usage_drawer', { detail: { tab: 'budget' } })")
-    // UsageBell 侧按 detail.tab 切 Tab，存量不带 detail 的派发方行为不变
-    expect(usageBell).toContain("(e as CustomEvent<{ tab?: UsageTab }>).detail?.tab")
+    // UsageBell 侧按 detail.tab 切 Tab（带 sessionId 的深链优先走明细，见 UsageBell.test.ts），
+    // 存量不带 detail 的派发方行为不变
+    expect(usageBell).toContain('isPositiveSessionId(detail?.sessionId)')
+    expect(usageBell).toContain('if (tab)')
   })
 
   it('监听器随组件挂载注册、随卸载注销（防切 Tab / 进设置后泄漏）', () => {

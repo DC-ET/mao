@@ -13,6 +13,7 @@ import { h, nextTick, ref, defineComponent, createRenderer } from 'vue'
 const stubs = vi.hoisted(() => ({
   filterBar: null as unknown,
   recordTable: null as unknown,
+  filterSnapshots: [] as Array<Record<string, unknown>>,
 }))
 
 // vitest 下 .vue 只编译出 ssrRender，挂载时仍会走到它，需给 useSSRContext 兜底。
@@ -24,7 +25,7 @@ vi.mock('vue', async (importOriginal) => {
   }
 })
 
-const fetchCalls: Array<{ page?: number; size?: number; scene?: string; modelId?: number; success?: boolean }> = []
+const fetchCalls: Array<{ page?: number; size?: number; scene?: string; modelId?: number; success?: boolean; cancelled?: boolean; sessionId?: number }> = []
 const pushed: string[] = []
 vi.mock('../../api', () => ({
   fetchMyLlmCalls: async (params: Record<string, unknown>) => {
@@ -69,10 +70,21 @@ const DetailComponent = {
 
 const FilterBarStub = defineComponent({
   name: 'FilterBarStub',
-  props: { modelValue: { type: Object, required: true } },
+  props: { modelValue: { type: Object, required: true }, sessionSyncKey: { type: Number, default: 0 } },
   emits: ['update:modelValue', 'search'],
   render() {
-    return h('button', { class: 'fb-search', onClick: () => this.$emit('search') }, '查询')
+    // 每次渲染记一份快照：用来断言父组件原地合并后子组件确实看到了新筛选（响应性回归）
+    stubs.filterSnapshots.push({
+      ...(this.modelValue as Record<string, unknown>),
+      __syncKey: this.sessionSyncKey,
+    })
+    return h('div', { class: 'fb-stub' }, [
+      h('button', { class: 'fb-search', onClick: () => this.$emit('search') }, '查询'),
+      h('button', {
+        class: 'fb-scene',
+        onClick: () => this.$emit('update:modelValue', { ...(this.modelValue as object), scene: 'chat' }),
+      }, '改场景'),
+    ])
   },
 })
 stubs.filterBar = FilterBarStub
@@ -164,13 +176,17 @@ function subtreeText(el: StubEl): string {
   return acc.join('')
 }
 
-function mount(refreshKey = 0) {
+function mount(refreshKey = 0, initialRequest: { sessionId: number; nonce: number } | null = null) {
   const closed = ref(0)
+  const request = ref<{ sessionId: number; nonce: number } | null>(initialRequest)
+  const rk = ref(refreshKey)
+  stubs.filterSnapshots.length = 0
   // el-pagination 编译成 _component_el_pagination，在应用级解析；筛选栏/表格已按模块 mock，
   // 这里把分页替身注册成全局组件即可（不覆写 UsageDetailTab 组件对象本身）。
   const Host = defineComponent({
     render: () => h(DetailComponent as never, {
-      refreshKey,
+      refreshKey: rk.value,
+      sessionRequest: request.value,
       onClose: () => { closed.value += 1 },
     } as never),
   })
@@ -198,7 +214,7 @@ function mount(refreshKey = 0) {
     if (!arr || !arr.length) throw new Error(`no click handler on: ${label}`)
     return arr[arr.length - 1]!()
   }
-  return { click, closed }
+  return { click, closed, request, bumpRefresh: () => { rk.value += 1 } }
 }
 
 beforeEach(() => {
@@ -228,11 +244,16 @@ describe('UsageDetailTab 分页与筛选', () => {
   })
 
   it('刷新令牌变化 → 重拉当前页（不回落第 1 页）', async () => {
-    const m = mount(1)
+    const m = mount()
     await flush()
     m.click('下一页')
     await flush()
     expect(fetchCalls.map((c) => c.page)).toEqual([1, 2])
+
+    m.bumpRefresh()
+    await flush()
+    // 真的改了 refreshKey：只多拉一次，且仍停在第 2 页
+    expect(fetchCalls.map((c) => c.page)).toEqual([1, 2, 2])
   })
 
   it('点会话号 → 关闭抽屉并跳转任务', async () => {
@@ -242,5 +263,81 @@ describe('UsageDetailTab 分页与筛选', () => {
     await flush()
     expect(pushed).toEqual(['/tasks/42'])
     expect(m.closed.value).toBe(1)
+  })
+})
+
+describe('UsageDetailTab 会话深链', () => {
+  it('挂载时已带 sessionRequest → 首次请求即带该会话，且只发一次', async () => {
+    mount(0, { sessionId: 42, nonce: 1 })
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]).toMatchObject({ page: 1, sessionId: 42, scene: undefined })
+  })
+
+  it('无 sessionRequest → 首屏请求不带会话筛选（现状不变）', async () => {
+    mount()
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.sessionId).toBeUndefined()
+  })
+
+  it('已挂载后收到深链 → 清空其它筛选、回第 1 页、只筛该会话', async () => {
+    const m = mount()
+    await flush()
+    m.click('下一页')
+    await flush()
+    expect(fetchCalls.map((c) => c.page)).toEqual([1, 2])
+
+    m.request.value = { sessionId: 7, nonce: 1 }
+    await flush()
+    const last = fetchCalls[fetchCalls.length - 1]!
+    expect(last).toMatchObject({ page: 1, sessionId: 7, scene: undefined, modelId: undefined, success: undefined, cancelled: undefined })
+  })
+
+  it('先改过下拉再深链 → 会话生效且其它筛选被清空（原地合并的响应性回归）', async () => {
+    const m = mount()
+    await flush()
+    m.click('改场景')
+    await flush()
+    // 下拉变化已合并进同一份 filters，子组件看到 scene=chat
+    expect(stubs.filterSnapshots[stubs.filterSnapshots.length - 1]!.scene).toBe('chat')
+
+    m.request.value = { sessionId: 42, nonce: 2 }
+    await flush()
+    const last = fetchCalls[fetchCalls.length - 1]!
+    expect(last).toMatchObject({ sessionId: 42, scene: undefined })
+    // 子组件（筛选栏）也拿到清空后的筛选：整代换对象会让这条断言失败
+    const snapshot = stubs.filterSnapshots[stubs.filterSnapshots.length - 1]!
+    expect(snapshot.sessionId).toBe(42)
+    expect(snapshot.scene).toBe('')
+    // 同步令牌自增：让筛选栏把未提交的输入拉回生效值（同会话重复深链时 sessionId 数值不变）
+    expect(snapshot.__syncKey).toBe(1)
+  })
+
+  it('会话筛选生效后改其它筛选 → 请求保留 sessionId 并回第 1 页', async () => {
+    const m = mount(0, { sessionId: 42, nonce: 1 })
+    await flush()
+    m.click('下一页')
+    await flush()
+    m.click('改场景')
+    await flush()
+    m.click('查询')
+    await flush()
+    const last = fetchCalls[fetchCalls.length - 1]!
+    expect(last).toMatchObject({ page: 1, sessionId: 42, scene: 'chat' })
+  })
+
+  it('刷新令牌变化 → 保留当前页码与会话筛选', async () => {
+    const m = mount(0, { sessionId: 42, nonce: 1 })
+    await flush()
+    m.click('下一页')
+    await flush()
+    expect(fetchCalls[fetchCalls.length - 1]!.page).toBe(2)
+
+    m.bumpRefresh()
+    await flush()
+    const last = fetchCalls[fetchCalls.length - 1]!
+    // 刷新保持当前页：不回落第 1 页，会话筛选也留着
+    expect(last).toMatchObject({ page: 2, sessionId: 42 })
   })
 })

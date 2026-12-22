@@ -4,22 +4,34 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { isMobileDevice } from '../../composables/usePanelLayout'
 import UsageDrawer from './UsageDrawer.vue'
 import type { UsageTab } from './UsageDrawer.vue'
+import { isPositiveSessionId } from './session-id'
 
 const drawerVisible = ref(false)
 /**
- * 跨组件打开请求：{ tab, nonce }。nonce 自增——连续两次派发同一个 Tab
+ * 跨组件打开请求：{ tab, nonce, sessionId? }。nonce 自增——连续两次派发同一个 Tab
  * （如重复点击收件箱里的两条预算提醒）watch 浅比较也能触发（C8）。
  */
-const openRequest = ref<{ tab: UsageTab; nonce: number } | null>(null)
+const openRequest = ref<{ tab: UsageTab; nonce: number; sessionId?: number } | null>(null)
 let openNonce = 0
+
+interface OpenUsageDrawerDetail {
+  tab?: UsageTab
+  sessionId?: number
+}
 
 /**
  * 摘要详情对话框 / 收件箱预算提醒等跨组件入口：dispatch window 事件 'open_usage_drawer' 打开用量抽屉。
  * detail.tab 可选：不带 detail 的存量派发（摘要「查看用量」）只开抽屉不改 Tab，行为逐字节不变。
+ * detail.sessionId 可选（正整数）：隐含打开明细 Tab 并只筛该会话，优先于 detail.tab。
  */
 function handleOpenUsageDrawer(e: Event) {
   drawerVisible.value = true
-  const tab = (e as CustomEvent<{ tab?: UsageTab }>).detail?.tab
+  const detail = (e as CustomEvent<OpenUsageDrawerDetail>).detail
+  if (isPositiveSessionId(detail?.sessionId)) {
+    openRequest.value = { tab: 'detail', nonce: ++openNonce, sessionId: detail.sessionId }
+    return
+  }
+  const tab = detail?.tab
   if (tab) openRequest.value = { tab, nonce: ++openNonce }
 }
 
