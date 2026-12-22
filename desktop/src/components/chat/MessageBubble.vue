@@ -135,11 +135,19 @@
             body-class="assistant-text markdown-body"
             code-block-enhance
           />
-          <ToolCallGroup
-            v-else-if="seg.type === 'tool-group' && seg.toolCalls"
-            :tool-calls="seg.toolCalls"
-            :hide-process="hideSubagentProcess"
-          />
+          <template v-else-if="seg.type === 'tool-group' && seg.toolCalls">
+            <ToolCallGroup
+              :tool-calls="seg.toolCalls"
+              :hide-process="hideSubagentProcess"
+            />
+            <!-- 执行中气泡没有落库 id，toolCallId 锚定的压缩分隔线画在拥有该调用的
+                 工具组之后：整次执行的步骤长在同一条气泡里，气泡级挂点会漂到最新内容后 -->
+            <CompactionMarker
+              v-for="ev in markersForGroup(seg)"
+              :key="'seg-c-' + ev.id"
+              :event="ev"
+            />
+          </template>
           <MarkdownContent
             v-else-if="seg.type === 'progress-note'"
             :content="seg.note.text"
@@ -320,10 +328,11 @@ import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertP
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
 import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
-import type { Citation, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
+import type { Citation, CompactionEvent, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
 import type { CenterPaneId } from '../../types/file-browser'
 import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
+import CompactionMarker from './CompactionMarker.vue'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
@@ -368,6 +377,8 @@ const props = withDefaults(defineProps<{
   hideSubagentProcess?: boolean
   /** 只读分享页：聊天正文链接不写中心区页签、不做站内路由跳转（外链/锚点照常） */
   readonlyLinks?: boolean
+  /** toolCallId 锚定的实时压缩分隔线（2026-12-22）：画在拥有该调用的工具组之后 */
+  segmentMarkers?: CompactionEvent[]
 }>(), {
   showCopy: true,
   isLast: false,
@@ -756,6 +767,12 @@ const renderSegments = computed((): RenderSegment[] => {
   }
   return rendered
 })
+
+/** 该工具组拥有的 toolCallId 锚定压缩事件（父组件按整条气泡筛好，这里只按组归属分派） */
+function markersForGroup(seg: { toolCalls: ToolCall[] }): CompactionEvent[] {
+  return (props.segmentMarkers ?? []).filter(ev =>
+    ev.toolCallId != null && seg.toolCalls.some(call => call.id === ev.toolCallId))
+}
 
 const lastThinkingIdx = computed(() => {
   for (let i = renderSegments.value.length - 1; i >= 0; i--) {

@@ -530,6 +530,8 @@ export function mapCompactionEvents(raw: Array<Record<string, unknown>> | undefi
     durationMs: Number(e.durationMs ?? 0),
     compactModel: e.compactModel != null ? String(e.compactModel) : undefined,
     createdAt: e.createdAt != null ? String(e.createdAt) : undefined,
+    // 执行中气泡没有落库 id，实时分隔线靠它认领（后端随 marker 帧下发，REST 历史不带）
+    toolCallId: e.toolCallId != null ? String(e.toolCallId) : undefined,
   })).filter(e => e.id && e.boundaryMsgId)
 }
 

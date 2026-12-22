@@ -22,6 +22,8 @@ export interface AgentEventListener {
     summaryTokens: number,
     savedTokens: number,
     durationMs: number,
+    /** 边界消息的实时锚点（2026-12-22）：执行中气泡没有落库 id，分隔线靠它认领。 */
+    boundaryToolCallId?: string | null,
   ): void;
   onThinkingStart?(): void;
   onThinkingEnd?(): void;

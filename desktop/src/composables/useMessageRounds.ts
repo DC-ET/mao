@@ -104,13 +104,32 @@ function hasTrailingReplyText(message: ChatMessage): boolean {
  * 历史 REST 每轮一条 ASSISTANT 消息（无 round，计 1）；实时流式把整次执行合并成一条
  * 气泡，segments 上带 round，按去重后的轮次数计，避免整段执行折叠成「1 个步骤」。
  */
-function stepUnitsOf(message: ChatMessage): number {
+export function stepUnitsOf(message: ChatMessage): number {
   const rounds = new Set<number>()
   for (const segment of message.segments ?? []) {
     const round = Number(segment.round)
     if (Number.isInteger(round) && round > 0) rounds.add(round)
   }
   return rounds.size > 0 ? rounds.size : 1
+}
+
+/**
+ * 「任务耗时 X」文本：解析失败或区间非正（同秒 / 时钟回拨）返回空，调用方直接不展示。
+ * 折叠段切分（ChatRoundList）按段首尾消息重算各段耗时，与整轮口径共用这一个实现。
+ */
+export function formatElapsedText(first: string | undefined, last: string | undefined): string {
+  if (!first || !last) return ''
+  const start = parseDateTime(first)
+  const end = parseDateTime(last)
+  if (!start || !end) return ''
+  const diff = end.getTime() - start.getTime()
+  if (diff <= 0) return ''
+  const s = Math.floor(diff / 1000)
+  if (s < 60) return `${s}秒`
+  if (s < 3600) return `${Math.floor(s / 60)}分${s % 60}秒`
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return `${h}小时${m}分钟`
 }
 
 interface Execution {
@@ -139,26 +158,7 @@ function buildRound(
     const first = previousReplyId == null ? user.createdAt : steps[0].createdAt
     // 终点：任务结束时刻（任务进入终态时后端会将最后一条消息的 updatedAt 刷新为结束时间）
     const lastMsg = reply || steps[steps.length - 1]
-    const last = lastMsg.updatedAt || lastMsg.createdAt
-    if (first && last) {
-      const start = parseDateTime(first)
-      const end = parseDateTime(last)
-      if (start && end) {
-        const diff = end.getTime() - start.getTime()
-        if (diff > 0) {
-          const s = Math.floor(diff / 1000)
-          if (s < 60) {
-            durationText = `${s}秒`
-          } else if (s < 3600) {
-            durationText = `${Math.floor(s / 60)}分${s % 60}秒`
-          } else {
-            const h = Math.floor(s / 3600)
-            const m = Math.floor((s % 3600) / 60)
-            durationText = `${h}小时${m}分钟`
-          }
-        }
-      }
-    }
+    durationText = formatElapsedText(first, lastMsg.updatedAt || lastMsg.createdAt)
   }
   const messages = [...steps, ...(reply ? [reply] : []), ...trailingMessages]
   const triggerSource = getSubagentWakeupTrigger(reply)

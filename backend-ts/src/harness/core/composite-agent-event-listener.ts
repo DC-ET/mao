@@ -51,9 +51,10 @@ export class CompositeAgentEventListener implements AgentEventListener {
   onCompactionPersisted(
     eventId: number, triggerMode: string, prevBoundaryMsgId: number, boundaryMsgId: number,
     compactedMessageCount: number, summaryTokens: number, savedTokens: number, durationMs: number,
+    boundaryToolCallId?: string | null,
   ): void {
     this.forEach('onCompactionPersisted', (l) => l.onCompactionPersisted?.(
-      eventId, triggerMode, prevBoundaryMsgId, boundaryMsgId, compactedMessageCount, summaryTokens, savedTokens, durationMs));
+      eventId, triggerMode, prevBoundaryMsgId, boundaryMsgId, compactedMessageCount, summaryTokens, savedTokens, durationMs, boundaryToolCallId));
   }
   onThinkingStart(): void {
     this.forEach('onThinkingStart', (l) => l.onThinkingStart?.());

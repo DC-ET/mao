@@ -321,6 +321,125 @@ describe('压缩分隔线认可见消息，而不是原始 TOOL 行', () => {
   })
 })
 
+describe('折叠段按压缩边界切分', () => {
+  /** 三步工具轮 + 最终回复；压缩边界可挂在任一工具结果上 */
+  function threeStepRaw(): Array<Record<string, unknown>> {
+    return [
+      { id: 1, role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'assistant', content: '', createdAt: '2026-12-18 10:01:00', toolCalls: [{ id: 'c1', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 3, role: 'tool', toolCallId: 'c1', content: 'a' },
+      { id: 4, role: 'assistant', content: '', createdAt: '2026-12-18 10:02:00', toolCalls: [{ id: 'c2', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 5, role: 'tool', toolCallId: 'c2', content: 'b' },
+      { id: 6, role: 'assistant', content: '', createdAt: '2026-12-18 10:03:00', toolCalls: [{ id: 'c3', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 7, role: 'tool', toolCallId: 'c3', content: 'c' },
+      { id: 8, role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:04:00' },
+    ]
+  }
+
+  it('边界在中间步骤：折叠条一分为二，分隔线夹在两段之间', async () => {
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(threeStepRaw()).messages, {
+      compactionEvents: [compaction('5', 'mid_loop')],
+    })
+    try {
+      const summaries = host.querySelectorAll('.steps-summary')
+      expect(summaries).toHaveLength(2)
+      expect(summaries[0].textContent).toContain('已执行 2 个步骤')
+      expect(summaries[1].textContent).toContain('已执行 1 个步骤')
+      const markers = host.querySelectorAll('.compaction-marker')
+      expect(markers).toHaveLength(1)
+      expect(before(summaries[0], markers[0])).toBe(true)
+      expect(before(markers[0], summaries[1])).toBe(true)
+      expect(before(summaries[1], host.querySelector('#msg-8')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('展开态共用开关：两段步骤同时展开，分隔线仍夹在段间且不重复', async () => {
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(threeStepRaw()).messages, {
+      compactionEvents: [compaction('5', 'mid_loop')],
+    })
+    try {
+      const summaries = host.querySelectorAll<HTMLButtonElement>('.steps-summary')
+      summaries[1].click()
+      await nextTick()
+      expect(host.querySelector('#msg-2')).not.toBeNull()
+      expect(host.querySelector('#msg-6')).not.toBeNull()
+      const markers = host.querySelectorAll('.compaction-marker')
+      expect(markers).toHaveLength(1)
+      expect(before(host.querySelector('#msg-2')!, host.querySelector('#msg-6')!)).toBe(true)
+      expect(before(host.querySelector('#msg-4')!, markers[0])).toBe(true)
+      expect(before(markers[0], host.querySelector('#msg-6')!)).toBe(true)
+      expect(before(markers[0], host.querySelector('#msg-8')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('分段耗时：首段从提问起算，末段含回复 updatedAt，与原整轮口径一致', async () => {
+    const raw = threeStepRaw()
+    ;(raw[7] as Record<string, unknown>).updatedAt = '2026-12-18 10:07:00'
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(raw).messages, {
+      compactionEvents: [compaction('5', 'mid_loop')],
+    })
+    try {
+      const summaries = host.querySelectorAll('.steps-summary')
+      expect(summaries[0].textContent).toContain('已执行 2 个步骤，任务耗时 2分0秒')
+      expect(summaries[1].textContent).toContain('已执行 1 个步骤，任务耗时 4分0秒')
+    } finally {
+      unmount()
+    }
+  })
+
+  it('边界是最后一步：不产生空尾段，分隔线紧跟折叠条（与旧提升位等价）', async () => {
+    const raw = threeStepRaw().slice(0, 4).concat([
+      { id: 5, role: 'tool', toolCallId: 'c2', content: 'b' },
+      { id: 8, role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:03:00' },
+    ])
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(raw).messages, {
+      compactionEvents: [compaction('5', 'mid_loop')],
+    })
+    try {
+      expect(host.querySelectorAll('.steps-summary')).toHaveLength(1)
+      const markers = host.querySelectorAll('.compaction-marker')
+      expect(markers).toHaveLength(1)
+      expect(before(host.querySelector('.steps-summary')!, markers[0])).toBe(true)
+      expect(before(markers[0], host.querySelector('#msg-8')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('边界消息不在已加载步骤里：不切段也不渲染，不错插到别的位置', async () => {
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(threeStepRaw()).messages, {
+      compactionEvents: [compaction('999', 'mid_loop')],
+    })
+    try {
+      expect(host.querySelectorAll('.steps-summary')).toHaveLength(1)
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(0)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('边界是提问或最终回复等非步骤消息：不切段，走原有挂点', async () => {
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(threeStepRaw()).messages, {
+      compactionEvents: [compaction('1', 'request_start')],
+    })
+    try {
+      expect(host.querySelectorAll('.steps-summary')).toHaveLength(1)
+      const markers = host.querySelectorAll('.compaction-marker')
+      expect(markers).toHaveLength(1)
+      const marker = markers[0]
+      expect(marker.textContent).toContain('回复前整理上下文')
+      expect(before(host.querySelector('#msg-1')!, marker)).toBe(true)
+      expect(before(marker, host.querySelector('.steps-summary')!)).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
+})
+
 describe('执行进展播报随步骤折叠', () => {
   const note: ProgressNote = {
     id: 'n1',
@@ -507,6 +626,74 @@ describe('子代理结果回传自动唤醒分隔提示', () => {
     const { host, unmount } = await mount(messages)
     try {
       expect(host.querySelectorAll('.subagent-wakeup-divider')).toHaveLength(0)
+    } finally {
+      unmount()
+    }
+  })
+})
+
+describe('实时压缩分隔线（toolCallId 锚定）', () => {
+  /** 执行中真实形态：整次执行长在同一条占位气泡里，工具段与思考段交替 */
+  function liveRunMessages(): ChatMessage[] {
+    return [
+      { id: '1', role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      {
+        id: 'msg_1_assistant',
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-18 10:01:00',
+        toolCalls: [
+          { id: 'c1', name: 'read_file', input: {}, status: 'success', isExpanded: false, argsStreaming: false },
+          { id: 'c2', name: 'shell', input: {}, status: 'success', isExpanded: false, argsStreaming: false },
+        ],
+        segments: [
+          { type: 'tool', callId: 'c1' },
+          { type: 'thinking', content: '继续' },
+          { type: 'tool', callId: 'c2' },
+        ],
+      },
+    ]
+  }
+
+  const liveEvent = (toolCallId: string): CompactionEvent =>
+    ({ ...compaction('999', 'mid_loop'), toolCallId }) as CompactionEvent
+
+  it('执行中占位气泡：分隔线画在拥有边界调用的工具组之后，而不是整条气泡后', async () => {
+    const { host, unmount } = await mount(liveRunMessages(), {
+      sending: true,
+      compactionEvents: [liveEvent('c2')],
+    })
+    try {
+      const groups = host.querySelectorAll('.tool-call-group')
+      expect(groups).toHaveLength(2)
+      const markers = host.querySelectorAll('.compaction-marker')
+      expect(markers).toHaveLength(1)
+      // 落在第二个工具组（含 c2）之后：若挂在气泡级会随内容增长漂到最新内容之后
+      expect(before(groups[1], markers[0])).toBe(true)
+      // 在气泡内部而非气泡之后
+      expect(markers[0].closest('.message-bubble')).not.toBeNull()
+    } finally {
+      unmount()
+    }
+  })
+
+  it('双通道互斥：事件同时带 boundaryMsgId 与 toolCallId 时只按气泡级渲染一次', async () => {
+    const raw = [
+      { id: 1, role: 'user', content: '查一下', createdAt: '2026-12-18 10:00:00' },
+      { id: 2, role: 'assistant', content: '', createdAt: '2026-12-18 10:00:01', toolCalls: [{ id: 'c1', function: { name: 'read_file', arguments: '{}' } }] },
+      { id: 3, role: 'tool', toolCallId: 'c1', content: 'a' },
+      { id: 4, role: 'assistant', content: '查完了', createdAt: '2026-12-18 10:00:02' },
+    ]
+    const event = { ...compaction('3', 'mid_loop'), toolCallId: 'c1' } as CompactionEvent
+    const { host, unmount } = await mount(mapMessagesWithFileChanges(raw).messages, {
+      compactionEvents: [event],
+    })
+    try {
+      expect(host.querySelectorAll('.compaction-marker')).toHaveLength(1)
+      // 气泡级挂点：边界工具结果被吸收进助手步骤，切在折叠段间
+      const marker = host.querySelector('.compaction-marker')!
+      expect(before(host.querySelector('.steps-summary')!, marker)).toBe(true)
+      expect(before(marker, host.querySelector('#msg-4')!)).toBe(true)
     } finally {
       unmount()
     }

@@ -37,41 +37,39 @@
         {{ formatMessageTime(round.finalReply.createdAt) }}
       </div>
 
-      <div class="execution-steps-collapse">
-        <button type="button" class="steps-summary" :aria-expanded="Boolean(roundsExpanded[round.id])" @click="toggleRound(round.id)">
-          <el-icon class="steps-expand-icon" :class="{ expanded: roundsExpanded[round.id] }"><ArrowDown /></el-icon>
-          <span>已执行 {{ round.stepCount }} 个步骤<template v-if="round.durationText">，任务耗时 {{ round.durationText }}</template></span>
-        </button>
-        <div v-if="roundsExpanded[round.id]" class="steps-detail">
-          <template v-for="step in round.displaySteps" :key="step.id">
-            <MessageBubble
-              :message="step"
-              :session-id="sessionId"
-              :readonly-links="readonlyLinks"
-              :dislike-enabled="dislikeEnabled"
-              :show-time="false"
-              :show-copy="false"
-              :hide-thinking="hideThinking"
-              :hide-file-changes="true"
-              :hide-subagent-process="hideSubagentProcess"
-            />
-            <CompactionMarker
-              v-for="ev in markersAfter(step)"
-              :key="'c-' + ev.id"
-              :event="ev"
-            />
-            <ProgressNoteLine
-              v-for="note in notesForMessage(step)"
-              :key="'pn-' + note.id"
-              :note="note"
-            />
-          </template>
+      <!-- 折叠段按压缩边界切分：边界落在轮内步骤上时把「已执行 N 个步骤」一分为二，
+           分隔线夹在段与段之间，精确落在拥有边界消息的那一步之后（2026-12-22）；
+           无边界事件时只有一段，渲染与切分前完全一致。展开态共用同一个开关。 -->
+      <template v-for="(segment, segmentIndex) in collapsedSegmentsOf(round)" :key="round.id + ':' + segmentIndex">
+        <div class="execution-steps-collapse">
+          <button type="button" class="steps-summary" :aria-expanded="Boolean(roundsExpanded[round.id])" @click="toggleRound(round.id)">
+            <el-icon class="steps-expand-icon" :class="{ expanded: roundsExpanded[round.id] }"><ArrowDown /></el-icon>
+            <span>已执行 {{ segment.stepCount }} 个步骤<template v-if="segment.durationText">，任务耗时 {{ segment.durationText }}</template></span>
+          </button>
+          <div v-if="roundsExpanded[round.id]" class="steps-detail">
+            <template v-for="step in segment.steps" :key="step.id">
+              <MessageBubble
+                :message="step"
+                :session-id="sessionId"
+                :readonly-links="readonlyLinks"
+                :dislike-enabled="dislikeEnabled"
+                :show-time="false"
+                :show-copy="false"
+                :hide-thinking="hideThinking"
+                :hide-file-changes="true"
+                :hide-subagent-process="hideSubagentProcess"
+                :segment-markers="inlineSegmentMarkers(step)"
+              />
+              <ProgressNoteLine
+                v-for="note in notesForMessage(step)"
+                :key="'pn-' + note.id"
+                :note="note"
+              />
+            </template>
+          </div>
         </div>
-      </div>
-
-      <template v-if="!roundsExpanded[round.id]">
         <CompactionMarker
-          v-for="ev in markersInMessages(round.collapsedSteps)"
+          v-for="ev in segment.markers"
           :key="'c-' + ev.id"
           :event="ev"
         />
@@ -90,6 +88,7 @@
         :hide-thinking="true"
         :hide-file-changes="true"
         :hide-subagent-process="hideSubagentProcess"
+        :segment-markers="inlineSegmentMarkers(round.finalReply)"
       />
       <ChatDeliveryBar :deliveries="round.deliveries" />
       <FileChangePanel
@@ -126,6 +125,7 @@
         :hide-thinking="hideThinking"
         :hide-file-changes="true"
         :hide-subagent-process="hideSubagentProcess"
+        :segment-markers="inlineSegmentMarkers(round.finalReply)"
       />
       <ChatDeliveryBar :deliveries="round.deliveries" />
       <FileChangePanel
@@ -154,6 +154,7 @@
         :hide-thinking="hideThinking"
         :hide-file-changes="true"
         :hide-subagent-process="hideSubagentProcess"
+        :segment-markers="inlineSegmentMarkers(msg)"
       />
       <CompactionMarker v-for="ev in markersAfter(msg)" :key="'c-' + ev.id" :event="ev" />
       <ProgressNoteLine v-for="note in notesForMessage(msg)" :key="'pn-' + note.id" :note="note" />
@@ -199,6 +200,7 @@
         :hide-file-changes="true"
         :hide-subagent-process="hideSubagentProcess"
         :is-last="msg === activeRoundMsgs[activeRoundMsgs.length - 1]"
+        :segment-markers="inlineSegmentMarkers(msg)"
       />
       <CompactionMarker
         v-for="ev in markersAfter(msg)"
@@ -240,6 +242,7 @@
         @cancel-edit="$emit('cancelEdit')"
         @confirm-edit="(content: string, images: string[]) => $emit('confirmEdit', msg.id, content, images)"
         @add-to-command="$emit('addToCommand', $event)"
+        :segment-markers="inlineSegmentMarkers(msg)"
       />
       <CompactionMarker
         v-for="ev in markersAfter(msg)"
@@ -259,7 +262,7 @@
 import { computed, inject, toRef, watch, ref as vueRef } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import type { ChatMessage, CompactionEvent, ProgressNote } from '../../types/chat'
-import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, type MessageRound } from '../../composables/useMessageRounds'
+import { resolveForkCutPoint, useMessageRounds, expandRoundContainingMessage, formatElapsedText, stepUnitsOf, type MessageRound } from '../../composables/useMessageRounds'
 import { visibleTimelineMessages } from '../../utils/chatMessage'
 import { getSubagentWakeupTrigger } from '../../utils/messageTriggerSource'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
@@ -392,10 +395,33 @@ function anchorIdsOf(message: ChatMessage): string[] {
   ]
 }
 
+/**
+ * 压缩事件锚在该消息上（气泡级挂点）：按边界消息 id 匹配，认自身 / 被折叠来源 /
+ * 被吸收工具结果。toolCallId 锚定的实时事件不走这里——下传 MessageBubble 画在
+ * 工具组后（见 inlineSegmentMarkers），两条通道互斥，不会把同一事件画两遍。
+ */
+function markerAnchoredOn(message: ChatMessage, event: CompactionEvent): boolean {
+  return anchorIdsOf(message).includes(String(event.boundaryMsgId))
+}
+
 function markersAfter(message?: ChatMessage | null): CompactionEvent[] {
   if (message == null) return []
-  const ids = new Set(anchorIdsOf(message))
-  return (props.compactionEvents ?? []).filter(ev => ids.has(String(ev.boundaryMsgId)))
+  return (props.compactionEvents ?? []).filter(ev => markerAnchoredOn(message, ev))
+}
+
+/**
+ * toolCallId 锚定的实时压缩事件（2026-12-22）：执行中的气泡是本地占位、没有落库 id，
+ * 且整次执行的步骤长在同一条气泡里——气泡级挂点会让分隔线漂到最新内容之后。改为
+ * 下传 MessageBubble，画在拥有该调用的工具组之后，精确落在压缩边界上。已被本气泡
+ * 按 boundaryMsgId 认领的事件不重复下传；接管后的 REST 事件不带 toolCallId，两条
+ * 通道天然不重叠。
+ */
+function inlineSegmentMarkers(message?: ChatMessage | null): CompactionEvent[] {
+  if (message == null) return []
+  return (props.compactionEvents ?? []).filter(ev =>
+    ev.toolCallId != null
+    && !markerAnchoredOn(message, ev)
+    && !!message.toolCalls?.some(call => call.id === ev.toolCallId))
 }
 
 /**
@@ -411,12 +437,79 @@ function notesForMessage(message?: ChatMessage | null): ProgressNote[] {
   return (props.progressNotes ?? []).filter(n => n.anchorMsgId != null && ids.has(String(n.anchorMsgId)))
 }
 
-function markersInMessages(messages: ChatMessage[]): CompactionEvent[] {
-  const ids = new Set<string>()
-  for (const message of messages) {
-    for (const id of anchorIdsOf(message)) ids.add(id)
+/** 折叠段：一轮展示步骤按压缩边界切开后的连续片段，段尾可挂压缩分隔线。 */
+interface CollapsedStepsSegment {
+  steps: ChatMessage[]
+  stepCount: number
+  durationText: string
+  markers: CompactionEvent[]
+}
+
+/**
+ * 折叠段切分（2026-12-22）：压缩边界落在轮内步骤上时，把「已执行 N 个步骤」按边界
+ * 一分为二，分隔线夹在段与段之间——精确落在拥有边界消息的那一步之后，而不是整体
+ * 提升到最终回复前。边界是最后一步时尾段为空不渲染（分隔线紧跟折叠条，与旧提升位
+ * 等价）；边界消息不在已加载步骤里（更早轮次未分页 / 被过滤剥除）时不切段，事件
+ * 仍按 markersAfter 的既有口径等待分页加载，不错插到别的位置。
+ */
+function collapsedSegmentsOf(round: MessageRound): CollapsedStepsSegment[] {
+  const displaySteps = round.displaySteps
+  if (displaySteps.length === 0) return []
+  // 展示气泡下标 → 挂在其上的压缩事件（气泡级只认边界消息 id；toolCallId 事件由 MessageBubble 段内渲染）
+  const markersByIndex = new Map<number, CompactionEvent[]>()
+  for (const event of props.compactionEvents ?? []) {
+    const index = displaySteps.findIndex(step => markerAnchoredOn(step, event))
+    if (index < 0) continue
+    const list = markersByIndex.get(index)
+    if (list) list.push(event)
+    else markersByIndex.set(index, [event])
   }
-  return (props.compactionEvents ?? []).filter(ev => ids.has(String(ev.boundaryMsgId)))
+  // 原始步骤 → 展示气泡分组：mergeAdjacentToolMessages 把被折叠来源 id 与被吸收工具
+  // 结果 id 都上卷到存活气泡（useMessageRounds 同名函数），按序单调分配即可全覆盖。
+  const rawStepsByIndex: ChatMessage[][] = displaySteps.map(() => [])
+  let cursor = 0
+  for (const step of round.collapsedSteps) {
+    let index = cursor
+    while (index < displaySteps.length && !anchorIdsOf(displaySteps[index]).includes(String(step.id))) index++
+    if (index >= displaySteps.length) index = displaySteps.length - 1
+    rawStepsByIndex[index].push(step)
+    cursor = index
+  }
+  const segments: CollapsedStepsSegment[] = []
+  let start = 0
+  for (const cut of [...markersByIndex.keys()].sort((a, b) => a - b)) {
+    if (cut < start) continue
+    segments.push(buildCollapsedSegment(round, displaySteps, rawStepsByIndex, start, cut, markersByIndex.get(cut) ?? []))
+    start = cut + 1
+  }
+  if (start < displaySteps.length) {
+    segments.push(buildCollapsedSegment(round, displaySteps, rawStepsByIndex, start, displaySteps.length - 1, []))
+  }
+  return segments
+}
+
+function buildCollapsedSegment(
+  round: MessageRound,
+  displaySteps: ChatMessage[],
+  rawStepsByIndex: ChatMessage[][],
+  startIndex: number,
+  endIndex: number,
+  markers: CompactionEvent[],
+): CollapsedStepsSegment {
+  const rawSteps = rawStepsByIndex.slice(startIndex, endIndex + 1).flat()
+  // 首段沿用整轮耗时口径：首跑从提问起算，续跑从本段首步计时；末段终点含最终回复的
+  // updatedAt（任务终态刷新），保证各段耗时之和与原整轮耗时一致。
+  const isFirstSegment = startIndex === 0 && round.showUser
+  const first = isFirstSegment ? round.userMessage.createdAt : rawSteps[0]?.createdAt
+  const lastMessage = endIndex === displaySteps.length - 1 && round.finalReply
+    ? round.finalReply
+    : rawSteps[rawSteps.length - 1]
+  return {
+    steps: displaySteps.slice(startIndex, endIndex + 1),
+    stepCount: rawSteps.reduce((total, step) => total + stepUnitsOf(step), 0),
+    durationText: formatElapsedText(first, lastMessage?.updatedAt || lastMessage?.createdAt),
+    markers,
+  }
 }
 
 /** 分叉来源标签：该轮用户消息的时间 + 真正问题的前 12 字（回复引用和行区间片段不占这 12 字）。 */

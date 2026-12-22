@@ -7,7 +7,8 @@ import type { ActiveContextCalculator } from './active-context-calculator.js';
 import type { ContextManager } from './context-manager.js';
 import type { PromptEngine } from './prompt-engine.js';
 import type { SessionHistoryLoader } from './session-history-loader.js';
-import type { SessionCompactionEventService, SessionCompactionService, SessionService } from '../deps.js';
+import { parseToolCallsJson } from './session-history-loader.js';
+import type { Message, SessionCompactionEventService, SessionCompactionService, SessionService } from '../deps.js';
 import { contextManifestJson } from './context-manifest.js';
 import { harnessLog } from '../log.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../../usage/llm-call-context.js';
@@ -19,6 +20,23 @@ export class CompactionStateReloadException extends Error {
     this.name = 'CompactionStateReloadException';
     this.cause = cause;
   }
+}
+
+/**
+ * 边界消息的实时锚点（2026-12-22）：桌面执行中的气泡是本地占位、没有落库 id，
+ * compaction_marker 只有带上 toolCallId 才能被实时气泡认领。TOOL 行取 tool_call_id；
+ * ASSISTANT 行取最后一个工具调用的 id（执行中气泡的 toolCalls 上就有）；其余返回
+ * null——WS 帧不带该字段，前端回退按 boundaryMsgId 锚定（REST 历史路径）。
+ */
+function resolveBoundaryToolCallId(entities: Message[], boundaryMsgId: number): string | null {
+  const boundary = entities.find((m) => m.id === boundaryMsgId);
+  if (boundary == null) return null;
+  if (boundary.role === 'TOOL') return boundary.toolCallId ?? null;
+  if (boundary.role === 'ASSISTANT' && boundary.toolCalls) {
+    const calls = parseToolCallsJson(boundary.toolCalls);
+    return calls[calls.length - 1]?.id ?? null;
+  }
+  return null;
 }
 
 /** 压缩模型独立配置解析（技术方案 §5.10，可选注入；结构化接口避免依赖具体实现）。 */
@@ -139,7 +157,8 @@ export class SessionCompactionOrchestrator {
       compactionEnded = true;
       listener?.onCompactionPersisted?.(
         event.id!, triggerMode, result.expectedOldBoundary, result.newLastCompactedMessageId,
-        result.compactedCount, result.summaryTokens, savedTokens, result.durationMs);
+        result.compactedCount, result.summaryTokens, savedTokens, result.durationMs,
+        resolveBoundaryToolCallId(history.normalizedEntities, result.newLastCompactedMessageId));
       return true;
     } catch (e) {
       if (listener && !compactionEnded) {

@@ -65,6 +65,19 @@ describe('WsStreamingEventListener', () => {
       .find((e) => e.type === 'tool_call_result');
     expect(event?.data?.status).toBe('error');
   });
+
+  it('compaction_marker 透传边界 toolCallId，缺省不带字段', () => {
+    const { listener, registry } = makeListener();
+    listener.onCompactionPersisted(9, 'mid_loop', 1, 8, 7, 20, 80, 12, 'tc-9');
+    listener.onCompactionPersisted(10, 'mid_loop', 8, 20, 7, 20, 80, 12, null);
+    const markers = vi.mocked(registry.send).mock.calls
+      .map((c) => c[1] as { type: string; data?: Record<string, unknown> })
+      .filter((e) => e.type === 'compaction_marker');
+    expect(markers).toHaveLength(2);
+    expect(markers[0].data?.toolCallId).toBe('tc-9');
+    expect('toolCallId' in (markers[1].data ?? {})).toBe(false);
+  });
+
   it('tracks thinking state on the registry for snapshot recovery', () => {
     const { listener, registry } = makeListener();
     listener.onThinkingStart();

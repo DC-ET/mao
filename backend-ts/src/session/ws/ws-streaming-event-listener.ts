@@ -25,7 +25,7 @@ export interface AgentEventListener {
   onContextWindow?(estimatedTokens: number, actualTokens: number, manifest?: ContextManifest | null): void;
   onCompactionStart?(type: string, messageCount: number, estimatedTokens: number): void;
   onCompactionEnd?(type: string, summaryTokens: number, savedTokens: number, durationMs: number): void;
-  onCompactionPersisted?(eventId: number, triggerMode: string, prevBoundaryMsgId: number, boundaryMsgId: number, compactedMessageCount: number, summaryTokens: number, savedTokens: number, durationMs: number): void;
+  onCompactionPersisted?(eventId: number, triggerMode: string, prevBoundaryMsgId: number, boundaryMsgId: number, compactedMessageCount: number, summaryTokens: number, savedTokens: number, durationMs: number, boundaryToolCallId?: string | null): void;
   onThinkingStart?(): void;
   onThinkingEnd?(): void;
   onThinkingDelta?(delta: string): void;
@@ -214,10 +214,14 @@ export class WsStreamingEventListener implements AgentEventListener {
     this.send('compaction_end', { type, summaryTokens, savedTokens, durationMs });
     this.persistRuntimeStatus(null);
   }
-  onCompactionPersisted(eventId: number, triggerMode: string, prevBoundaryMsgId: number, boundaryMsgId: number, compactedMessageCount: number, summaryTokens: number, savedTokens: number, durationMs: number): void {
-    this.send('compaction_marker', {
+  onCompactionPersisted(eventId: number, triggerMode: string, prevBoundaryMsgId: number, boundaryMsgId: number, compactedMessageCount: number, summaryTokens: number, savedTokens: number, durationMs: number, boundaryToolCallId?: string | null): void {
+    const data: Record<string, unknown> = {
       id: eventId, triggerMode, prevBoundaryMsgId, boundaryMsgId, compactedMessageCount, summaryTokens, savedTokens, durationMs,
-    });
+    };
+    // 执行中的气泡是本地占位、没有落库 id，实时分隔线靠 toolCallId 认领（2026-12-22）；
+    // REST 历史路径仍按 boundaryMsgId 经 absorbedToolMsgIds 锚定，不依赖该字段。
+    if (boundaryToolCallId) data.toolCallId = boundaryToolCallId;
+    this.send('compaction_marker', data);
   }
   onProgressNote(note: ProgressNote): void {
     // 执行进展播报（2026-11-30 §3.5.2）：实时通道只下发展示所需字段。

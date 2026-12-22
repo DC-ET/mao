@@ -226,3 +226,52 @@ describe('SessionCompactionOrchestrator workspace rules invalidation', () => {
     expect(s.listener.onCompactionPersisted).toHaveBeenCalledOnce();
   });
 });
+
+describe('SessionCompactionOrchestrator 边界实时锚点', () => {
+  it('边界是 TOOL 行时 onCompactionPersisted 携带 tool_call_id', async () => {
+    const messages = entityMessages().filter((m) => m.id! <= 25).map((m) =>
+      m.id === 25 ? { ...m, toolCallId: 'tc-9' } : m);
+    const s = setup({
+      loadValidatedCalls: [record(10, 1), record(25, 2)],
+      histories: [history(messages), history([])],
+      persisted: true,
+      compactResult: { ...compactionResult(), newLastCompactedMessageId: 25 },
+    });
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+    expect(s.listener.onCompactionPersisted).toHaveBeenCalledOnce();
+    // 第 9 参：实时锚点 toolCallId（执行中气泡没有落库 id，分隔线靠它认领）
+    expect(s.listener.onCompactionPersisted.mock.calls[0][8]).toBe('tc-9');
+  });
+
+  it('边界是 ASSISTANT 时取最后一个工具调用 id', async () => {
+    const messages = entityMessages().filter((m) => m.id! <= 20).map((m) =>
+      m.id === 20
+        ? { ...m, toolCalls: JSON.stringify([
+            { id: 'call-1', function: { name: 'a', arguments: '{}' } },
+            { id: 'call-2', function: { name: 'b', arguments: '{}' } },
+          ]) }
+        : m);
+    const s = setup({
+      loadValidatedCalls: [record(10, 1), record(20, 2)],
+      histories: [history(messages), history([])],
+      persisted: true,
+      compactResult: compactionResult(),
+    });
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+    expect(s.listener.onCompactionPersisted.mock.calls[0][8]).toBe('call-2');
+  });
+
+  it('边界是 USER 时锚点为 null', async () => {
+    const s = setup({
+      loadValidatedCalls: [record(10, 1), record(11, 2)],
+      histories: [history(entityMessages().filter((m) => m.id! <= 20)), history([])],
+      persisted: true,
+      compactResult: { ...compactionResult(), newLastCompactedMessageId: 11 },
+    });
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+    expect(s.listener.onCompactionPersisted.mock.calls[0][8]).toBeNull();
+  });
+});

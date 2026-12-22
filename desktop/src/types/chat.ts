@@ -194,6 +194,12 @@ export interface CompactionEvent {
   durationMs: number
   compactModel?: string
   createdAt?: string
+  /**
+   * 边界消息的实时锚点（2026-12-22）：执行中的气泡是本地占位、没有落库 id，
+   * compaction_marker 只随帧带 toolCallId 时，分隔线才能在任务跑完前落位。
+   * REST 历史路径不依赖它（boundaryMsgId 经 absorbedToolMsgIds 匹配）。
+   */
+  toolCallId?: string
 }
 
 /**
