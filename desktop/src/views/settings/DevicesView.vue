@@ -1,32 +1,88 @@
 <template>
   <div class="devices-page">
     <div class="page-header">
-      <h1 class="page-title">设备</h1>
-      <p class="page-desc">查看已登记的本地执行端，以及当前在线的其他客户端。</p>
+      <h1 class="page-title">我的设备</h1>
+      <p class="page-desc">已登记的本地执行端与当前在线的客户端。</p>
     </div>
 
-    <section class="devices-card">
-      <h2 class="section-title">本地设备</h2>
-      <p v-if="loading" class="empty">正在加载…</p>
-      <p v-else-if="localDevices.length === 0" class="empty">还没有已登记的本地设备。打开桌面客户端或 mao-agent 后会出现在这里。</p>
-      <ul v-else class="device-list">
-        <li v-for="device in localDevices" :key="device.deviceId" class="device-row">
-          <div class="device-main">
-            <div class="device-name">
-              {{ device.deviceName }}
-              <span v-if="device.current" class="tag">当前设备</span>
-              <span class="tag" :class="device.online ? 'on' : 'off'">{{ device.online ? '在线' : '离线' }}</span>
+    <!-- 本地设备 -->
+    <section class="devices-section">
+      <div class="section-header">
+        <span class="section-label">本地设备</span>
+        <span v-if="!loading" class="section-count">{{ localDevices.length }}</span>
+      </div>
+
+      <div v-if="loading" class="skeleton-grid">
+        <div v-for="i in 2" :key="i" class="skeleton-card"></div>
+      </div>
+
+      <p v-else-if="localDevices.length === 0" class="empty-hint">
+        还没有已登记的本地设备。打开桌面客户端或运行 mao-agent 后会出现在这里。
+      </p>
+
+      <div v-else class="device-grid">
+        <div
+          v-for="device in localDevices"
+          :key="device.deviceId"
+          class="device-card"
+          :class="{ current: device.current, online: device.online, offline: !device.online }"
+        >
+          <!-- 卡片顶部：图标 + 状态指示 -->
+          <div class="card-top">
+            <div class="device-icon" :class="device.lastClientType">
+              <svg v-if="device.lastClientType === 'electron'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2"/>
+                <path d="M8 21h8M12 17v4"/>
+              </svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"/>
+                <line x1="12" y1="19" x2="20" y2="19"/>
+              </svg>
             </div>
-            <div class="device-meta">
-              {{ device.platform }} · {{ LOCAL_DEVICE_CLIENT_LABELS[device.lastClientType] }}
-              · 版本 {{ device.clientVersion || '—' }}
-              · 最后在线 {{ device.lastSeenAt }}
-            </div>
-            <div v-if="!device.defaultWorkspace" class="device-warn">默认目录不可用，需升级或检查本机目录权限</div>
-            <div v-if="device.online && !device.canCreateLocal" class="device-warn">
-              当前是交互式 mao-agent，远程新建请打开桌面客户端或运行 mao-agent local --serve
-            </div>
+            <div class="status-dot" :class="device.online ? 'dot-online' : 'dot-offline'" :title="device.online ? '在线' : '离线'"></div>
           </div>
+
+          <!-- 设备名 + 徽章 -->
+          <div class="card-name">
+            {{ device.deviceName }}
+            <span v-if="device.current" class="badge badge-current">当前</span>
+          </div>
+
+          <!-- 元信息 -->
+          <div class="card-meta">
+            <span class="meta-item">{{ platformLabel(device.platform) }}</span>
+            <span class="meta-sep">·</span>
+            <span class="meta-item">{{ LOCAL_DEVICE_CLIENT_LABELS[device.lastClientType] }}</span>
+            <template v-if="device.clientVersion">
+              <span class="meta-sep">·</span>
+              <span class="meta-item">v{{ device.clientVersion }}</span>
+            </template>
+          </div>
+
+          <!-- 工作区路径 -->
+          <div v-if="device.defaultWorkspace" class="card-workspace" :title="device.defaultWorkspace">
+            <svg class="ws-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 4.5A1.5 1.5 0 013.5 3h3l1.5 1.5h4A1.5 1.5 0 0113.5 6v5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 11V4.5z"/>
+            </svg>
+            <span class="ws-path">{{ shortenPath(device.defaultWorkspace) }}</span>
+          </div>
+
+          <!-- 最后在线 -->
+          <div class="card-lastseen">
+            {{ device.online ? '当前在线' : `最后在线 ${device.lastSeenAt}` }}
+          </div>
+
+          <!-- 警告 -->
+          <div v-if="!device.defaultWorkspace" class="card-warn">
+            <svg viewBox="0 0 16 16" fill="currentColor" class="warn-icon"><path d="M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM0 8a8 8 0 1116 0A8 8 0 010 8zm7-3a1 1 0 112 0v3a1 1 0 11-2 0V5zm1 6a1 1 0 100-2 1 1 0 000 2z"/></svg>
+            默认目录不可用，需升级或检查权限
+          </div>
+          <div v-if="device.online && !device.canCreateLocal" class="card-warn">
+            <svg viewBox="0 0 16 16" fill="currentColor" class="warn-icon"><path d="M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM0 8a8 8 0 1116 0A8 8 0 010 8zm7-3a1 1 0 112 0v3a1 1 0 11-2 0V5zm1 6a1 1 0 100-2 1 1 0 000 2z"/></svg>
+            交互式 agent，远程新建需 mao-agent local --serve
+          </div>
+
+          <!-- 移除按钮 -->
           <button
             v-if="device.removable"
             type="button"
@@ -37,23 +93,31 @@
           >
             移除
           </button>
-        </li>
-      </ul>
+        </div>
+      </div>
     </section>
 
-    <section class="devices-card">
-      <h2 class="section-title">其他在线端</h2>
-      <p v-if="onlineClients.length === 0" class="empty">当前没有其他端在线</p>
-      <ul v-else class="device-list">
-        <li v-for="(client, index) in onlineClients" :key="`${client.clientType}-${client.connectedAt}-${index}`" class="device-row">
-          <div class="device-main">
-            <div class="device-name">{{ ONLINE_CLIENT_LABELS[client.clientType] }}</div>
-            <div class="device-meta">
-              版本 {{ client.clientVersion || '—' }} · 已连接 {{ formatDuration(client.connectedAt) }}
-            </div>
-          </div>
-        </li>
-      </ul>
+    <!-- 其他在线端 -->
+    <section class="devices-section">
+      <div class="section-header">
+        <span class="section-label">其他在线端</span>
+        <span v-if="onlineClients.length > 0" class="section-count">{{ onlineClients.length }}</span>
+      </div>
+
+      <p v-if="onlineClients.length === 0" class="empty-hint">当前没有其他端在线</p>
+
+      <div v-else class="online-list">
+        <div
+          v-for="(client, index) in onlineClients"
+          :key="`${client.clientType}-${client.connectedAt}-${index}`"
+          class="online-row"
+        >
+          <div class="online-dot"></div>
+          <span class="online-label">{{ ONLINE_CLIENT_LABELS[client.clientType] }}</span>
+          <span v-if="client.clientVersion" class="online-version">v{{ client.clientVersion }}</span>
+          <span class="online-duration">已连接 {{ formatDuration(client.connectedAt) }}</span>
+        </div>
+      </div>
     </section>
   </div>
 </template>
@@ -83,6 +147,23 @@ async function refresh() {
   }
 }
 
+function platformLabel(platform: string): string {
+  if (!platform) return '—'
+  const p = platform.toLowerCase()
+  if (p.includes('darwin') || p.includes('mac')) return 'macOS'
+  if (p.includes('win')) return 'Windows'
+  if (p.includes('linux')) return 'Linux'
+  return platform
+}
+
+function shortenPath(p: string): string {
+  if (!p) return ''
+  // 把 home 目录缩为 ~
+  const home = p.match(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)/)
+  if (home) return '~' + p.slice(home[0].length)
+  return p
+}
+
 function formatDuration(connectedAt: number): string {
   const seconds = Math.max(0, Math.floor((Date.now() - connectedAt) / 1000))
   if (seconds < 60) return `${seconds} 秒`
@@ -93,11 +174,11 @@ function formatDuration(connectedAt: number): string {
 
 async function removeDevice(device: MyLocalDeviceVo) {
   try {
-    await ElMessageBox.confirm(`确定从清单中移除「${device.deviceName}」？已绑定该设备的本地任务不会被改动。`, '移除设备', {
-      type: 'warning',
-      confirmButtonText: '移除',
-      cancelButtonText: '取消',
-    })
+    await ElMessageBox.confirm(
+      `确定从清单中移除「${device.deviceName}」？已绑定该设备的本地任务不会被改动。`,
+      '移除设备',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' }
+    )
   } catch {
     return
   }
@@ -120,19 +201,319 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.devices-page { padding: 24px 28px; }
-.page-title { margin: 0 0 8px; font-size: 20px; }
-.page-desc { margin: 0 0 20px; color: var(--aw-ink-muted, #888); }
-.devices-card { margin-bottom: 20px; padding: 16px; border: 1px solid var(--aw-divider-soft, #eee); border-radius: 12px; }
-.section-title { margin: 0 0 12px; font-size: 15px; }
-.empty { color: var(--aw-ink-muted, #888); }
-.device-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.device-row { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
-.device-name { font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.device-meta, .device-warn { font-size: 12px; color: var(--aw-ink-muted, #888); margin-top: 4px; }
-.device-warn { color: #b45309; }
-.tag { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--aw-surface-pearl); }
-.tag.on { color: #047857; }
-.tag.off { color: #6b7280; }
-.remove-btn { border: 1px solid var(--aw-divider-soft, #ddd); background: transparent; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.devices-page {
+  max-width: 760px;
+}
+
+.page-header {
+  margin-bottom: 28px;
+}
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--aw-ink);
+}
+
+.page-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--aw-ink-muted);
+  line-height: 1.5;
+}
+
+/* ——— Section ——— */
+.devices-section {
+  margin-bottom: 32px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.section-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--aw-ink-muted);
+}
+
+.section-count {
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  text-align: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--aw-surface-hover);
+  color: var(--aw-ink-muted);
+}
+
+/* ——— Skeleton ——— */
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.skeleton-card {
+  height: 160px;
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-hover);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* ——— Device Grid ——— */
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.device-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 18px 14px;
+  border-radius: var(--aw-radius-md);
+  border: 1px solid var(--aw-divider-soft);
+  background: var(--aw-surface);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.device-card.current {
+  border-color: var(--aw-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-primary) 12%, transparent);
+}
+
+.device-card.offline {
+  opacity: 0.75;
+}
+
+/* ——— Card Top ——— */
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 4px;
+}
+
+.device-icon {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface-hover);
+  color: var(--aw-ink-muted);
+  flex-shrink: 0;
+}
+
+.device-icon.electron {
+  color: var(--aw-primary);
+  background: color-mix(in srgb, var(--aw-primary) 10%, transparent);
+}
+
+.device-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.dot-online {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 20%, transparent);
+}
+
+.dot-offline {
+  background: var(--aw-divider-soft);
+}
+
+/* ——— Card Body ——— */
+.card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--aw-ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.3;
+}
+
+.badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+}
+
+.badge-current {
+  background: color-mix(in srgb, var(--aw-primary) 12%, transparent);
+  color: var(--aw-primary);
+}
+
+.card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--aw-ink-muted);
+}
+
+.meta-sep {
+  opacity: 0.4;
+}
+
+.card-workspace {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--aw-ink-muted);
+  margin-top: 2px;
+  overflow: hidden;
+}
+
+.ws-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+
+.ws-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--aw-font-mono, monospace);
+  font-size: 10.5px;
+}
+
+.card-lastseen {
+  font-size: 11px;
+  color: var(--aw-ink-muted);
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+/* ——— Warnings ——— */
+.card-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11px;
+  color: #b45309;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+
+.warn-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* ——— Remove Button ——— */
+.remove-btn {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: var(--aw-radius-xs);
+  border: 1px solid var(--aw-divider-soft);
+  background: transparent;
+  color: var(--aw-ink-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.remove-btn:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+  background: color-mix(in srgb, #ef4444 6%, transparent);
+}
+
+/* ——— Online Clients ——— */
+.online-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.online-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-divider-soft);
+}
+
+.online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 20%, transparent);
+  flex-shrink: 0;
+}
+
+.online-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--aw-ink);
+}
+
+.online-version {
+  font-size: 11px;
+  color: var(--aw-ink-muted);
+  font-family: var(--aw-font-mono, monospace);
+}
+
+.online-duration {
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  margin-left: auto;
+}
+
+/* ——— Empty ——— */
+.empty-hint {
+  font-size: 13px;
+  color: var(--aw-ink-muted);
+  padding: 20px 0;
+  line-height: 1.6;
+}
+
+/* ——— Responsive ——— */
+@media (max-width: 480px) {
+  .device-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

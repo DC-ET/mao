@@ -7,7 +7,7 @@
           个人信息
         </router-link>
         <router-link to="/settings/devices" class="settings-nav-item" active-class="active">
-          设备
+          我的设备
         </router-link>
         <router-link
           v-if="showServerNav"
