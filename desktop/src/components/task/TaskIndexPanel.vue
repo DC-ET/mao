@@ -11,7 +11,7 @@
           <div class="pane-header" :class="{ 'is-scrolled': l1Scrolled }">
             <div class="l1-top panel-header">
               <div v-if="showHeaderTitle" class="l1-title-group">
-                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : listMode === 'folded' ? '折叠区' : '工作区' }}</h1>
+                <h1 class="pane-title panel-title">{{ listMode === 'focus' ? '聚焦' : listMode === 'folded' ? '折叠区' : listMode === 'favorite' ? '收藏' : '工作区' }}</h1>
                 <span class="count-pill">{{ l1Count }}</span>
               </div>
               <div class="header-actions">
@@ -31,14 +31,28 @@
                   <i v-if="showFocusDot" class="btn-dot"></i>
                 </button>
                 <button
+                  class="icon-btn refresh-btn favorite-toggle-btn"
+                  :class="{ active: listMode === 'favorite' }"
+                  type="button"
+                  :aria-pressed="listMode === 'favorite'"
+                  :title="listMode === 'favorite' ? '返回工作区' : '收藏：查看已收藏的会话'"
+                  :aria-label="listMode === 'favorite' ? '返回工作区' : '收藏：查看已收藏的会话'"
+                  @click="toggleFavoriteMode"
+                >
+                  <el-icon :size="16">
+                    <StarFilled v-if="listMode === 'favorite'" />
+                    <Star v-else />
+                  </el-icon>
+                </button>
+                <button
                   class="icon-btn refresh-btn"
                   type="button"
                   title="刷新"
                   aria-label="刷新分组列表"
-                  :disabled="loading || focusLoading"
+                  :disabled="loading || focusLoading || favoriteLoading"
                   @click="refreshSessions"
                 >
-                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
+                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading || favoriteLoading }"><Refresh /></el-icon>
                 </button>
                 <button
                   v-if="activeSessionId"
@@ -54,6 +68,17 @@
             </div>
 
             <div class="cta-wrap" :class="{ 'cta-wrap--l2': listMode !== 'standard' }">
+              <button
+                v-if="listMode === 'favorite'"
+                class="back-pill-btn"
+                type="button"
+                title="返回工作区"
+                aria-label="返回工作区"
+                @click="exitFavorite"
+              >
+                <el-icon :size="15"><ArrowLeft /></el-icon>
+                <span class="back-pill-label">返回</span>
+              </button>
               <button
                 v-if="listMode === 'focus'"
                 class="back-pill-btn"
@@ -100,7 +125,48 @@
               <span class="index-error-text">任务列表加载失败</span>
               <button type="button" class="index-error-retry" @click="emit('retry')">重试</button>
             </div>
-            <template v-if="listMode !== 'focus'">
+            <template v-if="listMode === 'favorite'">
+              <div v-if="favoriteError && favoriteSessions.length === 0" class="panel-error">
+                <span>收藏列表加载失败</span>
+                <button class="retry-btn" type="button" @click="loadFavorites">重试</button>
+              </div>
+              <div v-else-if="favoriteLoading && favoriteSessions.length === 0" class="panel-loading">加载中</div>
+              <div v-else-if="favoriteFilteredSessions.length === 0" class="panel-empty">{{ favoriteEmptyText }}</div>
+              <template v-else>
+                <TaskSidebarSessionRow
+                  v-for="session in favoriteFilteredSessions"
+                  :key="session.id"
+                  :session="session"
+                  :status="statusOf(session)"
+                  :active="String(session.id) === String(activeSessionId)"
+                  :context-target="contextMenu.visible && contextMenu.sessionId === String(session.id)"
+                  :editing="editingSessionId === session.id"
+                  :confirming-delete="confirmingDeleteId === session.id"
+                  :confirming-archive="confirmingArchiveId === session.id"
+                  :show-actions="showItemActions"
+                  :group-tag="workspaceLabel(session)"
+                  :filter-keyword="listFilterInput.trim()"
+                  v-model:editing-title="editingTitle"
+                  :toggle-select="noopToggle"
+                  :open-context-menu="openContextMenu"
+                  :on-edit-keydown="onEditKeydown"
+                  :on-edit-blur="onEditBlur"
+                  :confirm-delete="confirmDelete"
+                  :cancel-delete="cancelDelete"
+                  :confirm-archive="confirmArchive"
+                  :cancel-archive="cancelArchive"
+                  :is-deleting="isDeleting"
+                  :confirm-edit="confirmEdit"
+                  :cancel-edit="cancelEdit"
+                  :start-archive="startArchive"
+                  :start-delete="startDelete"
+                  :do-unarchive="doUnarchive"
+                  :is-archiving="isArchiving"
+                  :select-session="selectSession"
+                />
+              </template>
+            </template>
+            <template v-else-if="listMode !== 'focus'">
               <TaskSessionGroupList
                 :loading="loading"
                 :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
@@ -196,7 +262,7 @@
               />
             </template>
             <TaskArchivedSection
-              v-if="listMode !== 'folded' && !listFilterActive"
+              v-if="listMode !== 'folded' && listMode !== 'favorite' && !listFilterActive"
               :archive-collapsed="archiveCollapsed"
               :archived-count="archivedCount"
               :archive-loaded="archivedLoaded"
@@ -279,10 +345,10 @@
                   type="button"
                   title="刷新当前分组"
                   aria-label="刷新当前分组"
-                  :disabled="loading || focusLoading"
+                  :disabled="loading || focusLoading || favoriteLoading"
                   @click="refreshSessions"
                 >
-                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading }"><Refresh /></el-icon>
+                  <el-icon :size="15" :class="{ 'is-loading': loading || focusLoading || favoriteLoading }"><Refresh /></el-icon>
                 </button>
                 <button
                   v-if="activeSessionId"
@@ -442,6 +508,8 @@
       :menu-change-avatar="menuChangeAvatar"
       :menu-reset-avatar="menuResetAvatar"
       :has-session-avatar="contextSessionHasAvatar"
+      :menu-toggle-favorite="menuToggleFavorite"
+      :context-session-favorite="contextSessionFavorite"
       :menu-rename-group="menuRenameGroup"
       :menu-reset-group="menuResetGroup"
       :menu-reset-group-avatar="menuResetGroupAvatar"
@@ -481,7 +549,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim, Star, StarFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -517,7 +585,7 @@ import type { ListFilterScope } from '../../stores/session/listFilter'
 
 const props = defineProps<{
   collapsed: boolean
-  listMode?: 'standard' | 'focus' | 'folded'
+  listMode?: 'standard' | 'focus' | 'folded' | 'favorite'
   /** 任务索引初始加载失败（TaskView 传入）：列表区顶部渲染错误条（静默失败可见化） */
   loadError?: boolean
 }>()
@@ -526,7 +594,7 @@ const emit = defineEmits<{
   toggle: []
   newTask: []
   retry: []
-  'update:listMode': [mode: 'standard' | 'focus' | 'folded']
+  'update:listMode': [mode: 'standard' | 'focus' | 'folded' | 'favorite']
   newTaskFromGroup: [payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number }]
 }>()
 
@@ -540,6 +608,8 @@ const SIDE_ACTIVE_PHASES = new Set<TaskPhase>(['RUNNING', 'RESUMING', 'WAITING_A
 
 const loading = computed(() => sessionStore.loading)
 const focusLoading = computed(() => sessionStore.focusLoading)
+/** 输入框的值；关键词被别处清空（返回 / 定位 / 多选）时回写。声明提前到模式 watch 之前，watch 立即执行时可用。 */
+const listFilterInput = ref('')
 /** 两种模式下的任务列表是否整体为空（错误条只在空列表时展示，避免盖住已有数据） */
 const indexListEmpty = computed(() =>
   groupedSessions.value.length === 0
@@ -693,6 +763,41 @@ const focusMainSessions = computed(() => {
   return focusedSessions.value.filter(s => !historyIds.has(String(s.id)))
 })
 
+/** 收藏视图（技术方案 2026-12-23）：顶部星标进入，跨工作区平铺全部收藏会话。 */
+function enterFavorite() {
+  if (props.listMode === 'favorite') return
+  viewingGroupKey.value = null
+  emit('update:listMode', 'favorite')
+}
+
+function exitFavorite() {
+  skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
+  revealToken += 1
+  viewingGroupKey.value = null
+  emit('update:listMode', 'standard')
+}
+
+function toggleFavoriteMode() {
+  if (props.listMode === 'favorite') {
+    exitFavorite()
+    return
+  }
+  enterFavorite()
+}
+
+const favoriteError = ref(false)
+
+async function loadFavorites() {
+  favoriteError.value = false
+  try {
+    await sessionStore.fetchFavoriteSessions(sessionStore.favoritesLoaded)
+  } catch {
+    favoriteError.value = true
+  }
+}
+
+const noopToggle = () => {}
+
 function enterFocus() {
   if (props.listMode === 'focus') return
   // 从工作区会话列表直接进聚焦：先离开当前分组，轨道滑回第一层聚焦列表。
@@ -823,6 +928,22 @@ function menuExportJsonl() {
   const id = contextMenu.sessionId
   closeContextMenu()
   if (id) void downloadSessionJsonl(id)
+}
+
+/** 当前右键会话是否已收藏：决定菜单文案「收藏 / 取消收藏」 */
+const contextSessionFavorite = computed(() => {
+  const id = contextMenu.sessionId
+  if (!id) return false
+  return !!sessionStore.getSessionEntity(id)?.isFavorite
+})
+
+async function menuToggleFavorite() {
+  const id = contextMenu.sessionId
+  closeContextMenu()
+  if (!id) return
+  const next = !(sessionStore.getSessionEntity(id)?.isFavorite ?? false)
+  const ok = await sessionStore.setSessionFavorite(id, next)
+  if (!ok) ElMessage.error(next ? '收藏失败，请稍后重试' : '取消收藏失败，请稍后重试')
 }
 
 /** 当前右键会话是否已设置自定义头像：决定「恢复默认头像」入口显隐 */
@@ -1160,11 +1281,19 @@ function workspaceLabel(session: Session): string {
 // 进入聚焦模式时加载全量数据；已加载则静默刷新
 watch(
   () => props.listMode,
-  (mode) => {
+  (mode, prev) => {
     if (mode === 'focus') {
       void loadFocus()
     }
-  }
+    if (mode === 'favorite') {
+      void loadFavorites()
+    }
+    // 收藏视图的本地搜索词只在当前视图生效，离开即清空
+    if (mode === 'favorite' || prev === 'favorite') {
+      listFilterInput.value = ''
+    }
+  },
+  { immediate: true }
 )
 
 // 点击菜单外关闭右键菜单。首击必须只关菜单不穿透（原生菜单语义）：
@@ -1198,6 +1327,10 @@ function stepBackWithinPanel(): boolean {
     sessionStore.clearListFilter()
     return true
   }
+  if (props.listMode === 'favorite' && listFilterInput.value.trim()) {
+    listFilterInput.value = ''
+    return true
+  }
   // 行内编辑态：Esc 不做面板动作，返回手势同样吞掉，等编辑自己收尾
   if (editingSessionId.value || renamingGroupKey.value) return true
   if (isDetail.value) {
@@ -1210,6 +1343,10 @@ function stepBackWithinPanel(): boolean {
   }
   if (props.listMode === 'focus') {
     exitFocus()
+    return true
+  }
+  if (props.listMode === 'favorite') {
+    exitFavorite()
     return true
   }
   return false
@@ -1488,6 +1625,30 @@ async function revealActiveSession(id: string | null, navigation = false) {
     sessionStore.clearListFilter()
   }
 
+  if (props.listMode === 'favorite') {
+    const target = String(id)
+    if (favoriteSessions.value.some((s) => String(s.id) === target)) {
+      // 被收藏视图本地关键词遮住时：仅明确导航才清词（抽屉开合 / 首屏加载等非导航不清，
+      // 与标准/聚焦过滤态口径一致，避免抽屉一开合关键词就没了）
+      if (!favoriteFilteredSessions.value.some((s) => String(s.id) === target)) {
+        if (!navigation) return
+        listFilterInput.value = ''
+      }
+      await nextTick()
+      if (token !== revealToken) return
+      scrollSessionIntoView(target)
+      return
+    }
+    // 目标不在收藏里（深链 / 通知 / 顶部搜索跳转）：切回工作区列表，模式生效后继续标准定位
+    if (!navigation) return
+    viewingGroupKey.value = null
+    emit('update:listMode', 'standard')
+    await nextTick()
+    if (token !== revealToken) return
+    if (props.listMode !== 'favorite') await revealActiveSession(id, true)
+    return
+  }
+
   if (props.listMode === 'focus') {
     if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
       return
@@ -1659,7 +1820,7 @@ const groupedSessions = computed(() => {
 })
 
 const viewingGroup = computed(() => groupedSessions.value.find((group) => group.key === viewingGroupKey.value) ?? null)
-const isDetail = computed(() => props.listMode !== 'focus' && viewingGroup.value != null)
+const isDetail = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && viewingGroup.value != null)
 
 /** 标准模式可见组 + 折叠区入口行（过滤显示，groupedSessions 本体保持全量供二级页 / 定位使用）。 */
 const standardVisible = computed(() => composeStandardGroups(
@@ -1703,11 +1864,11 @@ watch(groupedSessions, (groups) => {
 const listFilterActive = computed(() => sessionStore.listFilterActive)
 const listFilterStatus = computed(() => sessionStore.listFilterStatus)
 /** 聚焦第一层的搜索框（标准模式第一层 / 折叠页不放搜索） */
-const showL1ListSearch = computed(() => props.listMode === 'focus')
+const showL1ListSearch = computed(() => props.listMode === 'focus' || props.listMode === 'favorite')
 /** 工作区第二层的搜索框（标准模式与折叠页进入的第二层都可搜） */
 const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
 /** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天） */
-const listFilterScoped = computed(() => props.listMode !== 'focus' && isDetail.value)
+const listFilterScoped = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && isDetail.value)
 /** 多选归档只在工作区会话列表提供：聚焦、过滤结果、已在多选中都不出入口。 */
 const showSelectMultipleMenu = computed(() =>
   props.listMode !== 'focus' && isDetail.value && !listFilterActive.value && !selecting.value,
@@ -1716,12 +1877,30 @@ const listFilterScope = computed<ListFilterScope>(() => ({
   groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
 }))
 const listFilterMaxDays = ref(DEFAULT_SESSION_SEARCH_LIMITS.maxDays)
-const listFilterPlaceholderText = computed(() => listFilterPlaceholder(listFilterScoped.value))
+const listFilterPlaceholderText = computed(() =>
+  props.listMode === 'favorite' ? '在收藏中搜索' : listFilterPlaceholder(listFilterScoped.value)
+)
 const listFilterScopeNoteText = computed(() => listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
 const listFilterEmptyTip = computed(() =>
   listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`)
-/** 输入框的值；关键词被别处清空（返回 / 定位 / 多选）时回写 */
-const listFilterInput = ref('')
+/** 收藏视图：跨工作区平铺的收藏会话（服务端顺序 = updated_at 倒序） */
+const favoriteSessions = computed(() => sessionStore.favoriteSessions)
+const favoriteLoading = computed(() => sessionStore.favoritesLoading)
+/** 收藏视图的搜索只在本视图的收藏范围内做本地过滤，不走服务端扫描 */
+const favoriteFilteredSessions = computed<Session[]>(() => {
+  const q = props.listMode === 'favorite' ? listFilterInput.value.trim().toLowerCase() : ''
+  if (!q) return favoriteSessions.value
+  return favoriteSessions.value.filter((s) => {
+    const title = (s.title ?? '').toLowerCase()
+    const sub = (s.lastUserText ?? s.summary ?? '').toLowerCase()
+    return title.includes(q) || sub.includes(q)
+  })
+})
+const favoriteEmptyText = computed(() =>
+  props.listMode === 'favorite' && listFilterInput.value.trim()
+    ? '没有匹配的收藏会话'
+    : '还没有收藏的会话'
+)
 /** 过滤结果行：按命中 id 取实体（主实体表优先，过滤旁路表兜底）。工作区内沿用组内排序，聚焦按最近活跃倒序。 */
 const listFilterSessions = computed<Session[]>(() => {
   const sessions = sessionStore.listFilterIds
@@ -1764,20 +1943,30 @@ watch(() => sessionStore.listFilterIds, () => {
 
 function onListFilterInput(value: string) {
   listFilterInput.value = value
+  if (props.listMode === 'favorite') return
   sessionStore.setListFilterKeyword(value, listFilterScope.value)
 }
 
 function onListFilterSubmit() {
+  if (props.listMode === 'favorite') return
   sessionStore.runListFilterNow(listFilterScope.value)
 }
 
 function onListFilterClear() {
   listFilterInput.value = ''
+  if (props.listMode === 'favorite') return
   sessionStore.clearListFilter()
 }
 
 function onListFilterEscape(e: KeyboardEvent) {
   // 有关键词时这一下 Esc 只清空关键词、停在当前范围；不再向上冒泡触发「返回」
+  if (props.listMode === 'favorite') {
+    if (listFilterInput.value.trim()) {
+      e.stopPropagation()
+      listFilterInput.value = ''
+    }
+    return
+  }
   if (!listFilterActive.value) return
   e.stopPropagation()
   sessionStore.clearListFilter()
@@ -1906,6 +2095,9 @@ const standardActionableCount = computed(() => {
 })
 
 const l1Count = computed(() => {
+  if (props.listMode === 'favorite') {
+    return favoriteSessions.value.length
+  }
   if (props.listMode === 'focus') {
     const buckets = focusBuckets.value
     return buckets.attention.length + buckets.running.length + buckets.unread.length
@@ -1917,7 +2109,9 @@ const l1Count = computed(() => {
   return standardVisible.value.visible.length + (standardVisible.value.foldEntry ? 1 : 0)
 })
 
-const showFocusDot = computed(() => props.listMode !== 'focus' && standardActionableCount.value > 0)
+const showFocusDot = computed(() =>
+  props.listMode !== 'focus' && props.listMode !== 'favorite' && standardActionableCount.value > 0
+)
 
 function hasActiveSideTask(sessionId: string): boolean {
   const session = sessionStore.getSessionEntity(String(sessionId))
@@ -2095,6 +2289,10 @@ function onEditKeydown(e: KeyboardEvent) {
 function sidebarRevealKey(): string {
   const id = activeSessionId.value
   if (!id || props.collapsed) return ''
+  if (props.listMode === 'favorite') {
+    const inFav = sessionStore.favoriteSessionIds.includes(String(id))
+    return `favorite:${id}:${inFav}:${sessionStore.favoritesLoaded}`
+  }
   if (props.listMode === 'focus') {
     const inBuckets = focusBuckets.value.attention.some((s) => String(s.id) === String(id))
       || focusBuckets.value.running.some((s) => String(s.id) === String(id))
@@ -2124,6 +2322,7 @@ async function refreshSessions() {
     sessionStore.fetchSessions(),
     sessionStore.focusLoaded ? sessionStore.fetchFocusSessions(true) : Promise.resolve(),
     sessionStore.archivedLoaded ? sessionStore.fetchArchivedSessions(true) : Promise.resolve(),
+    sessionStore.favoritesLoaded ? sessionStore.fetchFavoriteSessions(true) : Promise.resolve(),
   ])
   if (results.some((r) => r.status === 'rejected')) {
     ElMessage.error('刷新任务列表失败，请稍后重试')

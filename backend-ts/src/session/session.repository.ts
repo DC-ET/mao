@@ -587,6 +587,18 @@ export class SessionRepository {
     return 1;
   }
 
+  /**
+   * 写收藏标记。显式写 `updated_at = updated_at` 阻止 ON UPDATE CURRENT_TIMESTAMP：
+   * 收藏/取消收藏是元数据操作，不得把老会话在标准列表里顶到最前（技术方案 2026-12-23）。
+   */
+  async updateFavorite(id: number, favorite: boolean): Promise<number> {
+    const result = await this.db.execute(
+      'UPDATE `session` SET `is_favorite` = ?, `updated_at` = `updated_at` WHERE id = ? AND ' + notDeleted(),
+      [favorite ? 1 : 0, id],
+    );
+    return Number(result.affectedRows ?? 0);
+  }
+
   async updateWhere(fields: Record<string, unknown>, whereSql: string, params: unknown[]): Promise<number> {
     const row = toSnakeRow(fields);
     const keys = Object.keys(row);

@@ -227,3 +227,26 @@ describe('TaskSidebarSessionRow 草稿预览', () => {
     }
   })
 })
+
+
+describe('TaskSidebarSessionRow 收藏星标', () => {
+  it('已收藏会话显示星标，未收藏不显示', async () => {
+    const fav = mount(TaskSidebarSessionRow, {
+      session: { ...session('1'), isFavorite: true },
+      status: 'idle',
+      active: false,
+    })
+    await nextTick()
+    expect(fav.host.querySelector('.row-favorite-star')).toBeTruthy()
+    fav.app.unmount()
+
+    const plain = mount(TaskSidebarSessionRow, {
+      session: session('2'),
+      status: 'idle',
+      active: false,
+    })
+    await nextTick()
+    expect(plain.host.querySelector('.row-favorite-star')).toBeNull()
+    plain.app.unmount()
+  })
+})

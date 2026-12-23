@@ -35,6 +35,8 @@ export interface SessionVO {
   /** 会话自定义头像 URL。NULL = 默认磁贴（标题关键词）。 */
   avatarUrl?: string | null;
   status?: string | null;
+  /** 是否已收藏（服务端标记，跟随账号）。 */
+  isFavorite?: boolean;
   executionMode?: string | null;
   workspace?: string | null;
   source?: string | null;
@@ -310,6 +312,7 @@ export function toSessionVO(
     titleMark: session.titleMark ?? null,
     avatarUrl: session.avatarUrl ?? null,
     status: session.status,
+    isFavorite: session.isFavorite === 1 || session.isFavorite === true,
     executionMode: session.executionMode,
     workspace: session.workspace,
     source: session.source ?? 'web',

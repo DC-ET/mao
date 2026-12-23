@@ -1,6 +1,6 @@
 /** 左侧任务列表过滤（技术方案 2026-12-20）用到的纯函数：文案、可见性、高亮。 */
 
-export type TaskListMode = 'standard' | 'focus' | 'folded'
+export type TaskListMode = 'standard' | 'focus' | 'folded' | 'favorite'
 
 /**
  * 搜索框只在看得到会话行的层出现：聚焦模式第一层，以及任意模式的工作区第二层

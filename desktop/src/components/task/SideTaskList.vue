@@ -217,7 +217,7 @@ import {
 
 const props = defineProps<{
   tasks?: SideTaskItem[]
-  listMode?: 'standard' | 'focus' | 'folded'
+  listMode?: 'standard' | 'focus' | 'folded' | 'favorite'
   /** 当前中心区正在查看的边路任务会话 ID，用于列表激活高亮 */
   activeId?: number | null
 }>()

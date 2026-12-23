@@ -2323,3 +2323,90 @@ describe('回归（删除已归档会话的分组计数）', () => {
     expect(store.archivedGroupMeta.get('CLOUD:临时工作区')!.total).toBe(1)
   })
 })
+
+
+describe('会话收藏（技术方案 2026-12-23）', () => {
+  const mockPatch = vi.mocked(api.patch)
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    mockGet.mockReset()
+    mockPatch.mockReset()
+  })
+
+  it('fetchFavoriteSessions 拉取收藏列表并写入投影', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: { items: [makeSession('1', { isFavorite: true }), makeSession('2', { isFavorite: true })] },
+    })
+    await store.fetchFavoriteSessions()
+    expect(mockGet.mock.calls[0][0]).toBe('/sessions/favorites')
+    expect(store.favoriteSessionIds).toEqual(['1', '2'])
+    expect(store.favoriteSessions.map(s => s.id)).toEqual(['1', '2'])
+    expect(store.favoritesLoaded).toBe(true)
+    expect(store.getSessionEntity('1')?.isFavorite).toBe(true)
+  })
+
+  it('setSessionFavorite 收藏/取消收藏同步实体与收藏投影', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({ data: { items: [makeSession('1', { isFavorite: true })] } })
+    await store.fetchFavoriteSessions()
+
+    mockPatch.mockResolvedValueOnce({ data: { isFavorite: true } })
+    expect(await store.setSessionFavorite('2', true)).toBe(true)
+    expect(mockPatch).toHaveBeenCalledWith('/sessions/2', { favorite: true })
+    expect(store.getSessionEntity('2')?.isFavorite).toBe(true)
+    expect(store.favoriteSessionIds).toContain('2')
+
+    mockPatch.mockResolvedValueOnce({ data: { isFavorite: false } })
+    expect(await store.setSessionFavorite('1', false)).toBe(true)
+    expect(store.getSessionEntity('1')?.isFavorite).toBe(false)
+    expect(store.favoriteSessionIds).toEqual(['2'])
+  })
+
+  it('收藏按 updatedAt 倒序插入本地投影', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: {
+        items: [
+          makeSession('1', { isFavorite: true, updatedAt: '2026-12-03 10:00:00' }),
+          makeSession('2', { isFavorite: true, updatedAt: '2026-12-01 10:00:00' }),
+        ],
+      },
+    })
+    await store.fetchFavoriteSessions()
+    mockPatch.mockResolvedValueOnce({ data: { isFavorite: true } })
+    await store.setSessionFavorite('3', true)
+    // 新会话实体 updatedAt 为默认的 2026-08-01（早于已收藏的 '1'/'2'）-> 排在末尾
+    expect(store.favoriteSessionIds).toEqual(['1', '2', '3'])
+  })
+
+  it('归档从收藏投影移除；恢复归档后重拉收藏', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: { items: [makeSession('1', { isFavorite: true })] },
+    })
+    await store.fetchFavoriteSessions()
+    mockPut.mockResolvedValueOnce({ data: {} })
+    await store.archiveSession('1')
+    expect(store.favoriteSessionIds).toEqual([])
+
+    // 恢复归档：先静默重拉收藏（出现），再拉标准分组
+    mockPut.mockResolvedValueOnce({ data: {} })
+    mockGet.mockResolvedValueOnce({
+      data: { items: [makeSession('1', { isFavorite: true })] },
+    })
+    mockGet.mockResolvedValueOnce({ data: { groups: [] } })
+    await store.unarchiveSession('1')
+    await Promise.resolve()
+    expect(store.favoriteSessionIds).toEqual(['1'])
+  })
+
+  it('setSessionFavorite 失败返回 false 且不改本地状态', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({ data: { items: [makeSession('1', { isFavorite: true })] } })
+    await store.fetchFavoriteSessions()
+    mockPatch.mockRejectedValueOnce(new Error('network'))
+    expect(await store.setSessionFavorite('2', true)).toBe(false)
+    expect(store.favoriteSessionIds).toEqual(['1'])
+  })
+})

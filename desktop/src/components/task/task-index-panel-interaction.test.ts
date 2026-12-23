@@ -115,6 +115,11 @@ const store = reactive({
   activeSessionId: null as string | null,
   sessions: [] as any[],
   focusedSessions: [] as any[],
+  favoriteSessions: [] as any[],
+  favoritesLoading: false,
+  favoritesLoaded: false,
+  fetchFavoriteSessions: vi.fn(async () => {}),
+  setSessionFavorite: vi.fn(async () => true),
   archivedSessions: [] as any[],
   archivedGroupMeta: new Map(),
   fetchSessions: vi.fn(async () => {}),
@@ -132,7 +137,10 @@ const store = reactive({
   getSessionDispatch: vi.fn(),
   /** 列表过滤补进旁路表、但不在标准投影里的会话（真实 store 落在 filterEntities，不进 sessionEntities） */
   filterEntities: new Map<string, any>(),
-  getSessionEntity: vi.fn((id: string) => store.sessions.find((s: any) => String(s.id) === String(id))),
+  getSessionEntity: vi.fn((id: string) =>
+    store.sessions.find((s: any) => String(s.id) === String(id))
+    ?? store.favoriteSessions.find((s: any) => String(s.id) === String(id))
+  ),
   findFilterEntity: vi.fn((id: string) => store.filterEntities.get(String(id))),
   updateSessionTreeSignals: vi.fn(),
   updateSessionAvatar: vi.fn(async () => {}),
@@ -189,7 +197,9 @@ const filterSessionsMock = filterSessionsSpy
 
 /** 过滤结果补行的口径：主实体表与旁路表都没有才补（与真实 ensureFilterEntities 一致） */
 function findEntity(id: string) {
-  return store.sessions.find((s: any) => String(s.id) === String(id)) ?? store.filterEntities.get(String(id))
+  return store.sessions.find((s: any) => String(s.id) === String(id))
+    ?? store.favoriteSessions.find((s: any) => String(s.id) === String(id))
+    ?? store.filterEntities.get(String(id))
 }
 
 // 列表过滤域用真实模块（防抖 / 竞态 / 状态机都在被测范围），只有网络层是 mock；
@@ -215,8 +225,8 @@ Object.assign(store, {
 })
 
 function mountPanel(
-  listMode: 'standard' | 'focus' | 'folded' = 'standard',
-  handlers: Record<string, () => void> = {},
+  listMode: 'standard' | 'focus' | 'folded' | 'favorite' = 'standard',
+  handlers: Record<string, (...args: any[]) => void> = {},
 ) {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -284,6 +294,12 @@ beforeEach(() => {
   unfoldGroupSpy.mockClear()
   store.fetchSessions.mockClear()
   store.fetchFocusSessions.mockClear()
+  store.favoriteSessions = []
+  store.favoritesLoading = false
+  store.favoritesLoaded = false
+  store.fetchFavoriteSessions.mockClear()
+  store.setSessionFavorite.mockClear()
+  store.setSessionFavorite.mockImplementation(async () => true)
   store.deleteSession.mockClear()
   store.deleteSession.mockImplementation(async (id: string) => {
     store.sessions = store.sessions.filter((s: any) => String(s.id) !== String(id))
@@ -476,9 +492,9 @@ describe('TaskIndexPanel 新建会话入口', () => {
     expect(btn.querySelector('.new-session-label')).toBeTruthy()
     expect(btn.querySelector('el-icon')).toBeTruthy()
 
-    // 头部只剩模式切换 / 多选 / 刷新：原「+」新建图标已移除
+    // 头部只剩模式切换（聚焦 / 收藏）/ 刷新：原「+」新建图标已移除
     const headerIcons = qa(host, '.pane-groups .header-actions button')
-    expect(headerIcons.length).toBe(2)
+    expect(headerIcons.length).toBe(3)
     expect(headerIcons.some(b => b.title === '新任务')).toBe(false)
 
     // 按钮必须排在滚动列表之前：任务再多也不必滚到底才能新建
@@ -1063,9 +1079,9 @@ describe('TaskIndexPanel 右键菜单视觉与目标行锚定', () => {
     expect(rowEl(host, '1').classList.contains('is-context-target')).toBe(false)
     const menu = document.querySelector('.task-context-menu')
     expect(menu).toBeTruthy()
-    // 分享/导出 | 编辑/更换头像/归档/多选归档 | 删除 -> 2 条分割线；无自定义头像时不渲染「恢复默认头像」
+    // 分享/导出 | 收藏/编辑/更换头像/归档/多选归档 | 删除 -> 2 条分割线；无自定义头像时不渲染「恢复默认头像」
     expect(menu!.querySelectorAll('.context-menu-divider')).toHaveLength(2)
-    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(7)
+    expect(menu!.querySelectorAll('.context-menu-item svg.context-menu-icon')).toHaveLength(8)
     expect(menuItem('多选归档')).toBeTruthy()
 
     document.body.click()
@@ -1835,6 +1851,95 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     await tick()
     expect(filterSessionsMock).toHaveBeenCalledTimes(2)
     expect(filterSessionsMock.mock.calls[1]![1]).toMatchObject({ groupKey: 'LOCAL:/tmp/workspace' })
+    app.unmount()
+  })
+})
+
+
+describe('TaskIndexPanel 收藏视图', () => {
+  const favRow = (id: string, overrides: Record<string, unknown> = {}) => ({
+    ...row(id),
+    executionMode: 'LOCAL',
+    workspace: '/tmp/workspace',
+    isFavorite: true,
+    ...overrides,
+  })
+
+  it('顶部星标入口切到收藏视图，再点返回工作区', async () => {
+    const { host, app } = mountPanel('standard', { 'onUpdate:listMode': (m: string) => { modes.push(m) } })
+    await tick()
+    const star = q(host, '.pane-groups .favorite-toggle-btn') as HTMLElement
+    expect(star).toBeTruthy()
+    star.click()
+    await tick()
+    expect(modes).toContain('favorite')
+    app.unmount()
+
+    // 收藏视图再点星标返回工作区
+    const b = mountPanel('favorite', { 'onUpdate:listMode': (m: string) => { modes.push(m) } })
+    await tick()
+    ;(q(b.host, '.pane-groups .favorite-toggle-btn') as HTMLElement).click()
+    await tick()
+    expect(modes).toContain('standard')
+    b.app.unmount()
+  })
+  let modes: string[] = []
+  beforeEach(() => { modes = [] })
+
+  it('收藏视图：标题、新会话按钮、搜索框保留；平铺全部收藏并显示工作区标签', async () => {
+    store.favoriteSessions = [favRow('1'), favRow('2', { workspace: '/tmp/other' })]
+    const { host, app } = mountPanel('favorite')
+    await tick()
+    expect(q(host, '.pane-groups .panel-title')!.textContent).toBe('收藏')
+    expect(q(host, '.pane-groups .new-session-btn')).toBeTruthy()
+    expect(q(host, '.pane-groups .list-search')).toBeTruthy()
+    expect(qa(host, '.pane-groups .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['1', '2'])
+    expect(q(host, '.pane-groups .focus-workspace-tag')).toBeTruthy()
+    expect(store.fetchFavoriteSessions).toHaveBeenCalled()
+    expect(q(host, '.pane-groups .session-item .row-favorite-star')).toBeTruthy()
+    app.unmount()
+  })
+
+  it('收藏视图搜索只做本地过滤，不走服务端扫描', async () => {
+    store.favoriteSessions = [favRow('1'), favRow('2', { title: '其他会话', summary: '其他会话' })]
+    const { host, app } = mountPanel('favorite')
+    await tick()
+    const input = q(host, '.pane-groups .list-search-input') as HTMLInputElement
+    input.value = 't1'
+    input.dispatchEvent(new Event('input'))
+    await tick(350)
+    expect(qa(host, '.pane-groups .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['1'])
+    expect(filterSessionsMock).not.toHaveBeenCalled()
+    expect(listFilter.keyword.value).toBe('')
+    app.unmount()
+  })
+
+  it('收藏视图右键菜单显示「取消收藏」，点击调用 setSessionFavorite(id, false)', async () => {
+    store.favoriteSessions = [favRow('1')]
+    const { host, app } = mountPanel('favorite')
+    await tick()
+    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    const item = menuItem('取消收藏')
+    expect(item).toBeTruthy()
+    item!.click()
+    await tick()
+    expect(store.setSessionFavorite).toHaveBeenCalledWith('1', false)
+    app.unmount()
+  })
+
+  it('普通列表右键菜单显示「收藏」，点击调用 setSessionFavorite(id, true)', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel('standard')
+    await tick()
+    await openGroup(host)
+    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    const item = menuItem('收藏')
+    expect(item).toBeTruthy()
+    item!.click()
+    await tick()
+    expect(store.setSessionFavorite).toHaveBeenCalledWith('1', true)
     app.unmount()
   })
 })

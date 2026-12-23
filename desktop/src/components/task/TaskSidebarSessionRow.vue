@@ -49,6 +49,14 @@
         <span v-else class="row-title session-title">
           <span v-for="(part, index) in primaryParts" :key="index" :class="{ 'filter-hit': part.hit }">{{ part.text }}</span>
         </span>
+        <span
+          v-if="session.isFavorite"
+          class="row-favorite-star"
+          title="已收藏"
+          aria-label="已收藏"
+        >
+          <el-icon :size="12"><StarFilled /></el-icon>
+        </span>
         <span class="row-top-right">
           <span class="row-time">{{ timeText }}</span>
           <span v-if="showActions && !selecting" class="row-quick-actions session-item-actions">
@@ -114,7 +122,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Close, Delete, FolderChecked, RefreshLeft } from '@element-plus/icons-vue'
+import { Check, Close, Delete, FolderChecked, RefreshLeft, StarFilled } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import type { ListFilterMatch } from '../../stores/session/listFilter'
 import { useAgentStore } from '../../stores/agent'
