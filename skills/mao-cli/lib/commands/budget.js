@@ -30,7 +30,7 @@ const HELP = `用法:
     COST    按金额（成本单位）定额，--limit-value 填成本单位（如 100 表示 100），CLI 会换算成微单位整数再提交；
     TOKENS  按 token 数定额，--limit-value 为 token 原值。
   action：
-    WARN    超额时给属主写一条 BUDGET_WARN 站内信（同预算同月只提醒一次）；
+    WARN    超额时按消息通知开关向属主渠道推送预算提醒（同预算同月只提醒一次）；
     BLOCK   超额时直接拒绝发起新任务（详见 reference/budget.md）。
   预算周期为服务器本地时区的自然月；价格未配置的调用不计入 COST 口径。
   上限：COST 不得超过 999999.999999 且最多 6 位小数（与列定义 DECIMAL(12,6) 一致）；

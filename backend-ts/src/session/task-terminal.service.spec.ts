@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TaskTerminalService, type TaskTerminalInboxRecorder } from './task-terminal.service.js';
+import { TaskTerminalService } from './task-terminal.service.js';
 import type { SessionService } from './session.service.js';
 
 function session(overrides: Record<string, unknown> = {}) {
@@ -23,7 +23,6 @@ interface Harness {
   sessionService: Record<string, ReturnType<typeof vi.fn>>;
   treeSignalPublisher: { publish: ReturnType<typeof vi.fn>; publishAtRoot: ReturnType<typeof vi.fn> };
   extraction: { extractForSession: ReturnType<typeof vi.fn> };
-  inbox: TaskTerminalInboxRecorder & { recordTaskTerminal: ReturnType<typeof vi.fn> };
   notificationJobs: Array<() => void | Promise<void>>;
   memoryJobs: Array<() => void | Promise<void>>;
   citationRegistry: { buildForSession: ReturnType<typeof vi.fn> };
@@ -39,7 +38,6 @@ function build(sessionOverrides: Record<string, unknown> = {}): Harness {
   };
   const treeSignalPublisher = { publish: vi.fn(), publishAtRoot: vi.fn() };
   const extraction = { extractForSession: vi.fn(async () => undefined) };
-  const inbox = { recordTaskTerminal: vi.fn(async () => undefined) };
   const notificationJobs: Array<() => void | Promise<void>> = [];
   const memoryJobs: Array<() => void | Promise<void>> = [];
   const citationRegistry = { buildForSession: vi.fn(async () => undefined) };
@@ -52,14 +50,13 @@ function build(sessionOverrides: Record<string, unknown> = {}): Harness {
     (fn) => { notificationJobs.push(fn); },
     extraction,
     (fn) => { memoryJobs.push(fn); },
-    inbox,
     'MANUAL',
     undefined,
     undefined,
     citationRegistry,
   );
   terminal.setBrowserLiveStopHandler((sessionId: number) => browserLiveStop(sessionId));
-  return { terminal, sessionService, treeSignalPublisher, extraction, inbox, notificationJobs, memoryJobs, citationRegistry, browserLiveStop };
+  return { terminal, sessionService, treeSignalPublisher, extraction, notificationJobs, memoryJobs, citationRegistry, browserLiveStop };
 }
 
 /** 收件箱副作用是 fire-and-forget：把排队的 job 跑完并让微任务队列排空。 */
@@ -157,7 +154,6 @@ describe('TaskTerminalService memory extraction dispatch', () => {
       expect(h.sessionService.markLastMessageFinished).not.toHaveBeenCalled();
       expect(h.memoryJobs).toHaveLength(0);
       await flush(h);
-      expect(h.inbox.recordTaskTerminal).not.toHaveBeenCalled();
     }
   });
 
@@ -165,140 +161,6 @@ describe('TaskTerminalService memory extraction dispatch', () => {
     const h = build({ phase: 'COMPLETED' });
     await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
     expect(h.memoryJobs).toHaveLength(0);
-  });
-});
-
-describe('TaskTerminalService 收件箱写入', () => {
-  it('COMPLETED / FAILED 各记一次，并带上正确 notifySource', async () => {
-    const h = build();
-    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1', undefined, 'SCHEDULED');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledWith(expect.objectContaining({
-      userId: 7, sessionId: 11, title: '任务', phase: 'COMPLETED',
-      executionId: 'exec-1', source: 'SCHEDULED',
-    }));
-
-    const h2 = build();
-    await h2.terminal.finishExecution(11, 7, 'FAILED', 'exec-2', 'boom', 'MANUAL');
-    await flush(h2);
-    expect(h2.inbox.recordTaskTerminal).toHaveBeenCalledWith(expect.objectContaining({
-      phase: 'FAILED', failureReason: 'boom', source: 'MANUAL',
-    }));
-  });
-
-  it('默认 notifySource 为 MANUAL（第 6 参缺省时）', async () => {
-    const h = build();
-    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledWith(expect.objectContaining({ source: 'MANUAL' }));
-  });
-
-  it('CANCELLED 不写收件箱', async () => {
-    const h = build();
-    await h.terminal.finishExecution(11, 7, 'CANCELLED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-  });
-
-  it('SUBAGENT / SIDE_TASK 会话不写（含 SIDE_TASK + parentSessionId=null 的提升边界）', async () => {
-    const subagent = build({ sessionType: 'SUBAGENT', parentSessionId: 11 });
-    await subagent.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(subagent);
-    expect(subagent.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-
-    const promoted = build({ sessionType: 'SIDE_TASK', parentSessionId: null });
-    await promoted.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(promoted);
-    expect(promoted.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-
-    const sideTask = build({ sessionType: 'SIDE_TASK', parentSessionId: 3 });
-    await sideTask.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(sideTask);
-    expect(sideTask.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-  });
-
-  it('NORMAL + parentSessionId=3（被提升过的边路任务）记 1 条收件箱', async () => {
-    const h = build({ sessionType: 'NORMAL', parentSessionId: 3 });
-    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
-  });
-
-  it('微信 / 飞书通道会话不写', async () => {
-    const weixin = build({ projectKey: 'weixin-bot' });
-    await weixin.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(weixin);
-    expect(weixin.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-
-    const feishu = build({ source: 'feishu', projectKey: 'feishu-1-private-7' });
-    await feishu.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(feishu);
-    expect(feishu.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-  });
-
-  it('客户端在飞书 / 钉钉私聊工作区新建的会话仍写收件箱', async () => {
-    const web = build({
-      source: 'web',
-      projectKey: 'feishu-2-private-51',
-      workspace: '/opt/mao-data/workspace/feishu-chat/2/private-51',
-    });
-    await web.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(web);
-    expect(web.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
-
-    const desktop = build({
-      source: 'desktop',
-      projectKey: 'dingtalk-2-private-9',
-      workspace: '/opt/mao-data/workspace/dingtalk-chat/2/p2p-9',
-    });
-    await desktop.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(desktop);
-    expect(desktop.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
-  });
-
-  it('未知用户（session.userId 为空且调用方未传）不写', async () => {
-    const h = build({ userId: null });
-    await h.terminal.finishExecution(11, null, 'COMPLETED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-  });
-
-  it('已终态会话早退，不重复写', async () => {
-    const h = build({ phase: 'COMPLETED' });
-    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).not.toHaveBeenCalled();
-  });
-
-  it('signal 哨兵会话仍写收件箱（D1：只排未读，保留收件箱与外发）', async () => {
-    const h = build({ source: 'signal', projectKey: null, workspace: null });
-    await h.terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1');
-    await flush(h);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledTimes(1);
-    expect(h.inbox.recordTaskTerminal).toHaveBeenCalledWith(expect.objectContaining({
-      userId: 7, sessionId: 11, phase: 'COMPLETED', source: 'MANUAL',
-    }));
-  });
-
-  it('未注入 inboxRecorder 时行为与改造前一致（零影响）', async () => {
-    const sessionService = {
-      getSession: vi.fn(async () => session()),
-      updateRuntimeStatus: vi.fn(async () => undefined),
-      updatePhase: vi.fn(async () => undefined),
-      markLastMessageFinished: vi.fn(async () => undefined),
-    };
-    const treeSignalPublisher = { publish: vi.fn(), publishAtRoot: vi.fn() };
-    const terminal = new TaskTerminalService(
-      sessionService as never as SessionService,
-      { send: vi.fn(), sendWithResult: vi.fn(async () => ({} as never)) } as never,
-      { prepare: vi.fn(async () => null) } as never,
-      treeSignalPublisher as never,
-      (fn) => { void Promise.resolve().then(fn); },
-    );
-    await expect(terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
-    expect(sessionService.updatePhase).toHaveBeenCalledWith(11, 'COMPLETED');
-    expect(treeSignalPublisher.publish).toHaveBeenCalledWith(11);
   });
 });
 
@@ -319,7 +181,6 @@ describe('TaskTerminalService 预算 WARN 结算（§5.8）', () => {
       (fn) => { notificationJobs.push(fn); },
       { extractForSession: vi.fn(async () => undefined) },
       (fn) => { void Promise.resolve().then(fn); },
-      { recordTaskTerminal: vi.fn(async () => undefined) },
       'MANUAL',
       null,
       warner as never,
@@ -381,13 +242,7 @@ describe('TaskTerminalService 预算 WARN 结算（§5.8）', () => {
     await flush(h);
   });
 
-  // 两条提交点共用同一个 notificationExecutor，队列饱和时同步抛错都会砸穿 finishExecution
-  // （终态相位已落库，上层把已完成任务改判 FAILED、连败计数与队列回写被污染）。
-  // recordInbox 是存量洞，本特性给同一有界队列追加了第二个提交者后饱和概率实质上更贴近。
-  it.each([
-    ['recordInbox', true],
-    ['settleBudgetWarn', false],
-  ])('%s 的 executor 同步抛错（队列饱和）不得影响 finishExecution 返回', async (_label, withInbox) => {
+  it('settleBudgetWarn 的 executor 同步抛错（队列饱和）不得影响 finishExecution 返回', async () => {
     const sessionService = {
       getSession: vi.fn(async () => session()),
       updateRuntimeStatus: vi.fn(async () => undefined),
@@ -395,7 +250,6 @@ describe('TaskTerminalService 预算 WARN 结算（§5.8）', () => {
       markLastMessageFinished: vi.fn(async () => undefined),
     };
     const warner = { settleWarn: vi.fn(async () => undefined) };
-    const inbox = { recordTaskTerminal: vi.fn(async () => undefined) };
     let submitCalls = 0;
     const terminal = new TaskTerminalService(
       sessionService as never as SessionService,
@@ -405,15 +259,12 @@ describe('TaskTerminalService 预算 WARN 结算（§5.8）', () => {
       () => { submitCalls++; throw new Error('pool exhausted'); },
       { extractForSession: vi.fn(async () => undefined) },
       (fn) => { void Promise.resolve().then(fn); },
-      withInbox ? (inbox as never) : null,
       'MANUAL',
       null,
       warner as never,
     );
     await expect(terminal.finishExecution(11, 7, 'COMPLETED', 'exec-1')).resolves.toBeUndefined();
-    // 走到 submit 说明前置过滤都通过，抛错被 try/catch 吞掉（注入 inbox 时 recordInbox 先提交 1 次）
-    expect(submitCalls).toBe(withInbox ? 2 : 1);
-    expect(inbox.recordTaskTerminal).not.toHaveBeenCalled();
+    expect(submitCalls).toBe(1);
     expect(warner.settleWarn).not.toHaveBeenCalled();
   });
 });
@@ -467,7 +318,6 @@ describe('TaskTerminalService citation registry build', () => {
       () => {},
       { extractForSession: vi.fn(async () => undefined) },
       (fn) => { void Promise.resolve().then(fn); },
-      null,
       'MANUAL',
       null,
       null,
@@ -507,7 +357,6 @@ describe('TaskTerminalService citation registry build', () => {
       () => {},
       { extractForSession: vi.fn(async () => undefined) },
       (fn) => { void Promise.resolve().then(fn); },
-      null,
       'MANUAL',
       null,
       null,
@@ -569,7 +418,7 @@ describe('TaskTerminalService SIGNAL 通道回流', () => {
     expect(h.pusher.pushFinalReply).toHaveBeenCalledTimes(1);
   });
 
-  it('executor 同步抛错不穿出 finishExecution（与 recordInbox 同口径）', async () => {
+  it('executor 同步抛错不穿出 finishExecution', async () => {
     const sessionService = {
       getSession: vi.fn(async () => session()),
       updateRuntimeStatus: vi.fn(async () => undefined),

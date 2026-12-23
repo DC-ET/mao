@@ -4,7 +4,6 @@ import { ElMessage } from 'element-plus'
 import { decodeBrowserFrameBinary } from '@mao/contracts'
 import type { BrowserQualityControl, BrowserQualityLevel } from '@mao/contracts'
 import { useSessionStore, type TaskPhase } from '../stores/session'
-import { useInboxStore } from '../stores/inbox'
 import { useBrowserLiveStore } from '../stores/browserLive'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
@@ -21,7 +20,6 @@ import { currentPageVersion, resolveClientVersion } from '../utils/client-versio
 import { getLocalDeviceInfo } from '../utils/device-info'
 import { updateSideTaskTabTitleFor } from './useCenterTabs'
 import { applyRemoteTaskPanelUpdate } from './useTaskPanelPrefs'
-import { notifyInboxSystemUpdate, setupDesktopNotifyBridge } from './useInboxSystemNotify'
 import { setupTrayActivity } from './useTrayActivity'
 import { ensureDesktopShellBridgeFromWs } from './useDesktopShell'
 import { resolveFileChangeWorkspace } from '../utils/file-change-workspace'
@@ -399,7 +397,6 @@ function startSkillSync(sessionId: number, syncUrl: string, workspace: string, s
 
 export function useStreamWS() {
   const sessionStore = useSessionStore()
-  const inboxStore = useInboxStore()
 
   // 桌面壳事件桥接（托盘 / 快捷键失败提示）：幂等注册，登录后 WS 单例活跃即生效
   if (isElectronClient()) ensureDesktopShellBridgeFromWs()
@@ -683,11 +680,7 @@ export function useStreamWS() {
         sendAuth()
         // 心跳与静默判死从握手起生效：鉴权迟迟无响应时由 30s 静默兜底触发重连
         startHeartbeat()
-        // 通知点击桥接尽早注册（幂等）：等首条 inbox_updated 再注册会丢掉这期间
-        // 对通知中心里旧通知的点击（主进程立即派发时渲染层还没有监听）。注册时
-        // 会顺带 consume 主进程积存的点击深链，覆盖本连接建立前的点击。
         if (isElectronClient()) {
-          setupDesktopNotifyBridge()
           setupTrayActivity()
         }
       }
@@ -869,9 +862,6 @@ export function useStreamWS() {
     if (sessionStore.focusLoaded) {
       void sessionStore.fetchFocusSessions(true)
     }
-    // 收件箱未读数重拉兜底（刻意不放进 focusLoaded 分支：聚焦列表未加载时徽标也要能更新）。
-    // inbox_updated 已在 CRITICAL_EVENT_TYPES，这里是双保险。
-    void inboxStore.fetchUnreadCount()
     // 重连后立即补发仍在等回声的审批票（投票帧可能随旧连接丢失）
     replayApprovalEcho()
   }
@@ -1552,16 +1542,6 @@ export function useStreamWS() {
           sessionStore.updateSubagentPhase(Number(sessionId), phase)
         }
         break
-
-      case 'inbox_updated': {
-        // 服务端 COUNT 为唯一权威：只写未读数，不做本地累加。
-        // 与 session_status.unread 是两套独立概念，禁止互相覆盖（红线 #2）。
-        const unreadCount = Number(data?.unreadCount ?? 0)
-        if (Number.isFinite(unreadCount)) inboxStore.setUnreadCount(unreadCount)
-        // Electron 失焦时补一条系统通知；Web/安卓在 composable 内部空转
-        if (isElectronClient()) void notifyInboxSystemUpdate()
-        break
-      }
 
       // 任务面板偏好（分组头像 / 别名 / 折叠）被别端改写：CLI、另一台设备、飞书都可能写入，
       // 而偏好只在进入面板时拉一次。不处理这条帧，已打开的面板会一直显示旧工作区头像。

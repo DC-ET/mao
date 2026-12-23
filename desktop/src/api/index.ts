@@ -1,6 +1,6 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
-import type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource, NotificationChannel, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference, SessionFilterMatch, SessionSearchLimits } from '@mao/contracts'
+import type { NotificationChannel, NotificationEventPreference, BrowserReplayListItem, BrowserReplayListResult, ReplaySummary, ReplayTimeline, TaskNotificationPreference, SessionFilterMatch, SessionSearchLimits } from '@mao/contracts'
 
 // axios 自定义 config 字段（OD-12）：skipErrorToast / skipBusinessCodes 是本文件
 // 拦截器的内部约定，模块增强一次声明后全站无需再 cast。
@@ -189,7 +189,7 @@ export async function deleteGitCredential(id: number): Promise<void> {
   await api.delete(`/user/git-credentials/${id}`)
 }
 
-export type { NotificationChannel, TaskNotificationPreference }
+export type { NotificationChannel, NotificationEventPreference, TaskNotificationPreference }
 
 export async function getTaskNotificationPreference(): Promise<TaskNotificationPreference> {
   const { data } = await api.get('/user-preferences/task-notification')
@@ -211,6 +211,18 @@ export async function testTaskNotification(payload: {
   webhookUrl?: string
 }): Promise<void> {
   await api.post('/user-preferences/task-notification/test', payload)
+}
+
+export async function getNotificationEventPreference(): Promise<NotificationEventPreference> {
+  const { data } = await api.get('/user-preferences/notification-events')
+  return data
+}
+
+export async function saveNotificationEventPreference(
+  payload: Partial<NotificationEventPreference>
+): Promise<NotificationEventPreference> {
+  const { data } = await api.put('/user-preferences/notification-events', payload)
+  return data
 }
 
 export interface WeixinPreference {
@@ -388,94 +400,6 @@ export async function filterSessions(
     skipErrorToast: true,
   })
   return data ?? { items: [], matches: {}, partial: false, scannedSessions: 0 }
-}
-
-// ─── 站内收件箱 ───
-
-export type { InboxItem, InboxKind, InboxListResult, InboxPreference, InboxSource }
-
-/** 收件箱列表（分页 page + size，unreadOnly 只看未读）。 */
-export async function fetchInboxList(params?: {
-  page?: number
-  size?: number
-  unreadOnly?: boolean
-}): Promise<InboxListResult> {
-  const { data } = await api.get('/inbox', { params })
-  return data
-}
-
-/** 徽标数据源：服务端 COUNT 为唯一权威，前端禁止本地累加。 */
-export async function fetchInboxUnreadCount(): Promise<{ unreadCount: number }> {
-  const { data } = await api.get('/inbox/unread-count')
-  return data
-}
-
-export async function markInboxItemRead(id: number): Promise<void> {
-  await api.post(`/inbox/${id}/read`)
-}
-
-export async function markInboxAllRead(): Promise<void> {
-  await api.post('/inbox/read-all')
-}
-
-export async function removeInboxItem(id: number): Promise<void> {
-  await api.delete(`/inbox/${id}`)
-}
-
-export async function getInboxPreference(): Promise<InboxPreference> {
-  const { data } = await api.get('/inbox/preferences')
-  return data
-}
-
-export async function saveInboxPreference(payload: InboxPreference): Promise<InboxPreference> {
-  const { data } = await api.put('/inbox/preferences', payload)
-  return data
-}
-
-// ─── 每日运营摘要 ───
-
-/** 「上一份摘要」三态：待生成 / 已发送 / 无事件未发送。 */
-export type YesterdayDigestStatus = 'PENDING' | 'SENT' | 'QUIET'
-
-export interface DigestPreferenceView {
-  enabled: boolean
-  /** HH:MM（Asia/Shanghai 口径）。 */
-  pushTime: string
-  outboundEnabled: boolean
-  lastDigestDate: string | null
-  yesterdayStatus: YesterdayDigestStatus
-  /** 状态对应的被汇总日期（昨天）。 */
-  yesterdayCoveredDate: string
-}
-
-export interface DigestSendNowResult {
-  sent: boolean
-  /** DISABLED=总开关关闭；QUIET=安静日无数据。 */
-  reason?: 'DISABLED' | 'QUIET'
-  /** 收件箱浓缩一行（sent=true 时返回）。 */
-  line?: string
-  coveredDate: string
-}
-
-export async function getDigestPreferences(): Promise<DigestPreferenceView> {
-  const { data } = await api.get('/digest/preferences')
-  return data
-}
-
-/** 增量保存：只传要改的字段，未传字段服务端保持原值。 */
-export async function saveDigestPreferences(payload: {
-  enabled?: boolean
-  pushTime?: string
-  outboundEnabled?: boolean
-}): Promise<Omit<DigestPreferenceView, 'yesterdayStatus' | 'yesterdayCoveredDate'>> {
-  const { data } = await api.patch('/digest/preferences', payload)
-  return data
-}
-
-/** 试发昨日摘要（不推进 last_digest_date，可重复调用）。 */
-export async function sendDigestNow(): Promise<DigestSendNowResult> {
-  const { data } = await api.post('/digest/send-now')
-  return data
 }
 
 // ─── 消息点踩反馈 ───

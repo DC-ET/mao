@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ipcMain, shell, dialog, Menu, nativeImage, Tray, globalShortcut, Notification } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, shell, dialog, Menu, nativeImage, Tray, globalShortcut } = require('electron')
 const { join } = require('path')
 const { exec, spawn } = require('child_process')
 const fs = require('fs')
@@ -36,8 +36,7 @@ const updateDownloadRetry = require('./updateDownloadRetry.cjs')
 
 
 app.setName('Mao')
-// Windows 系统通知的前提：appUserModelId 必须与 electron-builder 的 appId 一致（package.json）。
-// 收件箱的 Electron 系统通知（P2）依赖它才能正常弹出并被任务栏正确归组。
+// Windows 任务栏归组前提：appUserModelId 必须与 electron-builder 的 appId 一致（package.json）。
 app.setAppUserModelId('cn.etarch.mao.desktop')
 
 // 单实例锁（P2 前置）：托盘常驻 / 开机自启 / dock 复活都要求同一时刻只有一个进程，
@@ -76,13 +75,6 @@ const EARLY_APPROVAL_TTL_MS = 10 * 60 * 1000
 const EARLY_APPROVAL_LIMIT = 100
 /** @type {Map<string, { approved: boolean, at: number }>} */
 const earlyApprovalDecisions = new Map()
-/**
- * 待派发的通知点击深链：点击时刻渲染层监听可能尚未注册（应用刚启动、
- * 页面加载中、窗口重建），立即 send 会丢。这里总是留一份，由渲染层桥接
- * 就绪后主动拉取（consume），收到后回执（ack）清除，防止页面重载后
- * 拿陈旧点击重复跳转。did-finish-load 补发仅在「尚未被拉取」时执行。
- */
-let pendingNotificationClick = null
 const terminalManager = new TerminalManager()
 terminalManager.setEnvProvider(buildShellEnv)
 
@@ -1393,72 +1385,6 @@ ipcMain.handle('desktop-flash-frame', (event, on) => {
   return { ok: true }
 })
 
-ipcMain.handle('desktop-notify', (event, payload) => {
-  const title = String(payload?.title ?? '')
-  const body = String(payload?.body ?? '')
-  const tag = payload?.tag != null ? String(payload.tag) : undefined
-  const itemId = payload?.itemId ?? null
-  const sessionId = payload?.sessionId ?? null
-  if (!title) return { ok: false, error: '通知标题为空' }
-  try {
-    const notification = new Notification({ title, body, tag })
-    notification.on('click', () => {
-      // 窗口隐藏到托盘时点击通知先唤起主窗，再把跳转事件交给渲染层。
-      // 窗口已销毁（退出模式 + macOS 关窗后点旧通知）时重建：否则 sendToRenderer
-      // 因 mainWindow 为 null 静默丢弃，用户点了通知却什么都没有。
-      // 无论走哪条路径都先入待派发队列：渲染层监听可能尚未注册（应用刚启动、
-      // 页面加载中、重建窗口的渲染进程是新的），立即 send 会丢，由渲染层桥接
-      // 就绪后主动 consume 兜底；did-finish-load 补发仅在尚未被拉取时执行。
-      const clickPayload = { itemId, sessionId }
-      pendingNotificationClick = clickPayload
-      const win = mainWindow
-      if (win && !win.isDestroyed()) {
-        if (win.isMinimized()) win.restore()
-        win.show()
-        win.focus()
-        sendToRenderer('desktop-notification-click', clickPayload)
-        return
-      }
-      const created = createWindow()
-      // 新窗口的渲染层（Vue 应用 + ipcRenderer.on）要等页面加载完才就绪：同步发
-      // 跳转事件会丢（窗口能出来但不跳会话），等 did-finish-load 再补发。
-      // 读队列与 send 同步完成，与 consume 不会交错：已被渲染层拉取时队列已空，跳过。
-      if (created && !created.isDestroyed() && created.webContents) {
-        created.webContents.once('did-finish-load', () => {
-          const pending = pendingNotificationClick
-          if (!pending) return
-          sendToRenderer('desktop-notification-click', pending)
-        })
-      }
-    })
-    notification.on('failed', () => {
-      console.warn('[notify] display failed:', title)
-      sendToRenderer('desktop-notify-result', { ok: false, error: '系统通知展示失败', tag })
-    })
-    notification.show()
-    return { ok: true }
-  } catch (e) {
-    const error = e?.message || '通知发送失败'
-    sendToRenderer('desktop-notify-result', { ok: false, error, tag })
-    return { ok: false, error }
-  }
-})
-
-ipcMain.handle('desktop-notification-click-consume', () => {
-  // 渲染层桥接就绪后主动拉取：点击时监听尚未注册（应用刚启动/页面加载中/窗口
-  // 重建）导致的丢失由这里兜底。取出即清空——拉取过的点击不重复派发。
-  const payload = pendingNotificationClick
-  pendingNotificationClick = null
-  return payload
-})
-
-ipcMain.handle('desktop-notification-click-ack', () => {
-  // 渲染层已收到立即派发的点击深链：清除待派发队列，防止页面重载后
-  // 桥接重新就绪时拿陈旧点击重复跳转。
-  pendingNotificationClick = null
-  return { ok: true }
-})
-
 ipcMain.handle('desktop-tray-activity', (_event, active) => {
   appTray?.setActive(!!active)
   return { ok: true }
@@ -1466,15 +1392,6 @@ ipcMain.handle('desktop-tray-activity', (_event, active) => {
 
 ipcMain.handle('desktop-tray-menu', (_event, payload) => {
   appTray?.setMenuState(payload && typeof payload === 'object' ? payload : {})
-  return { ok: true }
-})
-
-ipcMain.handle('desktop-badge', (event, payload) => {
-  const count = Math.max(0, Math.floor(Number(payload?.count) || 0))
-  if (process.platform === 'darwin' && app.dock && typeof app.dock.setBadgeCount === 'function') {
-    app.dock.setBadgeCount(count)
-  }
-  // win/linux no-op（overlay 角标列为后续可选）
   return { ok: true }
 })
 

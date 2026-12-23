@@ -2,7 +2,7 @@
 
 ## 模块职责
 
-读写用户偏好：任务面板（task-panel）的分组别名 / 分组头像 / 折叠工作区集合、任务完成通知（task-notification）的启停/渠道/测试，以及微信语音回复（weixin）开关。
+读写用户偏好：任务面板（task-panel）的分组别名 / 分组头像 / 折叠工作区集合、任务完成通知（task-notification）的启停/渠道/测试、11 个外推场景开关（notification-events），以及微信语音回复（weixin）开关。
 
 ## 命令选择
 
@@ -15,6 +15,8 @@
 | 发送测试通知 | `pref task-notification test` |
 | 读取微信语音回复 | `pref weixin get` |
 | 设置微信语音回复 | `pref weixin set` |
+| 读取推送场景开关 | `pref notification-events get` |
+| 保存推送场景开关 | `pref notification-events set` |
 
 ---
 
@@ -202,4 +204,55 @@ mao pref weixin get --json
 ```bash
 mao pref weixin set --enabled true
 mao pref weixin set --enabled false
+```
+
+---
+
+## 命令：mao pref notification-events get
+
+### 用途
+
+读取当前用户 11 个外推场景开关。无偏好行时返回默认值，不懒插入。
+
+### 参数说明
+
+无。需要鉴权。接口：`GET /v1/user-preferences/notification-events`。
+
+### 示例
+
+```bash
+mao pref notification-events get --json
+```
+
+---
+
+## 命令：mao pref notification-events set
+
+### 用途
+
+增量保存外推场景开关。未传的字段保持原值。通道总开关关闭时仍可保存，重新打开总开关后按保存值生效。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 含义 |
+|------|------|------|------|
+| `--task-completed` | 否 | 布尔 `true/false` | 任务完成 |
+| `--task-failed` | 否 | 布尔 `true/false` | 任务失败 |
+| `--question-pending` | 否 | 布尔 `true/false` | 提问待答 |
+| `--approval-pending` | 否 | 布尔 `true/false` | 审批待办 |
+| `--budget-warn` | 否 | 布尔 `true/false` | 预算提醒 |
+| `--open-api-call-failed` | 否 | 布尔 `true/false` | 开放调用失败 |
+| `--scheduled-task-paused` | 否 | 布尔 `true/false` | 定时任务暂停 |
+| `--trigger-disabled` | 否 | 布尔 `true/false` | 触发器停用 |
+| `--watcher-disabled` | 否 | 布尔 `true/false` | 哨兵停用 |
+| `--token-disabled` | 否 | 布尔 `true/false` | Token 停用 |
+| `--weixin-reply-window-closed` | 否 | 布尔 `true/false` | 微信超窗 |
+
+至少提供一个开关。接口：`PUT /v1/user-preferences/notification-events`。
+
+### 示例
+
+```bash
+mao pref notification-events set --budget-warn false
+mao pref notification-events set --task-failed false --open-api-call-failed true
 ```

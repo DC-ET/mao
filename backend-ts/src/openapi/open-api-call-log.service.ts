@@ -86,7 +86,7 @@ export interface OpenApiCallLogDeps {
     findById(id: number): Promise<ApiToken | null>;
     recordTokenOutcome(tokenId: number, outcome: 'completed' | 'failed' | 'rejected' | 'cancelled'): Promise<void>;
   };
-  inbox?: {
+  opsNotify?: {
     recordOpenApiCallFailed(input: {
       userId: number;
       tokenId: number;
@@ -451,7 +451,7 @@ export class OpenApiCallLogService {
     for (const [key, bucket] of due) {
       this.failures.delete(key);
       try {
-        await this.deps.inbox?.recordOpenApiCallFailed({
+        await this.deps.opsNotify?.recordOpenApiCallFailed({
           userId: bucket.userId,
           tokenId: bucket.tokenId,
           tokenName: bucket.tokenName,
@@ -519,7 +519,7 @@ export class OpenApiCallLogService {
     };
     this.failures.set(key, entry);
     if (stale != null) {
-      await this.deps.inbox?.recordOpenApiCallFailed({
+      await this.deps.opsNotify?.recordOpenApiCallFailed({
         userId: stale.userId,
         tokenId: stale.tokenId,
         tokenName: stale.tokenName,

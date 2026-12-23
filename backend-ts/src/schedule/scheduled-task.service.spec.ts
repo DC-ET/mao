@@ -995,7 +995,6 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
       getMessages: vi.fn(async () => [{ role: 'ASSISTANT', content: 'done' }]),
     };
     const send = { sendText: vi.fn(async () => true) };
-    const notified: Array<Record<string, unknown>> = [];
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
       store, stubs as never, { enqueue: vi.fn() }, { executeFromEvent: vi.fn(async () => undefined) },
@@ -1006,12 +1005,9 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     );
     // 最近一次入站在 70 小时前：超过 24 小时窗口
     svc.setWeixinInboundRepository({ findLatestInboundAt: vi.fn(async () => new Date(Date.now() - 70 * 60 * 60 * 1000)) } as never);
-    svc.setWeixinWindowNotifier(async (input) => { notified.push(input as unknown as Record<string, unknown>); });
     await svc.executeTask({ id: 1, userId: 7, sessionId: 11, cronExpression: '0 0 9 * * *', prompt: 'hello', fireCount: 0 } as never);
     await ran;
     expect(send.sendText).not.toHaveBeenCalled();
-    expect(notified).toHaveLength(1);
-    expect(notified[0].body).toContain('24 小时');
   });
 
   it('微信回复：超过24小时窗口时也把回复降级推送到 webhook（勿只写站内通知）', async () => {
@@ -1037,7 +1033,6 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
     };
     const send = { sendText: vi.fn(async () => true) };
     const sendFallback = vi.fn(async () => true);
-    const notified: Array<Record<string, unknown>> = [];
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
       store, stubs as never, { enqueue: vi.fn() }, { executeFromEvent: vi.fn(async () => undefined) },
@@ -1047,14 +1042,12 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
       (fn) => { ran = Promise.resolve().then(fn); },
     );
     svc.setWeixinInboundRepository({ findLatestInboundAt: vi.fn(async () => new Date(Date.now() - 30 * 60 * 60 * 1000)) } as never);
-    svc.setWeixinWindowNotifier(async (input) => { notified.push(input as unknown as Record<string, unknown>); });
     svc.setWeixinWebhookFallback({ sendFallback } as never);
     await svc.executeTask({ id: 1, userId: 7, sessionId: 11, cronExpression: '0 0 9 * * *', prompt: 'hello', fireCount: 0 } as never);
     await ran;
     // 超窗不打 ilink，但回复原文必须抵达 webhook，站内通知照旧
     expect(send.sendText).not.toHaveBeenCalled();
-    expect(sendFallback).toHaveBeenCalledWith(7, '定时任务回答');
-    expect(notified).toHaveLength(1);
+    expect(sendFallback).toHaveBeenCalledWith(7, '定时任务回答', { reason: 'WINDOW_CLOSED' });
   });
 
   it('微信回复：窗口内正常发送且不发窗口通知', async () => {
@@ -1077,7 +1070,6 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
       listDue: vi.fn(async () => []),
     } as never;
     const send = { sendText: vi.fn(async () => true) };
-    const notified: Array<Record<string, unknown>> = [];
     let ran: Promise<void> | null = null;
     const svc = new ScheduledTaskService(
       store, stubs as never, { enqueue: vi.fn() }, { executeFromEvent: vi.fn(async () => undefined) },
@@ -1087,11 +1079,9 @@ describe('ScheduledTaskService 预算 BLOCK 闸门（§5.7）', () => {
       (fn) => { ran = Promise.resolve().then(fn); },
     );
     svc.setWeixinInboundRepository({ findLatestInboundAt: vi.fn(async () => new Date(Date.now() - 60 * 60 * 1000)) } as never);
-    svc.setWeixinWindowNotifier(async (input) => { notified.push(input as unknown as Record<string, unknown>); });
     await svc.executeTask({ id: 1, userId: 7, sessionId: 11, cronExpression: '0 0 9 * * *', prompt: 'hello', fireCount: 0 } as never);
     await ran;
     expect(send.sendText).toHaveBeenCalledWith('acc', 'wx1', 'done');
-    expect(notified).toHaveLength(0);
   });
 
   it('微信回复：发送失败时降级推送到 webhook', async () => {

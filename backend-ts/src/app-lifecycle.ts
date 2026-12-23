@@ -9,7 +9,6 @@ import { readActiveBackendPort, readDeployLock } from './harness/core/deploy-loc
 import { WebhookDeliveryScheduler, DeliverySchedulerDbStore } from './notification/task/delivery.scheduler.js';
 import { createSessionDetailUrlResolver } from './feishu/progress-card.js';
 import { OutboundDeliveryScheduler } from './openapi/outbound-delivery.scheduler.js';
-import { InboxCleanupScheduler } from './inbox/inbox.cleanup.js';
 import { ScheduledTaskRunCleanupScheduler } from './schedule/run-cleanup.js';
 import { EcpRenewScheduler } from './auth/ecp-renew.scheduler.js';
 import { RuntimeCleanupScheduler } from './harness/runtime/runtime-cleanup-scheduler.js';
@@ -59,6 +58,7 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
   // 刚落库的队列下一条，通知里展示成待处理消息而非本轮触发消息。
   deliveryScheduler.setContextProvider({
     sessionDetailUrl: async (sessionId: number) => (await sessionDetailUrl(sessionId)) ?? null,
+    getSiteBaseUrl: () => d.settingService.getSiteBaseUrl(),
   });
   deliveryScheduler.start();
   const outboundDeliveryScheduler = new OutboundDeliveryScheduler({
@@ -92,8 +92,6 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
     execute: (fn: any) => d.agentExecutor.submit(fn),
   });
   outboundDeliveryScheduler.start();
-  const inboxCleanupScheduler = new InboxCleanupScheduler(d.inboxCleanupStore);
-  inboxCleanupScheduler.start();
   const scheduledRunCleanup = new ScheduledTaskRunCleanupScheduler(d.scheduledStore);
   scheduledRunCleanup.start();
   d.callLogService.start();

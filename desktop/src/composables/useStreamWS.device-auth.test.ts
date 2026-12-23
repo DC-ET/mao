@@ -13,21 +13,6 @@ vi.mock('../api', () => ({
     patch: vi.fn(),
     delete: vi.fn(),
   },
-  fetchInboxUnreadCount: vi.fn().mockResolvedValue({ unreadCount: 0 }),
-  fetchInboxList: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, size: 20 }),
-  markInboxItemRead: vi.fn(),
-  markInboxAllRead: vi.fn(),
-  removeInboxItem: vi.fn(),
-  getInboxPreference: vi.fn().mockResolvedValue({
-    taskCompletedEnabled: true,
-    questionPendingEnabled: true,
-    approvalPendingEnabled: true,
-    subagentDoneEnabled: false,
-    budgetWarnEnabled: true,
-    openApiCallFailedEnabled: false,
-    systemNotifyEnabled: true,
-  }),
-  saveInboxPreference: vi.fn(),
 }))
 vi.mock('../utils/localSkills', () => ({ collectLocalUnsyncedSkills: vi.fn(async () => []) }))
 vi.mock('../utils/agentsMd', () => ({ collectAgentsMdContent: vi.fn(async () => undefined) }))

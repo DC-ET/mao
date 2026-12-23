@@ -222,10 +222,6 @@
                 <el-icon><Reading /></el-icon>
                 我的指令
               </el-dropdown-item>
-              <el-dropdown-item command="inbox">
-                <el-icon><ChatLineSquare /></el-icon>
-                站内收件箱
-              </el-dropdown-item>
               <el-dropdown-item command="settings">
                 <el-icon><Setting /></el-icon>
                 设置
@@ -244,11 +240,10 @@
       </template>
     </div>
     <CommandManagerDrawer v-model="commandsDrawerVisible" />
-    <InboxDrawer v-model="inboxDrawerVisible" />
     <ShortcutHelpDialog ref="shortcutHelpRef" />
   </nav>
 </template><script setup lang="ts">
-import { ArrowLeft, ChatLineSquare, Download, Menu, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowLeft, Download, Menu, Moon, Reading, Refresh, Setting, Sunrise, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -271,7 +266,6 @@ import { useTheme } from '../../utils/theme'
 import SessionSearchPopover from '../search/SessionSearchPopover.vue'
 import UsageBell from '../usage/UsageBell.vue'
 import CommandManagerDrawer from '../command/CommandManagerDrawer.vue'
-import InboxDrawer from '../inbox/InboxDrawer.vue'
 import CommandPalette from '../palette/CommandPalette.vue'
 import ShortcutHelpDialog from '../palette/ShortcutHelpDialog.vue'
 import type { CommandHostActions } from '../../composables/useCommandRegistry'
@@ -294,7 +288,6 @@ const searchPopoverRef = ref()
 const commandPaletteRef = ref()
 const shortcutHelpRef = ref()
 const commandsDrawerVisible = ref(false)
-const inboxDrawerVisible = ref(false)
 
 /** 应用菜单：仅 Electron 非 macOS 显示（macOS 保留系统菜单栏，避免破坏平台习惯） */
 const appMenuOpen = ref(false)
@@ -315,9 +308,6 @@ const commandHost: CommandHostActions = {
   canUseTerminal: () => terminalAvailability.value.enabled,
   toggleLeft: () => toggleLeft(),
   toggleRight: () => toggleRight(),
-  openInbox: () => {
-    inboxDrawerVisible.value = true
-  },
   openCommands: () => {
     commandsDrawerVisible.value = true
   },
@@ -613,8 +603,6 @@ function runAppMenuAction(item: AppMenuItemView) {
 async function handleCommand(command: string) {
   if (command === 'commands') {
     commandsDrawerVisible.value = true
-  } else if (command === 'inbox') {
-    inboxDrawerVisible.value = true
   } else if (command === 'settings') {
     router.push('/settings/profile')
   } else if (command === 'profile') {

@@ -76,8 +76,7 @@ import type { FeedbackService } from './feedback/feedback.service.js';
 import type { AgentReportService } from './agent-report/agent-report.service.js';
 import type { MemoryService } from './memory/memory.service.js';
 import type { ApprovalRuleService } from './approval-rule/approval-rule.service.js';
-import type { InboxService } from './inbox/inbox.service.js';
-import type { DigestService } from './digest/service.js';
+import type { NotificationEventPreferenceService } from './notification/ops/event-preference.service.js';
 import type { BudgetService } from './budget/budget.service.js';
 import type { AdminAnalyticsService } from './admin/admin-analytics.service.js';
 import type { AdminAnalyticsDbStore } from './admin/admin-analytics.service.js';
@@ -186,8 +185,6 @@ import type { ReleaseService } from './release/release.service.js';
 import { registerMemoryRoutes } from './memory/memory.routes.js';
 import { registerApprovalRuleRoutes, type ApprovalRuleAuditInput } from './approval-rule/approval-rule.routes.js';
 import { registerApprovalRuleAdminRoutes } from './approval-rule/approval-rule.admin.routes.js';
-import { registerInboxRoutes } from './inbox/inbox.routes.js';
-import { registerDigestRoutes } from './digest/routes.js';
 import { registerBudgetRoutes } from './budget/budget.routes.js';
 import { registerAdminAnalyticsRoutes, registerAdminRuntimeRoutes } from './admin/admin.routes.js';
 import { registerSkillDepsRoutes } from './skill-deps/skill-deps.routes.js';
@@ -366,11 +363,7 @@ export interface RouteDeps {
   // approval-rule
   approvalRuleService: ApprovalRuleService;
 
-  // inbox
-  inboxService: InboxService;
-
-  // digest
-  digestService: DigestService;
+  eventPreference: NotificationEventPreferenceService;
 
   // budget
   budgetService: BudgetService;
@@ -452,8 +445,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     agentReportService,
     memoryService,
     approvalRuleService,
-    inboxService,
-    digestService,
+    eventPreference,
     budgetService,
     mcpServerService, mcpClient, mcpPref, userMcpLoadModeService, mcpLoadModeResolver,
     qrLogin, weixinAccounts, weixinMonitor,
@@ -830,8 +822,6 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       },
     });
     registerApprovalRuleAdminRoutes(api, { approvalRuleService, permissionService });
-    registerInboxRoutes(api, { inboxService });
-    registerDigestRoutes(api, { service: digestService });
     registerBudgetRoutes(api, { budgetService, permissionService });
     const adminDeps = {
       jwt, analytics: adminAnalytics,
@@ -883,7 +873,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     });
     registerFeishuBindingRoutes(api, { jwt, repository: feishuBinding, auth: feishu });
     dingtalk.registerRoutes(api);
-    registerTaskNotificationPreferenceRoutes(api, { preference: notifPref, jwt });
+    registerTaskNotificationPreferenceRoutes(api, { preference: notifPref, jwt, eventPreference });
     await attachWebSocket(api, {
       handler: wsHandler,
       idleTimeoutMs: agentRuntimeCfg.wsIdleTimeoutMs,

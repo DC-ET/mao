@@ -21,6 +21,8 @@ const HELP = `用法:
   mao pref task-notification test --channel DINGTALK|FEISHU|EMAIL [--webhook-url <url>]
   mao pref weixin get
   mao pref weixin set --enabled true|false
+  mao pref notification-events get
+  mao pref notification-events set [--task-completed true|false] [--task-failed true|false] [--question-pending true|false] [--approval-pending true|false] [--budget-warn true|false] [--open-api-call-failed true|false] [--scheduled-task-paused true|false] [--trigger-disabled true|false] [--watcher-disabled true|false] [--token-disabled true|false] [--weixin-reply-window-closed true|false]
 `;
 
 const NOTIFICATION_CHANNELS = new Set(['DINGTALK', 'FEISHU', 'EMAIL']);
@@ -112,7 +114,7 @@ async function handle(ctx) {
     return;
   }
 
-  if (subcommand !== 'task-panel' && subcommand !== 'task-notification' && subcommand !== 'weixin') {
+  if (subcommand !== 'task-panel' && subcommand !== 'task-notification' && subcommand !== 'weixin' && subcommand !== 'notification-events') {
     throw createCliError(`未知 pref 子命令: ${subcommand}\n${HELP}`);
   }
 
@@ -181,6 +183,51 @@ async function handle(ctx) {
     }
     default:
       throw createCliError(`未知 pref task-panel 子命令: ${action}\n${HELP}`);
+  }
+
+  if (subcommand === 'notification-events') switch (action) {
+    case 'get': {
+      const result = await request({
+        ...common,
+        method: 'GET',
+        path: '/user-preferences/notification-events',
+      });
+      outputResult(result, globals);
+      return;
+    }
+    case 'set': {
+      const mapping = [
+        ['task-completed', 'taskCompletedEnabled'],
+        ['task-failed', 'taskFailedEnabled'],
+        ['question-pending', 'questionPendingEnabled'],
+        ['approval-pending', 'approvalPendingEnabled'],
+        ['budget-warn', 'budgetWarnEnabled'],
+        ['open-api-call-failed', 'openApiCallFailedEnabled'],
+        ['scheduled-task-paused', 'scheduledTaskPausedEnabled'],
+        ['trigger-disabled', 'triggerDisabledEnabled'],
+        ['watcher-disabled', 'watcherDisabledEnabled'],
+        ['token-disabled', 'tokenDisabledEnabled'],
+        ['weixin-reply-window-closed', 'weixinReplyWindowClosedEnabled'],
+      ];
+      const body = {};
+      for (const [flag, field] of mapping) {
+        const value = optionalBoolean(flags, flag);
+        if (value !== undefined) body[field] = value;
+      }
+      if (Object.keys(body).length === 0) {
+        throw createCliError('至少提供一个场景开关，例如 --budget-warn false');
+      }
+      const result = await request({
+        ...common,
+        method: 'PUT',
+        path: '/user-preferences/notification-events',
+        body,
+      });
+      outputResult(result, globals);
+      return;
+    }
+    default:
+      throw createCliError(`未知 pref notification-events 子命令: ${action}\n${HELP}`);
   }
 
   if (subcommand === 'weixin') switch (action) {

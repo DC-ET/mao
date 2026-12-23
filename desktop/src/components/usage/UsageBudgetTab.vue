@@ -14,7 +14,7 @@
       <template #description>
         <div class="budget-empty">
           <div>当前没有生效的预算限制</div>
-          <div class="budget-empty-sub">团队预算由管理员配置，越线时会通过任务收件箱提醒</div>
+          <div class="budget-empty-sub">团队预算由管理员配置，越线时会按消息通知开关推送到用户渠道</div>
         </div>
       </template>
     </el-empty>

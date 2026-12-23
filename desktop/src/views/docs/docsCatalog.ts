@@ -48,7 +48,6 @@ export const docGroups: DocGroup[] = [
       'command',
       'memory',
       'todo',
-      'inbox',
       'feedback',
       'settings',
       'pref'

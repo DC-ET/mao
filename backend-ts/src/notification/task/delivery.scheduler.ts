@@ -8,7 +8,8 @@ import type { WebhookSenderRegistry } from './webhook-sender.js';
 import { webhookFailure } from './types.js';
 import type { TaskNotificationMetrics } from './delivery.service.js';
 import { InMemoryTaskNotificationMetrics } from './delivery.service.js';
-import { buildTaskNotificationCard, buildTaskNotificationText, type TaskNotificationContentInput, type TaskNotificationPhase } from './feishu-notification-card.js';
+import { buildOpsNotificationCard, buildOpsNotificationText, buildTaskNotificationCard, buildTaskNotificationText, type TaskNotificationContentInput, type TaskNotificationPhase } from './feishu-notification-card.js';
+import { isOpsEventKind, joinSiteUrl, resolveOpsActionPath } from '../ops/ops-event.js';
 
 export interface DeliverySchedulerStore {
   recoverInterrupted(cutoff: string, now: string): Promise<void>;
@@ -104,6 +105,8 @@ export type TaskNotificationPropertiesSource = TaskNotificationProperties | (() 
  */
 export interface TaskNotificationContextProvider {
   sessionDetailUrl(sessionId: number): Promise<string | null>;
+  /** 站点根地址；运维无会话链接用。未配置时省略按钮/链接。 */
+  getSiteBaseUrl?(): Promise<string | null> | string | null;
 }
 
 /** SENDING 卡死行恢复的执行间隔：每 tick 一次代价过高，节流为每分钟。 */
@@ -276,8 +279,46 @@ export class WebhookDeliveryScheduler {
 
   /** 组装投递消息：飞书渠道发卡片，钉钉渠道用同源文本（保持既有形态）。 */
   private async buildMessage(delivery: TaskNotificationDelivery): Promise<WebhookMessage> {
+    if (isOpsEventKind(delivery.terminalPhase)) {
+      const input = await this.buildOpsContentInput(delivery);
+      return { text: buildOpsNotificationText(input), card: buildOpsNotificationCard(input) };
+    }
     const input = await this.buildContentInput(delivery);
     return { text: buildTaskNotificationText(input), card: buildTaskNotificationCard(input) };
+  }
+
+  private async buildOpsContentInput(delivery: TaskNotificationDelivery): Promise<{
+    title: string;
+    detail: string | null;
+    actionUrl: string | null;
+  }> {
+    const kind = delivery.terminalPhase;
+    const sessionId = delivery.sessionId ?? null;
+    let actionUrl: string | null = null;
+    if (isOpsEventKind(kind)) {
+      if (sessionId != null) {
+        actionUrl = await this.sessionDetailUrl(sessionId);
+      } else {
+        actionUrl = joinSiteUrl(await this.siteBaseUrl(), resolveOpsActionPath(kind, null));
+      }
+    }
+    return {
+      title: delivery.titleSnapshot ?? '运维通知',
+      detail: delivery.failureReason ?? null,
+      actionUrl,
+    };
+  }
+
+  private async siteBaseUrl(): Promise<string | null> {
+    const provider = this.contextProvider;
+    if (provider?.getSiteBaseUrl == null) return null;
+    try {
+      const value = await provider.getSiteBaseUrl();
+      return value != null && hasText(value) ? value : null;
+    } catch (e) {
+      console.warn('运维通知读取站点根地址失败', e);
+      return null;
+    }
   }
 
   private async buildContentInput(delivery: TaskNotificationDelivery): Promise<TaskNotificationContentInput> {

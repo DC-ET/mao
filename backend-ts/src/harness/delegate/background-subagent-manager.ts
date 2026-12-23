@@ -12,7 +12,7 @@ import { SubAgentResultCollector } from './subagent-result-collector.js';
 import type { ChildLease } from './subagent-execution-lease.js';
 import type { SubagentExecutionMapper } from './subagent-execution.mapper.js';
 import type { SubagentInvocationService } from './subagent-invocation.service.js';
-import { SubagentResultDeliveryService, type SubagentDeliveryInboxRecorder } from './subagent-result-delivery.service.js';
+import { SubagentResultDeliveryService } from './subagent-result-delivery.service.js';
 import { background, current, sameAttempt, type Counts, type Outcome } from './subagent-result-ledger.js';
 import type { SubAgentVisibilityService } from './subagent-visibility-service.js';
 
@@ -68,12 +68,10 @@ export interface BackgroundSubagentManagerDeps {
     listBySession(sessionId: number): Promise<FileChange[]>;
     insert(change: FileChange): Promise<number>;
   };
-  inboxRecorder?: SubagentInboxRecorder | null;
   completionNoticeBroadcaster?: BackgroundCompletionNoticeBroadcaster | null;
   waitProgressNotifier?: ((parentSessionId: number) => void | Promise<void>) | null;
 }
 
-export type SubagentInboxRecorder = SubagentDeliveryInboxRecorder;
 export interface BackgroundCompletionNoticeBroadcaster {
   broadcastCompletionNotice(
     userId: number | null | undefined,
@@ -272,7 +270,7 @@ export class BackgroundSubagentManager {
     }
     try {
       const delivery = new SubagentResultDeliveryService(this.ledger.db, this.deps.fileChangeRepo,
-        this.deps.inboxRecorder, this.deps.completionNoticeBroadcaster);
+        this.deps.completionNoticeBroadcaster);
       await delivery.deliver(row.id!, row);
     } catch (err) { harnessLog('warn', `subagent_notice_failed executionId=${row.id}`, err); }
   }

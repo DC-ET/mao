@@ -36,7 +36,7 @@ describe('LocalToolExecutor', () => {
       failAllForSession: vi.fn(),
     } as unknown as LocalToolSessionRegistry;
     // 第 6 参 ackTimeoutSeconds=1s，总超时 900s：若仍走总超时，下面会挂住
-    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, null, 1);
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1);
     const started = Date.now();
     const result = await exec.execute(7, 'shell', '{}', 'workspace', false, null);
     expect(Date.now() - started).toBeLessThan(5000);
@@ -54,7 +54,7 @@ describe('LocalToolExecutor', () => {
       completeToolRequestError: vi.fn(),
     } as unknown as LocalToolSessionRegistry;
     // 需审批的调用由审批链路兜底（卡片超时 / 升级通知），ack 窗口不应介入
-    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, null, 1);
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1);
     await expect(exec.execute(7, 'shell', '{}', 'workspace', true, 'reason')).resolves.toBe('{"ok":true}');
     expect(registry.completeToolRequestError).not.toHaveBeenCalled();
   });
@@ -70,7 +70,7 @@ describe('LocalToolExecutor', () => {
       }),
       completeToolRequestError: vi.fn(),
     } as unknown as LocalToolSessionRegistry;
-    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, null, 2);
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 2);
     await expect(exec.execute(7, 'shell', '{}', 'workspace', false, null)).resolves.toBe('{"ok":true}');
     expect(registry.completeToolRequestError).not.toHaveBeenCalled();
   });
@@ -87,7 +87,7 @@ describe('LocalToolExecutor', () => {
       completeToolRequestError: vi.fn(),
     } as unknown as LocalToolSessionRegistry;
     // ack 窗口 1s、总超时 900s：100ms 时执行端回空表态 ack，1.2s 后才回结果（晚于 ack 窗口）
-    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, null, 1);
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1);
     const pending = exec.execute(7, 'shell', '{}', 'workspace', false, null);
     setTimeout(() => resolveAck(), 100);
     setTimeout(() => resolveResult('{"ok":true}'), 1200);
@@ -193,99 +193,6 @@ describe('LocalToolExecutor', () => {
     expect(result).toContain('timed out');
     expect(registry.completeToolRequestError).toHaveBeenCalledWith(7, 'req-ap-timeout', 'Local tool execution timed out after 1 seconds');
     expect(registry.failAllForSession).not.toHaveBeenCalled();
-  });
-
-  describe('收件箱写入（APPROVAL_PENDING / 联动置已读）', () => {
-  function recorderSpy(overrides: Partial<Record<string, ReturnType<typeof vi.fn>>> = {}) {
-    return {
-      recordApprovalPending: vi.fn(async () => undefined),
-      resolveApprovalPending: vi.fn(async () => undefined),
-      ...overrides,
-    };
-  }
-
-  function executor(recorder: ReturnType<typeof recorderSpy> | null, reg: LocalToolSessionRegistry = registry('req-inbox')) {
-    return new LocalToolExecutor(reg, approvalRegistry, treeSignalPublisher, 900, recorder as never);
-  }
-
-  function registry(requestId: string) {
-    return {
-      isConnected: vi.fn().mockResolvedValue(true),
-      sendToolRequest: vi.fn().mockResolvedValue({ requestId, future: Promise.resolve('{"ok":true}') }),
-      completeToolRequestError: vi.fn(),
-    } as unknown as LocalToolSessionRegistry;
-  }
-
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-  it('审批注册后写入 APPROVAL_PENDING（userId 由 service 内部解析）', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy();
-    await executor(recorder).execute(7, 'shell', '{}', 'workspace', true, 'reason');
-    await settle();
-    // LocalToolExecutor 无 userId 上下文：只传 sessionId + requestId
-    expect(recorder.recordApprovalPending).toHaveBeenCalledWith(7, 'req-inbox');
-  });
-
-  it('执行正常返回后联动置已读（四态统一收敛点）', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy();
-    await executor(recorder).execute(7, 'shell', '{}', 'workspace', true, 'reason');
-    await settle();
-    expect(recorder.resolveApprovalPending).toHaveBeenCalledWith(7, 'req-inbox');
-  });
-
-  it('置已读键与写入键一致（同 requestId 尾段，防两侧漂移）', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy();
-    await executor(recorder).execute(7, 'shell', '{}', 'workspace', true, 'reason');
-    await settle();
-    expect(recorder.resolveApprovalPending.mock.calls[0][1]).toBe(recorder.recordApprovalPending.mock.calls[0][1]);
-  });
-
-  it('超时后同样置已读（unregister 之后、finally 内）', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy();
-    const hanging = {
-      isConnected: vi.fn().mockResolvedValue(true),
-      sendToolRequest: vi.fn().mockResolvedValue({ requestId: 'req-timeout', future: new Promise(() => {}) }),
-      completeToolRequestError: vi.fn(),
-    } as unknown as LocalToolSessionRegistry;
-    const result = await new LocalToolExecutor(
-      hanging, approvalRegistry, treeSignalPublisher, 1, recorder as never,
-    ).execute(7, 'shell', '{}', 'workspace', true, null);
-    expect(result).toContain('timed out');
-    await settle();
-    expect(approvalRegistry.unregister).toHaveBeenCalledWith(7, 'req-timeout');
-    expect(recorder.resolveApprovalPending).toHaveBeenCalledWith(7, 'req-timeout');
-  });
-
-  it('非审批请求不写收件箱、也不置已读', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy();
-    await executor(recorder).execute(7, 'shell', '{}', 'workspace', false, null);
-    await settle();
-    expect(recorder.recordApprovalPending).not.toHaveBeenCalled();
-    expect(recorder.resolveApprovalPending).not.toHaveBeenCalled();
-  });
-
-  it('收件箱写入失败不打断本地执行链路（异常全吞）', async () => {
-    vi.clearAllMocks();
-    const recorder = recorderSpy({
-      recordApprovalPending: vi.fn(async () => { throw new Error('db down'); }),
-      resolveApprovalPending: vi.fn(async () => { throw new Error('db down'); }),
-    });
-    await expect(executor(recorder).execute(7, 'shell', '{}', 'workspace', true, 'reason'))
-      .resolves.toBe('{"ok":true}');
-  });
-
-  it('未注入 inboxRecorder 时行为与改造前一致（零影响）', async () => {
-    vi.clearAllMocks();
-    await expect(executor(null).execute(7, 'shell', '{}', 'workspace', true, 'reason'))
-      .resolves.toBe('{"ok":true}');
-    expect(approvalRegistry.register).toHaveBeenCalledWith(7, 'req-inbox', null, {
-      toolName: 'shell', arguments: '{}', workspace: 'workspace', dangerReason: 'reason',
-    });
   });
 
   describe('审批升级外推', () => {
@@ -409,7 +316,8 @@ describe('LocalToolExecutor', () => {
       sendToolRequest: vi.fn().mockResolvedValue({ requestId: 'req-hint', future: Promise.resolve('{"ok":true}') }),
     } as unknown as LocalToolSessionRegistry;
     const hint = { ruleType: 'SHELL_PREFIX' as const, ruleValue: 'npm run', label: '本会话总是允许以 npm run 开头的命令' };
-    await executor(null, reg).execute(7, 'shell', '{"command":"npm run build"}', 'workspace', true, null, hint);
+    await new LocalToolExecutor(reg, approvalRegistry, treeSignalPublisher, 900)
+      .execute(7, 'shell', '{"command":"npm run build"}', 'workspace', true, null, hint);
     expect(reg.sendToolRequest).toHaveBeenCalledWith(7, 'shell', '{"command":"npm run build"}', 'workspace', true, null, hint);
     expect(approvalRegistry.register).toHaveBeenCalledWith(7, 'req-hint', hint, {
       toolName: 'shell', arguments: '{"command":"npm run build"}', workspace: 'workspace', dangerReason: null,
@@ -422,12 +330,11 @@ describe('LocalToolExecutor', () => {
       isConnected: vi.fn().mockResolvedValue(true),
       sendToolRequest: vi.fn().mockResolvedValue({ requestId: 'req-nohint', future: Promise.resolve('{"ok":true}') }),
     } as unknown as LocalToolSessionRegistry;
-    await executor(null, reg).execute(7, 'shell', '{}', 'workspace', true, 'reason');
+    await new LocalToolExecutor(reg, approvalRegistry, treeSignalPublisher, 900)
+      .execute(7, 'shell', '{}', 'workspace', true, 'reason');
     expect(reg.sendToolRequest).toHaveBeenCalledWith(7, 'shell', '{}', 'workspace', true, 'reason');
     expect(approvalRegistry.register).toHaveBeenCalledWith(7, 'req-nohint', null, {
       toolName: 'shell', arguments: '{}', workspace: 'workspace', dangerReason: 'reason',
     });
   });
-});
-
 });

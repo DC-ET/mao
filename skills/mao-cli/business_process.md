@@ -57,7 +57,7 @@
 4. 偏好：`pref` 任务面板/通知
 5. 诊断：`file workspace-*`、`file workspace-git-*`
 6. 个人：`skill`、`command`、`quick-command`
-7. 集成：`scheduled-task`、`weixin`、`mcp preferences`、`digest`、`approval-rule`
+7. 集成：`scheduled-task`、`weixin`、`mcp preferences`、`pref notification-events`、`approval-rule`
 8. 管理：`user`/`role`、`model`、`skill-docs`、`mcp` 全局、`admin-session`、`runtime`、`analytics`、`audit`、`settings`、`agent-report`、`release`（客户端发布）
 
 ## 模块边界

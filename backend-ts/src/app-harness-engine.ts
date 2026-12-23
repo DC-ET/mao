@@ -62,7 +62,7 @@ import type { AskUserQuestionsRegistry } from './harness/tool/ask-user-questions
 import type { InFlightToolRegistry } from './harness/core/in-flight-tool-registry.js';
 import type { SessionTreeSignalPublisher } from './harness/approval/session-tree-signal-publisher.js';
 import type { TaskNotificationDeliveryService } from './notification/task/delivery.service.js';
-import type { InboxService } from './inbox/inbox.service.js';
+import type { OutboundSubscriptionService } from './openapi/outbound-subscription.service.js';
 import type { SkillLoader } from './harness/skill/skill-loader.js';
 import type { SkillSyncService } from './harness/skill/skill-sync-service.js';
 import type { LocalSkillRegistry } from './harness/skill/local-skill-registry.js';
@@ -181,7 +181,7 @@ export interface HarnessEngineDeps {
   treeSignalPublisher: SessionTreeSignalPublisher;
   deliveryService: TaskNotificationDeliveryService;
   feishuAskMount: any;
-  inboxService: InboxService;
+  outboundSubscriptionService: OutboundSubscriptionService;
   skillLoader: SkillLoader;
   skillSync: SkillSyncService;
   localSkills: LocalSkillRegistry;
@@ -407,7 +407,7 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     d.wsRegistry, d.askUserQuestionsRegistry, d.localToolSessions, d.treeSignalPublisher,
     d.backgroundTasks, d.deliveryService, d.feishuAskMount,
     d.proxyApprover, d.jevRiskAssessor, d.approvalModelResolver,
-    d.inboxService,
+    (input: { userId: number; sessionId: number; requestId: string }) => d.outboundSubscriptionService.dispatchQuestionPending(input),
     d.approvalRuleService,
     d.dockerRouter,
     createMcpReadOnlyLookup({

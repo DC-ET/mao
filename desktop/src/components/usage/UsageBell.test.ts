@@ -28,6 +28,13 @@ vi.mock('../../composables/usePanelLayout', () => ({
   isMobileDevice: () => false,
 }))
 
+const routeState = vi.hoisted(() => ({ query: {} as Record<string, unknown> }))
+const routerReplace = vi.hoisted(() => vi.fn(async () => undefined))
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ replace: routerReplace }),
+}))
+
 vi.mock('./UsageDrawer.vue', () => ({
   default: {
     name: 'UsageDrawerStub',
@@ -101,9 +108,11 @@ async function flush(rounds = 8) {
   for (let i = 0; i < rounds; i++) { await Promise.resolve(); await nextTick() }
 }
 
-function mount() {
+function mount(query: Record<string, unknown> = {}) {
   windowTarget = new EventTarget()
   vi.stubGlobal('window', windowTarget)
+  routeState.query = query
+  routerReplace.mockClear()
   const { ops } = nodeOps()
   const { createApp } = createRenderer(ops as never)
   const root = ops.createElement('root')
@@ -216,5 +225,17 @@ describe('UsageBell 深链带 sessionId', () => {
     await flush()
     expect(captured.drawerProps[captured.drawerProps.length - 1]!.openRequest)
       .toEqual({ tab: 'detail', nonce: 2, sessionId: 7 })
+  })
+})
+
+describe('UsageBell usage=budget 深链', () => {
+  it('query.usage=budget → 开抽屉并切到预算 Tab，随后清掉 query', async () => {
+    captured.drawerProps.length = 0
+    mount({ usage: 'budget' })
+    await flush()
+    const last = captured.drawerProps[captured.drawerProps.length - 1]!
+    expect(last.modelValue).toBe(true)
+    expect(last.openRequest).toEqual({ tab: 'budget', nonce: 1 })
+    expect(routerReplace).toHaveBeenCalledWith({ query: {} })
   })
 })

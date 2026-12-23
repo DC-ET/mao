@@ -40,7 +40,7 @@ export interface TaskNotificationDelivery {
   id?: number;
   eventKey?: string;
   userId?: number;
-  sessionId?: number;
+  sessionId?: number | null;
   executionId?: string;
   terminalPhase?: string;
   channel?: string;

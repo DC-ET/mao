@@ -80,7 +80,7 @@ import UsageBudgetTab from './UsageBudgetTab.vue'
 const props = defineProps<{
   modelValue: boolean
   /**
-   * 跨组件打开请求（收件箱 BUDGET_WARN 跳转 / P3 横幅跳转 / 带会话的深链）：带目标 Tab + nonce。
+   * 跨组件打开请求（预算深链 / P3 横幅跳转 / 带会话的深链）：带目标 Tab + nonce。
    * nonce 自增保证连续两次同 Tab 跳转都触发（Vue watch 浅比较不认同值对象，C8）。
    * `sessionId` 可选：带正整数时由明细 Tab 覆盖式应用「仅该会话」。
    */

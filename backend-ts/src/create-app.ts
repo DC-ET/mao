@@ -93,9 +93,6 @@ import { MessageQueueRepository } from './session/message-queue.repository.js';
 import { SessionActivityHeartbeat } from './session/session-activity-heartbeat.js';
 import { ApprovalRuleRepository } from './approval-rule/approval-rule.repository.js';
 import { ApprovalRuleService } from './approval-rule/approval-rule.service.js';
-import { InboxRepository } from './inbox/inbox.repository.js';
-import { InboxService } from './inbox/inbox.service.js';
-import type { InboxCleanupStore } from './inbox/inbox.cleanup.js';
 import { EnvironmentInfoProvider } from './harness/core/environment-info-provider.js';
 import { FileEntityRepository, FileService } from './file/file.service.js';
 import { WorkspaceBrowseService } from './file/workspace-browse.service.js';
@@ -950,8 +947,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const remoteFileProxy = new RemoteFileProxyService(wsRegistry, localToolSessions);
   // 通知渠道与开放接口（触发器/订阅 secret）共用的 AES-GCM 密文工具（APP_NOTIFICATION_WEBHOOK_SECRET）
   const notifCipher = new WebhookSecretCipher(cfg.app.taskNotification.secretKey);
-  // 开放接口出站订阅（P3）：先于 inboxService 构造，question.pending 分发经 InboxService
-  // 可选回调接入同一收口（ask_user 派发点在工具层直调 recordQuestionPending）
+  // 开放接口出站订阅：question.pending 由 ask_user 派发点直调 dispatchQuestionPending
   const outboundSubscriptionRepo = new MysqlOutboundSubscriptionRepository(db);
   const outboundDeliveryRepo = new MysqlOutboundDeliveryRepository(db);
   // 通用出站发送器共享单实例：订阅服务（测试投递）与投递调度器（真实投递）同用
@@ -962,27 +958,15 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     cipher: notifCipher,
     sender: genericWebhookSender,
   });
-  const inboxRepo = new InboxRepository(db);
-  const inboxService = new InboxService(
-    inboxRepo,
-    wsRegistry as never,
-    {
-      // 标题查询失败降级由 service 内部处理（子会话标题查不到时回落 taskDescription）
-      userIdOf: async (sessionId) => (await sessionService.getSession(sessionId)).userId ?? null,
-      titleOf: async (sessionId) => (await sessionService.getSession(sessionId)).title ?? null,
-    },
-    // LOCAL/审批路径的 userId 兜底：复用 LocalToolSessionRegistry 的内存缓存 → session 表
-    // → SUBAGENT 父会话三级回退（与 tool-dispatcher 同一路径），不新造 session 查询
-    (sessionId) => localToolSessions.getUserIdForSession(sessionId),
-    (input) => outboundSubscriptionService.dispatchQuestionPending(input),
-  );
-  const inboxCleanupStore: InboxCleanupStore = {
-    deleteHistory: (cutoff) => inboxRepo.deleteHistory(cutoff).then(() => undefined),
-  };
+  const notifServices = assembleNotificationServices({
+    db, settingService, userRepo, sessionRepo, sessionService, messageRepo, messageQueueService,
+    modelRepo, llmAdapter, notifCipher,
+  });
+  const { senderRegistry, notifPref, weixinWebhookFallback, deliveryService, eventPreference, opsNotify, memoryRepo, memoryService, memoryExtraction, messageCitationService } = notifServices;
   const definitionRegistry = new AgentDefinitionRegistry();
   const subagentMapper = new SubagentExecutionMapper(db);
   const subagentInvocation = new SubagentInvocationService(db);
-  const subagentResultDelivery = new SubagentResultDeliveryService(db, fileChangeRepo as never, inboxService);
+  const subagentResultDelivery = new SubagentResultDeliveryService(db, fileChangeRepo as never);
   const askUserQuestionsRegistry = new AskUserQuestionsRegistry();
   const inFlightToolRegistry = new InFlightToolRegistry();
   const feishuAskFormStore = new FeishuAskFormStore();
@@ -994,7 +978,6 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   );
   const localToolExecutor = new LocalToolExecutor(
     localToolSessions, approvalRegistry, treeSignalPublisher, cfg.app.harness.localToolTimeoutSeconds,
-    inboxService,
   );
   const dangerAssessor = new DangerAssessor(llmAdapter);
   const proxyApprover = new ProxyApprover(llmAdapter);
@@ -1024,7 +1007,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
         return agent ? { id: agent.id!, name: agent.name } : null;
       },
     },
-    inboxService,
+    opsNotify,
   );
   const agentExecutor = createAgentExecutor(
     agentRuntimeCfg.threadPoolSize,
@@ -1036,11 +1019,6 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const scheduledStore = new ScheduledTaskDbStore(db);
   ctx.deleteScheduledTasksForSession = (sessionId) => scheduledStore.deleteBySessionId(sessionId);
 
-  const notifServices = assembleNotificationServices({
-    db, settingService, userRepo, sessionRepo, sessionService, messageRepo, messageQueueService,
-    modelRepo, llmAdapter, notifCipher,
-  });
-  const { senderRegistry, notifPref, weixinWebhookFallback, deliveryService, memoryRepo, memoryService, memoryExtraction, messageCitationService } = notifServices;
   localToolExecutor.setEscalationNotifier({
     prepare: async (sessionId, requestId) => {
       const session = await sessionRepo.findById(sessionId) as never;
@@ -1058,7 +1036,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const sessionServices = assembleSessionServices({
     db, sessionService, sessionSvc, sessionMap, messageRepo, messageQueueService,
     activityService, activityHeartbeat, todoMapper, modelRepo, llmCallRepo, userAgentModelService,
-    fileChangeRepo, wsRegistry, treeSignalPublisher, inboxService, budgetService,
+    fileChangeRepo, wsRegistry, treeSignalPublisher, opsNotify, budgetService,
     deliveryService, memoryExtraction, messageCitationService, outboundSubscriptionService,
     weixinWebhookFallback, weixinSend, weixinAccounts, weixinTokens, weixinInboundMessagesRef,
     definitionRegistry, subagentMapper, subagentInvocation, localToolSessions,
@@ -1119,7 +1097,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     approvalRuleService, dockerRouter, approvalRegistry, askUserQuestionsRegistry, inFlightToolRegistry,
     cloudApprovalUserRepo,
     treeSignalPublisher, deliveryService, feishuAskMount,
-    inboxService, skillLoader, skillSync, localSkills, localAgentsMd, agentRepo,
+    outboundSubscriptionService,
+    skillLoader, skillSync, localSkills, localAgentsMd, agentRepo,
     experienceService, modelRepo, fileChangeRepo, envInfo, db, mcpSync, mcpLoadModeResolver,
     userAgentModelService,
     activityHeartbeat, memoryService, wsRegistry,
@@ -1270,7 +1249,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   });
   const openApiServices = assembleOpenApiServices({
     db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler,
-    budgetService, apiTokenService, inboxService, settingService, userAgentModelService, openApiRateLimiter,
+    budgetService, apiTokenService, opsNotify, settingService, userAgentModelService, openApiRateLimiter,
     notifCipher, outboundSubscriptionService, holder, agentExecutor,
     openCallLogHolder, openTriggerSettle, openCallSettle,
     // 哨兵凭据占位符签发依赖（均构造于本调用点之前，时序无碍）
@@ -1281,7 +1260,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     runtimeDataResolver: runtimeResolver,
     containerScriptProbe,
   });
-  const { openRunService, callLogService, callLogCleanup, webhookTriggerService, watcherService, watcherScheduler, signalCheckCleanup, digestService, digestScheduler, signalWatcherRepo } = openApiServices;
+  const { openRunService, callLogService, callLogCleanup, webhookTriggerService, watcherService, watcherScheduler, signalCheckCleanup, signalWatcherRepo } = openApiServices;
   // 晚绑定回填：openapi 装配完成后信号哨兵工具即可用（工具仅在会话运行期调用，时序无碍）
   signalWatcherServiceRef = watcherService;
 
@@ -1428,8 +1407,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     agentReportService,
     memoryService,
     approvalRuleService,
-    inboxService,
-    digestService,
+    eventPreference,
     budgetService,
     mcpServerService, mcpClient, mcpPref, userMcpLoadModeService, mcpLoadModeResolver,
     qrLogin, weixinAccounts, weixinMonitor,
@@ -1508,7 +1486,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     scheduledStore, scheduledService, settingService, notifCipher, senderRegistry,
     sessionService, outboundDeliveryRepo, outboundSubscriptionRepo, auditService,
     genericWebhookSender,
-    agentExecutor, inboxCleanupStore, callLogService, callLogCleanup,
+    agentExecutor, callLogService, callLogCleanup,
     ecpSessionRepo, ecpTokenProvider, weixinMonitor, feishuMonitor, dingtalk, pendingBindingMessages,
     feishuPendingRecovery,
     shellManager, terminalManager, localTerminalRelay, wsHandler, subagentMapper, sessionMap, sessionSvc,

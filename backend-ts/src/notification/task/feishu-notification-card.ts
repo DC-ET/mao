@@ -2,6 +2,7 @@ import { formatDateTime } from '../../common/json.js';
 import { hasText } from '../../common/case.js';
 import { clipByCodePoints } from '../../common/utf8.js';
 import { limitMarkdownTables } from '../../feishu/progress-card.js';
+import { OPS_DETAIL_DISPLAY_MAX } from '../ops/ops-event.js';
 
 /** 通知相位：终态 COMPLETED / FAILED，等待作答 ASK_USER，或等待本地审批 APPROVAL。 */
 export type TaskNotificationPhase = 'COMPLETED' | 'FAILED' | 'ASK_USER' | 'APPROVAL';
@@ -11,6 +12,11 @@ export const NOTIFICATION_TITLE_MAX_CHARS = 80;
 export const NOTIFICATION_USER_MESSAGE_MAX_CHARS = 300;
 /** 微信回复降级推送的标题：两处出口（卡片 header 与文本前缀）共用，避免文案漂移。 */
 export const WEIXIN_FALLBACK_HEADER = 'Mao 微信回复发送失败';
+/** 运维卡片头部：与任务完成/失败卡区分。 */
+export const OPS_NOTIFICATION_HEADER = 'Mao 运维通知';
+/** 微信超窗降级推送正文前缀（D14）。 */
+export const WEIXIN_WINDOW_CLOSED_PREFIX =
+  '定时任务的回复已生成，但超过 24 小时主动发送窗口，无法从微信推送。以下为回复原文。';
 
 export interface TaskNotificationContentInput {
   phase: TaskNotificationPhase;
@@ -126,9 +132,77 @@ function sessionDetailButton(detailUrl: string): Record<string, unknown> {
  * Markdown 表格会被原样吐出管道符；`markdown` 才是「元素」tag，与飞书会话进度卡
  * （buildFeishuProgressCard）同口径，表格正常渲染。二者仅一字之差。
  */
-export function buildWeixinFallbackCard(input: { reply: string; now?: Date }): Record<string, unknown> {
+export interface OpsNotificationContentInput {
+  title: string;
+  detail?: string | null;
+  actionUrl?: string | null;
+  now?: Date;
+}
+
+/** 运维事件飞书卡片：标题 + 详情摘要 + 处置链接 + 时间，不渲染任务状态段。 */
+export function buildOpsNotificationCard(input: OpsNotificationContentInput): Record<string, unknown> {
   const elements: Array<Record<string, unknown>> = [
-    markdownElement('回复已生成，但无法送达微信。以下为完整内容：'),
+    markdownElement(`**${truncate(input.title, NOTIFICATION_TITLE_MAX_CHARS)}**`),
+  ];
+  const detail = trimToEmpty(input.detail);
+  if (detail !== '') {
+    elements.push(markdownElement(truncate(detail, OPS_DETAIL_DISPLAY_MAX)));
+  }
+  elements.push({ tag: 'hr' });
+  elements.push(markdownElement(`<font color='grey'>时间：${formatDateTime(input.now ?? new Date())}</font>`));
+  const actionUrl = trimToEmpty(input.actionUrl);
+  if (actionUrl !== '') {
+    elements.push({
+      tag: 'column_set', flex_mode: 'flow', background_style: 'default',
+      columns: [{
+        tag: 'column', width: 'auto', vertical_align: 'top',
+        elements: [opsActionButton(actionUrl)],
+      }],
+    });
+  }
+  return {
+    schema: '2.0',
+    config: { update_multi: true },
+    header: { template: 'orange', title: { tag: 'plain_text', content: OPS_NOTIFICATION_HEADER } },
+    body: { direction: 'vertical', padding: '12px 12px 12px 12px', elements },
+  };
+}
+
+export function buildOpsNotificationText(input: OpsNotificationContentInput): string {
+  const time = formatDateTime(input.now ?? new Date());
+  let content = `${OPS_NOTIFICATION_HEADER}\n${input.title}`;
+  const detail = trimToEmpty(input.detail);
+  if (detail !== '') {
+    content += `\n${truncate(detail, OPS_DETAIL_DISPLAY_MAX)}`;
+  }
+  const actionUrl = trimToEmpty(input.actionUrl);
+  if (actionUrl !== '') {
+    content += `\n${actionUrl}`;
+  }
+  content += `\n时间：${time}`;
+  return content;
+}
+
+function opsActionButton(detailUrl: string): Record<string, unknown> {
+  return {
+    tag: 'button',
+    text: { tag: 'plain_text', content: '查看详情' },
+    type: 'default',
+    size: 'sm',
+    behaviors: [{
+      type: 'open_url',
+      default_url: detailUrl,
+      pc_url: detailUrl,
+      ios_url: detailUrl,
+      android_url: detailUrl,
+    }],
+  };
+}
+
+export function buildWeixinFallbackCard(input: { reply: string; now?: Date; intro?: string }): Record<string, unknown> {
+  const intro = trimToEmpty(input.intro) || '回复已生成，但无法送达微信。以下为完整内容：';
+  const elements: Array<Record<string, unknown>> = [
+    markdownElement(intro),
     { tag: 'hr' },
     // 回复原文可能是含多张表格的长报告：飞书卡片 markdown 表格 > 5 会 400/230099，超出部分转代码块。
     markdownElement(limitMarkdownTables(input.reply)),

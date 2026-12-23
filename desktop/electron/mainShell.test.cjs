@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * main.cjs 桌面壳（P2/P3）集成回归测试：托盘 / 通知 / 快捷键 / 自启 / 单实例锁 /
+ * main.cjs 桌面壳（P2/P3）集成回归测试：托盘 / 快捷键 / 自启 / 单实例锁 /
  * 关窗拦截 / LOCAL 附件 IPC。用 mainShellHarness.cjs 的假 electron 在纯 node 下
  * 加载真实 main.cjs——该文件驱动 Tray / Notification / globalShortcut 等真实 API，
  * 此前没有任何可执行测试，这里是唯一的行为守护。
@@ -471,59 +471,14 @@ test('非 macOS 没有书写帧，任务运行也不切图标', async () => {
   assert.equal(tray.imageSets || 0, 0)
 })
 
-// ─── 基线：通知 / 角标 ───
-
-test('基线：通知点击 → 唤起窗口 + 回传跳转事件', async () => {
-  const h = await loadMain({})
-  h.win().hide()
-  await h.invoke('desktop-notify', { title: '任务完成', body: '摘要', tag: 'mao-inbox-2', itemId: 2, sessionId: 42 })
-  const n = h.state.notifications[0]
-  assert.equal(n.shown, true)
-  n.emit('click')
-  assert.equal(h.win().isVisible(), true)
-  const clickEvents = h.state.sent.filter((s) => s.channel === 'desktop-notification-click')
-  assert.deepEqual(clickEvents[0].data, { itemId: 2, sessionId: 42 })
-})
-
-test('基线：通知标题为空即拒', async () => {
-  const h = await loadMain({})
-  const r = await h.invoke('desktop-notify', { title: '', body: 'x' })
-  assert.equal(r.ok, false)
+test('收件箱系统通知与 Dock 角标 IPC 已拆除', async () => {
+  const h = await loadMain({ platform: 'darwin' })
+  assert.equal(h.state.ipcHandlers['desktop-notify'], undefined)
+  assert.equal(h.state.ipcHandlers['desktop-notification-click-consume'], undefined)
+  assert.equal(h.state.ipcHandlers['desktop-notification-click-ack'], undefined)
+  assert.equal(h.state.ipcHandlers['desktop-badge'], undefined)
   assert.equal(h.state.notifications.length, 0)
-})
-
-test('基线：通知 failed 事件回传失败结果', async () => {
-  const h = await loadMain({})
-  await h.invoke('desktop-notify', { title: '任务完成', tag: 'mao-inbox-3' })
-  h.state.notifications[0].emit('failed')
-  const failed = h.state.sent.filter((s) => s.channel === 'desktop-notify-result')
-  assert.equal(failed.length, 1)
-  assert.equal(failed[0].data.ok, false)
-})
-
-test('回归6：窗口销毁后点击系统通知重建窗口，跳转事件等页面加载后补发', async () => {
-  const h = await loadMain({ prefs: { closeToTray: 'quit' }, platform: 'darwin' })
-  await h.invoke('desktop-notify', { title: '任务完成', sessionId: 42, tag: 'mao-inbox-9' })
-  h.win().close()
-  assert.equal(h.win().isDestroyed(), true, '窗口已销毁')
-  h.state.notifications[0].emit('click')
-  await h.tick() // 新窗口等 ready-to-show 才 show
-  assert.equal(h.win().isDestroyed(), false, '点击通知应重建窗口')
-  assert.equal(h.win().isVisible(), true)
-  assert.equal(
-    h.state.sent.filter((s) => s.channel === 'desktop-notification-click').length, 0,
-    '页面未加载完时同步发跳转会丢（渲染层 ipcRenderer.on 尚未注册），不得提前发'
-  )
-  // did-finish-load 后补发
-  h.win().emitWebContents('did-finish-load')
-  assert.equal(
-    h.state.sent.filter((s) => s.channel === 'desktop-notification-click').length, 1,
-    '加载完成后应补发跳转事件'
-  )
-  assert.deepEqual(
-    h.state.sent.find((s) => s.channel === 'desktop-notification-click').data,
-    { itemId: null, sessionId: 42 }
-  )
+  assert.deepEqual(h.state.badgeCounts, [])
 })
 
 test('回归7：before-quit 注销快捷键后清掉跟踪值，重设同一键能真正注册', async () => {
@@ -539,16 +494,6 @@ test('回归7：before-quit 注销快捷键后清掉跟踪值，重设同一键�
     h.state.shortcutRegs.map((x) => x.accel), ['Alt+Shift+M'],
     '退出中止后重设同一键应重新注册生效（修复前命中早退、键保持未注册）'
   )
-})
-
-test('基线：角标仅 macOS 生效且计数归一化', async () => {
-  const mac = await loadMain({ platform: 'darwin' })
-  await mac.invoke('desktop-badge', { count: 3 })
-  await mac.invoke('desktop-badge', { count: -5 })
-  assert.deepEqual(mac.state.badgeCounts, [3, 0])
-  const win = await loadMain({ platform: 'win32' })
-  await win.invoke('desktop-badge', { count: 3 })
-  assert.deepEqual(win.state.badgeCounts, [])
 })
 
 // ─── 基线：自启 / 偏好 ───
@@ -655,53 +600,6 @@ test('回归：local-write-text-file 回传 { ok, absolutePath }，同名粘贴�
     process.env.USERPROFILE = prevUserProfile
     fs.rmSync(fakeHome, { recursive: true, force: true })
   }
-})
-
-// ─── 通知点击深链的待派发队列（P2 修复：点击早于渲染层监听注册时跳转丢失） ───
-
-test('通知点击入待派发队列：窗口存活立即派发，consume 可取到，ack 后清空', async () => {
-  const h = await loadMain({})
-  await h.invoke('desktop-notify', { title: '任务完成', sessionId: 42, itemId: 2, tag: 'mao-inbox-9' })
-  h.state.notifications[0].emit('click')
-  const immediate = h.state.sent.filter((s) => s.channel === 'desktop-notification-click')
-  assert.equal(immediate.length, 1, '窗口存活时立即派发（低延迟路径）')
-  assert.deepEqual(immediate[0].data, { itemId: 2, sessionId: 42 })
-  // 渲染层监听可能尚未注册（应用刚启动/页面加载中）：主进程必须留有积存供就绪后拉取
-  assert.deepEqual(
-    await h.invoke('desktop-notification-click-consume'),
-    { itemId: 2, sessionId: 42 },
-    'consume 应取到积存的点击深链'
-  )
-  // 取出即清空，不重复派发
-  assert.equal(await h.invoke('desktop-notification-click-consume'), null)
-})
-
-test('ack 清除待派发队列：页面重载后桥接重新就绪不会拿陈旧点击重复跳转', async () => {
-  const h = await loadMain({})
-  await h.invoke('desktop-notify', { title: '任务完成', sessionId: 42 })
-  h.state.notifications[0].emit('click')
-  await h.invoke('desktop-notification-click-ack')
-  assert.equal(await h.invoke('desktop-notification-click-consume'), null)
-})
-
-test('窗口销毁后点击：consume 队列与 did-finish-load 补发互斥，不双重跳转', async () => {
-  const h = await loadMain({ prefs: { closeToTray: 'quit' }, platform: 'darwin' })
-  await h.invoke('desktop-notify', { title: '任务完成', sessionId: 42 })
-  h.win().close()
-  h.state.notifications[0].emit('click')
-  await h.tick()
-  assert.equal(h.win().isDestroyed(), false, '点击通知应重建窗口')
-  // 渲染层先就绪并拉取（页面加载慢、监听后注册的真实时序）
-  assert.deepEqual(
-    await h.invoke('desktop-notification-click-consume'),
-    { itemId: null, sessionId: 42 }
-  )
-  // 已被拉取：did-finish-load 不再补发，避免同一深链跳转两次
-  h.win().emitWebContents('did-finish-load')
-  assert.equal(
-    h.state.sent.filter((s) => s.channel === 'desktop-notification-click').length, 0,
-    '已被 consume 的点击不得再补发'
-  )
 })
 
 // ===== 审批任务栏闪烁（批次 29 提案 5）=====

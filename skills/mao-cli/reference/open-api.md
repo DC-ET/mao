@@ -8,14 +8,14 @@
 |------|------|------|
 | 入站（P1） | 外部系统带 API Token 远程触发一次 Agent 运行 | `POST /v1/open/agents/:agentId/run` |
 | 入站（P2） | 外部系统（CI、工单、自建脚本）以 HMAC 验签方式 POST 触发 | `POST /v1/open/hooks/:pathToken` |
-| 出站（P3） | 任务完成 / 失败、提问待答、每日运营摘要事件推送到自建 HTTPS 端点 | `task.completed` / `task.failed` / `question.pending` / `digest.daily` |
+| 出站（P3） | 任务完成 / 失败、提问待答事件推送到自建 HTTPS 端点 | `task.completed` / `task.failed` / `question.pending` |
 
 管理面（Token / 触发器 / 订阅 CRUD）在桌面端「设置 → 开放接口」与 `mao open` 命令行均可操作；所有管理接口只接受登录会话（JWT），且只能管理本人资源。该页面顶部有「接口文档」卡片：可弹窗查阅完整调用说明（鉴权、端点与字段、签名算法、错误码、排障），也可下载或复制 Markdown（`mao-open-api.md`，随桌面端版本内置，不对外暴露 Swagger）。
 
 鉴权与边界要点：
 
 - **API Token**：`mao_` 前缀 + 48 位随机字符，sha256 落库；明文另以 AES-GCM 密文加密留存（密钥 `APP_OPENAPI_TOKEN_SECRET`，未配置回退内置默认密钥），属主可随时用 `open token reveal` 或桌面端「复制 Token」再次获取，不再限于创建时一次。2026-10-10 之前签发、未留密文的旧 Token 无法再取回明文，需吊销重签。scope 首期仅 `open:run`，只能在 `/v1/open/**` 端点使用（调用其它 REST 接口一律 401）。每人最多 20 个未吊销 Token，默认 90 天过期，吊销即时生效。不用的 Token 可以永久删除（`open token purge`）：行从列表消失，有效 Token 同时失效；历史调用流水保留，管理端按原 Token 重发会拒绝。轮换加密密钥后旧 Token 不能再复制明文（sha256 鉴权不受影响）。
-- **Webhook 触发器**：`pathToken` 决定公开 URL，`secret` 用于 HMAC-SHA256 签名（创建 / 轮换时只展示一次）。时间戳容忍 ±300 秒，签名基于原始请求体原文。不存在 / 已停用 / 验签失败统一返回 404 + `{code:3040,message:"not found"}`，不探测资源是否存在。连续 5 次执行失败自动停用，并在收件箱推送「触发器停用」。触发器支持就地编辑：`PUT /v1/open/triggers/:id` 可改 `name / agentId / sessionId`（`sessionId: null` 表示解绑回「每次新建会话」，不传 `sessionId` 表示不改），`pathToken`（URL）与 `secret` 保持不变、外部系统零改动；桌面端触发器卡片「编辑」按钮走同一接口（不携带 `enabled`，启用态原样保留）。
+- **Webhook 触发器**：`pathToken` 决定公开 URL，`secret` 用于 HMAC-SHA256 签名（创建 / 轮换时只展示一次）。时间戳容忍 ±300 秒，签名基于原始请求体原文。不存在 / 已停用 / 验签失败统一返回 404 + `{code:3040,message:"not found"}`，不探测资源是否存在。连续 5 次执行失败自动停用，并按消息通知开关推送到用户渠道。触发器支持就地编辑：`PUT /v1/open/triggers/:id` 可改 `name / agentId / sessionId`（`sessionId: null` 表示解绑回「每次新建会话」，不传 `sessionId` 表示不改），`pathToken`（URL）与 `secret` 保持不变、外部系统零改动；桌面端触发器卡片「编辑」按钮走同一接口（不携带 `enabled`，启用态原样保留）。
 - **run 端点**：恒返回 202 异步语义（`sessionId` / `messageId` / `queued`）；目标会话忙时消息自动进入待发送队列（`queued=true`）。指定 `sessionId` 时，会话必须属于路径上的同一个 Agent，不一致返回参数错误，不会改用会话里的另一个 Agent 执行。触发器绑定会话同样要求与触发器的 Agent 一致。限流：每 Token 60 次/分钟，超限 429 + `Retry-After`。
 - **出站订阅**：目标 URL 必须 HTTPS（禁止 userinfo 与 hash 片段）；请求带 `X-Mao-Event` / `X-Mao-Timestamp` / `X-Mao-Signature`；失败按 1 / 5 / 25 分钟退避重试，3 次后置 FAILED 保留记录，不无限重投。`GET /v1/open/subscriptions/:id/deliveries` 可查最近投递。`POST /v1/open/subscriptions/:id/test`（仅属主，停用订阅也可调）同步发送一条示例事件并返回 `{ success, httpStatus, error, durationMs }`：请求头与真实投递完全一致，payload 与真实事件同构且统一带 `test: true` 标记（接收方可据此区分测试事件），**不写入投递历史、不触发重试**；桌面端订阅卡片「测试投递」按钮同能力。
 
@@ -157,7 +157,7 @@ print(urllib.request.urlopen(req).read())
 
 | 参数 | 必填 | 说明 |
 |------|------|------|
-| `--event` | 是 | `task.completed` / `task.failed` / `question.pending` / `digest.daily` |
+| `--event` | 是 | `task.completed` / `task.failed` / `question.pending` |
 | `--target-url` | 是 | HTTPS 地址；禁止 URL 内嵌 userinfo（`https://user:pass@host`）与 `#hash` |
 
 ### 示例
@@ -167,8 +167,6 @@ mao open subscription create --event task.failed --target-url https://ops.exampl
 ```
 
 回调请求头：`X-Mao-Event`、`X-Mao-Timestamp`、`X-Mao-Signature`（对实际发送字节签名，算法同触发器）。2xx 视为成功；429 与 5xx 会重试。
-
-`digest.daily`（每日运营摘要）payload 为 `{ event, coveredDate, digest, text, sentAt }`：`digest` 是六板块结构化数据（tasks / scheduled / watchers / approvals / cost / openApi，空板块为 null），`text` 是 Markdown 全文，任选其一渲染。
 
 ## 命令：mao open run
 
@@ -231,7 +229,7 @@ mao open calls get --id 100
 | `run` 返回 403「Token 已因连续失败被自动停用」 | 一小时内失败达到阈值；属主 `open token re-enable` 后恢复 |
 | hook 返回 404 + `not found` | 触发器不存在、已停用、或签名 / 时间戳不通过（统一措辞，不区分） |
 | hook 返回 429 | 该触发器限流；读 `Retry-After` 后重试 |
-| 收件箱出现「触发器停用」 | 连续 5 次执行失败，已自动停用；排除外部系统问题后重新启用 |
+| 收到「触发器停用」推送 | 连续 5 次执行失败，已自动停用；排除外部系统问题后重新启用 |
 | 订阅回调验签失败 / 想先验证连通性 | 用桌面端「测试投递」或 `POST /v1/open/subscriptions/:id/test` 立即验证（payload 带 `test: true`，接收方据此过滤测试事件）；再用 `open subscription deliveries` 看 `lastHttpStatus` / `lastError` |
 | 订阅一直重试 | 目标 URL 非 2xx；用 `open subscription deliveries --id <id>` 看 `lastHttpStatus` / `lastError` |
 

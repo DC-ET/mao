@@ -157,7 +157,7 @@ export class OutboundSubscriptionService {
 
   /**
    * 测试 payload：字段结构与真实事件同构（见 dispatchTaskTerminal /
-   * dispatchQuestionPending / dispatchDigest），值全部为占位假数据，
+   * dispatchQuestionPending），值全部为占位假数据，
    * 统一附 test:true 供接收方与真实事件区分；真实投递链路不带该字段。
    */
   private buildTestPayload(event: OutboundEvent, userId: number): Record<string, unknown> {
@@ -169,8 +169,6 @@ export class OutboundSubscriptionService {
         return { ...base, sessionId: 0, userId, executionId: null, phase: 'FAILED', title: '【Mao 测试】出站订阅连通性验证', failureReason: '【Mao 测试】模拟任务失败', source: 'MANUAL' };
       case 'question.pending':
         return { ...base, sessionId: 0, userId, requestId: randomUUID() };
-      case 'digest.daily':
-        return { ...base, coveredDate: formatDateTime(new Date()).slice(0, 10), digest: { notice: '测试事件，不含真实数据' }, text: '【Mao 测试】出站订阅连通性验证' };
     }
   }
 
@@ -205,8 +203,8 @@ export class OutboundSubscriptionService {
   }
 
   /**
-   * 提问待答分发：ask_user 派发点（tool-dispatcher）直调 InboxService.recordQuestionPending，
-   * 订阅分发经 InboxService 的可选回调（onQuestionPending）接入同一收口，不走工具层改造。
+   * 提问待答分发：ask_user 派发点（tool-dispatcher）直调本方法。
+   * 不受站内开关、通道开关、场景开关影响。
    */
   dispatchQuestionPending(input: { userId: number; sessionId: number; requestId: string }): void {
     void this.enqueueDeliveries(input.userId, 'question.pending', {
@@ -217,29 +215,6 @@ export class OutboundSubscriptionService {
       sentAt: formatDateTime(new Date()),
     }).catch((e) => {
       console.warn(`[outbound] failed to enqueue question pending deliveries, userId=${input.userId}: ${(e as Error).message}`);
-    });
-  }
-
-  /**
-   * 每日运营摘要分发（digest 域调用）：按天聚合的一次性投递。
-   * payload 双格式——digest 为结构化六板块数据（订阅方自行渲染），text 为 Markdown 全文。
-   * fire-and-forget，绝不能抛（对齐 dispatchTaskTerminal）。
-   */
-  dispatchDigest(input: {
-    userId: number;
-    coveredDate: string;
-    /** 结构化摘要数据，入 payload 前整体 JSON 序列化；用 object 而非 Record 以避免调用方（digest 域接口类型）需要索引签名 */
-    digest: object;
-    text: string;
-  }): void {
-    void this.enqueueDeliveries(input.userId, 'digest.daily', {
-      event: 'digest.daily',
-      coveredDate: input.coveredDate,
-      digest: input.digest,
-      text: input.text,
-      sentAt: formatDateTime(new Date()),
-    }).catch((e) => {
-      console.warn(`[outbound] failed to enqueue digest deliveries, userId=${input.userId}: ${(e as Error).message}`);
     });
   }
 

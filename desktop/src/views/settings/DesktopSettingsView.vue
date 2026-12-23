@@ -21,8 +21,8 @@
             <el-radio value="quit">直接退出</el-radio>
           </el-radio-group>
           <p class="field-hint">
-            选择「最小化到托盘」时，关闭窗口后应用驻留托盘，任务继续执行，完成 / 待审批 / 待提问会以系统通知提醒，点击通知可回到对应会话。
-            选择「直接退出」时行为与旧版一致：关闭窗口即结束应用，<strong>退出后不再收到系统通知</strong>。
+            选择「最小化到托盘」时，关闭窗口后应用驻留托盘，任务继续执行。
+            选择「直接退出」时行为与旧版一致：关闭窗口即结束应用。
             Windows / Linux 上 Alt+F4 与右上角 X 都是「关闭窗口」：托盘模式下为隐藏，彻底退出请用托盘菜单或应用菜单「退出 Mao」。
           </p>
         </div>
@@ -65,21 +65,6 @@
           <p class="field-hint">开机后以隐藏模式驻留托盘（配合「最小化到托盘」使用；选择「直接退出」时自启仍会打开窗口）。</p>
         </div>
 
-        <!-- 系统通知 -->
-        <div class="desktop-card">
-          <h2 class="card-title">系统通知</h2>
-          <p class="field-hint">
-            任务完成 / 待审批 / 待提问等通知由桌面端主进程投递，窗口最小化或隐藏到托盘时也能收到。
-            通知的开关与分类在「消息通知」设置中；macOS 系统通知授权被拒时这里会给出提示。
-          </p>
-          <div class="notify-row">
-            <el-button :loading="testingNotify" @click="sendTestNotify">发送测试通知</el-button>
-            <span v-if="notifyResult" class="notify-result" :class="notifyResult.ok ? 'ok' : 'error'">
-              {{ notifyResult.message }}
-            </span>
-          </div>
-        </div>
-
         <!-- 本地附件目录 -->
         <div class="desktop-card">
           <h2 class="card-title">本地附件目录</h2>
@@ -108,9 +93,6 @@ const saving = ref(false)
 const packaged = ref(false)
 const recording = ref(false)
 const shortcutError = ref('')
-const testingNotify = ref(false)
-const notifyResult = ref<{ ok: boolean; message: string } | null>(null)
-
 const form = reactive<{
   closeToTray: DesktopPrefs['closeToTray']
   globalShortcut: string | null
@@ -148,7 +130,7 @@ async function onCloseToTrayChange(value: string | number | boolean) {
     try {
       const { ElMessageBox } = await import('element-plus')
       await ElMessageBox.confirm(
-        '切换为「直接退出」后，关闭窗口即结束应用，任务完成 / 待审批 / 待提问的系统通知将不再到达（应用未运行）。仍要切换吗？',
+        '切换为「直接退出」后，关闭窗口即结束应用。仍要切换吗？',
         '关窗行为',
         { confirmButtonText: '仍要切换', cancelButtonText: '取消', type: 'warning' }
       )
@@ -274,45 +256,13 @@ async function restoreDefaultShortcut() {
   await applyShortcut('Alt+Shift+M')
 }
 
-// ─── 测试通知 ───
-
-async function sendTestNotify() {
-  const api = prefsApi()
-  if (!api?.desktopNotify) return
-  testingNotify.value = true
-  notifyResult.value = null
-  try {
-    const result = await api.desktopNotify({
-      title: 'Mao 测试通知',
-      body: '如果你能看到这条通知，说明系统通知投递正常。',
-      tag: 'mao-test-notify',
-    })
-    if (result?.ok) {
-      notifyResult.value = { ok: true, message: '已发送，请查看系统通知中心' }
-    } else {
-      notifyResult.value = { ok: false, message: result?.error || '发送失败' }
-    }
-  } catch (e) {
-    notifyResult.value = { ok: false, message: (e as Error)?.message || '发送失败' }
-  } finally {
-    testingNotify.value = false
-  }
-}
-
 // ─── 主进程事件 ───
 
-let disposeNotifyResult: (() => void) | null = null
 let disposeShortcutFailed: (() => void) | null = null
 
 onMounted(() => {
   void load()
   const api = prefsApi()
-  if (api?.onDesktopNotifyResult) {
-    disposeNotifyResult = api.onDesktopNotifyResult((data: { ok: boolean; error?: string }) => {
-      if (data.ok) return
-      notifyResult.value = { ok: false, message: data.error || '上次投递失败' }
-    })
-  }
   if (api?.onDesktopShortcutFailed) {
     disposeShortcutFailed = api.onDesktopShortcutFailed((data: { accel?: string | null; error?: string }) => {
       const accel = data.accel ? `（${data.accel}）` : ''
@@ -322,7 +272,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  disposeNotifyResult?.()
   disposeShortcutFailed?.()
 })
 </script>
@@ -408,25 +357,6 @@ onBeforeUnmount(() => {
 .switch-row {
   display: flex;
   align-items: center;
-}
-
-.notify-row {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.notify-result {
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.notify-result.ok {
-  color: var(--aw-primary, #0066cc);
-}
-
-.notify-result.error {
-  color: var(--aw-danger, #c62828);
 }
 
 .desktop-tip {

@@ -262,4 +262,29 @@ describe('TaskNotificationDeliveryService', () => {
       nextRetryAt: null,
     });
   });
+
+  it('场景开关关闭时不落任务完成/失败/提问/审批行', async () => {
+    vi.mocked(queueService.listPending).mockResolvedValue([]);
+    vi.mocked(preferenceService.findEnabled).mockResolvedValue({
+      userId: 7, channel: 'FEISHU', webhookCiphertext: 'encrypted', enabled: 1,
+    });
+    const eventPreference = { isEnabled: vi.fn(async () => false) };
+    const gatedStore: DeliveryStore = { insert: vi.fn(async () => 1), updateById: vi.fn() };
+    const gated = new TaskNotificationDeliveryService(
+      gatedStore, preferenceService, queueService, metrics, triggerReader, eventPreference as never,
+    );
+    await expect(gated.prepare(session('NORMAL'), 'COMPLETED', 'exec-1', null)).resolves.toBeNull();
+    await expect(gated.prepare(session('NORMAL'), 'FAILED', 'exec-2', 'boom')).resolves.toBeNull();
+    await expect(gated.prepareEscalation({
+      session: session('NORMAL'), phase: 'ASK_USER', requestId: 'q1', delayMs: 0,
+    })).resolves.toBeNull();
+    await expect(gated.prepareEscalation({
+      session: session('NORMAL'), phase: 'APPROVAL', requestId: 'a1', delayMs: 0,
+    })).resolves.toBeNull();
+    expect(gatedStore.insert).not.toHaveBeenCalled();
+    expect(eventPreference.isEnabled).toHaveBeenCalledWith(7, 'taskCompletedEnabled');
+    expect(eventPreference.isEnabled).toHaveBeenCalledWith(7, 'taskFailedEnabled');
+    expect(eventPreference.isEnabled).toHaveBeenCalledWith(7, 'questionPendingEnabled');
+    expect(eventPreference.isEnabled).toHaveBeenCalledWith(7, 'approvalPendingEnabled');
+  });
 });

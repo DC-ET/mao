@@ -110,10 +110,8 @@ describe('SessionService.updatePhase 通道会话未读', () => {
 function terminalHarness(session: Session): {
   service: TaskTerminalService;
   statusEvents: Array<Record<string, unknown>>;
-  inboxRecords: Array<Record<string, unknown>>;
 } {
   const statusEvents: Array<Record<string, unknown>> = [];
-  const inboxRecords: Array<Record<string, unknown>> = [];
   const sessionService = {
     getSession: async () => session,
     updateRuntimeStatus: async () => {},
@@ -136,9 +134,8 @@ function terminalHarness(session: Session): {
     (fn) => { void fn(); },
     null,
     (fn) => { void fn(); },
-    { recordTaskTerminal: async (input: Record<string, unknown>) => { inboxRecords.push(input); } } as never,
   );
-  return { service, statusEvents, inboxRecords };
+  return { service, statusEvents };
 }
 
 describe('TaskTerminalService 钉钉渠道终态', () => {
@@ -152,19 +149,18 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
     expect(statusEvents[0]?.unread).toBe(false);
   });
 
-  it('钉钉群聊会话不写站内收件箱', async () => {
-    const { service, inboxRecords } = terminalHarness(runningSession({
+  it('钉钉群聊会话终态可正常收尾', async () => {
+    const { service } = terminalHarness(runningSession({
       source: 'dingtalk',
       projectKey: 'dingtalk-chat-2-cid-abc',
       workspace: '/data/workspace/dingtalk-chat/2/cid-abc',
     }));
     await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
     await new Promise((resolve) => setImmediate(resolve));
-    expect(inboxRecords).toHaveLength(0);
   });
 
-  it('对照：飞书会话既不置 unread 也不写收件箱', async () => {
-    const { service, statusEvents, inboxRecords } = terminalHarness(runningSession({
+  it('对照：飞书会话不置 unread', async () => {
+    const { service, statusEvents } = terminalHarness(runningSession({
       source: 'feishu',
       projectKey: 'feishu-chat-2-cid-abc',
       workspace: '/data/workspace/feishu-chat/2/cid-abc',
@@ -172,12 +168,11 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
     await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
     await new Promise((resolve) => setImmediate(resolve));
     expect(statusEvents[0]?.unread).toBe(false);
-    expect(inboxRecords).toHaveLength(0);
   });
 
   // 回归：桌面端在钉钉群工作区发起的会话，WS 推送也必须计未读（与 DB 口径一致）
-  it('桌面端在钉钉私聊工作区发起的会话计未读并写收件箱', async () => {
-    const { service, statusEvents, inboxRecords } = terminalHarness(runningSession({
+  it('桌面端在钉钉私聊工作区发起的会话计未读', async () => {
+    const { service, statusEvents } = terminalHarness(runningSession({
       source: 'desktop',
       projectKey: 'dingtalk-2-private-42',
       workspace: '/data/workspace/dingtalk-chat/2/p2p-42',
@@ -185,7 +180,6 @@ describe('TaskTerminalService 钉钉渠道终态', () => {
     await service.finishExecution(1, 7, 'COMPLETED', 'exec-1');
     await new Promise((resolve) => setImmediate(resolve));
     expect(statusEvents[0]?.unread).toBe(true);
-    expect(inboxRecords).toHaveLength(1);
   });
 
   it('桌面端在钉钉群工作区发起的会话 session_status 置 unread', async () => {

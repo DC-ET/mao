@@ -2,7 +2,7 @@
 //
 // 纯函数部分直接调 registry（依赖模块 vi.mock，node 环境不触 DOM/网络）；
 // 源码级部分 readFileSync 静态断言，仿 chat-a11y.test.ts 模式（组件无挂载测试先例）：
-//   - 清单计数 1/8/3/15/1 = 28、每条 run 可调用
+//   - 清单计数 1/7/3/15/1 = 27、每条 run 可调用
 //   - enabled 跟随 canUseTerminal / isElectronClient / 登录态
 //   - 主题三条 run 效果与 active 标记
 //   - filterCommands 大小写不敏感、keywords 命中、空关键词全量
@@ -52,7 +52,6 @@ function makeHost(overrides: Partial<CommandHostActions> = {}): CommandHostActio
     canUseTerminal: () => true,
     toggleLeft: vi.fn(),
     toggleRight: vi.fn(),
-    openInbox: vi.fn(),
     openCommands: vi.fn(),
     logout: vi.fn(),
     openShortcutHelp: vi.fn(),
@@ -88,16 +87,16 @@ beforeEach(() => {
   mocks.theme.value = 'auto'
 })
 
-describe('buildCommands 命令清单（§2.3 定案 28 条）', () => {
-  it('返回 28 条、分组计数 1/8/3/15/1、每条 run 可调用', () => {
+describe('buildCommands 命令清单（27 条）', () => {
+  it('返回 27 条、分组计数 1/7/3/15/1、每条 run 可调用', () => {
     const commands = buildCommands(makeHost())
-    expect(commands).toHaveLength(28)
+    expect(commands).toHaveLength(27)
     const counts: Record<string, number> = {}
     for (const item of commands) {
       expect(typeof item.run).toBe('function')
       counts[item.group] = (counts[item.group] ?? 0) + 1
     }
-    expect(counts).toEqual({ search: 1, actions: 8, appearance: 3, nav: 15, help: 1 })
+    expect(counts).toEqual({ search: 1, actions: 7, appearance: 3, nav: 15, help: 1 })
   })
 
   it('分组标签与渲染顺序齐备（批次 29 提案 3 扩三组：agents/context/shortcuts）', () => {
@@ -114,7 +113,6 @@ describe('buildCommands 命令清单（§2.3 定案 28 条）', () => {
     byId(commands, 'toggle-terminal').run()
     byId(commands, 'toggle-left-panel').run()
     byId(commands, 'toggle-right-panel').run()
-    byId(commands, 'open-inbox').run()
     byId(commands, 'open-commands').run()
     byId(commands, 'logout').run()
     byId(commands, 'shortcut-help').run()
@@ -122,7 +120,6 @@ describe('buildCommands 命令清单（§2.3 定案 28 条）', () => {
     expect(host.toggleTerminal).toHaveBeenCalledTimes(1)
     expect(host.toggleLeft).toHaveBeenCalledTimes(1)
     expect(host.toggleRight).toHaveBeenCalledTimes(1)
-    expect(host.openInbox).toHaveBeenCalledTimes(1)
     expect(host.openCommands).toHaveBeenCalledTimes(1)
     expect(host.logout).toHaveBeenCalledTimes(1)
     expect(host.openShortcutHelp).toHaveBeenCalledTimes(1)
@@ -311,9 +308,9 @@ describe('buildCommands 动态组（批次 29 提案 3）', () => {
     { id: '3', name: '写作', description: '', executionMode: 'CLOUD' }
   ]
 
-  it('缺省 dynamic：28 条静态不变，三个动态组都不出现', () => {
+  it('缺省 dynamic：27 条静态不变，三个动态组都不出现', () => {
     const commands = buildCommands(makeHost())
-    expect(commands.length).toBe(28)
+    expect(commands.length).toBe(27)
     expect(commands.filter(c => c.group === 'agents').length).toBe(0)
     expect(commands.filter(c => c.group === 'context').length).toBe(0)
     expect(commands.filter(c => c.group === 'shortcuts').length).toBe(0)

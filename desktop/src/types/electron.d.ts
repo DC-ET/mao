@@ -275,10 +275,6 @@ type RemoveListener = () => void
 /** 桌面壳（P1/P2/P3）契约类型集中在 ./desktop.ts，这里用行内 import 引用（避免把本文件变成 module） */
 type LocalCopyAttachmentParams = import('./desktop').LocalCopyAttachmentParams
 type LocalCopyAttachmentResult = import('./desktop').LocalCopyAttachmentResult
-type DesktopNotifyPayload = import('./desktop').DesktopNotifyPayload
-type DesktopNotifyResult = import('./desktop').DesktopNotifyResult
-type DesktopNotificationClickPayload = import('./desktop').DesktopNotificationClickPayload
-type DesktopNotifyResultPayload = import('./desktop').DesktopNotifyResultPayload
 type DesktopPrefs = import('./desktop').DesktopPrefs
 type DesktopPrefsGetResult = import('./desktop').DesktopPrefsGetResult
 type DesktopPrefsSetResult = import('./desktop').DesktopPrefsSetResult
@@ -513,14 +509,6 @@ interface ElectronAPI {
   getPathForFile(file: File): string
 
   // Desktop shell (P2/P3)
-  desktopNotify(payload: DesktopNotifyPayload): Promise<DesktopNotifyResult>
-  onDesktopNotificationClick(callback: (data: DesktopNotificationClickPayload) => void): RemoveListener
-  /** 桥接就绪后拉取主进程积存的点击深链（无积存返回 null）；取出即清空 */
-  consumePendingDesktopNotificationClick(): Promise<DesktopNotificationClickPayload | null>
-  /** 已收到立即派发的点击深链：通知主进程清除待派发队列，防陈旧跳转 */
-  ackDesktopNotificationClick(): Promise<{ ok: boolean }>
-  onDesktopNotifyResult(callback: (data: DesktopNotifyResultPayload) => void): RemoveListener
-  desktopBadge(count: number): Promise<{ ok: boolean }>
   /** 有任务在跑时菜单栏羽毛切到金色书写动画；false 回到空闲剪影 */
   desktopTrayActivity(active: boolean): Promise<{ ok: boolean }>
   desktopTrayMenu(payload: {

@@ -21,7 +21,6 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 管理后台怎么用 / Agent 头像与分组编辑 / 提示词版本与回滚 | [reference/admin.md](reference/admin.md) |
 | 桌面 Web 端（任务、工作区、终端、通知、渠道绑定、我的用量抽屉等） | [reference/desktop.md](reference/desktop.md) |
 | 长期记忆（跨会话记忆的查看与维护） | [reference/memory.md](reference/memory.md) |
-| 任务收件箱（站内通知中心：未读数、七类事件、偏好开关） | [reference/inbox.md](reference/inbox.md) |
 | 模型价格与用量成本核算（每百万 token 价格、llm_call 成本、分析看钱） | [reference/model.md](reference/model.md)、[reference/analytics.md](reference/analytics.md) |
 | 用量预算（全局 / 用户 / Agent 月度预算，超额提醒或拦截） | [reference/budget.md](reference/budget.md) |
 | 开放接口（API Token / 入站 Webhook 触发器 / 出站事件订阅） | [reference/open-api.md](reference/open-api.md) |
@@ -30,7 +29,6 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | Agent 静默问题上报（report_issue / 管理端处置） | [reference/agent-report.md](reference/agent-report.md) |
 | 浏览器回放与冷归档（云端录制、本地 TTL、私有对象存储、会话删除级联） | [reference/browser-replay.md](reference/browser-replay.md) |
 | 容器管理（Docker 运行模式） | [reference/container.md](reference/container.md) |
-| 每日运营摘要（邮件摘要偏好与试发） | [reference/digest.md](reference/digest.md) |
 | 就绪检查 / 上线引导状态 | [reference/readiness.md](reference/readiness.md) |
 | 自定义 HTTP 工具（管理员配置并关联到 Agent） | [reference/http-tool.md](reference/http-tool.md) |
 | 飞书机器人通道（绑定 / 群聊@机器人 / 多机器人配置） | [reference/feishu-bot.md](reference/feishu-bot.md) |
@@ -38,7 +36,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 钉钉进度卡 / 排队卡模板（卡片平台导入 JSON、变量契约、按钮可见性） | [template/README.md](template/README.md) |
 | 任务通知邮件渠道（SMTP 配置 / 用户选邮件推送） | [reference/settings.md](reference/settings.md#邮件通知配置notifyemail0.0.318-起) |
 | 会话搜索与左侧任务列表过滤（时间范围上限、扫描会话数、超时、并发阈值） | [reference/settings.md](reference/settings.md#会话搜索阈值sessionsearch2026-12-20-起)、[reference/desktop.md](reference/desktop.md#任务列表与任务面板) |
-| Electron LOCAL、工具审批、LOCAL 附件、托盘/通知/快捷键、打包与自动更新 | [reference/electron.md](reference/electron.md) |
+| Electron LOCAL、工具审批、LOCAL 附件、托盘/快捷键、打包与自动更新 | [reference/electron.md](reference/electron.md) |
 | 安卓壳、远程前端、APK OTA | [reference/android.md](reference/android.md) |
 | 上传 / 列出 / 删除客户端更新包（管理后台「客户端发布」或 `mao release`） | [reference/release.md](reference/release.md) |
 | 终端对话客户端 mao-agent（含常驻本地执行端 `local --serve`） | [reference/mao-agent.md](reference/mao-agent.md) |
@@ -56,7 +54,6 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 - 管理工具审批规则：本人规则 CRUD / 启停 / 会话级提升，管理端只读清单 `admin-list`（见 [reference/approval-rule.md](reference/approval-rule.md)）
 - 管理 Agent 问题上报：管理端列表 / 详情 / 状态处置（需 `agent-report:read` / `agent-report:write`，见 [reference/agent-report.md](reference/agent-report.md)）
 - 发布客户端更新包：列出 / 上传 / 删除 releases 目录中的安装包与更新清单（需 `release:write`，见 [reference/release.md](reference/release.md)）
-- 每日运营摘要：本人偏好读取 / 修改 / 立即试发（见 [reference/digest.md](reference/digest.md)）
 - 管理自定义 HTTP 工具：清单 / 新建 / 编辑 / 启停 / 删除 / 试运行与调用统计（需 `http_tool:read` / `http_tool:write`，见 [reference/http-tool.md](reference/http-tool.md)）
 - 管理用量预算：全局 / 用户 / Agent 月度预算，金额或 token 口径，超额提醒或拦截（见 [reference/budget.md](reference/budget.md)）
 - 管理三级 Shell 环境变量：用户 `env user`、工作区 `env workspace`、系统全局 `env system`（见 [reference/env.md](reference/env.md)）
@@ -153,7 +150,6 @@ mao auth login --username <用户名> --password <密码>
 | OSS / 上传配置 | [reference/oss.md](reference/oss.md) |
 | 任务面板/通知偏好 | [reference/pref.md](reference/pref.md) |
 | 跨会话长期记忆 | [reference/memory.md](reference/memory.md) |
-| 任务收件箱（站内通知） | [reference/inbox.md](reference/inbox.md) |
 | Git 凭证 | [reference/git.md](reference/git.md) |
 | 三级 Shell 环境变量（系统 / 用户 / 工作区） | [reference/env.md](reference/env.md) |
 | 内置工具查询 | [reference/tool.md](reference/tool.md) |
@@ -169,7 +165,6 @@ mao auth login --username <用户名> --password <密码>
 | Agent 问题上报（管理端） | [reference/agent-report.md](reference/agent-report.md) |
 | 客户端发布（releases 目录） | [reference/release.md](reference/release.md) |
 | 工具审批「总是允许」规则 | [reference/approval-rule.md](reference/approval-rule.md) |
-| 每日运营摘要 | [reference/digest.md](reference/digest.md) |
 | 浏览器回放 | [reference/browser-replay.md](reference/browser-replay.md) |
 | 容器管理 | [reference/container.md](reference/container.md) |
 | 就绪检查 / 上线引导 | [reference/readiness.md](reference/readiness.md) |

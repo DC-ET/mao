@@ -89,7 +89,7 @@ print(urllib.request.urlopen(req).read())
 - 404 + `{ "code": 3040, "message": "not found" }`：触发器不存在、已停用或验签失败（统一措辞，不区分）
 - 429：触发器限流（绑定会话 30 次/分钟，未绑定 10 次/分钟），读 `Retry-After` 后重试
 
-连续 5 次执行失败会自动停用触发器，并在站内收件箱推送「触发器停用」通知。
+连续 5 次执行失败会自动停用触发器，并按消息通知开关推送到用户渠道。
 
 ## 三、出站事件订阅（Mao → 你的系统）
 
@@ -131,28 +131,6 @@ print(urllib.request.urlopen(req).read())
 }
 ```
 
-`digest.daily`（每日运营摘要）请求体：
-
-```json
-{
-  "event": "digest.daily",
-  "coveredDate": "2026-10-11",
-  "digest": {
-    "coveredDate": "2026-10-11",
-    "tasks": { "completed": 3, "failed": 1, "failedTop": [] },
-    "scheduled": null,
-    "watchers": null,
-    "approvals": null,
-    "cost": { "totalMicros": 3420000, "unpricedCalls": 0, "calls": 5, "top": [] },
-    "openApi": null
-  },
-  "text": "# 昨日运营摘要（2026-10-11）\n...",
-  "sentAt": "2026-10-12 09:30:00"
-}
-```
-
-`digest` 为六板块结构化数据（tasks / scheduled / watchers / approvals / cost / openApi，无数据的板块为 null），`text` 为 Markdown 全文，任选其一渲染。
-
 投递语义：返回 2xx 视为成功；429 与 5xx 按 1 / 5 / 25 分钟退避重试，3 次后置为失败并保留记录，不会无限重投。最近投递记录可在订阅卡片上查看。
 
 ## 四、错误码
@@ -175,6 +153,6 @@ print(urllib.request.urlopen(req).read())
 | run 返回 403「Token 已因连续失败被自动停用」 | 一小时内失败达到阈值；在设置页「重新启用」后恢复 |
 | hook 返回 404 + `not found` | 触发器不存在、已停用，或签名 / 时间戳不通过 |
 | hook 返回 429 | 触发器限流；读 `Retry-After` 后重试 |
-| 收件箱出现「触发器停用」 | 连续 5 次执行失败已自动停用；排除外部系统问题后重新启用 |
+| 收到「触发器停用」推送 | 连续 5 次执行失败已自动停用；排除外部系统问题后重新启用 |
 
 每次调用（含参数错误、鉴权失败、限流拒绝）都会留下流水：Token / 触发器卡片上的「调用记录」看自己的，管理后台「开放调用」看全量。默认只记录消息长度与字段名，不记正文；如需完整请求体，可在 Token 卡片上开启「完整记录」（可能含敏感信息，操作留审计）。

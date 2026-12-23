@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
  * 覆盖：
  * - BUG-1 task_update / task_delete 非数组 items 必须报错（0.0.341 只修了 task_create，本日补齐）
  * - BUG-8 通知偏好 get() 在 webhook 密文解密失败时降级为 maskedWebhook:null（读路径不再整体抛错）
- * - BUG-9 inbox clip() 不切断代理对（同 2026-11-13 BUG-2 缺陷类，公共 clipByCodePoints）
+ * - BUG-9 通知 clip() 不切断代理对（同 2026-11-13 BUG-2 缺陷类，公共 clipByCodePoints）
  * （BUG-2 ~ BUG-7 见 agent-cli / android 侧 spec 与 docs/code-review/repro 复现 harness）
  */
 
@@ -108,29 +108,30 @@ describe('BUG-8 通知偏好读路径在密文解密失败时必须降级而不�
 // （logic-bug-review-2026-11-13.spec.ts BUG-2「不切断代理对」），通知链路应同口径
 // 回退到完整码点边界。
 
-import { InboxService } from './inbox/inbox.service.js';
-import type { InboxRepository } from './inbox/inbox.service.js';
+import { OpsEventNotifyService } from './notification/ops/ops-event-notify.service.js';
+import { TITLE_SNAPSHOT_MAX } from './notification/ops/ops-event.js';
 
-describe('BUG-9 inbox clip 截断不得切断代理对', () => {
-  it('标题第 200 个码元落在代理对中间时，落库标题不得以孤立高代理结尾', async () => {
+describe('BUG-9 运维通知 clip 截断不得切断代理对', () => {
+  it('标题第 255 个码元落在代理对中间时，落库标题不得以孤立高代理结尾', async () => {
     const captured: Array<Record<string, unknown>> = [];
-    const repo = {
-      insertOrUpdateByDedupKey: vi.fn(async (row: Record<string, unknown>) => { captured.push(row); }),
-      countUnread: vi.fn(async () => 0),
-    } as unknown as InboxRepository;
-    const service = new InboxService(repo, { send: vi.fn() }, {} as never);
-    // 'a' × 199 + 😀（2 码元）+ 尾巴：第 200 码元是代理对的高位
-    const title = `${'a'.repeat(199)}😀后续内容`;
-    await service.writeDigestEntry({
+    const store = { insert: vi.fn(async (row: Record<string, unknown>) => { captured.push(row); return 1; }) };
+    const channelPreference = {
+      findEnabled: vi.fn(async () => ({ channel: 'FEISHU', webhookCiphertext: 'cipher' })),
+    };
+    const eventPreference = { isEnabled: vi.fn(async () => true) };
+    const service = new OpsEventNotifyService(store as never, channelPreference as never, eventPreference as never);
+    // 'a' × 254 + 😀（2 码元）+ 尾巴：第 255 码元是代理对的高位
+    const title = `${'a'.repeat(TITLE_SNAPSHOT_MAX - 1)}😀后续内容`;
+    await service.notifyOpsEvent({
+      kind: 'BUDGET_WARN',
       userId: 7,
       title,
-      content: null,
-      payload: { coveredDate: '2026-11-18' },
-      dedupTail: '2026-11-18',
+      detail: null,
+      eventKey: 'ops:budget-warn:7:1:2026-11',
     });
     expect(captured).toHaveLength(1);
-    const storedTitle = String(captured[0]!.title);
-    expect(storedTitle.length).toBeLessThanOrEqual(200);
+    const storedTitle = String(captured[0]!.titleSnapshot);
+    expect(storedTitle.length).toBeLessThanOrEqual(TITLE_SNAPSHOT_MAX);
     expect(/[\uD800-\uDBFF]$/.test(storedTitle)).toBe(false);
   });
 });

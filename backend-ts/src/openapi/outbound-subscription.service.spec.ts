@@ -73,6 +73,7 @@ describe('OutboundSubscriptionService（P3）', () => {
     expect(inserted.targetUrl).toBe('https://ci.example.com/hook');
 
     await expect(service.create(7, { event: 'agent.exploded', targetUrl: 'https://ci.example.com' })).rejects.toMatchObject({ code: 2001 });
+    await expect(service.create(7, { event: 'digest.daily', targetUrl: 'https://ci.example.com' })).rejects.toMatchObject({ code: 2001 });
     subscriptionRepo.countByUser.mockResolvedValue(MAX_SUBSCRIPTIONS_PER_USER);
     await expect(service.create(7, { event: 'task.failed', targetUrl: 'https://ci.example.com' })).rejects.toMatchObject({ code: 2001 });
   });
@@ -140,8 +141,8 @@ describe('OutboundSubscriptionService.sendTest（测试投递，零写库）', (
     expect((payload as Record<string, unknown>).sentAt).toBeTruthy();
   });
 
-  it('四种事件的测试 payload 均带 test:true 且与真实事件同构', async () => {
-    for (const event of ['task.completed', 'task.failed', 'question.pending', 'digest.daily'] as const) {
+  it('三种事件的测试 payload 均带 test:true 且与真实事件同构', async () => {
+    for (const event of ['task.completed', 'task.failed', 'question.pending'] as const) {
       const { subscriptionRepo } = makeRepos([subRow({ event })]);
       const sender = makeSender();
       const service = new OutboundSubscriptionService(baseDeps(subscriptionRepo, {}, sender));
@@ -152,7 +153,6 @@ describe('OutboundSubscriptionService.sendTest（测试投递，零写库）', (
       expect(payload.sentAt).toBeTruthy();
       if (event === 'task.failed') expect(payload.failureReason).toBe('【Mao 测试】模拟任务失败');
       if (event === 'question.pending') expect(typeof payload.requestId).toBe('string');
-      if (event === 'digest.daily') expect(payload.coveredDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     }
   });
 
