@@ -972,6 +972,8 @@ test.describe('Memory Settings', () => {
     // 默认关闭：关闭状态下现有功能零影响，开启是用户显式动作
     let autoCapture = false
     let nextId = 2
+    let rules: Array<{ id: number; content: string; enabled: boolean; createdAt: string; updatedAt: string }> = []
+    let nextRuleId = 1
 
     await page.addInitScript(() => {
       localStorage.setItem('token', 'test-access-token')
@@ -994,6 +996,28 @@ test.describe('Memory Settings', () => {
       } else if (pathname === '/api/v1/memory/settings' && method === 'PATCH') {
         autoCapture = (request.postDataJSON() as { autoCaptureEnabled: boolean }).autoCaptureEnabled
         data = { autoCaptureEnabled: autoCapture }
+      } else if (pathname === '/api/v1/memory/rules' && method === 'GET') {
+        data = { rules }
+      } else if (pathname === '/api/v1/memory/rules' && method === 'POST') {
+        const payload = request.postDataJSON() as { content: string }
+        const created = {
+          id: nextRuleId++,
+          content: payload.content,
+          enabled: true,
+          createdAt: '2026-12-23 10:00:00',
+          updatedAt: '2026-12-23 10:00:00'
+        }
+        rules = [...rules, created]
+        data = created
+      } else if (/^\/api\/v1\/memory\/rules\/\d+$/.test(pathname) && method === 'PATCH') {
+        const id = Number(pathname.split('/').pop())
+        const payload = request.postDataJSON() as { content?: string; enabled?: boolean }
+        rules = rules.map(rule => rule.id === id ? { ...rule, ...payload } : rule)
+        data = rules.find(rule => rule.id === id)
+      } else if (/^\/api\/v1\/memory\/rules\/\d+$/.test(pathname) && method === 'DELETE') {
+        const id = Number(pathname.split('/').pop())
+        rules = rules.filter(rule => rule.id !== id)
+        data = null
       } else if (/^\/api\/v1\/memory\/\d+$/.test(pathname) && method === 'DELETE') {
         const id = Number(pathname.split('/').pop())
         items = items.filter(item => item.id !== id)
@@ -1035,6 +1059,22 @@ test.describe('Memory Settings', () => {
     await expect.poll(() => autoCapture).toBe(true)
     await page.reload()
     await expect(page.locator('.memory-toolbar .el-switch.is-checked')).toBeVisible()
+
+    // 采集规则：默认折叠，展开后新增 / 停用 / 删除
+    await expect(page.locator('.rule-body')).toHaveCount(0)
+    await page.locator('.rule-section-toggle').click()
+    await expect(page.locator('.rule-body')).toBeVisible()
+    await expect(page.locator('.rule-empty')).toBeVisible()
+    await page.locator('.rule-input input').fill('别记分支名')
+    await page.locator('.rule-add-btn').click()
+    await expect(page.locator('.rule-row')).toHaveCount(1)
+    await expect(page.locator('.rule-row .rule-text')).toHaveText('别记分支名')
+    await page.locator('.rule-row .el-switch').click()
+    await expect.poll(() => rules[0]?.enabled).toBe(false)
+    await page.locator('.rule-row').getByRole('button', { name: '删除' }).click()
+    await page.locator('.rule-row').getByRole('button', { name: '确认删除' }).click()
+    await expect(page.locator('.rule-row')).toHaveCount(0)
+    await expect(page.locator('.rule-count')).toHaveText('0 条')
   })
 })
 

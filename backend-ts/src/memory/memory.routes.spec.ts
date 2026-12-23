@@ -202,3 +202,84 @@ describe('memory routes validate request payload types', () => {
     expect(res.json().code).toBe(ErrorCode.PARAM_INVALID.code);
   });
 });
+
+describe('memory capture rule routes', () => {
+  function ruleRepo(seed: Array<Record<string, unknown>> = []) {
+    const store = [...seed];
+    return {
+      listRules: vi.fn(async (userId: number) => store.filter((r) => r.userId === userId)),
+      findRule: vi.fn(async (userId: number, id: number) => store.find((r) => r.userId === userId && r.id === id) ?? null),
+      insertRule: vi.fn(async (userId: number, content: string) => {
+        const id = store.length + 1;
+        store.push({ id, userId, content, enabled: 1, createdAt: 't', updatedAt: 't' });
+        return id;
+      }),
+      updateRule: vi.fn(async (userId: number, id: number, patch: { content?: string; enabled?: boolean }) => {
+        const row = store.find((r) => r.userId === userId && r.id === id);
+        if (!row) return;
+        if (patch.content !== undefined) row.content = patch.content;
+        if (patch.enabled !== undefined) row.enabled = patch.enabled ? 1 : 0;
+      }),
+      deleteRule: vi.fn(async (userId: number, id: number) => {
+        const i = store.findIndex((r) => r.userId === userId && r.id === id);
+        if (i >= 0) store.splice(i, 1);
+      }),
+      listEnabledRules: vi.fn(async (userId: number) => store.filter((r) => r.userId === userId && r.enabled === 1).map((r) => r.content)),
+    };
+  }
+
+  function appWith(repo: ReturnType<typeof ruleRepo>) {
+    const fastify = Fastify();
+    fastify.setErrorHandler(handleError);
+    fastify.addHook('preHandler', (req, _r, done) => {
+      req.userId = 7;
+      done();
+    });
+    const service = new MemoryService(repo as never as MemoryRepository, { listProjectKeyRows: async () => [] });
+    registerMemoryRoutes(fastify, { memoryService: service });
+    return fastify;
+  }
+
+  it('crudRoundTripOnRulesPath', async () => {
+    const repo = ruleRepo();
+    const app = appWith(repo);
+    const created = await app.inject({ method: 'POST', url: '/v1/memory/rules', payload: { content: ' 别记分支名 ' } });
+    expect(created.json().code).toBe(0);
+    expect(created.json().data).toMatchObject({ id: 1, content: '别记分支名', enabled: true });
+
+    const listed = await app.inject({ method: 'GET', url: '/v1/memory/rules' });
+    expect(listed.json().data.rules).toHaveLength(1);
+
+    const patched = await app.inject({ method: 'PATCH', url: '/v1/memory/rules/1', payload: { enabled: false } });
+    expect(patched.json().data.enabled).toBe(false);
+
+    const deleted = await app.inject({ method: 'DELETE', url: '/v1/memory/rules/1' });
+    expect(deleted.json().code).toBe(0);
+    const after = await app.inject({ method: 'GET', url: '/v1/memory/rules' });
+    expect(after.json().data.rules).toHaveLength(0);
+  });
+
+  it('rulesPathIsNotSwallowedByMemoryIdRoute', async () => {
+    const repo = ruleRepo([{ id: 2, userId: 7, content: '只记业务规则', enabled: 1, createdAt: 't', updatedAt: 't' }]);
+    const app = appWith(repo);
+    const res = await app.inject({ method: 'GET', url: '/v1/memory/rules' });
+    expect(res.json().code).toBe(0);
+    expect(res.json().data.rules[0].content).toBe('只记业务规则');
+  });
+
+  it('invalidRulePathIdReportsRuleNotFound', async () => {
+    const app = appWith(ruleRepo());
+    const res = await app.inject({ method: 'DELETE', url: '/v1/memory/rules/abc' });
+    expect(res.json().code).toBe(ErrorCode.MEMORY_RULE_NOT_FOUND.code);
+  });
+
+  it('patchValidatesBodyShape', async () => {
+    const repo = ruleRepo([{ id: 1, userId: 7, content: '别记分支名', enabled: 1, createdAt: 't', updatedAt: 't' }]);
+    const app = appWith(repo);
+    expect((await app.inject({ method: 'PATCH', url: '/v1/memory/rules/1', payload: {} })).json().code).toBe(ErrorCode.PARAM_INVALID.code);
+    expect((await app.inject({ method: 'PATCH', url: '/v1/memory/rules/1', payload: { enabled: 'yes' } })).json().code).toBe(ErrorCode.PARAM_INVALID.code);
+    expect((await app.inject({ method: 'PATCH', url: '/v1/memory/rules/1', payload: { content: 123 } })).json().code).toBe(ErrorCode.PARAM_INVALID.code);
+    expect((await app.inject({ method: 'POST', url: '/v1/memory/rules', payload: { content: 123 } })).json().code).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(repo.updateRule).not.toHaveBeenCalled();
+  });
+});

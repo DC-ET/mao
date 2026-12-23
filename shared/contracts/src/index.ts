@@ -29,7 +29,7 @@ export type { StrippedSnippet, DiffInlineSegment, DiffLine, CollapsedDiffEntry, 
 export { stripSignalTruncation, tryPrettySignalJson, computeInlineDiffPair, collapseDiffLines, computeSignalDiff } from './signal-diff';
 export type { StorageMode, UploadTicketVO } from './storage';
 export type { PageReadToolName, PageWriteToolName } from './page';
-export type { MemoryScope, MemoryStatus, MemorySource } from './memory';
+export type { MemoryScope, MemoryStatus, MemorySource, MemoryRule, CreateMemoryRuleRequest, UpdateMemoryRuleRequest } from './memory';
 export type { ApprovalRuleType, ApprovalRuleScope, ApprovalHint } from './approval-rule';
 export type { FeedbackReason, FeedbackSource, FeedbackStatus } from './feedback';
 export type { AgentReportCategory, AgentReportSeverity, AgentReportStatus } from './agent-report';

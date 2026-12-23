@@ -499,8 +499,8 @@ export async function fetchDislikedMessageIds(sessionId: number): Promise<number
 
 // ─── 长期记忆（跨会话记忆） ───
 
-export type { MemoryScope, MemoryStatus, MemorySource } from '@mao/contracts'
-import type { MemoryScope, MemoryStatus, MemorySource } from '@mao/contracts'
+export type { MemoryScope, MemoryStatus, MemorySource, MemoryRule, CreateMemoryRuleRequest, UpdateMemoryRuleRequest } from '@mao/contracts'
+import type { MemoryScope, MemoryStatus, MemorySource, MemoryRule, CreateMemoryRuleRequest, UpdateMemoryRuleRequest } from '@mao/contracts'
 
 export interface MemoryItem {
   id: number
@@ -589,6 +589,25 @@ export async function saveMemorySettings(autoCaptureEnabled: boolean): Promise<v
 export async function listMemoryProjects(): Promise<string[]> {
   const { data } = await api.get('/memory/projects')
   return data?.projects ?? []
+}
+
+export async function listMemoryRules(): Promise<MemoryRule[]> {
+  const { data } = await api.get('/memory/rules')
+  return data?.rules ?? []
+}
+
+export async function createMemoryRule(payload: CreateMemoryRuleRequest): Promise<MemoryRule> {
+  const { data } = await api.post('/memory/rules', payload)
+  return data
+}
+
+export async function updateMemoryRule(id: number, payload: UpdateMemoryRuleRequest): Promise<MemoryRule> {
+  const { data } = await api.patch(`/memory/rules/${id}`, payload)
+  return data
+}
+
+export async function deleteMemoryRule(id: number): Promise<void> {
+  await api.delete(`/memory/rules/${id}`)
 }
 
 // ─── 工作区总览与生命周期（技术方案 2026-10-29） ───

@@ -1,7 +1,7 @@
 import type { Db } from '../db/db.js';
 import { nowSql } from '../common/datetime.js';
 import { hasText } from '../common/case.js';
-import type { MemoryItemRow, MemoryListQuery, UserMemoryPreferenceRow } from './types.js';
+import type { MemoryCaptureRuleRow, MemoryItemRow, MemoryListQuery, UserMemoryPreferenceRow } from './types.js';
 
 /** 捕获 uk_memory_dedup 唯一键冲突（并发抽取同事实时转为更新分支）。 */
 export function isDuplicateKeyError(e: unknown): boolean {
@@ -151,6 +151,61 @@ export class MemoryRepository {
       'UPDATE `user_memory_preference` SET auto_capture_enabled = ? WHERE user_id = ?',
       [enabled ? 1 : 0, userId],
     );
+  }
+
+  // ── 用户采集规则（2026-12-23 技术方案 §4.2） ──
+
+  /** 抽取用：当前用户全部启用规则的正文，按 id 升序（无条数上限，prompt 侧另有字符预算）。 */
+  async listEnabledRules(userId: number): Promise<string[]> {
+    const rows = await this.db.query<MemoryCaptureRuleRow>(
+      'SELECT content FROM `user_memory_capture_rule` WHERE user_id = ? AND enabled = 1 ORDER BY id ASC',
+      [userId],
+    );
+    return rows.map((row) => row.content ?? '').filter(hasText);
+  }
+
+  /** 设置页展示：含停用项，按 id 升序。 */
+  listRules(userId: number): Promise<MemoryCaptureRuleRow[]> {
+    return this.db.query<MemoryCaptureRuleRow>(
+      'SELECT id, user_id, content, enabled, created_at, updated_at FROM `user_memory_capture_rule` WHERE user_id = ? ORDER BY id ASC',
+      [userId],
+    );
+  }
+
+  /** 归属校验用（存在性与归属均由 service 先判，不依赖 UPDATE 影响行数）。 */
+  findRule(userId: number, id: number): Promise<MemoryCaptureRuleRow | null> {
+    return this.db.queryOne<MemoryCaptureRuleRow>(
+      'SELECT id, user_id, content, enabled, created_at, updated_at FROM `user_memory_capture_rule` WHERE id = ? AND user_id = ?',
+      [id, userId],
+    );
+  }
+
+  async insertRule(userId: number, content: string): Promise<number> {
+    return this.db.insert('user_memory_capture_rule', { userId, content, enabled: 1 });
+  }
+
+  /** 同值更新在 MySQL 下 affectedRows=0，调用方必须先经 findRule 判存在，不要以影响行数判不存在。 */
+  async updateRule(userId: number, id: number, patch: { content?: string; enabled?: boolean }): Promise<void> {
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (patch.content !== undefined) {
+      sets.push('content = ?');
+      params.push(patch.content);
+    }
+    if (patch.enabled !== undefined) {
+      sets.push('enabled = ?');
+      params.push(patch.enabled ? 1 : 0);
+    }
+    if (sets.length === 0) return;
+    await this.db.execute(
+      `UPDATE \`user_memory_capture_rule\` SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`,
+      [...params, id, userId],
+    );
+  }
+
+  /** 硬删（规则是配置不是事实，不软删）。 */
+  async deleteRule(userId: number, id: number): Promise<void> {
+    await this.db.execute('DELETE FROM `user_memory_capture_rule` WHERE id = ? AND user_id = ?', [id, userId]);
   }
 
   /** D13 比较集：某分组的 AUTO ACTIVE 行（USER 组 projectKey 传 null）。 */

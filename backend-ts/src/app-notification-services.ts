@@ -80,6 +80,7 @@ export function assembleNotificationServices(deps: NotificationServicesDeps): No
         return row?.autoCaptureEnabled === 1;
       },
     },
+    { listEnabledRules: (userId) => memoryRepo.listEnabledRules(userId) },
     { getValue: (key) => settingService.getValue(key) },
     {
       selectById: (id) => modelRepo.selectById(id),

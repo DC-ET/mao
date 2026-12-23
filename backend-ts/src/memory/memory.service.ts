@@ -7,11 +7,13 @@ import { isFeishuChannelSession } from '../harness/tool/feishu-channel-tool.js';
 import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
 import { isDuplicateKeyError, type MemoryRepository } from './memory.repository.js';
 import type {
+  MemoryCaptureRuleRow,
   MemoryHint,
   MemoryItemRow,
   MemoryItemVO,
   MemoryListQuery,
   MemoryPageVO,
+  MemoryRuleVO,
   MemoryScope,
   MemorySource,
   MemoryStatus,
@@ -23,6 +25,7 @@ import {
   MEMORY_INJECT_PROJECT_LIMIT,
   MEMORY_INJECT_USER_LIMIT,
   MEMORY_PROJECT_KEY_MAX_LENGTH,
+  MEMORY_RULE_CONTENT_MAX_LENGTH,
   MEMORY_SCOPES,
   MEMORY_STATUSES,
 } from './types.js';
@@ -294,6 +297,72 @@ export class MemoryService {
     return hints;
   }
 
+  // ── 用户采集规则（2026-12-23 技术方案 §4.6） ──
+
+  async listRules(userId: number): Promise<MemoryRuleVO[]> {
+    const rows = await this.memoryRepo.listRules(userId);
+    return rows.map(toRuleVO);
+  }
+
+  async createRule(userId: number, content: string): Promise<MemoryRuleVO> {
+    const normalized = this.normalizeRule(content);
+    const id = await this.memoryRepo.insertRule(userId, normalized);
+    const row = await this.memoryRepo.findRule(userId, id);
+    return toRuleVO(row!);
+  }
+
+  async updateRule(userId: number, id: number, patch: { content?: unknown; enabled?: unknown }): Promise<MemoryRuleVO> {
+    const row = await this.requireOwnedRule(userId, id);
+    const next: { content?: string; enabled?: boolean } = {};
+    if (patch.content !== undefined) {
+      next.content = this.normalizeRule(patch.content);
+    }
+    if (patch.enabled !== undefined) {
+      if (typeof patch.enabled !== 'boolean') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'enabled 必须为布尔值');
+      }
+      next.enabled = patch.enabled;
+    }
+    if (next.content === undefined && next.enabled === undefined) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '至少提供 content 或 enabled 之一');
+    }
+    await this.memoryRepo.updateRule(userId, row.id!, next);
+    const updated = await this.memoryRepo.findRule(userId, row.id!);
+    return toRuleVO(updated!);
+  }
+
+  async removeRule(userId: number, id: number): Promise<void> {
+    const row = await this.requireOwnedRule(userId, id);
+    await this.memoryRepo.deleteRule(userId, row.id!);
+  }
+
+  /** 规则内容规范化 + 校验：空白折叠 + trim；单条 500 字上限（字符护栏，不是条数上限）。 */
+  private normalizeRule(content: unknown): string {
+    if (typeof content !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '规则内容必须为字符串');
+    }
+    const normalized = normalizeMemoryContent(content);
+    if (!hasText(normalized)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '规则内容不能为空');
+    }
+    if (memoryContentLength(normalized) > MEMORY_RULE_CONTENT_MAX_LENGTH) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, `单条规则最多 ${MEMORY_RULE_CONTENT_MAX_LENGTH} 字`);
+    }
+    return normalized;
+  }
+
+  /** 归属校验在写之前做；不依赖 UPDATE 影响行数判存在（MySQL 同值更新 affectedRows=0）。 */
+  private async requireOwnedRule(userId: number, id: number): Promise<MemoryCaptureRuleRow> {
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new BusinessException(ErrorCode.MEMORY_RULE_NOT_FOUND);
+    }
+    const row = await this.memoryRepo.findRule(userId, id);
+    if (row == null) {
+      throw new BusinessException(ErrorCode.MEMORY_RULE_NOT_FOUND);
+    }
+    return row;
+  }
+
   private async requireRow(id: number): Promise<MemoryItemRow> {
     if (!Number.isSafeInteger(id) || id <= 0) {
       throw new BusinessException(ErrorCode.MEMORY_ITEM_NOT_FOUND);
@@ -361,6 +430,16 @@ export class MemoryService {
 
 function scopeOf(row: MemoryItemRow): MemoryScope {
   return row.scope === 'PROJECT' ? 'PROJECT' : 'USER';
+}
+
+export function toRuleVO(row: MemoryCaptureRuleRow): MemoryRuleVO {
+  return {
+    id: row.id!,
+    content: row.content ?? '',
+    enabled: row.enabled === 1,
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+  };
 }
 
 export function toMemoryVO(row: MemoryItemRow): MemoryItemVO {
