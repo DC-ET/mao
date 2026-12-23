@@ -27,7 +27,7 @@
           class="device-card"
           :class="{ current: device.current, online: device.online, offline: !device.online }"
         >
-          <!-- 卡片顶部：图标 + 状态指示 -->
+          <!-- 卡片顶部：图标 + 状态指示（点 + 文字紧靠） -->
           <div class="card-top">
             <div class="device-icon" :class="device.lastClientType">
               <svg v-if="device.lastClientType === 'electron'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -39,7 +39,10 @@
                 <line x1="12" y1="19" x2="20" y2="19"/>
               </svg>
             </div>
-            <div class="status-dot" :class="device.online ? 'dot-online' : 'dot-offline'" :title="device.online ? '在线' : '离线'"></div>
+            <div class="status-badge" :class="device.online ? 'status-online' : 'status-offline'">
+              <span class="status-dot-sm"></span>
+              {{ device.online ? '在线' : '离线' }}
+            </div>
           </div>
 
           <!-- 设备名 + 徽章 -->
@@ -67,9 +70,29 @@
             <span class="ws-path">{{ shortenPath(device.defaultWorkspace) }}</span>
           </div>
 
-          <!-- 最后在线 -->
-          <div class="card-lastseen">
-            {{ device.online ? '当前在线' : `最后在线 ${device.lastSeenAt}` }}
+          <!-- 最后在线（离线时才显示） -->
+          <div v-if="!device.online" class="card-lastseen">
+            最后在线 {{ device.lastSeenAt }}
+          </div>
+
+          <!-- 设备 ID -->
+          <div class="card-deviceid">
+            <span class="deviceid-label" :title="device.deviceId">{{ device.deviceId }}</span>
+            <button
+              type="button"
+              class="copy-btn"
+              :aria-label="`复制设备 ID`"
+              title="复制设备 ID"
+              @click="copyDeviceId(device.deviceId)"
+            >
+              <svg v-if="copiedId !== device.deviceId" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="5" width="8" height="9" rx="1.2"/>
+                <path d="M3 11V3.5A1.5 1.5 0 014.5 2H10"/>
+              </svg>
+              <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 8.5 6.5 12 13 5"/>
+              </svg>
+            </button>
           </div>
 
           <!-- 警告 -->
@@ -135,6 +158,7 @@ const sessionStore = useSessionStore()
 const loading = ref(false)
 const localDevices = computed(() => sessionStore.myDevices.localDevices)
 const onlineClients = computed(() => sessionStore.myDevices.onlineClients)
+const copiedId = ref<string | null>(null)
 let timer: ReturnType<typeof setInterval> | null = null
 
 async function refresh() {
@@ -170,6 +194,16 @@ function formatDuration(connectedAt: number): string {
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes} 分钟`
   return `${Math.floor(minutes / 60)} 小时`
+}
+
+async function copyDeviceId(id: string) {
+  try {
+    await navigator.clipboard.writeText(id)
+    copiedId.value = id
+    setTimeout(() => { copiedId.value = null }, 2000)
+  } catch {
+    ElMessage.error('复制失败，请手动选中设备 ID')
+  }
 }
 
 async function removeDevice(device: MyLocalDeviceVo) {
@@ -333,20 +367,39 @@ onUnmounted(() => {
   height: 18px;
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-top: 4px;
+.status-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 999px;
   flex-shrink: 0;
 }
 
-.dot-online {
-  background: #22c55e;
-  box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 20%, transparent);
+.status-online {
+  color: #15803d;
+  background: color-mix(in srgb, #22c55e 14%, transparent);
 }
 
-.dot-offline {
+.status-offline {
+  color: var(--aw-ink-muted);
+  background: var(--aw-surface-hover);
+}
+
+.status-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-online .status-dot-sm {
+  background: #22c55e;
+}
+
+.status-offline .status-dot-sm {
   background: var(--aw-divider-soft);
 }
 
@@ -416,8 +469,54 @@ onUnmounted(() => {
 .card-lastseen {
   font-size: 11px;
   color: var(--aw-ink-muted);
+  margin-top: 2px;
+}
+
+/* ——— Device ID ——— */
+.card-deviceid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--aw-divider-soft);
+  overflow: hidden;
+}
+
+.deviceid-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  font-family: var(--aw-font-mono, monospace);
+  color: var(--aw-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--aw-ink-muted);
+  border-radius: var(--aw-radius-xs);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.copy-btn:hover {
+  color: var(--aw-primary);
+  background: var(--aw-surface-hover);
+}
+
+.copy-btn svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* ——— Warnings ——— */
