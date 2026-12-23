@@ -36,6 +36,7 @@
 
 | 提案 | 批次 | 说明 |
 |---|---|---|
+| [运维事件 IM 推送](2026-12/2026-12-23-ops-event-im-push.md) | 35 | 技术方案：[docs/plan/2026-12/2026-12-23-ops-event-im-push-technical-design.md](../plan/2026-12/2026-12-23-ops-event-im-push-technical-design.md) |
 | [语音生成双协议](2026-12/2026-12-22-tts-dual-protocol.md) | 34 | 技术方案：[docs/plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md](../plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md) |
 | [LOCAL 技能同步可靠性优化](2026-12/2026-12-21-skill-sync-resilience.md) | 32 | 已实施（2026-12-21）：凭据过期自愈、长连接闪断补发、投递判定与观测性；方案细节见提案 §4 |
 | [IM 渠道控制命令补完](2026-11/2026-11-22-im-channel-control-commands.md) | 31 | 技术方案：[docs/plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md](../plan/2026-11/2026-11-22-im-channel-control-commands-technical-design.md) |
@@ -157,6 +158,9 @@
 | [工作区文件内容搜索](2026-11/2026-11-20-workspace-content-search.md) | 30 | 需求不高，性能影响大 |
 | [任务产出总览](2026-11/2026-11-22-session-output-overview.md) | 31 | 评审否决（2026-11-22） |
 | [Agent 能力详情卡](2026-11/2026-11-22-agent-capability-card.md) | 31 | 评审否决（2026-11-22） |
+| [延迟任务](2026-12/2026-12-23-deferred-task.md) | 35 | 现有 cron 已可表达一次性触发，便利性收益不抵改动面；评审否决（2026-12-23） |
+| [MCP 服务健康监控](2026-12/2026-12-23-mcp-server-health.md) | 35 | MCP 外部服务使用量不高，痛点不成立；评审否决（2026-12-23） |
+| [通知静默与投递路由](2026-12/2026-12-23-notification-preference.md) | 35 | 收件箱入口已弱化、使用量极低，按事件路由收件箱/IM 的前提不再成立；静默时段随「运维事件 IM 推送」接管外推后失去主要场景；评审否决（2026-12-23） |
 
 ## 产品边界
 
@@ -206,3 +210,4 @@
 | 32 | 2026-12-21 | LOCAL 技能同步可靠性（凭据过期自愈、闪断补发） |
 | 33 | 2026-12-21 | 定时任务手动创建、会话用量可见、Embed SDK 暗色 |
 | 34 | 2026-12-22 | 语音生成双协议（专用 TTS / Chat 音频输出） |
+| 35 | 2026-12-23 | 延迟任务、通知静默与投递路由、MCP 服务健康监控、运维事件 IM 推送 |
