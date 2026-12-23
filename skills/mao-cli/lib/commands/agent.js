@@ -18,8 +18,8 @@ const HELP = `用法:
   mao agent list [--keyword <关键词>] [--include-disabled] [--missing-git-domains]
   mao agent get --id <id>
   mao agent set-enabled --id <id> --enabled true|false
-  mao agent create --name <名称> --system-prompt <提示词> [--description] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false]
-  mao agent update --id <id> [--name] [--description] [--system-prompt] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false]
+  mao agent create --name <名称> --system-prompt <提示词> [--description] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false] [--visible-role-ids 3,4]
+  mao agent update --id <id> [--name] [--description] [--system-prompt] [--skill-names] [--experiences-json] [--suggested-questions-json] [--is-default true|false] [--default-model-id <id>] [--mcp-server-ids 1,2] [--http-tool-ids 1,2] [--git-allowed-domains a.com,b.com] [--report-issue-enabled true|false] [--experience-library-enabled true|false] [--client-visible true|false] [--visible-role-ids 3,4]
   mao agent delete --id <id>
   mao agent experience list --agent-id <id>
   mao agent experience create --agent-id <id> --content <内容> [--sort-order] [--enabled]
@@ -43,6 +43,7 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
   const reportIssueEnabled = optionalBoolean(flags, 'report-issue-enabled');
   const experienceLibraryEnabled = optionalBoolean(flags, 'experience-library-enabled');
   const clientVisible = optionalBoolean(flags, 'client-visible');
+  const visibleRoleIds = parseVisibleRoleIds(flags);
 
   if (requireCore) {
     body.name = requireString(flags, 'name', 'Agent 名称');
@@ -63,7 +64,34 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
   if (reportIssueEnabled !== undefined) body.reportIssueEnabled = reportIssueEnabled;
   if (experienceLibraryEnabled !== undefined) body.experienceLibraryEnabled = experienceLibraryEnabled;
   if (clientVisible !== undefined) body.clientVisible = clientVisible;
+  if (visibleRoleIds !== undefined) body.visibleRoleIds = visibleRoleIds;
   return body;
+}
+
+function parseVisibleRoleIds(flags) {
+  if (!Object.prototype.hasOwnProperty.call(flags, 'visible-role-ids')) return undefined;
+  const raw = flags['visible-role-ids'];
+  if (raw === true) {
+    throw createCliError('--visible-role-ids 需要角色 id 列表，清空请传空字符串');
+  }
+  const text = String(raw).trim();
+  if (text === '') return [];
+  const ids = [];
+  for (const part of text.split(',')) {
+    const token = part.trim();
+    if (token === '') {
+      throw createCliError('--visible-role-ids 含非法 id');
+    }
+    const id = Number(token);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw createCliError(`--visible-role-ids 含非法 id：${token}`);
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  if (ids.length === 0) {
+    throw createCliError('--visible-role-ids 含非法 id');
+  }
+  return ids;
 }
 
 async function handle(ctx) {

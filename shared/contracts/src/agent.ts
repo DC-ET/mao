@@ -64,6 +64,13 @@ export interface AgentVO {
    * 仅对具备 agent:read / agent:write 权限的调用方返回（最小暴露）。
    */
   gitAllowedDomains?: string[] | null;
+  /**
+   * 客户端可见角色 id。仅管理口径返回；空数组 = 全员可见。
+   * 普通客户端列表 / 详情不带此字段。
+   */
+  visibleRoleIds?: number[];
+  /** 与 visibleRoleIds 对应的角色名，按名称升序。仅管理口径返回。 */
+  visibleRoleNames?: string[];
   experiences: ExperienceVO[];
   suggestedQuestions: SuggestedQuestionVO[];
   createdAt: string | null;

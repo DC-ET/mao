@@ -104,7 +104,10 @@ export class MysqlAgentRepository implements AgentRepository, AgentFeaturedModel
     return Number(image.affectedRows ?? 0) + Number(audio.affectedRows ?? 0);
   }
 
-  async insert(agent: Agent): Promise<number> {
+  async insert(
+    agent: Agent,
+    afterInsert?: (tx: Db, id: number) => Promise<void>,
+  ): Promise<number> {
     const id = await this.db.transaction(async (tx) => {
       const id = await tx.insert('agent', {
         name: agent.name,
@@ -132,13 +135,19 @@ export class MysqlAgentRepository implements AgentRepository, AgentFeaturedModel
         agentId: id, version: 1, systemPrompt: agent.systemPrompt,
         operatorId: agent.creatorId ?? null, sourceVersion: null,
       });
+      if (afterInsert != null) await afterInsert(tx, id);
       return id;
     });
     agent.id = id;
     return id;
   }
 
-  async updateById(agent: Agent, operatorId: number, writePrompt: boolean): Promise<void> {
+  async updateById(
+    agent: Agent,
+    operatorId: number,
+    writePrompt: boolean,
+    afterUpdate?: (tx: Db) => Promise<void>,
+  ): Promise<void> {
     if (agent.id == null) return;
     await this.db.transaction(async (tx) => {
       const current = await tx.queryOne<Agent>(
@@ -172,6 +181,7 @@ export class MysqlAgentRepository implements AgentRepository, AgentFeaturedModel
       if (agent.systemPrompt !== current.systemPrompt) {
         await this.appendPromptVersion(tx, agent.id!, agent.systemPrompt, operatorId, null);
       }
+      if (afterUpdate != null) await afterUpdate(tx);
     });
   }
 

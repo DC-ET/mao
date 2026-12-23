@@ -171,6 +171,10 @@ export class SessionService {
      * 装配时传 `() => settingService.getSessionSearchLimits()`；缺省（单测）回落代码默认值。
      */
     private readonly searchLimits?: () => Promise<SessionSearchRuntimeLimits>,
+    /** 客户端选用 Agent 时的角色可见判定。渠道内部 createSession 不走这道门。 */
+    private readonly agentRoleVisibility?: {
+      isAgentVisibleToUser(userId: number, agent: AgentRef): Promise<boolean>;
+    },
   ) {}
 
   /** 会话搜索阈值：每次搜索现读；路由层经 /v1/sessions/search-limits 透出给客户端做校验与文案。 */
@@ -211,7 +215,7 @@ export class SessionService {
      * 飞书/钉钉等内部通道用同一方法建会话、并把「机器人配置的模型」作为显式 modelId，
      * 它们不受客户端可见性限制（需求要求关掉可见性后渠道照常可用）。
      */
-    opts?: { enforceClientModel?: boolean },
+    opts?: { enforceClientModel?: boolean; enforceClientAgent?: boolean },
   ): Promise<Session> {
     let resolvedAgentId = parseEntityId(agentId);
     if (resolvedAgentId == null) {
@@ -223,6 +227,9 @@ export class SessionService {
     }
     if (agent.enabled === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 已停用');
+    }
+    if (opts?.enforceClientAgent === true) {
+      await this.assertAgentClientUsable(agent, userId);
     }
     const resolvedModelId = parseEntityId(modelId);
     if (resolvedModelId != null && opts?.enforceClientModel === true) {
@@ -2410,7 +2417,7 @@ export class SessionService {
   }
 
   /** 会话绑定 Agent 的目标校验（切换 / 重开共用）：存在 + 启用 + 客户端可选，口径与新建会话一致。 */
-  async assertAgentSwitchable(agentId: number): Promise<void> {
+  async assertAgentSwitchable(agentId: number, userId?: number): Promise<void> {
     const agent = await this.agentLookup.findById(agentId);
     if (agent == null) {
       throw new BusinessException(ErrorCode.AGENT_NOT_FOUND);
@@ -2420,6 +2427,24 @@ export class SessionService {
     }
     if (agent.clientVisible === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 不对客户端开放');
+    }
+    if (userId != null) {
+      await this.assertAgentRoleVisible(agent, userId);
+    }
+  }
+
+  /** 客户端创建门：clientVisible=0 与角色不可见都拒绝。 */
+  private async assertAgentClientUsable(agent: AgentRef, userId: number): Promise<void> {
+    if (agent.clientVisible === 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 不对客户端开放');
+    }
+    await this.assertAgentRoleVisible(agent, userId);
+  }
+
+  private async assertAgentRoleVisible(agent: AgentRef, userId: number): Promise<void> {
+    if (this.agentRoleVisibility == null) return;
+    if (!(await this.agentRoleVisibility.isAgentVisibleToUser(userId, agent))) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 对当前账号不可用');
     }
   }
 
@@ -2432,7 +2457,7 @@ export class SessionService {
 
   async updateSessionAgent(sessionId: number, agentId: number): Promise<void> {
     const session = await this.getSession(sessionId);
-    await this.assertAgentSwitchable(agentId);
+    await this.assertAgentSwitchable(agentId, session.userId ?? undefined);
     await this.sessionRepo.updateFields(sessionId, { agentId });
     // 切换即预热（fire-and-forget，不阻断 PATCH；异常由监听器内部消化）
     if (this.onAgentSwitched != null && session.userId != null) {

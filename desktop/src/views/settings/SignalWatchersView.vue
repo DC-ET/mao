@@ -632,7 +632,7 @@ async function fetchWatchers(): Promise<void> {
 
 async function fetchAgents(): Promise<void> {
   try {
-    const { data } = await api.get('/agents')
+    const { data } = await api.get('/agents', { params: { scope: 'client' } })
     agents.value = ((data || []) as AgentOption[]).filter((agent) => agent.enabled !== false && agent.enabled !== 0)
   } catch {
     agents.value = []

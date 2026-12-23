@@ -12,6 +12,10 @@ import type {
   ExperienceInput,
   SuggestedQuestionInput,
 } from './types.js';
+import {
+  normalizeVisibleRoleIds,
+  type AgentRoleVisibilityService,
+} from './agent-role-visibility.service.js';
 
 /** Agent 默认模型 / 特色工具模型绑定校验所需的最小模型查询能力 */
 export interface AgentModelLookup {
@@ -45,17 +49,22 @@ export class AgentService {
     private readonly modelLookup?: AgentModelLookup,
     private readonly skillDepsEnsurer?: AgentSkillDepsEnsurer,
     private readonly skillGrantCleaner?: AgentSkillGrantCleaner,
+    private readonly roleVisibility?: AgentRoleVisibilityService,
   ) {}
 
-  listAgents(
-    _userId: number,
+  async listAgents(
+    userId: number,
     keyword?: string | null,
     includeDisabled = false,
     clientVisibleOnly = false,
     /** true=仅返回未配置 git_allowed_domains 的 Agent（管理后台筛选）。 */
     missingGitAllowedDomains = false,
   ): Promise<Agent[]> {
-    return this.agentRepo.selectList(keyword, includeDisabled, clientVisibleOnly, missingGitAllowedDomains);
+    const agents = await this.agentRepo.selectList(keyword, includeDisabled, clientVisibleOnly, missingGitAllowedDomains);
+    if (clientVisibleOnly && this.roleVisibility != null) {
+      return this.roleVisibility.filterAgentsForClient(userId, agents);
+    }
+    return agents;
   }
 
   async getAgent(id: number): Promise<Agent> {
@@ -100,6 +109,7 @@ export class AgentService {
     audioModelId?: number | null,
     /** 问题上报按 Agent 开关（2026-11-27）：false=关闭；缺省开启。追加在参数表末尾，不挤位既有调用。 */
     reportIssueEnabled?: boolean | null,
+    visibleRoleIds?: unknown,
   ): Promise<Agent> {
     validateAgentAvatarUrl(avatarUrl);
     await this.requireFeaturedModel(imageModelId, 'image');
@@ -108,6 +118,8 @@ export class AgentService {
     if (isDefault != null && isDefault === 1 && clientVisibleFlag === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '默认 Agent 必须客户端可见，请先更改默认 Agent 或开启客户端可见');
     }
+    const nextVisibleRoleIds = await this.resolveVisibleRoleIdsForWrite(visibleRoleIds, true);
+    this.assertDefaultVisibleRoles(isDefault != null && isDefault === 1 ? 1 : 0, nextVisibleRoleIds ?? []);
     // 先校验默认模型再清旧默认旗标：clearDefaultFlag 是独立 UPDATE（自动提交），
     // 若顺序颠倒，校验失败时旧默认旗标已被清掉而新 Agent 尚未 insert → 全库零默认
     // Agent，后续所有会话创建被 requireDefaultAgent() 阻断，且表象与本次失败无关。
@@ -146,7 +158,11 @@ export class AgentService {
     }
     agent.imageModelId = imageModelId ?? null;
     agent.audioModelId = audioModelId ?? null;
-    await this.agentRepo.insert(agent);
+    await this.agentRepo.insert(agent, async (tx, id) => {
+      if (this.roleVisibility != null && nextVisibleRoleIds != null) {
+        await this.roleVisibility.replaceVisibleRoles(id, nextVisibleRoleIds, tx);
+      }
+    });
     if (skillNames != null) this.skillDepsEnsurer?.ensureForSkills(skillNames);
 
     if (experiences != null) {
@@ -182,6 +198,7 @@ export class AgentService {
     audioModelId?: number | null,
     /** 问题上报按 Agent 开关（2026-11-27）：undefined/null=不修改；false=关闭；true=开启。追加在参数表末尾。 */
     reportIssueEnabled?: boolean | null,
+    visibleRoleIds?: unknown,
   ): Promise<Agent> {
     validateAgentAvatarUrl(avatarUrl);
     const agent = await this.getAgent(id);
@@ -195,6 +212,10 @@ export class AgentService {
     if (nextIsDefault === 1 && nextClientVisible === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '默认 Agent 必须客户端可见，请先更改默认 Agent 或开启客户端可见');
     }
+    const nextVisibleRoleIds = await this.resolveVisibleRoleIdsForWrite(visibleRoleIds, false);
+    const effectiveRoleIds = nextVisibleRoleIds
+      ?? (this.roleVisibility != null ? await this.roleVisibility.listVisibleRoleIds(id) : []);
+    this.assertDefaultVisibleRoles(nextIsDefault, effectiveRoleIds, nextVisibleRoleIds != null);
     if (avatarUrl !== undefined) agent.avatarUrl = avatarUrl;
     if (name != null) agent.name = name;
     if (description != null) agent.description = description;
@@ -243,7 +264,11 @@ export class AgentService {
       }
       agent.isDefault = isDefault;
     }
-    await this.agentRepo.updateById(agent, operatorId, systemPrompt != null);
+    await this.agentRepo.updateById(agent, operatorId, systemPrompt != null, async (tx) => {
+      if (this.roleVisibility != null && nextVisibleRoleIds != null) {
+        await this.roleVisibility.replaceVisibleRoles(id, nextVisibleRoleIds, tx);
+      }
+    });
 
     await this.experienceService.syncExperiences(id, experiences);
     await this.suggestedQuestionService.syncSuggestedQuestions(id, suggestedQuestions);
@@ -294,7 +319,34 @@ export class AgentService {
     await this.experienceService.deleteByAgentId(id);
     await this.suggestedQuestionService.deleteByAgentId(id);
     await this.skillGrantCleaner?.deleteByAgentId(id);
+    await this.roleVisibility?.deleteByAgentId(id);
     await this.agentRepo.deleteById(id);
+  }
+
+  private async resolveVisibleRoleIdsForWrite(
+    input: unknown,
+    creating: boolean,
+  ): Promise<number[] | undefined> {
+    const normalized = normalizeVisibleRoleIds(input, { required: creating });
+    if (normalized == null) return undefined;
+    if (this.roleVisibility != null) {
+      await this.roleVisibility.assertRolesExist(normalized);
+    } else if (normalized.length > 0) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '角色不存在或已删除');
+    }
+    return normalized;
+  }
+
+  private assertDefaultVisibleRoles(
+    isDefault: number,
+    roleIds: readonly number[],
+    replacingRoles = true,
+  ): void {
+    if (isDefault !== 1 || roleIds.length === 0) return;
+    if (replacingRoles) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '默认 Agent 必须对全员可见');
+    }
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '限制可见的 Agent 不能设为默认，请先清空可见角色');
   }
 
   /** 默认模型必须存在且启用；null/undefined 表示未配置，直接跳过 */

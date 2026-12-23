@@ -51,7 +51,7 @@ export interface ScriptProbeResult {
 
 export function executeScriptProbe(req: ScriptProbeRequest): Promise<ScriptProbeResult> {
   const startedAt = Date.now();
-  const elapsed = (): number => Date.now() - startedAt;
+  const elapsed = (): number => Math.max(0, Date.now() - startedAt);
 
   return new Promise<ScriptProbeResult>((resolve) => {
     let settled = false;

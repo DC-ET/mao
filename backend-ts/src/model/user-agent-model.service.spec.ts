@@ -222,6 +222,40 @@ describe('UserAgentModelService.setPreference / clearPreference', () => {
     await expect(service.setPreference(7, 3, 20)).resolves.toBeUndefined();
   });
 
+  it('客户端写入拒绝当前角色不可见的 Agent，列表保留已有偏好只读行', async () => {
+    const preferenceRepo = {
+      findOne: vi.fn(),
+      findEffective: vi.fn(),
+      listByUser: vi.fn(async () => [{ userId: 7, agentId: 2, modelId: 20 }]),
+      upsert: vi.fn(),
+      delete: vi.fn(),
+    };
+    const agents = [agentFixture({ id: 1, name: 'Visible' }), agentFixture({ id: 2, name: 'Finance' })];
+    const service = new UserAgentModelService(
+      preferenceRepo as never,
+      { getValue: vi.fn(async () => null) },
+      {
+        selectList: vi.fn(async () => agents),
+        findById: vi.fn(async (id: number) => agents.find((agent) => agent.id === id) ?? null),
+        findByIds: vi.fn(async (ids: number[]) => agents.filter((agent) => ids.includes(agent.id!))),
+      },
+      {
+        findById: vi.fn(async () => modelFixture()),
+        findByIds: vi.fn(async () => [modelFixture()]),
+      },
+      {
+        filterAgentsForClient: vi.fn(async (_userId: number, list: Agent[]) => list.filter((agent) => agent.id === 1)),
+        isAgentVisibleToUser: vi.fn(async (_userId: number, agent: Agent) => agent.id === 1),
+      },
+    );
+    const listed = await service.listForUser(7);
+    expect(listed.agents.map((item) => item.agentId)).toEqual([1, 2]);
+    expect(listed.agents.find((item) => item.agentId === 2)?.agentAvailable).toBe(false);
+    await expect(service.setPreference(7, 2, 20, { requireClientVisible: true })).rejects.toMatchObject({
+      message: '该 Agent 对当前账号不可用',
+    });
+  });
+
   it('模型无效拒绝；有效时 upsert', async () => {
     const { service, preferenceRepo } = makeService({
       agents: [agentFixture()],

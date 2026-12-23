@@ -4,11 +4,13 @@ import { bodyOf, pathId } from '../common/request.js';
 import type { Permission, Role } from '../user/types.js';
 import type { PermissionService } from './permission.service.js';
 import type { RoleSkillGrantService } from './role-skill-grant.service.js';
+import type { AgentRoleVisibilityService } from '../agent/agent-role-visibility.service.js';
 
 export function registerPermissionRoutes(
   app: FastifyInstance,
   permissionService: PermissionService,
   roleSkillGrants?: RoleSkillGrantService,
+  roleVisibility?: AgentRoleVisibilityService,
 ): void {
   app.get('/v1/roles', async (request, reply) => {
     await requireAnyRequestPermission(permissionService, request, ['role:read', 'user:write']);
@@ -86,6 +88,15 @@ export function registerPermissionRoutes(
   if (roleSkillGrants) {
     registerRoleSkillGrantRoutes(app, permissionService, roleSkillGrants);
   }
+
+  app.get('/v1/roles/:id/visible-agents', async (request, reply) => {
+    await requireRequestPermission(permissionService, request, 'role:read');
+    const roleId = pathId(request);
+    if (roleVisibility == null) {
+      return sendOk(reply, []);
+    }
+    return sendOk(reply, await roleVisibility.listRestrictedAgentsForRole(roleId));
+  });
 }
 
 function registerRoleSkillGrantRoutes(

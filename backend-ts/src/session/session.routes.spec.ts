@@ -908,6 +908,10 @@ describe('session and admin routes', () => {
     }
     expect(vi.mocked(sessionService.createSession).mock.calls.map((args) => args[15]))
       .toEqual(['web', 'embed', 'desktop', 'cli', 'android']);
+    expect(vi.mocked(sessionService.createSession).mock.calls.every((args) => {
+      const opts = args[18] as { enforceClientModel?: boolean; enforceClientAgent?: boolean } | undefined;
+      return opts?.enforceClientModel === true && opts?.enforceClientAgent === true;
+    })).toBe(true);
     // 未知值 / 系统来源仍拒绝：系统来源只能由各通道内部调用方写入
     // （否则可把会话伪造进「信号哨兵」等分组，防伪造分组归属）
     for (const source of ['mobile', 'signal', 'feishu', 'dingtalk']) {

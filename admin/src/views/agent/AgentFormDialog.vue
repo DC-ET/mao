@@ -226,6 +226,34 @@
           默认 Agent 必须保持客户端可见。
         </div>
       </el-form-item>
+      <el-form-item label="可见角色">
+        <el-select
+          v-model="form.visibleRoleIds"
+          multiple
+          filterable
+          clearable
+          collapse-tags
+          collapse-tags-tooltip
+          :disabled="form.isDefault"
+          :loading="optionsLoading"
+          placeholder="不选则全员可见"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="role in roleOptions"
+            :key="role.id"
+            :label="`${role.name}（${role.code}）`"
+            :value="role.id"
+          />
+        </el-select>
+        <div class="form-hint">
+          选了角色后，只有这些角色的用户能在客户端看到、新建、切换到该 Agent；飞书 / 钉钉等渠道绑定不受影响。
+          Embed 浮窗走客户端创建，未命中角色的登录用户建不了新会话。
+          不要把岗位 Agent 只授给 USER 这类人人都有的角色，否则等于全员可见。
+          默认 Agent 必须对全员可见。
+        </div>
+        <div class="form-hint">{{ visibleRoleSummary }}</div>
+      </el-form-item>
       <el-form-item label="默认模型">
         <el-select
           v-model="form.defaultModelId"
@@ -550,11 +578,18 @@ const form = reactive({
   suggestedQuestions: [] as SuggestedQuestionFormItem[],
   isDefault: false,
   defaultModelId: null as number | null,
-  clientVisible: true
+  clientVisible: true,
+  visibleRoleIds: [] as number[],
 })
 
 /** 域名候选：当前管理员自己配置的 Git 凭据域（零新端点；加载失败不阻塞手工输入）。 */
 const gitDomainOptions = ref<string[]>([])
+const roleOptions = ref<Array<{ id: number; name: string; code: string }>>([])
+const visibleRoleSummary = computed(() => (
+  form.visibleRoleIds.length === 0
+    ? '当前将对全员可见'
+    : `当前将对 ${form.visibleRoleIds.length} 个角色可见`
+))
 
 function featuredToolOptionOf(value: AgentFeaturedTool): FeaturedToolOption {
   return featuredToolOptions.find((option) => option.value === value) ?? featuredToolOptions[0]
@@ -672,7 +707,9 @@ function resetForm() {
     experiences: [],
     suggestedQuestions: [],
     isDefault: false,
-    defaultModelId: null
+    defaultModelId: null,
+    clientVisible: true,
+    visibleRoleIds: [],
   })
 }
 
@@ -903,7 +940,8 @@ watch(() => props.visible, async (val) => {
       suggestedQuestions: mapSuggestedQuestions(props.agentData.suggestedQuestions, props.mode === 'edit'),
       isDefault: props.mode === 'copy' ? false : !!props.agentData.isDefault,
       defaultModelId: props.mode === 'copy' ? null : props.agentData.defaultModelId ?? null,
-      clientVisible: props.agentData.clientVisible !== false
+      clientVisible: props.agentData.clientVisible !== false,
+      visibleRoleIds: Array.isArray(props.agentData.visibleRoleIds) ? [...props.agentData.visibleRoleIds] : [],
     })
   } else {
     resetForm()
@@ -930,6 +968,10 @@ watch(() => form.isDefault, (isDefault) => {
   if (isDefault && !form.clientVisible) {
     form.clientVisible = true
     ElMessage.warning('默认 Agent 必须客户端可见，已自动开启')
+  }
+  if (isDefault && form.visibleRoleIds.length > 0) {
+    form.visibleRoleIds = []
+    ElMessage.warning('默认 Agent 必须对全员可见，已清空可见角色')
   }
 })
 
@@ -969,6 +1011,13 @@ async function loadOptions() {
   } catch {
     models.value = []
     failed.push('模型')
+  }
+  try {
+    const roles = await apiGet('/agents/role-options')
+    roleOptions.value = Array.isArray(roles) ? roles : []
+  } catch {
+    roleOptions.value = []
+    failed.push('角色')
   }
   // 特色工具可用性（技术方案 2026-11-27）：三态——加载中 / 未知（检测失败）/ 已知。
     // 只用于置灰与提示，不阻塞保存；未知时绝不置灰，运行时还会 fail-closed 再校验一次。
@@ -1105,6 +1154,7 @@ async function handleSubmit() {
     isDefault: form.isDefault ? 1 : 0,
     defaultModelId: form.defaultModelId || null,
     clientVisible: form.clientVisible,
+    visibleRoleIds: form.isDefault ? [] : [...form.visibleRoleIds],
     experiences: form.experiences.map((item, index) => ({
       id: isEdit.value ? item.id ?? null : null,
       content: item.content.trim(),

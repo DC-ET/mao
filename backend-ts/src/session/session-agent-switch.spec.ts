@@ -74,4 +74,31 @@ describe('SessionService updateSessionAgent', () => {
     await service.updateSessionAgent(10, 8);
     expect(sessionRepo.updateFields).toHaveBeenCalledWith(10, { agentId: 8 });
   });
+
+  it('rejects switching to a role-invisible agent for the session owner', async () => {
+    const sessionRepo = {
+      findById: vi.fn(async (id: number) => (id === 10 ? { id: 10, userId: 7, status: 'ACTIVE' } as Session : null)),
+      updateFields: vi.fn(async () => 1),
+    } as unknown as SessionRepository;
+    const service = new SessionService(
+      sessionRepo,
+      { listBySession: vi.fn(async () => []) } as unknown as MessageRepository,
+      { listBySession: vi.fn(async () => []) } as unknown as FileChangeRepository,
+      { findById: vi.fn(async () => enabledAgent) } as unknown as AgentLookup,
+      { findById: vi.fn(async () => null) } as never,
+      {} as PathSandbox,
+      {} as EnvironmentInfoProvider,
+      {} as never,
+      {} as GitOperationService,
+      {} as SessionCompactionService,
+      {} as SessionCompactionEventService,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined,
+      { isAgentVisibleToUser: vi.fn(async () => false) },
+    );
+    const err = await service.updateSessionAgent(10, 5).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BusinessException);
+    expect((err as BusinessException).message).toBe('该 Agent 对当前账号不可用');
+    expect(sessionRepo.updateFields).not.toHaveBeenCalled();
+  });
 });

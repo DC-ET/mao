@@ -514,7 +514,7 @@ async function copyToken(token: ApiTokenView): Promise<void> {
 
 async function fetchAgents(): Promise<void> {
   try {
-    const { data } = await api.get('/agents')
+    const { data } = await api.get('/agents', { params: { scope: 'client' } })
     agents.value = ((data || []) as AgentOption[]).filter((agent) => agent.enabled !== false && agent.enabled !== 0)
     // agents 列表已按后端使用侧口径过滤停用项，本地仅兜底
   } catch {

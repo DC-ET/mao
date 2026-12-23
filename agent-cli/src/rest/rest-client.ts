@@ -69,7 +69,7 @@ export class RestClient {
   }
 
   async listAgents(keyword?: string): Promise<AgentVO[]> {
-    return this.request<AgentVO[]>('GET', '/v1/agents', { query: { keyword } });
+    return this.request<AgentVO[]>('GET', '/v1/agents', { query: { keyword, scope: 'client' } });
   }
 
   /**

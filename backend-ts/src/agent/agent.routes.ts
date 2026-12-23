@@ -3,7 +3,7 @@ import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { hasText } from '../common/case.js';
 import { normalizeAndValidateGitDomain } from '../common/git-domain.js';
-import { requirePermission, requireUserId, sendOk } from '../common/http-error.js';
+import { requireAnyPermission, requirePermission, requireUserId, sendOk } from '../common/http-error.js';
 import { bodyOf, pathId, queryOptBool, queryOptStr } from '../common/request.js';
 import type { UserRepository } from '../user/types.js';
 import type { HttpToolValidator } from '../http-tool/types.js';
@@ -13,6 +13,7 @@ import type { AgentExperienceService } from './agent-experience.service.js';
 import { suggestedQuestionInputOf } from './agent-suggested-question.service.js';
 import type { AgentSuggestedQuestionService } from './agent-suggested-question.service.js';
 import type { AgentService } from './agent.service.js';
+import type { AgentRoleVisibilityService } from './agent-role-visibility.service.js';
 import type {
   Agent,
   AgentExperience,
@@ -35,6 +36,7 @@ export interface AgentRouteDeps {
   mcpServerValidator: McpServerValidator;
   httpToolValidator: HttpToolValidator;
   permissionService: { hasPermission(userId: number, code: string): Promise<boolean> };
+  roleVisibility?: AgentRoleVisibilityService;
 }
 
 interface CreateAgentRequest {
@@ -59,6 +61,7 @@ interface CreateAgentRequest {
   defaultModelId?: number | null;
   clientVisible?: boolean | null;
   experienceLibraryEnabled?: boolean | null;
+  visibleRoleIds?: unknown;
 }
 
 interface UpdateAgentRequest {
@@ -85,6 +88,7 @@ interface UpdateAgentRequest {
   defaultModelId?: number | null;
   clientVisible?: boolean | null;
   experienceLibraryEnabled?: boolean | null;
+  visibleRoleIds?: unknown;
 }
 
 interface ExperienceRequest {
@@ -165,7 +169,7 @@ function normalizeFeaturedModelId(
 }
 
 export function registerAgentRoutes(app: FastifyInstance, deps: AgentRouteDeps): void {
-  const { agentService, experienceService, userRepo, mcpServerValidator, httpToolValidator, permissionService } = deps;
+  const { agentService, experienceService, userRepo, mcpServerValidator, httpToolValidator, permissionService, roleVisibility } = deps;
 
   async function requireAgentWrite(request: Parameters<typeof requireUserId>[0]): Promise<number> {
     const userId = requireUserId(request);
@@ -186,13 +190,30 @@ export function registerAgentRoutes(app: FastifyInstance, deps: AgentRouteDeps):
     const canManage = await permissionService.hasPermission(userId, 'agent:read')
       || await permissionService.hasPermission(userId, 'agent:write');
     const includeDisabled = wantDisabled && canManage;
+    // 客户端口径：scope=client，或调用方没有 Agent 管理权限（即使不带 scope）
+    const clientScope = scope === 'client' || !canManage;
     const agents = await agentService.listAgents(
-      userId, keyword, includeDisabled, scope === 'client', missingGitDomains && canManage,
+      userId, keyword, includeDisabled, clientScope, missingGitDomains && canManage,
     );
+    const visibility = canManage && roleVisibility != null
+      ? await roleVisibility.visibilityFieldsByAgentIds(agents.map((agent) => agent.id!).filter((id) => id != null))
+      : null;
     const voList = await Promise.all(
-      agents.map((agent) => toVO(agent, agentService, userRepo, { includeGitDomains: canManage })),
+      agents.map((agent) => toVO(agent, agentService, userRepo, {
+        includeGitDomains: canManage,
+        visibility: visibility?.get(agent.id!) ?? (canManage ? { visibleRoleIds: [], visibleRoleNames: [] } : undefined),
+      })),
     );
     return sendOk(reply, voList);
+  });
+
+  app.get('/v1/agents/role-options', async (request, reply) => {
+    const userId = requireUserId(request);
+    await requireAnyPermission(permissionService, userId, ['agent:read', 'agent:write']);
+    if (roleVisibility == null) {
+      return sendOk(reply, []);
+    }
+    return sendOk(reply, await roleVisibility.listRoleOptions());
   });
 
   app.get('/v1/agents/:id', async (request, reply) => {
@@ -200,7 +221,10 @@ export function registerAgentRoutes(app: FastifyInstance, deps: AgentRouteDeps):
     const canManage = await permissionService.hasPermission(userId, 'agent:read')
       || await permissionService.hasPermission(userId, 'agent:write');
     const agent = await agentService.getAgent(pathId(request));
-    return sendOk(reply, await toVO(agent, agentService, userRepo, { includeGitDomains: canManage }));
+    const visibility = canManage && roleVisibility != null && agent.id != null
+      ? (await roleVisibility.visibilityFieldsByAgentIds([agent.id])).get(agent.id)
+      : (canManage ? { visibleRoleIds: [], visibleRoleNames: [] } : undefined);
+    return sendOk(reply, await toVO(agent, agentService, userRepo, { includeGitDomains: canManage, visibility }));
   });
 
   app.post('/v1/agents', async (request, reply) => {
@@ -238,8 +262,11 @@ export function registerAgentRoutes(app: FastifyInstance, deps: AgentRouteDeps):
       imageModelId,
       audioModelId,
       body.reportIssueEnabled,
+      body.visibleRoleIds,
     );
-    return sendOk(reply, await toVO(agent, agentService, userRepo));
+    return sendOk(reply, await toVO(agent, agentService, userRepo, {
+      visibility: await visibilityForManage(roleVisibility, agent.id),
+    }));
   });
 
   app.put('/v1/agents/:id', async (request, reply) => {
@@ -283,8 +310,11 @@ export function registerAgentRoutes(app: FastifyInstance, deps: AgentRouteDeps):
       imageModelId,
       audioModelId,
       body.reportIssueEnabled,
+      body.visibleRoleIds,
     );
-    return sendOk(reply, await toVO(agent, agentService, userRepo));
+    return sendOk(reply, await toVO(agent, agentService, userRepo, {
+      visibility: await visibilityForManage(roleVisibility, agent.id),
+    }));
   });
 
   app.get('/v1/agents/:id/prompt-versions', async (request, reply) => {
@@ -413,7 +443,7 @@ async function toVO(
   agent: Agent,
   agentService: AgentService,
   userRepo: UserRepository,
-  opts?: { includeGitDomains?: boolean },
+  opts?: { includeGitDomains?: boolean; visibility?: { visibleRoleIds: number[]; visibleRoleNames: string[] } },
 ): Promise<AgentVO> {
   const vo: AgentVO = {
     id: agent.id,
@@ -506,7 +536,22 @@ async function toVO(
 
   const suggestedQuestions = await agentService.getAgentSuggestedQuestions(agent.id!);
   vo.suggestedQuestions = suggestedQuestions.map(toSuggestedQuestionVO);
+  if (opts?.visibility != null) {
+    vo.visibleRoleIds = opts.visibility.visibleRoleIds;
+    vo.visibleRoleNames = opts.visibility.visibleRoleNames;
+  }
   return vo;
+}
+
+async function visibilityForManage(
+  roleVisibility: AgentRoleVisibilityService | undefined,
+  agentId: number | undefined,
+): Promise<{ visibleRoleIds: number[]; visibleRoleNames: string[] }> {
+  if (roleVisibility == null || agentId == null) {
+    return { visibleRoleIds: [], visibleRoleNames: [] };
+  }
+  return (await roleVisibility.visibilityFieldsByAgentIds([agentId])).get(agentId)
+    ?? { visibleRoleIds: [], visibleRoleNames: [] };
 }
 
 function toExperienceVO(experience: AgentExperience): ExperienceVO {

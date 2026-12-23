@@ -50,6 +50,8 @@ import { MysqlAgentExperienceRepository, MysqlAgentRepository, MysqlAgentSuggest
 import { AgentExperienceService } from './agent/agent-experience.service.js';
 import { AgentSuggestedQuestionService } from './agent/agent-suggested-question.service.js';
 import { AgentService } from './agent/agent.service.js';
+import { AgentRoleVisibilityRepository } from './agent/agent-role-visibility.repository.js';
+import { AgentRoleVisibilityService } from './agent/agent-role-visibility.service.js';
 import { MysqlMcpServerLookup } from './agent/mcp-validator.js';
 import { MysqlLlmModelRepository, MysqlSessionModelRepository } from './model/model.repository.js';
 import { MysqlUserAgentModelRepository } from './model/user-agent-model.repository.js';
@@ -480,11 +482,15 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // 此转发器晚绑定——保存路径不等待装配，装配前保存只丢一次 ensure（下次保存或手动安装兜底）。
   const skillDepsForward: { target: SkillDepsService | null } = { target: null };
   const roleSkillGrantCleaner: { deleteByAgentId?: (agentId: number) => Promise<void> } = {};
+  const agentRoleVisibility = new AgentRoleVisibilityService(
+    new AgentRoleVisibilityRepository(db),
+    permissionService,
+  );
   const agentService = new AgentService(agentRepo, experienceService, suggestedQuestionService, modelRepo, {
     ensureForSkills: (names) => skillDepsForward.target?.ensureForSkills(names),
   }, {
     deleteByAgentId: (id) => roleSkillGrantCleaner.deleteByAgentId?.(id) ?? Promise.resolve(),
-  });
+  }, agentRoleVisibility);
   const llmCallService = new LlmCallService(
     new LlmCallRepository(db),
     {
@@ -585,6 +591,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     settingService,
     agentRepo,
     modelRepo,
+    agentRoleVisibility,
   );
   const commandRepo = new MysqlUserCommandRepository(db);
   const commandService = new UserCommandService(commandRepo);
@@ -735,6 +742,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     // 并发闸门用默认构造；会话搜索阈值每次搜索现读 system_setting（V245「会话搜索」卡片）
     undefined,
     () => settingService.getSessionSearchLimits(),
+    agentRoleVisibility,
   );
   const sessionSvc = sessionService as never;
   const sessionMap = sessionRepo as never;
@@ -1370,6 +1378,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     gitCredentials, systemGitCredentials, envVariableService, sessionRepo,
     httpToolService, httpApiExecutor, httpToolStatsStore,
     fileService, agentService, experienceService, experienceIndexService, suggestedQuestionService,
+    roleVisibility: agentRoleVisibility,
     mcpValidator, httpToolValidator,
     modelService, userAgentModelService,
     settingService, activateContainerRuntime, runtimeModeResolver, containerHostsResolver, containerAutoUpgradeResolver, containerOps: containerRegistry,
