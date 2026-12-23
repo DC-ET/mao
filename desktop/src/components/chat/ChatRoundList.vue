@@ -94,6 +94,7 @@
       <FileChangePanel
         v-if="showFileChangePanel && round.fileChanges.length > 0"
         :changes="round.fileChanges"
+        :session-id="fileChangeSessionId || sessionId"
         mode="history"
       />
       <!-- 压缩分隔线标记轮次边界：必须排在本轮回复与它的文件变更之后，
@@ -131,6 +132,7 @@
       <FileChangePanel
         v-if="showFileChangePanel && round.fileChanges.length > 0"
         :changes="round.fileChanges"
+        :session-id="fileChangeSessionId || sessionId"
         mode="history"
       />
       <CompactionMarker
@@ -229,6 +231,7 @@
       <MessageBubble
         :message="msg"
         :session-id="sessionId"
+        :file-change-session-id="fileChangeSessionId || sessionId"
         :readonly-links="readonlyLinks"
         :dislike-enabled="dislikeEnabled"
         :show-time="msg.role === 'user' || (msg.role === 'assistant' && idx < timelineMessages.length - 1)"
@@ -286,6 +289,11 @@ const props = withDefaults(defineProps<{
   progressNotes?: ProgressNote[]
   /** 会话 ID，透传给 MessageBubble 以按会话读取重试状态 */
   sessionId?: string
+  /**
+   * 文件变更数据所属会话（透传给 FileChangePanel 懒加载详情）。
+   * Fork 预览时真实会话尚未创建，需显式传来源会话；缺省回落 sessionId。
+   */
+  fileChangeSessionId?: string
   /** 是否显示点踩按钮（主聊天/边路会话 true；子代理面板不传） */
   dislikeEnabled?: boolean
   /** 是否显示「Fork 到边路任务」按钮（仅主聊天 true） */

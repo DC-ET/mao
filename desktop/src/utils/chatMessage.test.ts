@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound, mapFileChange, mapMessagesWithFileChanges } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -532,5 +532,37 @@ describe('appendToolCallStart 起表时刻', () => {
     const m = msg({ toolCalls: [existing], segments: [{ type: 'tool', callId: 't1' }] })
     appendToolCallStart(m, { ...tool('t1', 'running'), startedAtMs: 12_000 })
     expect(m.toolCalls?.[0].startedAtMs).toBe(9_000)
+  })
+})
+
+describe('mapFileChange（历史摘要懒加载）', () => {
+  it('保留变更 id 与 contentOmitted，内容字段缺失时保持 undefined', () => {
+    const change = mapFileChange({
+      id: 88, path: 'src/a.ts', type: 'MODIFIED', linesAdded: 2, linesDeleted: 1,
+      diffMode: 'PATCH', patchTruncated: 1, contentOmitted: true,
+    })
+    expect(change.id).toBe(88)
+    expect(change.contentOmitted).toBe(true)
+    expect(change.beforeContent).toBeUndefined()
+    expect(change.afterContent).toBeUndefined()
+    expect(change.patchContent).toBeUndefined()
+    expect(change.patchTruncated).toBe(true)
+  })
+
+  it('空字符串内容保留为空串，不当作缺失', () => {
+    const change = mapFileChange({
+      id: 9, path: 'empty.ts', type: 'CREATED', diffMode: 'SNAPSHOT', beforeContent: '', afterContent: '',
+    })
+    expect(change.beforeContent).toBe('')
+    expect(change.afterContent).toBe('')
+    expect(change.contentOmitted).toBeUndefined()
+  })
+
+  it('历史消息整体映射时把 id 透传给消息上的 fileChanges', () => {
+    const { messages } = mapMessagesWithFileChanges([{
+      id: 5, sessionId: 1, role: 'ASSISTANT', content: 'ok',
+      fileChanges: [{ id: 12, path: 'b.ts', type: 'CREATED', diffMode: 'SNAPSHOT', contentOmitted: true }],
+    }])
+    expect(messages[0].fileChanges?.[0]).toMatchObject({ id: 12, contentOmitted: true })
   })
 })

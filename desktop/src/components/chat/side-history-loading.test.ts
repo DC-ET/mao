@@ -31,7 +31,7 @@ describe('边路任务历史加载态', () => {
       at(sidePanel, 'const sideMessageHasMore = computed'),
     )
     const loadingAt = fetchBlock.indexOf('sideHistoryLoading.value = true')
-    const awaitAt = fetchBlock.indexOf('const { data } = await api.get')
+    const awaitAt = fetchBlock.indexOf('const { data } = await fetchSessionMessagePage')
     expect(loadingAt).toBeGreaterThanOrEqual(0)
     expect(awaitAt).toBeGreaterThan(loadingAt)
     expect(fetchBlock).toContain('} finally {')

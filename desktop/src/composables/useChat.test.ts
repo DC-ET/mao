@@ -1086,7 +1086,7 @@ describe('loadNewerMessages', () => {
     chat.sessionId.value = 'A'
     await expect(chat.loadNewerMessages()).resolves.toBe(true)
     expect(api.get).toHaveBeenCalledWith('/sessions/A/messages', {
-      params: { roundLimit: 5, afterMessageId: '90' },
+      params: { roundLimit: 5, afterMessageId: '90', fileChangeMode: 'summary' },
     })
     expect(store.getMessages('A').map((message) => message.id)).toEqual(['90', '91', '110', '111'])
     expect(store.isHistoryAnchored('A')).toBe(false)

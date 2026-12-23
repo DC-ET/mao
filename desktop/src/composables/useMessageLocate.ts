@@ -1,6 +1,6 @@
 import { nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api';
+import { fetchSessionMessagePage } from '../api/session-messages'
 import { useSessionStore } from '../stores/session';
 import { mapCompactionEvents, mapMessagesWithFileChanges } from '../utils/chatMessage';
 import { scrollElementToMessage } from '../components/search/search-highlight';
@@ -73,10 +73,11 @@ export function useMessageLocate(options: {
         flash(messageId);
         return;
       }
-      const { data } = await api.get(`/sessions/${locateSessionId}/messages`, {
-        params: { aroundMessageId: messageId, roundLimit: 5 },
-        skipErrorToast: true,
-      } as never);
+      const { data } = await fetchSessionMessagePage(
+        locateSessionId,
+        { aroundMessageId: messageId, roundLimit: 5 },
+        { skipErrorToast: true },
+      );
       const page = (data ?? {}) as LocatedMessagePage;
       const { messages, allChanges } = mapMessagesWithFileChanges(page.messages ?? []);
       const hasNewer = page.hasNewer === true;

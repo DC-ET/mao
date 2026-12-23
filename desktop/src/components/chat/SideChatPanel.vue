@@ -67,6 +67,7 @@
           :messages="displayMessages"
           :sending="mainRunning"
           :session-id="hasRealSession ? String(realSessionId) : ''"
+          :file-change-session-id="forkPreviewSelected ? sourceSession : undefined"
           :editing-message-id="editingMessageId"
           :can-edit-message="canEditMessage"
           :compaction-events="compactionEvents"
@@ -222,6 +223,7 @@ import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useStreamWS } from '../../composables/useStreamWS'
 import { api } from '../../api'
+import { fetchSessionMessagePage } from '../../api/session-messages'
 import { cloudProjectKeyForNewTask } from '../../utils/cloud-project'
 import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../../utils/chatMessage'
 import { shouldPreserveLiveStreamOnFetch } from '../../utils/preserve-live-stream'
@@ -916,7 +918,7 @@ async function fetchMessages() {
   sideHistoryLoading.value = true
   sessionStore.clearMessagePageState(sid)
   try {
-    const { data } = await api.get(`/sessions/${sid}/messages`, { params: { roundLimit: 5 } })
+    const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5 })
     if (sessionStore.historyAnchorEpochOf(sid) !== anchorEpoch) return
     const raw: Array<Record<string, unknown>> = data?.messages || []
     const { messages, allChanges } = mapMessagesWithFileChanges(raw)
@@ -974,9 +976,7 @@ async function loadOlderMessages(): Promise<boolean> {
   if (loading || !hasMore || !nextBeforeId) return false
   sessionStore.setLoadingOlderMessages(sid, true)
   try {
-    const { data } = await api.get(`/sessions/${sid}/messages`, {
-      params: { roundLimit: 5, beforeMessageId: nextBeforeId }
-    })
+    const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5, beforeMessageId: nextBeforeId })
     const raw: Array<Record<string, unknown>> = data?.messages || []
     const { messages: olderMessages, allChanges } = mapMessagesWithFileChanges(raw)
     sessionStore.prependMessages(sid, olderMessages)
@@ -1002,9 +1002,7 @@ async function loadNewerMessages(): Promise<boolean> {
   if (sessionStore.getMessageLoadingNewer(sid) || !sessionStore.getMessageHasNewer(sid) || !afterId) return false
   sessionStore.setLoadingNewerMessages(sid, true)
   try {
-    const { data } = await api.get(`/sessions/${sid}/messages`, {
-      params: { roundLimit: 5, afterMessageId: afterId },
-    })
+    const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5, afterMessageId: afterId })
     const raw: Array<Record<string, unknown>> = data?.messages || []
     const { messages: newerMessages, allChanges } = mapMessagesWithFileChanges(raw)
     sessionStore.appendMessages(sid, newerMessages)

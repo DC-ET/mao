@@ -1961,6 +1961,38 @@ export class FileChangeRepository {
       [sessionId, ...messageIds],
     );
   }
+
+  /**
+   * 历史消息摘要模式（2026-12-23 慢查询优化）：只读元数据 + 判定 diff 是否可打开的轻量列，
+   * 不碰三个 MEDIUMTEXT。与管理端 compact / 分享页共用的 listSummaryByMessageIds 保持独立，
+   * 避免给那两处响应追加字段。
+   */
+  listVoSummaryByMessageIds(sessionId: number, messageIds: number[]): Promise<FileChange[]> {
+    if (messageIds.length === 0) {
+      return Promise.resolve([]);
+    }
+    const placeholders = messageIds.map(() => '?').join(',');
+    return this.db.query<FileChange>(
+      `SELECT id, message_id, session_id, file_path, change_type, lines_added, lines_deleted,
+              diff_mode, patch_truncated, diff_unavailable_reason
+       FROM message_file_change
+       WHERE session_id = ? AND message_id IN (${placeholders})
+       ORDER BY id ASC`,
+      [sessionId, ...messageIds],
+    );
+  }
+
+  /** 按变更记录 id 取完整 diff（含 MEDIUMTEXT），限定在 session_id 内，跨会话 / 不存在的 id 自然缺项。 */
+  listByIds(sessionId: number, ids: number[]): Promise<FileChange[]> {
+    if (ids.length === 0) {
+      return Promise.resolve([]);
+    }
+    const placeholders = ids.map(() => '?').join(',');
+    return this.db.query<FileChange>(
+      `SELECT * FROM message_file_change WHERE session_id = ? AND id IN (${placeholders}) ORDER BY id ASC`,
+      [sessionId, ...ids],
+    );
+  }
 }
 
 /** 边路分享/导出排除从父会话 fork 复制来的行。不传时 SQL 与原来一致。 */

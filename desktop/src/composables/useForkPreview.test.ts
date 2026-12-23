@@ -39,7 +39,7 @@ describe('useForkPreview', () => {
     contextMode.value = 'fork'
     await nextTick()
     expect(api.get).toHaveBeenCalledWith('/sessions/1/fork-preview', {
-      params: { roundLimit: 5 },
+      params: { roundLimit: 5, fileChangeMode: 'summary' },
     })
   })
 
@@ -75,7 +75,7 @@ describe('useForkPreview', () => {
     await nextTick()
     await nextTick()
     expect(api.get).toHaveBeenLastCalledWith('/sessions/1/fork-preview', {
-      params: { roundLimit: 5, forkFromMessageId: 7 },
+      params: { roundLimit: 5, fileChangeMode: 'summary', forkFromMessageId: 7 },
     })
     expect(preview.messages.value.map(m => m.id)).toEqual(['1'])
   })
@@ -98,7 +98,7 @@ describe('useForkPreview', () => {
     const loaded = await preview.loadOlder()
     expect(loaded).toBe(true)
     expect(api.get).toHaveBeenLastCalledWith('/sessions/1/fork-preview', {
-      params: { roundLimit: 5, beforeMessageId: 3, forkFromMessageId: 4 },
+      params: { roundLimit: 5, beforeMessageId: 3, fileChangeMode: 'summary', forkFromMessageId: 4 },
     })
     expect(preview.messages.value.map(m => m.id)).toEqual(['2', '1', '4', '3'])
     expect(preview.hasMore.value).toBe(false)

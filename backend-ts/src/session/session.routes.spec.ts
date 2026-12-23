@@ -96,6 +96,8 @@ describe('session and admin routes', () => {
       getMessagesByRounds: vi.fn(async () => ({ messages: [], hasMore: false, nextBeforeMessageId: null })),
       getFileChangesByMessageIds: vi.fn(async () => new Map()),
       getFileChangeSummariesByMessageIds: vi.fn(async () => new Map()),
+      getFileChangeVoSummariesByMessageIds: vi.fn(async () => new Map()),
+      getFileChangesByIds: vi.fn(async () => []),
       getMessageAttachment: vi.fn(async () => ({ mime: 'image/png', bytes: Buffer.from('img') })),
       findOwnedMessage: vi.fn(async () => null),
       getForkPreview: vi.fn(async () => ({ messages: [], hasMore: false, nextBeforeMessageId: null })),
@@ -1502,5 +1504,149 @@ describe('session and admin routes', () => {
     const res = await plain.fastify.inject({ method: 'GET', url: '/v1/sessions/1' });
     expect(JSON.parse(res.body).data.executorClientType).toBeUndefined();
     await plain.fastify.close();
+  });
+
+  it('messages summary mode 只下发元数据并标记 contentOmitted', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValue({
+      messages: [{ id: 5, sessionId: 1, role: 'ASSISTANT', content: 'done', createdAt: '2026-12-23 10:00:00' }],
+      hasMore: false,
+      nextBeforeMessageId: null,
+    } as never);
+    vi.mocked(sessionService.getFileChangeVoSummariesByMessageIds).mockResolvedValueOnce(new Map([[5, [{
+      id: 88, messageId: 5, sessionId: 1, filePath: 'src/a.ts', changeType: 'MODIFIED',
+      linesAdded: 3, linesDeleted: 1, diffMode: 'SNAPSHOT', patchTruncated: 0,
+    } as never]]]));
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?fileChangeMode=summary' });
+    expect(res.statusCode).toBe(200);
+    expect(sessionService.getFileChangeVoSummariesByMessageIds).toHaveBeenCalledWith(1, [5]);
+    expect(sessionService.getFileChangesByMessageIds).not.toHaveBeenCalled();
+    const change = JSON.parse(res.body).data.messages[0].fileChanges[0];
+    expect(change).toMatchObject({ id: 88, path: 'src/a.ts', diffMode: 'SNAPSHOT', contentOmitted: true });
+    expect(change).not.toHaveProperty('beforeContent');
+    expect(change).not.toHaveProperty('afterContent');
+    expect(change).not.toHaveProperty('patchContent');
+    await fastify.close();
+  });
+
+  it('messages 缺省与 full 仍返回完整 diff（向后兼容）', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValue({
+      messages: [{ id: 5, sessionId: 1, role: 'ASSISTANT', content: 'done', createdAt: '2026-12-23 10:00:00' }],
+      hasMore: false,
+      nextBeforeMessageId: null,
+    } as never);
+    const full = {
+      id: 88, messageId: 5, sessionId: 1, filePath: 'src/a.ts', changeType: 'MODIFIED',
+      linesAdded: 3, linesDeleted: 1, diffMode: 'SNAPSHOT', beforeContent: 'old', afterContent: 'new', patchTruncated: 0,
+    } as never;
+    vi.mocked(sessionService.getFileChangesByMessageIds).mockResolvedValue(new Map([[5, [full]]]));
+    for (const url of ['/v1/sessions/1/messages', '/v1/sessions/1/messages?fileChangeMode=full']) {
+      const res = await fastify.inject({ method: 'GET', url });
+      const change = JSON.parse(res.body).data.messages[0].fileChanges[0];
+      expect(change.beforeContent).toBe('old');
+      expect(change.afterContent).toBe('new');
+      expect(change.contentOmitted).toBeUndefined();
+    }
+    expect(sessionService.getFileChangeVoSummariesByMessageIds).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('messages fileChangeMode 非法取值在读取历史前拒绝', async () => {
+    const { fastify, sessionService } = await app();
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages?fileChangeMode=bogus' });
+    expect(JSON.parse(res.body).code).toBe(2001);
+    expect(sessionService.getMessagesByRounds).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('fork-preview summary mode 同样走摘要投影', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getForkPreview).mockResolvedValue({
+      messages: [{ id: 6, sessionId: 1, role: 'ASSISTANT', content: 'done', createdAt: '2026-12-23 10:00:00' }],
+      hasMore: false,
+      nextBeforeMessageId: null,
+    } as never);
+    vi.mocked(sessionService.getFileChangeVoSummariesByMessageIds).mockResolvedValueOnce(new Map([[6, [{
+      id: 99, messageId: 6, sessionId: 1, filePath: 'src/b.ts', changeType: 'CREATED',
+      linesAdded: 2, linesDeleted: 0, diffMode: 'PATCH', patchTruncated: 1,
+    } as never]]]));
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/fork-preview?fileChangeMode=summary' });
+    expect(sessionService.getFileChangeVoSummariesByMessageIds).toHaveBeenCalledWith(1, [6]);
+    expect(sessionService.getFileChangesByMessageIds).not.toHaveBeenCalled();
+    const change = JSON.parse(res.body).data.messages[0].fileChanges[0];
+    expect(change).toMatchObject({ id: 99, diffMode: 'PATCH', patchTruncated: true, contentOmitted: true });
+    expect(change).not.toHaveProperty('patchContent');
+    await fastify.close();
+  });
+
+  it('file-changes detail 按 id 返回完整 diff，去重保序并限定会话', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.getFileChangesByIds).mockResolvedValueOnce([{
+      id: 12, messageId: 5, sessionId: 1, filePath: 'src/a.ts', changeType: 'MODIFIED',
+      linesAdded: 1, linesDeleted: 0, diffMode: 'SNAPSHOT', beforeContent: 'a', afterContent: 'b', patchTruncated: 0,
+    } as never]);
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/file-changes?ids=12,12,34' });
+    expect(res.statusCode).toBe(200);
+    expect(sessionService.getFileChangesByIds).toHaveBeenCalledWith(1, [12, 34]);
+    const change = JSON.parse(res.body).data[0];
+    expect(change).toMatchObject({ id: 12, path: 'src/a.ts', beforeContent: 'a', afterContent: 'b' });
+    expect(change.contentOmitted).toBeUndefined();
+    await fastify.close();
+  });
+
+  it('file-changes detail 参数与会话归属校验', async () => {
+    const { fastify, sessionService } = await app();
+    const tooMany = Array.from({ length: 51 }, (_, i) => i + 1).join(',');
+    const badUrls = [
+      '/v1/sessions/1/file-changes',
+      '/v1/sessions/1/file-changes?ids=',
+      '/v1/sessions/1/file-changes?ids=0',
+      '/v1/sessions/1/file-changes?ids=a,b',
+      `/v1/sessions/1/file-changes?ids=${tooMany}`,
+    ];
+    for (const url of badUrls) {
+      const res = await fastify.inject({ method: 'GET', url });
+      expect(JSON.parse(res.body).code, url).toBe(2001);
+    }
+    expect(sessionService.getFileChangesByIds).not.toHaveBeenCalled();
+
+    // 他人会话：先鉴权再查数据
+    vi.mocked(sessionService.getSession).mockResolvedValueOnce(session({ userId: 8 }) as never);
+    const foreign = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/file-changes?ids=12' });
+    expect(JSON.parse(foreign.body).code).not.toBe(0);
+    expect(sessionService.getFileChangesByIds).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('file-changes detail 支持 50 个 id 上限，跨会话 / 不存在的 id 返回空数组', async () => {
+    const { fastify, sessionService } = await app();
+    const ids = Array.from({ length: 50 }, (_, i) => i + 1);
+    const ok = await fastify.inject({ method: 'GET', url: `/v1/sessions/1/file-changes?ids=${ids.join(',')}` });
+    expect(JSON.parse(ok.body).code).toBe(0);
+    expect(sessionService.getFileChangesByIds).toHaveBeenCalledWith(1, ids);
+    expect(JSON.parse(ok.body).data).toEqual([]);
+
+    vi.mocked(sessionService.getFileChangesByIds).mockResolvedValueOnce([]);
+    const missing = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/file-changes?ids=999' });
+    expect(JSON.parse(missing.body).code).toBe(0);
+    expect(JSON.parse(missing.body).data).toEqual([]);
+    await fastify.close();
+  });
+
+  it('fork-preview fileChangeMode 非法取值在读取预览前拒绝', async () => {
+    const { fastify, sessionService } = await app();
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/fork-preview?fileChangeMode=bogus' });
+    expect(JSON.parse(res.body).code).toBe(2001);
+    expect(sessionService.getForkPreview).not.toHaveBeenCalled();
+    await fastify.close();
+  });
+
+  it('file-changes detail 重复 ids 参数按非法参数处理，不落 500', async () => {
+    const { fastify, sessionService } = await app();
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/1/file-changes?ids=1&ids=2' });
+    expect(JSON.parse(res.body).code).toBe(2001);
+    expect(sessionService.getFileChangesByIds).not.toHaveBeenCalled();
+    await fastify.close();
   });
 });

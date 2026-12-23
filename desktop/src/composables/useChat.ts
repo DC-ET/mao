@@ -3,6 +3,7 @@ import { isElectronClient } from '../utils/platform'
 import { ref, computed, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
+import { fetchSessionMessagePage } from '../api/session-messages'
 import { useSessionStore, type SessionEnvironmentInfo } from '../stores/session'
 import { useStreamWS } from './useStreamWS'
 import {
@@ -257,7 +258,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     const anchorEpoch = sessionStore.historyAnchorEpochOf(sid)
     sessionStore.clearMessagePageState(sid)
     try {
-      const { data } = await api.get(`/sessions/${sid}/messages`, { params: { roundLimit: 5 } })
+      const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5 })
       // 迟到的跨会话成功响应不得清掉其他会话的错误态：只清自己的（D7 按 sid 记）
       if (historyLoadError.value?.sessionId === sid) historyLoadError.value = null
       if (sessionStore.historyAnchorEpochOf(sid) !== anchorEpoch) return
@@ -305,9 +306,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     }
     sessionStore.setLoadingOlderMessages(sid, true)
     try {
-      const { data } = await api.get(`/sessions/${sid}/messages`, {
-        params: { roundLimit: 5, beforeMessageId: sessionStore.activeMessageNextBeforeId }
-      })
+      const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5, beforeMessageId: sessionStore.activeMessageNextBeforeId })
       // 同 fetchMessages：只清自己会话的错误态，迟到跨会话响应不动别人的（B2）
       if (olderLoadError.value?.sessionId === sid) olderLoadError.value = null
       const raw: Array<Record<string, unknown>> = data?.messages || []
@@ -344,9 +343,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     }
     sessionStore.setLoadingNewerMessages(sid, true)
     try {
-      const { data } = await api.get(`/sessions/${sid}/messages`, {
-        params: { roundLimit: 5, afterMessageId: afterId },
-      })
+      const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5, afterMessageId: afterId })
       const raw: Array<Record<string, unknown>> = data?.messages || []
       const { messages: newerMessages, allChanges } = mapMessagesWithFileChanges(raw)
       sessionStore.appendMessages(sid, newerMessages)

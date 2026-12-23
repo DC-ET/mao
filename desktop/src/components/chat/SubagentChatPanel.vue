@@ -74,6 +74,7 @@ import { useStreamWS } from '../../composables/useStreamWS'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useToolApprovals } from '../../composables/useChat'
 import { api } from '../../api'
+import { fetchSessionMessagePage } from '../../api/session-messages'
 import { ElMessage } from 'element-plus'
 import {
   mapMessagesWithFileChanges,
@@ -249,9 +250,7 @@ async function fetchMessages() {
     const preserveLive = shouldPreserveLiveStream(existing)
     if (historyLoaded.value && preserveLive) return
 
-    const { data } = await api.get(`/sessions/${props.childSessionId}/messages`, {
-      params: { roundLimit: 50 },
-    })
+    const { data } = await fetchSessionMessagePage(String(props.childSessionId), { roundLimit: 50 })
     const raw: Array<Record<string, unknown>> = data?.messages || []
     const { messages, allChanges } = mapMessagesWithFileChanges(raw)
     if (messages.length === 0) return

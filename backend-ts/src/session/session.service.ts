@@ -2098,6 +2098,22 @@ export class SessionService {
     return groupFileChanges(await this.fileChangeRepo.listSummaryByMessageIds(sessionId, messageIds));
   }
 
+  /** 历史消息摘要模式：带 diffMode / patchTruncated / diffUnavailableReason 的独立投影（不读 MEDIUMTEXT）。 */
+  async getFileChangeVoSummariesByMessageIds(sessionId: number, messageIds: number[] | null): Promise<Map<number, FileChange[]>> {
+    if (messageIds == null || messageIds.length === 0) {
+      return new Map();
+    }
+    return groupFileChanges(await this.fileChangeRepo.listVoSummaryByMessageIds(sessionId, messageIds));
+  }
+
+  /** 按变更记录 id 取完整 diff（懒加载详情）；调用方已校验会话归属。 */
+  async getFileChangesByIds(sessionId: number, ids: number[]): Promise<FileChange[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    return this.fileChangeRepo.listByIds(sessionId, ids);
+  }
+
   /**
    * 管理端按需读取工具附件字节：图片 base64 存在 message.metadata.attachments[index].data_uri，
    * 列表接口（compact）不再内联返回，前端展开工具卡片时才取这一张图。

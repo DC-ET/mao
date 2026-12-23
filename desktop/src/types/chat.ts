@@ -41,6 +41,8 @@ export interface ToolCall {
 export type FileChangeType = 'CREATED' | 'MODIFIED' | 'DELETED' | 'RENAMED' | 'COPIED' | string
 
 export interface FileChange {
+  /** 变更记录 id：历史摘要模式下据此按需拉取完整 diff（2026-12-23 慢查询优化） */
+  id?: number
   path: string
   type: FileChangeType
   linesAdded: number
@@ -52,6 +54,8 @@ export interface FileChange {
   patchContent?: string
   patchTruncated?: boolean
   diffUnavailableReason?: string
+  /** 历史摘要响应：内容字段已省略，点击时才按 id 懒加载 */
+  contentOmitted?: boolean
 }
 
 /**

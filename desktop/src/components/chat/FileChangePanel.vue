@@ -25,6 +25,9 @@
           <span class="file-path" :title="change.path">{{ change.displayPath }}</span>
         </div>
         <div class="file-stats">
+          <span v-if="isLoading(change)" class="stat-loading" role="status" aria-label="加载文件变更详情">
+            <el-icon class="is-loading" :size="12"><Loading /></el-icon>
+          </span>
           <span v-if="change.linesAdded > 0" class="stat-added">+{{ change.linesAdded }}</span>
           <span v-if="change.linesDeleted > 0" class="stat-deleted">-{{ change.linesDeleted }}</span>
         </div>
@@ -55,13 +58,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, inject, type Ref } from 'vue'
-import { Document, ArrowDown } from '@element-plus/icons-vue'
+import { ref, computed, reactive, watch, inject, onBeforeUnmount, type Ref } from 'vue'
+import { Document, ArrowDown, Loading } from '@element-plus/icons-vue'
 import type { FileChange } from '../../types/chat'
 import type { CenterPaneId } from '../../types/file-browser'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { toRelativeWorkspacePath, resolveWorkspaceFilePath } from '../../utils/workspace-path'
+import { mapFileChange } from '../../utils/chatMessage'
+import { fetchFileChangeDetails } from '../../api/session-messages'
 import GitContextMenu from '../task/GitContextMenu.vue'
 import DownloadLinkDialog from '../common/DownloadLinkDialog.vue'
 import { copyText } from '../../utils/clipboard'
@@ -73,6 +78,12 @@ import type { WorkspaceFileProvider } from '../../composables/workspace-file-pro
 const props = defineProps<{
   changes: FileChange[]
   mode?: 'realtime' | 'history'
+  /**
+   * 变更数据所属会话（历史摘要模式按 id 懒加载详情用）。
+   * 不能用 sessionStore.activeSessionId 代替：Fork 预览时真实会话尚未创建，
+   * 预览的变更属于来源会话，传错会拿到空数组。
+   */
+  sessionId?: string
 }>()
 
 const sessionStore = useSessionStore()
@@ -87,26 +98,43 @@ const canOpenInFinder = typeof window !== 'undefined' && !!window.electronAPI?.s
 const fileProviderRef = inject<Ref<WorkspaceFileProvider | null>>('fileProvider', ref(null))
 const addFileToChat = inject<(filePath: string) => void>('addFileToChat', () => {})
 
-type MergedChange = FileChange & { displayPath: string }
+type MergedChange = FileChange & {
+  displayPath: string
+  /** 组内原始变更记录 id（消息顺序 + id 升序），懒加载详情按此顺序重放合并 */
+  changeIds: number[]
+  /** 整组都是 UNSUPPORTED：没有文本内容可加载，点击直接打开 */
+  allUnsupported: boolean
+}
 
-const mergedChanges = computed(() => {
-  const byPath: Record<string, FileChange> = {}
+const mergedChanges = computed((): MergedChange[] => {
+  const byPath: Record<string, MergedChange> = {}
   for (const c of props.changes) {
     const existing = byPath[c.path]
     if (existing) {
       existing.linesAdded += c.linesAdded
       existing.linesDeleted += c.linesDeleted
       if (c.type === 'CREATED') existing.type = 'CREATED'
-      mergeDiff(existing, c)
+      if (c.id != null) existing.changeIds.push(c.id)
+      existing.allUnsupported = existing.allUnsupported && c.diffMode === 'UNSUPPORTED'
+      // 摘要行内容字段刻意缺失：整组不参与 mergeDiff（会把内容覆盖成 undefined）。
+      // 混合通道（实时/旧接口）仍沿用原合并逻辑。
+      if (existing.contentOmitted === true || c.contentOmitted === true) {
+        existing.contentOmitted = true
+        // 整组 UNSUPPORTED 点击时不走 mergeDiff：原因文案按最后一条 UNSUPPORTED 对齐 full 模式
+        if (c.diffMode === 'UNSUPPORTED') existing.diffUnavailableReason = c.diffUnavailableReason
+      } else {
+        mergeDiff(existing, c)
+      }
     } else {
-      byPath[c.path] = { ...c }
+      byPath[c.path] = {
+        ...c,
+        displayPath: c.path,
+        changeIds: c.id != null ? [c.id] : [],
+        allUnsupported: c.diffMode === 'UNSUPPORTED',
+      }
     }
   }
-  const result: FileChange[] = []
-  for (const path in byPath) {
-    result.push(byPath[path])
-  }
-  return result
+  return Object.values(byPath)
 })
 
 /**
@@ -141,6 +169,98 @@ const displayChanges = computed((): MergedChange[] => {
     displayPath: ws ? toRelativeWorkspacePath(ws, c.path) : c.path
   }))
 })
+
+// ===== 摘要变更按需加载完整 diff（2026-12-23 message_file_change 慢查询优化） =====
+
+/** 已加载的完整 diff：key = 组内变更 id（排序拼接）。只活在本面板实例内，会话切换即失效。 */
+const detailCache = new Map<string, FileChange>()
+/** path → 当前在途请求 token（用于 loading 展示与防重复点击） */
+const loadingTokens = reactive<Record<string, number>>({})
+/** 点击序号：晚到响应不得覆盖后一次点击 */
+let clickSeq = 0
+/** 会话代次：props.sessionId 变化（切换会话 / 预览来源变化）后旧响应作废 */
+let detailGeneration = 0
+const DETAIL_BATCH_SIZE = 20
+
+function isLoading(change: MergedChange): boolean {
+  return loadingTokens[change.path] != null
+}
+
+function groupCacheKey(changeIds: number[]): string {
+  return [...changeIds].sort((a, b) => a - b).join(',')
+}
+
+function displayPathOf(path: string): string {
+  const ws = workspace.value
+  return ws ? toRelativeWorkspacePath(ws, path) : path
+}
+
+function openChangeTab(change: FileChange) {
+  const displayPath = displayPathOf(change.path)
+  const title = displayPath.split(/[/\\]/).pop() || displayPath
+  openDiffTab({ ...change, path: displayPath }, `${title} (变更)`)
+}
+
+/** 详情接口按 id 分批读取（接口上限 50，单条最坏约 1MB，这里每批 20 控制响应体）。 */
+async function fetchChangeDetailBatches(sessionId: string, changeIds: number[]): Promise<FileChange[]> {
+  const fetched: FileChange[] = []
+  for (let start = 0; start < changeIds.length; start += DETAIL_BATCH_SIZE) {
+    const batch = changeIds.slice(start, start + DETAIL_BATCH_SIZE)
+    const { data } = await fetchFileChangeDetails(sessionId, batch)
+    if (!Array.isArray(data)) continue
+    for (const row of data) {
+      if (row != null && typeof row === 'object') fetched.push(mapFileChange(row as Record<string, unknown>))
+    }
+  }
+  return fetched
+}
+
+/**
+ * 按组内原始 id 顺序重放合并，结果与全量模式（后端一次返回完整 diff）等价；
+ * 统计值 / 变更类型沿用摘要分组的聚合结果，避免与面板展示不一致。
+ */
+function mergeGroupDetail(group: MergedChange, fetched: FileChange[]): FileChange | null {
+  const byId = new Map<number, FileChange>()
+  for (const item of fetched) {
+    if (item.id != null) byId.set(item.id, item)
+  }
+  let merged: FileChange | null = null
+  for (const id of group.changeIds) {
+    const item = byId.get(id)
+    if (item == null) continue
+    if (merged == null) merged = { ...item }
+    else mergeDiff(merged, item)
+  }
+  if (merged == null) return null
+  return {
+    ...merged,
+    path: group.path,
+    type: group.type,
+    linesAdded: group.linesAdded,
+    linesDeleted: group.linesDeleted,
+  }
+}
+
+function withGroupStats(group: MergedChange, detail: FileChange): FileChange {
+  return {
+    ...detail,
+    path: group.path,
+    type: group.type,
+    linesAdded: group.linesAdded,
+    linesDeleted: group.linesDeleted,
+  }
+}
+
+watch(
+  () => props.sessionId,
+  () => {
+    detailGeneration++
+    detailCache.clear()
+    for (const key of Object.keys(loadingTokens)) delete loadingTokens[key]
+  },
+)
+
+onBeforeUnmount(() => { detailGeneration++ })
 
 // ===== 右键菜单（与文件 Tab / Git 变更列表一致） =====
 const ctxMenu = reactive({
@@ -274,7 +394,7 @@ function mergeDiff(target: FileChange, incoming: FileChange) {
   }
 }
 
-function handleFileClick(change: MergedChange) {
+async function handleFileClick(change: MergedChange) {
   const session = sessionStore.activeSession
   if (!session) return
 
@@ -282,6 +402,45 @@ function handleFileClick(change: MergedChange) {
     ? !!sessionStore.activeSessionId
     : !!session.workspace
   if (!canOpen) return
+
+  // 历史摘要项：按 id 懒加载完整 diff；实时 / 旧接口 / 整组 UNSUPPORTED 仍直接打开
+  if (change.contentOmitted === true && !change.allUnsupported) {
+    const sessionId = props.sessionId ?? ''
+    if (sessionId !== '' && change.changeIds.length > 0) {
+      // 同一路径已在加载：防重复点击直接忽略（loading 已展示）
+      if (loadingTokens[change.path] != null) return
+      const cacheKey = groupCacheKey(change.changeIds)
+      const cached = detailCache.get(cacheKey)
+      if (cached != null) {
+        openChangeTab(withGroupStats(change, cached))
+        return
+      }
+      const token = ++clickSeq
+      const generation = detailGeneration
+      loadingTokens[change.path] = token
+      try {
+        const fetched = await fetchChangeDetailBatches(sessionId, change.changeIds)
+        // 切会话 / 后一次点击：晚到响应直接丢弃，不得覆盖后打开的 tab
+        if (generation !== detailGeneration || token !== clickSeq) return
+        const merged = mergeGroupDetail(change, fetched)
+        if (merged == null) {
+          ElMessage.error('文件变更详情已失效，请刷新会话后重试')
+          return
+        }
+        detailCache.set(cacheKey, merged)
+        openChangeTab(merged)
+        return
+      } catch {
+        if (generation === detailGeneration && token === clickSeq) {
+          ElMessage.error('文件变更加载失败，请重试')
+        }
+      } finally {
+        if (loadingTokens[change.path] === token) delete loadingTokens[change.path]
+      }
+      // 懒加载异常已提示，不再直接打开空 diff
+      return
+    }
+  }
 
   const title = change.displayPath.split(/[/\\]/).pop() || change.displayPath
   openDiffTab({ ...change, path: change.displayPath }, `${title} (变更)`)
@@ -417,6 +576,12 @@ function handleFileClick(change: MergedChange) {
 
 .stat-added {
   color: var(--aw-success);
+}
+
+.stat-loading {
+  display: inline-flex;
+  align-items: center;
+  color: var(--aw-ink-muted-48);
 }
 
 .stat-deleted {

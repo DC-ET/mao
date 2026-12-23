@@ -1,5 +1,5 @@
 import { ref, computed, watch, type Ref } from 'vue'
-import { api } from '../api'
+import { fetchSessionForkPreview } from '../api/session-messages'
 import { mapMessagesWithFileChanges, mapCompactionEvents } from '../utils/chatMessage'
 import type { ChatMessage, CompactionEvent, FileChange } from '../types/chat'
 
@@ -48,11 +48,9 @@ export function useForkPreview(options: {
     const gen = ++generation
     loading.value = true
     try {
-      const { data } = await api.get(`/sessions/${sid}/fork-preview`, {
-        params: {
-          roundLimit: 5,
-          ...(options.forkFromMessageId.value != null ? { forkFromMessageId: options.forkFromMessageId.value } : {}),
-        },
+      const { data } = await fetchSessionForkPreview(sid, {
+        roundLimit: 5,
+        ...(options.forkFromMessageId.value != null ? { forkFromMessageId: options.forkFromMessageId.value } : {}),
       })
       // 在途期间切点/来源已变：丢弃这次响应，否则旧切点的历史会闪现在新切点下
       if (gen !== generation) return
@@ -85,12 +83,10 @@ export function useForkPreview(options: {
     const gen = generation
     loadingOlder.value = true
     try {
-      const { data } = await api.get(`/sessions/${sid}/fork-preview`, {
-        params: {
-          roundLimit: 5,
-          beforeMessageId: nextBeforeMessageId.value,
-          ...(options.forkFromMessageId.value != null ? { forkFromMessageId: options.forkFromMessageId.value } : {}),
-        },
+      const { data } = await fetchSessionForkPreview(sid, {
+        roundLimit: 5,
+        beforeMessageId: nextBeforeMessageId.value,
+        ...(options.forkFromMessageId.value != null ? { forkFromMessageId: options.forkFromMessageId.value } : {}),
       })
       if (gen !== generation) return false
       const raw: Array<Record<string, unknown>> = data?.messages || []

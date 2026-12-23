@@ -467,6 +467,25 @@ export function discardAbortedStreamTail(msg: ChatMessage): void {
   msg.thinkingContent = thinking || undefined
 }
 
+/** API / WS 的单个文件变更载荷 → 前端 FileChange（含摘要模式的 id / contentOmitted）。 */
+export function mapFileChange(fc: Record<string, unknown>): FileChange {
+  const changeId = Number(fc.id)
+  return {
+    id: Number.isSafeInteger(changeId) && changeId > 0 ? changeId : undefined,
+    path: String(fc.path),
+    type: fc.type as FileChange['type'],
+    linesAdded: Number(fc.linesAdded) || 0,
+    linesDeleted: Number(fc.linesDeleted) || 0,
+    diffMode: fc.diffMode as FileChange['diffMode'],
+    beforeContent: fc.beforeContent != null ? String(fc.beforeContent) : undefined,
+    afterContent: fc.afterContent != null ? String(fc.afterContent) : undefined,
+    patchContent: fc.patchContent != null ? String(fc.patchContent) : undefined,
+    patchTruncated: Boolean(fc.patchTruncated),
+    diffUnavailableReason: fc.diffUnavailableReason != null ? String(fc.diffUnavailableReason) : undefined,
+    contentOmitted: fc.contentOmitted === true ? true : undefined,
+  }
+}
+
 /** 将 API 消息映射为聊天消息，并附加 fileChanges */
 export function mapMessagesWithFileChanges(raw: Array<Record<string, unknown>>) {
   const messages = mapApiMessagesToChat(raw)
@@ -475,18 +494,7 @@ export function mapMessagesWithFileChanges(raw: Array<Record<string, unknown>>) 
   for (const msg of messages) {
     const rawMsg = rawById.get(msg.id)
     if (Array.isArray(rawMsg?.fileChanges)) {
-      const changes = (rawMsg.fileChanges as Array<Record<string, unknown>>).map(fc => ({
-        path: String(fc.path),
-        type: fc.type as FileChange['type'],
-        linesAdded: Number(fc.linesAdded) || 0,
-        linesDeleted: Number(fc.linesDeleted) || 0,
-        diffMode: fc.diffMode as FileChange['diffMode'],
-        beforeContent: fc.beforeContent != null ? String(fc.beforeContent) : undefined,
-        afterContent: fc.afterContent != null ? String(fc.afterContent) : undefined,
-        patchContent: fc.patchContent != null ? String(fc.patchContent) : undefined,
-        patchTruncated: Boolean(fc.patchTruncated),
-        diffUnavailableReason: fc.diffUnavailableReason != null ? String(fc.diffUnavailableReason) : undefined,
-      }))
+      const changes = (rawMsg.fileChanges as Array<Record<string, unknown>>).map(mapFileChange)
       msg.fileChanges = changes
       allChanges.push(...changes)
     }

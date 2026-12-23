@@ -190,6 +190,7 @@
       <FileChangePanel
         v-if="!hideFileChanges && message.fileChanges && message.fileChanges.length > 0"
         :changes="message.fileChanges"
+        :session-id="fileChangeSessionId || sessionId"
         mode="history"
       />
 
@@ -367,6 +368,8 @@ const props = withDefaults(defineProps<{
   hideFileChanges?: boolean
   /** 消息所属会话 ID；用于读取该会话自身的 LLM 重试状态（多会话场景，缺省回退主会话） */
   sessionId?: string
+  /** 文件变更数据所属会话（历史摘要按 id 懒加载详情）；缺省回退 sessionId */
+  fileChangeSessionId?: string
   /** 是否启用点踩按钮（主聊天/边路会话传入 true；子代理面板不传则不显示） */
   dislikeEnabled?: boolean
   /** 是否显示「Fork 到边路任务」按钮（仅主聊天传入 true） */

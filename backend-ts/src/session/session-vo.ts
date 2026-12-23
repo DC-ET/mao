@@ -148,6 +148,8 @@ export interface MessageVO {
 }
 
 export interface FileChangeVO {
+  /** 变更记录 id；摘要模式据此按需回查完整 diff（2026-12-23 慢查询优化） */
+  id?: number | null;
   path?: string | null;
   type?: string | null;
   linesAdded?: number;
@@ -158,6 +160,8 @@ export interface FileChangeVO {
   patchContent?: string | null;
   patchTruncated: boolean;
   diffUnavailableReason?: string | null;
+  /** 仅摘要模式：内容字段已省略，前端需按 id 调详情接口懒加载 */
+  contentOmitted?: boolean;
 }
 
 export interface CompactionEventVO {
@@ -523,12 +527,16 @@ export function toMessageVO(message: Message): MessageVO {
   return vo;
 }
 
-export function toMessageVOList(messages: Message[], changesByMsg: Map<number, FileChange[]>): MessageVO[] {
+export function toMessageVOList(
+  messages: Message[],
+  changesByMsg: Map<number, FileChange[]>,
+  fileChangeOptions?: { contentOmitted?: boolean },
+): MessageVO[] {
   return messages.map((msg) => {
     const vo = toMessageVO(msg);
     const changes = msg.id != null ? changesByMsg.get(msg.id) : undefined;
     if (changes != null && changes.length > 0) {
-      vo.fileChanges = changes.map(toFileChangeVO);
+      vo.fileChanges = changes.map((fc) => toFileChangeVO(fc, fileChangeOptions));
     }
     return vo;
   });
@@ -606,8 +614,9 @@ function parseToolArgumentsJson(raw: string): Record<string, unknown> | undefine
   }
 }
 
-export function toFileChangeVO(fc: FileChange): FileChangeVO {
-  return {
+export function toFileChangeVO(fc: FileChange, options?: { contentOmitted?: boolean }): FileChangeVO {
+  const vo: FileChangeVO = {
+    id: fc.id ?? null,
     path: fc.filePath,
     type: fc.changeType,
     linesAdded: fc.linesAdded ?? undefined,
@@ -619,6 +628,11 @@ export function toFileChangeVO(fc: FileChange): FileChangeVO {
     patchTruncated: fc.patchTruncated === true || fc.patchTruncated === 1,
     diffUnavailableReason: fc.diffUnavailableReason,
   };
+  // 摘要模式：三个内容字段由投影查询刻意不读（undefined，JSON 中不出现），用显式标记告知前端按 id 懒加载
+  if (options?.contentOmitted === true) {
+    vo.contentOmitted = true;
+  }
+  return vo;
 }
 
 /**
