@@ -54,6 +54,10 @@ export class UserAgentModelService {
     private readonly settingLookup: UserAgentModelSettingLookup,
     private readonly agentLookup: UserAgentModelAgentLookup,
     private readonly modelLookup: UserAgentModelModelLookup,
+    private readonly agentRoleVisibility?: {
+      isAgentVisibleToUser(userId: number, agent: Agent): Promise<boolean>;
+      filterAgentsForClient(userId: number, agents: Agent[]): Promise<Agent[]>;
+    },
   ) {}
 
   /** 全局开关：缺省/空/true/1 为开启，false/0 关闭。每次直读，不缓存。 */
@@ -80,9 +84,12 @@ export class UserAgentModelService {
     const includeAllAgents = opts.includeAllAgents === true;
     const enabled = await this.isEnabled();
     const preferences = await this.preferenceRepo.listByUser(userId);
-    const baseAgents = includeAllAgents
+    const listedAgents = includeAllAgents
       ? await this.agentLookup.selectList(null, false, false)
       : await this.agentLookup.selectList(null, false, true);
+    const baseAgents = !includeAllAgents && this.agentRoleVisibility != null
+      ? await this.agentRoleVisibility.filterAgentsForClient(userId, listedAgents)
+      : listedAgents;
     const byId = new Map<number, Agent>();
     for (const agent of baseAgents) {
       if (agent.id != null) byId.set(agent.id, agent);
@@ -110,6 +117,7 @@ export class UserAgentModelService {
     const models = await this.modelLookup.findByIds([...modelIds]);
     const modelById = new Map(models.map((m) => [m.id!, m]));
 
+    const listedIds = new Set(baseAgents.map((agent) => agent.id).filter((id): id is number => id != null));
     const items: UserAgentModelItemVO[] = agents.map((agent) => {
       const pref = preferenceByAgent.get(agent.id!);
       const defaultModel = agent.defaultModelId != null ? modelById.get(agent.defaultModelId) ?? null : null;
@@ -122,7 +130,7 @@ export class UserAgentModelService {
         modelId: pref?.modelId ?? null,
         modelName: prefModel?.name ?? null,
         modelAvailable: pref == null ? false : isPreferenceModelAvailable(prefModel),
-        agentAvailable: isAgentEnabled(agent) && (includeAllAgents || isAgentClientVisible(agent)),
+        agentAvailable: isAgentEnabled(agent) && (includeAllAgents || listedIds.has(agent.id!)),
       };
     });
     return { enabled, agents: items };
@@ -144,6 +152,10 @@ export class UserAgentModelService {
     }
     if (opts.requireClientVisible === true && !isAgentClientVisible(agent)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, 'Agent 未对客户端开放');
+    }
+    if (opts.requireClientVisible === true && this.agentRoleVisibility != null
+      && !(await this.agentRoleVisibility.isAgentVisibleToUser(userId, agent))) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '该 Agent 对当前账号不可用');
     }
     const model = await this.modelLookup.findById(modelId);
     if (!isPreferenceModelAvailable(model)) {

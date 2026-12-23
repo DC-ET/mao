@@ -74,9 +74,9 @@ describe('RestClient url + headers', () => {
     const c = client();
     responder = () => ok([]);
     await c.listAgents('');
-    expect(recorded[0].url).toBe('https://mao.test/api/v1/agents');
+    expect(recorded[0].url).toBe('https://mao.test/api/v1/agents?scope=client');
     await c.listAgents('mao');
-    expect(recorded[1].url).toBe('https://mao.test/api/v1/agents?keyword=mao');
+    expect(recorded[1].url).toBe('https://mao.test/api/v1/agents?keyword=mao&scope=client');
   });
 
   it('attaches the bearer token and json content type', async () => {

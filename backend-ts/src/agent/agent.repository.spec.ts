@@ -245,6 +245,7 @@ describe('permission repositories', () => {
     expect(sqls.some((sql) => sql.includes('DELETE FROM role_permission'))).toBe(true);
     expect(sqls.some((sql) => sql.includes('DELETE FROM role_skill_grant'))).toBe(true);
     expect(sqls.some((sql) => sql.includes('DELETE FROM user_command_role'))).toBe(true);
+    expect(sqls.some((sql) => sql.includes('DELETE FROM agent_role_visibility'))).toBe(true);
     expect(txDb.execute).toHaveBeenCalledWith(expect.stringContaining('deleted_token'), [5, 5]);
 
     txDb.queryOne.mockResolvedValueOnce(null);

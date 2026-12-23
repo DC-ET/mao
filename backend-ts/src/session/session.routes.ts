@@ -370,7 +370,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       body.modelId, body.cloudProjectKey, body.workspaceMode, body.gitCloneUrl, body.gitBranch,
       body.source as SessionSource | null, targetDeviceId, targetDeviceName,
       // 客户端选择模型的可选性校验只在这里开启；内部通道（飞书/钉钉等）共用 createSession 但不受限。
-      { enforceClientModel: true },
+      { enforceClientModel: true, enforceClientAgent: true },
     );
     const vos = await enrichSessions([session]);
     return sendOk(reply, vos[0]);

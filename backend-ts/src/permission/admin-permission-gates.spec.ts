@@ -125,6 +125,40 @@ describe('admin permission gates', () => {
     await allowed.app.close();
   });
 
+  it('lists restricted agents for a role behind role:read', async () => {
+    const listRestrictedAgentsForRole = vi.fn(async () => [{ id: 8, name: '财务助手' }]);
+    const stubs = (hasPermission: ReturnType<typeof vi.fn>) => ({
+      hasPermission,
+      listRoles: async () => [],
+      getRolePermissionIds: async () => [],
+      countRoleUsers: async () => 0,
+      createRole: vi.fn(),
+      updateRole: async () => null,
+      listPermissions: async () => [],
+      assignPermissions: async () => undefined,
+      changeRolesWithAdminGuard: async () => undefined,
+    });
+
+    const denied = appWith([]);
+    registerPermissionRoutes(denied.app, stubs(denied.hasPermission) as never, undefined, {
+      listRestrictedAgentsForRole,
+    } as never);
+    const blocked = JSON.parse((await denied.app.inject({ method: 'GET', url: '/v1/roles/3/visible-agents' })).body);
+    expect(blocked.code).toBe(1002);
+    expect(listRestrictedAgentsForRole).not.toHaveBeenCalled();
+    await denied.app.close();
+
+    const allowed = appWith(['role:read']);
+    registerPermissionRoutes(allowed.app, stubs(allowed.hasPermission) as never, undefined, {
+      listRestrictedAgentsForRole,
+    } as never);
+    const ok = JSON.parse((await allowed.app.inject({ method: 'GET', url: '/v1/roles/3/visible-agents' })).body);
+    expect(ok.code).toBe(0);
+    expect(ok.data).toEqual([{ id: 8, name: '财务助手' }]);
+    expect(listRestrictedAgentsForRole).toHaveBeenCalledWith(3);
+    await allowed.app.close();
+  });
+
   it('requires audit:read for audit logs', async () => {
     const denied = appWith([]);
     const list = vi.fn(async () => ({ records: [], total: 0, page: 1, size: 20 }));

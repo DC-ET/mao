@@ -72,6 +72,7 @@ export class MysqlRoleRepository implements RoleRepository {
       await tx.execute('DELETE FROM role_permission WHERE role_id = ?', [id]);
       await tx.execute('DELETE FROM role_skill_grant WHERE role_id = ?', [id]);
       await tx.execute('DELETE FROM user_command_role WHERE role_id = ?', [id]);
+      await tx.execute('DELETE FROM agent_role_visibility WHERE role_id = ?', [id]);
       // deleted_token = id 让 (name, token) / (code, token) 让出存活行的 0，同一编码可以再建。
       await tx.execute(
         'UPDATE `role` SET deleted = 1, deleted_token = ? WHERE id = ? AND deleted = 0',

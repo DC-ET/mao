@@ -228,7 +228,7 @@ function openSearch() {
 async function loadAgents() {
   if (agents.value.length > 0) return
   try {
-    const { data } = await api.get('/agents')
+    const { data } = await api.get('/agents', { params: { scope: 'client' } })
     agents.value = ((data || []) as Array<{ id: number; name: string | null; enabled?: number | boolean | null }>)
       .filter((agent) => agent.enabled !== false && agent.enabled !== 0)
   } catch {

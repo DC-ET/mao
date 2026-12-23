@@ -95,7 +95,7 @@ export async function executeProbe(
   const connectTimeoutMs = timeouts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const readTimeoutMs = timeouts.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
   const startedAt = Date.now();
-  const elapsed = (): number => Date.now() - startedAt;
+  const elapsed = (): number => Math.max(0, Date.now() - startedAt);
   const failure = (error: string, httpStatus: number | null = null): ProbeResult => ({
     ok: false, httpStatus, body: null, bodyBytes: null, error, durationMs: elapsed(),
   });

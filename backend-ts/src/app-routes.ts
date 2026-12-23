@@ -229,6 +229,7 @@ export interface RouteDeps {
   /** 客户端发布工作台（releases 目录两阶段上传 + 清单校验）。 */
   releaseService: ReleaseService;
   agentService: AgentService;
+  roleVisibility?: import('./agent/agent-role-visibility.service.js').AgentRoleVisibilityService;
   experienceService: AgentExperienceService;
   experienceIndexService: ExperienceIndexService;
   suggestedQuestionService: AgentSuggestedQuestionService;
@@ -492,7 +493,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
         agentLookup: { findByIds: (ids) => agentRepo.findByIds(ids) },
       });
     }
-    registerPermissionRoutes(api, permissionService, roleSkillGrantService);
+    registerPermissionRoutes(api, permissionService, roleSkillGrantService, deps.roleVisibility);
     registerGitCredentialRoutes(api, gitCredentials);
     registerAdminGitCredentialRoutes(api, { gitCredentialService: gitCredentials, permissionService });
     registerSystemGitCredentialRoutes(api, {
@@ -517,6 +518,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       agentService, experienceService, suggestedQuestionService, userRepo, mcpServerValidator: mcpValidator,
       httpToolValidator,
       permissionService,
+      roleVisibility: deps.roleVisibility,
     });
     registerAgentExperienceLibraryRoutes(api, {
       agentService, agentRepository: agentRepo, experienceIndexService, permissionService,

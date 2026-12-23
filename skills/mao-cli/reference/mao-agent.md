@@ -189,7 +189,7 @@ emoji / CJK 按整字符删除；粘贴多行文本原样进入草稿。
 |------|------|
 | `-p, --print [prompt]` | 打印模式：发一条消息，等任务终态后退出 |
 | `--local` | 工具在本机工作区执行（executionMode=LOCAL） |
-| `--agent <id\|name>` | 指定 Agent；缺省用 isDefault=true 的那个 |
+| `--agent <id\|name>` | 指定 Agent；缺省用 isDefault=true 的那个。列表按客户端口径拉取（`scope=client`），当前账号角色不可见的 Agent 解析不到 |
 | `--model <id\|name>` | 指定模型（会持久修改会话模型），见「模型解析」 |
 | `--workspace <path>` | CLOUD：服务端工作区路径；LOCAL：本机工作区（默认 cwd） |
 | `--thinking` | 展开思考内容（默认折叠） |

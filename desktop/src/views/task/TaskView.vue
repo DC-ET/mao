@@ -187,6 +187,7 @@ import OnboardingOverlay from '../../components/onboarding/OnboardingOverlay.vue
 import ReadinessPending from '../../components/onboarding/ReadinessPending.vue'
 import { useReadinessStore } from '../../stores/readiness'
 import { decideNewTaskModel } from '../../utils/new-task-model'
+import { resolveVisibleNewTaskAgentId } from '../../utils/new-task-agent'
 import {
   invalidateAgentModelPreferenceCache,
   loadAgentModelPreference,
@@ -1443,16 +1444,10 @@ async function resolveNewTaskDefaults(defaults?: NewTaskDefaults | null): Promis
     targetDeviceId: defaults?.targetDeviceId,
   }
 
-  if (!resolved.agentId) {
-    if (agentStore.agents.length === 0) {
-      await agentStore.fetchAgents()
-    }
-    const defaultAgent = agentStore.agents.find(a => a.isDefault)
-    const fallbackAgent = defaultAgent || agentStore.agents[0]
-    if (fallbackAgent) {
-      resolved.agentId = String(fallbackAgent.id)
-    }
+  if (agentStore.agents.length === 0) {
+    await agentStore.fetchAgents()
   }
+  resolved.agentId = resolveVisibleNewTaskAgentId(resolved.agentId, agentStore.agents)
 
   return resolved
 }
@@ -1490,8 +1485,11 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
     permissionLevel.value = defaults.permissionLevel
   }
 
+  const preferredAgentId = defaults?.agentId ? String(defaults.agentId) : null
   const resolved = await resolveNewTaskDefaults(defaults)
   if (generation !== newTaskModeGeneration) return
+  const agentFellBack = preferredAgentId != null
+    && String(resolved.agentId || '') !== preferredAgentId
 
   // 拉取已有本地工作区（技术方案 2026-11-17 D8）：供 LOCAL 列表、发送时设备沿用解析
   // 共用。Electron 同样需要——2026-12-06 本地模式由下拉改为列表后，本机用户也要看到
@@ -1561,7 +1559,7 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   chatSending.value = false
   chatPendingApprovals.value = []
 
-  await syncNewTaskModel(resolved.agentId ?? null, defaults?.modelId, generation)
+  await syncNewTaskModel(resolved.agentId ?? null, agentFellBack ? undefined : defaults?.modelId, generation)
   if (generation !== newTaskModeGeneration) return
   await nextTick()
   chatFocusInput.value?.()
@@ -2005,7 +2003,12 @@ watch(getRouteWatchState, async (state, prev) => {
     if (!isNewTaskFromGroup) {
       const previous = lastViewedSession.value
       if (previous) {
-        newTaskAgentId.value = previous.agentId ? String(previous.agentId) : null
+        if (agentStore.agents.length === 0) {
+          await agentStore.fetchAgents()
+        }
+        const visibleAgentId = resolveVisibleNewTaskAgentId(previous.agentId, agentStore.agents)
+        const agentChanged = String(visibleAgentId || '') !== String(previous.agentId || '')
+        newTaskAgentId.value = visibleAgentId
         newTaskMode.value = (previous.executionMode as 'CLOUD' | 'LOCAL') || 'CLOUD'
         newTaskWorkspace.value = previous.workspace || ''
         // 预填了显式工作区就不能停在残留的 git / existing 模式上：git 模式下 payload 不带
@@ -2017,8 +2020,8 @@ watch(getRouteWatchState, async (state, prev) => {
         newTaskModelTouched.value = false
         visibleModelIds = null
         invalidateAgentModelPreferenceCache()
-        newTaskModelId.value = previous.modelId
-        void syncNewTaskModel(previous.agentId ?? null, previous.modelId, newTaskModeGeneration)
+        newTaskModelId.value = agentChanged ? undefined : previous.modelId
+        void syncNewTaskModel(visibleAgentId, agentChanged ? undefined : previous.modelId, newTaskModeGeneration)
         // 已有本地工作区（技术方案 2026-11-17）：预填 LOCAL 时拉取，供列表 / 守卫与
         // 发送时设备沿用解析（Electron 也要拉，见 enterNewTaskMode 同处注释）
         if (newTaskMode.value === 'LOCAL') {
