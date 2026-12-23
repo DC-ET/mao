@@ -1,3 +1,4 @@
+import { ElMessage } from 'element-plus'
 import { authFetch } from './auth-fetch'
 import { apiBaseUrl as resolveApiBaseUrl } from './api-base'
 
@@ -20,12 +21,10 @@ export async function downloadSessionJsonl(sessionId: string): Promise<void> {
   const type = resp.headers.get('content-type') || ''
   if (resp.status === 413 || type.includes('application/json')) {
     const body = await resp.json().catch(() => null) as { message?: string } | null
-    const { ElMessage } = await import('element-plus')
     ElMessage.error(body?.message || (resp.status === 413 ? '导出内容过大，请改用分享链接' : '导出失败'))
     return
   }
   if (!resp.ok) {
-    const { ElMessage } = await import('element-plus')
     ElMessage.error('导出失败')
     return
   }

@@ -82,7 +82,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { isElectronClient } from '../../utils/platform'
 import type { DesktopPrefs } from '../../types/desktop'
 
@@ -131,7 +131,6 @@ async function onCloseToTrayChange(value: string | number | boolean) {
   const closeToTray = value === 'quit' ? 'quit' : 'tray'
   if (closeToTray === 'quit') {
     try {
-      const { ElMessageBox } = await import('element-plus')
       await ElMessageBox.confirm(
         '切换为「直接退出」后，关闭窗口即结束应用。仍要切换吗？',
         '关窗行为',

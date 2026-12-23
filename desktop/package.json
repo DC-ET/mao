@@ -8,7 +8,7 @@
     "dev": "vite",
     "dev:electron": "concurrently \"vite --port 5201\" \"wait-on http://localhost:5201 && env -u ELECTRON_RUN_AS_NODE NODE_ENV=development electron .\"",
     "prebuild": "node scripts/sync-embed-sdk.cjs",
-    "build": "vue-tsc -b && vite build && node scripts/check-main-chunk.mjs",
+    "build": "vue-tsc -b && vite build && node scripts/check-main-chunk.mjs && node scripts/check-dynamic-imports.mjs",
     "dist": "electron-builder",
     "preview": "vite preview",
     "test:unit": "vitest run && node --test \"electron/*.test.cjs\"",

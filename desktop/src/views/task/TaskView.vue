@@ -153,6 +153,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useAuthStore } from '../../stores/auth'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
 import { isElectronClient } from '../../utils/platform'
+import { getLocalDeviceId } from '../../utils/device-info'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { persistedContextWindow } from '../../stores/session/context-window'
 import { useDraftStore } from '../../stores/draft'
@@ -1498,7 +1499,10 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   // （Electron 可自己挑目录，不回落）。
   let mode = normalizeNewTaskMode(resolved.executionMode)
   newTaskLocalWorkspaces.value = await sessionStore.fetchLocalWorkspaces()
-  const { getLocalDeviceId } = await import('../../utils/device-info')
+  // 静态导入：Vite 8/Rolldown 会把 device-info 并进 entry chunk，跨 chunk 动态 import 后
+  // 按原导出名取 .getLocalDeviceId 得到 undefined（entry 只导出混淆名），生产构建直接
+  // TypeError 中断本函数：initialLoading 永不置 false（刷新卡「正在加载历史对话…」）、
+  // 云端项目列表永不拉取（新建态骨架不消失）。
   await sessionStore.fetchMyDevices(await getLocalDeviceId())
   if (generation !== newTaskModeGeneration) return
   if (mode === 'LOCAL' && resolved.targetDeviceId) {
@@ -2028,6 +2032,20 @@ watch(getRouteWatchState, async (state, prev) => {
           void sessionStore.fetchLocalWorkspaces().then((list) => {
             if (!sessionIdParam.value && !indexError.value) {
               newTaskLocalWorkspaces.value = list
+            }
+          })
+        }
+        // 云端工作区列表：这条快速预填路径不经过 enterNewTaskMode，而列表是新建态工作区
+        // 选择器的事实源，不补拉会让面板一直停在骨架（2026-12-23）。不按当前执行模式跳过：
+        // 预填 LOCAL 后切「云端」同样需要列表。有缓存直接回显，无缓存拉取后落地。
+        const cachedProjects = sessionStore.cloudProjectsCache
+        if (cachedProjects) {
+          newTaskCloudProjects.value = cachedProjects
+        } else {
+          newTaskCloudProjects.value = null
+          void sessionStore.fetchCloudProjects().then((projects) => {
+            if (!sessionIdParam.value && !indexError.value) {
+              newTaskCloudProjects.value = projects
             }
           })
         }

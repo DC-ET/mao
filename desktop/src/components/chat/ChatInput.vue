@@ -208,6 +208,7 @@
 
 <script setup lang="ts">
 import { isElectronClient as isElectronClientApi } from '../../utils/platform'
+import { getLocalDeviceId } from '../../utils/device-info'
 import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, nextTick, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import { shouldDeferFocusToSearchJump } from '../../composables/searchJumpFocus'
@@ -1215,7 +1216,6 @@ function handleContinue() {
 async function handleModeChange(mode: string) {
   if (mode === 'LOCAL' && !isElectronClientLocal) {
     if (sessionStore.canCreateLocalDevices().length === 0) {
-      const { getLocalDeviceId } = await import('../../utils/device-info')
       await sessionStore.fetchMyDevices(await getLocalDeviceId())
     }
     if (sessionStore.canCreateLocalDevices().length === 0) {
