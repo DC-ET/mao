@@ -11,7 +11,7 @@ spring:
     # 单条 SQL / 事务控制的空闲超时（ms）：DB 失联或锁等待时超过该时间即中断并快速失败，0=不限制
     query-timeout: ${MYSQL_QUERY_TIMEOUT_MS:30000}
     hikari:
-      maximum-pool-size: 20
+      maximum-pool-size: 50
       minimum-idle: 5
       connection-timeout: 10000
       idle-timeout: 300000
