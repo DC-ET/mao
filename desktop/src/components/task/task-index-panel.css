@@ -742,12 +742,7 @@
   pointer-events: auto;
 }
 
-@media (hover: none) {
-  .task-index-panel .session-item:not(.is-selecting) .row-favorite-star.is-idle {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
+
 
 .task-index-panel .row-time {
   font-size: var(--panel-text-meta);
