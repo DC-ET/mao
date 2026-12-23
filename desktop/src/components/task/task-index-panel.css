@@ -694,12 +694,28 @@
   min-width: 0;
 }
 
+.task-index-panel .row-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* 收藏星标：贴在头像左上角，圆形底托把星与头像分隔开，避免与右下角智能体角标打架 */
 .task-index-panel .row-favorite-star {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
-  flex: 0 0 auto;
-  margin-left: 3px;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--panel-surface);
+  box-shadow: 0 0 0 1px var(--panel-line);
   color: var(--aw-warning);
+  pointer-events: none;
 }
 
 .task-index-panel .row-time {

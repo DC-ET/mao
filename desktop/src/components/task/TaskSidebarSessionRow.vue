@@ -26,16 +26,26 @@
       :title="canSelect ? '' : '运行中或已归档的任务不能批量归档'"
       @click.stop="toggleSelect(session)"
     />
-    <TaskSidebarAvatar
-      :mark="mark"
-      :tone="tone"
-      size="session"
-      :running="status === 'running'"
-      :image-url="sessionAvatarUrl"
-      :agent-mark="agentMark"
-      :agent-image-url="imageUrl"
-      :agent-title="agent?.name || session.agentName"
-    />
+    <span class="row-avatar-wrap">
+      <TaskSidebarAvatar
+        :mark="mark"
+        :tone="tone"
+        size="session"
+        :running="status === 'running'"
+        :image-url="sessionAvatarUrl"
+        :agent-mark="agentMark"
+        :agent-image-url="imageUrl"
+        :agent-title="agent?.name || session.agentName"
+      />
+      <span
+        v-if="session.isFavorite"
+        class="row-favorite-star"
+        title="已收藏"
+        aria-label="已收藏"
+      >
+        <el-icon :size="10"><StarFilled /></el-icon>
+      </span>
+    </span>
     <span class="row-main">
       <span class="row-top">
         <input
@@ -48,14 +58,6 @@
         />
         <span v-else class="row-title session-title">
           <span v-for="(part, index) in primaryParts" :key="index" :class="{ 'filter-hit': part.hit }">{{ part.text }}</span>
-        </span>
-        <span
-          v-if="session.isFavorite"
-          class="row-favorite-star"
-          title="已收藏"
-          aria-label="已收藏"
-        >
-          <el-icon :size="12"><StarFilled /></el-icon>
         </span>
         <span class="row-top-right">
           <span class="row-time">{{ timeText }}</span>
