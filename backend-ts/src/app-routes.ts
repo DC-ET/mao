@@ -307,6 +307,8 @@ export interface RouteDeps {
   /** 当前执行连接的 clientType（electron / cli）；会话 VO 的 executorClientType 快照用。 */
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
   deviceService?: DeviceService;
+  /** 会话创建成功后跨端广播（多端实时同步，2026-12-23）；缺省时静默跳过。 */
+  notifySessionCreated?: (userId: number, session: import('./session/session-vo.js').SessionVO) => void;
   treeSignalPublisher: SessionTreeSignalPublisher;
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18） */
   localFileFetch: import('./harness/local/local-file-fetch.service.js').LocalFileFetchService;
@@ -626,6 +628,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       getExecutorClientType: deps.getExecutorClientType,
       getTerminalHost: deps.getTerminalHost,
       deviceService: deps.deviceService,
+      notifySessionCreated: deps.notifySessionCreated,
     });
     if (deps.deviceService != null) {
       registerDeviceRoutes(api, deps.deviceService);

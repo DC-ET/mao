@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { decodeBrowserFrameBinary } from '@mao/contracts'
 import type { BrowserQualityControl, BrowserQualityLevel } from '@mao/contracts'
-import { useSessionStore, type TaskPhase } from '../stores/session'
+import { useSessionStore, type TaskPhase, type Session } from '../stores/session'
 import { useBrowserLiveStore } from '../stores/browserLive'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
@@ -1849,6 +1849,24 @@ export function useStreamWS() {
           }
         }
         break
+
+      case 'session_created': {
+        // 多端实时同步（2026-12-23）：其他端或发起端经 HTTP 新建会话后，服务端广播此事件。
+        // 发起端本地已按 HTTP 响应写入列表，upsertSessionEntity + standardSessionIds 均幂等去重。
+        const newSession = data?.session as Session | undefined
+        if (newSession && newSession.id != null) {
+          const sid = String(newSession.id)
+          sessionStore.upsertSessionEntity(newSession)
+          if (!sessionStore.standardSessionIds.includes(sid)) {
+            sessionStore.standardSessionIds = [sid, ...sessionStore.standardSessionIds]
+          }
+          if (sessionStore.focusLoaded && !sessionStore.focusSessionIds.includes(sid)) {
+            sessionStore.focusSessionIds = [sid, ...sessionStore.focusSessionIds]
+          }
+          sessionStore.bumpGroupMetaForSession(newSession, 1)
+        }
+        break
+      }
 
       case 'side_session_created':
         // Side task session created — dispatch custom event for SideChatPanel to handle

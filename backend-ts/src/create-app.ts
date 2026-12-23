@@ -1435,6 +1435,11 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
     deviceService,
+    // 多端实时同步（2026-12-23）：HTTP 建会话成功后向该用户全部在线连接广播，
+    // 其他端据此把新会话插进列表；发起端按会话 id 幂等去重。
+    notifySessionCreated: (userId: number, session) => {
+      wsRegistry.send(userId, { type: 'session_created', sessionId: session.id ?? null, data: { session } });
+    },
   });
 
   // 待绑定消息恢复：两侧共用同一套 policy（有效期 + 救援窗口 + 只救补投中断）。

@@ -101,6 +101,11 @@ export interface SessionRouteDeps {
    * 缺省（路由单测）时跳过，保持旧惰性认领口径。
    */
   deviceService?: DeviceService;
+  /**
+   * 会话创建成功后的跨端广播（多端实时同步，2026-12-23）：注入回调而非 WS registry，
+   * HTTP 层不依赖 WS 细节。缺省（路由单测 / 旧装配）时静默跳过，不影响创建主流程。
+   */
+  notifySessionCreated?: (userId: number, session: SessionVO) => void;
 }
 
 interface CreateSessionRequest {
@@ -373,6 +378,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       { enforceClientModel: true, enforceClientAgent: true },
     );
     const vos = await enrichSessions([session]);
+    // 多端实时同步：广播给该用户所有在线连接（含发起端）。发起端本地已按 HTTP 响应
+    // 写入列表，前端按会话 id 幂等去重，不会重复插入。
+    deps.notifySessionCreated?.(userId, vos[0]);
     return sendOk(reply, vos[0]);
   });
 
