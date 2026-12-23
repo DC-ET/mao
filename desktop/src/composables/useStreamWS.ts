@@ -652,7 +652,7 @@ export function useStreamWS() {
           ...(electron && device ? { device } : {}),
           // 客户端能力声明（技术方案 2026-11-18 D2）：renderer 有 file_op 执行器才声明。
           // 浏览器 / 安卓不是文件投递候选，capabilities 保持缺省。
-          ...(electron ? { capabilities: ['file_op'] } : {}),
+          ...(electron ? { capabilities: ['file_op', 'local_multi_session'] } : {}),
           // 直播观看意图能力（按需推流方案 §4.1）：声明后端才接受 browser_live_watch 并按
           // 观看记账过滤帧下发；旧后端忽略未知字段恒推（四象限兼容）
           ...(watchChannelReady ? { watchIntent: true } : {}),

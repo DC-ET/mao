@@ -8,7 +8,7 @@ import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusS
 import { clientSessionSource, isElectronClient } from '../../utils/platform'
 import { useBrowserLiveStore } from '../browserLive'
 import { getLocalDeviceInfo } from '../../utils/device-info'
-import type { SessionDispatchSnapshot } from '@mao/contracts'
+import type { DeviceLocalWorkspaceVo, MyDevicesVo, MyLocalDeviceVo, SessionDispatchSnapshot } from '@mao/contracts'
 import { normalizeId, normalizeSession, persistLastSession, LAST_SESSION_KEY, ACTIVE_PHASES, DEFAULT_GROUP_PREVIEW, DEFAULT_GROUP_PAGE_SIZE } from './types'
 import type { Session, SessionEnvironmentInfo, SessionGroupMeta, CloudProject, LocalWorkspaceSummary, TaskPhase } from './types'
 import { persistedContextWindow } from './context-window'
@@ -760,18 +760,17 @@ export function createSessionListModule(ctx: {
       // ② 无沿用目标（新目录 / 纯历史未绑定工作区）时桌面端绑定本机设备身份（与 mao-agent
       //    共用同一份设备文件）；浏览器端保持缺省不传，交服务端惰性认领
       //    （服务端 normalize 白名单校验，创建即定不可改绑）。
+      const localDevice = isElectronClient() ? await getLocalDeviceInfo() : null
+      if (localDevice?.id) payload.currentDeviceId = localDevice.id
       if (browserLocalTarget != null) {
         // 沿用决策已做出：deviceId 非空沿用该设备；为空 = 该工作区从未绑定，不传（惰性认领）
         if (browserLocalTarget.deviceId) {
           payload.targetDeviceId = browserLocalTarget.deviceId
           if (browserLocalTarget.deviceName) payload.targetDeviceName = browserLocalTarget.deviceName
         }
-      } else if (isElectronClient()) {
-        const device = await getLocalDeviceInfo()
-        if (device) {
-          payload.targetDeviceId = device.id
-          if (device.name) payload.targetDeviceName = device.name
-        }
+      } else if (localDevice) {
+        payload.targetDeviceId = localDevice.id
+        if (localDevice.name) payload.targetDeviceName = localDevice.name
       }
     } else if (executionMode === 'CLOUD') {
       payload.workspaceMode = workspaceMode || 'new'
@@ -852,15 +851,54 @@ export function createSessionListModule(ctx: {
   /** 已有本地工作区条目（技术方案 2026-11-17）：新建下拉与浏览器创建回显共用；
    *  端点不可用（旧后端）或请求失败时清空——浏览器新建 LOCAL 入口随之禁用，回到既有口径。 */
   const localWorkspaces = ref<LocalWorkspaceSummary[]>([])
+  const myDevices = ref<MyDevicesVo>({ localDevices: [], onlineClients: [] })
+  const selectedLocalDeviceId = ref<string | null>(null)
+  const deviceLocalWorkspaces = ref<DeviceLocalWorkspaceVo[]>([])
 
   async function fetchLocalWorkspaces(): Promise<LocalWorkspaceSummary[]> {
     try {
       const { data } = await api.get('/sessions/local-workspaces')
-      localWorkspaces.value = (data || []) as LocalWorkspaceSummary[]
+      localWorkspaces.value = Array.isArray(data) ? data as LocalWorkspaceSummary[] : []
     } catch {
       localWorkspaces.value = []
     }
     return localWorkspaces.value
+  }
+
+  async function fetchMyDevices(deviceId?: string | null): Promise<MyDevicesVo> {
+    try {
+      const { data } = await api.get('/users/me/devices', {
+        params: deviceId ? { deviceId } : undefined,
+      })
+      myDevices.value = (data || { localDevices: [], onlineClients: [] }) as MyDevicesVo
+    } catch {
+      myDevices.value = { localDevices: [], onlineClients: [] }
+    }
+    return myDevices.value
+  }
+
+  async function fetchDeviceLocalWorkspaces(deviceId: string): Promise<DeviceLocalWorkspaceVo[]> {
+    try {
+      const { data } = await api.get(`/users/me/devices/${encodeURIComponent(deviceId)}/local-workspaces`)
+      deviceLocalWorkspaces.value = (data || []) as DeviceLocalWorkspaceVo[]
+    } catch {
+      deviceLocalWorkspaces.value = []
+    }
+    return deviceLocalWorkspaces.value
+  }
+
+  function selectLocalDevice(deviceId: string | null) {
+    selectedLocalDeviceId.value = deviceId
+  }
+
+  function selectedLocalDevice(): MyLocalDeviceVo | null {
+    const id = selectedLocalDeviceId.value
+    if (!id) return null
+    return myDevices.value.localDevices.find((item) => item.deviceId === id) ?? null
+  }
+
+  function canCreateLocalDevices(): MyLocalDeviceVo[] {
+    return myDevices.value.localDevices.filter((item) => item.canCreateLocal)
   }
 
   function setActiveSession(id: string | null) {
@@ -1259,6 +1297,9 @@ export function createSessionListModule(ctx: {
     focusLoading.value = false
     // 登出/换号：清掉持久化的最后查看会话，避免 B 账号冷启动去 fetch A 的会话
     forgetLastSession()
+    myDevices.value = { localDevices: [], onlineClients: [] }
+    selectedLocalDeviceId.value = null
+    deviceLocalWorkspaces.value = []
     // 项目/工作区缓存同样按账号残留（2026-12-06 BUG-4）：条目含上一账号工作区路径与会话数，
     // 换号后选择器会直接回显 A 的项目列表；代次自增作废在途响应。
     cloudProjectsCache.value = null
@@ -1325,6 +1366,14 @@ export function createSessionListModule(ctx: {
     invalidateCloudProjectsCache,
     localWorkspaces,
     fetchLocalWorkspaces,
+    myDevices,
+    selectedLocalDeviceId,
+    deviceLocalWorkspaces,
+    fetchMyDevices,
+    fetchDeviceLocalWorkspaces,
+    selectLocalDevice,
+    selectedLocalDevice,
+    canCreateLocalDevices,
     setActiveSession,
     getLastSessionId,
     forgetLastSession,

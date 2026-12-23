@@ -145,6 +145,8 @@ import { registerLlmCallRoutes } from './usage/llm-call.routes.js';
 import { registerLlmUsageAdminRoutes } from './usage/llm-usage-admin.routes.js';
 import { registerUploadRoutes } from './config/upload.routes.js';
 import { registerSessionRoutes } from './session/session.routes.js';
+import { registerDeviceRoutes } from './device/device.routes.js';
+import type { DeviceService } from './device/device.service.js';
 import { registerBrowserReplayRoutes } from './browser-replay/browser-replay.routes.js';
 import { BrowserReplayService } from './browser-replay/browser-replay.service.js';
 import { BrowserReplayCatalogService } from './browser-replay/browser-replay-catalog.service.js';
@@ -306,6 +308,7 @@ export interface RouteDeps {
   hasDeviceConnection?: (userId: number, deviceId: string) => boolean;
   /** 当前执行连接的 clientType（electron / cli）；会话 VO 的 executorClientType 快照用。 */
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
+  deviceService?: DeviceService;
   treeSignalPublisher: SessionTreeSignalPublisher;
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18） */
   localFileFetch: import('./harness/local/local-file-fetch.service.js').LocalFileFetchService;
@@ -628,7 +631,11 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       hasDeviceConnection: deps.hasDeviceConnection,
       getExecutorClientType: deps.getExecutorClientType,
       getTerminalHost: deps.getTerminalHost,
+      deviceService: deps.deviceService,
     });
+    if (deps.deviceService != null) {
+      registerDeviceRoutes(api, deps.deviceService);
+    }
     // 浏览器直播回放读取（技术方案 2026-11-22 §4.1）：数据源是会话 runtime 目录（无 DB 表），
     // 归属校验走 sessionService.getSession + userId 比对，与 session.routes 同口径
     const browserReplayService = new BrowserReplayService(runtimeResolver, deps.browserReplayArchiveRepository, deps.browserReplayObjectStorage, deps.resolveBrowserReplayStorageConfig);

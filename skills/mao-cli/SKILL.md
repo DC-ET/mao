@@ -76,6 +76,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 - Agent 头像上传与设置（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
 - Agent 系统提示词版本列表与回滚（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
 - 会话 `search` / `messages` 全文检索（管理端 UI 可用）；用户侧会话的 trace / compaction / fork-preview / activities / terminals / local-workspaces / queue 读等 REST（见 [session.md](reference/session.md)「未 CLI 封装的会话接口」）
+- 用户本地设备清单：`GET/DELETE /v1/users/me/devices`、`GET /v1/users/me/devices/:deviceId/local-workspaces`（设置页可用，CLI 暂不封装）
 - 管理端会话文件浏览 6 端点与消息附件下载（见 [admin-session.md](reference/admin-session.md)「未 CLI 封装的排查接口」）
 - 工作区文件写操作与搜索 / 预览 / 下载、owned 族、project 读族、Git 只读族（`status` / `diff` 之外，见 [file.md](reference/file.md)）
 - 工作区 Git 写操作（commit/push/fetch/switch/stash/discard 等，CLI 仅只读诊断）

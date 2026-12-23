@@ -21,20 +21,12 @@
     />
 
     <template v-else>
-      <div class="ws-section-title">本地工作区</div>
-      <!-- 与云端选择器同款列表（2026-12-06）：文件夹头像 + 名称 + 会话数，替代旧下拉。
-           pin-current：桌面端刚选的目录可能还没有历史会话（或会话已清），把它作为首行
-           高亮展示，避免「选了但列表里找不到自己刚选的那条」。 -->
-      <LocalWorkspaceList
+      <LocalDeviceWorkspacePicker
         :model-value="workspace"
-        :local-workspaces="localWorkspaces"
         :is-mobile="isMobile"
-        :pin-current="isElectron"
-        :empty-text="isElectron ? '还没有本地工作区，用下方按钮选择目录创建一个' : '还没有本地工作区，需先在桌面客户端用本地模式创建'"
         @update:model-value="w => emit('update:workspace', w || '')"
+        @pick-local-directory="selectWorkspace"
       />
-      <!-- 仅桌面客户端可挑选任意目录（原生对话框）；浏览器只能复用已有工作区条目 -->
-      <LocalWorkspacePickButton v-if="isElectron" :is-mobile="isMobile" @pick="selectWorkspace" />
       <WorkspaceSummary
         class="ws-local-summary"
         :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
@@ -47,11 +39,9 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { isElectronClient } from '../../utils/platform'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { workspaceTailLabel } from '../../utils/cloud-project'
-import LocalWorkspaceList from './LocalWorkspaceList.vue'
-import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
+import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
 
@@ -75,9 +65,6 @@ const props = withDefaults(defineProps<{
   localWorkspaces: () => [],
   agentId: null,
 })
-
-// 浏览器新建 LOCAL（技术方案 2026-11-17）：无 electronAPI 时只能复用已有本地工作区条目
-const isElectron = isElectronClient()
 
 const emit = defineEmits<{
   'update:cloudProjectKey': [key: string]

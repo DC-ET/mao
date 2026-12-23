@@ -206,12 +206,12 @@ void loadPrefs()
  * 执行位置段整段显隐（技术方案 2026-12-05 §4.7，解 P1-7）：仅 Electron 可挑本地目录、
  * 浏览器/安卓需已有本地工作区条目；两者皆无时隐藏整段，不再放点不动的死按钮。
  */
-const showExecMode = computed(() => isElectronClientLocal || props.localWorkspaces.length > 0)
+const showExecMode = computed(() => true)
 
 /** LOCAL 选项的 hover 说明按端分叉：Electron 本机执行；浏览器复用已有工作区 */
 const localButtonTitle = computed(() => {
   if (isElectronClientLocal) return '工具在本地电脑执行'
-  return '在已有本地工作区新建任务，由其绑定的设备执行'
+  return '选择一台在线本地设备后新建本地任务'
 })
 
 const displayLabel = computed(() => {

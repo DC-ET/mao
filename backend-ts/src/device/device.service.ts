@@ -1,0 +1,244 @@
+import type {
+  DeviceLocalWorkspaceVo,
+  LocalDeviceClientType,
+  MyDevicesVo,
+  MyLocalDeviceVo,
+  MyOnlineClientVo,
+  OnlineClientType,
+} from '@mao/contracts';
+import { BusinessException } from '../common/business-exception.js';
+import { ErrorCode } from '../common/error-code.js';
+import { javaLocalDateTimeString } from '../common/datetime.js';
+import type { LocalWorkspaceSummaryRow } from '../session/types.js';
+import type { DeviceRepository, DeviceUpsertInput, UserLocalDeviceRow } from './device.repository.js';
+
+export const LOCAL_MULTI_SESSION_CAPABILITY = 'local_multi_session';
+
+export interface DevicePresence {
+  hasDeviceConnection(userId: number, deviceId: string): boolean;
+  getExecutorClientType(userId: number, deviceId: string): LocalDeviceClientType | null;
+  canCreateLocal(userId: number, deviceId: string): boolean;
+  listOnlineClients(userId: number): MyOnlineClientVo[];
+}
+
+export interface DeviceWorkspaceSource {
+  listByDevice(userId: number, deviceId: string): Promise<LocalWorkspaceSummaryRow[]>;
+}
+
+export interface RemoteLocalCreateInput {
+  userId: number;
+  source: string | null | undefined;
+  targetDeviceId: string | null;
+  /** 发起端本机设备。HTTP 无法从 JWT 推断本机，新桌面 / CLI 创建时上报。 */
+  currentDeviceId?: string | null;
+  workspace: string | null | undefined;
+}
+
+export interface RemoteLocalCreateSnapshot {
+  targetDeviceName: string;
+  platform: string | null;
+  shell: string | null;
+  osVersion: string | null;
+  isGit: boolean;
+  workspace: string;
+}
+
+const ONLINE_CLIENT_TYPES = new Set<OnlineClientType>(['browser', 'android', 'embed']);
+
+export function normalizeWorkspacePath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '/' || /^[A-Za-z]:[\\/]?$/.test(trimmed)) {
+    return trimmed.replace(/[\\/]+$/, (m) => (trimmed.startsWith('/') ? '/' : m[0] ?? ''));
+  }
+  return trimmed.replace(/[\\/]+$/, '');
+}
+
+export function isAbsoluteLocalPath(raw: string): boolean {
+  const value = raw.trim();
+  return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
+}
+
+export function parseOptionalDeviceField(raw: unknown, maxLen: number): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (value === '' || value.length > maxLen) return null;
+  return value;
+}
+
+export function parseDefaultWorkspace(raw: unknown): string | null {
+  const value = parseOptionalDeviceField(raw, 512);
+  if (value == null || !isAbsoluteLocalPath(value)) return null;
+  return value;
+}
+
+function workspaceTailName(workspace: string): string {
+  const parts = workspace.replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts[parts.length - 1] || workspace;
+}
+
+function asClientType(raw: string): LocalDeviceClientType {
+  return raw === 'cli' ? 'cli' : 'electron';
+}
+
+export class DeviceService {
+  constructor(
+    private readonly repo: DeviceRepository,
+    private readonly presence: DevicePresence,
+    private readonly workspaces: DeviceWorkspaceSource,
+  ) {}
+
+  async upsertFromAuth(input: DeviceUpsertInput): Promise<void> {
+    await this.repo.upsert(input);
+  }
+
+  async touchLastSeen(userId: number, deviceId: string): Promise<void> {
+    await this.repo.touchLastSeen(userId, deviceId);
+  }
+
+  async listMine(userId: number, currentDeviceId?: string | null): Promise<MyDevicesVo> {
+    const rows = await this.repo.listByUser(userId);
+    const current = currentDeviceId != null && currentDeviceId.trim() !== '' ? currentDeviceId.trim() : null;
+    const localDevices: MyLocalDeviceVo[] = rows.map((row) => this.toLocalVo(userId, row, current));
+    localDevices.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return b.lastSeenAt.localeCompare(a.lastSeenAt);
+    });
+    return {
+      localDevices,
+      onlineClients: this.presence.listOnlineClients(userId),
+    };
+  }
+
+  async removeMine(userId: number, deviceId: string): Promise<void> {
+    const row = await this.repo.findByUserAndDevice(userId, deviceId);
+    if (row == null) {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
+    }
+    if (this.presence.hasDeviceConnection(userId, deviceId)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '在线设备不能移除，请先退出该设备上的 Mao');
+    }
+    await this.repo.deleteByUserAndDevice(userId, deviceId);
+  }
+
+  async listDeviceWorkspaces(userId: number, deviceId: string): Promise<DeviceLocalWorkspaceVo[]> {
+    const row = await this.repo.findByUserAndDevice(userId, deviceId);
+    if (row == null) {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
+    }
+    const summaries = await this.workspaces.listByDevice(userId, deviceId);
+    const defaultPath = row.defaultWorkspace != null && row.defaultWorkspace !== ''
+      ? normalizeWorkspacePath(row.defaultWorkspace)
+      : null;
+    const items: DeviceLocalWorkspaceVo[] = summaries.map((item) => ({
+      workspace: item.workspace,
+      name: workspaceTailName(item.workspace),
+      sessionCount: Number(item.sessionCount),
+      isDefault: defaultPath != null && normalizeWorkspacePath(item.workspace) === defaultPath,
+      isGit: item.isGit == null ? null : Number(item.isGit) === 1,
+    }));
+    if (defaultPath != null && !items.some((item) => normalizeWorkspacePath(item.workspace) === defaultPath)) {
+      items.unshift({
+        workspace: row.defaultWorkspace!,
+        name: '默认目录',
+        sessionCount: 0,
+        isDefault: true,
+        isGit: false,
+      });
+    }
+    return items;
+  }
+
+  /**
+   * 用户 HTTP 创建 LOCAL 主会话的校验（技术方案 2026-12-23 D13–D15）。
+   * 无 targetDeviceId 的旧客户端保持惰性认领。
+   * 本机豁免仅当 source 为 desktop/cli 且目标就是发起端本机；桌面给其他设备新建走远程校验。
+   * 返回远程创建时应覆盖的环境快照；本机豁免 / 旧客户端返回 null（沿用请求体）。
+   */
+  async assertHttpLocalCreate(input: RemoteLocalCreateInput): Promise<RemoteLocalCreateSnapshot | null> {
+    const workspace = typeof input.workspace === 'string' ? input.workspace.trim() : '';
+    if (workspace.length > 512) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'workspace 长度不能超过 512');
+    }
+    if (input.targetDeviceId == null || input.targetDeviceId === '') {
+      return null;
+    }
+    const source = input.source ?? '';
+    if (source === 'desktop' || source === 'cli') {
+      if (workspace === '' || !isAbsoluteLocalPath(workspace)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'LOCAL 工作区必须是绝对路径');
+      }
+      if (await this.isLocalDeviceCreateExemption(input, workspace)) {
+        return null;
+      }
+    } else if (workspace === '' || !isAbsoluteLocalPath(workspace)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'LOCAL 工作区必须是绝对路径');
+    }
+    const row = await this.repo.findByUserAndDevice(input.userId, input.targetDeviceId!);
+    if (row == null) {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND, '目标设备不存在或不属于当前用户');
+    }
+    if (!this.presence.canCreateLocal(input.userId, input.targetDeviceId!)) {
+      throw new BusinessException(
+        ErrorCode.PARAM_INVALID,
+        '目标设备当前不能远程执行本地任务，请打开桌面客户端或运行 mao-agent local --serve',
+      );
+    }
+    const allowed = await this.listDeviceWorkspaces(input.userId, input.targetDeviceId!);
+    const wanted = normalizeWorkspacePath(workspace);
+    const matched = allowed.find((item) => normalizeWorkspacePath(item.workspace) === wanted);
+    if (matched == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '只能选择该设备已有的本地工作区或默认目录');
+    }
+    return {
+      targetDeviceName: row.deviceName,
+      platform: row.platform,
+      shell: row.shellPath,
+      osVersion: row.osVersion,
+      isGit: matched.sessionCount === 0 ? false : matched.isGit === true,
+      workspace: matched.workspace,
+    };
+  }
+
+  /**
+   * D15：HTTP 看不到 JWT 对应哪台机器。新客户端上报 currentDeviceId；
+   * 未上报时 CLI 仍视为本机新建，桌面仅在设备未登记或路径不在白名单时豁免。
+   */
+  private async isLocalDeviceCreateExemption(input: RemoteLocalCreateInput, workspace: string): Promise<boolean> {
+    const current = input.currentDeviceId != null && input.currentDeviceId !== '' ? input.currentDeviceId : null;
+    if (current != null) {
+      return current === input.targetDeviceId;
+    }
+    if (input.source === 'cli') {
+      return true;
+    }
+    const row = await this.repo.findByUserAndDevice(input.userId, input.targetDeviceId!);
+    if (row == null) {
+      return true;
+    }
+    const allowed = await this.listDeviceWorkspaces(input.userId, input.targetDeviceId!);
+    const wanted = normalizeWorkspacePath(workspace);
+    return !allowed.some((item) => normalizeWorkspacePath(item.workspace) === wanted);
+  }
+
+  private toLocalVo(userId: number, row: UserLocalDeviceRow, currentDeviceId: string | null): MyLocalDeviceVo {
+    const online = this.presence.hasDeviceConnection(userId, row.deviceId);
+    return {
+      deviceId: row.deviceId,
+      deviceName: row.deviceName,
+      platform: row.platform,
+      online,
+      lastClientType: asClientType(row.lastClientType),
+      clientVersion: row.clientVersion,
+      defaultWorkspace: row.defaultWorkspace,
+      lastSeenAt: javaLocalDateTimeString(row.lastSeenAt) ?? String(row.lastSeenAt),
+      current: currentDeviceId != null && currentDeviceId === row.deviceId,
+      removable: !online,
+      canCreateLocal: online && this.presence.canCreateLocal(userId, row.deviceId),
+      executorClientType: online ? this.presence.getExecutorClientType(userId, row.deviceId) : null,
+    };
+  }
+}
+
+export function isOnlineClientType(value: string | null | undefined): value is OnlineClientType {
+  return value != null && ONLINE_CLIENT_TYPES.has(value as OnlineClientType);
+}

@@ -59,6 +59,9 @@ export interface DesktopDeviceInfo {
   name: string
   /** process.platform：darwin / win32 / linux */
   platform: string
+  defaultWorkspace?: string
+  shell?: string
+  osVersion?: string
 }
 
 export interface DesktopPrefsGetResult {

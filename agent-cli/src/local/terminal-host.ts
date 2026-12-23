@@ -46,6 +46,11 @@ export interface TerminalHostOptions {
   deviceId: string;
   /** 本地信任根：cwd 必须等于它或位于其内（复用 executor 的收窄语义） */
   workspace: string;
+  /**
+   * trust-root：附着 CLI，cwd 必须落在启动工作区内。
+   * session：daemon，cwd 只要是绝对路径（服务端下发的会话 workspace）即可。
+   */
+  workspacePolicy?: 'trust-root' | 'session';
   debug?: (msg: string) => void;
   ptyFactory?: PtyFactory;
   /** 测试注入：缺省用真实 ws 连接 */
@@ -368,7 +373,10 @@ export class TerminalHost {
     if (!terminalId || !this.connected || this.socket == null || this.role === 'standby') return;
     if (this.terminals.has(terminalId)) return;
     const cwd = typeof frame.cwd === 'string' && frame.cwd !== '' ? frame.cwd : '';
-    if (!cwd || !isWorkspaceWithin(cwd, this.opts.workspace)) {
+    const allowed = this.opts.workspacePolicy === 'session'
+      ? Boolean(cwd && path.isAbsolute(cwd))
+      : Boolean(cwd && isWorkspaceWithin(cwd, this.opts.workspace));
+    if (!allowed) {
       this.send(this.socket, { type: 'open_failed', terminalId, code: 'CWD_MISSING' });
       return;
     }

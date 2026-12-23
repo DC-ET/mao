@@ -31,8 +31,19 @@ export interface WsAuthFrame {
    * 只约束写/操作类 page_* 工具（见 contracts/page.ts）；读类工具不受此开关控制，始终提供。
    */
   pageEnabled?: boolean;
-  /** 设备身份（仅桌面客户端自报；管理后台在线设备页展示）。浏览器 / 安卓 / CLI 不发送。 */
-  device?: { id: string; name: string; platform: string };
+  /**
+   * 设备身份（Electron 与 mao-agent 自报；管理后台在线设备页展示）。
+   * 浏览器 / 安卓 / 嵌入不发送。defaultWorkspace / shell / osVersion 为可选扩展
+   * （技术方案 2026-12-23）：缺省或非法只让对应字段落空，不丢弃整段设备身份。
+   */
+  device?: {
+    id: string;
+    name: string;
+    platform: string;
+    defaultWorkspace?: string;
+    shell?: string;
+    osVersion?: string;
+  };
   /** 客户端能力名集合（技术方案 2026-11-18 D2）：如 ['file_op']；缺省 = 旧客户端未声明。 */
   capabilities?: string[];
   /**

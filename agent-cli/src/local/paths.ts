@@ -83,3 +83,18 @@ export function isGitWorkspace(workspace: string | undefined): boolean {
 export function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
+
+/** 远程新建 LOCAL 的默认目录（技术方案 2026-12-23 D8）。失败返回 null，不阻断 WS。 */
+export function ensureDefaultWorkspace(): string | null {
+  const dir = path.join(os.homedir(), '.mao', 'workspaces', 'default');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
+export function isAbsoluteLocalPath(raw: string): boolean {
+  return path.isAbsolute(raw);
+}

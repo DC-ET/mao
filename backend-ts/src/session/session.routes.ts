@@ -13,6 +13,7 @@ import { javaLocalDateTimeString } from '../common/datetime.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import { channelWorkspaceProjectKey, listVisibleChannelWorkspaceDirs, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { SessionService } from './session.service.js';
+import type { DeviceService } from '../device/device.service.js';
 import type { ActivityService } from './activity.service.js';
 import type { MessageQueueService } from './message-queue.service.js';
 import type { FeishuInboundQueueViewPort } from '../feishu/types.js';
@@ -95,6 +96,11 @@ export interface SessionRouteDeps {
    * 回调注入；缺省 / 未绑定 / 离线 / 宽限中为 null（前端不据此禁用，点击由 REST 给具体文案）。
    */
   getTerminalHost?: (userId: number, deviceId: string) => TerminalHostAvailability | null;
+  /**
+   * 用户 HTTP 创建 LOCAL 主会话的设备校验（技术方案 2026-12-23 D13–D16）。
+   * 缺省（路由单测）时跳过，保持旧惰性认领口径。
+   */
+  deviceService?: DeviceService;
 }
 
 interface CreateSessionRequest {
@@ -116,6 +122,8 @@ interface CreateSessionRequest {
   /** LOCAL 执行端绑定（创建即定）：deviceId 长度 ≤64 且仅字母数字 / 下划线 / 连字符；deviceName ≤128 去首尾空白。 */
   targetDeviceId?: string | null;
   targetDeviceName?: string | null;
+  /** 发起端本机设备（技术方案 2026-12-23 D15）：用于区分本机新建与给其他设备远程新建。 */
+  currentDeviceId?: string | null;
 }
 
 interface UpdateSessionRequest {
@@ -330,12 +338,35 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       throw new BusinessException(ErrorCode.PARAM_INVALID, "source 仅允许 'web' / 'embed' / 'desktop' / 'cli' / 'android'");
     }
     const targetDeviceId = normalizeTargetDeviceId(body.targetDeviceId);
-    const targetDeviceName = normalizeTargetDeviceName(body.targetDeviceName);
+    const currentDeviceId = normalizeTargetDeviceId(body.currentDeviceId);
+    let targetDeviceName = normalizeTargetDeviceName(body.targetDeviceName);
     await assertOwnedSessionWorkspace(deps.pathSandbox, userId, body.executionMode, body.workspace, deps.existsSessionUnderWorkspace);
+    let workspace = body.workspace;
+    let isGit = body.isGit;
+    let platform = body.platform;
+    let shell = body.shell;
+    let osVersion = body.osVersion;
+    if (body.executionMode === 'LOCAL' && deps.deviceService != null) {
+      const snapshot = await deps.deviceService.assertHttpLocalCreate({
+        userId,
+        source: body.source,
+        targetDeviceId,
+        currentDeviceId,
+        workspace: body.workspace,
+      });
+      if (snapshot != null) {
+        workspace = snapshot.workspace;
+        isGit = snapshot.isGit;
+        platform = snapshot.platform;
+        shell = snapshot.shell;
+        osVersion = snapshot.osVersion;
+        targetDeviceName = snapshot.targetDeviceName;
+      }
+    }
     // agentId/modelId 由 service.createSession 统一 parseEntityId（内部渠道传原始值也走同一入口），route 不预解析。
     const session = await sessionService.createSession(
-      userId, body.agentId, body.title, body.executionMode, body.workspace,
-      body.permissionLevel, body.isGit, body.platform, body.shell, body.osVersion,
+      userId, body.agentId, body.title, body.executionMode, workspace,
+      body.permissionLevel, isGit, platform, shell, osVersion,
       body.modelId, body.cloudProjectKey, body.workspaceMode, body.gitCloneUrl, body.gitBranch,
       body.source as SessionSource | null, targetDeviceId, targetDeviceName,
       // 客户端选择模型的可选性校验只在这里开启；内部通道（飞书/钉钉等）共用 createSession 但不受限。

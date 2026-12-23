@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import type { WsEvent } from './event-types';
 import { resolveDeviceIdentity, type DeviceIdentity } from '../local/device-identity';
+import { buildOsVersion, detectShell, ensureDefaultWorkspace } from '../local/paths';
 import { getCliVersion } from '../util/version';
 import {
   WS_CLIENT_TYPE,
@@ -20,6 +21,11 @@ export interface WsClientOptions {
   client?: string;
   /** 本机设备身份解析（默认读 ~/.mao/agent-cli/device.json）；测试可注入避免落盘 */
   getDevice?: () => DeviceIdentity;
+  /**
+   * auth 能力声明。缺省 `['file_op']`（附着 CLI）。
+   * daemon 另加 `local_multi_session`（技术方案 2026-12-23 D13）。
+   */
+  capabilities?: string[];
   heartbeatIntervalMs?: number;
   silenceTimeoutMs?: number;
   reconnectInitialMs?: number;
@@ -240,13 +246,20 @@ export class WsClient {
         this.lastServerMessageAt = Date.now();
         // 鉴权首帧：token 不进握手 URL，连接后第一条消息必须先于任何业务帧（subscribe 等）。
         // 携带本机设备身份（技术方案 2026-11-05 §4.2）：服务端按设备定向投递 LOCAL 工具请求。
-        const device = this.opts.getDevice?.() ?? resolveDeviceIdentity();
+        const identity = this.opts.getDevice?.() ?? resolveDeviceIdentity();
+        const defaultWorkspace = ensureDefaultWorkspace();
+        const device = {
+          ...identity,
+          ...(defaultWorkspace ? { defaultWorkspace } : {}),
+          shell: detectShell(),
+          osVersion: buildOsVersion(),
+        };
         this.send({
           type: 'auth', token, client,
           device,
           clientVersion: getCliVersion(),
           // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接定向投递文件代理等能力感知请求
-          capabilities: ['file_op'],
+          capabilities: this.opts.capabilities ?? ['file_op'],
         });
         this.startHeartbeat();
         for (const sid of this.subscribed) {

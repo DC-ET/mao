@@ -1,6 +1,6 @@
 # 用户端本地设备管理技术方案
 
-- 状态：评审通过（2026-12-23）。需求可行，方案主路径可行；本版已按代码核对补齐不完善点（各处标注「**评审补充**」/「**评审修正**」）。**本轮不进入功能开发。**
+- 状态：已落地（2026-12-23）。需求可行，方案主路径可行；本版已按代码核对补齐不完善点（各处标注「**评审补充**」/「**评审修正**」）。
 - 日期：2026-12-23
 - 关联方案：
   - [../2026-11/2026-11-05-local-task-device-delegation-technical-design.md](../2026-11/2026-11-05-local-task-device-delegation-technical-design.md)（设备身份、创建即绑定、定向委托；当时明确不做设备列表 / 设备选择器）
@@ -42,7 +42,7 @@
 | D12 | 桌面本机选目录 | Electron 在本机新建 LOCAL 时，仍可用原生对话框挑选任意本机目录。远程选其他设备时不提供远程目录浏览器 |
 | D13 | 远程新建资格（**评审补充**） | 「设备在线」只说明有带该 deviceId 的 WS。远程新建还要求**当前执行连接能服务多会话**：Electron，或声明了 `local_multi_session` 的 `local --serve`。仅交互式 `mao-agent --local` 占着执行连接时，设备仍显示在线，但不能作为新建目标 |
 | D14 | 创建时在线（**评审补充**） | 远程新建 LOCAL 在 `POST /v1/sessions` 时要求目标设备在线且满足 D13。这是相对 2026-11-17「可先创建、发送时再拦离线」的行为收紧，只作用于本方案的远程新建主会话 |
-| D15 | 本机新建豁免（**评审补充**） | `source` 为 `desktop` 或 `cli`，且 `targetDeviceId` 为本机设备时，仍允许任意绝对路径工作区（Electron 选目录 / CLI `--workspace` 或 cwd）。浏览器 / 安卓 / 嵌入不能走这条豁免 |
+| D15 | 本机新建豁免（**评审补充**） | `source` 为 `desktop` 或 `cli`，且 `targetDeviceId` 为本机设备时，仍允许任意绝对路径工作区（Electron 选目录 / CLI `--workspace` 或 cwd）。浏览器 / 安卓 / 嵌入不能走这条豁免。HTTP 无法从 JWT 推断本机，新客户端在 `POST /v1/sessions` 上报 `currentDeviceId`；仅当它等于 `targetDeviceId` 时走本机豁免 |
 | D16 | 校验落点（**评审补充**） | D13–D15 的硬校验只加在用户 HTTP `POST /v1/sessions`。边路任务、分叉、飞书 / 钉钉 / 微信等内部 `createSession` 不走这道门，继续继承父会话或通道既有口径 |
 
 ## 1. 要做 / 不做
@@ -216,7 +216,7 @@ interface MyDevicesVo {
 - 服务端校验：该 `targetDeviceId` 属于当前用户设备清单，且 `canCreateLocal` 为真；否则拒绝创建。
 - `workspace` 必须是该设备已有本地工作区之一，或等于该设备上报的 `defaultWorkspace`。禁止发起端随意填写目标机器上的其他路径。
 - `platform` / `shell` / `osVersion` 以设备表快照为准写入会话，忽略发起端自报值；快照为空则会话对应字段为空。`isGit`：已有工作区沿用代表会话，默认目录为 `false`。服务端不能替远程目录做 git 探测。
-- **本机新建豁免（D15）**：`source` 为 `desktop` 或 `cli`，且 `targetDeviceId` 等于请求所绑设备时，允许 workspace 为任意非空绝对路径，不要求事先出现在工作区列表，也不要求该设备已出现在清单（兼容刚升级、WS 尚未完成首次登记的窗口）。仍要求 workspace 长度 ≤ 512。浏览器 / 安卓 / 嵌入不得使用该豁免。
+- **本机新建豁免（D15）**：`source` 为 `desktop` 或 `cli`，且 `targetDeviceId` 等于请求所绑设备时，允许 workspace 为任意非空绝对路径，不要求事先出现在工作区列表，也不要求该设备已出现在清单（兼容刚升级、WS 尚未完成首次登记的窗口）。仍要求 workspace 长度 ≤ 512。浏览器 / 安卓 / 嵌入不得使用该豁免。HTTP 看不到发起端是哪台机器，新桌面 / CLI 创建时上报 `currentDeviceId`；仅当 `currentDeviceId === targetDeviceId` 时走本机豁免。桌面给其他设备新建即使 `source=desktop` 也走远程校验与设备快照。未上报 `currentDeviceId` 时：`cli` 仍视为本机新建；`desktop` 仅在目标设备尚未登记、或 workspace 不在该设备白名单时豁免。
 - 无 `targetDeviceId` 的旧客户端 LOCAL 创建：保持今天的惰性认领，不套远程白名单，避免旧包立刻 400。新桌面 dist 与新 CLI 必须带本机 `targetDeviceId`。
 
 创建时设备必须可远程执行，避免建出一台已经离线、或只有附着 CLI 在跑、默认目录也还没创建成功的会话。已有会话在设备离线时仍可先打开，发送继续走现有离线拦截。

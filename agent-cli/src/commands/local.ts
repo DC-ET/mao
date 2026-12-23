@@ -3,11 +3,11 @@ import type { CliConfig } from '../args';
 import type { ChatContext } from './chat';
 import { WsClient, type WsClientOptions } from '../ws/ws-client';
 import { LocalExecutor } from '../local/executor';
-import { ensureWorkspaceTrusted } from '../local/trust';
 import { resolveDeviceIdentity, type DeviceIdentity } from '../local/device-identity';
+import { ensureDefaultWorkspace } from '../local/paths';
 import { TerminalHost, type TerminalHostOptions } from '../local/terminal-host';
 import { DEFAULT_REMOTE_APPROVAL_TIMEOUT_MS, type ApprovalPolicy } from '../local/approval';
-import { CliError, EXIT } from '../util/exit-codes';
+import { EXIT } from '../util/exit-codes';
 
 /** 不按 sessionId 过滤、直接交给唯一 LocalExecutor 的事件。 */
 export const DAEMON_ROUTED_EVENTS = new Set([
@@ -48,7 +48,7 @@ export function buildDaemonApprovalPolicy(
 }
 
 export function approvalModeLabel(policy: ApprovalPolicy): string {
-  if (policy.yolo || policy.force) return '--yolo 自动放行（仍不豁免工作区信任与默认拒绝清单）';
+  if (policy.yolo || policy.force) return '--yolo 自动放行（仍不豁免默认拒绝清单）';
   if (policy.onApproval === 'fail') return '需要审批时立即拒绝';
   if (policy.onApproval === 'remote') {
     const ms = policy.remoteApprovalTimeoutMs != null && policy.remoteApprovalTimeoutMs > 0
@@ -87,14 +87,9 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
     return EXIT.GENERAL;
   }
 
-  const trustRoot = resolveDaemonWorkspace(cfg.workspace);
-  try {
-    await ensureWorkspaceTrusted(trustRoot, false);
-  } catch (err) {
-    writeErr(err instanceof Error ? err.message : String(err));
-    writeErr('重新启动: mao-agent local --serve');
-    return err instanceof CliError ? err.exitCode : EXIT.GENERAL;
-  }
+  // --workspace 不再作为信任根（技术方案 2026-12-23 D10）；参数保留为空操作以免旧脚本失败。
+  const fallbackWorkspace = resolveDaemonWorkspace(cfg.workspace);
+  const defaultWorkspace = ensureDefaultWorkspace();
 
   let account = '（未能读取账号）';
   try {
@@ -114,13 +109,15 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
       ctx.logger.warn(`连不上服务器（已重试 ${n} 次）。检查网络，或 mao-agent login 后重试。`);
     },
     ...(hooks.getDevice ? { getDevice: hooks.getDevice } : {}),
+    capabilities: ['file_op', 'local_multi_session'],
   };
   const ws = hooks.createWs?.(wsOpts) ?? new WsClient(wsOpts);
   const executor = new LocalExecutor({
     ws,
     getToken: ctx.getToken,
     baseUrl: ctx.baseUrl,
-    workspace: trustRoot,
+    workspace: fallbackWorkspace,
+    workspacePolicy: 'session',
     policy,
     onApprovalDenied: () => {
       writeErr('审批未通过，守护进程继续运行');
@@ -151,7 +148,7 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
     const toolName = String(evt.data?.toolName ?? '');
     const requested = typeof evt.data?.workspace === 'string' && evt.data.workspace.trim() !== ''
       ? evt.data.workspace
-      : trustRoot;
+      : (defaultWorkspace ?? fallbackWorkspace);
     const started = Date.now();
     toolCount += 1;
     void executor.handleEvent(evt).finally(() => {
@@ -173,7 +170,8 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
     baseUrl: ctx.baseUrl,
     getToken: ctx.getToken,
     deviceId: device.id,
-    workspace: trustRoot,
+    workspace: fallbackWorkspace,
+    workspacePolicy: 'session',
     debug: cfg.debug ? (message) => ctx.logger.debug(message) : undefined,
   });
   terminalHost?.start();
@@ -223,7 +221,7 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
     'mao-agent 常驻本地执行端',
     `账号: ${account}`,
     `设备: ${device.name} (${device.id})`,
-    `信任根: ${trustRoot}`,
+    `默认目录: ${defaultWorkspace ?? '（未能创建，远程默认目录不可用）'}`,
     `审批: ${approvalModeLabel(policy)}`,
     '已接管本机 LOCAL 执行连接（谁最后连接谁执行；桌面端后启动会夺回，关闭桌面端后本进程自动接回）',
   ].join('\n'));

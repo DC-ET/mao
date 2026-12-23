@@ -112,7 +112,7 @@ describe('useStreamWS Electron auth device', () => {
       client: 'electron',
       device: { id: 'dev-electron', name: 'Mac A', platform: 'darwin' },
       // 客户端能力声明（技术方案 2026-11-18 D2）：renderer 有 file_op 执行器，显式声明走分层投递档 1
-      capabilities: ['file_op'],
+      capabilities: ['file_op', 'local_multi_session'],
       clientVersion: '0.0.532',
     })
     // 首帧必须是 auth：设备身份在 IPC 异步返回后才发，期间不得有业务帧抢先

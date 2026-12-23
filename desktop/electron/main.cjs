@@ -1484,11 +1484,25 @@ ipcMain.handle('desktop-prefs-get', () => {
 
 // 本机设备身份（技术方案 2026-11-05 §4.2）：deviceId 首次取用时生成并落盘（ensure），
 // 名字用主机名、平台用 process.platform——渲染层 WS auth 帧与建 LOCAL 会话时携带。
+function ensureDesktopDefaultWorkspace() {
+  const dir = path.join(os.homedir(), '.mao', 'workspaces', 'default')
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    return dir
+  } catch {
+    return null
+  }
+}
+
 ipcMain.handle('device-info-get', () => {
+  const defaultWorkspace = ensureDesktopDefaultWorkspace()
   return {
     id: desktopPrefsLib.ensureDesktopDeviceId(app.getPath('userData')),
     name: os.hostname(),
     platform: process.platform,
+    ...(defaultWorkspace ? { defaultWorkspace } : {}),
+    shell: detectShell(),
+    osVersion: buildOsVersion(),
   }
 })
 

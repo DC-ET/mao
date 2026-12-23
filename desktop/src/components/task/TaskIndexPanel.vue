@@ -595,7 +595,7 @@ const emit = defineEmits<{
   newTask: []
   retry: []
   'update:listMode': [mode: 'standard' | 'focus' | 'folded' | 'favorite']
-  newTaskFromGroup: [payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number }]
+  newTaskFromGroup: [payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number; targetDeviceId?: string }]
 }>()
 
 const router = useRouter()
@@ -1757,7 +1757,10 @@ async function onGroupNewTask(group: { sessions: Session[] }) {
     workspace: carriedWorkspace || undefined,
     reuseWorkspace: carriedWorkspace ? true : undefined,
     permissionLevel: source.permissionLevel,
-    modelId: source.modelId
+    modelId: source.modelId,
+    targetDeviceId: source.executionMode === 'LOCAL' && source.targetDeviceId
+      ? source.targetDeviceId
+      : undefined,
   })
 }
 

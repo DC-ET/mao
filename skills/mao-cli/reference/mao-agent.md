@@ -50,7 +50,7 @@ mao-agent --local -p "列出当前目录" --yolo --output-format json
 mao-agent ls
 mao-agent resume                   # 最近更新会话（按 updatedAt）
 mao-agent status
-mao-agent local --serve --workspace ~/proj
+mao-agent local --serve
 ```
 
 ## 常驻本地执行端
@@ -58,33 +58,31 @@ mao-agent local --serve --workspace ~/proj
 桌面客户端不在线、但仍要在本机跑 LOCAL 任务时，用一个常驻进程替本机全部已绑定该设备的 LOCAL 会话执行工具。多个本地任务也共用这一个进程，不必一个会话开一个终端。常驻进程同样接管移动端 / 浏览器发起的**文件浏览**（只读：文件树、打开文本文件、`@` 文件引用；不缩放大图片，超过回帧上限的图片提示「文件过大」，桌面端会缩放后展示）；交互 REPL 模式只接管当前所在会话的文件浏览，跨会话请用 `local --serve`。旧版 mao-agent 没有该能力，移动端会提示升级。常驻与交互式 LOCAL 进程同时是**中继终端主机**（2026-11-19 起）：移动端 / 浏览器可在绑定设备上开本机 shell（PTY 在 mao-agent 进程里，`local --serve` 服务本机全部 LOCAL 任务，交互 REPL 也是进程级、不受当前会话限制——与文件浏览的「REPL 只处理当前会话」不是同一条规则）。仅 LOCAL 模式启动，CLOUD 模式不连接主机通道；桌面客户端与 mao-agent 同机同时在线时桌面优先，mao-agent 待命。node-pty 为可选依赖：安装失败不影响工具执行与文件代理，只是远程终端提示「终端启动失败」。若 node-pty 已装好但 spawn-helper 丢了可执行位（表现为 `require` 成功、首次开终端报「终端启动失败」），0.2.0 起启动加载时自动补 x 位，无需手动 `chmod`。旧版收到升级提示。
 
 ```bash
-# 先在交互终端信任工作区（或把路径写入 trustedWorkspaces）
-mao-agent --local
-# 然后常驻。默认等桌面 / 安卓 / Web 投票；无人值守加 --yolo
-mao-agent local --serve --workspace ~/proj
-mao-agent local --serve --workspace ~/proj --yolo
+# 常驻。默认等桌面 / 安卓 / Web 投票；无人值守加 --yolo
+mao-agent local --serve
+mao-agent local --serve --yolo
 ```
 
 | 参数 | 说明 |
 |------|------|
-| `--workspace <dir>` | 信任根，默认当前目录。服务端下发的工作区必须等于它或在它里面。相对路径按启动时的 cwd 解析 |
+| `--workspace <dir>` | 兼容保留，不再作为信任根。daemon 按每次请求的会话 workspace 执行 |
 | `--on-approval remote\|fail` | 默认 `remote`：需审批时不弹窗，等其他已连接端投票。`fail` 立即拒绝。不允许 `ask`（没有审批界面） |
 | `--approval-timeout-ms <ms>` | remote 的等待上限，默认 300000。超时后拒绝，进程不退出 |
-| `--yolo` / `--force` | 自动放行服务端要求的审批。不豁免工作区信任和默认拒绝清单 |
+| `--yolo` / `--force` | 自动放行服务端要求的审批。不豁免默认拒绝清单 |
 
-信任根必须已经信任。常驻进程不会自己问「是否信任」，未信任直接退出。先在交互终端对同一目录运行 `mao-agent --local` 并输入 y，或把绝对路径写入 `~/.mao/agent-cli/config.json` 的 `trustedWorkspaces`。多个互不包含的仓库，把信任根指到它们的共同父目录。
+`local --serve` 不再要求 `trustedWorkspaces`，启动也不会询问信任。交互式 `mao-agent --local` 仍会对未信任目录询问。daemon 会创建并上报默认目录 `~/.mao/workspaces/default`，并声明可服务多会话。
 
 和桌面客户端的关系：同一台机器谁最后连上，谁执行。daemon 后启动会接管桌面端正在执行的 LOCAL 工具；桌面端再打开会夺回；关掉桌面端后，还在跑的 daemon 自动接回。一个设备只留一个常驻进程。被顶掉的那个进程仍在，但收不到工具请求。执行机自己的桌面窗口看不到「谁在执行」的横幅，到安卓或浏览器上看。
 
 审批：remote 模式下普通工具、shell 的每一步、stdio MCP 拉起都会等其他端投票。投票选「总是允许」只放行这一次，不会让别的会话跳过审批。连接在等待中断开会立刻失败，不会干等满超时。无人值守时没有人投票，最长挂到超时；收件箱和约 3 分钟的外推提醒仍会走，但更稳妥的是 `--yolo` 或把会话权限设为 `FULL`。
 
-信任根外的目录：工具请求会以「不在本地工作区内」失败。技能同步和 MCP 同步不回包，避免一份失败回包把同机桌面端的成功结果判负。若当时只有 daemon 在线，技能同步大约 60 秒后失败，MCP 同步超时后这一轮 MCP 工具不可用，会话里的其他工具仍会因工作区越界失败。
+daemon 以该次请求的会话 workspace 为根：`shell` 的 cwd、中继终端、文件树代理仍不能越出该会话目录。`read_file` 等文件工具的绝对路径口径与原来相同。
 
 安全：常驻进程等于把自己账号的远端会话接到本机 shell。只在自己的机器上跑，不要用 root，也不要放进登录项。示例（自行安装，仓库不提供安装命令）：
 
 ```bash
 # 前台确认可用后，再放到后台
-nohup mao-agent local --serve --workspace "$HOME/proj" >>"$HOME/.mao/agent-cli/daemon.log" 2>&1 &
+nohup mao-agent local --serve >>"$HOME/.mao/agent-cli/daemon.log" 2>&1 &
 ```
 
 macOS launchd / Linux systemd 由使用者自己写单元，工作目录和 `--workspace` 用绝对路径，并保证先 `mao-agent login`。
@@ -265,7 +263,7 @@ emoji / CJK 按整字符删除；粘贴多行文本原样进入草稿。
 - **同文件并行写串行化**：同一轮对同一路径的 `write_file` / `edit_file` 按绝对路径排队，避免后写者基于旧内容覆盖先写者
 - **用户消息文件化（`dump_user_messages`）**：服务端调用该工具时委托本机写 `~/.mao/agent-cli/runtime/<sessionId>/userMessages/user-message-<消息id>.txt`（同名覆盖、按消息 id 幂等；落点固定在会话 runtime 内，无需审批），返回的绝对路径可直接用 `read_file` / `grep_search` 或 shell 读取
 - **写回保留原文件行尾**：已有文件的 CRLF / BOM 会在 `write_file` / `edit_file` 时保留（云端工具同样如此）；新建文件按模型给出的 LF 写入
-- **工作区以本地为权威**：服务端下发的 workspace 只能等于本地工作区或位于其内部，否则该次工具调用直接失败（`拒绝服务端下发的工作区 ...`）
+- **工作区以本地为权威**：交互式 `--local` 下，服务端下发的 workspace 只能等于本地启动工作区或位于其内部，否则该次工具调用直接失败。`local --serve` 以该次请求的会话 workspace 为根，不再用启动目录做机器级信任墙
 - **shell 内注入会话凭据**：子进程环境 = 登录 shell 的 PATH + `TERM=dumb` / `PS1=''`，再叠加服务端随 `tool_execute` 帧下发的会话环境包——`MAO_TOKEN`（每条命令前现签的短效 shell JWT，2 小时）、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`LARKSUITE_CLI_*`、`GIT_TOKEN_*` + `GIT_ASKPASS`（脚本落本机）、`MAO_BASE_URL`、`MAO_TASK_NAME`、`MAO_SESSION_ID` / `MAO_SESSION_WORKSPACE` 及三层环境变量，与 CLOUD / 桌面 Electron 同注入面。无环境包（旧后端 / 未派发）时退回纯本机环境，需自行 `mao login`（读 `~/.mao/auth.json`）
 - **MCP**：本地 stdio 服务器启动前需过审批；子进程环境为白名单（PATH / HOME / LANG / LC_* / TERM / TMPDIR / TZ / USER / LOGNAME + Windows 若干 + 该 server 显式声明的 `env`）；stdio 传输为行分隔 JSON；单服务器连接超时 45s、工具调用 120s；超时或退出杀整个进程组
 - **设备身份（0.0.439+）**：`mao-agent` 作为 LOCAL 执行端，首次运行时在本机生成 `deviceId`（UUID）并持久化到 `~/.mao/agent-cli/device.json`（可删，删除后视为新设备）；WS 握手首帧 auth 上报 `{ id, name(主机名), platform }`，`--local` 创建会话时绑定本机设备——任务创建后只能由该设备执行，不可改绑。历史无绑定的 LOCAL 会话在连接设备/唯一在线同平台设备时惰性认领。

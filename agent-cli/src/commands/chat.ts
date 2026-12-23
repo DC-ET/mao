@@ -510,6 +510,7 @@ export async function resolveSessionTarget(
     const device = resolveDeviceIdentity();
     request.targetDeviceId = device.id;
     request.targetDeviceName = device.name;
+    request.currentDeviceId = device.id;
   }
   if (opts.deferCreate) {
     // 交互新建：先给草稿（banner / 状态栏据此展示），第一条消息前才真正落库。
