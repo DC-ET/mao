@@ -17,7 +17,7 @@ const HELP = `用法:
   mao session groups [--keyword] [--status] [--preview-limit]
   mao session list --group-key <key> [--keyword] [--status] [--offset] [--limit]
   mao session get --id <id>
-  mao session create --agent-id <id> --execution-mode LOCAL|CLOUD [选项...]   # 可选 --source web|embed|desktop|cli|android、--target-device-id/name
+  mao session create --agent-id <id> --execution-mode LOCAL|CLOUD [选项...]   # 可选 --source web|embed|desktop|cli|android、--target-device-id/name、--current-device-id
   mao session update --id <id> [--title] [--summary] [--project-key] [--permission-level] [--model-id] [--agent-id] [--memory-injection-disabled true|false] [--avatar-url <路径|URL> | --clear-avatar]
   mao session delete --id <id>
   mao session mark-read --id <id>
@@ -122,6 +122,7 @@ async function handle(ctx) {
         source,
         targetDeviceId: optionalString(flags, 'target-device-id'),
         targetDeviceName: optionalString(flags, 'target-device-name'),
+        currentDeviceId: optionalString(flags, 'current-device-id'),
       };
 
       if (executionMode === 'LOCAL' && !body.workspace) {

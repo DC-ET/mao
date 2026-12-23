@@ -90,6 +90,7 @@ export interface WsHandlerDeps {
   sessionShellEnvOf?: (input: {
     userId: number; sessionId: number; workspace: string | null | undefined; taskName?: string | null;
   }) => Promise<unknown | null>;
+  deviceRegistry?: import('./session/ws/streaming-ws-handler.js').WsHandlerDeps['deviceRegistry'];
 }
 
 export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
@@ -102,6 +103,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     skillSync, localSkills, localAgentsMd, mcpSync, routingMcpClient,
     agentRepo, modelRepo, userRepo, agentExecutor, budgetService, scheduledService,
     openTriggerSettle, openCallSettle, sessionShellEnvOf,
+    deviceRegistry,
   } = deps;
 
   const wsHandler = new StreamingWsHandler({
@@ -167,6 +169,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     agentExecutor: (fn: () => Promise<void>) => agentExecutor.submit(fn),
     mcpSyncTimeoutSeconds: cfg.app.mcp.syncTimeoutSeconds,
     sessionShellEnvOf,
+    deviceRegistry,
     budgetGate: {
       checkAdmission: async (target: { userId: number | null; agentId: number | null }) => {
         const block = await budgetService.checkAdmission(target);

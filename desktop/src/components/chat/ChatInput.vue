@@ -1157,7 +1157,7 @@ async function handleSend() {
   if (props.executionMode === 'LOCAL' && !isElectronClientLocal && props.isNewTask && !props.workspace) {
     // 浏览器新建 LOCAL（技术方案 2026-11-17）：只能复用已有本地工作区；未选定工作区
     // （远程新建本地目录）不可用。已有 LOCAL 会话允许浏览器接管对话（执行端仍是绑定设备）。
-    ElMessage.error('请先选择一个已有本地工作区（浏览器只能复用桌面端已创建过的目录）')
+    ElMessage.error('请先选择一台在线本地设备和该设备上的工作区或默认目录')
     return
   }
   // 绑定设备离线时前端先拦（技术方案 2026-11-05 §4.1-7，快照语义）；服务端发送校验仍是权威兜底。
@@ -1212,12 +1212,16 @@ function handleContinue() {
   emit('continue')
 }
 
-function handleModeChange(mode: string) {
-  // 浏览器切 LOCAL（技术方案 2026-11-17）：有已有本地工作区条目时放行（复用工作区新建），
-  // 无条目仍拦（远程无法挑选/新建本地目录）
-  if (mode === 'LOCAL' && !isElectronClientLocal && props.localWorkspaces.length === 0) {
-    ElMessage.warning('浏览器端暂无已有本地工作区，请先在桌面客户端创建本地任务')
-    return
+async function handleModeChange(mode: string) {
+  if (mode === 'LOCAL' && !isElectronClientLocal) {
+    if (sessionStore.canCreateLocalDevices().length === 0) {
+      const { getLocalDeviceId } = await import('../../utils/device-info')
+      await sessionStore.fetchMyDevices(await getLocalDeviceId())
+    }
+    if (sessionStore.canCreateLocalDevices().length === 0) {
+      ElMessage.warning('请先在电脑上打开桌面客户端或运行 mao-agent local --serve')
+      return
+    }
   }
   emit('update:executionMode', mode)
 }

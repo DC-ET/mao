@@ -83,21 +83,11 @@
         </template>
         <WorkspacePanel @done="localPickerVisible = false">
           <div class="ws-local-panel">
-            <div class="ws-section-title">本地工作区</div>
-            <LocalWorkspaceList
+            <LocalDeviceWorkspacePicker
               :model-value="workspace"
-              :local-workspaces="localWorkspaces"
               :is-mobile="isTouchDevice"
-              :pin-current="isElectronClient"
-              :empty-text="isElectronClient
-                ? '还没有本地工作区，用下方按钮选择目录创建一个'
-                : '还没有本地工作区，需先在桌面客户端用本地模式创建'"
               @update:model-value="onLocalWorkspaceChange"
-            />
-            <LocalWorkspacePickButton
-              v-if="isElectronClient"
-              :is-mobile="isTouchDevice"
-              @pick="pickLocalDirectory"
+              @pick-local-directory="pickLocalDirectory"
             />
             <WorkspaceSummary
               :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
@@ -118,8 +108,7 @@ import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@elemen
 import AgentSelector from '../task/AgentSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
 import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
-import LocalWorkspaceList from './LocalWorkspaceList.vue'
-import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
+import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
 import WorkspaceSummary from './WorkspaceSummary.vue'
@@ -154,12 +143,12 @@ const props = defineProps<{
 }>()
 
 /** LOCAL radio 与居中态面板同一显隐口径：Electron 可挑目录；浏览器需已有本地工作区条目 */
-const showLocalOption = computed(() => props.isElectronClient || props.localWorkspaces.length > 0)
+const showLocalOption = computed(() => true)
 
 /** LOCAL radio 的 tooltip 按端分叉：Electron 本机执行；浏览器复用已有工作区（绑定设备执行） */
 const localTooltip = computed(() => {
   if (props.isElectronClient) return '工具在你本地电脑上执行，可直接访问本地文件和开发环境，需要桌面客户端保持连接'
-  return '在已有本地工作区新建任务，由其绑定的设备执行，需该设备在线'
+  return '选择一台在线本地设备，再选该设备上的工作区或默认目录'
 })
 
 const pickerVisible = ref(false)

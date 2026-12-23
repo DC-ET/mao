@@ -6,6 +6,9 @@
         <router-link to="/settings/profile" class="settings-nav-item" active-class="active">
           个人信息
         </router-link>
+        <router-link to="/settings/devices" class="settings-nav-item" active-class="active">
+          设备
+        </router-link>
         <router-link
           v-if="showServerNav"
           to="/settings/server"

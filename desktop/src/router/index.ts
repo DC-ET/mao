@@ -94,6 +94,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('../views/settings/ProfileView.vue')
           },
           {
+            path: 'devices',
+            name: 'Devices',
+            component: () => import('../views/settings/DevicesView.vue')
+          },
+          {
             path: 'server',
             name: 'ServerSettings',
             component: () => import('../views/settings/ServerSettingsView.vue')

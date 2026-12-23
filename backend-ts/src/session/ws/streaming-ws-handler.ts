@@ -308,6 +308,24 @@ export interface WsHandlerDeps {
   sessionShellEnvOf?: (input: {
     userId: number; sessionId: number; workspace: string | null | undefined; taskName?: string | null;
   }) => Promise<unknown | null>;
+  /**
+   * 用户本地设备登记（技术方案 2026-12-23）。缺省（既有 handler 单测）时不落库。
+   * upsert / touch 失败只打日志，不阻断 WS。
+   */
+  deviceRegistry?: {
+    upsertFromAuth(input: {
+      userId: number;
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      clientVersion: string | null;
+      lastClientType: 'electron' | 'cli';
+      defaultWorkspace: string | null;
+      shellPath: string | null;
+      osVersion: string | null;
+    }): Promise<void>;
+    touchLastSeen(userId: number, deviceId: string): Promise<void>;
+  };
   agentMapper: { selectById(id: number): Promise<Agent | null> };
   llmModelMapper: {
     selectById(id: number): Promise<LlmModel | null>;
@@ -824,6 +842,7 @@ export class StreamingWsHandler {
       // targetDeviceOnline 原本只是会话详情的请求时快照，不推送的话其他端（安卓/浏览器）
       // 的横幅会一直停在绿色在线态，只有刷新才纠正。
       this.broadcastDeviceStatus(userId, deviceId, deviceInfo?.name ?? null, false);
+      this.touchLocalDeviceLastSeen(userId, deviceId);
     } else if (userId != null && deviceId != null && this.deps.registry.hasDeviceConnection(userId, deviceId)) {
       // 设备仍在线，但执行连接回坐到了另一条：类型变了才再广播一帧，让横幅从
       // 「桌面客户端在执行」换成「mao-agent 在执行」（或反过来）。同类型互顶不发。
@@ -981,6 +1000,7 @@ export class StreamingWsHandler {
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
       const deviceWasOnline = device != null && this.deps.registry.hasDeviceConnection(metadata.userId, device.id);
       this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, watchIntent);
+      this.upsertLocalDevice(metadata.userId, clientType, device, clientVersion, root);
       // legacy 直播端接入重估挂起（按需推流评审 P1-3）：未声明 watchIntent 的旧客户端在场
       // 恒视为观看——若该用户有已挂起（或迟滞在途）的会话，必须立即 resume，否则旧客户端
       // 直播 Tab 黑屏且无法自愈（它永远不会发 watch 帧）
@@ -4343,6 +4363,67 @@ export class StreamingWsHandler {
    * 解析 WS auth 帧自报的执行端设备身份。三字段必须均为非空字符串且长度在列宽内；
    * 缺省 / 非法一律按旧客户端处理（不进入设备索引，LOCAL 走用户级广播回退）。
    */
+  private upsertLocalDevice(
+    userId: number,
+    clientType: string | null,
+    device: WsDeviceInfo | null,
+    clientVersion: string | null,
+    root: Record<string, unknown>,
+  ): void {
+    if (this.deps.deviceRegistry == null || device == null) return;
+    if (clientType !== 'electron' && clientType !== 'cli') return;
+    const extras = this.parseDeviceExtras(root);
+    void this.deps.deviceRegistry.upsertFromAuth({
+      userId,
+      deviceId: device.id,
+      deviceName: device.name,
+      platform: device.platform,
+      clientVersion,
+      lastClientType: clientType,
+      defaultWorkspace: extras.defaultWorkspace,
+      shellPath: extras.shell,
+      osVersion: extras.osVersion,
+    }).catch((err) => {
+      console.warn(`Failed to upsert user local device userId=${userId} deviceId=${device.id}: ${(err as Error).message}`);
+    });
+  }
+
+  private touchLocalDeviceLastSeen(userId: number, deviceId: string): void {
+    if (this.deps.deviceRegistry == null) return;
+    void this.deps.deviceRegistry.touchLastSeen(userId, deviceId).catch((err) => {
+      console.warn(`Failed to touch user local device lastSeen userId=${userId} deviceId=${deviceId}: ${(err as Error).message}`);
+    });
+  }
+
+  /**
+   * 设备扩展字段单独解析：缺省 / 非法只让对应字段落空，不丢弃整段设备身份。
+   */
+  private parseDeviceExtras(root: Record<string, unknown>): {
+    defaultWorkspace: string | null;
+    shell: string | null;
+    osVersion: string | null;
+  } {
+    const node = root.device;
+    if (!node || typeof node !== 'object') {
+      return { defaultWorkspace: null, shell: null, osVersion: null };
+    }
+    const device = node as Record<string, unknown>;
+    const defaultWorkspace = typeof device.defaultWorkspace === 'string' ? device.defaultWorkspace.trim() : '';
+    const absolute = defaultWorkspace.startsWith('/') || /^[A-Za-z]:[\\/]/.test(defaultWorkspace);
+    return {
+      defaultWorkspace: defaultWorkspace !== '' && defaultWorkspace.length <= 512 && absolute ? defaultWorkspace : null,
+      shell: this.parseOptionalDeviceText(device.shell, 255),
+      osVersion: this.parseOptionalDeviceText(device.osVersion, 255),
+    };
+  }
+
+  private parseOptionalDeviceText(raw: unknown, maxLen: number): string | null {
+    if (typeof raw !== 'string') return null;
+    const value = raw.trim();
+    if (value === '' || value.length > maxLen) return null;
+    return value;
+  }
+
   private parseDevice(root: Record<string, unknown>): WsDeviceInfo | null {
     const node = root.device;
     if (!node || typeof node !== 'object') return null;

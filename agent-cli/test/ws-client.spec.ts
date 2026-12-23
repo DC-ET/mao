@@ -82,9 +82,11 @@ describe('WsClient', () => {
     expect((server.received[authIndex] as { token?: string }).token).toBe('tok');
     expect((server.received[authIndex] as { client?: string }).client).toBe('cli');
     // 设备身份随首帧上报（技术方案 2026-11-05 §4.2）：服务端据此登记可定向投递的执行连接
-    expect((server.received[authIndex] as { device?: unknown }).device).toEqual({
+    expect((server.received[authIndex] as { device?: unknown }).device).toMatchObject({
       id: 'dev-test', name: 'Test Host', platform: 'linux',
     });
+    const reported = (server.received[authIndex] as { device?: { defaultWorkspace?: string } }).device;
+    expect(reported?.defaultWorkspace).toMatch(/\.mao\/workspaces\/default$/);
     // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接分层投递文件代理请求
     expect((server.received[authIndex] as { capabilities?: string[] }).capabilities).toEqual(['file_op']);
     expect((server.received[authIndex] as { clientVersion?: string }).clientVersion).toBe(getCliVersion());

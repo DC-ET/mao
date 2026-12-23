@@ -584,7 +584,7 @@ describe('LOCAL 模式新建会话的执行端绑定', () => {
     const chat = useChat(ref('1'), ref('LOCAL'))
     await chat.sendMessage('hi')
 
-    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('请先选择一个已有本地工作区'))
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('请先选择一台在线本地设备'))
     expect(ws.connect).not.toHaveBeenCalled()
   })
 
@@ -601,7 +601,7 @@ describe('LOCAL 模式新建会话的执行端绑定', () => {
     // 发送链路在建会话后因 WS mock 不完整而收敛，断言只看创建 payload（守卫与回显是本用例目标）
     await chat.sendMessage('hi')
 
-    expect(ElMessage.error).not.toHaveBeenCalledWith(expect.stringContaining('请先选择一个已有本地工作区'))
+    expect(ElMessage.error).not.toHaveBeenCalledWith(expect.stringContaining('请先选择一台在线本地设备'))
     expect(api.post).toHaveBeenCalled()
     const [url, payload] = (vi.mocked(api.post).mock.calls[0] ?? []) as [string, Record<string, unknown>]
     expect(url).toBe('/sessions')
@@ -626,7 +626,7 @@ describe('LOCAL 模式新建会话的执行端绑定', () => {
     ws.connect.mockRejectedValueOnce(new Error('stop here'))
     await chat.sendMessage('hi')
 
-    expect(ElMessage.error).not.toHaveBeenCalledWith(expect.stringContaining('请先选择一个已有本地工作区'))
+    expect(ElMessage.error).not.toHaveBeenCalledWith(expect.stringContaining('请先选择一台在线本地设备'))
     expect(ws.connect).toHaveBeenCalled()
   })
 

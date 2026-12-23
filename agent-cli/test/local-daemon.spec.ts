@@ -51,21 +51,33 @@ describe('local daemon', () => {
     expect(approvalModeLabel(policy)).toMatch(/300 秒/);
   });
 
-  it('refuses a missing or untrusted workspace without prompting', async () => {
-    const missing = path.join(os.tmpdir(), `mao-missing-${process.pid}`);
-    const lines: string[] = [];
-    const code = await cmdLocal(context(missing), { stderr: (line) => lines.push(line), onSignal: () => {} });
-    expect(code).toBe(EXIT.GENERAL);
-    expect(lines.join('\n')).toMatch(/不存在或不是目录/);
-
+  it('starts without trustedWorkspaces and does not treat --workspace as a trust root', async () => {
+    server = await startMockWsServer();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-untrusted-'));
     vi.spyOn(configStore, 'loadUserConfig').mockReturnValue({ trustedWorkspaces: [] });
-    const untrusted: string[] = [];
-    const denied = await cmdLocal(context(dir), { stderr: (line) => untrusted.push(line), onSignal: () => {} });
-    expect(denied).toBe(EXIT.APPROVAL);
-    expect(untrusted.join('\n')).toMatch(/交互终端/);
-    expect(untrusted.join('\n')).toMatch(/trustedWorkspaces/);
-    fs.rmSync(dir, { recursive: true, force: true });
+    const lines: string[] = [];
+    const signals = new Map<string, () => void>();
+    const pending = cmdLocal(context(dir, server.httpBase, async () => 'tok-1'), {
+      getDevice: () => ({ id: 'dev-daemon', name: 'DaemonHost', platform: 'darwin' }),
+      onSignal: (name, fn) => { signals.set(name, fn); },
+      stdout: (line) => lines.push(line),
+      stderr: (line) => lines.push(line),
+      createTerminalHost: () => null,
+    });
+    try {
+      await waitFor(() => server!.received.some((m) => (m as { type?: string }).type === 'auth'));
+      const auth = server.received.find((m) => (m as { type?: string }).type === 'auth') as {
+        capabilities?: string[];
+      };
+      expect(auth.capabilities).toEqual(['file_op', 'local_multi_session']);
+      await waitFor(() => lines.some((line) => line.includes('已接管本机 LOCAL 执行连接')));
+      expect(lines.join('\n')).not.toContain('信任根');
+      expect(lines.join('\n')).toContain('默认目录:');
+    } finally {
+      signals.get('SIGTERM')?.();
+      await pending;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('executes a tool for a session it never subscribed to', async () => {
@@ -104,12 +116,12 @@ describe('local daemon', () => {
         device?: { id: string; name: string };
       };
       expect(auth.token).toBe('tok-1');
-      expect(auth.device).toEqual({ id: 'dev-daemon', name: 'DaemonHost', platform: 'darwin' });
+      expect(auth.device).toMatchObject({ id: 'dev-daemon', name: 'DaemonHost', platform: 'darwin' });
       expect(server.received.some((m) => (m as { type?: string }).type === 'subscribe')).toBe(false);
       expect(accept).not.toHaveBeenCalled();
       await waitFor(() => lines.some((line) => line.includes('已接管本机 LOCAL 执行连接')));
       expect(lines.join('\n')).toContain('账号: ada');
-      expect(lines.join('\n')).toContain(`信任根: ${dir}`);
+      expect(lines.join('\n')).toContain('默认目录:');
 
       server.send({
         type: 'connected',

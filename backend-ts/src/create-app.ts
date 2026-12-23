@@ -203,6 +203,9 @@ import { buildDepsEnv } from './harness/container/session-envelope-builder.js';
 import { ContainerScriptProbe } from './harness/container/container-script-probe.js';
 import { expandHome, resolveSendDir, resolveShareDir, runtimeSessionCleanup } from './app-utils.js';
 import { registerAllRoutes } from './app-routes.js';
+import { DeviceRepository } from './device/device.repository.js';
+import { DeviceService } from './device/device.service.js';
+import { registryDevicePresence } from './device/device.presence.js';
 import { registerAppHooks } from './app-hooks.js';
 import { assembleContainerRuntime } from './app-container-runtime.js';
 import { BrowserDepsService } from './browser-deps/browser-deps.service.js';
@@ -1174,6 +1177,11 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // 创建（晚于 wsHandler），经本 ref 晚绑定注入 runExecution / BackgroundReviewRunner / 结果推送。
   const triggeredRunProgressRef: { current: import('./session/channel-run-progress.js').ChannelRunProgressService | null } = { current: null };
   const dispatch = new SessionDispatchCoordinator(db, backgroundSubagentManager);
+  const deviceService = new DeviceService(
+    new DeviceRepository(db),
+    registryDevicePresence(wsRegistry),
+    { listByDevice: (userId, deviceId) => sessionService.listLocalWorkspaceSummariesByDevice(userId, deviceId) },
+  );
   const wsHandler = assembleWsHandler({
     dispatch,
     cfg, jwt, wsRegistry, sessionTitleService, harnessService: harness, agentLoop, compactionSignalBus, sessionService, taskTerminal,
@@ -1190,6 +1198,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     agentRepo, modelRepo, userRepo, agentExecutor, budgetService, scheduledService,
     openTriggerSettle, openCallSettle,
     sessionShellEnvOf,
+    deviceRegistry: deviceService,
   });
 
   ctx.browserReplayLifecycleServiceRef = new BrowserReplayLifecycleService({
@@ -1438,6 +1447,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       return type === 'electron' || type === 'cli' ? type : null;
     },
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
+    deviceService,
   });
 
   // 待绑定消息恢复：两侧共用同一套 policy（有效期 + 救援窗口 + 只救补投中断）。

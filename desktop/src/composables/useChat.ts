@@ -436,7 +436,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     // 浏览器新建 LOCAL 的边界（技术方案 2026-11-17）：只能复用已有本地工作区（执行端沿用
     // 工作区绑定设备，浏览器只是消息入口）；未选定工作区（远程新建本地目录）仍不可用。
     if (executionMode.value === 'LOCAL' && !isElectron && !sessionId.value && !workspace.value) {
-      ElMessage.error('请先选择一个已有本地工作区（浏览器只能复用桌面端已创建过的目录）')
+      ElMessage.error('请先选择一台在线本地设备和该设备上的工作区或默认目录')
       sending.value = false
       return null
     }
@@ -484,18 +484,29 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         // 维持原行为：环境快照取本机、设备绑定本机——新目录只可能在本机。
         let browserLocalTarget: { deviceId?: string; deviceName?: string } | null = null
         if (executionMode.value === 'LOCAL') {
-          const resolved = resolveBrowserLocalTarget(workspace.value, sessionStore.localWorkspaces, sessionStore.sessions)
-          if (resolved) {
-            environmentInfo = resolved.environmentInfo
+          const selected = sessionStore.selectedLocalDevice()
+          if (selected) {
             browserLocalTarget = {
-              deviceId: resolved.deviceId ?? undefined,
-              deviceName: resolved.deviceName ?? undefined,
+              deviceId: selected.deviceId,
+              deviceName: selected.deviceName,
+            }
+          } else {
+            const resolved = resolveBrowserLocalTarget(workspace.value, sessionStore.localWorkspaces, sessionStore.sessions)
+            if (resolved) {
+              environmentInfo = resolved.environmentInfo
+              browserLocalTarget = {
+                deviceId: resolved.deviceId ?? undefined,
+                deviceName: resolved.deviceName ?? undefined,
+              }
             }
           }
         }
         if (executionMode.value === 'LOCAL' && isElectron && environmentInfo == null && window.electronAPI?.getEnvironmentInfo) {
-          // Electron 兜底：所选工作区无任何沿用数据（新目录），环境快照取本机。
-          environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
+          // 给其他设备远程新建时环境快照由服务端按目标设备覆盖，不取发起端本机。
+          const selected = sessionStore.selectedLocalDevice()
+          if (selected == null || selected.current) {
+            environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
+          }
         }
 
         if (executionMode.value === 'CLOUD' && workspaceMode.value === 'git') {

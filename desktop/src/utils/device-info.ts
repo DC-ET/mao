@@ -37,5 +37,10 @@ function normalizeDeviceInfo(info: Partial<DesktopDeviceInfo>): DesktopDeviceInf
     id: info.id!.trim(),
     name: typeof info.name === 'string' ? info.name : '',
     platform: typeof info.platform === 'string' ? info.platform : '',
+    ...(typeof info.defaultWorkspace === 'string' && info.defaultWorkspace.trim() !== ''
+      ? { defaultWorkspace: info.defaultWorkspace.trim() }
+      : {}),
+    ...(typeof info.shell === 'string' && info.shell.trim() !== '' ? { shell: info.shell.trim() } : {}),
+    ...(typeof info.osVersion === 'string' && info.osVersion.trim() !== '' ? { osVersion: info.osVersion.trim() } : {}),
   }
 }

@@ -110,6 +110,8 @@ export interface CreateSessionRequest {
   targetDeviceId?: string | null;
   /** 执行端设备名快照（hostname），服务端仅用于离线展示。 */
   targetDeviceName?: string | null;
+  /** 发起端本机设备（技术方案 2026-12-23 D15）。CLI 本机新建与 targetDeviceId 相同。 */
+  currentDeviceId?: string | null;
 }
 
 export interface CloudProject {

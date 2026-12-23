@@ -27,7 +27,7 @@ import { handleGlobSearch, handleGrepSearch } from './tools/search';
 import { createCliShellRuntime, type LocalShellRuntime } from './tools/shell';
 import { McpManager, parseMcpToolName, type McpServerSpec } from './tools/mcp';
 import { syncSkills } from './skills';
-import { formatRuntimeDisplay } from './paths';
+import { formatRuntimeDisplay, isAbsoluteLocalPath } from './paths';
 
 export type ApprovalChoice = 'allow' | 'deny' | 'always';
 
@@ -65,6 +65,12 @@ export interface LocalExecutorOptions {
    * chat.ts 里接到 Ink 的 deliverApproval；无 Ink（readline / 打印模式）时省略即可。
    */
   deliverApproval?: (requestId: string, choice: ApprovalChoice) => void;
+  /**
+   * 工作区收窄策略（技术方案 2026-12-23 D10/D11）：
+   * - trust-root：附着 `--local`，下发路径必须落在启动工作区内；
+   * - session：daemon，以该次请求的会话 workspace 为根，不再持有机器级信任根。
+   */
+  workspacePolicy?: 'trust-root' | 'session';
 }
 
 class ArgumentsParseError extends Error {}
@@ -275,6 +281,12 @@ export class LocalExecutor {
    * 否则服务端可以把 workspace 指到 `/` 从而绕过本地信任边界。
    */
   private resolveWorkspace(raw: unknown): string {
+    if (this.opts.workspacePolicy === 'session') {
+      if (typeof raw !== 'string' || raw.trim() === '' || !isAbsoluteLocalPath(raw.trim())) {
+        throw new Error('拒绝服务端下发的工作区：daemon 模式要求绝对路径会话 workspace');
+      }
+      return raw.trim();
+    }
     const local = this.opts.workspace;
     if (typeof raw !== 'string' || raw.trim() === '') return local;
     if (isWorkspaceWithin(raw, local)) return raw;
@@ -284,8 +296,13 @@ export class LocalExecutor {
   /**
    * 信任根外的技能 / MCP 同步不回包。失败回包会让服务端把整轮判负，
    * 同机桌面端后到的成功就被丢掉。缺省 workspace 视为本地信任根，照常处理。
+   * daemon（session 策略）改为：有绝对路径会话 workspace 就处理，不再按启动目录丢弃。
    */
   private isOutsideTrust(raw: unknown): boolean {
+    if (this.opts.workspacePolicy === 'session') {
+      if (typeof raw !== 'string' || raw.trim() === '') return true;
+      return !isAbsoluteLocalPath(raw.trim());
+    }
     if (typeof raw !== 'string' || raw.trim() === '') return false;
     return !isWorkspaceWithin(raw, this.opts.workspace);
   }

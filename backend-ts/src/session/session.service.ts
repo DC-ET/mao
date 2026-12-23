@@ -462,6 +462,11 @@ export class SessionService {
     return this.sessionRepo.listLocalWorkspaceSummaries(userId);
   }
 
+  /** 按目标设备聚合 LOCAL 工作区（技术方案 2026-12-23 §4.3）。 */
+  async listLocalWorkspaceSummariesByDevice(userId: number, deviceId: string): Promise<LocalWorkspaceSummaryRow[]> {
+    return this.sessionRepo.listLocalWorkspaceSummariesByDevice(userId, deviceId);
+  }
+
   /** 该用户全部会话（含归档）的工作区去重集合：通道工作区参与性判定（群聊可见性）共用。 */
   async listWorkspacesByUser(userId: number): Promise<string[]> {
     return this.sessionRepo.listWorkspacesByUser(userId);

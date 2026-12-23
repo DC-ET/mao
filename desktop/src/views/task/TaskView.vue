@@ -1358,6 +1358,8 @@ type NewTaskDefaults = {
   cloudProjectKey?: string
   permissionLevel?: string
   modelId?: number
+  /** LOCAL 组已绑定设备时预填（技术方案 2026-12-23 §5.2） */
+  targetDeviceId?: string
 }
 
 function getQueryString(key: string): string {
@@ -1385,7 +1387,10 @@ function getCurrentNewTaskDefaults(): NewTaskDefaults | null {
       reuseWorkspace: carriedWorkspace ? true : undefined,
       cloudProjectKey: cloudProjectKeyForNewTask(active),
       permissionLevel: active.permissionLevel,
-      modelId: active.modelId
+      modelId: active.modelId,
+      targetDeviceId: active.executionMode === 'LOCAL' && active.targetDeviceId
+        ? active.targetDeviceId
+        : undefined,
     }
   }
 
@@ -1401,7 +1406,8 @@ function getRouteNewTaskDefaults(): NewTaskDefaults {
     reuseWorkspace: getQueryString('reuse') === '1',
     cloudProjectKey: getQueryString('cloudProjectKey') || '',
     permissionLevel: getQueryString('permissionLevel') || 'READ_ONLY',
-    modelId: Number.isFinite(modelId) && modelId > 0 ? modelId : undefined
+    modelId: Number.isFinite(modelId) && modelId > 0 ? modelId : undefined,
+    targetDeviceId: getQueryString('deviceId') || undefined,
   }
 }
 
@@ -1414,6 +1420,7 @@ function buildNewTaskRoute(defaults?: NewTaskDefaults | null) {
   if (defaults?.cloudProjectKey) query.cloudProjectKey = defaults.cloudProjectKey
   if (defaults?.permissionLevel) query.permissionLevel = defaults.permissionLevel
   if (defaults?.modelId) query.modelId = String(defaults.modelId)
+  if (defaults?.targetDeviceId) query.deviceId = defaults.targetDeviceId
   return { name: 'Home', query }
 }
 
@@ -1432,7 +1439,8 @@ async function resolveNewTaskDefaults(defaults?: NewTaskDefaults | null): Promis
     reuseWorkspace: defaults?.reuseWorkspace,
     cloudProjectKey: defaults?.cloudProjectKey,
     permissionLevel: defaults?.permissionLevel || 'READ_ONLY',
-    modelId: defaults?.modelId
+    modelId: defaults?.modelId,
+    targetDeviceId: defaults?.targetDeviceId,
   }
 
   if (!resolved.agentId) {
@@ -1492,8 +1500,15 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   // （Electron 可自己挑目录，不回落）。
   let mode = normalizeNewTaskMode(resolved.executionMode)
   newTaskLocalWorkspaces.value = await sessionStore.fetchLocalWorkspaces()
+  const { getLocalDeviceId } = await import('../../utils/device-info')
+  await sessionStore.fetchMyDevices(await getLocalDeviceId())
   if (generation !== newTaskModeGeneration) return
-  if (!isElectronClient() && mode === 'LOCAL' && newTaskLocalWorkspaces.value.length === 0) {
+  if (mode === 'LOCAL' && resolved.targetDeviceId) {
+    sessionStore.selectLocalDevice(resolved.targetDeviceId)
+  } else if (mode === 'LOCAL') {
+    sessionStore.selectLocalDevice(null)
+  }
+  if (!isElectronClient() && mode === 'LOCAL' && sessionStore.canCreateLocalDevices().length === 0) {
     // 回落必须同时清掉 defaults 的 LOCAL 预填：reuseWorkspace 带入的本机路径若残留，
     // 会被下方的 newTaskWorkspacePrefill('CLOUD', resolved) 当作 CLOUD 显式工作区，
     // 发送时被 assertOwnedSessionWorkspace 拒收（评审 P1-1）
@@ -1767,7 +1782,7 @@ async function handleNewTask() {
   await navigateToNewTask(getCurrentNewTaskDefaults())
 }
 
-async function handleNewTaskFromGroup(payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number }) {
+async function handleNewTaskFromGroup(payload: { agentId: string; executionMode: string; workspace?: string; reuseWorkspace?: boolean; cloudProjectKey?: string; permissionLevel?: string; modelId?: number; targetDeviceId?: string }) {
   closeLeftOnMobile()
   await navigateToNewTask(payload)
 }
