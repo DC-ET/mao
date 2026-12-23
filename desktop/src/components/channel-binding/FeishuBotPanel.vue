@@ -7,41 +7,77 @@
       管理员已开启 ECP 飞书登录：仅绑定飞书账号还不能在飞书里触发任务，还需要用同一邮箱完成一次 ECP 飞书登录（写入有效凭证后，CLOUD Agent 才能调用内部工具）。凭证过期后再次发消息会收到登录引导。
     </p>
 
-    <div class="binding-card" :class="{ 'is-bound': authorized }">
+    <!-- 已绑定：绑定卡片 -->
+    <article v-if="authorized" class="binding-card" :class="{ 'is-unbinding': confirmingUnbind }">
       <div class="binding-header">
-        <div>
-          <div class="binding-title">{{ authorized ? '已绑定飞书账号' : '尚未绑定飞书账号' }}</div>
-          <div class="binding-desc">
-            <template v-if="authorized">
-              已绑定飞书身份：{{ unionId || '—' }}<span v-if="boundAt">，绑定时间：{{ boundAt }}</span>
-            </template>
-            <template v-else>点击下方按钮完成飞书账号授权绑定。</template>
-          </div>
+        <div class="binding-title-row">
+          <span class="binding-name">已绑定飞书账号</span>
+          <span class="meta-badge bound-badge">已绑定</span>
         </div>
-        <span v-if="authorized" class="status-badge">已绑定</span>
+        <div class="row-actions">
+          <template v-if="confirmingUnbind">
+            <button type="button" class="row-action-btn is-danger-solid" @click="confirmUnbind">
+              <span>确认解绑</span>
+            </button>
+            <button type="button" class="row-action-btn" @click="confirmingUnbind = false">
+              <span>取消</span>
+            </button>
+          </template>
+          <template v-else>
+            <button type="button" class="row-action-btn" :disabled="loading" @click="startAuthorization">
+              <el-icon :size="12"><RefreshLeft /></el-icon>
+              <span>重新绑定</span>
+            </button>
+            <button type="button" class="row-action-btn is-danger" @click="confirmingUnbind = true">
+              <el-icon :size="12"><Delete /></el-icon>
+              <span>解绑</span>
+            </button>
+          </template>
+        </div>
       </div>
-      <div class="binding-actions">
-        <button class="bind-btn" :disabled="loading" @click="startAuthorization">
-          <el-icon v-if="!loading"><Connection /></el-icon>
-          {{ loading ? '正在准备授权…' : authorized ? '重新绑定' : '绑定飞书账号' }}
-        </button>
-        <button v-if="authorized" class="unbind-btn" :disabled="loading" @click="handleUnbind">解绑</button>
+      <div class="binding-meta">
+        <span class="meta-account">飞书身份：{{ unionId || '—' }}</span>
+        <span v-if="boundAt" class="meta-time">
+          <el-icon :size="11" class="meta-icon"><Clock /></el-icon>
+          <span>绑定于 {{ boundAt }}</span>
+        </span>
       </div>
+    </article>
+
+    <!-- 未绑定：空态引导 -->
+    <div v-else class="empty-state">
+      <div class="empty-icon-wrap" aria-hidden="true">
+        <el-icon :size="20"><Connection /></el-icon>
+      </div>
+      <p class="empty-title">尚未绑定飞书账号</p>
+      <p class="empty-desc">完成授权后即可在飞书内与机器人对话，绑定一次对所有机器人通用</p>
+      <button type="button" class="empty-action-btn is-primary" :disabled="loading" @click="startAuthorization">
+        <el-icon :size="13"><Connection /></el-icon>
+        <span>{{ loading ? '正在准备授权…' : '绑定飞书账号' }}</span>
+      </button>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="绑定飞书账号" width="460px" class="management-dialog" append-to-body @closed="clearPollTimer">
+    <!-- 授权等待弹窗 -->
+    <el-dialog v-model="dialogVisible" title="绑定飞书账号" width="460px" class="feishu-bot-dialog management-dialog" append-to-body @closed="clearPollTimer">
       <div class="dialog-content">
-        <el-icon class="dialog-icon" :size="42"><Connection /></el-icon>
+        <div class="empty-icon-wrap" aria-hidden="true">
+          <el-icon :size="20"><Connection /></el-icon>
+        </div>
         <p class="dialog-title">请在打开的飞书页面中完成授权</p>
         <p class="dialog-desc">授权完成后本页会自动检测绑定结果，请稍候。</p>
-        <button class="open-link-btn" :disabled="!authUrl" @click="handleOpenAuthPage">
+        <button type="button" class="open-link-btn" :disabled="!authUrl" @click="handleOpenAuthPage">
           重新打开授权页面
         </button>
         <p v-if="statusText" class="status-text">{{ statusText }}</p>
         <p v-if="dialogError" class="dialog-error">{{ dialogError }}</p>
       </div>
       <template #footer>
-        <button class="dialog-btn dialog-btn-cancel" @click="closeDialog">取消</button>
+        <div class="dialog-footer-bar">
+          <span class="dialog-shortcut-hint" />
+          <div class="dialog-footer-actions">
+            <button type="button" class="dialog-btn dialog-btn-cancel" @click="closeDialog">取消</button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -49,8 +85,8 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Connection } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { Connection, Delete, RefreshLeft, Clock } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { openExternalUrl } from '../../utils/capacitor'
@@ -71,6 +107,7 @@ const authStore = useAuthStore()
 const ecpEnabled = ref(false)
 const loading = ref(false)
 const authorized = ref(false)
+const confirmingUnbind = ref(false)
 const unionId = ref('')
 const boundAt = ref('')
 const dialogVisible = ref(false)
@@ -170,17 +207,17 @@ function startPolling() {
   }, 2000)
 }
 
-async function handleUnbind() {
+async function confirmUnbind() {
+  loading.value = true
   try {
-    await ElMessageBox.confirm('解绑后飞书机器人将无法识别您的身份（原工作区与会话保留），确定解绑吗？', '确认解绑', { type: 'warning' })
-    loading.value = true
     await api.delete('/feishu/binding')
     authorized.value = false
     unionId.value = ''
     boundAt.value = ''
+    confirmingUnbind.value = false
     ElMessage.success('已解绑')
   } catch {
-    // 用户取消或接口失败由拦截器提示。
+    // 接口失败由拦截器提示。
   } finally {
     loading.value = false
   }
@@ -212,27 +249,321 @@ onUnmounted(clearPollTimer)
 
 <style scoped>
 .feishu-bot-panel { max-width: 640px; }
-.panel-desc { font-size: 13px; color: var(--aw-ink-muted); line-height: 1.5; margin: 0 0 12px; }
+
+.panel-desc {
+  font-size: 13px;
+  color: var(--aw-ink-muted);
+  line-height: 1.6;
+  margin: 0 0 12px;
+}
+
 .ecp-hint { margin-top: 0; }
-.binding-desc { font-size: 13px; color: var(--aw-ink-muted); line-height: 1.5; margin: 0; }
-.binding-card { background: var(--aw-surface); border: 1px solid var(--aw-divider-soft); border-radius: 8px; padding: 18px; }
-.binding-card.is-bound { border-color: var(--aw-primary); }
-.binding-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.binding-title { color: var(--aw-ink); font-size: 16px; font-weight: 600; margin-bottom: 5px; }
-.status-badge { color: var(--aw-primary); font-size: 12px; }
-.binding-actions { display: flex; gap: 10px; }
-.bind-btn, .dialog-btn, .open-link-btn, .unbind-btn { border-radius: var(--aw-radius-xs); font-weight: 500; cursor: pointer; }
-.bind-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; height: var(--aw-btn-height); padding: var(--aw-btn-padding); background: var(--aw-primary); color: #fff; font-size: var(--aw-text-fine); }
-.unbind-btn { border: 1px solid var(--aw-danger); height: var(--aw-btn-height); padding: var(--aw-btn-padding); background: transparent; color: var(--aw-danger); font-size: var(--aw-text-fine); }
-.bind-btn:disabled, .dialog-btn:disabled, .open-link-btn:disabled, .unbind-btn:disabled { opacity: .55; cursor: not-allowed; }
-.dialog-content { padding: 14px 20px 8px; text-align: center; }
-.dialog-icon { color: var(--aw-primary); margin-bottom: 10px; }
-.dialog-title { color: var(--aw-ink); font-size: 15px; font-weight: 600; margin: 0 0 8px; }
-.dialog-desc { color: var(--aw-ink-muted); font-size: 13px; line-height: 1.5; margin: 0 0 18px; }
-.open-link-btn { border: 1px solid var(--aw-primary); height: var(--aw-btn-height); padding: var(--aw-btn-padding); background: transparent; color: var(--aw-primary); font-size: var(--aw-text-fine); }
-.status-text, .dialog-error { font-size: 12px; line-height: 1.5; margin: 14px 0 0; }
+
+/* ── 空态 ── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 44px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
+}
+
+.empty-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-hover);
+  color: var(--aw-ink-muted);
+  margin: 0 auto 12px;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--aw-ink);
+  line-height: 1.55;
+}
+
+.empty-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  max-width: 380px;
+  line-height: 1.55;
+}
+
+.empty-action-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.empty-action-btn.is-primary {
+  border-color: transparent;
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+}
+
+.empty-action-btn.is-primary:hover {
+  background: var(--aw-primary-focus);
+}
+
+.empty-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ── 绑定卡片 ── */
+.binding-card {
+  position: relative;
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  padding: 13px 16px 11px 19px;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.binding-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--panel-blue, var(--aw-primary));
+  opacity: 0.6;
+}
+
+.binding-card:hover {
+  border-color: var(--aw-hairline);
+  box-shadow: var(--aw-shadow-card);
+}
+
+.binding-card:hover::before { opacity: 1; }
+
+.binding-card.is-unbinding {
+  border-color: color-mix(in srgb, var(--panel-red) 40%, var(--aw-divider-soft));
+}
+
+.binding-card.is-unbinding::before {
+  background: var(--panel-red);
+}
+
+.binding-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.binding-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.binding-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--aw-ink);
+}
+
+.meta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--aw-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.65;
+  flex-shrink: 0;
+}
+
+.bound-badge {
+  background: var(--panel-green-soft, rgba(34, 197, 94, 0.12));
+  color: var(--panel-green, #16a34a);
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--aw-ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.row-action-btn:hover { background: var(--panel-hover-strong); color: var(--aw-ink); }
+
+.row-action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.row-action-btn.is-danger:hover {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+}
+
+.row-action-btn.is-danger-solid {
+  background: var(--panel-red);
+  color: #fff;
+  font-weight: 500;
+}
+
+.row-action-btn.is-danger-solid:hover { filter: brightness(0.94); }
+
+.binding-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--aw-divider-soft);
+  flex-wrap: wrap;
+}
+
+.meta-account {
+  font-size: 11.5px;
+  color: var(--aw-ink-muted);
+  word-break: break-all;
+  font-family: var(--aw-font-mono, monospace);
+}
+
+.meta-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--panel-muted-light, var(--aw-ink-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-icon { opacity: 0.75; }
+
+/* ── 授权等待弹窗 ── */
+.dialog-content {
+  padding: 8px 4px;
+  text-align: center;
+}
+
+.dialog-title {
+  color: var(--aw-ink);
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.dialog-desc {
+  color: var(--aw-ink-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0 0 18px;
+}
+
+.open-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--aw-primary);
+  border-radius: var(--aw-radius-sm);
+  background: transparent;
+  color: var(--aw-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.open-link-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.status-text,
+.dialog-error {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 14px 0 0;
+}
+
 .status-text { color: var(--aw-ink-muted); }
-.dialog-error { color: var(--aw-danger); }
-.dialog-btn { border: 1px solid var(--aw-hairline); height: var(--aw-btn-height); padding: var(--aw-btn-padding); background: transparent; color: var(--aw-ink-muted); font-size: var(--aw-text-fine); }
-.dialog-btn-confirm { border-color: var(--aw-primary); background: var(--aw-primary); color: #fff; margin-left: 8px; }
+.dialog-error { color: var(--panel-red, var(--aw-danger)); }
+
+/* ── 弹窗 footer ── */
+.dialog-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dialog-shortcut-hint {
+  font-size: 11.5px;
+  color: var(--panel-muted-light);
+}
+
+.dialog-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dialog-btn-cancel {
+  background: transparent;
+  color: var(--aw-ink-muted);
+  border: 1px solid var(--aw-hairline);
+}
+
+.dialog-btn-cancel:hover { color: var(--aw-ink); }
+</style>
+
+<style>
+.feishu-bot-dialog .el-dialog__title {
+  font-size: 15px;
+  font-weight: 600;
+}
 </style>

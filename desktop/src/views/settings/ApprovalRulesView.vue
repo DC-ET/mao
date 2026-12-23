@@ -1,127 +1,213 @@
 <template>
   <div class="approval-rules-page">
-    <div class="page-header">
-      <h1 class="page-title">审批规则</h1>
-      <p class="page-desc">
-        本地任务的工具审批支持「总是允许」：在审批卡片上选择后，同会话内命中该模式的后续调用将自动放行。
-        用户级规则跨会话生效；会话内点过的「总是允许」可在「会话级规则」中查看、提升为用户级或删除（恢复审批）。
-        规则按命中次数排序，命中次数即实际省掉的审批次数。含受保护命令（如 rm、sudo）的命令永远不会被规则放行。
-      </p>
-    </div>
+    <header class="page-header">
+      <div class="header-copy">
+        <h1 class="page-title">审批规则</h1>
+        <p class="page-desc">
+          本地任务的工具审批支持「总是允许」：在审批卡片上选择后，同会话内命中该模式的后续调用将自动放行。
+          用户级规则跨会话生效；会话内点过的「总是允许」可在「会话级规则」中查看、提升为用户级或删除（恢复审批）。
+          规则按命中次数排序，命中次数即实际省掉的审批次数。含受保护命令（如 rm、sudo）的命令永远不会被规则放行。
+        </p>
+      </div>
+      <div v-if="scopeFilter === 'USER'" class="header-actions">
+        <button type="button" class="create-btn" @click="openCreateDialog">
+          <el-icon :size="14"><Plus /></el-icon>
+          <span>新增规则</span>
+        </button>
+      </div>
+    </header>
 
-    <div class="scope-tabs">
-      <button class="scope-tab" :class="{ active: scopeFilter === 'USER' }" @click="changeScope('USER')">用户级规则</button>
-      <button class="scope-tab" :class="{ active: scopeFilter === 'SESSION' }" @click="changeScope('SESSION')">会话级规则</button>
-    </div>
-
-    <div class="rules-toolbar">
-      <div class="type-tabs">
+    <div class="rules-filters">
+      <div class="scope-tabs" role="tablist" aria-label="按规则级别筛选">
         <button
-          v-for="tab in typeTabs"
+          v-for="tab in scopeTabs"
           :key="tab.value"
-          class="type-tab"
-          :class="{ active: typeFilter === tab.value }"
-          @click="changeType(tab.value)"
+          type="button"
+          role="tab"
+          class="scope-tab"
+          :class="{ active: scopeFilter === tab.value }"
+          :aria-selected="scopeFilter === tab.value"
+          @click="changeScope(tab.value)"
         >
           {{ tab.label }}
         </button>
       </div>
-      <el-input
-        v-model="keyword"
-        class="rules-search"
-        placeholder="搜索规则值"
-        clearable
-        :prefix-icon="Search"
-      />
-      <button v-if="scopeFilter === 'USER'" class="create-btn" @click="openCreateDialog">
-        <el-icon><Plus /></el-icon>
-        新增规则
+      <div class="filter-controls">
+        <el-input
+          v-model="keyword"
+          class="rules-search"
+          placeholder="搜索规则值"
+          clearable
+          :prefix-icon="Search"
+        />
+      </div>
+    </div>
+
+    <div class="type-tabs-row">
+      <button
+        v-for="tab in typeTabs"
+        :key="tab.value"
+        type="button"
+        class="type-tab"
+        :class="{ active: typeFilter === tab.value }"
+        @click="changeType(tab.value)"
+      >
+        {{ tab.label }}
+      </button>
+      <span v-if="hasActiveFilters && !loading" class="reset-filter-hint" @click="resetFilters">重置筛选</span>
+    </div>
+
+    <!-- 骨架加载态 -->
+    <div v-if="loading" class="skeleton-list" aria-busy="true" aria-label="正在加载审批规则">
+      <div v-for="n in 3" :key="n" class="skeleton-card">
+        <div class="skeleton-line skeleton-line-lg" />
+        <div class="skeleton-footer">
+          <div class="skeleton-pill" />
+          <div class="skeleton-pill skeleton-pill-sm" />
+          <div class="skeleton-pill skeleton-pill-time" />
+        </div>
+      </div>
+    </div>
+
+    <!-- 空态：搜索无结果 -->
+    <div v-else-if="visibleItems.length === 0 && searching" class="empty-state">
+      <div class="empty-icon-wrap" aria-hidden="true">
+        <el-icon :size="20"><Search /></el-icon>
+      </div>
+      <p class="empty-title">无匹配规则</p>
+      <p class="empty-desc">尝试换一个关键词，或调整类型筛选</p>
+      <button type="button" class="empty-action-btn" @click="resetFilters">
+        <span>重置筛选</span>
       </button>
     </div>
 
-    <div v-if="loading" class="empty-state">加载中...</div>
-    <div v-else-if="visibleItems.length === 0 && searching" class="empty-state">无匹配规则</div>
+    <!-- 空态：会话级无数据 -->
     <div v-else-if="visibleItems.length === 0 && scopeFilter === 'SESSION'" class="empty-state">
-      暂无会话级规则，可在审批卡片点击「总是允许」创建
+      <div class="empty-icon-wrap" aria-hidden="true">
+        <el-icon :size="20"><Document /></el-icon>
+      </div>
+      <p class="empty-title">暂无会话级规则</p>
+      <p class="empty-desc">在审批卡片点击「总是允许」后，规则会出现在这里，可提升为用户级长期生效</p>
     </div>
+
+    <!-- 空态：用户级无数据 -->
     <div v-else-if="visibleItems.length === 0" class="empty-state">
-      暂无用户级规则，可在审批卡片点击「总是允许」创建会话级规则，或在此手动添加
+      <div class="empty-icon-wrap" aria-hidden="true">
+        <el-icon :size="20"><Document /></el-icon>
+      </div>
+      <p class="empty-title">暂无用户级规则</p>
+      <p class="empty-desc">可在审批卡片点击「总是允许」创建会话级规则，或在此手动添加</p>
+      <button type="button" class="empty-action-btn is-primary" @click="openCreateDialog">
+        <el-icon :size="13"><Plus /></el-icon>
+        <span>手动添加一条</span>
+      </button>
     </div>
+
+    <!-- 规则卡片列表 -->
     <div v-else class="rules-list">
       <template v-for="item in visibleItems" :key="item.id">
         <!-- 会话级规则卡片：来自会话可点击跳转，支持提升 / 删除（无编辑与启停） -->
-        <div v-if="item.scope === 'SESSION'" class="rule-card">
+        <article v-if="item.scope === 'SESSION'" class="rule-card is-session">
           <div class="rule-main">
             <span class="rule-type-badge" :class="`type-${item.ruleType.toLowerCase()}`">{{ typeLabel(item.ruleType) }}</span>
             <code class="rule-value">{{ item.ruleValue }}</code>
-            <span class="session-badge">会话级</span>
+            <span class="meta-badge session-badge">会话级</span>
           </div>
           <div class="rule-meta">
-            <span class="meta-item">来自会话：<a class="session-link" title="跳回该会话" @click="openSession(item.sessionId)">{{ item.sessionTitle || `#${item.sessionId}` }}</a></span>
-            <span class="meta-item">放行 {{ item.hitCount }} 次</span>
-            <span class="meta-item">最近命中 {{ formatTime(item.lastHitAt) }}</span>
+            <div class="rule-meta-left">
+              <span class="meta-item">
+                <span>来自会话：</span><a class="session-link" title="跳回该会话" @click="openSession(item.sessionId)">{{ item.sessionTitle || `#${item.sessionId}` }}</a>
+              </span>
+              <span class="meta-badge hit-badge">放行 {{ item.hitCount }} 次</span>
+              <span class="meta-time">
+                <el-icon :size="11" class="time-icon"><Clock /></el-icon>
+                <span>最近命中 {{ formatTime(item.lastHitAt) }}</span>
+              </span>
+            </div>
             <div class="rule-actions">
               <template v-if="deletingId === item.id">
-                <button class="action-text action-text-danger" @click="confirmDelete(item)">确认删除</button>
-                <button class="action-text" @click="deletingId = null">取消</button>
+                <button type="button" class="row-action-btn is-danger-solid" @click="confirmDelete(item)">确认删除</button>
+                <button type="button" class="row-action-btn" @click="deletingId = null">取消</button>
               </template>
               <template v-else>
-                <button class="action-text" :disabled="promotingId === item.id" @click="promote(item)">
-                  {{ promotingId === item.id ? '提升中…' : '提升为用户级' }}
+                <button type="button" class="row-action-btn" :disabled="promotingId === item.id" @click="promote(item)">
+                  <el-icon :size="12"><Top /></el-icon>
+                  <span>{{ promotingId === item.id ? '提升中…' : '提升为用户级' }}</span>
                 </button>
-                <button class="action-text action-text-danger" @click="deletingId = item.id">删除</button>
+                <button type="button" class="row-action-btn is-danger" @click="deletingId = item.id">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
               </template>
             </div>
           </div>
-        </div>
+        </article>
         <!-- 用户级规则卡片 -->
-        <div v-else class="rule-card" :class="{ disabled: !item.enabled }">
+        <article v-else class="rule-card" :class="{ 'is-disabled': !item.enabled, 'is-deleting': deletingId === item.id }">
           <div class="rule-main">
             <span class="rule-type-badge" :class="`type-${item.ruleType.toLowerCase()}`">{{ typeLabel(item.ruleType) }}</span>
             <code class="rule-value">{{ item.ruleValue }}</code>
+            <span v-if="!item.enabled" class="meta-badge paused-badge">已停用</span>
           </div>
           <div class="rule-meta">
-            <span class="meta-item">放行 {{ item.hitCount }} 次</span>
-            <span class="meta-item">最近命中 {{ formatTime(item.lastHitAt) }}</span>
+            <div class="rule-meta-left">
+              <span class="meta-badge hit-badge">放行 {{ item.hitCount }} 次</span>
+              <span class="meta-time">
+                <el-icon :size="11" class="time-icon"><Clock /></el-icon>
+                <span>最近命中 {{ formatTime(item.lastHitAt) }}</span>
+              </span>
+            </div>
             <div class="rule-actions">
               <el-switch
                 :model-value="item.enabled"
                 size="small"
+                :aria-label="item.enabled ? '停用规则' : '启用规则'"
                 @change="(v: string | number | boolean) => toggleEnabled(item, v === true)"
               />
+              <span class="control-divider" aria-hidden="true" />
               <template v-if="deletingId === item.id">
-                <button class="action-text action-text-danger" @click="confirmDelete(item)">确认删除</button>
-                <button class="action-text" @click="deletingId = null">取消</button>
+                <button type="button" class="row-action-btn is-danger-solid" @click="confirmDelete(item)">确认删除</button>
+                <button type="button" class="row-action-btn" @click="deletingId = null">取消</button>
               </template>
               <template v-else>
-                <button class="action-text" @click="openEditDialog(item)">编辑</button>
-                <button class="action-text action-text-danger" @click="deletingId = item.id">删除</button>
+                <button type="button" class="row-action-btn" @click="openEditDialog(item)">
+                  <el-icon :size="12"><Edit /></el-icon>
+                  <span>编辑</span>
+                </button>
+                <button type="button" class="row-action-btn is-danger" @click="deletingId = item.id">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
               </template>
             </div>
           </div>
-        </div>
+        </article>
       </template>
     </div>
 
-    <el-pagination
-      v-if="!searching && total > pageSize"
-      v-model:current-page="page"
-      class="rules-pagination"
-      layout="prev, pager, next"
-      :total="total"
-      :page-size="pageSize"
-      @current-change="fetchList"
-    />
+    <div v-if="!searching && total > pageSize" class="pagination-bar">
+      <span class="pagination-summary">
+        第 {{ page }} / {{ Math.ceil(total / pageSize) }} 页 · 共 {{ total }} 条
+      </span>
+      <el-pagination
+        v-model:current-page="page"
+        class="rules-pagination"
+        layout="prev, pager, next"
+        :total="total"
+        :page-size="pageSize"
+        @current-change="fetchList"
+      />
+    </div>
 
     <el-dialog
       v-model="dialogVisible"
       :title="isEditing ? '编辑规则' : '新增规则'"
-      width="480px"
+      width="min(500px, calc(100vw - 32px))"
       class="rules-dialog"
       append-to-body
       @closed="resetForm"
     >
-      <el-form label-position="top">
+      <el-form label-position="top" @keydown="handleDialogKeydown">
         <el-form-item v-if="!isEditing" label="类型">
           <el-radio-group v-model="form.ruleType">
             <el-radio value="SHELL_PREFIX">命令前缀（前两个词）</el-radio>
@@ -146,10 +232,15 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <button class="dialog-btn dialog-btn-cancel" @click="dialogVisible = false">取消</button>
-        <button class="dialog-btn dialog-btn-confirm" :disabled="!canSubmit || submitting" @click="handleSubmit">
-          {{ submitting ? '保存中…' : (isEditing ? '保存' : '创建') }}
-        </button>
+        <div class="dialog-footer-bar">
+          <span class="dialog-shortcut-hint">⌘ / Ctrl + Enter 快速保存</span>
+          <div class="dialog-footer-actions">
+            <button type="button" class="dialog-btn dialog-btn-cancel" @click="dialogVisible = false">取消</button>
+            <button type="button" class="dialog-btn dialog-btn-confirm" :disabled="!canSubmit || submitting" @click="handleSubmit">
+              {{ submitting ? '保存中…' : (isEditing ? '保存' : '创建') }}
+            </button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -157,7 +248,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { Plus, Search, Edit, Delete, Document, Clock, Top } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import {
@@ -195,12 +286,19 @@ const TYPE_LABELS: Record<ApprovalRuleType, string> = {
   MCP_TOOL: 'MCP 工具'
 }
 
+const scopeTabs: Array<{ value: ApprovalRuleScope; label: string }> = [
+  { value: 'USER', label: '用户级规则' },
+  { value: 'SESSION', label: '会话级规则' }
+]
+
 const typeTabs: Array<{ value: ApprovalRuleType | ''; label: string }> = [
   { value: '', label: '全部' },
   { value: 'SHELL_PREFIX', label: TYPE_LABELS.SHELL_PREFIX },
   { value: 'SHELL_EXACT', label: TYPE_LABELS.SHELL_EXACT },
   { value: 'MCP_TOOL', label: TYPE_LABELS.MCP_TOOL }
 ]
+
+const hasActiveFilters = computed(() => typeFilter.value !== '' || keyword.value.trim() !== '')
 
 const dialogVisible = ref(false)
 const isEditing = ref(false)
@@ -281,6 +379,12 @@ function reload() {
   void fetchList()
 }
 
+function resetFilters() {
+  keyword.value = ''
+  typeFilter.value = ''
+  reload()
+}
+
 function changeScope(value: ApprovalRuleScope) {
   if (scopeFilter.value === value) return
   scopeFilter.value = value
@@ -312,6 +416,13 @@ function resetForm() {
   isEditing.value = false
   editingId.value = null
   form.value = { ruleType: 'SHELL_PREFIX', ruleValue: '' }
+}
+
+function handleDialogKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault()
+    void handleSubmit()
+  }
 }
 
 async function handleSubmit() {
@@ -398,164 +509,363 @@ onMounted(() => {
 
 <style scoped>
 .approval-rules-page {
-  max-width: 760px;
+  max-width: 820px;
+  padding-bottom: 32px;
 }
 
+/* ── 页头 ── */
 .page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
   margin-bottom: 20px;
+}
+
+.header-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .page-title {
   font-size: 20px;
   font-weight: 600;
   color: var(--aw-ink);
-  margin: 0 0 8px;
+  margin: 0 0 6px;
+  line-height: 1.3;
 }
 
 .page-desc {
   font-size: 13px;
   color: var(--aw-ink-muted);
   margin: 0;
-  line-height: 1.5;
-  max-width: 560px;
-}
-
-.rules-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.type-tabs {
-  display: flex;
-  gap: 4px;
-}
-
-.type-tab {
-  padding: 4px 12px;
-  border: none;
-  border-radius: var(--aw-radius-xs);
-  background: transparent;
-  color: var(--aw-ink-muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s;
-}
-
-.type-tab:hover {
-  color: var(--aw-ink);
-  background: var(--aw-surface-hover);
-}
-
-.type-tab.active {
-  color: var(--aw-primary);
-  background: var(--aw-accent-bg);
-  font-weight: 500;
-}
-
-.scope-tabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-.scope-tab {
-  padding: 5px 14px;
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-  background: transparent;
-  color: var(--aw-ink-muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
-}
-
-.scope-tab:hover {
-  color: var(--aw-ink);
-  background: var(--aw-surface-hover);
-}
-
-.scope-tab.active {
-  color: var(--aw-primary);
-  border-color: var(--aw-primary);
-  background: var(--aw-accent-bg);
-  font-weight: 500;
-}
-
-.rules-search {
-  flex: 1;
-  max-width: 240px;
-}
-
-.session-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
   line-height: 1.6;
-  background: var(--aw-surface-hover);
-  color: var(--aw-ink-muted);
+  max-width: 580px;
+}
+
+.header-actions {
   flex-shrink: 0;
-}
-
-.session-link {
-  color: var(--aw-primary);
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.session-link:hover {
-  text-decoration: underline;
-}
-
-.action-text:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  padding-top: 2px;
 }
 
 .create-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
   border: none;
-  border-radius: var(--aw-radius-xs);
+  border-radius: var(--aw-radius-sm);
   background: var(--aw-primary);
-  color: #fff;
-  font-size: var(--aw-text-fine);
+  color: var(--aw-on-primary);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(var(--aw-accent-rgb), 0.22);
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
 .create-btn:hover {
-  opacity: 0.85;
+  background: var(--aw-primary-focus);
+  box-shadow: 0 2px 6px rgba(var(--aw-accent-rgb), 0.28);
 }
 
-.empty-state {
-  text-align: center;
-  padding: 48px 16px;
+/* ── 筛选栏 ── */
+.rules-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.scope-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  height: 32px;
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-bg);
+  border: 1px solid var(--aw-divider-soft);
+  flex-shrink: 0;
+}
+
+.scope-tab {
+  height: 24px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--aw-ink-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
+.scope-tab:hover:not(.active) {
+  color: var(--aw-ink);
+}
+
+.scope-tab.active {
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-weight: 500;
+  box-shadow: var(--aw-shadow-card);
+}
+
+:global([data-theme="dark"]) .scope-tab.active {
+  background: var(--aw-surface-hover);
+}
+
+.filter-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rules-search {
+  flex: 0 1 250px;
+  min-width: 160px;
+}
+
+.type-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.type-tab {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-pill);
+  background: transparent;
+  color: var(--aw-ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    border-color var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.type-tab:hover:not(.active) {
+  color: var(--aw-ink);
+  border-color: var(--aw-hairline);
+}
+
+.type-tab.active {
+  color: var(--panel-primary);
+  border-color: var(--panel-primary-line);
+  background: var(--panel-primary-soft);
+  font-weight: 500;
+}
+
+.reset-filter-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--aw-accent);
+  cursor: pointer;
+}
+
+.reset-filter-hint:hover {
+  text-decoration: underline;
+}
+
+/* ── 骨架加载态 ── */
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-card {
+  padding: 15px 16px 13px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.skeleton-line,
+.skeleton-pill {
+  border-radius: 4px;
+  background: var(--panel-hover);
+  animation: approval-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.skeleton-line-lg {
+  height: 14px;
+  width: 62%;
+}
+
+.skeleton-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--aw-divider-soft);
+}
+
+.skeleton-pill {
+  height: 18px;
+  width: 72px;
+  border-radius: var(--aw-radius-pill);
+}
+
+.skeleton-pill-sm { width: 44px; }
+.skeleton-pill-time { width: 120px; }
+
+@keyframes approval-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .skeleton-pill { animation: none; }
+}
+
+/* ── 空态 ── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 44px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
+}
+
+.empty-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-hover);
+  color: var(--aw-ink-muted);
+  margin-bottom: 12px;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--aw-ink);
+  line-height: 1.55;
+}
+
+.empty-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  max-width: 440px;
+  line-height: 1.55;
+}
+
+.empty-action-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.empty-action-btn:hover {
+  border-color: var(--panel-primary-line);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
+}
+
+.empty-action-btn.is-primary {
+  border-color: transparent;
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+}
+
+.empty-action-btn.is-primary:hover {
+  background: var(--aw-primary-focus);
+  color: var(--aw-on-primary);
+}
+
+/* ── 规则卡片列表 ── */
 .rules-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .rule-card {
+  position: relative;
   background: var(--aw-surface);
   border: 1px solid var(--aw-divider-soft);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border-radius: var(--aw-radius-md);
+  padding: 13px 16px 11px 19px;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.rule-card.disabled {
-  opacity: 0.6;
+.rule-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--panel-primary);
+  opacity: 0.5;
+  transition: opacity var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.rule-card.is-session::before {
+  background: var(--panel-violet);
+}
+
+.rule-card:hover {
+  border-color: var(--aw-hairline);
+  box-shadow: var(--aw-shadow-card);
+}
+
+.rule-card:hover::before {
+  opacity: 0.95;
+}
+
+.rule-card.is-disabled {
+  background: var(--aw-surface-pearl);
+}
+
+.rule-card.is-disabled::before {
+  background: var(--panel-muted-light);
+  opacity: 0.45;
+}
+
+.rule-card.is-deleting {
+  border-color: color-mix(in srgb, var(--panel-red) 40%, var(--aw-divider-soft));
 }
 
 .rule-main {
@@ -563,23 +873,35 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .rule-type-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--aw-radius-pill);
   font-size: 11px;
-  line-height: 1.6;
-  background: var(--aw-surface-hover);
+  font-weight: 500;
+  line-height: 1.65;
+  background: var(--panel-hover);
   color: var(--aw-ink-muted);
   flex-shrink: 0;
 }
 
 .rule-type-badge.type-shell_prefix {
-  background: var(--aw-accent-bg);
-  color: var(--aw-primary);
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
+}
+
+.rule-type-badge.type-shell_exact {
+  background: var(--panel-green-soft);
+  color: var(--panel-green);
+}
+
+.rule-type-badge.type-mcp_tool {
+  background: var(--panel-violet-soft);
+  color: var(--panel-violet);
 }
 
 .rule-value {
@@ -590,48 +912,163 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+  flex: 1;
+}
+
+.rule-card.is-disabled .rule-value {
+  color: var(--aw-ink-muted);
+  text-decoration: line-through;
+}
+
+.meta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--aw-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.65;
+  flex-shrink: 0;
+}
+
+.session-badge {
+  background: var(--panel-violet-soft);
+  color: var(--panel-violet);
+}
+
+.hit-badge {
+  background: var(--panel-hover);
+  color: var(--panel-muted);
+  font-weight: 400;
+}
+
+.paused-badge {
+  background: var(--panel-amber-soft);
+  color: var(--panel-amber);
+}
+
+.session-link {
+  color: var(--aw-accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.session-link:hover {
+  text-decoration: underline;
 }
 
 .rule-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 8px;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--aw-divider-soft);
   flex-wrap: wrap;
 }
 
+.rule-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .meta-item {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--aw-ink-muted);
+}
+
+.meta-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--panel-muted-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-icon {
+  opacity: 0.8;
 }
 
 .rule-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
 }
 
-.action-text {
+.control-divider {
+  width: 1px;
+  height: 12px;
+  background: var(--aw-divider-soft);
+  margin: 0 4px;
+}
+
+.row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
   border: none;
+  border-radius: var(--aw-radius-xs);
   background: transparent;
-  padding: 0;
-  font-size: 12px;
   color: var(--aw-ink-muted);
+  font-size: 12px;
   cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.action-text:hover {
+.row-action-btn:hover:not(:disabled) {
+  background: var(--panel-hover-strong);
   color: var(--aw-ink);
 }
 
-.action-text-danger:hover {
-  color: var(--aw-danger);
+.row-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.row-action-btn.is-danger:hover:not(:disabled) {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+}
+
+.row-action-btn.is-danger-solid {
+  background: var(--panel-red);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.row-action-btn.is-danger-solid:hover {
+  background: var(--panel-red);
+  color: #ffffff;
+  filter: brightness(0.94);
+}
+
+/* ── 分页 ── */
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.pagination-summary {
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .rules-pagination {
-  margin-top: 16px;
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 .normalized-preview {
@@ -652,12 +1089,31 @@ onMounted(() => {
   line-height: 1.5;
 }
 
+/* ── 弹窗 footer ── */
+.dialog-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dialog-shortcut-hint {
+  font-size: 11.5px;
+  color: var(--panel-muted-light);
+}
+
+.dialog-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .dialog-btn {
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
+  height: 30px;
+  padding: 0 14px;
   border: none;
-  border-radius: var(--aw-radius-xs);
-  font-size: var(--aw-text-fine);
+  border-radius: var(--aw-radius-sm);
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -668,10 +1124,18 @@ onMounted(() => {
   border: 1px solid var(--aw-hairline);
 }
 
+.dialog-btn-cancel:hover {
+  color: var(--aw-ink);
+  border-color: var(--aw-divider-soft);
+}
+
 .dialog-btn-confirm {
   background: var(--aw-primary);
-  color: #fff;
-  margin-left: 8px;
+  color: var(--aw-on-primary);
+}
+
+.dialog-btn-confirm:hover:not(:disabled) {
+  background: var(--aw-primary-focus);
 }
 
 .dialog-btn-confirm:disabled {
@@ -680,14 +1144,14 @@ onMounted(() => {
 }
 
 @media (max-width: 640px) {
-  .rules-toolbar {
+  .rules-filters {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
   }
 
-  .create-btn {
-    align-self: flex-end;
+  .rules-search {
+    max-width: none;
+    flex: 1;
   }
 
   .rule-actions {

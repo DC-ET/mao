@@ -39,8 +39,24 @@
           <el-icon><Plus /></el-icon> 签发 Token
         </button>
       </div>
-      <div v-if="tokensLoading" class="empty-state">加载中...</div>
-      <div v-else-if="tokens.length === 0" class="empty-state">暂无 API Token</div>
+      <!-- 骨架加载态 -->
+      <div v-if="tokensLoading" class="skeleton-list" aria-busy="true">
+        <div v-for="n in 2" :key="n" class="skeleton-row">
+          <div class="skeleton-left">
+            <div class="skeleton-line skeleton-line-title" />
+            <div class="skeleton-line skeleton-line-meta" />
+          </div>
+          <div class="skeleton-actions">
+            <div class="skeleton-btn" /><div class="skeleton-btn" /><div class="skeleton-btn" />
+          </div>
+        </div>
+      </div>
+      <!-- 空态 -->
+      <div v-else-if="tokens.length === 0" class="empty-state">
+        <div class="empty-icon-wrap" aria-hidden="true"><el-icon :size="18"><Key /></el-icon></div>
+        <p class="empty-title">暂无 API Token</p>
+        <p class="empty-desc">签发 Token 后即可以个人身份调用开放接口</p>
+      </div>
       <div v-else class="item-list">
         <div v-for="token in tokens" :key="token.id" class="item-card">
           <div class="item-row">
@@ -49,41 +65,59 @@
               <span v-if="token.revokedAt" class="badge badge-danger">已吊销</span>
               <span v-else-if="isExpired(token.expiresAt)" class="badge badge-danger">已过期</span>
             </div>
-            <div class="item-actions">
-              <el-tooltip
-                v-if="!token.revokedAt"
-                :content="token.canCopy ? '复制 Token' : '该 Token 签发于旧版本，未留存加密明文，无法再次复制；请吊销后重新签发'"
-                :show-after="300"
-              >
-                <button class="action-btn" :disabled="!token.canCopy" @click="copyToken(token)"><el-icon :size="14"><CopyDocument /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="调用记录" :show-after="300">
-                <button class="action-btn" @click="showCalls({ tokenId: token.id, title: token.name })"><el-icon :size="14"><Tickets /></el-icon></button>
-              </el-tooltip>
-              <button
-                v-if="!token.revokedAt"
-                class="action-btn action-btn-danger"
-                :title="confirmingRevokeId === token.id ? '确认吊销' : '吊销'"
-                :aria-label="confirmingRevokeId === token.id ? '确认吊销' : '吊销'"
-                @click="confirmRevoke(token)"
-              >
-                <el-icon :size="14"><CircleClose /></el-icon>
-              </button>
-              <el-tooltip content="删除" :show-after="300">
-                <button class="action-btn action-btn-danger" title="删除" aria-label="删除" @click="removeToken(token)">
-                  <el-icon :size="14"><Delete /></el-icon>
+            <div class="item-actions" :class="{ 'is-confirming': confirmingRevokeId === token.id }">
+              <template v-if="confirmingRevokeId === token.id">
+                <button type="button" class="row-action-btn is-danger-solid" @click="confirmRevoke(token)">
+                  <span>确认吊销</span>
                 </button>
-              </el-tooltip>
+                <button type="button" class="row-action-btn" @click="confirmingRevokeId = null">
+                  <span>取消</span>
+                </button>
+              </template>
+              <template v-else>
+                <el-tooltip
+                  v-if="!token.revokedAt"
+                  :content="token.canCopy ? '复制 Token' : '该 Token 签发于旧版本，未留存加密明文，无法再次复制；请吊销后重新签发'"
+                  :show-after="300"
+                >
+                  <button type="button" class="row-action-btn" :disabled="!token.canCopy" @click="copyToken(token)">
+                    <el-icon :size="12"><CopyDocument /></el-icon>
+                    <span>复制</span>
+                  </button>
+                </el-tooltip>
+                <button type="button" class="row-action-btn" @click="showCalls({ tokenId: token.id, title: token.name })">
+                  <el-icon :size="12"><Tickets /></el-icon>
+                  <span>调用记录</span>
+                </button>
+                <button
+                  v-if="!token.revokedAt"
+                  type="button"
+                  class="row-action-btn is-danger"
+                  title="吊销"
+                  aria-label="吊销"
+                  @click="confirmRevoke(token)"
+                >
+                  <el-icon :size="12"><CircleClose /></el-icon>
+                  <span>吊销</span>
+                </button>
+                <button type="button" class="row-action-btn is-danger" title="删除" aria-label="删除" @click="removeToken(token)">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
+              </template>
             </div>
           </div>
           <div v-if="token.autoDisabledAt" class="item-row">
             <span class="badge badge-danger">已自动停用</span>
             <button
               v-if="!token.revokedAt"
-              class="action-btn"
+              type="button"
+              class="row-action-btn"
               :title="confirmingReenableId === token.id ? '确认重新启用' : '重新启用'"
               @click="confirmReenable(token)"
-            >{{ confirmingReenableId === token.id ? '确认重新启用' : '重新启用' }}</button>
+            >
+              <span>{{ confirmingReenableId === token.id ? '确认重新启用' : '重新启用' }}</span>
+            </button>
           </div>
           <div v-if="!token.revokedAt" class="full-body-row">
             <span>完整记录</span>
@@ -114,8 +148,28 @@
           <el-icon><Plus /></el-icon> 新建触发器
         </button>
       </div>
-      <div v-if="triggersLoading" class="empty-state">加载中...</div>
-      <div v-else-if="triggers.length === 0" class="empty-state">暂无 Webhook 触发器</div>
+      <!-- 骨架加载态 -->
+      <div v-if="triggersLoading" class="skeleton-list" aria-busy="true">
+        <div v-for="n in 2" :key="n" class="skeleton-row">
+          <div class="skeleton-left">
+            <div class="skeleton-line skeleton-line-title" />
+            <div class="skeleton-line skeleton-line-meta" />
+          </div>
+          <div class="skeleton-actions">
+            <div class="skeleton-btn" /><div class="skeleton-btn" /><div class="skeleton-btn" />
+          </div>
+        </div>
+      </div>
+      <!-- 空态 -->
+      <div v-else-if="triggers.length === 0" class="empty-state">
+        <div class="empty-icon-wrap" aria-hidden="true"><el-icon :size="18"><Link /></el-icon></div>
+        <p class="empty-title">暂无 Webhook 触发器</p>
+        <p class="empty-desc">外部系统向触发器 URL POST 事件即可触发 Agent</p>
+        <button type="button" class="empty-action-btn is-primary" @click="openTriggerDialog">
+          <el-icon :size="13"><Plus /></el-icon>
+          <span>新建触发器</span>
+        </button>
+      </div>
       <div v-else class="item-list">
         <div v-for="trigger in triggers" :key="trigger.id" class="item-card">
           <div class="item-row">
@@ -125,24 +179,37 @@
               <span v-else class="badge badge-danger">已停用</span>
               <span v-if="trigger.consecutiveFailures > 0" class="badge badge-warn">连续失败 {{ trigger.consecutiveFailures }}</span>
             </div>
-            <div class="item-actions">
-              <el-tooltip content="编辑" :show-after="300">
-                <button class="action-btn" @click="openEditTrigger(trigger)"><el-icon :size="14"><Edit /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="调用记录" :show-after="300">
-                <button class="action-btn" @click="showCalls({ triggerId: trigger.id, title: trigger.name })"><el-icon :size="14"><Tickets /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="轮换 Secret" :show-after="300">
-                <button class="action-btn" @click="rotateTrigger(trigger)"><el-icon :size="14"><RefreshRight /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip :content="trigger.enabled ? '停用' : '启用'" :show-after="300">
-                <button class="action-btn" @click="toggleTrigger(trigger)">
-                  <el-icon :size="14"><component :is="trigger.enabled ? VideoPause : VideoPlay" /></el-icon>
+            <div class="item-actions" :class="{ 'is-confirming': confirmingDeleteTriggerId === trigger.id }">
+              <template v-if="confirmingDeleteTriggerId === trigger.id">
+                <button type="button" class="row-action-btn is-danger-solid" @click="removeTrigger(trigger)">
+                  <span>确认删除</span>
                 </button>
-              </el-tooltip>
-              <el-tooltip content="删除" :show-after="300">
-                <button class="action-btn action-btn-danger" @click="removeTrigger(trigger)"><el-icon :size="14"><Delete /></el-icon></button>
-              </el-tooltip>
+                <button type="button" class="row-action-btn" @click="confirmingDeleteTriggerId = null">
+                  <span>取消</span>
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-action-btn" title="编辑" aria-label="编辑" @click="openEditTrigger(trigger)">
+                  <el-icon :size="12"><Edit /></el-icon>
+                  <span>编辑</span>
+                </button>
+                <button type="button" class="row-action-btn" title="调用记录" aria-label="调用记录" @click="showCalls({ triggerId: trigger.id, title: trigger.name })">
+                  <el-icon :size="12"><Tickets /></el-icon>
+                  <span>调用记录</span>
+                </button>
+                <button type="button" class="row-action-btn" title="轮换 Secret" aria-label="轮换 Secret" @click="rotateTrigger(trigger)">
+                  <el-icon :size="12"><RefreshRight /></el-icon>
+                  <span>轮换</span>
+                </button>
+                <button type="button" class="row-action-btn" :title="trigger.enabled ? '停用' : '启用'" :aria-label="trigger.enabled ? '停用' : '启用'" @click="toggleTrigger(trigger)">
+                  <el-icon :size="12"><component :is="trigger.enabled ? VideoPause : VideoPlay" /></el-icon>
+                  <span>{{ trigger.enabled ? '停用' : '启用' }}</span>
+                </button>
+                <button type="button" class="row-action-btn is-danger" title="删除" aria-label="删除" @click="confirmingDeleteTriggerId = trigger.id">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
+              </template>
             </div>
           </div>
           <div class="item-meta">
@@ -165,8 +232,28 @@
           <el-icon><Plus /></el-icon> 新建订阅
         </button>
       </div>
-      <div v-if="subscriptionsLoading" class="empty-state">加载中...</div>
-      <div v-else-if="subscriptions.length === 0" class="empty-state">暂无出站订阅</div>
+      <!-- 骨架加载态 -->
+      <div v-if="subscriptionsLoading" class="skeleton-list" aria-busy="true">
+        <div v-for="n in 2" :key="n" class="skeleton-row">
+          <div class="skeleton-left">
+            <div class="skeleton-line skeleton-line-title" />
+            <div class="skeleton-line skeleton-line-meta" />
+          </div>
+          <div class="skeleton-actions">
+            <div class="skeleton-btn" /><div class="skeleton-btn" /><div class="skeleton-btn" />
+          </div>
+        </div>
+      </div>
+      <!-- 空态 -->
+      <div v-else-if="subscriptions.length === 0" class="empty-state">
+        <div class="empty-icon-wrap" aria-hidden="true"><el-icon :size="18"><Promotion /></el-icon></div>
+        <p class="empty-title">暂无出站订阅</p>
+        <p class="empty-desc">任务完成/失败或 Agent 提问时向你的系统回调事件</p>
+        <button type="button" class="empty-action-btn is-primary" @click="openSubscriptionDialog">
+          <el-icon :size="13"><Plus /></el-icon>
+          <span>新建订阅</span>
+        </button>
+      </div>
       <div v-else class="item-list">
         <div v-for="sub in subscriptions" :key="sub.id" class="item-card">
           <div class="item-row">
@@ -175,21 +262,33 @@
               <span v-if="sub.enabled" class="badge badge-ok">接收中</span>
               <span v-else class="badge badge-danger">已停用</span>
             </div>
-            <div class="item-actions">
-              <el-tooltip content="测试投递" :show-after="300">
-                <button class="action-btn" :disabled="testingId === sub.id" @click="testDelivery(sub)"><el-icon :size="14"><Promotion /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="最近投递" :show-after="300">
-                <button class="action-btn" @click="showDeliveries(sub)"><el-icon :size="14"><Clock /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip :content="sub.enabled ? '停用' : '启用'" :show-after="300">
-                <button class="action-btn" @click="toggleSubscription(sub)">
-                  <el-icon :size="14"><component :is="sub.enabled ? VideoPause : VideoPlay" /></el-icon>
+            <div class="item-actions" :class="{ 'is-confirming': confirmingDeleteSubId === sub.id }">
+              <template v-if="confirmingDeleteSubId === sub.id">
+                <button type="button" class="row-action-btn is-danger-solid" @click="removeSubscription(sub)">
+                  <span>确认删除</span>
                 </button>
-              </el-tooltip>
-              <el-tooltip content="删除" :show-after="300">
-                <button class="action-btn action-btn-danger" @click="removeSubscription(sub)"><el-icon :size="14"><Delete /></el-icon></button>
-              </el-tooltip>
+                <button type="button" class="row-action-btn" @click="confirmingDeleteSubId = null">
+                  <span>取消</span>
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-action-btn" :disabled="testingId === sub.id" title="测试投递" aria-label="测试投递" @click="testDelivery(sub)">
+                  <el-icon :size="12"><Promotion /></el-icon>
+                  <span>{{ testingId === sub.id ? '测试中' : '测试' }}</span>
+                </button>
+                <button type="button" class="row-action-btn" title="最近投递" aria-label="最近投递" @click="showDeliveries(sub)">
+                  <el-icon :size="12"><Clock /></el-icon>
+                  <span>投递记录</span>
+                </button>
+                <button type="button" class="row-action-btn" :title="sub.enabled ? '停用' : '启用'" :aria-label="sub.enabled ? '停用' : '启用'" @click="toggleSubscription(sub)">
+                  <el-icon :size="12"><component :is="sub.enabled ? VideoPause : VideoPlay" /></el-icon>
+                  <span>{{ sub.enabled ? '停用' : '启用' }}</span>
+                </button>
+                <button type="button" class="row-action-btn is-danger" title="删除" aria-label="删除" @click="confirmingDeleteSubId = sub.id">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
+              </template>
             </div>
           </div>
           <div class="item-meta">
@@ -293,24 +392,30 @@
       <div v-if="secretDialogUrl" class="secret-field">
         <div class="secret-label">触发器 URL</div>
         <el-input :model-value="secretDialogUrl" readonly>
-          <template #append>
-            <el-button @click="copyText(secretDialogUrl)"><el-icon><CopyDocument /></el-icon></el-button>
+          <template #suffix>
+            <button type="button" class="input-icon-btn" title="复制" aria-label="复制触发器 URL" @click="copyText(secretDialogUrl)">
+              <el-icon><CopyDocument /></el-icon>
+            </button>
           </template>
         </el-input>
       </div>
       <div v-if="secretDialogSecret" class="secret-field">
         <div class="secret-label">Secret</div>
         <el-input :model-value="secretDialogSecret" readonly>
-          <template #append>
-            <el-button @click="copyText(secretDialogSecret)"><el-icon><CopyDocument /></el-icon></el-button>
+          <template #suffix>
+            <button type="button" class="input-icon-btn" title="复制" aria-label="复制 Secret" @click="copyText(secretDialogSecret)">
+              <el-icon><CopyDocument /></el-icon>
+            </button>
           </template>
         </el-input>
       </div>
       <div v-if="secretDialogToken" class="secret-field">
         <div class="secret-label">API Token（明文仅此一次）</div>
         <el-input :model-value="secretDialogToken" readonly>
-          <template #append>
-            <el-button @click="copyText(secretDialogToken)"><el-icon><CopyDocument /></el-icon></el-button>
+          <template #suffix>
+            <button type="button" class="input-icon-btn" title="复制" aria-label="复制 API Token" @click="copyText(secretDialogToken)">
+              <el-icon><CopyDocument /></el-icon>
+            </button>
           </template>
         </el-input>
       </div>
@@ -321,8 +426,13 @@
 
     <!-- 最近投递 -->
     <el-dialog v-model="deliveriesDialogVisible" title="最近投递记录" width="560px" class="open-api-dialog" append-to-body>
-      <div v-if="deliveriesLoading" class="empty-state">加载中...</div>
-      <div v-else-if="deliveries.length === 0" class="empty-state">暂无投递记录</div>
+      <div v-if="deliveriesLoading" class="dialog-skeleton" aria-busy="true">
+        <div v-for="n in 3" :key="n" class="dialog-skeleton-row">
+          <div class="skeleton-line skeleton-line-title" />
+          <div class="skeleton-line skeleton-line-meta" />
+        </div>
+      </div>
+      <div v-else-if="deliveries.length === 0" class="dialog-empty">暂无投递记录</div>
       <div v-else class="item-list">
         <div v-for="d in deliveries" :key="d.id" class="item-card">
           <div class="item-row">
@@ -342,8 +452,13 @@
     </el-dialog>
 
     <el-dialog v-model="callsDialogVisible" :title="callsDialogTitle" width="640px" class="open-api-dialog" append-to-body>
-      <div v-if="callsLoading" class="empty-state">加载中...</div>
-      <div v-else-if="calls.length === 0" class="empty-state">暂无调用记录</div>
+      <div v-if="callsLoading" class="dialog-skeleton" aria-busy="true">
+        <div v-for="n in 3" :key="n" class="dialog-skeleton-row">
+          <div class="skeleton-line skeleton-line-title" />
+          <div class="skeleton-line skeleton-line-meta" />
+        </div>
+      </div>
+      <div v-else-if="calls.length === 0" class="dialog-empty">暂无调用记录</div>
       <div v-else class="item-list">
         <div v-for="row in calls" :key="row.id" class="item-card">
           <div class="item-row">
@@ -352,7 +467,10 @@
               <span v-if="row.httpStatus != null">HTTP {{ row.httpStatus }}</span>
               <span>{{ formatMs(row.executionMs ?? row.durationMs) }}</span>
             </div>
-            <button v-if="row.sessionId != null" class="action-btn" @click="openSession(row.sessionId)">查看会话</button>
+            <button v-if="row.sessionId != null" type="button" class="row-action-btn" @click="openSession(row.sessionId)">
+              <el-icon :size="12"><FolderOpened /></el-icon>
+              <span>查看会话</span>
+            </button>
           </div>
           <div class="item-meta">
             <span>{{ row.createdAt ? formatTime(row.createdAt) : '' }}</span>
@@ -381,7 +499,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Plus, Delete, CircleClose, Edit, RefreshRight, VideoPause, VideoPlay, Clock, CopyDocument, Tickets, Reading, Download, Promotion } from '@element-plus/icons-vue'
+import { Plus, Delete, CircleClose, Edit, RefreshRight, VideoPause, VideoPlay, Clock, CopyDocument, Tickets, Reading, Download, Promotion, Key, Link, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import {
@@ -453,6 +571,10 @@ const secretDialogToken = ref('')
 
 const confirmingRevokeId = ref<number | null>(null)
 const confirmingReenableId = ref<number | null>(null)
+/** 触发器删除原地二次确认 */
+const confirmingDeleteTriggerId = ref<number | null>(null)
+/** 订阅删除原地二次确认 */
+const confirmingDeleteSubId = ref<number | null>(null)
 const callsDialogVisible = ref(false)
 const callsDialogTitle = ref('调用记录')
 const callsLoading = ref(false)
@@ -837,6 +959,7 @@ async function rotateTrigger(trigger: WebhookTriggerView): Promise<void> {
 async function removeTrigger(trigger: WebhookTriggerView): Promise<void> {
   try {
     await deleteWebhookTrigger(trigger.id)
+    confirmingDeleteTriggerId.value = null
     ElMessage.success('触发器已删除')
     await fetchTriggers()
   } catch {
@@ -907,6 +1030,7 @@ async function testDelivery(sub: OutboundSubscriptionView): Promise<void> {
 async function removeSubscription(sub: OutboundSubscriptionView): Promise<void> {
   try {
     await deleteOutboundSubscription(sub.id)
+    confirmingDeleteSubId.value = null
     ElMessage.success('订阅已删除')
     await fetchSubscriptions()
   } catch {
@@ -1010,11 +1134,128 @@ onMounted(() => {
   opacity: 0.85;
 }
 
+/* ── 骨架加载态 ── */
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+}
+
+.skeleton-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.skeleton-line,
+.skeleton-btn {
+  border-radius: 4px;
+  background: var(--panel-hover);
+  animation: openapi-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.skeleton-line-title { height: 14px; width: 42%; }
+.skeleton-line-meta { height: 11px; width: 200px; }
+
+.skeleton-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.skeleton-btn {
+  width: 56px;
+  height: 22px;
+  border-radius: var(--aw-radius-xs);
+}
+
+@keyframes openapi-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .skeleton-btn { animation: none; }
+}
+
+/* ── 空态 ── */
 .empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 28px 16px;
+  padding: 36px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
+}
+
+.empty-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-hover);
   color: var(--aw-ink-muted);
-  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--aw-ink);
+  line-height: 1.55;
+}
+
+.empty-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  max-width: 380px;
+  line-height: 1.55;
+}
+
+.empty-action-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.empty-action-btn.is-primary {
+  border-color: transparent;
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+}
+
+.empty-action-btn.is-primary:hover {
+  background: var(--aw-primary-focus);
 }
 
 .item-list {
@@ -1024,10 +1265,32 @@ onMounted(() => {
 }
 
 .item-card {
+  position: relative;
   border: 1px solid var(--aw-divider-soft);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border-radius: var(--aw-radius-md);
+  padding: 12px 14px 10px 17px;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
+
+.item-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--panel-primary, var(--aw-primary));
+  opacity: 0.45;
+}
+
+.item-card:hover {
+  border-color: var(--aw-hairline);
+  box-shadow: var(--aw-shadow-card);
+}
+
+.item-card:hover::before { opacity: 0.9; }
 
 .item-row {
   display: flex;
@@ -1048,14 +1311,25 @@ onMounted(() => {
 
 .item-actions {
   display: flex;
+  align-items: center;
   gap: 2px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* 原地二次确认时的红色语境提示 */
+.item-actions.is-confirming .row-action-btn:not(.is-danger-solid) {
+  color: var(--aw-ink-muted);
 }
 
 .item-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--aw-divider-soft);
   font-size: 12px;
   color: var(--aw-ink-muted);
 }
@@ -1069,26 +1343,49 @@ onMounted(() => {
   word-break: break-all;
 }
 
-.action-btn {
-  display: flex;
+/* ── 行操作按钮（记忆页范式） ── */
+.row-action-btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: var(--aw-btn-height);
-  height: var(--aw-btn-height);
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
   border: none;
-  background: transparent;
   border-radius: var(--aw-radius-xs);
-  cursor: pointer;
+  background: transparent;
   color: var(--aw-ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.action-btn:hover {
+.row-action-btn:hover {
+  background: var(--panel-hover-strong);
   color: var(--aw-ink);
-  background: var(--aw-surface-hover);
 }
 
-.action-btn-danger:hover {
-  color: var(--aw-danger);
+.row-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.row-action-btn.is-danger:hover {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+}
+
+.row-action-btn.is-danger-solid {
+  background: var(--panel-red);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.row-action-btn.is-danger-solid:hover {
+  background: var(--panel-red);
+  color: #ffffff;
+  filter: brightness(0.94);
 }
 
 .badge {
@@ -1329,6 +1626,42 @@ onMounted(() => {
   border: none;
   border-top: 1px solid var(--aw-divider-soft);
   margin: 16px 0;
+}
+
+.input-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--aw-ink-muted);
+  cursor: pointer;
+  padding: 0;
+}
+.input-icon-btn:hover { color: var(--aw-ink); }
+
+.dialog-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0;
+}
+.dialog-skeleton-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+}
+.dialog-empty {
+  text-align: center;
+  padding: 28px 16px;
+  color: var(--aw-ink-muted);
+  font-size: 13px;
 }
 </style>
 

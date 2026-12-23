@@ -1,7 +1,7 @@
 <template>
   <div class="mcp-servers-page">
     <header class="page-header">
-      <div>
+      <div class="header-copy">
         <h1 class="page-title">MCP 服务器</h1>
         <p class="page-desc">
           在此新增和管理你自己的 MCP 服务器，并选择会话中启用的服务器。
@@ -10,112 +10,191 @@
       </div>
     </header>
 
-    <div v-if="loading" class="empty-state">加载中...</div>
+    <!-- 骨架加载态 -->
+    <div v-if="loading" class="skeleton-list" aria-busy="true">
+      <div class="skeleton-card skeleton-card-mode">
+        <div class="skeleton-line skeleton-line-sm" />
+        <div class="skeleton-mode-options">
+          <div class="skeleton-option" />
+          <div class="skeleton-option" />
+        </div>
+      </div>
+      <div class="skeleton-section-title" />
+      <div v-for="n in 2" :key="n" class="skeleton-card">
+        <div class="skeleton-left">
+          <div class="skeleton-line skeleton-line-title" />
+          <div class="skeleton-line skeleton-line-sub" />
+        </div>
+        <div class="skeleton-switch" />
+      </div>
+    </div>
 
     <template v-else>
-      <!-- ── 工具加载模式（用户级单值） ── -->
-      <section class="section-block">
-        <div class="section-header">
-          <h2 class="section-title">工具加载模式</h2>
+      <!-- ── 工具加载模式：卡片选择器 ── -->
+      <section class="capture-panel" aria-label="工具加载模式">
+        <div class="panel-header">
+          <div class="panel-title-row">
+            <span class="panel-title">工具加载模式</span>
+            <span class="mode-pill" :class="loadMode === 'FULL' ? 'mode-full' : 'mode-ws'">
+              {{ loadMode === 'FULL' ? '全量注入' : '工作集' }}
+            </span>
+          </div>
+          <p class="panel-desc">
+            工作集模式只在系统提示中列出服务器与工具名，模型按需查询参数后调用，减少每轮请求携带的 schema；
+            全量注入模式把每个工具的完整参数直接放进每次模型请求。切换对新会话生效。
+          </p>
         </div>
-        <p class="page-hint">
-          工作集模式只在系统提示中列出服务器与工具名，模型按需查询参数后调用，减少每轮请求携带的 schema；
-          全量注入模式把每个工具的完整参数直接放进每次模型请求。切换对新会话生效。
-        </p>
-        <el-radio-group v-model="loadMode" :disabled="loadModeSaving" @change="handleLoadModeChange">
-          <el-radio value="WORKING_SET">工作集（推荐）</el-radio>
-          <el-radio value="FULL">全量注入</el-radio>
-        </el-radio-group>
+        <div class="mode-cards" role="radiogroup" aria-label="工具加载模式">
+          <button
+            type="button"
+            role="radio"
+            class="mode-card"
+            :class="{ active: loadMode === 'WORKING_SET' }"
+            :aria-checked="loadMode === 'WORKING_SET'"
+            :disabled="loadModeSaving"
+            @click="handleLoadModeChange('WORKING_SET')"
+          >
+            <span class="mode-card-title">工作集（推荐）</span>
+            <span class="mode-card-desc">按需加载 schema，请求更精简</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            class="mode-card"
+            :class="{ active: loadMode === 'FULL' }"
+            :aria-checked="loadMode === 'FULL'"
+            :disabled="loadModeSaving"
+            @click="handleLoadModeChange('FULL')"
+          >
+            <span class="mode-card-title">全量注入</span>
+            <span class="mode-card-desc">每次携带完整工具 schema</span>
+          </button>
+        </div>
       </section>
 
       <!-- ── 我的服务器 ── -->
-      <section class="section-block">
+      <section class="server-section">
         <div class="section-header">
-          <h2 class="section-title">我的服务器</h2>
-          <el-button type="primary" size="small" @click="openCreate">新增服务器</el-button>
+          <div class="section-heading">
+            <h2 class="section-title">我的服务器</h2>
+            <span class="section-count">{{ myServers.length }}</span>
+          </div>
+          <button type="button" class="create-btn" @click="openCreate">
+            <el-icon :size="13"><Plus /></el-icon>
+            <span>新增服务器</span>
+          </button>
         </div>
-        <p class="page-hint">
-          私有服务器仅你自己可见，自动注入你的全部会话；环境变量加密存储，不与管理员共享。
-        </p>
+        <p class="section-hint">私有服务器仅你自己可见，自动注入你的全部会话；环境变量加密存储，不与管理员共享。</p>
 
         <div v-if="myServers.length === 0" class="empty-state">
-          暂无自定义服务器，点击「新增服务器」接入你自己的 MCP 服务。
+          <div class="empty-icon-wrap" aria-hidden="true">
+            <el-icon :size="20"><Connection /></el-icon>
+          </div>
+          <p class="empty-title">暂无自定义 MCP 服务器</p>
+          <p class="empty-desc">接入你自己的 MCP 服务，工具将自动注入所有会话</p>
+          <button type="button" class="empty-action-btn is-primary" @click="openCreate">
+            <el-icon :size="13"><Plus /></el-icon>
+            <span>新增服务器</span>
+          </button>
         </div>
 
         <div v-else class="server-list">
-          <div v-for="server in myServers" :key="server.id" class="server-card">
-            <div class="server-info">
+          <article
+            v-for="server in myServers"
+            :key="server.id"
+            class="server-card"
+            :class="{ 'is-deleting': deletingId === server.id, 'is-disabled-admin': server.status === 'DISABLED' }"
+          >
+            <div class="server-card-left">
               <div class="server-name-row">
                 <span class="server-name">{{ server.name }}</span>
-                <el-tag :type="server.serverType === 'STDIO' ? 'warning' : 'primary'" size="small">
+                <span class="type-badge" :class="server.serverType === 'STDIO' ? 'type-stdio' : 'type-http'">
                   {{ server.serverType }}
-                </el-tag>
-                <el-tag v-if="server.status === 'DISABLED'" type="danger" size="small">
-                  已被管理员停用
-                </el-tag>
+                </span>
+                <span v-if="server.status === 'DISABLED'" class="type-badge type-disabled">已被管理员停用</span>
               </div>
-              <div v-if="server.description" class="server-desc">{{ server.description }}</div>
+              <p v-if="server.description" class="server-desc">{{ server.description }}</p>
             </div>
-            <div class="server-actions">
-              <el-button link size="small" @click="openEdit(server)">编辑</el-button>
-              <el-button link size="small" :loading="testingId === server.id" @click="handleTest(server)">
-                测试连接
-              </el-button>
-              <el-popconfirm
-                :title="`确认删除「${server.name}」？删除后无法恢复。`"
-                confirm-button-text="删除"
-                cancel-button-text="取消"
-                @confirm="handleDelete(server)"
-              >
-                <template #reference>
-                  <el-button link type="danger" size="small">删除</el-button>
-                </template>
-              </el-popconfirm>
+            <div class="server-card-right">
+              <template v-if="deletingId === server.id">
+                <button type="button" class="row-action-btn is-danger-solid" @click="confirmDelete(server)">确认删除</button>
+                <button type="button" class="row-action-btn" @click="deletingId = null">取消</button>
+              </template>
+              <template v-else>
+                <button type="button" class="row-action-btn" @click="openEdit(server)">
+                  <el-icon :size="12"><Edit /></el-icon>
+                  <span>编辑</span>
+                </button>
+                <button
+                  type="button"
+                  class="row-action-btn"
+                  :class="{ 'is-loading': testingId === server.id }"
+                  :disabled="testingId === server.id"
+                  @click="handleTest(server)"
+                >
+                  <el-icon :size="12"><Connection /></el-icon>
+                  <span>{{ testingId === server.id ? '测试中…' : '测试' }}</span>
+                </button>
+                <button type="button" class="row-action-btn is-danger" @click="deletingId = server.id">
+                  <el-icon :size="12"><Delete /></el-icon>
+                  <span>删除</span>
+                </button>
+              </template>
               <el-switch
                 :model-value="server.userEnabled"
-                :disabled="server.status === 'DISABLED'"
-                :loading="savingId === server.id"
+                :disabled="server.status === 'DISABLED' || savingId === server.id"
+                :aria-label="server.userEnabled ? '停用服务器' : '启用服务器'"
                 @change="(val: string | number | boolean) => handleToggle(server, !!val)"
               />
             </div>
-          </div>
+          </article>
         </div>
       </section>
 
       <!-- ── 全局服务器 ── -->
-      <section v-if="globalServers.length > 0" class="section-block">
+      <section v-if="globalServers.length > 0" class="server-section">
         <div class="section-header">
-          <h2 class="section-title">全局服务器</h2>
+          <div class="section-heading">
+            <h2 class="section-title">全局服务器</h2>
+            <span class="section-count">{{ globalServers.length }}</span>
+          </div>
         </div>
-        <p class="page-hint">由管理员统一维护的 MCP 服务器，此处仅控制启用开关。</p>
+        <p class="section-hint">由管理员统一维护的 MCP 服务器，此处仅控制启用开关。</p>
         <div class="server-list">
-          <div v-for="server in globalServers" :key="server.id" class="server-card">
-            <div class="server-info">
+          <article
+            v-for="server in globalServers"
+            :key="server.id"
+            class="server-card"
+          >
+            <div class="server-card-left">
               <div class="server-name-row">
                 <span class="server-name">{{ server.name }}</span>
-                <el-tag :type="server.serverType === 'STDIO' ? 'warning' : 'primary'" size="small">
+                <span class="type-badge" :class="server.serverType === 'STDIO' ? 'type-stdio' : 'type-http'">
                   {{ server.serverType }}
-                </el-tag>
+                </span>
               </div>
-              <div v-if="server.description" class="server-desc">{{ server.description }}</div>
+              <p v-if="server.description" class="server-desc">{{ server.description }}</p>
             </div>
-            <el-switch
-              :model-value="server.userEnabled"
-              :loading="savingId === server.id"
-              @change="(val: string | number | boolean) => handleToggle(server, !!val)"
-            />
-          </div>
+            <div class="server-card-right">
+              <el-switch
+                :model-value="server.userEnabled"
+                :loading="savingId === server.id"
+                :aria-label="server.userEnabled ? '停用服务器' : '启用服务器'"
+                @change="(val: string | number | boolean) => handleToggle(server, !!val)"
+              />
+            </div>
+          </article>
         </div>
       </section>
 
-      <p class="page-hint">停用仅影响你本人的会话；管理员全局停用的服务器不会出现在此列表。</p>
+      <p class="page-footer-hint">停用仅影响你本人的会话；管理员全局停用的服务器不会出现在此列表。</p>
     </template>
 
     <!-- 新增 / 编辑弹窗 -->
     <el-dialog
       v-model="formVisible"
       :title="isEdit ? `编辑服务器：${form.name}` : '新增 MCP 服务器'"
-      width="640px"
+      width="min(640px, calc(100vw - 32px))"
       class="mcp-server-dialog management-dialog"
       :close-on-click-modal="false"
       @closed="onFormDialogClosed"
@@ -145,11 +224,14 @@
             <div class="args-editor">
               <div v-for="(_arg, index) in form.args" :key="index" class="arg-row">
                 <el-input v-model="form.args[index]" :placeholder="`参数 ${index + 1}`" />
-                <el-button link type="danger" :disabled="form.args.length <= 1" @click="form.args.splice(index, 1)">
-                  移除
-                </el-button>
+                <button
+                  type="button"
+                  class="inline-remove-btn"
+                  :disabled="form.args.length <= 1"
+                  @click="form.args.splice(index, 1)"
+                >移除</button>
               </div>
-              <el-button type="primary" link @click="form.args.push('')">+ 添加参数</el-button>
+              <button type="button" class="inline-add-btn" @click="form.args.push('')">+ 添加参数</button>
             </div>
           </el-form-item>
         </template>
@@ -162,18 +244,26 @@
             <div v-for="(item, index) in form.envList" :key="index" class="env-row">
               <el-input v-model="item.key" placeholder="变量名" class="env-key" />
               <el-input v-model="item.value" type="password" show-password placeholder="变量值" class="env-value" />
-              <el-button link type="danger" @click="form.envList.splice(index, 1)">移除</el-button>
+              <button type="button" class="inline-remove-btn" @click="form.envList.splice(index, 1)">移除</button>
             </div>
-            <el-button type="primary" link @click="form.envList.push({ key: '', value: '' })">+ 添加环境变量</el-button>
-            <div class="form-hint">
-              环境变量加密存储；编辑时不显示已保存的值，留空则保留原值。
-            </div>
+            <button type="button" class="inline-add-btn" @click="form.envList.push({ key: '', value: '' })">+ 添加环境变量</button>
+            <p class="form-hint">环境变量加密存储；编辑时不显示已保存的值，留空则保留原值。</p>
           </div>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="formVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+        <div class="dialog-footer-bar">
+          <span class="dialog-shortcut-hint">⌘ / Ctrl + Enter 快速保存</span>
+          <div class="dialog-footer-actions">
+            <button type="button" class="dialog-btn dialog-btn-cancel" @click="formVisible = false">取消</button>
+            <button
+              type="button"
+              class="dialog-btn dialog-btn-confirm"
+              :disabled="submitting"
+              @click="handleSubmit"
+            >{{ submitting ? '保存中…' : '保存' }}</button>
+          </div>
+        </div>
       </template>
     </el-dialog>
 
@@ -181,19 +271,20 @@
     <el-dialog
       v-model="testVisible"
       :title="`测试连接：${currentServer?.name || ''}`"
-      width="640px"
+      width="min(640px, calc(100vw - 32px))"
       class="management-dialog"
     >
       <div v-loading="testing" class="test-content">
         <template v-if="!testing">
-          <el-alert v-if="testError" :title="testError" type="error" :closable="false" show-icon />
+          <div v-if="testError" class="test-error-banner">
+            <el-icon :size="15" class="test-error-icon"><CircleClose /></el-icon>
+            <span>{{ testError }}</span>
+          </div>
           <template v-else>
-            <el-alert
-              :title="`连接成功，该服务器暴露 ${testTools.length} 个工具`"
-              type="success"
-              :closable="false"
-              show-icon
-            />
+            <div class="test-success-banner">
+              <el-icon :size="15" class="test-success-icon"><CircleCheck /></el-icon>
+              <span>连接成功，该服务器暴露 <strong>{{ testTools.length }}</strong> 个工具</span>
+            </div>
             <el-table v-if="testTools.length > 0" :data="testTools" stripe size="small" style="margin-top: 12px" max-height="360">
               <el-table-column prop="toolName" label="工具名" width="220" />
               <el-table-column prop="description" label="描述" min-width="240" show-overflow-tooltip />
@@ -202,7 +293,9 @@
         </template>
       </div>
       <template #footer>
-        <el-button @click="testVisible = false">关闭</el-button>
+        <div class="dialog-footer-actions">
+          <button type="button" class="dialog-btn dialog-btn-cancel" @click="testVisible = false">关闭</button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -212,6 +305,7 @@
 import { nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
+import { Plus, Edit, Delete, Connection, CircleClose, CircleCheck } from '@element-plus/icons-vue'
 import {
   getMcpServerPreferences,
   saveMcpServerPreference,
@@ -230,20 +324,15 @@ import {
 
 const loading = ref(true)
 const savingId = ref<number | null>(null)
-/** 用户级 MCP 工具加载模式：WORKING_SET（默认）| FULL */
+const deletingId = ref<number | null>(null)
 const loadMode = ref<McpLoadMode>('WORKING_SET')
-/** 最近一次加载 / 保存成功的模式：保存失败时回滚到它（change 事件触发时 v-model 已是新值）。 */
 const savedLoadMode = ref<McpLoadMode>('WORKING_SET')
 const loadModeSaving = ref(false)
-/** 私有服务器：完整配置 + 用户级启用状态 */
 type MyMcpServer = McpServerConfig & { userEnabled: boolean }
 const myServers = ref<MyMcpServer[]>([])
 const globalServers = ref<McpServerPreferenceItem[]>([])
 
-interface EnvItem {
-  key: string
-  value: string
-}
+interface EnvItem { key: string; value: string }
 
 const formVisible = ref(false)
 const isEdit = ref(false)
@@ -264,11 +353,7 @@ const form = reactive({
 const formRules: FormRules = {
   name: [
     { required: true, message: '请输入名称', trigger: 'blur' },
-    {
-      pattern: /^[a-z0-9_-]+$/,
-      message: '仅支持小写字母、数字、下划线和连字符',
-      trigger: 'blur'
-    },
+    { pattern: /^[a-z0-9_-]+$/, message: '仅支持小写字母、数字、下划线和连字符', trigger: 'blur' },
     {
       validator: (_rule, value, callback) => {
         if (value && value.includes('__')) callback(new Error('名称不能包含连续下划线（__）'))
@@ -278,24 +363,18 @@ const formRules: FormRules = {
     }
   ],
   serverType: [{ required: true, message: '请选择类型', trigger: 'change' }],
-  command: [
-    {
-      validator: (_rule, value, callback) => {
-        if (form.serverType === 'STDIO' && !value) callback(new Error('STDIO 类型必须填写启动命令'))
-        else callback()
-      },
-      trigger: 'blur'
-    }
-  ],
-  url: [
-    {
-      validator: (_rule, value, callback) => {
-        if (form.serverType === 'HTTP' && !value) callback(new Error('HTTP 类型必须填写服务器 URL'))
-        else callback()
-      },
-      trigger: 'blur'
-    }
-  ]
+  command: [{
+    validator: (_rule, value, callback) => {
+      if (form.serverType === 'STDIO' && !value) callback(new Error('STDIO 类型必须填写启动命令'))
+      else callback()
+    }, trigger: 'blur'
+  }],
+  url: [{
+    validator: (_rule, value, callback) => {
+      if (form.serverType === 'HTTP' && !value) callback(new Error('HTTP 类型必须填写服务器 URL'))
+      else callback()
+    }, trigger: 'blur'
+  }]
 }
 
 const currentServer = ref<McpServerConfig | null>(null)
@@ -311,35 +390,28 @@ async function load() {
   loading.value = true
   try {
     const [prefs, mine] = await Promise.all([getMcpServerPreferences(), getMyMcpServers()])
-    // 加载模式是新增接口：后端未升级时 404 不应拖垮整页服务器列表加载，降级显示默认值。
     try {
       loadMode.value = await getMcpLoadMode()
     } catch {
       loadMode.value = 'WORKING_SET'
     }
     savedLoadMode.value = loadMode.value
-    // 偏好列表按 scope 分块展示；私有服务器保留完整配置（command/argsJson/url）供编辑回填
     globalServers.value = (prefs || []).filter((s) => s.scope === 'GLOBAL')
     const prefMap = new Map<number, McpServerPreferenceItem>()
     ;(prefs || []).forEach((s) => prefMap.set(s.id, s))
     myServers.value = (mine || []).map((cfg) => {
       const pref = prefMap.get(cfg.id)
-      return {
-        ...cfg,
-        userEnabled: pref ? pref.userEnabled : cfg.status === 'ENABLED'
-      }
+      return { ...cfg, userEnabled: pref ? pref.userEnabled : cfg.status === 'ENABLED' }
     })
   } catch {
-    // 拦截器已统一 toast，这里避免 unhandledrejection
+    // interceptor handles toast
   } finally {
     loading.value = false
   }
 }
 
-/** 切换加载模式：乐观更新，失败回滚（后端 400 / 网络错误由拦截器提示）。 */
-async function handleLoadModeChange(value: string | number | boolean) {
-  const next: McpLoadMode = value === 'FULL' ? 'FULL' : 'WORKING_SET'
-  // el-radio-group 会先更新 v-model 再触发 change，不能用 loadMode.value 当旧值
+async function handleLoadModeChange(next: McpLoadMode) {
+  if (loadModeSaving.value || loadMode.value === next) return
   const previous = savedLoadMode.value
   loadMode.value = next
   loadModeSaving.value = true
@@ -354,7 +426,7 @@ async function handleLoadModeChange(value: string | number | boolean) {
   }
 }
 
-async function handleToggle(server: { id: number; name: string; userEnabled: boolean }, enabled: boolean) {  // 乐观更新
+async function handleToggle(server: { id: number; name: string; userEnabled: boolean }, enabled: boolean) {
   const previous = server.userEnabled
   server.userEnabled = enabled
   savingId.value = server.id
@@ -362,7 +434,6 @@ async function handleToggle(server: { id: number; name: string; userEnabled: boo
     await saveMcpServerPreference(server.id, enabled)
     ElMessage.success(enabled ? `已启用 ${server.name}` : `已停用 ${server.name}`)
   } catch {
-    // 失败回滚
     server.userEnabled = previous
   } finally {
     savingId.value = null
@@ -392,13 +463,9 @@ function openCreate() {
   isEdit.value = false
   editingId.value = null
   Object.assign(form, {
-    name: '',
-    description: '',
-    serverType: 'STDIO',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
-    url: '',
-    envList: []
+    name: '', description: '', serverType: 'STDIO',
+    command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+    url: '', envList: []
   })
   clearFormValidate()
   formVisible.value = true
@@ -408,26 +475,18 @@ function openEdit(server: MyMcpServer) {
   isEdit.value = true
   editingId.value = server.id
   Object.assign(form, {
-    name: server.name,
-    description: server.description || '',
-    serverType: server.serverType,
-    // 回填原连接配置，避免编辑名称/描述时误清空
-    command: server.command || '',
-    args: parseArgs(server.argsJson),
-    url: server.url || '',
-    envList: []
+    name: server.name, description: server.description || '',
+    serverType: server.serverType, command: server.command || '',
+    args: parseArgs(server.argsJson), url: server.url || '', envList: []
   })
-  // 编辑时环境变量不回传明文（安全策略），用户可重新填写；为空则保持原值
   clearFormValidate()
   formVisible.value = true
 }
 
-/** 弹窗无 destroy-on-close，打开前清掉上一次残留的校验错误状态 */
 function clearFormValidate() {
   nextTick(() => formRef.value?.clearValidate())
 }
 
-/** 弹窗关闭后兜底清理校验状态（点遮罩/X 关闭不走 openCreate/openEdit） */
 function onFormDialogClosed() {
   formRef.value?.clearValidate()
 }
@@ -458,33 +517,28 @@ async function handleSubmit() {
     formVisible.value = false
     await load()
   } catch {
-    // 保存成功但列表刷新失败：拦截器已 toast，避免 handleSubmit 整体 reject
+    // interceptor handles toast
   } finally {
     submitting.value = false
   }
 }
 
-async function handleDelete(server: MyMcpServer) {
+async function confirmDelete(server: MyMcpServer) {
   try {
     await deleteMyMcpServer(server.id)
     ElMessage.success(`已删除 ${server.name}`)
+    deletingId.value = null
     await load()
   } catch {
-    // 错误提示由拦截器统一处理
+    // interceptor handles toast
   }
 }
 
 async function handleTest(server: MyMcpServer) {
   currentServer.value = {
-    id: server.id,
-    userId: 0,
-    name: server.name,
-    description: server.description,
-    serverType: server.serverType,
-    command: server.command,
-    argsJson: server.argsJson,
-    url: server.url,
-    status: server.status
+    id: server.id, userId: 0, name: server.name, description: server.description,
+    serverType: server.serverType, command: server.command,
+    argsJson: server.argsJson, url: server.url, status: server.status
   }
   testVisible.value = true
   testError.value = ''
@@ -504,151 +558,560 @@ async function handleTest(server: MyMcpServer) {
 
 <style scoped>
 .mcp-servers-page {
-  max-width: 720px;
+  max-width: 820px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 24px;
+  padding-bottom: 32px;
 }
 
+/* ── 页头 ── */
 .page-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  gap: 20px;
 }
 
+.header-copy { flex: 1; min-width: 0; }
+
 .page-title {
-  margin: 0 0 4px;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
+  color: var(--aw-ink);
+  margin: 0 0 6px;
+  line-height: 1.3;
 }
 
 .page-desc {
-  margin: 0;
-  color: var(--aw-ink-muted, #8b949e);
   font-size: 13px;
+  color: var(--aw-ink-muted);
+  margin: 0;
+  line-height: 1.6;
+  max-width: 580px;
+}
+
+/* ── 骨架 ── */
+.skeleton-list { display: flex; flex-direction: column; gap: 12px; }
+
+.skeleton-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 16px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+  gap: 16px;
+}
+
+.skeleton-card-mode { flex-direction: column; align-items: flex-start; gap: 12px; }
+
+.skeleton-left { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+
+.skeleton-line,
+.skeleton-switch,
+.skeleton-option {
+  border-radius: 4px;
+  background: var(--panel-hover);
+  animation: mcp-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.skeleton-line-sm { height: 12px; width: 100px; }
+.skeleton-line-title { height: 14px; width: 55%; }
+.skeleton-line-sub { height: 12px; width: 70%; }
+.skeleton-switch { width: 36px; height: 20px; border-radius: 10px; flex-shrink: 0; }
+.skeleton-mode-options { display: flex; gap: 12px; width: 100%; }
+.skeleton-option { height: 56px; flex: 1; border-radius: var(--aw-radius-sm); }
+
+@keyframes mcp-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .skeleton-switch, .skeleton-option { animation: none; }
+}
+
+/* ── 工具加载模式卡片 ── */
+.capture-panel {
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  box-shadow: var(--aw-shadow-card);
+  padding: 16px;
+}
+
+.panel-header { margin-bottom: 14px; }
+
+.panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.panel-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--aw-ink);
+}
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--aw-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1.6;
 }
 
-.section-block {
+.mode-ws { background: var(--panel-green-soft); color: var(--panel-green); }
+.mode-full { background: var(--panel-amber-soft); color: var(--panel-amber); }
+
+.panel-desc {
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  margin: 0;
+  line-height: 1.6;
+}
+
+.mode-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.mode-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface-pearl);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.mode-card:hover:not(:disabled):not(.active) {
+  border-color: var(--aw-hairline);
+  background: var(--aw-surface-hover);
+}
+
+.mode-card.active {
+  border-color: var(--aw-primary);
+  background: var(--aw-accent-bg);
+}
+
+.mode-card:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.mode-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aw-ink);
+}
+
+.mode-card-desc {
+  font-size: 11.5px;
+  color: var(--aw-ink-muted);
+}
+
+/* ── 服务器区块 ── */
+.server-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .section-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.empty-state {
-  padding: 32px 0;
-  text-align: center;
-  color: var(--aw-ink-muted, #8b949e);
   font-size: 14px;
+  font-weight: 600;
+  color: var(--aw-ink);
 }
 
-.server-list {
+.section-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-hover);
+  color: var(--aw-ink-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.section-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  line-height: 1.6;
+}
+
+.create-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(var(--aw-accent-rgb), 0.22);
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.create-btn:hover { background: var(--aw-primary-focus); }
+
+/* ── 空态 ── */
+.empty-state {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
 }
 
+.empty-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-hover);
+  color: var(--aw-ink-muted);
+  margin-bottom: 12px;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--aw-ink);
+  line-height: 1.55;
+}
+
+.empty-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  max-width: 380px;
+  line-height: 1.55;
+}
+
+.empty-action-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--aw-radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.empty-action-btn.is-primary {
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+}
+
+.empty-action-btn.is-primary:hover {
+  background: var(--aw-primary-focus);
+}
+
+/* ── 服务器卡片 ── */
+.server-list { display: flex; flex-direction: column; gap: 10px; }
+
 .server-card {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--aw-divider-soft, #e6e6e6);
-  border-radius: 8px;
-  background: var(--aw-surface, #fff);
+  padding: 13px 16px 13px 19px;
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.server-info {
-  min-width: 0;
+.server-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--panel-primary);
+  opacity: 0.5;
+  transition: opacity var(--aw-motion-fast) var(--aw-ease-standard);
 }
+
+.server-card:hover { border-color: var(--aw-hairline); box-shadow: var(--aw-shadow-card); }
+.server-card:hover::before { opacity: 0.95; }
+
+.server-card.is-deleting {
+  border-color: color-mix(in srgb, var(--panel-red) 40%, var(--aw-divider-soft));
+}
+
+.server-card.is-disabled-admin { opacity: 0.72; }
+
+.server-card-left { min-width: 0; flex: 1; }
 
 .server-name-row {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
+  flex-wrap: wrap;
 }
 
 .server-name {
+  font-size: 13.5px;
   font-weight: 600;
-  font-size: 14px;
+  color: var(--aw-ink);
+  word-break: break-word;
 }
 
+.type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--aw-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.65;
+  flex-shrink: 0;
+}
+
+.type-stdio { background: var(--panel-amber-soft); color: var(--panel-amber); }
+.type-http { background: var(--panel-primary-soft); color: var(--panel-primary); }
+.type-disabled { background: var(--panel-red-soft); color: var(--panel-red); }
+
 .server-desc {
-  color: var(--aw-ink-muted, #8b949e);
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  margin: 0;
   line-height: 1.5;
   word-break: break-word;
 }
 
-.server-actions {
+.server-card-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-.page-hint {
-  margin: 0;
-  color: var(--aw-ink-muted, #8b949e);
+.row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--aw-ink-muted);
   font-size: 12px;
+  cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.args-editor,
-.env-editor {
+.row-action-btn:hover:not(:disabled) { background: var(--panel-hover-strong); color: var(--aw-ink); }
+.row-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.row-action-btn.is-danger:hover:not(:disabled) {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+}
+
+.row-action-btn.is-danger-solid {
+  background: var(--panel-red);
+  color: #fff;
+  font-weight: 500;
+}
+
+.row-action-btn.is-danger-solid:hover { filter: brightness(0.94); background: var(--panel-red); color: #fff; }
+
+/* ── 表单内联按钮 ── */
+.inline-remove-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--panel-red);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.inline-remove-btn:hover:not(:disabled) { background: var(--panel-red-soft); }
+.inline-remove-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.inline-add-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-xs);
+  background: transparent;
+  color: var(--aw-ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    border-color var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.inline-add-btn:hover { color: var(--panel-primary); border-color: var(--panel-primary-line); }
+
+.args-editor, .env-editor {
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.arg-row,
-.env-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.arg-row .el-input {
-  flex: 1;
-}
-
-.env-key {
-  width: 200px;
-}
-
-.env-value {
-  flex: 1;
-}
+.arg-row, .env-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.arg-row .el-input { flex: 1; }
+.env-key { width: 190px; }
+.env-value { flex: 1; }
 
 .form-hint {
-  color: var(--aw-ink-muted, #8b949e);
+  margin: 0;
   font-size: 12px;
+  color: var(--aw-ink-muted);
+  line-height: 1.5;
 }
 
-:deep(.mcp-server-dialog) {
-  --el-dialog-title-font-size: 16px;
+/* ── 弹窗 footer ── */
+.dialog-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-:deep(.mcp-server-dialog .el-dialog__header) {
-  padding-bottom: 12px;
+.dialog-shortcut-hint {
+  font-size: 11.5px;
+  color: var(--panel-muted-light);
 }
 
-.test-content {
-  min-height: 60px;
+.dialog-footer-actions { display: flex; align-items: center; gap: 8px; }
+
+.dialog-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dialog-btn-cancel {
+  background: transparent;
+  color: var(--aw-ink-muted);
+  border: 1px solid var(--aw-hairline);
+}
+
+.dialog-btn-cancel:hover { color: var(--aw-ink); border-color: var(--aw-divider-soft); }
+
+.dialog-btn-confirm { background: var(--aw-primary); color: var(--aw-on-primary); }
+.dialog-btn-confirm:hover:not(:disabled) { background: var(--aw-primary-focus); }
+.dialog-btn-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── 测试结果 banner ── */
+.test-content { min-height: 60px; }
+
+.test-error-banner, .test-success-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: var(--aw-radius-sm);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.test-error-banner {
+  background: var(--panel-red-soft);
+  color: var(--panel-red);
+  border: 1px solid color-mix(in srgb, var(--panel-red) 25%, var(--aw-hairline));
+}
+
+.test-error-icon { flex-shrink: 0; color: var(--panel-red); margin-top: 2px; }
+
+.test-success-banner {
+  background: var(--panel-green-soft);
+  color: var(--panel-green);
+  border: 1px solid color-mix(in srgb, var(--panel-green) 25%, var(--aw-hairline));
+}
+
+.test-success-icon { flex-shrink: 0; color: var(--panel-green); margin-top: 2px; }
+
+.page-footer-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--panel-muted-light);
+  line-height: 1.6;
+}
+</style>
+
+<style>
+.mcp-server-dialog .el-dialog__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mcp-server-dialog .el-dialog__body {
+  padding-top: 12px;
+}
+
+.mcp-server-dialog .el-form-item {
+  margin-bottom: 14px;
+}
+
+.mcp-server-dialog .el-form-item__label {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--aw-ink-muted);
 }
 </style>

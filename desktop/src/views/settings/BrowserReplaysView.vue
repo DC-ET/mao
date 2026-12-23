@@ -7,19 +7,19 @@
       </p>
     </div>
 
-    <el-alert
-      :title="localAvailable
+    <!-- 信息 Banner（来源说明） -->
+    <div class="info-banner">
+      <el-icon :size="13" class="info-banner-icon"><InfoFilled /></el-icon>
+      <span>{{ localAvailable
         ? '云端录制存在服务器上；本机（LOCAL）录制保存在这台设备的 ~/.mao/runtime 下，只在这台设备可见，换设备或卸载后不可见。'
-        : '当前客户端只能查看云端（CLOUD）录制；LOCAL 录制保存在执行设备本地，服务端不可见。'"
-      type="info"
-      :closable="false"
-      show-icon
-      class="source-alert"
-    />
+        : '当前客户端只能查看云端（CLOUD）录制；LOCAL 录制保存在执行设备本地，服务端不可见。'
+      }}</span>
+    </div>
 
     <section class="card">
+      <!-- 筛选栏 -->
       <div class="filter-bar">
-        <el-select v-model="range" class="filter-range">
+        <el-select v-model="range" class="filter-select filter-range">
           <el-option
             v-for="option in BROWSER_REPLAY_RANGE_OPTIONS"
             :key="option.value"
@@ -30,7 +30,7 @@
         <el-date-picker
           v-if="range === 'CUSTOM'"
           v-model="customRange"
-          class="filter-range"
+          class="filter-datepicker"
           type="daterange"
           value-format="YYYY-MM-DD"
           range-separator="至"
@@ -39,7 +39,7 @@
           :clearable="false"
           unlink-panels
         />
-        <el-select v-model="mode" class="filter-mode">
+        <el-select v-model="mode" class="filter-select filter-mode">
           <el-option
             v-for="option in modeOptions"
             :key="option.value"
@@ -47,63 +47,78 @@
             :value="option.value"
           />
         </el-select>
-        <el-input
-          v-model="keyword"
-          class="filter-keyword"
-          placeholder="搜索会话标题"
-          clearable
-          :maxlength="64"
-        />
-        <button type="button" class="refresh-btn" @click="loadAll(true)">
-          <el-icon :size="13"><Refresh /></el-icon> 刷新
+        <div class="filter-keyword-wrap">
+          <el-input
+            v-model="keyword"
+            class="filter-keyword"
+            placeholder="搜索会话标题"
+            clearable
+            :maxlength="64"
+          />
+        </div>
+        <button type="button" class="refresh-btn" :title="'刷新'" @click="loadAll(true)">
+          <el-icon :size="13"><Refresh /></el-icon>
+          <span>刷新</span>
         </button>
       </div>
 
-      <el-alert
-        v-if="cloudTotal > CLOUD_FETCH_SIZE"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="list-alert"
-        :title="`云端录制共 ${cloudTotal} 场，仅展示较新的 ${CLOUD_FETCH_SIZE} 场，请缩小时间范围查看更早的录制`"
-      />
-      <el-alert
-        v-if="truncatedCandidates"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="list-alert"
-        title="候选数据量过大已被截断，结果可能不完整，请缩小时间范围"
-      />
-      <el-alert
-        v-if="localTruncated"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="list-alert"
-        title="本机录制数量达到扫描上限，结果可能不完整，请缩小时间范围"
-      />
-      <el-alert
-        v-if="loadError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="list-alert"
-        :title="loadError"
-      >
-        <button type="button" class="retry-btn" @click="loadAll()">重试</button>
-      </el-alert>
+      <!-- 警告 Banner（可折叠，多条合并） -->
+      <div v-if="warnMessages.length > 0" class="warn-banner">
+        <div class="warn-banner-head" @click="warnExpanded = !warnExpanded">
+          <el-icon :size="13" class="warn-banner-icon"><Warning /></el-icon>
+          <span class="warn-banner-summary">{{ warnMessages[0] }}</span>
+          <span v-if="warnMessages.length > 1" class="warn-banner-more">
+            {{ warnExpanded ? '收起' : `+${warnMessages.length - 1} 条` }}
+          </span>
+        </div>
+        <div v-if="warnExpanded && warnMessages.length > 1" class="warn-banner-extra">
+          <p v-for="(msg, i) in warnMessages.slice(1)" :key="i" class="warn-banner-line">{{ msg }}</p>
+        </div>
+      </div>
 
-      <div v-if="loading" class="empty-state">加载中…</div>
+      <!-- 错误 Banner -->
+      <div v-if="loadError" class="error-banner">
+        <el-icon :size="13" class="error-banner-icon"><CircleClose /></el-icon>
+        <span class="error-banner-text">{{ loadError }}</span>
+        <button type="button" class="retry-link" @click="loadAll()">重试</button>
+      </div>
+
+      <!-- 骨架加载态 -->
+      <div v-if="loading" class="skeleton-list" aria-busy="true">
+        <div v-for="n in 4" :key="n" class="skeleton-row">
+          <div class="skeleton-left">
+            <div class="skeleton-line skeleton-line-title" />
+            <div class="skeleton-meta-row">
+              <div class="skeleton-line skeleton-line-meta" />
+              <div class="skeleton-line skeleton-line-meta-sm" />
+            </div>
+          </div>
+          <div class="skeleton-right">
+            <div class="skeleton-btn" />
+            <div class="skeleton-btn" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 空态 -->
       <div v-else-if="rows.length === 0" class="empty-state">
-        <p class="empty-main">暂无回放记录</p>
-        <p class="empty-sub">
+        <div class="empty-icon-wrap" aria-hidden="true">
+          <el-icon :size="20"><VideoCamera /></el-icon>
+        </div>
+        <p class="empty-title">暂无回放记录</p>
+        <p class="empty-desc">
           管理员在「系统设置 → 浏览器直播 → 启用操作录制」开启后，此后的浏览器操作会自动录制；
           录制按保留天数定期清理，过期或手动删除的录制不会出现在这里。
         </p>
-        <p v-if="localAvailable" class="empty-sub">本机（LOCAL）录制只在这台设备可见。</p>
+        <p v-if="localAvailable" class="empty-hint">本机（LOCAL）录制只在这台设备可见。</p>
       </div>
-      <div v-else-if="filtered.length === 0" class="empty-state">没有符合筛选条件的回放</div>
+      <div v-else-if="filtered.length === 0" class="empty-state">
+        <div class="empty-icon-wrap" aria-hidden="true">
+          <el-icon :size="20"><Search /></el-icon>
+        </div>
+        <p class="empty-title">没有符合筛选条件的回放</p>
+        <p class="empty-desc">尝试更换时间范围或清空关键词</p>
+      </div>
       <template v-else>
         <div class="item-list">
           <div v-for="row in pagedRows" :key="rowKey(row)" class="item-card">
@@ -121,8 +136,14 @@
                 <span v-if="row.storage === 'archive'" class="badge badge-archive">归档</span>
               </div>
               <div class="item-actions">
-                <button type="button" class="text-btn" @click="openPlay(row)">播放</button>
-                <button type="button" class="text-btn" @click="openSession(row.sessionId)">打开会话</button>
+                <button type="button" class="row-action-btn" @click="openPlay(row)">
+                  <el-icon :size="12"><VideoPlay /></el-icon>
+                  <span>播放</span>
+                </button>
+                <button type="button" class="row-action-btn" @click="openSession(row.sessionId)">
+                  <el-icon :size="12"><FolderOpened /></el-icon>
+                  <span>打开会话</span>
+                </button>
               </div>
             </div>
             <div class="item-meta">
@@ -181,7 +202,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, InfoFilled, Warning, CircleClose, VideoCamera, Search, VideoPlay, FolderOpened } from '@element-plus/icons-vue'
 import { getSession, listBrowserReplaysAll } from '../../api'
 import type { BrowserReplayListItem } from '@mao/contracts'
 import BrowserReplayPlayer from '../../components/browser/BrowserReplayPlayer.vue'
@@ -261,6 +282,18 @@ const localMeta = ref(new Map<number, LocalSessionMeta | null>())
 const rows = computed(() => mergeReplayRows(cloudRows.value, localRows.value, localMeta.value))
 const filtered = computed(() => filterReplayRows(rows.value, { mode: mode.value, keyword: keyword.value }))
 const pagedRows = computed(() => paginateReplayRows(filtered.value, page.value, PAGE_SIZE))
+
+// ---------- 警告合并 Banner（多条折叠展示，第一条平铺摘要） ----------
+const warnExpanded = ref(false)
+const warnMessages = computed<string[]>(() => {
+  const list: string[] = []
+  if (cloudTotal.value > CLOUD_FETCH_SIZE) {
+    list.push(`云端录制共 ${cloudTotal.value} 场，仅展示较新的 ${CLOUD_FETCH_SIZE} 场，请缩小时间范围查看更早的录制`)
+  }
+  if (truncatedCandidates.value) list.push('候选数据量过大已被截断，结果可能不完整，请缩小时间范围')
+  if (localTruncated.value) list.push('本机录制数量达到扫描上限，结果可能不完整，请缩小时间范围')
+  return list
+})
 
 function rowKey(row: BrowserReplayListItem): string {
   return replayRowKey(row.sessionId, row.liveId, row.executionMode)
@@ -423,15 +456,6 @@ onBeforeUnmount(() => {
   max-width: 640px;
 }
 
-.source-alert {
-  max-width: 860px;
-}
-
-.source-alert :deep(.el-alert__title) {
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 .card {
   background: var(--aw-surface);
   border: 1px solid var(--aw-divider-soft);
@@ -443,8 +467,18 @@ onBeforeUnmount(() => {
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+/* 筛选控件统一高度：select/input 定 32px，date-picker 弹层宽度不变 */
+.filter-bar :deep(.el-select .el-select__wrapper) {
+  min-height: 32px;
+}
+
+.filter-bar :deep(.el-input .el-input__wrapper) {
+  min-height: 32px;
 }
 
 .filter-range {
@@ -457,24 +491,40 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.filter-keyword {
+.filter-datepicker {
+  width: 260px;
+  flex: none;
+}
+
+.filter-select {
+  --el-component-size: 32px;
+}
+
+.filter-keyword-wrap {
   width: 200px;
   flex: none;
+}
+
+.filter-keyword {
+  width: 100%;
 }
 
 .refresh-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
-  border: 1px solid var(--aw-divider);
-  border-radius: var(--aw-radius-xs);
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-sm);
   background: var(--aw-surface);
   color: var(--aw-ink-muted);
-  font-size: var(--aw-text-fine);
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   flex: none;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
 .refresh-btn:hover {
@@ -482,14 +532,103 @@ onBeforeUnmount(() => {
   background: var(--aw-surface-hover);
 }
 
-.list-alert {
-  margin-bottom: 10px;
+/* ── 信息 Banner ── */
+.info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 860px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--panel-primary, var(--aw-primary)) 22%, transparent);
+  border-radius: var(--aw-radius-md);
+  background: var(--panel-primary-soft, rgba(59, 130, 246, 0.08));
+  color: var(--aw-ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
-.retry-btn {
-  margin-left: 8px;
-  padding: 2px 10px;
-  border: 1px solid var(--aw-divider);
+.info-banner-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--panel-primary, var(--aw-primary));
+}
+
+/* ── 警告 Banner（可折叠） ── */
+.warn-banner {
+  margin-bottom: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: var(--aw-radius-md);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.warn-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.warn-banner-icon {
+  flex-shrink: 0;
+  color: #d97706;
+}
+
+.warn-banner-summary {
+  flex: 1;
+  font-size: 12px;
+  color: #92400e;
+  line-height: 1.6;
+}
+
+.warn-banner-more {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #b45309;
+  cursor: pointer;
+}
+
+.warn-banner-extra {
+  padding: 0 12px 8px 33px;
+}
+
+.warn-banner-line {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #92400e;
+  line-height: 1.6;
+}
+
+/* ── 错误 Banner ── */
+.error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--aw-radius-md);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.error-banner-icon {
+  flex-shrink: 0;
+  color: var(--panel-red, var(--aw-danger));
+}
+
+.error-banner-text {
+  flex: 1;
+  font-size: 12px;
+  color: #b91c1c;
+  line-height: 1.6;
+}
+
+.retry-link {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-divider-soft);
   border-radius: var(--aw-radius-xs);
   background: var(--aw-surface);
   color: var(--aw-ink);
@@ -497,24 +636,119 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.retry-link:hover {
+  border-color: var(--aw-ink-muted);
+}
+
+/* ── 骨架加载态 ── */
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface);
+}
+
+.skeleton-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.skeleton-line,
+.skeleton-btn {
+  border-radius: 4px;
+  background: var(--panel-hover);
+  animation: replay-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.skeleton-line-title { height: 14px; width: 42%; }
+.skeleton-line-meta { height: 11px; width: 160px; }
+.skeleton-line-meta-sm { height: 11px; width: 90px; }
+
+.skeleton-meta-row {
+  display: flex;
+  gap: 12px;
+}
+
+.skeleton-right {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.skeleton-btn {
+  width: 56px;
+  height: 22px;
+  border-radius: var(--aw-radius-xs);
+}
+
+@keyframes replay-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .skeleton-btn { animation: none; }
+}
+
+/* ── 空态 ── */
 .empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 28px 16px;
+  padding: 44px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
+  margin-top: 2px;
+}
+
+.empty-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-hover);
   color: var(--aw-ink-muted);
-  font-size: 13px;
+  margin-bottom: 12px;
 }
 
-.empty-main {
-  margin: 0 0 8px;
-  font-size: 14px;
+.empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--aw-ink);
+  line-height: 1.55;
 }
 
-.empty-sub {
-  margin: 0 auto;
-  max-width: 460px;
+.empty-desc {
+  margin: 5px 0 0;
   font-size: 12px;
-  line-height: 1.6;
+  color: var(--aw-ink-muted);
+  max-width: 460px;
+  line-height: 1.55;
+}
+
+.empty-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--aw-ink-muted);
 }
 
 .item-list {
@@ -560,18 +794,25 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.text-btn {
-  padding: 3px 8px;
+.row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
   border: none;
   border-radius: var(--aw-radius-xs);
   background: transparent;
-  color: var(--aw-primary);
+  color: var(--aw-ink-muted);
   font-size: 12px;
   cursor: pointer;
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    color var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.text-btn:hover {
-  background: var(--aw-primary-lighter);
+.row-action-btn:hover {
+  background: var(--panel-hover-strong);
+  color: var(--aw-ink);
 }
 
 .item-meta {
