@@ -99,24 +99,32 @@ const routes: RouteRecordRaw[] = [
             component: () => import('../views/settings/DevicesView.vue')
           },
           {
+            // 服务器 + 桌面合并为「客户端」页；旧路径 redirect 保持外链/书签可达
+            path: 'client',
+            name: 'ClientSettings',
+            component: () => import('../views/settings/ClientSettingsView.vue')
+          },
+          {
             path: 'server',
-            name: 'ServerSettings',
-            component: () => import('../views/settings/ServerSettingsView.vue')
+            redirect: '/settings/client'
           },
           {
             path: 'desktop',
-            name: 'DesktopSettings',
-            component: () => import('../views/settings/DesktopSettingsView.vue')
+            redirect: '/settings/client'
+          },
+          {
+            // Git 凭证 + 环境变量合并为「凭据」页；旧路径 redirect
+            path: 'credentials',
+            name: 'CredentialsSettings',
+            component: () => import('../views/settings/CredentialsSettingsView.vue')
           },
           {
             path: 'git-credentials',
-            name: 'GitCredentials',
-            component: () => import('../views/settings/GitCredentialsView.vue')
+            redirect: '/settings/credentials'
           },
           {
             path: 'env-variables',
-            name: 'EnvVariables',
-            component: () => import('../views/settings/EnvVariablesView.vue')
+            redirect: '/settings/credentials'
           },
           {
             path: 'notifications',
@@ -164,9 +172,14 @@ const routes: RouteRecordRaw[] = [
             component: () => import('../views/settings/OpenApiView.vue')
           },
           {
+            // 定时任务 + 信号哨兵合并为「自动化」页；旧路径 redirect
+            path: 'automation',
+            name: 'AutomationSettings',
+            component: () => import('../views/settings/AutomationSettingsView.vue')
+          },
+          {
             path: 'signal-watchers',
-            name: 'SignalWatchers',
-            component: () => import('../views/settings/SignalWatchersView.vue')
+            redirect: () => ({ path: '/settings/automation', query: { tab: 'signal' } })
           },
           {
             // 浏览器回放跨会话入口（技术方案 2026-11-27 §6.1）：命名跟随设置子路由惯例
@@ -177,8 +190,7 @@ const routes: RouteRecordRaw[] = [
           },
           {
             path: 'scheduled-tasks',
-            name: 'ScheduledTasks',
-            component: () => import('../components/ScheduledTaskPanel.vue')
+            redirect: () => ({ path: '/settings/automation', query: { tab: 'scheduled' } })
           }
         ]
       }

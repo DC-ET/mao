@@ -11,25 +11,14 @@
         </router-link>
         <router-link
           v-if="showServerNav"
-          to="/settings/server"
+          to="/settings/client"
           class="settings-nav-item"
           active-class="active"
         >
-          服务器
+          客户端
         </router-link>
-        <router-link
-          v-if="showDesktopNav"
-          to="/settings/desktop"
-          class="settings-nav-item"
-          active-class="active"
-        >
-          桌面
-        </router-link>
-        <router-link to="/settings/git-credentials" class="settings-nav-item" active-class="active">
-          Git 凭证
-        </router-link>
-        <router-link to="/settings/env-variables" class="settings-nav-item" active-class="active">
-          环境变量
+        <router-link to="/settings/credentials" class="settings-nav-item" active-class="active">
+          凭据
         </router-link>
         <router-link to="/settings/notifications" class="settings-nav-item" active-class="active">
           消息通知
@@ -55,11 +44,8 @@
         <router-link to="/settings/commands" class="settings-nav-item" active-class="active">
           我的指令
         </router-link>
-        <router-link to="/settings/scheduled-tasks" class="settings-nav-item" active-class="active">
-          定时任务
-        </router-link>
-        <router-link to="/settings/signal-watchers" class="settings-nav-item" active-class="active">
-          信号哨兵
+        <router-link to="/settings/automation" class="settings-nav-item" active-class="active">
+          自动化
         </router-link>
         <router-link to="/settings/browser-replays" class="settings-nav-item" active-class="active">
           浏览器回放
@@ -81,7 +67,6 @@ import { isElectronClient } from '../../utils/platform'
 import { getAndroidServerConfigPlugin } from '../../utils/android-server-config'
 
 const showServerNav = computed(() => isElectronClient() || !!getAndroidServerConfigPlugin())
-const showDesktopNav = computed(() => isElectronClient())
 </script>
 
 <style scoped>

@@ -1,6 +1,6 @@
 <template>
   <div class="git-credentials-page">
-    <div class="page-header">
+    <div v-if="!embedded" class="page-header">
       <h1 class="page-title">Git 凭证</h1>
       <p class="page-desc">
         按 Git 域名配置个人 Access Token，用于云端模式克隆私有仓库及 Shell 中的 git 远程操作。
@@ -115,6 +115,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { Plus, Check, Close, Edit, Delete, View, Hide } from '@element-plus/icons-vue'
+
+// embedded：作为「凭据」合并页的子区块渲染时，隐藏页面级标题
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ElMessage } from 'element-plus'
 import { api } from '../../api'
 

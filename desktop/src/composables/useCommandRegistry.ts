@@ -64,10 +64,8 @@ export const COMMAND_GROUP_ORDER: CommandGroupId[] = ['search', 'agents', 'actio
  */
 const SETTINGS_NAV_ITEMS: ReadonlyArray<{ path: string; title: string; keywords?: string; electronOnly?: boolean }> = [
   { path: '/settings/profile', title: '个人信息', keywords: '账户,头像,资料,profile' },
-  { path: '/settings/server', title: '服务器', keywords: 'server', electronOnly: true },
-  { path: '/settings/desktop', title: '桌面', keywords: 'desktop,electron,客户端', electronOnly: true },
-  { path: '/settings/git-credentials', title: 'Git 凭证', keywords: 'git,凭证,仓库' },
-  { path: '/settings/env-variables', title: '环境变量', keywords: 'env,变量' },
+  { path: '/settings/client', title: '客户端', keywords: 'server,服务器,desktop,桌面,electron,客户端', electronOnly: true },
+  { path: '/settings/credentials', title: '凭据', keywords: 'git,凭证,仓库,env,环境变量' },
   { path: '/settings/notifications', title: '消息通知', keywords: '通知,notification' },
   { path: '/settings/memory', title: '长期记忆', keywords: '记忆,memory' },
   { path: '/settings/approval-rules', title: '审批规则', keywords: '审批,放行' },
@@ -75,8 +73,7 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{ path: string; title: string; keywords?
   { path: '/settings/mcp-servers', title: 'MCP 服务器', keywords: 'mcp,工具' },
   { path: '/settings/skills', title: 'Skills 技能', keywords: '技能,skill' },
   { path: '/settings/commands', title: '我的指令', keywords: '指令,模板' },
-  { path: '/settings/scheduled-tasks', title: '定时任务', keywords: '定时,cron,计划' },
-  { path: '/settings/signal-watchers', title: '信号哨兵', keywords: '哨兵,信号,监控' },
+  { path: '/settings/automation', title: '自动化', keywords: '定时,cron,计划,哨兵,信号,监控' },
   { path: '/settings/open-api', title: '开放接口', keywords: 'api,token,webhook' }
 ]
 

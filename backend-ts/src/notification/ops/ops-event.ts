@@ -58,9 +58,9 @@ export function resolveOpsActionPath(kind: OpsEventKind, sessionId: number | nul
     case 'TRIGGER_DISABLED':
       return '/settings/open-api';
     case 'SCHEDULED_TASK_PAUSED':
-      return '/settings/scheduled-tasks';
+      return '/settings/automation';
     case 'WATCHER_DISABLED':
-      return '/settings/signal-watchers';
+      return '/settings/automation?tab=signal';
   }
 }
 

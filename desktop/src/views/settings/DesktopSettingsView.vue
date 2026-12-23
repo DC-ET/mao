@@ -1,6 +1,6 @@
 <template>
   <div class="desktop-page">
-    <div class="page-header">
+    <div v-if="!embedded" class="page-header">
       <h1 class="page-title">桌面</h1>
       <p class="page-desc">桌面客户端（Electron）的壳行为设置：机器级偏好，不随服务器切换、登出不清除。</p>
     </div>
@@ -85,6 +85,9 @@ import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { isElectronClient } from '../../utils/platform'
 import type { DesktopPrefs } from '../../types/desktop'
+
+// embedded：作为「客户端」合并页的子区块渲染时，隐藏页面级标题（路由仍可直达本页）
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
 const isElectron = isElectronClient()
 

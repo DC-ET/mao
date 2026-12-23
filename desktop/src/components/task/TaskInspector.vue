@@ -965,11 +965,11 @@ const showAutomationCard = computed(() =>
 )
 
 function openScheduledTasksSettings() {
-  void router.push('/settings/scheduled-tasks')
+  void router.push('/settings/automation')
 }
 
 function openSignalWatchersSettings() {
-  void router.push('/settings/signal-watchers')
+  void router.push({ path: '/settings/automation', query: { tab: 'signal' } })
 }
 
 function openSessionById(sid: number) {

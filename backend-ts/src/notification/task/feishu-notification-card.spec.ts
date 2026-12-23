@@ -194,12 +194,12 @@ describe('buildOpsNotificationCard / Text', () => {
     const card = buildOpsNotificationCard({
       title: '信号哨兵已自动暂停：汇率',
       detail: '连续失败 5 次',
-      actionUrl: 'https://mao.example.com/settings/signal-watchers',
+      actionUrl: 'https://mao.example.com/settings/automation?tab=signal',
       now: new Date('2026-09-25T09:13:20+08:00'),
     });
     expect((card.header as { title: { content: string } }).title.content).toBe(OPS_NOTIFICATION_HEADER);
     expect(cardText(card)).toContain('信号哨兵已自动暂停：汇率');
-    expect(cardText(card)).toContain('https://mao.example.com/settings/signal-watchers');
+    expect(cardText(card)).toContain('https://mao.example.com/settings/automation?tab=signal');
     expect(cardText(card)).not.toContain('执行失败');
 
     const text = buildOpsNotificationText({

@@ -1,6 +1,6 @@
 <template>
   <div class="server-page">
-    <div class="page-header">
+    <div v-if="!embedded" class="page-header">
       <h1 class="page-title">服务器</h1>
       <p class="page-desc">{{ pageDesc }}</p>
     </div>
@@ -121,6 +121,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+
+// embedded：作为「客户端」合并页的子区块渲染时，隐藏页面级标题（路由仍可直达本页）
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isElectronClient } from '../../utils/platform'
 import { isAndroidCapacitor } from '../../utils/capacitor'

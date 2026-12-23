@@ -27,8 +27,8 @@ describe('ops-event helpers', () => {
     expect(resolveOpsActionPath('TOKEN_DISABLED', null)).toBe('/settings/open-api');
     expect(resolveOpsActionPath('OPEN_API_CALL_FAILED', null)).toBe('/settings/open-api');
     expect(resolveOpsActionPath('TRIGGER_DISABLED', null)).toBe('/settings/open-api');
-    expect(resolveOpsActionPath('SCHEDULED_TASK_PAUSED', null)).toBe('/settings/scheduled-tasks');
-    expect(resolveOpsActionPath('WATCHER_DISABLED', null)).toBe('/settings/signal-watchers');
+    expect(resolveOpsActionPath('SCHEDULED_TASK_PAUSED', null)).toBe('/settings/automation');
+    expect(resolveOpsActionPath('WATCHER_DISABLED', null)).toBe('/settings/automation?tab=signal');
   });
 
   it('站点根地址未配置时省略链接', () => {

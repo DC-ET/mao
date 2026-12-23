@@ -684,7 +684,7 @@ test.describe('Session Search', () => {
 test.describe('Desktop - Signal watcher form', () => {
   test('探针类型切换分流：HTTP 区与脚本区互斥显示', async ({ page }) => {
     await mockLoggedInDesktopApi(page)
-    await page.goto('/settings/signal-watchers')
+    await page.goto('/settings/automation?tab=signal')
     await expect(page.getByRole('heading', { name: '信号哨兵' })).toBeVisible({ timeout: 15_000 })
 
     // 新建对话框

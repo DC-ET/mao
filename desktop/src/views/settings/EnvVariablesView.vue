@@ -1,6 +1,6 @@
 <template>
   <div class="env-variables-page">
-    <div class="page-header">
+    <div v-if="!embedded" class="page-header">
       <h1 class="page-title">环境变量</h1>
       <p class="page-desc">
         配置后注入你的 Agent Shell 与终端，云端（CLOUD）与桌面 / 终端 CLI 本机执行（LOCAL）都生效。
@@ -102,6 +102,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Plus, Check, Close, Edit, Delete, InfoFilled } from '@element-plus/icons-vue'
+
+// embedded：作为「凭据」合并页的子区块渲染时，隐藏页面级标题
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ElMessage } from 'element-plus'
 import { api } from '../../api'
 

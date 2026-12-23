@@ -87,16 +87,16 @@ beforeEach(() => {
   mocks.theme.value = 'auto'
 })
 
-describe('buildCommands 命令清单（27 条）', () => {
-  it('返回 27 条、分组计数 1/7/3/15/1、每条 run 可调用', () => {
+describe('buildCommands 命令清单（24 条）', () => {
+  it('返回 24 条、分组计数 1/7/3/12/1、每条 run 可调用', () => {
     const commands = buildCommands(makeHost())
-    expect(commands).toHaveLength(27)
+    expect(commands).toHaveLength(24)
     const counts: Record<string, number> = {}
     for (const item of commands) {
       expect(typeof item.run).toBe('function')
       counts[item.group] = (counts[item.group] ?? 0) + 1
     }
-    expect(counts).toEqual({ search: 1, actions: 7, appearance: 3, nav: 15, help: 1 })
+    expect(counts).toEqual({ search: 1, actions: 7, appearance: 3, nav: 12, help: 1 })
   })
 
   it('分组标签与渲染顺序齐备（批次 29 提案 3 扩三组：agents/context/shortcuts）', () => {
@@ -133,13 +133,11 @@ describe('buildCommands 命令清单（27 条）', () => {
     expect(mocks.fetchSessions).toHaveBeenCalledWith(true)
   })
 
-  it('设置导航 15 条按定案顺序产出并逐条 push 对应路径', () => {
+  it('设置导航 12 条按定案顺序产出并逐条 push 对应路径', () => {
     const paths = [
       '/settings/profile',
-      '/settings/server',
-      '/settings/desktop',
-      '/settings/git-credentials',
-      '/settings/env-variables',
+      '/settings/client',
+      '/settings/credentials',
       '/settings/notifications',
       '/settings/memory',
       '/settings/approval-rules',
@@ -147,8 +145,7 @@ describe('buildCommands 命令清单（27 条）', () => {
       '/settings/mcp-servers',
       '/settings/skills',
       '/settings/commands',
-      '/settings/scheduled-tasks',
-      '/settings/signal-watchers',
+      '/settings/automation',
       '/settings/open-api'
     ]
     const commands = buildCommands(makeHost())
@@ -168,16 +165,14 @@ describe('命令 enabled 快照', () => {
     expect(byId(buildCommands(makeHost({ canUseTerminal: () => true })), 'toggle-terminal').enabled).toBe(true)
   })
 
-  it('服务器 / 桌面两条 enabled 跟随 isElectronClient()', () => {
+  it('客户端一条 enabled 跟随 isElectronClient()', () => {
     mocks.isElectron = false
     const browser = buildCommands(makeHost())
-    expect(byId(browser, 'nav-server').enabled).toBe(false)
-    expect(byId(browser, 'nav-desktop').enabled).toBe(false)
+    expect(byId(browser, 'nav-client').enabled).toBe(false)
     expect(byId(browser, 'nav-profile').enabled).toBe(true)
     mocks.isElectron = true
     const electron = buildCommands(makeHost())
-    expect(byId(electron, 'nav-server').enabled).toBe(true)
-    expect(byId(electron, 'nav-desktop').enabled).toBe(true)
+    expect(byId(electron, 'nav-client').enabled).toBe(true)
   })
 
   it('退出登录 enabled 跟随登录态', () => {
@@ -276,7 +271,7 @@ describe('源码级回归（readFileSync，仿 chat-a11y.test.ts）', () => {
 
   it('registry 每条 /settings/xxx 路径都存在于 router/index.ts（防手写漂移）', () => {
     const paths = [...new Set([...registrySrc.matchAll(/\/settings\/[a-z-]+/g)].map((m) => m[0]))]
-    expect(paths).toHaveLength(15)
+    expect(paths).toHaveLength(12)
     for (const path of paths) {
       const segment = path.replace('/settings/', '')
       expect(routerSrc, `${path} 不在 router 中`).toContain(`path: '${segment}'`)
@@ -308,9 +303,9 @@ describe('buildCommands 动态组（批次 29 提案 3）', () => {
     { id: '3', name: '写作', description: '', executionMode: 'CLOUD' }
   ]
 
-  it('缺省 dynamic：27 条静态不变，三个动态组都不出现', () => {
+  it('缺省 dynamic：24 条静态不变，三个动态组都不出现', () => {
     const commands = buildCommands(makeHost())
-    expect(commands.length).toBe(27)
+    expect(commands.length).toBe(24)
     expect(commands.filter(c => c.group === 'agents').length).toBe(0)
     expect(commands.filter(c => c.group === 'context').length).toBe(0)
     expect(commands.filter(c => c.group === 'shortcuts').length).toBe(0)
