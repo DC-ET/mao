@@ -145,7 +145,9 @@
           </div>
 
           <!-- 指令内容 -->
-          <div v-if="task.prompt" class="task-prompt" :title="task.prompt">{{ task.prompt }}</div>
+          <div v-if="task.prompt" class="task-prompt" :title="task.prompt">
+            <div class="task-prompt-text">{{ task.prompt }}</div>
+          </div>
 
           <!-- 计划与执行信息 -->
           <div class="task-facts">
@@ -929,6 +931,9 @@ onMounted(fetchTasks)
   font-size: 12.5px;
   color: var(--aw-ink-muted-64);
   line-height: 1.6;
+}
+
+.task-prompt-text {
   word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 2;
