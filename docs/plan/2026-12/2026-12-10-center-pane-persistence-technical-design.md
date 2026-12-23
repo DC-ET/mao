@@ -1,7 +1,7 @@
 # 中心 Tab Pane 归属持久化技术方案
 
 - 日期：2026-12-10
-- 状态：评审通过并已修订（2026-12-10 评审修订：还原窗口抑制、存储示例修正、焦点收口明确）；实施前不动代码。
+- 状态：已实施（2026-12-10，实现 commit `593ce087`；原状态：评审通过并已修订）。实施偏差：视口守卫按 `window.innerWidth > 768` 而非设计的 960×560，清理函数为 `clearAllPersistedCenterPanes`，`applyPersistedPanes` 补记 `recordActiveTabFor`
 - 触发：用户反馈「分屏状态下刷新页面，回来后合并成了单屏」。现行 D14 决策为「仅持久化方向与比例，Pane 成员不持久化」，刷新后一律收敛单屏；本方案在不动该全局 key 的前提下补齐按会话的 Pane 归属持久化。
 - 关联文档：`docs/plan/2026-12/2026-12-02-desktop-tab-split-view-technical-design.md`（D14 行、§9.1 持久化小节，实施时同步修订）
 - 关联代码：

@@ -1,7 +1,7 @@
 # 信号哨兵忙时行为（排队 / 插队纠偏）技术方案
 
 - 日期：2026-12-19
-- 状态：已评审修订（2026-12-19），待实施；本文只做设计，不含实现或发布
+- 状态：已实施（2026-12-19，实现 commit `351aa81e`，迁移 `V244`；原状态：已评审修订、待实施）
 - 关联方案：[信号哨兵排队合并](./2026-12-15-signal-watcher-queue-merge-technical-design.md)、[指定执行会话](../2026-11/2026-11-17-signal-watcher-specified-session-technical-design.md)、[连续失败自动暂停与排查会话](./2026-12-19-signal-watcher-failure-auto-pause-technical-design.md)
 
 ## 1. 目标与边界
