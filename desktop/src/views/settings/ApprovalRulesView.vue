@@ -4,10 +4,16 @@
       <div class="header-copy">
         <h1 class="page-title">审批规则</h1>
         <p class="page-desc">
-          本地任务的工具审批支持「总是允许」：在审批卡片上选择后，同会话内命中该模式的后续调用将自动放行。
+          管理工具调用的「总是允许」规则，减少重复审批。
+          <button type="button" class="desc-toggle" @click="showDesc = !showDesc" :aria-expanded="showDesc">
+            {{ showDesc ? '收起' : '了解更多' }}
+          </button>
+        </p>
+        <div v-if="showDesc" class="desc-detail">
+          在审批卡片上选择「总是允许」后，同会话内命中该模式的后续调用将自动放行。
           用户级规则跨会话生效；会话内点过的「总是允许」可在「会话级规则」中查看、提升为用户级或删除（恢复审批）。
           规则按命中次数排序，命中次数即实际省掉的审批次数。含受保护命令（如 rm、sudo）的命令永远不会被规则放行。
-        </p>
+        </div>
       </div>
       <div v-if="scopeFilter === 'USER'" class="header-actions">
         <button type="button" class="create-btn" @click="openCreateDialog">
@@ -274,6 +280,8 @@ const pageSize = ref(20)
 
 /** 顶层级别 Tab：USER（跨会话）/ SESSION（本会话 always-allow 落的规则）。 */
 const scopeFilter = ref<ApprovalRuleScope>('USER')
+/** 展开/收起页头详细说明。 */
+const showDesc = ref(false)
 /** 关键词：纯前端过滤（非空时单次拉取前 100 条再按 ruleValue 包含匹配）。 */
 const keyword = ref('')
 const promotingId = ref<number | null>(null)
@@ -540,6 +548,31 @@ onMounted(() => {
   color: var(--aw-ink-muted);
   margin: 0;
   line-height: 1.6;
+  max-width: 580px;
+}
+
+.desc-toggle {
+  display: inline;
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--aw-primary);
+  font-size: inherit;
+  cursor: pointer;
+  line-height: inherit;
+}
+.desc-toggle:hover { text-decoration: underline; }
+
+.desc-detail {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-divider-soft);
+  border-radius: var(--aw-radius-md);
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  line-height: 1.65;
   max-width: 580px;
 }
 

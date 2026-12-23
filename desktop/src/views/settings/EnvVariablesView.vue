@@ -18,10 +18,7 @@
     </header>
 
     <div v-else class="section-header">
-      <div class="section-heading">
-        <h2 class="section-title">环境变量</h2>
-        <span v-if="!loading" class="section-count">{{ variables.length }} 条</span>
-      </div>
+      <span v-if="!loading" class="section-count">{{ variables.length }} 条</span>
       <button type="button" class="create-btn is-compact" @click="openCreateDialog">
         <el-icon :size="13"><Plus /></el-icon>
         <span>新增变量</span>
