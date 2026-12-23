@@ -7,9 +7,6 @@ import type { SessionTreeSignalPublisher } from '../harness/approval/session-tre
 import type { TaskNotificationDeliveryService } from '../notification/task/delivery.service.js';
 import type { TaskNotificationDelivery } from '../notification/task/types.js';
 import type { ExtractionSessionInput } from '../memory/memory-extraction.service.js';
-import { WEIXIN_PROJECT_KEY } from '../domain/types.js';
-import { isFeishuChannelSession } from '../harness/tool/feishu-channel-tool.js';
-import { isDingtalkChannelSession } from '../harness/tool/dingtalk-channel-tool.js';
 import { countsUnreadOnTerminal } from './util/terminal-unread.js';
 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
@@ -23,19 +20,6 @@ export type TaskNotifySource = 'MANUAL' | 'SCHEDULED' | 'WEBHOOK' | 'API' | 'SIG
 /** 记忆抽取依赖（可选注入；接口化避免 session 域反向依赖 memory 域实现）。 */
 export interface MemoryExtractionInvoker {
   extractForSession(input: ExtractionSessionInput): Promise<void>;
-}
-
-/** 收件箱记录依赖（可选注入；接口化避免 session 域反向依赖 inbox 域实现）。 */
-export interface TaskTerminalInboxRecorder {
-  recordTaskTerminal(input: {
-    userId: number;
-    sessionId: number;
-    title: string | null;
-    phase: string;
-    executionId: string | null;
-    failureReason?: string | null;
-    source?: TaskNotifySource;
-  }): Promise<void>;
 }
 
 /** 预算 WARN 结算依赖（技术方案 §5.8，可选注入；接口化避免 session 域反向依赖 budget 域实现）。 */
@@ -91,7 +75,6 @@ export class TaskTerminalService {
     private readonly memoryExecutor: (fn: () => void | Promise<void>) => void = (fn) => {
       void Promise.resolve().then(fn);
     },
-    private readonly inboxRecorder?: TaskTerminalInboxRecorder | null,
     private readonly notifySource: TaskNotifySource = 'MANUAL',
     private readonly outboundEvents?: OutboundEventDispatcher | null,
     private readonly budgetWarner?: TaskTerminalBudgetWarner | null,
@@ -206,7 +189,6 @@ export class TaskTerminalService {
       });
     }
 
-    this.recordInbox(session, phase, executionId, failureReason ?? null, ownerId, notifySource);
     this.dispatchOutboundEvent(session, phase, executionId, failureReason ?? null, ownerId, notifySource);
     this.settleBudgetWarn(session, phase, ownerId);
 
@@ -258,7 +240,7 @@ export class TaskTerminalService {
           });
       });
     } catch (e) {
-      // 与 recordInbox 同口径：executor 同步抛错不得穿出 finishExecution。
+      // executor 同步抛错不得穿出 finishExecution。
       console.warn(`[signal] failed to submit channel reply push: sessionId=${sessionId}, error=${(e as Error).message}`);
     }
   }
@@ -281,66 +263,10 @@ export class TaskTerminalService {
   }
 
   /**
-   * 站内收件箱写入（任务完成/失败时给在线用户一个「结果回来了」的入口）。
-   *
-   * 显式排除，与仓内双条件口径一致（不得用 parentSessionId 近似）：
-   * - SUBAGENT：完成统一由 SUBAGENT_DONE 承载，避免同一完成两条通知；
-   * - SIDE_TASK：侧任务面板未读徽标已承载（SIDE_TASK 可被提升为 parentSessionId=null
-   *   的主会话，用 parentSessionId 判定会漏判，故必须读 sessionType）；
-   * - CANCELLED：取消多由用户自己发起，无通知价值；
-   * - 微信/飞书/钉钉通道会话（source 为 weixin / feishu / dingtalk）：由机器人触发，
-   *   没有「用户等着看站内」的语义。通道工作区里由客户端新建的会话 source 不是这三项，仍写入；
-   * - 未知用户：notification.user_id NOT NULL。
-   *
-   * 异常全吞：收件箱是补充通知，绝不能影响任务完成事件链。
-   */
-  private recordInbox(
-    session: Session,
-    phase: string,
-    executionId: string,
-    failureReason: string | null,
-    ownerId: number | null,
-    notifySource: TaskNotifySource,
-  ): void {
-    const recorder = this.inboxRecorder;
-    if (recorder == null) return;
-    if (phase !== 'COMPLETED' && phase !== 'FAILED') return;
-    if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') return;
-    if (session.projectKey === WEIXIN_PROJECT_KEY) return;
-    if (isFeishuChannelSession(session.projectKey, session.workspace, session.source)) return;
-    if (isDingtalkChannelSession(session.projectKey, session.workspace, session.source)) return;
-    if (ownerId == null) return;
-    const sessionId = session.id;
-    if (sessionId == null) return;
-    try {
-      this.notificationExecutor(() => {
-        void Promise.resolve()
-          .then(() => recorder.recordTaskTerminal({
-            userId: ownerId,
-            sessionId,
-            title: session.title ?? null,
-            phase,
-            executionId,
-            failureReason,
-            source: notifySource,
-          }))
-          .catch((e) => {
-            console.warn(`[inbox] failed to record task terminal notification: sessionId=${sessionId}, error=${(e as Error).message}`);
-          });
-      });
-    } catch (e) {
-      // 与 dispatchMemoryExtraction 同口径：executor 同步抛错（agentExecutor 队列饱和
-      // 抛 AgentExecutorRejectedError）不得穿出 finishExecution——那会落在终态相位
-      // 落库之后，上层把已完成任务改判 FAILED 并污染连败计数与队列回写。
-      console.warn(`[inbox] failed to submit task terminal notification: sessionId=${sessionId}, error=${(e as Error).message}`);
-    }
-  }
-
-  /**
-   * 预算 WARN 结算（技术方案 §5.8）：任务终态后比对 enabled 的 WARN 预算行，越线写
-   * BUDGET_WARN 收件箱（InboxService 内按 budgetId+周期幂等）。与 recordInbox 同口径排除
-   * SUBAGENT / SIDE_TASK / CANCELLED（CANCELLED 在 finishExecution 入口已被 TERMINAL 前置放行，
-   * 这里按 phase 过滤）；通道会话不排除——USER 预算把群聊代执行消耗计入本人，越线仍须提醒。
+   * 预算 WARN 结算（技术方案 §5.8）：任务终态后比对 enabled 的 WARN 预算行，越线按消息通知
+   * 开关推送到用户渠道（同一预算 + 同一自然月幂等）。排除 SUBAGENT / SIDE_TASK / CANCELLED
+   * （CANCELLED 在 finishExecution 入口已被 TERMINAL 前置放行，这里按 phase 过滤）；通道会话
+   * 不排除——USER 预算把群聊代执行消耗计入本人，越线仍须提醒。
    * fire-and-forget：任何异常都不影响任务终态事件链。
    */
   private settleBudgetWarn(session: Session, phase: string, ownerId: number | null): void {
@@ -368,7 +294,7 @@ export class TaskTerminalService {
   }
 
   /**
-   * 出站订阅分发（task.completed / task.failed）：与 recordInbox 同条件口径
+   * 出站订阅分发（task.completed / task.failed）：与任务 IM 同条件口径
    * （主会话、COMPLETED/FAILED、已知属主），fire-and-forget，绝不影响终态链。
    * 通道会话（微信/飞书机器人触发）不排除——出站订阅是用户显式配置的机器回调，
    * 与「站内未读」语义无关。

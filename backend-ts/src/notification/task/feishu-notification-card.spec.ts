@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildOpsNotificationCard,
+  buildOpsNotificationText,
   buildTaskNotificationCard,
   buildTaskNotificationText,
   buildWeixinFallbackCard,
+  OPS_NOTIFICATION_HEADER,
   WEIXIN_FALLBACK_HEADER,
+  WEIXIN_WINDOW_CLOSED_PREFIX,
   NOTIFICATION_USER_MESSAGE_MAX_CHARS,
 } from './feishu-notification-card.js';
 
@@ -182,5 +186,41 @@ describe('buildTaskNotificationText', () => {
     });
     expect(approval).toBe('Mao 审批通知\n任务：任务D\n有一条本地操作待你审批，请回到桌面端处理\n时间：2026-09-25 09:13:20');
     expect(approval).not.toContain('执行失败');
+  });
+});
+
+describe('buildOpsNotificationCard / Text', () => {
+  it('运维卡片不走任务失败回退，并带处置链接', () => {
+    const card = buildOpsNotificationCard({
+      title: '信号哨兵已自动暂停：汇率',
+      detail: '连续失败 5 次',
+      actionUrl: 'https://mao.example.com/settings/signal-watchers',
+      now: new Date('2026-09-25T09:13:20+08:00'),
+    });
+    expect((card.header as { title: { content: string } }).title.content).toBe(OPS_NOTIFICATION_HEADER);
+    expect(cardText(card)).toContain('信号哨兵已自动暂停：汇率');
+    expect(cardText(card)).toContain('https://mao.example.com/settings/signal-watchers');
+    expect(cardText(card)).not.toContain('执行失败');
+
+    const text = buildOpsNotificationText({
+      title: '预算提醒：本月用户预算已越线',
+      detail: '当期消耗 2 / 上限 1',
+      actionUrl: 'https://mao.example.com/?usage=budget',
+      now: new Date('2026-09-25T09:13:20+08:00'),
+    });
+    expect(text).toContain(OPS_NOTIFICATION_HEADER);
+    expect(text).toContain('https://mao.example.com/?usage=budget');
+    expect(text).not.toContain('执行失败');
+  });
+});
+
+describe('buildWeixinFallbackCard intro', () => {
+  it('超窗说明作为卡片开头', () => {
+    const card = buildWeixinFallbackCard({
+      reply: '回复原文',
+      intro: WEIXIN_WINDOW_CLOSED_PREFIX,
+      now: new Date('2026-09-25T09:13:20+08:00'),
+    });
+    expect(markdownElementWith(card, WEIXIN_WINDOW_CLOSED_PREFIX)).toBeTruthy();
   });
 });

@@ -29,7 +29,7 @@ const HELP = `用法:
   mao open trigger delete --id <id>
   mao open trigger rotate-secret --id <id>                       # 新明文只显示一次
   mao open subscription list
-  mao open subscription create --event <task.completed|task.failed|question.pending|digest.daily> --target-url <https-url>  # secret 只显示一次
+  mao open subscription create --event <task.completed|task.failed|question.pending> --target-url <https-url>  # secret 只显示一次
   mao open subscription set-enabled --id <id> --enabled true|false
   mao open subscription deliveries --id <订阅id>
   mao open subscription test --id <订阅id>                       # 同步发一条 test 示例事件，不写投递历史
@@ -49,7 +49,7 @@ const HELP = `用法:
   连续失败达到阈值的 Token 会自动停用，恢复用 token re-enable。管理端全量流水 / 统计 / 重放用 admin 子命令（需 openapi:read / openapi:replay）。
 `;
 
-const EVENTS = new Set(['task.completed', 'task.failed', 'question.pending', 'digest.daily']);
+const EVENTS = new Set(['task.completed', 'task.failed', 'question.pending']);
 const SCOPES = new Set(['open:run']);
 
 function parseCsvList(raw) {

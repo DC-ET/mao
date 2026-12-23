@@ -29,7 +29,7 @@ export interface BudgetTargetLookup {
   findAgent(id: number): Promise<{ id: number; name?: string | null } | null>;
 }
 
-/** BUDGET_WARN 收件箱写入（窄接口，InboxService 实现；避免 budget 域反向依赖 inbox 实现细节）。 */
+/** BUDGET_WARN 运维推送（窄接口，OpsEventNotifyService 实现；避免 budget 域反向依赖通知实现细节）。 */
 export interface BudgetWarnRecorder {
   recordBudgetWarn(input: {
     userId: number;
@@ -122,7 +122,7 @@ export class BudgetService {
 
   /**
    * WARN 结算（§5.8）：任务终态后调用。GLOBAL+USER+AGENT 的 enabled WARN 行合并检查，
-   * 越线行各写一条 BUDGET_WARN 收件箱（dedup 由 InboxService 按 budgetId+周期幂等）。
+   * 越线行各推一条 BUDGET_WARN（按 budgetId+周期幂等）。
    * fire-and-forget 语义：任何异常吞掉并 warn，不影响终态链。
    */
   async settleWarn(target: BudgetTarget, notifyUserId: number | null, now?: Date): Promise<void> {

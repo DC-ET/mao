@@ -226,7 +226,7 @@ describe('OpenApiCallLogService', () => {
         },
         recordTokenOutcome: async () => undefined,
       },
-      inbox: { recordOpenApiCallFailed },
+      opsNotify: { recordOpenApiCallFailed },
       now: () => 1_000,
     });
     const first = await service.begin({ source: 'API', tokenId: 3, userId: 7, body: { message: 'a' } });
@@ -249,7 +249,7 @@ describe('OpenApiCallLogService', () => {
     const service = new OpenApiCallLogService({
       repo: repo as unknown as OpenApiCallLogRepository,
       tokens: { findById: async () => ({ id: 3, name: 'ci' }), recordTokenOutcome: async () => undefined },
-      inbox: { recordOpenApiCallFailed },
+      opsNotify: { recordOpenApiCallFailed },
       now: () => now,
     });
     const first = await service.begin({ source: 'API', tokenId: 3, userId: 7, body: { message: 'a' } });

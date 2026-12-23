@@ -50,7 +50,7 @@ describe('TaskNotificationPreferenceService webhook 渠道（既有行为回归�
     expect(view.channel).toBe('DINGTALK');
     expect(view.webhookConfigured).toBe(true);
     expect(view.maskedWebhook).toBe(DINGTALK_MASK);
-    expect(s.insert).toHaveBeenCalledWith({ userId: 7, enabled: 1, channel: 'DINGTALK', webhookCiphertext: `enc(${DINGTALK_URL})` });
+    expect(s.insert).toHaveBeenCalledWith({ userId: 7, enabled: 1, channel: 'DINGTALK', webhookCiphertext: `enc(${DINGTALK_URL})`, notifyWhenOnline: 0 });
   });
 
   it('切换渠道不填新地址被拒绝（既有规则不回退）', async () => {

@@ -171,7 +171,6 @@ function terminalHarness(session: Session): {
     (fn) => { void fn(); },
     null,
     (fn) => { void fn(); },
-    { recordTaskTerminal: async () => {} } as never,
   );
   return { service, statusEvents, lastFields: () => captured };
 }

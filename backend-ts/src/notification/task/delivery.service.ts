@@ -8,6 +8,8 @@ import { DeliveryStatus, type TaskNotificationDelivery } from './types.js';
 import type { TaskNotificationPreferenceService } from './preference.service.js';
 import { errorText } from '../../common/errors.js';
 import { userMessagePreviewOf } from './user-message-preview.js';
+import type { NotificationEventPreferenceService } from '../ops/event-preference.service.js';
+import { TASK_PHASE_PREFERENCE_KEY } from '../ops/ops-event.js';
 
 export interface DeliveryStore {
   insert(row: TaskNotificationDelivery): Promise<number>;
@@ -60,6 +62,7 @@ export class TaskNotificationDeliveryService {
     private readonly queueService: QueueLister,
     private readonly metrics: TaskNotificationMetrics = new InMemoryTaskNotificationMetrics(),
     private readonly triggerMessageReader?: TriggerMessageReader | null,
+    private readonly eventPreference?: NotificationEventPreferenceService | null,
   ) {}
 
   async prepare(session: Session | null, phase: string, executionId: string | null, failureReason: string | null): Promise<TaskNotificationDelivery | null> {
@@ -78,6 +81,9 @@ export class TaskNotificationDeliveryService {
     }
     const preference = await this.preferenceService.findEnabled(session.userId!);
     if (preference == null) {
+      return null;
+    }
+    if (!(await this.isSceneEnabled(session.userId!, phase === 'COMPLETED' ? 'COMPLETED' : 'FAILED'))) {
       return null;
     }
     const resolvedExecutionId = !hasText(executionId) ? randomUUID() : executionId!;
@@ -141,6 +147,9 @@ export class TaskNotificationDeliveryService {
     }
     const preference = await this.preferenceService.findEnabled(session.userId);
     if (preference == null) {
+      return null;
+    }
+    if (!(await this.isSceneEnabled(session.userId, phase))) {
       return null;
     }
     const eventKey = phase === 'ASK_USER'
@@ -275,5 +284,11 @@ export class TaskNotificationDeliveryService {
 
   private truncate(value: string, maxLength: number): string {
     return clipByCodePoints(value, maxLength);
+  }
+
+  /** 未注入场景偏好时保持改造前行为（单测精简装配）；生产装配必须注入。 */
+  private async isSceneEnabled(userId: number, phase: keyof typeof TASK_PHASE_PREFERENCE_KEY): Promise<boolean> {
+    if (this.eventPreference == null) return true;
+    return this.eventPreference.isEnabled(userId, TASK_PHASE_PREFERENCE_KEY[phase]);
   }
 }

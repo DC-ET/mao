@@ -21,7 +21,7 @@ export const TRIGGER_RATE_LIMIT_UNBOUND = 10;
 /** 查无触发器时的假 secret：对随机 dummy 做等长 HMAC 比较，防时序区分（决策 10）。 */
 const DUMMY_TRIGGER_SECRET = 'mao-openapi-dummy-trigger-secret-0123456789abcdef0123456789abcdef';
 
-/** 触发器停用通知（收件箱 TRIGGER_DISABLED kind），create-app 装配层适配 InboxService。 */
+/** 触发器停用通知（TRIGGER_DISABLED），装配层适配运维 IM 推送。 */
 export interface TriggerDisableNotifier {
   notifyTriggerDisabled(input: {
     userId: number;

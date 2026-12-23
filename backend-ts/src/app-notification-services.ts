@@ -16,6 +16,8 @@ import { TaskNotificationPreferenceService } from './notification/task/preferenc
 import { PreferenceDbStore, DeliveryDbStore } from './notification/task/stores.js';
 import { WeixinWebhookFallbackService } from './weixin/webhook-fallback.service.js';
 import { TaskNotificationDeliveryService } from './notification/task/delivery.service.js';
+import { NotificationEventPreferenceDbStore, NotificationEventPreferenceService } from './notification/ops/event-preference.service.js';
+import { OpsEventNotifyService } from './notification/ops/ops-event-notify.service.js';
 import { MemoryRepository } from './memory/memory.repository.js';
 import { MemoryService } from './memory/memory.service.js';
 import { MemoryExtractionService } from './memory/memory-extraction.service.js';
@@ -39,6 +41,8 @@ export interface NotificationServicesResult {
   notifPref: TaskNotificationPreferenceService;
   weixinWebhookFallback: WeixinWebhookFallbackService;
   deliveryService: TaskNotificationDeliveryService;
+  eventPreference: NotificationEventPreferenceService;
+  opsNotify: OpsEventNotifyService;
   memoryRepo: MemoryRepository;
   memoryService: MemoryService;
   memoryExtraction: MemoryExtractionService;
@@ -58,15 +62,19 @@ export function assembleNotificationServices(deps: NotificationServicesDeps): No
     { findEmailById: (userId) => userRepo.findEmailById(userId) },
     settingService,
   );
+  const eventPreference = new NotificationEventPreferenceService(new NotificationEventPreferenceDbStore(db));
   const weixinWebhookFallback = new WeixinWebhookFallbackService(
-    notifPref, notifCipher, senderRegistry,
+    notifPref, notifCipher, senderRegistry, eventPreference,
   );
+  const deliveryStore = new DeliveryDbStore(db);
   const deliveryService = new TaskNotificationDeliveryService(
-    new DeliveryDbStore(db), notifPref, messageQueueService as never,
+    deliveryStore, notifPref, messageQueueService as never,
     undefined,
     // 落行时快照本轮触发用户消息（V230）：发送侧只读快照，不查最新消息。
     { getLastUserMessage: (sessionId) => sessionService.getLastUserMessage(sessionId) },
+    eventPreference,
   );
+  const opsNotify = new OpsEventNotifyService(deliveryStore, notifPref, eventPreference);
   const memoryRepo = new MemoryRepository(db);
   const memoryService = new MemoryService(memoryRepo, {
     listProjectKeyRows: (userId) => sessionRepo.listProjectKeyRows(userId),
@@ -91,7 +99,7 @@ export function assembleNotificationServices(deps: NotificationServicesDeps): No
   const messageCitationService = new MessageCitationService(sessionService);
 
   return {
-    senderRegistry, notifPref, weixinWebhookFallback, deliveryService,
+    senderRegistry, notifPref, weixinWebhookFallback, deliveryService, eventPreference, opsNotify,
     memoryRepo, memoryService, memoryExtraction, messageCitationService,
   };
 }

@@ -191,16 +191,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ''
   },
 
-  // Desktop shell (P2/P3) — main-process notification / badge / prefs / shortcut / tray
-  desktopNotify: (payload) => ipcRenderer.invoke('desktop-notify', payload),
+  // Desktop shell (P2/P3) — prefs / shortcut / tray
   // 等待审批任务栏闪烁（批次 29 提案 5）：渲染层发沿信号，flashFrame(false) 复位
   flashFrame: (on) => ipcRenderer.invoke('desktop-flash-frame', on),
-  onDesktopNotificationClick: (callback) => onIpc('desktop-notification-click', callback),
-  // 桥接就绪后主动拉取主进程积存的点击深链（点击时监听未注册会丢）；收到后 ack 清除
-  consumePendingDesktopNotificationClick: () => ipcRenderer.invoke('desktop-notification-click-consume'),
-  ackDesktopNotificationClick: () => ipcRenderer.invoke('desktop-notification-click-ack'),
-  onDesktopNotifyResult: (callback) => onIpc('desktop-notify-result', callback),
-  desktopBadge: (count) => ipcRenderer.invoke('desktop-badge', { count }),
   /** 有任务在跑时菜单栏羽毛切到金色书写动画，全部停下后回到单色剪影 */
   desktopTrayActivity: (active) => ipcRenderer.invoke('desktop-tray-activity', !!active),
   /** 羽毛旁的未读完成数，以及单击菜单里的最近会话 */

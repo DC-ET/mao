@@ -89,7 +89,7 @@ async function geometry(page: Page) {
     }
     const header = drawerEl.querySelector('.el-drawer__header') as HTMLElement
     const trigger = drawer.querySelector('.drawer-actions .period-trigger') as HTMLElement | null
-    // 关闭按钮在 header 之后、可能被 focus-trap 容器包裹；页面上还有收件箱等抽屉，
+    // 关闭按钮在 header 之后、可能被 focus-trap 容器包裹；页面上还有其它抽屉，
     // 必须限定在本抽屉的 header 范围内取
     const closeBtnEl = header.parentElement?.querySelector('.el-drawer__close-btn') as HTMLElement | null
       ?? drawerEl.querySelector('.el-drawer__close-btn') as HTMLElement | null

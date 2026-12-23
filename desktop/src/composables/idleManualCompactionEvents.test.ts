@@ -15,16 +15,6 @@ vi.mock('element-plus', () => ({
 }))
 vi.mock('../api', () => ({
   api: { get: vi.fn().mockResolvedValue({ data: [] }) },
-  fetchInboxUnreadCount: vi.fn().mockResolvedValue({ unreadCount: 0 }),
-  fetchInboxList: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, size: 20 }),
-  markInboxItemRead: vi.fn(),
-  markInboxAllRead: vi.fn(),
-  removeInboxItem: vi.fn(),
-  getInboxPreference: vi.fn().mockResolvedValue({
-    taskCompletedEnabled: true, questionPendingEnabled: true, approvalPendingEnabled: true,
-    subagentDoneEnabled: false, openApiCallFailedEnabled: false, systemNotifyEnabled: true,
-  }),
-  saveInboxPreference: vi.fn(),
 }))
 
 const sockets: FakeWebSocket[] = []

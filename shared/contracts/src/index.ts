@@ -12,14 +12,7 @@
 export type { SsoExchangeVO } from './sso';
 export type { Result } from './result';
 export type { PageResult } from './pagination';
-export type { NotificationChannel, TaskNotificationPreference } from './notification';
-export type {
-  InboxKind,
-  InboxSource,
-  InboxItem,
-  InboxListResult,
-  InboxPreference,
-} from './inbox';
+export type { NotificationChannel, TaskNotificationPreference, NotificationEventPreference } from './notification';
 export type { CommandVisibility, QuickCommandItem, QuickCommandsVO } from './command';
 export type { LlmCallScene } from './usage';
 export type { UsageRange, UsageDateRange, UsageWindow, TrendGranularity, LlmCallSummaryRow, LlmCallModelAggRow, LlmCallSceneAggRow, LlmCallAgentAggRow, LlmCallTrendRow, MyUsageSummary, MyUsageTrends } from './usage';

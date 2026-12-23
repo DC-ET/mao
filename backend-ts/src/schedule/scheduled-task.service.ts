@@ -254,7 +254,7 @@ export interface ScheduleWeixinTokenRepo {
 /**
  * 微信 24 小时主动发送窗口预检：定时任务在用户长时间未说话后触发时，
  * `context_token` 必然已过期，直接打 ilink 只会拿到 `ret=-2`。
- * 预检查该账号最近入站时间，超窗则不打 ilink，让调用方改走站内通知。
+ * 预检查该账号最近入站时间，超窗则不打 ilink，让调用方改走 webhook 降级推送。
  */
 export interface ScheduleWeixinInboundRepo {
   findLatestInboundAt(accountId: string): Promise<Date | null>;
@@ -419,12 +419,16 @@ export class ScheduledTaskService {
   private dingtalkResultPusher: ScheduledDingtalkResultPusher | null = null;
   private runWindowLoader: ((sessionId: number, messageId: number) => Promise<{ costMicros: number | null; wallClockMs: number }>) | null = null;
   private failureNotifier: ((input: { userId: number; taskId: number; taskName: string; sessionId: number | null; failures: number }) => Promise<void>) | null = null;
-  /** 微信 24 小时窗口已关时的站内通知回调（可选注入）。 */
-  private weixinWindowNotifier: ((input: { userId: number; sessionId: number; title: string; body: string }) => Promise<void>) | null = null;
   /** 微信入站仓库：用于主动发送前的 24 小时窗口预检（可选注入）。 */
   private weixinInboundRepository: ScheduleWeixinInboundRepo | null = null;
   /** 微信回复下行失败时的 webhook 降级推送（可选注入）。 */
-  private weixinWebhookFallback: { sendFallback(userId: number | null | undefined, replyText: string): Promise<boolean> } | null = null;
+  private weixinWebhookFallback: {
+    sendFallback(
+      userId: number | null | undefined,
+      replyText: string,
+      options?: { reason?: 'WINDOW_CLOSED' },
+    ): Promise<boolean>;
+  } | null = null;
   /** 用户级 Agent 模型偏好（2026-12-15）：每轮执行前解析，未注入时保持旧行为。 */
   private userAgentModelPreference: { resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null> } | null = null;
   constructor(
@@ -501,18 +505,19 @@ export class ScheduledTaskService {
     this.failureNotifier = notifier;
   }
 
-  /** 注入微信 24 小时窗口已关时的站内通知回调。 */
-  setWeixinWindowNotifier(notifier: ((input: { userId: number; sessionId: number; title: string; body: string }) => Promise<void>) | null): void {
-    this.weixinWindowNotifier = notifier;
-  }
-
   /** 注入微信入站仓库以启用 24 小时窗口预检；不注入则跳过预检（保持旧行为）。 */
   setWeixinInboundRepository(repo: ScheduleWeixinInboundRepo | null): void {
     this.weixinInboundRepository = repo;
   }
 
   /** 注入微信回复下行失败时的 webhook 降级推送器。 */
-  setWeixinWebhookFallback(fallback: { sendFallback(userId: number | null | undefined, replyText: string): Promise<boolean> } | null): void {
+  setWeixinWebhookFallback(fallback: {
+    sendFallback(
+      userId: number | null | undefined,
+      replyText: string,
+      options?: { reason?: 'WINDOW_CLOSED' },
+    ): Promise<boolean>;
+  } | null): void {
     this.weixinWebhookFallback = fallback;
   }
 
@@ -1388,14 +1393,13 @@ export class ScheduledTaskService {
       }
       // 24 小时窗口预检：定时任务多在用户长时间未说话后触发，context_token 早已过期，
       // 此时打 ilink 只会拿到 ret=-2（线上 10-05/10-06/10-09 三次失败均属此类）。
-      // 超窗则不打 ilink，转站内通知指路，用户下次说话时即可在微信收到后续回复。
+      // 超窗则不打 ilink，改走带超窗说明的 webhook 降级推送，用户下次说话时即可在微信收到后续回复。
       if (!(await this.isWeixinInboundWindowOpen(account.accountId))) {
         console.warn(`定时任务微信回复跳过：超过24小时主动发送窗口, accountId=${account.accountId}, sessionId=${sessionId}`);
         // 预检短路同样属于「微信侧完全不可达」：连降级提示都发不出去。必须与 ilink 拒收
         // （下面 sendText 失败分支）同口径把回复原文推到用户配置的钉钉/飞书 webhook，
         // 否则超窗后微信与 webhook 两边都收不到任何内容（线上 10-17 反馈的场景）。
-        await this.pushWeixinWebhookFallback(userId, reply);
-        await this.notifyWeixinWindowClosed(sessionId, userId);
+        await this.pushWeixinWebhookFallback(userId, reply, 'WINDOW_CLOSED');
         return;
       }
       const sent = await this.weixinSendService.sendText(account.accountId, wxUserId, reply);
@@ -1411,11 +1415,16 @@ export class ScheduledTaskService {
   }
 
   /** 定时任务微信回复失败后的 webhook 降级推送：未注入降级器时静默跳过。 */
-  private async pushWeixinWebhookFallback(userId: number, replyText: string | null): Promise<void> {
+  private async pushWeixinWebhookFallback(
+    userId: number,
+    replyText: string | null,
+    reason?: 'WINDOW_CLOSED',
+  ): Promise<void> {
     const fallback = this.weixinWebhookFallback;
     if (fallback == null || replyText == null || replyText.trim() === '') return;
     try {
-      await fallback.sendFallback(userId, replyText);
+      if (reason != null) await fallback.sendFallback(userId, replyText, { reason });
+      else await fallback.sendFallback(userId, replyText);
     } catch (e) {
       console.warn(`定时任务微信回复 webhook 降级推送异常, userId=${userId}`, e);
     }
@@ -1429,22 +1438,6 @@ export class ScheduledTaskService {
     const latest = await this.weixinInboundRepository?.findLatestInboundAt(accountId);
     if (latest == null) return true;
     return Date.now() - latest.getTime() < WEIXIN_ACTIVE_SEND_WINDOW_MS;
-  }
-
-  /** 窗口已关时把提示落站内收件箱，避免「Agent 跑完了但用户哪里都看不到」。 */
-  private async notifyWeixinWindowClosed(sessionId: number, userId: number): Promise<void> {
-    const notifier = this.weixinWindowNotifier;
-    if (notifier == null) return;
-    try {
-      await notifier({
-        userId,
-        sessionId,
-        title: '微信回复发送失败',
-        body: '定时任务的回复已生成，但超过 24 小时主动发送窗口，无法从微信推送给您。请在电脑端打开 Mao 查看完整内容。',
-      });
-    } catch (e) {
-      console.error('Error notifying weixin 24h window closed', e);
-    }
   }
 
   /** 飞书通道定时任务结果回流：推送最终 ASSISTANT 回复；非飞书会话由 pusher 实现内部判断跳过。 */

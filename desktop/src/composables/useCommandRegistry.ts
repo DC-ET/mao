@@ -20,7 +20,6 @@ export interface CommandHostActions {
   canUseTerminal(): boolean
   toggleLeft(): void
   toggleRight(): void
-  openInbox(): void
   openCommands(): void
   logout(): void
   openShortcutHelp(): void
@@ -142,7 +141,7 @@ function buildShortcutCommands(): CommandItem[] {
 
 /**
  * 动态数据源（批次 29 提案 3）：面板打开时由 CommandPalette 取当次快照传入。
- * 缺省（不传）时 buildCommands 输出与 28 条静态清单逐字节一致——既有测试即回归锁。
+ * 缺省（不传）时 buildCommands 输出与 27 条静态清单逐字节一致——既有测试即回归锁。
  */
 export interface DynamicCommandSources {
   /** 启用中的 Agent（store 快照）；空数组整组不渲染 */
@@ -154,7 +153,7 @@ export interface DynamicCommandSources {
 }
 
 /**
- * 产出 28 条静态命令（技术方案 §2.3 定案清单）：搜索 1 + 动作 8 + 外观 3 + 导航 15 + 帮助 1；
+ * 产出 27 条静态命令：搜索 1 + 动作 7 + 外观 3 + 导航 15 + 帮助 1；
  * 传 dynamic 时按当次快照追加动态组（Agent 目录 / 当前会话动作 / 快捷键速查）。
  * 每次面板打开时调用，enabled / active 取当次快照。
  */
@@ -220,13 +219,6 @@ export function buildCommands(host: CommandHostActions, dynamic?: DynamicCommand
       title: '切换右侧面板',
       keywords: '右侧,面板,inspector',
       run: () => host.toggleRight()
-    },
-    {
-      id: 'open-inbox',
-      group: 'actions',
-      title: '打开收件箱',
-      keywords: '收件箱,站内信,inbox',
-      run: () => host.openInbox()
     },
     {
       id: 'open-commands',

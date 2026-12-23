@@ -17,31 +17,6 @@ export interface LocalCopyAttachmentResult {
   error?: string
 }
 
-/** 桌面通知载荷（P2） */
-export interface DesktopNotifyPayload {
-  title: string
-  body?: string
-  tag?: string
-  itemId?: number | null
-  sessionId?: number | null
-}
-
-export interface DesktopNotifyResult {
-  ok: boolean
-  error?: string
-}
-
-export interface DesktopNotificationClickPayload {
-  itemId?: number | null
-  sessionId?: number | null
-}
-
-export interface DesktopNotifyResultPayload {
-  ok: boolean
-  error?: string
-  tag?: string
-}
-
 /** 桌面偏好（P2/P3，机器级：不随服务器切换、登出不清） */
 export interface DesktopPrefs {
   closeToTray: 'quit' | 'tray'

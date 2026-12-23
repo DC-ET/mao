@@ -150,4 +150,57 @@ describe('WeixinWebhookFallbackService 邮件渠道（V162 决策 4）', () => {
     const { service } = buildEmailService(vi.fn(async () => ({ success: false, retryable: false, httpStatus: 535, providerCode: 'EAUTH', error: '535 auth' })));
     expect(await service.sendFallback(42, '回答')).toBe(false);
   });
+
+  it('超窗路径拼接说明，开关关闭则不发送', async () => {
+    const preference = { channel: 'DINGTALK', webhookCiphertext: 'cipher-1' };
+    const repo = { findEnabled: vi.fn(async () => preference) };
+    const cipher = { decrypt: vi.fn(() => 'https://oapi.dingtalk.com/robot/send?access_token=abc') };
+    const sent: Array<{ text: string }> = [];
+    const send = vi.fn(async (_url: string, message: { text: string }) => {
+      sent.push({ text: message.text });
+      return { success: true, retryable: false, httpStatus: 200, providerCode: '0', error: null };
+    });
+    const senderRegistry = { get: vi.fn(() => ({ send })) } as unknown as WebhookSenderRegistry;
+    const enabled = { isEnabled: vi.fn(async () => true) };
+    const disabled = { isEnabled: vi.fn(async () => false) };
+    const open = new WeixinWebhookFallbackService(repo as never, cipher as never, senderRegistry, enabled as never);
+    expect(await open.sendFallback(42, '回复原文', { reason: 'WINDOW_CLOSED' })).toBe(true);
+    expect(sent[0].text).toContain('超过 24 小时主动发送窗口');
+    expect(sent[0].text).toContain('回复原文');
+
+    const closed = new WeixinWebhookFallbackService(repo as never, cipher as never, senderRegistry, disabled as never);
+    expect(await closed.sendFallback(42, '回复原文', { reason: 'WINDOW_CLOSED' })).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('超窗超长回复先保留说明再截原文', async () => {
+    const preference = { channel: 'DINGTALK', webhookCiphertext: 'cipher-1' };
+    const repo = { findEnabled: vi.fn(async () => preference) };
+    const cipher = { decrypt: vi.fn(() => 'https://oapi.dingtalk.com/robot/send?access_token=abc') };
+    const sent: Array<{ text: string }> = [];
+    const send = vi.fn(async (_url: string, message: { text: string }) => {
+      sent.push({ text: message.text });
+      return { success: true, retryable: false, httpStatus: 200, providerCode: '0', error: null };
+    });
+    const senderRegistry = { get: vi.fn(() => ({ send })) } as unknown as WebhookSenderRegistry;
+    const enabled = { isEnabled: vi.fn(async () => true) };
+    const service = new WeixinWebhookFallbackService(repo as never, cipher as never, senderRegistry, enabled as never);
+    expect(await service.sendFallback(42, 'x'.repeat(9000), { reason: 'WINDOW_CLOSED' })).toBe(true);
+    expect(sent[0].text).toContain('超过 24 小时主动发送窗口');
+    expect(sent[0].text.indexOf('超过 24 小时主动发送窗口')).toBeLessThan(sent[0].text.indexOf('xxx'));
+    expect(sent[0].text).toContain('内容过长已截断');
+    expect(sent[0].text).not.toContain('x'.repeat(4001));
+  });
+
+  it('非超窗失败不读超窗开关', async () => {
+    const preference = { channel: 'DINGTALK', webhookCiphertext: 'cipher-1' };
+    const repo = { findEnabled: vi.fn(async () => preference) };
+    const cipher = { decrypt: vi.fn(() => 'https://oapi.dingtalk.com/robot/send?access_token=abc') };
+    const send = vi.fn(async () => ({ success: true, retryable: false, httpStatus: 200, providerCode: '0', error: null }));
+    const senderRegistry = { get: vi.fn(() => ({ send })) } as unknown as WebhookSenderRegistry;
+    const eventPreference = { isEnabled: vi.fn(async () => false) };
+    const service = new WeixinWebhookFallbackService(repo as never, cipher as never, senderRegistry, eventPreference as never);
+    expect(await service.sendFallback(42, '回复原文')).toBe(true);
+    expect(eventPreference.isEnabled).not.toHaveBeenCalled();
+  });
 });

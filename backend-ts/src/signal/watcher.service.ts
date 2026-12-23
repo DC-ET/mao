@@ -81,7 +81,7 @@ export interface DiagnosisOpenRunInput extends Omit<OpenRunInput, 'signal' | 'on
   onAdmitted?: (sessionId: number) => void;
 }
 
-/** 哨兵停用通知（收件箱 WATCHER_DISABLED kind），装配层适配 InboxService。 */
+/** 哨兵停用通知（WATCHER_DISABLED），装配层适配运维 IM 推送。 */
 export interface WatcherDisableNotifier {
   notifyWatcherDisabled(input: {
     userId: number;
@@ -90,7 +90,7 @@ export interface WatcherDisableNotifier {
     failures: number;
     /** 自动停用阈值（V243）；null=旧口径无阈值（契约兼容保留）。 */
     threshold: number | null;
-    /** 排查会话 id：准入成功带会话（收件箱可点击跳转），失败/超时为 null。 */
+    /** 排查会话 id：准入成功带会话（运维推送可点击跳转），失败/超时为 null。 */
     sessionId: number | null;
     /** 排查会话未能启动的原因；成功准入为 null。 */
     checkError: string | null;
@@ -1005,7 +1005,7 @@ export class WatcherService {
       await this.deps.checkRepo.remove(checkId).catch(() => undefined);
       return;
     }
-    // 停用转换（V243）：条件更新从 ACTIVE 置成 DISABLED 的那一次才触发排查会话与站内信，
+    // 停用转换（V243）：条件更新从 ACTIVE 置成 DISABLED 的那一次才触发排查会话与运维推送，
     // 天然一次——阈值关闭时 IF 恒取原值，返回行必为 ACTIVE，不会误入此分支。
     if (updated.status === 'DISABLED' && watcher.status === 'ACTIVE') {
       await this.onAutoDisabled(updated);
@@ -1018,9 +1018,9 @@ export class WatcherService {
 
   /**
    * 达阈值自动停用（V243）的收尾：沿用哨兵自己的会话目标发起一次排查会话，
-   * 拿到准入结论后写 WATCHER_DISABLED 站内信（成功带会话 id，失败/超时带原因）。
+   * 拿到准入结论后按消息通知开关推送 WATCHER_DISABLED（成功带会话 id，失败/超时带原因）。
    * 排查触发不占限流、不写 check 行、不动基线与失败计数；异常不上抛（调度器契约），
-   * 启动失败不重试、不复活哨兵，原因进站内信兜底。
+   * 启动失败不重试、不复活哨兵，原因进运维推送兜底。
    */
   private async onAutoDisabled(watcher: SignalWatcher): Promise<void> {
     if (watcher.id == null) return;
@@ -1146,7 +1146,7 @@ export class WatcherService {
    * 排查触发的准入结论源（技术方案 2026-12-19 §4.1）：包装 runTrigger 的 60 秒上限，
    * 但结论来自 onAdmitted 回调而非 openRun 返回值——直跑路径 openRun.run 要等整轮
    * 执行完才 resolve，直接 await 它会卡满整轮；超时不判失败不重试，抛异常由
-   * onAutoDisabled 按「未能启动」口径写站内信。
+   * onAutoDisabled 按「未能启动」口径推送运维通知。
    */
   private async runTriggerForAdmission(input: DiagnosisOpenRunInput): Promise<number> {
     const timeoutMs = this.deps.triggerTimeoutMs ?? WATCHER_TRIGGER_TIMEOUT_MS;

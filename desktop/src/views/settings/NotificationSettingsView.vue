@@ -3,7 +3,7 @@
     <header class="page-header">
       <div>
         <h1 class="page-title">消息通知</h1>
-        <p class="page-desc">Agent 后台任务完成或失败后发送通知。</p>
+        <p class="page-desc">开启消息通知并配好渠道后，按下方场景开关推送；关闭总开关后全部不推送。</p>
       </div>
       <el-switch
         v-model="form.enabled"
@@ -104,67 +104,38 @@
       </footer>
     </template>
 
-    <section class="settings-section inbox-section">
+    <section class="settings-section event-section">
       <div class="section-head">
         <div>
-          <label class="field-label">站内收件箱</label>
+          <label class="field-label">推送场景</label>
           <p class="field-desc">
-            顶栏消息图标的未读徽标。关闭后对应事件不再写入收件箱，不影响上面的 IM / Webhook 推送。
+            每个场景独立开关。通道总开关关闭时仍可改开关，重新打开后按保存值生效。未配好渠道时不会发送。
           </p>
         </div>
+      </div>
+
+      <div
+        v-for="key in NOTIFICATION_EVENT_KEYS"
+        :key="key"
+        class="event-kind-row"
+      >
+        <span class="event-kind-label">{{ NOTIFICATION_EVENT_LABELS[key] }}</span>
         <el-switch
-          v-if="isElectronClient()"
-          v-model="inboxForm.systemNotifyEnabled"
-          :loading="inboxSaving"
+          :model-value="eventForm[key]"
+          :loading="eventSavingKey === key"
+          :disabled="eventLoading || eventSavingKey !== null"
           inline-prompt
           active-text="开"
           inactive-text="关"
-          aria-label="Electron 系统通知"
+          :aria-label="NOTIFICATION_EVENT_LABELS[key]"
+          @change="(value: string | number | boolean) => handleEventToggle(key, value === true)"
         />
       </div>
 
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">系统通知</span>
-        <span class="inbox-kind-hint">仅桌面客户端在窗口未聚焦时弹出；点击可直达关联任务</span>
-      </div>
-
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">任务完成通知</span>
-        <el-switch
-          v-model="inboxForm.taskCompletedEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="任务完成收件箱通知"
-        />
-      </div>
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">提问待答通知</span>
-        <el-switch
-          v-model="inboxForm.questionPendingEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="提问待答收件箱通知"
-        />
-      </div>
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">审批待办通知</span>
-        <el-switch
-          v-model="inboxForm.approvalPendingEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="审批待办收件箱通知"
-        />
-      </div>
-      <!-- 等待审批任务栏闪烁（批次 29 提案 5）：本机偏好 aw-approval-flash，缺省开；与收件箱通知开关相互独立 -->
-      <div class="inbox-kind-row" v-if="isElectronClient()">
-        <span class="inbox-kind-label">等待审批时闪烁任务栏</span>
-        <span class="inbox-kind-hint">会话等待审批时任务栏图标持续闪烁，切回窗口即停</span>
+      <!-- 等待审批任务栏闪烁（批次 29 提案 5）：本机偏好 aw-approval-flash，缺省开；与场景开关相互独立 -->
+      <div class="event-kind-row" v-if="isElectronClient()">
+        <span class="event-kind-label">等待审批时闪烁任务栏</span>
+        <span class="event-kind-hint">会话等待审批时任务栏图标持续闪烁，切回窗口即停</span>
         <el-switch
           v-model="approvalFlash"
           inline-prompt
@@ -174,138 +145,27 @@
           @change="setApprovalFlashEnabled(approvalFlash)"
         />
       </div>
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">子代理完成通知</span>
-        <el-switch
-          v-model="inboxForm.subagentDoneEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="子代理完成收件箱通知"
-        />
-      </div>
-        <div class="inbox-kind-row">
-        <span class="inbox-kind-label">预算提醒通知</span>
-        <el-switch
-          v-model="inboxForm.budgetWarnEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="预算提醒收件箱通知"
-        />
-      </div>
-      <div class="inbox-kind-row">
-        <span class="inbox-kind-label">开放调用失败通知</span>
-        <el-switch
-          v-model="inboxForm.openApiCallFailedEnabled"
-          :loading="inboxSaving"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="开放调用失败收件箱通知"
-        />
-      </div>
-
-      <div class="inbox-actions">
-        <button
-          class="secondary-btn"
-          type="button"
-          :disabled="inboxSaving || !inboxDirty"
-          @click="handleSaveInboxPreference"
-        >
-          <el-icon><Check /></el-icon>
-          {{ inboxSaving ? '保存中...' : '保存收件箱设置' }}
-        </button>
-      </div>
-    </section>
-
-    <section class="settings-section">
-      <div class="section-head">
-        <div>
-          <label class="field-label">每日运营摘要</label>
-          <p class="field-desc">
-            每天在设定时间汇总昨天的任务成败、定时任务、哨兵触发、审批挂起与 Token
-            成本，写入站内收件箱；配置了出站订阅时同步推送。
-          </p>
-        </div>
-        <el-switch
-          v-model="digestForm.enabled"
-          :loading="digestSaving"
-          :disabled="digestLoading"
-          inline-prompt
-          active-text="开"
-          inactive-text="关"
-          aria-label="每日运营摘要总开关"
-          @change="handleDigestEnabledChange"
-        />
-      </div>
-
-      <template v-if="digestForm.enabled">
-        <div class="inbox-kind-row">
-          <span class="inbox-kind-label">推送时间</span>
-          <el-time-picker
-            v-model="digestForm.pushTime"
-            class="digest-time-picker"
-            format="HH:mm"
-            value-format="HH:mm"
-            placeholder="09:30"
-            :disabled="digestSaving || digestLoading"
-            @change="handleDigestPushTimeChange"
-          />
-        </div>
-        <div class="inbox-kind-row">
-          <span class="inbox-kind-label">同时推送到出站订阅</span>
-          <el-checkbox
-            v-model="digestForm.outboundEnabled"
-            :disabled="!hasOutboundSubscriptions || digestSaving || digestLoading"
-            @change="handleDigestOutboundChange"
-          />
-        </div>
-        <p v-if="!hasOutboundSubscriptions" class="field-desc digest-sub-hint">
-          尚未配置出站订阅，摘要只会写入站内收件箱。请先在
-          <router-link to="/settings/open-api" class="digest-link">开放接口</router-link>
-          添加事件订阅后开启同步推送。
-        </p>
-        <p class="digest-status">{{ digestStatusText }}</p>
-        <div class="inbox-actions">
-          <button
-            class="secondary-btn"
-            type="button"
-            :disabled="digestSending || digestLoading"
-            @click="handleDigestSendNow"
-          >
-            <el-icon><Connection /></el-icon>
-            {{ digestSending ? '发送中...' : '立即发送昨日摘要' }}
-          </button>
-        </div>
-      </template>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Check, CircleCheck, Connection, Hide, Message, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
   getTaskNotificationPreference,
   saveTaskNotificationPreference,
   testTaskNotification,
-  getInboxPreference as fetchInboxPreferenceApi,
-  saveInboxPreference as saveInboxPreferenceApi,
-  getDigestPreferences,
-  saveDigestPreferences,
-  sendDigestNow,
-  listOutboundSubscriptions,
+  getNotificationEventPreference,
+  saveNotificationEventPreference,
   type NotificationChannel,
   type TaskNotificationPreference,
-  type InboxPreference,
-  type YesterdayDigestStatus
+  type NotificationEventPreference
 } from '../../api'
 import { isElectronClient } from '../../utils/platform'
 import { isApprovalFlashEnabled, setApprovalFlashEnabled } from '../../utils/approvalFlashPreference'
+import { NOTIFICATION_EVENT_KEYS, NOTIFICATION_EVENT_LABELS } from '../../utils/notificationEventLabels'
 import { useAuthStore } from '../../stores/auth'
 
 const authStore = useAuthStore()
@@ -364,165 +224,53 @@ const hasUsableWebhook = computed(() => {
 const canTest = computed(() => Boolean(form.channel && hasUsableWebhook.value))
 const canSave = computed(() => !form.enabled || Boolean(form.channel && hasUsableWebhook.value))
 
-// ─── 站内收件箱偏好（分区独立保存：不得并入受 canSave 门禁的整页保存） ───
-const inboxSaving = ref(false)
-// 等待审批任务栏闪烁（批次 29 提案 5）：本机偏好即时生效，不走收件箱保存链路
+// ─── 推送场景开关（每个开关变更即 PUT；失败回滚） ───
+const eventLoading = ref(true)
+const eventSavingKey = ref<keyof NotificationEventPreference | null>(null)
+// 等待审批任务栏闪烁（批次 29 提案 5）：本机偏好即时生效，不走场景开关保存链路
 const approvalFlash = ref(isApprovalFlashEnabled())
-const inboxSaved = reactive<InboxPreference>({
+const eventSaved = reactive<NotificationEventPreference>({
   taskCompletedEnabled: true,
+  taskFailedEnabled: true,
   questionPendingEnabled: true,
   approvalPendingEnabled: true,
-  subagentDoneEnabled: false,
   budgetWarnEnabled: true,
   openApiCallFailedEnabled: false,
-  systemNotifyEnabled: true
+  scheduledTaskPausedEnabled: true,
+  triggerDisabledEnabled: true,
+  watcherDisabledEnabled: true,
+  tokenDisabledEnabled: true,
+  weixinReplyWindowClosedEnabled: true
 })
-const inboxForm = reactive<InboxPreference>({ ...inboxSaved })
-const inboxDirty = computed(() => {
-  return (Object.keys(inboxForm) as Array<keyof InboxPreference>).some(
-    (key) => inboxForm[key] !== inboxSaved[key]
-  )
-})
+const eventForm = reactive<NotificationEventPreference>({ ...eventSaved })
 
-async function loadInboxPreference() {
+async function loadEventPreference() {
+  eventLoading.value = true
   try {
-    const data = await fetchInboxPreferenceApi()
-    Object.assign(inboxSaved, data)
-    Object.assign(inboxForm, data)
-  } catch {
-    // 错误 toast 由 API 拦截器统一处理；保留默认值
-  }
-}
-
-async function handleSaveInboxPreference() {
-  if (!inboxDirty.value) return
-  inboxSaving.value = true
-  try {
-    const saved = await saveInboxPreferenceApi({ ...inboxForm })
-    Object.assign(inboxSaved, saved)
-    Object.assign(inboxForm, saved)
-    ElMessage.success('收件箱设置已保存')
-  } catch {
-    // 错误 toast 由 API 拦截器统一处理
-  } finally {
-    inboxSaving.value = false
-  }
-}
-
-// 未保存的改动在离开页面前丢回去，避免下次进来看到脏表单
-watch(
-  () => inboxSaved,
-  () => Object.assign(inboxForm, inboxSaved),
-  { deep: true }
-)
-
-// ─── 每日运营摘要（分区独立：每个控件变更即 PATCH，无整卡保存按钮） ───
-const digestLoading = ref(true)
-const digestSaving = ref(false)
-const digestSending = ref(false)
-const hasOutboundSubscriptions = ref(false)
-const digestSaved = reactive({
-  enabled: true,
-  pushTime: '09:30',
-  outboundEnabled: true
-})
-const digestForm = reactive({ ...digestSaved })
-const digestStatus = reactive<{ status: YesterdayDigestStatus; coveredDate: string }>({
-  status: 'PENDING',
-  coveredDate: ''
-})
-
-const digestStatusText = computed(() => {
-  const short = digestStatus.coveredDate ? digestStatus.coveredDate.slice(5) : '--'
-  switch (digestStatus.status) {
-    case 'SENT':
-      return `上一份摘要（${short}）：已发送`
-    case 'QUIET':
-      return `上一份摘要（${short}）：无事件未发送`
-    default:
-      return `上一份摘要（${short}）：待生成（今日 ${digestForm.pushTime} 推送）`
-  }
-})
-
-async function loadDigestPreference() {
-  digestLoading.value = true
-  try {
-    const pref = await getDigestPreferences()
-    Object.assign(digestSaved, {
-      enabled: pref.enabled,
-      pushTime: pref.pushTime,
-      outboundEnabled: pref.outboundEnabled
-    })
-    Object.assign(digestForm, digestSaved)
-    digestStatus.status = pref.yesterdayStatus
-    digestStatus.coveredDate = pref.yesterdayCoveredDate
+    const data = await getNotificationEventPreference()
+    Object.assign(eventSaved, data)
+    Object.assign(eventForm, data)
   } catch {
     // 错误 toast 由 API 拦截器统一处理；保留默认值
   } finally {
-    digestLoading.value = false
-  }
-  // 出站订阅列表单独加载：它只决定勾选框可用性，失败不应拖垮偏好加载
-  try {
-    const subscriptions = await listOutboundSubscriptions()
-    hasOutboundSubscriptions.value = subscriptions.length > 0
-  } catch {
-    // 错误 toast 由 API 拦截器统一处理；按「无订阅」降级（勾选框禁用）
+    eventLoading.value = false
   }
 }
 
-async function patchDigest(patch: { enabled?: boolean; pushTime?: string; outboundEnabled?: boolean }) {
-  digestSaving.value = true
+async function handleEventToggle(key: keyof NotificationEventPreference, next: boolean) {
+  if (eventForm[key] === next) return
+  const previous = eventForm[key]
+  eventForm[key] = next
+  eventSavingKey.value = key
   try {
-    const saved = await saveDigestPreferences(patch)
-    Object.assign(digestSaved, {
-      enabled: saved.enabled,
-      pushTime: saved.pushTime,
-      outboundEnabled: saved.outboundEnabled
-    })
-    Object.assign(digestForm, digestSaved)
-    ElMessage.success('摘要设置已保存')
+    const saved = await saveNotificationEventPreference({ [key]: next })
+    Object.assign(eventSaved, saved)
+    Object.assign(eventForm, saved)
   } catch {
-    // 保存失败回滚到已保存值：el-switch / el-checkbox 的 v-model 已先行改动表单
-    Object.assign(digestForm, digestSaved)
-    // 错误 toast 由 API 拦截器统一处理
+    eventForm[key] = previous
+    ElMessage.error('场景开关保存失败，已恢复上次保存的值')
   } finally {
-    digestSaving.value = false
-  }
-}
-
-function handleDigestEnabledChange(value: string | number | boolean) {
-  void patchDigest({ enabled: value === true })
-}
-
-async function handleDigestPushTimeChange(value: string | null) {
-  // 清空选择器时 value 为 null：不视为合法输入，恢复上次保存值并提示
-  if (typeof value !== 'string' || value === '') {
-    digestForm.pushTime = digestSaved.pushTime
-    ElMessage.warning('推送时间不能为空，已恢复上次保存的值')
-    return
-  }
-  await patchDigest({ pushTime: value })
-}
-
-function handleDigestOutboundChange(value: string | number | boolean) {
-  void patchDigest({ outboundEnabled: value === true })
-}
-
-async function handleDigestSendNow() {
-  digestSending.value = true
-  try {
-    const result = await sendDigestNow()
-    if (result.sent) {
-      ElMessage.success(result.line ? `已写入收件箱：${result.line}` : '昨日摘要已写入收件箱')
-    } else if (result.reason === 'QUIET') {
-      ElMessage.info('昨日无事件，未生成摘要')
-    } else {
-      ElMessage.warning('总开关已关闭，未生成摘要')
-    }
-  } catch {
-    // 错误 toast 由 API 拦截器统一处理
-  } finally {
-    digestSending.value = false
+    eventSavingKey.value = null
   }
 }
 
@@ -615,8 +363,7 @@ async function handleSave() {
 
 onMounted(() => {
   loadPreference()
-  loadInboxPreference()
-  loadDigestPreference()
+  loadEventPreference()
 })
 </script>
 
@@ -730,7 +477,7 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-.inbox-kind-row {
+.event-kind-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -739,36 +486,17 @@ onMounted(() => {
   border-bottom: 1px solid var(--aw-divider-soft);
 }
 
-.inbox-kind-label {
+.event-kind-label {
   font-size: 13px;
   color: var(--aw-ink);
 }
 
-.inbox-kind-hint {
+.event-kind-hint {
   max-width: 280px;
   font-size: 12px;
   line-height: 1.5;
   text-align: right;
   color: var(--aw-ink-muted-48);
-}
-
-.inbox-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 16px;
-}
-
-.digest-time-picker {
-  width: 120px;
-}
-
-.digest-sub-hint {
-  margin-top: 10px;
-}
-
-.digest-link {
-  color: var(--aw-primary);
-  text-decoration: none;
 }
 
 .email-guide-link {
@@ -782,17 +510,6 @@ onMounted(() => {
 
 .email-channel-desc {
   margin-top: 10px;
-}
-
-.digest-link:hover {
-  text-decoration: underline;
-}
-
-.digest-status {
-  margin: 12px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--aw-ink-muted-48);
 }
 
 .online-push-section {

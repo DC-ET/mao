@@ -493,3 +493,43 @@ describe('WebhookDeliveryScheduler 邮件渠道（V162）', () => {
     expect(update.nextRetryAt).not.toBeNull();
   });
 });
+
+describe('WebhookDeliveryScheduler 运维事件', () => {
+  it('运维 kind 不渲染成任务失败，并带处置链接', async () => {
+    const delivery = {
+      id: 31, userId: 1, channel: 'DINGTALK', webhookCiphertext: 'enc',
+      titleSnapshot: '预算提醒：本月用户预算已越线',
+      failureReason: '当期消耗 2 / 上限 1',
+      terminalPhase: 'BUDGET_WARN', sessionId: null,
+      status: DeliveryStatus.PENDING, attemptCount: 0,
+    };
+    const send = vi.fn(async () => webhookSuccess(200, 'ok'));
+    const store = {
+      recoverInterrupted: vi.fn(async () => undefined),
+      listDue: vi.fn(async () => [delivery]),
+      claim: vi.fn(async () => true),
+      countPending: vi.fn(async () => 0),
+      updateById: vi.fn(async () => undefined),
+      deleteHistory: vi.fn(async () => undefined),
+    };
+    const executed: Promise<void>[] = [];
+    const scheduler = new WebhookDeliveryScheduler(
+      store as never,
+      { workerDelayMs: 1000, batchSize: 10, maxAttempts: 3 },
+      { decrypt: vi.fn(() => 'https://hook') } as never,
+      { get: vi.fn(() => ({ send })) } as never,
+      undefined,
+      (fn: () => void) => { executed.push(fn() as unknown as Promise<void>); },
+    );
+    scheduler.setContextProvider({
+      sessionDetailUrl: async () => null,
+      getSiteBaseUrl: () => 'https://mao.example.com',
+    });
+    await scheduler.dispatchDueDeliveries();
+    await Promise.all(executed);
+    const message = send.mock.calls[0][1] as { text: string };
+    expect(message.text).toContain('Mao 运维通知');
+    expect(message.text).toContain('https://mao.example.com/?usage=budget');
+    expect(message.text).not.toContain('执行失败');
+  });
+});

@@ -12,7 +12,7 @@ import type { TaskNotificationDeliveryService } from './notification/task/delive
 import type { MemoryExtractionService } from './memory/memory-extraction.service.js';
 import type { MessageCitationService } from './session/message-citations.js';
 import type { BudgetService } from './budget/budget.service.js';
-import type { InboxService } from './inbox/inbox.service.js';
+import type { OpsEventNotifyService } from './notification/ops/ops-event-notify.service.js';
 import type { OutboundSubscriptionService } from './openapi/outbound-subscription.service.js';
 import type { WeixinWebhookFallbackService } from './weixin/webhook-fallback.service.js';
 import type { WeixinSendService } from './weixin/send.service.js';
@@ -55,7 +55,7 @@ export interface SessionServicesDeps {
   fileChangeRepo: FileChangeRepository;
   wsRegistry: StreamingWsRegistry;
   treeSignalPublisher: any;
-  inboxService: InboxService;
+  opsNotify: OpsEventNotifyService;
   budgetService: BudgetService;
   deliveryService: TaskNotificationDeliveryService;
   memoryExtraction: MemoryExtractionService;
@@ -90,7 +90,7 @@ export function assembleSessionServices(deps: SessionServicesDeps): SessionServi
   const taskTerminal = new TaskTerminalService(
     d.sessionService, d.wsRegistry, d.deliveryService, d.treeSignalPublisher, (fn: any) => d.agentExecutor.submit(fn),
     d.memoryExtraction, (fn: any) => d.agentExecutor.submit(fn),
-    d.inboxService, 'MANUAL',
+    'MANUAL',
     { dispatchTaskTerminal: (input: any) => d.outboundSubscriptionService.dispatchTaskTerminal(input) },
     {
       settleWarn: (target: any, notifyUserId: any) => d.budgetService.settleWarn(target, notifyUserId),
@@ -120,7 +120,6 @@ export function assembleSessionServices(deps: SessionServicesDeps): SessionServi
     visibilityService: visibility,
     agentExecutor: d.agentExecutor,
     fileChangeRepo: d.fileChangeRepo as never,
-    inboxRecorder: d.inboxService,
     completionNoticeBroadcaster: {
       broadcastCompletionNotice: (userId: any, event: any) => {
         if (userId == null) return;
@@ -144,12 +143,9 @@ export function assembleSessionServices(deps: SessionServicesDeps): SessionServi
     (fn: any) => d.agentExecutor.submit(fn),
   );
   scheduledService.setUserAgentModelPreference(d.userAgentModelService ?? null);
-  scheduledService.setFailureNotifier((input: any) => d.inboxService.recordScheduledTaskPaused(input));
+  scheduledService.setFailureNotifier((input: any) => d.opsNotify.recordScheduledTaskPaused(input));
   scheduledService.setWeixinInboundRepository({
     findLatestInboundAt: (accountId: any) => d.weixinInboundMessagesRef.current.findLatestInboundAt(accountId),
-  });
-  scheduledService.setWeixinWindowNotifier(async (input: any) => {
-    await d.inboxService.recordWeixinWindowClosed(input);
   });
   scheduledService.setWeixinWebhookFallback(d.weixinWebhookFallback);
   // SIGNAL 触发完成后的通道回流（技术方案 2026-11-17 §4.7）：哨兵指定的飞书/钉钉通道会话

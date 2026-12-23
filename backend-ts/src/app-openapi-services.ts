@@ -9,7 +9,7 @@ import type { UserAgentModelService } from './model/user-agent-model.service.js'
 import type { StreamingWsHandler } from './session/ws/streaming-ws-handler.js';
 import type { BudgetService } from './budget/budget.service.js';
 import type { ApiTokenService } from './openapi/api-token.service.js';
-import type { InboxService } from './inbox/inbox.service.js';
+import type { OpsEventNotifyService } from './notification/ops/ops-event-notify.service.js';
 import type { SystemSettingService } from './settings/settings.service.js';
 import type { FixedWindowRateLimiter } from './openapi/rate-limiter.js';
 import type { WebhookSecretCipher } from './notification/task/webhook-secret-cipher.js';
@@ -38,9 +38,6 @@ import type { RuntimeDataResolver } from './harness/runtime/runtime-data-resolve
 import type { ContainerScriptProbe } from './harness/container/container-script-probe.js';
 import { WatcherScheduler } from './signal/watcher-scheduler.js';
 import { SignalCheckCleanup } from './signal/signal-check-cleanup.js';
-import { DigestRepository } from './digest/repository.js';
-import { DigestService } from './digest/service.js';
-import { DigestScheduler } from './digest/scheduler.js';
 import { budgetBlockMessage, createScheduledLiveExecution } from './session/ws/streaming-ws-handler.js';
 
 export interface OpenApiServicesDeps {
@@ -53,7 +50,7 @@ export interface OpenApiServicesDeps {
   wsHandler: StreamingWsHandler;
   budgetService: BudgetService;
   apiTokenService: ApiTokenService;
-  inboxService: InboxService;
+  opsNotify: OpsEventNotifyService;
   settingService: SystemSettingService;
   userAgentModelService?: UserAgentModelService | null;
   openApiRateLimiter: FixedWindowRateLimiter;
@@ -87,13 +84,11 @@ export interface OpenApiServicesResult {
   watcherService: WatcherService;
   watcherScheduler: WatcherScheduler;
   signalCheckCleanup: SignalCheckCleanup;
-  digestService: DigestService;
-  digestScheduler: DigestScheduler;
   signalWatcherRepo: MysqlSignalWatcherRepository;
 }
 
 export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServicesResult {
-  const { db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler, budgetService, apiTokenService, inboxService, settingService, userAgentModelService, openApiRateLimiter, notifCipher, outboundSubscriptionService, holder, agentExecutor, openCallLogHolder, openTriggerSettle, openCallSettle, jwt, userRepo, ecpSessionRepo, gitTokenResolver, envVariableService, larkUatInjector, runtimeDataResolver, containerScriptProbe } = deps;
+  const { db, cfg, sessionService, messageQueueService, taskTerminal, agentRepo, wsHandler, budgetService, apiTokenService, opsNotify, settingService, userAgentModelService, openApiRateLimiter, notifCipher, outboundSubscriptionService, holder, agentExecutor, openCallLogHolder, openTriggerSettle, openCallSettle, jwt, userRepo, ecpSessionRepo, gitTokenResolver, envVariableService, larkUatInjector, runtimeDataResolver, containerScriptProbe } = deps;
 
   const openRunService = new OpenRunService({
     sessionService: sessionService as unknown as OpenRunDeps['sessionService'],
@@ -116,7 +111,7 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
   const callLogService = new OpenApiCallLogService({
     repo: new OpenApiCallLogRepository(db),
     tokens: apiTokenService,
-    inbox: inboxService,
+    opsNotify,
     openRun: openRunService,
   });
   openCallLogHolder.current = callLogService;
@@ -124,7 +119,7 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
   apiTokenService.setOutcomePolicy({
     enabled: () => settingService.isOpenApiTokenAutoDisableEnabled(),
     threshold: () => settingService.getOpenApiTokenAutoDisableThreshold(),
-    notifyDisabled: (input) => inboxService.recordTokenDisabled(input),
+    notifyDisabled: (input) => opsNotify.recordTokenDisabled(input),
   });
   const callLogCleanup = new OpenApiCallLogCleanup(
     new OpenApiCallLogRepository(db),
@@ -139,7 +134,7 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
     rateLimiter: openApiRateLimiter,
     disableNotifier: {
       notifyTriggerDisabled: async (input) => {
-        await inboxService.recordTriggerDisabled(input);
+        await opsNotify.recordTriggerDisabled(input);
       },
     },
     callLog: callLogService,
@@ -173,7 +168,7 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
     getSession: (id) => sessionService.getSession(id),
     disableNotifier: {
       notifyWatcherDisabled: async (input) => {
-        await inboxService.recordWatcherDisabled(input);
+        await opsNotify.recordWatcherDisabled(input);
       },
     },
     credentialResolver: watcherCredentialResolver,
@@ -197,26 +192,9 @@ export function assembleOpenApiServices(deps: OpenApiServicesDeps): OpenApiServi
   );
   signalCheckCleanup.start();
 
-  const digestRepo = new DigestRepository(db);
-  const digestService = new DigestService({
-    repo: digestRepo,
-    inbox: {
-      writeDigestEntry: (input) => inboxService.writeDigestEntry(input),
-      hasDigestEntry: (userId, dedupTail) => inboxService.hasDigestEntry(userId, dedupTail),
-    },
-    outbound: {
-      dispatchDigest: (input) => outboundSubscriptionService.dispatchDigest(input),
-    },
-  });
-  const digestScheduler = new DigestScheduler({
-    listEnabledUsers: () => digestRepo.listEnabledUsers(),
-    processUser: (userId) => digestService.processUser(userId),
-  });
-  digestScheduler.start();
-
   return {
     openRunService, callLogService, callLogCleanup, webhookTriggerService,
-    watcherService, watcherScheduler, signalCheckCleanup, digestService, digestScheduler,
+    watcherService, watcherScheduler, signalCheckCleanup,
     signalWatcherRepo,
   };
 }

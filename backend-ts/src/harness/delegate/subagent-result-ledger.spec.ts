@@ -51,7 +51,6 @@ function fixture() {
   const db = new Db(pool as never);
   const mapper = new SubagentExecutionMapper(db);
   const wake = vi.fn();
-  const recordSubagentDone = vi.fn();
   const broadcastCompletionNotice = vi.fn();
   const finishSubagent = vi.fn();
   const loop = { getCancelFlag: vi.fn(), registerCancelFlag: () => new AtomicBoolean(),
@@ -59,7 +58,7 @@ function fixture() {
   const submit = vi.fn();
   const executeVisible = vi.fn(async () => ({ executionId: 'worker-run' }));
   const deps = {
-    subagentExecutionMapper: mapper, inboxRecorder: { recordSubagentDone }, completionNoticeBroadcaster: { broadcastCompletionNotice },
+    subagentExecutionMapper: mapper, completionNoticeBroadcaster: { broadcastCompletionNotice },
     sessionMapper: { selectById: (id: number) => db.queryOne('SELECT * FROM session WHERE id = ?', [id]) },
     agentLoop: () => loop, agentExecutor: { submit }, localToolSessionRegistry: {},
     definitionRegistry: { getDefinition: () => ({ name: 'worker' }) },
@@ -82,7 +81,7 @@ function fixture() {
   };
   const finish = async (id = 7, result = 'ok') => mapper.updateTerminal(await owned(id), { status: 'COMPLETED', result });
   const events = () => sql.prepare('SELECT * FROM subagent_result_event ORDER BY id').all();
-  return { sql, db, pool, mapper, manager, row, owned, finish, wake, events, statements, recordSubagentDone,
+  return { sql, db, pool, mapper, manager, row, owned, finish, wake, events, statements,
     broadcastCompletionNotice, finishSubagent, submit, executeVisible, loop };
 }
 
@@ -114,13 +113,12 @@ describe('BackgroundSubagentManager 持久化重试与通知', () => {
   });
 
   it.each(['FAILED','CANCELLED','COMPLETED'] as const)('父 COMPLETED 接收重试 %s；通知与确认互不替代', async status => {
-    const { manager, row, finish, events, recordSubagentDone, broadcastCompletionNotice, db } = fixture();
+    const { manager, row, finish, events, broadcastCompletionNotice, db } = fixture();
     await finish();
     expect(await manager.beginRetry(1,2)).toMatchObject({ ok: true });
     await manager.completeRetry(1,7,status);
     expect(await row()).toMatchObject({ status, deliveryStatus: 'DELIVERED' });
     expect(events()[1].state).toBe('PENDING');
-    expect(recordSubagentDone).toHaveBeenCalledWith(expect.objectContaining({ executionId: 7, status }));
     expect(broadcastCompletionNotice).toHaveBeenCalledWith(8, expect.objectContaining({ sessionId: 1,
       data: expect.objectContaining({ messageId: 1, status, metadata: expect.stringContaining('"attemptNo":2') }) }));
     const result = JSON.parse((await manager.consumeResults(1))['2']);
@@ -140,41 +138,38 @@ describe('BackgroundSubagentManager 持久化重试与通知', () => {
   });
 
   it('通知提交故障保留 PENDING，恢复只补通知，不重发事件；广播异常不改变终态', async () => {
-    const { manager, sql, row, finish, events, recordSubagentDone, broadcastCompletionNotice, db } = fixture();
+    const { manager, sql, row, finish, events, broadcastCompletionNotice, db } = fixture();
     await finish();
     await manager.beginRetry(1,2);
     sql.exec(`CREATE TRIGGER reject BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT,'notice failed'); END`);
     await manager.completeRetry(1,7,'COMPLETED');
     expect(await row()).toMatchObject({ status: 'COMPLETED', deliveryStatus: 'PENDING' });
-    expect(recordSubagentDone).not.toHaveBeenCalled();
     expect(broadcastCompletionNotice).not.toHaveBeenCalled();
     sql.exec('DROP TRIGGER reject');
     broadcastCompletionNotice.mockImplementation(() => { throw new Error('closed'); });
-    expect(await new SubagentResultDeliveryService(db, undefined, undefined, { broadcastCompletionNotice }).deliver(7)).toBe('DELIVERED');
+    expect(await new SubagentResultDeliveryService(db, undefined, { broadcastCompletionNotice }).deliver(7)).toBe('DELIVERED');
     expect(events()).toHaveLength(2);
   });
 
   it('单独取消排队中的执行仍产生事件，不继承主 run 的取消标志', async () => {
-    const { manager, mapper, row, submit, executeVisible, events, loop, recordSubagentDone } = fixture();
+    const { manager, mapper, row, submit, executeVisible, events, loop } = fixture();
     await manager.spawn(1,'worker','工作','tc');
     await mapper.ledger.requestCancel(await row());
     await submit.mock.calls[0][0]();
     expect(executeVisible).not.toHaveBeenCalled();
     expect(loop.getCancelFlag).not.toHaveBeenCalledWith(1);
     expect(events()[0]).toMatchObject({ state: 'PENDING', outcome: 'CANCELLED' });
-    expect(recordSubagentDone).toHaveBeenCalledOnce();
   });
 
   it('父删除或代次过期时不再启动排队任务，不投递或唤醒', async () => {
     for (const change of ['deleted=1', 'task_epoch=5']) {
-      const { sql, manager, submit, executeVisible, events, wake, recordSubagentDone } = fixture();
+      const { sql, manager, submit, executeVisible, events, wake } = fixture();
       await manager.spawn(1, 'worker', '工作', 'tc');
       sql.exec(`UPDATE session SET ${change} WHERE id=1`);
       await submit.mock.calls[0][0]();
       expect(executeVisible).not.toHaveBeenCalled();
       expect(events()).toHaveLength(0);
       expect(wake).not.toHaveBeenCalled();
-      expect(recordSubagentDone).not.toHaveBeenCalled();
     }
   });
 
@@ -193,13 +188,12 @@ describe('BackgroundSubagentManager 持久化重试与通知', () => {
 
   it('父本轮结束后子执行正常启动，提交失败同样入账', async () => {
     for (const reject of [false,true]) {
-      const { manager, submit, events, executeVisible, recordSubagentDone } = fixture();
+      const { manager, submit, events, executeVisible } = fixture();
       if (reject) submit.mockImplementation(() => { throw new Error('busy'); });
       expect((await manager.spawn(1,'worker','工作','tc')).ok).toBe(!reject);
       if (!reject) await submit.mock.calls[0][0]();
       expect(executeVisible).toHaveBeenCalledTimes(reject ? 0 : 1);
       expect(events()[0]).toMatchObject({ state: 'PENDING', outcome: reject ? 'FAILED' : 'COMPLETED' });
-      expect(recordSubagentDone).toHaveBeenCalledOnce();
     }
   });
 });
