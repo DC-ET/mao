@@ -15,6 +15,8 @@ const {
   parseSkillMd,
   resolveLocalSkillFolder,
   extractSkillZip,
+  extractNetworkErrorCode,
+  describeSkillSyncFetchError,
 } = require('./localSkills.cjs')
 
 function withTmpdir(t, name) {
@@ -193,6 +195,32 @@ test('skill-sync：401 结构化失败（renderer 据此换票重试），error 
     const last = notifications[notifications.length - 1]
     assert.equal(last.data.status, 401)
     assert.equal(last.data.stage, 'download')
+  })
+})
+
+test('skill-sync：fetch 网络失败转成可读原因（带 cause code 与目标地址），阶段判为 download', (t) => {
+  const dir = withTmpdir(t, 'fetchfailed')
+  const networkError = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+  })
+  const { ipc } = makeLocalSkillsIpc(t, {
+    agentsDir: dir,
+    skillsDir: dir,
+    fetchImpl: async () => { throw networkError },
+  })
+
+  return ipc.handlers['skill-sync'](null, { sessionId: 9, syncUrl: '/v1/skills/sync-package?sessionId=9', token: 'tok' }).then((r) => {
+    assert.equal(r.success, false)
+    assert.equal(r.stage, 'download')
+    assert.equal(r.error, '与服务器的连接被重置（ECONNRESET），目标 http://127.0.0.1:9080/api')
+    // 嵌套 cause / AggregateError（happy eyeballs 多地址失败）也能取到 code
+    const agg = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new AggregateError([
+        Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      ], 'connect failed')),
+    })
+    assert.equal(extractNetworkErrorCode(agg), 'ECONNREFUSED')
+    assert.ok(describeSkillSyncFetchError(agg, 'https://mao.example.com').startsWith('服务端拒绝连接（ECONNREFUSED）'))
   })
 })
 

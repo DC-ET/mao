@@ -13,6 +13,51 @@ function preferIpv4(url: string): string {
   return String(url || '').replace('://localhost', '://127.0.0.1');
 }
 
+/** fetch 网络失败的可读原因：undici 只抛一句 'fetch failed'，真实原因在 error.cause.code。 */
+const NETWORK_ERROR_HINTS: Record<string, string> = {
+  ENOTFOUND: '服务端域名解析失败',
+  EAI_AGAIN: '服务端域名解析暂时失败',
+  ECONNREFUSED: '服务端拒绝连接',
+  ECONNRESET: '与服务器的连接被重置',
+  EPIPE: '与服务器的连接已断开',
+  ETIMEDOUT: '连接服务端超时',
+  UND_ERR_CONNECT_TIMEOUT: '连接服务端超时',
+  UND_ERR_HEADERS_TIMEOUT: '等待服务端响应超时',
+  UND_ERR_BODY_TIMEOUT: '读取服务端响应超时',
+  UND_ERR_SOCKET: '与服务器的连接被重置',
+  UND_ERR_CLOSED: '与服务器的连接已关闭',
+  EHOSTUNREACH: '网络不可达，无法连接服务端',
+  ENETUNREACH: '网络不可达，无法连接服务端',
+  CERT_HAS_EXPIRED: '服务端证书已过期',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: '服务端证书校验失败',
+  SELF_SIGNED_CERT_IN_CHAIN: '服务端证书不受信任',
+  DEPTH_ZERO_SELF_SIGNED_CERT: '服务端证书不受信任',
+};
+
+export function extractNetworkErrorCode(error: unknown, depth = 0): string | null {
+  if (!error || typeof error !== 'object' || depth > 4) return null;
+  const e = error as { code?: unknown; errors?: unknown; cause?: unknown };
+  if (typeof e.code === 'string' && e.code) return e.code;
+  if (Array.isArray(e.errors)) {
+    for (const inner of e.errors) {
+      const code = extractNetworkErrorCode(inner, depth + 1);
+      if (code) return code;
+    }
+  }
+  return extractNetworkErrorCode(e.cause, depth + 1);
+}
+
+/** 把 fetch 失败整理成用户可读原因（带错误码与目标地址），替代裸露的 'fetch failed'。 */
+export function describeSkillSyncFetchError(error: unknown, origin: string): string {
+  const code = extractNetworkErrorCode(error);
+  const hint = code ? NETWORK_ERROR_HINTS[code] : null;
+  const fallback = error instanceof Error && error.message ? error.message : String(error || '未知错误');
+  const reason = hint
+    ? `${hint}（${code}）`
+    : (code ? `技能包下载网络异常（${code}）` : `技能包下载网络异常（${fallback}）`);
+  return origin ? `${reason}，目标 ${origin}` : reason;
+}
+
 interface ZipEntry {
   name: string;
   method: number;
@@ -126,7 +171,13 @@ export async function syncSkills(opts: {
   }
   const headers: Record<string, string> = {};
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
-  const response = await fetch(fullUrl, { method: 'POST', headers });
+  let response: Response;
+  try {
+    response = await fetch(fullUrl, { method: 'POST', headers });
+  } catch (e) {
+    // undici 的网络失败只有一句 'fetch failed'，转成可读原因（错误码 + 目标地址）再上报
+    throw new Error(describeSkillSyncFetchError(e, origin));
+  }
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     throw new Error(`Skill sync download failed: ${response.status} ${response.statusText} ${body}`.trim());

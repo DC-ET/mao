@@ -20,6 +20,50 @@ function resolveSkillSyncBaseUrl(apiBase, getDefaultApiBase) {
   return preferIpv4Loopback(raw.replace(/\/v1\/?$/, '').replace(/\/$/, ''))
 }
 
+/** fetch 网络失败的可读原因：undici 只抛一句 'fetch failed'，真实原因在 error.cause.code。 */
+const NETWORK_ERROR_HINTS = {
+  ENOTFOUND: '服务端域名解析失败',
+  EAI_AGAIN: '服务端域名解析暂时失败',
+  ECONNREFUSED: '服务端拒绝连接',
+  ECONNRESET: '与服务器的连接被重置',
+  EPIPE: '与服务器的连接已断开',
+  ETIMEDOUT: '连接服务端超时',
+  UND_ERR_CONNECT_TIMEOUT: '连接服务端超时',
+  UND_ERR_HEADERS_TIMEOUT: '等待服务端响应超时',
+  UND_ERR_BODY_TIMEOUT: '读取服务端响应超时',
+  UND_ERR_SOCKET: '与服务器的连接被重置',
+  UND_ERR_CLOSED: '与服务器的连接已关闭',
+  EHOSTUNREACH: '网络不可达，无法连接服务端',
+  ENETUNREACH: '网络不可达，无法连接服务端',
+  CERT_HAS_EXPIRED: '服务端证书已过期',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: '服务端证书校验失败',
+  SELF_SIGNED_CERT_IN_CHAIN: '服务端证书不受信任',
+  DEPTH_ZERO_SELF_SIGNED_CERT: '服务端证书不受信任',
+}
+
+function extractNetworkErrorCode(error, depth = 0) {
+  if (!error || typeof error !== 'object' || depth > 4) return null
+  if (typeof error.code === 'string' && error.code) return error.code
+  if (Array.isArray(error.errors)) {
+    for (const inner of error.errors) {
+      const code = extractNetworkErrorCode(inner, depth + 1)
+      if (code) return code
+    }
+  }
+  return extractNetworkErrorCode(error.cause, depth + 1)
+}
+
+/** 把 fetch 失败整理成用户可读原因（带错误码与目标地址），替代裸露的 'fetch failed'。 */
+function describeSkillSyncFetchError(error, origin) {
+  const code = extractNetworkErrorCode(error)
+  const hint = code ? NETWORK_ERROR_HINTS[code] : null
+  const fallback = error instanceof Error && error.message ? error.message : String(error || '未知错误')
+  const reason = hint
+    ? `${hint}（${code}）`
+    : (code ? `技能包下载网络异常（${code}）` : `技能包下载网络异常（${fallback}）`)
+  return origin ? `${reason}，目标 ${origin}` : reason
+}
+
 function parseSkillMd(content) {
   if (!content || !content.startsWith('---')) return null
   const secondDelimiter = content.indexOf('---', 3)
@@ -112,10 +156,12 @@ function registerLocalSkillsIpc(ipcMain, deps) {
       return { success: false, error: err }
     }
     const startedAt = Date.now()
+    let stage = 'download'
+    let origin = ''
     try {
       const skillsDir = resolveLocalSkillsDir(sessionId)
 
-      const origin = resolveSkillSyncBaseUrl(apiBase, getApiBaseUrl)
+      origin = resolveSkillSyncBaseUrl(apiBase, getApiBaseUrl)
       const fullUrl = preferIpv4Loopback(/^https?:\/\//.test(syncUrl) ? syncUrl : `${origin}${syncUrl}`)
       const headers = token ? { 'Authorization': `Bearer ${token}` } : {}
       // 结构化失败（技能同步可靠性方案 §4.1）：失败至少带 HTTP 状态码与失败阶段，
@@ -138,6 +184,7 @@ function registerLocalSkillsIpc(ipcMain, deps) {
       }
 
       const zipBuffer = Buffer.from(await response.arrayBuffer())
+      stage = 'extract'
       const extractStartedAt = Date.now()
       extractSkillZip(zipBuffer, skillsDir)
       const extractMs = Date.now() - extractStartedAt
@@ -149,13 +196,15 @@ function registerLocalSkillsIpc(ipcMain, deps) {
       return result
     } catch (e) {
       console.error('Skill sync failed:', e)
+      const networkFailure = stage === 'download'
+        && (extractNetworkErrorCode(e) != null || e?.message === 'fetch failed')
       const fail = {
         sessionId,
         success: false,
         status: null,
-        stage: /^Skill sync download failed/.test(e.message) ? 'download' : 'extract',
+        stage,
         durationMs: Date.now() - startedAt,
-        error: e.message,
+        error: networkFailure ? describeSkillSyncFetchError(e, origin) : (e?.message || String(e)),
       }
       sendToRenderer('skill-sync-complete', fail)
       return fail
@@ -276,6 +325,8 @@ module.exports = {
   registerLocalSkillsIpc,
   preferIpv4Loopback,
   resolveSkillSyncBaseUrl,
+  extractNetworkErrorCode,
+  describeSkillSyncFetchError,
   parseSkillMd,
   resolveLocalSkillFolder,
   collectSkillFiles,

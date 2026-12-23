@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { extractZip, syncSkills } from '../src/local/skills';
 
 const CRC_TABLE = (() => {
@@ -152,6 +152,24 @@ describe('syncSkills origin check', () => {
       baseUrl: 'https://mao.example.com/api/v1',
       token: 'jwt-token',
     })).rejects.toThrow(/拒绝跨源技能同步/);
+  });
+
+  it('turns undici fetch failure into readable reason with cause code and target', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      }),
+    );
+    try {
+      await expect(syncSkills({
+        sessionId: 1,
+        syncUrl: '/v1/skills/sync-package?sessionId=1',
+        baseUrl: 'https://mao.example.com/v1',
+        token: null,
+      })).rejects.toThrow('服务端拒绝连接（ECONNREFUSED），目标 https://mao.example.com');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('accepts same-origin absolute syncUrl (fails later at the network layer)', async () => {
