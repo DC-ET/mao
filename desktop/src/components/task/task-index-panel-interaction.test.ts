@@ -1942,4 +1942,27 @@ describe('TaskIndexPanel 收藏视图', () => {
     expect(store.setSessionFavorite).toHaveBeenCalledWith('1', true)
     app.unmount()
   })
+
+  it('点击会话行星标收藏 / 取消收藏，不打开会话', async () => {
+    store.sessions = [row('1')]
+    const { host, app } = mountPanel('standard')
+    await tick()
+    await openGroup(host)
+    const star = q(host, '.pane-detail .session-item .row-favorite-star') as HTMLButtonElement
+    expect(star.getAttribute('aria-label')).toBe('收藏')
+    star.click()
+    await tick()
+    expect(store.setSessionFavorite).toHaveBeenCalledWith('1', true)
+    app.unmount()
+
+    store.favoriteSessions = [favRow('1')]
+    const fav = mountPanel('favorite')
+    await tick()
+    const favStar = q(fav.host, '.pane-groups .session-item .row-favorite-star') as HTMLButtonElement
+    expect(favStar.getAttribute('aria-label')).toBe('取消收藏')
+    favStar.click()
+    await tick()
+    expect(store.setSessionFavorite).toHaveBeenCalledWith('1', false)
+    fav.app.unmount()
+  })
 })

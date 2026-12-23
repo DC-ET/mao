@@ -15,7 +15,12 @@ vi.hoisted(() => {
 
 // element-plus 图标按标签名渲染的未知元素，其余组件真实渲染；只 mock store
 const agentStore = reactive({ getAgentById: vi.fn(() => undefined) })
+const sessionStore = reactive({
+  getSessionDispatch: vi.fn(() => undefined),
+  setSessionFavorite: vi.fn(async () => true),
+})
 vi.mock('../../stores/agent', () => ({ useAgentStore: () => agentStore }))
+vi.mock('../../stores/session', () => ({ useSessionStore: () => sessionStore }))
 vi.mock('../../utils/avatar', () => ({ resolveAvatarUrl: (url?: string) => url ?? '' }))
 
 import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
@@ -80,6 +85,8 @@ const actionTitles = (host: HTMLElement) =>
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  sessionStore.setSessionFavorite.mockClear()
+  sessionStore.setSessionFavorite.mockImplementation(async () => true)
 })
 
 describe('TaskSidebarSessionRow 行内操作按钮', () => {
@@ -230,14 +237,18 @@ describe('TaskSidebarSessionRow 草稿预览', () => {
 
 
 describe('TaskSidebarSessionRow 收藏星标', () => {
-  it('已收藏会话显示星标，未收藏不显示', async () => {
+  it('已收藏会话显示可点星标，未收藏渲染空心星（悬停才露出）', async () => {
     const fav = mount(TaskSidebarSessionRow, {
       session: { ...session('1'), isFavorite: true },
       status: 'idle',
       active: false,
     })
     await nextTick()
-    expect(fav.host.querySelector('.row-favorite-star')).toBeTruthy()
+    const favStar = fav.host.querySelector('.row-favorite-star') as HTMLButtonElement
+    expect(favStar).toBeTruthy()
+    expect(favStar.tagName).toBe('BUTTON')
+    expect(favStar.classList.contains('is-idle')).toBe(false)
+    expect(favStar.getAttribute('aria-label')).toBe('取消收藏')
     fav.app.unmount()
 
     const plain = mount(TaskSidebarSessionRow, {
@@ -246,7 +257,63 @@ describe('TaskSidebarSessionRow 收藏星标', () => {
       active: false,
     })
     await nextTick()
+    const idleStar = plain.host.querySelector('.row-favorite-star') as HTMLButtonElement
+    expect(idleStar).toBeTruthy()
+    expect(idleStar.classList.contains('is-idle')).toBe(true)
+    expect(idleStar.getAttribute('aria-label')).toBe('收藏')
+    plain.app.unmount()
+  })
+
+  it('点击未收藏星标调用 setSessionFavorite(id, true)，且不选中会话', async () => {
+    const selectSession = vi.fn()
+    const { host, app } = mount(TaskSidebarSessionRow, {
+      session: session('1'),
+      status: 'idle',
+      active: false,
+      selectSession,
+    })
+    await nextTick()
+    ;(host.querySelector('.row-favorite-star') as HTMLButtonElement).click()
+    await nextTick()
+    expect(sessionStore.setSessionFavorite).toHaveBeenCalledWith('1', true)
+    expect(selectSession).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('点击已收藏星标调用 setSessionFavorite(id, false)', async () => {
+    const { host, app } = mount(TaskSidebarSessionRow, {
+      session: { ...session('1'), isFavorite: true },
+      status: 'idle',
+      active: false,
+    })
+    await nextTick()
+    ;(host.querySelector('.row-favorite-star') as HTMLButtonElement).click()
+    await nextTick()
+    expect(sessionStore.setSessionFavorite).toHaveBeenCalledWith('1', false)
+    app.unmount()
+  })
+
+  it('已归档行不提供星标切换；已收藏时只展示只读星标', async () => {
+    const plain = mount(TaskSidebarSessionRow, {
+      session: { ...session('1'), status: 'ARCHIVED' },
+      status: 'idle',
+      active: false,
+      zone: 'archived',
+    })
+    await nextTick()
     expect(plain.host.querySelector('.row-favorite-star')).toBeNull()
     plain.app.unmount()
+
+    const fav = mount(TaskSidebarSessionRow, {
+      session: { ...session('2'), status: 'ARCHIVED', isFavorite: true },
+      status: 'idle',
+      active: false,
+      zone: 'archived',
+    })
+    await nextTick()
+    const star = fav.host.querySelector('.row-favorite-star') as HTMLElement
+    expect(star.tagName).toBe('SPAN')
+    expect(star.classList.contains('is-readonly')).toBe(true)
+    fav.app.unmount()
   })
 })

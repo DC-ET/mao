@@ -711,11 +711,42 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   background: var(--panel-surface);
   box-shadow: 0 0 0 1px var(--panel-line);
   color: var(--aw-warning);
   pointer-events: none;
+}
+
+.task-index-panel button.row-favorite-star {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.task-index-panel button.row-favorite-star:disabled {
+  cursor: default;
+}
+
+/* 未收藏：默认藏起空心星，悬停 / 键盘聚焦会话行时再露出 */
+.task-index-panel .row-favorite-star.is-idle {
+  color: var(--panel-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.task-index-panel .session-item:not(.is-selecting):hover .row-favorite-star.is-idle,
+.task-index-panel .session-item:focus-within .row-favorite-star.is-idle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .task-index-panel .session-item:not(.is-selecting) .row-favorite-star.is-idle {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .task-index-panel .row-time {

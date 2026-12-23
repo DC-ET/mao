@@ -37,9 +37,27 @@
         :agent-image-url="imageUrl"
         :agent-title="agent?.name || session.agentName"
       />
-      <span
-        v-if="session.isFavorite"
+      <button
+        v-if="canToggleFavorite"
+        type="button"
         class="row-favorite-star"
+        :class="{ 'is-idle': !session.isFavorite }"
+        :title="session.isFavorite ? '取消收藏' : '收藏'"
+        :aria-label="session.isFavorite ? '取消收藏' : '收藏'"
+        :aria-pressed="session.isFavorite ? 'true' : 'false'"
+        :disabled="favoriting"
+        @click.stop="onToggleFavorite"
+        @keydown.enter.stop
+        @keydown.space.stop
+      >
+        <el-icon :size="10">
+          <StarFilled v-if="session.isFavorite" />
+          <Star v-else />
+        </el-icon>
+      </button>
+      <span
+        v-else-if="session.isFavorite"
+        class="row-favorite-star is-readonly"
         title="已收藏"
         aria-label="已收藏"
       >
@@ -123,8 +141,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Check, Close, Delete, FolderChecked, RefreshLeft, StarFilled } from '@element-plus/icons-vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Check, Close, Delete, FolderChecked, RefreshLeft, Star, StarFilled } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import type { ListFilterMatch } from '../../stores/session/listFilter'
 import { useAgentStore } from '../../stores/agent'
@@ -217,6 +236,14 @@ const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
 /** 会话自定义头像优先于关键词磁贴；智能体小徽章不受影响 */
 const sessionAvatarUrl = computed(() => resolveAvatarUrl(props.session.avatarUrl))
 const sessionStore = useSessionStore()
+/** 已归档 / 多选 / 改标题时不提供星标切换，与右键菜单口径一致。 */
+const canToggleFavorite = computed(() =>
+  rowZone.value !== 'archived'
+  && props.session.status !== 'ARCHIVED'
+  && !props.selecting
+  && !props.editing,
+)
+const favoriting = ref(false)
 const pillLabel = computed(() => {
   const label = sidebarStatusLabel(props.status)
   if (props.status === 'waiting' || props.status === 'question') return label
@@ -232,5 +259,17 @@ function onRowClick() {
     return
   }
   props.selectSession(props.session)
+}
+
+async function onToggleFavorite() {
+  if (!canToggleFavorite.value || favoriting.value) return
+  const next = !props.session.isFavorite
+  favoriting.value = true
+  try {
+    const ok = await sessionStore.setSessionFavorite(props.session.id, next)
+    if (!ok) ElMessage.error(next ? '收藏失败，请稍后重试' : '取消收藏失败，请稍后重试')
+  } finally {
+    favoriting.value = false
+  }
 }
 </script>
