@@ -196,7 +196,7 @@ const DEFAULTS: AppConfig = {
       password: '',
       queryTimeout: 30000,
       hikari: {
-        maximumPoolSize: 20,
+        maximumPoolSize: 50,
         minimumIdle: 5,
         connectionTimeout: 10000,
         idleTimeout: 300000,
