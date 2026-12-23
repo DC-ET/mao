@@ -97,7 +97,7 @@ const tokenOption = computed<ChartOption>(() => buildTrendLineOption({
   isDark: isDark.value,
 }))
 
-/** 请求数（左轴，次）与缓存命中率（右轴，%）单位不同，双轴；命中率在无调用的桶断开。 */
+/** 请求数（左轴，次）与缓存命中率（右轴，%）单位不同，双轴；命中率在无调用的桶无读数，折线跨空隙连续。 */
 const callOption = computed<ChartOption>(() => buildTrendLineOption({
   labels: series.value.labels,
   lines: [
@@ -151,7 +151,7 @@ const costOption = computed<ChartOption>(() => buildTrendLineOption({
 }))
 
 /** 输出速度折线（tok/s，技术方案 2026-10-27-llm-output-speed §5.2）：
- *  无可解码行的桶（全非流式）置 null，折线断开，不归零误导。 */
+ *  无可解码行的桶（全非流式）置 null，不归零误导，tooltip 显示 - 且折线跨空隙连续。 */
 const speedOption = computed<ChartOption>(() => buildTrendLineOption({
   labels: series.value.labels,
   lines: [{

@@ -11,7 +11,7 @@ export const TREND_COLORS = {
 
 export interface TrendLine {
   name: string
-  /** 与 labels 等长；null 处折线断开（如无调用的桶不参与命中率） */
+  /** 与 labels 等长；null 表示该桶无读数（tooltip 显示 -），折线跨空隙连续绘制 */
   data: Array<number | null>
   color: string
   /** 双轴图里命中右轴（请求数 / 缓存命中率） */
@@ -103,10 +103,16 @@ export function buildTrendLineOption(config: TrendLineConfig): ChartOption {
       yAxisIndex: line.right ? 1 : 0,
       data: line.data,
       itemStyle: { color: line.color },
-      lineStyle: { width: 1.5 },
+      lineStyle: { width: 2, cap: 'round', join: 'round' },
+      // 常驻不画圆点，悬停时显示；配合圆角线帽让折线更顺滑
+      showSymbol: false,
       symbol: 'circle',
-      symbolSize: 4,
-      smooth: false,
+      symbolSize: 6,
+      // 单调平滑：切线水平、不越过相邻点极值，Token / 命中率等不会因平滑跌破 0 或超过 100%
+      smooth: 0.3,
+      smoothMonotone: 'x',
+      // 无调用的桶数据仍为 null（tooltip 显示 -），但折线跨过空闲桶连续绘制，不留断口
+      connectNulls: true,
     })),
   }
 }

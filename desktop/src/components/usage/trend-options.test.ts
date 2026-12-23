@@ -19,7 +19,17 @@ function optionOf(cfg: TrendLineConfig) {
     grid: { top: number }
     xAxis: { data: string[] }
     yAxis: Array<{ name?: string; axisLabel: { formatter: (v: number) => string }; splitLine: { show?: boolean } }>
-    series: Array<{ name: string; type: string; yAxisIndex: number; data: Array<number | null> }>
+    series: Array<{
+      name: string
+      type: string
+      yAxisIndex: number
+      data: Array<number | null>
+      smooth?: number | boolean
+      smoothMonotone?: string
+      connectNulls?: boolean
+      showSymbol?: boolean
+      lineStyle?: { width?: number; cap?: string; join?: string }
+    }>
   }
 }
 
@@ -54,8 +64,17 @@ describe('trend-options', () => {
     expect(o.yAxis[1].axisLabel.formatter(33.3)).toBe('33.3%')
     expect(o.yAxis[1].splitLine.show).toBe(false)
     expect(o.series.map((s) => s.yAxisIndex)).toEqual([0, 1])
-    // null 处折线断开，不画到 0
+    // null 桶不参与读数，但折线跨空隙连续绘制，不留断口
     expect(o.series[1].data).toEqual([25, null])
+  })
+
+  it('折线单调平滑且跨 null 连续，常驻不画圆点', () => {
+    const o = optionOf(config())
+    expect(o.series[0].smooth).toBe(0.3)
+    expect(o.series[0].smoothMonotone).toBe('x')
+    expect(o.series[0].connectNulls).toBe(true)
+    expect(o.series[0].showSymbol).toBe(false)
+    expect(o.series[0].lineStyle).toMatchObject({ width: 2, cap: 'round', join: 'round' })
   })
 
   it('tooltip：按桶输出标题、各折线读数与补充行', () => {
