@@ -14,3 +14,21 @@ export type MemoryStatus = 'ACTIVE' | 'DISMISSED';
 
 /** 来源：AUTO 任务对话自动沉淀 / MANUAL 用户手工添加。 */
 export type MemorySource = 'AUTO' | 'MANUAL';
+
+/** 用户自定义采集规则（2026-12-23 技术方案 R5）：跨项目生效，只能让抽取结果更窄。 */
+export interface MemoryRule {
+  id: number;
+  content: string;
+  enabled: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface CreateMemoryRuleRequest {
+  content: string;
+}
+
+export interface UpdateMemoryRuleRequest {
+  content?: string;
+  enabled?: boolean;
+}

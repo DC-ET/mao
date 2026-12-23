@@ -27,6 +27,15 @@ interface MemorySettingsRequest {
   autoCaptureEnabled?: boolean;
 }
 
+interface CreateMemoryRuleRequest {
+  content?: unknown;
+}
+
+interface UpdateMemoryRuleRequest {
+  content?: unknown;
+  enabled?: unknown;
+}
+
 function parsePage(value: unknown): number {
   const page = Math.floor(Number(value ?? 1));
   return Number.isFinite(page) && page > 0 ? page : 1;
@@ -49,6 +58,14 @@ function requirePathId(raw: string): number {
   const id = Number(raw);
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw new BusinessException(ErrorCode.MEMORY_ITEM_NOT_FOUND);
+  }
+  return id;
+}
+
+function requireRulePathId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new BusinessException(ErrorCode.MEMORY_RULE_NOT_FOUND);
   }
   return id;
 }
@@ -131,5 +148,51 @@ export function registerMemoryRoutes(app: FastifyInstance, deps: MemoryRouteDeps
   app.get('/v1/memory/projects', async (request, reply) => {
     const userId = requireUserId(request);
     return sendOk(reply, { projects: await memoryService.listProjectKeys(userId) });
+  });
+
+  // ── 用户采集规则（2026-12-23 技术方案 §4.7） ──
+
+  // 规则列表（含停用项，按 id 升序）
+  app.get('/v1/memory/rules', async (request, reply) => {
+    const userId = requireUserId(request);
+    return sendOk(reply, { rules: await memoryService.listRules(userId) });
+  });
+
+  // 新增规则
+  app.post('/v1/memory/rules', async (request, reply) => {
+    const userId = requireUserId(request);
+    const body = bodyOf<CreateMemoryRuleRequest>(request);
+    if (typeof body.content !== 'string') {
+      return sendJson(reply, 200, fail(ErrorCode.PARAM_INVALID.code, 'content 必须是字符串'));
+    }
+    return sendOk(reply, await memoryService.createRule(userId, body.content));
+  });
+
+  // 编辑内容 / 启停
+  app.patch('/v1/memory/rules/:id', async (request, reply) => {
+    const userId = requireUserId(request);
+    const id = requireRulePathId((request.params as { id: string }).id);
+    const body = bodyOf<UpdateMemoryRuleRequest>(request);
+    if (body.content !== undefined && typeof body.content !== 'string') {
+      return sendJson(reply, 200, fail(ErrorCode.PARAM_INVALID.code, 'content 必须是字符串'));
+    }
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+      return sendJson(reply, 200, fail(ErrorCode.PARAM_INVALID.code, 'enabled 必须为布尔值'));
+    }
+    if (body.content === undefined && body.enabled === undefined) {
+      return sendJson(reply, 200, fail(ErrorCode.PARAM_INVALID.code, '至少提供 content 或 enabled 之一'));
+    }
+    return sendOk(reply, await memoryService.updateRule(userId, id, {
+      content: body.content,
+      enabled: body.enabled,
+    }));
+  });
+
+  // 删除规则（硬删）
+  app.delete('/v1/memory/rules/:id', async (request, reply) => {
+    const userId = requireUserId(request);
+    const id = requireRulePathId((request.params as { id: string }).id);
+    await memoryService.removeRule(userId, id);
+    return sendOk(reply);
   });
 }

@@ -26,6 +26,25 @@ export interface UserMemoryPreferenceRow {
   autoCaptureEnabled?: number;
 }
 
+/** 用户自定义采集规则行（2026-12-23 技术方案 §4.1）。`enabled` 为 0|1 数值，VO 转换时转 boolean。 */
+export interface MemoryCaptureRuleRow {
+  id?: number;
+  userId?: number;
+  content?: string | null;
+  enabled?: number | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+/** 采集规则 VO（不含 userId：单用户路由不暴露归属字段）。 */
+export interface MemoryRuleVO {
+  id: number;
+  content: string;
+  enabled: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 /** 注入系统提示词的记忆提示（harness 域引用，memory 域产出）。 */
 export interface MemoryHint {
   /** 记忆条目 id：供上下文透视 manifest 收集本次注入了哪些条目（技术方案 5.2 决策 3）。 */
@@ -84,6 +103,12 @@ export const MEMORY_ACTIVE_LIMIT = 200;
 export const MEMORY_INJECT_USER_LIMIT = 8;
 export const MEMORY_INJECT_PROJECT_LIMIT = 12;
 export const MEMORY_PROJECT_KEY_MAX_LENGTH = 128;
+
+/** 采集规则单条长度上限（字符护栏，不是条数上限；2026-12-23 技术方案 §4.1）。 */
+export const MEMORY_RULE_CONTENT_MAX_LENGTH = 500;
+
+/** 采集规则拼进抽取 prompt 的总字符预算（存储/UI 不设条数上限，prompt 侧防上下文溢出，见技术方案 §4.4）。 */
+export const MEMORY_RULE_PROMPT_MAX_CHARS = 2000;
 
 /** 抽取输出条目上限与单条内容上限（技术方案 5.6）。 */
 export const MEMORY_EXTRACT_MAX_ITEMS = 3;

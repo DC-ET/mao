@@ -30,6 +30,12 @@ function repo(): MemoryRepository {
     findPreference: vi.fn(async () => null),
     insertPreference: vi.fn(async () => undefined),
     updatePreference: vi.fn(async () => undefined),
+    listEnabledRules: vi.fn(async () => []),
+    listRules: vi.fn(async () => []),
+    findRule: vi.fn(async () => null),
+    insertRule: vi.fn(async () => 1),
+    updateRule: vi.fn(async () => undefined),
+    deleteRule: vi.fn(async () => undefined),
     transaction: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn({})),
   } as never as MemoryRepository;
 }
@@ -420,5 +426,92 @@ describe('MemoryService.listForInjection', () => {
     const hints = await svc.listForInjection(7, null, null);
     expect(hints.map((h) => h.id)).toEqual([1, 2, 3]);
     expect(hints.map((h) => h.content)).toEqual(touched.map((row) => row.content));
+  });
+});
+
+describe('memory capture rules', () => {
+  function ruleRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 1,
+      userId: 7,
+      content: '别记分支名',
+      enabled: 1,
+      createdAt: '2026-12-23 10:00:00',
+      updatedAt: '2026-12-23 10:00:00',
+      ...overrides,
+    };
+  }
+
+  it('listsRulesMapsTinyintEnabledToBooleanWithoutUserId', async () => {
+    const r = repo();
+    (r.listRules as ReturnType<typeof vi.fn>).mockResolvedValue([
+      ruleRow({ id: 1, enabled: 1 }),
+      ruleRow({ id: 2, content: '停用项', enabled: 0 }),
+    ]);
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    const rules = await svc.listRules(7);
+    expect(rules).toEqual([
+      { id: 1, content: '别记分支名', enabled: true, createdAt: '2026-12-23 10:00:00', updatedAt: '2026-12-23 10:00:00' },
+      { id: 2, content: '停用项', enabled: false, createdAt: '2026-12-23 10:00:00', updatedAt: '2026-12-23 10:00:00' },
+    ]);
+    expect('userId' in rules[0]).toBe(false);
+  });
+
+  it('createRuleNormalizesWhitespaceAndReturnsRow', async () => {
+    const r = repo();
+    (r.insertRule as ReturnType<typeof vi.fn>).mockResolvedValue(5);
+    (r.findRule as ReturnType<typeof vi.fn>).mockResolvedValue(ruleRow({ id: 5, content: '别记 分支名' }));
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    const vo = await svc.createRule(7, '  别记\n分支名  ');
+    expect(r.insertRule).toHaveBeenCalledWith(7, '别记 分支名');
+    expect(vo.id).toBe(5);
+  });
+
+  it('createRuleRejectsEmptyAndOver500Chars', async () => {
+    const r = repo();
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    expect(await codeOf(() => svc.createRule(7, '   '))).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(await codeOf(() => svc.createRule(7, '长'.repeat(501)))).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(r.insertRule).not.toHaveBeenCalled();
+    // 500 字边界接受
+    (r.findRule as ReturnType<typeof vi.fn>).mockResolvedValue(ruleRow({ content: '长'.repeat(500) }));
+    await expect(svc.createRule(7, '长'.repeat(500))).resolves.toMatchObject({ id: 1 });
+  });
+
+  it('updateRuleRequiresOwnershipBeforeWriting', async () => {
+    const r = repo();
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    expect(await codeOf(() => svc.updateRule(7, 9, { enabled: false }))).toBe(ErrorCode.MEMORY_RULE_NOT_FOUND.code);
+    expect(await codeOf(() => svc.updateRule(7, 0, { enabled: false }))).toBe(ErrorCode.MEMORY_RULE_NOT_FOUND.code);
+    expect(r.updateRule).not.toHaveBeenCalled();
+  });
+
+  it('updateRuleWithSameValuesStillSucceeds', async () => {
+    const r = repo();
+    (r.findRule as ReturnType<typeof vi.fn>).mockResolvedValue(ruleRow({ id: 3, enabled: 1 }));
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    const vo = await svc.updateRule(7, 3, { content: '别记分支名', enabled: true });
+    expect(vo.id).toBe(3);
+    expect(r.updateRule).toHaveBeenCalledWith(7, 3, { content: '别记分支名', enabled: true });
+  });
+
+  it('updateRuleRejectsEmptyPatchAndNonBooleanEnabled', async () => {
+    const r = repo();
+    (r.findRule as ReturnType<typeof vi.fn>).mockResolvedValue(ruleRow({ id: 3 }));
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    expect(await codeOf(() => svc.updateRule(7, 3, {}))).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(await codeOf(() => svc.updateRule(7, 3, { enabled: 'yes' }))).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(await codeOf(() => svc.updateRule(7, 3, { content: '' }))).toBe(ErrorCode.PARAM_INVALID.code);
+    expect(r.updateRule).not.toHaveBeenCalled();
+  });
+
+  it('removeRuleChecksOwnershipThenDeletes', async () => {
+    const r = repo();
+    const svc = new MemoryService(r, { listProjectKeyRows: async () => [] });
+    expect(await codeOf(() => svc.removeRule(7, 4))).toBe(ErrorCode.MEMORY_RULE_NOT_FOUND.code);
+    expect(r.deleteRule).not.toHaveBeenCalled();
+    (r.findRule as ReturnType<typeof vi.fn>).mockResolvedValue(ruleRow({ id: 4 }));
+    await svc.removeRule(7, 4);
+    expect(r.deleteRule).toHaveBeenCalledWith(7, 4);
   });
 });
