@@ -1,97 +1,90 @@
 <template>
   <div class="signal-page">
-    <div class="page-header">
-      <h1 class="page-title">信号哨兵</h1>
-      <p class="page-desc">
-        按固定间隔探测外部接口，判定值变化时自动开一次 Agent 会话：适合盯汇率、库存、发布状态、接口健康度等「有变化才需要处理」的信号。
-        每次变化都会产生一次 Agent 运行并计入用量，间隔不宜设得过小。
-      </p>
-    </div>
-
-    <section class="card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">哨兵列表</h2>
-          <p class="card-desc">
-            连续失败自动暂停默认关闭（每个哨兵可在表单单独开启并配置阈值）；开启后达到阈值会自动停用并发起排查会话、站内通知，停用后需手动重新启用。
-            触发方式为「复用会话」时会持续累积上下文，适合需要记住上次结论的场景。
-          </p>
-        </div>
-        <button class="create-btn" @click="openCreateDialog">
-          <el-icon><Plus /></el-icon> 新建哨兵
+    <header class="page-header">
+      <div class="header-copy">
+        <h1 class="page-title">信号哨兵</h1>
+        <p class="page-desc">
+          按固定间隔探测外部接口或脚本，判定值变化时自动触发 Agent 会话。每次变化都会产生一次运行并计入用量，间隔不宜设得过小；连续失败自动暂停可在各哨兵表单中单独配置。
+        </p>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="create-btn" @click="openCreateDialog">
+          <el-icon :size="14"><Plus /></el-icon>
+          <span>新建哨兵</span>
         </button>
       </div>
-      <div v-if="loading" class="empty-state">加载中...</div>
-      <div v-else-if="watchers.length === 0" class="empty-state">暂无哨兵，点击右上角新建</div>
-      <div v-else class="item-list">
-        <div v-for="watcher in watchers" :key="watcher.id" class="item-card">
-          <div class="item-row">
-            <div class="item-title">
-              {{ watcher.name }}
-              <span class="badge" :class="statusClass(watcher.status)">{{ statusLabel(watcher.status) }}</span>
-              <span class="badge badge-muted">{{ probeTypeLabel(watcher.probeType) }}</span>
-              <span class="badge badge-muted">{{ compareModeLabel(watcher.compareMode) }}</span>
-              <span class="badge badge-muted">{{ triggerModeLabel(watcher.triggerMode) }}</span>
-              <span v-if="watcher.triggerMode !== 'NEW_SESSION' && watcher.busyMode === 'INTERRUPT'" class="badge badge-muted">
-                {{ busyModeLabel(watcher.busyMode) }}
-              </span>
-            </div>
-            <div class="item-actions">
-              <el-tooltip content="立即测试探针" :show-after="300">
-                <button class="action-btn" aria-label="立即测试探针" :disabled="testingId === watcher.id" @click="runTest(watcher)">
-                  <el-icon :size="14"><Aim /></el-icon>
-                </button>
-              </el-tooltip>
-              <el-tooltip content="复制（预填新建，敏感请求头与请求体自动继承）" :show-after="300">
-                <button class="action-btn" aria-label="复制哨兵" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="轮询记录" :show-after="300">
-                <button class="action-btn" aria-label="查看轮询记录" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip content="编辑" :show-after="300">
-                <button class="action-btn" aria-label="编辑哨兵" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
-              </el-tooltip>
-              <el-tooltip :content="watcher.status === 'PAUSED' ? '启用' : '暂停'" :show-after="300">
-                <button class="action-btn" :aria-label="watcher.status === 'PAUSED' ? '启用哨兵' : '暂停哨兵'" @click="toggleStatus(watcher)">
-                  <el-icon :size="14"><VideoPlay v-if="watcher.status !== 'ACTIVE'" /><VideoPause v-else /></el-icon>
-                </button>
-              </el-tooltip>
-              <el-tooltip content="删除" :show-after="300">
-                <button class="action-btn action-btn-danger" aria-label="删除" @click="confirmDelete(watcher)">
-                  <el-icon :size="14"><Delete /></el-icon>
-                </button>
-              </el-tooltip>
-            </div>
+    </header>
+
+    <div v-if="loading" class="empty-state">加载中...</div>
+    <div v-else-if="watchers.length === 0" class="empty-state">暂无哨兵，点击右上角新建</div>
+    <div v-else class="item-list">
+      <div v-for="watcher in watchers" :key="watcher.id" class="item-card">
+        <div class="item-row">
+          <div class="item-title">
+            {{ watcher.name }}
+            <span class="badge" :class="statusClass(watcher.status)">{{ statusLabel(watcher.status) }}</span>
+            <span class="badge badge-muted">{{ probeTypeLabel(watcher.probeType) }}</span>
+            <span class="badge badge-muted">{{ compareModeLabel(watcher.compareMode) }}</span>
+            <span class="badge badge-muted">{{ triggerModeLabel(watcher.triggerMode) }}</span>
+            <span v-if="watcher.triggerMode !== 'NEW_SESSION' && watcher.busyMode === 'INTERRUPT'" class="badge badge-muted">
+              {{ busyModeLabel(watcher.busyMode) }}
+            </span>
           </div>
-          <div class="item-meta">
-            <span class="mono url-text">{{ targetText(watcher) }}</span>
-            <div class="item-meta-inline">
-              <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
-              <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
-              <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
-              <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
-                执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
-              </span>
-            </div>
-            <div class="item-meta-inline">
-              <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
-              <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
-              <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
-              <span>{{ autoPauseText(watcher.autoPauseThreshold) }}</span>
-            </div>
-            <div
-              v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
-              class="last-change-preview"
-              @click="openChecks(watcher)"
-            >
-              <span class="last-change-tag">最近变化</span>
-              <span class="last-change-summary" :title="lastChangeSummary(watcher)">{{ lastChangeSummary(watcher) }}</span>
-              <button type="button" class="last-change-link" @click.stop="openChecks(watcher)">查看对比</button>
-            </div>
+          <div class="item-actions">
+            <el-tooltip content="立即测试探针" :show-after="300">
+              <button class="action-btn" aria-label="立即测试探针" :disabled="testingId === watcher.id" @click="runTest(watcher)">
+                <el-icon :size="14"><Aim /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip content="复制（预填新建，敏感请求头与请求体自动继承）" :show-after="300">
+              <button class="action-btn" aria-label="复制哨兵" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
+            </el-tooltip>
+            <el-tooltip content="轮询记录" :show-after="300">
+              <button class="action-btn" aria-label="查看轮询记录" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
+            </el-tooltip>
+            <el-tooltip content="编辑" :show-after="300">
+              <button class="action-btn" aria-label="编辑哨兵" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
+            </el-tooltip>
+            <el-tooltip :content="watcher.status === 'PAUSED' ? '启用' : '暂停'" :show-after="300">
+              <button class="action-btn" :aria-label="watcher.status === 'PAUSED' ? '启用哨兵' : '暂停哨兵'" @click="toggleStatus(watcher)">
+                <el-icon :size="14"><VideoPlay v-if="watcher.status !== 'ACTIVE'" /><VideoPause v-else /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip content="删除" :show-after="300">
+              <button class="action-btn action-btn-danger" aria-label="删除" @click="confirmDelete(watcher)">
+                <el-icon :size="14"><Delete /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
+        </div>
+        <div class="item-meta">
+          <span class="mono url-text">{{ targetText(watcher) }}</span>
+          <div class="item-meta-inline">
+            <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
+            <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
+            <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
+            <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
+              执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
+            </span>
+          </div>
+          <div class="item-meta-inline">
+            <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
+            <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
+            <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
+            <span>{{ autoPauseText(watcher.autoPauseThreshold) }}</span>
+          </div>
+          <div
+            v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
+            class="last-change-preview"
+            @click="openChecks(watcher)"
+          >
+            <span class="last-change-tag">最近变化</span>
+            <span class="last-change-summary" :title="lastChangeSummary(watcher)">{{ lastChangeSummary(watcher) }}</span>
+            <button type="button" class="last-change-link" @click.stop="openChecks(watcher)">查看对比</button>
           </div>
         </div>
       </div>
-    </section>
+    </div>
 
     <!-- ── 新建 / 编辑 ──────────────────────────────────────────── -->
     <el-dialog
@@ -946,79 +939,75 @@ onMounted(() => {
 
 <style scoped>
 .signal-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  max-width: 820px;
+  padding-bottom: 32px;
 }
 
 .page-header {
-  margin-bottom: 4px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.header-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .page-title {
   font-size: 20px;
   font-weight: 600;
   color: var(--aw-ink);
-  margin: 0 0 8px;
+  margin: 0 0 6px;
+  line-height: 1.3;
 }
 
 .page-desc {
   font-size: 13px;
   color: var(--aw-ink-muted);
   margin: 0;
-  line-height: 1.5;
-  max-width: 640px;
+  line-height: 1.6;
+  max-width: 580px;
 }
 
-.card {
-  background: var(--aw-surface);
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: 8px;
-  padding: 14px 16px;
-  max-width: 860px;
-}
-
-.card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.card-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--aw-ink);
-  margin: 0 0 4px;
-}
-
-.card-desc {
-  font-size: 12px;
-  color: var(--aw-ink-muted);
-  margin: 0;
-  line-height: 1.5;
+.header-actions {
+  flex-shrink: 0;
+  padding-top: 2px;
 }
 
 .create-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
   border: none;
-  border-radius: var(--aw-radius-xs);
+  border-radius: var(--aw-radius-sm);
   background: var(--aw-primary);
-  color: #fff;
-  font-size: var(--aw-text-fine);
+  color: var(--aw-on-primary);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(var(--aw-accent-rgb), 0.22);
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard),
+    transform 0.1s;
+}
+
+.create-btn:hover {
+  background: var(--aw-primary-focus);
+  box-shadow: 0 2px 6px rgba(var(--aw-accent-rgb), 0.28);
 }
 
 .empty-state {
   text-align: center;
-  padding: 28px 16px;
+  padding: 40px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
   color: var(--aw-ink-muted);
   font-size: 13px;
 }
@@ -1026,13 +1015,37 @@ onMounted(() => {
 .item-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .item-card {
+  background: var(--aw-surface);
   border: 1px solid var(--aw-divider-soft);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border-radius: var(--aw-radius-md);
+  padding: 13px 16px;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.item-card:hover {
+  border-color: var(--aw-hairline);
+  box-shadow: var(--aw-shadow-card);
+}
+
+@media (max-width: 640px) {
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .header-actions {
+    padding-top: 0;
+  }
+
+  .create-btn {
+    width: 100%;
+  }
 }
 
 .item-row {
