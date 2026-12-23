@@ -450,4 +450,25 @@ onUnmounted(() => {
   color: var(--aw-ink-muted-48);
   line-height: 1.4;
 }
+
+.readonly-hint button {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  color: var(--aw-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.readonly-hint button:disabled {
+  color: var(--aw-ink-muted-48);
+  text-decoration: none;
+  cursor: default;
+}
 </style>
