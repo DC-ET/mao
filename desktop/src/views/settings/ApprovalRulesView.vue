@@ -14,9 +14,7 @@
           用户级规则跨会话生效；会话内点过的「总是允许」可在「会话级规则」中查看、提升为用户级或删除（恢复审批）。
           规则按命中次数排序，命中次数即实际省掉的审批次数。含受保护命令（如 rm、sudo）的命令永远不会被规则放行。
         </div>
-      </div>
-      <div v-if="scopeFilter === 'USER'" class="header-actions">
-        <button type="button" class="create-btn" @click="openCreateDialog">
+        <button v-if="scopeFilter === 'USER'" type="button" class="create-btn" style="margin-top:14px;" @click="openCreateDialog">
           <el-icon :size="14"><Plus /></el-icon>
           <span>新增规则</span>
         </button>
