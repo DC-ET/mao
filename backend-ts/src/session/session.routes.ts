@@ -126,6 +126,7 @@ interface UpdateSessionRequest {
   modelId?: number | null;
   agentId?: number | null;
   avatarUrl?: string | null;
+  favorite?: boolean | null;
 }
 
 /** targetDeviceId 校验：长度 ≤64、字符集白名单（不锁 UUID 形状，防脏值即可）；空值归 null。 */
@@ -560,6 +561,16 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     });
   });
 
+  /**
+   * 收藏视图（技术方案 2026-12-23）：当前用户全部已收藏 ACTIVE 主会话，跨工作区平铺，
+   * 按 updated_at 倒序。必须在 /v1/sessions/:id 之前注册，避免被动态段吞掉。
+   */
+  app.get('/v1/sessions/favorites', async (request, reply) => {
+    const userId = requireUserId(request);
+    const sessions = await sessionService.listFavoriteSessions(userId);
+    return sendOk(reply, { items: await enrichSessions(sessions) });
+  });
+
   app.get('/v1/sessions', async (request, reply) => {
     const userId = requireUserId(request);
     const groupKey = queryOptStr(request, 'groupKey');
@@ -700,6 +711,12 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const body = bodyOf<UpdateSessionRequest>(request);
     if (body.title != null) await sessionService.updateTitle(id, body.title);
     if (body.summary != null) await sessionService.updateSummary(id, body.summary);
+    if (body.favorite != null) {
+      if (typeof body.favorite !== 'boolean') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'favorite 必须为布尔值');
+      }
+      await sessionService.updateFavorite(id, body.favorite);
+    }
     if (body.projectKey != null) await sessionService.updateProjectKey(id, body.projectKey);
     if (body.permissionLevel != null) await sessionService.updatePermissionLevel(id, body.permissionLevel);
     if (body.memoryInjectionDisabled != null) await sessionService.updateMemoryInjectionDisabled(id, body.memoryInjectionDisabled);

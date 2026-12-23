@@ -79,6 +79,8 @@ export interface Session {
   avatarUrl?: string | null
   executionMode: 'CLOUD' | 'LOCAL'
   status: SessionStatus
+  /** 是否已收藏（服务端标记，跟随账号）。 */
+  isFavorite?: boolean
   createdAt: string
   updatedAt: string
   startedAt?: string

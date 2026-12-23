@@ -99,6 +99,19 @@
           <span class="context-menu-label">导出 JSONL</span>
         </div>
         <div class="context-menu-divider" role="separator"></div>
+        <div
+          v-if="menuToggleFavorite"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          :aria-pressed="contextSessionFavorite ? 'true' : undefined"
+          @click="menuToggleFavorite?.()"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.25l1.77 3.58 3.95.58-2.86 2.79.68 3.93L8 11.27l-3.54 1.86.68-3.93L2.28 6.41l3.95-.58L8 2.25Z" />
+          </svg>
+          <span class="context-menu-label">{{ contextSessionFavorite ? '取消收藏' : '收藏' }}</span>
+        </div>
         <div class="context-menu-item" role="menuitem" tabindex="-1" @click="menuEditTitle">
           <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M11.35 2.4a1.45 1.45 0 0 1 2.05 2.05L5.7 12.15 2.75 13l.85-2.95 7.75-7.65Z" />
@@ -322,6 +335,10 @@ const props = defineProps<{
   hasSessionAvatar?: boolean
   menuChangeAvatar?: () => void
   menuResetAvatar?: () => void
+  /** 会话收藏切换（技术方案 2026-12-23）：不传则菜单不显示该入口 */
+  menuToggleFavorite?: () => void
+  /** 当前右键会话是否已收藏：决定菜单文案「收藏 / 取消收藏」 */
+  contextSessionFavorite?: boolean
 }>()
 
 const sessionMenuRef = ref<HTMLDivElement | null>(null)

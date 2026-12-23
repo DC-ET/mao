@@ -694,6 +694,14 @@
   min-width: 0;
 }
 
+.task-index-panel .row-favorite-star {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: 3px;
+  color: var(--aw-warning);
+}
+
 .task-index-panel .row-time {
   font-size: var(--panel-text-meta);
   line-height: 16px;

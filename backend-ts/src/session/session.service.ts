@@ -2299,6 +2299,24 @@ export class SessionService {
     await this.sessionRepo.updateFields(sessionId, { projectKey: slug });
   }
 
+  /** 收藏 / 取消收藏（技术方案 2026-12-23）。仅主会话可收藏，子代理 / 边路任务不参与列表，拒绝。 */
+  async updateFavorite(sessionId: number, favorite: boolean): Promise<void> {
+    const session = await this.getSession(sessionId);
+    if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '仅主会话支持收藏');
+    }
+    await this.sessionRepo.updateFavorite(sessionId, favorite);
+  }
+
+  /**
+   * 收藏视图：当前用户全部已收藏的 ACTIVE 主会话，按 updated_at 倒序（与标准分组列表同口径：
+   * 后代子代理结果回传会刷新主会话 updated_at，后台在跑的收藏会话自然上浮）。不分页。
+   */
+  async listFavoriteSessions(userId: number): Promise<Session[]> {
+    const { whereSql, params } = this.baseSessionListQuery(userId, null, 'ACTIVE');
+    return this.sessionRepo.list(`${whereSql} AND is_favorite = 1`, params, 'ORDER BY updated_at DESC, id DESC');
+  }
+
   async updateTitle(sessionId: number, title: string): Promise<void> {
     await this.getSession(sessionId);
     await this.sessionRepo.updateFields(sessionId, { title });

@@ -15,6 +15,8 @@ export interface Session {
   /** 会话自定义头像 URL（任务栏右键「更换头像」上传）。NULL = 默认磁贴（标题关键词）。 */
   avatarUrl?: string | null;
   status?: string | null;
+  /** 会话收藏标记（1=收藏），技术方案 2026-12-23 会话收藏。 */
+  isFavorite?: number | boolean | null;
   executionMode?: string | null;
   workspace?: string | null;
   permissionLevel?: string | null;

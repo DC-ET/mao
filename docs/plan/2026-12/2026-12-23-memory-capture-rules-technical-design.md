@@ -13,7 +13,7 @@
 
 - 问题证据属实：生产库 `memory_item` 复核为 ACTIVE 348 条、`project_key=3695` 124 条、含「每小时同步」121 条、含分支名 23 条、含 11 位手机号 2 条；
 - 落点与现有代码一一对得上：`EXTRACTION_SYSTEM_PROMPT`（`memory-extraction.service.ts`）、`MemoryRepository` / `MemoryService` / `memory.routes.ts` / `memory.service.ts` 的 `normalizeMemoryContent`、`MemoryView.vue`（`memory-toolbar` + `memory-filters` 结构确有）、`app-notification-services.ts:74` 的构造点；
-- 迁移号 `V252` 空闲（`flyway_schema_history` 最新为 `V251`，库中无 `%capture_rule%` 表）；
+- 迁移号已按 main 最新顺延为 `V253`（原 `V252` 被同期会话收藏方案占用；库中无 `%capture_rule%` 表）；
 - 多 system 消息在现有适配器上可用（Anthropic / Responses 适配器会把多条 system 合并为一段，OpenAI 适配器透传），但评审仍改为拼进同一条 system 消息，见 §4.4；
 - 不依赖未实施的「LLM 请求脱敏」（2026-12-22 方案仍是提案，代码未落地），R2 自带正则兜底，无隐性依赖。
 
@@ -83,7 +83,7 @@
 
 | 层 | 改动 |
 |---|---|
-| DB | 一条迁移 `V252__memory_capture_rule.sql`：新表 `user_memory_capture_rule` |
+| DB | 一条迁移 `V253__memory_capture_rule.sql`：新表 `user_memory_capture_rule` |
 | Repository | `MemoryRepository` 新增规则表 CRUD（同域偏表沿用 `findPreference` 的位置惯例） |
 | Extraction | `EXTRACTION_SYSTEM_PROMPT` 重写第 2 条并加反例清单（R1）；新增 `buildUserRulesSection` 拼 `<user_capture_rules>`（R6）；候选通过后加敏感值正则兜底（R2） |
 | Service | 规则 CRUD 并入 `MemoryService`（校验、规范化、归属） |
@@ -95,7 +95,7 @@
 
 ## 4. 详细设计
 
-### 4.1 DB：`V252__memory_capture_rule.sql`
+### 4.1 DB：`V253__memory_capture_rule.sql`
 
 一条规则一行（不是把多条规则塞进一个 TEXT），理由：单条启停/删除/审计需要行级 id，且不设条数上限时整段文本会无限增长。
 

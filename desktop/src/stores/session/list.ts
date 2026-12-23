@@ -77,6 +77,8 @@ export function createSessionListModule(ctx: {
   const archivedSessionIds = ref<string[]>([])
   /** 聚焦模式投影：非已完成区（需要你处理 / 执行中 / 待查看）全量 + 已完成区已加载页。 */
   const focusSessionIds = ref<string[]>([])
+  /** 收藏视图投影：收藏的 ACTIVE 主会话 id，服务端顺序（updated_at 倒序）。 */
+  const favoriteSessionIds = ref<string[]>([])
   /** 聚焦「已完成任务」已从服务端加载的 id（分页游标：offset = 本数组长度）。 */
   const focusDoneIds = ref<string[]>([])
   /** 聚焦「已完成任务」服务端总数（滚动分页的 hasMore 与分组标题计数来源）。 */
@@ -138,6 +140,15 @@ export function createSessionListModule(ctx: {
   /** 已归档区 / 聚焦数据是否已加载过（用于增量刷新与静默重拉判断） */
   const archivedLoaded = ref(false)
   const focusLoaded = ref(false)
+  const favoritesLoaded = ref(false)
+  const favoritesLoading = ref(false)
+
+  /** 收藏视图列表（只读 computed，顺序由服务端给出）。 */
+  const favoriteSessions = computed<Session[]>(() =>
+    favoriteSessionIds.value
+      .map(id => sessionEntities.value.get(id))
+      .filter((s): s is Session => !!s)
+  )
 
   const activeSession = computed(() => {
     const id = activeSessionId.value
@@ -153,6 +164,7 @@ export function createSessionListModule(ctx: {
   let fetchSessionsSeq = 0
   let fetchArchivedSeq = 0
   let fetchFocusSeq = 0
+  let fetchFavoriteSeq = 0
   /**
    * 标准分组列表的整体重建代次：fetchSessions **重建真正落地**时 +1（请求失败不重建、
    * 代次不动）。「展开更多」是分页追加，其 offset 以发起时刻的组 loadedCount 为准——
@@ -434,6 +446,7 @@ export function createSessionListModule(ctx: {
       // ACTIVE → ARCHIVED：从标准/聚焦投影移除，加入已归档投影
       standardSessionIds.value = standardSessionIds.value.filter(x => x !== sid)
       focusSessionIds.value = focusSessionIds.value.filter(x => x !== sid)
+      favoriteSessionIds.value = favoriteSessionIds.value.filter(x => x !== sid)
       // 已完成区分页：归档后服务端总数 -1，本地游标同步（否则滚到底会漏一页）
       if (focusDoneIds.value.includes(sid)) {
         focusDoneIds.value = focusDoneIds.value.filter(x => x !== sid)
@@ -490,6 +503,7 @@ export function createSessionListModule(ctx: {
       const done = new Set(succeeded)
       standardSessionIds.value = standardSessionIds.value.filter(x => !done.has(x))
       focusSessionIds.value = focusSessionIds.value.filter(x => !done.has(x))
+      favoriteSessionIds.value = favoriteSessionIds.value.filter(x => !done.has(x))
       const archivedFocusDone = succeeded.filter(id => focusDoneIds.value.includes(id))
       if (archivedFocusDone.length > 0) {
         const archivedDone = new Set(archivedFocusDone)
@@ -529,6 +543,10 @@ export function createSessionListModule(ctx: {
           focusSessionIds.value = [sid, ...focusSessionIds.value]
         }
         void fetchFocusSessions(true).catch(() => {})
+      }
+      // 归档期间收藏标记保留，恢复后重新出现在收藏视图
+      if (favoritesLoaded.value) {
+        void fetchFavoriteSessions(true).catch(() => {})
       }
       // 恢复后静默刷新标准分组接口（服务端排序 + groupMeta 自动修正）
       await fetchSessions(true)
@@ -585,6 +603,34 @@ export function createSessionListModule(ctx: {
    * 已完成区的历史任务动辄几百条，服务端分页后首屏只付一页的富化与传输成本；
    * 滚动到底再走 loadMoreFocusDone 追加。
    */
+  /**
+   * 收藏视图（技术方案 2026-12-23）：服务端返回全部已收藏 ACTIVE 主会话，
+   * 顺序即 updated_at 倒序；与其它列表共用实体缓存。
+   */
+  async function fetchFavoriteSessions(silent = false) {
+    const seq = ++fetchFavoriteSeq
+    if (!silent) favoritesLoading.value = true
+    try {
+      const { data } = await api.get('/sessions/favorites')
+      if (seq !== fetchFavoriteSeq) return
+      const items: Session[] = Array.isArray(data?.items) ? data.items.map(normalizeSession) : []
+      upsertSessionEntities(items)
+      for (const s of items) {
+        applyRuntimeStatus(s)
+        rememberPersistedContext(s)
+        reconcileSideTaskPendingCounts(
+          String(s.id),
+          s.treePendingApprovalCount,
+          s.treePendingQuestionCount
+        )
+      }
+      favoriteSessionIds.value = items.map(s => String(s.id))
+      favoritesLoaded.value = true
+    } finally {
+      if (seq === fetchFavoriteSeq) favoritesLoading.value = false
+    }
+  }
+
   async function fetchFocusSessions(silent = false) {
     const seq = ++fetchFocusSeq
     if (!silent) focusLoading.value = true
@@ -1001,6 +1047,36 @@ export function createSessionListModule(ctx: {
     return session?.phase ?? null
   }
 
+  /** 收藏视图按 updated_at 倒序、id 倒序（与服务端 listFavoriteSessions 同序）插入本地投影。 */
+  function sortFavoriteIds(ids: string[]): string[] {
+    return [...ids].sort((a, b) => {
+      const ua = sessionEntities.value.get(a)?.updatedAt ?? ''
+      const ub = sessionEntities.value.get(b)?.updatedAt ?? ''
+      if (ua !== ub) return ub.localeCompare(ua)
+      return Number(b) - Number(a)
+    })
+  }
+
+  /** 收藏 / 取消收藏：PATCH 成功后同步实体与收藏投影。返回是否成功。 */
+  async function setSessionFavorite(id: string, favorite: boolean): Promise<boolean> {
+    const sid = String(id)
+    try {
+      const { data } = await api.patch(`/sessions/${sid}`, { favorite })
+      const isFavorite = data?.isFavorite != null ? !!data.isFavorite : favorite
+      updateSession(sid, { isFavorite })
+      if (isFavorite) {
+        if (!favoriteSessionIds.value.includes(sid)) {
+          favoriteSessionIds.value = sortFavoriteIds([sid, ...favoriteSessionIds.value])
+        }
+      } else {
+        favoriteSessionIds.value = favoriteSessionIds.value.filter(x => x !== sid)
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async function renameSession(id: string, title: string) {
     const { data } = await api.patch(`/sessions/${id}`, { title })
     if (data) {
@@ -1054,6 +1130,7 @@ export function createSessionListModule(ctx: {
       standardSessionIds.value = standardSessionIds.value.filter(x => x !== sid)
       archivedSessionIds.value = archivedSessionIds.value.filter(x => x !== sid)
       focusSessionIds.value = focusSessionIds.value.filter(x => x !== sid)
+      favoriteSessionIds.value = favoriteSessionIds.value.filter(x => x !== sid)
       if (focusDoneIds.value.includes(sid)) {
         focusDoneIds.value = focusDoneIds.value.filter(x => x !== sid)
         focusDoneTotal.value = Math.max(0, focusDoneTotal.value - 1)
@@ -1170,6 +1247,9 @@ export function createSessionListModule(ctx: {
     archivedGroupMeta.value = new Map()
     archivedLoaded.value = false
     focusLoaded.value = false
+    favoriteSessionIds.value = []
+    favoritesLoaded.value = false
+    favoritesLoading.value = false
     archivingIds.value = new Set()
     deletingIds.value = new Set()
     loadingMoreGroups.value = new Set()
@@ -1192,6 +1272,9 @@ export function createSessionListModule(ctx: {
     standardSessionIds,
     archivedSessionIds,
     focusSessionIds,
+    favoriteSessionIds,
+    favoritesLoaded,
+    favoritesLoading,
     focusDoneIds,
     focusDoneTotal,
     focusDoneHasMore,
@@ -1211,6 +1294,7 @@ export function createSessionListModule(ctx: {
     sessions,
     archivedSessions,
     focusedSessions,
+    favoriteSessions,
     activeSession,
     // actions
     sessionsByAgent,
@@ -1231,6 +1315,8 @@ export function createSessionListModule(ctx: {
     unarchiveSession,
     fetchArchivedSessions,
     fetchFocusSessions,
+    fetchFavoriteSessions,
+    setSessionFavorite,
     loadMoreFocusDone,
     fetchSession,
     createSession,
