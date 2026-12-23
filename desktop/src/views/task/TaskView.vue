@@ -2031,6 +2031,21 @@ watch(getRouteWatchState, async (state, prev) => {
             }
           })
         }
+        // 云端工作区列表（2026-12-23 BUG）：此路径绕过 enterNewTaskMode，newTaskCloudProjects
+        // 若为 null（冷启动直接进会话、未经 enterNewTaskMode 初始化）会让列表永远停在骨架屏。
+        // 有缓存直接回显；无缓存异步拉取后更新（失败给 [] 避免骨架不消）。
+        if (newTaskMode.value === 'CLOUD') {
+          const cached = sessionStore.cloudProjectsCache
+          if (cached) {
+            newTaskCloudProjects.value = cached
+          } else if (newTaskCloudProjects.value === null) {
+            void sessionStore.fetchCloudProjects().then((projects) => {
+              if (!sessionIdParam.value && !indexError.value) {
+                newTaskCloudProjects.value = projects
+              }
+            })
+          }
+        }
       } else {
         await enterNewTaskMode()
       }
