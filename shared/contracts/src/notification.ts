@@ -9,4 +9,6 @@ export interface TaskNotificationPreference {
   channel: NotificationChannel | null;
   webhookConfigured: boolean;
   maskedWebhook: string | null;
+  /** 客户端在线时也发送推送（默认仅离线时推送）。 */
+  notifyWhenOnline: boolean;
 }

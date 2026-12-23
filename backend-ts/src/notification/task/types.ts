@@ -31,6 +31,7 @@ export interface UserTaskNotificationPreference {
   enabled?: number | null;
   channel?: string | null;
   webhookCiphertext?: string | null;
+  notifyWhenOnline?: number | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -56,6 +57,11 @@ export interface TaskNotificationDelivery {
   sentAt?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
+  /**
+   * 内存标记（不落库）：客户端在线时也发送推送。
+   * prepare() 在 store.insert() 之后写入，resolveWebSocket() 读取。
+   */
+  notifyWhenOnline?: boolean | null;
 }
 
 /**

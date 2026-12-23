@@ -69,6 +69,23 @@
         </p>
       </section>
 
+      <section v-if="form.enabled && form.channel" class="settings-section online-push-section">
+        <div class="online-push-row">
+          <div>
+            <span class="online-push-label">客户端在线时也推送</span>
+            <p class="field-desc online-push-desc">默认仅在桌面端离线时发送 Webhook 通知；开启后无论是否在线都会推送。</p>
+          </div>
+          <el-switch
+            v-model="form.notifyWhenOnline"
+            :disabled="saving"
+            inline-prompt
+            active-text="开"
+            inactive-text="关"
+            aria-label="客户端在线时也推送"
+          />
+        </div>
+      </section>
+
       <footer class="page-actions">
         <button
           v-if="form.enabled"
@@ -312,16 +329,19 @@ const preference = reactive<TaskNotificationPreference>({
   enabled: false,
   channel: null,
   webhookConfigured: false,
-  maskedWebhook: null
+  maskedWebhook: null,
+  notifyWhenOnline: false
 })
 const form = reactive<{
   enabled: boolean
   channel: NotificationChannel | null
   webhookUrl: string
+  notifyWhenOnline: boolean
 }>({
   enabled: false,
   channel: null,
-  webhookUrl: ''
+  webhookUrl: '',
+  notifyWhenOnline: false
 })
 
 const webhookPlaceholder = computed(() => {
@@ -542,6 +562,7 @@ async function loadPreference() {
     form.enabled = data.enabled
     form.channel = data.channel
     form.webhookUrl = ''
+    form.notifyWhenOnline = data.notifyWhenOnline
     savedChannel.value = data.channel
     savedConfigured.value = data.webhookConfigured
     savedMaskedWebhook.value = data.maskedWebhook
@@ -573,7 +594,8 @@ async function handleSave() {
     const data = await saveTaskNotificationPreference({
       enabled: form.enabled,
       channel: form.channel,
-      webhookUrl: form.webhookUrl.trim() || undefined
+      webhookUrl: form.webhookUrl.trim() || undefined,
+      notifyWhenOnline: form.notifyWhenOnline
     })
     Object.assign(preference, data)
     savedChannel.value = data.channel
@@ -581,6 +603,7 @@ async function handleSave() {
     savedMaskedWebhook.value = data.maskedWebhook
     form.channel = data.channel
     form.webhookUrl = ''
+    form.notifyWhenOnline = data.notifyWhenOnline
     showWebhook.value = false
     ElMessage.success('通知设置已保存')
   } catch {
@@ -770,6 +793,27 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.6;
   color: var(--aw-ink-muted-48);
+}
+
+.online-push-section {
+  padding: 16px 0;
+}
+
+.online-push-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.online-push-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--aw-ink);
+}
+
+.online-push-desc {
+  margin-top: 4px;
 }
 
 .primary-btn,

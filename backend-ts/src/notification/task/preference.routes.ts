@@ -18,8 +18,8 @@ export function registerTaskNotificationPreferenceRoutes(app: FastifyInstance, d
 
   app.put('/v1/user-preferences/task-notification', async (req, reply) => {
     const userId = requireUserId(req, deps.jwt);
-    const body = (req.body ?? {}) as { enabled?: boolean; channel?: string; webhookUrl?: string };
-    sendJson(reply, 200, ok(await deps.preference.save(userId, body.enabled === true, body.channel, body.webhookUrl)));
+    const body = (req.body ?? {}) as { enabled?: boolean; channel?: string; webhookUrl?: string; notifyWhenOnline?: boolean };
+    sendJson(reply, 200, ok(await deps.preference.save(userId, body.enabled === true, body.channel, body.webhookUrl, body.notifyWhenOnline)));
   });
 
   app.post('/v1/user-preferences/task-notification/test', async (req, reply) => {

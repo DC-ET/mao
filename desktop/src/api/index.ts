@@ -200,6 +200,7 @@ export async function saveTaskNotificationPreference(payload: {
   enabled: boolean
   channel: NotificationChannel | null
   webhookUrl?: string
+  notifyWhenOnline?: boolean
 }): Promise<TaskNotificationPreference> {
   const { data } = await api.put('/user-preferences/task-notification', payload)
   return data
