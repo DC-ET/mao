@@ -97,13 +97,13 @@
   color: #fff;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 58%),
-    linear-gradient(145deg, #5b93f5 0%, #6267f2 52%, #8a5cf0 100%);
+    linear-gradient(145deg, #57dbb0 0%, #29c4a2 52%, #12a18b 100%);
 }
 
 [data-theme="dark"] .pp-avatar.is-shared {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 58%),
-    linear-gradient(145deg, #4a78d8 0%, #5053d0 52%, #6f47cf 100%);
+    linear-gradient(145deg, #2fa586 0%, #1c8f7b 52%, #127566 100%);
 }
 
 .pp-item-name {

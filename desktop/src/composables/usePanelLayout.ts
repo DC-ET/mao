@@ -1,7 +1,8 @@
 import { ref } from 'vue'
 
 export function isMobileDevice(): boolean {
-  return window.innerWidth <= 768
+  // 无 DOM 环境（纯 Node 单测的渲染器）没有 window：按桌面端算，调用方不必各自判空
+  return typeof window !== 'undefined' && window.innerWidth <= 768
 }
 
 // 移动断点下左侧任务面板是覆盖在对话区上的抽屉，默认收起
