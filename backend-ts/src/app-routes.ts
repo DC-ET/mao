@@ -119,6 +119,7 @@ import { registerPermissionRoutes } from './permission/permission.routes.js';
 import { registerAdminGitCredentialRoutes, registerGitCredentialRoutes } from './user/git-credential.routes.js';
 import { registerSystemGitCredentialRoutes } from './user/system-git-credential.routes.js';
 import type { SystemGitCredentialService } from './user/system-git-credential.service.js';
+import type { DefaultUserAvatarFactory } from './user/default-avatar.js';
 import { registerAdminEnvVariableRoutes, registerEnvVariableRoutes } from './env/env-variable.routes.js';
 
 import { registerAdminHttpToolRoutes } from './http-tool/http-tool-admin.routes.js';
@@ -216,6 +217,8 @@ export interface RouteDeps {
   userService: UserService;
   userRepo: MysqlUserRepository;
   permissionService: PermissionService;
+  /** 新建用户无头像时生成默认头像；未注入时仅外部登录按原样落库。 */
+  defaultUserAvatar?: DefaultUserAvatarFactory;
   gitCredentials: GitCredentialService;
   systemGitCredentials: SystemGitCredentialService;
   envVariableService: EnvVariableService;
@@ -415,7 +418,7 @@ export interface RouteDeps {
 export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
   const {
     app, db, cfg, apiPrefix, jwt, agentRuntimeCfg,
-    authService, feishu, ecpAuth, companySsoTokens, userService, userRepo, permissionService,
+    authService, feishu, ecpAuth, companySsoTokens, userService, userRepo, permissionService, defaultUserAvatar,
     gitCredentials, systemGitCredentials, envVariableService, sessionRepo,
     httpToolService, httpApiExecutor, httpToolStatsStore,
     httpToolValidator,
@@ -472,7 +475,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     registerAuthRoutes(api, authService, feishu, ecpAuth);
     registerEcpAuthRoutes(api, ecpAuth);
     registerCompanySsoRoutes(api, new CompanySsoService(
-      new CompanySsoClient(), new CompanySsoIdentityRepository(db), jwt, undefined, companySsoTokens,
+      new CompanySsoClient(), new CompanySsoIdentityRepository(db, defaultUserAvatar), jwt, undefined, companySsoTokens,
     ), settingService, async (event) => {
       await auditService.record({
         action: event.action === 'created' ? 'CREATE' : event.action === 'bound' ? 'UPDATE' : 'LOGIN',

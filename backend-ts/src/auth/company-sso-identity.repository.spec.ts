@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Db } from '../db/db.js';
+import type { DefaultUserAvatarFactory } from '../user/default-avatar.js';
 import { CompanySsoIdentityRepository } from './company-sso-identity.repository.js';
 
 const identity = { subject: '3089', email: 'Synthetic@example.test', displayName: 'Test', expiresAt: Date.now() + 3600000, avatarUrl: 'https://sso.example.com/a.png' };
 const user = { id: 4, username: 'test', email: identity.email, status: 1, deleted: 0 };
 
-function setup(options: { binding?: boolean; matches?: object[]; boundUser?: object | null; other?: { id: number; subject: string } | boolean; failInsert?: boolean; role?: boolean } = {}) {
+function setup(options: { binding?: boolean; matches?: object[]; boundUser?: object | null; other?: { id: number; subject: string } | boolean; failInsert?: boolean; role?: boolean } = {}, defaultAvatar?: DefaultUserAvatarFactory) {
   const tx = {
     queryOne: vi.fn(async (sql: string) => {
       if (sql.includes('user_identity_write_lock')) return { id: 1 };
@@ -32,7 +33,7 @@ function setup(options: { binding?: boolean; matches?: object[]; boundUser?: obj
     try { const result = await fn(tx as unknown as Db); committed = true; return result; }
     catch (error) { rolledBack = true; throw error; }
   }) };
-  return { repo: new CompanySsoIdentityRepository(db as unknown as Db), tx, state: () => ({ committed, rolledBack }) };
+  return { repo: new CompanySsoIdentityRepository(db as unknown as Db, defaultAvatar), tx, state: () => ({ committed, rolledBack }) };
 }
 
 describe('CompanySsoIdentityRepository', () => {
@@ -72,6 +73,14 @@ describe('CompanySsoIdentityRepository', () => {
     const { repo, tx } = setup();
     await repo.resolve({ ...identity, avatarUrl: undefined });
     expect(tx.insert).toHaveBeenCalledWith('user', expect.not.objectContaining({ avatarUrl: expect.anything() }));
+  });
+
+  it('uses the default avatar factory when claims carry no avatar', async () => {
+    const defaultAvatar = vi.fn(() => '/uploads/avatars/user-sso.svg');
+    const { repo, tx } = setup({}, defaultAvatar);
+    await repo.resolve({ ...identity, avatarUrl: undefined });
+    expect(defaultAvatar).toHaveBeenCalledWith('synthetic', identity.displayName);
+    expect(tx.insert).toHaveBeenCalledWith('user', expect.objectContaining({ avatarUrl: '/uploads/avatars/user-sso.svg' }));
   });
 
   it('writes claims.avatar only when provisioning a new account', async () => {

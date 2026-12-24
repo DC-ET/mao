@@ -84,6 +84,16 @@ describe('UserService', () => {
     expect(permissionService.assignRoles).toHaveBeenCalledWith(created.id, [2]);
   });
 
+  it('createUserGeneratesDefaultAvatarWhenNoAvatarProvided', async () => {
+    vi.mocked(userRepo.countByUsername).mockResolvedValue(0);
+    vi.mocked(hasher.hash).mockResolvedValue('hash');
+    const defaultAvatar = vi.fn(() => '/uploads/avatars/user-abc.svg');
+    const withAvatar = new UserService(userRepo, permissionService, hasher, undefined, defaultAvatar);
+    const created = await withAvatar.createUser('bob', ' 鲍勃 ', null, 'Passw0rd!', null, null);
+    expect(defaultAvatar).toHaveBeenCalledWith('bob', '鲍勃');
+    expect(created.avatarUrl).toBe('/uploads/avatars/user-abc.svg');
+  });
+
   it('createUserRejectsInvalidDuplicateOrWeakCredentials', async () => {
     await expect(service.createUser('x', 'X', null, 'Passw0rd!', null, null)).rejects.toBeInstanceOf(BusinessException);
     await expect(service.createUser('alice', 'X', null, 'password', null, null)).rejects.toBeInstanceOf(BusinessException);

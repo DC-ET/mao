@@ -5,6 +5,7 @@ import { JwtService } from '../crypto/jwt.service.js';
 import { hasText } from '../common/case.js';
 import type { LdapSettings } from '../settings/types.js';
 import type { LoginVO, User, UserRepository, UserRoleRepository } from '../user/types.js';
+import type { DefaultUserAvatarFactory } from '../user/default-avatar.js';
 import { UserService } from '../user/user.service.js';
 import { formatNow } from './auth.service.js';
 import { errorText } from '../common/errors.js';
@@ -15,6 +16,8 @@ export class LdapAuthService {
     private readonly userRoleRepo: UserRoleRepository,
     private readonly jwtService: JwtService,
     private readonly getConfig: () => Promise<LdapSettings>,
+    /** 首次建号没有头像时生成默认头像，缺省不生成。 */
+    private readonly defaultAvatar?: DefaultUserAvatarFactory,
   ) {}
 
   async isConfigured(): Promise<boolean> {
@@ -55,6 +58,8 @@ export class LdapAuthService {
             email,
             status: 1,
           };
+          const avatarUrl = this.defaultAvatar?.(username, displayName);
+          if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
           await this.userRepo.insert(user);
           await this.userRoleRepo.insert({ userId: user.id!, roleId: 2 });
         } else {

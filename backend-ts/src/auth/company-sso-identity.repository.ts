@@ -1,4 +1,5 @@
 import type { Db } from '../db/db.js';
+import type { DefaultUserAvatarFactory } from '../user/default-avatar.js';
 import type { User } from '../user/types.js';
 import { lockUserIdentityWrites } from '../user/user-email.js';
 import { isActiveAccount } from '../permission/permission.service.js';
@@ -9,7 +10,11 @@ import { buildUniqueUsername, usernameTaken } from './username.js';
 export type SsoAssociationAction = 'created' | 'bound' | 'existing';
 
 export class CompanySsoIdentityRepository {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** 首次建号公司 SSO 未返回头像时生成默认头像，缺省不生成。 */
+    private readonly defaultAvatar?: DefaultUserAvatarFactory,
+  ) {}
 
   async resolve(identity: VerifiedSsoIdentity): Promise<{ user: User; action: SsoAssociationAction }> {
     for (let attempt = 0; ; attempt++) {
@@ -58,7 +63,8 @@ export class CompanySsoIdentityRepository {
         const username = await buildUniqueUsername(identity.email, { prefix: 'sso', seed: subject }, usernameTaken(tx));
         user = { username, displayName: identity.displayName, email: identity.email, passwordHash: null, status: 1, deleted: 0 };
         // 头像只在首次建号落一次；已有账号（bound / existing）一律不覆盖用户自行维护的头像。
-        if (identity.avatarUrl !== undefined) user.avatarUrl = identity.avatarUrl;
+        const avatarUrl = identity.avatarUrl ?? this.defaultAvatar?.(username, identity.displayName);
+        if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
         user.id = await tx.insert('user', user);
         await tx.insert('user_role', { userId: user.id, roleId: role.id });
       }

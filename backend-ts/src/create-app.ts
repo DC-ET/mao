@@ -34,6 +34,7 @@ import { createEcpTokenProvider } from './auth/ecp-token-provider.js';
 import { createLlmAuthResolver } from './harness/llm/llm-auth.js';
 import { MysqlUserRepository } from './user/user.repository.js';
 import { UserService } from './user/user.service.js';
+import { createDefaultUserAvatarFactory } from './user/default-avatar.js';
 import { GitCredentialService, assertGitCredentialSecret } from './user/git-credential.service.js';
 import { SystemGitCredentialService } from './user/system-git-credential.service.js';
 import { DefaultGitTokenResolver } from './user/git-token-resolver.js';
@@ -321,6 +322,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   await app.register(multipart, { limits: { fileSize: multipartLimitMb * 1024 * 1024, files: 500 } });
   const uploadDir = resolve(expandHome(cfg.app.file.uploadDir));
   mkdirSync(uploadDir, { recursive: true });
+  // 新建用户没有头像时的默认头像（姓名首字 + 哈希底色 SVG，写 uploads/avatars/）。
+  const defaultUserAvatar = createDefaultUserAvatarFactory(uploadDir);
   // 客户端发布暂存区（管理后台 / mao-cli 两阶段上传）：与 uploadDir 平级，
   // 绝不挂进 /uploads/ 静态树（jwt-hook 对整树免鉴权），半成品不可被公开下载。
   const releaseStagingDir = resolve(join(dirname(uploadDir), 'releases-staging'));
@@ -355,8 +358,16 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const permissionService = new PermissionService(roleRepo, permRepo, rolePermRepo, userRoleRepo, userRepo);
   // 邮箱变更监听（决策 2）：闭包延迟绑定 notifPref（装配顺序上它构造于后），
   // 仅在资料更新的请求处理期被调用，不存在时序风险。
-  const userService = new UserService(userRepo, permissionService, hasher, (userId, email) => notifPref.refreshEmailAddress(userId, email));
-  const ldap = new LdapAuthService(userRepo, userRoleRepo, jwt, async () => (await settingService.getLdapConfig()));
+  const userService = new UserService(
+    userRepo, permissionService, hasher,
+    (userId, email) => notifPref.refreshEmailAddress(userId, email),
+    defaultUserAvatar,
+  );
+  const ldap = new LdapAuthService(
+    userRepo, userRoleRepo, jwt,
+    async () => (await settingService.getLdapConfig()),
+    defaultUserAvatar,
+  );
   const authService = new AuthService(
     userRepo, jwt, hasher, ldap, permissionService,
     () => settingService.passwordLoginEnabled(),
@@ -385,9 +396,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
         }
       }
     },
+    defaultUserAvatar,
   );
   const ecpOAuthRepo = new MysqlEcpOauthStateRepository(db);
-  const ecpIdentityRepo = new EcpIdentityRepository(db);
+  const ecpIdentityRepo = new EcpIdentityRepository(db, defaultUserAvatar);
   const ecpSessionRepo = new MysqlEcpSessionRepository(db, settingsSecret);
   const companySsoTokenRepo = new MysqlCompanySsoTokenRepository(db, settingsSecret);
   // ECP 换票（登录 / 续期）必须让 LLM 凭证缓存同步失效，而 EcpTokenProvider 装配在 ecpAuth 之后：

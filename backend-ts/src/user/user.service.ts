@@ -4,6 +4,7 @@ import { mpPage, type MpPage } from '../common/json.js';
 import { hasText } from '../common/case.js';
 import type { PermissionService } from '../permission/permission.service.js';
 import { externalAuthSource } from '../auth/external-provider.js';
+import type { DefaultUserAvatarFactory } from './default-avatar.js';
 import type { PasswordHasher, Role, User, UserRepository } from './types.js';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,64}$/;
@@ -51,6 +52,8 @@ export class UserService {
     private readonly permissionService: PermissionService,
     private readonly passwordHasher: PasswordHasher,
     private readonly emailChangeListener?: EmailChangeListener,
+    /** 新建用户没有头像时生成默认头像（姓名首字 + 哈希底色），缺省不生成。 */
+    private readonly defaultAvatar?: DefaultUserAvatarFactory,
   ) {}
 
   async listUsers(
@@ -89,13 +92,16 @@ export class UserService {
     this.validatePassword(password);
     await this.assertUsernameUnique(username);
 
+    const name = displayName.trim();
     const user: User = {
       username: username.trim(),
-      displayName: displayName.trim(),
+      displayName: name,
       email: hasText(email) ? email!.trim() : null,
       passwordHash: await this.passwordHasher.hash(password),
       status: status != null ? status : 1,
     };
+    const avatarUrl = this.defaultAvatar?.(user.username, name);
+    if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
     await this.userRepo.insert(user);
     const roles = roleIds && roleIds.length > 0 ? roleIds : [DEFAULT_USER_ROLE_ID];
     await this.permissionService.assignRoles(user.id!, roles);

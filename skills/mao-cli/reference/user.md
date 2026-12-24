@@ -70,6 +70,8 @@ mao user get --id 1
 mao user create --username alice --password 'Secret1' --display-name 爱丽丝 --role-ids 1,2 --status 1
 ```
 
+没有提供头像时会自动生成默认头像（姓名首字 + 哈希底色），返回的 `avatarUrl` 为 `/uploads/avatars/` 下的 SVG 地址。`user create` 不接收头像字段，用户可在桌面端「设置 → 个人信息」自行更换或移除。
+
 ## 命令：user update
 
 | 参数 | 必填 | 类型 | 含义 | 后端字段 |

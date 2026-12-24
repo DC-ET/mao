@@ -65,6 +65,24 @@ describe('LdapAuthService', () => {
     expect(vo.accessToken).toBeTruthy();
   });
 
+  it('authenticateCreatesDefaultAvatarOnFirstLogin', async () => {
+    search.mockResolvedValue({
+      searchEntries: [{ dn: 'cn=Ada,ou=users,dc=example,dc=test', cn: 'Ada', mail: 'ada@example.test' }],
+    });
+    const userRepo = {
+      findByUsername: vi.fn(async () => null),
+      insert: vi.fn(async (u: { id?: number }) => { u.id = 4; return 4; }),
+      updateById: vi.fn(),
+    };
+    const userRoleRepo = { insert: vi.fn() };
+    const defaultAvatar = vi.fn(() => '/uploads/avatars/user-ldap.svg');
+    const service = new LdapAuthService(userRepo as never, userRoleRepo as never, jwt, cfg() as never, defaultAvatar);
+    const vo = await service.authenticate('ada', 'pw');
+    expect(defaultAvatar).toHaveBeenCalledWith('ada', 'Ada');
+    expect(userRepo.insert).toHaveBeenCalledWith(expect.objectContaining({ avatarUrl: '/uploads/avatars/user-ldap.svg' }));
+    expect(vo.user.avatarUrl).toBe('/uploads/avatars/user-ldap.svg');
+  });
+
   it('authenticateRejectsMissingUserAndUnconfigured', async () => {
     const userRepo = { findByUsername: vi.fn(), insert: vi.fn(), updateById: vi.fn() };
     const userRoleRepo = { insert: vi.fn() };

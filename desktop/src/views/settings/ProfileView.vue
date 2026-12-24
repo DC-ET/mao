@@ -51,8 +51,8 @@
     <div class="profile-card">
       <!-- 头像区 -->
       <div class="avatar-section">
-        <el-avatar :size="96" :src="previewUrl || authStore.user?.avatarUrl || ''" class="profile-avatar">
-          <el-icon v-if="!previewUrl && !authStore.user?.avatarUrl" :size="44"><User /></el-icon>
+        <el-avatar :size="96" :src="previewUrl || userAvatarUrl || ''" class="profile-avatar">
+          <el-icon v-if="!previewUrl && !userAvatarUrl" :size="44"><User /></el-icon>
         </el-avatar>
         <div class="avatar-actions">
           <el-upload
@@ -120,6 +120,7 @@ import { ElMessage } from 'element-plus'
 import { User } from '@element-plus/icons-vue'
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import { resolveAvatarUrl } from '../../utils/avatar'
 import { uploadImages } from '../../utils/imageUpload'
 import { useTheme, type ThemeMode } from '../../utils/theme'
 import { useAppearance, type FontScaleId } from '../../utils/appearance'
@@ -130,6 +131,7 @@ const passwordDialogVisible = ref(false)
 const MAX_SIZE = 5 * 1024 * 1024
 
 const authStore = useAuthStore()
+const userAvatarUrl = computed(() => resolveAvatarUrl(authStore.user?.avatarUrl))
 const { theme, setTheme } = useTheme()
 const { accent, setAccent, fontScale, setFontScale, ACCENT_PRESETS, FONT_SCALE_OPTIONS } = useAppearance()
 

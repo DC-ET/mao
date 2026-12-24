@@ -4,6 +4,7 @@ import { ErrorCode } from '../common/error-code.js';
 import { hasText } from '../common/case.js';
 import { JwtService } from '../crypto/jwt.service.js';
 import { UserService } from '../user/user.service.js';
+import type { DefaultUserAvatarFactory } from '../user/default-avatar.js';
 import type { LoginVO, User, UserRepository, UserRoleRepository } from '../user/types.js';
 import type { FeishuOAuthSettings } from '../settings/types.js';
 import { FEISHU_APP_TOKEN_URL, FEISHU_AUTHORIZE_URL, FEISHU_TOKEN_URL, FEISHU_USER_INFO_URL } from '../settings/settings-test.service.js';
@@ -51,6 +52,8 @@ export class FeishuAuthService {
     private readonly getConfig: () => Promise<FeishuOAuthSettings>,
     private readonly http: FeishuHttp = defaultFeishuHttp(),
     private readonly onUserAuthenticated?: (user: User, targetUserId?: number, state?: string) => Promise<void>,
+    /** 首次建号飞书未返回头像时生成默认头像，缺省不生成。 */
+    private readonly defaultAvatar?: DefaultUserAvatarFactory,
   ) {}
 
   async isEnabled(): Promise<boolean> {
@@ -231,18 +234,21 @@ export class FeishuAuthService {
     const name = text(userInfo, 'name');
     const email = text(userInfo, 'email');
     const feishuUserId = this.resolveFeishuUserId(userInfo, email);
-    const avatarUrl = String(userInfo.avatar_url ?? '');
+    const rawAvatarUrl = String(userInfo.avatar_url ?? '');
     const now = formatNow();
     let user = await this.findByFeishuUserId(feishuUserId);
     if (!user) {
       user = await this.findUserByEmail(email);
     }
     if (!user) {
+      const username = await this.resolveUsername(email, feishuUserId);
+      const displayName = hasText(name) ? name : '飞书用户';
+      const avatarUrl = hasText(rawAvatarUrl) ? rawAvatarUrl : this.defaultAvatar?.(username, displayName);
       user = {
-        username: await this.resolveUsername(email, feishuUserId),
-        displayName: hasText(name) ? name : '飞书用户',
+        username,
+        displayName,
         email,
-        avatarUrl,
+        ...(avatarUrl !== undefined ? { avatarUrl } : {}),
         feishuUserId,
         status: 1,
         lastLoginAt: now,

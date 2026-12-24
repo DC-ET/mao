@@ -212,8 +212,8 @@
         </el-tooltip>
         <el-dropdown @command="handleCommand" trigger="click">
           <div class="nav-user" role="button" aria-label="用户菜单">
-            <el-avatar :size="24" :src="authStore.user?.avatarUrl || undefined">
-              <el-icon v-if="!authStore.user?.avatarUrl"><User /></el-icon>
+            <el-avatar :size="24" :src="userAvatarUrl">
+              <el-icon v-if="!userAvatarUrl"><User /></el-icon>
             </el-avatar>
           </div>
           <template #dropdown>
@@ -256,6 +256,7 @@ import { useVersionCheck } from '../../composables/useVersionCheck'
 import { clientKind } from '../../utils/platform'
 import { loadClientDownload, type ClientDownloadInfo } from '../../utils/client-download'
 import { readScreenFillingWindow, reserveMacTrafficLightInset as shouldReserveMacTrafficLightInset } from '../../utils/macTrafficLightInset'
+import { resolveAvatarUrl } from '../../utils/avatar'
 import { resolveUpdateClickAction, summarizeUpdateError } from '../../utils/update-click'
 import { isElectronClient } from '../../utils/platform'
 import { APP_MENU_GROUPS, type AppMenuItem } from '../../utils/appMenu'
@@ -325,6 +326,8 @@ const commandHost: CommandHostActions = {
 
 const sessionStore = useSessionStore()
 const authStore = useAuthStore()
+/** 相对 /uploads/ 路径按 API 服务解析（与后台、工作区头像同口径） */
+const userAvatarUrl = computed(() => resolveAvatarUrl(authStore.user?.avatarUrl))
 const { theme, toggleTheme } = useTheme()
 
 /** 与登录页同一循环：浅色 → 深色 → 跟随系统。文案同时说明当前档和下一次点击。 */
