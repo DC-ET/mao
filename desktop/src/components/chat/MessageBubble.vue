@@ -1192,14 +1192,6 @@ async function copyMessage() {
   background: color-mix(in srgb, #f59e0b 24%, var(--aw-canvas));
 }
 
-.message-bubble.shared-other-sender .message-sender {
-  color: #b56108;
-}
-
-:root[data-theme="dark"] .message-bubble.shared-other-sender .message-sender {
-  color: #f7b267;
-}
-
 .user-text.collapsed .user-text-content {
   display: -webkit-box;
   -webkit-box-orient: vertical;
