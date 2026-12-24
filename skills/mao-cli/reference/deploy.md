@@ -74,6 +74,7 @@ docker compose up -d --build
 - **数据全部在 named 卷**：`mysql-data`、`mao-workspace`、`mao-skills`、`mao-userskills`、`mao-skill-views`、`mao-uploads`、`mao-send-files`、`mao-runtime`、`mao-users`、`mao-share`、`mao-secrets`（备份即备份这些卷）。`skills/`（内置技能）以只读 bind mount 跟随仓库检出。
 - **升级**：`git pull && docker compose up -d --build`——前端 dist 由一次性构建容器重新同步进卷，MySQL 数据不受影响。
 - **前置决策模型迁移（V228 起）**：新版本接管流量后，先在 `backend-ts` 目录执行 `npm run migrate:approval-decision-model -- --dry-run` 核对端点 / 模型 / 旧配置摘要，再执行 `npm run migrate:approval-decision-model`：脚本会把旧 `approval.jev.endpoint` / `model` / `apiKey` 三行迁成一条 `decision` 类型模型，并把 `approval.decisionModelId` 指向它，随后清理旧三行。**迁移前前置决策保持关闭（仍走 LLM 审批，不会少审）**，审批功能本身不受影响；回滚用同命令加 `--rollback`（建议先加 `--dry-run`）。Docker 部署在 backend 容器内执行同命令。
+- **历史用户默认头像回填（可选）**：新建用户会自动生成默认头像；存量无头像账号如希望统一补齐，先在 `backend-ts` 目录执行 `npm run backfill:default-user-avatar -- --dry-run` 核对名单与计划地址，再执行 `npm run backfill:default-user-avatar`：脚本只处理 `deleted = 0` 且 `avatar_url` 为 `NULL` / 空白的用户，生成 SVG 写入 `/uploads/avatars/` 并按「仍为空才更新」条件写库（运行期间已上传头像或已删除的账号跳过）；主动移除过头像的账号也会被视为无头像一并补上。Docker 部署在 backend 容器内执行同命令。
 - **运行时模式**：CLOUD 默认 host 模式（Agent 在后端容器内执行）；要启用每用户容器隔离，先构建 `mao-runtime` 镜像（见下文容器隔离章节），再按该章节挂载 Docker socket 并配置 `MAO_CONTAINER_*`。
 - 服务组成：`mysql`（不发布端口）+ `backend`（后端与 Agent Harness）+ `desktop-dist` / `admin-dist`（一次性构建容器，dist 拷进卷后退出）+ `nginx`（单域名入口与静态资源）。镜像构建见 `docker/`（`backend.Dockerfile` / `desktop.Dockerfile` / `admin.Dockerfile` / `nginx.conf` / `entrypoint.sh`）；与 `Dockerfile.runtime`（容器隔离运行时镜像）相互独立。
 

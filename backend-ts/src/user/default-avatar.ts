@@ -64,23 +64,31 @@ export function renderDefaultUserAvatarSvg(name: string, seed: string): string {
   ].join('');
 }
 
+/** 默认头像的确定性 URL：同一 username + displayName 始终落到同一文件（回填脚本干跑也用它预览）。 */
+export function defaultUserAvatarUrl(username: string, displayName?: string | null): string {
+  const name = (displayName ?? '').trim() || username.trim();
+  const seed = username.trim() || name;
+  const digest = createHash('sha256').update(`${seed}\0${name}`).digest('hex').slice(0, 24);
+  return `/uploads/avatars/user-${digest}.svg`;
+}
+
 /** 生成默认头像 URL；写入失败只记日志返回 undefined，不阻断建号。 */
 export type DefaultUserAvatarFactory = (username: string, displayName?: string | null) => string | undefined;
 
 export function createDefaultUserAvatarFactory(uploadDir: string): DefaultUserAvatarFactory {
   return (username, displayName) => {
     try {
+      const url = defaultUserAvatarUrl(username, displayName);
+      const filename = url.slice('/uploads/avatars/'.length);
       const name = (displayName ?? '').trim() || username.trim();
       const seed = username.trim() || name;
-      const digest = createHash('sha256').update(`${seed}\0${name}`).digest('hex').slice(0, 24);
-      const filename = `user-${digest}.svg`;
       const dir = join(uploadDir, 'avatars');
       const filePath = join(dir, filename);
       if (!existsSync(filePath)) {
         mkdirSync(dir, { recursive: true });
         writeFileSync(filePath, renderDefaultUserAvatarSvg(name, seed), 'utf8');
       }
-      return `/uploads/avatars/${filename}`;
+      return url;
     } catch (error) {
       console.error('Failed to generate default user avatar', error);
       return undefined;

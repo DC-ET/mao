@@ -7,6 +7,7 @@ import {
   DEFAULT_USER_AVATAR_TONES,
   defaultUserAvatarMark,
   defaultUserAvatarTone,
+  defaultUserAvatarUrl,
   renderDefaultUserAvatarSvg,
 } from './default-avatar.js';
 
@@ -46,6 +47,7 @@ describe('默认用户头像', () => {
 
     const url = factory('alice', '爱丽丝');
     expect(url).toMatch(/^\/uploads\/avatars\/user-[0-9a-f]{24}\.svg$/);
+    expect(url).toBe(defaultUserAvatarUrl('alice', '爱丽丝'));
     expect(url!.length).toBeLessThanOrEqual(512);
     const filename = url!.split('/').pop()!;
     const filePath = join(uploadDir, 'avatars', filename);
