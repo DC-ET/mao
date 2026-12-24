@@ -35,6 +35,13 @@
     </div>
 
     <template v-if="selectedId">
+      <div
+        ref="workspacePaneEl"
+        class="ldw-workspace-pane"
+        :class="{ 'is-switching': workspaceSwitching }"
+        :style="workspacePaneStyle"
+        :aria-busy="workspaceLoading ? 'true' : undefined"
+      >
       <div class="ws-section-title">工作区</div>
       <el-input
         v-if="showSearch"
@@ -42,14 +49,15 @@
         :prefix-icon="Search"
         placeholder="搜索工作区"
         :size="isMobile ? 'large' : 'small'"
+        :disabled="workspaceSwitching"
         clearable
         class="pp-search"
       />
-      <div v-if="workspaceLoading" aria-hidden="true">
+      <div v-if="showWorkspaceSkeleton" aria-hidden="true">
         <div class="pp-skeleton"></div>
         <div class="pp-skeleton"></div>
       </div>
-      <div v-else-if="workspaces.length === 0 && !pinnedRow" class="ldw-empty">该设备还没有可用工作区</div>
+      <div v-else-if="visibleWorkspaces.length === 0 && !pinnedRow" class="ldw-empty">该设备还没有可用工作区</div>
       <div v-else class="pp-list" :class="{ 'pp-mobile': isMobile }">
         <!-- 刚用原生对话框选中、尚无历史任务的目录不在设备列表里；置顶才能看出当前选中项 -->
         <button
@@ -57,6 +65,7 @@
           type="button"
           class="pp-item ldw-workspace ldw-workspace-pinned on"
           aria-pressed="true"
+          :disabled="workspaceSwitching"
           @click="emit('update:modelValue', pinnedRow.workspace)"
         >
           <span class="pp-avatar" :class="`tone-${avatarTone(pinnedRow.workspace)}`">
@@ -83,6 +92,7 @@
           class="pp-item ldw-workspace"
           :class="{ on: sameWorkspace(modelValue, item.workspace) }"
           :aria-pressed="sameWorkspace(modelValue, item.workspace)"
+          :disabled="workspaceSwitching"
           @click="emit('update:modelValue', item.workspace)"
         >
           <span class="pp-avatar" :class="`tone-${avatarTone(item.workspace)}`">
@@ -104,16 +114,17 @@
         </div>
       </div>
       <LocalWorkspacePickButton
-        v-if="canPickLocalDirectory"
+        v-if="showPickLocalDirectory"
         :is-mobile="isMobile"
-        @pick="emit('pick-local-directory')"
+        @pick="onPickLocalDirectory"
       />
+      </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import type { DeviceLocalWorkspaceVo, MyLocalDeviceVo } from '@mao/contracts'
 import { useSessionStore } from '../../stores/session'
@@ -146,6 +157,12 @@ const loading = ref(false)
 const workspaceLoading = ref(false)
 const currentDeviceId = ref<string | null>(null)
 const search = ref('')
+const workspacePaneEl = ref<HTMLElement | null>(null)
+const workspacePaneMinHeight = ref<number | null>(null)
+/** 切设备期间继续展示上一屏工作区，避免列表被骨架替换后抽屉高度来回跳 */
+const holdWorkspaceList = ref(false)
+const heldWorkspaces = ref<DeviceLocalWorkspaceVo[]>([])
+const heldCanPickLocalDirectory = ref<boolean | null>(null)
 
 const devices = computed(() => sessionStore.myDevices.localDevices)
 const selectedId = computed(() => sessionStore.selectedLocalDeviceId)
@@ -154,16 +171,29 @@ const selectedDevice = computed(() => sessionStore.selectedLocalDevice())
 const canPickLocalDirectory = computed(() =>
   isElectronClient() && selectedDevice.value?.current === true,
 )
+const workspaceSwitching = computed(() => workspaceLoading.value && holdWorkspaceList.value)
+const showWorkspaceSkeleton = computed(() => workspaceLoading.value && !holdWorkspaceList.value)
+const visibleWorkspaces = computed(() =>
+  holdWorkspaceList.value ? heldWorkspaces.value : workspaces.value,
+)
+const showPickLocalDirectory = computed(() =>
+  holdWorkspaceList.value && heldCanPickLocalDirectory.value != null
+    ? heldCanPickLocalDirectory.value
+    : canPickLocalDirectory.value,
+)
+const workspacePaneStyle = computed(() =>
+  workspacePaneMinHeight.value ? { minHeight: `${workspacePaneMinHeight.value}px` } : undefined,
+)
 
 // 工作区展示名与头像和任务面板分组同一事实源（自定义别名/头像 > 默认文件夹头像）
 const { groupAliases, groupAvatars, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
-const showSearch = computed(() => workspaces.value.length >= 5)
+const showSearch = computed(() => visibleWorkspaces.value.length >= 5)
 const filteredWorkspaces = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return workspaces.value
-  return workspaces.value.filter((item) => {
+  if (!q) return visibleWorkspaces.value
+  return visibleWorkspaces.value.filter((item) => {
     const label = workspaceLabel(item).toLowerCase()
     return label.includes(q) || item.workspace.toLowerCase().includes(q)
   })
@@ -171,10 +201,10 @@ const filteredWorkspaces = computed(() => {
 
 /** 当前选中路径不在设备工作区列表里时置顶补一行，避免「选了但列表里找不到」。 */
 const pinnedRow = computed(() => {
-  if (workspaceLoading.value) return null
+  if (showWorkspaceSkeleton.value) return null
   const current = (props.modelValue || '').trim()
   if (!current) return null
-  if (workspaces.value.some((item) => sameWorkspace(current, item.workspace))) return null
+  if (visibleWorkspaces.value.some((item) => sameWorkspace(current, item.workspace))) return null
   const name = groupAliases.value[workspaceGroupKey(current)]?.trim() || workspaceTailLabel(current)
   const q = search.value.trim().toLowerCase()
   if (q && !name.toLowerCase().includes(q) && !current.toLowerCase().includes(q)) return null
@@ -263,14 +293,57 @@ async function loadDevices() {
 /** 设备切换代次：只认最后一次点击的设备，后返回的旧设备工作区被丢弃 */
 let chooseSeq = 0
 
+function captureWorkspaceHold() {
+  const visible = holdWorkspaceList.value ? heldWorkspaces.value : workspaces.value
+  const showingList = Boolean(selectedId.value) && (
+    visible.length > 0 || Boolean(pinnedRow.value) || holdWorkspaceList.value
+  )
+  if (showingList) {
+    heldWorkspaces.value = visible.slice()
+    heldCanPickLocalDirectory.value = showPickLocalDirectory.value
+    holdWorkspaceList.value = true
+    const height = workspacePaneEl.value?.offsetHeight ?? 0
+    workspacePaneMinHeight.value = height > 0 ? height : workspacePaneMinHeight.value
+    return
+  }
+  if (workspaceLoading.value) return
+  holdWorkspaceList.value = false
+  heldWorkspaces.value = []
+  heldCanPickLocalDirectory.value = null
+  workspacePaneMinHeight.value = null
+}
+
+async function releaseWorkspaceHold() {
+  holdWorkspaceList.value = false
+  heldWorkspaces.value = []
+  heldCanPickLocalDirectory.value = null
+  await nextTick()
+  workspacePaneMinHeight.value = null
+}
+
+function onPickLocalDirectory() {
+  if (workspaceSwitching.value) return
+  emit('pick-local-directory')
+}
+
 async function chooseDevice(deviceId: string, preserveWorkspace = false) {
+  // 再点当前已展示列表的设备不必重拉，避免无意义闪一下
+  if (
+    !preserveWorkspace
+    && deviceId === sessionStore.selectedLocalDeviceId
+    && !workspaceLoading.value
+    && sessionStore.deviceLocalWorkspaces.length > 0
+  ) {
+    return
+  }
   const seq = ++chooseSeq
-  search.value = ''
+  captureWorkspaceHold()
   sessionStore.selectLocalDevice(deviceId)
   workspaceLoading.value = true
   try {
     const items = await sessionStore.fetchDeviceLocalWorkspaces(deviceId)
     if (seq !== chooseSeq) return
+    search.value = ''
     const matched = items.find((item: DeviceLocalWorkspaceVo) => sameWorkspace(item.workspace, props.modelValue))
     if (matched) {
       if (matched.workspace !== props.modelValue) emit('update:modelValue', matched.workspace)
@@ -283,7 +356,10 @@ async function chooseDevice(deviceId: string, preserveWorkspace = false) {
     // 新设备没有可用工作区：清掉上一台设备 / 本机选目录留下的路径，避免本地路径绑到远程设备
     else if (props.modelValue) emit('update:modelValue', '')
   } finally {
-    if (seq === chooseSeq) workspaceLoading.value = false
+    if (seq === chooseSeq) {
+      workspaceLoading.value = false
+      await releaseWorkspaceHold()
+    }
   }
 }
 
@@ -305,6 +381,19 @@ onMounted(() => { void loadDevices() })
 }
 .ldw-picker::-webkit-scrollbar { display: none; }
 .ldw-picker > * { flex: none; }
+.ldw-workspace-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ldw-workspace-pane.is-switching {
+  opacity: 0.62;
+  pointer-events: none;
+}
+.ldw-workspace:disabled {
+  cursor: default;
+  opacity: 1;
+}
 .ldw-picker .pp-list { max-height: none; overflow: hidden; }
 .ldw-empty { color: var(--aw-ink-muted-48); font-size: var(--aw-text-fine); padding: 2px 2px 4px; line-height: 1.5; }
 .ldw-workspace-pinned { border-bottom-style: dashed; }

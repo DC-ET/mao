@@ -12,7 +12,10 @@ const sessionStore = reactive({
     (item: any) => item.deviceId === sessionStore.selectedLocalDeviceId,
   ) ?? null),
   canCreateLocalDevices: vi.fn(() => sessionStore.myDevices.localDevices.filter((item: any) => item.canCreateLocal)),
-  selectLocalDevice: vi.fn((deviceId: string | null) => { sessionStore.selectedLocalDeviceId = deviceId }),
+  selectLocalDevice: vi.fn((deviceId: string | null) => {
+    if (sessionStore.selectedLocalDeviceId !== deviceId) sessionStore.deviceLocalWorkspaces = []
+    sessionStore.selectedLocalDeviceId = deviceId
+  }),
   fetchDeviceLocalWorkspaces: vi.fn(),
 })
 
@@ -275,6 +278,92 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
 
     expect(host.querySelector('.ldw-empty')).toBeNull()
     expect(host.querySelector('.ldw-workspace-pinned .pp-item-name')?.textContent).toBe('bookly')
+    app.unmount()
+  })
+
+  it('切换设备加载期间保留当前工作区列表，不换成骨架', async () => {
+    const itemsA = [
+      { workspace: '/remote/a1', name: 'a1', isDefault: false, sessionCount: 2 },
+      { workspace: '/remote/a2', name: 'a2', isDefault: true, sessionCount: 0 },
+      { workspace: '/remote/a3', name: 'a3', isDefault: false, sessionCount: 8 },
+    ]
+    const itemsB = [
+      { workspace: '/remote/b1', name: 'windows', isDefault: false, sessionCount: 2 },
+    ]
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { current: true }), device('dev-b')],
+      onlineClients: [],
+    }
+    sessionStore.fetchDeviceLocalWorkspaces.mockImplementation(async (deviceId: string) => {
+      const items = deviceId === 'dev-b' ? itemsB : itemsA
+      sessionStore.deviceLocalWorkspaces = items
+      return items
+    })
+
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '' }),
+    })
+    app.mount(host)
+    await flush()
+
+    expect(Array.from(host.querySelectorAll('.ldw-workspace .pp-item-name')).map((el) => el.textContent)).toEqual(['a1', 'a2', 'a3'])
+
+    let resolveB!: (value: typeof itemsB) => void
+    sessionStore.fetchDeviceLocalWorkspaces.mockImplementation((deviceId: string) => {
+      if (deviceId !== 'dev-b') {
+        sessionStore.deviceLocalWorkspaces = itemsA
+        return Promise.resolve(itemsA)
+      }
+      return new Promise((resolve) => { resolveB = resolve })
+    })
+
+    const buttons = Array.from(host.querySelectorAll('.ldw-device')) as HTMLButtonElement[]
+    buttons[1].click()
+    await flush()
+
+    expect(host.querySelector('.ldw-workspace-pane')?.classList.contains('is-switching')).toBe(true)
+    expect(host.querySelectorAll('.pp-skeleton')).toHaveLength(0)
+    expect(Array.from(host.querySelectorAll('.ldw-workspace .pp-item-name')).map((el) => el.textContent)).toEqual(['a1', 'a2', 'a3'])
+    expect((host.querySelector('.ldw-workspace') as HTMLButtonElement).disabled).toBe(true)
+
+    sessionStore.deviceLocalWorkspaces = itemsB
+    resolveB(itemsB)
+    await flush()
+
+    expect(host.querySelector('.ldw-workspace-pane')?.classList.contains('is-switching')).toBe(false)
+    expect(Array.from(host.querySelectorAll('.ldw-workspace .pp-item-name')).map((el) => el.textContent)).toEqual(['windows'])
+    app.unmount()
+  })
+
+  it('再点当前设备不重新拉取工作区', async () => {
+    const itemsA = [
+      { workspace: '/remote/a1', name: 'a1', isDefault: true, sessionCount: 0 },
+    ]
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { current: true }), device('dev-b')],
+      onlineClients: [],
+    }
+    sessionStore.fetchDeviceLocalWorkspaces.mockImplementation(async () => {
+      sessionStore.deviceLocalWorkspaces = itemsA
+      return itemsA
+    })
+
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '' }),
+    })
+    app.mount(host)
+    await flush()
+
+    const calls = sessionStore.fetchDeviceLocalWorkspaces.mock.calls.length
+    const current = host.querySelector('.ldw-device') as HTMLButtonElement
+    current.click()
+    await flush()
+    expect(sessionStore.fetchDeviceLocalWorkspaces.mock.calls.length).toBe(calls)
+    expect(host.querySelectorAll('.pp-skeleton')).toHaveLength(0)
     app.unmount()
   })
 })
