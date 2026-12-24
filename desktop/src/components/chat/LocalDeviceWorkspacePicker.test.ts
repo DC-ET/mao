@@ -130,6 +130,40 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
     app.unmount()
   })
 
+  it('工作区行与云端列表同款头像位，并按任务数展示', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { platform: 'darwin', current: true })],
+      onlineClients: [],
+    }
+    await flush()
+    const items = [
+      { workspace: '/Users/me/workspace', name: 'workspace', isDefault: false, sessionCount: 9 },
+      { workspace: '/Users/me/default', name: '默认目录', isDefault: true, sessionCount: 0 },
+    ]
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce(items)
+    const deviceButton = host.querySelector('.ldw-device') as HTMLButtonElement
+    deviceButton.click()
+    sessionStore.deviceLocalWorkspaces = items
+    await flush()
+
+    const rows = Array.from(host.querySelectorAll('.ldw-workspace'))
+    expect(rows).toHaveLength(2)
+    expect(rows[0].querySelector('.pp-avatar svg')).toBeTruthy()
+    expect(rows[0].querySelector('.pp-item-name')?.textContent).toBe('workspace')
+    expect(rows[0].querySelector('.pp-item-meta')?.textContent).toContain('9 个任务')
+    expect(rows[1].querySelector('.pp-avatar svg')).toBeTruthy()
+    expect(rows[1].querySelector('.pp-item-meta')?.textContent).toBe('')
+    app.unmount()
+  })
+
   it('设备行按平台渲染类型图标（macOS / Windows）', async () => {
     host = document.createElement('div')
     document.body.appendChild(host)

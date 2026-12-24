@@ -1,50 +1,83 @@
 <template>
   <div class="ldw-picker" :class="{ 'is-mobile': isMobile }">
     <div class="ws-section-title">本地设备</div>
-    <div v-if="loading" class="ldw-empty">正在加载设备…</div>
+    <div v-if="loading" aria-hidden="true">
+      <div class="pp-skeleton"></div>
+      <div class="pp-skeleton"></div>
+    </div>
     <div v-else-if="devices.length === 0" class="ldw-empty">
       还没有已登记的本地设备。请先在电脑上打开桌面客户端或运行 mao-agent local --serve。
     </div>
-    <div v-else class="ldw-device-list">
+    <div v-else class="pp-list" :class="{ 'pp-mobile': isMobile }">
       <button
         v-for="device in devices"
         :key="device.deviceId"
         type="button"
-        class="ldw-device"
+        class="pp-item ldw-device"
         :class="{ on: device.deviceId === selectedId, disabled: !device.canCreateLocal }"
         :disabled="!device.canCreateLocal"
+        :aria-pressed="device.deviceId === selectedId"
         :title="deviceHint(device)"
         @click="chooseDevice(device.deviceId)"
       >
-        <span class="ldw-device-main">
+        <span class="pp-avatar" :class="`tone-${deviceTone(device.platform)}`">
           <DevicePlatformIcon :platform="device.platform" class="ldw-device-icon" />
-          <span class="ldw-device-name">{{ device.deviceName }}</span>
         </span>
-        <span class="ldw-device-meta">
+        <span class="pp-item-text">
+          <span class="pp-item-name">{{ device.deviceName }}</span>
+          <span class="pp-item-sub">{{ deviceSub(device) }}</span>
+        </span>
+        <span class="pp-item-meta">
+          <span class="ldw-status-dot" :class="{ online: device.online }"></span>
           {{ device.online ? '在线' : '离线' }}
-          <template v-if="device.current"> · 本机</template>
-          <template v-if="!device.canCreateLocal && device.online"> · 不可远程新建</template>
         </span>
       </button>
     </div>
 
     <template v-if="selectedId">
       <div class="ws-section-title">工作区</div>
-      <div v-if="workspaceLoading" class="ldw-empty">正在加载工作区…</div>
+      <el-input
+        v-if="showSearch"
+        v-model="search"
+        :prefix-icon="Search"
+        placeholder="搜索工作区"
+        :size="isMobile ? 'large' : 'small'"
+        clearable
+        class="pp-search"
+      />
+      <div v-if="workspaceLoading" aria-hidden="true">
+        <div class="pp-skeleton"></div>
+        <div class="pp-skeleton"></div>
+      </div>
       <div v-else-if="workspaces.length === 0" class="ldw-empty">该设备还没有可用工作区</div>
-      <button
-        v-for="item in workspaces"
-        :key="item.workspace"
-        type="button"
-        class="ldw-workspace"
-        :class="{ on: sameWorkspace(modelValue, item.workspace) }"
-        @click="emit('update:modelValue', item.workspace)"
-      >
-        <span class="ldw-workspace-name">{{ item.name }}</span>
-        <span class="ldw-workspace-meta">
-          {{ item.isDefault ? '默认目录' : `${item.sessionCount} 个任务` }}
-        </span>
-      </button>
+      <div v-else class="pp-list" :class="{ 'pp-mobile': isMobile }">
+        <button
+          v-for="item in filteredWorkspaces"
+          :key="item.workspace"
+          type="button"
+          class="pp-item ldw-workspace"
+          :class="{ on: sameWorkspace(modelValue, item.workspace) }"
+          :aria-pressed="sameWorkspace(modelValue, item.workspace)"
+          @click="emit('update:modelValue', item.workspace)"
+        >
+          <span class="pp-avatar" :class="`tone-${avatarTone(item.workspace)}`">
+            <img
+              v-if="workspaceAvatarUrl(item.workspace)"
+              class="pp-avatar-img"
+              :src="workspaceAvatarUrl(item.workspace)"
+              alt=""
+            />
+            <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
+            </svg>
+          </span>
+          <span class="pp-item-name">{{ workspaceLabel(item) }}</span>
+          <span class="pp-item-meta">{{ workspaceMeta(item) }}</span>
+        </button>
+        <div v-if="filteredWorkspaces.length === 0" class="pp-item pp-item-empty">
+          <span>没有匹配的工作区</span>
+        </div>
+      </div>
       <LocalWorkspacePickButton
         v-if="canPickLocalDirectory"
         :is-mobile="isMobile"
@@ -56,12 +89,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { Search } from '@element-plus/icons-vue'
 import type { DeviceLocalWorkspaceVo, MyLocalDeviceVo } from '@mao/contracts'
 import { useSessionStore } from '../../stores/session'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
+import { devicePlatformKind, devicePlatformLabel } from '../../utils/devicePlatform'
+import { resolveAvatarUrl } from '../../utils/avatar'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
+import { avatarTone, type AvatarTone } from '../task/sidebarVisual'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
 import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
+import './workspace-picker-list.css'
 
 const props = withDefaults(defineProps<{
   modelValue?: string
@@ -80,6 +119,7 @@ const sessionStore = useSessionStore()
 const loading = ref(false)
 const workspaceLoading = ref(false)
 const currentDeviceId = ref<string | null>(null)
+const search = ref('')
 
 const devices = computed(() => sessionStore.myDevices.localDevices)
 const selectedId = computed(() => sessionStore.selectedLocalDeviceId)
@@ -88,6 +128,20 @@ const selectedDevice = computed(() => sessionStore.selectedLocalDevice())
 const canPickLocalDirectory = computed(() =>
   isElectronClient() && selectedDevice.value?.current === true,
 )
+
+// 工作区展示名与头像和任务面板分组同一事实源（自定义别名/头像 > 默认文件夹头像）
+const { groupAliases, groupAvatars, loadPrefs } = useTaskPanelPrefs()
+void loadPrefs()
+
+const showSearch = computed(() => workspaces.value.length >= 5)
+const filteredWorkspaces = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return workspaces.value
+  return workspaces.value.filter((item) => {
+    const label = workspaceLabel(item).toLowerCase()
+    return label.includes(q) || item.workspace.toLowerCase().includes(q)
+  })
+})
 
 function sameWorkspace(left?: string, right?: string): boolean {
   if (!left || !right) return false
@@ -100,6 +154,40 @@ function normalizeWorkspace(raw: string): string {
     return trimmed.replace(/[\\/]+$/, (m) => (trimmed.startsWith('/') ? '/' : m[0] ?? ''))
   }
   return trimmed.replace(/[\\/]+$/, '')
+}
+
+function deviceTone(platform: string | null | undefined): AvatarTone {
+  const kind = devicePlatformKind(platform)
+  if (kind === 'macos') return 'violet'
+  if (kind === 'windows') return 'cyan'
+  if (kind === 'linux') return 'orange'
+  return 'slate'
+}
+
+function deviceSub(device: MyLocalDeviceVo): string {
+  const parts = [devicePlatformLabel(device.platform)]
+  if (device.current) parts.push('本机')
+  if (!device.canCreateLocal && device.online) parts.push('不可远程新建')
+  return parts.filter(part => part && part !== '—').join(' · ')
+}
+
+function workspaceGroupKey(workspace: string): string {
+  return `LOCAL:${workspace}`
+}
+
+function workspaceLabel(item: DeviceLocalWorkspaceVo): string {
+  return groupAliases.value[workspaceGroupKey(item.workspace)]?.trim() || item.name
+}
+
+function workspaceAvatarUrl(workspace: string): string | undefined {
+  return resolveAvatarUrl(groupAvatars.value[workspaceGroupKey(workspace)])
+}
+
+function workspaceMeta(item: DeviceLocalWorkspaceVo): string {
+  if (item.isDefault) {
+    return item.sessionCount > 0 ? `默认目录 · ${item.sessionCount} 个任务` : ''
+  }
+  return `${item.sessionCount} 个任务`
 }
 
 function deviceHint(device: MyLocalDeviceVo): string {
@@ -139,6 +227,7 @@ let chooseSeq = 0
 
 async function chooseDevice(deviceId: string, preserveWorkspace = false) {
   const seq = ++chooseSeq
+  search.value = ''
   sessionStore.selectLocalDevice(deviceId)
   workspaceLoading.value = true
   try {
@@ -164,20 +253,52 @@ onMounted(() => { void loadDevices() })
 </script>
 
 <style scoped>
-.ldw-picker { display: flex; flex-direction: column; gap: 8px; }
-.ldw-empty { color: var(--aw-ink-muted, #888); font-size: 12px; padding: 6px 2px; }
-.ldw-device-list { display: flex; flex-direction: column; gap: 4px; }
-.ldw-device, .ldw-workspace {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  border: 1px solid var(--aw-divider-soft, #eee); background: transparent;
-  border-radius: 8px; padding: 8px 10px; text-align: left; cursor: pointer;
+.ldw-picker { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.ldw-empty { color: var(--aw-ink-muted-48); font-size: var(--aw-text-fine); padding: 2px 2px 4px; line-height: 1.5; }
+.ws-section-title {
+  font-size: var(--aw-text-micro);
+  color: var(--aw-ink-muted-48);
+  font-weight: 500;
+  margin-top: 2px;
 }
-.ldw-device.on, .ldw-workspace.on { border-color: var(--aw-accent, #3b82f6); }
+.pp-item-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pp-item-text .pp-item-name { flex: none; }
+.pp-item-sub {
+  font-size: var(--aw-text-micro);
+  color: var(--aw-ink-muted-48);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ldw-device.disabled { opacity: 0.55; cursor: not-allowed; }
-.ldw-device-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.ldw-device-icon { width: 15px; height: 15px; color: var(--aw-ink-muted, #888); }
-.ldw-device.on .ldw-device-icon { color: var(--aw-accent, #3b82f6); }
-.ldw-device-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ldw-device-name, .ldw-workspace-name { font-size: 13px; }
-.ldw-device-meta, .ldw-workspace-meta { font-size: 12px; color: var(--aw-ink-muted, #888); }
+.ldw-device.disabled:hover { background: var(--aw-surface); }
+.ldw-device-icon { width: 15px; height: 15px; }
+.ldw-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--aw-ink-muted-48);
+  vertical-align: 1px;
+}
+.ldw-status-dot.online { background: var(--aw-success, #1a7f37); }
+.pp-skeleton {
+  height: 36px;
+  border-radius: var(--aw-radius-sm);
+  background: linear-gradient(90deg, var(--aw-divider), var(--aw-surface-pearl), var(--aw-divider));
+  background-size: 200% 100%;
+  animation: ldw-sk 1.2s linear infinite;
+  margin-bottom: 8px;
+}
+@keyframes ldw-sk {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
 </style>
