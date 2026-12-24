@@ -261,7 +261,8 @@ export class InboundProcessor {
     const fileResult = await this.downloadFiles(message);
     const files = [...imageResult.files, ...fileResult.files];
     if ((body == null || body.trim() === '') && imageResult.files.length === 0
-      && fileResult.files.length === 0 && fileResult.failedNames.length === 0) {
+      && fileResult.files.length === 0
+      && imageResult.failedNames.length === 0 && fileResult.failedNames.length === 0) {
       console.info(`忽略空消息（无文本无图片无文件）, accountId=${accountId}, fromUserId=${fromUserId}`);
       return;
     }
@@ -285,6 +286,7 @@ export class InboundProcessor {
       imageDataUris,
       imageFileNames: imageResult.fileNames,
       files,
+      imageDownloadErrors: imageResult.failedNames,
       fileDownloadErrors: fileResult.failedNames,
       rawMessage: message,
     };
@@ -329,15 +331,18 @@ export class InboundProcessor {
     }
   }
 
-  private async downloadImages(message: Record<string, unknown>): Promise<{ media: DownloadedMedia[]; files: InboundFile[]; fileNames: string[] }> {
+  private async downloadImages(message: Record<string, unknown>): Promise<{ media: DownloadedMedia[]; files: InboundFile[]; fileNames: string[]; failedNames: string[] }> {
     const media: DownloadedMedia[] = [];
     const files: InboundFile[] = [];
     const fileNames: string[] = [];
+    const failedNames: string[] = [];
     const itemList = message.item_list as unknown[] | undefined;
-    if (!Array.isArray(itemList)) return { media, files, fileNames };
+    if (!Array.isArray(itemList)) return { media, files, fileNames, failedNames };
+    let imageIndex = 0;
     for (const item of itemList) {
       const rec = item as Record<string, unknown>;
       if (Number(rec.type ?? -1) !== ITEM_TYPE_IMAGE) continue;
+      imageIndex += 1;
       const downloaded = await this.weixinMediaService.downloadImage(rec.image_item as Record<string, unknown>);
       if (downloaded != null) {
         media.push(downloaded);
@@ -349,10 +354,13 @@ export class InboundProcessor {
         });
         fileNames.push(fileName);
       } else {
-        console.warn('微信图片下载失败，跳过该图片项');
+        // 图片没有文件名：用「图片N」占位，供上层拼「接收失败」提示 / 回复，避免整条消息被当成空消息忽略
+        const label = `图片${imageIndex}`;
+        console.warn(`微信图片下载失败，记录失败项, name=${label}`);
+        failedNames.push(label);
       }
     }
-    return { media, files, fileNames };
+    return { media, files, fileNames, failedNames };
   }
 
   private buildImageFileName(mimeType: string): string {

@@ -18,6 +18,17 @@ async function flush(): Promise<void> {
 describe('BackgroundTaskManager', () => {
   beforeEach(() => { logs.length = 0; });
 
+  it('countUnfinished counts only still-running tasks, not finished-but-unconsumed ones', async () => {
+    const manager = new BackgroundTaskManager();
+    // session=1 的任务已完成但尚未被消费，仍留在登记表
+    manager.submit(1, async () => JSON.stringify({ exit_code: 0, output: 'ok' }));
+    // session=2 的任务永不完成
+    manager.submit(2, () => new Promise<string>(() => { /* 仍在跑 */ }));
+    await flush();
+
+    expect(manager.countUnfinished()).toBe(1);
+  });
+
   it('warns about an overdue task only in its own session consume pass', async () => {
     let now = 0;
     const manager = new BackgroundTaskManager(() => now);

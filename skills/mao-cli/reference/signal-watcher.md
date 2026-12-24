@@ -14,7 +14,7 @@
 
 | 项 | 规则 |
 |----|------|
-| 探测方式 | HTTP：后端主动出站，`node:http/https`，不跟随重定向（3xx 判失败），连接超时 10s / 读取超时 15s，响应体上限 1MB。SCRIPT：按哨兵属主的有效运行模式执行 `bash <脚本>`。Docker 模式在该用户该 Agent 的运行时容器内执行，失败不回退宿主；host 模式在后端宿主执行。stdout 上限 1MB、stderr 收集 8KB、超时可配 5~300s（默认 60） |
+| 探测方式 | HTTP：后端主动出站，`node:http/https`，不跟随重定向（3xx 无响应体：`STATUS_CODE` 按状态码判定，`HASH` / `JSON_FIELD` 计失败），连接超时 10s / 读取超时 15s，响应体上限 1MB。SCRIPT：按哨兵属主的有效运行模式执行 `bash <脚本>`。Docker 模式在该用户该 Agent 的运行时容器内执行，失败不回退宿主；host 模式在后端宿主执行。stdout 上限 1MB、stderr 收集 8KB、超时可配 5~300s（默认 60） |
 | 地址限制 | 仅 `http`/`https`，禁止内嵌凭据（`user:pass@host`），禁止私网 / 回环 / 保留地址（复用 `common/ssrf.ts` 判定）；**不做管理员放行配置** |
 | 判定模式 | `HASH`（整体内容哈希）/ `JSON_FIELD`（点分路径提取，支持数组下标，如 `data.list.0.price`）/ `STATUS_CODE`（HTTP 状态码，**仅 HTTP 哨兵**——脚本哨兵的 exit code 是成败语义，非 0 计一次失败，不作为判定输入） |
 | 提示词模板 | 支持 `{name}` `{url}` `{diff}` 占位；`{diff}` 为旧 / 新值各截断 500 字的文本对比（不做行级 diff） |

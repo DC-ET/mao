@@ -165,6 +165,8 @@ export function createSessionListModule(ctx: {
   let fetchArchivedSeq = 0
   let fetchFocusSeq = 0
   let fetchFavoriteSeq = 0
+  /** 设备工作区列表的请求代次：只认最后一次选择设备发出的请求，过期响应不写回列表。 */
+  let fetchDeviceWorkspacesSeq = 0
   /**
    * 标准分组列表的整体重建代次：fetchSessions **重建真正落地**时 +1（请求失败不重建、
    * 代次不动）。「展开更多」是分页追加，其 offset 以发起时刻的组 loadedCount 为准——
@@ -872,22 +874,29 @@ export function createSessionListModule(ctx: {
       })
       myDevices.value = (data || { localDevices: [], onlineClients: [] }) as MyDevicesVo
     } catch {
-      myDevices.value = { localDevices: [], onlineClients: [] }
+      // 请求失败保留上一次成功结果：写成空列表会被浏览器新建任务当成「没有可创建设备」
+      // 而静默回落 CLOUD，设备设置页轮询也会把已展示的设备清空。
     }
     return myDevices.value
   }
 
   async function fetchDeviceLocalWorkspaces(deviceId: string): Promise<DeviceLocalWorkspaceVo[]> {
+    const seq = ++fetchDeviceWorkspacesSeq
     try {
       const { data } = await api.get(`/users/me/devices/${encodeURIComponent(deviceId)}/local-workspaces`)
-      deviceLocalWorkspaces.value = (data || []) as DeviceLocalWorkspaceVo[]
+      const items = (data || []) as DeviceLocalWorkspaceVo[]
+      // 用户已切到别的设备：过期响应不得覆盖当前设备的工作区列表
+      if (seq === fetchDeviceWorkspacesSeq) deviceLocalWorkspaces.value = items
+      return items
     } catch {
-      deviceLocalWorkspaces.value = []
+      if (seq === fetchDeviceWorkspacesSeq) deviceLocalWorkspaces.value = []
+      return []
     }
-    return deviceLocalWorkspaces.value
   }
 
   function selectLocalDevice(deviceId: string | null) {
+    // 换设备立即清空旧设备的工作区列表，避免新设备加载期间展示上一台机器的目录
+    if (selectedLocalDeviceId.value !== deviceId) deviceLocalWorkspaces.value = []
     selectedLocalDeviceId.value = deviceId
   }
 
@@ -925,11 +934,20 @@ export function createSessionListModule(ctx: {
     const existing = sessionEntities.value.get(sid)
     // 子会话（子代理 / 边路任务）只存在于各自缓存：凭空补写会让托盘菜单把它当普通任务。
     if (!existing && isChildSession?.(sid)) return
-    const next = normalizeSession({ ...(existing ?? { id: sid }), ...updates, id: sid })
+    // 过滤旁路表里命中的会话（不在当前分组预览）被更新时，以旁路完整实体为底：
+    // 否则只补出 { id, ...updates } 的残缺实体，过滤行优先读主表后标题 / 工作区会被抹掉。
+    const base = existing ?? filterEntities.value.get(sid) ?? { id: sid }
+    const next = normalizeSession({ ...base, ...updates, id: sid })
     if (updates.agentId != null) {
       next.agentId = normalizeId(updates.agentId)
     }
     upsertSessionEntity(next)
+    if (filterEntities.value.has(sid)) {
+      // 已更新进主表：旁路副本随之清除，避免残留旧快照（搜索命中也会因主表已有实体而跳过）
+      const nextFilter = new Map(filterEntities.value)
+      nextFilter.delete(sid)
+      filterEntities.value = nextFilter
+    }
     if (!existing && updates.executionMode && next.status !== 'ARCHIVED') {
       // Deep-link / loadSession for a session outside the current group preview：
       // 写入标准投影头部（原有行为），并登记分组元数据。已归档会话不进 ACTIVE 投影。
@@ -1109,6 +1127,9 @@ export function createSessionListModule(ctx: {
       } else {
         favoriteSessionIds.value = favoriteSessionIds.value.filter(x => x !== sid)
       }
+      // 使早于本次写入发出的收藏列表响应作废：旧快照不得把刚完成的收藏/取消收藏盖回去
+      fetchFavoriteSeq += 1
+      favoritesLoading.value = false
       return true
     } catch {
       return false

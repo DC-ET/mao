@@ -2363,6 +2363,19 @@ describe('会话收藏（技术方案 2026-12-23）', () => {
     expect(store.favoriteSessionIds).toEqual(['2'])
   })
 
+  it('收藏过滤旁路表里的会话保留完整实体，不补残缺主表实体', async () => {
+    const store = useSessionStore()
+    store.ensureFilterEntities([makeSession('88', { title: '搜索命中的会话', isFavorite: true })])
+    expect(store.getSessionEntity('88')).toBeUndefined()
+    expect(store.findFilterEntity('88')?.title).toBe('搜索命中的会话')
+
+    mockPatch.mockResolvedValueOnce({ data: { isFavorite: true } })
+    expect(await store.setSessionFavorite('88', true)).toBe(true)
+    expect(store.getSessionEntity('88')?.title).toBe('搜索命中的会话')
+    expect(store.getSessionEntity('88')?.isFavorite).toBe(true)
+    expect(store.findFilterEntity('88')).toBeUndefined()
+  })
+
   it('收藏按 updatedAt 倒序插入本地投影', async () => {
     const store = useSessionStore()
     mockGet.mockResolvedValueOnce({
@@ -2401,6 +2414,23 @@ describe('会话收藏（技术方案 2026-12-23）', () => {
     expect(store.favoriteSessionIds).toEqual(['1'])
   })
 
+  it('收藏列表在途响应不覆盖已成功的取消收藏', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({ data: { items: [makeSession('1', { isFavorite: true })] } })
+    await store.fetchFavoriteSessions()
+
+    let resolveList: (v: any) => void = () => {}
+    mockGet.mockImplementationOnce(() => new Promise((r) => { resolveList = r }))
+    const inflight = store.fetchFavoriteSessions(true)
+    mockPatch.mockResolvedValueOnce({ data: { isFavorite: false } })
+    expect(await store.setSessionFavorite('1', false)).toBe(true)
+
+    resolveList({ data: { items: [makeSession('1', { isFavorite: true })] } })
+    await inflight
+    expect(store.favoriteSessionIds).toEqual([])
+    expect(store.getSessionEntity('1')?.isFavorite).toBe(false)
+  })
+
   it('setSessionFavorite 失败返回 false 且不改本地状态', async () => {
     const store = useSessionStore()
     mockGet.mockResolvedValueOnce({ data: { items: [makeSession('1', { isFavorite: true })] } })
@@ -2408,5 +2438,42 @@ describe('会话收藏（技术方案 2026-12-23）', () => {
     mockPatch.mockRejectedValueOnce(new Error('network'))
     expect(await store.setSessionFavorite('2', true)).toBe(false)
     expect(store.favoriteSessionIds).toEqual(['1'])
+  })
+})
+
+describe('本地设备列表（会话 store）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    mockGet.mockReset()
+  })
+
+  it('fetchMyDevices 请求失败保留上一次成功结果', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: { localDevices: [{ deviceId: 'dev-a', deviceName: 'A', canCreateLocal: true, online: true, current: true }], onlineClients: [] },
+    })
+    await store.fetchMyDevices()
+    expect(store.canCreateLocalDevices()).toHaveLength(1)
+
+    mockGet.mockRejectedValueOnce(new Error('network'))
+    await store.fetchMyDevices()
+    expect(store.canCreateLocalDevices()).toHaveLength(1)
+    expect(store.myDevices.localDevices[0].deviceId).toBe('dev-a')
+  })
+
+  it('fetchDeviceLocalWorkspaces 过期响应不覆盖当前设备列表', async () => {
+    const store = useSessionStore()
+    let resolveA: (v: any) => void = () => {}
+    let resolveB: (v: any) => void = () => {}
+    mockGet.mockImplementationOnce(() => new Promise((r) => { resolveA = r }))
+    mockGet.mockImplementationOnce(() => new Promise((r) => { resolveB = r }))
+
+    const first = store.fetchDeviceLocalWorkspaces('dev-a')
+    const second = store.fetchDeviceLocalWorkspaces('dev-b')
+    resolveB({ data: [{ workspace: '/remote/b', name: 'b', isDefault: true, sessionCount: 0 }] })
+    await second
+    resolveA({ data: [{ workspace: '/remote/a', name: 'a', isDefault: true, sessionCount: 0 }] })
+    await first
+    expect(store.deviceLocalWorkspaces.map((item: any) => item.workspace)).toEqual(['/remote/b'])
   })
 })

@@ -373,6 +373,17 @@ describe('AgentWeixinInboundHandler file error', () => {
     handler.shutdown();
   });
 
+  it('allImagesDownloadFailed_withoutOtherContent_repliesErrorWithoutTriggeringAgent', async () => {
+    const { handler, harnessService } = prepare();
+    const reply = await handler.onMessage({
+      accountId: 'acc-1', fromUserId: 'wx-1', body: '', imageDownloadErrors: ['图片1'],
+    });
+    expect(reply?.text).toContain('文件接收失败');
+    expect(reply?.text).toContain('图片1');
+    expect(harnessService.prepareMessage).not.toHaveBeenCalled();
+    handler.shutdown();
+  });
+
   it('fileFailure_cancelsInFlightExecution', async () => {
     const { handler, shellSessionManager } = prepare();
     await handler.onMessage({

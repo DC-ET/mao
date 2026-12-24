@@ -1,0 +1,132 @@
+// LocalDeviceWorkspacePicker 设备切换竞态：快速切设备时，后返回的旧设备工作区不得覆盖当前设备。
+// @vitest-environment jsdom
+import { createApp, h, nextTick, reactive } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const sessionStore = reactive({
+  myDevices: { localDevices: [] as any[], onlineClients: [] as any[] },
+  selectedLocalDeviceId: null as string | null,
+  deviceLocalWorkspaces: [] as any[],
+  fetchMyDevices: vi.fn(async () => sessionStore.myDevices),
+  selectedLocalDevice: vi.fn(() => sessionStore.myDevices.localDevices.find(
+    (item: any) => item.deviceId === sessionStore.selectedLocalDeviceId,
+  ) ?? null),
+  canCreateLocalDevices: vi.fn(() => sessionStore.myDevices.localDevices.filter((item: any) => item.canCreateLocal)),
+  selectLocalDevice: vi.fn((deviceId: string | null) => { sessionStore.selectedLocalDeviceId = deviceId }),
+  fetchDeviceLocalWorkspaces: vi.fn(),
+})
+
+vi.mock('../../stores/session', () => ({ useSessionStore: () => sessionStore }))
+vi.mock('../../utils/device-info', () => ({ getLocalDeviceId: vi.fn(async () => 'dev-a') }))
+vi.mock('../../utils/platform', () => ({ isElectronClient: () => false }))
+
+import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
+
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+  await nextTick()
+}
+
+const device = (deviceId: string, overrides: Record<string, unknown> = {}) => ({
+  deviceId,
+  deviceName: deviceId,
+  canCreateLocal: true,
+  online: true,
+  current: false,
+  ...overrides,
+})
+
+const workspace = (path: string) => ({ workspace: path, name: path, isDefault: true, sessionCount: 0 })
+
+describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
+  let host: HTMLElement | null = null
+
+  beforeEach(() => {
+    sessionStore.myDevices = { localDevices: [], onlineClients: [] }
+    sessionStore.selectedLocalDeviceId = null
+    sessionStore.deviceLocalWorkspaces = []
+    sessionStore.fetchDeviceLocalWorkspaces.mockReset()
+    sessionStore.selectLocalDevice.mockClear()
+  })
+
+  afterEach(() => {
+    host?.remove()
+    host = null
+  })
+
+  it('切到没有可用工作区的远程设备时，清掉本机留下的工作区路径', async () => {
+    const emitted: string[] = []
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, {
+        modelValue: '/Users/me/local-picked',
+        'onUpdate:modelValue': (value: string) => { emitted.push(value) },
+      }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { current: true }), device('dev-b')],
+      onlineClients: [],
+    }
+    await flush()
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce([])
+
+    const buttons = Array.from(host.querySelectorAll('.ldw-device')) as HTMLButtonElement[]
+    buttons[1].click()
+    await flush()
+    expect(emitted.at(-1)).toBe('')
+    app.unmount()
+  })
+
+  it('后返回的旧设备工作区不得覆盖当前选中设备', async () => {
+    const emitted: string[] = []
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, {
+        modelValue: '',
+        'onUpdate:modelValue': (value: string) => { emitted.push(value) },
+      }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { current: true }), device('dev-b')],
+      onlineClients: [],
+    }
+    await flush()
+
+    let resolveA!: (v: any) => void
+    let resolveB!: (v: any) => void
+    sessionStore.fetchDeviceLocalWorkspaces.mockImplementation((deviceId: string) => {
+      return new Promise((resolve) => {
+        if (deviceId === 'dev-a') resolveA = resolve
+        else resolveB = resolve
+      })
+    })
+
+    const buttons = Array.from(host.querySelectorAll('.ldw-device')) as HTMLButtonElement[]
+    expect(buttons).toHaveLength(2)
+    // 先点 B，再点回 A
+    buttons[1].click()
+    await flush()
+    buttons[0].click()
+    await flush()
+    expect(sessionStore.selectedLocalDeviceId).toBe('dev-a')
+
+    // A 的第二次请求先返回，B 的旧请求后返回
+    resolveA([workspace('/remote/a2')])
+    await flush()
+    expect(emitted.at(-1)).toBe('/remote/a2')
+
+    resolveB([workspace('/remote/b')])
+    await flush()
+    expect(sessionStore.selectedLocalDeviceId).toBe('dev-a')
+    expect(emitted.at(-1)).toBe('/remote/a2')
+    app.unmount()
+  })
+})

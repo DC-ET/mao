@@ -1965,4 +1965,24 @@ describe('TaskIndexPanel 收藏视图', () => {
     expect(store.setSessionFavorite).toHaveBeenCalledWith('1', false)
     fav.app.unmount()
   })
+
+  it('过滤结果里旁路会话的右键菜单按旁路实体收藏状态显示「取消收藏」', async () => {
+    store.filterEntities = new Map([['88', { ...row('88'), title: '搜索命中的会话', isFavorite: true }]])
+    listFilter.keyword.value = '搜索'
+    listFilter.ids.value = ['88']
+    listFilter.matches.value = new Map([['88', { titleHit: true, snippet: null }]])
+    listFilter.status.value = 'results'
+    const { host, app } = mountPanel('focus')
+    await tick()
+    const target = rowEl(host, '88')
+    expect(target).toBeTruthy()
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+    const item = menuItem('取消收藏')
+    expect(item).toBeTruthy()
+    item!.click()
+    await tick()
+    expect(store.setSessionFavorite).toHaveBeenCalledWith('88', false)
+    app.unmount()
+  })
 })

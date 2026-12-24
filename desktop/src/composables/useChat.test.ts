@@ -661,6 +661,70 @@ describe('LOCAL 模式新建会话的执行端绑定', () => {
     }
   })
 
+  it('已选远程设备且工作区为空时，不弹本机目录选择器、不把本机路径绑给远程设备', async () => {
+    const selectDirectory = vi.fn(async () => '/Users/me/local-picked')
+    vi.stubGlobal('window', {
+      electronAPI: {
+        onToolApprovalRequest: vi.fn(),
+        onToolApprovalDismiss: vi.fn(),
+        selectDirectory,
+        getEnvironmentInfo: async () => ({ isGit: false, platform: 'darwin', shell: '/bin/zsh', osVersion: '25' }),
+      },
+    })
+    try {
+      const store = useSessionStore()
+      store.myDevices = {
+        localDevices: [
+          { deviceId: 'dev-local', deviceName: 'MY-PC', online: true, canCreateLocal: true, current: true },
+          { deviceId: 'dev-remote', deviceName: 'REMOTE', online: true, canCreateLocal: true, current: false },
+        ],
+        onlineClients: [],
+      } as never
+      store.selectLocalDevice('dev-remote')
+      const chat = useChat(ref('1'), ref('LOCAL'))
+      chat.workspace.value = ''
+      await chat.sendMessage('hi')
+
+      expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('请先选择该设备上的工作区'))
+      expect(selectDirectory).not.toHaveBeenCalled()
+      expect(api.post).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('Electron 已选本机设备且工作区为空时，本机选目录仍绑本机', async () => {
+    vi.mocked(getLocalDeviceInfo).mockResolvedValueOnce({ id: 'dev-local', name: 'MY-PC', platform: 'darwin' })
+    vi.stubGlobal('window', {
+      electronAPI: {
+        onToolApprovalRequest: vi.fn(),
+        onToolApprovalDismiss: vi.fn(),
+        selectDirectory: async () => '/Users/me/local-picked',
+        getEnvironmentInfo: async () => ({ isGit: false, platform: 'darwin', shell: '/bin/zsh', osVersion: '25' }),
+      },
+    })
+    try {
+      const store = useSessionStore()
+      store.myDevices = {
+        localDevices: [
+          { deviceId: 'dev-local', deviceName: 'MY-PC', online: true, canCreateLocal: true, current: true },
+        ],
+        onlineClients: [],
+      } as never
+      store.selectLocalDevice('dev-local')
+      const chat = useChat(ref('1'), ref('LOCAL'))
+      chat.workspace.value = ''
+      await chat.sendMessage('hi')
+
+      expect(api.post).toHaveBeenCalled()
+      const [, payload] = (vi.mocked(api.post).mock.calls[0] ?? []) as [string, Record<string, unknown>]
+      expect(payload.workspace).toBe('/Users/me/local-picked')
+      expect(payload.targetDeviceId).toBe('dev-local')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('Electron 选已有跨设备工作区创建 LOCAL：沿用该工作区绑定设备，不绑本机（2026-12-11 修复）', async () => {
     vi.mocked(getLocalDeviceInfo).mockResolvedValueOnce({ id: 'dev-local', name: 'MY-PC', platform: 'darwin' })
     vi.stubGlobal('window', {

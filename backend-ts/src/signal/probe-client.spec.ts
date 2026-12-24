@@ -49,15 +49,17 @@ describe('executeProbe', () => {
     });
   });
 
-  it('fails on redirect without following it', async () => {
+  it('treats redirect as a completed response without following it (no body)', async () => {
     await withServer((req, res) => {
       res.writeHead(302, { Location: 'http://127.0.0.1:1/other' });
       res.end();
     }, async (base) => {
       const result = await executeProbe({ url: base, method: 'GET', headers: {}, body: null });
-      expect(result.ok).toBe(false);
+      expect(result.ok).toBe(true);
       expect(result.httpStatus).toBe(302);
-      expect(result.error).toContain('重定向');
+      expect(result.body).toBeNull();
+      expect(result.bodyBytes).toBeNull();
+      expect(result.error).toBeNull();
     });
   });
 

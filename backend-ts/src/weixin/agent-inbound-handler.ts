@@ -194,7 +194,7 @@ export class AgentWeixinInboundHandler implements WeixinInboundHandler {
     const generation = dispatch == null ? this.nextGeneration(sessionId) : null;
     if (dispatch == null) this.abortRunningExecution(sessionId, userId);
 
-    const downloadErrors = context.fileDownloadErrors ?? [];
+    const downloadErrors = [...(context.imageDownloadErrors ?? []), ...(context.fileDownloadErrors ?? [])];
     const files = context.files ?? [];
     const storageErrors: string[] = [];
     const saved = this.saveInboundFiles(session.workspace ?? null, files, context.imageFileNames ?? [], storageErrors);

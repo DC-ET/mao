@@ -930,18 +930,23 @@ function menuExportJsonl() {
   if (id) void downloadSessionJsonl(id)
 }
 
+/** 右键菜单读会话实体：主表优先，过滤旁路表兜底（搜索命中但不在当前列表投影的会话只在旁路表）。 */
+function menuSessionEntity(id: string) {
+  return sessionStore.getSessionEntity(id) ?? sessionStore.findFilterEntity(id)
+}
+
 /** 当前右键会话是否已收藏：决定菜单文案「收藏 / 取消收藏」 */
 const contextSessionFavorite = computed(() => {
   const id = contextMenu.sessionId
   if (!id) return false
-  return !!sessionStore.getSessionEntity(id)?.isFavorite
+  return !!menuSessionEntity(id)?.isFavorite
 })
 
 async function menuToggleFavorite() {
   const id = contextMenu.sessionId
   closeContextMenu()
   if (!id) return
-  const next = !(sessionStore.getSessionEntity(id)?.isFavorite ?? false)
+  const next = !(menuSessionEntity(id)?.isFavorite ?? false)
   const ok = await sessionStore.setSessionFavorite(id, next)
   if (!ok) ElMessage.error(next ? '收藏失败，请稍后重试' : '取消收藏失败，请稍后重试')
 }
@@ -950,7 +955,7 @@ async function menuToggleFavorite() {
 const contextSessionHasAvatar = computed(() => {
   const id = contextMenu.sessionId
   if (!id) return false
-  return !!sessionStore.getSessionEntity(id)?.avatarUrl
+  return !!menuSessionEntity(id)?.avatarUrl
 })
 
 function menuChangeAvatar() {

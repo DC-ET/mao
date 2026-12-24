@@ -109,6 +109,30 @@ describe('computeValueHash', () => {
     expect(a).toBe(b);
   });
 
+  it('JSON_FIELD mode ignores object key order', () => {
+    const bodyA = '{"data":{"b":1,"a":2}}';
+    const bodyB = '{"data":{"a":2,"b":1}}';
+    const a = computeValueHash({
+      compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: Buffer.from(bodyA), body: bodyA, jsonPath: 'data',
+    });
+    const b = computeValueHash({
+      compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: Buffer.from(bodyB), body: bodyB, jsonPath: 'data',
+    });
+    expect(a).toBe(b);
+  });
+
+  it('JSON_FIELD mode keeps array order significant', () => {
+    const bodyA = '{"data":[1,2]}';
+    const bodyB = '{"data":[2,1]}';
+    const a = computeValueHash({
+      compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: Buffer.from(bodyA), body: bodyA, jsonPath: 'data',
+    });
+    const b = computeValueHash({
+      compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: Buffer.from(bodyB), body: bodyB, jsonPath: 'data',
+    });
+    expect(a).not.toBe(b);
+  });
+
   it('JSON_FIELD mode throws on invalid JSON', () => {
     expect(() => computeValueHash({
       compareMode: 'JSON_FIELD', httpStatus: 200, bodyBytes: Buffer.from('nope'), body: 'nope', jsonPath: 'v',

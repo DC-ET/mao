@@ -689,6 +689,16 @@ export class WatcherService {
       return;
     }
 
+    // 3xx 不跟随重定向且不返回响应体：STATUS_CODE 模式按状态码正常判定；
+    // HASH / JSON_FIELD 没有可判定正文，沿用「重定向未跟随」失败口径。
+    if (
+      result.httpStatus != null && result.httpStatus >= 300 && result.httpStatus < 400
+      && watcher.compareMode !== 'STATUS_CODE'
+    ) {
+      await this.recordFailure(watcher, new Error('重定向未跟随'), result.httpStatus, result.durationMs, null, exitCode);
+      return;
+    }
+
     const checkId = await this.deps.checkRepo.insert({
       watcherId: watcher.id,
       httpStatus: result.httpStatus,

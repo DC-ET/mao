@@ -130,11 +130,16 @@ async function loadDevices() {
   }
 }
 
+/** 设备切换代次：只认最后一次点击的设备，后返回的旧设备工作区被丢弃 */
+let chooseSeq = 0
+
 async function chooseDevice(deviceId: string, preserveWorkspace = false) {
+  const seq = ++chooseSeq
   sessionStore.selectLocalDevice(deviceId)
   workspaceLoading.value = true
   try {
     const items = await sessionStore.fetchDeviceLocalWorkspaces(deviceId)
+    if (seq !== chooseSeq) return
     const matched = items.find((item: DeviceLocalWorkspaceVo) => sameWorkspace(item.workspace, props.modelValue))
     if (matched) {
       if (matched.workspace !== props.modelValue) emit('update:modelValue', matched.workspace)
@@ -144,8 +149,10 @@ async function chooseDevice(deviceId: string, preserveWorkspace = false) {
     if (props.modelValue && canPickLocalDirectory.value) return
     const fallback = items.find((item) => item.isDefault) ?? items[0]
     if (fallback) emit('update:modelValue', fallback.workspace)
+    // 新设备没有可用工作区：清掉上一台设备 / 本机选目录留下的路径，避免本地路径绑到远程设备
+    else if (props.modelValue) emit('update:modelValue', '')
   } finally {
-    workspaceLoading.value = false
+    if (seq === chooseSeq) workspaceLoading.value = false
   }
 }
 

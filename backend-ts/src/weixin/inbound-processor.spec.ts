@@ -84,6 +84,19 @@ describe('InboundProcessor', () => {
     expect(ctx.imageFileNames).toEqual([ctx.files[0].fileName]);
   });
 
+  it('imageDownloadFailure_notTreatedAsEmpty', async () => {
+    inboundHandler.onMessage.mockResolvedValue({ text: '' });
+    inboundHandler.onMessage.mockClear();
+    const message = baseMessage();
+    (message.item_list as unknown[]).push({ type: 2, image_item: { media: { encrypt_query_param: 'img-q' } } });
+    weixinMediaService.downloadImage.mockResolvedValue(null);
+    await processor.processInboundMessage('acc-1', message);
+    expect(inboundHandler.onMessage).toHaveBeenCalledTimes(1);
+    const ctx = inboundHandler.onMessage.mock.calls.at(-1)![0];
+    expect(ctx.files).toHaveLength(0);
+    expect(ctx.imageDownloadErrors).toEqual(['图片1']);
+  });
+
   it('fileDownloadFailure_notTreatedAsEmpty', async () => {
     inboundHandler.onMessage.mockResolvedValue({ text: '' });
     const message = baseMessage();

@@ -832,6 +832,27 @@ describe('WatcherService.runCheck', () => {
     expect(String(h.openRun.run.mock.calls[0]![0].message)).toContain('200 → 503');
   });
 
+  it('STATUS_CODE mode triggers on a redirect status change (3xx is a valid completed response)', async () => {
+    const h = harness({
+      watcher: watcher({ compareMode: 'STATUS_CODE', lastValueHash: sha256('200'), lastValueSnippet: '200' }),
+      probe: () => probeResult({ httpStatus: 302, body: null, bodyBytes: null }),
+    });
+    await h.service.runCheck(1);
+    expect(h.openRun.run).toHaveBeenCalledTimes(1);
+    expect(String(h.openRun.run.mock.calls[0]![0].message)).toContain('200 → 302');
+  });
+
+  it('HASH mode still records a redirect as failure (3xx has no body to hash)', async () => {
+    const h = harness({
+      watcher: watcher({ compareMode: 'HASH', lastValueHash: sha256('body') }),
+      probe: () => probeResult({ httpStatus: 302, body: null, bodyBytes: null }),
+    });
+    await h.service.runCheck(1);
+    expect(h.openRun.run).not.toHaveBeenCalled();
+    expect(h.recordFailure).toHaveBeenCalledTimes(1);
+    expect(h.checks.at(-1)?.error).toContain('重定向');
+  });
+
   it('STATUS_CODE mode does not trigger when the status is unchanged', async () => {
     const h = harness({
       watcher: watcher({ compareMode: 'STATUS_CODE', lastValueHash: sha256('200') }),

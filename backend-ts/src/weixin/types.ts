@@ -94,6 +94,7 @@ export interface WeixinInboundMessageContext {
   imageDataUris?: string[];
   imageFileNames?: string[];
   files?: InboundFile[];
+  imageDownloadErrors?: string[];
   fileDownloadErrors?: string[];
   rawMessage?: unknown;
 }

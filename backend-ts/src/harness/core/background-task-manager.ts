@@ -78,9 +78,17 @@ export class BackgroundTaskManager {
     return taskId;
   }
 
-  /** 未消费（含未完成）任务数：容器 idle 判定的容器内状态上报用（技术方案 §5.3.1）。 */
+  /**
+   * 未完成（done=false）任务数：容器 idle 判定的容器内状态上报用（技术方案 §5.3.1）。
+   * 已完成未消费的结果已经 resolve 到宿主内存，停容器不会丢，不应再把容器判为忙碌；
+   * 否则 done 条目滞留期间（所属会话不再有轮次触发消费）idle / 过期回收会一直被跳过。
+   */
   countUnfinished(): number {
-    return this.tasks.size;
+    let count = 0;
+    for (const entry of this.tasks.values()) {
+      if (!entry.done) count++;
+    }
+    return count;
   }
 
   async consumeCompletedResults(sessionId: number | null): Promise<Record<string, string>> {

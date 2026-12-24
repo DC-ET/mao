@@ -465,10 +465,21 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
 
       // Create session if needed
       if (!sessionId.value) {
+        // 本机目录选择器只在本机设备（或未选设备）时弹出：已选远程设备时工作区必须来自
+        // 该设备的工作区列表 / 默认目录，不能把本机刚选的路径绑到远程设备。
+        let pickedLocalDirectory = false
         if (executionMode.value === 'LOCAL' && isElectron && !workspace.value) {
+          const selected = sessionStore.selectedLocalDevice()
+          if (selected != null && !selected.current) {
+            ElMessage.error('请先选择该设备上的工作区或默认目录')
+            sending.value = false
+            return null
+          }
           const dir = await window.electronAPI?.selectDirectory()
-          if (dir) workspace.value = dir
-          else {
+          if (dir) {
+            workspace.value = dir
+            pickedLocalDirectory = true
+          } else {
             sending.value = false
             return null
           }
@@ -483,7 +494,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         // 同样不绑本机、交惰性认领）；null = 无任何沿用数据（Electron 的新目录），
         // 维持原行为：环境快照取本机、设备绑定本机——新目录只可能在本机。
         let browserLocalTarget: { deviceId?: string; deviceName?: string } | null = null
-        if (executionMode.value === 'LOCAL') {
+        if (executionMode.value === 'LOCAL' && !pickedLocalDirectory) {
           const selected = sessionStore.selectedLocalDevice()
           if (selected) {
             browserLocalTarget = {
@@ -504,7 +515,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         if (executionMode.value === 'LOCAL' && isElectron && environmentInfo == null && window.electronAPI?.getEnvironmentInfo) {
           // 给其他设备远程新建时环境快照由服务端按目标设备覆盖，不取发起端本机。
           const selected = sessionStore.selectedLocalDevice()
-          if (selected == null || selected.current) {
+          if (pickedLocalDirectory || selected == null || selected.current) {
             environmentInfo = await window.electronAPI.getEnvironmentInfo(workspace.value || undefined)
           }
         }

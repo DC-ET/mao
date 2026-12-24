@@ -76,13 +76,25 @@ export function hashProbeValue(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+/** 递归排序对象键（数组保持原序）：JSON 对象键序无语义，键序变化不得被当成内容变化。 */
+function sortJsonKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value != null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) sorted[key] = sortJsonKeys(record[key]);
+    return sorted;
+  }
+  return value;
+}
+
 /**
- * JSON_FIELD 取到值后的规范化文本：字符串取原文，其余 JSON.stringify。
+ * JSON_FIELD 取到值后的规范化文本：字符串取原文，其余做稳定序列化（对象键递归排序、数组保序）。
  * 哈希与 diff 旧值/新值必须共用同一函数，否则「内容没变但哈希变了」。
  */
 export function normalizeExtractedValue(value: unknown): string {
   if (typeof value === 'string') return value;
-  return JSON.stringify(value) ?? '';
+  return JSON.stringify(sortJsonKeys(value)) ?? '';
 }
 
 export interface ComputeValueInput {
