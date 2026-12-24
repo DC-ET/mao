@@ -1,6 +1,5 @@
 <template>
   <div class="command-manager">
-    <!-- pill tab + 搜索 -->
     <div class="filter-bar">
       <div class="scope-tabs" role="tablist" aria-label="指令来源">
         <button
@@ -9,67 +8,69 @@
           type="button"
           role="tab"
           class="scope-tab"
-          :class="{ 'is-active': activeTab === tab.value }"
+          :class="{ active: activeTab === tab.value }"
           :aria-selected="activeTab === tab.value"
           @click="activeTab = tab.value"
         >{{ tab.label }}</button>
       </div>
-      <div class="search-wrap">
-        <el-icon class="search-icon" :size="13"><Search /></el-icon>
-        <input
-          v-model="commandKeyword"
-          class="search-input"
-          type="text"
-          placeholder="搜索指令"
-          aria-label="搜索指令"
-        />
+      <div class="filter-tools">
+        <label class="search-wrap">
+          <el-icon class="search-icon" :size="13"><Search /></el-icon>
+          <input
+            v-model="commandKeyword"
+            class="search-input"
+            type="search"
+            placeholder="搜索指令"
+            aria-label="搜索指令"
+          />
+        </label>
+        <button
+          v-if="activeTab === 'personal'"
+          type="button"
+          class="create-btn"
+          @click="editDialogRef?.open()"
+        >
+          <el-icon :size="14"><Plus /></el-icon>
+          <span>新建指令</span>
+        </button>
       </div>
     </div>
 
-    <!-- 新建按钮（个人 tab） -->
-    <button v-if="activeTab === 'personal'" type="button" class="create-btn" @click="editDialogRef?.open()">
-      <el-icon :size="14"><Plus /></el-icon>
-      <span>新建指令</span>
-    </button>
-
-    <!-- 骨架加载态 -->
     <div v-if="loading" class="skeleton-list" aria-busy="true" aria-label="正在加载指令">
-      <div v-for="n in 4" :key="n" class="skeleton-row">
-        <div class="skeleton-left">
-          <div class="skeleton-line skeleton-line-title" />
-          <div class="skeleton-line skeleton-line-meta" />
-        </div>
-        <div class="skeleton-actions">
-          <div class="skeleton-btn" />
-          <div class="skeleton-btn" />
-          <div class="skeleton-btn" />
-        </div>
+      <div v-for="n in 4" :key="n" class="skeleton-card">
+        <div class="skeleton-line skeleton-line-title" />
+        <div class="skeleton-line skeleton-line-meta" />
       </div>
     </div>
 
-    <!-- 空态 -->
     <div v-else-if="displayedCommands.length === 0 && searching" class="empty-state">
       <div class="empty-icon-wrap" aria-hidden="true">
         <el-icon :size="18"><Search /></el-icon>
       </div>
-      <div class="empty-title">无匹配指令</div>
-      <div class="empty-desc">尝试更换关键词</div>
+      <p class="empty-title">无匹配指令</p>
+      <p class="empty-desc">换个关键词再试，名称和内容都可以搜。</p>
     </div>
     <div v-else-if="displayedCommands.length === 0" class="empty-state">
       <div class="empty-icon-wrap" aria-hidden="true">
         <el-icon :size="18"><Document /></el-icon>
       </div>
-      <div class="empty-title">{{ activeTab === 'personal' ? '暂无个人指令' : '暂无系统指令' }}</div>
-      <div class="empty-desc">{{ activeTab === 'personal' ? '创建个人快捷指令，在输入框中用 / 触发' : '系统指令为平台预置，暂未配置' }}</div>
-      <button v-if="activeTab === 'personal'" type="button" class="create-btn" style="margin-top:16px;" @click="editDialogRef?.open()">
-        <el-icon :size="14"><Plus /></el-icon>
+      <p class="empty-title">{{ activeTab === 'personal' ? '暂无个人指令' : '暂无系统指令' }}</p>
+      <p class="empty-desc">
+        {{ activeTab === 'personal' ? '创建后可在输入框用 / 触发。' : '系统指令由平台预置，当前还没有配置。' }}
+      </p>
+      <button
+        v-if="activeTab === 'personal'"
+        type="button"
+        class="empty-action-btn"
+        @click="editDialogRef?.open()"
+      >
+        <el-icon :size="13"><Plus /></el-icon>
         <span>新建第一条指令</span>
       </button>
     </div>
 
-    <!-- 指令卡片列表 -->
     <div v-else class="command-list">
-      <div
+      <article
         v-for="cmd in displayedCommands"
         :key="cmd.id"
         class="command-card"
@@ -77,46 +78,38 @@
       >
         <div class="card-main">
           <div class="card-name">{{ cmd.name }}</div>
-          <div class="card-preview">{{ cmd.content }}</div>
+          <p class="card-preview">{{ previewText(cmd.content) }}</p>
         </div>
         <div class="item-actions">
-          <!-- 个人指令：删除二次确认 -->
-          <template v-if="activeTab === 'personal'">
-            <template v-if="deletingId === cmd.id">
-              <span class="confirm-label">确认删除？</span>
-              <button type="button" class="row-action-btn is-danger-solid" @click="confirmDelete(cmd)">
-                <el-icon :size="12"><Check /></el-icon>
-                <span>删除</span>
-              </button>
-              <button type="button" class="row-action-btn" @click="deletingId = null">
-                <el-icon :size="12"><Close /></el-icon>
-                <span>取消</span>
-              </button>
-            </template>
-            <template v-else>
-              <button type="button" class="row-action-btn" title="编辑" aria-label="编辑指令" @click="editDialogRef?.openEdit(cmd)">
-                <el-icon :size="12"><Edit /></el-icon>
-                <span>编辑</span>
-              </button>
-              <button type="button" class="row-action-btn" title="复制内容" aria-label="复制指令内容" @click="copyContent(cmd)">
-                <el-icon :size="12"><CopyDocument /></el-icon>
-                <span>复制</span>
-              </button>
-              <button type="button" class="row-action-btn is-danger" title="删除" aria-label="删除指令" @click="deletingId = cmd.id">
-                <el-icon :size="12"><Delete /></el-icon>
-                <span>删除</span>
-              </button>
-            </template>
+          <template v-if="activeTab === 'personal' && deletingId === cmd.id">
+            <span class="confirm-label">确认删除？</span>
+            <button type="button" class="text-btn is-danger-solid" @click="confirmDelete(cmd)">删除</button>
+            <button type="button" class="text-btn" @click="deletingId = null">取消</button>
           </template>
-          <!-- 系统指令：只有复制 -->
-          <template v-else>
-            <button type="button" class="row-action-btn" title="复制内容" aria-label="复制指令内容" @click="copyContent(cmd)">
-              <el-icon :size="12"><CopyDocument /></el-icon>
-              <span>复制</span>
+          <template v-else-if="activeTab === 'personal'">
+            <el-tooltip content="编辑" :show-after="300">
+              <button type="button" class="action-btn" title="编辑" aria-label="编辑指令" @click="editDialogRef?.openEdit(cmd)">
+                <el-icon :size="14"><Edit /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip content="复制内容" :show-after="300">
+              <button type="button" class="action-btn" title="复制内容" aria-label="复制指令内容" @click="copyContent(cmd)">
+                <el-icon :size="14"><CopyDocument /></el-icon>
+              </button>
+            </el-tooltip>
+            <el-tooltip content="删除" :show-after="300">
+              <button type="button" class="action-btn action-btn-danger" title="删除" aria-label="删除指令" @click="deletingId = cmd.id">
+                <el-icon :size="14"><Delete /></el-icon>
+              </button>
+            </el-tooltip>
+          </template>
+          <el-tooltip v-else content="复制内容" :show-after="300">
+            <button type="button" class="action-btn" title="复制内容" aria-label="复制指令内容" @click="copyContent(cmd)">
+              <el-icon :size="14"><CopyDocument /></el-icon>
             </button>
-          </template>
+          </el-tooltip>
         </div>
-      </div>
+      </article>
     </div>
 
     <CommandEditDialog ref="editDialogRef" @saved="fetchCommands" />
@@ -125,7 +118,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Plus, Check, Close, Search, Edit, Delete, CopyDocument, Document } from '@element-plus/icons-vue'
+import { Plus, Search, Edit, Delete, CopyDocument, Document } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api'
 import CommandEditDialog from './CommandEditDialog.vue'
@@ -166,6 +159,11 @@ watch(activeTab, () => {
 onMounted(() => {
   fetchCommands()
 })
+
+function previewText(content: string): string {
+  const text = content.replace(/\s+/g, ' ').trim()
+  return text || '（无内容）'
+}
 
 async function fetchCommands() {
   loading.value = true
@@ -208,53 +206,71 @@ async function copyContent(cmd: CommandItem) {
   container-name: command-manager;
 }
 
-/* ── 筛选栏 ── */
 .filter-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
+  margin-bottom: 14px;
 }
 
 .scope-tabs {
   display: inline-flex;
+  align-items: center;
   gap: 2px;
-  background: var(--aw-surface);
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: 999px;
   padding: 3px;
+  height: 32px;
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-bg);
+  border: 1px solid var(--aw-divider-soft);
+  flex-shrink: 0;
 }
 
 .scope-tab {
-  padding: 4px 14px;
+  height: 24px;
+  padding: 0 12px;
   border: none;
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--aw-ink-muted);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12.5px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
   white-space: nowrap;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
-.scope-tab.is-active {
-  background: var(--aw-primary);
-  color: #fff;
-}
-
-.scope-tab:not(.is-active):hover {
-  background: var(--aw-surface-hover);
+.scope-tab:hover:not(.active) {
   color: var(--aw-ink);
 }
 
-.search-wrap {
+.scope-tab.active {
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-weight: 500;
+  box-shadow: var(--aw-shadow-card);
+}
+
+:global([data-theme="dark"]) .scope-tab.active {
+  background: var(--aw-surface-hover);
+}
+
+.filter-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   flex: 1;
-  min-width: 140px;
+  min-width: 0;
+}
+
+.search-wrap {
   position: relative;
   display: flex;
   align-items: center;
+  flex: 0 1 240px;
+  min-width: 140px;
 }
 
 .search-icon {
@@ -269,239 +285,276 @@ async function copyContent(cmd: CommandItem) {
   height: 32px;
   padding: 0 10px 0 30px;
   border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-md);
+  border-radius: var(--aw-radius-sm);
   background: var(--aw-surface);
   color: var(--aw-ink);
   font-size: 13px;
   outline: none;
-  transition: border-color 0.15s;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
 .search-input::placeholder { color: var(--aw-ink-muted); }
 .search-input:focus { border-color: var(--aw-primary); }
+.search-input::-webkit-search-cancel-button { appearance: none; }
 
-/* ── 新建按钮 ── */
 .create-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: var(--aw-btn-height);
-  padding: var(--aw-btn-padding);
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
   border: none;
-  border-radius: var(--aw-radius-xs);
+  border-radius: var(--aw-radius-sm);
   background: var(--aw-primary);
-  color: #fff;
-  font-size: var(--aw-text-fine);
+  color: var(--aw-on-primary);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: opacity 0.15s;
-  margin-bottom: 16px;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(var(--aw-accent-rgb), 0.22);
+  transition: background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
-.create-btn:hover { opacity: 0.85; }
 
-/* ── 骨架屏 ── */
-.skeleton-list {
+.create-btn:hover {
+  background: var(--aw-primary-focus);
+  box-shadow: 0 2px 6px rgba(var(--aw-accent-rgb), 0.28);
+}
+
+.skeleton-list,
+.command-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.skeleton-row {
+.skeleton-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
   border: 1px solid var(--aw-divider-soft);
   border-radius: var(--aw-radius-md);
   background: var(--aw-surface);
 }
 
-.skeleton-left {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.skeleton-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.skeleton-line,
-.skeleton-btn {
-  background: var(--aw-divider-soft);
+.skeleton-line {
+  height: 12px;
   border-radius: 4px;
-  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+  background: var(--panel-hover);
+  animation: command-skeleton-pulse 1.5s ease-in-out infinite;
 }
 
-.skeleton-line-title { height: 14px; width: 38%; }
-.skeleton-line-meta  { height: 11px; width: 65%; }
-.skeleton-btn        { width: 56px; height: 26px; border-radius: var(--aw-radius-xs); }
+.skeleton-line-title { width: 28%; height: 14px; }
+.skeleton-line-meta { width: 72%; }
 
-@keyframes skeleton-shimmer {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.45; }
+@keyframes command-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skeleton-line, .skeleton-btn { animation: none; }
+  .skeleton-line { animation: none; }
 }
 
-/* ── 空态 ── */
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 48px 16px 36px;
+  justify-content: center;
   text-align: center;
+  padding: 40px 20px;
+  border: 1px dashed var(--aw-hairline);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-surface-pearl);
 }
 
 .empty-icon-wrap {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--aw-surface);
-  border: 1px solid var(--aw-divider-soft);
-  display: flex;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: var(--panel-hover);
   color: var(--aw-ink-muted);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .empty-title {
-  font-size: 14px;
-  font-weight: 600;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--aw-ink);
-  margin-bottom: 6px;
+  line-height: 1.55;
 }
 
 .empty-desc {
-  font-size: 13px;
+  margin: 5px 0 0;
+  font-size: 12px;
   color: var(--aw-ink-muted);
-  line-height: 1.5;
-  max-width: 260px;
+  max-width: 320px;
+  line-height: 1.55;
 }
 
-/* ── 指令卡片 ── */
-.command-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.empty-action-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
+
+.empty-action-btn:hover { background: var(--aw-primary-focus); }
 
 .command-card {
-  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 11px 12px;
+  padding: 13px 14px 13px 16px;
   background: var(--aw-surface);
   border: 1px solid var(--aw-divider-soft);
   border-radius: var(--aw-radius-md);
-  box-shadow: var(--aw-shadow-card, 0 1px 3px rgba(0,0,0,.06));
-  transition: border-color 0.15s, box-shadow 0.15s;
-  overflow: hidden;
-}
-
-.command-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--aw-primary);
-  border-radius: var(--aw-radius-md) 0 0 var(--aw-radius-md);
-  opacity: 0.7;
+  transition: border-color var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
 }
 
 .command-card:hover {
-  border-color: var(--aw-divider);
+  border-color: var(--aw-hairline);
   box-shadow: var(--aw-shadow-card);
 }
 
 .command-card.is-confirming {
-  border-color: var(--aw-danger, #c62828);
+  border-color: rgba(198, 40, 40, 0.35);
 }
 
 .card-main {
   flex: 1;
   min-width: 0;
-  padding-left: 4px;
 }
 
 .card-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--aw-ink);
-  margin-bottom: 4px;
-  line-height: 1.4;
-}
-
-.card-preview {
-  font-size: 12px;
-  color: var(--aw-ink-muted);
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ── 操作按钮 ── */
+.card-preview {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--aw-ink-muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .item-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
+  margin-top: -2px;
 }
 
 .confirm-label {
   font-size: 12px;
   color: var(--aw-danger, #c62828);
   white-space: nowrap;
-  margin-right: 2px;
+  margin-right: 4px;
 }
 
-.row-action-btn {
-  display: inline-flex;
+.action-btn {
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: var(--aw-btn-height);
+  height: var(--aw-btn-height);
+  border: none;
+  background: transparent;
+  border-radius: var(--aw-radius-xs);
+  cursor: pointer;
+  color: var(--aw-ink-muted);
+}
+
+.action-btn:hover {
+  color: var(--aw-ink);
+  background: var(--aw-surface-hover);
+}
+
+.action-btn-danger:hover {
+  color: var(--aw-danger);
+}
+
+.text-btn {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 1px solid var(--aw-divider-soft);
   border-radius: var(--aw-radius-xs);
   background: transparent;
   color: var(--aw-ink-muted);
   font-size: 12px;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
-  white-space: nowrap;
 }
 
-.row-action-btn:hover {
+.text-btn:hover {
   color: var(--aw-ink);
   background: var(--aw-surface-hover);
-  border-color: var(--aw-divider);
 }
 
-.row-action-btn.is-danger:hover {
-  color: var(--aw-danger, #c62828);
-  border-color: rgba(198, 40, 40, 0.3);
-  background: rgba(198, 40, 40, 0.06);
-}
-
-.row-action-btn.is-danger-solid {
+.text-btn.is-danger-solid {
   color: #fff;
   background: var(--aw-danger, #c62828);
   border-color: var(--aw-danger, #c62828);
 }
 
-.row-action-btn.is-danger-solid:hover {
-  opacity: 0.85;
+.text-btn.is-danger-solid:hover { opacity: 0.88; }
+
+.scope-tab:focus-visible,
+.create-btn:focus-visible,
+.action-btn:focus-visible,
+.text-btn:focus-visible,
+.empty-action-btn:focus-visible,
+.search-input:focus-visible {
+  outline: 2px solid var(--aw-primary);
+  outline-offset: 1px;
+}
+
+@container command-manager (max-width: 560px) {
+  .filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-tools {
+    justify-content: stretch;
+  }
+
+  .search-wrap {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .command-card {
+    flex-wrap: wrap;
+  }
+
+  .item-actions {
+    margin-left: auto;
+  }
 }
 </style>
+
