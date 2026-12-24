@@ -245,15 +245,17 @@
           <div v-if="(agentId || agentName) && showWorkspaceSection" class="env-divider" aria-hidden="true"></div>
 
           <div v-if="showWorkspaceSection" class="env-block">
-            <h4 class="card-eyebrow">工作区</h4>
-            <button
-              v-if="sharedWorkspaceId"
-              type="button"
-              class="workspace-copy-btn visible"
-              title="管理共享工作区成员"
-              aria-label="管理共享工作区成员"
-              @click="sharedMembersVisible = true"
-            >成员</button>
+            <div class="card-eyebrow-row">
+              <h4 class="card-eyebrow">工作区</h4>
+              <button
+                v-if="sharedWorkspaceId"
+                type="button"
+                class="workspace-members-btn"
+                title="管理共享工作区成员"
+                aria-label="管理共享工作区成员"
+                @click="sharedMembersVisible = true"
+              >成员</button>
+            </div>
             <div class="workspace-rows">
               <div
                 v-if="workspace || executionMode === 'CLOUD' || isNewTask"
@@ -2747,6 +2749,25 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
 }
 
 .workspace-copy-btn:hover {
+  background: var(--panel-hover);
+  color: var(--panel-primary);
+}
+
+.workspace-members-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  border-radius: var(--aw-radius-xs);
+  color: var(--panel-muted);
+  cursor: pointer;
+  font-size: var(--panel-text-meta);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.workspace-members-btn:hover {
   background: var(--panel-hover);
   color: var(--panel-primary);
 }

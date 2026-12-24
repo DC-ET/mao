@@ -331,6 +331,7 @@
                   <i v-if="showFocusDot" class="btn-dot"></i>
                 </button>
                 <button
+                  v-if="!viewingGroup || !isSharedGroupKey(viewingGroup.key)"
                   class="icon-btn refresh-btn favorite-toggle-btn l2-favorite-btn"
                   :class="{ active: groupFavoritesOnly }"
                   type="button"
@@ -356,7 +357,7 @@
                 </button>
                 <button
                   v-if="viewingGroup && isSharedGroupKey(viewingGroup.key)"
-                  class="icon-btn refresh-btn"
+                  class="l2-members-btn"
                   type="button"
                   title="管理共享工作区成员"
                   aria-label="管理共享工作区成员"

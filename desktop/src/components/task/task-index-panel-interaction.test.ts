@@ -141,6 +141,7 @@ const store = reactive({
     store.sessions.find((s: any) => String(s.id) === String(id))
     ?? store.favoriteSessions.find((s: any) => String(s.id) === String(id))
   ),
+  getSharedWorkspaceRole: vi.fn(() => 'ADMIN'),
   findFilterEntity: vi.fn((id: string) => store.filterEntities.get(String(id))),
   updateSessionTreeSignals: vi.fn(),
   updateSessionAvatar: vi.fn(async () => {}),
@@ -1943,6 +1944,24 @@ describe('TaskIndexPanel 收藏视图', () => {
     await tick()
     expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id')).sort()).toEqual(['1', '2'])
     expect(btn.getAttribute('aria-pressed')).toBe('false')
+    app.unmount()
+  })
+
+  it('共享工作区分组头不显示收藏星标，成员按钮保持横排', async () => {
+    store.sessions = [{ ...row('1'), sharedWorkspaceId: 7, title: '你好' }]
+    const { host, app } = mountPanel('standard')
+    await tick()
+    const sharedGroup = qa(host, '.pane-groups .group-header').find((el) => el.textContent?.includes('共享工作区 7'))
+    expect(sharedGroup).toBeTruthy()
+    sharedGroup!.click()
+    await tick()
+
+    expect(q(host, '.pane-detail .l2-favorite-btn')).toBeNull()
+    const members = q(host, '.pane-detail .l2-members-btn')
+    expect(members).toBeTruthy()
+    expect(members!.textContent?.trim()).toBe('成员')
+    expect(members!.classList.contains('icon-btn')).toBe(false)
+    expect(members!.getAttribute('aria-label')).toBe('管理共享工作区成员')
     app.unmount()
   })
 
