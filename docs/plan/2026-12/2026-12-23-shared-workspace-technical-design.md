@@ -275,7 +275,7 @@ CREATE TABLE `session_user_state` (
 
 ### 5.2 会话创建与列表
 
-- 创建共享会话时客户端传 `sharedWorkspaceId`，不传绝对路径。服务端确认成员身份后写入工作区路径、`shared_workspace_id`、D1 的 `project_key`。创建成功后按 D9 为当时全部成员预写该会话已读位置。
+- 创建共享会话时客户端传 `sharedWorkspaceId`，不传绝对路径。服务端确认成员身份后写入工作区路径、`shared_workspace_id`、D1 的 `project_key`。创建成功后按 D9 为当时全部成员预写该会话已读位置。客户端有两条触发路径，payload 口径相同：① 新建会话面板（`ProjectPicker`）中选中共享工作区条目后提交；② 任务栏共享分组头的「新会话」按钮（`TaskIndexPanel.onGroupNewTask`）预填 `sharedWorkspaceId` 后进入面板提交。两条路径都不传 `workspace` / `cloudProjectKey` / `gitCloneUrl` / `workspaceMode`，模式锁 `CLOUD`。
 - `executionMode` 必须是 `CLOUD`。传入共享目录的绝对路径但不带 `sharedWorkspaceId` 时拒绝，避免猜路径绕过成员校验。带了 `sharedWorkspaceId` 时忽略客户端的 `workspace` / `cloudProjectKey` / `gitCloneUrl` / `workspaceMode`。
 - `source=embed` 同时带 `sharedWorkspaceId` 时拒绝（D7）。
 - Agent、模型仍按现有新建逻辑。
@@ -364,12 +364,39 @@ CREATE TABLE `session_user_state` (
 
 ## 6. 前端
 
-桌面 / Web / 安卓共用页面：
+桌面 / Web / 安卓共用页面。
 
-- 任务栏增加「新建共享工作区」。创建后进入成员管理，创建人可添加成员。成员管理在窄屏抽屉内可用。嵌入浮窗不出现该入口。
+### 6.1 创建共享工作区与新建会话
+
+共享工作区的创建和选择**复用现有新建会话面板**（`ProjectPicker`），作为工作区来源的第三种类型并入现有下拉列表，不新增独立的「新建共享工作区」任务栏入口。
+
+**工作区来源扩展：**
+
+- 现有面板的 `CloudProjectOption.kind` 已有 `project` / `channel` 两种类型，以带前缀的 option value 区分（`project:xxx`、`channel:xxx`）。共享工作区作为第三种类型加入：`kind: 'shared'`，option value 为 `shared:{workspaceId}`。`cloudProjectKeyFromOptionValue` 补 `shared:` 前缀的还原分支。
+- `GET /v1/shared-workspaces` 返回当前用户加入的全部工作区（含空工作区）。面板数据源合并该列表，使共享工作区条目与个人项目、通道并列出现在下拉中。别名、头像、图标、按会话数倒序排序的现有逻辑同样适用于共享条目。
+- 选中共享条目即 `workspaceMode = 'existing'`，会话创建 payload 带 `sharedWorkspaceId`（见 §5.2）；忽略 `workspace` / `cloudProjectKey` / `gitCloneUrl` / `workspaceMode` 字段，模式锁 `CLOUD`，隐藏 LOCAL。
+
+**新建共享工作区：**
+
+- 在面板「新建工作区」行内表单区增加「共享」入口（开关或并列选项）。用户填入共享名称后创建工作区，创建成功后直接带 `sharedWorkspaceId` 建会话；不强制跳转成员管理，建区后即可用。
+- 共享名称校验规则与个人项目 slug 不同：trim 后 1–64 字，允许中文、空格，不要求唯一，不要求白名单字符集。必须新增独立的 `validateSharedWorkspaceName`，禁止改动 `validateProjectSlug`（该函数与后端 `cloud-workspace-resolver.ts` 是双向镜像，注释明确禁止单改一侧），错误提示文案也要与 slug 错误区分。
+- 建区后 `workspaceMode` 在面板内切换为「已选中该共享工作区」（existing + shared key），用户继续填写会话配置后一并提交。
+
+**成员管理：**
+
+- 成员管理入口不放在创建时的强制流程里，而是收在共享分组头部或会话检查器抽屉中，管理员可随时打开。窄屏下以抽屉形式呈现，与现有抽屉模式一致。
+- 嵌入浮窗（`source=embed`）不出现创建共享工作区入口，也不出现共享工作区条目（D7）。
+
+### 6.2 任务栏分组与组内操作
+
 - 共享工作区分组与个人项目、通道工作区分组并列。分组标题默认用共享名称；当前用户设置了别名时显示别名。管理员可改共享名称，所有成员看到新名称；别人的别名不变。
-- `cloudGroupKey`、分组标签、图标、折叠、搜索 `groupKey`、组内「新会话」必须识别 `SHARED:{id}`。不要复用 `isSharedCloudProject`（它只表示个人 `/projects/` 目录）。空组没有可继承会话时，新会话带上该 `sharedWorkspaceId`，模式锁 CLOUD，隐藏 LOCAL。
+- `cloudGroupKey`、分组标签、图标、折叠、搜索 `groupKey` 必须识别 `SHARED:{id}`。不要复用 `isSharedCloudProject`（它只表示个人 `/projects/` 目录）。`SHARED:{id}` 分支在 `cloudGroupKey` 里按 `sharedWorkspaceId` 判断，排在 `/projects/` 路径判断之前。
+- 空工作区通过面板数据源（`GET /v1/shared-workspaces`）补入分组，不依赖已有会话反推。
+- 组内「新会话」：点击后打开面板并预选该共享工作区，带上 `sharedWorkspaceId`，模式锁 `CLOUD`，隐藏 LOCAL，与面板内选择共享条目的行为保持同一套 payload 口径。
 - 分组内默认显示全部会话，提供「只看我创建的」。
+
+### 6.3 会话列表与消息
+
 - 共享工作区的会话行，头像左下角显示创建人头像，自己创建的也显示。个人会话和通道会话不显示。左上收藏、右下 Agent 头像保持不变。
 - 新建会话不再出现「其他成员的权限」。
 - 共享会话对成员保持现有可写输入、文件、Git、终端能力。归档 / 删除只给会话创建人和管理员。
@@ -417,7 +444,7 @@ CREATE TABLE `session_user_state` (
 | `backend-ts/src/approval-rule/` | 共享会话「总是允许」按审批人落规则，查重含 `user_id` |
 | `backend-ts/src/schedule/`、`signal/`、`openapi/` | 共享会话拒绝绑定 |
 | `shared/contracts/` | `SharedWorkspaceRole` 下沉契约并补汉化表 |
-| `desktop/src/` | 创建工作区、成员、分组、创建人头像、未读数、发送人、队列入队人 |
+| `desktop/src/` | `ProjectPicker` 新增共享来源（`kind: 'shared'`、`shared:` 前缀、`validateSharedWorkspaceName`）、`cloudGroupKey` 加 `SHARED:{id}` 分支、`GroupIconKind` 加 shared 图标、`TaskIndexPanel.onGroupNewTask` 传 `sharedWorkspaceId`、成员管理抽屉、创建人头像、未读数、发送人、队列入队人 |
 | 实现时同步 | `changelog/unreleased/`、README 或对应使用说明、`skills/mao-cli/` |
 
 ## 9. 风险与限制
