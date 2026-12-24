@@ -4,6 +4,8 @@ import {
   ANNOTATE_LINE_WIDTH,
   applyMosaic,
   drawOp,
+  annotateBrushRadius,
+  annotateLineWidth,
   annotateTextFontSize,
   adjustCropDraft,
   canvasPointFromClient,
@@ -320,6 +322,29 @@ describe('cropRectFromOps', () => {
     ]
     expect(cropRectFromOps(ops.slice(0, -1), full)).toEqual(first)
     expect(cropRectFromOps([], full)).toEqual(full)
+  })
+})
+
+describe('annotateLineWidth / annotateBrushRadius', () => {
+  it('1:1 显示时保持基准线宽，不放大', () => {
+    expect(annotateLineWidth(400, 400)).toBe(ANNOTATE_LINE_WIDTH)
+    expect(annotateLineWidth(400, 600)).toBe(ANNOTATE_LINE_WIDTH)
+  })
+
+  it('长图被缩小显示时按比例放大位图线宽（手机长截图 3 倍缩放）', () => {
+    // 1080 宽的截图在手机上按 360 CSS px 显示：屏幕视觉线宽仍为 4px
+    expect(annotateLineWidth(1080, 360)).toBe(ANNOTATE_LINE_WIDTH * 3)
+  })
+
+  it('马赛克半径同样随显示缩放放大', () => {
+    expect(annotateBrushRadius(1080, 360)).toBe(30)
+    expect(annotateBrushRadius(1080, 1080)).toBe(10)
+  })
+
+  it('尺寸无效时退回基准值', () => {
+    expect(annotateLineWidth(0, 360)).toBe(ANNOTATE_LINE_WIDTH)
+    expect(annotateLineWidth(1080, 0)).toBe(ANNOTATE_LINE_WIDTH)
+    expect(annotateBrushRadius(0, 0)).toBe(10)
   })
 })
 

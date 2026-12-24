@@ -58,6 +58,27 @@ export function isAbsoluteLocalPath(raw: string): boolean {
   return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
 }
 
+/**
+ * 工作区路径是否符合目标设备的平台形态。
+ * 设备筛选上线前的旧会话里存在 Windows 路径被绑定到 macOS 设备的脏数据（反之亦然），
+ * 按设备列工作区时按平台形状过滤掉，避免切到一台设备却看到另一平台的目录。
+ * 平台未知时不参与过滤（宁可展示也不误伤）。
+ */
+export function isWorkspaceCompatibleWithPlatform(
+  workspace: string,
+  platform: string | null | undefined,
+): boolean {
+  const value = workspace.trim();
+  if (value === '') return false;
+  if (platform == null || platform === '') return true;
+  const p = platform.toLowerCase();
+  const isWindowsPath = /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
+  // 先判 darwin：'darwin' 里也含 'win'，顺序反了会把 macOS 当 Windows
+  if (p.includes('darwin') || p.includes('mac') || p.includes('linux')) return value.startsWith('/');
+  if (p.includes('win')) return isWindowsPath;
+  return true;
+}
+
 export function parseOptionalDeviceField(raw: unknown, maxLen: number): string | null {
   if (typeof raw !== 'string') return null;
   const value = raw.trim();
@@ -125,7 +146,8 @@ export class DeviceService {
     if (row == null) {
       throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
     }
-    const summaries = await this.workspaces.listByDevice(userId, deviceId);
+    const summaries = (await this.workspaces.listByDevice(userId, deviceId))
+      .filter((item) => isWorkspaceCompatibleWithPlatform(item.workspace, row.platform));
     const defaultPath = row.defaultWorkspace != null && row.defaultWorkspace !== ''
       ? normalizeWorkspacePath(row.defaultWorkspace)
       : null;

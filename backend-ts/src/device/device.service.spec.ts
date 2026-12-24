@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
-import { DeviceService, normalizeWorkspacePath, type DevicePresence } from './device.service.js';
+import { DeviceService, isWorkspaceCompatibleWithPlatform, normalizeWorkspacePath, type DevicePresence } from './device.service.js';
 import type { DeviceRepository, UserLocalDeviceRow } from './device.repository.js';
 import type { LocalWorkspaceSummaryRow } from '../session/types.js';
 
@@ -83,6 +83,56 @@ describe('DeviceService', () => {
       isDefault: true,
       isGit: false,
     })]);
+  });
+
+  it('按目标设备平台过滤工作区：旧数据里绑错的跨平台路径不展示', async () => {
+    const repo = {
+      findByUserAndDevice: vi.fn(async () => row()),
+    } as unknown as DeviceRepository;
+    const summaries: LocalWorkspaceSummaryRow[] = [
+      {
+        workspace: '/Users/ada/proj',
+        sessionCount: 2,
+        activeSessions: 2,
+        archivedSessions: 0,
+        lastActiveAt: '2026-12-23 10:00:00',
+        targetDeviceId: 'dev-a',
+        targetDeviceName: 'Mac A',
+        platform: 'darwin',
+        shellPath: '/bin/zsh',
+        osVersion: 'Darwin 24',
+        isGit: 0,
+      },
+      {
+        workspace: 'D:\\Projects\\AiProjects\\windows',
+        sessionCount: 1,
+        activeSessions: 1,
+        archivedSessions: 0,
+        lastActiveAt: '2026-12-23 09:00:00',
+        targetDeviceId: 'dev-a',
+        targetDeviceName: 'Mac A',
+        platform: null,
+        shellPath: null,
+        osVersion: null,
+        isGit: 0,
+      },
+    ];
+    const service = new DeviceService(repo, presence(), { listByDevice: async () => summaries });
+    const items = await service.listDeviceWorkspaces(7, 'dev-a');
+    expect(items.map((item) => item.workspace)).toEqual([
+      '/Users/ada/.mao/workspaces/default',
+      '/Users/ada/proj',
+    ]);
+  });
+
+  it('isWorkspaceCompatibleWithPlatform 按平台形态判定，未知平台不过滤', () => {
+    expect(isWorkspaceCompatibleWithPlatform('/Users/ada', 'darwin')).toBe(true);
+    expect(isWorkspaceCompatibleWithPlatform('D:\\Projects\\x', 'darwin')).toBe(false);
+    expect(isWorkspaceCompatibleWithPlatform('D:\\Projects\\x', 'win32')).toBe(true);
+    expect(isWorkspaceCompatibleWithPlatform('\\\\server\\share', 'win32')).toBe(true);
+    expect(isWorkspaceCompatibleWithPlatform('/Users/ada', 'win32')).toBe(false);
+    expect(isWorkspaceCompatibleWithPlatform('/home/a', 'linux')).toBe(true);
+    expect(isWorkspaceCompatibleWithPlatform('/home/a', null)).toBe(true);
   });
 
   it('远程创建拒绝不在白名单的路径，并回设备快照', async () => {

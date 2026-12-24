@@ -129,4 +129,27 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
     expect(emitted.at(-1)).toBe('/remote/a2')
     app.unmount()
   })
+
+  it('设备行按平台渲染类型图标（macOS / Windows）', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [
+        device('dev-mac', { platform: 'darwin', current: true }),
+        device('dev-win', { platform: 'win32' }),
+      ],
+      onlineClients: [],
+    }
+    await flush()
+
+    const icons = Array.from(host.querySelectorAll('.ldw-device .ldw-device-icon'))
+    expect(icons.map((icon) => icon.getAttribute('data-platform'))).toEqual(['macos', 'windows'])
+    app.unmount()
+  })
 })

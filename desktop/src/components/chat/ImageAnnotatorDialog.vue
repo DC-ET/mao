@@ -155,8 +155,9 @@ import {
   ANNOTATE_COLOR,
   ANNOTATE_LINE_WIDTH,
   CROP_MIN_SIZE,
-  MOSAIC_DEFAULT_RADIUS,
   adjustCropDraft,
+  annotateBrushRadius,
+  annotateLineWidth,
   annotateTextFontSize,
   applyMosaic,
   canvasPointFromClient,
@@ -228,6 +229,15 @@ let cropGesture: {
 let committed: HTMLCanvasElement | null = null
 let committedCtx: CanvasRenderingContext2D | null = null
 let previewScheduled = false
+
+/** 当前显示缩放下的位图线宽：长图在手机上缩小显示时仍保持可见粗细。 */
+function currentLineWidth(): number {
+  return annotateLineWidth(size.value.width, display.value.width)
+}
+
+function currentBrushRadius(): number {
+  return annotateBrushRadius(size.value.width, display.value.width)
+}
 
 const stackStyle = computed(() => ({ width: `${display.value.width}px`, height: `${display.value.height}px` }))
 const textInputStyle = computed(() => {
@@ -553,9 +563,11 @@ function onPointerMove(e: PointerEvent) {
       const dc = drawCtx()
       if (!sc || !dc) return
       const stamped = drawing.stamped ?? 0
+      const mosaicWidth = currentLineWidth()
+      const mosaicRadius = currentBrushRadius()
       dc.setTransform(1, 0, 0, 1, -crop.value.x, -crop.value.y)
       for (let i = stamped; i < drawing.points.length; i++) {
-        applyMosaic(sc, dc, { tool: 'mosaic', color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH, points: [drawing.points[i]], radius: MOSAIC_DEFAULT_RADIUS })
+        applyMosaic(sc, dc, { tool: 'mosaic', color: ANNOTATE_COLOR, width: mosaicWidth, points: [drawing.points[i]], radius: mosaicRadius })
       }
       dc.setTransform(1, 0, 0, 1, 0, 0)
       drawing.stamped = drawing.points.length
@@ -580,9 +592,9 @@ function onPointerUp() {
 }
 
 function opFromDrawing(): AnnotateOp {
-  const common = { color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH }
+  const common = { color: ANNOTATE_COLOR, width: currentLineWidth() }
   if (drawing!.points) {
-    return { tool: tool.value as 'pen' | 'mosaic', points: [...drawing!.points], radius: MOSAIC_DEFAULT_RADIUS, ...common }
+    return { tool: tool.value as 'pen' | 'mosaic', points: [...drawing!.points], radius: currentBrushRadius(), ...common }
   }
   return { tool: tool.value as 'rect' | 'arrow', x0: drawing!.x0, y0: drawing!.y0, x1: drawing!.x1, y1: drawing!.y1, ...common }
 }
@@ -617,7 +629,7 @@ function openTextDraft(p: { x: number; y: number }) {
   const previous = textDraft.value
   const previousText = textValue.value
   if (previous && previousText.trim() !== '') {
-    ops.value.push({ tool: 'text', x: previous.x, y: previous.y, text: previousText, color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH, fontSize: annotateTextFontSize(size.value.width, display.value.width) })
+    ops.value.push({ tool: 'text', x: previous.x, y: previous.y, text: previousText, color: ANNOTATE_COLOR, width: currentLineWidth(), fontSize: annotateTextFontSize(size.value.width, display.value.width) })
     rebuildCommitted()
     preview()
   }
@@ -652,7 +664,7 @@ function commitText() {
   textValue.value = ''
   textInputEl.value?.blur()
   if (value.trim() === '') return
-  ops.value.push({ tool: 'text', x: draft.x, y: draft.y, text: value, color: ANNOTATE_COLOR, width: ANNOTATE_LINE_WIDTH, fontSize: annotateTextFontSize(size.value.width, display.value.width) })
+  ops.value.push({ tool: 'text', x: draft.x, y: draft.y, text: value, color: ANNOTATE_COLOR, width: currentLineWidth(), fontSize: annotateTextFontSize(size.value.width, display.value.width) })
   rebuildCommitted()
   preview()
 }

@@ -16,7 +16,10 @@
         :title="deviceHint(device)"
         @click="chooseDevice(device.deviceId)"
       >
-        <span class="ldw-device-name">{{ device.deviceName }}</span>
+        <span class="ldw-device-main">
+          <DevicePlatformIcon :platform="device.platform" class="ldw-device-icon" />
+          <span class="ldw-device-name">{{ device.deviceName }}</span>
+        </span>
         <span class="ldw-device-meta">
           {{ device.online ? '在线' : '离线' }}
           <template v-if="device.current"> · 本机</template>
@@ -58,6 +61,7 @@ import { useSessionStore } from '../../stores/session'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
+import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
 
 const props = withDefaults(defineProps<{
   modelValue?: string
@@ -164,12 +168,16 @@ onMounted(() => { void loadDevices() })
 .ldw-empty { color: var(--aw-ink-muted, #888); font-size: 12px; padding: 6px 2px; }
 .ldw-device-list { display: flex; flex-direction: column; gap: 4px; }
 .ldw-device, .ldw-workspace {
-  display: flex; justify-content: space-between; gap: 8px;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
   border: 1px solid var(--aw-divider-soft, #eee); background: transparent;
   border-radius: 8px; padding: 8px 10px; text-align: left; cursor: pointer;
 }
 .ldw-device.on, .ldw-workspace.on { border-color: var(--aw-accent, #3b82f6); }
 .ldw-device.disabled { opacity: 0.55; cursor: not-allowed; }
+.ldw-device-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ldw-device-icon { width: 15px; height: 15px; color: var(--aw-ink-muted, #888); }
+.ldw-device.on .ldw-device-icon { color: var(--aw-accent, #3b82f6); }
+.ldw-device-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ldw-device-name, .ldw-workspace-name { font-size: 13px; }
 .ldw-device-meta, .ldw-workspace-meta { font-size: 12px; color: var(--aw-ink-muted, #888); }
 </style>

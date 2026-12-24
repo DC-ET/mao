@@ -10,7 +10,8 @@
  */
 
 export const ANNOTATE_COLOR = '#e5484d'
-export const ANNOTATE_LINE_WIDTH = 3
+/** 标注线宽（屏幕显示像素）；位图上的实际线宽经 annotateLineWidth 随缩放放大。 */
+export const ANNOTATE_LINE_WIDTH = 4
 export const MOSAIC_DEFAULT_RADIUS = 10
 export const ANNOTATE_FONT_SIZE = 16
 /** 图片导入尺寸上限：任一边超过则等比缩放（与常见上传上限一致）。 */
@@ -85,13 +86,34 @@ export function fitDisplaySize(
 }
 
 /**
+ * 按显示缩放反推位图像素尺寸：屏幕上的视觉尺寸至少 base，
+ * 图被缩小显示时按比例放大位图值，导出缩回去后仍和屏幕上看到的一致。
+ */
+function bitmapSizeForDisplay(bitmapEdge: number, displayEdge: number, base: number): number {
+  if (bitmapEdge <= 0 || displayEdge <= 0) return base
+  const scale = Math.min(1, displayEdge / bitmapEdge)
+  return Math.max(base, Math.round(base / scale))
+}
+
+/**
  * 文字字号（位图像素）。屏幕上至少 base 像素：图被缩小显示时把字号放大，
  * 导出后再按同一比例缩回去，仍和输入框里看到的一样大。1:1 时就是 base。
  */
 export function annotateTextFontSize(bitmapEdge: number, displayEdge: number, base = ANNOTATE_FONT_SIZE): number {
-  if (bitmapEdge <= 0 || displayEdge <= 0) return base
-  const scale = Math.min(1, displayEdge / bitmapEdge)
-  return Math.max(base, Math.round(base / scale))
+  return bitmapSizeForDisplay(bitmapEdge, displayEdge, base)
+}
+
+/**
+ * 标注线宽（位图像素）。长截图在手机上被缩小到 1/3 显示时，固定 4px 位图线宽
+ * 在屏幕上只剩 1px 出头，看起来像发丝；按显示比例反推后屏幕观感恒为 base 左右。
+ */
+export function annotateLineWidth(bitmapEdge: number, displayEdge: number, base = ANNOTATE_LINE_WIDTH): number {
+  return bitmapSizeForDisplay(bitmapEdge, displayEdge, base)
+}
+
+/** 马赛克笔刷半径（位图像素），缩放口径同标注线宽。 */
+export function annotateBrushRadius(bitmapEdge: number, displayEdge: number, base = MOSAIC_DEFAULT_RADIUS): number {
+  return bitmapSizeForDisplay(bitmapEdge, displayEdge, base)
 }
 
 /**
