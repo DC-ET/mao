@@ -2399,11 +2399,27 @@ function sidebarRevealKey(): string {
   }
   const inGroup = groupedSessions.value.some((g) => g.sessions.some((s) => String(s.id) === String(id)))
   const archived = sessionStore.getSessionEntity(id)?.status === 'ARCHIVED'
-  return `std:${id}:${inGroup}:${archived}:${groupFavoritesOnly.value}`
+  // 本工作区收藏筛选只改当前页展示的行，不是导航。写进这个 key 会在关掉筛选时触发定位，
+  // 把列表推到当前打开会话所在的另一个工作区；筛选中点「返回」也会被同样拽走。
+  return `std:${id}:${inGroup}:${archived}`
 }
 
 watch(sidebarRevealKey, () => {
   void revealActiveSession(activeSessionId.value)
+})
+
+// 开关本工作区收藏筛选后，只在当前工作区里把已打开的那一行滚进视野，不改正在看的分组。
+watch(groupFavoritesOnly, async () => {
+  if (!viewingGroupKey.value || props.collapsed) return
+  const id = activeSessionId.value
+  if (!id) return
+  await nextTick()
+  if (!viewingGroupKey.value) return
+  const target = String(id)
+  const visible = groupFavoritesOnly.value
+    ? visibleGroupSessions.value.some((session) => String(session.id) === target)
+    : (viewingGroup.value?.sessions.some((session) => String(session.id) === target) ?? false)
+  if (visible) scrollSessionIntoView(target)
 })
 
 // 会话切换是明确导航（深链 / 通知 / 搜索跳转 / 点行）：过滤态下目标不在结果里时清词再定位。
