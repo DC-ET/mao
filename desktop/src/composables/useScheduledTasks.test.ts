@@ -114,6 +114,13 @@ describe('useScheduledTasks 三档分组', () => {
     expect(pausedTasks.value.map(t => t.id)).toEqual([2])
     expect(finishedTasks.value.map(t => t.id)).toEqual([3, 4])
   })
+
+  it('接口 data 不是数组时列表回落为空，避免页面读 length 崩溃', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ code: 0, data: null } as never)
+    const { fetchTasks, tasks } = useScheduledTasks()
+    await fetchTasks()
+    expect(tasks.value).toEqual([])
+  })
 })
 
 describe('useScheduledTasks.toggleStatus', () => {

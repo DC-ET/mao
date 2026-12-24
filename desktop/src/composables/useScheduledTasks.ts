@@ -97,7 +97,7 @@ export function useScheduledTasks() {
     loading.value = true
     try {
       const { data } = await api.get('/scheduled-tasks')
-      tasks.value = data
+      tasks.value = Array.isArray(data) ? data : []
     } catch {
       // interceptor handles toast
     } finally {

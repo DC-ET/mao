@@ -351,7 +351,7 @@ onUnmounted(clearPollTimer)
   bottom: 12px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--panel-blue, var(--aw-primary));
+  background: var(--panel-primary);
   opacity: 0.6;
 }
 

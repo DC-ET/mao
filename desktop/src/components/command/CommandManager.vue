@@ -422,7 +422,7 @@ async function copyContent(cmd: CommandItem) {
 
 .command-card:hover {
   border-color: var(--aw-divider);
-  box-shadow: var(--aw-shadow-card-hover, 0 2px 8px rgba(0,0,0,.1));
+  box-shadow: var(--aw-shadow-card);
 }
 
 .command-card.is-confirming {

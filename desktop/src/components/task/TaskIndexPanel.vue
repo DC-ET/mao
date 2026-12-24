@@ -331,6 +331,20 @@
                   <i v-if="showFocusDot" class="btn-dot"></i>
                 </button>
                 <button
+                  class="icon-btn refresh-btn favorite-toggle-btn l2-favorite-btn"
+                  :class="{ active: groupFavoritesOnly }"
+                  type="button"
+                  :aria-pressed="groupFavoritesOnly"
+                  :title="groupFavoritesOnly ? '显示全部会话' : '只看本工作区的收藏'"
+                  :aria-label="groupFavoritesOnly ? '显示全部会话' : '只看本工作区的收藏'"
+                  @click="toggleGroupFavorites"
+                >
+                  <el-icon :size="16">
+                    <StarFilled v-if="groupFavoritesOnly" />
+                    <Star v-else />
+                  </el-icon>
+                </button>
+                <button
                   v-if="showLocalTools"
                   class="icon-btn refresh-btn"
                   type="button"
@@ -405,7 +419,7 @@
 
           <div ref="l2ListEl" class="pane-list panel-content" @scroll="onL2Scroll">
             <TaskFilterResultList
-              v-if="listFilterActive"
+              v-if="listFilterActive && !groupFavoritesOnly"
               :sessions="listFilterSessions"
               :keyword="sessionStore.listFilterKeyword"
               :matches="sessionStore.listFilterMatches"
@@ -440,6 +454,12 @@
               :is-archiving="isArchiving"
               :retry="onListFilterSubmit"
             />
+            <div v-else-if="viewingGroup && groupFavoritesOnly && favoriteError && groupFavoriteSessions.length === 0" class="panel-error">
+              <span>收藏列表加载失败</span>
+              <button class="retry-btn" type="button" @click="loadFavorites">重试</button>
+            </div>
+            <div v-else-if="viewingGroup && groupFavoritesOnly && favoriteLoading && groupFavoriteSessions.length === 0" class="panel-loading">加载中</div>
+            <div v-else-if="viewingGroup && groupFavoritesOnly && visibleGroupSessions.length === 0" class="panel-empty">{{ groupFavoriteEmptyText }}</div>
             <div v-else-if="viewingGroup && visibleGroupSessions.length === 0" class="empty-state">
               <div class="empty-icon">
                 <el-icon :size="20"><ChatLineRound /></el-icon>
@@ -625,6 +645,8 @@ const editingSessionId = ref<string | null>(null)
 const editingTitle = ref('')
 /** 标准模式第二层正在查看的分组；null 停在分组列表。 */
 const viewingGroupKey = ref<string | null>(null)
+/** 工作区会话列表内的收藏筛选：留在当前分组，只展示本工作区已收藏会话。 */
+const groupFavoritesOnly = ref(false)
 const l1Scrolled = ref(false)
 const l2Scrolled = ref(false)
 const l1ListEl = ref<HTMLElement | null>(null)
@@ -766,6 +788,7 @@ const focusMainSessions = computed(() => {
 /** 收藏视图（技术方案 2026-12-23）：顶部星标进入，跨工作区平铺全部收藏会话。 */
 function enterFavorite() {
   if (props.listMode === 'favorite') return
+  // 从工作区会话列表直接进收藏：先离开当前分组，轨道滑回第一层收藏列表。
   viewingGroupKey.value = null
   emit('update:listMode', 'favorite')
 }
@@ -783,6 +806,20 @@ function toggleFavoriteMode() {
     return
   }
   enterFavorite()
+}
+
+/** 工作区会话列表：星标只筛本工作区收藏，不跳到跨工作区收藏页。 */
+function toggleGroupFavorites() {
+  if (groupFavoritesOnly.value) {
+    groupFavoritesOnly.value = false
+    listFilterInput.value = ''
+    return
+  }
+  if (selecting.value) exitSelectMode()
+  if (listFilterActive.value) sessionStore.clearListFilter()
+  listFilterInput.value = ''
+  groupFavoritesOnly.value = true
+  void loadFavorites()
 }
 
 const favoriteError = ref(false)
@@ -1336,6 +1373,14 @@ function stepBackWithinPanel(): boolean {
     listFilterInput.value = ''
     return true
   }
+  if (groupFavoritesOnly.value && listFilterInput.value.trim()) {
+    listFilterInput.value = ''
+    return true
+  }
+  if (groupFavoritesOnly.value) {
+    groupFavoritesOnly.value = false
+    return true
+  }
   // 行内编辑态：Esc 不做面板动作，返回手势同样吞掉，等编辑自己收尾
   if (editingSessionId.value || renamingGroupKey.value) return true
   if (isDetail.value) {
@@ -1620,7 +1665,7 @@ async function revealActiveSession(id: string | null, navigation = false) {
   // 不在结果里（深链 / 顶部搜索跳转 / 新建会话）→ 先清空关键词再走原定位流程（定位即查看）。
   // 清词只对明确导航生效：watcher 还会被收合 / inGroup / 归档翻转触发（sidebarRevealKey），
   // 那些不是导航，目标不在结果里时应保持关键词不动，否则侧栏抽屉一开合关键词就没了。
-  if (listFilterActive.value) {
+  if (listFilterActive.value && !groupFavoritesOnly.value) {
     const rowId = listFilterRowId(id)
     if (rowId != null && sessionStore.listFilterIds.includes(rowId)) {
       scrollSessionIntoView(rowId)
@@ -1628,6 +1673,23 @@ async function revealActiveSession(id: string | null, navigation = false) {
     }
     if (!navigation) return
     sessionStore.clearListFilter()
+  }
+
+  if (groupFavoritesOnly.value) {
+    const target = String(id)
+    if (visibleGroupSessions.value.some((s) => String(s.id) === target)) {
+      await nextTick()
+      if (token !== revealToken) return
+      scrollSessionIntoView(target)
+      return
+    }
+    if (!navigation) return
+    groupFavoritesOnly.value = false
+    listFilterInput.value = ''
+    await nextTick()
+    if (token !== revealToken) return
+    await revealActiveSession(id, true)
+    return
   }
 
   if (props.listMode === 'favorite') {
@@ -1849,11 +1911,32 @@ watch(
   },
 )
 
-const visibleGroupSessions = computed(() => viewingGroup.value?.sessions ?? [])
+/** 当前工作区的收藏会话：用收藏全量投影按分组键过滤，避免只筛到已加载的那一页。 */
+const groupFavoriteSessions = computed(() => {
+  const key = viewingGroupKey.value
+  if (!key) return []
+  return favoriteSessions.value.filter((session) => cloudGroupKey(session) === key)
+})
+
+const visibleGroupSessions = computed(() => {
+  if (!groupFavoritesOnly.value) return viewingGroup.value?.sessions ?? []
+  const q = listFilterInput.value.trim().toLowerCase()
+  if (!q) return groupFavoriteSessions.value
+  return groupFavoriteSessions.value.filter((session) => {
+    const title = (session.title ?? '').toLowerCase()
+    const sub = (session.lastUserText ?? session.summary ?? '').toLowerCase()
+    return title.includes(q) || sub.includes(q)
+  })
+})
+
+const groupFavoriteEmptyText = computed(() =>
+  listFilterInput.value.trim() ? '没有匹配的收藏会话' : '这个工作区还没有收藏的会话'
+)
 
 const l2Meta = computed(() => {
   const group = viewingGroup.value
   if (!group) return ''
+  if (groupFavoritesOnly.value) return `${groupFavoriteSessions.value.length} 个收藏`
   const total = sessionStore.getGroupMeta(group.key)?.total || group.sessions.length
   return `${total} 个会话`
 })
@@ -1866,6 +1949,10 @@ watch(groupedSessions, (groups) => {
   if (viewingGroupKey.value && !groups.some((group) => group.key === viewingGroupKey.value)) {
     viewingGroupKey.value = null
   }
+})
+
+watch([() => props.listMode, viewingGroupKey], () => {
+  groupFavoritesOnly.value = false
 })
 
 // --- 列表过滤（技术方案 2026-12-20 §5.6）：聚焦第一层搜全部工作区，标准第二层只搜本工作区 ---
@@ -1885,9 +1972,11 @@ const listFilterScope = computed<ListFilterScope>(() => ({
   groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
 }))
 const listFilterMaxDays = ref(DEFAULT_SESSION_SEARCH_LIMITS.maxDays)
-const listFilterPlaceholderText = computed(() =>
-  props.listMode === 'favorite' ? '在收藏中搜索' : listFilterPlaceholder(listFilterScoped.value)
-)
+const listFilterPlaceholderText = computed(() => {
+  if (props.listMode === 'favorite') return '在收藏中搜索'
+  if (groupFavoritesOnly.value) return '搜索本工作区的收藏'
+  return listFilterPlaceholder(listFilterScoped.value)
+})
 const listFilterScopeNoteText = computed(() => listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
 const listFilterEmptyTip = computed(() =>
   listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`)
@@ -1951,24 +2040,24 @@ watch(() => sessionStore.listFilterIds, () => {
 
 function onListFilterInput(value: string) {
   listFilterInput.value = value
-  if (props.listMode === 'favorite') return
+  if (props.listMode === 'favorite' || groupFavoritesOnly.value) return
   sessionStore.setListFilterKeyword(value, listFilterScope.value)
 }
 
 function onListFilterSubmit() {
-  if (props.listMode === 'favorite') return
+  if (props.listMode === 'favorite' || groupFavoritesOnly.value) return
   sessionStore.runListFilterNow(listFilterScope.value)
 }
 
 function onListFilterClear() {
   listFilterInput.value = ''
-  if (props.listMode === 'favorite') return
+  if (props.listMode === 'favorite' || groupFavoritesOnly.value) return
   sessionStore.clearListFilter()
 }
 
 function onListFilterEscape(e: KeyboardEvent) {
   // 有关键词时这一下 Esc 只清空关键词、停在当前范围；不再向上冒泡触发「返回」
-  if (props.listMode === 'favorite') {
+  if (props.listMode === 'favorite' || groupFavoritesOnly.value) {
     if (listFilterInput.value.trim()) {
       e.stopPropagation()
       listFilterInput.value = ''
@@ -2310,7 +2399,7 @@ function sidebarRevealKey(): string {
   }
   const inGroup = groupedSessions.value.some((g) => g.sessions.some((s) => String(s.id) === String(id)))
   const archived = sessionStore.getSessionEntity(id)?.status === 'ARCHIVED'
-  return `std:${id}:${inGroup}:${archived}`
+  return `std:${id}:${inGroup}:${archived}:${groupFavoritesOnly.value}`
 }
 
 watch(sidebarRevealKey, () => {
@@ -2367,7 +2456,7 @@ async function fillVisibleGroup() {
   const group = viewingGroup.value
   if (!el || !group || props.collapsed || el.clientHeight <= 0) return
   // 过滤态下这一屏渲染的是过滤结果，量它的高度会把整个底层分组串行拉完还看不见（对齐 fillVisibleDone）
-  if (listFilterActive.value) return
+  if (listFilterActive.value || groupFavoritesOnly.value) return
   const meta = sessionStore.getGroupMeta(group.key)
   if (!meta?.hasMore || sessionStore.isGroupLoadingMore(group.key)) return
   if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) return
@@ -2399,6 +2488,7 @@ function enterGroup(key: string) {
 
 function leaveGroup() {
   if (selecting.value) exitSelectMode()
+  groupFavoritesOnly.value = false
   viewingGroupKey.value = null
   l2Scrolled.value = false
 }

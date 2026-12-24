@@ -87,6 +87,8 @@ async function mockLoggedInDesktopApi(page: Page, onSearch?: (keyword: string, d
       data = { localDevices: [], onlineClients: [] }
     } else if (pathname.endsWith('/agents') || pathname.endsWith('/models/default')) {
       data = pathname.endsWith('/models/default') ? { id: 1, name: 'Default Model' } : []
+    } else if (pathname.endsWith('/scheduled-tasks') || pathname.endsWith('/signal-watchers')) {
+      data = []
     } else if (/\/sessions\/\d+\/messages$/.test(pathname)) {
       // 定位流程：搜索命中跳转后，任务页按 aroundMessageId 拉取命中消息所在轮次（useMessageLocate）
       const around = url.searchParams.get('aroundMessageId')
@@ -687,8 +689,8 @@ test.describe('Desktop - Signal watcher form', () => {
     await page.goto('/settings/automation?tab=signal')
     await expect(page.getByRole('heading', { name: '信号哨兵' })).toBeVisible({ timeout: 15_000 })
 
-    // 新建对话框
-    await page.locator('.create-btn').click()
+    // 新建对话框。自动化页同时挂着定时任务与信号哨兵两个子页（v-show），两边都有 .create-btn。
+    await page.getByRole('button', { name: '新建哨兵' }).click()
     const dialog = page.locator('.signal-dialog')
     await expect(dialog).toBeVisible()
 
@@ -1122,7 +1124,7 @@ test.describe('Desktop Notification Settings', () => {
     await expect(page.getByRole('heading', { name: '消息通知' })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText('每日运营摘要')).toHaveCount(0)
     await expect(page.getByText('站内收件箱')).toHaveCount(0)
-    const section = page.locator('.event-section')
+    const section = page.locator('.event-list')
     await expect(section).toBeVisible()
     for (const name of ['任务完成', '任务失败', '提问待答', '审批待办', '预算提醒', '开放调用失败', '定时任务暂停', '触发器停用', '哨兵停用', 'Token 停用', '微信超窗']) {
       // Element Plus 把 role=switch 放在隐藏的原生 checkbox 上，可见性看外层开关。
@@ -1137,7 +1139,7 @@ test.describe('Desktop Notification Settings', () => {
     await mockNotificationSettingsApi(page)
     await page.goto('/settings/notifications')
     await expect(page.getByRole('heading', { name: '消息通知' })).toBeVisible({ timeout: 10_000 })
-    const section = page.locator('.event-section')
+    const section = page.locator('.event-list')
     const put = page.waitForRequest(req => req.method() === 'PUT' && req.url().includes('/user-preferences/notification-events'))
     await section.locator('.el-switch:has(input[aria-label="任务失败"])').click()
     const req = await put

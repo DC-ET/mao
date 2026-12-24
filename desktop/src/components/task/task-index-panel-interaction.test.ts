@@ -1883,6 +1883,126 @@ describe('TaskIndexPanel 收藏视图', () => {
     expect(modes).toContain('standard')
     b.app.unmount()
   })
+
+  it('工作区会话列表点星标留在当前页，只展示本工作区收藏', async () => {
+    store.sessions = [
+      { ...row('1'), isFavorite: true },
+      row('2'),
+      { ...row('3'), isFavorite: true, executionMode: 'LOCAL', workspace: '/tmp/other' },
+    ]
+    store.favoriteSessions = [
+      { ...row('1'), isFavorite: true },
+      { ...row('3'), isFavorite: true, executionMode: 'LOCAL', workspace: '/tmp/other' },
+    ]
+    const listMode = ref<'standard' | 'focus' | 'folded' | 'favorite'>('standard')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        return () => h(TaskIndexPanel as any, {
+          collapsed: false,
+          listMode: listMode.value,
+          'onUpdate:listMode': (mode: 'standard' | 'focus' | 'folded' | 'favorite') => { listMode.value = mode },
+          onToggle: () => {},
+          onNewTask: () => {},
+          onNewTaskFromGroup: () => {},
+        })
+      },
+    })
+    app.use(createPinia())
+    app.mount(host)
+    await tick()
+    expect(q(host, '.pane-groups .l2-favorite-btn')).toBeNull()
+    const tempGroup = qa(host, '.pane-groups .group-header').find((el) => el.textContent?.includes('临时工作区'))
+    expect(tempGroup).toBeTruthy()
+    tempGroup!.click()
+    await tick()
+
+    const btn = q(host, '.pane-detail .l2-favorite-btn')!
+    expect(btn).toBeTruthy()
+    expect(btn.getAttribute('aria-label')).toBe('只看本工作区的收藏')
+    const headerIcons = qa(host, '.pane-detail .header-actions button')
+    expect(headerIcons[0].classList.contains('l2-focus-btn')).toBe(true)
+    expect(headerIcons[1]).toBe(btn)
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id')).sort()).toEqual(['1', '2'])
+
+    btn.click()
+    await tick()
+    expect(listMode.value).toBe('standard')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(q(host, '.pane-detail .l2-title')!.textContent).toBe('临时工作区')
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['1'])
+    expect(q(host, '.pane-detail .l2-meta')!.textContent).toBe('1 个收藏')
+    expect(store.fetchFavoriteSessions).toHaveBeenCalled()
+    expect(btn.getAttribute('aria-pressed')).toBe('true')
+
+    btn.click()
+    await tick()
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id')).sort()).toEqual(['1', '2'])
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+    app.unmount()
+  })
+
+  it('工作区收藏筛选下搜索只做本地过滤，不走服务端扫描', async () => {
+    store.sessions = [
+      { ...row('1'), isFavorite: true, title: '收藏甲', summary: '收藏甲' },
+      { ...row('2'), isFavorite: true, title: '收藏乙', summary: '收藏乙' },
+      row('3'),
+    ]
+    store.favoriteSessions = [
+      { ...row('1'), isFavorite: true, title: '收藏甲', summary: '收藏甲' },
+      { ...row('2'), isFavorite: true, title: '收藏乙', summary: '收藏乙' },
+    ]
+    const { host, app } = mountPanel('standard')
+    await tick()
+    await openGroup(host)
+    q(host, '.pane-detail .l2-favorite-btn')!.click()
+    await tick()
+    const input = q(host, '.pane-detail .list-search-input') as HTMLInputElement
+    input.value = '收藏甲'
+    input.dispatchEvent(new Event('input'))
+    await tick(350)
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['1'])
+    expect(filterSessionsMock).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('折叠区里的工作区会话列表同样能只看本工作区收藏', async () => {
+    const workspace = '/opt/mao-data/workspace/1/projects/a'
+    store.sessions = [
+      { ...row('1'), workspace, isFavorite: true },
+      { ...row('2'), workspace },
+    ]
+    store.favoriteSessions = [{ ...row('1'), workspace, isFavorite: true }]
+    foldedGroupsRef.current = new Set([`CLOUD:${workspace}`])
+    const listMode = ref<'standard' | 'focus' | 'folded' | 'favorite'>('folded')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        return () => h(TaskIndexPanel as any, {
+          collapsed: false,
+          listMode: listMode.value,
+          'onUpdate:listMode': (mode: 'standard' | 'focus' | 'folded' | 'favorite') => { listMode.value = mode },
+          onToggle: () => {},
+          onNewTask: () => {},
+          onNewTaskFromGroup: () => {},
+        })
+      },
+    })
+    app.use(createPinia())
+    app.mount(host)
+    await tick()
+    await openGroup(host)
+    expect(q(host, '.pane-detail .l2-favorite-btn')).toBeTruthy()
+
+    q(host, '.pane-detail .l2-favorite-btn')!.click()
+    await tick()
+    expect(listMode.value).toBe('folded')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['1'])
+    app.unmount()
+  })
   let modes: string[] = []
   beforeEach(() => { modes = [] })
 
