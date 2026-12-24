@@ -7,11 +7,6 @@
     @close="emit('update:visible', false)"
   >
     <div class="sw-members">
-      <div v-if="canManage" class="sw-rename">
-        <el-input v-model="renameDraft" maxlength="64" placeholder="共享工作区名称" />
-        <el-button type="primary" :disabled="renaming || !renameDraft.trim()" @click="rename">保存名称</el-button>
-      </div>
-
       <div v-if="canManage" class="sw-add">
         <el-input
           v-model="keyword"
@@ -57,7 +52,6 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import type { SharedWorkspaceMemberCandidateVO, SharedWorkspaceMemberVO, SharedWorkspaceRole, SharedWorkspaceVO } from '@mao/contracts'
 import { api } from '../../api'
 import { SHARED_WORKSPACE_ROLE_LABELS } from '../../utils/sharedWorkspaceLabels'
@@ -70,16 +64,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:visible': [value: boolean]
-  renamed: [name: string]
 }>()
 
 const loading = ref(false)
-const renaming = ref(false)
 const workspace = ref<SharedWorkspaceVO | null>(null)
 const members = ref<SharedWorkspaceMemberVO[]>([])
 const candidates = ref<SharedWorkspaceMemberCandidateVO[]>([])
 const keyword = ref('')
-const renameDraft = ref('')
 
 const title = computed(() => workspace.value?.name ? `成员 · ${workspace.value.name}` : '共享工作区成员')
 const canManage = computed(() => workspace.value?.role === 'ADMIN')
@@ -92,24 +83,10 @@ async function load() {
     const listRes = await api.get('/shared-workspaces')
     const rows = Array.isArray(listRes.data) ? listRes.data as SharedWorkspaceVO[] : []
     workspace.value = rows.find(r => r.id === props.workspaceId) ?? null
-    renameDraft.value = workspace.value?.name ?? ''
     const memberRes = await api.get(`/shared-workspaces/${props.workspaceId}/members`)
     members.value = Array.isArray(memberRes.data) ? memberRes.data : []
   } finally {
     loading.value = false
-  }
-}
-
-async function rename() {
-  if (props.workspaceId == null) return
-  renaming.value = true
-  try {
-    const { data } = await api.patch(`/shared-workspaces/${props.workspaceId}`, { name: renameDraft.value })
-    workspace.value = data
-    emit('renamed', data?.name ?? renameDraft.value)
-    ElMessage.success('已更新共享名称')
-  } finally {
-    renaming.value = false
   }
 }
 
@@ -148,7 +125,7 @@ watch(() => [props.visible, props.workspaceId] as const, ([open]) => {
 
 <style scoped>
 .sw-members { display: flex; flex-direction: column; gap: 12px; }
-.sw-rename, .sw-add { display: flex; flex-direction: column; gap: 8px; }
+.sw-add { display: flex; flex-direction: column; gap: 8px; }
 .sw-candidates { display: flex; flex-direction: column; gap: 4px; }
 .sw-candidate {
   display: flex; justify-content: space-between; gap: 8px;

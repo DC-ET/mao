@@ -43,11 +43,12 @@
             :aria-pressed="source === 'existing' && p === selectedProject"
             @click="pickProject(p)"
           >
-            <!-- 工作区头像：与任务面板分组同一事实源（自定义头像 > 通道品牌 > 云端图标），审查追加项 -->
-            <span class="pp-avatar" :class="`tone-${avatarTone(workspaceGroupKey(p))}`">
+            <!-- 工作区头像：与任务面板分组同一事实源（自定义头像 > 通道品牌 > 共享工作区默认头像 > 云端图标），审查追加项 -->
+            <span class="pp-avatar" :class="[`tone-${avatarTone(workspaceGroupKey(p))}`, { 'is-shared': workspaceIconKind(p) === 'shared' }]">
               <img v-if="workspaceAvatarUrl(p)" class="pp-avatar-img" :src="workspaceAvatarUrl(p)" alt="" />
               <img v-else-if="workspaceIconKind(p) === 'feishu'" class="pp-avatar-brand" :src="feishuLogo" alt="" />
               <img v-else-if="workspaceIconKind(p) === 'dingtalk'" class="pp-avatar-brand" :src="dingtalkLogo" alt="" />
+              <SharedWorkspaceGlyph v-else-if="workspaceIconKind(p) === 'shared'" class="pp-avatar-icon" />
               <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
               </svg>
@@ -186,6 +187,7 @@ import { useSessionStore } from '../../stores/session'
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { avatarTone } from '../task/sidebarVisual'
+import SharedWorkspaceGlyph from '../common/SharedWorkspaceGlyph.vue'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'

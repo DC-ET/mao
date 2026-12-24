@@ -91,6 +91,21 @@
 [data-theme="dark"] .pp-avatar.tone-rose { background: linear-gradient(145deg, #421c2a, #331520); color: #f58ba9; }
 [data-theme="dark"] .pp-avatar.tone-slate { background: linear-gradient(145deg, #2c2f36, #23262c); color: #9ea6b5; }
 
+/* 共享工作区默认头像：与任务面板 task-index-panel.css 的 .avatar-kind.kind-shared.is-main 同一套配色与剪影，
+   自定义头像时底色被图片盖住，不受影响 */
+.pp-avatar.is-shared {
+  color: #fff;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(145deg, #5b93f5 0%, #6267f2 52%, #8a5cf0 100%);
+}
+
+[data-theme="dark"] .pp-avatar.is-shared {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(145deg, #4a78d8 0%, #5053d0 52%, #6f47cf 100%);
+}
+
 .pp-item-name {
   flex: 1 1 auto;
   min-width: 0;

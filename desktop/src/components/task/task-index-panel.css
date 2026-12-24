@@ -524,6 +524,9 @@
 .task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
 .task-index-panel .avatar-kind.kind-fold { color: var(--panel-muted); }
+/* 共享工作区（自定义头像时的右下角小标）：实心双人剪影，取靛蓝与主头像磁贴同色系 */
+.task-index-panel .avatar-kind.kind-shared { color: #5b5fe0; }
+[data-theme="dark"] .task-index-panel .avatar-kind.kind-shared { color: #a9adff; }
 
 /* 折叠区入口头像：实色深底 + 反白图标，与普通字母/图标磁贴（浅色渐变）区分出「系统入口」语义 */
 .task-index-panel .fold-entry-row .avatar {
@@ -586,6 +589,31 @@
 [data-theme="dark"] .task-index-panel .avatar-kind.kind-temp.is-main {
   background: linear-gradient(145deg, #57452b, #40321e);
   color: #f2ede2;
+}
+
+/* 共享工作区默认头像：蓝→靛→紫实色磁贴 + 白色双人剪影。
+   其他 kind 都是「白底 + 彩色线性图标」，这里用实色磁贴把「多人共用」抬成一眼可辨的身份，
+   与折叠区 / 临时工作区的「深底 + 白线」系统入口观感同源，靠蓝紫渐变与剪影形状区分。
+   顶部叠一层高光给磁贴一点光泽，投影带同色系让磁贴浮在列表上 */
+.task-index-panel .avatar-kind.kind-shared.is-main {
+  color: #fff;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(145deg, #5b93f5 0%, #6267f2 52%, #8a5cf0 100%);
+  box-shadow: inset 0 0 0 1px rgba(40, 48, 140, 0.16), 0 1px 2px rgba(60, 64, 190, 0.28);
+}
+
+/* 实心剪影比线性图标视觉更重，比例略放大一档才与相邻图标等大 */
+.task-index-panel .avatar-kind.kind-shared.is-main svg {
+  width: 54%;
+  height: 54%;
+}
+
+[data-theme="dark"] .task-index-panel .avatar-kind.kind-shared.is-main {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(145deg, #4a78d8 0%, #5053d0 52%, #6f47cf 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
 .task-index-panel .avatar-count {

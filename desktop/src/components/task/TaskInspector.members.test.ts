@@ -144,7 +144,7 @@ describe('TaskInspector 共享工作区成员入口', () => {
     const { host, unmount } = await mount('2140')
     const btn = host.querySelector('.workspace-members-btn') as HTMLButtonElement | null
     expect(btn).toBeTruthy()
-    expect(btn!.textContent?.trim()).toBe('成员')
+    expect(btn!.textContent?.trim()).toBe('管理')
     expect(btn!.classList.contains('workspace-copy-btn')).toBe(false)
     expect(btn!.getAttribute('aria-label')).toBe('管理共享工作区成员')
     const row = btn!.closest('.card-eyebrow-row')

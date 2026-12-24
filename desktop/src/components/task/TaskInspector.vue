@@ -254,7 +254,7 @@
                 title="管理共享工作区成员"
                 aria-label="管理共享工作区成员"
                 @click="sharedMembersVisible = true"
-              >成员</button>
+              >管理</button>
             </div>
             <div class="workspace-rows">
               <div

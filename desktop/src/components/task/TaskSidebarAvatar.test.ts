@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+/**
+ * 共享工作区默认头像：专属实色磁贴 + 双人剪影（SharedWorkspaceGlyph），
+ * 不再回落到其他 kind 共用的线性文件夹；自定义头像时剪影退化成右下角小标。
+ */
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createApp, h } from 'vue'
+import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
+import type { GroupIconKind } from '../../utils/cloud-project'
+
+function mount(props: { kind: GroupIconKind; imageUrl?: string }) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp({ render: () => h(TaskSidebarAvatar, { mark: '', tone: 'slate', ...props }) })
+  app.mount(host)
+  return { host, unmount: () => app.unmount() }
+}
+
+describe('TaskSidebarAvatar 共享工作区默认头像', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('无自定义头像：剪影铺满头像，标题为共享工作区', () => {
+    const { host, unmount } = mount({ kind: 'shared' })
+    const kind = host.querySelector('.avatar-kind') as HTMLElement
+    expect(kind.classList.contains('kind-shared')).toBe(true)
+    expect(kind.classList.contains('is-main')).toBe(true)
+    expect(kind.getAttribute('title')).toBe('共享工作区')
+    expect(kind.querySelector('svg.shared-workspace-glyph')).toBeTruthy()
+    expect(kind.querySelectorAll('svg').length).toBe(1)
+    unmount()
+  })
+
+  it('有自定义头像：图片在上，剪影退化为右下角小标', () => {
+    const { host, unmount } = mount({ kind: 'shared', imageUrl: 'https://example.com/a.png' })
+    const kind = host.querySelector('.avatar-kind') as HTMLElement
+    expect(kind.classList.contains('is-main')).toBe(false)
+    expect(kind.querySelector('svg.shared-workspace-glyph')).toBeTruthy()
+    expect(host.querySelector('img.avatar-photo')).toBeTruthy()
+    unmount()
+  })
+
+  it('其他 kind 不出现共享剪影', () => {
+    const { host, unmount } = mount({ kind: 'folder' })
+    expect(host.querySelector('.avatar-kind.kind-folder')).toBeTruthy()
+    expect(host.querySelector('svg.shared-workspace-glyph')).toBeNull()
+    unmount()
+  })
+})
