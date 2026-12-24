@@ -112,6 +112,7 @@ export class FeedbackService {
     private readonly sessionAgentLookup: (sessionId: number) => Promise<number | null> = async () => null,
     /** 事务内回写反馈状态用的连接来源（db.transaction 把连接包成新 Db 传回调）。 */
     private readonly db: Db | null = null,
+    private readonly sessionAccessLookup?: (userId: number, sessionId: number) => Promise<boolean>,
   ) {}
 
   async dislike(userId: number, messageId: number, reason: string, source: FeedbackSource = 'desktop'): Promise<void> {
@@ -172,7 +173,8 @@ export class FeedbackService {
       throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
     }
     if (owner !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');
+      const allowed = this.sessionAccessLookup != null ? await this.sessionAccessLookup(userId, sessionId) : false;
+      if (!allowed) throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');
     }
     return this.repository.listMessageIdsBySession(sessionId);
   }
@@ -273,7 +275,8 @@ export class FeedbackService {
       throw new BusinessException(ErrorCode.MESSAGE_NOT_FOUND);
     }
     if (ownership.userId !== userId) {
-      throw new BusinessException(ErrorCode.MESSAGE_ACCESS_DENIED);
+      const allowed = this.sessionAccessLookup != null ? await this.sessionAccessLookup(userId, ownership.sessionId) : false;
+      if (!allowed) throw new BusinessException(ErrorCode.MESSAGE_ACCESS_DENIED);
     }
     return ownership;
   }

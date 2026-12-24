@@ -100,7 +100,7 @@ import { computed, ref } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import AgentSelector from '../task/AgentSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
-import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, isHttpsGitUrl, sharedWorkspaceIdFromOptionValue, validateProjectSlug } from '../../utils/cloud-project'
 import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
@@ -135,7 +135,7 @@ const props = defineProps<{
 }>()
 
 /** LOCAL radio 与居中态面板同一显隐口径：Electron 可挑目录；浏览器需已有本地工作区条目 */
-const showLocalOption = computed(() => true)
+const showLocalOption = computed(() => sharedWorkspaceIdFromOptionValue(props.cloudProjectKey) == null)
 
 /** LOCAL radio 的 tooltip 按端分叉：Electron 本机执行；浏览器复用已有工作区（绑定设备执行） */
 const localTooltip = computed(() => {
@@ -155,6 +155,11 @@ async function pickLocalDirectory() {
 /** 弹层触发钮的摘要文案：显式/通道工作区用 dirName（别名 > 推导标签 > 尾段），其余走 indicator */
 const triggerLabel = computed(() => {
   if (props.workspace) return props.dirName || cloudWorkspaceIndicator('CLOUD', props.workspace, undefined)
+  const sharedId = sharedWorkspaceIdFromOptionValue(props.cloudProjectKey)
+  if (sharedId != null) {
+    const picked = (props.cloudProjects ?? []).find(p => p.kind === 'shared' && p.sharedWorkspaceId === sharedId)
+    if (picked) return picked.name
+  }
   return cloudWorkspaceIndicator('CLOUD', props.workspace, undefined, {
     draftProjectKey: props.cloudProjectKey,
     workspaceMode: props.workspaceMode,
@@ -166,7 +171,7 @@ const triggerLabel = computed(() => {
 const triggerWarn = computed(() => {
   if (props.workspace) return false
   if (props.workspaceMode === 'git') return !isHttpsGitUrl(props.gitCloneUrl || '')
-  if (props.workspaceMode === 'new' && props.cloudProjectKey) return !!validateProjectSlug(props.cloudProjectKey)
+  if (props.workspaceMode === 'new' && props.cloudProjectKey && sharedWorkspaceIdFromOptionValue(props.cloudProjectKey) == null) return !!validateProjectSlug(props.cloudProjectKey)
   return false
 })
 

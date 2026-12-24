@@ -310,7 +310,7 @@ describe('StreamingWsHandler 预算 BLOCK 闸门（§5.7）', () => {
     await h.handler.autoConsumeQueue(11, 7);
     expect(h.messageQueueService.enqueueHead).not.toHaveBeenCalled();
     expect(h.noticeQueueBlocked).not.toHaveBeenCalled();
-    expect(h.sessionService.saveMessage).toHaveBeenCalledWith(11, 'USER', '#{next}#', null, null, null, 0, null);
+    expect(h.sessionService.saveMessage).toHaveBeenCalledWith(11, 'USER', '#{next}#', null, null, null, 0, null, null, 7);
     await h.executor.runAll();
   });
 

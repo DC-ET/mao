@@ -160,6 +160,7 @@ export class StreamingWsRegistry {
   private readonly sessionToUser = new Map<string, number>();
   private readonly sessionToClientType = new Map<string, string>();
   private readonly userSubscriptions = new Map<number, Set<number>>();
+  private readonly sessionSubscribers = new Map<number, Set<number>>();
   private readonly activeToolCalls = new Map<number, Map<string, Record<string, unknown>>>();
   /** 当前处于思考阶段（thinking_start ~ thinking_end）的会话，重连快照恢复用。 */
   private readonly thinkingSessions = new Set<number>();
@@ -384,10 +385,54 @@ export class StreamingWsRegistry {
       this.userSubscriptions.set(userId, set);
     }
     set.add(sessionId);
+    let users = this.sessionSubscribers.get(sessionId);
+    if (!users) {
+      users = new Set();
+      this.sessionSubscribers.set(sessionId, users);
+    }
+    users.add(userId);
   }
 
   unsubscribe(userId: number, sessionId: number): void {
     this.userSubscriptions.get(userId)?.delete(sessionId);
+    const users = this.sessionSubscribers.get(sessionId);
+    users?.delete(userId);
+    if (users != null && users.size === 0) this.sessionSubscribers.delete(sessionId);
+  }
+
+  listSessionSubscribers(sessionId: number): number[] {
+    return [...(this.sessionSubscribers.get(sessionId) ?? [])];
+  }
+
+  sendToSessionAudience(sessionId: number, fallbackUserId: number, event: WsEvent, fanout: boolean): void {
+    if (!fanout) {
+      this.send(fallbackUserId, event);
+      return;
+    }
+    const subscribers = this.listSessionSubscribers(sessionId);
+    const targets = subscribers.length > 0 ? subscribers : [fallbackUserId];
+    for (const uid of new Set(targets)) this.send(uid, event);
+  }
+
+  async sendToSessionAudienceWithResult(
+    sessionId: number,
+    fallbackUserId: number,
+    event: WsEvent,
+    fanout: boolean,
+  ): Promise<WsDeliveryResult> {
+    if (!fanout) return this.sendWithResult(fallbackUserId, event);
+    const subscribers = this.listSessionSubscribers(sessionId);
+    const targets = subscribers.length > 0 ? [...new Set(subscribers)] : [fallbackUserId];
+    let targetCount = 0;
+    let successCount = 0;
+    let failureCount = 0;
+    for (const uid of targets) {
+      const result = await this.sendWithResult(uid, event);
+      targetCount += result.targetCount;
+      successCount += result.successCount;
+      failureCount += result.failureCount;
+    }
+    return { targetCount, successCount, failureCount };
   }
 
   isSubscribed(userId: number, sessionId: number): boolean {
@@ -986,4 +1031,54 @@ export class StreamingWsRegistry {
     if (clientType?.toLowerCase() === 'embed') return 'embed';
     return 'browser';
   }
+}
+
+type SessionAudienceEvent = {
+  type: string;
+  sessionId: number | null;
+  data: unknown;
+};
+
+type SessionAudienceRegistry = {
+  send(userId: number, event: SessionAudienceEvent): void;
+  sendWithResult?(userId: number, event: SessionAudienceEvent): Promise<WsDeliveryResult>;
+  sendToSessionAudience?(sessionId: number, fallbackUserId: number, event: SessionAudienceEvent, fanout: boolean): void;
+  sendToSessionAudienceWithResult?(
+    sessionId: number,
+    fallbackUserId: number,
+    event: SessionAudienceEvent,
+    fanout: boolean,
+  ): Promise<WsDeliveryResult>;
+};
+
+/** 生产走订阅扇出；单测桩只有 send 时回落属主投递。 */
+export function sendToSessionAudienceCompat(
+  registry: SessionAudienceRegistry,
+  sessionId: number,
+  fallbackUserId: number,
+  event: SessionAudienceEvent,
+  fanout: boolean,
+): void {
+  if (typeof registry.sendToSessionAudience === 'function') {
+    registry.sendToSessionAudience(sessionId, fallbackUserId, event, fanout);
+    return;
+  }
+  registry.send(fallbackUserId, event);
+}
+
+export async function sendToSessionAudienceWithResultCompat(
+  registry: SessionAudienceRegistry,
+  sessionId: number,
+  fallbackUserId: number,
+  event: SessionAudienceEvent,
+  fanout: boolean,
+): Promise<WsDeliveryResult> {
+  if (typeof registry.sendToSessionAudienceWithResult === 'function') {
+    return registry.sendToSessionAudienceWithResult(sessionId, fallbackUserId, event, fanout);
+  }
+  if (typeof registry.sendWithResult === 'function') {
+    return registry.sendWithResult(fallbackUserId, event);
+  }
+  registry.send(fallbackUserId, event);
+  return { targetCount: 1, successCount: 1, failureCount: 0 };
 }

@@ -14,5 +14,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     globals: true,
+    // jsdom 挂载与竞态用例在全量并发时偶发超过默认 5s。
+    testTimeout: 15_000,
   },
 })

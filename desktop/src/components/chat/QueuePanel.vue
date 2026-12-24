@@ -47,6 +47,7 @@
         </span>
         <div class="queue-item-content">
           <span class="queue-index">{{ index + 1 }}.</span>
+          <span v-if="item.msg.userName" class="queue-user">{{ item.msg.userName }}</span>
           <span class="queue-text">
             <template v-for="(seg, segIdx) in item.segments" :key="segIdx">
               <span v-if="seg.type === 'quote'" class="queue-quote">{{ seg.content }}</span>

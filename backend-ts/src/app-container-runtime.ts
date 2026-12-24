@@ -25,6 +25,7 @@ import { DockerSendBytesBridge } from './harness/container/read-bytes-bridge.js'
 import { RoutingMcpClientManager } from './harness/container/routing-mcp-client-manager.js';
 import { PtyChannelHub } from './harness/container/pty-bridge.js';
 import { isChannelWorkspace } from './harness/container/channel-workspace.js';
+import { isSharedWorkspacePath } from './shared-workspace/shared-workspace-path.js';
 import { toStaticUploadBase } from './harness/tool/impl/generate-image-tool.js';
 import { nodePtyFactory } from './harness/terminal/remote-terminal.js';
 import { createContainerPtyFactory } from './app-utils.js';
@@ -133,7 +134,7 @@ export async function assembleContainerRuntime(deps: ContainerRuntimeDeps): Prom
         console.debug(`Session workspace lookup skipped for user ${userId} agent ${agentId}: ${(e as Error).message}`);
         return [] as string[];
       });
-      return all.filter((w) => isChannelWorkspace(w, cfg.app.harness.workspaceRoot));
+      return all.filter((w) => isChannelWorkspace(w, cfg.app.harness.workspaceRoot) || isSharedWorkspacePath(w, cfg.app.harness.workspaceRoot));
     },
   });
   containerChannelHolder.registry = containerRegistry;
@@ -225,10 +226,11 @@ export async function assembleContainerRuntime(deps: ContainerRuntimeDeps): Prom
   activityHeartbeat.onActivity((sessionId) => {
     void (async () => {
       const session = await sessionRepo.findById(sessionId).catch(() => null);
-      if (session?.userId == null) return;
-      if (!(await dockerRouter.enabledFor(session.userId))) return;
+      const runtimeUserId = session?.lastRuntimeUserId ?? session?.userId;
+      if (session == null || runtimeUserId == null) return;
+      if (!(await dockerRouter.enabledFor(runtimeUserId))) return;
       // 容器键第二维（2026-11-07 复合容器方案 §5.8）：按会话的 (userId, agentId) 预热
-      await containerRegistry.ensureRunning(session.userId, session.agentId!, session.workspace ?? null);
+      await containerRegistry.ensureRunning(runtimeUserId, session.agentId!, session.workspace ?? null);
     })().catch((e) => {
       console.debug(`Container prewarm skipped for session ${sessionId}: ${(e as Error).message}`);
     });

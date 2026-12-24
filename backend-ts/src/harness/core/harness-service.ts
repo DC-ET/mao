@@ -209,8 +209,9 @@ export class HarnessService {
 
   async executeFromEvent(
     sessionId: number, _eventId: string, listener: AgentEventListener, cancelFlag?: AtomicBoolean | null,
+    executionUserId?: number | null,
   ): Promise<void> {
-    await this.execute(sessionId, null, listener, cancelFlag);
+    await this.execute(sessionId, null, listener, cancelFlag, executionUserId ?? null);
   }
 
   async execute(
@@ -708,17 +709,19 @@ export class HarnessService {
     let cloudMcpBound = false;
     if (this.mcpSyncService) {
       try {
-        const mcpServers = await this.mcpSyncService.loadAgentServers(agent, session.userId ?? null);
+        const mcpUserId = session.sharedWorkspaceId != null
+          ? (runtimeUserId ?? session.userId ?? null)
+          : (session.userId ?? null);
+        const mcpServers = await this.mcpSyncService.loadAgentServers(agent, mcpUserId);
         if (mcpServers.length > 0) {
-          // MCP 身份保持 owner（§7 已知差异）：群会话里 MCP 工具仍绑归属者容器/凭据。
-          // 留一条可 grep 的观测日志，避免排障时把「MCP 走了 owner」当成新的身份漂移。
-          if (runtimeUserId != null && (session.userId ?? null) !== runtimeUserId) {
+          // 通道群会话 MCP 仍绑归属者；共享工作区会话跟本次运行身份（技术方案 2026-12-23 D17）。
+          if (session.sharedWorkspaceId == null && runtimeUserId != null && (session.userId ?? null) !== runtimeUserId) {
             harnessLog('warn', `[mcp-identity] mcp session runtimeUser=${runtimeUserId} != owner=${session.userId ?? null}`
               + ` (session=${sessionId}): MCP tools stay bound to owner container (§7 known gap)`);
           }
           // 模式解析放在 server 清单非空判断之后：未配置 MCP 的用户零查库、零行为差异。
           const loadMode = this.mcpLoadModeResolver != null
-            ? await this.mcpLoadModeResolver.resolve(session.userId ?? null)
+            ? await this.mcpLoadModeResolver.resolve(mcpUserId)
             : 'full';
           if (executionMode.toUpperCase() === 'LOCAL') {
             const localTools = this.mcpSyncService.getLocalSessionTools(sessionId);
@@ -909,10 +912,11 @@ export class HarnessService {
    * 已知限制：压缩为单次 LLM 短任务，无取消通道。无论成功失败都回收 buildContext 连上的云 MCP，避免泄漏。
    */
   async requestCompaction(
-    sessionId: number, listener: AgentEventListener | null,
+    sessionId: number, listener: AgentEventListener | null, executionUserId?: number | null,
   ): Promise<boolean> {
     try {
-      const context = await this.buildContext(sessionId, listener, null, true);
+      const context = await this.buildContext(sessionId, listener, null, true, executionUserId ?? null);
+      if (executionUserId != null) context.executionUserId = executionUserId;
       const preparedRequest = context.preparedRequest ?? await this.buildNormalRequest(context);
       const config = context.compactionConfig ?? this.compactionConfig;
       const activeTokensHint = Math.max(
@@ -1110,12 +1114,14 @@ export class HarnessService {
     contextMode: 'fork' | 'summary' | 'none',
     listener: AgentEventListener,
     cancelFlag?: AtomicBoolean | null,
+    executionUserId?: number | null,
   ): Promise<void> {
     if (contextMode === 'fork') {
       await this.forkParentMessages(parentSessionId, sideSessionId);
     }
     // fork 后边路会话已有完整历史消息，buildContext 会自动加载；summary/none 不改消息表
-    const context = await this.buildContext(sideSessionId, listener, cancelFlag);
+    const context = await this.buildContext(sideSessionId, listener, cancelFlag, false, executionUserId ?? null);
+    if (executionUserId != null) context.executionUserId = executionUserId;
     if (contextMode === 'summary') {
       const contextSummary = await this.generateContextSummary(parentSessionId);
       if (hasText(contextSummary)) {
@@ -1164,10 +1170,10 @@ export class HarnessService {
       if (oldMessages.length > 0) {
         await tx.execute(
           `INSERT INTO \`message\` (
-             session_id, role, content, thinking_content, tool_call_id, tool_calls,
+             session_id, sender_user_id, role, content, thinking_content, tool_call_id, tool_calls,
              token_count, model_id, metadata, source_session_id, created_at, deleted
            )
-           SELECT ?, role, content, thinking_content, tool_call_id, tool_calls,
+           SELECT ?, sender_user_id, role, content, thinking_content, tool_call_id, tool_calls,
              token_count, model_id, metadata, ?, created_at, 0
            FROM \`message\` WHERE session_id = ? AND deleted = 0${cutSql}
            ORDER BY created_at ASC, id ASC`,

@@ -28,6 +28,7 @@ describe('ApprovalRuleService', () => {
     insert: ReturnType<typeof vi.fn>;
     findById: ReturnType<typeof vi.fn>;
     findBySessionAndValue: ReturnType<typeof vi.fn>;
+    findBySessionUserAndValue: ReturnType<typeof vi.fn>;
     updateEnabled: ReturnType<typeof vi.fn>;
     updateValue: ReturnType<typeof vi.fn>;
     deleteById: ReturnType<typeof vi.fn>;
@@ -46,6 +47,7 @@ describe('ApprovalRuleService', () => {
     insert: vi.fn().mockResolvedValue(100),
     findById: vi.fn(),
     findBySessionAndValue: vi.fn().mockResolvedValue(null),
+    findBySessionUserAndValue: vi.fn().mockResolvedValue(null),
     findByUserAndValue: vi.fn().mockResolvedValue(null),
       updateEnabled: vi.fn().mockResolvedValue(undefined),
       updateValue: vi.fn().mockResolvedValue(undefined),
@@ -172,12 +174,12 @@ describe('ApprovalRuleService', () => {
   it('createSessionRuleFromAlwaysAllowCreatesSessionRule', async () => {
     const hint: ApprovalHint = { ruleType: 'SHELL_PREFIX', ruleValue: 'npm run', label: 'x' };
     await service.createSessionRuleFromAlwaysAllow(9, 7, hint);
-    expect(repo.findBySessionAndValue).toHaveBeenCalledWith(7, 'SHELL_PREFIX', 'npm run');
+    expect(repo.findBySessionUserAndValue).toHaveBeenCalledWith(7, 9, 'SHELL_PREFIX', 'npm run');
     expect(repo.insert).toHaveBeenCalledWith({ userId: 9, scope: 'SESSION', sessionId: 7, ruleType: 'SHELL_PREFIX', ruleValue: 'npm run' });
   });
 
   it('createSessionRuleFromAlwaysAllowIsIdempotent', async () => {
-    repo.findBySessionAndValue.mockResolvedValue(row({ scope: 'SESSION', sessionId: 7 }));
+    repo.findBySessionUserAndValue.mockResolvedValue(row({ scope: 'SESSION', sessionId: 7 }));
     await service.createSessionRuleFromAlwaysAllow(9, 7, { ruleType: 'SHELL_PREFIX', ruleValue: 'npm run', label: 'x' });
     expect(repo.insert).not.toHaveBeenCalled();
   });

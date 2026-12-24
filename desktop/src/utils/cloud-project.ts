@@ -1,5 +1,6 @@
 import type { CloudProject, Session } from '../stores/session'
 import { channelWorkspaceDisplayName } from './channel-labels'
+import { sharedWorkspaceDisplayName } from './sharedWorkspaceNames'
 
 /** 飞书群聊工作区路径标记：{workspaceRoot}/feishu-chat/{botId}/{chatId}，每个机器人×群聊独立目录。 */
 const FEISHU_CHAT_SEGMENT = 'feishu-chat'
@@ -27,7 +28,26 @@ export function isSignalGroupKey(key: string): boolean {
 }
 
 /** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口。 */
-export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold'
+export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold' | 'shared'
+
+export const SHARED_GROUP_PREFIX = 'SHARED:'
+
+export function isSharedGroupKey(key: string): boolean {
+  return key.startsWith(SHARED_GROUP_PREFIX)
+}
+
+export function sharedWorkspaceIdFromGroupKey(key: string): number | null {
+  if (!isSharedGroupKey(key)) return null
+  const id = Number(key.slice(SHARED_GROUP_PREFIX.length))
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+export function validateSharedWorkspaceName(raw: string | null | undefined): string | null {
+  const name = (raw ?? '').trim()
+  if (name.length < 1) return '请填写共享工作区名称'
+  if (name.length > 64) return '共享工作区名称不能超过 64 个字'
+  return null
+}
 
 export function isFeishuGroupKey(key: string): boolean {
   return key.startsWith('FEISHU_PRIVATE:') || key.startsWith('FEISHU_GROUP:')
@@ -47,6 +67,7 @@ export function groupIconKind(
 ): GroupIconKind {
   if (isEmbedGroupKey(key)) return 'embed'
   if (isSignalGroupKey(key)) return 'signal'
+  if (isSharedGroupKey(key)) return 'shared'
   if (isFeishuGroupKey(key)) return 'feishu'
   if (isDingtalkGroupKey(key)) return 'dingtalk'
   if (sessions?.some(isWeixinGroupSession)) return 'weixin'
@@ -155,7 +176,8 @@ export function channelWorkspaceLabel(
 export interface CloudProjectOption {
   name: string
   path: string
-  kind?: 'project' | 'channel'
+  kind?: 'project' | 'channel' | 'shared'
+  sharedWorkspaceId?: number
 }
 
 /**
@@ -169,18 +191,43 @@ export function cloudProjectOptionLabel(
 ): string {
   const channelLabel = channelWorkspaceLabel(project.path, project.name, agentId, aliases)
   if (channelLabel) return channelLabel
+  if (project.kind === 'shared') {
+    const id = project.sharedWorkspaceId ?? Number(project.name)
+    return aliases?.[`SHARED:${id}`]?.trim() || project.name
+  }
   return aliases?.[`CLOUD:${project.path}`]?.trim() || project.name
 }
 
 /** 下拉 option 唯一值：project 与 channel 的 name 可能同名（项目 slug 恰好形如通道 key），加来源前缀区分。 */
-export function cloudProjectOptionValue(project: Pick<CloudProjectOption, 'name' | 'kind'>): string {
+export function cloudProjectOptionValue(project: Pick<CloudProjectOption, 'name' | 'kind' | 'sharedWorkspaceId'>): string {
+  if (project.kind === 'shared') return `shared:${project.sharedWorkspaceId ?? project.name}`
   return `${project.kind === 'channel' ? 'channel' : 'project'}:${project.name}`
 }
 
-/** 从下拉 option 值还原真实工作区 key（只识别 channel:/project: 前缀，裸 key 原样返回）。 */
+/** 从下拉 option 值还原真实工作区 key（识别 channel:/project:/shared: 前缀，裸 key 原样返回）。 */
 export function cloudProjectKeyFromOptionValue(value: string): string {
-  const match = /^(?:channel|project):/.exec(value)
+  const match = /^(?:channel|project|shared):/.exec(value)
   return match ? value.slice(match[0].length) : value
+}
+
+export function sharedWorkspaceIdFromOptionValue(value: string | null | undefined): number | null {
+  if (value == null || !value.startsWith('shared:')) return null
+  const id = Number(value.slice('shared:'.length))
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+function sharedWorkspaceIdFromProjectKey(projectKey: string | null | undefined): number | null {
+  const match = /^shared-workspace-(\d+)$/.exec(projectKey ?? '')
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+function sharedWorkspaceIdFromPath(workspace: string | null | undefined): number | null {
+  const match = /(?:^|\/)shared-workspaces\/(\d+)(?:\/|$)/.exec((workspace ?? '').replace(/\\/g, '/'))
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
 /**
@@ -203,6 +250,11 @@ export function findCloudProjectOption(
   workspace?: string | null,
 ): CloudProjectOption | undefined {
   if (!key) return undefined
+  const sharedId = sharedWorkspaceIdFromOptionValue(key)
+  if (sharedId != null) {
+    const shared = projects.find(p => p.kind === 'shared' && (p.sharedWorkspaceId === sharedId || p.name === String(sharedId)))
+    if (shared) return shared
+  }
   const sameName = projects.filter(p => p.name === key)
   if (sameName.length <= 1) return sameName[0]
   const matchedByPath = sameName.find(p => !!workspace && p.path === workspace)
@@ -242,8 +294,11 @@ export function newTaskWorkspaceFromSession(session: Pick<Session, 'executionMod
  * 这个口径，此处与它对齐。
  */
 export function cloudProjectKeyForNewTask(
-  session: Pick<Session, 'executionMode' | 'projectKey' | 'id' | 'workspace'>
+  session: Pick<Session, 'executionMode' | 'projectKey' | 'id' | 'workspace'> & Partial<Pick<Session, 'sharedWorkspaceId'>>
 ): string | undefined {
+  if (session.sharedWorkspaceId != null && session.sharedWorkspaceId > 0) {
+    return `shared:${session.sharedWorkspaceId}`
+  }
   if (session.executionMode !== 'CLOUD' || !session.projectKey) {
     return undefined
   }
@@ -272,13 +327,16 @@ export function newTaskWorkspacePrefill(
   return defaults.reuseWorkspace ? defaults.workspace : ''
 }
 
-export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspace'> & Partial<Pick<Session, 'projectKey' | 'agentId' | 'source'>>): string {
+export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspace'> & Partial<Pick<Session, 'projectKey' | 'agentId' | 'source' | 'sharedWorkspaceId'>>): string {
   if (session.source === 'embed') {
     return `${EMBED_GROUP_PREFIX}${session.agentId ?? 'null'}`
   }
   // 哨兵会话优先于模式/工作区分流：不隔离会混进置顶的「临时工作区」（与后端 of() 同序）
   if (session.source === 'signal') {
     return SIGNAL_GROUP_KEY
+  }
+  if (session.sharedWorkspaceId != null && session.sharedWorkspaceId > 0) {
+    return `${SHARED_GROUP_PREFIX}${session.sharedWorkspaceId}`
   }
   if (session.executionMode !== 'CLOUD') {
     return session.workspace ? `LOCAL:${session.workspace}` : 'LOCAL:未设置'
@@ -309,7 +367,7 @@ export function workspaceTailLabel(workspace: string): string {
 
 export function formatCloudGroupLabel(
   key: string,
-  session?: Pick<Session, 'agentName' | 'title'> & { workspace?: string | null }
+  session?: { agentName?: string | null; title?: string | null; workspace?: string | null }
 ): string {
   if (key.startsWith('FEISHU_PRIVATE:')) {
     // 私聊工作区名称 = 该飞书机器人的名称（接口解析）；未命中回退 Agent 名（历史口径）。
@@ -326,6 +384,10 @@ export function formatCloudGroupLabel(
     return formatCloudGroupLabel(`CLOUD:${ws}`)
   }
   if (key === TEMP_WORKSPACE_GROUP_KEY) return '临时工作区'
+  if (isSharedGroupKey(key)) {
+    const id = Number(key.slice(SHARED_GROUP_PREFIX.length))
+    return sharedWorkspaceDisplayName(id) || `共享工作区 ${key.slice(SHARED_GROUP_PREFIX.length)}`
+  }
   if (isEmbedGroupKey(key)) return session?.agentName || '未知 Agent'
   // 信号哨兵分组不带 agentId：固定文案，传 agentName 也不改变
   if (isSignalGroupKey(key)) return '信号哨兵'
@@ -374,7 +436,7 @@ export function isGroupRenameable(key: string): boolean {
 export function resolveGroupLabel(
   key: string,
   aliases: Record<string, string>,
-  session?: Pick<Session, 'agentName' | 'title'> & { projectKey?: string; executionMode?: string; workspace?: string }
+  session?: { agentName?: string | null; title?: string | null; projectKey?: string; executionMode?: string; workspace?: string | null }
 ): string {
   const fallback = formatFallbackGroupLabel(key, session)
   if (!isGroupRenameable(key)) return fallback
@@ -385,7 +447,7 @@ export function resolveGroupLabel(
 /** formatCloudGroupLabel 的超集：额外覆盖 LOCAL: 前缀（原 TaskIndexPanel.formatGroupLabel 逻辑）。 */
 function formatFallbackGroupLabel(
   key: string,
-  session?: Pick<Session, 'agentName' | 'title'>
+  session?: { agentName?: string | null; title?: string | null }
 ): string {
   if (key.startsWith('LOCAL:')) {
     const ws = key.substring('LOCAL:'.length)
@@ -666,7 +728,13 @@ export function cloudWorkspaceIndicator(
   if (options.workspaceMode === 'git') {
     return extractGitRepoSlug(options.gitCloneUrl || '') || 'Git 仓库'
   }
-  if (options.draftProjectKey) return options.draftProjectKey
+  const sharedId = sharedWorkspaceIdFromOptionValue(options.draftProjectKey)
+    ?? sharedWorkspaceIdFromProjectKey(projectKey)
+    ?? sharedWorkspaceIdFromPath(workspace)
+  if (sharedId != null) return sharedWorkspaceDisplayName(sharedId) || `共享工作区 ${sharedId}`
+  if (options.draftProjectKey) {
+    return cloudProjectKeyFromOptionValue(options.draftProjectKey)
+  }
   if (isSharedCloudProject({ executionMode: 'CLOUD', workspace })) {
     return projectKey || formatCloudGroupLabel(`CLOUD:${workspace}`)
   }

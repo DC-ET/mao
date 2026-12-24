@@ -13,6 +13,7 @@ import { javaLocalDateTimeString } from '../common/datetime.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import { channelWorkspaceProjectKey, listVisibleChannelWorkspaceDirs, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
 import type { SessionService } from './session.service.js';
+import { requireAccessibleSessionCompat, requireLifecycleSessionCompat } from './session-access.js';
 import type { DeviceService } from '../device/device.service.js';
 import type { ActivityService } from './activity.service.js';
 import type { MessageQueueService } from './message-queue.service.js';
@@ -106,6 +107,7 @@ export interface SessionRouteDeps {
    * HTTP 层不依赖 WS 细节。缺省（路由单测 / 旧装配）时静默跳过，不影响创建主流程。
    */
   notifySessionCreated?: (userId: number, session: SessionVO) => void;
+  userLookup?: { findByIds(ids: number[]): Promise<Array<{ id: number; username?: string | null; displayName?: string | null; avatarUrl?: string | null }>> };
 }
 
 interface CreateSessionRequest {
@@ -129,6 +131,7 @@ interface CreateSessionRequest {
   targetDeviceName?: string | null;
   /** 发起端本机设备（技术方案 2026-12-23 D15）：用于区分本机新建与给其他设备远程新建。 */
   currentDeviceId?: string | null;
+  sharedWorkspaceId?: number | null;
 }
 
 interface UpdateSessionRequest {
@@ -241,11 +244,11 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
   const { sessionService, agentLookup, modelLookup } = deps;
 
   async function requireSessionOwner(userId: number, sessionId: number): Promise<Session> {
-    const session = await sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
-    }
-    return session;
+    return requireAccessibleSessionCompat(sessionService, sessionId, userId);
+  }
+
+  async function requireSessionLifecycle(userId: number, sessionId: number): Promise<Session> {
+    return requireLifecycleSessionCompat(sessionService, sessionId, userId);
   }
 
   async function batchLoadAgents(sessions: Session[]): Promise<Map<number, AgentRef>> {
@@ -273,10 +276,28 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     return map;
   }
 
-  async function enrichSessions(sessions: Session[]): Promise<SessionVO[]> {
+  async function enrichSessions(sessions: Session[], viewerUserId: number): Promise<SessionVO[]> {
+    if (typeof sessionService.applyUserState === 'function') {
+      await sessionService.applyUserState(viewerUserId, sessions);
+    }
     const agentMap = await batchLoadAgents(sessions);
     const modelMap = await batchLoadModels(sessions, agentMap);
     const vos = sessions.map((s) => toSessionVO(s, agentMap, modelMap));
+    const creatorIds = collectEntityIds(sessions.filter((s) => s.sharedWorkspaceId != null).map((s) => s.userId));
+    if (creatorIds.length > 0 && deps.userLookup != null) {
+      const users = await deps.userLookup.findByIds(creatorIds);
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      vos.forEach((vo, i) => {
+        const session = sessions[i];
+        if (session?.sharedWorkspaceId == null || session.userId == null) return;
+        const user = userMap.get(session.userId);
+        vo.creator = {
+          id: session.userId,
+          displayName: user?.displayName ?? user?.username ?? null,
+          avatarUrl: user?.avatarUrl ?? null,
+        };
+      });
+    }
     // LOCAL 设备在线态（技术方案 2026-11-05 §4.1-7）：请求时快照，权威判定在服务端发送校验；
     // 未绑定 / 未注入判定函数时为 null（前端不展示在线态）。
     const hasDeviceConnection = deps.hasDeviceConnection;
@@ -309,8 +330,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     // 列表 / dashboard 查询本就排除 SIDE_TASK / SUBAGENT，这里的主会话集合全部是树根。
     const descendantsByRoot = await sessionService.listDescendantSideTaskSessionsByRoots(mainIds);
     const sidesByParent = new Map<number, Session[]>();
+    const descendantSessions: Session[] = [];
     for (const [rootId, list] of descendantsByRoot) {
       if (list.length > 0) sidesByParent.set(rootId, list);
+      descendantSessions.push(...list);
+    }
+    if (typeof sessionService.applyUserState === 'function') {
+      await sessionService.applyUserState(viewerUserId, descendantSessions);
     }
     applySessionListSignals(sessions, vos, sidesByParent, approvalRegistry, questionRegistry);
     for (let i = 0; i < sessions.length; i++) {
@@ -334,6 +360,24 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     return vos;
   }
 
+  async function enrichMessageSenders(vos: ReturnType<typeof toMessageVOList>, messages: Array<{ senderUserId?: number | null }>) {
+    const ids = collectEntityIds(messages.map((m) => m.senderUserId));
+    if (ids.length === 0 || deps.userLookup == null) return vos;
+    const users = await deps.userLookup.findByIds(ids);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    vos.forEach((vo, i) => {
+      const senderId = messages[i]?.senderUserId;
+      if (senderId == null) return;
+      const user = userMap.get(senderId);
+      vo.sender = {
+        id: senderId,
+        displayName: user?.displayName ?? user?.username ?? null,
+        avatarUrl: user?.avatarUrl ?? null,
+      };
+    });
+    return vos;
+  }
+
   app.post('/v1/sessions', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<CreateSessionRequest>(request);
@@ -345,8 +389,18 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const targetDeviceId = normalizeTargetDeviceId(body.targetDeviceId);
     const currentDeviceId = normalizeTargetDeviceId(body.currentDeviceId);
     let targetDeviceName = normalizeTargetDeviceName(body.targetDeviceName);
-    await assertOwnedSessionWorkspace(deps.pathSandbox, userId, body.executionMode, body.workspace, deps.existsSessionUnderWorkspace);
-    let workspace = body.workspace;
+    const sharedWorkspaceId = body.sharedWorkspaceId != null ? Number(body.sharedWorkspaceId) : null;
+    if (sharedWorkspaceId != null) {
+      if (body.source === 'embed') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '嵌入会话不能使用共享工作区');
+      }
+      if ((body.executionMode ?? 'CLOUD') !== 'CLOUD') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '共享工作区仅支持云端模式');
+      }
+    } else {
+      await assertOwnedSessionWorkspace(deps.pathSandbox, userId, body.executionMode, body.workspace, deps.existsSessionUnderWorkspace);
+    }
+    let workspace = sharedWorkspaceId != null ? null : body.workspace;
     let isGit = body.isGit;
     let platform = body.platform;
     let shell = body.shell;
@@ -372,12 +426,12 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const session = await sessionService.createSession(
       userId, body.agentId, body.title, body.executionMode, workspace,
       body.permissionLevel, isGit, platform, shell, osVersion,
-      body.modelId, body.cloudProjectKey, body.workspaceMode, body.gitCloneUrl, body.gitBranch,
+      body.modelId, sharedWorkspaceId != null ? null : body.cloudProjectKey, sharedWorkspaceId != null ? null : body.workspaceMode, sharedWorkspaceId != null ? null : body.gitCloneUrl, body.gitBranch,
       body.source as SessionSource | null, targetDeviceId, targetDeviceName,
       // 客户端选择模型的可选性校验只在这里开启；内部通道（飞书/钉钉等）共用 createSession 但不受限。
-      { enforceClientModel: true, enforceClientAgent: true },
+      { enforceClientModel: true, enforceClientAgent: true, sharedWorkspaceId },
     );
-    const vos = await enrichSessions([session]);
+    const vos = await enrichSessions([session], userId);
     // 多端实时同步：广播给该用户所有在线连接（含发起端）。发起端本地已按 HTTP 响应
     // 写入列表，前端按会话 id 幂等去重，不会重复插入。
     deps.notifySessionCreated?.(userId, vos[0]);
@@ -501,7 +555,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const previewLimit = queryOptInt(request, 'previewLimit') ?? 5;
     const buckets = await sessionService.listSessionGroups(userId, keyword, status, previewLimit);
     const previewSessions = buckets.flatMap((b) => b.sessions);
-    const previewVos = await enrichSessions(previewSessions);
+    const previewVos = await enrichSessions(previewSessions, userId);
     const voById = new Map<number, SessionVO>();
     for (let i = 0; i < previewSessions.length; i++) {
       voById.set(previewSessions[i].id!, previewVos[i]);
@@ -556,7 +610,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const ordered = result.ids
       .map((id) => byId.get(id))
       .filter((session): session is Session => session != null);
-    const vos = await enrichSessions(ordered);
+    const vos = await enrichSessions(ordered, userId);
     const matches: Record<string, { titleHit: boolean; snippet: string | null }> = {};
     for (const vo of vos) {
       const match = result.matches.get(Number(vo.id));
@@ -575,8 +629,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const grouped = await sessionService.listSessionsForDashboard(userId);
     const runningSessions = grouped.running ?? [];
     const recentSessions = grouped.recent ?? [];
-    const runningVos = await enrichSessions(runningSessions);
-    const recentVos = await enrichSessions(recentSessions);
+    const runningVos = await enrichSessions(runningSessions, userId);
+    const recentVos = await enrichSessions(recentSessions, userId);
     return sendOk(reply, { running: runningVos, recent: recentVos });
   });
 
@@ -592,8 +646,15 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const doneLimit = Math.min(Math.max(1, queryOptInt(request, 'doneLimit') ?? 20), 50);
 
     const candidates = await sessionService.listFocusCandidates(userId);
+    if (typeof sessionService.applyUserState === 'function') {
+      await sessionService.applyUserState(userId, candidates as unknown as Session[]);
+    }
     const rootIds = candidates.map((row) => row.id);
     const descendantsByRoot = await sessionService.listDescendantSideTaskSessionsByRoots(rootIds);
+    const descendantSessions = [...descendantsByRoot.values()].flat();
+    if (typeof sessionService.applyUserState === 'function') {
+      await sessionService.applyUserState(userId, descendantSessions);
+    }
     const sidesByRoot = new Map<number, FocusBucketRow[]>();
     const signalIds = [...rootIds];
     for (const [rootId, list] of descendantsByRoot) {
@@ -623,7 +684,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const ordered = pageIds
       .map((id) => byId.get(id))
       .filter((session): session is Session => session != null);
-    const vos = await enrichSessions(ordered);
+    const vos = await enrichSessions(ordered, userId);
     const voById = new Map(vos.map((vo) => [Number(vo.id), vo]));
     const pick = (id: number): SessionVO | null => voById.get(id) ?? null;
 
@@ -646,7 +707,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
   app.get('/v1/sessions/favorites', async (request, reply) => {
     const userId = requireUserId(request);
     const sessions = await sessionService.listFavoriteSessions(userId);
-    return sendOk(reply, { items: await enrichSessions(sessions) });
+    return sendOk(reply, { items: await enrichSessions(sessions, userId) });
   });
 
   app.get('/v1/sessions', async (request, reply) => {
@@ -672,7 +733,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       const offset = queryOptInt(request, 'offset') ?? 0;
       const limit = queryOptInt(request, 'limit') ?? 20;
       const page = await sessionService.listSessionsByFilter(userId, agentId, source, offset, limit);
-      const items = await enrichSessions(page.items);
+      const items = await enrichSessions(page.items, userId);
       return sendOk(reply, {
         items,
         total: page.total,
@@ -685,7 +746,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       const offset = queryOptInt(request, 'offset') ?? 0;
       const limit = queryOptInt(request, 'limit') ?? 20;
       const page = await sessionService.listSessionsByGroup(userId, groupKey, keyword, status, offset, limit);
-      const items = await enrichSessions(page.items);
+      const items = await enrichSessions(page.items, userId);
       return sendOk(reply, {
         items,
         total: page.total,
@@ -695,19 +756,19 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       });
     }
     const sessions = await sessionService.listSessions(userId, keyword, status);
-    return sendOk(reply, await enrichSessions(sessions));
+    return sendOk(reply, await enrichSessions(sessions, userId));
   });
 
   app.get('/v1/sessions/:id', async (request, reply) => {
     const userId = requireUserId(request);
     const session = await requireSessionOwner(userId, pathId(request));
-    const vos = await enrichSessions([session]);
+    const vos = await enrichSessions([session], userId);
     return sendOk(reply, vos[0]);
   });
 
   app.delete('/v1/sessions/:id', async (request, reply) => {
     const userId = requireUserId(request);
-    const target = await requireSessionOwner(userId, pathId(request));
+    const target = await requireSessionLifecycle(userId, pathId(request));
     await sessionService.deleteSession(target.id!);
     // 删除中间层边路任务会让后代成为孤儿（从树上不可达，其后续终态信号也会断链）：
     // 沿删除前的父链向根补发一次树信号，驱动前端刷新列表、按递归口径重算聚合（孤儿天然剔除）
@@ -719,7 +780,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const userId = requireUserId(request);
     const source = await requireSessionOwner(userId, pathId(request));
     const promoted = await sessionService.promoteSideTaskToMainSession(source.id!, userId);
-    const vos = await enrichSessions([promoted]);
+    const vos = await enrichSessions([promoted], userId);
     if (source.parentSessionId != null) {
       // 提升后旧树（可能隔着多层边路）失去该子树：信号沿旧父链上溯到旧根，重算聚合口径
       treeSignalPublisher.publishAtRoot(source.parentSessionId);
@@ -737,20 +798,20 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       throw new BusinessException(ErrorCode.PARAM_INVALID, "source 仅允许 'embed'");
     }
     const session = await sessionService.markSessionSource(pathId(request), userId, body.source);
-    const vos = await enrichSessions([session]);
+    const vos = await enrichSessions([session], userId);
     return sendOk(reply, vos[0]);
   });
 
   app.put('/v1/sessions/:id/archive', async (request, reply) => {
     const userId = requireUserId(request);
-    await requireSessionOwner(userId, pathId(request));
+    await requireSessionLifecycle(userId, pathId(request));
     await sessionService.archiveSession(pathId(request));
     return sendOk(reply);
   });
 
   app.put('/v1/sessions/:id/unarchive', async (request, reply) => {
     const userId = requireUserId(request);
-    await requireSessionOwner(userId, pathId(request));
+    await requireSessionLifecycle(userId, pathId(request));
     await sessionService.unarchiveSession(pathId(request));
     return sendOk(reply);
   });
@@ -771,7 +832,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const userId = requireUserId(request);
     const id = pathId(request);
     await requireSessionOwner(userId, id);
-    await sessionService.markAsRead(id);
+    await sessionService.markAsRead(id, userId);
     const s = await sessionService.getSession(id);
     if (s.sessionType === 'SIDE_TASK' && s.parentSessionId != null) {
       // 深层边路已读也要刷新树信号：沿父链上溯到根，唯一信号键与消费方口径一致
@@ -793,7 +854,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       if (typeof body.favorite !== 'boolean') {
         throw new BusinessException(ErrorCode.PARAM_INVALID, 'favorite 必须为布尔值');
       }
-      await sessionService.updateFavorite(id, body.favorite);
+      await sessionService.updateFavoriteForUser(id, userId, body.favorite);
     }
     if (body.projectKey != null) await sessionService.updateProjectKey(id, body.projectKey);
     if (body.permissionLevel != null) await sessionService.updatePermissionLevel(id, body.permissionLevel);
@@ -813,7 +874,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const modelId = parseEntityId(body.modelId);
     if (modelId != null) await sessionService.updateModelId(id, modelId);
     const updated = await sessionService.getSession(id);
-    const vos = await enrichSessions([updated]);
+    const vos = await enrichSessions([updated], userId);
     return sendOk(reply, vos[0]);
   });
 
@@ -825,6 +886,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const sideTasks = queryOptBool(request, 'recursive') === true
       ? await sessionService.listDescendantSideTaskSessions(id, userId)
       : await sessionService.listSideTaskSessions(id, userId);
+    if (typeof sessionService.applyUserState === 'function') {
+      await sessionService.applyUserState(userId, sideTasks);
+    }
     const sideIds = sideTasks.map((s) => s.id!);
     const approvalCounts = approvalRegistry.countForSessionIds(sideIds);
     const questionCounts = questionRegistry.countPendingBySessionIds(sideIds);
@@ -905,7 +969,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       compactionEvents?: ReturnType<typeof toCompactionEventVO>[];
       progressNotes?: ReturnType<typeof toProgressNoteVO>[];
     } = {
-      messages: toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }),
+      messages: await enrichMessageSenders(toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }), visibleMessages),
       hasMore: page.hasMore,
       nextBeforeMessageId: page.nextBeforeMessageId,
     };
@@ -993,7 +1057,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       ? await sessionService.getFileChangeVoSummariesByMessageIds(id, messageIds)
       : await sessionService.getFileChangesByMessageIds(id, messageIds);
     return sendOk(reply, {
-      messages: toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }),
+      messages: await enrichMessageSenders(toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }), visibleMessages),
       hasMore: page.hasMore,
       nextBeforeMessageId: page.nextBeforeMessageId,
       compactionEvents: (await deps.sessionCompactionEventService.listBySessionId(id))
@@ -1008,7 +1072,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     await requireSessionOwner(userId, sessionId);
     const body = bodyOf<{ content?: string | null; images?: string[] | null }>(request);
     const edited = await sessionService.editMessageAndTruncate(
-      sessionId, pathId(request, 'messageId'), body.content ?? null, body.images ?? null,
+      sessionId, pathId(request, 'messageId'), body.content ?? null, body.images ?? null, userId,
     );
     return sendOk(reply, toMessageVO(edited));
   });
@@ -1146,7 +1210,18 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const id = pathId(request);
     await requireSessionOwner(userId, id);
     const queue = await deps.messageQueueService.listPending(id);
-    return sendOk(reply, queue.map(toQueueMessageVO));
+    const vos = queue.map(toQueueMessageVO);
+    const ids = collectEntityIds(vos.map((v) => v.userId));
+    if (ids.length > 0 && deps.userLookup != null) {
+      const users = await deps.userLookup.findByIds(ids);
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      for (const vo of vos) {
+        if (vo.userId == null) continue;
+        const user = userMap.get(vo.userId);
+        vo.userName = user?.displayName ?? user?.username ?? null;
+      }
+    }
+    return sendOk(reply, vos);
   });
 
   /**
@@ -1225,6 +1300,9 @@ async function assertOwnedSessionWorkspace(
   const userRoot = resolve(pathSandbox.getWorkspaceRoot(), String(userId));
   const target = resolve(workspace);
   if (target === userRoot || target.startsWith(userRoot + sep)) return;
+  if (target.replace(/\\/g, '/').includes('/shared-workspaces/')) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '共享工作区会话必须指定 sharedWorkspaceId');
+  }
   const channel = parseChannelWorkspace(target, pathSandbox.getWorkspaceRoot());
   if (channel == null) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, 'workspace 必须位于本人工作区根目录之下');

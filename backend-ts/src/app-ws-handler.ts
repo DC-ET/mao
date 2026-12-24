@@ -114,6 +114,7 @@ export function assembleWsHandler(deps: WsHandlerDeps): StreamingWsHandler {
     sessionService,
     taskTerminalService: taskTerminal,
     userAgentModelService: userAgentModelService ?? null,
+    userLookup: { findByIds: (ids: number[]) => userRepo.findByIds(ids) },
     // 触发进度卡（方案 2026-12-19）：装配顺序晚于本构造，经 ref 晚绑定读取。
     triggeredRunProgress: deps.triggeredRunProgress == null
       ? null

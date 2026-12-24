@@ -79,18 +79,21 @@ export class TaskNotificationDeliveryService {
     if ((await this.queueService.listPending(session.id!)).length > 0) {
       return null;
     }
-    const preference = await this.preferenceService.findEnabled(session.userId!);
+    const notifyUserId = session.sharedWorkspaceId != null
+      ? (session.lastRuntimeUserId ?? session.userId!)
+      : session.userId!;
+    const preference = await this.preferenceService.findEnabled(notifyUserId);
     if (preference == null) {
       return null;
     }
-    if (!(await this.isSceneEnabled(session.userId!, phase === 'COMPLETED' ? 'COMPLETED' : 'FAILED'))) {
+    if (!(await this.isSceneEnabled(notifyUserId, phase === 'COMPLETED' ? 'COMPLETED' : 'FAILED'))) {
       return null;
     }
     const resolvedExecutionId = !hasText(executionId) ? randomUUID() : executionId!;
     const eventKey = `${session.id}:${resolvedExecutionId}:${phase}`;
     const delivery: TaskNotificationDelivery = {
       eventKey,
-      userId: session.userId!,
+      userId: notifyUserId,
       sessionId: session.id,
       executionId: resolvedExecutionId,
       terminalPhase: phase,
@@ -145,11 +148,14 @@ export class TaskNotificationDeliveryService {
       console.debug(`Skipping task notification for weixin session: sessionId=${session.id}`);
       return null;
     }
-    const preference = await this.preferenceService.findEnabled(session.userId);
+    const notifyUserId = session.sharedWorkspaceId != null
+      ? (session.lastRuntimeUserId ?? session.userId)
+      : session.userId;
+    const preference = await this.preferenceService.findEnabled(notifyUserId);
     if (preference == null) {
       return null;
     }
-    if (!(await this.isSceneEnabled(session.userId, phase))) {
+    if (!(await this.isSceneEnabled(notifyUserId, phase))) {
       return null;
     }
     const eventKey = phase === 'ASK_USER'
@@ -157,7 +163,7 @@ export class TaskNotificationDeliveryService {
       : `approval:${session.id}:${requestId}`;
     const delivery: TaskNotificationDelivery = {
       eventKey,
-      userId: session.userId,
+      userId: notifyUserId,
       sessionId: session.id,
       executionId: requestId.slice(0, 64),
       terminalPhase: phase,

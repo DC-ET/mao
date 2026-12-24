@@ -4,11 +4,11 @@
     v-if="question"
     type="button"
     class="sticky-round-question"
-    :title="`回到我的问题：${question.full}`"
-    :aria-label="`回到我的问题：${question.full}`"
+    :title="`回到${label}：${question.full}`"
+    :aria-label="`回到${label}：${question.full}`"
     @click="emit('locate', question.id)"
   >
-    <span class="sticky-label">我的问题</span>
+    <span class="sticky-label">{{ label }}</span>
     <span class="sticky-text">{{ question.text }}</span>
     <el-icon class="sticky-icon" :size="12"><Top /></el-icon>
   </button>
@@ -24,7 +24,10 @@ import { pickStickyQuestionId, type BubbleRect } from '../../utils/stickyRoundQu
 const props = defineProps<{
   container: HTMLElement | undefined
   messages: ChatMessage[]
+  shared?: boolean
 }>()
+
+const label = computed(() => props.shared ? '最新问题' : '我的问题')
 
 const emit = defineEmits<{
   /** 定位到用户消息：由 ChatPanel 转交 useMessageLocate.flash（与全局搜索同一路径） */

@@ -355,6 +355,16 @@
                   <el-icon :size="15"><FolderOpened /></el-icon>
                 </button>
                 <button
+                  v-if="viewingGroup && isSharedGroupKey(viewingGroup.key)"
+                  class="icon-btn refresh-btn"
+                  type="button"
+                  title="管理共享工作区成员"
+                  aria-label="管理共享工作区成员"
+                  @click="openSharedMembers(viewingGroup.key)"
+                >
+                  成员
+                </button>
+                <button
                   class="icon-btn refresh-btn"
                   type="button"
                   title="刷新当前分组"
@@ -564,6 +574,12 @@
     />
 
     <ShareDialog v-model="shareVisible" :session-id="shareSessionId" />
+    <SharedWorkspaceMembersDrawer
+      v-model:visible="sharedMembersVisible"
+      :workspace-id="sharedMembersWorkspaceId"
+      :is-mobile="isMobileViewport"
+      @renamed="onSharedWorkspaceRenamed"
+    />
   </div>
 </template>
 
@@ -577,7 +593,9 @@ import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
-import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, newTaskWorkspaceFromSession, resolveGroupLabel } from '../../utils/cloud-project'
+import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isSharedGroupKey, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
+import { rememberSharedWorkspaceName, sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
+import SharedWorkspaceMembersDrawer from './SharedWorkspaceMembersDrawer.vue'
 import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
 import { planGroupReveal } from '../../utils/taskSidebarReveal'
 import { composeStandardGroups } from '../../utils/taskSidebarFold'
@@ -620,6 +638,16 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
+const sharedMembersVisible = ref(false)
+const sharedMembersWorkspaceId = ref<number | null>(null)
+function openSharedMembers(groupKey: string) {
+  sharedMembersWorkspaceId.value = sharedWorkspaceIdFromGroupKey(groupKey)
+  sharedMembersVisible.value = sharedMembersWorkspaceId.value != null
+}
+function onSharedWorkspaceRenamed(name: string) {
+  if (sharedMembersWorkspaceId.value != null) rememberSharedWorkspaceName(sharedMembersWorkspaceId.value, name)
+  refreshSessions()
+}
 const { loadPrefs, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
@@ -1416,6 +1444,7 @@ function onGlobalScroll(e: Event) {
   if (groupContextMenu.visible) closeGroupContextMenu()
 }
 onMounted(() => {
+  void sessionStore.refreshSharedWorkspaceRoles?.()
   document.addEventListener('click', onGlobalClick, true)
   document.addEventListener('keydown', onGlobalKeydown)
   // capture 捕获面板内部滚动；window resize 同样会使 fixed 坐标失效
@@ -1799,14 +1828,24 @@ function scrollSessionIntoView(sessionId: string) {
   scroller.scrollTop += elRect.top - rootRect.top - (scroller.clientHeight - el.offsetHeight) / 2
 }
 
-async function onGroupNewTask(group: { sessions: Session[] }) {
+async function onGroupNewTask(group: { key?: string; sessions: Session[] }) {
+  const sharedId = group.key ? sharedWorkspaceIdFromGroupKey(group.key) : null
   // 组内首行不再保证是「最近更新」（任务树活跃优先，见 groupedSessions 排序）：
   // 显式取 updatedAt 最大者做兜底，避免新建任务继承到陈旧会话的模型 / 工作区。
   const last = group.sessions.reduce<Session | undefined>((m, s) => {
     if (!m) return s
     return new Date(s.updatedAt || s.createdAt || 0).getTime() > new Date(m.updatedAt || m.createdAt || 0).getTime() ? s : m
   }, undefined)
-  if (!last) return
+  if (!last) {
+    if (sharedId != null) {
+      emit('newTaskFromGroup', {
+        agentId: '',
+        executionMode: 'CLOUD',
+        cloudProjectKey: `shared:${sharedId}`,
+      })
+    }
+    return
+  }
   // Prefer the currently open session in this group (user may have just switched model mid-chat;
   // model switch does not bump updatedAt, so the newest session can be a different one).
   const activeId = activeSessionId.value
@@ -1819,10 +1858,10 @@ async function onGroupNewTask(group: { sessions: Session[] }) {
   const carriedWorkspace = newTaskWorkspaceFromSession(source)
   emit('newTaskFromGroup', {
     agentId: String(source.agentId),
-    executionMode: source.executionMode,
-    cloudProjectKey: cloudProjectKeyForNewTask(source),
-    workspace: carriedWorkspace || undefined,
-    reuseWorkspace: carriedWorkspace ? true : undefined,
+    executionMode: sharedId != null ? 'CLOUD' : source.executionMode,
+    cloudProjectKey: sharedId != null ? `shared:${sharedId}` : cloudProjectKeyForNewTask(source),
+    workspace: sharedId != null ? undefined : (carriedWorkspace || undefined),
+    reuseWorkspace: sharedId == null && carriedWorkspace ? true : undefined,
     permissionLevel: source.permissionLevel,
     modelId: source.modelId,
     targetDeviceId: source.executionMode === 'LOCAL' && source.targetDeviceId
@@ -1861,6 +1900,7 @@ function isTreeActive(session: Session): boolean {
 const groupedSessions = computed(() => {
   // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后分组标签重算。
   void channelLabelsVersion.value
+  void sharedWorkspaceNamesVersion.value
   const sessions = sessionStore.sessions
   const groups = new Map<string, Session[]>()
 
@@ -1875,12 +1915,24 @@ const groupedSessions = computed(() => {
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(s)
   }
+  const groupMetaEntries = sessionStore.groupMeta
+  if (groupMetaEntries != null && typeof groupMetaEntries[Symbol.iterator] === 'function') {
+    for (const [key] of groupMetaEntries) {
+      if (isSharedGroupKey(key) && !groups.has(key)) groups.set(key, [])
+    }
+  }
 
   const entries = Array.from(groups.entries())
 
   const result = entries.map(([key, sessions]) => ({
     key,
-    label: resolveGroupLabel(key, groupAliases.value, sessions[0]),
+    label: resolveGroupLabel(
+      key,
+      groupAliases.value,
+      isSharedGroupKey(key)
+        ? { title: sessionStore.getGroupMeta(key)?.label ?? '', agentName: null }
+        : sessions[0],
+    ),
     // 任务树活跃（自身 / 边路在跑、待审批、待回答）优先 → 树活跃时间 DESC（与展示同源）→ id DESC
     sessions: sortSessionsInGroup(sessions, treeActiveIds)
   }))

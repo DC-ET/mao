@@ -35,6 +35,13 @@ export class ApprovalRuleRepository {
     );
   }
 
+  findBySessionUserAndValue(sessionId: number, userId: number, ruleType: ApprovalRuleType, ruleValue: string): Promise<ApprovalRuleRow | null> {
+    return this.db.queryOne<ApprovalRuleRow>(
+      'SELECT * FROM `approval_rule` WHERE session_id = ? AND user_id = ? AND rule_type = ? AND rule_value = ? LIMIT 1',
+      [sessionId, userId, ruleType, ruleValue],
+    );
+  }
+
   /** 用户级规则幂等查重（提升为用户级时同值去重，表无唯一键，靠应用层保证恰好一条）。 */
   findByUserAndValue(userId: number, ruleType: ApprovalRuleType, ruleValue: string): Promise<ApprovalRuleRow | null> {
     return this.db.queryOne<ApprovalRuleRow>(

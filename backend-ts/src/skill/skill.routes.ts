@@ -8,6 +8,7 @@ import { pathParam, queryOptInt, queryOptStr } from '../common/request.js';impor
 import type { SkillSyncService } from '../harness/skill/skill-sync-service.js';
 import type { AgentLookup, UserLookup } from '../session/types.js';
 import type { SessionService } from '../session/session.service.js';
+import { requireAccessibleSessionCompat } from '../session/session-access.js';
 import type { SkillDocService } from './skill-doc.service.js';
 import type { UploadedSkillFile, UserSkillService } from './user-skill.service.js';
 import type { AgentService } from '../agent/agent.service.js';
@@ -221,10 +222,7 @@ export function registerSkillSyncRoutes(app: FastifyInstance, deps: Pick<SkillRo
     if (sessionId == null) {
       throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     }
-    const session = await deps.sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');
-    }
+    const session = await requireAccessibleSessionCompat(deps.sessionService, sessionId, userId, '无权访问该会话');
     const agent = session.agentId != null ? await deps.agentLookup.findById(session.agentId) : null;
     if (agent == null) {
       throw new BusinessException(ErrorCode.AGENT_NOT_FOUND);
@@ -236,7 +234,7 @@ export function registerSkillSyncRoutes(app: FastifyInstance, deps: Pick<SkillRo
       console.info(`Skill sync package requested for session=${sessionId}, userId=${userId}, serverWaitMs=${Date.now() - dispatchedAt}`);
     }
     const stream = new PassThrough();
-    const writing = deps.skillSyncService.writeSyncZip(agent, sessionId, stream, session.userId);
+    const writing = deps.skillSyncService.writeSyncZip(agent, sessionId, stream, userId);
     reply
       .type('application/zip')
       .header('Content-Disposition', 'attachment; filename="skills.zip"');

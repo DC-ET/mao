@@ -15,6 +15,12 @@ import { getToken } from './auth-storage'
 import { apiBaseUrl } from './api-base'
 import { maskCloudApprovalDenial } from './cloudApprovalMask'
 
+/** 乐观回显匹配：两侧都有发送人时必须相同；缺一侧则回落到内容比对。 */
+export function sameMessageSender(left?: number | null, right?: number | null): boolean {
+  if (left == null || right == null) return true
+  return Number(left) === Number(right)
+}
+
 /** 解析工具参数（后端 arguments 为 JSON 字符串） */
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
   if (raw == null || raw === '') return undefined
@@ -644,7 +650,9 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
       toolCalls,
       segments,
       hadHiddenToolCalls: hadHiddenToolCalls || undefined,
-      metadata: parseMessageMetadata(m.metadata)
+      metadata: parseMessageMetadata(m.metadata),
+      sender: (m.sender && typeof m.sender === 'object') ? m.sender as ChatMessage['sender'] : undefined,
+      senderUserId: m.senderUserId != null ? Number(m.senderUserId) : (m.sender && typeof m.sender === 'object' && (m.sender as { id?: number }).id != null ? Number((m.sender as { id?: number }).id) : undefined),
     })
   }
 

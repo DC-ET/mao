@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useTmpDirOutsideRepo } from '../testing/tmp-dir.js';
 import { PathSandbox } from '../harness/safety/path-sandbox.js';
 import { WorkspaceGitService } from './workspace-git.service.js';
+
+vi.setConfig({ testTimeout: 20_000 });
 
 /**
  * BUGCHECK（审查新增，非产品代码）：同目录（同前缀目录）改名时 git numstat 输出

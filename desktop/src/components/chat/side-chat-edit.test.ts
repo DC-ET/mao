@@ -44,7 +44,7 @@ describe('边路任务：编辑重发入口', () => {
     const end = sidePanel.indexOf('\n}', start)
     const fn = sidePanel.slice(start, end)
     expectContains(fn, 'if (!hasRealSession.value) return false')
-    expectContains(fn, 'canEditUserMessage(displayMessages.value, msg, sideEditingBlocked.value)')
+    expectContains(fn, 'canEditUserMessage(displayMessages.value, msg, sideEditingBlocked.value')
   })
 
   it('边路动作参数：side 订阅 owner、忙碌态写 sending、切会话守卫与收尾', () => {

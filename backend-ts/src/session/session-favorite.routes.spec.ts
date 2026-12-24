@@ -52,6 +52,7 @@ async function app(currentSession: Session = baseSession()): Promise<Harness> {
     updateSessionAgent: vi.fn(),
     updateTitle: vi.fn(),
     updateFavorite: vi.fn(),
+    updateFavoriteForUser: vi.fn(),
     listFavoriteSessions: vi.fn(async () => []),
     updateSummary: vi.fn(),
     updateProjectKey: vi.fn(),
@@ -125,21 +126,21 @@ describe('收藏（技术方案 2026-12-23）', () => {
     const { fastify, sessionService } = await app();
     const res = await json(fastify, 'PATCH', '/v1/sessions/1', { favorite: true });
     expect(res.body.code).toBe(0);
-    expect(sessionService.updateFavorite).toHaveBeenCalledWith(1, true);
+    expect(sessionService.updateFavoriteForUser).toHaveBeenCalledWith(1, 7, true);
   });
 
   it('PATCH /v1/sessions/:id favorite 非布尔值被拒绝', async () => {
     const { fastify, sessionService } = await app();
     const res = await json(fastify, 'PATCH', '/v1/sessions/1', { favorite: 'false' });
     expect(res.body.code).not.toBe(0);
-    expect(sessionService.updateFavorite).not.toHaveBeenCalled();
+    expect(sessionService.updateFavoriteForUser).not.toHaveBeenCalled();
   });
 
   it('PATCH /v1/sessions/:id 不带 favorite 时不调用 updateFavorite', async () => {
     const { fastify, sessionService } = await app();
     const res = await json(fastify, 'PATCH', '/v1/sessions/1', { title: 'n' });
     expect(res.body.code).toBe(0);
-    expect(sessionService.updateFavorite).not.toHaveBeenCalled();
+    expect(sessionService.updateFavoriteForUser).not.toHaveBeenCalled();
   });
 
   it('GET /v1/sessions/favorites 返回收藏会话（不被 /:id 吞掉）', async () => {

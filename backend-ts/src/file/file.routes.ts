@@ -16,6 +16,7 @@ import { CloudWorkspaceResolver } from '../harness/safety/cloud-workspace-resolv
 import type { RuntimeDataResolver } from '../harness/runtime/runtime-data-resolver.js';
 import type { Session } from '../session/types.js';
 import type { SessionService } from '../session/session.service.js';
+import { requireAccessibleSessionCompat } from '../session/session-access.js';
 import type { FileEntity, FileService } from './file.service.js';
 import type { SendFileEntity, SendFileDownloadTarget, SendFileService } from './send-file.service.js';
 import type { SendDownloadTicketService } from './send-download-ticket.service.js';
@@ -31,7 +32,9 @@ import type { RemoteFileOp, RemoteFileProxyService } from './remote-file-proxy.s
 
 export interface FileRouteDeps {
   fileService: FileService;
-  sessionService: Pick<SessionService, 'getSession'>;
+  sessionService: Pick<SessionService, 'getSession'> & {
+    requireAccessibleSession?(sessionId: number, userId: number, deniedMessage?: string): Promise<Session>;
+  };
   workspaceBrowseService: WorkspaceBrowseService;
   workspaceGitService: WorkspaceGitService;
   gitCommitMessageService: GitCommitMessageService;
@@ -76,10 +79,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   }
 
   async function requireOwnedSession(userId: number, sessionId: number): Promise<Session> {
-    const session = await sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');
-    }
+    const session = await requireAccessibleSessionCompat(sessionService, sessionId, userId, '无权访问该会话');
     if (session.workspace == null || session.workspace.trim().length === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '会话未配置工作区');
     }
@@ -204,10 +204,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     if (sessionId == null) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '缺少必要参数: sessionId');
     }
-    const session = await sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');
-    }
+    const session = await requireAccessibleSessionCompat(sessionService, sessionId, userId, '无权访问该会话');
     if (session.executionMode === 'LOCAL') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '本地模式不支持服务端文件上传');
     }
@@ -421,7 +418,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.refreshRemoteStatus(session, body.repoPath));
+    return sendOk(reply, await gitWriteOperationService.refreshRemoteStatus(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/workspace-git-commit', async (request, reply) => {
@@ -436,28 +433,28 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.generateCommitMessage(session, body.repoPath));
+    return sendOk(reply, await gitWriteOperationService.generateCommitMessage(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/workspace-git-pull', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.pull(session, body.repoPath));
+    return sendOk(reply, await gitWriteOperationService.pull(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/workspace-git-push', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.push(session, body.repoPath));
+    return sendOk(reply, await gitWriteOperationService.push(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/git-commit-message', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; changes?: Parameters<GitCommitMessageService['generate']>[1] }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
-    return sendOk(reply, await gitCommitMessageService.generate(session, body.changes!));
+    return sendOk(reply, await gitCommitMessageService.generate(session, body.changes!, userId));
   });
 
   app.post('/v1/files/workspace-git-activity', async (request, reply) => {
@@ -544,7 +541,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.fetchRemote(session, body.repoPath));
+    return sendOk(reply, await gitWriteOperationService.fetchRemote(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/workspace-git-switch-branch', async (request, reply) => {
@@ -1103,13 +1100,15 @@ function uploadsRelativePath(file: FileEntity, uploadDir: string): string | null
 async function canReadSendFile(
   row: SendFileEntity,
   userId: number,
-  sessionService: Pick<SessionService, 'getSession'>,
+  sessionService: Pick<SessionService, 'getSession'> & {
+    requireAccessibleSession?(sessionId: number, userId: number, deniedMessage?: string): Promise<Session>;
+  },
 ): Promise<boolean> {
   if (row.userId === userId) return true;
   if (row.sessionId == null) return false;
   try {
-    const session = await sessionService.getSession(row.sessionId);
-    return session != null && session.userId === userId;
+    await requireAccessibleSessionCompat(sessionService, row.sessionId, userId, '无权访问该会话');
+    return true;
   } catch {
     return false;
   }

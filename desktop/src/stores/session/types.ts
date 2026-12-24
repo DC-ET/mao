@@ -26,7 +26,9 @@ export interface CloudProject {
   path: string
   isGit: boolean
   /** 来源：projects 下的共享项目 / 受管机器人通道工作区（新建会话下拉共用）。 */
-  kind?: 'project' | 'channel'
+  kind?: 'project' | 'channel' | 'shared'
+  sharedWorkspaceId?: number
+  role?: 'ADMIN' | 'MEMBER'
   /** 通道标识（kind === 'channel' 时存在）。 */
   channel?: WorkspaceChannel
   /** 通道会话类型（kind === 'channel' 时存在）。 */
@@ -95,6 +97,7 @@ export interface Session {
   elapsedMs: number
   steps?: TaskStep[]
   projectKey?: string
+  userId?: number
   workspace?: string
   /** 会话来源：web / embed，embed 会话在任务列表归入独立分组 */
   source?: string
@@ -136,6 +139,9 @@ export interface Session {
   treeRunning?: boolean
   treeFailed?: boolean
   runtimeStatus?: SessionRuntimeStatus
+  sharedWorkspaceId?: number | null
+  sharedWorkspaceRole?: 'ADMIN' | 'MEMBER' | null
+  creator?: { id: number; displayName: string | null; avatarUrl: string | null } | null
 }
 
 export interface SessionRuntimeStatus {

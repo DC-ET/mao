@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { harnessLog } from '../log.js';
 import { channelWorkspaceRoots, parseChannelWorkspace } from './channel-workspace.js';
+import { parseSharedWorkspacePath, sharedWorkspacesRoot } from '../../shared-workspace/shared-workspace-path.js';
 
 /**
  * 容器挂载清单（技术方案 §5.1；2026-11-07 起容器键为 (userId, agentId) 复合维度）：
@@ -174,6 +175,14 @@ export class ContainerMountPlanner {
     const host = path.resolve(workspace);
     const userWorkspace = this.under(this.roots.workspaceRoot, String(userId));
     if (host === userWorkspace || host.startsWith(userWorkspace + path.sep)) return null;
+    const sharedRoot = sharedWorkspacesRoot(this.roots.workspaceRoot);
+    if (host === sharedRoot) {
+      throw new MountPlanError(`mount sessionWorkspace: must not mount shared-workspaces root ${host}`);
+    }
+    const shared = parseSharedWorkspacePath(host, this.roots.workspaceRoot);
+    if (shared != null) {
+      return { hostPath: host, containerPath: host, mode: 'rw', purpose: 'sessionWorkspace', sessionWorkspace: true };
+    }
     const channelRoots = channelWorkspaceRoots(this.roots.workspaceRoot);
     const owning = channelRoots.find((root) => host === root || host.startsWith(root + path.sep));
     if (!owning) {

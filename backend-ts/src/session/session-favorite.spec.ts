@@ -58,14 +58,18 @@ describe('SessionService 会话收藏（技术方案 2026-12-23）', () => {
   it('listFavoriteSessions：只查当前用户 ACTIVE 主会话的 is_favorite = 1，按 updated_at 倒序', async () => {
     const { service, sessionRepo } = makeService();
     await service.listFavoriteSessions(7);
-    expect(sessionRepo.list).toHaveBeenCalledTimes(1);
-    const [whereSql, params, orderSql] = sessionRepo.list.mock.calls[0] as unknown as [string, unknown[], string];
-    expect(whereSql).toContain('user_id = ?');
-    expect(whereSql).toContain("session_type NOT IN ('SUBAGENT', 'SIDE_TASK')");
-    expect(whereSql).toContain('status = ?');
-    expect(whereSql).toContain('is_favorite = 1');
-    expect(params).toEqual([7, 'ACTIVE']);
+    expect(sessionRepo.list).toHaveBeenCalledTimes(2);
+    const [personalSql, personalParams, orderSql] = sessionRepo.list.mock.calls[0] as unknown as [string, unknown[], string];
+    expect(personalSql).toContain('user_id = ?');
+    expect(personalSql).toContain("session_type NOT IN ('SUBAGENT', 'SIDE_TASK')");
+    expect(personalSql).toContain('status = ?');
+    expect(personalSql).toContain('is_favorite = 1');
+    expect(personalSql).toContain('shared_workspace_id IS NULL');
+    expect(personalParams).toEqual([7, 7, 'ACTIVE']);
     expect(orderSql).toBe('ORDER BY updated_at DESC, id DESC');
+    const [sharedSql, sharedParams] = sessionRepo.list.mock.calls[1] as unknown as [string, unknown[]];
+    expect(sharedSql).toContain('session_user_state');
+    expect(sharedParams).toEqual([7, 7, 'ACTIVE', 7]);
   });
 });
 

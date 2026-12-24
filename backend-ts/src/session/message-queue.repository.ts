@@ -47,13 +47,14 @@ export class MessageQueueRepository {
 
   /** 父锁后再锁认领行；写 USER 与回填 id 不允许分两次提交。 */
   async saveClaimedMessage(sid: number, queueId: number, runId: string, content: unknown): Promise<{ id: number }> {
-    const row = await this.db.queryOne<{ claimedMessageId: number | null }>(
-      `SELECT claimed_message_id FROM message_queue WHERE id=? AND session_id=? AND claimed_run_id=?
+    const row = await this.db.queryOne<{ claimedMessageId: number | null; userId: number | null }>(
+      `SELECT claimed_message_id, user_id FROM message_queue WHERE id=? AND session_id=? AND claimed_run_id=?
        AND status='CLAIMED' AND deleted=0 FOR UPDATE`, [queueId, sid, runId]);
     if (!row) throw new Error('队列认领已失效');
     if (row.claimedMessageId != null) return { id: row.claimedMessageId };
     const id = await new MessageRepository(this.db).insert({
       sessionId: sid, role: 'USER', content: toStoredContentJson(content), tokenCount: 0,
+      senderUserId: row.userId ?? null,
     });
     await this.db.execute('UPDATE message_queue SET claimed_message_id=? WHERE id=?', [id, queueId]);
     await this.db.execute('UPDATE session SET updated_at=NOW() WHERE id=?', [sid]);

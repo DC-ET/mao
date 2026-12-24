@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import type { ChatMessage, TodoItem, ContextWindowInfo, CompactionEvent, LiveBackgroundNotice, ProgressNote, QueueMessage, FileChange, PendingQuestion, FeishuInboundQueueItem, QueueRunningChannel } from '../../types/chat'
-import { appendTextDelta, appendThinkingDelta as appendThinkingDeltaUtil, appendToolCallStart as appendToolCallStartUtil, discardAbortedStreamTail } from '../../utils/chatMessage'
+import { appendTextDelta, appendThinkingDelta as appendThinkingDeltaUtil, appendToolCallStart as appendToolCallStartUtil, discardAbortedStreamTail, sameMessageSender } from '../../utils/chatMessage'
 import { elapsedBaseMs } from '../../utils/elapsed'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 import { nowDateTime, parseDateTime } from '../../utils/datetime'
@@ -1376,7 +1376,8 @@ export function createMessageRuntimeModule(ctx: {
    * 是同一条，同一次发送会重复上屏两条用户消息。对无注入行内容是恒等操作。
    */
   function isOptimisticEchoOf(fetched: ChatMessage, optimistic: ChatMessage): boolean {
-    return stripImageUrlLines(fetched.content) === stripImageUrlLines(optimistic.content)
+    return sameMessageSender(fetched.senderUserId, optimistic.senderUserId)
+      && stripImageUrlLines(fetched.content) === stripImageUrlLines(optimistic.content)
       && JSON.stringify(fetched.images ?? []) === JSON.stringify(optimistic.images ?? [])
   }
 

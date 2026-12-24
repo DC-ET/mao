@@ -1,6 +1,6 @@
 import type { ChatUsage, ContentPart, SessionTodo } from '../../domain/types.js';
 import type { ToolCall } from '../../harness/llm/chat-request.js';
-import type { StreamingWsRegistry } from './streaming-ws-registry.js';
+import { sendToSessionAudienceCompat, type StreamingWsRegistry } from './streaming-ws-registry.js';
 import { mapToolToType } from '../activity/activity-type-mapper.js';
 import { ToolResultSummarizer } from '../util/tool-result-summarizer.js';
 import { maskCloudApprovalDenial } from '../util/cloud-approval-mask.js';
@@ -90,6 +90,7 @@ export class WsStreamingEventListener implements AgentEventListener {
     private readonly userId: number,
     private readonly executionId: string,
     private readonly supportsVision: boolean,
+    private readonly fanoutToSubscribers = false,
   ) {
     // 登记会话当前在途执行：崩溃恢复 / 通道入站等执行不经 WS handler 提交，
     // 订阅快照只能从这里取到新 executionId，前端据此重绑后才不会把恢复执行的流式帧当陈旧帧丢弃。
@@ -307,7 +308,13 @@ export class WsStreamingEventListener implements AgentEventListener {
     // 非 delta 事件发送前强制 flush，保证流式 delta 与其他事件的到达顺序一致。
     this.flushDeltas();
     this.deps.activityHeartbeat.touch(this.sessionId);
-    this.deps.registry.send(this.userId, wsEvent(type, this.sessionId, { ...data, executionId: this.executionId }));
+    sendToSessionAudienceCompat(
+      this.deps.registry,
+      this.sessionId,
+      this.userId,
+      wsEvent(type, this.sessionId, { ...data, executionId: this.executionId }),
+      this.fanoutToSubscribers,
+    );
   }
 
   private persistRuntimeStatus(runtimeStatus: unknown | null): void {

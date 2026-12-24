@@ -94,6 +94,9 @@ export function registerScheduledTaskRoutes(app: FastifyInstance, deps: Schedule
     if (session == null || session.userId !== userId) {
       throw new BusinessException(ErrorCode.SESSION_NOT_FOUND, '指定的会话不存在');
     }
+    if (session.sharedWorkspaceId != null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不支持绑定定时任务');
+    }
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '定时任务仅支持主会话');
     }

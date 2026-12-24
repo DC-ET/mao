@@ -246,6 +246,14 @@
 
           <div v-if="showWorkspaceSection" class="env-block">
             <h4 class="card-eyebrow">工作区</h4>
+            <button
+              v-if="sharedWorkspaceId"
+              type="button"
+              class="workspace-copy-btn visible"
+              title="管理共享工作区成员"
+              aria-label="管理共享工作区成员"
+              @click="sharedMembersVisible = true"
+            >成员</button>
             <div class="workspace-rows">
               <div
                 v-if="workspace || executionMode === 'CLOUD' || isNewTask"
@@ -810,6 +818,10 @@
         </div>
       </div>
     </el-drawer>
+    <SharedWorkspaceMembersDrawer
+      v-model:visible="sharedMembersVisible"
+      :workspace-id="sharedWorkspaceId"
+    />
   </div>
 </template>
 
@@ -819,6 +831,7 @@ import { useRouter } from 'vue-router'
 import { FolderOpened, DocumentCopy, Share, Setting, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import TodoChecklist from './TodoChecklist.vue'
+import SharedWorkspaceMembersDrawer from './SharedWorkspaceMembersDrawer.vue'
 import AgentBadge from '../agent/AgentBadge.vue'
 import AgentSwitcher from '../chat/AgentSwitcher.vue'
 import SideTaskList from './SideTaskList.vue'
@@ -843,6 +856,7 @@ import type { SessionCompactionSummary } from '../../api'
 import type { GitChangedFile, GitOperationType } from '../../types/git'
 import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
 import { channelLabelsVersion } from '../../utils/channel-labels'
+import { sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import type { WorkspacePathChange } from '../../utils/workspace-tab-paths'
 import { copyText } from '../../utils/clipboard'
@@ -900,6 +914,12 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
+const sharedMembersVisible = ref(false)
+const sharedWorkspaceId = computed(() => {
+  const sid = props.sessionId
+  if (!sid) return null
+  return sessionStore.getSessionEntity?.(String(sid))?.sharedWorkspaceId ?? sessionStore.activeSession?.sharedWorkspaceId ?? null
+})
 const dispatch = computed(() => props.sessionId ? sessionStore.getSessionDispatch(props.sessionId) : undefined)
 
 /** 主会话和当前边路任务可以换智能体；子代理只读。新建会话还没有会话，只展示输入区的选择。 */
@@ -1536,6 +1556,7 @@ void loadPrefs()
 
 const workspaceLabel = computed(() => {
   void channelLabelsVersion.value
+  void sharedWorkspaceNamesVersion.value
   const labelWorkspace = props.isNewTask ? (props.newTaskWorkspace || props.workspace) : props.workspace
   if (props.executionMode === 'CLOUD') {
     const channelAgentId = props.isNewTask ? props.agentId : (props.workspaceAgentId || props.agentId)

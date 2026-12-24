@@ -44,6 +44,16 @@ describe('SubagentInvocationService 来源继承', () => {
     expect(result.child.parentSessionId).toBe(10);
     expect(result.child.sessionType).toBe('SUBAGENT');
   });
+
+  it('子代理会话继承父会话 sharedWorkspaceId', async () => {
+    const { service, connection } = setup();
+    const parentShared = { ...parent, sharedWorkspaceId: 88, workspace: '/data/shared-workspaces/88', projectKey: 'shared-workspace-88' };
+    connection.query.mockResolvedValueOnce([[parentShared]]);
+    const result = await service.createBackground(parentShared, 'worker', 'task', '子任务', 'tc-shared');
+    expect(result.child.sharedWorkspaceId).toBe(88);
+    expect(result.child.workspace).toBe('/data/shared-workspaces/88');
+    expect(result.child.projectKey).toBe('shared-workspace-88');
+  });
 });
 
 describe('SubagentInvocationService 运行身份继承（§5.8）', () => {

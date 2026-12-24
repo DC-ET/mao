@@ -64,7 +64,7 @@ One server, pick the entry point per scenario:
 
 | Client | Best for | Requires |
 |--------|----------|----------|
-| [Web workbench](skills/mao-cli/reference/desktop.md) | Daily tasks, cloud workspace, file preview/editing, online terminal & Git | Browser |
+| [Web workbench](skills/mao-cli/reference/desktop.md) | Daily tasks, cloud workspace, shared workspace collaboration, file preview/editing, online terminal & Git | Browser |
 | [Feishu](skills/mao-cli/reference/feishu-bot.md) / [DingTalk](skills/mao-cli/reference/dingtalk-bot.md) / [WeChat](skills/mao-cli/reference/weixin.md) | `@`-mention in group chats or 1:1 tasking, streaming progress cards | Nothing to install |
 | [Embed SDK](skills/mao-cli/reference/embed-sdk.md) | Chat widget inside internal back-office apps, reads/operates host page context | One `<script>` tag |
 | [mao-agent CLI](skills/mao-cli/reference/mao-agent.md) | Interactive terminal REPL, CI/CD pipelines, local directory access | Node.js CLI |

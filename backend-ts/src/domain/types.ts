@@ -1,6 +1,8 @@
 export interface Session {
   id?: number;
   userId?: number | null;
+  /** 非空表示共享工作区会话。个人会话和通道会话保持 null。 */
+  sharedWorkspaceId?: number | null;
   agentId?: number | null;
   modelId?: number | null;
   title?: string | null;
@@ -36,6 +38,8 @@ export interface Session {
 export interface Message {
   id?: number;
   sessionId?: number;
+  /** 用户消息发送人；助手、工具、系统消息为空。历史消息为空。 */
+  senderUserId?: number | null;
   role?: string | null;
   content?: string | null;
   toolCalls?: string | null;

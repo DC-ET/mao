@@ -146,6 +146,8 @@ import { registerUploadRoutes } from './config/upload.routes.js';
 import { registerSessionRoutes } from './session/session.routes.js';
 import { registerDeviceRoutes } from './device/device.routes.js';
 import type { DeviceService } from './device/device.service.js';
+import { registerSharedWorkspaceRoutes } from './shared-workspace/shared-workspace.routes.js';
+import type { SharedWorkspaceService } from './shared-workspace/shared-workspace.service.js';
 import { registerBrowserReplayRoutes } from './browser-replay/browser-replay.routes.js';
 import { BrowserReplayService } from './browser-replay/browser-replay.service.js';
 import { BrowserReplayCatalogService } from './browser-replay/browser-replay-catalog.service.js';
@@ -307,6 +309,7 @@ export interface RouteDeps {
   /** 当前执行连接的 clientType（electron / cli）；会话 VO 的 executorClientType 快照用。 */
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
   deviceService?: DeviceService;
+  sharedWorkspaceService?: SharedWorkspaceService;
   /** 会话创建成功后跨端广播（多端实时同步，2026-12-23）；缺省时静默跳过。 */
   notifySessionCreated?: (userId: number, session: import('./session/session-vo.js').SessionVO) => void;
   treeSignalPublisher: SessionTreeSignalPublisher;
@@ -503,7 +506,11 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       gitCredentialService: gitCredentials,
       permissionService,
     });
-    registerEnvVariableRoutes(api, { envVariableService, sessionLookup: sessionRepo });
+    registerEnvVariableRoutes(api, {
+      envVariableService,
+      sessionLookup: sessionRepo,
+      sharedWorkspaceLookup: deps.sharedWorkspaceService,
+    });
     registerAdminEnvVariableRoutes(api, {
       envVariableService,
       permissionService,
@@ -629,9 +636,13 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       getTerminalHost: deps.getTerminalHost,
       deviceService: deps.deviceService,
       notifySessionCreated: deps.notifySessionCreated,
+      userLookup: { findByIds: (ids: number[]) => userRepo.findByIds(ids).then((users) => users.filter((u) => u.id != null).map((u) => ({ id: u.id!, username: u.username, displayName: u.displayName, avatarUrl: u.avatarUrl }))) },
     });
     if (deps.deviceService != null) {
       registerDeviceRoutes(api, deps.deviceService);
+    }
+    if (deps.sharedWorkspaceService != null) {
+      registerSharedWorkspaceRoutes(api, deps.sharedWorkspaceService);
     }
     // 浏览器直播回放读取（技术方案 2026-11-22 §4.1）：数据源是会话 runtime 目录（无 DB 表），
     // 归属校验走 sessionService.getSession + userId 比对，与 session.routes 同口径

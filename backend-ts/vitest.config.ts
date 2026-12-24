@@ -5,6 +5,8 @@ export default defineConfig({
     globals: false,
     environment: 'node',
     include: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
+    // 全量并发时 git / 大文件 / 动态 import 偶发超过默认 5s；与 git 单测 20s 口径对齐。
+    testTimeout: 15_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

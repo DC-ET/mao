@@ -6,6 +6,8 @@ import { parsePriceColumn } from '../usage/cost-micros.js';
 export interface Session {
   id?: number;
   userId?: number | null;
+  /** 非空表示共享工作区会话。个人会话和通道会话保持 null。 */
+  sharedWorkspaceId?: number | null;
   agentId?: number | null;
   modelId?: number | null;
   parentSessionId?: number | null;
@@ -332,6 +334,9 @@ export interface StreamingWsRegistry {
   hasConnection(userId: number): boolean;
   hasLocalClientConnection(userId: number): boolean;
   send(userId: number, event: WsEvent): void;
+  /** 共享会话扇出给成员订阅者；个人会话回落 `send(fallbackUserId)`。 */
+  sendToSessionAudience?(sessionId: number, fallbackUserId: number, event: WsEvent, fanout: boolean): void;
+  listSessionSubscribers?(sessionId: number): number[];
   sendToLocalClients(userId: number, event: WsEvent): void;
   /** 定向投递到指定设备（技术方案 2026-11-05）：连接不存在 / 非 OPEN 时返回全零结果。 */
   sendToDevice(userId: number, deviceId: string, event: WsEvent): { targetCount: number; successCount: number; failureCount: number };

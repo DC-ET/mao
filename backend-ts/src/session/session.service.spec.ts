@@ -1124,7 +1124,7 @@ describe('SessionService message search', () => {
         call += 1;
         if (call === 1) return fixture.titleIds;
         if (call === 2) return fixture.candidateIds;
-        return params.slice(1).map((id) => Number(id));
+        return params.slice(2).map((id) => Number(id));
       });
       vi.mocked(sessionRepo.selectContentMatchesWithSnippet).mockImplementation(async (input: { candidateIds: number[] }) =>
         fixture.content.filter((item) => input.candidateIds.includes(item.sessionId)));
@@ -1167,7 +1167,7 @@ describe('SessionService message search', () => {
       expect(titleSql).toContain("session_type NOT IN ('SUBAGENT','SIDE_TASK')");
       expect(titleSql).toContain("title LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\'");
       expect(titleSql).not.toContain('status =');
-      expect(titleParams).toEqual([7, '%登录%', '%登录%']);
+      expect(titleParams).toEqual([7, 7, '%登录%', '%登录%']);
       expect(titleLimit).toBeUndefined();
 
       const [candidateSql, , , candidateLimit] = vi.mocked(sessionRepo.selectSessionIds).mock.calls[1]!;
@@ -1279,7 +1279,7 @@ describe('SessionService message search', () => {
       const [candidateSql, candidateParams] = vi.mocked(sessionRepo.selectSessionIds).mock.calls[1]!;
       expect(candidateSql).toContain('last_activity_at >= ?');
       // 候选窗口 = 最近 3 个自然日（含今天，上海日历），与正文消息的时间窗同源
-      expect(candidateParams).toEqual([7, window.from, window.toExclusive]);
+      expect(candidateParams).toEqual([7, 7, window.from, window.toExclusive]);
       expect(sessionRepo.selectContentMatchesWithSnippet).not.toHaveBeenCalled();
     });
 
@@ -1437,6 +1437,17 @@ describe('SessionService embed source', () => {
       .mockResolvedValue({ ...session(20, '常驻', 'NORMAL', 9, '2026-08-07 10:00:00'), source: 'embed' });
     const updated = await service.markSessionSource(20, 7, 'embed');
     expect(updated.source).toBe('embed');
+    expect(sessionRepo.updateFields).not.toHaveBeenCalled();
+  });
+
+  it('rejects marking a shared session as embed', async () => {
+    const { service, sessionRepo } = makeService();
+    vi.mocked(sessionRepo.findById).mockResolvedValue({
+      ...session(20, '共享', 'NORMAL', 9, '2026-08-07 10:00:00'),
+      source: 'web',
+      sharedWorkspaceId: 3,
+    });
+    await expect(service.markSessionSource(20, 7, 'embed')).rejects.toThrow('共享会话不能改为嵌入来源');
     expect(sessionRepo.updateFields).not.toHaveBeenCalled();
   });
 

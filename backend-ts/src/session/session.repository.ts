@@ -14,6 +14,7 @@ import {
 import type { MessageSearchScope } from './message-search.js';
 import type { SessionSource as ContractSessionSource } from '@mao/contracts';
 import { ACTIVE_PHASE_SQL_LIST } from './util/session-group-key.js';
+import { accessibleSessionParams, accessibleSessionSql } from './session-access.js';
 import type { FileChange, LocalWorkspaceSummaryRow, Message, Session, SessionGroupPage } from './types.js';
 
 // 来源语义（事实标签，非授权依据）：
@@ -136,6 +137,7 @@ export interface FocusCandidateRow {
   lastActivityAt: string | null;
   updatedAt: string | null;
   createdAt: string | null;
+  sharedWorkspaceId?: number | null;
 }
 
 /** 失败会话批量恢复的候选行：会话 + 终态错误 + 最后一条 agent 场景 LLM 调用（可空）。 */
@@ -347,6 +349,24 @@ export class SessionRepository {
   }
 
   /** 只保留属于该用户、且未删除的会话 id。别人的 id 直接丢掉，不报错。 */
+  async listIdsAccessibleByUser(userId: number, ids: number[]): Promise<number[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const owned: number[] = [];
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.db.query<{ id: number }>(
+        `SELECT id FROM \`session\` WHERE ${notDeleted()} AND id IN (${placeholders})
+           AND (user_id = ? OR shared_workspace_id IN (SELECT workspace_id FROM shared_workspace_member WHERE user_id = ?))`,
+        [...chunk, userId, userId],
+      );
+      for (const row of rows) owned.push(num(row.id));
+    }
+    return owned;
+  }
+
   async listIdsOwnedByUser(userId: number, ids: number[]): Promise<number[]> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return [];
@@ -463,8 +483,9 @@ export class SessionRepository {
   listWorkspacesByUserAndAgent(userId: number, agentId: number): Promise<string[]> {
     return this.db.query<{ workspace: string | null }>(
       `SELECT DISTINCT workspace FROM \`session\`
-       WHERE user_id = ? AND agent_id = ? AND ${notDeleted()} AND workspace IS NOT NULL AND workspace <> ''`,
-      [userId, agentId],
+       WHERE agent_id = ? AND ${notDeleted()} AND workspace IS NOT NULL AND workspace <> ''
+         AND (user_id = ? OR shared_workspace_id IN (SELECT workspace_id FROM shared_workspace_member WHERE user_id = ?))`,
+      [agentId, userId, userId],
     ).then((rows) => rows.map((r) => r.workspace).filter((w): w is string => typeof w === 'string' && w.length > 0));
   }
 
@@ -508,6 +529,7 @@ export class SessionRepository {
       lastPromptTokens: session.lastPromptTokens,
       contextAnchorMsgId: session.contextAnchorMsgId,
       unread: session.unread ?? 0,
+      sharedWorkspaceId: session.sharedWorkspaceId ?? null,
       parentSessionId: session.parentSessionId,
       sessionType: session.sessionType ?? 'NORMAL',
       source: session.source ?? 'web',
@@ -691,13 +713,14 @@ export class SessionRepository {
    */
   listFocusCandidates(userId: number): Promise<FocusCandidateRow[]> {
     return this.db.query<FocusCandidateRow>(
-      `SELECT id, phase, unread, last_activity_at, updated_at, created_at
+      `SELECT id, phase, unread, last_activity_at, updated_at, created_at, shared_workspace_id AS sharedWorkspaceId
          FROM \`session\`
-        WHERE user_id = ? AND status = 'ACTIVE'
+        WHERE (user_id = ? OR shared_workspace_id IN (SELECT workspace_id FROM shared_workspace_member WHERE user_id = ?))
+          AND status = 'ACTIVE'
           AND session_type NOT IN ('SUBAGENT', 'SIDE_TASK')
           AND ${notDeleted()}
         ORDER BY updated_at DESC, id DESC`,
-      [userId],
+      [userId, userId],
     );
   }
 
@@ -836,7 +859,7 @@ export class SessionRepository {
     timeoutMs: number,
   ): Promise<UserSearchCandidateBatch> {
     const limit = Math.max(1, Math.trunc(scanSessions));
-    const candidateParams: unknown[] = [filter.userId, filter.activeFrom, filter.activeToExclusive];
+    const candidateParams: unknown[] = [filter.userId, filter.userId, filter.activeFrom, filter.activeToExclusive];
     const candidateFilters: string[] = [];
     if (filter.agentId != null) {
       candidateFilters.push('agent_id = ?');
@@ -850,15 +873,15 @@ export class SessionRepository {
     const candidates = await this.db.query<{ id: number | string }>(
       `SELECT /*+ MAX_EXECUTION_TIME(${timeoutMs}) */ id
        FROM session
-       WHERE user_id = ? AND deleted = 0
+       WHERE (user_id = ? OR shared_workspace_id IN (SELECT workspace_id FROM shared_workspace_member WHERE user_id = ?)) AND deleted = 0
          AND session_type IN ('NORMAL', 'SIDE_TASK')
          AND last_activity_at >= ? AND last_activity_at < ?
          ${extraCandidateFilters}
          AND (session_type = 'NORMAL' OR EXISTS (
            SELECT 1 FROM session p
            WHERE p.id = session.parent_session_id
-             AND p.user_id = session.user_id
              AND p.deleted = 0
+             AND (p.user_id = session.user_id OR session.shared_workspace_id IS NOT NULL)
          ))
        ORDER BY last_activity_at DESC, id DESC
        LIMIT ${limit + 1}`,
@@ -879,17 +902,18 @@ export class SessionRepository {
     if (input.candidateIds.length === 0) return [];
     const match = userContentMatchSql(input);
     const placeholders = input.candidateIds.map(() => '?').join(', ');
+    const access = accessibleSessionSql('s');
     const rows = await this.db.query<UserSearchSessionRow>(
       `SELECT /*+ MAX_EXECUTION_TIME(${input.timeoutMs}) */
          s.id AS sessionId, s.title AS title, s.session_type AS sessionType,
          s.parent_session_id AS parentSessionId, s.updated_at AS updatedAt,
          s.phase AS phase, s.status AS status, s.agent_id AS agentId
        FROM session s
-       WHERE s.user_id = ? AND s.deleted = 0
+       WHERE ${access.sql} AND s.deleted = 0
          AND s.id IN (${placeholders})
          AND EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND ${match.whereSql})
        ORDER BY s.last_activity_at DESC, s.id DESC`,
-      [input.userId, ...input.candidateIds, ...match.params],
+      [...accessibleSessionParams(input.userId), ...input.candidateIds, ...match.params],
     );
     return rows.map((row) => ({
       sessionId: num(row.sessionId),
@@ -912,6 +936,7 @@ export class SessionRepository {
     if (input.candidateIds.length === 0) return [];
     const match = userContentMatchSql(input);
     const placeholders = input.candidateIds.map(() => '?').join(', ');
+    const access = accessibleSessionSql('s');
     const rows = await this.db.query<{ sessionId: number | string; hitContent: string | null }>(
       `SELECT /*+ MAX_EXECUTION_TIME(${input.timeoutMs}) */ t.sessionId, t.hitContent
        FROM (
@@ -920,12 +945,12 @@ export class SessionRepository {
                 ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.id DESC) AS rn
          FROM message m
          JOIN session s ON s.id = m.session_id
-         WHERE s.user_id = ? AND s.deleted = 0
+         WHERE ${access.sql} AND s.deleted = 0
            AND s.id IN (${placeholders})
            AND ${match.whereSql}
        ) t
        WHERE t.rn = 1`,
-      [input.userId, ...input.candidateIds, ...match.params],
+      [...accessibleSessionParams(input.userId), ...input.candidateIds, ...match.params],
     );
     return rows.map((row) => ({ sessionId: num(row.sessionId), hitContent: row.hitContent ?? null }));
   }
@@ -1131,10 +1156,11 @@ export class SessionRepository {
  * 字节由 `GET /v1/admin/sessions/:id/messages/:messageId/attachments/:index` 按需取。
  *
  * 一条 1800×1200 截图约 350–500KB，5 轮对话能撑到 13MB；投影后同样一页约 0.6MB。
- * 这里只选 toMessageVO 需要的列 —— message 新增列且管理端要展示时，必须同步补进来。
+ * 这里只选 toMessageVO 需要的列 —— message 新增列且管理端或用户端要展示时，必须同步补进来。
+ * 用户端历史消息也走 compactMedia，漏掉 sender_user_id 会让共享会话读不到发送人。
  * JSON_REMOVE 只处理前 5 个附件（实际几乎都是 1 个），其余由 compactMetadata 在 JS 侧兜底。
  */
-const COMPACT_MESSAGE_COLUMNS = `id, session_id, role, content, thinking_content, tool_call_id, tool_calls,
+const COMPACT_MESSAGE_COLUMNS = `id, session_id, sender_user_id, role, content, thinking_content, tool_call_id, tool_calls,
   token_count, model_id, source_session_id, created_at, updated_at,
   CASE WHEN metadata IS NULL THEN NULL ELSE JSON_REMOVE(metadata,
     '$.attachments[0].data_uri', '$.attachments[1].data_uri', '$.attachments[2].data_uri',
@@ -1150,6 +1176,7 @@ export class MessageRepository {
   async insert(message: Message): Promise<number> {
     const id = await this.db.insert('message', {
       sessionId: message.sessionId,
+      senderUserId: message.senderUserId ?? null,
       role: message.role,
       content: message.content,
       thinkingContent: message.thinkingContent,

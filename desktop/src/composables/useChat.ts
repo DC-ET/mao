@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { fetchSessionMessagePage } from '../api/session-messages'
 import { useSessionStore, type SessionEnvironmentInfo } from '../stores/session'
+import { useAuthStore } from '../stores/auth'
 import { useStreamWS } from './useStreamWS'
 import {
   clearApprovalVoted,
@@ -32,6 +33,7 @@ import { loadDislikedIds } from './useMessageFeedback'
 import { collectLocalUnsyncedSkills } from '../utils/localSkills'
 import { collectAgentsMdContent } from '../utils/agentsMd'
 import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
+import { sharedWorkspaceIdFromOptionValue } from '../utils/cloud-project'
 import { newestUserMessageId } from './useMessageLocate'
 import { applySessionListUserPreview } from '../components/task/sidebarVisual'
 import { normalizeMessageRole, type QuestionAnswer } from '../types/chat'
@@ -213,6 +215,7 @@ function isBusinessRejection(e: unknown): boolean {
 
 export function useChat(agentId: Ref<string>, executionMode: Ref<string>, selectedModelId?: Ref<number | undefined>, permissionLevel?: Ref<string>) {
   const sessionStore = useSessionStore()
+  const authStore = useAuthStore()
   const { connect, subscribe, unsubscribe, sendMessage: wsSendMessage, cancel: wsCancel, retryExecution: wsRetryExecution, sendAskUserQuestionsResult, enqueueMessage: wsEnqueueMessage, pendingCallbacks, setActiveExecution } = useStreamWS()
   const { pendingApprovals, confirmApproval, clearPendingApprovals } = useToolApprovals()
 
@@ -532,19 +535,22 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         initializingWorkspace.value = true
         initializingWorkspaceLabel.value = resolveWorkspaceInitLabel()
         try {
+          const sharedWorkspaceId = executionMode.value === 'CLOUD'
+            ? sharedWorkspaceIdFromOptionValue(cloudProjectKey.value)
+            : null
           const sessionData = await sessionStore.createSession(
             agentId.value,
-            executionMode.value,
+            sharedWorkspaceId != null ? 'CLOUD' : executionMode.value,
             // CLOUD 常规新建态 workspace 为 ''（→ undefined，走后端自动建目录）；
             // 总览「用于新任务」带入的显式目录同样要传到后端（本地模式一直是这个口径）
-            workspace.value || undefined,
+            sharedWorkspaceId != null ? undefined : (workspace.value || undefined),
             environmentInfo,
             selectedModelId?.value,
             permissionLevel?.value,
             executionMode.value === 'CLOUD' ? cloudProjectKey.value || undefined : undefined,
-            executionMode.value === 'CLOUD' ? workspaceMode.value : undefined,
-            executionMode.value === 'CLOUD' && workspaceMode.value === 'git' ? gitCloneUrl.value : undefined,
-            executionMode.value === 'CLOUD' && workspaceMode.value === 'git' ? (gitBranch.value || undefined) : undefined,
+            sharedWorkspaceId != null ? undefined : (executionMode.value === 'CLOUD' ? workspaceMode.value : undefined),
+            sharedWorkspaceId == null && executionMode.value === 'CLOUD' && workspaceMode.value === 'git' ? gitCloneUrl.value : undefined,
+            sharedWorkspaceId == null && executionMode.value === 'CLOUD' && workspaceMode.value === 'git' ? (gitBranch.value || undefined) : undefined,
             browserLocalTarget
           )
           sessionId.value = sessionData.id
@@ -624,7 +630,13 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         role: 'user',
         content: resolvedText,
         createdAt: nowDateTime(),
-        images: imageUrls.length > 0 ? imageUrls : undefined
+        images: imageUrls.length > 0 ? imageUrls : undefined,
+        senderUserId: authStore.user?.id,
+        sender: authStore.user != null ? {
+          id: authStore.user.id,
+          displayName: authStore.user.displayName || authStore.user.username || null,
+          avatarUrl: authStore.user.avatarUrl || null,
+        } : undefined,
       })
       applySessionListUserPreview(sid, resolvedText, imageUrls.length > 0, {
         findSideTaskRootKey: (id) => sessionStore.findSideTaskRootKey(id),

@@ -20,7 +20,7 @@ function makeService() {
   const sessionRepo = {
     insert: vi.fn(async (s: { id?: number }) => { s.id = 11; return 11; }),
     updateById: vi.fn(),
-    findById: vi.fn(),
+    findById: vi.fn(async (id: number) => ({ id, userId: 7, title: 't', sessionType: 'NORMAL', status: 'ACTIVE' })),
     updateFields: vi.fn(),
     updateWhere: vi.fn(async () => 1),
     list: vi.fn(async () => []),

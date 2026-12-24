@@ -538,7 +538,7 @@ export class CrashRecoveryRunner {
         const reason = '本地执行端未连接（桌面端 / mao-agent 未连接或已掉线），恢复执行已取消；请启动客户端后重试';
         harnessLog('warn', `Session ${sessionId}: recovery skipped, local target unreachable`);
         await this.taskTerminalService.finishExecution(sessionId, userId, 'FAILED', executionId, reason);
-        this.notifyClient(userId, sessionId, 'FAILED', undefined, session.sessionType);
+        this.notifyClient(userId, sessionId, 'FAILED', undefined, session.sessionType, session.sharedWorkspaceId != null);
         return { terminalPhase: 'FAILED', hadExtraListeners: false };
       }
       const deleted = await this.sessionService.cleanupIncompleteTail(sessionId);
@@ -546,7 +546,7 @@ export class CrashRecoveryRunner {
         harnessLog('info', `Session ${sessionId}: filled ${deleted} missing tool output(s)`);
       }
       await this.sessionService.updatePhase(sessionId, 'RESUMING');
-      this.notifyClient(userId, sessionId, 'RUNNING', executionId, session.sessionType);
+      this.notifyClient(userId, sessionId, 'RUNNING', executionId, session.sessionType, session.sharedWorkspaceId != null);
       const cancelFlag = this.agentLoop.registerCancelFlag(sessionId);
       const { WsStreamingEventListener } = await import('../../session/ws/ws-streaming-event-listener.js');
       const listener = new WsStreamingEventListener({
@@ -555,7 +555,7 @@ export class CrashRecoveryRunner {
         activityHeartbeat: this.activityHeartbeat,
         sessionTodoMapper: this.sessionTodoMapper,
         sessionService: this.sessionService as never,
-      }, sessionId, userId ?? 0, executionId, await this.resolveSupportsVision(session));
+      }, sessionId, userId ?? 0, executionId, await this.resolveSupportsVision(session), session.sharedWorkspaceId != null);
       // 挂载额外监听（如飞书进度卡片）：失败不阻断恢复，仅丢失该次续跑的卡片续更。
       try {
         extra = await this.createExtraListeners?.(sessionId, userId, executionId) ?? null;
@@ -564,7 +564,7 @@ export class CrashRecoveryRunner {
       }
       harnessLog('info', `Session ${sessionId}: starting recovery execution`);
       await this.sessionService.updatePhase(sessionId, 'RUNNING');
-      this.notifyClient(userId, sessionId, 'RUNNING', executionId, session.sessionType);
+      this.notifyClient(userId, sessionId, 'RUNNING', executionId, session.sessionType, session.sharedWorkspaceId != null);
       const executionListener = extra == null ? listener as never : CompositeAgentEventListener.of(listener, extra);
       // 恢复的是同一次执行（技术方案 2026-11-04 §5.8）：按持久化的运行身份续跑，缺失回落 owner。
       // resumedAfterInterrupt（技术方案 2026-12-19 §4.2-5）：崩溃恢复 / 批量失败恢复 / 子代理
@@ -635,7 +635,7 @@ export class CrashRecoveryRunner {
     }
   }
 
-  private notifyClient(userId: number | null, sessionId: number, phase: string, executionId?: string, sessionType?: string | null): void {
+  private notifyClient(userId: number | null, sessionId: number, phase: string, executionId?: string, sessionType?: string | null, fanout = false): void {
     if (userId == null) return;
     try {
       const isTerminal = phase === 'COMPLETED' || phase === 'FAILED' || phase === 'CANCELLED';
@@ -646,11 +646,19 @@ export class CrashRecoveryRunner {
       // RUNNING 必须带上本次恢复执行的新 executionId：前端据此把陈旧的 activeExecutionId
       // 换掉，否则恢复执行的流式帧会被 isStaleExecution 当陈旧帧全部丢弃（进度卡住）。
       if (!isTerminal && executionId != null && executionId !== '') statusData.executionId = executionId;
-      this.registry.send(userId, wsEvent('session_status', sessionId, statusData));
-      this.registry.send(userId, wsEvent('session_list_update', sessionId, {
-        phase,
-        sessionType: sessionType ?? 'NORMAL',
-      }));
+      if (this.registry.sendToSessionAudience != null) {
+        this.registry.sendToSessionAudience(sessionId, userId, wsEvent('session_status', sessionId, statusData), fanout);
+        this.registry.sendToSessionAudience(sessionId, userId, wsEvent('session_list_update', sessionId, {
+          phase,
+          sessionType: sessionType ?? 'NORMAL',
+        }), fanout);
+      } else {
+        this.registry.send(userId, wsEvent('session_status', sessionId, statusData));
+        this.registry.send(userId, wsEvent('session_list_update', sessionId, {
+          phase,
+          sessionType: sessionType ?? 'NORMAL',
+        }));
+      }
     } catch { /* client may not be connected */ }
   }
 

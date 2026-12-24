@@ -8,7 +8,7 @@ import { useBrowserLiveStore } from '../stores/browserLive'
 import { api } from '../api'
 import { getToken } from '../utils/auth-storage'
 import { nowDateTime } from '../utils/datetime'
-import { mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
+import { mapCompactionEvents, mapProgressNotes, sameMessageSender } from '../utils/chatMessage'
 import { stripImageUrlLines } from '../utils/imageUrlAnnotation'
 import { applySessionListUserPreview } from '../components/task/sidebarVisual'
 import { clientKind, isElectronClient } from '../utils/platform'
@@ -40,8 +40,27 @@ import {
   wasLocallyReleased,
 } from './approvalQueue'
 import type { SideTaskContextMode } from '../types/file-browser'
+import type { ChatMessage } from '../types/chat'
 
 /// <reference types="vite/client" />
+
+function senderFromEvent(data: Record<string, unknown> | undefined): ChatMessage['sender'] | undefined {
+  const raw = data?.sender
+  if (raw != null && typeof raw === 'object' && !Array.isArray(raw)) {
+    const sender = raw as { id?: unknown; displayName?: unknown; avatarUrl?: unknown }
+    if (sender.id != null && Number.isFinite(Number(sender.id))) {
+      return {
+        id: Number(sender.id),
+        displayName: typeof sender.displayName === 'string' ? sender.displayName : null,
+        avatarUrl: typeof sender.avatarUrl === 'string' ? sender.avatarUrl : null,
+      }
+    }
+  }
+  if (data?.senderUserId != null && Number.isFinite(Number(data.senderUserId))) {
+    return { id: Number(data.senderUserId), displayName: null, avatarUrl: null }
+  }
+  return undefined
+}
 
 export interface ActivityData {
   id?: number
@@ -1703,8 +1722,10 @@ export function useStreamWS() {
           const list = sessionStore.getMessages(sid)
           const lastUser = [...list].reverse().find(m => m.role === 'user')
           const remoteText = content.trim()
+          const remoteSenderUserId = data?.senderUserId != null ? Number(data.senderUserId) : undefined
           const isLocalOptimistic = lastUser != null
             && sessionStore.isOptimisticUserId(String(lastUser.id))
+            && sameMessageSender(lastUser.senderUserId, remoteSenderUserId)
             && (stripImageUrlLines(lastUser.content) === stripImageUrlLines(content)
               || (lastUser.content.trim() === '' && remoteText === ''))
 
@@ -1724,7 +1745,9 @@ export function useStreamWS() {
               role: 'user',
               content,
               createdAt: nowDateTime(),
-              images
+              images,
+              senderUserId: data?.senderUserId != null ? Number(data.senderUserId) : undefined,
+              sender: senderFromEvent(data),
             }, { beforeLiveStream: true })
             sessionStore.ensureStreamingAssistantMessage(sid)
           }
@@ -2216,6 +2239,7 @@ export function useStreamWS() {
       case 'queue_updated': {
         if (sessionId && data?.queue) {
           sessionStore.setQueueMessages(sessionId, data.queue)
+          refreshQueue(sessionId)
         }
         // 两个队列共用「当前执行来源」：本地队列变化时同步刷新，避免接力后徽标停在旧值。
         if (sessionId && data && 'runningChannel' in data) {
@@ -2244,7 +2268,9 @@ export function useStreamWS() {
             role: 'user',
             content: queuedText,
             createdAt: nowDateTime(),
-            images: queuedImages
+            images: queuedImages,
+            senderUserId: data?.senderUserId != null ? Number(data.senderUserId) : undefined,
+            sender: senderFromEvent(data),
           })
           applySessionListUserPreview(sessionId, queuedText, (queuedImages?.length ?? 0) > 0, {
             findSideTaskRootKey: (id) => sessionStore.findSideTaskRootKey(id),

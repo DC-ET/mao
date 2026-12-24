@@ -116,7 +116,7 @@ const { useBrowserLiveStore } = await import('../stores/browserLive')
 const { useChat } = await import('./useChat')
 const { api } = await import('../api')
 
-type ChatMessageLike = { id: string; role: 'user' | 'assistant' | 'system'; content: string; createdAt: string; images?: string[] }
+type ChatMessageLike = { id: string; role: 'user' | 'assistant' | 'system'; content: string; createdAt: string; images?: string[]; senderUserId?: number }
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -404,6 +404,39 @@ describe('useStreamWS user_message_saved', () => {
     const msgs = (sessionStore.getMessages('9') ?? []) as ChatMessageLike[]
     expect(msgs.filter(m => m.role === 'user')).toHaveLength(1)
     expect(msgs[0].id).toBe('88')
+  })
+
+  it('共享会话里其他成员的同文案回显不会吞掉本端乐观消息', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('9')
+
+    const sessionStore = useSessionStore()
+    sessionStore.addUserMessage('9', {
+      id: 'msg_1786850982000_user',
+      role: 'user',
+      content: '你好',
+      createdAt: '2026-09-20 19:21:12',
+      senderUserId: 7,
+    })
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({
+        type: 'user_message_saved',
+        sessionId: 9,
+        data: { content: '你好', messageId: 101, senderUserId: 8 },
+      }),
+    })
+
+    const msgs = (sessionStore.getMessages('9') ?? []) as ChatMessageLike[]
+    const users = msgs.filter(m => m.role === 'user')
+    expect(users).toHaveLength(2)
+    expect(users[0].id).toBe('msg_1786850982000_user')
+    expect(users[1].id).toBe('101')
+    expect(users[1].senderUserId).toBe(8)
   })
 
   it('纯图片乐观消息不会把带文字的远端消息吞掉', async () => {

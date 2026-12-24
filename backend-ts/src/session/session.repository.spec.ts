@@ -87,7 +87,7 @@ describe('SessionRepository', () => {
     expect(candidateSql).toContain('last_activity_at >= ? AND last_activity_at < ?');
     expect(candidateSql).toContain('p.user_id = session.user_id');
     expect(candidateSql).toContain('ORDER BY last_activity_at DESC, id DESC');
-    expect(candidateParams).toEqual([7, candidateFilter.activeFrom, candidateFilter.activeToExclusive, 9, 'NORMAL']);
+    expect(candidateParams).toEqual([7, 7, candidateFilter.activeFrom, candidateFilter.activeToExclusive, 9, 'NORMAL']);
   });
 
   it('selectUserSearchCandidates reports candidate overflow without keeping the 501st session', async () => {
@@ -113,7 +113,7 @@ describe('SessionRepository', () => {
     const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
     expect(sql).not.toContain('agent_id = ?');
     expect(sql).not.toContain('session_type = ?');
-    expect(params).toEqual([7, '2026-10-01 00:00:00', '2026-10-02 00:00:00']);
+    expect(params).toEqual([7, 7, '2026-10-01 00:00:00', '2026-10-02 00:00:00']);
   });
 
   it('selectContentMatchedSessions matches USER messages per candidate batch without a result cap', async () => {
@@ -137,7 +137,8 @@ describe('SessionRepository', () => {
     for (const forbidden of ['MATCH', 'AGAINST', 'COUNT', 'GROUP BY', 'OFFSET']) {
       expect(sql.toUpperCase()).not.toContain(forbidden);
     }
-    expect(params).toEqual([7, 31, input.createdFrom, input.createdToExclusive, '100\\%']);
+    expect(sql).toContain('shared_workspace_member');
+    expect(params).toEqual([7, 7, 31, input.createdFrom, input.createdToExclusive, '100\\%']);
   });
 
   it('selectContentMatchedSessions / WithSnippet skip the database for an empty batch and allow an open time window', async () => {
@@ -152,7 +153,7 @@ describe('SessionRepository', () => {
     await repo.selectContentMatchedSessions({ ...input, candidateIds: [31] });
     const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
     expect(sql).not.toContain('m.created_at');
-    expect(params).toEqual([7, 31, 'kw']);
+    expect(params).toEqual([7, 7, 31, 'kw']);
   });
 
   it('selectContentMatchesWithSnippet returns the latest matching USER message per session with an 8192-char prefix', async () => {
@@ -172,12 +173,13 @@ describe('SessionRepository', () => {
     expect(sql).toContain('m.deleted = 0');
     expect(sql).toContain('m.created_at >= ? AND m.created_at < ?');
     expect(sql).toContain("m.content LIKE CONCAT('%', ?, '%') ESCAPE");
-    expect(sql).toContain('s.user_id = ? AND s.deleted = 0');
+    expect(sql).toContain('shared_workspace_member');
+    expect(sql).toContain('s.deleted = 0');
     for (const forbidden of ['MATCH', 'AGAINST', 'COUNT', 'GROUP BY', 'OFFSET', 'LIMIT']) {
       expect(sql.toUpperCase()).not.toContain(forbidden);
     }
     expect(params).toEqual([
-      7, 31, 32, '2026-10-01 00:00:00', '2026-10-08 00:00:00', '登\\%录',
+      7, 7, 31, 32, '2026-10-01 00:00:00', '2026-10-08 00:00:00', '登\\%录',
     ]);
   });
 
@@ -259,6 +261,7 @@ describe('MessageRepository', () => {
     const compactSql = String(db.query.mock.calls.at(-1)?.[0]);
     expect(compactSql).toContain('JSON_REMOVE(metadata');
     expect(compactSql).toContain('thinking_content');
+    expect(compactSql).toContain('sender_user_id');
     expect(compactSql).not.toContain('SELECT *');
     await repo.logicalDeleteById(3);
     await repo.deleteById(3);
@@ -540,6 +543,7 @@ describe('MessageRepository', () => {
     const [compactSql, compactParams] = db.query.mock.calls.at(-1) as [string, unknown[]];
     expect(compactSql).toContain('JSON_REMOVE(metadata');
     expect(compactSql).toContain('thinking_content');
+    expect(compactSql).toContain('sender_user_id');
     expect(compactSql).not.toContain('SELECT *');
     expect(compactParams).toEqual([3, 'call_1']);
 

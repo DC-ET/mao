@@ -320,6 +320,9 @@ export class WebhookTriggerService {
     if (session.userId !== userId) {
       throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
     }
+    if (session.sharedWorkspaceId != null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不支持绑定开放接口');
+    }
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '触发器仅支持绑定主会话');
     }

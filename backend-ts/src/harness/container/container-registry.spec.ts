@@ -396,6 +396,25 @@ describe('container registry', () => {
     expect([...entry.sessionWorkspaces]).toEqual([feishuWs, dingtalkWs]);
   });
 
+  it('mountsSharedWorkspaceReturnedBySessionLookup', async () => {
+    const base = useTmpDir('mao-registry-shared-mount-');
+    for (const d of ['workspace', 'users', 'runtime', 'userskills', 'skills', 'channels', 'dist', 'deps']) {
+      mkdirSync(join(base, d), { recursive: true });
+    }
+    const sharedWs = join(base, 'workspace', 'shared-workspaces', '12');
+    mkdirSync(sharedWs, { recursive: true });
+    const log: string[] = [];
+    const { registry } = makeRegistry(base, log, {
+      sessionWorkspacesOf: async () => [sharedWs],
+    });
+    await registry.ensureRunning(8, 5);
+    const runArgs = log.find((line) => line.startsWith('run -d'))!;
+    expect(runArgs).toContain(`${sharedWs}:${sharedWs}:rw`);
+    const entry = registry.getEntry(8, 5)!;
+    expect([...entry.mountedPaths]).toContain(sharedWs);
+    expect([...entry.sessionWorkspaces]).toEqual([sharedWs]);
+  });
+
   it('recyclesRunningContainerToMountNewChannelWorkspace', async () => {
     // N-2 回归：运行中容器的挂载清单已定型，新通道会话工作区只能重建容器后可见
     const base = useTmpDir('mao-registry-recycle-');

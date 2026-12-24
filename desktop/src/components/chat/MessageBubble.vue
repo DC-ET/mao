@@ -8,8 +8,9 @@
     @mouseout="onMessageMouseOut"
   >
     <div class="message-content">
-      <div v-if="showTime" class="message-time-top">
-        <span class="message-time" :title="formatDateTime(message.createdAt)">{{ formatMessageTime(message.createdAt) }}</span>
+      <div v-if="showTime || senderLabel" class="message-time-top">
+        <span v-if="role === 'user' && senderLabel" class="message-sender">{{ senderLabel }}</span>
+        <span v-if="showTime" class="message-time" :title="formatDateTime(message.createdAt)">{{ formatMessageTime(message.createdAt) }}</span>
       </div>
 
       <!-- 后台子代理完成通知卡片：独立消息形态（执行中由流式气泡内联节点代表，
@@ -336,6 +337,7 @@ import { copyText } from '../../utils/clipboard'
 import CompactionMarker from './CompactionMarker.vue'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { useSessionStore } from '../../stores/session'
+import { useAuthStore } from '../../stores/auth'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { resolveChatLinkTarget } from '../../utils/chat-links'
 import { LOCATE_FLASH_KEY } from '../../composables/useMessageLocate'
@@ -415,6 +417,17 @@ const editEditorRef = ref<InstanceType<typeof MessageEditEditor> | null>(null)
 // 编辑态被移除的图片集合：只影响本次重发载荷，历史消息与已落库图片不受影响（D2 不二次确认，tooltip 明示）
 const removedImages = ref<Set<string>>(new Set())
 const userCollapsed = ref(true)
+const authStore = useAuthStore()
+const senderLabel = computed(() => {
+  const named = (props.message.sender?.displayName || '').trim()
+  if (named) return named
+  const senderId = props.message.sender?.id ?? props.message.senderUserId
+  const me = authStore.user
+  if (senderId != null && me != null && Number(senderId) === Number(me.id)) {
+    return (me.displayName || me.username || '').trim()
+  }
+  return ''
+})
 const copied = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
 const quoteFloat = ref<{ top: number; left: number; text: string } | null>(null)

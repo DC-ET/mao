@@ -126,16 +126,16 @@ export class GitWriteOperationService {
    * LOCAL 走 Electron 侧 buildCommitInput + /files/git-commit-message，CLOUD 在此服务端组装。
    * 持仓库锁防止生成期间并发提交使消息过期；无变更时与 commit() 同口径报错。
    */
-  async generateCommitMessage(session: Session, repoPath?: string | null): Promise<CommitMessage> {
+  async generateCommitMessage(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<CommitMessage> {
     const repo = await this.resolveRepository(session, repoPath);
     return this.withRepoLock(repo, async () => {
       const changes = await this.workspaceGitService.changedFiles(repo);
       if (changes.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有待提交的变更');
-      return this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes));
+      return this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes), operatorUserId);
     });
   }
 
-  async refreshRemoteStatus(session: Session, repoPath?: string | null): Promise<GitStatusDTO> {
+  async refreshRemoteStatus(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<GitStatusDTO> {
     const repo = await this.resolveRepository(session, repoPath);
     return this.withRepoLock(repo, async () => {
       const state = await this.remoteState(repo);
@@ -145,7 +145,7 @@ export class GitWriteOperationService {
         status.remoteStatusError = '仓库未配置远端';
         return status;
       }
-      const env = await this.credentialEnv(session);
+      const env = await this.credentialEnv(session, operatorUserId);
       const failures = await this.fetchAllRemotes(repo, state.remotes, env);
       const status = await this.workspaceGitService.getStatus(session.workspace!, repoPath);
       if (failures.length === 0) {
@@ -157,7 +157,7 @@ export class GitWriteOperationService {
       } else {
         status.remoteStatusAvailable = false;
         status.remoteStatusError = failures.length === 1
-          ? classify(failures[0].result, '获取远端更新失败')
+          ? classifyForSession(session, failures[0].result, '获取远端更新失败')
           : `全部远端获取失败：${failures.map((f) => f.remote).join('、')}`;
         return status;
       }
@@ -170,7 +170,7 @@ export class GitWriteOperationService {
     });
   }
 
-  async pull(session: Session, repoPath?: string | null): Promise<GitOperationResult> {
+  async pull(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<GitOperationResult> {
     return this.locked(session, repoPath, 'pull', async (repo) => {
       const state = await this.remoteState(repo);
       this.requirePullPushState(state);
@@ -183,7 +183,7 @@ export class GitWriteOperationService {
         stashOid = requireOutput(await this.run(repo, ['rev-parse', 'stash@{0}'], {}), '读取 stash 失败');
         stashRef = await this.findStashRef(repo, stashOid);
       }
-      const pull = await this.run(repo, ['pull', '--no-edit'], await this.credentialEnv(session));
+      const pull = await this.run(repo, ['pull', '--no-edit'], await this.credentialEnv(session, operatorUserId));
       const pullConflict = await this.hasConflicts(repo);
       const mergeInProgress = (await this.run(repo, ['rev-parse', '--verify', '-q', 'MERGE_HEAD'], {})).success;
       if (!pull.success) {
@@ -191,14 +191,14 @@ export class GitWriteOperationService {
           throw new GitOperationException(`拉取进入未完成合并状态，已保留合并现场和 ${safeStash(stashRef, stashOid)}`, true, stashRef, pull);
         }
         if (stashOid != null) await this.restoreStash(repo, stashOid, stashRef);
-        throw new GitOperationException(classify(pull, '拉取失败'), false, null, pull);
+        throw new GitOperationException(classifyForSession(session, pull, '拉取失败'), false, null, pull);
       }
       if (stashOid != null) await this.restoreStash(repo, stashOid, stashRef);
       return successResult('pull', state.branch, pull.output.includes('Already up to date') ? '已是最新状态' : '当前分支已更新');
     });
   }
 
-  async push(session: Session, repoPath?: string | null): Promise<GitOperationResult> {
+  async push(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<GitOperationResult> {
     return this.locked(session, repoPath, 'push', async (repo) => {
       const state = await this.remoteState(repo);
       this.requirePullPushState(state);
@@ -212,8 +212,8 @@ export class GitWriteOperationService {
         else throw new BusinessException(ErrorCode.PARAM_INVALID, '存在多个远端且没有 origin，请先配置 upstream');
         args = ['push', '--set-upstream', remote, state.branch ?? ''];
       }
-      const push = await this.run(repo, args, await this.credentialEnv(session));
-      if (!push.success) throw new BusinessException(ErrorCode.INTERNAL_ERROR, classify(push, '推送失败'));
+      const push = await this.run(repo, args, await this.credentialEnv(session, operatorUserId));
+      if (!push.success) throw new BusinessException(ErrorCode.INTERNAL_ERROR, classifyForSession(session, push, '推送失败'));
       return successResult('push', state.branch, '当前分支已推送');
     });
   }
@@ -225,17 +225,17 @@ export class GitWriteOperationService {
    * 部分失败按成功提示，全部失败才报错；无 remote 时报「仓库未配置远端」
    * （与 refreshRemoteStatus 的无 remote 分支同语义）。
    */
-  async fetchRemote(session: Session, repoPath?: string | null): Promise<GitOperationResult> {
+  async fetchRemote(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<GitOperationResult> {
     return this.locked(session, repoPath, 'fetch', async (repo) => {
       const state = await this.remoteState(repo);
       if (state.remotes.length === 0) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '仓库未配置远端');
       }
-      const env = await this.credentialEnv(session);
+      const env = await this.credentialEnv(session, operatorUserId);
       const failures = await this.fetchAllRemotes(repo, state.remotes, env);
       if (failures.length === state.remotes.length) {
         throw new BusinessException(ErrorCode.INTERNAL_ERROR, failures.length === 1
-          ? classify(failures[0].result, '获取远端更新失败')
+          ? classifyForSession(session, failures[0].result, '获取远端更新失败')
           : `全部远端获取失败：${failures.map((f) => f.remote).join('、')}`);
       }
       if (failures.length > 0) {
@@ -589,13 +589,18 @@ export class GitWriteOperationService {
     if (state.remotes.length === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '仓库未配置远端');
   }
 
-  private async credentialEnv(session: Session): Promise<Record<string, string>> {
-    // 技术方案 2026-11-06：已有 session 对象，直接按 Agent 上下文解析（省一次 session 查询）
-    const tokens = await this.gitTokenResolver.resolveForAgent(session.userId, session.agentId ?? null);
+  private async credentialEnv(session: Session, operatorUserId?: number | null): Promise<Record<string, string>> {
+    // 共享会话只取操作人自己的凭证；个人 / 通道会话保持属主口径。
+    const credentialUserId = session.sharedWorkspaceId != null
+      ? (operatorUserId ?? session.userId)
+      : session.userId;
+    const tokens = session.sharedWorkspaceId != null
+      ? await this.gitTokenResolver.resolveForSession(credentialUserId, session.id ?? null)
+      : await this.gitTokenResolver.resolveForAgent(credentialUserId, session.agentId ?? null);
     const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' };
     if (Object.keys(tokens).length === 0) return env;
     try {
-      const script = this.runtimeDataResolver.resolveGitAskpassScript(session.userId, session.id!);
+      const script = this.runtimeDataResolver.resolveGitAskpassScript(credentialUserId, session.id!);
       mkdirSync(dirname(script), { recursive: true });
       writeFileSync(script, ASKPASS, 'utf8');
       try {
@@ -855,6 +860,14 @@ function requireOutput(result: GitResult, message: string): string {
 
 function requireSuccess(result: GitResult, message: string): void {
   if (!result.success) throw new BusinessException(ErrorCode.INTERNAL_ERROR, classify(result, message));
+}
+
+function classifyForSession(session: Session, result: GitResult, fallback: string): string {
+  const message = classify(result, fallback);
+  if (session.sharedWorkspaceId != null && message === 'Git 认证失败或凭证缺失') {
+    return '请配置自己的 Git 凭证';
+  }
+  return message;
 }
 
 function classify(result: GitResult, fallback: string): string {

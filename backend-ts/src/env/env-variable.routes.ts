@@ -8,13 +8,18 @@ import type { EnvVariable } from './types.js';
 
 type PermissionChecker = { hasPermission(userId: number, code: string): Promise<boolean> };
 type SessionLookup = {
-  findById(id: number): Promise<{ userId?: number | null; workspace?: string | null } | null>;
+  findById(id: number): Promise<{ userId?: number | null; workspace?: string | null; sharedWorkspaceId?: number | null } | null>;
+};
+
+type SharedWorkspaceMemberLookup = {
+  findMembership(workspaceId: number, userId: number): Promise<unknown | null>;
 };
 type UserLookup = { findById(id: number): Promise<{ username?: string | null } | null> };
 
 export interface EnvVariableRouteDeps {
   envVariableService: EnvVariableService;
   sessionLookup: SessionLookup;
+  sharedWorkspaceLookup?: SharedWorkspaceMemberLookup;
 }
 
 export interface AdminEnvVariableRouteDeps {
@@ -25,7 +30,7 @@ export interface AdminEnvVariableRouteDeps {
 
 /** 用户侧：本人全局变量 + 工作区变量 + 会话生效变量（技术方案 §5.5）。 */
 export function registerEnvVariableRoutes(app: FastifyInstance, deps: EnvVariableRouteDeps): void {
-  const { envVariableService, sessionLookup } = deps;
+  const { envVariableService, sessionLookup, sharedWorkspaceLookup } = deps;
 
   app.get('/v1/user/env-variables', async (request, reply) => {
     const userId = requireUserId(request);
@@ -71,6 +76,12 @@ export function registerEnvVariableRoutes(app: FastifyInstance, deps: EnvVariabl
   app.post('/v1/user/workspace-env-variables', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ workspacePath?: string; envKey?: string; envValue?: string; note?: string | null }>(request);
+    const sharedMatch = (body.workspacePath ?? '').replace(/\\/g, '/').match(/\/shared-workspaces\/(\d+)(?:\/|$)/);
+    if (sharedMatch) {
+      const workspaceId = Number(sharedMatch[1]);
+      const member = sharedWorkspaceLookup == null ? null : await sharedWorkspaceLookup.findMembership(workspaceId, userId);
+      if (member == null) throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该共享工作区');
+    }
     const created = await envVariableService.createWorkspace(userId, {
       workspacePath: body.workspacePath ?? '',
       envKey: body.envKey ?? '',
@@ -103,7 +114,12 @@ export function registerEnvVariableRoutes(app: FastifyInstance, deps: EnvVariabl
     const session = await sessionLookup.findById(sessionId);
     if (!session) throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
     // 防越权读他人环境构成：会话归属必须与登录用户一致
-    if (session.userId !== userId) throw new BusinessException(ErrorCode.FORBIDDEN);
+    if (session.sharedWorkspaceId != null) {
+      const member = sharedWorkspaceLookup == null ? null : await sharedWorkspaceLookup.findMembership(session.sharedWorkspaceId, userId);
+      if (member == null) throw new BusinessException(ErrorCode.FORBIDDEN);
+    } else if (session.userId !== userId) {
+      throw new BusinessException(ErrorCode.FORBIDDEN);
+    }
     const result = await envVariableService.resolveEffectiveEnv(userId, session.workspace);
     return sendOk(reply, result);
   });

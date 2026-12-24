@@ -31,6 +31,8 @@ export interface DenyTokenReader {
 /** alwaysAllow 落规则所需的会话归属解析（不引入 session 域完整依赖）。 */
 export interface ApprovalRuleSessionLookup {
   getUserId(sessionId: number): Promise<number | null>;
+  getSharedWorkspaceId?(sessionId: number): Promise<number | null>;
+  isSharedMember?(workspaceId: number, userId: number): Promise<boolean>;
 }
 
 export interface ApprovalRuleUserCreateInput {
@@ -183,11 +185,19 @@ export class ApprovalRuleService implements ApprovalRuleFacade {
     if (ruleValue === '') return;
     // 归属以会话 owner 为准（与规则匹配的执行用户口径一致；桌面普通会话两者恒一致）
     const ownerId = await this.sessionLookup.getUserId(sessionId);
-    if (ownerId == null || ownerId !== userId) return;
-    const existing = await this.repo.findBySessionAndValue(sessionId, hint.ruleType, ruleValue);
+    if (ownerId == null) return;
+    if (ownerId !== userId) {
+      const sharedWorkspaceId = await this.sessionLookup.getSharedWorkspaceId?.(sessionId) ?? null;
+      const member = sharedWorkspaceId != null
+        && (await this.sessionLookup.isSharedMember?.(sharedWorkspaceId, userId)) === true;
+      if (!member) return;
+    }
+    const existing = typeof this.repo.findBySessionUserAndValue === 'function'
+      ? await this.repo.findBySessionUserAndValue(sessionId, userId, hint.ruleType, ruleValue)
+      : await this.repo.findBySessionAndValue(sessionId, hint.ruleType, ruleValue);
     if (existing) return;
     await this.repo.insert({
-      userId: ownerId,
+      userId,
       scope: 'SESSION',
       sessionId,
       ruleType: hint.ruleType,

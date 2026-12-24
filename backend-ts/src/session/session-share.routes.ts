@@ -6,6 +6,7 @@ import { bodyOf, pathId, queryOptInt } from '../common/request.js';
 import { fail } from '../common/result.js';
 import { contentDisposition } from '../file/file.routes.js';
 import type { SessionService } from './session.service.js';
+import { requireAccessibleSessionCompat } from './session-access.js';
 import type { Session } from './types.js';
 import type { SessionExportService } from './session-export.service.js';
 import type { SessionShareService } from './session-share.service.js';
@@ -21,11 +22,7 @@ export function registerSessionShareRoutes(app: FastifyInstance, deps: SessionSh
   const { sessionService, shareService, exportService } = deps;
 
   async function requireSessionOwner(userId: number, sessionId: number): Promise<Session> {
-    const session = await sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
-    }
-    return session;
+    return requireAccessibleSessionCompat(sessionService, sessionId, userId);
   }
 
   app.post('/v1/sessions/:id/share', async (request, reply) => {

@@ -75,8 +75,10 @@ import type { BrowserFrameMetaEventData, BrowserFpsLevel, BrowserQualityControl,
 import { contentParts, WsStreamingEventListener, type AgentEventListener, type WsListenerDeps } from './ws-streaming-event-listener.js';
 import { decodeBrowserFrameBinary } from './browser-frame-binary.js';
 import type { StreamingWsRegistry, WsDeliveryResult, WsDeviceInfo, WsSocket } from './streaming-ws-registry.js';
+import { sendToSessionAudienceCompat } from './streaming-ws-registry.js';
 import { wsEvent, type WsEvent } from './ws-event.js';
 import { LOCAL_CAPABLE_CLIENTS } from './streaming-ws-registry.js';
+import { requireAccessibleSessionCompat } from '../session-access.js';
 import { USER_HIDDEN_TOOL_NAMES } from '../../harness/tool/user-hidden-tools.js';
 import { WsRateLimiter } from './ws-rate-limiter.js';
 import { isActivePhase } from '../session-vo.js';
@@ -106,19 +108,22 @@ export interface WsHandlerDeps {
   };
   harnessService: {
     prepareMessage(sessionId: number, content: unknown): Promise<string> | string;
-    executeFromEvent(sessionId: number, eventId: string, listener: AgentEventListener, cancelFlag: { get(): boolean; set(v: boolean): void }): Promise<void>;
+    executeFromEvent(sessionId: number, eventId: string, listener: AgentEventListener, cancelFlag: { get(): boolean; set(v: boolean): void }, executionUserId?: number | null): Promise<void>;
     /** 以预构建上下文执行（子代理重试走 buildSubContext 裁剪后的上下文）。 */
     executePrepared(context: AgentExecutionContext, listener: AgentEventListener): Promise<void>;
-    executeSideFirstMessage(parentId: number, sideId: number, contextMode: 'fork' | 'summary' | 'none', listener: AgentEventListener, cancelFlag: { get(): boolean; set(v: boolean): void }): Promise<void>;
+    executeSideFirstMessage(parentId: number, sideId: number, contextMode: 'fork' | 'summary' | 'none', listener: AgentEventListener, cancelFlag: { get(): boolean; set(v: boolean): void }, executionUserId?: number | null): Promise<void>;
     forkParentMessages(parentId: number, sideId: number, forkFromMessageId?: number | null): Promise<void>;
     /** 空闲手动压缩（技术方案 5.4）：调用方已持有 executionClaims，force 越阈值/越 enabled 门，triggerMode='manual'。 */
-    requestCompaction(sessionId: number, listener: AgentEventListener | null): Promise<boolean>;
+    requestCompaction(sessionId: number, listener: AgentEventListener | null, executionUserId?: number | null): Promise<boolean>;
   };
   sessionService: {
     /** 生产契约对已删会话抛 SESSION_NOT_FOUND（OD-1 契约收口后收窄为非空）。 */
     getSession(id: number): Promise<Session>;
+    requireAccessibleSession?(sessionId: number, userId: number, deniedMessage?: string): Promise<Session>;
+    findSession?(id: number): Promise<Session | null>;
+    getSharedWorkspaceAccess?(): { findMembership(workspaceId: number, userId: number): Promise<{ role: string } | null> } | null;
     findOwnedMessage(sessionId: number, messageId: number): Promise<Message | null>;
-    saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null): Promise<Message>;
+    saveMessage(sessionId: number, role: string, content: unknown, a: null, b: null, c: null, d: number, e: null, metadata?: string | null, senderUserId?: number | null): Promise<Message>;
     updatePhase(sessionId: number, phase: string): Promise<void>;
     /** 条件推进相位（CAS）：仅当当前相位在 expected 内才写，返回是否生效。 */
     markPhaseIfIn?(sessionId: number, phase: string, expected: string[]): Promise<boolean>;
@@ -130,7 +135,7 @@ export interface WsHandlerDeps {
     /** 最近一条 ASSISTANT 回复文本（单条查询；未提供时回落 getMessages）。 */
     getLatestAssistantReply?(sessionId: number, fallback: string): Promise<string>;
     getLastUserMessage(sessionId: number): Promise<Message | null>;
-    editMessageAndTruncate(sessionId: number, messageId: number, content: string, images: string[]): Promise<Message>;
+    editMessageAndTruncate(sessionId: number, messageId: number, content: string, images: string[], editorUserId?: number): Promise<Message>;
     deleteMessageById(sessionId: number, messageId: number): Promise<void>;
     save(session: Session): Promise<void>;
     listSubagentSessions(parentId: number): Promise<Session[]>;
@@ -160,6 +165,10 @@ export interface WsHandlerDeps {
   /** 用户级 Agent 模型偏好（2026-12-15）：message_queue 消费定时任务/开放接口来源时按行 userId 应用。 */
   userAgentModelService?: {
     resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
+  } | null;
+  /** 队列快照补入队人显示名。缺省（单测桩）时 userName 保持 null。 */
+  userLookup?: {
+    findByIds(ids: number[]): Promise<Array<{ id: number; username?: string | null; displayName?: string | null; avatarUrl?: string | null }>>;
   } | null;
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
@@ -495,7 +504,7 @@ interface QueuedSend {
   startedAt: number;
   runId?: string;
   rollback(): Promise<void>;
-  notifyConsumed(): void;
+  notifyConsumed(): void | Promise<void>;
 }
 
 type DispatchEnd = 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'RELEASED';
@@ -664,8 +673,10 @@ export class StreamingWsHandler {
     try {
       const snapshot = await this.deps.dispatch.snapshot(sid);
       if (!snapshot) return;
-      const { userId } = await this.deps.sessionService.getSession(sid);
-      if (userId != null) this.deps.registry.send(userId, wsEvent('session_dispatch_updated', sid, { ...snapshot }));
+      const session = await this.deps.sessionService.getSession(sid);
+      if (session.userId != null) {
+        await this.sendSessionEvent(sid, session.userId, 'session_dispatch_updated', { ...snapshot });
+      }
     } catch (e) {
       console.warn(`Failed to broadcast dispatch snapshot for session ${sid}`, e);
     }
@@ -1556,7 +1567,10 @@ export class StreamingWsHandler {
       // 负缓存会把正当用户的输入静默黑洞整整 60s。直接丢本批，下一批重查
       return false;
     }
-    const ok = session.userId === userId;
+    let ok = session.userId === userId;
+    if (session.sharedWorkspaceId != null) {
+      ok = await requireAccessibleSessionCompat(this.deps.sessionService, sessionId, userId).then(() => true).catch(() => false);
+    }
     if (this.browserInputOwnerCache.size >= StreamingWsHandler.BROWSER_INPUT_OWNER_CACHE_MAX) {
       this.browserInputOwnerCache.clear();
     }
@@ -1813,7 +1827,7 @@ export class StreamingWsHandler {
       const session = await this.requireOwnedSession(userId, sessionId);
       if (!session) return;
       if (this.isBudgetCheckable(session.sessionType) && this.deps.budgetGate) {
-        const block = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        const block = await this.deps.budgetGate.checkAdmission({ userId, agentId: session.agentId ?? null });
         if (block) {
           this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
           return;
@@ -1862,13 +1876,15 @@ export class StreamingWsHandler {
       }
       const messageContent = images.length === 0 ? content : contentParts(content, images);
       if (!queued) {
-        const saved = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
+        const saved = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null, null, userId);
         this.deps.titleService.scheduleForFirstUserMessage(sessionId, saved.id, messageContent);
         const payload = userMessagePayloadOf(messageContent);
-        this.deps.registry.send(userId, wsEvent('user_message_saved', sessionId, {
+        await this.sendSessionEvent(sessionId, userId, 'user_message_saved', {
           tempEventId: eventId ?? '', messageId: saved.id, source: 'desktop', content: payload.content,
+          senderUserId: userId,
+          sender: await this.senderOf(userId),
           ...(payload.images.length > 0 ? { images: payload.images } : {}),
-        }));
+        });
       }
       const executionId = eventId?.trim() ? eventId : await this.deps.harnessService.prepareMessage(sessionId, messageContent);
       const flag = this.deps.agentLoop.registerCancelFlag(sessionId);
@@ -2010,21 +2026,21 @@ export class StreamingWsHandler {
         if (claim?.runId) {
           await this.deps.messageQueueService.startClaimedMessage(sessionId, claim.runId);
           awaitingHandoff = false;
-          try { claim.notifyConsumed(); } catch (e) {
+          try { await claim.notifyConsumed(); } catch (e) {
             console.warn(`Failed to notify queue consumption for session ${sessionId}`, e);
           }
         } else {
           await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
         }
-        this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+        await this.sendSessionEvent(sessionId, userId, 'session_status', {
           phase: 'RUNNING',
           executionId,
           sessionType: session.sessionType ?? 'NORMAL',
-        }));
-        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, {
+        });
+        await this.sendSessionEvent(sessionId, userId, 'session_list_update', {
           phase: 'RUNNING',
           sessionType: session.sessionType ?? 'NORMAL',
-        }));
+        });
         this.publishTreeSignalsOnRunning(session, sessionId);
         const agent = session.agentId != null ? await this.deps.agentMapper.selectById(session.agentId) : null;
         if (session.executionMode === 'LOCAL' && agent) {
@@ -2042,11 +2058,12 @@ export class StreamingWsHandler {
         }
         if (clearTodos) {
           await this.deps.sessionTodoMapper.deleteBySessionId(sessionId);
-          this.deps.registry.send(userId, wsEvent('todo_updated', sessionId, { todos: [] }));
+          await this.sendSessionEvent(sessionId, userId, 'todo_updated', { todos: [] });
         }
         const listener = new WsStreamingEventListener(
           { registry: this.deps.registry, activityService: this.deps.activityService, activityHeartbeat: this.deps.activityHeartbeat, sessionTodoMapper: this.deps.sessionTodoMapper, sessionService: this.deps.sessionService },
           sessionId, userId, executionId, await this.resolveSupportsVision(session),
+          session.sharedWorkspaceId != null,
         );
         listenerRef.current = listener;
         // 触发卡挂载（方案 §5.1.2）：Composite 双写 WS 事件与卡片更新；无卡沿用原 listener。
@@ -2054,6 +2071,7 @@ export class StreamingWsHandler {
           sessionId, executionId,
           progressHandle != null ? CompositeAgentEventListener.of(listener, progressHandle.listener) : listener,
           cancelFlag,
+          userId,
         );
         if (cancelFlag.get()) {
           await this.finishCancelledSession(sessionId, userId, executionId, executionSource);
@@ -2168,15 +2186,17 @@ export class StreamingWsHandler {
     if (sourceBinding != null) {
       this.liveSourceBindings.set(sessionId, sourceBinding);
     }
-    this.deps.registry.send(userId, wsEvent('user_message_saved', sessionId, {
+    await this.sendSessionEvent(sessionId, userId, 'user_message_saved', {
       messageId: savedMessage.id,
       source: 'scheduled',
       tempEventId: '',
+      senderUserId: userId,
+      sender: await this.senderOf(userId),
       ...(() => {
         const payload = userMessagePayloadOf(savedMessage.content);
         return { content: payload.content, ...(payload.images.length > 0 ? { images: payload.images } : {}) };
       })(),
-    }));
+    });
     this.deps.registry.subscribe(userId, sessionId);
     const flag = this.deps.agentLoop.registerCancelFlag(sessionId);
     // startedAt 由定时任务在 updatePhase(RUNNING) 之前记下。窗口内的停止早于本方法入口，
@@ -2323,6 +2343,10 @@ export class StreamingWsHandler {
       this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '只能编辑最后一条用户消息' }));
       return;
     }
+    if (!this.canEditUserMessage(session, lastUser, userId)) {
+      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '只能编辑自己发送的消息' }));
+      return;
+    }
     if (images.length > 0) {
       const model = await this.resolveSessionModel(session);
       if (!model || model.supportsVision !== 1) {
@@ -2353,7 +2377,7 @@ export class StreamingWsHandler {
     let submitted = false;
     try {
       if (this.isBudgetCheckable(session.sessionType) && this.deps.budgetGate) {
-        const block = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        const block = await this.deps.budgetGate.checkAdmission({ userId, agentId: session.agentId ?? null });
         if (block) {
           this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
           return;
@@ -2372,7 +2396,7 @@ export class StreamingWsHandler {
       const reserved = await this.reserveDispatch(sessionId, 'FRESH_USER');
       if (reserved === null) return this.sendSessionAlreadyRunning(userId, sessionId);
       runId = reserved;
-      await this.deps.sessionService.editMessageAndTruncate(sessionId, messageId, content, images);
+      await this.deps.sessionService.editMessageAndTruncate(sessionId, messageId, content, images, userId);
       const messageContent = images.length === 0 ? content : contentParts(content, images);
       const resolvedEventId = await this.deps.harnessService.prepareMessage(sessionId, messageContent);
       this.deps.registry.subscribe(userId, sessionId);
@@ -2577,12 +2601,12 @@ export class StreamingWsHandler {
     const completed = this.deps.askUserQuestionsRegistry.complete(sessionId, requestId, resultJson);
     if (completed) {
       const executionId = this.currentExecutionId(sessionId);
-      this.deps.registry.send(userId, wsEvent('ask_user_questions_cancelled', sessionId, { requestId }));
-      this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+      await this.sendSessionEvent(sessionId, userId, 'ask_user_questions_cancelled', { requestId });
+      await this.sendSessionEvent(sessionId, userId, 'session_status', {
         phase: 'RUNNING',
         ...(executionId ? { executionId } : {}),
-      }));
-      this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, { phase: 'RUNNING' }));
+      });
+      await this.sendSessionEvent(sessionId, userId, 'session_list_update', { phase: 'RUNNING' });
       this.deps.treeSignalPublisher.publishForSession(sessionId);
     }
   }
@@ -2657,6 +2681,7 @@ export class StreamingWsHandler {
     }
     const sideSession: Session = {
       userId, agentId: parentSession.agentId, executionMode: parentSession.executionMode,
+      sharedWorkspaceId: parentSession.sharedWorkspaceId ?? null,
       workspace: parentSession.workspace, projectKey: parentSession.projectKey,
       permissionLevel: sidePermissionLevel(data.permissionLevel, parentSession.permissionLevel),
       modelId: resolvedModelId ?? undefined, isGit: parentSession.isGit, platform: parentSession.platform,
@@ -2704,15 +2729,17 @@ export class StreamingWsHandler {
         this.deps.localAgentsMdRegistry.report(sideSessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
       }
       const messageContent = images.length === 0 ? content : contentParts(content, images);
-      const savedMessage = await this.deps.sessionService.saveMessage(sideSessionId, 'USER', messageContent, null, null, null, 0, null);
+      const savedMessage = await this.deps.sessionService.saveMessage(sideSessionId, 'USER', messageContent, null, null, null, 0, null, null, userId);
       this.deps.titleService.scheduleForFirstUserMessage(sideSessionId, savedMessage.id, messageContent);
       const sidePayload = userMessagePayloadOf(messageContent);
-      this.deps.registry.send(userId, wsEvent('user_message_saved', sideSessionId, {
+      await this.sendSessionEvent(sideSessionId, userId, 'user_message_saved', {
         messageId: savedMessage.id,
         source: 'desktop',
         content: sidePayload.content,
+        senderUserId: userId,
+        sender: await this.senderOf(userId),
         ...(sidePayload.images.length > 0 ? { images: sidePayload.images } : {}),
-      }));
+      });
       const flag = this.deps.agentLoop.registerCancelFlag(sideSessionId);
       if (this.takePendingCancel(sideSessionId, sideStartedAt, flag)) {
         outcome = 'CANCELLED';
@@ -2758,7 +2785,7 @@ export class StreamingWsHandler {
             return;
           }
           await this.deps.sessionService.updatePhase(sideSessionId, 'RUNNING');
-          this.deps.registry.send(userId, wsEvent('session_status', sideSessionId, { phase: 'RUNNING', executionId: sideExecutionId }));
+          await this.sendSessionEvent(sideSessionId, userId, 'session_status', { phase: 'RUNNING', executionId: sideExecutionId });
           this.deps.treeSignalPublisher.publishIfSideTask(sideSessionId);
           if (sideSession.executionMode === 'LOCAL' && sideSession.agentId != null) {
             const sideAgent = await this.deps.agentMapper.selectById(sideSession.agentId);
@@ -2776,9 +2803,10 @@ export class StreamingWsHandler {
           const listener = new WsStreamingEventListener(
             { registry: this.deps.registry, activityService: this.deps.activityService, activityHeartbeat: this.deps.activityHeartbeat, sessionTodoMapper: this.deps.sessionTodoMapper, sessionService: this.deps.sessionService },
             sideSessionId, userId, sideExecutionId, await this.resolveSupportsVision(sideSession),
+            sideSession.sharedWorkspaceId != null,
           );
           sideListener = listener;
-          await this.deps.harnessService.executeSideFirstMessage(parentSessionId, sideSessionId, sideRunMode, listener, flag);
+          await this.deps.harnessService.executeSideFirstMessage(parentSessionId, sideSessionId, sideRunMode, listener, flag, userId);
           if (flag.get()) {
             await this.deps.taskTerminalService.finishExecution(sideSessionId, userId, 'CANCELLED', sideExecutionId);
             terminalPhase = 'CANCELLED';
@@ -2881,7 +2909,7 @@ export class StreamingWsHandler {
     let submitted = false;
     try {
       if (this.isBudgetCheckable(session.sessionType)) {
-        const block = await this.deps.budgetGate?.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+        const block = await this.deps.budgetGate?.checkAdmission({ userId, agentId: session.agentId ?? null });
         if (block) {
           this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
           return;
@@ -2941,10 +2969,10 @@ export class StreamingWsHandler {
       // 置为 RESUMING 状态
       await this.deps.sessionService.updatePhase(sessionId, 'RESUMING');
       phaseAdvanced = true;
-      this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+      await this.sendSessionEvent(sessionId, userId, 'session_status', {
         phase: 'RESUMING',
         sessionType: session.sessionType ?? 'NORMAL',
-      }));
+      });
       // 分配新的 executionId
       const executionId = randomUUID();
       const cancelFlag = this.deps.agentLoop.registerCancelFlag(sessionId);
@@ -3031,20 +3059,21 @@ export class StreamingWsHandler {
           return;
         }
         await this.deps.sessionService.updatePhase(sessionId, 'RUNNING');
-        this.deps.registry.send(userId, wsEvent('session_status', sessionId, {
+        await this.sendSessionEvent(sessionId, userId, 'session_status', {
           phase: 'RUNNING',
           executionId,
           sessionType: session.sessionType ?? 'NORMAL',
-        }));
-        this.deps.registry.send(userId, wsEvent('session_list_update', sessionId, {
+        });
+        await this.sendSessionEvent(sessionId, userId, 'session_list_update', {
           phase: 'RUNNING',
           sessionType: session.sessionType ?? 'NORMAL',
-        }));
+        });
         this.publishTreeSignalsOnRunning(session, sessionId);
         // 不重新同步 skills/todos — 复用已有会话上下文
         const listener = new WsStreamingEventListener(
           { registry: this.deps.registry, activityService: this.deps.activityService, activityHeartbeat: this.deps.activityHeartbeat, sessionTodoMapper: this.deps.sessionTodoMapper, sessionService: this.deps.sessionService },
           sessionId, userId, executionId, await this.resolveSupportsVision(session),
+          session.sharedWorkspaceId != null,
         );
         listenerRef.current = listener;
         if (session.sessionType === 'SUBAGENT') {
@@ -3056,7 +3085,7 @@ export class StreamingWsHandler {
           const context = await manager.buildRetryContext(sessionId);
           await this.deps.harnessService.executePrepared(context, listener);
         } else {
-          await this.deps.harnessService.executeFromEvent(sessionId, executionId, listener, cancelFlag);
+          await this.deps.harnessService.executeFromEvent(sessionId, executionId, listener, cancelFlag, userId);
         }
         if (cancelFlag.get()) {
           await this.finishCancelledSession(sessionId, userId, executionId);
@@ -3231,7 +3260,7 @@ export class StreamingWsHandler {
           if (flag && flag === (this.cancelFlags.get(sessionId) ?? this.deps.agentLoop.getCancelFlag?.(sessionId))) {
             this.abortRunningExecution(sessionId);
           }
-          this.deps.registry.send(userId, wsEvent('cancelled', sessionId, { pending: true, executionId }));
+          await this.sendSessionEvent(sessionId, userId, 'cancelled', { pending: true, executionId });
         }
         await this.broadcastDispatch(session.parentSessionId);
         return;
@@ -3239,7 +3268,7 @@ export class StreamingWsHandler {
       if (running) this.abortRunningExecution(sessionId);
       else {
         if (inFlight || !stopTask) this.pendingCancels.set(sessionId, Date.now());
-        this.deps.registry.send(userId, wsEvent('cancelled', sessionId, { pending: inFlight || !stopTask, executionId }));
+        await this.sendSessionEvent(sessionId, userId, 'cancelled', { pending: inFlight || !stopTask, executionId });
       }
       // 空闲时只认显式整体停止。运行中保留旧客户端 cancel 的整体取消语义。
       if (stopTask || inFlight) await this.abortSubagentChildren(sessionId);
@@ -3269,16 +3298,16 @@ export class StreamingWsHandler {
       if (!this.deps.compactionSignalBus) {
         // 手动整理的失败必须走压缩通道（compaction_result），不能用通用 error——
         // error 语义是"执行失败"，前端据此把整条会话标 FAILED。整理上下文失败只是维护动作失败。
-        this.deps.registry.send(userId, wsEvent('compaction_result', sessionId, {
+        await this.sendSessionEvent(sessionId, userId, 'compaction_result', {
           compacted: false, failed: true, message: '手动整理上下文当前不可用，请稍后重试',
-        }));
+        });
         return;
       }
       // signal 幂等（Set 语义）：重复点击不会叠加多次压缩。
       this.deps.compactionSignalBus.signal(sessionId);
-      this.deps.registry.send(userId, wsEvent('compaction_queued', sessionId, {
+      await this.sendSessionEvent(sessionId, userId, 'compaction_queued', {
         queued: true, message: '已排队，将在本轮工具结束后整理上下文',
-      }));
+      });
       return;
     }
 
@@ -3294,15 +3323,18 @@ export class StreamingWsHandler {
           sessionService: this.deps.sessionService,
         },
         sessionId, userId, executionId, false,
+        (typeof this.deps.sessionService.findSession === 'function'
+          ? await this.deps.sessionService.findSession(sessionId)
+          : await this.deps.sessionService.getSession(sessionId).catch(() => null))?.sharedWorkspaceId != null,
       );
-      const compacted = await this.deps.harnessService.requestCompaction(sessionId, listener);
-      this.deps.registry.send(userId, wsEvent('compaction_result', sessionId, { compacted, executionId }));
+      const compacted = await this.deps.harnessService.requestCompaction(sessionId, listener, userId);
+      await this.sendSessionEvent(sessionId, userId, 'compaction_result', { compacted, executionId });
     } catch (e) {
       const message = e instanceof Error ? e.message : '手动整理上下文失败';
       // 同 signalBus 缺失分支：失败经压缩通道回传，不用通用 error，避免把维护动作失败误标整条会话 FAILED。
-      this.deps.registry.send(userId, wsEvent('compaction_result', sessionId, {
+      await this.sendSessionEvent(sessionId, userId, 'compaction_result', {
         compacted: false, failed: true, message, executionId,
-      }));
+      });
     } finally {
       listener?.dispose();
       // 仅回收本次自行占的 claim；runningTasks/cancelFlags/registry 在途簿记未触碰，勿用 releaseExecutionBookkeeping。
@@ -3436,6 +3468,16 @@ export class StreamingWsHandler {
     const queueId = Number(data.queueId);
     const item = await this.deps.messageQueueService.getById(queueId);
     if (!item || item.sessionId !== sessionId) return;
+    const session = await this.deps.sessionService.getSession(sessionId);
+    if (session.sharedWorkspaceId != null && item.userId !== userId) {
+      const membership = await this.deps.sessionService.getSharedWorkspaceAccess?.()?.findMembership(session.sharedWorkspaceId, userId);
+      if (membership?.role !== 'ADMIN') {
+        this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '只能删除自己入队的消息' }));
+        return;
+      }
+    } else if (session.sharedWorkspaceId == null && item.userId != null && item.userId !== userId) {
+      return;
+    }
     const pending = item.status == null || item.status === 'PENDING';
     const deleted = await this.deps.messageQueueService.delete(queueId);
     if (deleted !== false && pending && item.openCallLogId != null) {
@@ -3458,6 +3500,10 @@ export class StreamingWsHandler {
     if (!Number.isInteger(targetIndex) || targetIndex < 0) return;
     const item = await this.deps.messageQueueService.getById(Number(data.queueId));
     if (!item || item.sessionId !== sessionId) return;
+    if (item.userId != null && item.userId !== userId) {
+      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '只能调整自己入队的消息顺序' }));
+      return;
+    }
     try {
       await this.deps.messageQueueService.moveToIndex(Number(data.queueId), targetIndex);
     } finally {
@@ -3479,17 +3525,33 @@ export class StreamingWsHandler {
       const map: Record<string, unknown> = {
         id: String(item.id), sessionId: String(item.sessionId), content: item.content,
         sortOrder: item.sortOrder, createdAt: item.createdAt != null ? String(item.createdAt) : null,
+        userId: item.userId ?? null,
+        userName: null as string | null,
       };
       if (item.images) {
         try { map.images = JSON.parse(item.images); } catch { /* skip */ }
       }
       queueData.push(map);
     }
-    this.deps.registry.send(userId, wsEvent('queue_updated', sessionId, {
+    const ids = [...new Set(queueData.map((row) => row.userId).filter((id): id is number => typeof id === 'number'))];
+    if (ids.length > 0 && this.deps.userLookup != null) {
+      try {
+        const users = await this.deps.userLookup.findByIds(ids);
+        const userMap = new Map(users.map((u) => [u.id, u]));
+        for (const row of queueData) {
+          if (typeof row.userId !== 'number') continue;
+          const user = userMap.get(row.userId);
+          row.userName = user?.displayName ?? user?.username ?? null;
+        }
+      } catch {
+        // 显示名查询失败不阻断队列快照。
+      }
+    }
+    await this.sendSessionEvent(sessionId, userId, 'queue_updated', {
       queue: queueData,
       // 与 inbound_queue_updated 同源：前端据此决定两组队列的「下一组」徽标。
       runningChannel: this.runningChannelResolver?.(sessionId) ?? null,
-    }));
+    });
     await this.broadcastDispatch(sessionId);
   }
 
@@ -3688,12 +3750,13 @@ export class StreamingWsHandler {
         if (this.deps.budgetGate != null) {
           const session = await this.deps.sessionService.getSession(sessionId);
           if (this.isBudgetCheckable(session.sessionType)) {
-            const budgetBlock = await this.deps.budgetGate.checkAdmission({ userId: session.userId ?? null, agentId: session.agentId ?? null });
+            const actorId = head.userId ?? userId;
+            const budgetBlock = await this.deps.budgetGate.checkAdmission({ userId: actorId, agentId: session.agentId ?? null });
             if (budgetBlock) {
-              await this.deps.budgetGate.noticeQueueBlocked(budgetBlock, session.userId ?? null).catch((e) => {
+              await this.deps.budgetGate.noticeQueueBlocked(budgetBlock, actorId).catch((e) => {
                 console.warn(`Failed to record budget queue-blocked notice for session ${sessionId}: ${(e as Error).message}`);
               });
-              this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(budgetBlock)));
+              await this.sendSessionEvent(sessionId, actorId, 'error', budgetRejection(budgetBlock));
               return false;
             }
           }
@@ -3723,19 +3786,26 @@ export class StreamingWsHandler {
         const messageContent: unknown = imageList.length === 0 ? content : contentParts(content, imageList);
         const savedMessage = runId != null
           ? await queue.saveClaimedMessage(sessionId, head.id!, runId, messageContent)
-          : await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null);
+          : await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null, null, head.userId ?? userId);
         savedMessageId = savedMessage.id ?? null;
         if (manual) await this.sendQueueUpdated(sessionId, userId);
         if (headSettlement != null) headSettlement.messageId = savedMessage.id ?? null;
         // 归还前不能向前端宣布已消费，否则同一队列项重试后会多显示一条 USER。
-        const notifyConsumed = () => {
+        const notifyConsumed = async () => {
           this.deps.titleService.scheduleForFirstUserMessage(sessionId, savedMessage.id, messageContent);
-          const consumed: Record<string, unknown> = { messageId: String(savedMessage.id), content };
+          const consumedSenderId = head.userId ?? userId;
+          const consumed: Record<string, unknown> = {
+            messageId: String(savedMessage.id),
+            content,
+            senderUserId: consumedSenderId,
+            sender: await this.senderOf(consumedSenderId),
+          };
           if (imageList.length > 0) consumed.images = imageList;
-          this.deps.registry.send(userId, wsEvent('queue_message_consumed', sessionId, consumed));
+          await this.sendSessionEvent(sessionId, userId, 'queue_message_consumed', consumed);
         };
-        if (runId == null) notifyConsumed();
-        const send = () => this.handleSendMessage(undefined, userId, {
+        if (runId == null) await notifyConsumed();
+        const actorId = head.userId ?? userId;
+        const send = () => this.handleSendMessage(undefined, actorId, {
           sessionId, data: { content, eventId: randomUUID(), images: imageList },
         }, !manual, { startedAt, runId, rollback, notifyConsumed });
         if (manual) {
@@ -4214,6 +4284,45 @@ export class StreamingWsHandler {
     return result;
   }
 
+  private canEditUserMessage(session: Session, message: Message, userId: number): boolean {
+    if (message.senderUserId != null) return message.senderUserId === userId;
+    return session.userId === userId;
+  }
+
+  private async senderOf(userId: number): Promise<{ id: number; displayName: string | null; avatarUrl: string | null }> {
+    let displayName: string | null = null;
+    let avatarUrl: string | null = null;
+    if (this.deps.userLookup != null) {
+      try {
+        const users = await this.deps.userLookup.findByIds([userId]);
+        const user = users.find((item) => item.id === userId) ?? users[0];
+        displayName = user?.displayName ?? user?.username ?? null;
+        avatarUrl = user?.avatarUrl ?? null;
+      } catch {
+        // 显示名查询失败不阻断消息广播。
+      }
+    }
+    return { id: userId, displayName, avatarUrl };
+  }
+
+  private async sendSessionEvent(sessionId: number, fallbackUserId: number, type: string, data: Record<string, unknown>): Promise<void> {
+    let session: Session | null = null;
+    try {
+      session = typeof this.deps.sessionService.findSession === 'function'
+        ? await this.deps.sessionService.findSession(sessionId)
+        : await this.deps.sessionService.getSession(sessionId);
+    } catch {
+      session = null;
+    }
+    sendToSessionAudienceCompat(
+      this.deps.registry,
+      sessionId,
+      fallbackUserId,
+      wsEvent(type, sessionId, data),
+      session?.sharedWorkspaceId != null,
+    );
+  }
+
   private async requireOwnedSession(userId: number, sessionId: number): Promise<Session | null> {
     let session: Session;
     try {
@@ -4222,7 +4331,13 @@ export class StreamingWsHandler {
       this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '会话不存在' }));
       return null;
     }
-    if (session.userId !== userId) {
+    try {
+      if (typeof this.deps.sessionService.requireAccessibleSession === 'function') {
+        await this.deps.sessionService.requireAccessibleSession(sessionId, userId);
+      } else if (session.userId !== userId) {
+        throw new Error('无权操作该会话');
+      }
+    } catch {
       this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '无权操作该会话' }));
       return null;
     }

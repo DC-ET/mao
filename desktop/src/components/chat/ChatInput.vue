@@ -241,7 +241,7 @@ import {
   type FileRangeQuotePayload,
   type ReplyQuote,
 } from '../../utils/selection-quote'
-import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, sharedWorkspaceIdFromOptionValue, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { getUploadConfig } from '../../utils/storageMode'
@@ -425,7 +425,7 @@ const canSend = computed(() => {
       && gitChoice.value !== 'clone'
     ) return false
     if (props.workspaceMode === 'existing' && !props.cloudProjectKey) return false
-    if (props.workspaceMode === 'new' && props.cloudProjectKey && validateProjectSlug(props.cloudProjectKey)) return false
+    if (props.workspaceMode === 'new' && props.cloudProjectKey && !sharedWorkspaceIdFromOptionValue(props.cloudProjectKey) && validateProjectSlug(props.cloudProjectKey)) return false
   }
   return true
 })
@@ -459,6 +459,11 @@ const cloudIndicatorLabel = computed(() => {
       groupAliases.value,
     )
     if (channelLabel) return channelLabel
+  }
+  const sharedId = props.isNewTask ? sharedWorkspaceIdFromOptionValue(props.cloudProjectKey) : null
+  if (sharedId != null) {
+    const picked = (props.cloudProjects ?? []).find(p => p.kind === 'shared' && p.sharedWorkspaceId === sharedId)
+    if (picked) return picked.name
   }
   return cloudWorkspaceIndicator(
     props.executionMode,
@@ -1213,6 +1218,8 @@ function handleContinue() {
 }
 
 function handleModeChange(mode: string) {
+  // 共享工作区只支持云端执行，切本地直接忽略。
+  if (mode === 'LOCAL' && sharedWorkspaceIdFromOptionValue(props.cloudProjectKey)) return
   // 本地模式始终可切换：设备面板会列出已登记设备及在线 / 离线状态，由用户挑选可用设备与工作区；
   // 不再因为没有「可远程新建」的设备而把切换拦在云端。
   emit('update:executionMode', mode)

@@ -97,10 +97,10 @@
               </button>
             </template>
             <template v-else-if="rowZone === 'archived'">
-              <button class="mini-action-btn action-btn action-restore" title="恢复" aria-label="恢复" :disabled="isArchiving(session.id)" @click.stop="doUnarchive(session.id)">
+              <button v-if="canManageLifecycle" class="mini-action-btn action-btn action-restore" title="恢复" aria-label="恢复" :disabled="isArchiving(session.id)" @click.stop="doUnarchive(session.id)">
                 <el-icon :size="13"><RefreshLeft /></el-icon>
               </button>
-              <button class="mini-action-btn action-btn action-delete danger" title="删除任务" aria-label="删除任务" @click.stop="startDelete($event, session.id)">
+              <button v-if="canManageLifecycle" class="mini-action-btn action-btn action-delete danger" title="删除任务" aria-label="删除任务" @click.stop="startDelete($event, session.id)">
                 <el-icon :size="13"><Delete /></el-icon>
               </button>
             </template>
@@ -113,7 +113,7 @@
               </button>
             </template>
             <template v-else>
-              <button class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" :disabled="isArchiving(session.id)" @click.stop="startArchive($event, session)">
+              <button v-if="canManageLifecycle" class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" :disabled="isArchiving(session.id)" @click.stop="startArchive($event, session)">
                 <el-icon :size="13"><FolderChecked /></el-icon>
               </button>
             </template>
@@ -154,6 +154,7 @@ import { listFilterParts } from '../../utils/taskListFilter'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import { dispatchLabel } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
+import { useAuthStore } from '../../stores/auth'
 import {
   avatarMark,
   avatarTone,
@@ -233,9 +234,18 @@ const mark = computed(() => sessionAvatarText(props.session))
 const tone = computed(() => avatarTone(props.session.title || props.session.titleMark || props.session.id))
 const agentMark = computed(() => avatarMark(agent.value?.name || props.session.agentName || ''))
 const imageUrl = computed(() => resolveAvatarUrl(agent.value?.avatarUrl))
-/** 会话自定义头像优先于关键词磁贴；智能体小徽章不受影响 */
-const sessionAvatarUrl = computed(() => resolveAvatarUrl(props.session.avatarUrl))
+/** 会话自定义头像优先；共享会话未设置时回落创建人头像，再否则关键词磁贴 */
+const sessionAvatarUrl = computed(() =>
+  resolveAvatarUrl(props.session.avatarUrl)
+  || (props.session.sharedWorkspaceId != null ? resolveAvatarUrl(props.session.creator?.avatarUrl) : undefined),
+)
 const sessionStore = useSessionStore()
+const authStore = useAuthStore()
+const canManageLifecycle = computed(() => {
+  if (props.session.sharedWorkspaceId == null) return true
+  if (authStore.user?.id != null && props.session.userId === authStore.user.id) return true
+  return sessionStore.getSharedWorkspaceRole(props.session.sharedWorkspaceId) === 'ADMIN'
+})
 /** 已归档 / 多选 / 改标题时不提供星标切换，与右键菜单口径一致。 */
 const canToggleFavorite = computed(() =>
   rowZone.value !== 'archived'

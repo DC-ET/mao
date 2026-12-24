@@ -307,6 +307,13 @@ describe('canEditUserMessage（主会话 / 边路共用的编辑判据）', () =
     const msgs = [user('u1'), assistant('a1')]
     expect(canEditUserMessage(msgs, msgs[0], true)).toBe(false)
   })
+
+  it('共享会话只能编辑自己发出的最后一条用户消息', () => {
+    const mine: ChatMessage = { id: 'u2', role: 'user', content: 'mine', createdAt: '2026-12-18 10:00:02', sender: { id: 7, displayName: '我', avatarUrl: null } }
+    const theirs: ChatMessage = { id: 'u3', role: 'user', content: 'theirs', createdAt: '2026-12-18 10:00:03', sender: { id: 8, displayName: '他', avatarUrl: null } }
+    expect(canEditUserMessage([mine], mine, false, { currentUserId: 7, isShared: true, sessionCreatorId: 1 })).toBe(true)
+    expect(canEditUserMessage([theirs], theirs, false, { currentUserId: 7, isShared: true, sessionCreatorId: 1 })).toBe(false)
+  })
 })
 
 describe('editAndResendMessage（主会话 / 边路共用的编辑重发动作）', () => {

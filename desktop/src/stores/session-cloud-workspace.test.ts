@@ -118,6 +118,7 @@ describe('第七轮审查：cloudProjectsCache 登出不失效（reset 未清）
     mockGet.mockResolvedValueOnce({
       data: [{ name: 'a-proj', path: '/root/111/projects/a-proj', isGit: false }],
     } as never)
+    mockGet.mockResolvedValueOnce({ data: [] } as never)
     const first = await store.fetchCloudProjects()
     expect(first.map((p: { name: string }) => p.name)).toEqual(['a-proj'])
 
@@ -126,8 +127,9 @@ describe('第七轮审查：cloudProjectsCache 登出不失效（reset 未清）
     mockGet.mockResolvedValueOnce({
       data: [{ name: 'b-proj', path: '/root/222/projects/b-proj', isGit: false }],
     } as never)
+    mockGet.mockResolvedValueOnce({ data: [] } as never)
     const second = await store.fetchCloudProjects()
-    expect(mockGet).toHaveBeenCalledTimes(2)
+    expect(mockGet).toHaveBeenCalledTimes(4)
     expect(second.map((p: { name: string }) => p.name)).toEqual(['b-proj'])
   })
 })

@@ -175,7 +175,7 @@ import type { SideTaskEntryOptions } from '../../composables/useCenterTabs'
 import type { WorkspaceDragEntry } from '../../utils/workspaceDrag'
 import { getToken } from '../../utils/auth-storage'
 import { nowDateTime } from '../../utils/datetime'
-import { cloudProjectKeyForNewTask, newTaskWorkspaceFromSession, newTaskWorkspacePrefill } from '../../utils/cloud-project'
+import { cloudProjectKeyForNewTask, newTaskWorkspaceFromSession, newTaskWorkspacePrefill, sharedWorkspaceIdFromOptionValue } from '../../utils/cloud-project'
 import { resolveInspectorTarget, type InspectorTarget, type InspectorViewType } from '../../utils/inspector-target'
 import { shouldApplyFetchedSideTaskAgent } from '../../utils/side-task-agent'
 import { api, fetchWorkspaceOverview } from '../../api'
@@ -623,7 +623,13 @@ function handleUseForNewTask(entry: WorkspaceOverviewEntry) {
  */
 function applyCloudProjectDefaults(projects: CloudProject[], carriedKey: string) {
   if (newTaskWorkspace.value) return
-  if (carriedKey && projects.some(p => p.name === carriedKey && p.kind !== 'channel')) {
+  const sharedId = sharedWorkspaceIdFromOptionValue(carriedKey)
+  if (sharedId != null && projects.some(p => p.kind === 'shared' && p.sharedWorkspaceId === sharedId)) {
+    newTaskMode.value = 'CLOUD'
+    executionMode.value = 'CLOUD'
+    newTaskWorkspaceMode.value = 'existing'
+    newTaskCloudProjectKey.value = `shared:${sharedId}`
+  } else if (carriedKey && projects.some(p => p.name === carriedKey && p.kind !== 'channel' && p.kind !== 'shared')) {
     newTaskWorkspaceMode.value = 'existing'
     newTaskCloudProjectKey.value = carriedKey
   } else {

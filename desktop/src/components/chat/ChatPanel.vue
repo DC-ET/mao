@@ -148,6 +148,7 @@
           v-if="sessionId && !isMobileViewport"
           :container="messagesContainer"
           :messages="messages"
+          :shared="!!sessionStore.activeSession?.sharedWorkspaceId"
           @locate="onLocateMessage"
         />
         <!-- 回到最新：消息列表滚动条是隐藏的，上滑后新内容在视口外产生，用户既看不到
@@ -286,6 +287,7 @@ import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessageLocate'
 import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
+import { useAuthStore } from '../../stores/auth'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { cloudProjectKeyFromOptionValue, isChannelWorkspacePath } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
@@ -346,6 +348,7 @@ const openSideTask = inject<
 
 const agentStore = useAgentStore()
 const sessionStore = useSessionStore()
+const authStore = useAuthStore()
 const browserLiveStore = useBrowserLiveStore()
 const draftStore = useDraftStore()
 const router = useRouter()
@@ -763,7 +766,12 @@ onUnmounted(() => {
 const editingMessageId = ref<string | null>(null)
 
 function canEditMessage(msg: ChatMessage): boolean {
-  return canEditUserMessage(messages.value, msg, agentRunning.value)
+  const session = sessionStore.activeSession
+  return canEditUserMessage(messages.value, msg, agentRunning.value, {
+    currentUserId: authStore.user?.id ?? null,
+    isShared: session?.sharedWorkspaceId != null,
+    sessionCreatorId: session?.userId ?? session?.creator?.id ?? null,
+  })
 }
 
 function startEdit(msg: ChatMessage) {

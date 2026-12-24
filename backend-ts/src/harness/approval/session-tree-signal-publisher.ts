@@ -1,5 +1,6 @@
 import type { SessionRepository } from '../../session/session.repository.js';
-import type { StreamingWsRegistry } from '../../session/ws/streaming-ws-registry.js';
+import type { SessionUserStateRepository } from '../../session/session-user-state.repository.js';
+import { sendToSessionAudienceCompat, type StreamingWsRegistry } from '../../session/ws/streaming-ws-registry.js';
 import { wsEvent } from '../../session/ws/ws-event.js';
 import type { ApprovalRegistry } from './approval-registry.js';
 import type { AskUserQuestionsRegistry } from '../tool/ask-user-questions-registry.js';
@@ -19,6 +20,7 @@ export class SessionTreeSignalPublisher {
     private readonly approvalRegistry?: ApprovalRegistry,
     private readonly askUserQuestionsRegistry?: AskUserQuestionsRegistry,
     private readonly streamingWsRegistry?: StreamingWsRegistry,
+    private readonly sessionUserStateRepo?: SessionUserStateRepository | null,
   ) {}
 
   publishIfSideTask(sessionId: number | null | undefined): Promise<void> {
@@ -96,25 +98,62 @@ export class SessionTreeSignalPublisher {
 
     let approval = approvalCounts.get(parentSessionId) ?? 0;
     let question = questionCounts.get(parentSessionId) ?? 0;
-    let unread = parent.unread === 1;
     let running = isRunningPhase(parent.phase);
     let failed = parent.phase === 'FAILED';
 
     for (const st of sides) {
       approval += approvalCounts.get(st.id!) ?? 0;
       question += questionCounts.get(st.id!) ?? 0;
-      unread = unread || st.unread === 1;
       running = running || isRunningPhase(st.phase);
       failed = failed || st.phase === 'FAILED';
     }
 
     if (this.publishEpoch.get(parentSessionId) !== epoch) return;
-    this.streamingWsRegistry!.send(parent.userId, wsEvent('session_tree_status', parentSessionId, {
+    const fanout = parent.sharedWorkspaceId != null;
+    const payloadBase = {
       treePendingApprovalCount: approval,
       treePendingQuestionCount: question,
-      treeUnread: unread,
       treeRunning: running,
       treeFailed: failed,
-    }));
+    };
+    if (!fanout) {
+      let unread = parent.unread === 1;
+      for (const st of sides) unread = unread || st.unread === 1;
+      this.streamingWsRegistry!.send(parent.userId, wsEvent('session_tree_status', parentSessionId, {
+        ...payloadBase,
+        treeUnread: unread,
+      }));
+      return;
+    }
+    const subscribers = typeof this.streamingWsRegistry!.listSessionSubscribers === 'function'
+      ? this.streamingWsRegistry!.listSessionSubscribers(parentSessionId)
+      : [];
+    const targets = subscribers.length > 0 ? [...new Set(subscribers)] : [parent.userId];
+    const treeIds = [parentSessionId, ...sides.map((st) => st.id!).filter((id) => id != null)];
+    for (const uid of targets) {
+      const unread = await this.sharedTreeUnread(uid, treeIds, parent, sides);
+      sendToSessionAudienceCompat(
+        this.streamingWsRegistry!,
+        parentSessionId,
+        uid,
+        wsEvent('session_tree_status', parentSessionId, { ...payloadBase, treeUnread: unread }),
+        false,
+      );
+    }
+  }
+
+  private async sharedTreeUnread(
+    userId: number,
+    treeIds: number[],
+    parent: { unread?: number | null },
+    sides: Array<{ unread?: number | null }>,
+  ): Promise<boolean> {
+    if (this.sessionUserStateRepo == null) {
+      let unread = parent.unread === 1;
+      for (const st of sides) unread = unread || st.unread === 1;
+      return unread;
+    }
+    const rows = await this.sessionUserStateRepo.listByUserAndSessions(userId, treeIds);
+    return rows.some((row) => row.unread === 1);
   }
 }

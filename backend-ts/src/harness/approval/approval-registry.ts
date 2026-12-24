@@ -1,6 +1,7 @@
-import type { SessionMapper, SessionService, StreamingWsRegistry } from '../deps.js';
+import type { Session, SessionMapper, SessionService, StreamingWsRegistry } from '../deps.js';
 import { wsEvent } from '../deps.js';
 import { harnessLog } from '../log.js';
+import { sendToSessionAudienceCompat } from '../../session/ws/streaming-ws-registry.js';
 import type { ApprovalHint } from './approval-hint.js';
 
 /**
@@ -62,6 +63,7 @@ interface ApprovalAnnouncement {
   dangerReason: string | null;
   approvalHint: ApprovalHint | null;
   announcedAt: number;
+  sharedWorkspaceId: number | null;
 }
 
 /** 按 UTF-8 字节截断，且不切开多字节字符 / 代理对。 */
@@ -257,9 +259,11 @@ export class ApprovalRegistry {
       dangerReason: context.dangerReason ?? null,
       approvalHint: hint,
       announcedAt: Date.now(),
+      sharedWorkspaceId: session.sharedWorkspaceId ?? null,
     };
     this.announcements.set(this.keyOf(sessionId, requestId), announcement);
-    this.streamingWsRegistry.send(
+    this.sendApprovalEvent(
+      session,
       userId,
       wsEvent('tool_approval_request', sessionId, { ...this.toPayload(announcement) }),
     );
@@ -268,9 +272,22 @@ export class ApprovalRegistry {
   private broadcastResolved(announcement: ApprovalAnnouncement, payload: Record<string, unknown>): void {
     const userId = announcement.userId;
     if (userId == null) return;
-    this.streamingWsRegistry.send(
+    sendToSessionAudienceCompat(
+      this.streamingWsRegistry,
+      announcement.sessionId,
       userId,
       wsEvent('tool_approval_resolved', announcement.sessionId, payload),
+      announcement.sharedWorkspaceId != null,
+    );
+  }
+
+  private sendApprovalEvent(session: Session, fallbackUserId: number, event: ReturnType<typeof wsEvent>): void {
+    sendToSessionAudienceCompat(
+      this.streamingWsRegistry,
+      session.id!,
+      fallbackUserId,
+      event,
+      session.sharedWorkspaceId != null,
     );
   }
 
@@ -315,11 +332,11 @@ export class ApprovalRegistry {
   private async publishPhase(sessionId: number, phase: string): Promise<void> {
     const session = await this.sessionMapper.selectById(sessionId);
     if (!session?.userId) return;
-    this.streamingWsRegistry.send(session.userId, wsEvent('session_status', sessionId, {
+    this.sendApprovalEvent(session, session.userId, wsEvent('session_status', sessionId, {
       phase,
       sessionType: session.sessionType ?? 'NORMAL',
     }));
-    this.streamingWsRegistry.send(session.userId, wsEvent('session_list_update', sessionId, {
+    this.sendApprovalEvent(session, session.userId, wsEvent('session_list_update', sessionId, {
       phase,
       sessionType: session.sessionType ?? 'NORMAL',
     }));

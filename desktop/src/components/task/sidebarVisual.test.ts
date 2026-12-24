@@ -35,6 +35,10 @@ describe('sidebarVisual', () => {
     )).toBeLessThan(0)
   })
 
+  it('共享工作区分组图标类型为 shared', () => {
+    expect(groupKindLabel('shared')).toBe('共享工作区')
+  })
+
   it('会话头像用标题关键词（2 字或 4 字），没有则取标题前两字', () => {
     expect(sessionAvatarText({ title: '排查登录超时', titleMark: '登录' })).toBe('登录')
     expect(sessionAvatarText({ title: '排查本地目录', titleMark: '本地目录' })).toBe('本地目录')

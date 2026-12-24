@@ -99,7 +99,7 @@ export class GitCommitMessageService {
     private readonly settingLookup: SettingLookup,
   ) {}
 
-  async generate(session: Session, input: CommitGenerationInput): Promise<CommitMessage> {
+  async generate(session: Session, input: CommitGenerationInput, operatorUserId?: number | null): Promise<CommitMessage> {
     this.validateInput(input);
     const model = await this.resolveCommitModel();
     if (model == null) throw new BusinessException(ErrorCode.MODEL_NOT_FOUND);
@@ -108,7 +108,7 @@ export class GitCommitMessageService {
     const first = await this.invoke(session, model, config, [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: userPrompt },
-    ]);
+    ], operatorUserId);
     const error = validateMessage(first);
     if (error == null) return parse(first);
 
@@ -117,7 +117,7 @@ export class GitCommitMessageService {
       { role: 'user', content: userPrompt },
       { role: 'assistant', content: first },
       { role: 'user', content: `上次输出格式不合规：${error}。请仅输出修正后的完整提交信息。` },
-    ]);
+    ], operatorUserId);
     const secondError = validateMessage(second);
     if (secondError != null) {
       throw new BusinessException(ErrorCode.LLM_CALL_FAILED, `提交信息格式连续两次不合规：${secondError}`);
@@ -154,7 +154,7 @@ export class GitCommitMessageService {
     }
   }
 
-  private async invoke(session: Session, model: LlmModelRef, config: LlmModelConfig, messages: ChatRequest['messages']): Promise<string> {
+  private async invoke(session: Session, model: LlmModelRef, config: LlmModelConfig, messages: ChatRequest['messages'], operatorUserId?: number | null): Promise<string> {
     const request: ChatRequest = {
       messages,
       tools: [],
@@ -171,7 +171,7 @@ export class GitCommitMessageService {
       response = await withTimeout(
         LlmCallContext.runAsync({
           scene: LLM_CALL_SCENES.GIT_COMMIT_MESSAGE,
-          userId: session.userId ?? null,
+          userId: operatorUserId ?? session.userId ?? null,
           sessionId: session.id ?? null,
           agentId: session.agentId ?? null,
         }, async () => this.llmAdapter.chat(request, config, cancelFlag)),
@@ -189,7 +189,7 @@ export class GitCommitMessageService {
       throw new BusinessException(ErrorCode.LLM_CALL_FAILED, '提交信息生成失败');
     } finally {
       await this.usageService.record(
-        session.userId, session.id ?? null, model.id, LlmUsageService.SCENE_GIT_COMMIT_MESSAGE,
+        operatorUserId ?? session.userId, session.id ?? null, model.id, LlmUsageService.SCENE_GIT_COMMIT_MESSAGE,
         response?.usage ?? null, success,
       );
     }

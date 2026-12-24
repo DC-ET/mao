@@ -5,6 +5,7 @@ import type { WorkspaceChannel, WorkspaceChatType, WorkspaceKind } from '@mao/co
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { listVisibleChannelWorkspaceDirs, parseChannelWorkspace } from '../harness/container/channel-workspace.js';
+import { isUnderSharedWorkspacesRoot } from '../shared-workspace/shared-workspace-path.js';
 import type { SessionRepository } from '../session/session.repository.js';
 
 export type { WorkspaceKind } from '@mao/contracts';
@@ -245,6 +246,9 @@ export class WorkspaceOverviewService {
     const personal = this.resolvePersonalPath(userId, rawPath, options.requireExists);
     if (!('error' in personal)) return personal;
     const target = resolve(rawPath);
+    if (isUnderSharedWorkspacesRoot(target, this.pathSandbox.getWorkspaceRoot())) {
+      return { error: 'out-of-scope', message: '共享工作区目录不能从「我的工作区」管理' };
+    }
     const ref = parseChannelWorkspace(target, this.pathSandbox.getWorkspaceRoot());
     if (ref == null) return personal;
     if (ref.chatType === 'private') {

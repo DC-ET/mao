@@ -720,6 +720,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         messageId: 99,
         source: 'desktop',
         content: 'hello',
+        senderUserId: 7,
       }),
     }));
     expect(registry.subscribe).toHaveBeenCalledWith(7, 11);
@@ -816,7 +817,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         { type: 'image_url', image_url: { url: 'https://a/b.png' } },
         { type: 'image_url', image_url: { url: 'https://a/c.png' } },
       ],
-      null, null, null, 0, null,
+      null, null, null, 0, null, null, 7,
     );
     expect(titleService.scheduleForFirstUserMessage).toHaveBeenCalledWith(11, 99, expect.any(Array));
   });
@@ -840,7 +841,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         { type: 'text', text: '[图片 1] https://a/b.png' },
         { type: 'image_url', image_url: { url: 'https://a/b.png' } },
       ],
-      null, null, null, 0, null,
+      null, null, null, 0, null, null, 7,
     );
   });
 
@@ -874,7 +875,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       expect.arrayContaining([
         { type: 'text', text: '这个图片能帮我转成CAD格式的文件？\n\n[图片 1] https://a/b.png\n[图片 2] https://a/c.png' },
       ]),
-      null, null, null, 0, null,
+      null, null, null, 0, null, null, 7,
     );
     const data = savedEventData();
     expect(data.content).toBe('这个图片能帮我转成CAD格式的文件？');
@@ -1227,7 +1228,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     }));
     expect(registry.subscribe).toHaveBeenCalledWith(7, 11);
     expect(harnessService.forkParentMessages).not.toHaveBeenCalled();
-    expect(harnessService.executeSideFirstMessage).toHaveBeenCalledWith(11, 13, 'none', expect.anything(), expect.anything());
+    expect(harnessService.executeSideFirstMessage).toHaveBeenCalledWith(11, 13, 'none', expect.anything(), expect.anything(), 7);
   });
 
   it('forks a side task under a side-task parent honoring the cut point', async () => {
@@ -1344,7 +1345,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     messageQueueService.listPending.mockResolvedValue([]);
     await handler.handleTextMessage(ws, JSON.stringify({ type: 'edit_and_resend', sessionId: 11, messageId: 3, content: 'edited' }));
     await executor.runAll();
-    expect(sessionService.editMessageAndTruncate).toHaveBeenCalledWith(11, 3, 'edited', []);
+    expect(sessionService.editMessageAndTruncate).toHaveBeenCalledWith(11, 3, 'edited', [], 7);
     expect(harnessService.executeFromEvent).toHaveBeenCalled();
     expect(taskTerminalService.finishExecution).toHaveBeenCalledWith(11, 7, 'COMPLETED', 'edit-event');
   });
@@ -1366,7 +1367,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await executor.runAll();
     // 幂等：剥离由共享模块完成，handler 透传原文，落库/执行都只有一套注入行
     expect(sessionService.editMessageAndTruncate).toHaveBeenCalledWith(
-      11, 3, '转成CAD\n\n[图片 1] https://a/b.png', ['https://a/b.png'],
+      11, 3, '转成CAD\n\n[图片 1] https://a/b.png', ['https://a/b.png'], 7,
     );
     expect(harnessService.executeFromEvent).toHaveBeenCalled();
   });
@@ -1649,7 +1650,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
       parentSessionId: 11,
       sessionType: 'SIDE_TASK',
     }));
-    expect(sessionService.saveMessage).toHaveBeenCalledWith(13, 'USER', 'side work', null, null, null, 0, null);
+    expect(sessionService.saveMessage).toHaveBeenCalledWith(13, 'USER', 'side work', null, null, null, 0, null, null, 7);
     expect(titleService.scheduleForFirstUserMessage).toHaveBeenCalledWith(13, 99, 'side work');
     const createdCallOrder = vi.mocked(registry.send).mock.invocationCallOrder.find((_, index) => {
       const event = vi.mocked(registry.send).mock.calls[index]?.[1] as WsEvent;

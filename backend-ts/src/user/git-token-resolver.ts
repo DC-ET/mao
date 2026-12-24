@@ -35,7 +35,11 @@ export interface GitTokenResolverDeps {
       agentId?: number | null;
       /** 最近一次执行的运行身份（V183）：群聊会话按发言人放行、子代理继承父会话身份。 */
       lastRuntimeUserId?: number | null;
+      sharedWorkspaceId?: number | null;
     } | null>;
+  };
+  sharedWorkspaceLookup?: {
+    findMembership(workspaceId: number, userId: number): Promise<unknown | null>;
   };
   scopePolicy: {
     getGitScopePolicy(): Promise<'lenient' | 'strict'>;
@@ -61,6 +65,16 @@ export class DefaultGitTokenResolver implements GitTokenResolver {
       // （tool-dispatcher §5.5：toolUserId = runtimeUserId），而群聊会话按 (appId, chatId) 复用、
       // 归属者固定为首个发言人——因此 owner 或「最近一次运行身份」命中都放行；
       // 两者都不命中才 fail-closed（防传错 / 跨用户 sessionId，疑似越权不放行）。
+      if (session.sharedWorkspaceId != null) {
+        const member = this.deps.sharedWorkspaceLookup == null
+          ? null
+          : await this.deps.sharedWorkspaceLookup.findMembership(session.sharedWorkspaceId, userId);
+        if (member == null) {
+          harnessLog('warn', `[git-scope] shared workspace member mismatch sid=${sessionId} uid=${userId} workspace=${session.sharedWorkspaceId}`);
+          return {};
+        }
+        return await this.resolveForAgent(userId, session.agentId ?? null);
+      }
       const ownerMatch = session.userId === userId;
       const runtimeMatch = session.lastRuntimeUserId != null && session.lastRuntimeUserId === userId;
       if (!ownerMatch && !runtimeMatch) {

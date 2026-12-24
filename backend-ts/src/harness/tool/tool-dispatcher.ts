@@ -2,6 +2,7 @@ import { harnessLog } from '../log.js';
 import type { LlmModelConfig } from '../llm/chat-request.js';
 import type { Session, SessionMapper, StreamingWsRegistry } from '../deps.js';
 import { wsEvent } from '../deps.js';
+import { sendToSessionAudienceCompat } from '../../session/ws/streaming-ws-registry.js';
 import { isFeishuChannelSession } from './feishu-channel-tool.js';
 import type { LocalToolExecutor } from '../local/local-tool-executor.js';
 import type { LocalToolSessionRegistry } from '../local/local-tool-session-registry.js';
@@ -107,6 +108,8 @@ const RUNTIME_SCOPED_TOOLS = new Set<string>([
   'dump_user_messages', 'open_web_page', 'generate_image', 'edit_image',
   'send_image', 'send_file', 'text_to_speech',
 ]);
+/** host 模式文件工具（D10）：toolUserId 走运行身份，避免附件落到会话创建人目录。 */
+const HOST_FILE_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'glob_search', 'grep_search']);
 
 export class IllegalArgumentException extends Error {
   constructor(message: string) {
@@ -224,7 +227,7 @@ export class ToolDispatcher {
         const gate = await this.cloudApprovalGate.check({
           toolName: invocation.toolName,
           argumentsJson: invocation.argumentsJson,
-          userId: invocation.userId,
+          userId: invocation.runtimeUserId ?? invocation.executionUserId ?? invocation.userId,
           sessionId: invocation.sessionId,
           agentId: invocation.agentId ?? null,
           recentCalls: invocation.recentCalls ?? null,
@@ -466,8 +469,10 @@ export class ToolDispatcher {
       tool = sessionTools.find((t) => t.getName() === toolName);
     }
     if (tool) {
-      // shell 与执行期资源类工具（发送等）按运行身份读字节；其余保持会话归属（§5.5）。
-      const toolUserId = (toolName === 'shell' || RUNTIME_SCOPED_TOOLS.has(toolName)) ? runtimeUserId : userId;
+      // shell、执行期资源类工具与 host 文件工具按运行身份寻址；其余保持会话归属（§5.5 / D10）。
+      const toolUserId = (toolName === 'shell' || RUNTIME_SCOPED_TOOLS.has(toolName) || HOST_FILE_TOOLS.has(toolName))
+        ? runtimeUserId
+        : userId;
       // agentId 透传（技术方案 2026-11-24 D5）：与上面 SERVER_ONLY 分支同款，一次改齐，
       // 未来工具免再 plumbing。
       const raw = await this.dispatchWithRoundAgent(toolName, runtimeUserId, sessionId, routeAgentId,
@@ -519,12 +524,17 @@ export class ToolDispatcher {
         return JSON.stringify({ error: '当前通道不支持向用户提问，请在回复中直接说明' });
       }
     }
-    if (session == null && sessionId != null && this.feishuAsk != null) {
+    if (session == null && sessionId != null) {
       session = await this.sessionMapper.selectById(sessionId);
     }
     const feishuChannel = this.feishuAsk != null && sessionId != null
       && isFeishuChannelSession(session?.projectKey, session?.workspace, session?.source);
-    const userOnline = this.streamingWsRegistry.hasConnection(userId);
+    const sharedSession = session?.sharedWorkspaceId != null;
+    const subscriberIds = sharedSession && typeof this.streamingWsRegistry.listSessionSubscribers === 'function'
+      ? this.streamingWsRegistry.listSessionSubscribers(sessionId!)
+      : [];
+    const userOnline = subscriberIds.some((uid) => this.streamingWsRegistry.hasConnection(uid))
+      || this.streamingWsRegistry.hasConnection(userId);
     let questions: Array<Record<string, unknown>> = [];
     let metadata: Record<string, unknown> | null = null;
     try {
@@ -554,7 +564,13 @@ export class ToolDispatcher {
     const waiting = this.askUserQuestionsRegistry.waitForAnswer(sessionId!, requestId);
     const data: Record<string, unknown> = { requestId, questions };
     if (metadata) data.metadata = metadata;
-    this.streamingWsRegistry.send(userId, wsEvent('ask_user_questions', sessionId, data));
+    sendToSessionAudienceCompat(
+      this.streamingWsRegistry,
+      sessionId!,
+      userId,
+      wsEvent('ask_user_questions', sessionId, data),
+      sharedSession,
+    );
     // 出站订阅 question.pending：独立于通道开关与场景开关
     this.dispatchQuestionPending({ userId, sessionId: sessionId!, requestId });
     let formMounted = false;
@@ -596,7 +612,13 @@ export class ToolDispatcher {
       }
     }
     if (!result.answered || result.cancelled) {
-      this.streamingWsRegistry.send(userId, wsEvent('ask_user_questions_cancelled', sessionId, { requestId }));
+      sendToSessionAudienceCompat(
+        this.streamingWsRegistry,
+        sessionId!,
+        userId,
+        wsEvent('ask_user_questions_cancelled', sessionId, { requestId }),
+        sharedSession,
+      );
       this.treeSignalPublisher.publishForSession(sessionId!);
     }
     return result.resultJson;

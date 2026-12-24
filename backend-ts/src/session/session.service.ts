@@ -79,6 +79,14 @@ import { stripCitationMarkers } from './util/citation-markers.js';
 import { stripPromptSectionsForDisplay } from './util/prompt-sections.js';
 import { countsUnreadOnTerminal } from './util/terminal-unread.js';
 import { errorText } from '../common/errors.js';
+import {
+  accessibleSessionParams,
+  accessibleSessionSql,
+  assertSessionAccessible,
+  canManageSharedSessionLifecycle,
+  isSharedWorkspaceSession,
+} from './session-access.js';
+import { isSharedWorkspacePath, isUnderSharedWorkspacesRoot, sharedWorkspaceProjectKey } from '../shared-workspace/shared-workspace-path.js';
 
 /** dump_user_messages 的扫描批次：非真实用户消息被过滤时按此粒度继续向前翻。 */
 const RECENT_USER_MESSAGE_SCAN_BATCH = 50;
@@ -175,6 +183,8 @@ export class SessionService {
     private readonly agentRoleVisibility?: {
       isAgentVisibleToUser(userId: number, agent: AgentRef): Promise<boolean>;
     },
+    private readonly sharedWorkspaceAccess?: import('./session-access.js').SharedWorkspaceAccessLookup | null,
+    private readonly sessionUserStateRepo?: import('./session-user-state.repository.js').SessionUserStateRepository | null,
   ) {}
 
   /** 会话搜索阈值：每次搜索现读；路由层经 /v1/sessions/search-limits 透出给客户端做校验与文案。 */
@@ -215,7 +225,7 @@ export class SessionService {
      * 飞书/钉钉等内部通道用同一方法建会话、并把「机器人配置的模型」作为显式 modelId，
      * 它们不受客户端可见性限制（需求要求关掉可见性后渠道照常可用）。
      */
-    opts?: { enforceClientModel?: boolean; enforceClientAgent?: boolean },
+    opts?: { enforceClientModel?: boolean; enforceClientAgent?: boolean; sharedWorkspaceId?: number | null },
   ): Promise<Session> {
     let resolvedAgentId = parseEntityId(agentId);
     if (resolvedAgentId == null) {
@@ -236,7 +246,28 @@ export class SessionService {
       await this.assertModelSelectableByClient(resolvedModelId, agent.defaultModelId);
     }
 
-    const resolvedExecutionMode = executionMode != null ? executionMode : 'CLOUD';
+    const sharedWorkspaceId = parseEntityId(opts?.sharedWorkspaceId);
+    if (sharedWorkspaceId != null) {
+      if ((executionMode ?? 'CLOUD') !== 'CLOUD') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '共享工作区仅支持云端模式');
+      }
+      if (source === 'embed') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '嵌入会话不能使用共享工作区');
+      }
+      if (this.sharedWorkspaceAccess == null) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '共享工作区不可用');
+      }
+      const membership = await this.sharedWorkspaceAccess.findMembership(sharedWorkspaceId, userId);
+      if (membership == null) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该共享工作区');
+      }
+    } else if (workspace != null && workspace.length > 0
+      && typeof this.pathSandbox.getWorkspaceRoot === 'function'
+      && isUnderSharedWorkspacesRoot(workspace, this.pathSandbox.getWorkspaceRoot())) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享工作区会话必须指定 sharedWorkspaceId');
+    }
+
+    const resolvedExecutionMode = sharedWorkspaceId != null ? 'CLOUD' : (executionMode != null ? executionMode : 'CLOUD');
     // LOCAL 创建即绑定执行端设备（技术方案 2026-11-05 D5/D14）：仅 LOCAL 落库，CLOUD 忽略；
     // 创建后没有任何改写这两个字段的路径（惰性认领只补 NULL 行），即「不可改绑」。
     // 白名单/trim/长度校验由 route 的 normalizeTargetDeviceId/Name 完成；内部渠道均不传（undefined）。
@@ -260,9 +291,17 @@ export class SessionService {
       elapsedMs: 0,
       sessionType: 'NORMAL',
       source: source ?? 'web',
+      sharedWorkspaceId: sharedWorkspaceId ?? null,
     };
 
-    if (session.executionMode === 'CLOUD') {
+    if (sharedWorkspaceId != null) {
+      const shared = await this.sharedWorkspaceAccess!.findWorkspace(sharedWorkspaceId);
+      if (shared == null) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该共享工作区');
+      }
+      session.workspace = shared.workspacePath;
+      session.projectKey = sharedWorkspaceProjectKey(sharedWorkspaceId);
+    } else if (session.executionMode === 'CLOUD') {
       if (workspace != null && workspace.length > 0) {
         session.workspace = workspace;
         // 显式 cloudProjectKey（如飞书通道 feishu-{botId}-private-{uid}）优先于路径尾段推导，
@@ -300,7 +339,14 @@ export class SessionService {
     if (session.updatedAt == null) session.updatedAt = nowLocal;
 
     if (session.executionMode === 'CLOUD') {
-      if (session.workspace == null || session.workspace.length === 0) {
+      if (sharedWorkspaceId != null) {
+        const env = await this.environmentInfoProvider.detect(session.workspace);
+        session.isGit = env.isGit;
+        session.platform = env.platform;
+        session.shellPath = env.shell;
+        session.osVersion = env.osVersion;
+        await this.sessionRepo.updateById(session);
+      } else if (session.workspace == null || session.workspace.length === 0) {
         try {
           await this.initializeCloudWorkspace(session, userId, workspaceMode ?? null, cloudProjectKey ?? null, gitCloneUrl ?? null, gitBranch ?? null);
           const env = await this.environmentInfoProvider.detect(session.workspace);
@@ -428,6 +474,9 @@ export class SessionService {
     }
     const workspace = session.workspace;
     await this.sessionRepo.logicalDelete(session.id);
+    if (isSharedWorkspaceSession(session) || (workspace != null && isUnderSharedWorkspacesRoot(workspace, this.pathSandbox.getWorkspaceRoot()))) {
+      return;
+    }
     if (workspace != null && workspace.trim().length > 0) {
       this.deleteWorkspaceDirectory(workspace);
     }
@@ -435,7 +484,9 @@ export class SessionService {
 
   async listSessions(userId: number, keyword?: string | null, status?: string | null): Promise<Session[]> {
     const { whereSql, params } = this.baseSessionListQuery(userId, keyword, status);
-    return this.sessionRepo.list(whereSql, params, 'ORDER BY updated_at DESC, id DESC');
+    const sessions = await this.sessionRepo.list(whereSql, params, 'ORDER BY updated_at DESC, id DESC');
+    await this.applyUserState(userId, sessions);
+    return sessions;
   }
 
   /**
@@ -492,6 +543,16 @@ export class SessionService {
       }
       byKey.get(key)!.push(s);
     }
+    if (this.sharedWorkspaceAccess != null && (keyword == null || keyword.length === 0)) {
+      const workspaceIds = await this.sharedWorkspaceAccess.listWorkspaceIdsByUser(userId);
+      for (const workspaceId of workspaceIds) {
+        const key = `SHARED:${workspaceId}`;
+        if (!byKey.has(key)) {
+          byKey.set(key, []);
+          keyOrder.push(key);
+        }
+      }
+    }
     const keys = [...keyOrder];
     keys.sort(SessionGroupKey.compareKeys);
     const groups: SessionGroupBucket[] = [];
@@ -502,8 +563,13 @@ export class SessionService {
       const total = members.length;
       const preview = limit >= total ? members : members.slice(0, limit);
       const first = members[0];
-      const agentName = first.agentId != null ? agentMap.get(first.agentId)?.name : undefined;
-      const groupName = first.title != null && first.title !== '飞书Bot会话' ? first.title : undefined;
+      const agentName = first?.agentId != null ? agentMap.get(first.agentId)?.name : undefined;
+      let groupName = first?.title != null && first.title !== '飞书Bot会话' ? first.title : undefined;
+      if (key.startsWith('SHARED:') && this.sharedWorkspaceAccess != null) {
+        const workspaceId = Number(key.slice('SHARED:'.length));
+        const workspace = Number.isSafeInteger(workspaceId) ? await this.sharedWorkspaceAccess.findWorkspace(workspaceId) : null;
+        if (workspace?.name) groupName = workspace.name;
+      }
       groups.push({ key, label: SessionGroupKey.formatLabel(key, agentName, groupName), total, hasMore: total > limit, sessions: [...preview] });
     }
     return groups;
@@ -542,6 +608,7 @@ export class SessionService {
       params,
       `${orderSql} LIMIT ${safeLimit} OFFSET ${safeOffset}`,
     );
+    await this.applyUserState(userId, items);
     const hasMore = safeOffset + items.length < total;
     return { items, total, offset: safeOffset, limit: safeLimit, hasMore };
   }
@@ -580,6 +647,9 @@ export class SessionService {
     if (session.source === 'embed') {
       return session;
     }
+    if (session.sharedWorkspaceId != null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不能改为嵌入来源');
+    }
     await this.sessionRepo.updateFields(sessionId, { source });
     return this.getSession(sessionId);
   }
@@ -589,8 +659,9 @@ export class SessionService {
     keyword?: string | null,
     status?: string | null,
   ): { whereSql: string; params: unknown[] } {
-    const clauses = ['user_id = ?', `session_type NOT IN ('SUBAGENT', 'SIDE_TASK')`];
-    const params: unknown[] = [userId];
+    const access = accessibleSessionSql();
+    const clauses = [access.sql, `session_type NOT IN ('SUBAGENT', 'SIDE_TASK')`];
+    const params: unknown[] = [...accessibleSessionParams(userId)];
     if (keyword != null && keyword.length > 0) {
       clauses.push('title LIKE ?');
       params.push(`%${keyword}%`);
@@ -605,7 +676,16 @@ export class SessionService {
     return { whereSql: clauses.join(' AND '), params };
   }
 
-  listSideTaskSessions(parentSessionId: number, userId: number): Promise<Session[]> {
+  async listSideTaskSessions(parentSessionId: number, userId: number): Promise<Session[]> {
+    const parent = await this.getSession(parentSessionId);
+    await assertSessionAccessible(userId, parent, this.sharedWorkspaceAccess);
+    if (isSharedWorkspaceSession(parent)) {
+      return this.sessionRepo.list(
+        `parent_session_id = ? AND session_type = 'SIDE_TASK' AND status <> 'ARCHIVED'`,
+        [parentSessionId],
+        'ORDER BY created_at DESC',
+      );
+    }
     return this.sessionRepo.list(
       `parent_session_id = ? AND user_id = ? AND session_type = 'SIDE_TASK' AND status <> 'ARCHIVED'`,
       [parentSessionId, userId],
@@ -615,6 +695,11 @@ export class SessionService {
 
   /** 递归列出根主会话树下的全部后代边路任务（updated_at 降序平铺），归档子树隐藏、孤儿不可达。 */
   async listDescendantSideTaskSessions(rootId: number, userId: number): Promise<Session[]> {
+    const root = await this.findSession(rootId);
+    if (root != null && isSharedWorkspaceSession(root)) {
+      await assertSessionAccessible(userId, root, this.sharedWorkspaceAccess);
+      return this.sessionRepo.listDescendantSideTasks(rootId);
+    }
     return this.sessionRepo.listDescendantSideTasks(rootId, userId);
   }
 
@@ -685,8 +770,17 @@ export class SessionService {
     return map;
   }
 
-  listSubagentSessions(parentSessionId: number, userId?: number): Promise<Session[]> {
+  async listSubagentSessions(parentSessionId: number, userId?: number): Promise<Session[]> {
     if (userId != null) {
+      const parent = await this.findSession(parentSessionId);
+      if (parent != null && isSharedWorkspaceSession(parent)) {
+        await assertSessionAccessible(userId, parent, this.sharedWorkspaceAccess);
+        return this.sessionRepo.list(
+          `parent_session_id = ? AND session_type = 'SUBAGENT' AND status <> 'ARCHIVED'`,
+          [parentSessionId],
+          'ORDER BY created_at DESC',
+        );
+      }
       return this.sessionRepo.list(
         `parent_session_id = ? AND user_id = ? AND session_type = 'SUBAGENT' AND status <> 'ARCHIVED'`,
         [parentSessionId, userId],
@@ -711,9 +805,13 @@ export class SessionService {
       return direct;
     }
     const placeholders = sideTaskIds.map(() => '?').join(',');
+    const parent = await this.findSession(parentSessionId);
+    const shared = parent != null && isSharedWorkspaceSession(parent);
     const sideChildren = await this.sessionRepo.list(
-      `parent_session_id IN (${placeholders}) AND user_id = ? AND session_type = 'SUBAGENT' AND status <> 'ARCHIVED'`,
-      [...sideTaskIds, userId],
+      shared
+        ? `parent_session_id IN (${placeholders}) AND session_type = 'SUBAGENT' AND status <> 'ARCHIVED'`
+        : `parent_session_id IN (${placeholders}) AND user_id = ? AND session_type = 'SUBAGENT' AND status <> 'ARCHIVED'`,
+      shared ? sideTaskIds : [...sideTaskIds, userId],
       '',
     );
     if (sideChildren.length === 0) {
@@ -926,6 +1024,38 @@ export class SessionService {
     return session;
   }
 
+  async requireAccessibleSession(sessionId: number, userId: number, deniedMessage = '无权操作该会话'): Promise<Session> {
+    const session = await this.getSession(sessionId);
+    await assertSessionAccessible(userId, session, this.sharedWorkspaceAccess, deniedMessage);
+    return session;
+  }
+
+  async requireLifecycleSession(sessionId: number, userId: number): Promise<Session> {
+    const session = await this.requireAccessibleSession(sessionId, userId);
+    if (!(await canManageSharedSessionLifecycle(userId, session, this.sharedWorkspaceAccess))) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
+    }
+    return session;
+  }
+
+  getSharedWorkspaceAccess() {
+    return this.sharedWorkspaceAccess ?? null;
+  }
+
+  async applyUserState(userId: number, sessions: Session[]): Promise<void> {
+    if (this.sessionUserStateRepo == null || sessions.length === 0) return;
+    const sharedIds = sessions.filter((s) => isSharedWorkspaceSession(s) && s.id != null).map((s) => s.id!);
+    if (sharedIds.length === 0) return;
+    const rows = await this.sessionUserStateRepo.listByUserAndSessions(userId, sharedIds);
+    const byId = new Map(rows.map((r) => [r.sessionId, r]));
+    for (const session of sessions) {
+      if (!isSharedWorkspaceSession(session) || session.id == null) continue;
+      const state = byId.get(session.id);
+      session.unread = state?.unread === 1 ? 1 : 0;
+      session.isFavorite = state?.favorite === 1 ? 1 : 0;
+    }
+  }
+
   /**
    * 「不存在即 null」的读路径（契约收口 2026-12-08 OD-1）：IM 降级、幂等预检、
    * 「已删即失败收口」等需要区分「会话不存在」的场景用。与 getSession（抛
@@ -1027,7 +1157,11 @@ export class SessionService {
       if (source == null) {
         throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
       }
-      if (source.userId !== userId) {
+      if (isSharedWorkspaceSession(source)) {
+        if (!(await canManageSharedSessionLifecycle(userId, source, this.sharedWorkspaceAccess))) {
+          throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
+        }
+      } else if (source.userId !== userId) {
         throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
       }
       if (source.sessionType !== 'SIDE_TASK') {
@@ -1048,7 +1182,8 @@ export class SessionService {
       }
 
       const target: Session = {
-        userId,
+        userId: source.userId,
+        sharedWorkspaceId: source.sharedWorkspaceId ?? null,
         agentId: source.agentId,
         title: source.title ?? '未命名会话',
         status: 'ACTIVE',
@@ -1089,10 +1224,10 @@ export class SessionService {
       if (oldMessages.length > 0) {
         await tx.execute(
           `INSERT INTO \`message\` (
-             session_id, role, content, thinking_content, tool_call_id, tool_calls,
+             session_id, sender_user_id, role, content, thinking_content, tool_call_id, tool_calls,
              token_count, model_id, metadata, source_session_id, deleted
            )
-           SELECT ?, role, content, thinking_content, tool_call_id, tool_calls,
+           SELECT ?, sender_user_id, role, content, thinking_content, tool_call_id, tool_calls,
              token_count, model_id, metadata, COALESCE(source_session_id, ?), 0
            FROM \`message\` WHERE session_id = ? AND deleted = 0
            ORDER BY created_at ASC, id ASC`,
@@ -1228,8 +1363,9 @@ export class SessionService {
       }
     }
     // 列表一行代表一个主会话：边路 / 子代理会话不参与（边路消息仍可经搜索面板搜到）
-    const scopeClauses: string[] = ['user_id = ?', "session_type NOT IN ('SUBAGENT','SIDE_TASK')", ...group.clauses];
-    const scopeParams: unknown[] = [userId, ...group.params];
+    const access = accessibleSessionSql();
+    const scopeClauses: string[] = [access.sql, "session_type NOT IN ('SUBAGENT','SIDE_TASK')", ...group.clauses];
+    const scopeParams: unknown[] = [...accessibleSessionParams(userId), ...group.params];
     const orderSql = 'ORDER BY last_activity_at DESC, id DESC';
     const likePattern = `%${escapedKeyword}%`;
 
@@ -1294,8 +1430,8 @@ export class SessionService {
     const placeholders = unionIds.map(() => '?').join(', ');
     // 再排一次：正文命中与标题命中各自有序，合并后按最近活跃统一排序
     const ids = await this.sessionRepo.selectSessionIds(
-      `user_id = ? AND id IN (${placeholders})`,
-      [userId, ...unionIds],
+      `${accessibleSessionSql().sql} AND id IN (${placeholders})`,
+      [...accessibleSessionParams(userId), ...unionIds],
       orderSql,
     );
     return { ids, matches, partial, scannedSessions };
@@ -1679,6 +1815,7 @@ export class SessionService {
     tokenCount: number | null,
     modelId: number | null,
     metadata?: string | null,
+    senderUserId?: number | null,
   ): Promise<Message> {
     const message: Message = {
       sessionId,
@@ -1689,6 +1826,7 @@ export class SessionService {
       tokenCount: tokenCount != null ? tokenCount : 0,
       modelId,
       metadata: metadata ?? null,
+      senderUserId: role === 'USER' ? (senderUserId ?? null) : null,
     };
     if (typeof content === 'string') {
       message.content = content;
@@ -2199,13 +2337,20 @@ export class SessionService {
     await this.messageRepo.logicalDeleteByIdInSession(sessionId, messageId);
   }
 
-  async editMessageAndTruncate(sessionId: number, messageId: number, newContent: string | null, images: string[] | null): Promise<Message> {
+  async editMessageAndTruncate(sessionId: number, messageId: number, newContent: string | null, images: string[] | null, editorUserId?: number): Promise<Message> {
     const message = await this.messageRepo.findById(messageId);
     if (message == null || message.role !== 'USER') {
       throw new Error('只能编辑用户消息');
     }
     if (message.sessionId !== sessionId) {
       throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该消息');
+    }
+    if (editorUserId != null) {
+      const session = await this.getSession(sessionId);
+      const sender = message.senderUserId ?? session.userId;
+      if (sender !== editorUserId) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, '只能编辑自己发送的消息');
+      }
     }
     const lastUser = await this.getLastUserMessage(sessionId);
     if (!lastUser || lastUser.id !== messageId) {
@@ -2267,7 +2412,14 @@ export class SessionService {
       // 通道 / 哨兵来源终态不计未读，避免聚焦模式被无人工关注的会话置顶；
       // 桌面端在通道工作区里发起的会话照常计未读（与 WS 事件共用 countsUnreadOnTerminal 口径）
       if (!isTerminalPhase(oldPhase) && isTerminalPhase(phase) && countsUnreadOnTerminal(session)) {
-        fields.unread = 1;
+        if (isSharedWorkspaceSession(session)) {
+          const memberIds = this.sharedWorkspaceAccess != null
+            ? await this.sharedWorkspaceAccess.listMemberUserIds(session.sharedWorkspaceId!)
+            : [];
+          await this.sessionUserStateRepo?.markUnreadForUsers(sessionId, memberIds);
+        } else {
+          fields.unread = 1;
+        }
       }
     }
     await this.sessionRepo.updateFields(sessionId, fields);
@@ -2286,8 +2438,12 @@ export class SessionService {
     }
   }
 
-  async markAsRead(sessionId: number): Promise<void> {
+  async markAsRead(sessionId: number, userId?: number): Promise<void> {
     const session = await this.getSession(sessionId);
+    if (isSharedWorkspaceSession(session) && userId != null) {
+      await this.sessionUserStateRepo?.markRead(sessionId, userId);
+      return;
+    }
     if (session.unread === 1) {
       await this.sessionRepo.updateFields(sessionId, { unread: 0 });
     }
@@ -2302,16 +2458,29 @@ export class SessionService {
     if (unique.length > SessionService.MARK_READ_BATCH_LIMIT) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '一次最多标记 500 个会话');
     }
-    const owned = await this.sessionRepo.listIdsOwnedByUser(userId, unique);
+    const owned = typeof this.sessionRepo.listIdsAccessibleByUser === 'function'
+      ? await this.sessionRepo.listIdsAccessibleByUser(userId, unique)
+      : await this.sessionRepo.listIdsOwnedByUser(userId, unique);
     if (owned.length === 0) return [];
-    const descendants = await this.sessionRepo.listDescendantSideTasksByRoots(owned, userId);
+    const descendants = await this.sessionRepo.listDescendantSideTasksByRoots(owned);
     const all = new Set(owned);
     for (const list of descendants.values()) {
       for (const side of list) {
         if (side.id != null) all.add(side.id);
       }
     }
-    await this.sessionRepo.clearUnreadForOwnedIds(userId, [...all]);
+    const sessions = typeof this.sessionRepo.listByIds === 'function'
+      ? await this.sessionRepo.listByIds([...all])
+      : [...all].map((id) => ({ id, userId, sharedWorkspaceId: null }));
+    const personalIds: number[] = [];
+    const sharedIds: number[] = [];
+    for (const session of sessions) {
+      if (session.id == null) continue;
+      if (isSharedWorkspaceSession(session)) sharedIds.push(session.id);
+      else if (session.userId === userId) personalIds.push(session.id);
+    }
+    if (personalIds.length > 0) await this.sessionRepo.clearUnreadForOwnedIds(userId, personalIds);
+    if (sharedIds.length > 0) await this.sessionUserStateRepo?.markTreesRead(userId, sharedIds);
     return owned;
   }
 
@@ -2323,7 +2492,10 @@ export class SessionService {
   async updateProjectKey(sessionId: number, projectKey: string): Promise<void> {
     // 与 initializeCloudWorkspace 同一口径：先校验/归一化再落库（2026-12-09，堵脏值写入）。
     const slug = CloudWorkspaceResolver.normalizeAndValidate(projectKey);
-    await this.getSession(sessionId);
+    const session = await this.getSession(sessionId);
+    if (isSharedWorkspaceSession(session)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不能修改项目键');
+    }
     await this.sessionRepo.updateFields(sessionId, { projectKey: slug });
   }
 
@@ -2332,6 +2504,24 @@ export class SessionService {
     const session = await this.getSession(sessionId);
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '仅主会话支持收藏');
+    }
+    if (isSharedWorkspaceSession(session)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话收藏须指定当前用户');
+    }
+    await this.sessionRepo.updateFavorite(sessionId, favorite);
+  }
+
+  async updateFavoriteForUser(sessionId: number, userId: number, favorite: boolean): Promise<void> {
+    const session = await this.requireAccessibleSession(sessionId, userId);
+    if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '仅主会话支持收藏');
+    }
+    if (isSharedWorkspaceSession(session)) {
+      await this.sessionUserStateRepo?.upsertFavorite(sessionId, userId, favorite);
+      return;
+    }
+    if (session.userId !== userId) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
     }
     await this.sessionRepo.updateFavorite(sessionId, favorite);
   }
@@ -2342,7 +2532,20 @@ export class SessionService {
    */
   async listFavoriteSessions(userId: number): Promise<Session[]> {
     const { whereSql, params } = this.baseSessionListQuery(userId, null, 'ACTIVE');
-    return this.sessionRepo.list(`${whereSql} AND is_favorite = 1`, params, 'ORDER BY updated_at DESC, id DESC');
+    const personal = await this.sessionRepo.list(
+      `${whereSql} AND (shared_workspace_id IS NULL AND is_favorite = 1)`,
+      params,
+      'ORDER BY updated_at DESC, id DESC',
+    );
+    const shared = await this.sessionRepo.list(
+      `${whereSql} AND shared_workspace_id IS NOT NULL AND id IN (SELECT session_id FROM session_user_state WHERE user_id = ? AND favorite = 1)`,
+      [...params, userId],
+      'ORDER BY updated_at DESC, id DESC',
+    );
+    const merged = [...personal, ...shared];
+    merged.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || ((b.id ?? 0) - (a.id ?? 0)));
+    await this.applyUserState(userId, merged);
+    return merged;
   }
 
   async updateTitle(sessionId: number, title: string): Promise<void> {
@@ -2614,16 +2817,18 @@ export class SessionService {
   async listSessionsForDashboard(userId: number): Promise<Record<string, Session[]>> {
     // 运行中口径与 ACTIVE_PHASES（isActivePhase / 删除提升守卫）一致，含 CANCELLING（取消流程进行中）；
     // recent 用同一集合取反，保证两个分桶互补、不重不漏。
+    const access = accessibleSessionSql();
     const running = await this.sessionRepo.list(
-      `user_id = ? AND status = 'ACTIVE' AND phase IN (${ACTIVE_PHASE_SQL_LIST})`,
-      [userId],
+      `${access.sql} AND status = 'ACTIVE' AND phase IN (${ACTIVE_PHASE_SQL_LIST})`,
+      [...accessibleSessionParams(userId)],
       'ORDER BY last_activity_at DESC',
     );
     const recent = await this.sessionRepo.list(
-      `user_id = ? AND status = 'ACTIVE' AND phase NOT IN (${ACTIVE_PHASE_SQL_LIST})`,
-      [userId],
+      `${access.sql} AND status = 'ACTIVE' AND phase NOT IN (${ACTIVE_PHASE_SQL_LIST})`,
+      [...accessibleSessionParams(userId)],
       'ORDER BY updated_at DESC LIMIT 20',
     );
+    await this.applyUserState(userId, [...running, ...recent]);
     return { running, recent };
   }
 

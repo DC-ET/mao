@@ -90,6 +90,14 @@
           >
             <el-icon :size="12"><Connection /></el-icon> 从 Git 克隆
           </button>
+          <button
+            type="button"
+            class="pp-action"
+            :class="{ on: sharedFormOpen }"
+            @click="chooseShared"
+          >
+            <el-icon :size="12"><Plus /></el-icon> 共享
+          </button>
         </div>
 
         <!-- 行内展开：新建项目名（即时校验，错误出现在决策点 P0-3） -->
@@ -104,6 +112,20 @@
           <p v-if="nameError" class="pp-msg err" role="status">{{ nameError }}</p>
           <p v-else-if="nameDup" class="pp-msg warn" role="status">已存在同名工作区「{{ nameDup }}」，将直接复用其中的文件</p>
           <p v-else class="pp-msg ok" role="status">可用，将新建工作区目录</p>
+        </div>
+
+        <div v-if="sharedFormOpen" class="pp-inline">
+          <el-input
+            v-model="sharedName"
+            placeholder="共享工作区名称（1–64 字，可含空格）"
+            :size="fieldSize"
+            clearable
+          />
+          <p v-if="sharedNameError" class="pp-msg err" role="status">{{ sharedNameError }}</p>
+          <p v-else class="pp-msg ok" role="status">将创建共享工作区，创建后可继续配置会话</p>
+          <button type="button" class="pp-action" :disabled="creatingShared || !!sharedNameError" @click="createSharedWorkspace">
+            {{ creatingShared ? '创建中…' : '创建共享工作区' }}
+          </button>
         </div>
 
         <!-- 行内展开：Git 地址 + 分支。重名不自动降级，由用户显式选择（§4.3/§9.1-2） -->
@@ -139,8 +161,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch, type Ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Connection, FolderOpened, Plus, Search } from '@element-plus/icons-vue'
+import { api } from '../../api'
 import type { CloudProject } from '../../stores/session'
 import type { CloudProjectOption, GroupIconKind } from '../../utils/cloud-project'
 import {
@@ -155,14 +179,17 @@ import {
   isChannelWorkspacePath,
   sortCloudWorkspaceOptions,
   validateProjectSlug,
+  validateSharedWorkspaceName,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
+import { useSessionStore } from '../../stores/session'
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { avatarTone } from '../task/sidebarVisual'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
+import { rememberSharedWorkspaceName } from '../../utils/sharedWorkspaceNames'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 import './workspace-picker-list.css'
 
@@ -221,6 +248,7 @@ void loadPrefs()
 
 /** 每个条目对应的任务面板分组 key（与左侧面板同一事实源，别名/头像据此命中）。 */
 function workspaceGroupKey(p: CloudProject): string {
+  if (p.kind === 'shared' && p.sharedWorkspaceId != null) return `SHARED:${p.sharedWorkspaceId}`
   return channelGroupKey(p.path, p.name, props.agentId) ?? `CLOUD:${p.path}`
 }
 
@@ -275,12 +303,21 @@ const source = computed<PickerSource>(() => {
  * 打不开输入框。选中其他入口 / 列表项即收起。
  */
 const newFormOpen = ref(false)
+const sharedFormOpen = ref(false)
+const sharedName = ref('')
+const creatingShared = ref(false)
+const sessionStore = useSessionStore()
+const newTaskCloudProjects = inject<Ref<CloudProject[] | null> | null>('newTaskCloudProjects', null)
+const sharedNameError = computed(() => (sharedFormOpen.value ? validateSharedWorkspaceName(sharedName.value) : null))
 const newActive = computed(() => source.value === 'new' || (newFormOpen.value && source.value === 'temp'))
 
 // 只在真正离开「新建/临时」家族时收起行内表单：清空输入框（new→temp）不算换入口，
 // 收起会让用户正在打的表单消失（审查 P1-1）；跨入口兜底收起交给各选择动作的显式复位
 watch(source, next => {
-  if (next === 'existing' || next === 'git' || next === 'explicit') newFormOpen.value = false
+  if (next === 'existing' || next === 'git' || next === 'explicit') {
+    newFormOpen.value = false
+    sharedFormOpen.value = false
+  }
 })
 
 /* 行内表单（新建/克隆）展开时把 pp-body 滚到底部：面板限高时表单落在可视区外，
@@ -352,6 +389,7 @@ watch(source, (next, prev) => {
  */
 function pickProject(p: CloudProject) {
   newFormOpen.value = false
+  sharedFormOpen.value = false
   emit('update:workspaceMode', 'existing')
   // 通道/项目同名时用带来源前缀的 option 值，上层按 kind 精确区分（与旧下拉契约一致）
   emit('update:cloudProjectKey', cloudProjectOptionValue(p))
@@ -359,6 +397,7 @@ function pickProject(p: CloudProject) {
 
 function pickTemp() {
   newFormOpen.value = false
+  sharedFormOpen.value = false
   emit('update:workspaceMode', 'new')
   emit('update:cloudProjectKey', '')
 }
@@ -366,6 +405,7 @@ function pickTemp() {
 function chooseNew() {
   if (newActive.value) return
   newFormOpen.value = true
+  sharedFormOpen.value = false
   emit('update:workspaceMode', 'new')
   // 清掉可能残留的项目名：默认落在「新建」上的静默复用是 P0-1，不带走旧 key
   emit('update:cloudProjectKey', '')
@@ -374,7 +414,36 @@ function chooseNew() {
 function chooseGit() {
   if (source.value === 'git') return
   newFormOpen.value = false
+  sharedFormOpen.value = false
   emit('update:workspaceMode', 'git')
+}
+
+function chooseShared() {
+  sharedFormOpen.value = true
+  newFormOpen.value = false
+}
+
+async function createSharedWorkspace() {
+  const error = validateSharedWorkspaceName(sharedName.value)
+  if (error) return
+  creatingShared.value = true
+  try {
+    const { data } = await api.post('/shared-workspaces', { name: sharedName.value.trim() })
+    rememberSharedWorkspaceName(Number(data.id), data.name ?? sharedName.value)
+    sessionStore.invalidateCloudProjectsCache()
+    const projects = await sessionStore.fetchCloudProjects()
+    if (newTaskCloudProjects) newTaskCloudProjects.value = projects
+    void sessionStore.fetchSessions(true)
+    const created = projects.find(p => p.kind === 'shared' && p.sharedWorkspaceId === data.id)
+    sharedFormOpen.value = false
+    sharedName.value = ''
+    emit('update:workspaceMode', 'existing')
+    emit('update:cloudProjectKey', created ? cloudProjectOptionValue(created) : `shared:${data.id}`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '创建共享工作区失败')
+  } finally {
+    creatingShared.value = false
+  }
 }
 
 function reuseExistingProject() {

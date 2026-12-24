@@ -181,11 +181,20 @@ export function finalizeCancelledSession(sessionId: string): void {
  * 能否编辑某条消息（主会话 / 边路任务同一判据）：
  * 仅最后一条用户消息可编辑，且会话不在执行中。
  */
-export function canEditUserMessage(messages: ChatMessage[], msg: ChatMessage, running: boolean): boolean {
+export function canEditUserMessage(
+  messages: ChatMessage[],
+  msg: ChatMessage,
+  running: boolean,
+  opts?: { currentUserId?: number | null; isShared?: boolean; sessionCreatorId?: number | null },
+): boolean {
   if (running) return false
   if (normalizeMessageRole(msg.role) !== 'user') return false
   const lastUserMsg = [...messages].reverse().find(m => normalizeMessageRole(m.role) === 'user')
-  return lastUserMsg?.id === msg.id
+  if (lastUserMsg?.id !== msg.id) return false
+  if (!opts?.isShared) return true
+  const senderId = msg.sender?.id ?? msg.senderUserId ?? null
+  if (senderId != null) return opts.currentUserId != null && Number(senderId) === Number(opts.currentUserId)
+  return opts.sessionCreatorId != null && opts.currentUserId != null && Number(opts.sessionCreatorId) === Number(opts.currentUserId)
 }
 
 /** 编辑重发（主会话 / 边路任务共用）的调用方挂钩：各自维护忙碌态、会话守卫与收尾。 */

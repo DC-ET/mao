@@ -28,7 +28,7 @@ function makeService(agent: AgentRef, visible: boolean) {
       requireDefaultAgent: vi.fn(async () => agent),
     } as unknown as AgentLookup,
     { findById: vi.fn(async () => null), findDefault: vi.fn(async () => null) } as never,
-    { ensure: vi.fn() } as unknown as PathSandbox,
+    { ensure: vi.fn(), getWorkspaceRoot: () => '/opt/mao-data/workspace' } as unknown as PathSandbox,
     { detect: vi.fn(async () => ({ isGit: false, platform: 'linux', shell: '/bin/bash', osVersion: 'Linux' })) } as unknown as EnvironmentInfoProvider,
     {} as never,
     {} as GitOperationService,

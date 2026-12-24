@@ -139,6 +139,8 @@ export interface ChatMessage {
    * 仅展示期使用：不落库、不进协议。
    */
   mergedSourceIds?: string[]
+  sender?: { id: number; displayName: string | null; avatarUrl: string | null } | null
+  senderUserId?: number | null
   /**
    * 被合并进本条助手气泡的工具结果消息 id（mapApiMessagesToChat）。
    * 聊天区不单独渲染 TOOL 行，而上下文压缩的边界大多落在最后一条工具结果上；
@@ -244,6 +246,8 @@ export interface QueueMessage {
   images?: string[]
   sortOrder: number
   createdAt?: string
+  userId?: number | null
+  userName?: string | null
 }
 
 /** 飞书入站排队项（后端 /sessions/:id/inbound-queue 的 items 元素）。 */

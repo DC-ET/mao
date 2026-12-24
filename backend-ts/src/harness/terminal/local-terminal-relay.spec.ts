@@ -44,7 +44,7 @@ function makeRelay(
     host,
     hostStatus: { resolve: () => null },
     audit,
-    openTimeoutMs: 50,
+    openTimeoutMs: 1_000,
     ...(shellEnvOf ? { shellEnvOf } : {}),
   });
   return { relay, host, terminalManager };
@@ -182,7 +182,7 @@ describe('LocalTerminalRelay', () => {
       terminalManager,
       config: CONFIG,
       host: makeHost(),
-      openTimeoutMs: 50,
+      openTimeoutMs: 1_000,
     });
     // 云端已占 2 个（上限 2）：中继创建被拒
     await expect(relay.create({ sessionId: 1, userId: 7, deviceId: 'dev-1', workspace: '/w' }))

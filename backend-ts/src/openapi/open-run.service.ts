@@ -210,6 +210,9 @@ export class OpenRunService {
       if (loaded.userId !== input.userId) {
         throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
       }
+      if (loaded.sharedWorkspaceId != null) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不支持开放接口触发');
+      }
       if (loaded.sessionType === 'SUBAGENT' || loaded.sessionType === 'SIDE_TASK') {
         throw new BusinessException(ErrorCode.PARAM_INVALID, '开放触发仅支持主会话');
       }

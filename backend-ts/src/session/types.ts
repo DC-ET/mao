@@ -8,6 +8,8 @@ export interface Session {
   subagentHoldReason?: string | null;
   id?: number;
   userId: number;
+  /** 非空表示共享工作区会话。个人会话和通道会话保持 null。 */
+  sharedWorkspaceId?: number | null;
   agentId?: number | null;
   title?: string | null;
   /** 标题关键词，2 个字或 4 个字（4 个字按两行显示）。空则客户端取标题前两字。 */
@@ -62,6 +64,8 @@ export interface Session {
 export interface Message {
   id?: number;
   sessionId: number;
+  /** 用户消息发送人；助手、工具、系统消息为空。历史消息为空。 */
+  senderUserId?: number | null;
   role: string;
   content?: string | null;
   thinkingContent?: string | null;

@@ -8,7 +8,10 @@ import type { BrowserReplayService } from './browser-replay.service.js';
 import { parseReplayListQuery, type BrowserReplayCatalogService } from './browser-replay-catalog.service.js';
 
 export interface BrowserReplayRouteDeps {
-  sessionService: { getSession(sessionId: number): Promise<{ userId: number }> };
+  sessionService: {
+    getSession(sessionId: number): Promise<{ userId: number; sharedWorkspaceId?: number | null }>;
+    requireAccessibleSession?(sessionId: number, userId: number, deniedMessage?: string): Promise<unknown>;
+  };
   replayService: BrowserReplayService;
   catalogService: BrowserReplayCatalogService;
 }
@@ -20,6 +23,10 @@ export interface BrowserReplayRouteDeps {
  */
 export function registerBrowserReplayRoutes(app: FastifyInstance, deps: BrowserReplayRouteDeps): void {
   async function requireSessionOwner(userId: number, sessionId: number): Promise<void> {
+    if (deps.sessionService.requireAccessibleSession != null) {
+      await deps.sessionService.requireAccessibleSession(sessionId, userId, '无权访问该会话');
+      return;
+    }
     const session = await deps.sessionService.getSession(sessionId);
     if (session.userId !== userId) {
       throw new BusinessException(ErrorCode.FORBIDDEN, '无权访问该会话');

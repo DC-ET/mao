@@ -4,6 +4,7 @@ import {
   channelWorkspaceLabel,
   cloudGroupKey,
   cloudProjectKeyFromOptionValue,
+  sharedWorkspaceIdFromOptionValue,
   cloudProjectKeyForNewTask,
   cloudProjectOptionLabel,
   cloudProjectOptionValue,
@@ -35,6 +36,7 @@ import {
   workspaceTailLabel
 } from './cloud-project'
 import { channelWorkspaceDisplayName, resetChannelWorkspaceLabelsForTest, setChannelWorkspaceLabels } from './channel-labels'
+import { rememberSharedWorkspaceName, resetSharedWorkspaceNames } from './sharedWorkspaceNames'
 
 const cloud = (workspace: string, extra: Partial<{ projectKey: string; agentId: string; source: string }> = {}) => ({ executionMode: 'CLOUD' as const, workspace, ...extra })
 
@@ -238,6 +240,31 @@ describe('formatCloudGroupLabel', () => {
     // 哨兵分组不带 agentId（一个用户的全部哨兵同组），不能复用 Agent 名当标签
     expect(formatCloudGroupLabel(SIGNAL_GROUP_KEY, { agentName: 'Coder', title: '汇率' })).toBe('信号哨兵')
     expect(formatCloudGroupLabel(SIGNAL_GROUP_KEY)).toBe('信号哨兵')
+  })
+
+  it('labels shared workspace groups from the workspace name', () => {
+    expect(formatCloudGroupLabel('SHARED:12', { title: '协作区' })).toBe('共享工作区 12')
+    expect(formatCloudGroupLabel('SHARED:12')).toBe('共享工作区 12')
+    rememberSharedWorkspaceName(12, '协作区')
+    expect(formatCloudGroupLabel('SHARED:12', { title: '会话标题' })).toBe('协作区')
+    expect(resolveGroupLabel('SHARED:12', { 'SHARED:12': '我的别名' }, { title: '协作区' })).toBe('我的别名')
+    resetSharedWorkspaceNames()
+  })
+})
+
+describe('shared workspace grouping', () => {
+  it('cloudGroupKey prefers sharedWorkspaceId over projects path', () => {
+    expect(cloudGroupKey({
+      executionMode: 'CLOUD',
+      workspace: '/opt/mao-data/workspace/shared-workspaces/9',
+      projectKey: 'shared-workspace-9',
+      sharedWorkspaceId: 9,
+    })).toBe('SHARED:9')
+  })
+
+  it('option value round-trips shared:{id}', () => {
+    expect(cloudProjectOptionValue({ name: '协作区', kind: 'shared', sharedWorkspaceId: 9 })).toBe('shared:9')
+    expect(cloudProjectKeyFromOptionValue('shared:9')).toBe('9')
   })
 })
 
@@ -671,6 +698,16 @@ describe('cloudProjectSessionTotal（数值口径，排序用）', () => {
     expect(cloudProjectSessionTotal({ activeSessions: 1, archivedSessions: 4, totalSessions: undefined })).toBe(5)
     expect(cloudProjectSessionTotal({ activeSessions: undefined, archivedSessions: undefined, totalSessions: undefined })).toBeNull()
     expect(cloudProjectSessionTotal({ activeSessions: null, archivedSessions: null, totalSessions: null })).toBeNull()
+  })
+})
+
+describe('sharedWorkspaceIdFromOptionValue', () => {
+  it('只认 shared: 前缀，纯数字项目名仍是个人工作区', () => {
+    expect(sharedWorkspaceIdFromOptionValue('shared:12')).toBe(12)
+    expect(sharedWorkspaceIdFromOptionValue('12')).toBeNull()
+    expect(sharedWorkspaceIdFromOptionValue('project:12')).toBeNull()
+    expect(sharedWorkspaceIdFromOptionValue('shared:0')).toBeNull()
+    expect(sharedWorkspaceIdFromOptionValue('shared:abc')).toBeNull()
   })
 })
 

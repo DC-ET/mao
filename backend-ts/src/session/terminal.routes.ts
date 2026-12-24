@@ -9,6 +9,7 @@ import { RelayOpenError, type LocalTerminalRelay } from '../harness/terminal/loc
 import { TERMINAL_USE_PERMISSION } from '../harness/terminal/terminal-ws-handler.js';
 import type { RemoteTerminalInfo } from '../harness/terminal/remote-terminal.js';
 import type { Session } from './types.js';
+import { requireAccessibleSessionCompat } from './session-access.js';
 
 export interface TerminalRouteDeps {
   terminalManager: TerminalManager;
@@ -17,7 +18,10 @@ export interface TerminalRouteDeps {
    * 未注入时 LOCAL 创建按「功能未装配」拒绝，行为与改造前一致。
    */
   relay?: LocalTerminalRelay | null;
-  sessionService: { getSession(id: number): Promise<Session> };
+  sessionService: {
+    getSession(id: number): Promise<Session>;
+    requireAccessibleSession?(sessionId: number, userId: number, deniedMessage?: string): Promise<Session>;
+  };
   permissionService: { hasPermission(userId: number, code: string): Promise<boolean> };
   userLookup?: { findById(id: number): Promise<{ username: string } | null> };
 }
@@ -39,11 +43,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRoute
   const relaySvc = deps.relay ?? null;
 
   async function requireSessionOwner(userId: number, sessionId: number): Promise<Session> {
-    const session = await sessionService.getSession(sessionId);
-    if (session.userId !== userId) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, '无权操作该会话');
-    }
-    return session;
+    return requireAccessibleSessionCompat(sessionService, sessionId, userId);
   }
 
   /** 只做登录 + 会话归属；terminal:use 由 CLOUD 分支自行检查，LOCAL 分支不检查（D5）。 */

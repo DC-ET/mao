@@ -107,4 +107,41 @@ describe('SessionTreeSignalPublisher', () => {
       sessionId: 10,
     }));
   });
+
+  it('fansOutSharedTreeStatusWithPerUserUnread', async () => {
+    const sessionMapper = {
+      selectById: vi.fn(async (id: number) => ({
+        id, userId: 7, sharedWorkspaceId: 3, phase: 'IDLE', unread: 0,
+      })),
+      listDescendantSideTasks: vi.fn(async () => []),
+    };
+    const approvalRegistry = { countForSessionIds: vi.fn(() => new Map()) };
+    const askUserQuestionsRegistry = {
+      countPendingBySessionIds: vi.fn(() => new Map()),
+      getPendingForSession: vi.fn(() => []),
+    };
+    const streamingWsRegistry = {
+      send: vi.fn(),
+      listSessionSubscribers: vi.fn(() => [7, 8]),
+    };
+    const sessionUserStateRepo = {
+      listByUserAndSessions: vi.fn(async (userId: number) => (
+        userId === 8 ? [{ sessionId: 10, userId: 8, unread: 1, favorite: 0 }] : []
+      )),
+    };
+    const publisher = new SessionTreeSignalPublisher(
+      sessionMapper as never,
+      approvalRegistry as never,
+      askUserQuestionsRegistry as never,
+      streamingWsRegistry as never,
+      sessionUserStateRepo as never,
+    );
+    await publisher.publish(10);
+    expect(streamingWsRegistry.send).toHaveBeenCalledWith(7, expect.objectContaining({
+      data: expect.objectContaining({ treeUnread: false }),
+    }));
+    expect(streamingWsRegistry.send).toHaveBeenCalledWith(8, expect.objectContaining({
+      data: expect.objectContaining({ treeUnread: true }),
+    }));
+  });
 });

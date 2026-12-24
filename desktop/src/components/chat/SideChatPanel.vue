@@ -108,6 +108,7 @@
         v-if="hasRealSession && !isMobileViewport"
         :container="messagesContainer"
         :messages="displayMessages"
+        :shared="!!sessionStore.getSessionEntity(String(props.sideSessionId))?.sharedWorkspaceId || !!sessionStore.activeSession?.sharedWorkspaceId"
         @locate="locateMessage"
       />
       <!-- 回到最新：边路消息条同样隐藏滚动条，上滑后新内容在视口外生成，用户既看不到
@@ -219,6 +220,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, on
 import { isElectronClient } from '../../utils/platform'
 import { Opportunity, Loading, Connection, Warning, ArrowDown } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
+import { useAuthStore } from '../../stores/auth'
 import { useDraftStore } from '../../stores/draft'
 import { useBrowserLiveStore } from '../../stores/browserLive'
 import { useStreamWS } from '../../composables/useStreamWS'
@@ -1260,6 +1262,7 @@ async function handleChatSend(text: string, files: File[], pendingUploads?: Pend
           content: resolvedText,
           createdAt: nowDateTime(),
           images: imageUrls.length > 0 ? imageUrls : undefined,
+          senderUserId: useAuthStore().user?.id,
         })
         publishListUserPreview(parentSessionId, resolvedText, imageUrls.length > 0)
         sessionStore.ensureStreamingAssistantMessage(placeholderCacheKey.value)
@@ -1299,6 +1302,7 @@ async function handleChatSend(text: string, files: File[], pendingUploads?: Pend
           content: resolvedText,
           createdAt: nowDateTime(),
           images: imageUrls.length > 0 ? imageUrls : undefined,
+          senderUserId: useAuthStore().user?.id,
         })
         publishListUserPreview(sid, resolvedText, imageUrls.length > 0)
         sessionStore.ensureStreamingAssistantMessage(sid)
@@ -1423,7 +1427,12 @@ const sideEditingBlocked = computed(() => sending.value || mainRunning.value || 
 
 function canEditMessage(msg: ChatMessage): boolean {
   if (!hasRealSession.value) return false
-  return canEditUserMessage(displayMessages.value, msg, sideEditingBlocked.value)
+  const session = sessionStore.getSessionEntity(String(realSessionId.value || props.sideSessionId)) || parentSession.value
+  return canEditUserMessage(displayMessages.value, msg, sideEditingBlocked.value, {
+    currentUserId: useAuthStore().user?.id ?? null,
+    isShared: session?.sharedWorkspaceId != null,
+    sessionCreatorId: session?.userId ?? session?.creator?.id ?? null,
+  })
 }
 
 function startEdit(msg: ChatMessage) {

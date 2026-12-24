@@ -60,6 +60,13 @@ export type {
 } from './session';
 export type { OnlineDeviceConnection, OnlineDeviceDeviceInfo, OnlineDevicesVo, HostCpuSnapshot, HostMemorySnapshot, HostDiskSnapshot, HostDiskIoSnapshot, HostProcessSnapshot, HostContainerSnapshot, HostDockerDiskSnapshot, HostStatusVo, HostTrendSample } from './statistics';
 export type { WorkspaceKind, WorkspaceChannel, WorkspaceChatType } from './workspace';
+export type {
+  SharedWorkspaceRole,
+  SharedWorkspaceVO,
+  SharedWorkspaceMemberVO,
+  SharedWorkspaceMemberCandidateVO,
+  SessionActorVO,
+} from './shared-workspace';
 export type { DeliveryWorkspaceRef, DeliverySendFileRef, DeliveryRef } from './delivery';
 export type {
   WsClientType,

@@ -204,6 +204,9 @@ import { expandHome, resolveSendDir, resolveShareDir, runtimeSessionCleanup } fr
 import { registerAllRoutes } from './app-routes.js';
 import { DeviceRepository } from './device/device.repository.js';
 import { DeviceService } from './device/device.service.js';
+import { SharedWorkspaceRepository } from './shared-workspace/shared-workspace.repository.js';
+import { SharedWorkspaceService } from './shared-workspace/shared-workspace.service.js';
+import { SessionUserStateRepository } from './session/session-user-state.repository.js';
 import { registryDevicePresence } from './device/device.presence.js';
 import { registerAppHooks } from './app-hooks.js';
 import { assembleContainerRuntime } from './app-container-runtime.js';
@@ -616,6 +619,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // 链接目标命中允许根才不会被沙箱当作路径逃逸拦截（容器严格模式同款放行见 container-tool-executor）。
   pathSandbox.addAllowedRoot(shareDir);
   const sessionRepo = new SessionRepository(db);
+  const sharedWorkspaceRepo = new SharedWorkspaceRepository(db);
   // Git 凭据统一解析器（技术方案 2026-11-06）：六条注入通道的唯一凭据数据源 =
   // 用户 token ∩ Agent 允许域；依赖 gitCredentials / agentRepo / settingService，均已在本行之前构造。
   const gitTokenResolver = new DefaultGitTokenResolver({
@@ -623,6 +627,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     systemGitCredentialService: systemGitCredentials,
     agentLookup: agentRepo,
     sessionLookup: sessionRepo,
+    sharedWorkspaceLookup: sharedWorkspaceRepo,
     scopePolicy: settingService,
   });
   const messageRepo = new MessageRepository(db);
@@ -652,6 +657,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     // 事务内回写反馈状态必须同事务（db.transaction 把连接包成新 Db 传回调）
     db,
+    async (userId, sessionId) => {
+      const session = await sessionRepo.findById(sessionId);
+      if (session == null) return false;
+      if (session.sharedWorkspaceId == null) return session.userId === userId;
+      return (await sharedWorkspaceRepo.findMembership(session.sharedWorkspaceId, userId)) != null;
+    },
   );
   // Agent 静默问题上报（技术方案 2026-11-27）：report_issue 工具落库 + admin 处置。
   const agentReportRepository = new AgentReportRepository(db);
@@ -671,7 +682,11 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const approvalRuleService = new ApprovalRuleService(
     approvalRuleRepo,
     { getValue: (key) => settingService.getValue(key) },
-    { getUserId: async (sessionId) => (await sessionRepo.findById(sessionId))?.userId ?? null },
+    {
+      getUserId: async (sessionId) => (await sessionRepo.findById(sessionId))?.userId ?? null,
+      getSharedWorkspaceId: async (sessionId) => (await sessionRepo.findById(sessionId))?.sharedWorkspaceId ?? null,
+      isSharedMember: async (workspaceId, userId) => (await sharedWorkspaceRepo.findMembership(workspaceId, userId)) != null,
+    },
   );
   // 云端审批用户归属（2026-12-16）：harness 装配时注入 ToolDispatcher 的 CloudApprovalGate。
   const cloudApprovalUserRepo = new CloudApprovalUserRepository(db);
@@ -682,6 +697,12 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // 团队经验库（技术方案 2026-10-24）：索引/挂载服务，纯文件系统无 DB 依赖。
   const experienceIndexService = new ExperienceIndexService(join(shareDir, EXPERIENCE_ROOT_SUBDIR));
   const experienceMountService = new ExperienceMountService(experienceIndexService);
+  const sharedWorkspaceService = new SharedWorkspaceService(
+    sharedWorkspaceRepo,
+    { findById: (id) => userRepo.findById(id) },
+    () => cfg.app.harness.workspaceRoot,
+  );
+  const sessionUserStateRepo = new SessionUserStateRepository(db);
   const sessionService = new SessionService(
     sessionRepo, messageRepo, fileChangeRepo,
     {
@@ -743,6 +764,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     undefined,
     () => settingService.getSessionSearchLimits(),
     agentRoleVisibility,
+    sharedWorkspaceService,
+    sessionUserStateRepo,
   );
   const sessionSvc = sessionService as never;
   const sessionMap = sessionRepo as never;
@@ -982,7 +1005,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const feishuAskMount = createFeishuAskMount(feishuAskFormStore, feishuActiveProgress);
   const approvalRegistry = new ApprovalRegistry(sessionSvc, sessionMap, wsRegistry);
   const treeSignalPublisher = new SessionTreeSignalPublisher(
-    sessionRepo, approvalRegistry, askUserQuestionsRegistry, wsRegistry,
+    sessionRepo, approvalRegistry, askUserQuestionsRegistry, wsRegistry, sessionUserStateRepo,
   );
   const localToolExecutor = new LocalToolExecutor(
     localToolSessions, approvalRegistry, treeSignalPublisher, cfg.app.harness.localToolTimeoutSeconds,
@@ -1435,6 +1458,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     },
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
     deviceService,
+    sharedWorkspaceService,
     // 多端实时同步（2026-12-23）：HTTP 建会话成功后向该用户全部在线连接广播，
     // 其他端据此把新会话插进列表；发起端按会话 id 幂等去重。
     notifySessionCreated: (userId: number, session) => {

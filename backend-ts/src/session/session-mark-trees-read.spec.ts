@@ -22,6 +22,7 @@ describe('SessionService.markOwnedTreesRead', () => {
   it('只清本人主会话和未归档边路任务的未读', async () => {
     const clearUnreadForOwnedIds = vi.fn(async () => undefined);
     const service = serviceWith({
+      listIdsAccessibleByUser: vi.fn(async () => [1]),
       listIdsOwnedByUser: vi.fn(async () => [1]),
       listDescendantSideTasksByRoots: vi.fn(async () => new Map([[1, [{ id: 9 }, { id: 1 }]]])),
       clearUnreadForOwnedIds,

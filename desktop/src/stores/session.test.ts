@@ -845,6 +845,31 @@ describe('session store 实体/投影模型', () => {
     expect(store.getMessages('1')).toHaveLength(3)
   })
 
+  it('applyFetchedMessages 不会把其他成员的同文案落库消息当成自己的乐观回显', () => {
+    const store = useSessionStore()
+    store.setMessages('1', [
+      { id: '10', role: 'user', content: '上一轮', createdAt: '2026-08-13 16:00:00' },
+      { id: '11', role: 'assistant', content: '上一轮回复', createdAt: '2026-08-13 16:01:00' },
+    ])
+    store.addUserMessage('1', {
+      id: 'msg_1755075600000_user',
+      role: 'user',
+      content: 'deploy_desktop',
+      createdAt: '2026-08-13 17:00:00',
+      senderUserId: 7,
+    })
+
+    store.applyFetchedMessages('1', [
+      { id: '10', role: 'user', content: '上一轮', createdAt: '2026-08-13 16:00:00' },
+      { id: '11', role: 'assistant', content: '上一轮回复', createdAt: '2026-08-13 16:01:00' },
+      { id: '12', role: 'user', content: 'deploy_desktop', createdAt: '2026-08-13 17:00:00', senderUserId: 8 },
+    ])
+
+    const ids = store.getMessages('1').map(m => m.id)
+    expect(ids).toContain('msg_1755075600000_user')
+    expect(ids).toContain('12')
+  })
+
   it('applyFetchedMessages 用落库消息替换边路任务的乐观用户消息', () => {
     const store = useSessionStore()
     store.setMessages('side-1', [

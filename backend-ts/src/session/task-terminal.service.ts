@@ -1,7 +1,7 @@
 import type { Session } from './types.js';
 import type { SessionService } from './session.service.js';
 import type { StreamingWsRegistry } from './ws/streaming-ws-registry.js';
-import { delivered } from './ws/streaming-ws-registry.js';
+import { delivered, sendToSessionAudienceCompat, sendToSessionAudienceWithResultCompat } from './ws/streaming-ws-registry.js';
 import { wsEvent } from './ws/ws-event.js';
 import type { SessionTreeSignalPublisher } from '../harness/approval/session-tree-signal-publisher.js';
 import type { TaskNotificationDeliveryService } from '../notification/task/delivery.service.js';
@@ -147,7 +147,9 @@ export class TaskTerminalService {
     this.registry.clearSessionExecution?.(sessionId);
     await this.sessionService.markLastMessageFinished(sessionId);
     const session = await this.sessionService.getSession(sessionId);
-    const ownerId = userId ?? session.userId;
+    const ownerId = session.sharedWorkspaceId != null
+      ? (session.lastRuntimeUserId ?? userId ?? session.userId)
+      : (userId ?? session.userId);
 
     // 引用溯源（技术方案 2026-10-12 §5.3）：citations 必须在下方终态 WS 事件之前
     // 落库。桌面端收到 session_status(COMPLETED) 即全量重拉消息，晚于事件的 UPDATE
@@ -171,11 +173,12 @@ export class TaskTerminalService {
 
     const delivery = await this.prepareDelivery(session, phase, executionId, failureReason ?? null);
     if (ownerId != null) {
-      this.registry.send(ownerId, wsEvent('session_list_update', sessionId, {
+      const fanout = session.sharedWorkspaceId != null;
+      sendToSessionAudienceCompat(this.registry, sessionId, ownerId, wsEvent('session_list_update', sessionId, {
         phase,
         sessionType: session.sessionType ?? 'NORMAL',
-      }));
-      void this.registry.sendWithResult(ownerId, wsEvent('session_status', sessionId, statusData)).then((result) => {
+      }), fanout);
+      void sendToSessionAudienceWithResultCompat(this.registry, sessionId, ownerId, wsEvent('session_status', sessionId, statusData), fanout).then((result) => {
         if (delivery == null) return;
         this.notificationExecutor(async () => {
           try {
@@ -279,7 +282,7 @@ export class TaskTerminalService {
       this.notificationExecutor(() => {
         void Promise.resolve()
           .then(() => warner.settleWarn(
-            { userId: session.userId ?? null, agentId: session.agentId ?? null },
+            { userId: (session.sharedWorkspaceId != null ? (session.lastRuntimeUserId ?? ownerId) : session.userId) ?? null, agentId: session.agentId ?? null },
             ownerId,
           ))
           .catch((e) => {

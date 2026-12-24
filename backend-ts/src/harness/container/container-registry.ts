@@ -7,6 +7,7 @@ import type { ContainerEntrySummary, ContainerRecycleResult } from '@mao/contrac
 import type { CloudRuntimeConfig } from '../../config/app-config.js';
 import { ContainerMountPlanner, type ContainerMount } from './container-mount-planner.js';
 import { isChannelWorkspace } from './channel-workspace.js';
+import { isSharedWorkspacePath } from '../../shared-workspace/shared-workspace-path.js';
 import { containerHostsFingerprint, EMPTY_CONTAINER_HOSTS_FINGERPRINT } from '../../common/container-hosts.js';
 import type { ContainerHostsResolution } from './container-hosts-resolver.js';
 import type { RuntimeStatus } from './runtime-channel-server.js';
@@ -528,7 +529,7 @@ export class ContainerRegistry {
       const desired = [
         ...await this.sessionWorkspaces(userId, agentId),
         ...(requiredWorkspace ? [path.resolve(requiredWorkspace)] : []),
-      ].filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot));
+      ].filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot) || isSharedWorkspacePath(p, this.opts.workspaceRoot));
       if (this.hasUnmountedWorkspace(entry, desired) || this.mountPlanDrifted(entry) || await this.hostsInjectionDrifted(entry)) {
         harnessLog('warn', `[container] recreating container for user=${userId} agent=${agentId} (new session workspaces, mount plan or hosts injection changed while stopped)`);
         return this.ensureWorkspaceMounted(
@@ -583,7 +584,7 @@ export class ContainerRegistry {
       // web 会话在每用户根内无需附加；其余异常形态忽略，由 ensureRunning 的明确报错兜底
       return list.filter((p): p is string => typeof p === 'string' && p.length > 0)
         .map((p) => path.resolve(p))
-        .filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot));
+        .filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot) || isSharedWorkspacePath(p, this.opts.workspaceRoot));
     } catch (e) {
       // 查询失败不阻塞容器创建：附加挂载缺失时通道会话按明确报错失败，好过静默错位
       harnessLog('warn', `[container] session workspace lookup failed for user=${userId} agent=${agentId}: ${(e as Error).message}`);
@@ -704,9 +705,9 @@ export class ContainerRegistry {
     if (!workspace) return entry;
     const target = path.resolve(workspace);
     if (this.isMounted(entry, target)) return entry;
-    if (!isChannelWorkspace(target, this.opts.workspaceRoot)) {
+    if (!isChannelWorkspace(target, this.opts.workspaceRoot) && !isSharedWorkspacePath(target, this.opts.workspaceRoot)) {
       throw new ContainerStartError(
-        `会话工作区不在容器可挂载范围内（仅支持每用户工作区与飞书/钉钉通道工作区）: ${target}`,
+        `会话工作区不在容器可挂载范围内（仅支持每用户工作区、飞书/钉钉通道工作区与共享工作区）: ${target}`,
       );
     }
     harnessLog('warn', `[container] recycling container user=${entry.userId} agent=${entry.agentId} to mount session workspace ${target}`);
@@ -714,7 +715,7 @@ export class ContainerRegistry {
     await this.rebuildEntry(entry, [...entry.sessionWorkspaces, target]);
     if (!this.isMounted(entry, target)) {
       throw new ContainerStartError(
-        `会话工作区不在容器可挂载范围内（仅支持每用户工作区与飞书/钉钉通道工作区）: ${target}`,
+        `会话工作区不在容器可挂载范围内（仅支持每用户工作区、飞书/钉钉通道工作区与共享工作区）: ${target}`,
       );
     }
     return entry;
@@ -878,7 +879,7 @@ export class ContainerRegistry {
     const sessionWorkspaces = [...new Set([
       ...await this.sessionWorkspaces(userId, agentId),
       ...extraWorkspaces.map((p) => path.resolve(p)),
-    ])].filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot));
+    ])].filter((p) => isChannelWorkspace(p, this.opts.workspaceRoot) || isSharedWorkspacePath(p, this.opts.workspaceRoot));
     const mounts = this.planner.plan(userId, agentId, sessionWorkspaces);
     // 指纹与 standardMountsFingerprint 同源（共享序列化口径）：只含标准挂载，
     // 动态会话工作区不进指纹，否则每次新通道会话都会误判漂移触发重建

@@ -17,7 +17,7 @@ function fixture() {
       signal_watcher_id, signal_single_triggered_at, signal_interrupt DEFAULT 0, deleted DEFAULT 0, claimed_run_id, claimed_message_id UNIQUE,
       UNIQUE(session_id,claimed_run_id));
     INSERT INTO message_queue(id,content,sort_order) VALUES(10,'重复正文',1),(20,'重复正文',2);
-    CREATE TABLE message (id INTEGER PRIMARY KEY, session_id, role, content, thinking_content, tool_call_id,
+    CREATE TABLE message (id INTEGER PRIMARY KEY, session_id, sender_user_id, role, content, thinking_content, tool_call_id,
       tool_calls,token_count,model_id,metadata,source_session_id,deleted DEFAULT 0);
     INSERT INTO message(id,session_id,role,content) VALUES(1,1,'USER','重复正文');`);
   function prepare({ sql: query, values }: { sql: string; values: (number | string | null)[] }) {

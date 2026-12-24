@@ -253,6 +253,26 @@ describe('ApprovalRegistry', () => {
       expect(reg.getRecentResolution(10, 'missing')).toBeNull();
     });
 
+    it('fansOutSharedWorkspaceApprovalToSessionAudience', async () => {
+      const sessionMapper = {
+        selectById: vi.fn().mockResolvedValue({ id: 10, userId: 7, sharedWorkspaceId: 3 }),
+      } as unknown as SessionMapper;
+      const sessionService = {
+        enterWaitingApproval: vi.fn().mockResolvedValue(true),
+        restoreRunningAfterApproval: vi.fn().mockResolvedValue(true),
+      } as unknown as SessionService;
+      const ws = { send: vi.fn(), sendToSessionAudience: vi.fn() } as unknown as StreamingWsRegistry;
+      const reg = new ApprovalRegistry(sessionService, sessionMapper, ws);
+      await reg.register(10, 'r1', null, context);
+      expect(ws.sendToSessionAudience).toHaveBeenCalledWith(
+        10, 7, expect.objectContaining({ type: 'tool_approval_request' }), true,
+      );
+      await reg.unregister(10, 'r1', { approved: true, alwaysAllow: false });
+      expect(ws.sendToSessionAudience).toHaveBeenCalledWith(
+        10, 7, expect.objectContaining({ type: 'tool_approval_resolved' }), true,
+      );
+    });
+
     it('fallsBackToParentOwnerForSubagentSession', async () => {
       const sessionMapper = {
         selectById: vi.fn(async (id: number) => (id === 10

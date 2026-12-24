@@ -38,6 +38,7 @@ export class SubagentInvocationService {
       parent = locked;
       const child: Session = {
         userId: parent.userId,
+        sharedWorkspaceId: parent.sharedWorkspaceId ?? null,
         agentId: parent.agentId,
         title,
         executionMode: parent.executionMode,

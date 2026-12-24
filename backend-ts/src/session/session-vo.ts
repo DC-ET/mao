@@ -92,6 +92,10 @@ export interface SessionVO {
   treeRunning?: boolean;
   treeFailed?: boolean;
   runtimeStatus?: unknown;
+  sharedWorkspaceId?: number | null;
+  sharedWorkspaceRole?: 'ADMIN' | 'MEMBER' | null;
+  userId?: number | null;
+  creator?: { id: number; displayName: string | null; avatarUrl: string | null } | null;
 }
 
 export interface AdminSessionVO {
@@ -145,6 +149,7 @@ export interface MessageVO {
   createdAt?: string | null;
   updatedAt?: string | null;
   fileChanges?: FileChangeVO[];
+  sender?: { id: number; displayName: string | null; avatarUrl: string | null } | null;
 }
 
 export interface FileChangeVO {
@@ -343,6 +348,8 @@ export function toSessionVO(
     // running=false 与 treeRunning=true 自相矛盾，取消中的会话被当成空闲。
     running: isActivePhase(session.phase),
     unread: session.unread === 1,
+    sharedWorkspaceId: session.sharedWorkspaceId ?? null,
+    userId: session.userId ?? null,
   };
   if (session.isGit != null) {
     vo.isGit = session.isGit === true || session.isGit === 1;
@@ -842,12 +849,15 @@ export function toQueueMessageVO(item: MessageQueue) {
     images?: string[];
     sortOrder?: number | null;
     createdAt?: string | null;
+    userId?: number | null;
+    userName?: string | null;
   } = {
     id: item.id,
     sessionId: item.sessionId,
     content: item.content,
     sortOrder: item.sortOrder,
     createdAt: javaLocalDateTimeString(item.createdAt),
+    userId: item.userId ?? null,
   };
   if (item.images != null && item.images.trim().length > 0) {
     try {

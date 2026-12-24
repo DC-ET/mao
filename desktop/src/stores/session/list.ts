@@ -3,8 +3,13 @@ import { TERMINAL_HOST_AVAILABILITIES } from '@mao/contracts'
 import { computed, ref } from 'vue'
 import { api } from '../../api'
 import { useDraftStore } from '../draft'
-import { cloudGroupKey, formatCloudGroupLabel } from '../../utils/cloud-project'
+import { cloudGroupKey, formatCloudGroupLabel, sharedWorkspaceIdFromOptionValue } from '../../utils/cloud-project'
+import { rememberSharedWorkspaceName, rememberSharedWorkspaceNames, resetSharedWorkspaceNames } from '../../utils/sharedWorkspaceNames'
 import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusSort'
+
+function sharedWorkspaceIdFromCloudKey(cloudProjectKey?: string): number | null {
+  return sharedWorkspaceIdFromOptionValue(cloudProjectKey)
+}
 import { clientSessionSource, isElectronClient } from '../../utils/platform'
 import { useBrowserLiveStore } from '../browserLive'
 import { getLocalDeviceInfo } from '../../utils/device-info'
@@ -199,6 +204,9 @@ export function createSessionListModule(ctx: {
           hasMore: !!g.hasMore,
           loadedCount: sessions.length
         })
+        if (key.startsWith('SHARED:')) {
+          rememberSharedWorkspaceName(Number(key.slice('SHARED:'.length)), g.label)
+        }
         for (const normalized of sessions) {
           // unread 以服务端为准（服务端 DB 是未读持久化权威；本地已读仅在 markAsRead API 成功后清除）
           upsertSessionEntity(normalized)
@@ -218,7 +226,6 @@ export function createSessionListModule(ctx: {
       standardListEpoch++
       standardSessionIds.value = ids
       groupMeta.value = meta
-
       for (const id of ids) {
         const s = sessionEntities.value.get(id)
         if (s) rememberPersistedContext(s)
@@ -742,9 +749,10 @@ export function createSessionListModule(ctx: {
      */
     browserLocalTarget?: { deviceId?: string; deviceName?: string } | null
   ) {
+    const sharedWorkspaceId = sharedWorkspaceIdFromCloudKey(cloudProjectKey)
     const payload: Record<string, unknown> = {
       agentId,
-      executionMode,
+      executionMode: sharedWorkspaceId != null ? 'CLOUD' : executionMode,
       // 客户端形态自报（桌面端 / 安卓 / 浏览器），管理后台按来源筛选；
       // 后端 POST /v1/sessions 白名单校验（技术方案 2026-11-03 D3）。
       source: clientSessionSource(),
@@ -755,7 +763,9 @@ export function createSessionListModule(ctx: {
       shell: environmentInfo?.shell,
       osVersion: environmentInfo?.osVersion
     }
-    if (executionMode === 'LOCAL') {
+    if (sharedWorkspaceId != null) {
+      payload.sharedWorkspaceId = sharedWorkspaceId
+    } else if (executionMode === 'LOCAL') {
       payload.workspace = workspace || undefined
       // 执行端绑定（技术方案 2026-11-05 D5 / 2026-12-11 跨设备沿用修复）：
       // ① 显式沿用目标优先——在 A 设备客户端选 B 设备的已有工作区，必须仍绑 B（A 上路径不存在）；
@@ -838,7 +848,27 @@ export function createSessionListModule(ctx: {
       }
       // 必须是数组：非数组载荷（旧后端 / 异常响应）落进缓存会一路传到 ProjectPicker 的
       // 排序 computed，[...非数组] 抛 TypeError 中断新建态整棵渲染树（中央区空白）。
-      cloudProjectsCache.value = (Array.isArray(data) ? data : []) as CloudProject[]
+      const projects = (Array.isArray(data) ? data : []) as CloudProject[]
+      let shared: CloudProject[] = []
+      try {
+        const sharedRes = await api.get('/shared-workspaces')
+        const rows = Array.isArray(sharedRes.data) ? sharedRes.data : []
+        rememberSharedWorkspaceNames(rows)
+        shared = rows.map((row: { id: number; name: string; workspacePath: string; role?: 'ADMIN' | 'MEMBER' }) => ({
+          name: row.name,
+          path: row.workspacePath,
+          isGit: false,
+          kind: 'shared' as const,
+          sharedWorkspaceId: row.id,
+          role: row.role,
+        }))
+        const next = new Map<number, 'ADMIN' | 'MEMBER'>()
+        for (const row of rows) {
+          if (row?.id != null && (row.role === 'ADMIN' || row.role === 'MEMBER')) next.set(Number(row.id), row.role)
+        }
+        sharedWorkspaceRoles.value = next
+      } catch { /* 共享工作区列表失败不阻断个人项目选择 */ }
+      cloudProjectsCache.value = [...projects, ...shared]
     } catch {
       return []
     }
@@ -848,6 +878,26 @@ export function createSessionListModule(ctx: {
   /** 项目列表缓存失效：创建会话（可能新建项目/克隆仓库）后、或需要强制刷新时调用。 */
   function invalidateCloudProjectsCache() {
     cloudProjectsCache.value = null
+  }
+
+  const sharedWorkspaceRoles = ref<Map<number, 'ADMIN' | 'MEMBER'>>(new Map())
+
+  async function refreshSharedWorkspaceRoles() {
+    try {
+      const { data } = await api.get('/shared-workspaces')
+      const rows = Array.isArray(data) ? data : []
+      rememberSharedWorkspaceNames(rows)
+      const next = new Map<number, 'ADMIN' | 'MEMBER'>()
+      for (const row of rows) {
+        if (row?.id != null && (row.role === 'ADMIN' || row.role === 'MEMBER')) next.set(Number(row.id), row.role)
+      }
+      sharedWorkspaceRoles.value = next
+    } catch { /* 角色缓存失败时归档按钮回落创建人口径，后端仍会拦截 */ }
+  }
+
+  function getSharedWorkspaceRole(workspaceId: number | null | undefined): 'ADMIN' | 'MEMBER' | null {
+    if (workspaceId == null) return null
+    return sharedWorkspaceRoles.value.get(Number(workspaceId)) ?? null
   }
 
   /** 已有本地工作区条目（技术方案 2026-11-17）：新建下拉与浏览器创建回显共用；
@@ -1304,6 +1354,8 @@ export function createSessionListModule(ctx: {
     focusDoneLoading.value = false
     groupMeta.value = new Map()
     archivedGroupMeta.value = new Map()
+    sharedWorkspaceRoles.value = new Map()
+    resetSharedWorkspaceNames()
     archivedLoaded.value = false
     focusLoaded.value = false
     favoriteSessionIds.value = []
@@ -1385,6 +1437,8 @@ export function createSessionListModule(ctx: {
     fetchCloudProjects,
     cloudProjectsCache,
     invalidateCloudProjectsCache,
+    refreshSharedWorkspaceRoles,
+    getSharedWorkspaceRole,
     localWorkspaces,
     fetchLocalWorkspaces,
     myDevices,

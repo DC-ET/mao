@@ -6,6 +6,8 @@ export const LOCAL_UNSET = 'LOCAL:未设置';
 export const EMBED_PREFIX = 'EMBED:';
 /** 信号哨兵会话（source=signal）独立分组：一个用户的全部哨兵会话进同一组，不带 agentId。 */
 export const SIGNAL_GROUP_KEY = 'SIGNAL';
+/** 共享工作区分组：SHARED:{workspaceId}，优先于路径推导。 */
+export const SHARED_GROUP_PREFIX = 'SHARED:';
 const FEISHU_GROUP_WORKSPACE = '/feishu-chat/';
 const FEISHU_PRIVATE_GROUP_PREFIX = 'FEISHU_PRIVATE:';
 const FEISHU_GROUP_PREFIX = 'FEISHU_GROUP:';
@@ -98,6 +100,9 @@ export function of(sessionOrMode: Session | string | null | undefined, workspace
     if (sessionOrMode.source === 'signal') {
       return SIGNAL_GROUP_KEY;
     }
+    if (sessionOrMode.sharedWorkspaceId != null && sessionOrMode.sharedWorkspaceId > 0) {
+      return `${SHARED_GROUP_PREFIX}${sessionOrMode.sharedWorkspaceId}`;
+    }
     return feishuGroupKey(sessionOrMode) ?? dingtalkGroupKey(sessionOrMode) ?? ofMode(sessionOrMode.executionMode, sessionOrMode.workspace);
   }
   return ofMode(sessionOrMode as string | null | undefined, workspace);
@@ -131,6 +136,9 @@ export function formatLabel(key: string, agentName?: string, groupName?: string)
   }
   if (SIGNAL_GROUP_KEY === key) {
     return '信号哨兵';
+  }
+  if (key.startsWith(SHARED_GROUP_PREFIX)) {
+    return groupName ?? key;
   }
   if (key.startsWith(EMBED_PREFIX)) {
     return agentName ?? '未知 Agent';
@@ -220,6 +228,17 @@ export function applyFilter(groupKey: string | null | undefined): GroupFilterSql
       params: ['signal'],
     };
   }
+  if (groupKey.startsWith(SHARED_GROUP_PREFIX)) {
+    const rawId = groupKey.slice(SHARED_GROUP_PREFIX.length);
+    const workspaceId = Number(rawId);
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+      throw new Error(`Invalid Shared groupKey: ${groupKey}`);
+    }
+    return {
+      clauses: ['shared_workspace_id = ?', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: [workspaceId],
+    };
+  }
   // 以下四个「模式 + 工作区」桶必须排除 source=embed 与 source=signal：of() 优先把这两类
   // 会话分流到 EMBED:<agentId> / SIGNAL（与工作区路径无关），不排除会让同一条会话在分组
   // 预览里只出现一次、展开后却多出一条（total 对不上、分页偏移错乱）。
@@ -238,8 +257,8 @@ export function applyFilter(groupKey: string | null | undefined): GroupFilterSql
   }
   if (CLOUD_TEMP === groupKey) {
     return {
-      clauses: ['execution_mode = ?', '(workspace IS NULL OR workspace = ? OR (workspace NOT LIKE ? AND workspace NOT LIKE ? AND workspace NOT LIKE ?))', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
-      params: ['CLOUD', '', '%/projects/%', '%/feishu-chat/%', '%/dingtalk-chat/%'],
+      clauses: ['execution_mode = ?', 'shared_workspace_id IS NULL', '(workspace IS NULL OR workspace = ? OR (workspace NOT LIKE ? AND workspace NOT LIKE ? AND workspace NOT LIKE ? AND workspace NOT LIKE ?))', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['CLOUD', '', '%/projects/%', '%/feishu-chat/%', '%/dingtalk-chat/%', '%/shared-workspaces/%'],
     };
   }
   if (groupKey.startsWith('CLOUD:')) {
@@ -304,6 +323,7 @@ export const SessionGroupKey = {
   LOCAL_UNSET,
   EMBED_PREFIX,
   SIGNAL_GROUP_KEY,
+  SHARED_GROUP_PREFIX,
   of,
   feishuGroupKey,
   isFeishuGroupKey,

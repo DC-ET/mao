@@ -101,6 +101,8 @@ export interface WatcherDisableNotifier {
 export interface WatcherSessionLookup {
   id?: number;
   userId: number;
+  /** 非空表示共享工作区会话；一期不支持绑定信号哨兵。 */
+  sharedWorkspaceId?: number | null;
   sessionType?: string | null;
   executionMode?: string | null;
   agentId?: number | null;
@@ -1707,6 +1709,9 @@ export class WatcherService {
     }
     if (session == null || session.userId !== userId) {
       throw new BusinessException(ErrorCode.SESSION_NOT_FOUND, '指定的会话不存在');
+    }
+    if (session.sharedWorkspaceId != null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '共享会话不支持绑定信号哨兵');
     }
     if (session.sessionType === 'SUBAGENT' || session.sessionType === 'SIDE_TASK') {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '指定会话仅支持主会话');
