@@ -59,7 +59,7 @@
         :title="discardDisabledReason || `撤销 ${node.name} 的改动`"
         @click.stop="$emit('discard', node)"
       >
-        <el-icon :size="12"><RefreshLeft /></el-icon>
+        <el-icon :size="12"><GitDiscardIcon /></el-icon>
       </button>
     </div>
 
@@ -84,7 +84,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowRight, ArrowDown, Folder, FolderOpened, Document, RefreshLeft } from '@element-plus/icons-vue'
+import { ArrowRight, ArrowDown, Folder, FolderOpened, Document } from '@element-plus/icons-vue'
+import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 import type { GitChangedFile, GitTreeNode } from '../../types/git'
 
 const props = defineProps<{

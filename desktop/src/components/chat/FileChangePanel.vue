@@ -41,11 +41,13 @@
     :y="ctxMenu.y"
     :show-open-in-finder="executionMode !== 'CLOUD' && canOpenInFinder"
     :show-download-actions="executionMode === 'CLOUD'"
+    :show-add-to-side-chat="true"
     @hide="ctxMenu.visible = false"
     @copy-absolute="handleCopyAbsolute"
     @copy-relative="handleCopyRelative"
     @open-in-finder="handleOpenInFinder"
     @add-to-chat="handleAddToChat"
+    @add-to-side-chat="handleAddToSideChat"
     @download-file="handleDownloadFile"
   />
 
@@ -90,13 +92,14 @@ const sessionStore = useSessionStore()
 const activeSessionIdRef = computed(() => sessionStore.activeSessionId)
 // 分屏 §8.5：Pane 内打开类 API 落到本 Pane；非 Pane 上下文跟随焦点 Pane
 const centerPaneId = inject<CenterPaneId | undefined>('centerPaneId', undefined)
-const { openDiffTab } = useCenterTabs(activeSessionIdRef, centerPaneId)
+const { openDiffTab, setActivePane } = useCenterTabs(activeSessionIdRef, centerPaneId)
 
 const executionMode = inject<string>('executionMode', 'CLOUD')
 const canOpenInFinder = typeof window !== 'undefined' && !!window.electronAPI?.showItemInFolder
 // TaskView provide 的是 ComputedRef，inject 拿到的是 Ref 本身，需取 .value
 const fileProviderRef = inject<Ref<WorkspaceFileProvider | null>>('fileProvider', ref(null))
 const addFileToChat = inject<(filePath: string) => void>('addFileToChat', () => {})
+const addFileToSideChat = inject<(filePath: string) => void>('addFileToSideChat', () => {})
 
 type MergedChange = FileChange & {
   displayPath: string
@@ -305,6 +308,13 @@ function handleOpenInFinder() {
 function handleAddToChat() {
   if (!ctxMenu.change) return
   addFileToChat(ctxMenu.change.path)
+}
+
+function handleAddToSideChat() {
+  if (!ctxMenu.change) return
+  // 分屏时边路任务开在文件变更所在 Pane，避免焦点还在另一屏
+  if (centerPaneId) setActivePane(centerPaneId)
+  addFileToSideChat(ctxMenu.change.path)
 }
 
 async function handleDownloadFile() {

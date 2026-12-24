@@ -33,6 +33,12 @@ vi.mock('../../api', () => ({
     return { records: [], total: 35, page: 1, size: 10 }
   },
 }))
+vi.mock('../../utils/navigateToSession', () => ({
+  navigateToSession: async (_router: unknown, sessionId: number) => {
+    pushed.push(`/tasks/${sessionId}`)
+    return true
+  },
+}))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: (p: string) => pushed.push(p) }),
   RouterLink: {

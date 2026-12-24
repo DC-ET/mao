@@ -27,6 +27,10 @@
         <el-icon><ChatDotRound /></el-icon>
         <span>添加到聊天</span>
       </div>
+      <div v-if="showAddToSideChat" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('add-to-side-chat')">
+        <el-icon><ChatLineRound /></el-icon>
+        <span>添加到边路聊天</span>
+      </div>
       <div v-if="showDownloadActions" class="context-menu-divider"></div>
       <div v-if="showDownloadActions" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('download-file')">
         <el-icon><Download /></el-icon>
@@ -35,7 +39,7 @@
       <template v-if="showDiscard">
         <div class="context-menu-divider"></div>
         <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="$emit('discard')">
-          <el-icon><RefreshLeft /></el-icon>
+          <el-icon><GitDiscardIcon /></el-icon>
           <span>{{ discardLabel || '撤销此改动' }}</span>
         </div>
       </template>
@@ -45,7 +49,8 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { DocumentCopy, FolderOpened, ChatDotRound, Download, RefreshLeft } from '@element-plus/icons-vue'
+import { DocumentCopy, FolderOpened, ChatDotRound, ChatLineRound, Download } from '@element-plus/icons-vue'
+import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -53,7 +58,9 @@ const props = defineProps<{
   y: number
   showOpenInFinder?: boolean
   showDownloadActions?: boolean
-  /** 中央 Git 管理器「变更」视图：末尾加撤销项（侧边栏 / 文件变更面板不传，菜单保持原四项） */
+  /** 聊天文件变更面板：在「添加到聊天」下增加「添加到边路聊天」 */
+  showAddToSideChat?: boolean
+  /** 中央 Git 管理器「变更」视图：末尾加撤销项（侧边栏不传；文件变更面板另加边路项） */
   showDiscard?: boolean
   /** 文件「撤销此改动」/ 目录「撤销此目录的改动」 */
   discardLabel?: string
@@ -65,6 +72,7 @@ const emit = defineEmits<{
   'copy-relative': []
   'open-in-finder': []
   'add-to-chat': []
+  'add-to-side-chat': []
   'download-file': []
   hide: []
 }>()

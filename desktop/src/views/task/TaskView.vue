@@ -159,6 +159,8 @@ import { useDraftStore } from '../../stores/draft'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { closePaneRestoreWindow, openPaneRestoreWindow, resetNewTaskTabs, useCenterTabs } from '../../composables/useCenterTabs'
 import { getPersistedActiveTab, resolveSideTaskRestoreIds, resolveSubagentRestoreId } from '../../utils/center-active-tab'
+import { prepareChildSessionOpen } from '../../utils/navigateToSession'
+import { isChildSessionType, resolveSessionOpenTarget } from '../../utils/sessionOpenTarget'
 import { useWorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { useWorkspaceGitProvider } from '../../composables/workspace-git-provider'
@@ -413,6 +415,7 @@ provide('registerChatInput', registerChatInput)
 provide('unregisterChatInput', unregisterChatInput)
 // 供聊天区深层组件（如文件变更面板右键菜单「添加到聊天」）复用，与右侧栏 add-file-to-chat 同一入口
 provide('addFileToChat', handleAddFileToChat)
+provide('addFileToSideChat', handleAddFileToSideChat)
 
 function withChatInput(apply: (handle: ChatInputHandle) => void) {
   // 分屏 §8.4：先取焦点 Pane 激活 Tab 的 handle（同会话内非 chat Tab 已注册的旧语义不变）
@@ -434,6 +437,43 @@ function withChatInput(apply: (handle: ChatInputHandle) => void) {
 
 function handleAddFileToChat(filePath: string) {
   withChatInput(handle => handle.insertFileReference(filePath))
+}
+
+/** 等指定输入框挂上注册表。新开边路任务时 ChatInput 要等 Tab 切过去才 mount。 */
+function waitForChatInputHandle(key: string, timeoutMs = 2000): Promise<ChatInputHandle | null> {
+  const existing = chatInputHandles.value[key]
+  if (existing) return Promise.resolve(existing)
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (handle: ChatInputHandle | null) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      stop()
+      resolve(handle)
+    }
+    const timer = window.setTimeout(() => finish(chatInputHandles.value[key] ?? null), timeoutMs)
+    const stop = watch(
+      () => chatInputHandles.value[key],
+      (handle) => {
+        if (handle) finish(handle)
+      },
+      { immediate: true },
+    )
+  })
+}
+
+async function handleAddFileToSideChat(filePath: string) {
+  handleNewSideTask()
+  await nextTick()
+  const tabId = activeTabId.value
+  if (!tabId.startsWith('side:')) return
+  const handle = await waitForChatInputHandle(tabId)
+  if (!handle) return
+  // ChatInput 挂载时先注册再 restoreDraft；多等一拍，避免刚插入的 @ 被草稿恢复盖掉
+  await nextTick()
+  const live = chatInputHandles.value[tabId] ?? handle
+  live.insertFileReference(filePath)
 }
 
 function quoteReplyToChat(text: string) {
@@ -1602,6 +1642,28 @@ async function loadSession(sid: string) {
     const { data } = await api.get(`/sessions/${sid}`)
     if (gen !== loadGeneration) return
     if (data) {
+      // 边路任务 / 子代理不能当主会话打开：否则实体写不进列表，模型、上下文和定位都会空掉。
+      if (isChildSessionType(data.sessionType)) {
+        const target = await resolveSessionOpenTarget(sid, async (id) => {
+          if (String(id) === String(sid)) return data
+          try {
+            const parent = await api.get(`/sessions/${id}`)
+            return parent.data ?? null
+          } catch {
+            return null
+          }
+        })
+        if (gen !== loadGeneration) return
+        if (!target || target.rootSessionId === String(sid)) {
+          loadError.value = true
+          sessionStore.setActiveSession(null)
+          initialLoading.value = false
+          return
+        }
+        prepareChildSessionOpen(target)
+        await router.replace(`/tasks/${target.rootSessionId}`)
+        return
+      }
       // Preserve locally derived title (avoids race with deriveTitle in sendMessage)
       const existing = sessionStore.sessions.find(s => String(s.id) === String(sid))
       if (existing?.title && existing.title !== '未命名会话') {
@@ -1613,6 +1675,7 @@ async function loadSession(sid: string) {
       // GET 在途时就经 session_status 落地，而快照读于执行启动前（IDLE）。currentPhase
       // 驱动右侧「执行中」徽标，直接采用 data.phase 会把徽标打回空态。
       const effectivePhase = sessionStore.updateSessionFromSnapshot(sid, data, phaseAtRequest)
+      sessionStore.ensureSessionInStandardProjection(sid)
       const normalizedAgentId = String(data.agentId)
       // Set shared refs — ChatPanel reads these for useChat
       // executionMode / permissionLevel 是 DB NOT NULL DEFAULT 列（OD-17：不再兜底）

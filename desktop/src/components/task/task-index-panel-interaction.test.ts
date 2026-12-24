@@ -158,6 +158,9 @@ const store = reactive({
   sessionPendingQuestions: new Map(),
   // 与真实 store 同口径：按父会话 id 取边路任务（组内排序「任务树活跃」判定用）
   getSideTasks: vi.fn((_id: string): any[] => []),
+  findSideTaskRootKey: vi.fn(() => null),
+  fetchSession: vi.fn(async () => null),
+  ensureSessionInStandardProjection: vi.fn(),
   activeCompactionEvents: [] as any[],
   activeExecutionError: null,
   activeStreaming: false,
@@ -1940,6 +1943,48 @@ describe('TaskIndexPanel 收藏视图', () => {
     await tick()
     expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id')).sort()).toEqual(['1', '2'])
     expect(btn.getAttribute('aria-pressed')).toBe('false')
+    app.unmount()
+  })
+
+  it('当前会话在别的工作区时，关掉本工作区收藏筛选仍停在当前工作区', async () => {
+    const other = '/tmp/other-workspace'
+    store.sessions = [
+      row('1'),
+      { ...row('2'), executionMode: 'LOCAL', workspace: other },
+    ]
+    store.activeSessionId = '1'
+    const { host, app } = mountPanel('standard')
+    await tick()
+
+    const otherGroup = qa(host, '.pane-groups .group-header').find((el) => !el.textContent?.includes('临时工作区'))
+    expect(otherGroup).toBeTruthy()
+    otherGroup!.click()
+    await tick()
+    const title = () => q(host, '.pane-detail .l2-title')?.textContent ?? ''
+    const opened = title()
+    expect(opened).not.toBe('')
+    expect(opened).not.toBe('临时工作区')
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['2'])
+
+    const btn = q(host, '.pane-detail .l2-favorite-btn')!
+    btn.click()
+    await tick()
+    expect(title()).toBe(opened)
+    expect(q(host, '.pane-detail .l2-meta')!.textContent).toBe('0 个收藏')
+
+    btn.click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(title()).toBe(opened)
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['2'])
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+
+    btn.click()
+    await tick()
+    ;(q(host, '.pane-detail .back-pill-btn') as HTMLElement).click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(q(host, '.pane-groups .panel-title')!.textContent).toBe('工作区')
     app.unmount()
   })
 

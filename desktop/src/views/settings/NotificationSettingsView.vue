@@ -559,6 +559,17 @@ onMounted(() => {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
+/* 与渠道绑定页同一套 pill：暗色下选中底必须比轨道更亮，否则看不出当前项 */
+[data-theme="dark"] .channel-tabs {
+  background: var(--panel-bg);
+  box-shadow: inset 0 0 0 1px var(--aw-divider-soft);
+}
+
+[data-theme="dark"] .channel-tab.is-active {
+  background: var(--aw-surface-hover);
+  box-shadow: var(--aw-shadow-card);
+}
+
 /* ── Webhook 输入 ── */
 .webhook-row {
   margin-bottom: 14px;

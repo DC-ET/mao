@@ -614,6 +614,7 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, type InputInstance } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import {
   listMemories,
   createMemory,
@@ -626,7 +627,6 @@ import {
   createMemoryRule,
   updateMemoryRule,
   deleteMemoryRule,
-  getSession,
   type MemoryItem,
   type MemoryRule,
   type MemoryScope,
@@ -859,12 +859,7 @@ function handlePageChange() {
 
 /** 来源会话跳转：先探测存在（已删/非本人 toast），再跳回会话。 */
 async function openOrigin(sessionId: number) {
-  try {
-    await getSession(sessionId)
-    void router.push(`/tasks/${sessionId}`)
-  } catch {
-    ElMessage.warning('来源会话已删除')
-  }
+  await navigateToSession(router, sessionId, { missingMessage: '来源会话已删除' })
 }
 
 function reload() {

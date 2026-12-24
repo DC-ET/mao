@@ -123,6 +123,17 @@ const activeTab = ref<ChannelBindingTabKey>(resolveInitialChannelBindingTab(rout
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
+/* 暗色下 --aw-surface 与轨道 --panel-hover 几乎同色，选中 pill 抬不起来 */
+[data-theme="dark"] .scope-tabs {
+  background: var(--panel-bg);
+  box-shadow: inset 0 0 0 1px var(--aw-divider-soft);
+}
+
+[data-theme="dark"] .scope-tab.is-active {
+  background: var(--aw-surface-hover);
+  box-shadow: var(--aw-shadow-card);
+}
+
 .tab-content {
   /* 面板各自负责最大宽度，容器不额外限制 */
 }

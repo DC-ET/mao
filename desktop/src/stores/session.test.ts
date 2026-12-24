@@ -414,6 +414,38 @@ describe('session store 实体/投影模型', () => {
     expect(store.getSessionEntity('8')?.updatedAt).toBe('2026-12-07T13:46:00')
   })
 
+  it('详情快照会记下上下文水位，预览外会话刷新列表后仍能插回投影', async () => {
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1')] }] },
+    })
+    await store.fetchSessions()
+
+    store.updateSessionFromSnapshot('2696', makeSession('2696', {
+      executionMode: 'CLOUD',
+      contextTokens: 185052,
+    }))
+    expect(store.getContextWindow('2696')?.estimated).toBe(185052)
+    expect(store.sessions.map(s => s.id)).toContain('2696')
+
+    store.setActiveSession('2696')
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1')] }] },
+    })
+    await store.fetchSessions()
+    expect(store.sessions.map(s => s.id)).toContain('2696')
+
+    store.setActiveSession(null)
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1')] }] },
+    })
+    await store.fetchSessions()
+    expect(store.sessions.map(s => s.id)).not.toContain('2696')
+
+    store.ensureSessionInStandardProjection('2696')
+    expect(store.sessions.map(s => s.id)).toContain('2696')
+  })
+
   it('fetchSession 重拉已在列表中的会话时不改写排序时间', async () => {
     const store = useSessionStore()
     store.updateSession('2', makeSession('2', {

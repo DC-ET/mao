@@ -1,19 +1,32 @@
 <template>
   <div class="file-diff-viewer">
-    <!-- 单一右上浮动胶囊：预览/源码切换（仅新 Markdown 快照）+ 并排/行内切换 + 变更计数 + 跳转。
-         Markdown 预览态只显示切换组，diff 态显示全部，避免两个悬浮点重叠。 -->
-    <div v-if="mode !== 'UNSUPPORTED'" class="diff-capsule">
-      <template v-if="showPreviewToggle">
-        <button :class="['capsule-btn', { active: viewMode === 'preview' }]" @click="viewMode = 'preview'">预览</button>
-        <button :class="['capsule-btn', { active: viewMode === 'source' }]" @click="viewMode = 'source'">源码</button>
+    <!-- 单一右上浮动胶囊：预览/源码切换（仅新 Markdown 快照）+ 并排/行内切换 + 变更计数 + 跳转 + 打开该文件。
+         Markdown 预览态只显示切换组，diff 态显示全部，避免两个悬浮点重叠。
+         打开该文件始终可见：Diff 看的是变更对照，完整当前内容走文件预览页签。 -->
+    <div class="diff-capsule">
+      <template v-if="mode !== 'UNSUPPORTED'">
+        <template v-if="showPreviewToggle">
+          <button :class="['capsule-btn', { active: viewMode === 'preview' }]" @click="viewMode = 'preview'">预览</button>
+          <button :class="['capsule-btn', { active: viewMode === 'source' }]" @click="viewMode = 'source'">源码</button>
+        </template>
+        <template v-if="showSource">
+          <button :class="['capsule-btn', { active: !inlineMode }]" @click="toggleInline(false)">并排</button>
+          <button :class="['capsule-btn', { active: inlineMode }]" @click="toggleInline(true)">行内</button>
+          <span class="capsule-count">共 {{ hunkCount }} 处变更</span>
+          <button class="capsule-btn" :disabled="hunkCount === 0" title="上一处变更" @click="jumpHunk(-1)">↑</button>
+          <button class="capsule-btn" :disabled="hunkCount === 0" title="下一处变更" @click="jumpHunk(1)">↓</button>
+        </template>
+        <span class="capsule-divider" aria-hidden="true"></span>
       </template>
-      <template v-if="showSource">
-        <button :class="['capsule-btn', { active: !inlineMode }]" @click="toggleInline(false)">并排</button>
-        <button :class="['capsule-btn', { active: inlineMode }]" @click="toggleInline(true)">行内</button>
-        <span class="capsule-count">共 {{ hunkCount }} 处变更</span>
-        <button class="capsule-btn" :disabled="hunkCount === 0" title="上一处变更" @click="jumpHunk(-1)">↑</button>
-        <button class="capsule-btn" :disabled="hunkCount === 0" title="下一处变更" @click="jumpHunk(1)">↓</button>
-      </template>
+      <button
+        type="button"
+        class="capsule-icon-btn"
+        title="打开该文件"
+        aria-label="打开该文件"
+        @click="openCurrentFile"
+      >
+        <el-icon :size="14"><Document /></el-icon>
+      </button>
     </div>
 
     <div v-if="mode === 'SNAPSHOT' && !showSource" class="preview-container" @click="handleMarkdownClick">
@@ -42,6 +55,7 @@ import { monacoLangFromExtension } from '../../utils/monaco-lang'
 import { useTheme } from '../../utils/theme'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { useSessionStore } from '../../stores/session'
+import { Document } from '@element-plus/icons-vue'
 import MarkdownContent from '../common/MarkdownContent.vue'
 import { isExternalMarkdownLink, resolveMarkdownLink } from '../../utils/markdown-link'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
@@ -412,6 +426,33 @@ onBeforeUnmount(disposeDiffEditor)
   font-size: var(--aw-text-fine);
   color: var(--aw-ink-muted-64);
   white-space: nowrap;
+}
+
+.capsule-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--aw-divider-soft);
+  flex-shrink: 0;
+}
+
+.capsule-icon-btn {
+  width: var(--aw-btn-height);
+  height: var(--aw-btn-height);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--aw-ink-muted-48);
+  background: transparent;
+  border: none;
+  border-radius: var(--aw-radius-xs);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.capsule-icon-btn:hover {
+  color: var(--aw-ink);
 }
 
 .preview-container {

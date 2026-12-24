@@ -251,7 +251,7 @@ import { reactivationFeedback, statusToggleFeedback, useScheduledTasks } from '.
 import type { ScheduledTask, ScheduledTaskBucket, ScheduledTaskRun } from '../composables/useScheduledTasks'
 import { summarizeReliability, reactivatedAfterSave } from '../utils/scheduledTaskEdit'
 import ScheduledTaskEditDialog from './ScheduledTaskEditDialog.vue'
-import { useSessionStore } from '../stores/session'
+import { navigateToSession } from '../utils/navigateToSession'
 
 const {
   tasks, enabledTasks, pausedTasks, finishedTasks, loading, togglingIds, runningIds, fetchTasks, toggleStatus, runNow, deleteTask,
@@ -276,7 +276,6 @@ const emptyHint = computed(() => {
 })
 const openRuns = reactive<Record<number, boolean>>({})
 const router = useRouter()
-const sessionStore = useSessionStore()
 
 type TaskState = 'active' | 'paused' | 'failing' | 'finished'
 
@@ -387,13 +386,7 @@ async function toggleRuns(taskId: number) {
 }
 
 async function openRunSession(sessionId: number) {
-  const session = await sessionStore.fetchSession(String(sessionId))
-  if (!session) {
-    ElMessage.warning('关联会话已不存在，可能已被删除')
-    return
-  }
-  sessionStore.setActiveSession(String(sessionId))
-  await router.push(`/tasks/${sessionId}`)
+  await navigateToSession(router, sessionId, { missingMessage: '关联会话已不存在，可能已被删除' })
 }
 
 onMounted(fetchTasks)

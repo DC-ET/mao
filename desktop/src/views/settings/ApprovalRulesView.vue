@@ -255,13 +255,13 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { Plus, Search, Edit, Delete, Document, Clock, Top } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import {
   listApprovalRules,
   createApprovalRule,
   updateApprovalRule,
   deleteApprovalRule,
   promoteApprovalRule,
-  getSession,
   type ApprovalRule,
   type ApprovalRuleScope,
   type ApprovalRuleType
@@ -486,12 +486,7 @@ async function promote(item: ApprovalRule) {
 /** 来源会话跳转：先探测存在（已删/非本人 toast），再跳回会话。 */
 async function openSession(sessionId: number | null) {
   if (sessionId == null) return
-  try {
-    await getSession(sessionId)
-    void router.push(`/tasks/${sessionId}`)
-  } catch {
-    ElMessage.warning('来源会话已删除')
-  }
+  await navigateToSession(router, sessionId, { missingMessage: '来源会话已删除' })
 }
 
 async function confirmDelete(item: ApprovalRule) {

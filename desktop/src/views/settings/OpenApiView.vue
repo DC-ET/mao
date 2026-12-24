@@ -502,6 +502,7 @@ import { ref, computed, onMounted } from 'vue'
 import { Plus, Delete, CircleClose, Edit, RefreshRight, VideoPause, VideoPlay, Clock, CopyDocument, Tickets, Reading, Download, Promotion, Key, Link, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import {
   api, searchSessions,
   listApiTokens, issueApiToken, revealApiToken, revokeApiToken, deleteApiToken, setTokenLogFullBody, reEnableToken,
@@ -854,7 +855,7 @@ async function showCalls(target: { tokenId?: number; triggerId?: number; title: 
 
 function openSession(sessionId: number): void {
   callsDialogVisible.value = false
-  void router.push(`/tasks/${sessionId}`)
+  void navigateToSession(router, sessionId)
 }
 
 function outcomeBadge(outcome: string): string {
