@@ -5,7 +5,8 @@
  * - 创建人行只有徽标、没有角色菜单（后端拒绝改创建人）；
  * - 添加成员：已是成员的候选置灰，键盘 ↓ + Enter 可加，不默认高亮首项；
  * - 改角色：乐观更新，失败回滚；把自己降级要先确认；
- * - 搜索竞态：晚返回的旧关键词结果不得覆盖新结果。
+ * - 搜索竞态：晚返回的旧关键词结果不得覆盖新结果；
+ * - 头部：与任务栏分组同源，自定义别名 / 头像优先，抽屉开着时改也同步。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api', () => ({ api: mocks.api }))
 vi.mock('../../stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 
+import { resetTaskPanelPrefs, useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import SharedWorkspaceMembersDrawer from './SharedWorkspaceMembersDrawer.vue'
 
 const WS_ID = 12
@@ -148,6 +150,8 @@ describe('SharedWorkspaceMembersDrawer', () => {
 
   afterEach(() => {
     unmount()
+    // 别名 / 头像是模块级共享状态（任务面板偏好），用例之间必须清干净
+    resetTaskPanelPrefs()
     vi.restoreAllMocks()
   })
 
@@ -171,6 +175,35 @@ describe('SharedWorkspaceMembersDrawer', () => {
     expect(item(1).querySelector('.sw-role-trigger')?.textContent).toContain('管理员')
     expect(item(2).querySelector('.sw-role-trigger')?.textContent).toContain('成员')
     expect(item(2).querySelector('.sw-badge')).toBeNull()
+  })
+
+  it('头部未自定义：显示工作区原名与默认剪影头像', async () => {
+    mockApi({ role: 'ADMIN' })
+    await mount()
+
+    expect(q('.sw-title')?.textContent).toBe('ET共享')
+    expect(q('.sw-tile .sw-tile-glyph')).toBeTruthy()
+    expect(q('.sw-tile img')).toBeNull()
+  })
+
+  it('头部与任务栏同源：自定义别名和头像优先，抽屉开着时改也立刻同步', async () => {
+    mockApi({ role: 'ADMIN' })
+    const { groupAliases, groupAvatars } = useTaskPanelPrefs()
+    groupAliases.value = { [`SHARED:${WS_ID}`]: '共享' }
+    groupAvatars.value = { [`SHARED:${WS_ID}`]: 'https://cdn.example.com/logo.png' }
+    await mount()
+
+    expect(q('.sw-title')?.textContent).toBe('共享')
+    expect(q('.sw-tile img')?.getAttribute('src')).toBe('https://cdn.example.com/logo.png')
+    expect(q('.sw-tile .sw-tile-glyph')).toBeNull()
+
+    // 抽屉开着时在任务栏改别名、清掉头像：头部跟着变，不用重开
+    groupAliases.value = { [`SHARED:${WS_ID}`]: '新名字' }
+    groupAvatars.value = {}
+    await flush()
+    expect(q('.sw-title')?.textContent).toBe('新名字')
+    expect(q('.sw-tile img')).toBeNull()
+    expect(q('.sw-tile .sw-tile-glyph')).toBeTruthy()
   })
 
   it('成员视角：只读，没有搜索框和角色菜单', async () => {

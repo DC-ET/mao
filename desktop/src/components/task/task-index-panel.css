@@ -462,7 +462,12 @@
   animation: sidebar-spin 900ms linear infinite;
 }
 
+/* 自定义头像必须绝对定位铺满磁贴：grid 的 auto 行轨道在定尺寸时把 height:100% 当 auto，
+   竖图会把轨道撑到「宽 × 高/宽」（实测 40×50），而 .avatar 是 overflow:visible，于是画到头像框外。
+   脱离文档流后图片不再参与轨道定尺寸，框多大就多大，长宽由 object-fit:cover 等比裁切铺满 */
 .task-index-panel .avatar-photo {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;

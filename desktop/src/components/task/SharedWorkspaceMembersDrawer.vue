@@ -8,11 +8,12 @@
     @close="emit('update:visible', false)"
   >
     <template #header>
-      <!-- 头部是身份区而不是一句标题：磁贴与任务栏分组、工作区选择器同一套默认头像，
-           副标题交代「几个人 / 我是什么角色」，不用点进列表再数。 -->
+      <!-- 头部是身份区而不是一句标题：磁贴与任务栏分组、工作区选择器同一套头像（自定义头像优先，
+           否则默认剪影），副标题交代「几个人 / 我是什么角色」，不用点进列表再数。 -->
       <div class="sw-head">
         <span class="sw-tile pp-avatar is-shared" aria-hidden="true">
-          <SharedWorkspaceGlyph class="sw-tile-glyph" />
+          <img v-if="workspaceAvatarUrl" class="pp-avatar-img" :src="workspaceAvatarUrl" alt="" />
+          <SharedWorkspaceGlyph v-else class="sw-tile-glyph" />
         </span>
         <div class="sw-head-main">
           <div class="sw-title" :title="workspaceName">{{ workspaceName }}</div>
@@ -249,7 +250,9 @@ import type {
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { usePanelLayout } from '../../composables/usePanelLayout'
+import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { resolveAvatarUrl } from '../../utils/avatar'
+import { SHARED_GROUP_PREFIX } from '../../utils/cloud-project'
 import { SHARED_WORKSPACE_ROLE_LABELS } from '../../utils/sharedWorkspaceLabels'
 import { rememberSharedWorkspaceName, sharedWorkspaceDisplayName } from '../../utils/sharedWorkspaceNames'
 import SharedWorkspaceGlyph from '../common/SharedWorkspaceGlyph.vue'
@@ -320,10 +323,23 @@ const myRole = computed<SharedWorkspaceRole | null>(() =>
   members.value.find(m => m.userId === selfUserId.value)?.role ?? workspace.value?.role ?? null)
 const canManage = computed(() => myRole.value === 'ADMIN')
 
+/**
+ * 头部与任务栏分组同源（分组 key = SHARED:{id}）：用户在任务栏改过的别名 / 头像优先，
+ * 抽屉开着时改也立刻跟着变；没改过才显示工作区原名与默认头像。
+ * 偏好由任务面板负责加载，这里只读共享的模块级状态，不自己发请求。
+ */
+const { groupAliases, groupAvatars } = useTaskPanelPrefs()
+const groupKey = computed(() => (props.workspaceId != null ? `${SHARED_GROUP_PREFIX}${props.workspaceId}` : null))
+
 const workspaceName = computed(() =>
-  workspace.value?.name?.trim()
+  (groupKey.value ? groupAliases.value[groupKey.value]?.trim() : '')
+  || workspace.value?.name?.trim()
   || (props.workspaceId != null ? sharedWorkspaceDisplayName(props.workspaceId) : null)
   || '共享工作区')
+
+/** 自定义头像与任务栏分组、工作区选择器同一事实源；未设置时回落到默认剪影磁贴。 */
+const workspaceAvatarUrl = computed(() =>
+  (groupKey.value ? resolveAvatarUrl(groupAvatars.value[groupKey.value]) : undefined))
 
 const subtitle = computed(() => {
   if (initialLoading.value) return '正在加载成员…'
@@ -676,7 +692,8 @@ onBeforeUnmount(() => {
 
 /* 共享工作区默认头像：底色直接复用工作区选择器的 .pp-avatar.is-shared（workspace-picker-list.css），
    不在这里再抄一份渐变——配色调整时抽屉自动跟着变。这里只覆盖尺寸 / 圆角 / 投影，
-   background 与 color 留给 .pp-avatar.is-shared（两者同特异性，别在这里写同名字段）。 */
+   background 与 color 留给 .pp-avatar.is-shared（两者同特异性，别在这里写同名字段）。
+   自定义头像时底色被图片盖住（.pp-avatar-img 绝对定位铺满），与工作区选择器同一口径。 */
 .sw-tile {
   width: 40px;
   height: 40px;
@@ -972,6 +989,7 @@ onBeforeUnmount(() => {
 /* 人名头像用圆形，与工作区磁贴的圆角方形区分开；tone 调色板取自 workspace-picker-list.css */
 .sw-avatar {
   flex: none;
+  position: relative;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -984,7 +1002,10 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.055);
 }
 
+/* 与侧栏 .avatar-photo 同理：绝对定位铺满，竖图才不会把 grid 的 auto 行轨道撑高（会被裁成只露上半张） */
 .sw-avatar img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
