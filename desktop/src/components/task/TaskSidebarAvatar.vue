@@ -12,6 +12,10 @@
       <img v-else-if="kind === 'dingtalk'" class="brand-icon" :src="dingtalkLogo" alt="" />
       <img v-else-if="kind === 'weixin'" class="brand-icon" :src="weixinLogo" alt="" />
       <SharedWorkspaceGlyph v-else-if="kind === 'shared'" />
+      <DevicePlatformIcon
+        v-else-if="kind === 'macos' || kind === 'windows' || kind === 'linux'"
+        :platform="kind"
+      />
       <svg v-else viewBox="0 0 24 24" aria-hidden="true">
         <template v-if="kind === 'cloud'">
           <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
@@ -49,6 +53,7 @@ import { computed } from 'vue'
 import type { GroupIconKind } from '../../utils/cloud-project'
 import { groupKindLabel, avatarMarkLines, type AvatarTone } from './sidebarVisual'
 import SharedWorkspaceGlyph from '../common/SharedWorkspaceGlyph.vue'
+import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import weixinLogo from '../../assets/weixin-logo.png'

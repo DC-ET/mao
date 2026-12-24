@@ -1,4 +1,5 @@
 import type { CloudProject, Session } from '../stores/session'
+import { devicePlatformKind } from './devicePlatform'
 import { channelWorkspaceDisplayName } from './channel-labels'
 import { sharedWorkspaceDisplayName } from './sharedWorkspaceNames'
 
@@ -27,8 +28,8 @@ export function isSignalGroupKey(key: string): boolean {
   return key === SIGNAL_GROUP_KEY
 }
 
-/** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口。 */
-export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold' | 'shared'
+/** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口 / 本地目录所属设备平台。 */
+export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold' | 'shared' | 'macos' | 'windows' | 'linux'
 
 export const SHARED_GROUP_PREFIX = 'SHARED:'
 
@@ -61,9 +62,22 @@ export function isWeixinGroupSession(session: Pick<Session, 'projectKey'> | unde
   return session?.projectKey === WEIXIN_PROJECT_KEY
 }
 
+/** LOCAL 分组所属设备平台：取组内首个带 platform 快照的会话（未绑定 / 旧会话缺省返回 null）。 */
+export function localGroupPlatform(
+  key: string,
+  sessions?: ReadonlyArray<{ platform?: string | null }> | null,
+): string | null {
+  if (!key.startsWith('LOCAL:')) return null
+  for (const session of sessions ?? []) {
+    const platform = session.platform?.trim()
+    if (platform) return platform
+  }
+  return null
+}
+
 export function groupIconKind(
   key: string,
-  sessions?: Pick<Session, 'projectKey'>[]
+  sessions?: Pick<Session, 'projectKey' | 'platform'>[]
 ): GroupIconKind {
   if (isEmbedGroupKey(key)) return 'embed'
   if (isSignalGroupKey(key)) return 'signal'
@@ -73,6 +87,13 @@ export function groupIconKind(
   if (sessions?.some(isWeixinGroupSession)) return 'weixin'
   if (key === TEMP_WORKSPACE_GROUP_KEY) return 'temp'
   if (key.startsWith('CLOUD:')) return 'cloud'
+  if (key.startsWith('LOCAL:')) {
+    // 能识别本地设备类型（macOS / Windows / Linux）时使用平台图标，未知仍回落文件夹
+    for (const session of sessions ?? []) {
+      const platformKind = devicePlatformKind(session.platform)
+      if (platformKind !== 'other') return platformKind
+    }
+  }
   return 'folder'
 }
 

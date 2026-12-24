@@ -29,9 +29,10 @@
       :aria-pressed="modelValue === lw.workspace"
       @click="emit('update:modelValue', lw.workspace)"
     >
-      <!-- 本地目录用文件夹图标：与云端列表同款头像位（tone 哈希按路径，同路径同色） -->
-      <span class="pp-avatar" :class="`tone-${avatarTone(lw.workspace)}`">
-        <svg class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <!-- 本地目录：能识别设备平台时显示平台图标与配色（同设置页「我的设备」），否则用文件夹图标 -->
+      <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(lw.workspace, lw.platform)}`">
+        <DevicePlatformIcon v-if="isKnownPlatform(lw.platform)" :platform="lw.platform" class="pp-avatar-platform" />
+        <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
         </svg>
       </span>
@@ -49,15 +50,16 @@
 
 <script setup lang="ts">
 /**
- * 本地工作区列表（2026-12-06）：与云端 ProjectPicker 同款列表观感——头像（文件夹）+
- * 名称 + 会话数，名称下方副行保留绑定设备与在线态（旧下拉的信息不丢）。
+ * 本地工作区列表（2026-12-06）：与云端 ProjectPicker 同款列表观感——头像（可识别设备平台时用平台图标，
+ * 否则文件夹）+ 名称 + 会话数，名称下方副行保留绑定设备与在线态（旧下拉的信息不丢）。
  * 排序与会话数口径与云端一致：sessionCount 倒序、同数按名称。
  */
 import { computed } from 'vue'
 import type { LocalWorkspaceSummary } from '../../stores/session'
 import { sortBySessionsDesc, workspaceTailLabel } from '../../utils/cloud-project'
 import { localWorkspaceDeviceLabel } from '../../utils/local-workspace'
-import { avatarTone } from '../task/sidebarVisual'
+import { avatarTone, knownDevicePlatformTone, type AvatarTone } from '../task/sidebarVisual'
+import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
 import './workspace-picker-list.css'
 
 const props = withDefaults(defineProps<{
@@ -103,6 +105,14 @@ const hasRows = computed(() => sortedWorkspaces.value.length > 0 || pinnedRow.va
 
 function rowMeta(lw: LocalWorkspaceSummary): string {
   return lw.sessionCount == null ? '—' : `${lw.sessionCount} 会话`
+}
+
+function isKnownPlatform(platform: string | null | undefined): boolean {
+  return knownDevicePlatformTone(platform) !== null
+}
+
+function workspaceAvatarTone(workspace: string, platform: string | null | undefined): AvatarTone {
+  return knownDevicePlatformTone(platform) ?? avatarTone(workspace)
 }
 </script>
 

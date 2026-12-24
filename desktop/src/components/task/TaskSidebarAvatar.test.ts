@@ -47,4 +47,17 @@ describe('TaskSidebarAvatar 共享工作区默认头像', () => {
     expect(host.querySelector('svg.shared-workspace-glyph')).toBeNull()
     unmount()
   })
+
+  it('本地目录识别出设备平台时显示平台图标（同「我的设备」）', () => {
+    for (const [kind, platform] of [['macos', 'macos'], ['windows', 'windows'], ['linux', 'linux']] as const) {
+      const { host, unmount } = mount({ kind })
+      const kindEl = host.querySelector('.avatar-kind') as HTMLElement
+      expect(kindEl.classList.contains(`kind-${kind}`)).toBe(true)
+      expect(kindEl.getAttribute('title')).toBe('本地目录')
+      const icon = kindEl.querySelector('svg.device-platform-icon') as SVGElement | null
+      expect(icon?.getAttribute('data-platform')).toBe(platform)
+      expect(kindEl.querySelector('svg.shared-workspace-glyph')).toBeNull()
+      unmount()
+    }
+  })
 })

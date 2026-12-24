@@ -160,10 +160,50 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
     const rows = Array.from(host.querySelectorAll('.ldw-workspace'))
     expect(rows).toHaveLength(2)
     expect(rows[0].querySelector('.pp-avatar svg')).toBeTruthy()
+    expect(rows[0].querySelector('.pp-avatar')?.classList.contains('tone-violet')).toBe(true)
+    expect(rows[0].querySelector('.pp-avatar svg')?.getAttribute('data-platform')).toBe('macos')
     expect(rows[0].querySelector('.pp-item-name')?.textContent).toBe('workspace')
     expect(rows[0].querySelector('.pp-item-meta')?.textContent).toContain('9 个任务')
     expect(rows[1].querySelector('.pp-avatar svg')).toBeTruthy()
     expect(rows[1].querySelector('.pp-item-meta')?.textContent).toBe('')
+    app.unmount()
+  })
+
+  it('工作区默认头像按所选设备平台显示图标，未知平台回落文件夹', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [
+        device('dev-win', { platform: 'win32', current: true }),
+        device('dev-other', { platform: 'freebsd' }),
+      ],
+      onlineClients: [],
+    }
+    await flush()
+    const items = [{ workspace: 'C:\\work\\proj', name: 'proj', isDefault: true, sessionCount: 1 }]
+    const buttons = Array.from(host.querySelectorAll('.ldw-device')) as HTMLButtonElement[]
+
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce(items)
+    buttons[0].click()
+    sessionStore.deviceLocalWorkspaces = items
+    await flush()
+    const winRow = host.querySelector('.ldw-workspace') as HTMLElement
+    expect(winRow.querySelector('.pp-avatar')?.classList.contains('tone-cyan')).toBe(true)
+    expect(winRow.querySelector('.pp-avatar svg')?.getAttribute('data-platform')).toBe('windows')
+
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce(items)
+    buttons[1].click()
+    sessionStore.deviceLocalWorkspaces = items
+    await flush()
+    const otherRow = host.querySelector('.ldw-workspace') as HTMLElement
+    expect(otherRow.querySelector('.pp-avatar svg.device-platform-icon')).toBeNull()
+    expect(otherRow.querySelector('.pp-avatar svg.pp-avatar-icon')).toBeTruthy()
     app.unmount()
   })
 
@@ -217,6 +257,7 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
     const pinned = host.querySelector('.ldw-workspace-pinned') as HTMLButtonElement
     expect(pinned).toBeTruthy()
     expect(pinned.classList.contains('on')).toBe(true)
+    expect(pinned.querySelector('.pp-avatar svg')?.getAttribute('data-platform')).toBe('macos')
     expect(pinned.querySelector('.pp-item-name')?.textContent).toBe('bookly')
     expect(pinned.querySelector('.pp-item-sub')?.textContent).toContain('当前目录 · 尚无任务')
     const rows = Array.from(host.querySelectorAll('.ldw-workspace'))

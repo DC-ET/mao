@@ -52,7 +52,7 @@
         >
           <TaskSidebarAvatar
             :mark="avatarMark(item.group.label)"
-            :tone="avatarTone(item.group.key)"
+            :tone="groupAvatarTone(item.group.key, item.group.sessions)"
             :kind="groupIconKind(item.group.key, item.group.sessions)"
             :image-url="groupAvatarUrl(item.group.key)"
             :unread-count="unreadCount(item.group.sessions)"
@@ -100,7 +100,7 @@ import type { FoldEntryView } from '../../utils/taskSidebarFold'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import {
   avatarMark,
-  avatarTone,
+  groupAvatarTone,
   formatSidebarTime,
   sessionActivityTime,
   latestByTime,

@@ -1,4 +1,5 @@
-import type { GroupIconKind } from '../../utils/cloud-project'
+import { localGroupPlatform, type GroupIconKind } from '../../utils/cloud-project'
+import { devicePlatformKind } from '../../utils/devicePlatform'
 import { clipByCodePoints } from '../../utils/clip'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 import { stripPromptSectionsForDisplay } from '../../utils/promptSections'
@@ -14,6 +15,28 @@ export function avatarTone(seed: string): AvatarTone {
   const text = seed || '?'
   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
   return AVATAR_TONES[hash % AVATAR_TONES.length]
+}
+
+/** 可识别设备平台对应的磁贴色调（与新建 LOCAL 设备列表 / 设置页「我的设备」同一套平台配色）。 */
+export function knownDevicePlatformTone(platform: string | null | undefined): AvatarTone | null {
+  const kind = devicePlatformKind(platform)
+  if (kind === 'macos') return 'violet'
+  if (kind === 'windows') return 'cyan'
+  if (kind === 'linux') return 'orange'
+  return null
+}
+
+/** 设备行与本地工作区头像共用：平台未知时回落 slate 中性色。 */
+export function devicePlatformTone(platform: string | null | undefined): AvatarTone {
+  return knownDevicePlatformTone(platform) ?? 'slate'
+}
+
+/** 分组头像色调：本地目录能识别所属设备平台时采用平台色调，否则沿用按 key 哈希的色调。 */
+export function groupAvatarTone(
+  key: string,
+  sessions?: ReadonlyArray<{ platform?: string | null }> | null,
+): AvatarTone {
+  return knownDevicePlatformTone(localGroupPlatform(key, sessions)) ?? avatarTone(key)
 }
 
 /**
@@ -35,7 +58,11 @@ export function groupKindLabel(kind: GroupIconKind): string {
   switch (kind) {
     case 'cloud': return '云端项目'
     case 'temp': return '临时工作区'
-    case 'folder': return '本地目录'
+    case 'folder':
+    case 'macos':
+    case 'windows':
+    case 'linux':
+      return '本地目录'
     case 'feishu': return '飞书渠道'
     case 'dingtalk': return '钉钉渠道'
     case 'weixin': return '微信渠道'

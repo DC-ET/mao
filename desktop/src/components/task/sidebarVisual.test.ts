@@ -4,6 +4,7 @@ import {
   avatarTone,
   compareGroupsByRecentActivity,
   formatSidebarTime,
+  groupAvatarTone,
   groupKindLabel,
   resolveSidebarStatus,
   sessionAvatarText,
@@ -70,6 +71,15 @@ describe('sidebarVisual', () => {
 
   it('同一名字的色调稳定', () => {
     expect(avatarTone('信号哨兵')).toBe(avatarTone('信号哨兵'))
+  })
+
+  it('本地分组可识别设备平台时采用平台色调，未知平台回落按 key 哈希的色调', () => {
+    expect(groupAvatarTone('LOCAL:/Users/me/code', [{ platform: 'darwin' }])).toBe('violet')
+    expect(groupAvatarTone('LOCAL:C:\\work', [{ platform: 'win32' }])).toBe('cyan')
+    expect(groupAvatarTone('LOCAL:/home/me', [{ platform: 'linux' }])).toBe('orange')
+    expect(groupAvatarTone('LOCAL:/Users/me/code', [{ platform: null }])).toBe(avatarTone('LOCAL:/Users/me/code'))
+    expect(groupAvatarTone('LOCAL:/Users/me/code')).toBe(avatarTone('LOCAL:/Users/me/code'))
+    expect(groupAvatarTone('CLOUD:/opt/1/projects/mao', [{ platform: 'darwin' }])).toBe(avatarTone('CLOUD:/opt/1/projects/mao'))
   })
 
   it('分组种类文案', () => {

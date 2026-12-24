@@ -79,6 +79,12 @@
   stroke-linejoin: round;
 }
 
+/* 本地工作区平台图标（DevicePlatformIcon）：沿用 pp-avatar 的 tone 配色，svg 自身不写 fill/stroke 以免覆盖路径属性 */
+.pp-avatar-platform {
+  width: 14px;
+  height: 14px;
+}
+
 .pp-avatar.tone-blue { background: linear-gradient(145deg, #e7f0ff, #d5e6ff); color: #1d5fd6; }
 .pp-avatar.tone-mint { background: linear-gradient(145deg, #e4f7ee, #cdf0df); color: #197a54; }
 .pp-avatar.tone-violet { background: linear-gradient(145deg, #f1ebff, #e2d5ff); color: #683dc4; }

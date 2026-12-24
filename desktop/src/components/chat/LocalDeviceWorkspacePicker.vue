@@ -20,7 +20,7 @@
         :title="deviceHint(device)"
         @click="chooseDevice(device.deviceId)"
       >
-        <span class="pp-avatar" :class="`tone-${deviceTone(device.platform)}`">
+        <span class="pp-avatar" :class="`tone-${devicePlatformTone(device.platform)}`">
           <DevicePlatformIcon :platform="device.platform" class="ldw-device-icon" />
         </span>
         <span class="pp-item-text">
@@ -68,15 +68,20 @@
           :disabled="workspaceSwitching"
           @click="emit('update:modelValue', pinnedRow.workspace)"
         >
-          <span class="pp-avatar" :class="`tone-${avatarTone(pinnedRow.workspace)}`">
+          <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(pinnedRow.workspace, visiblePlatform)}`">
             <img
               v-if="workspaceAvatarUrl(pinnedRow.workspace)"
               class="pp-avatar-img"
               :src="workspaceAvatarUrl(pinnedRow.workspace)"
               alt=""
             />
+            <DevicePlatformIcon
+              v-else-if="isKnownPlatform(visiblePlatform)"
+              :platform="visiblePlatform"
+              class="pp-avatar-platform"
+            />
             <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
+              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
             </svg>
           </span>
           <span class="pp-item-text">
@@ -95,15 +100,20 @@
           :disabled="workspaceSwitching"
           @click="emit('update:modelValue', item.workspace)"
         >
-          <span class="pp-avatar" :class="`tone-${avatarTone(item.workspace)}`">
+          <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(item.workspace, visiblePlatform)}`">
             <img
               v-if="workspaceAvatarUrl(item.workspace)"
               class="pp-avatar-img"
               :src="workspaceAvatarUrl(item.workspace)"
               alt=""
             />
+            <DevicePlatformIcon
+              v-else-if="isKnownPlatform(visiblePlatform)"
+              :platform="visiblePlatform"
+              class="pp-avatar-platform"
+            />
             <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
+              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
             </svg>
           </span>
           <span class="pp-item-name">{{ workspaceLabel(item) }}</span>
@@ -130,11 +140,11 @@ import type { DeviceLocalWorkspaceVo, MyLocalDeviceVo } from '@mao/contracts'
 import { useSessionStore } from '../../stores/session'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
-import { devicePlatformKind, devicePlatformLabel } from '../../utils/devicePlatform'
+import { devicePlatformLabel } from '../../utils/devicePlatform'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { workspaceTailLabel } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
-import { avatarTone, type AvatarTone } from '../task/sidebarVisual'
+import { avatarTone, devicePlatformTone, knownDevicePlatformTone, type AvatarTone } from '../task/sidebarVisual'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
 import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
 import './workspace-picker-list.css'
@@ -163,11 +173,15 @@ const workspacePaneMinHeight = ref<number | null>(null)
 const holdWorkspaceList = ref(false)
 const heldWorkspaces = ref<DeviceLocalWorkspaceVo[]>([])
 const heldCanPickLocalDirectory = ref<boolean | null>(null)
+const heldPlatform = ref<string | null>(null)
 
 const devices = computed(() => sessionStore.myDevices.localDevices)
 const selectedId = computed(() => sessionStore.selectedLocalDeviceId)
 const workspaces = computed(() => sessionStore.deviceLocalWorkspaces)
 const selectedDevice = computed(() => sessionStore.selectedLocalDevice())
+const selectedPlatform = computed(() => selectedDevice.value?.platform ?? null)
+/** 切换设备 loading 期间保留旧列表时，头像也沿用旧设备的平台，不提前闪成新设备平台 */
+const visiblePlatform = computed(() => (holdWorkspaceList.value ? heldPlatform.value : selectedPlatform.value))
 const canPickLocalDirectory = computed(() =>
   isElectronClient() && selectedDevice.value?.current === true,
 )
@@ -185,7 +199,7 @@ const workspacePaneStyle = computed(() =>
   workspacePaneMinHeight.value ? { minHeight: `${workspacePaneMinHeight.value}px` } : undefined,
 )
 
-// 工作区展示名与头像和任务面板分组同一事实源（自定义别名/头像 > 默认文件夹头像）
+// 工作区展示名与头像和任务面板分组同一事实源（自定义别名/头像 > 设备平台图标 > 默认文件夹头像）
 const { groupAliases, groupAvatars, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
@@ -224,12 +238,12 @@ function normalizeWorkspace(raw: string): string {
   return trimmed.replace(/[\\/]+$/, '')
 }
 
-function deviceTone(platform: string | null | undefined): AvatarTone {
-  const kind = devicePlatformKind(platform)
-  if (kind === 'macos') return 'violet'
-  if (kind === 'windows') return 'cyan'
-  if (kind === 'linux') return 'orange'
-  return 'slate'
+function isKnownPlatform(platform: string | null | undefined): boolean {
+  return knownDevicePlatformTone(platform) !== null
+}
+
+function workspaceAvatarTone(workspace: string, platform: string | null | undefined): AvatarTone {
+  return knownDevicePlatformTone(platform) ?? avatarTone(workspace)
 }
 
 function deviceSub(device: MyLocalDeviceVo): string {
@@ -301,6 +315,7 @@ function captureWorkspaceHold() {
   if (showingList) {
     heldWorkspaces.value = visible.slice()
     heldCanPickLocalDirectory.value = showPickLocalDirectory.value
+    heldPlatform.value = visiblePlatform.value
     holdWorkspaceList.value = true
     const height = workspacePaneEl.value?.offsetHeight ?? 0
     workspacePaneMinHeight.value = height > 0 ? height : workspacePaneMinHeight.value
@@ -310,6 +325,7 @@ function captureWorkspaceHold() {
   holdWorkspaceList.value = false
   heldWorkspaces.value = []
   heldCanPickLocalDirectory.value = null
+  heldPlatform.value = null
   workspacePaneMinHeight.value = null
 }
 
@@ -317,6 +333,7 @@ async function releaseWorkspaceHold() {
   holdWorkspaceList.value = false
   heldWorkspaces.value = []
   heldCanPickLocalDirectory.value = null
+  heldPlatform.value = null
   await nextTick()
   workspacePaneMinHeight.value = null
 }

@@ -524,6 +524,17 @@
 /* 临时工作区沙漏：磁贴色恰为 orange 色调，暖底配琥珀沙漏成体系；与本地目录的琥珀文件夹靠形状区分 */
 .task-index-panel .avatar-kind.kind-temp { color: #d97706; }
 .task-index-panel .avatar-kind.kind-folder { color: #d97706; }
+/* 本地目录识别出设备平台：图标用设置页「我的设备」同款平台图形，颜色与底色沿用平台色调（见 sidebarVisual 的 groupAvatarTone） */
+.task-index-panel .avatar-kind.kind-macos,
+.task-index-panel .avatar-kind.kind-windows,
+.task-index-panel .avatar-kind.kind-linux {
+  color: inherit;
+}
+.task-index-panel .avatar-kind.kind-macos.is-main,
+.task-index-panel .avatar-kind.kind-windows.is-main,
+.task-index-panel .avatar-kind.kind-linux.is-main {
+  background: transparent;
+}
 .task-index-panel .avatar-kind.kind-feishu,
 .task-index-panel .avatar-kind.kind-dingtalk,
 .task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }

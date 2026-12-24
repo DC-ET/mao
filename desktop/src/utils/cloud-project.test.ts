@@ -307,6 +307,16 @@ describe('groupIconKind', () => {
     expect(groupIconKind('DINGTALK_GROUP:/opt/mao-data/workspace/dingtalk-chat/1/p2p-2')).toBe('dingtalk')
     expect(groupIconKind('DINGTALK_GROUP:/opt/mao-data/workspace/dingtalk-chat/1/cid_abc')).toBe('dingtalk')
   })
+
+  it('本地分组能识别设备平台时使用平台图标，识别不到仍用文件夹', () => {
+    expect(groupIconKind('LOCAL:/Users/me/code', [{ platform: 'darwin' }])).toBe('macos')
+    expect(groupIconKind('LOCAL:C:\\work', [{ platform: 'win32' }])).toBe('windows')
+    expect(groupIconKind('LOCAL:/home/me', [{ platform: 'linux' }])).toBe('linux')
+    expect(groupIconKind('LOCAL:/Users/me/code', [{}])).toBe('folder')
+    expect(groupIconKind('LOCAL:/Users/me/code', [{ platform: 'freebsd' }])).toBe('folder')
+    expect(groupIconKind('LOCAL:/Users/me/code', [{ platform: '' }, { platform: 'darwin' }])).toBe('macos')
+    expect(groupIconKind('CLOUD:/opt/1/projects/mao', [{ platform: 'darwin' }])).toBe('cloud')
+  })
 })
 
 describe('isGroupRenameable', () => {

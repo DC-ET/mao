@@ -309,7 +309,7 @@
                 >
                   <TaskSidebarAvatar
                     :mark="avatarMark(viewingGroup.label)"
-                    :tone="avatarTone(viewingGroup.key)"
+                    :tone="groupAvatarTone(viewingGroup.key, viewingGroup.sessions)"
                     :kind="groupIconKind(viewingGroup.key, viewingGroup.sessions)"
                     :image-url="groupAvatarUrl(viewingGroup.key)"
                   />
@@ -593,7 +593,7 @@ import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
-import { avatarMark, avatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
+import { avatarMark, groupAvatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { uploadImages } from '../../utils/imageUpload'

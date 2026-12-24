@@ -105,6 +105,22 @@ describe('LocalWorkspaceList', () => {
     expect(picked.at(-1)).toBe('/local/bookly')
   })
 
+  it('能识别本地设备平台时用平台图标与平台色调，否则用文件夹图标', () => {
+    mount({
+      localWorkspaces: [
+        lw('mac', 1, { platform: 'darwin' }),
+        lw('legacy', 2, { platform: null }),
+      ],
+    })
+    const rows = [...host.querySelectorAll('.pp-item')]
+    const macRow = rows.find(r => r.querySelector('.pp-item-name')?.textContent?.trim() === 'mac')!
+    expect(macRow.querySelector('.pp-avatar')?.classList.contains('tone-violet')).toBe(true)
+    expect(macRow.querySelector('.pp-avatar svg')?.getAttribute('data-platform')).toBe('macos')
+    const legacyRow = rows.find(r => r.querySelector('.pp-item-name')?.textContent?.trim() === 'legacy')!
+    expect(legacyRow.querySelector('.pp-avatar svg.device-platform-icon')).toBeNull()
+    expect(legacyRow.querySelector('.pp-avatar svg.pp-avatar-icon')).toBeTruthy()
+  })
+
   it('空列表渲染占位文案（调用方按端给准话）', () => {
     mount({ localWorkspaces: [], emptyText: '还没有本地工作区' })
     expect(host.querySelectorAll('.pp-item')).toHaveLength(1)
