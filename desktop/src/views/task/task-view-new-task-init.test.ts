@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const taskView = readFileSync(new URL('./TaskView.vue', import.meta.url), 'utf8')
-const chatInput = readFileSync(new URL('../../components/chat/ChatInput.vue', import.meta.url), 'utf8')
 
 function at(src: string, needle: string): number {
   const index = src.indexOf(needle)
@@ -18,11 +17,9 @@ function at(src: string, needle: string): number {
 }
 
 describe('新建会话初始化（生产构建不可再动态导入 entry 内模块）', () => {
-  it('TaskView / ChatInput 静态导入 getLocalDeviceId，禁止动态 import device-info', () => {
-    for (const src of [taskView, chatInput]) {
-      expect(src).toContain("import { getLocalDeviceId } from '../../utils/device-info'")
-      expect(src).not.toContain("await import('../../utils/device-info')")
-    }
+  it('TaskView 静态导入 getLocalDeviceId，禁止动态 import device-info', () => {
+    expect(taskView).toContain("import { getLocalDeviceId } from '../../utils/device-info'")
+    expect(taskView).not.toContain("await import('../../utils/device-info')")
   })
 
   it('离开会话回到新建态（快速预填路径）必须补拉/回显云端工作区列表', () => {

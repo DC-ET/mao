@@ -152,7 +152,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAgentStore } from '../../stores/agent'
 import { useAuthStore } from '../../stores/auth'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
-import { isElectronClient } from '../../utils/platform'
 import { getLocalDeviceId } from '../../utils/device-info'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
 import { persistedContextWindow } from '../../stores/session/context-window'
@@ -1495,8 +1494,8 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
   // 拉取已有本地工作区（技术方案 2026-11-17 D8）：供 LOCAL 列表、发送时设备沿用解析
   // 共用。Electron 同样需要——2026-12-06 本地模式由下拉改为列表后，本机用户也要看到
   // 历史目录（否则列表恒空、误报「还没有本地工作区」，选择器选中态也无行可高亮）。
-  // 浏览器默认 LOCAL 但无任何已有工作区 → 静默回落 CLOUD，避免「选不了目录」死路
-  // （Electron 可自己挑目录，不回落）。
+  // 设备暂不可用也不再静默把默认 LOCAL 切回 CLOUD：工作区面板会列出设备在线 / 离线状态，
+  // 用户可自行切换模式或等待设备上线。
   let mode = normalizeNewTaskMode(resolved.executionMode)
   newTaskLocalWorkspaces.value = await sessionStore.fetchLocalWorkspaces()
   // 静态导入：Vite 8/Rolldown 会把 device-info 并进 entry chunk，跨 chunk 动态 import 后
@@ -1509,14 +1508,6 @@ async function enterNewTaskMode(defaults?: NewTaskDefaults | null) {
     sessionStore.selectLocalDevice(resolved.targetDeviceId)
   } else if (mode === 'LOCAL') {
     sessionStore.selectLocalDevice(null)
-  }
-  if (!isElectronClient() && mode === 'LOCAL' && sessionStore.canCreateLocalDevices().length === 0) {
-    // 回落必须同时清掉 defaults 的 LOCAL 预填：reuseWorkspace 带入的本机路径若残留，
-    // 会被下方的 newTaskWorkspacePrefill('CLOUD', resolved) 当作 CLOUD 显式工作区，
-    // 发送时被 assertOwnedSessionWorkspace 拒收（评审 P1-1）
-    mode = 'CLOUD'
-    resolved.workspace = undefined
-    resolved.reuseWorkspace = undefined
   }
   newTaskAgentId.value = resolved.agentId ? String(resolved.agentId) : null
   newTaskMode.value = mode

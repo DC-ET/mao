@@ -208,7 +208,6 @@
 
 <script setup lang="ts">
 import { isElectronClient as isElectronClientApi } from '../../utils/platform'
-import { getLocalDeviceId } from '../../utils/device-info'
 import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, nextTick, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import { shouldDeferFocusToSearchJump } from '../../composables/searchJumpFocus'
@@ -1213,16 +1212,9 @@ function handleContinue() {
   emit('continue')
 }
 
-async function handleModeChange(mode: string) {
-  if (mode === 'LOCAL' && !isElectronClientLocal) {
-    if (sessionStore.canCreateLocalDevices().length === 0) {
-      await sessionStore.fetchMyDevices(await getLocalDeviceId())
-    }
-    if (sessionStore.canCreateLocalDevices().length === 0) {
-      ElMessage.warning('请先在电脑上打开桌面客户端或运行 mao-agent local --serve')
-      return
-    }
-  }
+function handleModeChange(mode: string) {
+  // 本地模式始终可切换：设备面板会列出已登记设备及在线 / 离线状态，由用户挑选可用设备与工作区；
+  // 不再因为没有「可远程新建」的设备而把切换拦在云端。
   emit('update:executionMode', mode)
 }
 

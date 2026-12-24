@@ -283,7 +283,6 @@ import RunIndicator from './RunIndicator.vue'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
-import { isElectronClient } from '../../utils/platform'
 import { LOCATE_FLASH_KEY, useMessageLocate } from '../../composables/useMessageLocate'
 import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
@@ -969,10 +968,7 @@ async function handlePermissionLevelChange(level: string) {
 }
 
 function handleNewTaskModeChange(mode: string) {
-  if (mode === 'LOCAL' && !isElectronClient() && sessionStore.canCreateLocalDevices().length === 0) {
-    ElMessage.warning('请先在电脑上打开桌面客户端或运行 mao-agent local --serve')
-    return
-  }
+  // 本地模式始终可切换：没有可用设备时由工作区面板展示设备在线 / 离线状态，不在此拦回云端。
   newTaskMode.value = mode as 'CLOUD' | 'LOCAL'
   // 模式互斥：本地目录与云端工作区来源各只对自己模式有意义，切换即清空对面选择
   //（CLOUD 带入的显式工作区是服务器路径，不能留作本地目录候选；反之本地路径也不能用于 CLOUD）
