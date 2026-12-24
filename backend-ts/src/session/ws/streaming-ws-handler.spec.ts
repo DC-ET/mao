@@ -625,6 +625,8 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         expect(queue.dequeue).not.toHaveBeenCalled();
         expect(dispatch.finish.mock.calls).toEqual([[11, 'first', 'CANCELLED'], [11, 'promoted', 'COMPLETED']]);
         expect(onScheduledTaskQueueConsumed).toHaveBeenCalledExactlyOnceWith(8, 'COMPLETED');
+        expect(dispatch.finish.mock.invocationCallOrder.at(-1))
+          .toBeLessThan(onScheduledTaskQueueConsumed.mock.invocationCallOrder[0]);
       } finally { vi.useRealTimers(); }
     });
 
@@ -698,6 +700,8 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
         expect(dispatch.tryStart).toHaveBeenCalledTimes(1);
         expect(dispatch.finish).toHaveBeenCalledExactlyOnceWith(11, 'old', 'COMPLETED');
         expect(onScheduledTaskQueueConsumed).toHaveBeenCalledExactlyOnceWith(8, 'COMPLETED');
+        expect(dispatch.finish.mock.invocationCallOrder[0])
+          .toBeLessThan(onScheduledTaskQueueConsumed.mock.invocationCallOrder[0]);
       } finally { vi.useRealTimers(); }
     });
   });

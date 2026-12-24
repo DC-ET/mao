@@ -21,6 +21,10 @@ export interface RunIndicatorInput {
   pendingApprovals?: number
   /** 待回答提问数量，> 0 时状态显示「等待你回答」 */
   pendingQuestions?: number
+  /**
+   * 会话相位。主执行仍占用、但相位已经终态时，表示回复已结束、执行权还在收尾。
+   */
+  phase?: string | null
 }
 
 /**
@@ -39,6 +43,7 @@ export type RunIndicatorKind =
   | 'tool'
   | 'streaming'
   | 'thinking'
+  | 'finishing'
   | 'waiting-model'
 
 const KIND_TEXT: Record<Exclude<RunIndicatorKind, 'tool'>, string> = {
@@ -46,8 +51,11 @@ const KIND_TEXT: Record<Exclude<RunIndicatorKind, 'tool'>, string> = {
   'waiting-approval': '等待你审批…',
   streaming: '正在回复…',
   thinking: '正在思考…',
+  finishing: '正在结束本轮…',
   'waiting-model': '正在等待模型响应…',
 }
+
+const TERMINAL_PHASES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'])
 
 export interface RunIndicatorStatus {
   kind: RunIndicatorKind
@@ -65,8 +73,9 @@ export function runIndicatorTone(_kind: RunIndicatorKind, retrying: boolean): Ru
 }
 
 /**
- * 状态文案派生，优先级：需要用户动作 > 工具执行 > 模型输出 > 等待模型。
+ * 状态文案派生，优先级：需要用户动作 > 工具执行 > 模型输出 > 收尾 > 等待模型。
  * 与工具行自带的转圈错开：这里表达的是「整体心跳」，工具跑时点名到具体工具。
+ * 相位已终态而执行权未释放时，不再说「等待模型响应」。
  */
 export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus {
   if ((input.pendingQuestions ?? 0) > 0) {
@@ -85,6 +94,9 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
   if (input.thinking) return { kind: 'thinking', text: KIND_TEXT.thinking }
   if (input.dispatch?.mainState === 'RUNNING' && input.dispatch.queuePausedReason === 'WAKE_RESERVED') {
     return { kind: 'tool', text: processingResultsText }
+  }
+  if (input.phase != null && TERMINAL_PHASES.has(input.phase)) {
+    return { kind: 'finishing', text: KIND_TEXT.finishing }
   }
   return { kind: 'waiting-model', text: KIND_TEXT['waiting-model'] }
 }

@@ -280,6 +280,7 @@ import { ChatDotRound, Loading, WarningFilled, ArrowDown } from '@element-plus/i
 import { useChat, normalizeMessageRole, type ChatMessage, type PendingUploadFile } from '../../composables/useChat'
 import { canEditUserMessage } from '../../composables/chatSessionActions'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import { isMainBusy } from '../../utils/sessionRunState'
 import RunIndicator from './RunIndicator.vue'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useChatQueue } from '../../composables/useChatQueue'
@@ -668,11 +669,11 @@ function openBudgetDrawer() {
 }
 
 const ACTIVE_PHASES: TaskPhase[] = ['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING']
-const agentRunning = computed(() => {
-  if (dispatch.value) return dispatch.value.mainState !== 'IDLE'
-  const phase = sessionId.value ? sessionStore.getSessionPhase(sessionId.value) : null
-  return sending.value || (phase != null && ACTIVE_PHASES.includes(phase))
-})
+const agentRunning = computed(() => isMainBusy({
+  dispatch: dispatch.value,
+  sending: sending.value,
+  phase: sessionId.value ? sessionStore.getSessionPhase(sessionId.value) : null,
+}))
 
 /** 会话处于 CANCELLED 终态且未在执行时，输入框为空显示「继续」按钮（续跑语义同重试） */
 const canContinue = computed(() => {
@@ -690,6 +691,7 @@ const runStatus = computed(() => runIndicatorStatus({
   messages: messages.value,
   pendingApprovals: activePendingApprovals.value.length,
   pendingQuestions: activePendingQuestions.value.length,
+  phase: sessionId.value ? sessionStore.getSessionPhase(sessionId.value) : null,
 }))
 
 const showTypingIndicator = computed(() => shouldShowRunIndicator({

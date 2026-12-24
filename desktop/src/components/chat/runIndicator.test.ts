@@ -49,6 +49,11 @@ describe('runIndicatorStatus', () => {
     expect(runIndicatorStatus({ ...input, messages: [runningTool] }).kind).toBe('tool')
     expect(runIndicatorStatus({ ...input, streaming: true }).kind).toBe('streaming')
     expect(runIndicatorStatus({ ...input, dispatch: { ...dispatch, queuePausedReason: null } }).kind).toBe('waiting-model')
+    expect(runIndicatorStatus({
+      ...input,
+      dispatch: { ...dispatch, queuePausedReason: null },
+      phase: 'COMPLETED',
+    }).text).toBe('正在结束本轮…')
   })
 
   it('等待子代理按快照或活动工具识别，单纯后台执行不转圈', () => {
@@ -106,11 +111,17 @@ describe('runIndicatorStatus', () => {
   it('其余间隙显示等待模型响应', () => {
     expect(runIndicatorStatus({ running: true, messages: [assistant] }).kind).toBe('waiting-model')
   })
+
+  it('相位已终态、执行权未释放时显示结束本轮，不说等待模型', () => {
+    expect(runIndicatorStatus({ running: true, phase: 'COMPLETED', messages: [doneTool] }).kind).toBe('finishing')
+    expect(runIndicatorStatus({ running: true, phase: 'COMPLETED', streaming: true }).kind).toBe('streaming')
+    expect(runIndicatorStatus({ running: true, phase: 'RUNNING', messages: [doneTool] }).kind).toBe('waiting-model')
+  })
 })
 
 describe('runIndicatorTone', () => {
   it('执行全程一律中性灰（含等待回答/等待审批）', () => {
-    for (const kind of ['thinking', 'tool', 'streaming', 'waiting-model', 'waiting-answer', 'waiting-approval'] as const) {
+    for (const kind of ['thinking', 'tool', 'streaming', 'finishing', 'waiting-model', 'waiting-answer', 'waiting-approval'] as const) {
       expect(runIndicatorTone(kind, false), kind).toBe('gray')
     }
   })
