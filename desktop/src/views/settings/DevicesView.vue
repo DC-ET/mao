@@ -27,21 +27,22 @@
           class="device-card"
           :class="{ current: device.current, online: device.online, offline: !device.online }"
         >
-          <!-- 卡片顶部：图标 + 状态指示（点 + 文字紧靠） -->
+          <!-- 卡片顶部：图标 + 当前 / 在线状态 -->
           <div class="card-top">
             <div class="device-icon" :class="devicePlatformKind(device.platform)">
               <DevicePlatformIcon :platform="device.platform" />
             </div>
-            <div class="status-badge" :class="device.online ? 'status-online' : 'status-offline'">
-              <span class="status-dot-sm"></span>
-              {{ device.online ? '在线' : '离线' }}
+            <div class="card-top-badges">
+              <span v-if="device.current" class="badge badge-current">当前</span>
+              <div class="status-badge" :class="device.online ? 'status-online' : 'status-offline'">
+                <span class="status-dot-sm"></span>
+                {{ device.online ? '在线' : '离线' }}
+              </div>
             </div>
           </div>
 
-          <!-- 设备名 + 徽章 -->
           <div class="card-name">
             {{ device.deviceName }}
-            <span v-if="device.current" class="badge badge-current">当前</span>
           </div>
 
           <!-- 元信息 -->
@@ -331,6 +332,13 @@ onUnmounted(() => {
   margin-bottom: 4px;
 }
 
+.card-top-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .device-icon {
   width: 36px;
   height: 36px;
@@ -409,19 +417,20 @@ onUnmounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--aw-ink);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
   line-height: 1.3;
+  word-break: break-word;
 }
 
 .badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
   border-radius: 999px;
   letter-spacing: 0.03em;
+  line-height: 1.2;
+  flex-shrink: 0;
 }
 
 .badge-current {

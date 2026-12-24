@@ -186,4 +186,95 @@ describe('LocalDeviceWorkspacePicker 设备切换竞态', () => {
     expect(icons.map((icon) => icon.getAttribute('data-platform'))).toEqual(['macos', 'windows'])
     app.unmount()
   })
+
+  it('选中路径不在设备工作区列表时置顶显示当前目录', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '/Users/me/bookly' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { platform: 'darwin', current: true })],
+      onlineClients: [],
+    }
+    await flush()
+    const items = [
+      { workspace: '/Users/me/workspace', name: 'workspace', isDefault: false, sessionCount: 9 },
+      { workspace: '/Users/me/yangjiayi', name: 'yangjiayi', isDefault: false, sessionCount: 1 },
+    ]
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce(items)
+    const deviceButton = host.querySelector('.ldw-device') as HTMLButtonElement
+    deviceButton.click()
+    sessionStore.deviceLocalWorkspaces = items
+    await flush()
+
+    const pinned = host.querySelector('.ldw-workspace-pinned') as HTMLButtonElement
+    expect(pinned).toBeTruthy()
+    expect(pinned.classList.contains('on')).toBe(true)
+    expect(pinned.querySelector('.pp-item-name')?.textContent).toBe('bookly')
+    expect(pinned.querySelector('.pp-item-sub')?.textContent).toContain('当前目录 · 尚无任务')
+    const rows = Array.from(host.querySelectorAll('.ldw-workspace'))
+    expect(rows).toHaveLength(3)
+    expect(rows.filter((row) => row.classList.contains('on'))).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('选中路径已在列表中时不重复置顶', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '/Users/me/workspace' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { platform: 'darwin', current: true })],
+      onlineClients: [],
+    }
+    await flush()
+    const items = [
+      { workspace: '/Users/me/workspace', name: 'workspace', isDefault: false, sessionCount: 9 },
+      { workspace: '/Users/me/yangjiayi', name: 'yangjiayi', isDefault: false, sessionCount: 1 },
+    ]
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce(items)
+    const deviceButton = host.querySelector('.ldw-device') as HTMLButtonElement
+    deviceButton.click()
+    sessionStore.deviceLocalWorkspaces = items
+    await flush()
+
+    expect(host.querySelector('.ldw-workspace-pinned')).toBeNull()
+    const rows = Array.from(host.querySelectorAll('.ldw-workspace'))
+    expect(rows).toHaveLength(2)
+    expect(rows.find((row) => row.classList.contains('on'))?.querySelector('.pp-item-name')?.textContent).toBe('workspace')
+    app.unmount()
+  })
+
+  it('空列表但已选新目录时展示置顶行，不报没有可用工作区', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(LocalDeviceWorkspacePicker as any, { modelValue: '/Users/me/bookly' }),
+    })
+    app.mount(host)
+    await flush()
+
+    sessionStore.myDevices = {
+      localDevices: [device('dev-a', { platform: 'darwin', current: true })],
+      onlineClients: [],
+    }
+    await flush()
+    sessionStore.fetchDeviceLocalWorkspaces.mockResolvedValueOnce([])
+    const deviceButton = host.querySelector('.ldw-device') as HTMLButtonElement
+    deviceButton.click()
+    sessionStore.deviceLocalWorkspaces = []
+    await flush()
+
+    expect(host.querySelector('.ldw-empty')).toBeNull()
+    expect(host.querySelector('.ldw-workspace-pinned .pp-item-name')?.textContent).toBe('bookly')
+    app.unmount()
+  })
 })

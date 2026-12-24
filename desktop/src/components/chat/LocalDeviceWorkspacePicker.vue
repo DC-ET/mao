@@ -49,8 +49,33 @@
         <div class="pp-skeleton"></div>
         <div class="pp-skeleton"></div>
       </div>
-      <div v-else-if="workspaces.length === 0" class="ldw-empty">该设备还没有可用工作区</div>
+      <div v-else-if="workspaces.length === 0 && !pinnedRow" class="ldw-empty">该设备还没有可用工作区</div>
       <div v-else class="pp-list" :class="{ 'pp-mobile': isMobile }">
+        <!-- 刚用原生对话框选中、尚无历史任务的目录不在设备列表里；置顶才能看出当前选中项 -->
+        <button
+          v-if="pinnedRow"
+          type="button"
+          class="pp-item ldw-workspace ldw-workspace-pinned on"
+          aria-pressed="true"
+          @click="emit('update:modelValue', pinnedRow.workspace)"
+        >
+          <span class="pp-avatar" :class="`tone-${avatarTone(pinnedRow.workspace)}`">
+            <img
+              v-if="workspaceAvatarUrl(pinnedRow.workspace)"
+              class="pp-avatar-img"
+              :src="workspaceAvatarUrl(pinnedRow.workspace)"
+              alt=""
+            />
+            <svg v-else class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
+            </svg>
+          </span>
+          <span class="pp-item-text">
+            <span class="pp-item-name">{{ pinnedRow.name }}</span>
+            <span class="pp-item-sub">当前目录 · 尚无任务</span>
+          </span>
+          <span class="pp-item-meta">—</span>
+        </button>
         <button
           v-for="item in filteredWorkspaces"
           :key="item.workspace"
@@ -74,7 +99,7 @@
           <span class="pp-item-name">{{ workspaceLabel(item) }}</span>
           <span class="pp-item-meta">{{ workspaceMeta(item) }}</span>
         </button>
-        <div v-if="filteredWorkspaces.length === 0" class="pp-item pp-item-empty">
+        <div v-if="filteredWorkspaces.length === 0 && !pinnedRow" class="pp-item pp-item-empty">
           <span>没有匹配的工作区</span>
         </div>
       </div>
@@ -96,6 +121,7 @@ import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
 import { devicePlatformKind, devicePlatformLabel } from '../../utils/devicePlatform'
 import { resolveAvatarUrl } from '../../utils/avatar'
+import { workspaceTailLabel } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { avatarTone, type AvatarTone } from '../task/sidebarVisual'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
@@ -141,6 +167,18 @@ const filteredWorkspaces = computed(() => {
     const label = workspaceLabel(item).toLowerCase()
     return label.includes(q) || item.workspace.toLowerCase().includes(q)
   })
+})
+
+/** 当前选中路径不在设备工作区列表里时置顶补一行，避免「选了但列表里找不到」。 */
+const pinnedRow = computed(() => {
+  if (workspaceLoading.value) return null
+  const current = (props.modelValue || '').trim()
+  if (!current) return null
+  if (workspaces.value.some((item) => sameWorkspace(current, item.workspace))) return null
+  const name = groupAliases.value[workspaceGroupKey(current)]?.trim() || workspaceTailLabel(current)
+  const q = search.value.trim().toLowerCase()
+  if (q && !name.toLowerCase().includes(q) && !current.toLowerCase().includes(q)) return null
+  return { workspace: current, name }
 })
 
 function sameWorkspace(left?: string, right?: string): boolean {
@@ -269,6 +307,8 @@ onMounted(() => { void loadDevices() })
 .ldw-picker > * { flex: none; }
 .ldw-picker .pp-list { max-height: none; overflow: hidden; }
 .ldw-empty { color: var(--aw-ink-muted-48); font-size: var(--aw-text-fine); padding: 2px 2px 4px; line-height: 1.5; }
+.ldw-workspace-pinned { border-bottom-style: dashed; }
+.ldw-workspace-pinned .pp-item-sub { color: var(--aw-primary); }
 .ws-section-title {
   font-size: var(--aw-text-micro);
   color: var(--aw-ink-muted-48);

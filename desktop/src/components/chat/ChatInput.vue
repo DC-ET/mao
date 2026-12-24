@@ -1223,14 +1223,18 @@ function onLocalWorkspaceChange(workspace: string) {
   emit('update:workspace', workspace)
 }
 
-async function selectWorkspace() {
+async function selectWorkspace(): Promise<boolean> {
   const api = window.electronAPI
   if (api?.selectDirectory) {
     const dir = await api.selectDirectory()
-    if (dir) emit('update:workspace', dir)
-  } else {
-    ElMessage.warning('浏览器端不能选择本地目录，请使用桌面客户端')
+    if (dir) {
+      emit('update:workspace', dir)
+      return true
+    }
+    return false
   }
+  ElMessage.warning('浏览器端不能选择本地目录，请使用桌面客户端')
+  return false
 }
 
 // Auto-fill suggestion text for git workspace mode

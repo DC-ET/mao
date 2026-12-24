@@ -59,6 +59,7 @@
             @update:git-branch="b => emit('update:gitBranch', b)"
             @update:git-choice="v => emit('update:gitChoice', v)"
             @update:workspace="w => emit('update:workspace', w)"
+            @local-directory-picked="configVisible = false"
           />
         </div>
       </WorkspacePanel>
@@ -125,6 +126,7 @@
             @update:git-branch="b => emit('update:gitBranch', b)"
             @update:git-choice="v => emit('update:gitChoice', v)"
             @update:workspace="w => emit('update:workspace', w)"
+            @local-directory-picked="configVisible = false"
             />
           </div>
         </WorkspacePanel>

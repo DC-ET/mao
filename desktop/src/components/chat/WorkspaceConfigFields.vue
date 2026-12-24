@@ -64,13 +64,18 @@ const emit = defineEmits<{
   'update:gitBranch': [branch: string]
   'update:gitChoice': [value: 'reuse' | 'clone' | null]
   'update:workspace': [workspace: string]
+  /** 原生目录对话框选成功：上层收起工作区面板 */
+  'local-directory-picked': []
 }>()
 
 async function selectWorkspace() {
   const api = window.electronAPI
   if (api?.selectDirectory) {
     const dir = await api.selectDirectory()
-    if (dir) emit('update:workspace', dir)
+    if (dir) {
+      emit('update:workspace', dir)
+      emit('local-directory-picked')
+    }
   } else {
     ElMessage.warning('浏览器端不能选择本地目录，请使用桌面客户端')
   }

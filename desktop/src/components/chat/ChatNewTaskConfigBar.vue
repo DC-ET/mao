@@ -130,8 +130,8 @@ const props = defineProps<{
   onGitChoiceChange: (value: 'reuse' | 'clone' | null) => void
   /** 列表选中已有本地工作区 */
   onLocalWorkspaceChange: (workspace: string) => void
-  /** 桌面客户端：原生目录对话框选新目录（内部复用 selectWorkspace） */
-  selectWorkspace: () => void
+  /** 桌面客户端：原生目录对话框选新目录（内部复用 selectWorkspace）；选成功返回 true */
+  selectWorkspace: () => boolean | Promise<boolean>
 }>()
 
 /** LOCAL radio 与居中态面板同一显隐口径：Electron 可挑目录；浏览器需已有本地工作区条目 */
@@ -146,10 +146,10 @@ const localTooltip = computed(() => {
 const pickerVisible = ref(false)
 const localPickerVisible = ref(false)
 
-/** 桌面端「选择其他目录」：调原生对话框，选完收起面板（选择即时生效） */
-function pickLocalDirectory() {
-  props.selectWorkspace()
-  localPickerVisible.value = false
+/** 桌面端「选择其他目录」：调原生对话框；选成功才收起面板，取消则留在列表里 */
+async function pickLocalDirectory() {
+  const picked = await props.selectWorkspace()
+  if (picked) localPickerVisible.value = false
 }
 
 /** 弹层触发钮的摘要文案：显式/通道工作区用 dirName（别名 > 推导标签 > 尾段），其余走 indicator */
