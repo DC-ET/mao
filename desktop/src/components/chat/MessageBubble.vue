@@ -2,7 +2,7 @@
   <div
     :id="messageDomId"
     ref="rootEl"
-    :class="['message-bubble', role, { 'tool-only': isToolOnly, 'message-locate-flash': flashing }]"
+    :class="['message-bubble', role, { 'tool-only': isToolOnly, 'message-locate-flash': flashing, 'shared-other-sender': isOtherSender }]"
     @click="onMessageClick"
     @mouseover="onMessageMouseOver"
     @mouseout="onMessageMouseOut"
@@ -426,17 +426,23 @@ const isSharedSession = computed(() => {
   const sharedId = sessionStore.getSessionEntity(props.sessionId)?.sharedWorkspaceId
   return sharedId != null && Number(sharedId) > 0
 })
+const senderId = computed(() => props.message.sender?.id ?? props.message.senderUserId ?? null)
+const isOwnMessage = computed(() => {
+  const id = senderId.value
+  const me = authStore.user
+  return id != null && me != null && Number(id) === Number(me.id)
+})
 const senderLabel = computed(() => {
   if (!isSharedSession.value || normalizeMessageRole(props.message.role) !== 'user') return ''
   const named = (props.message.sender?.displayName || '').trim()
   if (named) return named
-  const senderId = props.message.sender?.id ?? props.message.senderUserId
-  const me = authStore.user
-  if (senderId != null && me != null && Number(senderId) === Number(me.id)) {
-    return (me.displayName || me.username || '').trim()
-  }
+  if (isOwnMessage.value) return (authStore.user?.displayName || authStore.user?.username || '').trim()
   return ''
 })
+/** 共享会话里其他成员统一着色，本人保持默认主色 */
+const isOtherSender = computed(() =>
+  isSharedSession.value && normalizeMessageRole(props.message.role) === 'user' && !isOwnMessage.value
+)
 const copied = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
 const quoteFloat = ref<{ top: number; left: number; text: string } | null>(null)
@@ -1175,6 +1181,23 @@ async function copyMessage() {
 
 :root[data-theme="dark"] .user-text {
   background: color-mix(in srgb, var(--aw-primary) 22%, var(--aw-canvas));
+}
+
+/* 共享会话：其他成员统一用暖橙色调，与本人主色气泡区分 */
+.message-bubble.shared-other-sender .user-text {
+  background: color-mix(in srgb, #f59e0b 16%, var(--aw-canvas));
+}
+
+:root[data-theme="dark"] .message-bubble.shared-other-sender .user-text {
+  background: color-mix(in srgb, #f59e0b 24%, var(--aw-canvas));
+}
+
+.message-bubble.shared-other-sender .message-sender {
+  color: #b56108;
+}
+
+:root[data-theme="dark"] .message-bubble.shared-other-sender .message-sender {
+  color: #f7b267;
 }
 
 .user-text.collapsed .user-text-content {
