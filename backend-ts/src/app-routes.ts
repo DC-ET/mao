@@ -645,7 +645,8 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       registerDeviceRoutes(api, deps.deviceService);
     }
     if (deps.sharedWorkspaceService != null) {
-      registerSharedWorkspaceRoutes(api, deps.sharedWorkspaceService);
+      // 改名 / 换头像后推给全部成员：与任务面板偏好共用同一个按用户广播的 registry
+      registerSharedWorkspaceRoutes(api, deps.sharedWorkspaceService, { wsRegistry: deps.preferenceEventRegistry ?? null });
     }
     // 浏览器直播回放读取（技术方案 2026-11-22 §4.1）：数据源是会话 runtime 目录（无 DB 表），
     // 归属校验走 sessionService.getSession + userId 比对，与 session.routes 同口径

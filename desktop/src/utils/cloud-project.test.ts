@@ -243,13 +243,20 @@ describe('formatCloudGroupLabel', () => {
     expect(formatCloudGroupLabel(SIGNAL_GROUP_KEY)).toBe('信号哨兵')
   })
 
-  it('labels shared workspace groups from the workspace name', () => {
+  it('labels shared workspace groups from the workspace name, ignoring personal aliases', () => {
     expect(formatCloudGroupLabel('SHARED:12', { title: '协作区' })).toBe('共享工作区 12')
     expect(formatCloudGroupLabel('SHARED:12')).toBe('共享工作区 12')
     rememberSharedWorkspaceName(12, '协作区')
     expect(formatCloudGroupLabel('SHARED:12', { title: '会话标题' })).toBe('协作区')
-    expect(resolveGroupLabel('SHARED:12', { 'SHARED:12': '我的别名' }, { title: '协作区' })).toBe('我的别名')
+    // 名称归工作区所有、成员共用一份：个人别名对共享工作区不生效，改名由管理员写工作区本身
+    expect(resolveGroupLabel('SHARED:12', { 'SHARED:12': '我的别名' }, { title: '协作区' })).toBe('协作区')
+    expect(cloudProjectOptionLabel({ name: '协作区', path: '/x', kind: 'shared', sharedWorkspaceId: 12 }, null, { 'SHARED:12': '我的别名' })).toBe('协作区')
     resetSharedWorkspaceNames()
+  })
+
+  it('keeps personal aliases for non-shared groups', () => {
+    expect(resolveGroupLabel('CLOUD:/opt/mao-data/workspace/projects/alpha', { 'CLOUD:/opt/mao-data/workspace/projects/alpha': '我的项目' })).toBe('我的项目')
+    expect(cloudProjectOptionLabel({ name: 'alpha', path: '/opt/mao-data/workspace/projects/alpha' }, null, { 'CLOUD:/opt/mao-data/workspace/projects/alpha': '我的项目' })).toBe('我的项目')
   })
 })
 

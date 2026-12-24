@@ -6,7 +6,7 @@
  * - 添加成员：已是成员的候选置灰，键盘 ↓ + Enter 可加，不默认高亮首项；
  * - 改角色：乐观更新，失败回滚；把自己降级要先确认；
  * - 搜索竞态：晚返回的旧关键词结果不得覆盖新结果；
- * - 头部：与任务栏分组同源，自定义别名 / 头像优先，抽屉开着时改也同步。
+ * - 头部：显示工作区自己的名称与头像（成员共用一份），改名 / 换头像事件到达即同步。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
@@ -21,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api', () => ({ api: mocks.api }))
 vi.mock('../../stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 
-import { resetTaskPanelPrefs, useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
+import { resetSharedWorkspaceAvatars } from '../../utils/sharedWorkspaceAvatars'
+import { resetSharedWorkspaceNames } from '../../utils/sharedWorkspaceNames'
+import { applySharedWorkspaceUpdate } from '../../utils/sharedWorkspaceUpdate'
 import SharedWorkspaceMembersDrawer from './SharedWorkspaceMembersDrawer.vue'
 
 const WS_ID = 12
@@ -34,6 +36,7 @@ const DEBOUNCE_MS = 250
 const workspace = (role: 'ADMIN' | 'MEMBER') => ({
   id: WS_ID,
   name: 'ET共享',
+  avatarUrl: null,
   workspacePath: '/data/shared/12',
   creatorUserId: CREATOR,
   role,
@@ -150,8 +153,9 @@ describe('SharedWorkspaceMembersDrawer', () => {
 
   afterEach(() => {
     unmount()
-    // 别名 / 头像是模块级共享状态（任务面板偏好），用例之间必须清干净
-    resetTaskPanelPrefs()
+    // 名称 / 头像是模块级共享表（任务栏、选择器、抽屉共用），用例之间必须清干净
+    resetSharedWorkspaceNames()
+    resetSharedWorkspaceAvatars()
     vi.restoreAllMocks()
   })
 
@@ -186,22 +190,21 @@ describe('SharedWorkspaceMembersDrawer', () => {
     expect(q('.sw-tile img')).toBeNull()
   })
 
-  it('头部与任务栏同源：自定义别名和头像优先，抽屉开着时改也立刻同步', async () => {
+  it('头部显示工作区自己的名称与头像，改名 / 换头像事件到达即同步', async () => {
     mockApi({ role: 'ADMIN' })
-    const { groupAliases, groupAvatars } = useTaskPanelPrefs()
-    groupAliases.value = { [`SHARED:${WS_ID}`]: '共享' }
-    groupAvatars.value = { [`SHARED:${WS_ID}`]: 'https://cdn.example.com/logo.png' }
     await mount()
+    expect(q('.sw-title')?.textContent).toBe('ET共享')
 
+    // 管理员在任务栏改名、换头像：服务端推来事件，抽屉开着也立刻跟着变
+    applySharedWorkspaceUpdate({ workspaceId: WS_ID, name: '共享', avatarUrl: 'https://cdn.example.com/logo.png' })
+    await flush()
     expect(q('.sw-title')?.textContent).toBe('共享')
     expect(q('.sw-tile img')?.getAttribute('src')).toBe('https://cdn.example.com/logo.png')
     expect(q('.sw-tile .sw-tile-glyph')).toBeNull()
 
-    // 抽屉开着时在任务栏改别名、清掉头像：头部跟着变，不用重开
-    groupAliases.value = { [`SHARED:${WS_ID}`]: '新名字' }
-    groupAvatars.value = {}
+    // 恢复默认头像
+    applySharedWorkspaceUpdate({ workspaceId: WS_ID, name: '共享', avatarUrl: null })
     await flush()
-    expect(q('.sw-title')?.textContent).toBe('新名字')
     expect(q('.sw-tile img')).toBeNull()
     expect(q('.sw-tile .sw-tile-glyph')).toBeTruthy()
   })
@@ -283,7 +286,7 @@ describe('SharedWorkspaceMembersDrawer', () => {
     // 选项顺序固定为「管理员、成员」：成员行的当前角色是第 2 项
     expect(opts[0].getAttribute('aria-selected')).toBe('false')
     expect(opts[1].getAttribute('aria-selected')).toBe('true')
-    expect(opts[0].textContent).toContain('可以添加成员、修改成员角色')
+    expect(opts[0].textContent).toContain('可以修改名称与头像、添加成员、修改成员角色')
     expect(opts[1].textContent).toContain('可以在此工作区协作')
 
     opts[0].click()

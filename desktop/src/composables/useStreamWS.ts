@@ -20,6 +20,7 @@ import { currentPageVersion, resolveClientVersion } from '../utils/client-versio
 import { getLocalDeviceInfo } from '../utils/device-info'
 import { updateSideTaskTabTitleFor } from './useCenterTabs'
 import { applyRemoteTaskPanelUpdate } from './useTaskPanelPrefs'
+import { applySharedWorkspaceUpdate } from '../utils/sharedWorkspaceUpdate'
 import { setupTrayActivity } from './useTrayActivity'
 import { ensureDesktopShellBridgeFromWs } from './useDesktopShell'
 import { resolveFileChangeWorkspace } from '../utils/file-change-workspace'
@@ -1566,6 +1567,12 @@ export function useStreamWS() {
       // 而偏好只在进入面板时拉一次。不处理这条帧，已打开的面板会一直显示旧工作区头像。
       case 'task_panel_updated':
         void applyRemoteTaskPanelUpdate(data?.version)
+        break
+
+      // 共享工作区改名 / 换头像：名称与头像归工作区所有、成员共用一份，
+      // 管理员改完后服务端推给全部成员，在线成员立刻跟着变，不必等下次刷新。
+      case 'shared_workspace_updated':
+        applySharedWorkspaceUpdate(data)
         break
 
       case 'context_window':

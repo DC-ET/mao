@@ -229,65 +229,68 @@
         </svg>
         <span class="context-menu-label">移出折叠区</span>
       </div>
-      <div class="context-menu-divider" role="separator"></div>
-      <div
-        v-if="isGroupRenameable(groupContextMenu.key)"
-        class="context-menu-item"
-        role="menuitem"
-        tabindex="-1"
-        @click="menuRenameGroup"
-      >
-        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M11.35 2.4a1.45 1.45 0 0 1 2.05 2.05L5.7 12.15 2.75 13l.85-2.95 7.75-7.65Z" />
-          <path d="M9.9 3.85 11.95 5.9" />
-        </svg>
-        <span class="context-menu-label">重命名</span>
-      </div>
-      <div
-        v-if="hasGroupAlias(groupContextMenu.key)"
-        class="context-menu-item"
-        role="menuitem"
-        tabindex="-1"
-        @click="menuResetGroup"
-      >
-        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M3.25 6.5a5 5 0 1 1 .9 4.65" />
-          <path d="M3.25 3.25v3.25h3.25" />
-        </svg>
-        <span class="context-menu-label">重置名称</span>
-      </div>
-      <div
-        v-if="showGroupAvatarDivider"
-        class="context-menu-divider"
-        role="separator"
-      ></div>
-      <div
-        class="context-menu-item"
-        role="menuitem"
-        tabindex="-1"
-        @click="menuChangeGroupAvatar"
-      >
-        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.2" />
-          <circle cx="5.9" cy="6.4" r="1.1" />
-          <path d="M13.25 10.75 9.5 7 3.25 12.75" />
-        </svg>
-        <span class="context-menu-label">更换头像</span>
-      </div>
-      <div
-        v-if="hasGroupAvatar(groupContextMenu.key)"
-        class="context-menu-item"
-        role="menuitem"
-        tabindex="-1"
-        @click="menuResetGroupAvatar"
-      >
-        <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.75" />
-          <circle cx="8" cy="6.35" r="1.8" />
-          <path d="M4.7 12.45a3.7 3.7 0 0 1 6.6 0" />
-        </svg>
-        <span class="context-menu-label">恢复默认头像</span>
-      </div>
+      <!-- 名称 / 头像区：共享工作区只有管理员能改，普通成员整段不显示（折叠 / 移出折叠区不受影响） -->
+      <template v-if="canEditGroup">
+        <div class="context-menu-divider" role="separator"></div>
+        <div
+          v-if="isGroupRenameable(groupContextMenu.key)"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuRenameGroup"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M11.35 2.4a1.45 1.45 0 0 1 2.05 2.05L5.7 12.15 2.75 13l.85-2.95 7.75-7.65Z" />
+            <path d="M9.9 3.85 11.95 5.9" />
+          </svg>
+          <span class="context-menu-label">重命名</span>
+        </div>
+        <div
+          v-if="hasGroupAlias(groupContextMenu.key)"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuResetGroup"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.25 6.5a5 5 0 1 1 .9 4.65" />
+            <path d="M3.25 3.25v3.25h3.25" />
+          </svg>
+          <span class="context-menu-label">重置名称</span>
+        </div>
+        <div
+          v-if="showGroupAvatarDivider"
+          class="context-menu-divider"
+          role="separator"
+        ></div>
+        <div
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuChangeGroupAvatar"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.2" />
+            <circle cx="5.9" cy="6.4" r="1.1" />
+            <path d="M13.25 10.75 9.5 7 3.25 12.75" />
+          </svg>
+          <span class="context-menu-label">更换头像</span>
+        </div>
+        <div
+          v-if="hasGroupAvatar(groupContextMenu.key)"
+          class="context-menu-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="menuResetGroupAvatar"
+        >
+          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.75" />
+            <circle cx="8" cy="6.35" r="1.8" />
+            <path d="M4.7 12.45a3.7 3.7 0 0 1 6.6 0" />
+          </svg>
+          <span class="context-menu-label">恢复默认头像</span>
+        </div>
+      </template>
     </div>
   </Teleport>
 </template>
@@ -331,6 +334,8 @@ const props = defineProps<{
   menuUnfoldGroup: () => void
   hasGroupAlias: (key: string) => boolean
   hasGroupAvatar: (key: string) => boolean
+  /** 能不能改该分组的名称 / 头像（共享工作区仅管理员）；不传视为都能改 */
+  canEditGroupIdentity?: (key: string) => boolean
   /** 会话头像动作：仅任务栏会话菜单传入（SideTaskList 等复用方不传则整组隐藏） */
   hasSessionAvatar?: boolean
   menuChangeAvatar?: () => void
@@ -346,6 +351,8 @@ const groupMenuRef = ref<HTMLDivElement | null>(null)
 
 const sessionPos = ref<ContextMenuPosition>({ x: 0, y: 0, originX: 'left', originY: 'top' })
 const groupPos = ref<ContextMenuPosition>({ x: 0, y: 0, originX: 'left', originY: 'top' })
+
+const canEditGroup = computed(() => props.canEditGroupIdentity?.(props.groupContextMenu.key) ?? true)
 
 const showGroupAvatarDivider = computed(() => {
   const key = props.groupContextMenu.key

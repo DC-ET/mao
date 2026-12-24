@@ -4,6 +4,8 @@ import type { Db } from '../db/db.js';
 export interface SharedWorkspaceRow {
   id: number;
   name: string;
+  /** 自定义头像 URL；null / undefined 表示未设置（老行或未迁移时可能缺列值）。 */
+  avatarUrl?: string | null;
   creatorUserId: number;
   workspacePath: string;
   createdAt?: string | null;
@@ -62,10 +64,23 @@ export class SharedWorkspaceRepository {
     );
   }
 
-  async updateName(id: number, name: string): Promise<void> {
+  /** 改名 / 换头像：只更新传入的字段，avatarUrl 传 null 表示恢复默认头像。 */
+  async updateProfile(id: number, patch: { name?: string; avatarUrl?: string | null }): Promise<void> {
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (patch.name !== undefined) {
+      sets.push('name = ?');
+      params.push(patch.name);
+    }
+    if (patch.avatarUrl !== undefined) {
+      sets.push('avatar_url = ?');
+      params.push(patch.avatarUrl);
+    }
+    if (sets.length === 0) return;
+    params.push(id);
     await this.db.execute(
-      'UPDATE `shared_workspace` SET name = ? WHERE id = ?',
-      [name, id],
+      `UPDATE \`shared_workspace\` SET ${sets.join(', ')} WHERE id = ?`,
+      params,
     );
   }
 

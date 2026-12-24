@@ -29,6 +29,8 @@ export interface CloudProject {
   kind?: 'project' | 'channel' | 'shared'
   sharedWorkspaceId?: number
   role?: 'ADMIN' | 'MEMBER'
+  /** 共享工作区自定义头像（归工作区所有，成员共用一份）；null 表示未设置。 */
+  avatarUrl?: string | null
   /** 通道标识（kind === 'channel' 时存在）。 */
   channel?: WorkspaceChannel
   /** 通道会话类型（kind === 'channel' 时存在）。 */

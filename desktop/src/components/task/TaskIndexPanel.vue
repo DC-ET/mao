@@ -304,6 +304,7 @@
                   :title="groupAvatarActionTitle(viewingGroup.key)"
                   :aria-label="groupAvatarActionTitle(viewingGroup.key)"
                   :disabled="uploadingGroupAvatar"
+                  :aria-disabled="canEditGroupIdentity(viewingGroup.key) ? undefined : 'true'"
                   @click="pickGroupAvatar"
                   @contextmenu.prevent="resetViewingGroupAvatar"
                 >
@@ -538,6 +539,7 @@
       :menu-unfold-group="menuUnfoldGroup"
       :has-group-alias="hasGroupAlias"
       :has-group-avatar="hasGroupAvatar"
+      :can-edit-group-identity="canEditGroupIdentity"
     />
 
     <!-- 头像上传入口：工作区（第二层头像按钮 / 分组菜单「更换头像」）与会话（右键「更换头像」）共用同一校验口径。
@@ -573,12 +575,14 @@ import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim,
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
+import { api } from '../../api'
 import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isSharedGroupKey, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
-import { sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
+import { rememberSharedWorkspaceName, sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
+import { rememberSharedWorkspaceAvatar, sharedWorkspaceAvatarsVersion, sharedWorkspaceAvatarUrl } from '../../utils/sharedWorkspaceAvatars'
 import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
 import { planGroupReveal } from '../../utils/taskSidebarReveal'
 import { composeStandardGroups } from '../../utils/taskSidebarFold'
@@ -1043,7 +1047,34 @@ async function onSessionAvatarPicked(event: Event) {
 }
 
 function hasGroupAlias(key: string): boolean {
+  // 共享工作区的名称归工作区所有，个人别名不生效
+  if (isSharedGroupKey(key)) return false
   return !!groupAliases.value[key]?.trim()
+}
+
+/**
+ * 能不能改这个分组的名称 / 头像：普通分组人人可改自己的视图；
+ * 共享工作区归工作区所有，只有管理员能改（后端同样拦截，角色未知时按不可改处理）。
+ */
+function canEditGroupIdentity(key: string): boolean {
+  const sharedId = sharedWorkspaceIdFromGroupKey(key)
+  if (sharedId == null) return true
+  return sessionStore.getSharedWorkspaceRole(sharedId) === 'ADMIN'
+}
+
+/**
+ * 共享工作区改名 / 换头像：写工作区本身，服务端随后推给全部成员。
+ * 这里先按返回值更新本地的名称 / 头像表，不必等事件；失败提示由 api 拦截器统一弹出。
+ */
+async function updateSharedWorkspace(sharedId: number, patch: { name?: string; avatarUrl?: string | null }): Promise<void> {
+  try {
+    const { data } = await api.patch(`/shared-workspaces/${sharedId}`, patch)
+    rememberSharedWorkspaceName(sharedId, data?.name)
+    rememberSharedWorkspaceAvatar(sharedId, data?.avatarUrl)
+    sessionStore.invalidateCloudProjectsCache?.()
+  } catch {
+    // 失败提示由 api 拦截器统一弹出
+  }
 }
 
 function hasGroupAvatar(key: string): boolean {
@@ -1053,6 +1084,12 @@ function hasGroupAvatar(key: string): boolean {
 function groupAvatarUrl(key: string): string | undefined {
   // 接口头像异步到达：读版本号建立依赖，名称表更新后头像重算。
   void channelLabelsVersion.value
+  const sharedId = sharedWorkspaceIdFromGroupKey(key)
+  if (sharedId != null) {
+    // 共享工作区：头像归工作区所有，成员共用一份（个人上传的头像不再覆盖）
+    void sharedWorkspaceAvatarsVersion.value
+    return resolveAvatarUrl(sharedWorkspaceAvatarUrl(sharedId))
+  }
   // 用户上传的头像优先；未上传时用飞书接口头像（机器人头像 / 群头像），再回退默认图标。
   const uploaded = resolveAvatarUrl(groupAvatars.value[key])
   if (uploaded) return uploaded
@@ -1067,6 +1104,7 @@ function groupWorkspacePathOf(key: string): string | null {
 }
 
 function groupAvatarActionTitle(key: string): string {
+  if (!canEditGroupIdentity(key)) return '仅管理员可修改工作区头像'
   return hasGroupAvatar(key) ? '点击更换头像，右键恢复默认' : '点击上传头像'
 }
 
@@ -1077,7 +1115,13 @@ const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024
 const pendingGroupAvatarKey = ref('')
 
 function pickGroupAvatar() {
-  pendingGroupAvatarKey.value = viewingGroupKey.value || ''
+  const key = viewingGroupKey.value || ''
+  // 非管理员不置 disabled：按钮保持可悬停，点了给一句原因，比一个没反应的灰按钮好懂
+  if (!canEditGroupIdentity(key)) {
+    ElMessage.warning('仅管理员可修改工作区头像')
+    return
+  }
+  pendingGroupAvatarKey.value = key
   groupAvatarInput.value?.click()
 }
 
@@ -1085,14 +1129,23 @@ function pickGroupAvatar() {
 function menuChangeGroupAvatar() {
   const key = groupContextMenu.key
   closeGroupContextMenu()
-  if (!key) return
+  if (!key || !canEditGroupIdentity(key)) return
   pendingGroupAvatarKey.value = key
   groupAvatarInput.value?.click()
 }
 
-function resetViewingGroupAvatar() {
+async function resetViewingGroupAvatar() {
   const key = viewingGroupKey.value
   if (!key || !hasGroupAvatar(key)) return
+  if (!canEditGroupIdentity(key)) {
+    ElMessage.warning('仅管理员可修改工作区头像')
+    return
+  }
+  const sharedId = sharedWorkspaceIdFromGroupKey(key)
+  if (sharedId != null) {
+    await updateSharedWorkspace(sharedId, { avatarUrl: null })
+    return
+  }
   setGroupAvatar(key, null)
   ElMessage.success('已恢复默认头像')
 }
@@ -1102,7 +1155,7 @@ async function onGroupAvatarPicked(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   const key = pendingGroupAvatarKey.value
-  if (!file || !key) return
+  if (!file || !key || !canEditGroupIdentity(key)) return
   const allowed = /^image\/(jpeg|png|webp)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
   if (!allowed) {
     ElMessage.warning('请选择 jpg、png 或 webp 图片')
@@ -1120,7 +1173,12 @@ async function onGroupAvatarPicked(event: Event) {
       if (url) ElMessage.warning('头像地址无效，请重新上传')
       return
     }
-    setGroupAvatar(key, url)
+    const sharedId = sharedWorkspaceIdFromGroupKey(key)
+    if (sharedId != null) {
+      await updateSharedWorkspace(sharedId, { avatarUrl: url })
+    } else {
+      setGroupAvatar(key, url)
+    }
   } finally {
     uploadingGroupAvatar.value = false
   }
@@ -1128,7 +1186,7 @@ async function onGroupAvatarPicked(event: Event) {
 
 /** 存在别名时 tooltip 提示真实推导名，避免用户忘记别名对应的目录/渠道身份。 */
 function groupAliasTooltip(key: string): string {
-  const alias = groupAliases.value[key]?.trim()
+  const alias = isSharedGroupKey(key) ? '' : groupAliases.value[key]?.trim()
   if (!alias) return ''
   // 推导名需带 group 内 session：飞书/钉钉标签依赖 agentName，缺省会显示「未知 Agent」
   const group = groupedSessions.value.find((g) => g.key === key)
@@ -1156,15 +1214,21 @@ function menuRenameGroup() {
 function menuResetGroup() {
   const key = groupContextMenu.key
   closeGroupContextMenu()
-  if (!key) return
+  // 共享工作区没有个人别名可重置（菜单项也不显示）
+  if (!key || isSharedGroupKey(key)) return
   resetGroupAlias(key)
   ElMessage.success('已恢复默认名称')
 }
 
-function menuResetGroupAvatar() {
+async function menuResetGroupAvatar() {
   const key = groupContextMenu.key
   closeGroupContextMenu()
-  if (!key) return
+  if (!key || !canEditGroupIdentity(key)) return
+  const sharedId = sharedWorkspaceIdFromGroupKey(key)
+  if (sharedId != null) {
+    await updateSharedWorkspace(sharedId, { avatarUrl: null })
+    return
+  }
   setGroupAvatar(key, null)
   ElMessage.success('已恢复默认头像')
 }
@@ -1192,6 +1256,7 @@ function closeGroupContextMenu() {
 }
 
 function startGroupRename(key: string) {
+  if (!canEditGroupIdentity(key)) return
   // 顺手关掉可能打开的会话右键菜单，避免两个浮层叠加
   closeContextMenu()
   renamingGroupKey.value = key
@@ -1218,6 +1283,16 @@ async function confirmGroupRename() {
   const key = renamingGroupKey.value
   const value = renamingValue.value.trim()
   if (!key) return
+  const sharedId = sharedWorkspaceIdFromGroupKey(key)
+  if (sharedId != null) {
+    // 共享工作区：改名写工作区本身，全部成员一起变。空值不是「重置」（工作区名不能为空），直接收起；
+    // 没变化就不发请求。
+    renamingGroupKey.value = null
+    renamingValue.value = ''
+    if (!value || value === resolveGroupLabel(key, groupAliases.value)) return
+    await updateSharedWorkspace(sharedId, { name: value })
+    return
+  }
   // 别名保存在本地偏好（renamedGroup 走 300ms 防抖 PUT），无异步失败路径；空值等价于重置。
   if (value) {
     renameGroup(key, value)

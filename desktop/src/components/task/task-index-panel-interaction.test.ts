@@ -194,7 +194,10 @@ vi.mock('../../utils/imageUpload', () => ({ uploadImages: vi.fn(async () => ['/u
 
 import { createApp } from 'vue'
 import TaskIndexPanel from './TaskIndexPanel.vue'
+import { api } from '../../api'
 import { uploadImages } from '../../utils/imageUpload'
+import { resetSharedWorkspaceAvatars } from '../../utils/sharedWorkspaceAvatars'
+import { resetSharedWorkspaceNames } from '../../utils/sharedWorkspaceNames'
 import { createSessionListFilterModule } from '../../stores/session/listFilter'
 
 const filterSessionsMock = filterSessionsSpy
@@ -328,6 +331,10 @@ beforeEach(() => {
   store.getSessionEntity.mockImplementation(findEntity)
   filterSessionsMock.mockReset()
   filterSessionsMock.mockImplementation(async () => ({ items: [], matches: {}, partial: false, scannedSessions: 0 }))
+  // 共享工作区：默认管理员视角；名称 / 头像共享表每个用例从空起步
+  store.getSharedWorkspaceRole.mockReturnValue('ADMIN')
+  resetSharedWorkspaceNames()
+  resetSharedWorkspaceAvatars()
 })
 
 describe('TaskIndexPanel 多选批量归档交互', () => {
@@ -1268,6 +1275,87 @@ describe('TaskIndexPanel 分组菜单「更换头像」', () => {
     await tick()
     expect(uploadImages).toHaveBeenCalledTimes(1)
     expect(setGroupAvatarSpy).toHaveBeenCalledWith('LOCAL:/tmp/workspace', '/uploads/avatar-a.png')
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 共享工作区名称与头像（归工作区所有，成员共用一份）', () => {
+  const sharedRow = (id: string) => ({
+    ...row(id),
+    sharedWorkspaceId: 12,
+    workspace: '/opt/mao-data/workspace/shared-workspaces/12',
+    projectKey: 'shared-workspace-12',
+  })
+
+  async function openSharedGroupMenu(host: HTMLElement) {
+    const header = q(host, '.pane-groups .group-header')!
+    header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
+    await tick()
+  }
+
+  it('管理员改名写工作区本身（PATCH），不写个人别名', async () => {
+    store.sessions = [sharedRow('1')]
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: { id: 12, name: '新名字', avatarUrl: null } } as never)
+    const { host, app } = mountPanel()
+    await tick()
+    await openSharedGroupMenu(host)
+    menuItem('重命名')!.click()
+    await tick()
+
+    const input = q(host, '.group-rename-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    input.value = '新名字'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+
+    expect(patch).toHaveBeenCalledWith('/shared-workspaces/12', { name: '新名字' })
+    patch.mockRestore()
+    app.unmount()
+  })
+
+  it('管理员换头像写工作区本身（PATCH），不写个人偏好', async () => {
+    store.sessions = [sharedRow('1')]
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: { id: 12, name: '共享工作区 12', avatarUrl: '/uploads/avatar-a.png' } } as never)
+    const { host, app } = mountPanel()
+    await tick()
+    await openSharedGroupMenu(host)
+    menuItem('更换头像')!.click()
+    await tick()
+
+    const input = q(host, '.group-avatar-input') as HTMLInputElement
+    const good = new File(['x'], 'a.png', { type: 'image/png' })
+    Object.defineProperty(input, 'files', { value: [good], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await tick()
+
+    expect(uploadImages).toHaveBeenCalledTimes(1)
+    expect(patch).toHaveBeenCalledWith('/shared-workspaces/12', { avatarUrl: '/uploads/avatar-a.png' })
+    expect(setGroupAvatarSpy).not.toHaveBeenCalled()
+    patch.mockRestore()
+    app.unmount()
+  })
+
+  it('普通成员：分组菜单没有重命名与头像入口，折叠照常', async () => {
+    store.sessions = [sharedRow('1')]
+    store.getSharedWorkspaceRole.mockReturnValue('MEMBER')
+    const { host, app } = mountPanel()
+    await tick()
+    await openSharedGroupMenu(host)
+
+    expect(menuItem('重命名')).toBeUndefined()
+    expect(menuItem('更换头像')).toBeUndefined()
+    expect(menuItem('折叠工作区')).toBeTruthy()
+
+    // 第二层头像按钮：标为不可用，点击只给原因，不弹文件选择。
+    // 菜单开着时第一击只关菜单，第二击才进入分组。
+    await openGroup(host)
+    await openGroup(host)
+    const btn = q(host, '.l2-avatar-btn') as HTMLButtonElement
+    expect(btn.getAttribute('aria-disabled')).toBe('true')
+    btn.click()
+    await tick()
+    expect(messageWarning).toHaveBeenCalledWith('仅管理员可修改工作区头像')
     app.unmount()
   })
 })

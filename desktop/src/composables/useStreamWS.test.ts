@@ -801,6 +801,31 @@ describe('useStreamWS task_panel_updated（别端改偏好后同步头像/别名
   })
 })
 
+describe('useStreamWS shared_workspace_updated（管理员改名 / 换头像后同步给成员）', () => {
+  it('收到帧后把载荷交给共享工作区同步入口（sessionId=null 也不丢帧）', async () => {
+    const syncMod = await import('../utils/sharedWorkspaceUpdate')
+    const spy = vi.spyOn(syncMod, 'applySharedWorkspaceUpdate').mockImplementation(() => {})
+
+    const { useStreamWS } = (await import('./useStreamWS')) as any
+    const { connect } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+
+    sockets[0].onmessage?.({
+      target: sockets[0],
+      data: JSON.stringify({
+        type: 'shared_workspace_updated',
+        sessionId: null,
+        data: { workspaceId: 12, name: '共享', avatarUrl: '/uploads/7/a.png' },
+      }),
+    })
+
+    expect(spy).toHaveBeenCalledWith({ workspaceId: 12, name: '共享', avatarUrl: '/uploads/7/a.png' })
+    spy.mockRestore()
+  })
+})
+
 describe('useStreamWS session_already_running（拒绝帧不得被 stale 过滤吞掉）', () => {
   it('占用方运行中本端发送被拒时，pendingCallbacks.reject 必须被调用', async () => {
     const { connect, subscribe, setActiveExecution, pendingCallbacks } = useStreamWS()

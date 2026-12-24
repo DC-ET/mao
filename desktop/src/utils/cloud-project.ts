@@ -204,6 +204,7 @@ export interface CloudProjectOption {
 /**
  * 工作区下拉展示名：通道分组别名 > 项目分组别名 > 原始 key。
  * 与任务面板分组别名同源，用户在左侧重命名后下拉同步更新。
+ * 共享工作区例外：名称归工作区所有、成员共用一份，不吃个人别名。
  */
 export function cloudProjectOptionLabel(
   project: CloudProjectOption,
@@ -212,10 +213,7 @@ export function cloudProjectOptionLabel(
 ): string {
   const channelLabel = channelWorkspaceLabel(project.path, project.name, agentId, aliases)
   if (channelLabel) return channelLabel
-  if (project.kind === 'shared') {
-    const id = project.sharedWorkspaceId ?? Number(project.name)
-    return aliases?.[`SHARED:${id}`]?.trim() || project.name
-  }
+  if (project.kind === 'shared') return project.name
   return aliases?.[`CLOUD:${project.path}`]?.trim() || project.name
 }
 
@@ -462,6 +460,7 @@ export function isGroupRenameable(key: string): boolean {
 /**
  * 分组显示名：用户别名 > 路径推导名。
  * 全部分组均可设别名；无别名或别名为空白时回落推导名。
+ * 共享工作区例外：名称归工作区所有、成员共用一份，不吃个人别名（改名由管理员写工作区本身）。
  */
 export function resolveGroupLabel(
   key: string,
@@ -469,7 +468,7 @@ export function resolveGroupLabel(
   session?: { agentName?: string | null; title?: string | null; projectKey?: string; executionMode?: string; workspace?: string | null }
 ): string {
   const fallback = formatFallbackGroupLabel(key, session)
-  if (!isGroupRenameable(key)) return fallback
+  if (!isGroupRenameable(key) || isSharedGroupKey(key)) return fallback
   const alias = aliases[key]?.trim()
   return alias ? alias : fallback
 }

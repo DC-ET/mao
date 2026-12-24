@@ -191,7 +191,8 @@ import SharedWorkspaceGlyph from '../common/SharedWorkspaceGlyph.vue'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
-import { rememberSharedWorkspaceName } from '../../utils/sharedWorkspaceNames'
+import { rememberSharedWorkspaceName, sharedWorkspaceDisplayName } from '../../utils/sharedWorkspaceNames'
+import { sharedWorkspaceAvatarUrl } from '../../utils/sharedWorkspaceAvatars'
 import GitCloneUrlField from './GitCloneUrlField.vue'
 import './workspace-picker-list.css'
 
@@ -244,7 +245,8 @@ const fieldSize = computed(() => (props.isMobile ? 'large' : 'small'))
 
 const projects = computed<CloudProject[]>(() => props.cloudProjects ?? [])
 
-// 展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新；头像同理走 groupAvatars
+// 展示名与任务面板分组别名同源：通道工作区重命名后这里同步更新；头像同理走 groupAvatars。
+// 共享工作区例外：名称与头像归工作区所有、成员共用一份，读共享表（WS 事件到达即更新）。
 const { groupAliases, groupAvatars, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
@@ -258,7 +260,14 @@ function workspaceIconKind(p: CloudProject): GroupIconKind {
   return groupIconKind(workspaceGroupKey(p))
 }
 
+/** 共享工作区条目 → 工作区 id；非共享条目返回 null。 */
+function sharedIdOf(p: CloudProjectOption): number | null {
+  return p.kind === 'shared' && p.sharedWorkspaceId != null ? p.sharedWorkspaceId : null
+}
+
 function workspaceAvatarUrl(p: CloudProject): string | undefined {
+  const sharedId = sharedIdOf(p)
+  if (sharedId != null) return resolveAvatarUrl(sharedWorkspaceAvatarUrl(sharedId))
   return resolveAvatarUrl(groupAvatars.value[workspaceGroupKey(p)])
 }
 
@@ -286,6 +295,8 @@ function clearExplicitWorkspace() {
 function projectLabel(p: CloudProjectOption): string {
   // 通道工作区展示名异步到达：读版本号建立依赖，名称表更新后重新计算。
   void channelLabelsVersion.value
+  const sharedId = sharedIdOf(p)
+  if (sharedId != null) return sharedWorkspaceDisplayName(sharedId) || p.name
   return cloudProjectOptionLabel(p, props.agentId, groupAliases.value)
 }
 

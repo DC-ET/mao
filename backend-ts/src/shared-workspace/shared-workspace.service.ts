@@ -7,12 +7,15 @@ import type {
 } from '@mao/contracts';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import { isStoredAvatarUrl } from '../common/avatar-url.js';
 import type { User } from '../user/types.js';
 import { ensureSharedWorkspaceDirectory } from './shared-workspace-path.js';
 import type { SharedWorkspaceRepository, SharedWorkspaceRow } from './shared-workspace.repository.js';
 
 const NAME_MIN = 1;
 const NAME_MAX = 64;
+/** 头像地址上限：与 shared_workspace.avatar_url 列宽一致（VARCHAR(1024)）。 */
+const AVATAR_URL_MAX = 1024;
 const CANDIDATE_LIMIT = 20;
 
 export interface SharedWorkspaceUserLookup {
@@ -73,10 +76,23 @@ export class SharedWorkspaceService {
     return rows.map((row) => toWorkspaceVO(row, row.role));
   }
 
-  async rename(userId: number, workspaceId: number, rawName: unknown): Promise<SharedWorkspaceVO> {
+  /**
+   * 改名 / 换头像：两者都归工作区所有，全部成员共用同一份，因此只允许管理员改。
+   * patch 里没传的字段保持不变；avatarUrl 传 null 或空串表示恢复默认头像。
+   */
+  async update(
+    userId: number,
+    workspaceId: number,
+    patch: { name?: unknown; avatarUrl?: unknown },
+  ): Promise<SharedWorkspaceVO> {
     const membership = await this.requireAdmin(userId, workspaceId);
-    const name = normalizeName(rawName);
-    await this.repo.updateName(workspaceId, name);
+    const update: { name?: string; avatarUrl?: string | null } = {};
+    if (patch.name !== undefined) update.name = normalizeName(patch.name);
+    if (patch.avatarUrl !== undefined) update.avatarUrl = normalizeAvatarUrl(patch.avatarUrl);
+    if (update.name === undefined && update.avatarUrl === undefined) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '没有需要修改的内容');
+    }
+    await this.repo.updateProfile(workspaceId, update);
     const row = await this.requireWorkspace(workspaceId);
     return toWorkspaceVO(row, membership.role);
   }
@@ -192,10 +208,25 @@ export function normalizeName(rawName: unknown): string {
   return name;
 }
 
+/** 头像地址：null / 空串 = 恢复默认头像；其余必须是上传接口返回的站内路径或 http(s) 公开地址。 */
+export function normalizeAvatarUrl(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '头像地址无效');
+  }
+  const url = raw.trim();
+  if (url === '') return null;
+  if (url.length > AVATAR_URL_MAX || !isStoredAvatarUrl(url)) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '头像地址无效');
+  }
+  return url;
+}
+
 function toWorkspaceVO(row: SharedWorkspaceRow, role: SharedWorkspaceRole): SharedWorkspaceVO {
   return {
     id: row.id,
     name: row.name,
+    avatarUrl: row.avatarUrl ?? null,
     workspacePath: row.workspacePath,
     creatorUserId: row.creatorUserId,
     role,

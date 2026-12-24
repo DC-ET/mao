@@ -123,7 +123,7 @@
             </ul>
           </div>
         </section>
-        <p v-else-if="!loadError" class="sw-readonly">只有管理员可以添加成员或修改角色。</p>
+        <p v-else-if="!loadError" class="sw-readonly">只有管理员可以修改名称与头像、添加成员或修改角色。</p>
 
         <section class="sw-members">
           <div v-if="loadError" class="sw-state">
@@ -228,7 +228,7 @@
         </section>
 
         <footer v-if="!loadError" class="sw-foot">
-          <p><b>管理员</b>可以添加成员、修改成员角色</p>
+          <p><b>管理员</b>可以修改名称与头像、添加成员、修改成员角色</p>
           <p><b>成员</b>可以在此工作区协作</p>
         </footer>
       </template>
@@ -250,11 +250,10 @@ import type {
 import { api } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { usePanelLayout } from '../../composables/usePanelLayout'
-import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { resolveAvatarUrl } from '../../utils/avatar'
-import { SHARED_GROUP_PREFIX } from '../../utils/cloud-project'
 import { SHARED_WORKSPACE_ROLE_LABELS } from '../../utils/sharedWorkspaceLabels'
 import { rememberSharedWorkspaceName, sharedWorkspaceDisplayName } from '../../utils/sharedWorkspaceNames'
+import { rememberSharedWorkspaceAvatar, sharedWorkspaceAvatarUrl } from '../../utils/sharedWorkspaceAvatars'
 import SharedWorkspaceGlyph from '../common/SharedWorkspaceGlyph.vue'
 // 只取 .pp-avatar.is-shared 的共享工作区默认头像底色（见 .sw-tile 注释）
 import '../chat/workspace-picker-list.css'
@@ -271,7 +270,7 @@ const emit = defineEmits<{
 
 /** 角色选项：菜单里连「能做什么」一起给出，不让用户猜管理员和成员差在哪。 */
 const ROLE_OPTIONS: Array<{ value: SharedWorkspaceRole; label: string; desc: string }> = [
-  { value: 'ADMIN', label: SHARED_WORKSPACE_ROLE_LABELS.ADMIN, desc: '可以添加成员、修改成员角色' },
+  { value: 'ADMIN', label: SHARED_WORKSPACE_ROLE_LABELS.ADMIN, desc: '可以修改名称与头像、添加成员、修改成员角色' },
   { value: 'MEMBER', label: SHARED_WORKSPACE_ROLE_LABELS.MEMBER, desc: '可以在此工作区协作' },
 ]
 
@@ -324,22 +323,16 @@ const myRole = computed<SharedWorkspaceRole | null>(() =>
 const canManage = computed(() => myRole.value === 'ADMIN')
 
 /**
- * 头部与任务栏分组同源（分组 key = SHARED:{id}）：用户在任务栏改过的别名 / 头像优先，
- * 抽屉开着时改也立刻跟着变；没改过才显示工作区原名与默认头像。
- * 偏好由任务面板负责加载，这里只读共享的模块级状态，不自己发请求。
+ * 头部与任务栏、工作区选择器读同一份共享表：名称与头像归工作区所有，成员共用一份。
+ * 共享表由列表接口与 WS 事件写入，抽屉开着时管理员改名 / 换头像也立刻跟着变。
  */
-const { groupAliases, groupAvatars } = useTaskPanelPrefs()
-const groupKey = computed(() => (props.workspaceId != null ? `${SHARED_GROUP_PREFIX}${props.workspaceId}` : null))
-
 const workspaceName = computed(() =>
-  (groupKey.value ? groupAliases.value[groupKey.value]?.trim() : '')
-  || workspace.value?.name?.trim()
-  || (props.workspaceId != null ? sharedWorkspaceDisplayName(props.workspaceId) : null)
+  (props.workspaceId != null ? sharedWorkspaceDisplayName(props.workspaceId) : null)
   || '共享工作区')
 
-/** 自定义头像与任务栏分组、工作区选择器同一事实源；未设置时回落到默认剪影磁贴。 */
+/** 自定义头像；未设置时回落到默认剪影磁贴。 */
 const workspaceAvatarUrl = computed(() =>
-  (groupKey.value ? resolveAvatarUrl(groupAvatars.value[groupKey.value]) : undefined))
+  resolveAvatarUrl(props.workspaceId != null ? sharedWorkspaceAvatarUrl(props.workspaceId) : null))
 
 const subtitle = computed(() => {
   if (initialLoading.value) return '正在加载成员…'
@@ -419,6 +412,7 @@ async function load(options: { focusSearch?: boolean } = {}) {
     const rows = Array.isArray(listRes.data) ? listRes.data as SharedWorkspaceVO[] : []
     workspace.value = rows.find(row => row.id === id) ?? null
     rememberSharedWorkspaceName(id, workspace.value?.name)
+    rememberSharedWorkspaceAvatar(id, workspace.value?.avatarUrl)
     members.value = Array.isArray(memberRes.data) ? memberRes.data : []
     loaded.value = true
     // 桌面端打开即聚焦搜索框：管理员进来最常做的事就是加人；移动端不聚焦，避免自动弹键盘。

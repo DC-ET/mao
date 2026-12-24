@@ -1,5 +1,6 @@
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import { isStoredAvatarUrl } from '../common/avatar-url.js';
 import { clipByCodePoints } from '../common/utf8.js';
 import type {
   TaskPanelPreferenceSaveState,
@@ -141,25 +142,6 @@ function normalize(state: TaskPanelPreferenceSaveState): {
 
 /** 别名上限：分组名展示宽度有限，超长名会截断显示。 */
 const GROUP_ALIAS_MAX_LENGTH = 50;
-/** 头像 URL 上限：对象存储公开地址可能带查询串，超长直接丢弃，避免截断后变成坏链。 */
-const GROUP_AVATAR_MAX_LENGTH = 2048;
-
-/**
- * 只接受上传接口返回的站内路径，或对象存储的 http(s) 公开地址。
- * 拒绝 javascript:、data: 和路径穿越，避免偏好字段被写成可执行地址。
- */
-export function isStoredAvatarUrl(value: string): boolean {
-  if (!value || value.length > GROUP_AVATAR_MAX_LENGTH || /\s/.test(value)) return false;
-  if (value.startsWith('/uploads/')) {
-    return !value.includes('..') && !value.includes('\\');
-  }
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 function normalizeAvatars(values: Record<string, string> | null | undefined): Record<string, string> {
   if (values == null || typeof values !== 'object' || Array.isArray(values)) {

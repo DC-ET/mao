@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { api } from '../../api'
 import { useDraftStore } from '../draft'
 import { cloudGroupKey, formatCloudGroupLabel, sharedWorkspaceIdFromOptionValue } from '../../utils/cloud-project'
+import { rememberSharedWorkspaceAvatars, resetSharedWorkspaceAvatars } from '../../utils/sharedWorkspaceAvatars'
 import { rememberSharedWorkspaceName, rememberSharedWorkspaceNames, resetSharedWorkspaceNames } from '../../utils/sharedWorkspaceNames'
 import { sortByFocusPriority, sessionToFocusCandidate } from '../../utils/focusSort'
 
@@ -857,13 +858,15 @@ export function createSessionListModule(ctx: {
         const sharedRes = await api.get('/shared-workspaces')
         const rows = Array.isArray(sharedRes.data) ? sharedRes.data : []
         rememberSharedWorkspaceNames(rows)
-        shared = rows.map((row: { id: number; name: string; workspacePath: string; role?: 'ADMIN' | 'MEMBER' }) => ({
+        rememberSharedWorkspaceAvatars(rows)
+        shared = rows.map((row: { id: number; name: string; workspacePath: string; avatarUrl?: string | null; role?: 'ADMIN' | 'MEMBER' }) => ({
           name: row.name,
           path: row.workspacePath,
           isGit: false,
           kind: 'shared' as const,
           sharedWorkspaceId: row.id,
           role: row.role,
+          avatarUrl: row.avatarUrl ?? null,
         }))
         const next = new Map<number, 'ADMIN' | 'MEMBER'>()
         for (const row of rows) {
@@ -890,6 +893,7 @@ export function createSessionListModule(ctx: {
       const { data } = await api.get('/shared-workspaces')
       const rows = Array.isArray(data) ? data : []
       rememberSharedWorkspaceNames(rows)
+      rememberSharedWorkspaceAvatars(rows)
       const next = new Map<number, 'ADMIN' | 'MEMBER'>()
       for (const row of rows) {
         if (row?.id != null && (row.role === 'ADMIN' || row.role === 'MEMBER')) next.set(Number(row.id), row.role)
@@ -1381,6 +1385,7 @@ export function createSessionListModule(ctx: {
     archivedGroupMeta.value = new Map()
     sharedWorkspaceRoles.value = new Map()
     resetSharedWorkspaceNames()
+    resetSharedWorkspaceAvatars()
     archivedLoaded.value = false
     focusLoaded.value = false
     favoriteSessionIds.value = []

@@ -8,6 +8,8 @@ export type SharedWorkspaceRole = 'ADMIN' | 'MEMBER';
 export interface SharedWorkspaceVO {
   id: number;
   name: string;
+  /** 自定义头像 URL；null 表示未设置，客户端回落默认头像。名称与头像都归工作区所有，成员共用一份。 */
+  avatarUrl: string | null;
   workspacePath: string;
   creatorUserId: number;
   role: SharedWorkspaceRole;
