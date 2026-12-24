@@ -1947,7 +1947,7 @@ describe('TaskIndexPanel 收藏视图', () => {
     app.unmount()
   })
 
-  it('共享工作区分组头不显示收藏星标，成员按钮保持横排', async () => {
+  it('共享工作区分组头保留收藏星标，不放成员按钮', async () => {
     store.sessions = [{ ...row('1'), sharedWorkspaceId: 7, title: '你好' }]
     const { host, app } = mountPanel('standard')
     await tick()
@@ -1956,12 +1956,9 @@ describe('TaskIndexPanel 收藏视图', () => {
     sharedGroup!.click()
     await tick()
 
-    expect(q(host, '.pane-detail .l2-favorite-btn')).toBeNull()
-    const members = q(host, '.pane-detail .l2-members-btn')
-    expect(members).toBeTruthy()
-    expect(members!.textContent?.trim()).toBe('成员')
-    expect(members!.classList.contains('icon-btn')).toBe(false)
-    expect(members!.getAttribute('aria-label')).toBe('管理共享工作区成员')
+    expect(q(host, '.pane-detail .l2-favorite-btn')).toBeTruthy()
+    expect(q(host, '.pane-detail .l2-members-btn')).toBeNull()
+    expect(host.querySelector('.pane-detail .header-actions')?.textContent).not.toContain('成员')
     app.unmount()
   })
 

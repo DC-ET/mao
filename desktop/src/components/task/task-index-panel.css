@@ -164,25 +164,6 @@
   flex-shrink: 0;
 }
 
-.task-index-panel .l2-members-btn {
-  flex-shrink: 0;
-  height: 28px;
-  padding: 0 6px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--panel-muted);
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 28px;
-  white-space: nowrap;
-}
-
-.task-index-panel .l2-members-btn:hover {
-  background: var(--panel-hover-strong);
-  color: var(--panel-ink);
-}
-
 .task-index-panel .icon-btn,
 .task-index-panel .refresh-btn {
   position: relative;

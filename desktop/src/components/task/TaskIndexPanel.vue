@@ -331,7 +331,6 @@
                   <i v-if="showFocusDot" class="btn-dot"></i>
                 </button>
                 <button
-                  v-if="!viewingGroup || !isSharedGroupKey(viewingGroup.key)"
                   class="icon-btn refresh-btn favorite-toggle-btn l2-favorite-btn"
                   :class="{ active: groupFavoritesOnly }"
                   type="button"
@@ -354,16 +353,6 @@
                   @click="viewingGroup && openGroupFolder(viewingGroup)"
                 >
                   <el-icon :size="15"><FolderOpened /></el-icon>
-                </button>
-                <button
-                  v-if="viewingGroup && isSharedGroupKey(viewingGroup.key)"
-                  class="l2-members-btn"
-                  type="button"
-                  title="管理共享工作区成员"
-                  aria-label="管理共享工作区成员"
-                  @click="openSharedMembers(viewingGroup.key)"
-                >
-                  成员
                 </button>
                 <button
                   class="icon-btn refresh-btn"
@@ -575,12 +564,6 @@
     />
 
     <ShareDialog v-model="shareVisible" :session-id="shareSessionId" />
-    <SharedWorkspaceMembersDrawer
-      v-model:visible="sharedMembersVisible"
-      :workspace-id="sharedMembersWorkspaceId"
-      :is-mobile="isMobileViewport"
-      @renamed="onSharedWorkspaceRenamed"
-    />
   </div>
 </template>
 
@@ -595,8 +578,7 @@ import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
 import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isSharedGroupKey, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
-import { rememberSharedWorkspaceName, sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
-import SharedWorkspaceMembersDrawer from './SharedWorkspaceMembersDrawer.vue'
+import { sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
 import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
 import { planGroupReveal } from '../../utils/taskSidebarReveal'
 import { composeStandardGroups } from '../../utils/taskSidebarFold'
@@ -639,16 +621,6 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sessionStore = useSessionStore()
-const sharedMembersVisible = ref(false)
-const sharedMembersWorkspaceId = ref<number | null>(null)
-function openSharedMembers(groupKey: string) {
-  sharedMembersWorkspaceId.value = sharedWorkspaceIdFromGroupKey(groupKey)
-  sharedMembersVisible.value = sharedMembersWorkspaceId.value != null
-}
-function onSharedWorkspaceRenamed(name: string) {
-  if (sharedMembersWorkspaceId.value != null) rememberSharedWorkspaceName(sharedMembersWorkspaceId.value, name)
-  refreshSessions()
-}
 const { loadPrefs, groupAliases, groupAvatars, foldedGroups, isGroupFolded, foldGroup, unfoldGroup, renameGroup, resetGroupAlias, setGroupAvatar } = useTaskPanelPrefs()
 useRelativeTime()
 
