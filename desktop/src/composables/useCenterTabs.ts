@@ -230,6 +230,37 @@ export function openSideTaskTabFor(
   notifyTabsChanged(sid)
 }
 
+/**
+ * 模块级子代理 Tab 打开函数（供设置页 / 深链等脱离 TaskView 上下文的入口使用）。
+ * 与 openSideTaskTabFor 同口径：按显式 parentSessionId 写模块级 Tab 表。
+ */
+export function openSubagentTabFor(
+  parentSessionId: string,
+  childSessionId: number,
+  title: string,
+  paneId?: CenterPaneId,
+) {
+  if (!parentSessionId || childSessionId <= 0) return
+  const sid = String(parentSessionId)
+  let state = sessionTabsMap.value.get(sid)
+  if (!state) {
+    state = createSessionCenterTabsState()
+    sessionTabsMap.value.set(sid, state)
+  }
+  const existing = state.tabs.find(t => t.type === 'subagent' && t.sideSessionId === childSessionId)
+  if (existing) {
+    existing.title = title || existing.title
+    activateInPaneFor(state, paneId, existing.id)
+  } else {
+    const id = 'subagent:' + childSessionId
+    const targetPane = resolveTargetPane(state, paneId)
+    state.tabs.push({ id, type: 'subagent', title: title || '子代理', sideSessionId: childSessionId })
+    targetPane.tabIds.push(id)
+    activateInPaneFor(state, paneId, id)
+  }
+  notifyTabsChanged(sid)
+}
+
 /** 模块级写入的激活/新建统一收口（D17）：paneId 缺省 = 该会话焦点 Pane。 */
 function activateInPaneFor(state: SessionTabState, paneId: CenterPaneId | undefined, tabId: string): CenterPaneState {
   const pane = resolveTargetPane(state, paneId)

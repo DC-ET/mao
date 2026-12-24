@@ -1619,11 +1619,13 @@ let skipGroupRevealForSession: string | null = null
 function locateActiveSession() {
   const id = activeSessionId.value
   if (!id) return
-  // 边路任务在列表里没有自己的行：定位到父任务所在分组的那一行
+  // 边路任务在列表里没有自己的行：定位到根主会话所在分组的那一行
+  const rootKey = sessionStore.findSideTaskRootKey(Number(id))
   const entity = sessionStore.getSessionEntity(id)
-  const targetId = entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
-    ? String(entity.parentSessionId)
-    : id
+  const targetId = rootKey
+    ?? (entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
+      ? String(entity.parentSessionId)
+      : id)
   // 折叠页手动定位：目标组不在折叠集合（或已归档，折叠页无归档区）时只提示不跳转。
   // 共享 reveal 路径不加此守卫——深链 / 搜索激活必须始终可导航（见 revealActiveSession）。
   if (props.listMode === 'folded') {
@@ -1753,6 +1755,31 @@ async function revealActiveSession(id: string | null, navigation = false) {
         if (props.listMode === 'folded') emit('update:listMode', 'standard')
         viewingGroupKey.value = null
         await revealArchivedSession(id, token)
+        return
+      }
+      // 预览外的主会话：补拉详情并插回列表后再定位。手动点定位时找不到要提示，不能静默无反应。
+      if (navigation) {
+        await sessionStore.fetchSession(id)
+        if (token !== revealToken) return
+        sessionStore.ensureSessionInStandardProjection(id)
+        await nextTick()
+        if (token !== revealToken) return
+        const retry = planGroupReveal(
+          id,
+          groupedSessions.value.map((g) => ({ key: g.key, sessionIds: g.sessions.map((s) => String(s.id)) })),
+          (key) => groupedSessions.value.find((group) => group.key === key)?.sessions.length ?? 0,
+        )
+        if (retry) {
+          viewingGroupKey.value = retry.groupKey
+          if (props.listMode === 'folded' && !foldedGroups.value.has(retry.groupKey)) {
+            emit('update:listMode', 'standard')
+          }
+          await nextTick()
+          if (token !== revealToken) return
+          scrollSessionIntoView(id)
+          return
+        }
+        ElMessage.info('无法在列表中定位当前会话')
       }
       return
     }
@@ -1781,6 +1808,8 @@ async function revealArchivedSession(id: string, token: number) {
 
 /** 过滤结果里一行对应主会话：边路任务 id 先反查根，查不到就用传入的 id。 */
 function listFilterRowId(id: string): string | null {
+  const rootKey = sessionStore.findSideTaskRootKey(Number(id))
+  if (rootKey) return rootKey
   const entity = sessionStore.getSessionEntity(id)
   return entity?.sessionType === 'SIDE_TASK' && entity.parentSessionId != null
     ? String(entity.parentSessionId)

@@ -158,6 +158,9 @@ const store = reactive({
   sessionPendingQuestions: new Map(),
   // 与真实 store 同口径：按父会话 id 取边路任务（组内排序「任务树活跃」判定用）
   getSideTasks: vi.fn((_id: string): any[] => []),
+  findSideTaskRootKey: vi.fn(() => null),
+  fetchSession: vi.fn(async () => null),
+  ensureSessionInStandardProjection: vi.fn(),
   activeCompactionEvents: [] as any[],
   activeExecutionError: null,
   activeStreaming: false,

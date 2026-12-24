@@ -562,7 +562,8 @@ function restoreForActiveSession(newSid: string | null) {
   }
   if (newSid === sessionId.value) return
   const scrollGeneration = beginRestore()
-  const session = sessionStore.sessions.find(s => String(s.id) === String(newSid))
+  const session = sessionStore.getSessionEntity(String(newSid))
+    ?? sessionStore.sessions.find(s => String(s.id) === String(newSid))
   const mode = session?.executionMode || executionMode.value
   const ws = session?.workspace || undefined
   restoreSession(newSid, mode, ws).finally(() => {

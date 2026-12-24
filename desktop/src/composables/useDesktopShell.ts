@@ -41,18 +41,8 @@ function ensureDesktopShellBridge(): void {
       if (sessionId == null || sessionId === '') return
       void (async () => {
         const { default: router } = await import('../router')
-        const parentSessionId = payload.parentSessionId ? String(payload.parentSessionId) : ''
-        if (parentSessionId) {
-          const { openSideTaskTabFor } = await import('./useCenterTabs')
-          const target = `/tasks/${parentSessionId}`
-          await router.push(target).catch(() => undefined)
-          const sideId = Number(sessionId)
-          if (Number.isFinite(sideId) && sideId > 0) {
-            openSideTaskTabFor(parentSessionId, sideId, payload.title || '任务')
-          }
-          return
-        }
-        await router.push(`/tasks/${sessionId}`).catch(() => undefined)
+        const { navigateToSession } = await import('../utils/navigateToSession')
+        await navigateToSession(router, sessionId).catch(() => undefined)
       })()
     })
   }

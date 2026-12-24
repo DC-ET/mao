@@ -28,8 +28,13 @@ if (isElectronClient()) {
     // 会话激活态又要等 loadSession 的异步 GET 才切——Tab 会落到旧会话）。
     const target = payload?.sessionId
     if (target == null) return
-    openBrowserLiveTabFor(String(target), target)
-    if (route.path !== `/tasks/${target}`) void router.push(`/tasks/${target}`)
+    void (async () => {
+      const { resolveNavigateSessionTarget } = await import('./utils/navigateToSession')
+      const resolved = await resolveNavigateSessionTarget(target)
+      const rootId = resolved?.rootSessionId ?? String(target)
+      openBrowserLiveTabFor(rootId, target)
+      if (route.path !== `/tasks/${rootId}`) void router.push(`/tasks/${rootId}`)
+    })()
   })
 }
 

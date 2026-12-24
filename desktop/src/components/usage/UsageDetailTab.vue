@@ -34,6 +34,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import { fetchMyLlmCalls, type MyLlmCallRecord } from '../../api'
 import UsageFilterBar from './UsageFilterBar.vue'
 import UsageRecordTable from './UsageRecordTable.vue'
@@ -124,7 +125,7 @@ function handleSearch() {
 
 function goSession(sessionId: number) {
   emit('close')
-  router.push(`/tasks/${sessionId}`)
+  void navigateToSession(router, sessionId)
 }
 
 onMounted(fetchRecords)

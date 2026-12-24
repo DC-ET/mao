@@ -202,6 +202,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import { Refresh, InfoFilled, Warning, CircleClose, VideoCamera, Search, VideoPlay, FolderOpened } from '@element-plus/icons-vue'
 import { getSession, listBrowserReplaysAll } from '../../api'
 import type { BrowserReplayListItem } from '@mao/contracts'
@@ -410,7 +411,7 @@ function openPlay(row: BrowserReplayListItem): void {
 }
 
 function openSession(sessionId: number): void {
-  void router.push(`/tasks/${sessionId}`)
+  void navigateToSession(router, sessionId)
 }
 
 // ---------- 移动端全屏 ----------

@@ -383,6 +383,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, Delete, Edit, Aim, Tickets, VideoPause, VideoPlay, CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import {
   api,
   listSignalWatchers,
@@ -971,7 +972,7 @@ async function fetchChecks(): Promise<void> {
 
 function openSession(sessionId: number): void {
   checksVisible.value = false
-  void router.push(`/tasks/${sessionId}`)
+  void navigateToSession(router, sessionId)
 }
 
 async function runTest(watcher: SignalWatcherView): Promise<void> {

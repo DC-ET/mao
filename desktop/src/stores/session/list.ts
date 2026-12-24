@@ -223,6 +223,9 @@ export function createSessionListModule(ctx: {
         const s = sessionEntities.value.get(id)
         if (s) rememberPersistedContext(s)
       }
+      // 刷新会把投影重置成每组预览。当前正在看的主会话若不在预览里，重新插回去，
+      // 否则左侧定位和 ChatPanel 按列表查找都会丢目标。
+      if (activeSessionId.value) ensureSessionInStandardProjection(activeSessionId.value)
     } finally {
       if (seq === fetchSessionsSeq) loading.value = false
     }
@@ -951,18 +954,35 @@ export function createSessionListModule(ctx: {
     if (!existing && updates.executionMode && next.status !== 'ARCHIVED') {
       // Deep-link / loadSession for a session outside the current group preview：
       // 写入标准投影头部（原有行为），并登记分组元数据。已归档会话不进 ACTIVE 投影。
-      if (!standardSessionIds.value.includes(sid)) {
-        standardSessionIds.value = [sid, ...standardSessionIds.value]
-      }
-      const key = cloudGroupKey(next)
-      if (!groupMeta.value.has(key)) {
-        // 服务端列表尚未为该分组分页过；注入的这条不计入 loadedCount。
-        // label 走推导名而不是裸 key：SIGNAL 这类系统分组（如从收件箱/轮询记录深链点入）
-        // 会在服务端分页赶上之前闪一下原始 key。
-        groupMeta.value.set(key, { label: formatCloudGroupLabel(key, next), total: 1, hasMore: false, loadedCount: 0 })
-        groupMeta.value = new Map(groupMeta.value)
-      }
+      injectSessionIntoStandardProjection(next)
     }
+  }
+
+  /**
+   * 把预览外的主会话插进标准投影。深链首次写入走 updateSession；列表重建后实体还在、
+   * 投影已被预览覆盖时，由 loadSession / 定位再调一次。
+   */
+  function injectSessionIntoStandardProjection(session: Session) {
+    const sid = String(session.id)
+    if (session.status === 'ARCHIVED') return
+    if (session.sessionType && session.sessionType !== 'NORMAL') return
+    if (!standardSessionIds.value.includes(sid)) {
+      standardSessionIds.value = [sid, ...standardSessionIds.value]
+    }
+    const key = cloudGroupKey(session)
+    if (!groupMeta.value.has(key)) {
+      // 服务端列表尚未为该分组分页过；注入的这条不计入 loadedCount。
+      // label 走推导名而不是裸 key：SIGNAL 这类系统分组（如从收件箱/轮询记录深链点入）
+      // 会在服务端分页赶上之前闪一下原始 key。
+      groupMeta.value.set(key, { label: formatCloudGroupLabel(key, session), total: 1, hasMore: false, loadedCount: 0 })
+      groupMeta.value = new Map(groupMeta.value)
+    }
+  }
+
+  function ensureSessionInStandardProjection(id: string) {
+    const entity = sessionEntities.value.get(String(id))
+    if (!entity) return
+    injectSessionIntoStandardProjection(entity)
   }
 
   function updateSessionPhase(id: string, phase: TaskPhase, startedAt?: string) {
@@ -1075,6 +1095,11 @@ export function createSessionListModule(ctx: {
     } else {
       updateSession(id, patch)
     }
+    rememberPersistedContext({
+      id: sid,
+      contextTokens: snapshot.contextTokens,
+      contextManifest: snapshot.contextManifest,
+    })
     return sessionEntities.value.get(sid)?.phase
   }
 
@@ -1368,6 +1393,7 @@ export function createSessionListModule(ctx: {
     ensureFilterEntities,
     findFilterEntity,
     getSessionEntity,
+    ensureSessionInStandardProjection,
     updateSessionTreeSignals,
     syncSessionPendingCount,
     isArchiving,

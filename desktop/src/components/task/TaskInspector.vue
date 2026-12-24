@@ -816,6 +816,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
+import { navigateToSession } from '../../utils/navigateToSession'
 import { FolderOpened, DocumentCopy, Share, Setting, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import TodoChecklist from './TodoChecklist.vue'
@@ -973,7 +974,7 @@ function openSignalWatchersSettings() {
 }
 
 function openSessionById(sid: number) {
-  void router.push(`/tasks/${sid}`)
+  void navigateToSession(router, sid)
 }
 
 // ===== 进度摘要与状态 =====
