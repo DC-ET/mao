@@ -234,6 +234,7 @@ import { nowDateTime } from '../../utils/datetime'
 import { claimSessionListUserPreview, type SessionListPreviewClaim } from '../task/sidebarVisual'
 import { normalizeMessageRole } from '../../types/chat'
 import { runIndicatorStatus, shouldShowRunIndicator } from './runIndicator'
+import { isMainBusy } from '../../utils/sessionRunState'
 import { shouldSyncSendingFromSideMeta } from './sideMetaSending'
 import { shouldRefetchMessagesAfterTurn } from '../../utils/sessionDispatch'
 import RunIndicator from './RunIndicator.vue'
@@ -695,7 +696,11 @@ const sideCompacting = computed(() => {
 })
 
 const dispatch = computed(() => sessionStore.getSessionDispatch(String(realSessionId.value)))
-const mainRunning = computed(() => dispatch.value ? dispatch.value.mainState !== 'IDLE' : sending.value)
+const mainRunning = computed(() => isMainBusy({
+  dispatch: dispatch.value,
+  sending: sending.value,
+  phase: hasRealSession.value ? sessionStore.getSessionPhase(String(realSessionId.value)) : null,
+}))
 
 /** 执行中的唯一点：流式输出和工具间隙都画在列表底部。 */
 const showTypingIndicator = computed(() => shouldShowRunIndicator({
@@ -714,6 +719,7 @@ const runStatus = computed(() => {
     messages: displayMessages.value,
     pendingApprovals: sidePendingApprovals.value.length,
     pendingQuestions: sidePendingQuestions.value.length,
+    phase: hasRealSession.value ? sessionStore.getSessionPhase(String(realSessionId.value)) : null,
   })
 })
 

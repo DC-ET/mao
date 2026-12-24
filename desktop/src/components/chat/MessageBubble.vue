@@ -123,13 +123,13 @@
           <ThinkingBlock
             v-if="seg.type === 'thinking' && seg.content"
             :thinking="seg.content"
-            :streaming="isAssistantRunning && sessionThinkingActive && idx === lastThinkingIdx && lastRenderIsThinking"
+            :streaming="replyLive && sessionThinkingActive && idx === lastThinkingIdx && lastRenderIsThinking"
           />
           <MarkdownContent
             v-else-if="seg.type === 'text'"
             :content="seg.content"
             :cite-map="citeMap"
-            :streaming="isAssistantRunning"
+            :streaming="replyLive"
             :session-id="sessionId"
             :session-execution-mode="sessionExecutionMode"
             body-class="assistant-text markdown-body"
@@ -168,7 +168,7 @@
           v-if="message.content && !isBackgroundNotice"
           :content="message.content"
           :cite-map="citeMap"
-          :streaming="isAssistantRunning"
+          :streaming="replyLive"
           :session-id="sessionId"
           :session-execution-mode="sessionExecutionMode"
           body-class="assistant-text markdown-body"
@@ -204,7 +204,7 @@
         <span class="llm-retry-spinner"></span>
         <span class="llm-retry-text">上游响应异常{{ llmRetry.statusCode ? `（HTTP ${llmRetry.statusCode}）` : '' }}，正在第 {{ llmRetry.attempt }}/{{ llmRetry.maxRetries }} 次重试，{{ llmRetry.delaySeconds }} 秒后继续…</span>
       </div>
-      <div v-if="displayText && showCopy && !isAssistantRunning && !isEditing" class="message-footer">
+      <div v-if="displayText && showCopy && !replyLive && !isEditing" class="message-footer">
         <button v-if="canEdit" class="edit-btn" @click="$emit('edit')" title="编辑消息" aria-label="编辑消息">
           <el-icon :size="12"><Edit /></el-icon>
         </button>
@@ -335,6 +335,7 @@ import { formatDateTime, formatMessageTime } from '../../utils/datetime'
 import { copyText } from '../../utils/clipboard'
 import CompactionMarker from './CompactionMarker.vue'
 import { isActiveSessionPhase } from '../../utils/sessionPhase'
+import { isReplyLive } from '../../utils/sessionRunState'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
 import { resolveChatLinkTarget } from '../../utils/chat-links'
@@ -483,7 +484,8 @@ const isAssistantRunning = computed(() => {
   if (role.value !== 'assistant') return false
   if (props.message.toolCalls?.some(tc => tc.status === 'pending' || tc.status === 'running')) return true
   if (!props.isLast) return false
-  // 按消息所属会话读取流式/思考状态，避免边路/子代理会话重试时漏显
+  // 按消息所属会话读取流式/思考状态，避免边路/子代理会话重试时漏显。
+  // 首轮即被限流时没有流式/思考事件，只有活动相位能撑起重试条。
   if (props.sessionId) {
     return sessionStore.isSessionStreaming(props.sessionId)
       || sessionStore.isSessionThinking(props.sessionId)
@@ -492,6 +494,19 @@ const isAssistantRunning = computed(() => {
   return sessionStore.activeStreaming
     || sessionStore.activeThinking
     || isActiveSessionPhase(sessionStore.activeSession?.phase)
+})
+
+/** 本条回复是否还在生成。复制栏和 Markdown 收尾跟它走，不跟会话相位。 */
+const replyLive = computed(() => {
+  const sid = props.sessionId
+  return isReplyLive({
+    role: role.value,
+    isLast: props.isLast,
+    messageId: props.message.id,
+    streaming: sid ? sessionStore.isSessionStreaming(sid) : sessionStore.activeStreaming,
+    thinking: sid ? sessionStore.isSessionThinking(sid) : sessionStore.activeThinking,
+    hasRunningTool: props.message.toolCalls?.some(tc => tc.status === 'pending' || tc.status === 'running'),
+  })
 })
 
 /** 当前会话是否处于思考阶段（thinking_start ~ thinking_end），用于区分“正在流式”与“已流完”的思考段 */
@@ -911,7 +926,7 @@ function elementFromNode(node: Node | null): Element | null {
 }
 
 function captureQuoteSelection() {
-  if (!quoteReplyToChat || isAndroidCapacitor() || role.value !== 'assistant' || isAssistantRunning.value) {
+  if (!quoteReplyToChat || isAndroidCapacitor() || role.value !== 'assistant' || replyLive.value) {
     hideQuoteFloat()
     return
   }

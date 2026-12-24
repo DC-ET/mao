@@ -58,7 +58,7 @@
             :git-provider="gitProvider"
             :execution-mode="executionMode"
             :workspace="workspace"
-            :agent-running="isActiveSessionPhase(mainChatPhase)"
+            :agent-running="mainSessionBusy"
             :split-active="panes.length >= 2"
             :session-key="sessionIdForTabs"
             @activate="activateTab"
@@ -153,7 +153,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useAuthStore } from '../../stores/auth'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase, type SubagentItem } from '../../stores/session'
 import { getLocalDeviceId } from '../../utils/device-info'
-import { isActiveSessionPhase } from '../../utils/sessionPhase'
+import { isMainBusy } from '../../utils/sessionRunState'
 import { persistedContextWindow } from '../../stores/session/context-window'
 import { useDraftStore } from '../../stores/draft'
 import { usePanelLayout } from '../../composables/usePanelLayout'
@@ -577,6 +577,12 @@ watch(activePaneId, (paneId) => {
  * currentPhase 的焦点镜像语义保留给其他消费方（输入框、StickyRoundQuestion 等）。
  */
 const mainChatPhase = computed<TaskPhase>(() => paneChatPhases[chatPaneId.value] ?? 'IDLE')
+/** Git 弃用提示跟主执行占用走，不跟已经写成终态、执行权还没释放的相位。 */
+const mainSessionBusy = computed(() => isMainBusy({
+  dispatch: sessionIdParam.value ? sessionStore.getSessionDispatch(sessionIdParam.value) : undefined,
+  sending: chatSending.value,
+  phase: mainChatPhase.value,
+}))
 
 /** chat focus / prefill handle 按 Pane 登记（§8.4 全局入口取 chatPaneId 的 handle）。 */
 const paneChatHandles = ref<Record<CenterPaneId, { focus: () => void; prefill: (text: string) => void } | null>>({ main: null, secondary: null })

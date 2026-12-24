@@ -2067,16 +2067,6 @@ export class StreamingWsHandler {
         // 交接事务失败时尚未执行，不能把旧会话改为 FAILED；提交结果不明时保留 RUNNING 供续跑。
         if (!awaitingHandoff) terminalPhase = await this.finishFailedSession(sessionId, userId, executionId, message, executionSource);
       } finally {
-        // 触发卡终态收口（方案 §5.1.3）：卡片承担可见结果时，ScheduledTaskService 的旧结果
-        // 推送经 claimFinalFallback 去重跳过（SCHEDULED/SIGNAL 的 pusher 出口已接账本）。
-        if (progressHandle != null && progressCtx != null && !awaitingHandoff) {
-          await this.finishTriggerCard(progressCtx, progressHandle, terminalPhase);
-        } else if (progressHandle != null && progressCtx != null) {
-          // 交接窗口（startClaimedMessage 失败等）执行未真正开始：不收口终态，但必须回收
-          // 进程内句柄（listener ticker 会持续 PATCH 卡片为「执行中」，评审 P2-6）。
-          // 账本行由 recover() 兜底收敛（RUNNING 孤儿 → FALLBACK_REQUIRED）。
-          this.deps.triggeredRunProgress?.disposeHandle(progressHandle.channel, progressCtx.sessionId, progressCtx.executionId);
-        }
         listenerRef.current?.dispose();
         try {
           this.releaseSessionExecutionResources(sessionId);
@@ -2097,8 +2087,6 @@ export class StreamingWsHandler {
           this.deps.agentLoop.removeCancelFlag(sessionId);
           this.deps.activityHeartbeat.clear(sessionId);
         }
-        // busy 入队的带来源消息：队列真正执行到终态后按绑定回写（定时任务 lastExecutionStatus /
-        // Webhook 触发器连续失败计数），避免永久停在 QUEUED / 失败计数丢失
         // 未跨越原子交接点：由协调器在释放事务内恢复认领，不能结算来源或接力。
         // 部署排空复用了取消标记，但相位已是 RESUMING：只释放调度，不把定时任务记成取消。
         const deployResume = cancelFlag.get() && await this.isDeployResuming(sessionId);
@@ -2108,19 +2096,34 @@ export class StreamingWsHandler {
           await this.sendQueueUpdated(sessionId, userId);
         } else if (deployResume) {
           if (this.queueSettlements.get(sessionId) === boundSettlement) this.queueSettlements.delete(sessionId);
-        } else if (boundSettlement != null && this.queueSettlements.get(sessionId) === boundSettlement) {
-          await this.settleQueuedBinding(sessionId, terminalPhase);
         }
         // liveExecution 来源绑定按归属清理：值未易主才删，迟到的旧执行体
         // 不得清掉下一次执行的来源标记（否则新执行会被误标成手工触发）
         if (boundLiveSource != null && this.liveSourceBindings.get(sessionId) === boundLiveSource) {
           this.liveSourceBindings.delete(sessionId);
         }
+        // 先交还执行权，再做进度卡和来源回写。这两步可能打外部接口，不能把输入框停在「等待模型」。
         if (!awaitingHandoff && timing?.runId) {
           await this.finishDispatch(
             sessionId, timing.runId,
             deployResume ? 'RELEASED' : cancelFlag.get() ? 'CANCELLED' : terminalPhase,
           );
+        }
+        // 触发卡终态收口（方案 §5.1.3）：卡片承担可见结果时，ScheduledTaskService 的旧结果
+        // 推送经 claimFinalFallback 去重跳过（SCHEDULED/SIGNAL 的 pusher 出口已接账本）。
+        if (progressHandle != null && progressCtx != null && !awaitingHandoff) {
+          await this.finishTriggerCard(progressCtx, progressHandle, terminalPhase);
+        } else if (progressHandle != null && progressCtx != null) {
+          // 交接窗口（startClaimedMessage 失败等）执行未真正开始：不收口终态，但必须回收
+          // 进程内句柄（listener ticker 会持续 PATCH 卡片为「执行中」，评审 P2-6）。
+          // 账本行由 recover() 兜底收敛（RUNNING 孤儿 → FALLBACK_REQUIRED）。
+          this.deps.triggeredRunProgress?.disposeHandle(progressHandle.channel, progressCtx.sessionId, progressCtx.executionId);
+        }
+        // busy 入队的带来源消息：队列真正执行到终态后按绑定回写（定时任务 lastExecutionStatus /
+        // Webhook 触发器连续失败计数），避免永久停在 QUEUED / 失败计数丢失。
+        if (!awaitingHandoff && !deployResume
+          && boundSettlement != null && this.queueSettlements.get(sessionId) === boundSettlement) {
+          await this.settleQueuedBinding(sessionId, terminalPhase);
         }
         // 定时任务/OpenRun 直跑由调用方归还预约，不在归还前发起接力。
         // 排空中的旧实例不再接力消费，避免在拆通道前又开一轮。
@@ -3092,21 +3095,22 @@ export class StreamingWsHandler {
           this.deps.activityHeartbeat.clear(sessionId);
         }
         const deployResume = cancelFlag.get() && await this.isDeployResuming(sessionId);
-        if (!deployResume && retryTaskId != null && session.parentSessionId != null) {
-          // 重试结束后收敛子代理 execution 记录并按需向主代理投递结果；
-          // 簿记失败不影响会话终态（session.phase 已由 finishXxxSession 落库）。
-          // 排空中断不把重试记成取消，留给新实例按 RESUMING 续跑。
-          try {
-            await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, terminalPhase, attemptNo);
-          } catch (e) {
-            console.error(`Failed to finalize subagent retry for task ${retryTaskId}`, e);
-          }
-        }
         if (runId) {
           await this.finishDispatch(
             sessionId, runId,
             deployResume ? 'RELEASED' : cancelFlag.get() ? 'CANCELLED' : terminalPhase,
           );
+        }
+        if (!deployResume && retryTaskId != null && session.parentSessionId != null) {
+          // 重试结束后收敛子代理 execution 记录并按需向主代理投递结果；
+          // 簿记失败不影响会话终态（session.phase 已由 finishXxxSession 落库）。
+          // 排空中断不把重试记成取消，留给新实例按 RESUMING 续跑。
+          // 执行权已经交还，投递结果不再挡住这一轮的输入框。
+          try {
+            await this.deps.backgroundSubagentManager?.completeRetry?.(session.parentSessionId, retryTaskId, terminalPhase, attemptNo);
+          } catch (e) {
+            console.error(`Failed to finalize subagent retry for task ${retryTaskId}`, e);
+          }
         }
         if (!deployResume && (this.deps.dispatch ? !cancelFlag.get() && terminalPhase === 'COMPLETED' : terminalPhase !== 'FAILED')) {
           await this.autoConsumeQueue(sessionId, userId);

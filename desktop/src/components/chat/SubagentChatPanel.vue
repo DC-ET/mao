@@ -170,6 +170,7 @@ const runStatus = computed(() => runIndicatorStatus({
   messages: displayMessages.value,
   pendingApprovals: pendingApprovalsForSession.value.length,
   pendingQuestions: pendingQuestions.value.length,
+  phase: phase.value,
 }))
 
 /** 底部重试提示：仅当消息区无 assistant 消息承载重试条时显示（如子代理首轮重试） */
