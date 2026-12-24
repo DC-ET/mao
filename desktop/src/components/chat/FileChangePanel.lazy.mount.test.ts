@@ -8,7 +8,7 @@ import ElementPlus, { ElMessage } from 'element-plus'
 
 const openDiffTab = vi.fn()
 vi.mock('../../composables/useCenterTabs', () => ({
-  useCenterTabs: () => ({ openDiffTab }),
+  useCenterTabs: () => ({ openDiffTab, setActivePane: vi.fn() }),
 }))
 vi.mock('../../api', () => ({ api: { get: vi.fn() } }))
 vi.mock('../task/GitContextMenu.vue', () => ({ default: { render: () => null } }))
