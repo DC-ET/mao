@@ -47,7 +47,7 @@
         </span>
         <div class="queue-item-content">
           <span class="queue-index">{{ index + 1 }}.</span>
-          <span v-if="item.msg.userName" class="queue-user">{{ item.msg.userName }}</span>
+          <span v-if="showQueueSender && item.msg.userName" class="queue-user">{{ item.msg.userName }}</span>
           <span class="queue-text">
             <template v-for="(seg, segIdx) in item.segments" :key="segIdx">
               <span v-if="seg.type === 'quote'" class="queue-quote">{{ seg.content }}</span>
@@ -178,6 +178,14 @@ const emit = defineEmits<{
 }>()
 
 const sessionStore = useSessionStore()
+/** 入队人只在共享会话队列里展示，个人会话保持原来的排队行。 */
+const showQueueSender = computed(() => {
+  const sid = props.sessionId || sessionStore.activeSession?.id
+  if (!sid) return false
+  const sharedId = sessionStore.getSessionEntity(String(sid))?.sharedWorkspaceId
+    ?? (sessionStore.activeSession?.id === String(sid) ? sessionStore.activeSession?.sharedWorkspaceId : null)
+  return sharedId != null && Number(sharedId) > 0
+})
 const queueMessages = computed(() => {
   if (props.sessionId) {
     return sessionStore.getQueueMessages(props.sessionId)
@@ -541,6 +549,16 @@ async function handleDelete(queueId: string) {
   font-size: var(--aw-text-fine);
   color: var(--aw-ink-muted-48);
   flex-shrink: 0;
+}
+
+.queue-user {
+  flex-shrink: 0;
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--aw-ink-muted-64);
+  font-size: var(--aw-text-fine);
 }
 
 .queue-text {

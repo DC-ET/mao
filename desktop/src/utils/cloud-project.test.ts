@@ -4,6 +4,7 @@ import {
   channelWorkspaceLabel,
   cloudGroupKey,
   cloudProjectKeyFromOptionValue,
+  storedCloudProjectKeyFromOptionValue,
   sharedWorkspaceIdFromOptionValue,
   cloudProjectKeyForNewTask,
   cloudProjectOptionLabel,
@@ -708,6 +709,26 @@ describe('sharedWorkspaceIdFromOptionValue', () => {
     expect(sharedWorkspaceIdFromOptionValue('project:12')).toBeNull()
     expect(sharedWorkspaceIdFromOptionValue('shared:0')).toBeNull()
     expect(sharedWorkspaceIdFromOptionValue('shared:abc')).toBeNull()
+  })
+})
+
+describe('storedCloudProjectKeyFromOptionValue', () => {
+  it('共享工作区保留 shared:{id}，项目和通道仍去掉来源前缀', () => {
+    expect(storedCloudProjectKeyFromOptionValue('shared:1')).toBe('shared:1')
+    expect(storedCloudProjectKeyFromOptionValue('project:demo')).toBe('demo')
+    expect(storedCloudProjectKeyFromOptionValue('channel:feishu-chat-2-oc_abc')).toBe('feishu-chat-2-oc_abc')
+    expect(storedCloudProjectKeyFromOptionValue('demo')).toBe('demo')
+  })
+
+  it('保留前缀后能按共享 id 选中条目，芯片也不回落成数字', () => {
+    const shared = { name: 'ET共享', path: '/ws/shared-workspaces/1', kind: 'shared' as const, sharedWorkspaceId: 1 }
+    const stored = storedCloudProjectKeyFromOptionValue(cloudProjectOptionValue(shared))
+    expect(findCloudProjectOption([shared], stored)).toBe(shared)
+    rememberSharedWorkspaceName(1, 'ET共享')
+    expect(cloudWorkspaceIndicator('CLOUD', undefined, undefined, { draftProjectKey: stored })).toBe('ET共享')
+    resetSharedWorkspaceNames()
+    expect(findCloudProjectOption([shared], '1')).toBeUndefined()
+    expect(cloudWorkspaceIndicator('CLOUD', undefined, undefined, { draftProjectKey: '1' })).toBe('1')
   })
 })
 

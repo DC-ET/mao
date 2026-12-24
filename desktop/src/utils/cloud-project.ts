@@ -210,6 +210,15 @@ export function cloudProjectKeyFromOptionValue(value: string): string {
   return match ? value.slice(match[0].length) : value
 }
 
+/**
+ * 新建态保存的工作区键。
+ * 项目 / 通道去掉来源前缀，共享工作区必须保留 `shared:{id}`：
+ * 剥成裸数字后，选择器对不上名称，芯片也会把 id 当成项目名显示。
+ */
+export function storedCloudProjectKeyFromOptionValue(value: string): string {
+  return sharedWorkspaceIdFromOptionValue(value) != null ? value : cloudProjectKeyFromOptionValue(value)
+}
+
 export function sharedWorkspaceIdFromOptionValue(value: string | null | undefined): number | null {
   if (value == null || !value.startsWith('shared:')) return null
   const id = Number(value.slice('shared:'.length))

@@ -9,7 +9,7 @@
   >
     <div class="message-content">
       <div v-if="showTime || senderLabel" class="message-time-top">
-        <span v-if="role === 'user' && senderLabel" class="message-sender">{{ senderLabel }}</span>
+        <span v-if="senderLabel" class="message-sender">{{ senderLabel }}</span>
         <span v-if="showTime" class="message-time" :title="formatDateTime(message.createdAt)">{{ formatMessageTime(message.createdAt) }}</span>
       </div>
 
@@ -418,7 +418,15 @@ const editEditorRef = ref<InstanceType<typeof MessageEditEditor> | null>(null)
 const removedImages = ref<Set<string>>(new Set())
 const userCollapsed = ref(true)
 const authStore = useAuthStore()
+const sessionStore = useSessionStore()
+/** 发送人只在共享会话展示。个人 / 通道会话即使消息带了 sender 也不画名字。 */
+const isSharedSession = computed(() => {
+  if (!props.sessionId) return false
+  const sharedId = sessionStore.getSessionEntity(props.sessionId)?.sharedWorkspaceId
+  return sharedId != null && Number(sharedId) > 0
+})
 const senderLabel = computed(() => {
+  if (!isSharedSession.value || normalizeMessageRole(props.message.role) !== 'user') return ''
   const named = (props.message.sender?.displayName || '').trim()
   if (named) return named
   const senderId = props.message.sender?.id ?? props.message.senderUserId
@@ -462,7 +470,6 @@ function handleConfirm() {
   }
 }
 
-const sessionStore = useSessionStore()
 /** 正文图片解析用的会话执行模式（CLOUD 才经后端读工作区文件） */
 const sessionExecutionMode = computed(() =>
   props.sessionId ? sessionStore.getSessionEntity(props.sessionId)?.executionMode : undefined,
@@ -1102,15 +1109,32 @@ async function copyMessage() {
 }
 
 .message-time-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin-bottom: 4px;
 }
 
 /* 用户气泡右对齐，时间戳跟着贴右（与气泡同侧），不再悬在气泡左上方 */
 .message-bubble.user .message-time-top {
+  justify-content: flex-end;
   text-align: right;
 }
 
+.message-sender {
+  min-width: 0;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--aw-text-fine);
+  font-weight: 500;
+  color: var(--aw-ink-muted-64, var(--panel-muted));
+  letter-spacing: var(--aw-tracking);
+}
+
 .message-time {
+  flex-shrink: 0;
   font-size: var(--aw-text-fine);
   color: var(--panel-muted);
   letter-spacing: var(--aw-tracking);

@@ -289,7 +289,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useAuthStore } from '../../stores/auth'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { cloudProjectKeyFromOptionValue, isChannelWorkspacePath } from '../../utils/cloud-project'
+import { isChannelWorkspacePath, sharedWorkspaceIdFromOptionValue, storedCloudProjectKeyFromOptionValue } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
 import { api } from '../../api'
 import { ElMessage } from 'element-plus'
@@ -992,15 +992,20 @@ function handleNewTaskWorkspaceChange(ws: string) {
 }
 
 function handleNewTaskCloudProjectKeyChange(value: string) {
-  // 下拉 option 值带来源前缀（channel:/project:），手动输入项目名则是裸 key：
+  // 下拉 option 值带来源前缀（channel:/project:/shared:），手动输入项目名则是裸 key：
   // 同名 project / channel 必须按来源精确匹配，否则选项目可能被当成通道、落到别的目录。
-  const key = cloudProjectKeyFromOptionValue(value)
+  // 共享工作区保留 shared:{id}，不能剥成裸数字，否则列表选不中、芯片只显示 id。
+  const key = storedCloudProjectKeyFromOptionValue(value)
   const kind = value.startsWith('channel:')
     ? 'channel'
     : value.startsWith('project:')
       ? 'project'
       : null
   newTaskCloudProjectKey.value = key
+  if (sharedWorkspaceIdFromOptionValue(key) != null) {
+    newTaskWorkspace.value = ''
+    return
+  }
   // 通道工作区（飞书/钉钉群或私聊）：路径与 projectKey 必须成对提交——后端优先使用显式
   // workspace，projectKey 只作为分组/通道标识；其余项目键走后端 projects/{key} 解析，
   // 显式路径必须让位，避免「界面选项目、实际落在旧目录」。
