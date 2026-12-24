@@ -17,74 +17,97 @@
 
     <div v-if="loading" class="empty-state">加载中...</div>
     <div v-else-if="watchers.length === 0" class="empty-state">暂无哨兵，点击右上角新建</div>
-    <div v-else class="item-list">
-      <div v-for="watcher in watchers" :key="watcher.id" class="item-card">
-        <div class="item-row">
-          <div class="item-title">
-            {{ watcher.name }}
-            <span class="badge" :class="statusClass(watcher.status)">{{ statusLabel(watcher.status) }}</span>
-            <span class="badge badge-muted">{{ probeTypeLabel(watcher.probeType) }}</span>
-            <span class="badge badge-muted">{{ compareModeLabel(watcher.compareMode) }}</span>
-            <span class="badge badge-muted">{{ triggerModeLabel(watcher.triggerMode) }}</span>
-            <span v-if="watcher.triggerMode !== 'NEW_SESSION' && watcher.busyMode === 'INTERRUPT'" class="badge badge-muted">
-              {{ busyModeLabel(watcher.busyMode) }}
-            </span>
-          </div>
-          <div class="item-actions">
-            <el-tooltip content="立即测试探针" :show-after="300">
-              <button class="action-btn" aria-label="立即测试探针" :disabled="testingId === watcher.id" @click="runTest(watcher)">
-                <el-icon :size="14"><Aim /></el-icon>
-              </button>
-            </el-tooltip>
-            <el-tooltip content="复制（预填新建，敏感请求头与请求体自动继承）" :show-after="300">
-              <button class="action-btn" aria-label="复制哨兵" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
-            </el-tooltip>
-            <el-tooltip content="轮询记录" :show-after="300">
-              <button class="action-btn" aria-label="查看轮询记录" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
-            </el-tooltip>
-            <el-tooltip content="编辑" :show-after="300">
-              <button class="action-btn" aria-label="编辑哨兵" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
-            </el-tooltip>
-            <el-tooltip :content="watcher.status === 'PAUSED' ? '启用' : '暂停'" :show-after="300">
-              <button class="action-btn" :aria-label="watcher.status === 'PAUSED' ? '启用哨兵' : '暂停哨兵'" @click="toggleStatus(watcher)">
-                <el-icon :size="14"><VideoPlay v-if="watcher.status !== 'ACTIVE'" /><VideoPause v-else /></el-icon>
-              </button>
-            </el-tooltip>
-            <el-tooltip content="删除" :show-after="300">
-              <button class="action-btn action-btn-danger" aria-label="删除" @click="confirmDelete(watcher)">
-                <el-icon :size="14"><Delete /></el-icon>
-              </button>
-            </el-tooltip>
-          </div>
-        </div>
-        <div class="item-meta">
-          <span class="mono url-text">{{ targetText(watcher) }}</span>
-          <div class="item-meta-inline">
-            <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
-            <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
-            <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
-            <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
-              执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
-            </span>
-          </div>
-          <div class="item-meta-inline">
-            <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
-            <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
-            <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
-            <span>{{ autoPauseText(watcher.autoPauseThreshold) }}</span>
-          </div>
-          <div
-            v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
-            class="last-change-preview"
-            @click="openChecks(watcher)"
+    <section v-else class="watcher-library" aria-label="信号哨兵列表">
+      <div class="library-header">
+        <div class="status-tabs" role="tablist" aria-label="按哨兵状态筛选">
+          <button
+            v-for="tab in statusTabs"
+            :key="tab.value"
+            type="button"
+            role="tab"
+            class="status-tab"
+            :class="[`is-${tab.value}`, { active: activeTab === tab.value }]"
+            :aria-selected="activeTab === tab.value"
+            @click="activeTab = tab.value"
           >
-            <span class="last-change-tag">最近变化</span>
-            <span class="last-change-summary" :title="lastChangeSummary(watcher)">{{ lastChangeSummary(watcher) }}</span>
-            <button type="button" class="last-change-link" @click.stop="openChecks(watcher)">查看对比</button>
+            <span class="tab-dot" aria-hidden="true" />
+            <span>{{ tab.label }}</span>
+            <span class="tab-count">{{ tab.count }}</span>
+          </button>
+        </div>
+        <span class="library-summary">共 {{ watchers.length }} 个哨兵</span>
+      </div>
+
+      <div v-if="currentWatchers.length === 0" class="empty-state is-compact">{{ emptyHint }}</div>
+      <div v-else class="item-list">
+        <div v-for="watcher in currentWatchers" :key="watcher.id" class="item-card">
+          <div class="item-row">
+            <div class="item-title">
+              {{ watcher.name }}
+              <span class="badge" :class="statusClass(watcher.status)">{{ statusLabel(watcher.status) }}</span>
+              <span class="badge badge-muted">{{ probeTypeLabel(watcher.probeType) }}</span>
+              <span class="badge badge-muted">{{ compareModeLabel(watcher.compareMode) }}</span>
+              <span class="badge badge-muted">{{ triggerModeLabel(watcher.triggerMode) }}</span>
+              <span v-if="watcher.triggerMode !== 'NEW_SESSION' && watcher.busyMode === 'INTERRUPT'" class="badge badge-muted">
+                {{ busyModeLabel(watcher.busyMode) }}
+              </span>
+            </div>
+            <div class="item-actions">
+              <el-tooltip content="立即测试探针" :show-after="300">
+                <button class="action-btn" aria-label="立即测试探针" :disabled="testingId === watcher.id" @click="runTest(watcher)">
+                  <el-icon :size="14"><Aim /></el-icon>
+                </button>
+              </el-tooltip>
+              <el-tooltip content="复制（预填新建，敏感请求头与请求体自动继承）" :show-after="300">
+                <button class="action-btn" aria-label="复制哨兵" @click="openCopyDialog(watcher)"><el-icon :size="14"><CopyDocument /></el-icon></button>
+              </el-tooltip>
+              <el-tooltip content="轮询记录" :show-after="300">
+                <button class="action-btn" aria-label="查看轮询记录" @click="openChecks(watcher)"><el-icon :size="14"><Tickets /></el-icon></button>
+              </el-tooltip>
+              <el-tooltip content="编辑" :show-after="300">
+                <button class="action-btn" aria-label="编辑哨兵" @click="openEditDialog(watcher)"><el-icon :size="14"><Edit /></el-icon></button>
+              </el-tooltip>
+              <el-tooltip :content="watcher.status === 'ACTIVE' ? '暂停' : '启用'" :show-after="300">
+                <button class="action-btn" :aria-label="watcher.status === 'ACTIVE' ? '暂停哨兵' : '启用哨兵'" @click="toggleStatus(watcher)">
+                  <el-icon :size="14"><VideoPlay v-if="watcher.status !== 'ACTIVE'" /><VideoPause v-else /></el-icon>
+                </button>
+              </el-tooltip>
+              <el-tooltip content="删除" :show-after="300">
+                <button class="action-btn action-btn-danger" aria-label="删除" @click="confirmDelete(watcher)">
+                  <el-icon :size="14"><Delete /></el-icon>
+                </button>
+              </el-tooltip>
+            </div>
+          </div>
+          <div class="item-meta">
+            <span class="mono url-text">{{ targetText(watcher) }}</span>
+            <div class="item-meta-inline">
+              <span>间隔 {{ watcher.intervalMinutes }} 分钟</span>
+              <span v-if="watcher.probeType === 'SCRIPT'">超时 {{ watcher.scriptTimeoutSeconds ?? 60 }} 秒</span>
+              <span v-if="watcher.compareMode === 'JSON_FIELD'">路径 {{ watcher.jsonPath }}</span>
+              <span v-if="watcher.triggerMode === 'SPECIFIED_SESSION' && watcher.specifiedSessionId != null">
+                执行会话 <a class="session-link" @click="openSession(watcher.specifiedSessionId)">#{{ watcher.specifiedSessionId }}</a>
+              </span>
+            </div>
+            <div class="item-meta-inline">
+              <span>上次轮询：{{ watcher.lastCheckedAt ? formatTime(watcher.lastCheckedAt) : '从未' }}</span>
+              <span>上次变化：{{ watcher.lastChangedAt ? formatTime(watcher.lastChangedAt) : '从未' }}</span>
+              <span v-if="watcher.consecutiveFailures > 0" class="fail-text">连续失败 {{ watcher.consecutiveFailures }} 次</span>
+              <span>{{ autoPauseText(watcher.autoPauseThreshold) }}</span>
+            </div>
+            <div
+              v-if="watcher.lastChangeOldSnippet != null || watcher.lastChangeNewSnippet != null"
+              class="last-change-preview"
+              @click="openChecks(watcher)"
+            >
+              <span class="last-change-tag">最近变化</span>
+              <span class="last-change-summary" :title="lastChangeSummary(watcher)">{{ lastChangeSummary(watcher) }}</span>
+              <button type="button" class="last-change-link" @click.stop="openChecks(watcher)">查看对比</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
 
     <!-- ── 新建 / 编辑 ──────────────────────────────────────────── -->
     <el-dialog
@@ -394,6 +417,11 @@ import ScriptPathPickerDialog from './ScriptPathPickerDialog.vue'
 import SignalCheckDrawer from './SignalCheckDrawer.vue'
 import { DEFAULT_SESSION_SEARCH_MAX_DAYS, defaultSessionSearchRange, isValidSessionSearchRange } from '../../utils/sessionSearchRange'
 import { getSessionSearchLimits } from '../../utils/sessionSearchLimits'
+import {
+  signalWatcherBucket,
+  signalWatcherToggleFeedback,
+  type SignalWatcherBucket
+} from '../../utils/signalWatcherList'
 
 const router = useRouter()
 
@@ -407,6 +435,25 @@ const watchers = ref<SignalWatcherView[]>([])
 const agents = ref<AgentOption[]>([])
 const loading = ref(false)
 const testingId = ref<number | null>(null)
+const activeTab = ref<SignalWatcherBucket>('active')
+const activeWatchers = computed(() => watchers.value.filter((w) => signalWatcherBucket(w.status) === 'active'))
+const pausedWatchers = computed(() => watchers.value.filter((w) => signalWatcherBucket(w.status) === 'paused'))
+const disabledWatchers = computed(() => watchers.value.filter((w) => signalWatcherBucket(w.status) === 'disabled'))
+const statusTabs = computed<Array<{ value: SignalWatcherBucket; label: string; count: number }>>(() => [
+  { value: 'active', label: '运行中', count: activeWatchers.value.length },
+  { value: 'paused', label: '已暂停', count: pausedWatchers.value.length },
+  { value: 'disabled', label: '已停用', count: disabledWatchers.value.length }
+])
+const currentWatchers = computed(() => {
+  if (activeTab.value === 'paused') return pausedWatchers.value
+  if (activeTab.value === 'disabled') return disabledWatchers.value
+  return activeWatchers.value
+})
+const emptyHint = computed(() => {
+  if (activeTab.value === 'paused') return '没有已暂停的哨兵'
+  if (activeTab.value === 'disabled') return '没有已停用的哨兵'
+  return '没有运行中的哨兵'
+})
 
 const dialogVisible = ref(false)
 const editing = ref(false)
@@ -850,6 +897,7 @@ async function submitForm(): Promise<void> {
       originalHeaders.value ?? undefined,
       copyingFromId.value ?? undefined
     )
+    const creating = !editing.value
     if (editing && editingId.value != null) {
       await updateSignalWatcher(editingId.value, payload)
       ElMessage.success('哨兵已更新')
@@ -859,6 +907,8 @@ async function submitForm(): Promise<void> {
     }
     dialogVisible.value = false
     await fetchWatchers()
+    // 新建 / 复制默认启用，切到「运行中」才能看到刚保存的哨兵
+    if (creating) activeTab.value = 'active'
   } catch {
     // handled by interceptor
   } finally {
@@ -868,9 +918,13 @@ async function submitForm(): Promise<void> {
 
 async function toggleStatus(watcher: SignalWatcherView): Promise<void> {
   const next = watcher.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
+  const fromTab = activeTab.value
   try {
     await setSignalWatcherStatus(watcher.id, next)
     await fetchWatchers()
+    const feedback = signalWatcherToggleFeedback(fromTab, next)
+    if (feedback.tab) activeTab.value = feedback.tab
+    if (feedback.message) ElMessage.info(feedback.message)
   } catch {
     // handled by interceptor
   }
@@ -1012,6 +1066,111 @@ onMounted(() => {
   font-size: 13px;
 }
 
+.empty-state.is-compact {
+  padding: 36px 20px;
+}
+
+.library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.status-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  height: 34px;
+  border-radius: var(--aw-radius-sm);
+  background: var(--panel-bg);
+  border: 1px solid var(--aw-divider-soft);
+}
+
+.status-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--aw-ink-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--aw-motion-fast) var(--aw-ease-standard),
+    background var(--aw-motion-fast) var(--aw-ease-standard),
+    box-shadow var(--aw-motion-fast) var(--aw-ease-standard);
+}
+
+.status-tab:active {
+  transform: none;
+}
+
+.status-tab:hover:not(.active) {
+  color: var(--aw-ink);
+}
+
+.status-tab.active {
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-weight: 500;
+  box-shadow: var(--aw-shadow-card);
+}
+
+:global([data-theme="dark"]) .status-tab.active {
+  background: var(--aw-surface-hover);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--panel-muted-light);
+}
+
+.status-tab.is-active .tab-dot {
+  background: var(--panel-green);
+}
+
+.status-tab.is-paused .tab-dot {
+  background: var(--panel-amber);
+}
+
+.status-tab.is-disabled .tab-dot {
+  background: var(--panel-red);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--aw-radius-pill);
+  background: var(--panel-hover);
+  color: var(--aw-ink-muted-64);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.status-tab.active .tab-count {
+  background: var(--panel-primary-soft);
+  color: var(--panel-primary);
+}
+
+.library-summary {
+  font-size: 12px;
+  color: var(--panel-muted-light);
+  font-variant-numeric: tabular-nums;
+}
+
 .item-list {
   display: flex;
   flex-direction: column;
@@ -1045,6 +1204,26 @@ onMounted(() => {
 
   .create-btn {
     width: 100%;
+  }
+
+  .library-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .status-tabs {
+    width: 100%;
+  }
+
+  .status-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 0 6px;
+  }
+
+  .library-summary {
+    display: none;
   }
 }
 
