@@ -253,7 +253,21 @@ onMounted(() => { void loadDevices() })
 </script>
 
 <style scoped>
-.ldw-picker { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+/* 面板内容整体作为一个滚动区（与云端 .pp-body 同思路）：列表不再被 flex 压扁，
+   空间不够时滚动而不是把行裁成一条；滚动条隐藏，滚轮/触摸不受影响 */
+.ldw-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+}
+.ldw-picker::-webkit-scrollbar { display: none; }
+.ldw-picker > * { flex: none; }
+.ldw-picker .pp-list { max-height: none; overflow: hidden; }
 .ldw-empty { color: var(--aw-ink-muted-48); font-size: var(--aw-text-fine); padding: 2px 2px 4px; line-height: 1.5; }
 .ws-section-title {
   font-size: var(--aw-text-micro);

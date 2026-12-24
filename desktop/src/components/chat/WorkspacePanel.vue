@@ -70,7 +70,7 @@ const emit = defineEmits<{
    不翻转、会溢出视口顶，把「完成」顶出屏外——面板必须自限高度并让 body 可滚兜底。
    抽屉（workspace-ws-drawer）不受此限，仍用上方 70vh 规则。 */
 .workspace-chip-popper .ws-panel {
-  max-height: min(40vh, 440px);
+  max-height: min(48vh, 460px);
 }
 
 .workspace-chip-popper .ws-panel-body {

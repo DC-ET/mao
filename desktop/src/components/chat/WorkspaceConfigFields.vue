@@ -20,30 +20,21 @@
       @update:workspace="w => emit('update:workspace', w)"
     />
 
-    <template v-else>
-      <LocalDeviceWorkspacePicker
-        :model-value="workspace"
-        :is-mobile="isMobile"
-        @update:model-value="w => emit('update:workspace', w || '')"
-        @pick-local-directory="selectWorkspace"
-      />
-      <WorkspaceSummary
-        class="ws-local-summary"
-        :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
-        :name="workspace ? workspaceTailLabel(workspace) : ''"
-        :path="workspace ? workspace : '—'"
-      />
-    </template>
+    <LocalDeviceWorkspacePicker
+      v-else
+      :model-value="workspace"
+      :is-mobile="isMobile"
+      @update:model-value="w => emit('update:workspace', w || '')"
+      @pick-local-directory="selectWorkspace"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
-import { workspaceTailLabel } from '../../utils/cloud-project'
 import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
-import WorkspaceSummary from './WorkspaceSummary.vue'
 
 const props = withDefaults(defineProps<{
   executionMode: string
@@ -99,9 +90,5 @@ async function selectWorkspace() {
   font-size: var(--aw-text-micro);
   color: var(--aw-ink-muted-48);
   font-weight: 500;
-}
-
-.ws-local-summary {
-  flex: none;
 }
 </style>

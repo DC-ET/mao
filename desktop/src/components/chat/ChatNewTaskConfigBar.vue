@@ -82,19 +82,12 @@
           </button>
         </template>
         <WorkspacePanel @done="localPickerVisible = false">
-          <div class="ws-local-panel">
-            <LocalDeviceWorkspacePicker
-              :model-value="workspace"
-              :is-mobile="isTouchDevice"
-              @update:model-value="onLocalWorkspaceChange"
-              @pick-local-directory="pickLocalDirectory"
-            />
-            <WorkspaceSummary
-              :head="workspace ? '将使用本地工作区' : '将使用本地工作区（未选择）'"
-              :name="workspace ? workspaceTailLabel(workspace) : ''"
-              :path="workspace ? workspace : '—'"
-            />
-          </div>
+          <LocalDeviceWorkspacePicker
+            :model-value="workspace"
+            :is-mobile="isTouchDevice"
+            @update:model-value="onLocalWorkspaceChange"
+            @pick-local-directory="pickLocalDirectory"
+          />
         </WorkspacePanel>
       </el-popover>
     </div>
@@ -107,11 +100,10 @@ import { computed, ref } from 'vue'
 import { ArrowDown, Cloudy, FolderOpened, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import AgentSelector from '../task/AgentSelector.vue'
 import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
-import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, isHttpsGitUrl, validateProjectSlug } from '../../utils/cloud-project'
 import LocalDeviceWorkspacePicker from './LocalDeviceWorkspacePicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
-import WorkspaceSummary from './WorkspaceSummary.vue'
 
 const props = defineProps<{
   isNewTask: boolean
@@ -222,14 +214,6 @@ const emit = defineEmits<{
 .ws-trigger-caret {
   flex-shrink: 0;
   color: var(--aw-ink-muted-48);
-}
-
-/* 本地工作区弹层：标题 + 列表 + 结果摘要的纵向排布 */
-.ws-local-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
 }
 
 .ws-section-title {
