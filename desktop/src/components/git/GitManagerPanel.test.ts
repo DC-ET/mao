@@ -444,6 +444,7 @@ describe('GitManagerPanel 子导航「撤销全部」', () => {
     const btn = discardAllBtn(host)!
     expect(btn).toBeTruthy()
     expect(btn.closest('.git-subnav-actions')).toBeTruthy()
+    expect(btn.querySelector('.git-discard-icon')).toBeTruthy()
     expect(btn.disabled).toBe(false)
     btn.click()
     await settle()

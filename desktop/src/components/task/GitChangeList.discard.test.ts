@@ -75,6 +75,7 @@ describe('GitChangeList 撤销改动', () => {
     await nextTick()
     const btn = host.querySelector('.git-discard-btn[aria-label="撤销 a.txt 的改动"]') as HTMLButtonElement
     expect(btn).toBeTruthy()
+    expect(btn.querySelector('.git-discard-icon')).toBeTruthy()
     btn.click()
     await settle()
     expect(confirm.mock.calls[0][0]).toBe('将撤销「a.txt」的未提交改动。此操作无法恢复。Agent 正在运行，可能仍在修改这些文件。')
@@ -86,6 +87,7 @@ describe('GitChangeList 撤销改动', () => {
     const { host, app } = mount({ allowDiscard: true, discarding: true, commitMessage: 'x' })
     const all = host.querySelector('.git-toolbar .git-discard-all[aria-label="撤销全部未提交改动"]') as HTMLButtonElement
     expect(all.disabled).toBe(true)
+    expect(all.querySelector('.git-discard-icon')).toBeTruthy()
     expect((host.querySelector('.git-commit-submit') as HTMLButtonElement).disabled).toBe(true)
     expect((host.querySelector('.git-discard-btn') as HTMLButtonElement).title).toBe('撤销进行中')
     app.unmount()

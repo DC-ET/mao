@@ -109,7 +109,7 @@
               aria-label="撤销全部未提交改动"
               @click="changeListRef?.discardAll?.()"
             >
-              <el-icon :size="14" :class="{ spinning: operation === 'discard' }"><RefreshLeft /></el-icon>
+              <el-icon :size="14" :class="{ spinning: operation === 'discard' }"><GitDiscardIcon /></el-icon>
             </button>
           </span>
         </el-tooltip>
@@ -234,8 +234,9 @@
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
 import { ElMessage, ElTooltip } from 'element-plus'
-import { Download, Refresh, RefreshLeft, Upload } from '@element-plus/icons-vue'
+import { Download, Refresh, Upload } from '@element-plus/icons-vue'
 import GitChangeList from '../task/GitChangeList.vue'
+import GitDiscardIcon from './GitDiscardIcon.vue'
 import GitHistoryView from './GitHistoryView.vue'
 import GitBranchesView from './GitBranchesView.vue'
 import GitStashView from './GitStashView.vue'

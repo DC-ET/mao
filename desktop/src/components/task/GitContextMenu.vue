@@ -35,7 +35,7 @@
       <template v-if="showDiscard">
         <div class="context-menu-divider"></div>
         <div class="context-menu-item danger" role="menuitem" tabindex="-1" @click="$emit('discard')">
-          <el-icon><RefreshLeft /></el-icon>
+          <el-icon><GitDiscardIcon /></el-icon>
           <span>{{ discardLabel || '撤销此改动' }}</span>
         </div>
       </template>
@@ -45,7 +45,8 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { DocumentCopy, FolderOpened, ChatDotRound, Download, RefreshLeft } from '@element-plus/icons-vue'
+import { DocumentCopy, FolderOpened, ChatDotRound, Download } from '@element-plus/icons-vue'
+import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 
 const props = defineProps<{
   visible: boolean
