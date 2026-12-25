@@ -160,6 +160,9 @@ import { SubagentResultDeliveryService } from './harness/delegate/subagent-resul
 import { ApprovalRegistry } from './harness/approval/approval-registry.js';
 import { SessionTreeSignalPublisher } from './harness/approval/session-tree-signal-publisher.js';
 import { StreamingWsRegistry } from './session/ws/streaming-ws-registry.js';
+import { wsEvent } from './session/ws/ws-event.js';
+import { toSessionVO } from './session/session-vo.js';
+import type { LlmModelRef, Session } from './session/types.js';
 import { EmbedPageToolRegistry, resolveEmbedPageToolTimeoutMs } from './harness/embed-page-tool-registry.js';
 import { TerminalManager } from './harness/terminal/terminal-manager.js';
 import { TerminalWsHandler } from './harness/terminal/terminal-ws-handler.js';
@@ -720,6 +723,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     () => cfg.app.harness.workspaceRoot,
   );
   const sessionUserStateRepo = new SessionUserStateRepository(db);
+  // 主会话创建后的跨端推送（多端实时同步，2026-12-25）：wsRegistry 晚于本 service 构造，
+  // 经此延迟解引用在 wsRegistry 创建后接入（见下方赋值）。
+  let broadcastSessionCreated: ((session: Session) => Promise<void>) | null = null;
   const sessionService = new SessionService(
     sessionRepo, messageRepo, fileChangeRepo,
     {
@@ -785,6 +791,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     agentRoleVisibility,
     sharedWorkspaceService,
     sessionUserStateRepo,
+    // 所有建会话入口（HTTP / 飞书 / 钉钉 / 微信 / openapi / signal）统一经 createSession 通知。
+    (session) => broadcastSessionCreated?.(session),
   );
   const sessionSvc = sessionService as never;
   const sessionMap = sessionRepo as never;
@@ -965,6 +973,38 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const localSkills = new LocalSkillRegistry();
   const localAgentsMd = new LocalAgentsMdRegistry();
   const wsRegistry = new StreamingWsRegistry(cfg.app.ws.outboundQueueCapacity);
+  // 主会话创建成功后向该用户全部在线连接广播（含发起端；发起端按会话 id 幂等去重）。
+  // 载荷与列表接口同口径的 SessionVO（补 agentName / 模型名等），与其他端首屏拉取一致。
+  broadcastSessionCreated = async (session) => {
+    const userId = session.userId;
+    const sessionId = session.id;
+    if (userId == null || sessionId == null) return;
+    const [agent] = session.agentId != null ? await agentRepo.findByIds([session.agentId]) : [];
+    const agentMap = new Map<number, { name: string; defaultModelId?: number | null }>();
+    if (agent?.id != null && agent.name != null) {
+      agentMap.set(agent.id, { name: agent.name, defaultModelId: agent.defaultModelId ?? null });
+    }
+    const modelIds = new Set<number>();
+    if (session.modelId != null) modelIds.add(session.modelId);
+    for (const item of agentMap.values()) {
+      if (item.defaultModelId != null) modelIds.add(item.defaultModelId);
+    }
+    const models = modelIds.size > 0 ? await modelRepo.findByIds([...modelIds]) : [];
+    const modelMap = new Map<number, LlmModelRef>();
+    for (const model of models) {
+      if (model.id != null) modelMap.set(model.id, model as LlmModelRef);
+    }
+    const defaultModel = await modelRepo.findDefault();
+    if (defaultModel?.id != null) modelMap.set(0, defaultModel as LlmModelRef);
+    const vo = toSessionVO(session, agentMap, modelMap);
+    if (vo.targetDeviceId != null && vo.targetDeviceId !== '') {
+      vo.targetDeviceOnline = wsRegistry.hasDeviceConnection(userId, vo.targetDeviceId);
+      const socket = wsRegistry.getDeviceExecutorSocket(userId, vo.targetDeviceId);
+      const type = socket ? wsRegistry.getClientType(socket) : null;
+      vo.executorClientType = type === 'electron' || type === 'cli' ? type : null;
+    }
+    wsRegistry.send(userId, wsEvent('session_created', sessionId, { session: vo }));
+  };
   const embedPageToolRegistry = new EmbedPageToolRegistry(
     wsRegistry, resolveEmbedPageToolTimeoutMs(cfg.app.harness.embedPageToolTimeoutSeconds),
   );
@@ -1479,11 +1519,6 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
     deviceService,
     sharedWorkspaceService,
-    // 多端实时同步（2026-12-23）：HTTP 建会话成功后向该用户全部在线连接广播，
-    // 其他端据此把新会话插进列表；发起端按会话 id 幂等去重。
-    notifySessionCreated: (userId: number, session) => {
-      wsRegistry.send(userId, { type: 'session_created', sessionId: session.id ?? null, data: { session } });
-    },
   });
 
   // 待绑定消息恢复：两侧共用同一套 policy（有效期 + 救援窗口 + 只救补投中断）。

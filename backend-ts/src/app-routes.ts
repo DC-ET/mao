@@ -313,8 +313,6 @@ export interface RouteDeps {
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
   deviceService?: DeviceService;
   sharedWorkspaceService?: SharedWorkspaceService;
-  /** 会话创建成功后跨端广播（多端实时同步，2026-12-23）；缺省时静默跳过。 */
-  notifySessionCreated?: (userId: number, session: import('./session/session-vo.js').SessionVO) => void;
   treeSignalPublisher: SessionTreeSignalPublisher;
   /** LOCAL 正文图片按需委托读取（方案 2026-11-18） */
   localFileFetch: import('./harness/local/local-file-fetch.service.js').LocalFileFetchService;
@@ -638,7 +636,6 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       getExecutorClientType: deps.getExecutorClientType,
       getTerminalHost: deps.getTerminalHost,
       deviceService: deps.deviceService,
-      notifySessionCreated: deps.notifySessionCreated,
       userLookup: { findByIds: (ids: number[]) => userRepo.findByIds(ids).then((users) => users.filter((u) => u.id != null).map((u) => ({ id: u.id!, username: u.username, displayName: u.displayName, avatarUrl: u.avatarUrl }))) },
     });
     if (deps.deviceService != null) {

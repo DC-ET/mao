@@ -185,6 +185,12 @@ export class SessionService {
     },
     private readonly sharedWorkspaceAccess?: import('./session-access.js').SharedWorkspaceAccessLookup | null,
     private readonly sessionUserStateRepo?: import('./session-user-state.repository.js').SessionUserStateRepository | null,
+    /**
+     * 主会话创建成功后的通知（多端实时同步，2026-12-25）：HTTP / 飞书 / 钉钉 / 微信 /
+     * openapi / signal 都经 createSession，统一在此触发，装配层负责向该用户全部在线连接广播。
+     * 通知失败只记日志，不影响创建结果。缺省（单测）时跳过。
+     */
+    private readonly onSessionCreated?: (session: Session) => void | Promise<void>,
   ) {}
 
   /** 会话搜索阈值：每次搜索现读；路由层经 /v1/sessions/search-limits 透出给客户端做校验与文案。 */
@@ -368,6 +374,16 @@ export class SessionService {
         await this.sessionRepo.updateById(session);
       }
       await this.mountExperienceLibrary(session);
+    }
+
+    // 多端实时同步：主会话创建成功后通知（装配层广播给该用户全部在线连接）。通知失败
+    // 只记日志，不回滚已创建的会话，也不影响创建接口返回。
+    if (session.sessionType === 'NORMAL') {
+      try {
+        await this.onSessionCreated?.(session);
+      } catch (e) {
+        console.error(`会话创建通知失败 sessionId=${session.id}`, e);
+      }
     }
 
     return session;

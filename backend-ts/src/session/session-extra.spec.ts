@@ -5,13 +5,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { SessionService } from './session.service.js';
+import type { Session } from './types.js';
 import { SessionGroupKey } from './util/session-group-key.js';
 import { SessionActivityHeartbeat } from './session-activity-heartbeat.js';
 import { TaskTerminalService } from './task-terminal.service.js';
 import { GitOperationService } from './git-operation.service.js';
 import { GitUrlParser } from './util/git-url-parser.js';
 
-function makeService() {
+function makeService(onSessionCreated?: (session: Session) => void) {
   // deleteSession 把「复查相位 + 逻辑删除」收进同一事务：fake 只需给出事务内连接。
   const txDb = {
     queryOne: vi.fn(async () => ({ id: 11, userId: 7, phase: 'IDLE' })),
@@ -91,6 +92,9 @@ function makeService() {
     git as never,
     { deleteBySessionId: vi.fn(), loadValidated: vi.fn(async () => null), boundaryOf: vi.fn(() => 0) } as never,
     { deleteBySessionId: vi.fn() } as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined,
+    onSessionCreated,
   );
   return { service, sessionRepo, messageRepo, fileChangeRepo, agentLookup, env, txDb };
 }
@@ -105,6 +109,22 @@ describe('SessionService extra', () => {
     expect(created.executionMode).toBe('CLOUD');
     expect(sessionRepo.insert).toHaveBeenCalled();
     expect(env.detect).toHaveBeenCalled();
+  });
+
+  it('createSessionNotifiesOnSessionCreatedHook', async () => {
+    const seen: Session[] = [];
+    const { service } = makeService((session) => { seen.push(session); });
+    const created = await service.createSession(7, null, null);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(created);
+    expect(seen[0]?.id).toBe(11);
+    expect(seen[0]?.sessionType).toBe('NORMAL');
+  });
+
+  it('createSessionIgnoresOnSessionCreatedHookFailure', async () => {
+    const { service } = makeService(() => { throw new Error('ws down'); });
+    const created = await service.createSession(7, null, null);
+    expect(created.id).toBe(11);
   });
 
   it('createSessionWithChineseCloudProjectKeyCreatesDirectory', async () => {
