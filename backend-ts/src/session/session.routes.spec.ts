@@ -1030,6 +1030,16 @@ describe('session and admin routes', () => {
     expect(body.data).toEqual({ items: [], matches: {}, partial: false, scannedSessions: 0 });
     expect(sessionService.listSessionsByIds).not.toHaveBeenCalled();
     await fastify.close();
+  })
+
+  it('GET /sessions/filter forwards status=ARCHIVED to scope archived sessions', async () => {
+    const { fastify, sessionService } = await app();
+    vi.mocked(sessionService.filterSessions).mockResolvedValueOnce({ ids: [], matches: new Map(), partial: false, scannedSessions: 0 });
+    const res = await fastify.inject({ method: 'GET', url: '/v1/sessions/filter?keyword=x&status=ARCHIVED' });
+    const body = JSON.parse(res.body);
+    expect(body.code).toBe(0);
+    expect(vi.mocked(sessionService.filterSessions).mock.calls[0]).toEqual([7, 'x', undefined, 'ARCHIVED']);
+    await fastify.close();
   });
 
   it('serves focus buckets with paged done list', async () => {

@@ -36,7 +36,7 @@
         :show-actions="showItemActions"
         :group-tag="groupTag && workspaceLabel ? workspaceLabel(session) : ''"
         :zone="rowZone(session)"
-        show-archived-tag
+        :show-archived-tag="showArchivedTag !== false"
         :filter-keyword="keyword"
         :filter="matches.get(String(session.id))"
         v-model:editing-title="editingTitle"
@@ -87,6 +87,8 @@ const props = defineProps<{
   emptyTip?: string
   /** 全部工作区范围：行首显示所属工作区标签（需同时传 workspaceLabel） */
   groupTag?: boolean
+  /** 混排结果里给已归档行打「已归档」标签；已归档视图本身不传或传 false */
+  showArchivedTag?: boolean
   activeSessionId: string | null
   /** 右键菜单锚定的会话与所在区：已归档命中项走归档区口径（恢复 / 删除），不显示归档 */
   contextMenuSessionId?: string | null

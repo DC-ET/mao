@@ -1206,6 +1206,28 @@ describe('SessionService message search', () => {
       }));
     });
 
+    it('restricts both channels to archived sessions and drops the time window when status is ARCHIVED', async () => {
+      const { service, sessionRepo } = makeService();
+      primeFilter(sessionRepo, { titleIds: [1], candidateIds: [1, 9], content: [] });
+      const result = await service.filterSessions(7, '登录', null, 'ARCHIVED');
+      expect(result.ids).toEqual([1]);
+      for (const call of vi.mocked(sessionRepo.selectSessionIds).mock.calls.slice(0, 2)) {
+        expect(call[0]).toContain('status = ?');
+        expect(call[1]).toEqual(expect.arrayContaining(['ARCHIVED']));
+      }
+      expect(vi.mocked(sessionRepo.selectSessionIds).mock.calls[1]![0]).not.toContain('last_activity_at >= ?');
+      expect(sessionRepo.selectContentMatchesWithSnippet).toHaveBeenCalledWith(expect.objectContaining({
+        createdFrom: null,
+        createdToExclusive: null,
+      }));
+    });
+
+    it('rejects an invalid status before querying', async () => {
+      const { service, sessionRepo } = makeService();
+      await expect(service.filterSessions(7, '登录', null, 'BOGUS')).rejects.toMatchObject({ code: ErrorCode.PARAM_INVALID.code });
+      expect(sessionRepo.selectSessionIds).not.toHaveBeenCalled();
+    });
+
     it('marks partial and scans only up to the cap when candidates exceed the scan cap', async () => {
       const { service, sessionRepo } = makeService();
       primeFilter(sessionRepo, { titleIds: [], candidateIds: many(501).map((s) => s.id!), content: [] });

@@ -13,6 +13,7 @@ function setup() {
 
 const scopeAll = { groupKey: null }
 const scopeWorkspace = { groupKey: 'LOCAL:/tmp/ws' }
+const scopeArchived = { groupKey: null, status: 'ARCHIVED' as const }
 
 function result(ids: number[], extra: Record<string, unknown> = {}) {
   return {
@@ -74,6 +75,10 @@ describe('createSessionListFilterModule', () => {
     mod.setKeyword('登录', scopeAll)
     await runDebounced()
     expect(filterSessionsMock.mock.calls[1]![1]).toMatchObject({ groupKey: null })
+
+    mod.setKeyword('登录', scopeArchived)
+    await runDebounced()
+    expect(filterSessionsMock.mock.calls[2]![1]).toMatchObject({ groupKey: null, status: 'ARCHIVED' })
   })
 
   it('结果：ids 保持服务端顺序且只留有匹配信息的会话；snippet 缺省为 null；命中会话交给实体表补齐', async () => {

@@ -1360,6 +1360,7 @@ export class SessionService {
     userId: number,
     keyword: string | null | undefined,
     groupKey?: string | null,
+    status?: string | null,
   ): Promise<SessionFilterResult> {
     if (keyword == null || keyword.trim().length === 0) {
       throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少搜索关键词');
@@ -1368,10 +1369,15 @@ export class SessionService {
     if (trimmed.length > SEARCH_KEYWORD_MAX_LENGTH) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, `搜索关键词不能超过 ${SEARCH_KEYWORD_MAX_LENGTH} 个字符`);
     }
+    const normalizedStatus = status != null && status.trim().length > 0 ? status.trim() : null;
+    if (normalizedStatus != null && normalizedStatus !== 'ACTIVE' && normalizedStatus !== 'ARCHIVED') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'status 仅支持 ACTIVE 或 ARCHIVED');
+    }
     const limits = await this.getSearchLimits();
     const escapedKeyword = escapeLike(trimmed);
     const normalizedGroupKey = groupKey != null && groupKey.trim().length > 0 ? groupKey : null;
     const scoped = normalizedGroupKey != null;
+    const archivedOnly = normalizedStatus === 'ARCHIVED';
     let group: GroupFilterSql = { clauses: [], params: [] };
     if (normalizedGroupKey != null) {
       try {
@@ -1384,6 +1390,10 @@ export class SessionService {
     const access = accessibleSessionSql();
     const scopeClauses: string[] = [access.sql, "session_type NOT IN ('SUBAGENT','SIDE_TASK')", ...group.clauses];
     const scopeParams: unknown[] = [...accessibleSessionParams(userId), ...group.params];
+    if (normalizedStatus != null) {
+      scopeClauses.push('status = ?');
+      scopeParams.push(normalizedStatus);
+    }
     const orderSql = 'ORDER BY last_activity_at DESC, id DESC';
     const likePattern = `%${escapedKeyword}%`;
 
@@ -1396,11 +1406,12 @@ export class SessionService {
     const matches = new Map<number, SessionFilterMatch>();
     for (const id of titleIds) matches.set(id, { titleHit: true, snippet: null });
 
-    // 正文通道：候选 = 范围内最近活跃的主会话，全部工作区时限定在最近 maxDays 天
-    const contentWindow = scoped ? { from: null, toExclusive: null } : resolveRecentDaysWindow(limits.maxDays);
+    // 正文通道：候选 = 范围内最近活跃的主会话，全部工作区时限定在最近 maxDays 天；
+    // 限定已归档时不设时间窗，否则老归档任务的正文永远搜不到
+    const contentWindow = scoped || archivedOnly ? { from: null, toExclusive: null } : resolveRecentDaysWindow(limits.maxDays);
     const candidateClauses = [...scopeClauses];
     const candidateParams = [...scopeParams];
-    if (!scoped) {
+    if (!scoped && !archivedOnly) {
       candidateClauses.push('last_activity_at >= ?', 'last_activity_at < ?');
       candidateParams.push(contentWindow.from, contentWindow.toExclusive);
     }

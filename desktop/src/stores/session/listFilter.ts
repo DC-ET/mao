@@ -4,9 +4,10 @@ import type { Session } from './types'
 
 export type ListFilterStatus = 'idle' | 'loading' | 'results' | 'empty' | 'error'
 
-/** 列表过滤的搜索范围：groupKey 为 null 表示全部工作区（聚焦模式）。 */
+/** 列表过滤的搜索范围：groupKey 为 null 表示全部工作区（聚焦模式）；status 限定会话状态（已归档视图）。 */
 export interface ListFilterScope {
   groupKey: string | null
+  status?: 'ACTIVE' | 'ARCHIVED' | null
 }
 
 export interface ListFilterMatch {
@@ -104,6 +105,7 @@ export function createSessionListFilterModule(deps: {
     try {
       const result = await filterSessions(keyword.value.trim(), {
         groupKey: scope.groupKey,
+        status: scope.status,
         signal: abort.signal,
       })
       if (mySeq !== seq) return

@@ -311,6 +311,14 @@
   min-width: 0;
 }
 
+/* 已归档视图的搜索框与「返回」同排（没有新会话按钮，把空位让给搜索框） */
+.task-index-panel .cta-wrap--l2 .list-search--inline {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  height: 34px;
+}
+
 .task-index-panel .new-session-btn:hover {
   background: var(--panel-surface-subtle);
   border-color: var(--panel-muted-light);

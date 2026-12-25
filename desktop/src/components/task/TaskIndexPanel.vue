@@ -360,6 +360,17 @@
                 <el-icon :size="15"><ArrowLeft /></el-icon>
                 <span class="back-pill-label">返回</span>
               </button>
+              <TaskListSearchBox
+                v-if="viewingArchived"
+                class="list-search--inline"
+                :model-value="listFilterInput"
+                :placeholder="listFilterPlaceholderText"
+                :loading="listFilterStatus === 'loading'"
+                @update:model-value="onListFilterInput"
+                @submit="onListFilterSubmit"
+                @clear="onListFilterClear"
+                @escape="onListFilterEscape"
+              />
               <button
                 v-if="viewingGroup"
                 class="new-session-btn new-chat-btn group-add-btn"
@@ -374,7 +385,7 @@
 
             <!-- 列表过滤搜索框：工作区第二层（本工作区内）；折叠页第一层不放，其第二层照常可搜 -->
             <TaskListSearchBox
-              v-if="showL2ListSearch"
+              v-if="showL2ListSearch && !viewingArchived"
               :model-value="listFilterInput"
               :placeholder="listFilterPlaceholderText"
               :loading="listFilterStatus === 'loading'"
@@ -398,7 +409,7 @@
 
           <div ref="l2ListEl" class="pane-list panel-content" @scroll="onL2Scroll">
             <TaskFilterResultList
-              v-if="listFilterActive && !groupFavoritesOnly && !viewingArchived"
+              v-if="listFilterActive && !groupFavoritesOnly"
               :sessions="listFilterSessions"
               :keyword="sessionStore.listFilterKeyword"
               :matches="sessionStore.listFilterMatches"
@@ -407,6 +418,9 @@
               :scanned-sessions="sessionStore.listFilterScannedSessions"
               :scope-note="listFilterScopeNoteText"
               :empty-tip="listFilterEmptyTip"
+              :group-tag="viewingArchived"
+              :show-archived-tag="!viewingArchived"
+              :workspace-label="workspaceLabel"
               :active-session-id="activeSessionId"
               :context-menu-session-id="contextMenu.visible ? contextMenu.sessionId : null"
               :context-menu-zone="contextMenu.visible ? contextMenu.zone : null"
@@ -2135,9 +2149,9 @@ const listFilterActive = computed(() => sessionStore.listFilterActive)
 const listFilterStatus = computed(() => sessionStore.listFilterStatus)
 /** 聚焦第一层的搜索框（标准模式第一层 / 折叠页不放搜索） */
 const showL1ListSearch = computed(() => props.listMode === 'focus' || props.listMode === 'favorite')
-/** 工作区第二层的搜索框（标准模式与折叠页进入的第二层都可搜；已归档视图不提供搜索） */
-const showL2ListSearch = computed(() => !viewingArchived.value && isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
-/** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天） */
+/** 工作区第二层的搜索框（标准模式与折叠页进入的第二层、已归档视图都可搜） */
+const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
+/** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天）或已归档范围 */
 const listFilterScoped = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && isDetail.value && !viewingArchived.value)
 /** 多选归档只在工作区会话列表提供：聚焦、过滤结果、已在多选中都不出入口。 */
 const showSelectMultipleMenu = computed(() =>
@@ -2147,16 +2161,21 @@ const showSelectMultipleMenu = computed(() =>
 const showArchiveEntry = computed(() => props.listMode === 'standard' && !listFilterActive.value)
 const listFilterScope = computed<ListFilterScope>(() => ({
   groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
+  status: viewingArchived.value ? 'ARCHIVED' : null,
 }))
 const listFilterMaxDays = ref(DEFAULT_SESSION_SEARCH_LIMITS.maxDays)
 const listFilterPlaceholderText = computed(() => {
   if (props.listMode === 'favorite') return '在收藏中搜索'
+  if (viewingArchived.value) return '在已归档中搜索'
   if (groupFavoritesOnly.value) return '搜索本工作区的收藏'
   return listFilterPlaceholder(listFilterScoped.value)
 })
-const listFilterScopeNoteText = computed(() => listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
-const listFilterEmptyTip = computed(() =>
-  listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`)
+const listFilterScopeNoteText = computed(() =>
+  viewingArchived.value ? '' : listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
+const listFilterEmptyTip = computed(() => {
+  if (viewingArchived.value) return ''
+  return listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`
+})
 /** 收藏视图：跨工作区平铺的收藏会话（服务端顺序 = updated_at 倒序） */
 const favoriteSessions = computed(() => sessionStore.favoriteSessions)
 const favoriteLoading = computed(() => sessionStore.favoritesLoading)
@@ -2200,11 +2219,11 @@ watch(() => sessionStore.listFilterKeyword, (value) => {
   if (value !== listFilterInput.value) listFilterInput.value = value
 })
 
-// 搜索范围由「模式 + 所在工作区」决定；离开当前范围即清空关键词
-// （返回总览、进入别的工作区、从会话列表切到聚焦都算离开当前范围）
-watch([() => props.listMode, viewingGroupKey], ([mode, key], prev) => {
+// 搜索范围由「模式 + 所在工作区 / 已归档视图」决定；离开当前范围即清空关键词
+// （返回总览、进入别的工作区、从会话列表切到聚焦、进出已归档都算离开当前范围）
+watch([() => props.listMode, viewingGroupKey, viewingArchived], ([mode, key, archived], prev) => {
   if (!listFilterActive.value || prev == null) return
-  if (mode !== prev[0] || key !== prev[1]) sessionStore.clearListFilter()
+  if (mode !== prev[0] || key !== prev[1] || archived !== prev[2]) sessionStore.clearListFilter()
 })
 
 // 结果区替换列表后回到顶部：上一次结果滚过的位置对新结果没有意义

@@ -593,7 +593,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const userId = requireUserId(request);
     const keyword = queryOptStr(request, 'keyword');
     const groupKey = queryOptStr(request, 'groupKey');
-    const result = await sessionService.filterSessions(userId, keyword, groupKey);
+    const status = queryOptStr(request, 'status');
+    const result = status != null
+      ? await sessionService.filterSessions(userId, keyword, groupKey, status)
+      : await sessionService.filterSessions(userId, keyword, groupKey);
     if (result.ids.length === 0) {
       return sendOk(reply, { items: [], matches: {}, partial: result.partial, scannedSessions: result.scannedSessions });
     }

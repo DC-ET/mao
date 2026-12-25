@@ -387,13 +387,14 @@ export interface SessionFilterResult {
   scannedSessions: number
 }
 
-/** 左侧任务列表过滤：标题或用户消息正文命中关键词的主会话。groupKey 为空 = 全部工作区。 */
+/** 左侧任务列表过滤：标题或用户消息正文命中关键词的主会话。groupKey 为空 = 全部工作区；status=ARCHIVED 只搜归档。 */
 export async function filterSessions(
   keyword: string,
-  options: { groupKey?: string | null; signal?: AbortSignal } = {},
+  options: { groupKey?: string | null; status?: 'ACTIVE' | 'ARCHIVED' | null; signal?: AbortSignal } = {},
 ): Promise<SessionFilterResult> {
   const params: Record<string, unknown> = { keyword }
   if (options.groupKey) params.groupKey = options.groupKey
+  if (options.status) params.status = options.status
   const { data } = await api.get('/sessions/filter', {
     params,
     signal: options.signal,

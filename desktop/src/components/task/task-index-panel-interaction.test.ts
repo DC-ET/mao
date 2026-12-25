@@ -1674,6 +1674,68 @@ describe('折叠区（folded）交互', () => {
   })
 })
 
+describe('TaskIndexPanel 已归档视图搜索', () => {
+  it('搜索框只搜归档会话：请求带 status=ARCHIVED，结果可恢复/删除且不重复打已归档标签；离开范围清空关键词', async () => {
+    const archived1 = { ...row('9'), status: 'ARCHIVED', title: '毒舌吐槽', summary: '毒舌吐槽' }
+    const archived2 = { ...row('8'), status: 'ARCHIVED', title: '其他归档', summary: '其他归档' }
+    store.sessions = [row('1')]
+    store.archivedSessions = [archived1, archived2]
+    store.archivedLoaded = true
+    const { host, app } = mountPanel()
+    await tick()
+
+    ;(q(host, '.archive-entry-row') as HTMLElement).click()
+    await tick()
+    const input = q(host, '.pane-detail .list-search-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    expect(input.getAttribute('placeholder')).toBe('在已归档中搜索')
+
+    filterSessionsMock.mockResolvedValueOnce({
+      items: [archived1],
+      matches: { 9: { titleHit: true } },
+      partial: false,
+      scannedSessions: 1,
+    })
+    input.value = '毒舌'
+    input.dispatchEvent(new Event('input'))
+    await tick(350)
+
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+    expect(filterSessionsMock.mock.calls[0]![0]).toBe('毒舌')
+    expect(filterSessionsMock.mock.calls[0]![1]).toMatchObject({ groupKey: null, status: 'ARCHIVED' })
+    const resultRows = qa(host, '.pane-detail .filter-result .session-item')
+    expect(resultRows.map(el => el.getAttribute('data-session-id'))).toEqual(['9'])
+    // 归档视图里每行都是已归档，不再重复打「已归档」标签；行内操作走归档区口径
+    expect(resultRows[0].querySelector('.archived-tag')).toBeNull()
+    expect(resultRows[0].querySelector('.action-restore')).toBeTruthy()
+    expect(resultRows[0].querySelector('.focus-workspace-tag')).toBeTruthy()
+
+    // Esc 先清空关键词并留在已归档视图，再返回完整归档列表
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await tick()
+    expect(input.value).toBe('')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(qa(host, '.pane-detail .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['9', '8'])
+
+    // 再次搜索后直接返回：离开已归档范围清空关键词与结果
+    filterSessionsMock.mockResolvedValueOnce({
+      items: [archived1],
+      matches: { 9: { titleHit: true } },
+      partial: false,
+      scannedSessions: 1,
+    })
+    input.value = '毒舌'
+    input.dispatchEvent(new Event('input'))
+    await tick(350)
+    expect(listFilter.keyword.value).toBe('毒舌')
+    ;(q(host, '.pane-detail .back-pill-btn') as HTMLElement).click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(listFilter.keyword.value).toBe('')
+    app.unmount()
+  })
+})
+
 describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
   const localRow = (id: string, overrides: Record<string, unknown> = {}) =>
     ({ ...row(id), executionMode: 'LOCAL', workspace: '/tmp/workspace', ...overrides })
