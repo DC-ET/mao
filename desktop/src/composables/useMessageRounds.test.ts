@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
-import type { ChatMessage } from '../types/chat'
+import type { ChatMessage, ToolCall } from '../types/chat'
 import { expandRoundContainingMessage, resolveForkCutPoint, useMessageRounds, type MessageRound } from './useMessageRounds'
 import { mapMessagesWithFileChanges } from '../utils/chatMessage'
 
@@ -357,6 +357,51 @@ describe('mergeAdjacentToolMessages 的播报锚点吸收（2026-11-30 §3.5.2�
     // a2 是播报锚点：既不与 a1 合并，也不吸收 a3，播报才能显示在 c2 之后、c3 之前。
     expect(historyRounds.value[0].displaySteps.map(m => m.id)).toEqual(['a1', 'a2', 'a3'])
     expect(historyRounds.value[0].displaySteps[1].mergedSourceIds ?? []).toEqual([])
+  })
+})
+
+describe('刷新后运行中工具状态（REST 预落库快照 + 实时气泡同 id 合并）', () => {
+  function shellMessage(id: string, call: Partial<ToolCall> & { id: string }): ChatMessage {
+    const toolCall: ToolCall = {
+      name: 'shell', input: { command: 'sleep 100' }, status: 'success', isExpanded: false, argsStreaming: false,
+      ...call,
+    }
+    return {
+      id, role: 'assistant', content: '', createdAt: '2026-12-25 10:00:00',
+      toolCalls: [toolCall],
+      segments: [{ type: 'tool', callId: call.id }],
+    }
+  }
+  const user: ChatMessage = { id: 'u1', role: 'user', content: '跑一下', createdAt: '2026-12-25 10:00:00' }
+
+  it('REST 快照无结果默认 success 的同 id 调用，被实时气泡的 running 覆盖', () => {
+    const snapshot = shellMessage('101', { id: 'c1' })
+    snapshot.thinkingContent = '想一下'
+    snapshot.segments = [{ type: 'thinking', content: '想一下' }, { type: 'tool', callId: 'c1' }]
+    const live = shellMessage('msg_1_assistant', { id: 'c1', status: 'running', argsStreaming: true, startedAtMs: 12345 })
+    const { messageRounds } = useMessageRounds(ref<ChatMessage[]>([user, snapshot, live]), ref(true))
+
+    const steps = messageRounds.value[0].displaySteps
+    expect(steps).toHaveLength(1)
+    expect(steps[0].toolCalls?.map(tc => tc.status)).toEqual(['running'])
+    expect(steps[0].toolCalls?.[0].startedAtMs).toBe(12345)
+  })
+
+  it('实时气泡已拿到结果时，快照里无结果的同 id 调用取实时结果', () => {
+    const snapshot = shellMessage('201', { id: 'c2' })
+    const live = shellMessage('msg_2_assistant', { id: 'c2', status: 'success', result: '{"exit_code":0}' })
+    const { messageRounds } = useMessageRounds(ref<ChatMessage[]>([user, snapshot, live]), ref(true))
+
+    const steps = messageRounds.value[0].displaySteps
+    expect(steps[0].toolCalls?.[0].result).toBe('{"exit_code":0}')
+  })
+
+  it('快照已有结果时不被滞后的实时 running 覆盖', () => {
+    const snapshot = shellMessage('301', { id: 'c3', result: '{"exit_code":0}' })
+    const live = shellMessage('msg_3_assistant', { id: 'c3', status: 'running' })
+    const { messageRounds } = useMessageRounds(ref<ChatMessage[]>([user, snapshot, live]), ref(true))
+
+    expect(messageRounds.value[0].displaySteps[0].toolCalls?.[0].status).toBe('success')
   })
 })
 

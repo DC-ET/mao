@@ -58,6 +58,25 @@ function mergeAdjacentToolMessages(
     }
 
     const existingIds = new Set((previous.toolCalls || []).map(toolCall => toolCall.id))
+    // 同一次调用可能在 REST 快照与实时气泡里各有一份：两段式落库事务①在工具执行前就落了
+    // ASSISTANT 行（尚无 TOOL 结果），历史映射把无结果调用默认标成 success——刷新后正在执行的
+    // 工具会一直显示绿勾。快照没有结果时以实时气泡（订阅重放 / tool_call_result 回填）的状态为准。
+    const liveById = new Map((message.toolCalls || []).map(toolCall => [toolCall.id, toolCall]))
+    previous.toolCalls = (previous.toolCalls || []).map((toolCall) => {
+      const live = liveById.get(toolCall.id)
+      if (toolCall.result != null || !live) return toolCall
+      const liveRunning = live.status === 'running' || live.status === 'pending'
+      if (live.result == null && !liveRunning) return toolCall
+      return {
+        ...toolCall,
+        status: live.status,
+        result: live.result,
+        summary: live.summary ?? toolCall.summary,
+        startedAtMs: live.startedAtMs,
+        argsStreaming: live.argsStreaming,
+        argumentsText: live.argumentsText,
+      }
+    })
     const appendedToolCalls = (message.toolCalls || []).filter(toolCall => !existingIds.has(toolCall.id))
     previous.toolCalls = [...(previous.toolCalls || []), ...appendedToolCalls]
     previous.segments = [
