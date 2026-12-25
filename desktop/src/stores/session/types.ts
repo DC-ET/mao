@@ -44,6 +44,8 @@ export interface CloudProject {
   /** 运行相位会话数（总览「进行中 N」口径，选择器不用它计数） */
   activeSessions?: number | null
   archivedSessions?: number | null
+  /** 最近使用时间（总览 / 共享工作区列表提供）：会话最近 updated_at，选择器按它倒序 */
+  lastUsedAt?: string | null
 }
 
 /** 已有本地工作区条目（GET /v1/sessions/local-workspaces，技术方案 2026-11-17）：

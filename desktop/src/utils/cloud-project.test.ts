@@ -749,27 +749,30 @@ describe('storedCloudProjectKeyFromOptionValue', () => {
   })
 })
 
-describe('sortCloudWorkspaceOptions（选择器列表会话数倒序，2026-12-06）', () => {
-  const p = (name: string, totalSessions: number | null | undefined, activeSessions: number | null = 0, archivedSessions: number | null = 0) =>
-    ({ name, path: `/w/${name}`, totalSessions, activeSessions, archivedSessions })
+describe('sortCloudWorkspaceOptions（选择器列表最近使用时间倒序，2026-12-25）', () => {
+  const p = (name: string, lastUsedAt?: string | null) => ({ name, path: `/w/${name}`, lastUsedAt })
 
-  it('会话数倒序；未富化垫底；同数按名称升序', () => {
+  it('最近使用时间倒序；从未使用（空值）垫底；同时间按名称升序', () => {
     const list = [
-      p('demo-proj', 3),
-      p('mao', 8),
-      p('my-app', undefined), // 未富化
-      p('docs-site', 3),
-      p('bookly', 130),
+      p('demo-proj', '2026-12-20 09:00:00'),
+      p('mao', '2026-12-24 18:30:00'),
+      p('my-app', undefined), // 未富化 / 从未使用
+      p('docs-site', '2026-12-20 09:00:00'),
+      p('bookly', '2026-12-25 08:00:00'),
+      p('legacy', null),
     ]
     expect(sortCloudWorkspaceOptions(list as never[]).map(x => x.name)).toEqual([
-      'bookly', 'mao', 'demo-proj', 'docs-site', 'my-app',
+      'bookly', 'mao', 'demo-proj', 'docs-site', 'legacy', 'my-app',
     ])
   })
 
-  it('旧后端近似口径参与排序；不改入参数组', () => {
-    const list = [p('a', undefined, 1, 4), p('b', 2)]
+  it('兼容 ISO 时间且不改入参数组', () => {
+    const list = [
+      p('a', '2026-12-20T10:00:00'),
+      p('b', '2026-12-21 10:00:00'),
+    ]
     const sorted = sortCloudWorkspaceOptions(list as never[])
-    expect(sorted.map(x => x.name)).toEqual(['a', 'b'])
+    expect(sorted.map(x => x.name)).toEqual(['b', 'a'])
     expect(list.map(x => x.name)).toEqual(['a', 'b'])
   })
 })

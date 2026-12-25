@@ -15,6 +15,8 @@ export interface SharedWorkspaceVO {
   role: SharedWorkspaceRole;
   createdAt?: string | null;
   updatedAt?: string | null;
+  /** 最近使用时间：工作区内未删除会话最晚的 updated_at；从未使用为 null。 */
+  lastUsedAt?: string | null;
 }
 
 export interface SharedWorkspaceMemberVO {

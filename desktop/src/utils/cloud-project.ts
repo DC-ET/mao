@@ -554,8 +554,9 @@ export function cloudProjectSessionCount(
 }
 
 /**
- * 选择器列表排序（2026-12-06）：会话数倒序，未富化（无任何计数）垫底；
- * 同数按名称稳定排序。返回新数组，不改入参顺序。
+ * 通用列表排序（2026-12-06）：会话数倒序，未富化（无任何计数）垫底；
+ * 同数按名称稳定排序。返回新数组，不改入参顺序。云端选择器已改为最近使用倒序，
+ * 此函数保留给仍按会话数展示的列表（如 LocalWorkspaceList）。
  */
 export function sortBySessionsDesc<T>(
   list: readonly T[],
@@ -573,11 +574,43 @@ export function sortBySessionsDesc<T>(
   })
 }
 
-/** 云端工作区列表按会话数倒序（排序规则见 sortBySessionsDesc）。 */
+/** 最近使用时间解析：兼容 SQL datetime（YYYY-MM-DD HH:mm:ss）与 ISO 字符串，空值/非法值返回 null。 */
+function lastUsedTimestamp(raw: string | null | undefined): number | null {
+  const text = raw?.trim()
+  if (!text) return null
+  const ms = Date.parse(text.includes('T') ? text : text.replace(' ', 'T'))
+  return Number.isNaN(ms) ? null : ms
+}
+
+/**
+ * 选择器列表排序（2026-12-25）：最近使用时间倒序，从未使用（无 lastUsedAt）垫底；
+ * 同时间按名称稳定排序。返回新数组，不改入参顺序。
+ */
+export function sortByLastUsedDesc<T>(
+  list: readonly T[],
+  lastUsedAtOf: (item: T) => string | null | undefined,
+  nameOf: (item: T) => string,
+): T[] {
+  // 防御非数组入参：上游一旦传了畸形载荷（如把对象当数组缓存），[...list] 的
+  // TypeError 会在渲染期抛出、中断整棵组件树（新建态中央区空白）。排序降级为原样返回。
+  if (!Array.isArray(list)) return []
+  return [...list].sort((a, b) => {
+    const ta = lastUsedTimestamp(lastUsedAtOf(a))
+    const tb = lastUsedTimestamp(lastUsedAtOf(b))
+    if (ta !== tb) {
+      if (ta == null) return 1
+      if (tb == null) return -1
+      return tb - ta
+    }
+    return nameOf(a).localeCompare(nameOf(b), 'zh-Hans-CN')
+  })
+}
+
+/** 云端工作区列表按最近使用时间倒序（排序规则见 sortByLastUsedDesc）。 */
 export function sortCloudWorkspaceOptions(
   list: readonly CloudProject[],
 ): CloudProject[] {
-  return sortBySessionsDesc(list, cloudProjectSessionTotal, p => p.name)
+  return sortByLastUsedDesc(list, p => p.lastUsedAt, p => p.name)
 }
 
 /** 工作区路径压成尾段展示（摘要块第二行）：多于两段时只保留最后两级，如 …/projects/mao。 */

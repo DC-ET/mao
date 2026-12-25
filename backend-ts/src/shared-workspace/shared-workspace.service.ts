@@ -232,5 +232,6 @@ function toWorkspaceVO(row: SharedWorkspaceRow, role: SharedWorkspaceRole): Shar
     role,
     createdAt: row.createdAt ?? null,
     updatedAt: row.updatedAt ?? null,
+    lastUsedAt: row.lastUsedAt ?? null,
   };
 }

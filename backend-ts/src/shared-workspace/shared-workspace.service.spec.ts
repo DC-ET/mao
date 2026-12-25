@@ -154,6 +154,17 @@ describe('SharedWorkspaceService', () => {
     expect(await service.searchCandidates('bo')).toHaveLength(1);
   });
 
+  it('列表带最近使用时间，从未使用为 null', async () => {
+    const { service, repo } = setup();
+    const vo = await service.create(7, '协作');
+    const baseRow = await repo.findById(vo.id);
+    (repo.listByMember as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { ...baseRow, role: 'ADMIN', lastUsedAt: '2026-12-24 10:00:00' },
+    ]);
+    expect((await service.listMine(7))[0].lastUsedAt).toBe('2026-12-24 10:00:00');
+    expect((await service.listMine(7))[0].lastUsedAt).toBeNull();
+  });
+
   it('创建失败会回滚工作区行', async () => {
     const { service, repo } = setup();
     (repo.insertMember as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('db down'));

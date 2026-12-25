@@ -133,3 +133,32 @@ describe('第七轮审查：cloudProjectsCache 登出不失效（reset 未清）
     expect(second.map((p: { name: string }) => p.name)).toEqual(['b-proj'])
   })
 })
+
+describe('共享工作区条目的最近使用时间', () => {
+  const mockGet = vi.mocked(api.get)
+
+  it('把 /shared-workspaces 返回的 lastUsedAt 带进 cloudProjects 供选择器排序', async () => {
+    setActivePinia(createPinia())
+    mockGet.mockReset()
+    const store = useSessionStore()
+    mockGet.mockResolvedValueOnce({ data: [] } as never)
+    mockGet.mockResolvedValueOnce({
+      data: [{
+        id: 5,
+        name: '协作区',
+        workspacePath: '/root/shared-workspaces/5',
+        avatarUrl: null,
+        role: 'ADMIN',
+        lastUsedAt: '2026-12-24 10:00:00',
+      }],
+    } as never)
+
+    const projects = await store.fetchCloudProjects()
+    expect(projects).toHaveLength(1)
+    expect(projects[0]).toMatchObject({
+      kind: 'shared',
+      sharedWorkspaceId: 5,
+      lastUsedAt: '2026-12-24 10:00:00',
+    })
+  })
+})

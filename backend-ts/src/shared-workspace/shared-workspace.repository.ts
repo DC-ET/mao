@@ -10,6 +10,8 @@ export interface SharedWorkspaceRow {
   workspacePath: string;
   createdAt?: string | null;
   updatedAt?: string | null;
+  /** 由 listByMember 聚合得到：工作区内未删除会话最晚的 updated_at。 */
+  lastUsedAt?: string | null;
 }
 
 export interface SharedWorkspaceMemberRow {
@@ -91,9 +93,15 @@ export class SharedWorkspaceRepository {
 
   listByMember(userId: number): Promise<Array<SharedWorkspaceRow & { role: SharedWorkspaceRole }>> {
     return this.db.query(
-      `SELECT w.*, m.role
+      `SELECT w.*, m.role, agg.lastUsedAt
          FROM shared_workspace w
          INNER JOIN shared_workspace_member m ON m.workspace_id = w.id
+         LEFT JOIN (
+           SELECT shared_workspace_id, MAX(updated_at) AS lastUsedAt
+             FROM \`session\`
+            WHERE shared_workspace_id IS NOT NULL AND deleted = 0
+            GROUP BY shared_workspace_id
+         ) agg ON agg.shared_workspace_id = w.id
         WHERE m.user_id = ?
         ORDER BY w.id DESC`,
       [userId],

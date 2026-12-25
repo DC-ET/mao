@@ -8,19 +8,10 @@
         <div class="pp-skeleton" aria-hidden="true"></div>
       </template>
 
-      <!-- 显式预填工作区（总览「用于新任务」带入的目录）：只读展示 + 改选出口，
-           避免面板选择与将要落点的显式路径两套口径打架（§4.8）。
+      <!-- 显式预填工作区（总览「用于新任务」/ 通道沿用）不挡列表：当前工作区以选中行标识，
+           点其他条目直接改选（上层会清掉显式路径，避免两套口径打架，§4.8）。
            通道工作区例外：列表选中通道条目会路径配对写入 workspace 且带 key，
-           那是选择器的正常产物而非显式预填；通道路径但无 key 是通道预填，仍锁定。 -->
-      <div v-else-if="explicitWorkspace" class="pp-explicit-wrap">
-        <div class="pp-explicit">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          <span class="pp-explicit-name">{{ explicitWorkspaceLabel }}</span>
-          <span class="pp-explicit-sub">已指定工作区</span>
-        </div>
-        <button type="button" class="pp-explicit-reset" @click="clearExplicitWorkspace">改选其他工作区</button>
-      </div>
-
+           那是选择器的正常产物而非显式预填；通道路径但无 key 是通道预填，按显式口径高亮。 -->
       <template v-else>
         <!-- 搜索框仅在项目 ≥5 个时出现（§4.2） -->
         <el-input
@@ -34,13 +25,27 @@
         />
 
         <div class="pp-list" :class="{ 'pp-mobile': isMobile }">
+          <!-- 显式工作区不在云端列表里（总览复用的临时 / 自定义目录）：置顶展示当前工作区，列表照常可选 -->
+          <div
+            v-if="explicitOutsideList"
+            class="pp-item pp-item-explicit on"
+            aria-current="true"
+          >
+            <span class="pp-avatar tone-slate">
+              <svg class="pp-avatar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M17.5 19H7a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9.5a3.5 3.5 0 0 1 .5 9.5Z" />
+              </svg>
+            </span>
+            <span class="pp-item-name">{{ explicitWorkspaceLabel }}</span>
+            <span class="pp-item-meta">当前工作区</span>
+          </div>
           <button
             v-for="p in filteredProjects"
             :key="cloudProjectOptionValue(p)"
             type="button"
             class="pp-item"
-            :class="{ on: source === 'existing' && p === selectedProject }"
-            :aria-pressed="source === 'existing' && p === selectedProject"
+            :class="{ on: isProjectSelected(p) }"
+            :aria-pressed="isProjectSelected(p)"
             @click="pickProject(p)"
           >
             <!-- 工作区头像：与任务面板分组同一事实源（自定义头像 > 通道品牌 > 共享工作区默认头像 > 云端图标），审查追加项 -->
@@ -164,7 +169,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Connection, FolderOpened, Plus, Search } from '@element-plus/icons-vue'
+import { Connection, Plus, Search } from '@element-plus/icons-vue'
 import { api } from '../../api'
 import type { CloudProject } from '../../stores/session'
 import type { CloudProjectOption, GroupIconKind } from '../../utils/cloud-project'
@@ -199,7 +204,7 @@ import './workspace-picker-list.css'
 /**
  * 工作区选择器（技术方案 2026-12-05 §4）：列表 + 固定项「不关联工作区」+ 并排动作
  * 「新建工作区 / 从 Git 克隆」+ 行内展开反馈。居中态浮层/抽屉与 docked
- * 配置条弹层共用，消除「多套渲染、chip 版更差」（P1-8）。列表按会话数倒序（2026-12-06）。
+ * 配置条弹层共用，消除「多套渲染、chip 版更差」（P1-8）。列表按最近使用时间倒序（2026-12-25）。
  * 选中结果由列表高亮与输入区 chip 回显承载，不再设常驻底栏摘要（2026-12-11 移除，
  * 其信息与高亮/chip/行内校验重复，且挤占弹层有限高度使列表可视行数过少）。
  *
@@ -271,7 +276,8 @@ function workspaceAvatarUrl(p: CloudProject): string | undefined {
   return resolveAvatarUrl(groupAvatars.value[workspaceGroupKey(p)])
 }
 
-/** 显式预填（总览「用于新任务」/ 通道沿用）：锁定列表，只读展示 + 改选出口。
+/** 显式预填（总览「用于新任务」/ 通道沿用）：面板照常展示完整列表，当前工作区以选中行标识，
+ * 点其他条目直接改选（上层清掉显式路径后以所选为准）。
  * 列表选中通道条目时 workspace 同样被写入通道路径，但一定带 key；通道路径且无 key
  * 才是预填产物，据此区分。 */
 const explicitWorkspace = computed(() =>
@@ -283,12 +289,10 @@ const explicitWorkspaceLabel = computed(() => {
   return channelWorkspaceLabel(props.workspace, props.cloudProjectKey || null, props.agentId, groupAliases.value)
     || workspaceTailLabel(props.workspace)
 })
-
-function clearExplicitWorkspace() {
-  newFormOpen.value = false
-  emit('update:workspace', '')
-  emit('update:cloudProjectKey', '')
-}
+/** 显式工作区命中云端列表条目（通道沿用 / 项目目录）时高亮该行；未命中（临时 / 自定义目录）时置顶展示。 */
+const explicitProject = computed(() =>
+  explicitWorkspace.value ? projects.value.find(p => p.path === props.workspace) : undefined)
+const explicitOutsideList = computed(() => explicitWorkspace.value && !explicitProject.value)
 
 // 接受 CloudProjectOption：selectedProject 由 findCloudProjectOption 解析，
 // 结构上比 CloudProject 窄（不要求 overview 富化字段），摘要标签用不到那些字段
@@ -348,7 +352,7 @@ watch(
 /* ---------------- 列表与搜索 ---------------- */
 const search = ref('')
 const showSearch = computed(() => projects.value.length >= 5)
-// 会话数倒序为默认排序（未富化的条目垫底），搜索过滤后保持该顺序
+// 最近使用时间倒序为默认排序（从未使用的条目垫底），搜索过滤后保持该顺序
 const sortedProjects = computed(() => sortCloudWorkspaceOptions(projects.value))
 const filteredProjects = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -363,6 +367,12 @@ const filteredProjects = computed(() => {
 const selectedProject = computed(() =>
   findCloudProjectOption(projects.value, props.cloudProjectKey, props.workspace),
 )
+
+/** 列表行选中态：显式工作区按路径命中原行；其余走 existing 选中项（temp/new/git 各有独立态）。 */
+function isProjectSelected(p: CloudProject): boolean {
+  if (source.value === 'explicit') return p === explicitProject.value
+  return source.value === 'existing' && p === selectedProject.value
+}
 
 /* ---------------- 新建项目名校验（P0-3：错误出现在决策点） ---------------- */
 const nameError = computed(() => (newActive.value ? validateProjectSlug(props.cloudProjectKey) : null))
@@ -503,47 +513,11 @@ function reuseExistingProject() {
   to { background-position: -200% 0; }
 }
 
-/* 显式工作区只读展示 + 改选出口 */
-.pp-explicit-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.pp-explicit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-md);
-  background: var(--aw-surface-pearl);
-  color: var(--aw-ink);
-}
-
-.pp-explicit-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--aw-text-caption);
-}
-
-.pp-explicit-sub {
-  flex: none;
-  margin-left: auto;
-  font-size: var(--aw-text-micro);
-  color: var(--aw-ink-muted-48);
-}
-
-.pp-explicit-reset {
-  align-self: flex-start;
-  border: 0;
-  background: transparent;
-  color: var(--aw-primary);
-  font-size: var(--aw-text-fine);
-  cursor: pointer;
-  padding: 0;
+/* 显式工作区置顶行只作当前选中态展示，不参与改选交互 */
+.pp-item-explicit,
+.pp-item-explicit:hover {
+  cursor: default;
+  background: var(--aw-primary-lighter);
 }
 
 /* 列表 */

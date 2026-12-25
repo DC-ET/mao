@@ -684,7 +684,7 @@ function applyCloudProjectDefaults(projects: CloudProject[], carriedKey: string)
   }
 }
 
-/** 新建任务下拉富化：overview 按 path 合并大小 / 会话数到 cloud-projects 条目（仅 kind='project' 有对应目录）。 */
+/** 新建任务下拉富化：overview 按 path 合并大小 / 会话数 / 最近使用到 cloud-projects 条目（仅 kind='project' 有对应目录）。 */
 async function enrichCloudProjectsWithOverview(generation: number) {
   try {
     const result = await fetchWorkspaceOverview()
@@ -693,7 +693,7 @@ async function enrichCloudProjectsWithOverview(generation: number) {
     newTaskCloudProjects.value = (newTaskCloudProjects.value ?? []).map(p => {
       const info = byPath.get(p.path)
       if (info == null) return p
-      return { ...p, sizeBytes: info.sizeBytes, totalSessions: info.totalSessions, activeSessions: info.activeSessions, archivedSessions: info.archivedSessions }
+      return { ...p, sizeBytes: info.sizeBytes, totalSessions: info.totalSessions, activeSessions: info.activeSessions, archivedSessions: info.archivedSessions, lastUsedAt: info.lastUsedAt }
     })
   } catch { /* 静默回落纯目录名 */ }
 }

@@ -859,7 +859,7 @@ export function createSessionListModule(ctx: {
         const rows = Array.isArray(sharedRes.data) ? sharedRes.data : []
         rememberSharedWorkspaceNames(rows)
         rememberSharedWorkspaceAvatars(rows)
-        shared = rows.map((row: { id: number; name: string; workspacePath: string; avatarUrl?: string | null; role?: 'ADMIN' | 'MEMBER' }) => ({
+        shared = rows.map((row: { id: number; name: string; workspacePath: string; avatarUrl?: string | null; role?: 'ADMIN' | 'MEMBER'; lastUsedAt?: string | null }) => ({
           name: row.name,
           path: row.workspacePath,
           isGit: false,
@@ -867,6 +867,7 @@ export function createSessionListModule(ctx: {
           sharedWorkspaceId: row.id,
           role: row.role,
           avatarUrl: row.avatarUrl ?? null,
+          lastUsedAt: row.lastUsedAt ?? null,
         }))
         const next = new Map<number, 'ADMIN' | 'MEMBER'>()
         for (const row of rows) {
