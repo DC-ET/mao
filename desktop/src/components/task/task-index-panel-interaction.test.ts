@@ -10,11 +10,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 /** 面板有效宽度（px）：宽度相关用例按需改写，afterEach 复位 */
 let mockPanelWidth = 280
 
-const { setGroupAvatarSpy, archivedSectionSpy, foldedGroupsRef, foldGroupSpy, unfoldGroupSpy } = vi.hoisted(() => ({
+const { setGroupAvatarSpy, foldedGroupsRef, foldGroupSpy, unfoldGroupSpy } = vi.hoisted(() => ({
   // 分组头像回写（prefs）需要跨用例断言：用稳定句柄，useTaskPanelPrefs 工厂里转发
   setGroupAvatarSpy: vi.fn(),
-  // 归档区组件 mock 需记录 props：reveal 链路（archiveCollapsed 翻转等）经此断言
-  archivedSectionSpy: { latest: null as Record<string, any> | null },
   // 折叠集合：测试用例直接改写这个 ref（模拟已折叠的组），fold/unfold 动作用 spy 断言
   foldedGroupsRef: { current: new Set<string>() },
   foldGroupSpy: vi.fn(),
@@ -51,21 +49,6 @@ vi.hoisted(() => {
 
 // ---- mock 重子组件（局部 import 优先于全局注册，必须 mock 模块）----
 vi.mock('./TaskFocusList.vue', () => ({ default: { name: 'TaskFocusList', render() { return null } } }))
-vi.mock('./TaskArchivedSection.vue', async () => {
-  const { onUnmounted } = await import('vue')
-  return {
-    default: {
-      name: 'TaskArchivedSection',
-      props: ['archiveCollapsed', 'archivedCount', 'archiveLoaded', 'archiveLoading', 'archivedSessions'],
-      setup(props: Record<string, any>) {
-        archivedSectionSpy.latest = props
-        // 卸载即清空：latest 为 null 才能断言「归档区当前没有渲染」（如列表过滤态）
-        onUnmounted(() => { archivedSectionSpy.latest = null })
-        return () => null
-      },
-    },
-  }
-})
 vi.mock('./ShareDialog.vue', () => ({ default: { name: 'ShareDialog', render() { return null } } }))
 
 // ---- 列表过滤：api 只替换两个搜索接口（stores/session/listFilter 的依赖），其余保持真实 ----
@@ -301,6 +284,12 @@ beforeEach(() => {
   unfoldGroupSpy.mockClear()
   store.fetchSessions.mockClear()
   store.fetchFocusSessions.mockClear()
+  store.archivedSessions = []
+  store.archivedLoaded = false
+  store.archivedLoading = false
+  store.archivedGroupMeta = new Map()
+  store.fetchArchivedSessions.mockClear()
+  store.fetchArchivedSessions.mockImplementation(async () => {})
   store.favoriteSessions = []
   store.favoritesLoading = false
   store.favoritesLoaded = false
@@ -1113,7 +1102,7 @@ describe('TaskIndexPanel 右键菜单外点首击不穿透', () => {
     ]
     const { host, app } = mountPanel()
     await tick()
-    const headers = qa(host, '.pane-groups .group-header')
+    const headers = qa(host, '.pane-groups .group-header:not(.archive-entry-row)')
     expect(headers).toHaveLength(2)
 
     headers[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
@@ -1254,7 +1243,7 @@ describe('TaskIndexPanel 分组菜单「更换头像」', () => {
     ]
     const { host, app } = mountPanel()
     await tick()
-    const headers = qa(host, '.pane-groups .group-header')
+    const headers = qa(host, '.pane-groups .group-header:not(.archive-entry-row)')
     expect(headers).toHaveLength(2)
 
     // 在第一层列表直接右键分组（未进入第二层）：菜单含「更换头像」，点击后关闭
@@ -1418,9 +1407,7 @@ describe('TaskIndexPanel 头部定位按钮', () => {
     app.unmount()
   })
 
-  it('定位已归档会话：不推入分组，展开已归档区定位到该行', async () => {
-    // 工作区完全为空时列表走「暂无任务」分支（归档区随之不渲染），需保留一条活跃会话；
-    // TaskArchivedSection 在本文件被 mock，reveal 效果经记录的 props 断言
+  it('定位已归档会话：进入第二层已归档列表并定位到该行', async () => {
     const archived = { ...row('9'), status: 'ARCHIVED' }
     store.sessions = [row('2')]
     store.archivedSessions = [archived]
@@ -1429,18 +1416,48 @@ describe('TaskIndexPanel 头部定位按钮', () => {
     store.activeSessionId = '9'
     const { host, app } = mountPanel()
     await tick()
-    expect(archivedSectionSpy.latest?.archiveCollapsed).toBe(true)
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
 
     locateBtn(host)!.click()
     await tick()
-    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
-    const props = archivedSectionSpy.latest
-    expect(props?.archiveCollapsed).toBe(false)
-    expect(props?.archiveLoaded).toBe(false)
-    expect(props?.archivedCount).toBe(1)
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(q(host, '.pane-detail .l2-title')!.textContent).toBe('已归档')
+    expect(rowEl(host, '9')).toBeTruthy()
     // 还原实体查找口径，避免实现残留影响后续用例
     store.getSessionEntity.mockImplementation((id: string) =>
       store.sessions.find((s: any) => String(s.id) === String(id)))
+    app.unmount()
+  })
+
+  it('工作区列表末尾的「已归档」伪工作区：点击进入第二层展示归档会话，返回回到工作区列表', async () => {
+    const archived = { ...row('9'), status: 'ARCHIVED' }
+    store.sessions = [row('1')]
+    store.archivedSessions = [archived]
+    store.archivedLoaded = true
+    const { host, app } = mountPanel()
+    await tick()
+
+    const rows = qa(host, '.pane-groups .session-group')
+    const entry = q(host, '.session-group--archive-entry .archive-entry-row')!
+    expect(entry).toBeTruthy()
+    expect(rows[rows.length - 1]).toBe(q(host, '.session-group--archive-entry'))
+    expect(entry.textContent).toContain('已归档')
+    expect(entry.textContent).toContain('1 个会话')
+    expect(entry.querySelector('.avatar-kind.kind-archive')).toBeTruthy()
+
+    entry.click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(true)
+    expect(q(host, '.pane-detail .l2-title')!.textContent).toBe('已归档')
+    expect(q(host, '.pane-detail .l2-meta')!.textContent).toBe('1 个会话')
+    expect(q(host, '.pane-detail .session-item')).toBeTruthy()
+    expect(rowEl(host, '9')).toBeTruthy()
+    // 已加载过则静默刷新一次
+    expect(store.fetchArchivedSessions).toHaveBeenCalledWith(true)
+
+    ;(q(host, '.pane-detail .back-pill-btn') as HTMLElement).click()
+    await tick()
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
     app.unmount()
   })
 
@@ -1472,7 +1489,7 @@ describe('折叠区（folded）交互', () => {
     const { host, app } = mountPanel()
     await tick()
 
-    const rows = qa(host, '.pane-groups .session-group')
+    const rows = qa(host, '.pane-groups .session-group:not(.session-group--archive-entry)')
     // 12 组 - 2 折叠 + 1 入口行 = 11 行
     expect(rows.length).toBe(11)
     const entry = q(host, '.session-group--fold-entry')!
@@ -1494,7 +1511,7 @@ describe('折叠区（folded）交互', () => {
     const { host, app } = mountPanel()
     await tick()
 
-    const rows = qa(host, '.pane-groups .session-group')
+    const rows = qa(host, '.pane-groups .session-group:not(.session-group--archive-entry)')
     expect(rows.length).toBe(2) // 1 可见组 + 1 入口行
     const entry = q(host, '.session-group--fold-entry')!
     expect(rows.indexOf(entry)).toBe(rows.length - 1)
@@ -1509,7 +1526,7 @@ describe('折叠区（folded）交互', () => {
     const { host, app } = mountPanel()
     await tick()
     expect(q(host, '.session-group--fold-entry')).toBeNull()
-    expect(qa(host, '.pane-groups .session-group').length).toBe(1)
+    expect(qa(host, '.pane-groups .session-group:not(.session-group--archive-entry)').length).toBe(1)
     app.unmount()
   })
 
@@ -1529,20 +1546,18 @@ describe('折叠区（folded）交互', () => {
     store.sessions = [cloudRow('1', 'a'), cloudRow('2', 'b')]
     foldedGroupsRef.current = new Set([groupKey('b')])
     const onListMode = vi.fn()
-    // 归档区 mock 的 props 是上一个用例残留：折叠页不渲染归档区，先清空再断言
-    archivedSectionSpy.latest = null
     const { host, app } = mountPanel('folded', { 'onUpdate:listMode': onListMode })
     await tick()
 
-    // L1 只渲染折叠组（不含 a），且无折叠入口行
+    // L1 只渲染折叠组（不含 a），且无折叠入口行 / 已归档入口行
     const groupRows = qa(host, '.pane-groups .session-group')
     expect(groupRows.length).toBe(1)
     expect(groupRows[0].textContent).toContain('t2')
     expect(q(host, '.session-group--fold-entry')).toBeNull()
+    expect(q(host, '.session-group--archive-entry')).toBeNull()
     // L1 折叠页无「新会话」按钮（L2 组内新会话保留，不在本断言范围）
     expect(q(host, '.pane-groups .cta-wrap .new-session-btn')).toBeNull()
     expect(q(host, '.pane-groups .cta-wrap .back-pill-btn')).toBeTruthy()
-    expect(archivedSectionSpy.latest).toBeNull()
 
     ;(q(host, '.cta-wrap .back-pill-btn') as HTMLElement).click()
     await tick()
@@ -1760,7 +1775,6 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
       partial: false,
       scannedSessions: 3,
     }))
-    archivedSectionSpy.latest = null
     const { host, app } = await mountGroupWithKeyword()
     await tick(350)
 
@@ -1777,13 +1791,13 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     expect(rowEl(host, '8').querySelector('.archived-tag')!.textContent).toBe('已归档')
     expect(rowEl(host, '8').querySelector('.action-restore')).toBeTruthy()
     expect(rowEl(host, '8').querySelector('.action-archive')).toBeNull()
-    // 与多选、已归档区互斥
+    // 与多选、已归档入口互斥
     rowEl(host, '7').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
     expect(menuItem('多选归档')).toBeUndefined()
     document.body.click()
     await tick()
-    expect(archivedSectionSpy.latest).toBeNull()
+    expect(q(host, '.session-group--archive-entry')).toBeNull()
     expect(q(host, '.filter-result-count')!.textContent).toContain('匹配 3 个')
     app.unmount()
   })

@@ -2,10 +2,10 @@
   <div v-if="loading" class="panel-loading">
     <el-icon class="is-loading"><Loading /></el-icon>
   </div>
-  <div v-else-if="renderItems.length === 0" class="panel-empty">
-    {{ emptyHint }}
-  </div>
   <template v-else>
+    <div v-if="renderItems.length === 0" class="panel-empty">
+      {{ emptyHint }}
+    </div>
     <!-- renderItems：在 foldEntry.index 处插入折叠区入口行 -->
     <template v-for="item in renderItems" :key="item.kind === 'fold' ? '__fold-entry__' : item.group.key">
       <!-- 折叠区入口行：不可拖、不可作为落点 -->
@@ -86,6 +86,32 @@
         </div>
       </div>
     </template>
+    <!-- 已归档入口行：伪工作区，固定放在工作区列表末尾，点击进入第二层归档会话列表 -->
+    <div v-if="archiveEntry" class="session-group session-group--archive-entry">
+      <div
+        class="group-header group-item archive-entry-row"
+        role="button"
+        tabindex="0"
+        title="打开已归档"
+        aria-label="打开已归档"
+        @click="$emit('open-archive')"
+        @keydown.enter.prevent="$emit('open-archive')"
+        @contextmenu.prevent
+      >
+        <TaskSidebarAvatar mark="" tone="slate" kind="archive" />
+        <span class="row-main">
+          <span class="row-top">
+            <span class="row-title group-label">已归档</span>
+          </span>
+          <span class="row-bottom">
+            <span class="row-sub">{{ archiveEntry.loaded ? `${archiveEntry.count} 个会话` : '查看已归档会话' }}</span>
+            <svg class="group-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9.5 6 6 6-6 6" />
+            </svg>
+          </span>
+        </span>
+      </div>
+    </div>
   </template>
 </template>
 
@@ -118,6 +144,8 @@ const props = defineProps<{
   contextMenuGroupKey?: string | null
   /** 折叠区入口行：null 不渲染；index 为 0-based 插入下标（在可见组之间 / 末尾） */
   foldEntry?: FoldEntryView | null
+  /** 已归档入口行：null 不渲染；固定排在工作区列表末尾 */
+  archiveEntry?: { loaded: boolean; count: number } | null
   openGroup: (key: string) => void
   openGroupContextMenu: (e: MouseEvent, key: string) => void
   setGroupRenameInput: (key: string, el: unknown) => void
@@ -131,6 +159,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 点击折叠区入口行：进入折叠工作区列表页 */
   'open-fold': []
+  /** 点击已归档入口行：进入第二层已归档会话列表 */
+  'open-archive': []
 }>()
 
 const renamingValue = defineModel<string>('renamingValue', { default: '' })

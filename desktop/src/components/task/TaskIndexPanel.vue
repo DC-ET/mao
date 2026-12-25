@@ -171,6 +171,7 @@
                 :loading="loading"
                 :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
                 :fold-entry="listMode === 'folded' ? null : standardVisible.foldEntry"
+                :archive-entry="showArchiveEntry ? { loaded: archivedLoaded, count: archivedCount } : null"
                 :renaming-group-key="renamingGroupKey"
                 v-model:renaming-value="renamingValue"
                 :active-session-id="activeSessionId"
@@ -184,6 +185,7 @@
                 :group-avatar-url="groupAvatarUrl"
                 :status-of="statusOf"
                 @open-fold="enterFolded"
+                @open-archive="enterArchive"
               />
             </template>
             <template v-else>
@@ -261,35 +263,6 @@
                 :start-delete="startDelete"
               />
             </template>
-            <TaskArchivedSection
-              v-if="listMode !== 'folded' && listMode !== 'favorite' && !listFilterActive"
-              :archive-collapsed="archiveCollapsed"
-              :archived-count="archivedCount"
-              :archive-loaded="archivedLoaded"
-              :archived-loading="archivedLoading"
-              :archived-sessions="archivedSessions"
-              :active-session-id="activeSessionId"
-              :context-menu-session-id="contextMenu.visible && contextMenu.zone === 'archived' ? contextMenu.sessionId : null"
-              :confirming-delete-id="confirmingDeleteId"
-              :editing-session-id="editingSessionId"
-              v-model:editing-title="editingTitle"
-              :show-item-actions="showItemActions"
-              :toggle-archive="toggleArchive"
-              :load-archive="loadArchive"
-              :select-session="selectSession"
-              :open-context-menu="openContextMenu"
-              :on-edit-keydown="onEditKeydown"
-              :on-edit-blur="onEditBlur"
-              :workspace-label="workspaceLabel"
-              :confirm-delete="confirmDelete"
-              :cancel-delete="cancelDelete"
-              :is-deleting="isDeleting"
-              :confirm-edit="confirmEdit"
-              :cancel-edit="cancelEdit"
-              :do-unarchive="doUnarchive"
-              :is-archiving="isArchiving"
-              :start-delete="startDelete"
-            />
           </div>
         </section>
 
@@ -315,9 +288,12 @@
                     :image-url="groupAvatarUrl(viewingGroup.key)"
                   />
                 </button>
+                <span v-else-if="viewingArchived" class="l2-avatar-static">
+                  <TaskSidebarAvatar mark="" tone="slate" kind="archive" />
+                </span>
                 <div class="l2-title-stack">
-                  <h2 class="l2-title" :title="viewingGroup?.label || ''">{{ viewingGroup?.label || '分组' }}</h2>
-                  <div class="l2-meta">{{ l2Meta }}</div>
+                  <h2 class="l2-title" :title="detailTitle">{{ detailTitle }}</h2>
+                  <div class="l2-meta">{{ detailMeta }}</div>
                 </div>
               </div>
               <div class="header-actions">
@@ -332,6 +308,7 @@
                   <i v-if="showFocusDot" class="btn-dot"></i>
                 </button>
                 <button
+                  v-if="viewingGroup"
                   class="icon-btn refresh-btn favorite-toggle-btn l2-favorite-btn"
                   :class="{ active: groupFavoritesOnly }"
                   type="button"
@@ -379,11 +356,12 @@
             </div>
 
             <div class="cta-wrap cta-wrap--l2">
-              <button class="back-pill-btn" type="button" title="返回分组列表 (Esc)" aria-label="返回分组列表" @click="leaveGroup">
+              <button class="back-pill-btn" type="button" :title="viewingArchived ? '返回工作区列表 (Esc)' : '返回分组列表 (Esc)'" :aria-label="viewingArchived ? '返回工作区列表' : '返回分组列表'" @click="leaveGroup">
                 <el-icon :size="15"><ArrowLeft /></el-icon>
                 <span class="back-pill-label">返回</span>
               </button>
               <button
+                v-if="viewingGroup"
                 class="new-session-btn new-chat-btn group-add-btn"
                 type="button"
                 title="在该分组新建任务"
@@ -420,7 +398,7 @@
 
           <div ref="l2ListEl" class="pane-list panel-content" @scroll="onL2Scroll">
             <TaskFilterResultList
-              v-if="listFilterActive && !groupFavoritesOnly"
+              v-if="listFilterActive && !groupFavoritesOnly && !viewingArchived"
               :sessions="listFilterSessions"
               :keyword="sessionStore.listFilterKeyword"
               :matches="sessionStore.listFilterMatches"
@@ -455,6 +433,42 @@
               :is-archiving="isArchiving"
               :retry="onListFilterSubmit"
             />
+            <template v-else-if="viewingArchived">
+              <div v-if="archivedLoading && archivedSessions.length === 0" class="panel-loading">
+                <el-icon class="is-loading"><Loading /></el-icon>
+              </div>
+              <div v-else-if="archivedSessions.length === 0" class="panel-empty">
+                暂无已归档任务
+              </div>
+              <TaskSidebarSessionRow
+                v-for="session in archivedSessions"
+                :key="session.id"
+                :session="session"
+                status="idle"
+                zone="archived"
+                :active="String(session.id) === String(activeSessionId)"
+                :context-target="contextMenu.visible && contextMenu.zone === 'archived' && contextMenu.sessionId === String(session.id)"
+                :editing="editingSessionId === session.id"
+                :confirming-delete="confirmingDeleteId === session.id"
+                :show-actions="showItemActions"
+                :group-tag="workspaceLabel(session)"
+                v-model:editing-title="editingTitle"
+                :toggle-select="noopToggle"
+                :open-context-menu="openContextMenu"
+                :on-edit-keydown="onEditKeydown"
+                :on-edit-blur="onEditBlur"
+                :confirm-delete="confirmDelete"
+                :cancel-delete="cancelDelete"
+                :is-deleting="isDeleting"
+                :confirm-edit="confirmEdit"
+                :cancel-edit="cancelEdit"
+                :start-archive="noopArchive"
+                :start-delete="startDelete"
+                :do-unarchive="doUnarchive"
+                :is-archiving="isArchiving"
+                :select-session="selectSession"
+              />
+            </template>
             <div v-else-if="viewingGroup && groupFavoritesOnly && favoriteError && groupFavoriteSessions.length === 0" class="panel-error">
               <span>收藏列表加载失败</span>
               <button class="retry-btn" type="button" @click="loadFavorites">重试</button>
@@ -571,7 +585,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim, Star, StarFilled } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim, Star, StarFilled, Loading } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -592,7 +606,6 @@ import TaskSessionGroupList from './TaskSessionGroupList.vue'
 import TaskFocusList from './TaskFocusList.vue'
 import TaskFilterResultList from './TaskFilterResultList.vue'
 import TaskListSearchBox from './TaskListSearchBox.vue'
-import TaskArchivedSection from './TaskArchivedSection.vue'
 import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
@@ -650,6 +663,8 @@ const editingSessionId = ref<string | null>(null)
 const editingTitle = ref('')
 /** 标准模式第二层正在查看的分组；null 停在分组列表。 */
 const viewingGroupKey = ref<string | null>(null)
+/** 标准模式第二层正在查看已归档会话列表；与 viewingGroupKey 互斥。 */
+const viewingArchived = ref(false)
 /** 工作区会话列表内的收藏筛选：留在当前分组，只展示本工作区已收藏会话。 */
 const groupFavoritesOnly = ref(false)
 const l1Scrolled = ref(false)
@@ -669,8 +684,6 @@ function resetFocusUnreadPins() {
   pinnedFocusUnreadIds.value = new Set()
   stickyUnreadIds.value = []
 }
-// 已归档区状态
-const archiveCollapsed = ref(true)
 
 // --- 多选批量归档（P2，仅标准模式，决策 4）---
 const selecting = ref(false)
@@ -795,6 +808,7 @@ function enterFavorite() {
   if (props.listMode === 'favorite') return
   // 从工作区会话列表直接进收藏：先离开当前分组，轨道滑回第一层收藏列表。
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'favorite')
 }
 
@@ -802,6 +816,7 @@ function exitFavorite() {
   skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
   revealToken += 1
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'standard')
 }
 
@@ -839,11 +854,13 @@ async function loadFavorites() {
 }
 
 const noopToggle = () => {}
+const noopArchive = () => {}
 
 function enterFocus() {
   if (props.listMode === 'focus') return
   // 从工作区会话列表直接进聚焦：先离开当前分组，轨道滑回第一层聚焦列表。
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'focus')
 }
 
@@ -860,18 +877,21 @@ function exitFocus() {
   skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
   revealToken += 1
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'standard')
 }
 
 /** 进入折叠工作区列表页（点击折叠区入口行）。与 Bell 切换模式同类：抽屉保持展开，不关闭。 */
 function enterFolded() {
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'folded')
 }
 
 /** 返回标准列表（折叠页返回 pill / Esc / 空折叠页自动返回共用）。 */
 function leaveFolded() {
   viewingGroupKey.value = null
+  viewingArchived.value = false
   emit('update:listMode', 'standard')
 }
 
@@ -886,20 +906,26 @@ async function loadFocus() {
   }
 }
 
-async function loadArchive(force = false) {
+async function loadArchive(silent = false) {
   try {
-    await sessionStore.fetchArchivedSessions(force)
+    await sessionStore.fetchArchivedSessions(silent)
   } catch {
-    // 静默失败，下次展开重试
+    // 静默失败，下次进入重试
   }
 }
 
-/** 展开已归档区：首次展开时自动加载（静默）；收起则直接切换。 */
-function toggleArchive() {
-  archiveCollapsed.value = !archiveCollapsed.value
-  if (!archiveCollapsed.value) {
-    void loadArchive(true)
-  }
+/** 点击工作区列表末尾「已归档」伪工作区：进入第二层归档会话列表。 */
+function enterArchive() {
+  if (selecting.value) exitSelectMode()
+  if (listFilterActive.value) sessionStore.clearListFilter()
+  groupFavoritesOnly.value = false
+  viewingGroupKey.value = null
+  viewingArchived.value = true
+  l2Scrolled.value = false
+  void loadArchive(sessionStore.archivedLoaded)
+  nextTick(() => {
+    if (l2ListEl.value) l2ListEl.value.scrollTop = 0
+  })
 }
 
 function openContextMenu(e: MouseEvent, session: Session, zone: 'standard' | 'archived') {
@@ -1410,6 +1436,10 @@ watch(
     if (mode === 'favorite' || prev === 'favorite') {
       listFilterInput.value = ''
     }
+    // 已归档第二层只在标准工作区列表里存在；切到其它模式先收起，防状态残留
+    if (mode !== 'standard' && viewingArchived.value) {
+      viewingArchived.value = false
+    }
   },
   { immediate: true }
 )
@@ -1804,7 +1834,6 @@ async function revealActiveSession(id: string | null, navigation = false) {
       || focusBuckets.value.done.some((s) => String(s.id) === String(id))
     if (!loadedInBuckets) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
-        viewingGroupKey.value = null
         await revealArchivedSession(id, token)
         return
       }
@@ -1812,7 +1841,6 @@ async function revealActiveSession(id: string | null, navigation = false) {
       const revealed = await ensureFocusDoneLoaded(id, token)
       if (!revealed) {
         if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
-          viewingGroupKey.value = null
           await revealArchivedSession(id, token)
         }
         return
@@ -1828,9 +1856,6 @@ async function revealActiveSession(id: string | null, navigation = false) {
     )
     if (!plan) {
       if (sessionStore.getSessionEntity(id)?.status === 'ARCHIVED') {
-        // folded 页不渲染已归档区：先回标准列表再展开定位，否则滚动目标不存在、静默无反应
-        if (props.listMode === 'folded') emit('update:listMode', 'standard')
-        viewingGroupKey.value = null
         await revealArchivedSession(id, token)
         return
       }
@@ -1847,6 +1872,7 @@ async function revealActiveSession(id: string | null, navigation = false) {
           (key) => groupedSessions.value.find((group) => group.key === key)?.sessions.length ?? 0,
         )
         if (retry) {
+          viewingArchived.value = false
           viewingGroupKey.value = retry.groupKey
           if (props.listMode === 'folded' && !foldedGroups.value.has(retry.groupKey)) {
             emit('update:listMode', 'standard')
@@ -1860,6 +1886,7 @@ async function revealActiveSession(id: string | null, navigation = false) {
       }
       return
     }
+    viewingArchived.value = false
     viewingGroupKey.value = plan.groupKey
     // 折叠态程序化定位（深链 / 搜索 / 会话激活）：目标组不在折叠集合时先回标准列表再定位，
     // 保证「定位即查看」；目标组已折叠则留在折叠态直接开其二级页。手动 Aim 的提示守卫在 locateActiveSession。
@@ -1873,10 +1900,17 @@ async function revealActiveSession(id: string | null, navigation = false) {
   scrollSessionIntoView(id)
 }
 
+/** 定位已归档会话：切到标准工作区列表的第二层「已归档」视图并滚到该行。 */
 async function revealArchivedSession(id: string, token: number) {
-  archiveCollapsed.value = false
-  if (!archivedSessions.value.some((s) => String(s.id) === String(id))) {
-    await loadArchive()
+  viewingGroupKey.value = null
+  viewingArchived.value = true
+  if (props.listMode !== 'standard') {
+    emit('update:listMode', 'standard')
+    await nextTick()
+    if (token !== revealToken) return
+  }
+  if (!archivedLoaded.value || !archivedSessions.value.some((s) => String(s.id) === String(id))) {
+    await loadArchive(archivedLoaded.value)
   }
   await nextTick()
   if (token !== revealToken) return
@@ -2019,7 +2053,11 @@ const groupedSessions = computed(() => {
 })
 
 const viewingGroup = computed(() => groupedSessions.value.find((group) => group.key === viewingGroupKey.value) ?? null)
-const isDetail = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && viewingGroup.value != null)
+const isDetail = computed(() =>
+  props.listMode !== 'focus'
+  && props.listMode !== 'favorite'
+  && (viewingGroup.value != null || viewingArchived.value),
+)
 
 /** 标准模式可见组 + 折叠区入口行（过滤显示，groupedSessions 本体保持全量供二级页 / 定位使用）。 */
 const standardVisible = computed(() => composeStandardGroups(
@@ -2070,6 +2108,14 @@ const l2Meta = computed(() => {
   return `${total} 个会话`
 })
 
+const detailTitle = computed(() => (viewingArchived.value ? '已归档' : (viewingGroup.value?.label || '分组')))
+const detailMeta = computed(() => {
+  if (viewingArchived.value) {
+    return archivedLoaded.value ? `${archivedCount.value} 个会话` : '已归档会话'
+  }
+  return l2Meta.value
+})
+
 const showLocalTools = computed(() =>
   showItemActions.value && !!viewingGroup.value?.key.startsWith('LOCAL:'),
 )
@@ -2089,14 +2135,16 @@ const listFilterActive = computed(() => sessionStore.listFilterActive)
 const listFilterStatus = computed(() => sessionStore.listFilterStatus)
 /** 聚焦第一层的搜索框（标准模式第一层 / 折叠页不放搜索） */
 const showL1ListSearch = computed(() => props.listMode === 'focus' || props.listMode === 'favorite')
-/** 工作区第二层的搜索框（标准模式与折叠页进入的第二层都可搜） */
-const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
+/** 工作区第二层的搜索框（标准模式与折叠页进入的第二层都可搜；已归档视图不提供搜索） */
+const showL2ListSearch = computed(() => !viewingArchived.value && isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
 /** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天） */
-const listFilterScoped = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && isDetail.value)
+const listFilterScoped = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && isDetail.value && !viewingArchived.value)
 /** 多选归档只在工作区会话列表提供：聚焦、过滤结果、已在多选中都不出入口。 */
 const showSelectMultipleMenu = computed(() =>
-  props.listMode !== 'focus' && isDetail.value && !listFilterActive.value && !selecting.value,
+  props.listMode !== 'focus' && viewingGroup.value != null && !viewingArchived.value && !listFilterActive.value && !selecting.value,
 )
+/** 工作区列表末尾的「已归档」伪工作区入口：只在标准列表第一层、且不在列表过滤态时显示 */
+const showArchiveEntry = computed(() => props.listMode === 'standard' && !listFilterActive.value)
 const listFilterScope = computed<ListFilterScope>(() => ({
   groupKey: listFilterScoped.value ? viewingGroupKey.value : null,
 }))
@@ -2331,8 +2379,10 @@ const l1Count = computed(() => {
   if (props.listMode === 'folded') {
     return foldedGroupList.value.length
   }
-  // 标准模式计数 = 实际渲染行数：可见组 + 折叠区入口行
-  return standardVisible.value.visible.length + (standardVisible.value.foldEntry ? 1 : 0)
+  // 标准模式计数 = 实际渲染行数：可见组 + 折叠区入口行 + 已归档入口行
+  return standardVisible.value.visible.length
+    + (standardVisible.value.foldEntry ? 1 : 0)
+    + (showArchiveEntry.value ? 1 : 0)
 })
 
 const showFocusDot = computed(() =>
@@ -2624,6 +2674,7 @@ watch(
 
 function enterGroup(key: string) {
   if (selecting.value) exitSelectMode()
+  viewingArchived.value = false
   viewingGroupKey.value = key
   l2Scrolled.value = false
   nextTick(() => {
@@ -2635,6 +2686,7 @@ function leaveGroup() {
   if (selecting.value) exitSelectMode()
   groupFavoritesOnly.value = false
   viewingGroupKey.value = null
+  viewingArchived.value = false
   l2Scrolled.value = false
 }
 

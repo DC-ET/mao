@@ -25,7 +25,6 @@ vi.mock('../../utils/avatar', () => ({ resolveAvatarUrl: (url?: string) => url ?
 
 import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskFocusList from './TaskFocusList.vue'
-import TaskArchivedSection from './TaskArchivedSection.vue'
 import { useDraftStore } from '../../stores/draft'
 import {
   createMemoryDraftPersistence,
@@ -133,24 +132,6 @@ describe('TaskSidebarSessionRow 行内操作按钮', () => {
       statusOf: () => 'idle',
     })
     expect(actionTitles(host)).toEqual(['归档'])
-    app.unmount()
-  })
-
-  it('归档区共用行组件：同样不渲染重命名按钮', () => {
-    const { host, app } = mount(TaskArchivedSection, {
-      archiveCollapsed: false,
-      archivedCount: 1,
-      archivedLoading: false,
-      archivedSessions: [session('1')],
-      activeSessionId: null,
-      confirmingDeleteId: null,
-      editingSessionId: null,
-      showItemActions: true,
-      toggleArchive: () => {},
-      loadArchive: () => {},
-      workspaceLabel: () => '',
-    })
-    expect(actionTitles(host)).toEqual(['恢复', '删除任务'])
     app.unmount()
   })
 })

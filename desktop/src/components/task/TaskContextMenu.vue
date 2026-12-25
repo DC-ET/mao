@@ -157,11 +157,7 @@
           :title="selectMode ? '多选模式下请使用底部批量归档' : ''"
           @click="!selectMode && menuArchive()"
         >
-          <svg class="context-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="2.25" y="2.75" width="11.5" height="3" rx="0.9" />
-            <path d="M3.25 5.75v6.5a1.25 1.25 0 0 0 1.25 1.25h7a1.25 1.25 0 0 0 1.25-1.25v-6.5" />
-            <path d="M6.5 8.75h3" />
-          </svg>
+          <ArchiveIcon class="context-menu-icon" />
           <span class="context-menu-label">归档</span>
         </div>
         <div
@@ -299,6 +295,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { isGroupRenameable } from '../../utils/cloud-project'
 import { computeContextMenuPosition, type ContextMenuPosition } from '../../utils/contextMenuPosition'
+import ArchiveIcon from './ArchiveIcon.vue'
 
 const props = defineProps<{
   contextMenu: {

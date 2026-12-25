@@ -114,7 +114,7 @@
             </template>
             <template v-else>
               <button v-if="canManageLifecycle" class="mini-action-btn action-btn action-archive danger" title="归档" aria-label="归档" :disabled="isArchiving(session.id)" @click.stop="startArchive($event, session)">
-                <el-icon :size="13"><FolderChecked /></el-icon>
+                <ArchiveIcon class="row-archive-icon" />
               </button>
             </template>
           </span>
@@ -143,7 +143,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, Close, Delete, FolderChecked, RefreshLeft, Star, StarFilled } from '@element-plus/icons-vue'
+import { Check, Close, Delete, RefreshLeft, Star, StarFilled } from '@element-plus/icons-vue'
 import type { Session } from '../../stores/session'
 import type { ListFilterMatch } from '../../stores/session/listFilter'
 import { useAgentStore } from '../../stores/agent'
@@ -152,6 +152,7 @@ import { useRelativeTime } from '../../composables/useRelativeTime'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { listFilterParts } from '../../utils/taskListFilter'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
+import ArchiveIcon from './ArchiveIcon.vue'
 import { dispatchLabel } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import { useAuthStore } from '../../stores/auth'

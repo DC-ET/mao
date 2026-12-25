@@ -69,6 +69,7 @@ export function groupKindLabel(kind: GroupIconKind): string {
     case 'signal': return '信号哨兵'
     case 'embed': return '嵌入渠道'
     case 'fold': return '折叠区'
+    case 'archive': return '已归档'
     case 'shared': return '共享工作区'
   }
 }

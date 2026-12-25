@@ -35,6 +35,12 @@
           <path d="M8 21h8m-4-4v4" />
         </template>
         <template v-else-if="kind === 'fold'">
+          <!-- 双向下箭头：折叠区入口。避开档案盒图形，防与归档（archive）图标混淆 -->
+          <path d="m6.5 6.5 5.5 5.5 5.5-5.5" />
+          <path d="m6.5 12 5.5 5.5 5.5-5.5" />
+        </template>
+        <template v-else-if="kind === 'archive'">
+          <!-- 档案盒：已归档入口（与任务操作里的归档图标同一图形） -->
           <rect x="3.5" y="4.5" width="17" height="4.5" rx="1" />
           <path d="M5.5 9v8A2.5 2.5 0 0 0 8 19.5h8a2.5 2.5 0 0 0 2.5-2.5V9" />
           <path d="M10 13.5h4" />

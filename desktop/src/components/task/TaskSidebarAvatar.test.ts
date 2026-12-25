@@ -60,4 +60,24 @@ describe('TaskSidebarAvatar 共享工作区默认头像', () => {
       unmount()
     }
   })
+
+  it('折叠区入口头像使用双向下箭头，不复用档案盒图形', () => {
+    const { host, unmount } = mount({ kind: 'fold' })
+    const kindEl = host.querySelector('.avatar-kind.kind-fold') as HTMLElement
+    expect(kindEl.getAttribute('title')).toBe('折叠区')
+    const icon = kindEl.querySelector('svg') as SVGElement
+    expect(icon.querySelectorAll('path').length).toBe(2)
+    expect(icon.querySelector('rect')).toBeNull()
+    unmount()
+  })
+
+  it('已归档入口头像使用档案盒图形', () => {
+    const { host, unmount } = mount({ kind: 'archive' })
+    const kindEl = host.querySelector('.avatar-kind.kind-archive') as HTMLElement
+    expect(kindEl.getAttribute('title')).toBe('已归档')
+    const icon = kindEl.querySelector('svg') as SVGElement
+    expect(icon.querySelector('rect')).toBeTruthy()
+    expect(icon.querySelectorAll('path').length).toBe(2)
+    unmount()
+  })
 })

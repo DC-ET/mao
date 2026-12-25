@@ -540,6 +540,22 @@
 .task-index-panel .avatar-kind.kind-weixin { color: #0ea5e9; }
 .task-index-panel .avatar-kind.kind-signal { color: #8b5cf6; }
 .task-index-panel .avatar-kind.kind-fold { color: var(--panel-muted); }
+/* 已归档入口头像：与折叠区同为深底 + 反白系统入口磁贴，靠档案盒图形区分 */
+.task-index-panel .avatar-kind.kind-archive.is-main {
+  background: linear-gradient(145deg, #3c4350, #2f3540);
+  color: #e8eaf0;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .task-index-panel .avatar-kind.kind-archive.is-main {
+  background: linear-gradient(145deg, #565d6b, #464d59);
+  color: #f0f2f6;
+}
+
+.task-index-panel .l2-avatar-static {
+  display: inline-flex;
+  line-height: 0;
+}
 /* 共享工作区（自定义头像时的右下角小标）：实心双人剪影，取青绿与主头像磁贴同色系 */
 .task-index-panel .avatar-kind.kind-shared { color: #12a18b; }
 [data-theme="dark"] .task-index-panel .avatar-kind.kind-shared { color: #6fe0c4; }
@@ -960,6 +976,12 @@
 .task-index-panel .action-archive:hover {
   background: var(--panel-surface);
   color: var(--panel-primary);
+}
+
+/* 行内归档按钮与右键菜单「归档」共用同一图标，尺寸对齐同排其它操作图标 */
+.task-index-panel .row-archive-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .task-index-panel .mini-action-btn.danger:hover,

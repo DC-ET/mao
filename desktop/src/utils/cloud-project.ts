@@ -28,8 +28,8 @@ export function isSignalGroupKey(key: string): boolean {
   return key === SIGNAL_GROUP_KEY
 }
 
-/** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口 / 本地目录所属设备平台。 */
-export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold' | 'shared' | 'macos' | 'windows' | 'linux'
+/** 分组图标类型：飞书 / 微信 / 普通云端 / 临时工作区 / 网页嵌入 / 本地文件夹 / 信号哨兵 / 折叠区入口 / 已归档入口 / 本地目录所属设备平台。 */
+export type GroupIconKind = 'feishu' | 'dingtalk' | 'weixin' | 'cloud' | 'temp' | 'embed' | 'folder' | 'signal' | 'fold' | 'archive' | 'shared' | 'macos' | 'windows' | 'linux'
 
 export const SHARED_GROUP_PREFIX = 'SHARED:'
 
