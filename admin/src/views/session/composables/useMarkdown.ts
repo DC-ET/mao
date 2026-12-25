@@ -1,4 +1,4 @@
-import { Marked } from 'marked'
+import { Marked, Tokenizer } from 'marked'
 import hljs from 'highlight.js'
 import DOMPurify from 'dompurify'
 import 'highlight.js/styles/github-dark.css'
@@ -60,6 +60,18 @@ const marked = new Marked({
       return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`
     }
   }
+})
+
+// 删除线只认双波浪线 `~~…~~`：marked 的 GFM 默认规则允许成对的单个 `~` 也作删除线，
+// 数值区间（`1~100000 与 1.5~2`）里的两个 `~` 会被配对，把中间整段划掉。
+// 单 `~` 不产出 del token（交回 inlineText 按普通文本输出）；`~~` 仍走 marked 默认实现。
+marked.use({
+  tokenizer: {
+    del(src: string, maskedSrc: string, prevChar?: string) {
+      if (!src.startsWith('~~')) return undefined
+      return Tokenizer.prototype.del.call(this, src, maskedSrc, prevChar)
+    },
+  },
 })
 
 export function renderMarkdown(text: string): string {

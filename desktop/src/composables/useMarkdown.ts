@@ -1,4 +1,4 @@
-import { Marked, type Tokens } from 'marked'
+import { Marked, Tokenizer, type Tokens } from 'marked'
 import DOMPurify from 'dompurify'
 import { colorizeCode } from '../utils/monaco-colorize'
 import { monacoLangFromFence } from '../utils/monaco-lang'
@@ -117,11 +117,28 @@ function isSafeHref(href: string): boolean {
 }
 
 /**
+ * 删除线只认双波浪线 `~~…~~`：marked 的 GFM 默认规则允许成对的单个 `~` 也作删除线，
+ * 数值区间（`1~100000 与 1.5~2`）里的两个 `~` 会被配对，把中间整段划掉。
+ * 单 `~` 不产出 del token（交回 inlineText 按普通文本输出）；`~~` 仍走 marked 默认实现。
+ */
+function useDoubleTildeDel(marked: Marked): void {
+  marked.use({
+    tokenizer: {
+      del(src: string, maskedSrc: string, prevChar?: string) {
+        if (!src.startsWith('~~')) return undefined
+        return Tokenizer.prototype.del.call(this, src, maskedSrc, prevChar)
+      },
+    },
+  })
+}
+
+/**
  * 新建带全部自定义 renderer 的 Marked 实例。导出供测试直接用 marked 层断言
  * （桌面 vitest 为 node 环境，跑不了依赖 DOMPurify/window 的 renderMarkdown 全链路）。
  */
 export function createMarked(isDark: boolean, citeMap?: Record<number, number>): Marked {
   const marked = new Marked({ breaks: false })
+  useDoubleTildeDel(marked)
   // 数学公式扩展（katex 懒加载，未加载时 renderer 回落原文；见 math-extension.ts）
   marked.use(mathExtension())
   // renderer 方法在 marked 内部以 Renderer 实例为 this 调用，parse 前 marked 会把
@@ -278,7 +295,10 @@ export function renderInlineMarkdown(text: string): string {
   if (!text) return ''
   ensureCodeCopyDelegation()
   ensureExternalLinkDelegation()
-  inlineMarked ??= new Marked({ breaks: false })
+  if (!inlineMarked) {
+    inlineMarked = new Marked({ breaks: false })
+    useDoubleTildeDel(inlineMarked)
+  }
   const result = inlineMarked.parseInline(text)
   if (typeof result !== 'string') return escapeHtml(text)
   return DOMPurify.sanitize(result, SANITIZE_OPTIONS)
