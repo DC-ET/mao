@@ -2,14 +2,25 @@ import { ref } from 'vue'
 import type { TaskPhase, SubagentItem } from './types'
 
 /** 子代理（Subagent）缓存与操作：按父会话分组的列表、delegate 绑定。 */
-export function createSubagentModule() {
+export function createSubagentModule(ctx?: {
+  /** 实时相位水位（WS 事件登记），用于防止迟到的 REST 列表快照把已终态的子代理打回 RUNNING。 */
+  getLivePhase?: (sessionId: string) => TaskPhase | undefined
+}) {
   // Subagent list cache keyed by parentSessionId
   const subagentCache = ref<Map<string, SubagentItem[]>>(new Map())
   /** parent tool_call_id → child session id（并行 delegate 精确绑定） */
   const delegateToolCallBindings = ref<Map<string, number>>(new Map())
 
   function setSubagents(parentSessionId: string, tasks: SubagentItem[]) {
-    subagentCache.value.set(String(parentSessionId), tasks)
+    const getLivePhase = ctx?.getLivePhase
+    const merged = getLivePhase
+      ? tasks.map((task) => {
+          const livePhase = getLivePhase(String(task.id))
+          if (!livePhase || livePhase === task.phase) return task
+          return { ...task, phase: livePhase }
+        })
+      : tasks
+    subagentCache.value.set(String(parentSessionId), merged)
     subagentCache.value = new Map(subagentCache.value)
   }
 
@@ -21,29 +32,37 @@ export function createSubagentModule() {
     subagentCache.value = new Map(subagentCache.value)
   }
 
+  /**
+   * 同一个子代理可能同时挂在两个父缓存桶下：创建事件按直接父会话入桶（边路任务触发的
+   * 子代理落在边路任务 id 下），而主会话的 REST 子代理列表会递归带上边路任务下的子代理
+   * （落在主会话 id 下）。所有副本必须一起更新——只更新命中的第一桶会留下一条永远
+   * RUNNING 的副本，让菜单栏书写动画停不下来（托盘菜单又不展示子代理，界面上也看不到）。
+   */
   function updateSubagentPhase(childSessionId: number, phase: TaskPhase) {
+    let matched = false
     for (const [, list] of subagentCache.value) {
-      const item = list.find(t => t.id === childSessionId)
-      if (item) {
+      for (const item of list) {
+        if (item.id !== childSessionId) continue
         item.phase = phase
-        subagentCache.value = new Map(subagentCache.value)
-        break
+        matched = true
       }
     }
+    if (matched) subagentCache.value = new Map(subagentCache.value)
   }
 
-  /** 合并更新子代理元数据（补拉 /sessions/{id} 后写回缓存）。 */
+  /** 合并更新子代理元数据（补拉 /sessions/{id} 后写回缓存）。同样要覆盖全部父缓存桶。 */
   function updateSubagentMeta(childSessionId: number, meta: { title?: string; phase?: TaskPhase; modelId?: number }) {
+    let matched = false
     for (const [, list] of subagentCache.value) {
-      const item = list.find(t => t.id === childSessionId)
-      if (item) {
+      for (const item of list) {
+        if (item.id !== childSessionId) continue
         if (meta.title) item.title = meta.title
         if (meta.phase) item.phase = meta.phase
         if (meta.modelId != null) item.modelId = meta.modelId
-        subagentCache.value = new Map(subagentCache.value)
-        break
+        matched = true
       }
     }
+    if (matched) subagentCache.value = new Map(subagentCache.value)
   }
 
   function getSubagents(parentSessionId: string): SubagentItem[] {

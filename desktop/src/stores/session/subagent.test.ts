@@ -41,3 +41,42 @@ describe('findSubagentChildId 按 agent_type 精确匹配', () => {
     expect(found).toBe(102)
   })
 })
+
+/**
+ * 同一子代理可能同时挂在主会话桶（REST 递归含边路下子代理）与边路任务桶（创建事件按
+ * 直接父会话入桶）。终态/元数据更新必须覆盖全部副本，否则遗留的 RUNNING 副本会让菜单栏
+ * 羽毛动画一直书写（托盘菜单不展示子代理，界面上也看不到这条任务）。
+ */
+describe('同一子代理在多个父缓存桶时的状态同步', () => {
+  function duplicated() {
+    const store = createSubagentModule()
+    store.setSubagents('4717', [{ id: 4800, title: '评审方案', phase: 'RUNNING' }])
+    store.addSubagent('4757', { id: 4800, title: '评审方案', phase: 'RUNNING' })
+    return store
+  }
+
+  it('updateSubagentPhase 更新所有桶里的同一子代理', () => {
+    const store = duplicated()
+    store.updateSubagentPhase(4800, 'COMPLETED')
+    expect(store.getSubagents('4717')[0]?.phase).toBe('COMPLETED')
+    expect(store.getSubagents('4757')[0]?.phase).toBe('COMPLETED')
+  })
+
+  it('updateSubagentMeta 也更新所有桶', () => {
+    const store = duplicated()
+    store.updateSubagentMeta(4800, { title: '评审默认 RPS', phase: 'COMPLETED', modelId: 19 })
+    for (const key of ['4717', '4757']) {
+      const item = store.getSubagents(key)[0]
+      expect(item?.phase).toBe('COMPLETED')
+      expect(item?.title).toBe('评审默认 RPS')
+      expect(item?.modelId).toBe(19)
+    }
+  })
+
+  it('迟到的 REST 列表快照不得把已终态子代理打回 RUNNING（实时水位优先）', () => {
+    const live = new Map<string, 'RUNNING' | 'COMPLETED'>([['4800', 'COMPLETED']])
+    const store = createSubagentModule({ getLivePhase: (sid) => live.get(sid) })
+    store.setSubagents('4717', [{ id: 4800, title: '评审方案', phase: 'RUNNING' }])
+    expect(store.getSubagents('4717')[0]?.phase).toBe('COMPLETED')
+  })
+})

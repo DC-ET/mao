@@ -18,7 +18,9 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   const sideTask = createSideTaskModule({ viewingSideTaskId })
-  const subagent = createSubagentModule()
+  const subagent = createSubagentModule({
+    getLivePhase: (sid) => messageRuntime.sessionPhases.value.get(sid),
+  })
   const trace = createTraceModule()
 
   const list = createSessionListModule({
