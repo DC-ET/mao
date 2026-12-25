@@ -33,6 +33,7 @@
                 <el-icon :size="12"><Cloudy /></el-icon> 云端
               </button>
               <button
+                v-if="showLocalOption"
                 type="button"
                 class="mode-btn"
                 :class="{ active: executionMode === 'LOCAL' }"
@@ -99,6 +100,7 @@
                   <el-icon :size="12"><Cloudy /></el-icon> 云端
                 </button>
                 <button
+                  v-if="showLocalOption"
                   type="button"
                   class="mode-btn"
                   :class="{ active: executionMode === 'LOCAL' }"
@@ -145,6 +147,7 @@ import {
   extractGitRepoSlug,
   isChannelWorkspacePath,
   isHttpsGitUrl,
+  sharedWorkspaceIdFromOptionValue,
   validateProjectSlug,
   workspaceTailLabel,
 } from '../../utils/cloud-project'
@@ -210,6 +213,10 @@ void loadPrefs()
  * 浏览器/安卓需已有本地工作区条目；两者皆无时隐藏整段，不再放点不动的死按钮。
  */
 const showExecMode = computed(() => true)
+
+/** 共享工作区只支持云端执行（技术方案 2026-12-23）：与 docked 配置条 showLocalOption 同一
+ * 口径隐藏「本地」，不放点了没反应的死按钮；ChatInput.handleModeChange 的忽略仅兜底。 */
+const showLocalOption = computed(() => sharedWorkspaceIdFromOptionValue(props.cloudProjectKey) == null)
 
 /** LOCAL 选项的 hover 说明按端分叉：Electron 本机执行；浏览器复用已有工作区 */
 const localButtonTitle = computed(() => {

@@ -1218,7 +1218,7 @@ function handleContinue() {
 }
 
 function handleModeChange(mode: string) {
-  // 共享工作区只支持云端执行，切本地直接忽略。
+  // 共享工作区只支持云端执行：面板已隐藏「本地」（WorkspaceChip / ChatNewTaskConfigBar 同一口径），此处兜底忽略。
   if (mode === 'LOCAL' && sharedWorkspaceIdFromOptionValue(props.cloudProjectKey)) return
   // 本地模式始终可切换：设备面板会列出已登记设备及在线 / 离线状态，由用户挑选可用设备与工作区；
   // 不再因为没有「可远程新建」的设备而把切换拦在云端。
