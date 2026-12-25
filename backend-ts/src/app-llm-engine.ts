@@ -6,6 +6,7 @@ import type { RuntimeDataResolver } from './harness/runtime/runtime-data-resolve
 import type { UserCommandService } from './command/command.service.js';
 import type { SkillSyncService } from './harness/skill/skill-sync-service.js';
 import type { WorkspaceRulesSnapshotService } from './harness/core/workspace-rules-snapshot.service.js';
+import type { MemorySnapshotService } from './memory/memory-snapshot.service.js';
 import type { SessionService } from './session/session.service.js';
 import type { SessionCompactionService } from './session/session-compaction.service.js';
 import type { SessionCompactionEventService } from './session/session-compaction-event.service.js';
@@ -41,6 +42,8 @@ export interface LlmEngineDeps {
   commandService: UserCommandService;
   skillSync: SkillSyncService;
   workspaceRulesSnapshotService: WorkspaceRulesSnapshotService;
+  /** 会话级长期记忆快照（V260）：压缩提交成功后解冻；缺省时不解冻（改造前行为）。 */
+  memorySnapshotService?: MemorySnapshotService | null;
   sessionSvc: SessionService;
   compactionSvc: SessionCompactionService;
   sessionCompactionEventService: SessionCompactionEventService;
@@ -70,7 +73,7 @@ export interface LlmEngineResult {
 }
 
 export function assembleLlmEngine(deps: LlmEngineDeps): LlmEngineResult {
-  const { harnessTuning, llmCallService, skillLoader, pathSandbox, runtimeResolver, commandService, skillSync, workspaceRulesSnapshotService, sessionSvc, compactionSvc, sessionCompactionEventService, settingService, modelRepo, todoMapper, authResolver } = deps;
+  const { harnessTuning, llmCallService, skillLoader, pathSandbox, runtimeResolver, commandService, skillSync, workspaceRulesSnapshotService, memorySnapshotService, sessionSvc, compactionSvc, sessionCompactionEventService, settingService, modelRepo, todoMapper, authResolver } = deps;
 
   const openAiLlmAdapter = new OpenAiLlmAdapter({
     rateLimitMaxRetries: harnessTuning.llm.rateLimitMaxRetries,
@@ -139,7 +142,7 @@ export function assembleLlmEngine(deps: LlmEngineDeps): LlmEngineResult {
   const orchestrator = new SessionCompactionOrchestrator(
     compactionSvc as never, sessionCompactionEventService, historyLoader,
     contextManager, sessionSvc as never, activeContext, promptEngine, compactionArchiveService,
-    compactionModelResolver, workspaceRulesSnapshotService,
+    compactionModelResolver, workspaceRulesSnapshotService, memorySnapshotService ?? null,
   );
 
   return {

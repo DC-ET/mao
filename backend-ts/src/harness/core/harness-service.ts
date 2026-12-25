@@ -153,6 +153,18 @@ export class HarnessService {
     private readonly userAgentModelPreference?: {
       resolveForUser(userId: number | null | undefined, agentId: number | null | undefined): Promise<number | null>;
     } | null,
+    /**
+     * 会话级长期记忆快照（前缀缓存稳定化）：把首次注入的记忆在会话维度冻结，
+     * 同一会话内自动抽取 / 用户编辑记忆不再改写 system prompt 的「长期记忆」节。
+     * 未注入（精简装配 / 单测）时维持改造前行为：每轮实时查库。
+     */
+    private readonly memorySnapshot?: {
+      resolve(
+        sessionId: number,
+        identity: { userId: number; projectKey: string | null },
+        load: () => Promise<MemoryHint[]>,
+      ): Promise<MemoryHint[]>;
+    } | null,
   ) {}
 
   /**
@@ -959,8 +971,21 @@ export class HarnessService {
     // 单会话关闭长期记忆注入（技术方案 5.1）：为真直接短路，memories=null → longTermMemoriesHint 自然不渲染。
     // 生效时机=下一次执行（本方法在 buildContext 一次性装载），运行中会话改开关不影响本轮，不做请求级回读。
     if (boolish(session.memoryInjectionDisabled) === true) return null;
+    const projectKey = session.projectKey ?? null;
+    const load = (): Promise<MemoryHint[]> =>
+      this.memoryInjection!.listForInjection(userId, projectKey, session.workspace ?? null);
+    // 会话级快照（V260）：同一会话内首次装载后冻结，记忆库变动不改写本会话的「长期记忆」节。
+    if (this.memorySnapshot != null && session.id != null) {
+      try {
+        return await this.memorySnapshot.resolve(session.id, { userId, projectKey }, load);
+      } catch (e) {
+        // 快照读写异常（DB 抖动等）退化为实时查库，行为回到改造前，不阻断会话启动。
+        harnessLog('warn', `Failed to resolve memory snapshot session=${session.id},`
+          + ` falling back to live lookup: ${(e as Error).message}`);
+      }
+    }
     try {
-      return await this.memoryInjection.listForInjection(userId, session.projectKey ?? null, session.workspace ?? null);
+      return await load();
     } catch (e) {
       harnessLog('warn', `Failed to load memories for session ${session.id}: ${(e as Error).message}`);
       return null;

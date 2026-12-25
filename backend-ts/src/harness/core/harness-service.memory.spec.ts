@@ -44,7 +44,13 @@ const MODEL = {
 };
 
 /** 组装 buildContext 可运行的最小依赖（LOCAL 模式，关闭压缩）。 */
-function buildHarness(memoryInjection: { listForInjection: (...args: never[]) => Promise<unknown> } | null) {
+function buildHarness(
+  memoryInjection: { listForInjection: (...args: never[]) => Promise<unknown> } | null,
+  memorySnapshot: {
+    resolve: (sessionId: number, identity: { userId: number; projectKey: string | null },
+      load: () => Promise<unknown>) => Promise<unknown>;
+  } | null = null,
+) {
   const sessionMapper = {
     selectById: vi.fn(async () => SESSION),
   };
@@ -108,8 +114,17 @@ function buildHarness(memoryInjection: { listForInjection: (...args: never[]) =>
     null,
     null,
     memoryInjection as never,
+    null,
+    null,
+    null,
+    'execution',
+    null,
+    null,
+    null,
+    null,
+    memorySnapshot as never,
   );
-  return { harness, experienceService, memoryInjection };
+  return { harness, experienceService, memoryInjection, memorySnapshot };
 }
 
 describe('HarnessService buildContext memory injection', () => {
@@ -156,5 +171,47 @@ describe('HarnessService buildContext memory injection', () => {
     const context = await harness.buildContext(11, null, null);
     expect(context.memories).toBeNull();
     expect(memoryInjection).toBeNull();
+  });
+
+  it('resolvesMemoriesThroughSessionSnapshotWithRuntimeIdentity', async () => {
+    const pinned = [{ scope: 'PROJECT', projectKey: 'mao', content: '快照里的记忆' }];
+    const memoryInjection = { listForInjection: vi.fn(async () => [{ scope: 'USER', projectKey: null, content: '库里的新记忆' }]) };
+    const memorySnapshot = { resolve: vi.fn(async () => pinned) };
+    const { harness } = buildHarness(memoryInjection, memorySnapshot);
+
+    const context = await harness.buildContext(11, null, null, false, 67);
+
+    // 快照按「会话 + 运行身份」解析；命中快照时不再查库
+    expect(memorySnapshot.resolve).toHaveBeenCalledWith(11, { userId: 67, projectKey: 'mao' }, expect.any(Function));
+    expect(context.memories).toEqual(pinned);
+    expect(memoryInjection.listForInjection).not.toHaveBeenCalled();
+  });
+
+  it('snapshotResolveFailureFallsBackToLiveLookup', async () => {
+    const live = [{ scope: 'USER', projectKey: null, content: '实时查库记忆' }];
+    const memoryInjection = { listForInjection: vi.fn(async () => live) };
+    const memorySnapshot = { resolve: vi.fn(async () => { throw new Error('snapshot db down'); }) };
+    const { harness } = buildHarness(memoryInjection, memorySnapshot);
+
+    const context = await harness.buildContext(11, null, null);
+
+    expect(memoryInjection.listForInjection).toHaveBeenCalledWith(7, 'mao', '/Users/me/mao');
+    expect(context.memories).toEqual(live);
+  });
+
+  it('memoryInjectionDisabledShortCircuitsSnapshot', async () => {
+    const disabledSession = { ...SESSION, memoryInjectionDisabled: 1 };
+    const memorySnapshot = { resolve: vi.fn(async () => []) };
+    const memoryInjection = { listForInjection: vi.fn(async () => []) };
+    const { harness } = buildHarness(memoryInjection, memorySnapshot);
+    // buildHarness 内 sessionMapper 固定返回 SESSION；覆写其返回值模拟关闭开关
+    const mapper = (harness as unknown as { sessionMapper: { selectById: ReturnType<typeof vi.fn> } }).sessionMapper;
+    mapper.selectById.mockImplementation(async () => disabledSession);
+
+    const context = await harness.buildContext(11, null, null);
+
+    expect(context.memories).toBeNull();
+    expect(memorySnapshot.resolve).not.toHaveBeenCalled();
+    expect(memoryInjection.listForInjection).not.toHaveBeenCalled();
   });
 });

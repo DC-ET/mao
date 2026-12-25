@@ -48,6 +48,7 @@ function setup(deps: {
   persisted: boolean;
   compactResult: ReturnType<typeof compactionResult> | null;
   workspaceRulesSnapshot?: { invalidate: ReturnType<typeof vi.fn> } | null;
+  memorySnapshot?: { invalidate: ReturnType<typeof vi.fn> } | null;
 }) {
   const sessionCompactionService = {
     loadValidated: vi.fn(),
@@ -67,6 +68,9 @@ function setup(deps: {
   const workspaceRulesSnapshot = deps.workspaceRulesSnapshot === undefined
     ? { invalidate: vi.fn(async () => {}) }
     : deps.workspaceRulesSnapshot;
+  const memorySnapshot = deps.memorySnapshot === undefined
+    ? { invalidate: vi.fn(async () => {}) }
+    : deps.memorySnapshot;
   const orchestrator = new SessionCompactionOrchestrator(
     sessionCompactionService as never,
     sessionCompactionEventService as never,
@@ -78,6 +82,7 @@ function setup(deps: {
     compactionArchiveService as never,
     null,
     workspaceRulesSnapshot as never,
+    memorySnapshot as never,
   );
   sessionCompactionService.loadValidated.mockImplementation(async () => deps.loadValidatedCalls.shift() ?? null);
   sessionHistoryLoader.loadHistoryAfterBoundary.mockImplementation(async () => deps.histories.shift() ?? history([]));
@@ -88,7 +93,7 @@ function setup(deps: {
   const listener = { onCompactionEnd: vi.fn(), onCompactionPersisted: vi.fn(), onContextWindow: vi.fn() };
   return {
     orchestrator, context, listener, compactionArchiveService,
-    sessionCompactionEventService, sessionHistoryLoader, workspaceRulesSnapshot,
+    sessionCompactionEventService, sessionHistoryLoader, workspaceRulesSnapshot, memorySnapshot,
   };
 }
 
@@ -224,6 +229,36 @@ describe('SessionCompactionOrchestrator workspace rules invalidation', () => {
     // 压缩事件照常记录，说明 compact() 正常走完而非被外层 catch 改写
     expect(s.sessionCompactionEventService.record).toHaveBeenCalledOnce();
     expect(s.listener.onCompactionPersisted).toHaveBeenCalledOnce();
+  });
+  it('压缩提交成功后解冻长期记忆快照', async () => {
+    const s = setup(base(true));
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+    expect(s.memorySnapshot.invalidate).toHaveBeenCalledOnce();
+    expect(s.memorySnapshot.invalidate).toHaveBeenCalledWith(42);
+  });
+
+  it('CAS 冲突（persisted=false）不解冻记忆快照', async () => {
+    const s = setup(base(false));
+    await runCompact(s);
+    expect(s.memorySnapshot.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('未注入记忆快照服务时不影响压缩', async () => {
+    const s = setup({ ...base(true), memorySnapshot: null });
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+  });
+
+  it('记忆快照解冻失败不外抛，压缩照常完成', async () => {
+    const invalidate = vi.fn(async () => {
+      throw new Error('db down');
+    });
+    const s = setup({ ...base(true), memorySnapshot: { invalidate } });
+    const advanced = await runCompact(s);
+    expect(advanced).toBe(true);
+    expect(invalidate).toHaveBeenCalledOnce();
+    expect(s.sessionCompactionEventService.record).toHaveBeenCalledOnce();
   });
 });
 

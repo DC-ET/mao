@@ -13,6 +13,7 @@ import { contextManifestJson } from './context-manifest.js';
 import { harnessLog } from '../log.js';
 import { LLM_CALL_SCENES, LlmCallContext } from '../../usage/llm-call-context.js';
 import type { WorkspaceRulesSnapshotService } from './workspace-rules-snapshot.service.js';
+import type { MemorySnapshotService } from '../../memory/memory-snapshot.service.js';
 
 export class CompactionStateReloadException extends Error {
   constructor(cause?: unknown) {
@@ -58,6 +59,9 @@ export class SessionCompactionOrchestrator {
     // 会话级工作区规则快照（技术方案 2026-10-14 §4.5）：压缩提交成功后解冻，
     // 让新规则在本会话尽快生效。可选依赖，缺省时不等效任何行为。
     private readonly workspaceRulesSnapshot?: WorkspaceRulesSnapshotService | null,
+    // 会话级长期记忆快照（V260）：压缩提交成功后解冻，让新记忆在本会话生效
+    // （压缩本就重建历史、前缀已破，顺手刷新零额外代价）。可选依赖，缺省时不解冻。
+    private readonly memorySnapshot?: MemorySnapshotService | null,
   ) {}
 
   async compact(
@@ -123,6 +127,12 @@ export class SessionCompactionOrchestrator {
           await this.workspaceRulesSnapshot?.invalidate(sessionId);
         } catch (e) {
           harnessLog('warn', `Failed to invalidate workspace rules snapshot session=${sessionId}`, e);
+        }
+        // 长期记忆快照同理：解冻后下一轮重新查库并冻结（V260）。
+        try {
+          await this.memorySnapshot?.invalidate(sessionId);
+        } catch (e) {
+          harnessLog('warn', `Failed to invalidate memory snapshot session=${sessionId}`, e);
         }
         this.compactionArchiveService.writeArchive(
           context.executionMode, context.userId, context.sessionId,

@@ -74,6 +74,7 @@ import type { MysqlAgentRepository } from './agent/agent.repository.js';
 import type { MysqlLlmModelRepository } from './model/model.repository.js';
 import type { SessionActivityHeartbeat } from './session/session-activity-heartbeat.js';
 import type { MemoryService } from './memory/memory.service.js';
+import type { MemorySnapshotService } from './memory/memory-snapshot.service.js';
 import type { McpLoadModeResolver } from './harness/mcp/workingset/mcp-load-mode.js';
 import type { McpSyncService } from './harness/mcp/local/mcp-sync-service.js';
 import type { RoutingMcpClientManager } from './harness/container/routing-mcp-client-manager.js';
@@ -196,6 +197,8 @@ export interface HarnessEngineDeps {
   mcpLoadModeResolver: McpLoadModeResolver;
   activityHeartbeat: SessionActivityHeartbeat;
   memoryService: MemoryService;
+  /** 会话级长期记忆快照（V260）；缺省时 HarnessService 每轮实时查库（改造前行为）。 */
+  memorySnapshotService?: MemorySnapshotService | null;
   wsRegistry: any;
   /** 团队经验库索引服务（技术方案 2026-10-24）：write_file/edit_file 落盘回调刷新索引。可选注入。 */
   experienceIndexService?: ExperienceIndexService | null;
@@ -452,6 +455,8 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     d.settingService,
     // 用户级 Agent 模型偏好（2026-12-15）：buildContext 仅在 session.model_id 为空时兜底。
     d.userAgentModelService ?? null,
+    // 会话级长期记忆快照（V260）：同一会话内记忆节冻结，不再每轮随记忆库变动。
+    d.memorySnapshotService ?? null,
   );
   d.holder.harness = harness;
 

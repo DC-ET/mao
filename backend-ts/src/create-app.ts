@@ -133,6 +133,8 @@ import { AgentLoop } from './harness/core/agent-loop.js';
 import { HarnessService } from './harness/core/harness-service.js';
 import { WorkspaceRulesSnapshotRepository } from './harness/core/workspace-rules-snapshot.repository.js';
 import { WorkspaceRulesSnapshotService } from './harness/core/workspace-rules-snapshot.service.js';
+import { MemorySnapshotRepository } from './memory/memory-snapshot.repository.js';
+import { MemorySnapshotService } from './memory/memory-snapshot.service.js';
 import { ExperienceIndexService, EXPERIENCE_ROOT_SUBDIR } from './harness/experience/experience-index.service.js';
 import { ExperienceMountService } from './harness/experience/experience-mount.service.js';
 import { CompactionSignalBus } from './harness/core/compaction-signal-bus.js';
@@ -706,6 +708,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // onSessionDeleted 钩子在下面就要直接引用它（技术方案 §4.6 评审补充）。
   const workspaceRulesSnapshotRepo = new WorkspaceRulesSnapshotRepository(db);
   const workspaceRulesSnapshotService = new WorkspaceRulesSnapshotService(workspaceRulesSnapshotRepo);
+  // 会话级长期记忆快照（V260）：同理会话级资源，需早于 sessionService 构造（删除钩子引用），
+  // 并注入 llmEngine（压缩解冻）与 harnessEngine（buildContext 装载）。
+  const memorySnapshotService = new MemorySnapshotService(new MemorySnapshotRepository(db));
   // 团队经验库（技术方案 2026-10-24）：索引/挂载服务，纯文件系统无 DB 依赖。
   const experienceIndexService = new ExperienceIndexService(join(shareDir, EXPERIENCE_ROOT_SUBDIR));
   const experienceMountService = new ExperienceMountService(experienceIndexService);
@@ -763,6 +768,8 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       ctx.mcpSyncRef?.clearCloudSnapshot(sessionId);
       // 工作区规则快照同理会话级资源，物理删行（技术方案 §4.6）
       await workspaceRulesSnapshotService.deleteBySessionId(sessionId);
+      // 长期记忆快照同理会话级资源，物理删行（V260）
+      await memorySnapshotService.deleteBySessionId(sessionId);
     },
     (sessionId) => approvalRuleRepo.deleteBySessionId(sessionId),
     experienceMountService,
@@ -872,7 +879,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const mcpServerLookup = new MysqlMcpServerLookup(db);
   const llmEngine = assembleLlmEngine({
     harnessTuning, llmCallService, skillLoader, pathSandbox, runtimeResolver,
-    commandService, skillSync, workspaceRulesSnapshotService, sessionSvc,
+    commandService, skillSync, workspaceRulesSnapshotService, memorySnapshotService, sessionSvc,
     compactionSvc, sessionCompactionEventService, settingService, modelRepo,
     todoMapper,
     authResolver: llmAuthResolver,
@@ -1145,6 +1152,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     experienceService, modelRepo, fileChangeRepo, envInfo, db, mcpSync, mcpLoadModeResolver,
     userAgentModelService,
     activityHeartbeat, memoryService, wsRegistry,
+    memorySnapshotService,
     experienceIndexService,
     experienceMountService,
     // Agent 静默问题上报（2026-11-27）：工具落库端口 + 全局开关读取（HarnessService 门控）
