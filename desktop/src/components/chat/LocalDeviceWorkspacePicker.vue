@@ -66,6 +66,7 @@
           class="pp-item ldw-workspace ldw-workspace-pinned on"
           aria-pressed="true"
           :disabled="workspaceSwitching"
+          :title="pinnedRow.workspace"
           @click="emit('update:modelValue', pinnedRow.workspace)"
         >
           <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(pinnedRow.workspace, visiblePlatform)}`">
@@ -86,25 +87,29 @@
           </span>
           <span class="pp-item-text">
             <span class="pp-item-name">{{ pinnedRow.name }}</span>
-            <span class="pp-item-sub">当前目录 · 尚无任务</span>
+            <span class="pp-item-sub ldw-workspace-path">
+              <span class="ldw-path-prefix">{{ pinnedRow.path.prefix }}</span>
+              <span class="ldw-path-tail">{{ pinnedRow.path.tail }}</span>
+            </span>
           </span>
-          <span class="pp-item-meta">—</span>
+          <span class="pp-item-meta">当前目录</span>
         </button>
         <button
-          v-for="item in filteredWorkspaces"
-          :key="item.workspace"
+          v-for="row in filteredWorkspaceRows"
+          :key="row.item.workspace"
           type="button"
           class="pp-item ldw-workspace"
-          :class="{ on: sameWorkspace(modelValue, item.workspace) }"
-          :aria-pressed="sameWorkspace(modelValue, item.workspace)"
+          :class="{ on: sameWorkspace(modelValue, row.item.workspace) }"
+          :aria-pressed="sameWorkspace(modelValue, row.item.workspace)"
           :disabled="workspaceSwitching"
-          @click="emit('update:modelValue', item.workspace)"
+          :title="row.item.workspace"
+          @click="emit('update:modelValue', row.item.workspace)"
         >
-          <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(item.workspace, visiblePlatform)}`">
+          <span class="pp-avatar" :class="`tone-${workspaceAvatarTone(row.item.workspace, visiblePlatform)}`">
             <img
-              v-if="workspaceAvatarUrl(item.workspace)"
+              v-if="workspaceAvatarUrl(row.item.workspace)"
               class="pp-avatar-img"
-              :src="workspaceAvatarUrl(item.workspace)"
+              :src="workspaceAvatarUrl(row.item.workspace)"
               alt=""
             />
             <DevicePlatformIcon
@@ -116,8 +121,14 @@
               <path d="M3.5 7A2.5 2.5 0 0 1 6 4.5h3.1a2 2 2 0 0 1 1.66.89l.74 1.11H18A2.5 2.5 0 0 1 20.5 9v8A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17V7Z" />
             </svg>
           </span>
-          <span class="pp-item-name">{{ workspaceLabel(item) }}</span>
-          <span class="pp-item-meta">{{ workspaceMeta(item) }}</span>
+          <span class="pp-item-text">
+            <span class="pp-item-name">{{ workspaceLabel(row.item) }}</span>
+            <span class="pp-item-sub ldw-workspace-path">
+              <span class="ldw-path-prefix">{{ row.path.prefix }}</span>
+              <span class="ldw-path-tail">{{ row.path.tail }}</span>
+            </span>
+          </span>
+          <span class="pp-item-meta">{{ workspaceMeta(row.item) }}</span>
         </button>
         <div v-if="filteredWorkspaces.length === 0 && !pinnedRow" class="pp-item pp-item-empty">
           <span>没有匹配的工作区</span>
@@ -142,7 +153,7 @@ import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
 import { devicePlatformLabel } from '../../utils/devicePlatform'
 import { resolveAvatarUrl } from '../../utils/avatar'
-import { workspaceTailLabel } from '../../utils/cloud-project'
+import { splitWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { avatarTone, devicePlatformTone, knownDevicePlatformTone, type AvatarTone } from '../task/sidebarVisual'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
@@ -212,6 +223,10 @@ const filteredWorkspaces = computed(() => {
     return label.includes(q) || item.workspace.toLowerCase().includes(q)
   })
 })
+/** 渲染行携带拆好的路径前缀/末段，列表副标题用 CSS 收缩前缀实现路径中部省略 */
+const filteredWorkspaceRows = computed(() =>
+  filteredWorkspaces.value.map((item) => ({ item, path: splitWorkspacePath(item.workspace) })),
+)
 
 /** 当前选中路径不在设备工作区列表里时置顶补一行，避免「选了但列表里找不到」。 */
 const pinnedRow = computed(() => {
@@ -222,7 +237,7 @@ const pinnedRow = computed(() => {
   const name = groupAliases.value[workspaceGroupKey(current)]?.trim() || workspaceTailLabel(current)
   const q = search.value.trim().toLowerCase()
   if (q && !name.toLowerCase().includes(q) && !current.toLowerCase().includes(q)) return null
-  return { workspace: current, name }
+  return { workspace: current, name, path: splitWorkspacePath(current) }
 })
 
 function sameWorkspace(left?: string, right?: string): boolean {
@@ -410,6 +425,44 @@ onMounted(() => { void loadDevices() })
 .ldw-workspace:disabled {
   cursor: default;
   opacity: 1;
+}
+/* 名称 + 路径副标题两行压进原单行高度：原行高 = 24px 头像 + 上下 9px 内边距 = 42px
+   （加 1px 分隔线 43px）；两行字号行高 20 + 14 + 上下 4px 内边距 = 42px，不额外增高 */
+.ldw-workspace.pp-item {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.ldw-workspace .pp-item-text {
+  gap: 0;
+}
+.ldw-workspace .pp-item-text .pp-item-name {
+  line-height: 20px;
+}
+.pp-item-sub.ldw-workspace-path {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  line-height: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* 路径过长时只收缩前缀并省略尾部，末段目录名保留：视觉上即省略路径中间部分 */
+.ldw-workspace-path .ldw-path-prefix {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ldw-workspace-path .ldw-path-tail {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pp-mobile .ldw-workspace.pp-item {
+  padding-top: 7px;
+  padding-bottom: 7px;
 }
 .ldw-picker .pp-list { max-height: none; overflow: hidden; }
 .ldw-empty { color: var(--aw-ink-muted-48); font-size: var(--aw-text-fine); padding: 2px 2px 4px; line-height: 1.5; }

@@ -31,6 +31,7 @@ import {
   PROJECT_SLUG_TOO_LONG_TEXT,
   resolveGroupLabel,
   shortWorkspacePath,
+  splitWorkspacePath,
   SIGNAL_GROUP_KEY,
   validateHttpsGitUrl,
   validateProjectSlug,
@@ -785,6 +786,29 @@ describe('shortWorkspacePath（摘要块第二行的路径尾段）', () => {
   it('短路径原样展示，Windows 盘符路径同样只留后两级', () => {
     expect(shortWorkspacePath('/tmp/ws')).toBe('/tmp/ws')
     expect(shortWorkspacePath('D:\\work\\demo')).toBe('…/work/demo')
+  })
+})
+
+describe('splitWorkspacePath（列表路径副标题的中部省略拆分）', () => {
+  it('拆出前缀与带分隔符的末段，保留原分隔符', () => {
+    expect(splitWorkspacePath('/Users/me/AiProjects/mao')).toEqual({
+      prefix: '/Users/me/AiProjects',
+      tail: '/mao',
+    })
+    expect(splitWorkspacePath('D:\\work\\proj')).toEqual({
+      prefix: 'D:\\work',
+      tail: '\\proj',
+    })
+  })
+
+  it('去掉末尾多余分隔符，单段路径 / 根路径 / 空值不丢内容', () => {
+    expect(splitWorkspacePath('/Users/me/workspace/')).toEqual({
+      prefix: '/Users/me',
+      tail: '/workspace',
+    })
+    expect(splitWorkspacePath('workspace')).toEqual({ prefix: '', tail: 'workspace' })
+    expect(splitWorkspacePath('/')).toEqual({ prefix: '', tail: '/' })
+    expect(splitWorkspacePath('')).toEqual({ prefix: '', tail: '' })
   })
 })
 

@@ -619,6 +619,28 @@ export function shortWorkspacePath(workspace: string): string {
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : workspace
 }
 
+export interface WorkspacePathParts {
+  /** 路径前缀（不含末尾分隔符）；宽度不够时由这段从尾部省略 */
+  prefix: string
+  /** 路径末段（含前面的分隔符，如 /workspace、\proj），始终保留可见 */
+  tail: string
+}
+
+/**
+ * 本地路径拆成「前缀 + 末段」两段展示，供列表副标题配合 CSS 做中部省略：
+ * 前缀可收缩并显示 ellipsis、末段保持可见，视觉上等价于省略路径中间部分；
+ * 整条路径放得下时两段拼回原文（除了去掉末尾多余分隔符）。
+ */
+export function splitWorkspacePath(path: string): WorkspacePathParts {
+  const value = (path ?? '').trim()
+  if (!value) return { prefix: '', tail: '' }
+  const match = /^(.*)[\\/]([^\\/]+?)[\\/]*$/.exec(value)
+  if (!match) return { prefix: '', tail: value }
+  const prefix = match[1] ?? ''
+  const tail = value.slice(prefix.length).replace(/[\\/]+$/, '')
+  return { prefix, tail }
+}
+
 /**
  * Best-effort repo slug from a Git URL for UI preview (invalid/partial URLs return undefined).
  */
