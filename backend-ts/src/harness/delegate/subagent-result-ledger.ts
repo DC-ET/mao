@@ -95,6 +95,35 @@ export class SubagentResultLedger {
     return { activeChildren: Number(row?.activeChildren ?? 0), unhandledResults: Number(row?.unhandledResults ?? 0), held: !!row?.held };
   }
 
+  /** 列表 / 详情首屏批量计数（只读）：与 counts 同口径，避免逐会话查询。 */
+  async countsMany(sids: number[]): Promise<Map<number, Counts>> {
+    const ids = [...new Set(sids.filter((sid) => Number.isInteger(sid) && sid > 0))];
+    const result = new Map<number, Counts>();
+    for (const sid of ids) result.set(sid, { activeChildren: 0, unhandledResults: 0, held: false });
+    const CHUNK = 500;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const chunk = ids.slice(i, i + CHUNK);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.db.query<{ sessionId: number; activeChildren: number; unhandledResults: number; held: number }>(`
+        SELECT p.id AS session_id,
+               (SELECT COUNT(*) FROM subagent_execution e WHERE e.parent_session_id = p.id
+                  AND e.parent_epoch = p.task_epoch AND e.invocation_type IN ${ASYNC} AND e.status IN ${ACTIVE}) active_children,
+               (SELECT COUNT(*) FROM subagent_result_event r WHERE r.parent_session_id = p.id
+                  AND r.parent_epoch = p.task_epoch AND r.state IN ${OPEN}) unhandled_results,
+               (p.subagent_hold_reason IS NOT NULL OR EXISTS (SELECT 1 FROM subagent_result_event r
+                  WHERE r.parent_session_id = p.id AND r.parent_epoch = p.task_epoch AND r.state = 'HELD')) held
+        FROM session p WHERE p.id IN (${placeholders}) AND p.deleted = 0`, chunk);
+      for (const row of rows) {
+        result.set(Number(row.sessionId), {
+          activeChildren: Number(row.activeChildren ?? 0),
+          unhandledResults: Number(row.unhandledResults ?? 0),
+          held: !!Number(row.held ?? 0),
+        });
+      }
+    }
+    return result;
+  }
+
   async pendingWake(sid: number, tx = this.db): Promise<boolean> {
     return !!await tx.queryOne(`SELECT r.id FROM subagent_result_event r JOIN session p ON p.id = r.parent_session_id
       WHERE p.id = ? AND ${WAKEABLE} LIMIT 1`, [sid]);

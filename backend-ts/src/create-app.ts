@@ -1507,6 +1507,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     dingtalk,
     notifPref,
     wsHandler, terminalWsHandler,
+    dispatch,
     terminalRelay: localTerminalRelay,
     terminalHostHandler,
     hasDeviceConnection: (userId: number, deviceId: string) => wsRegistry.hasDeviceConnection(userId, deviceId),

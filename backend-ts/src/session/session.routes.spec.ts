@@ -51,6 +51,7 @@ describe('session and admin routes', () => {
     getExecutorClientType?: (userId: number, deviceId: string) => string | null;
     getTerminalHost?: (userId: number, deviceId: string) => string | null;
     localWorkspaceRows?: LocalWorkspaceSummaryRow[];
+    dispatch?: { snapshotsFor: (rows: Array<{ id?: number | null }>) => Promise<Map<number, unknown>> } | null;
   } = {}) {
     const fastify = Fastify();
     fastify.setErrorHandler(handleError);
@@ -161,6 +162,7 @@ describe('session and admin routes', () => {
       modelLookup,
       activityService,
       todoRepo,
+      dispatch: options.dispatch as never,
       messageQueueService: { listPending: vi.fn(async () => []) } as unknown as MessageQueueService,
       pathSandbox,
       subagentExecutionRepo,
@@ -1067,6 +1069,44 @@ describe('session and admin routes', () => {
     const second = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/focus?doneOffset=1&doneLimit=1' })).body);
     expect(second.data.done.items.map((s: { id: number }) => s.id)).toEqual([2]);
     expect(second.data.done.hasMore).toBe(false);
+    await fastify.close();
+  });
+
+  it('lists attach dispatch snapshots for first paint after refresh', async () => {
+    const snapshot = {
+      sessionId: 1, revision: 12, mainState: 'IDLE', activeChildren: 2, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 0, canSendNow: true, canStopTask: true,
+    };
+    const snapshotsFor = vi.fn(async (rows: Array<{ id?: number | null }>) =>
+      new Map(rows.map((row) => [Number(row.id), snapshot])));
+    const { fastify } = await app({ dispatch: { snapshotsFor } });
+    const res = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions' })).body);
+    expect(res.code).toBe(0);
+    expect(res.data[0].dispatch).toEqual(snapshot);
+    expect(snapshotsFor).toHaveBeenCalledTimes(1);
+    await fastify.close();
+  });
+
+  it('promotes completed sessions with background subagents to the focus active bucket', async () => {
+    const snapshot = {
+      sessionId: 2, revision: 5, mainState: 'IDLE', activeChildren: 1, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 0, canSendNow: true, canStopTask: true,
+    };
+    const snapshotsFor = vi.fn(async (rows: Array<{ id?: number | null }>) =>
+      new Map(rows.filter((row) => Number(row.id) === 2).map((row) => [Number(row.id), snapshot])));
+    const { fastify, sessionService } = await app({ dispatch: { snapshotsFor } });
+    vi.mocked(sessionService.listFocusCandidates).mockResolvedValue([
+      { id: 2, phase: 'COMPLETED', unread: 0, lastActivityAt: null, updatedAt: '2026-12-03 10:00:00', createdAt: '2026-12-03 09:00:00' },
+      { id: 3, phase: 'COMPLETED', unread: 0, lastActivityAt: null, updatedAt: '2026-12-02 10:00:00', createdAt: '2026-12-02 09:00:00' },
+    ] as never);
+    vi.mocked(sessionService.listSessionsByIds).mockImplementation(async (ids: number[]) => ids.map((id) => session({
+      id, phase: 'COMPLETED', updatedAt: '2026-12-03 10:00:00',
+    })));
+    const res = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/focus?doneOffset=0&doneLimit=10' })).body);
+    expect(res.code).toBe(0);
+    expect(res.data.active.map((s: { id: number }) => s.id)).toEqual([2]);
+    expect(res.data.active[0].dispatch).toEqual(snapshot);
+    expect(res.data.done.items.map((s: { id: number }) => s.id)).toEqual([3]);
     await fastify.close();
   });
 

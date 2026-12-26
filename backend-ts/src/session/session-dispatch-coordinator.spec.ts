@@ -8,6 +8,7 @@ function setup() {
   let pending = false;
   const ledger = {
     counts: async () => ({ activeChildren: active, unhandledResults: Number(pending), held: false }),
+    countsMany: async (sids: number[]) => new Map(sids.map(sid => [sid, { activeChildren: active, unhandledResults: Number(pending), held: false }])),
     pendingWake: async () => pending,
     hasOutstanding: async () => pending || active > 0,
     resumeHeld: vi.fn().mockResolvedValue(undefined),
@@ -18,7 +19,7 @@ function setup() {
   const db = {
     queryOne: async (sql: string) => sql.includes('COUNT') ? { n: 2 } : { ...row },
     transaction: (fn: (tx: unknown) => Promise<unknown>) => (lock = lock.catch(() => null).then(() => fn(db))),
-    query: async () => [],
+    query: async (sql: string) => sql.includes('GROUP BY session_id') ? [{ sessionId: 1, n: 2 }] : [],
     execute: async (sql: string, params: unknown[]) => {
       if (sql.includes('dispatch_waiting=GREATEST')) row.dispatchWaiting += Number(params[0]);
       if (sql.includes('SET active_run_id=?')) row.activeRunId = String(params[0]);
@@ -133,5 +134,20 @@ describe('parent dispatch admission', () => {
     expect(await service.tryStart(1, 'RESULT_WAKE')).toBeNull();
     expect(await service.canAutoDrain(1)).toBe(false);
     expect(await service.snapshot(1)).toMatchObject({ queuePausedReason: 'RECOVERY_REQUIRED' });
+  });
+
+  it('snapshotsFor 批量只读回填：同口径快照、不自增 revision', async () => {
+    const { service, row } = setup();
+    const map = await service.snapshotsFor([
+      { id: 1, phase: 'COMPLETED', activeRunId: null, dispatchPaused: 0, dispatchRevision: 5, dispatchKind: null, dispatchWaiting: 0 },
+      { id: 2, phase: 'RUNNING', activeRunId: 'run-2', dispatchPaused: 0, dispatchRevision: 9, dispatchKind: 'FRESH_USER', dispatchWaiting: 1 },
+    ]);
+    expect(map.get(1)).toMatchObject({
+      sessionId: 1, revision: 5, mainState: 'IDLE', activeChildren: 1, unhandledResults: 0,
+      queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 2, canSendNow: true, canStopTask: true,
+    });
+    expect(map.get(2)).toMatchObject({ sessionId: 2, revision: 9, mainState: 'WAITING_SUBAGENTS', canSendNow: false });
+    // 只读快照不能触发 dispatch_revision 自增（mock execute 才会改 row.dispatchRevision）
+    expect(row.dispatchRevision).toBe(0);
   });
 });

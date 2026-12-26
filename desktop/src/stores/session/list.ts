@@ -346,6 +346,13 @@ export function createSessionListModule(ctx: {
     upsertSessionEntities([session])
   }
 
+  /** REST 列表 / 详情带回的调度快照转交单一读源（revision 守卫）；实体上不保留副本。 */
+  function takeSessionDispatch(session: Session) {
+    if (!session.dispatch) return
+    applySessionDispatch(String(session.id), session.dispatch)
+    delete session.dispatch
+  }
+
   /** 批量写实体：整表只复制一次 Map。聚焦首包 / 分页一次几十上百条时，逐条 upsert
    *  会按 O(n²) 复制实体表，安卓端首次进入聚焦会明显卡顿。 */
   function upsertSessionEntities(list: readonly Session[]) {
@@ -355,10 +362,7 @@ export function createSessionListModule(ctx: {
       const sid = String(session.id)
       const normalized = normalizeSession(session)
       normalized.id = sid
-      if (normalized.dispatch) {
-        applySessionDispatch(sid, normalized.dispatch)
-        delete normalized.dispatch // 只保留带版本守卫的单一读源
-      }
+      takeSessionDispatch(normalized)
       if (session.agentId != null) normalized.agentId = normalizeId(session.agentId)
       const livePhase = getCtxSessionPhases().value.get(sid)
       if (livePhase && normalized.phase !== livePhase) {
@@ -382,7 +386,9 @@ export function createSessionListModule(ctx: {
     if (missing.length === 0) return
     const next = new Map(filterEntities.value)
     for (const session of missing) {
-      next.set(String(session.id), normalizeSession(session))
+      const normalized = normalizeSession(session)
+      takeSessionDispatch(normalized)
+      next.set(String(normalized.id), normalized)
     }
     filterEntities.value = next
   }

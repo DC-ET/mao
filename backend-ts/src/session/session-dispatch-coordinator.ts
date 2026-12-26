@@ -1,13 +1,28 @@
 import { recoverQueueClaim } from './message-queue.repository.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
+import type { SessionDispatchSnapshot } from '@mao/contracts';
 import type { Db } from '../db/db.js';
 import { isActivePhase } from './util/session-group-key.js';
 import type { BackgroundSubagentManager } from '../harness/delegate/background-subagent-manager.js';
 
 export type Admission = 'SCHEDULE_RETRY' | 'FRESH_USER' | 'FRESH_SCHEDULE' | 'FRESH_SIGNAL' | 'MANUAL_PROMOTE' | 'OTHER' | 'RESULT_WAKE' | 'AUTO_DRAIN';
 export type DispatchOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'RELEASED';
-type Ledger = Pick<BackgroundSubagentManager, 'hasOutstanding' | 'pendingWake' | 'finishRun' | 'resumeHeld' | 'counts' | 'listWakeable'>;
+type Ledger = Pick<BackgroundSubagentManager, 'hasOutstanding' | 'pendingWake' | 'finishRun' | 'resumeHeld' | 'counts' | 'countsMany' | 'listWakeable'>;
+
+/** 列表 / 详情行里拼只读调度快照所需的字段（Session 整行与聚焦候选行都满足）。 */
+export interface DispatchStateRow {
+  id?: number | null;
+  phase?: string | null;
+  activeRunId?: string | null;
+  dispatchPaused?: number | string | null;
+  dispatchRevision?: number | string | null;
+  dispatchKind?: string | null;
+  dispatchWaiting?: number | string | null;
+  taskEpoch?: number | string | null;
+  subagentHoldReason?: string | null;
+  deleted?: number | null;
+}
 interface Slot {
   activeRunId: string | null;
   phase: string | null;
@@ -187,6 +202,42 @@ export class SessionDispatchCoordinator {
       this.ledger.counts(sid),
       this.db.queryOne<{ n: number }>("SELECT COUNT(*) AS n FROM message_queue WHERE session_id=? AND deleted=0 AND status='PENDING'", [sid]),
     ]);
+    return this.composeSnapshot(sid, row, Number(row.dispatchRevision) + 1, counts, Number(queue?.n ?? 0));
+  }
+
+  /**
+   * 列表 / 详情首屏的只读快照（不开事务、不分配新 revision、不改库）。
+   * 与 snapshot() 同结构同口径：前端按 revision 守卫合并，旧 REST 快照不会覆盖
+   * 已到达的新 WS 增量。revision 取当前 dispatch_revision（所有影响快照的提交都自增它）。
+   */
+  async snapshotsFor(rows: readonly DispatchStateRow[]): Promise<Map<number, SessionDispatchSnapshot>> {
+    const eligible = new Map<number, DispatchStateRow>();
+    for (const row of rows) {
+      const sid = row.id != null ? Number(row.id) : NaN;
+      if (!Number.isSafeInteger(sid) || sid <= 0 || Number(row.deleted ?? 0) === 1) continue;
+      eligible.set(sid, row);
+    }
+    const result = new Map<number, SessionDispatchSnapshot>();
+    const ids = [...eligible.keys()];
+    if (ids.length === 0) return result;
+    const [countsById, queuedById] = await Promise.all([
+      this.ledger.countsMany(ids),
+      this.pendingQueueCounts(ids),
+    ]);
+    for (const [sid, row] of eligible) {
+      const counts = countsById.get(sid) ?? { activeChildren: 0, unhandledResults: 0, held: false };
+      result.set(sid, this.composeSnapshot(sid, row, Number(row.dispatchRevision ?? 0), counts, queuedById.get(sid) ?? 0));
+    }
+    return result;
+  }
+
+  private composeSnapshot(
+    sid: number,
+    row: Pick<DispatchStateRow, 'phase' | 'activeRunId' | 'dispatchPaused' | 'dispatchKind' | 'dispatchWaiting'>,
+    revision: number,
+    counts: { activeChildren: number; unhandledResults: number; held: boolean },
+    queuedCount: number,
+  ): SessionDispatchSnapshot {
     const busy = !!row.activeRunId || isActivePhase(row.phase);
     // 停止/忽略只保留旧队列的自动执行门禁。没有待处理的后台工作时，
     // 不要让这个门禁再次邀请用户重试（普通执行失败由错误条处理）。
@@ -196,11 +247,27 @@ export class SessionDispatchCoordinator {
       : row.dispatchKind === 'RESULT_WAKE' ? 'WAKE_RESERVED' as const
       : counts.unhandledResults ? 'RESULTS_PENDING' as const
       : counts.activeChildren ? 'CHILDREN_ACTIVE' as const : null;
-    return { sessionId: sid, revision: Number(row.dispatchRevision) + 1,
+    return { sessionId: sid, revision,
       mainState: row.dispatchWaiting ? 'WAITING_SUBAGENTS' as const : busy ? 'RUNNING' as const : 'IDLE' as const,
       activeChildren: counts.activeChildren, unhandledResults: counts.unhandledResults,
-      queuePausedReason: paused, queuedCount: Number(queue?.n ?? 0), canSendNow: !busy,
+      queuePausedReason: paused, queuedCount, canSendNow: !busy,
       canStopTask: busy || outstanding };
+  }
+
+  private async pendingQueueCounts(ids: number[]): Promise<Map<number, number>> {
+    const result = new Map<number, number>();
+    const CHUNK = 500;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const chunk = ids.slice(i, i + CHUNK);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.db.query<{ sessionId: number; n: number }>(
+        `SELECT session_id, COUNT(*) AS n FROM message_queue
+          WHERE deleted=0 AND status='PENDING' AND session_id IN (${placeholders}) GROUP BY session_id`,
+        chunk,
+      );
+      for (const row of rows) result.set(Number(row.sessionId), Number(row.n ?? 0));
+    }
+    return result;
   }
 
   private async renew() {

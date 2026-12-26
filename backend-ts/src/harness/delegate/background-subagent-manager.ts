@@ -92,6 +92,7 @@ export class BackgroundSubagentManager {
   private get ledger() { return this.deps.subagentExecutionMapper.ledger; }
   setWakeHandler(fn: (sid: number) => void): void { this.ledger.setWakeHandler(fn); }
   counts(sid: number, tx?: Db): Promise<Counts> { return this.ledger.counts(sid, tx); }
+  countsMany(sids: number[]): Promise<Map<number, Counts>> { return this.ledger.countsMany(sids); }
   async hasOutstanding(sid: number, tx?: Db): Promise<boolean> {
     const { activeChildren, unhandledResults } = await this.counts(sid, tx);
     return activeChildren > 0 || unhandledResults > 0;

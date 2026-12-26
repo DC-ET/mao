@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { SessionDispatchSnapshot } from '@mao/contracts';
 import { splitFocusBuckets, type FocusBucketRow } from './focus-bucket.js';
+
+function dispatch(sessionId: number, patch: Partial<SessionDispatchSnapshot> = {}): SessionDispatchSnapshot {
+  return {
+    sessionId, revision: 1, mainState: 'IDLE', activeChildren: 0, unhandledResults: 0,
+    queuePausedReason: null, queuedCount: 0, canSendNow: true, canStopTask: false,
+    ...patch,
+  };
+}
 
 function row(overrides: Partial<FocusBucketRow> & { id: number }): FocusBucketRow {
   return {
@@ -64,6 +73,23 @@ describe('splitFocusBuckets', () => {
     ];
     const { done } = splitFocusBuckets(rows, new Map(), new Map(), new Map());
     expect(done.map((d) => d.id)).toEqual([3, 2, 1]);
+  });
+
+  it('主轮次已完成但后台子代理仍在跑 / 结果待处理 / 需人工处理时留在非已完成区', () => {
+    const rows: FocusBucketRow[] = [
+      row({ id: 1, phase: 'COMPLETED' }),
+      row({ id: 2, phase: 'COMPLETED' }),
+      row({ id: 3, phase: 'COMPLETED' }),
+      row({ id: 4, phase: 'COMPLETED' }),
+    ];
+    const dispatches = new Map<number, SessionDispatchSnapshot>([
+      [1, dispatch(1, { activeChildren: 2, queuePausedReason: 'CHILDREN_ACTIVE', canStopTask: true })],
+      [2, dispatch(2, { unhandledResults: 1, queuePausedReason: 'RESULTS_PENDING', canStopTask: true })],
+      [3, dispatch(3, { queuePausedReason: 'RECOVERY_REQUIRED' })],
+    ]);
+    const { activeIds, done } = splitFocusBuckets(rows, new Map(), new Map(), new Map(), dispatches);
+    expect(activeIds.sort((a, b) => a - b)).toEqual([1, 2, 3]);
+    expect(done.map((d) => d.id)).toEqual([4]);
   });
 
   it('边路任务更新更晚时以任务树活跃时间排序（与列表右侧时间同口径）', () => {

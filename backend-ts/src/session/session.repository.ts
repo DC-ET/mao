@@ -138,6 +138,14 @@ export interface FocusCandidateRow {
   updatedAt: string | null;
   createdAt: string | null;
   sharedWorkspaceId?: number | null;
+  /** 调度快照只读拼装所需的行字段（与 Session 整行同列名，toCamel 后同名）。 */
+  taskEpoch?: number | null;
+  activeRunId?: string | null;
+  dispatchPaused?: number | null;
+  dispatchRevision?: number | null;
+  dispatchKind?: string | null;
+  dispatchWaiting?: number | null;
+  subagentHoldReason?: string | null;
 }
 
 /** 失败会话批量恢复的候选行：会话 + 终态错误 + 最后一条 agent 场景 LLM 调用（可空）。 */
@@ -713,7 +721,9 @@ export class SessionRepository {
    */
   listFocusCandidates(userId: number): Promise<FocusCandidateRow[]> {
     return this.db.query<FocusCandidateRow>(
-      `SELECT id, phase, unread, last_activity_at, updated_at, created_at, shared_workspace_id AS sharedWorkspaceId
+      `SELECT id, phase, unread, last_activity_at, updated_at, created_at, shared_workspace_id AS sharedWorkspaceId,
+              task_epoch, active_run_id, dispatch_paused, dispatch_revision, dispatch_kind, dispatch_waiting,
+              subagent_hold_reason
          FROM \`session\`
         WHERE (user_id = ? OR shared_workspace_id IN (SELECT workspace_id FROM shared_workspace_member WHERE user_id = ?))
           AND status = 'ACTIVE'

@@ -11,6 +11,7 @@ import type { PermissionService } from './permission/permission.service.js';
 import type { GitCredentialService } from './user/git-credential.service.js';
 import type { EnvVariableService } from './env/env-variable.service.js';
 import type { SessionRepository } from './session/session.repository.js';
+import type { SessionDispatchCoordinator } from './session/session-dispatch-coordinator.js';
 import type { BrowserReplayArchiveRepository } from './browser-replay/browser-replay-archive.repository.js';
 import type { ObjectStorageClient, ObjectStorageConfig, ObjectStorageProvider } from './upload/object-storage.client.js';
 import type { HttpToolService } from './http-tool/http-tool.service.js';
@@ -405,6 +406,8 @@ export interface RouteDeps {
   // ws
   wsHandler: StreamingWsHandler;
   terminalWsHandler: TerminalWsHandler;
+  /** 调度协调器：列表 / 详情首屏回填 dispatch 快照（只读批量）。 */
+  dispatch?: Pick<SessionDispatchCoordinator, 'snapshotsFor'> | null;
   /** 本地任务中继终端注册表（技术方案 2026-11-18）；未装配时 LOCAL 创建按未支持拒绝。 */
   terminalRelay?: LocalTerminalRelay | null;
   /** 终端主机连接管理：/ws/terminal-host 路由与 terminalHost 快照共用。 */
@@ -609,6 +612,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     registerUploadRoutes(api, () => settingService.getUploadConfig());
     registerSessionRoutes(api, {
       sessionService, activityService, messageQueueService,
+      dispatch: deps.dispatch ?? null,
       feishuInboundQueueView,
       agentLookup: {
         findById: (id: number) => agentRepo.findById(id),

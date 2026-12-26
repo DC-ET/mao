@@ -1,3 +1,4 @@
+import type { SessionDispatchSnapshot } from '@mao/contracts';
 import { javaLocalDateTimeString } from '../../common/datetime.js';
 import { isActivePhase } from './session-group-key.js';
 
@@ -7,6 +8,7 @@ import { isActivePhase } from './session-group-key.js';
  * 分桶口径必须与桌面端 `TaskIndexPanel.focusBuckets` 完全一致，否则同一条会话会在
  * 首包与分页之间来回跳动：
  *   待审批 / 待回答 → 需要你处理；失败 → 需要你处理；活跃相位 → 执行中；未读 → 待查看；
+ *   调度快照显示后台子代理在跑 / 结果待处理 / 唤醒占位 → 执行中，需人工处理 → 需要你处理；
  *   其余（空闲 / 已完成 / 已取消）→ 已完成任务。
  * 树信号（边路任务）按「主会话 + 全部未归档后代」聚合，与 VO 的 tree* 字段同源。
  */
@@ -70,6 +72,7 @@ export function splitFocusBuckets(
   sidesByRoot: ReadonlyMap<number, readonly FocusBucketRow[]>,
   approvalCounts: ReadonlyMap<number, number>,
   questionCounts: ReadonlyMap<number, number>,
+  dispatchById?: ReadonlyMap<number, SessionDispatchSnapshot>,
 ): FocusBucketSplit {
   const activeIds: number[] = [];
   const done: FocusDoneEntry[] = [];
@@ -86,6 +89,14 @@ export function splitFocusBuckets(
       unread = unread || side.unread === 1;
       running = running || isActivePhase(side.phase);
       failed = failed || side.phase === 'FAILED';
+    }
+    // 主轮次已完成但后台子代理仍在执行 / 结果待处理 / 唤醒占位：与桌面端 dispatchStatus 同口径
+    // 归入非已完成区，否则刷新后会话会落进已完成分页、首屏看不到「后台执行中」。
+    const dispatch = dispatchById?.get(row.id);
+    if (dispatch) {
+      if (dispatch.queuePausedReason === 'RECOVERY_REQUIRED') failed = true;
+      if (dispatch.mainState !== 'IDLE' || dispatch.activeChildren > 0 || dispatch.unhandledResults > 0
+        || dispatch.queuePausedReason === 'WAKE_RESERVED') running = true;
     }
     const needsAttention = row.phase === 'WAITING_APPROVAL' || approval > 0 || question > 0;
     if (needsAttention || failed || running || unread) {
