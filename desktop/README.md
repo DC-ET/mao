@@ -23,9 +23,9 @@ npm run dist    # Electron 打包（需自行处理代码签名）
 
 桌面 Web 与 Capacitor Web 通过 `vite.config.ts` 接入 `@vitejs/plugin-legacy`（`targets: ['chrome >= 61']`）：现代浏览器与 Electron 走现代 chunk，Chromium 61–63 等支持 ES module 但缺动态 `import` / `import.meta.resolve` 的旧内核自动回落到 SystemJS legacy chunk。
 
-- 入口 `src/compat/polyfills.ts` 按需引入 `core-js`、`abortcontroller-polyfill` 与 `ResizeObserver` 兜底；构建期由 `legacyUnicodeRegexPlugin` 改写 `marked`、Element Plus 与 `src/utils/cloud-project.ts` 中的 `\p{...}` Unicode 属性转义正则。
-- 旧内核下登录、会话列表 / 详情、输入与基础设置可用；Monaco 编辑器、PDF 预览与 Mermaid 图表等重依赖功能不保证可用；flex `gap`、`:has()`、`color-mix()` 等样式会降级。
-- 构建会同时产出 modern + legacy 两套 chunk（`dist` 体积明显增大、构建时间约 4–5 分钟）；新增含 `\p{...}` 正则的依赖时需同步加入 `LEGACY_REGEX_MODULES`。
+- 入口 `src/compat/polyfills.ts` 按需引入 `core-js`、`abortcontroller-polyfill` 与 `ResizeObserver` 兜底；构建期由 `legacyUnicodeRegexPlugin` 改写 `marked`、Element Plus 与 `src/utils/cloud-project.ts` 中的 `\p{...}` Unicode 属性转义正则；Monaco 自带 marked 运行时拼接进 `RegExp` 的 `\p{P}\p{S}` 字符串同样在构建期替换为保留 `u` 标志的等价 `\u{...}` 码点字符类。
+- 旧内核下登录、会话列表 / 详情、输入与基础设置可用；Monaco 编辑器、PDF 预览与 Mermaid 图表等重依赖功能不保证可用，Monaco 语法高亮加载失败时代码块退化为纯文本代码块（Markdown 正文照常渲染）；flex `gap`、`:has()`、`color-mix()` 等样式会降级。
+- 构建会同时产出 modern + legacy 两套 chunk（`dist` 体积明显增大、构建时间约 4–5 分钟）；新增含 `\p{...}` 正则的依赖时需同步加入 `LEGACY_REGEX_MODULES`（运行时字符串拼接正则的依赖需单独处理）。
 
 ## 自动更新
 

@@ -172,7 +172,13 @@ export function createMarked(isDark: boolean, citeMap?: Record<number, number>):
         token.text = buildMermaidPlaceholder(rawCode, isDark)
         return
       }
-      const highlighted = await colorizeCode(rawCode, language, isDark)
+      let highlighted: string
+      try {
+        highlighted = await colorizeCode(rawCode, language, isDark)
+      } catch {
+        // 旧内核加载不了 Monaco（或高亮初始化失败）时退化为纯文本代码块，不能拖垮整条消息的 Markdown 渲染。
+        highlighted = `<code>${escapeHtml(rawCode)}</code>`
+      }
       token.escaped = true
       token.text = `<pre class="code-block" data-code="${encodeCodeForCopy(rawCode)}"><div class="code-block-header"><span class="code-lang">${escapeHtml(language)}</span><button class="code-copy-btn" type="button">复制</button></div>${highlighted}</pre>`
     },

@@ -8,12 +8,25 @@ import path from 'path'
 const rewritePattern = createRequire(import.meta.url)('regexpu-core') as (
   pattern: string,
   flags: string,
-  options: { unicodePropertyEscapes: 'transform'; unicodeFlag: 'transform' },
+  options: { unicodePropertyEscapes: 'transform'; unicodeFlag?: 'transform' },
 ) => string
 
 // 桌面 Web 兼容 Chromium 61–63：marked、Element Plus 按钮与云项目 slug 校验中的
 // Unicode 属性转义（\p{...}，Chrome 64+）不会被 target 降级重写，这里在打包前改写。
 const LEGACY_REGEX_MODULES = /(?:node_modules[\\/](?:marked[\\/]lib[\\/]marked\.esm\.js|highlight\.js[\\/](?:lib|es)[\\/]languages[\\/](?:xml|python|haskell)\.js|element-plus[\\/](?:es|lib)[\\/]components[\\/]button[\\/]src[\\/]use-button\.(?:mjs|js))|src[\\/]utils[\\/]cloud-project\.ts)(?:$|\?)/
+
+// Monaco 自带一份 marked（editor.api2 chunk），其中 _punctuation 是运行时拼进 RegExp 的字符串
+// （\p{P}\p{S} + u 标志），Babel 无法改写成旧内核可解析的形态；这里替换成保留 u 标志、
+// 使用 \u{...} 码点范围的等价字符类（ES6 的 u 标志与码点转义 Chromium 61 已支持）。
+const MONACO_MARKED_MODULE = /node_modules[\\/]monaco-editor[\\/]esm[\\/]vs[\\/]base[\\/]common[\\/]marked[\\/]marked\.js(?:$|\?)/
+const MONACO_PUNCTUATION_SOURCE = String.raw`const _punctuation = '\\p{P}\\p{S}';`
+const MONACO_PUNCTUATION_REPLACEMENT = (() => {
+  const expanded = rewritePattern('[\\p{P}\\p{S}]', 'u', { unicodePropertyEscapes: 'transform' })
+  if (!expanded.startsWith('[') || !expanded.endsWith(']')) {
+    throw new Error('[mao-legacy-unicode-regex] 无法生成 Monaco marked 标点字符类')
+  }
+  return `const _punctuation = ${JSON.stringify(expanded.slice(1, -1))};`
+})()
 
 function isEscaped(source: string, index: number): boolean {
   let slashes = 0
@@ -71,6 +84,12 @@ function legacyUnicodeRegexPlugin(): Plugin {
     name: 'mao-legacy-unicode-regex',
     enforce: 'pre',
     transform(code, id) {
+      if (MONACO_MARKED_MODULE.test(id)) {
+        if (!code.includes(MONACO_PUNCTUATION_SOURCE)) {
+          throw new Error('[mao-legacy-unicode-regex] Monaco marked 的 _punctuation 定义发生变化，无法转换')
+        }
+        return { code: code.replace(MONACO_PUNCTUATION_SOURCE, MONACO_PUNCTUATION_REPLACEMENT), map: null }
+      }
       if (!LEGACY_REGEX_MODULES.test(id) || !/\\[pP]\{/.test(code)) return null
       return { code: transformLegacyUnicodeRegex(code), map: null }
     },
