@@ -15,6 +15,7 @@ import { TokenProvider, AUTH_MESSAGES, tokenSubject } from './core/token-provide
 import { TabsCoordinator } from './core/tabs';
 import { ContextCollector, PREFIX_SEPARATOR, extractQuotedSelection, stripContextPrefix } from './context/collector';
 import { SelectionTracker } from './context/selection';
+import { randomUUID } from './core/random-id';
 import type { ChatMessage, MessageSegment, SendDelivery, ToolCallItem } from './types';
 import type { PageActionLogEntry, PageAuthorizationLevel, PageConfirmRequest, PageHighlightTarget } from './page';
 import { PageEngine, isPageToolName } from './page';
@@ -277,7 +278,7 @@ export class EmbedController {
   private switchSeq = 0;
   /** 历史列表请求序号：丢弃过期响应（重开面板使在途翻页响应作废） */
   private historyReqSeq = 0;
-  private readonly anonymousScope = crypto.randomUUID();
+  private readonly anonymousScope = randomUUID();
   private scope = () => JSON.stringify([resolveApiBase(this.options.serverUrl), this.identity ?? this.anonymousScope]);
   /** 等待 user_message_saved 落库确认的本地消息：key 为 eventId */
   private readonly pendingSaves = new Map<

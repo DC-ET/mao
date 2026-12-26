@@ -212,6 +212,8 @@ npm run build                       # 源码改完后在本地构建一次
 
 `desktop/package.json` 的 `prebuild` 跑 `desktop/scripts/sync-embed-sdk.cjs`，只把 `desktop/public/embed/` 里的产物同步进 `desktop/dist/embed/`（源缺失时回退 `sdk/embed/dist/`，两者都没有则报错退出），随 `scripts/deploy-desktop.sh` 上线。CI 的 `embed-sdk` job 会重新构建 SDK 并比对 sha256，**改了 SDK 源码却漏提交产物会在 CI 挂掉**，所以提交前务必确认 `desktop/public/embed/*.js` 已更新。
 
+浏览器兼容：SDK 产物目标为 Chromium 61（`sdk/embed/vite.config.ts` 的 `build.target: 'chrome61'`），适用旧内网电脑上的 Chromium 61–63。`marked` 的 `\p{...}` Unicode 属性转义正则在构建期改写；`src/compat.ts` 为 `Array.prototype.at` / `Object.hasOwn` / `Promise.prototype.finally` 提供缺失兜底；`crypto.randomUUID`（`core/random-id.ts`）在旧内核用 `getRandomValues` 生成 UUID，缺少 `AbortController` 时降级为不中断请求。旧内核下浮窗交互可用，flex `gap` 与 `color-mix()` 派生的视觉细节会降级；宿主页面仍建议使用现代浏览器。
+
 上线验证与独立 MySQL 测试见仓库 [company-sso-validation.md](../../../docs/guides/company-sso-validation.md)，默认跳过的数据库测试不能算通过。
 
 设计文档：仓库 `docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md`；评审记录：`docs/plan/2026-09/2026-09-04-embed-sdk-review.md`。

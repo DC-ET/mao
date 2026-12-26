@@ -2,6 +2,8 @@
 
 管理后台用于平台治理与配置。默认开发地址 `http://localhost:5200/admin/`；生产与桌面 Web 同一域名，路径为 `https://mao.example.com/admin/`（由部署方配置）。
 
+旧内网电脑上的 Chromium 61–63 也可打开并使用主流程（登录、列表、详情、表单、Markdown 渲染）；flex `gap` / `color-mix()` 等样式会降级，PDF 预览与 Mermaid 图表在旧内核不保证可用（mermaid 加载失败保留源码块）。建议仍使用 Chrome/Edge 111+；细节见仓库 `admin/README.md`「浏览器兼容」。
+
 重新部署后，若这个浏览器标签是部署前打开的，点尚未打开过的菜单会整页进入新版本，而不是停在原页没有反应（0.0.180 起）。已经打开过的菜单照常切换。
 
 登录与账号见 [config.md](config.md)。REST 运维可用 `mao` CLI（`user`、`role`、`model`、`skill-docs`、`system-command`、`admin-session`、`audit` 等）。

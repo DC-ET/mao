@@ -135,7 +135,8 @@ export class TokenProvider {
         catch { throw new TokenError('login_required'); }
         if (this.destroyed) throw new Error('Authentication destroyed');
         if (!supplied?.trim()) throw new TokenError('login_required');
-        this.abort = new AbortController();
+        // Chromium 61–63 没有 AbortController（Chrome 66+）：降级为不中断请求，仍受超时兜底。
+        this.abort = typeof AbortController === 'function' ? new AbortController() : null;
         const timeout = setTimeout(() => this.abort?.abort(), 10_000);
         let response: Response;
         let body: { code?: number; data?: SsoExchangeVO };
@@ -143,7 +144,7 @@ export class TokenProvider {
           response = await fetch(`${this.sso.apiBase}/auth/sso/exchange`, {
             method: 'POST', headers: { Authorization: `Bearer ${supplied}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ checkUrl: this.sso.checkUrl }),
-            cache: 'no-store', credentials: 'omit', redirect: 'error', signal: this.abort.signal,
+            cache: 'no-store', credentials: 'omit', redirect: 'error', signal: this.abort?.signal,
           });
           const retry = response.headers.get('Retry-After');
           if (retry) {

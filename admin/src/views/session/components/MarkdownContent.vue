@@ -30,18 +30,29 @@ const objectUrls = new Set<string>()
 let renderGen = 0
 let mermaidId = 0
 let mermaidReady: Promise<typeof import('mermaid')['default']> | null = null
+let mermaidUnavailable = false
 
 function loadMermaid() {
-  mermaidReady ??= import('mermaid').then(module => module.default)
+  if (mermaidUnavailable) return Promise.reject(new Error('mermaid unavailable'))
+  mermaidReady ??= import('mermaid').then(module => module.default).catch((error) => {
+    // 旧内核解析不了 mermaid 的现代语法时缓存失败，避免每条消息都重复请求；
+    // 图表保持源码块展示，不影响其余 Markdown 渲染。
+    mermaidUnavailable = true
+    throw error
+  })
   return mermaidReady
 }
 
 async function renderDiagrams(gen: number): Promise<void> {
   const host = root.value
   if (!host) return
-  const blocks = Array.from(host.querySelectorAll<HTMLPreElement>('pre:has(code.language-mermaid)'))
+  // 不用 :has()（Chrome 105+），否则旧内核 querySelectorAll 会直接抛 SyntaxError。
+  const blocks = Array.from(host.querySelectorAll<HTMLElement>('pre > code.language-mermaid'))
+    .map(code => code.parentElement)
+    .filter((pre): pre is HTMLPreElement => pre?.tagName === 'PRE')
   if (blocks.length === 0) return
-  const mermaid = await loadMermaid()
+  const mermaid = await loadMermaid().catch(() => null)
+  if (!mermaid) return
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',

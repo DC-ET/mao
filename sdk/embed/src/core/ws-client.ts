@@ -14,6 +14,7 @@ import {
   resolveWsUrl,
 } from '../types';
 import { EMBED_CLIENT_VERSION } from '../version';
+import { randomUUID } from './random-id';
 
 export interface WsClientHooks {
   beforeSend?: () => Promise<void>;
@@ -75,7 +76,7 @@ export class WsClient {
     if (this.authToken === token) return Promise.resolve();
     this.clearRefresh(new Error('WebSocket authentication superseded'));
     const socket = this.socket;
-    const requestId = crypto.randomUUID();
+    const requestId = randomUUID();
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });

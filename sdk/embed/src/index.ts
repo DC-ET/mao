@@ -1,3 +1,4 @@
+import './compat';
 import type { MaoChatInitOptions, MaoChatInstance } from './types';
 import { EmbedController, createUiState, mountApp, type UiState } from './controller';
 import { createThemeRuntime } from './ui/theme';
