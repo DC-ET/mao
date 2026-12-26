@@ -13,6 +13,8 @@
 
 桌面端是普通用户主入口：选 Agent、建任务、对话、工作区、定时任务、通知与设置。开发默认 `http://localhost:5201`；生产多为 `https://mao.example.com/`（管理后台在同域 `/admin/`）。
 
+旧内网电脑上的 Chromium 61–63 也可打开桌面 Web 并登录、使用会话主流程；flex `gap` / `:has()` 等样式会降级，Monaco 编辑器、PDF 预览与 Mermaid 图表不保证可用。建议仍使用 Chrome/Edge 111+；细节见仓库 `desktop/README.md`「浏览器兼容」。
+
 LOCAL 本机工具需 Electron，见 [electron.md](electron.md)。对话执行也可用 [mao-agent.md](mao-agent.md)。
 
 ## 进入方式

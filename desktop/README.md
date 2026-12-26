@@ -19,6 +19,14 @@ npm run dist    # Electron 打包（需自行处理代码签名）
 
 部署前请修改 `.env.production` 中的 `VITE_API_BASE_URL` 为你的后端地址。
 
+## 浏览器兼容
+
+桌面 Web 与 Capacitor Web 通过 `vite.config.ts` 接入 `@vitejs/plugin-legacy`（`targets: ['chrome >= 61']`）：现代浏览器与 Electron 走现代 chunk，Chromium 61–63 等支持 ES module 但缺动态 `import` / `import.meta.resolve` 的旧内核自动回落到 SystemJS legacy chunk。
+
+- 入口 `src/compat/polyfills.ts` 按需引入 `core-js`、`abortcontroller-polyfill` 与 `ResizeObserver` 兜底；构建期由 `legacyUnicodeRegexPlugin` 改写 `marked`、Element Plus 与 `src/utils/cloud-project.ts` 中的 `\p{...}` Unicode 属性转义正则。
+- 旧内核下登录、会话列表 / 详情、输入与基础设置可用；Monaco 编辑器、PDF 预览与 Mermaid 图表等重依赖功能不保证可用；flex `gap`、`:has()`、`color-mix()` 等样式会降级。
+- 构建会同时产出 modern + legacy 两套 chunk（`dist` 体积明显增大、构建时间约 4–5 分钟）；新增含 `\p{...}` 正则的依赖时需同步加入 `LEGACY_REGEX_MODULES`。
+
 ## 自动更新
 
 桌面壳使用 `electron-updater` + `electron-builder` 的 generic provider。**通用安装包**在运行时配置服务器（首次启动配置页 / 菜单「服务器设置…」/ 设置 → 服务器），配置存于 Electron `userData/server-config.json`。未配置且未设置环境变量时，默认站点为 `https://mao.example.com`。可用环境变量：

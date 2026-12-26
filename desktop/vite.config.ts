@@ -1,12 +1,90 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import legacy from '@vitejs/plugin-legacy'
+import { createRequire } from 'node:module'
 import fs from 'fs'
 import path from 'path'
+
+const rewritePattern = createRequire(import.meta.url)('regexpu-core') as (
+  pattern: string,
+  flags: string,
+  options: { unicodePropertyEscapes: 'transform'; unicodeFlag: 'transform' },
+) => string
+
+// 桌面 Web 兼容 Chromium 61–63：marked、Element Plus 按钮与云项目 slug 校验中的
+// Unicode 属性转义（\p{...}，Chrome 64+）不会被 target 降级重写，这里在打包前改写。
+const LEGACY_REGEX_MODULES = /(?:node_modules[\\/](?:marked[\\/]lib[\\/]marked\.esm\.js|highlight\.js[\\/](?:lib|es)[\\/]languages[\\/](?:xml|python|haskell)\.js|element-plus[\\/](?:es|lib)[\\/]components[\\/]button[\\/]src[\\/]use-button\.(?:mjs|js))|src[\\/]utils[\\/]cloud-project\.ts)(?:$|\?)/
+
+function isEscaped(source: string, index: number): boolean {
+  let slashes = 0
+  for (let i = index - 1; i >= 0 && source[i] === '\\'; i--) slashes += 1
+  return slashes % 2 === 1
+}
+
+function transformLegacyUnicodeRegex(source: string): string {
+  const propertyEscape = /\\[pP]\{[A-Za-z0-9_]+\}/g
+  let output = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = propertyEscape.exec(source))) {
+    if (match.index < cursor || isEscaped(source, match.index)) continue
+    const lineStart = source.lastIndexOf('\n', match.index) + 1
+    let start = -1
+    for (let i = match.index - 1; i >= lineStart; i--) {
+      if (source[i] === '/' && !isEscaped(source, i)) {
+        start = i
+        break
+      }
+    }
+    let end = -1
+    if (start >= 0) {
+      for (let i = start + 1; i < source.length && source[i] !== '\n'; i++) {
+        if (source[i] === '/' && !isEscaped(source, i)) {
+          end = i
+          break
+        }
+      }
+    }
+    if (start < 0 || end < 0 || end < match.index) {
+      throw new Error(`[mao-legacy-unicode-regex] 无法定位含 Unicode 属性转义的正则字面量（offset ${match.index}）`)
+    }
+    let flagsEnd = end + 1
+    while (flagsEnd < source.length && /[a-z]/.test(source[flagsEnd])) flagsEnd += 1
+    const flags = source.slice(end + 1, flagsEnd)
+    const pattern = source.slice(start + 1, end)
+    if (!flags.includes('u') || !/\\[pP]\{/.test(pattern)) {
+      throw new Error(`[mao-legacy-unicode-regex] 正则字面量格式不符合预期（offset ${match.index}）`)
+    }
+    const rewritten = rewritePattern(pattern, flags, {
+      unicodePropertyEscapes: 'transform',
+      unicodeFlag: 'transform',
+    })
+    output += `${source.slice(cursor, start)}/${rewritten}/${flags.replace(/u/g, '')}`
+    cursor = flagsEnd
+    propertyEscape.lastIndex = flagsEnd
+  }
+  return output + source.slice(cursor)
+}
+
+function legacyUnicodeRegexPlugin(): Plugin {
+  return {
+    name: 'mao-legacy-unicode-regex',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!LEGACY_REGEX_MODULES.test(id) || !/\\[pP]\{/.test(code)) return null
+      return { code: transformLegacyUnicodeRegex(code), map: null }
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
+    legacyUnicodeRegexPlugin(),
     vue(),
+    // 旧内网电脑的 Chromium 61–63 支持 ES module 但缺动态 import / import.meta.resolve，
+    // 由插件注入的运行时检测回落到 SystemJS legacy chunk；现代浏览器（含 Electron）走现代 chunk。
+    legacy({ targets: ['chrome >= 61'] }),
     {
       name: 'generate-version',
       closeBundle() {

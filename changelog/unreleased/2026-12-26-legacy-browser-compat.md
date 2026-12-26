@@ -4,4 +4,5 @@
 
 ### 前端（桌面 / Web / 安卓）
 
+- **桌面 Web 客户端兼容 Chromium 61–63**：`desktop` 接入 `@vitejs/plugin-legacy`（`targets: ['chrome >= 61']`），旧内核自动回落到 SystemJS legacy chunk；补齐 `core-js`、`abortcontroller-polyfill` 与 `ResizeObserver` 兜底，并在构建期改写 `marked`、Element Plus 与云项目 slug 校验中的 `\p{...}` 正则。旧内核可打开登录与会话主流程；Monaco 编辑器、PDF 预览与 Mermaid 图表不保证可用，flex `gap` / `:has()` / `color-mix()` 等样式会降级。
 - **Web Embed SDK 兼容 Chromium 61–63**：构建目标降至 `chrome61`，补齐 `Array.prototype.at` / `Object.hasOwn` / `Promise.prototype.finally` 兜底，`crypto.randomUUID` 增加 `getRandomValues` 回落，缺少 `AbortController` 时降级为不中断请求；产物版本更新为 0.3.6，重建 `mao-chat.js` 与 `mao-chat.v0.3.6.js`。
