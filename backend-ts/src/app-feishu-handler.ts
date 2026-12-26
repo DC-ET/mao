@@ -57,6 +57,7 @@ import { parseSqlTimeMs } from './app-utils.js';
 import { createDingtalkRuntime } from './dingtalk/runtime.js';
 import { ChannelRunProgressService } from './session/channel-run-progress.js';
 import { FeishuRunProgressAdapter } from './feishu/run-progress-adapter.js';
+import { resolveFeishuUnionIdByOpenId } from './feishu/union-open-id.js';
 import { FeishuMonitorService } from './feishu/monitor.service.js';
 import { AnalyticsService, AnalyticsDbStore } from './analytics/analytics.service.js';
 import { StatisticsService, StatisticsDbStore } from './statistics/statistics.service.js';
@@ -562,6 +563,11 @@ export function assembleFeishuHandler(deps: FeishuHandlerDeps): FeishuHandlerRes
     interrupt: (sessionId: number) => feishuInboundHandler.interrupt(sessionId),
     interruptAndDrain: (sessionId: number) => feishuInboundHandler.interruptAndDrain(sessionId),
     cancelRunning: stopRunningSession,
+    // 旧卡兼容：存量触发卡按钮 sender 为 union_id，回调按 open_id 反查换算后再比对。
+    resolveSenderUnionId: async (botId: number, operatorOpenId: string) => {
+      const client = await getFeishuClient(botId);
+      return client == null ? null : resolveFeishuUnionIdByOpenId(client, operatorOpenId);
+    },
     // 旧卡防护（方案 2026-12-19）：活跃映射查询，取消/重试回调先核对卡归属。
     findActiveCard: async (sessionId: number) => {
       const row = await feishuProgressCardRepo.findBySessionId(sessionId).catch(() => null);

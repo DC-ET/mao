@@ -145,6 +145,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../../api'
 import { useSessionStore } from '../../stores/session'
 import { getLocalDeviceId } from '../../utils/device-info'
+import { copyText } from '../../utils/clipboard'
 import { LOCAL_DEVICE_CLIENT_LABELS, ONLINE_CLIENT_LABELS } from '../../utils/deviceLabels'
 import { devicePlatformKind, devicePlatformLabel } from '../../utils/devicePlatform'
 import DevicePlatformIcon from '../../components/common/DevicePlatformIcon.vue'
@@ -184,11 +185,10 @@ function formatDuration(connectedAt: number): string {
 }
 
 async function copyDeviceId(id: string) {
-  try {
-    await navigator.clipboard.writeText(id)
+  if (await copyText(id)) {
     copiedId.value = id
     setTimeout(() => { copiedId.value = null }, 2000)
-  } catch {
+  } else {
     ElMessage.error('复制失败，请手动选中设备 ID')
   }
 }

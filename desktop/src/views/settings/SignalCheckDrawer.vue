@@ -386,6 +386,7 @@ import {
   tryPrettySignalJson,
   type SignalDiffResult
 } from '@mao/contracts'
+import { copyText as copyTextWithFallback } from '../../utils/clipboard'
 import type { SignalWatcherCheckPage, SignalWatcherCheckView, SignalWatcherView } from '../../api'
 
 type FilterKey = 'all' | 'changed' | 'error' | 'unchanged'
@@ -698,14 +699,13 @@ function copyDiffContent(key: string, diff: SignalDiffResult): void {
 }
 
 async function copyText(text: string, token: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyTextWithFallback(text)) {
     copiedKey.value = token
     if (copyTimer) clearTimeout(copyTimer)
     copyTimer = setTimeout(() => {
       if (copiedKey.value === token) copiedKey.value = null
     }, 1500)
-  } catch {
+  } else {
     ElMessage.warning('复制失败，请手动选中复制')
   }
 }

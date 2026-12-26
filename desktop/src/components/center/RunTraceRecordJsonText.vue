@@ -47,6 +47,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { copyText } from '../../utils/clipboard'
 
 /**
  * 参数 / 结果原文展示（技术方案 2026-10-22-run-trace-deep-dive §5.6）。
@@ -91,16 +92,13 @@ const lengthLabel = computed(() => {
 
 async function copyContent() {
   if (!display.value) return
-  try {
-    await navigator.clipboard?.writeText(display.value)
+  if (await copyText(display.value)) {
     copied.value = true
     if (copyTimer != null) window.clearTimeout(copyTimer)
     copyTimer = window.setTimeout(() => {
       copied.value = false
       copyTimer = null
     }, 1500)
-  } catch {
-    /* 无剪贴板权限时静默 */
   }
 }
 

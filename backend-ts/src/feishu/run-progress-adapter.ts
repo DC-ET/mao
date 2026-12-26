@@ -11,6 +11,7 @@ import type { Db } from '../db/db.js';
 import type { FeishuMessageService } from './message.service.js';
 import { FeishuCardProgressListener, type FeishuCardProgress } from './card-progress-listener.js';
 import { buildFeishuProgressCard } from './progress-card.js';
+import { resolveFeishuOpenIdByUnionId } from './union-open-id.js';
 import { errorText } from '../common/errors.js';
 import {
   progressTargetHash,
@@ -55,8 +56,8 @@ interface FeishuTargetRoute {
   receiveId: string;
   receiveIdType: 'union_id' | 'open_id' | 'chat_id';
   threadRootMessageId: string | null;
-  /** 取消/重试按钮鉴权主体：绑定 unionId（触发卡不回复具体用户消息）。 */
-  senderUnionId: string;
+  /** 取消/重试按钮鉴权主体：属主 open_id（回调按 operator.open_id 比对；解析失败时退化为 union_id，由回调侧兼容换算）。 */
+  senderOpenId: string;
 }
 
 export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
@@ -114,7 +115,10 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     const threadRootMessageId = channel.chatType === 'group'
       ? await this.deps.feishuMessageService.findThreadRootMessageId(ctx.sessionId).catch(() => null)
       : null;
-    return { botId, appId: channel.appId, chatType: channel.chatType, receiveId, receiveIdType, threadRootMessageId, senderUnionId };
+    // 方案 §6.2「senderOpenId 从原绑定用户解析」：绑定表只存 union_id，
+    // 卡片按钮回调按 operator.open_id 鉴权，故这里换成同用户的 open_id。
+    const senderOpenId = (await resolveFeishuOpenIdByUnionId(client, senderUnionId)) ?? senderUnionId;
+    return { botId, appId: channel.appId, chatType: channel.chatType, receiveId, receiveIdType, threadRootMessageId, senderOpenId };
   }
 
   async resolveTargetHash(ctx: TriggeredRunContext): Promise<string | null> {
@@ -133,7 +137,7 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     const client = await this.deps.getFeishuClient(target.botId);
     if (client == null) return null;
     const label = triggerLabelOf(ctx.trigger);
-    const cancelAction = { sessionId: ctx.sessionId, sender: target.senderUnionId, botId: target.botId };
+    const cancelAction = { sessionId: ctx.sessionId, sender: target.senderOpenId, botId: target.botId };
     const startedAtMs = Date.now();
     const sessionDetailUrl = await this.deps.sessionDetailUrl?.(ctx.sessionId).catch(() => undefined);
     let cardMessageId = queuedCardId?.trim() ?? '';
@@ -161,7 +165,7 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
       sessionId: ctx.sessionId, botId: target.botId, cardMessageId,
       chatType: target.chatType,
       chatId: target.chatType === 'group' ? target.receiveId : null,
-      senderOpenId: target.senderUnionId || null,
+      senderOpenId: target.senderOpenId || null,
       executionId: ctx.executionId,
       triggerKind: ctx.trigger.kind,
       triggerLabel: label,
@@ -176,17 +180,29 @@ export class FeishuRunProgressAdapter implements ChannelProgressAdapter {
     );
     // 与入站路径同款包装：listener 吃 AgentLoop 事件，句柄暴露 complete/fail/cancel 终态。
     const listener = new FeishuCardProgressListener(progress, 0);
+    // 映射清理按终态区分（与入站路径 onExecutionFinished / 钉钉 dispose 同口径）：
+    // COMPLETED/CANCELLED 清掉活跃映射；FAILED 保留映射，失败卡「重试」依赖它做旧卡防护与定位。
+    const clearMapping = () => {
+      void this.deps.deleteProgressCard(ctx.sessionId).catch(() => undefined);
+    };
     return {
       channel: this.channel,
       cardId: cardMessageId,
       botId: target.botId,
       listener,
-      complete: (text, messageId) => listener.complete(text, messageId),
+      complete: async (text, messageId) => {
+        const ok = await listener.complete(text, messageId);
+        if (ok) clearMapping();
+        return ok;
+      },
       fail: (reason) => listener.fail(reason),
-      cancel: (interrupted) => listener.cancel(interrupted),
+      cancel: async (interrupted) => {
+        const ok = await listener.cancel(interrupted);
+        if (ok) clearMapping();
+        return ok;
+      },
       dispose: () => {
-        // 映射清理在终态分支统一做；这里只兜底回收（恢复/异常路径漏清时避免悬挂映射）。
-        void this.deps.deleteProgressCard(ctx.sessionId).catch(() => undefined);
+        // 进程内句柄回收；映射按终态在 complete/cancel 成功后清理，FAILED 不清。
       },
     };
   }

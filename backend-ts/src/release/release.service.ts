@@ -344,7 +344,8 @@ export class ReleaseService {
     for (const manifest of MANIFEST_NAMES) {
       const path = join(this.releasesDir, manifest);
       if (!existsSync(path)) continue;
-      const { refs } = parseManifest(manifest, readFileSync(path, 'utf8'));
+      const { refs, problems } = parseManifest(manifest, readFileSync(path, 'utf8'));
+      if (problems.length > 0) console.warn(`发布清单解析异常, manifest=${manifest}: ${problems.join('; ')}`);
       if (refs.some((ref) => ref.url === safe)) {
         fail(`文件 ${safe} 仍被 ${manifest} 引用，请先发布新的更新清单`);
       }
