@@ -14,7 +14,7 @@ vi.hoisted(() => {
 })
 
 // element-plus 图标按标签名渲染的未知元素，其余组件真实渲染；只 mock store
-const agentStore = reactive({ getAgentById: vi.fn(() => undefined) })
+const agentStore = reactive({ getAgentById: vi.fn(() => undefined), activeAgent: undefined as any })
 const sessionStore = reactive({
   getSessionDispatch: vi.fn(() => undefined),
   setSessionFavorite: vi.fn(async () => true),
@@ -296,5 +296,43 @@ describe('TaskSidebarSessionRow 收藏星标', () => {
     expect(star.tagName).toBe('SPAN')
     expect(star.classList.contains('is-readonly')).toBe(true)
     fav.app.unmount()
+  })
+})
+
+// 回归：会话行的小圆标是智能体头像，读 agents 缓存；缓存未就绪时至少对当前会话
+// 用同 id 的 activeAgent（loadSession 已拉详情）兜底，避免只显示字母。
+describe('TaskSidebarSessionRow 智能体头像', () => {
+  beforeEach(() => {
+    agentStore.getAgentById.mockReset()
+    agentStore.getAgentById.mockReturnValue(undefined)
+    agentStore.activeAgent = undefined
+  })
+
+  it('agents 缓存为空时用同 id 的 activeAgent 渲染头像图片', async () => {
+    agentStore.activeAgent = { id: '1', name: '気', avatarUrl: '/uploads/agent-1.png' }
+    const { host, app } = mount(TaskSidebarSessionRow, {
+      session: session('1'),
+      status: 'idle',
+      active: true,
+    })
+    await nextTick()
+    const badge = host.querySelector('.avatar-agent') as HTMLElement
+    expect(badge.classList.contains('is-photo')).toBe(true)
+    expect(badge.querySelector('img')?.getAttribute('src')).toBe('/uploads/agent-1.png')
+    app.unmount()
+  })
+
+  it('activeAgent 与行 agentId 不一致时不借用，仍显示字母兜底', async () => {
+    agentStore.activeAgent = { id: '2', name: '别的', avatarUrl: '/uploads/agent-2.png' }
+    const { host, app } = mount(TaskSidebarSessionRow, {
+      session: session('1'),
+      status: 'idle',
+      active: false,
+    })
+    await nextTick()
+    const badge = host.querySelector('.avatar-agent') as HTMLElement
+    expect(badge.querySelector('img')).toBeNull()
+    expect(badge.textContent).toBe('A')
+    app.unmount()
   })
 })

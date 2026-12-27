@@ -230,7 +230,15 @@ const draftText = computed(() => {
   return draftPreviewText(draftStore.getDraft(key) ?? draftStore.getDraftMeta(key))
 })
 const timeText = computed(() => formatSidebarTime(sessionActivityTime(props.session), now.value))
-const agent = computed(() => agentStore.getAgentById(props.session.agentId))
+// 会话列表头像读 agents 缓存：进任务页即预取，免得停在列表/单会话时只有字母兜底
+// 要等打开右侧边栏（AgentSwitcher onMounted）才补拉出头像。
+const agent = computed(() => {
+  const listed = agentStore.getAgentById(props.session.agentId)
+  if (listed) return listed
+  // agents 还没加载时，当前会话的 activeAgent（loadSession 已拉详情）按 id 兜底
+  const active = agentStore.activeAgent
+  return active && String(active.id) === String(props.session.agentId) ? active : null
+})
 const mark = computed(() => sessionAvatarText(props.session))
 const tone = computed(() => avatarTone(props.session.title || props.session.titleMark || props.session.id))
 const agentMark = computed(() => avatarMark(agent.value?.name || props.session.agentName || ''))

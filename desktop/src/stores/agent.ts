@@ -43,6 +43,12 @@ export const useAgentStore = defineStore('agent', () => {
     }
   }
 
+  /** 确保 Agent 列表已加载：已加载或请求在途时不重复请求（会话列表头像依赖这份缓存）。 */
+  async function ensureAgents() {
+    if (agents.value.length > 0 || loading.value) return
+    await fetchAgents()
+  }
+
   async function fetchAgent(id: string) {
     try {
       const { data } = await api.get(`/agents/${id}`)
@@ -69,6 +75,7 @@ export const useAgentStore = defineStore('agent', () => {
     loading,
     error,
     fetchAgents,
+    ensureAgents,
     fetchAgent,
     getAgentById,
   }
