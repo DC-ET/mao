@@ -20,7 +20,7 @@ const { join, resolve } = require('node:path');
 const root = resolve(__dirname, '..', '..');
 const sdkDir = join(root, 'sdk', 'embed');
 const publicDir = join(root, 'desktop', 'public', 'embed');
-const distDir = join(root, 'desktop', 'dist', 'embed');
+const distDir = resolve(root, 'desktop', process.env.MAO_BUILD_OUT_DIR || 'dist', 'embed');
 
 if (!existsSync(join(sdkDir, 'package.json'))) {
   console.warn('[sync-embed-sdk] sdk/embed not found, skip');
@@ -73,5 +73,5 @@ if (existsSync(publicDir)) {
 }
 
 console.info(
-  `[sync-embed-sdk] 同步 ${artifacts.join(' + ')}（v${version}）-> desktop/dist/embed/（源：${source}）`
+  `[sync-embed-sdk] 同步 ${artifacts.join(' + ')}（v${version}）-> ${distDir}/（源：${source}）`
 );

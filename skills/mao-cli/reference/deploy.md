@@ -449,6 +449,8 @@ cd /opt/mao && git pull origin main
 
 两个 deploy 脚本均**不接受任何参数**：`deploy-desktop.sh` 的 `--dry-run` 从未生效（参数会被静默忽略并直接执行真实构建），`deploy-admin.sh` 的 `--dry-run` 预览能力已一并移除。现传入参数一律报错退出（exit 2），不会有「以为在预览、其实已上线」的情况。安卓壳 `build-apk.sh --dry-run` 仍可用（不发布，仅构建）。
 
+**部署为暂存构建 + 原子化发布（2026-12-27 起）**：两个 deploy 脚本先把产物构建进暂存目录（`admin/dist.build`、`desktop/dist.build`，经 `MAO_BUILD_OUT_DIR` 传给 vite、构建后校验脚本与 `sync-embed-sdk`），校验通过后复制到线上目录旁的 `dist.new`，再以目录重命名切换（旧版挪到 `dist.old` 后删除）。构建或复制中途被打断**不影响线上目录**——此前 vite 构建会先清空线上 `dist` 再重写，中断会造成资源全量 404/500 数分钟；切换本身是两次 rename，用户侧无部署窗口 404/500。若切换在两次 mv 之间被打断，脚本下次运行会自动把 `dist.old` 放回线上目录再继续。本地 `npm run build` 与 `npm run dist`（electron 打包）不设该变量，输出仍是默认 `dist/`，行为不变。
+
 **全局 `mao` 命令随部署自动更新（2026-12-05 起）**：仓库里的 `skills/mao-cli/` 会随 `git pull` 更新、会话内技能视图也自动同步，但服务器上全局安装的 `mao` / `mao-cli` 命令此前不会跟着变，容易长期停在旧版（表现为 `mao env` 等新模块报「未知模块」）。现在 `deploy-admin.sh`、`deploy-desktop.sh` 结尾，以及 `backend-ts/restart.sh` 内（覆盖 `scripts/restart-backend.sh`、手工 `./restart.sh`、管理后台重启 API 三种入口）都会调用 `scripts/sync-mao-cli.sh`：对实际发布内容（`bin/`、`lib/`、`template/`、`reference/`、`SKILL.md` 等）算内容指纹，与全局安装一致则跳过（约 0.05s），不一致才 `npm install . -g --install-links --force`（约 0.4s）；npm 缺失或安装失败只告警、不阻断部署。**判断依据是内容指纹而不是 `package.json` 的 version**（该字段长期停在 2.0.0）。`--install-links` 保证装成实体副本而非指向工作区的软链，工作区被清理后命令仍可用。也可手工执行 `bash scripts/sync-mao-cli.sh` 只补这一步。该步骤只覆盖服务器上的全局安装，不涉及用户本机安装与 Docker 运行时容器（镜像内不含 `mao`）。
 
 前后端同时：

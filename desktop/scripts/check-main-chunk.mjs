@@ -3,16 +3,18 @@
 // 注意不能用「chunk 文件名」判断——主 chunk 里会出现动态 import 的 chunk 文件名字符串，
 // 这里检查的是库内部独有的字面量（本仓源码不含这些串）。
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const distAssets = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'assets')
+// 与 vite.config.ts 同源：部署脚本用 MAO_BUILD_OUT_DIR 把产物写进暂存目录（dist.build）
+const outDir = process.env.MAO_BUILD_OUT_DIR || 'dist'
+const distAssets = resolve(dirname(fileURLToPath(import.meta.url)), '..', outDir, 'assets')
 
 let files
 try {
   files = readdirSync(distAssets).filter((f) => /^index-.*\.js$/.test(f))
 } catch {
-  console.error('[check-main-chunk] 未找到 dist/assets，请先执行 vite build')
+  console.error(`[check-main-chunk] 未找到 ${outDir}/assets，请先执行 vite build`)
   process.exit(1)
 }
 if (files.length === 0) {

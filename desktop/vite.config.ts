@@ -97,7 +97,14 @@ function legacyUnicodeRegexPlugin(): Plugin {
 }
 
 // https://vite.dev/config/
+// 部署脚本用 MAO_BUILD_OUT_DIR 把产物写进暂存目录（dist.build），校验通过后原子化发布；
+// 不设置时为默认 dist（本地构建 / electron 打包行为不变）。
+const outDir = process.env.MAO_BUILD_OUT_DIR || 'dist'
+
 export default defineConfig({
+  build: {
+    outDir,
+  },
   plugins: [
     legacyUnicodeRegexPlugin(),
     vue(),
@@ -113,7 +120,7 @@ export default defineConfig({
           version: pkg.version,
           buildTime: new Date().toISOString()
         }
-        const distDir = path.resolve(__dirname, 'dist')
+        const distDir = path.resolve(__dirname, outDir)
         if (!fs.existsSync(distDir)) {
           fs.mkdirSync(distDir, { recursive: true })
         }

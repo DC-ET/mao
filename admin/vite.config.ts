@@ -97,6 +97,11 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     base: '/admin/',
+    // 部署脚本用 MAO_BUILD_OUT_DIR 把产物写进暂存目录（dist.build），校验通过后原子化发布；
+    // 不设置时为默认 dist（本地构建行为不变）。
+    build: {
+      outDir: process.env.MAO_BUILD_OUT_DIR || 'dist',
+    },
     plugins: [
       legacyUnicodeRegexPlugin(),
       vue(),

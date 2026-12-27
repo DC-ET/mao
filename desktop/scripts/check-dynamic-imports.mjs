@@ -7,17 +7,19 @@
 // 这类问题开发模式与单测都发现不了（ESM 直接提供原导出名），只会炸在生产构建。
 // 真需要按需加载的模块应独立成 chunk；被 entry 吞掉的模块请改静态 import。
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
+// 与 vite.config.ts 同源：部署脚本用 MAO_BUILD_OUT_DIR 把产物写进暂存目录（dist.build）
+const outDir = process.env.MAO_BUILD_OUT_DIR || 'dist'
+const distDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', outDir)
 const assetsDir = join(distDir, 'assets')
 
 let html
 try {
   html = readFileSync(join(distDir, 'index.html'), 'utf8')
 } catch {
-  console.error('[check-dynamic-imports] 未找到 dist/index.html，请先执行 vite build')
+  console.error(`[check-dynamic-imports] 未找到 ${outDir}/index.html，请先执行 vite build`)
   process.exit(1)
 }
 
@@ -35,7 +37,7 @@ let files
 try {
   files = readdirSync(assetsDir).filter((f) => f.endsWith('.js'))
 } catch {
-  console.error('[check-dynamic-imports] 未找到 dist/assets，请先执行 vite build')
+  console.error(`[check-dynamic-imports] 未找到 ${outDir}/assets，请先执行 vite build`)
   process.exit(1)
 }
 
