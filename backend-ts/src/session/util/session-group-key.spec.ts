@@ -149,4 +149,37 @@ describe('session group key', () => {
     }
     expect(applyFilter('EMBED:0')).toEqual({ clauses: ['source = ?', 'agent_id = ?'], params: ['embed', 0] });
   });
+
+  it('不同设备的同名本地工作区分组到不同 key，未绑定设备沿用旧 LOCAL 桶', () => {
+    const ws = '/home/ubuntu/default';
+    const keyA = of({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'dev-a' });
+    const keyB = of({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'dev-b' });
+    expect(keyA).toBe(`LOCAL_DEV:dev-a:${ws}`);
+    expect(keyB).toBe(`LOCAL_DEV:dev-b:${ws}`);
+    expect(keyA).not.toBe(keyB);
+    // 未绑定设备（旧会话 / 异常脏值）保持原桶，不凭空新增设备维度
+    expect(of({ executionMode: 'LOCAL', workspace: ws })).toBe(`LOCAL:${ws}`);
+    expect(of({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'bad:id' })).toBe(`LOCAL:${ws}`);
+    // 绑定设备但工作区为空：设备维度仍隔离，标签统一为「未设置」
+    expect(of({ executionMode: 'LOCAL', workspace: '', targetDeviceId: 'dev-a' })).toBe('LOCAL_DEV:dev-a:');
+    expect(formatLabel(`LOCAL_DEV:dev-a:${ws}`)).toBe('default');
+    expect(formatLabel('LOCAL_DEV:dev-a:')).toBe('未设置');
+    expect(formatLabel('LOCAL:未设置')).toBe('未设置');
+  });
+
+  it('applyFilter 按设备 id 过滤绑定设备的本地工作区，旧桶只命中未绑定设备的会话', () => {
+    expect(applyFilter('LOCAL_DEV:dev-a:/home/ubuntu/default')).toEqual({
+      clauses: ['execution_mode = ?', 'target_device_id = ?', 'workspace = ?', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['LOCAL', 'dev-a', '/home/ubuntu/default'],
+    });
+    expect(applyFilter('LOCAL_DEV:dev-a:')).toEqual({
+      clauses: ['execution_mode = ?', 'target_device_id = ?', '(workspace IS NULL OR workspace = ?)', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['LOCAL', 'dev-a', ''],
+    });
+    expect(() => applyFilter('LOCAL_DEV::/ws')).toThrow();
+    expect(applyFilter('LOCAL:/home/ubuntu/default')).toEqual({
+      clauses: ['execution_mode = ?', 'workspace = ?', '(target_device_id IS NULL OR target_device_id = ?)', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['LOCAL', '/home/ubuntu/default', ''],
+    });
+  });
 });

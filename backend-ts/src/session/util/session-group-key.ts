@@ -2,6 +2,10 @@ import type { Session } from '../types.js';
 
 export const CLOUD_TEMP = 'CLOUD:临时工作区';
 export const LOCAL_UNSET = 'LOCAL:未设置';
+export const LOCAL_PREFIX = 'LOCAL:';
+/** 绑定执行端设备的本地工作区分组：LOCAL_DEV:<deviceId>:<workspace>，避免不同设备同名路径被并到一组。 */
+export const LOCAL_DEVICE_PREFIX = 'LOCAL_DEV:';
+const LOCAL_DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** Web 嵌入 SDK（source=embed）会话按 Agent 独立分组：EMBED:{agentId}，与工作区路径无关。 */
 export const EMBED_PREFIX = 'EMBED:';
 /** 信号哨兵会话（source=signal）独立分组：一个用户的全部哨兵会话进同一组，不带 agentId。 */
@@ -103,14 +107,47 @@ export function of(sessionOrMode: Session | string | null | undefined, workspace
     if (sessionOrMode.sharedWorkspaceId != null && sessionOrMode.sharedWorkspaceId > 0) {
       return `${SHARED_GROUP_PREFIX}${sessionOrMode.sharedWorkspaceId}`;
     }
-    return feishuGroupKey(sessionOrMode) ?? dingtalkGroupKey(sessionOrMode) ?? ofMode(sessionOrMode.executionMode, sessionOrMode.workspace);
+    return feishuGroupKey(sessionOrMode) ?? dingtalkGroupKey(sessionOrMode) ?? ofMode(sessionOrMode.executionMode, sessionOrMode.workspace, sessionOrMode.targetDeviceId);
   }
   return ofMode(sessionOrMode as string | null | undefined, workspace);
 }
 
-export function ofMode(executionMode: string | null | undefined, workspace: string | null | undefined): string {
+export interface LocalGroupKeyParts {
+  deviceId: string | null;
+  workspace: string;
+}
+
+export function isLocalGroupKey(key: string | null | undefined): boolean {
+  return key != null && (key.startsWith(LOCAL_PREFIX) || key.startsWith(LOCAL_DEVICE_PREFIX));
+}
+
+/** 生成 LOCAL 分组 key：绑定设备的会话带 LOCAL_DEV:<deviceId>: 前缀隔离；未绑定保持旧 LOCAL:<workspace>。 */
+export function localGroupKey(workspace: string | null | undefined, deviceId?: string | null): string {
+  const id = (deviceId ?? '').trim();
+  if (id.length > 0 && LOCAL_DEVICE_ID_PATTERN.test(id)) {
+    return `${LOCAL_DEVICE_PREFIX}${id}:${workspace ?? ''}`;
+  }
+  return workspace != null && workspace.length > 0 ? `${LOCAL_PREFIX}${workspace}` : LOCAL_UNSET;
+}
+
+export function parseLocalGroupKey(key: string): LocalGroupKeyParts | null {
+  if (key.startsWith(LOCAL_DEVICE_PREFIX)) {
+    const rest = key.slice(LOCAL_DEVICE_PREFIX.length);
+    const sep = rest.indexOf(':');
+    if (sep <= 0) return null;
+    const deviceId = rest.slice(0, sep);
+    if (!LOCAL_DEVICE_ID_PATTERN.test(deviceId)) return null;
+    return { deviceId, workspace: rest.slice(sep + 1) };
+  }
+  if (key.startsWith(LOCAL_PREFIX)) {
+    return { deviceId: null, workspace: key.slice(LOCAL_PREFIX.length) };
+  }
+  return null;
+}
+
+export function ofMode(executionMode: string | null | undefined, workspace: string | null | undefined, deviceId?: string | null): string {
   if (executionMode !== 'CLOUD') {
-    return workspace != null && workspace.length > 0 ? `LOCAL:${workspace}` : LOCAL_UNSET;
+    return localGroupKey(workspace, deviceId);
   }
   if (workspace != null && (workspace.includes('/projects/') || workspace.includes(FEISHU_GROUP_WORKSPACE) || workspace.includes(DINGTALK_GROUP_WORKSPACE))) {
     return `CLOUD:${workspace}`;
@@ -157,9 +194,10 @@ export function formatLabel(key: string, agentName?: string, groupName?: string)
     }
     return ws;
   }
-  if (key.startsWith('LOCAL:')) {
-    const ws = key.slice(6);
-    if (ws === '未设置') {
+  const local = parseLocalGroupKey(key);
+  if (local) {
+    const ws = local.workspace;
+    if (ws === '' || ws === '未设置') {
       return '未设置';
     }
     const parts = ws.split('/');
@@ -245,14 +283,31 @@ export function applyFilter(groupKey: string | null | undefined): GroupFilterSql
   // CLOUD:临时工作区 桶本就带此排除。字面量 NOT IN 与 testing/sql-where.ts 求值器对齐。
   if (LOCAL_UNSET === groupKey) {
     return {
-      clauses: ['execution_mode = ?', '(workspace IS NULL OR workspace = ?)', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
-      params: ['LOCAL', ''],
+      clauses: ['execution_mode = ?', '(workspace IS NULL OR workspace = ?)', '(target_device_id IS NULL OR target_device_id = ?)', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['LOCAL', '', ''],
     };
   }
-  if (groupKey.startsWith('LOCAL:')) {
+  if (groupKey.startsWith(LOCAL_DEVICE_PREFIX)) {
+    const parsed = parseLocalGroupKey(groupKey);
+    if (!parsed?.deviceId) {
+      throw new Error(`Invalid LOCAL groupKey: ${groupKey}`);
+    }
+    const clauses = ['execution_mode = ?', 'target_device_id = ?'];
+    const params: unknown[] = ['LOCAL', parsed.deviceId];
+    if (parsed.workspace.length === 0) {
+      clauses.push('(workspace IS NULL OR workspace = ?)');
+      params.push('');
+    } else {
+      clauses.push('workspace = ?');
+      params.push(parsed.workspace);
+    }
+    clauses.push("(source IS NULL OR source NOT IN ('embed', 'signal'))");
+    return { clauses, params };
+  }
+  if (groupKey.startsWith(LOCAL_PREFIX)) {
     return {
-      clauses: ['execution_mode = ?', 'workspace = ?', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
-      params: ['LOCAL', groupKey.slice(6)],
+      clauses: ['execution_mode = ?', 'workspace = ?', '(target_device_id IS NULL OR target_device_id = ?)', "(source IS NULL OR source NOT IN ('embed', 'signal'))"],
+      params: ['LOCAL', groupKey.slice(LOCAL_PREFIX.length), ''],
     };
   }
   if (CLOUD_TEMP === groupKey) {
@@ -321,6 +376,11 @@ function compareByUpdatedDesc(a: Session, b: Session): number {
 export const SessionGroupKey = {
   CLOUD_TEMP,
   LOCAL_UNSET,
+  LOCAL_PREFIX,
+  LOCAL_DEVICE_PREFIX,
+  isLocalGroupKey,
+  localGroupKey,
+  parseLocalGroupKey,
   EMBED_PREFIX,
   SIGNAL_GROUP_KEY,
   SHARED_GROUP_PREFIX,

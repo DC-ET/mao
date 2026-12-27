@@ -153,7 +153,7 @@ import { getLocalDeviceId } from '../../utils/device-info'
 import { isElectronClient } from '../../utils/platform'
 import { devicePlatformLabel } from '../../utils/devicePlatform'
 import { resolveAvatarUrl } from '../../utils/avatar'
-import { splitWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
+import { localGroupKey, splitWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { avatarTone, devicePlatformTone, knownDevicePlatformTone, type AvatarTone } from '../task/sidebarVisual'
 import LocalWorkspacePickButton from './LocalWorkspacePickButton.vue'
@@ -269,7 +269,7 @@ function deviceSub(device: MyLocalDeviceVo): string {
 }
 
 function workspaceGroupKey(workspace: string): string {
-  return `LOCAL:${workspace}`
+  return localGroupKey(workspace, selectedId.value)
 }
 
 function workspaceLabel(item: DeviceLocalWorkspaceVo): string {

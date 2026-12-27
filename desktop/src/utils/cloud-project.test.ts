@@ -95,6 +95,23 @@ describe('cloudGroupKey', () => {
     expect(isSignalGroupKey('EMBED:7')).toBe(false)
     expect(isSignalGroupKey('CLOUD:临时工作区')).toBe(false)
   })
+
+  it('本地工作区按绑定设备拆组：不同设备同名路径不同 key，未绑定沿用 LOCAL:path', () => {
+    const ws = '/home/ubuntu/default'
+    const keyA = cloudGroupKey({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'dev-a' })
+    const keyB = cloudGroupKey({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'dev-b' })
+    expect(keyA).toBe(`LOCAL_DEV:dev-a:${ws}`)
+    expect(keyB).toBe(`LOCAL_DEV:dev-b:${ws}`)
+    expect(keyA).not.toBe(keyB)
+    expect(cloudGroupKey({ executionMode: 'LOCAL', workspace: ws })).toBe(`LOCAL:${ws}`)
+    expect(cloudGroupKey({ executionMode: 'LOCAL', workspace: ws, targetDeviceId: 'bad:id' })).toBe(`LOCAL:${ws}`)
+    expect(cloudGroupKey({ executionMode: 'LOCAL', workspace: '', targetDeviceId: 'dev-a' })).toBe('LOCAL_DEV:dev-a:')
+    // 分组标签与图标同样能解析新 key
+    expect(resolveGroupLabel(`LOCAL_DEV:dev-a:${ws}`, {})).toBe('default')
+    expect(resolveGroupLabel('LOCAL_DEV:dev-a:', {})).toBe('未设置')
+    expect(formatCloudGroupLabel(`LOCAL_DEV:dev-a:${ws}`)).toBe('default')
+    expect(groupIconKind(`LOCAL_DEV:dev-a:${ws}`, [{ platform: 'linux' }])).toBe('linux')
+  })
 })
 
 describe('channelGroupKey（通道工作区 → 任务面板分组 key）', () => {

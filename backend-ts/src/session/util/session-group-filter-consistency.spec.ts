@@ -41,6 +41,8 @@ function row(over: Row): Row {
     workspace: '/data/workspace/projects/proj',
     project_key: null,
     projectKey: null,
+    target_device_id: null,
+    targetDeviceId: null,
     source: null,
     deleted: 0,
   };
@@ -63,6 +65,10 @@ describe('session group filter consistency', () => {
     { name: '普通 CLOUD 临时工作区会话', row: row({ workspace: null }) },
     { name: '普通 LOCAL 会话', row: row({ execution_mode: 'LOCAL', workspace: '/Users/me/proj' }) },
     { name: 'LOCAL 未设置工作区', row: row({ execution_mode: 'LOCAL', workspace: '' }) },
+    // 绑定执行端设备的本地工作区：两台设备共用同一路径必须各自成组（不能按 workspace 合并）。
+    { name: 'LOCAL 绑定设备 A', row: row({ execution_mode: 'LOCAL', workspace: '/home/ubuntu/default', target_device_id: 'dev-a', targetDeviceId: 'dev-a' }) },
+    { name: 'LOCAL 绑定设备 B 同路径', row: row({ execution_mode: 'LOCAL', workspace: '/home/ubuntu/default', target_device_id: 'dev-b', targetDeviceId: 'dev-b' }) },
+    { name: 'LOCAL 绑定设备 未设置工作区', row: row({ execution_mode: 'LOCAL', workspace: '', target_device_id: 'dev-a', targetDeviceId: 'dev-a' }) },
     { name: '飞书群聊会话', row: row({ workspace: '/data/workspace/feishu-chat/1/oc_abc', project_key: 'feishu-chat-1-oc_abc' }) },
     { name: '飞书私聊会话', row: row({ project_key: 'feishu-1-private-5', workspace: '/data/workspace/feishu-chat/1/private-5' }) },
     { name: '钉钉群聊会话', row: row({ workspace: '/data/workspace/dingtalk-chat/2/cid_x', project_key: 'dingtalk-chat-2-cid_x' }) },

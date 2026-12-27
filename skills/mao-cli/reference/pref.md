@@ -69,7 +69,7 @@ mao pref task-panel get --json
 
 - 数据字段（`--folded-groups` / `--group-aliases` / `--group-avatars` / `--group-avatar`）至少提供一个，只传 `--expected-version` 会报错
 - `--group-avatars` 与 `--group-avatar` 不能同时使用（一个是整表、一个是增量，混用语义不清）
-- 分组名需与桌面端任务面板实际分组标识一致（`CLOUD:<工作区绝对路径>`、`LOCAL:<路径>`、`FEISHU_GROUP:...` 等，最稳的是先 `get` 看现有 key）
+- 分组名需与桌面端任务面板实际分组标识一致（`CLOUD:<工作区绝对路径>`、`LOCAL:<路径>`、绑定设备的本地工作区 `LOCAL_DEV:<deviceId>:<路径>`、`FEISHU_GROUP:...` 等，最稳的是先 `get` 看现有 key）
 - `--folded-groups` 语义：不传保留已有折叠集合，传空字符串显式清空；折叠集合按账号多端同步，删除组内全部会话不清除折叠状态
 - `groupAliases` 语义：保存时不传该字段则保留已有别名（旧客户端兼容）；显式传 `{}` 才清空。别名值截断 50 字符，空 key / 空值条目会被服务端剔除；全部分组 key（含 `LOCAL:未设置`、`CLOUD:临时工作区`、`FEISHU_*`、`DINGTALK_*`）均允许别名
 - `groupAvatars` 语义：字段不传则保留，**但一旦传了就是整表替换**；只接受 `/uploads/` 路径或 http(s) 地址，超长、空白、`javascript:` 和路径穿越会被剔除

@@ -1162,6 +1162,28 @@ describe('TaskIndexPanel 本地工作区设备名', () => {
     app.unmount()
   })
 
+  it('不同设备的同名本地工作区各自成组，不并在一起', async () => {
+    store.myDevices = {
+      localDevices: [
+        { deviceId: 'dev-a', deviceName: '阿里云ECS' },
+        { deviceId: 'dev-b', deviceName: '家里Ubuntu' },
+      ],
+      onlineClients: [],
+    }
+    store.sessions = [
+      { ...row('1'), executionMode: 'LOCAL', workspace: '/home/ubuntu/default', targetDeviceId: 'dev-a', targetDeviceName: 'dev-a' },
+      { ...row('2'), executionMode: 'LOCAL', workspace: '/home/ubuntu/default', targetDeviceId: 'dev-b', targetDeviceName: 'dev-b' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    const headers = qa(host, '.pane-groups .group-header:not(.archive-entry-row)')
+    expect(headers.length).toBe(2)
+    expect(headers.map((el) => el.querySelector('.group-device-name')?.textContent).sort()).toEqual(['（家里Ubuntu）', '（阿里云ECS）'])
+    // 每组只归属自己设备的会话（点开分组透传的 groupKey 不同）
+    expect(new Set(headers.map((el) => el.querySelector('.group-label')?.textContent)).size).toBe(1)
+    app.unmount()
+  })
+
   it('非 LOCAL 分组不追加括号设备名', async () => {
     store.sessions = [
       { ...row('1'), targetDeviceId: 'dev-1', targetDeviceName: '书房 Mac' },

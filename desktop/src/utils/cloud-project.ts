@@ -20,6 +20,50 @@ export const SIGNAL_GROUP_KEY = 'SIGNAL'
 /** 非共享项目、非通道的临时会话全部落进同一个兜底分组。 */
 export const TEMP_WORKSPACE_GROUP_KEY = 'CLOUD:临时工作区'
 
+export const LOCAL_UNSET_GROUP_KEY = 'LOCAL:未设置'
+export const LOCAL_GROUP_PREFIX = 'LOCAL:'
+/** 绑定执行端设备的本地工作区：LOCAL_DEV:<deviceId>:<workspace>（与后端 SessionGroupKey 同口径）。 */
+export const LOCAL_DEVICE_GROUP_PREFIX = 'LOCAL_DEV:'
+const LOCAL_DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+export interface LocalGroupKeyParts {
+  deviceId: string | null
+  workspace: string
+}
+
+export function isLocalGroupKey(key: string | null | undefined): boolean {
+  return key != null && (key.startsWith(LOCAL_GROUP_PREFIX) || key.startsWith(LOCAL_DEVICE_GROUP_PREFIX))
+}
+
+/** 生成 LOCAL 分组 key：设备绑定的会话带设备 id，避免两台设备同名路径并成一组。 */
+export function localGroupKey(workspace: string | null | undefined, deviceId?: string | null): string {
+  const id = (deviceId ?? '').trim()
+  if (id.length > 0 && LOCAL_DEVICE_ID_PATTERN.test(id)) {
+    return `${LOCAL_DEVICE_GROUP_PREFIX}${id}:${workspace ?? ''}`
+  }
+  return workspace != null && workspace.length > 0 ? `${LOCAL_GROUP_PREFIX}${workspace}` : LOCAL_UNSET_GROUP_KEY
+}
+
+export function parseLocalGroupKey(key: string): LocalGroupKeyParts | null {
+  if (key.startsWith(LOCAL_DEVICE_GROUP_PREFIX)) {
+    const rest = key.slice(LOCAL_DEVICE_GROUP_PREFIX.length)
+    const sep = rest.indexOf(':')
+    if (sep <= 0) return null
+    const deviceId = rest.slice(0, sep)
+    if (!LOCAL_DEVICE_ID_PATTERN.test(deviceId)) return null
+    return { deviceId, workspace: rest.slice(sep + 1) }
+  }
+  if (key.startsWith(LOCAL_GROUP_PREFIX)) {
+    return { deviceId: null, workspace: key.slice(LOCAL_GROUP_PREFIX.length) }
+  }
+  return null
+}
+
+/** 本地工作区路径（LOCAL 分组通用，兼容未绑定的旧分组）。非本地分组返回 null。 */
+export function localGroupWorkspace(key: string): string | null {
+  return parseLocalGroupKey(key)?.workspace ?? null
+}
+
 export function isEmbedGroupKey(key: string): boolean {
   return key.startsWith(EMBED_GROUP_PREFIX)
 }
@@ -67,7 +111,7 @@ export function localGroupPlatform(
   key: string,
   sessions?: ReadonlyArray<{ platform?: string | null }> | null,
 ): string | null {
-  if (!key.startsWith('LOCAL:')) return null
+  if (!isLocalGroupKey(key)) return null
   for (const session of sessions ?? []) {
     const platform = session.platform?.trim()
     if (platform) return platform
@@ -87,7 +131,7 @@ export function groupIconKind(
   if (sessions?.some(isWeixinGroupSession)) return 'weixin'
   if (key === TEMP_WORKSPACE_GROUP_KEY) return 'temp'
   if (key.startsWith('CLOUD:')) return 'cloud'
-  if (key.startsWith('LOCAL:')) {
+  if (isLocalGroupKey(key)) {
     // 能识别本地设备类型（macOS / Windows / Linux）时使用平台图标，未知仍回落文件夹
     for (const session of sessions ?? []) {
       const platformKind = devicePlatformKind(session.platform)
@@ -355,7 +399,7 @@ export function newTaskWorkspacePrefill(
   return defaults.reuseWorkspace ? defaults.workspace : ''
 }
 
-export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspace'> & Partial<Pick<Session, 'projectKey' | 'agentId' | 'source' | 'sharedWorkspaceId'>>): string {
+export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspace'> & Partial<Pick<Session, 'projectKey' | 'agentId' | 'source' | 'sharedWorkspaceId' | 'targetDeviceId'>>): string {
   if (session.source === 'embed') {
     return `${EMBED_GROUP_PREFIX}${session.agentId ?? 'null'}`
   }
@@ -367,7 +411,7 @@ export function cloudGroupKey(session: Pick<Session, 'executionMode' | 'workspac
     return `${SHARED_GROUP_PREFIX}${session.sharedWorkspaceId}`
   }
   if (session.executionMode !== 'CLOUD') {
-    return session.workspace ? `LOCAL:${session.workspace}` : 'LOCAL:未设置'
+    return localGroupKey(session.workspace, session.targetDeviceId)
   }
   if (session.projectKey && /^feishu-\d+-private-\d+$/.test(session.projectKey)) {
     return `FEISHU_PRIVATE:${session.agentId ?? 'null'}`
@@ -393,10 +437,19 @@ export function workspaceTailLabel(workspace: string): string {
   return parts[parts.length - 1] || workspace
 }
 
+function localGroupLabel(key: string): string | null {
+  const parsed = parseLocalGroupKey(key)
+  if (!parsed) return null
+  if (parsed.workspace === '' || parsed.workspace === '未设置') return '未设置'
+  return workspaceTailLabel(parsed.workspace)
+}
+
 export function formatCloudGroupLabel(
   key: string,
   session?: { agentName?: string | null; title?: string | null; workspace?: string | null }
 ): string {
+  const localLabel = localGroupLabel(key)
+  if (localLabel != null) return localLabel
   if (key.startsWith('FEISHU_PRIVATE:')) {
     // 私聊工作区名称 = 该飞书机器人的名称（接口解析）；未命中回退 Agent 名（历史口径）。
     return channelWorkspaceDisplayName(session?.workspace) || session?.agentName || '未知 Agent'
@@ -473,16 +526,13 @@ export function resolveGroupLabel(
   return alias ? alias : fallback
 }
 
-/** formatCloudGroupLabel 的超集：额外覆盖 LOCAL: 前缀（原 TaskIndexPanel.formatGroupLabel 逻辑）。 */
+/** formatCloudGroupLabel 的超集：额外覆盖 LOCAL 前缀（原 TaskIndexPanel.formatGroupLabel 逻辑）。 */
 function formatFallbackGroupLabel(
   key: string,
   session?: { agentName?: string | null; title?: string | null }
 ): string {
-  if (key.startsWith('LOCAL:')) {
-    const ws = key.substring('LOCAL:'.length)
-    if (ws === '未设置') return '未设置'
-    return workspaceTailLabel(ws)
-  }
+  const localLabel = localGroupLabel(key)
+  if (localLabel != null) return localLabel
   return formatCloudGroupLabel(key, session)
 }
 

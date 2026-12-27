@@ -1,4 +1,4 @@
-import { localGroupPlatform, type GroupIconKind } from '../../utils/cloud-project'
+import { localGroupPlatform, parseLocalGroupKey, type GroupIconKind } from '../../utils/cloud-project'
 import { devicePlatformKind } from '../../utils/devicePlatform'
 import { clipByCodePoints } from '../../utils/clip'
 import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
@@ -55,26 +55,23 @@ export interface LocalDeviceNameSource {
 }
 
 /**
- * 本地工作区（LOCAL: 分组）名称后括号里的设备名：
+ * 本地工作区名称后括号里的设备名：设备 id 来自 LOCAL_DEV 分组 key（不同设备的同名路径各成一组），
  * 优先用设备清单里的最新名称（用户重命名后即时生效），没有时回落会话快照；
- * 绑定过设备但名称缺失时兜底「本地设备」。同组出现多台设备时按出现顺序去重并用「、」连接。
- * 非本地分组返回 null。
+ * 绑定过设备但名称缺失时兜底「本地设备」。未绑定设备的旧分组不显示。
  */
 export function localGroupDeviceName(
   key: string,
   sessions?: ReadonlyArray<LocalGroupDeviceSource> | null,
   devices?: ReadonlyArray<LocalDeviceNameSource> | null,
 ): string | null {
-  if (!key.startsWith('LOCAL:')) return null
-  const names: string[] = []
-  for (const session of sessions ?? []) {
-    const id = (session.targetDeviceId ?? '').trim()
-    const bound = id ? devices?.find((item) => item.deviceId === id) : undefined
-    const name = (bound?.deviceName || session.targetDeviceName || '').trim()
-    const display = name || (id ? '本地设备' : '')
-    if (display && !names.includes(display)) names.push(display)
-  }
-  return names.length > 0 ? names.join('、') : null
+  const deviceId = parseLocalGroupKey(key)?.deviceId
+  if (!deviceId) return null
+  const bound = devices?.find((item) => item.deviceId === deviceId)
+  const snapshot = (sessions ?? []).find(
+    (session) => (session.targetDeviceId ?? '').trim() === deviceId && (session.targetDeviceName ?? '').trim().length > 0,
+  )
+  const name = (bound?.deviceName || snapshot?.targetDeviceName || '').trim()
+  return name || '本地设备'
 }
 
 export function avatarMark(name: string): string {

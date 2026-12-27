@@ -608,7 +608,7 @@ import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
-import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isSharedGroupKey, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
+import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isLocalGroupKey, isSharedGroupKey, localGroupWorkspace, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
 import { rememberSharedWorkspaceName, sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
 import { rememberSharedWorkspaceAvatar, sharedWorkspaceAvatarsVersion, sharedWorkspaceAvatarUrl } from '../../utils/sharedWorkspaceAvatars'
 import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
@@ -2004,7 +2004,7 @@ function openGroupFolder(group: { key: string }) {
     ElMessage.info('在文件浏览器中打开仅在桌面客户端可用')
     return
   }
-  const workspace = group.key.startsWith('LOCAL:') ? group.key.substring(6) : ''
+  const workspace = localGroupWorkspace(group.key) ?? ''
   if (!workspace) return
   window.electronAPI.openFolder(workspace)
 }
@@ -2135,7 +2135,7 @@ const detailMeta = computed(() => {
 })
 
 const showLocalTools = computed(() =>
-  showItemActions.value && !!viewingGroup.value?.key.startsWith('LOCAL:'),
+  showItemActions.value && !!viewingGroup.value && isLocalGroupKey(viewingGroup.value.key),
 )
 
 watch(groupedSessions, (groups) => {
