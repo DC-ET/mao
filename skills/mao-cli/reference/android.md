@@ -81,11 +81,17 @@ App 内点击 http/https/mailto 链接（助手回复、文件预览、下载对
 
 ## 登录授权返回（mao:// deep link，2026-11-28 起）
 
-安卓 App 用飞书 / ECP 飞书登录时，授权页交给系统浏览器完成；回调页（ECP 为 SPA 路由 `/auth/ecp/feishu-callback`，mao 飞书为后端渲染页 `GET /api/v1/auth/feishu/callback`）检测安卓浏览器 UA 后显示「登录成功」卡片与「返回 Mao App」按钮。按钮是 `mao://return` deep link：AndroidManifest 为 MainActivity 注册 `mao` scheme 的 `VIEW`/`BROWSABLE` intent-filter，点按即把 App 拉回前台（singleTask，经 onNewIntent 复用现有实例，不重建页面）；壳不解析链接参数——登录本身由 App 内登录页轮询后端状态完成，deep link 只负责切前台。
+安卓 App 用飞书 / ECP 飞书登录时，授权页交给系统浏览器完成；回调页（ECP 为 SPA 路由 `/auth/ecp/feishu-callback`，mao 飞书为后端渲染页 `GET /api/v1/auth/feishu/callback`）检测安卓浏览器 UA 后显示「登录成功」卡片与「返回 Mao App」按钮。按钮是 `mao://return` deep link：AndroidManifest 为 MainActivity 注册 `mao` scheme 的 `VIEW`/`BROWSABLE` intent-filter，点按即把 App 拉回前台（singleTask，经 onNewIntent 复用现有实例，不重建页面）；壳只解析 `mao://tasks/{id}`（见下节），`mao://return` 不在其中，只负责切前台——登录本身由 App 内登录页轮询后端状态完成。
 
 卡片同时提供「在浏览器中继续」兜底与手动切换提示：旧版 App（未含该 intent-filter）上按钮点击无效，属预期。桌面 Web 的弹窗授权行为不变（成功页自动关窗 / 本页跳转）。
 
 改动属**原生壳变更**：生效需重打 APK（`build-apk.sh`）；回调页文案部分随 `desktop/dist` 与后端 restart 先行生效。
+
+## 打开指定会话（mao://tasks/{id}，2026-12-27 起，需新 APK）
+
+`mao://tasks/{会话id}` 把 App 带到前台并打开该会话：原生 `AppDeepLink` 插件解析后通知前端，需配合新版前端；旧前端或旧 APK 下点击只回到前台，不报错。App 未运行时由链接冷启动，首屏加载完成后自动进入会话；未登录先进登录页，登录后进入；id 指向边路任务或子代理时进入其根主会话并打开对应 Tab。App 在后台且连接已超时断开时，回到前台会先自愈整页刷新一次，刷新后仍进入目标会话。会话不存在、已删除或不属于当前服务器时明确提示。首启尚未配置服务器时链接不保留，配置后进首页。其余 `mao://` 链接（含 `mao://return`）不解析，只回到前台。
+
+手动验证：`adb shell am start -a android.intent.action.VIEW -d "mao://tasks/123"`。桌面客户端的同一协议见 [electron.md](electron.md#会话深链maotasksid2026-12-27-起需新安装包)。
 
 ## 云端终端（0.0.97 起）
 

@@ -272,11 +272,9 @@ function collectFields(flags) {
   if (interval !== undefined) patch.intervalMinutes = interval;
   const compareMode = optionalChoice(flags, 'compare-mode', COMPARE_MODES);
   if (compareMode !== undefined) patch.compareMode = compareMode;
+  // json-path 是 HTTP / 脚本探针共用字段（SCRIPT + JSON_FIELD 按提取路径取值），不能按 SCRIPT 丢弃。
   const jsonPath = optionalString(flags, 'json-path');
-  if (jsonPath !== undefined) {
-    if (isScript) drop('--json-path');
-    else patch.jsonPath = jsonPath;
-  }
+  if (jsonPath !== undefined) patch.jsonPath = jsonPath;
   const promptTemplate = promptFromFlags(flags);
   if (promptTemplate !== undefined) patch.promptTemplate = promptTemplate;
   const triggerMode = optionalChoice(flags, 'trigger-mode', TRIGGER_MODES);

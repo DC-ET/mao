@@ -109,6 +109,11 @@ export class FeishuCardActionService {
     patchCard: (botId: number, cardMessageId: string, card: Record<string, unknown>) => Promise<void>;
     /** 拼「会话详情」深链（已含 `/tasks/{id}`）；返回 undefined 时不渲染按钮。 */
     sessionDetailUrl?: (sessionId: number) => Promise<string | undefined> | string | undefined;
+    /**
+     * 兼容存量触发卡：旧卡的按钮 sender 写的是 union_id，回调 operator 是 open_id。
+     * 按 open_id 反查 union_id 后与按钮 sender 比对（open_id 口径的新卡无需调用）。
+     */
+    resolveSenderUnionId?: (botId: number, operatorOpenId: string) => Promise<string | null>;
     /** 进度卡上的提问表单。取消任务时先清掉，避免随后的进度更新把表单再画上去。 */
     askForms?: {
       get(sessionId: number, requestId: string): FeishuPendingAsk | null;
@@ -165,9 +170,9 @@ export class FeishuCardActionService {
     }
     if (action.kind === 'feishu_progress') {
       console.info(`飞书卡片动作 progress.${action.act}, sessionId=${action.sessionId}, openMessageId=${cardMessageIdForLog}`);
-      if (action.act === 'retry') return this.handleProgressRetry(event, action);
-      if (action.act === 'dislike') return this.handleProgressDislike(event, action);
-      return this.handleProgressCancel(event, action);
+      if (action.act === 'retry') return this.handleProgressRetry(event, action, accountId);
+      if (action.act === 'dislike') return this.handleProgressDislike(event, action, accountId);
+      return this.handleProgressCancel(event, action, accountId);
     }
     if (action.kind === 'feishu_ask') {
       console.info(`飞书卡片动作 ask.submit, sessionId=${action.sessionId}, requestId=${action.requestId}, openMessageId=${cardMessageIdForLog}`);
@@ -216,10 +221,19 @@ export class FeishuCardActionService {
     };
   }
 
-  /** 进度卡「取消任务」：点击者须为触发任务的原发送者；取消成功后回调带回终态卡片，避免客户端还原为「正在处理」。 */
-  private async handleProgressCancel(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue): Promise<FeishuCardActionResponse | undefined> {
+  /** 按钮仅原发送者可操作：正常按 open_id 比对；存量触发卡 sender 为 union_id 时经通讯录换算。 */
+  private async isOriginalSender(event: FeishuCardActionEvent, sender: string, accountId: string): Promise<boolean> {
     const operatorOpenId = event.operator?.open_id;
-    if (operatorOpenId == null || operatorOpenId !== action.sender) {
+    if (operatorOpenId == null || sender === '') return false;
+    if (operatorOpenId === sender) return true;
+    if (!sender.startsWith('on_') || this.options.resolveSenderUnionId == null) return false;
+    const unionId = await this.options.resolveSenderUnionId(Number(accountId), operatorOpenId).catch(() => null);
+    return unionId != null && unionId === sender;
+  }
+
+  /** 进度卡「取消任务」：点击者须为触发任务的原发送者；取消成功后回调带回终态卡片，避免客户端还原为「正在处理」。 */
+  private async handleProgressCancel(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue, accountId: string): Promise<FeishuCardActionResponse | undefined> {
+    if (!await this.isOriginalSender(event, action.sender, accountId)) {
       return { toast: { type: 'error', content: '仅消息发送者可操作' } };
     }
     // 旧卡防护（方案 2026-12-19 §6.2/§9.2）：被点卡片不再是该会话当前活跃映射时不得操作新任务。
@@ -249,9 +263,8 @@ export class FeishuCardActionService {
    * ③ 会话级兜底（仅存量卡，补 warn 日志）。任何一级都不得返回 round=0 的空壳卡，除非确无快照。
    * 与方案一致：群内其他人只更新点击者视图，不做额外 PATCH。
    */
-  private async handleProgressDislike(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue): Promise<FeishuCardActionResponse | undefined> {
-    const operatorOpenId = event.operator?.open_id;
-    if (operatorOpenId == null || operatorOpenId !== action.sender) {
+  private async handleProgressDislike(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue, accountId: string): Promise<FeishuCardActionResponse | undefined> {
+    if (!await this.isOriginalSender(event, action.sender, accountId)) {
       return { toast: { type: 'error', content: '仅消息发送者可操作' } };
     }
     const toggleDislike = this.options.toggleDislike;
@@ -288,9 +301,8 @@ export class FeishuCardActionService {
   }
 
   /** 失败卡「重试」：鉴权同取消；成功后回调带回 RUNNING 卡，后续由 progress 闭包续更。 */
-  private async handleProgressRetry(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue): Promise<FeishuCardActionResponse | undefined> {
-    const operatorOpenId = event.operator?.open_id;
-    if (operatorOpenId == null || operatorOpenId !== action.sender) {
+  private async handleProgressRetry(event: FeishuCardActionEvent, action: FeishuProgressCardActionValue, accountId: string): Promise<FeishuCardActionResponse | undefined> {
+    if (!await this.isOriginalSender(event, action.sender, accountId)) {
       return { toast: { type: 'error', content: '仅消息发送者可操作' } };
     }
     const cardMessageId = event.context?.open_message_id ?? event.open_message_id;

@@ -1,7 +1,7 @@
 # 会话深链唤起客户端（`mao://tasks/{id}` 与「在客户端中打开」）技术方案
 
-- 日期：2026-12-26（设计）；2026-12-26（评审修订）
-- 状态：已评审·修订稿（未实施）
+- 日期：2026-12-26（设计）；2026-12-26（评审修订）；2026-12-27（实施）
+- 状态：已评审·修订稿，已按本方案实施（2026-12-27）；实现与伪代码的差异及验证情况见 §10，发版状态以提案台账为准
 - 评审：2026-12-26 对照 `origin/main@574ecdfc` 逐条核对，依据取自本地安装的 Electron 28.3.3 / electron-builder 26.8.1 与 Capacitor 7.6.8 tag 源码。结论：需求与方案均可行；草稿有 7 处依据与代码不符、6 处会丢链接或行为分叉的缺口，已就地修正，明细见 §9
 - 关联提案：[docs/proposals/2026-12/2026-12-26-session-deep-link.md](../../proposals/2026-12/2026-12-26-session-deep-link.md)
 - 关联代码（行号对应 `origin/main@574ecdfc`）：
@@ -216,7 +216,7 @@ app.on('second-instance', (_event, argv) => {
 })
 ```
 
-- `findDeepLinkInArgv(argv)`：非数组直接返回 `null`（既有用例 `h.emitApp('second-instance')` 不带 argv，`mainShell.test.cjs:29/:36`）；否则逐项调用 `parseAppDeepLink`，返回第一个命中的 id。Electron 文档说明 `argv` 顺序不保证且可能附带 Chromium 额外参数（如 `--original-process-start-time`），因此不做下标假设。
+- `findDeepLinkInArgv(argv)`：非数组直接返回 `null`（既有用例 `h.emitApp('second-instance')` 不带 argv，`mainShell.test.cjs:29/:36`）；否则逐项匹配契约，返回第一个命中的**原串**，再由 `queueDeepLink` 统一解析（实现期修正：伪代码里它返回解析后的数字，而 `queueDeepLink` 内部还会再解析一次，数字必得空，见 §10）。Electron 文档说明 `argv` 顺序不保证且可能附带 Chromium 额外参数（如 `--original-process-start-time`），因此不做下标假设。
 - `revealMainWindow()`：把现有 `second-instance` 回调里的「未就绪直接返回 / 取窗或建窗 / 还原 / show / focus」原样抽成函数（:47-58），两处共用，行为不变。
 - 既有回归用例「second-instance 先于 app ready 到达时不建窗」继续成立：`revealMainWindow` 保留 `if (!app.isReady()) return`。
 
@@ -313,60 +313,71 @@ takePendingOpen(): Promise<{ sessionId: string } | null>
 import router from '../router'
 import { getToken } from '../utils/auth-storage'
 import { isAndroidCapacitor } from '../utils/capacitor'
-import { navigateToSession, resolveNavigateSessionTarget } from '../utils/navigateToSession'
 import { parseAppDeepLink } from '../utils/appDeepLink'
-import { safeSessionGetItem, safeSessionSetItem, safeSessionRemoveItem } from '../utils/safe-storage'
+import { navigateToSession } from '../utils/navigateToSession'
+import { safeSessionGetItem, safeSessionRemoveItem, safeSessionSetItem } from '../utils/safe-storage'
 
-/** 已收到、尚未落到会话页的深链（整页重载后补做）；带时间戳防陈旧 */
+/** 已收到、尚未落到会话页的深链（整页重载后补做）。带时间戳，过期视为陈旧 */
 const PENDING_KEY = 'mao-pending-open-session'
 const PENDING_TTL_MS = 10 * 60 * 1000
 
-let initialized = false
+/** navigateToSession 的默认文案是「会话不存在或已删除」；深链不携带站点，多服务器下也可能是站错了 */
+const MISSING_MESSAGE = '会话不存在、已删除，或不属于当前服务器'
 
+interface PendingOpen {
+  sessionId?: unknown
+  at?: unknown
+}
+
+/** 读启动时应补做的深链；过期或非法时顺手清掉 */
 function readPendingSessionId(): string | null {
+  let parsed: unknown = null
   try {
-    const raw = safeSessionGetItem(PENDING_KEY)
-    if (!raw) return null
-    const { sessionId, at } = JSON.parse(raw)
-    if (!sessionId || Date.now() - at > PENDING_TTL_MS) {
-      safeSessionRemoveItem(PENDING_KEY)
-      return null
-    }
-    return parseAppDeepLink(`mao://tasks/${String(sessionId)}`)
+    parsed = JSON.parse(safeSessionGetItem(PENDING_KEY) ?? 'null')
   } catch {
+    parsed = null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+  const pending = parsed as PendingOpen
+  const sessionId = parseAppDeepLink(`mao://tasks/${String(pending.sessionId ?? '')}`)
+  if (sessionId == null) return null
+  const age = Date.now() - Number(pending.at)
+  if (!Number.isFinite(age) || age < 0 || age > PENDING_TTL_MS) {
+    safeSessionRemoveItem(PENDING_KEY)
     return null
   }
+  return sessionId
 }
 
 /**
- * 深链统一出口。
- * - 已登录：navigateToSession，与托盘同口径（边路任务 / 子代理回到根主会话并打开对应 Tab）。
+ * 深链统一出口（推送、拉取、启动补做三条路都走这里）。
  * - 未登录：直接推路由，由守卫转登录并带回跳。navigateToSession 未登录时只会提示
  *   「会话不存在」而不进登录页，所以这里不能走它。
+ * - 已登录：navigateToSession，与托盘同口径（边路任务 / 子代理回到根主会话并打开对应 Tab）。
  */
 export async function openSessionFromDeepLink(sessionId: unknown): Promise<void> {
   const id = parseAppDeepLink(`mao://tasks/${String(sessionId ?? '')}`)
   if (id == null) return
-  // 先落暂存再做任何异步的事：安卓回前台自愈 reload 可能抢在导航完成前（§4.5.3）
+  // 先落暂存再做任何异步的事：安卓回前台自愈 reload 可能抢在导航完成前
   safeSessionSetItem(PENDING_KEY, JSON.stringify({ sessionId: id, at: Date.now() }))
-
-  if (!getToken()) {
-    await router.push(`/tasks/${id}`).catch(() => undefined)
-    // 守卫已把目标写进 redirect 参数，登录回跳不依赖暂存
-    if (router.currentRoute.value.name === 'Login') safeSessionRemoveItem(PENDING_KEY)
-    return
-  }
-
-  const target = await resolveNavigateSessionTarget(id)
-  if (!target) safeSessionRemoveItem(PENDING_KEY)   // 不存在或请求失败：navigateToSession 已提示
-  await navigateToSession(router, id, {
-    missingMessage: '会话不存在、已删除，或不属于当前服务器',
-  }).catch(() => undefined)
-  if (target && router.currentRoute.value.path === `/tasks/${target.rootSessionId}`) {
+  try {
+    if (!getToken()) {
+      await router.push(`/tasks/${id}`).catch(() => undefined)
+      return
+    }
+    await navigateToSession(router, id, { missingMessage: MISSING_MESSAGE })
+  } catch {
+    /* 导航异常不阻断：暂存照常清除，避免过期前每次刷新都重试并重复提示 */
+  } finally {
+    // 走到这里说明导航已有结果（成功 / 不存在 / 已被守卫接管为登录回跳），清除暂存。
+    // 若中途页面被整页重载，finally 不会执行，暂存留给新页面补做
     safeSessionRemoveItem(PENDING_KEY)
   }
 }
 
+let initialized = false
+
+/** main.ts 在 app.mount 之后调用一次 */
 export function initAppDeepLink(): void {
   if (initialized) return
   initialized = true
@@ -378,8 +389,9 @@ export function initAppDeepLink(): void {
   if (pending != null) void openSessionFromDeepLink(pending)
 
   const api = window.electronAPI
-  if (api?.onAppOpenSession && typeof api.takePendingOpen === 'function') {
+  if (typeof api?.onAppOpenSession === 'function' && typeof api.takePendingOpen === 'function') {
     api.onAppOpenSession((data) => { void openSessionFromDeepLink(data?.sessionId) })
+    // 先注册推送再拉取：两者之间到达的链接要么被推送、要么被取回，不会落在缝里
     void api.takePendingOpen()
       .then((result) => { if (result?.sessionId) return openSessionFromDeepLink(result.sessionId) })
       .catch(() => undefined)
@@ -388,14 +400,15 @@ export function initAppDeepLink(): void {
   if (!isAndroidCapacitor()) return
   // @ts-ignore Capacitor 7 运行时注入；旧 APK 没有该插件
   const plugin = (window as any).Capacitor?.Plugins?.AppDeepLink
-  if (!plugin?.addListener) return
+  if (typeof plugin?.addListener !== 'function') return
   try {
-    // 壳内 addListener 同步返回 { remove }，与 TaskIndexPanel 的 BackNav 用法同口径。
-    // 早于监听到达的链接由 Bridge 保留，addListener 时补发（§4.5.1）
+    // 壳内 addListener 同步返回 { remove }，与 TaskIndexPanel 的 BackNav 用法同口径
     void Promise.resolve(
       plugin.addListener('openSession', (data: { sessionId?: string }) => { void openSessionFromDeepLink(data?.sessionId) }),
     ).catch(() => undefined)
-  } catch { /* 插件不可用时忽略 */ }
+  } catch {
+    /* 插件不可用时忽略 */
+  }
 }
 ```
 
@@ -464,6 +477,7 @@ public class AppDeepLinkPlugin extends Plugin {
 ```ts
 export function resolveOpenInClientTarget(input: {
   clientKind: 'electron' | 'android' | 'browser'
+  loggedIn: boolean
   routeName: unknown
   sessionId: unknown
   platform: 'win' | 'mac' | 'linux' | null
@@ -476,25 +490,29 @@ export function buildOpenInClientHref(input: {
   sessionId: string
   currentUrl: string
 }): string
+
+/** 触发唤起：整页导航到协议地址。单独成函数是为了让组件用例能替身（jsdom 不能真正导航） */
+export function launchOpenInClient(href: string): void
 ```
 
-- `clientKind !== 'browser'`、`routeName !== 'Task'`、`dismissed`、`sessionId` 不满足 `[1-9][0-9]{0,15}` → `null`。
+- `clientKind !== 'browser'`、`!loggedIn`、`routeName !== 'Task'`、`dismissed`、`sessionId` 不满足 `[1-9][0-9]{0,15}` → `null`。
 - `androidBrowser` → `{ kind: 'android' }`（必须先于 `platform` 判断：`detectClientPlatform()` 对安卓 UA 返回 `null`）。
 - `platform` 为 `win` / `mac` → `{ kind: 'desktop' }`；`linux` / `null` → `null`。
 - 地址：`desktop` → `mao://tasks/{id}`；`android` → `intent://tasks/{id}#Intent;scheme=mao;package=cn.etarch.mao.app;S.browser_fallback_url={encodeURIComponent(currentUrl)};end`。应用包名见 `android/capacitor.config.json` 的 `appId`。
 
 **组件** `desktop/src/components/common/OpenInClientBanner.vue`，挂在 `Layout.vue` 的 `<ConnectionBanner />` 之后：
 
-- 渲染条件取自 `resolveOpenInClientTarget`（登录态用 `getToken()`）；会话 id 变化（切换会话）时把失败态复位为初始态。
+- 渲染条件取自 `resolveOpenInClientTarget`（登录态用 `getToken()`）；会话 id 变化（切换会话）时把失败态 / 收起态复位为初始态。
 - 点击「在客户端中打开」：
   1. 先往 `sessionStorage` 写一条尝试记录 `aw-open-in-client-attempt = { sessionId, at }`。
-  2. `window.location.href = href`。
+  2. `launchOpenInClient(href)`。
   3. 3 秒内出现 `window` 的 `blur` 或 `document` 的 `visibilitychange`（`hidden`）→ 清记录、收起（不写入关闭记忆）。
-  4. 超时 → 清记录、进入失败态「未检测到客户端响应。请确认已安装并升级到支持深链的版本；若客户端正在启动，稍候片刻即可。」并提供「不再提示」。
-- 组件挂载时若存在 30 秒内的尝试记录，说明是被安卓 Chrome 的 `S.browser_fallback_url` 带回了本页（未安装 App）：清记录并直接显示失败态。没有 fallback 时安卓 Chrome 会把标签页带到错误页，失败态在原页面上根本渲染不出来，所以这一条不能省。
+  4. 超时 → 清记录、撤监听、进入失败态「未检测到客户端响应。请确认已安装并升级到支持深链的版本；若客户端正在启动，稍候片刻即可。」并提供「不再提示」。
+- 组件挂载时若存在 30 秒内、属于同一会话的尝试记录，说明是被安卓 Chrome 的 `S.browser_fallback_url` 带回了本页（未安装 App）：清记录并直接显示失败态。没有 fallback 时安卓 Chrome 会把标签页带到错误页，失败态在原页面上根本渲染不出来，所以这一条不能省。
+- 组件卸载（只可能是站内路由切换）时撤监听并清掉在途的尝试记录：整页导航不走卸载钩子，所以不影响上一条；不清的话回到同一任务页会被误判成「被带回」。
 - 窗口取 3 秒而不是 1.5 秒：客户端冷启动到窗口夺焦常常超过 1.5 秒，太短会把「正在启动」误报成未安装。
-- 「不再提示」写入 localStorage 键 `aw-open-in-client-dismissed`（经 `safeSetItem`）。
-- `role="status"`，两个按钮都是文字按钮，自带可访问名称。样式沿用 `ConnectionBanner` 的令牌，窄屏折行。
+- 初始态带一个「×」，只收起本次、不写记忆；「不再提示」写入 localStorage 键 `aw-open-in-client-dismissed`（经 `safeSetItem`）。
+- `role="status"`，动作按钮都是文字按钮；「×」无可见文本，带 `aria-label` / `title`「关闭提示」。样式沿用 `ConnectionBanner` 的令牌，窄屏折行。
 
 ### 4.7 文档与发布碎片
 
@@ -503,7 +521,7 @@ export function buildOpenInClientHref(input: {
 - `skills/mao-cli/reference/desktop.md`：补「在客户端中打开」提示条与关闭方式。
 - `skills/mao-cli/reference/feishu-bot.md`、`dingtalk-bot.md`：「会话详情」处补一句「已安装客户端时可一键转到客户端打开」。
 - 代码注释同步：`AndroidManifest.xml:28-30` 与 `desktop/src/utils/app-return.ts:1-5` 的「壳不解析参数」改为与新行为一致（仅注释，无逻辑变化）。
-- `changelog/unreleased/2026-12-26-session-deep-link.md`：`### 前端（桌面 / Web / 安卓）`、`### 桌面 Electron`、`### 安卓原生` 三节。
+- `changelog/unreleased/2026-12-27-session-deep-link.md`：`### 前端（桌面 / Web / 安卓）`、`### 桌面 Electron`、`### 安卓原生` 三节。
 - 根 `README.md`、`DEPLOY.md` 现无 `mao://` 或深链相关描述，不需要改。
 
 ## 5. 实现步骤
@@ -522,7 +540,7 @@ export function buildOpenInClientHref(input: {
 ### 阶段三：安卓（约 0.25 人日）
 
 1. `AppDeepLinkPlugin.java` 与 `MainActivity` 一行注册；两处注释同步。
-2. `cd android && bash build-apk.sh --dry-run` 过一遍构建，再按发布流程出包。
+2. `cd android && bash build-apk.sh --dry-run` 过一遍构建，再按发布流程出包。注意脚本即使 `--dry-run` 也要求 keystore，只能在具备签名环境的构建机上跑；开发机核对 Java 编译的办法见 §10。
 
 ### 阶段四：整体验证（约 0.5 人日）
 
@@ -625,3 +643,24 @@ export function buildOpenInClientHref(input: {
 | F | §4.1 | Java 用 `getPathSegments()` 判定，与正则口径不一致（`Uri` 会吞尾斜杠、归一大小写） | 改为对链接原串跑同一条正则；对照样例补尾斜杠等用例 |
 
 另外两处范围收敛：Linux 不是发布目标，验收与协议注册说明里不再与 Windows 并列；开发联调开关需传全三参，否则注册的是裸 `electron.exe`（§4.2.1）。工作量仍为约 2 人日（安卓减少、渲染层增加，互相抵消）。
+
+## 10. 实施记录（2026-12-27）
+
+已按本方案实施。下表是实现与 §4 伪代码的差异——除第一行是伪代码自身的 bug 外，其余都是实现期的细化，不改变 §0 的任何决策；上文各节已同步成与实现一致。
+
+| 位置 | 伪代码 | 实际实现 | 原因 |
+|---|---|---|---|
+| §4.2.2、§4.2.3 | `findDeepLinkInArgv` 返回解析后的数字，而 `queueDeepLink(raw)` 内部还会再解析一次 | `findDeepLinkInArgv` 返回命中的**原串**，统一由 `queueDeepLink` 解析 | 伪代码自相矛盾：数字再解析必得空，冷启动与 `second-instance` 两条入口会全部失效。主进程用例首轮即暴露 |
+| §4.2.3 | 取暂存的 handler 直接读 `event.sender` | 先取 `event && event.sender` | 既有用例的假 event 为 `null`，顺便让「无来源」与「非主窗」走同一分支 |
+| §4.4 | 已登录分支先 `resolveNavigateSessionTarget` 再 `navigateToSession`，按根会话路径判落地 | 直接用 `navigateToSession`，`try / finally` 清暂存 | 同一份会话详情不必请求两次；暂存的唯一职责是「导航在途时页面被整页重载」，导航有结果即清除 |
+| §4.4 | `api?.onAppOpenSession && typeof api.takePendingOpen === 'function'` | 两个都判 `typeof === 'function'` | 与 `useDesktopShell.shellApi()` 同口径 |
+| §4.6 | `resolveOpenInClientTarget` 入参没有登录态 | 增加 `loggedIn` | 任务页本身要求登录，但验收口径单列「未登录不渲染」，显式入参便于逐分支覆盖 |
+| §4.6 | 唤起动作内联 `window.location.href = href` | 抽成 `launchOpenInClient(href)` | jsdom 不能真正导航，用例需要替身；不给组件加测试用 prop，避开 Vue 函数型 prop 的默认值语义 |
+| §4.6 | 未写组件卸载行为 | 卸载时撤监听并清掉在途的尝试记录 | 见 §4.6；不清会让回到同一任务页被误判成「被带回」 |
+| §5 阶段三 | `bash build-apk.sh --dry-run` 过一遍构建 | 开发机未跑该脚本，改做定向编译 | 脚本即使 `--dry-run` 也要求 keystore（只在构建机上有），且开发机 SDK 缺 `android-35` 平台。用 `javac -Xlint:all` 对新插件做定向编译（已装的 `android.jar` + 按 Capacitor 7.6.8 源码签名写的 `Plugin` / `JSObject` / 注解桩），零告警；完整构建留给发版流程 |
+
+验证（开发机为 Windows）：
+
+- `cd desktop && npm run build`：`vue-tsc -b` 零错误，`vite build` 通过，`check-main-chunk` 与 `check-dynamic-imports` 两个守卫通过。
+- `cd desktop && npm run test:unit`：vitest 全过（新增 38 条——契约对拍 3、`openInClient` 8、`useAppDeepLink` 13、提示条组件 14）；Electron `node --test` 新增 17 条全过。
+- 安卓只有定向编译。§8 的真机实测项都还没做，发版前需在 Windows、macOS、安卓真机各过一遍 §2.3。

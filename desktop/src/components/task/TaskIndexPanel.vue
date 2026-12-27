@@ -977,7 +977,7 @@ function menuEditTitle() {
   const id = contextMenu.sessionId
   closeContextMenu()
   if (!id) return
-  const session = sessionStore.getSessionEntity(id)
+  const session = menuSessionEntity(id)
   if (session) startEdit(new MouseEvent('click'), session)
 }
 
@@ -1354,6 +1354,7 @@ function onGroupRenameKeydown(e: KeyboardEvent) {
     void confirmGroupRename()
   } else if (e.key === 'Escape') {
     e.preventDefault()
+    e.stopPropagation() // 重命名输入的 Esc 不冒泡成全局回退（与 onEditKeydown 同口径）
     cancelGroupRename()
   }
 }
@@ -1402,7 +1403,7 @@ function startArchive(e: MouseEvent, session: Session) {
 
 /** 归档：运行中 / 待审批任务弹确认提示；其余直接归档。 */
 async function doArchive(id: string) {
-  const entity = sessionStore.getSessionEntity(String(id))
+  const entity = menuSessionEntity(String(id))
   if (!entity) return
   const busy = ['RUNNING', 'RESUMING', 'WAITING_APPROVAL', 'CANCELLING'].includes(entity.phase)
   if (busy) {
@@ -1524,6 +1525,8 @@ function stepBackWithinPanel(): boolean {
 
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // 弹窗（ElMessageBox / ElDialog 等）在场时这次 Esc 由弹窗消费，面板不再回退一层
+  if (document.querySelector('.el-message-box, .el-overlay')) return
   stepBackWithinPanel()
 }
 /**

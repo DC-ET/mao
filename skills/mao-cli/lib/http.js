@@ -118,66 +118,74 @@ async function request(options) {
     }
     const cause = err.cause?.message ? `（${err.cause.message}）` : '';
     throw createCliError(`网络请求失败: ${err.message}${cause}`);
+  }
+
+  // 定时器不在响应头到达时就清除：signal 须同时覆盖 body 读取，否则慢速 trickle / 挂死会永久 pending
+  try {
+    if (expectBinary) {
+      if (!response.ok) {
+        let detail = '';
+        try {
+          detail = await response.text();
+        } catch {
+          // ignore
+        }
+        if (response.status === 401) {
+          throw unauthorizedError(detail || response.statusText);
+        }
+        throw createCliError(`HTTP ${response.status}: ${detail || response.statusText}`);
+      }
+      const arrayBuffer = await response.arrayBuffer();
+      return {
+        binary: Buffer.from(arrayBuffer),
+        contentType: response.headers.get('content-type') || 'application/octet-stream',
+        status: response.status,
+      };
+    }
+
+    const text = await response.text();
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        if (!response.ok) {
+          throw createCliError(`HTTP ${response.status}: ${text.slice(0, 500)}`);
+        }
+        throw createCliError(`响应不是合法 JSON: ${text.slice(0, 200)}`);
+      }
+    }
+
+    if (json && typeof json === 'object' && Object.prototype.hasOwnProperty.call(json, 'code')) {
+      if (json.code !== 0) {
+        if (response.status === 401) {
+          throw unauthorizedError(json.message || '未登录或登录已过期');
+        }
+        const err = createCliError(`${json.message || `业务错误 code=${json.code}`}（可用 --raw 查看完整响应）`);
+        err.code = json.code;
+        err.result = json;
+        throw err;
+      }
+      return json;
+    }
+
+    if (!response.ok) {
+      const msg = json?.message || response.statusText || '请求失败';
+      if (response.status === 401) {
+        throw unauthorizedError(msg);
+      }
+      throw createCliError(`HTTP ${response.status}: ${msg}`);
+    }
+
+    return json ?? { code: 0, data: null, message: 'ok' };
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw createCliError(`请求超时（${timeoutMs}ms）: ${url.toString()}`);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
-
-  if (expectBinary) {
-    if (!response.ok) {
-      let detail = '';
-      try {
-        detail = await response.text();
-      } catch {
-        // ignore
-      }
-      if (response.status === 401) {
-        throw unauthorizedError(detail || response.statusText);
-      }
-      throw createCliError(`HTTP ${response.status}: ${detail || response.statusText}`);
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    return {
-      binary: Buffer.from(arrayBuffer),
-      contentType: response.headers.get('content-type') || 'application/octet-stream',
-      status: response.status,
-    };
-  }
-
-  const text = await response.text();
-  let json = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      if (!response.ok) {
-        throw createCliError(`HTTP ${response.status}: ${text.slice(0, 500)}`);
-      }
-      throw createCliError(`响应不是合法 JSON: ${text.slice(0, 200)}`);
-    }
-  }
-
-  if (json && typeof json === 'object' && Object.prototype.hasOwnProperty.call(json, 'code')) {
-    if (json.code !== 0) {
-      if (response.status === 401) {
-        throw unauthorizedError(json.message || '未登录或登录已过期');
-      }
-      const err = createCliError(`${json.message || `业务错误 code=${json.code}`}（可用 --raw 查看完整响应）`);
-      err.code = json.code;
-      err.result = json;
-      throw err;
-    }
-    return json;
-  }
-
-  if (!response.ok) {
-    const msg = json?.message || response.statusText || '请求失败';
-    if (response.status === 401) {
-      throw unauthorizedError(msg);
-    }
-    throw createCliError(`HTTP ${response.status}: ${msg}`);
-  }
-
-  return json ?? { code: 0, data: null, message: 'ok' };
 }
 
 function ctxOpts(ctx) {

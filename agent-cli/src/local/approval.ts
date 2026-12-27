@@ -36,6 +36,8 @@ export interface ApprovalPolicy {
   alwaysAllow?: AlwaysAllowEntry[];
   /** `--on-approval=remote` 的等待上限；缺省 300s。 */
   remoteApprovalTimeoutMs?: number;
+  /** daemon 模式：不做工作区信任限制（技术方案 2026-12-23 D10），默认拒绝清单仍生效。 */
+  workspaceTrustExempt?: boolean;
 }
 
 export type ApprovalDecision =
@@ -109,8 +111,9 @@ export function canPrompt(policy: ApprovalPolicy): boolean {
 }
 
 /**
- * 硬门禁：规则合法性 + 工作区信任 + 默认拒绝清单。
- * 与「是否需要人工确认」分层：未信任的工作区一律拒绝（读类工具同样受限），--yolo 不能豁免。
+ * 硬门禁：规则合法性 + 工作区信任（daemon 免除）+ 默认拒绝清单。
+ * 与「是否需要人工确认」分层：交互式 `--local` 未信任的工作区一律拒绝（读类工具同样受限），
+ * --yolo 不能豁免；daemon 按 2026-12-23 方案 D10 不做信任限制，服务端下发的会话 workspace 即边界。
  */
 function evaluateHardGates(req: ApprovalRequest, policy: ApprovalPolicy): ApprovalDecision | null {
   for (const rule of policy.approveRules) {
@@ -118,7 +121,7 @@ function evaluateHardGates(req: ApprovalRequest, policy: ApprovalPolicy): Approv
     if (invalid) return { action: 'deny', reason: `已拦截：${invalid}`, exitApproval: true };
   }
 
-  if (!trust.isWorkspaceTrusted(req.workspace)) {
+  if (!policy.workspaceTrustExempt && !trust.isWorkspaceTrusted(req.workspace)) {
     return {
       action: 'deny',
       reason:

@@ -526,6 +526,10 @@ interface ElectronAPI {
   onTrayNewTask(callback: () => void): RemoveListener
   onTrayOpenSession(callback: (data: { sessionId?: string; parentSessionId?: string | null; title?: string }) => void): RemoveListener
   onTrayFirstCloseHint(callback: () => void): RemoveListener
+  /** 会话深链（方案 2026-12-26 §4.3）：主窗当前文档就绪后推送命中的 mao://tasks/{id} */
+  onAppOpenSession(callback: (data: { sessionId: string }) => void): RemoveListener
+  /** 渲染层注册监听后调用一次：取回早于监听到达的深链（无则返回 null）；主进程只认主窗 */
+  takePendingOpen(): Promise<{ sessionId: string } | null>
   /** 浏览器直播（方案 2026-11-20 v2 D10）：画中画窗口与直播 Tab 的桥 */
   browserLive: {
     getState(): Promise<BrowserLiveStateSnapshot>

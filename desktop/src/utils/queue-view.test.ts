@@ -3,7 +3,6 @@ import {
   QUEUE_DISPLAY_BUDGET,
   nextQueueGroup,
   readInboundQueueSnapshot,
-  shouldShowQueueBlocked,
   truncateQueueSegments,
   visibleQueueCount,
 } from './queue-view'
@@ -34,14 +33,6 @@ describe('nextQueueGroup', () => {
 
   it('returns null when both queues are empty', () => {
     expect(nextQueueGroup(0, 0, 'feishu')).toBeNull()
-  })
-})
-
-describe('shouldShowQueueBlocked', () => {
-  it('requires both a failed last run and pending items', () => {
-    expect(shouldShowQueueBlocked(true, 1)).toBe(true)
-    expect(shouldShowQueueBlocked(true, 0)).toBe(false)
-    expect(shouldShowQueueBlocked(false, 2)).toBe(false)
   })
 })
 

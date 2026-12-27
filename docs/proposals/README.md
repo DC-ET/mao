@@ -32,7 +32,6 @@
 | [会话用量与成本可见](2026-12/2026-12-21-session-usage-visibility.md) | 33 | 检查器「本会话用量」卡 + 用量明细按会话筛选与深链 |
 | [Embed SDK 暗色模式](2026-12/2026-12-21-embed-sdk-dark-theme.md) | 33 | `theme.mode` 三档与暗色令牌，默认仍为浅色 |
 | [Agent 按角色可见](2026-12/2026-12-23-agent-role-visibility.md) | 36 | 岗位 Agent 仅对授权角色在客户端可见、可新建、可切换；未配置时全员可见 |
-| [会话深链唤起客户端](2026-12/2026-12-26-session-deep-link.md) | 37 | `mao://tasks/{id}` 协议接入 Electron / 安卓 + 浏览器端「在客户端中打开」提示；IM 卡片链接不变；技术方案已评审（修订稿，未实施） |
 | [Git 面板新建合并请求](2026-12/2026-12-26-git-create-merge-request.md) | 37 | 推送后直达托管平台 PR / MR 创建页（纯链接构造，不调平台 API）；技术方案草案已出 |
 | [mao-agent 交互式终端补齐](2026-12/2026-12-26-mao-agent-attach-and-subagents.md) | 37 | `/attach` 附件输入与 `/subagents` 子代理可见，复用桌面已在用的接口；技术方案草案已出 |
 
@@ -40,6 +39,7 @@
 
 | 提案 | 批次 | 说明 |
 |---|---|---|
+| [会话深链唤起客户端](2026-12/2026-12-26-session-deep-link.md) | 37 | 技术方案：[docs/plan/2026-12/2026-12-26-session-deep-link-technical-design.md](../plan/2026-12/2026-12-26-session-deep-link-technical-design.md)；已实施（2026-12-27）：`mao://tasks/{id}` 接入 Electron / 安卓 + 浏览器端「在客户端中打开」提示，协议注册与安卓解析需随新安装包 / 新 APK 生效 |
 | [运维事件 IM 推送](2026-12/2026-12-23-ops-event-im-push.md) | 35 | 技术方案：[docs/plan/2026-12/2026-12-23-ops-event-im-push-technical-design.md](../plan/2026-12/2026-12-23-ops-event-im-push-technical-design.md) |
 | [语音生成双协议](2026-12/2026-12-22-tts-dual-protocol.md) | 34 | 技术方案：[docs/plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md](../plan/2026-12/2026-12-22-tts-dual-protocol-technical-design.md) |
 | [LOCAL 技能同步可靠性优化](2026-12/2026-12-21-skill-sync-resilience.md) | 32 | 已实施（2026-12-21）：凭据过期自愈、长连接闪断补发、投递判定与观测性；方案细节见提案 §4 |

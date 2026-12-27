@@ -2,9 +2,9 @@
 
 > 收件箱拆除后（0.0.546），面向人的站外触达只剩飞书 / 钉钉 / 邮件推送（出站订阅面向系统），飞书 / 钉钉卡片的落点都是「会话详情」——由 `createSessionDetailUrlResolver` 统一生成的 `{站点根}/tasks/{id}` 网页地址。点开它落在系统浏览器：装了桌面客户端或安卓 App 的用户每次都被带离自己常用的客户端，要么在浏览器里重新登录，要么同一个任务在两个界面各开一份。协议地基其实已埋下一半——安卓壳注册了 `mao://` scheme，但注释写明「壳不解析参数」，只用来把 App 拉回前台；Electron 主进程没有注册协议处理器，`second-instance` 只唤起窗口、启动参数直接丢弃。而 Electron 早有「主进程 → 渲染层打开会话」的现成通道（托盘菜单在用），安卓也有「原生事件 → 前端监听」的自研插件先例。本提案补一个**严格受限的会话深链契约**和一条浏览器端轻提示；IM 卡片链接保持不变，零后端改动。
 
-- 状态：需求与技术方案均已评审（2026-12-26，结论：可行），待立项
+- 状态：已立项（2026-12-27 已实施，待发版：协议注册与安卓解析需随新安装包 / 新 APK 生效）
 - 日期：2026-12-26
-- 技术方案（已评审·修订稿，未实施）：[docs/plan/2026-12/2026-12-26-session-deep-link-technical-design.md](../../plan/2026-12/2026-12-26-session-deep-link-technical-design.md) —— 相对本提案修正了 4 处口径（Electron 改用专用通道而非「渲染层零改动」、协议注册按平台分工、打开会话统一走 `navigateToSession`、深链不携带站点），见该文档 §0「与提案的差异」；评审明细见该文档 §9
+- 技术方案（已评审·修订稿，已按其实施）：[docs/plan/2026-12/2026-12-26-session-deep-link-technical-design.md](../../plan/2026-12/2026-12-26-session-deep-link-technical-design.md) —— 相对本提案修正了 4 处口径（Electron 改用专用通道而非「渲染层零改动」、协议注册按平台分工、打开会话统一走 `navigateToSession`、深链不携带站点），见该文档 §0「与提案的差异」；评审明细见其 §9，实现与伪代码的差异及验证情况见其 §10
 - 提案总览见 [docs/proposals/README.md](../README.md)
 - 规模：小-中（约 2 人日；0 迁移；0 后端；Electron main + 打包配置 + 单测，安卓新增 1 个自研插件约 30 行 + `MainActivity` 1 行，渲染层深链处理约 80 行，Web 提示条约 100 行；协议注册与安卓解析需随新安装包 / 新 APK 生效）
 - 关联：`backend-ts/src/feishu/progress-card.ts`（会话详情链接 :113-145）、`desktop/electron/main.cjs`（单实例 :44-58、托盘打开会话 :1249-1259）、`desktop/src/composables/useDesktopShell.ts`（`onTrayOpenSession` :38-57）、`android/android/app/src/main/AndroidManifest.xml`（`mao` scheme 与「壳不解析参数」注释 :28-37）、`desktop/src/utils/app-return.ts`（`mao://return` 现状 :1-7）

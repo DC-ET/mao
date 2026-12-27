@@ -23,6 +23,7 @@ import { useTheme } from './utils/theme'
 import { useAppearance } from './utils/appearance'
 import { initAuthStorage } from './utils/auth-storage'
 import { useForegroundRecovery } from './composables/useForegroundRecovery'
+import { initAppDeepLink } from './composables/useAppDeepLink'
 import './style.css'
 import 'monaco-editor/min/vs/editor/editor.main.css'
 
@@ -80,6 +81,9 @@ async function bootstrap() {
 
   // 安卓回前台恢复：检测连接断开 → 静默整页刷新（WebView 卡死由 MainActivity 原生兜底）
   useForegroundRecovery().init()
+
+  // 会话深链（方案 2026-12-26）：注册 mao://tasks/{id} 的推送监听、取回早到的链接、补做未落地的那一条
+  initAppDeepLink()
 }
 
 bootstrap()

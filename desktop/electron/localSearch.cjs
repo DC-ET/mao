@@ -149,29 +149,28 @@ function outputFilePath(scope, rgFilePath, workspaceRoot) {
   if (scope.singleFile) {
     const normalized = path.normalize(scope.singleFile)
     if (workspaceRoot && normalized.startsWith(path.normalize(workspaceRoot))) {
-      return toPosixOutput(path.relative(workspaceRoot, normalized))
+      return toPosixPath(path.relative(workspaceRoot, normalized))
     }
-    return path.basename(normalized)
+    return toPosixPath(path.basename(normalized))
   }
   return relativizeRgPath(rgFilePath, scope.cwd)
 }
 
-function relativizeRgPath(filePath, searchRoot) {
-  const trimmed = filePath.startsWith('./') || filePath.startsWith('.' + path.sep) ? filePath.slice(2) : filePath
-  if (path.isAbsolute(trimmed)) {
-    const normalized = path.normalize(trimmed)
-    return toPosixOutput(normalized.startsWith(searchRoot) ? path.relative(searchRoot, normalized) : normalized)
-  }
-  return toPosixOutput(path.normalize(trimmed))
+/**
+ * 结果里的相对路径统一成正斜杠。rg 在 Windows 上输出反斜杠，而 minimatch 的目录限定 pattern、
+ * 单测与下游展示都按正斜杠口径；不统一的话 Windows 上 Node 回退的 `deep/*.txt` 这类 pattern 永远不命中。
+ */
+function toPosixPath(p) {
+  return path.sep === '\\' ? p.replace(/\\/g, '/') : p
 }
 
-/**
- * 工具结果里的相对路径统一 `/` 分隔：rg 各平台原生输出正斜杠，Node 回退经 path.relative /
- * normalize 在 Windows 上产生反斜杠，两侧不一致会让同一文件在模型视角变成两种路径。
- * 与 mao-agent local search 同一约定（agent-cli/src/local/tools/search.ts）。
- */
-function toPosixOutput(filePath) {
-  return path.sep === '/' ? filePath : filePath.split(path.sep).join('/')
+function relativizeRgPath(filePath, searchRoot) {
+  const trimmed = filePath.startsWith('./') ? filePath.slice(2) : filePath
+  if (path.isAbsolute(trimmed)) {
+    const normalized = path.normalize(trimmed)
+    return toPosixPath(normalized.startsWith(searchRoot) ? path.relative(searchRoot, normalized) : normalized)
+  }
+  return toPosixPath(path.normalize(trimmed))
 }
 
 function globWithNode(pattern, scope, headLimit) {
@@ -190,9 +189,7 @@ function globWithNode(pattern, scope, headLimit) {
         if (entry.name === 'node_modules' || entry.name === '.git') continue
         walk(fullPath)
       } else if (entry.isFile()) {
-        // 匹配与输出都统一 `/` 分隔：Windows 的 `\` 会让目录限定 pattern（如 deep/*.txt）失配，
-        // 且与 rg 分支、grep 回退的输出约定不一致
-        const relative = toPosixOutput(path.relative(searchRoot, fullPath))
+        const relative = toPosixPath(path.relative(searchRoot, fullPath))
         if (minimatch(relative, pattern) || minimatch(entry.name, pattern)) {
           files.push(relative)
         }

@@ -206,6 +206,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onTrayNewTask: (callback) => onIpc('tray-new-task', callback),
   onTrayOpenSession: (callback) => onIpc('tray-open-session', callback),
   onTrayFirstCloseHint: (callback) => onIpc('tray-first-close-hint', callback),
+  // 会话深链（方案 2026-12-26 §4.3）：主窗当前文档就绪后推送命中的 mao://tasks/{id}；
+  // takePendingOpen 由渲染层注册监听后调用一次，取回早于监听到达的链接（无则 null）。
+  // 专用通道而非复用 tray-open-session：托盘那条的监听是登录后才注册的，冷启动 / 登录页推送会丢
+  onAppOpenSession: (callback) => onIpc('app-open-session', callback),
+  takePendingOpen: () => ipcRenderer.invoke('desktop-take-pending-open'),
 
   // 浏览器直播（方案 2026-11-20 v2 D10）— 画中画窗口 / 直播 Tab 的桥。
   // 帧枢纽在主进程 browserLive.cjs：CLOUD 由 useStreamWS 收帧后 relayEvent 回灌，

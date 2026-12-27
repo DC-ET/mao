@@ -45,6 +45,8 @@ import java.io.InputStream;
  * - AppUpdatePlugin OTA 升级
  * - OpenUrlPlugin 用 ACTION_VIEW 把外链交给系统浏览器（WebView 不开多窗口，
  *   页面里 target="_blank" 的 window.open 会失败，见 utils/externalLink.ts）
+ * - AppDeepLinkPlugin 把 mao://tasks/{id} 交给前端打开指定会话（冷 / 热启动的 intent 由
+ *   BridgeActivity 统一分发到插件，这里只负责注册，不覆写 onNewIntent）
  * - 首屏加载走标准 HTTP 缓存（弱网复用已缓存资源），完成判定以「Vue 真正渲染」为准，
  *   8s 未完成显示重试入口（重试绕过缓存重拉入口文档）
  * - 回前台 WebView 无响应 / 页面空白兜底：onStart 延迟探测 evaluateJavascript，
@@ -174,6 +176,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OpenUrlPlugin.class);
         registerPlugin(ServerConfigPlugin.class);
         registerPlugin(BackNavPlugin.class);
+        // 必须在 super.onCreate() 之前：BridgeActivity 会在 onCreate 末尾把启动意图分发给已注册的插件
+        registerPlugin(AppDeepLinkPlugin.class);
         super.onCreate(savedInstanceState);
 
         // BridgeActivity 会 setTheme(NoActionBar)；再显式藏掉 ActionBar，杜绝标题「Mao」。

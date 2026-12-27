@@ -17,6 +17,8 @@
  *
  * options.platform 会覆写 process.platform（见 applyPlatform），用于在 linux CI 上
  * 验证 darwin / win32 专属分支（角标、window-all-closed、get-platform 等）。
+ * options.argv 模拟被协议链接拉起的冷启动参数；invokeFromMain 以主窗身份调用 IPC，
+ * invoke 的 event 为 null（会话深链用例据此验证非主窗拉取被拒）。
  */
 
 const path = require('path')
@@ -81,6 +83,7 @@ async function loadMain(options = {}) {
     applicationMenu: undefined, // Menu.setApplicationMenu 的实参（null 表示已移除原生菜单）
     webContentsCalls: [], // 应用菜单动作触达的 webContents 方法
     zoomLevels: [],
+    defaultProtocolClients: [], // app.setAsDefaultProtocolClient 调用记录（会话深链协议注册）
   }
 
   // ---- 假 BrowserWindow ----
@@ -215,6 +218,11 @@ async function loadMain(options = {}) {
         for (const w of state.windows.filter((x) => !x.destroyed)) w.close()
       },
       setLoginItemSettings: (s) => state.loginItemSettings.push(s),
+      setAsDefaultProtocolClient: (protocol, exePath, args) => {
+        state.defaultProtocolClients.push({ protocol, exePath: exePath || null, args: args || null })
+        return true
+      },
+      getAppPath: () => options.appPath || '/fake/app',
       dock: options.platform === 'darwin'
         ? { setBadgeCount: (n) => state.badgeCounts.push(n) }
         : undefined,
@@ -330,7 +338,15 @@ async function loadMain(options = {}) {
     )
   }
 
-  require(MAIN_PATH)
+  // options.argv：模拟「被协议链接拉起」的冷启动参数。main.cjs 在模块加载时读 process.argv，
+  // 只能在 require 之前替换，加载完立即还原
+  const realArgv = process.argv
+  if (options.argv) process.argv = options.argv.slice()
+  try {
+    require(MAIN_PATH)
+  } finally {
+    process.argv = realArgv
+  }
   // 等 whenReady().then(...) 跑完（createWindow / initTray / 快捷键注册）
   await new Promise((r) => setImmediate(r))
   await new Promise((r) => setImmediate(r))
@@ -344,7 +360,10 @@ async function loadMain(options = {}) {
     win,
     tray,
     windows: () => state.windows,
+    /** event 传 null：需要校验来源的 IPC（如取深链暂存）据此走「非主窗」分支 */
     invoke: (channel, ...args) => state.ipcHandlers[channel](null, ...args),
+    /** 以主窗 webContents 的身份调用 IPC handler（真实渲染层的 event.sender 即它） */
+    invokeFromMain: (channel, ...args) => state.ipcHandlers[channel]({ sender: win()?.webContents ?? null }, ...args),
     emitApp: (ev, ...args) => { for (const cb of (state.appHandlers[ev] || []).slice()) cb(...args) },
     /** 模拟渲染层按键（before-input-event），返回带 defaultPrevented 的事件对象 */
     emitBeforeInput: (input) => {

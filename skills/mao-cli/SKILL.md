@@ -37,8 +37,8 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 钉钉进度卡 / 排队卡模板（卡片平台导入 JSON、变量契约、按钮可见性） | [template/README.md](template/README.md) |
 | 任务通知邮件渠道（SMTP 配置 / 用户选邮件推送） | [reference/settings.md](reference/settings.md#邮件通知配置notifyemail0.0.318-起) |
 | 会话搜索与左侧任务列表过滤（时间范围上限、扫描会话数、超时、并发阈值） | [reference/settings.md](reference/settings.md#会话搜索阈值sessionsearch2026-12-20-起)、[reference/desktop.md](reference/desktop.md#任务列表与任务面板) |
-| Electron LOCAL、工具审批、LOCAL 附件、托盘/快捷键、打包与自动更新 | [reference/electron.md](reference/electron.md) |
-| 安卓壳、远程前端、APK OTA | [reference/android.md](reference/android.md) |
+| Electron LOCAL、工具审批、LOCAL 附件、托盘/快捷键、打包与自动更新、会话深链（mao://tasks/{id}） | [reference/electron.md](reference/electron.md) |
+| 安卓壳、远程前端、APK OTA、深链打开指定会话 | [reference/android.md](reference/android.md) |
 | 上传 / 列出 / 删除客户端更新包（管理后台「客户端发布」或 `mao release`） | [reference/release.md](reference/release.md) |
 | 终端对话客户端 mao-agent（含常驻本地执行端 `local --serve`） | [reference/mao-agent.md](reference/mao-agent.md) |
 | Web 页面嵌入对话浮窗（Embed SDK 接入，含管理后台内置浮窗助手） | [reference/embed-sdk.md](reference/embed-sdk.md)（设计细节见仓库 [docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md](../../docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md)；管理后台接入见 [docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md](../../docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md)） |

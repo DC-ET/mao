@@ -9,17 +9,18 @@ const path = require('path')
 const { createLocalShellRuntime, MAX_COMMAND_LENGTH, shellSingleQuote } = require('./localShell.cjs')
 
 /**
- * Windows 上 taskkill 返回后，系统（Defender / 索引服务）仍可能短暂占住刚活跃过的临时目录，
- * rmSync 偶发 EPERM。带退避重试几次，仍失败才抛（属测试清理，不影响断言结果）。
+ * closeAll 只是发起 kill：Windows 上 shell / ConPTY 真正退出并释放「把该目录当 cwd」的句柄有延迟，
+ * 紧接着 rm 会得到 EPERM（POSIX 允许删除作为 cwd 的目录，所以只在 Windows 上暴露）。短暂重试即可。
  */
-async function rmWithRetry(dir, attempts = 5) {
-  for (let i = 0; i < attempts; i++) {
+async function removeDirAfterShellsExit(dir, attempts = 30, delayMs = 100) {
+  for (let attempt = 1; ; attempt++) {
     try {
       fs.rmSync(dir, { recursive: true, force: true })
       return
     } catch (e) {
-      if (i === attempts - 1) throw e
-      await new Promise((resolve) => setTimeout(resolve, 100 * (i + 1)))
+      const transient = e.code === 'EPERM' || e.code === 'EBUSY' || e.code === 'ENOTEMPTY'
+      if (!transient || attempt >= attempts) throw e
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
     }
   }
 }
@@ -48,12 +49,12 @@ function createRuntime(t, extra = {}) {
     }),
     ...extra,
   }))
-  t.after(() => {
+  t.after(async () => {
     for (const rt of closers) {
       rt.closeAll()
       rt.stopCleanup()
     }
-    rmWithRetry(dir)
+    await removeDirAfterShellsExit(dir)
   })
   return { runtime, dir, track }
 }
