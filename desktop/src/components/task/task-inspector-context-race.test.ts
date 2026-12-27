@@ -61,6 +61,10 @@ vi.mock('../../stores/session', () => {
         if (found) Object.assign(found, patch)
       }),
       isSessionCompacting: vi.fn(() => false),
+      myDevices: { localDevices: [], onlineClients: [] },
+      selectedLocalDevice: vi.fn(() => null),
+      getSessionEntity: vi.fn(() => undefined),
+      activeSession: null,
     }),
   }
 })

@@ -258,6 +258,15 @@
             </div>
             <div class="workspace-rows">
               <div
+                v-if="localDeviceDisplay"
+                class="task-workspace-row workspace-device-row"
+                :title="localDeviceTitle"
+              >
+                <DevicePlatformIcon :platform="localDeviceDisplay.platform" class="workspace-device-icon" />
+                <span class="workspace-device-name">{{ localDeviceDisplay.name }}</span>
+                <span v-if="localDeviceDisplay.online === false" class="workspace-device-offline">离线</span>
+              </div>
+              <div
                 v-if="workspace || executionMode === 'CLOUD' || isNewTask"
                 class="task-workspace-row workspace-info-row"
                 :class="{ 'is-clickable': canOpenFileManager }"
@@ -844,6 +853,7 @@ import SessionSignalWatchers from './SessionSignalWatchers.vue'
 import GitChangeList from './GitChangeList.vue'
 import EnvVarsDrawer from '../chat/EnvVarsDrawer.vue'
 import FileTree from '../file-browser/FileTree.vue'
+import DevicePlatformIcon from '../common/DevicePlatformIcon.vue'
 import type { TodoItem } from '../../types/chat'
 import type { SideTaskItem, SubagentItem, TaskPhase } from '../../stores/session'
 import type { ContextWindowInfo } from '../../types/chat'
@@ -1593,6 +1603,50 @@ const workspaceLabel = computed(() => {
   return props.workspace || ''
 })
 
+interface LocalDeviceDisplay {
+  name: string
+  platform: string | null
+  online: boolean | null
+}
+
+/**
+ * LOCAL 会话绑定的执行端设备（右侧工作区板块展示平台图标 + 设备名）。
+ * 已有会话优先取展示对象自身的绑定，子会话实体未带绑定信息时回落当前主会话；
+ * 新建态取输入区选中的本地设备。未绑定设备的遗留会话不展示。
+ */
+const localDeviceDisplay = computed<LocalDeviceDisplay | null>(() => {
+  if (props.executionMode !== 'LOCAL') return null
+  const devices = sessionStore.myDevices.localDevices
+  if (props.isNewTask) {
+    const device = sessionStore.selectedLocalDevice()
+    if (!device) return null
+    return { name: device.deviceName, platform: device.platform, online: device.online }
+  }
+  const entity = props.sessionId ? sessionStore.getSessionEntity(String(props.sessionId)) : undefined
+  const session = entity && (entity.targetDeviceId || entity.targetDeviceName)
+    ? entity
+    : sessionStore.activeSession
+  if (!session) return null
+  const bound = session.targetDeviceId
+    ? devices.find((item) => item.deviceId === session.targetDeviceId)
+    : undefined
+  const name = (bound?.deviceName || session.targetDeviceName || '').trim()
+  if (!name && !session.targetDeviceId) return null
+  return {
+    name: name || '本地设备',
+    platform: bound?.platform ?? session.platform ?? null,
+    online: session.targetDeviceOnline ?? bound?.online ?? null,
+  }
+})
+
+const localDeviceTitle = computed(() => {
+  const device = localDeviceDisplay.value
+  if (!device) return undefined
+  if (device.online === false) return `${device.name} · 离线`
+  if (device.online === true) return `${device.name} · 在线`
+  return device.name
+})
+
 const workspaceHovered = ref(false)
 
 function copyWorkspace() {
@@ -2181,6 +2235,38 @@ function onResizeStart(e: MouseEvent | TouchEvent) {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* 本地会话的设备行：平台图标 + 设备名，离线时补状态提示 */
+.workspace-device-row {
+  padding: 4px 2px 0;
+  gap: 6px;
+}
+
+.workspace-device-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--panel-muted);
+}
+
+.workspace-device-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--panel-ink);
+  letter-spacing: var(--aw-tracking);
+}
+
+.workspace-device-offline {
+  flex-shrink: 0;
+  font-size: var(--panel-text-micro);
+  line-height: 18px;
+  color: var(--panel-amber);
 }
 
 .task-workspace-row {
