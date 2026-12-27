@@ -26,7 +26,7 @@ npm run build   # 产物在 dist/
 - 入口通过 `src/compat/polyfills.ts` 按需引入 `core-js` polyfill（`Promise.allSettled`、`Promise.withResolvers`、`Array.prototype.flatMap`、`Object.fromEntries`、`Object.hasOwn`、`queueMicrotask` 等）与 `ResizeObserver` 兜底。
 - 构建期由 `legacyUnicodeRegexPlugin` 改写 `marked`、`highlight.js`（xml / python / haskell）与 Element Plus 中的 `\p{...}` Unicode 属性转义正则。
 - 旧内核下登录、列表、详情、表单与 Markdown 渲染可用；PDF 预览与 Mermaid 图表依赖较新 API，不保证可用（mermaid 加载失败时保留源码块）。flex `gap`、`color-mix()`、`:has()` 等样式会降级，新浏览器不受影响。
-- 构建产物会同时生成现代与 legacy 两套 chunk（`dist` 体积约翻倍、构建时间明显变长）；新增或升级依赖时，如引入含 `\p{...}` 正则的模块，需要确认是否加入该转换插件。
+- 构建产物会同时生成现代与 legacy 两套 chunk（`dist` 体积约翻倍、构建约 1.5–2 分钟）；需要 **vite ≥ 8.1.4**——更早的 8.0.x 不支持 legacy chunk 的 oxc 压缩会回退 terser，构建慢一倍以上，请勿降级；新增或升级依赖时，如引入含 `\p{...}` 正则的模块，需要确认是否加入该转换插件。
 
 ## 时间展示
 
