@@ -6,6 +6,7 @@ import {
   formatSidebarTime,
   groupAvatarTone,
   groupKindLabel,
+  localGroupDeviceName,
   resolveSidebarStatus,
   sessionAvatarText,
   avatarMarkLines,
@@ -249,5 +250,36 @@ describe('列表过滤的行文本（技术方案 2026-12-20）', () => {
     expect(filterSnippetText(null)).toBe('')
     expect(filterSnippetText('【用户消息】\n张三：登录一直\n失败')).toBe('登录一直 失败')
     expect(filterSnippetText('登录一直失败')).toBe('登录一直失败')
+  })
+})
+
+describe('本地工作区分组设备名（名称后括号内容）', () => {
+  it('非 LOCAL 分组不显示设备名', () => {
+    expect(localGroupDeviceName('CLOUD:/a', [{ targetDeviceId: 'd1', targetDeviceName: 'Mac' }])).toBeNull()
+    expect(localGroupDeviceName('SHARED:1', [{ targetDeviceId: 'd1', targetDeviceName: 'Mac' }])).toBeNull()
+  })
+
+  it('优先用设备清单里的最新名称，缺省回落会话绑定快照', () => {
+    const sessions = [
+      { targetDeviceId: 'd1', targetDeviceName: '旧名字' },
+      { targetDeviceId: 'd2', targetDeviceName: 'Linux 机' },
+    ]
+    expect(localGroupDeviceName('LOCAL:/a', sessions, [
+      { deviceId: 'd1', deviceName: '书房 Mac' },
+    ])).toBe('书房 Mac、Linux 机')
+  })
+
+  it('未绑定设备的遗留会话不显示设备名；绑定但名称缺失兜底「本地设备」', () => {
+    expect(localGroupDeviceName('LOCAL:/legacy', [{ targetDeviceName: null }], [])).toBeNull()
+    expect(localGroupDeviceName('LOCAL:/legacy', [], [])).toBeNull()
+    expect(localGroupDeviceName('LOCAL:/new', [{ targetDeviceId: 'd9', targetDeviceName: null }], [])).toBe('本地设备')
+  })
+
+  it('同组多会话同一设备只显示一次', () => {
+    const sessions = [
+      { targetDeviceId: 'd1', targetDeviceName: 'Mac' },
+      { targetDeviceId: 'd1', targetDeviceName: 'Mac' },
+    ]
+    expect(localGroupDeviceName('LOCAL:/a', sessions, [])).toBe('Mac')
   })
 })

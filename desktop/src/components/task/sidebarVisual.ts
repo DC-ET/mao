@@ -43,6 +43,40 @@ export function groupAvatarTone(
  * 头像字：中文取首字；以 1–2 个拉丁字母开头（如 ET快跑）取这组字母；
  * 更长的英文名取首字母（workspace → W）。
  */
+/** 本地工作区设备名来源：会话上的绑定快照。 */
+export interface LocalGroupDeviceSource {
+  targetDeviceId?: string | null
+  targetDeviceName?: string | null
+}
+
+export interface LocalDeviceNameSource {
+  deviceId: string
+  deviceName: string
+}
+
+/**
+ * 本地工作区（LOCAL: 分组）名称后括号里的设备名：
+ * 优先用设备清单里的最新名称（用户重命名后即时生效），没有时回落会话快照；
+ * 绑定过设备但名称缺失时兜底「本地设备」。同组出现多台设备时按出现顺序去重并用「、」连接。
+ * 非本地分组返回 null。
+ */
+export function localGroupDeviceName(
+  key: string,
+  sessions?: ReadonlyArray<LocalGroupDeviceSource> | null,
+  devices?: ReadonlyArray<LocalDeviceNameSource> | null,
+): string | null {
+  if (!key.startsWith('LOCAL:')) return null
+  const names: string[] = []
+  for (const session of sessions ?? []) {
+    const id = (session.targetDeviceId ?? '').trim()
+    const bound = id ? devices?.find((item) => item.deviceId === id) : undefined
+    const name = (bound?.deviceName || session.targetDeviceName || '').trim()
+    const display = name || (id ? '本地设备' : '')
+    if (display && !names.includes(display)) names.push(display)
+  }
+  return names.length > 0 ? names.join('、') : null
+}
+
 export function avatarMark(name: string): string {
   const text = name.trim()
   if (!text) return '?'

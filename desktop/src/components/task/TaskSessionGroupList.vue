@@ -68,11 +68,17 @@
                 @click.stop
                 @blur="onGroupRenameBlur"
               />
-              <span
-                v-else
-                class="row-title group-label"
-                :title="groupAliasTooltip(item.group.key)"
-              >{{ item.group.label }}</span>
+              <span v-else class="group-title-line">
+                <span
+                  class="row-title group-label"
+                  :title="groupAliasTooltip(item.group.key)"
+                >{{ item.group.label }}</span>
+                <span
+                  v-if="item.group.deviceName"
+                  class="group-device-name"
+                  :title="`设备：${item.group.deviceName}`"
+                >（{{ item.group.deviceName }}）</span>
+              </span>
               <span class="row-time">{{ groupTime(item.group.sessions) }}</span>
             </span>
             <span class="row-bottom">
@@ -137,7 +143,7 @@ import {
 
 const props = defineProps<{
   loading: boolean
-  groupedSessions: { key: string; label: string; sessions: Session[] }[]
+  groupedSessions: { key: string; label: string; deviceName?: string | null; sessions: Session[] }[]
   renamingGroupKey: string | null
   renamingValue: string
   activeSessionId: string | null
@@ -175,7 +181,7 @@ const emptyHint = computed(() => {
   return '暂无任务'
 })
 
-type GroupItem = { key: string; label: string; sessions: Session[] }
+type GroupItem = { key: string; label: string; deviceName?: string | null; sessions: Session[] }
 /** 可辨识联合：fold 为折叠区入口行占位，group 为分组行。 */
 type RenderItem = { kind: 'fold'; count: number; pendingCount: number } | { kind: 'group'; group: GroupItem }
 

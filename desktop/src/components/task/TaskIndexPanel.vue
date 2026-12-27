@@ -624,7 +624,7 @@ import TaskSidebarSessionRow from './TaskSidebarSessionRow.vue'
 import TaskSidebarAvatar from './TaskSidebarAvatar.vue'
 import TaskContextMenu from './TaskContextMenu.vue'
 import ShareDialog from './ShareDialog.vue'
-import { avatarMark, groupAvatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
+import { avatarMark, groupAvatarTone, compareGroupsByRecentActivity, compareSessionsByRecentActivity, isActionableStatus, localGroupDeviceName, resolveSidebarStatus, type SidebarStatus } from './sidebarVisual'
 import { downloadSessionJsonl } from '../../utils/sessionShare'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import { uploadImages } from '../../utils/imageUpload'
@@ -2061,6 +2061,7 @@ const groupedSessions = computed(() => {
         ? { title: sessionStore.getGroupMeta(key)?.label ?? '', agentName: null }
         : sessions[0],
     ),
+    deviceName: localGroupDeviceName(key, sessions, sessionStore.myDevices?.localDevices),
     // 任务树活跃（自身 / 边路在跑、待审批、待回答）优先 → 树活跃时间 DESC（与展示同源）→ id DESC
     sessions: sortSessionsInGroup(sessions, treeActiveIds)
   }))

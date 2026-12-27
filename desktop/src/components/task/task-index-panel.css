@@ -762,6 +762,31 @@
   min-width: 0;
 }
 
+/* 本地工作区名称行：名称后紧跟「（设备名称）」，放不下时各自省略 */
+.task-index-panel .group-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.task-index-panel .group-title-line .group-label {
+  flex: 0 1 auto;
+}
+
+.task-index-panel .group-device-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--panel-text-micro);
+  font-weight: 400;
+  line-height: 19px;
+  color: var(--panel-muted);
+}
+
 .task-index-panel .row-avatar-wrap {
   position: relative;
   display: inline-flex;

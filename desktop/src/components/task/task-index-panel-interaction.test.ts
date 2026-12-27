@@ -150,6 +150,7 @@ const store = reactive({
   activeStreaming: false,
   activeThinking: false,
   activeSession: null,
+  myDevices: { localDevices: [] as any[], onlineClients: [] as any[] },
   reset: vi.fn(),
 })
 vi.mock('../../stores/session', () => ({
@@ -278,6 +279,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   mockPanelWidth = 280
   store.sessions = []
+  store.myDevices = { localDevices: [], onlineClients: [] }
   store.activeSessionId = null
   foldedGroupsRef.current = new Set<string>()
   foldGroupSpy.mockClear()
@@ -1139,6 +1141,35 @@ describe('TaskIndexPanel 右键菜单外点首击不穿透', () => {
     rowEl(host, '1').click()
     await tick()
     expect(routerPush).toHaveBeenCalledWith('/tasks/1')
+    app.unmount()
+  })
+})
+
+describe('TaskIndexPanel 本地工作区设备名', () => {
+  it('LOCAL 分组在工作区名称后展示（设备名称），优先设备清单最新名', async () => {
+    store.myDevices = {
+      localDevices: [{ deviceId: 'dev-1', deviceName: '书房 Mac' }],
+      onlineClients: [],
+    }
+    store.sessions = [
+      { ...row('1'), executionMode: 'LOCAL', workspace: '/Users/me/default', targetDeviceId: 'dev-1', targetDeviceName: '旧名字' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    const header = q(host, '.pane-groups .group-header')!
+    expect(header.querySelector('.group-label')!.textContent).toBe('default')
+    expect(header.querySelector('.group-device-name')!.textContent).toBe('（书房 Mac）')
+    app.unmount()
+  })
+
+  it('非 LOCAL 分组不追加括号设备名', async () => {
+    store.sessions = [
+      { ...row('1'), targetDeviceId: 'dev-1', targetDeviceName: '书房 Mac' },
+    ]
+    const { host, app } = mountPanel()
+    await tick()
+    const header = q(host, '.pane-groups .group-header')!
+    expect(header.querySelector('.group-device-name')).toBeNull()
     app.unmount()
   })
 })
