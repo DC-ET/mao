@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "build": "node scripts/run-parallel.cjs \"vue-tsc -b\" \"vite build\"",
     "test": "vitest run",
     "preview": "vite preview"
   },
