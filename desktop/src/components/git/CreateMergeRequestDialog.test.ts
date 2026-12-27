@@ -269,4 +269,31 @@ describe('CreateMergeRequestDialog', () => {
     expect(openBtn?.disabled).toBe(true)
     unmount()
   })
+
+  it('已识别主机上源分支名 URL 不安全时给「分支名」原因，不误报未识别平台', async () => {
+    // github.com 已内置识别；源分支含空格过不了 URL 安全口径
+    const { host, unmount } = await mountDialog({ upstream: 'origin/bad name' })
+    expect(text(host)).toContain('bad name')
+    expect(text(host)).toContain('源分支名含空白或非法字符')
+    expect(text(host)).not.toContain('未识别该托管平台')
+    unmount()
+  })
+
+  it('取消勾选「记住此主机的设置」撤销本会话写入的覆盖', async () => {
+    const corpRemotes: GitRemoteInfo[] = [{ name: 'origin', fetchUrl: 'https://***@git.corp.local/team/repo.git', pushUrl: '' }]
+    const { host, unmount } = await mountDialog({ remotes: corpRemotes })
+    // 选 GitLab：写入覆盖表
+    const radios = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    radios.find((r) => r.parentElement?.textContent?.includes('GitLab'))!.checked = true
+    radios.find((r) => r.parentElement?.textContent?.includes('GitLab'))!.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(mocks.saved).toHaveLength(1)
+    // 取消勾选：本会话写入的覆盖被清除
+    const remember = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    remember.checked = false
+    remember.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(mocks.cleared).toContain('git.corp.local')
+    unmount()
+  })
 })

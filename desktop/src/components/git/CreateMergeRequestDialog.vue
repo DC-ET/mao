@@ -292,6 +292,9 @@ const urlUnavailableReason = computed(() => {
   if (!parsedRemote.value) return '当前仓库没有可识别的远端地址'
   if (!effectiveTarget.value) return '请先选择目标分支'
   if (effectiveTarget.value === sourceBranch.value) return '目标分支不能与源分支相同'
+  // 远端已识别但分支名过不了 URL 安全口径（含空格等）：与「未识别平台」区分，避免误导性死胡同
+  if (!isUrlSafeRefName(sourceBranch.value)) return '源分支名含空白或非法字符，无法构造地址'
+  if (!isUrlSafeRefName(effectiveTarget.value)) return '目标分支名含空白或非法字符，无法构造地址'
   return '未识别该托管平台，请指定平台类型或填写模板'
 })
 
@@ -368,18 +371,28 @@ watch(
   { immediate: true },
 )
 
-// 记住主机设置：平台类型或模板变化时写覆盖表
+// 记住主机设置：平台类型或模板变化时写覆盖表；取消勾选时撤销本会话写入的覆盖
+const sessionSavedHost = ref('')
 watch(
   [rememberHost, selectedKind, templateInput],
   ([remember, kind, tpl]) => {
     if (!remember || !hostKey.value || rememberedOverride.value) return
     if (kind) {
       saveMergeRequestOverride(hostKey.value, { kind: kind as MergeRequestHostKind })
+      sessionSavedHost.value = hostKey.value
     } else if (tpl && !templateError.value) {
       saveMergeRequestOverride(hostKey.value, { template: tpl })
+      sessionSavedHost.value = hostKey.value
     }
   },
 )
+
+// 本来就有历史记忆的覆盖走「清除」入口，取消勾选只撤销本会话写入的
+watch(rememberHost, (remember) => {
+  if (remember || !sessionSavedHost.value) return
+  clearMergeRequestOverride(sessionSavedHost.value)
+  sessionSavedHost.value = ''
+})
 
 const kindOptions: Array<{ value: MergeRequestHostKind; label: string }> = [
   { value: 'github', label: 'GitHub' },

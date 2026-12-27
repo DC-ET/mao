@@ -179,12 +179,13 @@ export function buildMergeRequestUrl(input: {
   }
 
   if (override && 'template' in override) {
-    // 自定义模板：协议由用户写全（校验时已限制 http/https），占位符统一 encode
+    // 自定义模板：协议由用户写全（校验时已限制 http/https），占位符统一 encode；
+    // 同名占位符可多次出现，必须全局替换，否则第二个 {source} 会原样留在地址里
     const url = override.template
-      .replace('{host}', remote.host)
-      .replace('{path}', remote.path)
-      .replace('{source}', sourceEncoded)
-      .replace('{target}', targetEncoded)
+      .replace(/\{host\}/g, remote.host)
+      .replace(/\{path\}/g, remote.path)
+      .replace(/\{source\}/g, sourceEncoded)
+      .replace(/\{target\}/g, targetEncoded)
     if (!/^https?:\/\//i.test(url)) return null
     try {
       const parsed = new URL(url)

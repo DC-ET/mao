@@ -167,6 +167,17 @@ describe('buildMergeRequestUrl', () => {
     ).toBe('https://git.corp.local/feat/main')
   })
 
+  it('自定义模板同名占位符多次出现时全部替换', () => {
+    expect(
+      buildMergeRequestUrl({
+        remoteUrl: 'git@github.com:org/repo.git',
+        source: 'feat',
+        target: 'main',
+        override: { template: 'https://git.corp.local/{source}?from={source}&to={target}' },
+      }),
+    ).toBe('https://git.corp.local/feat?from=feat&to=main')
+  })
+
   it('未识别主机且无覆盖返回 null', () => {
     expect(buildMergeRequestUrl({ remoteUrl: 'git@git.corp.local:team/repo.git', source: 'feat', target: 'main' })).toBeNull()
   })
