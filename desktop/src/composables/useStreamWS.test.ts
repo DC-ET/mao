@@ -1102,6 +1102,98 @@ describe('useStreamWS 后台子代理完成通知（assistant_message_saved）',
     }
   })
 
+  it('唤醒回复已有实时临时气泡时不重复插入，改为派发无 hasToolRounds 的接管事件并清错误', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('9')
+
+    const store = useSessionStore()
+    store.setExecutionError('9', '旧错误')
+    store.setMessages('9', [
+      { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-27 10:00:00' } satisfies ChatMessageLike,
+    ])
+    // 本端实时流已建出临时 assistant 气泡（streaming 登记命中），唤醒回复正显示在里面
+    const live = store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '发现一个风险，正在确认')
+
+    const events: CustomEvent[] = []
+    const onSaved = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onSaved)
+    try {
+      noticeFrame({
+        messageId: 951,
+        content: '发现一个需要确认的风险：是否允许进入下一阶段？',
+        // 故意不带 hasToolRounds：纯文本无工具轮的唤醒回复也必须走接管（旧门槛会早退）
+        metadata: {
+          backgroundReviewRunId: 'run-wake-live',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-wake-live',
+            subagents: [
+              { eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' },
+            ],
+          },
+        },
+      })
+
+      // 不调 insertPersistedAssistantMessage：持久化消息不插入，避免与实时气泡并存重复
+      expect(store.getMessages('9').some(m => String(m.id) === '951')).toBe(false)
+      // 实时临时气泡仍是本地副本，等待面板 fetchMessages 用 REST 权威版本替换
+      expect(store.getMessages('9').some(m => String(m.id) === live.id)).toBe(true)
+      // 唤醒回复的执行错误横幅照常清除（无论是否走插入分支）
+      expect(store.sessionExecutionErrors.get('9')).toBeUndefined()
+      // 派发接管事件：detail 不带 hasToolRounds，ChatPanel/SideChatPanel 匹配会话后即 fetchMessages
+      expect(events).toHaveLength(1)
+      expect(events[0].detail).toEqual({ sessionId: '9', messageId: '951' })
+      expect((events[0].detail as Record<string, unknown>).hasToolRounds).toBeUndefined()
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onSaved)
+    }
+  })
+
+  it('唤醒回复无实时气泡（IM/未订阅/断线补齐）时仍走原插入；无 hasToolRounds 不派发接管事件', async () => {
+    const { connect, subscribe } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    await subscribe('9')
+
+    const store = useSessionStore()
+    // a1 是已持久化形态（非 msg_ 临时前缀、无 streaming/finished 登记）：无未接管实时气泡
+    store.setMessages('9', [
+      { id: 'u1', role: 'user', content: '审查一下', createdAt: '2026-12-27 10:00:00' } satisfies ChatMessageLike,
+      { id: 'a1', role: 'assistant', content: '已收到。', createdAt: '2026-12-27 10:00:05' } satisfies ChatMessageLike,
+    ])
+
+    const events: CustomEvent[] = []
+    const onSaved = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onSaved)
+    try {
+      noticeFrame({
+        messageId: 952,
+        content: '唤醒回复（本端无实时气泡，直接插入持久化消息）',
+        metadata: {
+          backgroundReviewRunId: 'run-wake-no-live',
+          triggerSource: {
+            type: 'subagent_result_wakeup',
+            runId: 'run-wake-no-live',
+            subagents: [],
+          },
+        },
+      })
+
+      const msgs = store.getMessages('9')
+      expect(msgs.some(m => String(m.id) === '952')).toBe(true)
+      expect(msgs.find(m => String(m.id) === '952')?.content).toContain('直接插入')
+      // 无实时气泡且无 hasToolRounds：插入即唯一副本，不派发接管拉取事件（保持原事件门槛）
+      expect(events).toHaveLength(0)
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onSaved)
+    }
+  })
+
   // 回归（用户截图反馈）：4 张后台子代理完成卡片出现在时间线最前面，提问被挤到回复下面。
   // 触发路径：用户先发出提问（会话跑起来），再打开/刷新这个会话的标签页（边路任务 Tab 最常见），
   // 本地缓存是空的，fetchMessages 还没回来；后端又把流式事件广播给该用户所有连接（不按
@@ -1248,6 +1340,220 @@ describe('useStreamWS 后台子代理完成通知（assistant_message_saved）',
     expect(store.getMessages('9').map(m => m.id)).toEqual(['u1', 'm1', 'm2', '901', 'm3', streaming.id])
     // 同一轮回复仍在同一条 tracked 气泡里追加，没有被拆成两段
     expect(streaming.content).toBe('主线还在输出')
+  })
+})
+
+describe('useStreamWS 唤醒 live trigger 归属切换（session_status / session_snapshot）', () => {
+  const wakeupTrigger = {
+    type: 'subagent_result_wakeup',
+    runId: 'run-wake-1',
+    subagents: [
+      { eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' },
+    ],
+  }
+  const wakeupTrigger2 = {
+    type: 'subagent_result_wakeup',
+    runId: 'run-wake-2',
+    subagents: [
+      { eventId: 13, executionId: 8, childSessionId: 43, name: '资料整理', outcome: 'COMPLETED' },
+    ],
+  }
+
+  const deliver = (msg: Record<string, unknown>) =>
+    sockets[0].onmessage?.({ target: sockets[0], data: JSON.stringify(msg) })
+  const status = (data: Record<string, unknown>) =>
+    deliver({ type: 'session_status', sessionId: 9, data })
+  const snapshot = (data: Record<string, unknown>) =>
+    deliver({ type: 'session_snapshot', sessionId: 9, data })
+
+  async function connectWs() {
+    const { connect } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+  }
+
+  it('带合法 wakeupTrigger 的 RUNNING 写入 live trigger 并记归属 executionId', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    status({ phase: 'RUNNING', executionId: 'exec-wake-1', wakeupTrigger })
+    const record = store.getWakeupTriggerRecord('9')
+    expect(record?.executionId).toBe('exec-wake-1')
+    expect(record?.trigger.runId).toBe('run-wake-1')
+    expect(store.getWakeupTrigger('9')?.subagents[0]?.name).toBe('验收风险检查')
+  })
+
+  it('同一 executionId 的非终态帧（RESUMING/重复 RUNNING/恢复）缺 trigger 时保留不清空', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+    // 同一唤醒 run 的后续相位帧不带 trigger 字段
+    status({ phase: 'RESUMING', executionId: 'e1' })
+    expect(store.getWakeupTriggerRecord('9')?.executionId).toBe('e1')
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+    // 重复 RUNNING（他端对同 run 的相位广播）同样保留
+    status({ phase: 'RUNNING', executionId: 'e1' })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+  })
+
+  it('仅当帧 executionId 与归属 id 不同（新执行）且无/非法 trigger 时才清空', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+    // 新执行 e2 的普通 RUNNING 不带 trigger：归属切换＝新 run 绑定，清空旧唤醒 trigger
+    status({ phase: 'RUNNING', executionId: 'e2' })
+    expect(store.getWakeupTrigger('9')).toBeNull()
+    expect(store.getWakeupTriggerRecord('9')).toBeNull()
+
+    // 非法 trigger 字段（parse 返回 null）+ 又一个新 executionId e3：同样按新执行清空
+    status({ phase: 'RUNNING', executionId: 'e3', wakeupTrigger: { type: 'not-a-wakeup' } })
+    // e3 无本地 record（e2 已清空），先造 e3 归属再用 e4 异 id 非法帧验证清空
+    status({ phase: 'RUNNING', executionId: 'e3', wakeupTrigger })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+    status({ phase: 'RUNNING', executionId: 'e4', wakeupTrigger: { type: 'bad' } })
+    expect(store.getWakeupTrigger('9')).toBeNull()
+  })
+
+  it('不带 executionId 的审批 WAITING_APPROVAL / 审批后恢复 RUNNING 一律不动 live trigger', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+    // ApprovalRegistry 审批帧只发 {phase, sessionType}，无 executionId
+    status({ phase: 'WAITING_APPROVAL', sessionType: 'MAIN' })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+    // 审批后恢复 RUNNING 同样无 executionId
+    status({ phase: 'RUNNING' })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+  })
+
+  it('终态清空 live trigger；COMPLETED 且曾有 trigger 时派发无 messageId 的接管事件', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    const events: CustomEvent[] = []
+    const onEvt = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onEvt)
+    try {
+      status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+      events.length = 0
+      status({ phase: 'COMPLETED', executionId: 'e1' })
+      expect(store.getWakeupTrigger('9')).toBeNull()
+      expect(store.getWakeupTriggerRecord('9')).toBeNull()
+      expect(events).toHaveLength(1)
+      // 终态补偿事件不带 messageId / hasToolRounds，由面板匹配会话后 fetchMessages
+      expect(events[0].detail).toEqual({ sessionId: '9' })
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onEvt)
+    }
+  })
+
+  it('FAILED/CANCELLED 终态清空 trigger 但不派发 COMPLETED 接管事件', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    const events: CustomEvent[] = []
+    const onEvt = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onEvt)
+    try {
+      status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+      status({ phase: 'FAILED', executionId: 'e1' })
+      expect(store.getWakeupTrigger('9')).toBeNull()
+      expect(events).toHaveLength(0)
+
+      // 重新起唤醒 run 后用户取消：CANCELLED 同样清空但不派发成功接管
+      status({ phase: 'RUNNING', executionId: 'e2', wakeupTrigger })
+      expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+      status({ phase: 'CANCELLED', executionId: 'e2' })
+      expect(store.getWakeupTrigger('9')).toBeNull()
+      expect(events).toHaveLength(0)
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onEvt)
+    }
+  })
+
+  it('错过 RUNNING trigger 的共享成员收到带 backgroundReview 标记的唤醒 COMPLETED fanout 帧时仍派发接管', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    // 晚加入/错过 RUNNING：本地无 wakeupTrigger 记录（RUNNING e1 不带 trigger 或重连后未回放），
+    // 但唤醒 run 的 delta 经共享工作区 fanout 到达，本端仍建了实时流式气泡。
+    status({ phase: 'RUNNING', executionId: 'e1' })
+    store.setMessages('9', [
+      { id: 'u1', role: 'user', content: '子代理结果回传', createdAt: '2026-12-27 10:00:00' },
+    ])
+    const live = store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '唤醒回复正文')
+    expect(store.getWakeupTrigger('9')).toBeNull()
+
+    const events: CustomEvent[] = []
+    const onEvt = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onEvt)
+    try {
+      // 唤醒终态 fanout 帧：后端 broadcastBackgroundReviewStatus 仅唤醒 run 下发，带 backgroundReview:true。
+      // 靠帧标记（而非「有气泡」猜测）覆盖 hadTrigger=false 的晚加入共享成员。
+      status({ phase: 'COMPLETED', executionId: 'e1', backgroundReview: true })
+      expect(store.streamingAssistantMessageIds.has('9')).toBe(false)
+      expect(events).toHaveLength(1)
+      expect(events[0].detail).toEqual({ sessionId: '9' })
+      expect(live.id).toMatch(/^msg_/)
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onEvt)
+    }
+  })
+
+  it('普通（非唤醒）执行 COMPLETED 即使有实时流式气泡也不派发唤醒接管事件', async () => {
+    await connectWs()
+    const store = useSessionStore()
+    // 普通用户发送的执行：RUNNING/COMPLETED 均无 wakeupTrigger、无 backgroundReview 标记。
+    status({ phase: 'RUNNING', executionId: 'e-normal' })
+    store.setMessages('9', [
+      { id: 'u1', role: 'user', content: '写个快排', createdAt: '2026-12-27 10:00:00' },
+    ])
+    store.ensureStreamingAssistantMessage('9')
+    store.appendDelta('9', '普通回复正文')
+    expect(store.getWakeupTrigger('9')).toBeNull()
+
+    const events: CustomEvent[] = []
+    const onEvt = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('mao:background-review-saved', onEvt)
+    try {
+      status({ phase: 'COMPLETED', executionId: 'e-normal' })
+      // 普通完成也有 finished 流式气泡；旧宽 OR「hadTrigger || 有气泡」会误判为唤醒并多一次
+      // REST 拉取。收窄后仅唤醒 trigger/唤醒帧标记才补偿，普通完成零事件。
+      expect(events).toHaveLength(0)
+    } finally {
+      window.removeEventListener('mao:background-review-saved', onEvt)
+    }
+  })
+
+  it('session_snapshot 终态清空 trigger；活动相位同 id 保留/校正、异 id 覆盖、无 id 保留', async () => {
+    await connectWs()
+    const store = useSessionStore()
+
+    // 终态快照清空
+    status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+    snapshot({ phase: 'COMPLETED', executionId: 'e1' })
+    expect(store.getWakeupTrigger('9')).toBeNull()
+
+    // 活动快照同 executionId 但不带 trigger（审批/恢复时序）：保留本地现值
+    status({ phase: 'RUNNING', executionId: 'e1', wakeupTrigger })
+    snapshot({ phase: 'RUNNING', executionId: 'e1' })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
+
+    // 同 id 快照带回合法 trigger：校正写入
+    snapshot({ phase: 'WAITING_APPROVAL', executionId: 'e1', wakeupTrigger: wakeupTrigger2 })
+    expect(store.getWakeupTriggerRecord('9')?.executionId).toBe('e1')
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-2')
+
+    // 活动快照不带 executionId（审批/恢复）：保留现值
+    snapshot({ phase: 'WAITING_APPROVAL' })
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-2')
+
+    // 重连到新执行 e2 的活动快照不带 trigger：异 id 覆盖清空
+    snapshot({ phase: 'RUNNING', executionId: 'e2' })
+    expect(store.getWakeupTrigger('9')).toBeNull()
+
+    // 异 id 快照带回合法 trigger：覆盖为新归属
+    snapshot({ phase: 'RUNNING', executionId: 'e3', wakeupTrigger })
+    expect(store.getWakeupTriggerRecord('9')?.executionId).toBe('e3')
+    expect(store.getWakeupTrigger('9')?.runId).toBe('run-wake-1')
   })
 })
 

@@ -28,14 +28,11 @@ function parseSubagentItem(raw: unknown): SubagentResultTriggerItem | null {
 }
 
 /**
- * 严格从服务端持久化的 `message.metadata.triggerSource` 提取子代理结果唤醒来源。
- * 绝不通过正文关键词或正则猜测触发来源；无元数据的旧消息一律返回 null 按普通消息展示。
+ * 严格校验并解析一份唤醒 trigger 载荷（持久化 `metadata.triggerSource` 或 WS
+ * `session_status`/`session_snapshot` 的 `wakeupTrigger` 字段共用同一口径）。
+ * 绝不通过正文关键词或正则猜测；形状非法返回 null。
  */
-export function getSubagentWakeupTrigger(message?: ChatMessage | null): SubagentResultWakeupTrigger | null {
-  if (!message || message.role !== 'assistant') return null
-  const meta = message.metadata
-  if (!meta || typeof meta !== 'object') return null
-  const raw = (meta as { triggerSource?: unknown }).triggerSource
+export function parseSubagentWakeupTrigger(raw: unknown): SubagentResultWakeupTrigger | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const node = raw as Record<string, unknown>
   if (node.type !== 'subagent_result_wakeup') return null
@@ -47,6 +44,17 @@ export function getSubagentWakeupTrigger(message?: ChatMessage | null): Subagent
     runId,
     subagents,
   }
+}
+
+/**
+ * 严格从服务端持久化的 `message.metadata.triggerSource` 提取子代理结果唤醒来源。
+ * 绝不通过正文关键词或正则猜测触发来源；无元数据的旧消息一律返回 null 按普通消息展示。
+ */
+export function getSubagentWakeupTrigger(message?: ChatMessage | null): SubagentResultWakeupTrigger | null {
+  if (!message || message.role !== 'assistant') return null
+  const meta = message.metadata
+  if (!meta || typeof meta !== 'object') return null
+  return parseSubagentWakeupTrigger((meta as { triggerSource?: unknown }).triggerSource)
 }
 
 /**

@@ -292,6 +292,7 @@ export function useMessageRounds(
   messages: Ref<ChatMessage[]>,
   sending: Ref<boolean>,
   preserveMessageIds?: Ref<ReadonlySet<string>>,
+  liveTriggerSource?: Ref<SubagentResultWakeupTrigger | null>,
 ) {
   const roundsExpanded = ref<Record<string, boolean>>({})
 
@@ -366,6 +367,14 @@ export function useMessageRounds(
     // 不能因此把已经写完的主代理过程继续平铺，直到子代理也结束。
     // 本地 msg_<时间戳>_assistant 或答复之后又起了新的流式气泡，仍按执行中展示。
     if (last.finalReply && isPersistedId(last.finalReply.id) && !roundHasLiveMessage(last)) return null
+    // 执行期 live 唤醒 trigger 兜底（设计 §3.2-3）：round 自身无持久化 triggerSource（中间
+    // 工具轮不写 metadata、最终回复尚未被 REST 接管）时，用 WS 帧下发的会话级 live trigger
+    // 在 active round 上显示分隔条；buildRound 已从 reply/steps/trailing 解析出的持久化
+    // trigger 始终优先，live 仅在 round.triggerSource 为空时兜底，返回副本不污染 messageRounds。
+    const liveTrigger = liveTriggerSource?.value
+    if (!last.triggerSource && liveTrigger) {
+      return { ...last, triggerSource: liveTrigger }
+    }
     return last
   })
 

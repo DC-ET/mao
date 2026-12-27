@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../types/chat'
-import { formatSubagentWakeupText, getSubagentWakeupTrigger } from './messageTriggerSource'
+import { formatSubagentWakeupText, getSubagentWakeupTrigger, parseSubagentWakeupTrigger } from './messageTriggerSource'
 
 function assistantMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -90,5 +90,82 @@ describe('getSubagentWakeupTrigger', () => {
     }))
     expect(trigger).not.toBeNull()
     expect(formatSubagentWakeupText(trigger!)).toBe('子代理已回传结果 · 自动唤醒主代理')
+  })
+})
+
+describe('parseSubagentWakeupTrigger（metadata 与 WS 载荷共用严格校验）', () => {
+  const validRaw = {
+    type: 'subagent_result_wakeup',
+    runId: 'run-ws-1',
+    subagents: [
+      { eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' },
+    ],
+  }
+
+  it('合法载荷解析为规范化 trigger（缺省可选字段不报错）', () => {
+    expect(parseSubagentWakeupTrigger(validRaw)).toEqual({
+      type: 'subagent_result_wakeup',
+      runId: 'run-ws-1',
+      subagents: [
+        { eventId: 12, executionId: 7, childSessionId: 42, name: '验收风险检查', outcome: 'COMPLETED' },
+      ],
+    })
+
+    // 仅必填 name 的最小 item：executionId/childSessionId 走缺省，eventId/outcome 缺省不带键
+    const minimal = parseSubagentWakeupTrigger({
+      type: 'subagent_result_wakeup',
+      runId: 'r',
+      subagents: [{ name: '资料整理' }],
+    })
+    expect(minimal).toEqual({
+      type: 'subagent_result_wakeup',
+      runId: 'r',
+      subagents: [{ executionId: 0, childSessionId: null, name: '资料整理' }],
+    })
+  })
+
+  it('与持久化 metadata.triggerSource 解析结果完全一致（WS 与 metadata 同构）', () => {
+    const fromWs = parseSubagentWakeupTrigger(validRaw)
+    const fromMessage = getSubagentWakeupTrigger(assistantMsg({
+      metadata: { backgroundReviewRunId: 'run-ws-1', triggerSource: validRaw },
+    }))
+    expect(fromWs).not.toBeNull()
+    expect(fromMessage).not.toBeNull()
+    expect(fromWs).toEqual(fromMessage)
+  })
+
+  it('非法整体形状返回 null：null/非对象/数组/type 不符', () => {
+    expect(parseSubagentWakeupTrigger(null)).toBeNull()
+    expect(parseSubagentWakeupTrigger(undefined)).toBeNull()
+    expect(parseSubagentWakeupTrigger('subagent_result_wakeup')).toBeNull()
+    expect(parseSubagentWakeupTrigger([validRaw])).toBeNull()
+    expect(parseSubagentWakeupTrigger({ ...validRaw, type: 'scheduled_task' })).toBeNull()
+    expect(parseSubagentWakeupTrigger({ ...validRaw, type: undefined })).toBeNull()
+  })
+
+  it('subagents 中非法 item（缺 name/name 空白）被过滤，其余保留；runId 缺失退化为空串但不整体判 null', () => {
+    const parsed = parseSubagentWakeupTrigger({
+      type: 'subagent_result_wakeup',
+      subagents: [
+        { executionId: 1, childSessionId: 2, name: '有效子代理' },
+        { executionId: 2, childSessionId: 3, name: '   ' },
+        { executionId: 3, childSessionId: 4 },
+        null,
+        'not-an-object',
+      ],
+    })
+    expect(parsed).not.toBeNull()
+    expect(parsed?.runId).toBe('')
+    expect(parsed?.subagents).toHaveLength(1)
+    expect(parsed?.subagents[0]?.name).toBe('有效子代理')
+  })
+
+  it('subagents 非数组时按空列表处理（仍返回通用唤醒 trigger）', () => {
+    const parsed = parseSubagentWakeupTrigger({
+      type: 'subagent_result_wakeup',
+      runId: 'r',
+      subagents: 'not-a-list',
+    })
+    expect(parsed).toEqual({ type: 'subagent_result_wakeup', runId: 'r', subagents: [] })
   })
 })

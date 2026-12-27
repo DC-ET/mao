@@ -6,8 +6,47 @@ import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 import { nowDateTime, parseDateTime } from '../../utils/datetime'
 import { toRelativeWorkspacePath } from '../../utils/workspace-path'
 import { getBackgroundCompletion } from '../../utils/backgroundNotice'
+import type { SubagentResultWakeupTrigger } from '@mao/contracts'
 import type { TaskPhase } from './types'
 import type { LlmRetryInfo } from './types'
+
+/** 服务端落库消息 id 为纯数字；本地临时/乐观 id 为 msg_* / side_user_* / subagent-user-* 等。 */
+export function isPersistedMessageId(id: string | number | null | undefined): boolean {
+  return id != null && id !== '' && /^\d+$/.test(String(id))
+}
+
+/**
+ * 本地临时/乐观消息 id 前缀（与 store 内 isOptimisticUserId 同口径，另含 assistant 占位）。
+ * 真实未落库气泡一定是这些前缀；不能仅凭「非纯数字」判定——历史/测试 fixture 常用
+ * 'a1'、'u1' 等非数字字符串代表已落库消息，宽泛取反会把它们误判成临时气泡。
+ */
+const LOCAL_TEMP_ID_PREFIXES = ['msg_', 'side_user_', 'subagent-user-']
+
+export function isLocalTemporaryMessageId(id: string | number | null | undefined): boolean {
+  if (isPersistedMessageId(id)) return false
+  const value = String(id ?? '')
+  return LOCAL_TEMP_ID_PREFIXES.some(prefix => value.startsWith(prefix))
+}
+
+/**
+ * 消息列表尾部是否仍挂着一条「活的」临时 assistant 气泡（未落库、未被中断/顶掉）。
+ *
+ * 这是唤醒回复已经由实时流呈现、但持久化回复（assistant_message_saved / REST 历史）
+ * 尚未接管的本地特征：末尾 assistant 是本地临时 id，且没有被标 interrupted/superseded
+ * （失败/取消的唯一副本不算活气泡，不应触发 COMPLETED 接管拉取）。
+ */
+export function hasLiveAssistantBubbleAtTail(messages: ChatMessage[]): boolean {
+  const last = messages[messages.length - 1]
+  if (!last || last.role !== 'assistant') return false
+  if (last.interrupted === true || last.superseded === true) return false
+  return isLocalTemporaryMessageId(last.id)
+}
+
+/** live 唤醒 trigger 的会话归属记录：executionId 用于按执行归属切换/清理。 */
+export interface SessionWakeupTriggerRecord {
+  executionId: string
+  trigger: SubagentResultWakeupTrigger
+}
 
 /**
  * 气泡末尾是否有可见的回复正文（中断气泡是未落库的唯一副本时才值得单独展示）。
@@ -216,6 +255,13 @@ export function createMessageRuntimeModule(ctx: {
    * interrupted 标记。正常 COMPLETED 终态清掉；新执行 / 重拉覆盖同样清理。
    */
   const finishedStreamingAssistantMessageIds = new Map<string, string>()
+  /**
+   * 会话级 live 唤醒 trigger（子代理结果唤醒主代理），key 统一 String(sessionId)。
+   * 仅存执行期 WS 帧（session_status RUNNING / session_snapshot）下发的实时来源，
+   * 与持久化 message.metadata.triggerSource 互补；按 executionId 做归属切换，
+   * 终态 / 会话删除 / reset 时清理。ref 整体替换以保证 computed 跟随。
+   */
+  const sessionWakeupTriggers = ref<Map<string, SessionWakeupTriggerRecord>>(new Map())
   /**
    * 已被取消、且没有未落库尾部正文的工具聚合气泡。取消后新执行接管（新的
    * executionId 触发 discardStaleStreamingBubble）时据此补 superseded，让 REST
@@ -499,6 +545,10 @@ export function createMessageRuntimeModule(ctx: {
     const sid = String(sessionId)
     finishedStreamingAssistantMessageIds.delete(sid)
     pendingSupersedeBubbleIds.delete(sid)
+    // 整体替换/占位迁移/编辑回滚/历史定位：流式运行态重置，live trigger 归属一并清，
+    // 避免旧执行的唤醒来源残留到被替换的消息上下文（常规 REST 接管走 applyFetchedMessages，
+    // 不在此清，trigger 保留到终态/持久 metadata 接管）。
+    setWakeupTrigger(sid, null)
     sessionMessages.value.set(sid, messages)
     pruneClaimedLiveProgressNotes(sid)
     // 边路任务首发时占位 key（tabId）下挂着流式占位气泡；side_session_created 后用
@@ -1304,6 +1354,41 @@ export function createMessageRuntimeModule(ctx: {
     finishedStreamingAssistantMessageIds.delete(String(sessionId))
   }
 
+  // --- 子代理结果唤醒：会话级 live trigger（执行期，按 executionId 归属） ---
+
+  /** 整体替换 Map 以触发 ref 响应（Pinia setup store 暴露的是 ref，Map 原地 set 不被追踪）。 */
+  function setWakeupTrigger(sessionId: string, record: SessionWakeupTriggerRecord | null) {
+    const sid = String(sessionId)
+    const next = new Map(sessionWakeupTriggers.value)
+    if (record == null) next.delete(sid)
+    else next.set(sid, record)
+    sessionWakeupTriggers.value = next
+  }
+
+  /** 仅返回 trigger 本体（供 useMessageRounds 兜底）；无记录返回 null。 */
+  function getWakeupTrigger(sessionId: string): SubagentResultWakeupTrigger | null {
+    return sessionWakeupTriggers.value.get(String(sessionId))?.trigger ?? null
+  }
+
+  /** 返回含 executionId 的完整归属记录（供 useStreamWS 做归属切换/终态判断）。 */
+  function getWakeupTriggerRecord(sessionId: string): SessionWakeupTriggerRecord | null {
+    return sessionWakeupTriggers.value.get(String(sessionId)) ?? null
+  }
+
+  /**
+   * 该会话是否仍存在「未被 REST 接管」的实时/临时 assistant 气泡：
+   *  - 流式登记（streaming / message_end 收尾暂存）命中；或
+   *  - 消息列表末尾有非持久化 id、且未被标 interrupted/superseded 的 assistant 气泡。
+   * 用于 assistant_message_saved 不重复插入、COMPLETED 终态补偿拉取的判定。
+   */
+  function hasUnclaimedLiveAssistantBubble(sessionId: string): boolean {
+    const sid = String(sessionId)
+    if (streamingAssistantMessageIds.has(sid) || finishedStreamingAssistantMessageIds.has(sid)) {
+      return true
+    }
+    return hasLiveAssistantBubbleAtTail(getMessages(sid))
+  }
+
   function clearMessages(sessionId: string) {
     const sid = String(sessionId)
     streamingAssistantMessageIds.delete(sid)
@@ -1312,6 +1397,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionLastCompletedRound.delete(sid)
     finishedStreamingAssistantMessageIds.delete(sid)
     pendingSupersedeBubbleIds.delete(sid)
+    setWakeupTrigger(sid, null)
     clearLiveBackgroundNotices(sid)
     sessionMessages.value.delete(sid)
     sessionProgressNotes.value.delete(sid)
@@ -1813,6 +1899,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionLastCompletedRound.delete(sid)
     finishedStreamingAssistantMessageIds.delete(sid)
     pendingSupersedeBubbleIds.delete(sid)
+    setWakeupTrigger(sid, null)
     clearLiveBackgroundNotices(sid)
     if (historyAnchored.value.has(sid)) {
       const next = new Set(historyAnchored.value)
@@ -1861,6 +1948,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionLastCompletedRound.clear()
     finishedStreamingAssistantMessageIds.clear()
     pendingSupersedeBubbleIds.clear()
+    sessionWakeupTriggers.value = new Map()
     sessionLiveBackgroundNotices.value = new Map()
     filteredToolCallIds.clear()
   }
@@ -1878,6 +1966,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionThinking,
     sessionStreaming,
     streamingAssistantMessageIds,
+    sessionWakeupTriggers,
     sessionLlmRetry,
     sessionPendingApprovals,
     sessionQueueMessages,
@@ -1955,6 +2044,10 @@ export function createMessageRuntimeModule(ctx: {
     finishInterruptedStreamingMessage,
     markMessageComplete,
     clearFinishedStreamingMessage,
+    setWakeupTrigger,
+    getWakeupTrigger,
+    getWakeupTriggerRecord,
+    hasUnclaimedLiveAssistantBubble,
     clearMessages,
     truncateMessagesAfter,
     updateMessageContent,

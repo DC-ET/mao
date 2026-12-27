@@ -144,6 +144,8 @@ describe('BackgroundReviewRunner', () => {
       thinkingContent: '核查完成',
       metadata: expectedMetadata,
       hasToolRounds: false,
+      // IM/个人会话无共享工作区：saved 仅属主投递（旧行为），fanout=false。
+      fanout: false,
     });
     expect(deps.onFailed).not.toHaveBeenCalled();
     expect(db.insert.mock.invocationCallOrder[1]).toBeLessThan(deps.deliverIm.mock.invocationCallOrder[0]);

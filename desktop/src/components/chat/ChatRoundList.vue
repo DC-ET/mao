@@ -377,6 +377,15 @@ const preservedIds = computed(() => {
   return ids
 })
 
+/**
+ * 执行期 live 唤醒 trigger（WS session_status RUNNING / session_snapshot 下发，按会话存于
+ * store 的响应式 Map）。必须在 computed 内调用 getWakeupTrigger 以建立对该 Map 的依赖；
+ * useMessageRounds 仅在 active round 自身无持久化 triggerSource 时用它兜底，历史轮仍只认 metadata。
+ */
+const liveWakeupTrigger = computed(() =>
+  props.sessionId ? (sessionStore.getWakeupTrigger(props.sessionId) ?? null) : null,
+)
+
 const {
   roundsExpanded,
   messageRounds,
@@ -384,7 +393,7 @@ const {
   activeRound,
   activeRoundMsgs,
   toggleRound,
-} = useMessageRounds(messagesRef, sendingRef, preservedIds)
+} = useMessageRounds(messagesRef, sendingRef, preservedIds, liveWakeupTrigger)
 
 watch(locateFlashId, (id) => {
   if (!id) return

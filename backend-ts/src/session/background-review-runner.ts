@@ -1,13 +1,15 @@
+import type { SubagentResultTriggerItem, SubagentResultWakeupTrigger } from '@mao/contracts';
 import type { Db } from '../db/db.js';
 import type { AgentLoop } from '../harness/core/agent-loop.js';
 import type { HarnessService } from '../harness/core/harness-service.js';
 import type { AgentExecutionContext } from '../harness/core/agent-execution-context.js';
 import {
   buildSubagentWakeupMetadata,
+  loadPendingSubagentTriggers,
   loadSeenSubagentTriggers,
   type SubagentWakeupMessageMetadata,
 } from '../harness/core/background-review.js';
-import { NoopAgentEventListener } from '../harness/core/agent-event-listener.js';
+import { NoopAgentEventListener, type AgentEventListener } from '../harness/core/agent-event-listener.js';
 import { CompositeAgentEventListener } from '../harness/core/composite-agent-event-listener.js';
 import { resolveRuntimeUserId, type RuntimeIdentityMode } from '../harness/core/runtime-identity.js';
 import { harnessLog } from '../harness/log.js';
@@ -38,6 +40,11 @@ export interface BackgroundReviewSavedEvent {
   thinkingContent?: string | null;
   metadata: SubagentWakeupMessageMetadata;
   hasToolRounds?: boolean;
+  /**
+   * 共享工作区会话：assistant_message_saved 按订阅受众 fanout（非仅属主），使非属主在线成员
+   * 也能收到并走同一「实时气泡→REST 接管」路径；个人/IM 会话为 false（仅属主，等同旧行为）。
+   */
+  fanout?: boolean;
 }
 
 export interface BackgroundReviewFailedEvent {
@@ -48,10 +55,38 @@ export interface BackgroundReviewFailedEvent {
   sessionType: string;
 }
 
+/**
+ * 站内（非 IM）唤醒 run 的实时 WS 能力（方案 2026-12-26 §3.1）。由 StreamingWsHandler 实现，
+ * create-app 注入；未注入（测试/无 WS）或 IM/weixin 会话时退化为旧 Noop/onFailed 行为。
+ * 结构化类型避免 runner 反向依赖 handler 具体类。
+ */
+/** 站内实时 listener：AgentEventListener 事件面 + dispose（flush 尾部 delta/清定时器）。 */
+export type BackgroundReviewWsListener = AgentEventListener & { dispose(): void };
+
+export interface BackgroundReviewWsDeps {
+  /** 构造站内实时 listener（handler 内部自取 session、复用 registry/activity/vision/fanout 口径）。 */
+  createListener(sessionId: number, ownerId: number, executionId: string): Promise<BackgroundReviewWsListener>;
+  /** RUNNING/终态状态帧 + list_update + 树信号；FAILED 先发 fanout error；best-effort。 */
+  broadcastStatus(params: {
+    sessionId: number;
+    ownerId: number;
+    executionId: string;
+    phase: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+    sessionType: string;
+    fanout: boolean;
+    wakeupTrigger?: SubagentResultWakeupTrigger | null;
+    errorMessage?: string | null;
+  }): Promise<void>;
+  /** 终态/取消后的流关联清理（按 executionId 归属守卫，覆盖 TTS 先清 execution 路径）。 */
+  releaseExecution(sessionId: number, runId: string): void;
+}
+
 export interface BackgroundReviewDeps {
   db: Db;
   harness: Pick<HarnessService, 'buildContext' | 'executePrepared'>;
   agentLoop: Pick<AgentLoop, 'getCancelFlag' | 'registerCancelFlag' | 'removeCancelFlag'>;
+  /** 站内实时 WS 能力；仅 target===null（非 IM/weixin）且本字段存在时启用。 */
+  ws?: BackgroundReviewWsDeps;
   runtimeIdentityMode: RuntimeIdentityMode;
   budgetService: { checkAdmission(target: { userId: number; agentId: number }): Promise<unknown | null> };
   localToolSessions: { isConnected(sid: number): Promise<boolean> };
@@ -83,6 +118,21 @@ export interface BackgroundReviewDeps {
    * deliverIm 已送达同一条结果时调用，防止恢复扫描再 claim 重推。
    */
   progressSettleFallback?(ctx: { sessionId: number; executionId: string; source: 'feishu' | 'dingtalk' }): Promise<void>;
+}
+
+/**
+ * 唤醒 run 的轮次 token 基准记录器：作为 CompositeAgentEventListener 的一个内层 listener，
+ * 在每轮 onRoundStart 回调外部记录累计 token。独立成 Noop 子类（而非 Object.assign 到
+ * Composite 实例）是为了避免在 Composite 上建 own onRoundStart、遮蔽其原型多播——那会让
+ * 进度卡 / ws 内层收不到 round_start（却仍经原型收到 round_end）。
+ */
+class RoundStartTokenRecorder extends NoopAgentEventListener {
+  constructor(private readonly recordRoundStart: () => void) {
+    super();
+  }
+  onRoundStart(): void {
+    this.recordRoundStart();
+  }
 }
 
 /** 只执行已预约的 RESULT_WAKE。领取/标记由 AgentLoop 做，确认/释放由调度器做。 */
@@ -126,6 +176,15 @@ export class BackgroundReviewRunner {
     // 触发进度卡（声明在 try 外：catch/finally 收口也依赖）。begin 成功才有句柄。
     let progressHandle: TriggeredProgressHandle | null = null;
     let progressSource: 'feishu' | 'dingtalk' | null = null;
+    // 站内实时 WS 准入（方案 2026-12-26 §3.1，2026-12-27 三轮修订）：仅非 IM/weixin
+    // （target===null）且注入 ws deps 时启用；feishu/dingtalk/weixin 走进度卡/onFailed 旧路径，
+    // 即使该会话在桌面端被打开也不建 WS listener。这些值在 try 外算好，供 finally 终态收口访问。
+    const wsDeps = this.deps.ws;
+    const isImSource = parent.source === 'feishu' || parent.source === 'dingtalk' || parent.source === 'weixin';
+    const streamEnabled = !isImSource && wsDeps != null;
+    const wakeFanout = parent.sharedWorkspaceId != null;
+    const wakeSessionType = parent.sessionType ?? 'NORMAL';
+    let wsListener: BackgroundReviewWsListener | null = null;
     try {
       // 已保存、尚未 finishRun 的同一 run 重入：只补外层确认，绝不再发一遍。
       if (await db.queryOne(`SELECT id FROM session_activity WHERE session_id=? AND type='background_review'
@@ -177,14 +236,57 @@ export class BackgroundReviewRunner {
       if (!changed.affectedRows) return 'CANCELLED';
       started = true;
       stage = 'context';
-      const noopListener = new NoopAgentEventListener();
-      // 触发卡 listener 挂载（方案 §5.3）：Composite 双写；无卡时保持 Noop。
-      const listener = progressHandle != null
-        ? CompositeAgentEventListener.of(noopListener, progressHandle.listener)
-        : noopListener;
-      const context = await harness.buildContext(sid, listener, flag, false, uid);
-      let executed = false;
+      // 轮次 token 基准记录器作为 Composite 的一个内层 listener 多播。不能 Object.assign 到
+      // Composite 实例：那会建 own onRoundStart 遮蔽其原型多播，使进度卡 / ws 内层收不到
+      // round_start（却仍经原型收到 round_end）。context 在 buildContext 后才就绪，用 holder 延迟取。
+      const execHolder: { context: AgentExecutionContext | null } = { context: null };
       let beforeRound = 0;
+      const tokenRecorder = new RoundStartTokenRecorder(() => {
+        if (execHolder.context) beforeRound = execHolder.context.totalUsage.totalTokens;
+      });
+      // 站内实时进度（方案 §3.1/§3.2）：仅非 IM/weixin 且注入 ws deps。启动顺序——
+      // ①预览 trigger（尽力近似，失败/空退化空 subagents）→ ②构造 ws listener（构造即
+      // setSessionExecution）→ ③RUNNING 广播（内聚 setWakeupTrigger，先于 buildContext/执行，
+      // 前端 rebind 解除 suppressed）。listener 构造或广播失败均 best-effort，不阻断唤醒执行。
+      let wakeupTrigger: SubagentResultWakeupTrigger | null = null;
+      if (streamEnabled && wsDeps) {
+        let previewItems: SubagentResultTriggerItem[] = [];
+        try {
+          previewItems = await loadPendingSubagentTriggers(db, {
+            parentSessionId: sid,
+            parentEpoch: parent.taskEpoch ?? 0,
+            runtimeUserId: uid,
+          });
+        } catch {
+          previewItems = [];
+        }
+        wakeupTrigger = buildSubagentWakeupMetadata(runId, previewItems).triggerSource;
+        try {
+          wsListener = await wsDeps.createListener(sid, parent.userId, runId);
+        } catch (e) {
+          harnessLog('warn', `background_review_ws_listener_failed session=${sid} run=${runId}`);
+          wsListener = null;
+        }
+        try {
+          await wsDeps.broadcastStatus({
+            sessionId: sid, ownerId: parent.userId, executionId: runId,
+            phase: 'RUNNING', sessionType: wakeSessionType, fanout: wakeFanout,
+            wakeupTrigger,
+          });
+        } catch (e) {
+          harnessLog('warn', `background_review_running_broadcast_failed session=${sid} run=${runId}`);
+        }
+      }
+      // 触发卡 listener 挂载（方案 §5.3）：Composite 多写；站内 ws listener 在 streamEnabled
+      // 时加入同一 Composite；无额外 listener 时 recorder 经 Noop 空方法兜底其余事件。
+      const listener = CompositeAgentEventListener.of(
+        tokenRecorder,
+        progressHandle?.listener,
+        wsListener,
+      );
+      const context = await harness.buildContext(sid, listener, flag, false, uid);
+      execHolder.context = context;
+      let executed = false;
       try {
         const queued = await db.queryOne<{ n: number }>(`SELECT
           (SELECT COUNT(*) FROM message_queue WHERE session_id=? AND deleted=0 AND status='PENDING') +
@@ -206,10 +308,10 @@ export class BackgroundReviewRunner {
         context.backgroundReview = true;
         context.preparedRequest = null;
         // 工具轮由正常 persistence callback 保存，最终回复只计终止轮的增量。
-        const events = Object.assign(listener, { onRoundStart: () => { beforeRound = context.totalUsage.totalTokens; } });
+        // onRoundStart 的 token 基准由 Composite 内层 tokenRecorder 记录（不再覆盖 listener）。
         stage = 'execute';
         executed = true;
-        await harness.executePrepared(context, events);
+        await harness.executePrepared(context, listener);
       } finally {
         // 进入 AgentLoop 后由它关闭；构建完成却未进入时由本入口清理。
         if (!executed && mode === 'CLOUD') await this.deps.routingMcpClient.closeSession(sid);
@@ -241,9 +343,28 @@ export class BackgroundReviewRunner {
           thinkingContent: context.backgroundReviewThinking ?? null,
           metadata: saved.metadata,
           hasToolRounds: context.backgroundReviewHasToolRounds === true,
+          fanout: wakeFanout,
         });
       } catch {
         harnessLog('warn', `background_review_broadcast_failed session=${sid}`);
+      }
+      // 站内实时收口（方案 §3.1 成功行）：persist 已提交、onSaved 已发；先按归属清理
+      // execution/trigger/流关联，再广播 COMPLETED（终态不带 unread）。终态广播 best-effort，
+      // 失败不改写已落库的 COMPLETED outcome。IM/weixin（target!=null）不走 WS listener/广播。
+      if (streamEnabled && wsDeps) {
+        try {
+          wsDeps.releaseExecution(sid, runId);
+        } catch {
+          harnessLog('warn', `background_review_release_failed session=${sid} run=${runId}`);
+        }
+        try {
+          await wsDeps.broadcastStatus({
+            sessionId: sid, ownerId: parent.userId, executionId: runId,
+            phase: 'COMPLETED', sessionType: wakeSessionType, fanout: wakeFanout,
+          });
+        } catch {
+          harnessLog('warn', `background_review_completed_broadcast_failed session=${sid} run=${runId}`);
+        }
       }
       if (target) {
         stage = 'delivery';
@@ -301,6 +422,12 @@ export class BackgroundReviewRunner {
         }
         progressHandle = null;
       }
+      // 站内 listener 收尾：flush 尾部 delta、清定时器（buildContext 抛错也执行）。
+      // 成功路径已在 try 内 release+广播，这里 dispose 仅兜底；dispose 幂等。
+      if (wsListener) {
+        try { wsListener.dispose(); } catch { /* ignore */ }
+        wsListener = null;
+      }
       if (agentLoop.getCancelFlag(sid) === flag) agentLoop.removeCancelFlag(sid);
       if (started) {
         const cancelled = flag.get();
@@ -315,14 +442,52 @@ export class BackgroundReviewRunner {
           harnessLog('error', `background_review_cleanup_failed session=${sid} run=${runId}`);
           return null;
         });
-        if (!cancelled && cleaned?.affectedRows && parent.userId != null) {
+        const affectedRows = cleaned?.affectedRows ?? 0;
+        if (streamEnabled && wsDeps) {
+          // 站内 WS 路径（方案 §3.1 终态表）：release 幂等且按 executionId 归属守卫——
+          // current===runId 清 execution+残留；current===undefined（用户取消已由 TTS 先
+          // clearSessionExecution）仍清 tool/thinking/heartbeat/按 runId trigger，仅不重复
+          // clearSessionExecution；current 为更新 runId 时整体 no-op。成功路径 started 已在
+          // persist 后置 false、不会进此块，故不与 try 内成功 release 重复。
+          try {
+            wsDeps.releaseExecution(sid, runId);
+          } catch {
+            harnessLog('warn', `background_review_release_failed session=${sid} run=${runId}`);
+          }
+          if (affectedRows > 0) {
+            // runner 自己把相位从 RUNNING/WAITING_APPROVAL 转到终态：发对应广播。
+            // affectedRows=0 表示终态已由 handleCancel/TTS 等他路径写好并发帧，不重复广播。
+            try {
+              if (cancelled) {
+                await wsDeps.broadcastStatus({
+                  sessionId: sid, ownerId: parent.userId, executionId: runId,
+                  phase: 'CANCELLED', sessionType: wakeSessionType, fanout: wakeFanout,
+                });
+              } else {
+                // FAILED：broadcastStatus 内部先发唯一 error 帧（同 executionId、fanout 受众），
+                // 再发 session_list_update + session_status FAILED 与树信号。
+                await wsDeps.broadcastStatus({
+                  sessionId: sid, ownerId: parent.userId, executionId: runId,
+                  phase: 'FAILED', sessionType: wakeSessionType, fanout: wakeFanout,
+                  errorMessage: reason,
+                });
+              }
+            } catch {
+              harnessLog('warn', `background_review_terminal_broadcast_failed session=${sid} run=${runId}`);
+            }
+          }
+          // streamEnabled 不调用 onFailed：error/状态帧统一由 broadcastStatus 发，避免属主双收。
+        } else if (!cancelled && affectedRows > 0 && parent.userId != null) {
+          // IM/weixin/未注入 WS（!streamEnabled）：保留现有 owner 级 onFailed 三帧
+          // （error + session_status FAILED + session_list_update FAILED），不改。
+          // 取消现状不发帧（用户取消由 handleCancel/TTS 发；IM 取消另由进度卡收口）。
           try {
             this.deps.onFailed?.({
               owner: parent.userId,
               sessionId: sid,
               message: reason,
               runId,
-              sessionType: parent.sessionType ?? 'NORMAL',
+              sessionType: wakeSessionType,
             });
           } catch {
             harnessLog('warn', `background_review_failure_broadcast_failed session=${sid}`);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { SubagentResultTriggerItem } from '@mao/contracts';
+import type { SubagentResultTriggerItem, SubagentResultWakeupTrigger } from '@mao/contracts';
 import type { Agent, ContentPart, LlmModel, LocalSkillRef, Message, MessageQueueItem, McpToolRef, Session } from '../../domain/types.js';
 import { buildSubagentWakeupMetadata } from '../../harness/core/background-review.js';
 import type { LocalFileFetchChunkFrame } from '../../harness/local/local-file-fetch.service.js';
@@ -680,6 +680,110 @@ export class StreamingWsHandler {
     } catch (e) {
       console.warn(`Failed to broadcast dispatch snapshot for session ${sid}`, e);
     }
+  }
+
+  /**
+   * 后台子代理结果唤醒 run（RESULT_WAKE）的状态广播（方案 2026-12-26 §3.1，2026-12-27 三轮修订）。
+   * 唤醒 run 由 BackgroundReviewRunner 自建 listener 执行，不经 runExecution/TaskTerminalService，
+   * 故 RUNNING/终态帧、错误帧、树信号与 fanout 受众在此与普通执行同口径补发；全程 best-effort，
+   * 广播失败只记日志，不得把已提交的 COMPLETED 改判失败或阻断后续 release/清理。
+   *
+   * 受众：fanout=true（共享工作区）时经 session audience 发给全部订阅成员，否则仅属主 ownerId。
+   * 帧序：FAILED 先 error（同 executionId、同受众，使共享成员也拿到错误横幅）再 list/status；
+   * RUNNING 可带 wakeupTrigger；终态不带 unread（唤醒不改未读语义）。
+   */
+  public async broadcastBackgroundReviewStatus(params: {
+    sessionId: number;
+    ownerId: number;
+    executionId: string;
+    phase: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+    sessionType: string;
+    fanout: boolean;
+    wakeupTrigger?: SubagentResultWakeupTrigger | null;
+    errorMessage?: string | null;
+  }): Promise<void> {
+    const { sessionId: sid, ownerId, executionId, phase, sessionType, fanout } = params;
+    try {
+      const emit = (type: string, data: Record<string, unknown>): void => {
+        sendToSessionAudienceCompat(this.deps.registry, sid, ownerId, wsEvent(type, sid, data), fanout);
+      };
+      if (phase === 'FAILED' && params.errorMessage) {
+        emit('error', { message: params.errorMessage, executionId });
+      }
+      emit('session_list_update', { phase, sessionType });
+      // backgroundReview 标记：仅唤醒 run 的广播带此零歧义标记，前端据此把唤醒终态补偿与
+      // 普通执行终态区分开（普通完成也有 finished 流式气泡，不能靠「有气泡」猜测是唤醒）。
+      const statusData: Record<string, unknown> = { phase, executionId, sessionType, backgroundReview: true };
+      if (phase === 'RUNNING' && params.wakeupTrigger) {
+        statusData.wakeupTrigger = params.wakeupTrigger;
+        // 同步写入 registry 归属：订阅快照（刷新/重连/审批恢复）据此带回 trigger，
+        // release/终态按 executionId 归属清理。listener 构造（setSessionExecution）先于本方法。
+        this.deps.registry.setSessionWakeupTrigger?.(sid, executionId, params.wakeupTrigger);
+      }
+      emit('session_status', statusData);
+      // 树信号：RUNNING 仅主会话（非 SUBAGENT）刷新运行树；终态统一发布一次。唤醒不经
+      // TaskTerminalService，终态树信号在此补发，与普通执行 finishExecution 的发布对齐。
+      if (phase !== 'RUNNING' || sessionType !== 'SUBAGENT') {
+        void Promise.resolve(this.deps.treeSignalPublisher.publishForSession(sid)).catch(() => undefined);
+      }
+    } catch (e) {
+      console.warn(`Failed to broadcast background review status session=${sid} run=${executionId} phase=${phase}`, e);
+    }
+  }
+
+  /**
+   * 唤醒 run 结束后的流关联清理（方案 §3.1 releaseBackgroundReviewExecution）。
+   * 归属守卫：registry 当前 execution 已被更新的 run 接管（current 存在且 !== runId）时整体
+   * no-op，避免误清新执行；current===runId 或 current===undefined（用户取消已由 TTS 先清
+   * execution、或 started=false 从未登记）时清残留工具/思考/心跳/按 runId 归属的 trigger，
+   * 仅 current===runId 才 clearSessionExecution。注意 current===undefined 不是整体 no-op：
+   * tool/thinking/heartbeat/trigger 的幂等清理仍执行（这些 Map 在早退路径大概率本就为空）。
+   */
+  public releaseBackgroundReviewExecution(sessionId: number, runId: string): void {
+    const registry = this.deps.registry;
+    const current = registry.getSessionExecution?.(sessionId);
+    if (current && current !== runId) return;
+    try {
+      registry.clearActiveToolCalls?.(sessionId);
+      registry.setSessionThinking?.(sessionId, false);
+      registry.clearSessionWakeupTrigger?.(sessionId, runId);
+      this.deps.activityHeartbeat.clear(sessionId);
+      if (current === runId) {
+        registry.clearSessionExecution?.(sessionId);
+      }
+    } catch (e) {
+      console.warn(`Failed to release background review execution session=${sessionId} run=${runId}`, e);
+    }
+  }
+
+  /**
+   * 唤醒 runner 构造站内实时 listener（方案 §3.1 启动顺序①）：与 runExecution 同源
+   * deps、同一视觉能力/模型回落口径与共享工作区 fanout；listener 构造即 setSessionExecution。
+   * IM/weixin 唤醒不调用本方法（不建 WS listener）。
+   */
+  public async createBackgroundReviewListener(
+    sessionId: number,
+    ownerId: number,
+    executionId: string,
+  ): Promise<WsStreamingEventListener> {
+    // 内部自取 session：runner 只传 id/owner/runId，避免跨 Session 类型（session/types vs
+    // domain/types）耦合；视觉能力、sharedWorkspaceId fanout 与普通执行 listener 完全同口径。
+    const session = await this.deps.sessionService.getSession(sessionId);
+    const supportsVision = await this.resolveSupportsVision(session);
+    return new WsStreamingEventListener(
+      {
+        registry: this.deps.registry,
+        activityService: this.deps.activityService,
+        activityHeartbeat: this.deps.activityHeartbeat,
+        sessionTodoMapper: this.deps.sessionTodoMapper,
+        sessionService: this.deps.sessionService,
+      },
+      sessionId,
+      ownerId,
+      executionId,
+      supportsVision,
+      session.sharedWorkspaceId != null,
+    );
   }
 
   /** 本地 claim 已同步取得。undefined 表示未装配；null 只表示明确拒绝。 */
@@ -1733,6 +1837,15 @@ export class StreamingWsHandler {
     // 订阅既是流式事件通道，也是客户端断线后的状态校准点。即使任务已结束，
     // 也必须回传终态，避免完成事件恰好在断线期间丢失后界面永久停在“执行中”。
     const executionId = this.currentExecutionId(sessionId);
+    // 唤醒 trigger 仅在「会话活动 + 当前 executionId 与 trigger 归属一致」时随快照带回：
+    // 审批/恢复（WAITING_APPROVAL/RESUMING，帧不带 executionId）期间刷新也不丢分隔条；
+    // 终态、无 executionId、或已切换到别的执行（id 不匹配）一律不带，避免旧 trigger 复活。
+    const wakeupRecord = active && executionId
+      ? this.deps.registry.getSessionWakeupTrigger?.(sessionId)
+      : undefined;
+    const wakeupTrigger = wakeupRecord && wakeupRecord.executionId === executionId
+      ? wakeupRecord.trigger
+      : undefined;
     this.deps.registry.send(userId, wsEvent('session_snapshot', sessionId, {
       phase: s.phase === 'RESUMING' ? 'RUNNING' : s.phase,
       // 子代理 / 边路会话类型随快照带回：客户端据此只登记相位、不落主会话实体。
@@ -1740,6 +1853,7 @@ export class StreamingWsHandler {
       // 会话执行中可能正处于模型思考阶段：随快照带回，前端刷新/重连后才能恢复「思考中」
       ...(active && this.deps.registry.isSessionThinking(sessionId) ? { thinking: true } : {}),
       ...(executionId ? { executionId } : {}),
+      ...(wakeupTrigger ? { wakeupTrigger } : {}),
     }));
     await this.broadcastDispatch(sessionId);
     if (active) {

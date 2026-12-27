@@ -159,7 +159,7 @@ import { SubagentInvocationService } from './harness/delegate/subagent-invocatio
 import { SubagentResultDeliveryService } from './harness/delegate/subagent-result-delivery.service.js';
 import { ApprovalRegistry } from './harness/approval/approval-registry.js';
 import { SessionTreeSignalPublisher } from './harness/approval/session-tree-signal-publisher.js';
-import { StreamingWsRegistry } from './session/ws/streaming-ws-registry.js';
+import { StreamingWsRegistry, sendToSessionAudienceCompat } from './session/ws/streaming-ws-registry.js';
 import { wsEvent } from './session/ws/ws-event.js';
 import { toSessionVO } from './session/session-vo.js';
 import type { LlmModelRef, Session } from './session/types.js';
@@ -1534,21 +1534,35 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   const backgroundReview = new BackgroundReviewRunner({
     db, harness, agentLoop, runtimeIdentityMode: cfg.app.harness.runtimeIdentityMode,
     budgetService, localToolSessions, routingMcpClient,
-    onSaved: ({ owner, sessionId, messageId, content, thinkingContent, metadata, hasToolRounds }) => wsRegistry.send(owner, {
-      type: 'assistant_message_saved',
-      sessionId,
-      data: {
-        messageId,
-        content,
-        ...(thinkingContent ? { thinkingContent } : {}),
-        metadata,
-        ...(hasToolRounds ? { hasToolRounds: true } : {}),
-      },
-    }),
+    onSaved: ({ owner, sessionId, messageId, content, thinkingContent, metadata, hasToolRounds, fanout }) => {
+      // 共享工作区唤醒回复按订阅受众 fanout（非仅属主），非属主在线成员也能收到并走同一
+      // 「实时气泡→REST 接管」路径；个人/IM 会话 fanout=false，仅属主，等同旧 wsRegistry.send(owner)。
+      sendToSessionAudienceCompat(wsRegistry, sessionId, owner, {
+        type: 'assistant_message_saved',
+        sessionId,
+        data: {
+          messageId,
+          content,
+          ...(thinkingContent ? { thinkingContent } : {}),
+          metadata,
+          ...(hasToolRounds ? { hasToolRounds: true } : {}),
+        },
+      }, fanout === true);
+    },
     onFailed: ({ owner, sessionId, message, sessionType }) => {
+      // 仅 !streamEnabled（IM/weixin/未注入 WS）路径由 runner 调用；站内唤醒失败由
+      // ws.broadcastStatus 发 fanout error+相位帧，不走这里，避免属主双收。
       wsRegistry.send(owner, { type: 'error', sessionId, data: { message } });
       wsRegistry.send(owner, { type: 'session_status', sessionId, data: { phase: 'FAILED', sessionType } });
       wsRegistry.send(owner, { type: 'session_list_update', sessionId, data: { phase: 'FAILED', sessionType } });
+    },
+    // 站内唤醒实时进度与终态收口（方案 2026-12-26 §3.1）：runner 仅在 target===null 且 ws 存在时启用。
+    ws: {
+      createListener: (sessionId, ownerId, executionId) =>
+        wsHandler.createBackgroundReviewListener(sessionId, ownerId, executionId),
+      broadcastStatus: (params) => wsHandler.broadcastBackgroundReviewStatus(params),
+      releaseExecution: (sessionId, runId) =>
+        wsHandler.releaseBackgroundReviewExecution(sessionId, runId),
     },
     // 触发进度卡（方案 2026-12-19 §5.3）：后台唤醒建卡 + 终态收口。begin 返回 null 时
     // runner 内部走旧 deliverIm 路径；卡片终态成功时跳过文本兜底（不双发）。

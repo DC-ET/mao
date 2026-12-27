@@ -106,3 +106,49 @@ export async function loadSeenSubagentTriggers(
     ...(row.outcome ? { outcome: row.outcome } : {}),
   }));
 }
+
+/**
+ * 唤醒 run 启动时的「可领取结果」预览（方案 2026-12-26 §3.2-1，2026-12-27 三轮修订）。
+ *
+ * 只读、无锁，在 `SubagentResultLedger.consume()` 认领（PENDING→CLAIMED）之前查询当前仍
+ * PENDING 且到期待领取的事件，用于执行期分隔条提前展示触发来源。它是**尽力而为的近似列表**，
+ * 不是 consume() 实际领取集合的精确预测：
+ * - 不做 consume() 的 payload 32000 字符预算截断——这里只取展示名（名称已在
+ *   resolveSubagentDisplayName 截到 40 字），度量对象不同，共用预算 helper 没有意义；
+ * - 与随后行锁事务内的 consume() 之间存在窗口（新结果到达、next_retry_at 到期、hold/身份/
+ *   epoch 变化、并发调度），实际领取集合可能更多/更少。会话级一致性已由 runner 更早的前置
+ *   校验（epoch/hold/uid/phase/授权）兜底，这里的 epoch+uid+PENDING+retry 谓词再挡一层；
+ * - 权威触发来源始终以 persist() 的 loadSeenSubagentTriggers（CLAIMED + seen_at 非空）生成的
+ *   最终 metadata 为准，本预览只用于执行期实时展示，落库刷新后归位。
+ *
+ * 查询失败/为空由调用方退化为空 subagents 数组（通用文案），不阻断唤醒 run。
+ */
+export async function loadPendingSubagentTriggers(
+  db: Pick<Db, 'query'>,
+  params: {
+    parentSessionId: number;
+    parentEpoch: number;
+    runtimeUserId: number;
+  },
+): Promise<SubagentResultTriggerItem[]> {
+  const rows = await db.query<SeenSubagentResultRow>(
+    `SELECT r.id AS event_id, r.execution_id, r.child_session_id, r.outcome, r.payload,
+            cs.title AS child_title, e.task_description, e.agent_type
+       FROM subagent_result_event r
+       LEFT JOIN subagent_execution e ON e.id = r.execution_id
+       LEFT JOIN session cs ON cs.id = r.child_session_id
+      WHERE r.parent_session_id = ? AND r.parent_epoch = ?
+        AND r.runtime_user_id = ? AND r.state = 'PENDING'
+        AND (r.next_retry_at IS NULL OR r.next_retry_at <= NOW(3))
+      ORDER BY r.id ASC
+      LIMIT 32`,
+    [params.parentSessionId, params.parentEpoch, params.runtimeUserId],
+  );
+  return rows.map((row) => ({
+    eventId: Number(row.eventId),
+    executionId: Number(row.executionId),
+    childSessionId: row.childSessionId != null ? Number(row.childSessionId) : null,
+    name: resolveSubagentDisplayName(row),
+    ...(row.outcome ? { outcome: row.outcome } : {}),
+  }));
+}

@@ -650,10 +650,23 @@ function handleBudgetBlocked(e: Event) {
 }
 
 function handleBackgroundReviewSaved(e: Event) {
-  const detail = (e as CustomEvent<{ sessionId?: number | string; hasToolRounds?: boolean }>).detail
-  if (!detail?.hasToolRounds) return
+  const detail = (e as CustomEvent<{
+    sessionId?: number | string
+    messageId?: string
+    hasToolRounds?: boolean
+  }>).detail
+  // 不再因缺少 hasToolRounds 早退：纯文本无工具轮的唤醒回复同样已有实时气泡，需要 REST 接管。
   if (detail.sessionId == null || String(detail.sessionId) !== String(sessionId.value ?? '')) return
-  void fetchMessages()
+  // 事件分两种时序，preserve 策略相反：
+  //  - 终态补偿（无 messageId，来自 session_status COMPLETED）：终态清理已删掉旧唤醒气泡的
+  //    streaming/finished 登记，此刻 tracked 气泡只可能属于终态后立即开跑的新一轮执行；
+  //    带 preserveLiveStream 以免 REST 重拉吞掉新一轮实时气泡。无新一轮时没有 tracked 气泡，
+  //    preserve 不会保留任何旧气泡，REST 权威回复照常替换（幂等）。
+  //  - saved 实时接管 / 工具轮刷新（带 messageId）：旧唤醒临时气泡仍 tracked，且它正是要被
+  //    REST 持久化回复替换的对象，不能 preserve——否则 applyFetchedMessages 会把旧气泡保留在
+  //    尾部，与 REST 回复并存重复。走默认拉取（preserveStreamingAssistant=false）替换临时气泡。
+  const isTerminalCompensation = detail.messageId == null
+  void fetchMessages(isTerminalCompensation ? { preserveLiveStream: true } : undefined)
 }
 
 watch(executionError, (v) => {

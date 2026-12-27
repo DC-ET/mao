@@ -29,6 +29,7 @@ import { handleLocalFileFetch } from '../utils/local-file-fetch'
 import { readInboundQueueSnapshot } from '../utils/queue-view'
 import { handleDeliveryRead } from '../utils/delivery-fetch'
 import { executeLocalFileOp } from '../utils/local-file-op'
+import { parseSubagentWakeupTrigger } from '../utils/messageTriggerSource'
 import {
   clearApprovalVoted,
   clearLocallyReleased,
@@ -1274,6 +1275,59 @@ export function useStreamWS() {
     if (phase !== 'FAILED') sessionStore.clearExecutionError(sessionId)
   }
 
+  /**
+   * 非终态 session_status 的 live 唤醒 trigger 归属切换（设计 §3.2-3）。
+   *
+   * - 帧带合法 wakeupTrigger：写入并把归属 executionId 记为该帧 id（唤醒 run 的 RUNNING）。
+   * - 帧带 executionId 但无/非法 trigger 字段：仅当本地归属 id 存在且与帧 id 不同
+   *   （新执行绑定：普通发送/手动重试/他端发起/崩溃恢复后的新 run）才清空；归属 id 相同
+   *   （同一唤醒 run 的 RESUMING/重复 RUNNING/审批恢复等后续相位帧缺字段）一律保留。
+   * - 帧不带 executionId（审批 WAITING_APPROVAL / 审批后恢复 RUNNING，ApprovalRegistry 只发
+   *   {phase, sessionType}）：不是新执行，绝不清空——否则审批期间分隔条会消失。
+   */
+  function applyWakeupTriggerStatusFrame(sid: string, data: any) {
+    const rawExecId = data?.executionId
+    const execId = rawExecId != null && rawExecId !== '' ? String(rawExecId) : null
+    if (!execId) return
+    const parsed = parseSubagentWakeupTrigger(data?.wakeupTrigger)
+    const existing = sessionStore.getWakeupTriggerRecord(sid)
+    if (parsed) {
+      sessionStore.setWakeupTrigger(sid, { executionId: execId, trigger: parsed })
+      return
+    }
+    if (existing && existing.executionId !== execId) {
+      sessionStore.setWakeupTrigger(sid, null)
+    }
+  }
+
+  /**
+   * session_snapshot（重连/订阅全量）的 live trigger 归属（设计 §3.2-3）。
+   * - 终态：清空（终态帧不带 trigger，权威回复由 REST metadata 接管）。
+   * - 活动相位带 executionId：本地无 record 或归属 id 与快照不同（重连到别的/新执行）时
+   *   用快照值覆盖（合法 trigger 写入，无/非法清空）；归属 id 相同（同一唤醒执行刷新/重连）
+   *   时合法 trigger 校正写入，快照未带回 trigger 也保留本地现值（审批/恢复窗口时序）。
+   * - 活动快照不带 executionId：保留现值（审批/恢复帧无 id；初连本地为空也无需清）。
+   */
+  function applyWakeupTriggerSnapshotFrame(sid: string, data: any, isTerminal: boolean) {
+    if (isTerminal) {
+      sessionStore.setWakeupTrigger(sid, null)
+      return
+    }
+    const rawExecId = data?.executionId
+    const execId = rawExecId != null && rawExecId !== '' ? String(rawExecId) : null
+    if (!execId) return
+    const parsed = parseSubagentWakeupTrigger(data?.wakeupTrigger)
+    const existing = sessionStore.getWakeupTriggerRecord(sid)
+    if (!existing || existing.executionId !== execId) {
+      if (parsed) sessionStore.setWakeupTrigger(sid, { executionId: execId, trigger: parsed })
+      else sessionStore.setWakeupTrigger(sid, null)
+      return
+    }
+    if (parsed) {
+      sessionStore.setWakeupTrigger(sid, { executionId: execId, trigger: parsed })
+    }
+  }
+
   function reconcileTerminalDispatch(sid: string) {
     // 终态帧先于调度释放。给正常广播留出时间，仅对仍然矛盾的已订阅会话补读一次；
     // 不合成 IDLE，避免覆盖接力启动的新执行，也不重复 subscribe 重放工具。
@@ -1452,6 +1506,20 @@ export function useStreamWS() {
         if (sessionId) {
           const phase = data.phase as TaskPhase
           const terminalPhases = ['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE']
+          const isTerminalPhase = terminalPhases.includes(phase)
+
+          // 唤醒 live trigger 归属（设计 §3.2-3 / §3.3）：终态先记下此前是否有 live trigger
+          // 与未接管实时气泡（供 COMPLETED 补偿拉取），再清空归属；非终态带 executionId 的
+          // 归属切换在下方 CANCELLING 陈旧帧守卫之后处理；无 executionId 的审批/恢复帧不动。
+          const wakeupHadTrigger = isTerminalPhase
+            && sessionStore.getWakeupTriggerRecord(sessionId) != null
+          // 唤醒广播帧标记（后端 broadcastBackgroundReviewStatus 仅唤醒 run 下发）：覆盖共享
+          // 工作区晚加入/错过 RUNNING、本地无 trigger 记录的成员；普通执行终态帧无此标记。
+          // 不能用「有未接管气泡」猜测唤醒——普通流式完成也有 finished 气泡，会误触发接管拉取。
+          const wakeupTerminalFrame = isTerminalPhase && data.backgroundReview === true
+          if (isTerminalPhase) {
+            sessionStore.setWakeupTrigger(sessionId, null)
+          }
 
           if (phase === 'RUNNING' && data.executionId) {
             rebindActiveExecution(sessionId, data.executionId)
@@ -1463,6 +1531,13 @@ export function useStreamWS() {
           // Ignore stale CANCELLING after local optimistic cancel
           if (phase === 'CANCELLING' && !activeExecutionIds.has(sessionId)) {
             break
+          }
+
+          // 非终态 live trigger 归属：带 executionId 的 RUNNING/RESUMING/CANCELLING 等相位帧
+          // 按归属 id 写入/保留/清空；不带 id 的审批帧由 helper 内部直接放行不动。
+          // 终态已在上方清空，不再走归属写入（终态帧不带 trigger，也不得重建）。
+          if (!isTerminalPhase) {
+            applyWakeupTriggerStatusFrame(sessionId, data)
           }
 
           // 子会话（子代理 / 边路任务）只更新相位水位与各自缓存，不建主会话实体：否则
@@ -1532,6 +1607,18 @@ export function useStreamWS() {
             if (cb) {
               pendingCallbacks.delete(sessionId)
               cb.resolve?.()
+            }
+            // 唤醒回复终态补偿接管（设计 §3.3 规则3）：COMPLETED 且本执行曾带 live trigger，
+            // 或本地仍有未被 REST 接管的实时/临时气泡（assistant_message_saved 丢失、共享工作区
+            // 非属主成员错过 saved 帧、队列非空致 phase watcher 跳过重拉、晚加入错过 RUNNING 等），
+            // 派发一次接管拉取事件，由 ChatPanel/SideChatPanel 匹配当前会话后 fetchMessages。
+            // FAILED/CANCELLED 不派发：中断气泡是已流出内容的唯一副本，live trigger 已清，不画
+            // 分隔条；IDLE 是空闲相位而非唤醒成功终态，同样不派发 COMPLETED 接管。
+            if (phase === 'COMPLETED' && (wakeupHadTrigger || wakeupTerminalFrame)
+              && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('mao:background-review-saved', {
+                detail: { sessionId },
+              }))
             }
           } else if (phase === 'RUNNING' || phase === 'WAITING_APPROVAL') {
             // 接力开始（飞书→本地或反之）时纠正「当前执行来源」，否则「下一组」徽标会停在上一帧。
@@ -1778,21 +1865,38 @@ export function useStreamWS() {
             const thinkingContent = typeof data.thinkingContent === 'string' && data.thinkingContent
               ? data.thinkingContent
               : undefined
-            // 插在本轮提问之后、流式气泡之前：通知到达时主线往往还在流式输出，append 到
-            // 尾部会让下一个 delta 新建空气泡，把同一轮回复劈成两段；提问还没落地时
-            // （广播不按 subscribe 过滤，进行中会话被打开就会这样）store 会先暂存，
-            // 否则卡片会顶到时间线最前面。
-            sessionStore.insertPersistedAssistantMessage(sessionId, {
-              id: noticeId,
-              role: 'assistant',
-              content,
-              ...(thinkingContent ? { thinkingContent } : {}),
-              createdAt: nowDateTime(),
-              metadata
-            })
+            // 唤醒回复且本地已有未接管的实时/临时气泡：实时流已呈现同一回复，再调
+            // insertPersistedAssistantMessage 会把持久化消息插到临时气泡之前，useMessageRounds
+            // 据此拆成两个连续回合（重复正文 + 持久化/实时两个分隔条）。改为不插入，派发一次
+            // 接管拉取事件，由 ChatPanel/SideChatPanel 匹配当前会话后 fetchMessages，用 REST
+            // 权威版本替换临时气泡。不再要求 hasToolRounds：纯文本无工具轮的唤醒回复同样并存。
+            const hasLiveWakeupBubble = isWakeupReply
+              && sessionStore.hasUnclaimedLiveAssistantBubble(sessionId)
             if (isWakeupReply) {
               sessionStore.clearExecutionError(sessionId)
-              if (data.hasToolRounds === true && typeof window !== 'undefined') {
+            }
+            if (hasLiveWakeupBubble) {
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('mao:background-review-saved', {
+                  detail: { sessionId, messageId: noticeId },
+                }))
+              }
+            } else {
+              // 无实时气泡（IM/未注入、未订阅、断线补齐、或本端确实没有临时气泡）：保留原插入
+              // 逻辑（外层已按 messageId 去重）；唤醒回复带工具轮时维持原刷新事件。
+              // 插在本轮提问之后、流式气泡之前：通知到达时主线往往还在流式输出，append 到
+              // 尾部会让下一个 delta 新建空气泡，把同一轮回复劈成两段；提问还没落地时
+              // （广播不按 subscribe 过滤，进行中会话被打开就会这样）store 会先暂存，
+              // 否则卡片会顶到时间线最前面。
+              sessionStore.insertPersistedAssistantMessage(sessionId, {
+                id: noticeId,
+                role: 'assistant',
+                content,
+                ...(thinkingContent ? { thinkingContent } : {}),
+                createdAt: nowDateTime(),
+                metadata
+              })
+              if (isWakeupReply && data.hasToolRounds === true && typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('mao:background-review-saved', {
                   detail: { sessionId, messageId: noticeId, hasToolRounds: true },
                 }))
@@ -1814,6 +1918,11 @@ export function useStreamWS() {
         if (sessionId && data?.phase) {
           if (data.executionId) rebindActiveExecution(sessionId, data.executionId)
           const phase = data.phase as TaskPhase
+          const snapshotIsTerminal = ['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'].includes(phase)
+          // live 唤醒 trigger 的快照归属（设计 §3.2-3）：终态清空；活动相位带 executionId 时
+          // 按归属 id 覆盖（异 id/无 trigger）或保留校正（同 id）；活动快照不带 executionId
+          // （审批 WAITING_APPROVAL / 恢复 RUNNING）由 helper 保留现值不清空。
+          applyWakeupTriggerSnapshotFrame(sessionId, data, snapshotIsTerminal)
           // 与 session_status 同口径：断线期间其他端发起的重试已翻过失败相位，
           // 重连快照按当前相位清除残留横幅（FAILED 除外，见 clearExecutionErrorOnPhase）
           clearExecutionErrorOnPhase(sessionId, phase)

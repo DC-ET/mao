@@ -1046,9 +1046,17 @@ const {
 prefetchAfterLocate = prefetchNewer
 
 function handleBackgroundReviewSaved(e: Event) {
-  const detail = (e as CustomEvent<{ sessionId?: number | string; hasToolRounds?: boolean }>).detail
-  if (!detail?.hasToolRounds || !hasRealSession.value) return
+  const detail = (e as CustomEvent<{
+    sessionId?: number | string
+    messageId?: string
+    hasToolRounds?: boolean
+  }>).detail
+  // 不再因缺少 hasToolRounds 早退：纯文本无工具轮的唤醒回复同样已有实时气泡，需要 REST 接管。
+  if (!hasRealSession.value) return
   if (detail.sessionId == null || String(detail.sessionId) !== String(realSessionId.value)) return
+  // fetchMessages 内 shouldPreserveLiveStream 会在 REST 落地时按当前相位/流式状态决定是否保留
+  // tracked 气泡：saved 接管时旧唤醒气泡已 message_end 收尾（streaming false、无 running 工具），
+  // 判定为不保留、由 REST 替换；终态补偿后若新一轮已流式则保留新气泡。旧唤醒登记终态已清，不会误留。
   void fetchMessages()
 }
 

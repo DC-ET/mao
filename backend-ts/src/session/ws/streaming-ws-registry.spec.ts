@@ -45,6 +45,55 @@ describe('StreamingWsRegistry', () => {
     expect(registry.getSessionExecution(10)).toBeUndefined();
   });
 
+  const wakeupTrigger = (runId: string) => ({
+    type: 'subagent_result_wakeup' as const,
+    runId,
+    subagents: [{ executionId: 7, childSessionId: 91, name: '验收风险检查' }],
+  });
+
+  it('stores wakeup trigger and only clears it when executionId ownership matches', () => {
+    const trigger = wakeupTrigger('r1');
+    registry.setSessionWakeupTrigger(10, 'exec-1', trigger);
+    expect(registry.getSessionWakeupTrigger(10)).toEqual({ executionId: 'exec-1', trigger });
+
+    // 归属不匹配的 clear（陈旧 release/清理）不得删除当前 trigger。
+    registry.clearSessionWakeupTrigger(10, 'exec-other');
+    expect(registry.getSessionWakeupTrigger(10)?.executionId).toBe('exec-1');
+
+    // 匹配归属才删除。
+    registry.clearSessionWakeupTrigger(10, 'exec-1');
+    expect(registry.getSessionWakeupTrigger(10)).toBeUndefined();
+  });
+
+  it('clears the previous wakeup trigger when a new execution id takes over', () => {
+    registry.setSessionExecution(10, 'exec-1');
+    registry.setSessionWakeupTrigger(10, 'exec-1', wakeupTrigger('r1'));
+
+    // executionId 切换（新执行/重连到新 run）：setSessionExecution 清掉归属旧 id 的 trigger。
+    registry.setSessionExecution(10, 'exec-2');
+    expect(registry.getSessionWakeupTrigger(10)).toBeUndefined();
+
+    // 新执行写入自己的 trigger，不被旧归属清理误删。
+    const next = wakeupTrigger('r2');
+    registry.setSessionWakeupTrigger(10, 'exec-2', next);
+    expect(registry.getSessionWakeupTrigger(10)).toEqual({ executionId: 'exec-2', trigger: next });
+  });
+
+  it('clearSessionExecution removes the trigger owned by the current execution only', () => {
+    registry.setSessionExecution(10, 'exec-2');
+    registry.setSessionWakeupTrigger(10, 'exec-2', wakeupTrigger('r2'));
+
+    registry.clearSessionExecution(10);
+    expect(registry.getSessionExecution(10)).toBeUndefined();
+    expect(registry.getSessionWakeupTrigger(10)).toBeUndefined();
+  });
+
+  it('clearSessionWakeupTrigger without an executionId removes the record unconditionally', () => {
+    registry.setSessionWakeupTrigger(10, 'exec-1', wakeupTrigger('r1'));
+    registry.clearSessionWakeupTrigger(10);
+    expect(registry.getSessionWakeupTrigger(10)).toBeUndefined();
+  });
+
   it('snapshots active tool calls until completion', () => {
     registry.trackActiveToolCall(10, 'exec-1', 'call-1', 'shell', '{"command":"npm test"}');
     registry.updateActiveToolCallArguments(10, 'call-1', '{"command":"npm run test"}');
