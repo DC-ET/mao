@@ -7,13 +7,6 @@
       </button>
     </div>
 
-    <div v-if="pauseBanner" class="queue-blocked" role="status">
-      {{ pauseBanner }}<span v-if="oldest"> · 最早排队：{{ oldest }}</span>
-    </div>
-    <div v-else-if="showBlocked && !pauseReason" class="queue-blocked" role="status">
-      ⚠️ 上一条任务执行失败，排队消息不会自动继续。重新发送一条消息，或点击失败卡片的「重试」后恢复。
-    </div>
-
     <template v-if="localCount > 0">
       <div class="queue-group-header" role="group" :aria-label="`本地排队 ${localCount} 条`">
         <span class="queue-group-title">本地排队 ({{ localCount }})</span>
@@ -150,13 +143,10 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { VueDraggable } from 'vue-draggable-plus'
 import type { SortableEvent } from 'vue-draggable-plus'
-import { formatDateTime } from '../../utils/datetime'
-import { queuePauseBanner } from '../../utils/sessionDispatch'
 import { useSessionStore } from '../../stores/session'
 import type { QueueMessage } from '../../types/chat'
 import {
   nextQueueGroup,
-  shouldShowQueueBlocked,
   truncateQueueSegments,
   visibleQueueCount,
   type QueueSegment,
@@ -208,29 +198,15 @@ const runningChannel = computed(() => {
   return sessionStore.activeRunningChannel
 })
 
-const lastRunFailed = computed(() => {
-  if (props.sessionId) {
-    return sessionStore.getLastRunFailed(props.sessionId)
-  }
-  return sessionStore.activeLastRunFailed
-})
-
 const dispatch = computed(() => {
   const sid = props.sessionId ?? sessionStore.activeSessionId
   return sid ? sessionStore.getSessionDispatch(sid) : undefined
 })
 const pauseReason = computed(() => dispatch.value?.queuePausedReason)
-const pauseBanner = computed(() => queuePauseBanner(dispatch.value))
-const oldest = computed(() => {
-  const times = [...queueMessages.value, ...inboundMessages.value]
-    .map(item => formatDateTime(item.createdAt)).filter(Boolean)
-  return times.sort()[0]
-})
 const localCount = computed(() => queueMessages.value.length)
 const visibleCount = computed(() => visibleQueueCount(localCount.value, inboundMessages.value.length))
 /** 「下一组」：显式计算（某组为空取另一组；都非空按当前执行来源；无执行在跑则不猜）。 */
 const nextGroup = computed(() => pauseReason.value ? null : nextQueueGroup(localCount.value, inboundMessages.value.length, runningChannel.value))
-const showBlocked = computed(() => shouldShowQueueBlocked(lastRunFailed.value, visibleCount.value))
 
 /** 折叠态下飞书组只预览前 3 条（与本地组的折叠阈值一致），避免长队顶掉消息区。 */
 const INBOUND_COLLAPSED_PREVIEW = 3
@@ -442,18 +418,6 @@ async function handleDelete(queueId: string) {
   color: var(--aw-primary-focus);
   font-size: 11px;
   line-height: 16px;
-}
-
-/* 失败滞留提示：上一轮执行失败且仍有排队项时才出现（两侧失败都会拦接力） */
-.queue-blocked {
-  margin: 2px 0 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--aw-hairline);
-  border-radius: var(--aw-radius-xs);
-  background: var(--aw-canvas);
-  color: var(--aw-danger);
-  font-size: var(--aw-text-fine);
-  line-height: 1.5;
 }
 
 .queue-item-inbound {

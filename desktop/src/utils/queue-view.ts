@@ -86,11 +86,6 @@ export function nextQueueGroup(
   return null
 }
 
-/** 失败滞留提示：上一轮执行失败且仍有排队项时才展示。 */
-export function shouldShowQueueBlocked(lastRunFailed: boolean, visibleCount: number): boolean {
-  return lastRunFailed === true && visibleCount > 0
-}
-
 export interface InboundQueueSnapshot {
   items: FeishuInboundQueueItem[]
   runningChannel: QueueRunningChannel
