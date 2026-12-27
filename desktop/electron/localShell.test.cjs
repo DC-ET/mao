@@ -8,6 +8,22 @@ const os = require('os')
 const path = require('path')
 const { createLocalShellRuntime, MAX_COMMAND_LENGTH, shellSingleQuote } = require('./localShell.cjs')
 
+/**
+ * Windows 上 taskkill 返回后，系统（Defender / 索引服务）仍可能短暂占住刚活跃过的临时目录，
+ * rmSync 偶发 EPERM。带退避重试几次，仍失败才抛（属测试清理，不影响断言结果）。
+ */
+async function rmWithRetry(dir, attempts = 5) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+      return
+    } catch (e) {
+      if (i === attempts - 1) throw e
+      await new Promise((resolve) => setTimeout(resolve, 100 * (i + 1)))
+    }
+  }
+}
+
 function createRuntime(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-local-shell-'))
   // node:test 的 after 按注册顺序执行。删目录必须发生在所有 shell 关闭之后，
@@ -37,7 +53,7 @@ function createRuntime(t, extra = {}) {
       rt.closeAll()
       rt.stopCleanup()
     }
-    fs.rmSync(dir, { recursive: true, force: true })
+    rmWithRetry(dir)
   })
   return { runtime, dir, track }
 }

@@ -56,7 +56,7 @@
       <span v-if="gitStatus?.isGit" class="git-remote-badge" :class="remoteBadgeState">
         <span class="git-remote-badge-text">{{ remoteBadgeText }}</span>
       </span>
-      <!-- 同步操作统一收敛到状态条：拉取 / 推送 / 刷新（含 fetch），变更工具栏不再重复放 -->
+      <!-- 同步操作统一收敛到状态条：拉取 / 推送 / 新建合并请求 / 刷新（含 fetch），变更工具栏不再重复放 -->
       <div class="git-status-actions">
         <template v-if="gitStatus?.isGit">
           <el-tooltip :content="pullDisabledReason || '拉取代码'" placement="top" :show-after="300">
@@ -70,6 +70,18 @@
             <span>
               <button class="git-status-btn" :disabled="!!pushDisabledReason" aria-label="推送代码" @click="runOperation('push')">
                 <el-icon :size="14" :class="{ spinning: operation === 'push' }"><Upload /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip :content="mergeRequestDisabledReason || '新建合并请求（在浏览器打开托管平台的创建页）'" placement="top" :show-after="300">
+            <span>
+              <button
+                class="git-status-btn"
+                :disabled="!!mergeRequestDisabledReason"
+                aria-label="新建合并请求"
+                @click="openMergeRequestDialog"
+              >
+                <el-icon :size="14"><Share /></el-icon>
               </button>
             </span>
           </el-tooltip>
@@ -228,18 +240,38 @@
         @op="handleStashOp"
       />
     </div>
+
+    <!-- 新建合并请求：确认弹窗（源 / 目标分支 + 地址预览），纯链接构造不调平台 API -->
+    <CreateMergeRequestDialog
+      :visible="showMergeRequestDialog"
+      :current-branch="gitStatus?.branch"
+      :upstream="gitStatus?.upstream"
+      :ahead-count="gitStatus?.aheadCount"
+      :push-disabled-reason="pushDisabledReason"
+      :branches="branches"
+      :branches-loading="branchesLoading"
+      :branches-error="branchesError"
+      :remotes="remotes"
+      :remotes-loading="remotesLoading"
+      :remotes-error="remotesError"
+      @close="showMergeRequestDialog = false"
+      @push="runOperation('push')"
+      @retry-branches="loadBranches"
+      @retry-remotes="loadRemotes(true)"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
 import { ElMessage, ElTooltip } from 'element-plus'
-import { Download, Refresh, Upload } from '@element-plus/icons-vue'
+import { Download, Refresh, Share, Upload } from '@element-plus/icons-vue'
 import GitChangeList from '../task/GitChangeList.vue'
 import GitDiscardIcon from './GitDiscardIcon.vue'
 import GitHistoryView from './GitHistoryView.vue'
 import GitBranchesView from './GitBranchesView.vue'
 import GitStashView from './GitStashView.vue'
+import CreateMergeRequestDialog from './CreateMergeRequestDialog.vue'
 import GitCompareView from './GitCompareView.vue'
 import type { WorkspaceGitProvider } from '../../composables/workspace-git-provider'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
@@ -248,7 +280,7 @@ import { useGitRepos } from '../../composables/useGitRepos'
 import { useGitStatus } from '../../composables/useGitStatus'
 import { useGitManager, type GitManagerView } from '../../composables/useGitManager'
 import { useGitOperations } from '../../composables/useGitOperations'
-import { gitDiscardDisabledReason, gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
+import { gitDiscardDisabledReason, gitMergeRequestDisabledReason, gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
 
 const props = defineProps<{
   sessionId: string
@@ -367,7 +399,8 @@ const {
   branches, branchesLoading, branchesError, loadBranches,
   compareBase, compareTarget, compareResult, compareLoading, compareError, loadCompare,
   stashes, stashesLoading, stashesError, loadStashes,
-  remotes, refreshLoadedViews,
+  remotes, remotesLoading, remotesError, loadRemotes,
+  refreshLoadedViews,
 } = manager
 
 const { operation, run } = useGitOperations(statusProviderRef)
@@ -558,6 +591,18 @@ const syncState = computed<GitSyncState>(() => ({
 
 const pullDisabledReason = computed(() => gitPullDisabledReason(syncState.value))
 const pushDisabledReason = computed(() => gitPushDisabledReason(syncState.value))
+
+// ===== 新建合并请求 =====
+const mergeRequestDisabledReason = computed(() => gitMergeRequestDisabledReason(syncState.value))
+const showMergeRequestDialog = ref(false)
+
+/** 打开前补齐弹窗要用的两份懒加载数据；两者内部吞错，不必 catch。 */
+function openMergeRequestDialog() {
+  if (mergeRequestDisabledReason.value) return
+  void loadBranches()
+  void loadRemotes()
+  showMergeRequestDialog.value = true
+}
 
 /**
  * 子导航行「撤销全部」：按钮已从变更视图工具栏挪上来（工具栏整行与子导航「变更 N」重复），
@@ -829,7 +874,7 @@ onActivated(() => {
 .git-behind { color: var(--aw-diff-del); background: var(--aw-diff-del-bg); }
 
 .git-remote-badge {
-  /* 可压缩：状态条右侧有三个图标按钮，窄视口下徽标让位（省略号）而非整行溢出 */
+  /* 可压缩：状态条右侧有四个图标按钮，窄视口下徽标让位（省略号）而非整行溢出 */
   flex-shrink: 1;
   min-width: 0;
   max-width: 180px;

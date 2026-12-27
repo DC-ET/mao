@@ -179,6 +179,41 @@ describe('useGitManager', () => {
     const manager = useGitManager(ref(provider))
     await manager.loadRemotes()
     expect(manager.remotes.value).toEqual([])
+    // 失败写入 remotesError：新建合并请求弹窗据此区分「没有远端」与「读取失败」
+    expect(manager.remotesError.value).toBe('offline')
+    expect(manager.remotesLoading.value).toBe(false)
+  });
+
+  it('远端列表加载中 remotesLoading 为真，成功后清空错误', async () => {
+    let resolveGet: (() => void) | null = null
+    const { provider } = fakeProvider({
+      getRemotes: vi.fn(() => new Promise<[]>((resolve) => {
+        resolveGet = () => resolve([])
+      })),
+    } as unknown as Partial<WorkspaceGitProvider>)
+    const manager = useGitManager(ref(provider))
+    const pending = manager.loadRemotes()
+    expect(manager.remotesLoading.value).toBe(true)
+    resolveGet!()
+    await pending
+    expect(manager.remotesLoading.value).toBe(false)
+    expect(manager.remotesError.value).toBe('')
+  });
+
+  it('resetAll（provider 变化）重置远端 loading / error', async () => {
+    const { provider: failing } = fakeProvider({
+      getRemotes: vi.fn(async () => { throw new Error('offline') }),
+    } as unknown as Partial<WorkspaceGitProvider>)
+    const providerRef = ref<WorkspaceGitProvider | null>(failing)
+    const manager = useGitManager(providerRef)
+    await manager.loadRemotes()
+    expect(manager.remotesError.value).toBe('offline')
+
+    const second = fakeProvider()
+    providerRef.value = second.provider
+    await nextTick(); await nextTick()
+    expect(manager.remotesError.value).toBe('')
+    expect(manager.remotesLoading.value).toBe(false)
   });
 
   it('远端列表已加载后重复调用不请求，force 才刷新', async () => {

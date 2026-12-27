@@ -43,15 +43,21 @@ test('父目录不可写或 zip 不存在时拒绝替换', () => {
   fs.writeFileSync(zip, 'zip')
   // root 无视目录权限（容器/CI 常以 root 运行）：chmod 造不出「不可写」，
   // 该分支只在非 root 环境验证，避免把环境差异当回归。
-  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
-    fs.chmodSync(root, 0o555)
-    try {
-      const denied = installer.planMacInstall({ execPath: exe, zipPath: zip })
-      assert.equal(denied.ok, false)
-      assert.equal(denied.reason, 'not-writable')
-    } finally {
-      fs.chmodSync(root, 0o755)
-    }
+  // Windows 的 accessSync 对目录写位同样形同虚设（libuv 不检查 dir 的 W_OK），
+  // 这里注入「对 MachO 父目录的 W_OK 一律拒绝」的假 accessSync 来驱动 not-writable 分支。
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0 || process.platform === 'win32') {
+    const denied = installer.planMacInstall({
+      execPath: exe,
+      zipPath: zip,
+      accessSync: (target, mode) => {
+        if (target === path.dirname(installer.resolveMacAppBundle(exe))) {
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+        }
+        return undefined
+      },
+    })
+    assert.equal(denied.ok, false)
+    assert.equal(denied.reason, 'not-writable')
   }
 
   const ready = installer.planMacInstall({ execPath: exe, zipPath: zip })
