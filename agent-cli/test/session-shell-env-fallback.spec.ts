@@ -11,6 +11,7 @@
  */
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(__filename);
@@ -64,6 +65,16 @@ function makeRuntime(writes: string[], applyShellEnv: (session: { writeStdin(d: 
     applyShellEnv,
     resolveOutput: () => ({ absPath: '/tmp/mao-shell-env-test.out', displayPath: '/tmp/mao-shell-env-test.out' }),
     idleTimeoutMs: 5_000,
+    // 固定 bash 协议：断言写的是 `export` / `unset`（POSIX 口径）。不注入的话 Windows 宿主
+    // 解析出 PowerShell，envSet/envUnset 语法不同，用例会把平台差异误判成回归
+    protocol: {
+      command: 'bash', args: ['--norc', '--noprofile'], isPowerShell: false,
+      commandDone: (m: string) => `echo "${m} $?"`,
+      markerEcho: (m: string) => `echo ${m}`,
+      chdir: (d: string) => `cd '${d}'`,
+      envSet: (n: string, v: string) => `export ${n}='${v}'`,
+      envUnset: (n: string) => `unset ${n}`,
+    },
   });
 }
 
@@ -96,7 +107,8 @@ describe('会话 shell 环境包：无包时 workspace 兜底', () => {
     );
 
     const joined = writes.join('');
-    expect(joined).toContain("export MAO_SESSION_WORKSPACE='/tmp/ws-trusted'");
+    // 运行时经 path.resolve 归一工作区（Windows 上 '/tmp/…' 落到当前盘符），期望值现算不写死形态
+    expect(joined).toContain(`export MAO_SESSION_WORKSPACE='${resolve('/tmp/ws-trusted')}'`);
     expect(joined).toContain("export MAO_SESSION_ID='7701'");
   });
 

@@ -86,7 +86,8 @@ describe('WsClient', () => {
       id: 'dev-test', name: 'Test Host', platform: 'linux',
     });
     const reported = (server.received[authIndex] as { device?: { defaultWorkspace?: string } }).device;
-    expect(reported?.defaultWorkspace).toMatch(/\.mao\/workspaces\/default$/);
+    // ensureDefaultWorkspace 用 path.join 拼 ~/.mao/workspaces/default，分隔符随平台（Windows 上是 '\'）
+    expect(reported?.defaultWorkspace).toMatch(/[\\/.]mao[\\/]workspaces[\\/]default$/);
     // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接分层投递文件代理请求
     expect((server.received[authIndex] as { capabilities?: string[] }).capabilities).toEqual(['file_op']);
     expect((server.received[authIndex] as { clientVersion?: string }).clientVersion).toBe(getCliVersion());
