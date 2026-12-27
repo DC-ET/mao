@@ -159,10 +159,11 @@ test.describe('Desktop - 多选批量归档', () => {
     await mockApi(page, { archived })
     await openTaskPanel(page)
 
-    // 先回第一层展开已归档区（懒加载置 archivedLoaded；归档完成后 store 会静默刷新归档桶）
+    // 先回第一层进入「已归档」伪工作区（懒加载置 archivedLoaded；归档完成后 store 会静默刷新归档桶）
     await page.locator('.pane-header--detail .back-pill-btn').click()
-    await page.locator('.archive-section .history-toggle').click()
-    await expect(page.locator('.archive-section .session-item')).toHaveCount(0)
+    await page.locator('.session-group--archive-entry .archive-entry-row').click()
+    await expect(page.locator('.pane-detail .session-item')).toHaveCount(0)
+    await page.locator('.pane-header--detail .back-pill-btn').click()
 
     // 重新进入分组二级页做批量归档
     await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
@@ -195,11 +196,12 @@ test.describe('Desktop - 多选批量归档', () => {
     await expect(page.locator('.el-message__content')).toHaveText('已归档 2 个')
     await expect(page.locator('.select-action-bar')).toHaveCount(0)
 
-    // 归档含当前活跃会话（101）：reveal 自动回第一层并展开已归档区（revealArchivedSession）
-    await expect(page.locator('.archive-section .session-item').filter({ hasText: '重构登录流程' })).toHaveCount(1, { timeout: 10_000 })
-    await expect(page.locator('.archive-section .session-item').filter({ hasText: '修复登录 500 报错' })).toHaveCount(1)
+    // 归档含当前活跃会话（101）：reveal 自动进入「已归档」伪工作区第二层并滚到该行
+    await expect(page.locator('.pane-detail .session-item').filter({ hasText: '重构登录流程' })).toHaveCount(1, { timeout: 10_000 })
+    await expect(page.locator('.pane-detail .session-item').filter({ hasText: '修复登录 500 报错' })).toHaveCount(1)
 
-    // 运行中原位保留：重新进入分组二级页校验
+    // 运行中原位保留：回第一层后重新进入分组二级页校验
+    await page.locator('.pane-header--detail .back-pill-btn').click()
     await page.locator('.session-group .group-header', { hasText: '临时工作区' }).first().click()
     await expect(page.locator('.pane-detail .session-item')).toHaveCount(1)
     await expect(page.locator('.pane-detail .session-item')).toContainText('跑批回归验证')

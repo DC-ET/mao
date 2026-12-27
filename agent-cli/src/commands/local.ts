@@ -44,6 +44,8 @@ export function buildDaemonApprovalPolicy(
     stdoutIsTty: false,
     stdinIsTty: false,
     remoteApprovalTimeoutMs: cfg.approvalTimeoutMs,
+    // 2026-12-23 方案 D10：daemon 不做工作区信任限制，默认拒绝清单仍生效。
+    workspaceTrustExempt: true,
   };
 }
 

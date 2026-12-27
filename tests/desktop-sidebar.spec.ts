@@ -118,7 +118,8 @@ test.describe('左侧双层任务栏', () => {
     await panel.locator('.back-pill-btn').click()
     await expect(panel.locator('.sidebar-track')).not.toHaveClass(/is-detail/)
     await expect(panel.locator('.pane-title')).toHaveText('工作区')
-    await expect(panel.locator('.count-pill')).toHaveText('2')
+    // 标准模式第一层 2 个分组 + 末尾「已归档」伪工作区入口
+    await expect(panel.locator('.count-pill')).toHaveText('3')
 
     const mao = panel.locator('.pane-groups .group-item', { hasText: 'Mao' })
     const signal = panel.locator('.pane-groups .group-item', { hasText: '信号哨兵' })
