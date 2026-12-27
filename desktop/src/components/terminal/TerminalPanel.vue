@@ -815,17 +815,6 @@ function handleSwitch(id: string) {
 }
 
 async function handleCloseTab(id: string) {
-  if (isTouch) {
-    try {
-      await ElMessageBox.confirm(
-        '关闭后该终端内的进程会被结束。',
-        '关闭终端',
-        { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '取消' },
-      )
-    } catch {
-      return
-    }
-  }
   await closeTerminal(id)
 }
 

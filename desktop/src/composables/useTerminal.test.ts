@@ -134,6 +134,21 @@ describe('useTerminal 关闭最后一个 tab 自动收起面板', () => {
     expect(terminal.activeTabId.value).toBe('t2')
   })
 
+  it('终端被关闭（TERMINAL_RECLAIMED）时静默移除 tab，不弹提示', async () => {
+    useCloudSession()
+    const terminal = useTerminal()
+    terminal.isOpen.value = true
+    apiMock.post.mockResolvedValue({ data: remoteInfo('t1') })
+    await terminal.createTerminal()
+
+    const { ElMessage } = await import('element-plus')
+    const handlers = wsMock.registerTerminal.mock.calls.find((call) => call[0] === 't1')![1]
+    handlers.onError('TERMINAL_RECLAIMED', '终端已关闭')
+
+    expect(ElMessage.warning).not.toHaveBeenCalled()
+    expect(terminal.isOpen.value).toBe(false)
+  })
+
   it('终端进程退出（onExit）同样触发自动收起', async () => {
     useCloudSession()
     const terminal = useTerminal()

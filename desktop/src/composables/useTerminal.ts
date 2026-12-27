@@ -487,7 +487,6 @@ export function useTerminal() {
           return
         }
         if (code === 'TERMINAL_RECLAIMED' || code === 'TERMINAL_NOT_FOUND') {
-          ElMessage.warning(message)
           removeTab(id)
           return
         }
