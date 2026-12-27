@@ -27,6 +27,9 @@ const state = vi.hoisted(() => ({
   managerActiveView: null as { value: string } | null,
   initialManagerView: 'changes',
   selectedRepoPaths: [] as string[],
+  mergeRequestVisible: false,
+  loadBranchesCalls: 0,
+  loadRemotesCalls: 0,
 }))
 
 // element-plus 只桩到本组件用到的两件：ElMessage（toast）、ElTooltip（透传渲染，content 收集到 state.tooltips）
@@ -73,6 +76,24 @@ vi.mock('./GitStashView.vue', () => ({ default: { name: 'GitStashView', render()
 vi.mock('./GitCompareView.vue', async () => {
   const { h } = await import('vue')
   return { default: { name: 'GitCompareView', render() { return h('div', { class: 'git-compare-stub' }) } } }
+})
+
+// 新建合并请求弹窗：记录 visible 的桩（入口断言只关心开关与懒加载调用）
+vi.mock('./CreateMergeRequestDialog.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      name: 'CreateMergeRequestDialog',
+      props: ['visible'],
+      emits: ['close', 'push', 'retry-branches', 'retry-remotes'],
+      setup(props: any) {
+        return () => h('div', {
+          class: 'merge-request-stub',
+          'data-visible': String(!!props.visible),
+        })
+      },
+    },
+  }
 })
 
 // ---- mock composables：真实实现返回 ref，mock 也要用真 ref（异步工厂里取 vue）----
@@ -128,11 +149,13 @@ vi.mock('../../composables/useGitManager', async () => {
         logEntries: [], logLoading: false, logError: '', logExhausted: false,
         expandedCommit: null, commitFiles: [], commitFilesLoading: false,
         loadMoreLog: async () => {}, retryLog: async () => {}, toggleCommit: async () => {},
-        branches: [], branchesLoading: false, branchesError: '', loadBranches: async () => {},
+        branches: [], branchesLoading: false, branchesError: '',
+        loadBranches: async () => { state.loadBranchesCalls += 1 },
         compareBase: ref(''), compareTarget: ref(''), compareResult: ref(null),
         compareLoading: ref(false), compareError: ref(''), loadCompare: async () => {},
         stashes: [], stashesLoading: false, stashesError: '', loadStashes: async () => {},
-        remotes: ref([]), loadRemotes: async () => {},
+        remotes: ref([]), remotesLoading: ref(false), remotesError: ref(''),
+        loadRemotes: async () => { state.loadRemotesCalls += 1 },
         refreshLoadedViews: async () => { state.refreshLoadedViewsCalls += 1 },
       }
     },
@@ -174,6 +197,9 @@ function mountPanel(events?: { onGitChanged?: () => void }, gitProvider: object 
 const statusBtn = (host: HTMLElement, label: string) =>
   host.querySelector(`button.git-status-btn[aria-label="${label}"]`) as HTMLButtonElement | null
 
+const mergeRequestVisible = (host: HTMLElement) =>
+  host.querySelector('.merge-request-stub')?.getAttribute('data-visible') === 'true'
+
 const refreshBtn = (host: HTMLElement) => statusBtn(host, '刷新 Git 状态')
 
 /** 点击后链路是多段 await（fetch → 仓库列表 → 远端状态 → 视图），多轮宏任务排空 */
@@ -191,6 +217,8 @@ beforeEach(() => {
   state.refreshReposCalls = 0
   state.refreshRemoteCalls = 0
   state.refreshLoadedViewsCalls = 0
+  state.loadBranchesCalls = 0
+  state.loadRemotesCalls = 0
   state.isRootGit = false
   state.multiRepoMode = false
   state.selectedRepoPath = ''
@@ -293,11 +321,33 @@ describe('GitManagerPanel 顶部拉取 / 推送按钮', () => {
     hasCommitsToPush: true,
   }
 
-  it('状态条上拉取 / 推送 / 刷新三个图标按钮并排，均在 git 仓库时渲染', () => {
+  it('状态条上拉取 / 推送 / 新建合并请求 / 刷新四个图标按钮并排，均在 git 仓库时渲染', () => {
     state.status = { ...fullStatus }
     const { host, app } = mountPanel()
     const labels = [...host.querySelectorAll('.git-status-actions button')].map((b) => b.getAttribute('aria-label'))
-    expect(labels).toEqual(['拉取代码', '推送代码', '刷新 Git 状态'])
+    expect(labels).toEqual(['拉取代码', '推送代码', '新建合并请求', '刷新 Git 状态'])
+    app.unmount()
+  })
+
+  it('新建合并请求按钮：有 upstream 可点，点击后打开弹窗并补齐懒加载数据', async () => {
+    state.status = { ...fullStatus }
+    const { host, app } = mountPanel()
+    const btn = statusBtn(host, '新建合并请求')!
+    expect(btn.disabled).toBe(false)
+    btn.click()
+    await settle()
+    expect(mergeRequestVisible(host)).toBe(true)
+    expect(state.loadBranchesCalls).toBe(1)
+    expect(state.loadRemotesCalls).toBe(1)
+    app.unmount()
+  })
+
+  it('无 upstream 时新建合并请求置灰且 tooltip 说明先推送', () => {
+    state.status = { ...fullStatus, upstream: undefined }
+    const { host, app } = mountPanel()
+    const btn = statusBtn(host, '新建合并请求')!
+    expect(btn.disabled).toBe(true)
+    expect(state.tooltips).toContain('当前分支未配置远端跟踪分支，请先推送后再新建合并请求')
     app.unmount()
   })
 

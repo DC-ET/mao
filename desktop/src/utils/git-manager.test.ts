@@ -5,15 +5,18 @@ import {
   collectTreeFilePaths,
   formatRelativeTime,
   gitDiscardDigest,
+  gitMergeRequestDisabledReason,
   gitPullDisabledReason,
   gitPushDisabledReason,
   gitSyncDisabledReason,
+  inferDefaultTargetBranch,
   isValidBranchName,
   isValidStashRef,
   parseBranchLine,
   parseRefsDecorations,
   parseStashLine,
   sanitizeRemoteUrl,
+  splitUpstream,
 } from './git-manager'
 import type { GitChangedFile } from '../types/git'
 
@@ -235,6 +238,76 @@ describe('gitPushDisabledReason', () => {
 
   it('共用原因优先于 push 专属原因', () => {
     expect(gitPushDisabledReason({ ...ready, operation: 'pull', hasCommitsToPush: false })).toBe('Git 操作进行中')
+  })
+})
+
+describe('gitMergeRequestDisabledReason', () => {
+  const ready = {
+    hasRemote: true,
+    remoteStatusAvailable: true,
+    hasHead: true,
+    hasCommitsToPush: false,
+    upstream: 'origin/main',
+  }
+
+  it('有 upstream 且共用条件满足：可点', () => {
+    expect(gitMergeRequestDisabledReason(ready)).toBe('')
+  })
+
+  it('无 upstream / 空串 / origin/HEAD：置灰并提示先推送', () => {
+    expect(gitMergeRequestDisabledReason({ ...ready, upstream: undefined })).toBe('当前分支未配置远端跟踪分支，请先推送后再新建合并请求')
+    expect(gitMergeRequestDisabledReason({ ...ready, upstream: '' })).toBe('当前分支未配置远端跟踪分支，请先推送后再新建合并请求')
+    expect(gitMergeRequestDisabledReason({ ...ready, upstream: 'origin/HEAD' })).toBe('当前分支未配置远端跟踪分支，请先推送后再新建合并请求')
+    expect(gitMergeRequestDisabledReason({ ...ready, upstream: 'local-branch-without-slash' })).toBe('当前分支未配置远端跟踪分支，请先推送后再新建合并请求')
+  })
+
+  it('共用原因优先于合并请求专属原因', () => {
+    expect(gitMergeRequestDisabledReason({ ...ready, operation: 'push' })).toBe('Git 操作进行中')
+    expect(gitMergeRequestDisabledReason({ ...ready, detachedHead: true })).toBe('detached HEAD，请先切换分支')
+    expect(gitMergeRequestDisabledReason({ ...ready, hasRemote: false })).toBe('仓库未配置远端')
+    expect(gitMergeRequestDisabledReason({ ...ready, remoteStatusAvailable: false })).toBe('请刷新以确认远端状态')
+  })
+})
+
+describe('splitUpstream', () => {
+  it('正常拆分远端名与分支名（分支名可含斜杠）', () => {
+    expect(splitUpstream('origin/main')).toEqual({ remote: 'origin', branch: 'main' })
+    expect(splitUpstream('origin/feature/x')).toEqual({ remote: 'origin', branch: 'feature/x' })
+    expect(splitUpstream('upstream/dev')).toEqual({ remote: 'upstream', branch: 'dev' })
+  })
+
+  it('无斜杠 / 首尾斜杠 / 空值返回 null', () => {
+    expect(splitUpstream('main')).toBeNull()
+    expect(splitUpstream('/main')).toBeNull()
+    expect(splitUpstream('origin/')).toBeNull()
+    expect(splitUpstream('')).toBeNull()
+    expect(splitUpstream(null)).toBeNull()
+    expect(splitUpstream(undefined)).toBeNull()
+  })
+
+  it('origin/HEAD 符号引用返回 null', () => {
+    expect(splitUpstream('origin/HEAD')).toBeNull()
+  })
+})
+
+describe('inferDefaultTargetBranch', () => {
+  it('main 优先于 master 等后续候选', () => {
+    expect(inferDefaultTargetBranch(['master', 'main', 'develop'], 'feature/x')).toBe('main')
+    expect(inferDefaultTargetBranch(['master', 'develop', 'dev'], 'feature/x')).toBe('master')
+    expect(inferDefaultTargetBranch(['develop', 'dev'], 'feature/x')).toBe('develop')
+    expect(inferDefaultTargetBranch(['dev', 'trunk'], 'feature/x')).toBe('dev')
+    expect(inferDefaultTargetBranch(['trunk', 'development'], 'feature/x')).toBe('trunk')
+    expect(inferDefaultTargetBranch(['development'], 'feature/x')).toBe('development')
+  })
+
+  it('候选全部未命中返回空串', () => {
+    expect(inferDefaultTargetBranch(['release/1.0', 'hotfix'], 'feature/x')).toBe('')
+    expect(inferDefaultTargetBranch([], 'feature/x')).toBe('')
+  })
+
+  it('源分支自己不当默认目标', () => {
+    expect(inferDefaultTargetBranch(['main'], 'main')).toBe('')
+    expect(inferDefaultTargetBranch(['main', 'master'], 'main')).toBe('master')
   })
 })
 
