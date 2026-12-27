@@ -40,6 +40,19 @@ describe('approvalQueue（多端审批前端状态）', () => {
     expect(increment).toHaveBeenCalledTimes(1)
   })
 
+  it('远端卡片收到同 requestId 的新设备名时就地刷新且不重复计数', () => {
+    const increment = vi.spyOn(useSessionStore(), 'incrementPendingApproval')
+    upsertApproval({
+      requestId: 'r9', toolName: 'shell', description: '远端摘要', sessionId: '11', source: 'remote', deviceName: '旧名',
+    })
+    expect(upsertApproval({
+      requestId: 'r9', toolName: 'shell', description: '远端摘要', sessionId: '11', source: 'remote', deviceName: '新名',
+    })).toBe(false)
+    expect(getPendingApprovals()).toHaveLength(1)
+    expect(getPendingApprovals()[0].deviceName).toBe('新名')
+    expect(increment).toHaveBeenCalledTimes(1)
+  })
+
   it('已投票的 id 不再入队（防 IPC 卡晚到 / 重放复活）', () => {
     markApprovalVoted('r2')
     expect(upsertApproval({

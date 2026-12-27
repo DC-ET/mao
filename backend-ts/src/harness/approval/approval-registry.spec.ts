@@ -203,6 +203,25 @@ describe('ApprovalRegistry', () => {
       });
     });
 
+    it('renameDevice 更新待审批公告设备名并重发请求（不重复计数）', async () => {
+      const { ws, reg } = deps({ session: { targetDeviceId: 'dev-1', targetDeviceName: 'MacBook' } });
+      await reg.register(10, 'r1', null, context);
+      (ws.send as unknown as ReturnType<typeof vi.fn>).mockClear();
+
+      reg.renameDevice(7, 'dev-1', '书房 Mac');
+
+      const requests = events(ws, 'tool_approval_request');
+      expect(requests).toHaveLength(1);
+      expect(requests[0].data.deviceName).toBe('书房 Mac');
+      expect(reg.countForSession(10)).toBe(1);
+      expect(reg.getPendingForSession(10)[0].deviceName).toBe('书房 Mac');
+      // 其他设备 / 用户不重发
+      (ws.send as unknown as ReturnType<typeof vi.fn>).mockClear();
+      reg.renameDevice(7, 'dev-other', '别的名字');
+      reg.renameDevice(8, 'dev-1', '别人的名字');
+      expect(events(ws, 'tool_approval_request')).toHaveLength(0);
+    });
+
     it('truncatesArgumentsToBroadcastLimitAndReplaysTruncatedPayload', async () => {
       const { ws, reg } = deps();
       const long = JSON.stringify({ content: 'x'.repeat(9000) });

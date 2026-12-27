@@ -45,7 +45,7 @@ describe('StreamingWsHandler', () => {
     sendToDeviceFamily: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })),
     isSessionThinking: vi.fn(() => false), setSessionThinking: vi.fn(),
     getSessionExecution: vi.fn(() => undefined), setSessionExecution: vi.fn(), clearSessionExecution: vi.fn(),
-    getClientType: vi.fn(() => 'browser'), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
+    getClientType: vi.fn(() => 'browser'), updateDeviceName: vi.fn(), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
     getEmbedSessionsForConnection: vi.fn(() => []), getEmbedSessionConnection: vi.fn(() => null),
     getEmbedSessionBinding: vi.fn(() => null),
   };
@@ -113,9 +113,13 @@ describe('StreamingWsHandler', () => {
   const jwtService = { getAccessTokenMetadata: vi.fn<typeof import('../../crypto/jwt.service.js').JwtService.prototype.getAccessTokenMetadata>() };
   const ws: WsSocket = { id: 'ws-1', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
 
+  const deviceRegistry = {
+    upsertFromAuth: vi.fn(async (_input: unknown): Promise<string | null> => null),
+    touchLastSeen: vi.fn(async () => undefined),
+  };
   const handler = new StreamingWsHandler({
     registry, titleService, harnessService, sessionService, taskTerminalService, messageQueueService, userAgentModelService,
-    onScheduledTaskQueueConsumed,
+    onScheduledTaskQueueConsumed, deviceRegistry,
     localToolSessionRegistry, localFileFetchService, localDeliveryFetchService, remoteFileProxyService, askUserQuestionsRegistry, embedPageToolRegistry, treeSignalPublisher, approvalRegistry, activityService,
     activityHeartbeat, sessionTodoMapper, agentLoop, shellSessionManager, skillSyncService,
     localSkillRegistry, localAgentsMdRegistry, mcpSyncService, mcpClientManager, agentMapper,
@@ -1868,6 +1872,33 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     expect(registry.send).toHaveBeenCalledWith(7, {
       type: 'device_status', sessionId: null,
       data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli' },
+    });
+    registry.getClientType.mockReset();
+    registry.getClientType.mockImplementation(() => 'browser');
+    registry.getDeviceExecutorSocket.mockReset();
+    registry.getDeviceExecutorSocket.mockImplementation(() => null);
+  });
+
+  it('uses the renamed display name returned by device registry on auth', async () => {
+    vi.clearAllMocks();
+    deviceRegistry.upsertFromAuth.mockResolvedValueOnce('书房 Mac');
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+    registry.hasDeviceConnection.mockReturnValueOnce(false).mockReturnValue(true);
+    const connected: WsSocket = { id: 'ws-renamed', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    registry.getDeviceExecutorSocket.mockReturnValue(connected);
+    registry.getClientType.mockReturnValue('electron');
+    await handler.handleTextMessage(connected, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'electron',
+      device: { id: 'dev-1', name: 'MacBook-Pro.local', platform: 'darwin' },
+    }));
+    const registerCall = (registry.register as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .find((call) => call[0] === connected);
+    expect(registerCall?.[5]).toEqual({ id: 'dev-1', name: '书房 Mac', platform: 'darwin' });
+    expect(registry.updateDeviceName).toHaveBeenCalledWith(7, 'dev-1', '书房 Mac');
+    expect(registry.send).toHaveBeenCalledWith(7, {
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: '书房 Mac', online: true, clientType: 'electron' },
     });
     registry.getClientType.mockReset();
     registry.getClientType.mockImplementation(() => 'browser');

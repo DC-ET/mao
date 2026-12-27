@@ -473,6 +473,7 @@ function handleDeviceStatus(event: Event) {
     sourceSessionMeta.value = {
       ...meta,
       targetDeviceOnline: detail.online,
+      targetDeviceName: detail.deviceName ?? meta.targetDeviceName,
       executorClientType: nextType ?? meta.executorClientType,
     }
   }

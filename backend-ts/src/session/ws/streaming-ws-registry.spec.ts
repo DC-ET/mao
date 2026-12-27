@@ -123,6 +123,26 @@ describe('StreamingWsRegistry', () => {
     }
   });
 
+  it('updateDeviceName 刷新同设备全部在线连接的设备名（含非执行连接）', () => {
+    const cli = mockSocket('ws-cli');
+    const desktop = mockSocket('ws-desktop');
+    registry.register(cli, 5, 'cli', undefined, true, { id: 'shared-device', name: 'MacBook-Pro.local', platform: 'darwin' });
+    registry.register(desktop, 5, 'electron', undefined, true, { id: 'shared-device', name: 'MacBook-Pro.local', platform: 'darwin' });
+
+    registry.updateDeviceName(5, 'shared-device', '书房 Mac');
+
+    expect(registry.getDevice(5, 'shared-device')).toEqual({ id: 'shared-device', name: '书房 Mac', platform: 'darwin' });
+    const names = registry.listConnections()
+      .filter((conn) => conn.userId === 5 && conn.device?.id === 'shared-device')
+      .map((conn) => conn.device?.name);
+    expect(names).toEqual(['书房 Mac', '书房 Mac']);
+
+    // 其他设备 / 其他用户不受影响
+    registry.register(mockSocket('ws-other'), 6, 'cli', undefined, true, { id: 'shared-device', name: 'Other', platform: 'linux' });
+    registry.updateDeviceName(5, 'shared-device', '新名');
+    expect(registry.listConnections().find((conn) => conn.userId === 6)?.device?.name).toBe('Other');
+  });
+
   it('sendToDeviceFamily reaches every connection sharing the device id', () => {
     // 回归（线上 session 2297）：桌面端与 mao-agent 共用 ~/.mao/agent-cli/device.json，
     // 同机两端是同一个 deviceId 但是两条独立 WS 连接。mao-agent 退出后它的连接可能

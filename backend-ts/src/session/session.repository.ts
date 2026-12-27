@@ -554,6 +554,18 @@ export class SessionRepository {
    * 历史 LOCAL 会话惰性认领（技术方案 2026-11-05 D15）：仅当 target_device_id 为空时写入，幂等。
    * 返回受影响行数：0 = 已被其他连接认领（调用方读回现值，不覆盖）。
    */
+  /**
+   * 设备重命名后同步该用户已绑定此设备的会话设备名快照（主会话 / 边路 / 子代理 / 已归档）：
+   * 会话详情、任务横幅、审批卡片、本地工作区聚合都从 target_device_name 取显示名。
+   */
+  async updateTargetDeviceNameByDevice(userId: number, deviceId: string, deviceName: string): Promise<number> {
+    const result = await this.db.execute(
+      'UPDATE `session` SET target_device_name = ? WHERE user_id = ? AND target_device_id = ?',
+      [deviceName, userId, deviceId],
+    );
+    return result.affectedRows ?? 0;
+  }
+
   async claimTargetDevice(id: number, deviceId: string, deviceName: string | null): Promise<number> {
     const result = await this.db.execute(
       'UPDATE `session` SET target_device_id = ?, target_device_name = ? WHERE id = ? AND target_device_id IS NULL AND deleted = 0',

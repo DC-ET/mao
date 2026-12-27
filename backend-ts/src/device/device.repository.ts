@@ -6,6 +6,7 @@ export interface UserLocalDeviceRow {
   userId: number;
   deviceId: string;
   deviceName: string;
+  customName: string | null;
   platform: string;
   clientVersion: string | null;
   lastClientType: string;
@@ -67,6 +68,15 @@ export class DeviceRepository {
         input.lastClientType, input.defaultWorkspace, input.shellPath, input.osVersion, now,
       ],
     );
+  }
+
+  /** 写入用户自定义显示名；device_name（hostname）保持设备自报值，不被覆盖。 */
+  async updateCustomName(userId: number, deviceId: string, customName: string): Promise<number> {
+    const result = await this.db.execute(
+      'UPDATE `user_local_device` SET custom_name = ? WHERE user_id = ? AND device_id = ?',
+      [customName, userId, deviceId],
+    );
+    return result.affectedRows ?? 0;
   }
 
   async touchLastSeen(userId: number, deviceId: string): Promise<void> {

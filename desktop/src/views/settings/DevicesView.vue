@@ -41,8 +41,21 @@
             </div>
           </div>
 
-          <div class="card-name">
-            {{ device.deviceName }}
+          <div class="card-name-row">
+            <div class="card-name">
+              {{ device.deviceName }}
+            </div>
+            <button
+              type="button"
+              class="rename-btn"
+              :aria-label="`重命名设备 ${device.deviceName}`"
+              :title="`重命名设备 ${device.deviceName}`"
+              @click="openRenameDialog(device)"
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11.3 2.4a1.4 1.4 0 012 2L5.4 12.3l-2.7.8.8-2.7 7.8-8z"/>
+              </svg>
+            </button>
           </div>
 
           <!-- 元信息 -->
@@ -136,6 +149,49 @@
         </div>
       </div>
     </section>
+
+    <!-- 重命名设备弹窗 -->
+    <el-dialog
+      v-model="renameVisible"
+      title="重命名设备"
+      width="min(420px, calc(100vw - 32px))"
+      class="device-rename-dialog management-dialog"
+      append-to-body
+      :close-on-click-modal="!renaming"
+      @closed="resetRenameDialog"
+    >
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="设备名称" :error="renameError">
+          <el-input
+            v-model="renameInput"
+            maxlength="64"
+            show-word-limit
+            placeholder="输入新的设备名称"
+            :disabled="renaming"
+            @input="renameError = ''"
+            @keyup.enter="submitRename"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="rename-hint">
+        重命名只改变显示名称，设备 ID 不变；新的名称会同步显示在设备清单、本地任务横幅与审批卡片上。
+      </p>
+      <template #footer>
+        <div class="dialog-footer-actions">
+          <button type="button" class="dialog-btn dialog-btn-cancel" :disabled="renaming" @click="renameVisible = false">
+            取消
+          </button>
+          <button
+            type="button"
+            class="dialog-btn dialog-btn-confirm"
+            :disabled="!canSubmitRename"
+            @click="submitRename"
+          >
+            {{ renaming ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -157,6 +213,56 @@ const localDevices = computed(() => sessionStore.myDevices.localDevices)
 const onlineClients = computed(() => sessionStore.myDevices.onlineClients)
 const copiedId = ref<string | null>(null)
 let timer: ReturnType<typeof setInterval> | null = null
+
+const renameVisible = ref(false)
+const renameTarget = ref<MyLocalDeviceVo | null>(null)
+const renameInput = ref('')
+const renameError = ref('')
+const renaming = ref(false)
+const canSubmitRename = computed(() => !renaming.value && renameInput.value.trim() !== '')
+
+function openRenameDialog(device: MyLocalDeviceVo) {
+  renameTarget.value = device
+  renameInput.value = device.deviceName
+  renameError.value = ''
+  renameVisible.value = true
+}
+
+function resetRenameDialog() {
+  renameTarget.value = null
+  renameInput.value = ''
+  renameError.value = ''
+}
+
+function validateRenameInput(raw: string): string | null {
+  const value = raw.trim().normalize('NFC')
+  if (value === '') return '设备名称不能为空'
+  if (/[\u0000-\u001f\u007f]/.test(value)) return '设备名称不能包含换行或控制字符'
+  if (Array.from(value).length > 64) return '设备名称不能超过 64 个字符'
+  return null
+}
+
+async function submitRename() {
+  const target = renameTarget.value
+  if (!target || renaming.value) return
+  const error = validateRenameInput(renameInput.value)
+  if (error != null) {
+    renameError.value = error
+    return
+  }
+  const deviceName = renameInput.value.trim().normalize('NFC')
+  renaming.value = true
+  try {
+    await api.patch(`/users/me/devices/${encodeURIComponent(target.deviceId)}`, { deviceName })
+    ElMessage.success('设备已重命名')
+    renameVisible.value = false
+    await refresh()
+  } catch {
+    // 业务错误由 api 拦截器提示，弹窗保持打开便于修改
+  } finally {
+    renaming.value = false
+  }
+}
 
 async function refresh() {
   loading.value = localDevices.value.length === 0
@@ -413,12 +519,95 @@ onUnmounted(() => {
 }
 
 /* ——— Card Body ——— */
+.card-name-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .card-name {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--aw-ink);
   line-height: 1.3;
   word-break: break-word;
+}
+
+.rename-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-top: -2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--aw-ink-muted);
+  border-radius: var(--aw-radius-xs);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.rename-btn:hover {
+  color: var(--aw-primary);
+  background: var(--aw-surface-hover);
+}
+
+.rename-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.rename-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--aw-ink-muted);
+}
+
+.dialog-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--aw-radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dialog-btn-cancel {
+  background: transparent;
+  color: var(--aw-ink-muted);
+  border: 1px solid var(--aw-hairline);
+}
+
+.dialog-btn-cancel:hover:not(:disabled) {
+  color: var(--aw-ink);
+  border-color: var(--aw-divider-soft);
+}
+
+.dialog-btn-confirm {
+  background: var(--aw-primary);
+  color: var(--aw-on-primary);
+}
+
+.dialog-btn-confirm:hover:not(:disabled) {
+  background: var(--aw-primary-focus);
+}
+
+.dialog-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .badge {
@@ -624,5 +813,31 @@ onUnmounted(() => {
   .device-grid {
     grid-template-columns: 1fr;
   }
+}
+</style>
+
+<style>
+.device-rename-dialog .el-dialog__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.device-rename-dialog .el-dialog__body {
+  padding-top: 12px;
+}
+
+.device-rename-dialog .el-form-item {
+  margin-bottom: 10px;
+}
+
+.device-rename-dialog .el-form-item__label {
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 4px !important;
+  color: var(--aw-ink-muted);
+}
+
+.device-rename-dialog .el-input__wrapper {
+  font-size: 13px;
 }
 </style>

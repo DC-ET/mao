@@ -28,6 +28,44 @@ describe('device routes', () => {
     await app.close();
   });
 
+  it('PATCH 重命名设备走业务信封并回传更新后的设备', async () => {
+    const renameMine = vi.fn(async () => ({
+      deviceId: 'dev-a',
+      deviceName: '书房 Mac',
+      platform: 'darwin',
+      online: true,
+      lastClientType: 'electron',
+      clientVersion: '0.0.1',
+      defaultWorkspace: null,
+      lastSeenAt: '2026-12-23 10:00:00',
+      current: false,
+      removable: false,
+      canCreateLocal: true,
+      executorClientType: 'electron',
+    }));
+    const app = application({ renameMine });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/v1/users/me/devices/dev-a?deviceId=dev-b',
+      payload: { deviceName: '书房 Mac' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().code).toBe(0);
+    expect(res.json().data.deviceName).toBe('书房 Mac');
+    expect(renameMine).toHaveBeenCalledWith(7, 'dev-a', '书房 Mac', 'dev-b');
+    await app.close();
+  });
+
+  it('PATCH 重命名不存在的设备回 DEVICE_NOT_FOUND', async () => {
+    const renameMine = vi.fn(async () => {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
+    });
+    const app = application({ renameMine });
+    const res = await app.inject({ method: 'PATCH', url: '/v1/users/me/devices/missing', payload: { deviceName: 'x' } });
+    expect(res.json().code).toBe(3066);
+    await app.close();
+  });
+
   it('DELETE 在线设备走业务信封', async () => {
     const removeMine = vi.fn(async () => {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '在线设备不能移除，请先退出该设备上的 Mao');

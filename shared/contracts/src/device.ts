@@ -11,6 +11,7 @@ export type OnlineClientType = 'browser' | 'android' | 'embed';
 
 export interface MyLocalDeviceVo {
   deviceId: string;
+  /** 显示名：用户重命名过的优先，否则为设备自报名称（hostname）。 */
   deviceName: string;
   platform: string;
   online: boolean;

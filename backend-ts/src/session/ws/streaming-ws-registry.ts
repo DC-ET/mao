@@ -777,11 +777,23 @@ export class StreamingWsRegistry {
     return this.connectionDevice.get(session.id) ?? null;
   }
 
-  /** 按 deviceId 取设备信息（认领时写设备名快照用）。 */
+  /**
+   * 按 deviceId 取设备信息（认领时写设备名快照用）。
+   */
   getDevice(userId: number, deviceId: string): WsDeviceInfo | null {
     const socket = this.deviceExecutors.get(userId)?.get(deviceId);
     if (!socket) return null;
     return this.connectionDevice.get(socket.id) ?? null;
+  }
+
+  /** 设备重命名 / 按自定义名登记时，同步该设备全部在线连接上的设备名（同机多窗口 / 附带连接）。 */
+  updateDeviceName(userId: number, deviceId: string, deviceName: string): void {
+    if (deviceId === '' || deviceName === '') return;
+    for (const session of this.userSessions.get(userId) ?? []) {
+      const info = this.connectionDevice.get(session.id);
+      if (info?.id !== deviceId || info.name === deviceName) continue;
+      this.connectionDevice.set(session.id, { ...info, name: deviceName });
+    }
   }
 
   /** 指定设备当前是否有可用的执行连接。 */

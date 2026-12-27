@@ -113,6 +113,12 @@ export function upsertApproval(item: ApprovalItem): boolean {
         source: 'local',
         deviceName: undefined,
       }
+    } else if (
+      item.source === 'remote' && existing.source === 'remote'
+      && item.deviceName != null && item.deviceName !== existing.deviceName
+    ) {
+      // 服务端在设备重命名后会重发同一 requestId 的 tool_approval_request：就地刷新设备名
+      pendingApprovals.value[index] = { ...existing, deviceName: item.deviceName }
     }
     return false
   }

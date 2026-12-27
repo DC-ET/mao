@@ -1118,6 +1118,20 @@ export function createSessionListModule(ctx: {
       })
       changed++
     }
+    // 设备重命名同样走 device_status 广播：同步刷新设备清单与本地工作区条目上的设备显示名
+    // （会话实体之外，这两处也缓存了设备名）。名字缺省 / 空串不覆盖已有值。
+    if (deviceName != null && deviceName !== '') {
+      for (const device of myDevices.value.localDevices) {
+        if (device.deviceId === deviceId && device.deviceName !== deviceName) {
+          device.deviceName = deviceName
+        }
+      }
+      for (const entry of localWorkspaces.value) {
+        if (entry.targetDeviceId === deviceId && entry.targetDeviceName !== deviceName) {
+          entry.targetDeviceName = deviceName
+        }
+      }
+    }
     return changed
   }
 

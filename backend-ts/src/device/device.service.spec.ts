@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
-import { DeviceService, isWorkspaceCompatibleWithPlatform, normalizeWorkspacePath, type DevicePresence } from './device.service.js';
+import {
+  DeviceService,
+  effectiveDeviceName,
+  isWorkspaceCompatibleWithPlatform,
+  normalizeDeviceDisplayName,
+  normalizeWorkspacePath,
+  type DevicePresence,
+} from './device.service.js';
 import type { DeviceRepository, UserLocalDeviceRow } from './device.repository.js';
 import type { LocalWorkspaceSummaryRow } from '../session/types.js';
 
@@ -11,6 +18,7 @@ function row(overrides: Partial<UserLocalDeviceRow> = {}): UserLocalDeviceRow {
     userId: 7,
     deviceId: 'dev-a',
     deviceName: 'Mac A',
+    customName: null,
     platform: 'darwin',
     clientVersion: '0.0.1',
     lastClientType: 'electron',
@@ -56,6 +64,100 @@ describe('DeviceService', () => {
     expect(vo.localDevices[0].current).toBe(true);
     expect(vo.localDevices[0].canCreateLocal).toBe(true);
     expect(vo.localDevices[1].removable).toBe(true);
+  });
+
+  it('列表展示重命名后的设备名，未重命名回落自报 hostname', async () => {
+    const repo = {
+      listByUser: vi.fn(async () => [
+        row({ deviceId: 'renamed', deviceName: 'MacBook-Pro.local', customName: '书房 Mac' }),
+        row({ deviceId: 'plain', deviceName: 'USER-PC', customName: null }),
+      ]),
+    } as unknown as DeviceRepository;
+    const service = new DeviceService(repo, presence(), { listByDevice: async () => [] });
+    const vo = await service.listMine(7, null);
+    expect(vo.localDevices.map((d) => [d.deviceId, d.deviceName])).toEqual([
+      ['renamed', '书房 Mac'],
+      ['plain', 'USER-PC'],
+    ]);
+    expect(effectiveDeviceName(row({ customName: '   ' }))).toBe('Mac A');
+  });
+
+  it('设备显示名规范化：trim + NFC，拒绝空 / 控制字符 / 超长 / 非字符串', () => {
+    expect(normalizeDeviceDisplayName('  Cafe\u0301  ')).toBe('Café');
+    expect(() => normalizeDeviceDisplayName('   ')).toThrow('设备名称不能为空');
+    expect(() => normalizeDeviceDisplayName(123)).toThrow('设备名称不能为空');
+    expect(() => normalizeDeviceDisplayName('bad\nname')).toThrow('控制字符');
+    expect(() => normalizeDeviceDisplayName('x'.repeat(65))).toThrow('64');
+  });
+
+  it('重命名写 custom_name 并同步会话快照与在线注册表广播', async () => {
+    const repo = {
+      findByUserAndDevice: vi.fn()
+        .mockResolvedValueOnce(row())
+        .mockResolvedValueOnce(row({ customName: '书房 Mac' })),
+      updateCustomName: vi.fn(async () => 1),
+    } as unknown as DeviceRepository;
+    const updateSessionSnapshots = vi.fn(async () => undefined);
+    const notifyRenamed = vi.fn();
+    const service = new DeviceService(
+      repo,
+      presence(),
+      { listByDevice: async () => [] },
+      { updateSessionSnapshots, notifyRenamed },
+    );
+    const vo = await service.renameMine(7, 'dev-a', ' 书房 Mac ', 'dev-a');
+    expect(repo.updateCustomName).toHaveBeenCalledWith(7, 'dev-a', '书房 Mac');
+    expect(updateSessionSnapshots).toHaveBeenCalledWith(7, 'dev-a', '书房 Mac');
+    expect(notifyRenamed).toHaveBeenCalledWith(7, 'dev-a', '书房 Mac');
+    expect(vo.deviceName).toBe('书房 Mac');
+    expect(vo.current).toBe(true);
+  });
+
+  it('重命名拒绝非法名称与不存在的设备', async () => {
+    const repo = {
+      findByUserAndDevice: vi.fn(async () => row()),
+      updateCustomName: vi.fn(async () => 1),
+    } as unknown as DeviceRepository;
+    const service = new DeviceService(repo, presence(), { listByDevice: async () => [] });
+    await expect(service.renameMine(7, 'dev-a', '')).rejects.toMatchObject({
+      code: ErrorCode.PARAM_INVALID.code,
+    });
+    expect(repo.updateCustomName).not.toHaveBeenCalled();
+
+    const missingRepo = { findByUserAndDevice: vi.fn(async () => null) } as unknown as DeviceRepository;
+    const missingService = new DeviceService(missingRepo, presence(), { listByDevice: async () => [] });
+    await expect(missingService.renameMine(7, 'missing', '新名字')).rejects.toMatchObject({
+      code: ErrorCode.DEVICE_NOT_FOUND.code,
+    });
+  });
+
+  it('WS 重新登记返回生效显示名：重命名过用自定义名，否则回落自报名', async () => {
+    const input = {
+      userId: 7,
+      deviceId: 'dev-a',
+      deviceName: 'MacBook-Pro.local',
+      platform: 'darwin',
+      clientVersion: '0.0.1',
+      lastClientType: 'electron' as const,
+      defaultWorkspace: null,
+      shellPath: null,
+      osVersion: null,
+    };
+    const renamedRepo = {
+      upsert: vi.fn(async () => undefined),
+      findByUserAndDevice: vi.fn(async () => row({ customName: '书房 Mac' })),
+    } as unknown as DeviceRepository;
+    await expect(
+      new DeviceService(renamedRepo, presence(), { listByDevice: async () => [] }).upsertFromAuth(input),
+    ).resolves.toBe('书房 Mac');
+
+    const plainRepo = {
+      upsert: vi.fn(async () => undefined),
+      findByUserAndDevice: vi.fn(async () => row({ deviceName: 'MacBook-Pro.local', customName: null })),
+    } as unknown as DeviceRepository;
+    await expect(
+      new DeviceService(plainRepo, presence(), { listByDevice: async () => [] }).upsertFromAuth(input),
+    ).resolves.toBe('MacBook-Pro.local');
   });
 
   it('在线设备不能移除', async () => {

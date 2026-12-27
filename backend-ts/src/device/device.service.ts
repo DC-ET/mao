@@ -25,6 +25,49 @@ export interface DeviceWorkspaceSource {
   listByDevice(userId: number, deviceId: string): Promise<LocalWorkspaceSummaryRow[]>;
 }
 
+/**
+ * 设备重命名后的名称传播出口（可选注入，旧测试桩可不提供）：
+ * - updateSessionSnapshots：把该用户已绑定此设备的会话设备名快照（含边路 / 子代理会话）改成新名；
+ * - notifyRenamed：更新在线连接注册表里的设备名，并向客户端广播 device_status / 刷新待审批卡片。
+ */
+export interface DeviceRenameSync {
+  updateSessionSnapshots(userId: number, deviceId: string, deviceName: string): Promise<void>;
+  notifyRenamed?(userId: number, deviceId: string, deviceName: string): void;
+}
+
+/** 设备显示名长度上限（按 Unicode 码点计，与 target_device_name / custom_name 列宽留足余量）。 */
+export const DEVICE_DISPLAY_NAME_MAX_LEN = 64;
+
+/**
+ * 规范化用户输入的设备显示名：trim → NFC → 校验。空串、控制字符、超长均拒绝。
+ * 与工作区命名口径一致（先 NFC 再校验落库），避免组合字符在两端呈现分裂。
+ */
+export function normalizeDeviceDisplayName(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '设备名称不能为空');
+  }
+  const value = raw.trim().normalize('NFC');
+  if (value === '') {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '设备名称不能为空');
+  }
+  if (/[\u0000-\u001f\u007f]/.test(value)) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, '设备名称不能包含换行或控制字符');
+  }
+  if (Array.from(value).length > DEVICE_DISPLAY_NAME_MAX_LEN) {
+    throw new BusinessException(
+      ErrorCode.PARAM_INVALID,
+      `设备名称不能超过 ${DEVICE_DISPLAY_NAME_MAX_LEN} 个字符`,
+    );
+  }
+  return value;
+}
+
+/** 设备显示名：用户重命名过的优先，否则落回设备自报名称（hostname）。 */
+export function effectiveDeviceName(row: Pick<UserLocalDeviceRow, 'deviceName' | 'customName'>): string {
+  const custom = row.customName?.trim();
+  return custom != null && custom !== '' ? custom : row.deviceName;
+}
+
 export interface RemoteLocalCreateInput {
   userId: number;
   source: string | null | undefined;
@@ -106,14 +149,54 @@ export class DeviceService {
     private readonly repo: DeviceRepository,
     private readonly presence: DevicePresence,
     private readonly workspaces: DeviceWorkspaceSource,
+    private readonly renameSync?: DeviceRenameSync,
   ) {}
 
-  async upsertFromAuth(input: DeviceUpsertInput): Promise<void> {
+  /** 登记设备并返回生效显示名（设备重命名后返回用户自定义名，供 WS 注册与广播使用）。 */
+  async upsertFromAuth(input: DeviceUpsertInput): Promise<string> {
     await this.repo.upsert(input);
+    const stored = await this.repo.findByUserAndDevice(input.userId, input.deviceId);
+    return stored == null ? input.deviceName : effectiveDeviceName(stored);
   }
 
   async touchLastSeen(userId: number, deviceId: string): Promise<void> {
     await this.repo.touchLastSeen(userId, deviceId);
+  }
+
+  /**
+   * 重命名本人名下本地设备。重命名只改显示名（custom_name），不改 device_id，也不影响在用连接；
+   * 成功后同步更新会话设备名快照，并通知在线注册表 / 客户端实时刷新显示。
+   */
+  async renameMine(
+    userId: number,
+    deviceId: string,
+    rawName: unknown,
+    currentDeviceId: string | null = null,
+  ): Promise<MyLocalDeviceVo> {
+    const row = await this.repo.findByUserAndDevice(userId, deviceId);
+    if (row == null) {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
+    }
+    const deviceName = normalizeDeviceDisplayName(rawName);
+    const affected = await this.repo.updateCustomName(userId, deviceId, deviceName);
+    if ((affected ?? 0) === 0) {
+      throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND);
+    }
+    if (this.renameSync != null) {
+      try {
+        await this.renameSync.updateSessionSnapshots(userId, deviceId, deviceName);
+      } catch (err) {
+        // 重命名本身已落库；会话快照同步失败只记日志，避免把成功操作回滚成失败提示
+        console.warn(`Failed to sync session device name userId=${userId} deviceId=${deviceId}: ${(err as Error).message}`);
+      }
+      this.renameSync.notifyRenamed?.(userId, deviceId, deviceName);
+    }
+    const updated = await this.repo.findByUserAndDevice(userId, deviceId);
+    return this.toLocalVo(
+      userId,
+      updated ?? { ...row, customName: deviceName },
+      currentDeviceId != null && currentDeviceId.trim() !== '' ? currentDeviceId.trim() : null,
+    );
   }
 
   async listMine(userId: number, currentDeviceId?: string | null): Promise<MyDevicesVo> {
@@ -212,7 +295,7 @@ export class DeviceService {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '只能选择该设备已有的本地工作区或默认目录');
     }
     return {
-      targetDeviceName: row.deviceName,
+      targetDeviceName: effectiveDeviceName(row),
       platform: row.platform,
       shell: row.shellPath,
       osVersion: row.osVersion,
@@ -246,7 +329,7 @@ export class DeviceService {
     const online = this.presence.hasDeviceConnection(userId, row.deviceId);
     return {
       deviceId: row.deviceId,
-      deviceName: row.deviceName,
+      deviceName: effectiveDeviceName(row),
       platform: row.platform,
       online,
       lastClientType: asClientType(row.lastClientType),

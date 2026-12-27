@@ -2298,6 +2298,33 @@ describe('session store applyDeviceStatus（执行端在线态实时同步）', 
     expect(store.getSessionEntity('1')?.targetDeviceName).toBe('MyMac.local')
   })
 
+  it('device_status 带新设备名时同步刷新设备清单与本地工作区条目', () => {
+    const store = seed()
+    store.myDevices = {
+      localDevices: [{
+        deviceId: 'dev-1', deviceName: 'MyMac', platform: 'darwin', online: true,
+        lastClientType: 'electron', clientVersion: null, defaultWorkspace: null,
+        lastSeenAt: '2026-12-27 10:00:00', current: true, removable: false,
+        canCreateLocal: true, executorClientType: 'electron',
+      }],
+      onlineClients: [],
+    }
+    store.localWorkspaces = [{
+      workspace: '/Users/ada/proj', name: 'proj', sessionCount: 1,
+      activeSessions: 1, archivedSessions: 0, lastActiveAt: '2026-12-27 10:00:00',
+      targetDeviceId: 'dev-1', targetDeviceName: 'MyMac', targetDeviceOnline: true,
+      executorClientType: 'electron', platform: 'darwin', shell: null, osVersion: null, isGit: null,
+    }]
+
+    expect(store.applyDeviceStatus('dev-1', true, '书房 Mac')).toBe(2)
+
+    expect(store.myDevices.localDevices[0].deviceName).toBe('书房 Mac')
+    expect(store.localWorkspaces[0].targetDeviceName).toBe('书房 Mac')
+    // 名字缺省不覆盖已有值
+    expect(store.applyDeviceStatus('dev-1', true)).toBe(0)
+    expect(store.myDevices.localDevices[0].deviceName).toBe('书房 Mac')
+  })
+
   it('在线态没变、只有 clientType 变了时仍然写入', () => {
     const store = seed()
     expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'cli')).toBe(2)

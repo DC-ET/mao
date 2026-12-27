@@ -341,6 +341,7 @@ mao session promote-side-task --id 15 --json
 |------|------|------|
 | GET | `/v1/sessions/local-workspaces` | LOCAL 模式本地工作区候选 |
 | GET | `/v1/users/me/devices` | 本人本地设备清单与当前在线的其他端；可选 `deviceId` 计算 `current` |
+| PATCH | `/v1/users/me/devices/:deviceId` | 重命名本地设备（body `{ deviceName }`，1～64 字，NFC 归一化；只改显示名，可带 `?deviceId=` 计算 `current`）；重命名后同步会话设备名快照、在线连接与待审批卡片，并向在线端广播 `device_status` |
 | DELETE | `/v1/users/me/devices/:deviceId` | 移除离线本地设备；在线拒绝 |
 | GET | `/v1/users/me/devices/:deviceId/local-workspaces` | 指定设备的本地工作区与默认目录（按 `target_device_id` 过滤，并按设备平台剔除跨平台历史脏路径） |
 | GET | `/v1/sessions/filter` | 左侧任务列表过滤：`?keyword=&groupKey=`。标题 / 摘要或用户消息正文命中即返回（含已归档的主会话，按最近活跃倒序），附每个会话的匹配信息（是否标题命中、正文命中的一行摘要）与 `partial`（正文没扫完）、`scannedSessions`。传 `groupKey` 只搜该工作区且不限时间；不传搜全部工作区，正文只看最近 N 天内活跃的会话（N = `session.searchMaxDays`） |

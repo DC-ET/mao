@@ -322,6 +322,7 @@ export interface WsHandlerDeps {
    * upsert / touch 失败只打日志，不阻断 WS。
    */
   deviceRegistry?: {
+    /** 登记设备并返回生效显示名（用户重命名过则为自定义名，否则为设备自报名）。 */
     upsertFromAuth(input: {
       userId: number;
       deviceId: string;
@@ -332,7 +333,7 @@ export interface WsHandlerDeps {
       defaultWorkspace: string | null;
       shellPath: string | null;
       osVersion: string | null;
-    }): Promise<void>;
+    }): Promise<string | null>;
     touchLastSeen(userId: number, deviceId: string): Promise<void>;
   };
   agentMapper: { selectById(id: number): Promise<Agent | null> };
@@ -998,6 +999,17 @@ export class StreamingWsHandler {
   }
 
   /**
+   * 设备重命名后的在线同步：更新注册表里的设备名，并向该用户全部连接广播 device_status
+   * （前端据此就地刷新设备清单、会话横幅、本地工作区条目与边路面板上的设备名）。
+   */
+  notifyDeviceRenamed(userId: number, deviceId: string, deviceName: string): void {
+    this.deps.registry.updateDeviceName(userId, deviceId, deviceName);
+    const online = this.deps.registry.hasDeviceConnection(userId, deviceId);
+    const clientType = online ? this.currentExecutorClientType(userId, deviceId) : null;
+    this.broadcastDeviceStatus(userId, deviceId, deviceName, online, clientType);
+  }
+
+  /**
    * 终端主机状态跃迁（主机连接 / 断开 / 宽限 / 升位）时的实时同步（技术方案
    * 2026-11-18 §4.5）：向该用户广播 device_status，data 带上 terminalHost。
    * 设备已无流连接时按离线广播（不带 terminalHost），客户端把快照清回 null。
@@ -1108,14 +1120,23 @@ export class StreamingWsHandler {
       const device = this.parseDevice(root);
       const capabilities = this.parseCapabilities(root);
       const clientVersion = this.parseClientVersion(root);
+      // 已登记设备可能被用户重命名：先 upsert 取生效显示名，再用它注册 / 广播，
+      // 避免重连后设备自报的 hostname 把已重命名的显示名顶回去。
+      const storedDeviceName = await this.upsertLocalDevice(metadata.userId, clientType, device, clientVersion, root);
+      const effectiveDevice = device != null && storedDeviceName != null
+        ? { ...device, name: storedDeviceName }
+        : device;
+      if (effectiveDevice != null && storedDeviceName != null) {
+        // 同设备已存在的其它连接（多窗口 / 附带连接）也同步成重命名后的显示名
+        this.deps.registry.updateDeviceName(metadata.userId, effectiveDevice.id, storedDeviceName);
+      }
       // 注册前记下当前执行连接的类型：覆盖后若类型变了（桌面 ↔ mao-agent），
       // 在线态没变也要再广播一帧，横幅才能换文案。同类型互顶不发。
-      const previousType = device != null ? this.currentExecutorClientType(metadata.userId, device.id) : null;
+      const previousType = effectiveDevice != null ? this.currentExecutorClientType(metadata.userId, effectiveDevice.id) : null;
       // 注册前判定设备此前是否已有执行连接：只有「无 → 有」的跃迁才广播上线，
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
-      const deviceWasOnline = device != null && this.deps.registry.hasDeviceConnection(metadata.userId, device.id);
-      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, device, capabilities, clientVersion, watchIntent);
-      this.upsertLocalDevice(metadata.userId, clientType, device, clientVersion, root);
+      const deviceWasOnline = effectiveDevice != null && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id);
+      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, effectiveDevice, capabilities, clientVersion, watchIntent);
       // legacy 直播端接入重估挂起（按需推流评审 P1-3）：未声明 watchIntent 的旧客户端在场
       // 恒视为观看——若该用户有已挂起（或迟滞在途）的会话，必须立即 resume，否则旧客户端
       // 直播 Tab 黑屏且无法自愈（它永远不会发 watch 帧）
@@ -1131,24 +1152,24 @@ export class StreamingWsHandler {
       // 重连补发（技能同步可靠性方案 §4.2）：本地执行端连接在鉴权完成、register 生效后，
       // 若存在 userId + deviceId 同时匹配、仍 pending 的技能同步（下发时旧连接半开丢帧），
       // 用同一 syncId 重发原帧。客户端按 syncId 幂等去重；不重置 60 秒计时（防闪断续命）。
-      if (device != null && LOCAL_CAPABLE_CLIENTS.has(clientType ?? '')) {
+      if (effectiveDevice != null && LOCAL_CAPABLE_CLIENTS.has(clientType ?? '')) {
         for (const [sessionId, pending] of this.pendingSkillSyncs) {
-          if (pending.userId !== metadata.userId || pending.deviceId !== device.id) continue;
-          console.info(`Resending pending skill_sync_required after reconnect for session=${sessionId}, userId=${metadata.userId}, deviceId=${device.id}, syncId=${pending.syncId}`);
+          if (pending.userId !== metadata.userId || pending.deviceId !== effectiveDevice.id) continue;
+          console.info(`Resending pending skill_sync_required after reconnect for session=${sessionId}, userId=${metadata.userId}, deviceId=${effectiveDevice.id}, syncId=${pending.syncId}`);
           this.deps.registry.sendToConnection(session, pending.event);
         }
       }
       // 执行端上线广播：桌面端/mao-agent 连上后，其他端（安卓/浏览器）的横幅由
       // 「不在线」实时转回在线态；非本地能力客户端自报设备不构成执行连接，不广播。
-      if (device != null && !deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, device.id)) {
+      if (effectiveDevice != null && !deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id)) {
         this.broadcastDeviceStatus(
-          metadata.userId, device.id, device.name, true,
-          this.currentExecutorClientType(metadata.userId, device.id),
+          metadata.userId, effectiveDevice.id, effectiveDevice.name, true,
+          this.currentExecutorClientType(metadata.userId, effectiveDevice.id),
         );
-      } else if (device != null && deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, device.id)) {
-        const nextType = this.currentExecutorClientType(metadata.userId, device.id);
+      } else if (effectiveDevice != null && deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id)) {
+        const nextType = this.currentExecutorClientType(metadata.userId, effectiveDevice.id);
         if (previousType && nextType && previousType !== nextType) {
-          this.broadcastDeviceStatus(metadata.userId, device.id, device.name, true, nextType);
+          this.broadcastDeviceStatus(metadata.userId, effectiveDevice.id, effectiveDevice.name, true, nextType);
         }
       }
       return;
@@ -4596,29 +4617,34 @@ export class StreamingWsHandler {
    * 解析 WS auth 帧自报的执行端设备身份。三字段必须均为非空字符串且长度在列宽内；
    * 缺省 / 非法一律按旧客户端处理（不进入设备索引，LOCAL 走用户级广播回退）。
    */
-  private upsertLocalDevice(
+  private async upsertLocalDevice(
     userId: number,
     clientType: string | null,
     device: WsDeviceInfo | null,
     clientVersion: string | null,
     root: Record<string, unknown>,
-  ): void {
-    if (this.deps.deviceRegistry == null || device == null) return;
-    if (clientType !== 'electron' && clientType !== 'cli') return;
+  ): Promise<string | null> {
+    if (this.deps.deviceRegistry == null || device == null) return null;
+    if (clientType !== 'electron' && clientType !== 'cli') return null;
     const extras = this.parseDeviceExtras(root);
-    void this.deps.deviceRegistry.upsertFromAuth({
-      userId,
-      deviceId: device.id,
-      deviceName: device.name,
-      platform: device.platform,
-      clientVersion,
-      lastClientType: clientType,
-      defaultWorkspace: extras.defaultWorkspace,
-      shellPath: extras.shell,
-      osVersion: extras.osVersion,
-    }).catch((err) => {
+    try {
+      const stored = await this.deps.deviceRegistry.upsertFromAuth({
+        userId,
+        deviceId: device.id,
+        deviceName: device.name,
+        platform: device.platform,
+        clientVersion,
+        lastClientType: clientType,
+        defaultWorkspace: extras.defaultWorkspace,
+        shellPath: extras.shell,
+        osVersion: extras.osVersion,
+      });
+      const displayName = typeof stored === 'string' ? stored.trim() : '';
+      return displayName === '' ? null : displayName;
+    } catch (err) {
       console.warn(`Failed to upsert user local device userId=${userId} deviceId=${device.id}: ${(err as Error).message}`);
-    });
+      return null;
+    }
   }
 
   private touchLocalDeviceLastSeen(userId: number, deviceId: string): void {

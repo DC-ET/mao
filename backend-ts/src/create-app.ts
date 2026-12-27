@@ -1247,10 +1247,20 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
   // 创建（晚于 wsHandler），经本 ref 晚绑定注入 runExecution / BackgroundReviewRunner / 结果推送。
   const triggeredRunProgressRef: { current: import('./session/channel-run-progress.js').ChannelRunProgressService | null } = { current: null };
   const dispatch = new SessionDispatchCoordinator(db, backgroundSubagentManager);
+  const deviceRenamedNotifier: { current: ((userId: number, deviceId: string, deviceName: string) => void) | null } = { current: null };
   const deviceService = new DeviceService(
     new DeviceRepository(db),
     registryDevicePresence(wsRegistry),
     { listByDevice: (userId, deviceId) => sessionService.listLocalWorkspaceSummariesByDevice(userId, deviceId) },
+    {
+      updateSessionSnapshots: async (userId, deviceId, deviceName) => {
+        await sessionRepo.updateTargetDeviceNameByDevice(userId, deviceId, deviceName);
+      },
+      notifyRenamed: (userId, deviceId, deviceName) => {
+        approvalRegistry.renameDevice(userId, deviceId, deviceName);
+        deviceRenamedNotifier.current?.(userId, deviceId, deviceName);
+      },
+    },
   );
   const wsHandler = assembleWsHandler({
     dispatch,
@@ -1270,6 +1280,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     sessionShellEnvOf,
     deviceRegistry: deviceService,
   });
+  // 设备重命名 → WS 层更新在线注册表设备名并广播（wsHandler 晚于 deviceService 构造，经 ref 晚绑定）。
+  deviceRenamedNotifier.current = (userId, deviceId, deviceName) => {
+    wsHandler.notifyDeviceRenamed(userId, deviceId, deviceName);
+  };
 
   ctx.browserReplayLifecycleServiceRef = new BrowserReplayLifecycleService({
     db,

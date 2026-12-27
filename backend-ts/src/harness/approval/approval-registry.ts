@@ -215,6 +215,26 @@ export class ApprovalRegistry {
     return payloads;
   }
 
+  /**
+   * 设备重命名：刷新该用户待审批公告里的设备名，并重发 tool_approval_request 让各端卡片就地更新
+   * （前端按 requestId upsert，不会重复计数或新插卡片）。
+   */
+  renameDevice(userId: number, deviceId: string | null, deviceName: string): void {
+    if (deviceId == null || deviceId === '' || deviceName === '') return;
+    for (const announcement of this.announcements.values()) {
+      if (announcement.userId !== userId || announcement.deviceId !== deviceId) continue;
+      if (announcement.deviceName === deviceName) continue;
+      announcement.deviceName = deviceName;
+      sendToSessionAudienceCompat(
+        this.streamingWsRegistry,
+        announcement.sessionId,
+        userId,
+        wsEvent('tool_approval_request', announcement.sessionId, { ...this.toPayload(announcement) }),
+        announcement.sharedWorkspaceId != null,
+      );
+    }
+  }
+
   /** 已认领请求的近期结果；客户端重发投票时用来只对该连接补发一次回声。 */
   getRecentResolution(sessionId: number, requestId: string): RecentResolution | null {
     const key = this.keyOf(sessionId, requestId);
