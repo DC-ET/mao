@@ -99,6 +99,14 @@
       "zh_CN",
       "zh_TW"
     ],
+    "protocols": [
+      {
+        "name": "Mao",
+        "schemes": [
+          "mao"
+        ]
+      }
+    ],
     "mac": {
       "icon": "public/AppIcon.icns",
       "target": [

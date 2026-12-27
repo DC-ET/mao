@@ -149,20 +149,28 @@ function outputFilePath(scope, rgFilePath, workspaceRoot) {
   if (scope.singleFile) {
     const normalized = path.normalize(scope.singleFile)
     if (workspaceRoot && normalized.startsWith(path.normalize(workspaceRoot))) {
-      return path.relative(workspaceRoot, normalized)
+      return toPosixPath(path.relative(workspaceRoot, normalized))
     }
-    return path.basename(normalized)
+    return toPosixPath(path.basename(normalized))
   }
   return relativizeRgPath(rgFilePath, scope.cwd)
+}
+
+/**
+ * 结果里的相对路径统一成正斜杠。rg 在 Windows 上输出反斜杠，而 minimatch 的目录限定 pattern、
+ * 单测与下游展示都按正斜杠口径；不统一的话 Windows 上 Node 回退的 `deep/*.txt` 这类 pattern 永远不命中。
+ */
+function toPosixPath(p) {
+  return path.sep === '\\' ? p.replace(/\\/g, '/') : p
 }
 
 function relativizeRgPath(filePath, searchRoot) {
   const trimmed = filePath.startsWith('./') ? filePath.slice(2) : filePath
   if (path.isAbsolute(trimmed)) {
     const normalized = path.normalize(trimmed)
-    return normalized.startsWith(searchRoot) ? path.relative(searchRoot, normalized) : normalized
+    return toPosixPath(normalized.startsWith(searchRoot) ? path.relative(searchRoot, normalized) : normalized)
   }
-  return path.normalize(trimmed)
+  return toPosixPath(path.normalize(trimmed))
 }
 
 function globWithNode(pattern, scope, headLimit) {
@@ -181,7 +189,7 @@ function globWithNode(pattern, scope, headLimit) {
         if (entry.name === 'node_modules' || entry.name === '.git') continue
         walk(fullPath)
       } else if (entry.isFile()) {
-        const relative = path.relative(searchRoot, fullPath)
+        const relative = toPosixPath(path.relative(searchRoot, fullPath))
         if (minimatch(relative, pattern) || minimatch(entry.name, pattern)) {
           files.push(relative)
         }

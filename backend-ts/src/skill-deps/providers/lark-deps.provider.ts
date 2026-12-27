@@ -1,6 +1,6 @@
 import { execFile as execFileCb } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, unlinkSync } from 'node:fs';
-import { delimiter, join, sep } from 'node:path';
+import { delimiter, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { errorText } from '../../common/errors.js';
@@ -209,7 +209,9 @@ async function resolveNpmBinDir(exec: NonNullable<LarkDepsDeps['exec']>): Promis
   const prefix = result.output
     .split('\n')
     .map((line) => line.trim())
-    .find((line) => line.startsWith('/')) ?? '';
+    // 「取第一条绝对路径行」本意按本机口径判定：Windows 上 npm prefix -g 输出 C:\...，
+    // startsWith('/') 会误判为解析不出 → 让位被跳过 → 后续整条安装链全错
+    .find((line) => line !== '' && isAbsolute(line)) ?? '';
   if (prefix === '') {
     harnessLog('warn', `[lark-deps] 无法从 npm prefix -g 的输出里解析出绝对路径，跳过同名 bin 让位：${result.output.slice(0, 200)}`);
     return null;

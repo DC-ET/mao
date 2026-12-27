@@ -242,7 +242,8 @@ test('shutdown：杀掉全部中继 PTY 并关闭 socket', () => {
   assert.equal(host.terminalIds().length, 0)
 })
 
-test('ensurePtyHelpersExecutable：缺 x 位补上且幂等；已有 x 位不动', () => {
+// Windows 没有 POSIX 权限位：chmod 不改变 stat.mode，「补 x 位」无从验证
+test('ensurePtyHelpersExecutable：缺 x 位补上且幂等；已有 x 位不动', { skip: process.platform === 'win32' }, () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mao-pty-perms-')))
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'node-pty', main: './lib/index.js' }))
   fs.mkdirSync(path.join(root, 'lib'), { recursive: true })

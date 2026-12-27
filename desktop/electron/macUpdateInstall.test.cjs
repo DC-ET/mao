@@ -43,7 +43,11 @@ test('父目录不可写或 zip 不存在时拒绝替换', () => {
   fs.writeFileSync(zip, 'zip')
   // root 无视目录权限（容器/CI 常以 root 运行）：chmod 造不出「不可写」，
   // 该分支只在非 root 环境验证，避免把环境差异当回归。
-  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+  // Windows 同理：chmod 改目录只切换只读属性，拦不住往目录里写。
+  const canMakeDirReadOnly = process.platform !== 'win32'
+    && typeof process.getuid === 'function'
+    && process.getuid() !== 0
+  if (canMakeDirReadOnly) {
     fs.chmodSync(root, 0o555)
     try {
       const denied = installer.planMacInstall({ execPath: exe, zipPath: zip })

@@ -133,13 +133,13 @@ describe('SessionService extra', () => {
     //   platform, shellPath, osVersion, modelId, cloudProjectKey
     const { service, sessionRepo } = makeService();
     const created = await service.createSession(7, null, null, 'CLOUD', null, null, null, null, null, null, null, '我的项目');
-    expect(created.workspace).toContain('/projects/');
-    expect(created.workspace.endsWith('/projects/我的项目')).toBe(true);
+    // 实现返回 path.resolve 后的本机路径，分隔符随平台：断言只看段序，不写死 '/'（Windows 上是 '\'）
+    expect(created.workspace.endsWith(join('projects', '我的项目'))).toBe(true);
     expect(created.projectKey).toBe('我的项目');
     // NFD 粘贴输入归一为 NFC 目录
     const nfd = await service.createSession(7, null, null, 'CLOUD', null, null, null, null, null, null, null, 'cafe\u0301');
     expect(nfd.projectKey).toBe('café');
-    expect(nfd.workspace.endsWith('/projects/café')).toBe(true);
+    expect(nfd.workspace.endsWith(join('projects', 'café'))).toBe(true);
     expect(sessionRepo.insert).toHaveBeenCalledTimes(2);
   });
 

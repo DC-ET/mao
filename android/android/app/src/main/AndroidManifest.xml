@@ -25,9 +25,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- mao:// deep link：飞书 OAuth 在系统浏览器完成后，回调页用它把 App 拉回前台。
-                 壳不解析参数（App 内登录页靠轮询完成登录），MainActivity singleTask，
-                 VIEW intent 经 onNewIntent 复用现有实例，不重建页面。 -->
+            <!-- mao:// deep link，两种用途：
+                 ① 飞书 OAuth 在系统浏览器完成后，回调页用 mao://return 把 App 拉回前台（App 内登录页靠轮询完成登录）；
+                 ② mao://tasks/{sessionId} 打开指定会话（AppDeepLinkPlugin 解析，技术方案 2026-12-26）。
+                 MainActivity singleTask，VIEW intent 经 onNewIntent 复用现有实例，不重建页面；
+                 其余 mao:// 路径不解析，只回到前台。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

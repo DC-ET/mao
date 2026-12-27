@@ -8,6 +8,23 @@ const os = require('os')
 const path = require('path')
 const { createLocalShellRuntime, MAX_COMMAND_LENGTH, shellSingleQuote } = require('./localShell.cjs')
 
+/**
+ * closeAll 只是发起 kill：Windows 上 shell / ConPTY 真正退出并释放「把该目录当 cwd」的句柄有延迟，
+ * 紧接着 rm 会得到 EPERM（POSIX 允许删除作为 cwd 的目录，所以只在 Windows 上暴露）。短暂重试即可。
+ */
+async function removeDirAfterShellsExit(dir, attempts = 30, delayMs = 100) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+      return
+    } catch (e) {
+      const transient = e.code === 'EPERM' || e.code === 'EBUSY' || e.code === 'ENOTEMPTY'
+      if (!transient || attempt >= attempts) throw e
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+}
+
 function createRuntime(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-local-shell-'))
   // node:test 的 after 按注册顺序执行。删目录必须发生在所有 shell 关闭之后，
@@ -32,12 +49,12 @@ function createRuntime(t, extra = {}) {
     }),
     ...extra,
   }))
-  t.after(() => {
+  t.after(async () => {
     for (const rt of closers) {
       rt.closeAll()
       rt.stopCleanup()
     }
-    fs.rmSync(dir, { recursive: true, force: true })
+    await removeDirAfterShellsExit(dir)
   })
   return { runtime, dir, track }
 }

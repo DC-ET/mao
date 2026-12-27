@@ -33,6 +33,7 @@ const { createPipWindowManager } = require('./pipWindow.cjs')
 const updateInstallFallback = require('./updateInstallFallback.cjs')
 const macUpdateInstall = require('./macUpdateInstall.cjs')
 const updateDownloadRetry = require('./updateDownloadRetry.cjs')
+const { parseAppDeepLink, findDeepLinkInArgv } = require('./appDeepLink.cjs')
 
 
 app.setName('Mao')
@@ -44,19 +45,94 @@ app.setAppUserModelId('cn.etarch.mao.desktop')
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    // app ready 前禁止创建 BrowserWindow（真实 Electron 会抛未捕获异常）：未就绪时直接返回，
-    // whenReady 链会把主窗建出来，不会漏掉「唤起」语义
-    if (!app.isReady()) return
-    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow()
-    if (!win || win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+  app.on('second-instance', (_event, argv) => {
+    // 深链（方案 2026-12-26 §4.2.2）：第二个实例由协议链接拉起时 argv 带协议串，先于还原 / 聚焦入队；
+    // 未命中契约为 no-op
+    queueDeepLink(findDeepLinkInArgv(argv))
+    revealMainWindow()
   })
 }
 
 let mainWindow = null
+
+// ========== 会话深链（方案 2026-12-26 §4.2）==========
+// 契约只有 mao://tasks/{id}（解析见 appDeepLink.cjs）。三个入口——macOS open-url、冷启动 argv、
+// second-instance argv——命中后一律先暂存，再按「主窗当前文档是否已握手」决定推送还是等渲染层来拉：
+// 托盘那条通道的监听是登录后才注册的，冷启动 / 登录页 / 整页重载间隙直接推送都会丢。
+let pendingOpenSession = null // number | null，后到覆盖先到
+let rendererReady = false // 主窗当前文档已注册监听并完成首次拉取
+
+// macOS：监听必须早于 app ready 注册，否则会漏掉「因链接而启动」的那一次（Electron 文档 open-url）
+if (process.platform === 'darwin') {
+  app.on('open-url', (_event, url) => {
+    queueDeepLink(url)
+    revealMainWindow()
+  })
+}
+// 冷启动（Windows）：协议链接作为启动参数传入。不按平台门控，macOS 的 argv 一般不带协议串
+queueDeepLink(findDeepLinkInArgv(process.argv))
+
+/** second-instance / open-url 共用：未就绪直接返回；取窗或建窗后还原并聚焦 */
+function revealMainWindow() {
+  // app ready 前禁止创建 BrowserWindow（真实 Electron 会抛未捕获异常）：未就绪时直接返回，
+  // whenReady 链会把主窗建出来，不会漏掉「唤起」语义
+  if (!app.isReady()) return
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow()
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+/** 深链入口：命中契约则暂存并尝试投递，返回是否命中 */
+function queueDeepLink(raw) {
+  const sessionId = parseAppDeepLink(raw)
+  if (sessionId == null) return false
+  pendingOpenSession = sessionId
+  flushPendingOpen()
+  return true
+}
+
+function flushPendingOpen() {
+  if (pendingOpenSession == null || !rendererReady) return
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  sendToRenderer('app-open-session', { sessionId: String(pendingOpenSession) })
+  pendingOpenSession = null
+}
+
+/**
+ * 渲染层注册监听后调用一次，取回早于监听到达的深链（无则 null）。
+ * 同一 preload 还挂在画中画窗 / 服务器选择页上：只认主窗，且不替它置就绪——
+ * 画中画窗跑的是同一份 main.ts，放行的话它会取走暂存链接并在小窗里跳会话页。
+ */
+ipcMain.handle('desktop-take-pending-open', (event) => {
+  const sender = event && event.sender
+  if (!sender || !mainWindow || mainWindow.isDestroyed() || sender !== mainWindow.webContents) return null
+  rendererReady = true
+  const sessionId = pendingOpenSession
+  pendingOpenSession = null
+  return sessionId == null ? null : { sessionId: String(sessionId) }
+})
+
+/**
+ * 注册 mao:// 协议处理器。只在打包态注册：开发模式默认不抢占系统协议，联调时显式设
+ * MAO_DEV_REGISTER_PROTOCOL=1（此时注册的是 electron.exe，必须带上应用路径，否则唤起后起不来应用）。
+ * macOS 的 CFBundleURLTypes 由打包配置 build.protocols 写入，这里只负责设默认处理器；
+ * Windows 的 NSIS 模板不注册协议，全靠这里写当前用户注册表（不需要管理员）。
+ */
+function registerAppProtocol() {
+  const devForce = !app.isPackaged && process.env.MAO_DEV_REGISTER_PROTOCOL === '1'
+  if (!app.isPackaged && !devForce) return
+  try {
+    const ok = devForce
+      ? app.setAsDefaultProtocolClient('mao', process.execPath, [app.getAppPath()])
+      : app.setAsDefaultProtocolClient('mao')
+    if (!ok) console.warn('[deep-link] setAsDefaultProtocolClient returned false')
+  } catch (e) {
+    console.warn('[deep-link] protocol register failed:', e?.message)
+  }
+}
+
 /** 系统托盘实例（P2；app ready 后创建，退出时随进程销毁） */
 let appTray = null
 /** before-quit 已触发：close 事件不再拦截为隐藏，保证退出路径全量清理 */
@@ -1156,6 +1232,14 @@ function createWindow() {
     }
   })
 
+  // 深链握手（方案 2026-12-26 §4.2.3）：新窗口等新文档来拉取
+  rendererReady = false
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    // 只在主框架且产生新文档的导航上复位；路由内跳转是 pushState（同文档），不复位。
+    // 不用位置参数 isInPlace：它已废弃，语义是「渲染进程发起」，页面自己发起的整页重载会被漏掉
+    if (details && details.isMainFrame && !details.isSameDocument) rendererReady = false
+  })
+
   loadMainContent()
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1186,6 +1270,8 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    // 深链握手：窗口已销毁，等重建后的新文档重新拉取
+    rendererReady = false
   })
 
   // 托盘菜单文案（显示/隐藏主窗）随窗口显示态刷新。挂在 createWindow 里而非 initTray：
@@ -1456,6 +1542,7 @@ app.whenReady().then(() => {
   // 中继终端主机：登录后即连（未登录时空转），登出/账号切换由 token 钩子收敛
   terminalHost.start()
   syncApplicationMenu()
+  registerAppProtocol()
   createWindow()
   initTray()
   // 快捷键按偏好注册（默认 Alt+Shift+M）；失败时回传提示
