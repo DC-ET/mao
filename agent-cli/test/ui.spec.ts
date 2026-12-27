@@ -106,6 +106,21 @@ describe('slash commands', () => {
     expect(picks[0].value).toBe('/resume');
     expect(picks[0].submit).toBe(true);
   });
+
+  it('exposes /attach and /subagents in the single source of truth', () => {
+    expect(findSlashItem('attach')?.needsArg).toBe(true);
+    expect(findSlashItem('subagents')?.hint).toBe('查看子代理');
+    const help = formatSlashHelp();
+    expect(help).toContain('/attach [路径… | clear | rm <序号>]');
+    expect(help).toContain('/subagents');
+    // 面板补全：/attach 与子命令
+    expect(slashPalette('/att').map((p) => p.label)).toEqual(['/attach']);
+    expect(slashPalette('/attach ').map((p) => p.label)).toEqual(['/attach', '/attach clear', '/attach rm <序号>']);
+    expect(slashPalette('/attach cl').map((p) => p.value)).toEqual(['/attach clear']);
+    const [hits, prefix] = completeSlash('/attach cl');
+    expect(prefix).toBe('cl');
+    expect(hits).toEqual(['clear']);
+  });
 });
 
 describe('formatTodoSummary', () => {

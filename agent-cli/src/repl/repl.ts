@@ -1,10 +1,23 @@
+import os from 'node:os';
 import type { AskAnswer, AskQuestion } from '../ws/event-types';
 import type { SessionRunner } from '../session/session-runner';
+import { SEND_FAILED_ERROR } from '../session/session-runner';
+import {
+  buildAttachedMessage,
+  formatAttachList,
+  normalizeAttachPath,
+  PendingAttachments,
+  splitAttachArgs,
+  type PendingAttachment,
+  type PrepareResult,
+} from '../session/attachments';
+import { formatSubagentTable, type SubagentRow } from '../session/subagent-watcher';
 import type { SessionVO } from '../rest/types';
 import type { InkTuiRenderer } from '../tui/ink-renderer';
 import type { TuiHandle } from '../tui/types';
 import { PromptQueue } from '../ui/prompt-queue';
 import { formatContextPercent } from '../util/context';
+import { formatSize } from '../util/format-size';
 import { copyToClipboard } from '../ui/clipboard';
 import { findSlashItem, formatSlashHelp, SLASH_COMMANDS } from '../ui/slash-complete';
 
@@ -27,6 +40,15 @@ export interface ReplOptions {
   switchSession?: (id: number) => Promise<SessionVO>;
   /** 会话选择面板；缺省时 /resume 打印列表并提示 /resume <id>（非 TUI / 单测场景）。 */
   pickSession?: (items: SessionVO[]) => Promise<number | null>;
+  /** 待发附件（仅交互模式由 chat.ts 注入）；缺省时 /attach 提示不支持。 */
+  attachments?: PendingAttachments;
+  /**
+   * 把待发附件变成消息里的引用：CLOUD 上传后返回服务端绝对路径，LOCAL 返回本机绝对路径。
+   * 单文件失败进 failures；整体抛错视为发送前失败，附件回填。
+   */
+  prepareAttachments?: (items: readonly PendingAttachment[]) => Promise<PrepareResult>;
+  /** 当前会话的子代理列表（供 /subagents）。 */
+  listSubagents?: (sessionId: number) => Promise<SubagentRow[]>;
   firstPrompt?: string;
   queuedInput?: boolean;
   onInputReady?: () => void;
@@ -97,14 +119,48 @@ export async function runRepl(opts: ReplOptions): Promise<void> {
   const runOne = async (text: string) => {
     draining = true;
     opts.renderer.clearTransient();
+    const attachments = opts.attachments;
+    // 没有待发附件、或调用方没有注入准备逻辑：下面的路径与现状逐字一致
+    const pending = attachments && attachments.size > 0 && opts.prepareAttachments ? attachments.drain() : [];
+    const restore = () => {
+      if (pending.length > 0) attachments?.restore(pending);   // 发送前失败：回到待发列表
+      opts.renderer.setPendingAttachmentCount?.(attachments?.size ?? 0);
+    };
     opts.renderer.noteUser(text);
     opts.renderer.startRound();
     try {
       await opts.ensureSession?.(opts.modelId);
-      await opts.runner.runPrompt(text, opts.modelId);
+      let content = text;
+      if (pending.length > 0) {
+        opts.renderer.setPendingAttachmentCount?.(0);
+        opts.renderer.setStatusText?.(`正在附加 ${pending.length} 个文件…`);
+        let refs: PrepareResult['refs'] = [];
+        let failures: PrepareResult['failures'] = [];
+        try {
+          ({ refs, failures } = await opts.prepareAttachments!(pending));
+        } finally {
+          // 上传阶段结束：状态行回到回合初始文案（startRound 设的「思考中…」）
+          opts.renderer.setStatusText?.('思考中…');
+        }
+        for (const f of failures) print(`未加入 ${f.name}：${f.reason}`, 'warn');
+        if (refs.length > 0) print(`已附加 ${refs.length} 个文件：${refs.map((r) => r.name).join('、')}`);
+        content = buildAttachedMessage(text, refs.map((r) => r.path));
+      }
+      const result = await opts.runner.runPrompt(content, opts.modelId);
+      if (result.error === SEND_FAILED_ERROR) {
+        // WS 没能把消息发出去：服务端没收到，附件可以安全放回
+        print(`消息未发出，${pending.length} 个附件已放回待发列表。`, 'warn');
+        return;   // finally 里 restore()
+      }
+      // 消息已送达服务端：之后无论什么终态（COMPLETED / FAILED / CANCELLED）都不回填，
+      // 宁可让用户重新 /attach，也不让同一条消息重复带附件
+      pending.length = 0;
     } catch (err) {
       print(err instanceof Error ? err.message : String(err), 'err');
+      // 没进入执行（或执行抛错）：收掉 startRound 开的回合，否则 spinner 转到下一条消息
+      opts.renderer.abortRound?.();
     } finally {
+      restore();
       clearCancelHint();
       draining = false;
     }
@@ -208,6 +264,11 @@ async function resumeActiveRun(opts: ReplOptions, io: SlashIo, tip: string): Pro
   }
 }
 
+/** 状态行与待发附件数量保持一致（/attach 系列命令的收尾）。 */
+function syncAttachmentCount(opts: ReplOptions): void {
+  opts.renderer.setPendingAttachmentCount?.(opts.attachments?.size ?? 0);
+}
+
 export async function handleSlash(
   text: string,
   opts: ReplOptions,
@@ -291,6 +352,72 @@ export async function handleSlash(
     case 'agent':
       io.print('换 Agent 请新开进程: mao-agent --agent <id|name>\n当前进程只绑定一个会话。');
       return;
+    case 'attach': {
+      if (!opts.attachments) {
+        io.print('当前模式不支持附件。', 'warn');
+        return;
+      }
+      // 参数取原始串：handleSlash 顶部的 split(/\s+/)+join(' ') 会把连续空白压成一个
+      // 空格、Tab 变空格，带连续空格 / Tab 的路径在分词前就已损坏（技术方案 M2）。
+      const raw = text.slice(1 + cmd.length).replace(/^\s+/, '');
+      if (!raw) {
+        io.print(formatAttachList(opts.attachments.list()));
+        return;
+      }
+      if (raw === 'clear') {
+        const n = opts.attachments.clear().length;
+        io.hint(n ? `已清空 ${n} 个待发附件。` : '(没有待发附件)');
+        syncAttachmentCount(opts);
+        return;
+      }
+      const rm = /^rm\s+(\d+)$/.exec(raw);
+      if (rm) {
+        const removed = opts.attachments.remove(Number(rm[1]));
+        if (removed) {
+          io.hint(`已移除 ${removed.name}。`);
+          syncAttachmentCount(opts);
+        } else {
+          io.print(`序号越界：待发附件共 ${opts.attachments.size} 个。/attach 查看。`, 'warn');
+        }
+        return;
+      }
+      const inputs = splitAttachArgs(raw);
+      const cwd = process.cwd();
+      for (const input of inputs) {
+        const res = await normalizeAttachPath(input, { cwd, home: os.homedir() });
+        if (res.ok) {
+          const added = opts.attachments.add(res.item);
+          io.print(
+            added
+              ? `  已登记 ${res.item.name}  (${formatSize(res.item.size)})`
+              : `  已在待发列表中：${res.item.name}`,
+          );
+        } else {
+          io.print(`  未登记 ${input}：${res.reason}`, 'warn');
+        }
+      }
+      io.hint(`待发附件 ${opts.attachments.size} 个，随下一条消息发送。/attach 查看，/attach clear 清空。`);
+      syncAttachmentCount(opts);
+      return;
+    }
+    case 'subagents': {
+      if (!opts.listSubagents) {
+        io.print('当前模式不支持查看子代理。', 'warn');
+        return;
+      }
+      const s = opts.runner.getSession();
+      if (!s?.id) {
+        io.print('尚未创建会话：发送第一条消息时创建。');
+        return;
+      }
+      try {
+        const rows = await opts.listSubagents(s.id);
+        io.print(formatSubagentTable(rows, Date.now()));
+      } catch (err) {
+        io.print(err instanceof Error ? err.message : String(err), 'err');
+      }
+      return;
+    }
     case 'todo': {
       const todos = opts.runner.getTodos();
       if (todos.length === 0) {
@@ -373,6 +500,12 @@ export async function handleSlash(
         const switched = await opts.switchSession(targetId);
         // 下一条消息必须带新会话的模型，否则会把新会话模型改回旧值。
         opts.modelId = switched.modelId ?? opts.modelId;
+        // 待发附件属于旧会话：切换成功即清空，不悄悄带去别的会话。
+        if (opts.attachments && opts.attachments.size > 0) {
+          opts.attachments.clear();
+          syncAttachmentCount(opts);
+          io.hint('待发附件已清空（切换会话）。');
+        }
         io.hint(`已切换到会话 #${switched.id}${switched.title ? ` · ${switched.title}` : ''}`);
         if (opts.runner.snapshotIsActive) {
           await resumeActiveRun(opts, io, '该会话仍在执行，续接当前输出。可用 /cancel 中止。');

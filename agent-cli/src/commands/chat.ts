@@ -27,6 +27,9 @@ import type { ApprovalPolicy } from '../local/approval';
 import { formatHistorySummary, formatSessionBanner, formatWelcomeHints } from '../ui/welcome';
 import type { InkTuiRenderer } from '../tui/ink-renderer';
 import type { TuiHandle } from '../tui/types';
+import { PendingAttachments, requireUploadSession, uploadAttachments } from '../session/attachments';
+import { SubagentWatcher, subagentSignal, type SubagentRow } from '../session/subagent-watcher';
+import type { WsEvent } from '../ws/event-types';
 
 export interface ChatContext {
   rest: RestClient;
@@ -115,6 +118,38 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
       logger.warn(`连不上服务器（已重试 ${n} 次）。检查网络，或 mao-agent login 后重试。`);
     },
   });
+
+  // === 子代理状态刷新（技术方案 2026-12-26 §4.6）===
+  // WS 事件触发即时刷新（kick）；有运行中子代理时另以定时轮询兜底断线期间错过的事件。
+  // 打印模式没有任何 kick 来源，watcher 是惰性对象。
+  const watcher = new SubagentWatcher({
+    fetch: async (): Promise<SubagentRow[]> => {
+      const id = runnerHolder.current?.getSession()?.id;
+      if (id == null) return [];
+      return rest.listSubagents(id);
+    },
+    onRow: (line, tone) => inkRenderer?.print(line, tone),
+    onCount: (running) => inkRenderer?.setRunningSubagentCount(running),
+  });
+  const maxUploadMbCache: { value?: number; resolved: boolean } = { resolved: false };
+  const maxUploadMb = async (): Promise<number | undefined> => {
+    if (maxUploadMbCache.resolved) return maxUploadMbCache.value;
+    maxUploadMbCache.resolved = true;
+    maxUploadMbCache.value = await rest.getUploadConfig().then((c) => c.maxSizeMb).catch(() => undefined);
+    return maxUploadMbCache.value;
+  };
+  // 交互分支注册：子代理信号 → watcher.kick()；追问事件 runner 不映射，这里补一行提示。
+  let unsubSignals: (() => void) | undefined;
+  if (!cfg.print) {
+    unsubSignals = ws.on((evt: WsEvent) => {
+      const currentId = runnerHolder.current?.getSession()?.id;
+      const sig = subagentSignal(evt, currentId);
+      if (sig.followupTitle != null && sig.kick) {
+        inkRenderer?.print(`子代理「${sig.followupTitle}」收到追问，/subagents 查看`, 'dim');
+      }
+      if (sig.kick) watcher.kick();
+    });
+  }
   if (cfg.local && !localMode) {
     process.stderr.write(`⚠ 该会话是 ${session.executionMode ?? 'CLOUD'} 模式，忽略 --local，按会话原模式运行。\n`);
   }
@@ -219,7 +254,11 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
       : undefined,
   });
   runnerHolder.current = runner;
-  ws.setOnReconnect(() => runner.markReconnected());
+  ws.setOnReconnect(() => {
+    runner.markReconnected();
+    // 断线期间可能错过子代理状态事件：重连后补一次刷新（打印模式 watcher 无人 kick，无副作用）
+    if (!cfg.print) watcher.kick();
+  });
 
   const interrupted = { value: false };
   const onSig = () => {
@@ -266,6 +305,9 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
     // 已有会话（resume/continue）与打印模式：立即挂载；新建的交互会话延迟到第一条消息（ensureSession）。
     let attached = target.kind === 'existing';
     if (attached) await runner.attach(session);
+    // 进入 REPL 时先做一次基线拉取（异步不阻塞启动）：主回合已结束、后台子代理还在跑的
+    // 会话 snapshotIsActive 为假，只看主会话活跃会漏掉这种情况（技术方案 M8）。
+    if (attached) void watcher.kick();
 
     let historyLines: string[] = [];
     if (attached && !cfg.print && (cfg.replayFull || resumed)) {
@@ -359,6 +401,7 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
       }
 
       // 7. 真正切换（旧会话退订 + 标记已读；失败回挂）
+      watcher.stop();
       try {
         await runner.switchTo(next);
       } catch (err) {
@@ -380,7 +423,9 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
         contextWindowTokens,
       });
       // footer 的 Todo / 上下文占用与 /copy 的上一回合文本都属于旧会话，必须复位。
+      // resetSessionMetrics 一并清掉子代理计数，随后对新会话做基线拉取。
       inkRenderer?.resetSessionMetrics();
+      void watcher.kick();
 
       // 9. 留痕输出：分隔行 + 最近 3 轮摘要（摘要失败不影响切换本身，但要留痕而非伪装「无历史」，OD-28）
       const recent = await loadHistory(rest, id, false).catch((err) => {
@@ -417,12 +462,31 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
         return id;
       },
       onExit: async () => {
+        unsubSignals?.();
+        watcher.stop();
         await runner.shutdown();
         stopTerminalHost();
       },
       ensureSession,
       listSwitchableSessions,
       switchSession,
+      attachments: new PendingAttachments({ caseInsensitive: process.platform === 'win32' || process.platform === 'darwin' }),
+      prepareAttachments: (items) => {
+        if (localMode) {
+          // LOCAL：文件不出本机，直接引用 realpath 后的绝对路径（与桌面 LOCAL 附件同一口径，D6）
+          return Promise.resolve({ refs: items.map((i) => ({ path: i.path, name: i.name })), failures: [] });
+        }
+        const sessionId = requireUploadSession(runner.getSession()?.id);
+        return uploadAttachments(items, {
+          sessionId,
+          upload: (absPath) => rest.uploadIncomingFile(sessionId, absPath),
+          maxBytes: async () => {
+            const mb = await maxUploadMb();
+            return mb == null || !Number.isFinite(mb) || mb <= 0 ? undefined : mb * 1024 * 1024;
+          },
+        });
+      },
+      listSubagents: (id) => rest.listSubagents(id),
       pickSession: (items) =>
         inkRenderer!.pickSession(
           items.map((s) => ({

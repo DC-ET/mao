@@ -33,7 +33,7 @@
 | [Embed SDK 暗色模式](2026-12/2026-12-21-embed-sdk-dark-theme.md) | 33 | `theme.mode` 三档与暗色令牌，默认仍为浅色 |
 | [Agent 按角色可见](2026-12/2026-12-23-agent-role-visibility.md) | 36 | 岗位 Agent 仅对授权角色在客户端可见、可新建、可切换；未配置时全员可见 |
 | [Git 面板新建合并请求](2026-12/2026-12-26-git-create-merge-request.md) | 37 | 推送后直达托管平台 PR / MR 创建页（纯链接构造，不调平台 API）；技术方案草案已出 |
-| [mao-agent 交互式终端补齐](2026-12/2026-12-26-mao-agent-attach-and-subagents.md) | 37 | `/attach` 附件输入与 `/subagents` 子代理可见，复用桌面已在用的接口；技术方案草案已出 |
+| [mao-agent 交互式终端补齐](2026-12/2026-12-26-mao-agent-attach-and-subagents.md) | 37 | `/attach` 附件输入与 `/subagents` 子代理可见，复用桌面已在用的接口；已实施（2026-12-26） |
 
 ## 已立项
 

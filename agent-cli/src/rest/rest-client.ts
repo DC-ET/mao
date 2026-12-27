@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { CliError, EXIT } from '../util/exit-codes';
 import { stripModelSecrets } from '../util/redact';
 import { tokenFromEnv } from '../auth/auth-store';
-import type { AgentVO, CloudProject, CreateSessionRequest, LoginVO, MessagePage, Result, SafeModelVO, SessionVO, UserInfoVO } from './types';
+import type { AgentVO, CloudProject, CreateSessionRequest, FileVO, LoginVO, MessagePage, Result, SafeModelVO, SessionVO, SubagentVO, UploadConfigVO, UserInfoVO } from './types';
 
 export interface RestClientOptions {
   baseUrl: string;
@@ -108,18 +110,52 @@ export class RestClient {
     return this.request<CloudProject[]>('GET', '/v1/sessions/cloud-projects');
   }
 
+  /**
+   * 上传到会话 runtime incoming（CLOUD，与桌面端 chatFileUpload 同一条接口）。
+   * 超时按文件大小放宽（技术方案 2026-12-26 M6）：防挂死时间而非限速，
+   * 服务端默认允许 1024MB，按 200KB/s 满传约 88 分钟。
+   */
+  async uploadIncomingFile(sessionId: number, absPath: string): Promise<FileVO & { absolutePath: string }> {
+    const { size } = await fs.promises.stat(absPath);
+    // Node ≥ 20：文件转 Blob，mimetype 按扩展名自动判定；Blob 可重复读取，401 重发同一份表单没有问题
+    const blob = await fs.openAsBlob(absPath);
+    const form = new FormData();
+    form.append('file', blob, path.basename(absPath));
+    form.append('sessionId', String(sessionId));
+    return this.request<FileVO & { absolutePath: string }>('POST', '/v1/files/upload-incoming', {
+      rawBody: form,
+      timeoutMs: uploadTimeoutMs(size),
+    });
+  }
+
+  /** 上传配置（桌面端同款接口）；上传前的大小预检用。 */
+  async getUploadConfig(): Promise<UploadConfigVO> {
+    return this.request<UploadConfigVO>('GET', '/v1/upload/config');
+  }
+
+  /** 当前会话的子代理（含边路任务下的子代理），按创建时间倒序。 */
+  async listSubagents(sessionId: number): Promise<SubagentVO[]> {
+    return this.request<SubagentVO[]>('GET', `/v1/sessions/${sessionId}/subagents`);
+  }
+
   private async request<T>(
     method: string,
     apiPath: string,
     options: {
       query?: Record<string, unknown>;
       body?: unknown;
+      /** multipart 等：原样作为 fetch body，不设 Content-Type、不 JSON.stringify。 */
+      rawBody?: import('node:buffer').Blob | FormData | ArrayBuffer | Uint8Array | string;
+      /** 覆盖本次请求的超时（默认用构造时的 timeoutMs）。 */
+      timeoutMs?: number;
       auth?: boolean;
       _retried401?: boolean;
       _retriedNet?: number;
     } = {},
   ): Promise<T> {
     const url = this.buildUrl(apiPath, options.query);
+    // 生效超时覆盖到超时文案（请求超时（Nms））：否则覆盖后 abort，报的却是默认值
+    const effectiveTimeoutMs = options.timeoutMs ?? this.timeoutMs;
     const headers: Record<string, string> = { Accept: 'application/json' };
     const needAuth = options.auth !== false;
     let token: string | null = null;
@@ -127,18 +163,22 @@ export class RestClient {
       token = await Promise.resolve(this.opts.getToken());
       if (token) headers.Authorization = `Bearer ${token}`;
     }
+    // rawBody（FormData）不带 Content-Type：fetch 会自动补带 boundary 的头
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
-    this.opts.debug?.(`${method} ${url}`, options.body ? { body: options.body } : undefined);
+    const debugExtra = options.rawBody !== undefined
+      ? { rawBody: 'multipart' }
+      : options.body !== undefined ? { body: options.body } : undefined;
+    this.opts.debug?.(`${method} ${url}`, debugExtra);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
     let response: Response;
     try {
       response = await fetch(url, {
         method,
         headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
         signal: controller.signal,
       });
     } catch (err) {
@@ -151,7 +191,7 @@ export class RestClient {
           return this.request<T>(method, apiPath, { ...options, _retriedNet: netRetries + 1 });
         }
       }
-      throw classifyNetworkError(err, this.timeoutMs, url);
+      throw classifyNetworkError(err, effectiveTimeoutMs, url);
     }
 
     // 定时器不在响应头到达时就清除：signal 必须同时覆盖 body 读取（同 local/tools/mcp.ts
@@ -161,7 +201,7 @@ export class RestClient {
     try {
       text = await response.text();
     } catch (err) {
-      throw classifyNetworkError(err, this.timeoutMs, url);
+      throw classifyNetworkError(err, effectiveTimeoutMs, url);
     } finally {
       clearTimeout(timer);
     }
@@ -233,4 +273,15 @@ export class RestClient {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+const UPLOAD_BASE_TIMEOUT_MS = 60_000;
+const UPLOAD_HEADROOM_MS = 30_000;
+const UPLOAD_MAX_TIMEOUT_MS = 90 * 60 * 1000;
+/** 防挂死估速下限：服务端默认允许 1024MB，按 200KB/s 满传约 88 分钟（技术方案 2026-12-26 M6）。 */
+const UPLOAD_MIN_BYTES_PER_SEC = 200 * 1024;
+
+function uploadTimeoutMs(sizeBytes: number): number {
+  const est = UPLOAD_HEADROOM_MS + (sizeBytes / UPLOAD_MIN_BYTES_PER_SEC) * 1000;
+  return Math.min(Math.max(est, UPLOAD_BASE_TIMEOUT_MS), UPLOAD_MAX_TIMEOUT_MS);
 }

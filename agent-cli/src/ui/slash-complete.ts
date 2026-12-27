@@ -14,6 +14,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   { cmd: 'resume', hint: '切换会话', usage: '[id|关键词]', help: '列出最近会话并切换；也可直接给会话 id 或关键词' },
   { cmd: 'model', hint: '切换模型', needsArg: true, usage: '<id|name>', help: '切换当前会话模型（持久写库）' },
   { cmd: 'todo', hint: '查看 Todo' },
+  { cmd: 'attach', hint: '附加文件到下一条消息', needsArg: true, usage: '[路径… | clear | rm <序号>]', help: '登记待发附件，随下一条消息发送；无参数列出，clear 清空，rm <序号> 移除' },
+  { cmd: 'subagents', hint: '查看子代理' },
   { cmd: 'context', hint: '上下文占用', help: '最近一次 context_window 用量' },
   { cmd: 'verbose', hint: '展开/折叠工具输出' },
   { cmd: 'thinking', hint: '展开/折叠思考内容' },
@@ -79,6 +81,7 @@ export function completeSlash(line: string, opts: SlashCompleteOptions = {}): [s
   const cmd = inner.slice(0, space);
   if (cmd === 'model') return [picks.filter((p) => p.submit).map((p) => p.label), rest];
   if (cmd === 'queue') return [picks.map((p) => p.label.replace(/^\/queue\s+/, '')), rest];
+  if (cmd === 'attach') return [picks.map((p) => p.label.replace(/^\/attach\s?/, '')), rest];
   return [picks.map((p) => p.value), line];
 }
 
@@ -121,6 +124,19 @@ export function slashPalette(line: string, opts: SlashCompleteOptions = {}): Sla
     const sub = [
       { token: '', label: '/queue', hint: '查看队列', value: '/queue', submit: true as const },
       { token: 'clear', label: '/queue clear', hint: '清空队列', value: '/queue clear', submit: true as const },
+    ];
+    return sub.filter((s) => s.token.startsWith(rest)).map((s) => ({
+      value: s.value,
+      label: s.label,
+      hint: s.hint,
+      submit: s.submit,
+    }));
+  }
+  if (cmd === 'attach') {
+    const sub = [
+      { token: '', label: '/attach', hint: '列出待发附件', value: '/attach ', submit: false as const },
+      { token: 'clear', label: '/attach clear', hint: '清空待发附件', value: '/attach clear', submit: true as const },
+      { token: 'rm', label: '/attach rm <序号>', hint: '移除指定附件', value: '/attach rm ', submit: false as const },
     ];
     return sub.filter((s) => s.token.startsWith(rest)).map((s) => ({
       value: s.value,

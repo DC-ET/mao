@@ -1,7 +1,7 @@
 # mao-agent 交互式终端补齐（附件输入与子代理可见）技术方案
 
 - 日期：2026-12-26（设计）
-- 状态：已评审（需求与方案均可行；按评审修订版实施，未实施）
+- 状态：已实施（2026-12-26 在 `feat/mao-agent-attach-and-subagents` 分支实施并自测通过：agent-cli `npm run build` / `npm run typecheck` / `npm test` 全绿 875 用例；实现与本文档的偏差：`SubagentVO.createdAt` 允许 null、`uploadAttachments` 放在 `attachments.ts` 而非独立文件、`formatSubagentTable` 用空格对齐而非固定列宽、`formatSize`/`splitAttachArgs` 等便利函数按需取用）
 - 评审修订：2026-12-26（结论：可行。修正 12 处、补充 7 处，逐条见 §9；正文改动处以「（评审修正）」「（评审补充）」标注）
 - 评审基线：`574ecdfc`（评审期间 `main` 有新提交，后端行号已按该提交复核；`agent-cli/` 行号自 `ca79c35f` 起未变）
 - 关联提案：[docs/proposals/2026-12/2026-12-26-mao-agent-attach-and-subagents.md](../../proposals/2026-12/2026-12-26-mao-agent-attach-and-subagents.md)

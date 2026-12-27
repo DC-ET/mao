@@ -29,6 +29,11 @@ export interface SessionRunnerOptions {
 
 const QUESTION_FAIL_WAIT_MS = 2000;
 const CANCEL_WAIT_MS = 5000;
+/**
+ * WS 没能把消息发出去时的 RunResult.error 文案。runOne 据此区分「发送失败（服务端没收到，
+ * 附件可以回填）」与「已送达之后的失败终态（附件不回填）」。
+ */
+export const SEND_FAILED_ERROR = '发送失败';
 
 export class SessionRunner {
   private sessionId = 0;
@@ -170,7 +175,7 @@ export class SessionRunner {
         this.emit({ type: 'session_started', sessionId: this.sessionId, executionId: this.executionId });
         const sent = await this.sendMessage(content, modelId);
         if (!sent) {
-          return this.finishWith('FAILED', '发送失败');
+          return this.finishWith('FAILED', SEND_FAILED_ERROR);
         }
         this.startedAt = this.now();
         this.armMaxDuration();

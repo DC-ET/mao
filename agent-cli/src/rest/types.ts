@@ -120,6 +120,37 @@ export interface CloudProject {
   isGit: boolean;
 }
 
+/** 文件 VO：对齐 backend-ts/src/file/file.routes.ts toVO（upload-incoming 额外带 absolutePath）。 */
+export interface FileVO {
+  id?: number;
+  originalName?: string;
+  fileSize?: number;
+  mimeType?: string | null;
+  sessionId?: number | null;
+  createdAt?: string | null;
+  url?: string;
+  /** 服务端 runtime 临时目录内的绝对路径，作为文件引用（@{absolutePath}@）写入消息。 */
+  absolutePath?: string;
+}
+
+/** 上传配置（GET /v1/upload/config）：大小预检用，storageMode 本期不消费。 */
+export interface UploadConfigVO {
+  storageMode?: string;
+  baseUrl?: string | null;
+  maxSizeMb?: number;
+}
+
+/** 子代理列表项（GET /v1/sessions/:id/subagents）。phase 在会话相位为空或 IDLE 时回退为执行台账状态。 */
+export interface SubagentVO {
+  id: number;
+  title: string | null;
+  phase: string;
+  /** 子会话创建时间（javaLocalDateTimeString）；追问复用同一子会话，不会变。 */
+  createdAt: string | null;
+  agentType?: string | null;
+  taskDescription?: string | null;
+}
+
 export interface SafeModelVO {
   id?: number;
   name?: string;

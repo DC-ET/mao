@@ -107,6 +107,8 @@ export function FooterBar({ footer, hint }: { footer: FooterMeta; hint?: string 
       <Text color={modeColor}>{footer.executionMode}</Text>
       {footer.contextPct ? <Text dimColor>{` · ${footer.contextPct}`}</Text> : null}
       {footer.todo ? <Text dimColor>{` · ${footer.todo}`}</Text> : null}
+      {footer.attachments ? <Text dimColor>{` · ${footer.attachments}`}</Text> : null}
+      {footer.subagents ? <Text dimColor>{` · ${footer.subagents}`}</Text> : null}
       {hint ? <Text dimColor>{` · ${hint}`}</Text> : null}
     </Box>
   );

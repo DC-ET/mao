@@ -33,6 +33,10 @@ export interface FooterMeta {
   executionMode: string;
   contextPct?: string;
   todo?: string;
+  /** 待发附件数（为 0 不显示）。 */
+  attachments?: string;
+  /** 运行中的子代理数（为 0 不显示）。 */
+  subagents?: string;
 }
 
 export interface ToolCallDisplay {

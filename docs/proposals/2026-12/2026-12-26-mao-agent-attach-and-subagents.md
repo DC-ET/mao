@@ -2,9 +2,9 @@
 
 > mao-agent 是 README 列出的一等客户端，作为 LOCAL 执行端（`local --serve`、中继终端、技能同步）一直在持续跟进，但交互式 REPL 停在「纯文本对话」：发消息帧里的 `images` 是写死的空数组，整个 `agent-cli/src` 没有一行上传 / 附件代码——终端里没法把一张报错截图、一份 Excel 交给 Agent，CLOUD 模式下连本地文件都引用不了；后台子代理与边路任务创建时只打一行「本 CLI 不 attach」，跑完没有提示，要等主代理的下一段正文才知道结果。桌面端对应的两条链路早已成熟：文件上传到会话 runtime 后以 `@{绝对路径}@` 引用随消息发出，LOCAL 直接引用本机路径，图片走 `images[]`；子代理列表也有现成 REST。本提案只在终端侧接入这些既有接口，补 `/attach` 与 `/subagents` 两条命令和一行状态提示；不改 WS 协议、不动后端与桌面端。
 
-- 状态：待评审
+- 状态：已实施（2026-12-26，按评审修订后的技术方案落地，见其 §9 评审记录）
 - 日期：2026-12-26
-- 技术方案（草案，待评审）：[docs/plan/2026-12/2026-12-26-mao-agent-attach-and-subagents-technical-design.md](../../plan/2026-12/2026-12-26-mao-agent-attach-and-subagents-technical-design.md) —— 设计阶段修正了本提案 5 处口径（附件放在 REPL 层而不进 `session-runner`、子代理轮询不随主会话回合结束而停等），见该文档 §0「与提案的差异」
+- 技术方案（已评审并实施）：[docs/plan/2026-12/2026-12-26-mao-agent-attach-and-subagents-technical-design.md](../../plan/2026-12/2026-12-26-mao-agent-attach-and-subagents-technical-design.md) —— 设计与评审阶段修正了本提案 6 处口径（附件放在 REPL 层而不进 `session-runner`、空正文不放行、子代理刷新由 WS 事件触发而非纯轮询等），见该文档 §0「与提案的差异」与 §9「评审记录」
 - 提案总览见 [docs/proposals/README.md](../README.md)
 - 规模：中（约 2-3 人日；0 迁移；0 后端；agent-cli 约 300 行 + 单测：2 条斜杠命令、待发附件解析与拼接、REST 客户端 2 个方法、状态行与子代理提示）
 - 关联：`agent-cli/src/session/session-runner.ts`（`sendMessage` 写死 `images: []` :393-404）、`agent-cli/src/ui/slash-complete.ts`（命令表 :11-29）、`agent-cli/src/tui/ink-renderer.ts`（子代理提示 :440-445）、`desktop/src/utils/chatFileUpload.ts`（CLOUD 附件链路 :21-60）、`backend-ts/src/file/file.routes.ts`（`upload-incoming` :201）、`backend-ts/src/session/session.routes.ts`（子代理列表 :848）

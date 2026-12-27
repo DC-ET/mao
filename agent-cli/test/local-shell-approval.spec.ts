@@ -68,9 +68,11 @@ function tempWorkspace(): string {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  for (const dir of workspaces) fs.rmSync(dir, { recursive: true, force: true });
+  // Windows 上 shell 进程刚 close 时句柄释放略滞后，直接 rm 偶发 EPERM：带重试兜底
+  const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
+  for (const dir of workspaces) fs.rmSync(dir, rmOpts);
   workspaces = [];
-  fs.rmSync(resolveRuntimeDir(SESSION_ID), { recursive: true, force: true });
+  fs.rmSync(resolveRuntimeDir(SESSION_ID), rmOpts);
 });
 
 describe('shell approval is re-checked for every action', () => {

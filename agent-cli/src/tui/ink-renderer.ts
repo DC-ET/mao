@@ -119,6 +119,9 @@ export class InkTuiRenderer implements Renderer {
 
   private todos: TodoItem[] = [];
   private contextPct?: string;
+  /** footer 附加段：待发附件数 / 运行中的子代理数（为 0 不显示，技术方案 2026-12-26 §4.6）。 */
+  private pendingAttachmentCount = 0;
+  private runningSubagentCount = 0;
 
   private modalQueue: ModalEntry[] = [];
   private askResolvers = new Map<string, (a: AskAnswer[] | 'fail' | 'cancelled') => void>();
@@ -441,7 +444,7 @@ export class InkTuiRenderer implements Renderer {
         this.note(`（已创建 Side Task #${evt.sideSessionId}${evt.title ? `: ${evt.title}` : ''}，本 CLI 不 attach）`);
         break;
       case 'subagent_session_created':
-        this.note(`（已创建子代理会话 #${evt.childSessionId}${evt.title ? `: ${evt.title}` : ''}，本 CLI 不 attach）`);
+        this.note(`（已创建子代理会话 #${evt.childSessionId}${evt.title ? `: ${evt.title}` : ''}，/subagents 查看）`);
         break;
       case 'ask_user_questions':
         this.openAsk(evt.requestId, evt.questions);
@@ -762,6 +765,41 @@ export class InkTuiRenderer implements Renderer {
     this.todos = [];
     this.contextPct = undefined;
     this.lastRoundText = '';
+    this.runningSubagentCount = 0;
+    this.render(true);
+  }
+
+  /** footer 待发附件数（REPL 的 /attach 系列与 runOne 回填时同步）。 */
+  setPendingAttachmentCount(n: number): void {
+    if (this.pendingAttachmentCount === n) return;
+    this.pendingAttachmentCount = n;
+    this.render(true);
+  }
+
+  /** footer 运行中的子代理数（SubagentWatcher 的 onCount 回调）。 */
+  setRunningSubagentCount(n: number): void {
+    if (this.runningSubagentCount === n) return;
+    this.runningSubagentCount = n;
+    this.render(true);
+  }
+
+  /** 改写状态行文案（附件上传进度等）；传空串回到「无状态」。 */
+  setStatusText(text: string): void {
+    this.statusText = text;
+    this.render(true);
+  }
+
+  /**
+   * 发送前失败时的回合收尾：runOne 会先 startRound（running=true + tick），
+   * 而finish() 只由 runner 在正常终态时调用——建会话失败 / 上传抛错 / runPrompt
+   * 因会话忙抛错时没人收回合，spinner 会一直转到下一条消息。
+   */
+  abortRound(): void {
+    this.running = false;
+    this.statusText = '';
+    this.tail = '';
+    this.liveTools = [];
+    this.stopTick();
     this.render(true);
   }
 
@@ -892,6 +930,8 @@ export class InkTuiRenderer implements Renderer {
       executionMode: this.executionMode,
       contextPct: this.contextPct,
       todo: formatTodoSummary(this.todos),
+      attachments: this.pendingAttachmentCount > 0 ? `附件 ${this.pendingAttachmentCount}` : undefined,
+      subagents: this.runningSubagentCount > 0 ? `子代理 ${this.runningSubagentCount} 运行中` : undefined,
     };
   }
 
