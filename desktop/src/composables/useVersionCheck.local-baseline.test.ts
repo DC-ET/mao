@@ -107,4 +107,15 @@ describe('页面版本检查的本地基线语义', () => {
     expect(third.hasUpdate.value).toBe(false)
     expect(third.newVersion.value).toBeNull()
   })
+
+  it('reloadApp 改写当前 URL 带时间戳：绕过入口 HTML 缓存，刷新后拿到新版本页面', async () => {
+    const replaced: string[] = []
+    ;(globalThis as any).window.location.replace = (url: string) => { replaced.push(url) }
+    const { useVersionCheck } = await import('./useVersionCheck')
+    useVersionCheck().reloadApp()
+    expect(replaced.length).toBe(1)
+    const url = new URL(replaced[0]!)
+    expect(url.pathname).toBe('/tasks/1')
+    expect(url.searchParams.get('_v')).toMatch(/^\d+$/)
+  })
 })

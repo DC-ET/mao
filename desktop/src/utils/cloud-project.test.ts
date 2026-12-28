@@ -30,6 +30,7 @@ import {
   PROJECT_SLUG_RULE_TEXT,
   PROJECT_SLUG_TOO_LONG_TEXT,
   resolveGroupLabel,
+  resolveSessionTargetDeviceName,
   shortWorkspacePath,
   splitWorkspacePath,
   SIGNAL_GROUP_KEY,
@@ -111,6 +112,17 @@ describe('cloudGroupKey', () => {
     expect(resolveGroupLabel('LOCAL_DEV:dev-a:', {})).toBe('未设置')
     expect(formatCloudGroupLabel(`LOCAL_DEV:dev-a:${ws}`)).toBe('default')
     expect(groupIconKind(`LOCAL_DEV:dev-a:${ws}`, [{ platform: 'linux' }])).toBe('linux')
+  })
+
+  it('执行端设备显示名：设备清单最新名优先，快照兜底，均无则 null', () => {
+    const devices = [{ deviceId: 'dev-a', deviceName: '阿里云ECS' }]
+    expect(resolveSessionTargetDeviceName({ targetDeviceId: 'dev-a', targetDeviceName: '旧名字' }, devices)).toBe('阿里云ECS')
+    // 设备清单还没加载 / 找不到该设备时回落快照
+    expect(resolveSessionTargetDeviceName({ targetDeviceId: 'dev-a', targetDeviceName: '快照名' }, [])).toBe('快照名')
+    // 未绑定设备只有快照时仍可用；两者皆空返回 null
+    expect(resolveSessionTargetDeviceName({ targetDeviceId: null, targetDeviceName: '快照名' }, devices)).toBe('快照名')
+    expect(resolveSessionTargetDeviceName({ targetDeviceId: 'dev-x', targetDeviceName: ' ' }, devices)).toBeNull()
+    expect(resolveSessionTargetDeviceName(null, devices)).toBeNull()
   })
 })
 

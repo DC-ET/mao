@@ -78,7 +78,7 @@
           v-if="sessionId && !isNewTaskMode && executionMode === 'LOCAL'"
           :execution-mode="executionMode"
           :target-device-id="currentSession?.targetDeviceId ?? null"
-          :target-device-name="currentSession?.targetDeviceName ?? null"
+          :target-device-name="targetDeviceName"
           :target-device-online="currentSession?.targetDeviceOnline ?? null"
           :executor-client-type="currentSession?.executorClientType ?? null"
           :current-device-id="currentDeviceId"
@@ -234,7 +234,7 @@
         :cloud-project-key="isNewTaskMode ? newTaskCloudProjectKey : cloudProjectKey"
         :project-key="currentSession?.projectKey"
         :execution-mode="isNewTaskMode ? newTaskMode : executionMode"
-        :target-device-name="isNewTaskMode ? null : (currentSession?.targetDeviceName ?? null)"
+        :target-device-name="isNewTaskMode ? null : targetDeviceName"
         :target-device-online="isNewTaskMode ? null : (currentSession?.targetDeviceOnline ?? null)"
         :model-id="isNewTaskMode ? newTaskModelId : currentSession?.modelId"
         :model-supports-vision="currentModelSupportsVision"
@@ -290,7 +290,7 @@ import { useAgentStore } from '../../stores/agent'
 import { useSessionStore, type CloudProject, type LocalWorkspaceSummary, type TaskPhase } from '../../stores/session'
 import { useAuthStore } from '../../stores/auth'
 import { useBrowserLiveStore } from '../../stores/browserLive'
-import { isChannelWorkspacePath, sharedWorkspaceIdFromOptionValue, storedCloudProjectKeyFromOptionValue } from '../../utils/cloud-project'
+import { isChannelWorkspacePath, resolveSessionTargetDeviceName, sharedWorkspaceIdFromOptionValue, storedCloudProjectKeyFromOptionValue } from '../../utils/cloud-project'
 import { useDraftStore } from '../../stores/draft'
 import { api } from '../../api'
 import { ElMessage } from 'element-plus'
@@ -593,6 +593,14 @@ watch(isNewTaskMode, (enabled) => {
 })
 
 const currentSession = computed(() => sessionStore.activeSession)
+
+/**
+ * 当前会话绑定设备的显示名（横幅 / 输入区离线提示共用）：
+ * 设备清单里的最新名称优先（重命名即时生效），会话快照兜底（刷新早期设备清单未回）。
+ */
+const targetDeviceName = computed<string | null>(() =>
+  resolveSessionTargetDeviceName(currentSession.value, sessionStore.myDevices?.localDevices),
+)
 
 /**
  * 当前草稿绑定键：新建任务共用 'new'，已有会话按会话 ID 隔离。

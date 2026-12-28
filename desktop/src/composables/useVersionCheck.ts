@@ -149,7 +149,11 @@ export function useVersionCheck() {
       window.location.replace(`${window.location.origin}/index.html?_t=${Date.now()}#/`)
       return
     }
-    window.location.reload()
+    // 普通 SPA：带时间戳改写当前 URL 再跳转，绕过入口 HTML 的启发式缓存，
+    // 避免「刷新后仍是旧 index → 引用旧 chunk」导致新版本界面不生效。
+    const url = new URL(window.location.href)
+    url.searchParams.set('_v', String(Date.now()))
+    window.location.replace(url.toString())
   }
 
   function getElectronAPI() {

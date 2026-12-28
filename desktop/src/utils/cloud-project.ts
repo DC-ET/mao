@@ -64,6 +64,23 @@ export function localGroupWorkspace(key: string): string | null {
   return parseLocalGroupKey(key)?.workspace ?? null
 }
 
+/**
+ * 会话执行端设备显示名：设备清单里的最新名称优先（重命名即时生效），会话快照兜底。
+ * 会话刷新早期设备清单可能尚未返回，或历史快照缺名称时仍能拿到可读设备名。
+ */
+export function resolveSessionTargetDeviceName(
+  session: { targetDeviceId?: string | null; targetDeviceName?: string | null } | null | undefined,
+  devices?: ReadonlyArray<{ deviceId: string; deviceName: string }> | null,
+): string | null {
+  if (!session) return null
+  const boundId = (session.targetDeviceId ?? '').trim()
+  const boundName = boundId
+    ? (devices?.find((item) => item.deviceId === boundId)?.deviceName ?? '').trim()
+    : ''
+  const snapshot = (session.targetDeviceName ?? '').trim()
+  return boundName || snapshot || null
+}
+
 export function isEmbedGroupKey(key: string): boolean {
   return key.startsWith(EMBED_GROUP_PREFIX)
 }
