@@ -2,6 +2,7 @@
 
 - 状态：定稿（2026-12-28 评审确认：D7=A 不做 3044、D10=B 上传与六操作同批交付、D13=A 服务端路径归一；待实施）
 - 日期：2026-12-28
+- 评审记录：2026-12-28 用户拍板 **D7=A**（LOCAL 不做 3044 冲突检测）、**D10=B**（上传与六操作同批交付，不分期）、**D13=A**（服务端路径统一归一）；其余决策 D1–D6、D8、D9、D11、D12 按本文口径。
 - 关联方案：
   - [2026-11-17-local-file-tree-remote-proxy-technical-design.md](../2026-11/2026-11-17-local-file-tree-remote-proxy-technical-design.md)（**前置依赖**：`file_op_request / file_op_result` 通道、能力声明与分层投递、`sendToFileCapableDevice`；本方案是其 §2.2 排除、§9-2 列为 P2 的「写操作远程化」的立项）
   - [2026-11-18-agent-cli-file-op-technical-design.md](../2026-11/2026-11-18-agent-cli-file-op-technical-design.md)（CLI 执行端 `file-ops.ts`、`capabilities` 声明）
@@ -56,9 +57,9 @@
 
 ### 2.1 要做的
 
-**P1（核心，六操作，不含上传）**
+**本期范围（六操作 + 上传同批交付）**
 
-1. **服务端 7 个写端点对 LOCAL 分流**：`/v1/files/workspace-mkdir|write|rename|move|delete|copy`（含 upload，见 §4.5）；`resolveWriteTarget` 按 `executionMode` 分流到新 `LocalWorkspaceWriteService`；CLOUD 分支与 `workspacePath`（云端受管目录）分支原样不动。
+1. **服务端 7 个写端点对 LOCAL 分流**：`/v1/files/workspace-mkdir|write|rename|move|delete|copy|upload`（upload 见 §4.5）；`resolveWriteTarget` 按 `executionMode` 分流到新 `LocalWorkspaceWriteService`；CLOUD 分支与 `workspacePath`（云端受管目录）分支原样不动。
 2. **`RemoteFileOp` 扩展**：`'list'|'read'|'search'|'files'` + `'mkdir'|'write'|'rename'|'move'|'delete'|'copy'` + `'upload'`；超时档、能力分层投递、`file_op_result` 携带错误码 `code`。
 3. **设备端桌面实现**：新 IPC `local-workspace-write` + 新可单测模块 `desktop/electron/localWorkspaceWrite.cjs`（containment + 六操作语义对齐 `workspace-write.service.ts`）；renderer `local-file-op.ts` 扩展写 op 分支与 `code` 透传；preload + `electron.d.ts` 同步。
 4. **设备端 CLI 实现**：`agent-cli/src/local/file-ops.ts` 扩展六写 op（复用 executor 层 `resolveWorkspace` 信任收窄 + `isWorkspaceWithin` realpath containment）；`FILE_OP_CAPABILITIES` 加 `file_op_write`。
@@ -81,7 +82,7 @@
 - **不做内嵌编辑器**、不做跨工作区 / 跨会话剪贴板（前端现状即限制同会话）。
 - **不做新 UI**：复用 CLOUD 文件管理全套交互（右键菜单、拖拽、剪贴板、确认框、上传队列、进度条）。
 
-## 3. 关键决策（待评审确认后定案）
+## 3. 关键决策（2026-12-28 评审确认）
 
 | # | 决策点 | 拟定 | 落选项与理由 |
 |---|---|---|---|
