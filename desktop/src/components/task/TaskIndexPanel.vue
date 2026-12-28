@@ -862,6 +862,10 @@ const noopArchive = () => {}
 
 function enterFocus() {
   if (props.listMode === 'focus') return
+  // 进入聚焦会改变定位键：当前会话若已归档，随后的自动定位会把侧栏又拽回「已归档」视图
+  // （点了聚焦铃铛像没反应）。与 exitFocus 同理，先拦住这次定位。
+  skipGroupRevealForSession = activeSessionId.value ? String(activeSessionId.value) : null
+  revealToken += 1
   // 从工作区会话列表直接进聚焦：先离开当前分组，轨道滑回第一层聚焦列表。
   viewingGroupKey.value = null
   viewingArchived.value = false
@@ -1833,6 +1837,8 @@ async function revealActiveSession(id: string | null, navigation = false) {
   }
 
   if (props.listMode === 'focus') {
+    if (skipGroupRevealForSession != null && String(id) === skipGroupRevealForSession) return
+    skipGroupRevealForSession = null
     if (focusBuckets.value.unread.some((s) => String(s.id) === String(id))) {
       return
     }

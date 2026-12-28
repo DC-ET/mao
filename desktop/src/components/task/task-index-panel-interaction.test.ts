@@ -615,6 +615,35 @@ describe('TaskIndexPanel 工作区会话列表的聚焦入口', () => {
     app.unmount()
   })
 
+  it('已归档视图点聚焦铃铛：停在聚焦列表，不被当前已归档会话拽回已归档视图', async () => {
+    const archived = { ...row('9'), status: 'ARCHIVED' }
+    store.sessions = [row('1')]
+    store.archivedSessions = [archived]
+    store.archivedLoaded = true
+    store.activeSessionId = '9'
+    store.getSessionEntity.mockImplementation((id: string) =>
+      id === '9' ? archived : store.sessions.find((s: any) => String(s.id) === String(id)))
+    const { host, app, listMode } = mountLive()
+    await tick()
+
+    ;(q(host, '.session-group--archive-entry .archive-entry-row') as HTMLElement).click()
+    await tick()
+    expect(q(host, '.pane-detail .l2-title')!.textContent).toBe('已归档')
+
+    ;(q(host, '.pane-detail .l2-focus-btn') as HTMLElement).click()
+    await tick()
+    await tick()
+    expect(listMode.value).toBe('focus')
+    expect(q(host, '.sidebar-track')!.classList.contains('is-detail')).toBe(false)
+    expect(q(host, '.pane-title')!.textContent).toBe('聚焦')
+
+    store.getSessionEntity.mockImplementation((id: string) =>
+      store.sessions.find((s: any) => String(s.id) === String(id))
+      ?? store.favoriteSessions.find((s: any) => String(s.id) === String(id)))
+    store.activeSessionId = null
+    app.unmount()
+  })
+
   it('从会话列表进入聚焦后再返回，停在工作区总览', async () => {
     store.sessions = [row('1')]
     store.activeSessionId = '1'
