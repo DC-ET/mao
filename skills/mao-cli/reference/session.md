@@ -2,11 +2,11 @@
 
 ## 模块职责
 
-管理会话**元数据**：创建 LOCAL/CLOUD 会话、查询、分组分页、更新标题/摘要/权限/模型、归档/已读、看板、云端项目、边路任务与子智能体列表。管理员检索全站会话见 [admin-session.md](admin-session.md)。
+管理会话**元数据**与消息链路：创建 LOCAL/CLOUD 会话、查询、分组分页、更新标题/摘要/权限/模型、归档/已读、看板、云端项目、边路任务与子智能体列表，以及异步发送文本消息、查询与回答运行中的提问。管理员检索全站会话见 [admin-session.md](admin-session.md)。
 
 ## 明确不包含
 
-不提供发送消息、queue 写操作、edit_and_resend、WebSocket 运行。
+不提供消息队列写操作、edit_and_resend、审批投票、WebSocket 运行（交互式流式对话用 `mao-agent`；`session send/answer` 走 REST，CLI 不维护长连接）。
 
 ## 命令选择
 
@@ -26,6 +26,8 @@
 | 边路任务 | `session side-tasks` |
 | 子智能体 | `session subagents` |
 | 边路任务转主会话 | `session promote-side-task` |
+| 发送文本消息 | `session send` |
+| 回答待答问题 | `session answer` |
 
 ---
 
@@ -82,6 +84,12 @@ mao session groups --preview-limit 8 --json
 |------|------|------|------|
 | `--id` | 是 | 数字 | 会话 ID |
 
+### 返回结果
+
+除元数据外包含 `pendingQuestions` 数组（内存态，当前进程正在等待回答的问题）：
+`Array<{ requestId, questions, metadata }>`；无待答时为空数组 `[]`。`pendingQuestionCount` 保留。
+`requestId` 即 `toolCallId`（非法字符、`.`/`..`、超长或同会话碰撞时回退随机 UUID），提交回答时先取这里的值。
+
 ### 示例
 
 ```bash
@@ -94,7 +102,7 @@ mao session get --id 12
 
 ### 用途
 
-创建会话。`executionMode` 决定工作区参数约束。
+创建会话。`executionMode` 决定工作区参数约束。未显式传 `--permission-level` 时默认上报 `PROXY`（替我审批）；未传 `--source` 时默认上报 `cli`；未传 `--current-device-id` 且本机存在 `~/.mao/agent-cli/device.json` 时自动读取其中的合法 `id`（显式参数优先）。
 
 ### 参数说明
 
@@ -139,6 +147,82 @@ mao session create --agent-id 1 --execution-mode CLOUD --workspace-mode existing
 # CLOUD git
 mao session create --agent-id 1 --execution-mode CLOUD --workspace-mode git \
   --git-clone-url https://git.example.com/a/b.git --git-branch main
+```
+
+---
+
+## 命令：mao session send
+
+### 用途
+
+发送一条文本消息（`POST /v1/sessions/:id/messages`）。异步受理即返回，不等执行完成；`--wait` 轮询会话详情直到终态或需要人工处理。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 含义 |
+|------|------|------|------|
+| `--id` | 是 | 数字 \| `current` | 会话 ID；`current` 读取 `MAO_SESSION_ID` |
+| `--content` | 是 | 字符串 | 文本内容（不含空串；`--content=--hello` 可传以 `-` 开头的文本） |
+| `--event-id` | 否 | 字符串 | 透传事件 ID；不传由后端生成执行 ID |
+| `--model-id` | 否 | 数字 | 覆盖本次执行的模型 ID |
+| `--wait` | 否 | 开关 | 轮询到终态 / 待人工处理 / 超时 |
+| `--timeout` | 否 | 数字（秒） | `--wait` 超时，默认 600，`0` 表示不限时 |
+
+### 返回结果
+
+直接受理：`{ sessionId, eventId, messageId, executionId, queued: false }`；会话正忙进入排队时 `queued: true` 并带 `queueId`，此时不会进入 `--wait` 轮询，直接输出受理结果并结束。
+
+### `--wait` 退出码与输出
+
+| 情况 | 输出 | 退出码 |
+|------|------|--------|
+| 会话完成（`phase=COMPLETED`） | 受理结果 + `phase` + `lastMessage`（最新一页最后一条可见 ASSISTANT 非空文本） | `0` |
+| 待回答问题（`pendingQuestions` 非空） | 受理结果 + `phase` + `waiting: "question"` + `pendingQuestions`；文本模式提示用 `session get` 取 `requestId` 后 `session answer` | `3` |
+| 待审批（`pendingApprovalCount > 0` 或 `phase=WAITING_APPROVAL`） | 受理结果 + `phase` + `waiting: "approval"` + `pendingApprovalCount`；提示到对应端处理 | `3` |
+| 失败 / 取消（`FAILED` / `CANCELLED`） | 受理结果 + `phase` + `failureReason` | `1` |
+| 等待超时 | 错误信息 | `124` |
+
+`RUNNING` / `RESUMING` / `IDLE` / `CANCELLING` 且无待处理时继续每 2 秒轮询；等待日志写 stderr，不污染 `--json` 的 stdout。
+
+### 示例
+
+```bash
+mao session send --id 12 --content '继续执行' --json
+mao session send --id current --content '跑一下单元测试' --wait --timeout 300
+mao session send --id 12 --content='--hello 以短横线开头的内容'
+```
+
+---
+
+## 命令：mao session answer
+
+### 用途
+
+回答运行中的 `ask_user_questions` 提问（`POST /v1/sessions/:id/questions/:requestId/answer`）。完成路径与 WebSocket `ask_user_questions_result` 共用。
+
+### 参数说明
+
+| 参数 | 必填 | 类型 | 含义 |
+|------|------|------|------|
+| `--id` | 是 | 数字 \| `current` | 会话 ID；`current` 读取 `MAO_SESSION_ID` |
+| `--request-id` | 否 | 字符串 | 待答问题 ID；不传时先 `session get`，仅当 `pendingQuestions` 恰好 1 条时自动选用，0 条报错，多条要求显式指定 |
+| `--answers` | 是 | JSON 字符串 | `Array<{ question?, selectedLabels?, customInput? }>`，必须是合法 JSON 数组 |
+| `--wait` | 否 | 开关 | 提交后继续轮询到终态（退出码同 `session send --wait`） |
+| `--timeout` | 否 | 数字（秒） | `--wait` 超时，默认 600，`0` 表示不限时 |
+
+### 返回结果
+
+成功：`{ requestId, answered: true }`。问题不存在、已回答、已取消或后端重启过返回 `QUESTION_NOT_PENDING`（「问题已失效或已回答」）。
+
+### 示例
+
+```bash
+# 自动取唯一待答问题
+mao session answer --id 12 --answers '[{"question":"用哪个环境？","selectedLabels":["测试环境"]}]'
+
+# 指定 requestId 并等待后续执行完成
+mao session get --id 12 --json
+mao session answer --id 12 --request-id <requestId> --answers '<answers JSON>' --wait
 ```
 
 ---
@@ -340,10 +424,7 @@ mao session promote-side-task --id 15 --json
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/v1/sessions/local-workspaces` | LOCAL 模式本地工作区候选 |
-| GET | `/v1/users/me/devices` | 本人本地设备清单与当前在线的其他端；可选 `deviceId` 计算 `current` |
-| PATCH | `/v1/users/me/devices/:deviceId` | 重命名本地设备（body `{ deviceName }`，1～64 字，NFC 归一化；只改显示名，可带 `?deviceId=` 计算 `current`）；重命名后同步会话设备名快照、在线连接与待审批卡片，并向在线端广播 `device_status` |
-| DELETE | `/v1/users/me/devices/:deviceId` | 移除离线本地设备；在线拒绝 |
-| GET | `/v1/users/me/devices/:deviceId/local-workspaces` | 指定设备的本地工作区与默认目录（按 `target_device_id` 过滤，并按设备平台剔除跨平台历史脏路径） |
+| DELETE | `/v1/users/me/devices/:deviceId` | 移除离线本地设备（在线拒绝）；清单 / 重命名 / 工作区查询见 [device.md](device.md) |
 | GET | `/v1/sessions/filter` | 左侧任务列表过滤：`?keyword=&groupKey=`。标题 / 摘要或用户消息正文命中即返回（含已归档的主会话，按最近活跃倒序），附每个会话的匹配信息（是否标题命中、正文命中的一行摘要）与 `partial`（正文没扫完）、`scannedSessions`。传 `groupKey` 只搜该工作区且不限时间；不传搜全部工作区，正文只看最近 N 天内活跃的会话（N = `session.searchMaxDays`） |
 | GET | `/v1/sessions/search-limits` | 会话搜索阈值里客户端用得到的两项 `{ maxDays, scanSessions }`（系统设置「会话搜索」现值） |
 | PUT | `/v1/sessions/:id/source` | Embed SDK 惰性接管（仅允许 `embed`） |

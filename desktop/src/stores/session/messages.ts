@@ -288,6 +288,11 @@ export function createMessageRuntimeModule(ctx: {
   /** 工作区 → 相对路径 → 实时变更修订号。只在 appendFileChange 时递增。 */
   const fileQuoteRevisions = ref<Map<string, Map<string, number>>>(new Map())
   const sessionPendingQuestions = ref<Map<string, PendingQuestion[]>>(new Map())
+  /**
+   * 已通过 WS 回答/取消/终态清理的 requestId（每会话最多保留 200 个）。
+   * 历史页 REST 响应可能早于取消事件拍到旧 pending，回填时据此跳过，避免已答问题复活。
+   */
+  const resolvedAskQuestionIds = new Map<string, Set<string>>()
   const sessionExecutionErrors = ref<Map<string, string>>(new Map())
   const sessionMessageHasMore = ref<Map<string, boolean>>(new Map())
   const sessionMessageLoadingOlder = ref<Map<string, boolean>>(new Map())
@@ -1822,8 +1827,21 @@ export function createMessageRuntimeModule(ctx: {
 
   // --- Pending questions actions ---
 
+  function markAskQuestionResolved(sid: string, requestId: string) {
+    if (!requestId) return
+    const set = resolvedAskQuestionIds.get(sid) ?? new Set<string>()
+    set.add(requestId)
+    while (set.size > 200) {
+      const oldest = set.values().next().value
+      if (oldest === undefined) break
+      set.delete(oldest)
+    }
+    resolvedAskQuestionIds.set(sid, set)
+  }
+
   function appendAskQuestion(sessionId: string, question: PendingQuestion) {
     const sid = String(sessionId)
+    if (resolvedAskQuestionIds.get(sid)?.has(question.requestId)) return
     const list = sessionPendingQuestions.value.get(sid) ?? []
     // Avoid duplicates
     if (!list.some(q => q.requestId === question.requestId)) {
@@ -1835,6 +1853,7 @@ export function createMessageRuntimeModule(ctx: {
 
   function removeAskQuestion(sessionId: string, requestId: string) {
     const sid = String(sessionId)
+    markAskQuestionResolved(sid, requestId)
     const list = sessionPendingQuestions.value.get(sid)
     if (!list) return
     const next = list.filter(q => q.requestId !== requestId)
@@ -1844,8 +1863,12 @@ export function createMessageRuntimeModule(ctx: {
   }
 
   function clearAskQuestions(sessionId: string) {
-    sessionPendingQuestions.value.delete(String(sessionId))
-    syncPendingCount(String(sessionId), 'pendingQuestionCount', 0)
+    const sid = String(sessionId)
+    for (const question of sessionPendingQuestions.value.get(sid) ?? []) {
+      markAskQuestionResolved(sid, question.requestId)
+    }
+    sessionPendingQuestions.value.delete(sid)
+    syncPendingCount(sid, 'pendingQuestionCount', 0)
   }
 
   function setExecutionError(sessionId: string, message: string) {
@@ -1891,6 +1914,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionLlmRetry.value.delete(sid)
     sessionPendingApprovals.value.delete(sid)
     sessionPendingQuestions.value.delete(sid)
+    resolvedAskQuestionIds.delete(sid)
     sessionExecutionErrors.value.delete(sid)
     sessionPhases.value.delete(sid)
     streamingAssistantMessageIds.delete(sid)
@@ -1931,6 +1955,7 @@ export function createMessageRuntimeModule(ctx: {
     sessionLastRunFailed.value = new Map()
     sessionRunningChannel.value = new Map()
     sessionPendingQuestions.value = new Map()
+    resolvedAskQuestionIds.clear()
     sessionExecutionErrors.value = new Map()
     sessionMessageHasMore.value = new Map()
     sessionMessageLoadingOlder.value = new Map()

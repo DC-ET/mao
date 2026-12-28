@@ -107,6 +107,12 @@ export const ErrorCode = {
   MEMORY_RULE_NOT_FOUND: { code: 3065, message: '采集规则不存在' },
   /** 用户本地设备：不存在或不属于当前用户（越权与不存在一律按不存在处理）。 */
   DEVICE_NOT_FOUND: { code: 3066, message: '设备不存在' },
+  /** ask_user_questions 提问已失效、已回答或 requestId 不合法。 */
+  QUESTION_NOT_PENDING: { code: 3067, message: '问题已失效或已回答' },
+  /** REST 发送消息时会话仍在运行且当前无法排队。 */
+  SESSION_ALREADY_RUNNING: { code: 3068, message: '该任务仍在运行，请先停止当前执行后再继续' },
+  /** REST 发送消息提交执行时线程池拒绝。 */
+  SESSION_SEND_BUSY: { code: 3069, message: '服务器繁忙，请稍后重试' },
 
   INTERNAL_ERROR: { code: 5001, message: '服务内部错误' },
   DATABASE_ERROR: { code: 5002, message: '数据库错误' },

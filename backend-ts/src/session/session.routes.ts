@@ -4,6 +4,7 @@ import { join, resolve, sep } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
+import { isSafeAskRequestId } from '../common/ask-request-id.js';
 import { requireUserId, sendOk } from '../common/http-error.js';
 import {
   bodyOf, collectEntityIds, idMapGet, parseEntityId, pathId, pathParam, queryOptBool, queryOptFloat, queryOptInt, queryOptStr,
@@ -38,6 +39,7 @@ import type {
 import { emptyApprovalRegistry, emptyQuestionRegistry, noopTreePublisher } from './types.js';
 import {
   applySessionListSignals,
+  applyPendingAskUserQuestionsToMessageVOs,
   indexSubagentExecutions,
   toActivityVO,
   toCompactionEventVO,
@@ -107,6 +109,18 @@ export interface SessionRouteDeps {
    * 缺省（路由单测）时跳过，保持旧惰性认领口径。
    */
   deviceService?: DeviceService;
+  /** REST 发送消息：不依赖 WS 连接；缺省时新路由返回未装配错误。 */
+  sendSessionMessage?: (input: {
+    userId: number;
+    sessionId: number;
+    data: Record<string, unknown>;
+    clearTodos?: boolean;
+  }) => Promise<
+    | { ok: true; sessionId: number; eventId: string | null; messageId: number | null; executionId: string | null; queued: boolean; queueId?: number }
+    | { ok: false; code: string; message: string; details?: Record<string, unknown> }
+  >;
+  /** REST 提交提问回答：内部与 WS 共用完成路径；缺省时新路由返回未装配错误。 */
+  answerSessionQuestion?: (userId: number, sessionId: number, requestId: string, answers: unknown[]) => Promise<'answered' | 'not_pending'>;
   userLookup?: { findByIds(ids: number[]): Promise<Array<{ id: number; username?: string | null; displayName?: string | null; avatarUrl?: string | null }>> };
 }
 
@@ -780,7 +794,77 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const userId = requireUserId(request);
     const session = await requireSessionOwner(userId, pathId(request));
     const vos = await enrichSessions([session], userId);
+    if (vos[0]) {
+      vos[0].pendingQuestions = questionRegistry.getPendingForSession(session.id ?? null);
+    }
     return sendOk(reply, vos[0]);
+  });
+
+  app.post('/v1/sessions/:id/messages', async (request, reply) => {
+    const userId = requireUserId(request);
+    const sessionId = pathId(request);
+    await requireSessionOwner(userId, sessionId);
+    const body = bodyOf<Record<string, unknown>>(request);
+    const content = body.content;
+    const imagesRaw = body.images;
+    const images = Array.isArray(imagesRaw) ? imagesRaw.map(String) : [];
+    if (imagesRaw != null && !Array.isArray(imagesRaw)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'images 必须为字符串数组');
+    }
+    if (typeof content !== 'string' || (content.trim() === '' && images.length === 0)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '消息内容不能为空');
+    }
+    if (body.eventId != null && typeof body.eventId !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'eventId 必须为字符串');
+    }
+    let modelId: number | undefined;
+    if (body.modelId != null) {
+      const raw = body.modelId;
+      const parsed = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : Number.NaN;
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'modelId 必须为正整数');
+      }
+      modelId = parsed;
+    }
+    if (deps.sendSessionMessage == null) {
+      throw new BusinessException(ErrorCode.INTERNAL_ERROR, '会话发送能力未装配');
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'agentsMdContent')
+      && body.agentsMdContent !== null
+      && typeof body.agentsMdContent !== 'string') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'agentsMdContent 必须为字符串或 null');
+    }
+    const data: Record<string, unknown> = {
+      content,
+      ...(images.length > 0 ? { images } : {}),
+      ...(typeof body.eventId === 'string' ? { eventId: body.eventId } : {}),
+      ...(modelId != null ? { modelId } : {}),
+      ...(body.localSkills !== undefined ? { localSkills: body.localSkills } : {}),
+      ...(Object.prototype.hasOwnProperty.call(body, 'agentsMdContent')
+        ? { agentsMdContent: body.agentsMdContent }
+        : {}),
+    };
+    const result = await deps.sendSessionMessage({ userId, sessionId, data, clearTodos: true });
+    if (!result.ok) {
+      const code = result.code === 'SESSION_ALREADY_RUNNING'
+        ? ErrorCode.SESSION_ALREADY_RUNNING
+        : result.code === 'SESSION_BUSY'
+          ? ErrorCode.SESSION_SEND_BUSY
+          : result.code === 'BUDGET_EXCEEDED'
+            ? ErrorCode.BUDGET_EXCEEDED
+            : result.code === 'FORBIDDEN'
+              ? ErrorCode.FORBIDDEN
+              : ErrorCode.PARAM_INVALID;
+      throw new BusinessException(code, result.message);
+    }
+    return sendOk(reply, {
+      sessionId: result.sessionId,
+      eventId: result.eventId,
+      messageId: result.messageId,
+      executionId: result.executionId,
+      queued: result.queued,
+      ...(result.queueId !== undefined ? { queueId: result.queueId } : {}),
+    });
   });
 
   app.delete('/v1/sessions/:id', async (request, reply) => {
@@ -977,6 +1061,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const changesByMsg = fileChangeMode === 'summary'
       ? await sessionService.getFileChangeVoSummariesByMessageIds(id, messageIds)
       : await sessionService.getFileChangesByMessageIds(id, messageIds);
+    const messageVos = await enrichMessageSenders(
+      toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }),
+      visibleMessages,
+    );
+    if (beforeMessageId == null && aroundMessageId == null && afterMessageId == null) {
+      applyPendingAskUserQuestionsToMessageVOs(messageVos, questionRegistry.getPendingForSession(id));
+    }
     const vo: {
       messages: ReturnType<typeof toMessageVOList>;
       hasMore: boolean;
@@ -986,7 +1077,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       compactionEvents?: ReturnType<typeof toCompactionEventVO>[];
       progressNotes?: ReturnType<typeof toProgressNoteVO>[];
     } = {
-      messages: await enrichMessageSenders(toMessageVOList(visibleMessages, changesByMsg, { contentOmitted: fileChangeMode === 'summary' }), visibleMessages),
+      messages: messageVos,
       hasMore: page.hasMore,
       nextBeforeMessageId: page.nextBeforeMessageId,
     };
@@ -1005,6 +1096,45 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
         .map(toProgressNoteVO);
     }
     return sendOk(reply, vo);
+  });
+
+  app.post('/v1/sessions/:id/questions/:requestId/answer', async (request, reply) => {
+    const userId = requireUserId(request);
+    const sessionId = pathId(request);
+    await requireSessionOwner(userId, sessionId);
+    const requestId = pathParam(request, 'requestId');
+    if (!isSafeAskRequestId(requestId)) {
+      throw new BusinessException(ErrorCode.QUESTION_NOT_PENDING);
+    }
+    const body = bodyOf<{ answers?: unknown }>(request);
+    if (!Array.isArray(body.answers)) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, 'answers 必须为数组');
+    }
+    for (const item of body.answers) {
+      if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'answers 元素必须为对象');
+      }
+      const record = item as Record<string, unknown>;
+      if (record.question != null && typeof record.question !== 'string') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'answers[].question 必须为字符串');
+      }
+      if (record.selectedLabels != null) {
+        if (!Array.isArray(record.selectedLabels) || record.selectedLabels.some((label) => typeof label !== 'string')) {
+          throw new BusinessException(ErrorCode.PARAM_INVALID, 'answers[].selectedLabels 必须为字符串数组');
+        }
+      }
+      if (record.customInput != null && typeof record.customInput !== 'string') {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, 'answers[].customInput 必须为字符串或 null');
+      }
+    }
+    if (deps.answerSessionQuestion == null) {
+      throw new BusinessException(ErrorCode.INTERNAL_ERROR, '提问回答能力未装配');
+    }
+    const outcome = await deps.answerSessionQuestion(userId, sessionId, requestId, body.answers);
+    if (outcome !== 'answered') {
+      throw new BusinessException(ErrorCode.QUESTION_NOT_PENDING);
+    }
+    return sendOk(reply, { requestId, answered: true });
   });
 
   /**

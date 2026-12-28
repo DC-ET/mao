@@ -133,7 +133,7 @@ export function normalizeApiToolCall(
       name: String(fn.name ?? ''),
       input: parseToolArguments(fn.arguments),
       result: overrides?.result,
-      status: overrides?.status ?? 'success'
+      status: (tc.status as ToolCall['status'] | undefined) ?? overrides?.status ?? 'success'
     }
   }
 

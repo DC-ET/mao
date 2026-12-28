@@ -229,7 +229,7 @@ import { useStreamWS } from '../../composables/useStreamWS'
 import { api } from '../../api'
 import { fetchSessionMessagePage } from '../../api/session-messages'
 import { cloudProjectKeyForNewTask } from '../../utils/cloud-project'
-import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../../utils/chatMessage'
+import { extractPendingQuestionsFromApiMessages, mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../../utils/chatMessage'
 import { shouldPreserveLiveStreamOnFetch } from '../../utils/preserve-live-stream'
 import { generateUUID } from '../../utils/uuid'
 import { collectLocalUnsyncedSkills } from '../../utils/localSkills'
@@ -932,6 +932,9 @@ async function fetchMessages() {
     const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5 })
     if (sessionStore.historyAnchorEpochOf(sid) !== anchorEpoch) return
     const raw: Array<Record<string, unknown>> = data?.messages || []
+    for (const pendingQuestion of extractPendingQuestionsFromApiMessages(raw)) {
+      sessionStore.appendAskQuestion(sid, pendingQuestion)
+    }
     const { messages, allChanges } = mapMessagesWithFileChanges(raw)
     if (messages.length > 0) {
       // 在 REST 响应到达后判定：订阅重放的执行中工具若在请求期间写入缓存也能被认出。

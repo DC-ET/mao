@@ -137,7 +137,7 @@ Full production deployment, Docker isolation and upgrade procedures are in the [
 
 ### Ops CLI (optional)
 
-The platform ships [`mao-cli`](skills/mao-cli/SKILL.md) to manage resources (users, agents, models, skills, budgets, scheduled tasks…) from scripts:
+The platform ships [`mao-cli`](skills/mao-cli/SKILL.md) to manage resources (users, agents, models, skills, budgets, scheduled tasks, session message sending and question answering, local devices…) from scripts:
 
 ```bash
 cd skills/mao-cli && npm install . -g

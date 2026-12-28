@@ -10,6 +10,7 @@ import { LOCAL_CLIENT_OFFLINE_TOOL_ERROR } from '../local/local-tool-session-reg
 import type { SessionTreeSignalPublisher } from '../approval/session-tree-signal-publisher.js';
 import type { AskUserQuestionsRegistry } from './ask-user-questions-registry.js';
 import { normalizeAskUserQuestionsArgs } from './ask-user-questions-normalize.js';
+import { ToolCallContext } from './tool-call-context.js';
 import type { DangerAssessor } from './danger-assessor.js';
 import type { JevRiskAssessor, JevRiskResult } from './jev-risk-assessor.js';
 import type { ApprovalModelResolver } from './approval-model-resolver.js';
@@ -556,7 +557,8 @@ export class ToolDispatcher {
       harnessLog('info', `ask_user_questions skipped: feishu session ${sessionId} has no progress card and no websocket`);
       return JSON.stringify({ error: '当前通道无法向用户提问' });
     }
-    const requestId = this.askUserQuestionsRegistry.register(sessionId!, questions, metadata);
+    const preferredRequestId = ToolCallContext.getToolCallId();
+    const requestId = this.askUserQuestionsRegistry.register(sessionId!, questions, metadata, preferredRequestId);
     this.treeSignalPublisher.publishForSession(sessionId!);
     // 先挂上 wait，再把问题交给用户。否则飞书 PATCH 返回后用户立刻提交时，complete 会先于
     // waitForAnswer 删掉登记，等待方会当成「没有这道题」。WebSocket 也要在刷新卡片之前发出，

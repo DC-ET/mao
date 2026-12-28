@@ -1,6 +1,6 @@
 ---
 name: mao-cli
-description: Mao 产品知识库与代理入口：项目说明、安装部署配置、管理后台/桌面/Electron/安卓/mao-agent 全端手册与排障，以及统一 REST CLI（原 mao-user-cli + mao-admin-cli）。不覆盖消息发送与 WebSocket Agent 运行。
+description: Mao 产品知识库与代理入口：项目说明、安装部署配置、管理后台/桌面/Electron/安卓/mao-agent 全端手册与排障，以及统一 REST CLI（原 mao-user-cli + mao-admin-cli，支持异步会话发送与提问回答）；不覆盖消息队列写操作与 WebSocket Agent 运行。
 ---
 
 # mao-cli
@@ -41,6 +41,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 安卓壳、远程前端、APK OTA、深链打开指定会话 | [reference/android.md](reference/android.md) |
 | 上传 / 列出 / 删除客户端更新包（管理后台「客户端发布」或 `mao release`） | [reference/release.md](reference/release.md) |
 | 终端对话客户端 mao-agent（含常驻本地执行端 `local --serve`） | [reference/mao-agent.md](reference/mao-agent.md) |
+| 本地设备清单 / 重命名 / 设备工作区（`mao device`） | [reference/device.md](reference/device.md) |
 | Web 页面嵌入对话浮窗（Embed SDK 接入，含管理后台内置浮窗助手） | [reference/embed-sdk.md](reference/embed-sdk.md)（设计细节见仓库 [docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md](../../docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md)；管理后台接入见 [docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md](../../docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md)） |
 | 部署/登录/LOCAL/Git/通知等 FAQ | [reference/troubleshooting.md](reference/troubleshooting.md) |
 | 首次部署、管理员上线、日常任务 + CLI | [business_process.md](business_process.md) |
@@ -49,7 +50,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 
 ## REST CLI 何时使用
 
-- 登录并缓存 JWT；查询/配置用户、角色、Agent、模型（含价格）、Skill、会话元数据、文件诊断、定时任务、微信、MCP、审计等
+- 登录并缓存 JWT；查询/配置用户、角色、Agent、模型（含价格）、Skill、会话元数据与异步消息发送/提问回答、本地设备、文件诊断、定时任务、微信、MCP、审计等
 - 管理开放接口：API Token、入站 Webhook 触发器、出站事件订阅的 CRUD（见 [reference/open-api.md](reference/open-api.md)）
 - 管理信号哨兵：定时探测外部接口、变化触发 Agent 的 CRUD / 启停 / 轮询记录 / 试运行，以及管理端只读清单 `admin-list`（需 `signal:read`，见 [reference/signal-watcher.md](reference/signal-watcher.md)）
 - 管理工具审批规则：本人规则 CRUD / 启停 / 会话级提升，管理端只读清单 `admin-list`（见 [reference/approval-rule.md](reference/approval-rule.md)）
@@ -62,19 +63,20 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 
 ## REST CLI 何时不要使用
 
-- **不要**发送对话、写入消息队列、连接 WebSocket 跑 Agent → 用 `mao-agent`（见 [reference/mao-agent.md](reference/mao-agent.md)）
+- 交互式流式对话用 `mao-agent`（见 [reference/mao-agent.md](reference/mao-agent.md)）；`mao session send/answer` 支持异步发送与提问回答，CLI 不维护长连接
+- **不要**写入消息队列（如入站排队取消）、连接 WebSocket 跑 Agent → 交互式对话用 `mao-agent`
 - 未登录且未提供 `--token` / `MAO_TOKEN` 时不要调需鉴权接口
 - 用户端与管理端同一 JWT；管理接口成败取决于账号权限
 
 ## 尚未覆盖的 REST 能力（明确不做 / 待补）
 
-- 对话消息发送、消息队列写操作、WebSocket 流式会话
+- 消息队列写操作、WebSocket 流式会话（`mao session send/answer` 已覆盖异步文本发送与待答问题回答，不做审批投票）
 - `/v1/statistics/overview|agents|models|users` 用量统计（管理后台 UI 可用）。主机快照例外：`mao runtime host` → `GET /v1/statistics/host`；在线设备已由 `mao runtime online-devices` 覆盖。页面折线用的 `GET /v1/statistics/host/trend` 只返回当前这一点的 CPU 和内存，序列由浏览器暂存，CLI 不封装（见 [runtime.md](reference/runtime.md)）
 - 开放 API / Webhook 直接触发运行（`open` 已覆盖 mao_ Token 触发与 Webhook 触发能力本身；Webhook 不能从服务端重发，管理端重发只对 API 调用开放。预算判定同样作用于这两类来源，见 [budget.md](reference/budget.md)）
 - Agent 头像上传与设置（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
 - Agent 系统提示词版本列表与回滚（管理后台 UI / REST 可用，见 [reference/agent.md](reference/agent.md)）
 - 会话 `search` / `messages` 全文检索（管理端 UI 可用）；用户侧会话的 trace / compaction / fork-preview / activities / terminals / local-workspaces / queue 读等 REST（见 [session.md](reference/session.md)「未 CLI 封装的会话接口」）
-- 用户本地设备清单：`GET /v1/users/me/devices`、`PATCH /v1/users/me/devices/:deviceId`（重命名）、`DELETE /v1/users/me/devices/:deviceId`、`GET /v1/users/me/devices/:deviceId/local-workspaces`（设置页可用，CLI 暂不封装）
+- 用户本地设备移除：`DELETE /v1/users/me/devices/:deviceId`（清单 / 重命名 / 工作区查询已由 `mao device` 覆盖）
 - 管理端会话文件浏览 6 端点与消息附件下载（见 [admin-session.md](reference/admin-session.md)「未 CLI 封装的排查接口」）
 - 工作区文件写操作与搜索 / 预览 / 下载、owned 族、project 读族、Git 只读族（`status` / `diff` 之外，见 [file.md](reference/file.md)）
 - 工作区 Git 写操作（commit/push/fetch/switch/stash/discard 等，CLI 仅只读诊断）
@@ -140,7 +142,8 @@ mao auth login --username <用户名> --password <密码>
 | Agent 与经验 | [reference/agent.md](reference/agent.md) |
 | 模型查询与管理端配置 | [reference/model.md](reference/model.md) |
 | MCP 全局/用户级配置与偏好 | [reference/mcp.md](reference/mcp.md) |
-| 当前用户会话元数据 | [reference/session.md](reference/session.md) |
+| 当前用户会话元数据 / 发送消息 / 提问回答 | [reference/session.md](reference/session.md) |
+| 本人本地设备清单 / 重命名 / 工作区 | [reference/device.md](reference/device.md) |
 | 管理端会话检索 | [reference/admin-session.md](reference/admin-session.md) |
 | 会话待办 | [reference/todo.md](reference/todo.md) |
 | 定时任务 | [reference/scheduled-task.md](reference/scheduled-task.md) |

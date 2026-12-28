@@ -32,7 +32,7 @@ import {
 import { loadDislikedIds } from './useMessageFeedback'
 import { collectLocalUnsyncedSkills } from '../utils/localSkills'
 import { collectAgentsMdContent } from '../utils/agentsMd'
-import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes } from '../utils/chatMessage'
+import { mapMessagesWithFileChanges, mapCompactionEvents, mapProgressNotes, extractPendingQuestionsFromApiMessages } from '../utils/chatMessage'
 import { sharedWorkspaceIdFromOptionValue } from '../utils/cloud-project'
 import { newestUserMessageId } from './useMessageLocate'
 import { applySessionListUserPreview } from '../components/task/sidebarVisual'
@@ -266,6 +266,9 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       if (historyLoadError.value?.sessionId === sid) historyLoadError.value = null
       if (sessionStore.historyAnchorEpochOf(sid) !== anchorEpoch) return
       const raw: Array<Record<string, unknown>> = data?.messages || []
+      for (const pendingQuestion of extractPendingQuestionsFromApiMessages(raw)) {
+        sessionStore.appendAskQuestion(sid, pendingQuestion)
+      }
       const { messages, allChanges } = mapMessagesWithFileChanges(raw)
       // 正在流式输出的 tracked 气泡由 applyFetchedMessages 保留在尾部。
       // 运行中工具禁止合并进 REST 历史：结果事件只会落到 tracked 气泡，

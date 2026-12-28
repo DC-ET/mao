@@ -4,7 +4,8 @@ import {
   extractToolPreviewFromMetadata,
   mapApiMessagesToChat,
   mapCompactionEvents,
-  mapProgressNotes
+  mapProgressNotes,
+  normalizeApiToolCall
 } from './chatMessage'
 
 describe('extractToolPreviewFromMetadata', () => {
@@ -255,5 +256,19 @@ describe('progress note and compaction mappers', () => {
       createdAt: undefined
     }])
     expect(mapCompactionEvents(null)).toEqual([])
+  })
+})
+
+describe('normalizeApiToolCall function 形态 status', () => {
+  it('读取条目自身 status，保留 OpenAI function 参数解析', () => {
+    const call = normalizeApiToolCall({
+      id: 'call_1',
+      status: 'running',
+      summary: '向用户提问（等待回复，1 个问题）',
+      function: { name: 'ask_user_questions', arguments: '{"questions":[{"id":"q1"}]}' }
+    })
+    expect(call.status).toBe('running')
+    expect(call.summary).toContain('向用户提问')
+    expect(call.input).toEqual({ questions: [{ id: 'q1' }] })
   })
 })

@@ -136,7 +136,7 @@ cd desktop && npm install && npm run dev            # 工作台 (:5201)
 
 ### 运维 CLI（可选）
 
-平台提供 [`mao-cli`](skills/mao-cli/SKILL.md) 用于通过命令行或脚本管理平台资源（用户、智能体、模型、技能、预算、定时任务等）：
+平台提供 [`mao-cli`](skills/mao-cli/SKILL.md) 用于通过命令行或脚本管理平台资源（用户、智能体、模型、技能、预算、定时任务、会话消息发送与提问回答、本地设备等）：
 
 ```bash
 cd skills/mao-cli && npm install . -g

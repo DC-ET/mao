@@ -52,6 +52,29 @@ describe('welcome / history', () => {
     expect(lines[1]).toMatch(/⏺/);
     expect(lines[1]).toContain('edit_file×2');
   });
+
+  it('skips pending-ask pseudo messages, empty assistant rows and parses string toolCalls', () => {
+    const lines = formatHistorySummary([
+      { id: 'pending-ask-q1', role: 'ASSISTANT', content: '待答' },
+      { id: 1, role: 'USER', content: '问题' },
+      { id: 2, role: 'ASSISTANT', content: '   ' },
+      {
+        id: 3,
+        role: 'ASSISTANT',
+        content: '处理中',
+        toolCalls: JSON.stringify([
+          { function: { name: 'edit_file' } },
+          { function: { name: 'edit_file' } },
+        ]),
+      },
+      { id: 4, role: 'TOOL', content: '工具输出' },
+    ], false);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/❯\s+问题/);
+    expect(lines[1]).toContain('处理中');
+    expect(lines[1]).toContain('edit_file×2');
+    expect(formatHistorySummary([{ id: 'pending-ask-q1', role: 'ASSISTANT', content: '待答' }], true)).toEqual([]);
+  });
 });
 
 describe('slash commands', () => {

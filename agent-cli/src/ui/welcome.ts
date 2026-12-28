@@ -27,15 +27,20 @@ export function formatWelcomeHints(): string {
 export function formatHistorySummary(messages: MessageVO[], full: boolean): string[] {
   const lines: string[] = [];
   for (const m of messages) {
-    const role = m.role ?? '?';
+    // 待答问题缺失事务①行时后端会补 `pending-ask-*` 伪消息，不进入历史摘要。
+    if (String(m.id ?? '').startsWith('pending-ask-')) continue;
+    const role = (m.role ?? '').toLowerCase();
+    if (role === 'tool') continue;
     const content = (m.content ?? '').replace(/\s+/g, ' ').trim();
+    const counts = toolCounts(m.toolCalls);
+    // 空 ASSISTANT 行（既无文本也无工具调用）不渲染占位行。
+    if (role === 'assistant' && !content && !counts) continue;
     if (full) {
       const mark = role === 'user' ? '❯' : '⏺';
       lines.push(`${mark} ${m.content ?? ''}`);
       continue;
     }
     const first = content.split('\n')[0]?.slice(0, 72) ?? '';
-    const counts = toolCounts(m.toolCalls);
     const tools = counts ? `  · ${counts}` : '';
     if (role === 'user') lines.push(`❯ ${first}`);
     else lines.push(`⏺ ${first}${tools}`);
@@ -44,10 +49,20 @@ export function formatHistorySummary(messages: MessageVO[], full: boolean): stri
 }
 
 function toolCounts(toolCalls: unknown): string {
-  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return '';
+  let value = toolCalls;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return '';
+    }
+  }
+  if (!Array.isArray(value) || value.length === 0) return '';
   const map = new Map<string, number>();
-  for (const t of toolCalls as Array<{ name?: string; toolName?: string }>) {
-    const name = t.name || t.toolName;
+  for (const raw of value) {
+    if (raw == null || typeof raw !== 'object') continue;
+    const t = raw as { name?: string; toolName?: string; function?: { name?: string } };
+    const name = t.name || t.toolName || t.function?.name;
     if (!name) continue;
     map.set(name, (map.get(name) ?? 0) + 1);
   }

@@ -100,6 +100,29 @@ import type {
  */
 const LOCAL_CLIENT_OFFLINE_MESSAGE = '本地执行端未连接，请确保桌面客户端正在运行';
 
+/** REST/WS 共用发送结果：WS 适配器按 wsFrame 发原帧，REST 适配器按 code/message 抛业务错误。 */
+export interface SessionSendSuccess {
+  ok: true;
+  sessionId: number;
+  eventId: string | null;
+  messageId: number | null;
+  executionId: string | null;
+  queued: boolean;
+  queueId?: number;
+}
+
+export interface SessionSendFailure {
+  ok: false;
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+  /** 仅 WS 适配器使用：保持既有拒绝帧的 type/data；REST 路径绝不广播。 */
+  wsFrame?: { type: 'error' | 'session_already_running'; data: Record<string, unknown> };
+}
+
+export type SessionSendResult = SessionSendSuccess | SessionSendFailure;
+export type SessionAnswerResult = 'answered' | 'not_pending';
+
 export interface WsHandlerDeps {
   dispatch?: SessionDispatchCoordinator;
   registry: StreamingWsRegistry;
@@ -172,7 +195,7 @@ export interface WsHandlerDeps {
   } | null;
   messageQueueService: {
     listPending(sessionId: number): Promise<MessageQueueItem[]>;
-    enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<void>;
+    enqueue(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null): Promise<{ id?: number } | void>;
     enqueueHead(sessionId: number, userId: number, content: string, images: string | null, scheduledTaskId?: number | null, source?: MessageQueueSource | null, openTriggerId?: number | null, openCallLogId?: number | null, signalWatcherId?: number | null, signalSingleTriggeredAt?: string | null, signalInterrupt?: number | null): Promise<void>;
     dequeue(sessionId: number, reservation?: { runId: string; headId: number }): Promise<MessageQueueItem | null>;
     saveClaimedMessage(sessionId: number, queueId: number, runId: string, content: unknown): Promise<{ id: number }>;
@@ -384,6 +407,21 @@ export function budgetBlockMessage(block: BudgetBlockInfo): string {
  */
 function budgetRejection(block: BudgetBlockInfo): { message: string; code: string } {
   return { message: budgetBlockMessage(block), code: 'budget_exceeded' };
+}
+
+function sendFailure(
+  code: string,
+  message: string,
+  wsFrame?: { type: 'error' | 'session_already_running'; data: Record<string, unknown> },
+  details?: Record<string, unknown>,
+): SessionSendFailure {
+  return {
+    ok: false,
+    code,
+    message,
+    ...(details ? { details } : {}),
+    ...(wsFrame ? { wsFrame } : {}),
+  };
 }
 
 function cancelFlag(): { get(): boolean; set(v: boolean): void } {
@@ -1942,6 +1980,32 @@ export class StreamingWsHandler {
     }
   }
 
+  /** REST 入口：不依赖 WS 连接，执行发送核心；失败只返回结构化结果，不广播 WS 错误帧。 */
+  public async sendSessionMessage(input: {
+    userId: number;
+    sessionId: number;
+    data: Record<string, unknown>;
+    clearTodos?: boolean;
+  }): Promise<SessionSendResult> {
+    const result = await this.executeSendMessage({
+      userId: input.userId,
+      sessionId: input.sessionId,
+      data: input.data,
+      clearTodos: input.clearTodos ?? true,
+      strictValidation: true,
+      requireBoundLocalTarget: true,
+      reportMissingLocalExtras: false,
+    });
+    if (result.ok && result.queued) {
+      try {
+        await this.sendQueueUpdated(input.sessionId, input.userId);
+      } catch (e) {
+        console.warn(`Failed to broadcast queue update for session ${input.sessionId}: ${errorText(e)}`);
+      }
+    }
+    return result;
+  }
+
   private async handleSendMessage(
     socket: WsSocket | undefined, userId: number, root: Record<string, unknown>, clearTodos: boolean, queued?: QueuedSend,
   ): Promise<void> {
@@ -1949,9 +2013,55 @@ export class StreamingWsHandler {
     if (sessionId == null) return;
     const data = (root.data ?? {}) as Record<string, unknown>;
     if (typeof data.content !== 'string') return;
+    const result = await this.executeSendMessage({
+      socket,
+      userId,
+      sessionId,
+      data,
+      clearTodos,
+      queued,
+      strictValidation: false,
+      requireBoundLocalTarget: false,
+      reportMissingLocalExtras: true,
+    });
+    if (!result.ok) {
+      if (result.wsFrame) {
+        this.deps.registry.send(userId, wsEvent(result.wsFrame.type, sessionId, result.wsFrame.data));
+      }
+      return;
+    }
+    if (result.queued) {
+      this.deps.registry.send(userId, wsEvent('session_already_running', sessionId, {
+        code: 'session_already_running', queued: true, tempEventId: result.eventId ?? '', message: '任务正在运行，消息已排队',
+      }));
+      await this.sendQueueUpdated(sessionId, userId);
+    }
+  }
+
+  private async executeSendMessage(input: {
+    socket?: WsSocket;
+    userId: number;
+    sessionId: number;
+    data: Record<string, unknown>;
+    clearTodos: boolean;
+    queued?: QueuedSend;
+    strictValidation: boolean;
+    requireBoundLocalTarget: boolean;
+    reportMissingLocalExtras: boolean;
+  }): Promise<SessionSendResult> {
+    const {
+      socket, userId, sessionId, data, clearTodos, queued,
+      strictValidation, requireBoundLocalTarget, reportMissingLocalExtras,
+    } = input;
+    if (typeof data.content !== 'string') {
+      return sendFailure('PARAM_INVALID', 'content 必须为字符串');
+    }
     const content = data.content;
     const eventId = typeof data.eventId === 'string' ? data.eventId : null;
     const images = Array.isArray(data.images) ? data.images.map(String) : [];
+    if (strictValidation && content.trim() === '' && images.length === 0) {
+      return sendFailure('PARAM_INVALID', '消息内容不能为空');
+    }
     // 取消窗口从占位开始（包括自动出队的 500ms 延迟），不能让客户端伪造或跳过。
     const sendStartedAt = queued?.startedAt ?? Date.now();
     let runId = queued?.runId;
@@ -1959,23 +2069,45 @@ export class StreamingWsHandler {
     let submitted = false;
     let cancelled = false;
     try {
-      const session = await this.requireOwnedSession(userId, sessionId);
-      if (!session) return;
+      const owned = await this.resolveOwnedSession(userId, sessionId);
+      if ('error' in owned) {
+        return sendFailure('FORBIDDEN', owned.error, { type: 'error', data: { message: owned.error } });
+      }
+      const session = owned.session;
       if (this.isBudgetCheckable(session.sessionType) && this.deps.budgetGate) {
         const block = await this.deps.budgetGate.checkAdmission({ userId, agentId: session.agentId ?? null });
         if (block) {
-          this.deps.registry.send(userId, wsEvent('error', sessionId, budgetRejection(block)));
-          return;
+          const payload = budgetRejection(block);
+          return sendFailure('BUDGET_EXCEEDED', payload.message, { type: 'error', data: payload }, { ...payload });
         }
       }
       if (!queued) {
-        const busy = async () => {
-          if (!this.deps.dispatch) return this.sendSessionAlreadyRunning(userId, sessionId);
-          await this.deps.messageQueueService.enqueue(sessionId, userId, content, images.length ? JSON.stringify(images) : null);
-          this.deps.registry.send(userId, wsEvent('session_already_running', sessionId, {
-            code: 'session_already_running', queued: true, tempEventId: eventId ?? '', message: '任务正在运行，消息已排队',
-          }));
-          await this.sendQueueUpdated(sessionId, userId);
+        const busy = async (): Promise<SessionSendResult> => {
+          if (!this.deps.dispatch) {
+            const data: Record<string, unknown> = { code: 'session_already_running', message: '该任务仍在运行，请先停止当前执行后再继续' };
+            const executionId = this.currentExecutionId(sessionId);
+            if (executionId) data.executionId = executionId;
+            return sendFailure(
+              'SESSION_ALREADY_RUNNING',
+              '该任务仍在运行，请先停止当前执行后再继续',
+              { type: 'session_already_running', data },
+            );
+          }
+          const enqueued = await this.deps.messageQueueService.enqueue(
+            sessionId, userId, content, images.length ? JSON.stringify(images) : null,
+          );
+          const queueId = enqueued != null && typeof enqueued === 'object' && typeof enqueued.id === 'number'
+            ? enqueued.id
+            : undefined;
+          return {
+            ok: true,
+            sessionId,
+            eventId,
+            messageId: null,
+            executionId: null,
+            queued: true,
+            ...(queueId != null ? { queueId } : {}),
+          };
         };
         if (this.hasStaleExecutionClaim(sessionId)) this.releaseExecutionBookkeeping(sessionId);
         if (this.isSessionActive(session.phase) || this.hasCrossChannelBusy(sessionId)) return await busy();
@@ -1995,23 +2127,44 @@ export class StreamingWsHandler {
         if (!model || model.supportsVision !== 1 || images.length > 10) {
           const message = !model || model.supportsVision !== 1
             ? '当前模型不支持图片输入，请切换支持视觉的模型' : '单条消息最多支持 10 张图片';
-          this.deps.registry.send(userId, wsEvent('error', sessionId, { message }));
-          return;
+          return sendFailure('PARAM_INVALID', message, { type: 'error', data: { message } });
         }
       }
       if (session.executionMode === 'LOCAL') {
-        const target = await this.prepareLocalTarget(socket, session, userId);
-        if ('error' in target || !await this.deps.localToolSessionRegistry.isConnected(sessionId)) {
-          const message = 'error' in target ? target.error : LOCAL_CLIENT_OFFLINE_MESSAGE;
-          this.deps.registry.send(userId, wsEvent('error', sessionId, { message }));
-          return;
+        if (requireBoundLocalTarget) {
+          const resolved = await this.deps.localToolSessionRegistry.resolveTarget(sessionId);
+          let boundDeviceId = resolved?.deviceId ?? null;
+          if (boundDeviceId == null && session.targetDeviceId != null && session.targetDeviceId.trim() !== '') {
+            boundDeviceId = session.targetDeviceId.trim();
+          }
+          if (boundDeviceId == null) {
+            const message = '该历史本地任务未登记执行端，请先在桌面客户端打开一次完成登记';
+            return sendFailure('PARAM_INVALID', message, { type: 'error', data: { message } });
+          }
+          this.deps.localToolSessionRegistry.setTargetForSession(sessionId, userId, boundDeviceId);
+          if (!this.deps.registry.hasDeviceConnection(userId, boundDeviceId)) {
+            const message = LOCAL_CLIENT_OFFLINE_MESSAGE;
+            return sendFailure('PARAM_INVALID', message, { type: 'error', data: { message } });
+          }
+        } else {
+          const target = await this.prepareLocalTarget(socket, session, userId);
+          if ('error' in target || !await this.deps.localToolSessionRegistry.isConnected(sessionId)) {
+            const message = 'error' in target ? target.error : LOCAL_CLIENT_OFFLINE_MESSAGE;
+            return sendFailure('PARAM_INVALID', message, { type: 'error', data: { message } });
+          }
         }
-        this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(data.localSkills));
-        this.deps.localAgentsMdRegistry.report(sessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
+        if (reportMissingLocalExtras || Object.prototype.hasOwnProperty.call(data, 'localSkills')) {
+          this.deps.localSkillRegistry.report(sessionId, this.parseLocalSkills(data.localSkills));
+        }
+        if (reportMissingLocalExtras || Object.prototype.hasOwnProperty.call(data, 'agentsMdContent')) {
+          this.deps.localAgentsMdRegistry.report(sessionId, typeof data.agentsMdContent === 'string' ? data.agentsMdContent : null);
+        }
       }
       const messageContent = images.length === 0 ? content : contentParts(content, images);
+      let savedMessageId: number | null = null;
       if (!queued) {
         const saved = await this.deps.sessionService.saveMessage(sessionId, 'USER', messageContent, null, null, null, 0, null, null, userId);
+        savedMessageId = saved.id ?? null;
         this.deps.titleService.scheduleForFirstUserMessage(sessionId, saved.id, messageContent);
         const payload = userMessagePayloadOf(messageContent);
         await this.sendSessionEvent(sessionId, userId, 'user_message_saved', {
@@ -2028,16 +2181,38 @@ export class StreamingWsHandler {
         cancelled = !queued || runId == null;
         if (cancelled) await this.settleQueuedBinding(sessionId, 'CANCELLED');
         await this.finishCancelledSession(sessionId, userId, executionId);
-        return;
+        return {
+          ok: true,
+          sessionId,
+          eventId,
+          messageId: savedMessageId,
+          executionId,
+          queued: false,
+        };
       }
       this.cancelFlags.set(sessionId, flag);
       this.runningExecutionIds.set(sessionId, executionId);
       this.deps.registry.subscribe(userId, sessionId);
       const submittedAt = Date.now();
       submitted = this.submitExecution(sessionId, userId, executionId, (futureRef) =>
-        this.runExecution(session, userId, sessionId, executionId, flag, clearTodos, futureRef, { submittedAt, runId, queued }));
+        this.runExecution(session, userId, sessionId, executionId, flag, clearTodos, futureRef, { submittedAt, runId, queued }), { suppressError: true });
+      if (!submitted) {
+        return sendFailure(
+          'SESSION_BUSY',
+          '服务器繁忙，请稍后重试',
+          { type: 'error', data: { message: '服务器繁忙，请稍后重试', executionId } },
+        );
+      }
       // 持久认领的相位只能和队列交接同事务推进，不能在执行池排队时提前标 RUNNING。
-      if (submitted && !queued?.runId && session.phase != null) await this.promotePhaseToRunning(sessionId, session.phase);
+      if (!queued?.runId && session.phase != null) await this.promotePhaseToRunning(sessionId, session.phase);
+      return {
+        ok: true,
+        sessionId,
+        eventId,
+        messageId: savedMessageId,
+        executionId,
+        queued: false,
+      };
     } finally {
       // 只有提交成功才将预约交给执行体。拒绝/抛错/校验早退先补偿，再归还原 run。
       if (ownsClaim && !submitted) {
@@ -2078,6 +2253,7 @@ export class StreamingWsHandler {
     userId: number,
     executionId: string,
     run: (futureRef: { current: unknown }) => Promise<void>,
+    options?: { suppressError?: boolean },
   ): boolean {
     const futureRef = { current: null as unknown };
     try {
@@ -2092,9 +2268,11 @@ export class StreamingWsHandler {
       this.runningExecutionIds.delete(sessionId);
       this.cancelFlags.delete(sessionId);
       this.deps.agentLoop.removeCancelFlag(sessionId);
-      this.deps.registry.send(userId, wsEvent('error', sessionId, {
-        message: '服务器繁忙，请稍后重试', executionId,
-      }));
+      if (!options?.suppressError) {
+        this.deps.registry.send(userId, wsEvent('error', sessionId, {
+          message: '服务器繁忙，请稍后重试', executionId,
+        }));
+      }
       return false;
     }
   }
@@ -2733,6 +2911,27 @@ export class StreamingWsHandler {
     );
   }
 
+  /** WS 与 REST 共用的提问完成路径：只做 registry.complete + 广播，不做属主校验/不发错误帧。 */
+  public async completeAskUserQuestions(
+    sessionId: number,
+    requestId: string,
+    answers: unknown[],
+    fallbackUserId: number,
+  ): Promise<SessionAnswerResult> {
+    const resultJson = JSON.stringify({ answers });
+    const completed = this.deps.askUserQuestionsRegistry.complete(sessionId, requestId, resultJson);
+    if (!completed) return 'not_pending';
+    const executionId = this.currentExecutionId(sessionId);
+    await this.sendSessionEvent(sessionId, fallbackUserId, 'ask_user_questions_cancelled', { requestId });
+    await this.sendSessionEvent(sessionId, fallbackUserId, 'session_status', {
+      phase: 'RUNNING',
+      ...(executionId ? { executionId } : {}),
+    });
+    await this.sendSessionEvent(sessionId, fallbackUserId, 'session_list_update', { phase: 'RUNNING' });
+    this.deps.treeSignalPublisher.publishForSession(sessionId);
+    return 'answered';
+  }
+
   private async handleAskUserQuestionsResult(userId: number, root: Record<string, unknown>): Promise<void> {
     const sessionId = this.getLong(root, 'sessionId');
     const data = root.data as Record<string, unknown> | undefined;
@@ -2741,18 +2940,7 @@ export class StreamingWsHandler {
     const requestId = typeof data.requestId === 'string' ? data.requestId : null;
     if (!requestId) return;
     const answers = Array.isArray(data.answers) ? data.answers : [];
-    const resultJson = JSON.stringify({ answers });
-    const completed = this.deps.askUserQuestionsRegistry.complete(sessionId, requestId, resultJson);
-    if (completed) {
-      const executionId = this.currentExecutionId(sessionId);
-      await this.sendSessionEvent(sessionId, userId, 'ask_user_questions_cancelled', { requestId });
-      await this.sendSessionEvent(sessionId, userId, 'session_status', {
-        phase: 'RUNNING',
-        ...(executionId ? { executionId } : {}),
-      });
-      await this.sendSessionEvent(sessionId, userId, 'session_list_update', { phase: 'RUNNING' });
-      this.deps.treeSignalPublisher.publishForSession(sessionId);
-    }
+    await this.completeAskUserQuestions(sessionId, requestId, answers, userId);
   }
 
   private async handleCreateSideSession(socket: WsSocket | undefined, userId: number, root: Record<string, unknown>): Promise<void> {
@@ -4468,13 +4656,12 @@ export class StreamingWsHandler {
     );
   }
 
-  private async requireOwnedSession(userId: number, sessionId: number): Promise<Session | null> {
+  private async resolveOwnedSession(userId: number, sessionId: number): Promise<{ session: Session } | { error: string }> {
     let session: Session;
     try {
       session = await this.deps.sessionService.getSession(sessionId);
     } catch {
-      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '会话不存在' }));
-      return null;
+      return { error: '会话不存在' };
     }
     try {
       if (typeof this.deps.sessionService.requireAccessibleSession === 'function') {
@@ -4483,10 +4670,18 @@ export class StreamingWsHandler {
         throw new Error('无权操作该会话');
       }
     } catch {
-      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: '无权操作该会话' }));
+      return { error: '无权操作该会话' };
+    }
+    return { session };
+  }
+
+  private async requireOwnedSession(userId: number, sessionId: number): Promise<Session | null> {
+    const result = await this.resolveOwnedSession(userId, sessionId);
+    if ('error' in result) {
+      this.deps.registry.send(userId, wsEvent('error', sessionId, { message: result.error }));
       return null;
     }
-    return session;
+    return result.session;
   }
 
   /** 与 requireOwnedSession 同口径，但会话不存在时静默（browser_live_stop 删除后兜底帧专用）。 */

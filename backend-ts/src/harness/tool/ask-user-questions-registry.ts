@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { harnessLog } from '../log.js';
+import { isSafeAskRequestId } from '../../common/ask-request-id.js';
 
 const DEFAULT_TIMEOUT_MILLIS = 900_000;
 
@@ -29,8 +30,18 @@ export class AskUserQuestionsRegistry {
 
   constructor(private readonly timeoutMillis = DEFAULT_TIMEOUT_MILLIS) {}
 
-  register(sessionId: number, questions: Array<Record<string, unknown>>, metadata: Record<string, unknown> | null): string {
-    const requestId = randomUUID();
+  register(
+    sessionId: number,
+    questions: Array<Record<string, unknown>>,
+    metadata: Record<string, unknown> | null,
+    preferredRequestId?: string | null,
+  ): string {
+    const preferred = typeof preferredRequestId === 'string' ? preferredRequestId : '';
+    let requestId = isSafeAskRequestId(preferred) ? preferred : randomUUID();
+    if (this.pending.has(this.key(sessionId, requestId))) {
+      harnessLog('warn', `ask_user_questions duplicate requestId ${requestId} for session ${sessionId}, falling back to UUID`);
+      requestId = randomUUID();
+    }
     let resolve!: (v: string) => void;
     const promise = new Promise<string>((r) => { resolve = r; });
     this.pending.set(this.key(sessionId, requestId), { future: { resolve, promise }, questions, metadata });

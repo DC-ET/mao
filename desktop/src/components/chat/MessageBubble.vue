@@ -501,7 +501,8 @@ const isBackgroundNotice = computed(() => backgroundCompletion.value != null)
 const HIDDEN_TOOL_NAMES = new Set(['todo', 'task_list', 'task_create', 'task_update', 'task_delete', 'report_issue'])
 
 const visibleToolCalls = computed(() =>
-  props.message.toolCalls?.filter(tc => !HIDDEN_TOOL_NAMES.has(tc.name)) || []
+  props.message.toolCalls?.filter(tc => !HIDDEN_TOOL_NAMES.has(tc.name)
+    && !(tc.name === 'ask_user_questions' && tc.status === 'running' && tc.result == null)) || []
 )
 
 // 会话级活动 phase：首轮 LLM 即被限流时无任何流式/思考事件，

@@ -104,7 +104,9 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
 /** 最后一条消息里正在跑的工具调用（取最后一个），没有则 null */
 function lastActiveTool(messages?: ChatMessage[]): { name: string; input?: Record<string, unknown> } | null {
   const last = messages?.[messages.length - 1]
-  const active = last?.toolCalls?.filter(tc => tc.status === 'pending' || tc.status === 'running') ?? []
+  const active = last?.toolCalls?.filter(tc =>
+    (tc.status === 'pending' || tc.status === 'running')
+    && !(tc.name === 'ask_user_questions' && tc.status === 'running' && tc.result == null)) ?? []
   const item = active[active.length - 1]
   return item ? { name: item.name, input: item.input } : null
 }

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { latestActivityTime, parseContextManifest, parseFailureReason, sessionActivityRaw, toAdminSessionVO, toFileChangeVO, toMessageVO, toSessionVO, userMessagePreview } from './session-vo.js';
+import {
+  applyPendingAskUserQuestionsToMessageVOs,
+  latestActivityTime,
+  parseContextManifest,
+  parseFailureReason,
+  sessionActivityRaw,
+  toAdminSessionVO,
+  toFileChangeVO,
+  toMessageVO,
+  toPendingAskUserQuestionsMessageVOs,
+  toSessionVO,
+  userMessagePreview,
+} from './session-vo.js';
 
 describe('parseContextManifest', () => {
   it('parses a stored snapshot and drops broken json', () => {
@@ -377,5 +389,83 @@ describe('toFileChangeVO', () => {
     expect(json).not.toContain('patchContent');
     expect(json).toContain('"id":10');
     expect(json).toContain('"contentOmitted":true');
+  });
+});
+
+describe('applyPendingAskUserQuestionsToMessageVOs', () => {
+  it('命中库中 OpenAI function 形态 toolCalls 时只标注 running/summary，不追加合成消息', () => {
+    const vos = [{
+      id: 10,
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: JSON.stringify([{
+        id: 'call_1',
+        function: { name: 'ask_user_questions', arguments: '{"questions":[{"id":"q1"}]}' },
+      }]),
+    }];
+    const out = applyPendingAskUserQuestionsToMessageVOs(vos, [
+      { requestId: 'call_1', questions: [{ id: 'q1' }], metadata: null },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].id).toBe(10);
+    expect(typeof out[0].toolCalls).toBe('string');
+    const calls = JSON.parse(out[0].toolCalls as string) as Array<Record<string, unknown>>;
+    expect(calls[0].status).toBe('running');
+    expect(calls[0].summary).toBe('向用户提问（等待回复，1 个问题）');
+    expect((calls[0].function as { name: string }).name).toBe('ask_user_questions');
+  });
+
+  it('数组形态 toolCalls 保持数组形态；未命中 pending 才追加合成消息', () => {
+    const vos = [{
+      id: 12,
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: [{ id: 'other', name: 'shell' }],
+    }];
+    const out = applyPendingAskUserQuestionsToMessageVOs(vos, [
+      { requestId: 'missing-1', questions: [{ id: 'q1' }], metadata: { source: 'test' } },
+      { requestId: 'missing-2', questions: [], metadata: null },
+    ]);
+    expect(out).toHaveLength(2);
+    expect(Array.isArray(vos[0].toolCalls)).toBe(true);
+    const synthetic = out[1];
+    expect(synthetic.id).toBe('pending-ask-missing-1');
+    expect(synthetic.role).toBe('ASSISTANT');
+    const calls = JSON.parse(synthetic.toolCalls as string) as Array<Record<string, unknown>>;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ id: 'missing-1', name: 'ask_user_questions', status: 'running' });
+    expect((calls[0].input as Record<string, unknown>).metadata).toEqual({ source: 'test' });
+    expect(calls[1].id).toBe('missing-2');
+  });
+
+  it('同一页部分命中时已命中不重复，仅未命中子集生成一条合成消息', () => {
+    const vos = [{
+      id: 20,
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: JSON.stringify([{ id: 'hit', name: 'ask_user_questions' }]),
+    }];
+    const out = applyPendingAskUserQuestionsToMessageVOs(vos, [
+      { requestId: 'hit', questions: [{ q: 1 }], metadata: null },
+      { requestId: 'miss', questions: [{ q: 2 }], metadata: null },
+    ]);
+    expect(out).toHaveLength(2);
+    const marked = JSON.parse(vos[0].toolCalls as string) as Array<Record<string, unknown>>;
+    expect(marked[0].status).toBe('running');
+    expect(out[1].id).toBe('pending-ask-miss');
+    const synthetic = JSON.parse(out[1].toolCalls as string) as Array<Record<string, unknown>>;
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].id).toBe('miss');
+  });
+
+  it('无 pending 不改动且 toPending 合成消息形状复用', () => {
+    const vos = [{ id: 1, role: 'ASSISTANT', content: 'x' }];
+    expect(applyPendingAskUserQuestionsToMessageVOs(vos, [])).toBe(vos);
+    const synthetic = toPendingAskUserQuestionsMessageVOs([
+      { requestId: 'req', questions: [], metadata: null },
+    ]);
+    expect(synthetic[0].id).toBe('pending-ask-req');
+    const calls = JSON.parse(synthetic[0].toolCalls as string) as Array<Record<string, unknown>>;
+    expect(calls[0].summary).toBe('向用户提问（等待回复）');
   });
 });

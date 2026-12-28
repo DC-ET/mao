@@ -69,7 +69,8 @@ export interface SessionVO {
 }
 
 export interface MessageVO {
-  id?: number;
+  /** 消息主键；待答问题缺失工具行时会补 `pending-ask-*` 合成消息，故允许字符串。 */
+  id?: number | string;
   role?: string;
   content?: string | null;
   thinkingContent?: string | null;

@@ -639,6 +639,9 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       runTraceRecordService,
       approvalRegistry,
       askUserQuestionsRegistry,
+      sendSessionMessage: (input) => wsHandler.sendSessionMessage(input),
+      answerSessionQuestion: (userId, sessionId, requestId, answers) =>
+        wsHandler.completeAskUserQuestions(sessionId, requestId, answers, userId),
       treeSignalPublisher,
       existsSessionUnderWorkspace: (userId: number, path: string) => sessionRepo.existsSessionUnderWorkspace(userId, path),
       hasDeviceConnection: deps.hasDeviceConnection,

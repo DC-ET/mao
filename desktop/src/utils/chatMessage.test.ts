@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound, mapFileChange, mapMessagesWithFileChanges } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound, mapFileChange, mapMessagesWithFileChanges, normalizeApiToolCall, extractPendingQuestionsFromApiMessages } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -566,3 +566,89 @@ describe('mapFileChange（历史摘要懒加载）', () => {
     expect(messages[0].fileChanges?.[0]).toMatchObject({ id: 12, contentOmitted: true })
   })
 })
+
+describe('待答问题（pendingQuestions）消费', () => {
+  it('function 形态工具调用读取条目自身 status: running', () => {
+    const call = normalizeApiToolCall({
+      id: 'call_1',
+      status: 'running',
+      summary: '向用户提问（等待回复，1 个问题）',
+      function: {
+        name: 'ask_user_questions',
+        arguments: '{"questions":[{"id":"q1"}],"metadata":{"source":"test"}}',
+      },
+    })
+    expect(call.status).toBe('running')
+    expect(call.summary).toContain('向用户提问')
+    expect(call.input).toEqual({ questions: [{ id: 'q1' }], metadata: { source: 'test' } })
+  })
+
+  it('extractPendingQuestionsFromApiMessages 兼容库中标注行与合成行，并按 requestId 去重', () => {
+    const stored = {
+      id: 10,
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: JSON.stringify([{
+        id: 'call:1',
+        status: 'running',
+        function: { name: 'ask_user_questions', arguments: '{"questions":[{"id":"q1"}],"metadata":{"source":"test"}}' },
+      }]),
+    }
+    const synthetic = {
+      id: 'pending-ask-call:1',
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: JSON.stringify([{
+        id: 'call:1',
+        name: 'ask_user_questions',
+        input: { questions: [{ id: 'q1' }] },
+        status: 'running',
+      }]),
+    }
+    const done = {
+      id: 11,
+      role: 'ASSISTANT',
+      content: null,
+      toolCalls: JSON.stringify([{ id: 'call:done', name: 'ask_user_questions', input: { questions: [] }, status: 'success' }]),
+    }
+    const pending = extractPendingQuestionsFromApiMessages([stored, synthetic, done] as Array<Record<string, unknown>>)
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({
+      requestId: 'call:1',
+      questions: [{ id: 'q1' }],
+      metadata: { source: 'test' },
+    })
+  })
+
+  it('mapApiMessagesToChat 跳过 pending-ask-* 伪消息并隐藏等待态 ask 工具卡', () => {
+    const chat = mapApiMessagesToChat([
+      {
+        id: 'pending-ask-q1',
+        role: 'ASSISTANT',
+        content: null,
+        toolCalls: JSON.stringify([{ id: 'q1', name: 'ask_user_questions', input: { questions: [] }, status: 'running' }]),
+      },
+      {
+        id: 12,
+        role: 'ASSISTANT',
+        content: '',
+        toolCalls: JSON.stringify([
+          { id: 'ask-1', name: 'ask_user_questions', input: { questions: [{ id: 'q1' }] }, status: 'running' },
+          { id: 'sh-1', name: 'shell', input: { command: 'ls' }, status: 'running' },
+        ]),
+      },
+    ])
+    expect(chat).toHaveLength(1)
+    expect(chat[0].id).not.toBe('pending-ask-q1')
+    expect(chat[0].toolCalls?.map((c) => c.id)).toEqual(['sh-1'])
+    expect(extractPendingQuestionsFromApiMessages([{
+      id: 12,
+      role: 'ASSISTANT',
+      toolCalls: serializeToolCalls([{ id: 'ask-1', name: 'ask_user_questions', input: { questions: [{ id: 'q1' }] }, status: 'running' }]),
+    }])).toHaveLength(1)
+  })
+})
+
+function serializeToolCalls(list: unknown[]): string {
+  return JSON.stringify(list)
+}

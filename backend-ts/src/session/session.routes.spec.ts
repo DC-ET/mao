@@ -12,7 +12,8 @@ import type { SessionCompactionService } from './session-compaction.service.js';
 import type { RunTraceService } from './run-trace.service.js';
 import type { RunTraceRecordService } from './run-trace-record.service.js';
 import type { SessionTodoRepository, SubagentExecutionRepository } from './activity.repository.js';
-import type { AgentLookup, LlmModelLookup, LocalWorkspaceSummaryRow, UserLookup } from './types.js';
+import type { AgentLookup, LlmModelLookup, LocalWorkspaceSummaryRow, PendingAskQuestion, UserLookup } from './types.js';
+import { ErrorCode } from '../common/error-code.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import type { UploadTicketService } from '../upload/upload-ticket.service.js';
 import { useTmpDir } from '../testing/tmp-dir.js';
@@ -52,6 +53,9 @@ describe('session and admin routes', () => {
     getTerminalHost?: (userId: number, deviceId: string) => string | null;
     localWorkspaceRows?: LocalWorkspaceSummaryRow[];
     dispatch?: { snapshotsFor: (rows: Array<{ id?: number | null }>) => Promise<Map<number, unknown>> } | null;
+    pendingQuestions?: PendingAskQuestion[];
+    sendSessionMessage?: (input: { userId: number; sessionId: number; data: Record<string, unknown>; clearTodos?: boolean }) => Promise<unknown>;
+    answerSessionQuestion?: (userId: number, sessionId: number, requestId: string, answers: unknown[]) => Promise<'answered' | 'not_pending'>;
   } = {}) {
     const fastify = Fastify();
     fastify.setErrorHandler(handleError);
@@ -156,6 +160,14 @@ describe('session and admin routes', () => {
     const approvalRegistry = {
       countForSessionIds: vi.fn(() => new Map()),
     };
+    const questionRegistry = {
+      countPendingBySessionIds: vi.fn(() => new Map([[1, 2]])),
+      getPendingForSession: vi.fn(() => options.pendingQuestions ?? []),
+    };
+    const sendSessionMessage = options.sendSessionMessage ?? vi.fn(async (input: { userId: number; sessionId: number }) => ({
+      ok: true, sessionId: input.sessionId, eventId: null, messageId: 5, executionId: 'exec-1', queued: false,
+    }));
+    const answerSessionQuestion = options.answerSessionQuestion ?? vi.fn(async () => 'answered' as const);
     registerSessionRoutes(fastify, {
       sessionService,
       agentLookup,
@@ -175,6 +187,9 @@ describe('session and admin routes', () => {
       hasDeviceConnection: options.hasDeviceConnection,
       getExecutorClientType: options.getExecutorClientType,
       getTerminalHost: options.getTerminalHost,
+      askUserQuestionsRegistry: questionRegistry,
+      sendSessionMessage: sendSessionMessage as never,
+      answerSessionQuestion,
     });
     registerAdminSessionRoutes(fastify, {
       sessionService,
@@ -188,10 +203,7 @@ describe('session and admin routes', () => {
       sessionCompactionEventService: compactionEventService,
       permissionService: { hasPermission: vi.fn(async () => true) },
       // 等待用户回答的问答计数来自内存注册表（phase 仍为 RUNNING），管理端展示据此覆盖文案
-      askUserQuestionsRegistry: {
-        countPendingBySessionIds: vi.fn(() => new Map([[1, 2]])),
-        getPendingForSession: vi.fn(() => []),
-      },
+      askUserQuestionsRegistry: questionRegistry,
     });
     const uploadTicketService = {
       generateTicket: vi.fn(async () => ({
@@ -202,7 +214,7 @@ describe('session and admin routes', () => {
       })),
     } as unknown as UploadTicketService;
     registerUploadTicketRoutes(fastify, { uploadTicketService });
-    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, activityService, root };
+    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, activityService, root, questionRegistry, sendSessionMessage, answerSessionQuestion };
   }
 
   it('covers session rest endpoints', async () => {
@@ -724,6 +736,11 @@ describe('session and admin routes', () => {
       name: 'shell',
       arguments: JSON.stringify({ command: 'npm run build' }),
     });
+    inFlightToolRegistry.start(1, {
+      id: 'call-ask',
+      name: 'ask_user_questions',
+      arguments: JSON.stringify({ questions: [] }),
+    });
     registerAdminSessionRoutes(fastify, {
       sessionService,
       userLookup: { findByIds: vi.fn(async () => []), listOptions: vi.fn(async () => []) } as never,
@@ -744,6 +761,7 @@ describe('session and admin routes', () => {
     const toolCalls = JSON.parse(pending.toolCalls) as Array<{ id: string; name: string; status: string; input: { command?: string } }>;
     expect(toolCalls).toHaveLength(1);
     expect(toolCalls[0]).toMatchObject({ id: 'call-live', name: 'shell', status: 'running' });
+    expect(toolCalls.some((call) => call.name === 'ask_user_questions')).toBe(false);
     expect(toolCalls[0].input.command).toBe('npm run build');
 
     // 执行结束（注销）后不再补卡片
@@ -1702,5 +1720,133 @@ describe('session and admin routes', () => {
     expect(JSON.parse(res.body).code).toBe(2001);
     expect(sessionService.getFileChangesByIds).not.toHaveBeenCalled();
     await fastify.close();
+  });
+
+  it('GET /sessions/:id 返回 pendingQuestions，messages 最新页标注命中行且翻页不叠加', async () => {
+    const pending = [{ requestId: 'call:1', questions: [{ id: 'q1' }], metadata: { source: 'ask' } }];
+    const { fastify, sessionService } = await app({ pendingQuestions: pending });
+    const detail = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/1' })).body);
+    expect(detail.code).toBe(0);
+    expect(detail.data.pendingQuestions).toEqual(pending);
+
+    const stored = {
+      id: 10, sessionId: 1, role: 'ASSISTANT', content: null,
+      toolCalls: JSON.stringify([{
+        id: 'call:1',
+        function: { name: 'ask_user_questions', arguments: '{"questions":[{"id":"q1"}]}' },
+      }]),
+    };
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValueOnce({
+      messages: [stored], hasMore: false, nextBeforeMessageId: null,
+    } as never);
+    const latest = JSON.parse((await fastify.inject({ method: 'GET', url: '/v1/sessions/1/messages' })).body);
+    expect(latest.data.messages).toHaveLength(1);
+    const calls = JSON.parse(latest.data.messages[0].toolCalls) as Array<Record<string, unknown>>;
+    expect(calls[0].status).toBe('running');
+    expect(calls[0].summary).toBe('向用户提问（等待回复，1 个问题）');
+
+    vi.mocked(sessionService.getMessagesByRounds).mockResolvedValueOnce({
+      messages: [stored], hasMore: false, nextBeforeMessageId: null,
+    } as never);
+    const older = JSON.parse((await fastify.inject({
+      method: 'GET', url: '/v1/sessions/1/messages?beforeMessageId=99',
+    })).body);
+    expect(older.data.messages).toHaveLength(1);
+    const olderCalls = JSON.parse(older.data.messages[0].toolCalls) as Array<Record<string, unknown>>;
+    expect(olderCalls[0].status).toBeUndefined();
+    await fastify.close();
+  });
+
+  it('POST /sessions/:id/messages 受理成功并映射结构化错误码', async () => {
+    const send = vi.fn(async () => ({
+      ok: true, sessionId: 1, eventId: 'e1', messageId: 5, executionId: 'exec-1', queued: false,
+    }));
+    const ctx = await app({ sendSessionMessage: send });
+    const ok = JSON.parse((await ctx.fastify.inject({
+      method: 'POST',
+      url: '/v1/sessions/1/messages',
+      payload: { content: '你好', eventId: 'e1', modelId: 3 },
+    })).body);
+    expect(ok.code).toBe(0);
+    expect(ok.data.ok).toBeUndefined();
+    expect(ok.data).toMatchObject({ sessionId: 1, messageId: 5, executionId: 'exec-1', queued: false });
+    expect(ok.data.ok).toBeUndefined();
+    expect(send).toHaveBeenCalledWith({
+      userId: 7, sessionId: 1, data: { content: '你好', eventId: 'e1', modelId: 3 }, clearTodos: true,
+    });
+
+    for (const [payload, phrase] of [
+      [{}, /消息内容不能为空/],
+      [{ content: '   ' }, /消息内容不能为空/],
+      [{ content: 'hi', images: 'x' }, /images 必须为字符串数组/],
+      [{ content: 'hi', eventId: 1 }, /eventId 必须为字符串/],
+      [{ content: 'hi', modelId: 'bad' }, /modelId 必须为正整数/],
+      [{ content: 'hi', modelId: true }, /modelId 必须为正整数/],
+      [{ content: 'hi', modelId: 1.5 }, /modelId 必须为正整数/],
+      [{ content: 'hi', agentsMdContent: 1 }, /agentsMdContent 必须为字符串或 null/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      const res = JSON.parse((await ctx.fastify.inject({ method: 'POST', url: '/v1/sessions/1/messages', payload })).body);
+      expect(res.code).toBe(ErrorCode.PARAM_INVALID.code);
+      expect(res.message).toMatch(phrase);
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+
+    const failures: Array<[string, number]> = [
+      ['SESSION_ALREADY_RUNNING', ErrorCode.SESSION_ALREADY_RUNNING.code],
+      ['SESSION_BUSY', ErrorCode.SESSION_SEND_BUSY.code],
+      ['BUDGET_EXCEEDED', ErrorCode.BUDGET_EXCEEDED.code],
+      ['FORBIDDEN', ErrorCode.FORBIDDEN.code],
+      ['PARAM_INVALID', ErrorCode.PARAM_INVALID.code],
+    ];
+    for (const [code, expected] of failures) {
+      send.mockResolvedValueOnce({ ok: false, code, message: `err-${code}` });
+      const res = JSON.parse((await ctx.fastify.inject({
+        method: 'POST', url: '/v1/sessions/1/messages', payload: { content: 'hi' },
+      })).body);
+      expect(res.code).toBe(expected);
+      expect(res.message).toBe(`err-${code}`);
+    }
+    await ctx.fastify.close();
+  });
+
+  it('POST /sessions/:id/questions/:requestId/answer 成功/失效/非法参数', async () => {
+    const answer = vi.fn(async () => 'answered' as const);
+    const ctx = await app({ answerSessionQuestion: answer });
+    const answers = [{ question: 'Q', selectedLabels: ['A'] }];
+    const ok = JSON.parse((await ctx.fastify.inject({
+      method: 'POST', url: '/v1/sessions/1/questions/call%3A1/answer', payload: { answers },
+    })).body);
+    expect(ok.code).toBe(0);
+    expect(ok.data).toEqual({ requestId: 'call:1', answered: true });
+    expect(answer).toHaveBeenCalledWith(7, 1, 'call:1', answers);
+
+    answer.mockResolvedValueOnce('not_pending');
+    const stale = JSON.parse((await ctx.fastify.inject({
+      method: 'POST', url: '/v1/sessions/1/questions/call%3A1/answer', payload: { answers },
+    })).body);
+    expect(stale.code).toBe(ErrorCode.QUESTION_NOT_PENDING.code);
+
+    const callsBefore = answer.mock.calls.length;
+    const badId = JSON.parse((await ctx.fastify.inject({
+      method: 'POST', url: '/v1/sessions/1/questions/bad%24id/answer', payload: { answers },
+    })).body);
+    expect(badId.code).toBe(ErrorCode.QUESTION_NOT_PENDING.code);
+
+    for (const payload of [
+      {},
+      { answers: {} },
+      { answers: ['x'] },
+      { answers: [{ question: 1 }] },
+      { answers: [{ selectedLabels: 'A' }] },
+      { answers: [{ selectedLabels: [1] }] },
+      { answers: [{ customInput: 1 }] },
+    ]) {
+      const res = JSON.parse((await ctx.fastify.inject({
+        method: 'POST', url: '/v1/sessions/1/questions/call%3A1/answer', payload,
+      })).body);
+      expect(res.code).toBe(ErrorCode.PARAM_INVALID.code);
+    }
+    expect(answer.mock.calls.length).toBe(callsBefore);
+    await ctx.fastify.close();
   });
 });

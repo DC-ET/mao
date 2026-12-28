@@ -86,6 +86,8 @@ export interface SessionVO {
   modelSupportsVision?: boolean;
   pendingApprovalCount?: number;
   pendingQuestionCount?: number;
+  /** 仅详情接口下发的当前会话待答提问（内存态）；列表接口仍只带 count。 */
+  pendingQuestions?: PendingAskQuestion[];
   treePendingApprovalCount?: number;
   treePendingQuestionCount?: number;
   treeUnread?: boolean;
@@ -580,6 +582,64 @@ export function toPendingAskUserQuestionsMessageVOs(pending: PendingAskQuestion[
     tokenCount: 0,
     createdAt: javaLocalDateTimeString(new Date()),
   }];
+}
+
+/**
+ * 最新页消息叠加待答提问：
+ * - 事务①已落 ASSISTANT(toolCalls) 行且 requestId 命中 toolCalls[].id 时，只标注该条目并去重；
+ * - 未命中的 pending 才回退追加 pending-ask-* 合成消息；
+ * - 保持 MessageVO.toolCalls 原有的字符串/数组形态。
+ */
+export function applyPendingAskUserQuestionsToMessageVOs(
+  vos: MessageVO[],
+  pending: PendingAskQuestion[],
+): MessageVO[] {
+  if (pending.length === 0) return vos;
+  const remaining = new Map(pending.map((p) => [p.requestId, p]));
+  for (const vo of vos) {
+    if (vo.role !== 'ASSISTANT' || vo.toolCalls == null) continue;
+    let list: unknown;
+    let parsedFromString = false;
+    if (typeof vo.toolCalls === 'string') {
+      try {
+        list = JSON.parse(vo.toolCalls) as unknown;
+        parsedFromString = true;
+      } catch {
+        continue;
+      }
+    } else if (Array.isArray(vo.toolCalls)) {
+      list = vo.toolCalls.map((item) => (item != null && typeof item === 'object' && !Array.isArray(item)
+        ? { ...(item as Record<string, unknown>) }
+        : item));
+    } else {
+      continue;
+    }
+    if (!Array.isArray(list)) continue;
+    let changed = false;
+    for (const item of list) {
+      if (item == null || typeof item !== 'object' || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      const id = typeof entry.id === 'string' ? entry.id : null;
+      if (id == null) continue;
+      const pendingItem = remaining.get(id);
+      if (pendingItem == null) continue;
+      const count = pendingItem.questions.length;
+      entry.status = 'running';
+      entry.summary = count > 0 ? `向用户提问（等待回复，${count} 个问题）` : '向用户提问（等待回复）';
+      remaining.delete(id);
+      changed = true;
+    }
+    if (changed) {
+      vo.toolCalls = parsedFromString || typeof vo.toolCalls === 'string'
+        ? JSON.stringify(list)
+        : list;
+    }
+  }
+  const unmatched = pending.filter((p) => remaining.has(p.requestId));
+  if (unmatched.length > 0) {
+    vos.push(...toPendingAskUserQuestionsMessageVOs(unmatched));
+  }
+  return vos;
 }
 
 /** 与 admin-message-compact 同口径：参数值超 8000 字符才截断，避免把大文件写入塞进轮询响应。 */

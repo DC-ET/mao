@@ -6,6 +6,7 @@ import {
   type FileChange,
   type LiveBackgroundNotice,
   type MessageSegment,
+  type PendingQuestion,
   type ProgressNote,
   type ToolCall
 } from '../types/chat'
@@ -163,7 +164,7 @@ export function normalizeApiToolCall(
       input: parseToolArguments(fn.arguments),
       result: overrides?.result,
       summary: (tc.summary as string | undefined) ?? overrides?.summary,
-      status: overrides?.status ?? 'success',
+      status: (tc.status as ToolCall['status'] | undefined) ?? overrides?.status ?? 'success',
       isExpanded: false,
       argsStreaming: false
     }
@@ -208,7 +209,36 @@ export function normalizeToolCallsList(raw: unknown): ToolCall[] {
 
 /** 过滤掉 task_* 工具（仅供内部 todo 管理，不展示）与用户隐藏工具（report_issue） */
 function filterTaskTools(toolCalls: ToolCall[]): ToolCall[] {
-  return toolCalls.filter(tc => !TASK_TOOL_NAMES.has(tc.name) && !USER_HIDDEN_TOOL_NAMES.has(tc.name))
+  return toolCalls.filter(tc =>
+    !TASK_TOOL_NAMES.has(tc.name)
+    && !USER_HIDDEN_TOOL_NAMES.has(tc.name)
+    && !(tc.name === 'ask_user_questions' && tc.status === 'running')
+  )
+}
+
+/** 从最新页 REST 消息提取待答提问（兼容库中 running 标注行与 pending-ask-* 合成行）。 */
+export function extractPendingQuestionsFromApiMessages(raw: Array<Record<string, unknown>>): PendingQuestion[] {
+  const out: PendingQuestion[] = []
+  const seen = new Set<string>()
+  for (const m of raw) {
+    const calls = normalizeToolCallsList(m.toolCalls)
+    for (const call of calls) {
+      if (call.name !== 'ask_user_questions' || call.status !== 'running') continue
+      const requestId = String(call.id ?? '')
+      if (!requestId || seen.has(requestId)) continue
+      const questions = Array.isArray(call.input?.questions) ? call.input.questions as PendingQuestion['questions'] : []
+      if (questions.length === 0) continue
+      seen.add(requestId)
+      out.push({
+        requestId,
+        questions,
+        ...(call.input?.metadata != null && typeof call.input.metadata === 'object' && !Array.isArray(call.input.metadata)
+          ? { metadata: call.input.metadata as Record<string, unknown> }
+          : {}),
+      })
+    }
+  }
+  return out
 }
 
 /** 由正文 + 工具列表构建时间线（历史消息每轮一条 assistant） */
@@ -568,6 +598,8 @@ export function mapApiMessagesToChat(raw: Array<Record<string, unknown>>): ChatM
   const pendingToolResults: Array<{ toolMsgId?: string; toolCallId: string; content: string; preview?: ToolCall['preview']; approvalMark?: ToolCall['approvalMark']; resultTruncated?: boolean }> = []
 
   for (const m of raw) {
+    // 合成待答消息由 QuestionPanel 承接，不落成聊天气泡/工具卡。
+    if (String(m.id ?? '').startsWith('pending-ask-')) continue
     const roleRaw = String(m.role ?? 'assistant').toLowerCase()
 
     if (roleRaw === 'tool' || roleRaw === 'function') {
