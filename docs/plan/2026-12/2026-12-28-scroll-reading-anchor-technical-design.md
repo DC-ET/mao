@@ -1,0 +1,327 @@
+# 上滑阅读态滚动锚定技术方案（视口上方高度变化不跳走）
+
+- 日期：2026-12-28 · 状态：设计稿（仅设计，未实施）
+- 背景：Agent 执行完成时会自动折叠执行过程（`activeRound` → 历史折叠轮）。用户此时已上滑正在阅读最终回复，折叠会把视口上方的执行步骤高度瞬间减掉，正文被顶到视口上方；若减掉的高度大于用户距底距离，浏览器钳制 `scrollTop` 后还会触发跟随复位，看起来像「自动滚到底部」。
+- 关联代码（行号对应 `main@1771585a`，2026-12-28 拉取）：
+  - `desktop/src/composables/useChatScroll.ts`（`:45` `useChatScroll`、`:52` `userScrolledUp`、`:127` `pinPrependAnchor`、`:146` `restorePrependPin`、`:173` `compensateOlderLoad`、`:197` `trackPrependPinOnScroll`、`:280` `reconcileFollowState`、`:297` `writeBottom`、`:331` `scrollToBottom`、`:354` `resumeFollow`、`:372` `restoreAfterActivate`、`:440` `handleMarkdownRendered`、`:536` `handleScroll`、`:561` `contentShrank`、`:623` `scrollToMessage`、`:647` `bindObservers`、`:652` `ResizeObserver`、`:666` `MutationObserver`）
+  - `desktop/src/composables/useMessageRounds.ts:361-369`（最终回复落库且无 live 消息后 `activeRound` 归 `null`）
+  - `desktop/src/components/chat/ChatRoundList.vue:2`（历史轮次始终折叠）、`:166`（当前轮次执行中平铺）、`:45`（`已执行 N 个步骤` 折叠按钮）、`:49/:599`（`.steps-detail`）
+  - `desktop/src/components/chat/ChatPanel.vue:1298`、`desktop/src/components/chat/SideChatPanel.vue:1638`（`.messages { overflow-anchor: none }`）
+  - `desktop/src/components/chat/ChatPanel.vue:538`、`SideChatPanel.vue:1043`、`SubagentChatPanel.vue:281`（三个面板共用 `useChatScroll`）
+  - `desktop/src/components/chat/MessageBubble.vue:2-5`（根节点 `:id="messageDomId"` 与 `message-bubble` class）、`:485-489`（`msg-<id>`）
+  - `desktop/src/composables/useChatScroll.test.ts:770-913`（现有上拉锚点测试与布局桩）
+
+## 0. 结论与拟定决策
+
+本方案只做**第一层：通用视口锚定**——用户上滑阅读期间，`useChatScroll` 持续记住视口顶部正在看的那条内容；任何布局变化（自动折叠、手动展开/收起上方的步骤、上方图片/Markdown 迟到撑高、压缩分隔线插入等）导致上方高度变化后，把同一条内容拉回原视口位置。用户在底部跟随时（`userScrolledUp === false`）行为保持不变，仍自动贴底。
+
+| # | 议题 | 拟定结论 |
+|---|---|---|
+| D1 | 改动范围 | 只改 `desktop/src/composables/useChatScroll.ts` 及其单测。不改 `ChatRoundList.vue` 的折叠模板/触发时机，不改 `useMessageRounds.ts`，不改 `.messages { overflow-anchor: none }`，不做第二层「正在读过程本身则不折叠」。 |
+| D2 | 锚点模型 | 仅在上滑阅读态（`userScrolledUp === true`）维护一个「阅读锚点」：视口顶部第一个与视口相交的内容直接子元素，以及它相对容器顶边的偏移。 |
+| D3 | 锚点字段 | `node`（元素引用）、`id`（稳定标识，如 `msg-<id>`）、`offset`（`rect.top - 容器 top`）、`tailBubble`（是否为最后一个 `.message-bubble`）、`bottomOffset`（`rect.bottom - 容器 top`）、`distanceFromBottom`（距底距离）、`index`（仅用于下次捕获的扫描起点）。 |
+| D4 | 采集时机 | 上滑态下每次被接受的 `scroll` 后重采；`stopFollowing()` / `pauseFollow` 立即采；`restoreAfterActivate()` 回写阅读位置后采；`scrollToMessage()` 定位后采。 |
+| D5 | 释放时机 | `resumeFollow()`、滚回底部（`userScrolledUp` 复位）、`beginRestore()` / `cancelRestore()`、`dispose()`、容器重建切换、锚点解析失败时释放。 |
+| D6 | 还原优先级 | ① 原节点仍连接且仍在容器内 → 用原节点；② 节点断开但 `id` 非空 → 在容器直接子元素中按同名 `id` 重找（覆盖持久化消息节点重建、手动折叠/展开）；③ 节点断开、找不到同名 `id`、且 `tailBubble` 为真 → 用新的最后一个 `.message-bubble` 的下沿对齐旧 `bottomOffset`（再不行退到保持 `distanceFromBottom`）；④ 都不行 → 释放锚点、不做补偿（保持现状，交给第二层）。 |
+| D7 | 触发点与顺序 | `ResizeObserver`、`MutationObserver`、`handleMarkdownRendered()`、loadOlder settle、`handleScroll()` 的塌陷分支统一先 `restoreReadingAnchor()`，再 `reconcileFollowState()` / `scheduleFollow()`；补偿成功则跳过基于「内容收缩/距底变近」的复位判断。 |
+| D8 | 与现有 `prependPin` 的关系 | `pinPrependAnchor` / `restorePrependPin` / `trackPrependPinOnScroll` 升级合并为通用阅读锚点（本来就只在 loadOlder 时建一次，口径相同）；`compensateOlderLoad` 的「按 scrollHeight 差兜底」保留，供无锚点时使用。 |
+| D9 | 写 scrollTop 的约定 | 复用 `restorePrependPin` 的做法：`programmatic = true` → 一次写 `scrollTop` → `syncBaseline(el)` → 更新 `savedScrollTop` → `requestAnimationFrame` 复位 `programmatic`。 |
+| D10 | 失败与降级 | 无布局 API（node 测试桩）、无子元素、锚点解析失败一律 no-op 或释放，不抛错；无锚点时的既有跟随/复位判据保持原样。 |
+| D11 | 与第二层的边界 | 用户正在阅读的若是**被折叠掉的执行步骤本身**，内容已从 DOM 移除，第一层无法保留（锚点节点断开且非 `tailBubble` 时释放、保持现状）；「不折叠正在读的步骤」属于第二层，本方案不做。 |
+
+## 1. 问题与现状
+
+### 1.1 复现链路
+
+1. 执行中：`activeRound` 存在，`ChatRoundList.vue:166` 的当前轮模板把步骤（工具调用/思考）与最终回复平铺展示，全部计入 `.messages` 的高度。
+2. 完成：最终回复已落库且没有仍在流式的临时气泡，`useMessageRounds.ts:369` 让 `activeRound` 返回 `null`；这一轮转入 `historyRounds`，`ChatRoundList.vue:2-45` 默认折叠——步骤区塌成一行 `已执行 N 个步骤`，高度差 H 全部位于最终回复上方，且在一帧内完成，没有过渡。
+3. `.messages` 显式设置 `overflow-anchor: none`（`ChatPanel.vue:1298`、`SideChatPanel.vue:1638`，防止上拉加载历史时把视口粘在底部），浏览器滚动锚定被关闭，不会替我们补 `scrollTop`。
+4. `useChatScroll` 只有「上方撑高」的补偿（`pinPrependAnchor` / `restorePrependPin`，且只在 `loadOlder` 时建立），没有「上方收缩」的补偿：`scrollTop` 数值不变，上方少了 H px → 正在看的正文整体上移 H px。
+5. 若 H 大于距底距离，浏览器先把 `scrollTop` 钳到新底部；接着 `handleScroll` 的 `contentShrank` 分支（`:561-571`）或 `ResizeObserver` 回调里的 `reconcileFollowState()`（`:280-296`，距底 ≤ 2px 或不足一屏就复位 `userScrolledUp`）把跟随打开，`scheduleFollow()` / `writeBottom()` 写到底部——表现为「自动滚到底部」。
+
+### 1.2 现有滚动机制盘点
+
+| 机制 | 位置 | 作用 | 本次关系 |
+|---|---|---|---|
+| `userScrolledUp` | `:52` | 上滑阅读态 / 底部跟随态的唯一状态 | 锚点只在此为真时工作 |
+| 手势判定与 `stopFollowing` | `:270`、`:500-535` | 滚轮/触摸/键盘/指针上滑 → 停止跟随 | 进入上滑态时触发锚点采集 |
+| `prependPin` 锚点 | `:127-220` | 上拉加载历史前记下视口顶上那条，上方插入/撑高后拉回 | **升级合并**为通用阅读锚点（D8） |
+| `reconcileFollowState` | `:280` | 布局变化后校准是否还在底部（收缩到不足一屏/贴底时复位按钮） | 必须在锚点补偿之后调用；补偿成功不复位 |
+| `writeBottom` / `scheduleFollow` | `:297-330` | 跟随态贴底 | 不变 |
+| `ResizeObserver` / `MutationObserver` | `:647-678` | 子元素尺寸变化 / 直接子元素增删的统一入口 | 统一先 `restoreReadingAnchor()` 再 reconcile/schedule |
+| `handleMarkdownRendered` | `:440` | Markdown 异步渲染完成 | 同上 |
+| `restoreAfterActivate` / `cancelRestoreAfterActivate` | `:372-405` | KeepAlive 切回恢复阅读位置 | 恢复后采集锚点（上滑态分支） |
+| `programmatic` / `syncBaseline` / `savedScrollTop` | `:58-70`、`:214` | 抑制程序写入产生的 scroll 事件、维护基准 | 补偿写回沿用同一套约定 |
+
+### 1.3 为什么不能只靠原生 `overflow-anchor`
+
+- 两处 `.messages` 明确设为 `none`，是为了解决「往下补后续轮次时浏览器把视口粘到新底部」的历史问题，放开会回归旧 bug。
+- 自动折叠的切换会让 `activeRound` 与 `historyRounds` 两套模板整子树重建（流式临时气泡 `msg_<ts>_assistant` 还会变成持久化数字 id），Chromium 的原生锚定在锚点节点被移除后会自行重选，选区不可控，且 node 环境/单测无法断言。
+- 仓库已经有一套自研锚点（`prependPin`），升级它比切换浏览器默认行为风险小、可测试。
+
+## 2. 目标与非目标
+
+### 2.1 做什么
+
+1. `useChatScroll` 维护一个上滑阅读态锚点（D2/D3），覆盖三类变化：
+   - 自动折叠执行步骤（视口上方收缩）；
+   - 手动展开/收起上方任意 `已执行 N 个步骤`（上方撑高/收缩）；
+   - 上方图片 / Markdown / 高亮迟到撑高、压缩分隔线插入等所有「视口上方高度变化」。
+2. 还原后视口位置误差 ≤ 1px（现有 `restorePrependPin` 使用同一阈值），不改变 `userScrolledUp` 状态（仍显示「回到最新」按钮）。
+3. 折叠发生在视口下方（用户在看更早历史）时不做任何滚动写入（偏移差为 0）。
+4. 跟随态（`userScrolledUp === false`）完全保持现有行为。
+5. 三个复用 `useChatScroll` 的面板（主会话 / 边路 / 子代理）一次生效。
+
+### 2.2 明确不做
+
+- 不改折叠触发时机、折叠模板、`roundsExpanded` 默认值；不做第二层「正在读折叠段本身时不自动折叠」。
+- 不改 `overflow-anchor: none`；不引入 CSS 滚动锚定。
+- 不改 `reconcileFollowState` / `handleScroll` 在**无锚点**或**跟随态**下的既有判据（现有「内容收缩到不足一屏复位按钮」等用例必须继续通过）。
+- 不改 `scrollToBottom` / `resumeFollow` / 分页加载（loadOlder / loadNewer）的行为与契约。
+- 不改 `ChatPanel` / `SideChatPanel` / `SubagentChatPanel` / `ChatRoundList` / `useMessageRounds` / 后端 / `@mao/contracts`。
+- 不做折叠动画；不做滚动条显隐变化。
+
+### 2.3 验收口径
+
+| 场景 | 期望 |
+|---|---|
+| 上滑停在最终回复中部，Agent 完成触发自动折叠 | 正在看的正文在视口内位置不变（≤1px）；仍处于上滑态，「回到最新」按钮保持可用；不跳底 |
+| 上滑停在最终回复靠近底部处（折叠高度大于距底距离），触发折叠（浏览器会把 scrollTop 钳到新底） | 先按锚点补回原阅读位置，不触发跟随复位、不滚到底 |
+| 停在最终回复的任意位置，其中包含流式气泡换 id / 节点重建 | 靠 `tailBubble` 下沿对齐（或距底）补回，位置不变 |
+| 上滑停在更早历史，本轮折叠发生在视口下方 | `scrollTop` 不变，视口内容不动 |
+| 上滑态手动展开/收起上方某个「已执行 N 个步骤」 | 阅读内容位置不变（向下展开时当前正文不被推走） |
+| 上滑态上方图片/Markdown 迟到撑高（含 loadOlder 既有场景） | 与现有锚点行为一致，不回退 |
+| 底部跟随时完成折叠 / 手动展开收起 | 仍贴底（现有 `writeBottom` 行为不变） |
+| 点击「回到最新」/ 滚回底部 | 锚点释放，恢复跟随 |
+| KeepAlive 切走到设置页再回来（上滑态） | 恢复离开时位置，且后续折叠仍有锚点保护 |
+| 搜索定位到某条历史消息后发生上方高度变化 | 定位点保持，不被折叠拽走 |
+| 用户正在阅读被折叠的执行步骤本身 | 第一层不保证（内容被移除）；不出现错误补偿、不抛错；第二层另案 |
+
+## 3. 方案设计
+
+### 3.1 总体思路
+
+把 `useChatScroll` 里「上拉加载历史时专用」的 `prependPin` 升级为一个一直存在的**阅读锚点**（`readingAnchor`），只在 `userScrolledUp === true` 时工作：
+
+- 上滑态下，锚点记录「视口顶部第一个相交的内容直接子元素」以及它的视口偏移；
+- 每次布局变化（`ResizeObserver` / `MutationObserver` / `handleMarkdownRendered` / `handleScroll` 的塌陷分支）都先调 `restoreReadingAnchor()`：若该内容因上方高度变化偏离了原偏移，就用一次 `scrollTop += delta` 把它拉回原处；
+- 锚点节点仍在时（手动展开/收起、图片撑高等绝大多数场景）走几何对齐，位移为 0；自动折叠导致流式气泡被整棵替换时走降级规则（D6）；
+- 底部跟随态（`userScrolledUp === false`）不建锚点、不还原，完全走现有 `scheduleFollow` / `writeBottom`。
+
+数据流：
+
+```
+用户手势上滑 / pauseFollow / 定位 / 切回
+        │
+        ▼
+stopFollowing() 或 handleScroll 接受滚动 ──► captureReadingAnchor(el)
+        │
+布局变化（RO / MO / markdown-rendered / handleScroll 收缩分支）
+        │
+        ▼
+restoreReadingAnchor()  ── 节点/ id / tail 兜底 ──► scrollTop += delta（programmatic）
+        │
+        ├─► reconcileFollowState()（补偿成功则距底不变，不会误复位）
+        └─► scheduleFollow()（仅跟随态生效）
+```
+
+### 3.2 数据结构与锚点选取
+
+```ts
+interface ReadingAnchor {
+  node: HTMLElement
+  /** 直接子元素的 id（MessageBubble 根节点为 msg-<id>）；无 id 为空串 */
+  id: string
+  /** 锚点顶边相对容器顶边（视口顶部）的偏移，通常 ≤ 0（元素顶部已滚出视口） */
+  offset: number
+  /** 是否列表内最后一个 .message-bubble（尾部兜底用） */
+  tailBubble: boolean
+  /** 锚点下沿相对容器顶边的偏移（尾部兜底对齐用） */
+  bottomOffset: number
+  /** 最近一次观测到的距底距离（尾部兜底的再退路） */
+  distanceFromBottom: number
+  /** 捕获时在 el.children 中的下标，仅用于下一次捕获的扫描起点 */
+  index: number
+}
+```
+
+选取口径与现有 `pinPrependAnchor`（`:127-145`）保持一致并推广：
+
+1. 只在 `userScrolledUp && !disposed && !positionFrozen && !loading && el.clientHeight > 0` 时采集；`typeof el.getBoundingClientRect !== 'function'`（node 测试桩）直接返回。
+2. 从上次 `anchor.index` 附近开始扫 `el.children`（O(1) 常见，最坏 O(子元素数)）：跳过 `isPrependChrome`（`PREPEND_CHROME` 名单不变）与没有 `getBoundingClientRect` 的节点；取第一个 `rect.bottom > rootTop + 1` 的直接子元素作为锚点（完全在视口上方的跳过）。
+3. 计算 `offset = rect.top - rootTop`、`id = node.id || ''`、`bottomOffset = rect.bottom - rootTop`、`distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight`。
+4. `tailBubble`：`node.classList.contains('message-bubble')`，且它在 `el.children` 中位于所有 `.message-bubble` 的最后（MessageBubble 根节点带 `message-bubble` class 与 `id="msg-<id>"`，见 `MessageBubble.vue:2-5/:485-489`）。
+5. 找不到任何相交子元素（空列表/全部在视口上方）→ 释放锚点。
+
+辅助：`refreshAnchorMetrics(el, anchor)` 在锚点保持对齐（delta ≤ 1）时刷新 `offset` / `bottomOffset` / `distanceFromBottom`。流式正文在视口下方增长时（RO 回调）锚点顶边不动，这里只刷新尾部兜底用的数值，不写 `scrollTop`。
+
+### 3.3 采集与释放时机
+
+| 时机 | 动作 | 说明 |
+|---|---|---|
+| `stopFollowing()`（`:265`） | `captureReadingAnchor(el)` | 滚轮/触摸/键盘上滑、`pauseFollow` 进入上滑态时先采一次；后续 `scroll` 会覆盖 |
+| `handleScroll()` 被接受的滚动分支（非 `programmatic`、非恢复期，`:536` 起） | 判定结束后：`userScrolledUp` 为真 → `captureReadingAnchor(el)`；为假 → `releaseReadingAnchor()` | 每次用户滚动后锚点跟随最新视口；贴底复位时释放 |
+| `restoreAfterActivate()`（`:372`） | `userScrolledUp` 分支写回 `savedScrollTop` 后，在同一个 `rAF` 里采集 | KeepAlive 切回后锚点立即可用 |
+| `scrollToMessage()`（`:623`） | `scrollElementToMessage` 后的 `rAF` 里采集 | `stopFollowing` 已在定位前置上滑态；定位落稳后锚住该条 |
+| `resumeFollow()`（`:354`） | `releaseReadingAnchor()` | 显式回到最新，随后贴底 |
+| `beginRestore()` / `cancelRestore()` / `dispose()` / 容器重建 `watch(container)` | `releaseReadingAnchor()` | 会话切换/卸载不残留旧锚点 |
+| 锚点解析失败（D6 ④） | `releaseReadingAnchor()` | 不保留失效引用 |
+
+> 注意：`handleScroll` 的 `programmatic` 分支（`:546-550`）与恢复期分支保持提前返回，不得采集/覆盖锚点——程序写 `scrollTop` 不是用户阅读位置。
+
+### 3.4 还原算法
+
+所有入口统一调用 `restoreReadingAnchor(): boolean`（返回 `true` 表示「有锚点且本次仍有效」）：
+
+```ts
+function restoreReadingAnchor(): boolean {
+  if (disposed || positionFrozen) return false
+  if (!userScrolledUp.value) { releaseReadingAnchor(); return false }
+  const el = container.value
+  const a = readingAnchor
+  if (!el || el.clientHeight <= 0 || !a) return false
+  if (typeof el.getBoundingClientRect !== 'function') return false
+  const rootTop = el.getBoundingClientRect().top
+
+  // 1) 原节点 / 同名 id 重找
+  const target = resolveAnchorTarget(el, a)
+  if (target) {
+    const offsetNow = target.getBoundingClientRect().top - rootTop
+    const delta = offsetNow - a.offset
+    if (Math.abs(delta) > 1) applyReadingScroll(el, el.scrollTop + delta)
+    a.node = target
+    a.offset = target.getBoundingClientRect().top - rootTop
+    a.bottomOffset = target.getBoundingClientRect().bottom - rootTop
+    a.distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    return true
+  }
+
+  // 2) 尾部气泡兜底（active→history 整棵重建、流式临时 id 换成持久化 id）
+  if (a.tailBubble) {
+    const last = findLastMessageBubble(el)
+    if (last) {
+      // 完成态会露出 .message-footer（复制/点踩操作栏，流式态 replyLive 时隐藏，
+      // 见 MessageBubble.vue:208）；从新气泡下沿扣掉它再对齐，避免正文上移一个操作栏高度
+      const footer = last.querySelector('.message-footer')
+      const footerH = footer ? footer.getBoundingClientRect().height : 0
+      const delta = (last.getBoundingClientRect().bottom - footerH - rootTop) - a.bottomOffset
+      if (Math.abs(delta) > 1) applyReadingScroll(el, el.scrollTop + delta)
+      captureReadingAnchor(el) // 按新 DOM 重新锚定（新气泡 id 已稳定）
+      return true
+    }
+    // 再退：保持距底距离
+    const desired = el.scrollHeight - el.clientHeight - a.distanceFromBottom
+    if (Math.abs(desired - el.scrollTop) > 1) applyReadingScroll(el, desired)
+    captureReadingAnchor(el)
+    return true
+  }
+
+  // 3) 节点消失且无从映射：释放锚点，保持现状（交给第二层）
+  releaseReadingAnchor()
+  return false
+}
+
+function resolveAnchorTarget(el: HTMLElement, a: ReadingAnchor): HTMLElement | null {
+  if (a.node.isConnected !== false && (typeof el.contains !== 'function' || el.contains(a.node))) return a.node
+  if (a.id) {
+    for (const child of Array.from(el.children)) {
+      if ((child as HTMLElement).id === a.id) return child as HTMLElement
+    }
+  }
+  return null
+}
+
+/** 写 scrollTop 的统一出口：与 restorePrependPin 同约定 */
+function applyReadingScroll(el: HTMLElement, targetTop: number): void {
+  programmatic = true
+  el.scrollTop = targetTop // 越界由浏览器钳制
+  syncBaseline(el)
+  if (el.clientHeight > 0) savedScrollTop = el.scrollTop
+  requestAnimationFrame(() => { if (!disposed) programmatic = false })
+}
+```
+
+- **方向验证**：上方收缩 H（例如折叠前 `scrollTop=3000`、步骤高 `H=2000`），锚点元素上沿偏移从 `-200` 变成 `-2200`，`delta = -2000`，`scrollTop` 写回 `1000`，视口内文字不动。若用户原本停得更靠下、浏览器已把 `scrollTop` 从 4500 钳到新底 3200（折叠同样 2000px），锚点偏移差 `delta = -700`，`3200 + (-700) = 2500 = 4500 - 2000`，同样回到正确阅读位置。
+- **折叠在视口下方**（读更早历史）：锚点元素位置不变，`delta = 0`，不写 `scrollTop`。
+- **像素阈值**：沿用 `Math.abs(delta) <= 1` 视为已对齐，避免亚像素抖动反复写。
+- **尾部兜底对齐**：锚点是旧流式气泡时，旧 `bottomOffset` 是「正文底边」；完成态新的最后一个 `.message-bubble` 就是最终回复，扣掉新露出的 `.message-footer` 高度后对齐两者下沿——正文原位置保留，折叠在它上方发生多少都不影响；下方新增的 `FileChangePanel` / `ChatDeliveryBar` 等不会被算进来。
+
+### 3.5 与既有逻辑的接线（全部在 `useChatScroll.ts`）
+
+| 位置 | 现状 | 改动 |
+|---|---|---|
+| `prependPin` 变量与 `pinPrependAnchor` / `restorePrependPin` / `trackPrependPinOnScroll`（`:127-220`） | loadOlder 专用：加载前记锚点、滚回新消息时偏移更新/释放 | 删除，并入 `readingAnchor` 与 `captureReadingAnchor` / `restoreReadingAnchor` / `refreshAnchorMetrics`（选取口径、`PREPEND_CHROME` 跳过、偏移追踪逻辑保留） |
+| `compensateOlderLoad`（`:173-195`） | `prependPin` 存在走 `restorePrependPin`，否则按 `scrollHeight` 差补 | 先 `restoreReadingAnchor()`；返回 `true` 则不重复补；否则保留原高度差兜底（无锚点/测试桩场景） |
+| `reconcileFollowState()`（`:280`） | 距底 ≤2px/无滚动范围 → 复位 `userScrolledUp` | 函数本体不动；调用方保证先 `restoreReadingAnchor()`。补偿成功时距底回到原值，自然不会触发复位 |
+| `ResizeObserver` 回调（`:652-664`） | `restorePrependPin(); reconcileFollowState(); scheduleFollow()` | `restoreReadingAnchor(); reconcileFollowState(); scheduleFollow()`；前置的 `clientHeight<=0 → freezePosition` 与 `positionFrozen` 守卫顺序不变 |
+| `MutationObserver` 回调（`:666-677`） | `observeTargets(); restorePrependPin(); reconcileFollowState(); scheduleFollow()` | `observeTargets(); restoreReadingAnchor(); reconcileFollowState(); scheduleFollow()` |
+| `handleMarkdownRendered()`（`:440-448`） | `restorePrependPin(); scheduleFollow(); if (restoring) settleRestore()` | `restorePrependPin` 换成 `restoreReadingAnchor`，其余不变 |
+| `handleScroll()`（`:536-600`） | 内容收缩时按 `contentShrank` 分支可能把 `userScrolledUp` 复位；贴底无条件复位 | **新增前置分支**：`!programmatic && userScrolledUp && 内容收缩（lastScrollHeight >= 0 && el.scrollHeight < lastScrollHeight - 2）` 时先 `restoreReadingAnchor()`；返回 `true` → `syncBaseline(el); noteVisiblePosition(el); return`（视为布局产物：不做贴底复位、不判手势、不触发上拉分页）。返回 `false` 时按原逻辑继续（保持「内容收缩到不足一屏复位按钮」等既有行为） |
+| `restoreAfterActivate()` / `scrollToMessage()` | 写回位置/定位后复位 `programmatic` | 在对应 `rAF` 里补 `captureReadingAnchor(el)`（仅 `userScrolledUp` 时生效） |
+| `resumeFollow` / `beginRestore` / `cancelRestore` / `dispose` / `watch(container)` | 清 `prependPin` 等 | 同步清 `readingAnchor` |
+| `handleScroll()` 正常分支末尾 | `syncBaseline; noteVisiblePosition;` 后续分页逻辑 | 按 D4 在判定结束后采集或释放锚点 |
+
+**为什么 `handleScroll` 也要先还原**：DOM 收缩后浏览器可能在 `ResizeObserver` 回调前就派发一次 scroll（`scrollTop` 被钳制）。若这次 scroll 直接走进现有的 `distanceFromBottom <= AT_BOTTOM_TOLERANCE` 无条件复位（`:556-558`）或 `contentShrank` 分支（`:561-571`），`userScrolledUp` 会在锚点补偿前被置回 `false`，接着 `scheduleFollow` 就贴底。提前到 `handleScroll` 里做「收缩 → 先还原锚点」，可覆盖浏览器时序差异；恢复成功后直接 return，避免同一事件再触发 `loadOlder()`。
+
+### 3.6 性能与数值边界
+
+- 锚点只在 `userScrolledUp === true` 时采集/还原；跟随态（绝大部分流式展示时间）零额外读取。
+- 采集扫描从上次 `index` 向两侧局部调整，通常 1–2 次 `getBoundingClientRect`；`restoreReadingAnchor` 都是先读后写一次 `scrollTop`，不与现有 `programmatic`/rAF 机制叠加写入。
+- 用户上滑阅读时流式内容继续在下方增长：RO 每帧触发 `restoreReadingAnchor`，`delta = 0` 时只更新 metrics，不写 `scrollTop`，不打断阅读。
+- 阈值统一用 1px（与现有 `restorePrependPin` 一致）；写入后重新读取实际 `offset`（被浏览器钳制时以实际值为准），避免反复尝试。
+
+## 4. 改动文件清单
+
+| 文件 | 改动 |
+|---|---|
+| `desktop/src/composables/useChatScroll.ts` | 新增 `ReadingAnchor` 与 `captureReadingAnchor` / `restoreReadingAnchor` / `resolveAnchorTarget` / `findLastMessageBubble` / `applyReadingScroll` / `refreshAnchorMetrics` / `releaseReadingAnchor`；移除 `prependPin` 专用实现并接入上表接线点 |
+| `desktop/src/composables/useChatScroll.test.ts` | 新增「上滑阅读锚定」describe 与布局桩（见 §5） |
+| `changelog/unreleased/2026-12-28-scroll-reading-anchor.md` | 实施时补用户可见说明（“上滑查看回复时执行过程折叠不再把阅读位置跳走”） |
+
+不改：`ChatRoundList.vue`、`useMessageRounds.ts`、`ChatPanel.vue`、`SideChatPanel.vue`、`SubagentChatPanel.vue`、`MessageBubble.vue`、`overflow-anchor: none`、后端、admin、`@mao/contracts`。三个面板共用 `useChatScroll`（`ChatPanel.vue:538`、`SideChatPanel.vue:1043`、`SubagentChatPanel.vue:281`），无需各自接线。
+
+## 5. 测试与验证
+
+### 5.1 单测（`desktop/src/composables/useChatScroll.test.ts`）
+
+沿用 `:770-913` 的布局桩写法（mock `children`、`getBoundingClientRect`、`scrollHeight`、`scrollTop` 钳制、`stubResizeObserver`），新增：
+
+| # | 用例 | 断言 |
+|---|---|---|
+| T1 | 上滑读历史，上方元素仍在但高度收缩 400px（`contentY -= 400`、`scrollHeight -= 400`）后触发 RO | `scrollTop` 减少 400（锚点偏移保持）、`userScrolledUp` 仍为 true |
+| T2 | 上滑在最终回复附近（距底 < 折叠高度），DOM 收缩后浏览器把 `scrollTop` 钳到新底，`handleScroll` 收到 `contentShrank` | 先按锚点还原到原阅读位置；`userScrolledUp` 不复位；不写到底；不调用 `loadOlder` |
+| T3 | 锚点节点被替换但新节点有同名 `id`（模拟历史轮次重建） | 按 `id` 找到并还原原偏移 |
+| T4 | 旧流式气泡（`tailBubble`）被移除、无同名 `id`，新的末尾 `.message-bubble` 出现（含 `.message-footer`） | 新气泡下沿（扣除 footer）对齐旧 `bottomOffset`；`userScrolledUp` 保持 |
+| T5 | T4 中 DOM 里没有新的 `.message-bubble` | 退到保持 `distanceFromBottom` |
+| T6 | 上方收缩发生在视口下方（锚点元素位置不变） | `scrollTop` 不变 |
+| T7 | 跟随态（`userScrolledUp === false`）上方收缩 | 不走锚定，仍按现有 `writeBottom`/`scheduleFollow` 贴底 |
+| T8 | 无锚点（无几何桩）时内容收缩到不足一屏 | 既有「复位正在显示的按钮」行为保持（现有用例继续过） |
+| T9 | 既有 `上拉历史后正文异步撑高仍停在原处` 三条用例 | 合并为通用锚点后结果不变 |
+| T10 | `restoreAfterActivate` 上滑分支写回位置后触发上方收缩 | 锚点生效，位置不被折叠带走 |
+
+### 5.2 手动验收（桌面端开发态）
+
+1. 发起一个会持续执行多层工具的会话；在最终回复流式出现后上滑停在回复中部，等待执行完成触发折叠 → 回复文字在屏幕原位不动，按钮仍显示「回到最新」。
+2. 同上，上滑停在回复最底部附近（距底小于折叠高度）→ 不跳到最底。
+3. 上滑停在更早的历史轮次，等待本轮完成折叠 → 视口不抖、不动。
+4. 上滑态点开/收起上方某个「已执行 N 个步骤」→ 当前正文位置不动。
+5. 底部跟随态完成折叠 → 仍自动停在底部。
+6. 边路任务面板与子代理面板重复 1–2（共用 `useChatScroll`）。
+
+### 5.3 命令
+
+```bash
+cd desktop
+npx vitest run src/composables/useChatScroll.test.ts
+npx vitest run
+npm run build   # vue-tsc -b + vite build + chunk checks
+```
+
+## 6. 风险与边界
+
+- **正在阅读被折叠的步骤本身**：内容被移除，任何锚定都无法保留；锚点是流式气泡（`tailBubble`）时会落到尾部兜底（视口趋向新的底部），非尾部时释放锚点保持现状。第一层不承诺此场景，留待第二层「正在读过程/当前轮暂不折叠」处理。
+- **完成态动作栏导致的小位移**：流式气泡不含 `.message-footer`，完成态最终回复会露出复制/点踩操作栏；尾部兜底已按 footer 高度扣除。若后续 `MessageBubble` 结构变化（footer 不在气泡内末尾或改 class），需要同步 `findLastMessageBubble` 的下沿计算，否则正文会出现最多一个操作栏高度的偏差。
+- **锚点是直接子元素粒度**：只有直接子元素整棵被替换且非末尾气泡时才无法映射（D6 ④）；按 id 的重找覆盖手动折叠/展开、压缩分隔线、已有消息重排等场景。
+- **测试环境无布局引擎**：所有几何逻辑通过 `:770-913` 的布局桩单测覆盖；`typeof el.getBoundingClientRect !== 'function'` 时静默降级，不能影响现有 913 行单测里无几何桩的用例。
+- **不改变跟随态**：`userScrolledUp === false` 时锚点不工作，`reconcileFollowState` / `writeBottom` 行为与现状完全一致。
+
