@@ -16,6 +16,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const WebSocket = require('ws')
+const { prepareRelayShellPrompt, cleanupRelayShellPrompt } = require('./localShell.cjs')
 
 /**
  * node-pty 的 spawn-helper / winpty-agent.exe 可能被 npm / 打包落成不可执行
@@ -135,7 +136,7 @@ class TerminalHost {
   constructor(deps) {
     this.deps = deps
     this.log = deps.log ?? ((level, msg) => { console.log(`[terminal-host] ${level} ${msg}`) })
-    /** @type {Map<string, {pty: object, shell: string, cwd: string}>} */
+    /** @type {Map<string, {pty: object, shell: string, cwd: string, promptDir?: string|null}>} */
     this.terminals = new Map()
     this.socket = null
     this.connected = false
@@ -376,6 +377,7 @@ class TerminalHost {
       this.send({ type: 'open_failed', terminalId, code: 'CWD_MISSING' })
       return
     }
+    let promptDir = null
     try {
       const baseEnv = this.deps.buildEnv ? await this.deps.buildEnv() : { ...process.env }
       // 服务端随 open 帧下发的会话 shell 环境包（技术方案 2026-12-04）：中继 PTY 与 CLOUD 终端同注入面。
@@ -392,23 +394,37 @@ class TerminalHost {
       // 否则 vim / 颜色全部退化（§4.6 评审补充）
       const env = { ...baseEnv, ...sessionEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
       const shell = detectShell(process.platform)
-      const ptyProcess = this.pty.spawn(shell, [], {
+      // 中继终端统一提示符（技术方案 2026-12-28）：每终端临时启动配置，失败只 warn 并退回原生 shell。
+      let args = []
+      let spawnEnv = env
+      try {
+        const prepared = prepareRelayShellPrompt(shell, env)
+        args = prepared.args
+        spawnEnv = prepared.env
+        promptDir = prepared.promptDir
+      } catch (e) {
+        this.log('warn', `shell prompt prepare failed for ${terminalId}: ${e?.message ?? e}`)
+      }
+      const ptyProcess = this.pty.spawn(shell, args, {
         name: 'xterm-256color',
         cols,
         rows,
         cwd,
-        env,
+        env: spawnEnv,
       })
-      this.terminals.set(terminalId, { pty: ptyProcess, shell, cwd })
+      this.terminals.set(terminalId, { pty: ptyProcess, shell, cwd, promptDir })
       ptyProcess.onData((data) => this.sendOutput(terminalId, data))
       ptyProcess.onExit(({ exitCode }) => {
-        // 已被 kill/exit 移除时是空操作；这里统一移除并上送退出帧
+        // 已被 kill/exit 移除时是空操作；这里统一移除、清理临时配置并上送退出帧
+        const session = this.terminals.get(terminalId)
         if (this.terminals.delete(terminalId)) {
+          cleanupRelayShellPrompt(session?.promptDir)
           this.send({ type: 'exit', terminalId, exitCode: Number(exitCode) || 0 })
         }
       })
       this.send({ type: 'opened', terminalId, shell, cwd })
     } catch (e) {
+      cleanupRelayShellPrompt(promptDir)
       this.log('warn', `spawn failed for ${terminalId}: ${e?.message ?? e}`)
       this.send({ type: 'open_failed', terminalId, code: 'SPAWN_FAILED' })
     }
@@ -437,6 +453,7 @@ class TerminalHost {
     } catch { /* 已退出 */ }
     this.terminals.delete(terminalId)
     this.dropped.delete(terminalId)
+    cleanupRelayShellPrompt(session.promptDir)
     this.send({ type: 'exit', terminalId, exitCode: 0 })
   }
 
@@ -487,6 +504,7 @@ class TerminalHost {
       } catch { /* 已退出 */ }
       this.terminals.delete(terminalId)
       this.dropped.delete(terminalId)
+      cleanupRelayShellPrompt(session.promptDir)
     }
   }
 

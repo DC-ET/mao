@@ -1073,6 +1073,155 @@ function createLocalShellRuntime(options = {}) {
   }
 }
 
+const RELAY_PROMPT_SESSION_TAG = '[${MAO_SESSION_ID:-session}]'
+
+/**
+ * 按 shell 基名分类中继提示符支持的 shell：bash / zsh / sh（含 dash）。
+ * Windows 不支持（PowerShell / cmd 无 POSIX rcfile / ENV 语义）；未知 shell 不注入。
+ */
+function classifyRelayShell(shell) {
+  if (process.platform === 'win32') return null
+  const base = path.basename(String(shell || '').replace(/\\/g, '/')).toLowerCase()
+  if (base === 'bash') return 'bash'
+  if (base === 'zsh') return 'zsh'
+  if (base === 'sh' || base === 'dash') return 'sh'
+  return null
+}
+
+function writeRelayPromptFile(file, content) {
+  fs.writeFileSync(file, content, { encoding: 'utf8', mode: 0o600 })
+  try {
+    fs.chmodSync(file, 0o600)
+  } catch { /* non-posix */ }
+}
+
+function buildBashRelayRc() {
+  return [
+    '# Mao relay terminal temporary rc (auto-generated; do not edit)',
+    // 桌面 buildShellEnv 会传 PS1=''；先给非空占位，避免用户 .bashrc 的
+    // `[ -z "$PS1" ] && return` 提前返回导致 alias / 配置丢失。
+    "PS1='mao'",
+    'if [ -f "$HOME/.bashrc" ]; then',
+    '  . "$HOME/.bashrc"',
+    'fi',
+    `PS1='\\[\\e[36m\\]${RELAY_PROMPT_SESSION_TAG}\\[\\e[0m\\] \\w \\$ '`,
+    '',
+  ].join('\n')
+}
+
+function buildZshRelayZshenv(tmpDir) {
+  return [
+    '# Mao relay terminal temporary zshenv (auto-generated; do not edit)',
+    // 先按用户原来的 ZDOTDIR / HOME 加载 .zshenv，并记录用户配置最终确定的 ZDOTDIR；
+    // 再把 ZDOTDIR 钉回临时目录，保证接着读临时 .zshrc。
+    'if [ -n "${MAO_ORIG_ZDOTDIR:-}" ]; then',
+    '  ZDOTDIR="$MAO_ORIG_ZDOTDIR"',
+    '  [ -f "$ZDOTDIR/.zshenv" ] && . "$ZDOTDIR/.zshenv"',
+    'else',
+    '  unset ZDOTDIR',
+    '  [ -f "$HOME/.zshenv" ] && . "$HOME/.zshenv"',
+    'fi',
+    'MAO_USER_ZDOTDIR="${ZDOTDIR:-}"',
+    `ZDOTDIR=${shellSingleQuote(tmpDir)}`,
+    '',
+  ].join('\n')
+}
+
+function buildZshRelayRc() {
+  return [
+    '# Mao relay terminal temporary zshrc (auto-generated; do not edit)',
+    // 先把 ZDOTDIR 还原为用户原值（未设则 unset）：用户 .zshrc 里引用 $ZDOTDIR 的路径正确，
+    // 子孙 zsh 也不会继承临时目录（终端退出后临时目录会被删掉）。
+    'if [ -n "${MAO_USER_ZDOTDIR:-}" ]; then',
+    '  ZDOTDIR="$MAO_USER_ZDOTDIR"',
+    '  export ZDOTDIR',
+    '  [ -f "$ZDOTDIR/.zshrc" ] && . "$ZDOTDIR/.zshrc"',
+    'else',
+    '  unset ZDOTDIR',
+    '  [ -f "$HOME/.zshrc" ] && . "$HOME/.zshrc"',
+    'fi',
+    'setopt prompt_subst',
+    `PROMPT='%F{cyan}${RELAY_PROMPT_SESSION_TAG}%f %~ %(!.#.$) '`,
+    '',
+  ].join('\n')
+}
+
+function buildShRelayEnv() {
+  return [
+    '# Mao relay terminal temporary ENV (auto-generated; do not edit)',
+    'if [ -n "${MAO_ORIG_ENV:-}" ] && [ -f "$MAO_ORIG_ENV" ]; then',
+    '  . "$MAO_ORIG_ENV"',
+    'fi',
+    'if [ "$(id -u)" = "0" ]; then',
+    `  PS1='${RELAY_PROMPT_SESSION_TAG} $PWD # '`,
+    'else',
+    `  PS1='${RELAY_PROMPT_SESSION_TAG} $PWD $ '`,
+    'fi',
+    // 还原 ENV，避免嵌套交互 sh 继续指向终端退出后会删除的临时文件。
+    'if [ -n "${MAO_ORIG_ENV:-}" ]; then',
+    '  ENV="$MAO_ORIG_ENV"',
+    '  export ENV',
+    'else',
+    '  unset ENV',
+    'fi',
+    '',
+  ].join('\n')
+}
+
+/**
+ * 为中继终端生成每终端临时的启动配置（提示符统一为 [会话 ID] 当前目录）。
+ * 不修改用户 dotfiles，不修改 shell 选择；不支持的 shell 原样返回。
+ * 任何异常会先清理已建临时目录再抛出，由调用方降级为原样 spawn。
+ * @param {string} shell
+ * @param {object} env 已合并会话环境包后的 spawn env
+ * @returns {{ args: string[], env: object, promptDir: string | null }}
+ */
+function prepareRelayShellPrompt(shell, env) {
+  const baseEnv = { ...(env || {}) }
+  const kind = classifyRelayShell(shell)
+  if (kind == null) return { args: [], env: baseEnv, promptDir: null }
+
+  let dir = null
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-term-'))
+    try {
+      fs.chmodSync(dir, 0o700)
+    } catch { /* non-posix */ }
+    const nextEnv = { ...baseEnv }
+    let args = []
+
+    if (kind === 'bash') {
+      const rcPath = path.join(dir, 'bashrc')
+      writeRelayPromptFile(rcPath, buildBashRelayRc())
+      args = ['--rcfile', rcPath, '-i']
+    } else if (kind === 'zsh') {
+      const origZdotdir = typeof baseEnv.ZDOTDIR === 'string' ? baseEnv.ZDOTDIR : ''
+      writeRelayPromptFile(path.join(dir, '.zshenv'), buildZshRelayZshenv(dir))
+      writeRelayPromptFile(path.join(dir, '.zshrc'), buildZshRelayRc())
+      nextEnv.ZDOTDIR = dir
+      nextEnv.MAO_ORIG_ZDOTDIR = origZdotdir
+    } else {
+      const origEnv = typeof baseEnv.ENV === 'string' ? baseEnv.ENV : ''
+      const envPath = path.join(dir, 'env')
+      writeRelayPromptFile(envPath, buildShRelayEnv())
+      nextEnv.ENV = envPath
+      nextEnv.MAO_ORIG_ENV = origEnv
+    }
+    return { args, env: nextEnv, promptDir: dir }
+  } catch (e) {
+    if (dir != null) cleanupRelayShellPrompt(dir)
+    throw e
+  }
+}
+
+/** 清理中继终端临时启动配置目录；null / 重复调用安全，失败不抛出。 */
+function cleanupRelayShellPrompt(promptDir) {
+  if (!promptDir || typeof promptDir !== 'string') return
+  try {
+    fs.rmSync(promptDir, { recursive: true, force: true })
+  } catch { /* best effort */ }
+}
+
 module.exports = {
   createLocalShellRuntime,
   shellSingleQuote,
@@ -1082,6 +1231,9 @@ module.exports = {
   writeAskpassScript,
   mergeSessionShellEnv,
   applySessionShellEnv,
+  classifyRelayShell,
+  prepareRelayShellPrompt,
+  cleanupRelayShellPrompt,
   SHELL_ENV_MANAGED_KEYS,
   MAX_COMMAND_LENGTH,
   DEFAULT_EXEC_YIELD_MS,
