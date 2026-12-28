@@ -6,7 +6,7 @@
  * 下游 resolveWindows 无需感知周期种类。口径与 resolveWindows 一致：
  * Asia/Shanghai 日历日、周一为一周起点、闭区间。
  */
-import { addDaysYmd, shanghaiYmd } from '../common/json.js';
+import { addDaysYmd, isValidYmd, shanghaiYmd } from '../common/json.js';
 
 /** 语义统计周期；滚动窗口仍由调用方直接给 days。 */
 export type AnalyticsRange =
@@ -34,8 +34,6 @@ export function parseAnalyticsRange(value: unknown): AnalyticsRange | null {
     ? (value as AnalyticsRange)
     : null;
 }
-
-const YMD_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function daysBetween(fromYmd: string, toYmd: string): number {
   const [fy, fm, fd] = fromYmd.split('-').map(Number);
@@ -93,7 +91,7 @@ export function resolveAnalyticsRange(
     case 'custom': {
       const start = dateRange?.start;
       const end = dateRange?.end;
-      if (!start || !end || !YMD_PATTERN.test(start) || !YMD_PATTERN.test(end)) return null;
+      if (!start || !end || !isValidYmd(start) || !isValidYmd(end)) return null;
       if (daysBetween(start, end) < 0) return null;
       return { days: daysBetween(start, end) + 1, endOffset: daysBetween(end, today) };
     }

@@ -73,7 +73,9 @@ export function assertSafeFileName(name: string): string {
   ) {
     fail(`非法文件名: ${name || '(空)'}`);
   }
-  const ext = extname(name).toLowerCase();
+  const lower = name.toLowerCase();
+  // 复合后缀 .tar.gz 的 extname() 只取最后一段 .gz，需先整体识别再单后缀判断
+  const ext = lower.endsWith('.tar.gz') ? '.tar.gz' : extname(lower);
   if (!ALLOWED_EXTENSIONS.has(ext)) fail(`不支持的文件类型: ${ext || name}`);
   return name;
 }

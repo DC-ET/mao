@@ -103,7 +103,10 @@ function lastMonthRangeYmd(today: string): { start: string; end: string } {
 const YMD_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 export function isValidYmd(value: unknown): value is string {
-  return typeof value === 'string' && YMD_PATTERN.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+  if (typeof value !== 'string' || !YMD_PATTERN.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const utc = new Date(Date.UTC(year, month - 1, day))
+  return utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day
 }
 
 /**

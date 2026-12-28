@@ -11,8 +11,10 @@ import { describe, expect, it, vi } from 'vitest';
  * - BUG-2 weixin splitTextForWeixin 按 code point 累积字节，不再切断代理对
  * - BUG-5 glob_search 不可读子目录跳过续扫（根目录不可读仍整体报错）
  *
- * 仍未修复，以 it.fails 留档（二次复核降级为低价值，详见 review 文档「复核移除记录」，修复后转正）：
- * - BUG-3 admin analytics custom 区间只过正则不校验日历日（admin 前端已守，仅手写 API 可达）
+ * 后续已修复并转正为回归（2026-12-28）：
+ * - BUG-3 admin analytics custom 区间补真实日历日校验（复用 common/json.ts isValidYmd）
+ *
+ * 仍未修复，以 it.fails 留档（详见 review 文档「复核移除记录」，修复后转正）：
  * - BUG-4 glob_search total_matched 截断口径（与 grep_search 共有的命名/语义问题，需两工具同改）
  *
  * BUG-6（zipSkillsForLocal archiver 无 error 监听）：其宿主为无任何调用方的死代码，已于 2026-11-13
@@ -220,11 +222,11 @@ describe('BUG-2 splitTextForWeixin 不切断代理对（回归）', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// BUG-3 analytics custom 区间不校验日历日（未修复，留档）
+// BUG-3 analytics custom 区间不校验日历日（2026-12-28 已修复，回归）
 // ────────────────────────────────────────────────────────────────────────────
 
 describe('BUG-3 analytics custom 区间不校验真实日历日', () => {
-  bugIt('2026-02-30 应拒绝（回落默认窗口），而非按溢出日 03-02 漂移', () => {
+  it('2026-02-30 应拒绝（回落默认窗口），而非按溢出日 03-02 漂移', () => {
     // 仓库契约：common/json.ts isValidYmd 明确拒绝 2026-02-30（Date.UTC 溢出到别的日子）
     expect(isValidYmd('2026-02-30')).toBe(false);
     expect(resolveAnalyticsRange('custom', { start: '2026-02-30', end: '2026-02-30' }, '2026-03-10')).toBeNull();

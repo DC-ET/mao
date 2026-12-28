@@ -141,8 +141,8 @@ mao model ecp-availability --json
 | `--provider` | 否 | 字符串 | — | 提供商 | `provider` |
 | `--status` | 否 | 整数 | — | 状态 | `status` |
 | `--model-type` | 否 | 字符串 | — | `text` / `image` / `audio` / `decision` | `modelType` |
-| `--supports-vision` | 否 | 整数 | — | 是否支持视觉 `0/1` | `supportsVision` |
-| `--is-default` | 否 | 整数 | — | 是否默认 `0/1` | `isDefault` |
+| `--supports-vision` | 否 | `0`/`1`（可裸写） | — | 是否支持视觉（裸开关等价 `1`） | `supportsVision` |
+| `--is-default` | 否 | `0`/`1`（可裸写） | — | 是否默认（裸开关等价 `1`） | `isDefault` |
 | `--client-visible` | 否 | 整数 | — | 客户端可选 `0/1`（`0` = 仅管理端） | `clientVisible` |
 
 `GET /models`

@@ -47,6 +47,8 @@ export function useForkPreview(options: {
     if (!sid || !enabled.value) return
     const gen = ++generation
     loading.value = true
+    // 新代次没有在途翻页请求：清掉上一代遗留的 loadingOlder，避免旧请求被丢弃后状态永久卡住
+    loadingOlder.value = false
     try {
       const { data } = await fetchSessionForkPreview(sid, {
         roundLimit: 5,
@@ -79,7 +81,7 @@ export function useForkPreview(options: {
 
   async function loadOlder(): Promise<boolean> {
     const sid = options.sourceSessionId.value
-    if (!sid || loadingOlder.value || !hasMore.value || !nextBeforeMessageId.value) return false
+    if (!sid || loading.value || loadingOlder.value || !hasMore.value || !nextBeforeMessageId.value) return false
     const gen = generation
     loadingOlder.value = true
     try {
