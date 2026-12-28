@@ -1,6 +1,6 @@
 # 本地任务文件管理写操作与上传技术方案（LOCAL 会话远程文件管理）
 
-- 状态：草案（2026-12-28，待评审；§3 决策为拟定口径，评审通过后定案）
+- 状态：定稿（2026-12-28 评审确认：D7=A 不做 3044、D10=B 上传与六操作同批交付、D13=A 服务端路径归一；待实施）
 - 日期：2026-12-28
 - 关联方案：
   - [2026-11-17-local-file-tree-remote-proxy-technical-design.md](../2026-11/2026-11-17-local-file-tree-remote-proxy-technical-design.md)（**前置依赖**：`file_op_request / file_op_result` 通道、能力声明与分层投递、`sendToFileCapableDevice`；本方案是其 §2.2 排除、§9-2 列为 P2 的「写操作远程化」的立项）
@@ -18,7 +18,7 @@
   - 设备端已有写原语但**不可直接复用**：`desktop/electron/localFileIpc.cjs:308 local-write-file` / `:320 local-edit-file` 走 `requestToolApproval`（每次审批）且 `resolveWorkspacePath` 对绝对路径直通；CLI `write_file` 工具走宽松路径解析（允许写工作区外）。都不是「仅会话工作区内、无审批、文件管理语义」的写入口
   - 前端写链路（全部复用、零改动或一行改动）：`desktop/src/composables/workspace-file-write.ts`（7 个写 API；`scopeFields` `:145-147` 有 `workspacePath` 用 `workspacePath` 否则 `sessionId`；`SKIP_BUSINESS_CODES=[3044,3045]`；`withPrompts` 处理 3045 覆盖确认 / 3044 强制面板；`timeout:0`）；`workspace-upload-queue.ts`（XHR multipart 上传队列）；`FileManagerPanel.vue`（`ensureWritable` `:459`、`handleFiles` `:711`，对模式无门控）/ `FileTree.vue:229 canWrite = executionMode==='CLOUD'`（LOCAL 隐藏写菜单）
   - WS 帧上限：服务端 `/ws/stream` 入站 `maxPayload: 4MB`（`backend-ts/src/session/ws/attach-websocket.ts:27`，2026-12 为直播 1080p 提高，旧文档的 1MB 已过时）；CLI `ws` 客户端默认 100MB；桌面为浏览器 WebSocket（无显式上限）。**限制只作用于设备→服务端方向**（回帧），服务端→设备请求帧不受 4MB 约束
-  - 票据先例：`SendDownloadTicketService`（`backend-ts/src/file/send-download-ticket.service.ts`）无状态 HMAC 票据（`issue(fileId,userId)` / `verify` → `{fileId,userId,expiresAt}`），上传 P2 复用同范式
+  - 票据先例：`SendDownloadTicketService`（`backend-ts/src/file/send-download-ticket.service.ts`）无状态 HMAC 票据（`issue(fileId,userId)` / `verify` → `{fileId,userId,expiresAt}`），上传复用同范式
   - 上传 multipart：`readWorkspaceUpload`（`file.routes.ts:1176`，`part.toBuffer()` 全量读入）；全局限制 `file.maxSizeMb`（默认 1024MB）/ 500 files；`getUploadBaseUrl`（`upload.baseUrl` 设置）
 
 - 本方案定位：让 **LOCAL 会话的「文件管理」页签与侧边栏文件树支持与 CLOUD 对等的写操作**（新建文件/文件夹、重命名、删除、移动、复制、上传）。文件仍在用户设备上，服务端不碰设备路径：**复用 `file_op_request / file_op_result` 通道，服务端按 `executionMode` 分流到「委托绑定执行端设备执行」**，设备端（Electron 主进程 / mao-agent）在会话工作区内执行并回包。**不做**服务端直读写设备路径、不做未绑定会话的广播猜测、不做工具审批、不做 Agent 写冲突 3044（设备端无服务端锁的对等物，见 D7）。
@@ -58,15 +58,15 @@
 
 **P1（核心，六操作，不含上传）**
 
-1. **服务端 7 个写端点对 LOCAL 分流**：`/v1/files/workspace-mkdir|write|rename|move|delete|copy`（+ upload 的 P2 见 §4.5）；`resolveWriteTarget` 按 `executionMode` 分流到新 `LocalWorkspaceWriteService`；CLOUD 分支与 `workspacePath`（云端受管目录）分支原样不动。
-2. **`RemoteFileOp` 扩展**：`'list'|'read'|'search'|'files'` + `'mkdir'|'write'|'rename'|'move'|'delete'|'copy'`（P2 + `'upload'`）；超时档、能力分层投递、`file_op_result` 携带错误码 `code`。
+1. **服务端 7 个写端点对 LOCAL 分流**：`/v1/files/workspace-mkdir|write|rename|move|delete|copy`（含 upload，见 §4.5）；`resolveWriteTarget` 按 `executionMode` 分流到新 `LocalWorkspaceWriteService`；CLOUD 分支与 `workspacePath`（云端受管目录）分支原样不动。
+2. **`RemoteFileOp` 扩展**：`'list'|'read'|'search'|'files'` + `'mkdir'|'write'|'rename'|'move'|'delete'|'copy'` + `'upload'`；超时档、能力分层投递、`file_op_result` 携带错误码 `code`。
 3. **设备端桌面实现**：新 IPC `local-workspace-write` + 新可单测模块 `desktop/electron/localWorkspaceWrite.cjs`（containment + 六操作语义对齐 `workspace-write.service.ts`）；renderer `local-file-op.ts` 扩展写 op 分支与 `code` 透传；preload + `electron.d.ts` 同步。
 4. **设备端 CLI 实现**：`agent-cli/src/local/file-ops.ts` 扩展六写 op（复用 executor 层 `resolveWorkspace` 信任收窄 + `isWorkspaceWithin` realpath containment）；`FILE_OP_CAPABILITIES` 加 `file_op_write`。
 5. **能力声明 `file_op_write`**：新桌面 / 新 CLI 在 auth 帧声明；`sendToFileCapableDevice` 增加 capability 参数，写 op 仅投给声明了 `file_op_write` 的连接（无 legacy 回退）；旧执行端（只声明 `file_op` 或未声明）→ 立即返回升级文案，不投递、不白等超时。
 6. **活动记录**：服务端成功后写 `session_activity`（`type=file_user_write`，`detail_json={actor:'user',op,...}`，summary 复用 `OP_LABEL` 文案）；失败不记——与 CLOUD `WorkspaceWriteService.record` 完全同形。
 7. **前端放开**：`FileTree.vue` 的 `canWrite` 去掉 CLOUD 限定（`executionMode === 'CLOUD'` → 有会话 id 即可，同时兼容 LOCAL）；`FileManagerPanel.vue` 无需改动（写入口与交互全在）；3045 覆盖确认 / 删除强确认 / 剪贴板 / 拖拽 / 写后刷新 / tab 校正 / 上传队列全部复用现码。
 8. **错误码透传**：设备端失败回帧带 `code`（3045 目标已存在 / 2001 参数校验 / 1002 越界拒绝），服务端 `complete` 转 `BusinessException(code, message)`；前端 `withPrompts` 对 3045 弹覆盖确认、重放 `overwrite=true`（现码）。
-9. **上传（P2，§4.5）**：`/v1/files/workspace-upload` LOCAL 分流：服务端暂存 + HMAC 票据 URL + WS `op='upload'` → 设备 HTTP 拉取流式写盘 → 回结果 → 清理暂存；沿用覆盖确认与队列。
+9. **上传（§4.5，与六操作同批交付）**：`/v1/files/workspace-upload` LOCAL 分流：服务端暂存 + HMAC 票据 URL + WS `op='upload'` → 设备 HTTP 拉取流式写盘 → 回结果 → 清理暂存；沿用覆盖确认与队列。
 10. **文档**：CHANGELOG、`skills/mao-cli/reference/desktop.md` / `mao-agent.md` LOCAL 段落、2026-11-17 方案 §9-2 回链本方案。
 
 ### 2.2 不做的（本期明确排除）
@@ -85,19 +85,19 @@
 
 | # | 决策点 | 拟定 | 落选项与理由 |
 |---|---|---|---|
-| D1 | 通道 | **复用 `file_op_request / file_op_result`**，扩展 op 枚举（六写 + P2 上传） | 请求-响应短连接与写操作一一对应；`RemoteFileProxyService` 的 pending / 超时 / `failAllForSocket` / 归一化 / 能力分层投递全部现成。不借道 `tool_execute`（会进审批评估、工具卡、`persistToolResult`） |
+| D1 | 通道 | **复用 `file_op_request / file_op_result`**，扩展 op 枚举（六写 + 上传） | 请求-响应短连接与写操作一一对应；`RemoteFileProxyService` 的 pending / 超时 / `failAllForSocket` / 归一化 / 能力分层投递全部现成。不借道 `tool_execute`（会进审批评估、工具卡、`persistToolResult`） |
 | D2 | 服务端分流 | **复用既有 `/v1/files/workspace-*` URL**，`resolveWriteTarget` 按 `executionMode` 分流 | 前端写封装（`workspace-file-write.ts` 7 个 API）、覆盖/强制面板、上传队列、刷新全部零改动；CLOUD 路径隔离在原分支内，回归面最小。备选「新 `/files/local-workspace-*` 端点族」被否：前端要按模式分叉 URL 与两套 DTO |
 | D3 | 能力声明 | auth `capabilities` 新增 **`file_op_write`**；写 op 仅投声明了它的连接；无 legacy 回退 | 旧桌面（11-17/11-18 版本）有 `file_op` handler 但 `runOp` 对新 op 回「不支持的文件操作类型: mkdir」——能回错误但文案误导、且白占一次往返。用能力位在服务端立即给出「请升级桌面客户端或 mao-agent」的准确文案。`file_op`（读）的档序与 legacy 回退完全不动 |
 | D4 | 设备端入口 | 桌面：**新 IPC `local-workspace-write`** + 新模块 `localWorkspaceWrite.cjs`；CLI：`file-ops.ts` 扩写 op | 不复用 `local-write-file` / `local-edit-file`（走 `requestToolApproval` 每次审批 + `resolveWorkspacePath` 绝对路径直通），也不复用它俩的 `currentWorkspace` 侧写行为（`tool-execute` 会改全局状态，文件管理写不得有副作用）。新入口在 main 内自做 containment，可单测 |
 | D5 | 安全边界 | **双层校验**：服务端前置（路径语法 / newName / 内容大小 / 根保护）+ 设备端 realpath containment + symlink 规则 + 类型互斥 + 原子写 | 设备端不信任服务端下发路径（与 `localWorkspaceRead` / `isWorkspaceWithin` 同口径）；服务端前置挡掉明显非法请求不浪费 WS 往返；桌面不得用 `resolveWorkspacePath`（绝对路径直通） |
 | D6 | 审批 | **不走工具审批**（`requestToolApproval` / `evaluateApproval` 皆不经过）；删除强确认在前端 UI | 用户主动操作自己的设备文件（与 CLOUD 文件管理无审批、远程终端「本人登录可开 shell 不走审批」的既有信任模型一致）。信任门槛 = `requireUserId` + `requireOwnedSession` + 绑定设备；删除确认框（列路径 + 不可恢复）是唯一防线，与 CLOUD 同款 |
-| D7 | Agent 写冲突（3044） | **LOCAL 不做**；`force` 参数兼容接收（不产生 3044） | CLOUD 的 3044 来自服务端进程内 `file-write-lock`（Agent `write_file/edit_file` 在服务端执行时登记在途）。LOCAL 的 Agent 工具与用户写都在设备端**同一 JS 进程**（Electron main / CLI daemon），写盘是同步/原子（tmp+rename），没有可观测的跨请求在途窗口；要做得为一套进程内锁改 `handleLocalWriteFile` / CLI 工具链，收益不抵成本。差异写入 §9 开放问题 |
+| D7 | Agent 写冲突（3044） | **LOCAL 不做（评审确认 A）**；`force` 参数兼容接收（不产生 3044） | CLOUD 的 3044 来自服务端进程内 `file-write-lock`（Agent `write_file/edit_file` 在服务端执行时登记在途）。LOCAL 的 Agent 工具与用户写都在设备端**同一 JS 进程**（Electron main / CLI daemon），写盘是同步/原子（tmp+rename），没有可观测的跨请求在途窗口；要做得为一套进程内锁改 `handleLocalWriteFile` / CLI 工具链，收益不抵成本。差异写入 §9 开放问题 |
 | D8 | 活动记录 | **服务端统一记**：委托成功后 `activityService.record(..., 'file_user_write', target, '用户...', {actor:'user',op,...}, 'SUCCESS', null)` | 与 CLOUD `WorkspaceWriteService.record` 同表同行同文案（`OP_LABEL` 导出复用）；rename/move/copy 的 target 为 `from → to`；upload 为 dir。设备端不落库 |
-| D9 | 超时 | 写 op 独立档：`mkdir/write/rename` 30s、`move/delete` 60s、`copy` 300s、`upload` 600s（P2）；读 op 15s/30s 不变 | 写 op 含盘上 IO（copy 上限 2GB / 10000 项）；`RemoteFileProxyService` 的 `OP_TIMEOUT_MS` 扩展即可；超时后 `completeToolRequestError` 语义同既有 |
-| D10 | 上传（P2） | **服务端暂存 + 设备 HTTP 拉取**：multipart 前端不变；服务端落盘暂存 → 复用 `SendDownloadTicketService` 的 HMAC 票据范式（独立实例或增可选 TTL；本场景 TTL 10 分钟）的 URL → WS `op='upload'` → 设备流式 GET 写盘（临时文件 + rename）→ 回结果 → 清理 | 沿用 11-17 §9-2 原文方向「服务端暂存 → 设备拉取写入」；备选「WS 分片推送」会占满共享会话流、要另做流控；「base64 塞请求帧」大文件不可行。票据无状态、绑定单文件 + userId + TTL |
+| D9 | 超时 | 写 op 独立档：`mkdir/write/rename` 30s、`move/delete` 60s、`copy` 300s、`upload` 600s；读 op 15s/30s 不变 | 写 op 含盘上 IO（copy 上限 2GB / 10000 项）；`RemoteFileProxyService` 的 `OP_TIMEOUT_MS` 扩展即可；超时后 `completeToolRequestError` 语义同既有 |
+| D10 | 上传（评审确认 B：与六操作同批交付） | **服务端暂存 + 设备 HTTP 拉取**：multipart 前端不变；服务端落盘暂存 → 复用 `SendDownloadTicketService` 的 HMAC 票据范式（独立实例或增可选 TTL；本场景 TTL 10 分钟）的 URL → WS `op='upload'` → 设备流式 GET 写盘（临时文件 + rename）→ 回结果 → 清理 | 沿用 11-17 §9-2 原文方向「服务端暂存 → 设备拉取写入」；备选「WS 分片推送」会占满共享会话流、要另做流控；「base64 塞请求帧」大文件不可行。票据无状态、绑定单文件 + userId + TTL |
 | D11 | 发布顺序 | **backend-ts → desktop dist → mao-agent** | 新后端先就绪（旧执行端被能力位挡住、给升级文案）；新桌面/新 CLI 连旧后端不会收到新 op（写端点仍返回现状「本地模式不支持…」）；无坏状态 |
 | D12 | 未绑定 / 离线文案 | 未绑定沿用 `REMOTE_FILE_UNBOUND_MESSAGE`（「请在桌面客户端打开一次完成登记」）；离线/旧版文案按写场景给出独立中文串（§4.1.3） | 与读侧文案体系一致、用户可行动；不改绑定语义（11-05「创建即绑定、不可改绑」） |
-| D13 | 路径归一 | 服务端把入参路径**统一 `\` → `/` 后校验与下发**（拒绝对路径 / `..` / 空段 / `:` / NUL）；设备端按 `/` 分段 `path.resolve(workspace, ...segments)` | Windows 设备 `listDirectory` 返回 `path.relative` 的 `\` 分隔路径（`localFileIpc.cjs`），读侧 `resolveWithinWorkspace` 已双分隔符兼容；写侧若服务端只认 `/`，Windows LOCAL 会全挂。统一到 `/` 是最小兼容面（POSIX 上含 `\` 的文件名属边缘，与 CLOUD `joinRelative` 拆 `/|\\` 同口径） |
+| D13 | 路径归一 | **评审确认 A**：服务端把入参路径**统一 `\` → `/` 后校验与下发**（拒绝对路径 / `..` / 空段 / `:` / NUL）；设备端按 `/` 分段 `path.resolve(workspace, ...segments)` | Windows 设备 `listDirectory` 返回 `path.relative` 的 `\` 分隔路径（`localFileIpc.cjs`），读侧 `resolveWithinWorkspace` 已双分隔符兼容；写侧若服务端只认 `/`，Windows LOCAL 会全挂。统一到 `/` 是最小兼容面（POSIX 上含 `\` 的文件名属边缘，与 CLOUD `joinRelative` 拆 `/|\\` 同口径） |
 
 ## 4. 详细设计
 
@@ -144,8 +144,8 @@ app.post('/v1/files/workspace-mkdir', async (request, reply) => {
 ```
 
 - `delete` 的 query 参数形态（`workspacePath` 或 `sessionId` + `path`，`file.routes.ts:616-631`）解析逻辑不动，只是同样走 `resolveWriteTarget` 分流。
-- `upload` 见 §4.5（P2）。
-- `FileRouteDeps` 增加 `localWorkspaceWriteService`（P2 加 `localWorkspaceUploadService`）；装配在 `create-app.ts` 的 `registerFileRoutes` 处（与 `workspaceWriteService` 同批，注入 `remoteFileProxyService` / `activityService`）。
+- `upload` 见 §4.5。
+- `FileRouteDeps` 增加 `localWorkspaceWriteService` + `localWorkspaceUploadService`；装配在 `create-app.ts` 的 `registerFileRoutes` 处（与 `workspaceWriteService` 同批，注入 `remoteFileProxyService` / `activityService`）。
 
 #### 4.1.2 新服务 `LocalWorkspaceWriteService`（新文件 `file/local-workspace-write.service.ts`）
 
@@ -159,7 +159,7 @@ app.post('/v1/files/workspace-mkdir', async (request, reply) => {
 | `move(session, from, to, opts)` | 路径校验；`from` 为根拒绝；`to` 允许 `.`（根目录） | `{ from, to }` | `from → 返回 path` / `move` |
 | `delete(session, path, opts)` | 路径校验；`path` 为根拒绝 | `{ path }` | `path` / `delete` |
 | `copy(session, from, to, opts)` | 路径校验；`from` 为根拒绝；`to` 允许 `.` | `{ from, to, overwrite }` | `from → 返回 path` / `copy` |
-| `upload(session, dir, files, opts)`（P2） | 见 §4.5 | §4.5 | `dir` / `upload` |
+| `upload(session, dir, files, opts)` | 见 §4.5 | §4.5 | `dir` / `upload` |
 
 **路径校验 `normalizeRelativePath(input)`**（服务端唯一口径，仿 `local-file-fetch.service.ts` 的 `validateRelativeImagePath` 去白名单）：
 
@@ -188,7 +188,7 @@ app.post('/v1/files/workspace-mkdir', async (request, reply) => {
 
 #### 4.1.3 `RemoteFileProxyService` 扩展（`file/remote-file-proxy.service.ts`）
 
-1. `RemoteFileOp` 联合类型追加 `'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy'`（P2 `'upload'`）；导出 `isWriteRemoteFileOp(op)`。
+1. `RemoteFileOp` 联合类型追加 `'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy'` + `'upload'`；导出 `isWriteRemoteFileOp(op)`。
 2. `OP_TIMEOUT_MS` 补写 op 档（D9）：`mkdir/write/rename: 30_000`、`move/delete: 60_000`、`copy: 300_000`、`upload: 600_000`。
 3. `execute()` 投递按 op 选择能力（D3）：
    ```ts
@@ -269,7 +269,7 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 ### 4.3 终端 CLI（agent-cli）
 
 - `agent-cli/src/local/file-ops.ts`：
-  - `LocalFileOp` 并上六个写 op（P2 加 `upload`）；`FileOpResultFrame` 增 `code?: number`；失败帧带 `code`（与桌面同码表）。
+  - `LocalFileOp` 并上六个写 op + `upload`；`FileOpResultFrame` 增 `code?: number`；失败帧带 `code`（与桌面同码表）。
   - containment：`path.resolve(workspace, ...segments)` 后 `isWorkspaceWithin(abs, workspace)`（`local/sandbox.ts:83`，realpath 口径，含缺失尾段）不通过 → `路径访问被拒绝`（code 1002）；语法校验同 §4.2.1（服务端已归一为 `/`）。
   - 六操作实现用 `node:fs/promises`，语义 / 文案 / 码表与桌面 `localWorkspaceWrite.cjs` 同构（§4.4 语义矩阵）；`copy` 用 `fsp.cp` + `verbatimSymlinks: true`。
   - `FILE_OP_CAPABILITIES`（`:42`）改为 `['file_op', 'file_op_write']`；`ws-client.ts:262` 的 auth 帧 `capabilities` 缺省即取该常量（daemon 另加 `local_multi_session` 不变）。
@@ -286,13 +286,13 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 | move | `{ from, to }` | `{ path }` | `3045 '目标已存在'` | `to` 是已存在目录 → 移入保留 basename；`不能移动到自身` / `不能移进自己`；源为根 → `2001`；目标父目录必须存在（`目标目录不存在`） |
 | delete | `{ path }` | `{ path }` | 不存在 → `2001 '路径不存在'` | 源为根 → `2001`；目录递归删；symlink 只删链接本身 |
 | copy | `{ from, to, overwrite? }` | `{ path }` | 默认 `3045 '目标已存在'`；`overwrite=true` 仅文件覆盖文件 | `不能复制到自身` / `不能复制到自身内部`；≤10000 项 / 2GB；symlink 复制链接本身；中途失败清理目标；父目录必须存在 |
-| upload（P2） | §4.5 | `{ path: dir }` | 默认 `3045`；`overwrite` 仅覆盖文件 | §4.5 |
+| upload | §4.5 | `{ path: dir }` | 默认 `3045`；`overwrite` 仅覆盖文件 | §4.5 |
 
 - 码表：`3045` = `WORKSPACE_TARGET_EXISTS`（目标已存在）；`2001` = `PARAM_INVALID`（各类校验 / 不存在 / 类型互斥 / 上限）；`1002` = `FORBIDDEN`（越界）。与 `common/error-code.ts:61/63` 一致。
 - 设备端返回的 `{ path }` 一律 `/` 分隔（`path.relative` 结果 `split(path.sep).join('/')`），与 CLOUD `resolveWritable` 的 `rel.split(sep).join('/')` 同口径；服务端原样透传并用它拼活动 `target` / 回前端。
 - 语义矩阵的单一事实来源是 `workspace-write.service.ts`（含 `assertParentDirectory` 的 symlink 父目录处理、`place()` 的 to-目录安置、`statExactAt` 的 `readdir` 精确比对等）；设备端两份实现（桌面 CJS / CLI TS）**不共享代码**（沿用 11-18 D6 口径），以同一组单测向量锚定（§7）。
 
-### 4.5 上传（P2）
+### 4.5 上传（与六操作同批交付）
 
 **前端零改动**：`uploadWorkspace`（XHR `POST /v1/files/workspace-upload`，`dir` + `relativePath` + `file`、`overwrite`/`force`）+ `workspace-upload-queue.ts` + 3045 覆盖确认重放（`withPrompts`）。
 
@@ -333,12 +333,12 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 
 | 端 / 文档 | 项 |
 |---|---|
-| backend-ts | `file/file.routes.ts`（`resolveWriteTarget` 分流 + 六端点 LOCAL 分支；P2 upload 分流 + `local-upload-staged` 端点）、`file/local-workspace-write.service.ts`（新：六 op + 路径校验 + 活动记录；P2 upload）、`file/remote-file-proxy.service.ts`（op 联合 / 超时档 / capability 投递 / 写文案 / `complete` code / normalize）、`session/ws/streaming-ws-registry.ts`（`sendToFileCapableDevice` capability 参数）、`session/ws/streaming-ws-handler.ts`（`handleFileOpResult` 透传 code）、`create-app.ts`（装配 `localWorkspaceWriteService`；P2 `localWorkspaceUploadService`） |
-| desktop | `electron/localWorkspaceWrite.cjs`（新：containment + 六 op；P2 upload）、`electron/localFileIpc.cjs`（注册 `local-workspace-write`）、`electron/preload.cjs` + `src/types/electron.d.ts`、`src/utils/local-file-op.ts`（写 op + code）、`src/composables/useStreamWS.ts`（auth capabilities 加 `file_op_write`）、`src/components/file-browser/FileTree.vue`（canWrite 放开 LOCAL） |
+| backend-ts | `file/file.routes.ts`（`resolveWriteTarget` 分流 + 六端点 LOCAL 分支 + upload 分流 + `local-upload-staged` 端点）、`file/local-workspace-write.service.ts`（新：六 op + 路径校验 + 活动记录 + upload）、`file/remote-file-proxy.service.ts`（op 联合 / 超时档 / capability 投递 / 写文案 / `complete` code / normalize）、`session/ws/streaming-ws-registry.ts`（`sendToFileCapableDevice` capability 参数）、`session/ws/streaming-ws-handler.ts`（`handleFileOpResult` 透传 code）、`create-app.ts`（装配 `localWorkspaceWriteService` / `localWorkspaceUploadService`） |
+| desktop | `electron/localWorkspaceWrite.cjs`（新：containment + 六 op + upload）、`electron/localFileIpc.cjs`（注册 `local-workspace-write`）、`electron/preload.cjs` + `src/types/electron.d.ts`、`src/utils/local-file-op.ts`（写 op + code）、`src/composables/useStreamWS.ts`（auth capabilities 加 `file_op_write`）、`src/components/file-browser/FileTree.vue`（canWrite 放开 LOCAL） |
 | agent-cli | `src/local/file-ops.ts`（六写 op + code + containment + `FILE_OP_CAPABILITIES`）、既有 `executor.ts` / `commands/local.ts` / `session-runner.ts` 零改动（同事件已路由） |
 | contracts / 迁移 | 无变更 / 无 DDL |
 | 测试 | 见 §7 |
-| 文档 | `changelog/unreleased/2026-12-28-local-workspace-file-write.md`（P1/P2 分条）；`skills/mao-cli/reference/desktop.md` LOCAL 段（本地任务文件管理支持写操作 + 执行端版本要求）、`reference/mao-agent.md`；2026-11-17 方案 §9-2 回链本方案（按实现时口径补「已立项」） |
+| 文档 | `changelog/unreleased/2026-12-28-local-workspace-file-write.md`；`skills/mao-cli/reference/desktop.md` LOCAL 段（本地任务文件管理支持写操作 + 执行端版本要求）、`reference/mao-agent.md`；2026-11-17 方案 §9-2 回链本方案（按实现时口径补「已立项」） |
 
 ## 6. 风险与回归护栏
 
@@ -359,8 +359,8 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 | 未绑定的历史 LOCAL 会话 / 仅 CLI 连接的设备 | 未绑定 → 沿用登记引导文案（11-17 D4）；设备在线但只有旧连接 → 升级文案（D3）；不改绑定语义 |
 | 双机互看写错机器 | 写 op 定向给会话 `target_device_id` 绑定设备（`sendToFileCapableDevice` 按该设备连接扫描），不在发起端本机执行 |
 | 跨端语义漂移（桌面 CJS / CLI TS 两份实现与 CLOUD 漂移） | 语义矩阵 §4.4 以 `workspace-write.service.ts` 为单一事实来源；两端单测用同一组向量（正常/冲突/类型互斥/根/越界/symlink/大小写/上限）；桌面模块与 CLI 模块文件头互指注释 |
-| P2 上传暂存占盘 / 内存（与 CLOUD `toBuffer` 同水位） | `finally` 必删暂存；入口惰性清扫 >1h 残留 + 启动清扫；per-user 在途上传软上限；首版与 CLOUD 同等内存口径（流式落盘列 §9）；票据 TTL 短时、绑定单文件 + 用户 |
-| P2 上传同名重放（3045 → 覆盖确认 → 重传整包） | 与 CLOUD 现码同路径（`withPrompts` 3045 → `overwrite=true` 重放，`uploadWorkspace` 已实现） |
+| 上传暂存占盘 / 内存（与 CLOUD `toBuffer` 同水位） | `finally` 必删暂存；入口惰性清扫 >1h 残留 + 启动清扫；per-user 在途上传软上限；首版与 CLOUD 同等内存口径（流式落盘列 §9）；票据 TTL 短时、绑定单文件 + 用户 |
+| 上传同名重放（3045 → 覆盖确认 → 重传整包） | 与 CLOUD 现码同路径（`withPrompts` 3045 → `overwrite=true` 重放，`uploadWorkspace` 已实现） |
 | CLOUD 回归 | `resolveWriteTarget` 对 CLOUD 返回原值并走原 `WorkspaceWriteService`；`requireCloudWorkspace` 保留给读端点；写端点 spec 增加「LOCAL 分支不触碰 `WorkspaceWriteService` / 读端点不触碰 proxy」断言 |
 | 前端放开 `FileTree.canWrite` 误伤 CLOUD | 表达式等价放宽（`numericSessionId > 0`）；CLOUD 回归用例 |
 
@@ -373,7 +373,7 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 3. `remote-file-proxy.service.spec.ts`：写 op 超时档（`copy` 300s 等，fake timers）；写 op 走 `file_op_write` 能力（断言传参）；`cliOnly` / `noCapable` / `offline` 写文案；`complete` 带 `code` → `BusinessException.code`；读 op 既有 11-17/11-18 用例全部回归。
 4. `streaming-ws-registry.spec.ts`：`sendToFileCapableDevice` capability 矩阵——`file_op_write`：声明写能力的 electron 命中；只有声明写能力的 cli 时投 cli；electron+cli 均声明时 electron 优先；只有 `file_op`（无 write）的桌面 / CLI → `noCapable`（不投递）；legacy CLI → `cliOnly`；无连接 → `offline`；`file_op` 既有档序回归；`file_op_write` 无 legacy 回退断言。
 5. `streaming-ws-handler.spec.ts`：`file_op_result` 带整数 `code` 透传 `complete`；非整数 / 缺省按原路径；归属校验不变。
-6. P2：`local-workspace-upload.service` spec（暂存写盘 / 票据校验 / 清理 / 过期清扫 / 超时 / 3045 透传）；`/v1/files/local-upload-staged` 端点（票据错/过期/错 index/跨用户 → 拒；正确 → 字节一致，path 不来自 query）。
+6. `local-workspace-upload.service` spec（暂存写盘 / 票据校验 / 清理 / 过期清扫 / 超时 / 3045 透传）；`/v1/files/local-upload-staged` 端点（票据错/过期/错 index/跨用户 → 拒；正确 → 字节一致，path 不来自 query）。
 
 **桌面（`cd desktop && npm run build` + 单测）**
 
@@ -391,17 +391,17 @@ async function executeWorkspaceWriteOp(workspace, op, params)
 12. 浏览器 + 在线桌面设备（非本机）：同一套操作成功；设备离线 → 写场景离线文案；未绑定历史会话 → 登记引导；双机互看 → 写落绑定设备（A 机会话在 B 机打开，文件写在 A）。
 13. 执行端为 mao-agent：daemon（`local --serve`）与 REPL 当前会话均可用；REPL 非当前会话按既有语义超时（11-18 方案 §6 风险表口径）。
 14. 旧桌面 dist / 旧 mao-agent → 立即升级提示（不白等）；升级后恢复；CLOUD 会话文件管理（写 / 上传 / 读）全部回归。
-15. P2 上传：单文件、多文件、目录（相对结构）、同名覆盖确认、较大文件（如 100MB）、取消、设备离线、暂存清理（上传完后暂存目录为空）。
+15. 上传：单文件、多文件、目录（相对结构）、同名覆盖确认、较大文件（如 100MB）、取消、设备离线、暂存清理（上传完后暂存目录为空）。
 
 ## 8. 发布与文档
 
 1. **发布顺序**：先 `backend-ts`（分流 + 写 op + capability 就绪），再 `bash scripts/deploy-desktop.sh`（Electron / Web / 安卓共用 dist），最后发 `mao-agent`。旧执行端被能力位挡住给升级文案；新端连旧后端降级为现状（D11）。
 2. **CHANGELOG**（`changelog/unreleased/2026-12-28-local-workspace-file-write.md`）：
-   - 后端：LOCAL 会话文件管理写端点（新建 / 编辑 / 重命名 / 移动 / 删除 / 复制）改为委托绑定执行端执行；`file_op_write` 能力分层投递，旧执行端返回升级提示；活动记录 `file_user_write` 同 CLOUD 口径。P2：本地上传服务端暂存 + 执行端拉取。
+   - 后端：LOCAL 会话文件管理写端点（新建 / 编辑 / 重命名 / 移动 / 删除 / 复制）改为委托绑定执行端执行；`file_op_write` 能力分层投递，旧执行端返回升级提示；活动记录 `file_user_write` 同 CLOUD 口径；本地上传服务端暂存 + 执行端拉取（同批交付）。
    - 前端（桌面 / Web / 安卓）：本地任务文件管理（文件管理页签 + 侧边栏文件树）支持写操作与上传，需执行端在线且升级到对应版本。
    - 终端 CLI（mao-agent）：支持文件管理写 op（需升级）。
 3. **mao-cli 文档**：`skills/mao-cli/reference/desktop.md` LOCAL 段补「本地任务文件管理支持写操作 / 上传（只作用于绑定设备工作区；需执行端在线且为新版）」；`reference/mao-agent.md` 补写 op 能力面。
-4. **回滚**：代码回滚即可；无 DDL、无契约变更；P2 暂存目录残留由 TTL/启动清扫兜底。
+4. **回滚**：代码回滚即可；无 DDL、无契约变更；上传暂存目录残留由 TTL/启动清扫兜底。
 
 ## 9. 开放问题（不阻塞主链路）
 
