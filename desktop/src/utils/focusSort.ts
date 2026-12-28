@@ -78,7 +78,7 @@ export function sessionToFocusCandidate(s: Session): FocusCandidate {
 /**
  * 聚焦「待查看」的展示顺序。
  * 点开一条未读后它已不再算未读，但只要还在 pinnedIds 里就留在原位置，避免列表跳走。
- * 新出现的未读追加到末尾。
+ * 新出现的未读插到最前（保持 liveUnreadIds 的活跃时间倒序），让刚完成的任务排第一位。
  */
 export function retainFocusUnreadOrder(
   previous: readonly string[],
@@ -86,20 +86,21 @@ export function retainFocusUnreadOrder(
   pinnedIds: ReadonlySet<string>,
 ): string[] {
   const live = new Set(liveUnreadIds)
-  const next: string[] = []
+  const kept: string[] = []
   const seen = new Set<string>()
   for (const id of previous) {
     if (!live.has(id) && !pinnedIds.has(id)) continue
     if (seen.has(id)) continue
-    next.push(id)
+    kept.push(id)
     seen.add(id)
   }
+  const fresh: string[] = []
   for (const id of liveUnreadIds) {
     if (seen.has(id)) continue
-    next.push(id)
+    fresh.push(id)
     seen.add(id)
   }
-  return next
+  return [...fresh, ...kept]
 }
 
 /** 边路任务适配器：使用自身字段（updatedAt / pending 计数来自服务端 VO）。 */

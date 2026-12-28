@@ -189,10 +189,16 @@ describe('isHistoryEligible（历史折叠 3 天边界）', () => {
 })
 
 describe('retainFocusUnreadOrder', () => {
-  it('已读的一条留在原位置，新未读追加到末尾', () => {
+  it('已读的一条留在原位置，新未读插到最前', () => {
     const pinned = new Set(['b'])
     expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c'], pinned)).toEqual(['a', 'b', 'c'])
-    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c', 'd'], pinned)).toEqual(['a', 'b', 'c', 'd'])
+    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['a', 'c', 'd'], pinned)).toEqual(['d', 'a', 'b', 'c'])
+  })
+
+  it('多个新未读按 liveUnreadIds 顺序（活跃时间倒序）排在最前', () => {
+    const pinned = new Set(['b'])
+    expect(retainFocusUnreadOrder(['a', 'b', 'c'], ['c', 'a', 'b', 'e', 'd'], pinned))
+      .toEqual(['e', 'd', 'a', 'b', 'c'])
   })
 
   it('没被钉住的已读条目从待查看里去掉', () => {
