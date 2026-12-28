@@ -18,22 +18,6 @@
     />
 
     <div class="task-container">
-      <!-- 任务索引加载失败：中央错误卡（D6）——门住「静默掉进新建态」，但保留显式出口 -->
-      <div v-if="loadError && sessionIdParam" class="index-error-card" role="alert">
-        <p class="index-error-title">会话加载失败</p>
-        <p class="index-error-sub">会话可能已被删除，或网络异常</p>
-        <div class="index-error-actions">
-          <button type="button" class="index-error-btn primary" @click="retryLoadSession">重试</button>
-        </div>
-      </div>
-      <div v-if="indexError && !sessionIdParam" class="index-error-card" role="alert">
-        <p class="index-error-title">任务列表加载失败</p>
-        <p class="index-error-sub">网络异常，请检查连接后重试</p>
-        <div class="index-error-actions">
-          <button type="button" class="index-error-btn primary" @click="retryTaskIndex">重试</button>
-          <button type="button" class="index-error-btn" @click="forceNewTask">仍要新建任务</button>
-        </div>
-      </div>
       <CenterPaneLayout
         :panes="panes"
         :active-pane-id="activePaneId"
@@ -85,6 +69,29 @@
           />
         </template>
       </CenterPaneLayout>
+
+      <!-- 会话加载失败：覆盖整个中央会话区（不与会话内容平分高度）；关闭提示后可查看缓存内容 -->
+      <div v-if="loadError && sessionIdParam && !loadErrorDismissed" class="index-error-overlay">
+        <div class="index-error-card" role="alert">
+          <p class="index-error-title">会话加载失败</p>
+          <p class="index-error-sub">会话可能已被删除，或网络异常</p>
+          <div class="index-error-actions">
+            <button type="button" class="index-error-btn primary" @click="retryLoadSession">重试</button>
+            <button type="button" class="index-error-btn" @click="dismissLoadError">关闭提示</button>
+          </div>
+        </div>
+      </div>
+      <!-- 任务索引加载失败：中央错误卡（D6）——门住「静默掉进新建态」，但保留显式出口 -->
+      <div v-if="indexError && !sessionIdParam" class="index-error-overlay">
+        <div class="index-error-card" role="alert">
+          <p class="index-error-title">任务列表加载失败</p>
+          <p class="index-error-sub">网络异常，请检查连接后重试</p>
+          <div class="index-error-actions">
+            <button type="button" class="index-error-btn primary" @click="retryTaskIndex">重试</button>
+            <button type="button" class="index-error-btn" @click="forceNewTask">仍要新建任务</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <TaskInspector
@@ -243,6 +250,11 @@ const lastViewedSession = ref<{ agentId: string; executionMode: string; workspac
 const indexError = ref(false)
 // 会话详情加载失败（第九节 8）：404 与网络错误可区分，不再静默空白页
 const loadError = ref(false)
+/** 会话加载失败提示被用户关闭：关闭后露出缓存内容；下次加载/重试重新提示 */
+const loadErrorDismissed = ref(false)
+function dismissLoadError() {
+  loadErrorDismissed.value = true
+}
 async function retryLoadSession() {
   if (sessionIdParam.value) await loadSession(sessionIdParam.value)
 }
@@ -1642,6 +1654,7 @@ async function loadSession(sid: string) {
   // 深链 / 前进后退进入具体会话属于显式导航：清掉过期的索引错误门（B3）
   indexError.value = false
   loadError.value = false
+  loadErrorDismissed.value = false
   const phaseAtRequest = sessionStore.getSessionEntity(sid)?.phase
 
   try {
@@ -1698,7 +1711,8 @@ async function loadSession(sid: string) {
         void sessionStore.markAsRead(sid)
       }
       // workspace and agentName will be synced from ChatPanel's useChat
-      await agentStore.fetchAgent(normalizedAgentId)
+      // agent 详情仅影响名称/头像展示：失败由拦截器 toast，不应把已加载成功的会话判成「会话加载失败」
+      await agentStore.fetchAgent(normalizedAgentId).catch(() => null)
       lastViewedSession.value = {
         agentId: normalizedAgentId,
         executionMode: data.executionMode,
@@ -2174,6 +2188,7 @@ onUnmounted(() => {
 }
 
 .task-container {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -2182,15 +2197,27 @@ onUnmounted(() => {
   box-sizing: border-box;
 }
 
-/* 任务索引加载失败中央错误卡 */
+/* 中央错误覆盖层：盖住整个中央区域（含 Tab 栏与输入框），不参与 flex 高度分配 */
+.index-error-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: var(--aw-canvas);
+}
+
+/* 中央错误卡内容 */
 .index-error-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 4px;
-  flex: 1;
-  min-height: 200px;
+  max-width: 320px;
   text-align: center;
 }
 
