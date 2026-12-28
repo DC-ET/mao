@@ -30,7 +30,7 @@ export const MAX_COPY_BYTES = 2 * 1024 * 1024 * 1024;
 /** 测试可下调；请求路径上按这个对象读取，避免复制上限写死在闭包里。 */
 export const copyLimits = { entries: MAX_COPY_ENTRIES, bytes: MAX_COPY_BYTES };
 
-const OP_LABEL: Record<string, string> = {
+export const OP_LABEL: Record<string, string> = {
   mkdir: '新建目录',
   write: '新建文件',
   rename: '重命名',
@@ -278,7 +278,7 @@ export class WorkspaceWriteService {
 
   private displayPath(workspace: string, abs: string): string {
     const rel = relative(resolve(workspace), abs);
-    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return abs;
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return abs;
     return rel.split(sep).join('/');
   }
 

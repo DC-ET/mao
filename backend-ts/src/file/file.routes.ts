@@ -29,6 +29,8 @@ import type { WorkspaceOverviewService } from './workspace-overview.service.js';
 import type { ChannelWorkspaceLabel, ChannelWorkspaceLabelService } from './channel-workspace-label.service.js';
 import { hasImageFileExtension, type LocalFileFetchOutcome } from '../harness/local/local-file-fetch.service.js';
 import type { RemoteFileOp, RemoteFileProxyService } from './remote-file-proxy.service.js';
+import type { LocalWorkspaceWriteService } from './local-workspace-write.service.js';
+import type { LocalWorkspaceUploadService } from './local-workspace-upload.service.js';
 
 export interface FileRouteDeps {
   fileService: FileService;
@@ -58,6 +60,10 @@ export interface FileRouteDeps {
    * 服务端 FS 恰好存在同路径目录时会返回错误机器的数据。
    */
   remoteFileProxyService?: RemoteFileProxyService;
+  /** LOCAL 会话文件管理六写操作（技术方案 2026-12-28 §4.1.2）：未注入时 LOCAL 写端点报服务不可用。 */
+  localWorkspaceWriteService?: LocalWorkspaceWriteService;
+  /** LOCAL 会话上传（技术方案 2026-12-28 §4.5）+ 暂存凭证下载端点。 */
+  localWorkspaceUploadService?: LocalWorkspaceUploadService;
   getUploadBaseUrl?: () => Promise<string | null>;
   runtimeDataResolver?: RuntimeDataResolver;
   /** 当前会话 Agent 的经验库目录。不提供时「团队经验」仍按越界拒绝。 */
@@ -113,27 +119,48 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   }
 
   /**
-   * 写操作的工作区：有 workspacePath 时落到总览「受管」目录（文件管理页签，
-   * 含受管机器人通道工作区），否则落到会话工作区。两者都给时以 workspacePath 为准，
-   * 避免页签写到当前会话。
+   * 写操作的工作区（技术方案 2026-12-28 §4.1.1）：有 workspacePath 时落到总览「受管」目录
+   * （文件管理页签，含受管机器人通道工作区）；否则落到会话工作区，LOCAL 会话分流到
+   * 远程委托写（不碰服务端 FS）。两者都给时以 workspacePath 为准，避免页签写到当前会话。
    */
-  async function requireWriteWorkspace(
+  type WriteTarget =
+    | { kind: 'cloud'; sessionId: number; workspace: string }
+    | { kind: 'local'; session: Session };
+
+  async function resolveWriteTarget(
     userId: number,
     sessionId: number | null | undefined,
     workspacePath: string | null | undefined,
-  ): Promise<{ sessionId: number; workspace: string }> {
+  ): Promise<WriteTarget> {
     if (workspacePath != null && workspacePath.trim().length > 0) {
       const resolved = await workspaceOverviewService.resolveManagedPath(userId, workspacePath);
       if ('error' in resolved) {
         throw new BusinessException(ErrorCode.PARAM_INVALID, resolved.message);
       }
-      return { sessionId: 0, workspace: resolved.path };
+      return { kind: 'cloud', sessionId: 0, workspace: resolved.path };
     }
     if (sessionId == null || !Number.isFinite(sessionId)) {
       throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     }
     const session = await requireOwnedSession(userId, sessionId);
-    return { sessionId: session.id!, workspace: requireCloudWorkspace(session) };
+    if (session.executionMode === 'LOCAL') return { kind: 'local', session };
+    return { kind: 'cloud', sessionId: session.id!, workspace: requireCloudWorkspace(session) };
+  }
+
+  function localWorkspaceWrite(): LocalWorkspaceWriteService {
+    const service = deps.localWorkspaceWriteService;
+    if (service == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '本地文件远程写服务不可用');
+    }
+    return service;
+  }
+
+  function localWorkspaceUpload(): LocalWorkspaceUploadService {
+    const service = deps.localWorkspaceUploadService;
+    if (service == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '本地文件远程上传服务不可用');
+    }
+    return service;
   }
 
   /**
@@ -575,7 +602,10 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-mkdir', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; workspacePath?: string; path?: string; force?: boolean }>(request);
-    const target = await requireWriteWorkspace(userId, body.sessionId, body.workspacePath);
+    const target = await resolveWriteTarget(userId, body.sessionId, body.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().mkdir(target.session, body.path ?? '', { force: body.force }));
+    }
     const data = await workspaceWriteService.mkdir(target.sessionId, target.workspace, body.path ?? '', { force: body.force });
     return sendOk(reply, data);
   });
@@ -583,7 +613,12 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-write', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; workspacePath?: string; path?: string; content?: string; overwrite?: boolean; force?: boolean }>(request);
-    const target = await requireWriteWorkspace(userId, body.sessionId, body.workspacePath);
+    const target = await resolveWriteTarget(userId, body.sessionId, body.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().write(
+        target.session, body.path ?? '', body.content, { overwrite: body.overwrite, force: body.force },
+      ));
+    }
     const data = await workspaceWriteService.write(
       target.sessionId, target.workspace, body.path ?? '', body.content, { overwrite: body.overwrite, force: body.force },
     );
@@ -593,7 +628,12 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-rename', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; workspacePath?: string; path?: string; newName?: string; force?: boolean }>(request);
-    const target = await requireWriteWorkspace(userId, body.sessionId, body.workspacePath);
+    const target = await resolveWriteTarget(userId, body.sessionId, body.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().rename(
+        target.session, body.path ?? '', body.newName ?? '', { force: body.force },
+      ));
+    }
     const data = await workspaceWriteService.rename(
       target.sessionId, target.workspace, body.path ?? '', body.newName ?? '', { force: body.force },
     );
@@ -603,7 +643,12 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-move', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; workspacePath?: string; from?: string; to?: string; force?: boolean }>(request);
-    const target = await requireWriteWorkspace(userId, body.sessionId, body.workspacePath);
+    const target = await resolveWriteTarget(userId, body.sessionId, body.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().move(
+        target.session, body.from ?? '', body.to ?? '', { force: body.force },
+      ));
+    }
     const data = await workspaceWriteService.move(
       target.sessionId, target.workspace, body.from ?? '', body.to ?? '', { force: body.force },
     );
@@ -616,8 +661,11 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const sessionId = workspacePath ? null : requireQueryLong(request, 'sessionId');
     const path = queryOptStr(request, 'path');
     if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
-    const target = await requireWriteWorkspace(userId, sessionId, workspacePath);
+    const target = await resolveWriteTarget(userId, sessionId, workspacePath);
     const force = queryOptStr(request, 'force') === 'true';
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().delete(target.session, path, { force }));
+    }
     const data = await workspaceWriteService.delete(target.sessionId, target.workspace, path, { force });
     return sendOk(reply, data);
   });
@@ -687,7 +735,12 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-copy', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; workspacePath?: string; from?: string; to?: string; overwrite?: boolean; force?: boolean }>(request);
-    const target = await requireWriteWorkspace(userId, body.sessionId, body.workspacePath);
+    const target = await resolveWriteTarget(userId, body.sessionId, body.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceWrite().copy(
+        target.session, body.from ?? '', body.to ?? '', { overwrite: body.overwrite, force: body.force },
+      ));
+    }
     const data = await workspaceWriteService.copy(
       target.sessionId, target.workspace, body.from ?? '', body.to ?? '', { overwrite: body.overwrite, force: body.force },
     );
@@ -697,11 +750,39 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-upload', async (request, reply) => {
     const userId = requireUserId(request);
     const upload = await readWorkspaceUpload(request);
-    const target = await requireWriteWorkspace(userId, upload.sessionId, upload.workspacePath);
+    const target = await resolveWriteTarget(userId, upload.sessionId, upload.workspacePath);
+    if (target.kind === 'local') {
+      return sendOk(reply, await localWorkspaceUpload().upload(
+        target.session, upload.dir, upload.files, { overwrite: upload.overwrite, force: upload.force },
+      ));
+    }
     const data = await workspaceWriteService.upload(
       target.sessionId, target.workspace, upload.dir, upload.files, { overwrite: upload.overwrite, force: upload.force },
     );
     return sendOk(reply, data);
+  });
+
+  /**
+   * 本地会话上传的暂存文件凭证下载（技术方案 2026-12-28 §4.5-5）：
+   * 无 JWT，凭短时 HMAC 票据（绑定 uploadId:index + userId）；失败一律 403，不泄露暂存路径。
+   */
+  app.get('/v1/files/local-upload-staged', async (request, reply) => {
+    const id = queryOptStr(request, 'id') ?? '';
+    const indexText = queryOptStr(request, 'index') ?? '';
+    const ticket = queryOptStr(request, 'ticket') ?? '';
+    const index = /^\d+$/.test(indexText) ? Number(indexText) : NaN;
+    const service = deps.localWorkspaceUploadService;
+    const file = service != null && id !== '' && Number.isInteger(index) && index >= 0
+      ? service.resolveStagedFile(id, index, ticket)
+      : null;
+    if (file == null) {
+      return sendJson(reply, 403, fail(ErrorCode.FORBIDDEN.code, '上传凭据无效或已过期'));
+    }
+    reply
+      .header('Content-Length', String(file.size))
+      .type('application/octet-stream')
+      .header('Cache-Control', 'no-store');
+    return reply.send(createReadStream(file.stagingPath));
   });
 
   app.get('/v1/files/project-list', async (request, reply) => {

@@ -7,11 +7,13 @@ import { resolveWithinWorkspace } from './workspace-path'
  * 服务端把 file_op_request 定向投给执行端设备的 Electron renderer 连接；这里按 op 调
  * 既有 preload 文件原语执行并组装 file_op_result 回帧。read / bytes 类 IPC handler 自身
  * 无 workspace containment 校验（仅 list-directory 有），因此统一在本层前置校验（防 .. 逃逸）。
- * 回帧尺寸预检按最终整帧 UTF-8 字节（D8）：WS 入站 maxPayload 1MB，超限会断连——
+ * 回帧尺寸预检按最终整帧 UTF-8 字节（D8）：WS 入站 maxPayload 4MB，超限会断连——
  * 宁可回友好错误，不可超限（不能用字符串 length：那是 UTF-16 数，中文 3 字节/字符会系统性低估）。
  */
 
-export type LocalFileOp = 'list' | 'read' | 'search' | 'files'
+export type LocalFileOp =
+  | 'list' | 'read' | 'search' | 'files'
+  | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload'
 
 export interface LocalFileOpRequest {
   requestId: string
@@ -27,12 +29,16 @@ export interface LocalFileOpResultFrame {
   ok: boolean
   data?: unknown
   error?: string
+  code?: number
 }
 
-/** 回帧字节上限（D8）：maxPayload 1MB 减信封与转义余量。 */
+/** 回帧字节上限（D8）：maxPayload 4MB 额度的保守截断线，减信封与转义余量。 */
 export const FILE_OP_MAX_FRAME_BYTES = 700 * 1024
 
 const OP_NOT_SUPPORTED = '当前客户端不支持执行文件操作'
+const WRITE_OPS: ReadonlySet<string> = new Set([
+  'mkdir', 'write', 'rename', 'move', 'delete', 'copy', 'upload',
+])
 
 function frameBytes(frame: LocalFileOpResultFrame): number {
   return new TextEncoder().encode(JSON.stringify(frame)).length
@@ -56,6 +62,19 @@ async function runOp(request: LocalFileOpRequest): Promise<unknown> {
   const { op, params, workspace } = request
   if (!workspace || typeof workspace !== 'string') {
     throw new Error('缺少工作区路径')
+  }
+  if (WRITE_OPS.has(op)) {
+    const api = window.electronAPI
+    if (typeof api?.localWorkspaceWrite !== 'function') {
+      throw new Error(OP_NOT_SUPPORTED)
+    }
+    const result = await api.localWorkspaceWrite({ workspace, op, params })
+    if (result != null && result.ok === false) {
+      const error = new Error(result.error || '操作失败') as Error & { code?: number }
+      if (typeof result.code === 'number') error.code = result.code
+      throw error
+    }
+    return result != null && result.ok === true ? result.data : result
   }
   switch (op) {
     case 'list': {
@@ -98,11 +117,23 @@ export async function executeLocalFileOp(sessionId: number, request: LocalFileOp
     try {
       data = await runOp(request)
     } catch (e) {
-      return { ...base, ok: false, error: e instanceof Error ? e.message : '文件操作执行失败' }
+      const code = e instanceof Error ? (e as Error & { code?: unknown }).code : undefined
+      return {
+        ...base,
+        ok: false,
+        error: e instanceof Error ? e.message : '文件操作执行失败',
+        ...(typeof code === 'number' && Number.isInteger(code) ? { code } : {}),
+      }
     }
     // 设备端原语失败不抛错而是返回 { error }（如 list-directory 的越界 / 不存在文案）：转为失败帧
     if (data != null && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
-      return { ...base, ok: false, error: (data as { error: string }).error }
+      const code = (data as { code?: unknown }).code
+      return {
+        ...base,
+        ok: false,
+        error: (data as { error: string }).error,
+        ...(typeof code === 'number' && Number.isInteger(code) ? { code } : {}),
+      }
     }
     const frame: LocalFileOpResultFrame = { ...base, ok: true, data }
     if (frameBytes(frame) > FILE_OP_MAX_FRAME_BYTES) {

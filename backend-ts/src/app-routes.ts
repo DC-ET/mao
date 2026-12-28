@@ -167,10 +167,15 @@ import type { LocalTerminalRelay } from './harness/terminal/local-terminal-relay
 import type { TerminalHostHandler } from './harness/terminal/terminal-host-handler.js';
 import { WorkspaceWriteService } from './file/workspace-write.service.js';
 import { WorkspaceOverviewService } from './file/workspace-overview.service.js';
+import { LocalWorkspaceWriteService } from './file/local-workspace-write.service.js';
+import {
+  LOCAL_UPLOAD_TICKET_TTL_MS,
+  LocalWorkspaceUploadService,
+} from './file/local-workspace-upload.service.js';
 import type { ChannelWorkspaceLabelService } from './file/channel-workspace-label.service.js';
 import { registerFileRoutes } from './file/file.routes.js';
 import type { SendFileService } from './file/send-file.service.js';
-import type { SendDownloadTicketService } from './file/send-download-ticket.service.js';
+import { SendDownloadTicketService } from './file/send-download-ticket.service.js';
 import { registerUploadTicketRoutes } from './upload/upload-ticket.routes.js';
 import { registerSkillBundleRoutes } from './skill/skill-bundle.routes.js';
 import { registerSkillRoutes } from './skill/skill.routes.js';
@@ -753,6 +758,18 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       userLookup: { findById: (id: number) => userRepo.findById(id) as Promise<{ username: string } | null> },
     });
     const workspaceWrite = new WorkspaceWriteService(pathSandbox, activityService);
+    const localWorkspaceWrite = new LocalWorkspaceWriteService(remoteFileProxy, activityService);
+    const localUploadTickets = new SendDownloadTicketService(
+      `${cfg.jwt.secret}:local-upload-staged`,
+      LOCAL_UPLOAD_TICKET_TTL_MS,
+    );
+    const localWorkspaceUpload = new LocalWorkspaceUploadService(
+      remoteFileProxy,
+      activityService,
+      localUploadTickets,
+      apiPrefix,
+    );
+    void localWorkspaceUpload.sweepStale().catch(() => undefined);
     const workspaceOverviewService = new WorkspaceOverviewService(pathSandbox, sessionRepo);
     registerFileRoutes(api, {
       fileService, sessionService, workspaceBrowseService: workspaceBrowse,
@@ -761,6 +778,8 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       workspaceOverviewService, localFileFetchService: localFileFetch, pathSandbox,
       channelWorkspaceLabels,
       remoteFileProxyService: remoteFileProxy,
+      localWorkspaceWriteService: localWorkspaceWrite,
+      localWorkspaceUploadService: localWorkspaceUpload,
       experienceDirForAgent,
       getUploadBaseUrl: async () => (await settingService.getUploadConfig()).baseUrl,
       runtimeDataResolver: runtimeResolver,

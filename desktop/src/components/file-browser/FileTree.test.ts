@@ -154,14 +154,14 @@ function fakeEvent() {
   }
 }
 
-function mountTree(provider: unknown) {
+function mountTree(provider: unknown, opts: { sessionId?: string; executionMode?: string } = {}) {
   const opened: Array<{ path: string; title: string }> = []
   const Host = defineComponent({
     render: () => h(TreeComponent as never, {
       workspace: '/tmp/ws',
-      executionMode: 'CLOUD',
+      executionMode: opts.executionMode ?? 'CLOUD',
       provider,
-      sessionId: '1',
+      sessionId: opts.sessionId ?? '1',
       onOpenFile: (p: { path: string; title: string }) => opened.push(p),
     } as never),
   })
@@ -192,7 +192,17 @@ function mountTree(provider: unknown) {
     if (entries.length === 0) throw new Error(`no handler ${key} on ${selector}[${index}]`)
     entries[entries.length - 1]!.fn(fakeEvent())
   }
-  return { click, opened }
+  /** 是否存在带指定 aria-label 的元素。 */
+  const hasAriaLabel = (label: string): boolean => {
+    let found = false
+    const walk = (el: StubEl) => {
+      if (el.props['aria-label'] === label) found = true
+      for (const c of el.children) if (!('text' in c)) walk(c)
+    }
+    for (const c of root.children) if (!('text' in c)) walk(c)
+    return found
+  }
+  return { click, opened, hasAriaLabel }
 }
 
 function callsFor(listDirectory: ReturnType<typeof vi.fn>, path: string): number {
@@ -292,5 +302,29 @@ describe('文件树「重试」按钮', () => {
     tree.click('node-row', 0)
     await flush()
     expect(callsFor(listDirectory, 'src')).toBe(2)
+  })
+})
+
+describe('写能力判定（canWrite）', () => {
+  const emptyProvider = () => ({ listDirectory: vi.fn(async () => ({ entries: [], truncated: false })) })
+
+  it('LOCAL 会话 sessionId>0 可写（显示管理按钮）', async () => {
+    const tree = mountTree(emptyProvider(), { executionMode: 'LOCAL', sessionId: '7' })
+    await flush()
+    expect(tree.hasAriaLabel('管理')).toBe(true)
+  })
+
+  it('CLOUD 会话 sessionId>0 仍可写', async () => {
+    const tree = mountTree(emptyProvider(), { executionMode: 'CLOUD', sessionId: '1' })
+    await flush()
+    expect(tree.hasAriaLabel('管理')).toBe(true)
+  })
+
+  it('sessionId 为 0 或非法（新建态）不可写', async () => {
+    for (const sessionId of ['0', '', 'abc']) {
+      const tree = mountTree(emptyProvider(), { executionMode: 'LOCAL', sessionId })
+      await flush()
+      expect(tree.hasAriaLabel('管理'), sessionId).toBe(false)
+    }
   })
 })

@@ -222,7 +222,7 @@ export interface WsHandlerDeps {
   };
   /** LOCAL 会话文件浏览代理（技术方案 2026-11-17）：file_op_result 入站完成 + 断线清理。 */
   remoteFileProxyService?: {
-    complete(requestId: string, ok: boolean, data: unknown): void;
+    complete(requestId: string, ok: boolean, data: unknown, code?: number): void;
     failAllForSocket(socket: { id: string } | null | undefined): void;
   };
   askUserQuestionsRegistry: {
@@ -2724,7 +2724,13 @@ export class StreamingWsHandler {
     const requestId = typeof root.requestId === 'string' ? root.requestId : null;
     if (sessionId == null || requestId == null) return;
     if (!(await this.requireOwnedSession(userId, sessionId))) return;
-    this.deps.remoteFileProxyService?.complete(requestId, root.ok === true, root.ok === true ? root.data : root.error);
+    const code = typeof root.code === 'number' && Number.isInteger(root.code) ? root.code : undefined;
+    this.deps.remoteFileProxyService?.complete(
+      requestId,
+      root.ok === true,
+      root.ok === true ? root.data : root.error,
+      code,
+    );
   }
 
   private async handleAskUserQuestionsResult(userId: number, root: Record<string, unknown>): Promise<void> {

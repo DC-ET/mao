@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -648,6 +649,41 @@ describe('LocalExecutor file_op_request（技术方案 2026-11-18）', () => {
       data: { op: 'list', params: {}, workspace: os.tmpdir() },
     });
     expect(sent).toHaveLength(0);
+  });
+
+  it('write op：成功回 data.path，失败回帧带整数 code（3045）', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mao-exec-ws-'));
+    try {
+      const sent: object[] = [];
+      const exec = executorWith(sent, os.tmpdir());
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-w1', op: 'write', params: { path: 'a.txt', content: 'hi' }, workspace: dir },
+      });
+      const first = sent.find((m) => (m as { type: string }).type === 'file_op_result') as {
+        requestId: string; ok: boolean; data?: { path?: string };
+      };
+      expect(first.requestId).toBe('fop-w1');
+      expect(first.ok).toBe(true);
+      expect(first.data?.path).toBe('a.txt');
+      expect(await fsp.readFile(path.join(dir, 'a.txt'), 'utf8')).toBe('hi');
+
+      sent.length = 0;
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-w2', op: 'write', params: { path: 'a.txt', content: 'again' }, workspace: dir },
+      });
+      const second = sent.find((m) => (m as { type: string }).type === 'file_op_result') as {
+        ok: boolean; error?: string; code?: number;
+      };
+      expect(second.ok).toBe(false);
+      expect(second.error).toBe('目标已存在');
+      expect(second.code).toBe(3045);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

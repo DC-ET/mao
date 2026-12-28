@@ -7,6 +7,7 @@ function stubElectronApi(overrides: Record<string, Mock> = {}) {
       listDirectory: overrides.listDirectory ?? vi.fn(async () => ({ entries: [], truncated: false })),
       localReadFile: overrides.localReadFile ?? vi.fn(async () => ({ content: 'hi', total_lines: 1 })),
       listWorkspaceFiles: overrides.listWorkspaceFiles ?? vi.fn(async () => [{ path: 'a.txt', name: 'a.txt', size: 1 }]),
+      localWorkspaceWrite: overrides.localWorkspaceWrite ?? vi.fn(async () => ({ ok: true, data: { path: 'x' } })),
     },
   }
 }
@@ -158,5 +159,48 @@ describe('executeLocalFileOp（LOCAL 文件代理设备端执行器）', () => {
     const ipcError = await executeLocalFileOp(11, { ...BASE_REQUEST, op: 'list', params: {} })
     expect(ipcError.ok).toBe(false)
     expect(ipcError.error).toBe('IPC failed')
+  })
+
+  it('写 op：转发 localWorkspaceWrite 并解包 { ok, data }；失败透传 error + code', async () => {
+    const localWorkspaceWrite = vi.fn(async (): Promise<
+      { ok: true; data: { path: string } } | { ok: false; error: string; code?: number }
+    > => ({ ok: true, data: { path: 'dir/new.txt' } }))
+    stubElectronApi({ localWorkspaceWrite })
+    const frame = await executeLocalFileOp(11, {
+      ...BASE_REQUEST, op: 'mkdir', params: { path: 'dir' },
+    })
+    expect(localWorkspaceWrite).toHaveBeenCalledWith({
+      workspace: '/Users/yang/proj', op: 'mkdir', params: { path: 'dir' },
+    })
+    expect(frame).toEqual({
+      type: 'file_op_result', sessionId: 11, requestId: 'r1', ok: true, data: { path: 'dir/new.txt' },
+    })
+
+    localWorkspaceWrite.mockResolvedValueOnce({ ok: false, error: '目标已存在', code: 3045 })
+    const conflict = await executeLocalFileOp(11, {
+      ...BASE_REQUEST, op: 'write', params: { path: 'a.txt', content: '' },
+    })
+    expect(conflict).toEqual({
+      type: 'file_op_result', sessionId: 11, requestId: 'r1', ok: false, error: '目标已存在', code: 3045,
+    })
+
+    localWorkspaceWrite.mockResolvedValueOnce({ ok: false, error: '路径访问被拒绝', code: 1002 })
+    const forbidden = await executeLocalFileOp(11, {
+      ...BASE_REQUEST, op: 'delete', params: { path: '../x' },
+    })
+    expect(forbidden.code).toBe(1002)
+  })
+
+  it('写 op：旧壳没有 localWorkspaceWrite 时回不支持文案，不抛错', async () => {
+    ;(globalThis as any).window = {
+      electronAPI: {
+        listDirectory: vi.fn(async () => ({ entries: [], truncated: false })),
+        localReadFile: vi.fn(async () => ({ content: '', total_lines: 0 })),
+        listWorkspaceFiles: vi.fn(async () => []),
+      },
+    }
+    const frame = await executeLocalFileOp(11, { ...BASE_REQUEST, op: 'mkdir', params: { path: 'a' } })
+    expect(frame.ok).toBe(false)
+    expect(frame.error).toBe('当前客户端不支持执行文件操作')
   })
 })
