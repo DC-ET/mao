@@ -28,6 +28,32 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 
 /**
+ * 上滑阅读锚点：视口顶部正在看的那条内容（直接子元素）及其视口偏移。
+ * 只在上滑阅读态（userScrolledUp）存在；视口上方高度变化后按它把内容拉回原位置。
+ */
+interface ReadingAnchor {
+  node: HTMLElement
+  /** 直接子元素的 id（MessageBubble 根节点为 msg-<id>）；无 id 为空串 */
+  id: string
+  /** 锚点顶边相对容器顶边的偏移，通常 ≤ 0；节点未重建时按它对齐 */
+  offset: number
+  /** 锚点下沿相对容器顶边的偏移（metrics 刷新用） */
+  bottomOffset: number
+  /**
+   * 仅气泡锚点：气泡「正文下沿」相对容器顶边的偏移 —— .message-content 内 footer 前最后一个元素的底边
+   * （无 footer 取最后一个元素；无该结构退到气泡底边）。
+   * 节点被重建后的重映射按它对齐，自动吸收完成态新增的 .message-footer 与 hide-thinking 收起的 thinking 段。
+   */
+  contentBottomOffset: number
+  /** 捕获时是否为容器内最后一个 .message-bubble（尾部兜底用；时点快照） */
+  tailBubble: boolean
+  /** 最近一次观测到的距底距离（尾部兜底再退路） */
+  distanceFromBottom: number
+  /** 捕获时在 el.children 中的下标，仅用于下一次捕获的扫描起点 */
+  index: number
+}
+
+/**
  * 对话区滚动控制器：主会话 / 边路任务 / 子代理共用同一套实现。
  *
  * 状态只有两个来源，不再从 scroll 事件反推意图：
@@ -78,24 +104,14 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   let lastScrollTop = -1
   let lastScrollHeight = -1
   /**
-   * 上拉加载的锚点：加载前视口顶上那条。新消息插在它上面，Markdown / 图片随后把上方撑高时，
-   * 按它相对视口的偏移把 scrollTop 拉回来。只补 scrollHeight 差会在正文还是空壳时就算完，
-   * 视口就停在新一页的第一条。
+   * 上滑阅读锚点：记住视口顶上正在看的那条内容及其偏移。
+   * 只在上滑态存在；上方高度变化（自动折叠、手动展开、图片迟到撑高……）后把它拉回原视口位置。
+   * 原先是 loadOlder 专用的 prependPin，口径一致，推广到所有布局变化。
    */
-  let prependPin: { node: HTMLElement; offset: number } | null = null
+  let readingAnchor: ReadingAnchor | null = null
 
-  function releasePrependPin() {
-    prependPin = null
-  }
-
-  function anchorViewportOffset(el: HTMLElement, node: HTMLElement): number | null {
-    if (typeof el.getBoundingClientRect !== 'function' || typeof node.getBoundingClientRect !== 'function') return null
-    return node.getBoundingClientRect().top - el.getBoundingClientRect().top
-  }
-
-  function pinConnected(el: HTMLElement, node: HTMLElement): boolean {
-    if (node.isConnected === false) return false
-    return typeof el.contains !== 'function' || el.contains(node)
+  function releaseReadingAnchor() {
+    readingAnchor = null
   }
 
   /**
@@ -123,59 +139,173 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     return false
   }
 
-  /** 记下当前视口顶上的那条消息。已有锚点时不换，避免加载过程中把锚改到新一页的第一条。 */
-  function pinPrependAnchor(el: HTMLElement) {
-    if (prependPin) return
-    if (typeof el.getBoundingClientRect !== 'function' || !el.children?.length) return
-    const rootTop = el.getBoundingClientRect().top
-    for (const child of Array.from(el.children)) {
-      const node = child as HTMLElement
-      if (isPrependChrome(node) || typeof node.getBoundingClientRect !== 'function') continue
-      const rect = node.getBoundingClientRect()
-      if (rect.bottom > rootTop + 1) {
-        prependPin = { node, offset: rect.top - rootTop }
-        return
-      }
+  /** 气泡「正文下沿」（视口坐标）：.message-content 内 footer 前的最后一个元素（无 footer 取最后一个元素）的底边 */
+  function bubbleContentBottom(node: HTMLElement): number {
+    const content = typeof node.querySelector === 'function'
+      ? (node.querySelector('.message-content') as HTMLElement | null)
+      : null
+    if (!content) return node.getBoundingClientRect().bottom
+    const children = Array.from(content.children ?? []) as HTMLElement[]
+    const footer = children.find(child => child.classList?.contains('message-footer'))
+    const last = (footer ? footer.previousElementSibling : content.lastElementChild) as HTMLElement | null
+    if (!last || typeof last.getBoundingClientRect !== 'function') return node.getBoundingClientRect().bottom
+    return last.getBoundingClientRect().bottom
+  }
+
+  function findChildById(el: HTMLElement, id: string): HTMLElement | null {
+    if (!id) return null
+    for (const child of Array.from(el.children ?? [])) {
+      if ((child as HTMLElement).id === id) return child as HTMLElement
     }
+    return null
+  }
+
+  function findLastMessageBubble(el: HTMLElement): HTMLElement | null {
+    const children = Array.from(el.children ?? [])
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i] as HTMLElement
+      if (child.classList?.contains('message-bubble') && typeof child.getBoundingClientRect === 'function') return child
+    }
+    return null
   }
 
   /**
-   * 把锚点拉回记下的视口偏移。返回 true 表示锚点仍有效（含已经对齐），
-   * 调用方不得再按整段 scrollHeight 差补一次，否则上方撑高会被算两遍。
+   * 采集阅读锚点：视口顶部第一个与视口相交的内容直接子元素及其视口偏移。
+   * 只在上滑阅读态（userScrolledUp）且容器有布局高度时工作；测试桩无几何 API / 无子元素直接降级。
    */
-  function restorePrependPin(): boolean {
-    const pin = prependPin
-    const el = container.value
-    if (!pin || !el || disposed || positionFrozen || el.clientHeight <= 0) return false
-    if (!userScrolledUp.value) {
-      releasePrependPin()
-      return false
+  function captureReadingAnchor(el: HTMLElement) {
+    if (!userScrolledUp.value || disposed || positionFrozen || loading || el.clientHeight <= 0) return
+    if (typeof el.getBoundingClientRect !== 'function') return
+    const children = Array.from(el.children ?? [])
+    if (children.length === 0) {
+      releaseReadingAnchor()
+      return
     }
-    if (!pinConnected(el, pin.node)) {
-      releasePrependPin()
-      return false
+    const rootTop = el.getBoundingClientRect().top
+    const meets = (node: HTMLElement): boolean => !isPrependChrome(node)
+      && typeof node.getBoundingClientRect === 'function'
+      && node.getBoundingClientRect().bottom > rootTop + 1
+
+    const start = readingAnchor && readingAnchor.index >= 0 && readingAnchor.index < children.length
+      ? readingAnchor.index
+      : 0
+    let index = -1
+    for (let i = start; i < children.length; i++) {
+      if (meets(children[i] as HTMLElement)) { index = i; break }
     }
-    const offset = anchorViewportOffset(el, pin.node)
-    if (offset == null) return false
-    const delta = offset - pin.offset
-    if (Math.abs(delta) <= 1) return true
+    if (index < 0) {
+      for (let i = 0; i < start; i++) {
+        if (meets(children[i] as HTMLElement)) { index = i; break }
+      }
+    } else {
+      // index 只是扫描起点：前插/前删后要回退到真正第一个相交的元素
+      for (let i = index - 1; i >= 0; i--) {
+        const node = children[i] as HTMLElement
+        if (isPrependChrome(node) || typeof node.getBoundingClientRect !== 'function') continue
+        if (node.getBoundingClientRect().bottom > rootTop + 1) index = i
+        else break
+      }
+    }
+    if (index < 0) {
+      releaseReadingAnchor()
+      return
+    }
+
+    const node = children[index] as HTMLElement
+    const rect = node.getBoundingClientRect()
+    const isBubble = node.classList?.contains('message-bubble') ?? false
+    const bottomOffset = rect.bottom - rootTop
+    readingAnchor = {
+      node,
+      id: node.id || '',
+      offset: rect.top - rootTop,
+      bottomOffset,
+      contentBottomOffset: isBubble ? bubbleContentBottom(node) - rootTop : bottomOffset,
+      tailBubble: isBubble && findLastMessageBubble(el) === node,
+      distanceFromBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+      index,
+    }
+  }
+
+  function refreshAnchorMetrics(el: HTMLElement, anchor: ReadingAnchor, node: HTMLElement, rootTop: number) {
+    const rect = node.getBoundingClientRect()
+    anchor.node = node
+    anchor.offset = rect.top - rootTop
+    anchor.bottomOffset = rect.bottom - rootTop
+    const isBubble = node.classList?.contains('message-bubble') ?? false
+    anchor.contentBottomOffset = isBubble ? bubbleContentBottom(node) - rootTop : anchor.bottomOffset
+    anchor.distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+  }
+
+  /** 写 scrollTop 的统一出口：与既有 restorePrependPin 同约定（programmatic 吞掉 scroll 事件） */
+  function applyReadingScroll(el: HTMLElement, targetTop: number) {
     programmatic = true
-    el.scrollTop += delta
+    el.scrollTop = targetTop // 越界由浏览器钳制
     syncBaseline(el)
     if (el.clientHeight > 0) savedScrollTop = el.scrollTop
     requestAnimationFrame(() => {
       if (!disposed) programmatic = false
     })
-    return true
+  }
+
+  /**
+   * 把锚点拉回记下的视口位置。返回 true 表示锚点仍有效（含已经对齐），
+   * 调用方不得再按整段 scrollHeight 差补一次，否则高度变化会被算两遍。
+   *
+   * - 节点仍在：按顶边对齐（手动展开/收起、图片撑高等绝大多数场景）；
+   * - 节点被重建（自动折叠整棵替换 / 流式气泡换持久化 id）：按 id 重找或尾部兜底，按「正文下沿」对齐，
+   *   同时吸收完成态新露出的 .message-footer 与 hide-thinking 收起的 thinking 段。
+   */
+  function restoreReadingAnchor(): boolean {
+    const el = container.value
+    const anchor = readingAnchor
+    if (!anchor || !el || disposed || positionFrozen || el.clientHeight <= 0) return false
+    if (!userScrolledUp.value) {
+      releaseReadingAnchor()
+      return false
+    }
+    if (typeof el.getBoundingClientRect !== 'function' || typeof anchor.node.getBoundingClientRect !== 'function') return false
+    const rootTop = el.getBoundingClientRect().top
+
+    if (anchor.node.isConnected !== false && (typeof el.contains !== 'function' || el.contains(anchor.node))) {
+      const delta = (anchor.node.getBoundingClientRect().top - rootTop) - anchor.offset
+      if (Math.abs(delta) > 1) applyReadingScroll(el, el.scrollTop + delta)
+      refreshAnchorMetrics(el, anchor, anchor.node, rootTop)
+      return true
+    }
+
+    const target = findChildById(el, anchor.id) ?? (anchor.tailBubble ? findLastMessageBubble(el) : null)
+    if (target) {
+      if (typeof target.getBoundingClientRect !== 'function') {
+        releaseReadingAnchor()
+        return false
+      }
+      const delta = (bubbleContentBottom(target) - rootTop) - anchor.contentBottomOffset
+      if (Math.abs(delta) > 1) applyReadingScroll(el, el.scrollTop + delta)
+      captureReadingAnchor(el) // 按新 DOM 重新锚定（新 id 已稳定）
+      return true
+    }
+
+    if (anchor.tailBubble) {
+      // 尾部兜底再退：连一个 .message-bubble 都没有了 → 保持距底距离
+      const desired = el.scrollHeight - el.clientHeight - anchor.distanceFromBottom
+      if (Math.abs(desired - el.scrollTop) > 1) applyReadingScroll(el, desired)
+      captureReadingAnchor(el)
+      return true
+    }
+
+    // 节点消失且无从映射（正在读被折叠的步骤等）：释放锚点，不错误补偿
+    releaseReadingAnchor()
+    return false
   }
 
   /** 没有锚点节点时（测试桩 / 视口里还没有子元素）退回按高度差补一次。 */
   function compensateOlderLoad(el: HTMLElement, oldTop: number, oldHeight: number) {
     if (disposed || positionFrozen || !userScrolledUp.value) {
-      if (!userScrolledUp.value) releasePrependPin()
+      if (!userScrolledUp.value) releaseReadingAnchor()
       return
     }
-    if (prependPin && restorePrependPin()) return
+    if (restoreReadingAnchor()) return
     const nextTop = oldTop + el.scrollHeight - oldHeight
     if (Math.abs(nextTop - el.scrollTop) <= 1) {
       syncBaseline(el)
@@ -188,27 +318,6 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     requestAnimationFrame(() => {
       if (!disposed) programmatic = false
     })
-  }
-
-  /**
-   * 用户自己滚了：接受新的阅读位置。锚点滚到视口上方说明已经回到更新的消息，放开锚点，
-   * 免得之后的图片加载再把人拽回去。scrollTop 没变的 scroll 是布局产物，不能在这里吃掉撑高。
-   */
-  function trackPrependPinOnScroll(el: HTMLElement) {
-    const pin = prependPin
-    if (!pin) return
-    if (!pinConnected(el, pin.node)) {
-      releasePrependPin()
-      return
-    }
-    const moved = lastScrollTop >= 0 ? el.scrollTop - lastScrollTop : 0
-    if (Math.abs(moved) <= 1) return
-    const offset = anchorViewportOffset(el, pin.node)
-    if (offset == null || offset < -80) {
-      releasePrependPin()
-      return
-    }
-    pin.offset -= moved
   }
 
   function clearTimer() {
@@ -261,7 +370,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     return el.scrollHeight - el.clientHeight > NEAR_BOTTOM
   }
 
-  /** 停止跟随：手势上滑的唯一副作用，同时取消已经排队的定位帧 */
+  /** 停止跟随：手势上滑的唯一副作用，同时取消已经排队的定位帧并采集阅读锚点 */
   function stopFollowing() {
     const el = container.value
     // 内容不足一屏：手势落在空白的滚动区间上，点了标记也永远不会再收到 scroll
@@ -269,6 +378,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     if (el && el.clientHeight > 0 && !hasScrollRange(el)) return
     userScrolledUp.value = true
     cancelScheduledFollow()
+    if (el) captureReadingAnchor(el)
   }
 
   /**
@@ -284,6 +394,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     if (options.canLoadNewer?.()) return
     if (!hasScrollRange(el) || distanceFromBottom(el) <= AT_BOTTOM_TOLERANCE) {
       userScrolledUp.value = false
+      releaseReadingAnchor()
     }
   }
 
@@ -352,7 +463,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
    * 用户要看最新内容，不能因为历史上一次（可能是布局引起的）误判继续停在原处。
    */
   function resumeFollow() {
-    releasePrependPin()
+    releaseReadingAnchor()
     userScrolledUp.value = false
     positionFrozen = false
     scrollToBottom()
@@ -395,6 +506,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       savedScrollTop = el.scrollTop
       lastFollowAt = performance.now()
       positionFrozen = false
+      if (userScrolledUp.value) captureReadingAnchor(el)
       requestAnimationFrame(() => {
         if (serial === activateSerial && current === generation) programmatic = false
       })
@@ -416,7 +528,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     savedScrollTop = 0
     positionFrozen = false
     touchY = undefined
-    releasePrependPin()
+    releaseReadingAnchor()
     cancelScheduledFollow()
     return generation
   }
@@ -439,7 +551,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
 
   function handleMarkdownRendered() {
     // 上拉历史的正文在这一拍才有高度。先把接缝拉回来，再决定要不要跟随底部。
-    restorePrependPin()
+    restoreReadingAnchor()
     // 高亮/Markdown 可能晚于恢复窗口完成；尺寸变化本身由 ResizeObserver 兜底，
     // 这里只补一次调度（重复调用会被 scheduleFollow 合并）。
     scheduleFollow()
@@ -548,7 +660,16 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       noteVisiblePosition(el)
       return
     }
-    trackPrependPinOnScroll(el)
+    // 上方高度收缩（自动折叠等）导致浏览器钳制 scrollTop：先按阅读锚点补回原位置。
+    // 必须放在下面的「真·贴底」复位之前：钳制后 distanceFromBottom 已是 0，会被先置回跟随。
+    if (userScrolledUp.value && lastScrollHeight >= 0 && el.scrollHeight < lastScrollHeight - 2) {
+      if (restoreReadingAnchor()) {
+        reconcileFollowState()
+        syncBaseline(el)
+        noteVisiblePosition(el)
+        return
+      }
+    }
     // 真·贴底（与手势窗口无关）：触摸惯性滚动在抬手后仍会继续派发几百毫秒 scroll，
     // 这些事件全部落在窗口外；只靠窗口内判定会让「回到最新」按钮停在一个已经贴底的
     // 视图上，用户必须再多滑一下才消失。后面还有未加载的轮次时不恢复——那时的「到底」
@@ -581,6 +702,9 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     }
     syncBaseline(el)
     noteVisiblePosition(el)
+    // 每次用户滚动后锚点跟随最新视口；贴底复位时释放（必须早于下面的上拉分页早返回）
+    if (userScrolledUp.value) captureReadingAnchor(el)
+    else releaseReadingAnchor()
 
     if (loading || !userScrolledUp.value || el.scrollTop > 120 || !options.canLoadOlder()) return
     // 没有手势、记下的位置还在中段，scrollTop 却是 0：这是重新插入文档时的复位，不是用户滑到顶
@@ -588,12 +712,11 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     const current = generation
     const oldHeight = el.scrollHeight
     const oldTop = el.scrollTop
-    pinPrependAnchor(el)
     void options.loadOlder().then(async loaded => {
       await nextTick()
       if (!loaded || disposed || current !== generation || !userScrolledUp.value || container.value !== el) {
         // 人已经离开历史阅读才放开。失败或重复触发的空返回留着锚点，正文晚到仍能拉回。
-        if (current === generation && !userScrolledUp.value) releasePrependPin()
+        if (current === generation && !userScrolledUp.value) releaseReadingAnchor()
         return
       }
       compensateOlderLoad(el, oldTop, oldHeight)
@@ -610,7 +733,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
     lastScrollHeight = -1
     savedScrollTop = 0
     positionFrozen = false
-    releasePrependPin()
+    releaseReadingAnchor()
     cancelScheduledFollow()
   }
 
@@ -630,6 +753,8 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       scrollElementToMessage(container.value, messageId)
       requestAnimationFrame(() => {
         if (current === generation) programmatic = false
+        const el = container.value
+        if (current === generation && !disposed && userScrolledUp.value && el) captureReadingAnchor(el)
       })
     })
   }
@@ -657,7 +782,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       }
       // 仍冻着：等 restoreAfterActivate 先写回阅读位置，避免这一帧把人拽到底
       if (positionFrozen) return
-      restorePrependPin()
+      restoreReadingAnchor()
       reconcileFollowState()
       scheduleFollow()
     })
@@ -666,7 +791,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       mutationObserver = new MutationObserver(() => {
         // 子元素增删（新轮次 / 折叠块替换）后重新登记观察目标
         observeTargets()
-        restorePrependPin()
+        restoreReadingAnchor()
         reconcileFollowState()
         scheduleFollow()
       })
@@ -682,7 +807,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   }
 
   watch(container, () => {
-    releasePrependPin()
+    releaseReadingAnchor()
     bindObservers()
     resetScrollBaseline()
   }, { flush: 'post', immediate: true })

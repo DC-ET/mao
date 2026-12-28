@@ -1,6 +1,6 @@
 # 上滑阅读态滚动锚定技术方案（视口上方高度变化不跳走）
 
-- 日期：2026-12-28 · 状态：设计稿（仅设计，未实施）· 2026-12-28 评审修订（重映射对齐基准、完成态 footer/thinking、handleScroll 插入点、reconcile 语义等）
+- 日期：2026-12-28 · 状态：已实施（2026-12-28）· 2026-12-28 评审修订（重映射对齐基准、完成态 footer/thinking、handleScroll 插入点、reconcile 语义等）
 - 背景：Agent 执行完成时会自动折叠执行过程（`activeRound` → 历史折叠轮）。用户此时已上滑正在阅读最终回复，折叠会把视口上方的执行步骤高度瞬间减掉，正文被顶到视口上方；若减掉的高度大于用户距底距离，浏览器钳制 `scrollTop` 后还会触发跟随复位，看起来像「自动滚到底部」。
 - 关联代码（行号对应 `main@1771585a`，2026-12-28 拉取）：
   - `desktop/src/composables/useChatScroll.ts`（`:45` `useChatScroll`、`:52` `userScrolledUp`、`:127` `pinPrependAnchor`、`:146` `restorePrependPin`、`:173` `compensateOlderLoad`、`:197` `trackPrependPinOnScroll`、`:280` `reconcileFollowState`、`:297` `writeBottom`、`:331` `scrollToBottom`、`:354` `resumeFollow`、`:372` `restoreAfterActivate`、`:440` `handleMarkdownRendered`、`:536` `handleScroll`、`:561` `contentShrank`、`:623` `scrollToMessage`、`:647` `bindObservers`、`:652` `ResizeObserver`、`:666` `MutationObserver`）
