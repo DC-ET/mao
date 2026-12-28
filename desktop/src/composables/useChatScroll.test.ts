@@ -911,3 +911,333 @@ describe('上拉历史后正文异步撑高仍停在原处', () => {
     expect(s.el.scrollTop).toBe(40)
   })
 })
+
+/**
+ * 上滑阅读锚定（方案 docs/plan/2026-12/2026-12-28-scroll-reading-anchor-technical-design.md）。
+ * 布局桩按内容坐标维护子元素：node.top 是内容坐标，getBoundingClientRect 减去当前 scrollTop；
+ * bubble 带 .message-content / .message-footer 结构，供「正文下沿」对齐计算。
+ */
+function setupReadingAnchor() {
+  const state = { scrollTop: 0, scrollHeight: 1000, clientHeight: 500 }
+  const dom: { children: any[] } = { children: [] }
+
+  function rectOf(top: number, height: number) {
+    const t = top - state.scrollTop
+    return { top: t, bottom: t + height, left: 0, right: 0, width: 0, height, x: 0, y: t, toJSON: () => ({}) }
+  }
+
+  function bubble(opts: { id?: string; top: number; height: number; footerHeight?: number; isConnected?: boolean }) {
+    const footerHeight = opts.footerHeight ?? 0
+    const contentHeight = opts.height - footerHeight
+    const textEl: any = {
+      classList: { contains: () => false },
+      getBoundingClientRect: () => rectOf(node.top, contentHeight),
+    }
+    const footerEl: any = {
+      classList: { contains: (name: string) => name === 'message-footer' },
+      previousElementSibling: textEl,
+      getBoundingClientRect: () => rectOf(node.top + contentHeight, footerHeight),
+    }
+    const contentChildren: any[] = footerHeight > 0 ? [textEl, footerEl] : [textEl]
+    const contentEl: any = {
+      children: contentChildren,
+      lastElementChild: contentChildren[contentChildren.length - 1],
+    }
+    const node: any = {
+      id: opts.id ?? '',
+      isConnected: opts.isConnected ?? true,
+      classList: { contains: (name: string) => name === 'message-bubble' },
+      top: opts.top,
+      height: opts.height,
+      getBoundingClientRect: () => rectOf(node.top, node.height),
+      querySelector: (selector: string) => (selector === '.message-content' ? contentEl : null),
+    }
+    return node
+  }
+
+  function plain(opts: { top: number; height: number; className?: string; isConnected?: boolean }) {
+    const node: any = {
+      id: '',
+      isConnected: opts.isConnected ?? true,
+      classList: { contains: (name: string) => name === opts.className },
+      top: opts.top,
+      height: opts.height,
+      getBoundingClientRect: () => rectOf(node.top, node.height),
+    }
+    return node
+  }
+
+  const el: any = {
+    get children() { return dom.children },
+    contains(node: unknown) { return dom.children.includes(node) },
+    getBoundingClientRect: () => ({
+      top: 0, bottom: state.clientHeight, left: 0, right: 0, width: 0, height: state.clientHeight,
+      x: 0, y: 0, toJSON: () => ({}),
+    }),
+    get scrollHeight() { return state.scrollHeight },
+    set scrollHeight(value: number) { state.scrollHeight = value },
+    get clientHeight() { return state.clientHeight },
+    set clientHeight(value: number) { state.clientHeight = value },
+    get scrollTop() { return state.scrollTop },
+    set scrollTop(value: number) {
+      state.scrollTop = Math.max(0, Math.min(value, Math.max(0, state.scrollHeight - state.clientHeight)))
+    },
+  }
+
+  const ro = stubResizeObserver()
+  const loadOlder = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+  const scroll = useChatScroll(shallowRef(el as unknown as HTMLElement), { loadOlder, canLoadOlder: () => true })
+  return { el, state, dom, ro, loadOlder, bubble, plain, ...scroll }
+}
+
+describe('上滑阅读锚定', () => {
+  it('T1 上方元素高度收缩后 RO 按锚点补回，上滑态保持', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const first = s.bubble({ id: 'msg-1', top: 0, height: 400 })
+    const second = s.bubble({ id: 'msg-2', top: 400, height: 1000 })
+    s.dom.children = [first, second]
+    s.state.scrollHeight = 2000
+    s.state.scrollTop = 600 // msg-2 顶边在视口上方 200
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 上方元素仍在但高度收缩 400（msg-2 顶边 400 → 0，总高 2000 → 1600）
+    first.height = 0
+    second.top -= 400
+    s.state.scrollHeight = 1600
+    s.ro.trigger()
+
+    expect(s.el.scrollTop).toBe(200)
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(second.top - s.el.scrollTop).toBe(-200)
+  })
+
+  it('T2 折叠钳到新底后 handleScroll 先按锚点还原，不触发跟随复位', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const steps = s.bubble({ id: 'msg-steps', top: 0, height: 1500 })
+    const reply = s.bubble({ id: 'msg-reply', top: 1500, height: 900, footerHeight: 40 })
+    s.dom.children = [steps, reply]
+    s.state.scrollHeight = 2400
+    s.state.scrollTop = 1900 // 底部
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.state.scrollTop = 1700 // 上滑 200
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(s.loadOlder).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(300) // 退出 gesture window
+
+    // 完成态自动折叠：上方步骤区 1500 → 0，浏览器把 scrollTop 钳到新底 400
+    steps.height = 0
+    reply.top -= 1500
+    s.state.scrollHeight = 900
+    s.state.scrollTop = 400
+    s.handleScroll()
+
+    expect(s.el.scrollTop).toBe(200)
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(s.loadOlder).not.toHaveBeenCalled()
+    expect(reply.top - s.el.scrollTop).toBe(-200)
+  })
+
+  it('T3 节点重建后按同名 id 重找并按正文下沿对齐', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const oldBubble = s.bubble({ id: 'msg-9', top: 600, height: 440, footerHeight: 40 })
+    s.dom.children = [oldBubble]
+    s.state.scrollHeight = 1600
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 模板重建：旧节点移除，新节点同 id，上方 300 被折叠（正文下沿 1000 → 700）
+    oldBubble.isConnected = false
+    const next = s.bubble({ id: 'msg-9', top: 300, height: 440, footerHeight: 40 })
+    s.dom.children = [next]
+    s.state.scrollHeight = 1300
+    s.state.scrollTop = 800
+    s.ro.trigger()
+
+    expect(s.el.scrollTop).toBe(500)
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(next.top - s.el.scrollTop).toBe(-200)
+  })
+
+  it('T4 旧流式气泡（tailBubble）被替换：按新的末尾气泡正文下沿对齐', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const history = s.bubble({ id: 'msg-history', top: 0, height: 300 })
+    const live = s.bubble({ id: 'msg_1_assistant', top: 900, height: 500 }) // 流式态无 footer
+    s.dom.children = [history, live]
+    s.state.scrollHeight = 1400
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 完成态：上方 600 折叠；新气泡换持久化 id、带 footer(40)、收起 thinking（内容 500 → 400）
+    live.isConnected = false
+    const reply = s.bubble({ id: 'msg-100', top: 300, height: 440, footerHeight: 40 })
+    s.dom.children = [history, reply]
+    s.state.scrollHeight = 740
+    s.state.scrollTop = 240 // 浏览器钳到新底 740 - 500
+    s.ro.trigger()
+
+    // 旧正文下沿视口偏移 1400 - 800 = 600；新正文下沿 700 - scrollTop = 600 → scrollTop = 100
+    expect(s.el.scrollTop).toBe(100)
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+
+  it('T5 尾部兜底找不到新气泡时保持距底距离', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const live = s.bubble({ id: 'msg_1_assistant', top: 900, height: 500 })
+    s.dom.children = [live]
+    s.state.scrollHeight = 1400
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    live.isConnected = false
+    const only = s.plain({ top: 0, height: 100, className: 'execution-steps-collapse' })
+    s.dom.children = [only]
+    s.state.scrollHeight = 700
+    s.state.scrollTop = 200
+    s.ro.trigger()
+
+    // 旧距底 = 1400 - 800 - 500 = 100；新 scrollTop = 700 - 500 - 100 = 100
+    expect(s.el.scrollTop).toBe(100)
+  })
+
+  it('T6 上方收缩发生在视口下方（锚点位置不变）时不写 scrollTop', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const reading = s.bubble({ id: 'msg-1', top: 0, height: 200 })
+    const below = s.bubble({ id: 'msg-2', top: 200, height: 1800 })
+    s.dom.children = [reading, below]
+    s.state.scrollHeight = 2000
+    s.state.scrollTop = 0
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    below.height = 900
+    s.state.scrollHeight = 1100
+    s.ro.trigger()
+
+    expect(s.el.scrollTop).toBe(0)
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+
+  it('T7 跟随态上方收缩仍走既有贴底行为', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const steps = s.bubble({ id: 'msg-steps', top: 0, height: 1500 })
+    const reply = s.bubble({ id: 'msg-reply', top: 1500, height: 900 })
+    s.dom.children = [steps, reply]
+    s.state.scrollHeight = 2400
+    s.state.scrollTop = 1900 // 跟随态贴底
+    expect(s.userScrolledUp.value).toBe(false)
+
+    steps.height = 0
+    reply.top -= 1500
+    s.state.scrollHeight = 900
+    s.state.scrollTop = 400
+    s.ro.trigger()
+    await settleFollow()
+
+    expect(s.el.scrollTop).toBe(400)
+    expect(s.userScrolledUp.value).toBe(false)
+  })
+
+  it('T10 KeepAlive 切回写回位置后采集锚点，随后折叠仍被补偿', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const first = s.bubble({ id: 'msg-1', top: 0, height: 400 })
+    const second = s.bubble({ id: 'msg-2', top: 400, height: 1000 })
+    s.dom.children = [first, second]
+    s.state.scrollHeight = 2000
+    s.state.scrollTop = 600
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 模拟 KeepAlive 隐藏（clientHeight 0 → RO freeze）与切回（scrollTop 被清 0）
+    s.state.clientHeight = 0
+    s.ro.trigger()
+    s.state.scrollTop = 0
+    s.state.clientHeight = 500
+    s.restoreAfterActivate()
+    await frameSettled()
+    expect(s.el.scrollTop).toBe(600)
+
+    first.height = 0
+    second.top -= 400
+    s.state.scrollHeight = 1600
+    s.ro.trigger()
+    expect(s.el.scrollTop).toBe(200)
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+
+  it('T11 锚点气泡按 id 重映射、新旧都带 footer：位置不动', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const oldBubble = s.bubble({ id: 'msg-5', top: 600, height: 440, footerHeight: 40 })
+    s.dom.children = [oldBubble]
+    s.state.scrollHeight = 1400
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+
+    oldBubble.isConnected = false
+    const next = s.bubble({ id: 'msg-5', top: 600, height: 440, footerHeight: 40 })
+    s.dom.children = [next]
+    s.ro.trigger()
+
+    expect(s.el.scrollTop).toBe(800)
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(next.top - s.el.scrollTop).toBe(-200)
+  })
+
+  it('T12 上滑态手动展开上方步骤（锚点节点仍在）→ scrollTop 增加 H', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const collapseBlock = s.plain({ top: 0, height: 40, className: 'execution-steps-collapse' })
+    const reading = s.bubble({ id: 'msg-2', top: 40, height: 800 })
+    s.dom.children = [collapseBlock, reading]
+    s.state.scrollHeight = 1500
+    s.state.scrollTop = 240 // reading 顶边在视口上方 200
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    collapseBlock.height = 440 // 展开 +400
+    reading.top += 400
+    s.state.scrollHeight += 400
+    s.ro.trigger()
+
+    expect(s.el.scrollTop).toBe(640)
+    expect(reading.top - s.el.scrollTop).toBe(-200)
+    expect(s.userScrolledUp.value).toBe(true)
+  })
+
+  it('T13 补偿目标被浏览器钳制、实际已到底时 reconcile 复位按钮', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const reading = s.bubble({ id: 'msg-2', top: 1500, height: 600 })
+    const below = s.bubble({ id: 'msg-3', top: 2100, height: 300 })
+    s.dom.children = [reading, below]
+    s.state.scrollHeight = 2400
+    s.state.scrollTop = 1700
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 下方内容消失：scrollHeight 2400 → 2100，浏览器把 scrollTop 钳到新底 1600
+    s.dom.children = [reading]
+    s.state.scrollHeight = 2100
+    s.state.scrollTop = 1600
+    s.handleScroll()
+
+    // 补偿目标 1600 + 100 = 1700 被钳回 1600（已到底）→ reconcile 复位按钮
+    expect(s.el.scrollTop).toBe(1600)
+    expect(s.userScrolledUp.value).toBe(false)
+  })
+})

@@ -2,7 +2,7 @@ import { nextTick, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { useGitStatus } from './useGitStatus'
 import type { WorkspaceGitProvider } from './workspace-git-provider'
-import type { GitStatusResult } from '../types/git'
+import type { GitChangedFile, GitStatusResult } from '../types/git'
 
 /**
  * 首屏远端确认回归（2026-10-28）。
@@ -239,5 +239,115 @@ describe('useGitStatus 远端确认绑定读取', () => {
     // 旧 provider 的读取迟到：不得拿它的 status 去补确认（否则打到已失效的仓库引用上）
     expect(slowRefresh).not.toHaveBeenCalled()
     expect(fastCalls.refreshStatus).toBe(1)
+  })
+})
+
+describe('useGitStatus 暂存区字段', () => {
+  const staged: GitChangedFile[] = [
+    { path: 'a.ts', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: true },
+  ]
+  const unstaged: GitChangedFile[] = [
+    { path: 'b.ts', changeType: 'MODIFIED', insertions: 1, deletions: 1, staged: false },
+  ]
+
+  it('新端响应写入 stagedFiles / unstagedFiles / stagingSupported，files 仍取 files', async () => {
+    const { provider } = fakeProvider({
+      getStatus: vi.fn(async () => status({
+        stagingSupported: true,
+        stagedFiles: staged,
+        unstagedFiles: unstaged,
+        files: [...staged, ...unstaged],
+      })),
+    })
+    const s = useGitStatus(ref(provider))
+    await settle()
+
+    expect(s.stagingSupported.value).toBe(true)
+    expect(s.stagedFiles.value).toEqual(staged)
+    expect(s.unstagedFiles.value).toEqual(unstaged)
+    expect(s.files.value).toEqual([...staged, ...unstaged])
+  })
+
+  it('旧端响应（缺新字段）：stagingSupported=false、stagedFiles=[]、unstagedFiles 退化为 files', async () => {
+    const { provider } = fakeProvider({
+      getStatus: vi.fn(async () => status({ files: unstaged })),
+    })
+    const s = useGitStatus(ref(provider))
+    await settle()
+
+    expect(s.stagingSupported.value).toBe(false)
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value).toEqual(unstaged)
+    expect(s.files.value).toEqual(unstaged)
+  })
+
+  it('confirmRemote 的远端确认结果同样写入新 refs', async () => {
+    const confirmResult = status({
+      stagingSupported: true,
+      stagedFiles: staged,
+      unstagedFiles: [],
+      remoteStatusAvailable: true,
+    })
+    const { provider } = fakeProvider({
+      refreshStatus: vi.fn(async () => confirmResult),
+    })
+    const s = useGitStatus(ref(provider), { confirmRemote: ref(true) })
+    await settle()
+
+    expect(s.stagingSupported.value).toBe(true)
+    expect(s.stagedFiles.value).toEqual(staged)
+    expect(s.unstagedFiles.value).toEqual([])
+    expect(s.files.value).toEqual([])
+  })
+
+  it('非 Git 状态也归零为 false 与空数组', async () => {
+    const { provider } = fakeProvider({
+      getStatus: vi.fn(async () => status({ isGit: false })),
+    })
+    const s = useGitStatus(ref(provider))
+    await settle()
+
+    expect(s.stagingSupported.value).toBe(false)
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value).toEqual([])
+    expect(s.files.value).toEqual([])
+  })
+
+  it('provider 为空 / 读取异常时清空两区清单并归零 stagingSupported', async () => {
+    const first = fakeProvider({
+      getStatus: vi.fn(async () => status({
+        stagingSupported: true,
+        stagedFiles: staged,
+        unstagedFiles: unstaged,
+        files: [...staged, ...unstaged],
+      })),
+    }).provider
+    const providerRef = ref<WorkspaceGitProvider | null>(first)
+    const s = useGitStatus(providerRef)
+    await settle()
+    expect(s.stagingSupported.value).toBe(true)
+    expect(s.stagedFiles.value).toHaveLength(1)
+
+    // provider 变为空（切会话 / 切仓库瞬间）
+    providerRef.value = null
+    await settle()
+    expect(s.files.value).toEqual([])
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value).toEqual([])
+    expect(s.stagingSupported.value).toBe(false)
+
+    // 读取异常
+    const failing = fakeProvider({
+      getStatus: vi.fn(async () => {
+        throw new Error('读取 Git 状态失败')
+      }),
+    }).provider
+    providerRef.value = failing
+    await settle()
+    expect(s.error.value).toBe('读取 Git 状态失败')
+    expect(s.files.value).toEqual([])
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value).toEqual([])
+    expect(s.stagingSupported.value).toBe(false)
   })
 })

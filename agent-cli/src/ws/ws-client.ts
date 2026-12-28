@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import type { WsEvent } from './event-types';
 import { resolveDeviceIdentity, type DeviceIdentity } from '../local/device-identity';
+import { FILE_OP_CAPABILITIES } from '../local/file-ops';
 import { buildOsVersion, detectShell, ensureDefaultWorkspace } from '../local/paths';
 import { getCliVersion } from '../util/version';
 import {
@@ -22,7 +23,7 @@ export interface WsClientOptions {
   /** 本机设备身份解析（默认读 ~/.mao/agent-cli/device.json）；测试可注入避免落盘 */
   getDevice?: () => DeviceIdentity;
   /**
-   * auth 能力声明。缺省 `['file_op']`（附着 CLI）。
+   * auth 能力声明。缺省 `['file_op', 'file_op_write']`（附着 CLI）。
    * daemon 另加 `local_multi_session`（技术方案 2026-12-23 D13）。
    */
   capabilities?: string[];
@@ -258,8 +259,8 @@ export class WsClient {
           type: 'auth', token, client,
           device,
           clientVersion: getCliVersion(),
-          // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接定向投递文件代理等能力感知请求
-          capabilities: this.opts.capabilities ?? ['file_op'],
+          // 客户端能力声明（技术方案 2026-11-18 D2 / 2026-12-28 D3）：服务端按连接定向投递文件代理等能力感知请求
+          capabilities: this.opts.capabilities ?? FILE_OP_CAPABILITIES,
         });
         this.startHeartbeat();
         for (const sid of this.subscribed) {

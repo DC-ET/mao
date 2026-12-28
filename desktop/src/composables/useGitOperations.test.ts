@@ -78,3 +78,81 @@ describe('useGitOperations discard', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('已撤销全部未提交改动')
   })
 })
+
+describe('useGitOperations stage / unstage', () => {
+  beforeEach(() => {
+    vi.mocked(ElMessage.success).mockClear()
+    vi.mocked(ElMessage.error).mockClear()
+  })
+
+  it('stage 分发到 provider.stage，paths 原样透传（null 全部 / 显式数组），成功 toast 用服务端文案', async () => {
+    const stage = vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' }))
+    const { run } = useGitOperations(ref(stubProvider({ stage })))
+
+    const single = await run('stage', ['a.txt'])
+    expect(stage).toHaveBeenCalledWith(['a.txt'])
+    expect(single?.success).toBe(true)
+    expect(ElMessage.success).toHaveBeenCalledWith('已暂存 1 个文件')
+
+    await run('stage', null)
+    expect(stage).toHaveBeenLastCalledWith(null)
+  })
+
+  it('unstage 分发到 provider.unstage，失败只 toast 原因不抛错', async () => {
+    const unstage = vi.fn(async () => ({ success: false, operation: 'unstage', error: '没有可取消暂存的更改' }))
+    const { run } = useGitOperations(ref(stubProvider({ unstage })))
+
+    const result = await run('unstage', null, 'sub-repo')
+    expect(unstage).toHaveBeenCalledWith(null, 'sub-repo')
+    expect(result?.success).toBe(false)
+    expect(ElMessage.error).toHaveBeenCalledWith('没有可取消暂存的更改')
+  })
+
+  it('成功但无 message 时按操作名兜底文案', async () => {
+    const stage = vi.fn(async () => ({ success: true, operation: 'stage' }))
+    const unstage = vi.fn(async () => ({ success: true, operation: 'unstage' }))
+    const { run } = useGitOperations(ref(stubProvider({ stage, unstage })))
+
+    await run('stage', ['a.txt'])
+    expect(ElMessage.success).toHaveBeenCalledWith('暂存成功')
+    await run('unstage', ['a.txt'])
+    expect(ElMessage.success).toHaveBeenLastCalledWith('取消暂存成功')
+  })
+
+  it('与其它写操作全局互斥：在途时第二次调用直接返回 null', async () => {
+    let resolveFirst: (value: unknown) => void = () => {}
+    const stage = vi.fn(() => new Promise((resolve) => { resolveFirst = resolve }))
+    const commit = vi.fn(async () => ({ success: true, operation: 'commit' }))
+    const p = stubProvider({ stage, commit })
+    const { run, operation } = useGitOperations(ref(p))
+
+    const first = run('stage', ['a.txt'])
+    expect(operation.value).toBe('stage')
+    expect(await run('commit', undefined, 'staged')).toBeNull()
+    expect(await run('stage', ['b.txt'])).toBeNull()
+    expect(commit).not.toHaveBeenCalled()
+    expect(stage).toHaveBeenCalledTimes(1)
+
+    resolveFirst({ success: true, operation: 'stage', message: '已暂存 1 个文件' })
+    expect((await first)?.success).toBe(true)
+    expect(operation.value).toBeNull()
+  })
+})
+
+describe('useGitOperations commit scope 透传', () => {
+  it('commit 的第二参 scope 与 commit-with-message 的第三参 scope 原样交给 provider', async () => {
+    const commit = vi.fn(async () => ({ success: true, operation: 'commit', commitHash: 'abc1234', commitTitle: 'feat: x' }))
+    const commitWithMessage = vi.fn(async () => ({ success: true, operation: 'commit', commitHash: 'def5678', commitTitle: 'msg' }))
+    const p = stubProvider({ commit, commitWithMessage })
+    const { run } = useGitOperations(ref(p))
+
+    await run('commit', undefined, 'staged')
+    expect(commit).toHaveBeenCalledWith(undefined, 'staged')
+
+    await run('commit-with-message', 'feat: x', undefined, 'staged')
+    expect(commitWithMessage).toHaveBeenCalledWith('feat: x', undefined, 'staged')
+
+    await run('commit-with-message', 'feat: x', 'sub-repo', 'all')
+    expect(commitWithMessage).toHaveBeenLastCalledWith('feat: x', 'sub-repo', 'all')
+  })
+})

@@ -226,7 +226,7 @@ const numericSessionId = computed(() => {
   const n = Number(props.sessionId)
   return Number.isFinite(n) ? n : 0
 })
-const canWrite = computed(() => props.executionMode === 'CLOUD' && numericSessionId.value > 0)
+const canWrite = computed(() => numericSessionId.value > 0)
 /** 下载依赖 provider 的 download 能力：新建态 project provider 不实现，隐藏菜单项而非点完才 warning */
 const canDownload = computed(() => props.executionMode === 'CLOUD' && !!props.provider?.downloadFile)
 /** 复制绝对路径需要能拼出绝对路径（provider.getAbsolutePath 或本地 workspace）；都没有时复制出来必然是相对路径，隐藏免混 */

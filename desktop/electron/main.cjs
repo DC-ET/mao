@@ -1971,6 +1971,7 @@ const localFileTools = registerLocalFileIpc(ipcMain, {
   resolveWorkspacePath,
   requestToolApproval,
   nativeImage,
+  getApiBaseUrl,
 })
 
 // ========== Tool execution via Streaming WS ==========

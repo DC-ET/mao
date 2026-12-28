@@ -329,7 +329,7 @@ import {
 import { buildSegmentsFromContentAndTools, extractCitationsFromMetadata, insertProgressNoteAtRound, insertBackgroundNoticeAtCall, shouldFlushToolBufferAtRound } from '../../utils/chatMessage'
 import { buildCiteMap, stripCitationMarkers } from '../../utils/citationMarkers'
 import { isAndroidCapacitor, openExternalUrl } from '../../utils/capacitor'
-import { plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
+import { computeQuoteFloatPosition, plainTextFromRange, splitUserMessageForDisplay, summarizeQuote } from '../../utils/selection-quote'
 import type { Citation, CompactionEvent, LiveBackgroundNotice, ProgressNote } from '../../types/chat'
 import type { CenterPaneId } from '../../types/file-browser'
 import { formatDateTime, formatMessageTime } from '../../utils/datetime'
@@ -967,13 +967,22 @@ function captureQuoteSelection() {
     hideQuoteFloat()
     return
   }
-  const text = plainTextFromRange(selection.getRangeAt(0))
+  const range = selection.getRangeAt(0)
+  const text = plainTextFromRange(range)
   if (!text) {
     hideQuoteFloat()
     return
   }
-  const rect = selection.getRangeAt(0).getBoundingClientRect()
-  quoteFloat.value = { top: Math.max(8, rect.top - 32), left: Math.max(8, rect.left), text }
+  // 拖选结束端（focus）在哪一端的判断：反向拖选时 focus 等于选区文档顺序起点
+  const focusAtStart = selection.focusNode === range.startContainer
+    && selection.focusOffset === range.startOffset
+  const pos = computeQuoteFloatPosition({
+    lineRects: range.getClientRects(),
+    boundingRect: range.getBoundingClientRect(),
+    focusAtStart,
+    viewportWidth: window.innerWidth,
+  })
+  quoteFloat.value = { top: pos.top, left: pos.left, text }
 }
 
 function applyFloatQuote() {

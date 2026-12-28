@@ -202,7 +202,8 @@ export class SecurityException extends Error {
 
 export function isUnder(resolved: string, root: string): boolean {
   const rel = path.relative(root, resolved);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  if (rel === '') return true;
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /** realpath，路径不存在时回退原值（用于根目录的真实路径比对）。 */

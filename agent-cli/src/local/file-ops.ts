@@ -1,6 +1,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { mimeFromPath, readImage } from './tools/files';
+import { executeWorkspaceWriteOp } from './workspace-write-ops';
 
 /**
  * LOCAL 会话文件树远程代理的设备端执行器——CLI 版（技术方案 2026-11-18 §4.2）。
@@ -20,7 +21,13 @@ import { mimeFromPath, readImage } from './tools/files';
  *   >5MB 图片回 readImage 的错误文案（桌面同分支也是文本错误帧）。
  */
 
-export type LocalFileOp = 'list' | 'read' | 'search' | 'files';
+export type LocalFileOp =
+  | 'list' | 'read' | 'search' | 'files'
+  | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload';
+
+const WRITE_OPS: ReadonlySet<string> = new Set([
+  'mkdir', 'write', 'rename', 'move', 'delete', 'copy', 'upload',
+]);
 
 export interface FileOpRequest {
   requestId: string;
@@ -36,10 +43,11 @@ export interface FileOpResultFrame {
   ok: boolean;
   data?: unknown;
   error?: string;
+  code?: number;
 }
 
-/** CLI 在 auth 帧声明的能力（ws-client.ts 引用）。 */
-export const FILE_OP_CAPABILITIES = ['file_op'];
+/** CLI 在 auth 帧声明的能力（ws-client.ts / commands/local.ts 引用，单一常量避免漂移）。 */
+export const FILE_OP_CAPABILITIES = ['file_op', 'file_op_write'];
 
 /** 回帧字节上限：与 desktop/src/utils/local-file-op.ts 的 FILE_OP_MAX_FRAME_BYTES 同值（D8）。 */
 export const FILE_OP_MAX_FRAME_BYTES = 700 * 1024;
@@ -223,10 +231,19 @@ async function listWorkspaceFiles(
   return results.map(({ mtime: _mtime, ...rest }) => rest);
 }
 
-async function runOp(request: FileOpRequest): Promise<unknown> {
+async function runOp(request: FileOpRequest, options: { apiBase?: string } = {}): Promise<unknown> {
   const { op, params, workspace } = request;
   if (!workspace) {
     throw new Error('缺少工作区路径');
+  }
+  if (WRITE_OPS.has(op)) {
+    const result = await executeWorkspaceWriteOp(workspace, op, params, options);
+    if (!result.ok) {
+      const error = new Error(result.error) as Error & { code?: number };
+      error.code = result.code;
+      throw error;
+    }
+    return result.data;
   }
   switch (op) {
     case 'list': {
@@ -265,14 +282,24 @@ async function runOp(request: FileOpRequest): Promise<unknown> {
  * 都收敛为 ok=false 的中文错误帧，由服务端透传给发起端展示。设备端原语返回
  * `{ error }`（如「Directory does not exist」）时同样收敛为失败帧。
  */
-export async function executeFileOp(sessionId: number, request: FileOpRequest): Promise<FileOpResultFrame> {
+export async function executeFileOp(
+  sessionId: number,
+  request: FileOpRequest,
+  options: { apiBase?: string } = {},
+): Promise<FileOpResultFrame> {
   const base = { type: 'file_op_result' as const, sessionId, requestId: request.requestId };
   try {
     let data: unknown;
     try {
-      data = await runOp(request);
+      data = await runOp(request, options);
     } catch (e) {
-      return { ...base, ok: false, error: e instanceof Error ? e.message : '文件操作执行失败' };
+      const code = e instanceof Error ? (e as Error & { code?: unknown }).code : undefined;
+      return {
+        ...base,
+        ok: false,
+        error: e instanceof Error ? e.message : '文件操作执行失败',
+        ...(typeof code === 'number' && Number.isInteger(code) ? { code } : {}),
+      };
     }
     if (data != null && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
       return { ...base, ok: false, error: (data as { error: string }).error };

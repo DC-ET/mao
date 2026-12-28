@@ -28,6 +28,8 @@ const {
   switchBranch: gitSwitchBranch,
   stashOp: gitStashOp,
   discard: gitDiscard,
+  stage: gitStage,
+  unstage: gitUnstage,
 } = require('./gitOperations.cjs')
 
 function registerGitIpc(ipcMain, { getWorkspace }) {
@@ -55,9 +57,9 @@ function registerGitIpc(ipcMain, { getWorkspace }) {
     }
   })
 
-  ipcMain.handle('git-file-diff', async (event, { workspace, repoPath, path: filePath } = {}) => {
+  ipcMain.handle('git-file-diff', async (event, { workspace, repoPath, path: filePath, scope } = {}) => {
     try {
-      return await getGitFileDiff(workspace || getWorkspace(), repoPath, filePath)
+      return await getGitFileDiff(workspace || getWorkspace(), repoPath, filePath, scope)
     } catch (e) {
       return {
         path: filePath || '',
@@ -69,12 +71,12 @@ function registerGitIpc(ipcMain, { getWorkspace }) {
     }
   })
 
-  ipcMain.handle('git-commit-input', async (_event, { workspace, repoPath } = {}) => {
-    return buildCommitInput(workspace || getWorkspace(), repoPath)
+  ipcMain.handle('git-commit-input', async (_event, { workspace, repoPath, scope } = {}) => {
+    return buildCommitInput(workspace || getWorkspace(), repoPath, scope)
   })
 
-  ipcMain.handle('git-commit', async (_event, { workspace, repoPath, message } = {}) => {
-    return gitCommit(workspace || getWorkspace(), repoPath, message)
+  ipcMain.handle('git-commit', async (_event, { workspace, repoPath, message, scope } = {}) => {
+    return gitCommit(workspace || getWorkspace(), repoPath, message, scope)
   })
 
   ipcMain.handle('git-pull', async (_event, { workspace, repoPath } = {}) => {
@@ -178,6 +180,15 @@ function registerGitIpc(ipcMain, { getWorkspace }) {
 
   ipcMain.handle('git-discard', async (_event, { workspace, repoPath, paths, expectedDigest } = {}) => {
     return gitDiscard(workspace || getWorkspace(), repoPath, paths ?? null, expectedDigest)
+  })
+
+  // paths 原样透传（不做 `paths ?? null`：缺参与 undefined 必须走到校验里被拒绝，不能退化成「全部」）
+  ipcMain.handle('git-stage', async (_event, { workspace, repoPath, paths } = {}) => {
+    return gitStage(workspace || getWorkspace(), repoPath, paths)
+  })
+
+  ipcMain.handle('git-unstage', async (_event, { workspace, repoPath, paths } = {}) => {
+    return gitUnstage(workspace || getWorkspace(), repoPath, paths)
   })
 }
 

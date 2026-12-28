@@ -42,10 +42,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getEnvironmentInfo: (workspace) => ipcRenderer.invoke('get-environment-info', { workspace }),
   gitStatus: (workspace, repoPath) => ipcRenderer.invoke('git-status', { workspace, repoPath }),
   refreshGitStatus: (workspace, repoPath) => ipcRenderer.invoke('git-status-refresh', { workspace, repoPath }),
-  gitFileDiff: (workspace, repoPath, filePath) => ipcRenderer.invoke('git-file-diff', { workspace, repoPath, path: filePath }),
+  gitFileDiff: (workspace, repoPath, filePath, scope) => ipcRenderer.invoke('git-file-diff', { workspace, repoPath, path: filePath, scope }),
   gitRepos: (workspace) => ipcRenderer.invoke('git-repos', { workspace }),
-  gitCommitInput: (workspace, repoPath) => ipcRenderer.invoke('git-commit-input', { workspace, repoPath }),
-  gitCommit: (workspace, repoPath, message) => ipcRenderer.invoke('git-commit', { workspace, repoPath, message }),
+  gitCommitInput: (workspace, repoPath, scope) => ipcRenderer.invoke('git-commit-input', { workspace, repoPath, scope }),
+  gitCommit: (workspace, repoPath, message, scope) => ipcRenderer.invoke('git-commit', { workspace, repoPath, message, scope }),
   gitPull: (workspace, repoPath) => ipcRenderer.invoke('git-pull', { workspace, repoPath }),
   gitPush: (workspace, repoPath) => ipcRenderer.invoke('git-push', { workspace, repoPath }),
   gitLog: (workspace, repoPath, options) => ipcRenderer.invoke('git-log', { workspace, repoPath, options }),
@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   gitSwitchBranch: (workspace, repoPath, branch, create) => ipcRenderer.invoke('git-switch-branch', { workspace, repoPath, branch, create }),
   gitStashOp: (workspace, repoPath, action, ref) => ipcRenderer.invoke('git-stash-op', { workspace, repoPath, action, ref }),
   gitDiscard: (workspace, repoPath, paths, expectedDigest) => ipcRenderer.invoke('git-discard', { workspace, repoPath, paths, expectedDigest }),
+  gitStage: (workspace, repoPath, paths) => ipcRenderer.invoke('git-stage', { workspace, repoPath, paths }),
+  gitUnstage: (workspace, repoPath, paths) => ipcRenderer.invoke('git-unstage', { workspace, repoPath, paths }),
   checkForUpdate: () => ipcRenderer.invoke('check-for-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onUpdateChecking: (callback) => onIpc('update-checking', callback),
@@ -92,6 +94,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   localReadBytes: (args) => ipcRenderer.invoke('local-read-bytes', args),
   // file_fetch 委托读取（方案 2026-11-18）：workspace + 相对路径，主进程 containment 校验
   localReadWorkspaceBytes: (payload) => ipcRenderer.invoke('local-read-workspace-bytes', payload),
+  // LOCAL 文件管理写操作（技术方案 2026-12-28）：workspace 相对路径在主进程 containment 校验后执行。
+  localWorkspaceWrite: (payload) => ipcRenderer.invoke('local-workspace-write', payload),
   // delivery_read 委托读取（2026-11-25 send_file 1GB R2）：open / read / close 三段，
   // open 校验路径并返回 size / mtimeMs，read 按 offset 读一片（512KB）。
   localDeliveryOpen: (payload) => ipcRenderer.invoke('local-delivery-open', payload),

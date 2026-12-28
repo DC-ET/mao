@@ -68,6 +68,8 @@ describe('file routes', () => {
       pull: vi.fn(async () => ({ success: true, operation: 'pull' })),
       push: vi.fn(async () => ({ success: true, operation: 'push' })),
       generateCommitMessage: vi.fn(async () => ({ title: 'feat: x', message: 'feat: x\n\n- y' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'unstage', message: '已取消暂存 1 个文件' })),
       recordLocalActivity: vi.fn(),
     } as unknown as GitWriteOperationService;
     const gitCommitMessageService = {
@@ -105,12 +107,26 @@ describe('file routes', () => {
     expect((await get('/v1/files/workspace-git-repos?sessionId=1')).data.isRootGit).toBe(false);
     expect((await get('/v1/files/workspace-git-status?sessionId=1')).data.isGit).toBe(false);
     expect((await get('/v1/files/workspace-git-diff?sessionId=1&path=a')).data.path).toBe('a');
+    expect((await get('/v1/files/workspace-git-diff?sessionId=1&path=a&scope=staged')).code).toBe(0);
+    expect(vi.mocked(workspaceGitService.getFileDiff).mock.calls.at(-1)?.[3]).toBe('staged');
     expect((await post('/v1/files/workspace-git-refresh', { sessionId: 1 })).data.isGit).toBe(true);
     expect((await post('/v1/files/workspace-git-commit', { sessionId: 1 })).data.success).toBe(true);
     // 两步提交（中央 Tab）：传入用户消息直接提交 + 只生成接口
     expect((await post('/v1/files/workspace-git-commit', { sessionId: 1, message: 'wip 随手一改' })).data.success).toBe(true);
     expect(vi.mocked(gitWriteOperationService.commit).mock.calls[1][2]).toBe('wip 随手一改');
+    expect((await post('/v1/files/workspace-git-commit', { sessionId: 1, message: 'x', scope: 'staged' })).data.success).toBe(true);
+    expect(vi.mocked(gitWriteOperationService.commit).mock.calls.at(-1)?.[3]).toBe('staged');
     expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 1 })).data.title).toBe('feat: x');
+    expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 1, scope: 'staged' })).data.title).toBe('feat: x');
+    expect(vi.mocked(gitWriteOperationService.generateCommitMessage).mock.calls.at(-1)?.[3]).toBe('staged');
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, repoPath: 'demo', paths: ['a.txt'] })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)).toEqual([expect.anything(), 'demo', ['a.txt']]);
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, paths: null })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)?.[2]).toBeNull();
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1 })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)?.[2]).toBeUndefined();
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 1, paths: ['a.txt'] })).data.operation).toBe('unstage');
+    expect(vi.mocked(gitWriteOperationService.unstage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, ['a.txt']]);
     expect((await post('/v1/files/workspace-git-pull', { sessionId: 1 })).data.success).toBe(true);
     expect((await post('/v1/files/workspace-git-push', { sessionId: 1 })).data.success).toBe(true);
     expect((await post('/v1/files/git-commit-message', { sessionId: 1, changes: { files: [], diffBytes: 0 } })).data.title).toBe('feat: x');
@@ -278,7 +294,7 @@ describe('file routes', () => {
     await app.close();
   });
 
-  it('rejects local sessions and workspace upload traversal', async () => {
+  it('routes local sessions to remote write services and keeps cloud upload traversal guard', async () => {
     const { mkdirSync: mk, writeFileSync: wf } = await import('node:fs');
     const { join: jn } = await import('node:path');
     const { PathSandbox: Sandbox } = await import('../harness/safety/path-sandbox.js');
@@ -301,6 +317,20 @@ describe('file routes', () => {
     const sessionService = { getSession: vi.fn(async (id: number) => sessions.get(id)) } as unknown as SessionService;
     const recorded: unknown[] = [];
     const write = new WriteService(new Sandbox(root), { record: vi.fn(async (...args: unknown[]) => { recorded.push(args); return {}; }) } as never);
+    const writeMkdir = vi.spyOn(write, 'mkdir');
+    const localWrite = {
+      mkdir: vi.fn(async () => ({ path: 'new-dir' })),
+      write: vi.fn(async () => ({ path: 'new.md' })),
+      rename: vi.fn(async () => ({ path: 'renamed.md' })),
+      move: vi.fn(async () => ({ path: 'dest/a.md' })),
+      delete: vi.fn(async () => ({ path: 'a.md' })),
+      copy: vi.fn(async () => ({ path: 'dest/a.md' })),
+    };
+    const localUpload = {
+      upload: vi.fn(async () => ({ path: '.' })),
+      resolveStagedFile: vi.fn(() => null),
+      sweepStale: vi.fn(async () => undefined),
+    };
     registerFileRoutes(app, {
       fileService: {} as FileService,
       sessionService,
@@ -309,11 +339,61 @@ describe('file routes', () => {
       gitCommitMessageService: {} as GitCommitMessageService,
       gitWriteOperationService: {} as GitWriteOperationService,
       workspaceWriteService: write,
+      localWorkspaceWriteService: localWrite as never,
+      localWorkspaceUploadService: localUpload as never,
       pathSandbox: new Sandbox(root),
       runtimeDataResolver: new RuntimeDataResolver(useTmpDir('mao-route-rt-'), jn(root, 'home')),
     });
-    const local = await app.inject({ method: 'POST', url: '/v1/files/workspace-mkdir', payload: { sessionId: 2, path: 'a' } });
-    expect(JSON.parse(local.body).message).toContain('本地模式不支持');
+    const mkdirRes = JSON.parse((await app.inject({ method: 'POST', url: '/v1/files/workspace-mkdir', payload: { sessionId: 2, path: 'new-dir' } })).body);
+    expect(mkdirRes).toMatchObject({ code: 0, data: { path: 'new-dir' } });
+    expect(localWrite.mkdir).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), 'new-dir', { force: undefined });
+    await app.inject({ method: 'POST', url: '/v1/files/workspace-write', payload: { sessionId: 2, path: 'a.md', content: 'x' } });
+    expect(localWrite.write).toHaveBeenCalled();
+    await app.inject({ method: 'POST', url: '/v1/files/workspace-rename', payload: { sessionId: 2, path: 'a.md', newName: 'b.md' } });
+    expect(localWrite.rename).toHaveBeenCalled();
+    await app.inject({ method: 'POST', url: '/v1/files/workspace-move', payload: { sessionId: 2, from: 'a.md', to: 'dest' } });
+    expect(localWrite.move).toHaveBeenCalled();
+    await app.inject({ method: 'POST', url: '/v1/files/workspace-copy', payload: { sessionId: 2, from: 'a.md', to: 'dest' } });
+    expect(localWrite.copy).toHaveBeenCalled();
+    await app.inject({ method: 'DELETE', url: '/v1/files/workspace-delete?sessionId=2&path=a.md' });
+    expect(localWrite.delete).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), 'a.md', { force: false });
+    expect(recorded).toHaveLength(0);
+    // LOCAL 分支不触碰服务端 WorkspaceWriteService
+    expect(writeMkdir).not.toHaveBeenCalled();
+
+    // LOCAL 上传走 LocalWorkspaceUploadService
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: '/v1/files/workspace-upload',
+      payload: (() => {
+        const form = new FormData();
+        form.append('sessionId', '2');
+        form.append('dir', '.');
+        form.append('relativePath', 'a.txt');
+        form.append('file', new Blob([Buffer.from('hi')], { type: 'text/plain' }), 'a.txt');
+        return form;
+      })(),
+    });
+    expect(JSON.parse(uploadRes.body)).toMatchObject({ code: 0, data: { path: '.' } });
+    expect(localUpload.upload).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 2 }),
+      '.',
+      [{ relativePath: 'a.txt', bytes: expect.any(Buffer) }],
+      { overwrite: false, force: false },
+    );
+
+    // 暂存凭证端点：校验失败 403、成功字节流
+    const denied = await app.inject({ method: 'GET', url: '/v1/files/local-upload-staged?id=u1&index=0&ticket=t' });
+    expect(denied.statusCode).toBe(403);
+    expect(JSON.parse(denied.body).code).toBe(1002);
+    const stagedBytes = Buffer.from('staged-bytes');
+    localUpload.resolveStagedFile.mockReturnValue({ stagingPath: jn(root, 'staged.bin'), size: stagedBytes.length });
+    wf(jn(root, 'staged.bin'), stagedBytes);
+    const ok = await app.inject({ method: 'GET', url: '/v1/files/local-upload-staged?id=u1&index=0&ticket=t' });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.rawPayload).toEqual(stagedBytes);
+
+    // CLOUD 上传路径仍走 WorkspaceWriteService 的 relativePath 校验（穿越拒绝）
     const escaped = await app.inject({
       method: 'POST',
       url: '/v1/files/workspace-upload',
@@ -409,6 +489,8 @@ describe('file routes', () => {
       switchBranch: vi.fn(async () => ({ success: true, operation: 'switch', branch: 'main' })),
       stashOp: vi.fn(async () => ({ success: true, operation: 'stash', message: '已应用 stash@{0}' })),
       discard: vi.fn(async () => ({ success: true, operation: 'discard', message: '已撤销 a.txt 的改动' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'unstage', message: '已取消暂存 1 个文件' })),
     } as unknown as GitWriteOperationService;
     registerFileRoutes(app, {
       fileService: {} as FileService,
@@ -445,6 +527,8 @@ describe('file routes', () => {
       ['/v1/files/workspace-git-stash', { sessionId: 2, action: 'apply', ref: 'stash@{0}' }],
       ['/v1/files/workspace-git-commit-message', { sessionId: 2 }],
       ['/v1/files/workspace-git-discard', { sessionId: 2, paths: ['a.txt'] }],
+      ['/v1/files/workspace-git-stage', { sessionId: 2, paths: ['a.txt'] }],
+      ['/v1/files/workspace-git-unstage', { sessionId: 2, paths: ['a.txt'] }],
     ] as const) {
       const body = await post(url, payload);
       expect(body.code).not.toBe(0);
@@ -498,6 +582,11 @@ describe('file routes', () => {
     expect(vi.mocked(gitWriteOperationService.discard).mock.calls.at(-1)).toEqual([expect.anything(), 'demo', ['a.txt'], undefined]);
     await post('/v1/files/workspace-git-discard', { sessionId: 1, expectedDigest: 'abc' });
     expect(vi.mocked(gitWriteOperationService.discard).mock.calls.at(-1)).toEqual([expect.anything(), undefined, null, 'abc']);
+    // 暂存 / 取消暂存：paths 原样透传（缺省不兜底 null）
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, paths: ['a.txt'] })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, ['a.txt']]);
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 1, paths: null })).data.operation).toBe('unstage');
+    expect(vi.mocked(gitWriteOperationService.unstage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, null]);
 
     await app.close();
   });

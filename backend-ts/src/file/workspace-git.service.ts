@@ -32,6 +32,8 @@ export interface GitReposDTO {
   repos: GitRepoSummaryDTO[];
 }
 
+export type GitDiffScope = 'staged' | 'unstaged';
+
 export interface GitChangedFileDTO {
   path: string;
   oldPath?: string | null;
@@ -40,6 +42,8 @@ export interface GitChangedFileDTO {
   insertions: number;
   deletions: number;
   binary?: boolean;
+  /** 所属分区：暂存区条目为 true，未暂存条目为 false；旧 files 聚合列表不设置。 */
+  staged?: boolean;
 }
 
 export interface GitStatusDTO {
@@ -60,6 +64,12 @@ export interface GitStatusDTO {
   deletions?: number;
   changedFileCount?: number;
   files?: GitChangedFileDTO[];
+  /** 暂存的更改（HEAD → index） */
+  stagedFiles?: GitChangedFileDTO[];
+  /** 更改（index → 工作区 + 未跟踪） */
+  unstagedFiles?: GitChangedFileDTO[];
+  /** 新端是否支持暂存区能力 */
+  stagingSupported?: boolean;
   error?: string | null;
 }
 
@@ -247,7 +257,11 @@ export class WorkspaceGitService {
       dto.upstream = upstream != null ? upstream.trim() : null;
     }
     await this.populateAheadBehind(repoRoot, dto);
-    const files = await this.collectChangedFiles(repoRoot);
+    const [files, staged, unstaged] = await Promise.all([
+      this.collectChangedFiles(repoRoot),
+      this.collectPartitionFiles(repoRoot, 'staged'),
+      this.collectPartitionFiles(repoRoot, 'unstaged'),
+    ]);
     let insertions = 0;
     let deletions = 0;
     for (const file of files.values()) {
@@ -256,8 +270,11 @@ export class WorkspaceGitService {
     }
     dto.insertions = insertions;
     dto.deletions = deletions;
-    dto.changedFileCount = files.size;
+    dto.changedFileCount = new Set([...staged.keys(), ...unstaged.keys()]).size;
     dto.files = [...files.values()];
+    dto.stagedFiles = [...staged.values()];
+    dto.unstagedFiles = [...unstaged.values()];
+    dto.stagingSupported = true;
     return dto;
   }
 
@@ -283,7 +300,12 @@ export class WorkspaceGitService {
     dto.behindCount = parseIntSafe(parts[1]);
   }
 
-  async getFileDiff(sessionWorkspace: string, repoPath: string | null | undefined, relativePath: string | null | undefined): Promise<GitFileDiffDTO> {
+  async getFileDiff(
+    sessionWorkspace: string,
+    repoPath: string | null | undefined,
+    relativePath: string | null | undefined,
+    scope?: GitDiffScope | null,
+  ): Promise<GitFileDiffDTO> {
     if (relativePath == null || relativePath.trim().length === 0) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '文件路径不能为空');
     }
@@ -315,41 +337,86 @@ export class WorkspaceGitService {
       }
       throw e;
     }
-    const files = await this.collectChangedFiles(repoRoot);
-    let meta = files.get(normalized);
-    if (meta == null) {
-      meta = {
-        path: normalized,
-        changeType: await this.inferChangeType(repoRoot, normalized, absolute),
-        insertions: 0,
-        deletions: 0,
-      };
-    }
-    const diff: GitFileDiffDTO = { path: normalized, changeType: meta.changeType, beforeContent: '', afterContent: '' };
-    let before = await this.showHeadContent(repoRoot, meta.oldPath ?? normalized);
-    let after = '';
-    const afterMissing = !existsSync(absolute) || !statSync(absolute).isFile();
-    if (!afterMissing) {
-      const afterRead = readTextLimited(absolute);
-      if (afterRead.binary) {
-        diff.binary = true;
-        diff.unavailableReason = '二进制文件，无法预览';
-        return diff;
+    const partitionScope: GitDiffScope | undefined = scope === 'staged' || scope === 'unstaged' ? scope : undefined;
+    let changeType: string;
+    let before: string | null = null;
+    let after: string | null = null;
+    let afterTruncated = false;
+    let metaBinary = false;
+    if (partitionScope === 'staged') {
+      const staged = await this.collectPartitionFiles(repoRoot, 'staged');
+      const meta = staged.get(normalized);
+      if (meta != null) {
+        changeType = meta.changeType;
+        metaBinary = meta.binary === true;
+        before = await this.showHeadContent(repoRoot, meta.oldPath ?? normalized);
+      } else {
+        before = await this.showHeadContent(repoRoot, normalized);
+        const inIndex = (await this.showIndexContent(repoRoot, normalized)) != null;
+        const inHead = before != null;
+        changeType = !inHead && inIndex ? 'CREATED' : inHead && !inIndex ? 'DELETED' : 'MODIFIED';
       }
-      after = afterRead.content;
-      if (afterRead.truncated) diff.truncated = true;
+      after = await this.showIndexContent(repoRoot, normalized);
+    } else if (partitionScope === 'unstaged') {
+      const unstaged = await this.collectPartitionFiles(repoRoot, 'unstaged');
+      const meta = unstaged.get(normalized);
+      metaBinary = meta?.binary === true;
+      before = await this.showIndexContent(repoRoot, normalized);
+      if (meta != null) {
+        changeType = meta.changeType;
+      } else {
+        const inIndex = before != null;
+        const inWorktree = existsSync(absolute) && statSync(absolute).isFile();
+        changeType = !inIndex && inWorktree ? 'CREATED' : inIndex && !inWorktree ? 'DELETED' : 'MODIFIED';
+      }
+      if (metaBinary) {
+        return { path: normalized, changeType, beforeContent: '', afterContent: '', binary: true, unavailableReason: '二进制文件，无法预览' };
+      }
+      const afterMissing = !existsSync(absolute) || !statSync(absolute).isFile();
+      if (!afterMissing) {
+        const afterRead = readTextLimited(absolute);
+        if (afterRead.binary) {
+          return { path: normalized, changeType, beforeContent: '', afterContent: '', binary: true, unavailableReason: '二进制文件，无法预览' };
+        }
+        after = afterRead.content;
+        afterTruncated = afterRead.truncated;
+      }
+    } else {
+      const files = await this.collectChangedFiles(repoRoot);
+      let meta = files.get(normalized);
+      if (meta == null) {
+        meta = {
+          path: normalized,
+          changeType: await this.inferChangeType(repoRoot, normalized, absolute),
+          insertions: 0,
+          deletions: 0,
+        };
+      }
+      changeType = meta.changeType;
+      metaBinary = meta.binary === true;
+      if (metaBinary) {
+        return { path: normalized, changeType, beforeContent: '', afterContent: '', binary: true, unavailableReason: '二进制文件，无法预览' };
+      }
+      before = await this.showHeadContent(repoRoot, meta.oldPath ?? normalized);
+      const afterMissing = !existsSync(absolute) || !statSync(absolute).isFile();
+      if (!afterMissing) {
+        const afterRead = readTextLimited(absolute);
+        if (afterRead.binary) {
+          return { path: normalized, changeType, beforeContent: '', afterContent: '', binary: true, unavailableReason: '二进制文件，无法预览' };
+        }
+        after = afterRead.content;
+        afterTruncated = afterRead.truncated;
+      }
     }
-    if (before != null && isBinaryString(before)) {
-      diff.binary = true;
-      diff.unavailableReason = '二进制文件，无法预览';
-      return diff;
+    if (metaBinary || (before != null && isBinaryString(before)) || (after != null && isBinaryString(after))) {
+      return { path: normalized, changeType, beforeContent: '', afterContent: '', binary: true, unavailableReason: '二进制文件，无法预览' };
     }
-    if (before == null) before = '';
-    const beforeTrunc = truncateText(before);
-    const afterTrunc = truncateText(after);
+    const diff: GitFileDiffDTO = { path: normalized, changeType, beforeContent: '', afterContent: '' };
+    const beforeTrunc = truncateText(before ?? '');
+    const afterTrunc = truncateText(after ?? '');
     diff.beforeContent = beforeTrunc.content;
     diff.afterContent = afterTrunc.content;
-    if (beforeTrunc.truncated || afterTrunc.truncated || diff.truncated) {
+    if (beforeTrunc.truncated || afterTrunc.truncated || afterTruncated) {
       diff.truncated = true;
     }
     return diff;
@@ -858,6 +925,26 @@ export class WorkspaceGitService {
     return this.collectChangedFiles(repoRoot);
   }
 
+  stagedChanges(repoRoot: string): Promise<Map<string, GitChangedFileDTO>> {
+    return this.collectPartitionFiles(repoRoot, 'staged');
+  }
+
+  unstagedChanges(repoRoot: string): Promise<Map<string, GitChangedFileDTO>> {
+    return this.collectPartitionFiles(repoRoot, 'unstaged');
+  }
+
+  /** discard 用两区并集：同一路径两区都有时以暂存条目元数据为准（未暂存条目仅补缺）。 */
+  async pendingChanges(repoRoot: string): Promise<Map<string, GitChangedFileDTO>> {
+    const [staged, unstaged] = await Promise.all([
+      this.collectPartitionFiles(repoRoot, 'staged'),
+      this.collectPartitionFiles(repoRoot, 'unstaged'),
+    ]);
+    const merged = new Map<string, GitChangedFileDTO>();
+    for (const [path, file] of unstaged) merged.set(path, file);
+    for (const [path, file] of staged) merged.set(path, file);
+    return merged;
+  }
+
   private resolveRepoDir(workspace: string, repoPath?: string | null): string {
     if (repoPath == null || repoPath.trim().length === 0) {
       return workspace;
@@ -1015,11 +1102,83 @@ export class WorkspaceGitService {
     return 'MODIFIED';
   }
 
+  private async collectPartitionFiles(
+    repoRoot: string,
+    scope: GitDiffScope,
+  ): Promise<Map<string, GitChangedFileDTO>> {
+    const files = new Map<string, GitChangedFileDTO>();
+    const prefix = scope === 'staged' ? ['diff', '--cached'] : ['diff'];
+    const [nameStatus, numstat] = await Promise.all([
+      this.runGitOk(repoRoot, [...prefix, '--name-status']),
+      this.runGitOk(repoRoot, [...prefix, '--numstat']),
+    ]);
+    if (nameStatus != null && nameStatus.trim().length > 0) {
+      for (let line of nameStatus.split('\n')) {
+        line = line.trim();
+        if (line.length === 0) continue;
+        const file = parseNameStatusLine(line);
+        if (file) {
+          file.staged = scope === 'staged';
+          files.set(file.path, file);
+        }
+      }
+    }
+    if (numstat != null && numstat.trim().length > 0) {
+      for (let line of numstat.split('\n')) {
+        line = line.trim();
+        if (line.length === 0) continue;
+        const parts = line.split('\t');
+        if (parts.length < 3) continue;
+        const path = numstatNewPath(parts[parts.length - 1]);
+        const file = files.get(path);
+        if (!file) continue;
+        if (parts[0] === '-' || parts[1] === '-') {
+          file.binary = true;
+          file.insertions = 0;
+          file.deletions = 0;
+        } else {
+          file.insertions = parseIntSafe(parts[0]);
+          file.deletions = parseIntSafe(parts[1]);
+        }
+      }
+    }
+    if (scope === 'unstaged') {
+      const untracked = await this.runGitOk(repoRoot, ['ls-files', '--others', '--exclude-standard']);
+      if (untracked != null && untracked.trim().length > 0) {
+        for (const line of untracked.split('\n')) {
+          const path = line.trim().replace(/\\/g, '/');
+          if (path.length === 0 || files.has(path)) continue;
+          const file: GitChangedFileDTO = {
+            path,
+            changeType: 'CREATED',
+            untracked: true,
+            staged: false,
+            insertions: 0,
+            deletions: 0,
+          };
+          const abs = resolve(repoRoot, path);
+          if (existsSync(abs) && statSync(abs).isFile()) {
+            const read = readTextLimited(abs);
+            if (read.binary) file.binary = true;
+            else file.insertions = countLines(read.content);
+          }
+          files.set(path, file);
+        }
+      }
+    }
+    return files;
+  }
+
   private async showHeadContent(repoRoot: string, path: string | null | undefined): Promise<string | null> {
     if (path == null || path.trim().length === 0) return null;
     const result = await runGitRaw(repoRoot, ['show', `HEAD:${path}`], GIT_TIMEOUT_SECONDS * 1000);
     if (result.exitCode !== 0) return null;
     return result.stdout;
+  }
+
+  private async showIndexContent(repoRoot: string, path: string | null | undefined): Promise<string | null> {
+    if (path == null || path.trim().length === 0) return null;
+    return this.runGitOk(repoRoot, ['show', `:${path}`]);
   }
 
   private async runGitOk(cwd: string, args: string[]): Promise<string | null> {

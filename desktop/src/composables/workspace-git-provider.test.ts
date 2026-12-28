@@ -245,11 +245,22 @@ describe('createLocalGitProvider two-step commit', () => {
     const generated = await provider.generateCommitMessage('sub-repo')
 
     expect(generated.message).toBe('feat: x\n\n- y')
-    expect(gitCommitInput).toHaveBeenCalledWith('/tmp/ws', 'sub-repo')
+    expect(gitCommitInput).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', undefined)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/git-commit-message', {
       sessionId: 1, changes,
     }, { timeout: 150_000 }])
     expect(gitCommit).not.toHaveBeenCalled()
+  })
+
+  it('generateCommitMessage 把 scope 透传给 gitCommitInput（生成暂存区提交信息）', async () => {
+    const changes = { files: [{ path: 'a.txt', changeType: 'MODIFIED', insertions: 1, deletions: 0 }], diffBytes: 10, truncated: false }
+    const gitCommitInput = vi.fn(async () => changes)
+    ;(globalThis as any).window = { electronAPI: { gitCommitInput } }
+    vi.mocked(api.post).mockResolvedValue({ data: { title: 'feat: x', message: 'feat: x' } } as never)
+
+    await createLocalGitProvider('/tmp/ws', '1').generateCommitMessage('sub-repo', 'staged')
+
+    expect(gitCommitInput).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'staged')
   })
 
   it('generateCommitMessage 读取变更失败时抛具体原因（与一步提交同款透传）', async () => {
@@ -266,8 +277,31 @@ describe('createLocalGitProvider two-step commit', () => {
     const result = await createLocalGitProvider('/tmp/ws', '7').commitWithMessage('wip 随手一改', 'sub-repo')
 
     expect(result.success).toBe(true)
-    expect(gitCommit).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'wip 随手一改')
+    expect(gitCommit).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'wip 随手一改', undefined)
     expect(vi.mocked(api.post).mock.calls[0]?.[0]).toBe('/files/workspace-git-activity')
+  })
+
+  it('commit 把 scope 透传给 gitCommitInput 与 gitCommit', async () => {
+    const changes = { files: [{ path: 'a.txt', changeType: 'MODIFIED', insertions: 1, deletions: 0 }], diffBytes: 10, truncated: false }
+    const gitCommitInput = vi.fn(async () => changes)
+    const gitCommit = vi.fn(async () => ({ success: true, operation: 'commit', commitHash: 'abc1234', commitTitle: 'feat: x' }))
+    ;(globalThis as any).window = { electronAPI: { gitCommitInput, gitCommit } }
+    vi.mocked(api.post).mockResolvedValue({ data: { title: 'feat: x', message: 'feat: x' } } as never)
+
+    const result = await createLocalGitProvider('/tmp/ws', '7').commit('sub-repo', 'staged')
+
+    expect(result.success).toBe(true)
+    expect(gitCommitInput).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'staged')
+    expect(gitCommit).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'feat: x', 'staged')
+  })
+
+  it('commitWithMessage 把 scope 透传给 gitCommit', async () => {
+    const gitCommit = vi.fn(async () => ({ success: true, operation: 'commit', commitHash: 'abc1234', commitTitle: 'wip' }))
+    ;(globalThis as any).window = { electronAPI: { gitCommit } }
+
+    await createLocalGitProvider('/tmp/ws', '7').commitWithMessage('wip', 'sub-repo', 'all')
+
+    expect(gitCommit).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'wip', 'all')
   })
 })
 
@@ -302,6 +336,249 @@ describe('createCloudGitProvider two-step commit', () => {
     const failed = await createCloudGitProvider('7').commitWithMessage('   ', 'r')
     expect(failed.success).toBe(false)
     expect(failed.error).toBe('提交信息不能为空')
+  })
+
+  it('CLOUD generateCommitMessage / commitWithMessage / commit 显式 scope 进请求体，缺省不带', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'commit' } } as never)
+    const provider = createCloudGitProvider('7')
+
+    await provider.generateCommitMessage('r', 'staged')
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit-message', {
+      sessionId: 7, repoPath: 'r', scope: 'staged',
+    }, { timeout: 150_000 }])
+
+    await provider.commitWithMessage('msg', 'r', 'staged')
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-commit', {
+      sessionId: 7, repoPath: 'r', message: 'msg', scope: 'staged',
+    }, { timeout: 150_000 }])
+
+    await provider.commit('r', 'all')
+    expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-commit', {
+      sessionId: 7, repoPath: 'r', scope: 'all',
+    }, { timeout: 150_000 }])
+
+    // 缺省 scope 不写进请求体（旧端忽略多余字段，保持既有请求形状）
+    await provider.commit('r')
+    expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-commit', {
+      sessionId: 7, repoPath: 'r',
+    }, { timeout: 150_000 }])
+  })
+})
+
+describe('getFileDiff scope', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    ;(globalThis as any).window = { electronAPI: {} }
+  })
+
+  it('CLOUD：scope 走查询参数，缺省不带 scope', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { path: 'a.ts', changeType: 'MODIFIED', beforeContent: 'x', afterContent: 'y' } } as never)
+    const provider = createCloudGitProvider('7')
+
+    await provider.getFileDiff('a.ts', 'r', 'staged')
+    expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-diff', {
+      params: { sessionId: 7, repoPath: 'r', path: 'a.ts', scope: 'staged' },
+    }])
+
+    await provider.getFileDiff('a.ts', 'r')
+    expect(vi.mocked(api.get).mock.calls[1]).toEqual(['/files/workspace-git-diff', {
+      params: { sessionId: 7, repoPath: 'r', path: 'a.ts' },
+    }])
+  })
+
+  it('LOCAL：scope 作为第四参透传给 gitFileDiff IPC', async () => {
+    const gitFileDiff = vi.fn(async () => ({ path: 'a.ts', changeType: 'MODIFIED', beforeContent: 'x', afterContent: 'y' }))
+    ;(globalThis as any).window = { electronAPI: { gitFileDiff } }
+    const provider = createLocalGitProvider('/tmp/ws', '1')
+
+    const staged = await provider.getFileDiff('a.ts', 'sub-repo', 'staged')
+    expect(gitFileDiff).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', 'a.ts', 'staged')
+    expect(staged.afterContent).toBe('y')
+
+    await provider.getFileDiff('a.ts', 'sub-repo', 'unstaged')
+    expect(gitFileDiff).toHaveBeenLastCalledWith('/tmp/ws', 'sub-repo', 'a.ts', 'unstaged')
+  })
+})
+
+describe('normalizeStatus 暂存区字段', () => {
+  beforeEach(() => {
+    ;(globalThis as any).window = { electronAPI: {} }
+  })
+
+  it('新端响应：两区列表按所在分区补写 staged，files 保留为 staged:false', async () => {
+    const gitStatus = vi.fn(async () => ({
+      isGit: true,
+      branch: 'main',
+      insertions: 2,
+      deletions: 1,
+      changedFileCount: 2,
+      remotes: [],
+      hasRemote: false,
+      hasHead: true,
+      detachedHead: false,
+      remoteStatusAvailable: false,
+      stagingSupported: true,
+      // 端上缺省 / 写反的 staged 标记一律按所在列表覆盖
+      stagedFiles: [{ path: 'a.ts', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: false }],
+      unstagedFiles: [{ path: 'b.ts', changeType: 'MODIFIED', insertions: 1, deletions: 1, staged: true }],
+      files: [{ path: 'a.ts', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: true }],
+    }))
+    ;(globalThis as any).window = { electronAPI: { gitStatus } }
+
+    const result = await createLocalGitProvider('/tmp/ws', '1').getStatus('sub-repo')
+
+    expect(gitStatus).toHaveBeenCalledWith('/tmp/ws', 'sub-repo')
+    expect(result.stagingSupported).toBe(true)
+    expect(result.stagedFiles?.map((f) => [f.path, f.staged])).toEqual([['a.ts', true]])
+    expect(result.unstagedFiles?.map((f) => [f.path, f.staged])).toEqual([['b.ts', false]])
+    expect(result.files.map((f) => [f.path, f.staged])).toEqual([['a.ts', false]])
+  })
+
+  it('旧端响应（缺新字段）：stagingSupported=false，stagedFiles=[]，unstagedFiles=files', async () => {
+    const gitStatus = vi.fn(async () => ({
+      isGit: true,
+      branch: 'main',
+      insertions: 1,
+      deletions: 0,
+      changedFileCount: 1,
+      remotes: [],
+      hasRemote: false,
+      hasHead: true,
+      detachedHead: false,
+      remoteStatusAvailable: false,
+      files: [{ path: 'a.ts', changeType: 'MODIFIED', insertions: 1, deletions: 0 }],
+    }))
+    ;(globalThis as any).window = { electronAPI: { gitStatus } }
+
+    const result = await createLocalGitProvider('/tmp/ws', '1').getStatus()
+
+    expect(result.stagingSupported).toBe(false)
+    expect(result.stagedFiles).toEqual([])
+    expect(result.unstagedFiles).toEqual([
+      { path: 'a.ts', oldPath: undefined, changeType: 'MODIFIED', untracked: false, insertions: 1, deletions: 0, binary: false, staged: false },
+    ])
+    expect(result.files).toHaveLength(1)
+  })
+
+  it('非 Git / 错误状态也显式带 stagingSupported=false 与两个空数组', async () => {
+    const gitStatus = vi.fn(async () => ({ isGit: false, error: '当前工作区不是 Git 仓库' }))
+    ;(globalThis as any).window = { electronAPI: { gitStatus } }
+
+    const result = await createLocalGitProvider('/tmp/ws', '1').getStatus()
+
+    expect(result.isGit).toBe(false)
+    expect(result.stagingSupported).toBe(false)
+    expect(result.stagedFiles).toEqual([])
+    expect(result.unstagedFiles).toEqual([])
+    expect(result.files).toEqual([])
+    expect(result.error).toBe('当前工作区不是 Git 仓库')
+  })
+
+  it('CLOUD getStatus 同样归一化新字段', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: {
+      isGit: true,
+      insertions: 0,
+      deletions: 0,
+      changedFileCount: 1,
+      remotes: [],
+      hasRemote: false,
+      hasHead: false,
+      detachedHead: false,
+      remoteStatusAvailable: false,
+      stagingSupported: true,
+      stagedFiles: [{ path: 'staged.ts', changeType: 'CREATED', insertions: 1, deletions: 0 }],
+      unstagedFiles: [{ path: 'untracked.ts', changeType: 'CREATED', untracked: true, insertions: 0, deletions: 0 }],
+      files: [],
+    } } as never)
+
+    const result = await createCloudGitProvider('7').getStatus('r')
+
+    expect(result.stagingSupported).toBe(true)
+    expect(result.stagedFiles?.[0]).toMatchObject({ path: 'staged.ts', staged: true })
+    expect(result.unstagedFiles?.[0]).toMatchObject({ path: 'untracked.ts', staged: false, untracked: true })
+    expect(result.files).toEqual([])
+  })
+})
+
+describe('stage / unstage', () => {
+  beforeEach(() => {
+    vi.mocked(api.post).mockClear()
+    vi.mocked(api.post).mockReset()
+    ;(globalThis as any).window = { electronAPI: {} }
+  })
+
+  it('CLOUD stage / unstage 打对应端点并原样透传 paths / repoPath', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'stage', message: '已暂存 1 个文件' } } as any)
+    const provider = createCloudGitProvider('3')
+
+    const staged = await provider.stage(['a.ts'], 'sub-repo')
+    expect(staged.success).toBe(true)
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-stage', {
+      sessionId: 3, repoPath: 'sub-repo', paths: ['a.ts'],
+    }])
+
+    await provider.unstage(null, 'sub-repo')
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-unstage', {
+      sessionId: 3, repoPath: 'sub-repo', paths: null,
+    }])
+  })
+
+  it('CLOUD paths 缺省原样透传，不兜底成 null', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { success: false, operation: 'stage', error: '未指定要暂存的文件' } } as any)
+    const provider = createCloudGitProvider('3')
+
+    const result = await provider.stage(undefined as unknown as string[])
+    expect(result.success).toBe(false)
+    const body = vi.mocked(api.post).mock.calls[0][1] as any
+    expect(Object.prototype.hasOwnProperty.call(body, 'paths')).toBe(true)
+    expect(body.paths).toBeUndefined()
+  })
+
+  it('CLOUD unstage 失败转 failedOperation，保留 unstage 标识', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('「a.ts」不在当前暂存更改中，请刷新后重试'))
+    const result = await createCloudGitProvider('3').unstage(['a.ts'])
+    expect(result).toMatchObject({
+      success: false,
+      operation: 'unstage',
+      error: '「a.ts」不在当前暂存更改中，请刷新后重试',
+    })
+  })
+
+  it('CLOUD 会话未就绪时 stage / unstage 返回失败而不发请求', async () => {
+    const provider = createCloudGitProvider('')
+    expect(await provider.stage(['a.ts'])).toMatchObject({ success: false, operation: 'stage', error: '会话未就绪' })
+    expect(await provider.unstage(null)).toMatchObject({ success: false, operation: 'unstage', error: '会话未就绪' })
+    expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+  })
+
+  it('LOCAL stage 走 gitStage IPC 并落 stage 活动记录', async () => {
+    const gitStage = vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' }))
+    ;(globalThis as any).window = { electronAPI: { gitStage } }
+
+    const result = await createLocalGitProvider('/tmp/ws', '7').stage(['a.ts'], 'sub-repo')
+
+    expect(result.success).toBe(true)
+    expect(gitStage).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', ['a.ts'])
+    const recorded = vi.mocked(api.post).mock.calls[0]
+    expect(recorded[0]).toBe('/files/workspace-git-activity')
+    expect((recorded[1] as any).result).toMatchObject({ operation: 'stage', success: true, repoPath: 'sub-repo' })
+  })
+
+  it('LOCAL unstage 走 gitUnstage IPC，失败 / 抛错也记活动', async () => {
+    const gitUnstage = vi.fn(async () => ({ success: false, operation: 'unstage', error: '没有可取消暂存的更改' }))
+    ;(globalThis as any).window = { electronAPI: { gitUnstage } }
+
+    const failed = await createLocalGitProvider('/tmp/ws', '7').unstage(null, 'sub-repo')
+    expect(failed.success).toBe(false)
+    expect(gitUnstage).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', null)
+    expect(vi.mocked(api.post).mock.calls[0][0]).toBe('/files/workspace-git-activity')
+    expect((vi.mocked(api.post).mock.calls[0][1] as any).result).toMatchObject({ operation: 'unstage', success: false })
+
+    const throwing = vi.fn(async () => { throw new Error('reset 失败') })
+    ;(globalThis as any).window = { electronAPI: { gitUnstage: throwing } }
+    const crashed = await createLocalGitProvider('/tmp/ws', '7').unstage(['a.ts'])
+    expect(crashed).toMatchObject({ success: false, operation: 'unstage', error: 'reset 失败' })
+    expect(vi.mocked(api.post)).toHaveBeenCalledTimes(2)
   })
 })
 

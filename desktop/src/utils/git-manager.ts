@@ -271,6 +271,52 @@ export function gitDiscardDisabledReason(state: GitDiscardState): string {
   return ''
 }
 
+/** 暂存 / 取消暂存动作（禁用原因与文案按动作区分）。 */
+export type GitStageAction = 'stage' | 'unstage'
+
+/**
+ * 暂存 / 取消暂存入口的禁用判定输入（分区头按钮、行内按钮与右键菜单共用）。
+ * 字段全部可选：调用方按自己手里的状态填空，缺省按「不满足」处理。
+ */
+export interface GitStageState {
+  /** 任意 Git 写操作在途（含暂存 / 提交 / 撤销 / 拉取 / 推送） */
+  operation?: string | null
+  loading?: boolean
+  error?: string
+  /** 当前端是否支持暂存区能力；旧后端 / 旧 Electron 为 false */
+  stagingSupported?: boolean
+  /** 目标分区文件数：暂存动作看未暂存清单，取消暂存看暂存清单 */
+  fileCount?: number
+  /** 目标分区是否有文件；显式给出时优先于 fileCount */
+  hasFiles?: boolean
+}
+
+/** 暂存 / 取消暂存禁用原因；返回空串表示可点。 */
+export function gitStageDisabledReason(state: GitStageState, action: GitStageAction): string {
+  if (state.loading) return '正在读取 Git 状态'
+  if (state.error) return 'Git 状态不可用'
+  if (state.operation) return 'Git 操作进行中'
+  if (state.stagingSupported !== true) return '不支持暂存操作'
+  const hasFiles = state.hasFiles ?? (state.fileCount ?? 0) > 0
+  if (!hasFiles) return action === 'stage' ? '没有可暂存的更改' : '没有可取消暂存的更改'
+  return ''
+}
+
+/**
+ * 当前待提交 / 待撤销的路径并集（暂存区 + 未暂存区，去重排序）。
+ * 供「撤销全部」摘要 `gitDiscardDigest` 与并集计数使用；降级时 staged 为空数组，结果等于 unstaged。
+ */
+export function collectPendingPaths(staged: GitChangedFile[], unstaged: GitChangedFile[]): string[] {
+  const paths = new Set<string>()
+  for (const file of staged) {
+    if (file?.path) paths.add(file.path)
+  }
+  for (const file of unstaged) {
+    if (file?.path) paths.add(file.path)
+  }
+  return [...paths].sort()
+}
+
 /** 收集节点下全部文件路径（目录撤销：服务端只认文件路径，目录节点本身不在变更集里）。 */
 export function collectTreeFilePaths(node: GitTreeNode, out: string[] = []): string[] {
   if (node.kind === 'file') out.push(node.file.path)

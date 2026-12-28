@@ -710,7 +710,9 @@
         </div>
         <GitChangeList
           v-else
-          :files="gitFiles"
+          :files="unstagedFiles"
+          :staged-files="stagedFiles"
+          :staging-supported="stagingSupported"
           :loading="gitLoading"
           :error="gitError"
           :has-remote="gitStatus?.hasRemote"
@@ -866,7 +868,7 @@ import { useStreamWS } from '../../composables/useStreamWS'
 import { useSessionAutomation } from '../../composables/useSessionAutomation'
 import { getSessionCompaction } from '../../api'
 import type { SessionCompactionSummary } from '../../api'
-import type { GitChangedFile, GitOperationType } from '../../types/git'
+import type { GitChangedFile, GitCommitScope, GitDiffScope, GitOperationType } from '../../types/git'
 import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, isChannelWorkspacePath, workspaceTailLabel } from '../../utils/cloud-project'
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
@@ -1153,10 +1155,14 @@ const statusProviderRef = computed<WorkspaceGitProvider | null>(() => {
       ...p,
       getStatus: () => p.getStatus(repoPath),
       refreshStatus: () => p.refreshStatus(repoPath),
-      getFileDiff: (relativePath: string) => p.getFileDiff(relativePath, repoPath),
-      commit: () => p.commit(repoPath),
+      getFileDiff: (relativePath: string, _repoPath?: string, scope?: GitDiffScope) =>
+        p.getFileDiff(relativePath, repoPath, scope),
+      commit: (_repoPath?: string, scope?: GitCommitScope) => p.commit(repoPath, scope),
       pull: () => p.pull(repoPath),
       push: () => p.push(repoPath),
+      // 侧边栏不展示暂存动作（只读两分区），但包装仍要绑 repoPath：展开的 raw 版本会写错仓库
+      stage: (paths: string[] | null) => p.stage(paths, repoPath),
+      unstage: (paths: string[] | null) => p.unstage(paths, repoPath),
     }
   }
   return p
@@ -1167,12 +1173,18 @@ const {
   error: gitError,
   status: gitStatus,
   files: gitFiles,
+  stagedFiles,
+  unstagedFiles,
+  stagingSupported,
   refresh: refreshGit,
   refreshRemote: refreshGitRemote,
 } = useGitStatus(statusProviderRef, { enabled: gitEnabled })
 
+// 切仓库 / 换 provider 时清空三份清单，避免闪出上一仓库的暂存 / 未暂存内容
 watch(statusProviderRef, () => {
   gitFiles.value = []
+  stagedFiles.value = []
+  unstagedFiles.value = []
 })
 
 const showGitTab = computed(() => {
@@ -1220,23 +1232,50 @@ const gitOperationDisplay = computed<GitOperationType | null>(() =>
     : null,
 )
 
-function runGitOperation(operation: 'commit' | 'pull' | 'push') {
-  void runGitOperationBase(operation).then(() => refreshAll())
+function runGitOperation(operation: 'commit' | 'pull' | 'push', scope?: GitCommitScope) {
+  // 按 operation 分支调用：GitWriteOperationArgs 各操作的元组长度不同（pull/push 只收 1 参），
+  // 不能把 scope 当第三个参数透传给 union 类型的 run。
+  const task = operation === 'commit'
+    ? runGitOperationBase('commit', undefined, scope)
+    : operation === 'pull'
+      ? runGitOperationBase('pull')
+      : runGitOperationBase('push')
+  void task.then(() => refreshAll())
 }
 
+/**
+ * 侧边栏一步提交（提交信息由系统自动生成）：
+ * - 有暂存：只提交暂存区（有未暂存时在确认文案里说明不会被提交），不追加二次确认；
+ * - 无暂存：沿用「全部」文案与 scope（新端显式 all，降级不传）。
+ */
 async function confirmSidebarCommit() {
-  const count = gitFiles.value.length
-  if (count === 0) return
+  const stagedCount = stagedFiles.value.length
+  const unstagedCount = unstagedFiles.value.length
+  const pendingPaths = new Set<string>()
+  for (const file of stagedFiles.value) pendingPaths.add(file.path)
+  for (const file of unstagedFiles.value) pendingPaths.add(file.path)
+  const totalCount = pendingPaths.size
+  if (totalCount === 0) return
+  let message: string
+  if (stagedCount > 0) {
+    message = `将提交已暂存的 ${stagedCount} 个文件的改动，提交信息由系统自动生成。`
+    if (unstagedCount > 0) message += `未暂存的 ${unstagedCount} 个文件不会被提交。`
+  } else {
+    message = `将提交全部 ${totalCount} 个文件的改动，提交信息由系统自动生成。`
+  }
   try {
-    await ElMessageBox.confirm(
-      `将提交全部 ${count} 个文件的改动，提交信息由系统自动生成。`,
-      '确认提交',
-      { confirmButtonText: '提交', cancelButtonText: '取消', type: 'warning' },
-    )
+    await ElMessageBox.confirm(message, '确认提交', {
+      confirmButtonText: '提交',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
   } catch {
     return
   }
-  runGitOperation('commit')
+  const scope: GitCommitScope | undefined = stagingSupported.value
+    ? (stagedCount > 0 ? 'staged' : 'all')
+    : undefined
+  runGitOperation('commit', scope)
 }
 
 function onTabKeydown(e: KeyboardEvent) {

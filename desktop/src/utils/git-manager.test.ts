@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildGitTree,
   collectDirPaths,
+  collectPendingPaths,
   collectTreeFilePaths,
   formatRelativeTime,
   gitDiscardDigest,
   gitMergeRequestDisabledReason,
   gitPullDisabledReason,
   gitPushDisabledReason,
+  gitStageDisabledReason,
   gitSyncDisabledReason,
   inferDefaultTargetBranch,
   isValidBranchName,
@@ -390,5 +392,58 @@ describe('discard helpers', () => {
     })) as GitChangedFile[]
     const src = buildGitTree(files).find((node) => node.kind === 'dir')!
     expect(collectTreeFilePaths(src).sort()).toEqual(['src/a.ts', 'src/lib/b.ts'])
+  })
+})
+
+describe('collectPendingPaths（暂存区与未暂存区并集）', () => {
+  const file = (path: string, staged?: boolean): GitChangedFile => ({
+    path, changeType: 'MODIFIED', insertions: 0, deletions: 0, staged,
+  })
+
+  it('并集去重并排序：同路径两区并存只算一次', () => {
+    const staged = [file('src/b.ts', true), file('a.txt', true)]
+    const unstaged = [file('a.txt', false), file('src/c.ts', false)]
+    expect(collectPendingPaths(staged, unstaged)).toEqual(['a.txt', 'src/b.ts', 'src/c.ts'])
+  })
+
+  it('降级路径（staged 为空数组）等价于未暂存清单，空清单返回 []', () => {
+    expect(collectPendingPaths([], [file('b.ts'), file('a.ts')])).toEqual(['a.ts', 'b.ts'])
+    expect(collectPendingPaths([], [])).toEqual([])
+  })
+
+  it('并集路径直接喂给 gitDiscardDigest 与后端 digest 同向量', async () => {
+    const paths = collectPendingPaths([file('src/b.ts', true)], [file('a.txt'), file('中文.png')])
+    expect(await gitDiscardDigest(paths))
+      .toBe('b725ad5be7af285c2495ae3c1689c6e2bd2cdd13c515da0c48dcc1a609d24061')
+  })
+})
+
+describe('gitStageDisabledReason', () => {
+  const ready = { stagingSupported: true, fileCount: 2 }
+
+  it('就绪且目标分区有文件：可点（fileCount / hasFiles 两种入参）', () => {
+    expect(gitStageDisabledReason(ready, 'stage')).toBe('')
+    expect(gitStageDisabledReason(ready, 'unstage')).toBe('')
+    expect(gitStageDisabledReason({ stagingSupported: true, hasFiles: true }, 'stage')).toBe('')
+  })
+
+  it('读取中 / 错误 / 任意写操作进行中优先禁用', () => {
+    expect(gitStageDisabledReason({ ...ready, loading: true }, 'stage')).toBe('正在读取 Git 状态')
+    expect(gitStageDisabledReason({ ...ready, error: 'boom' }, 'unstage')).toBe('Git 状态不可用')
+    expect(gitStageDisabledReason({ ...ready, operation: 'commit' }, 'stage')).toBe('Git 操作进行中')
+    expect(gitStageDisabledReason({ ...ready, operation: 'stage' }, 'unstage')).toBe('Git 操作进行中')
+    expect(gitStageDisabledReason({ ...ready, operation: 'discard' }, 'unstage')).toBe('Git 操作进行中')
+  })
+
+  it('降级（stagingSupported 非 true / 缺省）禁用', () => {
+    expect(gitStageDisabledReason({ ...ready, stagingSupported: false }, 'stage')).toBe('不支持暂存操作')
+    expect(gitStageDisabledReason({ fileCount: 2 }, 'unstage')).toBe('不支持暂存操作')
+  })
+
+  it('目标分区为空时按动作给出「没有可暂存 / 取消暂存的更改」', () => {
+    expect(gitStageDisabledReason({ stagingSupported: true, fileCount: 0 }, 'stage')).toBe('没有可暂存的更改')
+    expect(gitStageDisabledReason({ stagingSupported: true, fileCount: 0 }, 'unstage')).toBe('没有可取消暂存的更改')
+    expect(gitStageDisabledReason({ stagingSupported: true, hasFiles: false }, 'stage')).toBe('没有可暂存的更改')
+    expect(gitStageDisabledReason({ stagingSupported: true }, 'unstage')).toBe('没有可取消暂存的更改')
   })
 })

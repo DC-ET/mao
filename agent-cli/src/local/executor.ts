@@ -917,7 +917,11 @@ export class LocalExecutor {
       ? d.params as Record<string, unknown>
       : {};
     const op = typeof d.op === 'string' ? d.op : '';
-    const frame = await executeFileOp(sessionId, { requestId, op: op as never, params, workspace });
+    const frame = await executeFileOp(
+      sessionId,
+      { requestId, op: op as never, params, workspace },
+      { apiBase: this.opts.baseUrl },
+    );
     const sent = await this.opts.ws.sendReliable(frame);
     if (!sent) {
       console.error(`Failed to send file_op_result session=${sessionId} requestId=${requestId}`);

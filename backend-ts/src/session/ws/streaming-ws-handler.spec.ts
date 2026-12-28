@@ -1459,25 +1459,36 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await handler.handleTextMessage(ws, JSON.stringify({
       type: 'file_op_result', sessionId: 11, requestId: 'fop-1', ok: true, data: { entries: [], truncated: false },
     }));
-    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-1', true, { entries: [], truncated: false });
+    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-1', true, { entries: [], truncated: false }, undefined);
 
     await handler.handleTextMessage(ws, JSON.stringify({
       type: 'file_op_result', sessionId: 11, requestId: 'fop-2', ok: false, error: '文件不存在',
     }));
-    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-2', false, '文件不存在');
+    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-2', false, '文件不存在', undefined);
+
+    // 写 op 失败回帧带整数 code：透传给 complete；非整数忽略
+    await handler.handleTextMessage(ws, JSON.stringify({
+      type: 'file_op_result', sessionId: 11, requestId: 'fop-code', ok: false, error: '目标已存在', code: 3045,
+    }));
+    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-code', false, '目标已存在', 3045);
+
+    await handler.handleTextMessage(ws, JSON.stringify({
+      type: 'file_op_result', sessionId: 11, requestId: 'fop-badcode', ok: false, error: 'x', code: '3045',
+    }));
+    expect(remoteFileProxyService.complete).toHaveBeenCalledWith('fop-badcode', false, 'x', undefined);
 
     // 归属校验（同 tool_result）：他人会话的回包被忽略
     await handler.handleTextMessage(ws, JSON.stringify({
       type: 'file_op_result', sessionId: 12, requestId: 'fop-3', ok: true, data: {},
     }));
-    expect(remoteFileProxyService.complete).toHaveBeenCalledTimes(2);
+    expect(remoteFileProxyService.complete).toHaveBeenCalledTimes(4);
 
     // 归属校验：连接 userId 与会话归属不符（userId=8 对 userId=7 的会话）
     registry.getUserId.mockReturnValue(8);
     await handler.handleTextMessage(ws, JSON.stringify({
       type: 'file_op_result', sessionId: 11, requestId: 'fop-4', ok: true, data: {},
     }));
-    expect(remoteFileProxyService.complete).toHaveBeenCalledTimes(2);
+    expect(remoteFileProxyService.complete).toHaveBeenCalledTimes(4);
     registry.getUserId.mockReturnValue(7);
   });
 

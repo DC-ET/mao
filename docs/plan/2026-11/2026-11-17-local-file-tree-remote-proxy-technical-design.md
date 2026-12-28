@@ -263,7 +263,7 @@ P1 无需给 TaskInspector 新增 `targetDeviceId` prop：门控恢复既有判�
 ## 9. 开放问题（不阻塞主链路）
 
 1. **二进制远程传输**（P2）：`bytes` op 分块回传（~700KB 分片 + seq/total 重组）或设备端 HTTP 直报服务端（临时 OSS / 本地缓存 + 下载端点转发），放行移动端图片 / PDF / zip 预览与单文件下载。两条路线工作量相近，分块少一套 HTTP 鉴权、HTTP 上报少占 WS 带宽，届时按实测带宽定。
-2. **写操作远程化**（P2）：移动端向 LOCAL 工作区上传 / 编辑，需「服务端暂存 → 设备拉取写入」+ 设备端审批复用，另立方案。
+2. **写操作远程化**（P2）：移动端向 LOCAL 工作区上传 / 编辑，需「服务端暂存 → 设备拉取写入」+ 设备端审批复用，另立方案。→ 已立项：[2026-12-28-local-workspace-file-write-technical-design.md](../2026-12/2026-12-28-local-workspace-file-write-technical-design.md)（写操作远程化 + 上传同批交付；用户主动操作不走工具审批，D6）
 3. **Git / 终端远程代理**：与文件代理同构（op 泛化为设备 RPC 后可复用 pending 机制），建议等文件代理稳定后评估。
 4. **移动端浏览体验**：大目录虚拟滚动、图片网格视图等，属文件树组件增强，与本方案解耦。
 5. **agent-cli 实现 file op**（P2）：CLI 绑定的 LOCAL 会话目前只能拿到 D11 拒绝文案；`agent-cli/src/local/executor.ts` 已有 `tool_execute` 分发骨架，补 `file_op_request` 处理（node fs + 同款 containment 校验）后，纯 CLI 设备的会话也能被远程浏览。前置依赖：containment 口径在 agent-cli 复刻一份或下沉共享，勿让两端漂移。→ 已立项：[2026-11-18-agent-cli-file-op-technical-design.md](./2026-11-18-agent-cli-file-op-technical-design.md)（含能力声明与分层投递）

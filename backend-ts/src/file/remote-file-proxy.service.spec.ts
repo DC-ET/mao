@@ -53,7 +53,7 @@ describe('RemoteFileProxyService', () => {
       type: 'file_op_request',
       sessionId: 11,
       data: expect.objectContaining({ op: 'list', params: { dir: 'src' }, workspace: '/Users/yang/proj' }),
-    }));
+    }), 'file_op');
     const requestId = firstRequestId(wsRegistry);
     proxy.complete(requestId, true, {
       entries: [{ name: 'a.ts', path: 'src/a.ts', isDirectory: false, size: 3, isSymlink: false, mtime: 1729999999999 }],
@@ -172,5 +172,73 @@ describe('RemoteFileProxyService', () => {
     // 迟到的失败回包：pending 已清理，静默忽略，不影响已 resolve 的结果
     proxy.complete(requestId, false, '文件不存在');
     await expect(executePromise).resolves.toEqual({ entries: [], truncated: false, workspaceRoot: '/Users/yang/proj' });
+  });
+
+  it('写 op 投递走 file_op_write 能力，结果原样透传 { path }', async () => {
+    const executePromise = proxy.execute(localSession(), 'mkdir', { path: 'new-dir' });
+    await flush();
+    expect(wsRegistry.sendToFileCapableDevice).toHaveBeenCalledWith(
+      7,
+      'dev-mac-1',
+      expect.objectContaining({ type: 'file_op_request', data: expect.objectContaining({ op: 'mkdir', params: { path: 'new-dir' } }) }),
+      'file_op_write',
+    );
+    const requestId = firstRequestId(wsRegistry);
+    proxy.complete(requestId, true, { path: 'new-dir' });
+    await expect(executePromise).resolves.toEqual({ path: 'new-dir' });
+  });
+
+  it('写 op 的 cliOnly / noCapable / offline 走独立中文文案', async () => {
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'cliOnly' });
+    await expect(proxy.execute(localSession(), 'delete', { path: 'a.txt' })).rejects.toThrow(
+      '该任务由终端 CLI（mao-agent）执行，当前版本暂不支持远程管理本地文件，请升级 mao-agent 后重试',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'noCapable' });
+    await expect(proxy.execute(localSession(), 'copy', { from: 'a', to: 'b' })).rejects.toThrow(
+      '执行端客户端版本过旧，暂不支持远程管理本地文件，请升级桌面客户端或 mao-agent 后重试',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'offline' });
+    await expect(proxy.execute(localSession(), 'upload', { dir: '.', files: [] })).rejects.toThrow(
+      '执行端设备「Yang 的 MacBook Pro」已离线，无法管理本地文件',
+    );
+  });
+
+  it('写 op 超时档：copy 300s / upload 600s，超时清理 pending', async () => {
+    vi.useFakeTimers();
+    const copyPromise = proxy.execute(localSession(), 'copy', { from: 'a', to: 'b' });
+    await flush();
+    vi.advanceTimersByTime(299_000);
+    expect(proxy.pendingSize()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    await expect(copyPromise).rejects.toThrow('执行端设备响应超时（300 秒）');
+    const uploadPromise = proxy.execute(localSession(), 'upload', { dir: '.', files: [] });
+    await flush();
+    vi.advanceTimersByTime(599_000);
+    expect(proxy.pendingSize()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    await expect(uploadPromise).rejects.toThrow('执行端设备响应超时（600 秒）');
+    expect(proxy.pendingSize()).toBe(0);
+  });
+
+  it('complete 的 code 只透传白名单 {2001, 3045, 1002}，其它一律 PARAM_INVALID', async () => {
+    const lastRequestId = (): string => {
+      const calls = wsRegistry.sendToFileCapableDevice.mock.calls;
+      const event = calls[calls.length - 1]![2] as { data: { requestId: string } };
+      return event.data.requestId;
+    };
+    const expectCode = async (code: number | undefined, expected: number) => {
+      const executePromise = proxy.execute(localSession(), 'write', { path: 'a.txt', content: '' });
+      await flush();
+      proxy.complete(lastRequestId(), false, '设备端错误', code);
+      const err = await executePromise.catch((e: { code: number; message: string }) => e);
+      expect(err.code).toBe(expected);
+      expect(err.message).toBe('设备端错误');
+    };
+    await expectCode(3045, 3045);
+    await expectCode(1002, 1002);
+    await expectCode(2001, 2001);
+    await expectCode(1001, 2001);
+    await expectCode(9999, 2001);
+    await expectCode(undefined, 2001);
   });
 });

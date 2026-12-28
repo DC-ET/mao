@@ -29,6 +29,8 @@ function mountComponent(props: Record<string, unknown> = {}) {
     onCommit: vi.fn(),
     onGenerateCommitMessage: vi.fn(),
     onCommitWithMessage: vi.fn(),
+    onStage: vi.fn(),
+    onUnstage: vi.fn(),
   }
   const app = createApp({
     setup() {
@@ -125,6 +127,201 @@ describe('GitChangeList 提交交互', () => {
     app.mount(host)
     expect(q(host, '.git-commit-box')).toBeNull()
     expect(host.textContent).toContain('没有待提交的变更')
+    app.unmount()
+  })
+})
+
+// ===== 暂存区两分区（技术方案 2026-12-28 §4.7.1）=====
+const stagedFiles = [
+  { path: 'staged.txt', changeType: 'MODIFIED', insertions: 1, deletions: 1, staged: true },
+]
+const unstagedFiles = [
+  { path: 'unstaged.txt', changeType: 'MODIFIED', insertions: 2, deletions: 0, staged: false },
+]
+
+const sectionTitles = (host: HTMLElement) =>
+  [...host.querySelectorAll('.git-section-header .git-section-title')].map((el) =>
+    (el.textContent || '').replace(/\s+/g, ' ').trim(),
+  )
+
+describe('GitChangeList 暂存区两分区', () => {
+  it('暂存区能力可用：暂存的更改在前、更改在后，各自计数', () => {
+    const { host, app } = mountComponent({
+      files: unstagedFiles,
+      stagedFiles,
+      stagingSupported: true,
+    })
+    expect(sectionTitles(host)).toEqual(['暂存的更改 1', '更改 1'])
+    app.unmount()
+  })
+
+  it('只有暂存区有文件：仍展示该分区标题，不展示空分区的「更改」', () => {
+    const { host, app } = mountComponent({
+      files: [],
+      stagedFiles,
+      stagingSupported: true,
+      twoStepCommit: true,
+    })
+    expect(sectionTitles(host)).toEqual(['暂存的更改 1'])
+    expect(host.textContent).not.toContain('工作区很干净')
+    // 并集非空 → 两步提交框照常出现（旧逻辑只看 files.length 会漏掉）
+    expect(q(host, '.git-commit-box')).toBeTruthy()
+    app.unmount()
+  })
+
+  it('只有未暂存有文件：展示「更改」分区标题', () => {
+    const { host, app } = mountComponent({
+      files: unstagedFiles,
+      stagedFiles: [],
+      stagingSupported: true,
+    })
+    expect(sectionTitles(host)).toEqual(['更改 1'])
+    app.unmount()
+  })
+
+  it('降级模式（stagingSupported=false）：单列表、无分区标题、无暂存按钮', () => {
+    const { host, app } = mountComponent({
+      files: unstagedFiles,
+      stagedFiles,
+      showStageActions: true,
+    })
+    expect(q(host, '.git-section-header')).toBeNull()
+    expect(q(host, '.git-stage-btn')).toBeNull()
+    expect(sectionTitles(host)).toEqual([])
+    app.unmount()
+  })
+
+  it('只读模式（不传 showStageActions）：两分区都在，但没有暂存 / 取消暂存按钮', () => {
+    const { host, app } = mountComponent({
+      files: unstagedFiles,
+      stagedFiles,
+      stagingSupported: true,
+    })
+    expect(sectionTitles(host)).toEqual(['暂存的更改 1', '更改 1'])
+    expect(host.querySelectorAll('.git-section-actions').length).toBe(0)
+    expect(q(host, '.git-stage-btn')).toBeNull()
+    app.unmount()
+  })
+})
+
+describe('GitChangeList 暂存 / 取消暂存动作', () => {
+  const mountCentral = (props: Record<string, unknown> = {}) =>
+    mountComponent({
+      files: unstagedFiles,
+      stagedFiles,
+      stagingSupported: true,
+      showStageActions: true,
+      ...props,
+    })
+
+  it('分组头按钮：aria-label / title 一致，点击发出 stage(null) / unstage(null)', async () => {
+    const { host, listeners, app } = mountCentral()
+    const stageAll = q(host, 'button[aria-label="暂存全部更改"]') as HTMLButtonElement
+    const unstageAll = q(host, 'button[aria-label="取消暂存全部更改"]') as HTMLButtonElement
+    expect(stageAll.title).toBe('暂存全部更改')
+    expect(unstageAll.title).toBe('取消暂存全部更改')
+
+    stageAll.click()
+    await nextTick()
+    expect(listeners.onStage).toHaveBeenCalledWith(null)
+
+    unstageAll.click()
+    await nextTick()
+    expect(listeners.onUnstage).toHaveBeenCalledWith(null)
+    app.unmount()
+  })
+
+  it('文件行内按钮：aria-label 带路径，点击发出单文件路径；目录行不放行内按钮', async () => {
+    const { host, listeners, app } = mountCentral({
+      files: [
+        { path: 'dir/a.txt', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: false },
+        { path: 'root.txt', changeType: 'MODIFIED', insertions: 0, deletions: 1, staged: false },
+      ],
+    })
+    const rowStage = q(host, 'button[aria-label="暂存 root.txt"]') as HTMLButtonElement
+    expect(rowStage).toBeTruthy()
+    expect(rowStage.title).toBe('暂存 root.txt')
+    rowStage.click()
+    await nextTick()
+    expect(listeners.onStage).toHaveBeenCalledWith(['root.txt'])
+
+    const rowUnstage = q(host, 'button[aria-label="取消暂存 staged.txt"]') as HTMLButtonElement
+    expect(rowUnstage).toBeTruthy()
+    rowUnstage.click()
+    await nextTick()
+    expect(listeners.onUnstage).toHaveBeenCalledWith(['staged.txt'])
+
+    // 目录行（dir）自身不渲染行内暂存按钮，只有其子文件行（dir/a.txt）有
+    const dirRow = host.querySelector('.git-node-row.is-dir') as HTMLElement
+    expect(dirRow.querySelector('.git-stage-btn')).toBeNull()
+    const fileStageButtons = [...host.querySelectorAll('.git-stage-btn')]
+    expect(fileStageButtons.some((el) => el.getAttribute('aria-label') === '暂存 dir/a.txt')).toBe(true)
+    expect(fileStageButtons.length).toBe(3)
+    app.unmount()
+  })
+
+  it('操作进行中：暂存 / 取消暂存按钮禁用并旋转，title 写禁用原因', () => {
+    const { host, app } = mountCentral({ operation: 'stage' })
+    const stageAll = q(host, 'button[aria-label="暂存全部更改"]') as HTMLButtonElement
+    const unstageAll = q(host, 'button[aria-label="取消暂存全部更改"]') as HTMLButtonElement
+    expect(stageAll.disabled).toBe(true)
+    expect(unstageAll.disabled).toBe(true)
+    expect(stageAll.title).toBe('Git 操作进行中')
+    expect(stageAll.querySelector('.spinning')).toBeTruthy()
+    expect(unstageAll.querySelector('.spinning')).toBeNull()
+
+    const rowStage = q(host, 'button[aria-label="暂存 unstaged.txt"]') as HTMLButtonElement
+    expect(rowStage.disabled).toBe(true)
+    expect(rowStage.title).toBe('Git 操作进行中')
+    app.unmount()
+  })
+
+  it('提交中：暂存按钮同样禁用', () => {
+    const { host, app } = mountCentral({ committing: true })
+    const stageAll = q(host, 'button[aria-label="暂存全部更改"]') as HTMLButtonElement
+    expect(stageAll.disabled).toBe(true)
+    expect(stageAll.title).toBe('提交进行中')
+    app.unmount()
+  })
+})
+
+describe('GitChangeList 工具栏与提交区按两区并集判定', () => {
+  it('侧边栏（一步提交）：只有暂存区文件时 ✓ 仍可点', () => {
+    const { host, app } = mountComponent({
+      files: [],
+      stagedFiles,
+      stagingSupported: true,
+    })
+    const commitBtn = q(host, '.git-action-btn[aria-label="提交代码"]') as HTMLButtonElement
+    expect(commitBtn).toBeTruthy()
+    expect(commitBtn.disabled).toBe(false)
+    app.unmount()
+  })
+
+  it('两区都空：✓ 禁用，提示没有待提交的变更', () => {
+    const { host, app } = mountComponent({
+      files: [],
+      stagedFiles: [],
+      stagingSupported: true,
+    })
+    const commitBtn = q(host, '.git-action-btn[aria-label="提交代码"]') as HTMLButtonElement
+    expect(commitBtn.disabled).toBe(true)
+    expect(host.textContent).toContain('没有待提交的变更')
+    app.unmount()
+  })
+
+  it('两步提交：只有暂存区文件且已填消息时提交按钮可点', async () => {
+    const { host, state, app } = mountComponent({
+      files: [],
+      stagedFiles,
+      stagingSupported: true,
+      twoStepCommit: true,
+    })
+    expect((q(host, '.git-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    state.commitMessage = 'feat: 只提交暂存区'
+    await nextTick()
+    const submit = q(host, '.git-commit-submit') as HTMLButtonElement
+    expect(submit.disabled).toBe(false)
     app.unmount()
   })
 })

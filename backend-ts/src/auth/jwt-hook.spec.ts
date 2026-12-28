@@ -26,6 +26,14 @@ describe('jwt-hook public paths', () => {
     // 只有 GET 放开；POST（换票据）仍需 JWT
     expect(isPublicPath('POST', '/api/v1/files/send-download?id=x&ticket=abc')).toBe(false);
   });
+
+  it('本地会话上传暂存：带 ticket 的 GET 免 JWT 门槛，不带票据仍要求登录（2026-12-28 §4.5-5）', () => {
+    expect(isPublicPath('GET', '/api/v1/files/local-upload-staged?id=u1&index=0&ticket=abc.def')).toBe(true);
+    expect(isPublicPath('GET', '/api/v1/files/local-upload-staged?ticket=abc.def&id=u1&index=0')).toBe(true);
+    expect(isPublicPath('GET', '/api/v1/files/local-upload-staged?id=u1&index=0')).toBe(false);
+    expect(isPublicPath('GET', '/api/v1/files/local-upload-staged?id=u1&token=jwt')).toBe(false);
+    expect(isPublicPath('POST', '/api/v1/files/local-upload-staged?id=u1&ticket=abc')).toBe(false);
+  });
 });
 
 

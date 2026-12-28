@@ -9,12 +9,19 @@
 import { createApp, h, nextTick, ref } from 'vue'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
+const info = vi.hoisted(() => ({
+  confirm: vi.fn(),
+}))
+
 const state = vi.hoisted(() => ({
   status: null as any,
   loading: false,
   files: [] as Array<{ path: string; changeType: string }>,
+  stagedFiles: [] as Array<{ path: string; changeType: string }>,
+  stagingSupported: false,
   discardAllCalls: 0,
   calls: [] as string[],
+  callArgs: [] as unknown[][],
   refreshReposCalls: 0,
   refreshRemoteCalls: 0,
   refreshLoadedViewsCalls: 0,
@@ -30,11 +37,14 @@ const state = vi.hoisted(() => ({
   mergeRequestVisible: false,
   loadBranchesCalls: 0,
   loadRemotesCalls: 0,
+  // GitChangeList 桩收到的 props（断言两分区接线）
+  changeListProps: null as Record<string, any> | null,
 }))
 
-// element-plus 只桩到本组件用到的两件：ElMessage（toast）、ElTooltip（透传渲染，content 收集到 state.tooltips）
+// element-plus 只桩到本组件用到的三件：ElMessage（toast）、ElTooltip（透传渲染，content 收集到 state.tooltips）、ElMessageBox（提交确认框）
 vi.mock('element-plus', () => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+  ElMessageBox: { confirm: info.confirm },
   ElTooltip: {
     name: 'ElTooltip',
     props: ['content'],
@@ -46,16 +56,37 @@ vi.mock('element-plus', () => ({
 }))
 
 // ---- mock 子视图（断言只关心状态条按钮）----
-vi.mock('../task/GitChangeList.vue', () => ({
-  default: {
-    name: 'GitChangeList',
-    // 面板通过模板 ref 调子组件暴露的 discardAll（确认 + 摘要流程仍在 GitChangeList 内）
-    setup(_: unknown, { expose }: any) {
-      expose({ discardAll: async () => { state.discardAllCalls += 1 } })
-      return () => null
+vi.mock('../task/GitChangeList.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      name: 'GitChangeList',
+      props: {
+        files: Array,
+        stagedFiles: Array,
+        stagingSupported: Boolean,
+        showStageActions: Boolean,
+        operation: String,
+        twoStepCommit: Boolean,
+      },
+      emits: ['stage', 'unstage', 'generate-commit-message', 'commit-with-message', 'update:commit-message'],
+      // 面板通过模板 ref 调子组件暴露的 discardAll（确认 + 摘要流程仍在 GitChangeList 内）
+      setup(props: any, { emit, expose }: any) {
+        expose({ discardAll: async () => { state.discardAllCalls += 1 } })
+        return () => {
+          state.changeListProps = props
+          return h('div', { class: 'git-change-list-stub' }, [
+            h('button', { class: 'mock-stage-all', onClick: () => emit('stage', null) }),
+            h('button', { class: 'mock-unstage-all', onClick: () => emit('unstage', null) }),
+            h('button', { class: 'mock-generate', onClick: () => emit('generate-commit-message') }),
+            h('button', { class: 'mock-set-draft', onClick: () => emit('update:commit-message', 'feat: 暂存提交') }),
+            h('button', { class: 'mock-commit', onClick: () => emit('commit-with-message') }),
+          ])
+        }
+      },
     },
-  },
-}))
+  }
+})
 vi.mock('./GitHistoryView.vue', () => ({ default: { name: 'GitHistoryView', render() { return null } } }))
 vi.mock('./GitBranchesView.vue', async () => {
   const { h } = await import('vue')
@@ -130,6 +161,9 @@ vi.mock('../../composables/useGitStatus', async () => {
       error: ref(null),
       status: ref(state.status),
       files: ref(state.files),
+      stagedFiles: ref(state.stagedFiles),
+      unstagedFiles: ref(state.files),
+      stagingSupported: ref(state.stagingSupported),
       remoteLoading: ref(false),
       refreshRemote: async () => { state.refreshRemoteCalls += 1 },
       refreshWithRemoteConfirmation: async () => { state.refreshRemoteCalls += 1 },
@@ -169,8 +203,9 @@ vi.mock('../../composables/useGitOperations', async () => {
       state.operationsProvider = providerRef
       return {
         operation: ref(null),
-        run: async (op: string) => {
+        run: async (op: string, ...args: unknown[]) => {
           state.calls.push(op)
+          state.callArgs.push(args)
           return { success: true, message: '远端已更新' }
         },
       }
@@ -212,8 +247,11 @@ beforeEach(() => {
   state.status = null
   state.loading = false
   state.files = []
+  state.stagedFiles = []
+  state.stagingSupported = false
   state.discardAllCalls = 0
   state.calls = []
+  state.callArgs = []
   state.refreshReposCalls = 0
   state.refreshRemoteCalls = 0
   state.refreshLoadedViewsCalls = 0
@@ -225,6 +263,8 @@ beforeEach(() => {
   state.operationsProvider = null
   state.tooltips = []
   state.selectedRepoPaths = []
+  state.changeListProps = null
+  info.confirm.mockReset()
   if (state.reposRef) state.reposRef.value = []
   state.initialManagerView = 'changes'
 })
@@ -527,6 +567,211 @@ describe('GitManagerPanel 子导航「撤销全部」', () => {
     const btn = discardAllBtn(host)!
     expect(btn.disabled).toBe(true)
     expect(state.tooltips).toContain('正在读取 Git 状态')
+    app.unmount()
+  })
+})
+
+// ===== 暂存区（技术方案 2026-12-28）：两分区接线、并集计数、暂存 / 取消暂存、提交与生成 scope =====
+const STAGED_FILE = { path: 'staged.txt', changeType: 'MODIFIED' }
+const UNSTAGED_FILE = { path: 'unstaged.txt', changeType: 'MODIFIED' }
+
+const mockBtn = (host: HTMLElement, cls: string) => host.querySelector(`.${cls}`) as HTMLButtonElement
+
+/** 点一次「填入草稿」再点提交（模拟两步提交：输入框由 GitChangeList 的 update:commit-message 驱动） */
+async function clickCommitWithDraft(host: HTMLElement) {
+  mockBtn(host, 'mock-set-draft').click()
+  await nextTick()
+  mockBtn(host, 'mock-commit').click()
+  await settle()
+}
+
+describe('GitManagerPanel 暂存区：两分区接线与并集计数', () => {
+  it('把 stagedFiles / unstagedFiles / stagingSupported 与 show-stage-actions 传给 GitChangeList', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagedFiles = [STAGED_FILE]
+    state.stagingSupported = true
+    const { app } = mountPanel()
+    await nextTick()
+    const props = state.changeListProps!
+    expect(props.files).toEqual([UNSTAGED_FILE])
+    expect(props.stagedFiles).toEqual([STAGED_FILE])
+    expect(props.stagingSupported).toBe(true)
+    expect(props.showStageActions).toBe(true)
+    app.unmount()
+  })
+
+  it('子导航「变更 N」按两区路径并集计数（同路径两区只算一次）', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [{ path: 'same.txt', changeType: 'MODIFIED' }]
+    state.stagedFiles = [{ path: 'same.txt', changeType: 'MODIFIED' }, { path: 'b.txt', changeType: 'CREATED' }]
+    state.stagingSupported = true
+    const { host, app } = mountPanel()
+    await nextTick()
+    expect(host.querySelector('.git-subnav-count')?.textContent).toBe('2')
+    app.unmount()
+  })
+
+  it('只有暂存区有文件时也展示「撤销全部」，禁用原因按并集判断', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = []
+    state.stagedFiles = [STAGED_FILE]
+    state.stagingSupported = true
+    const { host, app } = mountPanel()
+    const btn = host.querySelector('button.git-discard-all[aria-label="撤销全部未提交改动"]') as HTMLButtonElement | null
+    expect(btn).toBeTruthy()
+    expect(btn!.disabled).toBe(false)
+    app.unmount()
+  })
+
+  it('暂存 / 取消暂存事件转发到 run 并全量刷新', async () => {
+    state.status = { isGit: false }
+    const { host, app } = mountPanel()
+    await nextTick()
+    mockBtn(host, 'mock-stage-all').click()
+    await settle()
+    mockBtn(host, 'mock-unstage-all').click()
+    await settle()
+    expect(state.calls).toEqual(['stage', 'unstage'])
+    expect(state.callArgs).toEqual([[null], [null]])
+    expect(state.refreshReposCalls).toBe(2)
+    app.unmount()
+  })
+})
+
+describe('GitManagerPanel 多仓库包装的 scope 与暂存 repoPath', () => {
+  const provider = () => ({
+    getFileDiff: vi.fn(async () => ({ path: 'a.txt', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+    commit: vi.fn(async () => ({ success: true, operation: 'commit' })),
+    generateCommitMessage: vi.fn(async () => ({ title: 't', message: 'm' })),
+    commitWithMessage: vi.fn(async () => ({ success: true, operation: 'commit' })),
+    stage: vi.fn(async () => ({ success: true, operation: 'stage' })),
+    unstage: vi.fn(async () => ({ success: true, operation: 'unstage' })),
+  })
+
+  it('显式覆盖 getFileDiff / commit / generateCommitMessage / commitWithMessage 的 scope 与 repoPath', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.multiRepoMode = true
+    state.selectedRepoPath = 'sub-repo'
+    const p = provider()
+    const { app } = mountPanel(undefined, p)
+    const wrapped = state.operationsProvider.value
+    await wrapped.getFileDiff('a.txt', undefined, 'staged')
+    expect(p.getFileDiff).toHaveBeenCalledWith('a.txt', 'sub-repo', 'staged')
+    await wrapped.commit(undefined, 'staged')
+    expect(p.commit).toHaveBeenCalledWith('sub-repo', 'staged')
+    await wrapped.generateCommitMessage(undefined, 'all')
+    expect(p.generateCommitMessage).toHaveBeenCalledWith('sub-repo', 'all')
+    await wrapped.commitWithMessage('feat: 暂存', undefined, 'staged')
+    expect(p.commitWithMessage).toHaveBeenCalledWith('feat: 暂存', 'sub-repo', 'staged')
+    app.unmount()
+  })
+
+  it('显式覆盖 stage / unstage：绑当前仓库 repoPath，不落到工作区根仓库', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.multiRepoMode = true
+    state.selectedRepoPath = 'sub-repo'
+    const p = provider()
+    const { app } = mountPanel(undefined, p)
+    const wrapped = state.operationsProvider.value
+    await wrapped.stage(null)
+    expect(p.stage).toHaveBeenCalledWith(null, 'sub-repo')
+    await wrapped.unstage(['a.txt'])
+    expect(p.unstage).toHaveBeenCalledWith(['a.txt'], 'sub-repo')
+    app.unmount()
+  })
+})
+
+describe('GitManagerPanel 提交 scope 与确认流程', () => {
+  it('有暂存：直接只提交暂存区（scope=staged），不弹确认', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagedFiles = [STAGED_FILE]
+    state.stagingSupported = true
+    const { host, app } = mountPanel()
+    await nextTick()
+    await clickCommitWithDraft(host)
+    expect(info.confirm).not.toHaveBeenCalled()
+    expect(state.calls).toEqual(['commit-with-message'])
+    expect(state.callArgs[0]).toEqual(['feat: 暂存提交', undefined, 'staged'])
+    expect(state.refreshReposCalls).toBe(1)
+    app.unmount()
+  })
+
+  it('暂存为空有未暂存：弹确认，取消不发请求，确认后传 scope=all', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagedFiles = []
+    state.stagingSupported = true
+    info.confirm.mockRejectedValueOnce('cancel')
+    const { host, app } = mountPanel()
+    await nextTick()
+    await clickCommitWithDraft(host)
+    expect(info.confirm).toHaveBeenCalledTimes(1)
+    expect(info.confirm.mock.calls[0][0]).toBe('没有已暂存的更改，是否暂存全部更改并提交？')
+    expect(state.calls).toEqual([])
+
+    info.confirm.mockResolvedValueOnce('confirm')
+    mockBtn(host, 'mock-commit').click()
+    await settle()
+    expect(state.calls).toEqual(['commit-with-message'])
+    expect(state.callArgs[0]).toEqual(['feat: 暂存提交', undefined, 'all'])
+    app.unmount()
+  })
+
+  it('降级（stagingSupported=false）：不弹确认，提交不带 scope', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagingSupported = false
+    const { host, app } = mountPanel()
+    await nextTick()
+    await clickCommitWithDraft(host)
+    expect(info.confirm).not.toHaveBeenCalled()
+    expect(state.calls).toEqual(['commit-with-message'])
+    expect(state.callArgs[0]).toEqual(['feat: 暂存提交', undefined, undefined])
+    app.unmount()
+  })
+})
+
+describe('GitManagerPanel 生成提交信息 scope', () => {
+  const mountWithGenerate = async () => {
+    const generateCommitMessage = vi.fn(async () => ({ title: 'feat', message: 'feat: x' }))
+    const { host, app } = mountPanel(undefined, { generateCommitMessage })
+    await nextTick()
+    return { host, app, generateCommitMessage }
+  }
+
+  it('有暂存：按暂存区生成（scope=staged）', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagedFiles = [STAGED_FILE]
+    state.stagingSupported = true
+    const { host, app, generateCommitMessage } = await mountWithGenerate()
+    mockBtn(host, 'mock-generate').click()
+    await settle()
+    expect(generateCommitMessage).toHaveBeenCalledWith(undefined, 'staged')
+    app.unmount()
+  })
+
+  it('暂存为空：按全量生成（scope=all）', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagingSupported = true
+    const { host, app, generateCommitMessage } = await mountWithGenerate()
+    mockBtn(host, 'mock-generate').click()
+    await settle()
+    expect(generateCommitMessage).toHaveBeenCalledWith(undefined, 'all')
+    app.unmount()
+  })
+
+  it('降级（stagingSupported=false）：不传 scope', async () => {
+    state.status = { isGit: true, branch: 'main', hasRemote: false }
+    state.files = [UNSTAGED_FILE]
+    state.stagingSupported = false
+    const { host, app, generateCommitMessage } = await mountWithGenerate()
+    mockBtn(host, 'mock-generate').click()
+    await settle()
+    expect(generateCommitMessage).toHaveBeenCalledWith(undefined, undefined)
     app.unmount()
   })
 })
