@@ -323,16 +323,6 @@
                   </el-icon>
                 </button>
                 <button
-                  v-if="showLocalTools"
-                  class="icon-btn refresh-btn"
-                  type="button"
-                  title="在文件管理器中打开"
-                  aria-label="在文件管理器中打开"
-                  @click="viewingGroup && openGroupFolder(viewingGroup)"
-                >
-                  <el-icon :size="15"><FolderOpened /></el-icon>
-                </button>
-                <button
                   class="icon-btn refresh-btn"
                   type="button"
                   title="刷新当前分组"
@@ -599,7 +589,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, FolderOpened, Aim, Star, StarFilled, Loading } from '@element-plus/icons-vue'
+import { Refresh, Bell, BellFilled, ChatLineRound, ArrowLeft, Aim, Star, StarFilled, Loading } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useSessionStore, ACTIVE_PHASES, type Session, type TaskPhase } from '../../stores/session'
@@ -608,7 +598,7 @@ import { removeSessionTabsFor } from '../../composables/useCenterTabs'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { usePanelLayout } from '../../composables/usePanelLayout'
 import { useRelativeTime } from '../../composables/useRelativeTime'
-import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isLocalGroupKey, isSharedGroupKey, localGroupWorkspace, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
+import { cloudGroupKey, cloudProjectKeyForNewTask, groupIconKind, isGroupRenameable, isSharedGroupKey, newTaskWorkspaceFromSession, resolveGroupLabel, sharedWorkspaceIdFromGroupKey } from '../../utils/cloud-project'
 import { rememberSharedWorkspaceName, sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
 import { rememberSharedWorkspaceAvatar, sharedWorkspaceAvatarsVersion, sharedWorkspaceAvatarUrl } from '../../utils/sharedWorkspaceAvatars'
 import { channelLabelsVersion, channelWorkspaceAvatarUrl } from '../../utils/channel-labels'
@@ -1998,17 +1988,6 @@ async function onGroupNewTask(group: { key?: string; sessions: Session[] }) {
   })
 }
 
-function openGroupFolder(group: { key: string }) {
-  // Web / 安卓没有本机文件管理器：给出提示，避免点击毫无反应
-  if (typeof window === 'undefined' || !window.electronAPI?.openFolder) {
-    ElMessage.info('在文件浏览器中打开仅在桌面客户端可用')
-    return
-  }
-  const workspace = localGroupWorkspace(group.key) ?? ''
-  if (!workspace) return
-  window.electronAPI.openFolder(workspace)
-}
-
 /**
  * 任务树活跃：主任务自身或边路任务处于活跃相位，或整树有待审批 / 待回答。
  * 与行内展示同源（圆点 / 转圈用的就是这批函数）：服务端 tree* 聚合 + 实时 Map +
@@ -2133,10 +2112,6 @@ const detailMeta = computed(() => {
   }
   return l2Meta.value
 })
-
-const showLocalTools = computed(() =>
-  showItemActions.value && !!viewingGroup.value && isLocalGroupKey(viewingGroup.value.key),
-)
 
 watch(groupedSessions, (groups) => {
   if (viewingGroupKey.value && !groups.some((group) => group.key === viewingGroupKey.value)) {
