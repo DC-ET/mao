@@ -24,7 +24,14 @@
           右侧，周期控件独占一行。
         -->
         <el-tooltip content="刷新" :show-after="100" placement="bottom">
-          <el-button text :icon="Refresh" :loading="refreshing" aria-label="刷新" @click="handleRefresh" />
+          <el-button
+            class="drawer-refresh"
+            text
+            :icon="Refresh"
+            :loading="refreshing"
+            aria-label="刷新"
+            @click="handleRefresh"
+          />
         </el-tooltip>
         <div class="drawer-actions">
           <span class="period-label">统计周期</span>
@@ -179,6 +186,12 @@ async function handleRefresh() {
   gap: 12px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+/* 图标尺寸对齐抽屉关闭按钮：EP 的 .el-drawer__close-btn 用 --el-font-size-extra-large（20px），
+   el-button 默认继承 14px，刷新图标明显偏小 */
+.drawer-refresh :deep(.el-icon) {
+  font-size: var(--el-font-size-extra-large);
 }
 
 .drawer-title {
