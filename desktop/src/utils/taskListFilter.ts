@@ -1,14 +1,4 @@
-/** 左侧任务列表过滤（技术方案 2026-12-20）用到的纯函数：文案、可见性、高亮。 */
-
-export type TaskListMode = 'standard' | 'focus' | 'folded' | 'favorite'
-
-/**
- * 搜索框只在看得到会话行的层出现：聚焦模式第一层，以及任意模式的工作区第二层
- * （从折叠页进入的第二层同样是工作区任务列表，照常可搜）。总览层与折叠页第一层不放。
- */
-export function isListFilterVisible(listMode: TaskListMode, isDetail: boolean): boolean {
-  return listMode === 'focus' || isDetail
-}
+/** 左侧任务列表过滤（技术方案 2026-12-20）用到的纯函数：文案、高亮。 */
 
 export function listFilterPlaceholder(scoped: boolean): string {
   return scoped ? '搜索本工作区的任务' : '搜索所有工作区的任务'

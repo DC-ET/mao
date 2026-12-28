@@ -1,22 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  isListFilterVisible,
   listFilterParts,
   listFilterPartialHint,
   listFilterPlaceholder,
   listFilterScopeNote,
 } from './taskListFilter'
-
-describe('isListFilterVisible', () => {
-  it('聚焦第一层与任意模式的第二层出现；总览层与折叠页第一层不放', () => {
-    expect(isListFilterVisible('focus', false)).toBe(true)
-    expect(isListFilterVisible('standard', true)).toBe(true)
-    // 从折叠页进入的第二层同样是工作区任务列表，照常可搜（方案 §2.3 口径 c）
-    expect(isListFilterVisible('folded', true)).toBe(true)
-    expect(isListFilterVisible('standard', false)).toBe(false)
-    expect(isListFilterVisible('folded', false)).toBe(false)
-  })
-})
 
 describe('列表过滤文案', () => {
   it('占位与范围说明按范围区分；工作区内不限时间所以没有说明', () => {

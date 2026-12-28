@@ -107,7 +107,7 @@
               </button>
             </div>
 
-            <!-- 列表过滤搜索框：只在聚焦第一层出现（工作区总览 / 折叠页第一层不放） -->
+            <!-- 列表过滤搜索框：第一层各模式（工作区总览 / 折叠区 / 聚焦 / 收藏）都放 -->
             <TaskListSearchBox
               v-if="showL1ListSearch"
               :model-value="listFilterInput"
@@ -166,31 +166,10 @@
                 />
               </template>
             </template>
-            <template v-else-if="listMode !== 'focus'">
-              <TaskSessionGroupList
-                :loading="loading"
-                :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
-                :fold-entry="listMode === 'folded' ? null : standardVisible.foldEntry"
-                :archive-entry="showArchiveEntry ? { loaded: archivedLoaded, count: archivedCount } : null"
-                :renaming-group-key="renamingGroupKey"
-                v-model:renaming-value="renamingValue"
-                :active-session-id="activeSessionId"
-                :context-menu-group-key="groupContextMenu.visible ? groupContextMenu.key : null"
-                :open-group="enterGroup"
-                :open-group-context-menu="openGroupContextMenu"
-                :set-group-rename-input="setGroupRenameInput"
-                :on-group-rename-keydown="onGroupRenameKeydown"
-                :on-group-rename-blur="onGroupRenameBlur"
-                :group-alias-tooltip="groupAliasTooltip"
-                :group-avatar-url="groupAvatarUrl"
-                :status-of="statusOf"
-                @open-fold="enterFolded"
-                @open-archive="enterArchive"
-              />
-            </template>
-            <template v-else>
+            <!-- 第一层过滤结果：工作区总览 / 折叠区 / 聚焦共用。isDetail 时第一层面板在滑轨背后仍挂载，
+                 这里不渲染，避免与第二层的过滤结果出现重复的 data-session-id（定位会滚到隐藏行） -->
+            <template v-else-if="!isDetail && listFilterActive">
               <TaskFilterResultList
-                v-if="listFilterActive"
                 :sessions="listFilterSessions"
                 :keyword="sessionStore.listFilterKeyword"
                 :matches="sessionStore.listFilterMatches"
@@ -227,8 +206,31 @@
                 :is-archiving="isArchiving"
                 :retry="onListFilterSubmit"
               />
+            </template>
+            <template v-else-if="listMode !== 'focus'">
+              <TaskSessionGroupList
+                :loading="loading"
+                :grouped-sessions="listMode === 'folded' ? foldedGroupList : standardVisible.visible"
+                :fold-entry="listMode === 'folded' ? null : standardVisible.foldEntry"
+                :archive-entry="showArchiveEntry ? { loaded: archivedLoaded, count: archivedCount } : null"
+                :renaming-group-key="renamingGroupKey"
+                v-model:renaming-value="renamingValue"
+                :active-session-id="activeSessionId"
+                :context-menu-group-key="groupContextMenu.visible ? groupContextMenu.key : null"
+                :open-group="enterGroup"
+                :open-group-context-menu="openGroupContextMenu"
+                :set-group-rename-input="setGroupRenameInput"
+                :on-group-rename-keydown="onGroupRenameKeydown"
+                :on-group-rename-blur="onGroupRenameBlur"
+                :group-alias-tooltip="groupAliasTooltip"
+                :group-avatar-url="groupAvatarUrl"
+                :status-of="statusOf"
+                @open-fold="enterFolded"
+                @open-archive="enterArchive"
+              />
+            </template>
+            <template v-else>
               <TaskFocusList
-                v-else
                 :focus-loading="focusLoading"
                 :focus-error="focusError"
                 :attention-sessions="focusBuckets.attention"
@@ -373,7 +375,7 @@
               </button>
             </div>
 
-            <!-- 列表过滤搜索框：工作区第二层（本工作区内）；折叠页第一层不放，其第二层照常可搜 -->
+            <!-- 列表过滤搜索框：工作区第二层（本工作区内） -->
             <TaskListSearchBox
               v-if="showL2ListSearch && !viewingArchived"
               :model-value="listFilterInput"
@@ -621,7 +623,7 @@ import { uploadImages } from '../../utils/imageUpload'
 import { shouldDismissContextMenuForScroll } from '../../utils/contextMenuDismiss'
 import { isAndroidCapacitor } from '../../utils/capacitor'
 import { DEFAULT_SESSION_SEARCH_LIMITS, getSessionSearchLimits } from '../../utils/sessionSearchLimits'
-import { isListFilterVisible, listFilterPlaceholder, listFilterScopeNote } from '../../utils/taskListFilter'
+import { listFilterPlaceholder, listFilterScopeNote } from '../../utils/taskListFilter'
 import { hasTreePendingApproval, hasTreePendingQuestion } from '../../utils/sessionPendingSignals'
 import type { ListFilterScope } from '../../stores/session/listFilter'
 
@@ -2129,13 +2131,13 @@ watch([() => props.listMode, viewingGroupKey], () => {
   groupFavoritesOnly.value = false
 })
 
-// --- 列表过滤（技术方案 2026-12-20 §5.6）：聚焦第一层搜全部工作区，标准第二层只搜本工作区 ---
+// --- 列表过滤（技术方案 2026-12-20 §5.6；2026-12-28 放开第一层总览 / 折叠区）：第一层搜全部工作区，工作区第二层只搜本工作区 ---
 const listFilterActive = computed(() => sessionStore.listFilterActive)
 const listFilterStatus = computed(() => sessionStore.listFilterStatus)
-/** 聚焦第一层的搜索框（标准模式第一层 / 折叠页不放搜索） */
-const showL1ListSearch = computed(() => props.listMode === 'focus' || props.listMode === 'favorite')
+/** 第一层搜索框：工作区总览 / 折叠区 / 聚焦 / 收藏 第一层都放；详情层由第二层搜索框接管 */
+const showL1ListSearch = computed(() => !isDetail.value)
 /** 工作区第二层的搜索框（标准模式与折叠页进入的第二层、已归档视图都可搜） */
-const showL2ListSearch = computed(() => isListFilterVisible(props.listMode ?? 'standard', isDetail.value))
+const showL2ListSearch = computed(() => isDetail.value)
 /** true = 限定在本工作区（标题与正文都不限时间）；false = 全部工作区（正文限最近 N 天）或已归档范围 */
 const listFilterScoped = computed(() => props.listMode !== 'focus' && props.listMode !== 'favorite' && isDetail.value && !viewingArchived.value)
 /** 多选归档只在工作区会话列表提供：聚焦、过滤结果、已在多选中都不出入口。 */
@@ -2159,7 +2161,9 @@ const listFilterScopeNoteText = computed(() =>
   viewingArchived.value ? '' : listFilterScopeNote(listFilterScoped.value, listFilterMaxDays.value))
 const listFilterEmptyTip = computed(() => {
   if (viewingArchived.value) return ''
-  return listFilterScoped.value ? '' : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入工作区搜索`
+  return listFilterScoped.value
+    ? ''
+    : `消息正文只搜最近 ${listFilterMaxDays.value} 天；更早的任务请进入对应工作区搜索（工作区内正文不限时间）`
 })
 /** 收藏视图：跨工作区平铺的收藏会话（服务端顺序 = updated_at 倒序） */
 const favoriteSessions = computed(() => sessionStore.favoriteSessions)
