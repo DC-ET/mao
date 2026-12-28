@@ -48,6 +48,7 @@ test('通道名集合与今天一致（§5.7 的 8 条）', () => {
     'local-read-file',
     'local-read-workspace-bytes',
     'local-write-file',
+    'local-workspace-write',
   ].sort())
 })
 

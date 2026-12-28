@@ -1842,11 +1842,13 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     return { host, app, input }
   }
 
-  it('搜索框出现在聚焦第一层与工作区第二层；工作区总览与折叠页第一层不放', async () => {
+  it('搜索框出现在工作区总览 / 折叠区 / 聚焦第一层与任意模式第二层', async () => {
     store.sessions = [localRow('1')]
     const a = mountPanel()
     await tick()
-    expect(q(a.host, '.list-search')).toBeNull()
+    // 工作区总览第一层：搜索所有工作区（2026-12-28 放开）
+    expect(searchInput(a.host, '.pane-groups')).toBeTruthy()
+    expect(searchInput(a.host, '.pane-groups')!.getAttribute('aria-label')).toBe('搜索所有工作区的任务')
     await openGroup(a.host)
     expect(q(a.host, '.pane-detail .list-search')).toBeTruthy()
     // 图标 + 输入框：占位文案兼作无障碍名称
@@ -1862,12 +1864,50 @@ describe('TaskIndexPanel 列表过滤（技术方案 2026-12-20）', () => {
     foldedGroupsRef.current = new Set(['LOCAL:/tmp/workspace'])
     const c = mountPanel('folded')
     await tick()
-    expect(q(c.host, '.list-search')).toBeNull()
+    // 折叠区第一层与总览同口径：搜所有工作区
+    expect(searchInput(c.host, '.pane-groups')).toBeTruthy()
+    expect(searchInput(c.host, '.pane-groups')!.getAttribute('aria-label')).toBe('搜索所有工作区的任务')
     // 从折叠页进入的第二层同样是工作区任务列表，照常可搜（方案 §2.3 口径 c）
     await openGroup(c.host)
     expect(searchInput(c.host)).toBeTruthy()
     expect(searchInput(c.host)!.getAttribute('aria-label')).toBe('搜索本工作区的任务')
     c.app.unmount()
+  })
+
+  it('工作区总览第一层搜索全部工作区：请求不带 groupKey，结果平铺带工作区标签，Esc 清空恢复分组列表', async () => {
+    store.sessions = [localRow('1'), localRow('2', { workspace: '/tmp/other' })]
+    const { host, app } = mountPanel()
+    await tick()
+    const groupHeaders = () => qa(host, '.pane-groups .group-header:not(.archive-entry-row):not(.fold-entry-row)')
+    expect(groupHeaders().length).toBe(2)
+    expect(q(host, '.pane-groups .session-group--archive-entry')).toBeTruthy()
+
+    filterSessionsMock.mockResolvedValueOnce({
+      items: [localRow('1'), localRow('2', { workspace: '/tmp/other' })],
+      matches: { 1: { titleHit: true }, 2: { titleHit: false, snippet: '登录失败' } },
+      partial: false,
+      scannedSessions: 2,
+    })
+    const input = searchInput(host, '.pane-groups')!
+    await typeKeyword(input, '登录')
+    await tick(350)
+
+    expect(filterSessionsMock).toHaveBeenCalledTimes(1)
+    expect(filterSessionsMock.mock.calls[0]![0]).toBe('登录')
+    expect(filterSessionsMock.mock.calls[0]![1]).toMatchObject({ groupKey: null, status: null })
+    // 分组列表被平铺结果替换，行首带所属工作区标签；过滤态下已归档入口不显示
+    expect(groupHeaders().length).toBe(0)
+    expect(qa(host, '.pane-groups .filter-result .session-item').map(el => el.getAttribute('data-session-id'))).toEqual(['2', '1'])
+    expect(q(host, '.pane-groups .filter-result .focus-workspace-tag')).toBeTruthy()
+    expect(q(host, '.pane-groups .session-group--archive-entry')).toBeNull()
+
+    // Esc 清空关键词：停在总览层，恢复分组列表
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await tick()
+    expect(listFilter.keyword.value).toBe('')
+    expect(input.value).toBe('')
+    expect(groupHeaders().length).toBe(2)
+    app.unmount()
   })
 
   it('边打边搜：300ms 防抖，只搜本工作区（请求带当前分组）；回车跳过防抖立即搜索', async () => {

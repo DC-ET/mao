@@ -94,6 +94,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   localReadBytes: (args) => ipcRenderer.invoke('local-read-bytes', args),
   // file_fetch 委托读取（方案 2026-11-18）：workspace + 相对路径，主进程 containment 校验
   localReadWorkspaceBytes: (payload) => ipcRenderer.invoke('local-read-workspace-bytes', payload),
+  // LOCAL 文件管理写操作（技术方案 2026-12-28）：workspace 相对路径在主进程 containment 校验后执行。
+  localWorkspaceWrite: (payload) => ipcRenderer.invoke('local-workspace-write', payload),
   // delivery_read 委托读取（2026-11-25 send_file 1GB R2）：open / read / close 三段，
   // open 校验路径并返回 size / mtimeMs，read 按 offset 读一片（512KB）。
   localDeliveryOpen: (payload) => ipcRenderer.invoke('local-delivery-open', payload),

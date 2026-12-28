@@ -486,6 +486,8 @@ interface ElectronAPI {
   localReadBytes(args: { path: string }): Promise<{ bytes?: Uint8Array; size?: number; error?: string }>
   /** file_fetch 委托读取（方案 2026-11-18）：workspace + 相对路径，主进程 containment 校验后读字节。 */
   localReadWorkspaceBytes?(args: { workspace: string; path: string }): Promise<{ bytes?: Uint8Array; size?: number; error?: string }>
+  /** LOCAL 文件管理写操作（技术方案 2026-12-28）：六操作 + upload，返回 { ok, data|error, code }。 */
+  localWorkspaceWrite?(args: { workspace: string; op: string; params: Record<string, unknown> }): Promise<{ ok: true; data: { path: string } } | { ok: false; error: string; code?: number }>
   /**
    * delivery_read 委托读取（2026-11-25 send_file 1GB R2）：open 校验路径并返回 size / mtimeMs，
    * read 按 offset 读一片（512KB），close 释放句柄。

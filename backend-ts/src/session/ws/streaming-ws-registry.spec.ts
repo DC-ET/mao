@@ -563,6 +563,7 @@ describe('sendToFileCapableDevice（文件代理分层投递，技术方案 2026
 
   const DEVICE = { id: 'dev-1', name: 'Mac', platform: 'darwin' };
   const FILE_OP = new Set(['file_op']);
+  const FILE_OP_WRITE = new Set(['file_op', 'file_op_write']);
   const OTHER = new Set(['other_tool']);
 
   function reg(id: string, clientType: string, capabilities?: ReadonlySet<string>, userId = 7, sendImpl?: (data: string) => void): WsSocket {
@@ -642,6 +643,52 @@ describe('sendToFileCapableDevice（文件代理分层投递，技术方案 2026
     reg('ws-cli', 'cli', OTHER);
     const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }));
     expect(result.status).toBe('noCapable');
+  });
+
+  it('file_op_write：只投声明写能力的连接，electron 优先、无 legacy 回退（2026-12-28 D3）', () => {
+    // 只声明 file_op（旧版 11-17/11-18 客户端）→ 不投递，回 noCapable
+    const oldElectron = reg('ws-old-electron', 'electron', FILE_OP);
+    const oldCli = reg('ws-old-cli', 'cli', FILE_OP);
+    expect(registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'file_op_write').status).toBe('noCapable');
+    expect(oldElectron.send).not.toHaveBeenCalled();
+    expect(oldCli.send).not.toHaveBeenCalled();
+
+    // 新桌面 + 新 CLI 并存：electron 优先
+    registry.shutdown();
+    registry = new StreamingWsRegistry(10);
+    const newElectron = reg('ws-electron', 'electron', FILE_OP_WRITE);
+    const newCli = reg('ws-cli', 'cli', FILE_OP_WRITE);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'file_op_write');
+    expect(result.status).toBe('delivered');
+    expect((result as { socket: WsSocket }).socket.id).toBe('ws-electron');
+    expect(newElectron.send).toHaveBeenCalledTimes(1);
+    expect(newCli.send).not.toHaveBeenCalled();
+
+    // 只有声明写能力的 CLI：投 CLI
+    registry.shutdown();
+    registry = new StreamingWsRegistry(10);
+    const onlyCli = reg('ws-cli-only', 'cli', FILE_OP_WRITE);
+    const cliResult = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'file_op_write');
+    expect(cliResult.status).toBe('delivered');
+    expect((cliResult as { socket: WsSocket }).socket.id).toBe('ws-cli-only');
+    expect(onlyCli.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('file_op_write：旧版未声明 CLI → cliOnly；legacy 桌面不参与写投递；无连接 → offline', () => {
+    const legacyDesktop = reg('ws-legacy-electron', 'electron');
+    const legacyCli = reg('ws-legacy-cli', 'cli');
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'file_op_write');
+    expect(result.status).toBe('cliOnly');
+    expect(legacyDesktop.send).not.toHaveBeenCalled();
+    expect(legacyCli.send).not.toHaveBeenCalled();
+
+    // 仅 legacy 桌面（无 CLI）→ noCapable，不投 legacy 桌面
+    registry.shutdown();
+    registry = new StreamingWsRegistry(10);
+    const onlyLegacyDesktop = reg('ws-legacy-electron', 'electron');
+    expect(registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'file_op_write').status).toBe('noCapable');
+    expect(onlyLegacyDesktop.send).not.toHaveBeenCalled();
+    expect(registry.sendToFileCapableDevice(7, 'dev-none', wsEvent('file_op_request', 11, {}), 'file_op_write').status).toBe('offline');
   });
 
   it('reportsOfflineWhenDeviceHasNoAliveConnection', () => {

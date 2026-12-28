@@ -9,12 +9,14 @@ import {
   REPLY_QUOTE_MAX_CHARS,
   absorbFileRangeSuffix,
   capReplyQuote,
+  computeQuoteFloatPosition,
   plainTextFromRange,
   serializeFileRange,
   serializeReplyQuotes,
   splitLeadingReplyQuotes,
   splitUserMessageForDisplay,
   userAskExcerpt,
+  type QuoteFloatRect,
 } from './selection-quote'
 import { parseQuickCommandSegments } from './quick-command-parser'
 import { stripInternalMarkers } from './internalMarkers'
@@ -140,5 +142,83 @@ describe('plainTextFromRange', () => {
     const table = document.createElement('table')
     table.innerHTML = '<tr><td>a1</td><td>a2</td></tr><tr><td>b1</td><td>b2</td></tr>'
     expect(plainTextFromRange(rangeOver(table))).toBe('a1 | a2\nb1 | b2')
+  })
+})
+
+describe('computeQuoteFloatPosition', () => {
+  function rect(left: number, top: number, width: number, height = 20): QuoteFloatRect {
+    return { left, top, width, height, right: left + width }
+  }
+
+  it('跨行正向拖选：按末行片段右沿定位，不再被续行拉到最左', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(24, 100, 500), rect(24, 124, 180)],
+      boundingRect: rect(24, 100, 500, 44),
+      focusAtStart: false,
+      viewportWidth: 1200,
+    })
+    // 末行右沿 204，水平居中（宽 42）：204 - 21；上沿 124 - 32
+    expect(pos).toEqual({ top: 92, left: 183 })
+  })
+
+  it('反向拖选（从下往上）：按首行片段左沿定位', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(120, 100, 300), rect(24, 124, 400)],
+      boundingRect: rect(24, 100, 480, 44),
+      focusAtStart: true,
+      viewportWidth: 1200,
+    })
+    expect(pos).toEqual({ top: 68, left: 99 })
+  })
+
+  it('单行正向拖选：跟随拖选终点而不是起点', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(200, 100, 80)],
+      boundingRect: rect(200, 100, 80),
+      focusAtStart: false,
+      viewportWidth: 1200,
+    })
+    expect(pos).toEqual({ top: 68, left: 259 })
+  })
+
+  it('过滤零宽 / 零高的无效片段', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(0, 0, 0, 0), rect(30, 100, 260, 0), rect(50, 100, 100), rect(0, 0, 0)],
+      boundingRect: rect(50, 100, 100),
+      focusAtStart: false,
+      viewportWidth: 1200,
+    })
+    expect(pos).toEqual({ top: 68, left: 129 })
+  })
+
+  it('靠近视口右缘时夹在视口内', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(900, 100, 290)],
+      boundingRect: rect(900, 100, 290),
+      focusAtStart: false,
+      viewportWidth: 1200,
+    })
+    // 右沿 1190 -> 居中 1169，超过上限 1200 - 42 - 8 = 1150
+    expect(pos.left).toBe(1150)
+  })
+
+  it('靠近左缘 / 顶部时保留最小边距', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [rect(4, 20, 60)],
+      boundingRect: rect(4, 20, 60),
+      focusAtStart: true,
+      viewportWidth: 1200,
+    })
+    expect(pos).toEqual({ top: 8, left: 8 })
+  })
+
+  it('没有有效行片段时退回包围盒左上角旧口径', () => {
+    const pos = computeQuoteFloatPosition({
+      lineRects: [],
+      boundingRect: rect(60, 100, 300, 44),
+      focusAtStart: false,
+      viewportWidth: 1200,
+    })
+    expect(pos).toEqual({ top: 68, left: 60 })
   })
 })

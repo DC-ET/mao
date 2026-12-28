@@ -16,6 +16,7 @@ const {
 } = require('./fileChangeDiff.cjs')
 const { readFileBytes } = require('./localFileBytes.cjs')
 const { readWorkspaceBytes } = require('./localWorkspaceRead.cjs')
+const { executeWorkspaceWriteOp } = require('./localWorkspaceWrite.cjs')
 const { openDeliveryFile, readDeliveryChunk, closeDeliveryFile, digestDeliveryFile } = require('./localDeliveryStream.cjs')
 const promptImageResizer = require('./promptImageResizer.cjs')
 
@@ -266,6 +267,21 @@ function registerLocalFileIpc(ipcMain, deps) {
     } catch (e) {
       return { error: e.message }
     }
+  })
+
+  // LOCAL 文件管理写操作（技术方案 2026-12-28）：workspace 相对路径 + realpath containment，
+  // 不复用 resolveWorkspacePath / 审批入口，不写 currentWorkspace。
+  ipcMain.handle('local-workspace-write', async (event, payload) => {
+    const { workspace, op, params } = payload ?? {}
+    let apiBase
+    if (typeof deps.getApiBaseUrl === 'function') {
+      try {
+        apiBase = deps.getApiBaseUrl()
+      } catch {
+        apiBase = undefined
+      }
+    }
+    return executeWorkspaceWriteOp(workspace, op, params, { apiBase })
   })
 
   // delivery_read 委托读取（2026-11-25 R2）：send_image / send_file 在 LOCAL 会话读不到本机
