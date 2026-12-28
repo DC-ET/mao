@@ -178,6 +178,72 @@ export function userAskExcerpt(raw: string): string {
   return ''
 }
 
+export interface QuoteFloatRect {
+  top: number
+  left: number
+  right: number
+  width: number
+  height: number
+}
+
+export interface QuoteFloatPosition {
+  top: number
+  left: number
+}
+
+/**
+ * 浮钮尺寸与 .selection-quote-float 一致：12px 两个汉字 + 左右 8px 内边距 + 1px 边框。
+ * 只用于把浮钮水平居中到拖选结束端后夹在视口内。
+ */
+const QUOTE_FLOAT_WIDTH = 42
+const QUOTE_FLOAT_GAP_TOP = 32
+const QUOTE_FLOAT_VIEWPORT_MARGIN = 8
+
+/**
+ * 选区浮钮定位：按拖选结束端（选区 focus）定位，而不是整段选区的包围盒。
+ * 跨行选区 getBoundingClientRect() 是所有行片段的并集，left 会被续行拉到内容区最左；
+ * range.getClientRects() 给出每行片段：正向拖选 focus 在文档顺序末尾取末行、横坐标取右沿；
+ * 反向拖选 focus 在文档顺序开头取首行、横坐标取左沿。浮钮居中在该端点上方。
+ * 没有有效行片段时退回包围盒左上角（旧口径）。
+ */
+export function computeQuoteFloatPosition(params: {
+  lineRects: ArrayLike<QuoteFloatRect> | null | undefined
+  boundingRect: QuoteFloatRect
+  focusAtStart: boolean
+  viewportWidth: number
+}): QuoteFloatPosition {
+  let first: QuoteFloatRect | null = null
+  let last: QuoteFloatRect | null = null
+  const lineRects = params.lineRects
+  if (lineRects) {
+    for (let i = 0; i < lineRects.length; i++) {
+      const rect = lineRects[i]
+      if (!(rect.width > 0 && rect.height > 0)) continue
+      if (!first) first = rect
+      last = rect
+    }
+  }
+  const endRect = params.focusAtStart ? first : last
+  if (!endRect) {
+    return {
+      top: Math.max(QUOTE_FLOAT_VIEWPORT_MARGIN, params.boundingRect.top - QUOTE_FLOAT_GAP_TOP),
+      left: Math.max(QUOTE_FLOAT_VIEWPORT_MARGIN, params.boundingRect.left),
+    }
+  }
+  const anchorX = params.focusAtStart ? endRect.left : endRect.right
+  const maxLeft = Math.max(
+    QUOTE_FLOAT_VIEWPORT_MARGIN,
+    params.viewportWidth - QUOTE_FLOAT_WIDTH - QUOTE_FLOAT_VIEWPORT_MARGIN,
+  )
+  return {
+    top: Math.max(QUOTE_FLOAT_VIEWPORT_MARGIN, endRect.top - QUOTE_FLOAT_GAP_TOP),
+    left: Math.min(
+      Math.max(QUOTE_FLOAT_VIEWPORT_MARGIN, anchorX - QUOTE_FLOAT_WIDTH / 2),
+      maxLeft,
+    ),
+  }
+}
+
 /**
  * 选区纯文本。KaTeX 的 mathml 与可见 HTML 各有一份文本，这里只留用户看见的那份。
  * 供气泡选区浮钮使用；单测不依赖真实 DOM。
