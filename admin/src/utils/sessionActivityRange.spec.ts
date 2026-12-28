@@ -5,8 +5,10 @@ import {
   defaultCustomRange,
   isActivityRangeValue,
   isCustomRangeAllowedForKeyword,
+  isKeywordDateDisabled,
   KEYWORD_ACTIVITY_MAX_DAYS,
   keywordActivityRangeHint,
+  localDateYmd,
   shanghaiToday,
   shiftDate
 } from './sessionActivityRange'
@@ -85,5 +87,35 @@ describe('session activity range', () => {
     expect(shiftDate('2026-12-31', 1)).toBe('2027-01-01')
     // 上海日历日：UTC 16:30 已是次日 00:30
     expect(shanghaiToday(new Date('2026-11-06T16:30:00Z'))).toBe('2026-11-07')
+  })
+
+  it('formats calendar cells as local YYYY-MM-DD', () => {
+    expect(localDateYmd(new Date(2026, 0, 5))).toBe('2026-01-05')
+    expect(localDateYmd(new Date(2026, 11, 28))).toBe('2026-12-28')
+  })
+
+  it('only caps the span while picking the second endpoint and always blocks future dates', () => {
+    const today = '2026-12-28'
+    const date = (y: number, m: number, d: number) => new Date(y, m - 1, d)
+    // 没在选区间：只禁未来日期，任意历史日期可点（已有完整区间时也能直接重选，不被旧区间锁死）
+    expect(isKeywordDateDisabled(date(2026, 12, 29), { pendingStart: null, today })).toBe(true)
+    expect(isKeywordDateDisabled(date(2026, 12, 28), { pendingStart: null, today })).toBe(false)
+    expect(isKeywordDateDisabled(date(2020, 1, 1), { pendingStart: null, today })).toBe(false)
+    // 已点第一个端点：前后 maxDays 个自然日内可选，超出禁用
+    const start = '2026-11-10'
+    expect(isKeywordDateDisabled(date(2026, 11, 4), { pendingStart: start, maxDays: 7, today })).toBe(false)
+    expect(isKeywordDateDisabled(date(2026, 11, 3), { pendingStart: start, maxDays: 7, today })).toBe(true)
+    expect(isKeywordDateDisabled(date(2026, 11, 16), { pendingStart: start, maxDays: 7, today })).toBe(false)
+    expect(isKeywordDateDisabled(date(2026, 11, 17), { pendingStart: start, maxDays: 7, today })).toBe(true)
+    // 未来日期即使落在跨度内也禁用
+    expect(isKeywordDateDisabled(date(2026, 12, 29), { pendingStart: '2026-12-20', today })).toBe(true)
+    // 默认上限 90 天（含首尾）：起点 2026-09-30 → 最早 07-03、最晚 12-28
+    expect(isKeywordDateDisabled(date(2026, 7, 3), { pendingStart: '2026-09-30', today: '2027-03-01' })).toBe(false)
+    expect(isKeywordDateDisabled(date(2026, 7, 2), { pendingStart: '2026-09-30', today: '2027-03-01' })).toBe(true)
+    expect(isKeywordDateDisabled(date(2026, 12, 28), { pendingStart: '2026-09-30', today: '2027-03-01' })).toBe(false)
+    expect(isKeywordDateDisabled(date(2026, 12, 29), { pendingStart: '2026-09-30', today: '2027-03-01' })).toBe(true)
+    // maxDays=1：只有起点当天可选
+    expect(isKeywordDateDisabled(date(2026, 11, 10), { pendingStart: start, maxDays: 1, today })).toBe(false)
+    expect(isKeywordDateDisabled(date(2026, 11, 11), { pendingStart: start, maxDays: 1, today })).toBe(true)
   })
 })

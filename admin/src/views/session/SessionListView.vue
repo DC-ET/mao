@@ -56,6 +56,8 @@
                 end-placeholder="结束日期"
                 style="width: 250px; margin-left: 8px"
                 :disabled-date="isKeywordCustomDateDisabled"
+                @calendar-change="onKeywordCalendarChange"
+                @visible-change="onKeywordPickerVisibleChange"
               />
             </el-form-item>
             <el-form-item>
@@ -388,10 +390,10 @@ import {
   defaultCustomRange,
   isActivityRangeValue,
   isCustomRangeAllowedForKeyword,
+  isKeywordDateDisabled,
   keywordActivityRangeHint,
   KEYWORD_ACTIVITY_MAX_DAYS,
-  shanghaiToday,
-  shiftDate
+  localDateYmd
 } from '../../utils/sessionActivityRange'
 import {
   EXECUTION_MODE_OPTIONS,
@@ -433,6 +435,11 @@ const keywordRangeHint = computed(() => keywordActivityRangeHint(keywordMaxDays.
 const keywordRangeReady = computed(() =>
   !hasKeyword.value || isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)
 )
+/**
+ * 面板里已点第一个端点、尚未点第二个端点时的起始日（YYYY-MM-DD）。
+ * 只在选区间过程中按上限限制跨度；已有完整区间不锁死，随时可以点任意历史日期重新起选。
+ */
+const pendingKeywordStart = ref<string | null>(null)
 
 async function loadSearchLimits(): Promise<void> {
   try {
@@ -445,6 +452,7 @@ async function loadSearchLimits(): Promise<void> {
 
 /** 关键词首次输入或 URL 还原时预填最近 7 天；已有合法历史短区间原样保留。 */
 function ensureKeywordActivityRange(): void {
+  pendingKeywordStart.value = null
   if (!hasKeyword.value) return
   filters.activityRange = 'CUSTOM'
   if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)) {
@@ -454,6 +462,7 @@ function ensureKeywordActivityRange(): void {
 
 /** 用户主动清空或改出非法日期时保持空区间，由 keywordRangeReady 阻止请求，不偷偷补回默认值。 */
 function clearInvalidKeywordActivityRange(): void {
+  pendingKeywordStart.value = null
   if (!hasKeyword.value) return
   filters.activityRange = 'CUSTOM'
   if (!isCustomRangeAllowedForKeyword(filters.activityCustomRange, new Date(), keywordMaxDays.value)) {
@@ -472,15 +481,28 @@ watch(() => filters.keyword, ensureKeywordActivityRange, { flush: 'sync' })
 // 覆盖 URL 还原、清空日期与外部改值；合法历史短区间原样保留。
 watch(() => filters.activityCustomRange, clearInvalidKeywordActivityRange, { flush: 'sync', deep: true })
 
-/** 仅禁用未来日期，以及相对已选另一端点超出上限（默认 90 个自然日）的日期；不限制历史起点。 */
+/** 选区间过程中记录第一个端点；两端选定或清空后解除跨度限制。 */
+function onKeywordCalendarChange(value: unknown): void {
+  if (!hasKeyword.value || !Array.isArray(value)) {
+    pendingKeywordStart.value = null
+    return
+  }
+  const [start, end] = value as [Date | undefined, Date | undefined]
+  pendingKeywordStart.value = start && !end ? localDateYmd(start) : null
+}
+
+/** 面板关闭（点了外面或切走）时清掉未完成的起点，避免下次打开仍按旧起点禁用日期。 */
+function onKeywordPickerVisibleChange(visible: boolean): void {
+  if (!visible) pendingKeywordStart.value = null
+}
+
+/** 未来日期永远禁用；选第二个端点时按上限限制跨度，完整区间外仍可点（方便直接重选）。 */
 function isKeywordCustomDateDisabled(date: Date): boolean {
   if (!hasKeyword.value) return false
-  const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-  if (ymd > shanghaiToday()) return true
-  const [from, to] = filters.activityCustomRange ?? []
-  if (from && (ymd < from || ymd > shiftDate(from, keywordMaxDays.value - 1))) return true
-  if (to && (ymd > to || ymd < shiftDate(to, -(keywordMaxDays.value - 1)))) return true
-  return false
+  return isKeywordDateDisabled(date, {
+    pendingStart: pendingKeywordStart.value,
+    maxDays: keywordMaxDays.value
+  })
 }
 
 const userOptions = ref<Array<{ id: number; username: string; displayName: string }>>([])

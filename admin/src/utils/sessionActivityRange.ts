@@ -78,6 +78,35 @@ export function defaultCustomRange(now: Date = new Date()): [string, string] {
   return [shiftDate(today, -(DEFAULT_ACTIVITY_DAYS - 1)), today]
 }
 
+/** 日历格子的本地日期，格式 YYYY-MM-DD（与日期选择器 value-format 口径一致）。 */
+export function localDateYmd(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+export interface KeywordDateDisabledContext {
+  /** 面板里已点第一个端点、尚未点第二个端点时的起始日；未在选区间时为 null */
+  pendingStart: string | null
+  /** 单次最多可选的自然日数（含首尾） */
+  maxDays?: number
+  /** 上海时区今天（YYYY-MM-DD），测试可注入 */
+  today?: string
+}
+
+/**
+ * 关键词搜索时自定义日期面板的日期禁用规则：
+ * - 未来日期永远禁用；
+ * - 正在选第二个端点（已有 pendingStart）时，禁用离起点超过 maxDays 个自然日的日期；
+ * - 未在选区间或已选完整区间时不限制跨度——用户可以随时点任意历史日期重新起选，
+ *   不能被已有区间锁死到只能点清除。
+ */
+export function isKeywordDateDisabled(date: Date, ctx: KeywordDateDisabledContext): boolean {
+  const { pendingStart, maxDays = KEYWORD_ACTIVITY_MAX_DAYS, today = shanghaiToday() } = ctx
+  const ymd = localDateYmd(date)
+  if (ymd > today) return true
+  if (!pendingStart) return false
+  return ymd < shiftDate(pendingStart, -(maxDays - 1)) || ymd > shiftDate(pendingStart, maxDays - 1)
+}
+
 /**
  * 把筛选状态翻译成请求参数：
  * - 预设档位 → `range=1D|3D|7D|30D|90D`（窗口由后端计算）；
