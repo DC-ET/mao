@@ -4,7 +4,7 @@
     <div v-if="!hideToolbar" class="git-toolbar">
       <div class="git-toolbar-title">
         变更
-        <span v-if="!loading" class="git-count">{{ files.length }}</span>
+        <span v-if="!loading" class="git-count">{{ totalPendingCount }}</span>
       </div>
       <div class="git-toolbar-actions">
         <!-- 窄视口 + 检查器上下文（有展开入口）时只留展开按钮，操作移师中央 Git 管理器 -->
@@ -34,7 +34,7 @@
             <el-icon :size="14" :class="{ spinning: loading && !operation }"><Refresh /></el-icon>
           </button>
         </template>
-        <el-tooltip v-if="allowDiscard && files.length > 0" :content="discardDisabledReason || '撤销全部未提交改动'" placement="top" :show-after="300">
+        <el-tooltip v-if="allowDiscard && totalPendingCount > 0" :content="discardDisabledReason || '撤销全部未提交改动'" placement="top" :show-after="300">
           <span>
             <button
               class="git-action-btn git-discard-all"
@@ -57,7 +57,7 @@
     </div>
 
     <!-- 两步提交（中央 Git 管理器）：提交信息输入框 + LLM 生成 + 提交按钮，替代工具栏的一步 ✓ -->
-    <div v-if="twoStepCommit && !error && files.length > 0" class="git-commit-box">
+    <div v-if="twoStepCommit && !error && totalPendingCount > 0" class="git-commit-box">
       <div class="git-commit-input-row">
         <textarea
           class="git-commit-input"
@@ -84,27 +84,94 @@
       <p>{{ error }}</p>
       <button class="git-retry" @click="$emit('refresh')">重试</button>
     </div>
-    <div v-else-if="loading && files.length === 0" class="git-state">加载中…</div>
-    <div v-else-if="files.length === 0" class="git-state git-empty">
+    <div v-else-if="loading && totalPendingCount === 0" class="git-state">加载中…</div>
+    <div v-else-if="totalPendingCount === 0" class="git-state git-empty">
       <span class="git-empty-icon"><el-icon :size="20"><CircleCheck /></el-icon></span>
       <p class="git-empty-title">工作区很干净</p>
       <p class="git-empty-desc">没有待提交的变更</p>
     </div>
     <div v-else class="git-tree">
       <div class="git-tree-inner" role="tree" aria-label="变更文件">
-        <GitChangeTreeNode
-          v-for="node in treeRoots"
-          :key="node.path"
-          :node="node"
-          :depth="0"
-          :collapsed="collapsed"
-          :show-discard="allowDiscard"
-          :discard-disabled-reason="discardDisabledReason"
-          @toggle="toggleDir"
-          @open-diff="(file) => $emit('open-diff', file)"
-          @contextmenu="handleNodeContextmenu"
-          @discard="discardNode"
-        />
+        <!-- 暂存的更改（HEAD → index）：仅暂存区能力可用且本区非空时渲染，永远排在「更改」之前 -->
+        <template v-if="stagedSupported && stagedList.length > 0">
+          <div class="git-section-header">
+            <div class="git-section-title">
+              暂存的更改
+              <span class="git-count">{{ stagedList.length }}</span>
+            </div>
+            <div v-if="showStageActions" class="git-section-actions">
+              <el-tooltip :content="unstageAllDisabledReason || '取消暂存全部更改'" placement="top" :show-after="300">
+                <span>
+                  <button
+                    class="git-action-btn git-section-action"
+                    :disabled="!!unstageAllDisabledReason"
+                    aria-label="取消暂存全部更改"
+                    :title="unstageAllDisabledReason || '取消暂存全部更改'"
+                    @click="$emit('unstage', null)"
+                  >
+                    <el-icon :size="14" :class="{ spinning: operation === 'unstage' }"><Minus /></el-icon>
+                  </button>
+                </span>
+              </el-tooltip>
+            </div>
+          </div>
+          <GitChangeTreeNode
+            v-for="node in stagedTreeRoots"
+            :key="node.path"
+            :node="node"
+            :depth="0"
+            :collapsed="collapsedStaged"
+            :show-discard="allowDiscard"
+            :discard-disabled-reason="discardDisabledReason"
+            :stage-action="showStageActions ? 'unstage' : null"
+            :stage-disabled-reason="unstageRowDisabledReason"
+            @toggle="toggleStagedDir"
+            @open-diff="(file) => $emit('open-diff', file)"
+            @contextmenu="(payload) => openContextMenu(payload, 'unstage')"
+            @discard="discardNode"
+            @unstage="handleNodeUnstage"
+          />
+        </template>
+        <!-- 更改（index → 工作区 + 未跟踪）：降级（旧端）时是唯一的单树，不渲染分区标题 -->
+        <template v-if="unstagedTreeRoots.length > 0">
+          <div v-if="stagedSupported" class="git-section-header">
+            <div class="git-section-title">
+              更改
+              <span class="git-count">{{ files.length }}</span>
+            </div>
+            <div v-if="showStageActions" class="git-section-actions">
+              <el-tooltip :content="stageAllDisabledReason || '暂存全部更改'" placement="top" :show-after="300">
+                <span>
+                  <button
+                    class="git-action-btn git-section-action"
+                    :disabled="!!stageAllDisabledReason"
+                    aria-label="暂存全部更改"
+                    :title="stageAllDisabledReason || '暂存全部更改'"
+                    @click="$emit('stage', null)"
+                  >
+                    <el-icon :size="14" :class="{ spinning: operation === 'stage' }"><Plus /></el-icon>
+                  </button>
+                </span>
+              </el-tooltip>
+            </div>
+          </div>
+          <GitChangeTreeNode
+            v-for="node in unstagedTreeRoots"
+            :key="node.path"
+            :node="node"
+            :depth="0"
+            :collapsed="collapsedUnstaged"
+            :show-discard="allowDiscard"
+            :discard-disabled-reason="discardDisabledReason"
+            :stage-action="showStageActions && stagedSupported ? 'stage' : null"
+            :stage-disabled-reason="stageRowDisabledReason"
+            @toggle="toggleUnstagedDir"
+            @open-diff="(file) => $emit('open-diff', file)"
+            @contextmenu="(payload) => openContextMenu(payload, stagedSupported ? 'stage' : null)"
+            @discard="discardNode"
+            @stage="handleNodeStage"
+          />
+        </template>
       </div>
     </div>
 
@@ -116,8 +183,11 @@
       :show-download-actions="executionMode === 'CLOUD'"
       :show-discard="allowDiscard"
       :discard-label="ctxMenu.node?.kind === 'dir' ? '撤销此目录的改动' : '撤销此改动'"
+      :stage-action="menuStageAction"
+      :stage-label="menuStageLabel"
       @hide="ctxMenu.visible = false"
       @discard="handleContextDiscard"
+      @stage="handleContextStage"
       @copy-absolute="handleCopyAbsolute"
       @copy-relative="handleCopyRelative"
       @open-in-finder="handleOpenInFinder"
@@ -136,7 +206,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import { Check, CircleCheck, Download, FullScreen, MagicStick, Refresh, Upload } from '@element-plus/icons-vue'
+import { Check, CircleCheck, Download, FullScreen, MagicStick, Minus, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 import { ElTooltip, ElMessage, ElMessageBox } from 'element-plus'
 import type { GitChangedFile, GitOperationType, GitTreeNode } from '../../types/git'
@@ -151,18 +221,28 @@ import { isMobileDevice } from '../../composables/usePanelLayout'
 import {
   buildGitTree,
   collectDirPaths,
+  collectPendingPaths,
   collectTreeFilePaths,
   gitDiscardDigest,
   gitDiscardDisabledReason,
   gitPullDisabledReason,
   gitPushDisabledReason,
+  gitStageDisabledReason,
+  type GitStageAction,
 } from '../../utils/git-manager'
 
 /** 目录撤销一次最多提交的路径数（与后端 / Electron 的显式路径上限一致） */
 const MAX_DISCARD_PATHS = 1000
 
 const props = defineProps<{
+  /** 未暂存清单（新端 = unstagedFiles；降级（旧端）时仍是旧 files 清单） */
   files: GitChangedFile[]
+  /** 暂存清单（HEAD → index）；降级（旧端）时缺省 / 空数组 */
+  stagedFiles?: GitChangedFile[]
+  /** 新端支持暂存区能力（旧后端 / 旧 Electron 缺失按 false → 单列表降级） */
+  stagingSupported?: boolean
+  /** 只有中央 Tab 传 true（分组头 / 行内 / 右键的暂存、取消暂存动作）；侧边栏只读不传 */
+  showStageActions?: boolean
   loading?: boolean
   error?: string
   hasRemote?: boolean
@@ -216,6 +296,9 @@ const emit = defineEmits<{
   expand: []
   /** 用户确认后发出：paths 为 null = 全部（附确认清单摘要），否则只撤这些文件 */
   discard: [paths: string[] | null, expectedDigest?: string]
+  /** 暂存 / 取消暂存：paths 为 null = 全部，否则只操作这些文件（暂存区能力可用时才发出） */
+  stage: [paths: string[] | null]
+  unstage: [paths: string[] | null]
 }>()
 
 const canOpenInFinder = computed(() => typeof window !== 'undefined' && !!window.electronAPI?.showItemInFolder)
@@ -225,6 +308,8 @@ const ctxMenu = reactive({
   x: 0,
   y: 0,
   node: null as GitTreeNode | null,
+  /** 右键来源分区对应的暂存动作：'stage' = 未暂存区 / 'unstage' = 暂存区；降级模式为 null */
+  stageAction: null as GitStageAction | null,
 })
 
 const downloadDialog = reactive({
@@ -233,12 +318,26 @@ const downloadDialog = reactive({
   fileName: '',
 })
 
-function handleNodeContextmenu(payload: { node: GitTreeNode; x: number; y: number }) {
+/** 同一节点对象在两区树里各自触发右键，来源分区不能从 node 推断，必须由触发处带进来。 */
+function openContextMenu(payload: { node: GitTreeNode; x: number; y: number }, stageAction: GitStageAction | null) {
   ctxMenu.x = payload.x
   ctxMenu.y = payload.y
   ctxMenu.node = payload.node
+  ctxMenu.stageAction = stageAction
   ctxMenu.visible = true
 }
+
+/** 右键菜单的暂存项：仅中央可操作模式且暂存区能力可用时展示（侧边栏 / 降级不出现） */
+const menuStageAction = computed<GitStageAction | null>(() =>
+  props.showStageActions && stagedSupported.value ? ctxMenu.stageAction : null,
+)
+
+const menuStageLabel = computed(() => {
+  const isDir = ctxMenu.node?.kind === 'dir'
+  if (menuStageAction.value === 'stage') return isDir ? '暂存此目录的更改' : '暂存此改动'
+  if (menuStageAction.value === 'unstage') return isDir ? '取消暂存此目录的更改' : '取消暂存此改动'
+  return ''
+})
 
 function getAbsolutePath(nodePath: string): string {
   if (!props.workspace) return nodePath
@@ -317,11 +416,55 @@ async function handleDownloadFile() {
   }
 }
 
+/** 暂存清单：降级（旧端）恒为空数组；新端为 unstaged/list 之一 */
+const stagedList = computed<GitChangedFile[]>(() =>
+  props.stagingSupported === true ? (props.stagedFiles ?? []) : [],
+)
+const stagedSupported = computed(() => props.stagingSupported === true)
+
+/**
+ * 当前待处理路径并集（两区去重、排序）：空态、提交 / 生成 / 撤销全部按钮的出现与禁用、
+ * 撤销摘要都按这份并集判断，取代过去只看旧 files.length 的口径。
+ * 降级态 stagedFiles 为空，并集等于 files 本身。
+ */
+const pendingPaths = computed<string[]>(() => collectPendingPaths(stagedList.value, props.files ?? []))
+
+const totalPendingCount = computed(() => pendingPaths.value.length)
+
+/**
+ * 暂存 / 取消暂存入口的禁用原因（分组头、行内按钮、右键菜单共用同一口径，底层走 gitStageDisabledReason）。
+ * 返回空串表示可点。
+ */
+function stagingDisabledReason(action: GitStageAction, hasFiles: boolean): string {
+  // 提交 / 生成 / 撤销进行中（commit-with-message 不在 operation 透传范围内，靠 committing 兜住）
+  if (props.discarding) return '撤销进行中'
+  if (props.committing) return '提交进行中'
+  if (props.generating) return '正在生成提交信息…'
+  return gitStageDisabledReason(
+    {
+      operation: props.operation,
+      loading: props.loading,
+      error: props.error,
+      stagingSupported: stagedSupported.value,
+      hasFiles,
+    },
+    action,
+  )
+}
+
+const stageAllDisabledReason = computed(() =>
+  stagingDisabledReason('stage', (props.files ?? []).length > 0),
+)
+const unstageAllDisabledReason = computed(() => stagingDisabledReason('unstage', stagedList.value.length > 0))
+/** 行内按钮与分组头同一口径（行内目标始终有文件，hasFiles 恒真） */
+const stageRowDisabledReason = computed(() => stagingDisabledReason('stage', true))
+const unstageRowDisabledReason = computed(() => stagingDisabledReason('unstage', true))
+
 const commitDisabledReason = computed(() => {
   if (props.operation) return 'Git 操作进行中'
   if (props.loading) return '正在读取 Git 状态'
   if (props.error) return 'Git 状态不可用'
-  if (props.files.length === 0) return '没有待提交的变更'
+  if (totalPendingCount.value === 0) return '没有待提交的变更'
   return ''
 })
 
@@ -333,7 +476,7 @@ const generateDisabledReason = computed(() => {
   if (props.operation) return 'Git 操作进行中'
   if (props.loading) return '正在读取 Git 状态'
   if (props.error) return 'Git 状态不可用'
-  if (props.files.length === 0) return '没有待提交的变更'
+  if (totalPendingCount.value === 0) return '没有待提交的变更'
   return ''
 })
 
@@ -345,7 +488,7 @@ const commitWithMessageDisabledReason = computed(() => {
   if (props.operation) return 'Git 操作进行中'
   if (props.loading) return '正在读取 Git 状态'
   if (props.error) return 'Git 状态不可用'
-  if (props.files.length === 0) return '没有待提交的变更'
+  if (totalPendingCount.value === 0) return '没有待提交的变更'
   if (!(props.commitMessage ?? '').trim()) return '请先填写提交信息'
   return ''
 })
@@ -358,7 +501,7 @@ const discardDisabledReason = computed(() =>
     operation: props.operation,
     loading: props.loading,
     error: props.error,
-    fileCount: props.files.length,
+    fileCount: totalPendingCount.value,
   }),
 )
 
@@ -376,10 +519,10 @@ async function confirmDiscard(message: string): Promise<boolean> {
   }
 }
 
-/** 撤销全部：在点击时快照清单，确认后把这份快照的摘要交给服务端核对 */
+/** 撤销全部：在点击时快照两区并集清单，确认后把这份快照的摘要交给服务端核对 */
 async function handleDiscardAll() {
   if (discardDisabledReason.value) return
-  const paths = props.files.map((file) => file.path)
+  const paths = pendingPaths.value
   const confirmed = await confirmDiscard(
     `将撤销全部 ${paths.length} 个文件的未提交改动。已跟踪文件回到最近一次提交，未跟踪的新文件会被删除。此操作无法恢复。`,
   )
@@ -393,7 +536,10 @@ async function discardNode(node: GitTreeNode) {
     return
   }
   if (node.kind === 'file') {
-    if (await confirmDiscard(`将撤销「${node.file.path}」的未提交改动。此操作无法恢复。`)) emit('discard', [node.file.path])
+    const scopeNote = node.file.staged ? '（含已暂存内容，暂存区与工作区一起清除）' : ''
+    if (await confirmDiscard(`将撤销「${node.file.path}」的未提交改动${scopeNote}。此操作无法恢复。`)) {
+      emit('discard', [node.file.path])
+    }
     return
   }
   const paths = collectTreeFilePaths(node)
@@ -402,36 +548,91 @@ async function discardNode(node: GitTreeNode) {
     ElMessage.warning('该目录改动过多，请使用撤销全部')
     return
   }
-  if (await confirmDiscard(`将撤销该目录下 ${paths.length} 个文件的未提交改动。此操作无法恢复。`)) emit('discard', paths)
+  if (await confirmDiscard(`将撤销该目录下 ${paths.length} 个文件的未提交改动（含已暂存与未暂存内容，两区一起清除）。此操作无法恢复。`)) {
+    emit('discard', paths)
+  }
 }
 
 function handleContextDiscard() {
   if (ctxMenu.node) void discardNode(ctxMenu.node)
 }
 
+/** 行内暂存 / 取消暂存：只有文件行有按钮，直接按文件路径发出 */
+function handleNodeStage(node: GitTreeNode) {
+  if (node.kind !== 'file') return
+  emit('stage', [node.file.path])
+}
+
+function handleNodeUnstage(node: GitTreeNode) {
+  if (node.kind !== 'file') return
+  emit('unstage', [node.file.path])
+}
+
+/**
+ * 右键菜单的暂存 / 取消暂存：文件按自身路径；目录收齐子树文件路径（服务端只认文件路径），
+ * 取消暂存由服务端把重命名条目的 oldPath 一并 reset。
+ */
+function handleContextStage() {
+  const action = menuStageAction.value
+  const node = ctxMenu.node
+  if (!action || !node) return
+  const disabledReason = action === 'stage' ? stageAllDisabledReason.value : unstageAllDisabledReason.value
+  if (disabledReason) {
+    ElMessage.warning(disabledReason)
+    return
+  }
+  if (node.kind === 'file') {
+    emitStage(action, [node.file.path])
+    return
+  }
+  const paths = collectTreeFilePaths(node)
+  if (paths.length === 0) return
+  if (paths.length > MAX_DISCARD_PATHS) {
+    ElMessage.warning('该目录改动过多，请使用分区的「暂存全部更改 / 取消暂存全部更改」')
+    return
+  }
+  emitStage(action, paths)
+}
+
+/** emit 重载按事件名分派：动作是联合类型，不能直接把 union 当 emit 事件名传入 */
+function emitStage(action: GitStageAction, paths: string[]) {
+  if (action === 'stage') emit('stage', paths)
+  else emit('unstage', paths)
+}
+
 /** 拉取 / 推送禁用原因与中央 Git 管理器顶部状态条同一口径（utils/git-manager），避免两处漂移 */
 const pullDisabledReason = computed(() => gitPullDisabledReason(props))
 const pushDisabledReason = computed(() => gitPushDisabledReason(props))
 
-/** Paths of collapsed directories (default: all expanded) */
-const collapsed = reactive(new Set<string>())
+/** 折叠目录集合：暂存区 / 未暂存区各自持有，避免同目录名在两区联动折叠（默认全部展开） */
+const collapsedStaged = reactive(new Set<string>())
+const collapsedUnstaged = reactive(new Set<string>())
 
-const treeRoots = computed(() => buildGitTree(props.files))
+const stagedTreeRoots = computed(() => buildGitTree(stagedList.value))
+const unstagedTreeRoots = computed(() => buildGitTree(props.files ?? []))
 
-watch(
-  () => props.files,
-  () => {
-    const valid = new Set<string>()
-    collectDirPaths(treeRoots.value, valid)
-    for (const path of [...collapsed]) {
-      if (!valid.has(path)) collapsed.delete(path)
-    }
-  },
-)
+function pruneCollapsed(collapsedSet: Set<string>, roots: GitTreeNode[]) {
+  const valid = new Set<string>()
+  collectDirPaths(roots, valid)
+  for (const path of [...collapsedSet]) {
+    if (!valid.has(path)) collapsedSet.delete(path)
+  }
+}
 
-function toggleDir(path: string) {
-  if (collapsed.has(path)) collapsed.delete(path)
-  else collapsed.add(path)
+watch(stagedTreeRoots, (roots) => pruneCollapsed(collapsedStaged, roots))
+watch(unstagedTreeRoots, (roots) => pruneCollapsed(collapsedUnstaged, roots))
+
+function toggleDir(collapsedSet: Set<string>, path: string) {
+  if (collapsedSet.has(path)) collapsedSet.delete(path)
+  else collapsedSet.add(path)
+}
+
+function toggleStagedDir(path: string) {
+  toggleDir(collapsedStaged, path)
+}
+
+function toggleUnstagedDir(path: string) {
+  toggleDir(collapsedUnstaged, path)
 }
 
 /**
@@ -715,6 +916,40 @@ defineExpose({ discardAll: handleDiscardAll })
 .git-tree-inner {
   width: 100%;
   padding: 0 4px;
+}
+
+/* 两分区标题行（暂存的更改 / 更改）：标题 + 计数胶囊 + 暂存动作按钮 */
+.git-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 6px 4px 10px;
+  flex-shrink: 0;
+}
+
+.git-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--git-fs-meta, var(--aw-text-fine));
+  font-weight: 600;
+  color: var(--panel-muted);
+  letter-spacing: var(--aw-tracking);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-section-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.git-section-actions > span {
+  display: inline-flex;
 }
 
 [data-theme="dark"] .git-toolbar {

@@ -51,6 +51,21 @@
           <span class="del">-{{ node.file.deletions }}</span>
         </template>
       </span>
+      <!-- 行内暂存 / 取消暂存：仅文件行（目录走右键菜单与分组头） -->
+      <button
+        v-if="stageAction && node.kind === 'file'"
+        class="git-stage-btn"
+        :class="`is-${stageAction}`"
+        :disabled="!!stageDisabledReason"
+        :aria-label="stageActionLabel"
+        :title="stageDisabledReason || stageActionLabel"
+        @click.stop="handleStageClick"
+      >
+        <el-icon :size="12">
+          <Plus v-if="stageAction === 'stage'" />
+          <Minus v-else />
+        </el-icon>
+      </button>
       <button
         v-if="showDiscard && node.kind === 'file'"
         class="git-discard-btn"
@@ -73,10 +88,14 @@
         :deleted-tag="deletedTag"
         :show-discard="showDiscard"
         :discard-disabled-reason="discardDisabledReason"
+        :stage-action="stageAction"
+        :stage-disabled-reason="stageDisabledReason"
         @toggle="$emit('toggle', $event)"
         @open-diff="$emit('open-diff', $event)"
         @contextmenu="$emit('contextmenu', $event)"
         @discard="$emit('discard', $event)"
+        @stage="$emit('stage', $event)"
+        @unstage="$emit('unstage', $event)"
       />
     </template>
   </div>
@@ -84,7 +103,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowRight, ArrowDown, Folder, FolderOpened, Document } from '@element-plus/icons-vue'
+import { ArrowRight, ArrowDown, Folder, FolderOpened, Document, Minus, Plus } from '@element-plus/icons-vue'
 import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 import type { GitChangedFile, GitTreeNode } from '../../types/git'
 
@@ -101,6 +120,10 @@ const props = defineProps<{
   showDiscard?: boolean
   /** 撤销按钮禁用原因（非空即禁用，并写在 title 上） */
   discardDisabledReason?: string
+  /** 文件行暂存 / 取消暂存按钮：'stage'（未暂存区）/ 'unstage'（暂存区）；不传或 null 不渲染 */
+  stageAction?: 'stage' | 'unstage' | null
+  /** 暂存 / 取消暂存按钮禁用原因（非空即禁用，并写在 title 上） */
+  stageDisabledReason?: string
 }>()
 
 const emit = defineEmits<{
@@ -108,7 +131,19 @@ const emit = defineEmits<{
   'open-diff': [file: GitChangedFile]
   'contextmenu': [payload: { node: GitTreeNode; x: number; y: number }]
   discard: [node: GitTreeNode]
+  stage: [node: GitTreeNode]
+  unstage: [node: GitTreeNode]
 }>()
+
+const stageActionLabel = computed(() => {
+  const path = props.node.kind === 'file' ? props.node.path : props.node.path || props.node.name
+  return props.stageAction === 'unstage' ? `取消暂存 ${path}` : `暂存 ${path}`
+})
+
+function handleStageClick() {
+  if (props.stageAction === 'unstage') emit('unstage', props.node)
+  else emit('stage', props.node)
+}
 
 const expanded = computed(() => {
   if (props.node.kind !== 'dir') return false
@@ -298,7 +333,8 @@ function typeClass(type: string) {
 .add { color: var(--aw-diff-add); }
 .del { color: var(--aw-diff-del); }
 
-.git-discard-btn {
+.git-discard-btn,
+.git-stage-btn {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -316,25 +352,32 @@ function typeClass(type: string) {
 }
 
 .git-node-row:hover .git-discard-btn,
-.git-discard-btn:focus-visible {
+.git-discard-btn:focus-visible,
+.git-node-row:hover .git-stage-btn,
+.git-stage-btn:focus-visible {
   opacity: 1;
 }
 
-.git-discard-btn:hover:not(:disabled) {
+.git-discard-btn:hover:not(:disabled),
+.git-stage-btn:hover:not(:disabled) {
   color: var(--panel-ink);
   background: var(--panel-hover);
 }
 
-.git-discard-btn:disabled {
+.git-discard-btn:disabled,
+.git-stage-btn:disabled {
   cursor: default;
 }
 
-.git-node-row:hover .git-discard-btn:disabled {
+.git-node-row:hover .git-discard-btn:disabled,
+.git-node-row:hover .git-stage-btn:disabled {
   opacity: 0.38;
 }
 
 @media (hover: none) {
-  .git-discard-btn { opacity: 1; }
-  .git-discard-btn:disabled { opacity: 0.38; }
+  .git-discard-btn,
+  .git-stage-btn { opacity: 1; }
+  .git-discard-btn:disabled,
+  .git-stage-btn:disabled { opacity: 0.38; }
 }
 </style>

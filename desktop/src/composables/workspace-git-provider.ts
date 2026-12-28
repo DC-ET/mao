@@ -3,8 +3,11 @@ import { api } from '../api'
 import type {
   GitBranchCompareResult,
   GitBranchInfo,
+  GitChangedFile,
   GitCommitFilesResult,
   GitCommitMessage,
+  GitCommitScope,
+  GitDiffScope,
   GitFileDiff,
   GitLogEntry,
   GitLogQuery,
@@ -22,13 +25,17 @@ export interface WorkspaceGitProvider {
   getRepos(): Promise<GitReposResult>
   getStatus(repoPath?: string): Promise<GitStatusResult>
   refreshStatus(repoPath?: string): Promise<GitStatusResult>
-  getFileDiff(relativePath: string, repoPath?: string): Promise<GitFileDiff>
+  getFileDiff(relativePath: string, repoPath?: string, scope?: GitDiffScope): Promise<GitFileDiff>
   /** 一步提交（侧边栏）：生成提交信息与提交在 provider 内部一次完成。 */
-  commit(repoPath?: string): Promise<GitOperationResult>
+  commit(repoPath?: string, scope?: GitCommitScope): Promise<GitOperationResult>
   /** 两步提交第一步（中央 Tab）：只生成提交信息，不落提交。失败抛错，由调用方提示。 */
-  generateCommitMessage(repoPath?: string): Promise<GitCommitMessage>
+  generateCommitMessage(repoPath?: string, scope?: GitCommitScope): Promise<GitCommitMessage>
   /** 两步提交第二步（中央 Tab）：用输入框里的消息提交（用户可自由编辑，不限定格式）。 */
-  commitWithMessage(message: string, repoPath?: string): Promise<GitOperationResult>
+  commitWithMessage(message: string, repoPath?: string, scope?: GitCommitScope): Promise<GitOperationResult>
+  /** 暂存更改：paths 为 null = 全部，显式路径须属于当前未暂存清单。 */
+  stage(paths: string[] | null, repoPath?: string): Promise<GitOperationResult>
+  /** 取消暂存：paths 为 null = 全部，显式路径须属于当前暂存清单。 */
+  unstage(paths: string[] | null, repoPath?: string): Promise<GitOperationResult>
   pull(repoPath?: string): Promise<GitOperationResult>
   push(repoPath?: string): Promise<GitOperationResult>
   /** 提交历史（分页，--date-order）。读取失败抛错，由调用方按视图展示错误 + 重试。 */
@@ -74,14 +81,34 @@ function emptyStatus(error?: string): GitStatusResult {
     detachedHead: false,
     remoteStatusAvailable: false,
     files: [],
+    stagedFiles: [],
+    unstagedFiles: [],
+    stagingSupported: false,
     error,
   }
+}
+
+/** 按所在列表补写 staged 标记（不信任端上缺省值），并兜底字段。 */
+function mapStatusFiles(list: any, staged: boolean): GitChangedFile[] {
+  if (!Array.isArray(list)) return []
+  return list.map((f: any) => ({
+    path: f.path,
+    oldPath: f.oldPath,
+    changeType: f.changeType || 'MODIFIED',
+    untracked: !!f.untracked,
+    insertions: f.insertions ?? 0,
+    deletions: f.deletions ?? 0,
+    binary: !!f.binary,
+    staged,
+  }))
 }
 
 function normalizeStatus(data: any): GitStatusResult {
   if (!data || !data.isGit) {
     return emptyStatus(data?.error)
   }
+  const stagingSupported = data.stagingSupported === true
+  const files = mapStatusFiles(data.files, false)
   return {
     isGit: true,
     repoRoot: data.repoRoot,
@@ -99,17 +126,10 @@ function normalizeStatus(data: any): GitStatusResult {
     aheadCount: Number.isFinite(data.aheadCount) ? data.aheadCount : undefined,
     behindCount: Number.isFinite(data.behindCount) ? data.behindCount : undefined,
     hasCommitsToPush: typeof data.hasCommitsToPush === 'boolean' ? data.hasCommitsToPush : undefined,
-    files: Array.isArray(data.files)
-      ? data.files.map((f: any) => ({
-          path: f.path,
-          oldPath: f.oldPath,
-          changeType: f.changeType || 'MODIFIED',
-          untracked: !!f.untracked,
-          insertions: f.insertions ?? 0,
-          deletions: f.deletions ?? 0,
-          binary: !!f.binary,
-        }))
-      : [],
+    files,
+    stagedFiles: stagingSupported ? mapStatusFiles(data.stagedFiles, true) : [],
+    unstagedFiles: stagingSupported ? mapStatusFiles(data.unstagedFiles, false) : files,
+    stagingSupported,
     error: data.error,
   }
 }
@@ -196,9 +216,9 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
         return emptyStatus(e?.message || '刷新 Git 远端状态失败')
       }
     },
-    async getFileDiff(relativePath: string, repoPath?: string) {
+    async getFileDiff(relativePath: string, repoPath?: string, scope?: GitDiffScope) {
       try {
-        const data = await electronApi().gitFileDiff(workspace, repoPath, relativePath)
+        const data = await electronApi().gitFileDiff(workspace, repoPath, relativePath, scope)
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
         return {
@@ -210,11 +230,11 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
         }
       }
     },
-    async commit(repoPath?: string) {
+    async commit(repoPath?: string, scope?: GitCommitScope) {
       const started = Date.now()
       let result: GitOperationResult
       try {
-        const changes = await electronApi().gitCommitInput(workspace, repoPath)
+        const changes = await electronApi().gitCommitInput(workspace, repoPath, scope)
         // gitCommitInput 的失败契约是返回 { error: string }；failedOperation 只对 Error 实例
         // 保留 message，直接传字符串会被换成笼统的「Git 操作失败」，排障时看不到真实原因。
         if (changes.error) return failedOperation('commit', new Error(changes.error))
@@ -222,16 +242,16 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
           sessionId: numericSessionId,
           changes,
         }, { timeout: 150_000 })
-        result = await electronApi().gitCommit(workspace, repoPath, data.message)
+        result = await electronApi().gitCommit(workspace, repoPath, data.message, scope)
       } catch (e) {
         result = failedOperation('commit', e)
       }
       await recordLocalActivity(numericSessionId, repoPath, result, started)
       return result
     },
-    async generateCommitMessage(repoPath?: string) {
+    async generateCommitMessage(repoPath?: string, scope?: GitCommitScope) {
       // 一步提交 commit() 的前两段原样抽出：收集变更 → 后端 LLM 生成
-      const changes = await electronApi().gitCommitInput(workspace, repoPath)
+      const changes = await electronApi().gitCommitInput(workspace, repoPath, scope)
       if (changes?.error) throw new Error(changes.error)
       const { data } = await api.post('/files/git-commit-message', {
         sessionId: numericSessionId,
@@ -239,14 +259,36 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       }, { timeout: 150_000 })
       return data
     },
-    async commitWithMessage(message: string, repoPath?: string) {
+    async commitWithMessage(message: string, repoPath?: string, scope?: GitCommitScope) {
       // 一步提交 commit() 的第三段：gitCommit IPC 自带消息校验（非空 / 长度 / 非法字符）
       const started = Date.now()
       let result: GitOperationResult
       try {
-        result = await electronApi().gitCommit(workspace, repoPath, message)
+        result = await electronApi().gitCommit(workspace, repoPath, message, scope)
       } catch (e) {
         result = failedOperation('commit', e)
+      }
+      await recordLocalActivity(numericSessionId, repoPath, result, started)
+      return result
+    },
+    async stage(paths: string[] | null, repoPath?: string) {
+      const started = Date.now()
+      let result: GitOperationResult
+      try {
+        result = await electronApi().gitStage(workspace, repoPath, paths)
+      } catch (e) {
+        result = failedOperation('stage', e)
+      }
+      await recordLocalActivity(numericSessionId, repoPath, result, started)
+      return result
+    },
+    async unstage(paths: string[] | null, repoPath?: string) {
+      const started = Date.now()
+      let result: GitOperationResult
+      try {
+        result = await electronApi().gitUnstage(workspace, repoPath, paths)
+      } catch (e) {
+        result = failedOperation('unstage', e)
       }
       await recordLocalActivity(numericSessionId, repoPath, result, started)
       return result
@@ -396,6 +438,8 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       async commit() { return failedOperation('commit', new Error('会话未就绪')) },
       async generateCommitMessage() { throw new Error('会话未就绪') },
       async commitWithMessage() { return failedOperation('commit', new Error('会话未就绪')) },
+      async stage() { return failedOperation('stage', new Error('会话未就绪')) },
+      async unstage() { return failedOperation('unstage', new Error('会话未就绪')) },
       async pull() { return failedOperation('pull', new Error('会话未就绪')) },
       async push() { return failedOperation('push', new Error('会话未就绪')) },
       async getLog() { throw new Error('会话未就绪') },
@@ -467,10 +511,15 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         return emptyStatus(e?.message || '刷新 Git 远端状态失败')
       }
     },
-    async getFileDiff(relativePath: string, repoPath?: string) {
+    async getFileDiff(relativePath: string, repoPath?: string, scope?: GitDiffScope) {
       try {
         const { data } = await api.get('/files/workspace-git-diff', {
-          params: { sessionId: numericSessionId, repoPath, path: relativePath },
+          params: {
+            sessionId: numericSessionId,
+            repoPath,
+            path: relativePath,
+            ...(scope ? { scope } : {}),
+          },
         })
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
@@ -483,11 +532,11 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         }
       }
     },
-    async commit(repoPath?: string) {
+    async commit(repoPath?: string, scope?: GitCommitScope) {
       try {
         const { data } = await api.post(
           '/files/workspace-git-commit',
-          { sessionId: numericSessionId, repoPath },
+          { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
           { timeout: 150_000 },
         )
         return data
@@ -495,25 +544,45 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         return failedOperation('commit', e)
       }
     },
-    async generateCommitMessage(repoPath?: string) {
+    async generateCommitMessage(repoPath?: string, scope?: GitCommitScope) {
       // 服务端组装变更摘要（diff 载荷不下发前端），只生成不提交
       const { data } = await api.post(
         '/files/workspace-git-commit-message',
-        { sessionId: numericSessionId, repoPath },
+        { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
         { timeout: 150_000 },
       )
       return data
     },
-    async commitWithMessage(message: string, repoPath?: string) {
+    async commitWithMessage(message: string, repoPath?: string, scope?: GitCommitScope) {
       try {
         const { data } = await api.post(
           '/files/workspace-git-commit',
-          { sessionId: numericSessionId, repoPath, message },
+          { sessionId: numericSessionId, repoPath, message, ...(scope ? { scope } : {}) },
           { timeout: 150_000 },
         )
         return data
       } catch (e) {
         return failedOperation('commit', e)
+      }
+    },
+    async stage(paths: string[] | null, repoPath?: string) {
+      try {
+        const { data } = await api.post('/files/workspace-git-stage', {
+          sessionId: numericSessionId, repoPath, paths,
+        })
+        return data
+      } catch (e) {
+        return failedOperation('stage', e)
+      }
+    },
+    async unstage(paths: string[] | null, repoPath?: string) {
+      try {
+        const { data } = await api.post('/files/workspace-git-unstage', {
+          sessionId: numericSessionId, repoPath, paths,
+        })
+        return data
+      } catch (e) {
+        return failedOperation('unstage', e)
       }
     },
     async pull(repoPath?: string) {

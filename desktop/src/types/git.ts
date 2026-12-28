@@ -1,5 +1,11 @@
 export type GitChangeType = 'CREATED' | 'MODIFIED' | 'DELETED' | 'RENAMED' | 'COPIED'
 
+/** diff 取数范围：暂存区（HEAD → index）或未暂存（index → 工作区 + 未跟踪）。 */
+export type GitDiffScope = 'staged' | 'unstaged'
+
+/** 提交 / 生成提交信息的取数范围：只提交暂存区，或暂存全部更改后提交。缺省 all（旧行为）。 */
+export type GitCommitScope = 'staged' | 'all'
+
 export interface GitStatusSummary {
   isGit: boolean
   repoRoot?: string
@@ -28,10 +34,19 @@ export interface GitChangedFile {
   insertions: number
   deletions: number
   binary?: boolean
+  /** 所属分区：暂存区清单恒为 true，未暂存清单恒为 false；旧端兜底清单为 false。 */
+  staged?: boolean
 }
 
 export interface GitStatusResult extends GitStatusSummary {
+  /** 兼容旧前端的两区并集列表（新前端不再用于渲染）。 */
   files: GitChangedFile[]
+  /** 暂存的更改（HEAD → index），staged: true。 */
+  stagedFiles?: GitChangedFile[]
+  /** 更改（index → 工作区 + 未跟踪），staged: false。 */
+  unstagedFiles?: GitChangedFile[]
+  /** 新端是否支持暂存区能力；旧后端 / 旧 Electron 缺失按 false。 */
+  stagingSupported?: boolean
 }
 
 /** 多仓库工作区中单个 git 仓库的轻量摘要（不含文件明细）。 */
@@ -65,7 +80,7 @@ export interface GitFileDiff {
   unavailableReason?: string
 }
 
-export type GitOperationType = 'commit' | 'pull' | 'push' | 'fetch' | 'switch' | 'stash' | 'discard'
+export type GitOperationType = 'commit' | 'pull' | 'push' | 'fetch' | 'switch' | 'stash' | 'discard' | 'stage' | 'unstage'
 
 export interface GitOperationResult {
   success: boolean

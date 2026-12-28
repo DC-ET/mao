@@ -6,11 +6,15 @@ const http = require('node:http')
 const os = require('os')
 const path = require('path')
 const {
+  collectPendingFiles,
+  collectStagedFiles,
+  collectUnstagedFiles,
   getGitBranches,
   getGitBranchCompare,
   getGitBranchCompareFileDiff,
   getGitCommitFileDiff,
   getGitCommitFiles,
+  getGitFileDiff,
   getGitLog,
   getGitRemotes,
   getGitStashes,
@@ -972,4 +976,250 @@ test('refreshGitStatus reports the timeout message for a single hanging remote',
   const status = await withGitTimeout(2000, () => refreshGitStatus(repo))
   assert.equal(status.remoteStatusAvailable, false)
   assert.equal(status.remoteStatusError, 'Git fetch 超过 2 秒，已终止')
+})
+
+// ===== 三态采集与按分区 diff（技术方案 2026-12-28 D3 / D4）=====
+
+test('status splits staged and unstaged changes with union count and legacy totals', async (t) => {
+  const repo = initRepo(t)
+  // 同一文件先暂存、再在工作区修改：两区各自一条
+  fs.writeFileSync(path.join(repo, 'README.md'), 'staged change\n')
+  git(repo, ['add', 'README.md'])
+  fs.writeFileSync(path.join(repo, 'README.md'), 'unstaged change\n')
+  fs.writeFileSync(path.join(repo, 'staged-new.txt'), 's\n')
+  git(repo, ['add', 'staged-new.txt'])
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+
+  const status = await getGitStatus(repo)
+  assert.equal(status.isGit, true)
+  assert.equal(status.stagingSupported, true)
+  const staged = new Map(status.stagedFiles.map((file) => [file.path, file]))
+  const unstaged = new Map(status.unstagedFiles.map((file) => [file.path, file]))
+  assert.deepEqual([...staged.keys()].sort(), ['README.md', 'staged-new.txt'])
+  assert.deepEqual([...unstaged.keys()].sort(), ['README.md', 'untracked.txt'])
+  assert.equal(staged.get('README.md').changeType, 'MODIFIED')
+  assert.equal(staged.get('README.md').staged, true)
+  assert.equal(staged.get('staged-new.txt').changeType, 'CREATED')
+  assert.equal(staged.get('staged-new.txt').staged, true)
+  assert.equal(unstaged.get('README.md').changeType, 'MODIFIED')
+  assert.equal(unstaged.get('README.md').staged, false)
+  assert.equal(unstaged.get('untracked.txt').changeType, 'CREATED')
+  assert.equal(unstaged.get('untracked.txt').untracked, true)
+  assert.equal(unstaged.get('untracked.txt').staged, false)
+  // 两区并集去重：README 同时出现在两区只计一次
+  assert.equal(status.changedFileCount, 3)
+  // 旧 files 兼容清单保留（HEAD ↔ 工作区 + 未跟踪），顶层增删沿用旧口径
+  assert.equal(status.files.length, 3)
+  const legacyInsertions = status.files.reduce((sum, file) => sum + (file.insertions || 0), 0)
+  const legacyDeletions = status.files.reduce((sum, file) => sum + (file.deletions || 0), 0)
+  assert.equal(status.insertions, legacyInsertions)
+  assert.equal(status.deletions, legacyDeletions)
+
+  const refreshed = await refreshGitStatus(repo)
+  assert.equal(refreshed.stagingSupported, true)
+  assert.equal(refreshed.stagedFiles.length, 2)
+  assert.equal(refreshed.unstagedFiles.length, 2)
+})
+
+test('staged list marks renames with oldPath and counts the new path once', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'old.txt'), 'same content\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-m', 'add old'])
+  git(repo, ['mv', 'old.txt', 'new.txt'])
+
+  const status = await getGitStatus(repo)
+  assert.equal(status.stagedFiles.length, 1)
+  assert.equal(status.stagedFiles[0].path, 'new.txt')
+  assert.equal(status.stagedFiles[0].oldPath, 'old.txt')
+  assert.equal(status.stagedFiles[0].changeType, 'RENAMED')
+  assert.equal(status.stagedFiles[0].staged, true)
+  assert.equal(status.unstagedFiles.length, 0)
+  assert.equal(status.changedFileCount, 1)
+})
+
+test('unstaged list shows worktree renames as a deletion plus an untracked addition', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'old.txt'), 'same content\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-m', 'add old'])
+  fs.renameSync(path.join(repo, 'old.txt'), path.join(repo, 'new.txt'))
+
+  const status = await getGitStatus(repo)
+  assert.equal(status.stagedFiles.length, 0)
+  const unstaged = new Map(status.unstagedFiles.map((file) => [file.path, file]))
+  assert.equal(unstaged.get('old.txt').changeType, 'DELETED')
+  assert.equal(unstaged.get('new.txt').changeType, 'CREATED')
+  assert.equal(unstaged.get('new.txt').untracked, true)
+  assert.equal(status.changedFileCount, 2)
+})
+
+test('unborn repository reports staged and untracked files with staging supported', async (t) => {
+  const repo = tempDir(t)
+  git(repo, ['init', '-b', 'main'])
+  git(repo, ['config', 'user.name', 'Test User'])
+  git(repo, ['config', 'user.email', 'test@example.com'])
+  fs.writeFileSync(path.join(repo, 'staged.txt'), 's\n')
+  git(repo, ['add', 'staged.txt'])
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+
+  const status = await getGitStatus(repo)
+  assert.equal(status.isGit, true)
+  assert.equal(status.hasHead, false)
+  assert.equal(status.stagingSupported, true)
+  assert.deepEqual(status.stagedFiles.map((file) => [file.path, file.changeType, file.staged]), [['staged.txt', 'CREATED', true]])
+  assert.deepEqual(
+    status.unstagedFiles.map((file) => [file.path, file.changeType, Boolean(file.untracked), file.staged]),
+    [['untracked.txt', 'CREATED', true, false]],
+  )
+  assert.equal(status.changedFileCount, 2)
+})
+
+test('changedFileCount catches files staged then reverted to HEAD in the worktree', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'README.md'), 'staged edit\n')
+  git(repo, ['add', 'README.md'])
+  fs.writeFileSync(path.join(repo, 'README.md'), 'initial\n')
+
+  const status = await getGitStatus(repo)
+  // 旧 HEAD ↔ 工作区清单漏掉该路径（工作区与 HEAD 一致），两区列表与并集计数要能抓到
+  assert.equal(status.files.length, 0)
+  assert.equal(status.stagedFiles.length, 1)
+  assert.equal(status.unstagedFiles.length, 1)
+  assert.equal(status.changedFileCount, 1)
+  const pending = await collectPendingFiles(repo)
+  assert.equal(pending.get('README.md').changeType, 'MODIFIED')
+  assert.equal(pending.get('README.md').staged, true)
+})
+
+test('file diff staged scope reads HEAD and index snapshots without touching the worktree', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'gone.txt'), 'gone\n')
+  git(repo, ['add', 'gone.txt'])
+  git(repo, ['commit', '-m', 'add gone.txt'])
+  fs.writeFileSync(path.join(repo, 'README.md'), 'staged content\n')
+  git(repo, ['add', 'README.md'])
+  fs.writeFileSync(path.join(repo, 'README.md'), 'worktree content\n')
+  // 暂存新文件后从工作区删除：staged diff 的 after 仍取 index 快照
+  fs.writeFileSync(path.join(repo, 'staged-deleted.txt'), 'index content\n')
+  git(repo, ['add', 'staged-deleted.txt'])
+  fs.unlinkSync(path.join(repo, 'staged-deleted.txt'))
+  // 暂存删除
+  git(repo, ['rm', '-q', 'gone.txt'])
+
+  const stagedReadme = await getGitFileDiff(repo, undefined, 'README.md', 'staged')
+  assert.equal(stagedReadme.changeType, 'MODIFIED')
+  assert.equal(stagedReadme.beforeContent, 'initial\n')
+  assert.equal(stagedReadme.afterContent, 'staged content\n')
+
+  const stagedDeletedInWorktree = await getGitFileDiff(repo, undefined, 'staged-deleted.txt', 'staged')
+  assert.equal(stagedDeletedInWorktree.changeType, 'CREATED')
+  assert.equal(stagedDeletedInWorktree.beforeContent, '')
+  assert.equal(stagedDeletedInWorktree.afterContent, 'index content\n')
+
+  const stagedRemoved = await getGitFileDiff(repo, undefined, 'gone.txt', 'staged')
+  assert.equal(stagedRemoved.changeType, 'DELETED')
+  assert.equal(stagedRemoved.beforeContent, 'gone\n')
+  assert.equal(stagedRemoved.afterContent, '')
+
+  // unstaged：before 取 index 快照，after 读工作区
+  const unstagedReadme = await getGitFileDiff(repo, undefined, 'README.md', 'unstaged')
+  assert.equal(unstagedReadme.changeType, 'MODIFIED')
+  assert.equal(unstagedReadme.beforeContent, 'staged content\n')
+  assert.equal(unstagedReadme.afterContent, 'worktree content\n')
+
+  const unstagedDeleted = await getGitFileDiff(repo, undefined, 'staged-deleted.txt', 'unstaged')
+  assert.equal(unstagedDeleted.changeType, 'DELETED')
+  assert.equal(unstagedDeleted.beforeContent, 'index content\n')
+  assert.equal(unstagedDeleted.afterContent, '')
+
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+  const unstagedUntracked = await getGitFileDiff(repo, undefined, 'untracked.txt', 'unstaged')
+  assert.equal(unstagedUntracked.changeType, 'CREATED')
+  assert.equal(unstagedUntracked.beforeContent, '')
+  assert.equal(unstagedUntracked.afterContent, 'u\n')
+
+  // 缺省与其他任意 scope 按旧口径（HEAD ↔ 工作区）
+  const defaultDiff = await getGitFileDiff(repo, undefined, 'README.md')
+  assert.equal(defaultDiff.beforeContent, 'initial\n')
+  assert.equal(defaultDiff.afterContent, 'worktree content\n')
+  const bogusScope = await getGitFileDiff(repo, undefined, 'README.md', 'bogus')
+  assert.equal(bogusScope.beforeContent, 'initial\n')
+  assert.equal(bogusScope.afterContent, 'worktree content\n')
+})
+
+test('file diff staged scope handles renames and binary files from git objects', async (t) => {
+  const repo = initRepo(t)
+  fs.mkdirSync(path.join(repo, 'src'))
+  fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\ntwo\nthree\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-m', 'add src/a.txt'])
+  git(repo, ['mv', 'src/a.txt', 'src/b.txt'])
+  fs.writeFileSync(path.join(repo, 'src', 'b.txt'), 'one\ntwo\nthree\nfour\n')
+  git(repo, ['add', '-A'])
+  fs.writeFileSync(path.join(repo, 'blob.bin'), Buffer.from([0x00, 0x01, 0x00]))
+  git(repo, ['add', 'blob.bin'])
+
+  const renamed = await getGitFileDiff(repo, undefined, 'src/b.txt', 'staged')
+  assert.equal(renamed.changeType, 'RENAMED')
+  assert.equal(renamed.beforeContent, 'one\ntwo\nthree\n')
+  assert.equal(renamed.afterContent, 'one\ntwo\nthree\nfour\n')
+
+  const binary = await getGitFileDiff(repo, undefined, 'blob.bin', 'staged')
+  assert.equal(binary.binary, true)
+  assert.equal(binary.unavailableReason, '二进制文件，无法预览')
+  assert.equal(binary.changeType, 'CREATED')
+  const binaryLegacy = await getGitFileDiff(repo, undefined, 'blob.bin')
+  assert.equal(binaryLegacy.binary, true)
+})
+
+test('file diff works on an unborn repository for staged and unstaged scopes', async (t) => {
+  const repo = tempDir(t)
+  git(repo, ['init', '-b', 'main'])
+  git(repo, ['config', 'user.name', 'Test User'])
+  git(repo, ['config', 'user.email', 'test@example.com'])
+  fs.writeFileSync(path.join(repo, 'staged.txt'), 's\n')
+  git(repo, ['add', 'staged.txt'])
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+
+  const staged = await getGitFileDiff(repo, undefined, 'staged.txt', 'staged')
+  assert.equal(staged.changeType, 'CREATED')
+  assert.equal(staged.beforeContent, '')
+  assert.equal(staged.afterContent, 's\n')
+
+  const unstaged = await getGitFileDiff(repo, undefined, 'untracked.txt', 'unstaged')
+  assert.equal(unstaged.changeType, 'CREATED')
+  assert.equal(unstaged.beforeContent, '')
+  assert.equal(unstaged.afterContent, 'u\n')
+
+  // 暂存后未再修改：unstaged before 取 index、after 取工作区，两边内容一致
+  const same = await getGitFileDiff(repo, undefined, 'staged.txt', 'unstaged')
+  assert.equal(same.beforeContent, 's\n')
+  assert.equal(same.afterContent, 's\n')
+})
+
+test('file diff scope rejects escaping paths', async (t) => {
+  const repo = initRepo(t)
+  const traversal = await getGitFileDiff(repo, undefined, '../secrets.txt', 'staged')
+  assert.equal(traversal.unavailableReason, '路径无效')
+  const absolute = await getGitFileDiff(repo, undefined, '/etc/passwd', 'staged')
+  assert.equal(absolute.unavailableReason, '路径访问被拒绝')
+  const absoluteUnstaged = await getGitFileDiff(repo, undefined, '/etc/passwd', 'unstaged')
+  assert.equal(absoluteUnstaged.unavailableReason, '路径访问被拒绝')
+})
+
+test('collectStagedFiles and collectUnstagedFiles expose the same maps used by status', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'README.md'), 'changed\n')
+  git(repo, ['add', 'README.md'])
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+
+  const staged = await collectStagedFiles(repo)
+  const unstaged = await collectUnstagedFiles(repo)
+  assert.equal(staged.get('README.md').changeType, 'MODIFIED')
+  assert.equal(staged.get('README.md').staged, true)
+  assert.equal(staged.has('untracked.txt'), false)
+  assert.equal(unstaged.has('README.md'), false)
+  assert.equal(unstaged.get('untracked.txt').untracked, true)
+  assert.equal(unstaged.get('untracked.txt').staged, false)
 })

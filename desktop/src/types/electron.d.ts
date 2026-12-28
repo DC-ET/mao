@@ -204,13 +204,31 @@ interface GitStatusResult {
     insertions?: number
     deletions?: number
     binary?: boolean
+    staged?: boolean
   }>
+  /** 暂存的更改（HEAD → index），staged: true；旧端缺失时前端按 [] 兜底。 */
+  stagedFiles?: GitChangedFileItem[]
+  /** 更改（index → 工作区 + 未跟踪），staged: false；旧端缺失时前端用 files 兜底。 */
+  unstagedFiles?: GitChangedFileItem[]
+  /** 新端是否支持暂存区能力；旧后端 / 旧 Electron 缺失按 false。 */
+  stagingSupported?: boolean
   error?: string
+}
+
+interface GitChangedFileItem {
+  path: string
+  oldPath?: string
+  changeType: string
+  untracked?: boolean
+  insertions: number
+  deletions: number
+  binary?: boolean
+  staged?: boolean
 }
 
 interface GitOperationResult {
   success: boolean
-  operation: 'commit' | 'pull' | 'push' | 'fetch' | 'switch' | 'stash'
+  operation: 'commit' | 'pull' | 'push' | 'fetch' | 'switch' | 'stash' | 'discard' | 'stage' | 'unstage'
   message?: string
   error?: string
   branch?: string
@@ -269,6 +287,8 @@ interface GitCommitFilesResult {
 }
 
 type GitStashAction = 'apply' | 'pop' | 'drop'
+type GitDiffScope = 'staged' | 'unstaged'
+type GitCommitScope = 'staged' | 'all'
 
 type RemoveListener = () => void
 
@@ -369,7 +389,7 @@ interface ElectronAPI {
   }>
   gitStatus(workspace?: string, repoPath?: string): Promise<GitStatusResult>
   refreshGitStatus(workspace?: string, repoPath?: string): Promise<GitStatusResult>
-  gitFileDiff(workspace: string | undefined, repoPath: string | undefined, path: string): Promise<{
+  gitFileDiff(workspace: string | undefined, repoPath: string | undefined, path: string, scope?: GitDiffScope): Promise<{
     path: string
     changeType: string
     beforeContent: string
@@ -391,8 +411,8 @@ interface ElectronAPI {
     }>
     error?: string
   }>
-  gitCommitInput(workspace?: string, repoPath?: string): Promise<GitCommitGenerationInput>
-  gitCommit(workspace: string | undefined, repoPath: string | undefined, message: string): Promise<GitOperationResult>
+  gitCommitInput(workspace?: string, repoPath?: string, scope?: GitCommitScope): Promise<GitCommitGenerationInput>
+  gitCommit(workspace: string | undefined, repoPath: string | undefined, message: string, scope?: GitCommitScope): Promise<GitOperationResult>
   gitPull(workspace?: string, repoPath?: string): Promise<GitOperationResult>
   gitPush(workspace?: string, repoPath?: string): Promise<GitOperationResult>
   gitLog(workspace: string | undefined, repoPath: string | undefined, options?: { limit?: number; offset?: number; path?: string; keyword?: string; allBranches?: boolean }): Promise<GitLogEntry[] | { error: string }>
@@ -436,6 +456,8 @@ interface ElectronAPI {
   gitSwitchBranch(workspace: string | undefined, repoPath: string | undefined, branch: string, create?: boolean): Promise<GitOperationResult>
   gitStashOp(workspace: string | undefined, repoPath: string | undefined, action: GitStashAction, ref: string): Promise<GitOperationResult>
   gitDiscard(workspace: string | undefined, repoPath: string | undefined, paths: string[] | null, expectedDigest?: string): Promise<GitOperationResult>
+  gitStage(workspace: string | undefined, repoPath: string | undefined, paths: string[] | null): Promise<GitOperationResult>
+  gitUnstage(workspace: string | undefined, repoPath: string | undefined, paths: string[] | null): Promise<GitOperationResult>
   checkForUpdate(): Promise<{ skipped?: boolean; reason?: string; updateInfo?: AppUpdateInfo | null }>
   installUpdate(): Promise<{ success: boolean; error?: string }>
   onUpdateChecking(callback: (data: { feedUrl?: string }) => void): RemoveListener

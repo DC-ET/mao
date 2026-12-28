@@ -1164,7 +1164,10 @@ function revealInFileTree(relPath: string) {
 async function handleOpenGitDiff(file: GitChangedFile, repoPath?: string) {
   const provider = gitProvider.value
   if (!provider) return
-  const diff = await provider.getFileDiff(file.path, repoPath)
+  // 暂存 / 未暂存分区的 diff 口径不同：staged 取 HEAD → index，unstaged 取 index → 工作区。
+  // 降级（旧端）会忽略这个额外参数，行为等价旧口径，因此总是按 file.staged 显式传。
+  const scope: 'staged' | 'unstaged' = file.staged === true ? 'staged' : 'unstaged'
+  const diff = await provider.getFileDiff(file.path, repoPath, scope)
   const change: FileChange = {
     path: diff.path,
     type: diff.changeType,
@@ -1177,12 +1180,15 @@ async function handleOpenGitDiff(file: GitChangedFile, repoPath?: string) {
       || (diff.truncated ? '内容已截断，仅显示部分文本' : undefined),
   }
   const fileName = diff.path.split(/[/\\]/).pop() || diff.path
+  // 暂存 / 未暂存各自独立 Tab（前缀隔离），标题带「已暂存」区分同一文件的两份 diff
+  const titleSuffix = scope === 'staged' ? '(Git · 已暂存)' : '(Git)'
+  const idPrefix = scope === 'staged' ? 'git-staged-diff:' : undefined
   if (repoPath) {
     // 多仓库模式：path 带仓库前缀，保证 diff tab id / 展示唯一，避免同名文件冲突
     change.path = `${repoPath}/${diff.path}`
-    openDiffTab(change, `${repoPath} · ${fileName} (Git)`, { source: 'git' })
+    openDiffTab(change, `${repoPath} · ${fileName} ${titleSuffix}`, { source: 'git', idPrefix })
   } else {
-    openDiffTab(change, `${fileName} (Git)`, { source: 'git' })
+    openDiffTab(change, `${fileName} ${titleSuffix}`, { source: 'git', idPrefix })
   }
 }
 

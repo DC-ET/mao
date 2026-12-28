@@ -5,7 +5,7 @@ const fs = require('fs')
 const http = require('node:http')
 const os = require('os')
 const path = require('path')
-const { EXCLUDED_REPO_DIRS, collectChangedFiles, getGitStatus, listGitRepos, refreshGitStatus } = require('./gitStatus.cjs')
+const { EXCLUDED_REPO_DIRS, collectChangedFiles, collectPendingFiles, collectStagedFiles, collectUnstagedFiles, getGitStatus, listGitRepos, refreshGitStatus } = require('./gitStatus.cjs')
 const {
   MAX_COMMIT_DIFF_BYTES,
   buildCommitInput,
@@ -19,8 +19,10 @@ const {
   pull,
   push,
   resolveSwitchTarget,
+  stage,
   stashOp,
   switchBranch,
+  unstage,
 } = require('./gitOperations.cjs')
 
 // commit 只在「仓库和全局都没有 user.name/email」时用 -c 注入 Mao Agent，且不写回仓库配置。
@@ -592,7 +594,7 @@ test('stash op rejects unknown actions and bad refs', async (t) => {
 // ===== 撤销改动（技术方案 2026-11-23）：与后端 GitWriteOperationService.discard 同口径 =====
 
 async function changeDigest(dir) {
-  return discardDigest((await collectChangedFiles(fs.realpathSync(dir))).keys())
+  return discardDigest((await collectPendingFiles(fs.realpathSync(dir))).keys())
 }
 
 function initDiscardRepo(t) {
@@ -663,7 +665,10 @@ test('discard refuses merge and stash-pop conflicts', async (t) => {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'head\n')
   git(dir, ['commit', '-am', 'head'])
   try { git(dir, ['stash', 'pop']) } catch { /* 预期冲突 */ }
-  assert.equal((await discard(dir, undefined, ['a.txt'])).error, '存在未解决的冲突，请先处理完再撤销')
+  assert.equal((await discard(dir, undefined, ['a.txt'])).error, '存在未解决的冲突，请先处理完再执行 Git 操作')
+  // stage / unstage 与 discard 同口径拒绝，不破坏冲突现场
+  assert.equal((await stage(dir, undefined, ['a.txt'])).error, '存在未解决的冲突，请先处理完再执行 Git 操作')
+  assert.equal((await unstage(dir, undefined, null)).error, '存在未解决的冲突，请先处理完再执行 Git 操作')
   assert.match(git(dir, ['status', '--porcelain']), /UU a\.txt/)
 
   git(dir, ['reset', '--hard', '-q'])
@@ -674,7 +679,9 @@ test('discard refuses merge and stash-pop conflicts', async (t) => {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'main\n')
   git(dir, ['commit', '-am', 'main'])
   try { git(dir, ['merge', 'other']) } catch { /* 预期冲突 */ }
-  assert.equal((await discard(dir, undefined, ['a.txt'])).error, '仓库有进行中的合并、变基或拣选，请先处理完再撤销')
+  assert.equal((await discard(dir, undefined, ['a.txt'])).error, '仓库有进行中的合并、变基或拣选，请先处理完再执行 Git 操作')
+  assert.equal((await stage(dir, undefined, ['a.txt'])).error, '仓库有进行中的合并、变基或拣选，请先处理完再执行 Git 操作')
+  assert.equal((await unstage(dir, undefined, ['a.txt'])).error, '仓库有进行中的合并、变基或拣选，请先处理完再执行 Git 操作')
 })
 
 test('discard skips untracked nested repositories', async (t) => {
@@ -692,4 +699,283 @@ test('discard skips untracked nested repositories', async (t) => {
 
 test('discardDigest matches the shared vector used by backend and renderer', () => {
   assert.equal(discardDigest(['src/b.ts', 'a.txt', '中文.png']), 'b725ad5be7af285c2495ae3c1689c6e2bd2cdd13c515da0c48dcc1a609d24061')
+})
+
+// ===== 暂存 / 取消暂存（技术方案 2026-12-28 D5）与 §4.5 提交 scope =====
+
+function porcelainLines(dir) {
+  const out = execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8', env: { ...process.env } })
+  return out.split('\n').map((line) => line.replace(/\r$/, '')).filter(Boolean).sort()
+}
+
+test('stage explicit paths validates input and stages modified, deleted and untracked files', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'changed\n')
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'new\n')
+  fs.writeFileSync(path.join(dir, 'deleted.txt'), 'd\n')
+  git(dir, ['add', 'deleted.txt'])
+  git(dir, ['commit', '-m', 'add deleted.txt'])
+  fs.unlinkSync(path.join(dir, 'deleted.txt'))
+
+  // undefined / 非数组 / 空数组 / 非法路径 / 不在当前未暂存清单：一律拒绝，不退化成「全部」
+  assert.deepEqual(await stage(dir, undefined, undefined), { success: false, operation: 'stage', error: '暂存路径无效' })
+  assert.equal((await stage(dir, undefined, 'a.txt')).error, '暂存路径无效')
+  assert.equal((await stage(dir, undefined, [])).error, '未指定要暂存的文件')
+  assert.equal((await stage(dir, undefined, ['../x'])).error, '暂存路径无效')
+  assert.equal((await stage(dir, undefined, ['\u0000bad'])).error, '暂存路径无效')
+  assert.equal((await stage(dir, undefined, ['missing.txt'])).error, '「missing.txt」不在当前未暂存更改中，请刷新后重试')
+  // 拒绝不改动 index
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+
+  const stagedDeleted = await stage(dir, undefined, ['deleted.txt'])
+  assert.equal(stagedDeleted.success, true, stagedDeleted.error)
+  assert.equal(stagedDeleted.operation, 'stage')
+  assert.equal(stagedDeleted.message, '已暂存 1 个文件')
+  assert.match(git(dir, ['diff', '--cached', '--name-status']), /^D\tdeleted\.txt$/m)
+
+  const stagedNew = await stage(dir, undefined, ['./new.txt', 'new.txt'])
+  assert.equal(stagedNew.success, true, stagedNew.error)
+  // 去重后按 1 条计
+  assert.equal(stagedNew.message, '已暂存 1 个文件')
+  const stagedMap = await collectStagedFiles(dir)
+  assert.equal(stagedMap.get('new.txt').changeType, 'CREATED')
+  assert.equal(stagedMap.get('new.txt').staged, true)
+  assert.equal(fs.existsSync(path.join(dir, 'new.txt')), true)
+
+  const stagedModified = await stage(dir, undefined, ['a.txt'])
+  assert.equal(stagedModified.success, true, stagedModified.error)
+  assert.ok(stagedModified.branch)
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']).split('\n').includes('a.txt'), true)
+})
+
+test('stage null stages everything, rejects oversized path lists and batches >200 paths', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'changed\n')
+  const names = []
+  for (let i = 0; i < 205; i++) {
+    const name = `bulk-${String(i).padStart(3, '0')}.txt`
+    names.push(name)
+    fs.writeFileSync(path.join(dir, name), `${i}\n`)
+  }
+
+  // 显式路径上限 1000（超限在校验阶段拒绝）
+  const tooMany = Array.from({ length: 1001 }, (_, i) => `f-${i}.txt`)
+  assert.equal((await stage(dir, undefined, tooMany)).error, '一次最多暂存 1000 个文件，请使用全部暂存')
+
+  // 205 条显式路径走分批（每批 200）
+  const batched = await stage(dir, undefined, names)
+  assert.equal(batched.success, true, batched.error)
+  assert.equal(batched.message, '已暂存 205 个文件')
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']).split('\n').filter(Boolean).length, 205)
+
+  const all = await stage(dir, undefined, null)
+  assert.equal(all.success, true, all.error)
+  assert.equal(all.message, '已暂存全部更改')
+  // 全部暂存：工作区无未暂存改动，index 含全部 206 个文件
+  assert.equal(git(dir, ['diff', '--name-only']), '')
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']).split('\n').filter(Boolean).length, 206)
+  assert.equal((await stage(dir, undefined, null)).error, '没有可暂存的更改')
+})
+
+test('stage reports index lock failures without leaving a success result', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'changed\n')
+  fs.writeFileSync(path.join(dir, '.git', 'index.lock'), '')
+  try {
+    const result = await stage(dir, undefined, ['a.txt'])
+    assert.equal(result.success, false)
+    assert.equal(result.error, 'Git index lock 被其他进程占用')
+  } finally {
+    fs.rmSync(path.join(dir, '.git', 'index.lock'), { force: true })
+  }
+})
+
+test('unstage explicit and all paths keep worktree content', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'changed\n')
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'new\n')
+  git(dir, ['add', '-A'])
+
+  assert.deepEqual(await unstage(dir, undefined, undefined), { success: false, operation: 'unstage', error: '取消暂存路径无效' })
+  assert.equal((await unstage(dir, undefined, [])).error, '未指定要取消暂存的文件')
+  assert.equal((await unstage(dir, undefined, ['../x'])).error, '取消暂存路径无效')
+  assert.equal((await unstage(dir, undefined, ['missing.txt'])).error, '「missing.txt」不在当前暂存更改中，请刷新后重试')
+
+  const single = await unstage(dir, undefined, ['a.txt'])
+  assert.equal(single.success, true, single.error)
+  assert.equal(single.operation, 'unstage')
+  assert.equal(single.message, '已取消暂存 1 个文件')
+  assert.ok(single.branch)
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), 'new.txt')
+  // 工作区内容不变
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'changed\n')
+
+  const all = await unstage(dir, undefined, null)
+  assert.equal(all.success, true, all.error)
+  assert.equal(all.message, '已取消暂存全部更改')
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.equal(fs.existsSync(path.join(dir, 'new.txt')), true)
+  assert.equal((await unstage(dir, undefined, null)).error, '没有可取消暂存的更改')
+})
+
+test('unstage works on an unborn HEAD', async (t) => {
+  const dir = tempDir(t)
+  git(dir, ['init', '-b', 'main'])
+  git(dir, ['config', 'user.name', 'Test User'])
+  git(dir, ['config', 'user.email', 'test@example.com'])
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n')
+  git(dir, ['add', 'a.txt'])
+
+  const single = await unstage(dir, undefined, ['a.txt'])
+  assert.equal(single.success, true, single.error)
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a\n')
+  assert.deepEqual(porcelainLines(dir), ['?? a.txt'])
+
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'b\n')
+  git(dir, ['add', '-A'])
+  const all = await unstage(dir, undefined, null)
+  assert.equal(all.success, true, all.error)
+  assert.equal(all.message, '已取消暂存全部更改')
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.equal(fs.existsSync(path.join(dir, 'b.txt')), true)
+})
+
+test('unstage resets both paths of a staged rename', async (t) => {
+  const dir = initDiscardRepo(t)
+  git(dir, ['mv', 'a.txt', 'renamed.txt'])
+  const stagedMap = await collectStagedFiles(dir)
+  assert.equal(stagedMap.get('renamed.txt').changeType, 'RENAMED')
+  assert.equal(stagedMap.get('renamed.txt').oldPath, 'a.txt')
+
+  const result = await unstage(dir, undefined, ['renamed.txt'])
+  assert.equal(result.success, true, result.error)
+  assert.equal(result.message, '已取消暂存 1 个文件')
+  // 新路径与 oldPath 一并 reset：暂存区清空，旧路径在工作区表现为删除、新路径表现为未跟踪新增
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.deepEqual(porcelainLines(dir), [' D a.txt', '?? renamed.txt'])
+  assert.equal(fs.existsSync(path.join(dir, 'a.txt')), false)
+  assert.equal(fs.readFileSync(path.join(dir, 'renamed.txt'), 'utf8'), 'a\n')
+})
+
+test('commit with staged scope commits only the index and keeps unstaged changes', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'staged.txt'), 'staged\n')
+  git(repo, ['add', 'staged.txt'])
+  fs.writeFileSync(path.join(repo, 'README.md'), 'unstaged edit\n')
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+
+  const result = await commit(repo, undefined, 'feat(git): 只提交暂存区', 'staged')
+  assert.equal(result.success, true, result.error)
+  assert.equal(result.commitTitle, 'feat(git): 只提交暂存区')
+  assert.equal(git(repo, ['show', '--name-only', '--format=', 'HEAD']), 'staged.txt')
+  assert.deepEqual(porcelainLines(repo), [' M README.md', '?? untracked.txt'])
+})
+
+test('commit with staged scope rejects an empty index even when unstaged changes exist', async (t) => {
+  const repo = initRepo(t)
+  const head = git(repo, ['rev-parse', 'HEAD'])
+  fs.writeFileSync(path.join(repo, 'untracked.txt'), 'u\n')
+  fs.writeFileSync(path.join(repo, 'README.md'), 'unstaged edit\n')
+
+  const result = await commit(repo, undefined, 'feat(git): 空暂存', 'staged')
+  assert.equal(result.success, false)
+  assert.equal(result.error, '没有已暂存的更改')
+  // 未执行 add -A，HEAD 不变
+  assert.equal(git(repo, ['rev-parse', 'HEAD']), head)
+  assert.equal(git(repo, ['diff', '--cached', '--name-only']), '')
+  assert.deepEqual(porcelainLines(repo), [' M README.md', '?? untracked.txt'])
+})
+
+test('commit without scope or with all scope still stages every change', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'all.txt'), 'all\n')
+  const result = await commit(repo, undefined, 'chore: 全量提交', 'all')
+  assert.equal(result.success, true, result.error)
+  assert.equal(git(repo, ['status', '--porcelain']), '')
+  assert.equal(git(repo, ['show', '--name-only', '--format=', 'HEAD']), 'all.txt')
+})
+
+test('buildCommitInput staged scope reads only the index and expands rename old paths in diffs', async (t) => {
+  const repo = initRepo(t)
+  fs.mkdirSync(path.join(repo, 'src'))
+  fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\ntwo\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-m', 'add src/a.txt'])
+  git(repo, ['mv', 'src/a.txt', 'src/b.txt'])
+  fs.writeFileSync(path.join(repo, 'src', 'b.txt'), 'one\ntwo\nthree\n')
+  git(repo, ['add', '-A'])
+  fs.writeFileSync(path.join(repo, 'unstaged.txt'), 'u\n')
+
+  const staged = await buildCommitInput(repo, undefined, 'staged')
+  assert.equal(staged.files.length, 1)
+  assert.equal(staged.files[0].path, 'src/b.txt')
+  assert.equal(staged.files[0].changeType, 'RENAMED')
+  assert.equal(JSON.stringify(staged).includes('unstaged.txt'), false)
+  // 改名条目同时传 oldPath 与新路径：diff 保留 rename from/to，而不是被渲染成整份新增
+  assert.match(staged.files[0].diff, /rename from src\/a\.txt/)
+  assert.match(staged.files[0].diff, /rename to src\/b\.txt/)
+  assert.match(staged.files[0].diff, /\+three/)
+
+  // 缺省 / 'all' 仍取旧 HEAD ↔ 工作区清单（含未跟踪）
+  const all = await buildCommitInput(repo, undefined)
+  assert.deepEqual(all.files.map((file) => file.path).sort(), ['src/b.txt', 'unstaged.txt'])
+  const explicitAll = await buildCommitInput(repo, undefined, 'all')
+  assert.deepEqual(explicitAll.files.map((file) => file.path).sort(), ['src/b.txt', 'unstaged.txt'])
+})
+
+test('buildCommitInput staged scope errors when nothing is staged', async (t) => {
+  const repo = initRepo(t)
+  fs.writeFileSync(path.join(repo, 'unstaged.txt'), 'u\n')
+  const input = await buildCommitInput(repo, undefined, 'staged')
+  assert.deepEqual(input, { error: '没有已暂存的更改' })
+})
+
+test('discard union includes a file that was staged and then reverted in the worktree', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'staged\n')
+  git(dir, ['add', 'a.txt'])
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n')
+  // 旧 HEAD ↔ 工作区清单漏掉该路径；两区并集仍应包含它
+  assert.equal((await collectChangedFiles(dir)).has('a.txt'), false)
+  const pending = await collectPendingFiles(dir)
+  assert.equal(pending.has('a.txt'), true)
+  assert.equal(pending.get('a.txt').staged, true)
+  const status = await getGitStatus(dir)
+  assert.equal(status.changedFileCount, 1)
+  assert.equal(await changeDigest(dir), discardDigest(['a.txt']))
+
+  const result = await discard(dir, undefined, ['a.txt'])
+  assert.equal(result.success, true, result.error)
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a\n')
+
+  // 再次构造 staged-only 改动并用并集 digest 撤销全部
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'staged again\n')
+  git(dir, ['add', 'a.txt'])
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n')
+  const all = await discard(dir, undefined, null, await changeDigest(dir))
+  assert.equal(all.success, true, all.error)
+  assert.equal(all.message, '已撤销全部未提交改动')
+  assert.equal(git(dir, ['diff', '--cached', '--name-only']), '')
+  assert.equal(git(dir, ['status', '--porcelain']), '')
+})
+
+test('collectPendingFiles prefers staged metadata on same-path entries and includes both partitions', async (t) => {
+  const dir = initDiscardRepo(t)
+  fs.writeFileSync(path.join(dir, 'staged-only.txt'), 's\n')
+  git(dir, ['add', 'staged-only.txt'])
+  fs.unlinkSync(path.join(dir, 'staged-only.txt'))
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'worktree\n')
+
+  const staged = await collectStagedFiles(dir)
+  const unstaged = await collectUnstagedFiles(dir)
+  assert.equal(staged.get('staged-only.txt').changeType, 'CREATED')
+  assert.equal(unstaged.get('staged-only.txt').changeType, 'DELETED')
+  assert.equal(unstaged.get('a.txt').changeType, 'MODIFIED')
+
+  const pending = await collectPendingFiles(dir)
+  assert.equal(pending.get('staged-only.txt').changeType, 'CREATED')
+  assert.equal(pending.get('staged-only.txt').staged, true)
+  assert.equal(pending.has('a.txt'), true)
 })

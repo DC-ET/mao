@@ -120,3 +120,39 @@ describe('GitChangeList 撤销改动', () => {
     app.unmount()
   })
 })
+
+// ===== 暂存区口径（技术方案 2026-12-28 §4.5.4 / §4.7.1）=====
+describe('GitChangeList 撤销改动（两区并集）', () => {
+  it('只有暂存区有文件：撤销全部按并集计算并可用，文件行有撤销按钮', async () => {
+    confirm.mockResolvedValue('confirm')
+    const { host, onDiscard, app } = mount({
+      files: [],
+      stagedFiles: [{ path: 's.txt', changeType: 'MODIFIED', staged: true }],
+      stagingSupported: true,
+      allowDiscard: true,
+    })
+    expect(host.querySelector('.git-discard-btn[aria-label="撤销 s.txt 的改动"]')).toBeTruthy()
+    ;(host.querySelector('.git-discard-all') as HTMLButtonElement).click()
+    await settle()
+    expect(confirm.mock.calls[0][0]).toContain('将撤销全部 1 个文件的未提交改动')
+    expect(onDiscard).toHaveBeenCalledWith(null, await gitDiscardDigest(['s.txt']))
+    app.unmount()
+  })
+
+  it('同一文件同时出现在两区：两区各有撤销按钮，撤销全部摘要按路径去重', async () => {
+    confirm.mockResolvedValue('confirm')
+    const file = { path: 'a.txt', changeType: 'MODIFIED', insertions: 3, deletions: 1 }
+    const { host, onDiscard, app } = mount({
+      files: [file],
+      stagedFiles: [{ ...file, staged: true }],
+      stagingSupported: true,
+      allowDiscard: true,
+    })
+    expect(host.querySelectorAll('.git-discard-btn[aria-label="撤销 a.txt 的改动"]').length).toBe(2)
+    ;(host.querySelector('.git-discard-all') as HTMLButtonElement).click()
+    await settle()
+    expect(confirm.mock.calls[0][0]).toContain('将撤销全部 1 个文件的未提交改动')
+    expect(onDiscard).toHaveBeenCalledWith(null, await gitDiscardDigest(['a.txt']))
+    app.unmount()
+  })
+})

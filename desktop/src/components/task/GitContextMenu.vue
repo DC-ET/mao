@@ -31,6 +31,16 @@
         <el-icon><ChatLineRound /></el-icon>
         <span>添加到边路聊天</span>
       </div>
+      <template v-if="stageAction">
+        <div class="context-menu-divider"></div>
+        <div class="context-menu-item context-menu-stage" role="menuitem" tabindex="-1" @click="$emit('stage')">
+          <el-icon>
+            <Plus v-if="stageAction === 'stage'" />
+            <Minus v-else />
+          </el-icon>
+          <span>{{ stageMenuLabel }}</span>
+        </div>
+      </template>
       <div v-if="showDownloadActions" class="context-menu-divider"></div>
       <div v-if="showDownloadActions" class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('download-file')">
         <el-icon><Download /></el-icon>
@@ -48,8 +58,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { DocumentCopy, FolderOpened, ChatDotRound, ChatLineRound, Download } from '@element-plus/icons-vue'
+import { ref, watch, nextTick, onMounted, onUnmounted, computed } from 'vue'
+import { DocumentCopy, FolderOpened, ChatDotRound, ChatLineRound, Download, Minus, Plus } from '@element-plus/icons-vue'
 import GitDiscardIcon from '../git/GitDiscardIcon.vue'
 
 const props = defineProps<{
@@ -64,10 +74,15 @@ const props = defineProps<{
   showDiscard?: boolean
   /** 文件「撤销此改动」/ 目录「撤销此目录的改动」 */
   discardLabel?: string
+  /** 变更视图暂存区模型：'stage' = 暂存此改动 / 'unstage' = 取消暂存此改动；缺省不渲染 */
+  stageAction?: 'stage' | 'unstage' | null
+  /** 文件「暂存此改动」/ 目录「暂存此目录的更改」（缺省按 stageAction 给文件文案） */
+  stageLabel?: string
 }>()
 
 const emit = defineEmits<{
   discard: []
+  stage: []
   'copy-absolute': []
   'copy-relative': []
   'open-in-finder': []
@@ -76,6 +91,10 @@ const emit = defineEmits<{
   'download-file': []
   hide: []
 }>()
+
+const stageMenuLabel = computed(() =>
+  props.stageLabel || (props.stageAction === 'unstage' ? '取消暂存此改动' : '暂存此改动'),
+)
 
 const menuRef = ref<HTMLDivElement>()
 const adjustedX = ref(props.x)

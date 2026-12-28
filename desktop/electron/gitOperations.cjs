@@ -2,7 +2,7 @@ const { execFile } = require('child_process')
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
-const { resolveRepoDir, collectChangedFiles } = require('./gitStatus.cjs')
+const { resolveRepoDir, collectChangedFiles, collectStagedFiles, collectUnstagedFiles, collectPendingFiles } = require('./gitStatus.cjs')
 
 const GIT_TIMEOUT_MS = 60_000
 /** 测试可用 MAO_TEST_GIT_TIMEOUT_MS 覆盖以缩短挂起类用例的等待时间（小于 1s 视为无效）。 */
@@ -18,11 +18,26 @@ const writeLocks = new Set()
 const BRANCH_NAME_PATTERN = /^[A-Za-z0-9._/-]+$/
 const STASH_REF_PATTERN = /^stash@\{\d+\}$/
 const STASH_ACTIONS = ['apply', 'pop', 'drop']
-/** 撤销改动：与后端 GitWriteOperationService.discard 同口径（显式路径上限 / 单次 git 批量 / 进行中标记） */
-const MAX_DISCARD_PATHS = 1000
-const DISCARD_BATCH_SIZE = 200
+/** 显式路径列表上限 / 单次 git 批量（discard / stage / unstage 共用；进行中标记与后端同口径） */
+const MAX_PATH_LIST = 1000
+const PATH_BATCH_SIZE = 200
 const IN_PROGRESS_MARKERS = ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']
 const LITERAL_PATHSPECS = { env: { GIT_LITERAL_PATHSPECS: '1' } }
+const DISCARD_PATH_MESSAGES = {
+  invalid: '撤销路径无效',
+  empty: '未指定要撤销的文件',
+  tooMany: `一次最多撤销 ${MAX_PATH_LIST} 个文件，请使用撤销全部`,
+}
+const STAGE_PATH_MESSAGES = {
+  invalid: '暂存路径无效',
+  empty: '未指定要暂存的文件',
+  tooMany: `一次最多暂存 ${MAX_PATH_LIST} 个文件，请使用全部暂存`,
+}
+const UNSTAGE_PATH_MESSAGES = {
+  invalid: '取消暂存路径无效',
+  empty: '未指定要取消暂存的文件',
+  tooMany: `一次最多取消暂存 ${MAX_PATH_LIST} 个文件，请使用全部取消暂存`,
+}
 
 function runGit(cwd, args, options = {}) {
   return new Promise((resolve) => {
@@ -157,7 +172,21 @@ function fairlyTruncateDiffs(entries, maxBytes = MAX_COMMIT_DIFF_BYTES) {
   return { diffBytes, truncated: entries.some((entry) => entry.truncated) }
 }
 
-async function buildFileDiff(repoRoot, file) {
+/**
+ * 单文件 diff：scope === 'staged' 走 `git diff --cached`（HEAD → index 的暂存范围），
+ * 改名 / 复制条目同时传 oldPath 与新路径（只传新路径会被 git 渲染成整份新增、丢失旧路径删除语义）；
+ * 其余（含缺省）沿用旧口径 HEAD → 工作区。
+ */
+async function buildFileDiff(repoRoot, file, scope) {
+  if (scope === 'staged') {
+    const args = ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--']
+    if (file.oldPath) args.push(file.oldPath)
+    args.push(file.path)
+    const result = await runGit(repoRoot, args, LITERAL_PATHSPECS)
+    if (result.exitCode !== 0) return ''
+    if (/^Binary files .* differ$/m.test(result.stdout) || /^GIT binary patch$/m.test(result.stdout)) return null
+    return result.stdout
+  }
   if (file.untracked) {
     const absolute = path.resolve(repoRoot, file.path)
     if ((absolute !== repoRoot && !absolute.startsWith(repoRoot + path.sep)) || !fs.existsSync(absolute)) return ''
@@ -173,11 +202,11 @@ async function buildFileDiff(repoRoot, file) {
     if (content.includes(0)) return null
     return `diff --git a/${file.path} b/${file.path}\nnew file mode 100644\n--- /dev/null\n+++ b/${file.path}\n@@ -0,0 +1 @@\n${content.toString('utf8').split('\n').map((line) => `+${line}`).join('\n')}`
   }
-  let result = await runGit(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', file.path])
+  let result = await runGit(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', file.path], LITERAL_PATHSPECS)
   if (result.exitCode !== 0) {
     const head = await runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'])
     if (head.exitCode !== 0) {
-      result = await runGit(repoRoot, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--', file.path])
+      result = await runGit(repoRoot, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--', file.path], LITERAL_PATHSPECS)
     }
   }
   if (result.exitCode !== 0) return ''
@@ -185,14 +214,21 @@ async function buildFileDiff(repoRoot, file) {
   return result.stdout
 }
 
-async function buildCommitInput(workspace, repoPath) {
+/**
+ * 生成提交信息的变更输入。scope === 'staged' 取暂存清单（`git diff --cached` 范围），
+ * 其余（含缺省）沿用旧 HEAD ↔ 工作区清单。
+ */
+async function buildCommitInput(workspace, repoPath, scope) {
   let repoRoot
   try {
     repoRoot = await resolveRepository(workspace, repoPath)
   } catch (error) {
     return { error: error.message || '读取 Git 变更失败' }
   }
-  const changed = Array.from((await collectChangedFiles(repoRoot)).values())
+  const stagedOnly = scope === 'staged'
+  const changedMap = stagedOnly ? await collectStagedFiles(repoRoot) : await collectChangedFiles(repoRoot)
+  const changed = Array.from(changedMap.values())
+  if (stagedOnly && changed.length === 0) return { error: '没有已暂存的更改' }
   const files = []
   for (const file of changed) {
     const sensitive = isSensitivePath(file.path) || (file.oldPath && isSensitivePath(file.oldPath))
@@ -206,7 +242,7 @@ async function buildCommitInput(workspace, repoPath) {
       truncated: false,
     }
     if (!item.binary && !item.sensitive) {
-      const diff = await buildFileDiff(repoRoot, file)
+      const diff = await buildFileDiff(repoRoot, file, stagedOnly ? 'staged' : undefined)
       if (diff == null) item.binary = true
       else if (diff) item.diff = diff
     }
@@ -243,7 +279,15 @@ async function withWriteLock(workspace, repoPath, operation, callback) {
   }
 }
 
-async function commit(workspace, repoPath, message) {
+/**
+ * 提交：scope === 'staged' 只提交暂存区（不做 `git add -A`），空暂存清单基于 `git diff --cached` 判断
+ * （未暂存改动存在时 porcelain 仍非空，不能用来判空）；其余（缺省 / 'all'）沿用旧行为（add -A + commit）。
+ * @param {string} workspace
+ * @param {string} [repoPath]
+ * @param {string} message
+ * @param {'staged' | 'all'} [scope]
+ */
+async function commit(workspace, repoPath, message, scope) {
   return withWriteLock(workspace, repoPath, 'commit', async (repoRoot) => {
     let commitMessage
     try {
@@ -251,12 +295,17 @@ async function commit(workspace, repoPath, message) {
     } catch (error) {
       return operationError('commit', error.message)
     }
-    const status = await runGit(repoRoot, ['status', '--porcelain', '--untracked-files=all'])
-    if (status.exitCode !== 0) return operationError('commit', describeGitFailure(status, '读取 Git 状态失败'))
-    if (!status.stdout.trim()) return operationError('commit', '没有待提交的变更')
+    if (scope === 'staged') {
+      const staged = await collectStagedFiles(repoRoot)
+      if (staged.size === 0) return operationError('commit', '没有已暂存的更改')
+    } else {
+      const status = await runGit(repoRoot, ['status', '--porcelain', '--untracked-files=all'])
+      if (status.exitCode !== 0) return operationError('commit', describeGitFailure(status, '读取 Git 状态失败'))
+      if (!status.stdout.trim()) return operationError('commit', '没有待提交的变更')
 
-    const add = await runGit(repoRoot, ['add', '-A'])
-    if (add.exitCode !== 0) return operationError('commit', describeGitFailure(add, 'Git add 失败'))
+      const add = await runGit(repoRoot, ['add', '-A'])
+      if (add.exitCode !== 0) return operationError('commit', describeGitFailure(add, 'Git add 失败'))
+    }
 
     const [name, email] = await Promise.all([
       runGit(repoRoot, ['config', '--get', 'user.name']),
@@ -546,26 +595,41 @@ async function stashOp(workspace, repoPath, action, ref) {
 }
 
 /**
- * 撤销路径校验（与后端 normalizeDiscardPaths 同规则）：null/undefined = 全部；空数组拒绝；去重后上限 1000。
+ * 显式路径列表校验（discard / stage / unstage 共用规则）：非数组、空数组拒绝；去重后上限 1000；
+ * 每条去首部 `./`、反斜杠转 `/`，拒绝绝对路径、盘符、空段、`.`、`..`、NUL / 换行。
  * 未跟踪目录项（嵌套仓库）保留结尾 `/` 以对上变更集的键。
  */
-function normalizeDiscardPaths(paths) {
-  if (paths == null) return null
-  if (!Array.isArray(paths)) throw new Error('撤销路径无效')
-  if (paths.length === 0) throw new Error('未指定要撤销的文件')
+function normalizePathList(paths, messages) {
+  if (!Array.isArray(paths)) throw new Error(messages.invalid)
+  if (paths.length === 0) throw new Error(messages.empty)
   const normalized = new Set(paths.map((raw) => {
-    if (typeof raw !== 'string') throw new Error('撤销路径无效')
+    if (typeof raw !== 'string') throw new Error(messages.invalid)
     let value = raw.replace(/\\/g, '/')
     while (value.startsWith('./')) value = value.slice(2)
     const body = value.endsWith('/') ? value.slice(0, -1) : value
     if (!body || body.startsWith('/') || /^[A-Za-z]:/.test(body) || /[\0\r\n]/.test(body)
       || body.split('/').some((part) => part === '' || part === '.' || part === '..')) {
-      throw new Error('撤销路径无效')
+      throw new Error(messages.invalid)
     }
     return value
   }))
-  if (normalized.size > MAX_DISCARD_PATHS) throw new Error(`一次最多撤销 ${MAX_DISCARD_PATHS} 个文件，请使用撤销全部`)
+  if (normalized.size > MAX_PATH_LIST) throw new Error(messages.tooMany)
   return [...normalized]
+}
+
+/** 撤销路径校验：null / undefined = 全部（旧行为）；其余规则见 normalizePathList。 */
+function normalizeDiscardPaths(paths) {
+  if (paths == null) return null
+  return normalizePathList(paths, DISCARD_PATH_MESSAGES)
+}
+
+/**
+ * 暂存 / 取消暂存的路径校验：仅 `null` 表示全部；`undefined`（缺参）、非数组与空数组一律拒绝，
+ * 避免漏参退化成「全部」。
+ */
+function normalizeStagePaths(paths, messages) {
+  if (paths === null) return null
+  return normalizePathList(paths, messages)
 }
 
 /** 「撤销全部」确认摘要：路径默认排序后以 \n 连接取 SHA-256（与后端 discardDigest、前端 utils/git-manager 同算法） */
@@ -629,7 +693,7 @@ function removeWorktreeFile(repoRoot, relativePath) {
 
 async function gitlinkPaths(repoRoot, paths, hasHead) {
   const found = new Set()
-  for (const batch of chunk(paths, DISCARD_BATCH_SIZE)) {
+  for (const batch of chunk(paths, PATH_BATCH_SIZE)) {
     const listings = [await runGit(repoRoot, ['ls-files', '-s', '--', ...batch], LITERAL_PATHSPECS)]
     if (hasHead) listings.push(await runGit(repoRoot, ['ls-tree', 'HEAD', '--', ...batch], LITERAL_PATHSPECS))
     for (const listing of listings) {
@@ -648,8 +712,8 @@ async function pendingOperationError(repoRoot) {
   if (markers.exitCode !== 0) return describeGitFailure(markers, '读取仓库状态失败')
   const pending = markers.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
     .some((marker) => fs.existsSync(path.resolve(repoRoot, marker)))
-  if (pending) return '仓库有进行中的合并、变基或拣选，请先处理完再撤销'
-  if (await hasConflicts(repoRoot)) return '存在未解决的冲突，请先处理完再撤销'
+  if (pending) return '仓库有进行中的合并、变基或拣选，请先处理完再执行 Git 操作'
+  if (await hasConflicts(repoRoot)) return '存在未解决的冲突，请先处理完再执行 Git 操作'
   return null
 }
 
@@ -681,7 +745,7 @@ async function discard(workspace, repoPath, paths, expectedDigest) {
     }
     const pending = await pendingOperationError(repoRoot)
     if (pending) return operationError('discard', pending)
-    const changes = await collectChangedFiles(repoRoot)
+    const changes = await collectPendingFiles(repoRoot)
     if (changes.size === 0) return operationError('discard', '没有可撤销的改动')
     let targets
     if (requested == null) {
@@ -726,17 +790,97 @@ async function discard(workspace, repoPath, paths, expectedDigest) {
     }
     if (done.length === 0) return operationError('discard', '嵌套仓库或子模块不支持撤销，请手动处理')
 
-    for (const batch of chunk(restore, DISCARD_BATCH_SIZE)) {
+    for (const batch of chunk(restore, PATH_BATCH_SIZE)) {
       const result = await runGit(repoRoot, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...batch], LITERAL_PATHSPECS)
       if (result.exitCode !== 0) return operationError('discard', describeGitFailure(result, '撤销失败'))
     }
-    for (const batch of chunk(remove, DISCARD_BATCH_SIZE)) {
+    for (const batch of chunk(remove, PATH_BATCH_SIZE)) {
       const result = await runGit(repoRoot, ['rm', '-f', '-q', '--ignore-unmatch', '--', ...batch], LITERAL_PATHSPECS)
       if (result.exitCode !== 0) return operationError('discard', describeGitFailure(result, '撤销失败'))
     }
     for (const item of [...remove, ...unlink]) removeWorktreeFile(repoRoot, item)
     const state = await getRemoteState(repoRoot)
     return { success: true, operation: 'discard', message: discardMessage(requested == null, done, skipped), branch: state.branch }
+  })
+}
+
+/**
+ * 暂存更改（真 git index）：paths === null 表示全部（`git add -A`）；显式路径校验在写锁内按当前未暂存清单
+ * 重算（不信任前端），每批 ≤ 200 走 `git add -A -- <paths>`（GIT_LITERAL_PATHSPECS=1）。
+ * 多批中途失败不回滚已生效批次（与 discard 一致），返回错误由前端刷新展示真实 index 状态。
+ * @param {string} workspace
+ * @param {string} [repoPath]
+ * @param {string[] | null} paths
+ */
+async function stage(workspace, repoPath, paths) {
+  return withWriteLock(workspace, repoPath, 'stage', async (repoRoot) => {
+    let requested
+    try {
+      requested = normalizeStagePaths(paths, STAGE_PATH_MESSAGES)
+    } catch (error) {
+      return operationError('stage', error.message)
+    }
+    const pending = await pendingOperationError(repoRoot)
+    if (pending) return operationError('stage', pending)
+    const unstaged = await collectUnstagedFiles(repoRoot)
+    if (requested == null) {
+      if (unstaged.size === 0) return operationError('stage', '没有可暂存的更改')
+      const add = await runGit(repoRoot, ['add', '-A'])
+      if (add.exitCode !== 0) return operationError('stage', describeGitFailure(add, '暂存失败'))
+      const state = await getRemoteState(repoRoot)
+      return { success: true, operation: 'stage', message: '已暂存全部更改', branch: state.branch }
+    }
+    const missing = requested.find((item) => !unstaged.has(item))
+    if (missing) return operationError('stage', `「${missing}」不在当前未暂存更改中，请刷新后重试`)
+    for (const batch of chunk(requested, PATH_BATCH_SIZE)) {
+      const add = await runGit(repoRoot, ['add', '-A', '--', ...batch], LITERAL_PATHSPECS)
+      if (add.exitCode !== 0) return operationError('stage', describeGitFailure(add, '暂存失败'))
+    }
+    const state = await getRemoteState(repoRoot)
+    return { success: true, operation: 'stage', message: `已暂存 ${requested.length} 个文件`, branch: state.branch }
+  })
+}
+
+/**
+ * 取消暂存（真 git index）：paths === null 表示全部（`git reset -q`）；显式路径须在当前暂存清单内，
+ * 重命名 / 复制条目额外把 oldPath 一并 reset（只 reset 新路径会留下旧路径的暂存删除）。
+ * 未出生 HEAD 同样可用（`git reset -q` / `git reset -q -- <path>`），工作区文件保留。
+ * @param {string} workspace
+ * @param {string} [repoPath]
+ * @param {string[] | null} paths
+ */
+async function unstage(workspace, repoPath, paths) {
+  return withWriteLock(workspace, repoPath, 'unstage', async (repoRoot) => {
+    let requested
+    try {
+      requested = normalizeStagePaths(paths, UNSTAGE_PATH_MESSAGES)
+    } catch (error) {
+      return operationError('unstage', error.message)
+    }
+    const pending = await pendingOperationError(repoRoot)
+    if (pending) return operationError('unstage', pending)
+    const staged = await collectStagedFiles(repoRoot)
+    if (requested == null) {
+      if (staged.size === 0) return operationError('unstage', '没有可取消暂存的更改')
+      const reset = await runGit(repoRoot, ['reset', '-q'])
+      if (reset.exitCode !== 0) return operationError('unstage', describeGitFailure(reset, '取消暂存失败'))
+      const state = await getRemoteState(repoRoot)
+      return { success: true, operation: 'unstage', message: '已取消暂存全部更改', branch: state.branch }
+    }
+    const missing = requested.find((item) => !staged.has(item))
+    if (missing) return operationError('unstage', `「${missing}」不在当前暂存更改中，请刷新后重试`)
+    const resetPaths = new Set()
+    for (const item of requested) {
+      resetPaths.add(item)
+      const entry = staged.get(item)
+      if (entry && entry.changeType === 'RENAMED' && entry.oldPath) resetPaths.add(entry.oldPath)
+    }
+    for (const batch of chunk([...resetPaths], PATH_BATCH_SIZE)) {
+      const reset = await runGit(repoRoot, ['reset', '-q', '--', ...batch], LITERAL_PATHSPECS)
+      if (reset.exitCode !== 0) return operationError('unstage', describeGitFailure(reset, '取消暂存失败'))
+    }
+    const state = await getRemoteState(repoRoot)
+    return { success: true, operation: 'unstage', message: `已取消暂存 ${requested.length} 个文件`, branch: state.branch }
   })
 }
 
@@ -754,7 +898,9 @@ module.exports = {
   pull,
   push,
   resolveSwitchTarget,
+  stage,
   stashOp,
   switchBranch,
+  unstage,
   validateCommitMessage,
 }

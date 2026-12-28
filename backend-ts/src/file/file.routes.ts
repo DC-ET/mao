@@ -411,7 +411,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
     const path = queryOptStr(request, 'path');
     if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
-    return sendOk(reply, await workspaceGitService.getFileDiff(session.workspace!, queryOptStr(request, 'repoPath'), path));
+    const scopeRaw = queryOptStr(request, 'scope');
+    const scope = scopeRaw === 'staged' || scopeRaw === 'unstaged' ? scopeRaw : undefined;
+    return sendOk(reply, await workspaceGitService.getFileDiff(session.workspace!, queryOptStr(request, 'repoPath'), path, scope));
   });
 
   app.post('/v1/files/workspace-git-refresh', async (request, reply) => {
@@ -423,17 +425,19 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
 
   app.post('/v1/files/workspace-git-commit', async (request, reply) => {
     const userId = requireUserId(request);
-    const body = bodyOf<{ sessionId?: number; repoPath?: string; message?: string }>(request);
+    const body = bodyOf<{ sessionId?: number; repoPath?: string; message?: string; scope?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.commit(session, body.repoPath, body.message));
+    const scope = body.scope === 'staged' ? 'staged' : 'all';
+    return sendOk(reply, await gitWriteOperationService.commit(session, body.repoPath, body.message, scope));
   });
 
   // 两步提交（中央 Tab）第一步：只生成提交信息。CLOUD 专用——LOCAL 走 Electron 侧组装 + /files/git-commit-message
   app.post('/v1/files/workspace-git-commit-message', async (request, reply) => {
     const userId = requireUserId(request);
-    const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
+    const body = bodyOf<{ sessionId?: number; repoPath?: string; scope?: string }>(request);
     const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
-    return sendOk(reply, await gitWriteOperationService.generateCommitMessage(session, body.repoPath, userId));
+    const scope = body.scope === 'staged' ? 'staged' : 'all';
+    return sendOk(reply, await gitWriteOperationService.generateCommitMessage(session, body.repoPath, userId, scope));
   });
 
   app.post('/v1/files/workspace-git-pull', async (request, reply) => {
@@ -570,6 +574,21 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown; expectedDigest?: unknown }>(request);
     const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
     return sendOk(reply, await gitWriteOperationService.discard(session, body.repoPath, body.paths ?? null, body.expectedDigest));
+  });
+
+  // 暂存 / 取消暂存：paths 为数组或 null（全部）；缺省 / 非法值由 service 拒绝，路由不兜底成 null
+  app.post('/v1/files/workspace-git-stage', async (request, reply) => {
+    const userId = requireUserId(request);
+    const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown }>(request);
+    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    return sendOk(reply, await gitWriteOperationService.stage(session, body.repoPath, body.paths));
+  });
+
+  app.post('/v1/files/workspace-git-unstage', async (request, reply) => {
+    const userId = requireUserId(request);
+    const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown }>(request);
+    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    return sendOk(reply, await gitWriteOperationService.unstage(session, body.repoPath, body.paths));
   });
 
   app.post('/v1/files/workspace-mkdir', async (request, reply) => {

@@ -19,19 +19,41 @@ export function useGitStatus(
   const error = ref('')
   const status = ref<GitStatusResult | null>(null)
   const files = ref<GitChangedFile[]>([])
+  /** 暂存的更改（HEAD → index）；旧端降级时为空数组。 */
+  const stagedFiles = ref<GitChangedFile[]>([])
+  /** 更改（index → 工作区 + 未跟踪）；新前端渲染来源，旧端降级时由 files 映射而来。 */
+  const unstagedFiles = ref<GitChangedFile[]>([])
+  /** 暂存区能力标记：旧后端 / 旧 Electron 缺失按 false。 */
+  const stagingSupported = ref(false)
   /** 远端确认（fetch）进行中：徽标显示「确认中」，避免把未确认态误报成不可用。 */
   const remoteLoading = ref(false)
   /** provider 变化的侦听序号：确认在途时切换会话/仓库即作废，结果不再写回。 */
   let confirmSeq = 0
   let requestSeq = 0
 
+  function applyStatus(result: GitStatusResult) {
+    status.value = result
+    files.value = result.files || []
+    stagedFiles.value = result.stagedFiles || []
+    // 未经 normalizeStatus 的旧形态 provider（测试桩 / 旧响应）退化为 files
+    unstagedFiles.value = result.unstagedFiles ?? result.files ?? []
+    stagingSupported.value = result.stagingSupported === true
+  }
+
+  function clearStatus() {
+    status.value = null
+    files.value = []
+    stagedFiles.value = []
+    unstagedFiles.value = []
+    stagingSupported.value = false
+  }
+
   async function load(remote: boolean): Promise<boolean> {
     const p = provider.value
     if (!p) {
       requestSeq++
       confirmSeq++
-      status.value = null
-      files.value = []
+      clearStatus()
       error.value = ''
       remoteLoading.value = false
       return false
@@ -45,8 +67,7 @@ export function useGitStatus(
     try {
       const result = remote ? await p.refreshStatus() : await p.getStatus()
       if (seq !== requestSeq) return false
-      status.value = result
-      files.value = result.files || []
+      applyStatus(result)
       if (result.error) {
         error.value = result.error
       } else if (!result.isGit) {
@@ -57,8 +78,7 @@ export function useGitStatus(
       return true
     } catch (e: any) {
       if (seq !== requestSeq) return false
-      status.value = null
-      files.value = []
+      clearStatus()
       error.value = e?.message || '读取 Git 状态失败'
       return false
     } finally {
@@ -94,8 +114,7 @@ export function useGitStatus(
     try {
       const result = await p.refreshStatus()
       if (seq !== confirmSeq) return
-      status.value = result
-      files.value = result.files || []
+      applyStatus(result)
     } catch {
       // 远端确认失败保留本地状态：ahead/behind 与徽标沿用缓存口径，fetch 失败原因
       // 由后端 status.remoteStatusError 承载（refreshStatus 自身不抛业务异常）。
@@ -111,8 +130,7 @@ export function useGitStatus(
       if (!p) {
         requestSeq++
         confirmSeq++
-        status.value = null
-        files.value = []
+        clearStatus()
         error.value = ''
         remoteLoading.value = false
         return
@@ -131,6 +149,9 @@ export function useGitStatus(
     error,
     status,
     files,
+    stagedFiles,
+    unstagedFiles,
+    stagingSupported,
     remoteLoading,
     refresh,
     refreshRemote,

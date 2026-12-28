@@ -68,6 +68,8 @@ describe('file routes', () => {
       pull: vi.fn(async () => ({ success: true, operation: 'pull' })),
       push: vi.fn(async () => ({ success: true, operation: 'push' })),
       generateCommitMessage: vi.fn(async () => ({ title: 'feat: x', message: 'feat: x\n\n- y' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'unstage', message: '已取消暂存 1 个文件' })),
       recordLocalActivity: vi.fn(),
     } as unknown as GitWriteOperationService;
     const gitCommitMessageService = {
@@ -105,12 +107,26 @@ describe('file routes', () => {
     expect((await get('/v1/files/workspace-git-repos?sessionId=1')).data.isRootGit).toBe(false);
     expect((await get('/v1/files/workspace-git-status?sessionId=1')).data.isGit).toBe(false);
     expect((await get('/v1/files/workspace-git-diff?sessionId=1&path=a')).data.path).toBe('a');
+    expect((await get('/v1/files/workspace-git-diff?sessionId=1&path=a&scope=staged')).code).toBe(0);
+    expect(vi.mocked(workspaceGitService.getFileDiff).mock.calls.at(-1)?.[3]).toBe('staged');
     expect((await post('/v1/files/workspace-git-refresh', { sessionId: 1 })).data.isGit).toBe(true);
     expect((await post('/v1/files/workspace-git-commit', { sessionId: 1 })).data.success).toBe(true);
     // 两步提交（中央 Tab）：传入用户消息直接提交 + 只生成接口
     expect((await post('/v1/files/workspace-git-commit', { sessionId: 1, message: 'wip 随手一改' })).data.success).toBe(true);
     expect(vi.mocked(gitWriteOperationService.commit).mock.calls[1][2]).toBe('wip 随手一改');
+    expect((await post('/v1/files/workspace-git-commit', { sessionId: 1, message: 'x', scope: 'staged' })).data.success).toBe(true);
+    expect(vi.mocked(gitWriteOperationService.commit).mock.calls.at(-1)?.[3]).toBe('staged');
     expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 1 })).data.title).toBe('feat: x');
+    expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 1, scope: 'staged' })).data.title).toBe('feat: x');
+    expect(vi.mocked(gitWriteOperationService.generateCommitMessage).mock.calls.at(-1)?.[3]).toBe('staged');
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, repoPath: 'demo', paths: ['a.txt'] })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)).toEqual([expect.anything(), 'demo', ['a.txt']]);
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, paths: null })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)?.[2]).toBeNull();
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1 })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)?.[2]).toBeUndefined();
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 1, paths: ['a.txt'] })).data.operation).toBe('unstage');
+    expect(vi.mocked(gitWriteOperationService.unstage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, ['a.txt']]);
     expect((await post('/v1/files/workspace-git-pull', { sessionId: 1 })).data.success).toBe(true);
     expect((await post('/v1/files/workspace-git-push', { sessionId: 1 })).data.success).toBe(true);
     expect((await post('/v1/files/git-commit-message', { sessionId: 1, changes: { files: [], diffBytes: 0 } })).data.title).toBe('feat: x');
@@ -409,6 +425,8 @@ describe('file routes', () => {
       switchBranch: vi.fn(async () => ({ success: true, operation: 'switch', branch: 'main' })),
       stashOp: vi.fn(async () => ({ success: true, operation: 'stash', message: '已应用 stash@{0}' })),
       discard: vi.fn(async () => ({ success: true, operation: 'discard', message: '已撤销 a.txt 的改动' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'unstage', message: '已取消暂存 1 个文件' })),
     } as unknown as GitWriteOperationService;
     registerFileRoutes(app, {
       fileService: {} as FileService,
@@ -445,6 +463,8 @@ describe('file routes', () => {
       ['/v1/files/workspace-git-stash', { sessionId: 2, action: 'apply', ref: 'stash@{0}' }],
       ['/v1/files/workspace-git-commit-message', { sessionId: 2 }],
       ['/v1/files/workspace-git-discard', { sessionId: 2, paths: ['a.txt'] }],
+      ['/v1/files/workspace-git-stage', { sessionId: 2, paths: ['a.txt'] }],
+      ['/v1/files/workspace-git-unstage', { sessionId: 2, paths: ['a.txt'] }],
     ] as const) {
       const body = await post(url, payload);
       expect(body.code).not.toBe(0);
@@ -498,6 +518,11 @@ describe('file routes', () => {
     expect(vi.mocked(gitWriteOperationService.discard).mock.calls.at(-1)).toEqual([expect.anything(), 'demo', ['a.txt'], undefined]);
     await post('/v1/files/workspace-git-discard', { sessionId: 1, expectedDigest: 'abc' });
     expect(vi.mocked(gitWriteOperationService.discard).mock.calls.at(-1)).toEqual([expect.anything(), undefined, null, 'abc']);
+    // 暂存 / 取消暂存：paths 原样透传（缺省不兜底 null）
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 1, paths: ['a.txt'] })).data.operation).toBe('stage');
+    expect(vi.mocked(gitWriteOperationService.stage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, ['a.txt']]);
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 1, paths: null })).data.operation).toBe('unstage');
+    expect(vi.mocked(gitWriteOperationService.unstage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, null]);
 
     await app.close();
   });

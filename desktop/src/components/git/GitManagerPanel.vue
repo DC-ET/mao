@@ -109,7 +109,7 @@
           role="tab"
           :aria-selected="activeView === view.id"
           @click="activeView = view.id"
-        >{{ view.label }}<span v-if="view.id === 'changes' && gitFiles.length > 0" class="git-subnav-count">{{ gitFiles.length }}</span></button>
+        >{{ view.label }}<span v-if="view.id === 'changes' && pendingCount > 0" class="git-subnav-count">{{ pendingCount }}</span></button>
       </div>
       <!-- 「撤销全部」原在变更视图工具栏：那行标题与上面的「变更 N」完全重复，整行已省（hide-toolbar），按钮挪到子导航行右端 -->
       <div v-if="showDiscardAll" class="git-subnav-actions">
@@ -141,7 +141,10 @@
       <GitChangeList
         v-else-if="activeView === 'changes'"
         ref="changeListRef"
-        :files="gitFiles"
+        :files="unstagedFiles"
+        :staged-files="stagedFiles"
+        :staging-supported="stagingSupported"
+        show-stage-actions
         :loading="gitLoading || reposLoading"
         :error="gitError"
         :has-remote="gitStatus?.hasRemote"
@@ -170,6 +173,8 @@
         :agent-running="agentRunning"
         @refresh="handleRefreshAll"
         @discard="handleDiscard"
+        @stage="handleStage"
+        @unstage="handleUnstage"
         @commit="runOperation('commit')"
         @pull="runOperation('pull')"
         @push="runOperation('push')"
@@ -264,7 +269,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
-import { ElMessage, ElTooltip } from 'element-plus'
+import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import { Download, Refresh, Share, Upload } from '@element-plus/icons-vue'
 import GitChangeList from '../task/GitChangeList.vue'
 import GitDiscardIcon from './GitDiscardIcon.vue'
@@ -275,12 +280,12 @@ import CreateMergeRequestDialog from './CreateMergeRequestDialog.vue'
 import GitCompareView from './GitCompareView.vue'
 import type { WorkspaceGitProvider } from '../../composables/workspace-git-provider'
 import type { WorkspaceFileProvider } from '../../composables/workspace-file-provider'
-import type { GitChangedFile, GitStashAction } from '../../types/git'
+import type { GitChangedFile, GitCommitScope, GitDiffScope, GitStashAction } from '../../types/git'
 import { useGitRepos } from '../../composables/useGitRepos'
 import { useGitStatus } from '../../composables/useGitStatus'
 import { useGitManager, type GitManagerView } from '../../composables/useGitManager'
 import { useGitOperations } from '../../composables/useGitOperations'
-import { gitDiscardDisabledReason, gitMergeRequestDisabledReason, gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
+import { collectPendingPaths, gitDiscardDisabledReason, gitMergeRequestDisabledReason, gitPullDisabledReason, gitPushDisabledReason, type GitSyncState } from '../../utils/git-manager'
 
 const props = defineProps<{
   sessionId: string
@@ -356,12 +361,17 @@ const statusProviderRef = computed<WorkspaceGitProvider | null>(() => {
       ...p,
       getStatus: () => p.getStatus(repoPath),
       refreshStatus: () => p.refreshStatus(repoPath),
-      getFileDiff: (relativePath: string) => p.getFileDiff(relativePath, repoPath),
-      commit: () => p.commit(repoPath),
-      generateCommitMessage: () => p.generateCommitMessage(repoPath),
-      commitWithMessage: (message: string) => p.commitWithMessage(message, repoPath),
+      // 以下方法必须显式覆盖：漏写时 ...p 展开出的原方法不带 repoPath，会读到 / 写到工作区根仓库
+      getFileDiff: (relativePath: string, _repoPath?: string, scope?: GitDiffScope) =>
+        p.getFileDiff(relativePath, repoPath, scope),
+      commit: (_repoPath?: string, scope?: GitCommitScope) => p.commit(repoPath, scope),
+      generateCommitMessage: (_repoPath?: string, scope?: GitCommitScope) => p.generateCommitMessage(repoPath, scope),
+      commitWithMessage: (message: string, _repoPath?: string, scope?: GitCommitScope) =>
+        p.commitWithMessage(message, repoPath, scope),
       pull: () => p.pull(repoPath),
       push: () => p.push(repoPath),
+      stage: (paths: string[] | null) => p.stage(paths, repoPath),
+      unstage: (paths: string[] | null) => p.unstage(paths, repoPath),
       getLog: (opts) => p.getLog(opts, repoPath),
       getCommitFiles: (hash: string) => p.getCommitFiles(hash, repoPath),
       getCommitFileDiff: (hash: string, relativePath: string, _oldPath?: string) => p.getCommitFileDiff(hash, relativePath, repoPath, _oldPath),
@@ -384,7 +394,9 @@ const {
   loading: gitLoading,
   error: gitError,
   status: gitStatus,
-  files: gitFiles,
+  stagedFiles,
+  unstagedFiles,
+  stagingSupported,
   remoteLoading: gitRemoteLoading,
   refreshRemote: refreshGitRemote,
   refreshWithRemoteConfirmation: refreshGitWithRemote,
@@ -405,12 +417,26 @@ const {
 
 const { operation, run } = useGitOperations(statusProviderRef)
 
-/** 变更视图只关心 commit/pull/push/discard（旋转态与禁用），fetch/switch/stash 不属于它的工具栏 */
-const changesOperation = computed<'commit' | 'pull' | 'push' | 'discard' | null>(() =>
-  operation.value === 'commit' || operation.value === 'pull' || operation.value === 'push' || operation.value === 'discard'
-    ? operation.value
-    : null,
-)
+/** 变更视图只关心 commit/pull/push/discard/stage/unstage（旋转态与禁用），fetch/switch/stash 不属于它的工具栏 */
+const changesOperation = computed<'commit' | 'pull' | 'push' | 'discard' | 'stage' | 'unstage' | null>(() => {
+  const op = operation.value
+  return op === 'commit' || op === 'pull' || op === 'push' || op === 'discard' || op === 'stage' || op === 'unstage'
+    ? op
+    : null
+})
+
+/** 两区路径并集（去重，排序）：计数、撤销全部按钮与禁用原因的统一口径 */
+const pendingPaths = computed<string[]>(() => collectPendingPaths(stagedFiles.value ?? [], unstagedFiles.value ?? []))
+
+/**
+ * 子导航「变更 N」计数：新后端 changedFileCount 即两区并集去重数（旧后端即旧 files 口径），
+ * 缺失时回落到手里两份清单的并集，保证响应式跟随刷新。
+ */
+const pendingCount = computed(() => {
+  const union = pendingPaths.value.length
+  const statusCount = gitStatus.value?.changedFileCount
+  return typeof statusCount === 'number' ? statusCount : union
+})
 
 const repoName = computed(() => {
   if (multiRepoMode.value) return selectedRepo.value?.name || ''
@@ -479,7 +505,12 @@ async function handleGenerateCommitMessage() {
   if (!p || generatingMessage.value) return
   generatingMessage.value = true
   try {
-    const generated = await p.generateCommitMessage(multiRepoMode.value ? selectedRepoPath.value : undefined)
+    // 能力门控：旧端不传 scope（旧全量语义）；新端有暂存按暂存区生成，无暂存按全量生成
+    const scope: GitCommitScope | undefined = stagingSupported.value
+      ? (stagedFiles.value.length > 0 ? 'staged' : 'all')
+      : undefined
+    // 多仓库包装忽略第一参、内部绑定当前仓库；单仓库直连时 raw provider 收到 (undefined, scope)
+    const generated = await p.generateCommitMessage(multiRepoMode.value ? selectedRepoPath.value : undefined, scope)
     // 生成期间切仓库：迟到的消息不写进新仓库的输入框
     if (p !== statusProviderRef.value) return
     commitDraft.value = generated.message
@@ -490,10 +521,35 @@ async function handleGenerateCommitMessage() {
   }
 }
 
+/** 提交（输入框消息）：暂存区非空只提交暂存区；暂存区为空且有未暂存改动时先确认再全量提交 */
 function handleCommitWithMessage() {
   const message = commitDraft.value.trim()
   if (!message) return
-  void run('commit-with-message', message).then((result) => {
+  const stagedCount = stagedFiles.value.length
+  const hasUnstaged = unstagedFiles.value.length > 0
+  if (stagingSupported.value && stagedCount === 0 && hasUnstaged) {
+    void confirmCommitAll(message)
+    return
+  }
+  // 新端有暂存 → 只提交暂存区；降级 / 两边都空（按钮已禁用）→ 不传 scope（旧全量语义）
+  const scope: GitCommitScope | undefined = stagingSupported.value && stagedCount > 0 ? 'staged' : undefined
+  void run('commit-with-message', message, undefined, scope).then((result) => {
+    if (result?.success) commitDraft.value = ''
+    void handleRefreshAll()
+  })
+}
+
+async function confirmCommitAll(message: string) {
+  try {
+    await ElMessageBox.confirm('没有已暂存的更改，是否暂存全部更改并提交？', '提交', {
+      type: 'warning',
+      confirmButtonText: '提交',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  void run('commit-with-message', message, undefined, 'all').then((result) => {
     if (result?.success) commitDraft.value = ''
     void handleRefreshAll()
   })
@@ -502,6 +558,8 @@ function handleCommitWithMessage() {
 // 草稿属于当前仓库：切仓库 / 切会话后清空，防止把上一个仓库的提交信息提交到新仓库
 watch(statusProviderRef, () => {
   commitDraft.value = ''
+  stagedFiles.value = []
+  unstagedFiles.value = []
 })
 
 /**
@@ -533,6 +591,15 @@ function handleStashOp(action: GitStashAction, ref: string) {
 /** 撤销改动：GitChangeList 已确认，成功或失败都全量刷新，避免清单停在旧状态 */
 function handleDiscard(paths: string[] | null, expectedDigest?: string) {
   void run('discard', paths, expectedDigest).then(() => handleRefreshAll())
+}
+
+/** 暂存 / 取消暂存（GitChangeList 的行内、分组头与右键入口）：成功或失败都刷新以展示真实 index 状态 */
+function handleStage(paths: string[] | null) {
+  void run('stage', paths).then(() => handleRefreshAll())
+}
+
+function handleUnstage(paths: string[] | null) {
+  void run('unstage', paths).then(() => handleRefreshAll())
 }
 
 function handleOpenCommitDiff(payload: { hash: string; file: GitChangedFile }) {
@@ -614,7 +681,7 @@ const changeListRef = ref<{ discardAll: () => Promise<void> } | null>(null)
 const showDiscardAll = computed(
   () =>
     activeView.value === 'changes' &&
-    gitFiles.value.length > 0 &&
+    pendingPaths.value.length > 0 &&
     !(reposError.value && !reposRequestReady.value) &&
     !selectedRepo.value?.unavailable,
 )
@@ -627,7 +694,7 @@ const discardAllDisabledReason = computed(() =>
     operation: changesOperation.value,
     loading: gitLoading.value || reposLoading.value,
     error: gitError.value,
-    fileCount: gitFiles.value.length,
+    fileCount: pendingPaths.value.length,
   }),
 )
 

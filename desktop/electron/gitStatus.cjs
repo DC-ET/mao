@@ -217,8 +217,142 @@ async function collectChangedFiles(repoRoot) {
 async function showHeadContent(repoRoot, filePath) {
   if (!filePath) return null
   const result = await runGit(repoRoot, ['show', `HEAD:${filePath}`])
-  if (result.exitCode !== 0) return null
+  // maxBuffer 溢出时 execFile 回调仍带预算内的 stdout：按「成功 + 截断」处理，不能当不存在
+  if (result.exitCode !== 0 && !result.overflowed) return null
   return result.stdout
+}
+
+/** 读取 index 快照内容（`git show :<path>`）；路径不在 index 或读取失败按不存在返回 null。 */
+async function showIndexContent(repoRoot, filePath) {
+  if (!filePath) return null
+  const result = await runGit(repoRoot, ['show', `:${filePath}`])
+  if (result.exitCode !== 0 && !result.overflowed) return null
+  return result.stdout
+}
+
+/**
+ * 把 git 输出的相对路径规范化并校验仓库内边界（去 `./`、反斜杠转 `/`、拒绝绝对路径 / 盘符 / `..` / 空段）。
+ * 不合法返回 null。
+ */
+function normalizeGitRelativePath(raw) {
+  if (typeof raw !== 'string') return null
+  let value = raw.replace(/\\/g, '/')
+  while (value.startsWith('./')) value = value.slice(2)
+  if (!value || value.startsWith('/') || /^[A-Za-z]:/.test(value) || /[\0\r\n]/.test(value)) return null
+  if (value.split('/').some((part) => part === '' || part === '.' || part === '..')) return null
+  return value
+}
+
+/** 三态采集·暂存（HEAD → index）：`diff --cached --name-status/--numstat`，空仓库同样可用，可检测改名。 */
+async function collectStagedFiles(repoRoot) {
+  /** @type {Map<string, any>} */
+  const files = new Map()
+  const nameStatus = await runGitOk(repoRoot, ['diff', '--cached', '--name-status'])
+  if (nameStatus) {
+    for (const raw of nameStatus.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      const file = parseNameStatusLine(line)
+      if (file) files.set(file.path, { insertions: 0, deletions: 0, staged: true, ...file })
+    }
+  }
+  const numstat = await runGitOk(repoRoot, ['diff', '--cached', '--numstat'])
+  if (numstat) {
+    for (const raw of numstat.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      const parts = line.split('\t')
+      if (parts.length < 3) continue
+      const filePath = numstatNewPath(parts[parts.length - 1])
+      const file = files.get(filePath)
+      if (!file) continue
+      if (parts[0] === '-' || parts[1] === '-') {
+        file.binary = true
+        file.insertions = 0
+        file.deletions = 0
+      } else {
+        file.insertions = parseInt(parts[0], 10) || 0
+        file.deletions = parseInt(parts[1], 10) || 0
+      }
+    }
+  }
+  return files
+}
+
+/**
+ * 三态采集·未暂存（index → 工作区 + 未跟踪）：`diff --name-status/--numstat` + `ls-files --others`。
+ * `git diff`（index → 工作区）不含未跟踪文件，工作区改名表现为 `D old` + 未跟踪 `A new`，不做改名检测。
+ */
+async function collectUnstagedFiles(repoRoot) {
+  /** @type {Map<string, any>} */
+  const files = new Map()
+  const nameStatus = await runGitOk(repoRoot, ['diff', '--name-status'])
+  if (nameStatus) {
+    for (const raw of nameStatus.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      const file = parseNameStatusLine(line)
+      if (file) files.set(file.path, { insertions: 0, deletions: 0, staged: false, ...file })
+    }
+  }
+  const numstat = await runGitOk(repoRoot, ['diff', '--numstat'])
+  if (numstat) {
+    for (const raw of numstat.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      const parts = line.split('\t')
+      if (parts.length < 3) continue
+      const filePath = numstatNewPath(parts[parts.length - 1])
+      const file = files.get(filePath)
+      if (!file) continue
+      if (parts[0] === '-' || parts[1] === '-') {
+        file.binary = true
+        file.insertions = 0
+        file.deletions = 0
+      } else {
+        file.insertions = parseInt(parts[0], 10) || 0
+        file.deletions = parseInt(parts[1], 10) || 0
+      }
+    }
+  }
+  const untracked = await runGitOk(repoRoot, ['ls-files', '--others', '--exclude-standard'])
+  if (untracked) {
+    for (const raw of untracked.split('\n')) {
+      const filePath = raw.trim().replace(/\\/g, '/')
+      if (!filePath || files.has(filePath)) continue
+      const abs = path.join(repoRoot, filePath)
+      const entry = {
+        path: filePath,
+        changeType: 'CREATED',
+        untracked: true,
+        staged: false,
+        insertions: 0,
+        deletions: 0,
+      }
+      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        const read = readTextLimited(abs)
+        if (read.binary) entry.binary = true
+        else entry.insertions = countLines(read.content)
+      }
+      files.set(filePath, entry)
+    }
+  }
+  return files
+}
+
+/**
+ * 待处理改动并集（暂存 ∪ 未暂存，供 discard 使用）：同一路径两区并存时以暂存条目元数据为准，
+ * 未暂存条目仅补缺（如「只暂存后又把工作区改回 HEAD」的路径不再漏掉）。
+ */
+async function collectPendingFiles(repoRoot) {
+  const [staged, unstaged] = await Promise.all([collectStagedFiles(repoRoot), collectUnstagedFiles(repoRoot)])
+  /** @type {Map<string, any>} */
+  const pending = new Map()
+  for (const [filePath, file] of staged) pending.set(filePath, file)
+  for (const [filePath, file] of unstaged) {
+    if (!pending.has(filePath)) pending.set(filePath, file)
+  }
+  return pending
 }
 
 async function inferChangeType(repoRoot, filePath, absolute) {
@@ -428,7 +562,11 @@ async function getGitStatus(workspace, repoPath) {
     const symbolic = await runGitOk(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
     branchOut = symbolic
   }
-  const filesMap = await collectChangedFiles(repoRoot)
+  const [filesMap, stagedMap, unstagedMap] = await Promise.all([
+    collectChangedFiles(repoRoot),
+    collectStagedFiles(repoRoot),
+    collectUnstagedFiles(repoRoot),
+  ])
   const files = Array.from(filesMap.values())
   const [remotesOut, upstreamOut, symbolicHead, headOut] = await Promise.all([
     runGitOk(repoRoot, ['remote']),
@@ -444,14 +582,19 @@ async function getGitStatus(workspace, repoPath) {
     insertions += f.insertions || 0
     deletions += f.deletions || 0
   }
+  // 两区路径并集去重数（含未跟踪；RENAMED 只按新路径计，即 Map 键）
+  const pendingPaths = new Set([...stagedMap.keys(), ...unstagedMap.keys()])
   return {
     isGit: true,
     repoRoot,
     branch: branchOut ? branchOut.trim() : undefined,
     insertions,
     deletions,
-    changedFileCount: files.length,
+    changedFileCount: pendingPaths.size,
     files,
+    stagedFiles: Array.from(stagedMap.values()),
+    unstagedFiles: Array.from(unstagedMap.values()),
+    stagingSupported: true,
     remotes,
     hasRemote: remotes.length > 0,
     hasHead: Boolean(headOut),
@@ -562,11 +705,114 @@ async function refreshGitStatus(workspace, repoPath) {
 }
 
 /**
+ * staged scope：只从 git 对象取内容（before = `HEAD:<oldPath ?? path>`，after = `:<path>` index 快照），
+ * 不读工作区文件、也不用工作区存在性推断类型 / 二进制 / 截断。
+ */
+async function buildStagedDiff(repoRoot, normalized) {
+  const stagedMap = await collectStagedFiles(repoRoot)
+  const meta = stagedMap.get(normalized)
+  const beforePath = normalizeGitRelativePath(meta && meta.oldPath ? meta.oldPath : normalized)
+  if (!beforePath) {
+    return { path: normalized, changeType: 'MODIFIED', beforeContent: '', afterContent: '', unavailableReason: '路径无效' }
+  }
+  const beforeContent = await showHeadContent(repoRoot, beforePath)
+  const afterContent = await showIndexContent(repoRoot, normalized)
+  const changeType = meta && meta.changeType
+    ? meta.changeType
+    : beforeContent == null && afterContent != null
+      ? 'CREATED'
+      : beforeContent != null && afterContent == null
+        ? 'DELETED'
+        : beforePath !== normalized ? 'RENAMED' : 'MODIFIED'
+  if ((meta && meta.binary === true)
+    || (beforeContent != null && beforeContent.includes('\0'))
+    || (afterContent != null && afterContent.includes('\0'))) {
+    return {
+      path: normalized,
+      changeType,
+      beforeContent: '',
+      afterContent: '',
+      binary: true,
+      unavailableReason: '二进制文件，无法预览',
+    }
+  }
+  const beforeTrunc = truncateText(beforeContent == null ? '' : beforeContent)
+  const afterTrunc = truncateText(afterContent == null ? '' : afterContent)
+  return {
+    path: normalized,
+    changeType,
+    beforeContent: beforeTrunc.content,
+    afterContent: afterTrunc.content,
+    truncated: beforeTrunc.truncated || afterTrunc.truncated,
+  }
+}
+
+/** unstaged scope：before 只取 index 快照（未跟踪为空），after 读工作区文件（缺失为空）。 */
+async function buildUnstagedDiff(repoRoot, normalized, absolute) {
+  const unstagedMap = await collectUnstagedFiles(repoRoot)
+  const meta = unstagedMap.get(normalized)
+  const beforeContent = await showIndexContent(repoRoot, normalized)
+  const afterMissing = !fs.existsSync(absolute) || !fs.statSync(absolute).isFile()
+  const changeType = meta && meta.changeType
+    ? meta.changeType
+    : beforeContent == null && !afterMissing
+      ? 'CREATED'
+      : beforeContent != null && afterMissing ? 'DELETED' : 'MODIFIED'
+  if (meta && meta.binary === true) {
+    return {
+      path: normalized,
+      changeType,
+      beforeContent: '',
+      afterContent: '',
+      binary: true,
+      unavailableReason: '二进制文件，无法预览',
+    }
+  }
+  let after = ''
+  let truncated = false
+  if (!afterMissing) {
+    const afterRead = readTextLimited(absolute)
+    if (afterRead.binary) {
+      return {
+        path: normalized,
+        changeType,
+        beforeContent: '',
+        afterContent: '',
+        binary: true,
+        unavailableReason: '二进制文件，无法预览',
+      }
+    }
+    after = afterRead.content
+    if (afterRead.truncated) truncated = true
+  }
+  if (beforeContent != null && beforeContent.includes('\0')) {
+    return {
+      path: normalized,
+      changeType,
+      beforeContent: '',
+      afterContent: '',
+      binary: true,
+      unavailableReason: '二进制文件，无法预览',
+    }
+  }
+  const beforeTrunc = truncateText(beforeContent == null ? '' : beforeContent)
+  const afterTrunc = truncateText(after)
+  return {
+    path: normalized,
+    changeType,
+    beforeContent: beforeTrunc.content,
+    afterContent: afterTrunc.content,
+    truncated: truncated || beforeTrunc.truncated || afterTrunc.truncated,
+  }
+}
+
+/**
  * @param {string} workspace
  * @param {string} [repoPath]
  * @param {string} relativePath
+ * @param {'staged' | 'unstaged'} [scope] 仅这两个字面量生效；缺省或其他值按旧口径（HEAD ↔ 工作区）
  */
-async function getGitFileDiff(workspace, repoPath, relativePath) {
+async function getGitFileDiff(workspace, repoPath, relativePath, scope) {
   if (!workspace) {
     return { path: relativePath || '', changeType: 'MODIFIED', beforeContent: '', afterContent: '', unavailableReason: '工作区无效' }
   }
@@ -590,12 +836,26 @@ async function getGitFileDiff(workspace, repoPath, relativePath) {
     return { path: normalized, changeType: 'MODIFIED', beforeContent: '', afterContent: '', unavailableReason: '路径访问被拒绝' }
   }
 
+  const mode = scope === 'staged' || scope === 'unstaged' ? scope : 'default'
+  if (mode === 'staged') return buildStagedDiff(repoRoot, normalized)
+  if (mode === 'unstaged') return buildUnstagedDiff(repoRoot, normalized, absolute)
+
   const filesMap = await collectChangedFiles(repoRoot)
   let meta = filesMap.get(normalized)
   if (!meta) {
     meta = {
       path: normalized,
       changeType: await inferChangeType(repoRoot, normalized, absolute),
+    }
+  }
+  if (meta.binary === true) {
+    return {
+      path: normalized,
+      changeType: meta.changeType,
+      beforeContent: '',
+      afterContent: '',
+      binary: true,
+      unavailableReason: '二进制文件，无法预览',
     }
   }
 
@@ -1261,6 +1521,9 @@ async function getGitRemotes(workspace, repoPath) {
 module.exports = {
   EXCLUDED_REPO_DIRS,
   collectChangedFiles,
+  collectPendingFiles,
+  collectStagedFiles,
+  collectUnstagedFiles,
   getGitBranches,
   getGitBranchCompare,
   getGitBranchCompareFileDiff,

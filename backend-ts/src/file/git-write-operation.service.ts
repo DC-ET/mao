@@ -28,8 +28,11 @@ const SENSITIVE_NAME = /(^|\/)(\.env($|\.)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?$)|(
 const BRANCH_NAME_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const STASH_REF_PATTERN = /^stash@\{\d+\}$/;
 const STASH_ACTIONS = ['apply', 'pop', 'drop'];
+/** git 写操作提交 / 生成范围：缺省 all 保持旧行为 */
+export type GitCommitScope = 'staged' | 'all';
+
 /** LOCAL 活动记录白名单：与 GitWriteOperationService 的写操作一一对应 */
-const LOCAL_ACTIVITY_OPERATIONS = ['commit', 'pull', 'push', 'fetch', 'switch', 'stash', 'discard'];
+const LOCAL_ACTIVITY_OPERATIONS = ['commit', 'pull', 'push', 'fetch', 'switch', 'stash', 'discard', 'stage', 'unstage'];
 /** 撤销改动：显式路径上限、单次 git 调用的路径批量、进行中操作的标记（经 rev-parse --git-path 定位） */
 const MAX_DISCARD_PATHS = 1000;
 const DISCARD_BATCH_SIZE = 200;
@@ -90,19 +93,26 @@ export class GitWriteOperationService {
    * 提交。传入 message 时直接用它（中央 Tab 两步提交的第二步，用户可在输入框编辑）；
    * 不传走后端 LLM 生成（侧边栏一步提交的既有口径）。
    */
-  async commit(session: Session, repoPath?: string | null, message?: string | null): Promise<GitOperationResult> {
+  async commit(session: Session, repoPath?: string | null, message?: string | null, scope?: GitCommitScope | null): Promise<GitOperationResult> {
     return this.locked(session, repoPath, 'commit', async (repo) => {
-      const changes = await this.workspaceGitService.changedFiles(repo);
-      if (changes.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有待提交的变更');
+      const commitScope: GitCommitScope = scope === 'staged' ? 'staged' : 'all';
+      const changes = commitScope === 'staged'
+        ? await this.workspaceGitService.stagedChanges(repo)
+        : await this.workspaceGitService.changedFiles(repo);
+      if (changes.size === 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, commitScope === 'staged' ? '没有已暂存的更改' : '没有待提交的变更');
+      }
       let commitMessage: { normalized: string; title: string };
       if (typeof message === 'string') {
         commitMessage = validateCommitMessage(message);
       } else {
-        const generated = await this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes));
+        const generated = await this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes, commitScope));
         commitMessage = { normalized: generated.message, title: generated.title };
       }
-      const add = await this.run(repo, ['add', '-A'], {});
-      requireSuccess(add, '暂存变更失败');
+      if (commitScope !== 'staged') {
+        const add = await this.run(repo, ['add', '-A'], {});
+        requireSuccess(add, '暂存变更失败');
+      }
       const args: string[] = [];
       const hasName = (await this.run(repo, ['config', '--get', 'user.name'], {})).success;
       const hasEmail = (await this.run(repo, ['config', '--get', 'user.email'], {})).success;
@@ -126,12 +136,17 @@ export class GitWriteOperationService {
    * LOCAL 走 Electron 侧 buildCommitInput + /files/git-commit-message，CLOUD 在此服务端组装。
    * 持仓库锁防止生成期间并发提交使消息过期；无变更时与 commit() 同口径报错。
    */
-  async generateCommitMessage(session: Session, repoPath?: string | null, operatorUserId?: number | null): Promise<CommitMessage> {
+  async generateCommitMessage(session: Session, repoPath?: string | null, operatorUserId?: number | null, scope?: GitCommitScope | null): Promise<CommitMessage> {
     const repo = await this.resolveRepository(session, repoPath);
     return this.withRepoLock(repo, async () => {
-      const changes = await this.workspaceGitService.changedFiles(repo);
-      if (changes.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有待提交的变更');
-      return this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes), operatorUserId);
+      const commitScope: GitCommitScope = scope === 'staged' ? 'staged' : 'all';
+      const changes = commitScope === 'staged'
+        ? await this.workspaceGitService.stagedChanges(repo)
+        : await this.workspaceGitService.changedFiles(repo);
+      if (changes.size === 0) {
+        throw new BusinessException(ErrorCode.PARAM_INVALID, commitScope === 'staged' ? '没有已暂存的更改' : '没有待提交的变更');
+      }
+      return this.commitMessageService.generate(session, await this.buildCommitInput(repo, changes, commitScope), operatorUserId);
     });
   }
 
@@ -319,6 +334,52 @@ export class GitWriteOperationService {
     });
   }
 
+  async stage(session: Session, repoPath?: string | null, paths?: unknown): Promise<GitOperationResult> {
+    return this.locked(session, repoPath, 'stage', async (repo) => {
+      const requested = normalizeStagePaths(paths, 'stage');
+      await this.requireNoPendingOperation(repo);
+      const unstaged = await this.workspaceGitService.unstagedChanges(repo);
+      if (requested == null) {
+        if (unstaged.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有可暂存的更改');
+        const add = await this.run(repo, ['add', '-A'], {});
+        requireSuccess(add, '暂存失败');
+        return successResult('stage', await this.branch(repo), '已暂存全部更改');
+      }
+      const missing = requested.find((item) => !unstaged.has(item));
+      if (missing != null) throw new BusinessException(ErrorCode.PARAM_INVALID, `「${missing}」不在当前未暂存更改中，请刷新后重试`);
+      for (const batch of chunk(requested, DISCARD_BATCH_SIZE)) {
+        requireSuccess(await this.run(repo, ['add', '-A', '--', ...batch], LITERAL_PATHSPECS), '暂存失败');
+      }
+      return successResult('stage', await this.branch(repo), `已暂存 ${requested.length} 个文件`);
+    });
+  }
+
+  async unstage(session: Session, repoPath?: string | null, paths?: unknown): Promise<GitOperationResult> {
+    return this.locked(session, repoPath, 'unstage', async (repo) => {
+      const requested = normalizeStagePaths(paths, 'unstage');
+      await this.requireNoPendingOperation(repo);
+      const staged = await this.workspaceGitService.stagedChanges(repo);
+      if (requested == null) {
+        if (staged.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有可取消暂存的更改');
+        const reset = await this.run(repo, ['reset', '-q'], {});
+        requireSuccess(reset, '取消暂存失败');
+        return successResult('unstage', await this.branch(repo), '已取消暂存全部更改');
+      }
+      const missing = requested.find((item) => !staged.has(item));
+      if (missing != null) throw new BusinessException(ErrorCode.PARAM_INVALID, `「${missing}」不在当前暂存更改中，请刷新后重试`);
+      const resetPaths = new Set<string>();
+      for (const item of requested) {
+        resetPaths.add(item);
+        const entry = staged.get(item);
+        if (entry?.changeType === 'RENAMED' && entry.oldPath) resetPaths.add(entry.oldPath);
+      }
+      for (const batch of chunk([...resetPaths], DISCARD_BATCH_SIZE)) {
+        requireSuccess(await this.run(repo, ['reset', '-q', '--', ...batch], LITERAL_PATHSPECS), '取消暂存失败');
+      }
+      return successResult('unstage', await this.branch(repo), `已取消暂存 ${requested.length} 个文件`);
+    });
+  }
+
   /**
    * 撤销未提交改动（技术方案 2026-11-23）。paths 为 null 表示全部，此时必须带 expectedDigest
    * （确认框所见清单的摘要），与执行时重算的变更集不一致即拒绝：写锁挡不住 Agent 的文件工具，
@@ -329,7 +390,7 @@ export class GitWriteOperationService {
     return this.locked(session, repoPath, 'discard', async (repo) => {
       const requested = normalizeDiscardPaths(paths);
       await this.requireNoPendingOperation(repo);
-      const changes = await this.workspaceGitService.changedFiles(repo);
+      const changes = await this.workspaceGitService.pendingChanges(repo);
       if (changes.size === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '没有可撤销的改动');
       let targets: GitChangedFileDTO[];
       if (requested == null) {
@@ -414,10 +475,10 @@ export class GitWriteOperationService {
     requireSuccess(markers, '读取仓库状态失败');
     const paths = markers.output.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
     if (paths.some((path) => existsSync(resolve(repo, path)))) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '仓库有进行中的合并、变基或拣选，请先处理完再撤销');
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '仓库有进行中的合并、变基或拣选，请先处理完再执行 Git 操作');
     }
     if (await this.hasConflicts(repo)) {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '存在未解决的冲突，请先处理完再撤销');
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '存在未解决的冲突，请先处理完再执行 Git 操作');
     }
   }
 
@@ -438,7 +499,7 @@ export class GitWriteOperationService {
     await this.record(session.id!, type, request.repoPath ?? null, request.success, request.durationMs ?? null, detail);
   }
 
-  async buildCommitInput(repo: string, changes: Map<string, GitChangedFileDTO>): Promise<CommitGenerationInput> {
+  async buildCommitInput(repo: string, changes: Map<string, GitChangedFileDTO>, scope?: GitCommitScope | null): Promise<CommitGenerationInput> {
     const files: CommitFile[] = [];
     const eligible: Array<{ file: CommitFile; diff: string }> = [];
     for (const changed of changes.values()) {
@@ -452,7 +513,7 @@ export class GitWriteOperationService {
       };
       files.push(file);
       if (!file.binary && !file.sensitive) {
-        eligible.push({ file, diff: await this.readDiff(repo, changed) });
+        eligible.push({ file, diff: await this.readDiff(repo, changed, scope) });
       }
     }
     const quota = eligible.length === 0 ? 0 : Math.floor(MAX_DIFF_BYTES / eligible.length);
@@ -473,7 +534,12 @@ export class GitWriteOperationService {
     return { files, diffBytes: bytes, truncated };
   }
 
-  private async readDiff(repo: string, file: GitChangedFileDTO): Promise<string> {
+  private async readDiff(repo: string, file: GitChangedFileDTO, scope?: GitCommitScope | null): Promise<string> {
+    if (scope === 'staged') {
+      const paths = file.oldPath ? [file.oldPath, file.path] : [file.path];
+      const staged = await this.run(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--', ...paths], LITERAL_PATHSPECS);
+      return staged.success ? staged.output : '';
+    }
     if (file.untracked === true) {
       const path = resolve(repo, file.path);
       if (!path.startsWith(resolve(repo)) || !existsSync(path) || !statSync(path).isFile()) return '';
@@ -727,15 +793,29 @@ export function normalizeDiscardPaths(paths: unknown): string[] | null {
   if (paths == null) return null;
   if (!Array.isArray(paths)) throw new BusinessException(ErrorCode.PARAM_INVALID, '撤销路径无效');
   if (paths.length === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, '未指定要撤销的文件');
-  const normalized = new Set(paths.map(normalizeDiscardPath));
+  const normalized = new Set(paths.map((raw) => normalizeRepoPath(raw, '撤销路径无效')));
   if (normalized.size > MAX_DISCARD_PATHS) {
     throw new BusinessException(ErrorCode.PARAM_INVALID, `一次最多撤销 ${MAX_DISCARD_PATHS} 个文件，请使用撤销全部`);
   }
   return [...normalized];
 }
 
-function normalizeDiscardPath(raw: unknown): string {
-  if (typeof raw !== 'string') throw new BusinessException(ErrorCode.PARAM_INVALID, '撤销路径无效');
+/** stage / unstage 路径校验：null 才表示「全部」；undefined、非数组、空数组一律拒绝。 */
+export function normalizeStagePaths(paths: unknown, action: 'stage' | 'unstage'): string[] | null {
+  const label = action === 'stage' ? '暂存' : '取消暂存';
+  const invalid = `${label}路径无效`;
+  if (paths === null) return null;
+  if (!Array.isArray(paths)) throw new BusinessException(ErrorCode.PARAM_INVALID, invalid);
+  if (paths.length === 0) throw new BusinessException(ErrorCode.PARAM_INVALID, `未指定要${label}的文件`);
+  const normalized = new Set(paths.map((raw) => normalizeRepoPath(raw, invalid)));
+  if (normalized.size > MAX_DISCARD_PATHS) {
+    throw new BusinessException(ErrorCode.PARAM_INVALID, `一次最多${label} ${MAX_DISCARD_PATHS} 个文件，请使用全部${label}`);
+  }
+  return [...normalized];
+}
+
+function normalizeRepoPath(raw: unknown, invalidMessage: string): string {
+  if (typeof raw !== 'string') throw new BusinessException(ErrorCode.PARAM_INVALID, invalidMessage);
   let path = raw.replace(/\\/g, '/');
   while (path.startsWith('./')) path = path.slice(2);
   const body = path.endsWith('/') ? path.slice(0, -1) : path;
@@ -746,7 +826,7 @@ function normalizeDiscardPath(raw: unknown): string {
     || /[\0\r\n]/.test(body)
     || body.split('/').some((part) => part === '' || part === '.' || part === '..')
   ) {
-    throw new BusinessException(ErrorCode.PARAM_INVALID, '撤销路径无效');
+    throw new BusinessException(ErrorCode.PARAM_INVALID, invalidMessage);
   }
   return path;
 }
