@@ -23,6 +23,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIGRATION_DIR="$ROOT_DIR/backend-ts/db/migration"
 
+# E2E 临时工作区的默认根在检出内；若检出路径本身含 /projects/（例如工作区检出在
+# .../projects/<name> 下），临时工作区路径会被云项目分组判定（workspace 含 /projects/）
+# 误判成「云项目」，桌面分组回归（如 desktop-new-session-reveal）会失配。
+# 此时把 WORKSPACE_ROOT 放到按检出路径哈希隔离的 /var/tmp 目录（仍不触碰生产 /opt/mao-data）。
+E2E_WORKSPACE_ROOT="$ROOT_DIR/backend-ts/.e2e-data/workspace"
+if [[ "$ROOT_DIR" == *"/projects/"* ]]; then
+  E2E_WORKSPACE_HASH="$(node -e "console.log(require('node:crypto').createHash('md5').update(process.argv[1]).digest('hex').slice(0, 12))" "$ROOT_DIR")"
+  E2E_WORKSPACE_ROOT="/var/tmp/mao-e2e-workspace-$E2E_WORKSPACE_HASH"
+fi
+
 E2E_MYSQL_HOST="${E2E_MYSQL_HOST:-localhost}"
 E2E_MYSQL_PORT="${E2E_MYSQL_PORT:-3306}"
 E2E_MYSQL_ROOT_PASS="${E2E_MYSQL_ROOT_PASS:-}"
@@ -251,7 +261,7 @@ APP_GIT_CREDENTIAL_SECRET=$(openssl rand -base64 32 2>/dev/null || head -c 32 /d
 # /opt 不可写的开发机上会 EACCES 退出，同样必须重定向。
 MAO_RUNTIME_DIR=$ROOT_DIR/backend-ts/.e2e-data/runtime
 MAO_USER_HOME_DIR=$ROOT_DIR/backend-ts/.e2e-data/users
-WORKSPACE_ROOT=$ROOT_DIR/backend-ts/.e2e-data/workspace
+WORKSPACE_ROOT=$E2E_WORKSPACE_ROOT
 FILE_UPLOAD_DIR=$ROOT_DIR/backend-ts/.e2e-data/uploads
 MAO_SHARE_DIR=$ROOT_DIR/backend-ts/.e2e-data/share
 # skills 默认 ./skills 会落在后端 cwd（backend-ts/）——检出内、.e2e-data 外；
@@ -264,6 +274,15 @@ FILE_SEND_DIR=$ROOT_DIR/backend-ts/.e2e-data/send-files
 EOF
 else
   echo "  已存在，保留"
+  # 检出路径含 /projects/ 时，老 .env.e2e 里的 WORKSPACE_ROOT 会踩分组误判：按新口径改写
+  desired_workspace="WORKSPACE_ROOT=$E2E_WORKSPACE_ROOT"
+  if ! grep -Fqx "$desired_workspace" "$ROOT_DIR/backend-ts/.env.e2e"; then
+    tmp_env="$(mktemp)"
+    grep -v '^WORKSPACE_ROOT=' "$ROOT_DIR/backend-ts/.env.e2e" > "$tmp_env" || true
+    printf '%s\n' "$desired_workspace" >> "$tmp_env"
+    mv "$tmp_env" "$ROOT_DIR/backend-ts/.env.e2e"
+    echo "  已更新 WORKSPACE_ROOT=$E2E_WORKSPACE_ROOT"
+  fi
   # 老版本生成的 .env.e2e 缺 MAO_SHARE_DIR（0.0.325 新增）：补一行重定向，
   # 否则默认 /opt/mao-data/share 在 /opt 不可写的开发机上启动即 EACCES
   if ! grep -q "MAO_SHARE_DIR" "$ROOT_DIR/backend-ts/.env.e2e"; then
