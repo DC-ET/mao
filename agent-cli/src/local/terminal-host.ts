@@ -30,7 +30,7 @@ const RECONNECT_MAX_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 
 /** PTY 工厂：生产用懒加载的 node-pty，测试注入假实现（§4.7）。 */
-export type PtyFactory = (shell: string, cols: number, rows: number, cwd: string, env: NodeJS.ProcessEnv) => HostPtyLike;
+export type PtyFactory = (shell: string, cols: number, rows: number, cwd: string, env: NodeJS.ProcessEnv, args: string[]) => HostPtyLike;
 
 export interface HostPtyLike {
   onData(cb: (data: string) => void): void;
@@ -62,6 +62,8 @@ interface RelayPty {
   pty: HostPtyLike;
   shell: string;
   cwd: string;
+  /** 中继提示符临时启动配置目录（技术方案 2026-12-28），失败 / 不支持时为 null。 */
+  promptDir?: string | null;
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -177,16 +179,54 @@ export class TerminalHost {
    * 与本地 Agent shell 共用 `vendor/localShell.cjs` 的纯逻辑：`unset` 键删除、askpass 落盘后
    * 补 `GIT_ASKPASS`；落点 `~/.mao` 之外无写权限时降级为不注入 askpass（git 走 credential helper）。
    */
-  private applySessionShellEnv(bundle: unknown, env: NodeJS.ProcessEnv): void {
+  private applySessionShellEnv(bundle: unknown, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     try {
       // 与本地 Agent shell 同一个包内 vendor（agent-cli/vendor/localShell.cjs）
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const mod = require('../../vendor/localShell.cjs') as {
         mergeSessionShellEnv: (baseEnv: object, bundle: unknown, askpassDir: string) => NodeJS.ProcessEnv;
       };
-      mod.mergeSessionShellEnv(env, bundle, path.join(resolveShellOutputDir(0), '..', 'shell-env'));
+      // mergeSessionShellEnv 返回新对象（不改入参），这里必须接住结果，否则会话环境包不会生效
+      return mod.mergeSessionShellEnv(env, bundle, path.join(resolveShellOutputDir(0), '..', 'shell-env'));
     } catch (e) {
       this.debug?.(`session shell env merge failed: ${e instanceof Error ? e.message : String(e)}`);
+      return env;
+    }
+  }
+
+  /**
+   * 中继终端统一提示符（技术方案 2026-12-28）：准备每终端临时启动配置。
+   * 任何失败（含 vendor 缺失 / 写文件失败）都降级为原样 spawn，不阻断终端创建。
+   */
+  private prepareShellPrompt(
+    shell: string,
+    env: NodeJS.ProcessEnv,
+  ): { args: string[]; env: NodeJS.ProcessEnv; promptDir: string | null } {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../../vendor/localShell.cjs') as {
+        prepareRelayShellPrompt: (
+          shell: string,
+          env: NodeJS.ProcessEnv,
+        ) => { args: string[]; env: NodeJS.ProcessEnv; promptDir: string | null };
+      };
+      return mod.prepareRelayShellPrompt(shell, env);
+    } catch (e) {
+      this.debug?.(`relay shell prompt prepare failed: ${e instanceof Error ? e.message : String(e)}`);
+      return { args: [], env, promptDir: null };
+    }
+  }
+
+  private cleanupPrompt(promptDir?: string | null): void {
+    if (!promptDir) return;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../../vendor/localShell.cjs') as {
+        cleanupRelayShellPrompt: (dir?: string | null) => void;
+      };
+      mod.cleanupRelayShellPrompt(promptDir);
+    } catch {
+      // best effort
     }
   }
 
@@ -202,8 +242,8 @@ export class TerminalHost {
       // spawn 才 posix_spawnp failed。这里按模块实际路径自查一次，把「装上了却不能用」
       // 的故障在加载期就修掉（幂等，仅在缺位时 chmod）。
       ensurePtyHelpersExecutable();
-      this.ptyFactory = (shell, cols, rows, cwd, env) =>
-        required.spawn(shell, [], { name: 'xterm-256color', cols, rows, cwd, env: env as { [key: string]: string } });
+      this.ptyFactory = (shell, cols, rows, cwd, env, args) =>
+        required.spawn(shell, args ?? [], { name: 'xterm-256color', cols, rows, cwd, env: env as { [key: string]: string } });
     } catch (e) {
       this.debug?.(`node-pty 不可用，远程终端主机降级为 SPAWN_FAILED：${e instanceof Error ? e.message : String(e)}`);
       this.ptyFactory = () => {
@@ -393,36 +433,44 @@ export class TerminalHost {
     }
     const cols = clampInt(frame.cols, 80, 1, 500);
     const rows = clampInt(frame.rows, 24, 1, 200);
+    let promptDir: string | null = null;
     try {
       const shell = detectShell();
-      const env: NodeJS.ProcessEnv = {
+      const baseEnv: NodeJS.ProcessEnv = {
         ...process.env,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
       };
       const token = await this.opts.getToken();
-      if (token) env.MAO_TOKEN = token;
-      else delete env.MAO_TOKEN;
-      if (this.opts.baseUrl) env.MAO_BASE_URL = this.opts.baseUrl;
+      if (token) baseEnv.MAO_TOKEN = token;
+      else delete baseEnv.MAO_TOKEN;
+      if (this.opts.baseUrl) baseEnv.MAO_BASE_URL = this.opts.baseUrl;
       // 服务端随 open 帧下发的会话 shell 环境包（技术方案 2026-12-04）：中继 PTY 与
       // CLOUD 终端同注入面（ECP_TOKEN / 三级变量等）；覆盖上面的本机兜底值，TERM 最后复位。
+      let env = baseEnv;
       if (frame.env != null && typeof frame.env === 'object') {
-        this.applySessionShellEnv(frame.env, env);
+        env = this.applySessionShellEnv(frame.env, baseEnv);
       }
       env.TERM = 'xterm-256color';
       env.COLORTERM = 'truecolor';
+      // 统一提示符（技术方案 2026-12-28）：合并完会话环境包后生成每终端临时启动配置。
+      const prepared = this.prepareShellPrompt(shell, env);
+      promptDir = prepared.promptDir;
       const factory = this.loadPtyFactory();
       if (factory == null) throw new Error('node-pty unavailable');
-      const pty = factory(shell, cols, rows, cwd, env);
-      this.terminals.set(terminalId, { pty, shell, cwd });
+      const pty = factory(shell, cols, rows, cwd, prepared.env, prepared.args);
+      this.terminals.set(terminalId, { pty, shell, cwd, promptDir });
       pty.onData((data) => this.sendOutput(terminalId, data));
       pty.onExit(({ exitCode }) => {
+        const relay = this.terminals.get(terminalId);
         if (this.terminals.delete(terminalId)) {
+          this.cleanupPrompt(relay?.promptDir);
           this.send(this.socket, { type: 'exit', terminalId, exitCode });
         }
       });
       this.send(this.socket, { type: 'opened', terminalId, shell, cwd });
     } catch (e) {
+      this.cleanupPrompt(promptDir);
       this.debug?.(`spawn failed for ${terminalId}: ${e instanceof Error ? e.message : String(e)}`);
       this.send(this.socket, { type: 'open_failed', terminalId, code: 'SPAWN_FAILED' });
     }
@@ -451,6 +499,7 @@ export class TerminalHost {
     }
     this.terminals.delete(terminalId);
     this.dropped.delete(terminalId);
+    this.cleanupPrompt(relay.promptDir);
     this.send(this.socket, { type: 'exit', terminalId, exitCode: 0 });
   }
 
@@ -487,6 +536,7 @@ export class TerminalHost {
       }
       this.terminals.delete(terminalId);
       this.dropped.delete(terminalId);
+      this.cleanupPrompt(relay.promptDir);
     }
   }
 }

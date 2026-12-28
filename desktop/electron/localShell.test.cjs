@@ -6,7 +6,14 @@ const childProcess = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { createLocalShellRuntime, MAX_COMMAND_LENGTH, shellSingleQuote } = require('./localShell.cjs')
+const {
+  createLocalShellRuntime,
+  MAX_COMMAND_LENGTH,
+  shellSingleQuote,
+  classifyRelayShell,
+  prepareRelayShellPrompt,
+  cleanupRelayShellPrompt,
+} = require('./localShell.cjs')
 
 /**
  * closeAll 只是发起 kill：Windows 上 shell / ConPTY 真正退出并释放「把该目录当 cwd」的句柄有延迟，
@@ -597,4 +604,98 @@ test('spawn failure surfaces an explicit error instead of silent exit 1', async 
   assert.equal(result.completed, true)
   assert.match(String(result.error || result.spawn_error || ''), /ENOENT|spawn/i)
   assert.notEqual(result.exit_code, 0)
+})
+
+// ---- 中继终端统一提示符（技术方案 2026-12-28） ----
+
+test('classifyRelayShell：bash / zsh / sh / dash 分类，其余不支持', { skip: process.platform === 'win32' }, () => {
+  assert.equal(classifyRelayShell('/bin/bash'), 'bash')
+  assert.equal(classifyRelayShell('/usr/local/bin/zsh'), 'zsh')
+  assert.equal(classifyRelayShell('/bin/sh'), 'sh')
+  assert.equal(classifyRelayShell('/usr/bin/dash'), 'sh')
+  assert.equal(classifyRelayShell('/usr/bin/fish'), null)
+  assert.equal(classifyRelayShell('/bin/ksh'), null)
+  assert.equal(classifyRelayShell(''), null)
+})
+
+test('prepareRelayShellPrompt：Bash 生成 --rcfile 临时配置且先占位 PS1 再加载用户 .bashrc', { skip: process.platform === 'win32' }, () => {
+  const env = { HOME: '/home/u', MAO_SESSION_ID: '2755', MAO_TOKEN: 'secret-token', PS1: '' }
+  const prepared = prepareRelayShellPrompt('/bin/bash', env)
+  try {
+    assert.equal(prepared.promptDir == null, false)
+    assert.equal(prepared.args[0], '--rcfile')
+    assert.equal(prepared.args[2], '-i')
+    assert.ok(prepared.args[1].startsWith(prepared.promptDir))
+    assert.equal(prepared.env.MAO_TOKEN, 'secret-token')
+    const rcPath = prepared.args[1]
+    const content = fs.readFileSync(rcPath, 'utf8')
+    assert.equal(fs.statSync(prepared.promptDir).mode & 0o777, 0o700)
+    assert.equal(fs.statSync(rcPath).mode & 0o777, 0o600)
+    assert.ok(content.indexOf("PS1='mao'") < content.indexOf('$HOME/.bashrc'))
+    assert.ok(content.includes('[${MAO_SESSION_ID:-session}]'))
+    assert.ok(content.includes('\\w \\$'))
+    assert.equal(content.includes('secret-token'), false)
+    // 不把 HOME 等可变路径内联进文件
+    assert.equal(content.includes('/home/u'), false)
+  } finally {
+    cleanupRelayShellPrompt(prepared.promptDir)
+  }
+  assert.equal(fs.existsSync(prepared.promptDir), false)
+  assert.doesNotThrow(() => cleanupRelayShellPrompt(prepared.promptDir))
+})
+
+test('prepareRelayShellPrompt：Zsh 临时 ZDOTDIR 内含 prompt_subst，加载用户配置前还原 ZDOTDIR', { skip: process.platform === 'win32' }, () => {
+  const env = { HOME: '/home/u', ZDOTDIR: '/home/u/.config/zsh', MAO_SESSION_ID: '88', MAO_TOKEN: 'secret-token' }
+  const prepared = prepareRelayShellPrompt('/usr/bin/zsh', env)
+  try {
+    assert.equal(prepared.args.length, 0)
+    assert.equal(prepared.env.ZDOTDIR, prepared.promptDir)
+    assert.equal(prepared.env.MAO_ORIG_ZDOTDIR, '/home/u/.config/zsh')
+    const zshenv = fs.readFileSync(path.join(prepared.promptDir, '.zshenv'), 'utf8')
+    const zshrc = fs.readFileSync(path.join(prepared.promptDir, '.zshrc'), 'utf8')
+    assert.ok(zshenv.includes('MAO_ORIG_ZDOTDIR'))
+    assert.ok(zshenv.includes('. "$ZDOTDIR/.zshenv"'))
+    assert.ok(zshenv.includes('MAO_USER_ZDOTDIR='))
+    assert.ok(zshenv.includes(`ZDOTDIR=${shellSingleQuote(prepared.promptDir)}`))
+    assert.ok(zshrc.includes('MAO_USER_ZDOTDIR'))
+    assert.ok(zshrc.indexOf('ZDOTDIR="$MAO_USER_ZDOTDIR"') < zshrc.indexOf('"$ZDOTDIR/.zshrc"'))
+    assert.ok(zshrc.indexOf('setopt prompt_subst') < zshrc.indexOf("PROMPT='"))
+    assert.ok(zshrc.includes('[${MAO_SESSION_ID:-session}]'))
+    assert.ok(zshrc.includes('%~'))
+    assert.equal(zshenv.includes('secret-token'), false)
+    assert.equal(zshrc.includes('secret-token'), false)
+  } finally {
+    cleanupRelayShellPrompt(prepared.promptDir)
+  }
+})
+
+test('prepareRelayShellPrompt：sh/dash 生成临时 ENV，延迟展开 $PWD 且用后还原 ENV', { skip: process.platform === 'win32' }, () => {
+  const env = { HOME: '/home/u', ENV: '/home/u/.shrc', MAO_SESSION_ID: '99', MAO_TOKEN: 'secret-token' }
+  const prepared = prepareRelayShellPrompt('/bin/sh', env)
+  try {
+    assert.equal(prepared.args.length, 0)
+    assert.ok(prepared.env.ENV.startsWith(prepared.promptDir))
+    assert.equal(prepared.env.MAO_ORIG_ENV, '/home/u/.shrc')
+    const content = fs.readFileSync(prepared.env.ENV, 'utf8')
+    assert.ok(content.includes('. "$MAO_ORIG_ENV"'))
+    assert.ok(content.includes("PS1='[${MAO_SESSION_ID:-session}] $PWD # '"))
+    assert.ok(content.includes("PS1='[${MAO_SESSION_ID:-session}] $PWD $ '"))
+    assert.ok(content.includes('ENV="$MAO_ORIG_ENV"'))
+    assert.ok(content.includes('unset ENV'))
+    assert.ok(content.indexOf('ENV="$MAO_ORIG_ENV"') > content.indexOf('PS1='))
+    assert.equal(content.includes('secret-token'), false)
+    assert.equal(content.includes('/home/u/.shrc'), false)
+  } finally {
+    cleanupRelayShellPrompt(prepared.promptDir)
+  }
+})
+
+test('prepareRelayShellPrompt：不支持的 shell 原样返回，cleanup 对 null 安全', { skip: process.platform === 'win32' }, () => {
+  const env = { MAO_SESSION_ID: '1' }
+  const prepared = prepareRelayShellPrompt('/usr/bin/fish', env)
+  assert.deepEqual(prepared.args, [])
+  assert.deepEqual(prepared.env, env)
+  assert.equal(prepared.promptDir, null)
+  assert.doesNotThrow(() => cleanupRelayShellPrompt(null))
+  assert.doesNotThrow(() => cleanupRelayShellPrompt(undefined))
 })

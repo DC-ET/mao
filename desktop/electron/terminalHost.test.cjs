@@ -317,3 +317,134 @@ test('鉴权通过（connected 帧）后复位退避', () => {
   assert.equal(host.reconnectDelay, 1000)
   host.shutdown()
 })
+
+// ---- 中继终端统一提示符（技术方案 2026-12-28） ----
+
+function withIsolatedTmpDir(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-prompt-root-'))
+  const prevTmp = process.env.TMPDIR
+  process.env.TMPDIR = root
+  t.after(() => {
+    if (prevTmp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = prevTmp
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  return root
+}
+
+test('open：Bash 注入 --rcfile 临时配置；PS1:"" 基线 + 会话环境包仍生效；退出清理临时目录', { skip: process.platform === 'win32' }, async (t) => {
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-'))
+  t.after(() => fs.rmSync(workdir, { recursive: true, force: true }))
+  const promptRoot = withIsolatedTmpDir(t)
+  const prevShell = process.env.SHELL
+  process.env.SHELL = '/bin/bash'
+  t.after(() => { if (prevShell === undefined) delete process.env.SHELL; else process.env.SHELL = prevShell })
+  const { host } = makeHost(os.tmpdir(), {
+    deps: {
+      buildEnv: async () => ({ ...process.env, PS1: '', MAO_TOKEN: 'tok-base' }),
+      mergeEnv: (bundle) => ({ ...(bundle.env || {}) }),
+    },
+  })
+  const socket = startConnected(host)
+  socket.receive({
+    type: 'open',
+    terminalId: 't1',
+    cwd: workdir,
+    cols: 80,
+    rows: 24,
+    env: { env: { MAO_SESSION_ID: '2755', MAO_TOKEN: 'tok-session' }, unset: [] },
+  })
+  await waitFor(() => socket.frames('opened').length === 1)
+
+  const pty = host.terminals.get('t1').pty
+  assert.equal(pty.options.args[0], '--rcfile')
+  assert.equal(pty.options.args[2], '-i')
+  const rcPath = pty.options.args[1]
+  const rc = fs.readFileSync(rcPath, 'utf8')
+  assert.ok(rc.includes("PS1='mao'"))
+  assert.ok(rc.includes('[${MAO_SESSION_ID:-session}]'))
+  assert.equal(pty.options.env.MAO_SESSION_ID, '2755')
+  assert.equal(pty.options.env.MAO_TOKEN, 'tok-session')
+  assert.equal(pty.options.env.TERM, 'xterm-256color')
+  assert.equal(fs.readdirSync(promptRoot).length, 1)
+
+  pty.exit(0)
+  await waitFor(() => socket.frames('exit').length === 1)
+  assert.equal(fs.readdirSync(promptRoot).length, 0)
+  host.shutdown()
+})
+
+test('open：sh 临时 ENV + kill 清理；Zsh 临时 ZDOTDIR', { skip: process.platform === 'win32' }, async (t) => {
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-'))
+  t.after(() => fs.rmSync(workdir, { recursive: true, force: true }))
+  const promptRoot = withIsolatedTmpDir(t)
+  const prevShell = process.env.SHELL
+  t.after(() => { if (prevShell === undefined) delete process.env.SHELL; else process.env.SHELL = prevShell })
+  const { host } = makeHost(os.tmpdir(), { deps: { buildEnv: async () => ({ ...process.env, PS1: '' }) } })
+  const socket = startConnected(host)
+
+  process.env.SHELL = '/bin/sh'
+  socket.receive({ type: 'open', terminalId: 't-sh', cwd: workdir })
+  await waitFor(() => socket.frames('opened').length === 1)
+  const shPty = host.terminals.get('t-sh').pty
+  assert.ok(shPty.options.env.ENV.startsWith(promptRoot))
+  assert.equal(fs.readdirSync(promptRoot).length, 1)
+  socket.receive({ type: 'kill', terminalId: 't-sh' })
+  assert.equal(fs.readdirSync(promptRoot).length, 0)
+
+  process.env.SHELL = '/bin/zsh'
+  socket.receive({ type: 'open', terminalId: 't-zsh', cwd: workdir })
+  await waitFor(() => socket.frames('opened').length === 2)
+  const zshPty = host.terminals.get('t-zsh').pty
+  assert.deepEqual(zshPty.options.args, [])
+  assert.ok(zshPty.options.env.ZDOTDIR.startsWith(promptRoot))
+  assert.ok(fs.existsSync(path.join(zshPty.options.env.ZDOTDIR, '.zshrc')))
+  assert.equal(fs.readdirSync(promptRoot).length, 1)
+  host.killAllTerminals()
+  assert.equal(fs.readdirSync(promptRoot).length, 0)
+  host.shutdown()
+})
+
+test('open：提示符准备失败只 warn 并回退原生 spawn，不报 SPAWN_FAILED', { skip: process.platform === 'win32' }, async (t) => {
+  const prevShell = process.env.SHELL
+  process.env.SHELL = '/bin/bash'
+  t.after(() => { if (prevShell === undefined) delete process.env.SHELL; else process.env.SHELL = prevShell })
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-'))
+  t.after(() => fs.rmSync(workdir, { recursive: true, force: true }))
+  const badTmp = path.join(os.tmpdir(), `mao-not-a-dir-${Date.now()}`)
+  fs.writeFileSync(badTmp, 'x')
+  const prevTmp = process.env.TMPDIR
+  process.env.TMPDIR = badTmp
+  t.after(() => {
+    if (prevTmp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = prevTmp
+    fs.rmSync(badTmp, { force: true })
+  })
+  const { host, logs } = makeHost(os.tmpdir())
+  const socket = startConnected(host)
+  socket.receive({ type: 'open', terminalId: 't1', cwd: workdir })
+  await waitFor(() => socket.frames('opened').length === 1)
+  const pty = host.terminals.get('t1').pty
+  assert.deepEqual(pty.options.args, [])
+  assert.equal(socket.frames('open_failed').length, 0)
+  assert.ok(logs.some((l) => l.includes('shell prompt prepare failed')))
+  host.shutdown()
+})
+
+test('onLoggedOut：杀全部终端并清理提示符临时目录', { skip: process.platform === 'win32' }, async (t) => {
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-'))
+  t.after(() => fs.rmSync(workdir, { recursive: true, force: true }))
+  const promptRoot = withIsolatedTmpDir(t)
+  const prevShell = process.env.SHELL
+  process.env.SHELL = '/bin/bash'
+  t.after(() => { if (prevShell === undefined) delete process.env.SHELL; else process.env.SHELL = prevShell })
+  const { host } = makeHost(os.tmpdir())
+  startConnected(host)
+  const socket = FakeWebSocket.instances.at(-1)
+  socket.receive({ type: 'open', terminalId: 't1', cwd: workdir })
+  await waitFor(() => socket.frames('opened').length === 1)
+  assert.equal(fs.readdirSync(promptRoot).length, 1)
+  host.onLoggedOut()
+  assert.equal(fs.readdirSync(promptRoot).length, 0)
+  host.shutdown()
+})
