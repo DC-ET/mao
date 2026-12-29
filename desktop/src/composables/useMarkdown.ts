@@ -121,6 +121,65 @@ function isSafeHref(href: string): boolean {
  * 数值区间（`1~100000 与 1.5~2`）里的两个 `~` 会被配对，把中间整段划掉。
  * 单 `~` 不产出 del token（交回 inlineText 按普通文本输出）；`~~` 仍走 marked 默认实现。
  */
+/**
+ * 中文加粗定界符兜底。CommonMark 要求闭合定界符「前面不是空白，且前面非标点或后面是空白/标点」：
+ * - `**保伦股份（沪市主板） **申购`：闭合 `**` 前有空格 → 不满足；
+ * - `**保伦股份（沪市主板）**申购`：闭合 `**` 前是全角 `）`、后面紧跟汉字 `申` → 也不满足。
+ * 中文里「括号收尾 + 紧跟汉字」和「闭合符前多写一个空格」都很常见，标准规则会把 `**` 原样输出。
+ * 这里只在 marked 原实现返回 undefined 时兜底：开符后非空白、闭合符前是空白/标点、闭合符后紧跟
+ * 非空白字符（汉字/字母/数字）时按 strong 收口。闭合符前的空白原样留在 strong 内，不改写原文。
+ * 仅限成对两个字符的 `**` / `__`；`*` / `_` 单字符强调、三连符和代码/转义内容不碰。
+ */
+const CJK_STRONG_PREV_RE = /[\s\p{P}\p{S}]/u
+
+function matchCjkStrong(
+  tokenizer: Tokenizer,
+  src: string,
+  maskedSrc: string,
+  prevChar: string,
+): Tokens.Strong | undefined {
+  const mark = src[0]
+  if ((mark !== '*' && mark !== '_') || src[1] !== mark || src[2] === mark) return undefined
+  if (prevChar === mark) return undefined
+  const first = src[2]
+  if (!first || /\s/.test(first)) return undefined
+  // `_` 不能夹在两个字母/数字之间（CommonMark 词内下划线规则）
+  if (mark === '_' && prevChar && /[\p{L}\p{N}]/u.test(prevChar) && /[\p{L}\p{N}]/u.test(first)) return undefined
+  // maskedSrc 与 src 等长（转义/代码等区域被替换成同长度占位字符），按尾部对齐取同一段
+  const offset = maskedSrc.length - src.length
+  if (offset < 0) return undefined
+  const masked = maskedSrc.slice(offset)
+  for (let i = 2; i < src.length - 1; i++) {
+    if (masked[i] !== mark || masked[i + 1] !== mark) continue
+    if (src[i - 1] === mark || src[i + 2] === mark) continue
+    const prev = src[i - 1] ?? ''
+    const next = src[i + 2]
+    if (!CJK_STRONG_PREV_RE.test(prev)) continue
+    if (!next || /\s/.test(next)) continue
+    const content = src.slice(2, i)
+    if (!content.trim()) continue
+    return {
+      type: 'strong',
+      raw: `${mark}${mark}${content}${mark}${mark}`,
+      text: content,
+      tokens: tokenizer.lexer.inlineTokens(content),
+    }
+  }
+  return undefined
+}
+
+function useCjkStrongDelim(marked: Marked): void {
+  marked.use({
+    tokenizer: {
+      emStrong(src: string, maskedSrc: string, prevChar = '') {
+        const standard = Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar)
+        if (standard) return standard
+        return matchCjkStrong(this as unknown as Tokenizer, src, maskedSrc, prevChar)
+      },
+    },
+  })
+}
+
 function useDoubleTildeDel(marked: Marked): void {
   marked.use({
     tokenizer: {
@@ -139,6 +198,7 @@ function useDoubleTildeDel(marked: Marked): void {
 export function createMarked(isDark: boolean, citeMap?: Record<number, number>): Marked {
   const marked = new Marked({ breaks: false })
   useDoubleTildeDel(marked)
+  useCjkStrongDelim(marked)
   // 数学公式扩展（katex 懒加载，未加载时 renderer 回落原文；见 math-extension.ts）
   marked.use(mathExtension())
   // renderer 方法在 marked 内部以 Renderer 实例为 this 调用，parse 前 marked 会把
@@ -304,6 +364,7 @@ export function renderInlineMarkdown(text: string): string {
   if (!inlineMarked) {
     inlineMarked = new Marked({ breaks: false })
     useDoubleTildeDel(inlineMarked)
+    useCjkStrongDelim(inlineMarked)
   }
   const result = inlineMarked.parseInline(text)
   if (typeof result !== 'string') return escapeHtml(text)
