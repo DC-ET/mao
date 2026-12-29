@@ -3,7 +3,7 @@
        文件预览、网页工具卡、技能详情）只打在子组件唯一根元素上；一旦再拆成与查看器平级的
        两个根，data-v 标记挂不上，字号会掉回 body 的 17px，表格回到浏览器默认的居中加粗。
        查看器放在根内且 teleported：不占第二个根，fixed 层也不会被裁剪，点击不冒泡回正文。 -->
-  <div :class="bodyClass" @click="onBodyClick">
+  <div :class="bodyClass" :data-md-pending="renderPending ? '' : undefined" @click="onBodyClick">
     <!-- 首屏 html 仍空时，长回复的高亮要等一两秒，步骤摘要已经在上面，空白会被看成没有回复。
          短内容在阈值内渲完，计时器被清掉，不会闪一下。流式输出不走这里（已有流式指示）。 -->
     <div v-if="showRenderPending" class="md-render-pending" role="status" aria-live="polite">
@@ -62,6 +62,12 @@ const props = withDefaults(defineProps<{
 
 const { isDark } = useTheme()
 const html = ref('')
+/**
+ * 正文已有内容但异步渲染结果尚未落地（首帧 html 为空）。
+ * 挂到根节点 data-md-pending 上：消息气泡被重建后，阅读锚点重映射要等正文高度撑起再对齐，
+ * 否则空正文的「正文下沿」会把 scrollTop 算成巨大的负数（见 useChatScroll restoreReadingAnchor）。
+ */
+const renderPending = computed(() => props.content.trim().length > 0 && html.value === '')
 const root = ref<HTMLElement | null>(null)
 /** 慢渲染提示延迟：短内容通常一次微任务就渲完，立刻出转圈会闪一下 */
 const RENDER_PENDING_DELAY_MS = 200

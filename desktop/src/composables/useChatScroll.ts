@@ -51,6 +51,12 @@ interface ReadingAnchor {
   distanceFromBottom: number
   /** 捕获时在 el.children 中的下标，仅用于下一次捕获的扫描起点 */
   index: number
+  /**
+   * 重映射目标气泡的 Markdown 正文尚未渲染完（首帧 html 为空、高度 ≈ 0）。
+   * 置位期间不写 scrollTop、不重采锚点，也不因临时高度不足一屏而复位跟随；
+   * 等正文落地（RO / mao:markdown-rendered）再按旧 contentBottomOffset 绝对对齐。
+   */
+  awaitingContent: boolean
 }
 
 /**
@@ -170,6 +176,14 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
   }
 
   /**
+   * 重映射目标的 Markdown 正文是否还在异步渲染（MarkdownContent 首帧 html 为空时挂 data-md-pending）。
+   * 此时气泡高度 ≈ 0，「正文下沿」不是最终位置，按它对齐会把 scrollTop 算成巨大负数并被钳到 0（跳顶）。
+   */
+  function isContentPending(node: HTMLElement): boolean {
+    return typeof node.querySelector === 'function' && node.querySelector('[data-md-pending]') != null
+  }
+
+  /**
    * 采集阅读锚点：视口顶部第一个与视口相交的内容直接子元素及其视口偏移。
    * 只在上滑阅读态（userScrolledUp）且容器有布局高度时工作；测试桩无几何 API / 无子元素直接降级。
    */
@@ -224,6 +238,7 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
       tailBubble: isBubble && findLastMessageBubble(el) === node,
       distanceFromBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
       index,
+      awaitingContent: false,
     }
   }
 
@@ -280,6 +295,14 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
         releaseReadingAnchor()
         return false
       }
+      // 新气泡的 Markdown 正文是异步渲染的：首帧 html 为空、高度 ≈ 0。此时「正文下沿」还在气泡顶部，
+      // 按它对齐会算出巨大的负 delta 把 scrollTop 钳到 0（跳顶），随后重采锚点丢掉阅读位置。
+      // 正文未就绪时保持旧锚点不动、不写 scrollTop，等渲染完成（RO / mao:markdown-rendered）再来对齐。
+      if (isContentPending(target)) {
+        anchor.awaitingContent = true
+        return true
+      }
+      anchor.awaitingContent = false
       const delta = (bubbleContentBottom(target) - rootTop) - anchor.contentBottomOffset
       if (Math.abs(delta) > 1) applyReadingScroll(el, el.scrollTop + delta)
       captureReadingAnchor(el) // 按新 DOM 重新锚定（新 id 已稳定）
@@ -389,6 +412,8 @@ export function useChatScroll(container: Ref<HTMLElement | undefined>, options: 
    */
   function reconcileFollowState() {
     if (!userScrolledUp.value || disposed || positionFrozen) return
+    // 重映射目标正文还没渲染完：此刻高度不足一屏是暂时态，不能据它复位跟随并丢掉锚点
+    if (readingAnchor?.awaitingContent) return
     const el = container.value
     if (!el || el.clientHeight <= 0) return
     if (options.canLoadNewer?.()) return

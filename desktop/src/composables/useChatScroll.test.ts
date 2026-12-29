@@ -926,17 +926,16 @@ function setupReadingAnchor() {
     return { top: t, bottom: t + height, left: 0, right: 0, width: 0, height, x: 0, y: t, toJSON: () => ({}) }
   }
 
-  function bubble(opts: { id?: string; top: number; height: number; footerHeight?: number; isConnected?: boolean }) {
+  function bubble(opts: { id?: string; top: number; height: number; footerHeight?: number; isConnected?: boolean; pending?: boolean }) {
     const footerHeight = opts.footerHeight ?? 0
-    const contentHeight = opts.height - footerHeight
     const textEl: any = {
       classList: { contains: () => false },
-      getBoundingClientRect: () => rectOf(node.top, contentHeight),
+      getBoundingClientRect: () => rectOf(node.top, node.height - footerHeight),
     }
     const footerEl: any = {
       classList: { contains: (name: string) => name === 'message-footer' },
       previousElementSibling: textEl,
-      getBoundingClientRect: () => rectOf(node.top + contentHeight, footerHeight),
+      getBoundingClientRect: () => rectOf(node.top + node.height - footerHeight, footerHeight),
     }
     const contentChildren: any[] = footerHeight > 0 ? [textEl, footerEl] : [textEl]
     const contentEl: any = {
@@ -946,11 +945,16 @@ function setupReadingAnchor() {
     const node: any = {
       id: opts.id ?? '',
       isConnected: opts.isConnected ?? true,
+      pending: opts.pending ?? false,
       classList: { contains: (name: string) => name === 'message-bubble' },
       top: opts.top,
       height: opts.height,
       getBoundingClientRect: () => rectOf(node.top, node.height),
-      querySelector: (selector: string) => (selector === '.message-content' ? contentEl : null),
+      querySelector: (selector: string) => {
+        if (selector === '.message-content') return contentEl
+        if (selector === '[data-md-pending]') return node.pending ? {} : null
+        return null
+      },
     }
     return node
   }
@@ -1239,5 +1243,67 @@ describe('上滑阅读锚定', () => {
     // 补偿目标 1600 + 100 = 1700 被钳回 1600（已到底）→ reconcile 复位按钮
     expect(s.el.scrollTop).toBe(1600)
     expect(s.userScrolledUp.value).toBe(false)
+  })
+
+  it('T14 重映射目标正文异步渲染未完成：不写 scrollTop 不丢锚点，渲染完成后按旧正文下沿对齐', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const live = s.bubble({ id: 'msg_1_assistant', top: 900, height: 500 })
+    s.dom.children = [live]
+    s.state.scrollHeight = 1400
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 自动折叠：旧流式气泡卸载；新气泡（换持久化 id，尾部兜底）挂载，Markdown 正文还没渲染完
+    live.isConnected = false
+    const reply = s.bubble({ id: '100', top: 300, height: 90, footerHeight: 40, pending: true })
+    s.dom.children = [reply]
+    s.state.scrollHeight = 390
+    s.state.scrollTop = 0 // 文档临时不足一屏，浏览器把 scrollTop 钳到顶
+    s.ro.trigger()
+
+    // 不能按空正文的「正文下沿」算 delta（否则被钳到 0 并重采锚点丢掉阅读位置），也不因临时高度不足一屏复位跟随
+    expect(s.el.scrollTop).toBe(0)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    // 正文渲染完成：高度撑起（正文 400 + footer 40，正文下沿 700）
+    reply.pending = false
+    reply.height = 440
+    s.state.scrollHeight = 740
+    s.handleMarkdownRendered()
+
+    // 旧正文下沿视口偏移 1400 - 800 = 600；新正文下沿 700 - scrollTop = 600 → scrollTop = 100
+    expect(s.el.scrollTop).toBe(100)
+    expect(s.userScrolledUp.value).toBe(true)
+    expect(reply.top - s.el.scrollTop).toBe(200)
+  })
+
+  it('T15 等待正文期间发生收缩 scroll：不跳顶不复位，markdown-rendered 后仍对齐', async () => {
+    const s = setupReadingAnchor()
+    await nextTick()
+    const live = s.bubble({ id: 'msg_1_assistant', top: 900, height: 500 })
+    s.dom.children = [live]
+    s.state.scrollHeight = 1400
+    s.state.scrollTop = 800
+    s.handleWheel({ deltaY: -1 } as WheelEvent)
+    s.handleScroll()
+    expect(s.userScrolledUp.value).toBe(true)
+
+    live.isConnected = false
+    const reply = s.bubble({ id: '100', top: 300, height: 90, footerHeight: 40, pending: true })
+    s.dom.children = [reply]
+    s.state.scrollHeight = 390
+    s.state.scrollTop = 0
+    s.handleScroll() // 收缩分支：restore 只置等待标记，不写 scrollTop、不复位
+    expect(s.el.scrollTop).toBe(0)
+    expect(s.userScrolledUp.value).toBe(true)
+
+    reply.pending = false
+    reply.height = 440
+    s.state.scrollHeight = 740
+    s.handleMarkdownRendered()
+    expect(s.el.scrollTop).toBe(100)
+    expect(s.userScrolledUp.value).toBe(true)
   })
 })
