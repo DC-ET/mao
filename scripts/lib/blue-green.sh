@@ -242,6 +242,7 @@ bg_start_port_via_systemd() {
     --property="StandardError=append:${log_file}" \
     --property=Restart=on-failure \
     --property=RestartSec=3 \
+    --property=OOMScoreAdjust=-500 \
     --property=StartLimitIntervalSec=60 \
     --property=StartLimitBurst=5 \
     --setenv="PATH=${PATH}" \
