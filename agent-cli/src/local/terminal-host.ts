@@ -93,8 +93,9 @@ export function sliceUtf8(text: string, maxBytes: number): string[] {
   return chunks.length > 0 ? chunks : [text];
 }
 
-/** 与后端 TerminalManager._detectShell / 桌面端同一条规则。 */
+/** 与桌面终端共用同一口径：win32 → powershell.exe；其它平台 SHELL 优先、darwin /bin/zsh、其余 /bin/bash。 */
 export function detectShell(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return 'powershell.exe';
   if (process.env.SHELL) return process.env.SHELL;
   return platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
 }

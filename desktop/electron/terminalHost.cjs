@@ -15,6 +15,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { detectShell } = require('./terminalShell.cjs')
 const WebSocket = require('ws')
 const { prepareRelayShellPrompt, cleanupRelayShellPrompt } = require('./localShell.cjs')
 
@@ -107,12 +108,6 @@ function userIdFromToken(token) {
   } catch {
     return null
   }
-}
-
-/** 与后端 TerminalManager._detectShell / 桌面 terminalManager 同一条规则。 */
-function detectShell(platform) {
-  if (process.env.SHELL) return process.env.SHELL
-  return platform === 'darwin' ? '/bin/zsh' : '/bin/bash'
 }
 
 function toWsUrl(apiBaseUrl) {

@@ -114,9 +114,12 @@ test('userIdFromToken / detectShell / toWsUrl', () => {
   assert.equal(userIdFromToken('garbage'), null)
   process.env.SHELL = '/bin/fish'
   assert.equal(detectShell('darwin'), '/bin/fish')
+  // Windows 忽略 SHELL（Git Bash 残留可能是 MSYS 路径），默认走 PowerShell
+  assert.equal(detectShell('win32'), 'powershell.exe')
   delete process.env.SHELL
   assert.equal(detectShell('darwin'), '/bin/zsh')
-  assert.equal(detectShell('win32'), '/bin/bash')
+  assert.equal(detectShell('win32'), 'powershell.exe')
+  assert.equal(detectShell('linux'), '/bin/bash')
   assert.equal(toWsUrl('https://mao.example.com/api'), 'wss://mao.example.com/api/ws/terminal-host')
 })
 

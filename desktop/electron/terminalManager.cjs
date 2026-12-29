@@ -1,5 +1,6 @@
 const pty = require('node-pty')
 const os = require('os')
+const { detectShell } = require('./terminalShell.cjs')
 
 class TerminalManager {
   constructor() {
@@ -115,10 +116,7 @@ class TerminalManager {
    * @returns {string}
    */
   _detectShell() {
-    if (process.env.SHELL) {
-      return process.env.SHELL
-    }
-    return process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'
+    return detectShell(process.platform)
   }
 
   /**

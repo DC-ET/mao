@@ -320,13 +320,15 @@ describe('TerminalHost（mao-agent）', () => {
 });
 
 describe('终端主机纯函数与模块图', () => {
-  it('detectShell：SHELL 优先，darwin /bin/zsh，其它 /bin/bash', () => {
+  it('detectShell：win32 走 powershell.exe；其它平台 SHELL 优先，darwin /bin/zsh，其余 /bin/bash', () => {
     const prev = process.env.SHELL;
     process.env.SHELL = '/bin/fish';
     expect(detectShell()).toBe('/bin/fish');
+    expect(detectShell('win32')).toBe('powershell.exe');
     delete process.env.SHELL;
     expect(detectShell('darwin')).toBe('/bin/zsh');
-    expect(detectShell('win32')).toBe('/bin/bash');
+    expect(detectShell('win32')).toBe('powershell.exe');
+    expect(detectShell('linux')).toBe('/bin/bash');
     if (prev != null) process.env.SHELL = prev;
   });
 
