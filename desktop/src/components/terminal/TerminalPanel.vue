@@ -41,7 +41,6 @@
         </svg>
       </button>
       <button
-        v-if="!isTouch"
         class="terminal-header-btn"
         :aria-label="isMaximized ? '还原终端面板' : '最大化终端面板'"
         :title="isMaximized ? '还原终端面板' : '最大化终端面板'"
@@ -159,6 +158,14 @@ import { useTerminalModifiers } from '../../composables/useTerminalModifiers'
 import { useTerminalWS } from '../../composables/useTerminalWS'
 import { useSessionStore } from '../../stores/session'
 import { isTouchTerminal } from '../../utils/terminal-touch'
+import {
+  TERMINAL_DEFAULT_RATIO,
+  TERMINAL_MIN_HEIGHT,
+  computeAvailableHeight,
+  panelHeightFromRatio,
+  parseStoredRatio,
+  ratioFromPanelHeight,
+} from '../../utils/terminal-panel-layout'
 import { encodeKey, type KeyBarAction, type KeyId } from '../../utils/terminal-keys'
 import { extractBufferText } from '../../utils/terminal-buffer-text'
 import { copyText as copyToClipboard } from '../../utils/clipboard'
@@ -197,16 +204,14 @@ const sessionStore = useSessionStore()
 const isTouch = isTouchTerminal()
 
 const panelRef = ref<HTMLElement | null>(null)
-const MIN_HEIGHT = 100
 const MAX_HEIGHT_RATIO = 0.7
-const HEIGHT_KEY = 'mao_terminal_panel_height'
+const RATIO_KEY = 'mao_terminal_panel_height_ratio'
 const KEYBAR_KEY = 'mao_terminal_keybar_visible'
 
-function readStoredNumber(key: string): number | null {
+function readStoredRatio(): number | null {
   try {
     if (typeof localStorage === 'undefined') return null
-    const value = Number(localStorage.getItem(key))
-    return Number.isFinite(value) ? value : null
+    return parseStoredRatio(localStorage.getItem(RATIO_KEY))
   } catch {
     return null
   }
@@ -230,31 +235,44 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-/** 面板可用高度：可视高度减去顶栏与连接横幅，留 8px 呼吸。 */
+function measureTopChrome(): { nav: number; banner: number } {
+  return {
+    nav: document.querySelector('.top-nav')?.getBoundingClientRect().height ?? 0,
+    banner: document.querySelector('.connection-banner')?.getBoundingClientRect().height ?? 0,
+  }
+}
+
+/** 面板当前可用高度：用 visualViewport（软键盘弹起会缩小），只用于运行时钳制。 */
 function computeMaxHeight(): number {
   if (typeof window === 'undefined') return 600
   const viewportH = window.visualViewport?.height ?? window.innerHeight
-  const nav = document.querySelector('.top-nav')?.getBoundingClientRect().height ?? 0
-  const banner = document.querySelector('.connection-banner')?.getBoundingClientRect().height ?? 0
-  return Math.max(MIN_HEIGHT, Math.round(viewportH - nav - banner - 8))
+  const { nav, banner } = measureTopChrome()
+  return computeAvailableHeight(viewportH, nav, banner)
+}
+
+/**
+ * 键盘收起时的基准可用高度（取自 window.innerHeight，不跟 visualViewport 缩小）。
+ * 触屏默认高度与拖动比例都按它换算：软键盘弹起时只做运行时钳制，不写回基准，
+ * 避免「聊天输入框聚焦时打开终端」把键盘态的一半高度记成默认高度。
+ */
+function computeBaseAvailableHeight(): number {
+  if (typeof window === 'undefined') return 600
+  const { nav, banner } = measureTopChrome()
+  return computeAvailableHeight(window.innerHeight, nav, banner)
 }
 
 const maxHeight = ref(computeMaxHeight())
-const storedHeight = isTouch ? readStoredNumber(HEIGHT_KEY) : null
-const panelHeight = ref(
-  isTouch
-    ? (storedHeight != null && storedHeight >= MIN_HEIGHT ? Math.round(storedHeight) : 0)
-    : 300,
-)
+const baseAvailableHeight = ref(isTouch ? computeBaseAvailableHeight() : maxHeight.value)
+const panelHeight = ref(300)
+const heightRatio = ref(isTouch ? (readStoredRatio() ?? TERMINAL_DEFAULT_RATIO) : TERMINAL_DEFAULT_RATIO)
 const isMaximized = ref(false)
 let preMaximizeHeight = 0
 
 const effectiveHeight = computed(() => {
   const max = maxHeight.value
-  if (isMaximized.value) return Math.max(MIN_HEIGHT, max)
-  if (!isTouch) return Math.max(MIN_HEIGHT, Math.min(panelHeight.value, max))
-  const desired = panelHeight.value > 0 ? panelHeight.value : Math.round(max * 0.5)
-  return Math.max(MIN_HEIGHT, Math.min(desired, max))
+  if (isMaximized.value) return Math.max(TERMINAL_MIN_HEIGHT, max)
+  if (!isTouch) return Math.max(TERMINAL_MIN_HEIGHT, Math.min(panelHeight.value, max))
+  return panelHeightFromRatio(baseAvailableHeight.value, heightRatio.value, max)
 })
 
 const keyBarVisible = ref(readStoredBoolean(KEYBAR_KEY, true))
@@ -327,6 +345,8 @@ function handleViewportChange(): void {
   if (open === keyboardOpen) return
   keyboardOpen = open
   maxHeight.value = computeMaxHeight()
+  // 键盘收起时刷新基准可用高度；弹起时保持键盘收起态的基准，默认高度不跟着缩
+  if (!open) baseAvailableHeight.value = computeBaseAvailableHeight()
   debouncedFit()
 }
 
@@ -336,6 +356,7 @@ function handleWindowResize(): void {
     // 键盘只会触发 visualViewport 事件，不会走这里，所以这里可以放心重排。
     keyboardOpen = isKeyboardOpen()
     maxHeight.value = computeMaxHeight()
+    if (!keyboardOpen) baseAvailableHeight.value = computeBaseAvailableHeight()
     handleViewportChange()
     debouncedFit()
     return
@@ -350,14 +371,13 @@ function toggleMaximize(): void {
   maxHeight.value = computeMaxHeight()
   if (isMaximized.value) {
     isMaximized.value = false
-    if (panelHeight.value > maxHeight.value) {
+    if (!isTouch && panelHeight.value > maxHeight.value) {
       panelHeight.value = preMaximizeHeight > 0 ? preMaximizeHeight : Math.round(maxHeight.value * 0.5)
     }
   } else {
     preMaximizeHeight = panelHeight.value
     isMaximized.value = true
   }
-  if (isTouch && panelHeight.value === 0) panelHeight.value = Math.round(maxHeight.value * 0.5)
   nextTick(() => queueFit())
 }
 
@@ -376,9 +396,10 @@ function startResize(e: MouseEvent | TouchEvent) {
   function applyResize(clientY: number) {
     const delta = startY - clientY
     const max = isTouch ? maxHeight.value : Math.min(window.innerHeight * MAX_HEIGHT_RATIO, maxHeight.value)
-    const next = Math.max(MIN_HEIGHT, Math.min(max, startHeight + delta))
+    const next = Math.max(TERMINAL_MIN_HEIGHT, Math.min(max, startHeight + delta))
     isMaximized.value = false
-    panelHeight.value = next
+    if (isTouch) heightRatio.value = ratioFromPanelHeight(next, baseAvailableHeight.value)
+    else panelHeight.value = next
     queueFit()
   }
 
@@ -399,7 +420,7 @@ function startResize(e: MouseEvent | TouchEvent) {
     document.removeEventListener('touchcancel', onUp)
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
-    if (isTouch) writeStorage(HEIGHT_KEY, String(Math.round(panelHeight.value)))
+    if (isTouch) writeStorage(RATIO_KEY, String(heightRatio.value))
   }
 
   document.addEventListener('mousemove', onMove)
@@ -513,9 +534,6 @@ function handleKeyAction(action: KeyBarAction | 'ctrl' | 'alt'): void {
       return
     case 'font-up':
       adjustFontSize(1)
-      return
-    case 'maximize':
-      toggleMaximize()
       return
     case 'hide-keybar':
       keyBarVisible.value = false
@@ -891,9 +909,9 @@ watch(isOpen, async (open) => {
     resetModifiers()
     return
   }
-  if (isTouch && panelHeight.value === 0) panelHeight.value = Math.round(maxHeight.value * 0.5)
   keyboardOpen = isKeyboardOpen()
   maxHeight.value = computeMaxHeight()
+  if (!keyboardOpen) baseAvailableHeight.value = computeBaseAvailableHeight()
   handleViewportChange()
   debouncedFit()
   const session = sessionStore.activeSession
@@ -909,6 +927,7 @@ watch(isOpen, async (open) => {
 
 onMounted(() => {
   maxHeight.value = computeMaxHeight()
+  if (isTouch && !isKeyboardOpen()) baseAvailableHeight.value = computeBaseAvailableHeight()
   window.addEventListener('resize', handleWindowResize)
   document.addEventListener('keydown', handleSearchKeydown)
   if (isTouch) {

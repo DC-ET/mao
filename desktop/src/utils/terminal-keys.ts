@@ -175,7 +175,6 @@ export type KeyBarAction =
   | 'search'
   | 'font-down'
   | 'font-up'
-  | 'maximize'
   | 'hide-keybar'
 
 export interface TerminalKeyDef {

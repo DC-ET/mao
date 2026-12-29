@@ -42,7 +42,6 @@
       <button type="button" class="terminal-keybar-btn terminal-keybar-more-btn" @click="handleMoreAction('search')">搜索</button>
       <button type="button" class="terminal-keybar-btn terminal-keybar-more-btn" aria-label="缩小字号" @click="handleMoreAction('font-down')">A−</button>
       <button type="button" class="terminal-keybar-btn terminal-keybar-more-btn" aria-label="放大字号" @click="handleMoreAction('font-up')">A+</button>
-      <button type="button" class="terminal-keybar-btn terminal-keybar-more-btn" @click="handleMoreAction('maximize')">最大化 / 还原</button>
       <button type="button" class="terminal-keybar-btn terminal-keybar-more-btn" @click="handleMoreAction('hide-keybar')">收起按键条</button>
     </div>
   </div>
@@ -68,7 +67,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 普通按键：父组件按当前 DECCKM / 修饰键编码后走 sendRaw。 */
   key: [id: KeyId]
-  /** 动作键：粘贴、软键盘开关、复制层、搜索、字号、最大化、收起、Ctrl / Alt 粘滞。 */
+  /** 动作键：粘贴、软键盘开关、复制层、搜索、字号、收起、Ctrl / Alt 粘滞。 */
   action: [action: KeyBarAction | 'ctrl' | 'alt']
 }>()
 
