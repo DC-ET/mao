@@ -324,8 +324,8 @@ import {
   User
 } from '@element-plus/icons-vue'
 import appIcon from '../../assets/app-icon-small.png'
-import heroLight from '../../assets/welcome-hero-light.jpg'
-import heroDark from '../../assets/welcome-hero-dark.jpg'
+import heroLight from '../../assets/welcome-hero-light.png'
+import heroDark from '../../assets/welcome-hero-dark.png'
 import GitHubMark from '../../components/common/GitHubMark.vue'
 import feishuLogo from '../../assets/feishu-logo.svg'
 import dingtalkLogo from '../../assets/dingtalk-logo.svg'
