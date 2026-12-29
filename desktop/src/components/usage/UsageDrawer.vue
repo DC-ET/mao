@@ -182,7 +182,9 @@ async function handleRefresh() {
 .drawer-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  /* 标题用 margin-right: auto 把刷新与统计周期顶到右侧，关闭按钮紧随其后停在头部最右；
+     不用 space-between：三个子项时会把刷新按钮摊到中间。 */
+  justify-content: flex-start;
   gap: 12px;
   flex-wrap: wrap;
   min-width: 0;
@@ -199,6 +201,7 @@ async function handleRefresh() {
   font-weight: 600;
   color: var(--aw-ink);
   white-space: nowrap;
+  margin-right: auto;
 }
 
 .drawer-actions {
@@ -228,11 +231,9 @@ async function handleRefresh() {
     row-gap: 6px;
   }
 
-  /* 刷新按钮从周期行挪到标题行右侧，与周期控件不再争宽度 */
-  .drawer-header > .el-tooltip {
-    order: -1;
-    margin-left: auto;
-  }
+  /* 刷新按钮跟随标题行落右：由 .drawer-title 的 margin-right: auto 顶开，无需
+     再单独改 order（el-tooltip 直接把子按钮渲染进头部，旧的 `> .el-tooltip`
+     包装选择器从未命中过）。 */
 
   /* wrap 而非 nowrap：选「自定义」时两个日期选择器独占一行，不和触发器挤在一起 */
   .drawer-actions {

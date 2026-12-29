@@ -96,6 +96,9 @@ async function geometry(page: Page) {
     return {
       viewportW: window.innerWidth,
       closeBtn: box(closeBtnEl),
+      header: box(header),
+      title: box(drawer.querySelector('.drawer-title')),
+      refresh: box(drawer.querySelector('.drawer-refresh')),
       headerSlot: box(drawer.querySelector('.drawer-header')),
       periodLabel: box(drawer.querySelector('.period-label')),
       periodTrigger: box(trigger),
@@ -299,5 +302,25 @@ test.describe('「我的用量」抽屉桌面端布局不回归', () => {
     // 桌面端插槽内容不应越过关闭按钮
     expect(g.headerSlot!.right).toBeLessThanOrEqual(g.closeBtn!.left + 1)
     expect(g.headerOverflowX).toBeLessThanOrEqual(0)
+  })
+
+  test('关闭按钮贴在头部右上角，标题在左、刷新与周期靠右', async ({ page }) => {
+    await setup(page)
+    const g = await geometry(page)
+    // 曾因插槽 `flex: 0 1 auto` 不再撑满整行（只留 36px 右外边距），关闭按钮紧跟
+    // 插槽后停在头部中段，右侧空出一大片。现在它应贴头部右缘（EP header padding 20px）。
+    expect(g.header).not.toBeNull()
+    expect(g.header!.right - g.closeBtn!.right).toBeGreaterThanOrEqual(0)
+    expect(g.header!.right - g.closeBtn!.right).toBeLessThanOrEqual(24)
+    // 标题在左，刷新与周期控件排在关闭按钮左侧
+    expect(g.title!.left - g.header!.left).toBeLessThanOrEqual(24)
+    expect(g.refresh!.right).toBeLessThanOrEqual(g.closeBtn!.left)
+    expect(g.periodTrigger!.right).toBeLessThanOrEqual(g.closeBtn!.left)
+    // 刷新按钮跟在标题之后（没有被摊到中间，也没掉到下一行）
+    expect(g.refresh!.left).toBeGreaterThan(g.title!.right)
+    // 关闭按钮与标题同一行
+    const titleMid = (g.title!.top + g.title!.bottom) / 2
+    const closeMid = (g.closeBtn!.top + g.closeBtn!.bottom) / 2
+    expect(Math.abs(titleMid - closeMid)).toBeLessThanOrEqual(6)
   })
 })

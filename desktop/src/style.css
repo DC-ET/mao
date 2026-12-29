@@ -267,8 +267,10 @@
  * 会因带 [data-v-x] 而匹配不到，规则静默失效（实测 matches=false）。
  *
  * 两处覆盖：
- * ① EP 的 .el-drawer__header 有 `& > :first-child { flex: 1 }`，插槽内容会占满头部全宽，
- *    把默认关闭按钮挤出屏幕（393px 视口实测按钮 left=407）。给插槽内容留出右侧空间。
+ * ① EP 的 .el-drawer__header 有 `& > :first-child { flex: 1 }`，插槽内容撑满头部全宽，
+ *    关闭按钮（头部第二个 flex 子项）自然落在最右。插槽内容必须可收缩（min-width: 0），
+ *    否则宽内容会把关闭按钮挤出屏幕（393px 视口实测按钮 left=407）；窄屏另有
+ *    「关闭按钮绝对定位到右上角」（见下方 @media）兜底。
  *    仅「我的用量」用插槽头部，故只有它吃这条。
  * ② 默认 margin-bottom: 32px 叠加 body 的 20px padding-top，标题与内容之间约 50px。
  *    客户端抽屉统一收成 header 12px + body 8px（约 20px），见下方 .el-drawer 规则。
@@ -303,11 +305,16 @@
   padding-top: 8px;
 }
 
-/* 桌面端同样要防关闭按钮被挤出：插槽内容留出右侧 36px 给按钮 */
+/*
+ * 插槽内容撑满头部剩余宽度（同 EP 默认的 flex: 1，且 min-width: 0 让它可收缩，
+ * 窄视口下不会把关闭按钮挤出屏幕）：标题居左、刷新与统计周期居右，关闭按钮
+ * 作为头部的第二个 flex 子项自然落在最右。
+ * 曾用 flex: 0 1 auto + margin-right: 36px 硬留白，内容不再撑满整行，关闭按钮
+ * 便紧跟在留白后面停在头部中段，右侧空出一大片。
+ */
 .usage-drawer .el-drawer__header > :first-child {
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
-  margin-right: 36px;
 }
 
 /*
@@ -335,12 +342,6 @@
 /* 应用菜单（TopNav）自己的内边距已由 .app-menu 控制，去掉 el-popover 默认留白 */
 .el-popover.app-menu-popper {
   padding: 6px 0;
-}
-
-@media (max-width: 768px) {
-  .usage-drawer .el-drawer__header > :first-child {
-    margin-right: 0;
-  }
 }
 
 /* Capacitor 安卓：立即隐藏 HTML splash，避免与原生 SplashScreen 叠出残留图标。 */
