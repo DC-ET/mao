@@ -1,7 +1,7 @@
 # 崩溃恢复完成后主动释放调度占用（修复自引用部署后「正在结束本轮」长留）技术方案
 
 - 日期：2026-12-29
-- 状态：**设计 / 已评审并修订（2026-12-29），尚未实施**（本文仅为方案，不含代码改动；行号对应工作区与线上 `/opt/mao` 当前版本 `main@5ef31888`，2026-12-29 15:06；该版本已含 `e3db33fe`「回复结束后先交还执行权」。评审时基于工作区 `main@d7f1bedc` 复核，涉及的 `crash-recovery-runner.ts` / `session-dispatch-coordinator.ts` / `app-lifecycle.ts` 与 `5ef31888` 一致）
+- 状态：**已实施（2026-12-29）**（实现见 `backend-ts/src/harness/core/crash-recovery-runner.ts` / `backend-ts/src/app-lifecycle.ts` 及单测；行号对应基线 `main@5ef31888`，评审时基于 `main@d7f1bedc` 复核，相关文件与基线一致）
 - 关联现象：会话 #2576 内让 Agent「再重新部署下前后端服务」，部署完成、回复与复制/点踩栏均已落定后，底部「正在结束本轮…」仍停留较久；任务卡显示已执行 7 步、耗时 8 分 41 秒。
 - 关联文档：`docs/plan/2026-12/2026-12-19-interrupted-tool-call-recovery-technical-design.md`（被中断工具调用的恢复感知，同属自引用部署/崩溃恢复链路）；方向二「自部署命令脱离旧 unit cgroup」见 §10，本期不做。
 
@@ -316,7 +316,7 @@ async (sessionId: number, runId: string, outcome: 'COMPLETED' | 'FAILED' | 'CANC
 
 方向一（本文）修"被中断后的执行权泄漏与收尾卡顿"，方向二修"自部署为什么会被中断、需要恢复续跑"；两者可独立交付，方向一风险与改动面更小，建议先行。
 
-## 11. 实施时仍需注意（评审已定稿）
+## 11. 实施记录（评审已定稿）
 
 1. **旧 runId 字段名（已定）**：`SessionMapper.selectById` 整行经 `toCamel`（`db.ts:77`）返回，键就是 `activeRunId`；用结构断言 `(current as Session & { activeRunId?: string | null }).activeRunId ?? null` 读取，不写 snake_case 兜底，不新增查询。若实施时顺手把 `activeRunId?: string | null` 补进 `harness/deps.ts` 的 `Session` 接口（与既有 `stoppedRunId` / `dispatchRevision` 同区）也可以，但非必需。
 2. **终态判定（已定）**：不依赖 `terminalPhase` 默认值，也不存在 `awaitingHandoff`；`releaseOnce` 内重查 `getSession(sessionId).phase`，仅 `COMPLETED/FAILED/CANCELLED` 才调 `releaseDispatch(sid, recoveredRunId, phase)`，用该 phase 作 outcome；`RESUMING`、仍活跃或读失败均跳过。**注意 `finishExecution` 对已终态/RESUMING 会静默早退**，所以不要用「是否调用过 `finishExecution`」判断，用重查 phase。
