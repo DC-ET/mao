@@ -28,6 +28,9 @@ dist/
 build/
 out/
 test-results/
+# 发布切换临时目录（publish-artifacts.sh 的 dist.new / dist.old，不入库）
+dist.new/
+dist.old/
 
 # Playwright CLI 本地缓存（console/page 快照）
 .playwright-cli/
