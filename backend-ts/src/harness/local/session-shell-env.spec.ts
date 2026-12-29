@@ -64,6 +64,9 @@ describe('SessionShellEnvBuilder', () => {
     expect(env.env.GIT_TOKEN_git_example_com).toBe('git-token');
     expect(env.env.GIT_TOKEN_a_b_c).toBe('other');
     expect(env.env.GIT_TERMINAL_PROMPT).toBe('0');
+    // Windows GCM 非交互 + 清空本机 credential.helper（否则 GCM GUI 抢在 askpass 前弹窗）
+    expect(env.env.GCM_INTERACTIVE).toBe('never');
+    expect(env.env.GIT_CONFIG_PARAMETERS).toBe("'credential.helper'=''");
     // askpass 内容由客户端落盘（LOCAL 无服务端路径）
     expect(env.gitAskpassScript).toContain('GIT_TOKEN_');
     expect(gitTokenEnvKey('git.example.com')).toBe('GIT_TOKEN_git_example_com');
@@ -76,6 +79,8 @@ describe('SessionShellEnvBuilder', () => {
     const env = await builder.build({ userId: 7, sessionId: 42, workspace: null });
     expect(env.gitAskpassScript).toBeNull();
     expect(env.env.GIT_TERMINAL_PROMPT).toBeUndefined();
+    expect(env.env.GCM_INTERACTIVE).toBeUndefined();
+    expect(env.env.GIT_CONFIG_PARAMETERS).toBeUndefined();
   });
 
   it('三级变量最后合并，可覆盖非保留键', async () => {

@@ -71,12 +71,14 @@ describe('ShellSessionManager', () => {
     );
     const session = manager.getOrCreate(11, 'sh-git', 7, dir, { 'git.example.com': 'secret-token' });
     const output = new OutputManager();
-    session.writeStdin('printf "%s\\n" "$GIT_TOKEN_git_example_com" "$GIT_ASKPASS" "$GIT_TERMINAL_PROMPT"\necho __DONE__\n');
+    session.writeStdin('printf "%s\\n" "$GIT_TOKEN_git_example_com" "$GIT_ASKPASS" "$GIT_TERMINAL_PROMPT" "$GCM_INTERACTIVE" "$GIT_CONFIG_PARAMETERS"\necho __DONE__\n');
     const result = await output.readUntilMarker(session, '__DONE__', 5000);
     const lines = result.output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
     expect(lines[0]).toBe('secret-token');
     expect(lines[1]).toContain('git-askpass.sh');
     expect(lines[2]).toBe('0');
+    expect(lines[3]).toBe('never');
+    expect(lines[4]).toBe("'credential.helper'=''");
     manager.close('sh-git');
   });
 
@@ -124,11 +126,14 @@ describe('ShellSessionManager', () => {
     manager.refreshUserEnvironment(session, 8, {});
     await new Promise((resolve) => setTimeout(resolve, 50));
     const output = new OutputManager();
-    session.writeStdin('printf "%s\\n" "${GIT_TOKEN_git_ops_test:-}" "${GIT_TOKEN_git_example_com:-}"\necho __DONE__\n');
+    session.writeStdin('printf "%s\\n" "${GIT_TOKEN_git_ops_test:-}" "${GIT_TOKEN_git_example_com:-}" "${GCM_INTERACTIVE:-}" "${GIT_CONFIG_PARAMETERS:-}" "${GIT_ASKPASS:-}"\necho __DONE__\n');
     const result = await output.readUntilMarker(session, '__DONE__', 5000);
     const lines = result.output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
     expect(lines[0] ?? '').toBe('');
     expect(lines[1] ?? '').toBe('');
+    expect(lines[2] ?? '').toBe('');
+    expect(lines[3] ?? '').toBe('');
+    expect(lines[4] ?? '').toBe('');
     manager.close('sh-refresh-git');
   });
 

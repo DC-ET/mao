@@ -5,6 +5,7 @@ import path from 'node:path';
 import { harnessLog } from '../log.js';
 import { GitCredentialService } from '../../user/git-credential.service.js';
 import { ASKPASS } from '../../file/git-write-operation.service.js';
+import { GIT_ASKPASS_ENV, gitAskpassEnv } from '../../common/git-askpass.js';
 import { isReservedEnvKey, sanitizeInheritedEnv } from '../../common/sensitive-env.js';
 
 /** 已写入 stdin 但尚未读到结束标记的命令。 */
@@ -569,10 +570,10 @@ export class ShellSessionManager {
       writeFileSync(askPassScript, ASKPASS, 'utf8');
       try { chmodSync(askPassScript, 0o700); } catch { /* non-posix */ }
       env.GIT_ASKPASS = askPassScript;
-      env.GIT_TERMINAL_PROMPT = '0';
+      Object.assign(env, gitAskpassEnv());
     } else {
       env.GIT_ASKPASS = null;
-      env.GIT_TERMINAL_PROMPT = null;
+      for (const key of Object.keys(GIT_ASKPASS_ENV)) env[key] = null;
     }
     const deps = this.resolveDepsEnv(depsEnv);
     if (deps) this.applyDepsEnv(env, deps, session.currentPath);
@@ -735,7 +736,7 @@ export class ShellSessionManager {
     if (domainTokenMap && Object.keys(domainTokenMap).length > 0) {
       this.configureGitCredentials(env, uid, conversationId, domainTokenMap);
       initialUserEnvironmentKeys.add('GIT_ASKPASS');
-      initialUserEnvironmentKeys.add('GIT_TERMINAL_PROMPT');
+      for (const key of Object.keys(GIT_ASKPASS_ENV)) initialUserEnvironmentKeys.add(key);
       for (const domain of Object.keys(domainTokenMap)) initialUserEnvironmentKeys.add(GitCredentialService.envVarNameForDomain(domain));
     }
     const deps = this.resolveDepsEnv();
@@ -785,7 +786,7 @@ export class ShellSessionManager {
       chmodSync(askPassScript, 0o700);
     } catch { /* non-posix */ }
     env.GIT_ASKPASS = askPassScript;
-    env.GIT_TERMINAL_PROMPT = '0';
+    Object.assign(env, gitAskpassEnv());
   }
 
   /** 取当前请求的 §5.13 deps env：host 模式无提供者返回 null（零变化）。 */

@@ -35,7 +35,9 @@ function runGit(cwd, args) {
         maxBuffer: MAX_STDOUT_BYTES,
         timeout: gitTimeoutMs(),
         killSignal: 'SIGKILL',
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        // Windows：后台起控制台程序必须隐藏控制台窗口，否则每次调 git 都闪一个黑框
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
       },
       (err, stdout, stderr) => {
         finish({
@@ -453,7 +455,8 @@ function summarizeRepoDir(name, ws) {
   return new Promise((resolve) => {
     const child = spawn('git', ['-c', 'core.quotepath=false', 'status', '--porcelain=v2', '--branch', '-M', '--untracked-files=all'], {
       cwd: dir,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
     })
     let branch
     let changedFileCount = 0

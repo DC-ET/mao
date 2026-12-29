@@ -45,8 +45,8 @@ function gitTimeoutMs(): number {
   return Number.isFinite(override) && override >= 1000 ? override : TIMEOUT_SECONDS * 1000;
 }
 
-// askpass 模板下沉到 common/git-askpass.ts（脚本探针容器侧共用）；此处 re-export 保持既有引用不变。
-import { ASKPASS } from '../common/git-askpass.js';
+// askpass 模板与配套非交互 env 下沉到 common/git-askpass.ts（脚本探针容器侧共用）；此处 re-export 保持既有引用不变。
+import { ASKPASS, gitAskpassEnv } from '../common/git-askpass.js';
 export { ASKPASS };
 
 export interface GitOperationResult {
@@ -663,7 +663,7 @@ export class GitWriteOperationService {
     const tokens = session.sharedWorkspaceId != null
       ? await this.gitTokenResolver.resolveForSession(credentialUserId, session.id ?? null)
       : await this.gitTokenResolver.resolveForAgent(credentialUserId, session.agentId ?? null);
-    const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' };
+    const env: Record<string, string> = gitAskpassEnv();
     if (Object.keys(tokens).length === 0) return env;
     try {
       const script = this.runtimeDataResolver.resolveGitAskpassScript(credentialUserId, session.id!);
@@ -702,7 +702,7 @@ export class GitWriteOperationService {
     return new Promise((resolveP) => {
       const child = spawn('git', ['-c', 'core.quotepath=false', ...args], {
         cwd: repo,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv },
+        env: { ...process.env, ...gitAskpassEnv(), ...extraEnv },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const chunks: Buffer[] = [];

@@ -174,7 +174,8 @@ test('rg 可用时走 rg 分支（execFile 注入成功路径）', (t) => {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'x')
   const calls = []
   const fakeExecFile = (cmd, args, optsOrCb, maybeCb) => {
-    calls.push({ cmd, args })
+    const opts = typeof optsOrCb === 'function' ? null : optsOrCb
+    calls.push({ cmd, args, opts })
     const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb
     if (args[0] === '--version') {
       process.nextTick(() => cb(null, 'ripgrep 14.0.0', ''))
@@ -187,6 +188,8 @@ test('rg 可用时走 rg 分支（execFile 注入成功路径）', (t) => {
     assert.deepEqual(r.files, ['a.txt'])
     assert.ok(calls.length >= 2)
     assert.equal(calls[0].cmd, 'rg')
+    // Windows 上后台起 rg 必须隐藏控制台窗口，避免每次搜索弹黑框
+    assert.ok(calls.every((call) => call.opts && call.opts.windowsHide === true))
   })
 })
 
@@ -200,7 +203,8 @@ test('rg --json 分支：区分命中与上下文并填充 context_before/contex
     { type: 'context', data: { path: { text: 'a.txt' }, line_number: 3, lines: { text: 'after: 11:00\n' } } },
   ].map((event) => JSON.stringify(event)).join('\n') + '\n'
   const fakeExecFile = (cmd, args, optsOrCb, maybeCb) => {
-    calls.push({ cmd, args })
+    const opts = typeof optsOrCb === 'function' ? null : optsOrCb
+    calls.push({ cmd, args, opts })
     const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb
     if (args[0] === '--version') {
       process.nextTick(() => cb(null, 'ripgrep 14.0.0', ''))
@@ -211,6 +215,7 @@ test('rg --json 分支：区分命中与上下文并填充 context_before/contex
   const search = makeSearch(t, { execFileImpl: fakeExecFile })
   return search.handleGrepSearch({ pattern: 'foo', context_lines: 1 }, dir, 42).then((r) => {
     assert.ok(calls[1].args.includes('--json'))
+    assert.ok(calls.every((call) => call.opts && call.opts.windowsHide === true))
     assert.equal(r.matches.length, 1)
     assert.deepEqual(r.matches[0], {
       file: 'a.txt',

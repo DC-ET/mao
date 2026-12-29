@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { executeScriptProbe, type ScriptProbeResult } from '../../signal/script-probe.js';
-import { ASKPASS, gitTokenEnvKey } from '../../common/git-askpass.js';
+import { ASKPASS, gitAskpassEnv, gitTokenEnvKey } from '../../common/git-askpass.js';
 import { isReservedEnvKey } from '../../common/sensitive-env.js';
 import { isUnder } from '../safety/path-sandbox.js';
 import type { ScriptProbeFrameCredentials, ScriptProbeFrameDeps, ScriptProbeFrameEnv } from './runtime-channel-protocol.js';
@@ -126,7 +126,7 @@ function applyScriptCredentials(
       const askpass = writeContainerAskpass(userId);
       if (askpass != null) {
         env.GIT_ASKPASS = askpass;
-        env.GIT_TERMINAL_PROMPT = '0';
+        Object.assign(env, gitAskpassEnv());
       }
     }
   }

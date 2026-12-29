@@ -10,6 +10,11 @@
 >
 > **系统默认兜底（2026-11-12 起）**：管理员可在管理后台按域名配置系统默认 Token；白名单放行且用户未配置
 > 该域时自动注入系统默认（同域用户 Token 优先）。默认 Token 通常为只读，需要写权限仍需自行配置该域凭证。
+>
+> **Windows 非交互（2026-12-29 起）**：注入 `GIT_ASKPASS` 时一并注入 `GIT_TERMINAL_PROMPT=0`、
+> `GCM_INTERACTIVE=never`，并用 `GIT_CONFIG_PARAMETERS` 清空 `credential.helper`，避免 Git for Windows
+> 自带的 Git Credential Manager（GUI 助手）抢在 askpass 之前弹登录框。`GCM_INTERACTIVE` 与 `GIT_CONFIG_*`
+> 已加入平台保留变量，三层环境变量不可配置。
 
 ## 命令选择
 

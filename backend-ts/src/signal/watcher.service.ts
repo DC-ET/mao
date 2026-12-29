@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { formatDateTime } from '../common/json.js';
-import { ASKPASS, gitTokenEnvKey } from '../common/git-askpass.js';
+import { ASKPASS, gitAskpassEnv, gitTokenEnvKey } from '../common/git-askpass.js';
 import { isReservedEnvKey } from '../common/sensitive-env.js';
 import type { OpenRunInput, OpenRunResult, OpenRunService } from '../openapi/open-run.service.js';
 import { OPEN_RUN_MESSAGE_MAX_LENGTH } from '../common/limits.js';
@@ -1385,7 +1385,7 @@ export class WatcherService {
       const askpass = this.writeScriptAskpass(userId, home);
       if (askpass != null) {
         env.GIT_ASKPASS = askpass;
-        env.GIT_TERMINAL_PROMPT = '0';
+        Object.assign(env, gitAskpassEnv());
       }
       credentials.gitTokens = domainTokenMap;
     }

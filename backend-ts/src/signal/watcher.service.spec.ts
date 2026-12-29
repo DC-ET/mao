@@ -2364,6 +2364,8 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     // gitTokens 非空才注入 askpass；落在属主 HOME、权限 0700、内容含 GIT_TOKEN_ 反查逻辑
     expect(call.env.GIT_ASKPASS).toBe(join(home, 'git-askpass.sh'));
     expect(call.env.GIT_TERMINAL_PROMPT).toBe('0');
+    expect(call.env.GCM_INTERACTIVE).toBe('never');
+    expect(call.env.GIT_CONFIG_PARAMETERS).toBe("'credential.helper'=''");
     // 0700 是 POSIX 语义：Windows 宿主 chmod 只切换只读位，statSync 恒 0666，断言不可移植
     if (process.platform !== 'win32') {
       expect(statSync(call.env.GIT_ASKPASS).mode & 0o777).toBe(0o700);
@@ -2382,6 +2384,8 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
       MAO_TOKEN: 'hack',
       ECP_TOKEN: 'hack',
       'GIT_TOKEN_github_com': 'hack',
+      GIT_CONFIG_PARAMETERS: "'credential.helper'='evil'",
+      GCM_INTERACTIVE: 'always',
       PATH: '/evil',
       HOME: '/evil',
       MAO_BASE_URL: 'https://evil.example.com',
@@ -2399,6 +2403,8 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     expect(env.MAO_TOKEN).toBe('mao-jwt');
     expect(env.ECP_TOKEN).toBe('ecp-tok');
     expect(env.GIT_TOKEN_github_com).toBe('gh-tok');
+    expect(env.GCM_INTERACTIVE).toBe('never');
+    expect(env.GIT_CONFIG_PARAMETERS).toBe("'credential.helper'=''");
     expect(env.MAO_BASE_URL).toBe('https://mao.example.com');
     expect(env.CUSTOM_VAR).toBe('v1');
     expect(env.PATH).not.toBe('/evil');
@@ -2430,6 +2436,7 @@ describe('SCRIPT 哨兵凭据 env 注入（2026-11-20）', () => {
     expect(env.GIT_TOKEN_github_com).toBeUndefined();
     expect(env.GIT_ASKPASS).toBeUndefined();
     expect(env.GIT_TERMINAL_PROMPT).toBeUndefined();
+    expect(env.GCM_INTERACTIVE).toBeUndefined();
     // 探针照常出结果：首轮建基线，不算失败
     expect(h.checks).toHaveLength(1);
     expect(h.checks[0]).toMatchObject({ exitCode: 0, changed: 0 });

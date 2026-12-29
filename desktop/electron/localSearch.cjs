@@ -15,7 +15,7 @@ function createLocalSearch({ resolveWorkspacePath, getCurrentWorkspace, execFile
     if (rgAvailable !== null) return rgAvailable
     try {
       await new Promise((resolve, reject) => {
-        execFile('rg', ['--version'], (err) => err ? reject(err) : resolve())
+        execFile('rg', ['--version'], { windowsHide: true }, (err) => err ? reject(err) : resolve())
       })
       rgAvailable = true
     } catch {
@@ -56,7 +56,7 @@ function createLocalSearch({ resolveWorkspacePath, getCurrentWorkspace, execFile
 
   function globWithRg(pattern, scope, headLimit) {
     return new Promise((resolve, reject) => {
-      execFile('rg', ['--files', '--glob', pattern, scope.rgTarget], { cwd: scope.cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
+      execFile('rg', ['--files', '--glob', pattern, scope.rgTarget], { cwd: scope.cwd, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
         if (err && !stdout) return reject(err)
         const lines = (stdout || '').split('\n').filter(Boolean).slice(0, headLimit)
         resolve(lines.map(l => relativizeRgPath(l, scope.cwd)))
@@ -100,7 +100,7 @@ function createLocalSearch({ resolveWorkspacePath, getCurrentWorkspace, execFile
       cmd.push('-e', pattern)
       cmd.push(scope.rgTarget)
 
-      execFile('rg', cmd, { cwd: scope.cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
+      execFile('rg', cmd, { cwd: scope.cwd, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
         if (err && !stdout) return resolve({ matches: [], truncated: false, total_matches: 0 })
 
         const { matches, truncated, totalMatches } = parseRgJsonOutput(

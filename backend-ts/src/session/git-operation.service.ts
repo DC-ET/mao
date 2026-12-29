@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ASKPASS, envVarNameForDomain } from '../file/git-write-operation.service.js';
+import { gitAskpassEnv } from '../common/git-askpass.js';
 import type { GitTokenResolver } from './types.js';
 import { GitCloneErrorFormatter } from './util/git-clone-error-formatter.js';
 import { GitUrlParser } from './util/git-url-parser.js';
@@ -72,7 +73,9 @@ export class GitOperationService {
 
   /** 只注入 GIT_ASKPASS 与各域名的 GIT_TOKEN_<域名>，URL 保持无凭证。 */
   private async credentialEnv(userId: number | null, sessionId: number | null): Promise<NodeJS.ProcessEnv> {
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    // 非交互约束（含 GCM_INTERACTIVE / credential.helper 重置）无论有无 token 都注入：
+    // 无 token 时匿名克隆应直接失败，而不是弹 Windows GCM 登录框挂住。
+    const env: NodeJS.ProcessEnv = { ...process.env, ...gitAskpassEnv() };
     if (userId == null) {
       return env;
     }

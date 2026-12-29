@@ -15,7 +15,7 @@
  * LOCAL 链路不得写/清用户 shell 的 AccessOne 布局。
  */
 
-import { ASKPASS, gitTokenEnvKey } from '../../common/git-askpass.js';
+import { ASKPASS, gitAskpassEnv, gitTokenEnvKey } from '../../common/git-askpass.js';
 import { harnessLog } from '../log.js';
 import type { SessionShellEnv } from '@mao/contracts';
 
@@ -207,8 +207,9 @@ export class SessionShellEnvBuilder {
     for (const key of unset) delete env[key];
     const hasGitTokens = Object.keys(env).some((key) => key.startsWith('GIT_TOKEN_'));
     if (hasGitTokens) {
-      // GIT_TERMINAL_PROMPT=0：凭据走 askpass，禁止 git 在非 tty 下挂起等输入（与 CLOUD 同值）
-      env.GIT_TERMINAL_PROMPT = '0';
+      // 凭据走 askpass，禁止 git 在非 tty 下挂起等输入；同时禁掉 Windows GCM 图形弹窗 /
+      // 本机 credential.helper 抢跑（与 CLOUD 同值）
+      Object.assign(env, gitAskpassEnv());
     }
 
     harnessLog('debug',

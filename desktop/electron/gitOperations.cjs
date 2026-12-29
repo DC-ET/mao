@@ -53,7 +53,9 @@ function runGit(cwd, args, options = {}) {
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
       timeout: gitTimeoutMs(),
       killSignal: 'SIGKILL',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...options.env },
+      // Windows：后台起控制台程序必须隐藏控制台窗口，否则每次调 git 都闪一个黑框
+      windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...options.env },
     }, (error, stdout, stderr) => {
       finish({
         exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,

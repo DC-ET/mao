@@ -6,6 +6,10 @@ describe('sensitive-env', () => {
     expect(isSensitiveChildEnvKey('GIT_TOKEN_git_example_com')).toBe(true);
     expect(isSensitiveChildEnvKey('GIT_ASKPASS')).toBe(true);
     expect(isSensitiveChildEnvKey('GIT_TERMINAL_PROMPT')).toBe(true);
+    expect(isSensitiveChildEnvKey('GCM_INTERACTIVE')).toBe(true);
+    expect(isSensitiveChildEnvKey('GIT_CONFIG_PARAMETERS')).toBe(true);
+    expect(isReservedEnvKey('GCM_INTERACTIVE')).toBe(true);
+    expect(isReservedEnvKey('GIT_CONFIG_PARAMETERS')).toBe(true);
     expect(isSensitiveChildEnvKey('APP_GIT_CREDENTIAL_SECRET')).toBe(true);
     expect(isSensitiveChildEnvKey('JWT_SECRET')).toBe(true);
     expect(isSensitiveChildEnvKey('MYSQL_URL')).toBe(true);

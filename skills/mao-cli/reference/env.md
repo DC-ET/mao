@@ -8,7 +8,7 @@ Agent 执行 Shell（CLOUD 宿主机、容器、桌面 LOCAL、mao-agent 本地�
 
 桌面「设置 → 环境变量」维护用户层；右侧「任务」面板工作区区块维护工作区层（CLOUD、LOCAL 均可）。管理后台「系统设置 → 工具与终端 → Shell 环境变量」同一张卡片维护系统层变量和注入总开关。用户详情「环境变量」Tab 只读查看该用户的用户层与工作区层。
 
-LOCAL 注入的凭据与 CLOUD 同注入面：`MAO_TOKEN`（每条命令前现签的短效 shell JWT）、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`LARKSUITE_CLI_*`、`GIT_TOKEN_*` + `GIT_ASKPASS`（脚本落本机临时目录）、`MAO_BASE_URL`、`MAO_TASK_NAME`、`MAO_SESSION_ID`，以及上述三级变量。容器专属项（`NPM_CONFIG_PREFIX` / `PIP_TARGET` 等 POSIX 路径、虚拟 `HOME`）不注入，本机保留真实的 `HOME` / `PATH` / 原有环境。
+LOCAL 注入的凭据与 CLOUD 同注入面：`MAO_TOKEN`（每条命令前现签的短效 shell JWT）、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`LARKSUITE_CLI_*`、`GIT_TOKEN_*` + `GIT_ASKPASS`（脚本落本机临时目录、权限 0700；Windows 另带 GCM 非交互变量，见 git 模块）、`MAO_BASE_URL`、`MAO_TASK_NAME`、`MAO_SESSION_ID`，以及上述三级变量。容器专属项（`NPM_CONFIG_PREFIX` / `PIP_TARGET` 等 POSIX 路径、虚拟 `HOME`）不注入，本机保留真实的 `HOME` / `PATH` / 原有环境。
 
 ## 口径
 
@@ -20,7 +20,7 @@ LOCAL 注入的凭据与 CLOUD 同注入面：`MAO_TOKEN`（每条命令前现�
 | 更新 | 不传 `--value`，或传入空串，都保留原密文。`--note` 传空串清空备注 |
 | 限额 | 每层最多 50 条；值最长 2048 字节（UTF-8）；备注最长 256 字符 |
 | 变量名 | 字母或下划线开头，仅含字母、数字、下划线，最长 128 |
-| 保留键 | `PATH` / `HOME` / `LD_PRELOAD` / `NODE_OPTIONS` / `BASH_ENV` / `PYTHONPATH` 等，以及 `GIT_TOKEN_` / `MYSQL_` / `APP_` / `MAO_` 前缀。任何一层都不能覆盖平台注入的 `GIT_TOKEN_*`、`MAO_TOKEN`、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`HOME`、`PATH` |
+| 保留键 | `PATH` / `HOME` / `LD_PRELOAD` / `NODE_OPTIONS` / `BASH_ENV` / `PYTHONPATH` 等，以及 `GIT_TOKEN_` / `GIT_CONFIG_` / `MYSQL_` / `APP_` / `MAO_` 前缀；`GCM_INTERACTIVE`、`GIT_ASKPASS`、`GIT_TERMINAL_PROMPT` 同样保留。任何一层都不能覆盖平台注入的 `GIT_TOKEN_*`、`MAO_TOKEN`、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`HOME`、`PATH` |
 | 工作区路径 | 传服务端上的绝对路径，与任务面板显示的一致。服务端用 `path.resolve` 归一；相对路径按后端进程工作目录解析，不要用。空路径会落到全局工作区根，因此 `workspace list` / `workspace create` 必须显式传 `--workspace` |
 
 注入总开关：

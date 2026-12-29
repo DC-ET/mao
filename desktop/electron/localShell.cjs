@@ -56,6 +56,8 @@ const SHELL_ENV_MANAGED_KEYS = [
   'MAO_BROWSER_LIVE_RECORD',
   'GIT_ASKPASS',
   'GIT_TERMINAL_PROMPT',
+  'GCM_INTERACTIVE',
+  'GIT_CONFIG_PARAMETERS',
 ]
 
 /** 环境包是否仍可用：形状合法、会话匹配、未过期。 */
@@ -71,18 +73,20 @@ function isSessionShellEnvUsable(bundle, sessionId, now = Date.now()) {
 
 /**
  * askpass 落盘：内容由服务端下发（`common/git-askpass.ts`），固定写到
- * `askpassDir/askpass-<sessionId>.sh`（0600）。返回绝对路径；失败返回 null。
+ * `askpassDir/askpass-<sessionId>.sh`（0700：POSIX 上 git 经 shell 执行脚本，必须可执行位）。
+ * 返回绝对路径；Windows 返回正斜杠形式（Git for Windows 的 sh 按 MSYS 路径解析更稳）。
+ * 失败返回 null。
  */
 function writeAskpassScript(askpassDir, sessionId, script) {
   if (typeof script !== 'string' || script.trim() === '') return null
   try {
     fs.mkdirSync(askpassDir, { recursive: true, mode: 0o700 })
     const file = path.join(askpassDir, `askpass-${Number(sessionId) || 0}.sh`)
-    fs.writeFileSync(file, script, { mode: 0o600 })
+    fs.writeFileSync(file, script, { mode: 0o700 })
     try {
-      fs.chmodSync(file, 0o600)
+      fs.chmodSync(file, 0o700)
     } catch { /* non-posix */ }
-    return file
+    return isWindowsPlatform() ? file.replace(/\\/g, '/') : file
   } catch {
     return null
   }

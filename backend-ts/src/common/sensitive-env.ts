@@ -6,6 +6,7 @@
 export function isSensitiveChildEnvKey(key: string): boolean {
   if (key.startsWith('GIT_TOKEN_')) return true;
   if (key === 'GIT_ASKPASS' || key === 'GIT_TERMINAL_PROMPT') return true;
+  if (key === 'GCM_INTERACTIVE' || key.startsWith('GIT_CONFIG_')) return true;
   if (key === 'APP_GIT_CREDENTIAL_SECRET') return true;
   if (key === 'JWT_SECRET') return true;
   if (key.startsWith('MYSQL_')) return true;
@@ -35,7 +36,7 @@ export function isSensitiveChildEnvKey(key: string): boolean {
  */
 const RESERVED_ENV_KEYS = new Set([
   // 平台凭据（与 isSensitiveChildEnvKey 对齐）
-  'GIT_ASKPASS', 'GIT_TERMINAL_PROMPT', 'APP_GIT_CREDENTIAL_SECRET', 'JWT_SECRET',
+  'GIT_ASKPASS', 'GIT_TERMINAL_PROMPT', 'GCM_INTERACTIVE', 'APP_GIT_CREDENTIAL_SECRET', 'JWT_SECRET',
   'MAO_TOKEN', 'ECP_TOKEN', 'COMPANY_SSO_TOKEN', 'LARKSUITE_CLI_USER_ACCESS_TOKEN', 'LARKSUITE_CLI_APP_ID',
   // shell / 进程基础键
   'HOME', 'PATH', 'PWD', 'OLDPWD', 'SHELL', 'USER', 'LOGNAME', 'TERM', 'COLORTERM',
@@ -45,7 +46,7 @@ const RESERVED_ENV_KEYS = new Set([
   'MAO_TASK_NAME', 'MAO_DEPS_BIN', 'NPM_CONFIG_PREFIX', 'PIP_TARGET', 'PIP_BREAK_SYSTEM_PACKAGES',
 ]);
 
-const RESERVED_ENV_PREFIXES = ['GIT_TOKEN_', 'MYSQL_', 'APP_', 'MAO_'];
+const RESERVED_ENV_PREFIXES = ['GIT_TOKEN_', 'GIT_CONFIG_', 'MYSQL_', 'APP_', 'MAO_'];
 
 /** 是否为用户不可配置的保留键（精确命中或前缀命中，大小写不敏感）。 */
 export function isReservedEnvKey(key: string): boolean {

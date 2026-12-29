@@ -135,6 +135,15 @@ test('writeAskpassScript 空内容 / 不可写目录返回 null', () => {
   assert.equal(writeAskpassScript(blocker, 7, '#!/bin/bash\n'), null)
 })
 
+test('writeAskpassScript 落盘 0700：POSIX 上 git 经 shell 执行脚本，必须有可执行位', () => {
+  const dir = tmpDir()
+  const script = writeAskpassScript(dir, 7, '#!/bin/bash\necho oauth2\n')
+  assert.ok(script)
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(script).mode & 0o777, 0o700)
+  }
+})
+
 test('isSessionShellEnvUsable 校验会话与过期时间', () => {
   const now = Date.now()
   assert.equal(isSessionShellEnvUsable(bundle({ expiresAt: now + 1000 }), 7, now), true)

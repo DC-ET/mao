@@ -272,6 +272,8 @@ describe('TerminalManager', () => {
     expect(pty.options.env.GIT_TOKEN_git_example_com).toBe('tok');
     expect(pty.options.env.GIT_ASKPASS).toContain('git-askpass.sh');
     expect(pty.options.env.GIT_TERMINAL_PROMPT).toBe('0');
+    expect(pty.options.env.GCM_INTERACTIVE).toBe('never');
+    expect(pty.options.env.GIT_CONFIG_PARAMETERS).toBe("'credential.helper'=''");
 
     const rcPath = join(root, 'users', '3', '.bashrc');
     expect(existsSync(rcPath)).toBe(true);
@@ -642,6 +644,8 @@ describe('TerminalManager', () => {
     // 凭据查询失败不写入 GIT_ASKPASS；继承自 process.env 的敏感键已被剥离
     expect(FakePty.instances[0].options.env.GIT_ASKPASS).toBeUndefined();
     expect(FakePty.instances[0].options.env.GIT_TERMINAL_PROMPT).toBeUndefined();
+    expect(FakePty.instances[0].options.env.GCM_INTERACTIVE).toBeUndefined();
+    expect(FakePty.instances[0].options.env.GIT_CONFIG_PARAMETERS).toBeUndefined();
     expect(FakePty.instances[0].options.env.GIT_TOKEN_git_example_com).toBeUndefined();
     expect(FakePty.instances[0].options.env.APP_GIT_CREDENTIAL_SECRET).toBeUndefined();
   });

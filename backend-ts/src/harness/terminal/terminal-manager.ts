@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { harnessLog } from '../log.js';
 import { GitCredentialService } from '../../user/git-credential.service.js';
 import { ASKPASS } from '../../file/git-write-operation.service.js';
+import { gitAskpassEnv } from '../../common/git-askpass.js';
 import type { GitTokenResolver } from '../../session/types.js';
 import { RemoteTerminal, nodePtyFactory, type PtyFactory, type RemoteTerminalInfo } from './remote-terminal.js';
 import { sanitizeInheritedEnv } from '../../common/sensitive-env.js';
@@ -564,7 +565,7 @@ export class TerminalManager {
       chmodSync(askPassScript, 0o700);
     } catch { /* non-posix */ }
     env.GIT_ASKPASS = askPassScript;
-    env.GIT_TERMINAL_PROMPT = '0';
+    Object.assign(env, gitAskpassEnv());
   }
 
   private ensureDefaultRc(home: string): void {
