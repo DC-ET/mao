@@ -564,6 +564,18 @@ describe('stage / unstage', () => {
     expect((recorded[1] as any).result).toMatchObject({ operation: 'stage', success: true, repoPath: 'sub-repo' })
   })
 
+  it('LOCAL stage 不等待活动审计落库：慢审计不影响操作结果返回与列表刷新', async () => {
+    let releasePost: (value: unknown) => void = () => {}
+    vi.mocked(api.post).mockImplementationOnce(() => new Promise((resolve) => { releasePost = resolve }) as any)
+    const gitStage = vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' }))
+    ;(globalThis as any).window = { electronAPI: { gitStage } }
+
+    const result = await createLocalGitProvider('/tmp/ws', '7').stage(['a.ts'])
+    expect(result.success).toBe(true)
+    expect(vi.mocked(api.post)).toHaveBeenCalledTimes(1)
+    releasePost({ code: 0, data: {} })
+  })
+
   it('LOCAL unstage 走 gitUnstage IPC，失败 / 抛错也记活动', async () => {
     const gitUnstage = vi.fn(async () => ({ success: false, operation: 'unstage', error: '没有可取消暂存的更改' }))
     ;(globalThis as any).window = { electronAPI: { gitUnstage } }

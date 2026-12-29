@@ -398,8 +398,11 @@ const {
   unstagedFiles,
   stagingSupported,
   remoteLoading: gitRemoteLoading,
+  refresh: refreshGit,
   refreshRemote: refreshGitRemote,
   refreshWithRemoteConfirmation: refreshGitWithRemote,
+  optimisticStage,
+  optimisticUnstage,
 } = useGitStatus(statusProviderRef, { enabled: gitEnabled, confirmRemote })
 
 const manager = useGitManager(statusProviderRef)
@@ -593,13 +596,23 @@ function handleDiscard(paths: string[] | null, expectedDigest?: string) {
   void run('discard', paths, expectedDigest).then(() => handleRefreshAll())
 }
 
+/** 暂存 / 取消暂存只改本地 index：点击即乐观移动两区清单，操作结束后只做本地状态校正。 */
+async function refreshAfterStaging() {
+  emit('git-changed')
+  if (gitEnabled.value) await refreshGit()
+}
+
 /** 暂存 / 取消暂存（GitChangeList 的行内、分组头与右键入口）：成功或失败都刷新以展示真实 index 状态 */
 function handleStage(paths: string[] | null) {
-  void run('stage', paths).then(() => handleRefreshAll())
+  if (!statusProviderRef.value || operation.value) return
+  optimisticStage(paths)
+  void run('stage', paths).then(() => refreshAfterStaging())
 }
 
 function handleUnstage(paths: string[] | null) {
-  void run('unstage', paths).then(() => handleRefreshAll())
+  if (!statusProviderRef.value || operation.value) return
+  optimisticUnstage(paths)
+  void run('unstage', paths).then(() => refreshAfterStaging())
 }
 
 function handleOpenCommitDiff(payload: { hash: string; file: GitChangedFile }) {

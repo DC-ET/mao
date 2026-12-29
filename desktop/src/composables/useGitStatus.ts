@@ -1,5 +1,6 @@
 import { ref, watch, type Ref } from 'vue'
 import type { WorkspaceGitProvider } from './workspace-git-provider'
+import { collectPendingPaths, optimisticStageFiles, optimisticUnstageFiles } from '../utils/git-manager'
 import type { GitChangedFile, GitStatusResult } from '../types/git'
 
 export function useGitStatus(
@@ -46,6 +47,31 @@ export function useGitStatus(
     stagedFiles.value = []
     unstagedFiles.value = []
     stagingSupported.value = false
+  }
+
+  function applyOptimisticLists(staged: GitChangedFile[], unstaged: GitChangedFile[]) {
+    stagedFiles.value = staged
+    unstagedFiles.value = unstaged
+    // 「变更 N」优先读 status.changedFileCount：不更新会在本地状态校正前停留在旧值
+    if (status.value?.isGit) {
+      status.value = { ...status.value, changedFileCount: collectPendingPaths(staged, unstaged).length }
+    }
+  }
+
+  /**
+   * 暂存 / 取消暂存点击后的即时两区移动（仅展示层乐观更新，不落盘）；
+   * 调用方随后必须用 refresh()（本地 getStatus，不 fetch）校正为权威结果。
+   */
+  function optimisticStage(paths: string[] | null) {
+    if (!stagingSupported.value) return
+    const next = optimisticStageFiles(stagedFiles.value, unstagedFiles.value, paths)
+    applyOptimisticLists(next.stagedFiles, next.unstagedFiles)
+  }
+
+  function optimisticUnstage(paths: string[] | null) {
+    if (!stagingSupported.value) return
+    const next = optimisticUnstageFiles(stagedFiles.value, unstagedFiles.value, paths)
+    applyOptimisticLists(next.stagedFiles, next.unstagedFiles)
   }
 
   async function load(remote: boolean): Promise<boolean> {
@@ -101,6 +127,20 @@ export function useGitStatus(
    * 时一律放弃确认。否则会拿「旧仓库 isGit=true」去对新 provider 发 refresh，
    * 多仓库工作区里正好落到根目录 → 后端报「当前工作区不是 Git 仓库」。
    */
+  /**
+   * 远端确认失败：保留本地已加载状态与变更清单，只把失败原因写到状态上，
+   * 供徽标显示真实原因；不能整体替换成 emptyStatus（会误报成「不是 Git 仓库」）。
+   */
+  function markRemoteConfirmFailed(message: string) {
+    const latest = status.value
+    if (!latest?.isGit) return
+    status.value = {
+      ...latest,
+      remoteStatusAvailable: false,
+      remoteStatusError: message,
+    }
+  }
+
   async function loadWithRemoteConfirmation() {
     const providerBefore = provider.value
     const applied = await refresh()
@@ -114,10 +154,16 @@ export function useGitStatus(
     try {
       const result = await p.refreshStatus()
       if (seq !== confirmSeq) return
+      if (result.error) {
+        markRemoteConfirmFailed(result.error)
+        return
+      }
       applyStatus(result)
-    } catch {
-      // 远端确认失败保留本地状态：ahead/behind 与徽标沿用缓存口径，fetch 失败原因
-      // 由后端 status.remoteStatusError 承载（refreshStatus 自身不抛业务异常）。
+    } catch (e: any) {
+      // 远端确认失败保留本地状态：ahead/behind 沿用缓存口径，fetch 失败原因写入 remoteStatusError。
+      if (seq === confirmSeq) {
+        markRemoteConfirmFailed(e?.message || '刷新 Git 远端状态失败')
+      }
     } finally {
       if (seq === confirmSeq) remoteLoading.value = false
     }
@@ -156,5 +202,7 @@ export function useGitStatus(
     refresh,
     refreshRemote,
     refreshWithRemoteConfirmation: loadWithRemoteConfirmation,
+    optimisticStage,
+    optimisticUnstage,
   }
 }

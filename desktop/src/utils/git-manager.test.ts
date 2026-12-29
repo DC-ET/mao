@@ -3,8 +3,10 @@ import {
   buildGitTree,
   collectDirPaths,
   collectPendingPaths,
+  collectStageNodePaths,
   collectTreeFilePaths,
   formatRelativeTime,
+  GIT_NODE_PATH_LIMIT,
   gitDiscardDigest,
   gitMergeRequestDisabledReason,
   gitPullDisabledReason,
@@ -14,13 +16,15 @@ import {
   inferDefaultTargetBranch,
   isValidBranchName,
   isValidStashRef,
+  optimisticStageFiles,
+  optimisticUnstageFiles,
   parseBranchLine,
   parseRefsDecorations,
   parseStashLine,
   sanitizeRemoteUrl,
   splitUpstream,
 } from './git-manager'
-import type { GitChangedFile } from '../types/git'
+import type { GitChangedFile, GitTreeNode } from '../types/git'
 
 describe('parseRefsDecorations', () => {
   it('拆分 HEAD -> main、远端与 tag 并分类', () => {
@@ -395,6 +399,39 @@ describe('discard helpers', () => {
   })
 })
 
+describe('collectStageNodePaths（目录暂存路径收集）', () => {
+  const fileNode = (path: string): GitTreeNode => ({
+    kind: 'file',
+    name: path.split('/').pop() || path,
+    path,
+    file: { path, changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: false },
+  })
+
+  it('文件节点返回自身路径，不受目录上限影响', () => {
+    expect(collectStageNodePaths(fileNode('root.txt'))).toEqual({ paths: ['root.txt'], tooMany: false })
+  })
+
+  it('目录节点收集子树全部文件路径；超过上限标记 tooMany，恰好等于上限不标记', () => {
+    const dir = (count: number): GitTreeNode => ({
+      kind: 'dir',
+      name: 'big',
+      path: 'big',
+      children: Array.from({ length: count }, (_, idx) => fileNode(`big/f${idx}.txt`)),
+    })
+    const over = collectStageNodePaths(dir(GIT_NODE_PATH_LIMIT + 1))
+    expect(over.tooMany).toBe(true)
+    expect(over.paths).toHaveLength(GIT_NODE_PATH_LIMIT + 1)
+    expect(over.paths[0]).toBe('big/f0.txt')
+
+    const atLimit = collectStageNodePaths(dir(GIT_NODE_PATH_LIMIT))
+    expect(atLimit.tooMany).toBe(false)
+    expect(atLimit.paths).toHaveLength(GIT_NODE_PATH_LIMIT)
+
+    const customLimit = collectStageNodePaths(dir(3), 2)
+    expect(customLimit.tooMany).toBe(true)
+  })
+})
+
 describe('collectPendingPaths（暂存区与未暂存区并集）', () => {
   const file = (path: string, staged?: boolean): GitChangedFile => ({
     path, changeType: 'MODIFIED', insertions: 0, deletions: 0, staged,
@@ -415,6 +452,79 @@ describe('collectPendingPaths（暂存区与未暂存区并集）', () => {
     const paths = collectPendingPaths([file('src/b.ts', true)], [file('a.txt'), file('中文.png')])
     expect(await gitDiscardDigest(paths))
       .toBe('b725ad5be7af285c2495ae3c1689c6e2bd2cdd13c515da0c48dcc1a609d24061')
+  })
+})
+
+describe('optimisticStageFiles / optimisticUnstageFiles（暂存点击乐观更新）', () => {
+  const entry = (
+    path: string,
+    overrides: Partial<GitChangedFile> = {},
+  ): GitChangedFile => ({
+    path,
+    changeType: 'MODIFIED',
+    insertions: 1,
+    deletions: 0,
+    staged: false,
+    ...overrides,
+  })
+
+  it('暂存指定路径：从未暂存区移入暂存区，untracked 清零并标 staged', () => {
+    const staged = [entry('a.ts', { staged: true })]
+    const unstaged = [
+      entry('b.ts', { untracked: true, changeType: 'CREATED' }),
+      entry('c.ts'),
+    ]
+    const next = optimisticStageFiles(staged, unstaged, ['b.ts'])
+    expect(next.stagedFiles.map((f) => f.path)).toEqual(['a.ts', 'b.ts'])
+    expect(next.stagedFiles[1]).toMatchObject({ staged: true, untracked: false, changeType: 'CREATED' })
+    expect(next.unstagedFiles.map((f) => f.path)).toEqual(['c.ts'])
+    // 不修改入参对象
+    expect(unstaged[0].staged).toBe(false)
+  })
+
+  it('暂存同路径两区并存：目标分区合并增删统计，未暂存区移除该路径', () => {
+    const staged = [entry('same.ts', { staged: true, insertions: 2, deletions: 1 })]
+    const unstaged = [entry('same.ts', { insertions: 3, deletions: 4 })]
+    const next = optimisticStageFiles(staged, unstaged, ['same.ts'])
+    expect(next.stagedFiles).toHaveLength(1)
+    expect(next.stagedFiles[0]).toMatchObject({ staged: true, insertions: 5, deletions: 5, untracked: false })
+    expect(next.unstagedFiles).toEqual([])
+  })
+
+  it('暂存全部（paths=null）：未暂存区清空，路径全部进入暂存区', () => {
+    const staged = [entry('a.ts', { staged: true, oldPath: 'old-a.ts', changeType: 'RENAMED' })]
+    const unstaged = [entry('a.ts', { insertions: 2 }), entry('b.ts')]
+    const next = optimisticStageFiles(staged, unstaged, null)
+    expect(next.stagedFiles.map((f) => f.path)).toEqual(['a.ts', 'b.ts'])
+    expect(next.stagedFiles[0]).toMatchObject({ oldPath: 'old-a.ts', insertions: 3, staged: true })
+    expect(next.unstagedFiles).toEqual([])
+  })
+
+  it('取消暂存指定路径：从暂存区移回未暂存区，合并同路径改动并保留 oldPath', () => {
+    const staged = [
+      entry('rename.ts', { staged: true, oldPath: 'old.ts', changeType: 'RENAMED', insertions: 1 }),
+      entry('keep.ts', { staged: true }),
+    ]
+    const unstaged = [entry('rename.ts', { insertions: 2, deletions: 1 })]
+    const next = optimisticUnstageFiles(staged, unstaged, ['rename.ts'])
+    expect(next.stagedFiles.map((f) => f.path)).toEqual(['keep.ts'])
+    expect(next.unstagedFiles).toHaveLength(1)
+    expect(next.unstagedFiles[0]).toMatchObject({
+      path: 'rename.ts',
+      oldPath: 'old.ts',
+      staged: false,
+      insertions: 3,
+      deletions: 1,
+    })
+  })
+
+  it('取消暂存全部（paths=null）：暂存区清空，路径全部回到未暂存区', () => {
+    const staged = [entry('a.ts', { staged: true }), entry('b.ts', { staged: true, untracked: false })]
+    const unstaged = [entry('b.ts', { untracked: true })]
+    const next = optimisticUnstageFiles(staged, unstaged, null)
+    expect(next.stagedFiles).toEqual([])
+    expect(next.unstagedFiles.map((f) => f.path)).toEqual(['b.ts', 'a.ts'])
+    expect(next.unstagedFiles[0]).toMatchObject({ staged: false, untracked: true, insertions: 2 })
   })
 })
 

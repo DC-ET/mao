@@ -51,9 +51,9 @@
           <span class="del">-{{ node.file.deletions }}</span>
         </template>
       </span>
-      <!-- 行内暂存 / 取消暂存：仅文件行（目录走右键菜单与分组头） -->
+      <!-- 行内暂存 / 取消暂存：文件与目录行均可（目录提交子树全部文件） -->
       <button
-        v-if="stageAction && node.kind === 'file'"
+        v-if="stageAction"
         class="git-stage-btn"
         :class="`is-${stageAction}`"
         :disabled="!!stageDisabledReason"
@@ -137,6 +137,9 @@ const emit = defineEmits<{
 
 const stageActionLabel = computed(() => {
   const path = props.node.kind === 'file' ? props.node.path : props.node.path || props.node.name
+  if (props.node.kind === 'dir') {
+    return props.stageAction === 'unstage' ? `取消暂存目录 ${path}` : `暂存目录 ${path}`
+  }
   return props.stageAction === 'unstage' ? `取消暂存 ${path}` : `暂存 ${path}`
 })
 
@@ -349,6 +352,11 @@ function typeClass(type: string) {
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s, color 0.12s;
+}
+
+/* 目录行没有 +N -N 区撑开，暂存按钮靠自身右对齐到行尾 */
+.git-node-row.is-dir .git-stage-btn {
+  margin-left: auto;
 }
 
 .git-node-row:hover .git-discard-btn,

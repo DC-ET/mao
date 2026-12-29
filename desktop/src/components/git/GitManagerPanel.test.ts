@@ -23,8 +23,11 @@ const state = vi.hoisted(() => ({
   calls: [] as string[],
   callArgs: [] as unknown[][],
   refreshReposCalls: 0,
+  refreshCalls: 0,
   refreshRemoteCalls: 0,
   refreshLoadedViewsCalls: 0,
+  optimisticStageCalls: [] as Array<string[] | null>,
+  optimisticUnstageCalls: [] as Array<string[] | null>,
   isRootGit: false,
   multiRepoMode: false,
   selectedRepoPath: '',
@@ -165,8 +168,11 @@ vi.mock('../../composables/useGitStatus', async () => {
       unstagedFiles: ref(state.files),
       stagingSupported: ref(state.stagingSupported),
       remoteLoading: ref(false),
+      refresh: async () => { state.refreshCalls += 1 },
       refreshRemote: async () => { state.refreshRemoteCalls += 1 },
       refreshWithRemoteConfirmation: async () => { state.refreshRemoteCalls += 1 },
+      optimisticStage: (paths: string[] | null) => { state.optimisticStageCalls.push(paths) },
+      optimisticUnstage: (paths: string[] | null) => { state.optimisticUnstageCalls.push(paths) },
     }),
   }
 })
@@ -253,8 +259,11 @@ beforeEach(() => {
   state.calls = []
   state.callArgs = []
   state.refreshReposCalls = 0
+  state.refreshCalls = 0
   state.refreshRemoteCalls = 0
   state.refreshLoadedViewsCalls = 0
+  state.optimisticStageCalls = []
+  state.optimisticUnstageCalls = []
   state.loadBranchesCalls = 0
   state.loadRemotesCalls = 0
   state.isRootGit = false
@@ -624,17 +633,29 @@ describe('GitManagerPanel 暂存区：两分区接线与并集计数', () => {
     app.unmount()
   })
 
-  it('暂存 / 取消暂存事件转发到 run 并全量刷新', async () => {
+  it('暂存 / 取消暂存：点击立即乐观移动，操作后只本地校正（不 fetch、不重载视图）', async () => {
     state.status = { isGit: false }
     const { host, app } = mountPanel()
     await nextTick()
+
     mockBtn(host, 'mock-stage-all').click()
+    expect(state.optimisticStageCalls).toEqual([null])
+    expect(state.calls).toEqual(['stage'])
     await settle()
+    expect(state.refreshCalls).toBe(1)
+    expect(state.refreshRemoteCalls).toBe(0)
+    expect(state.refreshLoadedViewsCalls).toBe(0)
+    expect(state.refreshReposCalls).toBe(0)
+
     mockBtn(host, 'mock-unstage-all').click()
+    expect(state.optimisticUnstageCalls).toEqual([null])
     await settle()
     expect(state.calls).toEqual(['stage', 'unstage'])
     expect(state.callArgs).toEqual([[null], [null]])
-    expect(state.refreshReposCalls).toBe(2)
+    expect(state.refreshCalls).toBe(2)
+    expect(state.refreshRemoteCalls).toBe(0)
+    expect(state.refreshLoadedViewsCalls).toBe(0)
+    expect(state.refreshReposCalls).toBe(0)
     app.unmount()
   })
 })

@@ -317,11 +317,131 @@ export function collectPendingPaths(staged: GitChangedFile[], unstaged: GitChang
   return [...paths].sort()
 }
 
+/** 暂存 / 取消暂存乐观移动后的两区清单。 */
+export interface GitOptimisticStagingResult {
+  stagedFiles: GitChangedFile[]
+  unstagedFiles: GitChangedFile[]
+}
+
+function mergeStagedEntry(existing: GitChangedFile | undefined, moved: GitChangedFile): GitChangedFile {
+  if (!existing) return { ...moved, staged: true, untracked: false }
+  return {
+    ...existing,
+    ...moved,
+    path: moved.path,
+    oldPath: moved.oldPath ?? existing.oldPath,
+    insertions: (existing.insertions ?? 0) + (moved.insertions ?? 0),
+    deletions: (existing.deletions ?? 0) + (moved.deletions ?? 0),
+    binary: Boolean(existing.binary || moved.binary),
+    staged: true,
+    untracked: false,
+  }
+}
+
+function mergeUnstagedEntry(existing: GitChangedFile | undefined, moved: GitChangedFile): GitChangedFile {
+  if (!existing) return { ...moved, staged: false }
+  return {
+    ...existing,
+    ...moved,
+    path: moved.path,
+    oldPath: existing.oldPath ?? moved.oldPath,
+    insertions: (existing.insertions ?? 0) + (moved.insertions ?? 0),
+    deletions: (existing.deletions ?? 0) + (moved.deletions ?? 0),
+    binary: Boolean(existing.binary || moved.binary),
+    staged: false,
+    untracked: Boolean(existing.untracked || moved.untracked),
+  }
+}
+
+/**
+ * 暂存 / 取消暂存点击后的乐观两区移动：
+ * - paths === null 表示全部，否则只移动命中路径；
+ * - 目标分区已有同路径条目时合并增删统计（同路径两区并存 / 部分暂存）；
+ * - 结果只用于即时展示，随后仍以本地 getStatus 校正。
+ */
+export function optimisticStageFiles(
+  staged: GitChangedFile[],
+  unstaged: GitChangedFile[],
+  paths: string[] | null,
+): GitOptimisticStagingResult {
+  const targets = paths === null ? null : new Set(paths)
+  const movedByPath = new Map<string, GitChangedFile>()
+  const remainingUnstaged: GitChangedFile[] = []
+  for (const file of unstaged) {
+    if (targets === null || targets.has(file.path)) movedByPath.set(file.path, file)
+    else remainingUnstaged.push(file)
+  }
+  const nextStaged: GitChangedFile[] = []
+  const consumed = new Set<string>()
+  for (const file of staged) {
+    const moved = movedByPath.get(file.path)
+    if (moved) {
+      nextStaged.push(mergeStagedEntry(file, moved))
+      consumed.add(file.path)
+    } else {
+      nextStaged.push(file)
+    }
+  }
+  for (const file of unstaged) {
+    const moved = movedByPath.get(file.path)
+    if (!moved || consumed.has(file.path)) continue
+    nextStaged.push(mergeStagedEntry(undefined, moved))
+    consumed.add(file.path)
+  }
+  return { stagedFiles: nextStaged, unstagedFiles: remainingUnstaged }
+}
+
+/** 取消暂存的乐观两区移动（与 optimisticStageFiles 对称）。 */
+export function optimisticUnstageFiles(
+  staged: GitChangedFile[],
+  unstaged: GitChangedFile[],
+  paths: string[] | null,
+): GitOptimisticStagingResult {
+  const targets = paths === null ? null : new Set(paths)
+  const movedByPath = new Map<string, GitChangedFile>()
+  const remainingStaged: GitChangedFile[] = []
+  for (const file of staged) {
+    if (targets === null || targets.has(file.path)) movedByPath.set(file.path, file)
+    else remainingStaged.push(file)
+  }
+  const nextUnstaged: GitChangedFile[] = []
+  const consumed = new Set<string>()
+  for (const file of unstaged) {
+    const moved = movedByPath.get(file.path)
+    if (moved) {
+      nextUnstaged.push(mergeUnstagedEntry(file, moved))
+      consumed.add(file.path)
+    } else {
+      nextUnstaged.push(file)
+    }
+  }
+  for (const file of staged) {
+    const moved = movedByPath.get(file.path)
+    if (!moved || consumed.has(file.path)) continue
+    nextUnstaged.push(mergeUnstagedEntry(undefined, moved))
+    consumed.add(file.path)
+  }
+  return { stagedFiles: remainingStaged, unstagedFiles: nextUnstaged }
+}
+
+/** 目录级暂存 / 取消暂存一次最多提交的路径数（与后端 / Electron 的显式路径上限一致） */
+export const GIT_NODE_PATH_LIMIT = 1000
+
 /** 收集节点下全部文件路径（目录撤销：服务端只认文件路径，目录节点本身不在变更集里）。 */
 export function collectTreeFilePaths(node: GitTreeNode, out: string[] = []): string[] {
   if (node.kind === 'file') out.push(node.file.path)
   else for (const child of node.children) collectTreeFilePaths(child, out)
   return out
+}
+
+/** 目录 / 文件节点暂存动作要提交的路径集合，以及目录是否超过显式路径上限。 */
+export function collectStageNodePaths(
+  node: GitTreeNode,
+  limit: number = GIT_NODE_PATH_LIMIT,
+): { paths: string[]; tooMany: boolean } {
+  if (node.kind === 'file') return { paths: [node.file.path], tooMany: false }
+  const paths = collectTreeFilePaths(node)
+  return { paths, tooMany: paths.length > limit }
 }
 
 /**

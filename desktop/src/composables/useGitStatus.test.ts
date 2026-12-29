@@ -351,3 +351,58 @@ describe('useGitStatus 暂存区字段', () => {
     expect(s.stagingSupported.value).toBe(false)
   })
 })
+
+describe('useGitStatus 乐观暂存更新', () => {
+  const file = (path: string, overrides: Partial<GitChangedFile> = {}): GitChangedFile => ({
+    path,
+    changeType: 'MODIFIED',
+    insertions: 1,
+    deletions: 0,
+    ...overrides,
+  })
+
+  async function ready() {
+    const initial = status({
+      stagingSupported: true,
+      files: [],
+      stagedFiles: [file('keep.ts', { staged: true })],
+      unstagedFiles: [
+        file('a.ts', { staged: false, untracked: true, changeType: 'CREATED' }),
+        file('b.ts', { staged: false }),
+      ],
+      changedFileCount: 3,
+    })
+    const { provider } = fakeProvider({ getStatus: vi.fn(async () => initial) })
+    const s = useGitStatus(ref(provider))
+    await settle()
+    return s
+  }
+
+  it('optimisticStage 立即把文件移入暂存区并更新变更计数（不发请求）', async () => {
+    const s = await ready()
+    s.optimisticStage(['a.ts'])
+    expect(s.stagedFiles.value.map((f) => f.path)).toEqual(['keep.ts', 'a.ts'])
+    expect(s.stagedFiles.value[1]).toMatchObject({ staged: true, untracked: false })
+    expect(s.unstagedFiles.value.map((f) => f.path)).toEqual(['b.ts'])
+    expect(s.status.value?.changedFileCount).toBe(3)
+  })
+
+  it('optimisticUnstage 立即把文件移回未暂存区；支持全部 paths=null', async () => {
+    const s = await ready()
+    s.optimisticUnstage(null)
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value.map((f) => f.path)).toEqual(['a.ts', 'b.ts', 'keep.ts'])
+    expect(s.status.value?.changedFileCount).toBe(3)
+  })
+
+  it('暂存区能力不可用（旧端）时乐观更新不生效', async () => {
+    const { provider } = fakeProvider({
+      getStatus: vi.fn(async () => status({ files: [file('old.ts')] })),
+    })
+    const s = useGitStatus(ref(provider))
+    await settle()
+    s.optimisticStage(null)
+    expect(s.stagedFiles.value).toEqual([])
+    expect(s.unstagedFiles.value.map((f) => f.path)).toEqual(['old.ts'])
+  })
+})

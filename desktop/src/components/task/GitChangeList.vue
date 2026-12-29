@@ -222,17 +222,21 @@ import {
   buildGitTree,
   collectDirPaths,
   collectPendingPaths,
+  collectStageNodePaths,
   collectTreeFilePaths,
   gitDiscardDigest,
   gitDiscardDisabledReason,
   gitPullDisabledReason,
   gitPushDisabledReason,
   gitStageDisabledReason,
+  GIT_NODE_PATH_LIMIT,
   type GitStageAction,
 } from '../../utils/git-manager'
 
-/** 目录撤销一次最多提交的路径数（与后端 / Electron 的显式路径上限一致） */
-const MAX_DISCARD_PATHS = 1000
+/** 目录级操作（撤销 / 暂存 / 取消暂存）一次最多提交的路径数（与后端 / Electron 的显式路径上限一致） */
+const MAX_NODE_PATHS = GIT_NODE_PATH_LIMIT
+/** 目录暂存路径超上限时的统一提示（右键菜单与行内按钮同口径） */
+const DIR_TOO_MANY_PATHS_MESSAGE = '该目录改动过多，请使用分区的「暂存全部更改 / 取消暂存全部更改」'
 
 const props = defineProps<{
   /** 未暂存清单（新端 = unstagedFiles；降级（旧端）时仍是旧 files 清单） */
@@ -544,7 +548,7 @@ async function discardNode(node: GitTreeNode) {
   }
   const paths = collectTreeFilePaths(node)
   if (paths.length === 0) return
-  if (paths.length > MAX_DISCARD_PATHS) {
+  if (paths.length > MAX_NODE_PATHS) {
     ElMessage.warning('该目录改动过多，请使用撤销全部')
     return
   }
@@ -557,15 +561,34 @@ function handleContextDiscard() {
   if (ctxMenu.node) void discardNode(ctxMenu.node)
 }
 
-/** 行内暂存 / 取消暂存：只有文件行有按钮，直接按文件路径发出 */
+/** 行内 / 右键暂存动作要提交的路径：文件取自身，目录收齐子树文件；空 / 超上限返回 null。 */
+function collectNodeStagePaths(node: GitTreeNode): string[] | null {
+  const { paths, tooMany } = collectStageNodePaths(node, MAX_NODE_PATHS)
+  if (paths.length === 0) return null
+  if (tooMany) {
+    ElMessage.warning(DIR_TOO_MANY_PATHS_MESSAGE)
+    return null
+  }
+  return paths
+}
+
+/** 行内暂存 / 取消暂存：文件行发单路径，目录行发子树全部文件路径 */
 function handleNodeStage(node: GitTreeNode) {
-  if (node.kind !== 'file') return
-  emit('stage', [node.file.path])
+  if (stageRowDisabledReason.value) {
+    ElMessage.warning(stageRowDisabledReason.value)
+    return
+  }
+  const paths = collectNodeStagePaths(node)
+  if (paths) emit('stage', paths)
 }
 
 function handleNodeUnstage(node: GitTreeNode) {
-  if (node.kind !== 'file') return
-  emit('unstage', [node.file.path])
+  if (unstageRowDisabledReason.value) {
+    ElMessage.warning(unstageRowDisabledReason.value)
+    return
+  }
+  const paths = collectNodeStagePaths(node)
+  if (paths) emit('unstage', paths)
 }
 
 /**
@@ -581,16 +604,8 @@ function handleContextStage() {
     ElMessage.warning(disabledReason)
     return
   }
-  if (node.kind === 'file') {
-    emitStage(action, [node.file.path])
-    return
-  }
-  const paths = collectTreeFilePaths(node)
-  if (paths.length === 0) return
-  if (paths.length > MAX_DISCARD_PATHS) {
-    ElMessage.warning('该目录改动过多，请使用分区的「暂存全部更改 / 取消暂存全部更改」')
-    return
-  }
+  const paths = collectNodeStagePaths(node)
+  if (!paths) return
   emitStage(action, paths)
 }
 

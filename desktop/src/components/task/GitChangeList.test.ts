@@ -231,10 +231,11 @@ describe('GitChangeList 暂存 / 取消暂存动作', () => {
     app.unmount()
   })
 
-  it('文件行内按钮：aria-label 带路径，点击发出单文件路径；目录行不放行内按钮', async () => {
+  it('文件行与目录行内按钮：文件发单路径，目录发子树全部文件路径', async () => {
     const { host, listeners, app } = mountCentral({
       files: [
         { path: 'dir/a.txt', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: false },
+        { path: 'dir/b.txt', changeType: 'CREATED', insertions: 2, deletions: 0, staged: false },
         { path: 'root.txt', changeType: 'MODIFIED', insertions: 0, deletions: 1, staged: false },
       ],
     })
@@ -251,12 +252,32 @@ describe('GitChangeList 暂存 / 取消暂存动作', () => {
     await nextTick()
     expect(listeners.onUnstage).toHaveBeenCalledWith(['staged.txt'])
 
-    // 目录行（dir）自身不渲染行内暂存按钮，只有其子文件行（dir/a.txt）有
+    // 目录行也有行内暂存按钮：点击发出子树全部文件路径
     const dirRow = host.querySelector('.git-node-row.is-dir') as HTMLElement
-    expect(dirRow.querySelector('.git-stage-btn')).toBeNull()
-    const fileStageButtons = [...host.querySelectorAll('.git-stage-btn')]
-    expect(fileStageButtons.some((el) => el.getAttribute('aria-label') === '暂存 dir/a.txt')).toBe(true)
-    expect(fileStageButtons.length).toBe(3)
+    const dirStage = dirRow.querySelector('.git-stage-btn') as HTMLButtonElement
+    expect(dirStage).toBeTruthy()
+    expect(dirStage.getAttribute('aria-label')).toBe('暂存目录 dir')
+    expect(dirStage.title).toBe('暂存目录 dir')
+    dirStage.click()
+    await nextTick()
+    expect(listeners.onStage).toHaveBeenLastCalledWith(['dir/a.txt', 'dir/b.txt'])
+    app.unmount()
+  })
+
+  it('暂存区目录行内按钮：取消暂存发出目录下全部文件路径', async () => {
+    const { host, listeners, app } = mountCentral({
+      files: [],
+      stagedFiles: [
+        { path: 'sdir/a.txt', changeType: 'MODIFIED', insertions: 1, deletions: 0, staged: true },
+        { path: 'sdir/b.txt', changeType: 'MODIFIED', insertions: 2, deletions: 1, staged: true },
+      ],
+    })
+    const dirUnstage = q(host, 'button[aria-label="取消暂存目录 sdir"]') as HTMLButtonElement
+    expect(dirUnstage).toBeTruthy()
+    expect(dirUnstage.title).toBe('取消暂存目录 sdir')
+    dirUnstage.click()
+    await nextTick()
+    expect(listeners.onUnstage).toHaveBeenCalledWith(['sdir/a.txt', 'sdir/b.txt'])
     app.unmount()
   })
 

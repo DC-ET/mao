@@ -279,7 +279,8 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       } catch (e) {
         result = failedOperation('stage', e)
       }
-      await recordLocalActivity(numericSessionId, repoPath, result, started)
+      // 审计不阻塞操作结果返回与列表刷新（内部吞错）
+      void recordLocalActivity(numericSessionId, repoPath, result, started)
       return result
     },
     async unstage(paths: string[] | null, repoPath?: string) {
@@ -290,7 +291,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       } catch (e) {
         result = failedOperation('unstage', e)
       }
-      await recordLocalActivity(numericSessionId, repoPath, result, started)
+      void recordLocalActivity(numericSessionId, repoPath, result, started)
       return result
     },
     async pull(repoPath?: string) {
