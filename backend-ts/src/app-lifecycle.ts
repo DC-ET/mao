@@ -188,6 +188,12 @@ export function assembleLifecycle(deps: LifecycleDeps): LifecycleResult {
     (sessionId: number) => d.agentLoop.getCancelFlag(sessionId) != null,
     cfg.server.port,
     d.localToolSessions,
+    async (sessionId: number, runId: string, outcome: 'COMPLETED' | 'FAILED' | 'CANCELLED') => {
+      // 崩溃恢复已提交终态后，代际安全地释放旧实例遗留的 dispatch 租约（技术方案 2026-12-29 D4）：
+      // 复用协调器 CAS 释放，runId 不匹配（已被 sweep 清/易主新执行）时 finish 内部 0 行返回；
+      // 成功后 finish 自身经 hooks.notify → broadcastDispatch 推 IDLE，无需在此手动发 WS。
+      await d.dispatch?.finish(sessionId, runId, outcome);
+    },
   );
   // 失败会话批量恢复：服务在 create-app 构造并注入路由，
   // 此处把崩溃恢复内核接给它——批量恢复与崩溃恢复共用同一续跑流程与并发防护。

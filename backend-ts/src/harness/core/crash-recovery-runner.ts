@@ -144,6 +144,17 @@ export class CrashRecoveryRunner {
      * 缺省时视为可达，恢复按原路径走（由技能同步处自然失败）。
      */
     private readonly localToolSessions?: { isConnected(sessionId: number | null): Promise<boolean> },
+    /**
+     * 崩溃恢复已提交终态后，代际安全地释放旧实例遗留的 dispatch 租约
+     * （技术方案 2026-12-29 D4/D5）。入参 runId 为恢复开始时快照的 activeRunId；
+     * outcome 取释放前重查到的已提交终态。实现必须复用 dispatch.finish 的 CAS：
+     * runId 不匹配时静默 0 行返回，不得抛错打断收尾。
+     */
+    private readonly releaseDispatch?: (
+      sessionId: number,
+      recoveredRunId: string,
+      outcome: 'COMPLETED' | 'FAILED' | 'CANCELLED',
+    ) => Promise<void>,
   ) {}
 
   async run(): Promise<void> {
@@ -523,6 +534,25 @@ export class CrashRecoveryRunner {
       return { terminalPhase: 'FAILED', hadExtraListeners: false };
     }
     const session = current;
+    // 旧实例被强杀时遗留的调度 runId；恢复不 tryStart，该值在本次恢复期间稳定。
+    // mapper 整行经 toCamel 返回（键为 activeRunId）；Session 接口未声明该字段，结构断言读取。
+    const recoveredRunId =
+      (current as Session & { activeRunId?: string | null }).activeRunId ?? null;
+    let released = false;
+    // 释放旧实例遗留的 dispatch 占用（技术方案 2026-12-29 D4/D5）：紧跟 finishExecution 返回后调用，
+    // 早于 extra.* 与 finally 的 onExecutionFinished；只在已提交终态上释放，RESUMING/活动相位跳过。
+    const releaseOnce = async (): Promise<void> => {
+      if (released || recoveredRunId == null || this.releaseDispatch == null) return;
+      released = true;
+      try {
+        const phase = (await this.sessionService.getSession(sessionId)).phase;
+        if (phase !== 'COMPLETED' && phase !== 'FAILED' && phase !== 'CANCELLED') return;
+        harnessLog('info', `Session ${sessionId}: releasing recovered dispatch run=${recoveredRunId} outcome=${phase}`);
+        await this.releaseDispatch(sessionId, recoveredRunId, phase);
+      } catch (e) {
+        harnessLog('warn', `release dispatch after recovery failed sid=${sessionId}`, e);
+      }
+    };
     const executionId = randomUUID();
     // 恢复续跑的实际终态：默认 FAILED，供收尾回调（onExecutionFinished）按终态决定队列是否接力消费。
     let terminalPhase: 'COMPLETED' | 'FAILED' | 'CANCELLED' = 'FAILED';
@@ -538,6 +568,7 @@ export class CrashRecoveryRunner {
         const reason = '本地执行端未连接（桌面端 / mao-agent 未连接或已掉线），恢复执行已取消；请启动客户端后重试';
         harnessLog('warn', `Session ${sessionId}: recovery skipped, local target unreachable`);
         await this.taskTerminalService.finishExecution(sessionId, userId, 'FAILED', executionId, reason);
+        await releaseOnce();
         this.notifyClient(userId, sessionId, 'FAILED', undefined, session.sessionType, session.sharedWorkspaceId != null);
         return { terminalPhase: 'FAILED', hadExtraListeners: false };
       }
@@ -585,10 +616,12 @@ export class CrashRecoveryRunner {
           }
           await this.taskTerminalService.finishExecution(sessionId, userId, 'CANCELLED', executionId);
           terminalPhase = 'CANCELLED';
+          await releaseOnce();
         }
       } else {
         await this.taskTerminalService.finishExecution(sessionId, userId, 'COMPLETED', executionId);
         terminalPhase = 'COMPLETED';
+        await releaseOnce();
         // 成功终态必须 PATCH 飞书进度卡片：执行中的 round/tool 事件不会把卡片收成「已完成」，
         // 漏掉 complete 会让蓝绿/重启后续跑成功后卡片永久停在「正在处理」。
         try { await extra?.complete?.(await this.latestAssistantReply(sessionId)); } catch (e) {
@@ -609,6 +642,7 @@ export class CrashRecoveryRunner {
         await this.taskTerminalService.finishExecution(
           sessionId, userId, 'FAILED', executionId, failMessage);
       } catch { /* ignore */ }
+      await releaseOnce();
     } finally {
       this.agentLoop.removeCancelFlag(sessionId);
       this.activityHeartbeat.clear(sessionId);

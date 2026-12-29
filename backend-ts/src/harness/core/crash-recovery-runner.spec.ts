@@ -27,6 +27,13 @@ interface RunnerOptions {
   executeError?: Error;
   /** 会话持久化的运行身份（技术方案 2026-11-04 §5.8）：缺省 67。 */
   lastRuntimeUserId?: number | null;
+  /** 恢复开始快照到的孤儿调度 runId（技术方案 2026-12-29）。 */
+  activeRunId?: string | null;
+  /** 恢复终态释放回调（技术方案 2026-12-29 D4）。 */
+  releaseDispatch?: (sessionId: number, runId: string, outcome: 'COMPLETED' | 'FAILED' | 'CANCELLED') => Promise<void>;
+  /** 会话执行端（LOCAL 分支测试用）。 */
+  executionMode?: string;
+  localToolSessions?: { isConnected(sessionId: number | null): Promise<boolean> };
 }
 
 function makeRunner(
@@ -37,7 +44,9 @@ function makeRunner(
   const pending: Promise<void>[] = [];
   const session = {
     id: 7, userId: 42, sessionType: 'DEFAULT', phase: 'RUNNING', modelId: null,
+    executionMode: options.executionMode ?? 'CLOUD',
     lastRuntimeUserId: options.lastRuntimeUserId === undefined ? 67 : options.lastRuntimeUserId,
+    activeRunId: options.activeRunId ?? null,
   };
   const sessionMapper = {
     selectByPhase: vi.fn().mockResolvedValue([session]),
@@ -51,7 +60,13 @@ function makeRunner(
     getSession: vi.fn(async () => session),
     extractVisibleText: (content: string | null) => content,
   };
-  const taskTerminalService = { finishExecution: vi.fn().mockResolvedValue(undefined) };
+  const taskTerminalService = {
+    finishExecution: vi.fn(async (_sessionId: number, _userId: number | null, phase: string) => {
+      // 模拟 TaskTerminalService：已终态 / RESUMING 让路早退，不改写 phase。
+      if (['COMPLETED', 'FAILED', 'CANCELLED', 'RESUMING'].includes(session.phase)) return;
+      session.phase = phase;
+    }),
+  };
   const harnessService = {
     execute: options.executeError != null
       ? vi.fn().mockRejectedValue(options.executeError)
@@ -84,6 +99,8 @@ function makeRunner(
     extra,
     undefined,
     9081,
+    options.localToolSessions,
+    options.releaseDispatch,
   );
   return {
     runner, registry, taskTerminalService, harnessService, pending, onExecutionFinished, sessionService,
@@ -1093,5 +1110,154 @@ describe('CrashRecoveryRunner.recoverFailedSessions', () => {
     const second = await runner.recoverFailedSessions([7]);
     expect(second.accepted).toEqual([7]);
     await Promise.all(submitted.map((fn) => fn()));
+  });
+});
+
+describe('CrashRecoveryRunner recovered dispatch release (2026-12-29)', () => {
+  const OLD_RUN = 'run-orphan-2576';
+  const runRecovery = async (
+    extra: ((sessionId: number, userId: number | null, executionId: string) => Promise<RecoveryExtraListener | null>) | undefined,
+    options: RunnerOptions,
+  ) => {
+    const ctx = makeRunner(extra, options);
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    return ctx;
+  };
+
+  it('releases the recovered run right after finishExecution and before extra.complete / onExecutionFinished', async () => {
+    const order: string[] = [];
+    const releaseDispatch = vi.fn(async (_sid: number, _runId: string, _outcome: string) => {
+      order.push('release-start');
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      order.push('release-done');
+    });
+    const extra = async (): Promise<RecoveryExtraListener> => ({
+      onContentDelta: () => {},
+      complete: async () => { order.push('complete'); return true; },
+    });
+    const ctx = makeRunner(extra, { activeRunId: OLD_RUN, releaseDispatch });
+    ctx.onExecutionFinished.mockImplementation(async () => { order.push('onExecutionFinished'); });
+    ctx.taskTerminalService.finishExecution.mockImplementationOnce(async () => {
+      order.push('finishExecution');
+      ctx.session.phase = 'COMPLETED';
+    });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    // release-done 必须落在 complete 之前：证明等待了 finish 的异步提交，不是 fire-and-forget。
+    expect(order).toEqual(['finishExecution', 'release-start', 'release-done', 'complete', 'onExecutionFinished']);
+    expect(releaseDispatch).toHaveBeenCalledWith(7, OLD_RUN, 'COMPLETED');
+    expect(releaseDispatch).toHaveBeenCalledTimes(1);
+    expect(ctx.taskTerminalService.finishExecution).toHaveBeenCalledWith(7, 42, 'COMPLETED', expect.any(String));
+  });
+
+  it('releases on the LOCAL unreachable early-return path after committing FAILED', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = await runRecovery(undefined, {
+      activeRunId: OLD_RUN,
+      releaseDispatch,
+      executionMode: 'LOCAL',
+      localToolSessions: { isConnected: vi.fn().mockResolvedValue(false) },
+    });
+    expect(ctx.taskTerminalService.finishExecution).toHaveBeenCalledWith(
+      7, 42, 'FAILED', expect.any(String), expect.stringContaining('本地执行端未连接'));
+    expect(releaseDispatch).toHaveBeenCalledWith(7, OLD_RUN, 'FAILED');
+    expect(ctx.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'FAILED');
+  });
+
+  it('passes the stop outcome CANCELLED for a non-deploy cancelled recovery', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = await runRecovery(undefined, {
+      cancelled: true, activeRunId: OLD_RUN, releaseDispatch,
+    });
+    expect(ctx.taskTerminalService.finishExecution).toHaveBeenCalledWith(
+      7, 42, 'CANCELLED', expect.any(String));
+    expect(releaseDispatch).toHaveBeenCalledWith(7, OLD_RUN, 'CANCELLED');
+    expect(ctx.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'CANCELLED');
+  });
+
+  it('releases with FAILED when recovery throws and the FAILED phase was committed', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = await runRecovery(undefined, {
+      executeError: new Error('llm down'), activeRunId: OLD_RUN, releaseDispatch,
+    });
+    expect(ctx.taskTerminalService.finishExecution).toHaveBeenCalledWith(
+      7, 42, 'FAILED', expect.any(String), 'llm down');
+    expect(releaseDispatch).toHaveBeenCalledWith(7, OLD_RUN, 'FAILED');
+  });
+
+  it('uses the committed COMPLETED phase when a post-terminal step throws', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeRunner(undefined, { activeRunId: OLD_RUN, releaseDispatch });
+    // 模拟 finishExecution(COMPLETED) 已落库、但后续收尾抛错：phase 已是 COMPLETED，
+    // catch 里的 finishExecution(FAILED) 被让路早退，释放必须仍按 COMPLETED，不能置 pause。
+    ctx.taskTerminalService.finishExecution.mockImplementationOnce(async () => {
+      ctx.session.phase = 'COMPLETED';
+      throw new Error('delivery failed');
+    });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(releaseDispatch).toHaveBeenCalledWith(7, OLD_RUN, 'COMPLETED');
+  });
+
+  it('does not release when the session is in the deploy RESUMING handoff window', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeRunner(undefined, { cancelled: true, activeRunId: OLD_RUN, releaseDispatch });
+    ctx.session.phase = 'RESUMING';
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(ctx.taskTerminalService.finishExecution).not.toHaveBeenCalled();
+    expect(releaseDispatch).not.toHaveBeenCalled();
+    expect(ctx.onExecutionFinished).not.toHaveBeenCalled();
+  });
+
+  it('does not release when catch leaves the phase RESUMING (drain window)', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeRunner(undefined, { activeRunId: OLD_RUN, releaseDispatch });
+    ctx.harnessService.execute = vi.fn().mockImplementation(async () => {
+      // 异常发生在排空窗口：DB phase 已被标成 RESUMING，finishExecution(FAILED) 让路早退。
+      ctx.session.phase = 'RESUMING';
+      throw new Error('boom');
+    });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(releaseDispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not release when finishExecution(FAILED) fails and the phase stays RUNNING', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeRunner(undefined, { activeRunId: OLD_RUN, releaseDispatch });
+    ctx.harnessService.execute = vi.fn().mockRejectedValue(new Error('exec boom'));
+    ctx.taskTerminalService.finishExecution.mockImplementationOnce(async () => {
+      // 模拟落库失败：throw 发生在 phase 改写之前，DB 仍为 RUNNING。
+      throw new Error('db down');
+    });
+    await ctx.runner.run();
+    await Promise.all(ctx.pending);
+    expect(ctx.session.phase).toBe('RUNNING');
+    expect(releaseDispatch).not.toHaveBeenCalled();
+    expect(ctx.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'FAILED');
+  });
+
+  it('skips release when there is no recovered runId or the hook is absent', async () => {
+    const releaseDispatch = vi.fn().mockResolvedValue(undefined);
+    const noRun = await runRecovery(undefined, { activeRunId: null, releaseDispatch });
+    expect(releaseDispatch).not.toHaveBeenCalled();
+    expect(noRun.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'COMPLETED');
+
+    const noHook = await runRecovery(undefined, { activeRunId: OLD_RUN });
+    expect(noHook.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'COMPLETED');
+  });
+
+  it('isolates release failures: warn only, extra.complete and onExecutionFinished still run', async () => {
+    const order: string[] = [];
+    const releaseDispatch = vi.fn(async () => { order.push('release-throw'); throw new Error('db down'); });
+    const extra = async (): Promise<RecoveryExtraListener> => ({
+      onContentDelta: () => {},
+      complete: async () => { order.push('complete'); return true; },
+    });
+    const ctx = await runRecovery(extra, { activeRunId: OLD_RUN, releaseDispatch });
+    expect(order).toEqual(['release-throw', 'complete']);
+    expect(ctx.onExecutionFinished).toHaveBeenCalledWith(7, 42, 'COMPLETED');
   });
 });
