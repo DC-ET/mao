@@ -4,7 +4,7 @@ import { hasText } from '../../common/case.js';
 import { WEIXIN_PROJECT_KEY } from '../../domain/types.js';
 import { isDingtalkChannelSession } from '../tool/dingtalk-channel-tool.js';
 import { isFeishuChannelSession } from '../tool/feishu-channel-tool.js';
-import { parseChannelWorkspace } from '../container/channel-workspace.js';
+import { decodeChannelWorkspaceSegment, parseChannelWorkspace } from '../container/channel-workspace.js';
 import { isPageWriteTool } from '../page-tool-kinds.js';
 import type { ChatMessage, ChatRequest, ContentPart, ToolDefinition } from '../llm/chat-request.js';
 import type { PathSandbox } from '../safety/path-sandbox.js';
@@ -494,9 +494,16 @@ export class PromptEngine {
       text += `- 平台：${formatValue(context.platform)}\n`;
       text += `- Shell：${formatValue(context.shellPath)}\n`;
       text += `- 操作系统版本：${formatValue(context.osVersion)}\n`;
-      const feishuGroupChatId = this.feishuGroupChatIdOf(effectiveWorkspace);
-      if (feishuGroupChatId != null) {
-        text += `- 飞书群聊 chatId：\`${feishuGroupChatId}\`\n`;
+      const groupChat = this.channelGroupChatOf(effectiveWorkspace);
+      if (groupChat != null) {
+        const groupTitle = formatChannelGroupTitle(context.channelGroupTitle);
+        if (groupChat.channel === 'feishu') {
+          text += `- 飞书群聊 chatId：\`${groupChat.id}\`\n`;
+          if (groupTitle != null) text += `- 飞书群名称：\`${groupTitle}\`\n`;
+        } else {
+          text += `- 钉钉群聊 conversationId：\`${groupChat.id}\`\n`;
+          if (groupTitle != null) text += `- 钉钉群名称：\`${groupTitle}\`\n`;
+        }
       }
       text += this.executionEnvironmentHint(context, effectiveWorkspace);
       text += this.localShellHostHint(context);
@@ -806,17 +813,14 @@ export class PromptEngine {
   }
 
   /**
-   * 飞书群聊工作区（{workspaceRoot}/feishu-chat/{accountId}/{chatId}）解析出群 chatId。
-   * 目录 leaf 是 encodeURIComponent 后的落盘名，这里还原；非飞书群聊工作区返回 null。
+   * 通道群聊工作区（{workspaceRoot}/{feishu-chat|dingtalk-chat}/{accountId}/{群 id}）解析出群 id：
+   * 飞书群 leaf 是 chatId，钉钉群 leaf 是 conversationId。目录 leaf 是 encodeURIComponent 后的
+   * 落盘名，这里还原；私聊工作区（private-{userId} / p2p-{userId}）与普通工作区返回 null。
    */
-  private feishuGroupChatIdOf(effectiveWorkspace: string): string | null {
+  private channelGroupChatOf(effectiveWorkspace: string): { channel: 'feishu' | 'dingtalk'; id: string } | null {
     const ref = parseChannelWorkspace(effectiveWorkspace, this.pathSandbox.getWorkspaceRoot());
-    if (ref == null || ref.channel !== 'feishu' || ref.chatType !== 'group') return null;
-    try {
-      return decodeURIComponent(ref.leaf);
-    } catch {
-      return ref.leaf;
-    }
+    if (ref == null || ref.chatType !== 'group') return null;
+    return { channel: ref.channel, id: decodeChannelWorkspaceSegment(ref.leaf) };
   }
 
   private executionEnvironmentHint(context: AgentExecutionContext, effectiveWorkspace: string): string {
@@ -1034,6 +1038,12 @@ function formatBoolean(value: boolean | null | undefined): string {
 
 function formatValue(value: string | null | undefined): string {
   return hasText(value) ? value! : '未知';
+}
+
+/** 群名称压成单行并去掉反引号，避免破坏系统提示里的反引号代码段。 */
+function formatChannelGroupTitle(value: string | null | undefined): string | null {
+  const normalized = (value ?? '').replace(/\s+/g, ' ').replace(/`/g, "'").trim();
+  return normalized === '' ? null : normalized;
 }
 
 /** 与 desktop/electron/localShell.cjs 的 resolveShellProtocol 保持一致。只认会话上的 darwin|linux|win32。 */

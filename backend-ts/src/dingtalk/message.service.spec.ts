@@ -34,6 +34,68 @@ describe('DingtalkMessageService group context', () => {
   });
 });
 
+describe('DingtalkMessageService getOrCreate 群名称快照', () => {
+  function makeRepo(existing: Record<string, unknown> | null, options: { updateFails?: boolean } = {}) {
+    return {
+      findConversation: vi.fn(async () => existing),
+      saveConversation: vi.fn(async (row: Record<string, unknown>) => ({ id: 1, ...row })),
+      updateConversationTitle: vi.fn(async () => {
+        if (options.updateFails) throw new Error('db down');
+      }),
+    };
+  }
+
+  it('新建群会话把回调 conversationTitle 落库', async () => {
+    const repo = makeRepo(null);
+    const service = new DingtalkMessageService(repo as never, {
+      create: vi.fn(async () => ({ sessionId: 21, ownerUserId: 7, workspace: '/ws' })),
+    } as never);
+    await service.getOrCreate('3', {
+      chatType: 'group', conversationId: 'cid', conversationTitle: ' 钉钉测试群 ',
+    } as never, 7);
+    expect(repo.saveConversation).toHaveBeenCalledWith(expect.objectContaining({
+      botId: 3, conversationId: 'cid', chatType: 'group', title: '钉钉测试群',
+    }));
+  });
+
+  it('群名称变化时更新已有群会话，未变化不写库', async () => {
+    const existing = { id: 1, botId: 3, conversationId: 'cid', chatType: 'group', sessionId: 20, ownerUserId: 7, title: '旧群名' };
+    const repo = makeRepo(existing);
+    const service = new DingtalkMessageService(repo as never, { create: vi.fn() } as never);
+    await service.getOrCreate('3', { chatType: 'group', conversationId: 'cid', conversationTitle: '新群名' } as never, 7);
+    expect(repo.updateConversationTitle).toHaveBeenCalledWith(3, 'cid', '新群名');
+
+    repo.updateConversationTitle.mockClear();
+    await service.getOrCreate('3', { chatType: 'group', conversationId: 'cid', conversationTitle: '旧群名' } as never, 7);
+    await service.getOrCreate('3', { chatType: 'group', conversationId: 'cid', conversationTitle: '' } as never, 7);
+    expect(repo.updateConversationTitle).not.toHaveBeenCalled();
+  });
+
+  it('更新群名称失败只告警，不影响会话返回', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const existing = { id: 1, botId: 3, conversationId: 'cid', chatType: 'group', sessionId: 20, ownerUserId: 7, title: null };
+    const repo = makeRepo(existing, { updateFails: true });
+    const service = new DingtalkMessageService(repo as never, { create: vi.fn() } as never);
+    const conversation = await service.getOrCreate(
+      '3', { chatType: 'group', conversationId: 'cid', conversationTitle: '新群名' } as never, 7,
+    );
+    expect(conversation).toEqual(existing);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('私聊不落群名称', async () => {
+    const repo = makeRepo(null);
+    const service = new DingtalkMessageService(repo as never, {
+      create: vi.fn(async () => ({ sessionId: 22, ownerUserId: 7, workspace: '/ws/p7' })),
+    } as never);
+    await service.getOrCreate('3', {
+      chatType: 'p2p', conversationId: 'cid-p', conversationTitle: '不该写',
+    } as never, 7);
+    expect(repo.saveConversation).toHaveBeenCalledWith(expect.objectContaining({ title: null }));
+  });
+});
+
 describe('DingtalkMessageService switchP2pSession（/tasks 切换，2026-11-22 D4）', () => {
   function makeRepo(rows: Map<string, Record<string, unknown>>) {
     return {

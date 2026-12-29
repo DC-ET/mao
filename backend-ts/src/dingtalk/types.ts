@@ -37,6 +37,8 @@ export type DingtalkChatType = 'p2p' | 'group';
 export interface DingtalkNormalizedMessage {
   chatType: DingtalkChatType;
   conversationId: string;
+  /** 群聊回调自带群名称（conversationTitle），私聊 / 旧事件 / 缺失时为空。 */
+  conversationTitle?: string | null;
   messageId: string;
   senderUserid: string | null;
   senderUnionId: string | null;

@@ -78,8 +78,8 @@ export function parseChannelWorkspace(workspace: string, workspaceRoot: string):
   return null;
 }
 
-/** 目录 leaf 是 encodeURIComponent 后的落盘名，拼 projectKey 前还原通道原始 id。 */
-function decodeSegment(segment: string): string {
+/** 目录 leaf 是 encodeURIComponent 后的落盘名，还原通道原始 id（非法编码原样返回）。 */
+export function decodeChannelWorkspaceSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
@@ -100,8 +100,8 @@ export function channelWorkspaceProjectKey(
   ref: Pick<ChannelWorkspaceRef, 'channel' | 'accountId' | 'chatType'>,
   leaf: string,
 ): string {
-  const accountId = decodeSegment(ref.accountId);
-  const decodedLeaf = decodeSegment(leaf);
+  const accountId = decodeChannelWorkspaceSegment(ref.accountId);
+  const decodedLeaf = decodeChannelWorkspaceSegment(leaf);
   // 私聊 leaf 的通道前缀按目录实际前缀剥离（private-/p2p- 都可能出现在异常落盘目录里），
   // 不能按当前通道固定长度切，否则会拼出 private-ate-7 这类畸形 key。
   const privateUserId = decodedLeaf.replace(/^(?:private|p2p)-/, '');

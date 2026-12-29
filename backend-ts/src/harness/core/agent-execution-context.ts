@@ -57,6 +57,12 @@ export class AgentExecutionContext {
   executionMode?: string | null;
   permissionLevel?: string | null;
   workspace?: string | null;
+  /**
+   * 当前通道群聊工作区对应的群名称（飞书读 feishu_chat.title，钉钉读 dingtalk_chat.title）。
+   * buildContext 经 ChannelGroupTitleLookup 解析，非群聊 / 未注入 / 查不到时为 null；
+   * PromptEngine 仅在「工作环境」节渲染飞书 / 钉钉群聊字段时消费。
+   */
+  channelGroupTitle: string | null = null;
   isGit?: boolean | null;
   platform?: string | null;
   shellPath?: string | null;

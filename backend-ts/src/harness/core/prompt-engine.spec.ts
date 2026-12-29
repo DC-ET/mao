@@ -1753,7 +1753,7 @@ describe('PromptEngine 恢复续跑中断告知（技术方案 2026-12-19 §4.2�
   });
 });
 
-describe('PromptEngine 飞书群聊 chatId', () => {
+describe('PromptEngine 通道群聊 chatId / conversationId / 群名称', () => {
   function engineWithRoot(root: string): PromptEngine {
     return new PromptEngine(
       { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,
@@ -1764,43 +1764,78 @@ describe('PromptEngine 飞书群聊 chatId', () => {
     );
   }
 
-  function contextWithWorkspace(workspace: string): AgentExecutionContext {
+  function contextWithWorkspace(workspace: string, channelGroupTitle: string | null = null): AgentExecutionContext {
     const context = new AgentExecutionContext();
     context.executionMode = 'CLOUD';
     context.workspace = workspace;
+    context.channelGroupTitle = channelGroupTitle;
     context.tools = [tool('read_file')];
     return context;
   }
 
-  async function systemOf(workspace: string, root: string): Promise<string> {
-    const request = await engineWithRoot(root).buildRequest(contextWithWorkspace(workspace));
+  async function systemOf(
+    workspace: string,
+    root: string,
+    channelGroupTitle: string | null = null,
+  ): Promise<string> {
+    const request = await engineWithRoot(root).buildRequest(contextWithWorkspace(workspace, channelGroupTitle));
     return (request.messages?.[0]?.content ?? '') as string;
   }
 
-  it('飞书群聊工作区在「工作环境」节注入群 chatId', async () => {
-    const root = useTmpDir('pe-feishu-chat-');
+  it('飞书群聊工作区在「工作环境」节注入群 chatId 与群名称', async () => {
+    const root = useTmpDir('pe-channel-chat-');
+    const workspace = join(root, 'feishu-chat', '2', 'oc_group_1');
+    mkdirSync(workspace, { recursive: true });
+    const system = await systemOf(workspace, root, '飞书测试群');
+    expect(system).toContain('## 工作环境');
+    expect(system).toContain('- 飞书群聊 chatId：`oc_group_1`\n');
+    expect(system).toContain('- 飞书群名称：`飞书测试群`\n');
+  });
+
+  it('钉钉群聊工作区在「工作环境」节注入 conversationId 与群名称', async () => {
+    const root = useTmpDir('pe-channel-chat-');
+    const workspace = join(root, 'dingtalk-chat', '3', 'cid_group_1');
+    mkdirSync(workspace, { recursive: true });
+    const system = await systemOf(workspace, root, '钉钉测试群');
+    expect(system).toContain('- 钉钉群聊 conversationId：`cid_group_1`\n');
+    expect(system).toContain('- 钉钉群名称：`钉钉测试群`\n');
+    expect(system).not.toContain('飞书群聊 chatId');
+  });
+
+  it('群名称为空时只注入群 id，不输出群名称行', async () => {
+    const root = useTmpDir('pe-channel-chat-');
     const workspace = join(root, 'feishu-chat', '2', 'oc_group_1');
     mkdirSync(workspace, { recursive: true });
     const system = await systemOf(workspace, root);
-    expect(system).toContain('## 工作环境');
     expect(system).toContain('- 飞书群聊 chatId：`oc_group_1`\n');
+    expect(system).not.toContain('飞书群名称');
   });
 
-  it('飞书私聊 / 钉钉群聊 / 普通工作区不注入 chatId', async () => {
-    const root = useTmpDir('pe-feishu-chat-');
+  it('群名称压成单行并去掉反引号', async () => {
+    const root = useTmpDir('pe-channel-chat-');
+    const workspace = join(root, 'dingtalk-chat', '3', 'cid_group_1');
+    mkdirSync(workspace, { recursive: true });
+    const system = await systemOf(workspace, root, ' 钉钉群 `A`\n第二行 ');
+    expect(system).toContain("- 钉钉群名称：`钉钉群 'A' 第二行`\n");
+  });
+
+  it('飞书私聊 / 钉钉私聊 / 普通工作区不注入群字段', async () => {
+    const root = useTmpDir('pe-channel-chat-');
     for (const workspace of [
       join(root, 'feishu-chat', '2', 'private-9'),
-      join(root, 'dingtalk-chat', '3', 'cid_group_1'),
+      join(root, 'dingtalk-chat', '3', 'p2p-9'),
       join(root, 'project', 'demo'),
     ]) {
       mkdirSync(workspace, { recursive: true });
-      const system = await systemOf(workspace, root);
+      const system = await systemOf(workspace, root, '不应出现的群名');
       expect(system).not.toContain('飞书群聊 chatId');
+      expect(system).not.toContain('钉钉群聊 conversationId');
+      expect(system).not.toContain('群名称');
     }
   });
 
-  it('目录 leaf 经 encodeURIComponent 时还原原始 chatId', async () => {
-    const root = useTmpDir('pe-feishu-chat-');
+  it('目录 leaf 经 encodeURIComponent 时还原原始群 id', async () => {
+    const root = useTmpDir('pe-channel-chat-');
     const workspace = join(root, 'feishu-chat', '2', encodeURIComponent('oc_group/1'));
     mkdirSync(workspace, { recursive: true });
     const system = await systemOf(workspace, root);

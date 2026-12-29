@@ -45,6 +45,14 @@ export class MysqlDingtalkMessageRepository {
     return saved;
   }
 
+  /** 更新群名称快照（群聊回调 conversationTitle 变化时写入；dingtalk_chat.title 已存在该列）。 */
+  async updateConversationTitle(botId: number, conversationId: string, title: string): Promise<void> {
+    await this.db.execute(
+      'UPDATE dingtalk_chat SET title = ? WHERE bot_id = ? AND conversation_id = ?',
+      [title, botId, conversationId],
+    );
+  }
+
   async addMember(botId: number, conversationId: string, userId: number, userid: string, displayName: string | null): Promise<void> {
     await this.db.execute(
       `INSERT IGNORE INTO dingtalk_chat_member (bot_id, conversation_id, user_id, userid, display_name)

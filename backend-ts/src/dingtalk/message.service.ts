@@ -1,5 +1,6 @@
 import type { DingtalkConversation, DingtalkGroupLog, MysqlDingtalkMessageRepository } from './message.repository.js';
 import type { DingtalkInboundContext, DingtalkNormalizedMessage } from './types.js';
+import { errorText } from '../common/errors.js';
 
 export interface DingtalkSessionFactory {
   create(accountId: string, context: DingtalkInboundContext): Promise<{ sessionId: number; ownerUserId: number; workspace?: string | null }>;
@@ -21,8 +22,19 @@ export class DingtalkMessageService {
 
   async getOrCreate(accountId: string, context: DingtalkInboundContext, ownerUserId: number): Promise<DingtalkConversation> {
     const botId = Number(accountId);
+    const groupTitle = context.chatType === 'group' ? normalizeGroupTitle(context.conversationTitle) : null;
     const existing = await this.repository.findConversation(botId, context.conversationId);
-    if (existing != null) return existing;
+    if (existing != null) {
+      // 群名称跟随入站回调的 conversationTitle 刷新；写失败只告警，不影响会话继续执行。
+      if (groupTitle != null && groupTitle !== (existing.title ?? null)) {
+        try {
+          await this.repository.updateConversationTitle(botId, context.conversationId, groupTitle);
+        } catch (error) {
+          console.warn(`钉钉群名称更新失败, botId=${botId}, conversationId=${context.conversationId}: ${errorText(error)}`);
+        }
+      }
+      return existing;
+    }
     const created = await this.sessionFactory.create(accountId, context);
     return this.repository.saveConversation({
       botId,
@@ -31,7 +43,7 @@ export class DingtalkMessageService {
       sessionId: created.sessionId,
       ownerUserId,
       workspace: created.workspace ?? null,
-      title: context.chatType === 'group' ? null : null,
+      title: groupTitle,
     });
   }
 
@@ -129,6 +141,12 @@ function formatLogLine(row: DingtalkGroupLog): string {
   const clock = row.createdAt != null && row.createdAt.length >= 16 ? row.createdAt.slice(11, 16) : '--:--';
   const name = row.direction === 'OUT' ? '机器人' : (row.senderName || '未知用户');
   return `[${clock}] ${name}：${row.content ?? ''}`;
+}
+
+/** 群名称快照裁剪到 dingtalk_chat.title 列宽（VARCHAR(128)）。 */
+function normalizeGroupTitle(title: string | null | undefined): string | null {
+  const trimmed = (title ?? '').trim();
+  return trimmed === '' ? null : trimmed.slice(0, 128);
 }
 
 export { GROUP_CONTEXT_TITLE };

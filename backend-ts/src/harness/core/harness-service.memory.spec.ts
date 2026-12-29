@@ -50,6 +50,7 @@ function buildHarness(
     resolve: (sessionId: number, identity: { userId: number; projectKey: string | null },
       load: () => Promise<unknown>) => Promise<unknown>;
   } | null = null,
+  channelGroupTitle: { titleOf(workspace: string): Promise<string | null> } | null = null,
 ) {
   const sessionMapper = {
     selectById: vi.fn(async () => SESSION),
@@ -123,6 +124,7 @@ function buildHarness(
     null,
     null,
     memorySnapshot as never,
+    channelGroupTitle as never,
   );
   return { harness, experienceService, memoryInjection, memorySnapshot };
 }
@@ -213,5 +215,21 @@ describe('HarnessService buildContext memory injection', () => {
     expect(context.memories).toBeNull();
     expect(memorySnapshot.resolve).not.toHaveBeenCalled();
     expect(memoryInjection.listForInjection).not.toHaveBeenCalled();
+  });
+
+  it('loadsChannelGroupTitleIntoContext', async () => {
+    const channelGroupTitle = { titleOf: vi.fn(async () => '飞书测试群') };
+    const { harness } = buildHarness({ listForInjection: vi.fn(async () => []) }, null, channelGroupTitle);
+    const context = await harness.buildContext(11, null, null);
+    expect(channelGroupTitle.titleOf).toHaveBeenCalledWith('/Users/me/mao');
+    expect(context.channelGroupTitle).toBe('飞书测试群');
+  });
+
+  it('channelGroupTitleLookupFailureDegradesToNull', async () => {
+    const channelGroupTitle = { titleOf: vi.fn(async () => { throw new Error('lookup down'); }) };
+    const { harness } = buildHarness({ listForInjection: vi.fn(async () => []) }, null, channelGroupTitle);
+    const context = await harness.buildContext(11, null, null);
+    expect(context.channelGroupTitle).toBeNull();
+    expect(context.experiences).toEqual(['经验一']);
   });
 });

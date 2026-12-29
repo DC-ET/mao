@@ -38,6 +38,7 @@ export function normalizeDingtalkEvent(input: unknown): DingtalkNormalizedMessag
   return {
     chatType,
     conversationId,
+    conversationTitle: firstString(root.conversationTitle, root.conversation_title) ?? null,
     messageId,
     senderUserid: firstString(root.senderStaffId, root.sender_staff_id) ?? null,
     senderUnionId: firstString(root.senderUnionId, root.sender_union_id) ?? null,

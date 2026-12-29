@@ -69,6 +69,19 @@ describe('normalizeDingtalkEvent', () => {
     expect(file?.fileName).toBe('a.pdf');
     expect(file?.downloadCodes).toEqual(['file-code']);
   });
+
+  it('keeps group conversationTitle and leaves it null when absent', () => {
+    const group = normalizeDingtalkEvent({
+      conversationType: '2', conversationId: 'cid-g', conversationTitle: '测试群',
+      msgId: 'm8', msgtype: 'text', senderStaffId: 's', isInAtList: true, text: { content: '你好' },
+    });
+    expect(group?.conversationTitle).toBe('测试群');
+    const p2p = normalizeDingtalkEvent({
+      conversationType: '1', conversationId: 'cid-p', msgId: 'm9', msgtype: 'text', senderStaffId: 's',
+      text: { content: '你好' },
+    });
+    expect(p2p?.conversationTitle).toBeNull();
+  });
 });
 
 describe('isNewSessionCommand', () => {

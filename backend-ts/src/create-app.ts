@@ -1173,7 +1173,7 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
     sessionSvc, sessionMap, shellManager, outputManager, backgroundTasks, gitTokenResolver, jwt,
     userRepo, ecpInjector, companySsoInjector, larkUatInjector, settingService, runtimeResolver, modelService,
     authResolver: llmAuthResolver,
-    wechatBridges, feishuMessageService, feishuMessageRepository, getFeishuClient,
+    wechatBridges, feishuMessageService, feishuMessageRepository, feishuChatTitleService, getFeishuClient,
     sendBytesBridge, dingtalkMediaHolder, definitionRegistry, holder, subagentMapper,
     localToolSessions, localDeliveryFetch, visibility, backgroundSubagentManager,
     sendFileStore: sendFileService,

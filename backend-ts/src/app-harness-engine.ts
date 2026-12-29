@@ -96,6 +96,7 @@ import { AgentLoop } from './harness/core/agent-loop.js';
 import { ProgressNoteService } from './harness/core/progress-note.service.js';
 import type { ActivityService } from './session/activity.service.js';
 import { HarnessService } from './harness/core/harness-service.js';
+import { createChannelGroupTitleLookup } from './harness/core/channel-group-title.js';
 import type { ExperienceIndexService } from './harness/experience/experience-index.service.js';
 import { downloadFeishuMediaBuffer } from './feishu-media.js';
 import { fetchFeishuMessageDetail } from './feishu/message-detail.js';
@@ -131,6 +132,8 @@ export interface HarnessEngineDeps {
   wechatBridges: any;
   feishuMessageService: FeishuMessageService;
   feishuMessageRepository: MysqlFeishuMessageRepository;
+  /** 飞书群名称查询（feishu_chat.title 缓存，FeishuChatTitleService）：缺省时不注入飞书群名。 */
+  feishuChatTitleService?: { titleOf(botId: string, chatId: string): Promise<string | null> } | null;
   getFeishuClient: (botId: number) => Promise<any>;
   sendBytesBridge: DockerSendBytesBridge;
   dingtalkMediaHolder: { current: DingtalkMediaSendSupport | null };
@@ -434,6 +437,21 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
   );
   d.holder.loop = agentLoop;
   d.holder.compactionSignalBus = compactionSignalBus;
+  // 通道群聊名称查询：飞书读 feishu_chat.title 缓存（titleOf 内部 TTL 刷新 / 兜底），
+  // 钉钉读 dingtalk_chat.title 快照（群入站回调 conversationTitle 落库）。
+  const channelGroupTitleLookup = createChannelGroupTitleLookup({
+    workspaceRoot: cfg.app.harness.workspaceRoot,
+    feishuGroupTitle: d.feishuChatTitleService != null
+      ? (appId: string, chatId: string) => d.feishuChatTitleService.titleOf(appId, chatId)
+      : undefined,
+    dingtalkGroupTitle: async (botId: number, conversationId: string) => {
+      const row = await d.db.queryOne(
+        'SELECT title FROM dingtalk_chat WHERE bot_id = ? AND conversation_id = ? LIMIT 1',
+        [botId, conversationId],
+      ) as { title?: string | null } | null;
+      return row?.title ?? null;
+    },
+  });
   const harness = new HarnessService(
     agentLoop, toolRegistry, d.skillLoader, d.skillSync, d.localSkills, d.localAgentsMd,
     d.sessionMap, d.agentRepo as never, d.experienceService, d.modelRepo as never, d.fileChangeRepo as never,
@@ -457,6 +475,8 @@ export function assembleHarnessEngine(deps: HarnessEngineDeps): HarnessEngineRes
     d.userAgentModelService ?? null,
     // 会话级长期记忆快照（V260）：同一会话内记忆节冻结，不再每轮随记忆库变动。
     d.memorySnapshotService ?? null,
+    // 通道群聊名称查询（工作区 → 群名称）：未注入时不向系统提示词注入群名称。
+    channelGroupTitleLookup,
   );
   d.holder.harness = harness;
 

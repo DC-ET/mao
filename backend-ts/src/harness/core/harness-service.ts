@@ -30,6 +30,7 @@ import type { Db } from '../../db/db.js';
 import { AgentExecutionContext } from './agent-execution-context.js';
 import { CompactionConfig } from './compaction-config.js';
 import type { EnvironmentInfoProvider } from './environment-info-provider.js';
+import type { ChannelGroupTitleLookup } from './channel-group-title.js';
 import type { LocalAgentsMdRegistry } from './local-agents-md-registry.js';
 import type { PromptEngine } from './prompt-engine.js';
 import type { SessionHistoryLoader } from './session-history-loader.js';
@@ -165,6 +166,11 @@ export class HarnessService {
         load: () => Promise<MemoryHint[]>,
       ): Promise<MemoryHint[]>;
     } | null,
+    /**
+     * 通道群聊名称查询（工作区 → 群名称）：buildContext 解析群名称写入 context.channelGroupTitle，
+     * PromptEngine 在「工作环境」节消费。未注入（精简装配 / 单测）时不注入群名称。
+     */
+    private readonly channelGroupTitle?: ChannelGroupTitleLookup | null,
   ) {}
 
   /**
@@ -641,6 +647,13 @@ export class HarnessService {
     context.localSkillsDir = executionMode.toUpperCase() === 'LOCAL' ? session.localSkillsDir ?? null : null;
     context.permissionLevel = session.permissionLevel;
     context.workspace = session.workspace;
+    if (this.channelGroupTitle != null && hasText(session.workspace)) {
+      try {
+        context.channelGroupTitle = await this.channelGroupTitle.titleOf(session.workspace!);
+      } catch (e) {
+        harnessLog('warn', `Failed to load channel group title for session ${sessionId}: ${(e as Error).message}`);
+      }
+    }
     const environmentInfo = await this.environmentInfoProvider.fromSessionOrDetect(session);
     context.isGit = environmentInfo.isGit;
     context.platform = environmentInfo.platform;
