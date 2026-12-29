@@ -1103,23 +1103,41 @@ function removeFile(index: number) {
 
 // ===== Drag & drop file upload =====
 
-function handleDragOver() {
-  if (props.disabled) return
+function hasFileDrag(e: DragEvent): boolean {
+  const types = e.dataTransfer?.types
+  return types != null && Array.from(types).includes('Files')
+}
+
+function handleDragOver(e: DragEvent) {
+  if (props.disabled || !hasFileDrag(e)) return
   draggingFile.value = true
 }
 
-function handleDragEnter() {
-  if (props.disabled) return
+function handleDragEnter(e: DragEvent) {
+  if (props.disabled || !hasFileDrag(e)) return
   draggingFile.value = true
 }
 
 function handleDragLeave(e: DragEvent) {
   if (props.disabled) return
   // 仅在真正离开输入区时取消高亮，避免子元素进出闪烁
-  if (e.target === e.currentTarget) {
+  const current = e.currentTarget
+  const next = e.relatedTarget
+  if (!(current instanceof Node) || !(next instanceof Node) || !current.contains(next)) {
     draggingFile.value = false
   }
 }
+
+function handleWindowDragEnd() {
+  draggingFile.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('dragend', handleWindowDragEnd)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('dragend', handleWindowDragEnd)
+})
 
 function handleDropFiles(e: DragEvent) {
   if (props.disabled || attachmentsBlocked()) return

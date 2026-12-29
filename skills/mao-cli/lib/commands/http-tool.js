@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const {
-  requireFlag,
+  createCliError,
   requireNumber,
   getString,
   optionalNumber,
@@ -100,8 +100,10 @@ async function run(ctx, subcommand, _rest, flags) {
     }
     case 'set-enabled': {
       const id = requireNumber(flags, 'id', '工具 ID');
-      const enabledRaw = requireFlag(flags, 'enabled', 'enabled');
-      const enabled = enabledRaw === 'true' || enabledRaw === '1' || enabledRaw === true;
+      const enabled = optionalBoolean(flags, 'enabled');
+      if (enabled === undefined) {
+        throw createCliError('缺少必填参数 --enabled（true 启用 / false 停用）');
+      }
       emitResult(await put(ctx, `/admin/http-tools/${id}/enabled`, { enabled }), { raw: ctx.raw });
       return;
     }

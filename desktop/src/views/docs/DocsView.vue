@@ -107,6 +107,7 @@
       v-model="drawerVisible"
       direction="ltr"
       size="78%"
+      title="文档导航"
       :with-header="false"
       class="dt-drawer"
     >

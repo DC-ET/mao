@@ -1,6 +1,10 @@
 <template>
   <div class="share-page">
-    <div v-if="missing" class="share-missing">链接不存在或已撤销</div>
+    <div v-if="notFound" class="share-missing">链接不存在或已撤销</div>
+    <div v-else-if="loadError" class="share-missing share-error">
+      <p>加载失败，请稍后重试</p>
+      <button type="button" class="share-retry" @click="retryInitial">重试</button>
+    </div>
     <div v-else-if="!payload" class="share-missing">加载中…</div>
     <template v-else>
       <header class="share-bar">
@@ -8,6 +12,9 @@
         <p>{{ payload.session.agentName || 'Agent' }} · 来自 {{ payload.session.ownerName }} 的只读分享</p>
       </header>
       <main class="share-main">
+        <button v-if="hasMore" type="button" class="share-more" :disabled="loadingMore" @click="loadMore">
+          {{ loadingMore ? '加载中…' : '加载更早的消息' }}
+        </button>
         <ChatRoundList
           :messages="messages"
           :sending="false"
@@ -20,16 +27,13 @@
           :show-file-change-panel="false"
           :show-user-copy="false"
         />
-        <button v-if="hasMore" type="button" class="share-more" :disabled="loadingMore" @click="loadMore">
-          {{ loadingMore ? '加载中…' : '加载更多' }}
-        </button>
         <section class="share-files">
           <h2>文件变更</h2>
           <p v-if="fileChanges.length === 0" class="share-empty">无文件变更</p>
           <ul v-else>
             <li v-for="change in fileChanges" :key="change.path">
               <span class="share-path">{{ change.path }}</span>
-              <span>{{ change.type }}</span>
+              <span>{{ changeTypeLabel(change.type) }}</span>
               <span>+{{ change.linesAdded }} -{{ change.linesDeleted }}</span>
             </li>
           </ul>
@@ -40,8 +44,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import ChatRoundList from '../../components/chat/ChatRoundList.vue'
 import { mapMessagesWithFileChanges } from '../../utils/chatMessage'
 import { mergeFileChangesByPath } from '../../utils/mergeFileChanges'
@@ -67,7 +72,8 @@ interface SharePayload {
 const SHARE_NOT_FOUND = 3041
 
 const route = useRoute()
-const missing = ref(false)
+const notFound = ref(false)
+const loadError = ref(false)
 const payload = ref<SharePayload | null>(null)
 const messages = ref<ChatMessage[]>([])
 const hasMore = ref(false)
@@ -85,6 +91,27 @@ onMounted(() => {
   void load(null, false)
 })
 
+function retryInitial() {
+  loadError.value = false
+  notFound.value = false
+  void load(null, false)
+}
+
+function changeTypeLabel(type: string): string {
+  switch ((type || '').toUpperCase()) {
+    case 'CREATED': return '新建'
+    case 'MODIFIED': return '修改'
+    case 'DELETED': return '删除'
+    case 'RENAMED': return '重命名'
+    case 'COPIED': return '复制'
+    default: return type || '变更'
+  }
+}
+
+function appendFailed() {
+  ElMessage.error('加载更早的消息失败，请重试')
+}
+
 async function load(beforeMessageId: number | null, append: boolean) {
   const params = new URLSearchParams({ roundLimit: '5' })
   if (beforeMessageId != null) params.set('beforeMessageId', String(beforeMessageId))
@@ -100,20 +127,41 @@ async function load(beforeMessageId: number | null, append: boolean) {
   try {
     resp = await fetch(`${apiBaseUrl()}${path}`, { headers })
   } catch {
-    if (!append) missing.value = true
+    if (append) appendFailed()
+    else loadError.value = true
     return
   }
   if (resp.status === 404) {
-    if (!append) missing.value = true
+    notFound.value = true
     return
   }
-  const body = await resp.json().catch(() => null) as { code?: number; data?: SharePayload } | null
-  if (!body || body.code === SHARE_NOT_FOUND || body.code !== 0 || !body.data) {
-    if (!append) missing.value = true
+  const body = await resp.json().catch(() => null) as { code?: number; message?: string; data?: SharePayload } | null
+  if (!body) {
+    if (append) appendFailed()
+    else loadError.value = true
+    return
+  }
+  if (body.code === SHARE_NOT_FOUND) {
+    notFound.value = true
+    return
+  }
+  if (body.code !== 0 || !body.data) {
+    if (append) appendFailed()
+    else loadError.value = true
     return
   }
   const mapped = mapMessagesWithFileChanges(body.data.messages || [])
-  messages.value = append ? [...mapped.messages, ...messages.value] : mapped.messages
+  if (append) {
+    // 旧消息 prepend 到顶部：记录插入前高度并在 DOM 更新后补偿滚动位置，保持阅读位置不跳
+    const prevHeight = document.documentElement.scrollHeight
+    const prevTop = window.scrollY
+    messages.value = [...mapped.messages, ...messages.value]
+    await nextTick()
+    const delta = document.documentElement.scrollHeight - prevHeight
+    if (delta > 0) window.scrollTo({ top: prevTop + delta })
+  } else {
+    messages.value = mapped.messages
+  }
   hasMore.value = body.data.hasMore
   nextBefore.value = body.data.nextBeforeMessageId
   payload.value = body.data
@@ -160,18 +208,26 @@ async function loadMore() {
 .share-missing {
   min-height: 60vh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 12px;
   color: var(--aw-ink-muted, #86868b);
 }
+.share-error p {
+  margin: 0;
+}
+.share-retry,
 .share-more {
-  display: block;
-  margin: 12px auto;
   border: 1px solid var(--aw-hairline, #e0e0e0);
   background: var(--aw-canvas, #fff);
   border-radius: 8px;
   padding: 6px 14px;
   cursor: pointer;
+}
+.share-more {
+  display: block;
+  margin: 0 auto 12px;
 }
 .share-files {
   margin-top: 24px;

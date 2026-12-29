@@ -1,4 +1,5 @@
 import { parseQuickCommandSegments, type ParsedSegment } from './quick-command-parser'
+import { clipByCodePoints } from './clip'
 import { userVisibleText } from './imageUrlAnnotation'
 
 export const REPLY_QUOTE_MAX_CHARS = 2000
@@ -46,7 +47,7 @@ export function capReplyQuote(text: string): { text: string; truncated: boolean 
   if (normalized.length <= REPLY_QUOTE_MAX_CHARS) {
     return { text: normalized, truncated: false }
   }
-  const slice = normalized.slice(0, REPLY_QUOTE_MAX_CHARS)
+  const slice = clipByCodePoints(normalized, REPLY_QUOTE_MAX_CHARS)
   const newlineAt = slice.lastIndexOf('\n')
   const cut = newlineAt > 0 ? slice.slice(0, newlineAt).replace(/\n+$/, '') : slice
   return { text: cut, truncated: true }
@@ -146,7 +147,7 @@ export function splitLeadingReplyQuotes(text: string): { quotes: string[]; rest:
 export function summarizeQuote(text: string, max = QUOTE_SUMMARY_CHARS): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   if (flat.length <= max) return flat
-  return `${flat.slice(0, max)}…`
+  return `${clipByCodePoints(flat, max)}…`
 }
 
 /** 气泡 / 队列：开头的回复引用折成摘要，剩下的正文再折叠文件行区间。 */

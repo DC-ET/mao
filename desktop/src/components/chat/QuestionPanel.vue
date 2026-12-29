@@ -12,10 +12,13 @@
 
     <div class="question-card">
       <!-- Tabs for multiple questions -->
-      <div v-if="currentQuestions.length > 1" class="question-tabs">
+      <div v-if="currentQuestions.length > 1" class="question-tabs" role="tablist" aria-label="问题列表">
         <button
           v-for="(q, qi) in currentQuestions"
           :key="qi"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === qi"
           class="tab-btn"
           :class="{
             active: activeTab === qi,
@@ -46,7 +49,9 @@
             <button
               v-for="(opt, oi) in currentQuestions[activeTab].options"
               :key="oi"
+              type="button"
               class="option-btn"
+              :aria-pressed="isSelected(activeTab, opt.label)"
               :class="{
                 selected: isSelected(activeTab, opt.label)
               }"

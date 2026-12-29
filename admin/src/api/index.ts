@@ -107,7 +107,7 @@ api.interceptors.response.use(
       } else if (!(config as AxiosRequestConfig | undefined)?.skipErrorToast) {
         ElMessage.error(data?.message || '请求失败')
       }
-    } else {
+    } else if (!(error.config as AxiosRequestConfig | undefined)?.skipErrorToast) {
       ElMessage.error('网络错误')
     }
     return Promise.reject(error)

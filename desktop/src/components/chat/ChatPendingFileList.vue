@@ -2,7 +2,7 @@
   <!-- Pending files -->
   <div v-if="pendingFiles.length > 0" class="pending-files">
     <div v-for="(item, idx) in pendingFiles" :key="idx" class="pending-file">
-      <img v-if="item.previewUrl" :src="item.previewUrl" class="file-preview-img" />
+      <img v-if="item.previewUrl" :src="item.previewUrl" :alt="item.file.name" class="file-preview-img" />
       <el-icon v-else><Document /></el-icon>
       <span class="file-name">{{ item.file.name }}</span>
       <span class="pending-file-actions">
@@ -11,11 +11,26 @@
           class="annotate-file"
           :class="{ disabled: disabled }"
           role="button"
+          tabindex="0"
           aria-label="标注图片"
           title="标注图片"
+          :aria-disabled="disabled"
           @click="!disabled && emit('annotate', idx)"
+          @keydown.enter.prevent="!disabled && emit('annotate', idx)"
+          @keydown.space.prevent="!disabled && emit('annotate', idx)"
         ><EditPen /></el-icon>
-        <el-icon class="remove-file" :class="{ disabled: disabled }" role="button" aria-label="移除待发文件" title="移除" @click="!disabled && removeFile(idx)"><Close /></el-icon>
+        <el-icon
+          class="remove-file"
+          :class="{ disabled: disabled }"
+          role="button"
+          tabindex="0"
+          aria-label="移除待发文件"
+          title="移除"
+          :aria-disabled="disabled"
+          @click="!disabled && removeFile(idx)"
+          @keydown.enter.prevent="!disabled && removeFile(idx)"
+          @keydown.space.prevent="!disabled && removeFile(idx)"
+        ><Close /></el-icon>
       </span>
     </div>
   </div>

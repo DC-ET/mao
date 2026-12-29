@@ -41,7 +41,7 @@
         @click.stop
         @input="renameDone = false"
         @keydown.enter.stop="commitRename(($event.target as HTMLInputElement).value)"
-        @keydown.esc.stop="commitRename(($event.target as HTMLInputElement).value)"
+        @keydown.esc.stop="$emit('cancel-edit')"
         @blur="commitRename(($event.target as HTMLInputElement).value)"
       />
       <div v-else class="fm-grid-name" :title="`${entry.name}${metaSuffix(entry)}`"

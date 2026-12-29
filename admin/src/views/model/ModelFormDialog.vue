@@ -264,8 +264,13 @@
         v-for="item in filteredRemoteModels"
         :key="item.id"
         class="remote-list-item"
+        role="button"
+        tabindex="0"
+        :aria-pressed="item.id === form.modelId"
         :class="{ selected: item.id === form.modelId }"
         @click="selectRemoteModel(item.id)"
+        @keydown.enter.prevent="selectRemoteModel(item.id)"
+        @keydown.space.prevent="selectRemoteModel(item.id)"
       >
         <span class="remote-list-id">{{ item.id }}</span>
         <el-tag v-if="item.existing" size="small" type="info">已存在</el-tag>

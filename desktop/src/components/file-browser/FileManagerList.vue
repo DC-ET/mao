@@ -1,15 +1,39 @@
 <template>
   <div class="fm-list">
     <div class="fm-list-head">
-      <div class="fm-col fm-col-name" @click="$emit('sort', 'name')">
+      <div
+        class="fm-col fm-col-name"
+        role="columnheader"
+        tabindex="0"
+        :aria-sort="sortBy === 'name' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'"
+        @click="$emit('sort', 'name')"
+        @keydown.enter.prevent="$emit('sort', 'name')"
+        @keydown.space.prevent="$emit('sort', 'name')"
+      >
         <span>名称</span>
         <el-icon v-if="sortBy === 'name'" class="fm-sort-flag"><CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else /></el-icon>
       </div>
-      <div class="fm-col fm-col-size" @click="$emit('sort', 'size')">
+      <div
+        class="fm-col fm-col-size"
+        role="columnheader"
+        tabindex="0"
+        :aria-sort="sortBy === 'size' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'"
+        @click="$emit('sort', 'size')"
+        @keydown.enter.prevent="$emit('sort', 'size')"
+        @keydown.space.prevent="$emit('sort', 'size')"
+      >
         <span>大小</span>
         <el-icon v-if="sortBy === 'size'" class="fm-sort-flag"><CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else /></el-icon>
       </div>
-      <div class="fm-col fm-col-mtime" @click="$emit('sort', 'mtime')">
+      <div
+        class="fm-col fm-col-mtime"
+        role="columnheader"
+        tabindex="0"
+        :aria-sort="sortBy === 'mtime' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'"
+        @click="$emit('sort', 'mtime')"
+        @keydown.enter.prevent="$emit('sort', 'mtime')"
+        @keydown.space.prevent="$emit('sort', 'mtime')"
+      >
         <span>修改时间</span>
         <el-icon v-if="sortBy === 'mtime'" class="fm-sort-flag"><CaretTop v-if="sortOrder === 'asc'" /><CaretBottom v-else /></el-icon>
       </div>
@@ -46,7 +70,7 @@
           @click.stop
           @input="renameDone = false"
           @keydown.enter.stop="commitRename(($event.target as HTMLInputElement).value)"
-          @keydown.esc.stop="commitRename(($event.target as HTMLInputElement).value)"
+          @keydown.esc.stop="$emit('cancel-edit')"
           @blur="commitRename(($event.target as HTMLInputElement).value)"
         />
         <span v-else class="fm-row-name" :title="entry.name"

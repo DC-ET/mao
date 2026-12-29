@@ -10,7 +10,15 @@
     </div>
     <div class="match-list">
       <template v-for="(group, gi) in groups" :key="gi">
-        <div class="match-file" :title="group.file" @click="emit('open-file', group.file)">
+        <div
+          class="match-file"
+          role="button"
+          tabindex="0"
+          :title="group.file"
+          @click="emit('open-file', group.file)"
+          @keydown.enter.prevent="emit('open-file', group.file)"
+          @keydown.space.prevent="emit('open-file', group.file)"
+        >
           {{ group.file }}
         </div>
         <div

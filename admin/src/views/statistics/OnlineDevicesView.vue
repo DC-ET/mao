@@ -7,7 +7,7 @@
           <div class="header-actions">
             <span class="card-hint">当前 WS 在线连接实时快照（{{ REFRESH_INTERVAL_MS / 1000 }}s 自动刷新）；连接数 ≠ 设备数：同机桌面/CLI 按设备去重，浏览器多开各自计一条且不计入设备数</span>
             <span v-if="lastUpdatedText" class="card-hint">更新于 {{ lastUpdatedText }}</span>
-            <el-button :loading="loading" @click="fetchVo">
+            <el-button :loading="loading" aria-label="刷新" title="刷新" @click="fetchVo">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>

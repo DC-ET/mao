@@ -17,10 +17,29 @@
     <el-container>
       <el-header class="layout-header">
         <div class="header-left">
-          <el-icon v-if="isMobile" class="menu-toggle" @click="drawerVisible = true">
+          <el-icon
+            v-if="isMobile"
+            class="menu-toggle"
+            role="button"
+            tabindex="0"
+            aria-label="打开菜单"
+            @click="drawerVisible = true"
+            @keydown.enter.prevent="drawerVisible = true"
+            @keydown.space.prevent="drawerVisible = true"
+          >
             <Menu />
           </el-icon>
-          <el-icon v-else class="menu-toggle" :title="collapsed ? '展开菜单' : '收起菜单'" @click="toggleCollapsed">
+          <el-icon
+            v-else
+            class="menu-toggle"
+            role="button"
+            tabindex="0"
+            :aria-label="collapsed ? '展开菜单' : '收起菜单'"
+            :title="collapsed ? '展开菜单' : '收起菜单'"
+            @click="toggleCollapsed"
+            @keydown.enter.prevent="toggleCollapsed"
+            @keydown.space.prevent="toggleCollapsed"
+          >
             <Fold v-if="!collapsed" />
             <Expand v-else />
           </el-icon>

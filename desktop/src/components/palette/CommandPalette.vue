@@ -2,6 +2,7 @@
   <el-dialog
     v-model="isOpen"
     class="command-palette-dialog"
+    title="命令面板"
     width="min(560px, calc(100vw - 32px))"
     align-center
     append-to-body

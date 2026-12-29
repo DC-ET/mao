@@ -212,13 +212,13 @@ async function submit() {
         envKey: form.value.envKey.trim(),
         envValue: form.value.envValue,
         note: form.value.note.trim() || undefined,
-      })
+      }, { skipErrorToast: true })
       ElMessage.success('系统变量已创建')
     } else {
       await api.put(`/admin/system-env-variables/${editingId.value}`, {
         envValue: form.value.envValue,
         note: form.value.note.trim(),
-      })
+      }, { skipErrorToast: true })
       ElMessage.success('系统变量已更新')
     }
     dialogVisible.value = false

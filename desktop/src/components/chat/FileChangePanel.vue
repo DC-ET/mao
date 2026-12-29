@@ -1,6 +1,14 @@
 <template>
   <div class="file-change-panel" v-if="changes.length > 0">
-    <div class="file-change-header" @click="toggleExpanded">
+    <div
+      class="file-change-header"
+      role="button"
+      tabindex="0"
+      :aria-expanded="isExpanded"
+      @click="toggleExpanded"
+      @keydown.enter.prevent="toggleExpanded"
+      @keydown.space.prevent="toggleExpanded"
+    >
       <div class="file-change-info">
         <el-icon class="file-change-icon" :size="14"><Document /></el-icon>
         <span class="file-change-label">文件变更 ({{ mergedChanges.length }})</span>

@@ -32,14 +32,14 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
   const name = optionalString(flags, 'name');
   const description = optionalString(flags, 'description');
   const systemPrompt = optionalString(flags, 'system-prompt');
-  const skillNames = parseCsv(optionalString(flags, 'skill-names'));
+  const skillNames = parseListOverride(flags, 'skill-names');
   const experiences = parseJsonFlag(flags, 'experiences-json');
   const suggestedQuestions = parseJsonFlag(flags, 'suggested-questions-json');
   const isDefault = optionalBoolean(flags, 'is-default');
   const defaultModelId = optionalNumber(flags, 'default-model-id');
-  const mcpServerIds = parseCsv(optionalString(flags, 'mcp-server-ids'));
-  const httpToolIds = parseCsv(optionalString(flags, 'http-tool-ids'));
-  const gitAllowedDomains = parseCsv(optionalString(flags, 'git-allowed-domains'));
+  const mcpServerIds = parseListOverride(flags, 'mcp-server-ids');
+  const httpToolIds = parseListOverride(flags, 'http-tool-ids');
+  const gitAllowedDomains = parseGitDomainsOverride(flags);
   const reportIssueEnabled = optionalBoolean(flags, 'report-issue-enabled');
   const experienceLibraryEnabled = optionalBoolean(flags, 'experience-library-enabled');
   const clientVisible = optionalBoolean(flags, 'client-visible');
@@ -66,6 +66,35 @@ function buildAgentBody(flags, { requireCore = false } = {}) {
   if (clientVisible !== undefined) body.clientVisible = clientVisible;
   if (visibleRoleIds !== undefined) body.visibleRoleIds = visibleRoleIds;
   return body;
+}
+
+/**
+ * 覆盖型列表参数的显式空串 = 清空（区别于 parseCsv 对空串返回 undefined 的筛选语义）。
+ * 裸 flag（值为 true）报错，避免静默忽略。
+ */
+function parseListOverride(flags, name) {
+  if (!Object.prototype.hasOwnProperty.call(flags, name)) return undefined;
+  const raw = flags[name];
+  if (raw === true) {
+    throw createCliError(`--${name} 需要逗号分隔列表，清空请传空字符串`);
+  }
+  const text = raw == null ? '' : String(raw);
+  if (text.trim() === '') return [];
+  return parseCsv(text);
+}
+
+/**
+ * gitAllowedDomains 后端是四态：undefined=不改、null=清空/未配置、[]=显式禁止注入、非空=白名单。
+ * 因此显式空串映射为 null（不能复用 parseListOverride 的 []，否则会把「未配置」改成「禁止注入」）。
+ */
+function parseGitDomainsOverride(flags) {
+  if (!Object.prototype.hasOwnProperty.call(flags, 'git-allowed-domains')) return undefined;
+  const raw = flags['git-allowed-domains'];
+  if (raw === true) {
+    throw createCliError('--git-allowed-domains 需要逗号分隔域名，清空请传空字符串');
+  }
+  if (raw == null || String(raw).trim() === '') return null;
+  return parseCsv(String(raw));
 }
 
 function parseVisibleRoleIds(flags) {

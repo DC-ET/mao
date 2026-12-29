@@ -9,7 +9,7 @@
               <span class="auto-refresh-label">自动刷新</span>
               <el-switch v-model="autoRefresh" @change="handleAutoRefreshChange" />
             </span>
-            <el-button @click="fetchLogs">
+            <el-button aria-label="刷新" title="刷新" @click="fetchLogs">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>

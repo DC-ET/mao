@@ -90,36 +90,22 @@ function createLocalSearch({ resolveWorkspacePath, getCurrentWorkspace, execFile
   }
 
   function grepWithRg(pattern, scope, workspaceRoot, glob, ignoreCase, contextLines, maxOutputChars) {
-    return new Promise((resolve, reject) => {
-      const cmd = ['--line-number', '--no-heading']
+    return new Promise((resolve) => {
+      // --json 输出为结构化事件（match/context 各自带 path/line_number/lines），
+      // 规避文本输出中「路径/内容含冒号或短横线」的歧义，并直接区分命中与上下文。
+      const cmd = ['--json']
       if (ignoreCase) cmd.push('--ignore-case')
       if (contextLines > 0) { cmd.push('--context'); cmd.push(String(contextLines)) }
       if (glob) { cmd.push('--glob'); cmd.push(glob) }
-      cmd.push(pattern)
+      cmd.push('-e', pattern)
       cmd.push(scope.rgTarget)
 
       execFile('rg', cmd, { cwd: scope.cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
         if (err && !stdout) return resolve({ matches: [], truncated: false, total_matches: 0 })
 
-        const lines = (stdout || '').split('\n').filter(Boolean)
-        const matches = []
-        let totalMatches = 0
-        let charsUsed = 0
-        let truncated = false
-
-        for (const line of lines) {
-          if (charsUsed + line.length + 1 > maxOutputChars) {
-            truncated = true
-            break
-          }
-          const parsed = parseRgLine(line, scope, workspaceRoot)
-          if (parsed) {
-            matches.push(parsed)
-            totalMatches++
-            charsUsed += line.length + 1
-          }
-        }
-
+        const { matches, truncated, totalMatches } = parseRgJsonOutput(
+          stdout || '', scope, workspaceRoot, contextLines, maxOutputChars,
+        )
         resolve({ matches, truncated, total_matches: totalMatches })
       })
     })
@@ -201,50 +187,63 @@ function globWithNode(pattern, scope, headLimit) {
   return files
 }
 
-function parseRgLine(line, scope, workspaceRoot) {
-  if (scope.singleFile) {
-    return parseRgSingleFileLine(line, scope, workspaceRoot)
+function parseRgJsonOutput(stdout, scope, workspaceRoot, contextLines, maxOutputChars) {
+  const lineContentByFile = new Map()
+  const matches = []
+
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('{')) continue
+    let event
+    try { event = JSON.parse(line) } catch { continue }
+    if (event == null || (event.type !== 'match' && event.type !== 'context')) continue
+    const data = event.data
+    const rawPath = data?.path?.text
+    if (typeof rawPath !== 'string' || !Number.isInteger(data?.line_number)) continue
+    const file = outputFilePath(scope, rawPath, workspaceRoot)
+    const content = typeof data.lines?.text === 'string' ? data.lines.text.replace(/\r?\n$/, '') : ''
+    let lines = lineContentByFile.get(file)
+    if (!lines) {
+      lines = new Map()
+      lineContentByFile.set(file, lines)
+    }
+    lines.set(data.line_number, content)
+    if (event.type === 'match') {
+      matches.push({ file, line: data.line_number, content })
+    }
   }
 
-  const firstColon = line.indexOf(':')
-  if (firstColon < 0) return null
-  const secondColon = line.indexOf(':', firstColon + 1)
-  if (secondColon < 0) return null
-
-  const filePath = line.substring(0, firstColon)
-  const lineNumStr = line.substring(firstColon + 1, secondColon)
-  const content = line.substring(secondColon + 1)
-
-  const lineNum = parseInt(lineNumStr, 10)
-  if (isNaN(lineNum)) {
-    const firstDash = line.indexOf('-')
-    if (firstDash < 0) return null
-    const secondDash = line.indexOf('-', firstDash + 1)
-    if (secondDash < 0) return null
-    const dashLineNum = parseInt(line.substring(firstDash + 1, secondDash), 10)
-    if (isNaN(dashLineNum)) return null
-    return { file: outputFilePath(scope, line.substring(0, firstDash), workspaceRoot), line: dashLineNum, content: line.substring(secondDash + 1) }
+  if (contextLines > 0) {
+    for (const match of matches) {
+      const lines = lineContentByFile.get(match.file)
+      if (!lines) continue
+      const before = []
+      for (let line = match.line - contextLines; line < match.line; line++) {
+        if (lines.has(line)) before.push(lines.get(line))
+      }
+      const after = []
+      for (let line = match.line + 1; line <= match.line + contextLines; line++) {
+        if (lines.has(line)) after.push(lines.get(line))
+      }
+      if (before.length > 0) match.context_before = before
+      if (after.length > 0) match.context_after = after
+    }
   }
 
-  return { file: outputFilePath(scope, filePath, workspaceRoot), line: lineNum, content }
-}
-
-function parseRgSingleFileLine(line, scope, workspaceRoot) {
-  const colon = line.indexOf(':')
-  const dash = line.indexOf('-')
-  let sepIdx
-  if (colon > 0 && (dash < 0 || colon < dash)) {
-    sepIdx = colon
-  } else if (dash > 0) {
-    sepIdx = dash
-  } else {
-    return null
+  const out = []
+  let totalMatches = 0
+  let charsUsed = 0
+  let truncated = false
+  for (const match of matches) {
+    const entrySize = JSON.stringify(match).length
+    if (charsUsed + entrySize > maxOutputChars) {
+      truncated = true
+      break
+    }
+    out.push(match)
+    totalMatches++
+    charsUsed += entrySize
   }
-
-  const lineNum = parseInt(line.substring(0, sepIdx), 10)
-  if (isNaN(lineNum)) return null
-
-  return { file: outputFilePath(scope, '', workspaceRoot), line: lineNum, content: line.substring(sepIdx + 1) }
+  return { matches: out, truncated, totalMatches }
 }
 
 function grepWithNode(pattern, scope, workspaceRoot, glob, ignoreCase, contextLines, maxOutputChars) {
@@ -322,4 +321,4 @@ function grepWithNode(pattern, scope, workspaceRoot, glob, ignoreCase, contextLi
   return { matches, truncated, total_matches: totalMatches }
 }
 
-module.exports = { createLocalSearch, parseRgLine }
+module.exports = { createLocalSearch }

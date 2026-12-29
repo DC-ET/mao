@@ -9,7 +9,7 @@
               <el-icon><Plus /></el-icon>
               新建工具
             </el-button>
-            <el-button :loading="loading" @click="loadRecords"><el-icon><Refresh /></el-icon></el-button>
+            <el-button :loading="loading" aria-label="刷新" title="刷新" @click="loadRecords"><el-icon><Refresh /></el-icon></el-button>
           </div>
         </div>
       </template>
@@ -36,7 +36,7 @@
         </el-form-item>
       </el-form>
 
-      <el-table v-loading="loading" :data="records">
+      <el-table v-if="!isMobile" v-loading="loading" :data="records">
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="name" label="工具名" min-width="150" show-overflow-tooltip />
         <el-table-column prop="displayName" label="展示名" min-width="130" show-overflow-tooltip />
@@ -82,6 +82,43 @@
         </el-table-column>
       </el-table>
 
+      <div v-else class="mobile-card-list" v-loading="loading">
+        <el-empty v-if="!loading && records.length === 0" description="暂无自定义工具" :image-size="64" />
+        <el-card v-for="row in records" :key="row.id" shadow="hover">
+          <div class="mobile-card-head">
+            <span class="mobile-card-title">{{ row.displayName }}</span>
+            <div class="mobile-card-tags">
+              <el-tag :type="row.readOnly ? 'success' : 'warning'" size="small">{{ row.readOnly ? '只读' : '可写' }}</el-tag>
+              <el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+            </div>
+          </div>
+          <div class="mobile-card-row"><span class="mobile-card-label">工具名</span><span>{{ row.name }}</span></div>
+          <div class="mobile-card-row">
+            <span class="mobile-card-label">端点</span>
+            <span class="mobile-card-url"><span class="method-tag" :class="methodClass(row.method)">{{ row.method }}</span> {{ row.url }}</span>
+          </div>
+          <div class="mobile-card-row"><span class="mobile-card-label">超时</span><span>{{ row.timeoutMs }} ms</span></div>
+          <div class="mobile-card-row">
+            <span class="mobile-card-label">关联</span>
+            <RelatedAgentsPopover :agents="agentsByHttpTool(row.id)" />
+          </div>
+          <div class="mobile-card-row"><span class="mobile-card-label">更新</span><span>{{ formatDateTime(row.updatedAt) }}</span></div>
+          <div class="mobile-card-actions">
+            <el-button link type="primary" @click="openTestDrawer(row)">测试</el-button>
+            <el-button link type="primary" @click="openCopyDialog(row)">复制</el-button>
+            <el-button link type="primary" @click="toggleEnabled(row)">
+              {{ row.enabled ? '停用' : '启用' }}
+            </el-button>
+            <el-button link type="primary" @click="openEditDialog(row)">编辑</el-button>
+            <el-popconfirm title="确认删除该工具？关联它的 Agent 将无法再调用。" @confirm="confirmDelete(row)">
+              <template #reference>
+                <el-button link type="danger">删除</el-button>
+              </template>
+            </el-popconfirm>
+          </div>
+        </el-card>
+      </div>
+
       <ResponsivePagination
         class="pagination"
         v-model:current-page="currentPage"
@@ -99,7 +136,7 @@
           <span>调用统计</span>
           <div class="header-actions">
             <el-input v-model="statsSlug" clearable placeholder="按工具名筛选" style="width: 200px" @keyup.enter="loadStats" @clear="loadStats" />
-            <el-button :loading="statsLoading" @click="loadStats"><el-icon><Refresh /></el-icon></el-button>
+            <el-button :loading="statsLoading" aria-label="刷新调用统计" title="刷新" @click="loadStats"><el-icon><Refresh /></el-icon></el-button>
           </div>
         </div>
       </template>
@@ -255,7 +292,7 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="testVisible" title="测试调用" size="560px" append-to-body @closed="resetTest">
+    <el-drawer v-model="testVisible" title="测试调用" :size="isMobile ? '100%' : '560px'" append-to-body @closed="resetTest">
       <template #header>
         <span class="drawer-title">测试调用 · {{ testForm.displayName || testForm.name }}</span>
       </template>
@@ -317,6 +354,7 @@ import { ElMessage } from 'element-plus'
 import { formatDateTime } from '../../utils/datetime'
 import { HEADER_VALUE_MASK, isSensitiveHeaderKey } from '../../utils/httpTool'
 import { useAgentRelations } from '../../composables/useAgentRelations'
+import { useBreakpoint } from '../../composables/useBreakpoint'
 import RelatedAgentsPopover from '../../components/RelatedAgentsPopover.vue'
 import ResponsivePagination from '../../components/ResponsivePagination.vue'
 
@@ -381,6 +419,8 @@ const records = ref<HttpToolRow[]>([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(20)
+let recordsSeq = 0
+let statsSeq = 0
 const filters = reactive({
   keyword: '',
   enabled: '' as '' | boolean
@@ -432,6 +472,7 @@ const testForm = ref({ name: '', displayName: '', params: [] as ParamRow[] })
 const testToolId = ref<number | null>(null)
 
 const { agentsByHttpTool, load: loadAgentRelations } = useAgentRelations()
+const { isMobile } = useBreakpoint()
 
 /** 草稿含未回显的敏感请求头（掩码值）：有解析源时后端自动沿用已存密文，无源时需回填真实值。 */
 const hasMaskedHeader = computed(() =>
@@ -540,30 +581,44 @@ function buildParams(page: number, size: number): Record<string, unknown> {
 }
 
 async function loadRecords(): Promise<void> {
+  const seq = ++recordsSeq
   loading.value = true
   try {
     const data = await apiGet('/admin/http-tools', { params: buildParams(currentPage.value, pageSize.value) })
+    if (seq !== recordsSeq) return
+    const nextTotal = data?.total || 0
+    const maxPage = Math.max(1, Math.ceil(nextTotal / pageSize.value))
+    if (currentPage.value > maxPage) {
+      // 删除最后一页最后一条后收敛到仍有数据的末页
+      currentPage.value = maxPage
+      void loadRecords()
+      return
+    }
     records.value = data?.records || []
-    total.value = data?.total || 0
+    total.value = nextTotal
   } catch {
-    records.value = []
-    total.value = 0
+    if (seq === recordsSeq) {
+      records.value = []
+      total.value = 0
+    }
   } finally {
-    loading.value = false
+    if (seq === recordsSeq) loading.value = false
   }
 }
 
 async function loadStats(): Promise<void> {
+  const seq = ++statsSeq
   statsLoading.value = true
   try {
     const data = await apiGet('/admin/http-tools/stats', {
       params: { slug: statsSlug.value.trim() || undefined }
     })
+    if (seq !== statsSeq) return
     stats.value = Array.isArray(data) ? data : []
   } catch {
-    stats.value = []
+    if (seq === statsSeq) stats.value = []
   } finally {
-    statsLoading.value = false
+    if (seq === statsSeq) statsLoading.value = false
   }
 }
 
@@ -1058,5 +1113,16 @@ onActivated(() => {
 
 .test-result-error .test-body {
   color: var(--el-color-danger);
+}
+
+.mobile-card-tags {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.mobile-card-url {
+  min-width: 0;
+  word-break: break-all;
 }
 </style>

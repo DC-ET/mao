@@ -32,7 +32,7 @@
           <span>开放调用</span>
           <div class="header-actions">
             <el-button :loading="exporting" @click="handleExportCsv">导出 CSV</el-button>
-            <el-button @click="fetchRecords"><el-icon><Refresh /></el-icon></el-button>
+            <el-button aria-label="刷新" title="刷新" @click="fetchRecords"><el-icon><Refresh /></el-icon></el-button>
           </div>
         </div>
       </template>

@@ -2,13 +2,13 @@
   <el-drawer
     :model-value="visible"
     :title="drawerTitle"
-    size="70%"
+    :size="isMobile ? '100%' : '70%'"
     destroy-on-close
     @update:model-value="$emit('update:visible', $event)"
     @open="handleOpen"
   >
     <div v-if="user" class="user-detail">
-      <el-descriptions :column="3" size="small" border class="user-summary">
+      <el-descriptions :column="isMobile ? 1 : 3" size="small" border class="user-summary">
         <el-descriptions-item label="头像">
           <el-avatar :size="40" :src="resolveAvatarUrl(user.avatarUrl)">
             {{ (user.displayName || user.username)?.slice(0, 1) || 'U' }}
@@ -218,6 +218,7 @@ import { formatDateTime, formatDateTimeColumn } from '../../utils/datetime'
 // 复用全站统一的阶段文案（含 IDLE / WAITING_APPROVAL），勿在本页自造映射
 import { phaseLabel } from '../../utils/labels'
 import { useAuthStore } from '../../stores/auth'
+import { useBreakpoint } from '../../composables/useBreakpoint'
 import UserUsageTab from './components/UserUsageTab.vue'
 import UserAgentModelPreferences from './components/UserAgentModelPreferences.vue'
 import MemoryManagePanel from '../memory/components/MemoryManagePanel.vue'
@@ -248,6 +249,7 @@ const TAB_PAGE_SIZE = 10
 
 const authStore = useAuthStore()
 const router = useRouter()
+const { isMobile } = useBreakpoint()
 
 const activeTab = ref('sessions')
 // 六个 Tab 的数据是并行加载的，加载态必须按 Tab 独立记录：
@@ -278,7 +280,7 @@ async function recycleContainer() {
   }
   recycling.value = true
   try {
-    const data = await apiPost(`/users/${props.user.id}/container/recycle`, {})
+    const data = await apiPost(`/users/${props.user.id}/container/recycle`, {}, { skipErrorToast: true })
     const status = data?.status as string | undefined
     if (status === 'rebuilt') ElMessage.success('容器已重建')
     else if (status === 'removed') ElMessage.success('残留容器已删除（后端重启后不在册），下次使用时自动按最新配置重建')

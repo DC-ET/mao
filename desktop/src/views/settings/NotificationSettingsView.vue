@@ -68,7 +68,13 @@
           >
             <template #suffix>
               <el-tooltip :content="showWebhook ? '隐藏地址' : '显示地址'" :show-after="300">
-                <button class="input-icon-btn" type="button" @click="showWebhook = !showWebhook">
+                <button
+                  class="input-icon-btn"
+                  type="button"
+                  :aria-label="showWebhook ? '隐藏地址' : '显示地址'"
+                  :title="showWebhook ? '隐藏地址' : '显示地址'"
+                  @click="showWebhook = !showWebhook"
+                >
                   <el-icon><Hide v-if="showWebhook" /><View v-else /></el-icon>
                 </button>
               </el-tooltip>

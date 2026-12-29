@@ -40,7 +40,15 @@
         class="git-log-row"
         :class="{ expanded: expandedCommit === entry.hash }"
       >
-        <div class="git-log-main" @click="$emit('toggle-commit', entry.hash)">
+        <div
+          class="git-log-main"
+          role="button"
+          tabindex="0"
+          :aria-expanded="expandedCommit === entry.hash"
+          @click="$emit('toggle-commit', entry.hash)"
+          @keydown.enter.prevent="$emit('toggle-commit', entry.hash)"
+          @keydown.space.prevent="$emit('toggle-commit', entry.hash)"
+        >
           <GitGraphCell
             v-if="graph"
             :lanes="graphLanes"
@@ -53,8 +61,13 @@
           </el-icon>
           <span
             class="git-log-hash"
+            role="button"
+            tabindex="0"
             title="点击复制完整提交哈希"
+            aria-label="复制完整提交哈希"
             @click.stop="copyHash(entry.hash)"
+            @keydown.enter.prevent.stop="copyHash(entry.hash)"
+            @keydown.space.prevent.stop="copyHash(entry.hash)"
           >{{ entry.shortHash }}</span>
           <span v-if="entry.parents.length > 1" class="git-log-title is-merge" :title="entry.title">
             <el-icon :size="12" class="git-log-merge-icon"><Share /></el-icon>{{ mergeTitle(entry) }}
@@ -67,7 +80,16 @@
             <span class="git-log-author">{{ entry.author }}</span>
             <span class="git-log-date" :title="entry.date">{{ formatRelativeTime(entry.date) }}</span>
           </span>
-          <span class="git-log-quote" title="添加到对话" @click.stop="$emit('add-commit-to-chat', `提交 ${entry.shortHash}（${entry.title || '无标题'}）`)">
+          <span
+            class="git-log-quote"
+            role="button"
+            tabindex="0"
+            title="添加到对话"
+            aria-label="添加到对话"
+            @click.stop="$emit('add-commit-to-chat', `提交 ${entry.shortHash}（${entry.title || '无标题'}）`)"
+            @keydown.enter.prevent.stop="$emit('add-commit-to-chat', `提交 ${entry.shortHash}（${entry.title || '无标题'}）`)"
+            @keydown.space.prevent.stop="$emit('add-commit-to-chat', `提交 ${entry.shortHash}（${entry.title || '无标题'}）`)"
+          >
             <el-icon :size="12"><ChatDotRound /></el-icon>
           </span>
         </div>
@@ -82,7 +104,11 @@
                 v-for="file in commitFiles.get(entry.hash)"
                 :key="file.path"
                 class="git-commit-file"
+                role="button"
+                tabindex="0"
                 @click="$emit('open-commit-diff', { hash: entry.hash, file })"
+                @keydown.enter.prevent="$emit('open-commit-diff', { hash: entry.hash, file })"
+                @keydown.space.prevent="$emit('open-commit-diff', { hash: entry.hash, file })"
               >
                 <span class="git-commit-file-badge" :class="badgeClass(file.changeType)">{{ changeTypeLabel(file.changeType) }}</span>
                 <span class="git-commit-file-path" :title="file.path">{{ file.path }}</span>
@@ -90,7 +116,16 @@
                   <span v-if="file.insertions" class="git-add">+{{ file.insertions }}</span>
                   <span v-if="file.deletions" class="git-del">-{{ file.deletions }}</span>
                 </span>
-                <span class="git-log-quote" title="添加到对话" @click.stop="$emit('add-file-to-chat', file.path)">
+                <span
+                  class="git-log-quote"
+                  role="button"
+                  tabindex="0"
+                  title="添加到对话"
+                  aria-label="添加到对话"
+                  @click.stop="$emit('add-file-to-chat', file.path)"
+                  @keydown.enter.prevent.stop="$emit('add-file-to-chat', file.path)"
+                  @keydown.space.prevent.stop="$emit('add-file-to-chat', file.path)"
+                >
                   <el-icon :size="12"><ChatDotRound /></el-icon>
                 </span>
               </div>

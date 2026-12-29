@@ -506,7 +506,15 @@ async function loadActiveTab() {
       })
       if (seq !== fetchSeq) return
       const headerTotal = readTotalCount(headers)
-      serverTotal.value = Number.isFinite(headerTotal) ? headerTotal : (result.data || []).length
+      const nextTotal = Number.isFinite(headerTotal) ? headerTotal : (result.data || []).length
+      serverTotal.value = nextTotal
+      const maxPage = Math.max(1, Math.ceil(nextTotal / tabStates.personal.pageSize))
+      if (tabStates.personal.currentPage > maxPage) {
+        // 删除最后一页最后一条后收敛回仍有数据的末页
+        tabStates.personal.currentPage = maxPage
+        void loadActiveTab()
+        return
+      }
       tabStates.personal.rows = result.data || []
     } else {
       const data = await apiGet('/admin/system-commands')

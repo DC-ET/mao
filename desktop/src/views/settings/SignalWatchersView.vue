@@ -16,6 +16,10 @@
     </header>
 
     <div v-if="loading" class="empty-state">加载中...</div>
+    <div v-else-if="loadError" class="empty-state load-error">
+      <p class="load-error-text">加载哨兵失败，请重试</p>
+      <button type="button" class="retry-btn" @click="fetchWatchers">重试</button>
+    </div>
     <div v-else-if="watchers.length === 0" class="empty-state">暂无哨兵，点击右上角新建</div>
     <section v-else class="watcher-library" aria-label="信号哨兵列表">
       <div class="library-header">
@@ -115,7 +119,9 @@
       :title="editing ? '编辑哨兵' : copyingFromId != null ? '复制哨兵' : '新建哨兵'"
       width="min(620px, calc(100vw - 32px))"
       class="signal-dialog"
-      @update:model-value="(val: boolean) => { if (!val) closeDialog() }"
+      :close-on-click-modal="false"
+      :before-close="handleDialogBeforeClose"
+      @update:model-value="(val: boolean) => { if (!val) dialogVisible = false }"
     >
       <el-alert
         v-if="copyingFromId != null"
@@ -189,7 +195,7 @@
                   </el-tooltip>
                 </template>
               </el-input>
-              <button type="button" class="action-btn action-btn-danger" @click="removeHeaderRow(index)">
+              <button type="button" class="action-btn action-btn-danger" aria-label="删除请求头" title="删除请求头" @click="removeHeaderRow(index)">
                 <el-icon :size="14"><Delete /></el-icon>
               </button>
             </div>
@@ -332,8 +338,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <button class="dialog-btn dialog-btn-cancel" @click="closeDialog">取消</button>
-        <button class="dialog-btn dialog-btn-confirm" :disabled="submitting || !canSubmit" @click="submitForm">
+        <button type="button" class="dialog-btn dialog-btn-cancel" @click="closeDialog">取消</button>
+        <button type="button" class="dialog-btn dialog-btn-confirm" :disabled="submitting || !canSubmit" @click="submitForm">
           {{ submitting ? '保存中...' : '保存' }}
         </button>
       </template>
@@ -435,6 +441,7 @@ interface AgentOption {
 const watchers = ref<SignalWatcherView[]>([])
 const agents = ref<AgentOption[]>([])
 const loading = ref(false)
+const loadError = ref(false)
 const testingId = ref<number | null>(null)
 const activeTab = ref<SignalWatcherBucket>('active')
 const activeWatchers = computed(() => watchers.value.filter((w) => signalWatcherBucket(w.status) === 'active'))
@@ -457,6 +464,7 @@ const emptyHint = computed(() => {
 })
 
 const dialogVisible = ref(false)
+const dialogBaseline = ref('')
 const editing = ref(false)
 const editingId = ref<number | null>(null)
 /** 复制态下的源哨兵 id（保存时随 payload 下发 copyFrom，敏感值由后端继承）。 */
@@ -669,10 +677,12 @@ function lastChangeSummary(watcher: SignalWatcherView): string {
 
 async function fetchWatchers(): Promise<void> {
   loading.value = true
+  loadError.value = false
   try {
     watchers.value = await listSignalWatchers()
   } catch {
     watchers.value = []
+    loadError.value = true
   } finally {
     loading.value = false
   }
@@ -777,8 +787,36 @@ function openEditDialog(watcher: SignalWatcherView): void {
   if (agents.value.length === 0) void fetchAgents()
 }
 
+function dialogSnapshot(): string {
+  return JSON.stringify({ form, autoPauseEnabled: autoPauseEnabled.value })
+}
+
+const isDialogDirty = computed(() => dialogVisible.value && dialogSnapshot() !== dialogBaseline.value)
+
+async function confirmDiscard(done: () => void): Promise<void> {
+  if (submitting.value) return
+  if (!isDialogDirty.value) {
+    done()
+    return
+  }
+  try {
+    await ElMessageBox.confirm('表单有未保存的修改，确定放弃吗？', '放弃修改', {
+      type: 'warning',
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑'
+    })
+  } catch {
+    return
+  }
+  done()
+}
+
+function handleDialogBeforeClose(done: () => void): void {
+  void confirmDiscard(done)
+}
+
 function closeDialog(): void {
-  dialogVisible.value = false
+  void confirmDiscard(() => { dialogVisible.value = false })
 }
 
 function addHeaderRow(): void {
@@ -845,7 +883,11 @@ function onAutoPauseToggle(on: boolean | string | number): void {
 // 三个打开入口（create/edit/copy）都在同步回填后把 dialogVisible 置 true；watch 在同一轮 flush
 // 读到最终阈值并初始化开关。程序化改 ref 不触发 el-switch 的 change，故不会用默认值覆盖回填。
 watch(dialogVisible, (visible) => {
-  if (visible) syncAutoPauseEnabled()
+  if (!visible) return
+  syncAutoPauseEnabled()
+  void nextTick(() => {
+    dialogBaseline.value = dialogSnapshot()
+  })
 })
 const autoPauseThresholdInput = computed<number | null>({
   get: () => form.autoPauseThreshold,
@@ -1065,6 +1107,26 @@ onMounted(() => {
   background: var(--aw-surface-pearl);
   color: var(--aw-ink-muted);
   font-size: 13px;
+}
+
+.load-error-text {
+  margin: 0 0 12px;
+}
+
+.retry-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-sm);
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.retry-btn:hover {
+  border-color: var(--aw-primary);
+  color: var(--aw-primary);
 }
 
 .empty-state.is-compact {

@@ -1,10 +1,10 @@
 <template>
-  <div class="onboarding-overlay" role="dialog" aria-label="新手引导">
-    <div class="wizard-card">
+  <div ref="overlayRef" class="onboarding-overlay" role="dialog" aria-modal="true" aria-label="新手引导">
+    <div ref="cardRef" class="wizard-card" tabindex="-1">
       <header class="wizard-header">
         <h2 class="wizard-title">{{ step === 1 ? '选择一个智能体开始' : step === 2 ? '任务在哪里执行' : '发出你的第一条任务' }}</h2>
-        <div class="wizard-steps">
-          <span v-for="i in 3" :key="i" class="step-dot" :class="{ active: i === step, done: i < step }" />
+        <div class="wizard-steps" role="group" :aria-label="`第 ${step} 步，共 3 步`">
+          <span v-for="i in 3" :key="i" class="step-dot" :class="{ active: i === step, done: i < step }" aria-hidden="true" />
         </div>
       </header>
 
@@ -77,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../../api'
 import { resolveAvatarUrl } from '../../utils/avatar'
 import type { Agent } from '../../stores/agent'
@@ -97,6 +97,8 @@ const emit = defineEmits<{
 const DEFAULT_SAMPLE_PROMPT = '搜一下本周 AI 领域的重要新闻，给我 5 条带来源的摘要'
 
 const step = ref(1)
+const overlayRef = ref<HTMLElement | null>(null)
+const cardRef = ref<HTMLElement | null>(null)
 const selectedAgentId = ref<string | null>(null)
 const suggestedQuestions = ref<string[]>([])
 const sampleText = ref('')
@@ -132,6 +134,55 @@ function next() {
 function finish() {
   emit('complete', { chosenAgentId: selectedAgentId.value, sampleText: sampleText.value })
 }
+
+const hiddenSiblings: Array<{ el: HTMLElement; inert: string | null; ariaHidden: string | null }> = []
+
+function isolateBackground(): void {
+  const root = overlayRef.value
+  const parent = root?.parentElement
+  if (!parent) return
+  for (const child of Array.from(parent.children)) {
+    if (child === root || !(child instanceof HTMLElement)) continue
+    hiddenSiblings.push({
+      el: child,
+      inert: child.getAttribute('inert'),
+      ariaHidden: child.getAttribute('aria-hidden'),
+    })
+    child.setAttribute('inert', '')
+    child.setAttribute('aria-hidden', 'true')
+  }
+}
+
+function restoreBackground(): void {
+  for (const item of hiddenSiblings.splice(0)) {
+    if (item.inert == null) item.el.removeAttribute('inert')
+    else item.el.setAttribute('inert', item.inert)
+    if (item.ariaHidden == null) item.el.removeAttribute('aria-hidden')
+    else item.el.setAttribute('aria-hidden', item.ariaHidden)
+  }
+}
+
+function onWindowKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    emit('skip')
+  }
+}
+
+function focusCard(): void {
+  void nextTick(() => cardRef.value?.focus())
+}
+
+watch(step, focusCard)
+onMounted(() => {
+  isolateBackground()
+  focusCard()
+  window.addEventListener('keydown', onWindowKeydown)
+})
+onBeforeUnmount(() => {
+  restoreBackground()
+  window.removeEventListener('keydown', onWindowKeydown)
+})
 </script>
 
 <style scoped>
@@ -156,6 +207,7 @@ function finish() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  outline: none;
 }
 
 .wizard-header {

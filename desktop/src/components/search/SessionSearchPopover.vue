@@ -14,6 +14,7 @@
   <el-dialog
       v-model="isOpen"
       class="session-search-dialog"
+      title="搜索会话"
       width="min(760px, calc(100vw - 32px))"
       align-center
       append-to-body

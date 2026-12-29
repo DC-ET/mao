@@ -350,7 +350,9 @@ const visibleItems = computed(() => {
   return items.value.filter((item) => item.ruleValue.toLowerCase().includes(searchKeyword.value))
 })
 
+let listSeq = 0
 async function fetchList() {
+  const seq = ++listSeq
   loading.value = true
   try {
     // 类型 Tab 走服务端过滤：分页/total/空态都以当前类型为准，不受「只看了当前一页」影响；
@@ -361,12 +363,13 @@ async function fetchList() {
       scope: scopeFilter.value,
       ruleType: typeFilter.value === '' ? null : typeFilter.value
     })
+    if (seq !== listSeq) return
     items.value = result.records ?? []
     total.value = result.total ?? 0
   } catch {
     // 错误提示由拦截器统一处理
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 

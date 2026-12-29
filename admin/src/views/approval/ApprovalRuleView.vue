@@ -4,7 +4,7 @@
       <template #header>
         <div class="card-header">
           <span>审批规则</span>
-          <el-button @click="fetchRules">
+          <el-button aria-label="刷新" title="刷新" @click="fetchRules">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>

@@ -12,9 +12,9 @@
           popper-class="app-menu-popper"
         >
           <template #reference>
-            <div class="theme-toggle app-menu-toggle" role="button" aria-label="应用菜单" title="应用菜单">
+            <button type="button" class="theme-toggle app-menu-toggle" aria-label="应用菜单" title="应用菜单">
               <el-icon :size="16"><Menu /></el-icon>
-            </div>
+            </button>
           </template>
           <div class="app-menu" role="menu" aria-label="应用菜单">
             <div v-for="group in appMenuGroups" :key="group.label" class="app-menu-group" role="group">
@@ -57,11 +57,11 @@
           <span>返回工作台</span>
         </button>
         <el-tooltip v-if="!isSettingsRoute" content="左侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-          <div class="theme-toggle" role="button" aria-label="左侧面板" @click="toggleLeft">
+          <button type="button" class="theme-toggle" aria-label="左侧面板" @click="toggleLeft">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
             </svg>
-          </div>
+          </button>
         </el-tooltip>
       </div>
     </div>
@@ -109,24 +109,24 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <div
+      <button
         v-else
+        type="button"
         class="client-download-btn"
-        role="button"
         :aria-label="`下载客户端（${clientDownload.options[0].label}）`"
         @click="openClientDownload(clientDownload.options[0].url)"
       >
         <el-icon :size="14"><Download /></el-icon>
         <span>下载客户端</span>
-      </div>
+      </button>
     </div>
     <div class="nav-right">
       <el-tooltip v-if="!isSettingsRoute" content="右侧面板" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-        <div class="theme-toggle" role="button" aria-label="右侧面板" @click="toggleRight">
+        <button type="button" class="theme-toggle" aria-label="右侧面板" @click="toggleRight">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
           </svg>
-        </div>
+        </button>
       </el-tooltip>
         <!--
           命令面板入口图标暂时隐藏（功能打磨中，暂不面向用户开放）。
@@ -144,20 +144,20 @@
       <SessionSearchPopover ref="searchPopoverRef" />
       <UsageBell />
       <el-tooltip v-if="!isSettingsRoute" content="我的指令" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-        <div
+        <button
+          type="button"
           class="theme-toggle commands-toggle"
-          role="button"
           aria-label="我的指令"
           :class="{ active: commandsDrawerVisible }"
           @click="commandsDrawerVisible = true"
         >
           <el-icon :size="16"><Reading /></el-icon>
-        </div>
+        </button>
       </el-tooltip>
       <el-tooltip :content="terminalAvailability.tooltip" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-        <div
+        <button
+          type="button"
           class="theme-toggle terminal-toggle"
-          role="button"
           :aria-label="terminalAvailability.tooltip"
           :class="{ active: terminalOpen, disabled: !terminalAvailability.enabled }"
           @click="toggleTerminal"
@@ -170,36 +170,36 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="3.5" width="20" height="17" rx="2" /><polyline points="6.5 12 9 9.8 6.5 7.6" /><line x1="11.5" y1="13.2" x2="16" y2="13.2" />
           </svg>
-        </div>
+        </button>
       </el-tooltip>
       <!-- 浏览器直播入口已迁至 ChatPanel 输入框上方状态条（browser-live-chip），顶栏不再放图标。 -->
       <el-tooltip :content="updateTooltip" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-        <div
+        <button
+          type="button"
           class="theme-toggle refresh-btn"
-          role="button"
           :aria-label="updateTooltip"
           :class="{ 'has-update': showUpdateIndicator }"
           @click="handleUpdateClick"
         >
           <el-icon :size="16"><Refresh /></el-icon>
           <span v-if="showUpdateIndicator" class="update-dot" />
-        </div>
+        </button>
       </el-tooltip>
       <template v-if="authStore.user">
         <el-tooltip v-if="!isSettingsRoute" content="设置" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-          <div
+          <button
+            type="button"
             class="theme-toggle settings-toggle"
-            role="button"
             aria-label="设置"
             @click="router.push('/settings/profile')"
           >
             <el-icon :size="16"><Setting /></el-icon>
-          </div>
+          </button>
         </el-tooltip>
         <el-tooltip :content="themeTooltip" :show-after="100" placement="bottom" :disabled="isMobileDevice()">
-          <div
+          <button
+            type="button"
             class="theme-toggle theme-mode-toggle"
-            role="button"
             :aria-label="themeTooltip"
             @click="toggleTheme"
           >
@@ -208,7 +208,7 @@
               <Moon v-else-if="theme === 'light'" />
               <Sunny v-else />
             </el-icon>
-          </div>
+          </button>
         </el-tooltip>
         <el-dropdown @command="handleCommand" trigger="click">
           <div class="nav-user" role="button" aria-label="用户菜单">
@@ -794,6 +794,7 @@ async function handleCommand(command: string) {
   border-radius: var(--aw-radius-pill);
   background: var(--aw-primary-soft);
   color: var(--cd-fg);
+  font-family: inherit;
   font-size: var(--aw-text-fine);
   font-weight: 500;
   line-height: 1;
@@ -944,7 +945,10 @@ async function handleCommand(command: string) {
   justify-content: center;
   width: 28px;
   height: 28px;
+  padding: 0;
+  border: 0;
   border-radius: var(--aw-radius-xs);
+  background: transparent;
   cursor: pointer;
   color: var(--aw-nav-text-muted);
   transition: color 0.15s, background 0.15s;
@@ -965,6 +969,11 @@ async function handleCommand(command: string) {
 .theme-toggle:hover {
   color: var(--aw-nav-text);
   background: rgba(0, 0, 0, 0.06);
+}
+
+.theme-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--aw-primary-ring);
 }
 
 /* 应用菜单：替代 Windows/Linux 原生菜单栏，浮层由 el-popover teleport 到 body */

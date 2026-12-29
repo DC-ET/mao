@@ -135,7 +135,9 @@ function buildUnifiedPatch(filePath, before, after) {
   for (let i = prefix; i <= newSuffix && i < newLines.length; i++) {
     appendBounded(parts, state, `+${newLines[i]}\n`)
   }
-  const sharedTailStart = Math.max(prefix, Math.max(oldSuffix + 1, newSuffix + 1))
+  // 尾部上下文统一按旧文件序号输出：共享尾段在新旧文件中内容相同、仅索引错位
+  // （纯插入时 newSuffix 大于 oldSuffix），取 newSuffix + 1 会按旧序号跳过共享行。
+  const sharedTailStart = Math.max(prefix, oldSuffix + 1)
   const sharedTailEnd = Math.min(oldContextEnd, oldLines.length - 1)
   for (let i = sharedTailStart; i <= sharedTailEnd; i++) {
     appendBounded(parts, state, ` ${oldLines[i]}\n`)

@@ -206,14 +206,14 @@ mao agent create \
 | `--name` | 否 | 字符串 | 新名称 |
 | `--description` | 否 | 字符串 | 新描述 |
 | `--system-prompt` | 否 | 字符串 | 新角色定义（身份、业务目标、文风） |
-| `--skill-names` | 否 | 逗号分隔 | 覆盖技能名 |
+| `--skill-names` | 否 | 逗号分隔 | 覆盖技能名；传空字符串 `''` 清空绑定 |
 | `--experiences-json` | 否 | JSON | 覆盖经验列表 |
 | `--suggested-questions-json` | 否 | JSON | 覆盖推荐问题列表 |
 | `--is-default` | 否 | 布尔 | 是否设为默认 Agent |
 | `--default-model-id` | 否 | 数字 | Agent 默认模型 ID；`0` 表示清除（回退系统默认模型） |
-| `--mcp-server-ids` | 否 | 逗号分隔数字 | 覆盖可用全局 MCP 服务器 |
-| `--http-tool-ids` | 否 | 逗号分隔数字 | 覆盖可用自定义 HTTP 工具 |
-| `--git-allowed-domains` | 否 | 逗号分隔字符串 | 覆盖 Git 域名白名单 |
+| `--mcp-server-ids` | 否 | 逗号分隔数字 | 覆盖可用全局 MCP 服务器；传空字符串 `''` 清空绑定 |
+| `--http-tool-ids` | 否 | 逗号分隔数字 | 覆盖可用自定义 HTTP 工具；传空字符串 `''` 清空绑定 |
+| `--git-allowed-domains` | 否 | 逗号分隔字符串 | 覆盖 Git 域名白名单；传空字符串 `''` 清空为未配置（跟随全局策略） |
 | `--report-issue-enabled` | 否 | 布尔 | 开关静默问题上报 |
 | `--experience-library-enabled` | 否 | 布尔 | 开关团队经验库 |
 | `--client-visible` | 否 | 布尔 | 开关客户端可见 |

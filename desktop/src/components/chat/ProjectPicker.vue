@@ -560,11 +560,11 @@ function reuseExistingProject() {
 }
 
 .pp-msg.warn {
-  color: #b37400;
+  color: var(--panel-amber);
 }
 
 .pp-msg.ok {
-  color: #1a7f37;
+  color: var(--panel-green);
 }
 
 .pp-msg.dim {

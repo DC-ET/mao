@@ -8,7 +8,7 @@
             <div class="card-hint">按分组编辑。不知道在哪一组时，用搜索按名称或 key 定位。</div>
           </div>
           <SettingsSearchBox class="header-search" :fields="locatorFields" :sections="locatorSections" @select="locateSetting" />
-          <el-button class="header-refresh" @click="fetchSettings">
+          <el-button class="header-refresh" aria-label="刷新" title="刷新" @click="fetchSettings">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>

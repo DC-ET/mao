@@ -423,9 +423,9 @@ onMounted(() => { isAndroid ? void loadAndroid() : void load() })
   margin: 10px 0 0;
   padding: 8px 12px;
   border-radius: var(--aw-radius-sm);
-  background: rgba(178, 106, 0, 0.08);
-  border: 1px solid rgba(178, 106, 0, 0.2);
-  color: #b26a00;
+  background: var(--panel-amber-soft);
+  border: 1px solid color-mix(in srgb, var(--panel-amber) 35%, transparent);
+  color: var(--panel-amber);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -454,9 +454,9 @@ onMounted(() => { isAndroid ? void loadAndroid() : void load() })
   border-radius: var(--aw-radius-md) 0 0 var(--aw-radius-md);
   background: var(--aw-ink-muted);
 }
-.status-card.ok::before      { background: #2e7d32; }
-.status-card.error::before   { background: #c62828; }
-.status-card.checking::before{ background: #e6a23c; }
+.status-card.ok::before      { background: var(--panel-green); }
+.status-card.error::before   { background: var(--panel-red); }
+.status-card.checking::before{ background: var(--panel-amber); }
 
 .status-dot-col {
   display: flex;
@@ -470,10 +470,10 @@ onMounted(() => { isAndroid ? void loadAndroid() : void load() })
   background: var(--aw-ink-muted);
   flex-shrink: 0;
 }
-.status-card.ok .status-dot      { background: #2e7d32; }
-.status-card.error .status-dot   { background: #c62828; }
+.status-card.ok .status-dot      { background: var(--panel-green); }
+.status-card.error .status-dot   { background: var(--panel-red); }
 .status-card.checking .status-dot {
-  background: #e6a23c;
+  background: var(--panel-amber);
   animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
@@ -598,8 +598,8 @@ onMounted(() => { isAndroid ? void loadAndroid() : void load() })
   flex-shrink: 0;
   font-size: 10px;
   font-weight: 600;
-  color: #b26a00;
-  background: rgba(230, 145, 20, 0.12);
+  color: var(--panel-amber);
+  background: var(--panel-amber-soft);
   border-radius: 4px;
   padding: 0 4px;
   line-height: 16px;

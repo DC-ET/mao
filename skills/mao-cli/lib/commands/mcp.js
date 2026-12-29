@@ -1,11 +1,13 @@
 'use strict';
 
 const {
+  createCliError,
   requireFlag,
   requireNumber,
   getString,
   getStringList,
   pickDefined,
+  optionalBoolean,
   hasFlag,
 } = require('../args');
 const { get, post, put, del } = require('../http');
@@ -81,8 +83,10 @@ async function run(ctx, subcommand, _rest, flags) {
     }
     case 'preferences-set': {
       const serverId = requireNumber(flags, 'server-id', 'serverId');
-      const enabledRaw = requireFlag(flags, 'enabled', 'enabled');
-      const enabled = enabledRaw === 'true' || enabledRaw === '1' || enabledRaw === true;
+      const enabled = optionalBoolean(flags, 'enabled');
+      if (enabled === undefined) {
+        throw createCliError('缺少必填参数 --enabled（true 启用 / false 停用）');
+      }
       const result = await put(ctx, '/mcp-servers/preferences', {
         items: [{ serverId, enabled }],
       });

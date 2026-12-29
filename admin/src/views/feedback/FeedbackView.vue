@@ -66,7 +66,7 @@
               <el-button size="small" @click="handleBatchDismiss">忽略</el-button>
               <el-button link size="small" @click="clearSelection">取消选择</el-button>
             </span>
-            <el-button @click="fetchList">
+            <el-button aria-label="刷新" title="刷新" @click="fetchList">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>
@@ -365,6 +365,8 @@ const loading = ref(false)
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
+let summarySeq = 0
+let listSeq = 0
 const filters = reactive<{ status?: FeedbackStatus; agentId?: number; agentIdNull?: boolean; reason?: FeedbackReason }>({ status: 'PENDING' })
 const dateRange = ref<[string, string] | null>(null)
 const agentOptions = ref<AgentOption[]>([])
@@ -420,11 +422,13 @@ async function fetchAgents() {
 }
 
 async function fetchSummary() {
+  const seq = ++summarySeq
   const params: Record<string, unknown> = {}
   if (dateRange.value?.[0]) params.startDate = dateRange.value[0]
   if (dateRange.value?.[1]) params.endDate = dateRange.value[1]
   try {
     const data = await apiGet('/feedback/admin/summary', { params })
+    if (seq !== summarySeq) return
     summary.value = {
       total: data?.total ?? 0,
       byReason: data?.byReason ?? [],
@@ -438,15 +442,17 @@ async function fetchSummary() {
 }
 
 async function fetchList() {
+  const seq = ++listSeq
   loading.value = true
   try {
     const data = await apiGet('/feedback/admin/list', { params: buildParams() })
+    if (seq !== listSeq) return
     items.value = data?.items ?? []
     total.value = data?.total ?? 0
   } catch {
     // 拦截器已提示失败；fetchList 被模板分页事件直接调用，必须吞掉 rejection
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 

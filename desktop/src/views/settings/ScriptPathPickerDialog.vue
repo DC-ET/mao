@@ -17,6 +17,10 @@
       >
         <el-option v-for="p in projects" :key="p" :label="p" :value="p" />
       </el-select>
+      <div v-if="projectsError" class="picker-error" role="alert">
+        <span>项目列表加载失败</span>
+        <button type="button" class="picker-retry" @click="fetchProjects">重试</button>
+      </div>
 
       <div v-if="currentProject != null" class="picker-crumb">
         <span class="crumb-root">{{ currentProject }}</span>
@@ -27,6 +31,10 @@
       </div>
 
       <div v-if="entriesLoading" class="picker-empty">加载中...</div>
+      <div v-else-if="entriesError" class="picker-empty picker-error" role="alert">
+        <span>目录加载失败</span>
+        <button type="button" class="picker-retry" @click="fetchEntries">重试</button>
+      </div>
       <div v-else-if="currentProject == null" class="picker-empty">先选择一个项目工作区</div>
       <div v-else-if="entries.length === 0" class="picker-empty">目录为空</div>
       <div v-else class="picker-list">
@@ -78,44 +86,62 @@ const emit = defineEmits<{
 
 const projects = ref<string[]>([])
 const projectsLoading = ref(false)
+const projectsError = ref(false)
 const currentProject = ref<string | null>(null)
 const currentDir = ref<string | null>(null)
 const entries = ref<ProjectDirectoryEntry[]>([])
 const entriesLoading = ref(false)
+const entriesError = ref(false)
+let projectsSeq = 0
+let entriesSeq = 0
 
 const crumbs = computed<string[]>(() => currentDir.value == null ? [] : currentDir.value.split('/').filter((seg) => seg !== ''))
 
 async function fetchProjects(): Promise<void> {
+  const seq = ++projectsSeq
   projectsLoading.value = true
+  projectsError.value = false
   try {
     const result = await fetchWorkspaceOverview()
+    if (seq !== projectsSeq) return
     projects.value = result.entries
       .filter((entry) => entry.kind === 'project')
       .map((entry) => entry.name)
   } catch {
-    projects.value = []
+    if (seq === projectsSeq) {
+      projects.value = []
+      projectsError.value = true
+    }
   } finally {
-    projectsLoading.value = false
+    if (seq === projectsSeq) projectsLoading.value = false
   }
 }
 
 async function fetchEntries(): Promise<void> {
+  const seq = ++entriesSeq
   if (currentProject.value == null) {
     entries.value = []
+    entriesError.value = false
+    entriesLoading.value = false
     return
   }
   entriesLoading.value = true
+  entriesError.value = false
   try {
     const { data } = await api.get('/files/project-directory', {
       params: { projectKey: currentProject.value, dir: currentDir.value || undefined },
     })
+    if (seq !== entriesSeq) return
     // 目录在前、文件在后（各自按名排序），浏览体验与文件管理器一致
     const list = (data?.entries ?? []) as ProjectDirectoryEntry[]
     entries.value = [...list.filter((e) => e.isDirectory), ...list.filter((e) => !e.isDirectory)]
   } catch {
-    entries.value = []
+    if (seq === entriesSeq) {
+      entries.value = []
+      entriesError.value = true
+    }
   } finally {
-    entriesLoading.value = false
+    if (seq === entriesSeq) entriesLoading.value = false
   }
 }
 
@@ -189,6 +215,30 @@ watch(() => props.visible, (visible) => {
   text-align: center;
   font-size: 12px;
   color: var(--aw-ink-muted);
+}
+
+.picker-error {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--aw-danger, #c62828);
+}
+
+.picker-retry {
+  border: 1px solid var(--aw-hairline);
+  border-radius: var(--aw-radius-xs, 4px);
+  background: var(--aw-surface);
+  color: var(--aw-ink);
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.picker-retry:hover {
+  border-color: var(--aw-primary);
+  color: var(--aw-primary);
 }
 
 .picker-list {

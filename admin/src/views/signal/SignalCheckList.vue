@@ -31,7 +31,15 @@
           class="check-card"
           :class="[`check-card--${item.kind}`, { 'is-expanded': item.expanded }]"
         >
-          <div class="check-head" @click="toggleRow(item.key)">
+          <div
+            class="check-head"
+            role="button"
+            tabindex="0"
+            :aria-expanded="item.expanded"
+            @click="toggleRow(item.key)"
+            @keydown.enter.prevent.self="toggleRow(item.key)"
+            @keydown.space.prevent.self="toggleRow(item.key)"
+          >
             <div class="head-left">
               <el-tag :type="item.tagType" size="small" effect="light">{{ item.kindLabel }}</el-tag>
               <time class="check-time">{{ item.timeText }}</time>
@@ -68,8 +76,12 @@
           <div
             v-if="!item.expanded && item.collapsedSummary"
             class="collapsed-preview"
+            role="button"
+            tabindex="0"
             :class="{ 'is-error': item.kind === 'error' }"
             @click="toggleRow(item.key)"
+            @keydown.enter.prevent="toggleRow(item.key)"
+            @keydown.space.prevent="toggleRow(item.key)"
           >
             {{ item.collapsedSummary }}
           </div>

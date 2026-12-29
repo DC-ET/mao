@@ -97,28 +97,30 @@
         aria-label="页签操作"
         :style="{ left: adjustedX + 'px', top: adjustedY + 'px' }"
         @click="contextMenu.visible = false"
+        @keydown="onMenuKeydown"
       >
-        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close', contextMenu.tabId!)">
+        <button type="button" class="context-menu-item" role="menuitem" tabindex="0" @click="$emit('close', contextMenu.tabId!)">
           关闭当前
-        </div>
-        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-all')">
+        </button>
+        <button type="button" class="context-menu-item" role="menuitem" tabindex="0" @click="$emit('close-all')">
           关闭所有文件
-        </div>
-        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-others', contextMenu.tabId!)">
+        </button>
+        <button type="button" class="context-menu-item" role="menuitem" tabindex="0" @click="$emit('close-others', contextMenu.tabId!)">
           关闭其他文件
-        </div>
-        <div class="context-menu-item" role="menuitem" tabindex="-1" @click="$emit('close-right', contextMenu.tabId!)">
+        </button>
+        <button type="button" class="context-menu-item" role="menuitem" tabindex="0" @click="$emit('close-right', contextMenu.tabId!)">
           关闭右侧文件
-        </div>
-        <div
+        </button>
+        <button
           v-if="splitActive"
+          type="button"
           class="context-menu-item"
           role="menuitem"
-          tabindex="-1"
+          tabindex="0"
           @click="$emit('move-to-other-pane', contextMenu.tabId!)"
         >
           移到另一屏
-        </div>
+        </button>
       </div>
     </Teleport>
   </div>
@@ -219,6 +221,7 @@ const contextMenu = reactive({
   y: 0,
   tabId: null as string | null,
 })
+let contextTriggerEl: HTMLElement | null = null
 
 const barEl = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLDivElement>()
@@ -441,8 +444,17 @@ function onWindowDragEnd() {
 
 function onContextMenu(e: MouseEvent, tab: Tab) {
   if (tab.type === 'chat') return
-  contextMenu.x = e.clientX
-  contextMenu.y = e.clientY
+  const trigger = e.currentTarget instanceof HTMLElement ? e.currentTarget : null
+  contextTriggerEl = trigger
+  if (trigger && e.clientX === 0 && e.clientY === 0) {
+    // 键盘唤起（Shift+F10 / 菜单键）坐标通常为 0,0：定位到触发页签下方
+    const rect = trigger.getBoundingClientRect()
+    contextMenu.x = rect.left + 4
+    contextMenu.y = rect.bottom + 4
+  } else {
+    contextMenu.x = e.clientX
+    contextMenu.y = e.clientY
+  }
   contextMenu.tabId = tab.id
   contextMenu.visible = true
 }
@@ -466,10 +478,30 @@ watch(() => [contextMenu.visible, contextMenu.x, contextMenu.y] as const, async 
   }
   adjustedX.value = nx
   adjustedY.value = ny
+  // 打开后聚焦首个菜单项，支持 ↑↓ / Enter / Space 操作
+  el.querySelector<HTMLElement>('.context-menu-item')?.focus()
 })
 
-function hideContextMenu() {
+function hideContextMenu(restoreFocus = false) {
   contextMenu.visible = false
+  if (restoreFocus) contextTriggerEl?.focus()
+}
+
+function onMenuKeydown(e: KeyboardEvent) {
+  if (e.key === 'Tab') {
+    e.preventDefault()
+    hideContextMenu(true)
+    return
+  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  const items = Array.from(menuRef.value?.querySelectorAll<HTMLElement>('.context-menu-item') ?? [])
+  if (items.length === 0) return
+  e.preventDefault()
+  const current = items.indexOf(document.activeElement as HTMLElement)
+  const next = e.key === 'ArrowDown'
+    ? (current + 1) % items.length
+    : (current - 1 + items.length) % items.length
+  items[next]?.focus()
 }
 
 /** 点击菜单外关闭右键菜单。首击只关菜单不穿透（原生菜单语义）：capture 吞掉该 click，
@@ -489,9 +521,9 @@ function onWindowScroll(e: Event) {
   hideContextMenu()
 }
 
-/** Esc 关闭右键菜单（菜单项本身不可 Tab 聚焦，键盘用户靠这条退出）。 */
+/** Esc 关闭右键菜单并回焦触发页签。 */
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && contextMenu.visible) hideContextMenu()
+  if (e.key === 'Escape' && contextMenu.visible) hideContextMenu(true)
 }
 
 onMounted(() => {

@@ -4,10 +4,15 @@
     <div
       class="upload-zone"
       :class="{ 'is-dragover': isDragover }"
+      role="button"
+      tabindex="0"
+      aria-label="上传技能文件夹"
       @dragover.prevent="isDragover = true"
       @dragleave.prevent="isDragover = false"
       @drop.prevent="handleDrop"
       @click="triggerFileInput"
+      @keydown.enter.prevent="triggerFileInput"
+      @keydown.space.prevent="triggerFileInput"
     >
       <input
         ref="fileInputRef"
@@ -54,7 +59,7 @@
                   </div>
                   <div class="skill-actions">
                     <el-tooltip content="查看内容" :show-after="300" placement="top">
-                      <button class="skill-btn" @click="handleViewSystem(skill)">
+                      <button class="skill-btn" aria-label="查看技能内容" title="查看内容" @click="handleViewSystem(skill)">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
                         </svg>
@@ -88,23 +93,23 @@
                   </div>
                   <div class="skill-actions">
                     <template v-if="deletingName === skill.name">
-                      <button class="skill-btn skill-btn-confirm-delete" @click="confirmDelete(skill)">
+                      <button class="skill-btn skill-btn-confirm-delete" aria-label="确认删除技能" title="确认删除" @click="confirmDelete(skill)">
                         <el-icon :size="14"><Check /></el-icon>
                       </button>
-                      <button class="skill-btn" @click="deletingName = null">
+                      <button class="skill-btn" aria-label="取消删除" title="取消" @click="deletingName = null">
                         <el-icon :size="14"><Close /></el-icon>
                       </button>
                     </template>
                     <template v-else>
                       <el-tooltip content="查看内容" :show-after="300" placement="top">
-                        <button class="skill-btn" @click="handleViewUploaded(skill)">
+                        <button class="skill-btn" aria-label="查看技能内容" title="查看内容" @click="handleViewUploaded(skill)">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
                           </svg>
                         </button>
                       </el-tooltip>
                       <el-tooltip content="删除" :show-after="300" placement="top">
-                        <button class="skill-btn skill-btn-danger" @click="deletingName = skill.name">
+                        <button class="skill-btn skill-btn-danger" aria-label="删除技能" title="删除" @click="deletingName = skill.name">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                           </svg>
@@ -187,7 +192,7 @@
                   </div>
                   <div class="skill-actions">
                     <el-tooltip content="查看内容" :show-after="300" placement="top">
-                      <button class="skill-btn" @click="handleViewLocal(skill)">
+                      <button class="skill-btn" aria-label="查看本地技能内容" title="查看内容" @click="handleViewLocal(skill)">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
                         </svg>

@@ -22,7 +22,7 @@
       <template #header>
         <div class="card-header">
           <span>Agent 上报</span>
-          <el-button @click="refreshAll">
+          <el-button aria-label="刷新" title="刷新" @click="refreshAll">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>

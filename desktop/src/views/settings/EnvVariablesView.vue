@@ -43,6 +43,18 @@
       </div>
     </div>
 
+    <!-- 加载失败 -->
+    <div v-else-if="loadError" class="empty-state" role="alert">
+      <div class="empty-icon-wrap" aria-hidden="true">
+        <el-icon :size="20"><WarningFilled /></el-icon>
+      </div>
+      <p class="empty-title">加载环境变量失败</p>
+      <p class="empty-desc">请检查网络或稍后重试</p>
+      <button type="button" class="empty-action-btn" @click="fetchVariables">
+        <span>重试</span>
+      </button>
+    </div>
+
     <!-- 空态 -->
     <div v-else-if="variables.length === 0" class="empty-state">
       <div class="empty-icon-wrap" aria-hidden="true">
@@ -158,7 +170,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Plus, Edit, Delete, InfoFilled, Clock, Lock, Paperclip } from '@element-plus/icons-vue'
+import { Plus, Edit, Delete, InfoFilled, Clock, Lock, Paperclip, WarningFilled } from '@element-plus/icons-vue'
 
 // embedded：作为「凭据」合并页的子区块渲染时，隐藏页面级标题
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
@@ -187,6 +199,7 @@ const RESERVED_KEYS = new Set([
 ])
 
 const loading = ref(false)
+const loadError = ref(false)
 const variables = ref<EnvVariableItem[]>([])
 const dialogVisible = ref(false)
 const isEditing = ref(false)
@@ -236,9 +249,12 @@ function handleDialogKeydown(event: KeyboardEvent) {
 
 async function fetchVariables() {
   loading.value = true
+  loadError.value = false
   try {
     const { data } = await api.get('/user/env-variables')
     variables.value = data || []
+  } catch {
+    loadError.value = true
   } finally {
     loading.value = false
   }

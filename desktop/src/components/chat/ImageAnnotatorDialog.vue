@@ -5,6 +5,7 @@
     append-to-body
     destroy-on-close
     :show-close="false"
+    :title="`标注图片 - ${file.name}`"
     class="image-annotator-dialog"
     @update:model-value="$emit('update:visible', $event)"
     @opened="init"

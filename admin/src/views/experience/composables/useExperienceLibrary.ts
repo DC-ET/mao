@@ -164,6 +164,8 @@ export function useExperienceLibrary() {
   const tagSearching = ref(false)
   /** 远程搜索请求序号：慢请求回来时丢弃旧结果，避免候选被覆盖成上一次输入的内容。 */
   let tagSearchSeq = 0
+  /** 列表请求序号：快速切换库/筛选时丢弃过期响应。 */
+  let docsSeq = 0
   const listLoading = ref(false)
 
   const keyword = ref('')
@@ -240,6 +242,7 @@ export function useExperienceLibrary() {
   }
 
   async function loadDocs(): Promise<void> {
+    const seq = ++docsSeq
     if (selectedAgentId.value == null) {
       docs.value = []
       total.value = 0
@@ -248,6 +251,7 @@ export function useExperienceLibrary() {
       keywordFacetsTotal.value = 0
       tagSearchFacets.value = null
       enabled.value = true
+      listLoading.value = false
       return
     }
     listLoading.value = true
@@ -269,6 +273,7 @@ export function useExperienceLibrary() {
           },
         },
       )
+      if (seq !== docsSeq) return
       enabled.value = data.enabled
       docs.value = data.docs
       total.value = data.total
@@ -280,7 +285,7 @@ export function useExperienceLibrary() {
     } catch {
       // 拦截器已弹错误提示（如库目录不存在）；列表保持空态
     } finally {
-      listLoading.value = false
+      if (seq === docsSeq) listLoading.value = false
     }
   }
 
@@ -592,10 +597,14 @@ export function useExperienceLibrary() {
       try {
         await api.delete(`/agents/${selectedAgentId.value}/experience-library/docs`, { params: { file: doc.fileName } })
         ElMessage.success('已删除')
-        if (viewerFile() === doc.fileName) {
-          patchState({ file: '' })
-        }
-        await Promise.all([loadDocs(), loadOverview()])
+        const wasViewing = viewerFile() === doc.fileName
+        await loadDocs()
+        const patch: Partial<QueryState> = {}
+        if (wasViewing) patch.file = ''
+        const maxPage = Math.max(1, Math.ceil(total.value / PAGE_SIZE))
+        if (page.value > maxPage) patch.page = maxPage
+        if (Object.keys(patch).length > 0) patchState(patch)
+        await loadOverview()
       } catch {
         // 拦截器已弹错误提示
       }

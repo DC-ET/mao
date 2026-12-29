@@ -55,10 +55,10 @@
         <el-icon><ArrowRight /></el-icon>
       </button>
       <div class="fm-breadcrumb">
-        <span class="fm-crumb" :class="{ active: currentDir === '' }" @click="navigateTo('')">工作区</span>
+        <span class="fm-crumb" :class="{ active: currentDir === '' }" role="button" tabindex="0" @click="navigateTo('')" @keydown.enter.prevent="navigateTo('')" @keydown.space.prevent="navigateTo('')">工作区</span>
         <template v-for="seg in breadcrumbs" :key="seg.path">
           <span class="fm-crumb-sep">/</span>
-          <span class="fm-crumb" :class="{ active: seg.path === currentDir }" @click="navigateTo(seg.path)">{{ seg.name }}</span>
+          <span class="fm-crumb" :class="{ active: seg.path === currentDir }" role="button" tabindex="0" @click="navigateTo(seg.path)" @keydown.enter.prevent="navigateTo(seg.path)" @keydown.space.prevent="navigateTo(seg.path)">{{ seg.name }}</span>
         </template>
       </div>
     </div>
@@ -80,7 +80,11 @@
               v-for="entry in searchResults"
               :key="entry.path"
               class="fm-search-row"
+              role="button"
+              tabindex="0"
               @click="jumpToSearchResult(entry)"
+              @keydown.enter.prevent="jumpToSearchResult(entry)"
+              @keydown.space.prevent="jumpToSearchResult(entry)"
             >
               <el-icon class="fm-row-icon"><Document /></el-icon>
               <span class="fm-search-name">{{ entry.name }}</span>

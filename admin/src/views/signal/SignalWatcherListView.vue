@@ -4,7 +4,7 @@
       <div class="card-header">
         <span>信号哨兵</span>
         <div class="header-actions">
-          <el-button :loading="loading" @click="loadRecords"><el-icon><Refresh /></el-icon></el-button>
+          <el-button :loading="loading" aria-label="刷新" title="刷新" @click="loadRecords"><el-icon><Refresh /></el-icon></el-button>
         </div>
       </div>
     </template>
@@ -284,6 +284,9 @@ const records = ref<WatcherRow[]>([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(20)
+let recordsSeq = 0
+let checksSeq = 0
+let detailSeq = 0
 const filters = reactive({
   status: '',
   userId: '',
@@ -354,30 +357,36 @@ async function ensureAgentNames(): Promise<void> {
 }
 
 async function loadDetail(id: number): Promise<void> {
+  const seq = ++detailSeq
   detailLoading.value = true
   try {
     const data = await apiGet(`/admin/signal-watchers/${id}`)
+    if (seq !== detailSeq) return
     detail.value = data || null
   } catch {
-    detail.value = null
+    if (seq === detailSeq) detail.value = null
   } finally {
-    detailLoading.value = false
+    if (seq === detailSeq) detailLoading.value = false
   }
 }
 
 async function loadChecks(id: number): Promise<void> {
+  const seq = ++checksSeq
   checksLoading.value = true
   try {
     const data = await apiGet(`/admin/signal-watchers/${id}/checks`, {
       params: { page: checksPage.value, size: CHECKS_PAGE_SIZE }
     })
+    if (seq !== checksSeq) return
     checks.value = data?.records || []
     checksTotal.value = data?.total || 0
   } catch {
-    checks.value = []
-    checksTotal.value = 0
+    if (seq === checksSeq) {
+      checks.value = []
+      checksTotal.value = 0
+    }
   } finally {
-    checksLoading.value = false
+    if (seq === checksSeq) checksLoading.value = false
   }
 }
 
@@ -444,16 +453,20 @@ function buildParams(page: number, size: number): Record<string, unknown> {
 }
 
 async function loadRecords(): Promise<void> {
+  const seq = ++recordsSeq
   loading.value = true
   try {
     const data = await apiGet('/admin/signal-watchers', { params: buildParams(currentPage.value, pageSize.value) })
+    if (seq !== recordsSeq) return
     records.value = data?.records || []
     total.value = data?.total || 0
   } catch {
-    records.value = []
-    total.value = 0
+    if (seq === recordsSeq) {
+      records.value = []
+      total.value = 0
+    }
   } finally {
-    loading.value = false
+    if (seq === recordsSeq) loading.value = false
   }
 }
 

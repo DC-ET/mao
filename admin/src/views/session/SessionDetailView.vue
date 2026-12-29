@@ -7,7 +7,7 @@
       </template>
       <template #extra>
         <el-button :loading="exporting" @click="exportMessages">导出记录</el-button>
-        <el-button :loading="infoLoading || messagesLoading" @click="fetchDetail">
+        <el-button :loading="infoLoading || messagesLoading" aria-label="刷新" title="刷新" @click="fetchDetail">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </template>

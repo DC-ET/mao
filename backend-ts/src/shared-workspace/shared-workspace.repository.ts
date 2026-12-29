@@ -161,7 +161,7 @@ export class SharedWorkspaceRepository {
     return this.db.query(
       `SELECT id, username, display_name AS displayName, avatar_url AS avatarUrl
          FROM \`user\`
-        WHERE deleted = 0 AND status = 1
+        WHERE deleted = 0 AND (status = 1 OR status IS NULL)
           AND (username LIKE ? ESCAPE '\\\\' OR display_name LIKE ? ESCAPE '\\\\')
         ORDER BY id ASC
         LIMIT ${Math.max(1, Math.min(limit, 20))}`,

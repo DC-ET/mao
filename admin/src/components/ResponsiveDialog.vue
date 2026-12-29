@@ -8,6 +8,8 @@
     :top="isMobile ? '5vh' : top"
     :append-to-body="true"
     :destroy-on-close="true"
+    :close-on-click-modal="closeOnClickModal"
+    :close-on-press-escape="closeOnPressEscape"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <!--
@@ -40,12 +42,17 @@ withDefaults(
     width?: string
     top?: string
     fullscreenOnMobile?: boolean
+    /** 长表单默认禁止点遮罩 / Esc 误关丢失内容，调用方需要时可显式开启 */
+    closeOnClickModal?: boolean
+    closeOnPressEscape?: boolean
   }>(),
   {
     title: '',
     width: '480px',
     top: '15vh',
-    fullscreenOnMobile: true
+    fullscreenOnMobile: true,
+    closeOnClickModal: false,
+    closeOnPressEscape: false
   }
 )
 

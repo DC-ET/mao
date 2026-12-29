@@ -7,7 +7,7 @@
           <div class="header-actions">
             <span class="card-hint">月度周期（服务器本地时区当月 1 日 00:00 起）；成本单位与模型价格填写一致</span>
             <el-button v-if="canWrite" type="primary" @click="openCreate">新增预算</el-button>
-            <el-button @click="fetchRows">
+            <el-button aria-label="刷新" title="刷新" @click="fetchRows">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>

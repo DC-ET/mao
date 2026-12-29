@@ -290,7 +290,7 @@ function formatMs(ms?: number | null): string {
 }
 
 async function callRecycle(userId: number, force: boolean, agentId?: number): Promise<ContainerRecycleResult> {
-  const data = await apiPost(`/users/${userId}/container/recycle`, { force, agentId })
+  const data = await apiPost(`/users/${userId}/container/recycle`, { force, agentId }, { skipErrorToast: true })
   return (data ?? { userId, agentId: agentId ?? null, status: 'failed' }) as ContainerRecycleResult
 }
 

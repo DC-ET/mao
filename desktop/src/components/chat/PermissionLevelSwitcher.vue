@@ -123,7 +123,7 @@ function handleSwitch(level: string) {
 
 .level-badge.proxy {
   background: transparent;
-  color: #d97706;
+  color: var(--aw-warning);
 }
 
 .level-badge.full {

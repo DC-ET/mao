@@ -8,6 +8,7 @@ import type {
 import { BusinessException } from '../common/business-exception.js';
 import { ErrorCode } from '../common/error-code.js';
 import { isStoredAvatarUrl } from '../common/avatar-url.js';
+import { isActiveAccount } from '../permission/permission.service.js';
 import type { User } from '../user/types.js';
 import { ensureSharedWorkspaceDirectory } from './shared-workspace-path.js';
 import type { SharedWorkspaceRepository, SharedWorkspaceRow } from './shared-workspace.repository.js';
@@ -116,7 +117,7 @@ export class SharedWorkspaceService {
     }
     const resolvedRole: SharedWorkspaceRole = role === 'ADMIN' ? 'ADMIN' : 'MEMBER';
     const target = await this.users.findById(targetUserId);
-    if (target == null || target.status !== 1) {
+    if (target == null || !isActiveAccount(target.status)) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '只能添加启用中的用户');
     }
     const existing = await this.repo.findMembership(workspaceId, targetUserId);

@@ -41,6 +41,10 @@
     max-width: 100%;
   }
 
+  .el-drawer {
+    max-width: 100vw;
+  }
+
   .el-table .hide-on-mobile {
     display: none !important;
   }

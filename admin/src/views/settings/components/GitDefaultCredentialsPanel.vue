@@ -66,9 +66,13 @@
             <template #suffix>
               <el-icon
                 class="token-toggle"
+                role="button"
+                tabindex="0"
                 :title="showToken ? '隐藏 Token' : '显示 Token'"
                 :aria-label="showToken ? '隐藏 Token' : '显示 Token'"
                 @click="showToken = !showToken"
+                @keydown.enter.prevent="showToken = !showToken"
+                @keydown.space.prevent="showToken = !showToken"
               >
                 <View v-if="!showToken" />
                 <Hide v-else />

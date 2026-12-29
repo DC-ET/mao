@@ -88,6 +88,7 @@
         v-model="configVisible"
         direction="btt"
         size="auto"
+        title="工作区配置"
         :with-header="false"
         :append-to-body="true"
         class="workspace-ws-drawer"

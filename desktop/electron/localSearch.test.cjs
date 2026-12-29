@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { createLocalSearch, parseRgLine } = require('./localSearch.cjs')
+const { createLocalSearch } = require('./localSearch.cjs')
 
 function withTmpdir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-search-'))
@@ -29,38 +29,6 @@ function makeSearch(t, overrides = {}) {
     execFileImpl: overrides.execFileImpl || failingExecFile,
   })
 }
-
-// ---- parseRgLine ----
-
-test('parseRgLine：冒号分隔的匹配行', () => {
-  const scope = { cwd: '/w', rgTarget: '.', singleFile: null }
-  const parsed = parseRgLine('src/a.js:12:const x = 1', scope, '/w')
-  assert.deepEqual(parsed, { file: 'src/a.js', line: 12, content: 'const x = 1' })
-})
-
-test('parseRgLine：dash 分支（原实现先找双冒号，纯 path-num-ctx 上下文行返回 null）', () => {
-  const scope = { cwd: '/w', rgTarget: '.', singleFile: null }
-  // rg --context 的上下文行（path-num-ctx，无冒号）在原实现中不可解析
-  assert.equal(parseRgLine('src/a.js-13-let y = 2', scope, '/w'), null)
-  // 双冒号且中间段非数字时走 dash 分支：file 段取第一个 dash 前、行号取两个 dash 之间的数字
-  assert.deepEqual(
-    parseRgLine('src:x-1-2:12:content', scope, '/w'),
-    { file: 'src:x', line: 1, content: '2:12:content' }
-  )
-})
-
-test('parseRgLine：非法行返回 null', () => {
-  const scope = { cwd: '/w', rgTarget: '.', singleFile: null }
-  assert.equal(parseRgLine('no separators here', scope, '/w'), null)
-  assert.equal(parseRgLine('a:b', scope, '/w'), null)
-})
-
-test('parseRgLine：单文件行解析（file 取相对 workspaceRoot 的路径）', () => {
-  const scope = { cwd: '/w', rgTarget: 'a.js', singleFile: '/w/a.js' }
-  assert.deepEqual(parseRgLine('12:const x = 1', scope, '/w'), { file: 'a.js', line: 12, content: 'const x = 1' })
-  assert.deepEqual(parseRgLine('13-ctx', scope, '/w'), { file: 'a.js', line: 13, content: 'ctx' })
-  assert.equal(parseRgLine('not-a-number:ctx', scope, '/w'), null)
-})
 
 // ---- Node 回退：glob ----
 
@@ -219,5 +187,38 @@ test('rg 可用时走 rg 分支（execFile 注入成功路径）', (t) => {
     assert.deepEqual(r.files, ['a.txt'])
     assert.ok(calls.length >= 2)
     assert.equal(calls[0].cmd, 'rg')
+  })
+})
+
+test('rg --json 分支：区分命中与上下文并填充 context_before/context_after', (t) => {
+  const dir = withTmpdir(t)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'before: 10:00\nfoo: bar\nafter: 11:00\n')
+  const calls = []
+  const events = [
+    { type: 'context', data: { path: { text: 'a.txt' }, line_number: 1, lines: { text: 'before: 10:00\n' } } },
+    { type: 'match', data: { path: { text: 'a.txt' }, line_number: 2, lines: { text: 'foo: bar\n' } } },
+    { type: 'context', data: { path: { text: 'a.txt' }, line_number: 3, lines: { text: 'after: 11:00\n' } } },
+  ].map((event) => JSON.stringify(event)).join('\n') + '\n'
+  const fakeExecFile = (cmd, args, optsOrCb, maybeCb) => {
+    calls.push({ cmd, args })
+    const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb
+    if (args[0] === '--version') {
+      process.nextTick(() => cb(null, 'ripgrep 14.0.0', ''))
+    } else {
+      process.nextTick(() => cb(null, events, ''))
+    }
+  }
+  const search = makeSearch(t, { execFileImpl: fakeExecFile })
+  return search.handleGrepSearch({ pattern: 'foo', context_lines: 1 }, dir, 42).then((r) => {
+    assert.ok(calls[1].args.includes('--json'))
+    assert.equal(r.matches.length, 1)
+    assert.deepEqual(r.matches[0], {
+      file: 'a.txt',
+      line: 2,
+      content: 'foo: bar',
+      context_before: ['before: 10:00'],
+      context_after: ['after: 11:00'],
+    })
+    assert.equal(r.total_matches, 1)
   })
 })
