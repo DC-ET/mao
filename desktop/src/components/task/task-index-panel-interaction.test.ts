@@ -751,46 +751,26 @@ describe('TaskIndexPanel 分组「+」新建任务的工作区沿用', () => {
 })
 
 describe('TaskIndexPanel 右键菜单删除路径', () => {
-  it('多选态下右键「删除」改走确认弹窗，不落入无宿主的内联确认（回归：删除死路）', async () => {
-    store.sessions = [row('1')]
+  it('非选择态右键「删除」直接删除，不再进二次确认', async () => {
+    store.sessions = [row('1'), row('2')]
     const { host, app } = mountPanel()
     await tick()
     await openGroup(host)
-    await enterSelectViaMenu(host, '1')
     rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
 
     menuItem('删除')!.click()
-    await tick()
+    await tick(10)
 
-    // 走确认弹窗路径（与窄面板同口径）：内联确认按钮在选择态没有宿主
-    expect(messageBoxConfirm).toHaveBeenCalledTimes(1)
-    // 菜单关闭，且没有「延迟出现」的内联确认按钮
+    // 不弹确认箱，也不进行内确认态：点完即删
+    expect(messageBoxConfirm).not.toHaveBeenCalled()
+    expect(rowEl(host, '1')).toBeNull()
     expect(menuItem('删除')).toBeUndefined()
     expect(host.textContent).not.toContain('确认删除')
     app.unmount()
   })
 
-  it('对照组：非选择态右键「删除」走行内确认（按钮可见可点）', async () => {
-    store.sessions = [row('1')]
-    const { host, app } = mountPanel()
-    await tick()
-    await openGroup(host)
-    rowEl(host, '1').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    await tick()
-
-    menuItem('删除')!.click()
-    await tick()
-
-    // 宽面板非选择态：confirmingDeleteId 行内确认分支，确认/取消按钮立即可见
-    expect(messageBoxConfirm).not.toHaveBeenCalled()
-    const confirmBtn = qa(host, '.session-item-actions .action-confirm')[0]
-    expect(confirmBtn).toBeTruthy()
-    expect(confirmBtn.getAttribute('title')).toBe('确认删除')
-    app.unmount()
-  })
-
-  it('选择态弹窗删除成功后同步剔除勾选集：计数不虚高、批量归档不误报「跳过」', async () => {
+  it('多选态右键删除直接生效，并同步剔除勾选集：计数不虚高、批量归档不误报「跳过」', async () => {
     store.sessions = [row('1'), row('2'), row('3')]
     // 与真实 store 同口径：按实体存在性过滤 targets，已删除的 id 计入 skipped
     store.archiveSessions.mockImplementation(async (ids: string[]) => {
@@ -807,12 +787,12 @@ describe('TaskIndexPanel 右键菜单删除路径', () => {
     await tick()
     expect(q(host, '.select-count')!.textContent).toContain('已选 3')
 
-    // 选择态右键删除第 2 行：走确认弹窗，确认后删除成功
+    // 选择态右键删除第 2 行：直接删除，不走确认弹窗
     rowEl(host, '2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await tick()
-    messageBoxConfirm.mockImplementationOnce(async () => {})
     menuItem('删除')!.click()
     await tick(10)
+    expect(messageBoxConfirm).not.toHaveBeenCalled()
 
     // 行消失，且勾选集同步剔除：界面上剩 2 行，计数必须是「已选 2」
     expect(rowEl(host, '2')).toBeNull()

@@ -981,14 +981,9 @@ function menuDelete() {
   const id = contextMenu.sessionId
   closeContextMenu()
   if (!id) return
-  // 窄面板（<200px）与多选态都没有行内确认按钮宿主（选择态下 .session-item-actions
-  // 整块隐藏）：改走确认弹窗完成删除。否则 confirmingDeleteId 写入后无可见承接，
-  // 右键删除静默失效，只能退出选择态后才「延迟出现」确认按钮
-  if (!showItemActions.value || selecting.value) {
-    void deleteSessionViaDialog(id)
-    return
-  }
-  confirmingDeleteId.value = id
+  // 右键删除直接执行，不再二次确认；窄面板 / 多选态同样适用
+  if (confirmingDeleteId.value === id) confirmingDeleteId.value = null
+  void performDeleteSession(id)
 }
 
 const shareVisible = ref(false)
@@ -1355,17 +1350,11 @@ function onGroupRenameKeydown(e: KeyboardEvent) {
   }
 }
 
-/** 窄面板删除兜底：确认弹窗 + 与行内确认相同的删除/跳转逻辑。 */
-async function deleteSessionViaDialog(sessionId: string) {
-  try {
-    await ElMessageBox.confirm('确定删除该任务吗？删除后无法恢复。', '确认删除', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return // 用户取消
-  }
+/**
+ * 执行会话删除 + 收尾（清理 Tab、选择集与活跃会话跳转）。
+ * 右键菜单删除直接调用；行内悬停删除仍需先原位确认再走这里。
+ */
+async function performDeleteSession(sessionId: string) {
   const wasActive = sessionStore.activeSessionId === sessionId
   const deleted = await sessionStore.deleteSession(sessionId)
   if (!deleted) {
@@ -2493,22 +2482,8 @@ async function confirmArchive(e: MouseEvent, sessionId: string) {
 async function confirmDelete(e: MouseEvent, sessionId: string) {
   e.stopPropagation()
   if (confirmingDeleteId.value !== sessionId) return
-  const wasActive = sessionStore.activeSessionId === sessionId
   confirmingDeleteId.value = null
-  const deleted = await sessionStore.deleteSession(sessionId)
-  if (!deleted) {
-    ElMessage.error('删除失败，请稍后重试')
-    return
-  }
-  // 删除成功后清理该会话的 Tab 状态，避免模块级 Map 无界增长 / 恢复归档时串出旧 Tab
-  removeSessionTabsFor(sessionId)
-  if (wasActive && sessionStore.sessions.length > 0) {
-    const next = sessionStore.sessions[0]
-    sessionStore.setActiveSession(next.id)
-    router.push(`/tasks/${next.id}`)
-  } else if (wasActive) {
-    router.push({ name: 'Home', query: { newTask: '1' } })
-  }
+  await performDeleteSession(sessionId)
 }
 
 function startEdit(e: MouseEvent, session: Session) {
