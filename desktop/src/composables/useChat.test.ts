@@ -39,6 +39,7 @@ describe('restoreSession', () => {
       queuePausedReason: 'CHILDREN_ACTIVE', queuedCount: 1, canSendNow: true, canStopTask: true,
     } as const
     store.updateSession('9', { phase: 'COMPLETED', dispatch })
+    store.setActiveSession('9')
     const chat = useChat(ref('1'), ref('CLOUD'))
     await chat.restoreSession('9', 'CLOUD')
     expect(chat.isActive.value).toBe(false)
@@ -61,6 +62,7 @@ describe('restoreSession', () => {
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
       ? new Promise(r => { resolve = r }) : Promise.resolve({ data: [] }))
     const chat = useChat(ref('1'), ref('CLOUD'))
+    useSessionStore().setActiveSession('A')
     let completed = false
     const pending = chat.restoreSession('A', 'CLOUD').then(() => { completed = true })
     await Promise.resolve()
@@ -77,6 +79,7 @@ describe('restoreSession', () => {
     let resolve!: () => void
     ws.connect.mockImplementationOnce(() => new Promise<void>(r => { resolve = r }))
     const chat = useChat(ref('1'), ref('CLOUD'))
+    useSessionStore().setActiveSession('A')
     const pending = chat.restoreSession('A', 'CLOUD')
     chat.newSession()
     resolve()
@@ -137,6 +140,7 @@ describe('restoreSession', () => {
   it('历史请求失败后结束加载状态', async () => {
     vi.mocked(api.get).mockRejectedValue(new Error('network error'))
     const chat = useChat(ref('1'), ref('CLOUD'))
+    useSessionStore().setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     expect(chat.switchingSession.value).toBe(false)
   })
@@ -146,9 +150,12 @@ describe('restoreSession', () => {
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
       ? new Promise(resolve => { resolves.set(url, resolve) })
       : Promise.resolve({ data: [] }))
+    const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     const first = chat.restoreSession('A', 'CLOUD')
     await Promise.resolve()
+    store.setActiveSession('B')
     const second = chat.restoreSession('B', 'CLOUD')
     await Promise.resolve()
     resolves.get('/sessions/A/messages')!({ data: { messages: [], hasMore: false } })
@@ -171,7 +178,9 @@ describe('restoreSession', () => {
     })
     const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
 
     delayed.get('/sessions/B/todos')!({ data: [{ id: 2, content: 'B todo' }] })
@@ -223,8 +232,10 @@ describe('restoreSession', () => {
     })
     const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     const older = chat.loadOlderMessages()
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
     resolveOlder({
       data: {
@@ -265,8 +276,10 @@ describe('restoreSession', () => {
     })
     const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     const older = chat.loadOlderMessages()
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
     resolveOlder({
       data: {
@@ -321,7 +334,9 @@ describe('editAndResend', () => {
     store.updateSessionPhase('A', 'RUNNING')
     store.appendDelta('A', '新回复')
 
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     await edit
     expect(ElMessage.error).not.toHaveBeenCalled()
@@ -329,7 +344,9 @@ describe('editAndResend', () => {
     expect(chat.sending.value).toBe(true)
 
     // 再切换一次：上一次恢复留下的等待也不能把新一轮的运行态清掉。
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     expect(chat.sending.value).toBe(true)
     store.appendDelta('A', '完成')
@@ -619,6 +636,7 @@ describe('LOCAL 模式新建会话的执行端绑定', () => {
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
       ? Promise.resolve({ data: { messages: [], hasMore: false } } as never)
       : Promise.resolve({ data: [] } as never))
+    useSessionStore().setActiveSession('9')
     await chat.restoreSession('9', 'LOCAL')
     expect(chat.sessionId.value).toBe('9')
 
@@ -1011,9 +1029,12 @@ describe('加载错误态的跨会话竞态（round1 B2 回归）', () => {
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
       ? new Promise(r => { resolves.set(url, r) })
       : Promise.resolve({ data: [] }))
+    const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     const first = chat.restoreSession('A', 'CLOUD')
     await Promise.resolve()
+    store.setActiveSession('B')
     const second = chat.restoreSession('B', 'CLOUD')
     await Promise.resolve()
     // B 拉历史网络层失败 → 错误态 {B}
@@ -1031,9 +1052,12 @@ describe('加载错误态的跨会话竞态（round1 B2 回归）', () => {
     vi.mocked(api.get).mockImplementation((url: string) => url.endsWith('/messages')
       ? new Promise(r => { resolves.set(url, r) })
       : Promise.resolve({ data: [] }))
+    const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     const first = chat.restoreSession('A', 'CLOUD')
     await Promise.resolve()
+    store.setActiveSession('B')
     const second = chat.restoreSession('B', 'CLOUD')
     await Promise.resolve()
     resolves.get('/sessions/B/messages')!(Promise.reject(new Error('Network Error')))
@@ -1058,10 +1082,12 @@ describe('加载错误态的跨会话竞态（round1 B2 回归）', () => {
     })
     const store = useSessionStore()
     const chat = useChat(ref('1'), ref('CLOUD'))
+    store.setActiveSession('A')
     await chat.restoreSession('A', 'CLOUD')
     store.setMessagePageState('A', true, '1')
     const olderA = chat.loadOlderMessages()
     await Promise.resolve()
+    store.setActiveSession('B')
     await chat.restoreSession('B', 'CLOUD')
     store.setMessagePageState('B', true, '1')
     const olderB = chat.loadOlderMessages()
@@ -1178,5 +1204,102 @@ describe('loadNewerMessages', () => {
     expect(store.isHistoryAnchored('A')).toBe(true)
     expect(store.getMessageNextAfterId('A')).toBe('110')
     expect(store.getMessages('A').map((message) => message.id)).toEqual(['90', '110'])
+  })
+})
+
+// 技术方案 2026-12-29：切会话乐观预提交后的入口守卫与 fetchMessages 按 sid latest-wins
+describe('会话切换入口守卫与历史请求 latest-wins', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    ws.connect.mockResolvedValue(undefined)
+    vi.mocked(api.get).mockResolvedValue({ data: [] } as never)
+  })
+
+  it('restoreSession 入口守卫：activeSessionId 已不是该 sid 时直接返回', async () => {
+    const store = useSessionStore()
+    store.setActiveSession('B')
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    await chat.restoreSession('A', 'CLOUD')
+    expect(chat.sessionId.value).toBeNull()
+    expect(chat.switchingSession.value).toBe(false)
+    expect(ws.connect).not.toHaveBeenCalled()
+    expect(ws.subscribe).not.toHaveBeenCalled()
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it('同 sid 并发 fetchMessages 只认后发起的那次（latest-wins）', async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    vi.mocked(api.get).mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve) }) as never)
+    const store = useSessionStore()
+    store.setMessages('A', [
+      { id: '1', role: 'user', content: '旧问题', createdAt: '2026-01-01 00:00:00' },
+    ])
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    const first = chat.fetchMessages({ sessionId: 'A' })
+    const second = chat.fetchMessages({ sessionId: 'A' })
+    expect(resolvers).toHaveLength(2)
+    // 后发起的先返回
+    resolvers[1]!({
+      data: {
+        messages: [
+          { id: 2, role: 'USER', content: '新问题', createdAt: '2026-01-01 00:00:00' },
+          { id: 3, role: 'ASSISTANT', content: '新回复', createdAt: '2026-01-01 00:00:01' },
+        ],
+        hasMore: false,
+      },
+    })
+    await second
+    expect(store.getMessages('A').map(m => m.content)).toEqual(['新问题', '新回复'])
+    // 先发起的迟到响应不得覆盖后发起的
+    resolvers[0]!({
+      data: {
+        messages: [{ id: 4, role: 'USER', content: '旧轮', createdAt: '2026-01-01 00:00:00' }],
+        hasMore: false,
+      },
+    })
+    await first
+    expect(store.getMessages('A').map(m => m.id)).toEqual(['2', '3'])
+  })
+
+  it('同 sid 旧请求迟到失败不得写 historyLoadError（catch 分支同样按 seq 丢弃）', async () => {
+    const resolvers: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = []
+    vi.mocked(api.get).mockImplementation(() => new Promise((resolve, reject) => {
+      resolvers.push({ resolve, reject })
+    }) as never)
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    const first = chat.fetchMessages({ sessionId: 'A' })
+    const second = chat.fetchMessages({ sessionId: 'A' })
+    resolvers[1]!.resolve({ data: { messages: [], hasMore: false } })
+    await second
+    expect(chat.historyLoadError.value).toBeNull()
+    // 旧请求失败：sessionId 仍是 A，但 seq 已过期，不得把当前会话置成加载失败
+    resolvers[0]!.reject(new Error('Network Error'))
+    await first
+    expect(chat.historyLoadError.value).toBeNull()
+  })
+
+  it('当前会话实体 detail 对账更新 workspace/agentName 后同步回 useChat（不被预填快照覆盖）', async () => {
+    const store = useSessionStore()
+    store.updateSession('A', { workspace: '/old', agentName: 'old', phase: 'IDLE' } as never)
+    store.setActiveSession('A')
+    const chat = useChat(ref('1'), ref('CLOUD'))
+    chat.sessionId.value = 'A'
+    chat.workspace.value = '/old'
+    chat.agentName.value = 'old'
+
+    store.updateSession('A', { workspace: '/new', agentName: 'new' })
+    await vi.waitFor(() => expect(chat.workspace.value).toBe('/new'))
+    expect(chat.agentName.value).toBe('new')
+
+    // 非当前会话的 activeSession 变化不得写入
+    store.updateSession('B', { workspace: '/b', agentName: 'b' } as never)
+    store.setActiveSession('B')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(chat.workspace.value).toBe('/new')
+    expect(chat.agentName.value).toBe('new')
   })
 })

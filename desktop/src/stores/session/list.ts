@@ -723,9 +723,32 @@ export function createSessionListModule(ctx: {
     }
   }
 
+  /** 详情 GET 的按 sid in-flight 复用（技术方案 2026-12-29 §3.5）：成功/reject 都在 finally 清理。 */
+  const detailInflight = new Map<string, Promise<Session | null>>()
+  /** reset（换号）后旧在途 promise 收尾的 token：避免误删新账号同 sid 的条目。 */
+  const detailSeq = new Map<string, number>()
+
+  /**
+   * 取会话详情（按 sid 共享 in-flight，技术方案 2026-12-29 §3.5）：
+   * loadSession 与 WS 触发的 fetchSession 撞车时只发一条 GET /sessions/:id；
+   * 调用方各自做后续合并（loadSession 走 updateSessionFromSnapshot，fetchSession 走 normalize/updateSession）。
+   */
+  function fetchSessionDetail(id: string): Promise<Session | null> {
+    const key = String(id)
+    const cur = detailInflight.get(key)
+    if (cur) return cur
+    const seq = (detailSeq.get(key) ?? 0) + 1
+    detailSeq.set(key, seq)
+    const p = api.get(`/sessions/${key}`)
+      .then(({ data }) => (data ?? null) as Session | null)
+      .finally(() => { if (detailSeq.get(key) === seq) detailInflight.delete(key) })
+    detailInflight.set(key, p)
+    return p
+  }
+
   async function fetchSession(id: string) {
     try {
-      const { data } = await api.get(`/sessions/${id}`)
+      const data = await fetchSessionDetail(id)
       if (data) {
         const local = sessionEntities.value.get(String(id))
         const normalized = normalizeSession({ ...data, unread: local?.unread ?? data.unread })
@@ -1331,17 +1354,33 @@ export function createSessionListModule(ctx: {
     }
   }
 
-  async function markAsRead(sessionId: string) {
-    // 服务端 DB 是未读持久化权威：API 成功后再清本地；失败保留本地未读（下次拉取同步）
-    try {
-      await api.put(`/sessions/${sessionId}/read`)
-      const entity = sessionEntities.value.get(String(sessionId))
-      if (entity && entity.unread) {
-        upsertSessionEntity({ ...entity, unread: false })
+  /** 未读 PUT 的按 sid in-flight 复用（技术方案 2026-12-29 §3.5）：内层不 reject，失败释放后可重试。 */
+  const readInflight = new Map<string, Promise<void>>()
+  /** fresh 调用（WS 新的未读信号）会替换当前在途 promise，旧 promise 收尾不得误删新条目。 */
+  const readSeq = new Map<string, number>()
+
+  function markAsRead(sessionId: string, options?: { fresh?: boolean }): Promise<void> {
+    const key = String(sessionId)
+    const cur = readInflight.get(key)
+    if (cur && !options?.fresh) return cur
+    const seq = (readSeq.get(key) ?? 0) + 1
+    readSeq.set(key, seq)
+    // 服务端 DB 是未读持久化权威：API 成功后再清本地；失败保留本地未读（下次拉取 / 兜底重试同步）
+    const p = (async () => {
+      try {
+        await api.put(`/sessions/${key}/read`)
+        const entity = sessionEntities.value.get(key)
+        if (entity && entity.unread) {
+          upsertSessionEntity({ ...entity, unread: false })
+        }
+      } catch {
+        // Silent fail — next fetchSessions will sync
+      } finally {
+        if (readSeq.get(key) === seq) readInflight.delete(key)
       }
-    } catch {
-      // Silent fail — next fetchSessions will sync
-    }
+    })()
+    readInflight.set(key, p)
+    return p
   }
 
   /** 一次把这些主会话及其未归档边路任务标为已读。失败时本地未读保持不变。 */
@@ -1429,6 +1468,11 @@ export function createSessionListModule(ctx: {
     cloudProjectsCache.value = null
     cloudProjectsEpoch += 1
     localWorkspaces.value = []
+    // 按 sid 的在途去重容器随换号清空（旧在途 promise 的收尾由 seq token 挡住，不会删新账号条目）
+    detailInflight.clear()
+    detailSeq.clear()
+    readInflight.clear()
+    readSeq.clear()
   }
 
   return {
@@ -1484,6 +1528,7 @@ export function createSessionListModule(ctx: {
     fetchFavoriteSessions,
     setSessionFavorite,
     loadMoreFocusDone,
+    fetchSessionDetail,
     fetchSession,
     createSession,
     fetchCloudProjects,

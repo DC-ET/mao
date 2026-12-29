@@ -103,6 +103,7 @@ const store = reactive({
   favoritesLoaded: false,
   fetchFavoriteSessions: vi.fn(async () => {}),
   setSessionFavorite: vi.fn(async () => true),
+  markAsRead: vi.fn(async () => {}),
   archivedSessions: [] as any[],
   archivedGroupMeta: new Map(),
   fetchSessions: vi.fn(async () => {}),
@@ -298,6 +299,8 @@ beforeEach(() => {
   store.fetchFavoriteSessions.mockClear()
   store.setSessionFavorite.mockClear()
   store.setSessionFavorite.mockImplementation(async () => true)
+  store.markAsRead.mockClear()
+  store.markAsRead.mockImplementation(async () => {})
   store.deleteSession.mockClear()
   store.deleteSession.mockImplementation(async (id: string) => {
     store.sessions = store.sessions.filter((s: any) => String(s.id) !== String(id))
@@ -415,6 +418,21 @@ describe('TaskIndexPanel 多选批量归档交互', () => {
     ;(host.querySelector('.pane-detail .session-item') as HTMLElement).click()
     await tick()
     expect(routerPush).toHaveBeenCalledWith('/tasks/1')
+    app.unmount()
+  })
+
+  it('非选择模式：点未读会话不等待 markAsRead 完成即导航（技术方案 2026-12-29 D5）', async () => {
+    let resolveRead!: () => void
+    store.markAsRead.mockImplementationOnce(() => new Promise<void>((r) => { resolveRead = r }))
+    store.sessions = [{ ...row('1'), unread: true }]
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+    rowEl(host, '1').click()
+    await tick()
+    expect(store.markAsRead).toHaveBeenCalledWith('1')
+    expect(routerPush).toHaveBeenCalledWith('/tasks/1')
+    resolveRead()
     app.unmount()
   })
 

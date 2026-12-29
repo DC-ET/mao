@@ -19,48 +19,73 @@ export function createSideTaskModule(ctx: {
     sideTaskCache.value = new Map(sideTaskCache.value)
   }
 
-  async function refreshSideTasks(parentSessionId: string) {
-    const revisionAtRequest = new Map(agentRevision)
-    try {
-      // recursive=1：主会话口径平铺全部后代边路任务（含深层）；parentSessionId 用于区分直接子级与深层后代
-      const { data } = await api.get(`/sessions/${parentSessionId}/side-tasks`, { params: { recursive: 1 } })
-      const prevById = new Map(
-        (sideTaskCache.value.get(String(parentSessionId)) ?? []).map(t => [t.id, t]),
-      )
-      const items: SideTaskItem[] = Array.isArray(data)
-        ? data.map((st: any) => {
-            const prev = prevById.get(st.id)
-            const localChanged = (agentRevision.get(st.id) ?? 0) !== (revisionAtRequest.get(st.id) ?? 0)
-            // 列表只带 agentId。名称在补拉或切换时写入；刷新时同一 id 保留已有名称，换了人则丢掉旧名。
-            // 请求发出后本地又切过的，以本地为准。
-            const agentId = localChanged
-              ? prev?.agentId
-              : (st.agentId != null && st.agentId !== '' ? String(st.agentId) : prev?.agentId)
-            const agentName = localChanged
-              ? prev?.agentName
-              : (prev && prev.agentId === agentId ? prev.agentName : undefined)
-            return {
-              id: st.id,
-              title: st.title || '任务',
-              agentId,
-              agentName,
-              modelId: st.modelId,
-              parentSessionId: st.parentSessionId,
-              permissionLevel: st.permissionLevel,
-              phase: (st.phase || 'IDLE') as TaskPhase,
-              createdAt: st.createdAt,
-              updatedAt: st.updatedAt,
-              startedAt: st.startedAt,
-              unread: st.unread,
-              pendingApprovalCount: st.pendingApprovalCount,
-              pendingQuestionCount: st.pendingQuestionCount,
-            }
-          })
-        : []
-      setSideTasks(parentSessionId, items)
-    } catch {
-      // 保留现有缓存，等待下次会话切换或列表刷新同步
+  /** 边路任务刷新的按 sid in-flight 复用 + dirty 补取（技术方案 2026-12-29 §3.5）。 */
+  const refreshInflight = new Map<string, Promise<void>>()
+  const refreshDirty = new Set<string>()
+  const refreshSeq = new Map<string, number>()
+
+  function refreshSideTasks(parentSessionId: string): Promise<void> {
+    const key = String(parentSessionId)
+    const cur = refreshInflight.get(key)
+    if (cur) {
+      // 在途期间又有刷新信号：记 dirty，结束后补取一次，不丢信号
+      refreshDirty.add(key)
+      return cur
     }
+    const seq = (refreshSeq.get(key) ?? 0) + 1
+    refreshSeq.set(key, seq)
+    const p = (async () => {
+      const revisionAtRequest = new Map(agentRevision)
+      try {
+        // recursive=1：主会话口径平铺全部后代边路任务（含深层）；parentSessionId 用于区分直接子级与深层后代
+        const { data } = await api.get(`/sessions/${parentSessionId}/side-tasks`, { params: { recursive: 1 } })
+        const prevById = new Map(
+          (sideTaskCache.value.get(String(parentSessionId)) ?? []).map(t => [t.id, t]),
+        )
+        const items: SideTaskItem[] = Array.isArray(data)
+          ? data.map((st: any) => {
+              const prev = prevById.get(st.id)
+              const localChanged = (agentRevision.get(st.id) ?? 0) !== (revisionAtRequest.get(st.id) ?? 0)
+              // 列表只带 agentId。名称在补拉或切换时写入；刷新时同一 id 保留已有名称，换了人则丢掉旧名。
+              // 请求发出后本地又切过的，以本地为准。
+              const agentId = localChanged
+                ? prev?.agentId
+                : (st.agentId != null && st.agentId !== '' ? String(st.agentId) : prev?.agentId)
+              const agentName = localChanged
+                ? prev?.agentName
+                : (prev && prev.agentId === agentId ? prev.agentName : undefined)
+              return {
+                id: st.id,
+                title: st.title || '任务',
+                agentId,
+                agentName,
+                modelId: st.modelId,
+                parentSessionId: st.parentSessionId,
+                permissionLevel: st.permissionLevel,
+                phase: (st.phase || 'IDLE') as TaskPhase,
+                createdAt: st.createdAt,
+                updatedAt: st.updatedAt,
+                startedAt: st.startedAt,
+                unread: st.unread,
+                pendingApprovalCount: st.pendingApprovalCount,
+                pendingQuestionCount: st.pendingQuestionCount,
+              }
+            })
+          : []
+        setSideTasks(parentSessionId, items)
+      } catch {
+        // 保留现有缓存，等待下次会话切换或列表刷新同步
+      } finally {
+        // reset（换号）后旧 promise 的收尾由 seq 挡住，不再补发请求
+        if (refreshSeq.get(key) === seq) {
+          // 必须先删再补取：若先 refreshSideTasks 会命中自己这条 inflight，只记 dirty 不发起新请求，信号丢失
+          refreshInflight.delete(key)
+          if (refreshDirty.delete(key)) void refreshSideTasks(key)
+        }
+      }
+    })()
+    refreshInflight.set(key, p)
+    return p
   }
 
   function addSideTask(parentSessionId: string, task: SideTaskItem) {
@@ -229,6 +254,9 @@ export function createSideTaskModule(ctx: {
   function reset() {
     sideTaskCache.value = new Map()
     agentRevision.clear()
+    refreshInflight.clear()
+    refreshDirty.clear()
+    refreshSeq.clear()
   }
 
   return {

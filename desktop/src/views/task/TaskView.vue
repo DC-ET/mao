@@ -168,6 +168,7 @@ import { closePaneRestoreWindow, openPaneRestoreWindow, resetNewTaskTabs, useCen
 import { getPersistedActiveTab, resolveSideTaskRestoreIds, resolveSubagentRestoreId } from '../../utils/center-active-tab'
 import { prepareChildSessionOpen } from '../../utils/navigateToSession'
 import { isChildSessionType, resolveSessionOpenTarget } from '../../utils/sessionOpenTarget'
+import { detailSnapshotForMerge, sessionPreviewFromEntity } from '../../utils/sessionPreview'
 import { useWorkspaceFileProvider } from '../../composables/workspace-file-provider'
 import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { useWorkspaceGitProvider } from '../../composables/workspace-git-provider'
@@ -245,7 +246,7 @@ const newTaskModelId = ref<number | undefined>()
  * 未手选时模型跟随选中 Agent 的默认模型；手选后切 Agent 不覆盖。
  */
 const newTaskModelTouched = ref(false)
-const lastViewedSession = ref<{ agentId: string; executionMode: string; workspace?: string; cloudProjectKey?: string; permissionLevel?: string; modelId?: number } | null>(null)
+const lastViewedSession = ref<{ sessionId?: string; agentId: string; executionMode: string; workspace?: string; cloudProjectKey?: string; permissionLevel?: string; modelId?: number } | null>(null)
 // 任务索引加载失败（静默失败可见化）：门住 isNewTaskMode 不再静默掉进「新建任务」态（D6）
 const indexError = ref(false)
 // 会话详情加载失败（第九节 8）：404 与网络错误可区分，不再静默空白页
@@ -1654,6 +1655,25 @@ function getRouteWatchState() {
 
 let loadGeneration = 0
 
+/** 会话切换乐观预提交（技术方案 2026-12-29 §3.3）：先写齐 refs 再 setActiveSession。
+ *  条件不满足（无主实体 / 同会话重试 / 子会话 / 身份字段不全）返回 false，退回等 detail。 */
+function previewSession(sid: string): boolean {
+  const patch = sessionPreviewFromEntity(
+    sessionStore.getSessionEntity(sid),
+    sessionStore.activeSessionId,
+    sessionStore.getSessionPhase(sid),
+  )
+  if (!patch) return false
+  agentId.value = patch.agentId
+  executionMode.value = patch.executionMode
+  permissionLevel.value = patch.permissionLevel
+  projectKey.value = patch.projectKey
+  workspace.value = patch.workspace
+  currentPhase.value = patch.currentPhase
+  sessionStore.setActiveSession(sid)
+  return true
+}
+
 async function loadSession(sid: string) {
   const gen = ++loadGeneration
   newTaskAgentId.value = null
@@ -1662,9 +1682,10 @@ async function loadSession(sid: string) {
   loadError.value = false
   loadErrorDismissed.value = false
   const phaseAtRequest = sessionStore.getSessionEntity(sid)?.phase
+  previewSession(sid)
 
   try {
-    const { data } = await api.get(`/sessions/${sid}`)
+    const data = await sessionStore.fetchSessionDetail(sid)
     if (gen !== loadGeneration) return
     if (data) {
       // 边路任务 / 子代理不能当主会话打开：否则实体写不进列表，模型、上下文和定位都会空掉。
@@ -1672,8 +1693,8 @@ async function loadSession(sid: string) {
         const target = await resolveSessionOpenTarget(sid, async (id) => {
           if (String(id) === String(sid)) return data
           try {
-            const parent = await api.get(`/sessions/${id}`)
-            return parent.data ?? null
+            const parent = await sessionStore.fetchSessionDetail(id)
+            return parent ?? null
           } catch {
             return null
           }
@@ -1699,7 +1720,11 @@ async function loadSession(sid: string) {
       // 返回值是合并后的最终 phase（实时 WS phase 优先）：新建会话首条消息的执行态常在
       // GET 在途时就经 session_status 落地，而快照读于执行启动前（IDLE）。currentPhase
       // 驱动右侧「执行中」徽标，直接采用 data.phase 会把徽标打回空态。
-      const effectivePhase = sessionStore.updateSessionFromSnapshot(sid, data, phaseAtRequest)
+      // 未读竞态（D14）：点开未读会话时 read 与 detail 并行，detail 可能带回旧 unread=true；
+      // 本地实体已明确已读时不得写回 true（否则圆点闪回并触发第二条 PUT）。
+      const localUnread = sessionStore.getSessionEntity(sid)?.unread
+      const snapshot = detailSnapshotForMerge(data, localUnread)
+      const effectivePhase = sessionStore.updateSessionFromSnapshot(sid, snapshot, phaseAtRequest)
       sessionStore.ensureSessionInStandardProjection(sid)
       const normalizedAgentId = String(data.agentId)
       // Set shared refs — ChatPanel reads these for useChat
@@ -1708,18 +1733,20 @@ async function loadSession(sid: string) {
       executionMode.value = data.executionMode
       currentPhase.value = effectivePhase ?? (data.phase || 'IDLE')
       projectKey.value = data.projectKey || ''
-      permissionLevel.value = data.permissionLevel
+      permissionLevel.value = data.permissionLevel as string
       workspace.value = data.workspace || ''
       // Trigger ChatPanel watcher AFTER store and refs are updated
       sessionStore.setActiveSession(sid)
       // 用户正在查看此会话：清除后端未读标记，避免页面刷新后仍显示未读圆点
-      if (data.unread) {
+      if (snapshot.unread) {
         void sessionStore.markAsRead(sid)
       }
       // workspace and agentName will be synced from ChatPanel's useChat
       // agent 详情仅影响名称/头像展示：失败由拦截器 toast，不应把已加载成功的会话判成「会话加载失败」
       await agentStore.fetchAgent(normalizedAgentId).catch(() => null)
+      if (gen !== loadGeneration) return
       lastViewedSession.value = {
+        sessionId: String(sid),
         agentId: normalizedAgentId,
         executionMode: data.executionMode,
         // 只存「新建态该预填」的工作区（LOCAL 目录 / 通道工作区），临时与其他目录不存，
@@ -1733,6 +1760,8 @@ async function loadSession(sid: string) {
       sessionStore.setActiveSession(sid)
     }
   } catch {
+    // 过期代次的失败静默丢弃：不置 loadError、不改 activeSessionId、不跑还原链
+    if (gen !== loadGeneration) return
     // 会话加载失败可见化（第九节 8）：不再静默空白页。不提前 return——
     // 下方的边路 Tab 恢复照跑；拦截器已对网络错误弹过 toast，这里只补页面态。
     loadError.value = true
@@ -1748,7 +1777,7 @@ async function loadSession(sid: string) {
   const persistedActive = getPersistedActiveTab(sid)
   openPaneRestoreWindow(sid)
   try {
-    await restoreSessionTabs(sid, gen, loadGeneration, persistedActive)
+    await restoreSessionTabs(sid, gen, persistedActive)
   } finally {
     closePaneRestoreWindow(sid)
   }
@@ -1762,7 +1791,6 @@ async function loadSession(sid: string) {
 async function restoreSessionTabs(
   sid: string,
   gen: number,
-  loadGeneration: number,
   persistedActive: ReturnType<typeof getPersistedActiveTab>,
 ): Promise<void> {
   try {
@@ -2052,11 +2080,14 @@ async function resolveInitialRoute() {
   }
 }
 
-// Keep lastViewedSession.modelId in sync when user switches model mid-conversation
+// Keep lastViewedSession.modelId in sync when user switches model mid-conversation.
+// 乐观预提交让 activeSession 在 detail 返回前就切到 B，此时 lastViewedSession 仍是 A：
+// 不校验 sid 会把 B 的 modelId 混进 A 的预填（A 身份 + B 模型）。
 watch(
   () => sessionStore.activeSession?.modelId,
   (modelId) => {
-    if (modelId != null && lastViewedSession.value) {
+    if (modelId != null && lastViewedSession.value
+      && String(sessionStore.activeSessionId ?? '') === String(lastViewedSession.value.sessionId ?? '')) {
       lastViewedSession.value = { ...lastViewedSession.value, modelId }
     }
   }

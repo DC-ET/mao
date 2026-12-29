@@ -2616,3 +2616,106 @@ describe('本地设备列表（会话 store）', () => {
     expect(store.deviceLocalWorkspaces.map((item: any) => item.workspace)).toEqual(['/remote/b'])
   })
 })
+
+// 技术方案 2026-12-29：切会话请求去重（fetchSessionDetail / refreshSideTasks / markAsRead）
+describe('会话切换请求去重', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    mockGet.mockReset()
+    mockPut.mockReset()
+    mockPost.mockReset()
+  })
+
+  it('fetchSessionDetail 与 fetchSession 并发只发 1 次 GET，settle 后可再发', async () => {
+    let resolveGet!: (v: unknown) => void
+    mockGet.mockImplementationOnce(() => new Promise(r => { resolveGet = r }) as never)
+    const store = useSessionStore()
+    const p1 = store.fetchSessionDetail('9')
+    const p2 = store.fetchSession('9')
+    expect(mockGet).toHaveBeenCalledTimes(1)
+    resolveGet({ data: makeSession('9') })
+    const [d1, d2] = await Promise.all([p1, p2])
+    expect(d1?.id).toBe('9')
+    expect(d2?.id).toBe('9')
+
+    mockGet.mockResolvedValueOnce({ data: makeSession('9') } as never)
+    await store.fetchSessionDetail('9')
+    expect(mockGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('fetchSessionDetail reject 后清空 in-flight，下一次重新请求', async () => {
+    mockGet.mockRejectedValueOnce(new Error('network'))
+    const store = useSessionStore()
+    await expect(store.fetchSessionDetail('9')).rejects.toThrow('network')
+    mockGet.mockResolvedValueOnce({ data: makeSession('9') } as never)
+    await expect(store.fetchSessionDetail('9')).resolves.toMatchObject({ id: '9' })
+    expect(mockGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshSideTasks 在途时再调复用同一 promise；结束后 dirty 补取一次', async () => {
+    let resolveFirst!: (v: unknown) => void
+    mockGet.mockImplementationOnce(() => new Promise(r => { resolveFirst = r }) as never)
+    mockGet.mockResolvedValueOnce({
+      data: [{ id: 11, title: 's', phase: 'RUNNING', parentSessionId: 9 }],
+    } as never)
+    const store = useSessionStore()
+    const p1 = store.refreshSideTasks('9')
+    const p2 = store.refreshSideTasks('9')
+    expect(mockGet).toHaveBeenCalledTimes(1)
+    resolveFirst({ data: [{ id: 11, title: 's', phase: 'IDLE', parentSessionId: 9 }] })
+    await Promise.all([p1, p2])
+    expect(mockGet).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(store.getSideTasks('9')[0]?.phase).toBe('RUNNING'))
+  })
+
+  it('markAsRead fresh 调用不复用旧在途 PUT，旧 promise 收尾不误删新条目', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1', { unread: true })] }] },
+    } as never)
+    const store = useSessionStore()
+    await store.fetchSessions()
+
+    let resolveA!: (v: unknown) => void
+    let resolveB!: (v: unknown) => void
+    mockPut.mockImplementationOnce(() => new Promise(r => { resolveA = r }) as never)
+    mockPut.mockImplementationOnce(() => new Promise(r => { resolveB = r }) as never)
+    const p1 = store.markAsRead('1')
+    const p2 = store.markAsRead('1', { fresh: true })
+    expect(mockPut).toHaveBeenCalledTimes(2)
+    resolveA({ data: undefined })
+    await p1
+    // 旧 promise 收尾不应删掉新条目：普通调用仍复用 p2，不再发第三条 PUT
+    const p3 = store.markAsRead('1')
+    expect(mockPut).toHaveBeenCalledTimes(2)
+    resolveB({ data: undefined })
+    await Promise.all([p2, p3])
+    expect(store.getSessionEntity('1')?.unread).toBe(false)
+  })
+
+  it('markAsRead 同 sid 并发只发 1 条 PUT，失败后释放可重试', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { groups: [{ key: 'CLOUD:临时工作区', label: '临时工作区', total: 1, hasMore: false, sessions: [makeSession('1', { unread: true })] }] },
+    } as never)
+    const store = useSessionStore()
+    await store.fetchSessions()
+
+    let resolvePut!: (v: unknown) => void
+    mockPut.mockImplementationOnce(() => new Promise(r => { resolvePut = r }) as never)
+    const p1 = store.markAsRead('1')
+    const p2 = store.markAsRead('1')
+    expect(mockPut).toHaveBeenCalledTimes(1)
+    expect(mockPut).toHaveBeenCalledWith('/sessions/1/read')
+    resolvePut({ data: undefined })
+    await Promise.all([p1, p2])
+    expect(store.getSessionEntity('1')?.unread).toBe(false)
+
+    store.updateSession('1', { unread: true })
+    mockPut.mockRejectedValueOnce(new Error('network'))
+    await store.markAsRead('1')
+    expect(store.getSessionEntity('1')?.unread).toBe(true)
+    mockPut.mockResolvedValueOnce({ data: undefined })
+    await store.markAsRead('1')
+    expect(store.getSessionEntity('1')?.unread).toBe(false)
+    expect(mockPut).toHaveBeenCalledTimes(3)
+  })
+})

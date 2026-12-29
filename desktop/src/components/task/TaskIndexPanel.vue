@@ -2448,10 +2448,11 @@ async function selectSession(session: Session) {
     }
   }
   if (session.unread) {
-    await sessionStore.markAsRead(session.id)
+    // 未读标记后台清除，不阻塞导航；详情返回的 unread 兜底由 TaskView.loadSession 合并处理（技术方案 2026-12-29 D5/D14）
+    void sessionStore.markAsRead(session.id)
   }
-  // 活跃会话由 TaskView 在详情及 workspace/executionMode 同步完成后切换，
-  // 避免新 sessionId 短暂搭配旧会话的工作区 provider。
+  // 乐观预提交在 TaskView.loadSession 开头（先写 refs 再 setActiveSession），detail 返回后对账覆盖，
+  // 不再等详情及 workspace/executionMode 同步完成才切换。
   router.push(`/tasks/${session.id}`)
   closeLeftOnMobile()
 }

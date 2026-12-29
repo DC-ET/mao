@@ -240,6 +240,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   const agentName = ref('Agent')
   const startedAt = ref<string | null>(null)
   let restoreGeneration = 0
+  /** fetchMessages 的按 sid 序号（latest-wins）：同 sid 并发只认后发起的那次，成功/失败分支都校验。 */
+  const messageFetchSeq = new Map<string, number>()
 
   const isElectron = isElectronClient()
 
@@ -260,8 +262,12 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     if (options?.forceLatest) sessionStore.setHistoryAnchored(sid, false)
     const anchorEpoch = sessionStore.historyAnchorEpochOf(sid)
     sessionStore.clearMessagePageState(sid)
+    // 同 sid 并发 latest-wins（技术方案 2026-12-29 §3.4）：A→B→A 两次 fetch 并发时只认后发起的那次
+    const seq = (messageFetchSeq.get(sid) ?? 0) + 1
+    messageFetchSeq.set(sid, seq)
     try {
       const { data } = await fetchSessionMessagePage(sid, { roundLimit: 5 })
+      if (messageFetchSeq.get(sid) !== seq) return
       // 迟到的跨会话成功响应不得清掉其他会话的错误态：只清自己的（D7 按 sid 记）
       if (historyLoadError.value?.sessionId === sid) historyLoadError.value = null
       if (sessionStore.historyAnchorEpochOf(sid) !== anchorEpoch) return
@@ -289,6 +295,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         data?.nextBeforeMessageId != null ? String(data.nextBeforeMessageId) : null
       )
     } catch (e) {
+      // 同 sid 迟到失败同样丢弃：A→B→A 时第一次 A 的失败不得把 historyLoadError 记到当前 A 上
+      if (messageFetchSeq.get(sid) !== seq) return
       // 业务拒绝（拦截器已 toast，如新建会话尚未落库）保持静默；仅网络 / HTTP 层失败置错误态（D4）。
       // 写入按「当前会话」守卫（B2/R2）：新鲜失败（用户正看着的会话）必须记录；
       // 迟到的跨会话失败（sid 已不是当前会话）必然被丢弃，不覆盖当前会话的错误态
@@ -953,6 +961,17 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     if (state === 'IDLE' && sendingSessionId.value === sessionId.value) sending.value = false
   })
 
+  // 乐观预提交后，restore 先用列表实体快照写 workspace / agentName，detail 对账更新实体后
+  // 要把这两个字段同步回当前会话；否则 restore 收尾的 syncToTaskView 会用旧快照覆盖 TaskView（D4）。
+  watch(
+    () => [sessionStore.activeSession?.workspace, sessionStore.activeSession?.agentName] as const,
+    ([workspaceVal, agentNameVal]) => {
+      if (!sessionId.value || sessionId.value !== sessionStore.activeSessionId) return
+      if (workspaceVal && workspaceVal !== workspace.value) workspace.value = workspaceVal
+      if (agentNameVal && agentNameVal !== agentName.value) agentName.value = agentNameVal
+    },
+  )
+
   // --- Message Queue ---
 
   const isActive = computed(() => dispatch.value
@@ -1032,6 +1051,8 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
   }
 
   async function restoreSession(sessionIdVal: string, mode: string, initialWorkspace?: string) {
+    // 已被更晚的点击顶掉：入口直接返回（必须在 ++restoreGeneration / switchingSession=true 之前）
+    if (String(sessionStore.activeSessionId ?? '') !== String(sessionIdVal)) return
     const generation = ++restoreGeneration
     // Suppress phase watcher during session switch to prevent stale phase
     // from resetting sending/cancelling state
@@ -1132,7 +1153,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     subscribe(sessionIdVal, 'main:chat')
 
     if (!active || !hasCompleteCache) {
-      await fetchMessages({ preserveLiveStream: active })
+      await fetchMessages({ sessionId: sessionIdVal, preserveLiveStream: active })
       if (generation !== restoreGeneration || sessionId.value !== sessionIdVal) return
       if (isActivePhase(sessionStore.activeSession?.phase)) {
         sessionStore.ensureStreamingAssistantMessage(sessionIdVal)

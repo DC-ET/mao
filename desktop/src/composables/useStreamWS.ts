@@ -1553,7 +1553,8 @@ export function useStreamWS() {
           // Sync unread state — skip for active session (user is already viewing)
           if (data.unread !== undefined && !isSubagent) {
             if (sessionId === sessionStore.activeSessionId) {
-              sessionStore.markAsRead(sessionId)
+              // 新的未读信号必须重新发 read：不能复用此前在途的旧 PUT（它可能早于这条消息提交，服务端仍会保持未读）
+              sessionStore.markAsRead(sessionId, { fresh: data.unread === true })
             } else {
               if (!isChildSession) sessionStore.updateSession(sessionId, { unread: data.unread })
               // 边路任务会话不在主列表：unread 单独落到 SideTask 缓存（左侧任务栏圆点）
