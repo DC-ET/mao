@@ -9,6 +9,48 @@ export function fileReferenceName(filePath: string): string {
   return parts[parts.length - 1] || filePath
 }
 
+/** 长文件名中间省略并保留扩展名：`2026-12-29-recov…release-tech-spec.md`。
+ *  气泡里胶囊宽度有限：尾部截断会切掉扩展名，中间截断头尾都保留。
+ *  maxLength 按 Unicode 码点计（含省略号与扩展名）；不超长原样返回。 */
+export function truncateFileNameMiddle(name: string, maxLength = 32): string {
+  const chars = Array.from(name)
+  if (chars.length <= maxLength) return name
+  const dot = name.lastIndexOf('.')
+  let ext = dot > 0 && dot < name.length - 1 ? name.slice(dot) : ''
+  let stemChars = ext ? Array.from(name.slice(0, dot)) : chars
+  let budget = maxLength - 1 - Array.from(ext).length
+  if (budget < 8) {
+    // 扩展名过长（或整体很短）时放弃保留扩展名，整名中间省略
+    ext = ''
+    stemChars = chars
+    budget = maxLength - 1
+  }
+  const headLen = Math.ceil(budget / 2)
+  const tailLen = budget - headLen
+  const head = stemChars.slice(0, headLen).join('')
+  const tail = stemChars.slice(stemChars.length - tailLen).join('')
+  return `${head}…${tail}${ext}`
+}
+
+export interface FileReferenceDisplay {
+  /** 文件名（气泡窄时中间省略） */
+  name: string
+  /** 行号与过期提示，如 `:3-4 · 内容可能已变化`；没有行号时为空串 */
+  meta: string
+}
+
+/** 气泡 / 队列胶囊用：把文件名与行号-过期后缀拆开，方便只截文件名、后缀始终完整。 */
+export function fileReferenceDisplay(
+  attrs: { filePath?: string | null; lineStart?: number | null; lineEnd?: number | null; stale?: string | null },
+  maxNameLength = 32,
+): FileReferenceDisplay {
+  const name = truncateFileNameMiddle(fileReferenceName(attrs.filePath || ''), maxNameLength)
+  if (attrs.lineStart == null) return { name, meta: '' }
+  const end = attrs.lineEnd ?? attrs.lineStart
+  const range = end === attrs.lineStart ? `:${attrs.lineStart}` : `:${attrs.lineStart}-${end}`
+  return { name, meta: attrs.stale === '1' ? `${range} · 内容可能已变化` : range }
+}
+
 export function fileReferenceLabel(attrs: {
   filePath?: string | null
   lineStart?: number | null

@@ -412,6 +412,13 @@
 }
 
 .editor-tag-file {
+  /* 长文件名不允许撑出输入区：胶囊内省略 */
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
   background: color-mix(in srgb, var(--aw-tag-file) 12%, transparent);
   color: var(--aw-tag-file);
 }

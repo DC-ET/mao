@@ -8,11 +8,11 @@
     popper-class="quick-command-tag-tip"
   >
     <span class="quick-command-tag" :class="`tag-${type}`">
-      {{ name }}
+      <span class="quick-command-tag-name">{{ name }}</span>
     </span>
   </el-tooltip>
   <span v-else class="quick-command-tag" :class="`tag-${type}`">
-    {{ name }}
+    <span class="quick-command-tag-name">{{ name }}</span>
   </span>
 </template>
 
@@ -35,11 +35,21 @@ defineProps<{
 .quick-command-tag {
   display: inline-flex;
   align-items: center;
+  /* 指令 / 技能名过长时不允许撑出气泡，胶囊内省略 */
+  max-width: 100%;
+  min-width: 0;
   padding: 2px 8px;
   border-radius: 10px;
   font-weight: 500;
   line-height: 1.4;
   vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.quick-command-tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
