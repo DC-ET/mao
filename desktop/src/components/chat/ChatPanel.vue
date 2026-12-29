@@ -207,11 +207,6 @@
         </button>
       </div>
 
-      <div v-if="sessionStore.activeCompacting" class="compaction-hint" role="status">
-        <span class="compaction-spinner" aria-hidden="true"></span>
-        <span>正在整理历史对话，腾出上下文空间…</span>
-      </div>
-
       <ExecutionErrorBanner
         :message="executionError"
         :can-retry="!agentRunning"
@@ -714,6 +709,7 @@ const runStatus = computed(() => runIndicatorStatus({
   messages: messages.value,
   pendingApprovals: activePendingApprovals.value.length,
   pendingQuestions: activePendingQuestions.value.length,
+  compacting: sessionStore.activeCompacting,
   phase: sessionId.value ? sessionStore.getSessionPhase(sessionId.value) : null,
 }))
 
@@ -1407,33 +1403,6 @@ async function handleNewTaskAgentChange(id: string | null) {
 .older-retry-strip:hover {
   background: var(--aw-divider-soft);
   color: var(--aw-ink);
-}
-
-.compaction-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 12px 8px;
-  padding: 6px 12px;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
-  background: var(--aw-canvas-parchment);
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-}
-
-.compaction-spinner {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--aw-primary-line);
-  border-top-color: var(--aw-primary);
-  border-radius: 50%;
-  animation: compaction-spin 0.8s linear infinite;
-}
-
-@keyframes compaction-spin {
-  to { transform: rotate(360deg); }
 }
 
 .side-task-entry {

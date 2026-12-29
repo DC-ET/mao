@@ -112,6 +112,19 @@ describe('runIndicatorStatus', () => {
     expect(runIndicatorStatus({ running: true, messages: [assistant] }).kind).toBe('waiting-model')
   })
 
+  it('压缩上下文中：覆盖工具/流式/思考/等待模型，但不压过用户动作', () => {
+    expect(runIndicatorStatus({ running: true, compacting: true })).toEqual(
+      { kind: 'compacting', text: '正在整理上下文…' },
+    )
+    expect(runIndicatorStatus({ running: true, compacting: true, messages: [runningTool] }).kind).toBe('compacting')
+    expect(runIndicatorStatus({ running: true, compacting: true, streaming: true, thinking: true }).kind).toBe('compacting')
+    expect(runIndicatorStatus({ running: true, compacting: true, pendingQuestions: 1 }).kind).toBe('waiting-answer')
+    expect(runIndicatorStatus({ running: true, compacting: true, pendingApprovals: 1 }).kind).toBe('waiting-approval')
+    // 压缩结束回落原有判定：有工具点工具，否则等模型
+    expect(runIndicatorStatus({ running: true, compacting: false, messages: [runningTool] }).kind).toBe('tool')
+    expect(runIndicatorStatus({ running: true, compacting: false, messages: [doneTool] }).kind).toBe('waiting-model')
+  })
+
   it('相位已终态、执行权未释放时显示结束本轮，不说等待模型', () => {
     expect(runIndicatorStatus({ running: true, phase: 'COMPLETED', messages: [doneTool] }).kind).toBe('finishing')
     expect(runIndicatorStatus({ running: true, phase: 'COMPLETED', streaming: true }).kind).toBe('streaming')
@@ -121,7 +134,7 @@ describe('runIndicatorStatus', () => {
 
 describe('runIndicatorTone', () => {
   it('执行全程一律中性灰（含等待回答/等待审批）', () => {
-    for (const kind of ['thinking', 'tool', 'streaming', 'finishing', 'waiting-model', 'waiting-answer', 'waiting-approval'] as const) {
+    for (const kind of ['thinking', 'tool', 'streaming', 'finishing', 'waiting-model', 'waiting-answer', 'waiting-approval', 'compacting'] as const) {
       expect(runIndicatorTone(kind, false), kind).toBe('gray')
     }
   })

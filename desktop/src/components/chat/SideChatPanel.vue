@@ -83,11 +83,6 @@
           @share="openShareDialog"
         />
 
-        <div v-if="sideCompacting" class="compaction-hint" role="status">
-          <span class="compaction-spinner" aria-hidden="true"></span>
-          <span>正在整理历史对话，腾出上下文空间…</span>
-        </div>
-
         <!-- 执行期间常驻状态行 -->
         <RunIndicator
           :visible="showTypingIndicator"
@@ -724,6 +719,7 @@ const runStatus = computed(() => {
     messages: displayMessages.value,
     pendingApprovals: sidePendingApprovals.value.length,
     pendingQuestions: sidePendingQuestions.value.length,
+    compacting: sideCompacting.value,
     phase: hasRealSession.value ? sessionStore.getSessionPhase(String(realSessionId.value)) : null,
   })
 })
@@ -1764,33 +1760,6 @@ function rollbackOptimisticMessages(cacheKey: string, optimisticUserId: string) 
   padding: 6px 0 8px;
   border-top: 1px solid var(--aw-hairline);
   background: var(--aw-canvas);
-}
-
-.compaction-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 6px 12px;
-  font-size: var(--aw-text-caption);
-  color: var(--aw-ink-muted-48);
-  background: var(--aw-canvas-parchment);
-  border: 1px solid var(--aw-divider-soft);
-  border-radius: var(--aw-radius-xs);
-}
-
-.compaction-spinner {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--aw-primary-line);
-  border-top-color: var(--aw-primary);
-  border-radius: 50%;
-  animation: compaction-spin 0.8s linear infinite;
-}
-
-@keyframes compaction-spin {
-  to { transform: rotate(360deg); }
 }
 
 .empty-icon {

@@ -21,6 +21,8 @@ export interface RunIndicatorInput {
   pendingApprovals?: number
   /** 待回答提问数量，> 0 时状态显示「等待你回答」 */
   pendingQuestions?: number
+  /** 正在压缩历史上下文（compaction_start ~ compaction_end），状态行显示「正在整理上下文」 */
+  compacting?: boolean
   /**
    * 会话相位。主执行仍占用、但相位已经终态时，表示回复已结束、执行权还在收尾。
    */
@@ -40,6 +42,7 @@ export function shouldShowRunIndicator(input: RunIndicatorInput): boolean {
 export type RunIndicatorKind =
   | 'waiting-answer'
   | 'waiting-approval'
+  | 'compacting'
   | 'tool'
   | 'streaming'
   | 'thinking'
@@ -49,6 +52,7 @@ export type RunIndicatorKind =
 const KIND_TEXT: Record<Exclude<RunIndicatorKind, 'tool'>, string> = {
   'waiting-answer': '等待你回答…',
   'waiting-approval': '等待你审批…',
+  compacting: '正在整理上下文…',
   streaming: '正在回复…',
   thinking: '正在思考…',
   finishing: '正在结束本轮…',
@@ -73,7 +77,8 @@ export function runIndicatorTone(_kind: RunIndicatorKind, retrying: boolean): Ru
 }
 
 /**
- * 状态文案派生，优先级：需要用户动作 > 工具执行 > 模型输出 > 收尾 > 等待模型。
+ * 状态文案派生，优先级：需要用户动作 > 上下文压缩 > 工具执行 > 模型输出 > 收尾 > 等待模型。
+ * 压缩期间模型尚未被调用，不能落到兜底「等待模型响应」；但也不该压过需要用户动作的强状态。
  * 与工具行自带的转圈错开：这里表达的是「整体心跳」，工具跑时点名到具体工具。
  * 相位已终态而执行权未释放时，不再说「等待模型响应」。
  */
@@ -83,6 +88,9 @@ export function runIndicatorStatus(input: RunIndicatorInput): RunIndicatorStatus
   }
   if ((input.pendingApprovals ?? 0) > 0) {
     return { kind: 'waiting-approval', text: KIND_TEXT['waiting-approval'] }
+  }
+  if (input.compacting) {
+    return { kind: 'compacting', text: KIND_TEXT.compacting }
   }
   const tool = lastActiveTool(input.messages)
   if (input.dispatch?.mainState === 'WAITING_SUBAGENTS' || tool?.name === 'wait_subagents') {
