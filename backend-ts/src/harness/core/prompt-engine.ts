@@ -4,6 +4,7 @@ import { hasText } from '../../common/case.js';
 import { WEIXIN_PROJECT_KEY } from '../../domain/types.js';
 import { isDingtalkChannelSession } from '../tool/dingtalk-channel-tool.js';
 import { isFeishuChannelSession } from '../tool/feishu-channel-tool.js';
+import { parseChannelWorkspace } from '../container/channel-workspace.js';
 import { isPageWriteTool } from '../page-tool-kinds.js';
 import type { ChatMessage, ChatRequest, ContentPart, ToolDefinition } from '../llm/chat-request.js';
 import type { PathSandbox } from '../safety/path-sandbox.js';
@@ -493,6 +494,10 @@ export class PromptEngine {
       text += `- 平台：${formatValue(context.platform)}\n`;
       text += `- Shell：${formatValue(context.shellPath)}\n`;
       text += `- 操作系统版本：${formatValue(context.osVersion)}\n`;
+      const feishuGroupChatId = this.feishuGroupChatIdOf(effectiveWorkspace);
+      if (feishuGroupChatId != null) {
+        text += `- 飞书群聊 chatId：\`${feishuGroupChatId}\`\n`;
+      }
       text += this.executionEnvironmentHint(context, effectiveWorkspace);
       text += this.localShellHostHint(context);
       sections.push({ key: 'environment', label: '工作环境', text });
@@ -798,6 +803,20 @@ export class PromptEngine {
     if (host == null) return '';
     return `- 命令宿主：\`${host}\`\n`
       + '上方 Shell 字段是用户默认登录壳。命令在这一宿主里执行。\n\n';
+  }
+
+  /**
+   * 飞书群聊工作区（{workspaceRoot}/feishu-chat/{accountId}/{chatId}）解析出群 chatId。
+   * 目录 leaf 是 encodeURIComponent 后的落盘名，这里还原；非飞书群聊工作区返回 null。
+   */
+  private feishuGroupChatIdOf(effectiveWorkspace: string): string | null {
+    const ref = parseChannelWorkspace(effectiveWorkspace, this.pathSandbox.getWorkspaceRoot());
+    if (ref == null || ref.channel !== 'feishu' || ref.chatType !== 'group') return null;
+    try {
+      return decodeURIComponent(ref.leaf);
+    } catch {
+      return ref.leaf;
+    }
   }
 
   private executionEnvironmentHint(context: AgentExecutionContext, effectiveWorkspace: string): string {
