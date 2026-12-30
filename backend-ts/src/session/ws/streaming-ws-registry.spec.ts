@@ -878,6 +878,22 @@ describe('sendToFileCapableDevice git_op（技术方案 2026-12-30）', () => {
     expect(result.status).toBe('noCapable');
   });
 
+  it('git_op 投递：仅 CLI 声明 git_op → delivered 给 CLI（2026-12-30 CLI 执行端方案）', () => {
+    const cli = reg('ws-cli-git', 'cli', new Set(['file_op', 'file_op_write', 'attachment_upload', 'git_op']));
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('delivered');
+    expect(cli.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('git_op 投递：旧 electron（无 git_op）+ 新 CLI（有 git_op）→ delivered 给 CLI', () => {
+    const electron = reg('ws-electron-legacy', 'electron', FILE_OP_WRITE);
+    const cli = reg('ws-cli-git', 'cli', GIT_OP);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('delivered');
+    if (result.status === 'delivered') expect(result.socket).toBe(cli);
+    expect(electron.send).not.toHaveBeenCalled();
+  });
+
   it('git_op 无命中：无连接 → offline', () => {
     const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
     expect(result.status).toBe('offline');

@@ -28,7 +28,7 @@ export interface WsClientOptions {
   /** 本机设备身份解析（默认读 ~/.mao/agent-cli/device.json）；测试可注入避免落盘 */
   getDevice?: () => DeviceIdentity;
   /**
-   * auth 能力声明。缺省 `['file_op', 'file_op_write']`（附着 CLI）。
+   * auth 能力声明。缺省引用 FILE_OP_CAPABILITIES（file_op / file_op_write / attachment_upload / git_op）。
    * daemon 另加 `local_multi_session`（技术方案 2026-12-23 D13）。
    */
   capabilities?: string[];
@@ -184,10 +184,16 @@ export class WsClient {
     }
   }
 
-  async sendReliable(payload: object): Promise<boolean> {
+  /**
+   * 可靠发送（重连后补发）。`options.raw` 跳过 serializePayload（900KB 截断 / 1MB 存根）：`file_op_result`
+   * 帧自限 700KB / 3MB，只有走 raw 才不会被替成没有 requestId 的存根（技术方案 2026-12-30 §4.2.7 / D11）。
+   */
+  async sendReliable(payload: object, options: { raw?: boolean } = {}): Promise<boolean> {
     const trySend = (): boolean => {
       if (this.ws?.readyState === this.WSImpl.OPEN) {
-        const json = serializePayload(payload, this.truncateAtBytes, this.maxPayloadBytes);
+        const json = options.raw
+          ? JSON.stringify(payload)
+          : serializePayload(payload, this.truncateAtBytes, this.maxPayloadBytes);
         this.opts.debug?.('ws sendReliable', payload);
         this.ws.send(json);
         return true;

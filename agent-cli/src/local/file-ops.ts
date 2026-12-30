@@ -3,6 +3,7 @@ import path from 'node:path';
 import { mimeFromPath, readImage } from './tools/files';
 import { executeWorkspaceWriteOp } from './workspace-write-ops';
 import { saveAttachmentFromUrl } from './attachment-save';
+import { buildGitFrame, isGitRemoteOp, runGitOp, type RemoteGitOp } from './git-ops';
 
 /**
  * LOCAL 会话文件树远程代理的设备端执行器——CLI 版（技术方案 2026-11-18 §4.2）。
@@ -25,7 +26,8 @@ import { saveAttachmentFromUrl } from './attachment-save';
 export type LocalFileOp =
   | 'list' | 'read' | 'search' | 'files'
   | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload'
-  | 'attachment_upload';
+  | 'attachment_upload'
+  | RemoteGitOp;
 
 const WRITE_OPS: ReadonlySet<string> = new Set([
   'mkdir', 'write', 'rename', 'move', 'delete', 'copy', 'upload',
@@ -49,7 +51,7 @@ export interface FileOpResultFrame {
 }
 
 /** CLI 在 auth 帧声明的能力（ws-client.ts / commands/local.ts 引用，单一常量避免漂移）。 */
-export const FILE_OP_CAPABILITIES = ['file_op', 'file_op_write', 'attachment_upload'];
+export const FILE_OP_CAPABILITIES = ['file_op', 'file_op_write', 'attachment_upload', 'git_op'];
 
 /** 回帧字节上限：与 desktop/src/utils/local-file-op.ts 的 FILE_OP_MAX_FRAME_BYTES 同值（D8）。 */
 export const FILE_OP_MAX_FRAME_BYTES = 700 * 1024;
@@ -251,6 +253,10 @@ async function runOp(request: FileOpRequest, options: { apiBase?: string } = {})
   if (!workspace) {
     throw new Error('缺少工作区路径');
   }
+  if (isGitRemoteOp(op)) {
+    // git_* 走 vendor 引擎适配层（技术方案 2026-12-30 CLI 执行端 §4.2.1），不进文件写 op 分派
+    return await runGitOp(workspace, op, params);
+  }
   if (WRITE_OPS.has(op)) {
     const result = await executeWorkspaceWriteOp(workspace, op, params, options);
     if (!result.ok) {
@@ -315,6 +321,10 @@ export async function executeFileOp(
         error: e instanceof Error ? e.message : '文件操作执行失败',
         ...(typeof code === 'number' && Number.isInteger(code) ? { code } : {}),
       };
+    }
+    // git_* 回帧走 git 专用规则（写结果原样透传 / 读类 {error} 失败帧 / 3MB 预检与 diff 截断）
+    if (isGitRemoteOp(request.op)) {
+      return buildGitFrame(base, request.op, data);
     }
     if (data != null && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
       return { ...base, ok: false, error: (data as { error: string }).error };

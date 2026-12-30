@@ -10,9 +10,11 @@
     "prepare": "node scripts/prepare.cjs",
     "dev": "tsx src/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:git",
     "test:watch": "vitest",
-    "sync:shell": "cp ../desktop/electron/localShell.cjs vendor/localShell.cjs"
+    "sync:shell": "cp ../desktop/electron/localShell.cjs vendor/localShell.cjs",
+    "sync:git": "node scripts/sync-git.cjs",
+    "test:git": "node --test vendor/gitStatus.test.cjs vendor/gitOperations.test.cjs"
   },
   "engines": {
     "node": ">=20"
@@ -20,7 +22,9 @@
   "files": [
     "bin/",
     "dist/",
-    "vendor/localShell.cjs"
+    "vendor/localShell.cjs",
+    "vendor/gitStatus.cjs",
+    "vendor/gitOperations.cjs"
   ],
   "repository": {
     "type": "git",

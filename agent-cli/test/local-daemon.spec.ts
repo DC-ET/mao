@@ -70,7 +70,7 @@ describe('local daemon', () => {
         capabilities?: string[];
         approvalPolicy?: string;
       };
-      expect(auth.capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload', 'local_multi_session']);
+      expect(auth.capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload', 'git_op', 'local_multi_session']);
       // context() 走 --yolo：整条连接自述自动放行（2026-12-30）
       expect(auth.approvalPolicy).toBe('yolo');
       await waitFor(() => lines.some((line) => line.includes('已接管本机 LOCAL 执行连接')));
