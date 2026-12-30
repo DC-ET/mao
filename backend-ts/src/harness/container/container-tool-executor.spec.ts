@@ -354,7 +354,7 @@ describe('container tool executor', () => {
     expect(JSON.parse(escape).error).toBeDefined();
   });
 
-  it('shellWorkdirUnderShareAgentTreeIsAllowed', async () => {
+  it.skipIf(process.platform === 'win32')('shellWorkdirUnderShareAgentTreeIsAllowed', async () => {
     // CHANGELOG（2026-11-09）：shell workdir 对本 Agent share 子树（私有区/经验库）可达
     // （与 read_file 同一 resolveLenient 代码路径）。share 整根不再放行。
     const base = useTmpDir('mao-exec-share-shell-');
@@ -427,7 +427,7 @@ describe('container tool executor', () => {
     expect(JSON.parse(read).error).toBeDefined();
   });
 
-  it('injectsDepsEnvIntoShellSessions', async () => {
+  it.skipIf(process.platform === 'win32')('injectsDepsEnvIntoShellSessions', async () => {
     // BUG-8 回归：§5.13 deps env 必须到达容器内 shell 子进程（npm/pip 安装落到 /deps 挂载）
     const base = useTmpDir('mao-exec-deps-');
     const workspaceRoot = join(base, 'workspace');
@@ -465,7 +465,7 @@ describe('container tool executor', () => {
     expect(parsed.output).toContain(`PATH=[${depsEnv.MAO_DEPS_BIN}${delimiter}`);
   });
 
-  it('refreshes COMPANY_SSO_TOKEN from the envelope and clears it when the token is gone', async () => {
+  it.skipIf(process.platform === 'win32')('refreshes COMPANY_SSO_TOKEN from the envelope and clears it when the token is gone', async () => {
     const base = useTmpDir('mao-exec-sso-');
     const workspaceRoot = join(base, 'workspace');
     const userWorkspace = join(workspaceRoot, String(USER_ID), 'proj');
@@ -504,7 +504,7 @@ describe('container tool executor', () => {
     expect(JSON.parse(cleared).output).toContain('SSO=[]');
   });
 
-  it('injectsThreeLayerEnvVarsFromEnvelopeAndFiltersReservedKeys', async () => {
+  it.skipIf(process.platform === 'win32')('injectsThreeLayerEnvVarsFromEnvelopeAndFiltersReservedKeys', async () => {
     const base = useTmpDir('mao-exec-env-');
     const workspaceRoot = join(base, 'workspace');
     const userWorkspace = join(workspaceRoot, String(USER_ID), 'proj');
@@ -530,7 +530,7 @@ describe('container tool executor', () => {
     expect(parsed.output).not.toContain('PATHHEAD=[/evil]');
   });
 
-  it('keepsDepsBinIdempotentAcrossExecsInPersistentSession', async () => {
+  it.skipIf(process.platform === 'win32')('keepsDepsBinIdempotentAcrossExecsInPersistentSession', async () => {
     // N-1 回归：持久 shell 会话每条 exec 前都会 refresh env，deps bin 只能前置一份，
     // 否则 PATH 随命令条数无界增长（旧实现 6 条命令后含 7 份 deps bin）
     const base = useTmpDir('mao-exec-deps-idem-');
@@ -570,7 +570,7 @@ describe('container tool executor', () => {
     expect(counts).toEqual([1, 1, 1, 1, 1, 1]);
   });
 
-  it('keepsEnvelopeAvailableToParallelInFlightCalls', async () => {
+  it.skipIf(process.platform === 'win32')('keepsEnvelopeAvailableToParallelInFlightCalls', async () => {
     // 回归（2026-11-04）：并行工具调用时，先完成的工具不得清掉在途调用仍在读取的 envelope。
     // 旧实现用单一字段 + finally 无条件清空：read_file 这类快工具先完成会把共享 envelope 清掉，
     // 并行中的 shell 调用随后创建/刷新会话时读到 null → depsEnv 丢失（PATH 无 deps bin），

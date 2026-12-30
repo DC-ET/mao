@@ -295,6 +295,8 @@ type RemoveListener = () => void
 /** 桌面壳（P1/P2/P3）契约类型集中在 ./desktop.ts，这里用行内 import 引用（避免把本文件变成 module） */
 type LocalCopyAttachmentParams = import('./desktop').LocalCopyAttachmentParams
 type LocalCopyAttachmentResult = import('./desktop').LocalCopyAttachmentResult
+type LocalSaveAttachmentParams = import('./desktop').LocalSaveAttachmentParams
+type LocalSaveAttachmentResult = import('./desktop').LocalSaveAttachmentResult
 type DesktopPrefs = import('./desktop').DesktopPrefs
 type DesktopPrefsGetResult = import('./desktop').DesktopPrefsGetResult
 type DesktopPrefsSetResult = import('./desktop').DesktopPrefsSetResult
@@ -529,6 +531,8 @@ interface ElectronAPI {
 
   // LOCAL attachments (P1)
   localCopyAttachment(params: LocalCopyAttachmentParams): Promise<LocalCopyAttachmentResult>
+  /** LOCAL 附件中继落盘（2026-12-29）：旧 Electron 壳无此桥，按可选声明供能力探测 */
+  localSaveAttachment?(params: LocalSaveAttachmentParams): Promise<LocalSaveAttachmentResult>
   /** Electron 32+ 的 webUtils.getPathForFile 兜底（28-31 恒走 File.path）；取不到返回空串 */
   getPathForFile(file: File): string
 

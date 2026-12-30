@@ -31,6 +31,7 @@ import { hasImageFileExtension, type LocalFileFetchOutcome } from '../harness/lo
 import type { RemoteFileOp, RemoteFileProxyService } from './remote-file-proxy.service.js';
 import type { LocalWorkspaceWriteService } from './local-workspace-write.service.js';
 import type { LocalWorkspaceUploadService } from './local-workspace-upload.service.js';
+import type { LocalAttachmentUploadService } from './local-attachment-upload.service.js';
 
 export interface FileRouteDeps {
   fileService: FileService;
@@ -64,6 +65,8 @@ export interface FileRouteDeps {
   localWorkspaceWriteService?: LocalWorkspaceWriteService;
   /** LOCAL 会话上传（技术方案 2026-12-28 §4.5）+ 暂存凭证下载端点。 */
   localWorkspaceUploadService?: LocalWorkspaceUploadService;
+  /** LOCAL 会话浏览器端附件中继（技术方案 2026-12-29 §4.1.2）+ 暂存凭证下载端点。 */
+  localAttachmentUploadService?: LocalAttachmentUploadService;
   getUploadBaseUrl?: () => Promise<string | null>;
   runtimeDataResolver?: RuntimeDataResolver;
   /** 当前会话 Agent 的经验库目录。不提供时「团队经验」仍按越界拒绝。 */
@@ -159,6 +162,14 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const service = deps.localWorkspaceUploadService;
     if (service == null) {
       throw new BusinessException(ErrorCode.PARAM_INVALID, '本地文件远程上传服务不可用');
+    }
+    return service;
+  }
+
+  function localAttachmentUpload(): LocalAttachmentUploadService {
+    const service = deps.localAttachmentUploadService;
+    if (service == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '本地附件远程上传服务不可用');
     }
     return service;
   }
@@ -802,6 +813,49 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
       .type('application/octet-stream')
       .header('Cache-Control', 'no-store');
     return reply.send(createReadStream(file.stagingPath));
+  });
+
+  /**
+   * 浏览器端 LOCAL 会话附件中继（技术方案 2026-12-29 §4.1.2）：
+   * multipart 暂存 → 委托绑定设备拉取写入本机 ~/.mao/attachments/<hostKey>/<sessionId>/ → 返回绝对路径。
+   * 仅 LOCAL 会话；CLOUD 继续走 /v1/files/upload-incoming。
+   */
+  app.post('/v1/files/local-attachment-upload', async (request, reply) => {
+    const userId = requireUserId(request);
+    const { file, sessionId } = await readUpload(request);
+    if (sessionId == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '缺少必要参数: sessionId');
+    }
+    const session = await requireAccessibleSessionCompat(sessionService, sessionId, userId, '无权访问该会话');
+    if (session.executionMode !== 'LOCAL') {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '仅本地任务支持该上传入口');
+    }
+    const data = await localAttachmentUpload().upload(session, {
+      filename: file.filename,
+      bytes: file.buffer,
+    });
+    return sendOk(reply, data);
+  });
+
+  /**
+   * 浏览器端附件暂存的凭证下载（技术方案 2026-12-29 §4.1.2）：无 JWT，凭短时 HMAC 票据
+   * （绑定 uploadId + userId）；失败一律 403，不泄露暂存路径。
+   */
+  app.get('/v1/files/local-attachment-staged', async (request, reply) => {
+    const id = queryOptStr(request, 'id') ?? '';
+    const ticket = queryOptStr(request, 'ticket') ?? '';
+    const service = deps.localAttachmentUploadService;
+    const file = service != null && id !== '' && ticket !== ''
+      ? service.openStagedStream(id, ticket)
+      : null;
+    if (file == null) {
+      return sendJson(reply, 403, fail(ErrorCode.FORBIDDEN.code, '附件下载凭据无效或已过期'));
+    }
+    reply
+      .header('Content-Length', String(file.size))
+      .type('application/octet-stream')
+      .header('Cache-Control', 'no-store');
+    return reply.send(file.stream);
   });
 
   app.get('/v1/files/project-list', async (request, reply) => {

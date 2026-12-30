@@ -743,7 +743,7 @@ export class StreamingWsRegistry {
     userId: number,
     deviceId: string,
     event: WsEvent,
-    capability: 'file_op' | 'file_op_write' = 'file_op',
+    capability: 'file_op' | 'file_op_write' | 'attachment_upload' = 'file_op',
   ): FileCapableDelivery {
     const connections = [...(this.userSessions.get(userId) ?? [])].filter((s) =>
       s.readyState === WS_OPEN
@@ -761,8 +761,9 @@ export class StreamingWsRegistry {
     // 若 legacy electron 先于声明的 cli 命中，同机「旧桌面（无 handler）+ 新 CLI」会白等超时。
     const typeOf = (s: WsSocket) => this.sessionToClientType.get(s.id);
     const declared = (s: WsSocket) => (this.connectionCapabilities.get(s.id)?.size ?? 0) > 0;
-    if (capability === 'file_op_write') {
-      // 写 op 无 legacy 档（技术方案 2026-12-28 D3）：旧端不认识写 op，投出去只会白等或报误导文案。
+    if (capability !== 'file_op') {
+      // 非读能力（写 op / attachment_upload）无 legacy 档（技术方案 2026-12-28 D3 / 2026-12-29 D3）：
+      // 旧端不认识该能力，投出去只会白等或报误导文案。
       const writeTarget = connections.find((s) => typeOf(s) === 'electron' && this.hasCapability(s, capability))
         ?? connections.find((s) => typeOf(s) === 'cli' && this.hasCapability(s, capability));
       if (writeTarget != null) {

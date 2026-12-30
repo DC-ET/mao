@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const http = require('node:http')
 const {
   sanitizeAttachmentName,
   isValidHostKey,
@@ -14,8 +15,16 @@ const {
   copyLocalAttachment,
   copyLocalAttachmentAsync,
   writeLocalTextFileAsync,
+  saveAttachmentFromUrlAsync,
   MAIN_PROCESS_MAX_SIZE_MB,
 } = require('./chatAttachment.cjs')
+
+async function startStageServer(t, handler) {
+  const server = http.createServer(handler)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  return `http://127.0.0.1:${server.address().port}`
+}
 
 // ─── sanitizeAttachmentName ───
 
@@ -500,4 +509,188 @@ test('writeLocalTextFileAsync 写盘失败返回 ok:false 不抛出', async (t) 
   })
   assert.equal(result.ok, false)
   assert.match(result.error, /read-only file system/)
+})
+
+// ─── saveAttachmentFromUrlAsync（浏览器端附件中继落盘） ───
+
+test('saveAttachmentFromUrlAsync 成功：流式下载到会话附件目录并返回绝对路径与实际名', async (t) => {
+  const home = tempHome(t)
+  const payload = Buffer.from('relayed attachment')
+  const base = await startStageServer(t, (req, res) => {
+    const url = new URL(req.url, 'http://x')
+    if (url.pathname === '/api/v1/files/local-attachment-staged' && url.searchParams.get('ticket') === 't1') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': payload.length })
+      res.end(payload)
+      return
+    }
+    res.writeHead(403)
+    res.end()
+  })
+  const result = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u1&ticket=t1',
+    fileName: 'a.txt',
+    size: payload.length,
+    maxSizeMb: 10,
+    sessionId: 12,
+    homeDir: home,
+    hostKey: 'mao.example.com',
+    apiBase: base,
+  })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.absolutePath, path.join(home, '.mao', 'attachments', 'mao.example.com', '12', 'a.txt'))
+  assert.equal(result.fileName, 'a.txt')
+  assert.deepEqual(fs.readFileSync(result.absolutePath), payload)
+})
+
+test('saveAttachmentFromUrlAsync 重名 -1 递增，不覆盖已有附件', async (t) => {
+  const home = tempHome(t)
+  const payload = Buffer.from('dup')
+  const base = await startStageServer(t, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+    res.end(payload)
+  })
+  const params = {
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'a.txt',
+    size: payload.length,
+    maxSizeMb: 10,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: base,
+  }
+  const first = await saveAttachmentFromUrlAsync(params)
+  const second = await saveAttachmentFromUrlAsync(params)
+  assert.equal(first.ok, true)
+  assert.equal(second.ok, true)
+  assert.deepEqual([path.basename(first.absolutePath), path.basename(second.absolutePath)], ['a.txt', 'a-1.txt'])
+})
+
+test('saveAttachmentFromUrlAsync 空 / 超限 / 文件名无效 / 会话无效 早拒绝且不建目录', async (t) => {
+  const home = tempHome(t)
+  const base = {
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'a.txt',
+    size: 1,
+    maxSizeMb: 1,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: 'http://127.0.0.1:1',
+  }
+  assert.match((await saveAttachmentFromUrlAsync({ ...base, fileName: ' ' })).error, /文件名无效/)
+  assert.match((await saveAttachmentFromUrlAsync({ ...base, sessionId: '1/../../x' })).error, /会话无效/)
+  assert.match((await saveAttachmentFromUrlAsync({ ...base, size: 0 })).error, /为空/)
+  assert.match((await saveAttachmentFromUrlAsync({ ...base, size: 2 * 1024 * 1024 })).error, /超过 1MB/)
+  assert.equal(fs.existsSync(path.join(home, '.mao')), false)
+})
+
+test('saveAttachmentFromUrlAsync 404：凭据错误且不留文件 / 临时文件', async (t) => {
+  const home = tempHome(t)
+  const base = await startStageServer(t, (_req, res) => {
+    res.writeHead(403)
+    res.end('no')
+  })
+  const result = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'a.txt',
+    size: 4,
+    maxSizeMb: 10,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: base,
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /凭据无效或已过期/)
+  const dir = path.join(home, '.mao', 'attachments', 'host', '3')
+  assert.deepEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], [])
+})
+
+test('saveAttachmentFromUrlAsync 字节数与声明 size 不符 / 超过声明大小：拒绝并清理临时文件', async (t) => {
+  const home = tempHome(t)
+  const shortBase = await startStageServer(t, (_req, res) => {
+    res.writeHead(200)
+    res.end(Buffer.from('abc'))
+  })
+  const short = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'a.txt',
+    size: 5,
+    maxSizeMb: 10,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: shortBase,
+  })
+  assert.equal(short.ok, false)
+  assert.match(short.error, /不完整/)
+  const dirShort = path.join(home, '.mao', 'attachments', 'host', '3')
+  assert.deepEqual(fs.readdirSync(dirShort), [])
+
+  const longBase = await startStageServer(t, (_req, res) => {
+    res.writeHead(200)
+    res.end(Buffer.from('abcdefgh'))
+  })
+  const long = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'b.txt',
+    size: 4,
+    maxSizeMb: 10,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: longBase,
+  })
+  assert.equal(long.ok, false)
+  assert.match(long.error, /不完整/)
+  assert.deepEqual(fs.readdirSync(dirShort), [])
+})
+
+test('saveAttachmentFromUrlAsync 下载字节超过 maxSizeMb 上限时中断并拒绝', async (t) => {
+  const home = tempHome(t)
+  const payload = Buffer.alloc(1024 * 1024 + 16, 1)
+  const base = await startStageServer(t, (_req, res) => {
+    res.writeHead(200)
+    res.end(payload)
+  })
+  const result = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'big.bin',
+    size: 1024 * 1024,
+    maxSizeMb: 1,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: base,
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /超过 1MB 限制/)
+  const dir = path.join(home, '.mao', 'attachments', 'host', '3')
+  assert.deepEqual(fs.readdirSync(dir), [])
+})
+
+test('saveAttachmentFromUrlAsync 总时长超时：有字节但仍超 deadline 时中断并清理临时/目标文件', async (t) => {
+  const home = tempHome(t)
+  const base = await startStageServer(t, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+    res.write(Buffer.from('pa'))
+  })
+  const started = Date.now()
+  const result = await saveAttachmentFromUrlAsync({
+    url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+    fileName: 'slow.bin',
+    size: 4,
+    maxSizeMb: 10,
+    sessionId: 3,
+    homeDir: home,
+    hostKey: 'host',
+    apiBase: base,
+    totalTimeoutMs: 300,
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /附件下载超时/)
+  assert.ok(Date.now() - started < 3000)
+  const dir = path.join(home, '.mao', 'attachments', 'host', '3')
+  assert.deepEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], [])
 })

@@ -1447,6 +1447,21 @@ ipcMain.handle('local-copy-attachment', async (event, payload) => {
   })
 })
 
+ipcMain.handle('local-save-attachment', async (event, payload) => {
+  // 浏览器端附件中继（技术方案 2026-12-29 §4.2.1）：渲染层只给服务端暂存票据 URL 与声明大小，
+  // 落点由主进程推导（home + server host + sessionId），渲染层无法指定。
+  return chatAttachment.saveAttachmentFromUrlAsync({
+    url: payload?.url,
+    fileName: payload?.fileName,
+    size: payload?.size,
+    maxSizeMb: payload?.maxSizeMb,
+    sessionId: payload?.sessionId,
+    homeDir: os.homedir(),
+    hostKey: getServerHostKey(),
+    apiBase: getApiBaseUrl(),
+  })
+})
+
 ipcMain.handle('local-write-text-file', async (event, payload) => {
   // 渲染层粘贴附件入口：同名避重，不覆盖已有附件。
   // handleLocalWriteTextFile 回的是工具协议 { success, path, bytes_written } / { error }，

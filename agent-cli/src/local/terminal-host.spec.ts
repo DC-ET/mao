@@ -213,7 +213,7 @@ describe('TerminalHost（mao-agent）', () => {
     expect(socket.closedWith?.code).toBe(1000);
   });
 
-  it('Bash：注入 --rcfile 临时配置并合并会话环境包；退出清理临时目录', async () => {
+  it.skipIf(process.platform === 'win32')('Bash：注入 --rcfile 临时配置并合并会话环境包；退出清理临时目录', async () => {
     const prevShell = process.env.SHELL;
     process.env.SHELL = '/bin/bash';
     try {
@@ -249,7 +249,7 @@ describe('TerminalHost（mao-agent）', () => {
     }
   });
 
-  it('sh / Zsh：临时 ENV / ZDOTDIR 注入；kill 与 shutdown 清理', async () => {
+  it.skipIf(process.platform === 'win32')('sh / Zsh：临时 ENV / ZDOTDIR 注入；kill 与 shutdown 清理', async () => {
     const prevShell = process.env.SHELL;
     const prevEnv = process.env.ENV;
     const prevZdotdir = process.env.ZDOTDIR;
@@ -293,7 +293,7 @@ describe('TerminalHost（mao-agent）', () => {
     }
   });
 
-  it('提示符准备失败：只记录 debug 并回退原生 spawn，不报 SPAWN_FAILED', async () => {
+  it.skipIf(process.platform === 'win32')('提示符准备失败：只记录 debug 并回退原生 spawn，不报 SPAWN_FAILED', async () => {
     const prevShell = process.env.SHELL;
     const prevTmp = process.env.TMPDIR;
     const badTmp = path.join(tmp, 'bad-tmp');
@@ -323,7 +323,7 @@ describe('终端主机纯函数与模块图', () => {
   it('detectShell：win32 走 powershell.exe；其它平台 SHELL 优先，darwin /bin/zsh，其余 /bin/bash', () => {
     const prev = process.env.SHELL;
     process.env.SHELL = '/bin/fish';
-    expect(detectShell()).toBe('/bin/fish');
+    expect(detectShell('linux')).toBe('/bin/fish');
     expect(detectShell('win32')).toBe('powershell.exe');
     delete process.env.SHELL;
     expect(detectShell('darwin')).toBe('/bin/zsh');

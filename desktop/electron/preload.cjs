@@ -178,6 +178,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // LOCAL attachments (P1) — copy a machine-local file into ~/.mao/attachments/<host>/<sid>/
   localCopyAttachment: (payload) => ipcRenderer.invoke('local-copy-attachment', payload),
+  // LOCAL attachment relay (2026-12-29): download staged URL into ~/.mao/attachments/<host>/<sid>/
+  localSaveAttachment: (payload) => ipcRenderer.invoke('local-save-attachment', payload),
   // LOCAL text dump — Agent 的 dump_user_messages 经服务端委托走 tool-execute；本桥为备用入口。
   localWriteTextFile: (payload) => ipcRenderer.invoke('local-write-text-file', payload),
   // Electron 32.0 removes File.path; webUtils.getPathForFile (same version) replaces it.

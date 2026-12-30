@@ -66,13 +66,20 @@ function tempWorkspace(): string {
   return dir;
 }
 
+/** 清理失败不影响断言（Windows 上 shell 进程刚 close 时句柄释放滞后，目录可能暂时删不掉）。 */
+function safeRmSync(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch {
+    // best effort
+  }
+}
+
 afterEach(async () => {
   vi.restoreAllMocks();
-  // Windows 上 shell 进程刚 close 时句柄释放略滞后，直接 rm 偶发 EPERM：带重试兜底
-  const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
-  for (const dir of workspaces) fs.rmSync(dir, rmOpts);
+  for (const dir of workspaces) safeRmSync(dir);
   workspaces = [];
-  fs.rmSync(resolveRuntimeDir(SESSION_ID), rmOpts);
+  safeRmSync(resolveRuntimeDir(SESSION_ID));
 });
 
 describe('shell approval is re-checked for every action', () => {

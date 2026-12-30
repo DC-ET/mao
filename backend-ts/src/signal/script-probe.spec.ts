@@ -45,7 +45,8 @@ function run(path: string, timeoutSeconds = 10, watcherId = '42'): ReturnType<ty
   });
 }
 
-describe('executeScriptProbe', () => {
+// 真实 bash 执行：Windows 开发机的 bash 是 WSL 桩（无发行版时不可用），整套仅在 POSIX 平台运行。
+describe.skipIf(process.platform === 'win32')('executeScriptProbe', () => {
   it('exit 0：ok=true，stdout 为判定值，exitCode=0', async () => {
     const result = await run(writeScript('ok.sh', "echo 'hello world'\n"));
     expect(result.ok).toBe(true);

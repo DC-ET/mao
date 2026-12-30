@@ -203,4 +203,67 @@ describe('executeLocalFileOp（LOCAL 文件代理设备端执行器）', () => {
     expect(frame.ok).toBe(false)
     expect(frame.error).toBe('当前客户端不支持执行文件操作')
   })
+
+  it('attachment_upload：转发 localSaveAttachment，不依赖 workspace；旧壳 / 非法会话回失败帧', async () => {
+    const localSaveAttachment = vi.fn(async (): Promise<
+      { ok: true; absolutePath: string; fileName: string } | { ok: false; error: string }
+    > => ({
+      ok: true, absolutePath: '/home/u/.mao/attachments/host/11/a.txt', fileName: 'a.txt',
+    }))
+    ;(globalThis as any).window = {
+      electronAPI: {
+        listDirectory: vi.fn(),
+        localReadFile: vi.fn(),
+        listWorkspaceFiles: vi.fn(),
+        localWorkspaceWrite: vi.fn(),
+        localSaveAttachment,
+      },
+    }
+    const params = {
+      sessionId: 11,
+      fileName: 'a.txt',
+      size: 2,
+      url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+      maxSizeMb: 100,
+    }
+    const frame = await executeLocalFileOp(11, {
+      requestId: 'r1', workspace: '', op: 'attachment_upload', params,
+    })
+    expect(localSaveAttachment).toHaveBeenCalledWith(params)
+    expect(frame).toEqual({
+      type: 'file_op_result',
+      sessionId: 11,
+      requestId: 'r1',
+      ok: true,
+      data: { absolutePath: '/home/u/.mao/attachments/host/11/a.txt', fileName: 'a.txt' },
+    })
+
+    localSaveAttachment.mockResolvedValueOnce({ ok: false, error: '文件超过 100MB 限制' })
+    const failed = await executeLocalFileOp(11, {
+      requestId: 'r1', workspace: '/Users/yang/proj', op: 'attachment_upload', params,
+    })
+    expect(failed.ok).toBe(false)
+    expect(failed.error).toBe('文件超过 100MB 限制')
+
+    const badSession = await executeLocalFileOp(11, {
+      requestId: 'r1', workspace: '/Users/yang/proj', op: 'attachment_upload',
+      params: { ...params, sessionId: '1/../../x' },
+    })
+    expect(badSession.ok).toBe(false)
+    expect(badSession.error).toBe('会话无效')
+
+    ;(globalThis as any).window = {
+      electronAPI: {
+        listDirectory: vi.fn(),
+        localReadFile: vi.fn(),
+        listWorkspaceFiles: vi.fn(),
+        localWorkspaceWrite: vi.fn(),
+      },
+    }
+    const oldShell = await executeLocalFileOp(11, {
+      requestId: 'r1', workspace: '/Users/yang/proj', op: 'attachment_upload', params,
+    })
+    expect(oldShell.ok).toBe(false)
+    expect(oldShell.error).toBe('当前客户端不支持执行文件操作')
+  })
 })

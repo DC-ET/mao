@@ -10,17 +10,29 @@ import type { LocalToolSessionRegistry } from '../harness/local/local-tool-sessi
 export type RemoteFileReadOp = 'list' | 'read' | 'search' | 'files';
 /** LOCAL 会话文件管理写操作（技术方案 2026-12-28 §4.1.3）：六操作 + 上传。 */
 export type RemoteFileWriteOp = 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload';
-export type RemoteFileOp = RemoteFileReadOp | RemoteFileWriteOp;
+export type RemoteAttachmentOp = 'attachment_upload';
+export type RemoteFileOp = RemoteFileReadOp | RemoteFileWriteOp | RemoteAttachmentOp;
 
-/** 写 op（含上传）：走 `file_op_write` 能力声明与独立超时档。 */
+const REMOTE_FILE_WRITE_OPS: ReadonlySet<string> = new Set([
+  'mkdir', 'write', 'rename', 'move', 'delete', 'copy', 'upload',
+]);
+
+/** 写 op（含上传）：走 `file_op_write` 能力声明与独立超时档；attachment_upload 不算 workspace 写 op。 */
 export function isWriteRemoteFileOp(op: RemoteFileOp): op is RemoteFileWriteOp {
-  return op !== 'list' && op !== 'read' && op !== 'search' && op !== 'files';
+  return REMOTE_FILE_WRITE_OPS.has(op);
+}
+
+export type RemoteFileCapability = 'file_op' | 'file_op_write' | 'attachment_upload';
+
+/** 每类 op 需要设备显式声明的能力位（技术方案 2026-12-29 §4.1.3）。 */
+export function requiredFileCapability(op: RemoteFileOp): RemoteFileCapability {
+  if (op === 'attachment_upload') return 'attachment_upload';
+  return isWriteRemoteFileOp(op) ? 'file_op_write' : 'file_op';
 }
 
 /** 设备回帧允许透传的错误码白名单（技术方案 2026-12-28 §4.1.3-5）：防 1001 等被映射成 401。 */
 export const REMOTE_FILE_ERROR_CODES = new Set([2001, 3045, 1002]);
 
-type RemoteFileCapability = 'file_op' | 'file_op_write';
 
 interface PendingFileOp {
   resolve: (v: unknown) => void;
@@ -43,9 +55,10 @@ const OP_TIMEOUT_MS: Record<RemoteFileOp, number> = {
   delete: 60_000,
   copy: 300_000,
   upload: 600_000,
+  attachment_upload: 600_000,
 };
 
-const DISPATCH_MESSAGES: Record<'read' | 'write', Record<'cliOnly' | 'noCapable' | 'offline', string>> = {
+const DISPATCH_MESSAGES: Record<'read' | 'write' | 'attachment', Record<'cliOnly' | 'noCapable' | 'offline', string>> = {
   read: {
     cliOnly: '该任务由终端 CLI（mao-agent）执行，当前版本暂不支持远程浏览本地文件，请升级 mao-agent 后重试',
     noCapable: '执行端客户端不支持远程浏览本地文件，请升级桌面客户端或 mao-agent 后重试',
@@ -55,6 +68,11 @@ const DISPATCH_MESSAGES: Record<'read' | 'write', Record<'cliOnly' | 'noCapable'
     cliOnly: '该任务由终端 CLI（mao-agent）执行，当前版本暂不支持远程管理本地文件，请升级 mao-agent 后重试',
     noCapable: '执行端客户端版本过旧，暂不支持远程管理本地文件，请升级桌面客户端或 mao-agent 后重试',
     offline: '执行端设备「{deviceName}」已离线，无法管理本地文件',
+  },
+  attachment: {
+    cliOnly: '执行端版本过旧，暂不支持接收本地任务附件，请升级桌面客户端或 mao-agent 后重试',
+    noCapable: '执行端版本过旧，暂不支持接收本地任务附件，请升级桌面客户端或 mao-agent 后重试',
+    offline: '执行端设备「{deviceName}」已离线，无法接收本地任务附件',
   },
 };
 
@@ -102,9 +120,9 @@ export class RemoteFileProxyService {
       workspace: session.workspace,
     });
     const write = isWriteRemoteFileOp(op);
-    const capability: RemoteFileCapability = write ? 'file_op_write' : 'file_op';
+    const capability = requiredFileCapability(op);
     const dispatch = this.wsRegistry.sendToFileCapableDevice(target.userId, target.deviceId, event, capability);
-    const messages = DISPATCH_MESSAGES[write ? 'write' : 'read'];
+    const messages = DISPATCH_MESSAGES[op === 'attachment_upload' ? 'attachment' : write ? 'write' : 'read'];
     if (dispatch.status === 'cliOnly') {
       // 仅剩旧版 CLI（未声明能力）：升级提示而非「暂不支持」——升级即可用
       throw new BusinessException(ErrorCode.PARAM_INVALID, messages.cliOnly);

@@ -691,6 +691,31 @@ describe('sendToFileCapableDevice（文件代理分层投递，技术方案 2026
     expect(registry.sendToFileCapableDevice(7, 'dev-none', wsEvent('file_op_request', 11, {}), 'file_op_write').status).toBe('offline');
   });
 
+  it('attachment_upload：仅投显式声明附件能力的连接，旧 file_op_write 端不投递（无 legacy 回退）', () => {
+    const oldElectron = reg('ws-old-electron', 'electron', FILE_OP_WRITE);
+    const oldCli = reg('ws-old-cli', 'cli', FILE_OP_WRITE);
+    expect(registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'attachment_upload').status).toBe('noCapable');
+    expect(oldElectron.send).not.toHaveBeenCalled();
+    expect(oldCli.send).not.toHaveBeenCalled();
+
+    registry.shutdown();
+    registry = new StreamingWsRegistry(10);
+    const legacyDesktop = reg('ws-legacy-electron', 'electron');
+    expect(registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'attachment_upload').status).toBe('noCapable');
+    expect(legacyDesktop.send).not.toHaveBeenCalled();
+
+    registry.shutdown();
+    registry = new StreamingWsRegistry(10);
+    const FILE_OP_ATTACHMENT = new Set(['file_op', 'attachment_upload']);
+    const newElectron = reg('ws-electron', 'electron', FILE_OP_ATTACHMENT);
+    const newCli = reg('ws-cli', 'cli', FILE_OP_ATTACHMENT);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, {}), 'attachment_upload');
+    expect(result.status).toBe('delivered');
+    expect((result as { socket: WsSocket }).socket.id).toBe('ws-electron');
+    expect(newElectron.send).toHaveBeenCalledTimes(1);
+    expect(newCli.send).not.toHaveBeenCalled();
+  });
+
   it('reportsOfflineWhenDeviceHasNoAliveConnection', () => {
     expect(registry.sendToFileCapableDevice(7, 'dev-none', wsEvent('file_op_request', 11, {})).status).toBe('offline');
     // 设备连接存在但另一设备：不投递

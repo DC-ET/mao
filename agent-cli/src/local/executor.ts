@@ -906,17 +906,21 @@ export class LocalExecutor {
   private async onFileOpRequest(sessionId: number, d: Record<string, unknown>): Promise<void> {
     const requestId = typeof d.requestId === 'string' ? d.requestId : '';
     if (!requestId) return;
-    let workspace: string;
-    try {
-      workspace = this.resolveWorkspace(d.workspace);
-    } catch (e) {
-      await this.failFileOp(sessionId, requestId, e instanceof Error ? e.message : String(e));
-      return;
-    }
     const params = d.params != null && typeof d.params === 'object' && !Array.isArray(d.params)
       ? d.params as Record<string, unknown>
       : {};
     const op = typeof d.op === 'string' ? d.op : '';
+    // 浏览器端附件中继（技术方案 2026-12-29 §4.2.2）：该 op 不使用 workspace，信任边界由设备端
+    // 固定 ~/.mao/attachments 落点 + sanitize + hostKey/sessionId 校验按构造保证，跳过 resolveWorkspace。
+    let workspace = '';
+    if (op !== 'attachment_upload') {
+      try {
+        workspace = this.resolveWorkspace(d.workspace);
+      } catch (e) {
+        await this.failFileOp(sessionId, requestId, e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
     const frame = await executeFileOp(
       sessionId,
       { requestId, op: op as never, params, workspace },

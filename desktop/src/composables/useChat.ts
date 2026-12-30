@@ -49,8 +49,8 @@ export type {
 export { normalizeMessageRole }
 
 import { uploadImages } from '../utils/imageUpload'
-import { uploadPendingFiles } from '../utils/chatFileUpload'
-import { copyLocalPendingFiles, type LocalPendingFile } from '../utils/chatLocalAttach'
+import type { LocalPendingFile } from '../utils/chatLocalAttach'
+import { processPendingAttachments } from '../utils/chatPendingAttachments'
 import { generateUUID } from '../utils/uuid'
 import { resolveBrowserLocalTarget } from '../utils/local-workspace'
 import { validateHttpsGitUrl } from '../utils/cloud-project'
@@ -581,24 +581,20 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       const sid = sessionId.value!
       // 失败回滚的目标会话：此后即使用户切走也不跟着变
       rollbackSessionId = sid
-      // 非图片文件在会话落库后处理：CLOUD 上传到 runtime incoming；
-      // LOCAL+Electron 拷贝到本机 ~/.mao/attachments（文件不出本机）
+      // 非图片文件在会话落库后处理：CLOUD 上传到 runtime incoming；LOCAL+Electron 本机拷贝；
+      // LOCAL+浏览器中继（服务端暂存 → 会话绑定设备拉取写盘）
       let resolvedText = text || ''
       let uploadedFileCount = 0
+      let failureLabel: string | undefined
       if (pendingUploads && pendingUploads.length > 0) {
-        if (executionMode.value === 'LOCAL' && isElectron) {
-          const copied = await copyLocalPendingFiles(resolvedText, pendingUploads, sid)
-          resolvedText = copied.text
-          uploadedFileCount = copied.copiedCount
-        } else {
-          const uploaded = await uploadPendingFiles(
-            resolvedText,
-            pendingUploads.map((item) => item.file),
-            sid
-          )
-          resolvedText = uploaded.text
-          uploadedFileCount = uploaded.uploadedCount
-        }
+        const processed = await processPendingAttachments(resolvedText, pendingUploads, {
+          sessionId: sid,
+          executionMode: executionMode.value,
+          isElectron,
+        })
+        resolvedText = processed.text
+        uploadedFileCount = processed.uploadedCount
+        failureLabel = processed.failureLabel
       }
       const canSend = await guardUploadsBeforeSend({
         imageCount: files?.length ?? 0,
@@ -606,7 +602,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
         fileCount: pendingUploads?.length ?? 0,
         uploadedFileCount,
         resolvedText,
-        failureLabel: executionMode.value === 'LOCAL' && isElectron ? '拷贝' : undefined,
+        failureLabel,
       })
       if (!canSend) {
         sending.value = false
@@ -995,20 +991,16 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
     const imageUrls = files.length > 0 ? await uploadChatImages(files) : []
     let resolvedText = text
     let uploadedFileCount = 0
+    let failureLabel: string | undefined
     if (pendingUploads && pendingUploads.length > 0) {
-      if (executionMode.value === 'LOCAL' && isElectron) {
-        const copied = await copyLocalPendingFiles(resolvedText, pendingUploads, sid)
-        resolvedText = copied.text
-        uploadedFileCount = copied.copiedCount
-      } else {
-        const uploaded = await uploadPendingFiles(
-          resolvedText,
-          pendingUploads.map((item) => item.file),
-          sid
-        )
-        resolvedText = uploaded.text
-        uploadedFileCount = uploaded.uploadedCount
-      }
+      const processed = await processPendingAttachments(resolvedText, pendingUploads, {
+        sessionId: sid,
+        executionMode: executionMode.value,
+        isElectron,
+      })
+      resolvedText = processed.text
+      uploadedFileCount = processed.uploadedCount
+      failureLabel = processed.failureLabel
     }
     const canEnqueue = await guardUploadsBeforeSend({
       imageCount: files.length,
@@ -1016,7 +1008,7 @@ export function useChat(agentId: Ref<string>, executionMode: Ref<string>, select
       fileCount: pendingUploads?.length ?? 0,
       uploadedFileCount,
       resolvedText,
-      failureLabel: executionMode.value === 'LOCAL' && isElectron ? '拷贝' : undefined,
+      failureLabel,
     })
     if (!canEnqueue) return false
     resolvedText = resolveFileRefPaths(resolvedText, workspace.value)

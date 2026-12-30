@@ -61,7 +61,7 @@ describe('ShellSessionManager', () => {
     expect(() => session.process.stdout.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))).not.toThrow();
   });
 
-  it('injects GIT_TOKEN env vars and GIT_ASKPASS for user credentials', async () => {
+  it.skipIf(process.platform === 'win32')('injects GIT_TOKEN env vars and GIT_ASKPASS for user credentials', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     mkdirSync(join(dir, 'users'), { recursive: true });
@@ -137,7 +137,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-refresh-git');
   });
 
-  it('captures stderr in the response and output file without persisting protocol markers', async () => {
+  it.skipIf(process.platform === 'win32')('captures stderr in the response and output file without persisting protocol markers', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -156,7 +156,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-stderr');
   });
 
-  it('captures the command exit code and keeps it out of the next read', async () => {
+  it.skipIf(process.platform === 'win32')('captures the command exit code and keeps it out of the next read', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -201,7 +201,7 @@ describe('ShellSessionManager', () => {
     expect(() => process.kill(childPid, 0)).toThrow();
   });
 
-  it('returns early on wait_for and keeps the rest of the output for the next read', async () => {
+  it.skipIf(process.platform === 'win32')('returns early on wait_for and keeps the rest of the output for the next read', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -232,7 +232,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-wait');
   });
 
-  it('keeps buffering output while nobody reads so a resumed read still sees it', async () => {
+  it.skipIf(process.platform === 'win32')('keeps buffering output while nobody reads so a resumed read still sees it', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -256,7 +256,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-buffer');
   });
 
-  it('does not re-register a consumed marker as a fake pending command', async () => {
+  it.skipIf(process.platform === 'win32')('does not re-register a consumed marker as a fake pending command', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -310,7 +310,7 @@ describe('ShellSessionManager', () => {
     expect(session.pendingCommand).toBeNull();
   });
 
-  it('treats wait_for plus an immediate exit as completed so the next await is not needed', async () => {
+  it.skipIf(process.platform === 'win32')('treats wait_for plus an immediate exit as completed so the next await is not needed', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -337,7 +337,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-wait-exit');
   });
 
-  it('lets a later read finish after wait_for returned and the shell then exited', async () => {
+  it.skipIf(process.platform === 'win32')('lets a later read finish after wait_for returned and the shell then exited', async () => {
     const dir = useTmpDir('mao-shell-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     const manager = new ShellSessionManager(
@@ -405,7 +405,7 @@ describe('ShellSessionManager', () => {
     manager.closeByConversation(12);
   });
 
-  it('injects three-layer env vars at spawn and refreshes them per command', async () => {
+  it.skipIf(process.platform === 'win32')('injects three-layer env vars at spawn and refreshes them per command', async () => {
     const dir = useTmpDir('mao-shell-env-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     mkdirSync(join(dir, 'users'), { recursive: true });
@@ -450,7 +450,7 @@ describe('ShellSessionManager', () => {
     manager.close('sh-env');
   });
 
-  it('gives refreshUserEnvironment an explicit envVars entry (container mode deletion semantics)', async () => {
+  it.skipIf(process.platform === 'win32')('gives refreshUserEnvironment an explicit envVars entry (container mode deletion semantics)', async () => {
     const dir = useTmpDir('mao-shell-env2-');
     mkdirSync(join(dir, 'runtime'), { recursive: true });
     mkdirSync(join(dir, 'users'), { recursive: true });

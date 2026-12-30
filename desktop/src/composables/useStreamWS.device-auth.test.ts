@@ -123,4 +123,22 @@ describe('useStreamWS Electron auth device', () => {
       ;(globalThis as any).window = electronWindow
     }
   })
+
+  it('declares attachment_upload only when the localSaveAttachment bridge exists', async () => {
+    const electronWindow = (globalThis as any).window
+    const stub = new EventTarget() as unknown as Record<string, unknown>
+    stub.electronAPI = { getDeviceInfo, getAppVersion, localSaveAttachment: vi.fn() }
+    ;(globalThis as any).window = stub
+    try {
+      const { connect } = useStreamWS()
+      const pending = connect()
+      sockets[0].open()
+      await pending
+      await new Promise((r) => setTimeout(r, 0))
+      const auth = sockets[0].sent.find((m) => m.type === 'auth') as { capabilities?: string[] } | undefined
+      expect(auth?.capabilities).toContain('attachment_upload')
+    } finally {
+      ;(globalThis as any).window = electronWindow
+    }
+  })
 })

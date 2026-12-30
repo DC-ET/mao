@@ -14,6 +14,7 @@ import { resolveWithinWorkspace } from './workspace-path'
 export type LocalFileOp =
   | 'list' | 'read' | 'search' | 'files'
   | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload'
+  | 'attachment_upload'
 
 export interface LocalFileOpRequest {
   requestId: string
@@ -60,6 +61,28 @@ async function runOp(request: LocalFileOpRequest): Promise<unknown> {
     throw new Error(OP_NOT_SUPPORTED)
   }
   const { op, params, workspace } = request
+  if (op === 'attachment_upload') {
+    // 浏览器端附件中继（技术方案 2026-12-29 §4.2.1）：该 op 不使用 workspace，放在 workspace 校验之前。
+    const save = api?.localSaveAttachment
+    if (typeof save !== 'function') throw new Error(OP_NOT_SUPPORTED)
+    const sessionId = params.sessionId
+    if (typeof sessionId !== 'number' || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
+      throw new Error('会话无效')
+    }
+    const result = await save({
+      sessionId,
+      fileName: typeof params.fileName === 'string' ? params.fileName : '',
+      size: typeof params.size === 'number' ? params.size : NaN,
+      url: typeof params.url === 'string' ? params.url : '',
+      maxSizeMb: typeof params.maxSizeMb === 'number' ? params.maxSizeMb : undefined,
+    })
+    if (result == null || result.ok !== true) {
+      throw new Error((result && result.error) || '附件保存失败')
+    }
+    const absolutePath = typeof result.absolutePath === 'string' ? result.absolutePath : ''
+    if (!absolutePath) throw new Error('附件保存失败')
+    return { absolutePath, fileName: typeof result.fileName === 'string' ? result.fileName : '' }
+  }
   if (!workspace || typeof workspace !== 'string') {
     throw new Error('缺少工作区路径')
   }

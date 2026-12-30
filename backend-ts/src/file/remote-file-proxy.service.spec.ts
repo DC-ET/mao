@@ -241,4 +241,59 @@ describe('RemoteFileProxyService', () => {
     await expectCode(9999, 2001);
     await expectCode(undefined, 2001);
   });
+
+  it('attachment_upload 走 attachment_upload 能力，结果原样透传 { absolutePath, fileName }', async () => {
+    const executePromise = proxy.execute(localSession(), 'attachment_upload', {
+      sessionId: 11,
+      fileName: 'a.txt',
+      size: 2,
+      url: '/api/v1/files/local-attachment-staged?id=u&ticket=t',
+      maxSizeMb: 100,
+    });
+    await flush();
+    expect(wsRegistry.sendToFileCapableDevice).toHaveBeenCalledWith(
+      7,
+      'dev-mac-1',
+      expect.objectContaining({
+        type: 'file_op_request',
+        data: expect.objectContaining({ op: 'attachment_upload' }),
+      }),
+      'attachment_upload',
+    );
+    const requestId = firstRequestId(wsRegistry);
+    proxy.complete(requestId, true, {
+      absolutePath: '/home/u/.mao/attachments/host/11/a.txt',
+      fileName: 'a.txt',
+    });
+    await expect(executePromise).resolves.toEqual({
+      absolutePath: '/home/u/.mao/attachments/host/11/a.txt',
+      fileName: 'a.txt',
+    });
+  });
+
+  it('attachment_upload 的 cliOnly / noCapable / offline 走附件专用文案', async () => {
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'cliOnly' });
+    await expect(proxy.execute(localSession(), 'attachment_upload', {})).rejects.toThrow(
+      '执行端版本过旧，暂不支持接收本地任务附件，请升级桌面客户端或 mao-agent 后重试',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'noCapable' });
+    await expect(proxy.execute(localSession(), 'attachment_upload', {})).rejects.toThrow(
+      '执行端版本过旧，暂不支持接收本地任务附件，请升级桌面客户端或 mao-agent 后重试',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'offline' });
+    await expect(proxy.execute(localSession(), 'attachment_upload', {})).rejects.toThrow(
+      '执行端设备「Yang 的 MacBook Pro」已离线，无法接收本地任务附件',
+    );
+  });
+
+  it('attachment_upload 超时档 600s，超时清理 pending', async () => {
+    vi.useFakeTimers();
+    const pending = proxy.execute(localSession(), 'attachment_upload', {});
+    await flush();
+    vi.advanceTimersByTime(599_000);
+    expect(proxy.pendingSize()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    await expect(pending).rejects.toThrow('执行端设备响应超时（600 秒）');
+    expect(proxy.pendingSize()).toBe(0);
+  });
 });
