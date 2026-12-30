@@ -269,7 +269,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
+import { ElMessage, ElTooltip } from 'element-plus'
 import { Download, Refresh, Share, Upload } from '@element-plus/icons-vue'
 import GitChangeList from '../task/GitChangeList.vue'
 import GitDiscardIcon from './GitDiscardIcon.vue'
@@ -524,35 +524,21 @@ async function handleGenerateCommitMessage() {
   }
 }
 
-/** 提交（输入框消息）：暂存区非空只提交暂存区；暂存区为空且有未暂存改动时先确认再全量提交 */
+/** 提交（输入框消息）：暂存区非空只提交暂存区；暂存区为空且有未暂存改动时直接全量暂存并提交 */
 function handleCommitWithMessage() {
   const message = commitDraft.value.trim()
   if (!message) return
   const stagedCount = stagedFiles.value.length
   const hasUnstaged = unstagedFiles.value.length > 0
-  if (stagingSupported.value && stagedCount === 0 && hasUnstaged) {
-    void confirmCommitAll(message)
-    return
-  }
-  // 新端有暂存 → 只提交暂存区；降级 / 两边都空（按钮已禁用）→ 不传 scope（旧全量语义）
-  const scope: GitCommitScope | undefined = stagingSupported.value && stagedCount > 0 ? 'staged' : undefined
+  // 新端有暂存 → 只提交暂存区；暂存为空有未暂存 → 全量暂存后提交；降级 / 两边都空（按钮已禁用）→ 不传 scope（旧全量语义）
+  const scope: GitCommitScope | undefined = !stagingSupported.value
+    ? undefined
+    : stagedCount > 0
+      ? 'staged'
+      : hasUnstaged
+        ? 'all'
+        : undefined
   void run('commit-with-message', message, undefined, scope).then((result) => {
-    if (result?.success) commitDraft.value = ''
-    void handleRefreshAll()
-  })
-}
-
-async function confirmCommitAll(message: string) {
-  try {
-    await ElMessageBox.confirm('没有已暂存的更改，是否暂存全部更改并提交？', '提交', {
-      type: 'warning',
-      confirmButtonText: '提交',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  void run('commit-with-message', message, undefined, 'all').then((result) => {
     if (result?.success) commitDraft.value = ''
     void handleRefreshAll()
   })

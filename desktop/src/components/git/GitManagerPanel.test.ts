@@ -703,7 +703,7 @@ describe('GitManagerPanel 多仓库包装的 scope 与暂存 repoPath', () => {
   })
 })
 
-describe('GitManagerPanel 提交 scope 与确认流程', () => {
+describe('GitManagerPanel 提交 scope', () => {
   it('有暂存：直接只提交暂存区（scope=staged），不弹确认', async () => {
     state.status = { isGit: true, branch: 'main', hasRemote: false }
     state.files = [UNSTAGED_FILE]
@@ -719,22 +719,15 @@ describe('GitManagerPanel 提交 scope 与确认流程', () => {
     app.unmount()
   })
 
-  it('暂存为空有未暂存：弹确认，取消不发请求，确认后传 scope=all', async () => {
+  it('暂存为空有未暂存：不弹确认，直接传 scope=all', async () => {
     state.status = { isGit: true, branch: 'main', hasRemote: false }
     state.files = [UNSTAGED_FILE]
     state.stagedFiles = []
     state.stagingSupported = true
-    info.confirm.mockRejectedValueOnce('cancel')
     const { host, app } = mountPanel()
     await nextTick()
     await clickCommitWithDraft(host)
-    expect(info.confirm).toHaveBeenCalledTimes(1)
-    expect(info.confirm.mock.calls[0][0]).toBe('没有已暂存的更改，是否暂存全部更改并提交？')
-    expect(state.calls).toEqual([])
-
-    info.confirm.mockResolvedValueOnce('confirm')
-    mockBtn(host, 'mock-commit').click()
-    await settle()
+    expect(info.confirm).not.toHaveBeenCalled()
     expect(state.calls).toEqual(['commit-with-message'])
     expect(state.callArgs[0]).toEqual(['feat: 暂存提交', undefined, 'all'])
     app.unmount()
