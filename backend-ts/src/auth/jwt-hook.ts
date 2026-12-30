@@ -43,6 +43,10 @@ export function isPublicPath(method: string, rawUrl: string): boolean {
   if (method === 'GET' && path === '/v1/files/local-upload-staged' && hasQueryParam(rawUrl, 'ticket')) {
     return true;
   }
+  // 浏览器端附件暂存文件的凭证下载（技术方案 2026-12-29 §4.1.2）：同款短时票据；不带票据仍要求 JWT。
+  if (method === 'GET' && path === '/v1/files/local-attachment-staged' && hasQueryParam(rawUrl, 'ticket')) {
+    return true;
+  }
   if (method === 'GET' && /^\/v1\/dingtalk\/bind\/[^/]+$/.test(path)) return true;
   if (method === 'GET' && path === '/v1/dingtalk/oauth/callback') return true;
   // 入站 Webhook 触发器：POST 自验签（HMAC），跳过 JWT 门槛（技术方案 §5.4）

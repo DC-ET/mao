@@ -17,6 +17,24 @@ export interface LocalCopyAttachmentResult {
   error?: string
 }
 
+/** LOCAL 附件中继落盘入参（2026-12-29）：服务端只下发暂存票据 URL 与声明大小 */
+export interface LocalSaveAttachmentParams {
+  url: string
+  fileName: string
+  size: number
+  maxSizeMb?: number
+  sessionId: number
+}
+
+export interface LocalSaveAttachmentResult {
+  ok: boolean
+  /** 落盘后的绝对路径（<home>/.mao/attachments/<host>/<sid>/<name>） */
+  absolutePath?: string
+  /** 设备 sanitize / 重名规避后的实际文件名 */
+  fileName?: string
+  error?: string
+}
+
 /** 桌面偏好（P2/P3，机器级：不随服务器切换、登出不清） */
 export interface DesktopPrefs {
   closeToTray: 'quit' | 'tray'

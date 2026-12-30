@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ASKPASS, GIT_ASKPASS_ENV, gitAskpassEnv, gitTokenEnvKey } from './git-askpass.js';
 
 describe('git-askpass', () => {
-  it('askpass 脚本语法合法，用户名回 oauth2、密码按域名从 GIT_TOKEN_* 取值', () => {
+  it.skipIf(process.platform === 'win32')('askpass 脚本语法合法，用户名回 oauth2、密码按域名从 GIT_TOKEN_* 取值', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mao-askpass-'));
     const script = join(dir, 'git-askpass.sh');
     writeFileSync(script, ASKPASS);

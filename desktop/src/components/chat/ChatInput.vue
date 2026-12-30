@@ -648,14 +648,10 @@ const editor = useEditor({
         // 附件位已满：不能把用户粘贴的长文本丢掉，回落到普通粘贴（插入编辑器）
         ElMessage.warning('最多上传 10 个附件，超长文本已改为直接插入输入框')
       } else if (pastePlan.kind === 'convert' && typeof text === 'string') {
-        if (props.executionMode === 'LOCAL' && !isElectronClientLocal) {
-          // 本地模式不支持附件（与 addPendingFile 同口径）：不拦截粘贴，回落普通插入
-          ElMessage.warning('浏览器端暂不支持本地任务附件，请在桌面客户端添加')
-        } else {
-          event.preventDefault()
-          void addPendingFile(createPastedTextFile(text, nextPastedTextSeq()))
-          return true
-        }
+        // LOCAL 浏览器也转附件（走中继：服务端暂存 → 绑定设备拉取写盘），与桌面同权（D12）
+        event.preventDefault()
+        void addPendingFile(createPastedTextFile(text, nextPastedTextSeq()))
+        return true
       }
       // Handle text paste — convert @{...}@, ${...}$, #{...}# patterns to editor nodes
       if (text && /(?:@\{[^}]+\}@|\$\{[^}]+\}\$|#\{[^}]+\}#)/.test(text)) {
@@ -997,10 +993,6 @@ function addPendingImage(file: File) {
 /** 非图片文件暂存到待发列表，发送时再处理（CLOUD 懒上传 / LOCAL 懒拷贝，无需预先创建会话）。 */
 async function addPendingFile(file: File) {
   if (attachmentsBlocked()) return
-  if (props.executionMode === 'LOCAL' && !isElectronClientLocal) {
-    ElMessage.warning('浏览器端暂不支持本地任务附件，请在桌面客户端添加')
-    return
-  }
   if (pendingFiles.value.length >= MAX_PENDING_ATTACHMENTS) {
     ElMessage.warning('最多上传 10 个附件')
     return

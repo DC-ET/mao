@@ -172,6 +172,10 @@ import {
   LOCAL_UPLOAD_TICKET_TTL_MS,
   LocalWorkspaceUploadService,
 } from './file/local-workspace-upload.service.js';
+import {
+  LOCAL_ATTACHMENT_TICKET_TTL_MS,
+  LocalAttachmentUploadService,
+} from './file/local-attachment-upload.service.js';
 import type { ChannelWorkspaceLabelService } from './file/channel-workspace-label.service.js';
 import { registerFileRoutes } from './file/file.routes.js';
 import type { SendFileService } from './file/send-file.service.js';
@@ -773,6 +777,17 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       apiPrefix,
     );
     void localWorkspaceUpload.sweepStale().catch(() => undefined);
+    const localAttachmentTickets = new SendDownloadTicketService(
+      `${cfg.jwt.secret}:local-attachment-staged`,
+      LOCAL_ATTACHMENT_TICKET_TTL_MS,
+    );
+    const localAttachmentUpload = new LocalAttachmentUploadService(
+      remoteFileProxy,
+      localAttachmentTickets,
+      apiPrefix,
+      { getMaxSizeMb: async () => (await settingService.getUploadConfig()).maxSizeMb },
+    );
+    void localAttachmentUpload.sweepStale().catch(() => undefined);
     const workspaceOverviewService = new WorkspaceOverviewService(pathSandbox, sessionRepo);
     registerFileRoutes(api, {
       fileService, sessionService, workspaceBrowseService: workspaceBrowse,
@@ -783,6 +798,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       remoteFileProxyService: remoteFileProxy,
       localWorkspaceWriteService: localWorkspaceWrite,
       localWorkspaceUploadService: localWorkspaceUpload,
+      localAttachmentUploadService: localAttachmentUpload,
       experienceDirForAgent,
       getUploadBaseUrl: async () => (await settingService.getUploadConfig()).baseUrl,
       runtimeDataResolver: runtimeResolver,

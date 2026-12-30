@@ -537,7 +537,7 @@ describe('GitWriteOperationService helpers', () => {
     expect(envVarNameForDomain('git.example.com')).toBe('GIT_TOKEN_git_example_com');
   });
 
-  it('askpassScriptIsValidAndReturnsConfiguredToken', async () => {
+  it.skipIf(process.platform === 'win32')('askpassScriptIsValidAndReturnsConfiguredToken', async () => {
     const dir = useTmpDir('mao-askpass-');
     const script = join(dir, 'git-askpass.sh');
     writeSync(script, ASKPASS);

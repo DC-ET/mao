@@ -670,7 +670,18 @@ export function useStreamWS() {
           ...(electron && device ? { device } : {}),
           // 客户端能力声明（技术方案 2026-11-18 D2）：renderer 有 file_op 执行器才声明。
           // 浏览器 / 安卓不是文件投递候选，capabilities 保持缺省。
-          ...(electron ? { capabilities: ['file_op', 'file_op_write', 'local_multi_session'] } : {}),
+          ...(electron
+            ? {
+                capabilities: [
+                  'file_op',
+                  'file_op_write',
+                  'local_multi_session',
+                  // 附件中继（技术方案 2026-12-29）：仅当 Electron 壳带 localSaveAttachment 桥才声明；
+                  // 旧壳 + 新 dist 不得声明，避免被误投递后报「不支持」而非准确的升级文案。
+                  ...(typeof window.electronAPI?.localSaveAttachment === 'function' ? ['attachment_upload'] : []),
+                ],
+              }
+            : {}),
           // 直播观看意图能力（按需推流方案 §4.1）：声明后端才接受 browser_live_watch 并按
           // 观看记账过滤帧下发；旧后端忽略未知字段恒推（四象限兼容）
           ...(watchChannelReady ? { watchIntent: true } : {}),

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const taskView = readFileSync(new URL('./TaskView.vue', import.meta.url), 'utf8')
+const taskView = readFileSync(new URL('./TaskView.vue', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 describe('TaskView 会话加载失败提示', () => {
   it('提示层覆盖整个中央区域，不再作为 flex 子项与 CenterPaneLayout 平分高度', () => {

@@ -34,6 +34,14 @@ describe('jwt-hook public paths', () => {
     expect(isPublicPath('GET', '/api/v1/files/local-upload-staged?id=u1&token=jwt')).toBe(false);
     expect(isPublicPath('POST', '/api/v1/files/local-upload-staged?id=u1&ticket=abc')).toBe(false);
   });
+
+  it('浏览器端附件暂存：带 ticket 的 GET 免 JWT 门槛，不带票据仍要求登录（2026-12-29 §4.1.2）', () => {
+    expect(isPublicPath('GET', '/api/v1/files/local-attachment-staged?id=u1&ticket=abc.def')).toBe(true);
+    expect(isPublicPath('GET', '/api/v1/files/local-attachment-staged?ticket=abc.def&id=u1')).toBe(true);
+    expect(isPublicPath('GET', '/api/v1/files/local-attachment-staged?id=u1')).toBe(false);
+    expect(isPublicPath('GET', '/api/v1/files/local-attachment-staged?id=u1&token=jwt')).toBe(false);
+    expect(isPublicPath('POST', '/api/v1/files/local-attachment-staged?id=u1&ticket=abc')).toBe(false);
+  });
 });
 
 

@@ -12,12 +12,20 @@
 
 const fs = require('fs')
 const path = require('path')
+const http = require('node:http')
+const https = require('node:https')
+const { randomUUID } = require('node:crypto')
 
 const ATTACHMENTS_DIR_NAME = '.mao'
 const ATTACHMENTS_SUBDIR = 'attachments'
 const MAX_NAME_LENGTH = 100
 const FALLBACK_NAME = 'attachment'
 const DEFAULT_MAX_SIZE_MB = 100
+/**
+ * 单次附件中继下载的总时长上限：必须小于服务端 attachment_upload 的 600s 超时，
+ * 保证服务端清理暂存（并断开下载流）前设备端先主动放弃、清 tmp、不 rename。
+ */
+const DOWNLOAD_TOTAL_TIMEOUT_MS = 550_000
 /**
  * 主进程硬封顶：渲染层传入的 maxSizeMb 来自后端上传配置（默认 1024），
  * 不封顶时一个接近 1GB 的附件会把主进程同步阻塞数十秒（应用「未响应」）。
@@ -333,6 +341,149 @@ async function writeLocalTextFileAsync(params) {
   }
 }
 
+function resolveDownloadUrl(rawUrl, apiBase) {
+  const raw = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+  if (!raw) throw new Error('附件下载地址不合法')
+  let parsed
+  try {
+    if (/^https?:\/\//i.test(raw)) parsed = new URL(raw)
+    else if (typeof apiBase === 'string' && apiBase.length > 0) parsed = new URL(raw, apiBase)
+    else parsed = new URL(raw)
+  } catch {
+    throw new Error('附件下载地址不合法')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('附件下载地址不合法')
+  }
+  return parsed
+}
+
+function downloadAttachmentToFile(parsed, destPath, limits, httpImpl) {
+  return new Promise((resolve, reject) => {
+    const client = httpImpl && typeof httpImpl.get === 'function'
+      ? httpImpl
+      : parsed.protocol === 'https:' ? https : http
+    let settled = false
+    let totalTimer = null
+    let abortActive = null
+    const finish = (err) => {
+      if (settled) return
+      settled = true
+      if (totalTimer != null) {
+        clearTimeout(totalTimer)
+        totalTimer = null
+      }
+      if (err) reject(err)
+      else resolve()
+    }
+    const req = client.get(parsed, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume()
+        finish(new Error('附件下载凭据无效或已过期'))
+        return
+      }
+      const out = fs.createWriteStream(destPath)
+      let received = 0
+      let failed = false
+      const abort = (message) => {
+        if (failed) return
+        failed = true
+        res.destroy()
+        out.destroy()
+        finish(new Error(message))
+      }
+      abortActive = abort
+      res.on('data', (chunk) => {
+        if (failed) return
+        received += chunk.length
+        if (received > limits.maxBytes) {
+          abort(`文件超过 ${limits.maxSizeMb}MB 限制`)
+          return
+        }
+        if (received > limits.size) {
+          abort('附件内容不完整')
+          return
+        }
+        if (!out.write(chunk)) {
+          res.pause()
+          out.once('drain', () => res.resume())
+        }
+      })
+      res.on('end', () => {
+        if (failed) return
+        if (received !== limits.size) {
+          abort('附件内容不完整')
+          return
+        }
+        out.end(() => finish())
+      })
+      res.on('error', () => abort('附件下载失败'))
+      out.on('error', (e) => abort((e && e.message) || '附件下载失败'))
+    })
+    req.setTimeout(120_000, () => req.destroy(new Error('附件下载超时')))
+    const totalTimeoutMs = typeof limits.totalTimeoutMs === 'number' && limits.totalTimeoutMs > 0
+      ? limits.totalTimeoutMs
+      : DOWNLOAD_TOTAL_TIMEOUT_MS
+    totalTimer = setTimeout(() => {
+      if (settled) return
+      if (abortActive) abortActive('附件下载超时')
+      else {
+        req.destroy(new Error('附件下载超时'))
+        finish(new Error('附件下载超时'))
+      }
+    }, totalTimeoutMs)
+    req.on('error', (e) => finish(new Error((e && e.message) || '附件下载失败')))
+  })
+}
+
+/**
+ * 浏览器端附件中继落盘（技术方案 2026-12-29 §4.2.1）：把服务端暂存的票据 URL 流式拉取到
+ * `~/.mao/attachments/<hostKey>/<sessionId>/<sanitizedName>`，校验声明大小与上限后原子 rename。
+ * 与桌面本机拷贝同落点 / 同 sanitize / 同重名规避（-1 递增）；不套 512MB 主进程硬封顶（D6）。
+ */
+async function saveAttachmentFromUrlAsync(params) {
+  const fsImpl = params.fsImpl || fs
+  const promises = fsImpl.promises || fs.promises
+  try {
+    if (typeof params.fileName !== 'string' || params.fileName.trim() === '') {
+      return { ok: false, error: '文件名无效' }
+    }
+    if (!isValidSessionId(params.sessionId)) return { ok: false, error: '会话无效' }
+    const size = typeof params.size === 'number' && Number.isFinite(params.size) && params.size > 0
+      ? params.size
+      : NaN
+    if (!Number.isFinite(size)) return { ok: false, error: '文件为空，无法发送' }
+    const maxSizeMb = Number.isFinite(params.maxSizeMb) && params.maxSizeMb > 0
+      ? Number(params.maxSizeMb)
+      : DEFAULT_MAX_SIZE_MB
+    if (size > maxSizeMb * 1024 * 1024) {
+      return { ok: false, error: `文件超过 ${maxSizeMb}MB 限制` }
+    }
+    const target = resolveAttachmentTarget(params.homeDir, params.hostKey, params.sessionId, params.fileName, { fsImpl })
+    const dir = path.dirname(target)
+    const finalName = uniqueName(dir, path.basename(target), { fsImpl })
+    const finalPath = path.join(dir, finalName)
+    const url = resolveDownloadUrl(params.url, params.apiBase)
+    await promises.mkdir(dir, { recursive: true })
+    const tmp = path.join(dir, `.${finalName}.mao-dl-${randomUUID()}`)
+    try {
+      await downloadAttachmentToFile(
+        url,
+        tmp,
+        { size, maxBytes: maxSizeMb * 1024 * 1024, maxSizeMb, totalTimeoutMs: params.totalTimeoutMs },
+        params.httpImpl
+      )
+      await promises.rename(tmp, finalPath)
+      return { ok: true, absolutePath: finalPath, fileName: path.basename(finalPath) }
+    } catch (e) {
+      await promises.rm(tmp, { force: true }).catch(() => undefined)
+      return { ok: false, error: (e && e.message) || '附件下载失败' }
+    }
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '附件下载失败' }
+  }
+}
+
 module.exports = {
   ATTACHMENTS_DIR_NAME,
   ATTACHMENTS_SUBDIR,
@@ -348,4 +499,5 @@ module.exports = {
   copyLocalAttachment,
   copyLocalAttachmentAsync,
   writeLocalTextFileAsync,
+  saveAttachmentFromUrlAsync,
 }

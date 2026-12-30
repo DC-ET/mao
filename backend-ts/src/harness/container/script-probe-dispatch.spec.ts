@@ -105,7 +105,7 @@ describe('dispatchScriptProbe', () => {
     }
   });
 
-  it('帧里的 MAO_SESSION_ID 仅纯数字注入子进程 env', async () => {
+  it.skipIf(process.platform === 'win32')('帧里的 MAO_SESSION_ID 仅纯数字注入子进程 env', async () => {
     const { projects } = layout();
     const script = writeScript(projects, 'sid.sh', 'printf "SID=%s\\n" "${MAO_SESSION_ID-unset}"\n');
     const ok = await dispatchScriptProbe({
@@ -234,7 +234,7 @@ describe('dispatchScriptProbe', () => {
     }
   });
 
-  it('credentials 缺省（旧宿主帧）时不注入任何凭据，探针照常执行', async () => {
+  it.skipIf(process.platform === 'win32')('credentials 缺省（旧宿主帧）时不注入任何凭据，探针照常执行', async () => {
     const { projects } = layout();
     const script = writeScript(projects, 'check.sh', [
       'printf "MT=%s\\n" "${MAO_TOKEN-unset}"',

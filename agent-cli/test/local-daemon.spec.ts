@@ -69,7 +69,7 @@ describe('local daemon', () => {
       const auth = server.received.find((m) => (m as { type?: string }).type === 'auth') as {
         capabilities?: string[];
       };
-      expect(auth.capabilities).toEqual(['file_op', 'file_op_write', 'local_multi_session']);
+      expect(auth.capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload', 'local_multi_session']);
       await waitFor(() => lines.some((line) => line.includes('已接管本机 LOCAL 执行连接')));
       expect(lines.join('\n')).not.toContain('信任根');
       expect(lines.join('\n')).toContain('默认目录:');

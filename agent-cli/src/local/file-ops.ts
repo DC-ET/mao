@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { mimeFromPath, readImage } from './tools/files';
 import { executeWorkspaceWriteOp } from './workspace-write-ops';
+import { saveAttachmentFromUrl } from './attachment-save';
 
 /**
  * LOCAL 会话文件树远程代理的设备端执行器——CLI 版（技术方案 2026-11-18 §4.2）。
@@ -23,7 +24,8 @@ import { executeWorkspaceWriteOp } from './workspace-write-ops';
 
 export type LocalFileOp =
   | 'list' | 'read' | 'search' | 'files'
-  | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload';
+  | 'mkdir' | 'write' | 'rename' | 'move' | 'delete' | 'copy' | 'upload'
+  | 'attachment_upload';
 
 const WRITE_OPS: ReadonlySet<string> = new Set([
   'mkdir', 'write', 'rename', 'move', 'delete', 'copy', 'upload',
@@ -47,7 +49,7 @@ export interface FileOpResultFrame {
 }
 
 /** CLI 在 auth 帧声明的能力（ws-client.ts / commands/local.ts 引用，单一常量避免漂移）。 */
-export const FILE_OP_CAPABILITIES = ['file_op', 'file_op_write'];
+export const FILE_OP_CAPABILITIES = ['file_op', 'file_op_write', 'attachment_upload'];
 
 /** 回帧字节上限：与 desktop/src/utils/local-file-op.ts 的 FILE_OP_MAX_FRAME_BYTES 同值（D8）。 */
 export const FILE_OP_MAX_FRAME_BYTES = 700 * 1024;
@@ -233,6 +235,19 @@ async function listWorkspaceFiles(
 
 async function runOp(request: FileOpRequest, options: { apiBase?: string } = {}): Promise<unknown> {
   const { op, params, workspace } = request;
+  if (op === 'attachment_upload') {
+    // 浏览器端附件中继（技术方案 2026-12-29 §4.2.2）：该 op 不使用 workspace，放在 workspace 检查之前。
+    const saved = await saveAttachmentFromUrl({
+      url: typeof params.url === 'string' ? params.url : '',
+      fileName: typeof params.fileName === 'string' ? params.fileName : '',
+      size: typeof params.size === 'number' ? params.size : NaN,
+      maxSizeMb: typeof params.maxSizeMb === 'number' ? params.maxSizeMb : undefined,
+      sessionId: typeof params.sessionId === 'number' ? params.sessionId : NaN,
+      apiBase: options.apiBase,
+    });
+    if (!saved.ok) throw new Error(saved.error);
+    return { absolutePath: saved.absolutePath, fileName: saved.fileName };
+  }
   if (!workspace) {
     throw new Error('缺少工作区路径');
   }

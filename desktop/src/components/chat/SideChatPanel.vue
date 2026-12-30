@@ -247,8 +247,7 @@ import { useCurrentDevice } from '../../composables/useCurrentDevice'
 import { guardUploadsBeforeSend, waitForMessageSaved, awaitExecutionSettled, SupersededWaitError, finalizeCancelledSession, editAndResendMessage, canEditUserMessage } from '../../composables/chatSessionActions'
 import { LOCATE_FLASH_KEY, newestUserMessageId, useMessageLocate } from '../../composables/useMessageLocate'
 import { uploadImages } from '../../utils/imageUpload'
-import { uploadPendingFiles } from '../../utils/chatFileUpload'
-import { copyLocalPendingFiles } from '../../utils/chatLocalAttach'
+import { processPendingAttachments } from '../../utils/chatPendingAttachments'
 import type { PendingUploadFile } from '../../composables/useChat'
 import type { SideTaskContextMode } from '../../types/file-browser'
 import ChatRoundList from './ChatRoundList.vue'
@@ -1153,24 +1152,20 @@ async function handleChatSend(text: string, files: File[], pendingUploads?: Pend
       : (sourceSession.value || null)
     const imageUrls = files.length > 0 ? await uploadImages(files, uploadSessionId) : []
 
-    // Upload non-image files to runtime incoming (uses parent session ID for first side send)
-    // LOCAL + Electron 则拷贝到本机 ~/.mao/attachments（边路首发用来源会话 id，附件落来源会话目录）
+    // 非图片附件与主会话同一调度（CLOUD 上传 / LOCAL+Electron 本机拷贝 / LOCAL+浏览器中继）；
+    // 边路首发用来源会话 id，附件落来源会话目录。
     let resolvedText = trimmed
     let uploadedFileCount = 0
+    let failureLabel: string | undefined
     if (pendingUploads && pendingUploads.length > 0 && uploadSessionId) {
-      if (parentExecutionMode.value === 'LOCAL' && isElectron) {
-        const copied = await copyLocalPendingFiles(resolvedText, pendingUploads, uploadSessionId)
-        resolvedText = copied.text
-        uploadedFileCount = copied.copiedCount
-      } else {
-        const uploaded = await uploadPendingFiles(
-          resolvedText,
-          pendingUploads.map((item) => item.file),
-          uploadSessionId
-        )
-        resolvedText = uploaded.text
-        uploadedFileCount = uploaded.uploadedCount
-      }
+      const processed = await processPendingAttachments(resolvedText, pendingUploads, {
+        sessionId: uploadSessionId,
+        executionMode: parentExecutionMode.value,
+        isElectron,
+      })
+      resolvedText = processed.text
+      uploadedFileCount = processed.uploadedCount
+      failureLabel = processed.failureLabel
     }
     // 与主会话同一道防线：全部失败阻断、部分失败二次确认、空内容拦截
     const canSend = await guardUploadsBeforeSend({
@@ -1179,7 +1174,7 @@ async function handleChatSend(text: string, files: File[], pendingUploads?: Pend
       fileCount: pendingUploads?.length ?? 0,
       uploadedFileCount,
       resolvedText,
-      failureLabel: parentExecutionMode.value === 'LOCAL' && isElectron ? '拷贝' : undefined,
+      failureLabel,
     })
     if (!canSend) return
 

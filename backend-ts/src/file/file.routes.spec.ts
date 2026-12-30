@@ -13,7 +13,7 @@ import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import type { WorkspaceWriteService } from './workspace-write.service.js';
 import type { WorkspaceOverviewService } from './workspace-overview.service.js';
 import { RuntimeDataResolver } from '../harness/runtime/runtime-data-resolver.js';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, createReadStream } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { join } from 'node:path';
 import { useTmpDir } from '../testing/tmp-dir.js';
@@ -971,5 +971,93 @@ describe('file routes', () => {
       }], '/tmp/mao-uploads');
       expect(body.data[0].url).toBe('/v1/files/5/download');
     });
+  });
+});
+
+describe('local attachment relay routes', () => {
+  it('LOCAL 上传走 LocalAttachmentUploadService；CLOUD / 缺 sessionId 拒绝；暂存下载端点 403 与字节流', async () => {
+    const { PathSandbox: Sandbox } = await import('../harness/safety/path-sandbox.js');
+    const app = Fastify();
+    app.setErrorHandler(handleError);
+    await app.register(multipart);
+    app.addHook('preHandler', (req, _r, done) => {
+      req.userId = 7;
+      done();
+    });
+    const root = useTmpDir('mao-route-attach-');
+    const sessions = new Map<number, { id: number; userId: number; workspace: string; executionMode: string }>([
+      [1, { id: 1, userId: 7, workspace: root, executionMode: 'CLOUD' }],
+      [2, { id: 2, userId: 7, workspace: root, executionMode: 'LOCAL' }],
+    ]);
+    const sessionService = { getSession: vi.fn(async (id: number) => sessions.get(id)) } as unknown as SessionService;
+    const localAttachment = {
+      upload: vi.fn(async () => ({
+        absolutePath: '/home/u/.mao/attachments/host/2/a.txt',
+        fileName: 'a.txt',
+      })),
+      openStagedStream: vi.fn(() => null),
+      sweepStale: vi.fn(async () => undefined),
+    };
+    registerFileRoutes(app, {
+      fileService: {} as FileService,
+      sessionService,
+      workspaceBrowseService: {} as WorkspaceBrowseService,
+      workspaceGitService: {} as WorkspaceGitService,
+      gitCommitMessageService: {} as GitCommitMessageService,
+      gitWriteOperationService: {} as GitWriteOperationService,
+      workspaceWriteService: {} as WorkspaceWriteService,
+      localAttachmentUploadService: localAttachment as never,
+      pathSandbox: new Sandbox(root),
+      runtimeDataResolver: new RuntimeDataResolver(useTmpDir('mao-route-attach-rt-'), join(root, 'home')),
+    });
+    const buildForm = (sessionId?: string) => {
+      const form = new FormData();
+      if (sessionId !== undefined) form.append('sessionId', sessionId);
+      form.append('file', new Blob([Buffer.from('hi')], { type: 'text/plain' }), 'a.txt');
+      return form;
+    };
+    const okRes = await app.inject({
+      method: 'POST',
+      url: '/v1/files/local-attachment-upload',
+      payload: buildForm('2'),
+    });
+    expect(JSON.parse(okRes.body)).toMatchObject({
+      code: 0,
+      data: { absolutePath: '/home/u/.mao/attachments/host/2/a.txt', fileName: 'a.txt' },
+    });
+    expect(localAttachment.upload).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 2 }),
+      { filename: 'a.txt', bytes: expect.any(Buffer) },
+    );
+
+    const cloudRes = await app.inject({
+      method: 'POST',
+      url: '/v1/files/local-attachment-upload',
+      payload: buildForm('1'),
+    });
+    expect(JSON.parse(cloudRes.body)).toMatchObject({ code: 2001, message: '仅本地任务支持该上传入口' });
+    expect(localAttachment.upload).toHaveBeenCalledTimes(1);
+
+    const missingRes = await app.inject({
+      method: 'POST',
+      url: '/v1/files/local-attachment-upload',
+      payload: buildForm(),
+    });
+    expect(JSON.parse(missingRes.body).code).toBe(2001);
+
+    const denied = await app.inject({ method: 'GET', url: '/v1/files/local-attachment-staged?id=u1&ticket=t' });
+    expect(denied.statusCode).toBe(403);
+    expect(JSON.parse(denied.body).code).toBe(1002);
+    const stagedBytes = Buffer.from('staged-attachment');
+    writeFileSync(join(root, 'staged.bin'), stagedBytes);
+    localAttachment.openStagedStream.mockImplementation(() => ({
+      stream: createReadStream(join(root, 'staged.bin')),
+      size: stagedBytes.length,
+    }));
+    const download = await app.inject({ method: 'GET', url: '/v1/files/local-attachment-staged?id=u1&ticket=t' });
+    expect(download.statusCode).toBe(200);
+    expect(download.rawPayload).toEqual(stagedBytes);
+    expect(localAttachment.openStagedStream).toHaveBeenCalledWith('u1', 't');
+    await app.close();
   });
 });

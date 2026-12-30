@@ -79,7 +79,7 @@ test('mergeSessionShellEnv 落 askpass 并把 GIT_ASKPASS 指向本机路径', (
   }), dir)
   assert.equal(env.GIT_TOKEN_git_example_com, 'tok')
   const script = String(env.GIT_ASKPASS)
-  assert.ok(script.startsWith(dir))
+  assert.ok(script.replace(/\\/g, '/').startsWith(dir.replace(/\\/g, '/')))
   assert.match(fs.readFileSync(script, 'utf8'), /oauth2/)
 })
 
