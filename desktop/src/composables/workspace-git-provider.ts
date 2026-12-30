@@ -173,7 +173,7 @@ async function recordLocalActivity(sessionId: number, repoPath: string | undefin
     await api.post('/files/workspace-git-activity', {
       sessionId,
       result: { ...result, repoPath, durationMs: Date.now() - started },
-    })
+    }, { skipErrorToast: true })
   } catch {
     // Git 操作结果不因审计记录失败而改变。
   }
@@ -241,7 +241,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
         const { data } = await api.post('/files/git-commit-message', {
           sessionId: numericSessionId,
           changes,
-        }, { timeout: 150_000 })
+        }, { timeout: 150_000, skipErrorToast: true })
         result = await electronApi().gitCommit(workspace, repoPath, data.message, scope)
       } catch (e) {
         result = failedOperation('commit', e)
@@ -256,7 +256,7 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
       const { data } = await api.post('/files/git-commit-message', {
         sessionId: numericSessionId,
         changes,
-      }, { timeout: 150_000 })
+      }, { timeout: 150_000, skipErrorToast: true })
       return data
     },
     async commitWithMessage(message: string, repoPath?: string, scope?: GitCommitScope) {
@@ -418,6 +418,9 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
  * CLOUD 与 LOCAL 代理共用（技术方案 2026-12-30 §4.4.2）：LOCAL 会话的请求经服务端按 executionMode
  * 分流到绑定执行端设备，URL / 参数 / DTO 与 CLOUD 完全一致。
  * 慢端点 timeout 必须严格大于服务端对应 op 档位（§4.4.3 预算表）。
+ * 所有请求带 `skipErrorToast: true`：错误由 provider 返回的 { error } / unavailableReason 或
+ * 调用方（useGitOperations / Git 管理视图的错误态）自己呈现，axios 拦截器不再弹全局错误条——
+ * 例如旧执行端的「版本过旧」文案在侧边栏只显示「Git 状态不可用」而不是弹 toast。
  */
 export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider {
   const numericSessionId = Number(sessionId)
@@ -485,6 +488,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.get('/files/workspace-git-repos', {
           params: { sessionId: numericSessionId },
           timeout: 60_000,
+          skipErrorToast: true,
         })
         return {
           isRootGit: !!data?.isRootGit,
@@ -499,6 +503,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.get('/files/workspace-git-status', {
           params: { sessionId: numericSessionId, repoPath },
+          skipErrorToast: true,
         })
         return normalizeStatus(data)
       } catch (e: any) {
@@ -511,7 +516,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-refresh',
           { sessionId: numericSessionId, repoPath },
-          { timeout: 150_000 },
+          { timeout: 150_000, skipErrorToast: true },
         )
         return normalizeStatus(data)
       } catch (e: any) {
@@ -527,6 +532,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
             path: relativePath,
             ...(scope ? { scope } : {}),
           },
+          skipErrorToast: true,
         })
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
@@ -545,7 +551,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
           '/files/workspace-git-commit',
           { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
           // 一步提交最坏 = commit_input 30s + LLM 120s（二次调用）+ commit 90s = 240s
-          { timeout: 270_000 },
+          { timeout: 270_000, skipErrorToast: true },
         )
         return data
       } catch (e) {
@@ -558,7 +564,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         '/files/workspace-git-commit-message',
         { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
         // 最坏 = commit_input 30s + LLM 120s = 150s
-        { timeout: 180_000 },
+        { timeout: 180_000, skipErrorToast: true },
       )
       return data
     },
@@ -567,7 +573,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-commit',
           { sessionId: numericSessionId, repoPath, message, ...(scope ? { scope } : {}) },
-          { timeout: 270_000 },
+          { timeout: 270_000, skipErrorToast: true },
         )
         return data
       } catch (e) {
@@ -578,7 +584,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-stage', {
           sessionId: numericSessionId, repoPath, paths,
-        }, { timeout: 60_000 })
+        }, { timeout: 60_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('stage', e)
@@ -588,7 +594,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-unstage', {
           sessionId: numericSessionId, repoPath, paths,
-        }, { timeout: 60_000 })
+        }, { timeout: 60_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('unstage', e)
@@ -596,7 +602,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     },
     async pull(repoPath?: string) {
       try {
-        const { data } = await api.post('/files/workspace-git-pull', { sessionId: numericSessionId, repoPath }, { timeout: 180_000 })
+        const { data } = await api.post('/files/workspace-git-pull', { sessionId: numericSessionId, repoPath }, { timeout: 180_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('pull', e)
@@ -604,7 +610,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     },
     async push(repoPath?: string) {
       try {
-        const { data } = await api.post('/files/workspace-git-push', { sessionId: numericSessionId, repoPath }, { timeout: 180_000 })
+        const { data } = await api.post('/files/workspace-git-push', { sessionId: numericSessionId, repoPath }, { timeout: 180_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('push', e)
@@ -621,12 +627,14 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
           keyword: opts?.keyword,
           allBranches: opts?.allBranches ? true : undefined,
         },
+        skipErrorToast: true,
       })
       return Array.isArray(data) ? normalizeLogEntries(data) : []
     },
     async getCommitFiles(hash: string, repoPath?: string) {
       const { data } = await api.get('/files/workspace-git-commit', {
         params: { sessionId: numericSessionId, repoPath, hash },
+        skipErrorToast: true,
       })
       return {
         hash: data?.hash ?? hash,
@@ -638,6 +646,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.get('/files/workspace-git-commit-file-diff', {
           params: { sessionId: numericSessionId, repoPath, hash, path: relativePath, oldPath },
+          skipErrorToast: true,
         })
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
@@ -653,6 +662,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     async compareBranches(base: string, target: string, repoPath?: string) {
       const { data } = await api.get('/files/workspace-git-branch-compare', {
         params: { sessionId: numericSessionId, repoPath, base, target },
+        skipErrorToast: true,
       })
       return {
         base: data?.base ?? base,
@@ -666,6 +676,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.get('/files/workspace-git-branch-compare-file-diff', {
           params: { sessionId: numericSessionId, repoPath, base, target, path: relativePath, oldPath },
+          skipErrorToast: true,
         })
         return normalizeDiff(data, relativePath)
       } catch (e: any) {
@@ -681,18 +692,21 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     async getBranches(repoPath?: string) {
       const { data } = await api.get('/files/workspace-git-branches', {
         params: { sessionId: numericSessionId, repoPath },
+        skipErrorToast: true,
       })
       return Array.isArray(data) ? data : []
     },
     async getStashes(repoPath?: string) {
       const { data } = await api.get('/files/workspace-git-stashes', {
         params: { sessionId: numericSessionId, repoPath },
+        skipErrorToast: true,
       })
       return Array.isArray(data) ? data : []
     },
     async getRemotes(repoPath?: string) {
       const { data } = await api.get('/files/workspace-git-remotes', {
         params: { sessionId: numericSessionId, repoPath },
+        skipErrorToast: true,
       })
       return Array.isArray(data) ? data : []
     },
@@ -702,7 +716,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-fetch',
           { sessionId: numericSessionId, repoPath },
-          { timeout: 180_000 },
+          { timeout: 180_000, skipErrorToast: true },
         )
         return data
       } catch (e) {
@@ -713,7 +727,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-switch-branch', {
           sessionId: numericSessionId, repoPath, branch, create: opts?.create === true,
-        }, { timeout: 150_000 })
+        }, { timeout: 150_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('switch', e)
@@ -723,7 +737,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-stash', {
           sessionId: numericSessionId, repoPath, action, ref,
-        }, { timeout: 90_000 })
+        }, { timeout: 90_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('stash', e)
@@ -733,7 +747,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-discard', {
           sessionId: numericSessionId, repoPath, paths, expectedDigest,
-        }, { timeout: 90_000 })
+        }, { timeout: 90_000, skipErrorToast: true })
         return data
       } catch (e) {
         return failedOperation('discard', e)

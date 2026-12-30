@@ -166,11 +166,12 @@ describe('createCloudGitProvider git manager methods', () => {
     expect(await provider.getLog({ limit: 50, offset: 0 }, 'r')).toEqual([{ hash: 'h', parents: [] }])
     expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-log', {
       params: { sessionId: 7, repoPath: 'r', limit: 50, offset: 0, path: undefined },
+      skipErrorToast: true,
     }])
 
     vi.mocked(api.get).mockResolvedValue({ data: null } as never)
     expect(await provider.getBranches('r')).toEqual([])
-    expect(vi.mocked(api.get).mock.calls[1]).toEqual(['/files/workspace-git-branches', { params: { sessionId: 7, repoPath: 'r' } }])
+    expect(vi.mocked(api.get).mock.calls[1]).toEqual(['/files/workspace-git-branches', { params: { sessionId: 7, repoPath: 'r' }, skipErrorToast: true }])
   })
 
   it('getLog 的 allBranches 透传为查询参数，已有 parents 原样保留', async () => {
@@ -189,12 +190,14 @@ describe('createCloudGitProvider git manager methods', () => {
     expect(diff.unavailableReason).toBe('提交不存在')
     expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-commit-file-diff', {
       params: { sessionId: 7, repoPath: 'r', hash: 'abc1234', path: 'a.txt', oldPath: undefined },
+      skipErrorToast: true,
     }])
 
     // 改名提交的 oldPath 进查询参数
     await createCloudGitProvider('7').getCommitFileDiff('abc1234', 'b.txt', 'r', 'a.txt')
     expect(vi.mocked(api.get).mock.calls[1]).toEqual(['/files/workspace-git-commit-file-diff', {
       params: { sessionId: 7, repoPath: 'r', hash: 'abc1234', path: 'b.txt', oldPath: 'a.txt' },
+      skipErrorToast: true,
     }])
   })
 
@@ -208,7 +211,7 @@ describe('createCloudGitProvider git manager methods', () => {
     expect(switched.error).toBe('分支名无效')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-switch-branch', {
       sessionId: 7, repoPath: 'r', branch: 'bad..name', create: false,
-    }, { timeout: 150_000 }])
+    }, { timeout: 150_000, skipErrorToast: true }])
   })
 
   it('refreshStatus 150s / fetchRemote 180s 超时预算调用（须大于服务端对应 op 档位）', async () => {
@@ -220,10 +223,10 @@ describe('createCloudGitProvider git manager methods', () => {
 
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-refresh', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 150_000 }])
+    }, { timeout: 150_000, skipErrorToast: true }])
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-fetch', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 180_000 }])
+    }, { timeout: 180_000, skipErrorToast: true }])
   })
 })
 
@@ -249,7 +252,7 @@ describe('createLocalGitProvider two-step commit', () => {
     expect(gitCommitInput).toHaveBeenCalledWith('/tmp/ws', 'sub-repo', undefined)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/git-commit-message', {
       sessionId: 1, changes,
-    }, { timeout: 150_000 }])
+    }, { timeout: 150_000, skipErrorToast: true }])
     expect(gitCommit).not.toHaveBeenCalled()
   })
 
@@ -320,7 +323,7 @@ describe('createCloudGitProvider two-step commit', () => {
     expect(generated.title).toBe('feat: x')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit-message', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 180_000 }])
+    }, { timeout: 180_000, skipErrorToast: true }])
   })
 
   it('commitWithMessage 把用户消息带进 commit 端点，失败转 failedOperation', async () => {
@@ -331,7 +334,7 @@ describe('createCloudGitProvider two-step commit', () => {
     expect(result.success).toBe(true)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', message: 'wip 随手一改',
-    }, { timeout: 270_000 }])
+    }, { timeout: 270_000, skipErrorToast: true }])
 
     vi.mocked(api.post).mockRejectedValue(new Error('提交信息不能为空'))
     const failed = await createCloudGitProvider('7').commitWithMessage('   ', 'r')
@@ -346,23 +349,23 @@ describe('createCloudGitProvider two-step commit', () => {
     await provider.generateCommitMessage('r', 'staged')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit-message', {
       sessionId: 7, repoPath: 'r', scope: 'staged',
-    }, { timeout: 180_000 }])
+    }, { timeout: 180_000, skipErrorToast: true }])
 
     await provider.commitWithMessage('msg', 'r', 'staged')
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', message: 'msg', scope: 'staged',
-    }, { timeout: 270_000 }])
+    }, { timeout: 270_000, skipErrorToast: true }])
 
     await provider.commit('r', 'all')
     expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', scope: 'all',
-    }, { timeout: 270_000 }])
+    }, { timeout: 270_000, skipErrorToast: true }])
 
     // 缺省 scope 不写进请求体（旧端忽略多余字段，保持既有请求形状）
     await provider.commit('r')
     expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 270_000 }])
+    }, { timeout: 270_000, skipErrorToast: true }])
   })
 })
 
@@ -379,11 +382,13 @@ describe('getFileDiff scope', () => {
     await provider.getFileDiff('a.ts', 'r', 'staged')
     expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-diff', {
       params: { sessionId: 7, repoPath: 'r', path: 'a.ts', scope: 'staged' },
+      skipErrorToast: true,
     }])
 
     await provider.getFileDiff('a.ts', 'r')
     expect(vi.mocked(api.get).mock.calls[1]).toEqual(['/files/workspace-git-diff', {
       params: { sessionId: 7, repoPath: 'r', path: 'a.ts' },
+      skipErrorToast: true,
     }])
   })
 
@@ -516,12 +521,12 @@ describe('stage / unstage', () => {
     expect(staged.success).toBe(true)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-stage', {
       sessionId: 3, repoPath: 'sub-repo', paths: ['a.ts'],
-    }, { timeout: 60_000 }])
+    }, { timeout: 60_000, skipErrorToast: true }])
 
     await provider.unstage(null, 'sub-repo')
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-unstage', {
       sessionId: 3, repoPath: 'sub-repo', paths: null,
-    }, { timeout: 60_000 }])
+    }, { timeout: 60_000, skipErrorToast: true }])
   })
 
   it('CLOUD paths 缺省原样透传，不兜底成 null', async () => {
@@ -613,6 +618,7 @@ describe('compareBranches / compareBranchFileDiff', () => {
 
     expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-branch-compare', {
       params: { sessionId: 7, repoPath: 'sub', base: 'main', target: 'feature' },
+      skipErrorToast: true,
     }])
     expect(result.aheadCount).toBe(2)
     expect(result.behindCount).toBe(1)
@@ -632,6 +638,7 @@ describe('compareBranches / compareBranchFileDiff', () => {
 
     expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-branch-compare-file-diff', {
       params: { sessionId: 7, repoPath: 'sub', base: 'main', target: 'feature', path: 'src/b.ts', oldPath: 'src/a.ts' },
+      skipErrorToast: true,
     }])
     expect(diff.beforeContent).toBe('')
     expect(diff.unavailableReason).toBe('读取分支对比 diff 失败')
@@ -680,7 +687,7 @@ describe('discard', () => {
     expect(result.success).toBe(true)
     expect(vi.mocked(api.post)).toHaveBeenCalledWith('/files/workspace-git-discard', {
       sessionId: 3, repoPath: 'sub-repo', paths: null, expectedDigest: 'abc',
-    }, { timeout: 90_000 })
+    }, { timeout: 90_000, skipErrorToast: true })
   })
 
   it('CLOUD 会话未就绪时返回失败而不发请求', async () => {
@@ -712,21 +719,71 @@ describe('createCloudGitProvider 慢端点 timeout 表（服务端档位严格�
   it('repos / pull / push / stash / discard / stage / unstage / switch 均显式 timeout', async () => {
     const provider = createCloudGitProvider('7')
     await provider.getRepos()
-    expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000 }])
+    expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000, skipErrorToast: true }])
     await provider.pull('r')
-    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-pull', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000 }])
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-pull', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000, skipErrorToast: true }])
     await provider.push('r')
-    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-push', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000 }])
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-push', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000, skipErrorToast: true }])
     await provider.stashOp('apply', 'stash@{0}', 'r')
-    expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-stash', { sessionId: 7, repoPath: 'r', action: 'apply', ref: 'stash@{0}' }, { timeout: 90_000 }])
+    expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-stash', { sessionId: 7, repoPath: 'r', action: 'apply', ref: 'stash@{0}' }, { timeout: 90_000, skipErrorToast: true }])
     await provider.discard(['a.txt'], undefined, 'r')
-    expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-discard', { sessionId: 7, repoPath: 'r', paths: ['a.txt'], expectedDigest: undefined }, { timeout: 90_000 }])
+    expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-discard', { sessionId: 7, repoPath: 'r', paths: ['a.txt'], expectedDigest: undefined }, { timeout: 90_000, skipErrorToast: true }])
     await provider.stage(['a.txt'], 'r')
-    expect(vi.mocked(api.post).mock.calls[4]).toEqual(['/files/workspace-git-stage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000 }])
+    expect(vi.mocked(api.post).mock.calls[4]).toEqual(['/files/workspace-git-stage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000, skipErrorToast: true }])
     await provider.unstage(['a.txt'], 'r')
-    expect(vi.mocked(api.post).mock.calls[5]).toEqual(['/files/workspace-git-unstage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000 }])
+    expect(vi.mocked(api.post).mock.calls[5]).toEqual(['/files/workspace-git-unstage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000, skipErrorToast: true }])
     await provider.switchBranch('main', undefined, 'r')
-    expect(vi.mocked(api.post).mock.calls[6]).toEqual(['/files/workspace-git-switch-branch', { sessionId: 7, repoPath: 'r', branch: 'main', create: false }, { timeout: 150_000 }])
+    expect(vi.mocked(api.post).mock.calls[6]).toEqual(['/files/workspace-git-switch-branch', { sessionId: 7, repoPath: 'r', branch: 'main', create: false }, { timeout: 150_000, skipErrorToast: true }])
+  })
+
+  it('全部 Git provider 请求都带 skipErrorToast（错误由内联状态 / 操作结果呈现，拦截器不弹全局错误条）', async () => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: [] } as never)
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'x' } } as never)
+    const provider = createCloudGitProvider('7')
+    await provider.getRepos()
+    await provider.getStatus('r')
+    await provider.refreshStatus('r')
+    await provider.getFileDiff('a.ts', 'r')
+    await provider.commit('r')
+    await provider.generateCommitMessage('r')
+    await provider.commitWithMessage('msg', 'r')
+    await provider.stage(null, 'r')
+    await provider.unstage(null, 'r')
+    await provider.pull('r')
+    await provider.push('r')
+    await provider.getLog({}, 'r')
+    await provider.getCommitFiles('abc', 'r')
+    await provider.getCommitFileDiff('abc', 'a.ts', 'r')
+    await provider.compareBranches('main', 'feature', 'r')
+    await provider.compareBranchFileDiff('main', 'feature', 'a.ts', 'r')
+    await provider.getBranches('r')
+    await provider.getStashes('r')
+    await provider.getRemotes('r')
+    await provider.fetchRemote('r')
+    await provider.switchBranch('main', undefined, 'r')
+    await provider.stashOp('apply', 'stash@{0}', 'r')
+    await provider.discard(['a.ts'], 'd', 'r')
+
+    const calls = [...vi.mocked(api.get).mock.calls, ...vi.mocked(api.post).mock.calls]
+    expect(calls).toHaveLength(23)
+    for (const call of calls) {
+      expect(call[call.length - 1]).toMatchObject({ skipErrorToast: true })
+    }
+
+    // LOCAL 直连路径的 LLM 生成与活动审计请求同样静默（失败由操作结果 / 调用方提示）
+    vi.mocked(api.post).mockReset()
+    const gitCommitInput = vi.fn(async () => ({ files: [{ path: 'a.ts', changeType: 'MODIFIED', insertions: 1, deletions: 0 }], truncated: false, diffBytes: 1 }))
+    const gitCommit = vi.fn(async () => ({ success: true, operation: 'commit' }))
+    ;(globalThis as any).window = { electronAPI: { gitCommitInput, gitCommit } }
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'commit', title: 't', message: 'm' } } as never)
+    await createLocalGitProvider('/tmp/ws', '7').commit()
+    const localCalls = vi.mocked(api.post).mock.calls
+    expect(localCalls).toHaveLength(2)
+    for (const call of localCalls) {
+      expect(call[call.length - 1]).toMatchObject({ skipErrorToast: true })
+    }
   })
 })
 
@@ -747,14 +804,14 @@ describe('useWorkspaceGitProvider 解析矩阵', () => {
     const provider = build('CLOUD', '/ws', '7', null, false)
     expect(provider).not.toBeNull()
     await provider!.getRepos()
-    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000 })
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000, skipErrorToast: true })
   })
 
   it('LOCAL 浏览器 / 非执行端 → 复用 createCloudGitProvider（走 localProxySessionId）', async () => {
     const provider = build('LOCAL', '/ws', '11', '11', true)
     expect(provider).not.toBeNull()
     await provider!.getRepos()
-    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 11 }, timeout: 60_000 })
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 11 }, timeout: 60_000, skipErrorToast: true })
   })
 
   it('LOCAL 执行端本机 Electron → createLocalGitProvider（本机 IPC）', async () => {
@@ -787,7 +844,7 @@ describe('useWorkspaceGitProvider 解析矩阵', () => {
     expect(provider).not.toBeNull()
     await provider!.getRepos()
     expect(gitRepos).not.toHaveBeenCalled()
-    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 22 }, timeout: 60_000 })
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 22 }, timeout: 60_000, skipErrorToast: true })
   })
 
   it('LOCAL 代理下 pull / getRepos 承接服务端 BusinessException', async () => {
