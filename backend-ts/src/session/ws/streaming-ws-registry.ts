@@ -40,7 +40,8 @@ export interface WsDeliveryResult {
  * 文件代理请求投递结果（技术方案 2026-11-17 D11 / 2026-11-18 分层改造）：四态。
  * delivered 携带实际接收连接（断线清理按「请求 → 下发连接」精确失败）；
  * cliOnly = 仅剩旧版 CLI（未声明能力，升级提示）；noCapable = 连接都在且均显式声明
- * 但无 file_op（版本过旧提示）；offline = 设备无任何可写连接。
+ * 但无 file_op（版本过旧提示）；offline = 设备无任何可写连接。git_op 档的 cliOnly 含义是
+ * 「该设备无 electron 连接、仅有 CLI 连接」（含已声明 file_op 的现行 CLI，技术方案 2026-12-30 §4.3.3）。
  */
 export type FileCapableDelivery =
   | { status: 'delivered'; socket: WsSocket }
@@ -743,7 +744,7 @@ export class StreamingWsRegistry {
     userId: number,
     deviceId: string,
     event: WsEvent,
-    capability: 'file_op' | 'file_op_write' | 'attachment_upload' = 'file_op',
+    capability: 'file_op' | 'file_op_write' | 'attachment_upload' | 'git_op' = 'file_op',
   ): FileCapableDelivery {
     const connections = [...(this.userSessions.get(userId) ?? [])].filter((s) =>
       s.readyState === WS_OPEN
@@ -761,6 +762,25 @@ export class StreamingWsRegistry {
     // 若 legacy electron 先于声明的 cli 命中，同机「旧桌面（无 handler）+ 新 CLI」会白等超时。
     const typeOf = (s: WsSocket) => this.sessionToClientType.get(s.id);
     const declared = (s: WsSocket) => (this.connectionCapabilities.get(s.id)?.size ?? 0) > 0;
+    if (capability === 'git_op') {
+      // Git op（技术方案 2026-12-30 §4.3.3）：无 legacy 档，只投给显式声明 git_op 的连接。
+      const gitTarget = connections.find((s) => typeOf(s) === 'electron' && this.hasCapability(s, 'git_op'))
+        ?? connections.find((s) => typeOf(s) === 'cli' && this.hasCapability(s, 'git_op'));
+      if (gitTarget != null) {
+        try {
+          gitTarget.send(json);
+          return { status: 'delivered', socket: gitTarget };
+        } catch {
+          return { status: 'offline' };
+        }
+      }
+      // 无命中专属判定：有 electron 连接（旧壳，只声明了 file_op 等）→ 升级桌面提示；
+      // 无 electron、仅有 CLI 连接（含已声明 file_op 的现行 CLI）→ 终端 CLI 文案；
+      // 通用分支按「未声明能力才算 cliOnly」会把这批现行 CLI 误判成 noCapable。
+      if (connections.some((s) => typeOf(s) === 'electron')) return { status: 'noCapable' };
+      if (connections.some((s) => typeOf(s) === 'cli')) return { status: 'cliOnly' };
+      return { status: 'noCapable' };
+    }
     if (capability !== 'file_op') {
       // 非读能力（写 op / attachment_upload）无 legacy 档（技术方案 2026-12-28 D3 / 2026-12-29 D3）：
       // 旧端不认识该能力，投出去只会白等或报误导文案。

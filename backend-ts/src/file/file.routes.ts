@@ -32,6 +32,7 @@ import type { RemoteFileOp, RemoteFileProxyService } from './remote-file-proxy.s
 import type { LocalWorkspaceWriteService } from './local-workspace-write.service.js';
 import type { LocalWorkspaceUploadService } from './local-workspace-upload.service.js';
 import type { LocalAttachmentUploadService } from './local-attachment-upload.service.js';
+import type { LocalWorkspaceGitService } from './local-workspace-git.service.js';
 
 export interface FileRouteDeps {
   fileService: FileService;
@@ -67,6 +68,8 @@ export interface FileRouteDeps {
   localWorkspaceUploadService?: LocalWorkspaceUploadService;
   /** LOCAL 会话浏览器端附件中继（技术方案 2026-12-29 §4.1.2）+ 暂存凭证下载端点。 */
   localAttachmentUploadService?: LocalAttachmentUploadService;
+  /** LOCAL 会话远程 Git 服务（技术方案 2026-12-30 §4.1.1）：未注入时 LOCAL Git 端点报服务不可用，绝不回落服务端仓库服务。 */
+  localWorkspaceGitService?: LocalWorkspaceGitService;
   getUploadBaseUrl?: () => Promise<string | null>;
   runtimeDataResolver?: RuntimeDataResolver;
   /** 当前会话 Agent 的经验库目录。不提供时「团队经验」仍按越界拒绝。 */
@@ -158,6 +161,15 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     return service;
   }
 
+  /** LOCAL 会话远程 Git 服务（技术方案 2026-12-30）：未注入时 LOCAL 端点报服务不可用，绝不回落服务端仓库服务。 */
+  function localWorkspaceGit(): LocalWorkspaceGitService {
+    const service = deps.localWorkspaceGitService;
+    if (service == null) {
+      throw new BusinessException(ErrorCode.PARAM_INVALID, '本地 Git 远程管理服务不可用');
+    }
+    return service;
+  }
+
   function localWorkspaceUpload(): LocalWorkspaceUploadService {
     const service = deps.localWorkspaceUploadService;
     if (service == null) {
@@ -187,19 +199,6 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
       throw new BusinessException(ErrorCode.PARAM_INVALID, resolved.message);
     }
     return resolved.path;
-  }
-
-  /**
-   * 新增 Git 管理端点（log/commit/branches/stashes/remotes/fetch/switch/stash）的会话守卫：
-   * 归属校验 + 拒绝 LOCAL 会话——LOCAL 走 Electron IPC provider，服务端拒绝只是防未来误调。
-   * 注意既有 git 端点（status/commit/pull/push 等）没有这层防御，此处是新增的防御层。
-   */
-  async function requireOwnedCloudGitSession(userId: number, sessionId: number): Promise<Session> {
-    const session = await requireOwnedSession(userId, sessionId);
-    if (session.executionMode === 'LOCAL') {
-      throw new BusinessException(ErrorCode.PARAM_INVALID, '本地模式不支持服务端 Git 管理');
-    }
-    return session;
   }
 
   async function toVO(file: FileEntity) {
@@ -435,12 +434,18 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.get('/v1/files/workspace-git-repos', async (request, reply) => {
     const userId = requireUserId(request);
     const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().listRepos(session));
+    }
     return sendOk(reply, await workspaceGitService.listRepos(session.workspace!));
   });
 
   app.get('/v1/files/workspace-git-status', async (request, reply) => {
     const userId = requireUserId(request);
     const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getStatus(session, queryOptStr(request, 'repoPath')));
+    }
     return sendOk(reply, await workspaceGitService.getStatus(session.workspace!, queryOptStr(request, 'repoPath')));
   });
 
@@ -451,6 +456,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     const scopeRaw = queryOptStr(request, 'scope');
     const scope = scopeRaw === 'staged' || scopeRaw === 'unstaged' ? scopeRaw : undefined;
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getFileDiff(session, queryOptStr(request, 'repoPath'), path, scope));
+    }
     return sendOk(reply, await workspaceGitService.getFileDiff(session.workspace!, queryOptStr(request, 'repoPath'), path, scope));
   });
 
@@ -458,6 +466,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().refreshRemoteStatus(session, body.repoPath));
+    }
     return sendOk(reply, await gitWriteOperationService.refreshRemoteStatus(session, body.repoPath, userId));
   });
 
@@ -466,6 +477,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const body = bodyOf<{ sessionId?: number; repoPath?: string; message?: string; scope?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
     const scope = body.scope === 'staged' ? 'staged' : 'all';
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().commit(session, body.repoPath, body.message, scope));
+    }
     return sendOk(reply, await gitWriteOperationService.commit(session, body.repoPath, body.message, scope));
   });
 
@@ -473,8 +487,11 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-git-commit-message', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; scope?: string }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
     const scope = body.scope === 'staged' ? 'staged' : 'all';
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().generateCommitMessage(session, body.repoPath, userId, scope));
+    }
     return sendOk(reply, await gitWriteOperationService.generateCommitMessage(session, body.repoPath, userId, scope));
   });
 
@@ -482,6 +499,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().pull(session, body.repoPath));
+    }
     return sendOk(reply, await gitWriteOperationService.pull(session, body.repoPath, userId));
   });
 
@@ -489,6 +509,9 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
     const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().push(session, body.repoPath));
+    }
     return sendOk(reply, await gitWriteOperationService.push(session, body.repoPath, userId));
   });
 
@@ -509,7 +532,16 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
 
   app.get('/v1/files/workspace-git-log', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getLog(session, queryOptStr(request, 'repoPath'), {
+        limit: queryOptInt(request, 'limit'),
+        offset: queryOptInt(request, 'offset'),
+        path: queryOptStr(request, 'path'),
+        keyword: queryOptStr(request, 'keyword'),
+        allBranches: ['true', '1'].includes(queryOptStr(request, 'allBranches') ?? ''),
+      }));
+    }
     return sendOk(reply, await workspaceGitService.getLog(session.workspace!, queryOptStr(request, 'repoPath'), {
       limit: queryOptInt(request, 'limit'),
       offset: queryOptInt(request, 'offset'),
@@ -521,59 +553,82 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
 
   app.get('/v1/files/workspace-git-commit', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
     const hash = queryOptStr(request, 'hash');
     if (hash == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getCommitFiles(session, queryOptStr(request, 'repoPath'), hash));
+    }
     return sendOk(reply, await workspaceGitService.getCommitFiles(session.workspace!, queryOptStr(request, 'repoPath'), hash));
   });
 
   app.get('/v1/files/workspace-git-commit-file-diff', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
     const hash = queryOptStr(request, 'hash');
     if (hash == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     const path = queryOptStr(request, 'path');
     if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getCommitFileDiff(session, queryOptStr(request, 'repoPath'), hash, path, queryOptStr(request, 'oldPath')));
+    }
     return sendOk(reply, await workspaceGitService.getCommitFileDiff(session.workspace!, queryOptStr(request, 'repoPath'), hash, path, queryOptStr(request, 'oldPath')));
   });
 
   app.get('/v1/files/workspace-git-branches', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getBranches(session, queryOptStr(request, 'repoPath')));
+    }
     return sendOk(reply, await workspaceGitService.getBranches(session.workspace!, queryOptStr(request, 'repoPath')));
   });
 
   app.get('/v1/files/workspace-git-stashes', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getStashes(session, queryOptStr(request, 'repoPath')));
+    }
     return sendOk(reply, await workspaceGitService.getStashes(session.workspace!, queryOptStr(request, 'repoPath')));
   });
 
   app.get('/v1/files/workspace-git-remotes', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().getRemotes(session, queryOptStr(request, 'repoPath')));
+    }
     return sendOk(reply, await workspaceGitService.getRemotes(session.workspace!, queryOptStr(request, 'repoPath')));
   });
 
   app.get('/v1/files/workspace-git-branch-compare', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
     const base = queryOptStr(request, 'base');
     if (base == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     const target = queryOptStr(request, 'target');
     if (target == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().compareBranches(session, queryOptStr(request, 'repoPath'), base, target));
+    }
     return sendOk(reply, await workspaceGitService.compareBranches(session.workspace!, queryOptStr(request, 'repoPath'), base, target));
   });
 
   app.get('/v1/files/workspace-git-branch-compare-file-diff', async (request, reply) => {
     const userId = requireUserId(request);
-    const session = await requireOwnedCloudGitSession(userId, requireQueryLong(request, 'sessionId'));
+    const session = await requireOwnedSession(userId, requireQueryLong(request, 'sessionId'));
     const base = queryOptStr(request, 'base');
     if (base == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     const target = queryOptStr(request, 'target');
     if (target == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
     const path = queryOptStr(request, 'path');
     if (path == null) throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().compareBranchFileDiff(
+        session, queryOptStr(request, 'repoPath'), base, target, path, queryOptStr(request, 'oldPath'),
+      ));
+    }
     return sendOk(reply, await workspaceGitService.compareBranchFileDiff(
       session.workspace!, queryOptStr(request, 'repoPath'), base, target, path, queryOptStr(request, 'oldPath'),
     ));
@@ -582,16 +637,22 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-git-fetch', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().fetchRemote(session, body.repoPath));
+    }
     return sendOk(reply, await gitWriteOperationService.fetchRemote(session, body.repoPath, userId));
   });
 
   app.post('/v1/files/workspace-git-switch-branch', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; branch?: string; create?: boolean }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
     if (body.branch == null || body.branch.trim().length === 0) {
       throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    }
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().switchBranch(session, body.repoPath, body.branch, body.create === true));
     }
     return sendOk(reply, await gitWriteOperationService.switchBranch(session, body.repoPath, body.branch, body.create === true));
   });
@@ -599,9 +660,12 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-git-stash', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; action?: string; ref?: string }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
     if (body.action == null || body.ref == null) {
       throw new BusinessException(ErrorCode.PARAM_MISSING, '缺少必要参数');
+    }
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().stashOp(session, body.repoPath, body.action, body.ref));
     }
     return sendOk(reply, await gitWriteOperationService.stashOp(session, body.repoPath, body.action, body.ref));
   });
@@ -610,7 +674,10 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-git-discard', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown; expectedDigest?: unknown }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().discard(session, body.repoPath, body.paths ?? null, body.expectedDigest));
+    }
     return sendOk(reply, await gitWriteOperationService.discard(session, body.repoPath, body.paths ?? null, body.expectedDigest));
   });
 
@@ -618,14 +685,20 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRouteDeps): v
   app.post('/v1/files/workspace-git-stage', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().stage(session, body.repoPath, body.paths));
+    }
     return sendOk(reply, await gitWriteOperationService.stage(session, body.repoPath, body.paths));
   });
 
   app.post('/v1/files/workspace-git-unstage', async (request, reply) => {
     const userId = requireUserId(request);
     const body = bodyOf<{ sessionId?: number; repoPath?: string; paths?: unknown }>(request);
-    const session = await requireOwnedCloudGitSession(userId, body.sessionId!);
+    const session = await requireOwnedSession(userId, body.sessionId!);
+    if (session.executionMode === 'LOCAL') {
+      return sendOk(reply, await localWorkspaceGit().unstage(session, body.repoPath, body.paths));
+    }
     return sendOk(reply, await gitWriteOperationService.unstage(session, body.repoPath, body.paths));
   });
 

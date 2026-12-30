@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RemoteFileProxyService, REMOTE_FILE_UNBOUND_MESSAGE } from './remote-file-proxy.service.js';
+import { RemoteFileProxyService, REMOTE_FILE_UNBOUND_MESSAGE, type RemoteGitOp } from './remote-file-proxy.service.js';
 import type { Session } from '../session/types.js';
 
 function localSession(overrides: Partial<Session> = {}): Session {
@@ -295,5 +295,99 @@ describe('RemoteFileProxyService', () => {
     vi.advanceTimersByTime(1_000);
     await expect(pending).rejects.toThrow('执行端设备响应超时（600 秒）');
     expect(proxy.pendingSize()).toBe(0);
+  });
+
+  it('git op 走 git_op 能力，结果原样透传（不做 files/list 归一）', async () => {
+    const executePromise = proxy.execute(localSession(), 'git_log', { repoPath: 'mao', options: { limit: 20 } });
+    await flush();
+    expect(wsRegistry.sendToFileCapableDevice).toHaveBeenCalledWith(
+      7,
+      'dev-mac-1',
+      expect.objectContaining({
+        type: 'file_op_request',
+        sessionId: 11,
+        data: expect.objectContaining({
+          op: 'git_log',
+          params: { repoPath: 'mao', options: { limit: 20 } },
+          workspace: '/Users/yang/proj',
+        }),
+      }),
+      'git_op',
+    );
+    const requestId = firstRequestId(wsRegistry);
+    proxy.complete(requestId, true, [{ hash: 'h' }]);
+    await expect(executePromise).resolves.toEqual([{ hash: 'h' }]);
+  });
+
+  it('git op 写结果 {success:false, conflict:true, stashRef} 原样透传', async () => {
+    const executePromise = proxy.execute(localSession(), 'git_pull', { repoPath: 'mao' });
+    await flush();
+    const requestId = firstRequestId(wsRegistry);
+    const result = { success: false, operation: 'pull', error: '拉取进入未完成合并状态', conflict: true, stashRef: 'stash@{0}' };
+    proxy.complete(requestId, true, result);
+    await expect(executePromise).resolves.toEqual(result);
+  });
+
+  it('git op 的 cliOnly / noCapable / offline 走 Git 专用文案', async () => {
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'cliOnly' });
+    await expect(proxy.execute(localSession(), 'git_repos', {})).rejects.toThrow(
+      '该任务由终端 CLI（mao-agent）执行，暂不支持远程 Git 管理，请在桌面客户端打开该任务',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'noCapable' });
+    await expect(proxy.execute(localSession(), 'git_status', {})).rejects.toThrow(
+      '执行端客户端版本过旧，暂不支持远程 Git 管理，请升级桌面客户端后重试',
+    );
+    wsRegistry.sendToFileCapableDevice.mockReturnValue({ status: 'offline' });
+    await expect(proxy.execute(localSession(), 'git_status', {})).rejects.toThrow(
+      '执行端设备「Yang 的 MacBook Pro」已离线，无法查看本地 Git 信息',
+    );
+  });
+
+  it('git op 设备错误帧（ok=false）走 BusinessException(2001)', async () => {
+    const executePromise = proxy.execute(localSession(), 'git_status', {});
+    await flush();
+    const calls = wsRegistry.sendToFileCapableDevice.mock.calls;
+    const requestId = (calls[calls.length - 1]![2] as { data: { requestId: string } }).data.requestId;
+    proxy.complete(requestId, false, '读取 Git 状态失败');
+    const err = await executePromise.catch((e: { code: number; message: string }) => e);
+    expect(err.code).toBe(2001);
+    expect(err.message).toBe('读取 Git 状态失败');
+  });
+
+  it('git op 超时档位覆盖 22 个 op', async () => {
+    vi.useFakeTimers();
+    const tiers: Array<[RemoteGitOp, number]> = [
+      ['git_repos', 45_000],
+      ['git_status', 20_000],
+      ['git_status_refresh', 140_000],
+      ['git_file_diff', 20_000],
+      ['git_log', 20_000],
+      ['git_commit_files', 20_000],
+      ['git_commit_file_diff', 20_000],
+      ['git_branch_compare', 25_000],
+      ['git_branch_compare_file_diff', 20_000],
+      ['git_branches', 20_000],
+      ['git_stashes', 20_000],
+      ['git_remotes', 20_000],
+      ['git_commit_input', 30_000],
+      ['git_commit', 90_000],
+      ['git_pull', 120_000],
+      ['git_push', 120_000],
+      ['git_fetch', 120_000],
+      ['git_switch_branch', 90_000],
+      ['git_stash_op', 60_000],
+      ['git_discard', 60_000],
+      ['git_stage', 45_000],
+      ['git_unstage', 45_000],
+    ];
+    for (const [op, ms] of tiers) {
+      const pending = proxy.execute(localSession(), op, {});
+      await flush();
+      vi.advanceTimersByTime(ms - 1000);
+      expect(proxy.pendingSize(), op + ' 未到档位不应超时').toBe(1);
+      vi.advanceTimersByTime(1000);
+      await expect(pending, op).rejects.toThrow('执行端设备响应超时（' + Math.round(ms / 1000) + ' 秒）');
+      expect(proxy.pendingSize()).toBe(0);
+    }
   });
 });

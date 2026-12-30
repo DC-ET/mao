@@ -1,6 +1,6 @@
 # LOCAL 会话远程 Git 能力技术方案（浏览器 / 非执行端查看与操作本地 Git）
 
-- 状态：已评审并修正（待实现）
+- 状态：已实施（2026-12-30）
 - 日期：2026-12-30
 - 关联方案：
   - [2026-11-17-local-file-tree-remote-proxy-technical-design.md](../2026-11/2026-11-17-local-file-tree-remote-proxy-technical-design.md)（`file_op_request / file_op_result` 通道、能力分层投递、`sendToFileCapableDevice`）

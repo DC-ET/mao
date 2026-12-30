@@ -414,6 +414,11 @@ export function createLocalGitProvider(workspace: string, sessionId: string): Wo
   }
 }
 
+/**
+ * CLOUD 与 LOCAL 代理共用（技术方案 2026-12-30 §4.4.2）：LOCAL 会话的请求经服务端按 executionMode
+ * 分流到绑定执行端设备，URL / 参数 / DTO 与 CLOUD 完全一致。
+ * 慢端点 timeout 必须严格大于服务端对应 op 档位（§4.4.3 预算表）。
+ */
 export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider {
   const numericSessionId = Number(sessionId)
   if (!Number.isFinite(numericSessionId) || numericSessionId <= 0) {
@@ -479,6 +484,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.get('/files/workspace-git-repos', {
           params: { sessionId: numericSessionId },
+          timeout: 60_000,
         })
         return {
           isRootGit: !!data?.isRootGit,
@@ -538,7 +544,8 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-commit',
           { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
-          { timeout: 150_000 },
+          // 一步提交最坏 = commit_input 30s + LLM 120s（二次调用）+ commit 90s = 240s
+          { timeout: 270_000 },
         )
         return data
       } catch (e) {
@@ -550,7 +557,8 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       const { data } = await api.post(
         '/files/workspace-git-commit-message',
         { sessionId: numericSessionId, repoPath, ...(scope ? { scope } : {}) },
-        { timeout: 150_000 },
+        // 最坏 = commit_input 30s + LLM 120s = 150s
+        { timeout: 180_000 },
       )
       return data
     },
@@ -559,7 +567,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-commit',
           { sessionId: numericSessionId, repoPath, message, ...(scope ? { scope } : {}) },
-          { timeout: 150_000 },
+          { timeout: 270_000 },
         )
         return data
       } catch (e) {
@@ -570,7 +578,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-stage', {
           sessionId: numericSessionId, repoPath, paths,
-        })
+        }, { timeout: 60_000 })
         return data
       } catch (e) {
         return failedOperation('stage', e)
@@ -580,7 +588,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-unstage', {
           sessionId: numericSessionId, repoPath, paths,
-        })
+        }, { timeout: 60_000 })
         return data
       } catch (e) {
         return failedOperation('unstage', e)
@@ -588,7 +596,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     },
     async pull(repoPath?: string) {
       try {
-        const { data } = await api.post('/files/workspace-git-pull', { sessionId: numericSessionId, repoPath })
+        const { data } = await api.post('/files/workspace-git-pull', { sessionId: numericSessionId, repoPath }, { timeout: 180_000 })
         return data
       } catch (e) {
         return failedOperation('pull', e)
@@ -596,7 +604,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
     },
     async push(repoPath?: string) {
       try {
-        const { data } = await api.post('/files/workspace-git-push', { sessionId: numericSessionId, repoPath })
+        const { data } = await api.post('/files/workspace-git-push', { sessionId: numericSessionId, repoPath }, { timeout: 180_000 })
         return data
       } catch (e) {
         return failedOperation('push', e)
@@ -694,7 +702,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
         const { data } = await api.post(
           '/files/workspace-git-fetch',
           { sessionId: numericSessionId, repoPath },
-          { timeout: 150_000 },
+          { timeout: 180_000 },
         )
         return data
       } catch (e) {
@@ -705,7 +713,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-switch-branch', {
           sessionId: numericSessionId, repoPath, branch, create: opts?.create === true,
-        })
+        }, { timeout: 150_000 })
         return data
       } catch (e) {
         return failedOperation('switch', e)
@@ -715,7 +723,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-stash', {
           sessionId: numericSessionId, repoPath, action, ref,
-        })
+        }, { timeout: 90_000 })
         return data
       } catch (e) {
         return failedOperation('stash', e)
@@ -725,7 +733,7 @@ export function createCloudGitProvider(sessionId: string): WorkspaceGitProvider 
       try {
         const { data } = await api.post('/files/workspace-git-discard', {
           sessionId: numericSessionId, repoPath, paths, expectedDigest,
-        })
+        }, { timeout: 90_000 })
         return data
       } catch (e) {
         return failedOperation('discard', e)
@@ -738,16 +746,31 @@ export function canUseLocalGit(): boolean {
   return typeof window !== 'undefined' && !!window.electronAPI?.gitStatus
 }
 
+/**
+ * Git provider 选择（技术方案 2026-12-30 §4.4.2）：
+ * - CLOUD：HTTP provider（不变）
+ * - LOCAL 非执行端（浏览器 / 安卓 / 另一台机器，localProxySessionId 非空）：复用 createCloudGitProvider，
+ *   请求打到服务端，由服务端按 executionMode 分流后 WS 代理到绑定执行端设备
+ * - LOCAL 执行端本机 Electron（localProxySessionId 为空 + canUseLocalGit）：本机 IPC 直连（不变）
+ * - 设备身份未解析完成前返回 null：避免启动早期误用本机 IPC 跑远程路径，或先发一轮无效代理
+ */
 export function useWorkspaceGitProvider(
   executionMode: Ref<string>,
   workspace: Ref<string>,
   sessionId: Ref<string | null>,
+  localProxySessionId: Ref<string | null>,
+  deviceResolved: Ref<boolean>,
 ) {
   return computed<WorkspaceGitProvider | null>(() => {
     if (executionMode.value === 'CLOUD' && sessionId.value) {
       return createCloudGitProvider(sessionId.value)
     }
-    if (executionMode.value === 'LOCAL' && workspace.value && sessionId.value && canUseLocalGit()) {
+    if (executionMode.value !== 'LOCAL' || !workspace.value || !sessionId.value) return null
+    if (!deviceResolved.value) return null
+    if (localProxySessionId.value) {
+      return createCloudGitProvider(localProxySessionId.value)
+    }
+    if (canUseLocalGit()) {
       return createLocalGitProvider(workspace.value, sessionId.value)
     }
     return null

@@ -659,6 +659,16 @@ export function useStreamWS() {
         // onWatchRelay 转发）不完整时不得声明 watchIntent：缺省 = 旧客户端 = 后端恒推
         //（今天行为）；否则 Tab 激活的 IPC 上报落空、无人声明观看，A 层门把帧全拦 → 黑屏
         const electronAPIAny = window.electronAPI
+        // Git 代理能力声明（技术方案 2026-12-30 §4.3.3）：Electron 且全部 git 桥为函数才声明 git_op；
+        // 旧壳 + 新 dist 缺任一桥不得声明（避免被投递后报「不支持」而非准确的升级文案）。
+        const gitBridgeNames = [
+          'gitRepos', 'gitStatus', 'refreshGitStatus', 'gitFileDiff', 'gitLog', 'gitCommitInput',
+          'gitCommit', 'gitPull', 'gitPush', 'gitFetch', 'gitSwitchBranch', 'gitStashOp',
+          'gitDiscard', 'gitStage', 'gitUnstage', 'gitBranches', 'gitStashes', 'gitRemotes',
+          'gitCommitFiles', 'gitCommitFileDiff', 'gitBranchCompare', 'gitBranchCompareFileDiff',
+        ] as const
+        const electronAPIRecord = electronAPIAny as unknown as Record<string, unknown> | undefined
+        const gitBridgeReady = gitBridgeNames.every((name) => typeof electronAPIRecord?.[name] === 'function')
         const watchChannelReady = !electron
           || (typeof electronAPIAny?.browserLive?.watchSet === 'function'
             && typeof electronAPIAny?.browserLive?.onWatchRelay === 'function')
@@ -679,6 +689,8 @@ export function useStreamWS() {
                   // 附件中继（技术方案 2026-12-29）：仅当 Electron 壳带 localSaveAttachment 桥才声明；
                   // 旧壳 + 新 dist 不得声明，避免被误投递后报「不支持」而非准确的升级文案。
                   ...(typeof window.electronAPI?.localSaveAttachment === 'function' ? ['attachment_upload'] : []),
+                  // 远程 Git 操作（技术方案 2026-12-30）：仅当 Electron 壳带全部 git 桥才声明。
+                  ...(gitBridgeReady ? ['git_op'] : []),
                 ],
               }
             : {}),

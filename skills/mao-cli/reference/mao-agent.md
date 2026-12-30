@@ -269,6 +269,7 @@ emoji / CJK 按整字符删除；粘贴多行文本原样进入草稿。
 - **写回保留原文件行尾**：已有文件的 CRLF / BOM 会在 `write_file` / `edit_file` 时保留（云端工具同样如此）；新建文件按模型给出的 LF 写入
 - **工作区以本地为权威**：交互式 `--local` 下，服务端下发的 workspace 只能等于本地启动工作区或位于其内部，否则该次工具调用直接失败。`local --serve` 以该次请求的会话 workspace 为根，不再用启动目录做机器级信任墙
 - **文件管理写操作（2026-12-28）**：服务端文件管理页签 / 文件树发起的写请求经 `file_op_request` 委托到本机执行（workspace 相对路径 + realpath containment 限制在会话工作区内，无工具审批；上传由本机按服务端下发的一次性票据 URL 流式拉取后原子落位）；auth 帧声明 `file_op_write` 能力，旧版收到写请求会被服务端直接提示升级
+- **远程 Git 管理（2026-12-30）**：LOCAL 会话的 Git 面板在浏览器 / 安卓 / 非执行端桌面可用，经 WS 委托绑定执行端设备执行（`git_*` op、`git_op` 能力位）；**mao-agent 执行端本期不支持**（CLI 不声明 `git_op`），此类任务在桌面客户端打开或改用桌面客户端执行端即可
 - **shell 内注入会话凭据**：子进程环境 = 登录 shell 的 PATH + `TERM=dumb` / `PS1=''`，再叠加服务端随 `tool_execute` 帧下发的会话环境包——`MAO_TOKEN`（每条命令前现签的短效 shell JWT，2 小时）、`ECP_TOKEN`、`COMPANY_SSO_TOKEN`、`LARKSUITE_CLI_*`、`GIT_TOKEN_*` + `GIT_ASKPASS`（脚本落本机）、`MAO_BASE_URL`、`MAO_TASK_NAME`、`MAO_SESSION_ID` / `MAO_SESSION_WORKSPACE` 及三层环境变量，与 CLOUD / 桌面 Electron 同注入面。无环境包（旧后端 / 未派发）时退回纯本机环境，需自行 `mao login`（读 `~/.mao/auth.json`）
 - **MCP**：本地 stdio 服务器启动前需过审批；子进程环境为白名单（PATH / HOME / LANG / LC_* / TERM / TMPDIR / TZ / USER / LOGNAME + Windows 若干 + 该 server 显式声明的 `env`）；stdio 传输为行分隔 JSON；单服务器连接超时 45s、工具调用 120s；超时或退出杀整个进程组
 - **设备身份（0.0.439+）**：`mao-agent` 作为 LOCAL 执行端，首次运行时在本机生成 `deviceId`（UUID）并持久化到 `~/.mao/agent-cli/device.json`（可删，删除后视为新设备）；WS 握手首帧 auth 上报 `{ id, name(主机名), platform }`，`--local` 创建会话时绑定本机设备——任务创建后只能由该设备执行，不可改绑。历史无绑定的 LOCAL 会话在连接设备/唯一在线同平台设备时惰性认领。
