@@ -354,6 +354,8 @@ export interface StreamingWsRegistry {
    */
   sendToLocalSocket?(userId: number, socketId: string, event: WsEvent): boolean;
   subscribe?(userId: number, sessionId: number): void;
+  /** 连接是否整体自动放行（approvalPolicy === 'yolo'）：只按连接判定，不跨重连粘滞。 */
+  isConnectionAutoApprove?(session: { id: string } | null | undefined): boolean;
 }
 
 export interface SessionActivityHeartbeat {
