@@ -27,7 +27,8 @@ export type { ApprovalRuleType, ApprovalRuleScope, ApprovalHint } from './approv
 export type { FeedbackReason, FeedbackSource, FeedbackStatus } from './feedback';
 export type { AgentReportCategory, AgentReportSeverity, AgentReportStatus } from './agent-report';
 export type { ContainerEntrySummary, ContainerAdminRow, ContainerRecycleStatus, ContainerRecycleResult } from './container';
-export type { ToolVO } from './tool';
+export type { ToolVO, ToolApprovalMarkMode } from './tool';
+export { TOOL_APPROVAL_MARK_MODES, isToolApprovalMarkMode } from './tool';
 export type { UserInfoVO, LoginVO } from './user';
 export type {
   LocalDeviceClientType,

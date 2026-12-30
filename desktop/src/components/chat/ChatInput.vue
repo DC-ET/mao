@@ -153,6 +153,7 @@
       :cloud-indicator-label="cloudIndicatorLabel"
       :dir-name="dirName"
       :permission-level="permissionLevel"
+      :executor-auto-approve="executorAutoApprove"
       :model-id="modelId"
       :waiting-for-save="waitingForSave"
       :loading="loading || queueOnly"
@@ -271,6 +272,8 @@ const props = withDefaults(defineProps<{
   modelSupportsVision?: boolean
   placeholder?: string
   permissionLevel?: string
+  /** 当前执行端是否整体自动放行（--yolo，2026-12-30）：仅输入框权限徽标展示用 */
+  executorAutoApprove?: boolean
   isNewTask?: boolean
   selectedAgentId?: string | null
   agents?: Agent[]
@@ -304,6 +307,7 @@ const props = withDefaults(defineProps<{
   targetDeviceOnline: null,
   placeholder: '告诉 Agent 你想做什么...',
   permissionLevel: 'READ_ONLY',
+  executorAutoApprove: false,
   isNewTask: false,
   selectedAgentId: null,
   agents: () => [],

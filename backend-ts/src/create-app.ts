@@ -1002,6 +1002,9 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       const socket = wsRegistry.getDeviceExecutorSocket(userId, vo.targetDeviceId);
       const type = socket ? wsRegistry.getClientType(socket) : null;
       vo.executorClientType = type === 'electron' || type === 'cli' ? type : null;
+      vo.executorAutoApprove = socket ? wsRegistry.isConnectionAutoApprove(socket) : null;
+    } else {
+      vo.executorAutoApprove = null;
     }
     wsRegistry.send(userId, wsEvent('session_created', sessionId, { session: vo }));
   };
@@ -1530,6 +1533,10 @@ export async function createMaoApp(cfg: AppConfig = loadConfig(), existing?: Fas
       if (!socket) return null;
       const type = wsRegistry.getClientType(socket);
       return type === 'electron' || type === 'cli' ? type : null;
+    },
+    getExecutorAutoApprove: (userId: number, deviceId: string) => {
+      const socket = wsRegistry.getDeviceExecutorSocket(userId, deviceId);
+      return socket ? wsRegistry.isConnectionAutoApprove(socket) : null;
     },
     getTerminalHost: (userId: number, deviceId: string) => terminalHostHandler.getStatus(userId, deviceId),
     deviceService,

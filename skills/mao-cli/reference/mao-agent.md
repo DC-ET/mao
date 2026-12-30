@@ -68,13 +68,13 @@ mao-agent local --serve --yolo
 | `--workspace <dir>` | 兼容保留，不再作为信任根。daemon 按每次请求的会话 workspace 执行 |
 | `--on-approval remote\|fail` | 默认 `remote`：需审批时不弹窗，等其他已连接端投票。`fail` 立即拒绝。不允许 `ask`（没有审批界面） |
 | `--approval-timeout-ms <ms>` | remote 的等待上限，默认 300000。超时后拒绝，进程不退出 |
-| `--yolo` / `--force` | 自动放行服务端要求的审批。不豁免默认拒绝清单 |
+| `--yolo` / `--force` | 自动放行服务端要求的审批。不豁免默认拒绝清单。连接时上报「整体自动放行」，桌面 / Web 不再弹审批卡片并标注「自动放行」 |
 
 `local --serve` 不再要求 `trustedWorkspaces`，启动也不会询问信任。交互式 `mao-agent --local` 仍会对未信任目录询问。daemon 会创建并上报默认目录 `~/.mao/workspaces/default`，并声明可服务多会话。
 
 和桌面客户端的关系：同一台机器谁最后连上，谁执行。daemon 后启动会接管桌面端正在执行的 LOCAL 工具；桌面端再打开会夺回；关掉桌面端后，还在跑的 daemon 自动接回。一个设备只留一个常驻进程。被顶掉的那个进程仍在，但收不到工具请求。执行机自己的桌面窗口看不到「谁在执行」的横幅，到安卓或浏览器上看。
 
-审批：remote 模式下普通工具、shell 的每一步、stdio MCP 拉起都会等其他端投票。投票选「总是允许」只放行这一次，不会让别的会话跳过审批。连接在等待中断开会立刻失败，不会干等满超时。无人值守时没有人投票，最长挂到超时；约 3 分钟的外推提醒仍会走，但更稳妥的是 `--yolo` 或把会话权限设为 `FULL`。
+审批：remote 模式下普通工具、shell 的每一步、stdio MCP 拉起都会等其他端投票。投票选「总是允许」只放行这一次，不会让别的会话跳过审批。连接在等待中断开会立刻失败，不会干等满超时。无人值守时没有人投票，最长挂到超时；约 3 分钟的外推提醒仍会走，但更稳妥的是 `--yolo` 或把会话权限设为 `FULL`。`--yolo` / `--force` 且未开 `--strict-danger-check` 时，mao-agent 会在连接时上报「整体自动放行」：桌面 / Web 不再弹审批卡片，并在输入框权限级别与工具行标注「自动放行」（默认拒绝清单仍生效）。只开 `--approve-rule`、按会话「总是允许」等局部策略（无 yolo）时不上报，仍按现行流程弹卡。
 
 daemon 以该次请求的会话 workspace 为根：`shell` 的 cwd、中继终端、文件树代理仍不能越出该会话目录。`read_file` 等文件工具的绝对路径口径与原来相同。
 
@@ -237,7 +237,7 @@ emoji / CJK 按整字符删除；粘贴多行文本原样进入草稿。
 
 | 选项 | 说明 |
 |------|------|
-| `--yolo` / `-f, --force` | 自动放行服务端要求的审批（不豁免工作区信任与默认拒绝清单） |
+| `--yolo` / `-f, --force` | 自动放行服务端要求的审批（不豁免工作区信任与默认拒绝清单）；未开 `--strict-danger-check` 时连接上报「整体自动放行」 |
 | `--approve-rule <tool:pattern>` | 放行匹配的工具，可重复。例：`--approve-rule 'shell:ls *'`。必须写成 `tool:pattern`；`*` / `**` / `?` 不跨越分号、管道、重定向、`$`、反引号等 shell 元字符，区分大小写；`*`、`*:*`、只写工具名、空 pattern 会被拒绝（退出码 4） |
 | `--on-approval <ask\|fail\|remote>` | 需审批时：TTY 默认 ask，打印/非 TTY 默认 fail。`local --serve` 默认 remote。ask 要求 stdin 与 stdout 都是 TTY；remote 不看 TTY，等其他端投票 |
 | `--strict-danger-check` | dangerReason 非空时即使 `--yolo` 也必须人工确认 |

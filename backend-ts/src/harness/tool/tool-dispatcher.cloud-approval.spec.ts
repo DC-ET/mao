@@ -38,7 +38,7 @@ function stubGate(responses: Array<Partial<CloudApprovalGateResult>>) {
 describe('ToolDispatcher × CloudApprovalGate（插桩位置与 LOCAL 零差异）', () => {
   const registryTool = mockTool('web_search');
   const registry = new ToolRegistry([registryTool]);
-  const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const localToolExecutor = { execute: vi.fn(), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (localToolExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const sessionMapper = { selectById: vi.fn() } as unknown as SessionMapper;
   const streamingWsRegistry = { hasConnection: vi.fn(), send: vi.fn() } as unknown as StreamingWsRegistry;

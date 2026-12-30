@@ -6,7 +6,7 @@ import { stripImageUrlLines } from '../../utils/imageUrlAnnotation'
 import { nowDateTime, parseDateTime } from '../../utils/datetime'
 import { toRelativeWorkspacePath } from '../../utils/workspace-path'
 import { getBackgroundCompletion } from '../../utils/backgroundNotice'
-import type { SubagentResultWakeupTrigger } from '@mao/contracts'
+import type { SubagentResultWakeupTrigger, ToolApprovalMarkMode } from '@mao/contracts'
 import type { TaskPhase } from './types'
 import type { LlmRetryInfo } from './types'
 
@@ -1209,7 +1209,7 @@ export function createMessageRuntimeModule(ctx: {
     status?: string
     summary?: string
     preview?: { media_type?: string; mime?: string; data_uri?: string }
-    approval_mark?: { mode: 'llm' | 'jev'; approved: boolean; reason: string }
+    approval_mark?: { mode: ToolApprovalMarkMode; approved: boolean; reason: string }
     result_truncated?: boolean
   }) {
     if (isHistoryAnchored(sessionId)) return

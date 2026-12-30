@@ -7,7 +7,7 @@ import { FILE_OP_CAPABILITIES } from '../local/file-ops';
 import { resolveDeviceIdentity, type DeviceIdentity } from '../local/device-identity';
 import { ensureDefaultWorkspace } from '../local/paths';
 import { TerminalHost, type TerminalHostOptions } from '../local/terminal-host';
-import { DEFAULT_REMOTE_APPROVAL_TIMEOUT_MS, type ApprovalPolicy } from '../local/approval';
+import { DEFAULT_REMOTE_APPROVAL_TIMEOUT_MS, isExecutorAutoApprovePolicy, type ApprovalPolicy } from '../local/approval';
 import { EXIT } from '../util/exit-codes';
 
 /** 不按 sessionId 过滤、直接交给唯一 LocalExecutor 的事件。 */
@@ -113,6 +113,9 @@ export async function cmdLocal(ctx: ChatContext, hooks: DaemonHooks = {}): Promi
     },
     ...(hooks.getDevice ? { getDevice: hooks.getDevice } : {}),
     capabilities: [...FILE_OP_CAPABILITIES, 'local_multi_session'],
+    // 整体自动放行（--yolo/--force 且未开 --strict-danger-check）时向服务端自述，
+    // 服务端据此不再登记人工审批（2026-12-30）
+    approvalPolicy: isExecutorAutoApprovePolicy(policy) ? 'yolo' : null,
   };
   const ws = hooks.createWs?.(wsOpts) ?? new WsClient(wsOpts);
   const executor = new LocalExecutor({

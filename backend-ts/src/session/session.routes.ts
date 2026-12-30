@@ -100,6 +100,11 @@ export interface SessionRouteDeps {
    */
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
   /**
+   * 当前执行连接是否整体自动放行（auth approvalPolicy === 'yolo'，2026-12-30）：
+   * 会话 VO 的 executorAutoApprove 快照用；缺省 / 未绑定 / 离线为 null。
+   */
+  getExecutorAutoApprove?: (userId: number, deviceId: string) => boolean | null;
+  /**
    * 绑定设备的终端主机可用性（技术方案 2026-11-18 §4.5）。与 hasDeviceConnection 一样
    * 回调注入；缺省 / 未绑定 / 离线 / 宽限中为 null（前端不据此禁用，点击由 REST 给具体文案）。
    */
@@ -349,6 +354,14 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
       } else {
         const type = readExecutor(ownerId, deviceId);
         vo.executorClientType = type === 'electron' || type === 'cli' ? type : null;
+      }
+      const readAutoApprove = deps.getExecutorAutoApprove;
+      if (readAutoApprove == null || deviceId == null || deviceId === '' || ownerId == null) {
+        vo.executorAutoApprove = null;
+      } else {
+        // 回调返回 boolean | null：设备离线 / 无执行连接即 null（与 session_created 同口径，
+        // 序列化时省略），不要把它压成 false
+        vo.executorAutoApprove = readAutoApprove(ownerId, deviceId);
       }
       const readHost = deps.getTerminalHost;
       if (readHost == null || deviceId == null || deviceId === '' || ownerId == null

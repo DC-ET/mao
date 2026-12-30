@@ -745,6 +745,26 @@ describe('sendToFileCapableDevice（文件代理分层投递，技术方案 2026
     registry.unregister(socket);
     expect(registry.hasCapability(socket, 'file_op')).toBe(false);
   });
+
+  it('storesConnectionApprovalPolicyPerSocketAndClearsIt', () => {
+    const socket = mockSocket('ws-yolo');
+    const plain = mockSocket('ws-plain');
+    registry.register(socket, 7, 'cli', undefined, true, DEVICE, undefined, null, false, 'yolo');
+    expect(registry.getConnectionApprovalPolicy(socket)).toBe('yolo');
+    expect(registry.isConnectionAutoApprove(socket)).toBe(true);
+    // 缺省不带 / 同 socket 重复注册不带：清掉旧策略，不跨重连粘滞
+    registry.register(plain, 7, 'cli', undefined, true, DEVICE);
+    expect(registry.getConnectionApprovalPolicy(plain)).toBeNull();
+    expect(registry.isConnectionAutoApprove(plain)).toBe(false);
+    registry.register(socket, 7, 'cli', undefined, true, DEVICE);
+    expect(registry.isConnectionAutoApprove(socket)).toBe(false);
+    registry.register(socket, 7, 'cli', undefined, true, DEVICE, undefined, null, false, 'yolo');
+    registry.unregister(socket);
+    expect(registry.getConnectionApprovalPolicy(socket)).toBeNull();
+    expect(registry.isConnectionAutoApprove(socket)).toBe(false);
+    expect(registry.getConnectionApprovalPolicy(null)).toBeNull();
+    expect(registry.isConnectionAutoApprove(undefined)).toBe(false);
+  });
 });
 
 describe('StreamingWsRegistry.sendToClientTypes', () => {

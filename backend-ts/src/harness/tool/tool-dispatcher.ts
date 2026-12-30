@@ -390,16 +390,17 @@ export class ToolDispatcher {
             mode: 'rule', approved: true, reason: `规则放行：${hit.ruleValue}`, ruleId: hit.ruleId,
           };
           if (toolName === 'shell' && this.backgroundTaskManager && isLocalShellAsyncExec(argumentsJson)) {
+            const shellOutcome = await this.dispatchLocalShellAsync(argumentsJson, sessionId, workspace, false, null, null);
             return {
-              raw: await this.dispatchLocalShellAsync(argumentsJson, sessionId, workspace, false, null, null),
+              raw: shellOutcome.raw,
               llmVerdict: null,
               approvalMark,
             };
           }
           return {
-            raw: await this.localToolExecutor.execute(
+            raw: (await this.localToolExecutor.executeWithMeta(
               sessionId, effectiveToolName, executeArgumentsJson, workspace, false, null,
-            ),
+            )).raw,
             llmVerdict: null,
             approvalMark,
           };
@@ -421,20 +422,23 @@ export class ToolDispatcher {
         ? await rules.buildHint(effectiveToolName, argumentsJson)
         : null;
       if (toolName === 'shell' && this.backgroundTaskManager && isLocalShellAsyncExec(argumentsJson)) {
+        const shellOutcome = await this.dispatchLocalShellAsync(
+          argumentsJson, sessionId, workspace, decision.needApproval, decision.dangerReason, approvalHint,
+        );
         return {
-          raw: await this.dispatchLocalShellAsync(
-            argumentsJson, sessionId, workspace, decision.needApproval, decision.dangerReason, approvalHint,
-          ),
+          raw: shellOutcome.raw,
           llmVerdict: decision.llmVerdict ?? null,
+          approvalMark: shellOutcome.approvalMark,
         };
       }
+      const executed = await this.localToolExecutor.executeWithMeta(
+        sessionId, effectiveToolName, executeArgumentsJson, workspace, decision.needApproval, decision.dangerReason,
+        ...(approvalHint ? [approvalHint] : []),
+      );
       return {
-        // 无 hint 时保持 6 参调用形态（旧行为字节级不变，审批 spec 的精确参数断言不受影响）
-        raw: await this.localToolExecutor.execute(
-          sessionId, effectiveToolName, executeArgumentsJson, workspace, decision.needApproval, decision.dangerReason,
-          ...(approvalHint ? [approvalHint] : []),
-        ),
+        raw: executed.raw,
         llmVerdict: decision.llmVerdict ?? null,
+        approvalMark: executed.approvalMark,
       };
     }
 
@@ -750,19 +754,23 @@ export class ToolDispatcher {
     needApproval: boolean,
     dangerReason: string | null,
     approvalHint: ApprovalHint | null = null,
-  ): Promise<string> {
+  ): Promise<{ raw: string; approvalMark: ToolApprovalMark | null }> {
     if (!(await this.localToolSessionRegistry.isConnected(sessionId))) {
-      return JSON.stringify({
-        error: LOCAL_CLIENT_OFFLINE_TOOL_ERROR,
-      });
+      return {
+        raw: JSON.stringify({
+          error: LOCAL_CLIENT_OFFLINE_TOOL_ERROR,
+        }),
+        approvalMark: null,
+      };
     }
-    const startResult = await this.localToolExecutor.execute(
+    const start = await this.localToolExecutor.executeWithMeta(
       sessionId, 'shell', argumentsJson, workspace, needApproval, dangerReason,
       ...(approvalHint ? [approvalHint] : []),
     );
+    const startResult = start.raw;
     const parsed = parseObject(startResult);
     if (!parsed || parsed.error || parsed.async !== true || typeof parsed.session_id !== 'string' || parsed.session_id.trim() === '') {
-      return startResult;
+      return { raw: startResult, approvalMark: start.approvalMark };
     }
     const shellId = parsed.session_id;
     // 桌面端的 await_async 默认 yield 是它自己的值，必须把本次调用的等待语义透传过去
@@ -778,13 +786,16 @@ export class ToolDispatcher {
       // 桌面端返回的是结构化 JSON（exit_code/completed/output），原样交给后台任务管理器归一化
       return awaited;
     });
-    return JSON.stringify({
-      async: true,
-      task_id: taskId,
-      session_id: shellId,
-      output_file: parsed.output_file ?? null,
-      message: typeof parsed.message === 'string' ? parsed.message : '命令已提交到后台执行。',
-    });
+    return {
+      raw: JSON.stringify({
+        async: true,
+        task_id: taskId,
+        session_id: shellId,
+        output_file: parsed.output_file ?? null,
+        message: typeof parsed.message === 'string' ? parsed.message : '命令已提交到后台执行。',
+      }),
+      approvalMark: start.approvalMark,
+    };
   }
 }
 

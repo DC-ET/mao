@@ -323,6 +323,8 @@ export interface RouteDeps {
   hasDeviceConnection?: (userId: number, deviceId: string) => boolean;
   /** 当前执行连接的 clientType（electron / cli）；会话 VO 的 executorClientType 快照用。 */
   getExecutorClientType?: (userId: number, deviceId: string) => string | null;
+  /** 当前执行连接是否整体自动放行（--yolo，2026-12-30）；会话 VO 的 executorAutoApprove 快照用。 */
+  getExecutorAutoApprove?: (userId: number, deviceId: string) => boolean | null;
   deviceService?: DeviceService;
   sharedWorkspaceService?: SharedWorkspaceService;
   treeSignalPublisher: SessionTreeSignalPublisher;
@@ -657,6 +659,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       existsSessionUnderWorkspace: (userId: number, path: string) => sessionRepo.existsSessionUnderWorkspace(userId, path),
       hasDeviceConnection: deps.hasDeviceConnection,
       getExecutorClientType: deps.getExecutorClientType,
+      getExecutorAutoApprove: deps.getExecutorAutoApprove,
       getTerminalHost: deps.getTerminalHost,
       deviceService: deps.deviceService,
       userLookup: { findByIds: (ids: number[]) => userRepo.findByIds(ids).then((users) => users.filter((u) => u.id != null).map((u) => ({ id: u.id!, username: u.username, displayName: u.displayName, avatarUrl: u.avatarUrl }))) },

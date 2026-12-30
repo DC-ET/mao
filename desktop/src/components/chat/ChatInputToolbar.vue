@@ -78,6 +78,7 @@
       <PermissionLevelSwitcher
         v-if="executionMode === 'LOCAL'"
         :current-level="permissionLevel"
+        :auto-approve="executorAutoApprove === true"
         :compact="isMobileViewport"
         @update:permission-level="$event => emit('update:permissionLevel', $event)"
       />
@@ -177,6 +178,7 @@ const props = defineProps<{
   cloudIndicatorLabel: string
   dirName: string
   permissionLevel: string
+  executorAutoApprove?: boolean
   modelId?: number
   waitingForSave: boolean
   loading: boolean
