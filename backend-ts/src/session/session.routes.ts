@@ -122,6 +122,11 @@ export interface SessionRouteDeps {
   /** REST 提交提问回答：内部与 WS 共用完成路径；缺省时新路由返回未装配错误。 */
   answerSessionQuestion?: (userId: number, sessionId: number, requestId: string, answers: unknown[]) => Promise<'answered' | 'not_pending'>;
   userLookup?: { findByIds(ids: number[]): Promise<Array<{ id: number; username?: string | null; displayName?: string | null; avatarUrl?: string | null }>> };
+  /**
+   * PATCH 改标题后按用户广播 `session_title_updated`（与 SessionTitleService 同名同载荷口径），
+   * 让已打开该会话的其它端即时同步，不等重新拉列表。缺省（路由单测 / 旧装配）不推送。
+   */
+  notifySessionTitleUpdated?: (userId: number, sessionId: number, data: Record<string, unknown>) => void;
 }
 
 interface CreateSessionRequest {
@@ -975,6 +980,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDe
     const modelId = parseEntityId(body.modelId);
     if (modelId != null) await sessionService.updateModelId(id, modelId);
     const updated = await sessionService.getSession(id);
+    if (body.title != null) {
+      deps.notifySessionTitleUpdated?.(userId, id, {
+        title: updated.title ?? body.title,
+        parentSessionId: updated.parentSessionId ?? null,
+        sessionType: updated.sessionType ?? 'NORMAL',
+      });
+    }
     const vos = await enrichSessions([updated], userId);
     return sendOk(reply, vos[0]);
   });

@@ -142,13 +142,15 @@ function psSingleQuote(value) {
 
 /**
  * Windows 宿主没有 bash；Git Bash 的工作目录/路径语义与 cmd 不一致，按需求走 PowerShell。
- * 命令经 stdin 逐条喂给常驻宿主，与 bash --norc --noprofile 等价。
+ * 命令经 stdin 逐条喂给常驻宿主，与 bash --norc --noprofile 等价。注意 `powershell.exe -Command -`
+ * 按控制台代码页（中文 Windows 是 936/GBK）解码 stdin，而 Node 写进来的是 UTF-8：中文命令（如
+ * `--title "发布 …"`）会被按 GBK 解成乱码再执行。先经 cmd 把控制台切到 65001 再拉起 PowerShell。
  */
 function resolveShellProtocol() {
   if (isWindowsPlatform()) {
     return {
-      command: 'powershell.exe',
-      args: ['-NoProfile', '-NonInteractive', '-Command', '-'],
+      command: 'cmd.exe',
+      args: ['/d', '/s', '/c', 'chcp 65001 >nul & powershell.exe -NoProfile -NonInteractive -Command -'],
       isPowerShell: true,
       /** 命令执行完打印「结束标记 + 退出码」；标记与退出码必须合成单个字符串参数，否则会被各输出一行。 */
       commandDone: (marker) =>
@@ -157,7 +159,7 @@ function resolveShellProtocol() {
       chdir: (dir) => 'Set-Location -LiteralPath ' + psSingleQuote(dir),
       envSet: (name, value) => `$env:${name} = ${psSingleQuote(value)}`,
       envUnset: (name) => `Remove-Item Env:${name} -ErrorAction SilentlyContinue`,
-      /** 重定向输出下宿主默认用 OEM 代码页写 stdout（中文系统常为 GBK），先切 UTF-8。 */
+      /** 重定向输出下宿主默认用 OEM 代码页写 stdout（中文系统常为 GBK），先切 UTF-8；stdin 解码见 resolveShellProtocol 的 chcp。 */
       initScript:
         '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); ' +
         '$OutputEncoding = New-Object System.Text.UTF8Encoding($false)',

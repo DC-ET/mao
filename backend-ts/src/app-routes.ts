@@ -209,6 +209,7 @@ import { registerFeishuBotRoutes } from './feishu/admin.routes.js';
 import { registerFeishuBindingRoutes } from './feishu/binding.routes.js';
 import { registerTaskNotificationPreferenceRoutes } from './notification/task/preference.routes.js';
 import { attachWebSocket } from './session/ws/attach-websocket.js';
+import { wsEvent } from './session/ws/ws-event.js';
 
 export interface RouteDeps {
   app: FastifyInstance;
@@ -647,6 +648,11 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       answerSessionQuestion: (userId, sessionId, requestId, answers) =>
         wsHandler.completeAskUserQuestions(sessionId, requestId, answers, userId),
       treeSignalPublisher,
+      // 与 SessionTitleService 的 session_title_updated 同一事件：PATCH 改名后其它端即时更新标题
+      notifySessionTitleUpdated: deps.preferenceEventRegistry
+        ? (userId, sessionId, data) =>
+            deps.preferenceEventRegistry!.send(userId, wsEvent('session_title_updated', sessionId, data))
+        : undefined,
       existsSessionUnderWorkspace: (userId: number, path: string) => sessionRepo.existsSessionUnderWorkspace(userId, path),
       hasDeviceConnection: deps.hasDeviceConnection,
       getExecutorClientType: deps.getExecutorClientType,

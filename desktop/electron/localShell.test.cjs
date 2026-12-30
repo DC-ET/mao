@@ -699,3 +699,17 @@ test('prepareRelayShellPrompt：不支持的 shell 原样返回，cleanup 对 nu
   assert.doesNotThrow(() => cleanupRelayShellPrompt(null))
   assert.doesNotThrow(() => cleanupRelayShellPrompt(undefined))
 })
+
+test('exec 中文命令经 stdin 传给 PowerShell 不乱码（Windows stdin 按 UTF-8 解码）', async (t) => {
+  const { runtime, dir } = createRuntime(t)
+  const payload = '发布 0.0.547 Mac 客户端到 GitHub Release'
+  const command = process.platform === 'win32'
+    ? `node -e "process.stdout.write(process.argv[1])" "${payload}"`
+    : `node -e 'process.stdout.write(process.argv[1])' '${payload}'`
+  const result = await runtime.handle(
+    { command },
+    { conversationId: 41, workspace: dir, needApproval: false },
+  )
+  assert.equal(result.exit_code, 0)
+  assert.equal(result.output.trim(), payload)
+})

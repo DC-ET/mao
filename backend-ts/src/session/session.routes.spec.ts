@@ -56,6 +56,7 @@ describe('session and admin routes', () => {
     pendingQuestions?: PendingAskQuestion[];
     sendSessionMessage?: (input: { userId: number; sessionId: number; data: Record<string, unknown>; clearTodos?: boolean }) => Promise<unknown>;
     answerSessionQuestion?: (userId: number, sessionId: number, requestId: string, answers: unknown[]) => Promise<'answered' | 'not_pending'>;
+    notifySessionTitleUpdated?: (userId: number, sessionId: number, data: Record<string, unknown>) => void;
   } = {}) {
     const fastify = Fastify();
     fastify.setErrorHandler(handleError);
@@ -168,6 +169,7 @@ describe('session and admin routes', () => {
       ok: true, sessionId: input.sessionId, eventId: null, messageId: 5, executionId: 'exec-1', queued: false,
     }));
     const answerSessionQuestion = options.answerSessionQuestion ?? vi.fn(async () => 'answered' as const);
+    const notifySessionTitleUpdated = options.notifySessionTitleUpdated ?? vi.fn();
     registerSessionRoutes(fastify, {
       sessionService,
       agentLookup,
@@ -190,6 +192,7 @@ describe('session and admin routes', () => {
       askUserQuestionsRegistry: questionRegistry,
       sendSessionMessage: sendSessionMessage as never,
       answerSessionQuestion,
+      notifySessionTitleUpdated,
     });
     registerAdminSessionRoutes(fastify, {
       sessionService,
@@ -214,8 +217,24 @@ describe('session and admin routes', () => {
       })),
     } as unknown as UploadTicketService;
     registerUploadTicketRoutes(fastify, { uploadTicketService });
-    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, activityService, root, questionRegistry, sendSessionMessage, answerSessionQuestion };
+    return { fastify, sessionService, uploadTicketService, compactionEvents: compactionEventService, compactionRecordService, runTraceService, runTraceRecordService, activityService, root, questionRegistry, sendSessionMessage, answerSessionQuestion, notifySessionTitleUpdated };
   }
+
+  it('PATCH 改标题后向本人广播 session_title_updated，别端缓存同步', async () => {
+    const notifySessionTitleUpdated = vi.fn();
+    const { fastify, sessionService } = await app({ notifySessionTitleUpdated });
+    vi.mocked(sessionService.getSession).mockResolvedValue(
+      session({ title: '新标题', sessionType: 'SIDE_TASK', parentSessionId: 5 }) as never,
+    );
+    const res = await fastify.inject({ method: 'PATCH', url: '/v1/sessions/1', payload: { title: '新标题' } });
+    expect(res.statusCode).toBe(200);
+    expect(vi.mocked(sessionService.updateTitle)).toHaveBeenCalledWith(1, '新标题');
+    expect(notifySessionTitleUpdated).toHaveBeenCalledWith(7, 1, {
+      title: '新标题',
+      parentSessionId: 5,
+      sessionType: 'SIDE_TASK',
+    });
+  });
 
   it('covers session rest endpoints', async () => {
     const { fastify, sessionService } = await app();
