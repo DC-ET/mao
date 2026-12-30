@@ -241,7 +241,7 @@ import {
   type FileRangeQuotePayload,
   type ReplyQuote,
 } from '../../utils/selection-quote'
-import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, sharedWorkspaceIdFromOptionValue, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
+import { cloudWorkspaceIndicator, channelWorkspaceLabel, extractGitRepoSlug, gitSlugCollidesWithProject, isHttpsGitUrl, localWorkspaceLabel, sharedWorkspaceIdFromOptionValue, validateProjectSlug, workspaceTailLabel } from '../../utils/cloud-project'
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
 import { getUploadConfig } from '../../utils/storageMode'
@@ -444,6 +444,10 @@ const dirName = computed(() => {
       groupAliases.value,
     )
     if (channelLabel) return channelLabel
+  }
+  // LOCAL 本地目录与工作区选择器同口径：任务面板分组别名优先，回落路径末段。
+  if (props.executionMode === 'LOCAL') {
+    return localWorkspaceLabel(props.workspace, sessionStore.selectedLocalDeviceId, groupAliases.value)
   }
   return workspaceTailLabel(props.workspace)
 })

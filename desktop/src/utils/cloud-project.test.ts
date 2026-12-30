@@ -23,6 +23,7 @@ import {
   isSignalGroupKey,
   sortCloudWorkspaceOptions,
   isWeixinGroupSession,
+  localWorkspaceLabel,
   TEMP_WORKSPACE_GROUP_KEY,
   newTaskWorkspaceFromSession,
   newTaskWorkspacePrefill,
@@ -247,6 +248,27 @@ describe('workspaceTailLabel', () => {
   it('extracts last segment from Windows paths with backslashes', () => {
     expect(workspaceTailLabel('D:\\projects\\aiprojects')).toBe('aiprojects')
     expect(workspaceTailLabel('C:\\Users\\me\\code')).toBe('code')
+  })
+})
+
+describe('localWorkspaceLabel（LOCAL 工作区展示名）', () => {
+  const ws = 'D:\\Projects\\workspace'
+
+  it('按当前选中设备命中任务面板分组别名', () => {
+    expect(localWorkspaceLabel(ws, 'dev-win', { [`LOCAL_DEV:dev-win:${ws}`]: 'Mao' })).toBe('Mao')
+  })
+
+  it('设备未选中或别名挂在别的设备下时回退同路径扫描', () => {
+    const aliases = { [`LOCAL_DEV:dev-win:${ws}`]: 'Mao' }
+    expect(localWorkspaceLabel(ws, null, aliases)).toBe('Mao')
+    expect(localWorkspaceLabel(ws, 'dev-other', aliases)).toBe('Mao')
+    expect(localWorkspaceLabel(ws, undefined, { [`LOCAL:${ws}`]: 'Mao' })).toBe('Mao')
+  })
+
+  it('别名缺失或全为空白时回落路径末段，空路径返回空串', () => {
+    expect(localWorkspaceLabel(ws, 'dev-win', {})).toBe('workspace')
+    expect(localWorkspaceLabel(ws, 'dev-win', { [`LOCAL_DEV:dev-win:${ws}`]: '   ' })).toBe('workspace')
+    expect(localWorkspaceLabel('', 'dev-win', {})).toBe('')
   })
 })
 

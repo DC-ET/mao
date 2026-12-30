@@ -454,6 +454,31 @@ export function workspaceTailLabel(workspace: string): string {
   return parts[parts.length - 1] || workspace
 }
 
+/**
+ * LOCAL 工作区展示名：任务面板分组别名 > 路径末段（与工作区选择器同一事实源）。
+ * 分组 key 与任务面板一致用 localGroupKey：先按当前选中设备拼 key，未命中再回退
+ * 未绑定分组与同路径的已绑定设备分组（输入区未必知道会话绑定的设备 id）。
+ */
+export function localWorkspaceLabel(
+  workspace: string,
+  deviceId: string | null | undefined,
+  aliases: Record<string, string>,
+): string {
+  const trimmed = workspace.trim()
+  if (!trimmed) return ''
+  const direct = aliases[localGroupKey(trimmed, deviceId)]?.trim()
+  if (direct) return direct
+  const unbound = aliases[localGroupKey(trimmed, null)]?.trim()
+  if (unbound) return unbound
+  for (const [key, alias] of Object.entries(aliases)) {
+    const value = alias?.trim()
+    if (!value) continue
+    const parsed = parseLocalGroupKey(key)
+    if (parsed && parsed.workspace.trim() === trimmed) return value
+  }
+  return workspaceTailLabel(trimmed)
+}
+
 function localGroupLabel(key: string): string | null {
   const parsed = parseLocalGroupKey(key)
   if (!parsed) return null

@@ -148,6 +148,7 @@ import {
   extractGitRepoSlug,
   isChannelWorkspacePath,
   isHttpsGitUrl,
+  localWorkspaceLabel,
   sharedWorkspaceIdFromOptionValue,
   validateProjectSlug,
   workspaceTailLabel,
@@ -155,7 +156,7 @@ import {
 import { channelLabelsVersion } from '../../utils/channel-labels'
 import { sharedWorkspaceNamesVersion } from '../../utils/sharedWorkspaceNames'
 import { useTaskPanelPrefs } from '../../composables/useTaskPanelPrefs'
-import type { CloudProject, LocalWorkspaceSummary } from '../../stores/session'
+import { useSessionStore, type CloudProject, type LocalWorkspaceSummary } from '../../stores/session'
 import WorkspaceConfigFields from './WorkspaceConfigFields.vue'
 import WorkspacePanel from './WorkspacePanel.vue'
 
@@ -206,6 +207,7 @@ const configVisible = ref(false)
 
 // 通道工作区（飞书/钉钉群/私聊）的展示名与任务面板分组别名保持一致：
 // 用户在左侧重命名后，输入区芯片同步更新；无别名回落「飞书群2·oc_xxx」推导名。
+const sessionStore = useSessionStore()
 const { groupAliases, loadPrefs } = useTaskPanelPrefs()
 void loadPrefs()
 
@@ -242,8 +244,7 @@ const displayLabel = computed(() => {
   }
   if (props.executionMode === 'LOCAL') {
     if (!props.workspace) return '选择目录'
-    const parts = props.workspace.replace(/\\/g, '/').split('/').filter(Boolean)
-    return parts[parts.length - 1] || props.workspace
+    return localWorkspaceLabel(props.workspace, sessionStore.selectedLocalDeviceId, groupAliases.value)
   }
   // 新建态带入的显式工作区（总览「用于新任务」/ 通道会话沿用）：展示目录名。cloudWorkspaceIndicator
   // 对非 projects 路径只会给泛称「临时工作区」，区分不出具体目录
