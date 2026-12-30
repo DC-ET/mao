@@ -8,6 +8,7 @@ import type { WorkspaceBrowseService } from './workspace-browse.service.js';
 import type { WorkspaceGitService } from './workspace-git.service.js';
 import type { GitCommitMessageService } from './git-commit-message.service.js';
 import type { GitWriteOperationService } from './git-write-operation.service.js';
+import type { LocalWorkspaceGitService } from './local-workspace-git.service.js';
 import type { SessionService } from '../session/session.service.js';
 import type { PathSandbox } from '../harness/safety/path-sandbox.js';
 import type { WorkspaceWriteService } from './workspace-write.service.js';
@@ -462,7 +463,7 @@ describe('file routes', () => {
     await app.close();
   });
 
-  it('gitManagerEndpointsRejectLocalSessionsAndMissingParams', async () => {
+  it('gitManagerEndpointsRouteLocalToProxyAndKeepCloud', async () => {
     const app = Fastify();
     app.setErrorHandler(handleError);
     app.addHook('preHandler', (req, _r, done) => {
@@ -484,6 +485,23 @@ describe('file routes', () => {
       compareBranches: vi.fn(async () => ({ base: 'main', target: 'feature', aheadCount: 1, behindCount: 0, files: [] })),
       compareBranchFileDiff: vi.fn(async () => ({ path: 'a', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
     } as unknown as WorkspaceGitService;
+    const localWorkspaceGitService = {
+      getLog: vi.fn(async () => [{ hash: 'local-h', shortHash: 'local-h', title: 't', author: 'a', date: 'd', parents: [] }]),
+      getCommitFiles: vi.fn(async () => ({ hash: 'local-h', files: [] })),
+      getCommitFileDiff: vi.fn(async () => ({ path: 'a', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      getBranches: vi.fn(async () => [{ name: 'local-main', isCurrent: true, isRemote: false }]),
+      getStashes: vi.fn(async () => [{ ref: 'stash@{0}', message: 'm', date: 'd' }]),
+      getRemotes: vi.fn(async () => [{ name: 'origin', fetchUrl: 'u', pushUrl: 'u' }]),
+      compareBranches: vi.fn(async () => ({ base: 'main', target: 'feature', aheadCount: 1, behindCount: 0, files: [] })),
+      compareBranchFileDiff: vi.fn(async () => ({ path: 'a', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      fetchRemote: vi.fn(async () => ({ success: true, operation: 'fetch', message: '远端已更新' })),
+      switchBranch: vi.fn(async () => ({ success: true, operation: 'switch', branch: 'main' })),
+      stashOp: vi.fn(async () => ({ success: true, operation: 'stash', message: '已应用 stash@{0}' })),
+      generateCommitMessage: vi.fn(async () => ({ title: 'feat: local', message: 'feat: local\n\n- y' })),
+      discard: vi.fn(async () => ({ success: true, operation: 'discard', message: '已撤销 a.txt 的改动' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'stage', message: '已暂存 1 个文件' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'unstage', message: '已取消暂存 1 个文件' })),
+    } as unknown as LocalWorkspaceGitService;
     const gitWriteOperationService = {
       fetchRemote: vi.fn(async () => ({ success: true, operation: 'fetch', message: '远端已更新' })),
       switchBranch: vi.fn(async () => ({ success: true, operation: 'switch', branch: 'main' })),
@@ -499,6 +517,7 @@ describe('file routes', () => {
       workspaceGitService,
       gitCommitMessageService: {} as GitCommitMessageService,
       gitWriteOperationService,
+      localWorkspaceGitService,
       workspaceWriteService: {} as WorkspaceWriteService,
       pathSandbox: { getWorkspaceRoot: () => '/tmp' } as PathSandbox,
       runtimeDataResolver: new RuntimeDataResolver(useTmpDir('mao-route-gitmgr-'), '/tmp/home'),
@@ -506,34 +525,30 @@ describe('file routes', () => {
     const get = async (url: string) => JSON.parse((await app.inject({ method: 'GET', url })).body);
     const post = async (url: string, payload: object) => JSON.parse((await app.inject({ method: 'POST', url, payload })).body);
 
-    // 新端点族只服务 CLOUD：LOCAL 会话一律拒绝（LOCAL 走 Electron IPC）
-    for (const url of [
-      '/v1/files/workspace-git-log?sessionId=2',
-      '/v1/files/workspace-git-commit?sessionId=2&hash=abc1234',
-      '/v1/files/workspace-git-commit-file-diff?sessionId=2&hash=abc1234&path=a',
-      '/v1/files/workspace-git-branches?sessionId=2',
-      '/v1/files/workspace-git-stashes?sessionId=2',
-      '/v1/files/workspace-git-remotes?sessionId=2',
-      '/v1/files/workspace-git-branch-compare?sessionId=2&base=main&target=feature',
-      '/v1/files/workspace-git-branch-compare-file-diff?sessionId=2&base=main&target=feature&path=a',
-    ]) {
-      const body = await get(url);
-      expect(body.code).not.toBe(0);
-      expect(body.message).toContain('本地模式不支持');
-    }
-    for (const [url, payload] of [
-      ['/v1/files/workspace-git-fetch', { sessionId: 2 }],
-      ['/v1/files/workspace-git-switch-branch', { sessionId: 2, branch: 'main' }],
-      ['/v1/files/workspace-git-stash', { sessionId: 2, action: 'apply', ref: 'stash@{0}' }],
-      ['/v1/files/workspace-git-commit-message', { sessionId: 2 }],
-      ['/v1/files/workspace-git-discard', { sessionId: 2, paths: ['a.txt'] }],
-      ['/v1/files/workspace-git-stage', { sessionId: 2, paths: ['a.txt'] }],
-      ['/v1/files/workspace-git-unstage', { sessionId: 2, paths: ['a.txt'] }],
-    ] as const) {
-      const body = await post(url, payload);
-      expect(body.code).not.toBe(0);
-      expect(body.message).toContain('本地模式不支持');
-    }
+    // LOCAL 会话分流到 localWorkspaceGitService（技术方案 2026-12-30），绝不调用服务端 workspaceGitService
+    expect((await get('/v1/files/workspace-git-log?sessionId=2')).data[0].hash).toBe('local-h');
+    expect((await get('/v1/files/workspace-git-commit?sessionId=2&hash=abc1234')).data.hash).toBe('local-h');
+    expect((await get('/v1/files/workspace-git-commit-file-diff?sessionId=2&hash=abc1234&path=a')).data.path).toBe('a');
+    expect((await get('/v1/files/workspace-git-branches?sessionId=2')).data[0].name).toBe('local-main');
+    expect((await get('/v1/files/workspace-git-stashes?sessionId=2')).data[0].ref).toBe('stash@{0}');
+    expect((await get('/v1/files/workspace-git-remotes?sessionId=2')).data[0].name).toBe('origin');
+    expect((await get('/v1/files/workspace-git-branch-compare?sessionId=2&base=main&target=feature')).data.aheadCount).toBe(1);
+    expect((await get('/v1/files/workspace-git-branch-compare-file-diff?sessionId=2&base=main&target=feature&path=a')).data.path).toBe('a');
+    expect((await post('/v1/files/workspace-git-fetch', { sessionId: 2 })).data.message).toBe('远端已更新');
+    expect((await post('/v1/files/workspace-git-switch-branch', { sessionId: 2, branch: 'main' })).data.branch).toBe('main');
+    expect((await post('/v1/files/workspace-git-stash', { sessionId: 2, action: 'apply', ref: 'stash@{0}' })).data.message).toBe('已应用 stash@{0}');
+    expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 2 })).data.title).toBe('feat: local');
+    expect((await post('/v1/files/workspace-git-discard', { sessionId: 2, paths: ['a.txt'] })).data.operation).toBe('discard');
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 2, paths: ['a.txt'] })).data.operation).toBe('stage');
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 2, paths: ['a.txt'] })).data.operation).toBe('unstage');
+    expect(vi.mocked(localWorkspaceGitService.getLog)).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 2 }), undefined, expect.objectContaining({ allBranches: false }),
+    );
+    expect(vi.mocked(localWorkspaceGitService.switchBranch).mock.calls.at(-1)?.[2]).toBe('main');
+    expect(vi.mocked(localWorkspaceGitService.generateCommitMessage).mock.calls.at(-1)?.[2]).toBe(7);
+    expect(vi.mocked(gitWriteOperationService.fetchRemote)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.stage)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getLog)).not.toHaveBeenCalled();
 
     // 缺 sessionId / 缺必填参数
     expect((await get('/v1/files/workspace-git-log')).code).not.toBe(0);
@@ -588,6 +603,144 @@ describe('file routes', () => {
     expect((await post('/v1/files/workspace-git-unstage', { sessionId: 1, paths: null })).data.operation).toBe('unstage');
     expect(vi.mocked(gitWriteOperationService.unstage).mock.calls.at(-1)).toEqual([expect.anything(), undefined, null]);
 
+    await app.close();
+  });
+
+  it('routesAllLocalGitEndpointsToLocalWorkspaceGitService', async () => {
+    const app = Fastify();
+    app.setErrorHandler(handleError);
+    app.addHook('preHandler', (req, _r, done) => {
+      req.userId = 7;
+      done();
+    });
+    const localSession = { id: 2, userId: 7, workspace: 'D:\\ws-local', executionMode: 'LOCAL' };
+    const sessionService = { getSession: vi.fn(async () => localSession) } as unknown as SessionService;
+    const workspaceGitService = {
+      listRepos: vi.fn(async () => ({ isRootGit: false, repos: [{ name: 'cloud' }] })),
+      getStatus: vi.fn(async () => ({ isGit: false, cloud: true })),
+      getFileDiff: vi.fn(async () => ({ path: 'cloud', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      getLog: vi.fn(async () => [{ hash: 'cloud' }]),
+      getCommitFiles: vi.fn(async () => ({ hash: 'cloud', files: [] })),
+      getCommitFileDiff: vi.fn(async () => ({ path: 'cloud', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      getBranches: vi.fn(async () => []),
+      getStashes: vi.fn(async () => []),
+      getRemotes: vi.fn(async () => []),
+      compareBranches: vi.fn(async () => ({ base: 'main', target: 'feature', aheadCount: 9, behindCount: 0, files: [] })),
+      compareBranchFileDiff: vi.fn(async () => ({ path: 'cloud', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+    } as unknown as WorkspaceGitService;
+    const gitWriteOperationService = {
+      refreshRemoteStatus: vi.fn(async () => ({ isGit: false, cloud: true })),
+      commit: vi.fn(async () => ({ success: true, operation: 'cloud-commit' })),
+      generateCommitMessage: vi.fn(async () => ({ title: 'cloud', message: 'cloud' })),
+      pull: vi.fn(async () => ({ success: true, operation: 'cloud-pull' })),
+      push: vi.fn(async () => ({ success: true, operation: 'cloud-push' })),
+      fetchRemote: vi.fn(async () => ({ success: true, operation: 'cloud-fetch' })),
+      switchBranch: vi.fn(async () => ({ success: true, operation: 'cloud-switch' })),
+      stashOp: vi.fn(async () => ({ success: true, operation: 'cloud-stash' })),
+      discard: vi.fn(async () => ({ success: true, operation: 'cloud-discard' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'cloud-stage' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'cloud-unstage' })),
+      recordLocalActivity: vi.fn(),
+    } as unknown as GitWriteOperationService;
+    const local = {
+      listRepos: vi.fn(async () => ({ isRootGit: false, repos: [{ name: 'local' }] })),
+      getStatus: vi.fn(async () => ({ isGit: true, branch: 'local' })),
+      refreshRemoteStatus: vi.fn(async () => ({ isGit: true, branch: 'local-refreshed' })),
+      getFileDiff: vi.fn(async () => ({ path: 'local', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      getLog: vi.fn(async () => [{ hash: 'local' }]),
+      getCommitFiles: vi.fn(async () => ({ hash: 'local', files: [] })),
+      getCommitFileDiff: vi.fn(async () => ({ path: 'local', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      getBranches: vi.fn(async () => [{ name: 'local-main' }]),
+      getStashes: vi.fn(async () => []),
+      getRemotes: vi.fn(async () => []),
+      compareBranches: vi.fn(async () => ({ base: 'main', target: 'feature', aheadCount: 1, behindCount: 0, files: [] })),
+      compareBranchFileDiff: vi.fn(async () => ({ path: 'local', changeType: 'MODIFIED', beforeContent: '', afterContent: '' })),
+      commit: vi.fn(async () => ({ success: true, operation: 'local-commit' })),
+      generateCommitMessage: vi.fn(async () => ({ title: 'local-title', message: 'local-message' })),
+      pull: vi.fn(async () => ({ success: true, operation: 'local-pull' })),
+      push: vi.fn(async () => ({ success: true, operation: 'local-push' })),
+      fetchRemote: vi.fn(async () => ({ success: true, operation: 'local-fetch' })),
+      switchBranch: vi.fn(async () => ({ success: true, operation: 'local-switch' })),
+      stashOp: vi.fn(async () => ({ success: true, operation: 'local-stash' })),
+      discard: vi.fn(async () => ({ success: true, operation: 'local-discard' })),
+      stage: vi.fn(async () => ({ success: true, operation: 'local-stage' })),
+      unstage: vi.fn(async () => ({ success: true, operation: 'local-unstage' })),
+    } as unknown as LocalWorkspaceGitService;
+    registerFileRoutes(app, {
+      fileService: {} as FileService,
+      sessionService,
+      workspaceBrowseService: {} as WorkspaceBrowseService,
+      workspaceGitService,
+      gitCommitMessageService: { generate: vi.fn() } as unknown as GitCommitMessageService,
+      gitWriteOperationService,
+      localWorkspaceGitService: local,
+      workspaceWriteService: {} as WorkspaceWriteService,
+      pathSandbox: { getWorkspaceRoot: () => '/tmp' } as PathSandbox,
+      localFileFetchService: { fetch: vi.fn() },
+      runtimeDataResolver: new RuntimeDataResolver(useTmpDir('mao-route-git-local-'), '/tmp/home'),
+    });
+    const get = async (url: string) => JSON.parse((await app.inject({ method: 'GET', url })).body);
+    const post = async (url: string, payload: object) => JSON.parse((await app.inject({ method: 'POST', url, payload })).body);
+
+    expect((await get('/v1/files/workspace-git-repos?sessionId=2')).data.repos[0].name).toBe('local');
+    expect((await get('/v1/files/workspace-git-status?sessionId=2&repoPath=mao')).data.branch).toBe('local');
+    expect((await get('/v1/files/workspace-git-diff?sessionId=2&repoPath=mao&path=a.txt&scope=staged')).data.path).toBe('local');
+    expect((await post('/v1/files/workspace-git-refresh', { sessionId: 2, repoPath: 'mao' })).data.branch).toBe('local-refreshed');
+    expect((await post('/v1/files/workspace-git-commit', { sessionId: 2, repoPath: 'mao' })).data.operation).toBe('local-commit');
+    expect((await post('/v1/files/workspace-git-commit', { sessionId: 2, message: 'wip' })).data.operation).toBe('local-commit');
+    expect((await post('/v1/files/workspace-git-commit-message', { sessionId: 2 })).data.title).toBe('local-title');
+    expect((await post('/v1/files/workspace-git-pull', { sessionId: 2 })).data.operation).toBe('local-pull');
+    expect((await post('/v1/files/workspace-git-push', { sessionId: 2 })).data.operation).toBe('local-push');
+    expect((await post('/v1/files/workspace-git-fetch', { sessionId: 2 })).data.operation).toBe('local-fetch');
+    expect((await post('/v1/files/workspace-git-switch-branch', { sessionId: 2, branch: 'main' })).data.operation).toBe('local-switch');
+    expect((await post('/v1/files/workspace-git-stash', { sessionId: 2, action: 'apply', ref: 'stash@{0}' })).data.operation).toBe('local-stash');
+    expect((await post('/v1/files/workspace-git-discard', { sessionId: 2, paths: null, expectedDigest: 'd' })).data.operation).toBe('local-discard');
+    expect((await post('/v1/files/workspace-git-stage', { sessionId: 2, paths: ['a.txt'] })).data.operation).toBe('local-stage');
+    expect((await post('/v1/files/workspace-git-unstage', { sessionId: 2, paths: ['a.txt'] })).data.operation).toBe('local-unstage');
+    expect((await get('/v1/files/workspace-git-log?sessionId=2&repoPath=mao')).data[0].hash).toBe('local');
+    expect((await get('/v1/files/workspace-git-commit?sessionId=2&hash=abc1234')).data.hash).toBe('local');
+    expect((await get('/v1/files/workspace-git-commit-file-diff?sessionId=2&hash=abc1234&path=a.txt')).data.path).toBe('local');
+    expect((await get('/v1/files/workspace-git-branches?sessionId=2')).data[0].name).toBe('local-main');
+    expect((await get('/v1/files/workspace-git-stashes?sessionId=2')).data).toEqual([]);
+    expect((await get('/v1/files/workspace-git-remotes?sessionId=2')).data).toEqual([]);
+    expect((await get('/v1/files/workspace-git-branch-compare?sessionId=2&base=main&target=feature')).data.aheadCount).toBe(1);
+    expect((await get('/v1/files/workspace-git-branch-compare-file-diff?sessionId=2&base=main&target=feature&path=a.txt')).data.path).toBe('local');
+
+    expect(vi.mocked(local.getStatus)).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), 'mao');
+    expect(vi.mocked(local.getFileDiff).mock.calls.at(-1)?.[3]).toBe('staged');
+    expect(vi.mocked(local.commit).mock.calls.at(-1)?.[3]).toBe('all');
+    expect(vi.mocked(local.discard).mock.calls.at(-1)?.[2]).toBeNull();
+    expect(vi.mocked(local.stage).mock.calls.at(-1)?.[2]).toEqual(['a.txt']);
+    expect(vi.mocked(local.getLog).mock.calls.at(-1)?.[1]).toBe('mao');
+    expect(vi.mocked(local.generateCommitMessage).mock.calls.at(-1)?.[2]).toBe(7);
+
+    expect(vi.mocked(workspaceGitService.listRepos)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getStatus)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getFileDiff)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getLog)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getCommitFiles)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getCommitFileDiff)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getBranches)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getStashes)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.getRemotes)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.compareBranches)).not.toHaveBeenCalled();
+    expect(vi.mocked(workspaceGitService.compareBranchFileDiff)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.commit)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.generateCommitMessage)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.pull)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.push)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.fetchRemote)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.switchBranch)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.stashOp)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.discard)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.stage)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.unstage)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.refreshRemoteStatus)).not.toHaveBeenCalled();
+    expect(vi.mocked(gitWriteOperationService.recordLocalActivity)).not.toHaveBeenCalled();
+    expect(vi.mocked(local.listRepos)).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
+    expect(vi.mocked(local.refreshRemoteStatus)).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), 'mao');
+    expect(vi.mocked(local.pull)).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), undefined);
+    expect(vi.mocked(local.push)).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), undefined);
     await app.close();
   });
 

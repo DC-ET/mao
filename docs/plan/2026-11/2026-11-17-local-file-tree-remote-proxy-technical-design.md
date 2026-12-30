@@ -68,7 +68,7 @@
 - **不做二进制大文件远程预览 / 下载**：图片 data_uri、PDF、zip/xlsx 超过 WS 1MB 入站上限的传输需要分块或设备侧 HTTP 上报，P1 先用设备端尺寸护栏拒绝并提示（D8），P2 另议传输方案。
 - **不做 zip 打包下载**：设备端无 zip 原语（`list-directory` 只有逐条列举），`workspace-download-zip / download-multi-zip` 对 LOCAL 分支直接拒绝并提示不支持。
 - **不做未绑定会话的广播代理**：`target_device_id` 为空的存量会话，文件浏览返回明确引导文案（「请在桌面客户端打开一次完成登记」），不广播猜测执行端——文件浏览是展示性操作，读到错误机器的数据比报错更有害（与工具执行的广播回退语义刻意不同，D4）。
-- **不做 Git / 终端远程代理**：与 11-05 §9-3 同源，另行立项。git 端点的既有口径分两档、均维持不动：新端点族经 `requireOwnedCloudGitSession` 显式拒绝 LOCAL（`file.routes.ts:114-120`），早期 git 端点（git-repos/status/diff/refresh/commit/pull/push/activity，`:281-350`）无 LOCAL 防御（既有缺口，与本方案无关，不扩范围）。
+- **不做 Git / 终端远程代理**：与 11-05 §9-3 同源，另行立项。git 端点的既有口径分两档、均维持不动：新端点族经 `requireOwnedCloudGitSession` 显式拒绝 LOCAL（`file.routes.ts:114-120`），早期 git 端点（git-repos/status/diff/refresh/commit/pull/push/activity，`:281-350`）无 LOCAL 防御（既有缺口，与本方案无关，不扩范围）。Git 远程代理已于 [2026-12-30-local-git-remote-proxy-technical-design.md](../2026-12/2026-12-30-local-git-remote-proxy-technical-design.md) 另案落地（设备端执行 + `git_op` 能力位）。
 - **不做管理后台侧的 LOCAL 文件浏览**（`2026-10-15-admin-session-workspace-file-browser.md` 的 LOCAL 扩展），P2 另议。admin 现状安全：`admin-session-files.routes.ts` 的 `requireBrowsableSession`（`:40-42`）已显式拒绝 LOCAL（「本地执行会话的工作区在用户设备上，服务端不可浏览」），本方案不需要也不应触碰 admin 端点。
 - **零 DDL、零契约枚举变更**：不加表不加列（设备绑定 V186 已就绪），不改 `@mao/contracts`（新 WS 事件载荷为普通接口，非跨端枚举）。
 

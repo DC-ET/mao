@@ -168,6 +168,7 @@ import type { TerminalHostHandler } from './harness/terminal/terminal-host-handl
 import { WorkspaceWriteService } from './file/workspace-write.service.js';
 import { WorkspaceOverviewService } from './file/workspace-overview.service.js';
 import { LocalWorkspaceWriteService } from './file/local-workspace-write.service.js';
+import { LocalWorkspaceGitService } from './file/local-workspace-git.service.js';
 import {
   LOCAL_UPLOAD_TICKET_TTL_MS,
   LocalWorkspaceUploadService,
@@ -772,6 +773,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
     });
     const workspaceWrite = new WorkspaceWriteService(pathSandbox, activityService);
     const localWorkspaceWrite = new LocalWorkspaceWriteService(remoteFileProxy, activityService);
+    const localWorkspaceGit = new LocalWorkspaceGitService(remoteFileProxy, gitCommitMsg, gitWrite);
     const localUploadTickets = new SendDownloadTicketService(
       `${cfg.jwt.secret}:local-upload-staged`,
       LOCAL_UPLOAD_TICKET_TTL_MS,
@@ -803,6 +805,7 @@ export async function registerAllRoutes(deps: RouteDeps): Promise<void> {
       channelWorkspaceLabels,
       remoteFileProxyService: remoteFileProxy,
       localWorkspaceWriteService: localWorkspaceWrite,
+      localWorkspaceGitService: localWorkspaceGit,
       localWorkspaceUploadService: localWorkspaceUpload,
       localAttachmentUploadService: localAttachmentUpload,
       experienceDirForAgent,

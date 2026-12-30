@@ -142,3 +142,52 @@ describe('useStreamWS Electron auth device', () => {
     }
   })
 })
+
+describe('useStreamWS git_op capability', () => {
+  const GIT_BRIDGES = [
+    'gitRepos', 'gitStatus', 'refreshGitStatus', 'gitFileDiff', 'gitLog', 'gitCommitInput',
+    'gitCommit', 'gitPull', 'gitPush', 'gitFetch', 'gitSwitchBranch', 'gitStashOp',
+    'gitDiscard', 'gitStage', 'gitUnstage', 'gitBranches', 'gitStashes', 'gitRemotes',
+    'gitCommitFiles', 'gitCommitFileDiff', 'gitBranchCompare', 'gitBranchCompareFileDiff',
+  ]
+
+  it('declares git_op only when every git bridge exists', async () => {
+    const electronWindow = (globalThis as any).window
+    const full: Record<string, unknown> = { getDeviceInfo, getAppVersion }
+    for (const name of GIT_BRIDGES) full[name] = vi.fn()
+    const stub = new EventTarget() as unknown as Record<string, unknown>
+    stub.electronAPI = full
+    ;(globalThis as any).window = stub
+    try {
+      const { connect } = useStreamWS()
+      const pending = connect()
+      sockets[0].open()
+      await pending
+      await new Promise((r) => setTimeout(r, 0))
+      const auth = sockets[0].sent.find((m) => m.type === 'auth') as { capabilities?: string[] } | undefined
+      expect(auth?.capabilities).toContain('git_op')
+    } finally {
+      ;(globalThis as any).window = electronWindow
+    }
+  })
+
+  it('does not declare git_op when any git bridge is missing (old shell)', async () => {
+    const electronWindow = (globalThis as any).window
+    const partial: Record<string, unknown> = { getDeviceInfo, getAppVersion }
+    for (const name of GIT_BRIDGES.filter((n) => n !== 'gitStage')) partial[name] = vi.fn()
+    const stub = new EventTarget() as unknown as Record<string, unknown>
+    stub.electronAPI = partial
+    ;(globalThis as any).window = stub
+    try {
+      const { connect } = useStreamWS()
+      const pending = connect()
+      sockets[0].open()
+      await pending
+      await new Promise((r) => setTimeout(r, 0))
+      const auth = sockets[0].sent.find((m) => m.type === 'auth') as { capabilities?: string[] } | undefined
+      expect(auth?.capabilities).not.toContain('git_op')
+    } finally {
+      ;(globalThis as any).window = electronWindow
+    }
+  })
+})

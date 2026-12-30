@@ -801,4 +801,65 @@ describe('StreamingWsRegistry.sendToClientTypes', () => {
       registry.shutdown();
     }
   });
+
+});
+
+describe('sendToFileCapableDevice git_op（技术方案 2026-12-30）', () => {
+  let registry: StreamingWsRegistry;
+  const DEVICE = { id: 'dev-1', name: 'Mac', platform: 'darwin' };
+  const FILE_OP_WRITE = new Set(['file_op', 'file_op_write']);
+  const GIT_OP = new Set(['file_op', 'file_op_write', 'git_op']);
+
+  function reg(id: string, clientType: string, capabilities?: ReadonlySet<string>, userId = 7): WsSocket {
+    const socket = mockSocket(id);
+    registry.register(socket, userId, clientType, undefined, true, DEVICE, capabilities);
+    return socket;
+  }
+
+  beforeEach(() => {
+    registry = new StreamingWsRegistry(10);
+  });
+
+  afterEach(() => {
+    registry.shutdown();
+  });
+
+  it('git_op 投递：仅声明 git_op 的 electron 命中（无 legacy 回退）', () => {
+    const socket = reg('ws-1', 'electron', GIT_OP);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('delivered');
+    expect(socket.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('git_op 无命中：未声明 git_op 的 electron（旧壳）→ noCapable，不投递', () => {
+    const socket = reg('ws-legacy', 'electron', FILE_OP_WRITE);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('noCapable');
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it('git_op 无命中：无 electron 连接、仅有现行 CLI（已声明 file_op）→ cliOnly', () => {
+    const cli = reg('ws-cli', 'cli', FILE_OP_WRITE);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('cliOnly');
+    expect(cli.send).not.toHaveBeenCalled();
+  });
+
+  it('git_op 无命中：无 electron 连接、仅有旧 CLI（未声明能力）→ cliOnly', () => {
+    reg('ws-cli-old', 'cli');
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('cliOnly');
+  });
+
+  it('git_op 无命中：旧壳 electron + CLI 并存 → noCapable（优先提示桌面升级）', () => {
+    reg('ws-electron-legacy', 'electron', FILE_OP_WRITE);
+    reg('ws-cli', 'cli', FILE_OP_WRITE);
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('noCapable');
+  });
+
+  it('git_op 无命中：无连接 → offline', () => {
+    const result = registry.sendToFileCapableDevice(7, 'dev-1', wsEvent('file_op_request', 11, { requestId: 'r1' }), 'git_op');
+    expect(result.status).toBe('offline');
+  });
 });

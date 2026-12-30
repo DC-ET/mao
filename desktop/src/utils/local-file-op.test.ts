@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { executeLocalFileOp, FILE_OP_MAX_FRAME_BYTES } from './local-file-op'
+import { executeLocalFileOp, FILE_OP_MAX_FRAME_BYTES, GIT_OP_MAX_FRAME_BYTES } from './local-file-op'
 
 function stubElectronApi(overrides: Record<string, Mock> = {}) {
   ;(globalThis as any).window = {
@@ -265,5 +265,146 @@ describe('executeLocalFileOp（LOCAL 文件代理设备端执行器）', () => {
     })
     expect(oldShell.ok).toBe(false)
     expect(oldShell.error).toBe('当前客户端不支持执行文件操作')
+  })
+})
+
+const GIT_BRIDGE_NAMES = [
+  'gitRepos', 'gitStatus', 'refreshGitStatus', 'gitFileDiff', 'gitLog', 'gitCommitInput',
+  'gitCommit', 'gitPull', 'gitPush', 'gitFetch', 'gitSwitchBranch', 'gitStashOp',
+  'gitDiscard', 'gitStage', 'gitUnstage', 'gitBranches', 'gitStashes', 'gitRemotes',
+  'gitCommitFiles', 'gitCommitFileDiff', 'gitBranchCompare', 'gitBranchCompareFileDiff',
+] as const
+
+function gitBridges(result: unknown = { ok: true }, overrides: Record<string, unknown> = {}) {
+  const api: Record<string, unknown> = {}
+  for (const name of GIT_BRIDGE_NAMES) api[name] = vi.fn(async () => result)
+  return { ...api, ...overrides } as Record<string, Mock>
+}
+
+describe('executeLocalFileOp git_* 分发（技术方案 2026-12-30）', () => {
+  const WS = '/Users/yang/proj'
+
+  it('22 个 git op 调对应 preload 桥，参数透传且显式传 workspace', async () => {
+    const cases: Array<{ op: string; params: Record<string, unknown>; bridge: string; args: unknown[] }> = [
+      { op: 'git_repos', params: {}, bridge: 'gitRepos', args: [WS] },
+      { op: 'git_status', params: { repoPath: 'mao' }, bridge: 'gitStatus', args: [WS, 'mao'] },
+      { op: 'git_status_refresh', params: { repoPath: 'mao' }, bridge: 'refreshGitStatus', args: [WS, 'mao'] },
+      { op: 'git_file_diff', params: { repoPath: 'mao', path: 'a.txt', scope: 'staged' }, bridge: 'gitFileDiff', args: [WS, 'mao', 'a.txt', 'staged'] },
+      { op: 'git_log', params: { repoPath: 'mao', options: { limit: 20, offset: 10, path: 'p', keyword: 'k', allBranches: true } }, bridge: 'gitLog', args: [WS, 'mao', { limit: 20, offset: 10, path: 'p', keyword: 'k', allBranches: true }] },
+      { op: 'git_commit_files', params: { repoPath: 'mao', hash: 'abc1234' }, bridge: 'gitCommitFiles', args: [WS, 'mao', 'abc1234'] },
+      { op: 'git_commit_file_diff', params: { repoPath: 'mao', hash: 'abc1234', path: 'b.txt', oldPath: 'a.txt' }, bridge: 'gitCommitFileDiff', args: [WS, 'mao', 'abc1234', 'b.txt', 'a.txt'] },
+      { op: 'git_branch_compare', params: { repoPath: 'mao', base: 'main', target: 'feature' }, bridge: 'gitBranchCompare', args: [WS, 'mao', 'main', 'feature'] },
+      { op: 'git_branch_compare_file_diff', params: { repoPath: 'mao', base: 'main', target: 'feature', path: 'b.txt', oldPath: 'a.txt' }, bridge: 'gitBranchCompareFileDiff', args: [WS, 'mao', 'main', 'feature', 'b.txt', 'a.txt'] },
+      { op: 'git_branches', params: { repoPath: 'mao' }, bridge: 'gitBranches', args: [WS, 'mao'] },
+      { op: 'git_stashes', params: { repoPath: 'mao' }, bridge: 'gitStashes', args: [WS, 'mao'] },
+      { op: 'git_remotes', params: { repoPath: 'mao' }, bridge: 'gitRemotes', args: [WS, 'mao'] },
+      { op: 'git_commit_input', params: { repoPath: 'mao', scope: 'staged' }, bridge: 'gitCommitInput', args: [WS, 'mao', 'staged'] },
+      { op: 'git_commit', params: { repoPath: 'mao', message: 'wip', scope: 'all' }, bridge: 'gitCommit', args: [WS, 'mao', 'wip', 'all'] },
+      { op: 'git_pull', params: { repoPath: 'mao' }, bridge: 'gitPull', args: [WS, 'mao'] },
+      { op: 'git_push', params: { repoPath: 'mao' }, bridge: 'gitPush', args: [WS, 'mao'] },
+      { op: 'git_fetch', params: { repoPath: 'mao' }, bridge: 'gitFetch', args: [WS, 'mao'] },
+      { op: 'git_switch_branch', params: { repoPath: 'mao', branch: 'feature', create: true }, bridge: 'gitSwitchBranch', args: [WS, 'mao', 'feature', true] },
+      { op: 'git_stash_op', params: { repoPath: 'mao', action: 'pop', ref: 'stash@{0}' }, bridge: 'gitStashOp', args: [WS, 'mao', 'pop', 'stash@{0}'] },
+      { op: 'git_discard', params: { repoPath: 'mao', paths: ['a.txt'], expectedDigest: 'digest-1' }, bridge: 'gitDiscard', args: [WS, 'mao', ['a.txt'], 'digest-1'] },
+      { op: 'git_stage', params: { repoPath: 'mao', paths: ['a.txt'] }, bridge: 'gitStage', args: [WS, 'mao', ['a.txt']] },
+      { op: 'git_unstage', params: { repoPath: 'mao', paths: ['a.txt'] }, bridge: 'gitUnstage', args: [WS, 'mao', ['a.txt']] },
+    ]
+    for (const c of cases) {
+      const bridges = gitBridges()
+      ;(globalThis as any).window = { electronAPI: { ...bridges } }
+      const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: c.op as never, params: c.params })
+      expect(frame.ok, c.op).toBe(true)
+      expect(bridges[c.bridge], c.op).toHaveBeenCalledWith(...c.args)
+    }
+    expect(GIT_BRIDGE_NAMES).toHaveLength(22)
+    expect(new Set(GIT_BRIDGE_NAMES).size).toBe(22)
+  })
+
+  it('旧壳缺 git 桥 → 回「当前客户端不支持远程 Git 操作」，不抛错', async () => {
+    ;(globalThis as any).window = { electronAPI: { listDirectory: vi.fn() } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_repos', params: {} })
+    expect(frame.ok).toBe(false)
+    expect(frame.error).toBe('当前客户端不支持远程 Git 操作')
+  })
+
+  it('workspace 缺失 → 失败帧', async () => {
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges() } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: '', op: 'git_repos', params: {} })
+    expect(frame.ok).toBe(false)
+    expect(frame.error).toBe('缺少工作区路径')
+  })
+
+  it('读类 { error } / { isGit:false, error } / { isRootGit:false, repos:[], error } → 失败帧', async () => {
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges({ isRootGit: false, repos: [], error: '扫描 Git 仓库失败' }) } }
+    const repos = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_repos', params: {} })
+    expect(repos).toEqual({ type: 'file_op_result', sessionId: 11, requestId: 'r1', ok: false, error: '扫描 Git 仓库失败' })
+
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges({ isGit: false, remoteStatusAvailable: false, error: '路径访问被拒绝' }) } }
+    const status = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_status', params: { repoPath: '..' } })
+    expect(status.ok).toBe(false)
+    expect(status.error).toBe('路径访问被拒绝')
+  })
+
+  it('写结果 GitOperationResult(success:false, error, conflict, stashRef) 原样成功帧透传（不被 {error} 规则吞掉）', async () => {
+    const result = { success: false, operation: 'pull', error: '拉取进入未完成合并状态', conflict: true, stashRef: 'stash@{0}' }
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges(result) } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_pull', params: { repoPath: 'mao' } })
+    expect(frame).toEqual({ type: 'file_op_result', sessionId: 11, requestId: 'r1', ok: true, data: result })
+  })
+
+  it('diff 降级 { unavailableReason } 作为成功数据透传', async () => {
+    const diff = { path: 'a.txt', changeType: 'MODIFIED', beforeContent: '', afterContent: '', unavailableReason: '文件过大' }
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges(diff) } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_commit_file_diff', params: { hash: 'abc1234', path: 'a.txt' } })
+    expect(frame.ok).toBe(true)
+    expect((frame.data as { unavailableReason?: string }).unavailableReason).toBe('文件过大')
+  })
+
+  it('git_commit 空消息原样下发设备（由 validateCommitMessage 返回业务失败），缺消息才报错', async () => {
+    const gitCommit = vi.fn(async () => ({ success: false, operation: 'commit', error: '提交信息不能为空' }))
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges({}, { gitCommit }) } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_commit', params: { repoPath: 'mao', message: '' } })
+    expect(gitCommit).toHaveBeenCalledWith(WS, 'mao', '', 'all')
+    expect(frame.ok).toBe(true)
+    expect(frame.data).toEqual({ success: false, operation: 'commit', error: '提交信息不能为空' })
+  })
+
+  it('参数校验：缺必填 / 非法 action / paths undefined 不变成 null', async () => {
+    const bridges = gitBridges()
+    ;(globalThis as any).window = { electronAPI: { ...bridges } }
+    const missingMessage = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_commit', params: { repoPath: 'mao' } })
+    expect(missingMessage.ok).toBe(false)
+    expect(missingMessage.error).toBe('缺少提交信息')
+
+    const badAction = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_stash_op', params: { repoPath: 'mao', action: 'reset', ref: 'stash@{0}' } })
+    expect(badAction.ok).toBe(false)
+    expect(badAction.error).toBe('stash 操作类型无效')
+
+    await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_stage', params: { repoPath: 'mao' } })
+    expect(bridges.gitStage).toHaveBeenCalledWith(WS, 'mao', undefined)
+  })
+
+  it('diff 帧超 3MB：UTF-8 安全截断并置 truncated:true，整帧不超预算', async () => {
+    const beforeContent = 'a'.repeat(2 * 1024 * 1024)
+    const afterContent = '中'.repeat(700 * 1024)
+    const diff = { path: 'a.txt', changeType: 'MODIFIED', beforeContent, afterContent }
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges(diff) } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_file_diff', params: { repoPath: 'mao', path: 'a.txt' } })
+    expect(frame.ok).toBe(true)
+    const data = frame.data as { beforeContent: string; afterContent: string; truncated: boolean; path: string }
+    expect(data.truncated).toBe(true)
+    expect(data.path).toBe('a.txt')
+    expect(data.beforeContent.length + data.afterContent.length).toBeLessThan(beforeContent.length + afterContent.length)
+    // 截断结果必须是原内容的前缀（UTF-8 安全，不切开代理对）
+    expect(beforeContent.startsWith(data.beforeContent)).toBe(true)
+    expect(afterContent.startsWith(data.afterContent)).toBe(true)
+    expect(new TextEncoder().encode(JSON.stringify(frame)).length).toBeLessThanOrEqual(GIT_OP_MAX_FRAME_BYTES)
+  })
+
+  it('非 diff 的 git op 超 3MB → 失败帧提示缩小范围', async () => {
+    ;(globalThis as any).window = { electronAPI: { ...gitBridges({ huge: 'x'.repeat(3 * 1024 * 1024 + 1024) }) } }
+    const frame = await executeLocalFileOp(11, { requestId: 'r1', workspace: WS, op: 'git_repos', params: {} })
+    expect(frame.ok).toBe(false)
+    expect(frame.error).toBe('Git 返回数据过大（git_repos），请缩小查询范围后重试')
   })
 })

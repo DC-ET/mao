@@ -14,7 +14,8 @@ vi.mock('../api', () => ({
   },
 }))
 
-import { createCloudGitProvider, createLocalGitProvider } from './workspace-git-provider'
+import { ref } from 'vue'
+import { createCloudGitProvider, createLocalGitProvider, useWorkspaceGitProvider } from './workspace-git-provider'
 import { api } from '../api'
 
 describe('createLocalGitProvider.commit', () => {
@@ -207,10 +208,10 @@ describe('createCloudGitProvider git manager methods', () => {
     expect(switched.error).toBe('分支名无效')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-switch-branch', {
       sessionId: 7, repoPath: 'r', branch: 'bad..name', create: false,
-    }])
+    }, { timeout: 150_000 }])
   })
 
-  it('refreshStatus / fetchRemote 用 150s 超时预算调用（须大于后端单远端 60s 预算）', async () => {
+  it('refreshStatus 150s / fetchRemote 180s 超时预算调用（须大于服务端对应 op 档位）', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: {} } as never)
     const provider = createCloudGitProvider('7')
 
@@ -222,7 +223,7 @@ describe('createCloudGitProvider git manager methods', () => {
     }, { timeout: 150_000 }])
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-fetch', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 150_000 }])
+    }, { timeout: 180_000 }])
   })
 })
 
@@ -319,7 +320,7 @@ describe('createCloudGitProvider two-step commit', () => {
     expect(generated.title).toBe('feat: x')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit-message', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 150_000 }])
+    }, { timeout: 180_000 }])
   })
 
   it('commitWithMessage 把用户消息带进 commit 端点，失败转 failedOperation', async () => {
@@ -330,7 +331,7 @@ describe('createCloudGitProvider two-step commit', () => {
     expect(result.success).toBe(true)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', message: 'wip 随手一改',
-    }, { timeout: 150_000 }])
+    }, { timeout: 270_000 }])
 
     vi.mocked(api.post).mockRejectedValue(new Error('提交信息不能为空'))
     const failed = await createCloudGitProvider('7').commitWithMessage('   ', 'r')
@@ -345,23 +346,23 @@ describe('createCloudGitProvider two-step commit', () => {
     await provider.generateCommitMessage('r', 'staged')
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-commit-message', {
       sessionId: 7, repoPath: 'r', scope: 'staged',
-    }, { timeout: 150_000 }])
+    }, { timeout: 180_000 }])
 
     await provider.commitWithMessage('msg', 'r', 'staged')
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', message: 'msg', scope: 'staged',
-    }, { timeout: 150_000 }])
+    }, { timeout: 270_000 }])
 
     await provider.commit('r', 'all')
     expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r', scope: 'all',
-    }, { timeout: 150_000 }])
+    }, { timeout: 270_000 }])
 
     // 缺省 scope 不写进请求体（旧端忽略多余字段，保持既有请求形状）
     await provider.commit('r')
     expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-commit', {
       sessionId: 7, repoPath: 'r',
-    }, { timeout: 150_000 }])
+    }, { timeout: 270_000 }])
   })
 })
 
@@ -515,12 +516,12 @@ describe('stage / unstage', () => {
     expect(staged.success).toBe(true)
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-stage', {
       sessionId: 3, repoPath: 'sub-repo', paths: ['a.ts'],
-    }])
+    }, { timeout: 60_000 }])
 
     await provider.unstage(null, 'sub-repo')
     expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-unstage', {
       sessionId: 3, repoPath: 'sub-repo', paths: null,
-    }])
+    }, { timeout: 60_000 }])
   })
 
   it('CLOUD paths 缺省原样透传，不兜底成 null', async () => {
@@ -679,7 +680,7 @@ describe('discard', () => {
     expect(result.success).toBe(true)
     expect(vi.mocked(api.post)).toHaveBeenCalledWith('/files/workspace-git-discard', {
       sessionId: 3, repoPath: 'sub-repo', paths: null, expectedDigest: 'abc',
-    })
+    }, { timeout: 90_000 })
   })
 
   it('CLOUD 会话未就绪时返回失败而不发请求', async () => {
@@ -698,4 +699,113 @@ describe('discard', () => {
     expect(recorded[0]).toBe('/files/workspace-git-activity')
     expect((recorded[1] as any).result).toMatchObject({ operation: 'discard', success: false, repoPath: 'sub-repo' })
   })
+})
+
+describe('createCloudGitProvider 慢端点 timeout 表（服务端档位严格小于前端）', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: {} } as never)
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'x' } } as never)
+  })
+
+  it('repos / pull / push / stash / discard / stage / unstage / switch 均显式 timeout', async () => {
+    const provider = createCloudGitProvider('7')
+    await provider.getRepos()
+    expect(vi.mocked(api.get).mock.calls[0]).toEqual(['/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000 }])
+    await provider.pull('r')
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/files/workspace-git-pull', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000 }])
+    await provider.push('r')
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/files/workspace-git-push', { sessionId: 7, repoPath: 'r' }, { timeout: 180_000 }])
+    await provider.stashOp('apply', 'stash@{0}', 'r')
+    expect(vi.mocked(api.post).mock.calls[2]).toEqual(['/files/workspace-git-stash', { sessionId: 7, repoPath: 'r', action: 'apply', ref: 'stash@{0}' }, { timeout: 90_000 }])
+    await provider.discard(['a.txt'], undefined, 'r')
+    expect(vi.mocked(api.post).mock.calls[3]).toEqual(['/files/workspace-git-discard', { sessionId: 7, repoPath: 'r', paths: ['a.txt'], expectedDigest: undefined }, { timeout: 90_000 }])
+    await provider.stage(['a.txt'], 'r')
+    expect(vi.mocked(api.post).mock.calls[4]).toEqual(['/files/workspace-git-stage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000 }])
+    await provider.unstage(['a.txt'], 'r')
+    expect(vi.mocked(api.post).mock.calls[5]).toEqual(['/files/workspace-git-unstage', { sessionId: 7, repoPath: 'r', paths: ['a.txt'] }, { timeout: 60_000 }])
+    await provider.switchBranch('main', undefined, 'r')
+    expect(vi.mocked(api.post).mock.calls[6]).toEqual(['/files/workspace-git-switch-branch', { sessionId: 7, repoPath: 'r', branch: 'main', create: false }, { timeout: 150_000 }])
+  })
+})
+
+describe('useWorkspaceGitProvider 解析矩阵', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: { isRootGit: false, repos: [] } } as never)
+    vi.mocked(api.post).mockResolvedValue({ data: { success: true, operation: 'pull' } } as never)
+    ;(globalThis as any).window = {}
+  })
+
+  const build = (
+    mode: string, workspace: string, sid: string | null, proxySid: string | null, resolved: boolean,
+  ) => useWorkspaceGitProvider(ref(mode), ref(workspace), ref(sid), ref(proxySid), ref(resolved)).value
+
+  it('CLOUD 任意端 → HTTP，不受 deviceResolved 影响', async () => {
+    const provider = build('CLOUD', '/ws', '7', null, false)
+    expect(provider).not.toBeNull()
+    await provider!.getRepos()
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 7 }, timeout: 60_000 })
+  })
+
+  it('LOCAL 浏览器 / 非执行端 → 复用 createCloudGitProvider（走 localProxySessionId）', async () => {
+    const provider = build('LOCAL', '/ws', '11', '11', true)
+    expect(provider).not.toBeNull()
+    await provider!.getRepos()
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 11 }, timeout: 60_000 })
+  })
+
+  it('LOCAL 执行端本机 Electron → createLocalGitProvider（本机 IPC）', async () => {
+    const gitRepos = vi.fn(async () => ({ isRootGit: false, repos: [] }))
+    ;(globalThis as any).window = { electronAPI: { gitStatus: vi.fn(), gitRepos } }
+    const provider = build('LOCAL', '/ws', '11', null, true)
+    expect(provider).not.toBeNull()
+    await provider!.getRepos()
+    expect(gitRepos).toHaveBeenCalledWith('/ws')
+    expect(vi.mocked(api.get)).not.toHaveBeenCalled()
+  })
+
+  it('LOCAL 设备身份未解析完成前返回 null', () => {
+    ;(globalThis as any).window = { electronAPI: { gitStatus: vi.fn() } }
+    expect(build('LOCAL', '/ws', '11', '11', false)).toBeNull()
+    expect(build('LOCAL', '/ws', '11', null, false)).toBeNull()
+  })
+
+  it('LOCAL 未绑定设备：Electron 本机仍走 IPC；浏览器为 null', () => {
+    ;(globalThis as any).window = { electronAPI: { gitStatus: vi.fn() } }
+    expect(build('LOCAL', '/ws', '11', null, true)).not.toBeNull()
+    ;(globalThis as any).window = {}
+    expect(build('LOCAL', '/ws', '11', null, true)).toBeNull()
+  })
+
+  it('LOCAL 非执行端 Electron（双机互看，localProxySessionId 非空）→ 代理而非本机 IPC', async () => {
+    const gitRepos = vi.fn()
+    ;(globalThis as any).window = { electronAPI: { gitStatus: vi.fn(), gitRepos } }
+    const provider = build('LOCAL', '/ws', '22', '22', true)
+    expect(provider).not.toBeNull()
+    await provider!.getRepos()
+    expect(gitRepos).not.toHaveBeenCalled()
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/files/workspace-git-repos', { params: { sessionId: 22 }, timeout: 60_000 })
+  })
+
+  it('LOCAL 代理下 pull / getRepos 承接服务端 BusinessException', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('执行端客户端版本过旧，暂不支持远程 Git 管理，请升级桌面客户端后重试'))
+    const provider = build('LOCAL', '/ws', '11', '11', true)
+    const result = await provider!.pull('mao')
+    expect(result).toMatchObject({
+      success: false, operation: 'pull', error: '执行端客户端版本过旧，暂不支持远程 Git 管理，请升级桌面客户端后重试',
+    })
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('执行端设备「X」已离线，无法查看本地 Git 信息'))
+    const repos = await provider!.getRepos()
+    expect(repos.error).toBe('执行端设备「X」已离线，无法查看本地 Git 信息')
+  })
+  it('LOCAL 代理下 pull 的 {success:false, conflict:true, stashRef} 原样传递', async () => {
+    ;(globalThis as any).window = {}
+    const conflictResult = { success: false, operation: 'pull', error: '拉取进入未完成合并状态', conflict: true, stashRef: 'stash@{0}' }
+    vi.mocked(api.post).mockResolvedValueOnce({ data: conflictResult } as never)
+    const provider = build('LOCAL', '/ws', '11', '11', true)
+    await expect(provider!.pull('mao')).resolves.toEqual(conflictResult)
+  });
 })

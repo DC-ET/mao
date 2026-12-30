@@ -962,7 +962,7 @@ watch(inspectorSessionId, (sid) => {
   void ensureInspectorTodos(sid)
 }, { immediate: true })
 
-const { deviceId: currentDeviceId } = useCurrentDevice()
+const { deviceId: currentDeviceId, resolved: deviceResolved } = useCurrentDevice()
 // LOCAL 会话且当前端非执行端设备（浏览器 / 移动端，或双机互看）时走服务端 WS 代理浏览
 // 执行端设备上的真实文件；执行端本机 / 未绑定存量会话为 null（直连 IPC，技术方案 2026-11-17 D6）。
 // electronAPI 缺失时 getLocalDeviceInfo 恒为 null → currentDeviceId 为 null → 只要有绑定就走代理。
@@ -974,7 +974,7 @@ const localProxySessionId = computed<string | null>(() => {
   return currentDeviceId.value !== targetDeviceId ? sid : null
 })
 const fileProvider = useWorkspaceFileProvider(executionMode, workspace, activeSessionIdRef, projectKey, localProxySessionId)
-const gitProvider = useWorkspaceGitProvider(executionMode, workspace, activeSessionIdRef)
+const gitProvider = useWorkspaceGitProvider(executionMode, workspace, activeSessionIdRef, localProxySessionId, deviceResolved)
 provide('fileProvider', fileProvider)
 
 // Terminal
