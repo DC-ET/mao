@@ -888,6 +888,21 @@ describe('RunTraceService', () => {
     expect(page.runs[0].segments[0].rounds[0].tools[0].approvalMark).toBe('规则放行');
   });
 
+  it('labels the local executor yolo approval mark as 自动放行', async () => {
+    const service = makeService({
+      messages: [
+        user(1, '2026-10-09 10:00:00', '跑'),
+        assistant(2, '2026-10-09 10:00:05', [{ id: 'tc1', name: 'shell', args: '{"command":"ls"}' }]),
+        toolMessage(3, '2026-10-09 10:00:06', 'tc1', '{"ok":true}', JSON.stringify({ approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' } })),
+      ],
+      calls: [call(1, { createdAt: '2026-10-09 10:00:02' })],
+      activities: [],
+      events: [],
+    });
+    const page = await service.buildTrace(1, QUERY);
+    expect(page.runs[0].segments[0].rounds[0].tools[0].approvalMark).toBe('自动放行');
+  });
+
   it('falls back to activity detail approval mark when metadata has none', async () => {
     const service = makeService({
       messages: [

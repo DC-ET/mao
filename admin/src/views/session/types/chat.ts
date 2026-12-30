@@ -1,4 +1,4 @@
-import type { DeliveryRef } from '@mao/contracts'
+import type { DeliveryRef, ToolApprovalMarkMode } from '@mao/contracts'
 
 export interface ToolCall {
   id: string
@@ -23,7 +23,7 @@ export interface ToolCall {
   argumentsText?: string
   /** 替我审批 / 前置决策 / 规则放行；未经审批放行的调用为空。 */
   approvalMark?: {
-    mode: 'llm' | 'jev' | 'rule'
+    mode: ToolApprovalMarkMode
     approved: boolean
     reason: string
     ruleId?: number

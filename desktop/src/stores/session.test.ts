@@ -2341,6 +2341,24 @@ describe('session store applyDeviceStatus（执行端在线态实时同步）', 
     expect(store.myDevices.localDevices[0].deviceName).toBe('书房 Mac')
   })
 
+  it('autoApprove 快照：在线帧写入 / 缺省保持原值 / 离线清回 null', () => {
+    const store = seed()
+    // 帧带 true → 写入
+    expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'cli', undefined, true)).toBe(2)
+    expect(store.getSessionEntity('1')?.executorAutoApprove).toBe(true)
+    // 同值 no-op
+    expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'cli', undefined, true)).toBe(0)
+    // 帧缺省（旧帧 / 终端主机帧）→ 保留原值
+    expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'cli')).toBe(0)
+    expect(store.getSessionEntity('1')?.executorAutoApprove).toBe(true)
+    // 显式 false → 撤徽标
+    expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'electron', undefined, false)).toBe(2)
+    expect(store.getSessionEntity('1')?.executorAutoApprove).toBe(false)
+    // 离线 → 清回 null
+    expect(store.applyDeviceStatus('dev-1', false)).toBe(2)
+    expect(store.getSessionEntity('1')?.executorAutoApprove).toBeNull()
+  })
+
   it('在线态没变、只有 clientType 变了时仍然写入', () => {
     const store = seed()
     expect(store.applyDeviceStatus('dev-1', true, 'MyMac', 'cli')).toBe(2)

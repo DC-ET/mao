@@ -45,7 +45,7 @@ describe('StreamingWsHandler', () => {
     sendToDeviceFamily: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })),
     isSessionThinking: vi.fn(() => false), setSessionThinking: vi.fn(),
     getSessionExecution: vi.fn(() => undefined), setSessionExecution: vi.fn(), clearSessionExecution: vi.fn(),
-    getClientType: vi.fn(() => 'browser'), updateDeviceName: vi.fn(), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
+    getClientType: vi.fn(() => 'browser'), isConnectionAutoApprove: vi.fn(() => false), updateDeviceName: vi.fn(), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
     getEmbedSessionsForConnection: vi.fn(() => []), getEmbedSessionConnection: vi.fn(() => null),
     getEmbedSessionBinding: vi.fn(() => null),
   };
@@ -1814,7 +1814,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     registry.hasLocalClientConnection.mockReturnValue(false);
     const connected: WsSocket = { id: 'ws-1', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
     await handler.handleTextMessage(connected, JSON.stringify({ type: 'auth', token: 'valid.jwt.token', client: 'electron' }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), null, false, null);
     expect(registry.sendToConnection).toHaveBeenCalledWith(connected, expect.objectContaining({ type: 'connected' }));
     // 已认证连接再次发 auth 应为无害 no-op（不重复注册）
     registry.register.mockClear();
@@ -1842,7 +1842,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     const connected: WsSocket = { id: 'ws-embed', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
     // 大小写不敏感归一化为 'embed'
     await handler.handleTextMessage(connected, JSON.stringify({ type: 'auth', token: 'valid.jwt.token', client: 'Embed' }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false, null);
   });
 
   it('authFramePageEnabledFalseIsPassedToRegistry', async () => {
@@ -1853,7 +1853,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'embed', pageEnabled: false,
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, false, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, false, null, expect.anything(), null, false, null);
   });
 
   it('authFramePageEnabledNonBooleanFallsBackToTrue', async () => {
@@ -1865,7 +1865,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'embed', pageEnabled: 'false',
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'embed', authMetadata, true, null, expect.anything(), null, false, null);
   });
 
   it('authFrameClientVersionIsStoredAndInvalidValuesAreIgnored', async () => {
@@ -1876,7 +1876,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await handler.handleTextMessage(connected, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'electron', clientVersion: ' 0.0.532 ',
     }));
-    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), '0.0.532', false);
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'electron', authMetadata, true, null, expect.anything(), '0.0.532', false, null);
     expect(connected.close).not.toHaveBeenCalled();
 
     registry.register.mockClear();
@@ -1885,7 +1885,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     await handler.handleTextMessage(noisy, JSON.stringify({
       type: 'auth', token: 'valid.jwt.token', client: 'cli', clientVersion: 'v1\ninjected',
     }));
-    expect(registry.register).toHaveBeenCalledWith(noisy, 7, 'cli', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(noisy, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, null);
     expect(noisy.close).not.toHaveBeenCalled();
   });
 
@@ -1976,7 +1976,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     }));
     expect(registry.send).toHaveBeenCalledWith(7, {
       type: 'device_status', sessionId: null,
-      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli' },
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: false },
     });
     registry.getClientType.mockReset();
     registry.getClientType.mockImplementation(() => 'browser');
@@ -2003,7 +2003,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     expect(registry.updateDeviceName).toHaveBeenCalledWith(7, 'dev-1', '书房 Mac');
     expect(registry.send).toHaveBeenCalledWith(7, {
       type: 'device_status', sessionId: null,
-      data: { deviceId: 'dev-1', deviceName: '书房 Mac', online: true, clientType: 'electron' },
+      data: { deviceId: 'dev-1', deviceName: '书房 Mac', online: true, clientType: 'electron', autoApprove: false },
     });
     registry.getClientType.mockReset();
     registry.getClientType.mockImplementation(() => 'browser');
@@ -2026,7 +2026,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     }));
     expect(registry.send).toHaveBeenCalledWith(7, {
       type: 'device_status', sessionId: null,
-      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli' },
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: false },
     });
     registry.getClientType.mockReset();
     registry.getClientType.mockImplementation(() => 'browser');
@@ -2053,6 +2053,129 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     registry.getDeviceExecutorSocket.mockImplementation(() => null);
   });
 
+  it('passes approvalPolicy=yolo to register only for local executor connections', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+    const connected: WsSocket = { id: 'ws-yolo', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    await handler.handleTextMessage(connected, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'cli', approvalPolicy: 'yolo',
+    }));
+    expect(registry.register).toHaveBeenCalledWith(connected, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, 'yolo');
+
+    // 非本地执行端（浏览器）自称 yolo 不登记；非法 / 未知取值归 null
+    registry.register.mockClear();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    const browser: WsSocket = { id: 'ws-browser', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    await handler.handleTextMessage(browser, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'browser', approvalPolicy: 'yolo',
+    }));
+    expect(registry.register).toHaveBeenCalledWith(browser, 7, 'browser', authMetadata, true, null, expect.anything(), null, false, null);
+
+    registry.register.mockClear();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    const weird: WsSocket = { id: 'ws-weird', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    await handler.handleTextMessage(weird, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'cli', approvalPolicy: 'always',
+    }));
+    expect(registry.register).toHaveBeenCalledWith(weird, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, null);
+  });
+
+  it('includes autoApprove on device_status when the incoming executor reports yolo', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+    registry.hasDeviceConnection.mockReturnValueOnce(false).mockReturnValue(true);
+    const connected: WsSocket = { id: 'ws-yolo', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    registry.getDeviceExecutorSocket.mockReturnValue(connected);
+    registry.getClientType.mockReturnValue('cli');
+    registry.isConnectionAutoApprove.mockImplementation((socket: WsSocket | null) => socket?.id === 'ws-yolo');
+    await handler.handleTextMessage(connected, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'cli',
+      device: { id: 'dev-1', name: 'MyMac', platform: 'darwin' }, approvalPolicy: 'yolo',
+    }));
+    expect(registry.send).toHaveBeenCalledWith(7, {
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: true },
+    });
+    registry.getClientType.mockReset();
+    registry.getClientType.mockImplementation(() => 'browser');
+    registry.getDeviceExecutorSocket.mockReset();
+    registry.getDeviceExecutorSocket.mockImplementation(() => null);
+    registry.isConnectionAutoApprove.mockReset();
+    registry.isConnectionAutoApprove.mockImplementation(() => false);
+  });
+
+  it('rebroadcasts device_status when the executor yolo state changes with the same clientType', async () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValueOnce(null).mockReturnValue(7);
+    jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
+    registry.hasDeviceConnection.mockReturnValue(true);
+    const previous: WsSocket = { id: 'ws-old', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    const connected: WsSocket = { id: 'ws-new', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    registry.getDeviceExecutorSocket.mockReturnValueOnce(previous).mockReturnValue(connected);
+    registry.getClientType.mockReturnValue('cli');
+    registry.isConnectionAutoApprove.mockImplementation((socket: WsSocket | null) => socket?.id === 'ws-new');
+    await handler.handleTextMessage(connected, JSON.stringify({
+      type: 'auth', token: 'valid.jwt.token', client: 'cli',
+      device: { id: 'dev-1', name: 'MyMac', platform: 'darwin' }, approvalPolicy: 'yolo',
+    }));
+    expect(registry.send).toHaveBeenCalledWith(7, {
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: true },
+    });
+    registry.getClientType.mockReset();
+    registry.getClientType.mockImplementation(() => 'browser');
+    registry.getDeviceExecutorSocket.mockReset();
+    registry.getDeviceExecutorSocket.mockImplementation(() => null);
+    registry.isConnectionAutoApprove.mockReset();
+    registry.isConnectionAutoApprove.mockImplementation(() => false);
+  });
+
+  it('rebroadcasts autoApprove=false when the executor falls back from yolo to a plain connection', () => {
+    vi.clearAllMocks();
+    registry.getUserId.mockReturnValue(7);
+    registry.getDeviceId.mockReturnValue('dev-1');
+    registry.getDeviceInfo.mockReturnValue({ id: 'dev-1', name: 'MyMac', platform: 'darwin' });
+    registry.hasDeviceConnection.mockReturnValue(true);
+    registry.hasLocalClientConnection.mockReturnValue(true);
+    const fallback: WsSocket = { id: 'ws-plain', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    registry.getDeviceExecutorSocket.mockReturnValue(fallback);
+    registry.getClientType.mockReturnValue('cli');
+    registry.isConnectionAutoApprove.mockImplementation((socket: WsSocket | null) => socket?.id === 'ws-1');
+    handler.afterConnectionClosed(ws);
+    expect(registry.send).toHaveBeenCalledWith(7, {
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: false },
+    });
+    registry.getClientType.mockReset();
+    registry.getClientType.mockImplementation(() => 'browser');
+    registry.getDeviceExecutorSocket.mockReset();
+    registry.getDeviceExecutorSocket.mockImplementation(() => null);
+    registry.isConnectionAutoApprove.mockReset();
+    registry.isConnectionAutoApprove.mockImplementation(() => false);
+  });
+
+  it('notifyDeviceRenamed carries the current autoApprove state', () => {
+    vi.clearAllMocks();
+    registry.hasDeviceConnection.mockReturnValue(true);
+    const current: WsSocket = { id: 'ws-yolo', readyState: WS_OPEN, send: vi.fn(), close: vi.fn() };
+    registry.getDeviceExecutorSocket.mockReturnValue(current);
+    registry.getClientType.mockReturnValue('cli');
+    registry.isConnectionAutoApprove.mockImplementation((socket: WsSocket | null) => socket?.id === 'ws-yolo');
+    handler.notifyDeviceRenamed(7, 'dev-1', '书房 Mac');
+    expect(registry.send).toHaveBeenCalledWith(7, {
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: '书房 Mac', online: true, clientType: 'cli', autoApprove: true },
+    });
+    registry.getClientType.mockReset();
+    registry.getClientType.mockImplementation(() => 'browser');
+    registry.getDeviceExecutorSocket.mockReset();
+    registry.getDeviceExecutorSocket.mockImplementation(() => null);
+    registry.isConnectionAutoApprove.mockReset();
+    registry.isConnectionAutoApprove.mockImplementation(() => false);
+  });
+
   it('rebroadcasts the fallback clientType when the executor disconnects but the device stays online', () => {
     vi.clearAllMocks();
     registry.getUserId.mockReturnValue(7);
@@ -2066,7 +2189,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     handler.afterConnectionClosed(ws);
     expect(registry.send).toHaveBeenCalledWith(7, {
       type: 'device_status', sessionId: null,
-      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'electron' },
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'electron', autoApprove: false },
     });
     expect(localToolSessionRegistry.failAllForDevice).not.toHaveBeenCalled();
     registry.getClientType.mockReset();
@@ -2125,7 +2248,7 @@ describe('队列刷新入口 refreshQueue（技术方案 2026-12-15 §5）', () 
     registry.getUserId.mockReturnValue(null);
     jwtService.getAccessTokenMetadata.mockReturnValue(authMetadata);
     await handler.handleTextMessage(ws, JSON.stringify({ type: 'auth', token: 'ok', client: 'cli' }));
-    expect(registry.register).toHaveBeenCalledWith(ws, 7, 'cli', authMetadata, true, null, expect.anything(), null, false);
+    expect(registry.register).toHaveBeenCalledWith(ws, 7, 'cli', authMetadata, true, null, expect.anything(), null, false, null);
   });
 
   it('autoConsumesQueuedMessageAfterExecutionCompletes', async () => {
@@ -3576,7 +3699,7 @@ describe('StreamingWsHandler tool_approval.alwaysAllow（V135）', () => {
     sendToLocalClients: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })), sendToDevice: vi.fn(() => ({ targetCount: 0, successCount: 0, failureCount: 0 })), hasDeviceConnection: vi.fn(() => false), getDeviceExecutorSocket: vi.fn(() => null), getDeviceId: vi.fn(() => null), getDeviceInfo: vi.fn(() => null), getDevice: vi.fn(() => null), getOnlineDeviceIds: vi.fn(() => []), getActiveToolCalls: vi.fn(() => []), clearActiveToolCalls: vi.fn(),
     sendToDeviceFamily: vi.fn(() => ({ targetCount: 1, successCount: 1, failureCount: 0 })),
     isSessionThinking: vi.fn(() => false), setSessionThinking: vi.fn(),
-    getClientType: vi.fn(() => 'browser'), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
+    getClientType: vi.fn(() => 'browser'), isConnectionAutoApprove: vi.fn(() => false), bindEmbedSession: vi.fn(), unbindEmbedSession: vi.fn(),
     getEmbedSessionsForConnection: vi.fn(() => []), getEmbedSessionConnection: vi.fn(() => null),
     getEmbedSessionBinding: vi.fn(() => null),
   };

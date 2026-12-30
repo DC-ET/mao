@@ -10,6 +10,7 @@ import {
   type ProgressNote,
   type ToolCall
 } from '../types/chat'
+import { isToolApprovalMarkMode } from '@mao/contracts'
 import { formatDateTime } from './datetime'
 import { findSubagentCollectorCall, getBackgroundCompletion, isHiddenBackgroundNotice } from './backgroundNotice'
 import { getToken } from './auth-storage'
@@ -98,7 +99,7 @@ export function extractApprovalMarkFromMetadata(metadata: unknown): ToolCall['ap
     const mark = (root as { approvalMark?: unknown })?.approvalMark
     if (mark == null || typeof mark !== 'object') return undefined
     const node = mark as { mode?: unknown; approved?: unknown; reason?: unknown; ruleId?: unknown }
-    if (node.mode !== 'llm' && node.mode !== 'jev' && node.mode !== 'rule') return undefined
+    if (!isToolApprovalMarkMode(node.mode)) return undefined
     if (typeof node.approved !== 'boolean') return undefined
     return {
       mode: node.mode,

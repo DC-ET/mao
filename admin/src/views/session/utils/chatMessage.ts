@@ -7,6 +7,7 @@ import {
   type ProgressNote,
   type ToolCall
 } from '../types/chat'
+import { isToolApprovalMarkMode } from '@mao/contracts'
 import { maskCloudApprovalDenial } from '../../../utils/cloudApprovalMask'
 
 export function parseToolArguments(raw: unknown): Record<string, unknown> | undefined {
@@ -72,7 +73,7 @@ export function extractApprovalMarkFromMetadata(metadata: unknown): ToolCall['ap
   const mark = parseMetadataObject(metadata)?.approvalMark
   if (mark == null || typeof mark !== 'object') return undefined
   const node = mark as { mode?: unknown; approved?: unknown; reason?: unknown; ruleId?: unknown }
-  if (node.mode !== 'llm' && node.mode !== 'jev' && node.mode !== 'rule') return undefined
+  if (!isToolApprovalMarkMode(node.mode)) return undefined
   if (typeof node.approved !== 'boolean') return undefined
   return {
     mode: node.mode,

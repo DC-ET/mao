@@ -930,6 +930,7 @@ describe('ToolCallCard 审批与截断图标', () => {
       { mark: { mode: 'llm' as const, approved: false, reason: '会删除目录' }, cls: 'denied', label: 'AI 已拒绝', tip: 'AI 已拒绝：会删除目录' },
       { mark: { mode: 'jev' as const, approved: true, reason: '低风险' }, cls: 'jev', label: '低风险放行', tip: '低风险放行：低风险' },
       { mark: { mode: 'rule' as const, approved: true, reason: '命中规则', ruleId: 3 }, cls: 'rule', label: '规则放行', tip: '规则放行：命中规则' },
+      { mark: { mode: 'yolo' as const, approved: true, reason: '执行端自动放行（--yolo）' }, cls: 'yolo', label: '自动放行', tip: '自动放行：执行端自动放行（--yolo）' },
     ]
     for (const c of cases) {
       mounted?.destroy()

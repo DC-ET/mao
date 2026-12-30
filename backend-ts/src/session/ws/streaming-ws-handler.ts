@@ -983,7 +983,7 @@ export class StreamingWsHandler {
     for (const boundSessionId of this.deps.registry.getEmbedSessionsForConnection(session)) {
       this.deps.embedPageToolRegistry.failSession(boundSessionId, '页面连接已断开，页面操作已取消', 'embed_client_not_connected');
     }
-    const closingClientType = this.executorClientTypeOf(session);
+    const closingSignature = this.executorSignatureOf(session);
     this.deps.registry.unregister(session);
     // 观看意图记账随断开清理（按需推流方案 §4.1）：WS 断开即自动清除该连接的全部记账，
     // 兜底「Tab 已关但 watch=false 边沿丢失」的场景；清出的零观看会话进入 8s 迟滞评估
@@ -998,11 +998,14 @@ export class StreamingWsHandler {
       this.broadcastDeviceStatus(userId, deviceId, deviceInfo?.name ?? null, false);
       this.touchLocalDeviceLastSeen(userId, deviceId);
     } else if (userId != null && deviceId != null && this.deps.registry.hasDeviceConnection(userId, deviceId)) {
-      // 设备仍在线，但执行连接回坐到了另一条：类型变了才再广播一帧，让横幅从
-      // 「桌面客户端在执行」换成「mao-agent 在执行」（或反过来）。同类型互顶不发。
-      const nextType = this.currentExecutorClientType(userId, deviceId);
-      if (closingClientType && nextType && closingClientType !== nextType) {
-        this.broadcastDeviceStatus(userId, deviceId, deviceInfo?.name ?? null, true, nextType);
+      // 设备仍在线，但执行连接回坐到了另一条：签名（类型 + 自动放行态）变了才再广播一帧，
+      // 让横幅从「桌面客户端在执行」换成「mao-agent 在执行」、徽标跟随 yolo 态。同签名互顶不发。
+      const nextSignature = this.currentExecutorSignature(userId, deviceId);
+      if (nextSignature != null && !executorSignatureEquals(closingSignature, nextSignature)) {
+        this.broadcastDeviceStatus(
+          userId, deviceId, deviceInfo?.name ?? null, true,
+          nextSignature.clientType, undefined, nextSignature.autoApprove,
+        );
       }
     }
     if (userId != null && !this.deps.registry.hasLocalClientConnection(userId)) {
@@ -1029,10 +1032,13 @@ export class StreamingWsHandler {
     online: boolean,
     clientType?: 'electron' | 'cli' | null,
     terminalHost?: string | null,
+    autoApprove?: boolean | null,
   ): void {
     const data: Record<string, unknown> = { deviceId, deviceName, online };
     if (clientType === 'electron' || clientType === 'cli') data.clientType = clientType;
     if (terminalHost != null) data.terminalHost = terminalHost;
+    // 自动放行态（2026-12-30）：布尔即写（false 也要写，前端靠它撤徽标）；缺省不改；离线帧不带
+    if (typeof autoApprove === 'boolean') data.autoApprove = autoApprove;
     this.deps.registry.send(userId, wsEvent('device_status', null, data));
   }
 
@@ -1043,8 +1049,11 @@ export class StreamingWsHandler {
   notifyDeviceRenamed(userId: number, deviceId: string, deviceName: string): void {
     this.deps.registry.updateDeviceName(userId, deviceId, deviceName);
     const online = this.deps.registry.hasDeviceConnection(userId, deviceId);
-    const clientType = online ? this.currentExecutorClientType(userId, deviceId) : null;
-    this.broadcastDeviceStatus(userId, deviceId, deviceName, online, clientType);
+    const signature = online ? this.currentExecutorSignature(userId, deviceId) : null;
+    this.broadcastDeviceStatus(
+      userId, deviceId, deviceName, online,
+      signature?.clientType ?? null, undefined, signature?.autoApprove ?? null,
+    );
   }
 
   /**
@@ -1067,10 +1076,18 @@ export class StreamingWsHandler {
     this.broadcastDeviceStatus(userId, deviceId, device?.name ?? null, online);
   }
 
-  /** 当前执行连接的 clientType；没有执行连接或不是 electron/cli 时为 null。 */
-  private currentExecutorClientType(userId: number, deviceId: string): 'electron' | 'cli' | null {
+  /** 当前执行连接签名（clientType + 自动放行态）；没有执行连接时返回 null。 */
+  private currentExecutorSignature(userId: number, deviceId: string): ExecutorSignature | null {
     const socket = this.deps.registry.getDeviceExecutorSocket(userId, deviceId);
-    return this.executorClientTypeOf(socket);
+    return this.executorSignatureOf(socket);
+  }
+
+  /** 连接签名：clientType（electron / cli）与实际自动放行态（该连接 auth approvalPolicy === 'yolo'）。 */
+  private executorSignatureOf(socket: { id: string } | null | undefined): ExecutorSignature | null {
+    const clientType = this.executorClientTypeOf(socket);
+    if (clientType == null) return null;
+    const autoApprove = this.deps.registry.isConnectionAutoApprove?.(socket) === true;
+    return { clientType, autoApprove };
   }
 
   private executorClientTypeOf(socket: { id: string } | null | undefined): 'electron' | 'cli' | null {
@@ -1158,6 +1175,8 @@ export class StreamingWsHandler {
       const device = this.parseDevice(root);
       const capabilities = this.parseCapabilities(root);
       const clientVersion = this.parseClientVersion(root);
+      // 执行端审批策略自述（2026-12-30）：只接受 'yolo'；仅本地执行端连接登记（浏览器/钱包等不能成为执行连接）
+      const approvalPolicy = LOCAL_CAPABLE_CLIENTS.has(clientType ?? '') ? this.parseApprovalPolicy(root) : null;
       // 已登记设备可能被用户重命名：先 upsert 取生效显示名，再用它注册 / 广播，
       // 避免重连后设备自报的 hostname 把已重命名的显示名顶回去。
       const storedDeviceName = await this.upsertLocalDevice(metadata.userId, clientType, device, clientVersion, root);
@@ -1168,13 +1187,13 @@ export class StreamingWsHandler {
         // 同设备已存在的其它连接（多窗口 / 附带连接）也同步成重命名后的显示名
         this.deps.registry.updateDeviceName(metadata.userId, effectiveDevice.id, storedDeviceName);
       }
-      // 注册前记下当前执行连接的类型：覆盖后若类型变了（桌面 ↔ mao-agent），
-      // 在线态没变也要再广播一帧，横幅才能换文案。同类型互顶不发。
-      const previousType = effectiveDevice != null ? this.currentExecutorClientType(metadata.userId, effectiveDevice.id) : null;
+      // 注册前记下当前执行连接签名（clientType + 自动放行态）：覆盖后签名变了（桌面 ↔ mao-agent
+      // 或同为 cli 但 --yolo 态变化），在线态没变也要再广播一帧，横幅/徽标才能跟随。
+      const previousSignature = effectiveDevice != null ? this.currentExecutorSignature(metadata.userId, effectiveDevice.id) : null;
       // 注册前判定设备此前是否已有执行连接：只有「无 → 有」的跃迁才广播上线，
       // 同设备重连/多窗口覆盖（register 内 releaseDevice 回退）不产生状态变化，不广播。
       const deviceWasOnline = effectiveDevice != null && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id);
-      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, effectiveDevice, capabilities, clientVersion, watchIntent);
+      this.deps.registry.register(session, metadata.userId, clientType, metadata, pageEnabled, effectiveDevice, capabilities, clientVersion, watchIntent, approvalPolicy);
       // legacy 直播端接入重估挂起（按需推流评审 P1-3）：未声明 watchIntent 的旧客户端在场
       // 恒视为观看——若该用户有已挂起（或迟滞在途）的会话，必须立即 resume，否则旧客户端
       // 直播 Tab 黑屏且无法自愈（它永远不会发 watch 帧）
@@ -1200,14 +1219,18 @@ export class StreamingWsHandler {
       // 执行端上线广播：桌面端/mao-agent 连上后，其他端（安卓/浏览器）的横幅由
       // 「不在线」实时转回在线态；非本地能力客户端自报设备不构成执行连接，不广播。
       if (effectiveDevice != null && !deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id)) {
+        const nextSignature = this.currentExecutorSignature(metadata.userId, effectiveDevice.id);
         this.broadcastDeviceStatus(
           metadata.userId, effectiveDevice.id, effectiveDevice.name, true,
-          this.currentExecutorClientType(metadata.userId, effectiveDevice.id),
+          nextSignature?.clientType ?? null, undefined, nextSignature?.autoApprove ?? null,
         );
       } else if (effectiveDevice != null && deviceWasOnline && this.deps.registry.hasDeviceConnection(metadata.userId, effectiveDevice.id)) {
-        const nextType = this.currentExecutorClientType(metadata.userId, effectiveDevice.id);
-        if (previousType && nextType && previousType !== nextType) {
-          this.broadcastDeviceStatus(metadata.userId, effectiveDevice.id, effectiveDevice.name, true, nextType);
+        const nextSignature = this.currentExecutorSignature(metadata.userId, effectiveDevice.id);
+        if (nextSignature != null && !executorSignatureEquals(previousSignature, nextSignature)) {
+          this.broadcastDeviceStatus(
+            metadata.userId, effectiveDevice.id, effectiveDevice.name, true,
+            nextSignature.clientType, undefined, nextSignature.autoApprove,
+          );
         }
       }
       return;
@@ -4910,6 +4933,14 @@ export class StreamingWsHandler {
   }
 
   /**
+   * auth 帧执行端审批策略自述（2026-12-30）：只接受字符串 'yolo'；缺省、未知值、非法形状
+   * 一律 null（等同旧客户端），不报错、不拒绝连接。
+   */
+  private parseApprovalPolicy(root: Record<string, unknown>): 'yolo' | null {
+    return root.approvalPolicy === 'yolo' ? 'yolo' : null;
+  }
+
+  /**
    * auth 帧客户端能力声明（技术方案 2026-11-18 D2）：仅接受字符串数组，逐项 trim、去重、
    * 上限 16 项；任一项非字符串 / trim 后为空 / 数组超 16 项 → 整体判非法 → 空集
    * （与 parseDevice 的整体拒绝口径一致，不做逐项丢弃）。缺省 / 非法 → 空集（按旧客户端处理）。
@@ -4961,6 +4992,18 @@ export class StreamingWsHandler {
       release();
     }
   }
+}
+
+/** 执行连接签名：clientType + 是否整体自动放行（--yolo）。device_status 据此判断是否要再广播。 */
+interface ExecutorSignature {
+  clientType: 'electron' | 'cli';
+  autoApprove: boolean;
+}
+
+function executorSignatureEquals(a: ExecutorSignature | null, b: ExecutorSignature | null): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return false;
+  return a.clientType === b.clientType && a.autoApprove === b.autoApprove;
 }
 
 function isBackgroundReviewFailure(runtimeStatusJson: string | null | undefined): boolean {

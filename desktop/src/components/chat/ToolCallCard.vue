@@ -241,7 +241,7 @@
 import { ref, computed, watch, inject, type Component } from 'vue'
 import type { CenterPaneId } from '../../types/file-browser'
 import { ElMessage } from 'element-plus'
-import { Select, CloseBold, ArrowDown, CopyDocument, Avatar, MagicStick, Document, CircleClose, Scissor } from '@element-plus/icons-vue'
+import { Select, CloseBold, ArrowDown, CopyDocument, Avatar, MagicStick, Document, CircleClose, Scissor, Unlock } from '@element-plus/icons-vue'
 import type { ToolCall } from '../../composables/useChat'
 import { useSessionStore } from '../../stores/session'
 import { useCenterTabs } from '../../composables/useCenterTabs'
@@ -359,8 +359,7 @@ function approvalTooltip(label: string, reason: string | undefined): string {
   return text ? `${label}：${text}` : label
 }
 
-/** 审批放行图标：替我审批的 LLM 拍板 / Jev 前置决策低风险放行 / 规则静默放行（V135）。
- *  三种放行同为绿色，靠图标区分；原文与理由在悬停/点按。 */
+/** 审批放行图标：替我审批的 LLM 拍板 / Jev 前置决策低风险放行 / 规则静默放行（V135）/ 执行端自动放行（--yolo）。 */
 const approvalBadge = computed(() => {
   const mark = props.toolCall.approvalMark
   if (!mark) return null
@@ -368,9 +367,11 @@ const approvalBadge = computed(() => {
     ? { kind: 'jev', label: '低风险放行', icon: MagicStick }
     : mark.mode === 'rule'
       ? { kind: 'rule', label: '规则放行', icon: Document }
-      : mark.approved
-        ? { kind: 'approved', label: 'AI 已批准', icon: Avatar }
-        : { kind: 'denied', label: 'AI 已拒绝', icon: CircleClose }
+      : mark.mode === 'yolo'
+        ? { kind: 'yolo', label: '自动放行', icon: Unlock }
+        : mark.approved
+          ? { kind: 'approved', label: 'AI 已批准', icon: Avatar }
+          : { kind: 'denied', label: 'AI 已拒绝', icon: CircleClose }
   return { ...spec, tooltip: approvalTooltip(spec.label, mark.reason) }
 })
 
@@ -999,7 +1000,8 @@ function onHeaderKeydown(e: KeyboardEvent) {
 
 .approval-badge.approved,
 .approval-badge.jev,
-.approval-badge.rule {
+.approval-badge.rule,
+.approval-badge.yolo {
   color: var(--aw-success);
   background: color-mix(in srgb, var(--aw-success) 12%, transparent);
 }

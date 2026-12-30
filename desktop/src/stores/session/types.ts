@@ -116,6 +116,8 @@ export interface Session {
   targetDeviceOnline?: boolean | null
   /** 当前执行连接类型：electron=桌面客户端，cli=mao-agent；缺省时横幅用旧文案 */
   executorClientType?: string | null
+  /** 当前执行连接是否整体自动放行（--yolo，2026-12-30）；未绑定 / 离线为 null */
+  executorAutoApprove?: boolean | null
   /** 绑定设备的终端主机可用性（技术方案 2026-11-18 §4.5）；未绑定 / 离线 / 宽限中为 null */
   terminalHost?: TerminalHostAvailability | null
   contextTokens?: number

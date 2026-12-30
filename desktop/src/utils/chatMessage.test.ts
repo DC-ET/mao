@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, LiveBackgroundNotice, ProgressNote, ToolCall } from '../types/chat'
-import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, shouldFlushToolBufferAtRound, mapFileChange, mapMessagesWithFileChanges, normalizeApiToolCall, extractPendingQuestionsFromApiMessages } from './chatMessage'
+import { appendTextDelta, appendThinkingDelta, appendToolCallStart, discardAbortedStreamTail, insertProgressNoteAtRound, insertBackgroundNoticeAtRound, insertBackgroundNoticeAtCall, relocateNoticesAfterCollectors, visibleTimelineMessages, mapApiMessagesToChat, extractCitationsFromMetadata, extractResultTruncatedFromMetadata, extractApprovalMarkFromMetadata, shouldFlushToolBufferAtRound, mapFileChange, mapMessagesWithFileChanges, normalizeApiToolCall, extractPendingQuestionsFromApiMessages } from './chatMessage'
 
 function tool(id: string, status: ToolCall['status']): ToolCall {
   return { id, name: 'shell', status, isExpanded: false, argsStreaming: false }
@@ -646,6 +646,23 @@ describe('待答问题（pendingQuestions）消费', () => {
       role: 'ASSISTANT',
       toolCalls: serializeToolCalls([{ id: 'ask-1', name: 'ask_user_questions', input: { questions: [{ id: 'q1' }] }, status: 'running' }]),
     }])).toHaveLength(1)
+  })
+})
+
+describe('extractApprovalMarkFromMetadata', () => {
+  it('accepts yolo and existing modes, rejects unknown modes', () => {
+    expect(extractApprovalMarkFromMetadata(JSON.stringify({
+      approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' },
+    }))).toEqual({ mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' })
+    expect(extractApprovalMarkFromMetadata(JSON.stringify({
+      approvalMark: { mode: 'rule', approved: true, reason: 'r', ruleId: 5 },
+    }))).toEqual({ mode: 'rule', approved: true, reason: 'r', ruleId: 5 })
+    expect(extractApprovalMarkFromMetadata(JSON.stringify({
+      approvalMark: { mode: 'bogus', approved: true, reason: 'x' },
+    }))).toBeUndefined()
+    expect(extractApprovalMarkFromMetadata(JSON.stringify({
+      approvalMark: { mode: 'yolo', approved: 'yes', reason: 'x' },
+    }))).toBeUndefined()
   })
 })
 

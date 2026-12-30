@@ -1827,6 +1827,35 @@ describe('useStreamWS device_status（执行端上下线实时化）', () => {
     expect(events[0].detail).toEqual({ deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli' })
   })
 
+  it('device_status 带 autoApprove 时写入会话实体并带进 window 事件', async () => {
+    const { connect } = useStreamWS()
+    const pending = connect()
+    sockets[0].open()
+    await pending
+    const store = seedSessions()
+    const events: CustomEvent[] = []
+    const listener = (e: Event) => events.push(e as CustomEvent)
+    window.addEventListener('device_status', listener)
+    sockets[0].message({
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: true },
+    })
+    window.removeEventListener('device_status', listener)
+    expect(store.getSessionEntity('11')?.executorClientType).toBe('cli')
+    expect(store.getSessionEntity('11')?.executorAutoApprove).toBe(true)
+    expect(store.getSessionEntity('12')?.executorAutoApprove).toBeUndefined()
+    expect(events[0].detail).toEqual({
+      deviceId: 'dev-1', deviceName: 'MyMac', online: true, clientType: 'cli', autoApprove: true,
+    })
+
+    // 非布尔 autoApprove 不采信（按缺省处理，不放进 detail）
+    sockets[0].message({
+      type: 'device_status', sessionId: null,
+      data: { deviceId: 'dev-1', deviceName: 'MyMac', online: true, autoApprove: 'yes' },
+    })
+    expect(store.getSessionEntity('11')?.executorAutoApprove).toBe(true)
+  })
+
   it('未知 deviceId / 非布尔 online 的帧被忽略', async () => {
     const { connect } = useStreamWS()
     const pending = connect()

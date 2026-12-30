@@ -120,6 +120,15 @@ describe('ToolCallCard standalone header', () => {
     expect(standalone.root.textContent).toContain('输出')
   })
 
+  it('yolo 审批标记显示「自动放行」而非 AI 已批准', () => {
+    const standalone = mountCard(makeCall({
+      status: 'success',
+      approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' },
+    }), { standalone: true })
+    expect(standalone.root.querySelector('.approval-badge.yolo')?.getAttribute('aria-label')).toBe('自动放行')
+    expect(standalone.root.querySelector('.approval-badge.approved')).toBeNull()
+  })
+
   it('running 显示从 startedAtMs 起算的实时耗时', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-02T10:00:00Z'))

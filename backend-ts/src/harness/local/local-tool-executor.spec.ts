@@ -46,6 +46,66 @@ describe('LocalToolExecutor', () => {
     expect(registry.completeToolRequestError).toHaveBeenCalledWith(7, 'req-blackhole', expect.stringContaining('本地执行端未响应'));
   });
 
+  it('skips approval registration and returns yolo mark when the request auto-approved', async () => {
+    vi.clearAllMocks();
+    const registry = {
+      isConnected: vi.fn().mockResolvedValue(true),
+      // autoApproved=true：服务端已把帧里的 needApproval 降级并跳过审批登记
+      sendToolRequest: vi.fn().mockResolvedValue({
+        requestId: 'req-yolo', future: Promise.resolve('{"ok":true}'), autoApproved: true,
+      }),
+      completeToolRequestError: vi.fn(),
+    } as unknown as LocalToolSessionRegistry;
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1);
+    const out = await exec.executeWithMeta(7, 'shell', '{}', 'workspace', true, 'reason');
+    expect(out.raw).toBe('{"ok":true}');
+    expect(out.approvalMark).toEqual({ mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' });
+    expect(approvalRegistry.register).not.toHaveBeenCalled();
+    expect(approvalRegistry.unregister).not.toHaveBeenCalled();
+    expect(registry.completeToolRequestError).not.toHaveBeenCalled();
+  });
+
+  it('omits the yolo mark when the tool result is an error or the ack window times out', async () => {
+    vi.clearAllMocks();
+    const registry = {
+      isConnected: vi.fn().mockResolvedValue(true),
+      // 执行端硬门禁拦截：返回 error 回执，不算「已放行执行」
+      sendToolRequest: vi.fn().mockResolvedValue({
+        requestId: 'req-yolo-err', future: Promise.resolve('{"error":"已拦截：默认拒绝清单"}'), autoApproved: true,
+      }),
+      completeToolRequestError: vi.fn(),
+    } as unknown as LocalToolSessionRegistry;
+    const out = await new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1)
+      .executeWithMeta(7, 'shell', '{}', 'workspace', true, null);
+    expect(out.raw).toContain('已拦截');
+    expect(out.approvalMark).toBeNull();
+
+    const blackhole = {
+      isConnected: vi.fn().mockResolvedValue(true),
+      sendToolRequest: vi.fn().mockResolvedValue({
+        requestId: 'req-yolo-blackhole', future: new Promise(() => {}), autoApproved: true,
+      }),
+      completeToolRequestError: vi.fn(),
+    } as unknown as LocalToolSessionRegistry;
+    const out2 = await new LocalToolExecutor(blackhole, approvalRegistry, treeSignalPublisher, 900, 1)
+      .executeWithMeta(7, 'shell', '{}', 'workspace', true, null);
+    expect(out2.approvalMark).toBeNull();
+  });
+
+  it('returns raw with no mark for a regular approved request', async () => {
+    vi.clearAllMocks();
+    const registry = {
+      isConnected: vi.fn().mockResolvedValue(true),
+      sendToolRequest: vi.fn().mockResolvedValue({ requestId: 'req-ap', future: Promise.resolve('{"ok":true}') }),
+      completeToolRequestError: vi.fn(),
+    } as unknown as LocalToolSessionRegistry;
+    const exec = new LocalToolExecutor(registry, approvalRegistry, treeSignalPublisher, 900, 1);
+    const out = await exec.executeWithMeta(7, 'shell', '{}', 'workspace', true, 'reason');
+    expect(out.raw).toBe('{"ok":true}');
+    expect(out.approvalMark).toBeNull();
+    expect(approvalRegistry.register).toHaveBeenCalled();
+  });
+
   it('doesNotStartAckTimerForApprovalRequests', async () => {
     vi.clearAllMocks();
     const registry = {

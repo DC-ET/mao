@@ -50,6 +50,8 @@ export interface SessionVO {
   targetDeviceOnline?: boolean | null;
   /** 当前执行连接的客户端类型（electron / cli）；无执行连接时缺省。不入库。 */
   executorClientType?: string | null;
+  /** 当前执行连接是否整体自动放行（--yolo，2026-12-30）；未绑定 / 离线 / 未注入为 null。不入库。 */
+  executorAutoApprove?: boolean | null;
   /** 绑定设备的终端主机可用性（技术方案 2026-11-18 §4.5）；未绑定 / 离线 / 宽限中为 null。不入库。 */
   terminalHost?: TerminalHostAvailability | null;
   isGit?: boolean | null;
