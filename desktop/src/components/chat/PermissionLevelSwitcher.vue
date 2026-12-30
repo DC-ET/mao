@@ -1,11 +1,12 @@
 <template>
   <div class="permission-switcher">
-    <el-tooltip :content="levelDescriptions[currentLevel]" placement="top">
+    <el-tooltip :content="levelTooltip" placement="top">
       <el-dropdown trigger="click" @command="handleSwitch">
         <span class="level-badge" :class="[currentLevel.toLowerCase(), { compact }]">
           <el-icon :size="14"><component :is="levelIcons[currentLevel]" /></el-icon>
           <template v-if="!compact">
             {{ levelLabels[currentLevel] || '只读' }}
+            <span v-if="showAutoApproveBadge" class="auto-approve-badge">自动放行</span>
             <el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </template>
         </span>
@@ -34,7 +35,7 @@
 
 <script setup lang="ts">
 import { ArrowDown, View, Edit, MagicStick, Avatar, Unlock } from '@element-plus/icons-vue'
-import type { Component } from 'vue'
+import { computed, type Component } from 'vue'
 
 const levels = ['READ_ONLY', 'READ_WRITE', 'SMART', 'PROXY', 'FULL'] as const
 
@@ -69,6 +70,8 @@ const levelDescriptions: Record<string, string> = {
 
 const props = defineProps<{
   currentLevel: string
+  /** 当前执行端整体自动放行（--yolo）：级别旁追加「自动放行」徽标（FULL 不显示） */
+  autoApprove?: boolean
   /** 移动端 / 窄屏：只显示图标，文案与下拉箭头省略（完整文案见 tooltip 与下拉选项） */
   compact?: boolean
 }>()
@@ -76,6 +79,16 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:permissionLevel': [level: string]
 }>()
+
+// 自动放行徽标：仅「整体自动放行」且不是 FULL 时展示；FULL 本无审批，不重复标注
+const showAutoApproveBadge = computed(() => props.autoApprove === true && props.currentLevel !== 'FULL' && !props.compact)
+const levelTooltip = computed(() => {
+  const base = levelDescriptions[props.currentLevel] ?? ''
+  if (props.autoApprove === true && props.currentLevel !== 'FULL') {
+    return `${base}；执行端以 --yolo 启动，需审批项自动放行（默认拒绝清单仍生效）`
+  }
+  return base
+})
 
 function handleSwitch(level: string) {
   if (level !== props.currentLevel) {
@@ -104,6 +117,16 @@ function handleSwitch(level: string) {
 
 .level-badge.compact {
   padding: 2px 4px;
+}
+
+.auto-approve-badge {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: var(--aw-radius-xs);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--aw-success);
+  background: color-mix(in srgb, var(--aw-success) 12%, transparent);
 }
 
 .level-badge.read_only {

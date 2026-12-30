@@ -20,6 +20,7 @@ import type {
   UnattributedGroupVO,
 } from './session-vo.js';
 import { parseJsonObjectSafe } from '../common/safe-json.js';
+import type { ToolApprovalMarkMode } from '@mao/contracts';
 
 /**
  * run 轨迹读模型（技术方案 2026-10-09-run-trace §5.2）。
@@ -603,12 +604,21 @@ function parseMetadataMark(metadata: string | null | undefined): ToolApprovalMar
   return mark != null && typeof mark === 'object' ? (mark as ToolApprovalMarkLike) : null;
 }
 
+/** 非 llm 审批标记的展示文案；Record 吃编译期穷尽：契约新增 mode 时这里漏配直接 tsc 报错。 */
+const APPROVAL_MARK_LABELS: Record<Exclude<ToolApprovalMarkMode, 'llm'>, string> = {
+  jev: '低风险放行',
+  rule: '规则放行',
+  yolo: '自动放行',
+};
+
 /** 审批标记紧凑串，与桌面 ToolCallCard 的徽标文案保持一致。 */
 function approvalMarkLabel(mark: ToolApprovalMarkLike | null): string | null {
   if (mark == null) return null;
-  if (mark.mode === 'jev') return '低风险放行';
-  if (mark.mode === 'rule') return '规则放行';
-  return mark.approved ? 'AI 已批准' : 'AI 已拒绝';
+  if (mark.mode === 'llm') return mark.approved ? 'AI 已批准' : 'AI 已拒绝';
+  const label = typeof mark.mode === 'string'
+    ? APPROVAL_MARK_LABELS[mark.mode as Exclude<ToolApprovalMarkMode, 'llm'>]
+    : undefined;
+  return label ?? (mark.approved ? 'AI 已批准' : 'AI 已拒绝');
 }
 
 function parseChildSessionId(content: string | null | undefined): number | null {

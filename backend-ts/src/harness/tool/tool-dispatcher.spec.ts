@@ -32,7 +32,7 @@ describe('ToolDispatcher', () => {
     'create_scheduled_task', 'update_scheduled_task', 'list_scheduled_tasks', 'get_scheduled_task', 'delete_scheduled_task',
   ].map(mockTool);
   const registry = new ToolRegistry([serverTool, cloudTool, mcpTool, ttsTool, ...scheduledTools]);
-  const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const localToolExecutor = { execute: vi.fn(), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (localToolExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const assessSpy = vi.spyOn(dangerAssessor, 'assess');
   const sessionMapper = { selectById: vi.fn() } as unknown as SessionMapper & { selectById: ReturnType<typeof vi.fn> };
@@ -74,6 +74,22 @@ describe('ToolDispatcher', () => {
     ttsTool.execute.mockReset();
     for (const tool of scheduledTools) tool.execute.mockReset();
     assessSpy.mockClear();
+  });
+
+  it('propagates the yolo approval mark from the local executor into the tool result', async () => {
+    sessionMapper.selectById.mockResolvedValue({ permissionLevel: 'READ_ONLY' });
+    localToolExecutor.executeWithMeta.mockResolvedValueOnce({
+      raw: '{"ok":true}',
+      approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' },
+    });
+    const result = await dispatcher.dispatchInvocation({
+      callId: 'c-yolo', toolName: 'shell', argumentsJson: '{"command":"ls"}',
+      executionMode: 'LOCAL', sessionId: 7, userId: 9, workspace: 'w',
+      permissionLevel: 'READ_ONLY', modelConfig: null, sessionTools: null,
+    } as never);
+    expect(localToolExecutor.executeWithMeta).toHaveBeenCalledWith(7, 'shell', '{"command":"ls"}', 'w', true, null);
+    expect(result.status).toBe('success');
+    expect(result.approvalMark).toEqual({ mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' });
   });
 
   it('dispatchesCloudModeToBuiltInToolWithWorkspace', async () => {
@@ -894,7 +910,7 @@ describe('ToolDispatcher 审批规则短路（V135）', () => {
   const mcpTool = mockTool('mcp__fs__read');
   const writeTool = mockTool('write_file');
   const rulesRegistry = new ToolRegistry([shellTool, mcpTool, writeTool]);
-  const rulesExecutor = { execute: vi.fn().mockResolvedValue('local-ok') } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const rulesExecutor = { execute: vi.fn().mockResolvedValue('local-ok'), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (rulesExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const rulesDangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const rulesAssessSpy = vi.spyOn(rulesDangerAssessor, 'assess');
   const rulesSessionMapper = { selectById: vi.fn() } as unknown as SessionMapper & { selectById: ReturnType<typeof vi.fn> };
@@ -1009,7 +1025,7 @@ describe('ToolDispatcher docker routing', () => {
   const cloudTool = mockTool('read_file');
   const mcpTool = mockTool('mcp__filesystem__write_file');
   const registry = new ToolRegistry([cloudTool, mcpTool]);
-  const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const localToolExecutor = { execute: vi.fn(), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (localToolExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const sessionMapper = { selectById: vi.fn() } as unknown as SessionMapper & { selectById: ReturnType<typeof vi.fn> };
   const streamingWsRegistry = { hasConnection: vi.fn(), send: vi.fn() } as unknown as StreamingWsRegistry;
@@ -1122,7 +1138,7 @@ describe('ToolDispatcher docker routing', () => {
 
 describe('MCP 工作集（mcp_call 还原 / 只读免审）', () => {
   const registry = new ToolRegistry([mockTool('read_file')]);
-  const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const localToolExecutor = { execute: vi.fn(), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (localToolExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const sessionMapper = { selectById: vi.fn(async () => null) } as unknown as SessionMapper & {
     selectById: ReturnType<typeof vi.fn>;
@@ -1231,7 +1247,7 @@ describe('ToolDispatcher 自定义 HTTP 工具执行位置（2026-10-20 方案�
   const httpDescribe = mockTool('http_describe');
   const httpCall = mockTool('http_call');
   const registry = new ToolRegistry([httpDescribe, httpCall]);
-  const localToolExecutor = { execute: vi.fn() } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
+  const localToolExecutor = { execute: vi.fn(), executeWithMeta: vi.fn(async (...args: unknown[]) => ({ raw: await (localToolExecutor.execute as (...a: unknown[]) => unknown)(...args), approvalMark: null })) } as unknown as LocalToolExecutor & { execute: ReturnType<typeof vi.fn> };
   const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
   const assessSpy = vi.spyOn(dangerAssessor, 'assess');
   const sessionMapper = { selectById: vi.fn() } as unknown as SessionMapper & { selectById: ReturnType<typeof vi.fn> };
@@ -1308,7 +1324,7 @@ describe('ToolDispatcher runtime identity routing', () => {
     const task = mockTool('task_create');
     const readFile = mockTool('read_file');
     const registry = new ToolRegistry([feishuSend, generate, task, readFile]);
-    const localToolExecutor = { execute: vi.fn(async () => 'local-ok') };
+    const localToolExecutor = { execute: vi.fn(async () => 'local-ok'), executeWithMeta: vi.fn(async () => ({ raw: 'local-ok', approvalMark: null })) };
     const dangerAssessor = new DangerAssessor({ chat: vi.fn(), stream: vi.fn() } as unknown as LlmAdapter);
     vi.spyOn(dangerAssessor, 'assess').mockResolvedValue({ needApproval: false, dangerReason: null });
     const sessionMapper = { selectById: vi.fn(async () => null) };

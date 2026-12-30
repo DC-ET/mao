@@ -46,6 +46,15 @@ export type ApprovalDecision =
   | { action: 'ask'; reason: string }
   | { action: 'await-remote'; timeoutMs: number; reason: string };
 
+/**
+ * 是否「整体自动放行」：服务端据此不再登记人工审批（连接上报 approvalPolicy='yolo'）。
+ * 只看 --yolo/--force 且未开 --strict-danger-check；--approve-rule / 总是允许等局部策略不在此列。
+ * 存在 dangerReason 时 strict-danger-check 要求人工确认（daemon 无交互则拒绝），不属于整体放行。
+ */
+export function isExecutorAutoApprovePolicy(policy: ApprovalPolicy): boolean {
+  return (policy.yolo || policy.force) && !policy.strictDangerCheck;
+}
+
 /** `*` / `?` 不得跨越 shell 元字符，避免 `shell:ls *` 匹配到 `ls ; rm -rf ~/x`。 */
 const WILDCARD_STOP = ';&|<>$`()\n\r';
 const REGEX_META = '.*+?^${}()|[]\\/-';

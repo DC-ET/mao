@@ -137,6 +137,7 @@ import {
   MagicStick,
   Scissor,
   Select,
+  Unlock,
 } from '@element-plus/icons-vue'
 import type { ToolCall } from '../types/chat'
 import { copyText as copyToClipboard } from '../utils/clipboard'
@@ -184,9 +185,11 @@ const approvalBadge = computed<{ kind: string; label: string; icon: Component; t
     ? { kind: 'jev', label: '低风险放行', icon: MagicStick }
     : mark.mode === 'rule'
       ? { kind: 'rule', label: '规则放行', icon: Document }
-      : mark.approved
-        ? { kind: 'approved', label: 'AI 已批准', icon: Avatar }
-        : { kind: 'denied', label: 'AI 已拒绝', icon: CircleClose }
+      : mark.mode === 'yolo'
+        ? { kind: 'yolo', label: '自动放行', icon: Unlock }
+        : mark.approved
+          ? { kind: 'approved', label: 'AI 已批准', icon: Avatar }
+          : { kind: 'denied', label: 'AI 已拒绝', icon: CircleClose }
   const reason = mark.reason?.trim()
   const rule = mark.ruleId != null ? `规则 #${mark.ruleId}` : ''
   const tooltip = [spec.label, rule, reason].filter(Boolean).join('：')
@@ -362,7 +365,7 @@ function toggleExpand() {
 .status-icon.running { animation: tool-spin 1s linear infinite; }
 @keyframes tool-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .approval-badge, .truncated-badge { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 3px; cursor: default; }
-.approval-badge.approved, .approval-badge.jev, .approval-badge.rule { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.approval-badge.approved, .approval-badge.jev, .approval-badge.rule, .approval-badge.yolo { background: var(--el-color-success-light-9); color: var(--el-color-success); }
 .approval-badge.denied { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
 .truncated-badge { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .expand-icon { color: var(--el-text-color-secondary); font-size: 12px; transform: rotate(-90deg); transition: transform 0.2s; }

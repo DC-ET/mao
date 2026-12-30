@@ -29,6 +29,11 @@ export interface PendingLocalToolRequest {
    * 多个执行端都可能响应，错误回包要与成功回包竞争）。
    */
   directed: boolean;
+  /**
+   * 本次实际执行连接自述整体自动放行（auth approvalPolicy=yolo）且本请求需要审批：
+   * 已把帧内 needApproval 降级为 false 并跳过审批登记（2026-12-30）。离线/投递失败早退对象不带。
+   */
+  autoApproved?: boolean;
 }
 
 /** 会话执行目标：userId + 绑定的执行端设备（deviceId 为 null = 未绑定，走用户级广播回退）。 */
@@ -203,13 +208,14 @@ export class LocalToolSessionRegistry {
       sessionId,
       'tool_execute',
       LOCAL_CLIENT_OFFLINE_TOOL_ERROR,
-      (requestId) => {
+      (requestId, autoApprove) => {
         const payload: Record<string, unknown> = {
           requestId,
           toolName,
           arguments: argumentsJson ?? '{}',
           workspace: workspace ?? '',
-          needApproval,
+          // 执行连接整体自动放行（--yolo）：本次不再要人工审批，执行端按无审批路径直接跑
+          needApproval: needApproval && !autoApprove,
         };
         if (dangerReason != null) payload.dangerReason = dangerReason;
         // 「总是允许」hint（V135）：仅增量字段，旧壳忽略未知字段不受影响
@@ -218,6 +224,8 @@ export class LocalToolSessionRegistry {
         if (shellEnv != null) payload.env = shellEnv;
         return payload;
       },
+      null,
+      needApproval,
     );
   }
 
@@ -318,8 +326,9 @@ export class LocalToolSessionRegistry {
     sessionId: number | null,
     eventType: 'tool_execute' | 'file_fetch' | 'delivery_read',
     offlineError: string,
-    buildPayload: (requestId: string) => Record<string, unknown>,
+    buildPayload: (requestId: string, autoApprove: boolean) => Record<string, unknown>,
     targetSocketId: string | null = null,
+    needApprovalForDispatch = false,
   ): Promise<PendingLocalToolRequest> {
     const target = await this.resolveTarget(sessionId);
     const reachable = target != null && (target.deviceId != null
@@ -346,6 +355,11 @@ export class LocalToolSessionRegistry {
       : deviceId != null
         ? this.streamingWsRegistry.getDeviceExecutorSocket?.(userId, deviceId) ?? null
         : null;
+    // 整体自动放行判定（2026-12-30）：必须在解析出本次实际执行连接之后、构造 payload 之前；
+    // 判定与投递目标一致，未绑定 / 无可写执行连接 / 非 yolo 一律不降级（保守维持审批）。
+    const autoApprove = needApprovalForDispatch
+      && dispatchedSocket != null
+      && this.streamingWsRegistry.isConnectionAutoApprove?.(dispatchedSocket) === true;
     if (sessionId != null) {
       let map = this.pendingRequests.get(sessionId);
       if (!map) {
@@ -354,7 +368,7 @@ export class LocalToolSessionRegistry {
       }
       map.set(requestId, { resolve, socket: dispatchedSocket, ack: resolveAck });
     }
-    const event = wsEvent(eventType, sessionId, buildPayload(requestId));
+    const event = wsEvent(eventType, sessionId, buildPayload(requestId, autoApprove));
     let delivered = true;
     if (targetSocketId != null) {
       // 已认领的连接：只发给它。连接已断 = 这次拉取无法继续，调用方按「执行端不在线」收敛。
@@ -384,7 +398,7 @@ export class LocalToolSessionRegistry {
         directed: false,
       };
     }
-    return { requestId, future, resolve, directed: deviceId != null, ackFuture };
+    return { requestId, future, resolve, directed: deviceId != null, ackFuture, autoApproved: autoApprove };
   }
 
   /**

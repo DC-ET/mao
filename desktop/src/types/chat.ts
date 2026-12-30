@@ -1,4 +1,4 @@
-import type { DeliveryRef } from '@mao/contracts'
+import type { DeliveryRef, ToolApprovalMarkMode } from '@mao/contracts'
 
 export interface ToolCall {
   id: string
@@ -21,9 +21,9 @@ export interface ToolCall {
   argsStreaming: boolean
   /** 参数尚未组成完整 JSON 时保留的原始流式内容 */
   argumentsText?: string
-  /** 审批放行标记（替我审批 / 前置决策 / 规则放行），未经审批放行的调用为空 */
+  /** 审批放行标记（替我审批 / 前置决策 / 规则放行 / 执行端自动放行），未经审批放行的调用为空 */
   approvalMark?: {
-    mode: 'llm' | 'jev' | 'rule'
+    mode: ToolApprovalMarkMode
     approved: boolean
     reason: string
     /** mode=rule 时命中的放行规则 id */

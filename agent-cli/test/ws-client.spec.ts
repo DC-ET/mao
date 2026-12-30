@@ -91,7 +91,26 @@ describe('WsClient', () => {
     // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接分层投递文件代理请求
     expect((server.received[authIndex] as { capabilities?: string[] }).capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload']);
     expect((server.received[authIndex] as { clientVersion?: string }).clientVersion).toBe(getCliVersion());
+    // 未传 approvalPolicy 时 auth 帧不带该字段（旧服务端兼容）
+    expect('approvalPolicy' in (server.received[authIndex] as Record<string, unknown>)).toBe(false);
     expect(subscribeIndex).toBeGreaterThan(authIndex);
+    client.close();
+  });
+
+  it('carries approvalPolicy in the auth frame only when configured', async () => {
+    server = await startMockWsServer();
+    const client = new WsClient({
+      baseUrl: server.httpBase,
+      getToken: async () => 'tok',
+      client: 'cli',
+      heartbeatIntervalMs: 10_000,
+      getDevice: () => ({ id: 'dev-test', name: 'Test Host', platform: 'linux' }),
+      approvalPolicy: 'yolo',
+    });
+    await client.connect();
+    await waitFor(() => server!.received.some((m) => isType(m, 'auth')));
+    const authIndex = server.received.findIndex((m) => isType(m, 'auth'));
+    expect((server.received[authIndex] as { approvalPolicy?: string }).approvalPolicy).toBe('yolo');
     client.close();
   });
 

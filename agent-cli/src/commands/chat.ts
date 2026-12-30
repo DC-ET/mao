@@ -23,7 +23,7 @@ import { ensureWorkspaceTrusted } from '../local/trust';
 import { collectLocalUnsyncedSkills, readAgentsMd } from '../local/local-skills';
 import { buildOsVersion, detectShell, isGitWorkspace } from '../local/paths';
 import { resolveDeviceIdentity } from '../local/device-identity';
-import type { ApprovalPolicy } from '../local/approval';
+import { isExecutorAutoApprovePolicy, type ApprovalPolicy } from '../local/approval';
 import { formatHistorySummary, formatSessionBanner, formatWelcomeHints } from '../ui/welcome';
 import type { InkTuiRenderer } from '../tui/ink-renderer';
 import type { TuiHandle } from '../tui/types';
@@ -110,6 +110,19 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
 
   const localMode = session.executionMode === 'LOCAL' || (cfg.local && session.executionMode !== 'CLOUD');
   const localWorkspace = path.resolve(session.workspace || cfg.workspace || process.cwd());
+  // LOCAL 审批策略（交互式 LOCAL 才构造 LocalExecutor；提前到 WsClient 之前，
+  // 便于在 auth 帧上报「整体自动放行」）。
+  const localApprovalPolicy: ApprovalPolicy = {
+    yolo: cfg.yolo,
+    force: cfg.force,
+    onApproval: cfg.onApproval,
+    approveRules: [...cfg.approveRules],
+    strictDangerCheck: cfg.strictDangerCheck,
+    iKnowWhatImDoing: cfg.iKnowWhatImDoing,
+    stdoutIsTty: cfg.stdoutIsTty,
+    stdinIsTty: cfg.stdinIsTty,
+    remoteApprovalTimeoutMs: cfg.approvalTimeoutMs,
+  };
   const ws = new WsClient({
     baseUrl,
     getToken: ctx.getToken,
@@ -117,6 +130,8 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
     onConsecutiveReconnectFailures: (n) => {
       logger.warn(`连不上服务器（已重试 ${n} 次）。检查网络，或 mao-agent login 后重试。`);
     },
+    // 仅交互式 LOCAL 且整体自动放行时上报；CLOUD 不报（2026-12-30）
+    approvalPolicy: localMode && isExecutorAutoApprovePolicy(localApprovalPolicy) ? 'yolo' : null,
   });
 
   // === 子代理状态刷新（技术方案 2026-12-26 §4.6）===
@@ -174,17 +189,7 @@ export async function cmdChat(ctx: ChatContext): Promise<number> {
   const renderer = new MultiRenderer(renderers);
 
   if (localMode) {
-    const policy: ApprovalPolicy = {
-      yolo: cfg.yolo,
-      force: cfg.force,
-      onApproval: cfg.onApproval,
-      approveRules: [...cfg.approveRules],
-      strictDangerCheck: cfg.strictDangerCheck,
-      iKnowWhatImDoing: cfg.iKnowWhatImDoing,
-      stdoutIsTty: cfg.stdoutIsTty,
-      stdinIsTty: cfg.stdinIsTty,
-      remoteApprovalTimeoutMs: cfg.approvalTimeoutMs,
-    };
+    const policy: ApprovalPolicy = localApprovalPolicy;
     localExecutor = new LocalExecutor({
       ws,
       getToken: ctx.getToken,

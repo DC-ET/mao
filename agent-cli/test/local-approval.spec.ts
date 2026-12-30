@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { canPrompt, evaluateApproval, globToRegExp, validateApproveRule, type ApprovalPolicy, type ApprovalRequest } from '../src/local/approval';
+import { canPrompt, evaluateApproval, globToRegExp, isExecutorAutoApprovePolicy, validateApproveRule, type ApprovalPolicy, type ApprovalRequest } from '../src/local/approval';
 import * as trust from '../src/local/trust';
 
 const policy = (over: Partial<ApprovalPolicy> = {}): ApprovalPolicy => ({
@@ -115,5 +115,21 @@ describe('canPrompt', () => {
     const p = policy({ stdoutIsTty: true });
     delete p.stdinIsTty;
     expect(canPrompt(p)).toBe(Boolean(process.stdin.isTTY));
+  });
+});
+
+describe('isExecutorAutoApprovePolicy', () => {
+  it('true only for --yolo / --force without --strict-danger-check', () => {
+    expect(isExecutorAutoApprovePolicy(policy({ yolo: true }))).toBe(true);
+    expect(isExecutorAutoApprovePolicy(policy({ force: true }))).toBe(true);
+    expect(isExecutorAutoApprovePolicy(policy({ yolo: true, strictDangerCheck: true }))).toBe(false);
+    expect(isExecutorAutoApprovePolicy(policy({ force: true, strictDangerCheck: true }))).toBe(false);
+  });
+
+  it('false for the default policy, --on-approval=remote and local-only strategies', () => {
+    expect(isExecutorAutoApprovePolicy(policy())).toBe(false);
+    expect(isExecutorAutoApprovePolicy(policy({ onApproval: 'remote' }))).toBe(false);
+    expect(isExecutorAutoApprovePolicy(policy({ approveRules: ['shell:ls *'] }))).toBe(false);
+    expect(isExecutorAutoApprovePolicy(policy({ onApproval: 'fail' }))).toBe(false);
   });
 });

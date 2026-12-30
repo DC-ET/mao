@@ -156,6 +156,25 @@ describe('mapApiMessagesToChat metadata', () => {
     })
   })
 
+  it('maps yolo approval mark from TOOL metadata', () => {
+    const [message] = mapApiMessagesToChat([
+      assistant,
+      {
+        id: 2,
+        role: 'TOOL',
+        toolCallId: 'call-1',
+        content: '{"ok":true}',
+        metadata: {
+          approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' }
+        }
+      }
+    ])
+    expect(message.toolCalls?.[0]).toMatchObject({
+      status: 'success',
+      approvalMark: { mode: 'yolo', approved: true, reason: '执行端自动放行（--yolo）' }
+    })
+  })
+
   it('keeps valid startedAtMs from live/hydrated tool calls', () => {
     const [message] = mapApiMessagesToChat([{
       ...assistant,

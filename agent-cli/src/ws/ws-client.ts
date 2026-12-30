@@ -20,6 +20,11 @@ export interface WsClientOptions {
   baseUrl: string;
   getToken: () => Promise<string | null>;
   client?: string;
+  /**
+   * 执行端审批策略自述（auth 帧 approvalPolicy）：整体自动放行时传 'yolo'，缺省不带。
+   * 服务端据此不再把需审批调用登记成待审批；旧服务端忽略未知字段。
+   */
+  approvalPolicy?: 'yolo' | null;
   /** 本机设备身份解析（默认读 ~/.mao/agent-cli/device.json）；测试可注入避免落盘 */
   getDevice?: () => DeviceIdentity;
   /**
@@ -261,6 +266,8 @@ export class WsClient {
           clientVersion: getCliVersion(),
           // 客户端能力声明（技术方案 2026-11-18 D2 / 2026-12-28 D3）：服务端按连接定向投递文件代理等能力感知请求
           capabilities: this.opts.capabilities ?? FILE_OP_CAPABILITIES,
+          // 执行端整体自动放行策略自述（2026-12-30）：缺省不带，旧服务端忽略
+          ...(this.opts.approvalPolicy ? { approvalPolicy: this.opts.approvalPolicy } : {}),
         });
         this.startHeartbeat();
         for (const sid of this.subscribed) {

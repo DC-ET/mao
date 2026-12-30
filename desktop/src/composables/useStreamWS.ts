@@ -1399,15 +1399,24 @@ export function useStreamWS() {
           const clientType = data?.clientType === 'electron' || data?.clientType === 'cli'
             ? data.clientType
             : undefined
+          // 执行端整体自动放行态（2026-12-30）：只接受布尔，其余 undefined（store 保留原值）
+          const autoApprove = typeof data?.autoApprove === 'boolean' ? data.autoApprove : undefined
           // terminalHost 不在此预判：store.applyDeviceStatus 的白名单校验更严（脏值保持原值，OD-16）；
           // clientType 的枚举判断保留——它还定义下方 device_status CustomEvent 的 detail 契约
-          sessionStore.applyDeviceStatus(deviceId, data.online, deviceName, clientType, data.terminalHost)
+          sessionStore.applyDeviceStatus(deviceId, data.online, deviceName, clientType, data.terminalHost, autoApprove)
           // 持有本地快照的组件（边路面板的来源/边路会话设备态）按需订阅。
-          // clientType 缺省时不放进 detail，旧帧与离线帧的形状保持不变。
-          const detail: { deviceId: string; deviceName: string | null; online: boolean; clientType?: 'electron' | 'cli' } = {
+          // clientType / autoApprove 缺省时不放进 detail，旧帧与离线帧的形状保持不变。
+          const detail: {
+            deviceId: string
+            deviceName: string | null
+            online: boolean
+            clientType?: 'electron' | 'cli'
+            autoApprove?: boolean
+          } = {
             deviceId, deviceName, online: data.online,
           }
           if (clientType) detail.clientType = clientType
+          if (autoApprove !== undefined) detail.autoApprove = autoApprove
           window.dispatchEvent(new CustomEvent('device_status', { detail }))
         }
         break

@@ -195,6 +195,8 @@ export class StreamingWsRegistry {
   /** 连接级直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：缺省 false = 旧客户端 =
    * 恒视为观看（legacy 在场恒推恒不挂起，混连保守正确）。 */
   private readonly connectionWatchIntent = new Map<string, boolean>();
+  /** 连接级执行端审批策略自述（auth 帧 approvalPolicy，2026-12-30）：只存 'yolo'，缺省不存。 */
+  private readonly connectionApprovalPolicy = new Map<string, string>();
 
   constructor(outboundQueueCapacity = 10000) {
     this.capacity = outboundQueueCapacity;
@@ -236,6 +238,7 @@ export class StreamingWsRegistry {
     capabilities?: ReadonlySet<string>,
     clientVersion?: string | null,
     watchIntent = false,
+    approvalPolicy?: string | null,
   ): void {
     if (this.closedConnections.has(session)) return;
     // 同一 socket 重复 auth / 重连注册：先释放旧设备映射，避免旧 deviceId 指向已失效连接
@@ -254,6 +257,8 @@ export class StreamingWsRegistry {
     this.sessionPageEnabled.set(session.id, pageEnabled);
     this.connectionCapabilities.set(session.id, capabilities ? new Set(capabilities) : new Set());
     this.connectionWatchIntent.set(session.id, watchIntent);
+    if (approvalPolicy) this.connectionApprovalPolicy.set(session.id, approvalPolicy);
+    else this.connectionApprovalPolicy.delete(session.id);
     this.connectionConnectedAt.set(session.id, Date.now());
     if (clientVersion) this.connectionClientVersion.set(session.id, clientVersion);
     else this.connectionClientVersion.delete(session.id);
@@ -285,6 +290,7 @@ export class StreamingWsRegistry {
     this.sessionPageEnabled.delete(session.id);
     this.connectionCapabilities.delete(session.id);
     this.connectionWatchIntent.delete(session.id);
+    this.connectionApprovalPolicy.delete(session.id);
     this.connectionConnectedAt.delete(session.id);
     this.connectionClientVersion.delete(session.id);
     this.releaseEmbedConnection(session);
@@ -711,6 +717,17 @@ export class StreamingWsRegistry {
   /** 连接是否声明直播观看意图能力（auth 帧 watchIntent，按需推流方案 §4.1）：未声明 = false（旧客户端恒视为观看）。 */
   hasWatchIntent(session: WsSocket): boolean {
     return this.connectionWatchIntent.get(session.id) ?? false;
+  }
+
+  /** 连接自述的审批策略（auth 帧 approvalPolicy，2026-12-30）：缺省 / 未声明返回 null。 */
+  getConnectionApprovalPolicy(session: { id: string } | null | undefined): string | null {
+    if (!session) return null;
+    return this.connectionApprovalPolicy.get(session.id) ?? null;
+  }
+
+  /** 连接是否整体自动放行（approvalPolicy === 'yolo'）：只按连接判定，不跨重连粘滞。 */
+  isConnectionAutoApprove(session: { id: string } | null | undefined): boolean {
+    return this.getConnectionApprovalPolicy(session) === 'yolo';
   }
 
   /**

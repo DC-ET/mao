@@ -47,6 +47,62 @@ describe('LocalToolSessionRegistry', () => {
     expect(await errorPending.future).toContain("bad 'thing'");
   });
 
+  it('downgrades needApproval only when the actual executor connection reports yolo', async () => {
+    const yoloSocket = { id: 'sock-yolo' };
+    const plainSocket = { id: 'sock-plain' };
+    let currentSocket: { id: string } | null = yoloSocket;
+    const wsRegistry = {
+      hasDeviceConnection: vi.fn().mockReturnValue(true),
+      hasLocalClientConnection: vi.fn().mockReturnValue(true),
+      getDeviceExecutorSocket: vi.fn(() => currentSocket),
+      isConnectionAutoApprove: vi.fn((s: { id: string } | null) => s?.id === 'sock-yolo'),
+      sendToDevice: vi.fn().mockReturnValue({ targetCount: 1, successCount: 1, failureCount: 0 }),
+      sendToLocalClients: vi.fn(),
+    } as unknown as StreamingWsRegistry & Record<string, ReturnType<typeof vi.fn>>;
+    const registry = new LocalToolSessionRegistry(wsRegistry, { selectById: vi.fn() } as unknown as SessionMapper);
+    registry.setTargetForSession(10, 7, 'dev-a');
+
+    const yolo = await registry.sendToolRequest(10, 'shell', '{}', '/repo', true, 'danger');
+    expect(yolo.autoApproved).toBe(true);
+    expect((wsRegistry.sendToDevice.mock.calls[0][2] as { data: Record<string, unknown> }).data.needApproval).toBe(false);
+
+    currentSocket = plainSocket;
+    const plain = await registry.sendToolRequest(10, 'shell', '{}', '/repo', true, 'danger');
+    expect(plain.autoApproved).toBe(false);
+    expect((wsRegistry.sendToDevice.mock.calls[1][2] as { data: Record<string, unknown> }).data.needApproval).toBe(true);
+
+    // needApproval=false 的调用不产生自动放行标记
+    currentSocket = yoloSocket;
+    const noApproval = await registry.sendToolRequest(10, 'read_file', '{}', '/repo', false, null);
+    expect(noApproval.autoApproved).toBe(false);
+
+    // 未绑定设备（用户级广播）：保守不降级
+    registry.setTargetForSession(11, 7, null);
+    const unbound = await registry.sendToolRequest(11, 'shell', '{}', '/repo', true, null);
+    expect(unbound.autoApproved).toBe(false);
+    const unboundEvent = wsRegistry.sendToLocalClients.mock.calls.at(-1)![1] as { data: Record<string, unknown> };
+    expect(unboundEvent.data.needApproval).toBe(true);
+  });
+
+  it('keeps approval when the primary executor socket is not writable and delivery falls back to another connection', async () => {
+    const wsRegistry = {
+      hasDeviceConnection: vi.fn().mockReturnValue(true),
+      hasLocalClientConnection: vi.fn().mockReturnValue(true),
+      getDeviceExecutorSocket: vi.fn().mockReturnValueOnce(null),
+      isConnectionAutoApprove: vi.fn().mockReturnValue(true),
+      sendToDevice: vi.fn().mockReturnValue({ targetCount: 1, successCount: 1, failureCount: 0 }),
+      sendToLocalClients: vi.fn(),
+    } as unknown as StreamingWsRegistry & Record<string, ReturnType<typeof vi.fn>>;
+    const registry = new LocalToolSessionRegistry(wsRegistry, { selectById: vi.fn() } as unknown as SessionMapper);
+    registry.setTargetForSession(10, 7, 'dev-a');
+    const pending = await registry.sendToolRequest(10, 'shell', '{}', '/repo', true, null);
+    // dispatchedSocket 解析为 null（主执行连接不可写）→ 不降级，保守维持审批（即使回退连接自称 yolo）
+    expect(pending.autoApproved).toBe(false);
+    expect(wsRegistry.isConnectionAutoApprove).not.toHaveBeenCalled();
+    const event = wsRegistry.sendToDevice.mock.calls[0][2] as { data: Record<string, unknown> };
+    expect(event.data.needApproval).toBe(true);
+  });
+
   it('ackToolRequestResolvesAckFutureWithoutCompletingTheRequest', async () => {
     const wsRegistry = {
       hasLocalClientConnection: vi.fn().mockReturnValue(true),

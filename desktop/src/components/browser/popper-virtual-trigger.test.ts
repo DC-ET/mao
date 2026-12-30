@@ -197,6 +197,26 @@ describe('PermissionLevelSwitcher（tooltip 包 el-dropdown 的对照组，实�
     app.unmount()
   })
 
+  it('autoApprove 时级别旁显示「自动放行」徽标，FULL / false / compact 不显示', async () => {
+    const { app, host } = mountWithElementPlus(() => h(PermissionLevelSwitcher, { currentLevel: 'READ_ONLY', autoApprove: true }))
+    app.mount(host)
+    await flush()
+    expect(host.querySelector('.auto-approve-badge')?.textContent).toBe('自动放行')
+    app.unmount()
+
+    const full = mountWithElementPlus(() => h(PermissionLevelSwitcher, { currentLevel: 'FULL', autoApprove: true }))
+    full.app.mount(full.host)
+    await flush()
+    expect(full.host.querySelector('.auto-approve-badge')).toBeNull()
+    full.app.unmount()
+
+    const plain = mountWithElementPlus(() => h(PermissionLevelSwitcher, { currentLevel: 'READ_ONLY', autoApprove: false }))
+    plain.app.mount(plain.host)
+    await flush()
+    expect(plain.host.querySelector('.auto-approve-badge')).toBeNull()
+    plain.app.unmount()
+  })
+
   it('点击徽标：下拉正常打开并可选档位', async () => {
     const { app, host } = mountSwitcher()
     await flush()

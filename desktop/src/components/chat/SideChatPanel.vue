@@ -194,6 +194,7 @@
         :model-id="currentModelId"
         :model-supports-vision="currentModelSupportsVision"
         :permission-level="sidePermissionLevel"
+        :executor-auto-approve="sideExecutorAutoApprove"
         :is-new-task="false"
         :selected-agent-id="parentSession?.agentId ? String(parentSession.agentId) : null"
         :quick-command-agent-id="sideQuickCommandAgentId"
@@ -350,6 +351,7 @@ const sourceSessionMeta = ref<{
   targetDeviceName?: string | null
   targetDeviceOnline?: boolean | null
   executorClientType?: string | null
+  executorAutoApprove?: boolean | null
 } | null>(null)
 const fetchedSourceMetaId = ref<number | null>(null)
 
@@ -368,6 +370,7 @@ async function fetchSourceSessionMeta(sourceId: number) {
         targetDeviceName: data.targetDeviceName ?? null,
         targetDeviceOnline: data.targetDeviceOnline ?? null,
         executorClientType: data.executorClientType ?? null,
+        executorAutoApprove: data.executorAutoApprove ?? null,
       }
     }
   } catch {
@@ -438,6 +441,7 @@ const sideSessionDevice = ref<{
   name: string | null
   online: boolean | null
   executorClientType: string | null
+  executorAutoApprove: boolean | null
 } | null>(null)
 
 /**
@@ -452,9 +456,11 @@ function handleDeviceStatus(event: Event) {
     deviceName?: string | null
     online?: boolean
     clientType?: string | null
+    autoApprove?: boolean
   }>).detail
   if (!detail?.deviceId || typeof detail.online !== 'boolean') return
   const nextType = detail.clientType === 'electron' || detail.clientType === 'cli' ? detail.clientType : undefined
+  const nextAutoApprove = typeof detail.autoApprove === 'boolean' ? detail.autoApprove : undefined
   const device = sideSessionDevice.value
   if (device && device.id === detail.deviceId) {
     sideSessionDevice.value = {
@@ -462,6 +468,7 @@ function handleDeviceStatus(event: Event) {
       online: detail.online,
       name: detail.deviceName ?? device.name,
       executorClientType: nextType ?? device.executorClientType,
+      executorAutoApprove: !detail.online ? null : (nextAutoApprove ?? device.executorAutoApprove),
     }
   }
   const meta = sourceSessionMeta.value
@@ -471,6 +478,7 @@ function handleDeviceStatus(event: Event) {
       targetDeviceOnline: detail.online,
       targetDeviceName: detail.deviceName ?? meta.targetDeviceName,
       executorClientType: nextType ?? meta.executorClientType,
+      executorAutoApprove: !detail.online ? null : (nextAutoApprove ?? (meta.executorAutoApprove ?? null)),
     }
   }
 }
@@ -496,6 +504,10 @@ const sideTargetDeviceOnline = computed<boolean | null>(() => {
 const sideExecutorClientType = computed<string | null>(() => {
   if (hasRealSession.value) return sideSessionDevice.value?.executorClientType ?? null
   return sourceSessionMeta.value?.executorClientType ?? parentSession.value?.executorClientType ?? null
+})
+const sideExecutorAutoApprove = computed<boolean>(() => {
+  if (hasRealSession.value) return sideSessionDevice.value?.executorAutoApprove === true
+  return (sourceSessionMeta.value?.executorAutoApprove ?? parentSession.value?.executorAutoApprove) === true
 })
 
 /** 当前 Electron 设备 id（浏览器为 null）：LOCAL 边路会话执行端提示条据此在「本机即执行端」时隐藏 */
@@ -861,6 +873,7 @@ async function loadSideSessionMeta() {
       name: data?.targetDeviceName ?? null,
       online: data?.targetDeviceOnline ?? null,
       executorClientType: data?.executorClientType ?? null,
+      executorAutoApprove: data?.executorAutoApprove ?? null,
     }
     if (data?.modelId != null) {
       sideModelId.value = sideModelId.value ?? data.modelId

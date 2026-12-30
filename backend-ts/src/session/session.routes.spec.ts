@@ -50,6 +50,7 @@ describe('session and admin routes', () => {
     participated?: boolean;
     hasDeviceConnection?: (userId: number, deviceId: string) => boolean;
     getExecutorClientType?: (userId: number, deviceId: string) => string | null;
+    getExecutorAutoApprove?: (userId: number, deviceId: string) => boolean | null;
     getTerminalHost?: (userId: number, deviceId: string) => string | null;
     localWorkspaceRows?: LocalWorkspaceSummaryRow[];
     dispatch?: { snapshotsFor: (rows: Array<{ id?: number | null }>) => Promise<Map<number, unknown>> } | null;
@@ -188,6 +189,7 @@ describe('session and admin routes', () => {
       existsSessionUnderWorkspace: vi.fn(async () => options.participated ?? false),
       hasDeviceConnection: options.hasDeviceConnection,
       getExecutorClientType: options.getExecutorClientType,
+      getExecutorAutoApprove: options.getExecutorAutoApprove,
       getTerminalHost: options.getTerminalHost,
       askUserQuestionsRegistry: questionRegistry,
       sendSessionMessage: sendSessionMessage as never,
@@ -1594,6 +1596,43 @@ describe('session and admin routes', () => {
     );
     const res = await plain.fastify.inject({ method: 'GET', url: '/v1/sessions/1' });
     expect(JSON.parse(res.body).data.executorClientType).toBeUndefined();
+    await plain.fastify.close();
+  });
+
+  it('GET /sessions/:id 回显 executorAutoApprove：执行连接 yolo 为 true，非 yolo 为 false，未绑定/未注入缺省', async () => {
+    const online = await app({
+      hasDeviceConnection: () => true,
+      getExecutorClientType: () => 'cli',
+      getExecutorAutoApprove: (_uid, deviceId) => (deviceId === 'dev-a' ? true : deviceId === 'dev-offline' ? null : false),
+    });
+    const get = () => online.fastify.inject({ method: 'GET', url: '/v1/sessions/1' });
+
+    vi.mocked(online.sessionService.getSession).mockResolvedValueOnce(
+      session({ executionMode: 'LOCAL', targetDeviceId: 'dev-a' }) as never,
+    );
+    expect(JSON.parse((await get()).body).data.executorAutoApprove).toBe(true);
+
+    vi.mocked(online.sessionService.getSession).mockResolvedValueOnce(
+      session({ executionMode: 'LOCAL', targetDeviceId: 'dev-b' }) as never,
+    );
+    expect(JSON.parse((await get()).body).data.executorAutoApprove).toBe(false);
+
+    // 绑定设备但执行连接离线（回调返回 null）：与「未判定」同口径，键被省略而不是 false
+    vi.mocked(online.sessionService.getSession).mockResolvedValueOnce(
+      session({ executionMode: 'LOCAL', targetDeviceId: 'dev-offline' }) as never,
+    );
+    expect(JSON.parse((await get()).body).data.executorAutoApprove).toBeUndefined();
+
+    vi.mocked(online.sessionService.getSession).mockResolvedValueOnce(session({ executionMode: 'LOCAL' }) as never);
+    expect(JSON.parse((await get()).body).data.executorAutoApprove).toBeUndefined();
+    await online.fastify.close();
+
+    const plain = await app();
+    vi.mocked(plain.sessionService.getSession).mockResolvedValueOnce(
+      session({ executionMode: 'LOCAL', targetDeviceId: 'dev-a' }) as never,
+    );
+    const res = await plain.fastify.inject({ method: 'GET', url: '/v1/sessions/1' });
+    expect(JSON.parse(res.body).data.executorAutoApprove).toBeUndefined();
     await plain.fastify.close();
   });
 

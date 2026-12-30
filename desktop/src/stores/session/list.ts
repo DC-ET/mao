@@ -1111,9 +1111,12 @@ export function createSessionListModule(ctx: {
     deviceName?: string | null,
     clientType?: string | null,
     terminalHost?: string | null,
+    autoApprove?: boolean | null,
   ): number {
     if (!deviceId) return 0
     const explicitType = clientType === 'electron' || clientType === 'cli' ? clientType : undefined
+    // 执行端整体自动放行态（2026-12-30）：帧里缺省保持原值；离线一律清回 null
+    const frameAutoApprove = typeof autoApprove === 'boolean' ? autoApprove : undefined
     // 终端主机快照（技术方案 2026-11-18 §4.8）：帧里没带 / 脏值时保持原值；离线帧一律清回 null
     const frameHost = typeof terminalHost === 'string'
       && (TERMINAL_HOST_AVAILABILITIES as readonly string[]).includes(terminalHost)
@@ -1126,17 +1129,20 @@ export function createSessionListModule(ctx: {
       const nextName = deviceName != null && deviceName !== '' ? deviceName : entity.targetDeviceName
       const nextType = explicitType ?? entity.executorClientType
       const nextHost = !online ? null : frameHost !== undefined ? frameHost : entity.terminalHost
+      const nextAutoApprove = !online ? null : frameAutoApprove !== undefined ? frameAutoApprove : (entity.executorAutoApprove ?? null)
       if (
         entity.targetDeviceOnline === online
         && entity.targetDeviceName === nextName
         && entity.executorClientType === nextType
         && entity.terminalHost === nextHost
+        && (entity.executorAutoApprove ?? null) === nextAutoApprove
       ) continue
       upsertSessionEntity({
         ...entity,
         targetDeviceOnline: online,
         targetDeviceName: nextName,
         executorClientType: nextType,
+        executorAutoApprove: nextAutoApprove,
         terminalHost: nextHost,
       })
       changed++
