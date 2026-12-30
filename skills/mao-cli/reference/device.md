@@ -85,3 +85,20 @@ mao device rename 3f2a... --name '办公 Mac'
 ```bash
 mao device workspaces 3f2a... --json
 ```
+
+---
+
+## 多设备协同（在其他设备上新建会话并发任务）
+
+Agent 可以代替用户，在其名下其他在线本地设备上新建会话、发送任务消息，让任务在那台设备本地执行；也可以在多台设备上各建一个会话并行执行同一任务的不同部分（例如分别构建 macOS / Windows / Linux 客户端）。
+
+流程：
+
+1. 查在线设备：`mao device list --json`，从 `localDevices` 中筛 `online: true` 且 `canCreateLocal: true` 的设备，记下 `deviceId`、`deviceName`、`platform`。离线或 `canCreateLocal: false`（未开桌面客户端 / 未运行 `mao-agent local --serve`）的设备不能作为目标，直接告知用户，不要自行改换别的设备硬试。
+2. 选该设备的工作区：`mao device workspaces <deviceId> --json`，从返回里选已有目录，或 `isDefault: true` 的默认目录（`默认目录`）。远程新建只能选该设备已有目录或默认目录，不能指定任意路径。
+3. 新建会话：`mao session create --agent-id <agentId> --execution-mode LOCAL --target-device-id <deviceId> --workspace <上一步选中的目录> --json`；`agentId` 可先用 `mao agent list` 查。未显式传 `--permission-level` 时默认 `PROXY`（替我审批）；`--source` 默认 `cli`，`--current-device-id` 在本机存在 `~/.mao/agent-cli/device.json` 时自动读取，无需手传。
+4. 发任务：`mao session send --id <会话 ID> --content '<任务内容>' --wait --json` 轮询到终态并取 `lastMessage`；任务较长时可调大 `--timeout`（默认 600 秒，`0` 不限时），或不带 `--wait` 先异步受理，稍后用 `mao session get --id <会话 ID>` 查状态和结果。
+5. `--wait` 退出码 `3` 表示会话停在需要人工处理的状态（待回答问题或待审批）：按输出里的 `waiting` / `pendingQuestions` 区分，如实告知用户需要到目标设备（或对应端）处理（提问也可用 `mao session answer` 代答），不要反复重试或另起会话来绕过。
+6. 多台设备并行时，每台设备各建各的会话再分别 `send`，最后汇总结果；不要在同一台设备上对同一任务重复建多个会话，避免重复副作用（如各跑一次 `git pull`）。
+
+会话创建、发送与等待的完整参数与退出码见 [session.md](session.md)。

@@ -42,6 +42,7 @@ Mao 的**产品文档唯一正文**（可独立分发）+ **REST 操作 CLI**。
 | 上传 / 列出 / 删除客户端更新包（管理后台「客户端发布」或 `mao release`） | [reference/release.md](reference/release.md) |
 | 终端对话客户端 mao-agent（含常驻本地执行端 `local --serve`） | [reference/mao-agent.md](reference/mao-agent.md) |
 | 本地设备清单 / 重命名 / 设备工作区（`mao device`） | [reference/device.md](reference/device.md) |
+| 多设备协同：在其他在线设备上新建会话并发任务 | [reference/device.md](reference/device.md#多设备协同在其他设备上新建会话并发任务) |
 | Web 页面嵌入对话浮窗（Embed SDK 接入，含管理后台内置浮窗助手） | [reference/embed-sdk.md](reference/embed-sdk.md)（设计细节见仓库 [docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md](../../docs/plan/2026-09/2026-09-04-embed-sdk-technical-design.md)；管理后台接入见 [docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md](../../docs/plan/2026-10/2026-10-16-admin-embed-chat-technical-design.md)） |
 | 部署/登录/LOCAL/Git/通知等 FAQ | [reference/troubleshooting.md](reference/troubleshooting.md) |
 | 首次部署、管理员上线、日常任务 + CLI | [business_process.md](business_process.md) |

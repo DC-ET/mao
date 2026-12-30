@@ -138,6 +138,19 @@ function embedPageAgentHints(pageOps: boolean): string {
     + (pageOps ? EMBED_PAGE_TOOL_HINTS : EMBED_PAGE_TOOL_HINTS_READONLY);
 }
 
+/**
+ * 多设备协同提示：固定文案，不含设备清单与在线状态（前缀缓存前提）。
+ * 仅在会话可用技能含 mao-cli 时注入；不写具体命令与审批细节，操作方法交给 mao-cli 技能文档。
+ * 固有文案，聚合进 manifest 的「系统提示词」单节，不进 INJECTED_SECTION_KEYS。
+ */
+const MULTI_DEVICE_HINT = `## 多设备协同
+
+你可以查看并调度用户已连接 Mao 的其他本地设备：在指定设备上新建会话、发送任务消息，让任务在那台设备本地执行，也可以同时调度多台设备协作完成同一任务。
+
+- 只在用户明确提到要用某台设备，或当前环境明显不适合（如在本机无法构建其他平台的客户端）时，才主动调度其他设备。
+- 调度前先向用户列出可用设备并说明打算在哪台设备做什么，经用户确认后再执行；目标设备离线或不可用时如实告知用户，不要自行改换设备硬试。
+- 具体怎么查看设备、怎么新建会话和发送消息，先阅读 \`mao-cli\` 技能文档再操作。`;
+
 const SKILL_PATTERN = /\$\{([^}]+)\}\$/g;
 // 命令名不含花括号与空白：既挡住 `#{#{}}#` 这类嵌套写法被从中间截断成假命令，
 // 也挡住 `${...}$` 之外的误匹配。文档里描述 marker 语法本身（如 `#{...}#`）的名字仍会
@@ -519,6 +532,10 @@ export class PromptEngine {
       const incomingText = this.incomingFileHint(context, effectiveWorkspace);
       if (incomingText.length > 0) {
         sections.push({ key: 'incoming-file', label: '用户上传文件', text: incomingText });
+      }
+      // 多设备协同：紧随工具指引之后、技能目录之前；以 mao-cli 技能可用为前提
+      if ((context.availableSkillNames ?? []).includes('mao-cli')) {
+        sections.push({ key: 'multi-device', label: '多设备协同', text: MULTI_DEVICE_HINT + '\n' });
       }
     }
     const skillNames = context.availableSkillNames;

@@ -1842,3 +1842,61 @@ describe('PromptEngine 通道群聊 chatId / conversationId / 群名称', () => 
     expect(system).toContain('- 飞书群聊 chatId：`oc_group/1`\n');
   });
 });
+
+describe('PromptEngine 多设备协同提示', () => {
+  function engine() {
+    return new PromptEngine(
+      { hasSkill: () => false, getAllNames: () => [], getAllDocuments: () => [] } as never,
+      { getWorkspaceRoot: () => '/ws' } as never,
+      RuntimeDataResolver.forTest('/tmp/rt', '/tmp/home'),
+      { getByUserIdAndName: async () => null } as never,
+      { getUserSkillDocuments: () => [] } as never,
+    );
+  }
+
+  function context(overrides: Partial<AgentExecutionContext> = {}): AgentExecutionContext {
+    const ctx = new AgentExecutionContext();
+    ctx.executionMode = 'CLOUD';
+    ctx.workspace = '/ws';
+    ctx.tools = [tool('read_file')];
+    ctx.availableSkillNames = ['mao-cli'];
+    Object.assign(ctx, overrides);
+    return ctx;
+  }
+
+  it('mao-cli 技能可用时注入，位于技能目录之前，且聚合进系统提示词单节', async () => {
+    const ctx = context({ systemPrompt: 'You are Mao', sessionBaseYmd: '2026-12-30' });
+    const request = await engine().buildRequest(ctx);
+    const system = request.messages[0].content as string;
+    expect(system).toContain('## 多设备协同');
+    expect(system).toContain('已连接 Mao 的其他本地设备');
+    expect(system).toContain('经用户确认后再执行');
+    expect(system).toContain('先阅读 `mao-cli` 技能文档再操作');
+    expect(system.indexOf('## 多设备协同')).toBeLessThan(system.indexOf('## 可用技能'));
+    // 固有文案：不进 manifest 独立分节
+    expect(ctx.contextManifest!.sections.some((s) => s.key === 'multi-device')).toBe(false);
+    // 固定文案：两次构建逐字节一致（前缀缓存前提）
+    const second = await engine().buildRequest(context({ systemPrompt: 'You are Mao', sessionBaseYmd: '2026-12-30' }));
+    expect(second.messages[0].content).toBe(system);
+  });
+
+  it('mao-cli 技能不可用时不注入', async () => {
+    const ctx = context({
+      systemPrompt: 'You are Mao',
+      sessionBaseYmd: '2026-12-30',
+      availableSkillNames: ['java'],
+    });
+    const request = await engine().buildRequest(ctx);
+    expect(request.messages[0].content as string).not.toContain('## 多设备协同');
+  });
+
+  it('embed 页面 Agent 不注入多设备协同', async () => {
+    const ctx = context({
+      systemPrompt: 'You are Mao',
+      sessionBaseYmd: '2026-12-30',
+      tools: [tool('page_inspect')],
+    });
+    const request = await engine().buildRequest(ctx);
+    expect(request.messages[0].content as string).not.toContain('## 多设备协同');
+  });
+});
