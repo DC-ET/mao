@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -12,6 +13,16 @@ import { handleGlobSearch, handleGrepSearch } from '../src/local/tools/search';
 import { parseMcpToolName } from '../src/local/tools/mcp';
 import { APPROVAL_ECHO_RETRY_MS, LocalExecutor } from '../src/local/executor';
 import type { WsClient } from '../src/ws/ws-client';
+
+/** git 不可用的环境（极少数）跳过依赖真实 git 的用例，而不是整文件失败。 */
+const HAS_GIT = (() => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const policy = (over: Partial<ApprovalPolicy> = {}): ApprovalPolicy => ({
   yolo: false,
@@ -649,6 +660,108 @@ describe('LocalExecutor file_op_request（技术方案 2026-11-18）', () => {
       data: { op: 'list', params: {}, workspace: os.tmpdir() },
     });
     expect(sent).toHaveLength(0);
+  });
+
+  it.runIf(HAS_GIT)('git_* op：git_status 回真实引擎数据（vendor 引擎 + 适配层打通）', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mao-exec-git-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+      const sent: object[] = [];
+      const exec = executorWith(sent, dir);
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-g1', op: 'git_status', params: {}, workspace: dir },
+      });
+      const frame = sent.find((m) => (m as { type: string }).type === 'file_op_result') as {
+        requestId: string; ok: boolean; data?: { isGit?: boolean };
+      };
+      expect(frame.requestId).toBe('fop-g1');
+      expect(frame.ok).toBe(true);
+      expect(frame.data?.isGit).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(HAS_GIT)('git_* op：git_commit 空串消息 → 成功帧承载 success:false 业务结果', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mao-exec-git-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+      const sent: object[] = [];
+      const exec = executorWith(sent, dir);
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-g2', op: 'git_commit', params: { message: '' }, workspace: dir },
+      });
+      const frame = sent.find((m) => (m as { type: string }).type === 'file_op_result') as {
+        ok: boolean; data?: { success?: boolean; operation?: string; error?: string };
+      };
+      expect(frame.ok).toBe(true);
+      expect(frame.data?.success).toBe(false);
+      expect(frame.data?.operation).toBe('commit');
+      expect(frame.data?.error).toBe('提交信息不能为空');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('git_* op：workspace 越出信任根仍被拒（与文件 op 同一条门禁）', async () => {
+    const sent: object[] = [];
+    const local = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-ws-git-'));
+    const exec = executorWith(sent, local);
+    try {
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-g5', op: 'git_status', params: {}, workspace: '/etc' },
+      });
+      const frame = sent.find((m) => (m as { type: string }).type === 'file_op_result') as { ok: boolean; error?: string };
+      expect(frame.ok).toBe(false);
+      expect(frame.error).toMatch(/拒绝服务端下发的工作区/);
+    } finally {
+      fs.rmSync(local, { recursive: true, force: true });
+    }
+  });
+
+  it('git_* op：未知 git op → 失败帧「当前客户端不支持远程 Git 操作」', async () => {
+    const sent: object[] = [];
+    const exec = executorWith(sent, os.tmpdir());
+    await exec.handleEvent({
+      type: 'file_op_request',
+      sessionId: 7,
+      data: { requestId: 'fop-g3', op: 'git_future_op', params: {}, workspace: os.tmpdir() },
+    });
+    const frame = sent.find((m) => (m as { type: string }).type === 'file_op_result') as { ok: boolean; error?: string };
+    expect(frame.ok).toBe(false);
+    expect(frame.error).toBe('当前客户端不支持远程 Git 操作');
+  });
+
+  it('file_op_result 回帧带 raw: true（§4.2.7：大 git 帧不被 ws-client 序列化截断）', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mao-exec-git-'));
+    try {
+      const calls: Array<{ payload: object; options?: { raw?: boolean } }> = [];
+      const exec = new LocalExecutor({
+        ws: {
+          sendReliable: async (p: object, o?: { raw?: boolean }) => { calls.push({ payload: p, options: o }); return true; },
+        } as unknown as WsClient,
+        getToken: async () => null,
+        baseUrl: 'https://mao.example.com/api',
+        workspace: dir,
+        policy: policy(),
+      });
+      await exec.handleEvent({
+        type: 'file_op_request',
+        sessionId: 7,
+        data: { requestId: 'fop-g4', op: 'git_repos', params: {}, workspace: dir },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].options).toEqual({ raw: true });
+      expect((calls[0].payload as { type?: string; requestId?: string }).requestId).toBe('fop-g4');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('write op：成功回 data.path，失败回帧带整数 code（3045）', async () => {

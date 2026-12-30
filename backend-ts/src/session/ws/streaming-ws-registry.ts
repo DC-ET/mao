@@ -42,6 +42,8 @@ export interface WsDeliveryResult {
  * cliOnly = 仅剩旧版 CLI（未声明能力，升级提示）；noCapable = 连接都在且均显式声明
  * 但无 file_op（版本过旧提示）；offline = 设备无任何可写连接。git_op 档的 cliOnly 含义是
  * 「该设备无 electron 连接、仅有 CLI 连接」（含已声明 file_op 的现行 CLI，技术方案 2026-12-30 §4.3.3）。
+ * 新版 CLI（mao-agent）亦可声明 git_op（2026-12-30 CLI 执行端方案）：命中时 electron 优先、其次 CLI；
+ * 此时 cliOnly 仅代表未声明 git_op 的旧 CLI / 旧端。
  */
 export type FileCapableDelivery =
   | { status: 'delivered'; socket: WsSocket }
@@ -763,7 +765,8 @@ export class StreamingWsRegistry {
     const typeOf = (s: WsSocket) => this.sessionToClientType.get(s.id);
     const declared = (s: WsSocket) => (this.connectionCapabilities.get(s.id)?.size ?? 0) > 0;
     if (capability === 'git_op') {
-      // Git op（技术方案 2026-12-30 §4.3.3）：无 legacy 档，只投给显式声明 git_op 的连接。
+      // Git op（技术方案 2026-12-30 §4.3.3）：无 legacy 档，只投给显式声明 git_op 的连接；electron 优先，
+      // 其次声明 git_op 的 CLI（新版 mao-agent，2026-12-30 CLI 执行端方案）。
       const gitTarget = connections.find((s) => typeOf(s) === 'electron' && this.hasCapability(s, 'git_op'))
         ?? connections.find((s) => typeOf(s) === 'cli' && this.hasCapability(s, 'git_op'));
       if (gitTarget != null) {

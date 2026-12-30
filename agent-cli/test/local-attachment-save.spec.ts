@@ -170,7 +170,7 @@ describe('attachment-save（CLI 附件中继落盘）', () => {
       res.writeHead(403);
       res.end();
     });
-    expect(FILE_OP_CAPABILITIES).toEqual(['file_op', 'file_op_write', 'attachment_upload']);
+    expect(FILE_OP_CAPABILITIES).toEqual(['file_op', 'file_op_write', 'attachment_upload', 'git_op']);
     const prevHome = process.env.HOME;
     const prevUserProfile = process.env.USERPROFILE;
     process.env.HOME = home;

@@ -926,14 +926,14 @@ export class LocalExecutor {
       { requestId, op: op as never, params, workspace },
       { apiBase: this.opts.baseUrl },
     );
-    const sent = await this.opts.ws.sendReliable(frame);
+    const sent = await this.opts.ws.sendReliable(frame, { raw: true });
     if (!sent) {
       console.error(`Failed to send file_op_result session=${sessionId} requestId=${requestId}`);
     }
   }
 
   private async failFileOp(sessionId: number, requestId: string, error: string): Promise<void> {
-    await this.opts.ws.sendReliable({ type: 'file_op_result', sessionId, requestId, ok: false, error });
+    await this.opts.ws.sendReliable({ type: 'file_op_result', sessionId, requestId, ok: false, error }, { raw: true });
   }
 
   /**

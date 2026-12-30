@@ -73,7 +73,7 @@
 
 ### 2.2 不做的（本期明确排除）
 
-- **不做 CLI（mao-agent）执行端 Git**：`agent-cli` 不实现 `git_*` op、不声明 `git_op`；仅 CLI 连接的设备返回明确文案（§4.5）。列为后续按需项（§9-1）。
+- **不做 CLI（mao-agent）执行端 Git**：`agent-cli` 不实现 `git_*` op、不声明 `git_op`；仅 CLI 连接的设备返回明确文案（§4.5）。列为后续按需项（§9-1）。**（2026-12-30 已由 [2026-12-30-local-git-cli-executor-technical-design.md](2026-12-30-local-git-cli-executor-technical-design.md) 落地：新版 `mao-agent` 声明 `git_op` 并 vendor 桌面 Git 引擎；旧版 CLI 仍走本文案。）**
 - **不改 CLOUD 分支**：`WorkspaceGitService`、`GitWriteOperationService` 的 CLOUD 行为、`/v1/files/workspace-git-*` 的 CLOUD 调用链零改动；仅在路由入口按 `executionMode` 分流。
 - **不改 Electron main 的 Git 实现**：不新增 IPC、不改 `gitStatus.cjs` / `gitOperations.cjs` 的语义与超时；也不新增安装包（前提见 §8-1）。
 - **不做服务端直跑 LOCAL 的 Git**：服务端永不在 `session.workspace`（LOCAL）上调用 `WorkspaceGitService` / `GitWriteOperationService` 的仓库方法；老端点也必须先分流。
@@ -99,7 +99,7 @@
 | D10 | 错误契约 | 设备写操作结果（含 `{success:false,error}`）原样 HTTP 200 透传；传输 / 离线 / 旧版本 / 未绑定走 `BusinessException(2001, 中文)`；读接口的 `{error}` 由设备执行器转失败帧 | LOCAL 直连契约即「操作结果对象 + success」；前端 `createCloudGitProvider` 的 `catch → failedOperation/emptyStatus/unavailableReason` 正好承接异常路径 |
 | D11 | 凭证 | LOCAL 一律用**设备本机**的 git 凭证（credential helper / SSH / 本机配置），服务端不注入 token | 与 LOCAL 直连 IPC 现状一致；`gitStatus.cjs` / `gitOperations.cjs` 已设 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never` 与错误脱敏；推拉能力受设备本机 git 配置约束（与今天一样） |
 | D12 | 发布顺序 | `backend-ts` → `desktop/dist`（Electron / Web / 安卓共用）；`mao-agent` 不变 | 新后端先支持 LOCAL 分流（旧执行端被 `git_op` 能力位挡住给升级文案）；新 dist 连旧后端仍按现状（本机 IPC / 无 provider） |
-| D13 | 明确不做 | CLI 执行端 Git、CLOUD 改动、main 进程改动、服务端直跑 LOCAL、自动刷新、Git 锁 | 见 §2.2 |
+| D13 | 明确不做 | CLI 执行端 Git、CLOUD 改动、main 进程改动、服务端直跑 LOCAL、自动刷新、Git 锁 | 见 §2.2（CLI 执行端 Git 已由 [2026-12-30-local-git-cli-executor-technical-design.md](2026-12-30-local-git-cli-executor-technical-design.md) 落地） |
 
 ## 4. 详细设计
 
@@ -413,7 +413,7 @@ return computed<WorkspaceGitProvider | null>(() => {
 
 ## 9. 开放问题（不阻塞主链路）
 
-1. **CLI 执行端 Git**：本期不做；若后续需要，按 12-28 写 op 的 CLI 路线（`agent-cli/src/local/file-ops.ts` 扩 `git_*` + `git_op` 声明 + 复用 nodegit / spawn git 实现）补齐。
+1. **CLI 执行端 Git**：本期不做；若后续需要，按 12-28 写 op 的 CLI 路线（`agent-cli/src/local/file-ops.ts` 扩 `git_*` + `git_op` 声明 + 复用 nodegit / spawn git 实现）补齐。**已由 [2026-12-30-local-git-cli-executor-technical-design.md](2026-12-30-local-git-cli-executor-technical-design.md) 落地（vendor 桌面引擎 + `git_op` 声明，spawn 系统 git，无新依赖）。**
 2. **统一「直连 IPC 快路径」走服务端**：执行端本机 Electron 仍走 IPC（免服务端往返、不依赖服务端可达）；若审计 / 版本口径要求单一来源，可另案切换为全走服务端代理。
 3. **并发写保护粒度**：服务端无锁、设备端进程内有 `writeLocks`；多浏览器窗口同时操作同一仓库依赖 git 自身 `index.lock`，冲突文案为设备端原文。若需要排队 / 友好冲突提示另案。
 4. **diff 截断阈值**：设备端 3MB 帧预算与「截断面」可调；当前与 CLOUD 512KB/侧 + 前端 `truncated` 口径兼容。
@@ -427,7 +427,7 @@ return computed<WorkspaceGitProvider | null>(() => {
 
 | # | 确认项 | 默认拟定 |
 |---|---|---|
-| Q1 | CLI 执行端 Git 本期不做，仅 Electron 执行端 | 同意（D2 / §2.2） |
+| Q1 | CLI 执行端 Git 本期不做，仅 Electron 执行端 | 同意（D2 / §2.2）；2026-12-30 已由 CLI 执行端方案另行落地 |
 | Q2 | 复用 `file_op_request/result` + `git_*` op，不另开 WS 事件 | 同意（D1） |
 | Q3 | 前端 LOCAL 非执行端复用 `createCloudGitProvider`（不新建 provider） | 同意（D6） |
 | Q4 | 帧预算 3MB + diff 截断（而非拒绝大 diff） | 同意（D9） |

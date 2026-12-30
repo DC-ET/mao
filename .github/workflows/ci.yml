@@ -187,9 +187,18 @@ jobs:
       - name: Vendor localShell stays in sync
         run: cmp desktop/electron/localShell.cjs agent-cli/vendor/localShell.cjs
 
+      - name: Vendor git engine stays in sync
+        run: |
+          cmp desktop/electron/gitStatus.cjs agent-cli/vendor/gitStatus.cjs
+          cmp desktop/electron/gitOperations.cjs agent-cli/vendor/gitOperations.cjs
+          cmp desktop/electron/gitStatus.test.cjs agent-cli/vendor/gitStatus.test.cjs
+          cmp desktop/electron/gitOperations.test.cjs agent-cli/vendor/gitOperations.test.cjs
+
       - name: Pack agent-cli
         working-directory: agent-cli
-        run: npm pack --dry-run
+        run: |
+          npm pack --dry-run --json > /tmp/mao-agent-pack.json
+          node -e "const files = JSON.parse(require('fs').readFileSync('/tmp/mao-agent-pack.json', 'utf8'))[0].files.map((f) => f.path); const need = ['vendor/gitStatus.cjs', 'vendor/gitOperations.cjs']; const missing = need.filter((f) => !files.includes(f)); const tests = files.filter((f) => f.startsWith('vendor/') && f.endsWith('.test.cjs')); if (missing.length || tests.length) { console.error('pack list invalid', { missing, tests }); process.exit(1); } console.log('pack ok:', need.join(', '));"
 
   mao-cli:
     name: mao-cli Test

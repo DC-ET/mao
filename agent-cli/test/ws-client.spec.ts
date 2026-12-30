@@ -47,6 +47,67 @@ describe('buildStreamUrl', () => {
   });
 });
 
+describe('sendReliable raw 选项（§4.2.7：file_op_result 大帧不走 serializePayload）', () => {
+  let server: MockWsServer | undefined;
+
+  afterEach(async () => {
+    if (server) await server.close();
+    server = undefined;
+  });
+
+  const bigFrame = () => ({
+    type: 'file_op_result',
+    sessionId: 7,
+    requestId: 'fop-big',
+    ok: true,
+    data: {
+      path: 'a.txt',
+      changeType: 'MODIFIED',
+      beforeContent: 'x'.repeat(2 * 1024 * 1024),
+      afterContent: '',
+    },
+  });
+
+  it('默认（无 raw）仍走 serializePayload：超 1MB 被替成没有 requestId 的存根', async () => {
+    server = await startMockWsServer();
+    const client = new WsClient({
+      baseUrl: server.httpBase,
+      getToken: async () => 'tok',
+      heartbeatIntervalMs: 10_000,
+      silenceTimeoutMs: 10_000,
+    });
+    await client.connect();
+    await client.sendReliable(bigFrame());
+    await waitFor(() => server!.received.some((m) => isType(m, 'file_op_result')));
+    const got = server.received.find((m) => isType(m, 'file_op_result')) as Record<string, unknown>;
+    expect(got.truncated).toBe(true);
+    expect(got.requestId).toBeUndefined();
+    client.close();
+  });
+
+  it('raw: true 时整帧原样发出（requestId 与 2MB diff 内容都在）', async () => {
+    server = await startMockWsServer();
+    const client = new WsClient({
+      baseUrl: server.httpBase,
+      getToken: async () => 'tok',
+      heartbeatIntervalMs: 10_000,
+      silenceTimeoutMs: 10_000,
+    });
+    await client.connect();
+    await client.sendReliable(bigFrame(), { raw: true });
+    await waitFor(() => server!.received.some((m) => isType(m, 'file_op_result')));
+    const got = server.received.find((m) => isType(m, 'file_op_result')) as {
+      requestId?: string;
+      truncated?: boolean;
+      data?: { beforeContent?: string };
+    };
+    expect(got.requestId).toBe('fop-big');
+    expect(got.truncated).toBeUndefined();
+    expect(got.data?.beforeContent?.length).toBe(2 * 1024 * 1024);
+    client.close();
+  });
+});
+
 describe('serializePayload truncation', () => {
   it('truncates payloads over 900KB and keeps a marker', () => {
     const huge = 'x'.repeat(950 * 1024);
@@ -89,7 +150,7 @@ describe('WsClient', () => {
     // ensureDefaultWorkspace 用 path.join 拼 ~/.mao/workspaces/default，分隔符随平台（Windows 上是 '\'）
     expect(reported?.defaultWorkspace).toMatch(/[\\/.]mao[\\/]workspaces[\\/]default$/);
     // 客户端能力声明（技术方案 2026-11-18 D2）：服务端按连接分层投递文件代理请求
-    expect((server.received[authIndex] as { capabilities?: string[] }).capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload']);
+    expect((server.received[authIndex] as { capabilities?: string[] }).capabilities).toEqual(['file_op', 'file_op_write', 'attachment_upload', 'git_op']);
     expect((server.received[authIndex] as { clientVersion?: string }).clientVersion).toBe(getCliVersion());
     expect(subscribeIndex).toBeGreaterThan(authIndex);
     client.close();
