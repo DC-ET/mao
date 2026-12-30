@@ -11,6 +11,7 @@
 每次功能变更除补这条碎片外，还须同任务同步更新对应文档（README.md、DEPLOY.md 等；历史设计与 review 文档除外），并保持 mao-cli（skills/mao-cli/）同步更新。
 小节：backend-ts→后端；admin→管理后台；desktop 共用 UI→前端（桌面 / Web / 安卓）；desktop/electron→桌面 Electron；android/android/app→安卓原生；agent-cli→终端 CLI（mao-agent）；skills/mao-cli→终端 CLI（mao-cli）。
 `./scripts/changelog-extract.sh {version|body 0.0.x --section 后端|ota-text 0.0.x|sync-desktop}`（索引没有版本标题时自动读归档）。desktop/package.json 版本用 sync-desktop，勿手改。
+mao-agent 版本号在 `agent-cli/package.json`（同步 `package-lock.json`）：带用户可见变更的 CLI 改动随任务写 `终端 CLI（mao-agent）` 碎片并跑 `node scripts/bump-agent-cli.cjs`（默认 minor，0.x；install/update 跟 main 走，不靠 tag）；CI `check-agent-cli-version` 拦未 bump；细则见 `docs/agents/agent-cli-version.md`。
 
 ## 命令
 后端：`cd backend-ts && npm run {build|test|start:dev}`（tsc / Vitest / tsx）。

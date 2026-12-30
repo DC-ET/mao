@@ -160,6 +160,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 版本号护栏要读最近 tag 里的 agent-cli 版本（scripts/check-agent-cli-version.cjs）
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -183,6 +186,9 @@ jobs:
       - name: Test agent-cli
         working-directory: agent-cli
         run: npm test
+
+      - name: Check mao-agent version bump
+        run: node scripts/check-agent-cli-version.cjs
 
       - name: Vendor localShell stays in sync
         run: cmp desktop/electron/localShell.cjs agent-cli/vendor/localShell.cjs
