@@ -281,7 +281,7 @@
                   :disabled="uploadingGroupAvatar"
                   :aria-disabled="canEditGroupIdentity(viewingGroup.key) ? undefined : 'true'"
                   @click="pickGroupAvatar"
-                  @contextmenu.prevent="resetViewingGroupAvatar"
+                  @contextmenu.prevent
                 >
                   <TaskSidebarAvatar
                     :mark="avatarMark(viewingGroup.label)"
@@ -1136,7 +1136,7 @@ function groupWorkspacePathOf(key: string): string | null {
 
 function groupAvatarActionTitle(key: string): string {
   if (!canEditGroupIdentity(key)) return '仅管理员可修改工作区头像'
-  return hasGroupAvatar(key) ? '点击更换头像，右键恢复默认' : '点击上传头像'
+  return hasGroupAvatar(key) ? '点击更换头像' : '点击上传头像'
 }
 
 const groupAvatarInput = ref<HTMLInputElement | null>(null)
@@ -1163,22 +1163,6 @@ function menuChangeGroupAvatar() {
   if (!key || !canEditGroupIdentity(key)) return
   pendingGroupAvatarKey.value = key
   groupAvatarInput.value?.click()
-}
-
-async function resetViewingGroupAvatar() {
-  const key = viewingGroupKey.value
-  if (!key || !hasGroupAvatar(key)) return
-  if (!canEditGroupIdentity(key)) {
-    ElMessage.warning('仅管理员可修改工作区头像')
-    return
-  }
-  const sharedId = sharedWorkspaceIdFromGroupKey(key)
-  if (sharedId != null) {
-    await updateSharedWorkspace(sharedId, { avatarUrl: null })
-    return
-  }
-  setGroupAvatar(key, null)
-  ElMessage.success('已恢复默认头像')
 }
 
 async function onGroupAvatarPicked(event: Event) {

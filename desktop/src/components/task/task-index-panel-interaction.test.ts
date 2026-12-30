@@ -181,7 +181,7 @@ import { createApp } from 'vue'
 import TaskIndexPanel from './TaskIndexPanel.vue'
 import { api } from '../../api'
 import { uploadImages } from '../../utils/imageUpload'
-import { resetSharedWorkspaceAvatars } from '../../utils/sharedWorkspaceAvatars'
+import { rememberSharedWorkspaceAvatar, resetSharedWorkspaceAvatars } from '../../utils/sharedWorkspaceAvatars'
 import { resetSharedWorkspaceNames } from '../../utils/sharedWorkspaceNames'
 import { createSessionListFilterModule } from '../../stores/session/listFilter'
 
@@ -1400,6 +1400,27 @@ describe('TaskIndexPanel 共享工作区名称与头像（归工作区所有，�
 
     expect(uploadImages).toHaveBeenCalledTimes(1)
     expect(patch).toHaveBeenCalledWith('/shared-workspaces/12', { avatarUrl: '/uploads/avatar-a.png' })
+    expect(setGroupAvatarSpy).not.toHaveBeenCalled()
+    patch.mockRestore()
+    app.unmount()
+  })
+
+  it('第二层头部的头像按钮：右键不再直接恢复默认头像', async () => {
+    store.sessions = [sharedRow('1')]
+    rememberSharedWorkspaceAvatar(12, '/uploads/ws-a.png')
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} } as never)
+    const { host, app } = mountPanel()
+    await tick()
+    await openGroup(host)
+
+    const btn = q(host, '.l2-avatar-btn') as HTMLButtonElement
+    // 提示只说明左键行为，不再引导右键恢复默认
+    expect(btn.getAttribute('title')).toBe('点击更换头像')
+    btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await tick()
+
+    // 右键不再写工作区头像（共享工作区此前会直接 PATCH 清空）
+    expect(patch).not.toHaveBeenCalled()
     expect(setGroupAvatarSpy).not.toHaveBeenCalled()
     patch.mockRestore()
     app.unmount()
